@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Print the gate's outcome for a facts file: gate <facts.json>
+# The file is read once, so /dev/stdin works. Exits non-zero, with nothing printed,
+# unless the input holds exactly one JSON value.
+set -euo pipefail
+dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+facts=$(cat "$1")
+jq -e -s 'length == 1' <<<"$facts" >/dev/null
+exec jq -e -f "$dir/gate.jq" <<<"$facts"
