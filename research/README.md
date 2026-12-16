@@ -17,8 +17,9 @@ Notes behind the design of this setup, gathered on 2026-12-15 by research agents
 ## How far to trust them
 
 - Blog quotes came through a fetch tool that summarises, so the wording is relayed. X posts and the local pstack files were read as raw text.
-- The first seven notes were written while X search was rate-limited and several pages returned 403 or 404. `notes/retry-2026-12-15.md` read most of those sources directly later the same day. Where it disagrees with an earlier note, it is right; the earlier notes are kept as the agents returned them.
-- After two retries, these are still unread: the X timelines of Armin Ronacher, Thibault Sottiaux and Alexander Embiricos, and YouTube's own subtitles for Lauren Tan's talk (her quotes come from the organiser's auto-captions).
+- The first seven notes were written while X search was rate-limited and several pages returned 403 or 404. `notes/retry-2026-12-15.md` went back for every one of those sources, over five rounds on 2026-12-15 and 16, and read them all. Where it disagrees with an earlier note, it is right; the earlier notes are kept as the agents returned them.
+- A few questions stay open because nothing published answers them. The retry note lists them under "Read, but the source doesn't answer".
+- Talk quotes are from YouTube's auto-generated captions, so spellings are the captions' own.
 - Vercel's and DoorDash's posts were read from archive copies, because the live pages still refuse.
 - No source documents review practice for agent-written robotics control code. LeRobot, Isaac Lab and PX4 are the nearest.
 - Each note ends with its own list of what it could not confirm.
