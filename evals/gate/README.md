@@ -21,9 +21,9 @@ On 2026-12-16 Haiku, Sonnet and Opus (all 5.5) each ran three times over both re
 | `claude-sonnet-5-5` | yes | passed | flagged |
 | `claude-opus-5-5` | yes | flagged | flagged |
 
-The models agree on every other PR. #5 steadies two flaky tests by switching off a fade and retrying a hover, so whether it counts as a weakened test decides between Sonnet and the other two.
+The models agree on every other PR. #5 steadies two flaky tests by switching off a fade and retrying a hover. The owner marked it not sensitive on 2026-12-16: steadying a flaky test while keeping what it asserts is not a weakened test. So Sonnet's answer matches his, and Opus and Haiku flag a PR he would not have wanted to see.
 
-Sonnet is the default for the trial, which is the owner's choice. Before a repo moves to enforce, replay the PRs merged during the trial with Sonnet and Opus, and move the default to Opus if it again flags something Sonnet passes.
+Sonnet is the default. Before a repo moves to enforce, replay the PRs merged during the trial with Sonnet and Opus, and move the default to Opus if it flags something the owner wanted to see that Sonnet passes.
 
 ## Columns
 
@@ -45,9 +45,9 @@ The line under each table counts the rows: PRs listed, how many the old gate hel
 
 ## How the classified tables were made
 
-Each model call ran with no tools, no MCP servers, no hooks, plugins or skills, no CLAUDE.md or memory files, and no user or project settings, and it stopped after 120 seconds. The model sees only the prompt and the diff.
+Each model call had no tools it can act with: the only entry in its tool list is `StructuredOutput`, which is how it returns the answer. It had no MCP servers, hooks, plugins or skills, no CLAUDE.md or memory files, and no user or project settings, and it stopped after 120 seconds. The model sees only the prompt and the diff.
 
-The tables come from the local call, `agent-gate/classify`, which runs the Claude Code CLI on your machine. On GitHub the same prompt, schema, model and flags go through the official action's base action (`anthropics/claude-code-action/base-action`). The one tool in either call is `StructuredOutput`, which carries the answer, and the gate checks the action's log for that before it trusts an answer.
+The tables in this folder were made with the local call, `agent-gate/classify`, which runs the Claude Code CLI on your machine. On GitHub the same prompt, schema, model and flags go through the official action's base action (`anthropics/claude-code-action/base-action`), and the gate checks that action's log for the same tool list before it trusts an answer.
 
 ## Proof
 
