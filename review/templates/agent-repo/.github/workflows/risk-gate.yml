@@ -134,10 +134,10 @@ jobs:
         run: .github/agent-gate/run prepare
 
       # 2. The classifier: the base action runs Claude Code on the prompt and nothing else. It gets the
-      #    model token and no GitHub token, works in an empty folder, and may use no tool but the one that
-      #    carries its answer. It can't fail the job: any way it ends, finish turns the result into an
-      #    answer, and anything but a clean answer from a run with no tools flags the PR. The step runs only
-      #    when prepare asked for it, and stops after 5 minutes.
+      #    model token and no GitHub token, and works in an empty folder beside the state folder, not in
+      #    it. It may use no tool but the one that carries its answer. It can't fail the job: any way it
+      #    ends, finish turns the result into an answer, and anything but a clean answer from a run with
+      #    no tools flags the PR. The step runs only when prepare asked for it, and stops after 5 minutes.
       - name: Ask the classifier
         id: classify
         if: steps.prepare.outputs.classify == 'true'
@@ -149,7 +149,7 @@ jobs:
           prompt_file: ${{ runner.temp }}/agent-gate/prompt.txt
           claude_args: ${{ steps.prepare.outputs.claude_args }}
         env:
-          CLAUDE_WORKING_DIR: ${{ runner.temp }}/agent-gate/empty
+          CLAUDE_WORKING_DIR: ${{ runner.temp }}/agent-gate-empty
           CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1"
 
       # 3. finish judges what the classifier step gave, runs the rules again and applies the outcome.
@@ -174,6 +174,9 @@ jobs:
           GATE_REPO_OWNER: ${{ github.repository_owner }}
           LEGACY_RESULT: ${{ steps.legacy.outcome }}
           GATE_STATE: ${{ runner.temp }}/agent-gate
+          # What prepare asked, from its step output. The classifier step can't change it, and finish
+          # refuses a state that disagrees with it.
+          GATE_CLASSIFY_ASKED: ${{ steps.prepare.outputs.classify }}
           GATE_CLASSIFIER_OUTCOME: ${{ steps.classify.outcome }}
           GATE_CLASSIFIER_OUTPUT: ${{ steps.classify.outputs.structured_output }}
           GATE_CLASSIFIER_LOG: ${{ steps.classify.outputs.execution_file }}

@@ -11,8 +11,14 @@
 #   GATE_EVENT_ACTION, GATE_EVENT_LABEL, GATE_EVENT_SENDER, GATE_REPO_OWNER, PR_HEAD_SHA
 #   LEGACY_RESULT     what the old gate decided, as text; used only in report-only mode
 #   GATE_STATE        the folder the halves share; default $RUNNER_TEMP/agent-gate. prepare makes it
-#                     (mode 700, so it must not exist yet), and finish reads it.
-# prepare also needs GITHUB_OUTPUT. finish also takes what the classifier step gave:
+#                     (mode 700, so it must not exist yet), and finish reads it. prepare also makes
+#                     <GATE_STATE>-empty (mode 700), the folder the model works in. It sits beside the
+#                     state folder, not in it, so a model with a tool that could write still could not
+#                     reach the state. One that is there already must be empty.
+# prepare also needs GITHUB_OUTPUT. finish also takes what prepare told the workflow, which the
+# classifier step can't rewrite, and what the classifier step gave:
+#   GATE_CLASSIFY_ASKED       prepare's classify output. The state's "ready" is "action" exactly when
+#                             this is "true"; any other pair is an unreadable state.
 #   GATE_CLASSIFIER_OUTCOME   the step's outcome: success, failure, cancelled, skipped, or empty
 #   GATE_CLASSIFIER_OUTPUT    its structured_output
 #   GATE_CLASSIFIER_LOG       its execution_file, the path of the session's messages
@@ -21,7 +27,7 @@
 # builds the input for exactly the paths they named from the file list the facts were built from. It
 # keeps everything finish needs in the state folder, and writes two step outputs: classify=true|false,
 # and, when true, claude_args, the flags for the action. The prompt is <state>/prompt.txt, and
-# <state>/empty is an empty folder for the model to work in. prepare applies nothing.
+# <state>-empty is an empty folder for the model to work in. prepare applies nothing.
 # The classifier step runs only when classify=true.
 # finish takes the step's answer, adds it to the facts and runs the rules again. The PR is read once,
 # in prepare, so every step judges the same snapshot, and only the last outcome is applied.
@@ -75,7 +81,14 @@ prepare() {
   [[ -n ${GITHUB_OUTPUT:-} ]] || { failure="GITHUB_OUTPUT is not set"; return 1; }
   # A folder that is there already may hold the state of another run, so it is not used.
   [[ ! -e $state && ! -L $state ]] || { failure="the state folder $state already exists"; return 1; }
-  mkdir -m 700 "$state" && mkdir "$state/empty" || { failure="can't make the state folder $state"; return 1; }
+  mkdir -m 700 "$state" || { failure="can't make the state folder $state"; return 1; }
+  # The model's folder is beside the state, not in it. One that is there must be a real, empty folder.
+  if [[ -L $state-empty ]]; then
+    failure="the folder $state-empty is a link"; return 1
+  elif [[ -e $state-empty ]] && ! { [[ -d $state-empty ]] && [[ -z $(ls -A "$state-empty" 2>/dev/null) ]]; }; then
+    failure="the folder $state-empty is there already and is not empty"; return 1
+  fi
+  [[ -d $state-empty ]] || mkdir -m 700 "$state-empty" || { failure="can't make the folder $state-empty"; return 1; }
 
   "$dir/gather" "$REPO" "$PR" --save-files "$state/files.json" >"$state/facts.json" 2>"$tmp/err" \
     || { failure="gather failed: $(first_line "$tmp/err")"; return 1; }
@@ -155,7 +168,7 @@ action_answer() {
         and ([.[0][] | select(type == "object" and .type == "system" and .subtype == "init")] as $init
              | ($init | length) == 1
                and ($init[0].tools | type == "array" and all(.[]; . == "StructuredOutput"))
-               and ($init[0].mcp_servers // [] | type == "array" and length == 0))' "$log" >/dev/null 2>&1; then
+               and ($init[0] | (has("mcp_servers") | not) or .mcp_servers == null or .mcp_servers == []))' "$log" >/dev/null 2>&1; then
     printf '%s\n' "$out"
   else
     error_answer "the classifier's log did not show a run with no tools"
@@ -179,6 +192,11 @@ finish() {
     none | stored | action) ;;
     *) failure="the state in $state is unreadable"; return 1 ;;
   esac
+  # What prepare told the workflow must match the state. The state is a folder the model's run might have
+  # touched, the workflow's step output is not.
+  if [[ $ready == action && ${GATE_CLASSIFY_ASKED:-} != true ]] || [[ $ready != action && ${GATE_CLASSIFY_ASKED:-} == true ]]; then
+    failure="the state in $state is unreadable: it disagrees with what the workflow says prepare asked"; return 1
+  fi
   [[ -f $state/facts.json && -f $state/outcome.json ]] || { failure="the state in $state is unreadable"; return 1; }
 
   if [[ $ready == none ]]; then

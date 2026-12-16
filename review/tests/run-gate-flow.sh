@@ -20,7 +20,7 @@ trap 'rm -rf "$tmp"' EXIT
 unset AGENT_GATE_MODE AGENT_AUTOMERGE AGENT_GATE_MODEL GATE_EVENT_ACTION GATE_EVENT_LABEL GATE_EVENT_SENDER \
   GATE_REPO_OWNER PR_HEAD_SHA LEGACY_RESULT GATE_CLAUDE GATE_CLASSIFY_TIMEOUT CLAUDE_CODE_OAUTH_TOKEN STUB_CLAUDE \
   STUB_FAIL STUB_NOT_FOUND STUB_LABEL_GONE GATE_STATE GITHUB_OUTPUT RUNNER_TEMP GATE_CLASSIFIER_OUTCOME \
-  GATE_CLASSIFIER_OUTPUT GATE_CLASSIFIER_LOG ACT_OUTCOME ACT_OUTPUT ACT_LOG
+  GATE_CLASSIFIER_OUTPUT GATE_CLASSIFIER_LOG GATE_CLASSIFY_ASKED ACT_OUTCOME ACT_OUTPUT ACT_LOG ACT_ASKED
 
 fail=0; n=0
 bad() { fail=$((fail + 1)); printf 'FAIL  %s\n' "$1"; }
@@ -56,6 +56,9 @@ make_log() {
     twoinit)     printf '[%s,"tools":["StructuredOutput"],"mcp_servers":[]},%s,"tools":["StructuredOutput"],"mcp_servers":[]},%s]\n' "$init" "$init" "$result" ;;
     tool)        printf '[%s,"tools":["StructuredOutput","Bash"],"mcp_servers":[]},%s]\n' "$init" "$result" ;;
     tools-gone)  printf '[%s,"mcp_servers":[]},%s]\n' "$init" "$result" ;;
+    mcp-null)    printf '[%s,"tools":["StructuredOutput"],"mcp_servers":null},%s]\n' "$init" "$result" ;;
+    mcp-false)   printf '[%s,"tools":["StructuredOutput"],"mcp_servers":false},%s]\n' "$init" "$result" ;;
+    mcp-zero)    printf '[%s,"tools":["StructuredOutput"],"mcp_servers":0},%s]\n' "$init" "$result" ;;
     mcp)         printf '[%s,"tools":["StructuredOutput"],"mcp_servers":[{"name":"x","status":"connected"}]},%s]\n' "$init" "$result" ;;
     *)           echo "make_log: unknown kind $2" >&2; return 1 ;;
   esac >"$f"
@@ -66,14 +69,15 @@ make_log() {
 # claude from the empty folder with the token and no GitHub token, and ends in success when a structured
 # output comes back, else failure. It sets $act_outcome, $act_output and $act_log for finish.
 # ACT_OUTCOME, ACT_OUTPUT and ACT_LOG, when set (even to empty), replace them, so a test decides what
-# the step gave finish. ACT_LOG is a kind for make_log.
+# the step gave finish. ACT_LOG is a kind for make_log. ACT_ASKED, when set, replaces the classify output of
+# prepare that the workflow hands finish as GATE_CLASSIFY_ASKED.
 run_action() {
   local c=$1 args res arc=0
   act_outcome=skipped act_output='' act_log=''
   if grep -qx 'classify=true' "$c/gh_output"; then
     : >"$c/action.ran"
     args=$(sed -n 's/^claude_args=//p' "$c/gh_output")
-    res=$(cd "$c/state/empty" && env -u GH_TOKEN -u GITHUB_TOKEN STUB_DIR="$c" STUB_TOKEN="$tok" CLAUDE_CODE_OAUTH_TOKEN="$tok" \
+    res=$(cd "$c/state-empty" && env -u GH_TOKEN -u GITHUB_TOKEN STUB_DIR="$c" STUB_TOKEN="$tok" CLAUDE_CODE_OAUTH_TOKEN="$tok" \
             CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 bash -c 's=$2 in=$3; eval "set -- $1"; exec "$s" -p "$@" --output-format json <"$in"' \
             _ "$args" "$stub" "$c/state/prompt.txt" 2>>"$c/err") || arc=$?
     if (( arc == 0 )) && act_output=$(printf '%s' "$res" |
@@ -84,6 +88,8 @@ run_action() {
     fi
     act_log=$(make_log "$c" good)
   fi
+  act_asked=$(sed -n 's/^classify=//p' "$c/gh_output" | tail -n 1)
+  [[ -z ${ACT_ASKED+x} ]] || act_asked=$ACT_ASKED
   [[ -z ${ACT_OUTCOME+x} ]] || act_outcome=$ACT_OUTCOME
   [[ -z ${ACT_OUTPUT+x} ]] || act_output=$ACT_OUTPUT
   if [[ -n ${ACT_LOG+x} ]]; then act_log=$(make_log "$c" "$ACT_LOG"); fi
@@ -107,7 +113,7 @@ run_flow() {
   if (( enforce && rc != 0 )); then return 0; fi
   rc=0
   run_action "$c"
-  flow_env "$c" GATE_CLASSIFIER_OUTCOME="$act_outcome" GATE_CLASSIFIER_OUTPUT="$act_output" GATE_CLASSIFIER_LOG="$act_log" "$@" \
+  flow_env "$c" GATE_CLASSIFY_ASKED="$act_asked" GATE_CLASSIFIER_OUTCOME="$act_outcome" GATE_CLASSIFIER_OUTPUT="$act_output" GATE_CLASSIFIER_LOG="$act_log" "$@" \
     "${flow_script:-$run}" finish >>"$c/out" 2>>"$c/err" || rc=$?
 }
 # run_half <case> <prepare|finish> [VAR=value ...]: one half alone, with the environment of the step.
@@ -586,6 +592,7 @@ seen_flow() {
   want_rc "report-only, $name" "$c" 0
   check "report-only, $name: the answer is an error with the fixed reason" jq -e --arg r "$reason" '. == {answer: "error", reason: $r}' "$c/gate-copy/answer.seen"
   check "report-only, $name: the comment says the new rules would have flagged it" grep -qF 'owner (classifier-failed)' <(comment_text "$c")
+  check_not "report-only, $name: nothing the model said is in an output or the comment" grep -rqF LEAKME "$c/out" "$c/err" "$c/gate-copy/answer.seen" <(comment_text "$c")
   check_not "report-only, $name: no label call" grep -q 'issues/7/labels' "$c/log"
 }
 good_out='{"answer":"no","reason":"LEAKME"}'
@@ -617,6 +624,8 @@ ACT_OUTCOME=success ACT_OUTPUT=$good_out ACT_LOG=twoinit seen_flow "success, the
 ACT_OUTCOME=success ACT_OUTPUT=$good_out ACT_LOG=tool seen_flow "success, a tool besides StructuredOutput" "$nolog"
 ACT_OUTCOME=success ACT_OUTPUT=$good_out ACT_LOG=tools-gone seen_flow "success, the init message has no tools list" "$nolog"
 ACT_OUTCOME=success ACT_OUTPUT=$good_out ACT_LOG=mcp seen_flow "success, an MCP server is listed" "$nolog"
+ACT_OUTCOME=success ACT_OUTPUT=$good_out ACT_LOG=mcp-false seen_flow "success, mcp_servers is false" "$nolog"
+ACT_OUTCOME=success ACT_OUTPUT=$good_out ACT_LOG=mcp-zero seen_flow "success, mcp_servers is 0" "$nolog"
 # The stand-in's own failures, with the fake claude: no structured output, an error result, bad JSON, a failed call.
 for a in garbage nostruct iserror exit1 twodocs junk; do
   STUB_CLAUDE=$a seen_flow "the fake model's mode $a" "$nostep"
@@ -640,7 +649,7 @@ good_run() { # good_run <name> <answer> <log kind> <enforce rc>
     check "enforce, answer $2, log $3: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
   fi
 }
-for kind in good tools-empty no-mcp-key; do
+for kind in good tools-empty no-mcp-key mcp-null; do
   good_run x no "$kind" 0
   good_run x yes "$kind" 1
   good_run x unsure "$kind" 1
@@ -706,7 +715,9 @@ check "prepare: claude_args is what classify --args prints" bash -c '[[ $(sed -n
 check "prepare: the prompt file is the prompt, then the input" bash -c '{ cat "$1/classify-prompt.md"; cat "$2/state/input.md"; } | cmp -s - "$2/state/prompt.txt"' _ "$GATE" "$c"
 check "prepare: the prompt holds the three files" test "$(count_blocks "$c/state/prompt.txt")" -eq 3
 check "prepare: the state folder is private" bash -c '[[ $(ls -ld "$1" | cut -c1-10) == drwx------ ]]' _ "$c/state"
-check "prepare: the empty folder is empty" bash -c '[[ -d $1/empty && -z $(ls -A "$1/empty") ]]' _ "$c/state"
+check "prepare: the empty folder is empty" bash -c '[[ -d $1-empty && -z $(ls -A "$1-empty") ]]' _ "$c/state"
+check "prepare: the empty folder is private" bash -c '[[ $(ls -ld "$1-empty" | cut -c1-10) == drwx------ ]]' _ "$c/state"
+check "prepare: the empty folder is outside the state folder" test ! -e "$c/state/empty"
 check "the action stand-in ran, with the empty folder as its working folder" grep -qx 'cwd-empty yes' "$c/claude.args"
 check "the action stand-in had CLAUDE.md files off" grep -qx 'disable-mds 1' "$c/claude.args"
 check "the action stand-in had no GitHub token" grep -qx 'gh-token ' "$c/claude.args"
@@ -743,6 +754,51 @@ c=$(new_case); plain_pr "$c"
 run_half "$c" finish GATE_STATE=
 want_rc "finish, no state folder, report-only" "$c" 0
 check "finish, no state folder, report-only: the gate-error comment" grep -q 'hit an error' <(comment_text "$c")
+# The folder the model works in is <state>-empty, made by prepare. One that is there and not empty is refused.
+c=$(new_case); plain_pr "$c"; mkdir "$c/state-empty"; : >"$c/state-empty/leftover"
+run_flow "$c" AGENT_GATE_MODE=enforce
+want_rc "enforce, the model's folder is not empty" "$c" 2
+check "enforce, the model's folder is not empty: says why" grep -q 'state-empty' "$c/err"
+check_not "enforce, the model's folder is not empty: the action stand-in did not run" test -e "$c/action.ran"
+c=$(new_case); plain_pr "$c"; mkdir "$c/state-empty"; : >"$c/state-empty/leftover"
+run_flow "$c"
+want_rc "report-only, the model's folder is not empty" "$c" 0
+check "report-only, the model's folder is not empty: the gate-error comment" grep -q 'hit an error' <(comment_text "$c")
+check_not "report-only, the model's folder is not empty: the action stand-in did not run" test -e "$c/action.ran"
+c=$(new_case); plain_pr "$c"; mkdir "$c/state-empty"
+STUB_CLAUDE=no run_flow "$c" AGENT_GATE_MODE=enforce
+want_rc "enforce, the model's folder is there but empty" "$c" 0
+c=$(new_case); plain_pr "$c"; mkdir "$c/elsewhere"; ln -s "$c/elsewhere" "$c/state-empty"
+run_flow "$c" AGENT_GATE_MODE=enforce
+want_rc "enforce, the model's folder is a symlink" "$c" 2
+
+# finish and the workflow's own record of what prepare asked (GATE_CLASSIFY_ASKED, a step output the classifier
+# step can't rewrite) must agree with the state: "action" exactly when it is "true".
+# Either way, the state is unreadable: enforce exits 2 and applies nothing, report-only writes the gate-error comment.
+for asked in '' false TRUE yes 1 ' true'; do
+  for mode in enforce report; do
+    c=$(new_case); plain_pr "$c"; m=(); [[ $mode == enforce ]] && m=(AGENT_GATE_MODE=enforce)
+    ACT_ASKED=$asked ACT_OUTCOME=success ACT_OUTPUT='{"answer":"no","reason":"r"}' ACT_LOG=good run_flow "$c" "${m[@]+"${m[@]}"}"
+    if [[ $mode == enforce ]]; then want_rc "$mode, state action but asked '$asked'" "$c" 2; else want_rc "$mode, state action but asked '$asked'" "$c" 0; fi
+    check_not "$mode, state action but asked '$asked': no write to GitHub except a gate-error comment" bash -c 'grep -E "^(PATCH|DELETE) |labels" "$1/log"' _ "$c"
+    if [[ $mode == report ]]; then check "report-only, state action but asked '$asked': the gate-error comment" grep -q 'hit an error' <(comment_text "$c")
+    else check_not "enforce, state action but asked '$asked': nothing written" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"; fi
+  done
+done
+# The state says no classifier was needed (rules flagged it, or the answer is stored), but the workflow says it asked.
+for kind in none stored; do
+  for mode in enforce report; do
+    c=$(new_case); m=(); [[ $mode == enforce ]] && m=(AGENT_GATE_MODE=enforce)
+    if [[ $kind == stored ]]; then plain_pr "$c"; m+=(AGENT_GATE_MODEL='bad model'); fi
+    ACT_ASKED=true ACT_OUTCOME=success ACT_OUTPUT='{"answer":"no","reason":"r"}' ACT_LOG=good run_flow "$c" ${m[@]+"${m[@]}"}
+    if [[ $mode == enforce ]]; then want_rc "$mode, state $kind but asked true" "$c" 2; else want_rc "$mode, state $kind but asked true" "$c" 0; fi
+    if [[ $mode == report ]]; then check "report-only, state $kind but asked true: the gate-error comment" grep -q 'hit an error' <(comment_text "$c")
+    else check_not "enforce, state $kind but asked true: nothing written" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"; fi
+    check "$mode, state $kind but asked true: the run says the state is unreadable" grep -q 'unreadable' "$c/err"
+  done
+done
+# Agreement is not an error: asked empty or false with state none or stored is the normal run (covered above).
+
 # A state folder that is already there is not trusted: prepare refuses it and finish reports that.
 c=$(new_case); plain_pr "$c"; mkdir "$c/state"; printf none >"$c/state/ready"; cp "$c/pr.json" "$c/state/outcome.json"
 run_flow "$c" AGENT_GATE_MODE=enforce
@@ -798,7 +854,7 @@ check "workflow: the classifier step runs only when prepare asked for it" grep -
 check "workflow: the classifier step has the token as an input" grep -qxF '          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}' "$tmp/step-classify"
 check "workflow: the classifier step reads the prompt file from the state folder" grep -qxF '          prompt_file: ${{ runner.temp }}/agent-gate/prompt.txt' "$tmp/step-classify"
 check "workflow: the classifier step takes prepare's flags" grep -qxF '          claude_args: ${{ steps.prepare.outputs.claude_args }}' "$tmp/step-classify"
-check "workflow: the classifier step works in the empty folder" grep -qxF '          CLAUDE_WORKING_DIR: ${{ runner.temp }}/agent-gate/empty' "$tmp/step-classify"
+check "workflow: the classifier step works in an empty folder outside the state folder" grep -qxF '          CLAUDE_WORKING_DIR: ${{ runner.temp }}/agent-gate-empty' "$tmp/step-classify"
 check "workflow: the classifier step has CLAUDE.md files off" grep -qxF '          CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1"' "$tmp/step-classify"
 check_not "workflow: the classifier step has no GitHub token" grep -Eqi 'GH_TOKEN|GITHUB_TOKEN|github\.token' "$tmp/step-classify"
 check "workflow: the model token is named once, in the classifier step" test "$(grep -c 'secrets.CLAUDE_CODE_OAUTH_TOKEN' "$wf")" -eq 1
@@ -806,6 +862,7 @@ check_not "workflow: prepare and finish have no model token in their environment
 check "workflow: prepare calls run prepare" grep -qxF '        run: .github/agent-gate/run prepare' "$tmp/step-prepare"
 check "workflow: finish calls run finish" grep -qxF '        run: .github/agent-gate/run finish' "$tmp/step-gate"
 check "workflow: prepare and finish share the state folder" bash -c 'grep -qxF "          GATE_STATE: \${{ runner.temp }}/agent-gate" "$1" && grep -qxF "          GATE_STATE: \${{ runner.temp }}/agent-gate" "$2"' _ "$tmp/step-prepare" "$tmp/step-gate"
+check "workflow: finish gets what prepare asked, as a step output" grep -qxF "          GATE_CLASSIFY_ASKED: \${{ steps.prepare.outputs.classify }}" "$tmp/step-gate"
 for v in OUTCOME:outcome OUTPUT:outputs.structured_output LOG:outputs.execution_file; do
   check "workflow: finish gets GATE_CLASSIFIER_${v%%:*}" grep -qxF "          GATE_CLASSIFIER_${v%%:*}: \${{ steps.classify.${v#*:} }}" "$tmp/step-gate"
 done
@@ -816,7 +873,10 @@ check_not "workflow: no npx" grep -q 'npx' "$wf"
 check_not "workflow: no npx in the gate folder" grep -rq 'npx' "$GATE"
 check "workflow: the classifier step comes between prepare and finish" bash -c '
   [[ $(grep -n "^        id: " "$1" | sed "s/.*id: //" | grep -E "^(prepare|classify|gate)$" | paste -sd, -) == prepare,classify,gate ]]' _ "$wf"
-# The old inline step is byte for byte what it was.
+# The old inline step is byte for byte what it was. The hash pins this branch's copy of the step, which has
+# three lines (id, if, continue-on-error) that origin/dev's does not. The comparison with origin/dev's script
+# below runs only where that ref exists, so not in CI's shallow checkout. Both checks go when the old gate is
+# retired, together with the old step.
 sha256() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi; }
 old_step() { awk '/^      - name: Decide whether the owner must sign off/ { on = 1 } on && /^      (# |- )/ && !/Decide whether/ { exit } on { print }' "$wf"; }
 n=$((n + 1)); [[ $(old_step | sha256 | cut -d' ' -f1) == e0d8bc9c708d4a6f0df2ac36e22d820f2387e6b1b87be5878c6dc9c579f84616 ]] \
