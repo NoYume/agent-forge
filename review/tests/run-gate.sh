@@ -93,6 +93,48 @@ if [[ $after_heading != '(no text diff)' ]]; then
 fi
 echo "$((cn - cfail)) of $cn classifier input checks pass"
 
+# classify --args prints the flags the workflow gives the official action; common.jq's classifier_answer is
+# the one test of a model's answer, used by classify and by run finish. Neither calls a model.
+kfail=0; kn=0
+kbad() { kfail=$((kfail + 1)); printf 'FAIL  classify: %s\n' "$1"; }
+kdir=$(dirname "$gate")
+kn=$((kn + 1))
+if ! "$kdir/classify" --args claude-sonnet-5-5 >"$tmp/args.txt" 2>/dev/null || [[ $(wc -l <"$tmp/args.txt" | tr -d ' ') -ne 1 ]] ||
+   [[ $(cat "$tmp/args.txt") != "--model claude-sonnet-5-5 --tools StructuredOutput --disallowedTools \"mcp__*\" --strict-mcp-config --setting-sources project --disable-slash-commands --no-session-persistence --json-schema '$(jq -c . "$kdir/classify-schema.json")'" ]]; then
+  kbad "--args for a good model is not the documented one-line string"
+fi
+for m in '' -p 'a b' 'a;b' '$(x)'; do
+  kn=$((kn + 1))
+  rc=0; "$kdir/classify" --args "$m" >"$tmp/args.txt" 2>/dev/null || rc=$?
+  { (( rc == 3 )) && [[ ! -s $tmp/args.txt ]]; } || kbad "--args for the model '$m' exited $rc or printed something, want exit 3 and nothing"
+done
+kn=$((kn + 1))
+# A command line with no claude on the PATH is an error answer, not a download.
+printf 'x\n' >"$tmp/in.md"; mkdir "$tmp/nobin"; ln -s "$(command -v jq)" "$tmp/nobin/jq"
+if ! env -u GATE_CLAUDE PATH="$tmp/nobin:/usr/bin:/bin" "$kdir/classify" "$tmp/in.md" m >"$tmp/ans.json" 2>/dev/null ||
+   [[ $(jq -c . "$tmp/ans.json") != '{"answer":"error","reason":"claude is not installed"}' ]]; then
+  kbad "no claude on the PATH is not the error answer 'claude is not installed'"
+fi
+while IFS='|' read -r input want; do
+  kn=$((kn + 1))
+  got=$(printf '%s' "$input" | jq -L "$kdir" -c 'include "common"; classifier_answer' 2>/dev/null || true)
+  [[ $got == "$want" ]] || kbad "classifier_answer of $input gave '$got', want '$want'"
+done <<'CASES'
+{"answer":"no","reason":"r"}|{"answer":"no","reason":"r"}
+{"answer":"yes","reason":""}|{"answer":"yes","reason":""}
+{"answer":"unsure","reason":"r","extra":1}|{"answer":"unsure","reason":"r"}
+{"answer":"maybe","reason":"r"}|
+{"answer":"No","reason":"r"}|
+{"answer":"no"}|
+{"answer":"no","reason":null}|
+{"answer":"no","reason":["r"]}|
+{"answer":["no"],"reason":"r"}|
+["no"]|
+"no"|
+null|
+CASES
+echo "$((kn - kfail)) of $kn classify checks pass"
+
 # digest.jq: the comment on a PR into the default branch. It needs -L <agent-gate folder> for common.jq.
 # The first case is digest-case.json; the rest check one thing each with a few lines of input.
 dfail=0; dn=0
@@ -809,4 +851,4 @@ check "apply: the label on the second page is removed" grep -qx 'DELETE repos/o/
 unset PR_HEAD_SHA
 
 echo "$((an - afail)) of $an gather and apply checks pass"
-(( fail == 0 && wfail == 0 && cfail == 0 && dfail == 0 && afail == 0 ))
+(( fail == 0 && wfail == 0 && cfail == 0 && kfail == 0 && dfail == 0 && afail == 0 ))

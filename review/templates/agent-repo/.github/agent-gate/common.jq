@@ -23,3 +23,10 @@ def marker:
   first_line as $line
   | if ($line | startswith("<!-- agent-gate ") and endswith(" -->"))
     then ($line | .[16:-4] | try fromjson catch null) else null end;
+
+# The classifier's answer, as the gate accepts it: an object whose "answer" is yes, no or unsure and
+# whose "reason" is a string. It gives {answer, reason}, or nothing for anything else. classify (for the
+# local call) and run (for the action's output) both use it, so the two accept the same answers.
+def classifier_answer:
+  select(type == "object" and (.answer | IN("yes", "no", "unsure")) and (.reason | type) == "string")
+  | {answer, reason};

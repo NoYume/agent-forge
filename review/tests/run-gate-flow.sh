@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Tests for the gate's flow: classify (the one model call), run (the whole flow the workflow calls)
-# and gate-replay's use of classify. Nothing here talks to GitHub or to a model: gh is the stub in
-# apply-cases/bin, and the model is flow-cases/claude, reached through GATE_CLAUDE.
+# Tests for the gate's flow: classify (the local model call and the flags it hands the action), run
+# (the two halves the workflow calls around the classifier step) and gate-replay's use of classify.
+# Nothing here talks to GitHub or to a model: gh is the stub in apply-cases/bin, and the model is
+# flow-cases/claude. The classifier step of the workflow is a stand-in in run_action below.
 # GATE picks the folder under test; the default is the copy in this checkout.
 set -euo pipefail
 
@@ -18,7 +19,8 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 unset AGENT_GATE_MODE AGENT_AUTOMERGE AGENT_GATE_MODEL GATE_EVENT_ACTION GATE_EVENT_LABEL GATE_EVENT_SENDER \
   GATE_REPO_OWNER PR_HEAD_SHA LEGACY_RESULT GATE_CLAUDE GATE_CLASSIFY_TIMEOUT CLAUDE_CODE_OAUTH_TOKEN STUB_CLAUDE \
-  STUB_FAIL STUB_NOT_FOUND STUB_LABEL_GONE
+  STUB_FAIL STUB_NOT_FOUND STUB_LABEL_GONE GATE_STATE GITHUB_OUTPUT RUNNER_TEMP GATE_CLASSIFIER_OUTCOME \
+  GATE_CLASSIFIER_OUTPUT GATE_CLASSIFIER_LOG ACT_OUTCOME ACT_OUTPUT ACT_LOG
 
 fail=0; n=0
 bad() { fail=$((fail + 1)); printf 'FAIL  %s\n' "$1"; }
@@ -37,12 +39,82 @@ writes() { grep -cE '^(POST|PATCH|DELETE) ' "$1/log" 2>/dev/null || true; }
 claude_calls() { if [[ -f $1/claude.calls ]]; then wc -l <"$1/claude.calls" | tr -d ' '; else echo 0; fi; }
 count_blocks() { grep -c '^### ' "$1" || true; }
 
-# run_flow <case> [VAR=value ...]: the workflow's step. Output goes to <case>/out and <case>/err.
+# make_log <case> <kind>: writes a stand-in for the action's execution_file and prints its path.
+make_log() {
+  local f=$1/exec.json init='{"type":"system","subtype":"init","model":"m"' result='{"type":"result","is_error":false}'
+  case $2 in
+    missing) printf '%s' "$1/no-such-log.json"; return ;;
+    empty)   return ;;
+  esac
+  case $2 in
+    good)        printf '[%s,"tools":["StructuredOutput"],"mcp_servers":[]},%s]\n' "$init" "$result" ;;
+    tools-empty) printf '[%s,"tools":[],"mcp_servers":[]},%s]\n' "$init" "$result" ;;
+    no-mcp-key)  printf '[%s,"tools":["StructuredOutput"]},%s]\n' "$init" "$result" ;;
+    notjson)     printf 'this is not json\n' ;;
+    notarray)    printf '%s\n' "$result" ;;
+    noinit)      printf '[%s]\n' "$result" ;;
+    twoinit)     printf '[%s,"tools":["StructuredOutput"],"mcp_servers":[]},%s,"tools":["StructuredOutput"],"mcp_servers":[]},%s]\n' "$init" "$init" "$result" ;;
+    tool)        printf '[%s,"tools":["StructuredOutput","Bash"],"mcp_servers":[]},%s]\n' "$init" "$result" ;;
+    tools-gone)  printf '[%s,"mcp_servers":[]},%s]\n' "$init" "$result" ;;
+    mcp)         printf '[%s,"tools":["StructuredOutput"],"mcp_servers":[{"name":"x","status":"connected"}]},%s]\n' "$init" "$result" ;;
+    *)           echo "make_log: unknown kind $2" >&2; return 1 ;;
+  esac >"$f"
+  printf '%s' "$f"
+}
+# run_action <case>: stands in for the workflow's classifier step. It runs only when prepare wrote
+# classify=true. Then it does what the action does: it reads claude_args as a shell would, runs the fake
+# claude from the empty folder with the token and no GitHub token, and ends in success when a structured
+# output comes back, else failure. It sets $act_outcome, $act_output and $act_log for finish.
+# ACT_OUTCOME, ACT_OUTPUT and ACT_LOG, when set (even to empty), replace them, so a test decides what
+# the step gave finish. ACT_LOG is a kind for make_log.
+run_action() {
+  local c=$1 args res arc=0
+  act_outcome=skipped act_output='' act_log=''
+  if grep -qx 'classify=true' "$c/gh_output"; then
+    : >"$c/action.ran"
+    args=$(sed -n 's/^claude_args=//p' "$c/gh_output")
+    res=$(cd "$c/state/empty" && env -u GH_TOKEN -u GITHUB_TOKEN STUB_DIR="$c" STUB_TOKEN="$tok" CLAUDE_CODE_OAUTH_TOKEN="$tok" \
+            CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 bash -c 's=$2 in=$3; eval "set -- $1"; exec "$s" -p "$@" --output-format json <"$in"' \
+            _ "$args" "$stub" "$c/state/prompt.txt" 2>>"$c/err") || arc=$?
+    if (( arc == 0 )) && act_output=$(printf '%s' "$res" |
+         jq -c -e -s 'select(length == 1) | .[0] | select(.is_error != true) | .structured_output | select(type == "object")' 2>/dev/null); then
+      act_outcome=success
+    else
+      act_outcome=failure act_output=''
+    fi
+    act_log=$(make_log "$c" good)
+  fi
+  [[ -z ${ACT_OUTCOME+x} ]] || act_outcome=$ACT_OUTCOME
+  [[ -z ${ACT_OUTPUT+x} ]] || act_output=$ACT_OUTPUT
+  if [[ -n ${ACT_LOG+x} ]]; then act_log=$(make_log "$c" "$ACT_LOG"); fi
+  return 0
+}
+# flow_env <case> [VAR=value ...]: the environment of the workflow's prepare and finish steps.
+# The model token is not in it: only the classifier step has it.
+flow_env() {
+  local c=$1; shift
+  env PATH="$fx/bin:$PATH" STUB_DIR="$c" GH_TOKEN="$ghtok" REPO=o/r PR=7 PR_HEAD_SHA=abc123 GATE_REPO_OWNER=owner \
+    LEGACY_RESULT=success AGENT_GATE_MODEL=test-model GATE_STATE="$c/state" GITHUB_OUTPUT="$c/gh_output" "$@"
+}
+# run_flow <case> [VAR=value ...]: what the workflow does, in order: run prepare, the classifier step, run finish.
+# Finish is skipped when prepare fails in enforce mode, as the workflow does. Output goes to <case>/out and
+# <case>/err, and $rc is finish's exit status (prepare's when finish was skipped).
 run_flow() {
-  local c=$1; shift; rc=0
-  env PATH="$fx/bin:$PATH" STUB_DIR="$c" STUB_TOKEN="$tok" GATE_CLAUDE="$stub" CLAUDE_CODE_OAUTH_TOKEN="$tok" \
-    GH_TOKEN="$ghtok" REPO=o/r PR=7 PR_HEAD_SHA=abc123 GATE_REPO_OWNER=owner LEGACY_RESULT=success \
-    AGENT_GATE_MODEL=test-model "$@" "${flow_script:-$run}" >"$c/out" 2>"$c/err" || rc=$?
+  local c=$1 a enforce=0; shift; rc=0
+  for a in "$@"; do [[ $a != AGENT_GATE_MODE=enforce ]] || enforce=1; done
+  : >"$c/gh_output"
+  flow_env "$c" "$@" "${flow_script:-$run}" prepare >"$c/out" 2>"$c/err" || rc=$?
+  if (( enforce && rc != 0 )); then return 0; fi
+  rc=0
+  run_action "$c"
+  flow_env "$c" GATE_CLASSIFIER_OUTCOME="$act_outcome" GATE_CLASSIFIER_OUTPUT="$act_output" GATE_CLASSIFIER_LOG="$act_log" "$@" \
+    "${flow_script:-$run}" finish >>"$c/out" 2>>"$c/err" || rc=$?
+}
+# run_half <case> <prepare|finish> [VAR=value ...]: one half alone, with the environment of the step.
+run_half() {
+  local c=$1 half=$2; shift 2; rc=0
+  : >"$c/gh_output"
+  flow_env "$c" "$@" "${flow_script:-$run}" "$half" >"$c/out" 2>"$c/err" || rc=$?
 }
 # run_classify <case> <input> <model> [VAR=value ...]
 run_classify() {
@@ -62,10 +134,10 @@ check "classify: prints exactly the answer and a reason" jq -e -s '. == [{answer
 check "classify: the model was called once" test "$(claude_calls "$c")" -eq 1
 check "classify: the prompt file, then the input" bash -c '
   { cat "$1"; cat "$2"; } | cmp -s - "$3"' _ "$GATE/classify-prompt.md" "$c/input.md" "$c/claude.in"
-want_args="-p --model test-model --tools '' --disallowedTools mcp__\\* --setting-sources project --strict-mcp-config --disable-slash-commands --no-session-persistence --output-format json --json-schema "
+want_args="-p --model test-model --tools StructuredOutput --disallowedTools mcp__\\* --strict-mcp-config --setting-sources project --disable-slash-commands --no-session-persistence --json-schema "
 got_args=$(grep '^arg ' "$c/claude.args" | sed 's/^arg //' | tr '\n' ' ' || true)
-n=$((n + 1)); [[ $got_args == "$want_args"* ]] || bad "classify: the flags are not the documented set: $got_args"
-check "classify: the schema is the schema file" bash -c '[[ $(cat "$1") == "$(cat "$2")" ]]' _ "$c/claude.schema" "$GATE/classify-schema.json"
+n=$((n + 1)); [[ $got_args == "$want_args"*"--output-format json " ]] || bad "classify: the flags are not the documented set: $got_args"
+check "classify: the schema is the schema file, compact" bash -c '[[ $(cat "$1") == "$(jq -c . "$2")" ]]' _ "$c/claude.schema" "$GATE/classify-schema.json"
 check "classify: run from an empty folder" grep -qx 'cwd-empty yes' "$c/claude.args"
 check "classify: CLAUDE.md files are off" grep -qx 'disable-mds 1' "$c/claude.args"
 
@@ -163,7 +235,7 @@ check "classify: the bad calls never reached the model" test "$(claude_calls "$c
 STUB_CLAUDE=no run_classify "$c" "$c/input.md" m GATE_CLASSIFY_TIMEOUT=abc
 check "classify: a bad timeout value falls back and still answers" answer_is "$c" no
 
-# Which command runs: GATE_CLAUDE, else claude on PATH, else the pinned npx call.
+# Which command runs: GATE_CLAUDE, else claude on PATH, else an error answer. There is no npx fallback.
 jqdir=$tmp/jqdir; mkdir "$jqdir"; ln -s "$(command -v jq)" "$jqdir/jq"
 fakes() { # fakes <dir> <name>...: stand-ins that log who they are and answer "no"
   local d=$1; shift; mkdir -p "$d"
@@ -177,11 +249,48 @@ c=$(new_case); printf 'x\n' >"$c/input.md"; fakes "$tmp/fb1" claude npx
 rc=0; env -u GATE_CLAUDE PATH="$tmp/fb1:$jqdir:/usr/bin:/bin" STUB_DIR="$c" CLAUDE_CODE_OAUTH_TOKEN="$tok" "$classify" "$c/input.md" m >"$c/out" 2>"$c/err" || rc=$?
 want_rc "classify: claude on PATH" "$c" 0
 check "classify: claude on PATH is used, not npx" grep -q '^claude -p --model m ' "$c/who"
+check_not "classify: npx is not called when claude is there" grep -q '^npx' "$c/who"
 c=$(new_case); printf 'x\n' >"$c/input.md"; fakes "$tmp/fb2" npx
 rc=0; env -u GATE_CLAUDE PATH="$tmp/fb2:$jqdir:/usr/bin:/bin" STUB_DIR="$c" CLAUDE_CODE_OAUTH_TOKEN="$tok" "$classify" "$c/input.md" m >"$c/out" 2>"$c/err" || rc=$?
-want_rc "classify: no claude, npx" "$c" 0
-check "classify: with no claude the pinned npx call runs" grep -q '^npx -y @anthropic-ai/claude-code@2.1.348 -p --model m ' "$c/who"
-check "classify: the npx call answers" answer_is "$c" no
+want_rc "classify: no claude, even with npx on PATH" "$c" 0
+check "classify: with no claude the answer is an error" answer_is "$c" error
+check "classify: with no claude the reason is fixed" jq -e -s '.[0].reason == "claude is not installed"' "$c/out"
+check_not "classify: npx is never called" test -e "$c/who"
+
+# classify --args <model>: the flags the workflow gives the action, from the same list as the local call.
+args_of() { # args_of <model>: the string on stdout, status in $rc
+  rc=0; "$classify" --args "$1" >"$tmp/args.out" 2>"$tmp/args.err" || rc=$?
+}
+args_of claude-sonnet-5-5
+n=$((n + 1)); (( rc == 0 )) || bad "classify --args: exit $rc, want 0"
+check "classify --args: one line" test "$(wc -l <"$tmp/args.out" | tr -d ' ')" -eq 1
+check "classify --args: starts with the model" grep -q '^--model claude-sonnet-5-5 ' "$tmp/args.out"
+check "classify --args: leaves one tool" grep -q -- ' --tools StructuredOutput ' "$tmp/args.out"
+check "classify --args: blocks MCP tools" grep -qF -- '--disallowedTools "mcp__*"' "$tmp/args.out"
+check "classify --args: strict MCP config" grep -q -- ' --strict-mcp-config ' "$tmp/args.out"
+check "classify --args: project settings only" grep -q -- ' --setting-sources project ' "$tmp/args.out"
+check "classify --args: no slash commands, no session saved" grep -q -- ' --disable-slash-commands --no-session-persistence ' "$tmp/args.out"
+check "classify --args: the schema, compact, between single quotes, at the end" bash -c '
+  [[ $(cat "$1") == *" --json-schema '"'"'$(jq -c . "$2")'"'"'" ]]' _ "$tmp/args.out" "$GATE/classify-schema.json"
+check_not "classify --args: no -p and no output format, the action adds its own" grep -qE -- ' (-p|--output-format) ' "$tmp/args.out"
+c=$(new_case); printf 'x\n' >"$c/input.md"
+STUB_CLAUDE=no run_classify "$c" "$c/input.md" test-model
+check "classify --args: the local call asks with the same flags, read as a shell reads them" bash -c '
+  seen=$2; eval "set -- $("$1" --args test-model)"
+  printf "arg %q\n" -p "$@" --output-format json | diff -q - <(grep "^arg " "$seen")' _ "$classify" "$c/claude.args"
+for badmodel in -p --model 'a b' 'a;b' .hidden '$(x)' "a'b" ''; do
+  args_of "$badmodel"
+  n=$((n + 1)); (( rc == 3 )) || bad "classify --args: model '$badmodel' exit $rc, want 3"
+  check_not "classify --args: model '$badmodel' prints nothing" test -s "$tmp/args.out"
+done
+rc=0; "$classify" --args >"$tmp/args.out" 2>/dev/null || rc=$?
+n=$((n + 1)); (( rc != 0 )) || bad "classify --args: no model exits 0"
+# A schema with a single quote can't be given to the action in quotes: refused, not mangled.
+c=$(new_case); cp -R "$GATE" "$c/gate-copy"
+jq '.properties.reason.description = "it'"'"'s"' "$GATE/classify-schema.json" >"$c/gate-copy/classify-schema.json"
+rc=0; "$c/gate-copy/classify" --args m >"$tmp/args.out" 2>/dev/null || rc=$?
+n=$((n + 1)); (( rc != 0 && rc != 3 )) || bad "classify --args: a schema with a single quote exit $rc, want a failure other than 3"
+check_not "classify --args: a schema with a single quote prints nothing" test -s "$tmp/args.out"
 
 # --- run: the flow, in report-only and enforce mode.
 # Report only, the happy path: the comment says so, no label is touched, exit 0, the old result is shown.
@@ -262,6 +371,11 @@ broken() { # broken <case> <name> <script body>: copy the gate folder and replac
         '[[ -e $d/gate.called ]] || { : >"$d/gate.called"; exec "$d/gate.real" "$@"; }' \
         '"$d/gate.real" "$@" | jq ".classify_paths = [\"other.ts\"]"' >"$d/gate"
     fi
+  elif [[ $2 == gather-spy ]]; then
+    # Keeps the answer that is added to the facts, so a test can read what finish decided.
+    mv "$d/gather" "$d/gather.real"
+    printf '%s\n' '#!/usr/bin/env bash' 'd=$(dirname "${BASH_SOURCE[0]}")' \
+      '[[ ${1:-} != --with-classifier ]] || cp "$3" "$d/answer.seen"' 'exec "$d/gather.real" "$@"' >"$d/gather"
   elif [[ $2 == gather-classify ]]; then
     mv "$d/gather" "$d/gather.real"
     printf '%s\n' '#!/usr/bin/env bash' 'for a in "$@"; do [[ $a == --classify-input ]] && { echo "gather: broken on purpose" >&2; exit 1; }; done' \
@@ -369,10 +483,12 @@ check "enforce flagged: awaiting-owner is added" jq -e '.labels == ["awaiting-ow
 check "enforce flagged: the model is not called" test "$(claude_calls "$c")" -eq 0
 check "enforce flagged: the comment tells the owner how to sign off" grep -q 'signoff-agent-pr 7' <(comment_text "$c")
 
-for a in no yes unsure maybe garbage nostruct iserror exit1 hang; do
+# The stand-in for the action runs the fake claude. A call that gives no structured output ends the
+# step in failure, and an answer the gate can't use ends in an error answer, so both are flagged.
+# (A call that runs too long is the step's timeout-minutes now; the local call's own watchdog is tested above.)
+for a in no yes unsure maybe garbage nostruct iserror exit1; do
   c=$(new_case); plain_pr "$c"
-  extra=(); [[ $a == hang ]] && extra=(GATE_CLASSIFY_TIMEOUT=1)
-  STUB_CLAUDE=$a run_flow "$c" AGENT_GATE_MODE=enforce "${extra[@]+"${extra[@]}"}"
+  STUB_CLAUDE=$a run_flow "$c" AGENT_GATE_MODE=enforce
   if [[ $a == no ]]; then
     want_rc "enforce, classifier $a" "$c" 0
     check_not "enforce, classifier $a: nothing flagged" grep -qx 'POST repos/o/r/issues/7/labels' "$c/log"
@@ -448,6 +564,270 @@ STUB_CLAUDE=yes run_flow "$c" AGENT_GATE_MODE=enforce GATE_EVENT_ACTION=labeled 
 want_rc "enforce, someone else adds the approved label" "$c" 1
 check "not the owner: the sign-off is dropped" grep -q 'sign-off dropped' <(comment_text "$c")
 
+# --- the split: run prepare, the classifier step, run finish.
+noanswer="the classifier gave no usable answer"
+nolog="the classifier's log did not show a run with no tools"
+nostep="the classifier step did not succeed"
+# seen_flow <name> <fixed reason> [VAR=value ...]: an unflagged PR through both modes, with a copy of the
+# gate folder that keeps the answer finish added to the facts. Every call must end flagged as a classifier
+# failure, with that answer: an error and the fixed reason, and nothing the model said anywhere.
+# ACT_* variables in front of the call set what the classifier step gave finish.
+seen_flow() {
+  local name=$1 reason=$2; shift 2
+  c=$(new_case); plain_pr "$c"; broken "$c" gather-spy
+  flow_script=$c/gate-copy/run run_flow "$c" AGENT_GATE_MODE=enforce "$@"
+  want_rc "enforce, $name" "$c" 1
+  check "enforce, $name: the answer is an error with the fixed reason" jq -e --arg r "$reason" '. == {answer: "error", reason: $r}' "$c/gate-copy/answer.seen"
+  check "enforce, $name: flagged as a classifier failure" grep -q 'classifier-failed' <(comment_text "$c")
+  check "enforce, $name: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
+  check_not "enforce, $name: nothing the model said is in an output" grep -rqF LEAKME "$c/out" "$c/err" "$c/gate-copy/answer.seen"
+  c=$(new_case); plain_pr "$c"; broken "$c" gather-spy
+  flow_script=$c/gate-copy/run run_flow "$c" "$@"
+  want_rc "report-only, $name" "$c" 0
+  check "report-only, $name: the answer is an error with the fixed reason" jq -e --arg r "$reason" '. == {answer: "error", reason: $r}' "$c/gate-copy/answer.seen"
+  check "report-only, $name: the comment says the new rules would have flagged it" grep -qF 'owner (classifier-failed)' <(comment_text "$c")
+  check_not "report-only, $name: no label call" grep -q 'issues/7/labels' "$c/log"
+}
+good_out='{"answer":"no","reason":"LEAKME"}'
+# The step ended any way but success: whatever it printed is ignored.
+ACT_OUTCOME=failure ACT_OUTPUT=$good_out seen_flow "step outcome failure" "$nostep"
+ACT_OUTCOME=cancelled ACT_OUTPUT=$good_out seen_flow "step outcome cancelled" "$nostep"
+ACT_OUTCOME=skipped ACT_OUTPUT=$good_out seen_flow "step outcome skipped while the classifier was needed" "$nostep"
+ACT_OUTCOME= ACT_OUTPUT=$good_out seen_flow "step outcome empty" "$nostep"
+ACT_OUTCOME=Success ACT_OUTPUT=$good_out seen_flow "step outcome Success is not success" "$nostep"
+ACT_OUTCOME='success ' ACT_OUTPUT=$good_out seen_flow "step outcome 'success ' is not success" "$nostep"
+# The step succeeded, but what it gave is not one usable answer.
+ACT_OUTCOME=success ACT_OUTPUT= seen_flow "success, empty output" "$noanswer"
+ACT_OUTCOME=success ACT_OUTPUT='{"answer":"no","reason":"LEAKME"} {"answer":"no","reason":"LEAKME"}' seen_flow "success, two JSON documents" "$noanswer"
+ACT_OUTCOME=success ACT_OUTPUT='{"answer":"no","reason":"LEAKME"} junk' seen_flow "success, an answer then junk" "$noanswer"
+ACT_OUTCOME=success ACT_OUTPUT='{"answer":"maybe","reason":"LEAKME"}' seen_flow "success, an answer outside the three" "$noanswer"
+ACT_OUTCOME=success ACT_OUTPUT='{"answer":"No","reason":"LEAKME"}' seen_flow "success, an answer in the wrong case" "$noanswer"
+ACT_OUTCOME=success ACT_OUTPUT='{"answer":"no","reason":["LEAKME"]}' seen_flow "success, a reason that is not a string" "$noanswer"
+ACT_OUTCOME=success ACT_OUTPUT='{"answer":"no"}' seen_flow "success, no reason" "$noanswer"
+ACT_OUTCOME=success ACT_OUTPUT='["LEAKME"]' seen_flow "success, a list" "$noanswer"
+ACT_OUTCOME=success ACT_OUTPUT='"LEAKME"' seen_flow "success, a string" "$noanswer"
+ACT_OUTCOME=success ACT_OUTPUT='LEAKME is not json' seen_flow "success, text that is not JSON" "$noanswer"
+# The output is fine, but the log doesn't show a run with no tools.
+ACT_OUTCOME=success ACT_OUTPUT=$good_out ACT_LOG=missing seen_flow "success, the log is missing" "$nolog"
+ACT_OUTCOME=success ACT_OUTPUT=$good_out ACT_LOG=empty seen_flow "success, no log path" "$nolog"
+ACT_OUTCOME=success ACT_OUTPUT=$good_out ACT_LOG=notjson seen_flow "success, the log is not JSON" "$nolog"
+ACT_OUTCOME=success ACT_OUTPUT=$good_out ACT_LOG=notarray seen_flow "success, the log is not a list" "$nolog"
+ACT_OUTCOME=success ACT_OUTPUT=$good_out ACT_LOG=noinit seen_flow "success, the log has no init message" "$nolog"
+ACT_OUTCOME=success ACT_OUTPUT=$good_out ACT_LOG=twoinit seen_flow "success, the log has two init messages" "$nolog"
+ACT_OUTCOME=success ACT_OUTPUT=$good_out ACT_LOG=tool seen_flow "success, a tool besides StructuredOutput" "$nolog"
+ACT_OUTCOME=success ACT_OUTPUT=$good_out ACT_LOG=tools-gone seen_flow "success, the init message has no tools list" "$nolog"
+ACT_OUTCOME=success ACT_OUTPUT=$good_out ACT_LOG=mcp seen_flow "success, an MCP server is listed" "$nolog"
+# The stand-in's own failures, with the fake claude: no structured output, an error result, bad JSON, a failed call.
+for a in garbage nostruct iserror exit1 twodocs junk; do
+  STUB_CLAUDE=$a seen_flow "the fake model's mode $a" "$nostep"
+done
+STUB_CLAUDE=maybe seen_flow "the fake model's mode maybe" "$noanswer"
+
+# A usable answer, from a log that shows no tools or only StructuredOutput, is used as it is.
+good_run() { # good_run <name> <answer> <log kind> <enforce rc>
+  c=$(new_case); plain_pr "$c"; broken "$c" gather-spy
+  flow_script=$c/gate-copy/run ACT_OUTCOME=success ACT_OUTPUT="{\"answer\":\"$2\",\"reason\":\"because\",\"extra\":1}" ACT_LOG=$3 \
+    run_flow "$c" AGENT_GATE_MODE=enforce
+  want_rc "enforce, answer $2, log $3" "$c" "$4"
+  check "enforce, answer $2, log $3: the answer is the model's, without the extra key" jq -e --arg a "$2" '. == {answer: $a, reason: "because"}' "$c/gate-copy/answer.seen"
+  if [[ $2 == no ]]; then
+    check "enforce, answer $2, log $3: auto, nothing flagged" grep -q 'Auto: nothing here needs' <(comment_text "$c")
+    check_not "enforce, answer $2, log $3: no label is added" grep -qx 'POST repos/o/r/issues/7/labels' "$c/log"
+  else
+    # The rules flag a "yes" as sensitive and an "unsure" as a classifier failure. Either way the PR waits.
+    want_code=sensitive; [[ $2 == unsure ]] && want_code=classifier-failed
+    check "enforce, answer $2, log $3: flagged as $want_code" grep -q "$want_code" <(comment_text "$c")
+    check "enforce, answer $2, log $3: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
+  fi
+}
+for kind in good tools-empty no-mcp-key; do
+  good_run x no "$kind" 0
+  good_run x yes "$kind" 1
+  good_run x unsure "$kind" 1
+done
+
+# The step is skipped, or its output is ignored, whenever prepare did not ask for it. A "no" in the
+# environment anyway changes nothing.
+ignored_no='{"answer":"no","reason":"LEAKME"}'
+# A PR a fixed rule already flagged: the classifier is not needed.
+c=$(new_case)
+ACT_OUTCOME=success ACT_OUTPUT=$ignored_no ACT_LOG=good run_flow "$c" AGENT_GATE_MODE=enforce
+want_rc "enforce, no classifier needed, a stray answer in the environment" "$c" 1
+check "no classifier needed: prepare said classify=false" grep -qx 'classify=false' "$c/gh_output"
+check_not "no classifier needed: no flags were handed out" grep -q '^claude_args=' "$c/gh_output"
+check_not "no classifier needed: the action stand-in did not run" test -e "$c/action.ran"
+check "no classifier needed: the PR is flagged as before" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
+check_not "no classifier needed: the comment has no classifier reason" grep -q 'classifier' <(comment_text "$c")
+# The same, with no fixed rule flagging, but a diff too large to send.
+big_pr() {
+  plain_pr "$1"
+  jq '.changed_files = 1' "$1/pr.json" >"$1/pr2.json" && mv "$1/pr2.json" "$1/pr.json"
+  jq -n '[{filename: "src/app.ts", contents_url: "https://api.github.com/repos/o/r/contents/src/app.ts?ref=abc123", status: "modified", additions: 1, deletions: 0, sha: "b1", patch: ("x" * 200100)}]' >"$1/files.json"
+}
+for mode in enforce report; do
+  c=$(new_case); big_pr "$c"; broken "$c" gather-spy
+  m=(); [[ $mode == enforce ]] && m=(AGENT_GATE_MODE=enforce)
+  flow_script=$c/gate-copy/run ACT_OUTCOME=success ACT_OUTPUT=$ignored_no ACT_LOG=good run_flow "$c" "${m[@]+"${m[@]}"}"
+  if [[ $mode == enforce ]]; then want_rc "$mode, too large, a stray answer in the environment" "$c" 1; else want_rc "$mode, too large, a stray answer in the environment" "$c" 0; fi
+  check "$mode, too large: prepare said classify=false" grep -qx 'classify=false' "$c/gh_output"
+  check_not "$mode, too large: the action stand-in did not run" test -e "$c/action.ran"
+  check "$mode, too large: the stored answer is the fixed error" jq -e '. == {answer: "error", reason: "diff too large to classify"}' "$c/gate-copy/answer.seen"
+  check "$mode, too large: flagged as a classifier failure" grep -qF 'classifier-failed' <(comment_text "$c")
+  check_not "$mode, too large: the model's text is nowhere" grep -rqF LEAKME "$c/out" "$c/err" "$c/gate-copy/answer.seen"
+done
+# An unusable model name: the same.
+for model in 'a b' '-p' 'a;b' ''; do
+  for mode in enforce report; do
+    c=$(new_case); plain_pr "$c"; broken "$c" gather-spy
+    m=(); [[ $mode == enforce ]] && m=(AGENT_GATE_MODE=enforce)
+    flow_script=$c/gate-copy/run ACT_OUTCOME=success ACT_OUTPUT=$ignored_no ACT_LOG=good run_flow "$c" AGENT_GATE_MODEL="$model" "${m[@]+"${m[@]}"}"
+    if [[ $mode == enforce ]]; then want_rc "$mode, model '$model'" "$c" 1; else want_rc "$mode, model '$model'" "$c" 0; fi
+    check "$mode, model '$model': prepare said classify=false" grep -qx 'classify=false' "$c/gh_output"
+    check_not "$mode, model '$model': the action stand-in did not run" test -e "$c/action.ran"
+    check_not "$mode, model '$model': the model was never called" test -e "$c/claude.calls"
+    check "$mode, model '$model': the stored answer is the fixed error" jq -e '. == {answer: "error", reason: "the model name is not usable"}' "$c/gate-copy/answer.seen"
+    check "$mode, model '$model': flagged as a classifier failure" grep -qF 'classifier-failed' <(comment_text "$c")
+  done
+done
+
+# What prepare leaves for the classifier step and for finish.
+c=$(new_case); plain_pr "$c"
+STUB_CLAUDE=no run_flow "$c" AGENT_GATE_MODE=enforce AGENT_GATE_MODEL=claude-sonnet-5-5
+want_rc "enforce, a normal run through both halves" "$c" 0
+check "prepare: exactly two outputs" test "$(wc -l <"$c/gh_output" | tr -d ' ')" -eq 2
+check "prepare: classify=true is the first" test "$(sed -n 1p "$c/gh_output")" = 'classify=true'
+check "prepare: claude_args is one line and starts with the model" grep -q '^claude_args=--model claude-sonnet-5-5 ' "$c/gh_output"
+check "prepare: claude_args leaves one tool" grep -q '^claude_args=.* --tools StructuredOutput ' "$c/gh_output"
+check "prepare: claude_args has a strict MCP config" grep -q '^claude_args=.* --strict-mcp-config ' "$c/gh_output"
+check "prepare: claude_args reads project settings only" grep -q '^claude_args=.* --setting-sources project ' "$c/gh_output"
+check "prepare: claude_args holds the compact schema between single quotes" bash -c '
+  [[ $(sed -n "s/^claude_args=//p" "$1") == *" --json-schema '"'"'$(jq -c . "$2")'"'"'" ]]' _ "$c/gh_output" "$GATE/classify-schema.json"
+check "prepare: claude_args is what classify --args prints" bash -c '[[ $(sed -n "s/^claude_args=//p" "$1") == "$("$2" --args claude-sonnet-5-5)" ]]' _ "$c/gh_output" "$classify"
+check "prepare: the prompt file is the prompt, then the input" bash -c '{ cat "$1/classify-prompt.md"; cat "$2/state/input.md"; } | cmp -s - "$2/state/prompt.txt"' _ "$GATE" "$c"
+check "prepare: the prompt holds the three files" test "$(count_blocks "$c/state/prompt.txt")" -eq 3
+check "prepare: the state folder is private" bash -c '[[ $(ls -ld "$1" | cut -c1-10) == drwx------ ]]' _ "$c/state"
+check "prepare: the empty folder is empty" bash -c '[[ -d $1/empty && -z $(ls -A "$1/empty") ]]' _ "$c/state"
+check "the action stand-in ran, with the empty folder as its working folder" grep -qx 'cwd-empty yes' "$c/claude.args"
+check "the action stand-in had CLAUDE.md files off" grep -qx 'disable-mds 1' "$c/claude.args"
+check "the action stand-in had no GitHub token" grep -qx 'gh-token ' "$c/claude.args"
+check "the action stand-in got the prompt file" bash -c 'cmp -s "$1/state/prompt.txt" "$1/claude.in"' _ "$c"
+check "the model was asked once" test "$(claude_calls "$c")" -eq 1
+check "the PR was read twice and the files once, by prepare" bash -c '[[ $(grep -cx "GET repos/o/r/pulls/7" "$1/log") -eq 2 && $(grep -cx "GET repos/o/r/pulls/7/files" "$1/log") -eq 1 ]]' _ "$c"
+# prepare alone applies nothing and prints no outcome.
+c=$(new_case); plain_pr "$c"
+run_half "$c" prepare AGENT_GATE_MODE=enforce
+want_rc "prepare alone" "$c" 0
+check_not "prepare alone: no write to GitHub" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
+check "prepare alone: nothing printed" test ! -s "$c/out"
+check "prepare alone: no outcome in the state" test ! -e "$c/state/final.json"
+# The default state folder is $RUNNER_TEMP/agent-gate. With neither variable, prepare and finish fail.
+c=$(new_case); plain_pr "$c"; mkdir "$c/rt"
+run_half "$c" prepare AGENT_GATE_MODE=enforce GATE_STATE= RUNNER_TEMP="$c/rt"
+want_rc "prepare, the default state folder" "$c" 0
+check "prepare, the default state folder is RUNNER_TEMP/agent-gate" test -s "$c/rt/agent-gate/prompt.txt"
+check "prepare, the default state folder is private" bash -c '[[ $(ls -ld "$1" | cut -c1-10) == drwx------ ]]' _ "$c/rt/agent-gate"
+c=$(new_case); plain_pr "$c"
+run_half "$c" prepare AGENT_GATE_MODE=enforce GATE_STATE=
+want_rc "prepare, no state folder, enforce" "$c" 2
+check "prepare, no state folder: says why" grep -q 'GATE_STATE' "$c/err"
+check_not "prepare, no state folder: nothing written to GitHub" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
+check "prepare, no state folder: classify=false" grep -qx 'classify=false' "$c/gh_output"
+c=$(new_case); plain_pr "$c"
+run_half "$c" prepare GATE_STATE=
+want_rc "prepare, no state folder, report-only" "$c" 0
+c=$(new_case); plain_pr "$c"
+run_half "$c" finish AGENT_GATE_MODE=enforce GATE_STATE=
+want_rc "finish, no state folder, enforce" "$c" 2
+check_not "finish, no state folder: apply was not called" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
+c=$(new_case); plain_pr "$c"
+run_half "$c" finish GATE_STATE=
+want_rc "finish, no state folder, report-only" "$c" 0
+check "finish, no state folder, report-only: the gate-error comment" grep -q 'hit an error' <(comment_text "$c")
+# A state folder that is already there is not trusted: prepare refuses it and finish reports that.
+c=$(new_case); plain_pr "$c"; mkdir "$c/state"; printf none >"$c/state/ready"; cp "$c/pr.json" "$c/state/outcome.json"
+run_flow "$c" AGENT_GATE_MODE=enforce
+want_rc "enforce, a state folder is already there" "$c" 2
+c=$(new_case); plain_pr "$c"; mkdir "$c/state"; printf none >"$c/state/ready"; cp "$c/pr.json" "$c/state/outcome.json"
+run_flow "$c"
+want_rc "report-only, a state folder is already there" "$c" 0
+check "report-only, a state folder is already there: the gate-error comment, not the old state's outcome" grep -q 'hit an error' <(comment_text "$c")
+
+# finish with no usable state: enforce exits 2 and applies nothing, report-only writes the gate-error comment and exits 0.
+# Each state is made by hand: a name, whether "ready" holds text or is empty or absent, and the failure text.
+state_case() { # state_case <ready: text, @empty or @absent> <failure text or @absent>
+  c=$(new_case); plain_pr "$c"; mkdir "$c/state"
+  case $1 in @absent) ;; @empty) : >"$c/state/ready" ;; *) printf '%s\n' "$1" >"$c/state/ready" ;; esac
+  [[ $2 == @absent ]] || printf '%s\n' "$2" >"$c/state/failure"
+}
+for sc in "no state files|@absent|@absent" "a recorded failure|failed|gather failed: boom on purpose" "a recorded failure with no text|failed|@absent" \
+          "an unreadable ready file|garbage|@absent" "an empty ready file|@empty|@absent" "action, nothing else in the state|action|@absent" \
+          "stored, nothing else in the state|stored|@absent" "none, nothing else in the state|none|@absent"; do
+  IFS='|' read -r nm rd fl <<<"$sc"
+  state_case "$rd" "$fl"
+  run_half "$c" finish AGENT_GATE_MODE=enforce GATE_CLASSIFIER_OUTCOME=success GATE_CLASSIFIER_OUTPUT="$ignored_no" GATE_CLASSIFIER_LOG="$(make_log "$c" good)"
+  want_rc "finish, $nm, enforce" "$c" 2
+  check_not "finish, $nm, enforce: apply was not called" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
+  check_not "finish, $nm, enforce: the PR was not read" test -s "$c/log"
+  state_case "$rd" "$fl"
+  run_half "$c" finish GATE_CLASSIFIER_OUTCOME=success GATE_CLASSIFIER_OUTPUT="$ignored_no" GATE_CLASSIFIER_LOG="$(make_log "$c" good)"
+  want_rc "finish, $nm, report-only" "$c" 0
+  check "finish, $nm, report-only: the gate-error comment" grep -q 'hit an error' <(comment_text "$c")
+  check_not "finish, $nm, report-only: no label call" grep -q 'issues/7/labels' "$c/log"
+  check "finish, $nm, report-only: the error is on stderr" grep -q '^run: ' "$c/err"
+done
+state_case failed "gather failed: boom on purpose"
+run_half "$c" finish
+check "finish, a recorded failure: the comment has the recorded text" grep -q 'boom on purpose' <(comment_text "$c")
+
+# --- the workflow, read as text.
+wf=$GATE/../workflows/risk-gate.yml
+step_of() { # step_of <id>: the lines of the step with that id, up to the next step or comment
+  awk -v want="        id: $1" '
+    /^      (- |# )/ { if (hit) exit; blk = "" }
+    { blk = blk $0 "\n" }
+    $0 == want { hit = 1 }
+    END { if (hit) printf "%s", blk }' "$wf"
+}
+step_of classify >"$tmp/step-classify"; step_of prepare >"$tmp/step-prepare"; step_of gate >"$tmp/step-gate"
+for f in classify prepare gate; do check "workflow: the $f step is there" test -s "$tmp/step-$f"; done
+check "workflow: the classifier is the base action, pinned to a 40 character commit" grep -Eq '^        uses: anthropics/claude-code-action/base-action@[0-9a-f]{40}( #.*)?$' "$tmp/step-classify"
+check "workflow: the pin is the one the owner chose" grep -qxF '        uses: anthropics/claude-code-action/base-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298' "$tmp/step-classify"
+check "workflow: the classifier step can't fail the job" grep -qx '        continue-on-error: true' "$tmp/step-classify"
+check "workflow: the classifier step has a timeout" grep -Eq '^        timeout-minutes: [1-9][0-9]*$' "$tmp/step-classify"
+check "workflow: the classifier step runs only when prepare asked for it" grep -qxF "        if: steps.prepare.outputs.classify == 'true'" "$tmp/step-classify"
+check "workflow: the classifier step has the token as an input" grep -qxF '          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}' "$tmp/step-classify"
+check "workflow: the classifier step reads the prompt file from the state folder" grep -qxF '          prompt_file: ${{ runner.temp }}/agent-gate/prompt.txt' "$tmp/step-classify"
+check "workflow: the classifier step takes prepare's flags" grep -qxF '          claude_args: ${{ steps.prepare.outputs.claude_args }}' "$tmp/step-classify"
+check "workflow: the classifier step works in the empty folder" grep -qxF '          CLAUDE_WORKING_DIR: ${{ runner.temp }}/agent-gate/empty' "$tmp/step-classify"
+check "workflow: the classifier step has CLAUDE.md files off" grep -qxF '          CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1"' "$tmp/step-classify"
+check_not "workflow: the classifier step has no GitHub token" grep -Eqi 'GH_TOKEN|GITHUB_TOKEN|github\.token' "$tmp/step-classify"
+check "workflow: the model token is named once, in the classifier step" test "$(grep -c 'secrets.CLAUDE_CODE_OAUTH_TOKEN' "$wf")" -eq 1
+check_not "workflow: prepare and finish have no model token in their environment" grep -q 'CLAUDE_CODE_OAUTH_TOKEN' "$tmp/step-prepare" "$tmp/step-gate"
+check "workflow: prepare calls run prepare" grep -qxF '        run: .github/agent-gate/run prepare' "$tmp/step-prepare"
+check "workflow: finish calls run finish" grep -qxF '        run: .github/agent-gate/run finish' "$tmp/step-gate"
+check "workflow: prepare and finish share the state folder" bash -c 'grep -qxF "          GATE_STATE: \${{ runner.temp }}/agent-gate" "$1" && grep -qxF "          GATE_STATE: \${{ runner.temp }}/agent-gate" "$2"' _ "$tmp/step-prepare" "$tmp/step-gate"
+for v in OUTCOME:outcome OUTPUT:outputs.structured_output LOG:outputs.execution_file; do
+  check "workflow: finish gets GATE_CLASSIFIER_${v%%:*}" grep -qxF "          GATE_CLASSIFIER_${v%%:*}: \${{ steps.classify.${v#*:} }}" "$tmp/step-gate"
+done
+check "workflow: prepare and finish are report-only safe" bash -c 'for f in "$@"; do grep -qxF "        continue-on-error: \${{ steps.mode.outputs.enforce != '"'"'true'"'"' }}" "$f" || exit 1; done' _ "$tmp/step-prepare" "$tmp/step-gate"
+check "workflow: finish still runs after a failed prepare in report-only mode, and not when cancelled" grep -qxF "        if: \${{ !cancelled() && (steps.mode.outputs.enforce != 'true' || steps.prepare.outcome == 'success') }}" "$tmp/step-gate"
+check_not "workflow: no id-token permission" grep -q 'id-token' "$wf"
+check_not "workflow: no npx" grep -q 'npx' "$wf"
+check_not "workflow: no npx in the gate folder" grep -rq 'npx' "$GATE"
+check "workflow: the classifier step comes between prepare and finish" bash -c '
+  [[ $(grep -n "^        id: " "$1" | sed "s/.*id: //" | grep -E "^(prepare|classify|gate)$" | paste -sd, -) == prepare,classify,gate ]]' _ "$wf"
+# The old inline step is byte for byte what it was.
+sha256() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi; }
+old_step() { awk '/^      - name: Decide whether the owner must sign off/ { on = 1 } on && /^      (# |- )/ && !/Decide whether/ { exit } on { print }' "$wf"; }
+n=$((n + 1)); [[ $(old_step | sha256 | cut -d' ' -f1) == e0d8bc9c708d4a6f0df2ac36e22d820f2387e6b1b87be5878c6dc9c579f84616 ]] \
+  || bad "workflow: the old inline step has changed"
+# When the dev branch is at hand, its script is the same as the old step's.
+if dev_wf=$(git -C "$here" show origin/dev:.github/workflows/risk-gate.yml 2>/dev/null); then
+  n=$((n + 1))
+  [[ $(old_step | sed -n '/^        env:/,$p' | grep -v '^$') == "$(printf '%s\n' "$dev_wf" | sed -n '/^        env:/,$p' | grep -v '^$')" ]] \
+    || bad "workflow: the old inline step's script differs from origin/dev's"
+fi
+
 # The token never reaches a log, an output, a comment or a body.
 check_not "the GitHub token appears nowhere" grep -rqF "$ghtok" "$tmp"
 check_not "the model token appears nowhere" grep -rqF "$tok" "$tmp"
@@ -474,7 +854,9 @@ want_rc "replay with the classifier" "$rp" 0
 check "replay: the row shows the model's answer" grep -q '^| #7 | a change | passed | auto | ' "$rp/out"
 check "replay: the row shows the classifier answer" grep -qF 'no: stub says no' "$rp/out"
 check "replay: the model was called once through classify" test "$(claude_calls "$rp")" -eq 1
-check "replay: with the same flags" bash -c 'grep "^arg " "$1/claude.args" | sed "s/^arg //" | tr "\n" " " | grep -q "^-p --model test-model --tools .. --disallowedTools mcp__.\* --setting-sources project --strict-mcp-config --disable-slash-commands --no-session-persistence --output-format json --json-schema "' _ "$rp"
+check "replay: with the same flags" bash -c '
+  seen=$2/claude.args; eval "set -- $("$1" --args test-model)"
+  printf "arg %q\n" -p "$@" --output-format json | diff -q - <(grep "^arg " "$seen")' _ "$classify" "$rp"
 check "replay: with the same input blocks" test "$(count_blocks "$rp/claude.in")" -eq 3
 rm -f "$rp/claude.calls"
 rp_run CLAUDE_CODE_OAUTH_TOKEN= STUB_TOKEN= STUB_CLAUDE=no

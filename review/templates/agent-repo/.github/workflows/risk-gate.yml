@@ -5,6 +5,7 @@ name: Risk gate
 # Two sets of rules live here. The old rules are the inline script below. The new rules are the
 # scripts in .github/agent-gate/: a PR is flagged by its paths, size, deleted tests, the needs-review
 # label, a missing proof section and a classifier's answer, and a flagged PR waits for the owner.
+# The classifier is a model asked one question about the change, through Anthropic's official action.
 # The repo variable AGENT_GATE_MODE picks which set decides:
 #   - Unset, or anything but exactly "enforce": report-only. The old rules decide, and the check is
 #     red or green as it always was. The new rules write a comment that starts "Report only" and
@@ -106,13 +107,17 @@ jobs:
           fi
           echo "Low risk: no sign-off needed."
 
-      # The new rules. In report-only mode this step can't fail the job: the old gate's result decides.
-      - name: Run the new rules
-        id: gate
+      # The new rules, in three steps. The classifier is Anthropic's own base action, so the gate doesn't
+      # download or run the model CLI itself. The steps share a folder in the runner's temp folder.
+      #
+      # 1. prepare reads the PR once and runs the rules. When they ask for the classifier it writes the
+      #    prompt and the flags. It has no model token. In report-only mode it can't fail the job: the old
+      #    gate's result decides.
+      - name: Prepare the new rules
+        id: prepare
         continue-on-error: ${{ steps.mode.outputs.enforce != 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -125,7 +130,54 @@ jobs:
           GATE_EVENT_SENDER: ${{ github.event.sender.login }}
           GATE_REPO_OWNER: ${{ github.repository_owner }}
           LEGACY_RESULT: ${{ steps.legacy.outcome }}
-        run: .github/agent-gate/run
+          GATE_STATE: ${{ runner.temp }}/agent-gate
+        run: .github/agent-gate/run prepare
+
+      # 2. The classifier: the base action runs Claude Code on the prompt and nothing else. It gets the
+      #    model token and no GitHub token, works in an empty folder, and may use no tool but the one that
+      #    carries its answer. It can't fail the job: any way it ends, finish turns the result into an
+      #    answer, and anything but a clean answer from a run with no tools flags the PR. The step runs only
+      #    when prepare asked for it, and stops after 5 minutes.
+      - name: Ask the classifier
+        id: classify
+        if: steps.prepare.outputs.classify == 'true'
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: anthropics/claude-code-action/base-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt_file: ${{ runner.temp }}/agent-gate/prompt.txt
+          claude_args: ${{ steps.prepare.outputs.claude_args }}
+        env:
+          CLAUDE_WORKING_DIR: ${{ runner.temp }}/agent-gate/empty
+          CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1"
+
+      # 3. finish judges what the classifier step gave, runs the rules again and applies the outcome.
+      #    In enforce mode a failed prepare has already made the job red, so finish is skipped and
+      #    applies nothing. In report-only mode it runs even then, so the failure shows in the comment,
+      #    and it can't fail the job. A cancelled run doesn't comment.
+      - name: Finish the new rules
+        id: gate
+        if: ${{ !cancelled() && (steps.mode.outputs.enforce != 'true' || steps.prepare.outcome == 'success') }}
+        continue-on-error: ${{ steps.mode.outputs.enforce != 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          AGENT_GATE_MODE: ${{ vars.AGENT_GATE_MODE }}
+          AGENT_AUTOMERGE: ${{ vars.AGENT_AUTOMERGE }}
+          AGENT_GATE_MODEL: ${{ vars.AGENT_GATE_MODEL || 'claude-sonnet-5-5' }}
+          GATE_EVENT_ACTION: ${{ github.event.action }}
+          GATE_EVENT_LABEL: ${{ github.event.label.name }}
+          GATE_EVENT_SENDER: ${{ github.event.sender.login }}
+          GATE_REPO_OWNER: ${{ github.repository_owner }}
+          LEGACY_RESULT: ${{ steps.legacy.outcome }}
+          GATE_STATE: ${{ runner.temp }}/agent-gate
+          GATE_CLASSIFIER_OUTCOME: ${{ steps.classify.outcome }}
+          GATE_CLASSIFIER_OUTPUT: ${{ steps.classify.outputs.structured_output }}
+          GATE_CLASSIFIER_LOG: ${{ steps.classify.outputs.execution_file }}
+        run: .github/agent-gate/run finish
 
       # In report-only mode the check keeps the old gate's colour.
       - name: Keep the old gate's result
