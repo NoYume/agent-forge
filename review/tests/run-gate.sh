@@ -115,7 +115,7 @@ want_rc() { an=$((an + 1)); (( rc == $3 )) || bad "$1: exit $rc, want $3"; }
 # The last run must have exited non-zero and printed nothing.
 want_fail_clean() { an=$((an + 1)); if (( rc == 0 )) || [[ -s $2/out ]]; then bad "$1: exit $rc, stdout $(wc -c <"$2/out" | tr -d ' ') bytes"; fi; }
 marker_of() { head -n 1 "$1" | sed -e 's/^<!-- agent-gate //' -e 's/ -->$//'; }
-has_marker_line() { head -n 1 "$1" | grep -q '^<!-- agent-gate {.*} -->$'; }
+has_marker_line() { grep -q '^<!-- agent-gate {.*} -->$' <<<"$(head -n 1 "$1")"; }
 # Every line of the file after the first has an even number of backticks.
 even_ticks() { sed -n '2,$p' "$1" | awk '{ if (gsub(/`/, "&") % 2) bad = 1 } END { exit bad }'; }
 bot_comment() { # bot_comment <id> <login> <body file>
@@ -158,8 +158,8 @@ check_not "render report-only: has no sign-off instruction" grep -q 'signoff-age
 "$apply" --render "$fx/outcome-auto.json" 7 --report-only 'passed' >"$tmp/render-ro-auto.md" || true
 check "render report-only auto: says the new rules would have been auto" grep -qF 'The new rules would have: `auto`.' "$tmp/render-ro-auto.md"
 
-# PR-controlled text: a path with "-->", a newline, a heading, a mention, a lone backtick and a tag.
-evil=$'src/a-->b\n# Injected heading @octocat `x <script>'
+# PR-controlled text: a path with "-->", a newline, a heading, a mention, a lone backtick, a tag, a quote, a backslash and a non-ASCII letter.
+evil=$'src/a-->b\n# Injected heading @octocat `x <script> "q" \\ caf\xc3\xa9'
 jq -n --arg p "$evil" '{tier: "owner", pass: false, signoff: "fresh",
   reasons: [{code: "path", detail: ("touches " + $p)}],
   record: {files: {($p): "s1 modified -"}, reasons: ["path"]},
@@ -224,6 +224,22 @@ c=$(new_case); rm "$c/risk-paths.txt"
 run_gather "$c" o/r 7
 check "facts: no risk-paths file gives an empty list" jq -e '.risk_paths == []' "$c/out"
 
+# A 404 on risk-paths means "no file" only while the base branch is readable with the same token.
+c=$(new_case); rm "$c/risk-paths.txt"
+run_gather "$c" o/r 7
+check "facts: a 404 and a readable base gives an empty list" jq -e '.risk_paths == []' "$c/out"
+check "facts: a 404 and a readable base checked the base" grep -qx 'GET repos/o/r/contents?ref=dev' "$c/log"
+c=$(new_case); rm "$c/risk-paths.txt"
+STUB_NOT_FOUND='GET repos/o/r/contents?ref=dev' run_gather "$c" o/r 7
+want_fail_clean "facts: a 404 and an unreadable base (404)" "$c"
+check "facts: an unreadable base says so" grep -q '^gather: .*risk-paths' "$c/err"
+c=$(new_case); rm "$c/risk-paths.txt"
+STUB_FAIL='GET repos/o/r/contents?ref=dev' run_gather "$c" o/r 7
+want_fail_clean "facts: a 404 and a failing base check (500)" "$c"
+c=$(new_case)
+STUB_FAIL='GET repos/o/r/contents/.github/risk-paths?ref=dev' run_gather "$c" o/r 7
+check_not "facts: a 500 on risk-paths does not look for the base" grep -q 'contents?ref' "$c/log"
+
 # Any failed call, or an answer of the wrong shape, exits non-zero with nothing on stdout.
 for call in 'GET repos/o/r/pulls/7' 'GET repos/o/r/pulls/7/files' 'GET repos/o/r/contents/.github/risk-paths?ref=dev' 'GET repos/o/r/issues/7/comments'; do
   c=$(new_case)
@@ -233,6 +249,11 @@ done
 c=$(new_case); echo '{"message": "nope"}' >"$c/files.json"
 run_gather "$c" o/r 7
 want_fail_clean "facts: the file list is not a list" "$c"
+c=$(new_case); echo '["not a comment"]' >"$c/comments.json"
+run_gather "$c" o/r 7
+want_fail_clean "facts: a comment that is not an object" "$c"
+check "facts: a comment that is not an object gets a readable message" grep -q '^gather: ' "$c/err"
+check_not "facts: a comment that is not an object has no raw jq error" grep -q '^jq: error' "$c/err"
 c=$(new_case); jq 'del(.head)' "$fx/api/pr.json" >"$c/pr.json"
 run_gather "$c" o/r 7
 want_fail_clean "facts: the PR has no head" "$c"
@@ -394,6 +415,57 @@ for k in fresh flagged; do
   check "apply report-only $k: the record is null and the body says so" jq -e '.record == null' <(marker_of "$c/comment.md")
   check "apply report-only $k: the body says the old gate decides" grep -q 'old gate still decides' "$c/comment.md"
 done
+
+# The same errors, both ways: without --report-only apply exits 2; with it, apply exits 0, says what
+# went wrong on stderr and prints a "::warning::" line on stdout for the workflow log.
+errs() { # errs <name> <case> <apply args...>: run both ways with the same stub settings
+  local name=$1 c=$2; shift 2
+  run_apply "$c" "$@"
+  want_rc "apply $name" "$c" 2
+  check_not "apply $name: no warning line without --report-only" grep -q '::warning::' "$c/out"
+  run_apply "$c" "$@" --report-only passed
+  want_rc "apply report-only $name" "$c" 0
+  check "apply report-only $name: warning line on stdout" grep -q '^::warning::agent-gate (report only): ' "$c/out"
+  check "apply report-only $name: the message on stderr" grep -q '^apply: ' "$c/err"
+  check "apply report-only $name: stdout is just the warning" test "$(grep -vc '^::warning::' "$c/out")" -eq 0
+}
+c=$(new_case); echo '{"tier":"auto"}' >"$c/bad.json"
+errs "malformed outcome" "$c" o/r 7 "$c/bad.json"
+c=$(new_case)
+STUB_FAIL='POST repos/o/r/issues/7/comments' errs "failed comment write" "$c" o/r 7 "$fx/outcome-auto.json"
+c=$(new_case)
+STUB_FAIL='GET repos/o/r/issues/7/comments' errs "failed comment read" "$c" o/r 7 "$fx/outcome-auto.json"
+c=$(new_case)
+unset PR_HEAD_SHA; STUB_FAIL='GET repos/o/r/pulls/7' errs "failed head lookup" "$c" o/r 7 "$fx/outcome-auto.json"; export PR_HEAD_SHA=abc123
+c=$(new_case); echo '[{"id": 1, "user": "nobody"}, "x"]' >"$c/comments.json"
+errs "comment that is not an object" "$c" o/r 7 "$fx/outcome-auto.json"
+check_not "apply: a comment that is not an object has no raw jq error" grep -q '^jq: error' "$c/err"
+c=$(new_case)
+errs "bad repo" "$c" notarepo 7 "$fx/outcome-auto.json"
+
+# A record too big for one comment (a signed-off PR with hundreds of files): say so, and change nothing.
+c=$(new_case)
+jq -n '{tier: "owner", pass: true, signoff: "fresh", reasons: [], classify_paths: null,
+        record: {files: ([range(0; 800) | {key: ("src/dir/file-\(.)-" + ("x" * 60)), value: "sha1 modified -"}] | from_entries),
+                 reasons: ["path"]},
+        labels: {add: [], remove: ["awaiting-owner"]}}' >"$c/big.json"
+run_apply "$c" o/r 7 "$c/big.json"
+want_rc "apply: a comment over 65,536 characters" "$c" 2
+check "apply: an oversize comment says it is too long to store" grep -q '^apply: the gate comment is too long to store' "$c/err"
+check_not "apply: an oversize comment makes no API call" test -e "$c/log"
+# Report only stores no record, so the same outcome fits; it still exits 0 either way.
+run_apply "$c" o/r 7 "$c/big.json" --report-only passed
+want_rc "apply report-only: the same outcome" "$c" 0
+check "apply report-only: the same outcome is written, without its record" grep -qx 'POST repos/o/r/issues/7/comments' "$c/log"
+
+# Many long reasons fill the report-only body too.
+c=$(new_case)
+jq -n '{tier: "owner", pass: false, signoff: "none", record: null, classify_paths: null,
+        reasons: [range(0; 80) | {code: "path", detail: ("x" * 1000)}],
+        labels: {add: ["awaiting-owner"], remove: []}}' >"$c/long.json"
+errs "reasons over 65,536 characters" "$c" o/r 7 "$c/long.json"
+check "apply report-only: long reasons say the comment is too long" grep -q 'too long to store' "$c/out"
+check_not "apply: long reasons make no API call" test -e "$c/log"
 
 # The head sha: PR_HEAD_SHA, or the PR's own when it is unset.
 c=$(new_case)

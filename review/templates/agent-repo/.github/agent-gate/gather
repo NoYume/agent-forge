@@ -52,7 +52,8 @@ api() {
 pages() {
   api "$tmp/pages" "$2" "$3" --paginate
   [[ -s $tmp/pages ]] || die "$2: the answer is empty"
-  jq -s -e 'add // [] | select(type == "array")' "$tmp/pages" >"$1" || die "$2: the answer is not a list"
+  jq -s -e 'add // [] | select(type == "array" and all(.[]; type == "object"))' "$tmp/pages" >"$1" \
+    || die "$2: the answer is not a list of objects"
 }
 
 if [[ $mode == classify ]]; then
@@ -84,12 +85,17 @@ head_sha=$(jq -r '.head.sha' "$tmp/pr.json")
 
 pages "$tmp/files.json" "the files of PR #$pr" "repos/$repo/pulls/$pr/files"
 
-# The risk paths come from the base branch. A missing file means none; any other failure ends the run.
+# The risk paths come from the base branch. GitHub answers 404 for a missing file but also when the token
+# can't see the contents or the base branch is gone, and then the repo's own flags would silently vanish.
+# So a 404 counts as "no file" only if listing the base branch's root with the same token works.
+# Any other failure ends the run.
 ref=$(jq -rn --arg r "$base" '$r | @uri')
 if gh api "repos/$repo/contents/.github/risk-paths?ref=$ref" -H 'Accept: application/vnd.github.raw' \
      >"$tmp/risk-paths.txt" 2>"$tmp/err"; then
   jq -R -s 'split("\n")' "$tmp/risk-paths.txt" >"$tmp/risk-paths.json"
 elif grep -q 'HTTP 404' "$tmp/err"; then
+  gh api "repos/$repo/contents?ref=$ref" >/dev/null 2>"$tmp/err" \
+    || die "no .github/risk-paths on $base, but I can't read $base to be sure it is missing: $(head -n 1 "$tmp/err")"
   echo '[]' >"$tmp/risk-paths.json"
 else
   die "can't read .github/risk-paths: $(head -n 1 "$tmp/err")"

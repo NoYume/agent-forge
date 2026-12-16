@@ -5,17 +5,32 @@
 #   apply --render <outcome.json> <pr> [--report-only "<old result>"]
 #
 # Exits 0 when the outcome passes and 1 when it doesn't. Any error exits 2, and a label change that
-# fails leaves the comment, with its record, as it was. With --report-only no label changes, the
-# marker's record is null and the exit status is 0 unless something went wrong.
+# fails leaves the comment, with its record, as it was.
+# With --report-only no label changes, the marker's record is null and the exit status is always 0:
+# an error goes to stderr and to stdout as "::warning::agent-gate (report only): <message>".
 # --render prints the comment body and calls nothing.
 # Env: GH_TOKEN; PR_HEAD_SHA, the head sha of the event that started the run. When it is unset,
 # apply reads the head sha from the PR.
 
-set -euo pipefail
+set -Eeuo pipefail
 
-die() { printf 'apply: %s\n' "$*" >&2; exit 2; }
+# --report-only is looked for first so that even a usage error is reported the report-only way.
+report_only=false
+for arg in "$@"; do [[ $arg != --report-only ]] || report_only=true; done
+die() {
+  printf 'apply: %s\n' "$*" >&2
+  if [[ $report_only == true ]]; then
+    local msg=$*
+    msg=${msg//$'\n'/ }; msg=${msg//$'\r'/ }
+    printf '::warning::agent-gate (report only): %s\n' "$msg"
+    exit 0
+  fi
+  exit 2
+}
+# Anything set -e catches that I didn't plan for is an error too, not a bare jq or gh status.
+trap 'die "unexpected failure near line $LINENO"' ERR
 
-render_only=0 report_only=false old_result='' n_pos=0 pos1='' pos2='' pos3=''
+render_only=0 old_result='' n_pos=0 pos1='' pos2='' pos3=''
 while (( $# )); do
   case $1 in
     --render) render_only=1 ;;
@@ -100,6 +115,7 @@ if (( render_only )); then
 fi
 
 command -v gh >/dev/null || die "gh is not installed"
+max_comment=65536
 
 # api <out file> <what> <gh api args>: a failed call ends the run. gh's stderr is shown only then.
 api() {
@@ -109,7 +125,8 @@ api() {
 pages() { # pages <out file> <what> <endpoint>: every page of a list, joined into one array
   api "$tmp/pages" "$2" "$3" --paginate
   [[ -s $tmp/pages ]] || die "can't $2: the answer is empty"
-  jq -s -e 'add // [] | select(type == "array")' "$tmp/pages" >"$1" || die "can't $2: the answer is not a list"
+  jq -s -e 'add // [] | select(type == "array" and all(.[]; type == "object"))' "$tmp/pages" >"$1" \
+    || die "can't $2: the answer is not a list of objects"
 }
 
 head_sha=${PR_HEAD_SHA:-}
@@ -119,6 +136,11 @@ if [[ -z $head_sha ]]; then
     || die "PR #$pr has no head sha"
 fi
 render "$head_sha" >"$tmp/body.md"
+# A comment holds 65,536 characters. A signed-off PR with several hundred files can need more, since
+# the record has an entry per file. Say so before anything changes.
+chars=$(jq -R -s 'length' "$tmp/body.md")
+(( chars <= max_comment )) \
+  || die "the gate comment is too long to store: $chars characters, and GitHub's limit is $max_comment"
 
 # Labels first: the gate's own label changes start no new run, so the comment must not run ahead of them.
 if [[ $report_only == false ]]; then

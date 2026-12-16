@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # A stand-in for gh in the gate tests. It answers `gh api` calls for PR 7 of o/r from the files in
 # $STUB_DIR and logs each call as "METHOD endpoint" to $STUB_DIR/log. A call whose "METHOD endpoint"
-# equals $STUB_FAIL fails with HTTP 500. A DELETE of the label named in $STUB_LABEL_GONE fails the
+# equals $STUB_FAIL fails with HTTP 500, and one that equals $STUB_NOT_FOUND fails with HTTP 404. A DELETE of the label named in $STUB_LABEL_GONE fails the
 # way GitHub does for a label that isn't on the PR. A body sent with --input is kept in
 # $STUB_DIR/body.<METHOD>.<endpoint with / replaced by _>.
 set -euo pipefail
@@ -26,12 +26,16 @@ fi
 if [[ "$method $endpoint" == "${STUB_FAIL:-}" ]]; then
   echo "gh: Server Error (HTTP 500)" >&2; exit 1
 fi
+if [[ "$method $endpoint" == "${STUB_NOT_FOUND:-}" ]]; then
+  echo "gh: Not Found (HTTP 404)" >&2; exit 1
+fi
 case "$method $endpoint" in
   "GET repos/o/r/pulls/7") cat "$STUB_DIR/pr.json" ;;
   "GET repos/o/r/pulls/7/files") cat "$STUB_DIR/files.json" ;;
   "GET repos/o/r/contents/.github/risk-paths?ref=dev")
     if [[ -f $STUB_DIR/risk-paths.txt ]]; then cat "$STUB_DIR/risk-paths.txt"
     else echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi ;;
+  "GET repos/o/r/contents?ref=dev") echo '[{"name": ".github", "type": "dir"}]' ;;
   "GET repos/o/r/issues/7/comments") cat "$STUB_DIR/comments.json" ;;
   "GET repos/o/r/issues/7/labels") cat "$STUB_DIR/labels.json" ;;
   "POST repos/o/r/issues/7/labels") echo '[]' ;;
