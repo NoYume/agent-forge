@@ -2,12 +2,15 @@
 # Ask the model whether a change is sensitive: classify <input.md> <model>
 #
 # Prints one JSON object, {"answer": "yes|no|unsure", "reason": "..."}, and always exits 0.
-# Any failure is {"answer": "error", "reason": "..."}: no token, a failed or slow call, output that
-# isn't JSON, or an answer outside yes, no and unsure. The gate treats "error" as a flag.
+# Any failure is {"answer": "error", "reason": "..."}: a failed or slow call, output that isn't JSON,
+# or an answer outside yes, no and unsure. The reason is a fixed short text. What the CLI printed
+# is never copied into it. The gate treats "error" as a flag.
 # The workflow and gate-replay both call this script, so they make the same call.
 #
-# Env: CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`).
-#      GATE_CLAUDE: the command to run, as an absolute path. Otherwise `claude` if it is on PATH,
+# The environment goes to the CLI as it is. In CI that holds CLAUDE_CODE_OAUTH_TOKEN (from
+# `claude setup-token`), and a missing or bad token makes the CLI fail. Locally the CLI uses
+# the user's own login.
+# Env: GATE_CLAUDE: the command to run, as an absolute path. Otherwise `claude` if it is on PATH,
 #      otherwise `npx -y @anthropic-ai/claude-code@2.1.348`.
 #      GATE_CLASSIFY_TIMEOUT: seconds before the call is stopped (default 120).
 
@@ -15,11 +18,8 @@ set -uo pipefail
 
 dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 
-# The answer is built without the token, in case the CLI printed it.
 fail() {
-  local msg=${1//$'\n'/ }
-  [[ -z ${CLAUDE_CODE_OAUTH_TOKEN:-} ]] || msg=${msg//"$CLAUDE_CODE_OAUTH_TOKEN"/[token]}
-  jq -c -n --arg r "${msg:0:300}" '{answer: "error", reason: $r}' 2>/dev/null \
+  jq -c -n --arg r "$1" '{answer: "error", reason: $r}' 2>/dev/null \
     || printf '{"answer":"error","reason":"classify failed"}\n'
   exit 0
 }
@@ -28,7 +28,6 @@ fail() {
 input=$1 model=$2
 [[ -r $input && -f $input ]] || fail "can't read the classifier input: $input"
 [[ -n $model ]] || fail "no model was named"
-[[ -n ${CLAUDE_CODE_OAUTH_TOKEN:-} ]] || fail "CLAUDE_CODE_OAUTH_TOKEN is not set"
 command -v jq >/dev/null || fail "jq is not installed"
 
 timeout=${GATE_CLASSIFY_TIMEOUT:-120}
@@ -72,7 +71,7 @@ kill "$watchdog" 2>/dev/null
 wait "$watchdog" 2>/dev/null
 
 [[ ! -e $tmp/timed-out ]] || fail "the model call timed out after $timeout seconds"
-(( rc == 0 )) || fail "the model call failed (exit $rc): $(head -n 1 "$tmp/err")"
+(( rc == 0 )) || fail "the model call failed (exit $rc)"
 jq -c -e '
   select(.is_error != true and (.structured_output | type) == "object")
   | .structured_output

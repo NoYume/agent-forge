@@ -6,8 +6,8 @@
 #
 #   --limit N           how many merged PRs, newest first (default 50)
 #   --classify <model>  ask the classifier through agent-gate/classify, like the live gate does,
-#                       so it needs CLAUDE_CODE_OAUTH_TOKEN (see that script for the other
-#                       variables); without it the classifier is skipped and answers "no"
+#                       with your Claude Code login; without it the classifier is skipped and
+#                       answers "no"
 #
 # Reads from GitHub only. Every PR is judged as if it were new and unlabelled, with proof
 # assumed: old PRs have no proof sections, so the "proof" column says what the real body had.
@@ -34,7 +34,6 @@ done
 [[ $repo =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "usage: gate-replay <owner/repo> [--limit N] [--classify <model>]"
 [[ $limit =~ ^[1-9][0-9]*$ ]] || die "--limit must be a positive number"
 for tool in gh jq; do command -v "$tool" >/dev/null || die "$tool is not installed"; done
-[[ -z $model || -n ${CLAUDE_CODE_OAUTH_TOKEN:-} ]] || die "--classify needs CLAUDE_CODE_OAUTH_TOKEN (run \`claude setup-token\`)"
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

@@ -84,11 +84,13 @@ errcase() { # errcase <name> <VAR=value ...>
   want_rc "classify: $name" "$c" 0
   check "classify: $name gives one error answer" bash -c 'jq -e -s "length == 1 and .[0].answer == \"error\" and (.[0].reason | type == \"string\" and length > 0)" "$1/out"' _ "$c"
 }
-errcase "a missing token" CLAUDE_CODE_OAUTH_TOKEN=
-check "classify: a missing token does not call the model" test "$(claude_calls "$c")" -eq 0
-check "classify: a missing token says so" grep -q 'CLAUDE_CODE_OAUTH_TOKEN' "$c/out"
 errcase "a failing call" STUB_CLAUDE=exit1
-check "classify: a failing call gives its message" grep -q 'stub claude: boom' "$c/out"
+check_not "classify: a failing call's message is not copied" grep -q 'boom' "$c/out"
+check "classify: a failing call gets a fixed short reason" jq -e -s '.[0].reason == "the model call failed (exit 1)"' "$c/out"
+errcase "an authentication failure" STUB_CLAUDE=auth
+check_not "classify: the CLI's authentication text is not copied" grep -qiE 'sk-ant|invalid api key|login' "$c/out"
+check "classify: an authentication failure gets a fixed short reason" jq -e -s '.[0].reason == "the model call failed (exit 1)"' "$c/out"
+errcase "no token and a CLI that can't log in" CLAUDE_CODE_OAUTH_TOKEN= STUB_TOKEN= STUB_CLAUDE=auth
 errcase "bad JSON" STUB_CLAUDE=garbage
 errcase "an answer outside yes, no, unsure" STUB_CLAUDE=maybe
 errcase "no structured output" STUB_CLAUDE=nostruct
@@ -101,7 +103,13 @@ check "classify: a timeout says so" grep -q 'timed out' "$c/out"
 n=$((n + 1)); (( SECONDS < 4 )) || bad "classify: the timeout took $SECONDS seconds, want about 1"
 errcase "a token in the error message" STUB_CLAUDE=leak
 check_not "classify: the token is not in the error answer" grep -qF "$tok" "$c/out"
-check "classify: the token is replaced in the error answer" grep -qF '[token]' "$c/out"
+
+# No token in the environment is not an error: the CLI uses the local login and the call goes ahead.
+c=$(new_case); printf 'x\n' >"$c/input.md"
+STUB_CLAUDE=no run_classify "$c" "$c/input.md" m CLAUDE_CODE_OAUTH_TOKEN= STUB_TOKEN=
+want_rc "classify: no token in the environment" "$c" 0
+check "classify: no token in the environment still asks the model" answer_is "$c" no
+check "classify: no token in the environment calls the model" test "$(claude_calls "$c")" -eq 1
 
 c=$(new_case)
 rc=0; env STUB_DIR="$c" STUB_TOKEN="$tok" GATE_CLAUDE="$stub" CLAUDE_CODE_OAUTH_TOKEN="$tok" "$classify" >"$c/out" 2>/dev/null || rc=$?
@@ -361,9 +369,10 @@ check "replay: the model was called once through classify" test "$(claude_calls 
 check "replay: with the same flags" bash -c 'grep "^arg " "$1/claude.args" | sed "s/^arg //" | tr "\n" " " | grep -q "^-p --model test-model --tools .. --disallowedTools mcp__.\* --setting-sources project --strict-mcp-config --disable-slash-commands --no-session-persistence --output-format json --json-schema "' _ "$rp"
 check "replay: with the same input blocks" test "$(count_blocks "$rp/claude.in")" -eq 3
 rm -f "$rp/claude.calls"
-rp_run CLAUDE_CODE_OAUTH_TOKEN= STUB_CLAUDE=no
-want_nonzero "replay with the classifier and no token" "$rp"
-check "replay with no token says what to set" grep -q 'CLAUDE_CODE_OAUTH_TOKEN' "$rp/err"
+rp_run CLAUDE_CODE_OAUTH_TOKEN= STUB_TOKEN= STUB_CLAUDE=no
+want_rc "replay with the classifier and no token" "$rp" 0
+check "replay with no token: the row shows the model's answer" grep -qF 'no: stub says no' "$rp/out"
+check "replay with no token: the model was called" test "$(claude_calls "$rp")" -eq 1
 
 echo "$((n - fail)) of $n flow checks pass"
 (( fail == 0 ))
