@@ -122,14 +122,16 @@ pages "$tmp/files.json" "the files of PR #$pr" "repos/$repo/pulls/$pr/files"
 
 # Each added or modified file's contents_url ends in ?ref=<head sha>. A list that names another head, or
 # none, belongs to another snapshot. Removed, renamed and copied files are not checked: their ref has not
-# been confirmed on real PRs. An entry that isn't an object is refused. What is printed is never empty.
-stale=$(jq -r --arg h "$head_sha" '
+# been confirmed on real PRs. An entry that isn't an object is refused. jq prints the offending names as
+# one JSON array on one line, and only exactly [] passes, so a name made of newlines or no output at all
+# can't read as "nothing wrong".
+stale=$(jq -c --arg h "$head_sha" '
   [.[] | if type != "object" then "(an entry that is not an object)"
          elif (.status == "added" or .status == "modified")
               and ((.contents_url | if type == "string" then (capture("[?&]ref=(?<r>[^&#]*)") // {r: null}).r else null end) != $h)
            then (.filename | if type == "string" and . != "" then . else "(no name)" end)
-         else empty end][0] // empty' "$tmp/files.json") || die "can't check the file list against the head"
-[[ -z $stale ]] || die "the file list is not for head $head_sha: $stale has another ref or none in its contents_url"
+         else empty end]' "$tmp/files.json") || die "can't check the file list against the head"
+[[ $stale == '[]' ]] || die "the file list is not for head $head_sha; these entries have another ref or none in their contents_url: $stale"
 
 # The risk paths come from the base branch. GitHub answers 404 for a missing file but also when the token
 # can't see the contents or the base branch is gone, and then the repo's own flags would silently vanish.

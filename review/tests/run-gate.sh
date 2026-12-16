@@ -359,7 +359,18 @@ check "files: the empty name is reported" grep -q '^gather: the file list is not
 c=$(new_case)
 jq '.[1] = null' "$fx/api/files.json" >"$c/files.json"
 run_gather "$c" o/r 7
-want_fail_clean "files: an entry that is not an object" "$c"
+want_fail_clean "files: the file list with a non-object entry is refused" "$c"
+c=$(new_case)
+jq '.[1].filename = "\n" | .[1].contents_url |= sub("ref=abc123"; "ref=old999")' "$fx/api/files.json" >"$c/files.json"
+run_gather "$c" o/r 7
+want_fail_clean "files: a stale ref on a file named only a newline" "$c"
+check "files: the newline-only name is in the message" grep -qF '["\n"]' "$c/err"
+c=$(new_case)
+jq '.[1].filename = "a\nb" | .[1].contents_url |= sub("ref=abc123"; "ref=old999")' "$fx/api/files.json" >"$c/files.json"
+run_gather "$c" o/r 7
+want_fail_clean "files: a stale ref on a file whose name has a newline" "$c"
+check "files: the message for a name with a newline is one line" test "$(wc -l <"$c/err" | tr -d ' ')" -eq 1
+check "files: the name with a newline is shown as JSON" grep -qF '["a\nb"]' "$c/err"
 c=$(new_case)
 jq '.[2].contents_url |= sub("ref=abc123"; "ref=old999")' "$fx/api/files.json" >"$c/files.json"
 run_gather "$c" o/r 7
