@@ -11,3 +11,7 @@ This repo is the source of my agent setup. `~/.claude` links into the checkout a
 - **What loads where.** `global/` is linked into `~/.claude` and applies to every project. This file and `CLAUDE.md` apply only inside this repo.
 
 The risk gate holds a PR that touches `global/`, `review/`, `scripts/`, `settings/`, `skills/`, `vendor/`, `.github/` or the root instruction files until I add `approved`. `research/`, `evals/` and `README.md` merge after CI and review.
+
+## Documentation targets
+
+None. This project has no docs outside the repo, so a change here never needs a Notion, Google Docs or ticket update.
