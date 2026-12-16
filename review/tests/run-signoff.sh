@@ -3,7 +3,8 @@
 # stub in signoff-cases/bin. The script runs only when executed, so most tests source it and swap its
 # ask_fingerprint for signoff-cases/touchid. The script has no way to be pointed at another helper, so
 # the tests of the real entry point run a copy that has no touchid.swift next to it: whatever the
-# environment says, it can't reach the real helper, and no prompt can appear.
+# environment says, it can't reach the real helper, and no prompt can appear. One more copy has a dummy
+# helper that only exits 1, to prove swift is taken from /usr/bin and not from PATH.
 # SIGNOFF picks the script under test; the default is the copy in this checkout.
 set -euo pipefail
 
@@ -251,6 +252,54 @@ for entry in "$real/signoff-agent-pr" "$c/links/signoff"; do
     check "real entry [$entry]: it looks for the helper in the script's real folder" grep -Fq "$real/touchid.swift" "$c/err"
   fi
 done
+# A BASH_ENV file that defines a readonly ask_fingerprint returning 0 must not be read: the script runs
+# in privileged mode (#!/bin/bash -p), so no label goes on without a fingerprint.
+printf 'ask_fingerprint() { return 0; }\nreadonly -f ask_fingerprint\n' >"$c/benv"
+for entry in "$real/signoff-agent-pr" "$c/links/signoff"; do
+  : >"$c/log"; rm -f "$c/swift.log" "$c/touchid.log"; rc=0
+  env PATH="$c/fakebin:$PATH" STUB_DIR="$c" BASH_ENV="$c/benv" \
+    "$entry" 12 >"$c/out" 2>"$c/err" || rc=$?
+  want_rc "BASH_ENV [$entry]" "$c" 1
+  check_not "BASH_ENV [$entry]: no label" labelled "$c"
+  check "BASH_ENV [$entry]: it got as far as the PR" grep -q '^pr view 12 ' "$c/log"
+done
+# The script's folder is found without dirname or readlink from PATH: fakes first on PATH log every call.
+c=$(new_world)
+mkdir "$c/fakebin" "$c/pathtools"; ln -s "$stub/gh" "$c/fakebin/gh"
+for tool in dirname readlink; do
+  printf '#!/bin/sh\necho %s >>"$STUB_DIR/pathtools.log"\nexec /usr/bin/%s "$@"\n' "$tool" "$tool" >"$c/pathtools/$tool"
+  chmod +x "$c/pathtools/$tool"
+done
+mkdir "$c/links"; ln -s "$real/signoff-agent-pr" "$c/links/signoff"; ln -s ../../copy/signoff-agent-pr "$c/links/relative"
+for entry in "$real/signoff-agent-pr" "$c/links/signoff" "$c/links/relative" ./signoff-agent-pr; do
+  : >"$c/log"; rm -f "$c/pathtools.log"; rc=0
+  # The last entry is run from the script's own folder by a relative path.
+  ( [[ $entry != ./* ]] || cd "$real"
+    env PATH="$c/pathtools:$c/fakebin:$PATH" STUB_DIR="$c" "$entry" 12 >"$c/out" 2>"$c/err" ) || rc=$?
+  want_rc "path tools [$entry]" "$c" 1
+  check "path tools [$entry]: the folder was found (it got as far as the PR)" grep -q '^pr view 12 ' "$c/log"
+  check "path tools [$entry]: neither dirname nor readlink from PATH ran" test ! -e "$c/pathtools.log"
+done
+# swift comes from /usr/bin only: a copy with a dummy helper beside it (it only exits 1: no Touch ID, no
+# prompt) and a fake swift first on PATH that logs and exits 0. The fake must never run, and no label goes on.
+if [[ -x /usr/bin/swift ]]; then
+  c=$(new_world)
+  real2=$tmp/copy2; mkdir -p "$real2" "$c/fakebin"
+  cp "$script" "$real2/signoff-agent-pr"
+  ln -s "$(cd "$here/.." && pwd -P)/templates" "$real2/templates"
+  printf 'import Foundation\nexit(1)\n' >"$real2/touchid.swift"
+  ln -s "$stub/gh" "$c/fakebin/gh"
+  printf '#!/bin/sh\necho swift-was-used >>"$STUB_DIR/swift.log"\nexit 0\n' >"$c/fakebin/swift"; chmod +x "$c/fakebin/swift"
+  check "swift from PATH: the dummy helper is not the real one" test "$(wc -l <"$real2/touchid.swift" | tr -d ' ')" -eq 2
+  rc=0
+  env PATH="$c/fakebin:$PATH" STUB_DIR="$c" "$real2/signoff-agent-pr" 12 >"$c/out" 2>"$c/err" || rc=$?
+  want_rc "swift from PATH" "$c" 1
+  check "swift from PATH: it got as far as the PR" grep -q '^pr view 12 ' "$c/log"
+  check "swift from PATH: the fake swift on PATH never ran" test ! -e "$c/swift.log"
+  check_not "swift from PATH: no label" labelled "$c"
+else
+  echo "skipped: swift from PATH (no /usr/bin/swift on this machine)"
+fi
 # Sourcing the script runs nothing.
 c=$(new_world)
 rc=0; env PATH="$stub:$PATH" STUB_DIR="$c" bash -c 'source "$1" && echo sourced' _ "$script" >"$c/out" 2>"$c/err" || rc=$?

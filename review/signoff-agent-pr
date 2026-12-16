@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash -p
 # signoff-agent-pr: sign off a flagged PR from the terminal. Only the user runs this: the git guard
 # refuses it to an agent, and the Touch ID prompt is the check that holds when nothing else does.
 #
@@ -7,23 +7,26 @@
 # Run it from inside the repo. It shows the PR (repo, number, title, head commit and the reasons in
 # the gate's comment), asks for a fingerprint, reads the PR again, and only if it is still open at
 # the commit shown adds the `approved` label. A PR that isn't open is refused before the prompt.
-# The fingerprint comes from `/usr/bin/swift <this folder>/touchid.swift`, always: nothing in the
-# environment or the arguments can name another helper. It exits 0 when the user approved, 2 when
-# there is no Touch ID, anything else is a refusal. The logic is in functions and runs only when the
-# file is executed, not when it is sourced, so the tests can swap ask_fingerprint for a fake.
+# The fingerprint comes from `/usr/bin/swift <this folder>/touchid.swift`, always: no variable or
+# argument names the helper, and privileged mode (bash -p) keeps BASH_ENV and exported functions out.
+# The script still trusts the `gh` and `jq` on PATH and the account it runs as, so someone who controls
+# the owner's shell can act as him anyway. The helper exits 0 when the user approved, 2 when there is
+# no Touch ID, anything else is a refusal. The logic is in functions and runs only when the file is
+# executed, not when it is sourced, so the tests can swap ask_fingerprint for a fake.
 # Exit status: 0 signed off, 1 refused or failed, 2 no Touch ID. Any failed call is exit 1.
 
 set -uo pipefail
 
 die() { printf 'signoff-agent-pr: %s\n' "$*" >&2; exit 1; }
 
-# The script's own folder, through any links to it.
+# The script's own folder, through any links to it. No dirname: it would come from PATH.
+folder_of() { if [[ $1 == */* ]]; then printf '%s' "${1%/*}/"; else printf './'; fi; }
 src=${BASH_SOURCE[0]}
 while [[ -L $src ]]; do
-  target=$(readlink "$src")
-  if [[ $target == /* ]]; then src=$target; else src=$(dirname "$src")/$target; fi
+  target=$(/usr/bin/readlink "$src") || die "can't read the link $src"
+  if [[ $target == /* ]]; then src=$target; else src=$(folder_of "$src")$target; fi
 done
-dir=$(cd "$(dirname "$src")" && pwd -P)
+dir=$(cd "$(folder_of "$src")" && pwd -P) || die "can't find its own folder"
 gate_dir=$dir/templates/agent-repo/.github/agent-gate
 
 # Ask for the fingerprint, with the reason in $1. Only /usr/bin/swift runs, and only the helper in this
