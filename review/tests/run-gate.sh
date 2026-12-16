@@ -58,5 +58,12 @@ for w in empty blank invalid two missing; do
     printf 'FAIL  wrapper: %s facts file exited non-zero but printed output\n' "$w"
   fi
 done
+# A pipe can be read once, so the wrapper must work from /dev/stdin.
+wn=$((wn + 1))
+if ! jq -c -n --argjson d "$defaults" '$d' | "$gate" /dev/stdin >"$tmp/out" 2>/dev/null ||
+   ! jq -e -s 'length == 1 and .[0].tier == "auto"' "$tmp/out" >/dev/null 2>&1; then
+  wfail=$((wfail + 1))
+  printf 'FAIL  wrapper: valid facts piped through /dev/stdin gave no single outcome\n'
+fi
 echo "$((wn - wfail)) of $wn wrapper checks pass"
 (( fail == 0 && wfail == 0 ))
