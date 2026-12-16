@@ -69,5 +69,25 @@ expect "no awk: running the script is denied" deny "$(verdict 'review/signoff-ag
 expect "no awk: naming the script is denied too" deny "$(verdict 'git add review/signoff-agent-pr' "$tmp/noawk")"
 expect "no awk: a command that names neither is allowed" allow "$(verdict 'git status' "$tmp/noawk")"
 
+# The reason text. A command the rule could not check is told so, and a sign-off run keeps its own message.
+reason_of() { # reason_of <command> [PATH]: the guard's denial reason
+  jq -n --arg c "$1" --arg d "$tmp/feature" '{tool_input: {command: $c}, cwd: $d}' |
+    PATH=${2:-$PATH} GIT_GUARD_OVERRIDES="$tmp/overrides" "$guard" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty'
+}
+has_text() { # has_text <name> <reason> <text> <yes|no>
+  local got=no; [[ $2 == *"$3"* ]] && got=yes
+  expect "$1" "$4" "$got"
+}
+r=$(reason_of "echo $long; review/signoff-agent-pr 12")
+has_text "too long: the reason says it could not check" "$r" "could not check" yes
+has_text "too long: the reason suggests a file" "$r" "Write tool" yes
+has_text "too long: the reason is not the sign-off message" "$r" "Signing off a PR is the user" no
+r=$(reason_of 'review/signoff-agent-pr 12' "$tmp/noawk")
+has_text "no awk: the reason says it could not check" "$r" "could not check" yes
+has_text "no awk: the reason is not the sign-off message" "$r" "Signing off a PR is the user" no
+r=$(reason_of 'review/signoff-agent-pr 12')
+has_text "a sign-off run: the sign-off message" "$r" "Signing off a PR is the user" yes
+has_text "a sign-off run: not the could-not-check message" "$r" "could not check" no
+
 echo "$((n - fail)) of $n guard cases pass"
 (( fail == 0 ))

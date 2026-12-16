@@ -183,3 +183,9 @@ allow	feature	git commit -m "feat(gate): add the signoff-agent-pr command with t
 allow	feature	git commit -m "fix(gate): a (signoff-agent-pr) fix; signoff-agent-pr again"
 allow	feature	echo "review/signoff-agent-pr; swift review/touchid.swift"
 allow	feature	claude -p "what does the signoff-agent-pr skill do"
+# A non-ASCII character outside quotes doesn't change the verdict either way.
+allow	feature	grep -n é review/signoff-agent-pr
+allow	feature	grep -n 😀 review/signoff-agent-pr
+deny	feature	review/signoff-agent-pr é
+deny	feature	echo é; review/signoff-agent-pr 12
+deny	feature	echo 😀 && swift review/touchid.swift x

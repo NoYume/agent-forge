@@ -91,7 +91,7 @@ signoff_max=50000
 # One simple command per line, and a line of \001PIPE where a | was. Each is written as soon as it
 # is cut, so a long word costs a pass over it, not a copy per character.
 simple_commands() {
-  printf '%s' "$cmd" | awk 'BEGIN { RS = "\001" } {
+  printf '%s' "$cmd" | LC_ALL=C awk 'BEGIN { RS = "\001" } {
     s = $0; n = length(s); q = ""; st = 1
     for (i = 1; i <= n; i++) {
       c = substr(s, i, 1)
@@ -125,7 +125,7 @@ lead_options() {
 }
 runs_signoff() {
   local segs seg prev='' piped=0 words i w base lead names='(signoff-agent-pr|touchid\.swift)([^[:alnum:]_-]|$)'
-  segs=$(simple_commands) || return 0
+  segs=$(simple_commands) || return 2
   while IFS= read -r seg; do
     if [[ $seg == $'\001PIPE' ]]; then piped=1; continue; fi
     seg=${seg//[\"\'\\]/}
@@ -166,11 +166,15 @@ runs_signoff() {
   return 1
 }
 if grep -Eq -- "signoff-agent-pr|touchid\.swift" < <(tr -d "\"'\\\\" <<<"$cmd"); then
+  could_not_check="The guard could not check this command for a sign-off run (it is too long, or it could not be parsed). Put long text in a file with the Write tool and pass the file."
   if (( ${#cmd} > signoff_max )); then
-    deny "This command names the sign-off script or its helper and is too long to check. Signing off a PR is the user's."
+    deny "$could_not_check"
   fi
-  if runs_signoff; then
+  runs_signoff; rc=$?
+  if (( rc == 0 )); then
     deny "Signing off a PR is the user's: '/signoff-agent-pr' asks for a fingerprint, then adds 'approved'. Leave the PR waiting and tell the user."
+  elif (( rc != 1 )); then
+    deny "$could_not_check"
   fi
 fi
 # The gate's two repo variables are the user's to change. Reading them is fine. A variable's
