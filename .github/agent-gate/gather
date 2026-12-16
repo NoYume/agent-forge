@@ -137,17 +137,13 @@ fi
 # The sign-off record: the newest comment by github-actions[bot] whose first line is the gate's marker.
 # A marker that can't be read ends the run. Reading it as "never signed" could turn a label into a fresh sign-off.
 pages "$tmp/comments.json" "the comments of PR #$pr" "repos/$repo/issues/$pr/comments"
-jq '[.[] | select(.user.login == "github-actions[bot]"
-                  and ((.body // "") | split("\n")[0] | startswith("<!-- agent-gate")))]
-    | sort_by(.id)' "$tmp/comments.json" >"$tmp/gate-comments.json"
+jq -L "$dir" 'include "common"; gate_comments' "$tmp/comments.json" >"$tmp/gate-comments.json"
 count=$(jq 'length' "$tmp/gate-comments.json")
 (( count <= 1 )) || echo "gather: $count gate comments found; using the newest" >&2
-jq '
+jq -L "$dir" 'include "common";
   if length == 0 then null
   else
-    (last.body | split("\n")[0] | sub("\r$"; "")) as $line
-    | (if ($line | startswith("<!-- agent-gate ") and endswith(" -->"))
-       then ($line | .[16:-4] | try fromjson catch null) else null end) as $m
+    (last | marker) as $m
     | if ($m | type) == "object" and ($m | has("record")) then $m.record
       else error("unreadable marker") end
   end' "$tmp/gate-comments.json" >"$tmp/signoff.json" || die "the newest gate comment has a marker I can't read"

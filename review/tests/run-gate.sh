@@ -93,6 +93,84 @@ if [[ $after_heading != '(no text diff)' ]]; then
 fi
 echo "$((cn - cfail)) of $cn classifier input checks pass"
 
+# digest.jq: the comment on a PR into the default branch. It needs -L <agent-gate folder> for common.jq.
+# The first case is digest-case.json; the rest check one thing each with a few lines of input.
+dfail=0; dn=0
+gdir=$(dirname "$gate")
+dbad() { dfail=$((dfail + 1)); printf 'FAIL  digest: %s\n' "$1"; }
+# drender <input> <commits> [jq args]: the comment text, or JSON with --raw-output off.
+drender() { local in=$1 commits=$2; shift 2; jq -r -L "$gdir" -f "$gdir/digest.jq" --argjson commits "$commits" "$@" <<<"$in"; }
+dlen() { local in=$1 commits=$2; shift 2; jq -L "$gdir" -f "$gdir/digest.jq" --argjson commits "$commits" "$@" <<<"$in" | jq 'length'; }
+dhas() { # dhas <name> <input> <commits> <exact line> [jq args]
+  local name=$1 in=$2 commits=$3 line=$4; shift 4; dn=$((dn + 1))
+  drender "$in" "$commits" "$@" 2>/dev/null | grep -qxF -- "$line" || dbad "$name"
+}
+dhas_not() {
+  local name=$1 in=$2 commits=$3 line=$4; shift 4; dn=$((dn + 1))
+  if drender "$in" "$commits" "$@" 2>/dev/null | grep -qxF -- "$line"; then dbad "$name"; fi
+}
+dn=$((dn + 1))
+if ! drender "$(jq -c .input "$here/digest-case.json")" "$(jq -c .commits "$here/digest-case.json")" >"$tmp/got-digest.md" 2>"$tmp/err" ||
+   ! jq -r .want "$here/digest-case.json" >"$tmp/want-digest.md" ||
+   ! diff "$tmp/want-digest.md" "$tmp/got-digest.md" >"$tmp/diff" 2>&1; then
+  dbad "the three PRs and the commit  $(head -n 1 "$tmp/err" 2>/dev/null) $(head -n 12 "$tmp/diff" 2>/dev/null | tr '\n' ' ')"
+fi
+pr_ro='{"number": 1, "title": "a", "url": "https://github.com/o/r/pull/1", "state": "report-only",
+        "gate": {"tier": "auto", "reasons": [], "signoff": "none", "record": null, "head": "aaaaaaa1"}}'
+pr_ro2='{"number": 2, "title": "b", "url": "https://github.com/o/r/pull/2", "state": "report-only",
+         "gate": {"tier": "owner", "reasons": [{"code": "path", "detail": "x"}], "signoff": "none", "record": null, "head": "aaaaaaa2"}}'
+pr_none='{"number": 3, "title": "c", "url": "https://github.com/o/r/pull/3", "gate": null}'
+note='The gate was report-only for every PR here, so none has a sign-off record.'
+dhas "report-only: the note says so once" "[$pr_ro, $pr_ro2]" '[]' "$note"
+dhas "report-only: a PR is listed with what the rules would have said" "[$pr_ro, $pr_ro2]" '[]' \
+  '- [#1](https://github.com/o/r/pull/1) `a`: the gate was report-only (its rules would have said auto)'
+dhas "report-only: it is under no gate record, not merged without you" "[$pr_ro, $pr_ro2]" '[]' \
+  '- [#2](https://github.com/o/r/pull/2) `b`: the gate was report-only (its rules would have said owner)'
+dhas_not "report-only: no note when one PR has no gate comment" "[$pr_ro, $pr_none]" '[]' "$note"
+dhas_not "report-only: no note when there is no PR" '[]' '[]' "$note"
+dhas "a PR with a missing record: no gate comment" "[$pr_none]" '[]' \
+  '- [#3](https://github.com/o/r/pull/3) `c`: no gate comment'
+dhas "an unreadable gate comment" '[{"number": 4, "title": "d", "url": "https://github.com/o/r/pull/4", "gate": null, "state": "unreadable"}]' '[]' \
+  '- [#4](https://github.com/o/r/pull/4) `d`: the gate comment can'"'"'t be read'
+dhas "owner tier with no sign-off" '[{"number": 5, "title": "e", "url": "https://github.com/o/r/pull/5",
+  "gate": {"tier": "owner", "reasons": [], "signoff": "none", "record": null, "head": "abc"}}]' '[]' \
+  '- [#5](https://github.com/o/r/pull/5) `e`: needed your sign-off, but none is recorded'
+dhas "owner tier with a dropped sign-off" '[{"number": 5, "title": "e", "url": "https://github.com/o/r/pull/5",
+  "gate": {"tier": "owner", "reasons": [], "signoff": "dropped", "record": null, "head": "abc"}}]' '[]' \
+  '- [#5](https://github.com/o/r/pull/5) `e`: needed your sign-off, but none is recorded'
+dhas "blocked tier" '[{"number": 6, "title": "f", "url": "https://github.com/o/r/pull/6",
+  "gate": {"tier": "blocked", "reasons": [], "signoff": "none", "record": null, "head": "abc"}}]' '[]' \
+  '- [#6](https://github.com/o/r/pull/6) `f`: the gate marked it blocked'
+dhas "a tier the digest doesn't know" '[{"number": 6, "title": "f", "url": "https://github.com/o/r/pull/6",
+  "gate": {"tier": "maybe", "reasons": [], "signoff": "none", "record": null, "head": "abc"}}]' '[]' \
+  '- [#6](https://github.com/o/r/pull/6) `f`: the gate record has a tier I do not know'
+dhas "a sign-off that stands counts as signed off" '[{"number": 8, "title": "g", "url": "https://github.com/o/r/pull/8",
+  "gate": {"tier": "owner", "reasons": [{"code": "path", "detail": "touches a"}, {"code": "size", "detail": "101 files"}],
+           "signoff": "stands", "record": {"files": {}, "reasons": []}, "head": "ABCDEF0123456"}}]' '[]' \
+  '- [#8](https://github.com/o/r/pull/8) `g`: flagged for `path` (`touches a`), `size` (`101 files`); signed off at `ABCDEF0`'
+dhas "a url that isn't a plain https link is left out" '[{"number": 9, "title": "h", "url": "javascript:alert(1)", "gate": null}]' '[]' \
+  '- #9 `h`: no gate comment'
+dn=$((dn + 1)); echo '[{"sha": "cccc3333", "subject": "hotfix"}]' >"$tmp/commits-file.json"
+jq -r -L "$gdir" -f "$gdir/digest.jq" --slurpfile commits "$tmp/commits-file.json" <<<"[$pr_none]" 2>/dev/null | grep -qxF -- '- `cccc333` `hotfix`' || dbad "a commits list from --slurpfile"
+dhas "the count line says 1 PR and 0 commits" "[$pr_none]" '[]' '1 PR and 0 commits with no PR.'
+dhas "an empty section says None" '[]' '[]' 'None.'
+# Over the size limit: as many as fit, the commits with no PR first, then a line with the count.
+big=$(jq -c -n '[range(6) | {number: (. + 1), title: ("t" * 200), url: "https://github.com/o/r/pull/1",
+  gate: {tier: "auto", reasons: [], signoff: "none", record: null, head: "abc"}}]')
+one_commit='[{"sha": "cccc3333cccc3333cccc3333cccc3333cccc3333", "subject": "hotfix"}]'
+full=$(dlen "$big" "$one_commit") || full=0
+got=$(dlen "$big" "$one_commit" --argjson max 1500) || got=99999
+dn=$((dn + 1)); (( got <= 1500 )) || dbad "over the limit: $got characters, the limit is 1500"
+dn=$((dn + 1)); (( full > 1500 )) || dbad "over the limit: the full digest ($full) isn't over 1500, so the case proves nothing"
+drender "$big" "$one_commit" --argjson max 1500 >"$tmp/short.md" 2>/dev/null || true
+shown=$(grep -c '^- \[#' "$tmp/short.md" || true)
+left=$(sed -n 's/^\([0-9][0-9]*\) more left out.*/\1/p' "$tmp/short.md")
+dn=$((dn + 1)); [[ -n $left ]] && (( shown + left == 6 && shown >= 1 && left >= 1 )) || dbad "over the limit: $shown PRs shown, left out '${left:-nothing}', want 6 in all"
+dn=$((dn + 1)); grep -qxF -- '- `cccc333` `hotfix`' "$tmp/short.md" || dbad "over the limit: the commit with no PR was dropped"
+drender "$big" "$one_commit" >"$tmp/whole.md" 2>/dev/null || true
+dn=$((dn + 1)); [[ -s $tmp/whole.md ]] && ! grep -q 'left out' "$tmp/whole.md" || dbad "under the limit: no digest, or it says something was left out"
+echo "$((dn - dfail)) of $dn digest checks pass"
+
 # gather and apply, against a stub gh (apply-cases/bin/gh) that answers from apply-cases/api and
 # logs its calls. Nothing here talks to GitHub.
 unset GATE_EVENT_ACTION GATE_EVENT_LABEL GATE_EVENT_SENDER GATE_REPO_OWNER PR_HEAD_SHA AGENT_AUTOMERGE
@@ -609,7 +687,25 @@ run_apply "$c" o/r 7 "$c/o0.json"
 check "apply: an empty outcome file exits non-zero" test "$rc" -ne 0
 run_apply "$c" o/r 7 "$c/missing.json"
 check "apply: a missing outcome file exits non-zero" test "$rc" -ne 0
+# A digest comment from the bot is not a gate comment: gather doesn't read it, and apply doesn't update it.
+c=$(new_case)
+"$apply" --render "$fx/outcome-fresh.json" 7 >"$c/gate-comment.md"
+printf '%s\n' '<!-- agent-gate-digest -->' '## Merged since the last release' >"$c/digest-comment.md"
+{ bot_comment 3 'github-actions[bot]' "$c/gate-comment.md"; bot_comment 9 'github-actions[bot]' "$c/digest-comment.md"; } | comments_file "$c"
+run_gather "$c" o/r 7
+want_rc "a newer digest comment: gather" "$c" 0
+check "a newer digest comment: gather still reads the gate's record" jq -e '.signoff.reasons == ["path"]' "$c/out"
+c=$(new_case)
+cp "$fx/outcome-auto.json" "$c/outcome.json"
+"$apply" --render "$fx/outcome-fresh.json" 7 >"$c/gate-comment.md"
+printf '%s\n' '<!-- agent-gate-digest -->' '## Merged since the last release' >"$c/digest-comment.md"
+{ bot_comment 3 'github-actions[bot]' "$c/gate-comment.md"; bot_comment 9 'github-actions[bot]' "$c/digest-comment.md"; } | comments_file "$c"
+run_apply "$c" o/r 7 "$c/outcome.json"
+want_rc "a newer digest comment: apply" "$c" 0
+check "a newer digest comment: apply updates the gate comment" grep -qx 'PATCH repos/o/r/issues/comments/3' "$c/log"
+check_not "a newer digest comment: apply leaves the digest alone" grep -q 'comments/9' "$c/log"
+
 unset PR_HEAD_SHA
 
 echo "$((an - afail)) of $an gather and apply checks pass"
-(( fail == 0 && wfail == 0 && cfail == 0 && afail == 0 ))
+(( fail == 0 && wfail == 0 && cfail == 0 && dfail == 0 && afail == 0 ))

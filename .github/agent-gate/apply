@@ -19,6 +19,8 @@
 
 set -Eeuo pipefail
 
+dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+
 # --report-only is looked for first so that even a usage error is reported the report-only way.
 report_only=false
 for arg in "$@"; do [[ $arg != --report-only ]] || report_only=true; done
@@ -89,13 +91,10 @@ else
 fi
 
 # The comment: the marker on the first line, then text for a person. Paths and details are
-# PR-controlled, so they go in code spans with line breaks, backticks and mentions removed. In the
+# PR-controlled, so they go in code spans (span, in common.jq) with line breaks, backticks and mentions removed. In the
 # marker, "<", ">" and "@" are written as \u escapes: the JSON can't contain "-->" and still reads back the same.
 IFS= read -r -d '' render_jq <<'JQ' || true
-def tidy: explode | map(if . < 32 or . == 127 or . == 133 or . == 8232 or . == 8233 then 32 else . end) | implode;
-# A zero-width space after "@" stops a mention.
-def span: tidy | gsub("`"; "'") | gsub("@"; "@" + ([8203] | implode))
-          | if length > 1000 then .[:1000] + "..." else . end | "`" + . + "`";
+include "common";
 def marker:
   {v: 1, tier, reasons, signoff, record: (if $ro then null else .record end), head: $head}
   | tojson | gsub("<"; "\\u003c") | gsub(">"; "\\u003e") | gsub("@"; "\\u0040")
@@ -128,7 +127,7 @@ def next_step:
 | ([marker, ""] + $lines) | join("\n")
 JQ
 render() { # render <head sha>: the comment on stdout
-  jq -r --arg head "$1" --argjson n "$pr" --argjson ro "$report_only" --arg old "$old_result" --arg err "$gate_error" "$render_jq" "$tmp/outcome.json"
+  jq -r -L "$dir" --arg head "$1" --argjson n "$pr" --argjson ro "$report_only" --arg old "$old_result" --arg err "$gate_error" "$render_jq" "$tmp/outcome.json"
 }
 
 if (( render_only )); then
@@ -190,9 +189,7 @@ fi
 
 # Then the comment: the newest gate comment by the bot is updated, or a new one is made.
 pages "$tmp/comments.json" "read the comments of PR #$pr" "repos/$repo/issues/$pr/comments"
-id=$(jq -r '[.[] | select(.user.login == "github-actions[bot]"
-                          and ((.body // "") | split("\n")[0] | startswith("<!-- agent-gate")))
-            | .id] | max // empty' "$tmp/comments.json")
+id=$(jq -r -L "$dir" 'include "common"; gate_comments | map(.id) | max // empty' "$tmp/comments.json")
 jq -n --rawfile body "$tmp/body.md" '{body: $body}' >"$tmp/comment.json"
 if [[ -z $id ]]; then
   api "$tmp/out" "write the gate comment on PR #$pr" -X POST "repos/$repo/issues/$pr/comments" --input "$tmp/comment.json"
