@@ -139,7 +139,6 @@ allow	feature	grep -n touchid review/signoff-agent-pr
 allow	feature	ls -l ~/agent-forge/review/signoff-agent-pr
 allow	feature	git diff -- review/signoff-agent-pr review/touchid.swift
 allow	feature	git add skills/signoff-agent-pr/SKILL.md
-allow	feature	claude -p "summarize review/signoff-agent-pr"
 # Shell keywords and eval in front of the command, and the exempting flag in the wrong place.
 deny	feature	for pr in 12 13; do review/signoff-agent-pr $pr; done
 deny	feature	while read n; do review/signoff-agent-pr "$n"; done < prs.txt
@@ -172,13 +171,16 @@ deny	feature	swift review/touch''id.swift x
 deny	feature	>/dev/null review/signoff-agent-pr 12
 deny	feature	> /dev/null review/signoff-agent-pr 12
 deny	feature	2>&1 review/signoff-agent-pr 12
-# Looking a name up, or saying it, is not running it. Saying the slash command is not running it either, unless a
-# claude run is anywhere in the same command (see the claude cases below).
+# Looking a name up, or saying it, is not running it, unless a claude run is anywhere in the same command
+# (see the claude cases below).
 allow	feature	command -v signoff-agent-pr
 allow	feature	type signoff-agent-pr
 allow	feature	which signoff-agent-pr
-# A claude run anywhere in the command, and the slash command (not a path to the script) anywhere in the text: where the
-# text ends up (stdin, a file, a later command) can't be followed, so it is denied.
+# A claude run anywhere in the command (the command word, with or without -p) and the plain string signoff-agent-pr
+# anywhere in the text is denied, however the name is written, followed or escaped: where the text ends up (stdin, a
+# file, a later command) can't be followed. A tripwire only: a prompt read from a file is not seen.
+deny	feature	claude -p "summarize review/signoff-agent-pr"
+deny	feature	claude -p "what does the signoff-agent-pr skill do"
 deny	feature	echo "see /signoff-agent-pr"; claude -p "hello"
 deny	feature	echo "see /signoff-agent-pr" && claude --print "hello"
 deny	feature	echo '/signoff-agent-pr 12' | claude --print
@@ -186,17 +188,18 @@ deny	feature	echo '/signoff-agent-pr 12' | tee /tmp/p | claude -p
 deny	feature	echo '/signoff-agent-pr 12' > /tmp/p && claude -p < /tmp/p
 deny	feature	echo '/signoff-agent-pr 12' | claude -p "x"
 deny	feature	echo '/signoff-agent-pr 12' | claude
-# The slash command counts however it is followed, and a character after a backslash is not a path character.
 deny	feature	echo '/signoff-agent-pr-x' | claude -p
 deny	feature	printf '\n/signoff-agent-pr 12' | claude -p
 deny	feature	echo -e "\t/signoff-agent-pr 12" | claude -p
 deny	feature	printf '\\/signoff-agent-pr 12' | claude -p
+deny	feature	printf "\\n/signoff-agent-pr 12" | claude -p
+deny	feature	echo -e "\\t/signoff-agent-pr 12" | claude -p
+deny	feature	printf '%s/signoff-agent-pr 12' | claude -p
 allow	feature	claude -p "what is 2+2"
 allow	feature	grep -n "claude -p" review/git-guard.sh; echo /signoff-agent-pr
 allow	feature	git commit -m "feat(gate): add the signoff-agent-pr command with touch id"
 allow	feature	git commit -m "fix(gate): a (signoff-agent-pr) fix; signoff-agent-pr again"
 allow	feature	echo "review/signoff-agent-pr; swift review/touchid.swift"
-allow	feature	claude -p "what does the signoff-agent-pr skill do"
 # A non-ASCII character outside quotes doesn't change the verdict either way.
 allow	feature	grep -n é review/signoff-agent-pr
 allow	feature	grep -n 😀 review/signoff-agent-pr
