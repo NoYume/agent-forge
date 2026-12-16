@@ -202,6 +202,10 @@ if [[ $mode == update ]]; then
       else echo "The template history couldn't be checked, so every replaced file is listed. Some of them may be unedited. This PR replaces them. Keep any change you still need."; fi
       echo; sed 's/^/- /' <<<"$edited"
     fi
+    if grep -qx '.github/workflows/review.yml' <<<"$changed"; then
+      printf '\n## Reviews pause until this reaches main\n\n'
+      echo "This PR changes .github/workflows/review.yml. The review action only runs when that file matches the copy on main, so it skips this PR and every later PR into dev, without a red check, until dev is merged into main. Merge dev into main right after this PR."
+    fi
     proof_sections
   )
 
