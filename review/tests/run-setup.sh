@@ -115,6 +115,9 @@ check_not "up to date: no branch pushed" branch_exists
 check "up to date: no worktree left" test "$(worktrees)" -eq 1
 su --update --dry-run; want_rc "up to date: update --dry-run" 0
 check "up to date: dry run says so" grep -qi 'up to date' "$c/out"
+su --help; want_rc "help" 0
+check "help: starts with the usage comment" test "$(head -n 1 "$c/out")" = '# agent-repo-setup: puts a GitHub repo you own (or your fork) on the Agent PR workflow in'
+check "help: ends with the comment, not the code after it" bash -c 'tail -n 1 "$1" | grep -q "^# and the Claude GitHub App" && ! grep -q "set -uo" "$1"' _ "$c/out"
 su --check; want_rc "up to date: check" 0
 check "up to date: check lists no gate gap" bash -c '! grep -qi "gate files" "$1"' _ "$c/out"
 check "up to date: the repo is not listed as missing anything" grep -q 'fully set up' "$c/out"
@@ -289,6 +292,11 @@ git -C "$w" update-ref -d refs/remotes/origin/dev
 su --update; want_rc "no dev: update" 1
 check "no dev: tells you to run plain setup" grep -qF 'agent-repo-setup' "$c/out"
 check "no dev: no write" test "$(writes)" -eq 0
+# The session hook prints one line: when setup is incomplete (no dev) that line alone, even with old gate files.
+su --session; want_rc "no dev: session" 0
+check "no dev: session prints one line" test "$(wc -l <"$c/out" | tr -d ' ')" -eq 1
+check "no dev: session says setup is incomplete" grep -q 'setup is incomplete' "$c/out"
+check "no dev: session leaves the gate files line out" bash -c '! grep -qi "gate files" "$1"' _ "$c/out"
 
 # --- A repo that isn't the owner's is left alone.
 new_repo old
@@ -322,6 +330,9 @@ check_not "failed push: no local update branch" git -C "$w" rev-parse -q --verif
 rm "$bare/hooks/pre-receive"
 STUB_FAIL='pr create' su --update; n=$((n + 1)); (( rc != 0 )) || bad "failed pr create: exit 0, want non-zero"
 check "failed pr create: says which step" grep -qi 'pr create\|open the PR' "$c/err"
+check "failed pr create: says the branch is already pushed" grep -qF "$branch is already pushed" "$c/err"
+check "failed pr create: says running --update again opens the PR" grep -qF "$update_cmd again" "$c/err"
+check "failed pr create: the branch is on origin" branch_exists
 check "failed pr create: no worktree left" test "$(worktrees)" -eq 1
 check "failed pr create: no temp folder left" test -z "$(ls -A "$c/tmp")"
 git -C "$bare" update-ref -d "refs/heads/$branch"
@@ -401,6 +412,8 @@ check "setup PR: the body has a Verification section" body_has '## Verification'
 check "setup PR: the body says Level: ci" body_has 'Level: ci' "$c/body.create"
 check "setup PR: the body has a How to undo section" body_has '## How to undo' "$c/body.create"
 check "setup PR: the label is made" logged 'label create awaiting-owner'
+check "setup PR: no temp folder left" test -z "$(ls -A "$c/tmp")"
+check "setup PR: no worktree left" test "$(worktrees)" -eq 1
 
 echo "$((n - fail)) of $n setup checks pass"
 (( fail == 0 ))
