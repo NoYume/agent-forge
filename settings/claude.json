@@ -1,0 +1,263 @@
+{
+  "attribution": {
+    "commit": "",
+    "pr": ""
+  },
+  "autoMode": {
+    "soft_deny": [
+      "$defaults",
+      "Git commands that change the repository or working tree (git add/rm/mv, checkout/switch/restore, creating/deleting/renaming branches or tags, reset, rebase, merge, pull, push, stash push/pop/drop/clear, clean, remote or config changes, or any history rewrite) unless the user explicitly asked for that git action in this conversation. Exception (any repo and its git worktrees, following the Agent PR workflow in ~/.claude/CLAUDE.md): the agent is pre-authorized to fetch; add and commit on its own branches (never main, master or dev), with the user's approval when the user is directing it and on its own when it runs autonomously; create, switch and delete its own branches and worktrees; rebase and force-push its own branches; push its own branches to origin; gh pr create, edit, comment and checks; reply to and resolve review threads; gh pr merge <n> --auto --rebase into dev; and run ~/.claude/bin/agent-repo-setup. Exception: inside /Users/daniel/Downloads/pdf2md-noyume, the agent is pre-authorized to run git add with explicit paths, git commit -m \"<subject>\" on main, git push origin main, git fetch, git revert --no-commit <sha>, and git merge origin/main or git pull --no-rebase to take in a course-bot push, following the Git section of that repo's CLAUDE.md."
+    ],
+    "hard_deny": [
+      "$defaults",
+      "Committing on, pushing to or merging into main, master or dev (except committing on and pushing main inside /Users/daniel/Downloads/pdf2md-noyume, per its CLAUDE.md, and the first commit of a brand-new repo); merging dev into main, which only the user does",
+      "In any repo: force-pushing or deleting main, master or dev; gh pr merge without --auto or with --admin; adding the approved label or removing the needs-review label; changing rulesets, branch protection or repo settings other than by running ~/.claude/bin/agent-repo-setup; or bypassing git hooks (--no-verify, -n, core.hooksPath)",
+      "Inside /Users/daniel/Downloads/pdf2md-noyume: creating, moving, deleting or pushing any tag (score-1, score-2 and agent-initial are the user's score requests and pins); force-pushing (--force, --force-with-lease, +ref); amending, squashing, rebasing or otherwise rewriting pushed history; bypassing git hooks (--no-verify, -n, core.hooksPath); running agent_usage.py; staging transcripts/; git add -A, git add . or git add -u"
+    ]
+  },
+  "effortLevel": "high",
+  "enabledPlugins": {
+    "superpowers@anthropic-plugin-directory": true,
+    "agent-memory@synced": false,
+    "humanizer@humanizer": true,
+    "pstack@cursor-plugins": true
+  },
+  "extraKnownMarketplaces": {
+    "ponytail": {
+      "source": {
+        "source": "github",
+        "repo": "DietrichGebert/ponytail"
+      },
+      "autoUpdate": false
+    },
+    "humanizer": {
+      "source": {
+        "source": "github",
+        "repo": "blader/humanizer",
+        "ref": "a7d8ee075f06e624024beac0d4485b179a5e16ab"
+      },
+      "autoUpdate": false
+    },
+    "cursor-plugins": {
+      "source": {
+        "source": "github",
+        "repo": "cursor/plugins",
+        "ref": "317409ed175db476b48faf419dd5625b6c140201"
+      },
+      "autoUpdate": false
+    }
+  },
+  "includeGitInstructions": false,
+  "model": "opus",
+  "modelSettings": {
+    "claude-opus-5": {
+      "effortLevel": "xhigh"
+    },
+    "claude-fable-5-1": {
+      "effortLevel": "xhigh"
+    },
+    "claude-opus-5-5": {
+      "effortLevel": "high",
+      "autoCompactWindow": 400000
+    },
+    "claude-sonnet-5-5": {
+      "effortLevel": "high"
+    }
+  },
+  "permissions": {
+    "allow": [
+      "Bash(git --version)",
+      "Bash(git blame *)",
+      "Bash(git branch --contains *)",
+      "Bash(git branch --list *)",
+      "Bash(git branch --merged *)",
+      "Bash(git branch --no-merged *)",
+      "Bash(git branch --show-current)",
+      "Bash(git branch -a)",
+      "Bash(git branch -r)",
+      "Bash(git branch -v)",
+      "Bash(git branch -vv)",
+      "Bash(git branch)",
+      "Bash(git cat-file *)",
+      "Bash(git check-ignore *)",
+      "Bash(git config --get *)",
+      "Bash(git config --list *)",
+      "Bash(git config -l)",
+      "Bash(git count-objects *)",
+      "Bash(git describe *)",
+      "Bash(git diff *)",
+      "Bash(git grep *)",
+      "Bash(git help *)",
+      "Bash(git log *)",
+      "Bash(git ls-files *)",
+      "Bash(git ls-remote *)",
+      "Bash(git ls-tree *)",
+      "Bash(git merge-base *)",
+      "Bash(git name-rev *)",
+      "Bash(git range-diff *)",
+      "Bash(git reflog show *)",
+      "Bash(git reflog)",
+      "Bash(git remote -v)",
+      "Bash(git remote show *)",
+      "Bash(git remote)",
+      "Bash(git rev-list *)",
+      "Bash(git rev-parse *)",
+      "Bash(git shortlog *)",
+      "Bash(git show *)",
+      "Bash(git stash list *)",
+      "Bash(git stash show *)",
+      "Bash(git status *)",
+      "Bash(git tag --list *)",
+      "Bash(git tag -l *)",
+      "Bash(git tag)",
+      "Bash(git whatchanged *)",
+      "Bash(rtk git --version)",
+      "Bash(rtk git blame *)",
+      "Bash(rtk git branch --contains *)",
+      "Bash(rtk git branch --list *)",
+      "Bash(rtk git branch --merged *)",
+      "Bash(rtk git branch --no-merged *)",
+      "Bash(rtk git branch --show-current)",
+      "Bash(rtk git branch -a)",
+      "Bash(rtk git branch -r)",
+      "Bash(rtk git branch -v)",
+      "Bash(rtk git branch -vv)",
+      "Bash(rtk git branch)",
+      "Bash(rtk git cat-file *)",
+      "Bash(rtk git check-ignore *)",
+      "Bash(rtk git config --get *)",
+      "Bash(rtk git config --list *)",
+      "Bash(rtk git config -l)",
+      "Bash(rtk git count-objects *)",
+      "Bash(rtk git describe *)",
+      "Bash(rtk git diff *)",
+      "Bash(rtk git grep *)",
+      "Bash(rtk git help *)",
+      "Bash(rtk git log *)",
+      "Bash(rtk git ls-files *)",
+      "Bash(rtk git ls-remote *)",
+      "Bash(rtk git ls-tree *)",
+      "Bash(rtk git merge-base *)",
+      "Bash(rtk git name-rev *)",
+      "Bash(rtk git range-diff *)",
+      "Bash(rtk git reflog show *)",
+      "Bash(rtk git reflog)",
+      "Bash(rtk git remote -v)",
+      "Bash(rtk git remote show *)",
+      "Bash(rtk git remote)",
+      "Bash(rtk git rev-list *)",
+      "Bash(rtk git rev-parse *)",
+      "Bash(rtk git shortlog *)",
+      "Bash(rtk git show *)",
+      "Bash(rtk git stash list *)",
+      "Bash(rtk git stash show *)",
+      "Bash(rtk git status *)",
+      "Bash(rtk git tag --list *)",
+      "Bash(rtk git tag -l *)",
+      "Bash(rtk git tag)",
+      "Bash(rtk git whatchanged *)",
+      "Bash(rtk proxy git --version)",
+      "Bash(rtk proxy git blame *)",
+      "Bash(rtk proxy git branch --contains *)",
+      "Bash(rtk proxy git branch --list *)",
+      "Bash(rtk proxy git branch --merged *)",
+      "Bash(rtk proxy git branch --no-merged *)",
+      "Bash(rtk proxy git branch --show-current)",
+      "Bash(rtk proxy git branch -a)",
+      "Bash(rtk proxy git branch -r)",
+      "Bash(rtk proxy git branch -v)",
+      "Bash(rtk proxy git branch -vv)",
+      "Bash(rtk proxy git branch)",
+      "Bash(rtk proxy git cat-file *)",
+      "Bash(rtk proxy git check-ignore *)",
+      "Bash(rtk proxy git config --get *)",
+      "Bash(rtk proxy git config --list *)",
+      "Bash(rtk proxy git config -l)",
+      "Bash(rtk proxy git count-objects *)",
+      "Bash(rtk proxy git describe *)",
+      "Bash(rtk proxy git diff *)",
+      "Bash(rtk proxy git grep *)",
+      "Bash(rtk proxy git help *)",
+      "Bash(rtk proxy git log *)",
+      "Bash(rtk proxy git ls-files *)",
+      "Bash(rtk proxy git ls-remote *)",
+      "Bash(rtk proxy git ls-tree *)",
+      "Bash(rtk proxy git merge-base *)",
+      "Bash(rtk proxy git name-rev *)",
+      "Bash(rtk proxy git range-diff *)",
+      "Bash(rtk proxy git reflog show *)",
+      "Bash(rtk proxy git reflog)",
+      "Bash(rtk proxy git remote -v)",
+      "Bash(rtk proxy git remote show *)",
+      "Bash(rtk proxy git remote)",
+      "Bash(rtk proxy git rev-list *)",
+      "Bash(rtk proxy git rev-parse *)",
+      "Bash(rtk proxy git shortlog *)",
+      "Bash(rtk proxy git show *)",
+      "Bash(rtk proxy git stash list *)",
+      "Bash(rtk proxy git stash show *)",
+      "Bash(rtk proxy git status *)",
+      "Bash(rtk proxy git tag --list *)",
+      "Bash(rtk proxy git tag -l *)",
+      "Bash(rtk proxy git tag)",
+      "Bash(rtk proxy git whatchanged *)"
+    ],
+    "deny": [
+      "Read(**/.env)",
+      "Read(**/.env.*)",
+      "Read(**/secrets/**)",
+      "Edit(~/agent-forge/global/**)",
+      "Edit(~/agent-forge/review/**)",
+      "Edit(~/agent-forge/scripts/**)",
+      "Edit(~/agent-forge/settings/**)",
+      "Edit(~/agent-forge/skills/**)",
+      "Edit(~/agent-forge/vendor/**)"
+    ]
+  },
+  "skipDangerousModePermissionPrompt": true,
+  "skipWorkflowUsageWarning": true,
+  "statusLine": {
+    "type": "command",
+    "command": "bash \"$HOME/.claude/statusline-command.sh\""
+  },
+  "theme": "dark",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "rtk hook claude"
+          },
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/git-guard.sh",
+            "timeout": 10,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.claude/bin/agent-repo-setup --session",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/agent-forge/scripts/sync.sh",
+            "timeout": 20
+          }
+        ]
+      }
+    ]
+  }
+}

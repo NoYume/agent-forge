@@ -1,0 +1,73 @@
+name: Risk gate
+
+# Holds a PR until the owner adds the `approved` label when it is risky: it touches CI,
+# dependencies, build, deploy or test config, or a path listed in .github/risk-paths;
+# deletes tests; changes more than 400 lines; or targets the default branch. A held PR
+# also gets the `needs-review` label. A new push drops `approved`, so each sign-off
+# covers the code the owner saw.
+#
+# pull_request_target runs this file as it is on the base branch, and risk-paths is read
+# from the base branch too, so a PR can't edit its own gate. It never checks out PR code.
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: risk-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  risk-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Decide whether the owner must sign off
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          BASE: ${{ github.base_ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          ACTION: ${{ github.event.action }}
+        run: |
+          set -euo pipefail
+
+          if [[ $ACTION == synchronize ]]; then
+            gh pr edit "$PR" -R "$REPO" --remove-label approved >/dev/null 2>&1 || true
+          fi
+          labels=$(gh pr view "$PR" -R "$REPO" --json labels --jq '.labels[].name')
+          if grep -qx approved <<<"$labels"; then
+            echo "Signed off by the owner."
+            exit 0
+          fi
+
+          common='^(\.github/|\.claude/|package\.json$|bun\.lockb?$|package-lock\.json$|pnpm-lock\.yaml$|yarn\.lock$|pyproject\.toml$|uv\.lock$|requirements[^/]*\.txt$|environment\.ya?ml$|\.bun-version$|\.python-version$|\.nvmrc$|Dockerfile|docker-compose|wrangler\.(toml|jsonc?)$|vercel\.json$|netlify\.toml$|fly\.toml$|tsconfig[^/]*\.json$|playwright\.config|vitest\.config|jest\.config|pytest\.ini$|conftest\.py$|lighthouserc)'
+          extra=$(gh api "repos/$REPO/contents/.github/risk-paths?ref=$BASE" -H 'Accept: application/vnd.github.raw' 2>/dev/null | sed 's/#.*//' | grep -v '^[[:space:]]*$' || true)
+
+          files=$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[] | "\(.status) \(.filename)"')
+          paths=$(awk '{print $2}' <<<"$files")
+          risky=$(grep -E "$common" <<<"$paths" || true)
+          if [[ -n $extra ]]; then
+            risky+=$'\n'$(grep -E -f <(printf '%s\n' "$extra") <<<"$paths" || true)
+          fi
+          risky=$(sort -u <<<"$risky" | grep -v '^$' || true)
+          size=$(gh pr view "$PR" -R "$REPO" --json additions,deletions --jq '.additions + .deletions')
+
+          reasons=""
+          [[ $BASE == "$DEFAULT_BRANCH" ]] && reasons+="targets $BASE; "
+          [[ -n $risky ]] && reasons+="touches $(echo $risky); "
+          grep -Eq '^removed ((.*/)?(tests?|__tests__)/|.*\.(test|spec)\.[cm]?[jt]sx?$|.*_test\.py$|(.*/)?test_[^/]*\.py$)' <<<"$files" && reasons+="deletes tests; "
+          (( size > 400 )) && reasons+="changes $size lines; "
+
+          if [[ -n $reasons ]]; then
+            # The label lets the owner find every PR waiting on them in one list.
+            gh pr edit "$PR" -R "$REPO" --add-label needs-review >/dev/null 2>&1 || echo "::warning::Couldn't add the needs-review label."
+            echo "::error::Needs the owner's review (${reasons%; }). Review it, then add the approved label."
+            exit 1
+          fi
+          echo "Low risk: no sign-off needed."

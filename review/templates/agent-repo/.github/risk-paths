@@ -1,0 +1,6 @@
+# Extra paths the risk gate holds for the owner's `approved` label, on top of the common
+# list in workflows/risk-gate.yml (CI, dependencies, build, deploy and test config).
+# One extended regex per line, matched against each changed file's path. For example:
+#   ^worker/
+#   ^src/auth/
+#   ^firmware/

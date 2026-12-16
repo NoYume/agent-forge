@@ -1,0 +1,280 @@
+#!/usr/bin/env bash
+# agent-repo-setup: puts a GitHub repo you own (or your fork) on the Agent PR workflow in
+# ~/agent-forge/global/AGENTS.md. Safe to re-run: each run does what's missing, then says what's next.
+#
+#   agent-repo-setup                    set up the repo you're in
+#   agent-repo-setup --create public|private
+#                                       new local project with commits on main and no remote:
+#                                       add the workflows, create the GitHub repo, push, set up
+#   agent-repo-setup --check            report what's missing, change nothing (exit 1 if any)
+#   agent-repo-setup --session          SessionStart hook: one line of context when a repo you
+#                                       own is missing pieces (local check only), else silent
+#   --dry-run                           print the commands that would change things
+#
+# One-time machine setup it relies on: the review token in the macOS Keychain
+#   security add-generic-password -a "$USER" -s claude-review-oauth -w
+# and the Claude GitHub App installed on your account (https://github.com/apps/claude).
+
+set -uo pipefail
+
+OWNER=NoYume
+TEMPLATES=$HOME/.claude/templates/agent-repo
+KEYCHAIN_SERVICE=claude-review-oauth
+SECRET=CLAUDE_CODE_OAUTH_TOKEN
+SETUP_BRANCH=agent/chore/agent-pr-setup
+OVERRIDES=$HOME/.claude/git-repo-overrides
+
+mode=setup visibility= dry=0
+while (( $# )); do
+  case $1 in
+    --check) mode=check ;;
+    --session) mode=session ;;
+    --dry-run) dry=1 ;;
+    --create) mode=create; visibility=${2:-}; shift ;;
+    -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
+    *) echo "unknown option: $1" >&2; exit 2 ;;
+  esac
+  shift
+done
+
+say() { printf '%s\n' "$*"; }
+run() { if (( dry )); then say "  would run: $*"; else "$@"; fi; }
+todo=()      # what is still missing
+waiting=()   # what only the user can do
+
+common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || {
+  [[ $mode == session ]] && exit 0
+  say "Not inside a git repo."; exit 2
+}
+root=${common%/.git}
+cd "$root" || exit 2
+
+# Repos with their own git rules (git-repo-overrides) keep them.
+if [[ -f $OVERRIDES ]]; then
+  while read -r path _; do
+    [[ -z $path || $path == \#* ]] && continue
+    if [[ $(cd "${path/#\~/$HOME}" 2>/dev/null && pwd -P) == "$(pwd -P)" ]]; then
+      [[ $mode == session ]] || say "This repo has its own git rules in $OVERRIDES; skipping."
+      exit 0
+    fi
+  done < "$OVERRIDES"
+fi
+
+url=$(git remote get-url origin 2>/dev/null || true)
+
+# --- SessionStart: local refs only, no network -----------------------------------------
+if [[ $mode == session ]]; then
+  [[ $url =~ github\.com[:/]$OWNER/ ]] || exit 0
+  def=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null); def=${def#origin/}
+  gaps=()
+  git cat-file -e "origin/${def:-main}:.github/workflows/risk-gate.yml" 2>/dev/null || gaps+=("the review and risk-gate workflows")
+  git rev-parse -q --verify refs/remotes/origin/dev >/dev/null || gaps+=("a dev branch")
+  if (( ${#gaps[@]} )); then
+    say "Agent PR setup is incomplete in this repo (missing $(IFS=,; echo "${gaps[*]}" | sed 's/,/ and /')). Before opening a PR, run ~/agent-forge/review/agent-repo-setup and follow what it prints."
+  fi
+  exit 0
+fi
+
+install_templates() { # <dir>: copy workflow templates in, keeping files that already exist
+  local d=$1 f
+  for f in .github/workflows/review.yml .github/workflows/risk-gate.yml .github/risk-paths; do
+    [[ -e $d/$f ]] && continue
+    mkdir -p "$d/$(dirname "$f")" && cp "$TEMPLATES/$f" "$d/$f"
+  done
+}
+
+# --- New project: create the GitHub repo -------------------------------------------------
+if [[ $mode == create ]]; then
+  [[ $visibility == public || $visibility == private ]] || { say "--create takes public or private."; exit 2; }
+  [[ -z $url ]] || { say "This repo already has an origin remote. Run without --create."; exit 2; }
+  [[ $(git branch --show-current) == main ]] || { say "Switch to main first."; exit 2; }
+  git rev-parse -q --verify HEAD >/dev/null || { say "Make the first commit on main, then run this again."; exit 2; }
+  if ! git cat-file -e HEAD:.github/workflows/risk-gate.yml 2>/dev/null; then
+    say "Adding the review and risk-gate workflows on main."
+    run install_templates "$root"
+    run git add .github/workflows/review.yml .github/workflows/risk-gate.yml .github/risk-paths
+    run git commit -q -m "chore(ci): add agent pr review and risk gate workflows"
+  fi
+  say "Creating $OWNER/$(basename "$root") ($visibility) and pushing main."
+  run gh repo create "$OWNER/$(basename "$root")" "--$visibility" --source . --remote origin --push || exit 1
+  url=$(git remote get-url origin 2>/dev/null || echo "github.com/$OWNER/$(basename "$root")")
+  mode=setup
+fi
+
+# --- Existing GitHub repo ---------------------------------------------------------------
+if [[ -z $url ]]; then
+  say "No origin remote. For a new project, ask the user for public or private, then run: agent-repo-setup --create <public|private>"
+  exit 2
+fi
+repo=${url#*github.com[:/]}; repo=${repo%.git}
+read -r def fork admin < <(gh api "repos/$repo" --jq '"\(.default_branch) \(.fork) \(.permissions.admin)"' 2>/dev/null)
+if [[ -z ${def:-} ]]; then say "Can't read $repo on GitHub (gh auth status?)."; exit 2; fi
+if [[ $admin != true ]]; then
+  say "$repo isn't yours to configure. Agents still use their own branches here; PRs follow that repo's rules."
+  exit 0
+fi
+fix() { [[ $mode == setup ]]; }  # true when this run may change things
+
+# Forks: PRs go to your fork by default, and Actions are on.
+if [[ $fork == true ]]; then
+  if [[ $(gh repo set-default --view 2>/dev/null) != "$repo" ]]; then
+    todo+=("gh default repo for this fork"); fix && run gh repo set-default "$repo"
+  fi
+  if [[ $(gh api "repos/$repo/actions/permissions" --jq .enabled 2>/dev/null) != true ]]; then
+    todo+=("Actions enabled on the fork"); fix && run gh api -X PUT "repos/$repo/actions/permissions" -F enabled=true -f allowed_actions=all
+  fi
+fi
+
+# Labels.
+have_labels=$(gh label list -R "$repo" --limit 200 --json name --jq '.[].name' 2>/dev/null)
+if ! grep -qx needs-review <<<"$have_labels"; then
+  todo+=("needs-review label"); fix && run gh label create needs-review -R "$repo" --color D93F0B --description "Owner reviews before merge" --force
+fi
+if ! grep -qx approved <<<"$have_labels"; then
+  todo+=("approved label"); fix && run gh label create approved -R "$repo" --color 0E8A16 --description "Owner signed off on this push" --force
+fi
+
+# Merge settings: auto-merge, rebase into dev, merge commits into the default branch.
+settings=$(gh api "repos/$repo" --jq '[.allow_auto_merge, .delete_branch_on_merge, .allow_squash_merge, .allow_rebase_merge, .allow_merge_commit] | map(tostring) | join(" ")')
+if [[ $settings != "true true false true true" ]]; then
+  todo+=("merge settings"); fix && run gh repo edit "$repo" --enable-auto-merge --delete-branch-on-merge --enable-squash-merge=false --enable-rebase-merge --enable-merge-commit
+fi
+
+# Public repos block pull_request_target unless an Actions policy allows it (GitHub, since
+# 2026-12-02). Allow it for the risk gate only: it reads PR metadata and never runs PR code.
+POLICY_NAME="agent-pr: allow risk-gate pull_request_target"
+if [[ $(gh api "repos/$repo" --jq .visibility) == public ]] &&
+   ! gh api "repos/$repo/actions/policies" --jq '.policies[] | select(.enforcement == "active") | .name' 2>/dev/null | grep -qxF "$POLICY_NAME"; then
+  todo+=("Actions policy allowing pull_request_target for the risk gate")
+  if fix; then
+    policy=$(jq -n --arg n "$POLICY_NAME" '{name: $n, enforcement: "active",
+      conditions: {workflow_path: {include: [".github/workflows/risk-gate.yml"], exclude: []}},
+      rules: [{type: "restrict_action_events", parameters: {allowed_events: ["pull_request_target"]}}]}')
+    if (( dry )); then say "  would run: gh api -X POST repos/$repo/actions/policies (policy '$POLICY_NAME')"
+    elif ! err=$(gh api -X POST "repos/$repo/actions/policies" --input - --silent <<<"$policy" 2>&1); then
+      say "GitHub refused the Actions policy: $err"
+      waiting+=("Allow pull_request_target for .github/workflows/risk-gate.yml: Settings > Actions > Policies")
+    fi
+  fi
+fi
+
+# Reviewer token, piped from the Keychain so it never prints.
+if ! gh secret list -R "$repo" --json name --jq '.[].name' 2>/dev/null | grep -qx "$SECRET"; then
+  todo+=("$SECRET secret")
+  if fix; then
+    if security find-generic-password -a "$USER" -s "$KEYCHAIN_SERVICE" >/dev/null 2>&1; then
+      if (( dry )); then say "  would run: security find-generic-password ... | gh secret set $SECRET -R $repo"
+      else security find-generic-password -a "$USER" -s "$KEYCHAIN_SERVICE" -w | gh secret set "$SECRET" -R "$repo"; fi
+    else
+      waiting+=("Store the review token once: run 'claude setup-token', then: security add-generic-password -a \"\$USER\" -s $KEYCHAIN_SERVICE -w   (paste it when asked)")
+    fi
+  fi
+fi
+
+on_branch() { gh api "repos/$repo/contents/.github/workflows/risk-gate.yml?ref=$1" --silent 2>/dev/null; }
+
+# Workflows on the default branch, through a PR the user merges.
+if ! on_branch "$def"; then
+  todo+=("workflows on $def")
+  open_pr=$(gh pr list -R "$repo" --head "$SETUP_BRANCH" --state open --json url --jq '.[0].url' 2>/dev/null)
+  if [[ -n $open_pr ]]; then
+    waiting+=("Merge the setup PR into $def: $open_pr, then run agent-repo-setup again.")
+  elif fix; then
+    say "Opening a PR into $def with the review and risk-gate workflows."
+    if (( dry )); then say "  would run: worktree from origin/$def on $SETUP_BRANCH, copy templates, commit, push, gh pr create"
+    else
+      wt=$(mktemp -d)/agent-pr-setup
+      git fetch -q origin "$def" &&
+      git worktree add -q -B "$SETUP_BRANCH" "$wt" "origin/$def" &&
+      install_templates "$wt" &&
+      git -C "$wt" add .github/workflows/review.yml .github/workflows/risk-gate.yml .github/risk-paths &&
+      git -C "$wt" commit -q -m "chore(ci): add agent pr review and risk gate workflows" &&
+      git -C "$wt" push -q -u origin "$SETUP_BRANCH" --force-with-lease &&
+      open_pr=$(gh pr create -R "$repo" --base "$def" --head "$SETUP_BRANCH" \
+        --title "chore(ci): add agent pr review and risk gate workflows" \
+        --body "Adds the Claude review and risk-gate workflows for the Agent PR workflow. Once this is in $def, agent-repo-setup creates dev and the rulesets.")
+      git worktree remove --force "$wt" >/dev/null 2>&1
+      waiting+=("Merge the setup PR into $def: ${open_pr:-see gh pr list}, then run agent-repo-setup again.")
+    fi
+  fi
+fi
+
+# dev, created from the default branch once the workflows are there.
+if on_branch "$def"; then
+  if ! gh api "repos/$repo/branches/dev" --silent 2>/dev/null; then
+    todo+=("dev branch")
+    if fix; then
+      sha=$(gh api "repos/$repo/git/ref/heads/$def" --jq .object.sha)
+      run gh api "repos/$repo/git/refs" -f ref=refs/heads/dev -f sha="$sha" --silent
+    fi
+  elif ! on_branch dev; then
+    todo+=("workflows on dev")
+    waiting+=("dev predates the workflows. Bring $def into dev yourself (git push origin origin/$def:dev if dev is behind $def), then run agent-repo-setup again.")
+  fi
+fi
+
+# Rulesets. Required checks: review and risk-gate, plus every CI job that runs on PRs.
+if on_branch "$def" && on_branch dev; then
+  ci_checks=$(gh api "repos/$repo/contents/.github/workflows?ref=$def" --jq '.[].name' 2>/dev/null |
+    grep -Ev '^(review|risk-gate)\.ya?ml$' | while read -r f; do
+      gh api -H 'Accept: application/vnd.github.raw' "repos/$repo/contents/.github/workflows/$f?ref=$def" 2>/dev/null |
+        ruby -ryaml -e '
+          y = (YAML.safe_load($stdin.read) rescue nil)
+          exit unless y.is_a?(Hash)
+          on = y["on"] || y[true]
+          evs = on.is_a?(Hash) ? on.keys.map(&:to_s) : Array(on).map(&:to_s)
+          exit unless evs.include?("pull_request")
+          (y["jobs"] || {}).each { |id, j| n = (j.is_a?(Hash) && j["name"]) || id; puts n unless n.to_s.include?("${{") }'
+    done | sort -u)
+  [[ -z $ci_checks ]] && say "Note: no CI workflow runs on pull requests here, so PRs are checked only by the review and the risk gate. Add one."
+
+  checks_json() { { printf '%s\n' "$@"; printf '%s\n' "$ci_checks"; } | grep -v '^$' | jq -R '{context: .}' | jq -s .; }
+  dev_rules=$(jq -n --argjson checks "$(checks_json review risk-gate)" '{
+    name: "agent-pr: dev", target: "branch", enforcement: "active", bypass_actors: [],
+    conditions: {ref_name: {include: ["refs/heads/dev"], exclude: []}},
+    rules: [{type: "deletion"}, {type: "non_fast_forward"}, {type: "required_linear_history"},
+      {type: "pull_request", parameters: {allowed_merge_methods: ["rebase"], dismiss_stale_reviews_on_push: false,
+        require_code_owner_review: false, require_last_push_approval: false,
+        required_approving_review_count: 0, required_review_thread_resolution: true}},
+      {type: "required_status_checks", parameters: {strict_required_status_checks_policy: false, required_status_checks: $checks}}]}')
+  def_rules=$(jq -n --argjson checks "$(checks_json risk-gate)" '{
+    name: "agent-pr: default branch", target: "branch", enforcement: "active", bypass_actors: [],
+    conditions: {ref_name: {include: ["~DEFAULT_BRANCH"], exclude: []}},
+    rules: [{type: "deletion"}, {type: "non_fast_forward"},
+      {type: "pull_request", parameters: {allowed_merge_methods: ["merge"], dismiss_stale_reviews_on_push: false,
+        require_code_owner_review: false, require_last_push_approval: false,
+        required_approving_review_count: 0, required_review_thread_resolution: false}},
+      {type: "required_status_checks", parameters: {strict_required_status_checks_policy: false, required_status_checks: $checks}}]}')
+
+  existing=$(gh api "repos/$repo/rulesets" --jq '.[] | "\(.id)\t\(.name)"' 2>/dev/null)
+  for body in "$dev_rules" "$def_rules"; do
+    name=$(jq -r .name <<<"$body")
+    id=$(awk -F'\t' -v n="$name" '$2 == n {print $1}' <<<"$existing")
+    if [[ -z $id ]]; then
+      todo+=("ruleset '$name'")
+      fix || continue
+      method=POST path="repos/$repo/rulesets"
+    else
+      fix || continue   # exists; setup runs re-sync the required checks
+      method=PUT path="repos/$repo/rulesets/$id"
+    fi
+    if (( dry )); then say "  would run: gh api -X $method $path (ruleset '$name')"; continue; fi
+    if ! err=$(gh api -X "$method" "$path" --input - --silent <<<"$body" 2>&1); then
+      say "GitHub refused ruleset '$name': $err"
+      [[ $err == *Upgrade* || $err == *403* ]] && say "Private repos need GitHub Pro for rulesets. The local hook still blocks pushes to main and dev, but GitHub enforces no checks here."
+      waiting+=("ruleset '$name' (see the error above)")
+    fi
+  done
+  [[ -n $ci_checks ]] && say "Required CI checks: $(echo $ci_checks)"
+fi
+
+# --- Report -----------------------------------------------------------------------------
+if [[ $mode == check ]]; then
+  if (( ${#todo[@]} )); then say "$repo is missing: $(IFS=';'; echo "${todo[*]}" | sed 's/;/; /g')"; exit 1; fi
+  say "$repo is fully set up."; exit 0
+fi
+if (( ${#waiting[@]} )); then
+  say "Waiting on the user:"; printf '  - %s\n' "${waiting[@]}"; exit 1
+fi
+(( dry )) && { say "Dry run: nothing changed."; exit 0; }
+say "$repo is set up for the Agent PR workflow."

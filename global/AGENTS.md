@@ -1,0 +1,112 @@
+# How to write code
+
+These favour caution over speed. For trivial tasks, use judgment.
+
+## Before coding
+- State the assumptions you're making. Ask only when the answer would change what you build; otherwise pick the sensible option and say which you picked.
+- If a request has more than one reasonable reading, name them instead of silently choosing.
+- If there's a simpler approach than the one I asked for, say so before building mine.
+
+## Keep it simple
+- Write the minimum code that solves the problem: no features, options or abstractions I didn't ask for.
+- If 200 lines could be 50, rewrite it before showing me.
+
+## Change only what you must
+- Every changed line should trace back to my request.
+- Don't reformat, rename or "improve" nearby code. Match the existing style.
+- Remove imports, variables and functions your own change made unused. Point out other dead code; don't delete it.
+
+## Done means verified
+- Before starting, turn the task into a check: a failing test, a command whose output proves it, or a behaviour I can observe.
+
+## Robotics
+- Hardware failures are not "impossible": keep handling for sensor dropouts, timeouts, NaN or stale data, joint and velocity limits, and e-stop paths.
+- Say what level you verified at: unit test, simulation, or real hardware. Passing in sim doesn't mean it works on the robot.
+- Ask before running anything that moves real actuators or flashes firmware.
+
+# Package managers and tech stack
+
+My usual defaults:
+- **Web development (JS/TS):** Bun (`bun install`, `bun add`, `bun run`, `bunx`), not npm, yarn or pnpm
+- **Backend Python:** uv (`uv venv`, `uv add`, `uv sync`, `uv run`), not pip, poetry or plain venv
+- **Robotics Python:** often conda instead of uv
+
+Don't assume. Before choosing or setting up a package manager, environment, or other tech stack piece (new project, new venv, adding the first dependency, scaffolding), ask me to confirm and suggest the default above as the recommended option. For robotics or anything ROS/hardware-related, ask whether it's conda or uv.
+
+In an existing project, check what it already uses (`bun.lock`/`bun.lockb`, `package-lock.json`, `pnpm-lock.yaml`, `uv.lock`, `environment.yml`, `requirements.txt`, etc.) and follow that. If it's unclear or mixed, ask instead of guessing.
+
+# Git
+
+- **Read-only git is fine:** run `git status`, `git diff`, `git log`, `git show`, `git blame`, `git branch` (listing), etc. freely to gather information.
+- **Your own branches are yours to work on:** the Agent PR workflow below covers adding, committing, branching, worktrees, fetching, and rebasing and pushing your own branches. Any other git command that changes the repo or working tree (`reset`, `restore` or `clean` on my changes, `stash`, deleting branches you didn't make, tags, rewriting pushed history on a branch you share with me, `pull` or `merge` into `main` or `dev`) needs my explicit request; otherwise give me the commands in a fenced code block to copy and paste.
+- **Repo overrides:** a repo listed in `~/.claude/git-repo-overrides` follows the Git section of its own `CLAUDE.md` where the two differ: pdf2md-noyume (`push-main`) commits and pushes to `main`, the branch the course grades. Branch names, commit messages and attribution apply in every repo.
+- **agent-forge:** `~/agent-forge` holds these rules and is live in every session. It stays checked out on `dev`, and `scripts/sync.sh` fast-forwards it at session start. Don't edit, commit or switch branches there; change it from a worktree, through a PR.
+
+## Agent PR workflow
+
+`main` and `dev` are mine. You never push to either, and only I merge `dev` into `main`. Everything reaches `dev` through a PR that CI, a reviewer (me or the review agent) and the risk gate pass. You commit as me, from my git config. `~/agent-forge/review/git-guard.sh` and the repo's GitHub rulesets enforce the hard limits.
+
+**Directed or autonomous.** You're directed when I'm working with you turn by turn in chat. You're autonomous when I told you to keep going until the task is done, or you're a parallel, background, scheduled or headless agent, or a subagent another agent dispatched. That decides two things:
+
+| | Directed | Autonomous |
+|---|---|---|
+| Branch | `<type>/<description>`, a plain checkout or a worktree | `agent/<type>/<description>`, each in its own worktree in `.claude/worktrees/<description>`; branch into more worktrees whenever the work splits |
+| Commit | after I approve: at the hand-off where superpowers or pstack has you show the commit command and the overview of what's done and left, show the same, then commit when I say yes | on your own, one commit per verified logical change |
+| PR | when I approve opening it | when the task is done and verified |
+
+**Switching mid-task.** When I hand you the rest of a directed task to finish on your own ("keep going", "finish the rest"), say you're switching to autonomous, stay on the current branch without renaming it, and from then on commit and open the PR on your own.
+
+1. **Branch** from `origin/dev` (`git fetch origin` first). Before making a worktree, confirm `.claude/` is gitignored.
+2. **Build and verify.** Run the commands the repo's CI workflow runs; this step is done when they all pass locally.
+3. **Open the PR** into `dev`: push your branch, then `gh pr create --base dev` with a title in commit format and a body saying what changed, how you verified it, and the preview link if the host posts one. For each lasting decision I made with you in chat, add a line `Decided with the owner: <decision>`, so the review agent doesn't flag it again; write that line only for decisions I actually made. Add `--label needs-review` when the change is risky (list below). Where `finishing-a-development-branch` or pstack offers to merge locally, take the PR option.
+4. **Review loop.** `gh pr checks <n> --watch`, then read every review comment, inline threads included. For each one, fix it or reply with your reason, then resolve the thread. Push and repeat, two rounds at most. Done when CI is green and every thread is resolved. If serious findings survive round two, add `needs-review` and stop.
+5. **Auto-merge.** Confirm `gh api repos/{owner}/{repo}/rules/branches/dev` lists `required_status_checks`, then run `gh pr merge <n> --auto --rebase`. With no such rule, the repo isn't set up yet: run `agent-repo-setup` (below) and give me the PR link.
+6. **Clean up** after the merge: remove the worktree and delete the local branch.
+
+Report each PR as a link plus its state: merged, waiting on checks, or waiting on me (`needs-review`).
+
+**Risky** (label it `needs-review`; the risk-gate workflow also flags its own list): CI or workflow files, dependencies and lockfiles, deploy or build config, auth or secrets, data migrations, robotics control code (actuation, limits, e-stop), deleted tests, lowered test or performance budgets, diffs over about 400 changed lines, and any lasting decision I haven't made with you: choosing or switching a service, provider, framework, database or major dependency, redesigning the site or app as a whole, or deciding how a system is built or restructured. The test is whether undoing it later would take real rework.
+
+**Mine alone:** pushing to `main`, `master` or `dev`; merging `dev` into `main`; the `approved` label; removing `needs-review`; `gh pr merge` without `--auto`; repo settings and rulesets outside `agent-repo-setup`; skipping hooks. When one of these is needed, give me the command.
+
+## New, cloned and forked repos
+
+Every repo I own or fork gets the same setup from `~/agent-forge/review/agent-repo-setup`: the review and risk-gate workflows, a `dev` branch, labels, merge settings, the reviewer's token, and rulesets. It does whatever is missing and prints what's next; run it again after each step it hands to me, until it reports the repo set up.
+
+- **New project:** ask me for the GitHub repo name and public or private. Make the first commit on `main` (the one commit allowed there), then run `agent-repo-setup --create <public|private>`.
+- **Clone or fork:** run `agent-repo-setup` right after cloning or forking.
+- **Session start:** when the session-start note says a repo's setup is incomplete, run `agent-repo-setup` before opening a PR.
+
+## Branch names
+
+`<type>/<short-description>`, lowercase and hyphen-separated, with an optional ticket ID: `feature/PROJ-123-add-login`. Types: `feature`, `fix`, `hotfix`, `chore`, `docs`, `refactor`, `release`. Autonomous work adds `agent/` in front: `agent/feature/add-payment-retry`, worktree `.claude/worktrees/add-payment-retry`.
+
+## Attribution
+
+Commits and PRs carry my name only. Add an AI trailer (`Co-Authored-By:`, `Assisted-by:`) or an AI note in a PR description only when the project asks for one in writing (its CONTRIBUTING file, AI policy, `CLAUDE.md` or PR template), in the exact format it names. Before your first commit or PR in a repo I don't own, check those files.
+
+## Commit messages
+
+When directed, show me each commit for approval like this, then run it yourself once I say yes:
+
+```bash
+git add <files>
+git commit -m "feat(backend): changed the RAG implementation to use pgvector"
+```
+
+Format: `<type>(<scope>): <short one-sentence summary of what changed>`
+
+- Types: `feat` (new feature/behavior), `fix` (bug fix), `doc` (documentation only), `chore` (tooling, config, deps, cleanup)
+- Scope: the area touched, e.g. `backend`, `frontend`, `api`, `db`
+- Summary: a single short sentence, lowercase, no trailing period
+- Single line only: no body, and trailers only as Attribution allows
+- If the work spans unrelated changes, make separate commits, each with its own `git add` and `git commit`
+
+# Writing
+
+Use the `humanizer:humanizer` skill for any prose you write for a reader: code comments and docstrings, READMEs and other docs, commit messages and PR descriptions, website and project copy, Google Docs, Drive files, Word documents, emails, and your replies to me.
+
+- Apply it only to text you're writing or were asked to edit. Don't rewrite existing prose in files you touch; that falls under "Change only what you must" above.
+- It never changes code, commands, paths, identifiers, data, quoted text, or anything I asked you to reproduce word for word.
+- The commit message format in the Git section still wins: lowercase, one line, no trailing period.
+- After a code change is done and verified, use the `updating-documentation` skill before reporting the task finished or running `finishing-a-development-branch`.

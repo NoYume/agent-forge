@@ -1,0 +1,42 @@
+# agent-forge
+
+My agent setup in one place: the instructions, skills, review gates, evals and research notes that Claude Code loads on every machine I use. Codex, Antigravity and OpenCode will load from here too; for now only Claude Code is wired up.
+
+## What's here
+
+| Folder | Contents |
+| --- | --- |
+| `global/` | Rules for every project. `AGENTS.md` works in any harness. `CLAUDE.md` imports it and adds the Claude Code parts. |
+| `settings/` | My keys of `~/.claude/settings.json`, and the status line script. |
+| `skills/` | Skills I wrote, and forks of other people's that I edited. |
+| `vendor/` | Third-party skills at the versions listed in `vendor/lock.json`, which also records plugin versions. |
+| `review/` | The git guard hook and its tests, `agent-repo-setup`, and the workflow templates it installs in each repo. |
+| `evals/` | Eval sets and scores for the review loop. Empty for now. |
+| `research/` | Notes and sources behind the setup's design. |
+| `scripts/` | Backup, linking, settings merge, session-start sync and health check. |
+
+## Set up a machine
+
+```bash
+git clone git@github.com:NoYume/agent-forge.git ~/agent-forge
+cd ~/agent-forge && git switch dev
+scripts/backup.sh          # archive the existing ~/.claude first
+scripts/link.sh --dry-run  # see what would change
+scripts/link.sh            # link into ~/.claude and merge settings
+```
+
+`link.sh` moves any file it replaces into `~/.claude/.forge-displaced/`. Install the plugins in `vendor/lock.json` through `/plugin`; they aren't stored here. `~/.claude/git-repo-overrides` holds paths on one machine and stays out of this repo.
+
+## How it stays current
+
+`~/.claude` holds links into this checkout, so the checkout is what every session loads. It stays on `dev`. At session start `scripts/sync.sh` fast-forwards it to `origin/dev` and `scripts/doctor.sh` reports a broken link, a wrong branch, uncommitted changes or settings that changed outside this repo. Turn updating on with `git config forge.autosync true` once the `dev` ruleset is active on GitHub.
+
+`settings.json` is merged, not linked, because Claude Code and Orca rewrite it. `scripts/settings.sh diff` shows what changed on my keys, `pull` brings it into a worktree, and `push` writes this repo's values back.
+
+## Change something
+
+Work in a worktree and open a PR into `dev`; `AGENTS.md` has the rules. A PR that changes how agents behave waits for my `approved` label.
+
+## Stop using it
+
+`scripts/link.sh --unlink` replaces every link with a real copy, after which `~/.claude` works without this folder. `scripts/backup.sh` writes a dated archive of `~/.claude` to `~/Backups/`.

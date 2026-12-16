@@ -1,0 +1,32 @@
+# Cases for review/git-guard.sh, run by review/tests/run.sh.
+# Columns, tab-separated: expected decision, repo state, command.
+# Repo states: none (not a repo), empty (new repo, no commit), main, dev, feature
+# (branch feature/x), override (on main, listed push-main in the overrides file).
+# {main} in a command is replaced by the path of the `main` repo.
+deny	main	git commit -m "x"
+allow	empty	git commit -m "first"
+allow	feature	git commit -m "x"
+deny	dev	git commit -m "x"
+deny	main	git revert HEAD
+deny	none	git -C {main} commit -m "x"
+deny	none	cd {main} && git commit -m "x"
+allow	main	git log --oneline
+allow	none	git status
+deny	feature	git push origin main
+deny	feature	git push origin feature/x:dev
+deny	feature	git push origin +master
+allow	feature	git push -u origin feature/x
+deny	main	git push
+allow	override	git commit -m "x"
+allow	override	git push origin main
+deny	feature	git commit --no-verify -m "x"
+deny	feature	git -c core.hooksPath=/dev/null commit -m "x"
+deny	none	gh pr merge 5 --rebase
+deny	none	gh pr merge 5 --auto --admin
+allow	none	gh pr merge 5 --auto --rebase
+deny	none	gh api -X PUT repos/o/r/pulls/5/merge
+deny	none	gh pr edit 5 --add-label approved
+allow	none	gh pr edit 5 --add-label needs-review
+deny	none	gh pr edit 5 --remove-label needs-review
+deny	none	gh repo edit --visibility public
+deny	none	gh api -X PUT repos/o/r/rulesets/1

@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [dev, main]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Shell syntax
+        run: |
+          for f in scripts/*.sh review/git-guard.sh review/agent-repo-setup review/tests/run.sh settings/statusline-command.sh; do
+            bash -n "$f"
+          done
+
+      # Errors only until the older scripts have been cleaned up against shellcheck's warnings.
+      - name: shellcheck
+        run: shellcheck -S error scripts/*.sh review/git-guard.sh review/agent-repo-setup review/tests/run.sh
+
+      - name: JSON
+        run: jq empty settings/claude.json vendor/lock.json
+
+      - name: Guard tests
+        run: review/tests/run.sh
+
+      - name: Workflows match their templates
+        run: |
+          diff .github/workflows/review.yml review/templates/agent-repo/.github/workflows/review.yml
+          diff .github/workflows/risk-gate.yml review/templates/agent-repo/.github/workflows/risk-gate.yml

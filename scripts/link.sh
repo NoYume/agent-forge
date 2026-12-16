@@ -1,0 +1,128 @@
+#!/usr/bin/env bash
+# Link agent-forge into ~/.claude so Claude Code loads it. Safe to re-run.
+#   link.sh                    create or repair every link, then push settings
+#   link.sh --check            list links that are missing or wrong; exit 1 if any
+#   link.sh --unlink           replace every link with a real copy, so ~/.claude
+#                              works without agent-forge
+#   --dry-run                  with either of the above: print, change nothing
+# A file found where a link belongs is moved to ~/.claude/.forge-displaced/, never deleted.
+set -euo pipefail
+
+FORGE=${FORGE_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)}
+CLAUDE=${CLAUDE_DIR:-$HOME/.claude}
+
+action=link; dry=0
+for arg in "$@"; do
+  case $arg in
+    --check) action=check ;;
+    --unlink) action=unlink ;;
+    --dry-run) dry=1 ;;
+    *) echo "unknown option: $arg" >&2; exit 64 ;;
+  esac
+done
+
+# agent-forge path <tab> path under ~/.claude. Every skill folder gets its own link:
+# linking the whole skills directory makes Claude Code load each skill twice.
+pairs() {
+  printf '%s\t%s\n' \
+    global/CLAUDE.md CLAUDE.md \
+    global/RTK.md RTK.md \
+    review/git-guard.sh hooks/git-guard.sh \
+    review/agent-repo-setup bin/agent-repo-setup \
+    review/templates/agent-repo templates/agent-repo \
+    settings/statusline-command.sh statusline-command.sh
+  local d
+  for d in "$FORGE"/skills/*/ "$FORGE"/vendor/skills/*/; do
+    [[ -d $d ]] || continue
+    d=${d%/}
+    printf '%s\tskills/%s\n' "${d#"$FORGE"/}" "${d##*/}"
+  done
+}
+# global/AGENTS.md carries what this file used to hold, so a leftover copy is moved aside.
+retired="CODING.md"
+
+# Links must point at the live checkout. Run from a worktree, this would make an unmerged
+# branch the rules of every session.
+if [[ $action != check && $dry == 0 && $(git -C "$FORGE" rev-parse --git-dir 2>/dev/null) == *"/worktrees/"* ]]; then
+  echo "link.sh: run this from the live checkout, not a worktree" >&2; exit 1
+fi
+
+aside="$CLAUDE/.forge-displaced/$(date +%Y%m%d-%H%M%S)"
+problems=0
+move_aside() { # <path under ~/.claude>
+  mkdir -p "$(dirname "$aside/$1")"
+  mv "$CLAUDE/$1" "$aside/$1"
+  echo "moved aside: $CLAUDE/$1 -> $aside/$1"
+}
+
+while IFS=$'\t' read -r src rel; do
+  target="$FORGE/$src"; dest="$CLAUDE/$rel"
+  linked=0
+  [[ -L $dest && $(readlink "$dest") == "$target" ]] && linked=1
+
+  if [[ $action == unlink ]]; then
+    (( linked )) || continue
+    if (( dry )); then echo "would restore: $dest"; continue; fi
+    rm "$dest"
+    cp -a "$target" "$dest"
+    echo "restored: $dest"
+    continue
+  fi
+
+  if [[ ! -e $target ]]; then
+    echo "missing in agent-forge: $src"; problems=$((problems + 1)); continue
+  fi
+  (( linked )) && continue
+  if [[ $action == check ]]; then
+    echo "not linked: $dest"; problems=$((problems + 1)); continue
+  fi
+  if (( dry )); then
+    [[ -e $dest || -L $dest ]] && echo "would move aside: $dest"
+    echo "would link: $dest -> $target"
+    continue
+  fi
+  mkdir -p "$(dirname "$dest")"
+  if [[ -e $dest || -L $dest ]]; then move_aside "$rel"; fi
+  ln -s "$target" "$dest"
+  echo "linked: $dest"
+done < <(pairs)
+
+if [[ $action == unlink ]]; then
+  # The restored CLAUDE.md imports from agent-forge. Point it at copies beside it instead.
+  if (( dry )); then
+    echo "would restore: $CLAUDE/AGENTS.md, and point CLAUDE.md's imports at ~/.claude"
+  elif [[ -f $CLAUDE/CLAUDE.md && ! -L $CLAUDE/CLAUDE.md ]]; then
+    cp "$FORGE/global/AGENTS.md" "$CLAUDE/AGENTS.md"
+    sed -i.forge-tmp -e 's#^@~/agent-forge/global/#@#' "$CLAUDE/CLAUDE.md" && rm -f "$CLAUDE/CLAUDE.md.forge-tmp"
+    echo "restored: $CLAUDE/AGENTS.md"
+    echo "Settings were left as they are. Remove the sync.sh hook from $CLAUDE/settings.json by hand."
+  fi
+  exit 0
+fi
+
+# A skill removed from agent-forge leaves a dangling link behind.
+for l in "$CLAUDE"/skills/*; do
+  [[ -L $l && ! -e $l && $(readlink "$l") == "$FORGE"/* ]] || continue
+  if [[ $action == check ]]; then echo "dangling: $l"; problems=$((problems + 1))
+  elif (( dry )); then echo "would remove dangling link: $l"
+  else rm "$l"; echo "removed dangling link: $l"; fi
+done
+
+for rel in $retired; do
+  [[ -e $CLAUDE/$rel && ! -L $CLAUDE/$rel ]] || continue
+  if [[ $action == check ]]; then echo "retired file still present: $CLAUDE/$rel"; problems=$((problems + 1))
+  elif (( dry )); then echo "would move aside: $CLAUDE/$rel"
+  else move_aside "$rel"; fi
+done
+
+if [[ $action == check ]]; then
+  (( problems == 0 )) || exit 1
+  exit 0
+fi
+(( problems == 0 )) || exit 1
+
+if (( dry )); then
+  "$FORGE/scripts/settings.sh" status
+else
+  "$FORGE/scripts/settings.sh" push
+fi

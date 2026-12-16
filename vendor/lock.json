@@ -1,0 +1,107 @@
+{
+  "note": "Where each third-party skill and plugin came from, and the version in use. To update a skill, replace its folder and its entry here in one PR. The skills installer leaves out each skill's agents/openai.yaml, so vendored folders lack that file.",
+  "skills": {
+    "codebase-design": {
+      "repo": "mattpocock/skills",
+      "path": "skills/engineering/codebase-design",
+      "commit": "5863806dd4e15c63174bee4e7515a4256792ecfa"
+    },
+    "domain-modeling": {
+      "repo": "mattpocock/skills",
+      "path": "skills/engineering/domain-modeling",
+      "commit": "5863806dd4e15c63174bee4e7515a4256792ecfa"
+    },
+    "grill-with-docs": {
+      "repo": "mattpocock/skills",
+      "path": "skills/engineering/grill-with-docs",
+      "commit": "5863806dd4e15c63174bee4e7515a4256792ecfa"
+    },
+    "grilling": {
+      "repo": "mattpocock/skills",
+      "path": "skills/productivity/grilling",
+      "commit": "5863806dd4e15c63174bee4e7515a4256792ecfa"
+    },
+    "improve-codebase-architecture": {
+      "repo": "mattpocock/skills",
+      "path": "skills/engineering/improve-codebase-architecture",
+      "commit": "5863806dd4e15c63174bee4e7515a4256792ecfa"
+    },
+    "setup-matt-pocock-skills": {
+      "repo": "mattpocock/skills",
+      "path": "skills/engineering/setup-matt-pocock-skills",
+      "commit": "5863806dd4e15c63174bee4e7515a4256792ecfa"
+    },
+    "to-spec": {
+      "repo": "mattpocock/skills",
+      "path": "skills/engineering/to-spec",
+      "commit": "5863806dd4e15c63174bee4e7515a4256792ecfa"
+    },
+    "to-tickets": {
+      "repo": "mattpocock/skills",
+      "path": "skills/engineering/to-tickets",
+      "commit": "5863806dd4e15c63174bee4e7515a4256792ecfa"
+    },
+    "retro": {
+      "repo": "mattpocock/skills",
+      "path": "skills/engineering/retro",
+      "commit": "9169c92c5e536f285f006f878095963b4afc675e"
+    },
+    "writing-for-agents": {
+      "repo": "mattpocock/skills",
+      "path": "skills/productivity/writing-for-agents",
+      "commit": "9169c92c5e536f285f006f878095963b4afc675e"
+    },
+    "design-taste-frontend": {
+      "repo": "Leonxlnx/taste-skill",
+      "path": "skills/taste-skill",
+      "commit": null,
+      "tree": "844f3cf223d25a29e75f7965d095a093938282df",
+      "note": "The installer recorded the folder's tree hash but no commit."
+    },
+    "impeccable": {
+      "repo": "pbakaus/impeccable",
+      "path": ".agents/skills/impeccable",
+      "commit": "6f269c4d8dec384388b386e2a130ff90d4f48de3",
+      "version": "4.8.0",
+      "note": "scripts/impeccable.cmd differs from upstream in line endings only."
+    }
+  },
+  "forks": {
+    "handoff": {
+      "location": "skills/handoff",
+      "repo": "mattpocock/skills",
+      "path": "skills/productivity/handoff",
+      "base": "9169c92c5e536f285f006f878095963b4afc675e",
+      "note": "SKILL.md saves handoffs under .superpowers/handoffs/ or .pstack/handoffs/ instead of the OS temp directory."
+    }
+  },
+  "plugins": {
+    "superpowers@anthropic-plugin-directory": {
+      "version": "7.1.0",
+      "commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+      "scope": "user",
+      "note": "The official marketplace can't be pinned to a commit. Auto-update is turned off in /plugin."
+    },
+    "humanizer@humanizer": {
+      "version": "5.0.0",
+      "commit": "a7d8ee075f06e624024beac0d4485b179a5e16ab",
+      "scope": "user",
+      "note": "Marketplace pinned by ref in settings/claude.json."
+    },
+    "pstack@cursor-plugins": {
+      "version": "0.15.51",
+      "commit": "317409ed175db476b48faf419dd5625b6c140201",
+      "scope": "user",
+      "note": "Marketplace pinned by ref in settings/claude.json."
+    },
+    "frontend-design@anthropic-plugin-directory": {
+      "version": "1.1.1",
+      "commit": "13c93bde72a6e3b1d001eab1bec73f9177f4fe1c",
+      "scope": "project"
+    },
+    "playwright@claude-plugins-official": {
+      "commit": "fd30cee3ecd5a8ee772733c5d20c0f2bae2da2f0",
+      "scope": "project"
+    }
+  }
+}

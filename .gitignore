@@ -1,0 +1,11 @@
+# Secrets and machine state never belong here.
+*.key
+auth.json
+.env*
+*.bak*
+.claude.json*
+settings.local.json
+.DS_Store
+
+# Worktrees for work on this repo.
+.claude/
