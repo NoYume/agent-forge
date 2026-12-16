@@ -297,9 +297,32 @@ if [[ -x /usr/bin/swift ]]; then
   check "swift from PATH: it got as far as the PR" grep -q '^pr view 12 ' "$c/log"
   check "swift from PATH: the fake swift on PATH never ran" test ! -e "$c/swift.log"
   check_not "swift from PATH: no label" labelled "$c"
+  check "swift from PATH: the dummy helper ran and refused" grep -q 'helper exited 1' "$c/err"
+  # /usr/bin/swift is a shim that takes its toolchain from DEVELOPER_DIR: a fake one whose xcrun logs and
+  # exits 0 must never run, or the environment could stand in for the fingerprint.
+  c=$(new_world)
+  mkdir -p "$c/devdir/usr/bin"
+  printf '#!/bin/sh\necho xcrun-was-used >>"$STUB_DIR/xcrun.log"\nexit 0\n' >"$c/devdir/usr/bin/xcrun"; chmod +x "$c/devdir/usr/bin/xcrun"
+  mkdir "$c/fakebin"; ln -s "$stub/gh" "$c/fakebin/gh"
+  rc=0
+  env PATH="$c/fakebin:$PATH" STUB_DIR="$c" DEVELOPER_DIR="$c/devdir" TOOLCHAINS=fake SDKROOT="$c/devdir" \
+    "$real2/signoff-agent-pr" 12 >"$c/out" 2>"$c/err" || rc=$?
+  want_rc "DEVELOPER_DIR" "$c" 1
+  check "DEVELOPER_DIR: it got as far as the PR" grep -q '^pr view 12 ' "$c/log"
+  check "DEVELOPER_DIR: the fake xcrun never ran" test ! -e "$c/xcrun.log"
+  check_not "DEVELOPER_DIR: no label" labelled "$c"
+  check "DEVELOPER_DIR: the dummy helper ran and refused" grep -q 'helper exited 1' "$c/err"
 else
   echo "skipped: swift from PATH (no /usr/bin/swift on this machine)"
 fi
+# An exported CDPATH must not change how the script finds its folder (cd would print the path a second time).
+c=$(new_world)
+mkdir "$c/fakebin"; ln -s "$stub/gh" "$c/fakebin/gh"
+rc=0
+( cd "$(dirname "$real")" && env PATH="$c/fakebin:$PATH" STUB_DIR="$c" CDPATH="$(dirname "$real")" \
+    "$(basename "$real")/signoff-agent-pr" 12 >"$c/out" 2>"$c/err" ) || rc=$?
+want_rc "CDPATH" "$c" 1
+check "CDPATH: the folder was found (it got as far as the PR)" grep -q '^pr view 12 ' "$c/log"
 # Sourcing the script runs nothing.
 c=$(new_world)
 rc=0; env PATH="$stub:$PATH" STUB_DIR="$c" bash -c 'source "$1" && echo sourced' _ "$script" >"$c/out" 2>"$c/err" || rc=$?

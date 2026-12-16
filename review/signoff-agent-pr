@@ -7,12 +7,15 @@
 # Run it from inside the repo. It shows the PR (repo, number, title, head commit and the reasons in
 # the gate's comment), asks for a fingerprint, reads the PR again, and only if it is still open at
 # the commit shown adds the `approved` label. A PR that isn't open is refused before the prompt.
-# The fingerprint comes from `/usr/bin/swift <this folder>/touchid.swift`, always: no variable or
-# argument names the helper, and privileged mode (bash -p) keeps BASH_ENV and exported functions out.
-# The script still trusts the `gh` and `jq` on PATH and the account it runs as, so someone who controls
-# the owner's shell can act as him anyway. The helper exits 0 when the user approved, 2 when there is
-# no Touch ID, anything else is a refusal. The logic is in functions and runs only when the file is
-# executed, not when it is sourced, so the tests can swap ask_fingerprint for a fake.
+# The fingerprint comes from `/usr/bin/swift <this folder>/touchid.swift`, always, run with a cleaned
+# environment (only PATH=/usr/bin:/bin and HOME): /usr/bin/swift is a shim that reads DEVELOPER_DIR,
+# TOOLCHAINS and the like. No variable or argument names the helper. Run through its shebang, the script
+# is in privileged mode (bash -p), which keeps BASH_ENV and exported functions out; `bash signoff-agent-pr`
+# gets no such protection. The script still trusts the tools on PATH (`gh`, `jq` and the usual shell
+# tools) and the account it runs as, so someone who controls the owner's shell can act as him anyway.
+# The helper exits 0 when the user approved, 2 when there is no Touch ID, anything else is a refusal.
+# The logic is in functions and runs only when the file is executed, not when it is sourced, so the
+# tests can swap ask_fingerprint for a fake.
 # Exit status: 0 signed off, 1 refused or failed, 2 no Touch ID. Any failed call is exit 1.
 
 set -uo pipefail
@@ -26,15 +29,16 @@ while [[ -L $src ]]; do
   target=$(/usr/bin/readlink "$src") || die "can't read the link $src"
   if [[ $target == /* ]]; then src=$target; else src=$(folder_of "$src")$target; fi
 done
-dir=$(cd "$(folder_of "$src")" && pwd -P) || die "can't find its own folder"
+dir=$(CDPATH= cd "$(folder_of "$src")" && pwd -P) || die "can't find its own folder"
 gate_dir=$dir/templates/agent-repo/.github/agent-gate
 
 # Ask for the fingerprint, with the reason in $1. Only /usr/bin/swift runs, and only the helper in this
-# folder: no variable or argument can point it elsewhere.
+# folder: no variable or argument can point it elsewhere. The environment is cleaned: /usr/bin/swift
+# would take its toolchain from DEVELOPER_DIR, TOOLCHAINS or SDKROOT, and DYLD_* would reach the helper.
 ask_fingerprint() {
   [[ -x /usr/bin/swift ]] || { echo "signoff-agent-pr: /usr/bin/swift is not installed" >&2; return 127; }
   [[ -f $dir/touchid.swift ]] || { echo "signoff-agent-pr: can't find $dir/touchid.swift" >&2; return 127; }
-  /usr/bin/swift "$dir/touchid.swift" "$1"
+  /usr/bin/env -i PATH=/usr/bin:/bin HOME="${HOME:-/}" /usr/bin/swift "$dir/touchid.swift" "$1"
 }
 
 main() {
