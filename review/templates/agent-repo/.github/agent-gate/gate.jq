@@ -41,7 +41,9 @@ def valid_pattern: . as $p | try ("" | test($p) | true) catch false;
 
 def error_reasons:
   [repo_patterns[] | select(valid_pattern | not)
-   | reason("gate-error"; "invalid pattern in .github/risk-paths: \(.)")];
+   | reason("gate-error"; "invalid pattern in .github/risk-paths: \(.)")]
+  + [.risk_paths[] | select(type != "string")
+     | reason("gate-error"; "risk-paths entry is not a string: \(tojson)")];
 
 # A rename counts under its old name too.
 def path_reasons:
@@ -120,8 +122,9 @@ def file_prints: [.files[] | {key: .path, value: fingerprint}] | from_entries;
 
 def print_shape: type == "string" and test("^[^ ]+ [^ ]+ .+");
 
-def sha_ok:
-  all(.files[]; (.sha | type) == "string" and (.sha | test("^[^ ]+$")) and (.status | test("^[^ ]+$")));
+# The sha and status must be single words, or the fingerprint can't be read back.
+def fingerprint_usable:
+  (.sha | type) == "string" and (.sha | test("^[^ ]+$")) and (.status | test("^[^ ]+$"));
 
 # A sign-off record is {"files": {"<path>": "<fingerprint>"}, "reasons": ["<code>"]}.
 # The old shape, a bare sha per path, is malformed.
@@ -142,9 +145,10 @@ def carried($r):
 # What stops a sign-off from being trusted at all: it is dropped. $bad is the facts the gate
 # couldn't read; a bad risk-paths line is an ordinary flag and doesn't count here.
 def untrusted($proof; $bad):
-  [ if ($proof | length) > 0 then reason("no-proof"; "the PR has no proof") else empty end,
+  [.files[] | select(fingerprint_usable | not) | .path] as $unusable
+  | [ if ($proof | length) > 0 then reason("no-proof"; "the PR has no proof") else empty end,
     if ($bad | length) > 0 then reason("gate-error"; "the gate's facts can't be trusted") else empty end,
-    if (sha_ok | not) then reason("gate-error"; "a file has no usable content hash or status") else empty end,
+    if ($unusable | length) > 0 then reason("gate-error"; "no usable content hash or status for \($unusable | join(", "))") else empty end,
     if has("signoff") | not then reason("gate-error"; "the sign-off record is missing from the facts") else empty end,
     if .signoff != null and (.signoff | record_ok | not) then reason("gate-error"; "the sign-off record is malformed") else empty end ];
 
@@ -164,10 +168,11 @@ def unsigned($proof; $fixed):
 def signed($proof; $bad; $fixed):
   . as $f
   | (($proof | length) == 0 and ($fixed | length) == 0) as $ask
+  | ($f | untrusted($proof; $bad)) as $untrusted
   | if ($f | approved | not) then
       $f | unsigned($proof; $fixed)
-    elif ($f | untrusted($proof; $bad) | length) > 0 then
-      $f | dropped($proof + $fixed; $f | untrusted($proof; $bad); null)
+    elif ($untrusted | length) > 0 then
+      dropped($proof + $fixed; $untrusted; null)
     elif $f.signoff == null and $f.fresh_allowed != true then
       # The label has no record, and this run wasn't started by the owner adding it to this head.
       # The PR is judged as if unlabelled; the drop adds no flag of its own.
@@ -185,19 +190,19 @@ def signed($proof; $bad; $fixed):
       | ($fixed | codes) as $cur
       | [$cur[] | select(. as $c | $r.reasons | any(.[]; . == $c) | not)] as $new
       | if ($new | length) > 0 then
-          $f | dropped($fixed; [$new[] | reason(.; "\(.) was not there when you signed off")]; null)
+          dropped($fixed; [$new[] | reason(.; "\(.) was not there when you signed off")]; null)
         elif ($d | length) == 0 then
-          {signoff: "stands", record: $r, causes: [], classify_paths: null, reasons: ($fixed + carried($r))}
+          {signoff: "stands", record: {files: $r.files, reasons: $r.reasons}, causes: [], classify_paths: null, reasons: ($fixed + carried($r))}
         elif ($cur | any(IN("needs-review", "default-branch", "paused"))) then
-          $f | dropped($fixed;
-                       [$cur[] | select(IN("needs-review", "default-branch", "paused"))
-                        | reason(.; "\(.) needs a fresh sign-off after a content change to \($d | map(.path) | join(", "))")];
-                       null)
+          dropped($fixed;
+                  [$cur[] | select(IN("needs-review", "default-branch", "paused"))
+                   | reason(.; "\(.) needs a fresh sign-off after a content change to \($d | map(.path) | join(", "))")];
+                  null)
         else
           ($f | .files = $d | error_reasons + path_reasons + deleted_test_reasons + size_reasons) as $dflags
           | ($d | map(.path)) as $dp
           | if ($dflags | length) > 0 then
-              $f | dropped($fixed; [$dflags[] | .detail |= "changed since sign-off, " + .]; null)
+              dropped($fixed; [$dflags[] | .detail |= "changed since sign-off, " + .]; null)
             else
               ($f | classifier_reasons("the files changed since sign-off: \($dp | join(", "))")) as $c
               | if ($c | length) == 0 then
@@ -205,7 +210,7 @@ def signed($proof; $bad; $fixed):
                    reasons: ($fixed + carried($r)),
                    record: {files: ($r.files + ($f | file_prints)), reasons: $r.reasons}}
                 else
-                  $f | dropped($fixed; $c; $dp)
+                  dropped($fixed; $c; $dp)
                 end
             end
         end

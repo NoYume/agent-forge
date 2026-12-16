@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run every case in gate-cases.json against the gate and report the ones that disagree.
 # Each case is {"name", "facts", "want"}: facts are merged over the defaults below, and
-# only the keys in want are compared. want.reasons is a list of codes, compared as a set.
+# only the keys in want are compared. want.reasons is a list of codes, compared after sorting, so a repeated code counts twice.
 # A fact set to the string "__absent__" is deleted after the merge, to test a missing key.
 # GATE picks the script under test; the default is the copy in this checkout.
 set -euo pipefail
