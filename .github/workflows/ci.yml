@@ -14,13 +14,13 @@ jobs:
 
       - name: Shell syntax
         run: |
-          for f in scripts/*.sh review/git-guard.sh review/agent-repo-setup review/tests/run.sh review/tests/run-gate.sh review/tests/run-gate-flow.sh review/gate-replay review/templates/agent-repo/.github/agent-gate/gate review/templates/agent-repo/.github/agent-gate/gather review/templates/agent-repo/.github/agent-gate/digest review/templates/agent-repo/.github/agent-gate/apply review/templates/agent-repo/.github/agent-gate/run review/templates/agent-repo/.github/agent-gate/classify review/tests/apply-cases/bin/gh review/tests/flow-cases/claude settings/statusline-command.sh; do
+          for f in scripts/*.sh review/git-guard.sh review/agent-repo-setup review/tests/run.sh review/tests/run-gate.sh review/tests/run-gate-flow.sh review/tests/run-automerge.sh review/agent-automerge review/gate-replay review/templates/agent-repo/.github/agent-gate/gate review/templates/agent-repo/.github/agent-gate/gather review/templates/agent-repo/.github/agent-gate/digest review/templates/agent-repo/.github/agent-gate/apply review/templates/agent-repo/.github/agent-gate/run review/templates/agent-repo/.github/agent-gate/classify review/tests/apply-cases/bin/gh review/tests/automerge-cases/bin/gh review/tests/flow-cases/claude settings/statusline-command.sh; do
             bash -n "$f"
           done
 
       # Errors only until the older scripts have been cleaned up against shellcheck's warnings.
       - name: shellcheck
-        run: shellcheck -S error scripts/*.sh review/git-guard.sh review/agent-repo-setup review/tests/run.sh review/tests/run-gate.sh review/tests/run-gate-flow.sh review/gate-replay review/templates/agent-repo/.github/agent-gate/gate review/templates/agent-repo/.github/agent-gate/gather review/templates/agent-repo/.github/agent-gate/digest review/templates/agent-repo/.github/agent-gate/apply review/templates/agent-repo/.github/agent-gate/run review/templates/agent-repo/.github/agent-gate/classify review/tests/apply-cases/bin/gh review/tests/flow-cases/claude
+        run: shellcheck -S error scripts/*.sh review/git-guard.sh review/agent-repo-setup review/tests/run.sh review/tests/run-gate.sh review/tests/run-gate-flow.sh review/tests/run-automerge.sh review/agent-automerge review/gate-replay review/templates/agent-repo/.github/agent-gate/gate review/templates/agent-repo/.github/agent-gate/gather review/templates/agent-repo/.github/agent-gate/digest review/templates/agent-repo/.github/agent-gate/apply review/templates/agent-repo/.github/agent-gate/run review/templates/agent-repo/.github/agent-gate/classify review/tests/apply-cases/bin/gh review/tests/automerge-cases/bin/gh review/tests/flow-cases/claude
 
       - name: JSON
         run: jq empty settings/claude.json vendor/lock.json
@@ -33,6 +33,9 @@ jobs:
 
       - name: Gate flow tests
         run: review/tests/run-gate-flow.sh
+
+      - name: Pause switch tests
+        run: review/tests/run-automerge.sh
 
       - name: Workflows match their templates
         run: |

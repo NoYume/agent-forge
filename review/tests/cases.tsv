@@ -30,3 +30,40 @@ allow	none	gh pr edit 5 --add-label needs-review
 deny	none	gh pr edit 5 --remove-label needs-review
 deny	none	gh repo edit --visibility public
 deny	none	gh api -X PUT repos/o/r/rulesets/1
+deny	feature	agent-automerge resume
+deny	feature	~/agent-forge/review/agent-automerge resume
+allow	feature	agent-automerge pause
+allow	feature	agent-automerge status
+deny	feature	gh variable set AGENT_AUTOMERGE --body on
+deny	feature	gh variable delete AGENT_GATE_MODE
+deny	feature	gh api -X PATCH repos/o/r/actions/variables/AGENT_GATE_MODE -f value=enforce
+allow	feature	gh variable list
+allow	feature	gh api repos/o/r --jq '{needs_review: "needs-review", d: .delete_branch_on_merge}'
+# Every way of running resume is denied; naming the script in a command that doesn't run it is not.
+deny	feature	./agent-automerge resume
+deny	feature	bash review/agent-automerge resume
+deny	feature	env X=1 agent-automerge resume
+deny	feature	agent-automerge --dry-run resume
+deny	feature	agent-automerge resume --dry-run
+deny	feature	cd ~/agent-forge && agent-automerge resume
+deny	feature	echo go; agent-automerge 'resume'
+allow	feature	agent-automerge pause --dry-run
+allow	feature	agent-automerge --dry-run status
+allow	feature	git add review/agent-automerge
+allow	feature	bash -n review/agent-automerge
+allow	feature	shellcheck review/agent-automerge
+allow	feature	grep -n resume review/agent-automerge
+allow	feature	review/tests/run-automerge.sh
+# The gate's variables: an agent may read them, never set or delete them.
+deny	feature	gh variable set agent_gate_mode --body enforce -R o/r
+deny	feature	gh variable delete AGENT_AUTOMERGE -R o/r
+deny	feature	gh api --method DELETE repos/o/r/actions/variables/AGENT_AUTOMERGE
+deny	feature	gh api repos/o/r/actions/variables/AGENT_AUTOMERGE -f value=on
+deny	feature	curl -X PATCH https://api.github.com/repos/o/r/actions/variables/AGENT_AUTOMERGE -d '{"value":"on"}'
+allow	feature	gh variable get AGENT_AUTOMERGE -R o/r
+allow	feature	gh api repos/o/r/actions/variables/AGENT_GATE_MODE
+allow	feature	gh variable set OTHER_THING --body x -R o/r
+# needs-review: DELETE counts only as an HTTP method or `gh label delete`.
+deny	feature	gh api -X DELETE repos/o/r/issues/5/labels/needs-review
+deny	feature	curl --request DELETE https://api.github.com/repos/o/r/issues/5/labels/needs-review
+deny	feature	gh label delete needs-review

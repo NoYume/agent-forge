@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# A stand-in for gh in the agent-automerge tests. It logs every call, one line of arguments, to
+# $STUB_DIR/log, and answers from files in $STUB_DIR:
+#   repos.txt         the owner's repos, one per line (`gh repo list`)
+#   gated.txt         the repos that have the gate file; any other repo answers 404
+#   var.<repo>        the value of AGENT_AUTOMERGE; no file means the variable is unset
+#   prs.<repo>.json   the open PRs: number, headRefOid, autoMergeRequest
+#   state.<repo>.<n>  what `gh pr view` says for that PR; OPEN when there is no file
+#   runs.<sha>.json   the risk-gate runs of a commit
+# <repo> is owner/name with the slash written as an underscore. Writes change these files, so
+# a later read sees them. A call whose arguments contain $STUB_FAIL fails with HTTP 500, and
+# `gh repo list` fails when $STUB_REPO_LIST_FAIL is set. The gate-file check of the repo in
+# $STUB_GATE_ERROR fails with HTTP 500.
+set -uo pipefail
+
+orig=$*
+printf '%s\n' "$orig" >>"$STUB_DIR/log"
+if [[ -n ${STUB_FAIL:-} && " $orig " == *"$STUB_FAIL"* ]]; then
+  echo "gh: Server Error (HTTP 500)" >&2; exit 1
+fi
+
+jqp='' repo='' commit='' body='' args=()
+while (( $# )); do
+  case $1 in
+    --jq|-q) jqp=$2; shift ;;
+    -R) repo=$2; shift ;;
+    --commit) commit=$2; shift ;;
+    --body) body=$2; shift ;;
+    --json|--limit|--state|--workflow) shift ;;
+    -*) ;;
+    *) args+=("$1") ;;
+  esac
+  shift
+done
+set -- "${args[@]}"
+out() { if [[ -n $jqp ]]; then jq -r "$jqp"; else cat; fi; }
+not_found() { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+d=$STUB_DIR
+k=${repo//\//_}
+
+case "$1 ${2:-}" in
+  "repo list")
+    [[ -z ${STUB_REPO_LIST_FAIL:-} ]] || { echo "gh: Server Error (HTTP 500)" >&2; exit 1; }
+    jq -R '{nameWithOwner: .}' "$d/repos.txt" | jq -s . | out ;;
+  "api repos/"*"/contents/.github/workflows/risk-gate.yml")
+    r=${2#repos/}; r=${r%%/contents/*}
+    [[ $r != "${STUB_GATE_ERROR:-}" ]] || { echo "gh: Server Error (HTTP 500)" >&2; exit 1; }
+    grep -qx "$r" "$d/gated.txt" || not_found
+    echo '{"name": "risk-gate.yml"}' | out ;;
+  "api repos/"*"/actions/variables/AGENT_AUTOMERGE")
+    r=${2#repos/}; r=${r%%/actions/*}
+    [[ -f $d/var.${r//\//_} ]] || not_found
+    jq -n --arg v "$(cat "$d/var.${r//\//_}")" '{name: "AGENT_AUTOMERGE", value: $v}' | out ;;
+  "variable set")
+    [[ $3 == AGENT_AUTOMERGE ]] || { echo "stub gh: unexpected variable $3" >&2; exit 98; }
+    printf '%s' "$body" >"$d/var.$k" ;;
+  "pr list")
+    if [[ -f $d/prs.$k.json ]]; then out <"$d/prs.$k.json"; else echo '[]' | out; fi ;;
+  "pr view")
+    s=OPEN; [[ ! -f $d/state.$k.$3 ]] || s=$(cat "$d/state.$k.$3")
+    jq -n --arg s "$s" '{state: $s}' | out ;;
+  "pr merge")
+    if [[ " $orig " == *" --disable-auto "* ]]; then new=null; else new='{"enabledAt": "t"}'; fi
+    jq --argjson n "$3" --argjson a "$new" 'map(if .number == $n then .autoMergeRequest = $a else . end)' \
+      "$d/prs.$k.json" >"$d/prs.$k.tmp" && mv "$d/prs.$k.tmp" "$d/prs.$k.json" ;;
+  "run list")
+    if [[ -f $d/runs.$commit.json ]]; then out <"$d/runs.$commit.json"; else echo '[]' | out; fi ;;
+  "run rerun") ;;
+  *) echo "stub gh: unexpected call: $*" >&2; exit 98 ;;
+esac

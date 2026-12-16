@@ -1,0 +1,163 @@
+#!/usr/bin/env bash
+# agent-automerge: pause or resume auto-merge in every repo you own that runs the risk gate.
+#
+#   agent-automerge pause     set AGENT_AUTOMERGE=off on each repo (the gate then flags every PR
+#                             as "paused"), then turn auto-merge off on each open PR that had it
+#                             on, and write those PRs to ~/.claude/agent-automerge-paused.tsv
+#   agent-automerge resume    set AGENT_AUTOMERGE=on, turn auto-merge back on for the PRs in that
+#                             file that are still open, re-run each open PR's newest risk-gate run
+#                             so the "paused" flag clears, and delete the file once every PR in it
+#                             is back (or is no longer open)
+#   agent-automerge status    print each repo and its AGENT_AUTOMERGE
+#   --dry-run                 with pause or resume: print the writes, make none, leave the file alone
+#
+# A repo is gated when its default branch has .github/workflows/risk-gate.yml. A call that
+# fails doesn't stop the others; each failure is named on stderr and the exit status is 1.
+# Resuming is the owner's call: the git guard refuses `agent-automerge resume` to an agent.
+
+set -uo pipefail
+
+OWNER=NoYume
+VAR=AGENT_AUTOMERGE
+GATE_FILE=.github/workflows/risk-gate.yml
+STATE=$HOME/.claude/agent-automerge-paused.tsv
+
+usage() { echo "usage: agent-automerge [--dry-run] pause|resume|status" >&2; exit 64; }
+
+dry=0 cmd=
+for arg in "$@"; do
+  case $arg in
+    --dry-run) dry=1 ;;
+    pause|resume|status) [[ -z $cmd ]] || usage; cmd=$arg ;;
+    *) usage ;;
+  esac
+done
+[[ -n $cmd ]] || usage
+
+failed=0
+say() { printf '%s\n' "$*"; }
+problem() { echo "agent-automerge: $*" >&2; failed=1; }
+# A write: printed under --dry-run, run otherwise. gh's own error text still reaches stderr.
+write() { if (( dry )); then say "would run: $*"; else "$@" >/dev/null; fi; }
+
+errf=$(mktemp)
+keep=$(mktemp)
+trap 'rm -f "$errf" "$keep"' EXIT
+
+# The owner's repos that have the gate. Only a 404 on the gate file means "no gate"; any other
+# failure is reported, and that repo is left out because there's no telling whether it has one.
+repos=
+list=$(gh repo list "$OWNER" --no-archived --limit 1000 --json nameWithOwner --jq '.[].nameWithOwner') || {
+  echo "agent-automerge: could not list the repos of $OWNER" >&2; exit 1
+}
+for r in $list; do
+  if gh api "repos/$r/contents/$GATE_FILE" --jq .name >/dev/null 2>"$errf"; then
+    repos+="$r"$'\n'
+  elif ! grep -q 'HTTP 404' "$errf"; then
+    problem "could not check $r for $GATE_FILE: $(tr '\n' ' ' <"$errf")"
+  fi
+done
+
+# The open PRs of a repo as "<number><tab><head sha>", only those with auto-merge on when $2 is on.
+open_prs() { # open_prs <repo> [on]
+  local filter='.[] | "\(.number)\t\(.headRefOid)"'
+  [[ ${2:-} == on ]] && filter='.[] | select(.autoMergeRequest != null) | "\(.number)\t\(.headRefOid)"'
+  gh pr list -R "$1" --state open --limit 1000 --json number,headRefOid,autoMergeRequest --jq "$filter"
+}
+
+record() { # record <repo> <pr>: add a line to the state file unless it is there already
+  local line; line=$(printf '%s\t%s' "$1" "$2")
+  grep -Fxq -- "$line" "$STATE" 2>/dev/null && return 0
+  { mkdir -p "$(dirname "$STATE")" && printf '%s\n' "$line" >>"$STATE"; } ||
+    problem "auto-merge is off on $1#$2 but writing it to $STATE failed; turn it back on yourself"
+}
+
+do_status() {
+  local r v
+  for r in $repos; do
+    if v=$(gh api "repos/$r/actions/variables/$VAR" --jq .value 2>"$errf"); then
+      say "$r  $v"
+    elif grep -q 'HTTP 404' "$errf"; then
+      say "$r  on (unset)"
+    else
+      say "$r  unknown"
+      problem "could not read $VAR on $r: $(tr '\n' ' ' <"$errf")"
+    fi
+  done
+}
+
+do_pause() {
+  local r n prs
+  # The variable first, so no PR is flagged "not paused" while its auto-merge is being switched off.
+  for r in $repos; do
+    write gh variable set "$VAR" --body off -R "$r" || problem "could not set $VAR=off on $r"
+  done
+  for r in $repos; do
+    prs=$(open_prs "$r" on) || { problem "could not list the open PRs of $r"; continue; }
+    while IFS=$'\t' read -r n _; do
+      [[ -n $n ]] || continue
+      if write gh pr merge "$n" --disable-auto -R "$r"; then
+        (( dry )) || record "$r" "$n"
+      else
+        problem "could not turn off auto-merge on $r#$n"
+      fi
+    done <<<"$prs"
+  done
+}
+
+do_resume() {
+  local r n prs sha run line st
+  for r in $repos; do
+    write gh variable set "$VAR" --body on -R "$r" || problem "could not set $VAR=on on $r"
+  done
+
+  # Put auto-merge back on the recorded PRs. A line stays in the file until its PR is restored
+  # or is no longer open.
+  if [[ -f $STATE ]]; then
+    while IFS= read -r line <&3; do
+      [[ -n $line ]] || continue
+      IFS=$'\t' read -r r n <<<"$line"
+      if [[ $r != */* || ! $n =~ ^[0-9]+$ ]]; then
+        problem "kept a line in $STATE that isn't <owner/repo><tab><pr>: $line"
+        say "$line" >>"$keep"; continue
+      fi
+      if ! st=$(gh pr view "$n" -R "$r" --json state --jq .state); then
+        problem "could not read the state of $r#$n"; say "$line" >>"$keep"; continue
+      fi
+      [[ $st == OPEN ]] || continue
+      if ! write gh pr merge "$n" --auto --rebase -R "$r"; then
+        problem "could not turn auto-merge back on for $r#$n"; say "$line" >>"$keep"
+      fi
+    done 3<"$STATE"
+  fi
+
+  # A PR the gate flagged as paused only clears when the gate runs again.
+  for r in $repos; do
+    prs=$(open_prs "$r") || { problem "could not list the open PRs of $r"; continue; }
+    while IFS=$'\t' read -r n sha; do
+      [[ -n $n ]] || continue
+      if ! run=$(gh run list -R "$r" --workflow risk-gate.yml --commit "$sha" --limit 20 \
+          --json databaseId,createdAt --jq 'max_by([.createdAt, .databaseId]) | .databaseId // empty'); then
+        problem "could not find the risk-gate run of $r#$n"; continue
+      fi
+      if [[ -z $run ]]; then
+        echo "agent-automerge: no risk-gate run for $r#$n, nothing to re-run" >&2; continue
+      fi
+      write gh run rerun "$run" -R "$r" || problem "could not re-run risk-gate run $run of $r#$n"
+    done <<<"$prs"
+  done
+
+  (( dry )) && return 0
+  if [[ -s $keep ]]; then
+    cp "$keep" "$STATE" || problem "could not update $STATE"
+  else
+    rm -f "$STATE"
+  fi
+}
+
+case $cmd in
+  status) do_status ;;
+  pause) do_pause ;;
+  resume) do_resume ;;
+esac
+exit "$failed"
