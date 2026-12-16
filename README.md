@@ -13,6 +13,7 @@ My agent setup in one place: the instructions, skills, review gates, evals and r
 | `review/` | The git guard hook and its tests, `agent-repo-setup`, and the workflow templates it installs in each repo. |
 | `evals/` | Eval sets and scores for the review loop. Empty for now. |
 | `research/` | Notes and sources behind the setup's design. |
+| `docs/` | `claude-code-setup.md`: how writing, review, CI and the Agent PR workflow fit together in Claude Code, and what enforces each rule. |
 | `scripts/` | Backup, linking, settings merge, session-start sync and health check. |
 
 ## Set up a machine
