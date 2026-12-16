@@ -60,7 +60,7 @@ c=$(new_world)
 comment "$c" 1 'github-actions[bot]' "$(marker flagged "$head1" "$reasons")"
 so "$c" -- 12; want_rc "approved" "$c" 0
 check "approved: the label is added" logged "$c" 'pr edit 12 --add-label approved'
-check "approved: the helper gets the reason" grep -Fxq 'Sign off PR #12 in o/r' "$c/touchid.log"
+check "approved: the helper gets the reason" grep -Fxq 'Sign off PR #12 in o/r at aaaaaaa: Add the thing' "$c/touchid.log"
 check "approved: the repo is shown" grep -q 'o/r' "$c/out"
 check "approved: the number is shown" grep -q '#12' "$c/out"
 check "approved: the title is shown" grep -q 'Add the thing' "$c/out"
@@ -68,6 +68,40 @@ check "approved: the head is shown" grep -q "$head1" "$c/out"
 check "approved: the reasons are shown" grep -q 'risky-path.*review/git-guard.sh' "$c/out"
 check "approved: every reason is shown" grep -q 'size.*120 files' "$c/out"
 check "approved: nothing on stderr" test ! -s "$c/err"
+
+# --- the reason on the fingerprint dialog: the PR, the head's first 7 characters and the title cut to 80.
+# A title of 100 characters: the reason holds 80 of them, the terminal summary keeps 100 (its limit is 200).
+c=$(new_world)
+long=$(printf 'x%.0s' $(seq 1 100))
+jq --arg t "$long" '.title = $t' "$c/pr.json" >"$c/pr.tmp" && mv "$c/pr.tmp" "$c/pr.json"
+so "$c" -- 12; want_rc "long title" "$c" 0
+check "long title: the reason holds the first 80 characters" grep -Fxq "Sign off PR #12 in o/r at aaaaaaa: ${long:0:80}" "$c/touchid.log"
+check "long title: the terminal summary keeps the whole title" grep -Fq "Title:  $long" "$c/out"
+# A multibyte title is cut by characters, not bytes.
+c=$(new_world)
+cjk=$(printf '\xe6\x97\xa5%.0s' $(seq 1 90))
+jq --arg t "$cjk" '.title = $t' "$c/pr.json" >"$c/pr.tmp" && mv "$c/pr.tmp" "$c/pr.json"
+so "$c" -- 12; want_rc "long multibyte title" "$c" 0
+check "long multibyte title: 80 characters" test "$(jq -Rr 'sub("^.*: "; "") | length' "$c/touchid.log")" -eq 80
+# A right-to-left override and a C1 control in the title reach the helper as spaces.
+c=$(new_world)
+jq '.title = "a\u202eb\u0085c"' "$c/pr.json" >"$c/pr.tmp" && mv "$c/pr.tmp" "$c/pr.json"
+so "$c" -- 12; want_rc "bidi and C1 in the title" "$c" 0
+check "bidi and C1 in the title: both become spaces in the reason" grep -Fxq 'Sign off PR #12 in o/r at aaaaaaa: a b c' "$c/touchid.log"
+check_not "bidi and C1 in the title: the helper sees neither" grep -q "$(printf '\xe2\x80\xae\|\xc2\x85')" "$c/touchid.log"
+# The head in the reason is the one read before the prompt, not the one the second read finds.
+c=$(new_world)
+jq '.headRefOid = "1234567890abcdef1234567890abcdef12345678"' "$c/pr.json" >"$c/pr.tmp" && mv "$c/pr.tmp" "$c/pr.json"
+so "$c" FAKE_MOVE=1 -- 12; want_rc "reason head" "$c" 1
+check "reason head: the first read's head, first 7 characters" grep -Fxq 'Sign off PR #12 in o/r at 1234567: Add the thing' "$c/touchid.log"
+check_not "reason head: not the moved head" grep -q 'fffffff' "$c/touchid.log"
+# The reason is one argument, spaces and all.
+c=$(new_world)
+rc=0
+env PATH="$stub:$PATH" STUB_DIR="$c" \
+  bash -c 'source "$1" || exit 70; shift; ask_fingerprint() { printf "%s\n" "$#" >"$STUB_DIR/argc"; }; main "$@"' _ "$script" 12 >"$c/out" 2>"$c/err" || rc=$?
+want_rc "one argument" "$c" 0
+check "one argument: ask_fingerprint gets exactly one" test "$(cat "$c/argc")" = 1
 
 # --- the helper refuses: no label, exit 1.
 c=$(new_world)
@@ -114,7 +148,7 @@ jq '.number = 34' "$c/pr.json" >"$c/pr.tmp" && mv "$c/pr.tmp" "$c/pr.json"
 so "$c" --; want_rc "no argument" "$c" 0
 check "no argument: the PR is read without a number" grep -q '^pr view --json' "$c/log"
 check "no argument: the label goes on that PR" logged "$c" 'pr edit 34 --add-label approved'
-check "no argument: the reason names that PR" grep -Fxq 'Sign off PR #34 in o/r' "$c/touchid.log"
+check "no argument: the reason names that PR" grep -Fxq 'Sign off PR #34 in o/r at aaaaaaa: Add the thing' "$c/touchid.log"
 c=$(new_world)
 jq '.number = 34' "$c/pr.json" >"$c/pr.tmp" && mv "$c/pr.tmp" "$c/pr.json"
 so "$c" -- ''; want_rc "empty argument" "$c" 0
