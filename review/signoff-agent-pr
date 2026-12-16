@@ -111,6 +111,19 @@ main() {
   [[ $(jq -r .state "$tmp/pr2.json") == OPEN ]] || die "not signed off: PR #$n is no longer open"
 
   gh pr edit "$n" --add-label approved >/dev/null 2>"$tmp/err" || gh_fail "add the label to PR #$n"
+
+  # One more read: a commit pushed while the label was being added would carry the owner's sign-off.
+  # The label stays on (the script does not take it off); the owner decides.
+  look="Look at PR #$n and take the label off if you did not mean to sign off the new commit."
+  if ! gh pr view "$n" --json headRefOid >"$tmp/pr3.json" 2>"$tmp/err" \
+     || ! last=$(jq -er '.headRefOid | select(type == "string")' "$tmp/pr3.json" 2>/dev/null); then
+    echo "signoff-agent-pr: the 'approved' label was added to PR #$n, but the last check of its head could not be made. $look" >&2
+    exit 1
+  fi
+  if [[ $last != "$head" ]]; then
+    echo "signoff-agent-pr: PR #$n got a new commit ($last) while the label was being added. The 'approved' label is on. $look" >&2
+    exit 1
+  fi
   echo "Signed off PR #$n in $repo: the 'approved' label is on."
 }
 

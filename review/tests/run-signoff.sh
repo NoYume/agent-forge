@@ -172,6 +172,36 @@ check "head moved: the helper was asked" helper_ran "$c"
 check "head moved: stderr says so" grep -qi 'head' "$c/err"
 check "head moved: the head is read again after the helper" test "$(grep -c '^pr view' "$c/log")" -eq 2
 
+# --- the head moves while the label is being added: the label stays, exit 1, and the user is told to look.
+# The stub serves pr3.json from the third `gh pr view` on.
+c=$(new_world)
+jq '.headRefOid = "ffffffffffffffffffffffffffffffffffffffff"' "$c/pr.json" >"$c/pr3.json"
+so "$c" -- 12; want_rc "head moved after the label" "$c" 1
+check "head moved after the label: the label was added" labelled "$c"
+check "head moved after the label: the head is read a third time" test "$(grep -c '^pr view' "$c/log")" -eq 3
+check "head moved after the label: stderr says the PR got a new commit" grep -qi 'new commit' "$c/err"
+check "head moved after the label: stderr says the label is on" grep -qi 'label is on' "$c/err"
+check "head moved after the label: stderr says to look and take it off" grep -qi 'take the label off' "$c/err"
+check_not "head moved after the label: the label is not removed" grep -q -- '--remove-label' "$c/log"
+check "head moved after the label: it does not say signed off" bash -c '! grep -qi "signed off" "$1"' _ "$c/out"
+# The third read fails: the label is on, exit 1, and the message says the last check could not be made.
+c=$(new_world)
+so "$c" STUB_FAIL='pr view 12 --json headRefOid' -- 12; want_rc "last read fails" "$c" 1
+check "last read fails: the label was added" labelled "$c"
+check "last read fails: stderr says the label was added" grep -qi 'label was added' "$c/err"
+check "last read fails: stderr says the last check could not be made" grep -qi 'could not be made' "$c/err"
+check_not "last read fails: the label is not removed" grep -q -- '--remove-label' "$c/log"
+check "last read fails: it does not say signed off" bash -c '! grep -qi "signed off" "$1"' _ "$c/out"
+# The third read answers something that is not a head: the same failure.
+c=$(new_world)
+echo '{"headRefOid": 5}' >"$c/pr3.json"
+so "$c" -- 12; want_rc "last read odd" "$c" 1
+check "last read odd: stderr says the last check could not be made" grep -qi 'could not be made' "$c/err"
+# The head is unchanged on the third read: exit 0 and the sign-off message.
+c=$(new_world)
+so "$c" -- 12; want_rc "head steady after the label" "$c" 0
+check "head steady after the label: three reads" test "$(grep -c '^pr view' "$c/log")" -eq 3
+
 # --- the PR is closed while the fingerprint is being given: no label.
 c=$(new_world)
 so "$c" FAKE_CLOSE=1 -- 12; want_rc "closed after the prompt" "$c" 1

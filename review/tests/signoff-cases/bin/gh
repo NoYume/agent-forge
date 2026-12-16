@@ -4,6 +4,7 @@
 #   repo.txt        the repo, owner/name; `gh repo view` fails when there is none
 #   pr.json         the PR as `gh pr view --json number,title,state,headRefOid` gives it
 #   pr2.json        the PR on every `gh pr view` after the first; pr.json when there is no file
+#   pr3.json        the PR on every `gh pr view` after the second; pr2.json (or pr.json) when there is no file
 #   comments.json   the PR's comments as the API gives them; none when there is no file
 # A call whose arguments contain $STUB_FAIL fails with HTTP 500. `gh pr view <n>` fails with a 404
 # when n is not the number in pr.json. `gh pr edit` only logs.
@@ -36,6 +37,7 @@ case "$1 ${2:-}" in
   "pr view")
     n=$(( $(cat "$d/views" 2>/dev/null || echo 0) + 1 )); echo "$n" >"$d/views"
     f=$d/pr.json; (( n == 1 )) || [[ ! -f $d/pr2.json ]] || f=$d/pr2.json
+    (( n < 3 )) || [[ ! -f $d/pr3.json ]] || f=$d/pr3.json
     if [[ -n ${3:-} && $3 != "$(jq -r .number "$d/pr.json")" ]]; then
       echo "gh: Could not resolve to a PullRequest (HTTP 404)" >&2; exit 1
     fi
