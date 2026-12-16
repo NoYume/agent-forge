@@ -13,6 +13,8 @@
 # is in privileged mode (bash -p), which keeps BASH_ENV and exported functions out; `bash signoff-agent-pr`
 # gets no such protection. The script still trusts the tools on PATH (`gh`, `jq` and the usual shell
 # tools) and the account it runs as, so someone who controls the owner's shell can act as him anyway.
+# It also trusts the files in its own folder (the script and touchid.swift), so anything that can write
+# to the checkout can change what the prompt guards.
 # The helper exits 0 when the user approved, 2 when there is no Touch ID, anything else is a refusal.
 # The logic is in functions and runs only when the file is executed, not when it is sourced, so the
 # tests can swap ask_fingerprint for a fake.
