@@ -12,11 +12,13 @@ Notes behind the design of this setup, gathered on 2026-12-15 by research agents
 | `notes/engineers-review-loops.md` | pstack's loop as its files define it, and what named engineers say they do |
 | `notes/reviewer-evals-and-escalation.md` | Benchmarks, building an eval set from a repo's history, risk tiers, repos CI can't prove |
 | `notes/buy-vs-build-reviewers.md` | What CodeRabbit, Greptile and similar tools do beyond reading a diff, and their prices |
+| `notes/retry-2026-12-15.md` | A second attempt at every source the notes above could not read, with corrections to them |
 
 ## How far to trust them
 
 - Blog quotes came through a fetch tool that summarises, so the wording is relayed. X posts and the local pstack files were read as raw text.
-- X search hit a rate limit. Posts by Boris Cherny, Cat Wu, Thariq Shihipar, Peter Steinberger, Mitchell Hashimoto and Armin Ronacher were read only through blogs that quote them.
-- Vercel's and DoorDash's numbers are second-hand.
+- The first seven notes were written while X search was rate-limited and several pages returned 403 or 404. `notes/retry-2026-12-15.md` read most of those sources directly later the same day. Where it disagrees with an earlier note, it is right; the earlier notes are kept as the agents returned them.
+- After the retry, these are still unread: Armin Ronacher's posts, a second search of the Codex team's posts, and the YouTube subtitles of Lauren Tan's talk (her quotes come from the organiser's auto-captions).
+- Vercel's and DoorDash's posts were read from archive copies, because the live pages still refuse.
 - No source documents review practice for agent-written robotics control code. LeRobot, Isaac Lab and PX4 are the nearest.
 - Each note ends with its own list of what it could not confirm.
