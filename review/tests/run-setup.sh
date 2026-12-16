@@ -250,7 +250,7 @@ check "dry run: added files are printed" grep -qF '.github/workflows/digest.yml'
 check "dry run: the edited list is printed" grep -qF 'Edited in this repo' "$c/out"
 check "dry run: the removed list is printed" grep -qF '.github/agent-gate/old-helper' "$c/out"
 check "dry run: the proof sections are printed" grep -qF '## How to undo' "$c/out"
-check "dry run: it says nothing was changed" grep -qi 'nothing changed\|would' "$c/out"
+check "dry run: it says nothing was changed" grep -Fxq 'Dry run: nothing changed.' "$c/out"
 check "dry run: no PR call at all" bash -c '! grep -qE "^pr (create|edit)" "$1"' _ "$c/log"
 
 # --- An update PR that is already open is reused: push, refresh the body, no second PR.
@@ -322,7 +322,7 @@ exit 1
 HOOK
 chmod +x "$bare/hooks/pre-receive"
 su --update; n=$((n + 1)); (( rc != 0 )) || bad "failed push: exit 0, want non-zero"
-check "failed push: says the push failed" grep -qi 'push' "$c/err"
+check "failed push: says the push failed" grep -qF -- '--update: git push failed' "$c/err"
 check "failed push: no PR was opened" bash -c '! grep -q "^pr create" "$1"' _ "$c/log"
 check "failed push: no worktree left" test "$(worktrees)" -eq 1
 check "failed push: no temp folder left" test -z "$(ls -A "$c/tmp")"
@@ -367,6 +367,7 @@ check "partial templates: session says the gate files were not compared" grep -q
 # (the usual "setup is incomplete" line is still there).
 new_repo none
 TPL=$tmp/nowhere su --session; want_rc "no templates, no gate: session" 0
+check "no templates, no gate: says setup is incomplete" grep -q 'setup is incomplete' "$c/out"
 check "no templates, no gate: no line about the gate files" bash -c '! grep -qi "gate files" "$1"' _ "$c/out"
 # With readable templates and an up-to-date repo the session is still silent.
 new_repo current

@@ -130,7 +130,6 @@ done
 for goodmodel in claude-haiku-5-5 claude-sonnet-5 a1.b_c-d; do
   c=$(new_case); printf 'x\n' >"$c/input.md"
   STUB_CLAUDE=no run_classify "$c" "$c/input.md" "$goodmodel"
-  [[ $goodmodel == *_* ]] && continue
   check "classify: model '$goodmodel' is accepted" answer_is "$c" no
 done
 

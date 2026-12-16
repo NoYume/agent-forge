@@ -6,7 +6,7 @@
 #   var.<repo>        the value of AGENT_AUTOMERGE; no file means the variable is unset
 #   prs.<repo>.json   the open PRs: number, headRefOid, autoMergeRequest
 #   state.<repo>.<n>  what `gh pr view` says for that PR; OPEN when there is no file
-#   runs.<sha>.json   the risk-gate runs of a commit
+#   runs.<sha>.json   the risk-gate runs of a commit; `run list` refuses any other --workflow
 # <repo> is owner/name with the slash written as an underscore. Writes change these files, so
 # a later read sees them. A call whose arguments contain $STUB_FAIL fails with HTTP 500, and
 # `gh repo list` fails when $STUB_REPO_LIST_FAIL is set. The gate-file check of the repo in
@@ -19,14 +19,15 @@ if [[ -n ${STUB_FAIL:-} && " $orig " == *"$STUB_FAIL"* ]]; then
   echo "gh: Server Error (HTTP 500)" >&2; exit 1
 fi
 
-jqp='' repo='' commit='' body='' args=()
+jqp='' repo='' commit='' body='' workflow='' args=()
 while (( $# )); do
   case $1 in
     --jq|-q) jqp=$2; shift ;;
     -R) repo=$2; shift ;;
     --commit) commit=$2; shift ;;
     --body) body=$2; shift ;;
-    --json|--limit|--state|--workflow) shift ;;
+    --workflow) workflow=$2; shift ;;
+    --json|--limit|--state) shift ;;
     -*) ;;
     *) args+=("$1") ;;
   esac
@@ -64,6 +65,7 @@ case "$1 ${2:-}" in
     jq --argjson n "$3" --argjson a "$new" 'map(if .number == $n then .autoMergeRequest = $a else . end)' \
       "$d/prs.$k.json" >"$d/prs.$k.tmp" && mv "$d/prs.$k.tmp" "$d/prs.$k.json" ;;
   "run list")
+    [[ $workflow == risk-gate.yml ]] || { echo "stub gh: run list for the workflow '$workflow', want risk-gate.yml" >&2; exit 98; }
     if [[ -f $d/runs.$commit.json ]]; then out <"$d/runs.$commit.json"; else echo '[]' | out; fi ;;
   "run rerun") ;;
   *) echo "stub gh: unexpected call: $*" >&2; exit 98 ;;

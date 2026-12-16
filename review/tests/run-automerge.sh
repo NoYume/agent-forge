@@ -73,6 +73,7 @@ am "$c" -- status
 check "status: off shows as off" grep -Fxq 'o/a  off' "$c/out"
 am "$c" STUB_FAIL=actions/variables -- status; want_nonzero "status: a failed read"
 check "status: a failed read says which repo" grep -q 'o/a' "$c/err"
+check "status: a failed read prints the repo as unknown" grep -Fxq 'o/a  unknown' "$c/out"
 
 # --- pause: the variable first on every gated repo, then auto-merge off where it was on.
 c=$(new_world)
@@ -173,6 +174,7 @@ am "$c" -- pause
 am "$c" STUB_FAIL='run rerun 102 -R o/a' -- resume; want_nonzero "resume: a failed re-run"
 check "resume: a failed re-run says which run" grep -q '102' "$c/err"
 check "resume: the other re-runs still happened" logged "$c" 'run rerun 104 -R o/b'
+check "resume: the state file is removed although a re-run failed" test ! -e "$(state "$c")"
 
 # --- resume where a PR has no gate run: nothing to re-run, said on stderr, not an error.
 c=$(new_world)
