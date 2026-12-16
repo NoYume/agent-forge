@@ -41,4 +41,22 @@ while IFS= read -r line; do
 done < <(jq -c '.[]' "$here/gate-cases.json")
 
 echo "$((n - fail)) of $n gate cases pass"
-(( fail == 0 ))
+
+# The wrapper must exit non-zero whenever it can't print exactly one outcome.
+wfail=0; wn=0
+printf '' > "$tmp/empty.json"
+printf ' \n\t\n' > "$tmp/blank.json"
+printf '{' > "$tmp/invalid.json"
+printf '{}\n{}\n' > "$tmp/two.json"
+for w in empty blank invalid two missing; do
+  wn=$((wn + 1))
+  if "$gate" "$tmp/$w.json" >"$tmp/out" 2>/dev/null; then
+    wfail=$((wfail + 1))
+    printf 'FAIL  wrapper: %s facts file exited 0\n' "$w"
+  elif [[ -s $tmp/out ]]; then
+    wfail=$((wfail + 1))
+    printf 'FAIL  wrapper: %s facts file exited non-zero but printed output\n' "$w"
+  fi
+done
+echo "$((wn - wfail)) of $wn wrapper checks pass"
+(( fail == 0 && wfail == 0 ))
