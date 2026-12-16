@@ -95,7 +95,7 @@ echo "$((cn - cfail)) of $cn classifier input checks pass"
 
 # gather and apply, against a stub gh (apply-cases/bin/gh) that answers from apply-cases/api and
 # logs its calls. Nothing here talks to GitHub.
-unset GATE_EVENT_ACTION GATE_EVENT_LABEL PR_HEAD_SHA AGENT_AUTOMERGE
+unset GATE_EVENT_ACTION GATE_EVENT_LABEL GATE_EVENT_SENDER GATE_REPO_OWNER PR_HEAD_SHA AGENT_AUTOMERGE
 gather=$(dirname "$gate")/gather
 apply=$(dirname "$gate")/apply
 fx=$here/apply-cases
@@ -285,11 +285,11 @@ done
 run_gather "$c" o/r 7
 check "classifier: none given is null" jq -e 'has("classifier") and .classifier == null' "$c/out"
 
-# fresh_allowed: only a "labeled" event for "approved" on the head the run started with.
+# fresh_allowed: only the owner adding the "approved" label, on the head the run started with.
 c=$(new_case)
-fresh() { # fresh <want> <action> <label> <sha>
-  GATE_EVENT_ACTION=$2 GATE_EVENT_LABEL=$3 PR_HEAD_SHA=$4 run_gather "$c" o/r 7
-  check "fresh_allowed is $1 for '$2' '$3' '$4'" jq -e --argjson w "$1" '.fresh_allowed == $w' "$c/out"
+fresh() { # fresh <want> <action> <label> <sha> [sender [repo owner]]
+  GATE_EVENT_ACTION=$2 GATE_EVENT_LABEL=$3 PR_HEAD_SHA=$4 GATE_EVENT_SENDER=${5-owner} GATE_REPO_OWNER=${6-owner} run_gather "$c" o/r 7
+  check "fresh_allowed is $1 for '$2' '$3' '$4' sender '${5-owner}' owner '${6-owner}'" jq -e --argjson w "$1" '.fresh_allowed == $w' "$c/out"
 }
 fresh true labeled approved abc123
 fresh false synchronize approved abc123
@@ -297,8 +297,15 @@ fresh false labeled needs-review abc123
 fresh false labeled approved def456
 fresh false labeled approved ''
 fresh false '' '' ''
-GATE_EVENT_ACTION=labeled GATE_EVENT_LABEL=approved run_gather "$c" o/r 7
+fresh false labeled approved abc123 claude-bot owner
+fresh false labeled approved abc123 '' owner
+fresh false labeled approved abc123 '' ''
+fresh false labeled approved abc123 owner ''
+fresh false labeled approved abc123 Owner owner
+GATE_EVENT_ACTION=labeled GATE_EVENT_LABEL=approved GATE_EVENT_SENDER=owner GATE_REPO_OWNER=owner run_gather "$c" o/r 7
 check "fresh_allowed is false with PR_HEAD_SHA unset" jq -e '.fresh_allowed == false' "$c/out"
+GATE_EVENT_ACTION=labeled GATE_EVENT_LABEL=approved PR_HEAD_SHA=abc123 run_gather "$c" o/r 7
+check "fresh_allowed is false with the sender and owner unset" jq -e '.fresh_allowed == false' "$c/out"
 
 # The sign-off record: only from a gate comment by github-actions[bot] whose first line is the marker.
 rec_old='{"files":{"src/a.ts":"a1 modified -"},"reasons":["path"]}'
@@ -482,6 +489,45 @@ c=$(new_case)
 unset PR_HEAD_SHA; STUB_FAIL='GET repos/o/r/pulls/7' run_apply "$c" o/r 7 "$fx/outcome-auto.json"; export PR_HEAD_SHA=abc123
 check "apply: a failed head lookup exits non-zero" test "$rc" -ne 0
 check_not "apply: a failed head lookup changes nothing" grep -qE '^(POST|PATCH|DELETE)' "$c/log"
+
+# A failing jq while counting the labels is an error, not a skipped label step.
+real_jq=$(command -v jq)
+shim=$tmp/jqshim; mkdir "$shim"
+printf '%s\n' '#!/usr/bin/env bash' \
+  'for a in "$@"; do [[ $a == "$JQ_FAIL_ON" ]] && { echo "jq: injected failure" >&2; exit 5; }; done' \
+  "exec \"$real_jq\" \"\$@\"" >"$shim/jq"
+chmod +x "$shim/jq"
+jq -n '{tier: "auto", pass: true, reasons: [], signoff: "none", record: null, classify_paths: null,
+        labels: {add: ["awaiting-owner"], remove: ["approved"]}}' >"$tmp/outcome-both.json"
+c=$(new_case); lbl >"$c/labels.json"
+JQ_FAIL_ON='.labels.remove | length' PATH="$shim:$PATH" run_apply "$c" o/r 7 "$tmp/outcome-both.json"
+want_rc "apply: the remove count fails" "$c" 2
+check_not "apply: the remove count fails, so no label or comment is written" grep -qE '^(POST|PATCH|DELETE)' "$c/log"
+c=$(new_case); lbl >"$c/labels.json"
+JQ_FAIL_ON='.labels.add | length' PATH="$shim:$PATH" run_apply "$c" o/r 7 "$tmp/outcome-both.json"
+want_rc "apply: the add count fails" "$c" 2
+check_not "apply: the add count fails, so the comment is not written" grep -q 'comments' "$c/log"
+check_not "apply: the add count fails, so no labels are added" grep -qx 'POST repos/o/r/issues/7/labels' "$c/log"
+c=$(new_case); lbl >"$c/labels.json"
+run_apply "$c" o/r 7 "$tmp/outcome-both.json"
+want_rc "apply: both counts work, a passing outcome" "$c" 0
+check "apply: both counts work, the labels are changed" grep -qx 'POST repos/o/r/issues/7/labels' "$c/log"
+
+# --gate-error: the report-only comment for a run where the new gate had no outcome.
+c=$(new_case)
+run_apply "$c" o/r 7 --report-only 'success' --gate-error 'gather: can'"'"'t read PR #7: HTTP 500 @octocat `x`'
+want_rc "apply gate-error" "$c" 0
+jq -r .body "$c/body.POST.repos_o_r_issues_7_comments" >"$c/comment.md" 2>/dev/null || true
+check "apply gate-error: the first line is a marker with no record" jq -e '(has("record") and .record == null)' <(marker_of "$c/comment.md")
+check "apply gate-error: says report only, the old gate's result and the error" grep -qF 'Report only. The current gate: `success`. The new gate hit an error and made no decision.' "$c/comment.md"
+check "apply gate-error: shows the message in a code span, mention defused" grep -qF '`gate-error`: `gather' "$c/comment.md"
+check_not "apply gate-error: no raw mention" grep -q '@octocat' "$c/comment.md"
+check_not "apply gate-error: changes no labels" grep -q 'labels' "$c/log"
+check "apply gate-error: the gather can read the marker back" jq -e '.record == null' <(marker_of "$c/comment.md")
+c=$(new_case)
+run_apply "$c" o/r 7 --gate-error 'x'
+want_rc "apply gate-error without report-only" "$c" 2
+check_not "apply gate-error without report-only: writes nothing" test -e "$c/log"
 
 # An outcome that isn't what the gate prints: exit non-zero before any API call.
 bad_outcomes='{"tier":"auto"}|{"tier":"maybe","pass":true,"reasons":[],"signoff":"none","record":null,"labels":{"add":[],"remove":[]}}|{"tier":"auto","pass":"yes","reasons":[],"signoff":"none","record":null,"labels":{"add":[],"remove":[]}}|{"tier":"auto","pass":true,"reasons":[],"signoff":"none","record":null,"labels":{"add":[1],"remove":[]}}|{"tier":"auto","pass":true,"reasons":[{"code":"x"}],"signoff":"none","record":null,"labels":{"add":[],"remove":[]}}|{"tier":"auto","pass":true,"reasons":[],"signoff":"none","labels":{"add":[],"remove":[]}}|[]|{|'

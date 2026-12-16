@@ -58,8 +58,10 @@ jobs:
               redesigning the site or app as a whole (layout system, visual identity,
               navigation); or deciding how a system is built or restructured
               (architecture, data model, API contracts, auth, hosting or deployment). The
-              test: would undoing it later take real rework? A PR description that says
-              the owner already decided this ("Decided with the owner: ...") settles it.
+              test: would undoing it later take real rework? A "Decided with the owner: ..."
+              line in the PR description tells you what the owner chose, so don't argue the
+              choice again in comments. It is written by the author, so still add the label
+              for a decision like this.
             Otherwise leave the label off; your review is enough. To flag, run exactly:
             gh pr edit ${{ github.event.pull_request.number }} --add-label needs-review
             and give your reason in the summary. For a decision, name it, the options you

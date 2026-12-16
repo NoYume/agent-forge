@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# The gate's whole flow, for the workflow to call once. All its input is environment variables:
+#
+#   GH_TOKEN, REPO (owner/name), PR (number), CLAUDE_CODE_OAUTH_TOKEN
+#   AGENT_GATE_MODE   exactly "enforce" enforces; anything else, or unset, is report-only
+#   AGENT_AUTOMERGE, AGENT_GATE_MODEL
+#   GATE_EVENT_ACTION, GATE_EVENT_LABEL, GATE_EVENT_SENDER, GATE_REPO_OWNER, PR_HEAD_SHA
+#   LEGACY_RESULT     what the old gate decided, as text; used only in report-only mode
+#
+# The flow: gather the facts and run the rules. If the rules ask for the classifier, gather the
+# diff for exactly the paths they named, ask the model, add its answer to the facts and run the
+# rules again. Only that last outcome is applied.
+#
+# Enforce mode exits with apply's status (0 pass, 1 not pass, 2 error), and exits 2 without
+# calling apply when gather, gate or the classifier input fails.
+# Report-only mode always exits 0. apply writes a comment that says what the new rules would
+# have done, or that they hit an error, and changes no labels.
+
+set -uo pipefail
+
+dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+
+enforce=0
+[[ ${AGENT_GATE_MODE:-} != enforce ]] || enforce=1
+# A missing value is the scripts' error to report, not an unbound variable that would end this one.
+REPO=${REPO:-} PR=${PR:-}
+
+tmp=$(mktemp -d) || tmp=''
+[[ -n $tmp ]] && trap 'rm -rf "$tmp"' EXIT
+
+failure=''   # why the new rules have no outcome
+
+# first_line <file>: the first line of a command's stderr, which is also shown in full on stderr.
+first_line() { cat "$1" >&2; head -n 1 "$1" | head -c 400; }
+
+# flow: leaves the final outcome in $tmp/final.json, or sets $failure and returns 1.
+flow() {
+  [[ -n $tmp ]] || { failure="can't make a temporary folder"; return 1; }
+  local rc paths
+
+  "$dir/gather" "$REPO" "$PR" >"$tmp/facts.json" 2>"$tmp/err" \
+    || { failure="gather failed: $(first_line "$tmp/err")"; return 1; }
+  "$dir/gate" "$tmp/facts.json" >"$tmp/outcome.json" 2>"$tmp/err" \
+    || { failure="gate failed: $(first_line "$tmp/err")"; return 1; }
+  paths=$(jq -c '.classify_paths' "$tmp/outcome.json" 2>"$tmp/err") \
+    || { failure="gate printed an outcome I can't read: $(first_line "$tmp/err")"; return 1; }
+
+  if [[ $paths == null ]]; then
+    cp "$tmp/outcome.json" "$tmp/final.json" || { failure="can't copy the outcome"; return 1; }
+    return 0
+  fi
+
+  printf '%s\n' "$paths" >"$tmp/paths.json"
+  rc=0
+  "$dir/gather" --classify-input "$REPO" "$PR" "$tmp/paths.json" >"$tmp/input.md" 2>"$tmp/err" || rc=$?
+  case $rc in
+    0)
+      # classify prints an answer whatever happens. If it can't even do that, the answer is an error.
+      if ! "$dir/classify" "$tmp/input.md" "${AGENT_GATE_MODEL:-}" >"$tmp/answer.json" || [[ ! -s $tmp/answer.json ]]; then
+        printf '%s\n' '{"answer":"error","reason":"the classifier script failed"}' >"$tmp/answer.json"
+      fi ;;
+    3)
+      cat "$tmp/err" >&2
+      printf '%s\n' '{"answer":"error","reason":"diff too large to classify"}' >"$tmp/answer.json" ;;
+    *)
+      failure="gather --classify-input failed: $(first_line "$tmp/err")"; return 1 ;;
+  esac
+
+  "$dir/gather" "$REPO" "$PR" --classifier "$tmp/answer.json" >"$tmp/facts2.json" 2>"$tmp/err" \
+    || { failure="gather failed: $(first_line "$tmp/err")"; return 1; }
+  "$dir/gate" "$tmp/facts2.json" >"$tmp/final.json" 2>"$tmp/err" \
+    || { failure="gate failed: $(first_line "$tmp/err")"; return 1; }
+  return 0
+}
+
+if flow; then
+  if (( enforce )); then
+    "$dir/apply" "$REPO" "$PR" "$tmp/final.json"
+    status=$?
+    case $status in 0|1|2) exit "$status" ;; *) exit 2 ;; esac
+  fi
+  "$dir/apply" "$REPO" "$PR" "$tmp/final.json" --report-only "${LEGACY_RESULT:-}" \
+    || echo "::warning::agent-gate (report only): apply exited $?"
+  exit 0
+fi
+
+printf 'run: %s\n' "$failure" >&2
+if (( enforce )); then
+  exit 2
+fi
+"$dir/apply" "$REPO" "$PR" --report-only "${LEGACY_RESULT:-}" --gate-error "$failure" \
+  || echo "::warning::agent-gate (report only): apply exited $?"
+exit 0

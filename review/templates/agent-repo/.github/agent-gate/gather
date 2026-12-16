@@ -5,7 +5,8 @@
 #   gather --classify-input <owner/repo> <pr> <paths.json> > input.md
 #
 # Env: GH_TOKEN; AGENT_AUTOMERGE (exactly "off" pauses, anything else is on); and from the event
-# that started the run GATE_EVENT_ACTION, GATE_EVENT_LABEL and PR_HEAD_SHA.
+# that started the run GATE_EVENT_ACTION, GATE_EVENT_LABEL, GATE_EVENT_SENDER and PR_HEAD_SHA,
+# with GATE_REPO_OWNER to compare the sender against.
 # Any failed call or unreadable answer exits non-zero with nothing on stdout. --classify-input
 # also exits 3, with nothing written, when the input is over 200,000 characters.
 
@@ -135,6 +136,7 @@ automerge=on
 # A fresh sign-off is allowed only for the owner adding the label to the head this run started with.
 fresh=false
 if [[ ${GATE_EVENT_ACTION:-} == labeled && ${GATE_EVENT_LABEL:-} == approved \
+      && -n ${GATE_EVENT_SENDER:-} && ${GATE_EVENT_SENDER:-} == "${GATE_REPO_OWNER:-}" \
       && -n ${PR_HEAD_SHA:-} && ${PR_HEAD_SHA:-} == "$head_sha" ]]; then
   fresh=true
 fi

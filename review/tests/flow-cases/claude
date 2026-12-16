@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# A stand-in for the claude CLI in the flow tests. It records how it was called in $STUB_DIR
+# (claude.args one line per argument, claude.in the prompt, claude.calls one line per call),
+# checks that the token is the one the test set, and then behaves as $STUB_CLAUDE says:
+#   no, yes, unsure  an answer of that value
+#   maybe            an answer outside yes|no|unsure
+#   garbage          text that isn't JSON
+#   nostruct         a result with no structured_output
+#   iserror          an error result
+#   exit1            a failed call with a message on stderr
+#   leak             a failed call whose message holds the token
+#   hang             no answer for five seconds
+set -euo pipefail
+{
+  printf 'cwd-empty %s\n' "$([[ -z $(ls -A) ]] && echo yes || echo no)"
+  printf 'disable-mds %s\n' "${CLAUDE_CODE_DISABLE_CLAUDE_MDS:-}"
+  printf 'arg %q\n' "$@"
+} >>"$STUB_DIR/claude.args"
+# The schema is the argument after --json-schema.
+prev=''
+for a in "$@"; do
+  [[ $prev != --json-schema ]] || printf '%s' "$a" >"$STUB_DIR/claude.schema"
+  prev=$a
+done
+cat >"$STUB_DIR/claude.in"
+if [[ ${CLAUDE_CODE_OAUTH_TOKEN:-} != "$STUB_TOKEN" ]]; then
+  echo "stub claude: the token is missing or wrong" >&2; exit 97
+fi
+echo called >>"$STUB_DIR/claude.calls"
+answer() { jq -c -n --arg a "$1" '{type: "result", is_error: false, structured_output: {answer: $a, reason: ("stub says " + $a)}}'; }
+mode=${STUB_CLAUDE:-no}
+case $mode in
+  no|yes|unsure) answer "$mode" ;;
+  maybe) answer maybe ;;
+  garbage) echo 'this is not json' ;;
+  nostruct) echo '{"type": "result", "is_error": false, "result": "hello"}' ;;
+  iserror) echo '{"type": "result", "is_error": true, "structured_output": {"answer": "no", "reason": "x"}}' ;;
+  exit1) echo "stub claude: boom" >&2; exit 1 ;;
+  leak) echo "boom $CLAUDE_CODE_OAUTH_TOKEN" >&2; exit 1 ;;
+  hang) sleep 5 ;;
+  *) echo "stub claude: unknown STUB_CLAUDE" >&2; exit 98 ;;
+esac

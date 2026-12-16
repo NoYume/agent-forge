@@ -3,12 +3,15 @@
 #
 #   apply <owner/repo> <pr> <outcome.json> [--report-only "<old result>"]
 #   apply --render <outcome.json> <pr> [--report-only "<old result>"]
+#   apply <owner/repo> <pr> --report-only "<old result>" --gate-error "<message>"
 #
 # Exits 0 when the outcome passes and 1 when it doesn't. Any error exits 2, and a label change that
 # fails leaves the comment, with its record, as it was.
 # With --report-only no label changes, the marker's record is null and the exit status is always 0:
 # an error goes to stderr and to stdout as "::warning::agent-gate (report only): <message>".
 # --render prints the comment body and calls nothing.
+# --gate-error is for a report-only run where the new gate had no outcome: it takes the place of the
+# outcome file, and the comment says the new gate hit an error and shows the message.
 # Env: GH_TOKEN; PR_HEAD_SHA, the head sha of the event that started the run. When it is unset,
 # apply reads the head sha from the PR.
 
@@ -30,11 +33,12 @@ die() {
 # Anything set -e catches that I didn't plan for is an error too, not a bare jq or gh status.
 trap 'die "unexpected failure near line $LINENO"' ERR
 
-render_only=0 old_result='' n_pos=0 pos1='' pos2='' pos3=''
+render_only=0 old_result='' gate_error='' n_pos=0 pos1='' pos2='' pos3=''
 while (( $# )); do
   case $1 in
     --render) render_only=1 ;;
     --report-only) [[ $# -ge 2 ]] || die "--report-only needs the old gate's result"; report_only=true; old_result=$2; shift ;;
+    --gate-error) [[ $# -ge 2 && -n $2 ]] || die "--gate-error needs a message"; gate_error=$2; shift ;;
     -*) die "unknown option: $1" ;;
     *)
       n_pos=$((n_pos + 1))
@@ -42,7 +46,12 @@ while (( $# )); do
   esac
   shift
 done
-if (( render_only )); then
+if [[ -n $gate_error ]]; then
+  (( render_only == 0 && n_pos == 2 )) || die "usage: apply <owner/repo> <pr> --report-only \"<old result>\" --gate-error \"<message>\""
+  [[ $report_only == true ]] || die "--gate-error is for report-only runs"
+  repo=$pos1 pr=$pos2 outcome_file=''
+  [[ $repo =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "the repo must look like owner/name"
+elif (( render_only )); then
   (( n_pos == 2 )) || die "usage: apply --render <outcome.json> <pr> [--report-only \"<old result>\"]"
   outcome_file=$pos1 pr=$pos2 repo=''
 else
@@ -57,18 +66,24 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 # The outcome must be exactly what gate prints. Anything else is an error, never a pass.
-jq -e -s '
-  length == 1 and (.[0] | type == "object"
-    and (.tier | IN("auto", "owner", "blocked"))
-    and (.pass | type == "boolean")
-    and (.signoff | type == "string")
-    and has("record")
-    and (.reasons | type == "array"
-         and all(.[]; type == "object" and (.code | type) == "string" and (.detail | type) == "string"))
-    and (.labels | type == "object" and (.add | type) == "array" and (.remove | type) == "array"
-         and all(.add[], .remove[]; type == "string" and length > 0 and (contains("\n") | not))))' \
-  "$outcome_file" >/dev/null 2>&1 || die "$outcome_file is not a gate outcome"
-jq -c '.' "$outcome_file" >"$tmp/outcome.json"
+# With --gate-error there is none, so the comment is built from a stand-in that changes nothing.
+if [[ -n $gate_error ]]; then
+  jq -n -c --arg m "$gate_error" '{tier: "error", pass: false, signoff: "none", record: null, classify_paths: null,
+    reasons: [{code: "gate-error", detail: $m}], labels: {add: [], remove: []}}' >"$tmp/outcome.json"
+else
+  jq -e -s '
+    length == 1 and (.[0] | type == "object"
+      and (.tier | IN("auto", "owner", "blocked"))
+      and (.pass | type == "boolean")
+      and (.signoff | type == "string")
+      and has("record")
+      and (.reasons | type == "array"
+           and all(.[]; type == "object" and (.code | type) == "string" and (.detail | type) == "string"))
+      and (.labels | type == "object" and (.add | type) == "array" and (.remove | type) == "array"
+           and all(.add[], .remove[]; type == "string" and length > 0 and (contains("\n") | not))))' \
+    "$outcome_file" >/dev/null 2>&1 || die "$outcome_file is not a gate outcome"
+  jq -c '.' "$outcome_file" >"$tmp/outcome.json"
+fi
 
 # The comment: the marker on the first line, then text for a person. Paths and details are
 # PR-controlled, so they go in code spans with line breaks, backticks and mentions removed. In the
@@ -98,7 +113,11 @@ def next_step:
   then ["", "Sign off with `/signoff-agent-pr \($n)` in Claude Code, or add the `approved` label."]
   elif .tier == "blocked" then ["", "Add the missing proof to the PR description."]
   else [] end;
-(if $ro then
+(if $err != "" then
+   ["Report only. The current gate: \((if $old == "" then "unknown" else $old end) | span). The new gate hit an error and made no decision.",
+    "", "The old gate still decides whether this PR can merge. This comment changes no labels and blocks nothing."]
+   + what_changes
+ elif $ro then
    ["Report only. The current gate: \((if $old == "" then "unknown" else $old end) | span). The new rules would have: \(would_have | span).",
     "", "The old gate still decides whether this PR can merge. This comment changes no labels and blocks nothing."]
    + what_changes
@@ -106,7 +125,7 @@ def next_step:
 | ([marker, ""] + $lines) | join("\n")
 JQ
 render() { # render <head sha>: the comment on stdout
-  jq -r --arg head "$1" --argjson n "$pr" --argjson ro "$report_only" --arg old "$old_result" "$render_jq" "$tmp/outcome.json"
+  jq -r --arg head "$1" --argjson n "$pr" --argjson ro "$report_only" --arg old "$old_result" --arg err "$gate_error" "$render_jq" "$tmp/outcome.json"
 }
 
 if (( render_only )); then
@@ -144,7 +163,11 @@ chars=$(jq -R -s 'length' "$tmp/body.md")
 
 # Labels first: the gate's own label changes start no new run, so the comment must not run ahead of them.
 if [[ $report_only == false ]]; then
-  if [[ $(jq '.labels.remove | length' "$tmp/outcome.json") -gt 0 ]]; then
+  # The counts are read first, so a failing jq is an error and not a skipped step.
+  n_remove=$(jq '.labels.remove | length' "$tmp/outcome.json") || die "can't count the labels to remove"
+  n_add=$(jq '.labels.add | length' "$tmp/outcome.json") || die "can't count the labels to add"
+  [[ $n_remove =~ ^[0-9]+$ && $n_add =~ ^[0-9]+$ ]] || die "the label counts are not numbers"
+  if (( n_remove > 0 )); then
     pages "$tmp/current.json" "read the labels of PR #$pr" "repos/$repo/issues/$pr/labels"
     jq -r --slurpfile cur "$tmp/current.json" \
       '.labels.remove[] | . as $l | select($cur[0] | any(.name == $l))' "$tmp/outcome.json" >"$tmp/to-remove.txt"
@@ -156,7 +179,7 @@ if [[ $report_only == false ]]; then
       fi
     done <"$tmp/to-remove.txt"
   fi
-  if [[ $(jq '.labels.add | length' "$tmp/outcome.json") -gt 0 ]]; then
+  if (( n_add > 0 )); then
     jq -c '{labels: .labels.add}' "$tmp/outcome.json" >"$tmp/add.json"
     api "$tmp/out" "add labels to PR #$pr" -X POST "repos/$repo/issues/$pr/labels" --input "$tmp/add.json"
   fi

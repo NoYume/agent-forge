@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Ask the model whether a change is sensitive: classify <input.md> <model>
+#
+# Prints one JSON object, {"answer": "yes|no|unsure", "reason": "..."}, and always exits 0.
+# Any failure is {"answer": "error", "reason": "..."}: no token, a failed or slow call, output that
+# isn't JSON, or an answer outside yes, no and unsure. The gate treats "error" as a flag.
+# The workflow and gate-replay both call this script, so they make the same call.
+#
+# Env: CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`).
+#      GATE_CLAUDE: the command to run, as an absolute path. Otherwise `claude` if it is on PATH,
+#      otherwise `npx -y @anthropic-ai/claude-code@2.1.348`.
+#      GATE_CLASSIFY_TIMEOUT: seconds before the call is stopped (default 120).
+
+set -uo pipefail
+
+dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+
+# The answer is built without the token, in case the CLI printed it.
+fail() {
+  local msg=${1//$'\n'/ }
+  [[ -z ${CLAUDE_CODE_OAUTH_TOKEN:-} ]] || msg=${msg//"$CLAUDE_CODE_OAUTH_TOKEN"/[token]}
+  jq -c -n --arg r "${msg:0:300}" '{answer: "error", reason: $r}' 2>/dev/null \
+    || printf '{"answer":"error","reason":"classify failed"}\n'
+  exit 0
+}
+
+[[ $# -eq 2 ]] || fail "usage: classify <input.md> <model>"
+input=$1 model=$2
+[[ -r $input && -f $input ]] || fail "can't read the classifier input: $input"
+[[ -n $model ]] || fail "no model was named"
+[[ -n ${CLAUDE_CODE_OAUTH_TOKEN:-} ]] || fail "CLAUDE_CODE_OAUTH_TOKEN is not set"
+command -v jq >/dev/null || fail "jq is not installed"
+
+timeout=${GATE_CLASSIFY_TIMEOUT:-120}
+[[ $timeout =~ ^[1-9][0-9]*$ ]] || timeout=120
+
+if [[ -n ${GATE_CLAUDE:-} ]]; then
+  read -r -a cmd <<<"$GATE_CLAUDE"
+elif command -v claude >/dev/null; then
+  cmd=(claude)
+else
+  cmd=(npx -y @anthropic-ai/claude-code@2.1.348)
+fi
+
+tmp=$(mktemp -d) || fail "can't make a temporary folder"
+trap 'rm -rf "$tmp"' EXIT
+mkdir "$tmp/empty" || fail "can't make a temporary folder"
+schema=$(cat "$dir/classify-schema.json") || fail "can't read classify-schema.json"
+{ cat "$dir/classify-prompt.md" && cat "$input"; } >"$tmp/prompt.txt" || fail "can't build the prompt"
+
+# Run from an empty folder, with no CLAUDE.md files, skills, MCP servers or tools. Only project settings
+# are read, and the folder has none, so only the prompt reaches the model.
+# macOS has no timeout command, so a background watchdog stops a call that runs too long.
+( cd "$tmp/empty" && export CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 &&
+  exec "${cmd[@]}" -p --model "$model" --tools "" --disallowedTools "mcp__*" \
+    --setting-sources project --strict-mcp-config --disable-slash-commands \
+    --no-session-persistence --output-format json \
+    --json-schema "$schema" <"$tmp/prompt.txt" >"$tmp/out" 2>"$tmp/err" ) &
+call=$!
+# The watchdog stops its own sleep when it is told to quit, so no sleep outlives the call.
+( trap 'kill "$nap" 2>/dev/null; exit 0' TERM
+  sleep "$timeout" & nap=$!
+  if wait "$nap"; then
+    : >"$tmp/timed-out"
+    pkill -TERM -P "$call" 2>/dev/null
+    kill "$call" 2>/dev/null
+  fi ) >/dev/null 2>&1 &
+watchdog=$!
+rc=0
+wait "$call" || rc=$?
+kill "$watchdog" 2>/dev/null
+wait "$watchdog" 2>/dev/null
+
+[[ ! -e $tmp/timed-out ]] || fail "the model call timed out after $timeout seconds"
+(( rc == 0 )) || fail "the model call failed (exit $rc): $(head -n 1 "$tmp/err")"
+jq -c -e '
+  select(.is_error != true and (.structured_output | type) == "object")
+  | .structured_output
+  | select((.answer | IN("yes", "no", "unsure")) and (.reason | type) == "string")
+  | {answer, reason}' "$tmp/out" 2>/dev/null || fail "no usable answer in the model output"
+exit 0
