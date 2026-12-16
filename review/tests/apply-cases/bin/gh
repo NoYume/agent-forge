@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# A stand-in for gh in the gate tests. It answers `gh api` calls for PR 7 of o/r from the files in
+# $STUB_DIR and logs each call as "METHOD endpoint" to $STUB_DIR/log. A call whose "METHOD endpoint"
+# equals $STUB_FAIL fails with HTTP 500. A DELETE of the label named in $STUB_LABEL_GONE fails the
+# way GitHub does for a label that isn't on the PR. A body sent with --input is kept in
+# $STUB_DIR/body.<METHOD>.<endpoint with / replaced by _>.
+set -euo pipefail
+[[ ${1:-} == api ]] || { echo "stub gh: only api calls are stubbed" >&2; exit 99; }
+shift
+method=GET endpoint='' input=''
+while (( $# )); do
+  case $1 in
+    -X|--method) method=$2; shift ;;
+    -H|--header|-f|-F|--field|--raw-field|--jq|-q) shift ;;
+    --input) input=$2; shift ;;
+    -*) ;;
+    *) endpoint=$1 ;;
+  esac
+  shift
+done
+printf '%s %s\n' "$method" "$endpoint" >>"$STUB_DIR/log"
+if [[ -n $input ]]; then
+  key=${endpoint//\//_}
+  cp "$input" "$STUB_DIR/body.$method.${key%%\?*}"
+fi
+if [[ "$method $endpoint" == "${STUB_FAIL:-}" ]]; then
+  echo "gh: Server Error (HTTP 500)" >&2; exit 1
+fi
+case "$method $endpoint" in
+  "GET repos/o/r/pulls/7") cat "$STUB_DIR/pr.json" ;;
+  "GET repos/o/r/pulls/7/files") cat "$STUB_DIR/files.json" ;;
+  "GET repos/o/r/contents/.github/risk-paths?ref=dev")
+    if [[ -f $STUB_DIR/risk-paths.txt ]]; then cat "$STUB_DIR/risk-paths.txt"
+    else echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi ;;
+  "GET repos/o/r/issues/7/comments") cat "$STUB_DIR/comments.json" ;;
+  "GET repos/o/r/issues/7/labels") cat "$STUB_DIR/labels.json" ;;
+  "POST repos/o/r/issues/7/labels") echo '[]' ;;
+  "DELETE repos/o/r/issues/7/labels/"*)
+    if [[ -n ${STUB_LABEL_GONE:-} && $endpoint == */"$STUB_LABEL_GONE" ]]; then
+      echo "gh: Label does not exist (HTTP 404)" >&2; exit 1
+    fi
+    echo '[]' ;;
+  "POST repos/o/r/issues/7/comments") echo '{"id": 900}' ;;
+  "PATCH repos/o/r/issues/comments/"*) echo '{}' ;;
+  *) echo "stub gh: unexpected call: $method $endpoint" >&2; exit 98 ;;
+esac

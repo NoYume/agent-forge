@@ -1,0 +1,4 @@
+[{"filename": "src/app.ts", "status": "modified", "additions": 3, "deletions": 1, "changes": 4, "sha": "b1",
+  "patch": "@@ -1 +1 @@\n-old\n+new"},
+ {"filename": "public/logo.png", "status": "added", "additions": 0, "deletions": 0, "changes": 0, "sha": "b2"},
+ {"filename": "src/new.ts", "previous_filename": "src/old.ts", "status": "renamed", "additions": 0, "deletions": 0, "changes": 0, "sha": "b3"}]

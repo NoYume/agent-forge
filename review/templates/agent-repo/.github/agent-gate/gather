@@ -1,0 +1,154 @@
+#!/usr/bin/env bash
+# Build what the gate needs to know about a PR, from the GitHub API (read-only).
+#
+#   gather <owner/repo> <pr> [--classifier <answer.json>] > facts.json
+#   gather --classify-input <owner/repo> <pr> <paths.json> > input.md
+#
+# Env: GH_TOKEN; AGENT_AUTOMERGE (exactly "off" pauses, anything else is on); and from the event
+# that started the run GATE_EVENT_ACTION, GATE_EVENT_LABEL and PR_HEAD_SHA.
+# Any failed call or unreadable answer exits non-zero with nothing on stdout. --classify-input
+# also exits 3, with nothing written, when the input is over 200,000 characters.
+
+set -euo pipefail
+
+die() { printf 'gather: %s\n' "$*" >&2; exit 1; }
+
+dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+max_input=200000
+
+mode=facts have_classifier=0 classifier_file='' n_pos=0 pos1='' pos2='' pos3=''
+while (( $# )); do
+  case $1 in
+    --classify-input) mode=classify ;;
+    --classifier) [[ $# -ge 2 ]] || die "--classifier needs a file"; have_classifier=1; classifier_file=$2; shift ;;
+    -*) die "unknown option: $1" ;;
+    *)
+      n_pos=$((n_pos + 1))
+      case $n_pos in 1) pos1=$1 ;; 2) pos2=$1 ;; 3) pos3=$1 ;; *) die "too many arguments" ;; esac ;;
+  esac
+  shift
+done
+repo=$pos1 pr=$pos2
+if [[ $mode == classify ]]; then
+  (( n_pos == 3 && have_classifier == 0 )) || die "usage: gather --classify-input <owner/repo> <pr> <paths.json>"
+else
+  (( n_pos == 2 )) || die "usage: gather <owner/repo> <pr> [--classifier <answer.json>]"
+fi
+[[ $repo =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "the repo must look like owner/name"
+[[ $pr =~ ^[1-9][0-9]*$ ]] || die "the PR must be a number"
+for tool in gh jq; do command -v "$tool" >/dev/null || die "$tool is not installed"; done
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+# api <out file> <what> <gh api args>: the answer goes to the file; a failure ends the run.
+# gh adds a hint to stderr for agents, so stderr is shown only when the call fails.
+api() {
+  local out=$1 what=$2; shift 2
+  gh api "$@" >"$out" 2>"$tmp/err" || die "can't read $what: $(head -n 1 "$tmp/err")"
+}
+
+# pages <out file> <what> <endpoint>: every page of a list, joined into one array.
+pages() {
+  api "$tmp/pages" "$2" "$3" --paginate
+  [[ -s $tmp/pages ]] || die "$2: the answer is empty"
+  jq -s -e 'add // [] | select(type == "array")' "$tmp/pages" >"$1" || die "$2: the answer is not a list"
+}
+
+if [[ $mode == classify ]]; then
+  paths=$(jq -c -e 'select(type == "array" and all(.[]; type == "string"))' "$pos3") \
+    || die "$pos3 must hold a JSON list of paths"
+  pages "$tmp/files.json" "the files of PR #$pr" "repos/$repo/pulls/$pr/files"
+  jq -r -f "$dir/classify-input.jq" --argjson paths "$paths" "$tmp/files.json" >"$tmp/input.md" \
+    || die "can't build the classifier input"
+  input=$(cat "$tmp/input.md")
+  if (( $(printf '%s' "$input" | jq -R -s 'length') > max_input )); then
+    echo "gather: the classifier input is over $max_input characters" >&2
+    exit 3
+  fi
+  printf '%s\n' "$input"
+  exit 0
+fi
+
+api "$tmp/pr.json" "PR #$pr" "repos/$repo/pulls/$pr"
+jq -e '
+  (.base.ref | type == "string" and length > 0)
+  and (.base.repo.default_branch | type == "string" and length > 0)
+  and (.head.sha | type == "string" and length > 0)
+  and (.changed_files | type == "number")
+  and (.body == null or (.body | type) == "string")
+  and (.labels | type == "array" and all(.[]; (.name | type) == "string"))' "$tmp/pr.json" >/dev/null \
+  || die "PR #$pr has an unexpected shape"
+base=$(jq -r '.base.ref' "$tmp/pr.json")
+head_sha=$(jq -r '.head.sha' "$tmp/pr.json")
+
+pages "$tmp/files.json" "the files of PR #$pr" "repos/$repo/pulls/$pr/files"
+
+# The risk paths come from the base branch. A missing file means none; any other failure ends the run.
+ref=$(jq -rn --arg r "$base" '$r | @uri')
+if gh api "repos/$repo/contents/.github/risk-paths?ref=$ref" -H 'Accept: application/vnd.github.raw' \
+     >"$tmp/risk-paths.txt" 2>"$tmp/err"; then
+  jq -R -s 'split("\n")' "$tmp/risk-paths.txt" >"$tmp/risk-paths.json"
+elif grep -q 'HTTP 404' "$tmp/err"; then
+  echo '[]' >"$tmp/risk-paths.json"
+else
+  die "can't read .github/risk-paths: $(head -n 1 "$tmp/err")"
+fi
+
+# The sign-off record: the newest comment by github-actions[bot] whose first line is the gate's marker.
+# A marker that can't be read ends the run. Reading it as "never signed" could turn a label into a fresh sign-off.
+pages "$tmp/comments.json" "the comments of PR #$pr" "repos/$repo/issues/$pr/comments"
+jq '[.[] | select(.user.login == "github-actions[bot]"
+                  and ((.body // "") | split("\n")[0] | startswith("<!-- agent-gate")))]
+    | sort_by(.id)' "$tmp/comments.json" >"$tmp/gate-comments.json"
+count=$(jq 'length' "$tmp/gate-comments.json")
+(( count <= 1 )) || echo "gather: $count gate comments found; using the newest" >&2
+jq '
+  if length == 0 then null
+  else
+    (last.body | split("\n")[0] | sub("\r$"; "")) as $line
+    | (if ($line | startswith("<!-- agent-gate ") and endswith(" -->"))
+       then ($line | .[16:-4] | try fromjson catch null) else null end) as $m
+    | if ($m | type) == "object" and ($m | has("record")) then $m.record
+      else error("unreadable marker") end
+  end' "$tmp/gate-comments.json" >"$tmp/signoff.json" || die "the newest gate comment has a marker I can't read"
+
+if [[ $have_classifier == 1 ]]; then
+  if jq -e -s 'length == 1 and (.[0] | type == "object")' "$classifier_file" >/dev/null 2>&1; then
+    jq -c '.' "$classifier_file" >"$tmp/classifier.json"
+  else
+    echo '{"answer":"error","reason":"unreadable classifier answer"}' >"$tmp/classifier.json"
+  fi
+else
+  echo 'null' >"$tmp/classifier.json"
+fi
+
+automerge=on
+[[ ${AGENT_AUTOMERGE:-} != off ]] || automerge=off
+
+# A fresh sign-off is allowed only for the owner adding the label to the head this run started with.
+fresh=false
+if [[ ${GATE_EVENT_ACTION:-} == labeled && ${GATE_EVENT_LABEL:-} == approved \
+      && -n ${PR_HEAD_SHA:-} && ${PR_HEAD_SHA:-} == "$head_sha" ]]; then
+  fresh=true
+fi
+
+jq -n -e --slurpfile pr "$tmp/pr.json" --slurpfile files "$tmp/files.json" \
+      --slurpfile rp "$tmp/risk-paths.json" --slurpfile so "$tmp/signoff.json" \
+      --slurpfile cl "$tmp/classifier.json" \
+      --arg automerge "$automerge" --argjson fresh "$fresh" '
+  $pr[0] as $p
+  | {base: $p.base.ref,
+     default_branch: $p.base.repo.default_branch,
+     labels: [$p.labels[].name],
+     body: ($p.body // ""),
+     files: [$files[0][] | {path: .filename, previous_path: (.previous_filename // null), status,
+                            additions, deletions, sha}],
+     files_complete: (($files[0] | length) == $p.changed_files),
+     risk_paths: $rp[0],
+     automerge: $automerge,
+     classifier: $cl[0],
+     signoff: $so[0],
+     fresh_allowed: $fresh}' >"$tmp/facts.json" || die "can't build the facts"
+
+cat "$tmp/facts.json"

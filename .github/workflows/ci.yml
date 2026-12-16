@@ -14,13 +14,13 @@ jobs:
 
       - name: Shell syntax
         run: |
-          for f in scripts/*.sh review/git-guard.sh review/agent-repo-setup review/tests/run.sh review/tests/run-gate.sh review/gate-replay review/templates/agent-repo/.github/agent-gate/gate settings/statusline-command.sh; do
+          for f in scripts/*.sh review/git-guard.sh review/agent-repo-setup review/tests/run.sh review/tests/run-gate.sh review/gate-replay review/templates/agent-repo/.github/agent-gate/gate review/templates/agent-repo/.github/agent-gate/gather review/templates/agent-repo/.github/agent-gate/apply review/tests/apply-cases/bin/gh settings/statusline-command.sh; do
             bash -n "$f"
           done
 
       # Errors only until the older scripts have been cleaned up against shellcheck's warnings.
       - name: shellcheck
-        run: shellcheck -S error scripts/*.sh review/git-guard.sh review/agent-repo-setup review/tests/run.sh review/tests/run-gate.sh review/gate-replay review/templates/agent-repo/.github/agent-gate/gate
+        run: shellcheck -S error scripts/*.sh review/git-guard.sh review/agent-repo-setup review/tests/run.sh review/tests/run-gate.sh review/gate-replay review/templates/agent-repo/.github/agent-gate/gate review/templates/agent-repo/.github/agent-gate/gather review/templates/agent-repo/.github/agent-gate/apply review/tests/apply-cases/bin/gh
 
       - name: JSON
         run: jq empty settings/claude.json vendor/lock.json
