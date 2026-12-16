@@ -102,18 +102,121 @@ def proof_reasons:
   else proof_problems | if length > 0 then [reason("no-proof"; join("; "))] else [] end
   end;
 
-def outcome($proof; $flags):
-  (if ($proof | length) > 0 then "blocked" elif ($flags | length) > 0 then "owner" else "auto" end) as $tier
-  | ($tier == "auto") as $pass
+# The classifier's answer as a flag reason. Only a plain "no" leaves the PR unflagged.
+def classifier_reasons($what):
+  (.classifier | if type == "object" then .answer else null end) as $a
+  | if $a == "no" then []
+    elif $a == "yes" then [reason("sensitive"; "the classifier flagged \($what)")]
+    else [reason("classifier-failed"; "no usable classifier answer for \($what)")] end;
+
+def approved: any(.labels[]; . == "approved");
+
+def file_paths: [.files[].path];
+
+def file_shas: [.files[] | {key: .path, value: .sha}] | from_entries;
+
+def sha_ok: all(.files[]; (.sha | type) == "string" and (.sha | length) > 0);
+
+# A sign-off record is {"files": {"<path>": "<sha>"}, "reasons": ["<code>"]}.
+def record_ok:
+  type == "object"
+  and (.files | type) == "object" and (.files | all(.[]; type == "string" and length > 0))
+  and (.reasons | type) == "array" and (.reasons | all(.[]; type == "string"));
+
+# The current files whose sha differs from the record or that the record lacks.
+def delta($r): [.files[] | select($r.files[.path] != .sha)];
+
+def codes: map(.code);
+
+def carried($r):
+  [$r.reasons[] | select(. == "sensitive" or . == "classifier-failed")] | unique
+  | map(reason(.; "carried over from the earlier sign-off"));
+
+# What stops a sign-off from being trusted at all: it is dropped.
+def untrusted($proof; $fixed):
+  [ if ($proof | length) > 0 then reason("no-proof"; "the PR has no proof") else empty end,
+    if any($fixed[]; .code == "gate-error") then reason("gate-error"; "the gate's facts can't be trusted") else empty end,
+    if (sha_ok | not) then reason("gate-error"; "a file has no content hash") else empty end,
+    if .signoff != null and (.signoff | record_ok | not) then reason("gate-error"; "the sign-off record is malformed") else empty end ];
+
+def dropped($reasons; $causes; $paths):
+  {signoff: "dropped", classify_paths: $paths, reasons: $reasons, causes: $causes,
+   record: (if (.signoff | record_ok) then .signoff else null end)};
+
+# Sign-off: what the approved label means now. Returns the signoff status, the record to store,
+# the paths to ask the classifier about, the reasons, and the causes when a sign-off is dropped.
+def signed($proof; $fixed):
+  . as $f
+  | (($proof | length) == 0 and ($fixed | length) == 0) as $ask
+  | if ($f | approved | not) then
+      {signoff: "none", record: null, causes: [],
+       classify_paths: (if $ask then ($f | file_paths) else null end),
+       reasons: ($proof + $fixed + (if $ask then ($f | classifier_reasons("the PR")) else [] end))}
+    elif ($f | untrusted($proof; $fixed) | length) > 0 then
+      $f | dropped($proof + $fixed; untrusted($proof; $fixed); null)
+    elif $f.signoff == null then
+      ($fixed + (if $ask then ($f | classifier_reasons("the PR")) else [] end)) as $reasons
+      | {signoff: "fresh", causes: [], reasons: $reasons,
+         classify_paths: (if $ask then ($f | file_paths) else null end),
+         record: {files: ($f | file_shas), reasons: ($reasons | codes | unique)}}
+    else
+      $f.signoff as $r
+      | ($f | delta($r)) as $d
+      | ($fixed | codes) as $cur
+      | [$cur[] | select(. as $c | $r.reasons | any(.[]; . == $c) | not)] as $new
+      | if ($new | length) > 0 then
+          $f | dropped($fixed; [$new[] | reason(.; "\(.) was not there when you signed off")]; null)
+        elif ($d | length) == 0 then
+          {signoff: "stands", record: $r, causes: [], classify_paths: null, reasons: ($fixed + carried($r))}
+        elif ($cur | any(IN("needs-review", "default-branch", "paused"))) then
+          $f | dropped($fixed;
+                       [$cur[] | select(IN("needs-review", "default-branch", "paused"))
+                        | reason(.; "\(.) needs a fresh sign-off after a content change to \($d | map(.path) | join(", "))")];
+                       null)
+        else
+          ($f | .files = $d | path_reasons + deleted_test_reasons + size_reasons) as $dflags
+          | ($d | map(.path)) as $dp
+          | if ($dflags | length) > 0 then
+              $f | dropped($fixed; [$dflags[] | .detail |= "changed since sign-off, " + .]; null)
+            else
+              ($f | classifier_reasons("the files changed since sign-off: \($dp | join(", "))")) as $c
+              | if ($c | length) == 0 then
+                  {signoff: "stands", causes: [], classify_paths: $dp,
+                   reasons: ($fixed + carried($r)),
+                   record: {files: ($r.files + ($f | file_shas)), reasons: $r.reasons}}
+                else
+                  $f | dropped($fixed; $c; $dp)
+                end
+            end
+        end
+    end;
+
+# Each cause is added to the reason with its code, or becomes a reason if there is none.
+def with_causes($causes):
+  reduce $causes[] as $c (.;
+    if any(.[]; .code == $c.code)
+    then map(if .code == $c.code then .detail += "; sign-off dropped: \($c.detail)" else . end)
+    else . + [reason($c.code; "sign-off dropped: \($c.detail)")] end);
+
+def outcome($proof; $fixed):
+  . as $f
+  | signed($proof; $fixed) as $s
+  | ($s.reasons | with_causes($s.causes)) as $reasons
+  | (if ($proof | length) > 0 then "blocked" elif ($reasons | length) > 0 then "owner" else "auto" end) as $tier
+  # A run that still has to ask the classifier has no answer yet, so it can't pass on a sign-off.
+  | ($s.classify_paths != null and $f.classifier == null) as $unanswered
+  | ($tier == "auto"
+     or ($tier == "owner" and ($s.signoff | IN("fresh", "stands")) and ($unanswered | not))) as $pass
   | {tier: $tier,
      pass: $pass,
-     reasons: ($proof + $flags),
-     signoff: "none",
-     record: null,
-     classify_paths: null,
-     labels: (if $tier == "owner" and ($pass | not)
-              then {add: ["awaiting-owner"], remove: []}
-              else {add: [], remove: ["awaiting-owner"]} end)};
+     reasons: $reasons,
+     signoff: $s.signoff,
+     record: $s.record,
+     classify_paths: $s.classify_paths,
+     labels: ((if $tier == "owner" and ($pass | not)
+               then {add: ["awaiting-owner"], remove: []}
+               else {add: [], remove: ["awaiting-owner"]} end)
+              | if $s.signoff == "dropped" then .remove += ["approved"] else . end)};
 
 malformed as $bad
 | normalise

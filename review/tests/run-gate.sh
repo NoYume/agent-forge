@@ -28,10 +28,11 @@ while IFS= read -r line; do
   fi
   diffs=$(jq -r --argjson want "$(jq -c '.want' <<<"$line")" '
     . as $got | $want | to_entries[]
+    | . as $e
     | (if .key == "reasons" then [$got.reasons[].code] | sort else $got[.key] end) as $g
     | (if .key == "reasons" then .value | sort else .value end) as $w
-    | select($g != $w)
-    | "\(.key): want \($w | tojson), got \($g | tojson)"' <<<"$out")
+    | select($g != $w or ($got | has($e.key) | not))
+    | "\(.key): want \($w | tojson), got \($g | tojson)\(if $got | has($e.key) | not then " (the gate has no such key)" else "" end)"' <<<"$out")
   if [[ -n $diffs ]]; then
     fail=$((fail + 1))
     while IFS= read -r d; do
