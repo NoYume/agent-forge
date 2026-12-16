@@ -506,6 +506,14 @@ dnew() { # dnew: a case with the PR, and an empty compare
 dcommit() { # dcommit <case> <n> <message>
   jq --arg s "$(dsha "$2")" --arg m "$3" '. + [{sha: $s, commit: {message: $m}}]' "$1/commits.json" >"$1/commits.new" && mv "$1/commits.new" "$1/commits.json"
 }
+dcommit_raw() { # dcommit_raw <case> <n> <the commit object, as JSON>: a commit with a message key that is null or missing
+  jq --arg s "$(dsha "$2")" --argjson c "$3" '. + [{sha: $s, commit: $c}]' "$1/commits.json" >"$1/commits.new" && mv "$1/commits.new" "$1/commits.json"
+}
+dlink_json() { # dlink_json <case> <commit n> <the PR object, as JSON>: a PR the way the API sent it
+  local f=$1/pulls.$(dsha "$2").json
+  [[ -f $f ]] || echo '[]' >"$f"
+  jq --argjson p "$3" '. + [$p]' "$f" >"$f.new" && mv "$f.new" "$f"
+}
 dseal() { jq '{total_commits: length, commits: .}' "$1/commits.json" >"$1/compare.1.json"; } # dseal <case>
 dlink() { # dlink <case> <commit n> <pr number> <title> [open]
   local f=$1/pulls.$(dsha "$2").json
@@ -617,6 +625,55 @@ for bad in '' 'o/r' 'o/r 9 extra' 'not-a-repo 9' 'o/r nine' 'o/r 0'; do
   rc=0; env PATH="$fx/bin:$PATH" STUB_DIR="$tmp" GH_TOKEN="$ghtok" "$digest" $bad >/dev/null 2>&1 || rc=$?
   dwant_nonzero "the arguments '$bad'"
 done
+
+# Commits and PRs with no text: each is still listed, with words where the text would be.
+c=$(dnew)
+dcommit "$c" 1 ''
+dcommit "$c" 2 $'\n\nbody under a blank subject'
+dcommit "$c" 3 '   '
+dcommit_raw "$c" 4 '{}'
+dcommit_raw "$c" 5 '{"message": null}'
+dcommit "$c" 6 'a change'; dlink "$c" 6 51 ''
+dcommit_raw "$c" 7 '{"message": ""}'; dlink_json "$c" 7 '{"number": 52, "title": null, "html_url": "https://github.com/o/r/pull/52", "merged_at": "2026-12-16T00:00:00Z"}'
+dcommit "$c" 8 ''; dlink_json "$c" 8 '{"number": 53, "html_url": "https://github.com/o/r/pull/53", "merged_at": "2026-12-16T00:00:00Z"}'
+dcommit "$c" 9 'b'; dlink "$c" 9 54 '   '
+dseal "$c"
+run_digest "$c"
+dwant_rc "commits and PRs with no text" "$c" 0
+dcheck "an empty message is listed" dline "$c" '- `ab00001` `(no message)`'
+dcheck "a blank first line is listed" dline "$c" '- `ab00002` `(no message)`'
+dcheck "a message of spaces is listed" dline "$c" '- `ab00003` `(no message)`'
+dcheck "a commit with no message key is listed" dline "$c" '- `ab00004` `(no message)`'
+dcheck "a commit with a null message is listed" dline "$c" '- `ab00005` `(no message)`'
+dcheck "an empty PR title is listed" dline "$c" '- [#51](https://github.com/o/r/pull/51) `(no title)`: no gate comment'
+dcheck "a null PR title is listed" dline "$c" '- [#52](https://github.com/o/r/pull/52) `(no title)`: no gate comment'
+dcheck "a PR with no title key is listed" dline "$c" '- [#53](https://github.com/o/r/pull/53) `(no title)`: no gate comment'
+dcheck "a PR titled with spaces is listed" dline "$c" '- [#54](https://github.com/o/r/pull/54) `(no title)`: no gate comment'
+dcheck "an empty message with a PR is not a commit with no PR" bash -c '! grep -q "ab00007\|ab00008" <<<"$1"' _ "$(dbody "$c")"
+
+# One commit with an empty message, as git allows with --allow-empty-message.
+c=$(dnew); dcommit "$c" 1 ''; dseal "$c"
+run_digest "$c"
+dwant_rc "a commit with an empty message and nothing else" "$c" 0
+dcheck "a commit with an empty message and nothing else is listed" dline "$c" '- `ab00001` `(no message)`'
+
+# gh api --paginate prints one JSON array per page, one after the other. The digest joins them.
+c=$(dnew)
+dcommit "$c" 1 'a'; dcommit "$c" 2 'b'; dseal "$c"
+pr_json() { jq -c -n --argjson n "$1" '{number: $n, title: "pr \($n)", html_url: "https://github.com/o/r/pull/\($n)", merged_at: "2026-12-16T00:00:00Z"}'; }
+{ printf '[%s]\n' "$(pr_json 12)"; printf '[%s]\n' "$(pr_json 13)"; } >"$c/pulls.$(dsha 1).json"
+printf '[%s][%s]' "$(pr_json 14)" "$(pr_json 15)" >"$c/pulls.$(dsha 2).json"
+"$GATE/apply" --render "$fx/outcome-auto.json" 15 >"$c/gate-body.md"
+bot_comment 7 'someone' "$c/gate-body.md" | jq -s -c '.' >"$c/comments.15.json"
+bot_comment 8 'github-actions[bot]' "$c/gate-body.md" | jq -s -c '.' >>"$c/comments.15.json"
+printf '%s\n' '<!-- agent-gate-digest -->' 'old' >"$c/old.md"
+bot_comment 3 'someone' "$c/old.md" | jq -s -c '.' >"$c/comments.9.json"
+bot_comment 55 'github-actions[bot]' "$c/old.md" | jq -s -c '.' >>"$c/comments.9.json"
+run_digest "$c"
+dwant_rc "lists that arrive a page at a time" "$c" 0
+dcheck "pages of a commit's PRs are joined" test "$(dbody "$c" | grep -c '^- \[#1[2345]\]')" -eq 4
+dcheck "pages of a PR's comments are joined" dline "$c" '- [#15](https://github.com/o/r/pull/15) `pr 15`: no flags; proof: Verification section of the PR'
+dcheck "pages of the digest PR's comments are joined: the digest on page two is updated" grep -qx 'PATCH repos/o/r/issues/comments/55' "$c/log"
 
 # Several pages of commits.
 c=$(dnew)

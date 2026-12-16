@@ -17,7 +17,8 @@ def short: if type == "string" and test("^[0-9A-Fa-f]{4,40}$") then .[:7] else "
 def link:
   (.number | tostring | gsub("[^0-9]"; "")) as $n
   | if (.url | type) == "string" and (.url | test("^https://[^\\s()<>\\[\\]`]+$")) then "[#\($n)](\(.url))" else "#\($n)" end;
-def title: .title | if type == "string" and length > 0 then . else "(no title)" end | span;
+# A blank title or subject would leave an empty line, so words stand in for it.
+def title: .title | if type == "string" and test("\\S") then . else "(no title)" end | span;
 
 def kind:
   if .gate == null then (if .state == "unreadable" then "unreadable" else "none" end)
@@ -59,7 +60,7 @@ def section: kind | if . == "auto" then 0 elif . == "signed" then 1 else 2 end;
 | . as $prs
 | ([range(0; $prs | length) as $i | $prs[$i]
     | {sec: section, text: "- \(link) \(title): \(note)"}]
-   + [$commits[] | {sec: 3, text: "- \(.sha | short | span) \((.subject // "") | tostring | split("\n")[0] | span)"}]) as $items
+   + [$commits[] | {sec: 3, text: "- \(.sha | short | span) \((.subject // "") | tostring | split("\n") | (.[0] // "") | if test("\\S") then . else "(no message)" end | span)"}]) as $items
 | ($prs | length > 0 and all($prs[]; kind == "report-only")) as $all_report_only
 | def render($shown; $left):
     ["<!-- agent-gate-digest -->", "## Merged since the last release", "",

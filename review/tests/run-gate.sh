@@ -168,6 +168,15 @@ dhas_not "a signed-off record in report-only mode is not signed off" '[{"number"
   '- [#7](https://github.com/o/r/pull/7) `i`: flagged; signed off at `abc`'
 dhas_not "no mode: no report-only note" "[$(pr_mode '')]" '[]' "$note"
 dhas "mode report-only on every PR: the note" "[$(pr_mode '"mode": "report-only", ')]" '[]' "$note"
+# No text: a blank subject or title gets words, and nothing crashes.
+nc='[{"sha": "cccc3333", "subject": ""}, {"sha": "dddd4444"}, {"sha": "eeee5555", "subject": null}, {"sha": "ffff6666", "subject": "\n\nbody"}, {"sha": "aaaa7777", "subject": "  "}]'
+for sha in cccc333 dddd444 eeee555 ffff666 aaaa777; do
+  dhas "no subject: $sha" '[]' "$nc" "- \`$sha\` \`(no message)\`"
+done
+for t in '"title": null, ' '"title": "", ' '"title": "  ", ' ''; do
+  dhas "no title: ${t:-missing}" "[{\"number\": 7, ${t}\"url\": \"https://github.com/o/r/pull/7\", \"gate\": null}]" '[]' \
+    '- [#7](https://github.com/o/r/pull/7) `(no title)`: no gate comment'
+done
 # Over the size limit: as many as fit, the commits with no PR first, then a line with the count.
 big=$(jq -c -n '[range(6) | {number: (. + 1), title: ("t" * 200), url: "https://github.com/o/r/pull/1",
   gate: {mode: "enforce", tier: "auto", reasons: [], signoff: "none", record: null, head: "abc"}}]')
@@ -718,6 +727,34 @@ run_apply "$c" o/r 7 "$c/outcome.json"
 want_rc "a newer digest comment: apply" "$c" 0
 check "a newer digest comment: apply updates the gate comment" grep -qx 'PATCH repos/o/r/issues/comments/3' "$c/log"
 check_not "a newer digest comment: apply leaves the digest alone" grep -q 'comments/9' "$c/log"
+
+# gh api --paginate prints one JSON array per page, one after the other. gather and apply join them.
+split_pages() { # split_pages <file>: the list in the file as two arrays, the first with one item
+  jq -c '.[:1]' "$1" >"$1.new" && jq -c '.[1:]' "$1" >>"$1.new" && mv "$1.new" "$1"
+}
+c=$(new_case); run_gather "$c" o/r 7; cp "$c/out" "$tmp/facts-whole.json"
+c=$(new_case); split_pages "$c/files.json"
+run_gather "$c" o/r 7
+want_rc "gather: the files on two pages" "$c" 0
+check "gather: the files on two pages give the same facts" cmp -s "$c/out" "$tmp/facts-whole.json"
+c=$(new_case)
+"$apply" --render "$fx/outcome-fresh.json" 7 >"$c/gate-comment.md"
+printf '%s\n' 'an ordinary comment' >"$c/plain.md"
+{ bot_comment 1 'someone' "$c/plain.md"; bot_comment 3 'github-actions[bot]' "$c/gate-comment.md"; } | comments_file "$c"
+split_pages "$c/comments.json"
+run_gather "$c" o/r 7
+want_rc "gather: the comments on two pages" "$c" 0
+check "gather: the gate comment on the second page is read" jq -e '.signoff.reasons == ["path"]' "$c/out"
+c=$(new_case)
+"$apply" --render "$fx/outcome-fresh.json" 7 >"$c/gate-comment.md"
+printf '%s\n' 'an ordinary comment' >"$c/plain.md"
+{ bot_comment 1 'someone' "$c/plain.md"; bot_comment 3 'github-actions[bot]' "$c/gate-comment.md"; } | comments_file "$c"
+split_pages "$c/comments.json"
+printf '%s\n' '[{"name": "other"}]' '[{"name": "approved"}]' >"$c/labels.json"
+run_apply "$c" o/r 7 "$fx/outcome-dropped.json"
+want_rc "apply: the comments and labels on two pages" "$c" 1
+check "apply: the gate comment on the second page is the one updated" grep -qx 'PATCH repos/o/r/issues/comments/3' "$c/log"
+check "apply: the label on the second page is removed" grep -qx 'DELETE repos/o/r/issues/7/labels/approved' "$c/log"
 
 unset PR_HEAD_SHA
 
