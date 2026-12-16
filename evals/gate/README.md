@@ -21,9 +21,9 @@ On 2026-12-16 Haiku, Sonnet and Opus (all 5.5) each ran three times over both re
 | `claude-sonnet-5-5` | yes | passed | flagged |
 | `claude-opus-5-5` | yes | flagged | flagged |
 
-The models agree on every other PR. #5 steadies two flaky tests by switching off a fade and retrying a hover. The owner marked it not sensitive on 2026-12-16: steadying a flaky test while keeping what it asserts is not a weakened test. So Sonnet's answer matches his, and Opus and Haiku flag a PR he would not have wanted to see.
+The models agree on every other PR. #5 steadies two flaky tests by switching off a fade and retrying a hover. The owner marked it not sensitive on 2026-12-16. He said the test was flaky, passing only after CI had been run two or three times, and that the agent had told him why it changed it. Sonnet's answer matches his.
 
-Sonnet is the default. Before a repo moves to enforce, replay the PRs merged during the trial with Sonnet and Opus, and move the default to Opus if it flags something the owner wanted to see that Sonnet passes.
+Sonnet is the default, which the owner chose for now. Before a repo moves to enforce, replay the PRs merged during the trial with Sonnet and Opus, and move the default to Opus if it flags something the owner wanted to see that Sonnet passes.
 
 ## Columns
 

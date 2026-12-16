@@ -88,7 +88,9 @@ prepare() {
   elif [[ -e $state-empty ]] && ! { [[ -d $state-empty ]] && [[ -z $(ls -A "$state-empty" 2>/dev/null) ]]; }; then
     failure="the folder $state-empty is there already and is not empty"; return 1
   fi
-  [[ -d $state-empty ]] || mkdir -m 700 "$state-empty" || { failure="can't make the folder $state-empty"; return 1; }
+  # Private whether it was made here or found empty.
+  [[ -d $state-empty ]] || mkdir "$state-empty" || { failure="can't make the folder $state-empty"; return 1; }
+  chmod 700 "$state-empty" || { failure="can't make the folder $state-empty private"; return 1; }
 
   "$dir/gather" "$REPO" "$PR" --save-files "$state/files.json" >"$state/facts.json" 2>"$tmp/err" \
     || { failure="gather failed: $(first_line "$tmp/err")"; return 1; }

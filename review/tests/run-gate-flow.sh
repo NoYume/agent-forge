@@ -765,9 +765,10 @@ run_flow "$c"
 want_rc "report-only, the model's folder is not empty" "$c" 0
 check "report-only, the model's folder is not empty: the gate-error comment" grep -q 'hit an error' <(comment_text "$c")
 check_not "report-only, the model's folder is not empty: the action stand-in did not run" test -e "$c/action.ran"
-c=$(new_case); plain_pr "$c"; mkdir "$c/state-empty"
+c=$(new_case); plain_pr "$c"; mkdir "$c/state-empty"; chmod 755 "$c/state-empty"
 STUB_CLAUDE=no run_flow "$c" AGENT_GATE_MODE=enforce
 want_rc "enforce, the model's folder is there but empty" "$c" 0
+check "the model's folder that was there already, with mode 755, ends up private" bash -c '[[ $(ls -ld "$1-empty" | cut -c1-10) == drwx------ ]]' _ "$c/state"
 c=$(new_case); plain_pr "$c"; mkdir "$c/elsewhere"; ln -s "$c/elsewhere" "$c/state-empty"
 run_flow "$c" AGENT_GATE_MODE=enforce
 want_rc "enforce, the model's folder is a symlink" "$c" 2
