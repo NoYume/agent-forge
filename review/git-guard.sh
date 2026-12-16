@@ -89,7 +89,8 @@ fi
 # $( and backticks inside double quotes). A name inside a quoted string that is not run is not caught,
 # nor one built at run time or by a glob. Where the command can't be cut (no awk) or is too long to
 # check in the hook's time, it is denied.
-signoff_max=50000
+# The longest command checked. Bash 3.2 is quadratic on a backslash-heavy one (8000 took 20 s, 4000 about 2.6 s).
+signoff_max=4000
 # One simple command per line, and a line of \001PIPE where a | was. Each is written as soon as it
 # is cut, so a long word costs a pass over it, not a copy per character.
 simple_commands() {

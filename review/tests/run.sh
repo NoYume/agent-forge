@@ -93,5 +93,22 @@ r=$(reason_of 'review/signoff-agent-pr é')
 has_text "non-ASCII sign-off run: the sign-off message" "$r" "Signing off a PR is the user" yes
 has_text "non-ASCII sign-off run: not the could-not-check message" "$r" "could not check" no
 
+# The limit is 4000 characters: a command that names the script is checked up to it and denied just over it. A
+# backslash-heavy command at the limit (the slowest to check, bash 3.2 is quadratic on it) stays well inside the hook's timeout.
+pad() { head -c "$1" /dev/zero | tr '\0' 'a'; }
+under="echo $(pad 3965); echo review/signoff-agent-pr"   # 4000 characters, names the script, runs nothing
+over="echo $(pad 3966); echo review/signoff-agent-pr"     # 4001
+expect "the test commands are 4000 and 4001 characters long" "4000 4001" "${#under} ${#over}"
+expect "a command of exactly 4000 characters naming the script is checked, and allowed" allow "$(verdict "$under")"
+expect "a command of 4001 characters naming the script is denied" deny "$(verdict "$over")"
+has_text "just over the limit: the reason says it could not check" "$(reason_of "$over")" "could not check" yes
+slow="echo $(head -c 3940 /dev/zero | tr '\0' '\\'); claude -p x; review/signoff-agent-pr"
+expect "the slow test command is at most 4000 characters" yes "$([[ ${#slow} -le 4000 ]] && echo yes || echo no)"
+start=$(date +%s)
+got=$(verdict "$slow")
+elapsed=$(( $(date +%s) - start ))
+expect "a backslash-heavy command at the limit is denied" deny "$got"
+n=$((n + 1)); (( elapsed <= 5 )) || { fail=$((fail + 1)); printf 'FAIL  a backslash-heavy command at the limit took %ss\n' "$elapsed"; }
+
 echo "$((n - fail)) of $n guard cases pass"
 (( fail == 0 ))
