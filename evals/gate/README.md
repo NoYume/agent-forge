@@ -7,9 +7,23 @@ Make one with `review/gate-replay <owner/repo> [--limit N] [--classify <model>]`
 | File | Repo | Classifier |
 | --- | --- | --- |
 | `agent-forge-2026-12.md` | NoYume/agent-forge | skipped |
-| `agent-forge-2026-12-classified.md` | NoYume/agent-forge | `claude-haiku-5-5` |
+| `agent-forge-2026-12-classified.md` | NoYume/agent-forge | `claude-sonnet-5-5` |
 | `daniellam-2026-12.md` | NoYume/daniellam | skipped |
-| `daniellam-2026-12-classified.md` | NoYume/daniellam | `claude-haiku-5-5` |
+| `daniellam-2026-12-classified.md` | NoYume/daniellam | `claude-sonnet-5-5` |
+
+## Which model
+
+On 2026-12-16 Haiku, Sonnet and Opus (all 5.5) each ran three times over both repos, 12 merged PRs in all, 9 of which reached the model.
+
+| Model | Same answer on all three runs | daniellam #5 | daniellam #9 |
+| --- | --- | --- | --- |
+| `claude-haiku-5-5` | no: #6 was flagged once and passed twice | flagged | flagged |
+| `claude-sonnet-5-5` | yes | passed | flagged |
+| `claude-opus-5-5` | yes | flagged | flagged |
+
+The models agree on every other PR. #5 steadies two flaky tests by switching off a fade and retrying a hover, so whether it counts as a weakened test decides between Sonnet and the other two.
+
+Sonnet is the default for the trial, which is the owner's choice. Before a repo moves to enforce, replay the PRs merged during the trial with Sonnet and Opus, and move the default to Opus if it again flags something Sonnet passes.
 
 ## Columns
 

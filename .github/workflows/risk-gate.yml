@@ -119,7 +119,7 @@ jobs:
           AGENT_GATE_MODE: ${{ vars.AGENT_GATE_MODE }}
           AGENT_AUTOMERGE: ${{ vars.AGENT_AUTOMERGE }}
           # Provisional until the owner records the model to use.
-          AGENT_GATE_MODEL: ${{ vars.AGENT_GATE_MODEL || 'claude-haiku-5-5' }}
+          AGENT_GATE_MODEL: ${{ vars.AGENT_GATE_MODEL || 'claude-sonnet-5-5' }}
           GATE_EVENT_ACTION: ${{ github.event.action }}
           GATE_EVENT_LABEL: ${{ github.event.label.name }}
           GATE_EVENT_SENDER: ${{ github.event.sender.login }}
