@@ -26,7 +26,7 @@ Claude Code still reads from `~/.claude`. `scripts/link.sh` links `~/.claude/CLA
 - A `rtk` PreToolUse hook condenses Bash output. Treat the condensed output as the full result; rerun as `rtk proxy <cmd>` only when the output is empty, garbled or contradicts the exit code.
 - Package managers: Bun for JS/TS, uv for backend Python, often conda for robotics. In an existing project, follow its lockfile. Before picking one for a new project or environment, ask the user, suggesting the default as the recommended option.
 - `.env`, `.env.*` and `secrets/` are deny-listed for reads.
-- `~/agent-forge` is live in every session, so its checkout stays on `dev` with a clean tree. Deny rules block the Edit and Write tools on `global/`, `review/`, `scripts/`, `settings/`, `skills/` and `vendor/` there, including through the `~/.claude` links. Change agent-forge from a worktree in `~/agent-forge/.claude/worktrees/`, through a PR.
+- `~/agent-forge` is live in every session, so its checkout stays on `dev` with a clean tree. `Edit(...)` deny rules in `settings/claude.json` cover `global/`, `review/`, `scripts/`, `settings/`, `skills/` and `vendor/` there. In Claude Code an Edit rule also applies to the Write and NotebookEdit tools, and it matches when a `~/.claude` link resolves into one of those folders. Change agent-forge from a worktree in `~/agent-forge/.claude/worktrees/`, through a PR.
 - At session start, `scripts/sync.sh` fast-forwards that checkout to `origin/dev` when `git config forge.autosync` is `true`, then runs `scripts/doctor.sh`. `doctor.sh` prints nothing when the setup is healthy and warns about a broken link, a checkout off `dev`, uncommitted changes, or settings that changed outside agent-forge.
 
 ## Writing code
