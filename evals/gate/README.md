@@ -47,6 +47,8 @@ The line under each table counts the rows: PRs listed, how many the old gate hel
 
 Each model call ran with no tools, no MCP servers, no hooks, plugins or skills, no CLAUDE.md or memory files, and no user or project settings, and it stopped after 120 seconds. The model sees only the prompt and the diff.
 
+The tables come from the local call, `agent-gate/classify`, which runs the Claude Code CLI on your machine. On GitHub the same prompt, schema, model and flags go through the official action's base action (`anthropics/claude-code-action/base-action`). The one tool in either call is `StructuredOutput`, which carries the answer, and the gate checks the action's log for that before it trusts an answer.
+
 ## Proof
 
 No PR in these tables is newer than the proof rule, so none has the proof sections. Without a fix every row would come out `blocked` with `no-proof`. So the replay judges each PR as if proof were present: it runs the gate on the real body, and if that gives `no-proof` it runs it again with a stock proof body. The `proof` column says which case it was. `no` is expected on every row.

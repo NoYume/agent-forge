@@ -166,7 +166,7 @@ Left to the builder except where marked.
 Each has a fallback, and each should be the first task in its part of the plan.
 
 1. **Touch ID from the skill's shell step.** The plan is a small Swift helper using LocalAuthentication (`swiftc` is installed; this MacBook Pro has Touch ID enabled). If the prompt can't be shown from that context, stop and ask Daniel; he asked for the fingerprint specifically.
-2. **The classifier step under `pull_request_target`.** `claude-code-action` documents structured output (`--json-schema`, read back as `structured_output`) but doesn't say which events it supports. Fallback: run the Claude Code CLI directly in the job.
+2. **The classifier step under `pull_request_target`.** `claude-code-action` documents structured output (`--json-schema`, read back as `structured_output`). The gate calls its base action, `anthropics/claude-code-action/base-action`, which runs Claude Code on a prompt and takes no GitHub token, so the event doesn't matter to it. The replay runs the Claude Code CLI directly, with the same flags.
 3. **That only a typed command reaches the script.** Check that the model can't invoke the skill, and that a scheduled prompt or a message from another session containing the command text doesn't run it. The fingerprint covers this either way, but the doc should say which holds.
 
 ## Decided by Daniel
