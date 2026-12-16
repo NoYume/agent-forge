@@ -119,9 +119,13 @@ if [[ $mode == session ]]; then
   fi
   gate_ref=origin/dev; git rev-parse -q --verify refs/remotes/origin/dev >/dev/null || gate_ref=origin/${def:-main}
   gate_diff "$gate_ref"
-  if (( $? == 1 )); then
-    say "Agent PR setup: gate files out of date in this repo. Before opening a PR, run $UPDATE_CMD"
-  fi
+  case $? in
+    1) say "Agent PR setup: gate files out of date in this repo. Before opening a PR, run $UPDATE_CMD" ;;
+    3) # can't compare: say so when the branch has a gate, stay quiet when it has none
+       if git cat-file -e "$gate_ref:.github/workflows/risk-gate.yml" 2>/dev/null; then
+         say "Agent PR setup: the gate files in this repo could not be compared with the templates. Before opening a PR, run ~/agent-forge/review/agent-repo-setup --check and tell the user what it prints."
+       fi ;;
+  esac
   exit 0
 fi
 

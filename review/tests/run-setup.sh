@@ -343,8 +343,25 @@ check "no history: a replaced file is listed in the PR body" section_has "$c/bod
 new_repo current
 TPL=$tmp/nowhere su --update; n=$((n + 1)); (( rc != 0 )) || bad "no templates: update exit 0, want non-zero"
 check "no templates: update does not say up to date" bash -c '! grep -qi "up to date" "$1"' _ "$c/out"
-TPL=$tmp/nowhere su --session
-check "no templates: session stays silent" test ! -s "$c/out"
+TPL=$tmp/nowhere su --session; want_rc "no templates: session" 0
+check "no templates: session prints one line" test "$(wc -l <"$c/out" | tr -d ' ')" -eq 1
+check "no templates: session says the gate files were not compared" grep -q 'gate files in this repo could not be compared with the templates' "$c/out"
+check "no templates: session names the check command" grep -qF '~/agent-forge/review/agent-repo-setup --check' "$c/out"
+check "no templates: session makes no gh call" test ! -s "$c/log"
+# An incomplete template folder (no digest.yml) is the same case.
+rm -rf "$tmp/partial"; cp -R "$tpl" "$tmp/partial"; rm "$tmp/partial/.github/workflows/digest.yml"
+TPL=$tmp/partial su --session
+check "partial templates: session says the gate files were not compared" grep -q 'gate files in this repo could not be compared with the templates' "$c/out"
+# A repo with no gate says nothing about gate files even when the templates can't be read
+# (the usual "setup is incomplete" line is still there).
+new_repo none
+TPL=$tmp/nowhere su --session; want_rc "no templates, no gate: session" 0
+check "no templates, no gate: no line about the gate files" bash -c '! grep -qi "gate files" "$1"' _ "$c/out"
+# With readable templates and an up-to-date repo the session is still silent.
+new_repo current
+su --session
+check "templates readable, up to date: session is silent" test ! -s "$c/out"
+new_repo current
 TPL=$tmp/nowhere su --check; n=$((n + 1)); (( rc != 0 )) || bad "no templates: check exit 0, want non-zero"
 
 # --- A plain run on an out-of-date repo: label created, says to run --update, not finished, no PR.
