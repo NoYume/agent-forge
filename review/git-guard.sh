@@ -79,14 +79,15 @@ if has "${w}agent-automerge[\"']?([[:space:]]+-[^[:space:];&|]*)*[[:space:]]+[\"
   deny "Only the user resumes auto-merge ('agent-automerge resume'). Pausing is allowed: 'agent-automerge pause'."
 fi
 # The sign-off script and its Touch ID helper are the user's: the script adds the `approved` label
-# after a fingerprint. This denies running either, by its name or through a shell, `eval`, `env`,
-# `xargs`, a loop or an `if`, `swift`, or any `claude` run in a command that has the slash command
-# `/signoff-agent-pr` anywhere in it (a path to the script doesn't count), not naming the files. It looks only at a command that names one of the files (quotes and
-# backslashes inside the name are ignored). The command is cut into simple commands at ; & | ( )
-# and backticks outside quotes (and at $( and backticks inside double quotes). A name inside a
-# quoted string that is not run is not caught, nor one built at run time or by a glob. The
-# fingerprint covers what no pattern can. Where the command can't be cut (no awk) or is too long to
-# check in the hook's time, it is denied.
+# after a fingerprint. This denies two things. One is running either file, by its name or through a
+# shell, `eval`, `env`, `xargs`, a loop, an `if` or `swift`: it looks only at a command that names one
+# of the files (quotes and backslashes inside the name are ignored), not at one that merely names them.
+# The other is any `claude` run in a command with the slash command `/signoff-agent-pr` anywhere in its
+# text (a path to the script doesn't count), because where that text ends up can't be followed. The
+# command is cut into simple commands at ; & | ( ) and backticks outside quotes (and at $( and backticks
+# inside double quotes). A name inside a quoted string that is not run is not caught, nor one built at
+# run time or by a glob. The fingerprint covers what no pattern can. Where the command can't be cut (no
+# awk) or is too long to check in the hook's time, it is denied.
 signoff_max=50000
 # One simple command per line, and a line of \001PIPE where a | was. Each is written as soon as it
 # is cut, so a long word costs a pass over it, not a copy per character.
@@ -124,7 +125,7 @@ lead_options() {
   done
 }
 runs_signoff() {
-  local slash_token='(^|[^A-Za-z0-9._-])/signoff-agent-pr([^[:alnum:]_-]|$)'
+  local slash_token='(^|[^A-Za-z0-9._-])/signoff-agent-pr'
   local segs seg claude_run=0 words i w base lead names='(signoff-agent-pr|touchid\.swift)([^[:alnum:]_-]|$)'
   segs=$(simple_commands) || return 2
   while IFS= read -r seg; do
@@ -160,8 +161,10 @@ runs_signoff() {
     fi
   done <<<"$segs"
   # A claude run anywhere with the slash command (not a path to the script) anywhere in the text: where
-  # the text goes (stdin, a file, a later command) can't be followed, so deny.
-  if (( claude_run )) && [[ $cmd =~ $slash_token || $(tr -d "\"'\\\\" <<<"$cmd") =~ $slash_token ]]; then return 0; fi
+  # the text goes (stdin, a file, a later command) can't be followed, so deny. The text is tried as it
+  # is, without quotes and backslashes (a name split by them), and with each backslash and the character
+  # after it as a space (an escape like \n in front of the name is not part of a path).
+  if (( claude_run )) && [[ $cmd =~ $slash_token || $(tr -d "\"'\\\\" <<<"$cmd") =~ $slash_token || ${cmd//\\?/ } =~ $slash_token ]]; then return 0; fi
   return 1
 }
 if grep -Eq -- "signoff-agent-pr|touchid\.swift" < <(tr -d "\"'\\\\" <<<"$cmd"); then

@@ -172,7 +172,8 @@ deny	feature	swift review/touch''id.swift x
 deny	feature	>/dev/null review/signoff-agent-pr 12
 deny	feature	> /dev/null review/signoff-agent-pr 12
 deny	feature	2>&1 review/signoff-agent-pr 12
-# Looking a name up, or saying it, is not running it; a slash command in one command is not another's prompt.
+# Looking a name up, or saying it, is not running it. Saying the slash command is not running it either, unless a
+# claude run is anywhere in the same command (see the claude cases below).
 allow	feature	command -v signoff-agent-pr
 allow	feature	type signoff-agent-pr
 allow	feature	which signoff-agent-pr
@@ -185,6 +186,11 @@ deny	feature	echo '/signoff-agent-pr 12' | tee /tmp/p | claude -p
 deny	feature	echo '/signoff-agent-pr 12' > /tmp/p && claude -p < /tmp/p
 deny	feature	echo '/signoff-agent-pr 12' | claude -p "x"
 deny	feature	echo '/signoff-agent-pr 12' | claude
+# The slash command counts however it is followed, and a character after a backslash is not a path character.
+deny	feature	echo '/signoff-agent-pr-x' | claude -p
+deny	feature	printf '\n/signoff-agent-pr 12' | claude -p
+deny	feature	echo -e "\t/signoff-agent-pr 12" | claude -p
+deny	feature	printf '\\/signoff-agent-pr 12' | claude -p
 allow	feature	claude -p "what is 2+2"
 allow	feature	grep -n "claude -p" review/git-guard.sh; echo /signoff-agent-pr
 allow	feature	git commit -m "feat(gate): add the signoff-agent-pr command with touch id"

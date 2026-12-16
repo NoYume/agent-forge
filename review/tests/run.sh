@@ -88,6 +88,10 @@ has_text "no awk: the reason is not the sign-off message" "$r" "Signing off a PR
 r=$(reason_of 'review/signoff-agent-pr 12')
 has_text "a sign-off run: the sign-off message" "$r" "Signing off a PR is the user" yes
 has_text "a sign-off run: not the could-not-check message" "$r" "could not check" no
+# A non-ASCII character must not turn a sign-off run into one the guard could not check.
+r=$(reason_of 'review/signoff-agent-pr é')
+has_text "non-ASCII sign-off run: the sign-off message" "$r" "Signing off a PR is the user" yes
+has_text "non-ASCII sign-off run: not the could-not-check message" "$r" "could not check" no
 
 echo "$((n - fail)) of $n guard cases pass"
 (( fail == 0 ))
