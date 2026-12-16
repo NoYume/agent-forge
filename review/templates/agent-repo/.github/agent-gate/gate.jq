@@ -152,22 +152,28 @@ def untrusted($proof; $bad):
 def dropped($reasons; $causes; $paths):
   {signoff: "dropped", classify_paths: $paths, reasons: $reasons, causes: $causes, record: null};
 
+# The outcome the PR gets with no sign-off: the fixed reasons, then the classifier's.
+def unsigned($proof; $fixed):
+  (($proof | length) == 0 and ($fixed | length) == 0) as $ask
+  | {signoff: "none", record: null, causes: [],
+     classify_paths: (if $ask then file_paths else null end),
+     reasons: ($proof + $fixed + (if $ask then classifier_reasons("the PR") else [] end))};
+
 # Sign-off: what the approved label means now. Returns the signoff status, the record to store,
 # the paths to ask the classifier about, the reasons, and the causes when a sign-off is dropped.
 def signed($proof; $bad; $fixed):
   . as $f
   | (($proof | length) == 0 and ($fixed | length) == 0) as $ask
   | if ($f | approved | not) then
-      {signoff: "none", record: null, causes: [],
-       classify_paths: (if $ask then ($f | file_paths) else null end),
-       reasons: ($proof + $fixed + (if $ask then ($f | classifier_reasons("the PR")) else [] end))}
+      $f | unsigned($proof; $fixed)
     elif ($f | untrusted($proof; $bad) | length) > 0 then
       $f | dropped($proof + $fixed; $f | untrusted($proof; $bad); null)
     elif $f.signoff == null and $f.fresh_allowed != true then
       # The label has no record, and this run wasn't started by the owner adding it to this head.
-      $f | dropped($fixed;
-                   [reason("gate-error"; "the sign-off was not recorded before the PR changed; add the approved label again")];
-                   null)
+      # The PR is judged as if unlabelled; the drop adds no flag of its own.
+      $f | unsigned($proof; $fixed)
+      | .signoff = "dropped"
+      | .reasons |= map(.detail += "; sign-off dropped: signed off before the gate could record it; add the label again")
     elif $f.signoff == null then
       ($fixed + (if $ask then ($f | classifier_reasons("the PR")) else [] end)) as $reasons
       | {signoff: "fresh", causes: [], reasons: $reasons,
