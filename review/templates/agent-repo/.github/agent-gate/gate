@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Print the gate's outcome for a facts file: gate <facts.json>
+set -euo pipefail
+dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+exec jq -f "$dir/gate.jq" "$1"
