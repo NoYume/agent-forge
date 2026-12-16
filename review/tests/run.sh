@@ -93,8 +93,9 @@ r=$(reason_of 'review/signoff-agent-pr é')
 has_text "non-ASCII sign-off run: the sign-off message" "$r" "Signing off a PR is the user" yes
 has_text "non-ASCII sign-off run: not the could-not-check message" "$r" "could not check" no
 
-# The limit is 4000 characters: a command that names the script is checked up to it and denied just over it. A
-# backslash-heavy command at the limit (the slowest to check, bash 3.2 is quadratic on it) stays well inside the hook's timeout.
+# The limit is 4000 bytes: a command that names the script is checked up to it and denied just over it. A
+# backslash-heavy command at the limit (the slowest to check, bash 3.2 is quadratic on it in a multibyte
+# locale) stays well inside the hook's timeout.
 pad() { head -c "$1" /dev/zero | tr '\0' 'a'; }
 under="echo $(pad 3965); echo review/signoff-agent-pr"   # 4000 characters, names the script, runs nothing
 over="echo $(pad 3966); echo review/signoff-agent-pr"     # 4001
@@ -104,11 +105,16 @@ expect "a command of 4001 characters naming the script is denied" deny "$(verdic
 has_text "just over the limit: the reason says it could not check" "$(reason_of "$over")" "could not check" yes
 slow="echo $(head -c 3940 /dev/zero | tr '\0' '\\'); claude -p x; review/signoff-agent-pr"
 expect "the slow test command is at most 4000 characters" yes "$([[ ${#slow} -le 4000 ]] && echo yes || echo no)"
+# Bytes, not characters: 2100 two-byte characters are over the limit.
+bytes="echo $(printf 'é%.0s' $(seq 2100)); echo review/signoff-agent-pr"
+expect "a command of under 4000 characters but over 4000 bytes naming the script is denied" deny "$(verdict "$bytes")"
+has_text "over the limit in bytes: the reason says it could not check" "$(reason_of "$bytes")" "could not check" yes
+# The timer counts whole seconds and CI is slower than this Mac (about 0.5 s here), so the limit is loose: the hook's timeout is 10 s.
 start=$(date +%s)
 got=$(verdict "$slow")
 elapsed=$(( $(date +%s) - start ))
 expect "a backslash-heavy command at the limit is denied" deny "$got"
-n=$((n + 1)); (( elapsed <= 5 )) || { fail=$((fail + 1)); printf 'FAIL  a backslash-heavy command at the limit took %ss\n' "$elapsed"; }
+n=$((n + 1)); (( elapsed <= 8 )) || { fail=$((fail + 1)); printf 'FAIL  a backslash-heavy command at the limit took %ss\n' "$elapsed"; }
 
 echo "$((n - fail)) of $n guard cases pass"
 (( fail == 0 ))

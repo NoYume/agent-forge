@@ -89,8 +89,10 @@ fi
 # $( and backticks inside double quotes). A name inside a quoted string that is not run is not caught,
 # nor one built at run time or by a glob. Where the command can't be cut (no awk) or is too long to
 # check in the hook's time, it is denied.
-# The longest command checked. Bash 3.2 is quadratic on a backslash-heavy one (8000 took 20 s, 4000 about 2.6 s).
+# The longest command checked, in bytes (the C locale counts a multibyte character as several, which only errs
+# toward denying). Bash 3.2 is quadratic on a backslash-heavy command in a multibyte locale: 8000 took 20 s there.
 signoff_max=4000
+signoff_too_long() { local LC_ALL=C; (( ${#cmd} > signoff_max )); }
 # One simple command per line, and a line of \001PIPE where a | was. Each is written as soon as it
 # is cut, so a long word costs a pass over it, not a copy per character.
 simple_commands() {
@@ -127,6 +129,7 @@ lead_options() {
   done
 }
 runs_signoff() {
+  local LC_ALL=C   # bytes, as in the awk: bash 3.2 is quadratic on multibyte text, and nothing here needs it
   local segs seg claude_run=0 words i w base lead names='(signoff-agent-pr|touchid\.swift)([^[:alnum:]_-]|$)'
   segs=$(simple_commands) || return 2
   while IFS= read -r seg; do
@@ -169,7 +172,7 @@ runs_signoff() {
 }
 if grep -Eq -- "signoff-agent-pr|touchid\.swift" < <(tr -d "\"'\\\\" <<<"$cmd"); then
   could_not_check="The guard could not check this command for a sign-off run (it is too long, or it could not be parsed). Put long text in a file with the Write tool and pass the file."
-  if (( ${#cmd} > signoff_max )); then
+  if signoff_too_long; then
     deny "$could_not_check"
   fi
   runs_signoff; rc=$?
