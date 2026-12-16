@@ -1,32 +1,37 @@
 # Claude Code setup: writing, reviewing and shipping code
 
-A snapshot of how this user's Claude Code is set up, taken 2026-12-11 on his Mac. It covers how code gets written, how it gets reviewed, what CI checks, and the Agent PR workflow that gets changes into `dev` and `main`.
+How this user's Claude Code is set up, as of 2026-12-15, the day the setup moved into `~/agent-forge`. It covers how code gets written, how it gets reviewed, what CI checks, and the Agent PR workflow that gets changes into `dev` and `main`.
 
-The files below are the source of truth. This document summarises them; if one disagrees with this file, the file wins.
+The files below are the source of truth. This document summarises them; if one disagrees with this file, the file wins. Paths starting `global/`, `settings/`, `review/` and `scripts/` are inside `~/agent-forge`.
 
 
 | File                                     | Holds                                                                                             |
 | ---------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `~/.claude/CLAUDE.md`                    | Global rules: package managers, git, commit format, writing, which skill library drives a session |
-| `~/.claude/CODING.md`                    | How to write code                                                                                 |
-| `~/.claude/settings.json`                | Model, hooks, permissions, `autoMode` git rules                                                   |
-| `~/.claude/hooks/git-guard.sh`           | Blocks commits and pushes to `main`, `master` and `dev`, unsafe merges, label changes and hook skips |
-| `~/.claude/git-repo-overrides`           | Repos that follow their own `CLAUDE.md` git rules instead of the Agent PR workflow                |
-| `~/.claude/bin/agent-repo-setup`         | Sets up a GitHub repo for the Agent PR workflow                                                   |
-| `~/.claude/templates/agent-repo/`        | The review and risk-gate workflows and the `risk-paths` file the setup script installs            |
+| `global/AGENTS.md`                       | Global rules for every harness: how to write code, package managers, git, commit format, writing  |
+| `global/CLAUDE.md`                       | Imports `AGENTS.md` and `RTK.md`, and adds the Claude Code parts: how the writing skill loads and which skill library drives a session |
+| `settings/claude.json`                   | The user's keys of `~/.claude/settings.json`: model, hooks, permissions, `autoMode` git rules     |
+| `review/git-guard.sh`                    | Blocks commits and pushes to `main`, `master` and `dev`, unsafe merges, label changes and hook skips |
+| `review/tests/`                          | The guard's test cases (`cases.tsv`) and `run.sh`, which CI runs                                  |
+| `review/agent-repo-setup`                | Sets up a GitHub repo for the Agent PR workflow                                                   |
+| `review/templates/agent-repo/`           | The review and risk-gate workflows and the `risk-paths` file the setup script installs            |
+| `~/.claude/git-repo-overrides`           | Repos that follow their own `CLAUDE.md` git rules instead of the Agent PR workflow. It holds paths on one machine, so it stays out of agent-forge |
 | A repo's `CLAUDE.md` / `CLAUDE.local.md` | That project's own rules, which override the global ones where they say so                        |
+
+Claude Code still reads from `~/.claude`. `scripts/link.sh` links `~/.claude/CLAUDE.md`, `RTK.md`, `hooks/git-guard.sh`, `bin/agent-repo-setup`, `templates/agent-repo`, `statusline-command.sh` and each skill folder to its file in `~/agent-forge`. `~/.claude/settings.json` is a regular file, because Claude Code and Orca rewrite it; `scripts/settings.sh push` merges the user's keys into it and leaves Orca's hooks alone. The agent-forge `README.md` covers linking, the session-start sync and how to set up another machine.
 
 
 ## Environment
 
-- Model: Opus 5.5 at high effort. Commits and PRs carry no attribution (`attribution.commit` and `attribution.pr` are empty, and `includeGitInstructions` is off).
+- Model: `opus` at high effort. Commits and PRs carry no attribution (`attribution.commit` and `attribution.pr` are empty, and `includeGitInstructions` is off).
 - A `rtk` PreToolUse hook condenses Bash output. Treat the condensed output as the full result; rerun as `rtk proxy <cmd>` only when the output is empty, garbled or contradicts the exit code.
 - Package managers: Bun for JS/TS, uv for backend Python, often conda for robotics. In an existing project, follow its lockfile. Before picking one for a new project or environment, ask the user, suggesting the default as the recommended option.
 - `.env`, `.env.*` and `secrets/` are deny-listed for reads.
+- `~/agent-forge` is live in every session, so its checkout stays on `dev` with a clean tree. Deny rules block the Edit and Write tools on `global/`, `review/`, `scripts/`, `settings/`, `skills/` and `vendor/` there, including through the `~/.claude` links. Change agent-forge from a worktree in `~/agent-forge/.claude/worktrees/`, through a PR.
+- At session start, `scripts/sync.sh` fast-forwards that checkout to `origin/dev` when `git config forge.autosync` is `true`, then runs `scripts/doctor.sh`. `doctor.sh` prints nothing when the setup is healthy and warns about a broken link, a checkout off `dev`, uncommitted changes, or settings that changed outside agent-forge.
 
 ## Writing code
 
-**Which library drives the session.** Superpowers is the default. The user switches to pstack by asking for it or typing a `/pstack:` command, and back the same way. The full switching rules are in the "Development loops" section of `~/.claude/CLAUDE.md`. In pstack mode, read pstack's Claude Code adapter (`docs/harness/claude-code.md` in the pstack plugin) once per session.
+**Which library drives the session.** Superpowers is the default. The user switches to pstack by asking for it or typing a `/pstack:` command, and back the same way. The full switching rules are in the "Development loops" section of `global/CLAUDE.md`. In pstack mode, read pstack's Claude Code adapter (`docs/harness/claude-code.md` in the pstack plugin) once per session.
 
 **The superpowers flow for a feature or fix:**
 
@@ -39,7 +44,7 @@ The files below are the source of truth. This document summarises them; if one d
 7. `updating-documentation`: list the docs the change made wrong, propose the edits, and wait for approval before writing them.
 8. `superpowers:finishing-a-development-branch` to integrate the work, within the git rules below.
 
-**Rules from `CODING.md`:**
+**Rules from "How to write code" in `global/AGENTS.md`:**
 
 - Turn each task into a check first: a failing test, a command whose output proves it, or behaviour the user can observe. Done means that check passes.
 - State your assumptions. When a request has more than one reasonable reading, name the readings. When a simpler approach exists than the one asked for, say so before building.
@@ -60,13 +65,14 @@ The files below are the source of truth. This document summarises them; if one d
 
 ## CI
 
-Each repo defines its own pipeline in `.github/workflows/`. In the user's repos, CI runs on every push and every pull request and runs the same commands a developer runs locally. Two examples:
+Each repo defines its own pipeline in `.github/workflows/`. In the user's repos, CI runs on every push and every pull request and runs the same commands a developer runs locally. Three examples:
 
 
 | Kind of repo                      | CI steps                                                                                                                                                        |
 | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Python with uv                    | `uv sync --locked`, `uv run ruff check`, `uv run ruff format --check`, `uv run pytest`                                                                          |
 | Bun website (Astro on Cloudflare) | `bun install --frozen-lockfile`, `bun run check`, `bun run test`, Playwright e2e on Chromium and WebKit, then `bunx lhci autorun` for phone performance budgets |
+| agent-forge (shell and JSON)      | `bash -n` on every script, `shellcheck -S error`, `jq empty settings/claude.json vendor/lock.json`, `review/tests/run.sh`, and a diff of the repo's own review and risk-gate workflows against the templates |
 
 
 What to do about CI:
@@ -78,7 +84,7 @@ What to do about CI:
 
 ## Git, commits and pushing
 
-Every repo the user owns or forks follows the Agent PR workflow from the Git section of `~/.claude/CLAUDE.md`. Agents commit on their own branches and get changes into `dev` through pull requests. Commits and PRs go out as the user's own GitHub account (NoYume), from the user's git config. The one exception is pdf2md-noyume (see Repo overrides below).
+Every repo the user owns or forks follows the Agent PR workflow from the Git section of `global/AGENTS.md`. Agents commit on their own branches and get changes into `dev` through pull requests. Commits and PRs go out as the user's own GitHub account (NoYume), from the user's git config. The one exception is pdf2md-noyume (see Repo overrides below).
 
 ### Branches
 
@@ -92,6 +98,8 @@ Every repo the user owns or forks follows the Agent PR workflow from the Git sec
 Types are `feature`, `fix`, `hotfix`, `chore`, `docs`, `refactor` and `release`, lowercase and hyphenated, with an optional ticket ID: `feature/PROJ-123-add-login`.
 
 Read-only git is always fine. On its own branches an agent may add, commit, branch, make worktrees, fetch, rebase and push. Anything else that changes the repo or working tree (`reset`, `restore` or `clean` on the user's changes, `stash`, deleting branches it didn't make, tags, rewriting history on a branch shared with the user, `pull` or `merge` into `main` or `dev`) needs the user's explicit request. Otherwise, give the commands in a fenced code block.
+
+agent-forge has one extra rule. Its checkout at `~/agent-forge` is never edited, committed in or switched to another branch, in either mode. Work there happens in a worktree, and the branch prefix still follows the table.
 
 ### Directed and autonomous work
 
@@ -122,7 +130,7 @@ A PR with `needs-review` can't merge until the user adds `approved`. Only the us
 Three things add the label:
 
 - The author agent, when the change is risky: CI or workflow files, dependencies and lockfiles, deploy or build config, auth or secrets, data migrations, robotics control code (actuation, limits, e-stop), deleted tests, lowered test or performance budgets, diffs over about 400 changed lines, and lasting decisions the user hasn't made.
-- The risk-gate workflow (`risk-gate.yml`, run through `pull_request_target` so a PR can't edit its own gate). It holds PRs that touch `.github/`, `.claude/`, lockfiles and package manifests, Docker, Wrangler, Vercel, Netlify or Fly config, TypeScript or test-runner config, or Lighthouse config. It also holds PRs that match a pattern in the repo's `.github/risk-paths`, remove tests, change more than 400 lines, or target the default branch.
+- The risk-gate workflow (`risk-gate.yml`, run through `pull_request_target` so a PR can't edit its own gate). It holds PRs that touch `.github/`, `.claude/`, lockfiles and package manifests, Docker, Wrangler, Vercel, Netlify or Fly config, TypeScript or test-runner config, or Lighthouse config. It also holds PRs that match a pattern in the repo's `.github/risk-paths`, remove tests, change more than 400 lines, or target the default branch. The size rule applies to every path: a 500-line PR that only adds notes is held too.
 - The review agent (`review.yml`, which runs claude-code-action on PRs into `dev`). It posts inline comments starting `Blocking:` or `Suggestion:` and a summary. It adds the label for a blocking finding the author may not settle alone, a major change that could break the app, or a lasting decision: choosing or switching a service, provider, framework, database or major dependency, redesigning the whole app, or changing the architecture, data model, API contracts, auth, hosting or deploy. The test is whether undoing it later would take real rework. A `Decided with the owner:` line in the PR body settles that decision.
 
 ### Commit message format
@@ -148,17 +156,19 @@ Commits and PRs carry the user's name only. Add an AI trailer (`Co-Authored-By:`
 
 ### What enforces the rules
 
-- `~/.claude/hooks/git-guard.sh`, a PreToolUse hook that runs in every permission mode. It denies commits on `main`, `master` and `dev` (a new repo's first commit is allowed), pushes to them, merging a PR without `--auto` or with `--admin`, merges through `gh api`, adding `approved`, removing `needs-review`, repo edits, ruleset and branch-protection writes, and skipping hooks (`--no-verify`, `commit -n`, `core.hooksPath`). It scans the command text, so a command that only mentions a blocked pattern, in a heredoc for example, is denied too. Put such text in a file first.
-- `autoMode.hard_deny` in `~/.claude/settings.json`, which repeats those limits for auto mode.
-- Two GitHub rulesets per repo. "agent-pr: dev" requires a PR, the review, risk-gate and CI checks, resolved threads and rebase merges. "agent-pr: default branch" requires a PR, the risk-gate and CI checks, and merge commits. Neither has bypass actors, and both block deletion and force pushes.
+- `review/git-guard.sh`, linked at `~/.claude/hooks/git-guard.sh`, a PreToolUse hook that runs in every permission mode. It denies commits on `main`, `master` and `dev` (a new repo's first commit is allowed), pushes to them, merging a PR without `--auto` or with `--admin`, merges through `gh api`, adding `approved`, removing `needs-review`, repo edits, ruleset and branch-protection writes, and skipping hooks (`--no-verify`, `commit -n`, `core.hooksPath`). It scans the command text, so a command that only mentions a blocked pattern is denied too: a heredoc, or a read-only `gh` call that names both `needs-review` and the `delete_branch_on_merge` setting. Put such text in a file first.
+- `"onFailure": "block"` on the guard's hook entry in `settings/claude.json`. Claude Code lets the command through when a hook fails to start, so without this key a broken link would turn the guard off silently. With it, a missing guard blocks every Bash command and shows the error.
+- `review/tests/run.sh`, which pipes each case in `review/tests/cases.tsv` into the guard and compares the decision. CI runs it, and a change to the guard adds or updates a case.
+- `autoMode.hard_deny` in `settings/claude.json`, which repeats those limits for auto mode.
+- Two GitHub rulesets per repo. "agent-pr: dev" requires a PR, the review, risk-gate and CI checks, resolved threads and rebase merges. "agent-pr: default branch" requires a PR, the risk-gate and CI checks, and merge commits. Neither has bypass actors, and both block deletion and force pushes. Rulesets are the only enforcement that also covers Codex, Antigravity and OpenCode, because the guard is a Claude Code hook.
 
-The "Mine alone" list in `CLAUDE.md` covers what only the user does: pushing to `main`, `master` or `dev`, merging `dev` into `main`, the `approved` label, removing `needs-review`, merging a PR without `--auto`, repo settings and rulesets outside `agent-repo-setup`, and skipping hooks. When one is needed, give the user the command.
+The "Mine alone" list in `global/AGENTS.md` covers what only the user does: pushing to `main`, `master` or `dev`, merging `dev` into `main`, the `approved` label, removing `needs-review`, merging a PR without `--auto`, repo settings and rulesets outside `agent-repo-setup`, and skipping hooks. When one is needed, give the user the command.
 
 ### Setting up a repo: `agent-repo-setup`
 
-`~/.claude/bin/agent-repo-setup` puts a repo the user owns or forks on this workflow. Each run does whatever is missing and prints what's next, so run it again after each step it hands to the user, until it reports the repo set up. It:
+`review/agent-repo-setup`, linked at `~/.claude/bin/agent-repo-setup`, puts a repo the user owns or forks on this workflow. Each run does whatever is missing and prints what's next, so run it again after each step it hands to the user, until it reports the repo set up. It:
 
-- copies `review.yml`, `risk-gate.yml` and `.github/risk-paths` from `~/.claude/templates/agent-repo/` and opens a setup PR from `agent/chore/agent-pr-setup` for the user to merge;
+- copies `review.yml`, `risk-gate.yml` and `.github/risk-paths` from `review/templates/agent-repo/` (it reads them through the `~/.claude/templates/agent-repo` link) and opens a setup PR from `agent/chore/agent-pr-setup` for the user to merge;
 - creates the `needs-review` and `approved` labels and a `dev` branch from the default branch;
 - turns on auto-merge and branch deletion after merge, and turns off squash merges;
 - on public repos, adds an Actions policy that allows `pull_request_target` for `risk-gate.yml` only, since GitHub blocks that event in public repos by default from 2026-12-02;
@@ -173,7 +183,7 @@ When to run it:
 - Clone or fork: right after cloning or forking.
 - Session start: the SessionStart hook prints a note when a repo's setup is incomplete. Run the script before opening a PR there.
 
-For repo-specific risky paths, add regex lines to `.github/risk-paths` through a PR, for example `^worker/` or `^firmware/`. The gate reads that file from the base branch. Rulesets and auto-merge are free on public repos, but private repos need GitHub Pro.
+For repo-specific risky paths, add regex lines to `.github/risk-paths` through a PR, for example `^worker/` or `^firmware/`. The gate reads that file from the base branch. Rulesets and auto-merge are free on public repos, but private repos need GitHub Pro. Without Pro, GitHub answers a ruleset request with HTTP 403 and "Upgrade to GitHub Pro or make this repository public". The script reports that and finishes the other steps. Until the rulesets exist, only the local guard protects `main` and `dev` in that repo, so run the script again once Pro is active. agent-forge itself is in this state until the user's Pro benefit starts, which GitHub's notice puts at about 2026-12-18.
 
 ### Repo overrides
 
