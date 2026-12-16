@@ -80,8 +80,8 @@ if has "${w}agent-automerge[\"']?([[:space:]]+-[^[:space:];&|]*)*[[:space:]]+[\"
 fi
 # The sign-off script and its Touch ID helper are the user's: the script adds the `approved` label
 # after a fingerprint. This denies running either, by its name or through a shell, `eval`, `env`,
-# `xargs`, a loop or an `if`, `swift`, or a nested `claude -p` whose prompt is the slash command,
-# not naming the files. It looks only at a command that names one of the files (quotes and
+# `xargs`, a loop or an `if`, `swift`, or any `claude` run in a command that has the slash command
+# `/signoff-agent-pr` anywhere in it (a path to the script doesn't count), not naming the files. It looks only at a command that names one of the files (quotes and
 # backslashes inside the name are ignored). The command is cut into simple commands at ; & | ( )
 # and backticks outside quotes (and at $( and backticks inside double quotes). A name inside a
 # quoted string that is not run is not caught, nor one built at run time or by a glob. The
@@ -124,10 +124,11 @@ lead_options() {
   done
 }
 runs_signoff() {
-  local segs seg prev='' piped=0 words i w base lead names='(signoff-agent-pr|touchid\.swift)([^[:alnum:]_-]|$)'
+  local slash_token='(^|[^A-Za-z0-9._-])/signoff-agent-pr([^[:alnum:]_-]|$)'
+  local segs seg claude_run=0 words i w base lead names='(signoff-agent-pr|touchid\.swift)([^[:alnum:]_-]|$)'
   segs=$(simple_commands) || return 2
   while IFS= read -r seg; do
-    if [[ $seg == $'\001PIPE' ]]; then piped=1; continue; fi
+    [[ $seg == $'\001PIPE' ]] && continue
     seg=${seg//[\"\'\\]/}
     [[ $seg == *[![:space:]]* ]] || continue
     read -ra words <<<"$seg"
@@ -154,15 +155,13 @@ runs_signoff() {
           if [[ $rest =~ $names ]]; then
             [[ $lead =~ [[:space:]]-[a-zA-Z]*n[a-zA-Z]*[[:space:]] && ! $lead =~ [[:space:]]-[a-zA-Z]*c[a-zA-Z]*[[:space:]] ]] || return 0
           fi ;;
-        claude)
-          if [[ $rest == *" -p "* || $rest == *" --print "* ]]; then
-            [[ $seg =~ (^|[[:space:]])/signoff-agent-pr([^[:alnum:]_-]|$) ]] && return 0
-            (( piped )) && [[ $prev =~ (^|[[:space:]])/signoff-agent-pr([^[:alnum:]_-]|$) ]] && return 0
-          fi ;;
+        claude) claude_run=1 ;;
       esac
     fi
-    prev=$seg piped=0
   done <<<"$segs"
+  # A claude run anywhere with the slash command (not a path to the script) anywhere in the text: where
+  # the text goes (stdin, a file, a later command) can't be followed, so deny.
+  if (( claude_run )) && [[ $cmd =~ $slash_token || $(tr -d "\"'\\\\" <<<"$cmd") =~ $slash_token ]]; then return 0; fi
   return 1
 }
 if grep -Eq -- "signoff-agent-pr|touchid\.swift" < <(tr -d "\"'\\\\" <<<"$cmd"); then

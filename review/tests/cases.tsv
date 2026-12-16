@@ -176,9 +176,17 @@ deny	feature	2>&1 review/signoff-agent-pr 12
 allow	feature	command -v signoff-agent-pr
 allow	feature	type signoff-agent-pr
 allow	feature	which signoff-agent-pr
-allow	feature	echo "see /signoff-agent-pr"; claude -p "hello"
-allow	feature	echo "see /signoff-agent-pr" && claude --print "hello"
+# A claude run anywhere in the command, and the slash command (not a path to the script) anywhere in the text: where the
+# text ends up (stdin, a file, a later command) can't be followed, so it is denied.
+deny	feature	echo "see /signoff-agent-pr"; claude -p "hello"
+deny	feature	echo "see /signoff-agent-pr" && claude --print "hello"
 deny	feature	echo '/signoff-agent-pr 12' | claude --print
+deny	feature	echo '/signoff-agent-pr 12' | tee /tmp/p | claude -p
+deny	feature	echo '/signoff-agent-pr 12' > /tmp/p && claude -p < /tmp/p
+deny	feature	echo '/signoff-agent-pr 12' | claude -p "x"
+deny	feature	echo '/signoff-agent-pr 12' | claude
+allow	feature	claude -p "what is 2+2"
+allow	feature	grep -n "claude -p" review/git-guard.sh; echo /signoff-agent-pr
 allow	feature	git commit -m "feat(gate): add the signoff-agent-pr command with touch id"
 allow	feature	git commit -m "fix(gate): a (signoff-agent-pr) fix; signoff-agent-pr again"
 allow	feature	echo "review/signoff-agent-pr; swift review/touchid.swift"
