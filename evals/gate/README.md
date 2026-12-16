@@ -1,0 +1,36 @@
+# Gate replay tables
+
+Each table runs the new gate rules over a repo's merged PRs into `dev`, newest first. It shows what the new rules would have done with each PR. You read it and fill the last column.
+
+Make one with `review/gate-replay <owner/repo> [--limit N] [--classify <model>]`.
+
+| File | Repo | Classifier |
+| --- | --- | --- |
+| `agent-forge-2026-12.md` | NoYume/agent-forge | skipped |
+| `agent-forge-2026-12-classified.md` | NoYume/agent-forge | `claude-haiku-5-5` |
+| `daniellam-2026-12.md` | NoYume/daniellam | skipped |
+| `daniellam-2026-12-classified.md` | NoYume/daniellam | `claude-haiku-5-5` |
+
+## Columns
+
+- **PR**: the PR number.
+- **title**: the PR title. A `|` in it is shown as `/`.
+- **old**: what the old gate did. `held` if the PR still has the `needs-review` label, else `passed`. The old gate adds that label when it holds a PR. If the label was taken off later, the PR shows `passed`.
+- **new**: the tier the new rules give. `auto` merges without you. `owner` waits for your sign-off. `blocked` is for a PR with no proof, which the replay never shows (see Proof).
+- **reasons**: why the new tier is `owner`. Empty for `auto`. The codes are `path` (a protected path), `size`, `deleted-tests`, `sensitive` (the classifier said yes), `classifier-failed` (no usable answer) and `gate-error` (facts the gate could not trust).
+- **proof**: `yes` if the PR's real body has a `## Verification` section with a `Level:` line and a `## How to undo` section, else `no`.
+- **classifier**: the model's answer and its reason, or one of:
+  - `skipped`: the table was made without `--classify`. The classifier answers `no` for every PR.
+  - `not asked`: a fixed rule already flagged the PR, so the gate does not ask the model.
+  - `error: ...`: the call failed, the output was unusable, or the diff was over 200,000 characters. The gate treats this as a flag.
+- **sensitive?**: yours. Write `yes` if the PR should need your sign-off, `no` if it should not.
+
+## Proof
+
+No PR in these tables is newer than the proof rule, so none has the proof sections. Without a fix every row would come out `blocked` with `no-proof`. So the replay judges each PR as if proof were present: it runs the gate on the real body, and if that gives `no-proof` it runs it again with a stock proof body. The `proof` column says which case it was. `no` is expected on every row.
+
+## Other things the replay assumes
+
+- Every PR is judged as new and unlabelled, with auto-merge on and no earlier sign-off. Labels are left empty on purpose. The old gate added `needs-review` itself, so feeding it back would flag every PR it held.
+- `.github/risk-paths` is read from the repo's default branch as it is now, not as it was when the PR merged.
+- Only PRs merged into `dev` are listed.

@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+# gate-replay: runs the risk gate's rules over a repo's merged PRs into dev and prints a
+# Markdown table, so you can compare the new rules with what the old gate did.
+#
+#   gate-replay <owner/repo> [--limit N] [--classify <model>]
+#
+#   --limit N           how many merged PRs, newest first (default 50)
+#   --classify <model>  ask the classifier, like the live gate does; without it the
+#                       classifier is skipped and answers "no"
+#
+# Reads from GitHub only. Every PR is judged as if it were new and unlabelled, with proof
+# assumed: old PRs have no proof sections, so the "proof" column says what the real body had.
+# Leave the "sensitive?" column for the owner to fill in.
+
+set -euo pipefail
+
+die() { printf 'gate-replay: %s\n' "$*" >&2; exit 1; }
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+GATE=$here/templates/agent-repo/.github/agent-gate
+
+repo='' limit=50 model=''
+while (( $# )); do
+  case $1 in
+    --limit) [[ $# -ge 2 ]] || die "--limit needs a number"; limit=$2; shift ;;
+    --classify) [[ $# -ge 2 ]] || die "--classify needs a model"; model=$2; shift ;;
+    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+    -*) die "unknown option: $1" ;;
+    *) [[ -z $repo ]] || die "one repo only"; repo=$1 ;;
+  esac
+  shift
+done
+[[ $repo =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "usage: gate-replay <owner/repo> [--limit N] [--classify <model>]"
+[[ $limit =~ ^[1-9][0-9]*$ ]] || die "--limit must be a positive number"
+for tool in gh jq; do command -v "$tool" >/dev/null || die "$tool is not installed"; done
+[[ -z $model ]] || command -v claude >/dev/null || die "claude is not installed"
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+# The proof body from the test runner's defaults.
+stock_body=$'## Verification\nRan the tests.\nLevel: unit\n\n## How to undo\nRevert the commit.\n'
+max_input=200000
+
+default_branch=$(gh api "repos/$repo" --jq .default_branch) || die "can't read $repo from GitHub"
+[[ -n $default_branch ]] || die "$repo has no default branch"
+
+# The risk paths come from the default branch as it is now. A missing file means none.
+if gh api "repos/$repo/contents/.github/risk-paths?ref=$default_branch" \
+     -H 'Accept: application/vnd.github.raw' >"$tmp/risk-paths.txt" 2>"$tmp/err"; then
+  :
+elif grep -q 'HTTP 404' "$tmp/err"; then
+  : >"$tmp/risk-paths.txt"
+else
+  die "can't read .github/risk-paths: $(head -n 1 "$tmp/err")"
+fi
+jq -R -s 'split("\n")' "$tmp/risk-paths.txt" >"$tmp/risk-paths.json"
+
+gh pr list -R "$repo" --state merged --base dev --limit "$limit" \
+  --json number,title,labels,body,changedFiles >"$tmp/prs.json" || die "can't list merged PRs of $repo"
+jq 'sort_by(-.number)' "$tmp/prs.json" >"$tmp/prs-sorted.json"
+
+# One line of text for a table cell: no pipes, no line breaks.
+cell() { tr '\r\n|' '  /' | sed -e 's/  */ /g' -e 's/^ //' -e 's/ $//'; }
+
+# The model's answer as {"answer", "reason"} on stdout. Anything wrong is answer "error".
+classify() {
+  local paths=$1 input out
+  input=$(jq -r -f "$GATE/classify-input.jq" --argjson paths "$paths" "$tmp/files.json") || { error_answer "can't build the classifier input"; return; }
+  if (( $(printf '%s' "$input" | jq -R -s 'length') > max_input )); then
+    error_answer "diff too large to classify"; return
+  fi
+  # Run from an empty folder so no project CLAUDE.md is read. No tools and no MCP servers.
+  { cat "$GATE/classify-prompt.md"; printf '%s\n' "$input"; } >"$tmp/prompt.txt"
+  if ! out=$(cd "$tmp/empty" && claude -p --model "$model" --tools "" --disallowedTools "mcp__*" \
+        --no-session-persistence --output-format json \
+        --json-schema "$(cat "$GATE/classify-schema.json")" <"$tmp/prompt.txt" 2>"$tmp/claude-err"); then
+    error_answer "the model call failed: $(head -n 1 "$tmp/claude-err")"; return
+  fi
+  jq -c -e '
+    select(.is_error != true and (.structured_output | type) == "object")
+    | .structured_output
+    | select((.answer | IN("yes", "no", "unsure")) and (.reason | type) == "string")
+    | {answer, reason}' <<<"$out" 2>/dev/null || error_answer "no usable answer in the model output"
+}
+error_answer() { jq -c -n --arg r "$1" '{answer: "error", reason: $r}'; }
+
+mkdir "$tmp/empty"
+rows=$tmp/rows.md
+: >"$rows"
+total=0 held=0 auto=0 flagged=0 blocked=0 noproof=0
+
+for n in $(jq -r '.[].number' "$tmp/prs-sorted.json"); do
+  [[ -z $model ]] || printf 'PR #%s\n' "$n" >&2
+  jq --argjson n "$n" '.[] | select(.number == $n)' "$tmp/prs-sorted.json" >"$tmp/pr.json"
+  # gh adds a hint to stderr for agents; show its stderr only when the call fails.
+  gh api "repos/$repo/pulls/$n/files" --paginate 2>"$tmp/err" | jq -s 'add // []' >"$tmp/files.json" \
+    || die "can't read the files of PR #$n: $(head -n 1 "$tmp/err")"
+  jq -e 'type == "array"' "$tmp/files.json" >/dev/null || die "the files of PR #$n are not a list"
+
+  jq -n --slurpfile pr "$tmp/pr.json" --slurpfile files "$tmp/files.json" \
+        --slurpfile rp "$tmp/risk-paths.json" --arg default "$default_branch" '
+    $pr[0] as $p
+    | {base: "dev", default_branch: $default, automerge: "on", labels: [], signoff: null,
+       fresh_allowed: false, body: ($p.body // ""),
+       files: [$files[0][] | {path: .filename, previous_path: (.previous_filename // null), status,
+                              additions, deletions, sha}],
+       files_complete: (($files[0] | length) == $p.changedFiles),
+       risk_paths: $rp[0], classifier: null}' >"$tmp/facts.json"
+
+  # Judge the tier with proof present; the proof column says what the real body had.
+  "$GATE/gate" "$tmp/facts.json" >"$tmp/outcome.json" || die "the gate failed on PR #$n"
+  proof=yes
+  if jq -e 'any(.reasons[]; .code == "no-proof")' "$tmp/outcome.json" >/dev/null; then
+    proof=no
+    noproof=$((noproof + 1))
+    jq --arg b "$stock_body" '.body = $b' "$tmp/facts.json" >"$tmp/facts2.json"
+    mv "$tmp/facts2.json" "$tmp/facts.json"
+    "$GATE/gate" "$tmp/facts.json" >"$tmp/outcome.json" || die "the gate failed on PR #$n"
+  fi
+
+  if [[ -z $model ]]; then
+    classifier=skipped
+    jq '.classifier = {answer: "no", reason: "replay without classifier"}' "$tmp/facts.json" >"$tmp/facts2.json"
+    mv "$tmp/facts2.json" "$tmp/facts.json"
+    "$GATE/gate" "$tmp/facts.json" >"$tmp/outcome.json" || die "the gate failed on PR #$n"
+  elif jq -e '.classify_paths == null' "$tmp/outcome.json" >/dev/null; then
+    classifier="not asked"
+  else
+    answer=$(classify "$(jq -c '.classify_paths' "$tmp/outcome.json")")
+    jq --argjson c "$answer" '.classifier = $c' "$tmp/facts.json" >"$tmp/facts2.json"
+    mv "$tmp/facts2.json" "$tmp/facts.json"
+    "$GATE/gate" "$tmp/facts.json" >"$tmp/outcome.json" || die "the gate failed on PR #$n"
+    classifier=$(jq -r '"\(.answer): \(.reason)"' <<<"$answer")
+  fi
+
+  tier=$(jq -r '.tier' "$tmp/outcome.json")
+  reasons=$(jq -r '[.reasons[].code] | unique | join(", ")' "$tmp/outcome.json")
+  old=passed
+  if jq -e 'any(.labels[]; .name == "needs-review")' "$tmp/pr.json" >/dev/null; then old=held; fi
+
+  total=$((total + 1))
+  [[ $old != held ]] || held=$((held + 1))
+  case $tier in
+    auto) auto=$((auto + 1)) ;;
+    owner) flagged=$((flagged + 1)) ;;
+    blocked) blocked=$((blocked + 1)) ;;
+    *) die "PR #$n: the gate returned the tier \"$tier\"" ;;
+  esac
+
+  title=$(jq -r '.title' "$tmp/pr.json" | cell)
+  printf '| #%s | %s | %s | %s | %s | %s | %s |  |\n' \
+    "$n" "$title" "$old" "$tier" "$(cell <<<"$reasons")" "$proof" "$(cell <<<"$classifier")" >>"$rows"
+done
+
+printf 'Replay of %s: merged PRs into dev, newest first, judged as new and unlabelled with proof present. Classifier: %s.\n\n' \
+  "$repo" "${model:-skipped}"
+printf '| PR | title | old | new | reasons | proof | classifier | sensitive? |\n'
+printf '| --- | --- | --- | --- | --- | --- | --- | --- |\n'
+cat "$rows"
+printf '\nTotals: %s PRs, %s old held, %s new auto, %s new flagged, %s new blocked. %s had no proof in the real body.\n' \
+  "$total" "$held" "$auto" "$flagged" "$blocked" "$noproof"

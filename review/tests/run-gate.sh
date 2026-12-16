@@ -68,4 +68,28 @@ if ! jq -c -n --argjson d "$defaults" '$d' | "$gate" /dev/stdin >"$tmp/out" 2>/d
   printf 'FAIL  wrapper: valid facts piped through /dev/stdin gave no single outcome\n'
 fi
 echo "$((wn - wfail)) of $wn wrapper checks pass"
-(( fail == 0 && wfail == 0 ))
+
+# The classifier's input: one block per listed path, in the order given. A file with no
+# patch key (an image, a large file) still appears, with its status, so the model can judge it.
+cfail=0; cn=0
+input_jq=$(dirname "$gate")/classify-input.jq
+cat > "$tmp/pr-files.json" <<'JSON'
+[{"filename": "src/app.ts", "status": "modified", "patch": "@@ -1 +1 @@\n-old\n+new"},
+ {"filename": "public/logo.png", "status": "added"},
+ {"filename": "README.md", "status": "modified", "patch": "@@ -1 +1 @@\n-a\n+b"}]
+JSON
+printf '%s\n' '### added public/logo.png' '(no text diff)' '' '### modified src/app.ts' '@@ -1 +1 @@' '-old' '+new' > "$tmp/want-input.txt"
+cn=$((cn + 1))
+if ! jq -r -f "$input_jq" --argjson paths '["public/logo.png", "src/app.ts"]' "$tmp/pr-files.json" > "$tmp/got-input.txt" 2>"$tmp/err" ||
+   ! diff "$tmp/want-input.txt" "$tmp/got-input.txt" >"$tmp/diff" 2>&1; then
+  cfail=$((cfail + 1))
+  printf 'FAIL  classifier input: the two listed files in order  %s\n' "$(head -n 1 "$tmp/err" "$tmp/diff" 2>/dev/null | tr '\n' ' ')"
+fi
+cn=$((cn + 1))
+after_heading=$(grep -xF -A1 '### added public/logo.png' "$tmp/got-input.txt" 2>/dev/null | tail -n 1 || true)
+if [[ $after_heading != '(no text diff)' ]]; then
+  cfail=$((cfail + 1))
+  printf 'FAIL  classifier input: the image is not shown as "### added public/logo.png" then "(no text diff)"\n'
+fi
+echo "$((cn - cfail)) of $cn classifier input checks pass"
+(( fail == 0 && wfail == 0 && cfail == 0 ))
