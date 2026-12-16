@@ -145,6 +145,7 @@ def untrusted($proof; $bad):
   [ if ($proof | length) > 0 then reason("no-proof"; "the PR has no proof") else empty end,
     if ($bad | length) > 0 then reason("gate-error"; "the gate's facts can't be trusted") else empty end,
     if (sha_ok | not) then reason("gate-error"; "a file has no usable content hash or status") else empty end,
+    if has("signoff") | not then reason("gate-error"; "the sign-off record is missing from the facts") else empty end,
     if .signoff != null and (.signoff | record_ok | not) then reason("gate-error"; "the sign-off record is malformed") else empty end ];
 
 # A dropped sign-off has no record, so adding the label again starts a fresh sign-off.
@@ -162,6 +163,11 @@ def signed($proof; $bad; $fixed):
        reasons: ($proof + $fixed + (if $ask then ($f | classifier_reasons("the PR")) else [] end))}
     elif ($f | untrusted($proof; $bad) | length) > 0 then
       $f | dropped($proof + $fixed; $f | untrusted($proof; $bad); null)
+    elif $f.signoff == null and $f.fresh_allowed != true then
+      # The label has no record, and this run wasn't started by the owner adding it to this head.
+      $f | dropped($fixed;
+                   [reason("gate-error"; "the sign-off was not recorded before the PR changed; add the approved label again")];
+                   null)
     elif $f.signoff == null then
       ($fixed + (if $ask then ($f | classifier_reasons("the PR")) else [] end)) as $reasons
       | {signoff: "fresh", causes: [], reasons: $reasons,
