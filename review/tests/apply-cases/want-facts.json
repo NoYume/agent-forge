@@ -1,4 +1,4 @@
-{"base": "dev", "default_branch": "main", "labels": ["needs-review"],
+{"base": "dev", "default_branch": "main", "head": "abc123", "labels": ["needs-review"],
  "body": "## Verification\nRan the tests.\nLevel: unit\n\n## How to undo\nRevert the commit.\n",
  "files": [{"path": "src/app.ts", "previous_path": null, "status": "modified", "additions": 3, "deletions": 1, "sha": "b1"},
            {"path": "public/logo.png", "previous_path": null, "status": "added", "additions": 0, "deletions": 0, "sha": "b2"},

@@ -7,9 +7,10 @@
 #   GATE_EVENT_ACTION, GATE_EVENT_LABEL, GATE_EVENT_SENDER, GATE_REPO_OWNER, PR_HEAD_SHA
 #   LEGACY_RESULT     what the old gate decided, as text; used only in report-only mode
 #
-# The flow: gather the facts and run the rules. If the rules ask for the classifier, gather the
-# diff for exactly the paths they named, ask the model, add its answer to the facts and run the
-# rules again. Only that last outcome is applied.
+# The flow: gather the facts and run the rules. If the rules ask for the classifier, build the
+# input for exactly the paths they named from the file list the facts were built from, ask the
+# model, add its answer to the facts and run the rules again. The PR is read once, so every step
+# judges the same snapshot, and only the last outcome is applied.
 #
 # Enforce mode exits with apply's status (0 pass, 1 not pass, 2 error), and exits 2 without
 # calling apply when gather, gate or the classifier input fails.
@@ -38,7 +39,7 @@ flow() {
   [[ -n $tmp ]] || { failure="can't make a temporary folder"; return 1; }
   local rc paths
 
-  "$dir/gather" "$REPO" "$PR" >"$tmp/facts.json" 2>"$tmp/err" \
+  "$dir/gather" "$REPO" "$PR" --save-files "$tmp/files.json" >"$tmp/facts.json" 2>"$tmp/err" \
     || { failure="gather failed: $(first_line "$tmp/err")"; return 1; }
   "$dir/gate" "$tmp/facts.json" >"$tmp/outcome.json" 2>"$tmp/err" \
     || { failure="gate failed: $(first_line "$tmp/err")"; return 1; }
@@ -52,7 +53,7 @@ flow() {
 
   printf '%s\n' "$paths" >"$tmp/paths.json"
   rc=0
-  "$dir/gather" --classify-input "$REPO" "$PR" "$tmp/paths.json" >"$tmp/input.md" 2>"$tmp/err" || rc=$?
+  "$dir/gather" --classify-input "$tmp/files.json" "$tmp/paths.json" >"$tmp/input.md" 2>"$tmp/err" || rc=$?
   case $rc in
     0)
       # classify prints an answer whatever happens. If it can't even do that, the answer is an error.
@@ -66,20 +67,26 @@ flow() {
       failure="gather --classify-input failed: $(first_line "$tmp/err")"; return 1 ;;
   esac
 
-  "$dir/gather" "$REPO" "$PR" --classifier "$tmp/answer.json" >"$tmp/facts2.json" 2>"$tmp/err" \
+  "$dir/gather" --with-classifier "$tmp/facts.json" "$tmp/answer.json" >"$tmp/facts2.json" 2>"$tmp/err" \
     || { failure="gather failed: $(first_line "$tmp/err")"; return 1; }
   "$dir/gate" "$tmp/facts2.json" >"$tmp/final.json" 2>"$tmp/err" \
     || { failure="gate failed: $(first_line "$tmp/err")"; return 1; }
+  # The answer is for the files the model saw. If the rules now want a different set, it doesn't hold.
+  jq -e --argjson asked "$paths" '.classify_paths == null or .classify_paths == $asked' "$tmp/final.json" >/dev/null 2>&1 \
+    || { failure="the rules asked about different files the second time"; return 1; }
   return 0
 }
 
 if flow; then
+  # The marker's head is the snapshot's, not the event's.
+  head_args=()
+  head=$(jq -r '.head // empty' "$tmp/facts.json" 2>/dev/null) && [[ -n $head ]] && head_args=(--head "$head")
   if (( enforce )); then
-    "$dir/apply" "$REPO" "$PR" "$tmp/final.json"
+    "$dir/apply" "$REPO" "$PR" "$tmp/final.json" ${head_args[@]+"${head_args[@]}"}
     status=$?
     case $status in 0|1|2) exit "$status" ;; *) exit 2 ;; esac
   fi
-  "$dir/apply" "$REPO" "$PR" "$tmp/final.json" --report-only "${LEGACY_RESULT:-}" \
+  "$dir/apply" "$REPO" "$PR" "$tmp/final.json" --report-only "${LEGACY_RESULT:-}" ${head_args[@]+"${head_args[@]}"} \
     || echo "::warning::agent-gate (report only): apply exited $?"
   exit 0
 fi

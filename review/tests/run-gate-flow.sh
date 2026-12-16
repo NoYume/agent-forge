@@ -95,13 +95,51 @@ errcase "bad JSON" STUB_CLAUDE=garbage
 errcase "an answer outside yes, no, unsure" STUB_CLAUDE=maybe
 errcase "no structured output" STUB_CLAUDE=nostruct
 errcase "an error result" STUB_CLAUDE=iserror
+errcase "two JSON documents" STUB_CLAUDE=twodocs
+errcase "a valid answer followed by junk" STUB_CLAUDE=junk
 errcase "a wrong token reaching the model" STUB_TOKEN=other
 errcase "a command that isn't there" GATE_CLAUDE="$tmp/no-such-claude"
 SECONDS=0
 errcase "a timeout" STUB_CLAUDE=hang GATE_CLASSIFY_TIMEOUT=1
 check "classify: a timeout says so" grep -q 'timed out' "$c/out"
 n=$((n + 1)); (( SECONDS < 4 )) || bad "classify: the timeout took $SECONDS seconds, want about 1"
+alive() { kill -0 "$(cat "$1")" 2>/dev/null; }
+# A CLI that ignores TERM is killed after the grace period.
+SECONDS=0
+errcase "a CLI that ignores TERM" STUB_CLAUDE=deaf GATE_CLASSIFY_TIMEOUT=1 GATE_CLASSIFY_GRACE=1
+check "classify: a CLI that ignores TERM says it timed out" grep -q 'timed out' "$c/out"
+check_not "classify: a CLI that ignores TERM is gone" alive "$c/root.pid"
+n=$((n + 1)); (( SECONDS < 6 )) || bad "classify: the deaf CLI took $SECONDS seconds, want about 2"
+# A child of the CLI, which ignores TERM too, is killed with it.
+SECONDS=0
+errcase "a CLI with a child that ignores TERM" STUB_CLAUDE=spawn GATE_CLASSIFY_TIMEOUT=1 GATE_CLASSIFY_GRACE=1
+check "classify: the child was started" test -s "$c/child.pid"
+check_not "classify: the CLI is gone" alive "$c/root.pid"
+check_not "classify: the child of the CLI is gone" alive "$c/child.pid"
+n=$((n + 1)); (( SECONDS < 6 )) || bad "classify: the child's cleanup took $SECONDS seconds, want about 2"
 errcase "a token in the error message" STUB_CLAUDE=leak
+
+# The model name can't be read as a flag or hold anything but name characters.
+for badmodel in -p --model -x 'a b' 'a;b' .hidden '$(x)' ''; do
+  c=$(new_case); printf 'x\n' >"$c/input.md"
+  run_classify "$c" "$c/input.md" "$badmodel"
+  want_rc "classify: model '$badmodel'" "$c" 0
+  check "classify: model '$badmodel' is an error answer" answer_is "$c" error
+  check "classify: model '$badmodel' never reaches the CLI" test "$(claude_calls "$c")" -eq 0
+done
+for goodmodel in claude-haiku-5-5 claude-sonnet-5 a1.b_c-d; do
+  c=$(new_case); printf 'x\n' >"$c/input.md"
+  STUB_CLAUDE=no run_classify "$c" "$c/input.md" "$goodmodel"
+  [[ $goodmodel == *_* ]] && continue
+  check "classify: model '$goodmodel' is accepted" answer_is "$c" no
+done
+
+# The model CLI gets neither GitHub token.
+c=$(new_case); printf 'x\n' >"$c/input.md"
+STUB_CLAUDE=no run_classify "$c" "$c/input.md" m GH_TOKEN=gh-secret GITHUB_TOKEN=github-secret
+check "classify: GH_TOKEN does not reach the model CLI" grep -qx 'gh-token ' "$c/claude.args"
+check "classify: GITHUB_TOKEN does not reach the model CLI" grep -qx 'github-token ' "$c/claude.args"
+check "classify: the call still went ahead" answer_is "$c" no
 check_not "classify: the token is not in the error answer" grep -qF "$tok" "$c/out"
 
 # No token in the environment is not an error: the CLI uses the local login and the call goes ahead.
@@ -156,6 +194,9 @@ check "report-only: the comment says Report only" grep -q 'Report only' <(commen
 check "report-only: the comment shows the old gate's result" grep -qF 'The current gate: `success`' <(comment_text "$c")
 check "report-only: the comment says the new rules would have passed it" grep -qF 'The new rules would have: `auto`' <(comment_text "$c")
 check_not "report-only: no label call" grep -q 'issues/7/labels' "$c/log"
+check "report-only: the files were read once" test "$(grep -cx 'GET repos/o/r/pulls/7/files' "$c/log")" -eq 1
+check "report-only: the PR was read twice, by gather, and not by apply" test "$(grep -cx 'GET repos/o/r/pulls/7' "$c/log")" -eq 2
+check "report-only: the model CLI got no GitHub token" grep -qx 'gh-token ' "$c/claude.args"
 check "report-only: one write, the comment" test "$(writes "$c")" -eq 1
 check "report-only: the model was asked once" test "$(claude_calls "$c")" -eq 1
 check "report-only: the model saw all three files, in order" bash -c '
@@ -211,7 +252,18 @@ check_not "enforce, REPO and PR missing: nothing written" grep -qE '^(POST|PATCH
 broken() { # broken <case> <name> <script body>: copy the gate folder and replace one script
   local d=$1/gate-copy
   [[ -d $d ]] || cp -R "$GATE" "$d"
-  if [[ $2 == gather-classify ]]; then
+  if [[ $2 == gate-second || $2 == gate-different ]]; then
+    mv "$d/gate" "$d/gate.real"
+    if [[ $2 == gate-second ]]; then
+      printf '%s\n' '#!/usr/bin/env bash' 'd=$(dirname "${BASH_SOURCE[0]}")' \
+        '[[ ! -e $d/gate.called ]] || { echo "gate: broken on purpose, second call" >&2; exit 1; }' \
+        ': >"$d/gate.called"' 'exec "$d/gate.real" "$@"' >"$d/gate"
+    else
+      printf '%s\n' '#!/usr/bin/env bash' 'd=$(dirname "${BASH_SOURCE[0]}")' \
+        '[[ -e $d/gate.called ]] || { : >"$d/gate.called"; exec "$d/gate.real" "$@"; }' \
+        '"$d/gate.real" "$@" | jq ".classify_paths = [\"other.ts\"]"' >"$d/gate"
+    fi
+  elif [[ $2 == gather-classify ]]; then
     mv "$d/gather" "$d/gather.real"
     printf '%s\n' '#!/usr/bin/env bash' 'for a in "$@"; do [[ $a == --classify-input ]] && { echo "gather: broken on purpose" >&2; exit 1; }; done' \
       'exec "$(dirname "${BASH_SOURCE[0]}")/gather.real" "$@"' >"$d/gather"
@@ -245,6 +297,63 @@ flow_script=$c/gate-copy/run run_flow "$c" AGENT_GATE_MODE=enforce
 want_rc "enforce, classify itself crashes" "$c" 1
 check "enforce, classify itself crashes: the PR is flagged, with the error" grep -q 'classifier-failed' <(comment_text "$c")
 check "enforce, classify itself crashes: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
+
+# The second gate pass fails, or asks about other files than the model saw: enforce stops, report-only says so.
+for mode in gate-second gate-different; do
+  c=$(new_case); plain_pr "$c"; broken "$c" $mode
+  flow_script=$c/gate-copy/run STUB_CLAUDE=no run_flow "$c" AGENT_GATE_MODE=enforce
+  want_nonzero "enforce, $mode" "$c"
+  check_not "enforce, $mode: apply was not called, nothing written" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
+  check "enforce, $mode: the model was asked once" test "$(claude_calls "$c")" -eq 1
+  c=$(new_case); plain_pr "$c"; broken "$c" $mode
+  flow_script=$c/gate-copy/run STUB_CLAUDE=no run_flow "$c"
+  want_rc "report-only, $mode" "$c" 0
+  check "report-only, $mode: a comment says the new gate errored" grep -q 'hit an error' <(comment_text "$c")
+done
+c=$(new_case); plain_pr "$c"; broken "$c" gate-different
+flow_script=$c/gate-copy/run STUB_CLAUDE=no run_flow "$c"
+check "report-only, different files: the comment says so" grep -q 'different files' <(comment_text "$c")
+
+# One snapshot: the PR is pushed to while the model runs. The outcome is for the head and files
+# that were read first, and the marker has that head.
+c=$(new_case); plain_pr "$c"
+mkdir "$c/swap"
+jq '.head.sha = "newhead9" | .changed_files = 4' "$c/pr.json" >"$c/swap/pr.json"
+jq '. + [{filename: ".github/workflows/x.yml", status: "added", additions: 5, deletions: 0, changes: 5, sha: "b9"}]' "$c/files.json" >"$c/swap/files.json"
+STUB_CLAUDE=swap run_flow "$c" AGENT_GATE_MODE=enforce
+want_rc "enforce, a push while the model runs" "$c" 0
+check "snapshot: the files were read once" test "$(grep -cx 'GET repos/o/r/pulls/7/files' "$c/log")" -eq 1
+check "snapshot: the PR was read twice" test "$(grep -cx 'GET repos/o/r/pulls/7' "$c/log")" -eq 2
+check "snapshot: the swap did happen" jq -e '.head.sha == "newhead9"' "$c/pr.json"
+check "snapshot: the marker has the head that was judged" jq -e '.head == "abc123"' <(comment_text "$c" | marker_of)
+check_not "snapshot: the comment knows nothing of the new file" grep -q 'x.yml' <(comment_text "$c")
+check "snapshot: the model saw only the original three files" test "$(count_blocks "$c/claude.in")" -eq 3
+check_not "snapshot: the model never saw the new file" grep -q 'x.yml' "$c/claude.in"
+check_not "snapshot: nothing was flagged for the new file" grep -qx 'POST repos/o/r/issues/7/labels' "$c/log"
+
+# The head moves between gather's two reads of the PR, or isn't the head the run started with.
+c=$(new_case); plain_pr "$c"
+jq '.head.sha = "def456"' "$c/pr.json" >"$c/pr.second.json"
+STUB_CLAUDE=no run_flow "$c" AGENT_GATE_MODE=enforce
+want_nonzero "enforce, the head moves between the two PR reads" "$c"
+check_not "enforce, the head moves: nothing written" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
+check "enforce, the head moves: the model is not called" test "$(claude_calls "$c")" -eq 0
+check "enforce, the head moves: the error says why" grep -q 'changed while it was being read' "$c/err"
+c=$(new_case); plain_pr "$c"
+jq '.head.sha = "def456"' "$c/pr.json" >"$c/pr.second.json"
+STUB_CLAUDE=no run_flow "$c"
+want_rc "report-only, the head moves between the two PR reads" "$c" 0
+check "report-only, the head moves: a comment says the new gate errored" grep -q 'hit an error' <(comment_text "$c")
+check "report-only, the head moves: the comment says why" grep -q 'changed while it was being read' <(comment_text "$c")
+c=$(new_case); plain_pr "$c"
+STUB_CLAUDE=no run_flow "$c" AGENT_GATE_MODE=enforce PR_HEAD_SHA=zzz9
+want_nonzero "enforce, PR_HEAD_SHA differs from the API's head" "$c"
+check_not "enforce, PR_HEAD_SHA differs: nothing written" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
+check "enforce, PR_HEAD_SHA differs: the model is not called" test "$(claude_calls "$c")" -eq 0
+c=$(new_case); plain_pr "$c"
+STUB_CLAUDE=no run_flow "$c" PR_HEAD_SHA=zzz9
+want_rc "report-only, PR_HEAD_SHA differs from the API's head" "$c" 0
+check "report-only, PR_HEAD_SHA differs: a comment says the new gate errored" grep -q 'hit an error' <(comment_text "$c")
 
 # Enforce: auto passes, a flagged PR waits, and the classifier decides the rest.
 c=$(new_case); plain_pr "$c"

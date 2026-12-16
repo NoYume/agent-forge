@@ -11,10 +11,18 @@
 #   auth             a failed call with an authentication message that holds a token-like string
 #   leak             a failed call whose message holds the token
 #   hang             no answer for five seconds
+#   deaf             ignores TERM and never answers
+#   spawn            starts a child that ignores TERM (its pid goes to child.pid), then waits
+#   twodocs          a valid answer printed twice
+#   junk             a valid answer followed by junk
+#   swap             answers no after replacing the stub API's files with those in $STUB_DIR/swap
+# It also writes its own pid to root.pid and whether GH_TOKEN and GITHUB_TOKEN reached it to claude.args.
 set -euo pipefail
 {
   printf 'cwd-empty %s\n' "$([[ -z $(ls -A) ]] && echo yes || echo no)"
   printf 'disable-mds %s\n' "${CLAUDE_CODE_DISABLE_CLAUDE_MDS:-}"
+  printf 'gh-token %s\n' "${GH_TOKEN+set}"
+  printf 'github-token %s\n' "${GITHUB_TOKEN+set}"
   printf 'arg %q\n' "$@"
 } >>"$STUB_DIR/claude.args"
 # The schema is the argument after --json-schema.
@@ -23,6 +31,7 @@ for a in "$@"; do
   [[ $prev != --json-schema ]] || printf '%s' "$a" >"$STUB_DIR/claude.schema"
   prev=$a
 done
+echo $$ >"$STUB_DIR/root.pid"
 cat >"$STUB_DIR/claude.in"
 if [[ -n ${STUB_TOKEN:-} && ${CLAUDE_CODE_OAUTH_TOKEN:-} != "$STUB_TOKEN" ]]; then
   echo "stub claude: the token is missing or wrong" >&2; exit 97
@@ -40,5 +49,10 @@ case $mode in
   auth) echo "Invalid API key sk-ant-oat01-FAKEFAKE. Please run /login" >&2; exit 1 ;;
   leak) echo "boom $CLAUDE_CODE_OAUTH_TOKEN" >&2; exit 1 ;;
   hang) sleep 5 ;;
+  deaf) trap '' TERM; while :; do sleep 1; done ;;
+  spawn) bash -c 'trap "" TERM; echo $$ >"$STUB_DIR/child.pid"; while :; do sleep 1; done' & wait ;;
+  twodocs) answer no; answer no ;;
+  junk) answer no; echo 'junk after the answer' ;;
+  swap) cp "$STUB_DIR"/swap/* "$STUB_DIR"/; answer no ;;
   *) echo "stub claude: unknown STUB_CLAUDE" >&2; exit 98 ;;
 esac

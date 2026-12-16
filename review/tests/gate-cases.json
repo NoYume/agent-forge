@@ -1,5 +1,6 @@
 [
   {"name": "plain change", "facts": {}, "want": {"tier": "auto", "pass": true, "reasons": [], "labels": {"add": [], "remove": ["awaiting-owner"]}}},
+  {"name": "a head key in the facts changes nothing", "facts": {"head": "abc123"}, "want": {"tier": "auto", "pass": true, "reasons": [], "labels": {"add": [], "remove": ["awaiting-owner"]}}},
   {"name": "workflow file", "facts": {"files": [{"path": ".github/workflows/ci.yml", "previous_path": null, "status": "modified", "additions": 10, "deletions": 2, "sha": "a1"}]}, "want": {"tier": "owner", "pass": false, "reasons": ["path"], "labels": {"add": ["awaiting-owner"], "remove": []}}},
   {"name": "lockfile", "facts": {"files": [{"path": "bun.lock", "previous_path": null, "status": "modified", "additions": 10, "deletions": 2, "sha": "a1"}]}, "want": {"tier": "owner", "reasons": ["path"]}},
   {"name": "repo risk path", "facts": {"risk_paths": ["^worker/"], "files": [{"path": "worker/x.ts", "previous_path": null, "status": "modified", "additions": 10, "deletions": 2, "sha": "a1"}]}, "want": {"tier": "owner", "reasons": ["path"]}},

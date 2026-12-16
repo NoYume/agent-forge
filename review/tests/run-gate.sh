@@ -174,30 +174,36 @@ check_not "marker safety: the newline did not start a heading" grep -q '^# Injec
 check "marker safety: every body line has balanced backticks" even_ticks "$tmp/render-evil.md"
 check "marker safety: the path is in a code span" grep -qF '`touches src/a-->b # Injected heading' "$tmp/render-evil.md"
 
-# --- gather --classify-input: the file list goes through classify-input.jq.
+# --- gather --classify-input: a saved file list goes through classify-input.jq, with no API call.
 c=$(new_case)
 printf '%s\n' '["public/logo.png", "src/app.ts"]' >"$c/paths.json"
-run_gather "$c" --classify-input o/r 7 "$c/paths.json"
+run_gather "$c" --classify-input "$c/files.json" "$c/paths.json"
 want_rc "classify input" "$c" 0
+check_not "classify input: no API call" test -e "$c/log"
 printf '%s\n' '### added public/logo.png' '(no text diff)' '' '### modified src/app.ts' '@@ -1 +1 @@' '-old' '+new' >"$c/want.txt"
 check "classify input: the image shows as added with no text diff, the text file with its patch" diff "$c/want.txt" "$c/out"
 printf '%s\n' '["src/app.ts", "gone.txt"]' >"$c/paths.json"
-run_gather "$c" --classify-input o/r 7 "$c/paths.json"
+run_gather "$c" --classify-input "$c/files.json" "$c/paths.json"
 check "classify input: a listed path the API doesn't return still gets a block" grep -qx '### unknown gone.txt' "$c/out"
 printf '%s\n' '{"not": "a list"}' >"$c/paths.json"
-run_gather "$c" --classify-input o/r 7 "$c/paths.json"
+run_gather "$c" --classify-input "$c/files.json" "$c/paths.json"
 want_fail_clean "classify input: paths that aren't a list" "$c"
 # 200,000 characters pass; one more writes nothing and exits 3.
 for extra in 0 1; do
   jq -n --argjson n $((199979 + extra)) '[{filename: "big.txt", status: "modified", patch: ("x" * $n)}]' >"$c/files.json"
   printf '%s\n' '["big.txt"]' >"$c/paths.json"
-  run_gather "$c" --classify-input o/r 7 "$c/paths.json"
+  run_gather "$c" --classify-input "$c/files.json" "$c/paths.json"
   if (( extra == 0 )); then want_rc "classify input: exactly 200,000 characters" "$c" 0
   else want_rc "classify input: 200,001 characters" "$c" 3; [[ ! -s $c/out ]] || bad "classify input: 200,001 characters wrote output"; fi
 done
 c=$(new_case); printf '%s\n' '["src/app.ts"]' >"$c/paths.json"
-STUB_FAIL='GET repos/o/r/pulls/7/files' run_gather "$c" --classify-input o/r 7 "$c/paths.json"
-want_fail_clean "classify input: the file list call fails" "$c"
+run_gather "$c" --classify-input "$c/missing.json" "$c/paths.json"
+want_fail_clean "classify input: the saved file list is missing" "$c"
+echo '{"not": "a list"}' >"$c/notlist.json"
+run_gather "$c" --classify-input "$c/notlist.json" "$c/paths.json"
+want_fail_clean "classify input: the saved file list is not a list" "$c"
+run_gather "$c" --classify-input "$c/files.json"
+want_fail_clean "classify input: a missing argument" "$c"
 
 # --- gather: the facts.
 c=$(new_case)
@@ -272,18 +278,56 @@ for v in off on paused OFF ''; do
   check "facts: AGENT_AUTOMERGE='$v' gives $want" jq -e --arg w "$want" '.automerge == $w' "$c/out"
 done
 
-# The classifier answer: copied as-is when it is a JSON object, otherwise an error answer.
+# The classifier answer: copied as-is when it is a JSON object, otherwise an error answer. No API call.
 c=$(new_case)
+run_gather "$c" o/r 7
+cp "$c/out" "$c/facts.json"; rm "$c/log"
 printf '%s\n' '{"answer": "no", "reason": "ordinary change", "extra": [1]}' >"$c/answer.json"
-run_gather "$c" o/r 7 --classifier "$c/answer.json"
+run_gather "$c" --with-classifier "$c/facts.json" "$c/answer.json"
+want_rc "classifier: an object" "$c" 0
 check "classifier: an object is copied as-is" jq -e '.classifier == {answer: "no", reason: "ordinary change", extra: [1]}' "$c/out"
+check "classifier: everything else in the facts is kept" jq -e --slurpfile f "$c/facts.json" 'del(.classifier) == ($f[0] | del(.classifier))' "$c/out"
+check_not "classifier: no API call" test -e "$c/log"
 echo '["no"]' >"$c/arr.json"; echo '{nope' >"$c/bad.json"; : >"$c/empty.json"; echo '{} {}' >"$c/two.json"
-for f in arr bad empty two missing; do
-  run_gather "$c" o/r 7 --classifier "$c/$f.json"
+printf '%s\n' '{"answer": "no", "reason": "x"} junk' >"$c/junk.json"
+for f in arr bad empty two junk missing; do
+  run_gather "$c" --with-classifier "$c/facts.json" "$c/$f.json"
   check "classifier: $f gives the error answer" jq -e '.classifier == {answer: "error", reason: "unreadable classifier answer"}' "$c/out"
 done
+run_gather "$c" --with-classifier "$c/missing-facts.json" "$c/answer.json"
+want_fail_clean "classifier: the facts file is missing" "$c"
 run_gather "$c" o/r 7
 check "classifier: none given is null" jq -e 'has("classifier") and .classifier == null' "$c/out"
+run_gather "$c" o/r 7 --classifier "$c/answer.json"
+want_fail_clean "classifier: the old --classifier option is gone" "$c"
+
+# One snapshot: the PR is read twice, the files once, and the head is in the facts.
+c=$(new_case)
+run_gather "$c" o/r 7 --save-files "$c/saved.json"
+want_rc "snapshot" "$c" 0
+check "snapshot: the PR was read twice" test "$(grep -cx 'GET repos/o/r/pulls/7' "$c/log")" -eq 2
+check "snapshot: the files were read once" test "$(grep -cx 'GET repos/o/r/pulls/7/files' "$c/log")" -eq 1
+check "snapshot: the second read of the PR is the last call" test "$(tail -n 1 "$c/log")" = 'GET repos/o/r/pulls/7'
+check "snapshot: the saved file list is the one the facts came from" diff <(jq -S . "$c/saved.json") <(jq -S . "$fx/api/files.json")
+c=$(new_case)
+jq '.head.sha = "def456"' "$fx/api/pr.json" >"$c/pr.second.json"
+run_gather "$c" o/r 7 --save-files "$c/saved.json"
+want_fail_clean "snapshot: the head moves between the two reads of the PR" "$c"
+check "snapshot: the head change is named" grep -q 'the PR changed while it was being read' "$c/err"
+check_not "snapshot: nothing is saved when the head moved" test -e "$c/saved.json"
+c=$(new_case)
+PR_HEAD_SHA=zzz9 run_gather "$c" o/r 7
+want_fail_clean "snapshot: PR_HEAD_SHA differs from the API's head" "$c"
+check "snapshot: the mismatch is named" grep -q 'zzz9' "$c/err"
+c=$(new_case)
+PR_HEAD_SHA=abc123 run_gather "$c" o/r 7
+check "snapshot: PR_HEAD_SHA equal to the head is fine" jq -e '.head == "abc123"' "$c/out"
+c=$(new_case)
+STUB_FAIL='GET repos/o/r/pulls/7' run_gather "$c" o/r 7 --save-files "$c/saved.json"
+want_fail_clean "snapshot: the PR can't be read" "$c"
+c=$(new_case)
+run_gather "$c" o/r 7 --save-files "$c/no/such/dir/saved.json"
+want_fail_clean "snapshot: the file list can't be saved" "$c"
 
 # fresh_allowed: only the owner adding the "approved" label, on the head the run started with.
 c=$(new_case)
@@ -294,7 +338,6 @@ fresh() { # fresh <want> <action> <label> <sha> [sender [repo owner]]
 fresh true labeled approved abc123
 fresh false synchronize approved abc123
 fresh false labeled needs-review abc123
-fresh false labeled approved def456
 fresh false labeled approved ''
 fresh false '' '' ''
 fresh false labeled approved abc123 claude-bot owner
@@ -523,11 +566,34 @@ check "apply gate-error: says report only, the old gate's result and the error" 
 check "apply gate-error: shows the message in a code span, mention defused" grep -qF '`gate-error`: `gather' "$c/comment.md"
 check_not "apply gate-error: no raw mention" grep -q '@octocat' "$c/comment.md"
 check_not "apply gate-error: changes no labels" grep -q 'labels' "$c/log"
-check "apply gate-error: the gather can read the marker back" jq -e '.record == null' <(marker_of "$c/comment.md")
+# The read-back goes through gather: a case whose only comment is the one apply just wrote.
+c2=$(new_case)
+bot_comment 5 'github-actions[bot]' "$c/comment.md" | comments_file "$c2"
+run_gather "$c2" o/r 7
+want_rc "apply gate-error: gather reads the comment back" "$c2" 0
+check "apply gate-error: gather reads its marker as no sign-off" jq -e 'has("signoff") and .signoff == null' "$c2/out"
 c=$(new_case)
 run_apply "$c" o/r 7 --gate-error 'x'
 want_rc "apply gate-error without report-only" "$c" 2
 check_not "apply gate-error without report-only: writes nothing" test -e "$c/log"
+
+# --head: the snapshot's head goes into the marker, ahead of PR_HEAD_SHA, and the PR is not read.
+c=$(new_case)
+PR_HEAD_SHA=zzz9 run_apply "$c" o/r 7 "$fx/outcome-auto.json" --head 5ca1ab1e
+want_rc "apply --head" "$c" 0
+jq -r .body "$c/body.POST.repos_o_r_issues_7_comments" >"$c/comment.md" 2>/dev/null || true
+check "apply --head: the marker has it" jq -e '.head == "5ca1ab1e"' <(marker_of "$c/comment.md")
+check_not "apply --head: the PR is not read" grep -qx 'GET repos/o/r/pulls/7' "$c/log"
+c=$(new_case)
+unset PR_HEAD_SHA; run_apply "$c" o/r 7 "$fx/outcome-auto.json" --head 5ca1ab1e; export PR_HEAD_SHA=abc123
+jq -r .body "$c/body.POST.repos_o_r_issues_7_comments" >"$c/comment.md" 2>/dev/null || true
+check "apply --head without PR_HEAD_SHA: the marker has it" jq -e '.head == "5ca1ab1e"' <(marker_of "$c/comment.md")
+check_not "apply --head without PR_HEAD_SHA: the PR is not read" grep -qx 'GET repos/o/r/pulls/7' "$c/log"
+c=$(new_case)
+run_apply "$c" o/r 7 "$fx/outcome-auto.json" --head 'not a sha'
+want_rc "apply --head with a bad value" "$c" 2
+"$apply" --render "$fx/outcome-flagged.json" 7 --head cafe01 >"$tmp/render-head2.md" || true
+check "apply --render --head: the marker has it" jq -e '.head == "cafe01"' <(marker_of "$tmp/render-head2.md")
 
 # An outcome that isn't what the gate prints: exit non-zero before any API call.
 bad_outcomes='{"tier":"auto"}|{"tier":"maybe","pass":true,"reasons":[],"signoff":"none","record":null,"labels":{"add":[],"remove":[]}}|{"tier":"auto","pass":"yes","reasons":[],"signoff":"none","record":null,"labels":{"add":[],"remove":[]}}|{"tier":"auto","pass":true,"reasons":[],"signoff":"none","record":null,"labels":{"add":[1],"remove":[]}}|{"tier":"auto","pass":true,"reasons":[{"code":"x"}],"signoff":"none","record":null,"labels":{"add":[],"remove":[]}}|{"tier":"auto","pass":true,"reasons":[],"signoff":"none","labels":{"add":[],"remove":[]}}|[]|{|'

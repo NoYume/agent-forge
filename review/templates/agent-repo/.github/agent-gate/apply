@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Carry out the gate's outcome on a PR: the labels, then the gate's comment, then the exit status.
 #
-#   apply <owner/repo> <pr> <outcome.json> [--report-only "<old result>"]
+#   apply <owner/repo> <pr> <outcome.json> [--report-only "<old result>"] [--head <sha>]
 #   apply --render <outcome.json> <pr> [--report-only "<old result>"]
 #   apply <owner/repo> <pr> --report-only "<old result>" --gate-error "<message>"
 #
@@ -12,8 +12,10 @@
 # --render prints the comment body and calls nothing.
 # --gate-error is for a report-only run where the new gate had no outcome: it takes the place of the
 # outcome file, and the comment says the new gate hit an error and shows the message.
-# Env: GH_TOKEN; PR_HEAD_SHA, the head sha of the event that started the run. When it is unset,
+# --head <sha> is the head the outcome was judged on; it goes into the comment's marker. Without it
+# the head is PR_HEAD_SHA, the head sha of the event that started the run, and when that is unset
 # apply reads the head sha from the PR.
+# Env: GH_TOKEN; PR_HEAD_SHA.
 
 set -Eeuo pipefail
 
@@ -33,11 +35,12 @@ die() {
 # Anything set -e catches that I didn't plan for is an error too, not a bare jq or gh status.
 trap 'die "unexpected failure near line $LINENO"' ERR
 
-render_only=0 old_result='' gate_error='' n_pos=0 pos1='' pos2='' pos3=''
+render_only=0 old_result='' gate_error='' head_arg='' n_pos=0 pos1='' pos2='' pos3=''
 while (( $# )); do
   case $1 in
     --render) render_only=1 ;;
     --report-only) [[ $# -ge 2 ]] || die "--report-only needs the old gate's result"; report_only=true; old_result=$2; shift ;;
+    --head) [[ $# -ge 2 && $2 =~ ^[A-Za-z0-9]+$ ]] || die "--head needs a commit sha"; head_arg=$2; shift ;;
     --gate-error) [[ $# -ge 2 && -n $2 ]] || die "--gate-error needs a message"; gate_error=$2; shift ;;
     -*) die "unknown option: $1" ;;
     *)
@@ -129,7 +132,7 @@ render() { # render <head sha>: the comment on stdout
 }
 
 if (( render_only )); then
-  render "${PR_HEAD_SHA:-}"
+  render "${head_arg:-${PR_HEAD_SHA:-}}"
   exit 0
 fi
 
@@ -148,7 +151,7 @@ pages() { # pages <out file> <what> <endpoint>: every page of a list, joined int
     || die "can't $2: the answer is not a list of objects"
 }
 
-head_sha=${PR_HEAD_SHA:-}
+head_sha=${head_arg:-${PR_HEAD_SHA:-}}
 if [[ -z $head_sha ]]; then
   api "$tmp/pr.json" "read PR #$pr" "repos/$repo/pulls/$pr"
   head_sha=$(jq -e -r '.head.sha | select(type == "string" and length > 0)' "$tmp/pr.json") \

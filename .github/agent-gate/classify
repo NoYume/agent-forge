@@ -12,7 +12,9 @@
 # the user's own login.
 # Env: GATE_CLAUDE: the command to run, as an absolute path. Otherwise `claude` if it is on PATH,
 #      otherwise `npx -y @anthropic-ai/claude-code@2.1.348`.
-#      GATE_CLASSIFY_TIMEOUT: seconds before the call is stopped (default 120).
+#      GATE_CLASSIFY_TIMEOUT: seconds before the call is stopped (default 120). The call and everything
+#      it started get TERM, then KILL after GATE_CLASSIFY_GRACE seconds (default 5).
+# The model CLI doesn't get GH_TOKEN or GITHUB_TOKEN.
 
 set -uo pipefail
 
@@ -27,11 +29,13 @@ fail() {
 [[ $# -eq 2 ]] || fail "usage: classify <input.md> <model>"
 input=$1 model=$2
 [[ -r $input && -f $input ]] || fail "can't read the classifier input: $input"
-[[ -n $model ]] || fail "no model was named"
+[[ $model =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || fail "the model name is not usable"
 command -v jq >/dev/null || fail "jq is not installed"
 
 timeout=${GATE_CLASSIFY_TIMEOUT:-120}
 [[ $timeout =~ ^[1-9][0-9]*$ ]] || timeout=120
+grace=${GATE_CLASSIFY_GRACE:-5}
+[[ $grace =~ ^[1-9][0-9]*$ ]] || grace=5
 
 if [[ -n ${GATE_CLAUDE:-} ]]; then
   read -r -a cmd <<<"$GATE_CLAUDE"
@@ -50,30 +54,68 @@ schema=$(cat "$dir/classify-schema.json") || fail "can't read classify-schema.js
 # Run from an empty folder, with no CLAUDE.md files, skills, MCP servers or tools. Only project settings
 # are read, and the folder has none, so only the prompt reaches the model.
 # macOS has no timeout command, so a background watchdog stops a call that runs too long.
-( cd "$tmp/empty" && export CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 &&
+( cd "$tmp/empty" && export CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 && unset GH_TOKEN GITHUB_TOKEN &&
   exec "${cmd[@]}" -p --model "$model" --tools "" --disallowedTools "mcp__*" \
     --setting-sources project --strict-mcp-config --disable-slash-commands \
     --no-session-persistence --output-format json \
     --json-schema "$schema" <"$tmp/prompt.txt" >"$tmp/out" 2>"$tmp/err" ) &
 call=$!
-# The watchdog stops its own sleep when it is told to quit, so no sleep outlives the call.
-( trap 'kill "$nap" 2>/dev/null; exit 0' TERM
-  sleep "$timeout" & nap=$!
-  if wait "$nap"; then
+# tree <pid>: the pids of everything below pid. With npx, the model CLI is a grandchild.
+tree() {
+  ps -A -o pid= -o ppid= 2>/dev/null | awk -v root="$1" '
+    { parent[$1] = $2 }
+    END {
+      seen[root] = 1
+      do {
+        added = 0
+        for (p in parent) if (!(p in seen) && (parent[p] in seen)) { seen[p] = 1; added = 1; print p }
+      } while (added)
+    }'
+}
+# The watchdog waits out the timeout in short sleeps, so nothing long-lived is left behind when the
+# call ends first. Then it sends TERM to the call and everything below it, waits up to the grace
+# period for them to go, and sends KILL to what is left.
+( trap 'exit 0' TERM
+  i=0
+  while (( i < timeout * 5 )); do
+    kill -0 "$call" 2>/dev/null || exit 0
+    sleep 0.2
+    i=$((i + 1))
+  done
+  {
     : >"$tmp/timed-out"
-    pkill -TERM -P "$call" 2>/dev/null
-    kill "$call" 2>/dev/null
-  fi ) >/dev/null 2>&1 &
+    # shellcheck disable=SC2046
+    victims="$call $(tree "$call")"
+    # shellcheck disable=SC2086
+    kill -TERM $victims 2>/dev/null
+    i=0
+    while (( i < grace * 5 )); do
+      alive=0
+      for v in $victims; do kill -0 "$v" 2>/dev/null && alive=1; done
+      (( alive )) || break
+      sleep 0.2
+      i=$((i + 1))
+    done
+    # shellcheck disable=SC2086
+    kill -KILL $victims $(tree "$call") 2>/dev/null
+  } ) >/dev/null 2>&1 &
 watchdog=$!
 rc=0
-wait "$call" || rc=$?
-kill "$watchdog" 2>/dev/null
-wait "$watchdog" 2>/dev/null
+{ wait "$call" || rc=$?; } 2>/dev/null
+if [[ -e $tmp/timed-out ]]; then
+  # Let the watchdog finish clearing up what is left of the call.
+  wait "$watchdog" 2>/dev/null
+else
+  kill "$watchdog" 2>/dev/null
+  wait "$watchdog" 2>/dev/null
+fi
 
 [[ ! -e $tmp/timed-out ]] || fail "the model call timed out after $timeout seconds"
 (( rc == 0 )) || fail "the model call failed (exit $rc)"
-jq -c -e '
-  select(.is_error != true and (.structured_output | type) == "object")
+# Exactly one JSON document, with a usable answer in it. Two documents, or one followed by junk, are an error.
+jq -c -e -s '
+  select(length == 1) | .[0]
+  | select(.is_error != true and (.structured_output | type) == "object")
   | .structured_output
   | select((.answer | IN("yes", "no", "unsure")) and (.reason | type) == "string")
   | {answer, reason}' "$tmp/out" 2>/dev/null || fail "no usable answer in the model output"
