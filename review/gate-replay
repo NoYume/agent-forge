@@ -71,20 +71,25 @@ classify() {
   if (( $(printf '%s' "$input" | jq -R -s 'length') > max_input )); then
     error_answer "diff too large to classify"; return
   fi
-  # Run from an empty folder so no project CLAUDE.md is read. No tools and no MCP servers.
+  # Run from an empty folder with no user or project settings, hooks, plugins, skills, MCP
+  # servers or CLAUDE.md files, and no tools, so only the prompt reaches the model.
   { cat "$GATE/classify-prompt.md"; printf '%s\n' "$input"; } >"$tmp/prompt.txt"
   # macOS has no timeout command, so a background watchdog kills a call that runs too long.
   rm -f "$tmp/timed-out"
-  ( cd "$tmp/empty" && exec claude -p --model "$model" --tools "" --disallowedTools "mcp__*" \
+  ( cd "$tmp/empty" && export CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 &&
+    exec claude -p --model "$model" --tools "" --disallowedTools "mcp__*" \
+      --setting-sources project --strict-mcp-config --disable-slash-commands \
       --no-session-persistence --output-format json \
       --json-schema "$(cat "$GATE/classify-schema.json")" <"$tmp/prompt.txt" >"$tmp/claude-out" 2>"$tmp/claude-err" ) &
   call=$!
-  ( sleep "$call_timeout"; : >"$tmp/timed-out"; kill "$call" 2>/dev/null ) >/dev/null 2>&1 &
+  # The watchdog stops its own sleep when it is told to quit, so no sleep outlives the call.
+  ( trap 'kill "$nap" 2>/dev/null; exit 0' TERM
+    sleep "$call_timeout" & nap=$!
+    if wait "$nap"; then : >"$tmp/timed-out"; kill "$call" 2>/dev/null; fi ) >/dev/null 2>&1 &
   watchdog=$!
   rc=0
   wait "$call" || rc=$?
   kill "$watchdog" 2>/dev/null || true
-  pkill -P "$watchdog" 2>/dev/null || true
   wait "$watchdog" 2>/dev/null || true
   if [[ -e $tmp/timed-out ]]; then
     error_answer "classifier timed out"; return

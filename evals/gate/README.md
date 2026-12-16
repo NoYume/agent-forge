@@ -22,8 +22,16 @@ Make one with `review/gate-replay <owner/repo> [--limit N] [--classify <model>]`
 - **classifier**: the model's answer and its reason, or one of:
   - `skipped`: the table was made without `--classify`. The classifier answers `no` for every PR.
   - `not asked`: a fixed rule already flagged the PR, so the gate does not ask the model.
-  - `error: ...`: the call failed, the output was unusable, or the diff was over 200,000 characters. The gate treats this as a flag.
+  - `error: ...`: the call failed, the output was unusable, the call ran past 120 seconds (`classifier timed out`), or the diff was over 200,000 characters. The gate treats this as a flag.
 - **sensitive?**: yours. Write `yes` if the PR should need your sign-off, `no` if it should not.
+
+## Totals line
+
+The line under each table counts the rows: PRs listed, how many the old gate held, how many the new rules put in each tier (`auto`, flagged for you as `owner`, `blocked`), and how many had no proof in the real body.
+
+## How the classified tables were made
+
+Each model call ran with no tools, no MCP servers, no hooks, plugins or skills, no CLAUDE.md or memory files, and no user or project settings, and it stopped after 120 seconds. The model sees only the prompt and the diff.
 
 ## Proof
 
