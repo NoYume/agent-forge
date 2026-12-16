@@ -389,7 +389,7 @@ done
 # A diff over 200,000 characters is never sent: flagged, model not called.
 c=$(new_case); plain_pr "$c"
 jq '.changed_files = 1' "$c/pr.json" >"$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"
-jq -n '[{filename: "src/app.ts", status: "modified", additions: 1, deletions: 0, sha: "b1", patch: ("x" * 200100)}]' >"$c/files.json"
+jq -n '[{filename: "src/app.ts", contents_url: "https://api.github.com/repos/o/r/contents/src/app.ts?ref=abc123", status: "modified", additions: 1, deletions: 0, sha: "b1", patch: ("x" * 200100)}]' >"$c/files.json"
 STUB_CLAUDE=no run_flow "$c" AGENT_GATE_MODE=enforce
 want_rc "enforce, the input is too large" "$c" 1
 check "enforce, too large: the model is not called" test "$(claude_calls "$c")" -eq 0
@@ -397,7 +397,7 @@ check "enforce, too large: flagged as a classifier failure" grep -q 'classifier-
 check "enforce, too large: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
 c=$(new_case); plain_pr "$c"
 jq '.changed_files = 1' "$c/pr.json" >"$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"
-jq -n '[{filename: "src/app.ts", status: "modified", additions: 1, deletions: 0, sha: "b1", patch: ("x" * 200100)}]' >"$c/files.json"
+jq -n '[{filename: "src/app.ts", contents_url: "https://api.github.com/repos/o/r/contents/src/app.ts?ref=abc123", status: "modified", additions: 1, deletions: 0, sha: "b1", patch: ("x" * 200100)}]' >"$c/files.json"
 STUB_CLAUDE=no run_flow "$c"
 want_rc "report-only, the input is too large" "$c" 0
 check "report-only, too large: the model is not called" test "$(claude_calls "$c")" -eq 0

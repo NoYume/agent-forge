@@ -8,7 +8,8 @@
 # The first form reads the PR once: the PR, its files, the risk paths and the gate comment, then
 # the PR again. It fails unless the head sha is the same both times, and also unless it is
 # PR_HEAD_SHA when that is set, so the facts describe one snapshot. The facts carry that head as
-# "head". --save-files keeps the file list the facts were built from.
+# "head". It also fails when an added or modified file's contents_url doesn't end in ?ref=<that head>.
+# --save-files keeps the file list the facts were built from.
 # The other two forms make no API call. --classify-input builds the classifier's input for the
 # listed paths from a saved file list. --with-classifier prints the facts with the classifier's
 # answer set; anything that isn't exactly one JSON object becomes an error answer.
@@ -117,6 +118,14 @@ if [[ -n ${PR_HEAD_SHA:-} && $PR_HEAD_SHA != "$head_sha" ]]; then
 fi
 
 pages "$tmp/files.json" "the files of PR #$pr" "repos/$repo/pulls/$pr/files"
+
+# Each added or modified file's contents_url ends in ?ref=<head sha>. A list that names another head, or
+# none, belongs to another snapshot. Removed and renamed files are left out: I couldn't observe their ref.
+stale=$(jq -r --arg h "$head_sha" '
+  [.[] | select(.status == "added" or .status == "modified")
+       | select(((.contents_url | if type == "string" then (capture("[?&]ref=(?<r>[^&#]*)") // {r: null}).r else null end)) != $h)
+       | (.filename // "(no name)")][0] // empty' "$tmp/files.json") || die "can't check the file list against the head"
+[[ -z $stale ]] || die "the file list is not for head $head_sha: $stale has another ref or none in its contents_url"
 
 # The risk paths come from the base branch. GitHub answers 404 for a missing file but also when the token
 # can't see the contents or the base branch is gone, and then the repo's own flags would silently vanish.

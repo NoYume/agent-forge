@@ -326,6 +326,36 @@ run_gather "$c" o/r 7
 want_rc "facts: fewer files than changed_files" "$c" 0
 check "facts: fewer files than changed_files is not complete" jq -e '(.files | length) == 2 and .files_complete == false' "$c/out"
 
+# The file list must belong to the head that was read: an added or modified file whose contents_url has
+# another ref, or none, ends the run. Removed and renamed files aren't checked (their ref is unverified).
+c=$(new_case)
+jq '.[1].contents_url |= sub("ref=abc123"; "ref=old999")' "$fx/api/files.json" >"$c/files.json"
+run_gather "$c" o/r 7
+want_fail_clean "files: one added file has a stale ref" "$c"
+check "files: the stale file is named" grep -q '^gather: .*public/logo.png' "$c/err"
+c=$(new_case)
+jq '.[0].contents_url |= sub("ref=abc123"; "ref=old999")' "$fx/api/files.json" >"$c/files.json"
+run_gather "$c" o/r 7 --save-files "$c/saved.json"
+want_fail_clean "files: one modified file has a stale ref" "$c"
+check_not "files: nothing is saved when a ref is stale" test -e "$c/saved.json"
+c=$(new_case)
+jq 'del(.[0].contents_url)' "$fx/api/files.json" >"$c/files.json"
+run_gather "$c" o/r 7
+want_fail_clean "files: a modified file has no contents_url" "$c"
+check "files: the file without contents_url is named" grep -q '^gather: .*src/app.ts' "$c/err"
+c=$(new_case)
+jq '.[1].contents_url |= sub("[?]ref=abc123"; "")' "$fx/api/files.json" >"$c/files.json"
+run_gather "$c" o/r 7
+want_fail_clean "files: an added file's contents_url has no ref" "$c"
+c=$(new_case)
+jq '.[0].contents_url = null' "$fx/api/files.json" >"$c/files.json"
+run_gather "$c" o/r 7
+want_fail_clean "files: a contents_url that is null" "$c"
+c=$(new_case)
+jq '.[2].contents_url |= sub("ref=abc123"; "ref=old999")' "$fx/api/files.json" >"$c/files.json"
+run_gather "$c" o/r 7
+want_rc "files: a renamed file's ref is not checked" "$c" 0
+
 # A missing risk-paths file is an empty list.
 c=$(new_case); rm "$c/risk-paths.txt"
 run_gather "$c" o/r 7
