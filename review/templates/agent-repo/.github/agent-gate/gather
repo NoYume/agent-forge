@@ -8,7 +8,8 @@
 # The first form reads the PR once: the PR, its files, the risk paths and the gate comment, then
 # the PR again. It fails unless the head sha is the same both times, and also unless it is
 # PR_HEAD_SHA when that is set, so the facts describe one snapshot. The facts carry that head as
-# "head". It also fails when an added or modified file's contents_url doesn't end in ?ref=<that head>.
+# "head". It also fails when an added or modified file's contents_url doesn't end in ?ref=<that head>
+# (removed, renamed and copied files are not checked: their ref has not been confirmed on real PRs).
 # --save-files keeps the file list the facts were built from.
 # The other two forms make no API call. --classify-input builds the classifier's input for the
 # listed paths from a saved file list. --with-classifier prints the facts with the classifier's
@@ -120,11 +121,14 @@ fi
 pages "$tmp/files.json" "the files of PR #$pr" "repos/$repo/pulls/$pr/files"
 
 # Each added or modified file's contents_url ends in ?ref=<head sha>. A list that names another head, or
-# none, belongs to another snapshot. Removed and renamed files are left out: I couldn't observe their ref.
+# none, belongs to another snapshot. Removed, renamed and copied files are not checked: their ref has not
+# been confirmed on real PRs. An entry that isn't an object is refused. What is printed is never empty.
 stale=$(jq -r --arg h "$head_sha" '
-  [.[] | select(.status == "added" or .status == "modified")
-       | select(((.contents_url | if type == "string" then (capture("[?&]ref=(?<r>[^&#]*)") // {r: null}).r else null end)) != $h)
-       | (.filename // "(no name)")][0] // empty' "$tmp/files.json") || die "can't check the file list against the head"
+  [.[] | if type != "object" then "(an entry that is not an object)"
+         elif (.status == "added" or .status == "modified")
+              and ((.contents_url | if type == "string" then (capture("[?&]ref=(?<r>[^&#]*)") // {r: null}).r else null end) != $h)
+           then (.filename | if type == "string" and . != "" then . else "(no name)" end)
+         else empty end][0] // empty' "$tmp/files.json") || die "can't check the file list against the head"
 [[ -z $stale ]] || die "the file list is not for head $head_sha: $stale has another ref or none in its contents_url"
 
 # The risk paths come from the base branch. GitHub answers 404 for a missing file but also when the token

@@ -352,6 +352,15 @@ jq '.[0].contents_url = null' "$fx/api/files.json" >"$c/files.json"
 run_gather "$c" o/r 7
 want_fail_clean "files: a contents_url that is null" "$c"
 c=$(new_case)
+jq '.[0].filename = "" | .[0].contents_url |= sub("ref=abc123"; "ref=old999")' "$fx/api/files.json" >"$c/files.json"
+run_gather "$c" o/r 7
+want_fail_clean "files: a stale ref on a file with an empty name" "$c"
+check "files: the empty name is reported" grep -q '^gather: the file list is not for head' "$c/err"
+c=$(new_case)
+jq '.[1] = null' "$fx/api/files.json" >"$c/files.json"
+run_gather "$c" o/r 7
+want_fail_clean "files: an entry that is not an object" "$c"
+c=$(new_case)
 jq '.[2].contents_url |= sub("ref=abc123"; "ref=old999")' "$fx/api/files.json" >"$c/files.json"
 run_gather "$c" o/r 7
 want_rc "files: a renamed file's ref is not checked" "$c" 0
