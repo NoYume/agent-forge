@@ -54,6 +54,10 @@ if has "$label_cmd"; then
   if has 'needs-review' && has "--remove-label|(-X|--method|--request)[[:space:]=]*[Dd][Ee][Ll][Ee][Tt][Ee]|${w}gh[[:space:]]+label[[:space:]]+(delete|edit)|removeLabels|clearLabels"; then
     deny "Only the user clears 'needs-review'. Leave the label on and tell the user the PR is waiting for them."
   fi
+  # The GraphQL mutation takes a label's id, so the command can't be checked for which label it is.
+  if has "${w}gh[[:space:]]+api|${w}curl[[:space:]]" && has 'deleteLabel'; then
+    deny "Deleting a label through GraphQL could remove 'needs-review'. Leave labels alone and tell the user."
+  fi
   if has "${w}gh[[:space:]]+api|${w}curl[[:space:]]" && has 'labels' && has '(-X|--method)[[:space:]=]*(PUT|DELETE)|removeLabels|clearLabels'; then
     deny "Replacing or deleting PR labels through the API could drop 'needs-review'. Add labels with 'gh pr edit <n> --add-label <name>'."
   fi
@@ -76,10 +80,10 @@ fi
 # The gate's two repo variables are the user's to change. Reading them is fine. A variable's
 # name is not case-sensitive, so neither is this match.
 gate_var='AGENT_(AUTOMERGE|GATE_MODE)'
-if grep -Eqi -- "${w}gh[[:space:]]+variable[[:space:]]+(set|delete)([[:space:]][^;&|]*)?[[:space:]]${gate_var}([^[:alnum:]_]|\$)" <<<"$cmd"; then
+if grep -Eqi -- "${w}gh[[:space:]]+variable[[:space:]]+(set|delete)([[:space:]][^;&|]*)?[[:space:]][\"']?${gate_var}[\"']?([^[:alnum:]_]|\$)" <<<"$cmd"; then
   deny "AGENT_AUTOMERGE and AGENT_GATE_MODE are the user's to change. Pause with 'agent-automerge pause'; the user resumes."
 fi
-if has "${w}gh[[:space:]]+api|${w}curl[[:space:]]" && has "$write_method|(^|[[:space:]])(-d|--data[a-z-]*|--json)([[:space:]=]|$)" \
+if has "${w}gh[[:space:]]+api|${w}curl[[:space:]]" && has "$write_method|(--request)[[:space:]=]*(POST|PUT|PATCH|DELETE)|(^|[[:space:]])(-d|--data[a-z-]*|--json)([[:space:]=]|$)" \
   && grep -Eqi -- "$gate_var" <<<"$cmd"; then
   deny "AGENT_AUTOMERGE and AGENT_GATE_MODE are the user's to change. Pause with 'agent-automerge pause'; the user resumes."
 fi
