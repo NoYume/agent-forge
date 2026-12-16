@@ -113,18 +113,25 @@ def approved: any(.labels[]; . == "approved");
 
 def file_paths: [.files[].path];
 
-def file_shas: [.files[] | {key: .path, value: .sha}] | from_entries;
+# A file's fingerprint is "<sha> <status> <previous_path or ->", so a status or rename change counts.
+def fingerprint: "\(.sha) \(.status) \(.previous_path | if type == "string" and length > 0 then . else "-" end)";
 
-def sha_ok: all(.files[]; (.sha | type) == "string" and (.sha | length) > 0);
+def file_prints: [.files[] | {key: .path, value: fingerprint}] | from_entries;
 
-# A sign-off record is {"files": {"<path>": "<sha>"}, "reasons": ["<code>"]}.
+def print_shape: type == "string" and test("^[^ ]+ [^ ]+ .+");
+
+def sha_ok:
+  all(.files[]; (.sha | type) == "string" and (.sha | test("^[^ ]+$")) and (.status | test("^[^ ]+$")));
+
+# A sign-off record is {"files": {"<path>": "<fingerprint>"}, "reasons": ["<code>"]}.
+# The old shape, a bare sha per path, is malformed.
 def record_ok:
   type == "object"
-  and (.files | type) == "object" and (.files | all(.[]; type == "string" and length > 0))
+  and (.files | type) == "object" and (.files | all(.[]; print_shape))
   and (.reasons | type) == "array" and (.reasons | all(.[]; type == "string"));
 
-# The current files whose sha differs from the record or that the record lacks.
-def delta($r): [.files[] | select($r.files[.path] != .sha)];
+# The current files whose fingerprint differs from the record or that the record lacks.
+def delta($r): [.files[] | select($r.files[.path] != fingerprint)];
 
 def codes: map(.code);
 
@@ -132,33 +139,34 @@ def carried($r):
   [$r.reasons[] | select(. == "sensitive" or . == "classifier-failed")] | unique
   | map(reason(.; "carried over from the earlier sign-off"));
 
-# What stops a sign-off from being trusted at all: it is dropped.
-def untrusted($proof; $fixed):
+# What stops a sign-off from being trusted at all: it is dropped. $bad is the facts the gate
+# couldn't read; a bad risk-paths line is an ordinary flag and doesn't count here.
+def untrusted($proof; $bad):
   [ if ($proof | length) > 0 then reason("no-proof"; "the PR has no proof") else empty end,
-    if any($fixed[]; .code == "gate-error") then reason("gate-error"; "the gate's facts can't be trusted") else empty end,
-    if (sha_ok | not) then reason("gate-error"; "a file has no content hash") else empty end,
+    if ($bad | length) > 0 then reason("gate-error"; "the gate's facts can't be trusted") else empty end,
+    if (sha_ok | not) then reason("gate-error"; "a file has no usable content hash or status") else empty end,
     if .signoff != null and (.signoff | record_ok | not) then reason("gate-error"; "the sign-off record is malformed") else empty end ];
 
+# A dropped sign-off has no record, so adding the label again starts a fresh sign-off.
 def dropped($reasons; $causes; $paths):
-  {signoff: "dropped", classify_paths: $paths, reasons: $reasons, causes: $causes,
-   record: (if (.signoff | record_ok) then .signoff else null end)};
+  {signoff: "dropped", classify_paths: $paths, reasons: $reasons, causes: $causes, record: null};
 
 # Sign-off: what the approved label means now. Returns the signoff status, the record to store,
 # the paths to ask the classifier about, the reasons, and the causes when a sign-off is dropped.
-def signed($proof; $fixed):
+def signed($proof; $bad; $fixed):
   . as $f
   | (($proof | length) == 0 and ($fixed | length) == 0) as $ask
   | if ($f | approved | not) then
       {signoff: "none", record: null, causes: [],
        classify_paths: (if $ask then ($f | file_paths) else null end),
        reasons: ($proof + $fixed + (if $ask then ($f | classifier_reasons("the PR")) else [] end))}
-    elif ($f | untrusted($proof; $fixed) | length) > 0 then
-      $f | dropped($proof + $fixed; untrusted($proof; $fixed); null)
+    elif ($f | untrusted($proof; $bad) | length) > 0 then
+      $f | dropped($proof + $fixed; $f | untrusted($proof; $bad); null)
     elif $f.signoff == null then
       ($fixed + (if $ask then ($f | classifier_reasons("the PR")) else [] end)) as $reasons
       | {signoff: "fresh", causes: [], reasons: $reasons,
          classify_paths: (if $ask then ($f | file_paths) else null end),
-         record: {files: ($f | file_shas), reasons: ($reasons | codes | unique)}}
+         record: {files: ($f | file_prints), reasons: ($reasons | codes | unique)}}
     else
       $f.signoff as $r
       | ($f | delta($r)) as $d
@@ -174,7 +182,7 @@ def signed($proof; $fixed):
                         | reason(.; "\(.) needs a fresh sign-off after a content change to \($d | map(.path) | join(", "))")];
                        null)
         else
-          ($f | .files = $d | path_reasons + deleted_test_reasons + size_reasons) as $dflags
+          ($f | .files = $d | error_reasons + path_reasons + deleted_test_reasons + size_reasons) as $dflags
           | ($d | map(.path)) as $dp
           | if ($dflags | length) > 0 then
               $f | dropped($fixed; [$dflags[] | .detail |= "changed since sign-off, " + .]; null)
@@ -183,7 +191,7 @@ def signed($proof; $fixed):
               | if ($c | length) == 0 then
                   {signoff: "stands", causes: [], classify_paths: $dp,
                    reasons: ($fixed + carried($r)),
-                   record: {files: ($r.files + ($f | file_shas)), reasons: $r.reasons}}
+                   record: {files: ($r.files + ($f | file_prints)), reasons: $r.reasons}}
                 else
                   $f | dropped($fixed; $c; $dp)
                 end
@@ -198,9 +206,9 @@ def with_causes($causes):
     then map(if .code == $c.code then .detail += "; sign-off dropped: \($c.detail)" else . end)
     else . + [reason($c.code; "sign-off dropped: \($c.detail)")] end);
 
-def outcome($proof; $fixed):
+def outcome($proof; $bad; $fixed):
   . as $f
-  | signed($proof; $fixed) as $s
+  | signed($proof; $bad; $fixed) as $s
   | ($s.reasons | with_causes($s.causes)) as $reasons
   | (if ($proof | length) > 0 then "blocked" elif ($reasons | length) > 0 then "owner" else "auto" end) as $tier
   # A run that still has to ask the classifier has no answer yet, so it can't pass on a sign-off.
@@ -220,6 +228,6 @@ def outcome($proof; $fixed):
 
 malformed as $bad
 | normalise
-| outcome(proof_reasons;
+| outcome(proof_reasons; $bad;
           $bad + error_reasons + path_reasons + deleted_test_reasons + size_reasons
           + label_reasons + branch_reasons + paused_reasons)
