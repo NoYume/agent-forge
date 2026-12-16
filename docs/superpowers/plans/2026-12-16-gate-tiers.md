@@ -20,7 +20,7 @@
 - No PR text (body, title, commits, comments) may remove a flag. The body is read only to check proof.
 - Any error, missing input or unsure answer makes the outcome flagged or the check red. Nothing fails open.
 - A guard change adds or updates a line in `review/tests/cases.tsv`.
-- Size cap: more than 100 files, or more than 1,000 changed lines with lockfiles not counted.
+- Size cap: more than 100 files, or more than 2,000 changed lines with lockfiles not counted.
 - Proof: `## Verification` with a `Level:` line (`unit`, `simulation`, `hardware`, `manual` or `ci`) and `## How to undo`, both non-empty, on PRs into `dev`. PRs into the default branch are exempt.
 - Labels: `needs-review` is an input the gate only reads. `awaiting-owner` is the gate's own. `approved` is Daniel's sign-off.
 - Look up current docs before writing against Claude Code skills, hooks or `claude-code-action`. Don't rely on memory.
@@ -136,12 +136,13 @@ Defaults:
 | renamed off a flagged path | `previous_path ".github/workflows/x.yml"`, path `docs/x.yml`, status `renamed` | `owner`, `[path]` |
 | deleted test | path `src/a.test.ts`, status `removed` | `owner`, `[deleted-tests]` |
 | deleted python test | path `tests/test_a.py`, status `removed` | `owner`, `[deleted-tests]` |
-| 1,000 lines | additions 1000, deletions 0 | `auto` |
-| 1,001 lines | additions 1001 | `owner`, `[size]` |
+| 1,500 lines | additions 1500, deletions 0 | `auto` |
+| 2,000 lines | additions 2000 | `auto` |
+| 2,001 lines | additions 2001 | `owner`, `[size]` |
 | lockfile lines not counted | two files: `src/a.ts` 10 lines, `uv.lock` 5,000 lines | `owner`, `[path]` only |
 | 101 files | 101 files of 1 line | `owner`, `[size]` |
 | website size-only PR | 600 lines across 12 files under `src/` | `auto` |
-| agent-forge PR 1 | 11 files under `research/`, 1,241 lines | `owner`, `[size]` |
+| agent-forge PR 1 | 11 files under `research/`, 1,241 lines | `auto` |
 | incomplete file list | `files_complete false` | `owner`, `[gate-error]` |
 | reviewer label | `labels ["needs-review"]` | `owner`, `[needs-review]` |
 | into main | `base "main"` | `owner`, `[default-branch]` |

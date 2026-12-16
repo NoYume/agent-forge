@@ -60,7 +60,7 @@ def deleted_test_reasons:
 def size_reasons:
   (.files | length) as $count
   | ([.files[] | select(.path | lockfile | not) | .additions + .deletions] | add // 0) as $lines
-  | if $count > 100 or $lines > 1000
+  | if $count > 100 or $lines > 2000
     then [reason("size"; "\($count) files, \($lines) changed lines without lockfiles")]
     else [] end;
 

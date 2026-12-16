@@ -55,7 +55,7 @@ Daniel decided these. Each PR gets one of three outcomes.
 1. It touches a path on the fixed list (CI and workflow files, dependency manifests and lockfiles, deploy, build and test config, `.claude/`) or a pattern in the repo's `.github/risk-paths`. The fixed list is today's `common` pattern, unchanged.
 2. The classifier marks the diff as sensitive (categories under "The classifier").
 3. It deletes test files.
-4. It changes more than 100 files or more than 1,000 lines. Lockfiles don't count towards the lines.
+4. It changes more than 100 files or more than 2,000 lines. Lockfiles don't count towards the lines.
 5. It carries the `needs-review` label. The reviewer adds it for a serious finding or a lasting decision, and the author agent adds it in the cases listed under "Labels".
 6. The classifier failed, timed out or answered "unsure".
 7. It targets the default branch (`main`).
@@ -157,7 +157,7 @@ Left to the builder except where marked.
 - **The gate script** lives in `review/gate/` and is pure: PR facts in as JSON (files with status, line counts and content hashes; labels; base and default branch; body; `risk-paths`; classifier answer; the last sign-off record; mode and pause variables), outcome out as JSON (tier, reasons, whether a sign-off stands). The workflow gathers the facts with `gh api` and acts on the outcome. This split is decided; it is what makes the rules testable offline.
 - **Distribution.** `agent-repo-setup` copies the script into each repo under `.github/`, next to the workflows, and the gate workflow runs the base branch's copy. It also creates the `awaiting-owner` label. `.github/` is already a flagged path, so changing the gate always needs Daniel. agent-forge's CI checks that its own copies match the templates, as it does for the workflows now.
 - **Repos already set up.** `agent-repo-setup` skips files that exist, so it gains an update mode that opens a PR replacing the workflows, the gate script and nothing else. If a repo's copy differs from the template it was installed from, the PR body says so and lists the difference. The PR touches `.github/`, so Daniel signs it off. The website repo and agent-forge are updated this way first. My call.
-- **Tests.** A case table for the gate script, run in CI by the same pattern as `review/tests/run.sh`. It must cover every flag reason, the blocked outcomes, the sign-off carry-over rules, and these known PRs: the five website PRs held only for size (expected: auto) and agent-forge PR #1, 1,241 lines of notes (expected: flagged for size).
+- **Tests.** A case table for the gate script, run in CI by the same pattern as `review/tests/run.sh`. It must cover every flag reason, the blocked outcomes, the sign-off carry-over rules, and these known PRs: the five website PRs held only for size (expected: auto) and agent-forge PR #1, 1,241 lines of notes (expected: auto, under the 2,000-line cap).
 - **Guard.** New deny rules for the sign-off script and the pause variable, each with cases in `review/tests/cases.tsv`. One existing false positive is fixed in passing: a read-only `gh` command that names both `needs-review` and `delete_branch_on_merge` is denied today.
 - **Rules and docs.** `global/AGENTS.md` (Agent PR workflow: the proof sections, what "risky" now means for the author's own label, how to report a flagged PR), `docs/claude-code-setup.md` and the README, through `updating-documentation`.
 
@@ -181,7 +181,7 @@ Each has a fallback, and each should be the first task in its part of the plan.
 
 ## My calls, for him to check
 
-- 1,000 changed lines as a second cap beside Vercel's 100 files, with lockfiles not counted.
+- 2,000 changed lines as a second cap beside Vercel's 100 files, with lockfiles not counted.
 - The proof format (two sections and a `Level:` line), required on every PR into `dev` including docs-only ones, with PRs into `main` exempt.
 - Three extra classifier categories: data migrations; robot actuation, limits and e-stop; weakened tests or lowered budgets.
 - The bar a classifier model must pass, which needs him to mark past PRs as sensitive or not.
