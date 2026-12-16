@@ -115,10 +115,10 @@ if ! drender "$(jq -c .input "$here/digest-case.json")" "$(jq -c .commits "$here
    ! diff "$tmp/want-digest.md" "$tmp/got-digest.md" >"$tmp/diff" 2>&1; then
   dbad "the three PRs and the commit  $(head -n 1 "$tmp/err" 2>/dev/null) $(head -n 12 "$tmp/diff" 2>/dev/null | tr '\n' ' ')"
 fi
-pr_ro='{"number": 1, "title": "a", "url": "https://github.com/o/r/pull/1", "state": "report-only",
-        "gate": {"tier": "auto", "reasons": [], "signoff": "none", "record": null, "head": "aaaaaaa1"}}'
-pr_ro2='{"number": 2, "title": "b", "url": "https://github.com/o/r/pull/2", "state": "report-only",
-         "gate": {"tier": "owner", "reasons": [{"code": "path", "detail": "x"}], "signoff": "none", "record": null, "head": "aaaaaaa2"}}'
+pr_ro='{"number": 1, "title": "a", "url": "https://github.com/o/r/pull/1",
+        "gate": {"mode": "report-only", "tier": "auto", "reasons": [], "signoff": "none", "record": null, "head": "aaaaaaa1"}}'
+pr_ro2='{"number": 2, "title": "b", "url": "https://github.com/o/r/pull/2",
+         "gate": {"mode": "report-only", "tier": "owner", "reasons": [{"code": "path", "detail": "x"}], "signoff": "none", "record": null, "head": "aaaaaaa2"}}'
 pr_none='{"number": 3, "title": "c", "url": "https://github.com/o/r/pull/3", "gate": null}'
 note='The gate was report-only for every PR here, so none has a sign-off record.'
 dhas "report-only: the note says so once" "[$pr_ro, $pr_ro2]" '[]' "$note"
@@ -133,19 +133,19 @@ dhas "a PR with a missing record: no gate comment" "[$pr_none]" '[]' \
 dhas "an unreadable gate comment" '[{"number": 4, "title": "d", "url": "https://github.com/o/r/pull/4", "gate": null, "state": "unreadable"}]' '[]' \
   '- [#4](https://github.com/o/r/pull/4) `d`: the gate comment can'"'"'t be read'
 dhas "owner tier with no sign-off" '[{"number": 5, "title": "e", "url": "https://github.com/o/r/pull/5",
-  "gate": {"tier": "owner", "reasons": [], "signoff": "none", "record": null, "head": "abc"}}]' '[]' \
+  "gate": {"mode": "enforce", "tier": "owner", "reasons": [], "signoff": "none", "record": null, "head": "abc"}}]' '[]' \
   '- [#5](https://github.com/o/r/pull/5) `e`: needed your sign-off, but none is recorded'
 dhas "owner tier with a dropped sign-off" '[{"number": 5, "title": "e", "url": "https://github.com/o/r/pull/5",
-  "gate": {"tier": "owner", "reasons": [], "signoff": "dropped", "record": null, "head": "abc"}}]' '[]' \
+  "gate": {"mode": "enforce", "tier": "owner", "reasons": [], "signoff": "dropped", "record": null, "head": "abc"}}]' '[]' \
   '- [#5](https://github.com/o/r/pull/5) `e`: needed your sign-off, but none is recorded'
 dhas "blocked tier" '[{"number": 6, "title": "f", "url": "https://github.com/o/r/pull/6",
-  "gate": {"tier": "blocked", "reasons": [], "signoff": "none", "record": null, "head": "abc"}}]' '[]' \
+  "gate": {"mode": "enforce", "tier": "blocked", "reasons": [], "signoff": "none", "record": null, "head": "abc"}}]' '[]' \
   '- [#6](https://github.com/o/r/pull/6) `f`: the gate marked it blocked'
 dhas "a tier the digest doesn't know" '[{"number": 6, "title": "f", "url": "https://github.com/o/r/pull/6",
-  "gate": {"tier": "maybe", "reasons": [], "signoff": "none", "record": null, "head": "abc"}}]' '[]' \
+  "gate": {"mode": "enforce", "tier": "maybe", "reasons": [], "signoff": "none", "record": null, "head": "abc"}}]' '[]' \
   '- [#6](https://github.com/o/r/pull/6) `f`: the gate record has a tier I do not know'
 dhas "a sign-off that stands counts as signed off" '[{"number": 8, "title": "g", "url": "https://github.com/o/r/pull/8",
-  "gate": {"tier": "owner", "reasons": [{"code": "path", "detail": "touches a"}, {"code": "size", "detail": "101 files"}],
+  "gate": {"mode": "enforce", "tier": "owner", "reasons": [{"code": "path", "detail": "touches a"}, {"code": "size", "detail": "101 files"}],
            "signoff": "stands", "record": {"files": {}, "reasons": []}, "head": "ABCDEF0123456"}}]' '[]' \
   '- [#8](https://github.com/o/r/pull/8) `g`: flagged for `path` (`touches a`), `size` (`101 files`); signed off at `ABCDEF0`'
 dhas "a url that isn't a plain https link is left out" '[{"number": 9, "title": "h", "url": "javascript:alert(1)", "gate": null}]' '[]' \
@@ -154,9 +154,23 @@ dn=$((dn + 1)); echo '[{"sha": "cccc3333", "subject": "hotfix"}]' >"$tmp/commits
 jq -r -L "$gdir" -f "$gdir/digest.jq" --slurpfile commits "$tmp/commits-file.json" <<<"[$pr_none]" 2>/dev/null | grep -qxF -- '- `cccc333` `hotfix`' || dbad "a commits list from --slurpfile"
 dhas "the count line says 1 PR and 0 commits" "[$pr_none]" '[]' '1 PR and 0 commits with no PR.'
 dhas "an empty section says None" '[]' '[]' 'None.'
+# The mode in the marker decides: enforce, report-only, or no mode at all.
+pr_mode() { printf '{"number": 7, "title": "i", "url": "https://github.com/o/r/pull/7", "gate": {%s"tier": "auto", "reasons": [], "signoff": "none", "record": null, "head": "abc"}}' "$1"; }
+dhas "mode enforce: merged without you" "[$(pr_mode '"mode": "enforce", ')]" '[]' \
+  '- [#7](https://github.com/o/r/pull/7) `i`: no flags; proof: Verification section of the PR'
+dhas "mode report-only: no gate record" "[$(pr_mode '"mode": "report-only", ')]" '[]' \
+  '- [#7](https://github.com/o/r/pull/7) `i`: the gate was report-only (its rules would have said auto)'
+dhas "no mode: no gate record" "[$(pr_mode '')]" '[]' '- [#7](https://github.com/o/r/pull/7) `i`: the gate comment has no mode'
+dhas "an unknown mode: no gate record" "[$(pr_mode '"mode": "yes", ')]" '[]' '- [#7](https://github.com/o/r/pull/7) `i`: the gate comment has no mode'
+dhas_not "no mode: not merged without you" "[$(pr_mode '')]" '[]' '- [#7](https://github.com/o/r/pull/7) `i`: no flags; proof: Verification section of the PR'
+dhas_not "a signed-off record in report-only mode is not signed off" '[{"number": 7, "title": "i", "url": "https://github.com/o/r/pull/7",
+  "gate": {"mode": "report-only", "tier": "owner", "reasons": [], "signoff": "fresh", "record": null, "head": "abc"}}]' '[]' \
+  '- [#7](https://github.com/o/r/pull/7) `i`: flagged; signed off at `abc`'
+dhas_not "no mode: no report-only note" "[$(pr_mode '')]" '[]' "$note"
+dhas "mode report-only on every PR: the note" "[$(pr_mode '"mode": "report-only", ')]" '[]' "$note"
 # Over the size limit: as many as fit, the commits with no PR first, then a line with the count.
 big=$(jq -c -n '[range(6) | {number: (. + 1), title: ("t" * 200), url: "https://github.com/o/r/pull/1",
-  gate: {tier: "auto", reasons: [], signoff: "none", record: null, head: "abc"}}]')
+  gate: {mode: "enforce", tier: "auto", reasons: [], signoff: "none", record: null, head: "abc"}}]')
 one_commit='[{"sha": "cccc3333cccc3333cccc3333cccc3333cccc3333", "subject": "hotfix"}]'
 full=$(dlen "$big" "$one_commit") || full=0
 got=$(dlen "$big" "$one_commit" --argjson max 1500) || got=99999
@@ -212,7 +226,7 @@ for k in auto flagged dropped fresh; do
   marker_of "$body" >"$tmp/marker.json"
   check "render $k: the marker keeps the tier, reasons, sign-off and record" \
     jq -e --slurpfile o "$fx/outcome-$k.json" \
-      '.v == 1 and .tier == $o[0].tier and .reasons == $o[0].reasons and .signoff == $o[0].signoff and .record == $o[0].record and .head == ""' "$tmp/marker.json"
+      '.v == 1 and .mode == "enforce" and .tier == $o[0].tier and .reasons == $o[0].reasons and .signoff == $o[0].signoff and .record == $o[0].record and .head == ""' "$tmp/marker.json"
   check "render $k: the body is more than the marker" test "$(wc -l <"$body")" -gt 1
 done
 check "render flagged: tells the owner how to sign off" grep -q 'Sign off with `/signoff-agent-pr 7` in Claude Code, or add the `approved` label.' "$tmp/render-flagged.md"
@@ -229,7 +243,7 @@ check "render: the marker carries PR_HEAD_SHA" jq -e '.head == "deadbeef"' <(mar
 "$apply" --render "$fx/outcome-fresh.json" 7 --report-only 'passed (old rules)' >"$tmp/render-ro.md" || true
 check "render report-only: first line is the marker" has_marker_line "$tmp/render-ro.md"
 check "render report-only: the marker keeps the tier and has no record" \
-  jq -e '.tier == "owner" and .signoff == "fresh" and (has("record") and .record == null)' <(marker_of "$tmp/render-ro.md")
+  jq -e '.mode == "report-only" and .tier == "owner" and .signoff == "fresh" and (has("record") and .record == null)' <(marker_of "$tmp/render-ro.md")
 check "render report-only: says what the old gate said" grep -qF 'Report only. The current gate: `passed (old rules)`. The new rules would have: `owner (path)`.' "$tmp/render-ro.md"
 check "render report-only: says the old gate still decides" grep -q 'old gate still decides' "$tmp/render-ro.md"
 check_not "render report-only: has no sign-off instruction" grep -q 'signoff-agent-pr' "$tmp/render-ro.md"
@@ -639,7 +653,7 @@ c=$(new_case)
 run_apply "$c" o/r 7 --report-only 'success' --gate-error 'gather: can'"'"'t read PR #7: HTTP 500 @octocat `x`'
 want_rc "apply gate-error" "$c" 0
 jq -r .body "$c/body.POST.repos_o_r_issues_7_comments" >"$c/comment.md" 2>/dev/null || true
-check "apply gate-error: the first line is a marker with no record" jq -e '(has("record") and .record == null)' <(marker_of "$c/comment.md")
+check "apply gate-error: the first line is a marker with no record" jq -e '.mode == "report-only" and (has("record") and .record == null)' <(marker_of "$c/comment.md")
 check "apply gate-error: says report only, the old gate's result and the error" grep -qF 'Report only. The current gate: `success`. The new gate hit an error and made no decision.' "$c/comment.md"
 check "apply gate-error: shows the message in a code span, mention defused" grep -qF '`gate-error`: `gather' "$c/comment.md"
 check_not "apply gate-error: no raw mention" grep -q '@octocat' "$c/comment.md"

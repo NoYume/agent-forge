@@ -230,7 +230,7 @@ check "report-only, gather fails: a comment says the new gate errored" grep -q '
 check "report-only, gather fails: the comment says what failed" grep -q 'gather' <(comment_text "$c")
 check "report-only, gather fails: the comment has the old result" grep -qF '`success`' <(comment_text "$c")
 check_not "report-only, gather fails: no label call" grep -q 'issues/7/labels' "$c/log"
-check "report-only, gather fails: the marker has no record" jq -e '.record == null' <(comment_text "$c" | marker_of)
+check "report-only, gather fails: the marker has no record, and its mode" jq -e '.record == null and .mode == "report-only"' <(comment_text "$c" | marker_of)
 check "report-only, gather fails: the error is also on stderr" grep -q 'gather' "$c/err"
 
 c=$(new_case)
@@ -440,7 +440,7 @@ jq '.labels = [{name: "approved"}]' "$c/pr.json" >"$c/pr2.json" && mv "$c/pr2.js
 jq -n '[{name: "approved"}]' >"$c/labels.json"
 STUB_CLAUDE=yes run_flow "$c" AGENT_GATE_MODE=enforce GATE_EVENT_ACTION=labeled GATE_EVENT_LABEL=approved GATE_EVENT_SENDER=owner
 want_rc "enforce, the owner signs off a sensitive change" "$c" 0
-check "fresh sign-off: the record is kept in the marker" jq -e '.signoff == "fresh" and .record.reasons == ["sensitive"]' <(comment_text "$c" | marker_of)
+check "fresh sign-off: the record is kept in the marker" jq -e '.mode == "enforce" and .signoff == "fresh" and .record.reasons == ["sensitive"]' <(comment_text "$c" | marker_of)
 check "fresh sign-off: the model was asked once" test "$(claude_calls "$c")" -eq 1
 c=$(new_case); plain_pr "$c"
 jq '.labels = [{name: "approved"}]' "$c/pr.json" >"$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"
@@ -661,8 +661,10 @@ dcheck "every line is a marker, heading, list item, count or None" bash -c '! gr
 
 # Who wrote a gate comment, which is the newest, and what a report-only comment is.
 c=$(dnew)
-for i in 1 2 3 4 5; do dcommit "$c" "$i" "change $i"; dlink "$c" "$i" "$((40 + i))" "change $i"; done
+for i in 1 2 3 4 5 6; do dcommit "$c" "$i" "change $i"; dlink "$c" "$i" "$((40 + i))" "change $i"; done
 dseal "$c"
+printf '%s\n' '<!-- agent-gate {"v":1,"tier":"auto","reasons":[],"signoff":"none","record":null,"head":"6666666"} -->' '' 'Auto: nothing here needs the owner'"'"'s sign-off.' >"$c/no-mode.md"
+bot_comment 9000 'github-actions[bot]' "$c/no-mode.md" | jq -s '.' >"$c/comments.46.json"
 dgate "$c" 41 "$fx/outcome-auto.json" --report-only success --head 1111111
 dgate "$c" 42 "$fx/outcome-auto.json" --head 2222222
 printf '%s\n' '<!-- agent-gate {"v":1,"tier":"auto","reasons":[],"signoff":"none","record":null,"head":"3333333"} -->' '' 'Auto' >"$c/forged-gate.md"
@@ -682,6 +684,7 @@ dcheck "a comment by someone else is no gate record" dline "$c" '- [#43](https:/
 dcheck "a marker that can't be read" dline "$c" "- [#44](https://github.com/o/r/pull/44) \`change 4\`: the gate comment can't be read"
 dcheck "the newest gate comment wins, and a digest comment is not one" dline "$c" '- [#45](https://github.com/o/r/pull/45) `change 5`: no flags; proof: Verification section of the PR'
 dcheck "an enforce-mode auto comment is merged without you" dline "$c" '- [#42](https://github.com/o/r/pull/42) `change 2`: no flags; proof: Verification section of the PR'
+dcheck "a comment from before the mode was recorded" dline "$c" '- [#46](https://github.com/o/r/pull/46) `change 6`: the gate comment has no mode'
 dcheck_not "not every PR is report-only, so no note" dline "$c" 'The gate was report-only for every PR here, so none has a sign-off record.'
 c=$(dnew)
 for i in 1 2; do dcommit "$c" "$i" "change $i"; dlink "$c" "$i" "$((40 + i))" "change $i"; done

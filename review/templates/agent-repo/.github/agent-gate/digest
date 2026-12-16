@@ -108,7 +108,7 @@ while IFS= read -r meta; do
     | $meta + (if $c == null then {gate: null, state: "none"}
                else ($c | marker) as $m
                     | if ($m | type) == "object" and ($m.tier | type) == "string"
-                      then {gate: $m, state: (if ($c | report_only_comment) then "report-only" else "ok" end)}
+                      then {gate: $m, state: "ok"}
                       else {gate: null, state: "unreadable"} end
                end)' "$tmp/comments.json" >>"$tmp/records.jsonl" || die "can't read the gate comment of PR #$n"
 done <"$tmp/pr-lines.jsonl"

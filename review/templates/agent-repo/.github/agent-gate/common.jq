@@ -23,5 +23,3 @@ def marker:
   first_line as $line
   | if ($line | startswith("<!-- agent-gate ") and endswith(" -->"))
     then ($line | .[16:-4] | try fromjson catch null) else null end;
-# apply starts a report-only comment's text, after the marker and a blank line, with "Report only.".
-def report_only_comment: ((.body // "") | split("\n")[2] // "") | startswith("Report only.");

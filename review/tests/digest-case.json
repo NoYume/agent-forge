@@ -1,9 +1,9 @@
 {
   "input": [
     {"number": 12, "title": "fix the retry timer", "url": "https://github.com/o/r/pull/12",
-     "gate": {"v": 1, "tier": "auto", "reasons": [], "signoff": "none", "record": null, "head": "aaaa1111aaaa"}},
+     "gate": {"v": 1, "mode": "enforce", "tier": "auto", "reasons": [], "signoff": "none", "record": null, "head": "aaaa1111aaaa"}},
     {"number": 13, "title": "move the guard", "url": "https://github.com/o/r/pull/13",
-     "gate": {"v": 1, "tier": "owner", "reasons": [{"code": "path", "detail": "touches review/git-guard.sh"}],
+     "gate": {"v": 1, "mode": "enforce", "tier": "owner", "reasons": [{"code": "path", "detail": "touches review/git-guard.sh"}],
               "signoff": "fresh", "record": {"files": {"review/git-guard.sh": "s1 modified -"}, "reasons": ["path"]},
               "head": "bbbb2222bbbb"}},
     {"number": 14, "title": "tidy the readme", "url": "https://github.com/o/r/pull/14", "gate": null}

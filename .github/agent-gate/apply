@@ -96,7 +96,8 @@ fi
 IFS= read -r -d '' render_jq <<'JQ' || true
 include "common";
 def marker:
-  {v: 1, tier, reasons, signoff, record: (if $ro then null else .record end), head: $head}
+  {v: 1, mode: (if $ro then "report-only" else "enforce" end), tier, reasons, signoff,
+     record: (if $ro then null else .record end), head: $head}
   | tojson | gsub("<"; "\\u003c") | gsub(">"; "\\u003e") | gsub("@"; "\\u0040")
   | "<!-- agent-gate \(.) -->";
 def bullets: [.reasons[] | "- \(.code | span): \(.detail | span)"];

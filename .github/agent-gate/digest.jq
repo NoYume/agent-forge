@@ -5,8 +5,9 @@
 # A long commits list can be passed with --slurpfile instead, so it isn't an argument.
 #
 # The input is a list of {number, title, url, gate, state}. gate is the marker object of the PR's newest
-# gate comment, or null. state is "unreadable" for a comment whose marker can't be read, "report-only"
-# for a report-only comment, and absent or anything else otherwise. commits lists the commits that
+# gate comment, or null. state is "unreadable" for a comment whose marker can't be read, and absent
+# or anything else otherwise. Only a marker whose mode is "enforce" can land under the first two
+# headings; "report-only" and a missing mode go under no gate record. commits lists the commits that
 # reached the branch with no merged PR, as {sha, subject}. max is the most characters the comment may
 # have, 65,536 unless given. Titles, reasons and subjects are PR-controlled, so each goes through span.
 include "common";
@@ -21,7 +22,8 @@ def title: .title | if type == "string" and length > 0 then . else "(no title)" 
 def kind:
   if .gate == null then (if .state == "unreadable" then "unreadable" else "none" end)
   elif (.gate | type) != "object" then "unreadable"
-  elif .state == "report-only" then "report-only"
+  elif .gate.mode == "report-only" then "report-only"
+  elif .gate.mode != "enforce" then "no-mode"
   elif .gate.tier == "auto" then "auto"
   elif .gate.tier == "owner" and (.gate.signoff | IN("fresh", "stands")) then "signed"
   elif .gate.tier == "owner" then "owner-unsigned"
@@ -40,6 +42,7 @@ def note:
     elif $k == "unreadable" then "the gate comment can't be read"
     elif $k == "report-only" then
       "the gate was report-only (its rules would have said \(.gate.tier | if IN("auto", "owner", "blocked") then . else "nothing I can read" end))"
+    elif $k == "no-mode" then "the gate comment has no mode"
     elif $k == "owner-unsigned" then "needed your sign-off, but none is recorded"
     elif $k == "blocked" then "the gate marked it blocked"
     else "the gate record has a tier I do not know" end;
