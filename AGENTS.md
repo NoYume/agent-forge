@@ -10,7 +10,7 @@ This repo is the source of my agent setup. `~/.claude` links into the checkout a
 - **Third-party skills** live in `vendor/skills/` at the versions in `vendor/lock.json`. Update one by replacing its folder and its lock entry in the same PR. My own skills, and forks I've edited, live in `skills/`.
 - **What loads where.** `global/` is linked into `~/.claude` and applies to every project. This file and `CLAUDE.md` apply only inside this repo.
 
-The risk gate holds a PR that touches `global/`, `review/`, `scripts/`, `settings/`, `skills/`, `vendor/`, `.github/` or the root instruction files until I add `approved`. `research/`, `evals/` and `README.md` merge after CI and review.
+The risk gate holds a PR that touches `global/`, `review/`, `scripts/`, `settings/`, `skills/`, `vendor/`, `.github/` or the root instruction files until I add `approved`. `research/`, `evals/`, `docs/` and `README.md` merge after CI and review.
 
 ## Documentation targets
 
