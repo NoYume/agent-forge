@@ -1,5 +1,0 @@
-#!/usr/bin/env bash
-# A stand-in for swift in the signoff-agent-pr tests: it logs its arguments to $STUB_DIR/swift.log
-# and exits 0. The real helper needs a Touch ID sensor and a person.
-set -uo pipefail
-printf '%s\n' "$*" >>"$STUB_DIR/swift.log"

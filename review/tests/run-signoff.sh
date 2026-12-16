@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
-# Tests for review/signoff-agent-pr. Nothing here talks to GitHub or needs a fingerprint: gh and
-# swift are the stubs in signoff-cases/bin, and the Touch ID helper is signoff-cases/touchid.
+# Tests for review/signoff-agent-pr. Nothing here talks to GitHub or needs a fingerprint: gh is the
+# stub in signoff-cases/bin. The script runs only when executed, so most tests source it and swap its
+# ask_fingerprint for signoff-cases/touchid. The script has no way to be pointed at another helper, so
+# the tests of the real entry point run a copy that has no touchid.swift next to it: whatever the
+# environment says, it can't reach the real helper, and no prompt can appear.
 # SIGNOFF picks the script under test; the default is the copy in this checkout.
 set -euo pipefail
 
@@ -10,12 +13,14 @@ stub=$here/signoff-cases/bin
 fake=$here/signoff-cases/touchid
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-unset STUB_FAIL FAKE_RC FAKE_MOVE SIGNOFF_TOUCHID
+unset STUB_FAIL FAKE_RC FAKE_MOVE FAKE_CLOSE FAKE_HELPER SIGNOFF_TOUCHID
 
 fail=0; n=0
 bad() { fail=$((fail + 1)); printf 'FAIL  %s\n' "$1"; }
 check() { local name=$1; shift; n=$((n + 1)); "$@" >/dev/null 2>&1 || bad "$name"; }
-check_not() { local name=$1; shift; n=$((n + 1)); if "$@" >/dev/null 2>&1; then bad "$name"; fi; }
+# check_not wants the command to fail with status 1: a status above 1 is an error in the command (a
+# rejected grep pattern, a missing file), and asserts nothing.
+check_not() { local name=$1 r=0; shift; n=$((n + 1)); "$@" >/dev/null 2>&1 || r=$?; (( r == 1 )) || bad "$name (exit $r)"; }
 want_rc() { n=$((n + 1)); (( rc == $3 )) || bad "$1: exit $rc, want $3  $(head -c 300 "$2/err" 2>/dev/null | tr '\n' ' ')"; }
 
 head1=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
@@ -32,7 +37,8 @@ so() {
   local c=$1; shift; local envs=()
   while [[ $1 != -- ]]; do envs+=("$1"); shift; done
   shift; rc=0
-  env PATH="$stub:$PATH" STUB_DIR="$c" SIGNOFF_TOUCHID="$fake" ${envs[@]+"${envs[@]}"} "$script" "$@" >"$c/out" 2>"$c/err" || rc=$?
+  env PATH="$stub:$PATH" STUB_DIR="$c" FAKE_HELPER="$fake" ${envs[@]+"${envs[@]}"} \
+    bash -c 'source "$1" || exit 70; shift; ask_fingerprint() { "$FAKE_HELPER" "$1"; }; main "$@"' _ "$script" "$@" >"$c/out" 2>"$c/err" || rc=$?
 }
 logged() { grep -Fxq -- "$2" "$1/log"; }
 labelled() { grep -q -- '--add-label' "$1/log"; }
@@ -82,7 +88,7 @@ for rc_h in 3 70 127 255; do
   check_not "helper exit $rc_h: no label" labelled "$c"
 done
 c=$(new_world)
-so "$c" SIGNOFF_TOUCHID="$tmp/no-such-helper" -- 12; want_rc "missing helper" "$c" 1
+so "$c" FAKE_HELPER="$tmp/no-such-helper" -- 12; want_rc "missing helper" "$c" 1
 check_not "missing helper: no label" labelled "$c"
 
 # --- the argument: digits or nothing. Anything else is refused before any gh call or helper run.
@@ -131,6 +137,18 @@ check "head moved: the helper was asked" helper_ran "$c"
 check "head moved: stderr says so" grep -qi 'head' "$c/err"
 check "head moved: the head is read again after the helper" test "$(grep -c '^pr view' "$c/log")" -eq 2
 
+# --- the PR is closed while the fingerprint is being given: no label.
+c=$(new_world)
+so "$c" FAKE_CLOSE=1 -- 12; want_rc "closed after the prompt" "$c" 1
+check_not "closed after the prompt: no label" labelled "$c"
+check "closed after the prompt: the helper was asked" helper_ran "$c"
+check "closed after the prompt: stderr says it is no longer open" grep -qi 'no longer open' "$c/err"
+c=$(new_world)
+jq '.state = "MERGED"' "$c/pr.json" >"$c/pr2.json"
+so "$c" -- 12   # pr2.json is served from the second read on
+want_rc "merged after the prompt" "$c" 1
+check_not "merged after the prompt: no label" labelled "$c"
+
 # --- no gate comment: said so, and the sign-off goes on.
 c=$(new_world)
 so "$c" -- 12; want_rc "no gate comment" "$c" 0
@@ -177,7 +195,7 @@ check_not "control characters: none on stdout" grep -q "$(printf '[\001-\010\013
 check "control characters: the rest of the title is kept" grep -q 'there' "$c/out"
 
 # --- a gh call that fails stops the run: exit 1, a message, no label, and no helper before the failure.
-for call in 'repo view' 'pr view 12 --json number' 'issues/12/comments' 'pr view 12 --json headRefOid' 'pr edit'; do
+for call in 'repo view' 'pr view 12 --json number' 'issues/12/comments' 'pr view 12 --json state,headRefOid' 'pr edit'; do
   c=$(new_world)
   so "$c" STUB_FAIL="$call" -- 12; want_rc "failing [$call]" "$c" 1
   check "failing [$call]: stderr says something" test -s "$c/err"
@@ -207,16 +225,44 @@ so "$c" -- 12; want_rc "odd PR answer" "$c" 1
 check_not "odd PR answer: no label" labelled "$c"
 check "odd PR answer: the helper was never run" test ! -e "$c/touchid.log"
 
-# --- the default helper is `swift <real folder of the script>/touchid.swift`, also through a link.
+# --- the real entry point: it takes no helper from the environment and has no sourced hook. It runs
+# as a copy with no touchid.swift beside it (the gate's templates are linked in), so it can't reach
+# the real helper: the run ends at the fingerprint step as a refusal, on macOS and on Linux alike.
 c=$(new_world)
-mkdir "$c/links"; ln -s "$(cd "$(dirname "$script")" && pwd -P)/$(basename "$script")" "$c/links/signoff"
-real=$(cd "$(dirname "$script")" && pwd -P)
-rc=0; env PATH="$stub:$PATH" STUB_DIR="$c" "$c/links/signoff" 12 >"$c/out" 2>"$c/err" || rc=$?
-want_rc "default helper" "$c" 0
-check "default helper: swift runs the helper next to the script" grep -Fxq "$real/touchid.swift Sign off PR #12 in o/r" "$c/swift.log"
-check "default helper: the label is added" logged "$c" 'pr edit 12 --add-label approved'
-rc=0; env PATH="$stub:$PATH" STUB_DIR="$c" SIGNOFF_TOUCHID= "$script" 12 >"$c/out" 2>"$c/err" || rc=$?
-want_rc "empty SIGNOFF_TOUCHID means the default" "$c" 0
+real=$tmp/copy; mkdir -p "$real" "$c/links"
+cp "$script" "$real/signoff-agent-pr"
+ln -s "$(cd "$here/.." && pwd -P)/templates" "$real/templates"
+real=$(cd "$real" && pwd -P)
+ln -s "$real/signoff-agent-pr" "$c/links/signoff"
+mkdir "$c/fakebin"; ln -s "$stub/gh" "$c/fakebin/gh"
+printf '#!/bin/sh\necho swift-was-used >>"$STUB_DIR/swift.log"\nexit 0\n' >"$c/fakebin/swift"; chmod +x "$c/fakebin/swift"
+check "real entry: the copy has no touchid.swift" test ! -e "$real/touchid.swift"
+for entry in "$real/signoff-agent-pr" "$c/links/signoff"; do
+  : >"$c/log"; rm -f "$c/swift.log" "$c/touchid.log"; rc=0
+  env PATH="$c/fakebin:$PATH" STUB_DIR="$c" SIGNOFF_TOUCHID=true FAKE_HELPER="$fake" \
+    "$entry" 12 >"$c/out" 2>"$c/err" || rc=$?
+  want_rc "real entry [$entry]" "$c" 1
+  check_not "real entry [$entry]: no label" labelled "$c"
+  check "real entry [$entry]: it got as far as the PR" grep -q '^pr view 12 ' "$c/log"
+  check "real entry [$entry]: neither SIGNOFF_TOUCHID nor a swift on PATH ran" test ! -e "$c/swift.log"
+  check "real entry [$entry]: the fake helper did not run" test ! -e "$c/touchid.log"
+  check "real entry [$entry]: it says why" grep -q 'swift' "$c/err"
+  if [[ -x /usr/bin/swift ]]; then
+    check "real entry [$entry]: it looks for the helper in the script's real folder" grep -Fq "$real/touchid.swift" "$c/err"
+  fi
+done
+# Sourcing the script runs nothing.
+c=$(new_world)
+rc=0; env PATH="$stub:$PATH" STUB_DIR="$c" bash -c 'source "$1" && echo sourced' _ "$script" >"$c/out" 2>"$c/err" || rc=$?
+want_rc "sourcing" "$c" 0
+check "sourcing: only the echo ran" test "$(cat "$c/out")" = sourced
+check "sourcing: gh was never called" test ! -s "$c/log"
+# The script has no mention of an environment helper.
+check_not "the script reads no SIGNOFF_ variable" grep -q 'SIGNOFF_' "$script"
+# check_not asserts nothing on a grep error: this must be one.
+n=$((n + 1)); out=$( ( check_not "x" grep -q '[' /dev/null ) 2>/dev/null ); [[ $out == FAIL* ]] || bad "check_not passed on a grep error"
+# A control-character class works in this grep (the control-character test below relies on it).
+check "grep takes the control-character range" bash -c 'printf "a\033b" | grep -q "$(printf "[\001-\010\013-\037]")"'
 
 echo "$((n - fail)) of $n signoff checks pass"
 (( fail == 0 ))
