@@ -140,6 +140,45 @@ allow	feature	ls -l ~/agent-forge/review/signoff-agent-pr
 allow	feature	git diff -- review/signoff-agent-pr review/touchid.swift
 allow	feature	git add skills/signoff-agent-pr/SKILL.md
 allow	feature	claude -p "summarize review/signoff-agent-pr"
+# Shell keywords and eval in front of the command, and the exempting flag in the wrong place.
+deny	feature	for pr in 12 13; do review/signoff-agent-pr $pr; done
+deny	feature	while read n; do review/signoff-agent-pr "$n"; done < prs.txt
+deny	feature	until false; do review/signoff-agent-pr 12; done
+deny	feature	if true; then review/signoff-agent-pr 12; fi
+deny	feature	if false; then true; else review/signoff-agent-pr 12; fi
+deny	feature	if false; then true; elif true; then review/signoff-agent-pr 12; fi
+deny	feature	{ review/signoff-agent-pr 12; }
+deny	feature	! review/signoff-agent-pr 12
+deny	feature	eval review/signoff-agent-pr 12
+deny	feature	eval "review/signoff-agent-pr 12"
+deny	feature	eval 'swift review/touchid.swift x'
+deny	feature	if true; then swift review/touchid.swift x; fi
+deny	feature	bash -c 'review/signoff-agent-pr 12' -n
+deny	feature	sh -c 'swift review/touchid.swift x' -n
+deny	feature	bash -n -c 'review/signoff-agent-pr 12'
+deny	feature	bash -nc 'review/signoff-agent-pr 12'
+deny	feature	bash review/signoff-agent-pr 12 -n
+deny	feature	bash -c 'bash -n review/signoff-agent-pr'
+deny	feature	source review/signoff-agent-pr -n
+deny	feature	swift review/touchid.swift -typecheck
+deny	feature	swiftc review/touchid.swift -typecheck
+allow	feature	bash -nx review/signoff-agent-pr
+allow	feature	bash -n -x review/signoff-agent-pr
+allow	feature	swiftc -typecheck -parse-as-library review/touchid.swift
+# A name split by quotes or a backslash is still the name; a redirect in front doesn't hide it.
+deny	feature	review/signoff-"agent"-pr 12
+deny	feature	review/sign\off-agent-pr 12
+deny	feature	swift review/touch''id.swift x
+deny	feature	>/dev/null review/signoff-agent-pr 12
+deny	feature	> /dev/null review/signoff-agent-pr 12
+deny	feature	2>&1 review/signoff-agent-pr 12
+# Looking a name up, or saying it, is not running it; a slash command in one command is not another's prompt.
+allow	feature	command -v signoff-agent-pr
+allow	feature	type signoff-agent-pr
+allow	feature	which signoff-agent-pr
+allow	feature	echo "see /signoff-agent-pr"; claude -p "hello"
+allow	feature	echo "see /signoff-agent-pr" && claude --print "hello"
+deny	feature	echo '/signoff-agent-pr 12' | claude --print
 allow	feature	git commit -m "feat(gate): add the signoff-agent-pr command with touch id"
 allow	feature	git commit -m "fix(gate): a (signoff-agent-pr) fix; signoff-agent-pr again"
 allow	feature	echo "review/signoff-agent-pr; swift review/touchid.swift"

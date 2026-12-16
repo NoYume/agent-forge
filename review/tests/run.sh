@@ -38,5 +38,36 @@ while IFS=$'\t' read -r want state cmd; do
   fi
 done < "$here/cases.tsv"
 
+# The sign-off rule's cost and its failure mode. verdict <command> [PATH]: allow or deny.
+verdict() {
+  local out
+  out=$(jq -n --arg c "$1" --arg d "$tmp/feature" '{tool_input: {command: $c}, cwd: $d}' |
+    PATH=${2:-$PATH} GIT_GUARD_OVERRIDES="$tmp/overrides" "$guard")
+  if [[ $(jq -r '.hookSpecificOutput.permissionDecision // empty' <<<"$out" 2>/dev/null) == deny ]]; then echo deny; else echo allow; fi
+}
+expect() { # expect <name> <want> <got>
+  n=$((n + 1))
+  if [[ $3 != "$2" ]]; then fail=$((fail + 1)); printf 'FAIL  %s: want %s, got %s\n' "$1" "$2" "$3"; fi
+}
+# A long command that names neither file is not looked at by the sign-off rule: well under a second.
+long=$(head -c 200000 /dev/zero | tr '\0' 'a')
+start=$(date +%s)
+got=$(verdict "echo $long")
+elapsed=$(( $(date +%s) - start ))
+expect "a 200KB command is allowed" allow "$got"
+n=$((n + 1)); (( elapsed <= 1 )) || { fail=$((fail + 1)); printf 'FAIL  a 200KB command took %ss\n' "$elapsed"; }
+# One that names the script and is too long to check is denied, not left to the hook's timeout.
+start=$(date +%s)
+got=$(verdict "echo $long; review/signoff-agent-pr 12")
+elapsed=$(( $(date +%s) - start ))
+expect "a 200KB command naming the script is denied" deny "$got"
+n=$((n + 1)); (( elapsed <= 2 )) || { fail=$((fail + 1)); printf 'FAIL  a 200KB command naming the script took %ss\n' "$elapsed"; }
+# Without awk the rule can't read the command: one that names the files is denied, others pass.
+mkdir "$tmp/noawk"
+for tool in bash jq grep git tr sed cat dirname; do ln -s "$(command -v "$tool")" "$tmp/noawk/$tool"; done
+expect "no awk: running the script is denied" deny "$(verdict 'review/signoff-agent-pr 12' "$tmp/noawk")"
+expect "no awk: naming the script is denied too" deny "$(verdict 'git add review/signoff-agent-pr' "$tmp/noawk")"
+expect "no awk: a command that names neither is allowed" allow "$(verdict 'git status' "$tmp/noawk")"
+
 echo "$((n - fail)) of $n guard cases pass"
 (( fail == 0 ))

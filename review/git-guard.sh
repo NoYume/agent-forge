@@ -79,60 +79,99 @@ if has "${w}agent-automerge[\"']?([[:space:]]+-[^[:space:];&|]*)*[[:space:]]+[\"
   deny "Only the user resumes auto-merge ('agent-automerge resume'). Pausing is allowed: 'agent-automerge pause'."
 fi
 # The sign-off script and its Touch ID helper are the user's: the script adds the `approved` label
-# after a fingerprint. This denies running either, by its name or through a shell, `env`, `xargs`,
-# `swift`, or a nested `claude -p` whose prompt is the slash command, not naming the files. The
-# command is cut into simple commands at ; & | ( ) and backticks outside quotes (and at $( and
-# backticks inside double quotes); a name inside a quoted string that is not run is not caught.
-# The fingerprint covers what no pattern can.
+# after a fingerprint. This denies running either, by its name or through a shell, `eval`, `env`,
+# `xargs`, a loop or an `if`, `swift`, or a nested `claude -p` whose prompt is the slash command,
+# not naming the files. It looks only at a command that names one of the files (quotes and
+# backslashes inside the name are ignored). The command is cut into simple commands at ; & | ( )
+# and backticks outside quotes (and at $( and backticks inside double quotes). A name inside a
+# quoted string that is not run is not caught, nor one built at run time or by a glob. The
+# fingerprint covers what no pattern can. Where the command can't be cut (no awk) or is too long to
+# check in the hook's time, it is denied.
+signoff_max=50000
+# One simple command per line, and a line of \001PIPE where a | was. Each is written as soon as it
+# is cut, so a long word costs a pass over it, not a copy per character.
 simple_commands() {
   printf '%s' "$cmd" | awk 'BEGIN { RS = "\001" } {
-    s = $0; n = length(s); q = ""; out = ""
+    s = $0; n = length(s); q = ""; st = 1
     for (i = 1; i <= n; i++) {
       c = substr(s, i, 1)
-      if (c == "\\" && q != "\047") { out = out c substr(s, i + 1, 1); i++; continue }
-      if (q == "\047") { if (c == "\047") q = ""; out = out c; continue }
+      if (c == "\\" && q != "\047") { i++; continue }
+      if (q == "\047") { if (c == "\047") q = ""; continue }
       if (q == "\"") {
-        if (c == "\"") { q = ""; out = out c }
-        else if (substr(s, i, 2) == "$(") { out = out "\n"; i++ }
-        else if (c == "`") out = out "\n"
-        else out = out c
+        if (c == "\"") q = ""
+        else if (substr(s, i, 2) == "$(") { print substr(s, st, i - st); i++; st = i + 1 }
+        else if (c == "`") { print substr(s, st, i - st); st = i + 1 }
         continue
       }
-      if (c == "\047" || c == "\"") { q = c; out = out c; continue }
-      if (c ~ /[;&|()`]/) { out = out "\n"; continue }
-      out = out c
+      if (c == "\047" || c == "\"") { q = c; continue }
+      if (c ~ /[;&|()`]/) {
+        print substr(s, st, i - st)
+        if (c == "|") print "\001PIPE"
+        st = i + 1
+      }
     }
-    print out
-  }'
+    print substr(s, st)
+  }' 2>/dev/null
+}
+# The leading option words of a command (those before the first word that is not one), padded with
+# spaces. -n and -typecheck count only there.
+lead_options() {
+  lead=' '
+  local w
+  for w in "$@"; do
+    [[ $w == -* ]] || break
+    lead+="$w "
+  done
 }
 runs_signoff() {
-  local seg words i w base rest
+  local segs seg prev='' piped=0 words i w base lead names='(signoff-agent-pr|touchid\.swift)([^[:alnum:]_-]|$)'
+  segs=$(simple_commands) || return 0
   while IFS= read -r seg; do
+    if [[ $seg == $'\001PIPE' ]]; then piped=1; continue; fi
+    seg=${seg//[\"\'\\]/}
+    [[ $seg == *[![:space:]]* ]] || continue
     read -ra words <<<"$seg"
     i=0
     while (( i < ${#words[@]} )); do
-      w=${words[i]#[\"\']}
+      w=${words[i]}
       case $w in
-        *=*|-*|[0-9]*|env|exec|command|nohup|time|nice|sudo|xargs|builtin|timeout|xcrun) i=$((i + 1)) ;;
+        command) [[ ${words[i + 1]:-} == -[vV] ]] && continue 2; i=$((i + 1)) ;;
+        '>'|'>>'|'<') i=$((i + 2)) ;;
+        *=*|-*|[0-9]*|'>'*|'<'*|'{'|'!'|do|then|else|elif|if|while|until|env|exec|nohup|time|nice|sudo|xargs|builtin|timeout|xcrun) i=$((i + 1)) ;;
         *) break ;;
       esac
     done
-    (( i < ${#words[@]} )) || continue
-    base=${words[i]#[\"\']}; base=${base%[\"\']}; base=${base##*/}
-    rest=" ${words[*]:i+1} "
-    case $base in
-      signoff-agent-pr) return 0 ;;
-      swift*) [[ $rest =~ touchid\.swift([^[:alnum:]_-]|$) && $rest != *" -typecheck "* ]] && return 0 ;;
-      bash|sh|zsh|dash|ksh|source|\.)
-        [[ $rest =~ (signoff-agent-pr|touchid\.swift)([^[:alnum:]_-]|$) && $rest != *" -n "* ]] && return 0 ;;
-      claude)
-        [[ $rest == *" -p "* || $rest == *" --print "* ]] && [[ $cmd =~ (^|[[:space:]\"\'])/signoff-agent-pr([^[:alnum:]_-]|$) ]] && return 0 ;;
-    esac
-  done < <(simple_commands)
+    if (( i < ${#words[@]} )); then
+      base=${words[i]##*/}
+      lead_options "${words[@]:i+1}"
+      local rest=" ${words[*]:i+1} "
+      case $base in
+        signoff-agent-pr) return 0 ;;
+        swift*) [[ $rest =~ touchid\.swift([^[:alnum:]_-]|$) && $lead != *" -typecheck "* ]] && return 0 ;;
+        source|.|eval) [[ $rest =~ $names ]] && return 0 ;;
+        bash|sh|zsh|dash|ksh)
+          # -n alone is a syntax check; with -c the string runs, wherever the -n stands.
+          if [[ $rest =~ $names ]]; then
+            [[ $lead =~ [[:space:]]-[a-zA-Z]*n[a-zA-Z]*[[:space:]] && ! $lead =~ [[:space:]]-[a-zA-Z]*c[a-zA-Z]*[[:space:]] ]] || return 0
+          fi ;;
+        claude)
+          if [[ $rest == *" -p "* || $rest == *" --print "* ]]; then
+            [[ $seg =~ (^|[[:space:]])/signoff-agent-pr([^[:alnum:]_-]|$) ]] && return 0
+            (( piped )) && [[ $prev =~ (^|[[:space:]])/signoff-agent-pr([^[:alnum:]_-]|$) ]] && return 0
+          fi ;;
+      esac
+    fi
+    prev=$seg piped=0
+  done <<<"$segs"
   return 1
 }
-if runs_signoff; then
-  deny "Signing off a PR is the user's: '/signoff-agent-pr' asks for a fingerprint, then adds 'approved'. Leave the PR waiting and tell the user."
+if grep -Eq -- "signoff-agent-pr|touchid\.swift" < <(tr -d "\"'\\\\" <<<"$cmd"); then
+  if (( ${#cmd} > signoff_max )); then
+    deny "This command names the sign-off script or its helper and is too long to check. Signing off a PR is the user's."
+  fi
+  if runs_signoff; then
+    deny "Signing off a PR is the user's: '/signoff-agent-pr' asks for a fingerprint, then adds 'approved'. Leave the PR waiting and tell the user."
+  fi
 fi
 # The gate's two repo variables are the user's to change. Reading them is fine. A variable's
 # name is not case-sensitive, so neither is this match.
