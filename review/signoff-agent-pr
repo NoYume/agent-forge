@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# signoff-agent-pr: sign off a flagged PR from the terminal. Only the user runs this: the git guard
+# refuses it to an agent, and the Touch ID prompt is the check that holds when nothing else does.
+#
+#   signoff-agent-pr [<pr number>]
+#
+# Run it from inside the repo. It shows the PR (repo, number, title, head commit and the reasons in
+# the gate's comment), asks for a fingerprint, reads the PR's head again, and only if it is still
+# the one shown adds the `approved` label. A PR that isn't open is refused before the prompt.
+# The helper asking for the fingerprint is `swift <this folder>/touchid.swift`; SIGNOFF_TOUCHID names
+# another command (the tests use a fake). The helper exits 0 when the user approved, 2 when there is
+# no Touch ID, anything else is a refusal.
+# Exit status: 0 signed off, 1 refused or failed, 2 no Touch ID. Any failed call is exit 1.
+
+set -uo pipefail
+
+die() { printf 'signoff-agent-pr: %s\n' "$*" >&2; exit 1; }
+
+# The script's own folder, through any links to it.
+src=${BASH_SOURCE[0]}
+while [[ -L $src ]]; do
+  target=$(readlink "$src")
+  if [[ $target == /* ]]; then src=$target; else src=$(dirname "$src")/$target; fi
+done
+dir=$(cd "$(dirname "$src")" && pwd -P)
+gate_dir=$dir/templates/agent-repo/.github/agent-gate
+
+# The argument is checked before anything else runs.
+(( $# <= 1 )) || die "usage: signoff-agent-pr [<pr number>]"
+arg=${1:-}
+[[ -z $arg || $arg =~ ^[0-9]+$ ]] || die "the PR must be a number"
+
+if [[ -n ${SIGNOFF_TOUCHID:-} ]]; then read -ra helper <<<"$SIGNOFF_TOUCHID"; else helper=(swift "$dir/touchid.swift"); fi
+command -v jq >/dev/null || die "jq is not installed"
+command -v gh >/dev/null || die "gh is not installed"
+[[ -f $gate_dir/common.jq ]] || die "can't find the gate's common.jq in $gate_dir"
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+# gh's own error text is shown only when a call fails, as the first line of the message.
+gh_fail() { die "can't $1: $(head -n 1 "$tmp/err")"; }
+
+repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner 2>"$tmp/err") || gh_fail "read the repo"
+[[ $repo =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "the repo name '$repo' looks wrong"
+
+if [[ -n $arg ]]; then
+  gh pr view "$arg" --json number,title,state,headRefOid >"$tmp/pr.json" 2>"$tmp/err" || gh_fail "read PR #$arg"
+else
+  gh pr view --json number,title,state,headRefOid >"$tmp/pr.json" 2>"$tmp/err" || gh_fail "read the current PR"
+fi
+jq -e '(.number | type == "number" and . > 0 and . == floor) and (.title | type == "string")
+       and (.state | type == "string") and (.headRefOid | type == "string" and test("^[0-9a-fA-F]{40}$"))' \
+  "$tmp/pr.json" >/dev/null 2>&1 || die "the PR has an unexpected shape"
+n=$(jq -r .number "$tmp/pr.json")
+head=$(jq -r .headRefOid "$tmp/pr.json")
+[[ $(jq -r .state "$tmp/pr.json") == OPEN ]] || die "PR #$n is not open"
+
+gh api "repos/$repo/issues/$n/comments" --paginate >"$tmp/pages" 2>"$tmp/err" || gh_fail "read the comments of PR #$n"
+jq -s -e 'add // [] | select(type == "array")' "$tmp/pages" >"$tmp/comments.json" 2>/dev/null \
+  || die "the comments of PR #$n are not a list"
+
+# The PR's text is untrusted: tidy (from the gate's common.jq) takes control characters out.
+title=$(jq -r -L "$gate_dir" 'include "common"; .title | tidy | .[:200]' "$tmp/pr.json") || die "can't read the title"
+gate=$(jq -r -L "$gate_dir" --arg head "$head" 'include "common";
+  def short: tostring | tidy | .[:200];
+  gate_comments as $g
+  | if ($g | length) == 0 then "Gate:   no gate comment on this PR"
+    else ($g[-1] | marker) as $m
+      | if ($m | type) != "object" or ($m.tier | type) != "string" then "Gate:   the gate comment is unreadable"
+        else "Gate:   \($m.tier | short)"
+          + (if $m.head == $head then "" else " (the comment is about another commit, \($m.head | short))" end),
+          ((if ($m.reasons | type) == "array" then $m.reasons else [] end)[]
+           | if type == "object" then "  - \(.code // "?" | short): \(.detail // "" | short)" else "  - \(short)" end)
+        end
+    end' "$tmp/comments.json") || die "can't read the gate comment"
+
+printf 'Repo:   %s\nPR:     #%s\nTitle:  %s\nHead:   %s\n%s\n' "$repo" "$n" "$title" "$head" "$gate"
+
+hrc=0
+"${helper[@]}" "Sign off PR #$n in $repo" || hrc=$?
+case $hrc in
+  0) ;;
+  2) echo "signoff-agent-pr: Touch ID is not available. Add the 'approved' label to PR #$n on GitHub instead." >&2; exit 2 ;;
+  *) die "not signed off: no fingerprint (the helper exited $hrc)" ;;
+esac
+
+# The head may have moved while the prompt was up. The label belongs to the commit that was shown.
+now=$(gh pr view "$n" --json headRefOid --jq .headRefOid 2>"$tmp/err") || gh_fail "read PR #$n again"
+[[ $now == "$head" ]] || die "not signed off: the head of PR #$n moved from $head to $now. Look at it again and rerun"
+
+gh pr edit "$n" --add-label approved >/dev/null 2>"$tmp/err" || gh_fail "add the label to PR #$n"
+echo "Signed off PR #$n in $repo: the 'approved' label is on."

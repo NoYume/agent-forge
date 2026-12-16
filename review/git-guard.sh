@@ -9,6 +9,7 @@
 #   - No ruleset, branch protection or repo settings changes; no skipping git hooks.
 #   - `agent-automerge resume` and changes to the gate's variables (AGENT_AUTOMERGE,
 #     AGENT_GATE_MODE) are the user's; Claude may pause with `agent-automerge pause`.
+#   - Running `signoff-agent-pr` or its Touch ID helper `touchid.swift` is the user's.
 # Commits and pushes, in every repo (linked worktrees count as their main repo):
 #   - Claude commits on its own branches, never on main, master or dev. The first commit of
 #     a brand-new repo is the exception.
@@ -76,6 +77,62 @@ fi
 # `resume` (after the script's name and any flags, in one simple command), not naming the file.
 if has "${w}agent-automerge[\"']?([[:space:]]+-[^[:space:];&|]*)*[[:space:]]+[\"']?resume([^[:alnum:]_-]|$)"; then
   deny "Only the user resumes auto-merge ('agent-automerge resume'). Pausing is allowed: 'agent-automerge pause'."
+fi
+# The sign-off script and its Touch ID helper are the user's: the script adds the `approved` label
+# after a fingerprint. This denies running either, by its name or through a shell, `env`, `xargs`,
+# `swift`, or a nested `claude -p` whose prompt is the slash command, not naming the files. The
+# command is cut into simple commands at ; & | ( ) and backticks outside quotes (and at $( and
+# backticks inside double quotes); a name inside a quoted string that is not run is not caught.
+# The fingerprint covers what no pattern can.
+simple_commands() {
+  printf '%s' "$cmd" | awk 'BEGIN { RS = "\001" } {
+    s = $0; n = length(s); q = ""; out = ""
+    for (i = 1; i <= n; i++) {
+      c = substr(s, i, 1)
+      if (c == "\\" && q != "\047") { out = out c substr(s, i + 1, 1); i++; continue }
+      if (q == "\047") { if (c == "\047") q = ""; out = out c; continue }
+      if (q == "\"") {
+        if (c == "\"") { q = ""; out = out c }
+        else if (substr(s, i, 2) == "$(") { out = out "\n"; i++ }
+        else if (c == "`") out = out "\n"
+        else out = out c
+        continue
+      }
+      if (c == "\047" || c == "\"") { q = c; out = out c; continue }
+      if (c ~ /[;&|()`]/) { out = out "\n"; continue }
+      out = out c
+    }
+    print out
+  }'
+}
+runs_signoff() {
+  local seg words i w base rest
+  while IFS= read -r seg; do
+    read -ra words <<<"$seg"
+    i=0
+    while (( i < ${#words[@]} )); do
+      w=${words[i]#[\"\']}
+      case $w in
+        *=*|-*|[0-9]*|env|exec|command|nohup|time|nice|sudo|xargs|builtin|timeout|xcrun) i=$((i + 1)) ;;
+        *) break ;;
+      esac
+    done
+    (( i < ${#words[@]} )) || continue
+    base=${words[i]#[\"\']}; base=${base%[\"\']}; base=${base##*/}
+    rest=" ${words[*]:i+1} "
+    case $base in
+      signoff-agent-pr) return 0 ;;
+      swift*) [[ $rest =~ touchid\.swift([^[:alnum:]_-]|$) && $rest != *" -typecheck "* ]] && return 0 ;;
+      bash|sh|zsh|dash|ksh|source|\.)
+        [[ $rest =~ (signoff-agent-pr|touchid\.swift)([^[:alnum:]_-]|$) && $rest != *" -n "* ]] && return 0 ;;
+      claude)
+        [[ $rest == *" -p "* || $rest == *" --print "* ]] && [[ $cmd =~ (^|[[:space:]\"\'])/signoff-agent-pr([^[:alnum:]_-]|$) ]] && return 0 ;;
+    esac
+  done < <(simple_commands)
+  return 1
+}
+if runs_signoff; then
+  deny "Signing off a PR is the user's: '/signoff-agent-pr' asks for a fingerprint, then adds 'approved'. Leave the PR waiting and tell the user."
 fi
 # The gate's two repo variables are the user's to change. Reading them is fine. A variable's
 # name is not case-sensitive, so neither is this match.

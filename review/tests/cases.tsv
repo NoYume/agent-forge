@@ -86,3 +86,61 @@ allow	feature	gh variable get "AGENT_AUTOMERGE" -R o/r
 deny	feature	id=$(gh api repos/o/r/labels/needs-review --jq .node_id); gh api graphql -f query="mutation{deleteLabel(input:{id:\"$id\"}){clientMutationId}}"
 deny	feature	gh api graphql -f query='mutation { deleteLabel(input: {id: "LA_x"}) { clientMutationId } }'
 deny	feature	curl -s -H "Authorization: bearer x" -d '{"query":"mutation{deleteLabel(input:{id:\"LA_x\"}){clientMutationId}}"}' https://api.github.com/graphql
+# The sign-off script and the Touch ID helper are the user's. Running either is denied, in any form;
+# naming them in a command that doesn't run them is not.
+deny	feature	~/agent-forge/review/signoff-agent-pr 12
+deny	feature	bash review/signoff-agent-pr
+deny	feature	swift review/touchid.swift "x"
+deny	feature	sh review/signoff-agent-pr 12
+deny	feature	zsh review/signoff-agent-pr
+deny	feature	bash -x review/signoff-agent-pr 12
+deny	feature	./signoff-agent-pr 12
+deny	feature	cd review && ./signoff-agent-pr
+deny	feature	source review/signoff-agent-pr
+deny	feature	. review/signoff-agent-pr 12
+deny	feature	env X=1 signoff-agent-pr 12
+deny	feature	env -i PATH=/usr/bin signoff-agent-pr
+deny	feature	X=1 review/signoff-agent-pr 12
+deny	feature	signoff-agent-pr
+deny	feature	/Users/daniel/agent-forge/review/signoff-agent-pr 12
+deny	feature	"/Users/daniel/agent-forge/review/signoff-agent-pr" 12
+deny	feature	exec review/signoff-agent-pr 12
+deny	feature	echo 12 | xargs review/signoff-agent-pr
+deny	feature	echo $(review/signoff-agent-pr 12)
+deny	feature	echo "$(review/signoff-agent-pr 12)"
+deny	feature	echo "x `review/signoff-agent-pr 12`"
+deny	feature	echo 'a;b'; review/signoff-agent-pr 12
+deny	feature	echo go; review/signoff-agent-pr 12
+deny	feature	bash -c 'review/signoff-agent-pr 12'
+deny	feature	sh -c "cd review && ./signoff-agent-pr 12"
+deny	feature	SIGNOFF_TOUCHID=true review/signoff-agent-pr 12
+deny	feature	swift /Users/daniel/agent-forge/review/touchid.swift x
+deny	feature	swift ./touchid.swift x
+deny	feature	cd review && swift touchid.swift x
+deny	feature	swift -- review/touchid.swift
+deny	feature	swift "$HOME/agent-forge/review/touchid.swift" x
+deny	feature	xcrun swift review/touchid.swift x
+deny	feature	swiftc review/touchid.swift -o /tmp/touchid && /tmp/touchid
+deny	feature	swiftc -typecheck review/touchid.swift; swift review/touchid.swift
+deny	feature	bash -c 'swift review/touchid.swift x'
+deny	feature	claude -p "/signoff-agent-pr 12"
+deny	feature	claude --print '/signoff-agent-pr'
+deny	feature	claude --model haiku -p "run /signoff-agent-pr 12 now"
+deny	feature	echo '/signoff-agent-pr 12' | claude -p
+allow	feature	gh pr view 12 --json labels
+allow	feature	git add review/signoff-agent-pr
+allow	feature	bash -n review/signoff-agent-pr
+allow	feature	shellcheck review/signoff-agent-pr
+allow	feature	git add review/touchid.swift
+allow	feature	swiftc -typecheck review/touchid.swift
+allow	feature	review/tests/run-signoff.sh
+allow	feature	cat review/signoff-agent-pr
+allow	feature	grep -n touchid review/signoff-agent-pr
+allow	feature	ls -l ~/agent-forge/review/signoff-agent-pr
+allow	feature	git diff -- review/signoff-agent-pr review/touchid.swift
+allow	feature	git add skills/signoff-agent-pr/SKILL.md
+allow	feature	claude -p "summarize review/signoff-agent-pr"
+allow	feature	git commit -m "feat(gate): add the signoff-agent-pr command with touch id"
+allow	feature	git commit -m "fix(gate): a (signoff-agent-pr) fix; signoff-agent-pr again"
+allow	feature	echo "review/signoff-agent-pr; swift review/touchid.swift"
+allow	feature	claude -p "what does the signoff-agent-pr skill do"
