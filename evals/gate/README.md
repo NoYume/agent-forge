@@ -15,7 +15,7 @@ Make one with `review/gate-replay <owner/repo> [--limit N] [--classify <model>]`
 
 - **PR**: the PR number.
 - **title**: the PR title. A `|` in it is shown as `/`.
-- **old**: what the old gate did. `held` if the PR still has the `needs-review` label, else `passed`. The old gate adds that label when it holds a PR. If the label was taken off later, the PR shows `passed`.
+- **old**: what the old gate did. `held` if the PR's labels include `needs-review` or `approved`, else `passed`. The old gate held a PR by failing its check until you added `approved`, and the `needs-review` label it added is often gone by merge time.
 - **new**: the tier the new rules give. `auto` merges without you. `owner` waits for your sign-off. `blocked` is for a PR with no proof, which the replay never shows (see Proof).
 - **reasons**: why the new tier is `owner`. Empty for `auto`. The codes are `path` (a protected path), `size`, `deleted-tests`, `sensitive` (the classifier said yes), `classifier-failed` (no usable answer) and `gate-error` (facts the gate could not trust).
 - **proof**: `yes` if the PR's real body has a `## Verification` section with a `Level:` line and a `## How to undo` section, else `no`.

@@ -2,9 +2,9 @@ Replay of NoYume/agent-forge: merged PRs into dev, newest first, judged as new a
 
 | PR | title | old | new | reasons | proof | classifier | sensitive? |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| #4 | doc(research): correct what the retry note says about the review prompt | passed | auto |  | no | no: The only change is to the research note `research/notes/retry-2026-12-15.md`, a Markdown document that discusses PR review practices and touches none of the sensitive categories: no code, billing, user data, security code, credentials, migrations, robot control, or test budgets. |  |
-| #3 | chore(settings): remove the ponytail marketplace | passed | owner | path | no | not asked |  |
-| #2 | doc(setup): move the setup description into agent-forge and update it | passed | owner | path | no | not asked |  |
-| #1 | doc(research): add the research notes behind the setup design | passed | owner | size | no | not asked |  |
+| #4 | doc(research): correct what the retry note says about the review prompt | passed | auto |  | no | no: `research/notes/retry-2026-12-15.md` is a research note whose edit rewords one bullet about PR-text trust in the review gate, and it changes no code, permissions, auth, secrets, data, schema, robot limits, or tests. |  |
+| #3 | chore(settings): remove the ponytail marketplace | held | owner | path | no | not asked |  |
+| #2 | doc(setup): move the setup description into agent-forge and update it | held | owner | path | no | not asked |  |
+| #1 | doc(research): add the research notes behind the setup design | held | owner | size | no | not asked |  |
 
-Totals: 4 PRs, 0 old held, 1 new auto, 3 new flagged, 0 new blocked. 4 had no proof in the real body.
+Totals: 4 PRs, 3 old held, 1 new auto, 3 new flagged, 0 new blocked. 4 had no proof in the real body.

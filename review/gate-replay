@@ -41,6 +41,7 @@ trap 'rm -rf "$tmp"' EXIT
 # The proof body from the test runner's defaults.
 stock_body=$'## Verification\nRan the tests.\nLevel: unit\n\n## How to undo\nRevert the commit.\n'
 max_input=200000
+call_timeout=${GATE_REPLAY_TIMEOUT:-120}  # seconds per model call; the variable is for testing
 
 default_branch=$(gh api "repos/$repo" --jq .default_branch) || die "can't read $repo from GitHub"
 [[ -n $default_branch ]] || die "$repo has no default branch"
@@ -65,18 +66,33 @@ cell() { tr '\r\n|' '  /' | sed -e 's/  */ /g' -e 's/^ //' -e 's/ $//'; }
 
 # The model's answer as {"answer", "reason"} on stdout. Anything wrong is answer "error".
 classify() {
-  local paths=$1 input out
+  local paths=$1 input out call watchdog rc
   input=$(jq -r -f "$GATE/classify-input.jq" --argjson paths "$paths" "$tmp/files.json") || { error_answer "can't build the classifier input"; return; }
   if (( $(printf '%s' "$input" | jq -R -s 'length') > max_input )); then
     error_answer "diff too large to classify"; return
   fi
   # Run from an empty folder so no project CLAUDE.md is read. No tools and no MCP servers.
   { cat "$GATE/classify-prompt.md"; printf '%s\n' "$input"; } >"$tmp/prompt.txt"
-  if ! out=$(cd "$tmp/empty" && claude -p --model "$model" --tools "" --disallowedTools "mcp__*" \
-        --no-session-persistence --output-format json \
-        --json-schema "$(cat "$GATE/classify-schema.json")" <"$tmp/prompt.txt" 2>"$tmp/claude-err"); then
+  # macOS has no timeout command, so a background watchdog kills a call that runs too long.
+  rm -f "$tmp/timed-out"
+  ( cd "$tmp/empty" && exec claude -p --model "$model" --tools "" --disallowedTools "mcp__*" \
+      --no-session-persistence --output-format json \
+      --json-schema "$(cat "$GATE/classify-schema.json")" <"$tmp/prompt.txt" >"$tmp/claude-out" 2>"$tmp/claude-err" ) &
+  call=$!
+  ( sleep "$call_timeout"; : >"$tmp/timed-out"; kill "$call" 2>/dev/null ) >/dev/null 2>&1 &
+  watchdog=$!
+  rc=0
+  wait "$call" || rc=$?
+  kill "$watchdog" 2>/dev/null || true
+  pkill -P "$watchdog" 2>/dev/null || true
+  wait "$watchdog" 2>/dev/null || true
+  if [[ -e $tmp/timed-out ]]; then
+    error_answer "classifier timed out"; return
+  fi
+  if (( rc != 0 )); then
     error_answer "the model call failed: $(head -n 1 "$tmp/claude-err")"; return
   fi
+  out=$(cat "$tmp/claude-out")
   jq -c -e '
     select(.is_error != true and (.structured_output | type) == "object")
     | .structured_output
@@ -137,7 +153,7 @@ for n in $(jq -r '.[].number' "$tmp/prs-sorted.json"); do
   tier=$(jq -r '.tier' "$tmp/outcome.json")
   reasons=$(jq -r '[.reasons[].code] | unique | join(", ")' "$tmp/outcome.json")
   old=passed
-  if jq -e 'any(.labels[]; .name == "needs-review")' "$tmp/pr.json" >/dev/null; then old=held; fi
+  if jq -e 'any(.labels[]; .name == "needs-review" or .name == "approved")' "$tmp/pr.json" >/dev/null; then old=held; fi
 
   total=$((total + 1))
   [[ $old != held ]] || held=$((held + 1))
