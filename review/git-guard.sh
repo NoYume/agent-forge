@@ -119,12 +119,12 @@ simple_commands() {
   }' 2>/dev/null
 }
 # The leading option words of a command (those before the first word that is not one), padded with
-# spaces. -n and -typecheck count only there.
+# spaces. -n and -typecheck count only there. A word starting with + is one too: `bash -n +n` runs.
 lead_options() {
   lead=' '
   local w
   for w in "$@"; do
-    [[ $w == -* ]] || break
+    [[ $w == -* || $w == +* ]] || break
     lead+="$w "
   done
 }
@@ -144,7 +144,14 @@ runs_signoff() {
         command) [[ ${words[i + 1]:-} == -[vV] ]] && continue 2; i=$((i + 1)) ;;
         '>'|'>>'|'<') i=$((i + 2)) ;;
         *=*|-*|[0-9]*|'>'*|'<'*|'{'|'!'|do|then|else|elif|if|while|until|env|exec|nohup|time|nice|sudo|xargs|builtin|timeout|xcrun) i=$((i + 1)) ;;
-        *) break ;;
+        *)
+          # A wrapper by its path (/usr/bin/env) is still a wrapper.
+          if [[ $w != *=* ]]; then
+            case ${w##*/} in
+              do|then|else|elif|if|while|until|env|exec|nohup|time|nice|sudo|xargs|builtin|timeout|xcrun) i=$((i + 1)); continue ;;
+            esac
+          fi
+          break ;;
       esac
     done
     if (( i < ${#words[@]} )); then
@@ -155,10 +162,11 @@ runs_signoff() {
         signoff-agent-pr) return 0 ;;
         swift*) [[ $rest =~ touchid\.swift([^[:alnum:]_-]|$) && $lead != *" -typecheck "* ]] && return 0 ;;
         source|.|eval) [[ $rest =~ $names ]] && return 0 ;;
-        bash|sh|zsh|dash|ksh)
-          # -n alone is a syntax check; with -c the string runs, wherever the -n stands.
+        bash|sh|zsh|dash|ksh|fish)
+          # -n alone is a syntax check; with -c the string runs, wherever the -n stands, and a + option
+          # (+n) turns -n off again.
           if [[ $rest =~ $names ]]; then
-            [[ $lead =~ [[:space:]]-[a-zA-Z]*n[a-zA-Z]*[[:space:]] && ! $lead =~ [[:space:]]-[a-zA-Z]*c[a-zA-Z]*[[:space:]] ]] || return 0
+            [[ $lead =~ [[:space:]]-[a-zA-Z]*n[a-zA-Z]*[[:space:]] && ! $lead =~ [[:space:]]-[a-zA-Z]*c[a-zA-Z]*[[:space:]] && $lead != *" +"* ]] || return 0
           fi ;;
         claude) claude_run=1 ;;
       esac

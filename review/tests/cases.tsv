@@ -163,6 +163,15 @@ deny	feature	swift review/touchid.swift -typecheck
 deny	feature	swiftc review/touchid.swift -typecheck
 allow	feature	bash -nx review/signoff-agent-pr
 allow	feature	bash -n -x review/signoff-agent-pr
+deny	feature	bash -n +n review/signoff-agent-pr
+deny	feature	bash -n -x +n review/signoff-agent-pr
+deny	feature	fish review/signoff-agent-pr 12
+deny	feature	fish -c 'review/signoff-agent-pr 12'
+deny	feature	/usr/bin/env review/signoff-agent-pr 12
+deny	feature	/usr/bin/nohup review/signoff-agent-pr 12
+deny	feature	echo 12 | /usr/bin/xargs review/signoff-agent-pr
+deny	feature	/usr/bin/time /usr/bin/nice review/signoff-agent-pr 12
+allow	feature	/usr/bin/env ls review
 allow	feature	swiftc -typecheck -parse-as-library review/touchid.swift
 # A name split by quotes or a backslash is still the name; a redirect in front doesn't hide it.
 deny	feature	review/signoff-"agent"-pr 12
