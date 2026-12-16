@@ -67,6 +67,11 @@ allow	feature	gh variable set OTHER_THING --body x -R o/r
 deny	feature	gh api -X DELETE repos/o/r/issues/5/labels/needs-review
 deny	feature	curl --request DELETE https://api.github.com/repos/o/r/issues/5/labels/needs-review
 deny	feature	gh label delete needs-review
+# curl's --request counts as a method in the labels rule, which also holds for a labels endpoint with no label name.
+deny	feature	curl --request DELETE https://api.github.com/repos/o/r/issues/5/labels
+deny	feature	curl --request PUT -d '{"labels":["x"]}' https://api.github.com/repos/o/r/issues/5/labels
+allow	feature	curl --request GET https://api.github.com/repos/o/r/actions/variables/AGENT_AUTOMERGE
+allow	feature	gh variable list | grep "AGENT_GATE_MODE"
 # A quoted variable name, and curl's --request, don't get past the variable rules.
 deny	feature	gh variable set "AGENT_AUTOMERGE" --body on -R o/r
 deny	feature	gh variable set 'AGENT_GATE_MODE' --body enforce
