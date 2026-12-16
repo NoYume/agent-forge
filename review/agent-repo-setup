@@ -8,8 +8,12 @@
 #                                       add the workflows, create the GitHub repo, push, set up
 #   agent-repo-setup --check            report what's missing, change nothing (exit 1 if any)
 #   agent-repo-setup --session          SessionStart hook: one line of context when a repo you
-#                                       own is missing pieces (local check only), else silent
-#   --dry-run                           print the commands that would change things
+#                                       own is missing pieces or has old gate files (local
+#                                       check only), else silent
+#   agent-repo-setup --update           PR into dev that brings the workflow files and the gate
+#                                       scripts up to the current templates
+#   --dry-run                           print the commands that would change things; with
+#                                       --update, print the PR it would open
 #
 # One-time machine setup it relies on: the review token in the macOS Keychain
 #   security add-generic-password -a "$USER" -s claude-review-oauth -w
@@ -18,10 +22,12 @@
 set -uo pipefail
 
 OWNER=NoYume
-TEMPLATES=$HOME/.claude/templates/agent-repo
+TEMPLATES=${AGENT_REPO_TEMPLATES:-$HOME/.claude/templates/agent-repo}  # the variable is for tests
 KEYCHAIN_SERVICE=claude-review-oauth
 SECRET=CLAUDE_CODE_OAUTH_TOKEN
 SETUP_BRANCH=agent/chore/agent-pr-setup
+UPDATE_BRANCH=agent/chore/agent-gate-update
+UPDATE_CMD='~/agent-forge/review/agent-repo-setup --update'
 OVERRIDES=$HOME/.claude/git-repo-overrides
 
 mode=setup visibility= dry=0
@@ -29,9 +35,10 @@ while (( $# )); do
   case $1 in
     --check) mode=check ;;
     --session) mode=session ;;
+    --update) mode=update ;;
     --dry-run) dry=1 ;;
     --create) mode=create; visibility=${2:-}; shift ;;
-    -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,23p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
   shift
@@ -62,6 +69,44 @@ fi
 
 url=$(git remote get-url origin 2>/dev/null || true)
 
+# --- Gate files against the templates -------------------------------------------------------
+# The files --update replaces: three workflows and everything under .github/agent-gate/.
+template_files() { # relative paths in the template folder
+  ( cd "$TEMPLATES" 2>/dev/null &&
+    printf '%s\n' .github/workflows/review.yml .github/workflows/risk-gate.yml .github/workflows/digest.yml &&
+    find .github/agent-gate -type f ! -name .DS_Store 2>/dev/null | sort )
+}
+template_lines() { # "path mode blob" for each template file; fails if the templates aren't all there
+  local files f shas
+  files=$(template_files) || return 1
+  [[ -f $TEMPLATES/.github/workflows/review.yml && -f $TEMPLATES/.github/workflows/risk-gate.yml &&
+     -f $TEMPLATES/.github/workflows/digest.yml && -d $TEMPLATES/.github/agent-gate ]] || return 1
+  (( $(wc -l <<<"$files") > 3 )) || return 1
+  cd "$TEMPLATES" || return 1
+  # shellcheck disable=SC2086  # paths have no spaces
+  shas=$(git hash-object --no-filters -- $files) || return 1
+  paste -d' ' <(echo "$files") <(for f in $files; do [[ -x $f ]] && echo 100755 || echo 100644; done) <(echo "$shas")
+}
+# gate_diff <ref>: compare the gate files on <ref> with the templates. Fills gate_changes with
+# "changed|added|removed <path>" lines. Returns 0 when they match, 1 when they differ, 2 when
+# <ref> has no gate, 3 when <ref> or the templates can't be read. Local refs only.
+gate_diff() {
+  local ref=$1 mine theirs
+  gate_changes=
+  git rev-parse -q --verify "$ref^{commit}" >/dev/null || return 3
+  theirs=$(template_lines) || return 3
+  git cat-file -e "$ref:.github/workflows/risk-gate.yml" 2>/dev/null || return 2
+  mine=$(git ls-tree -r "$ref" -- .github/workflows/review.yml .github/workflows/risk-gate.yml .github/workflows/digest.yml .github/agent-gate | awk -F'[ \t]' '{print $4, $1, $3}') || return 3
+  gate_changes=$({ sed 's/^/R /' <<<"$mine"; sed 's/^/T /' <<<"$theirs"; } | awk '
+    $1 == "R" {r[$2] = $3 " " $4; next}
+    {t[$2] = $3 " " $4}
+    END {
+      for (p in t) { if (!(p in r)) print "added " p; else if (r[p] != t[p]) print "changed " p }
+      for (p in r) if (!(p in t) && p ~ /^\.github\/agent-gate\//) print "removed " p
+    }' | sort)
+  [[ -z $gate_changes ]]
+}
+
 # --- SessionStart: local refs only, no network -----------------------------------------
 if [[ $mode == session ]]; then
   [[ $url =~ github\.com[:/]$OWNER/ ]] || exit 0
@@ -72,16 +117,132 @@ if [[ $mode == session ]]; then
   if (( ${#gaps[@]} )); then
     say "Agent PR setup is incomplete in this repo (missing $(IFS=,; echo "${gaps[*]}" | sed 's/,/ and /')). Before opening a PR, run ~/agent-forge/review/agent-repo-setup and follow what it prints."
   fi
+  gate_ref=origin/dev; git rev-parse -q --verify refs/remotes/origin/dev >/dev/null || gate_ref=origin/${def:-main}
+  gate_diff "$gate_ref"
+  if (( $? == 1 )); then
+    say "Agent PR setup: gate files out of date in this repo. Before opening a PR, run $UPDATE_CMD"
+  fi
   exit 0
 fi
 
-install_templates() { # <dir>: copy workflow templates in, keeping files that already exist
+setup_files() { template_files; echo .github/risk-paths; }  # what a setup run installs
+
+install_templates() { # <dir>: copy workflow and gate templates in, keeping files that already exist
   local d=$1 f
-  for f in .github/workflows/review.yml .github/workflows/risk-gate.yml .github/risk-paths; do
+  for f in $(setup_files); do
     [[ -e $d/$f ]] && continue
     mkdir -p "$d/$(dirname "$f")" && cp "$TEMPLATES/$f" "$d/$f"
   done
 }
+
+proof_sections() { # the end of every PR body this script writes
+  cat <<'EOF'
+
+## Verification
+
+Level: ci
+
+CI in agent-forge checks these files before they are copied here: `bash -n` and `shellcheck -S error` on the scripts, `review/tests/run.sh`, `run-gate.sh`, `run-gate-flow.sh`, `run-automerge.sh` and `run-setup.sh`, and `diff -r` of `.github/agent-gate` against the template folder.
+
+## How to undo
+
+Revert the commit this PR adds.
+EOF
+}
+
+# --- Update: bring the gate files up to the templates through a PR --------------------------
+if [[ $mode == update ]]; then
+  step_failed() { say "agent-repo-setup --update: $1 failed." >&2; exit 1; }
+  [[ $url =~ github\.com[:/]$OWNER/ ]] || { say "--update works on $OWNER's repos only, and this one isn't."; exit 1; }
+  repo=${url#*github.com[:/]}; repo=${repo%.git}
+  git fetch -q origin dev 2>/dev/null || { say "Can't fetch origin/dev. If $repo has no dev branch yet, run ~/agent-forge/review/agent-repo-setup first."; exit 1; }
+  gate_diff origin/dev
+  case $? in
+    0) say "The gate files in $repo are up to date with the templates."; exit 0 ;;
+    1) ;;
+    2) say "$repo has no gate on origin/dev. Run ~/agent-forge/review/agent-repo-setup first, then --update."; exit 1 ;;
+    *) say "agent-repo-setup --update: can't compare the gate files; origin/dev or the templates in $TEMPLATES can't be read." >&2; exit 1 ;;
+  esac
+  changed=$(awk '$1 == "changed" {print $2}' <<<"$gate_changes")
+  added=$(awk '$1 == "added" {print $2}' <<<"$gate_changes")
+  removed=$(awk '$1 == "removed" {print $2}' <<<"$gate_changes")
+
+  # A replaced file is "edited in this repo" when its content matches no version of that
+  # template in the history of the repository that holds the template folder.
+  tdir=$(cd "$TEMPLATES" && pwd -P)
+  history=ok
+  git -C "$tdir" rev-parse --show-toplevel >/dev/null 2>&1 &&
+    [[ $(git -C "$tdir" rev-parse --is-shallow-repository 2>/dev/null) == false ]] || history=unreadable
+  edited=
+  for f in $changed; do
+    blob=$(git rev-parse "origin/dev:$f") || step_failed "reading $f on origin/dev"
+    if [[ $history == ok ]]; then
+      commits=$(git -C "$tdir" log --full-history --format=%H -- "$f") || { history=unreadable; commits=; }
+      versions=$(for c in $commits; do git -C "$tdir" rev-parse -q --verify "$c:./$f" 2>/dev/null; done)
+      [[ $history == ok ]] && grep -qx "$blob" <<<"$versions" && continue
+    fi
+    edited+="$f"$'\n'
+  done
+  edited=${edited%$'\n'}
+
+  title='chore(ci): update the agent gate files'
+  body=$(
+    echo "Brings the gate files in this repo up to the current templates in agent-forge. It replaces .github/workflows/review.yml, risk-gate.yml and digest.yml and makes .github/agent-gate/ match the template folder. It leaves .github/risk-paths alone."
+    [[ -z $changed ]] || { printf '\n## Changed\n\n'; sed 's/^/- /' <<<"$changed"; }
+    [[ -z $added ]] || { printf '\n## Added\n\n'; sed 's/^/- /' <<<"$added"; }
+    [[ -z $removed ]] || { printf '\n## Removed\n\nThe template folder no longer has these files.\n\n'; sed 's/^/- /' <<<"$removed"; }
+    if [[ -n $edited ]]; then
+      printf '\n## Edited in this repo\n\n'
+      if [[ $history == ok ]]; then echo "These files match no version of the template in agent-forge's history, so they were edited here. This PR replaces them. Keep any change you still need."
+      else echo "The template history couldn't be checked, so every replaced file is listed. Some of them may be unedited. This PR replaces them. Keep any change you still need."; fi
+      echo; sed 's/^/- /' <<<"$edited"
+    fi
+    proof_sections
+  )
+
+  # An update PR that is already open gets the new push and a fresh body, not a second PR.
+  open_pr=$(gh pr list -R "$repo" --head "$UPDATE_BRANCH" --state open --json url --jq '.[0].url // empty') || step_failed "gh pr list"
+
+  if (( dry )); then
+    if [[ -n $open_pr ]]; then say "Would push $UPDATE_BRANCH and refresh the body of the open PR $open_pr."
+    else say "Would open a PR from $UPDATE_BRANCH into dev with the label needs-review."; fi
+    say "Title: $title"
+    say "Body:"; say "$body"
+    say "Dry run: nothing changed."
+    exit 0
+  fi
+
+  # Everything happens in a temporary worktree on a detached HEAD, removed on any exit.
+  tmpdir=$(mktemp -d) || step_failed "mktemp"
+  wt=$tmpdir/agent-gate-update
+  cleanup() { git worktree remove --force "$wt" >/dev/null 2>&1; rm -rf "$tmpdir"; }
+  trap cleanup EXIT
+  trap 'exit 130' INT TERM
+  printf '%s\n' "$body" >"$tmpdir/pr-body.md" || step_failed "writing the PR body"
+  # The push may only replace the branch as it is on GitHub right now (empty: no such branch).
+  remote_sha=$(git ls-remote --heads origin "refs/heads/$UPDATE_BRANCH") || step_failed "git ls-remote"
+  remote_sha=${remote_sha%%[[:space:]]*}
+  git worktree add -q --detach "$wt" origin/dev || step_failed "git worktree add"
+  for f in $removed; do
+    git -C "$wt" rm -q -- "$f" || step_failed "removing $f"
+  done
+  for f in $changed $added; do
+    mkdir -p "$wt/$(dirname "$f")" && rm -f "$wt/$f" && cp "$TEMPLATES/$f" "$wt/$f" || step_failed "copying $f"
+    git -C "$wt" add -- "$f" || step_failed "git add $f"
+    if [[ -x $TEMPLATES/$f ]]; then bit=+x; else bit=-x; fi
+    git -C "$wt" update-index --chmod=$bit -- "$f" || step_failed "setting the mode of $f"
+  done
+  git -C "$wt" commit -q -m "$title" || step_failed "git commit"
+  git -C "$wt" push -q origin "HEAD:refs/heads/$UPDATE_BRANCH" "--force-with-lease=refs/heads/$UPDATE_BRANCH:$remote_sha" || step_failed "git push"
+  if [[ -n $open_pr ]]; then
+    gh pr edit "$open_pr" --body-file "$tmpdir/pr-body.md" || step_failed "gh pr edit"
+    link=$open_pr
+  else
+    link=$(gh pr create -R "$repo" --base dev --head "$UPDATE_BRANCH" --title "$title" --label needs-review --body-file "$tmpdir/pr-body.md") || step_failed "gh pr create"
+  fi
+  say "$link"
+  exit 0
+fi
 
 # --- New project: create the GitHub repo -------------------------------------------------
 if [[ $mode == create ]]; then
@@ -92,7 +253,7 @@ if [[ $mode == create ]]; then
   if ! git cat-file -e HEAD:.github/workflows/risk-gate.yml 2>/dev/null; then
     say "Adding the review and risk-gate workflows on main."
     run install_templates "$root"
-    run git add .github/workflows/review.yml .github/workflows/risk-gate.yml .github/risk-paths
+    run git add $(setup_files)
     run git commit -q -m "chore(ci): add agent pr review and risk gate workflows"
   fi
   say "Creating $OWNER/$(basename "$root") ($visibility) and pushing main."
@@ -132,6 +293,9 @@ if ! grep -qx needs-review <<<"$have_labels"; then
 fi
 if ! grep -qx approved <<<"$have_labels"; then
   todo+=("approved label"); fix && run gh label create approved -R "$repo" --color 0E8A16 --description "Owner signed off on this push" --force
+fi
+if ! grep -qx awaiting-owner <<<"$have_labels"; then
+  todo+=("awaiting-owner label"); fix && run gh label create awaiting-owner -R "$repo" --color FBCA04 --description "Flagged by the gate, waiting for the owner's sign-off" --force
 fi
 
 # Merge settings: auto-merge, rebase into dev, merge commits into the default branch.
@@ -187,13 +351,15 @@ if ! on_branch "$def"; then
       git fetch -q origin "$def" &&
       git worktree add -q -B "$SETUP_BRANCH" "$wt" "origin/$def" &&
       install_templates "$wt" &&
-      git -C "$wt" add .github/workflows/review.yml .github/workflows/risk-gate.yml .github/risk-paths &&
+      git -C "$wt" add $(setup_files) &&
       git -C "$wt" commit -q -m "chore(ci): add agent pr review and risk gate workflows" &&
       git -C "$wt" push -q -u origin "$SETUP_BRANCH" --force-with-lease &&
+      { echo "Adds the Claude review and risk-gate workflows and the gate scripts for the Agent PR workflow. Once this is in $def, agent-repo-setup creates dev and the rulesets."; proof_sections; } >"$wt/../pr-body.md" &&
       open_pr=$(gh pr create -R "$repo" --base "$def" --head "$SETUP_BRANCH" \
         --title "chore(ci): add agent pr review and risk gate workflows" \
-        --body "Adds the Claude review and risk-gate workflows for the Agent PR workflow. Once this is in $def, agent-repo-setup creates dev and the rulesets.")
+        --body-file "$wt/../pr-body.md")
       git worktree remove --force "$wt" >/dev/null 2>&1
+      rm -f "$wt/../pr-body.md"
       waiting+=("Merge the setup PR into $def: ${open_pr:-see gh pr list}, then run agent-repo-setup again.")
     fi
   fi
@@ -267,6 +433,17 @@ if on_branch "$def" && on_branch dev; then
   done
   [[ -n $ci_checks ]] && say "Required CI checks: $(echo $ci_checks)"
 fi
+
+# Gate files against the templates, on origin/dev (or the default branch). Setup doesn't open
+# the update PR; it says to run --update and counts as not finished.
+git fetch -q origin 2>/dev/null || say "Couldn't fetch origin; comparing the gate files with the last fetch."
+gate_ref=origin/dev; git rev-parse -q --verify refs/remotes/origin/dev >/dev/null || gate_ref=origin/$def
+gate_diff "$gate_ref"
+case $? in
+  1) if [[ $mode == check ]]; then todo+=("gate files out of date"); else waiting+=("Gate files out of date on $gate_ref: run $UPDATE_CMD"); fi ;;
+  3) if [[ $mode == check ]]; then todo+=("gate files not compared with the templates (can't read $gate_ref or $TEMPLATES)")
+     else waiting+=("Gate files not compared with the templates (can't read $gate_ref or $TEMPLATES)."); fi ;;
+esac
 
 # --- Report -----------------------------------------------------------------------------
 if [[ $mode == check ]]; then
