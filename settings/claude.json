@@ -23,13 +23,6 @@
     "pstack@cursor-plugins": true
   },
   "extraKnownMarketplaces": {
-    "ponytail": {
-      "source": {
-        "source": "github",
-        "repo": "DietrichGebert/ponytail"
-      },
-      "autoUpdate": false
-    },
     "humanizer": {
       "source": {
         "source": "github",
