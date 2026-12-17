@@ -91,7 +91,8 @@ else
 fi
 
 # The comment: the marker on the first line, then text for a person. Paths and details are
-# PR-controlled, so they go in code spans (span, in common.jq) with line breaks, backticks and mentions removed. In the
+# PR-controlled, so they go in code spans (span, in common.jq) with line breaks, backticks and mentions removed. So is the
+# classifier's reason (a reason's "why"), which is display text only. common.jq words each reason. In the
 # marker, "<", ">" and "@" are written as \u escapes: the JSON can't contain "-->" and still reads back the same.
 IFS= read -r -d '' render_jq <<'JQ' || true
 include "common";
@@ -100,31 +101,45 @@ def marker:
      record: (if $ro then null else .record end), head: $head}
   | tojson | gsub("<"; "\\u003c") | gsub(">"; "\\u003e") | gsub("@"; "\\u0040")
   | "<!-- agent-gate \(.) -->";
-def bullets: [.reasons[] | "- \(.code | span): \(.detail | span)"];
-def what_changes: if (.reasons | length) > 0 then [""] + bullets else [] end;
-def would_have: .tier + (if (.reasons | length) > 0 then " (\([.reasons[].code] | unique | join(", ")))" else "" end);
-def headline:
-  if .tier == "auto" then "Auto: nothing here needs the owner's sign-off."
-  elif .tier == "blocked" then "Blocked: this PR is missing proof, so it can't merge yet."
-  elif .pass then "Owner tier: the owner has signed off, so this can merge."
-  else "Owner tier: the owner must sign off before this can merge." end;
-def signoff_line:
-  {fresh: "The owner signed off just now.", stands: "The earlier sign-off still stands.",
-   dropped: "The earlier sign-off was dropped."}[.signoff] // empty;
-def next_step:
-  if .tier == "owner" and (.pass | not)
-  then ["", "Sign off with `/signoff-agent-pr \($n)` in Claude Code, or add the `approved` label."]
-  elif .tier == "blocked" then ["", "Add the missing proof to the PR description."]
-  else [] end;
+def bullets($rs): ($rs | reason_bullets | map("- " + .));
+def sign_off($line): ["", $line];
+def would_do:
+  if .tier == "auto" then "merge without your sign-off"
+  elif .tier == "blocked" then "be blocked until its description has proof"
+  elif .pass then "merge, because your sign-off covers it"
+  else "wait for your sign-off" end;
+def proof_missing:
+  [.reasons[] | select(.code == "no-proof")] as $proof
+  | [.reasons[] | select(.code != "no-proof")] as $rest
+  | (if ($proof | length) > 0
+     then ["This PR can't merge yet, because its description is missing proof:", ""] + bullets($proof)
+     else ["This PR can't merge yet, because its description is missing proof."] end)
+    + ["", "Add the missing sections to the PR description. The gate checks again when the description changes."]
+    + (if ($rest | length) > 0 then ["", "Once the proof is there, these will still flag it:", ""] + bullets($rest) else [] end);
+def enforce_lines:
+  if .tier == "auto" then
+    ["This PR can merge without your sign-off. No rule flagged it, and the classifier found nothing sensitive."]
+    + ({fresh: ["", "You also signed off, but nothing here needed it."],
+        stands: ["", "Your earlier sign-off still stands, but nothing here needs it."],
+        dropped: ["", "The `approved` label did not count as a sign-off, and the gate removed it."]}[.signoff] // [])
+  elif .tier == "blocked" then proof_missing
+  elif .pass and .signoff == "fresh" then ["You signed off on this PR, so it can merge. Here is what flagged it:", ""] + bullets(.reasons)
+  elif .pass and .signoff == "stands" then ["Your earlier sign-off still covers this PR, so it can merge. Here is what flagged it:", ""] + bullets(.reasons)
+  elif .pass then ["This PR can merge. Here is what flagged it:", ""] + bullets(.reasons)
+  elif .signoff == "dropped" then
+    ["This PR waits for a new sign-off, because your earlier one no longer covers it. Here is what flagged it:", ""] + bullets(.reasons)
+    + sign_off("To sign off again, type `/signoff-agent-pr \($n)` in Claude Code, or add the `approved` label on GitHub.")
+  else
+    ["This PR waits for your sign-off. Here is what flagged it:", ""] + bullets(.reasons)
+    + sign_off("To sign off, type `/signoff-agent-pr \($n)` in Claude Code, or add the `approved` label on GitHub.")
+  end;
 (if $err != "" then
-   ["Report only. The current gate: \((if $old == "" then "unknown" else $old end) | span). The new gate hit an error and made no decision.",
-    "", "The old gate still decides whether this PR can merge. This comment changes no labels and blocks nothing."]
-   + what_changes
+   ["Report only. The new rules hit an error and reached no decision."]
+   + (if (.reasons | length) > 0 then [""] + bullets(.reasons) else [] end)
  elif $ro then
-   ["Report only. The current gate: \((if $old == "" then "unknown" else $old end) | span). The new rules would have: \(would_have | span).",
-    "", "The old gate still decides whether this PR can merge. This comment changes no labels and blocks nothing."]
-   + what_changes
- else [headline, signoff_line] + what_changes + next_step end) as $lines
+   ["Report only. Under the new rules, this PR would \(would_do)." + (if (.reasons | length) > 0 then " Here is what would flag it:" else "" end)]
+   + (if (.reasons | length) > 0 then [""] + bullets(.reasons) else [] end)
+ else enforce_lines end) as $lines
 | ([marker, ""] + $lines) | join("\n")
 JQ
 render() { # render <head sha>: the comment on stdout
