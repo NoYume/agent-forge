@@ -454,7 +454,7 @@ check "enforce, too large: flagged as a classifier failure" grep -qF 'The classi
 check "enforce, too large: the marker has the code" grep -q 'classifier-failed' <(comment_text "$c" | head -n 1)
 check "enforce, too large: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
 # Enforce, gather fails: non-zero, and apply never runs.
-for call in 'GET repos/o/r/pulls/7' 'GET repos/o/r/pulls/7/files' 'GET repos/o/r/issues/7/comments'; do
+for call in 'GET repos/o/r/pulls/7' 'GET repos/o/r/pulls/7/files' 'GET repos/o/r/issues/7/comments' 'GET repos/o/r/pulls?state=open'; do
   c=$(new_case); plain_pr "$c"
   STUB_FAIL=$call run_flow "$c"
   want_nonzero "enforce, gather fails on $call" "$c"
@@ -484,6 +484,37 @@ STUB_CLAUDE=yes run_flow "$c"
 want_rc "enforce, sign-off dropped by the classifier" "$c" 1
 check "sign-off dropped: approved is removed" grep -qx 'DELETE repos/o/r/issues/7/labels/approved' "$c/log"
 check "sign-off dropped: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
+
+# Another base, or another open PR with the same head: blocked, no model call, and no sign-off clears it.
+c=$(new_case); plain_pr "$c"
+jq '.base.ref = "agent/chore/base"' "$c/pr.json" >"$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"
+STUB_CLAUDE=no run_flow "$c"
+want_rc "enforce, another base" "$c" 1
+check "another base: the marker says other-base, blocked" jq -e '.tier == "blocked" and [.reasons[].code] == ["other-base"]' <(comment_text "$c" | marker_of)
+check "another base: the comment names the base" grep -qxF -- '- It targets `agent/chore/base`. The gate passes only PRs into `dev` or the default branch.' <(comment_text "$c")
+check "another base: the model is not called" test "$(claude_calls "$c")" -eq 0
+check_not "another base: awaiting-owner is not added" grep -qx 'POST repos/o/r/issues/7/labels' "$c/log"
+check "another base: risk-paths are read from that base" grep -qx 'GET repos/o/r/contents/.github/risk-paths?ref=agent%2Fchore%2Fbase' "$c/log"
+c=$(new_case); sign_record "$c"
+jq '.base.ref = "agent/chore/base"' "$c/pr.json" >"$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"
+STUB_CLAUDE=no run_flow "$c" GATE_EVENT_ACTION=labeled GATE_EVENT_LABEL=approved GATE_EVENT_SENDER=owner
+want_rc "enforce, another base, signed off with a record and the owner's label" "$c" 1
+check "another base, signed off: the sign-off is dropped" grep -qx 'DELETE repos/o/r/issues/7/labels/approved' "$c/log"
+c=$(new_case); plain_pr "$c"
+jq '. + [{number: 12, head: {sha: "abc123"}, base: {ref: "agent/chore/base"}}]' "$c/open-pulls.json" >"$c/op2.json" && mv "$c/op2.json" "$c/open-pulls.json"
+STUB_CLAUDE=no run_flow "$c"
+want_rc "enforce, a shared head" "$c" 1
+check "shared head: the marker says shared-head, blocked" jq -e '.tier == "blocked" and [.reasons[].code] == ["shared-head"]' <(comment_text "$c" | marker_of)
+check "shared head: the comment names the other PR" grep -qF 'PR `#12` has the same head commit.' <(comment_text "$c")
+check "shared head: the model is not called" test "$(claude_calls "$c")" -eq 0
+check_not "shared head: awaiting-owner is not added" grep -qx 'POST repos/o/r/issues/7/labels' "$c/log"
+c=$(new_case); plain_pr "$c"
+jq '.labels = [{name: "approved"}]' "$c/pr.json" >"$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"
+jq -n '[{name: "approved"}]' >"$c/labels.json"
+jq '. + [{number: 12, head: {sha: "abc123"}, base: {ref: "agent/chore/base"}}]' "$c/open-pulls.json" >"$c/op2.json" && mv "$c/op2.json" "$c/open-pulls.json"
+STUB_CLAUDE=no run_flow "$c" GATE_EVENT_ACTION=labeled GATE_EVENT_LABEL=approved GATE_EVENT_SENDER=owner
+want_rc "enforce, a shared head, the owner signs off" "$c" 1
+check "shared head, signed off: the marker is blocked with no record" jq -e '.tier == "blocked" and .record == null' <(comment_text "$c" | marker_of)
 
 # Both passes see the same event: a fresh sign-off by the owner survives the second pass.
 c=$(new_case); plain_pr "$c"

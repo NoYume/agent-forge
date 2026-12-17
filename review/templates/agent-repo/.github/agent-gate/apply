@@ -75,21 +75,29 @@ def marker:
   | "<!-- agent-gate \(.) -->";
 def bullets($rs): ($rs | reason_bullets | map("- " + .));
 def sign_off($line): ["", $line];
-def proof_missing:
-  [.reasons[] | select(.code == "no-proof")] as $proof
-  | [.reasons[] | select(.code != "no-proof")] as $rest
-  | (if ($proof | length) > 0
-     then ["This PR can't merge yet, because its description is missing proof:", ""] + bullets($proof)
-     else ["This PR can't merge yet, because its description is missing proof."] end)
-    + ["", "Add the missing sections to the PR description. The gate checks again when the description changes."]
-    + (if ($rest | length) > 0 then ["", "Once the proof is there, these will still flag it:", ""] + bullets($rest) else [] end);
+# A blocked PR: missing proof, a base the gate doesn't pass, or another open PR with the same head.
+def blocked:
+  [.reasons[] | select(.code | IN("no-proof", "other-base", "shared-head"))] as $block
+  | [.reasons[] | select(.code | IN("no-proof", "other-base", "shared-head") | not)] as $rest
+  | [$block[] | select(.code == "no-proof")] as $proof
+  | if ($block | length) > 0 and ($proof | length) < ($block | length) then
+      ["This PR can't merge yet. Here is what blocks it:", ""] + bullets($block)
+      + (if ($proof | length) > 0 then ["", "Add the missing sections to the PR description. The gate checks again when the description changes."] else [] end)
+      + (if ($rest | length) > 0 then ["", "Once nothing blocks it, these will still flag it:", ""] + bullets($rest) else [] end)
+    else
+      (if ($proof | length) > 0
+       then ["This PR can't merge yet, because its description is missing proof:", ""] + bullets($proof)
+       else ["This PR can't merge yet, because its description is missing proof."] end)
+      + ["", "Add the missing sections to the PR description. The gate checks again when the description changes."]
+      + (if ($rest | length) > 0 then ["", "Once the proof is there, these will still flag it:", ""] + bullets($rest) else [] end)
+    end;
 def enforce_lines:
   if .tier == "auto" then
     ["This PR can merge without your sign-off. No rule flagged it, and the classifier found nothing sensitive."]
     + ({fresh: ["", "You also signed off, but nothing here needed it."],
         stands: ["", "Your earlier sign-off still stands, but nothing here needs it."],
         dropped: ["", "The `approved` label did not count as a sign-off, and the gate removed it."]}[.signoff] // [])
-  elif .tier == "blocked" then proof_missing
+  elif .tier == "blocked" then blocked
   elif .pass and .signoff == "fresh" then ["You signed off on this PR, so it can merge. Here is what flagged it:", ""] + bullets(.reasons)
   elif .pass and .signoff == "stands" then ["Your earlier sign-off still covers this PR, so it can merge. Here is what flagged it:", ""] + bullets(.reasons)
   elif .pass then ["This PR can merge. Here is what flagged it:", ""] + bullets(.reasons)

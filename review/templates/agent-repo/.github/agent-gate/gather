@@ -5,8 +5,8 @@
 #   gather --classify-input <files.json> <paths.json> > input.md
 #   gather --with-classifier <facts.json> <answer.json> > facts.json
 #
-# The first form reads the PR once: the PR, its files, the risk paths and the gate comment, then
-# the PR again. It fails unless the head sha is the same both times, and also unless it is
+# The first form reads the PR once: the PR, its files, the risk paths, the gate comment and the
+# repo's open PRs (for the others with the same head, in "same_head"), then the PR again. It fails unless the head sha is the same both times, and also unless it is
 # PR_HEAD_SHA when that is set, so the facts describe one snapshot. The facts carry that head as
 # "head". It also fails when an added or modified file's contents_url doesn't end in ?ref=<that head>
 # (removed, renamed and copied files are not checked: their ref has not been confirmed on real PRs).
@@ -163,6 +163,15 @@ jq -L "$dir" 'include "common";
       else error("unreadable marker") end
   end' "$tmp/gate-comments.json" >"$tmp/signoff.json" || die "the newest gate comment has a marker I can't read"
 
+# The other open PRs with this head. The check belongs to the head commit, so another PR from it could
+# decide this PR's check. An entry without a number and a head sha ends the run: skipping it could miss one.
+pages "$tmp/open.json" "the open PRs of $repo" "repos/$repo/pulls?state=open"
+jq -e --arg h "$head_sha" --argjson n "$pr" '
+  if all(.[]; (.number | type) == "number" and (.head.sha | type) == "string")
+  then [.[] | select(.head.sha == $h and .number != $n) | .number]
+  else error("bad entry") end' "$tmp/open.json" >"$tmp/same-head.json" 2>/dev/null \
+  || die "the open PRs of $repo have an unexpected shape"
+
 # The PR again: if the head moved while the rest was being read, the facts mix two snapshots.
 api "$tmp/pr-again.json" "PR #$pr again" "repos/$repo/pulls/$pr"
 head_again=$(jq -r '.head.sha // empty' "$tmp/pr-again.json")
@@ -182,7 +191,7 @@ fi
 echo 'null' >"$tmp/classifier.json"
 jq -n -e --slurpfile pr "$tmp/pr.json" --slurpfile files "$tmp/files.json" \
       --slurpfile rp "$tmp/risk-paths.json" --slurpfile so "$tmp/signoff.json" \
-      --slurpfile cl "$tmp/classifier.json" \
+      --slurpfile cl "$tmp/classifier.json" --slurpfile sh "$tmp/same-head.json" \
       --arg automerge "$automerge" --argjson fresh "$fresh" '
   $pr[0] as $p
   | {base: $p.base.ref,
@@ -197,7 +206,8 @@ jq -n -e --slurpfile pr "$tmp/pr.json" --slurpfile files "$tmp/files.json" \
      automerge: $automerge,
      classifier: $cl[0],
      signoff: $so[0],
-     fresh_allowed: $fresh}' >"$tmp/facts.json" || die "can't build the facts"
+     fresh_allowed: $fresh,
+     same_head: $sh[0]}' >"$tmp/facts.json" || die "can't build the facts"
 
 if [[ -n $save_files ]]; then
   cp "$tmp/files.json" "$save_files" || die "can't save the file list to $save_files"

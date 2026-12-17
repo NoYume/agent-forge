@@ -2,6 +2,7 @@
 # Run every case in gate-cases.json against the gate and report the ones that disagree.
 # Each case is {"name", "facts", "want"}: facts are merged over the defaults below, and
 # only the keys in want are compared. want.reasons is a list of codes, compared after sorting, so a repeated code counts twice.
+# want.details is the list of the reasons' details, compared after sorting.
 # A fact set to the string "__absent__" is deleted after the merge, to test a missing key.
 # GATE picks the script under test; the default is the copy in this checkout.
 set -euo pipefail
@@ -15,7 +16,7 @@ defaults='{"base": "dev", "default_branch": "main", "automerge": "on", "labels":
   "body": "## Verification\nRan the tests.\nLevel: unit\n\n## How to undo\nRevert the commit.\n",
   "files": [{"path": "src/a.ts", "previous_path": null, "status": "modified", "additions": 10, "deletions": 2, "sha": "a1"}],
   "files_complete": true, "risk_paths": [],
-  "classifier": {"answer": "no", "reason": "ordinary change"}, "signoff": null, "fresh_allowed": false}'
+  "classifier": {"answer": "no", "reason": "ordinary change"}, "signoff": null, "fresh_allowed": false, "same_head": []}'
 
 fail=0; n=0
 while IFS= read -r line; do
@@ -30,10 +31,10 @@ while IFS= read -r line; do
   diffs=$(jq -r --argjson want "$(jq -c '.want' <<<"$line")" '
     . as $got | $want | to_entries[]
     | . as $e
-    | (if .key == "reasons" then [$got.reasons[].code] | sort else $got[.key] end) as $g
-    | (if .key == "reasons" then .value | sort else .value end) as $w
-    | select($g != $w or ($got | has($e.key) | not))
-    | "\(.key): want \($w | tojson), got \($g | tojson)\(if $got | has($e.key) | not then " (the gate has no such key)" else "" end)"' <<<"$out")
+    | (if .key == "reasons" then [$got.reasons[].code] | sort elif .key == "details" then [$got.reasons[].detail] | sort else $got[.key] end) as $g
+    | (if .key == "reasons" or .key == "details" then .value | sort else .value end) as $w
+    | select($g != $w or (.key != "details" and ($got | has($e.key) | not)))
+    | "\(.key): want \($w | tojson), got \($g | tojson)\(if .key != "details" and ($got | has($e.key) | not) then " (the gate has no such key)" else "" end)"' <<<"$out")
   if [[ -n $diffs ]]; then
     fail=$((fail + 1))
     while IFS= read -r d; do
@@ -192,7 +193,16 @@ dhas "owner tier with a dropped sign-off" '[{"number": 5, "title": "e", "url": "
   '- [#5](https://github.com/o/r/pull/5) `e`: it needed your sign-off, but none is recorded.'
 dhas "blocked tier" '[{"number": 6, "title": "f", "url": "https://github.com/o/r/pull/6",
   "gate": {"mode": "enforce", "tier": "blocked", "reasons": [], "signoff": "none", "record": null, "head": "abc"}}]' '[]' \
-  '- [#6](https://github.com/o/r/pull/6) `f`: the gate'"'"'s last comment blocked it for missing proof.'
+  '- [#6](https://github.com/o/r/pull/6) `f`: the gate'"'"'s last comment blocked it.'
+pr_blocked() { # pr_blocked <reasons json>
+  printf '{"number": 6, "title": "f", "url": "https://github.com/o/r/pull/6", "gate": {"mode": "enforce", "tier": "blocked", "reasons": %s, "signoff": "none", "record": null, "head": "abc"}}' "$1"
+}
+dhas "blocked for missing proof" "[$(pr_blocked '[{"code": "no-proof", "detail": "## How to undo is missing or empty"}]')]" '[]' \
+  '- [#6](https://github.com/o/r/pull/6) `f`: the gate'"'"'s last comment blocked it because its description was missing proof.'
+dhas "blocked for another base" "[$(pr_blocked '[{"code": "other-base", "detail": "targets agent/x"}]')]" '[]' \
+  '- [#6](https://github.com/o/r/pull/6) `f`: the gate'"'"'s last comment blocked it because it targets a branch the gate does not pass (`agent/x`).'
+dhas "blocked for a shared head" "[$(pr_blocked '[{"code": "shared-head", "detail": "same head as #12; sign-off dropped: another open PR has the same head commit"}]')]" '[]' \
+  '- [#6](https://github.com/o/r/pull/6) `f`: the gate'"'"'s last comment blocked it because another open PR has the same head commit (`#12`).'
 dhas "a tier the digest doesn't know" '[{"number": 6, "title": "f", "url": "https://github.com/o/r/pull/6",
   "gate": {"mode": "enforce", "tier": "maybe", "reasons": [], "signoff": "none", "record": null, "head": "abc"}}]' '[]' \
   '- [#6](https://github.com/o/r/pull/6) `f`: the gate'"'"'s comment has a result this digest does not know.'
@@ -391,7 +401,16 @@ mk_outcome waiting-stands '{tier: "owner", pass: false, signoff: "stands", recor
   reasons: [{code: "classifier-failed", detail: "no usable classifier answer for the PR"}]}'
 mk_outcome carried '{tier: "owner", pass: true, signoff: "stands", record: {files: {}, reasons: ["sensitive", "classifier-failed"]}, classify_paths: null, labels: {add: [], remove: ["awaiting-owner"]},
   reasons: [{code: "sensitive", detail: "carried over from the earlier sign-off"}, {code: "classifier-failed", detail: "carried over from the earlier sign-off"}]}'
+mk_outcome other-base '{tier: "blocked", pass: false, signoff: "none", record: null, classify_paths: null, labels: {add: [], remove: ["awaiting-owner"]},
+  reasons: [{code: "other-base", detail: "targets agent/chore/base"}, {code: "path", detail: "touches .github/workflows/ci.yml"}]}'
+mk_outcome shared-head '{tier: "blocked", pass: false, signoff: "dropped", record: null, classify_paths: null, labels: {add: [], remove: ["awaiting-owner", "approved"]},
+  reasons: [{code: "shared-head", detail: "same head as #12; sign-off dropped: another open PR has the same head commit"}]}'
+mk_outcome shared-heads '{tier: "blocked", pass: false, signoff: "none", record: null, classify_paths: null, labels: {add: [], remove: ["awaiting-owner"]},
+  reasons: [{code: "no-proof", detail: "## How to undo is missing or empty"}, {code: "shared-head", detail: "same head as #12, #13"}]}'
+mk_outcome other-base-dropped '{tier: "blocked", pass: false, signoff: "dropped", record: null, classify_paths: null, labels: {add: [], remove: ["awaiting-owner", "approved"]},
+  reasons: [{code: "other-base", detail: "targets x; sign-off dropped: the PR targets a branch the gate does not pass"}]}'
 for k in flagged dropped fresh auto; do cp "$fx/outcome-$k.json" "$tmp/out-$k.json"; done
+for k in other-base shared-head shared-heads other-base-dropped; do render_k "$k"; done
 for k in flagged dropped fresh auto stands proof proof-dropped sensitive sensitive-old long-why ugly-why many odd dropped-causes unrecorded auto-dropped auto-fresh auto-stands waiting-stands carried; do render_k "$k"; done
 
 # The six shapes, each on its first sentence.
@@ -435,6 +454,27 @@ check "body enforce, proof missing and a sign-off dropped" body_is "$tmp/body-pr
 - The \`## Verification\` section needs a \`Level:\` line that says unit, simulation, hardware, manual or ci. Your sign-off was dropped because the description has no proof.
 
 Add the missing sections to the PR description. The gate checks again when the description changes."
+# Blocked by its base or by another PR with the same head: no sign-off clears it.
+check "body blocked, another base, with another reason" body_is "$tmp/body-other-base.md" "This PR can't merge yet. Here is what blocks it:
+
+- It targets \`agent/chore/base\`. The gate passes only PRs into \`dev\` or the default branch.
+
+Once nothing blocks it, these will still flag it:
+
+- It changes protected files: \`.github/workflows/ci.yml\`."
+check "body blocked, a shared head, a sign-off dropped" body_is "$tmp/body-shared-head.md" "This PR can't merge yet. Here is what blocks it:
+
+- PR \`#12\` has the same head commit. Once one of the two is closed, edit this PR's description or push to it, so the gate runs again. Your sign-off was dropped because another open PR has the same head commit."
+check "body blocked, two shared heads and missing proof" body_is "$tmp/body-shared-heads.md" "This PR can't merge yet. Here is what blocks it:
+
+- The \`## How to undo\` section is missing or empty.
+- PRs \`#12, #13\` have the same head commit. Once only one of them is open, edit this PR's description or push to it, so the gate runs again.
+
+Add the missing sections to the PR description. The gate checks again when the description changes."
+check "body blocked, another base, a sign-off dropped" body_is "$tmp/body-other-base-dropped.md" "This PR can't merge yet. Here is what blocks it:
+
+- It targets \`x\`. The gate passes only PRs into \`dev\` or the default branch. Your sign-off was dropped because the PR targets a branch the gate does not pass."
+check_not "body blocked: no sign-off instruction" grep -q 'signoff-agent-pr' "$tmp/body-other-base.md" "$tmp/body-shared-head.md" "$tmp/body-shared-heads.md"
 # Each reason, in a sentence of its own.
 check "body every reason code" body_is "$tmp/body-many.md" 'This PR waits for your sign-off. Here is what flagged it:
 
@@ -513,7 +553,7 @@ To sign off, type \`/signoff-agent-pr 7\` in Claude Code, or add the \`approved\
 check_not "classifier reason: no raw heading" grep -q '^# not' "$tmp/body-ugly-why.md"
 
 # Plain words: no dashes, semicolons outside a code span, headings, bold or old internal words, in any shape.
-for k in auto flagged dropped fresh stands proof proof-dropped sensitive sensitive-old long-why ugly-why many odd dropped-causes unrecorded auto-dropped auto-fresh auto-stands waiting-stands carried ro-flagged ro-auto ro-proof ro-fresh ro-error; do
+for k in auto flagged dropped fresh stands proof proof-dropped other-base shared-head shared-heads other-base-dropped sensitive sensitive-old long-why ugly-why many odd dropped-causes unrecorded auto-dropped auto-fresh auto-stands waiting-stands carried ro-flagged ro-auto ro-proof ro-fresh ro-error; do
   check "plain words: $k" plain_ok "$tmp/body-$k.md"
 done
 check "plain words: a hostile path" plain_ok "$tmp/render-evil.md"
@@ -686,7 +726,7 @@ STUB_FAIL='GET repos/o/r/contents/.github/risk-paths?ref=dev' run_gather "$c" o/
 check_not "facts: a 500 on risk-paths does not look for the base" grep -q 'contents?ref' "$c/log"
 
 # Any failed call, or an answer of the wrong shape, exits non-zero with nothing on stdout.
-for call in 'GET repos/o/r/pulls/7' 'GET repos/o/r/pulls/7/files' 'GET repos/o/r/contents/.github/risk-paths?ref=dev' 'GET repos/o/r/issues/7/comments'; do
+for call in 'GET repos/o/r/pulls/7' 'GET repos/o/r/pulls/7/files' 'GET repos/o/r/contents/.github/risk-paths?ref=dev' 'GET repos/o/r/issues/7/comments' 'GET repos/o/r/pulls?state=open'; do
   c=$(new_case)
   STUB_FAIL=$call run_gather "$c" o/r 7
   want_fail_clean "facts: $call fails" "$c"
@@ -767,6 +807,27 @@ want_fail_clean "snapshot: the PR can't be read" "$c"
 c=$(new_case)
 run_gather "$c" o/r 7 --save-files "$c/no/such/dir/saved.json"
 want_fail_clean "snapshot: the file list can't be saved" "$c"
+
+# same_head: the other open PRs whose head is this PR's head, read before the PR is read again.
+c=$(new_case)
+jq -c '.[0:1]' "$fx/api/open-pulls.json" >"$c/open-pulls.json"
+jq -c '.[1:] + [{number: 12, head: {sha: "abc123"}, base: {ref: "agent/chore/base"}}]' "$fx/api/open-pulls.json" >>"$c/open-pulls.json"
+run_gather "$c" o/r 7
+want_rc "same head" "$c" 0
+check "same head: the other PR with this head is listed, this PR and a PR with another head are not" jq -e '.same_head == [12]' "$c/out"
+check "same head: the open PRs were read once, from two pages" test "$(grep -cx 'GET repos/o/r/pulls?state=open' "$c/log")" -eq 1
+check "same head: the open PRs are read before the PR is read again" bash -c '
+  o=$(grep -nx "GET repos/o/r/pulls?state=open" "$1" | cut -d: -f1); p=$(grep -nx "GET repos/o/r/pulls/7" "$1" | tail -n 1 | cut -d: -f1)
+  [[ -n $o && -n $p ]] && (( o < p ))' _ "$c/log"
+check "same head: the gate blocks it" bash -c '"$1" "$2" | jq -e ".tier == \"blocked\" and .pass == false and ([.reasons[].code] | index(\"shared-head\"))"' _ "$gate" "$c/out"
+c=$(new_case)
+run_gather "$c" o/r 7
+check "same head: none gives an empty list" jq -e '.same_head == []' "$c/out"
+for odd in '[{"number": 12}]' '[{"number": "12", "head": {"sha": "abc123"}}]' '[{"head": {"sha": "abc123"}}]' '{"number": 12}'; do
+  c=$(new_case); printf '%s\n' "$odd" >"$c/open-pulls.json"
+  run_gather "$c" o/r 7
+  want_fail_clean "same head: an open PR list $odd" "$c"
+done
 
 # fresh_allowed: only the owner adding the "approved" label, on the head the run started with.
 c=$(new_case)
