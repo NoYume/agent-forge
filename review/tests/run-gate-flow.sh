@@ -17,8 +17,8 @@ tok=sk-ant-oat01-flow-test-token
 ghtok=ghp_flowTestToken
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-unset AGENT_GATE_MODE AGENT_AUTOMERGE AGENT_GATE_MODEL GATE_EVENT_ACTION GATE_EVENT_LABEL GATE_EVENT_SENDER \
-  GATE_REPO_OWNER PR_HEAD_SHA LEGACY_RESULT GATE_CLAUDE GATE_CLASSIFY_TIMEOUT CLAUDE_CODE_OAUTH_TOKEN STUB_CLAUDE \
+unset AGENT_AUTOMERGE AGENT_GATE_MODEL GATE_EVENT_ACTION GATE_EVENT_LABEL GATE_EVENT_SENDER \
+  GATE_REPO_OWNER PR_HEAD_SHA GATE_CLAUDE GATE_CLASSIFY_TIMEOUT CLAUDE_CODE_OAUTH_TOKEN STUB_CLAUDE \
   STUB_FAIL STUB_NOT_FOUND STUB_LABEL_GONE GATE_STATE GITHUB_OUTPUT RUNNER_TEMP GATE_CLASSIFIER_OUTCOME \
   GATE_CLASSIFIER_OUTPUT GATE_CLASSIFIER_LOG GATE_CLASSIFY_ASKED ACT_OUTCOME ACT_OUTPUT ACT_LOG ACT_ASKED
 
@@ -100,17 +100,16 @@ run_action() {
 flow_env() {
   local c=$1; shift
   env PATH="$fx/bin:$PATH" STUB_DIR="$c" GH_TOKEN="$ghtok" REPO=o/r PR=7 PR_HEAD_SHA=abc123 GATE_REPO_OWNER=owner \
-    LEGACY_RESULT=success AGENT_GATE_MODEL=test-model GATE_STATE="$c/state" GITHUB_OUTPUT="$c/gh_output" "$@"
+    AGENT_GATE_MODEL=test-model GATE_STATE="$c/state" GITHUB_OUTPUT="$c/gh_output" "$@"
 }
 # run_flow <case> [VAR=value ...]: what the workflow does, in order: run prepare, the classifier step, run finish.
-# Finish is skipped when prepare fails in enforce mode, as the workflow does. Output goes to <case>/out and
+# Finish is skipped when prepare fails, as the workflow does. Output goes to <case>/out and
 # <case>/err, and $rc is finish's exit status (prepare's when finish was skipped).
 run_flow() {
-  local c=$1 a enforce=0; shift; rc=0
-  for a in "$@"; do [[ $a != AGENT_GATE_MODE=enforce ]] || enforce=1; done
+  local c=$1; shift; rc=0
   : >"$c/gh_output"
   flow_env "$c" "$@" "${flow_script:-$run}" prepare >"$c/out" 2>"$c/err" || rc=$?
-  if (( enforce && rc != 0 )); then return 0; fi
+  if (( rc != 0 )); then return 0; fi
   rc=0
   run_action "$c"
   flow_env "$c" GATE_CLASSIFY_ASKED="$act_asked" GATE_CLASSIFIER_OUTCOME="$act_outcome" GATE_CLASSIFIER_OUTPUT="$act_output" GATE_CLASSIFIER_LOG="$act_log" "$@" \
@@ -298,70 +297,32 @@ rc=0; "$c/gate-copy/classify" --args m >"$tmp/args.out" 2>/dev/null || rc=$?
 n=$((n + 1)); (( rc != 0 && rc != 3 )) || bad "classify --args: a schema with a single quote exit $rc, want a failure other than 3"
 check_not "classify --args: a schema with a single quote prints nothing" test -s "$tmp/args.out"
 
-# --- run: the flow, in report-only and enforce mode.
-# Report only, the happy path: the comment says so, no label is touched, exit 0, and the old result is not shown.
+# --- run: the flow.
+# The happy path: a comment is written, nothing else, and the model gets what it should.
 c=$(new_case); plain_pr "$c"
 STUB_CLAUDE=no run_flow "$c"
-want_rc "report-only happy path" "$c" 0
-check "report-only: a comment was written" grep -qx 'POST repos/o/r/issues/7/comments' "$c/log"
-check "report-only: the comment says Report only" grep -q 'Report only' <(comment_text "$c")
-check "report-only: the comment starts with what the new rules would do" grep -q '^Report only\. Under the new rules, this PR would merge without your sign-off\.$' <(comment_text "$c")
-check_not "report-only: the comment says nothing of the old gate" grep -qi 'old gate' <(comment_text "$c")
-check_not "report-only: no label call" grep -q 'issues/7/labels' "$c/log"
-check "report-only: the files were read once" test "$(grep -cx 'GET repos/o/r/pulls/7/files' "$c/log")" -eq 1
-check "report-only: the PR was read twice, by gather, and not by apply" test "$(grep -cx 'GET repos/o/r/pulls/7' "$c/log")" -eq 2
-check "report-only: the model CLI got no GitHub token" grep -qx 'gh-token ' "$c/claude.args"
-check "report-only: one write, the comment" test "$(writes "$c")" -eq 1
-check "report-only: the model was asked once" test "$(claude_calls "$c")" -eq 1
-check "report-only: the model saw all three files, in order" bash -c '
+want_rc "happy path" "$c" 0
+check "happy path: a comment was written" grep -qx 'POST repos/o/r/issues/7/comments' "$c/log"
+check "happy path: the files were read once" test "$(grep -cx 'GET repos/o/r/pulls/7/files' "$c/log")" -eq 1
+check "happy path: the PR was read twice, by gather, and not by apply" test "$(grep -cx 'GET repos/o/r/pulls/7' "$c/log")" -eq 2
+check "happy path: the model CLI got no GitHub token" grep -qx 'gh-token ' "$c/claude.args"
+check "happy path: one write, the comment" test "$(writes "$c")" -eq 1
+check "happy path: the model was asked once" test "$(claude_calls "$c")" -eq 1
+check "happy path: the model saw all three files, in order" bash -c '
   grep "^### " "$1" | paste -sd"|" - | grep -qx "### modified src/app.ts|### added public/logo.png|### renamed src/new.ts"' _ "$c/claude.in"
-check "report-only: the model's input starts with the prompt" bash -c 'head -n 1 "$1/claude.in" | grep -qx "You are classifying a code change. Answer one question: is this change sensitive?"' _ "$c"
-check "report-only: the model call used the token" test -f "$c/claude.calls"
-check "report-only: the old gate's step is not an exit code" test "$rc" -eq 0
+check "happy path: the model's input starts with the prompt" bash -c 'head -n 1 "$1/claude.in" | grep -qx "You are classifying a code change. Answer one question: is this change sensitive?"' _ "$c"
+check "happy path: the model call used the token" test -f "$c/claude.calls"
 
-# The same flagged PR in each mode value: only exactly "enforce" enforces.
-for mode in Enforce ENFORCE ' enforce' 'enforce ' enforced ''; do
-  c=$(new_case)
-  run_flow "$c" AGENT_GATE_MODE="$mode"
-  want_rc "mode '$mode' is report-only" "$c" 0
-  check "mode '$mode': the comment says Report only" grep -q 'Report only' <(comment_text "$c")
-  check "mode '$mode': no label call" test "$(grep -c 'issues/7/labels' "$c/log" || true)" -eq 0
-done
-c=$(new_case)
-run_flow "$c"
-want_rc "mode unset is report-only" "$c" 0
-check "mode unset: the comment says Report only" grep -q 'Report only' <(comment_text "$c")
-check_not "mode unset: no label call" grep -q 'issues/7/labels' "$c/log"
-c=$(new_case)
-run_flow "$c" AGENT_GATE_MODE=enforce
-want_rc "mode enforce enforces" "$c" 1
-
-# Report only when a step before apply fails: still exit 0, and a comment says the new gate errored.
-c=$(new_case)
-STUB_FAIL='GET repos/o/r/pulls/7/files' run_flow "$c"
-want_rc "report-only, gather fails" "$c" 0
-check "report-only, gather fails: a comment says the new gate errored" grep -q 'hit an error' <(comment_text "$c")
-check "report-only, gather fails: the comment says what failed" grep -q 'gather' <(comment_text "$c")
-check "report-only, gather fails: the comment starts with the error" grep -q '^Report only\. The new rules hit an error and reached no decision\.$' <(comment_text "$c")
-check_not "report-only, gather fails: the comment says nothing of the old gate" grep -qi 'old gate' <(comment_text "$c")
-check_not "report-only, gather fails: no label call" grep -q 'issues/7/labels' "$c/log"
-check "report-only, gather fails: the marker has no record, and its mode" jq -e '.record == null and .mode == "report-only"' <(comment_text "$c" | marker_of)
-check "report-only, gather fails: the error is also on stderr" grep -q 'gather' "$c/err"
-
+# A comment that can't be written is an error, even after the labels were set.
 c=$(new_case)
 STUB_FAIL='POST repos/o/r/issues/7/comments' run_flow "$c"
-want_rc "report-only, the comment can't be written" "$c" 0
-check "report-only, the comment can't be written: a warning is printed" grep -q '^::warning::agent-gate (report only)' "$c/out"
+want_rc "the comment can't be written" "$c" 2
 
-# A missing REPO or PR is an error like any other: report-only still exits 0, enforce doesn't.
+# A missing REPO or PR is an error like any other.
 c=$(new_case)
 run_flow "$c" REPO= PR=
-want_rc "report-only, REPO and PR missing" "$c" 0
-check "report-only, REPO and PR missing: a warning is printed" grep -q '^::warning::agent-gate (report only)' "$c/out"
-c=$(new_case)
-run_flow "$c" AGENT_GATE_MODE=enforce REPO= PR=
-want_nonzero "enforce, REPO and PR missing" "$c"
-check_not "enforce, REPO and PR missing: nothing written" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
+want_nonzero "REPO and PR missing" "$c"
+check_not "REPO and PR missing: nothing written" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
 
 # Copies of the folder with one step broken, to reach failures the stub gh can't cause.
 broken() { # broken <case> <name> <script body>: copy the gate folder and replace one script
@@ -393,46 +354,29 @@ broken() { # broken <case> <name> <script body>: copy the gate folder and replac
   chmod +x "$d"/*
 }
 c=$(new_case); broken "$c" gate 'echo "gate: broken on purpose" >&2; exit 1'
-flow_script=$c/gate-copy/run run_flow "$c" AGENT_GATE_MODE=enforce
+flow_script=$c/gate-copy/run run_flow "$c"
 want_nonzero "enforce, gate fails" "$c"
 check_not "enforce, gate fails: apply was not called, nothing written" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
-c=$(new_case); broken "$c" gate 'echo "gate: broken on purpose" >&2; exit 1'
-flow_script=$c/gate-copy/run run_flow "$c"
-want_rc "report-only, gate fails" "$c" 0
-check "report-only, gate fails: a comment says the new gate errored" grep -q 'hit an error' <(comment_text "$c")
-check "report-only, gate fails: the comment says gate failed" grep -q 'gate' <(comment_text "$c")
-
 c=$(new_case); plain_pr "$c"; broken "$c" gather-classify
-flow_script=$c/gate-copy/run STUB_CLAUDE=no run_flow "$c" AGENT_GATE_MODE=enforce
+flow_script=$c/gate-copy/run STUB_CLAUDE=no run_flow "$c"
 want_nonzero "enforce, the classifier input fails" "$c"
 check_not "enforce, the classifier input fails: nothing written" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
 check "enforce, the classifier input fails: the model was not called" test "$(claude_calls "$c")" -eq 0
-c=$(new_case); plain_pr "$c"; broken "$c" gather-classify
-flow_script=$c/gate-copy/run STUB_CLAUDE=no run_flow "$c"
-want_rc "report-only, the classifier input fails" "$c" 0
-check "report-only, the classifier input fails: a comment says the new gate errored" grep -q 'hit an error' <(comment_text "$c")
-
 c=$(new_case); plain_pr "$c"; broken "$c" classify 'exit 7'
-flow_script=$c/gate-copy/run run_flow "$c" AGENT_GATE_MODE=enforce
+flow_script=$c/gate-copy/run run_flow "$c"
 want_rc "enforce, classify itself crashes" "$c" 1
 check "enforce, classify itself crashes: the PR is flagged, with the error" grep -qF 'The classifier gave no usable answer, so the gate treats the change as sensitive' <(comment_text "$c")
 check "enforce, classify itself crashes: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
 
-# The second gate pass fails, or asks about other files than the model saw: enforce stops, report-only says so.
+# The second gate pass fails, or asks about other files than the model saw: the run stops.
 for mode in gate-second gate-different; do
   c=$(new_case); plain_pr "$c"; broken "$c" $mode
-  flow_script=$c/gate-copy/run STUB_CLAUDE=no run_flow "$c" AGENT_GATE_MODE=enforce
+  flow_script=$c/gate-copy/run STUB_CLAUDE=no run_flow "$c"
   want_nonzero "enforce, $mode" "$c"
   check_not "enforce, $mode: apply was not called, nothing written" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
   check "enforce, $mode: the model was asked once" test "$(claude_calls "$c")" -eq 1
-  c=$(new_case); plain_pr "$c"; broken "$c" $mode
-  flow_script=$c/gate-copy/run STUB_CLAUDE=no run_flow "$c"
-  want_rc "report-only, $mode" "$c" 0
-  check "report-only, $mode: a comment says the new gate errored" grep -q 'hit an error' <(comment_text "$c")
+  [[ $mode != gate-different ]] || check "enforce, $mode: the error says why" grep -q 'different files' "$c/err"
 done
-c=$(new_case); plain_pr "$c"; broken "$c" gate-different
-flow_script=$c/gate-copy/run STUB_CLAUDE=no run_flow "$c"
-check "report-only, different files: the comment says so" grep -q 'different files' <(comment_text "$c")
 
 # One snapshot: the PR is pushed to while the model runs. The outcome is for the head and files
 # that were read first, and the marker has that head.
@@ -440,7 +384,7 @@ c=$(new_case); plain_pr "$c"
 mkdir "$c/swap"
 jq '.head.sha = "newhead9" | .changed_files = 4' "$c/pr.json" >"$c/swap/pr.json"
 jq '. + [{filename: ".github/workflows/x.yml", status: "added", additions: 5, deletions: 0, changes: 5, sha: "b9"}]' "$c/files.json" >"$c/swap/files.json"
-STUB_CLAUDE=swap run_flow "$c" AGENT_GATE_MODE=enforce
+STUB_CLAUDE=swap run_flow "$c"
 want_rc "enforce, a push while the model runs" "$c" 0
 check "snapshot: the files were read once" test "$(grep -cx 'GET repos/o/r/pulls/7/files' "$c/log")" -eq 1
 check "snapshot: the PR was read twice" test "$(grep -cx 'GET repos/o/r/pulls/7' "$c/log")" -eq 2
@@ -454,37 +398,25 @@ check_not "snapshot: nothing was flagged for the new file" grep -qx 'POST repos/
 # The head moves between gather's two reads of the PR, or isn't the head the run started with.
 c=$(new_case); plain_pr "$c"
 jq '.head.sha = "def456"' "$c/pr.json" >"$c/pr.second.json"
-STUB_CLAUDE=no run_flow "$c" AGENT_GATE_MODE=enforce
+STUB_CLAUDE=no run_flow "$c"
 want_nonzero "enforce, the head moves between the two PR reads" "$c"
 check_not "enforce, the head moves: nothing written" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
 check "enforce, the head moves: the model is not called" test "$(claude_calls "$c")" -eq 0
 check "enforce, the head moves: the error says why" grep -q 'changed while it was being read' "$c/err"
 c=$(new_case); plain_pr "$c"
-jq '.head.sha = "def456"' "$c/pr.json" >"$c/pr.second.json"
-STUB_CLAUDE=no run_flow "$c"
-want_rc "report-only, the head moves between the two PR reads" "$c" 0
-check "report-only, the head moves: a comment says the new gate errored" grep -q 'hit an error' <(comment_text "$c")
-check "report-only, the head moves: the comment says why" grep -q 'changed while it was being read' <(comment_text "$c")
-c=$(new_case); plain_pr "$c"
-STUB_CLAUDE=no run_flow "$c" AGENT_GATE_MODE=enforce PR_HEAD_SHA=zzz9
+STUB_CLAUDE=no run_flow "$c" PR_HEAD_SHA=zzz9
 want_nonzero "enforce, PR_HEAD_SHA differs from the API's head" "$c"
 check_not "enforce, PR_HEAD_SHA differs: nothing written" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
 check "enforce, PR_HEAD_SHA differs: the model is not called" test "$(claude_calls "$c")" -eq 0
-c=$(new_case); plain_pr "$c"
-STUB_CLAUDE=no run_flow "$c" PR_HEAD_SHA=zzz9
-want_rc "report-only, PR_HEAD_SHA differs from the API's head" "$c" 0
-check "report-only, PR_HEAD_SHA differs: a comment says the new gate errored" grep -q 'hit an error' <(comment_text "$c")
-
 # Enforce: auto passes, a flagged PR waits, and the classifier decides the rest.
 c=$(new_case); plain_pr "$c"
-STUB_CLAUDE=no run_flow "$c" AGENT_GATE_MODE=enforce
+STUB_CLAUDE=no run_flow "$c"
 want_rc "enforce auto" "$c" 0
-check_not "enforce auto: the comment doesn't say Report only" grep -q 'Report only' <(comment_text "$c")
 check "enforce auto: says it can merge without your sign-off" grep -q '^This PR can merge without your sign-off\.' <(comment_text "$c")
 check_not "enforce auto: no label is added" grep -qx 'POST repos/o/r/issues/7/labels' "$c/log"
 
 c=$(new_case)
-run_flow "$c" AGENT_GATE_MODE=enforce
+run_flow "$c"
 want_rc "enforce flagged without sign-off" "$c" 1
 check "enforce flagged: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
 check "enforce flagged: the model is not called" test "$(claude_calls "$c")" -eq 0
@@ -496,7 +428,7 @@ check "enforce flagged: the comment says the PR waits for the sign-off" grep -q 
 # (A call that runs too long is the step's timeout-minutes now; the local call's own watchdog is tested above.)
 for a in no yes unsure maybe garbage nostruct iserror exit1; do
   c=$(new_case); plain_pr "$c"
-  STUB_CLAUDE=$a run_flow "$c" AGENT_GATE_MODE=enforce
+  STUB_CLAUDE=$a run_flow "$c"
   if [[ $a == no ]]; then
     want_rc "enforce, classifier $a" "$c" 0
     check_not "enforce, classifier $a: nothing flagged" grep -qx 'POST repos/o/r/issues/7/labels' "$c/log"
@@ -515,28 +447,20 @@ done
 c=$(new_case); plain_pr "$c"
 jq '.changed_files = 1' "$c/pr.json" >"$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"
 jq -n '[{filename: "src/app.ts", contents_url: "https://api.github.com/repos/o/r/contents/src/app.ts?ref=abc123", status: "modified", additions: 1, deletions: 0, sha: "b1", patch: ("x" * 200100)}]' >"$c/files.json"
-STUB_CLAUDE=no run_flow "$c" AGENT_GATE_MODE=enforce
+STUB_CLAUDE=no run_flow "$c"
 want_rc "enforce, the input is too large" "$c" 1
 check "enforce, too large: the model is not called" test "$(claude_calls "$c")" -eq 0
 check "enforce, too large: flagged as a classifier failure" grep -qF 'The classifier gave no usable answer, so the gate treats the change as sensitive: `diff too large to classify`' <(comment_text "$c")
 check "enforce, too large: the marker has the code" grep -q 'classifier-failed' <(comment_text "$c" | head -n 1)
 check "enforce, too large: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
-c=$(new_case); plain_pr "$c"
-jq '.changed_files = 1' "$c/pr.json" >"$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"
-jq -n '[{filename: "src/app.ts", contents_url: "https://api.github.com/repos/o/r/contents/src/app.ts?ref=abc123", status: "modified", additions: 1, deletions: 0, sha: "b1", patch: ("x" * 200100)}]' >"$c/files.json"
-STUB_CLAUDE=no run_flow "$c"
-want_rc "report-only, the input is too large" "$c" 0
-check "report-only, too large: the model is not called" test "$(claude_calls "$c")" -eq 0
-check "report-only, too large: the comment says what the new rules would have" grep -qF 'Under the new rules, this PR would wait for your sign-off. Here is what would flag it:' <(comment_text "$c")
-check "report-only, too large: and why" grep -qF 'The classifier gave no usable answer, so the gate treats the change as sensitive: `diff too large to classify`' <(comment_text "$c")
-
 # Enforce, gather fails: non-zero, and apply never runs.
 for call in 'GET repos/o/r/pulls/7' 'GET repos/o/r/pulls/7/files' 'GET repos/o/r/issues/7/comments'; do
   c=$(new_case); plain_pr "$c"
-  STUB_FAIL=$call run_flow "$c" AGENT_GATE_MODE=enforce
+  STUB_FAIL=$call run_flow "$c"
   want_nonzero "enforce, gather fails on $call" "$c"
   check_not "enforce, gather fails on $call: nothing written" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
   check "enforce, gather fails on $call: the model is not called" test "$(claude_calls "$c")" -eq 0
+  check "enforce, gather fails on $call: the error is on stderr" grep -q 'gather failed' "$c/err"
 done
 
 # With a sign-off on record, only the files that changed since go to the model.
@@ -549,14 +473,14 @@ sign_record() { # sign_record <case>: a record that matches two of the three fil
   jq -n '[{name: "approved"}]' >"$1/labels.json"
 }
 c=$(new_case); sign_record "$c"
-STUB_CLAUDE=no run_flow "$c" AGENT_GATE_MODE=enforce
+STUB_CLAUDE=no run_flow "$c"
 want_rc "enforce, sign-off stands, the changed file is fine" "$c" 0
 check "sign-off: the model was asked about one file" test "$(count_blocks "$c/claude.in")" -eq 1
 check "sign-off: and it is the changed one" grep -qx '### renamed src/new.ts' "$c/claude.in"
 check_not "sign-off: not the unchanged ones" grep -q 'src/app.ts' "$c/claude.in"
 check "sign-off: the earlier sign-off stands" grep -qxF 'Your earlier sign-off still stands, but nothing here needs it.' <(comment_text "$c")
 c=$(new_case); sign_record "$c"
-STUB_CLAUDE=yes run_flow "$c" AGENT_GATE_MODE=enforce
+STUB_CLAUDE=yes run_flow "$c"
 want_rc "enforce, sign-off dropped by the classifier" "$c" 1
 check "sign-off dropped: approved is removed" grep -qx 'DELETE repos/o/r/issues/7/labels/approved' "$c/log"
 check "sign-off dropped: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
@@ -565,14 +489,14 @@ check "sign-off dropped: awaiting-owner is added" jq -e '.labels == ["awaiting-o
 c=$(new_case); plain_pr "$c"
 jq '.labels = [{name: "approved"}]' "$c/pr.json" >"$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"
 jq -n '[{name: "approved"}]' >"$c/labels.json"
-STUB_CLAUDE=yes run_flow "$c" AGENT_GATE_MODE=enforce GATE_EVENT_ACTION=labeled GATE_EVENT_LABEL=approved GATE_EVENT_SENDER=owner
+STUB_CLAUDE=yes run_flow "$c" GATE_EVENT_ACTION=labeled GATE_EVENT_LABEL=approved GATE_EVENT_SENDER=owner
 want_rc "enforce, the owner signs off a sensitive change" "$c" 0
 check "fresh sign-off: the record is kept in the marker" jq -e '.mode == "enforce" and .signoff == "fresh" and .record.reasons == ["sensitive"]' <(comment_text "$c" | marker_of)
 check "fresh sign-off: the model was asked once" test "$(claude_calls "$c")" -eq 1
 c=$(new_case); plain_pr "$c"
 jq '.labels = [{name: "approved"}]' "$c/pr.json" >"$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"
 jq -n '[{name: "approved"}]' >"$c/labels.json"
-STUB_CLAUDE=yes run_flow "$c" AGENT_GATE_MODE=enforce GATE_EVENT_ACTION=labeled GATE_EVENT_LABEL=approved GATE_EVENT_SENDER=someone-else
+STUB_CLAUDE=yes run_flow "$c" GATE_EVENT_ACTION=labeled GATE_EVENT_LABEL=approved GATE_EVENT_SENDER=someone-else
 want_rc "enforce, someone else adds the approved label" "$c" 1
 check "not the owner: the sign-off is dropped" grep -qF 'Your sign-off was dropped because the gate could not record the `approved` label as your sign-off.' <(comment_text "$c")
 check "not the owner: the PR waits for a new sign-off" grep -q '^This PR waits for a new sign-off, because your earlier one no longer covers it\.' <(comment_text "$c")
@@ -581,28 +505,20 @@ check "not the owner: the PR waits for a new sign-off" grep -q '^This PR waits f
 noanswer="the classifier gave no usable answer"
 nolog="the classifier's log did not show a run with no tools"
 nostep="the classifier step did not succeed"
-# seen_flow <name> <fixed reason> [VAR=value ...]: an unflagged PR through both modes, with a copy of the
+# seen_flow <name> <fixed reason> [VAR=value ...]: an unflagged PR, with a copy of the
 # gate folder that keeps the answer finish added to the facts. Every call must end flagged as a classifier
 # failure, with that answer: an error and the fixed reason, and nothing the model said anywhere.
 # ACT_* variables in front of the call set what the classifier step gave finish.
 seen_flow() {
   local name=$1 reason=$2; shift 2
   c=$(new_case); plain_pr "$c"; broken "$c" gather-spy
-  flow_script=$c/gate-copy/run run_flow "$c" AGENT_GATE_MODE=enforce "$@"
+  flow_script=$c/gate-copy/run run_flow "$c" "$@"
   want_rc "enforce, $name" "$c" 1
   check "enforce, $name: the answer is an error with the fixed reason" jq -e --arg r "$reason" '. == {answer: "error", reason: $r}' "$c/gate-copy/answer.seen"
   check "enforce, $name: flagged as a classifier failure" grep -qF "The classifier gave no usable answer, so the gate treats the change as sensitive: \`$reason\`" <(comment_text "$c")
   check "enforce, $name: the marker has the code" grep -q 'classifier-failed' <(comment_text "$c" | head -n 1)
   check "enforce, $name: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
   check_not "enforce, $name: nothing the model said is in an output" grep -rqF LEAKME "$c/out" "$c/err" "$c/gate-copy/answer.seen"
-  c=$(new_case); plain_pr "$c"; broken "$c" gather-spy
-  flow_script=$c/gate-copy/run run_flow "$c" "$@"
-  want_rc "report-only, $name" "$c" 0
-  check "report-only, $name: the answer is an error with the fixed reason" jq -e --arg r "$reason" '. == {answer: "error", reason: $r}' "$c/gate-copy/answer.seen"
-  check "report-only, $name: the comment says the new rules would have flagged it" grep -qF 'Under the new rules, this PR would wait for your sign-off. Here is what would flag it:' <(comment_text "$c")
-  check "report-only, $name: the comment says the classifier failed" grep -qF "The classifier gave no usable answer, so the gate treats the change as sensitive: \`$reason\`" <(comment_text "$c")
-  check_not "report-only, $name: nothing the model said is in an output or the comment" grep -rqF LEAKME "$c/out" "$c/err" "$c/gate-copy/answer.seen" <(comment_text "$c")
-  check_not "report-only, $name: no label call" grep -q 'issues/7/labels' "$c/log"
 }
 good_out='{"answer":"no","reason":"LEAKME"}'
 # The step ended any way but success: whatever it printed is ignored.
@@ -645,7 +561,7 @@ STUB_CLAUDE=maybe seen_flow "the fake model's mode maybe" "$noanswer"
 good_run() { # good_run <name> <answer> <log kind> <enforce rc>
   c=$(new_case); plain_pr "$c"; broken "$c" gather-spy
   flow_script=$c/gate-copy/run ACT_OUTCOME=success ACT_OUTPUT="{\"answer\":\"$2\",\"reason\":\"because\",\"extra\":1}" ACT_LOG=$3 \
-    run_flow "$c" AGENT_GATE_MODE=enforce
+    run_flow "$c"
   want_rc "enforce, answer $2, log $3" "$c" "$4"
   check "enforce, answer $2, log $3: the answer is the model's, without the extra key" jq -e --arg a "$2" '. == {answer: $a, reason: "because"}' "$c/gate-copy/answer.seen"
   if [[ $2 == no ]]; then
@@ -674,7 +590,7 @@ done
 ignored_no='{"answer":"no","reason":"LEAKME"}'
 # A PR a fixed rule already flagged: the classifier is not needed.
 c=$(new_case)
-ACT_OUTCOME=success ACT_OUTPUT=$ignored_no ACT_LOG=good run_flow "$c" AGENT_GATE_MODE=enforce
+ACT_OUTCOME=success ACT_OUTPUT=$ignored_no ACT_LOG=good run_flow "$c"
 want_rc "enforce, no classifier needed, a stray answer in the environment" "$c" 1
 check "no classifier needed: prepare said classify=false" grep -qx 'classify=false' "$c/gh_output"
 check_not "no classifier needed: no flags were handed out" grep -q '^claude_args=' "$c/gh_output"
@@ -687,35 +603,29 @@ big_pr() {
   jq '.changed_files = 1' "$1/pr.json" >"$1/pr2.json" && mv "$1/pr2.json" "$1/pr.json"
   jq -n '[{filename: "src/app.ts", contents_url: "https://api.github.com/repos/o/r/contents/src/app.ts?ref=abc123", status: "modified", additions: 1, deletions: 0, sha: "b1", patch: ("x" * 200100)}]' >"$1/files.json"
 }
-for mode in enforce report; do
-  c=$(new_case); big_pr "$c"; broken "$c" gather-spy
-  m=(); [[ $mode == enforce ]] && m=(AGENT_GATE_MODE=enforce)
-  flow_script=$c/gate-copy/run ACT_OUTCOME=success ACT_OUTPUT=$ignored_no ACT_LOG=good run_flow "$c" "${m[@]+"${m[@]}"}"
-  if [[ $mode == enforce ]]; then want_rc "$mode, too large, a stray answer in the environment" "$c" 1; else want_rc "$mode, too large, a stray answer in the environment" "$c" 0; fi
-  check "$mode, too large: prepare said classify=false" grep -qx 'classify=false' "$c/gh_output"
-  check_not "$mode, too large: the action stand-in did not run" test -e "$c/action.ran"
-  check "$mode, too large: the stored answer is the fixed error" jq -e '. == {answer: "error", reason: "diff too large to classify"}' "$c/gate-copy/answer.seen"
-  check "$mode, too large: flagged as a classifier failure" grep -qF 'The classifier gave no usable answer, so the gate treats the change as sensitive: `diff too large to classify`' <(comment_text "$c")
-  check_not "$mode, too large: the model's text is nowhere" grep -rqF LEAKME "$c/out" "$c/err" "$c/gate-copy/answer.seen"
-done
+c=$(new_case); big_pr "$c"; broken "$c" gather-spy
+flow_script=$c/gate-copy/run ACT_OUTCOME=success ACT_OUTPUT=$ignored_no ACT_LOG=good run_flow "$c"
+want_rc "enforce, too large, a stray answer in the environment" "$c" 1
+check "enforce, too large: prepare said classify=false" grep -qx 'classify=false' "$c/gh_output"
+check_not "enforce, too large: the action stand-in did not run" test -e "$c/action.ran"
+check "enforce, too large: the stored answer is the fixed error" jq -e '. == {answer: "error", reason: "diff too large to classify"}' "$c/gate-copy/answer.seen"
+check "enforce, too large: flagged as a classifier failure" grep -qF 'The classifier gave no usable answer, so the gate treats the change as sensitive: `diff too large to classify`' <(comment_text "$c")
+check_not "enforce, too large: the model's text is nowhere" grep -rqF LEAKME "$c/out" "$c/err" "$c/gate-copy/answer.seen"
 # An unusable model name: the same.
 for model in 'a b' '-p' 'a;b' ''; do
-  for mode in enforce report; do
-    c=$(new_case); plain_pr "$c"; broken "$c" gather-spy
-    m=(); [[ $mode == enforce ]] && m=(AGENT_GATE_MODE=enforce)
-    flow_script=$c/gate-copy/run ACT_OUTCOME=success ACT_OUTPUT=$ignored_no ACT_LOG=good run_flow "$c" AGENT_GATE_MODEL="$model" "${m[@]+"${m[@]}"}"
-    if [[ $mode == enforce ]]; then want_rc "$mode, model '$model'" "$c" 1; else want_rc "$mode, model '$model'" "$c" 0; fi
-    check "$mode, model '$model': prepare said classify=false" grep -qx 'classify=false' "$c/gh_output"
-    check_not "$mode, model '$model': the action stand-in did not run" test -e "$c/action.ran"
-    check_not "$mode, model '$model': the model was never called" test -e "$c/claude.calls"
-    check "$mode, model '$model': the stored answer is the fixed error" jq -e '. == {answer: "error", reason: "the model name is not usable"}' "$c/gate-copy/answer.seen"
-    check "$mode, model '$model': flagged as a classifier failure" grep -qF 'The classifier gave no usable answer, so the gate treats the change as sensitive: `the model name is not usable`' <(comment_text "$c")
-  done
+  c=$(new_case); plain_pr "$c"; broken "$c" gather-spy
+  flow_script=$c/gate-copy/run ACT_OUTCOME=success ACT_OUTPUT=$ignored_no ACT_LOG=good run_flow "$c" AGENT_GATE_MODEL="$model"
+  want_rc "enforce, model '$model'" "$c" 1
+  check "enforce, model '$model': prepare said classify=false" grep -qx 'classify=false' "$c/gh_output"
+  check_not "enforce, model '$model': the action stand-in did not run" test -e "$c/action.ran"
+  check_not "enforce, model '$model': the model was never called" test -e "$c/claude.calls"
+  check "enforce, model '$model': the stored answer is the fixed error" jq -e '. == {answer: "error", reason: "the model name is not usable"}' "$c/gate-copy/answer.seen"
+  check "enforce, model '$model': flagged as a classifier failure" grep -qF 'The classifier gave no usable answer, so the gate treats the change as sensitive: `the model name is not usable`' <(comment_text "$c")
 done
 
 # What prepare leaves for the classifier step and for finish.
 c=$(new_case); plain_pr "$c"
-STUB_CLAUDE=no run_flow "$c" AGENT_GATE_MODE=enforce AGENT_GATE_MODEL=claude-sonnet-5-5
+STUB_CLAUDE=no run_flow "$c" AGENT_GATE_MODEL=claude-sonnet-5-5
 want_rc "enforce, a normal run through both halves" "$c" 0
 check "prepare: exactly two outputs" test "$(wc -l <"$c/gh_output" | tr -d ' ')" -eq 2
 check "prepare: classify=true is the first" test "$(sed -n 1p "$c/gh_output")" = 'classify=true'
@@ -740,90 +650,66 @@ check "the model was asked once" test "$(claude_calls "$c")" -eq 1
 check "the PR was read twice and the files once, by prepare" bash -c '[[ $(grep -cx "GET repos/o/r/pulls/7" "$1/log") -eq 2 && $(grep -cx "GET repos/o/r/pulls/7/files" "$1/log") -eq 1 ]]' _ "$c"
 # prepare alone applies nothing and prints no outcome.
 c=$(new_case); plain_pr "$c"
-run_half "$c" prepare AGENT_GATE_MODE=enforce
+run_half "$c" prepare
 want_rc "prepare alone" "$c" 0
 check_not "prepare alone: no write to GitHub" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
 check "prepare alone: nothing printed" test ! -s "$c/out"
 check "prepare alone: no outcome in the state" test ! -e "$c/state/final.json"
 # The default state folder is $RUNNER_TEMP/agent-gate. With neither variable, prepare and finish fail.
 c=$(new_case); plain_pr "$c"; mkdir "$c/rt"
-run_half "$c" prepare AGENT_GATE_MODE=enforce GATE_STATE= RUNNER_TEMP="$c/rt"
+run_half "$c" prepare GATE_STATE= RUNNER_TEMP="$c/rt"
 want_rc "prepare, the default state folder" "$c" 0
 check "prepare, the default state folder is RUNNER_TEMP/agent-gate" test -s "$c/rt/agent-gate/prompt.txt"
 check "prepare, the default state folder is private" bash -c '[[ $(ls -ld "$1" | cut -c1-10) == drwx------ ]]' _ "$c/rt/agent-gate"
 c=$(new_case); plain_pr "$c"
-run_half "$c" prepare AGENT_GATE_MODE=enforce GATE_STATE=
+run_half "$c" prepare GATE_STATE=
 want_rc "prepare, no state folder, enforce" "$c" 2
 check "prepare, no state folder: says why" grep -q 'GATE_STATE' "$c/err"
 check_not "prepare, no state folder: nothing written to GitHub" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
 check "prepare, no state folder: classify=false" grep -qx 'classify=false' "$c/gh_output"
 c=$(new_case); plain_pr "$c"
-run_half "$c" prepare GATE_STATE=
-want_rc "prepare, no state folder, report-only" "$c" 0
-c=$(new_case); plain_pr "$c"
-run_half "$c" finish AGENT_GATE_MODE=enforce GATE_STATE=
+run_half "$c" finish GATE_STATE=
 want_rc "finish, no state folder, enforce" "$c" 2
 check_not "finish, no state folder: apply was not called" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
-c=$(new_case); plain_pr "$c"
-run_half "$c" finish GATE_STATE=
-want_rc "finish, no state folder, report-only" "$c" 0
-check "finish, no state folder, report-only: the gate-error comment" grep -q 'hit an error' <(comment_text "$c")
 # The folder the model works in is <state>-empty, made by prepare. One that is there and not empty is refused.
 c=$(new_case); plain_pr "$c"; mkdir "$c/state-empty"; : >"$c/state-empty/leftover"
-run_flow "$c" AGENT_GATE_MODE=enforce
+run_flow "$c"
 want_rc "enforce, the model's folder is not empty" "$c" 2
 check "enforce, the model's folder is not empty: says why" grep -q 'state-empty' "$c/err"
 check_not "enforce, the model's folder is not empty: the action stand-in did not run" test -e "$c/action.ran"
-c=$(new_case); plain_pr "$c"; mkdir "$c/state-empty"; : >"$c/state-empty/leftover"
-run_flow "$c"
-want_rc "report-only, the model's folder is not empty" "$c" 0
-check "report-only, the model's folder is not empty: the gate-error comment" grep -q 'hit an error' <(comment_text "$c")
-check_not "report-only, the model's folder is not empty: the action stand-in did not run" test -e "$c/action.ran"
 c=$(new_case); plain_pr "$c"; mkdir "$c/state-empty"; chmod 755 "$c/state-empty"
-STUB_CLAUDE=no run_flow "$c" AGENT_GATE_MODE=enforce
+STUB_CLAUDE=no run_flow "$c"
 want_rc "enforce, the model's folder is there but empty" "$c" 0
 check "the model's folder that was there already, with mode 755, ends up private" bash -c '[[ $(ls -ld "$1-empty" | cut -c1-10) == drwx------ ]]' _ "$c/state"
 c=$(new_case); plain_pr "$c"; mkdir "$c/elsewhere"; ln -s "$c/elsewhere" "$c/state-empty"
-run_flow "$c" AGENT_GATE_MODE=enforce
+run_flow "$c"
 want_rc "enforce, the model's folder is a symlink" "$c" 2
 
 # finish and the workflow's own record of what prepare asked (GATE_CLASSIFY_ASKED, a step output the classifier
 # step can't rewrite) must agree with the state: "action" exactly when it is "true".
-# Either way, the state is unreadable: enforce exits 2 and applies nothing, report-only writes the gate-error comment.
+# Either way, the state is unreadable: finish exits 2 and applies nothing.
 for asked in '' false TRUE yes 1 ' true'; do
-  for mode in enforce report; do
-    c=$(new_case); plain_pr "$c"; m=(); [[ $mode == enforce ]] && m=(AGENT_GATE_MODE=enforce)
-    ACT_ASKED=$asked ACT_OUTCOME=success ACT_OUTPUT='{"answer":"no","reason":"r"}' ACT_LOG=good run_flow "$c" "${m[@]+"${m[@]}"}"
-    if [[ $mode == enforce ]]; then want_rc "$mode, state action but asked '$asked'" "$c" 2; else want_rc "$mode, state action but asked '$asked'" "$c" 0; fi
-    check_not "$mode, state action but asked '$asked': no write to GitHub except a gate-error comment" bash -c 'grep -E "^(PATCH|DELETE) |labels" "$1/log"' _ "$c"
-    if [[ $mode == report ]]; then check "report-only, state action but asked '$asked': the gate-error comment" grep -q 'hit an error' <(comment_text "$c")
-    else check_not "enforce, state action but asked '$asked': nothing written" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"; fi
-  done
+  c=$(new_case); plain_pr "$c"
+  ACT_ASKED=$asked ACT_OUTCOME=success ACT_OUTPUT='{"answer":"no","reason":"r"}' ACT_LOG=good run_flow "$c"
+  want_rc "enforce, state action but asked '$asked'" "$c" 2
+  check_not "enforce, state action but asked '$asked': nothing written" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
 done
 # The state says no classifier was needed (rules flagged it, or the answer is stored), but the workflow says it asked.
 for kind in none stored; do
-  for mode in enforce report; do
-    c=$(new_case); m=(); [[ $mode == enforce ]] && m=(AGENT_GATE_MODE=enforce)
-    if [[ $kind == stored ]]; then plain_pr "$c"; m+=(AGENT_GATE_MODEL='bad model'); fi
-    ACT_ASKED=true ACT_OUTCOME=success ACT_OUTPUT='{"answer":"no","reason":"r"}' ACT_LOG=good run_flow "$c" ${m[@]+"${m[@]}"}
-    if [[ $mode == enforce ]]; then want_rc "$mode, state $kind but asked true" "$c" 2; else want_rc "$mode, state $kind but asked true" "$c" 0; fi
-    if [[ $mode == report ]]; then check "report-only, state $kind but asked true: the gate-error comment" grep -q 'hit an error' <(comment_text "$c")
-    else check_not "enforce, state $kind but asked true: nothing written" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"; fi
-    check "$mode, state $kind but asked true: the run says the state is unreadable" grep -q 'unreadable' "$c/err"
-  done
+  c=$(new_case); m=()
+  if [[ $kind == stored ]]; then plain_pr "$c"; m+=(AGENT_GATE_MODEL='bad model'); fi
+  ACT_ASKED=true ACT_OUTCOME=success ACT_OUTPUT='{"answer":"no","reason":"r"}' ACT_LOG=good run_flow "$c" ${m[@]+"${m[@]}"}
+  want_rc "enforce, state $kind but asked true" "$c" 2
+  check_not "enforce, state $kind but asked true: nothing written" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
+  check "enforce, state $kind but asked true: the run says the state is unreadable" grep -q 'unreadable' "$c/err"
 done
 # Agreement is not an error: asked empty or false with state none or stored is the normal run (covered above).
 
 # A state folder that is already there is not trusted: prepare refuses it and finish reports that.
 c=$(new_case); plain_pr "$c"; mkdir "$c/state"; printf none >"$c/state/ready"; cp "$c/pr.json" "$c/state/outcome.json"
-run_flow "$c" AGENT_GATE_MODE=enforce
-want_rc "enforce, a state folder is already there" "$c" 2
-c=$(new_case); plain_pr "$c"; mkdir "$c/state"; printf none >"$c/state/ready"; cp "$c/pr.json" "$c/state/outcome.json"
 run_flow "$c"
-want_rc "report-only, a state folder is already there" "$c" 0
-check "report-only, a state folder is already there: the gate-error comment, not the old state's outcome" grep -q 'hit an error' <(comment_text "$c")
-
-# finish with no usable state: enforce exits 2 and applies nothing, report-only writes the gate-error comment and exits 0.
+want_rc "enforce, a state folder is already there" "$c" 2
+# finish with no usable state exits 2 and applies nothing.
 # Each state is made by hand: a name, whether "ready" holds text or is empty or absent, and the failure text.
 state_case() { # state_case <ready: text, @empty or @absent> <failure text or @absent>
   c=$(new_case); plain_pr "$c"; mkdir "$c/state"
@@ -835,20 +721,15 @@ for sc in "no state files|@absent|@absent" "a recorded failure|failed|gather fai
           "stored, nothing else in the state|stored|@absent" "none, nothing else in the state|none|@absent"; do
   IFS='|' read -r nm rd fl <<<"$sc"
   state_case "$rd" "$fl"
-  run_half "$c" finish AGENT_GATE_MODE=enforce GATE_CLASSIFIER_OUTCOME=success GATE_CLASSIFIER_OUTPUT="$ignored_no" GATE_CLASSIFIER_LOG="$(make_log "$c" good)"
+  run_half "$c" finish GATE_CLASSIFIER_OUTCOME=success GATE_CLASSIFIER_OUTPUT="$ignored_no" GATE_CLASSIFIER_LOG="$(make_log "$c" good)"
   want_rc "finish, $nm, enforce" "$c" 2
   check_not "finish, $nm, enforce: apply was not called" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
   check_not "finish, $nm, enforce: the PR was not read" test -s "$c/log"
-  state_case "$rd" "$fl"
-  run_half "$c" finish GATE_CLASSIFIER_OUTCOME=success GATE_CLASSIFIER_OUTPUT="$ignored_no" GATE_CLASSIFIER_LOG="$(make_log "$c" good)"
-  want_rc "finish, $nm, report-only" "$c" 0
-  check "finish, $nm, report-only: the gate-error comment" grep -q 'hit an error' <(comment_text "$c")
-  check_not "finish, $nm, report-only: no label call" grep -q 'issues/7/labels' "$c/log"
-  check "finish, $nm, report-only: the error is on stderr" grep -q '^run: ' "$c/err"
+  check "finish, $nm, enforce: the error is on stderr" grep -q '^run: ' "$c/err"
 done
 state_case failed "gather failed: boom on purpose"
 run_half "$c" finish
-check "finish, a recorded failure: the comment has the recorded text" grep -q 'boom on purpose' <(comment_text "$c")
+check "finish, a recorded failure: stderr has the recorded text" grep -q '^run: gather failed: boom on purpose' "$c/err"
 
 # --- the workflow, read as text.
 wf=$GATE/../workflows/risk-gate.yml
@@ -881,20 +762,15 @@ check "workflow: finish gets what prepare asked, as a step output" grep -qxF "  
 for v in OUTCOME:outcome OUTPUT:outputs.structured_output LOG:outputs.execution_file; do
   check "workflow: finish gets GATE_CLASSIFIER_${v%%:*}" grep -qxF "          GATE_CLASSIFIER_${v%%:*}: \${{ steps.classify.${v#*:} }}" "$tmp/step-gate"
 done
-check "workflow: prepare and finish are report-only safe" bash -c 'for f in "$@"; do grep -qxF "        continue-on-error: \${{ steps.mode.outputs.enforce != '"'"'true'"'"' }}" "$f" || exit 1; done' _ "$tmp/step-prepare" "$tmp/step-gate"
-check "workflow: finish still runs after a failed prepare in report-only mode, and not when cancelled" grep -qxF "        if: \${{ !cancelled() && (steps.mode.outputs.enforce != 'true' || steps.prepare.outcome == 'success') }}" "$tmp/step-gate"
+check_not "workflow: prepare and finish can't fail without failing the job" grep -q 'continue-on-error' "$tmp/step-prepare" "$tmp/step-gate"
+check "workflow: finish runs after the classifier step however it ended, but not after a failed prepare or a cancel" grep -qxF "        if: \${{ !cancelled() && steps.prepare.outcome == 'success' }}" "$tmp/step-gate"
+check "workflow: finish is the last step, so the job ends with its status" bash -c '[[ $(tail -n 1 "$1") == "        run: .github/agent-gate/run finish" ]]' _ "$wf"
+check_not "workflow: there is one gate, with no mode and no old step" grep -qE 'steps\.mode|AGENT_GATE_MODE([^L]|$)|legacy|LEGACY' "$wf"
 check_not "workflow: no id-token permission" grep -q 'id-token' "$wf"
 check_not "workflow: no npx" grep -q 'npx' "$wf"
 check_not "workflow: no npx in the gate folder" grep -rq 'npx' "$GATE"
 check "workflow: the classifier step comes between prepare and finish" bash -c '
   [[ $(grep -n "^        id: " "$1" | sed "s/.*id: //" | grep -E "^(prepare|classify|gate)$" | paste -sd, -) == prepare,classify,gate ]]' _ "$wf"
-# The old inline step is byte for byte what it was when the new gate went in beside it. The check goes when
-# the old gate is retired, together with the old step.
-sha256() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi; }
-old_step() { awk '/^      - name: Decide whether the owner must sign off/ { on = 1 } on && /^      (# |- )/ && !/Decide whether/ { exit } on { print }' "$wf"; }
-n=$((n + 1)); [[ $(old_step | sha256 | cut -d' ' -f1) == e0d8bc9c708d4a6f0df2ac36e22d820f2387e6b1b87be5878c6dc9c579f84616 ]] \
-  || bad "workflow: the old inline step has changed"
-
 # The token never reaches a log, an output, a comment or a body.
 check_not "the GitHub token appears nowhere" grep -rqF "$ghtok" "$tmp"
 check_not "the model token appears nowhere" grep -rqF "$tok" "$tmp"
@@ -972,6 +848,13 @@ dlink() { # dlink <case> <commit n> <pr number> <title> [open]
 dgate() { # dgate <case> <pr number> <outcome file> [apply --render args]: the gate's own comment, written by apply
   local c=$1 pr=$2 o=$3; shift 3
   "$GATE/apply" --render "$o" "$pr" "$@" >"$c/gate-body.md"
+  bot_comment "$((pr + 1000))" 'github-actions[bot]' "$c/gate-body.md" | jq -s '.' >"$c/comments.$pr.json"
+}
+# dgate_old <case> <pr number> <tier> <head>: a comment from when the gate only reported, which the digest still reads.
+dgate_old() {
+  local c=$1 pr=$2
+  printf '%s\n\n%s\n' '<!-- agent-gate {"v":1,"mode":"report-only","tier":"'"$3"'","reasons":[],"signoff":"none","record":null,"head":"'"$4"'"} -->' \
+    'Report only. Under the new rules, this PR would merge without your sign-off.' >"$c/gate-body.md"
   bot_comment "$((pr + 1000))" 'github-actions[bot]' "$c/gate-body.md" | jq -s '.' >"$c/comments.$pr.json"
 }
 bot_comment() { jq -n --argjson id "$1" --arg login "$2" --rawfile body "$3" '{id: $id, user: {login: $login}, body: $body}'; }
@@ -1170,7 +1053,7 @@ for i in 1 2 3 4 5 6; do dcommit "$c" "$i" "change $i"; dlink "$c" "$i" "$((40 +
 dseal "$c"
 printf '%s\n' '<!-- agent-gate {"v":1,"tier":"auto","reasons":[],"signoff":"none","record":null,"head":"6666666"} -->' '' 'Auto: nothing here needs the owner'"'"'s sign-off.' >"$c/no-mode.md"
 bot_comment 9000 'github-actions[bot]' "$c/no-mode.md" | jq -s '.' >"$c/comments.46.json"
-dgate "$c" 41 "$fx/outcome-auto.json" --report-only success --head 1111111
+dgate_old "$c" 41 auto 1111111
 dgate "$c" 42 "$fx/outcome-auto.json" --head 2222222
 printf '%s\n' '<!-- agent-gate {"v":1,"tier":"auto","reasons":[],"signoff":"none","record":null,"head":"3333333"} -->' '' 'Auto' >"$c/forged-gate.md"
 bot_comment 7000 'someone' "$c/forged-gate.md" | jq -s '.' >"$c/comments.43.json"
@@ -1194,8 +1077,8 @@ dcheck_not "not every PR is report-only, so no note" dline "$c" 'The gate was on
 c=$(dnew)
 for i in 1 2; do dcommit "$c" "$i" "change $i"; dlink "$c" "$i" "$((40 + i))" "change $i"; done
 dseal "$c"
-dgate "$c" 41 "$fx/outcome-auto.json" --report-only success --head 1111111
-dgate "$c" 42 "$fx/outcome-flagged.json" --report-only success --head 2222222
+dgate_old "$c" 41 auto 1111111
+dgate_old "$c" 42 owner 2222222
 run_digest "$c"
 dwant_rc "all report-only" "$c" 0
 dcheck "all report-only: one line at the top says so" dline "$c" 'The gate was on trial for every PR here, so none has a sign-off record.'
