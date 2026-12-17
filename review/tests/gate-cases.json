@@ -105,5 +105,7 @@
   {"name": "same_head null", "facts": {"same_head": null}, "want": {"tier": "owner", "pass": false, "reasons": ["gate-error"]}},
   {"name": "same_head holds a string", "facts": {"same_head": ["x"]}, "want": {"tier": "owner", "pass": false, "reasons": ["gate-error"]}},
   {"name": "same_head is a number", "facts": {"same_head": 7}, "want": {"tier": "owner", "pass": false, "reasons": ["gate-error"]}},
-  {"name": "into the default branch, no shared head", "facts": {"base": "main", "same_head": [], "body": ""}, "want": {"tier": "owner", "pass": false, "reasons": ["default-branch"]}}
+  {"name": "into the default branch, no shared head", "facts": {"base": "main", "same_head": [], "body": ""}, "want": {"tier": "owner", "pass": false, "reasons": ["default-branch"]}},
+  {"name": "a lockfile in a subfolder counts toward the size", "facts": {"files": [{"path": "apps/web/bun.lock", "previous_path": null, "status": "modified", "additions": 9000, "deletions": 0, "sha": "l1"}]}, "want": {"tier": "owner", "pass": false, "reasons": ["size"]}},
+  {"name": "a root lockfile is flagged by path and not counted", "facts": {"files": [{"path": "bun.lock", "previous_path": null, "status": "modified", "additions": 9000, "deletions": 0, "sha": "l1"}]}, "want": {"tier": "owner", "pass": false, "reasons": ["path"]}}
 ]

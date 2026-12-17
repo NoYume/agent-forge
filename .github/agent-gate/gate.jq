@@ -59,9 +59,10 @@ def deleted_test_reasons:
   [.files[] | select(.status == "removed" and (.path | test(test_paths))) | .path]
   | if length > 0 then [reason("deleted-tests"; "deletes \(join(", "))")] else [] end;
 
+# A lockfile's lines don't count only when the path rule flags it: one in a subfolder counts.
 def size_reasons:
   (.files | length) as $count
-  | ([.files[] | select(.path | lockfile | not) | .additions + .deletions] | add // 0) as $lines
+  | ([.files[] | select(.path | lockfile and test(common_paths) | not) | .additions + .deletions] | add // 0) as $lines
   | if $count > 100 or $lines > 2000
     then [reason("size"; "\($count) files, \($lines) changed lines without lockfiles")]
     else [] end;
