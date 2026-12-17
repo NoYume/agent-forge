@@ -282,6 +282,7 @@ check "dry run: added files are printed" grep -qF '.github/workflows/digest.yml'
 check "dry run: the edited list is printed" grep -qF 'Edited in this repo' "$c/out"
 check "dry run: the removed list is printed" grep -qF '.github/agent-gate/old-helper' "$c/out"
 check "dry run: the proof sections are printed" grep -qF '## How to undo' "$c/out"
+check "dry run: the body starts with what the PR does" grep -qxF 'This PR makes the workflow files and .github/agent-gate/ match the templates in agent-forge, and the lists below say what changes. It leaves .github/risk-paths alone.' "$c/out"
 check "dry run: it says nothing was changed" grep -Fxq 'Dry run: nothing changed.' "$c/out"
 check "dry run: no PR call at all" bash -c '! grep -qE "^pr (create|edit)" "$1"' _ "$c/log"
 
@@ -491,6 +492,29 @@ touch "$c/rate_limited"
 su; want_rc "rate limited: run" 1
 check_not "rate limited: settings left alone" logged 'repo edit'
 check "rate limited: says the lookup failed" grep -q "Couldn't read the rules on dev" "$c/out"
+# The line about turning off the automatic deletion is printed only when it is on and goes off.
+new_repo current
+touch "$c/no_dev_rule"; echo false >"$c/delete_on_merge.txt"; echo false >"$c/auto_merge.txt"
+su; want_rc "delete already off, auto-merge off: run" 0
+check "delete already off, auto-merge off: settings fixed" logged "$edit_off"
+check_not "delete already off, auto-merge off: no line about turning off the deletion" grep -q 'No rule forbids' "$c/out"
+# A failed settings read leaves the settings alone and says so.
+new_repo current
+STUB_FAIL='allow_auto_merge' su; want_rc "settings unreadable: run" 1
+check_not "settings unreadable: settings left alone" logged 'repo edit'
+check "settings unreadable: says the read failed" grep -q "Couldn't read the merge settings" "$c/out"
+STUB_FAIL='allow_auto_merge' su --check; want_rc "settings unreadable: check" 1
+check "settings unreadable: check lists it" grep -q 'merge settings not read' "$c/out"
+# A dry run on a repo with no rulesets yet prints the setting the real run would end with: the run
+# creates the dev ruleset first, and that ruleset forbids deleting dev.
+new_repo current
+touch "$c/no_rulesets"
+su --dry-run; want_rc "no rulesets yet, delete on: dry run" 0
+check "no rulesets yet, delete on: dry run would create the dev ruleset" grep -qF "would run: gh api -X POST repos/NoYume/stub/rulesets (ruleset 'agent-pr: dev')" "$c/out"
+check_not "no rulesets yet, delete on: dry run does not turn the deletion off" grep -qF -- '--delete-branch-on-merge=false' "$c/out"
+echo false >"$c/delete_on_merge.txt"
+su --dry-run; want_rc "no rulesets yet, delete off: dry run" 0
+check "no rulesets yet, delete off: dry run turns the deletion on" grep -qF "would run: gh $edit_on" "$c/out"
 
 # --- The rulesets require the repo's own CI jobs, but not the digest job: it runs only on PRs into main.
 new_repo current

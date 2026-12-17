@@ -10,6 +10,8 @@
 #                      does for a private repo without Pro
 #   rate_limited       when present, the rules lookup answers 403 "API rate limit exceeded"
 #   delete_on_merge.txt  the repo's delete_branch_on_merge setting; true when absent
+#   auto_merge.txt     the repo's allow_auto_merge setting; true when absent
+#   no_rulesets        when present, the repo has no rulesets yet and no rule covers dev
 #                      (`pr list` is answered only for --head of one of those two and --state open)
 # `gh api repos/<repo>` answers with a repo the script finds in order (default branch main, admin,
 # private, merge settings as it wants them). The secret is set and both rulesets exist. A body sent
@@ -50,7 +52,7 @@ not_found() { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
 d=$STUB_DIR
 
 repo_json='{"default_branch": "main", "fork": false, "permissions": {"admin": true}, "visibility": "private",
-  "allow_auto_merge": true, "delete_branch_on_merge": '$(cat "$d/delete_on_merge.txt" 2>/dev/null || echo true)', "allow_squash_merge": false,
+  "allow_auto_merge": '$(cat "$d/auto_merge.txt" 2>/dev/null || echo true)', "delete_branch_on_merge": '$(cat "$d/delete_on_merge.txt" 2>/dev/null || echo true)', "allow_squash_merge": false,
   "allow_rebase_merge": true, "allow_merge_commit": true}'
 
 case "$1 ${2:-}" in
@@ -66,10 +68,13 @@ case "$1 ${2:-}" in
   "api repos/"*"/rules/branches/dev")
     if [[ -e $d/rate_limited ]]; then echo "gh: API rate limit exceeded (HTTP 403)" >&2; exit 1; fi
     if [[ -e $d/no_dev_rule ]]; then echo "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)" >&2; exit 1; fi
+    if [[ -e $d/no_rulesets ]]; then echo '[]' | out; exit 0; fi
     echo '[{"type": "deletion"}, {"type": "non_fast_forward"}]' | out ;;
   "api repos/"*"/branches/dev") echo '{}' | out ;;
   "repo edit") ;;
-  "api repos/"*"/rulesets") echo '[{"id": 1, "name": "agent-pr: dev"}, {"id": 2, "name": "agent-pr: default branch"}]' | out ;;
+  "api repos/"*"/rulesets")
+    if [[ -e $d/no_rulesets ]]; then echo '[]' | out; exit 0; fi
+    echo '[{"id": 1, "name": "agent-pr: dev"}, {"id": 2, "name": "agent-pr: default branch"}]' | out ;;
   "api repos/"*) echo "$repo_json" | out ;;
   "label list") jq -R '{name: .}' "$d/labels.txt" | jq -s . | out ;;
   "label create") ;;
