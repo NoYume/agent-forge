@@ -41,7 +41,7 @@ done < "$here/cases.tsv"
 # The sign-off rule's cost and its failure mode. verdict <command> [PATH]: allow or deny.
 verdict() {
   local out
-  out=$(jq -n --arg c "$1" --arg d "$tmp/feature" '{tool_input: {command: $c}, cwd: $d}' |
+  out=$(printf '%s' "$1" | jq -Rs --arg d "$tmp/feature" '{tool_input: {command: .}, cwd: $d}' |
     PATH=${2:-$PATH} GIT_GUARD_OVERRIDES="$tmp/overrides" "$guard")
   if [[ $(jq -r '.hookSpecificOutput.permissionDecision // empty' <<<"$out" 2>/dev/null) == deny ]]; then echo deny; else echo allow; fi
 }
@@ -71,7 +71,7 @@ expect "no awk: a command that names neither is allowed" allow "$(verdict 'git s
 
 # The reason text. A command the rule could not check is told so, and a sign-off run keeps its own message.
 reason_of() { # reason_of <command> [PATH]: the guard's denial reason
-  jq -n --arg c "$1" --arg d "$tmp/feature" '{tool_input: {command: $c}, cwd: $d}' |
+  printf '%s' "$1" | jq -Rs --arg d "$tmp/feature" '{tool_input: {command: .}, cwd: $d}' |
     PATH=${2:-$PATH} GIT_GUARD_OVERRIDES="$tmp/overrides" "$guard" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty'
 }
 has_text() { # has_text <name> <reason> <text> <yes|no>
