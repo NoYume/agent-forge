@@ -129,7 +129,7 @@ Report each PR as a link plus its state: merged, waiting on checks, or waiting o
 
 ### The risk gate and sign-off
 
-The risk gate (`risk-gate.yml`) decides whether a PR can merge without the user, and says why in a comment on the PR. It runs through `pull_request_target`. The workflow, the gate scripts in `.github/agent-gate/` and `.github/risk-paths` all come from the base branch, so a PR can't edit its own gate. The gate never checks out PR code.
+The risk gate (`risk-gate.yml`) decides whether a PR can merge without the user, and says why in a comment on the PR. It runs through `pull_request_target`, which GitHub runs from the default branch whatever branch the PR targets. So the workflow and the gate scripts in `.github/agent-gate/` are the copies on `main`, and a change to them takes effect once `dev` is merged into `main`. The gate reads `.github/risk-paths` from the PR's base branch. None of these come from the PR, so a PR can't edit its own gate. The gate never checks out PR code.
 
 The gate gives each PR one of three tiers:
 
@@ -270,7 +270,7 @@ The "Mine alone" list in `global/AGENTS.md` covers what only the user does: push
 
 Modes: no flag sets up the repo you're in; `--create public|private` creates the GitHub repo for a new local project; `--check` reports what's missing, including gate files that differ from the templates, and changes nothing; `--session` is the SessionStart hook; `--update` opens a PR that brings the repo's gate files up to date; `--dry-run` prints the commands without running them, and with `--update` it prints the PR it would open.
 
-`--update` opens a PR from `agent/chore/agent-gate-update` into `dev`. The PR replaces the three workflow files and `.github/agent-gate/` with the current templates and leaves `.github/risk-paths` alone. If a file it replaces matches no version of its template in agent-forge's history, the PR body lists that file under "Edited in this repo". If the PR changes `review.yml`, the body also says that reviews pause until `dev` is merged into `main`, because the review action runs only when that file matches the copy on the default branch.
+`--update` opens a PR from `agent/chore/agent-gate-update` into `dev`. The PR replaces the three workflow files and `.github/agent-gate/` with the current templates and leaves `.github/risk-paths` alone. If a file it replaces matches no version of its template in agent-forge's history, the PR body lists that file under "Edited in this repo". If the PR changes `review.yml`, the body also says that reviews pause until `dev` is merged into `main`, because the review action runs only when that file matches the copy on the default branch. The updated gate takes effect once `dev` is merged into `main`. Until then the older gate on `main` decides, and `--check`, plain setup and the session-start note say so.
 
 When to run it:
 
@@ -278,6 +278,7 @@ When to run it:
 - Clone or fork: right after cloning or forking.
 - Session start: the SessionStart hook prints a note when a repo's setup is incomplete. Run the script before opening a PR there.
 - Gate files out of date: when the session-start note or `--check` says so, run `agent-repo-setup --update` and give the user the PR link before opening any other PR in that repo.
+- Older gate files on `main`: when the session-start note or `--check` says so, tell the user. Merging `dev` into `main` is theirs to do.
 
 For repo-specific risky paths, add regex lines to `.github/risk-paths` through a PR, for example `^worker/` or `^firmware/`. The gate reads that file from the base branch. Rulesets and auto-merge are free on public repos, but private repos need GitHub Pro. Without Pro, GitHub answers a ruleset request with HTTP 403 and "Upgrade to GitHub Pro or make this repository public". The script reports that and finishes the other steps. Until the rulesets exist, only the local guard protects `main` and `dev` in that repo, so run the script again once Pro is active. agent-forge itself is in this state until the user's Pro benefit starts, which GitHub's notice puts at about 2026-12-18.
 
