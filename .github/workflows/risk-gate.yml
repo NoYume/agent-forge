@@ -55,7 +55,7 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           AGENT_AUTOMERGE: ${{ vars.AGENT_AUTOMERGE }}
-          # Provisional until the owner records the model to use.
+          # The model the classifier runs on. The repo variable picks it; unset, it is claude-sonnet-5-5.
           AGENT_GATE_MODEL: ${{ vars.AGENT_GATE_MODEL || 'claude-sonnet-5-5' }}
           GATE_EVENT_ACTION: ${{ github.event.action }}
           GATE_EVENT_LABEL: ${{ github.event.label.name }}
