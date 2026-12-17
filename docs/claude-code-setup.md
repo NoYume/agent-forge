@@ -1,6 +1,6 @@
 # Claude Code setup: writing, reviewing and shipping code
 
-How this user's Claude Code is set up, as of 2026-12-15, the day the setup moved into `~/agent-forge`. It covers how code gets written, how it gets reviewed, what CI checks, and the Agent PR workflow that gets changes into `dev` and `main`.
+How this user's Claude Code is set up, as of 2026-12-16. The setup moved into `~/agent-forge` on 2026-12-15. It covers how code gets written, how it gets reviewed, what CI checks, and the Agent PR workflow that gets changes into `dev` and `main`.
 
 The files below are the source of truth. This document summarises them; if one disagrees with this file, the file wins. Paths starting `global/`, `settings/`, `review/` and `scripts/` are inside `~/agent-forge`.
 

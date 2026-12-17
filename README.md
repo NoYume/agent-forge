@@ -11,7 +11,7 @@ My agent setup in one place: the instructions, skills, review gates, evals and r
 | `skills/` | Skills I wrote, and forks of other people's that I edited. |
 | `vendor/` | Third-party skills at the versions listed in `vendor/lock.json`, which also records plugin versions. |
 | `review/` | The git guard hook, `agent-repo-setup` and the workflow and gate templates it installs in each repo, the sign-off command, the auto-merge pause switch, the gate replay, and the tests for all of them. |
-| `evals/` | Eval sets and scores for the review loop. Empty for now. |
+| `evals/` | Eval sets and scores for the review loop. `gate/` holds the replay tables: the gate's rules run over past PRs, with my answer for each one. |
 | `research/` | Notes and sources behind the setup's design. |
 | `docs/` | `claude-code-setup.md`: how writing, review, CI and the Agent PR workflow fit together in Claude Code, and what enforces each rule. |
 | `scripts/` | Backup, linking, settings merge, session-start sync and health check. |
