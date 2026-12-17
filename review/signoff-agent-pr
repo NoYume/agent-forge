@@ -6,8 +6,8 @@
 #
 # Run it from inside the repo. It shows the PR (repo, number, title, head commit and the reasons in
 # the gate's comment), asks for a fingerprint, reads the PR again, and only if it is still open at
-# the commit shown adds the `approved` label. A label that is on already comes off first, so GitHub sends
-# the event the gate needs, and the label comes off again when a last read shows the head moved.
+# the commit shown adds the `approved` label. When the label is on already it stops and says so, and
+# the label comes off again when a last read shows the head moved.
 # A PR that isn't open is refused before the prompt.
 # The fingerprint comes from `/usr/bin/swift <this folder>/touchid.swift`, always, run with a cleaned
 # environment (only PATH=/usr/bin:/bin and HOME): /usr/bin/swift is a shim that reads DEVELOPER_DIR,
@@ -116,10 +116,9 @@ main() {
   [[ $(jq -r .state "$tmp/pr2.json") == OPEN ]] || die "not signed off: PR #$n is no longer open"
 
   # A label that is on already sends GitHub no event, and the gate needs the event to record a sign-off.
-  # So the label comes off first and goes on again.
+  # Taking the label off to add it again would start a run that drops the sign-off, so the script stops.
   if jq -e 'any(.labels[]; .name == "approved")' "$tmp/pr2.json" >/dev/null; then
-    gh pr edit "$n" --remove-label approved >/dev/null 2>"$tmp/err" \
-      || die "not signed off: 'approved' is on PR #$n already, and the script can't take the 'approved' label off to add it again: $(head -n 1 "$tmp/err")"
+    die "not signed off: PR #$n already carries 'approved'. If you pushed after your last sign-off, wait for the risk-gate check to finish, then run this again"
   fi
   gh pr edit "$n" --add-label approved >/dev/null 2>"$tmp/err" || gh_fail "add the label to PR #$n"
 

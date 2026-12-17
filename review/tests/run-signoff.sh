@@ -193,19 +193,15 @@ so "$c" STUB_FAIL='pr edit 12 --remove-label approved' -- 12; want_rc "head move
 check "head moved after the label, the label can't be taken off: stderr says it is still on" grep -qi 'still on' "$c/err"
 check "head moved after the label, the label can't be taken off: stderr says to take it off" grep -qi 'take the label off' "$c/err"
 check "head moved after the label, the label can't be taken off: it does not say signed off" bash -c '! grep -qi "signed off" "$1"' _ "$c/out"
-# --- approved is on already: it is taken off and added again, so GitHub sends the event the gate needs.
+# --- approved is on already: the script stops, changes no label, and says so.
 c=$(new_world)
 jq '.labels = [{name: "approved"}]' "$c/pr.json" >"$c/pr.tmp" && mv "$c/pr.tmp" "$c/pr.json"
-so "$c" -- 12; want_rc "approved already on" "$c" 0
-check "approved already on: the label is taken off" logged "$c" 'pr edit 12 --remove-label approved'
-check "approved already on: then added again" bash -c '
-  r=$(grep -n -- "--remove-label approved" "$1" | cut -d: -f1); a=$(grep -n -- "--add-label approved" "$1" | cut -d: -f1)
-  [[ -n $a && -n $r ]] && (( r < a ))' _ "$c/log"
-c=$(new_world)
-jq '.labels = [{name: "approved"}]' "$c/pr.json" >"$c/pr.tmp" && mv "$c/pr.tmp" "$c/pr.json"
-so "$c" STUB_FAIL='pr edit 12 --remove-label approved' -- 12; want_rc "approved already on, it can't be taken off" "$c" 1
-check_not "approved already on, it can't be taken off: no label added" logged "$c" 'pr edit 12 --add-label approved'
-check "approved already on, it can't be taken off: stderr says so" grep -qi 'take the .approved. label off' "$c/err"
+so "$c" -- 12; want_rc "approved already on" "$c" 1
+check_not "approved already on: no label is added" logged "$c" 'pr edit 12 --add-label approved'
+check_not "approved already on: no label is removed" logged "$c" 'pr edit 12 --remove-label approved'
+check_not "approved already on: no pr edit call at all" grep -q '^pr edit' "$c/log"
+check "approved already on: stderr gives the message" grep -Fxq "signoff-agent-pr: not signed off: PR #12 already carries 'approved'. If you pushed after your last sign-off, wait for the risk-gate check to finish, then run this again" "$c/err"
+check "approved already on: it does not say signed off on stdout" bash -c '! grep -qi "signed off" "$1"' _ "$c/out"
 c=$(new_world)
 so "$c" -- 12; want_rc "approved not on" "$c" 0
 check_not "approved not on: no label is taken off" grep -q -- '--remove-label' "$c/log"
