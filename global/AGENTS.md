@@ -67,7 +67,7 @@ Report each PR as a link plus its state: merged, waiting on checks, or waiting o
 
 **Risky** (add `needs-review`; the gate flags paths, size and deleted tests on its own, so label what it can't see): auth or secrets, data migrations, robotics control code (actuation, limits, e-stop); a lasting decision I haven't made with you (choosing or switching a service, provider, framework, database or major dependency, redesigning the site or app as a whole, or deciding how a system is built or restructured); a test you weakened, or a test or performance budget you lowered; a review finding you couldn't settle in two rounds; anything you aren't sure is safe to merge unseen. The test for a lasting decision is whether undoing it later would take real rework. A lasting decision I haven't made needs the label whatever the PR text says.
 
-**Mine alone:** pushing to `main`, `master` or `dev`; merging `dev` into `main`; the `approved` label; running `/signoff-agent-pr`; removing `needs-review`; `gh pr merge` without `--auto`; `agent-automerge resume` (`pause` and `status` are fine); setting or deleting the repo variables `AGENT_GATE_MODE` and `AGENT_AUTOMERGE` any other way; repo settings and rulesets outside `agent-repo-setup`; skipping hooks. When one of these is needed, give me the command.
+**Mine alone:** pushing to `main`, `master` or `dev`; merging `dev` into `main`; the `approved` label; running `/signoff-agent-pr`; removing `needs-review`; `gh pr merge` without `--auto`; `agent-automerge resume` (`pause` and `status` are fine); setting or deleting the repo variable `AGENT_AUTOMERGE` any other way; repo settings and rulesets outside `agent-repo-setup`; skipping hooks. When one of these is needed, give me the command.
 
 ## New, cloned and forked repos
 

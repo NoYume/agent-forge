@@ -177,8 +177,8 @@ A PR into any branch except the default branch needs two sections in its body, b
 
 #### The three labels
 
-- `awaiting-owner`: in enforce mode, the gate adds it to a flagged PR that waits for the user and removes it from every other PR. In report-only mode the gate changes no labels.
-- `needs-review`: the author agent or the review agent adds it, and only the user removes it. In report-only mode the old rules add it too.
+- `awaiting-owner`: the gate adds it to a flagged PR that waits for the user and removes it from every other PR.
+- `needs-review`: the author agent or the review agent adds it, and only the user removes it.
   - The author agent adds it for what the gate can't see: auth or secrets, data migrations, robotics control code (actuation, limits, e-stop), a lasting decision the user hasn't made, a test it weakened or a budget it lowered, a review finding it couldn't settle in two rounds, and anything it isn't sure is safe to merge unseen.
   - The review agent (`review.yml`, which runs claude-code-action on PRs into `dev`) posts inline comments starting `Blocking:` or `Suggestion:` and a summary. It adds the label for a blocking finding the author may not settle alone, a major change that could break the app, or a lasting decision: choosing or switching a service, provider, framework, database or major dependency, redesigning the whole app, or changing the architecture, data model, API contracts, auth, hosting or deploy. The test is whether undoing it later would take real rework. A `Decided with the owner:` line in the PR body tells the review agent what the user chose, so it doesn't argue the choice again. The author writes that line, so the review agent still adds the label for a lasting decision.
 - `approved`: the user's sign-off. Only the user adds it.
@@ -202,14 +202,11 @@ A sign-off covers the content the user saw and the reasons the gate gave at that
 
 When the gate drops a sign-off, it removes `approved`, says why in its comment, and the user signs off again.
 
-#### Report-only and enforce
+#### Repo variables
 
-The repo variable `AGENT_GATE_MODE` picks which rules decide the `risk-gate` check:
+The gate reads two repo variables. `AGENT_AUTOMERGE` is the pause switch described below. `AGENT_GATE_MODEL` names the classifier's model, which is `claude-sonnet-5-5` when the variable is unset.
 
-- Unset, or anything except exactly `enforce`: report-only. The old rules decide, as they did before the tiers existed. They add `needs-review` to a PR that matches the path list, removes tests, changes more than 400 lines or targets the default branch, and they keep the check red until the user adds `approved`. A new push removes `approved` again. The new rules post a comment that starts "Report only" and says what they would have done. They change no labels.
-- `enforce`: only the new rules run.
-
-Every repo starts in report-only. The user switches a repo with `gh variable set AGENT_GATE_MODE --body enforce -R <repo>` once the report-only comments match the user's own judgement. Two more repo variables exist. `AGENT_AUTOMERGE` is the pause switch described below. `AGENT_GATE_MODEL` names the classifier's model, which is `claude-sonnet-5-5` when the variable is unset.
+A repo may still have `AGENT_GATE_MODE` set from the gate's trial. Nothing reads it.
 
 #### The digest
 
@@ -223,7 +220,7 @@ Every repo starts in report-only. The user switches a repo with `gh variable set
 - `agent-automerge resume` sets the variable back to `on` and turns auto-merge on again for the listed PRs that are still open. It also re-runs each open PR's newest `risk-gate` run, so the `paused` flag clears.
 - `agent-automerge status` prints each repo and its setting.
 
-Add `--dry-run` to `pause` or `resume` to print the writes without making them. An agent may pause and check the status. Only the user resumes. In a report-only repo the `paused` flag appears only in the gate's comment, so there the pause rests on auto-merge being turned off on the open PRs.
+Add `--dry-run` to `pause` or `resume` to print the writes without making them. An agent may pause and check the status. Only the user resumes.
 
 ### Commit message format
 
@@ -248,14 +245,14 @@ Commits and PRs carry the user's name only. Add an AI trailer (`Co-Authored-By:`
 
 ### What enforces the rules
 
-- `review/git-guard.sh`, linked at `~/.claude/hooks/git-guard.sh`, a PreToolUse hook that runs in every permission mode. It denies commits on `main`, `master` and `dev` (a new repo's first commit is allowed), pushes to them, merging a PR without `--auto` or with `--admin`, merges through `gh api`, adding `approved`, removing `needs-review`, running the sign-off script or its Touch ID helper, a `claude` command that names the sign-off, `agent-automerge resume`, setting or deleting the `AGENT_GATE_MODE` and `AGENT_AUTOMERGE` variables, repo edits, ruleset and branch-protection writes, and skipping hooks (`--no-verify`, `commit -n`, `core.hooksPath`). It scans the command text, so a command that only mentions a blocked pattern is denied too: a heredoc, or a read-only `gh` call that names both `needs-review` and the `delete_branch_on_merge` setting. Put such text in a file first.
+- `review/git-guard.sh`, linked at `~/.claude/hooks/git-guard.sh`, a PreToolUse hook that runs in every permission mode. It denies commits on `main`, `master` and `dev` (a new repo's first commit is allowed), pushes to them, merging a PR without `--auto` or with `--admin`, merges through `gh api`, adding `approved`, removing `needs-review`, running the sign-off script or its Touch ID helper, a `claude` command that names the sign-off, `agent-automerge resume`, setting or deleting the `AGENT_AUTOMERGE` variable (and `AGENT_GATE_MODE`, which nothing reads now), repo edits, ruleset and branch-protection writes, and skipping hooks (`--no-verify`, `commit -n`, `core.hooksPath`). It scans the command text, so a command that only mentions a blocked pattern is denied too: a heredoc, or a read-only `gh` call that names both `needs-review` and the `delete_branch_on_merge` setting. Put such text in a file first.
 - The Touch ID prompt in `review/signoff-agent-pr`. Claude Code doesn't run PreToolUse hooks for a skill's inline shell line, so the guard never sees the command that `/signoff-agent-pr` runs. The fingerprint is the check that holds there, whoever started the command.
 - `"onFailure": "block"` on the guard's hook entry in `settings/claude.json`. Claude Code lets the command through when a hook fails to start, so without this key a broken link would turn the guard off silently. With it, a missing guard blocks every Bash command and shows the error.
 - `review/tests/run.sh`, which pipes each case in `review/tests/cases.tsv` into the guard and compares the decision. CI runs it, and a change to the guard adds or updates a case.
 - `autoMode.hard_deny` in `settings/claude.json`, which repeats those limits for auto mode.
 - Two GitHub rulesets per repo. "agent-pr: dev" requires a PR, the review, risk-gate and CI checks, resolved threads and rebase merges. "agent-pr: default branch" requires a PR, the risk-gate and CI checks, and merge commits. Neither has bypass actors, and both block deletion and force pushes. Rulesets are the only enforcement that also covers Codex, Antigravity and OpenCode, because the guard is a Claude Code hook.
 
-The "Mine alone" list in `global/AGENTS.md` covers what only the user does: pushing to `main`, `master` or `dev`, merging `dev` into `main`, the `approved` label, running `/signoff-agent-pr`, removing `needs-review`, merging a PR without `--auto`, `agent-automerge resume`, setting or deleting the `AGENT_GATE_MODE` and `AGENT_AUTOMERGE` variables any other way, repo settings and rulesets outside `agent-repo-setup`, and skipping hooks. When one is needed, give the user the command.
+The "Mine alone" list in `global/AGENTS.md` covers what only the user does: pushing to `main`, `master` or `dev`, merging `dev` into `main`, the `approved` label, running `/signoff-agent-pr`, removing `needs-review`, merging a PR without `--auto`, `agent-automerge resume`, setting or deleting the `AGENT_AUTOMERGE` variable any other way, repo settings and rulesets outside `agent-repo-setup`, and skipping hooks. When one is needed, give the user the command.
 
 ### Setting up a repo: `agent-repo-setup`
 
