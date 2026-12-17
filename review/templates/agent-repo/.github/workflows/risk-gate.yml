@@ -14,8 +14,10 @@ name: Risk gate
 #     a sign-off no longer holds, and the check passes only when the PR can merge.
 # AGENT_AUTOMERGE set to "off" pauses auto-merge. AGENT_GATE_MODEL names the classifier's model.
 #
-# pull_request_target runs this file as it is on the base branch. The scripts and risk-paths come
-# from the base branch too, so a PR can't edit its own gate. It never checks out PR code.
+# GitHub runs a pull_request_target workflow from the default branch, whatever branch the PR
+# targets. So this file and the scripts are the ones on main, and a change to them decides nothing
+# until dev is merged into main. risk-paths is read from the PR's base branch. Neither comes from
+# the PR, so a PR can't edit its own gate. It never checks out PR code.
 # A newer run doesn't cancel one that has started. A run stops only when it finishes or hits the
 # 10-minute limit, so a sign-off's record is stored before a later push is judged. A run still
 # waiting can be replaced by a newer one. Then a sign-off that was not recorded is dropped, and the
@@ -39,7 +41,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      # The base branch, and only the gate's scripts. Nothing from the PR.
+      # The default branch, and only the gate's scripts. Nothing from the PR.
       - uses: actions/checkout@v6
         with:
           sparse-checkout: .github/agent-gate

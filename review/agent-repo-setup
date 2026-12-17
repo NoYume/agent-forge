@@ -106,6 +106,15 @@ gate_diff() {
     }' | sort)
   [[ -z $gate_changes ]]
 }
+# not_released <default branch>: true when dev's gate files match the templates and the default
+# branch's don't. GitHub runs pull_request_target workflows from the default branch whatever branch
+# the PR targets, so an update merged into dev decides nothing until dev is merged into the default
+# branch. Call it right after gate_diff returned 0 for origin/dev.
+not_released() {
+  [[ $gate_ref == origin/dev && $1 != dev ]] || return 1
+  gate_diff "origin/$1"
+  (( $? == 1 ))
+}
 
 # --- SessionStart: local refs only, no network -----------------------------------------
 if [[ $mode == session ]]; then
@@ -121,6 +130,9 @@ if [[ $mode == session ]]; then
   gate_ref=origin/dev; git rev-parse -q --verify refs/remotes/origin/dev >/dev/null || gate_ref=origin/${def:-main}
   gate_diff "$gate_ref"
   case $? in
+    0) if not_released "${def:-main}"; then
+         say "Agent PR setup: GitHub runs this repo's gate from ${def:-main}, and ${def:-main} still has the older gate files. They decide until the user merges dev into ${def:-main}. Tell the user."
+       fi ;;
     1) say "Agent PR setup: gate files out of date in this repo. Before opening a PR, run $UPDATE_CMD" ;;
     3) # can't compare: say so when the branch has a gate, stay quiet when it has none
        if git cat-file -e "$gate_ref:.github/workflows/risk-gate.yml" 2>/dev/null; then
@@ -451,6 +463,10 @@ git fetch -q origin 2>/dev/null || say "Couldn't fetch origin; comparing the gat
 gate_ref=origin/dev; git rev-parse -q --verify refs/remotes/origin/dev >/dev/null || gate_ref=origin/$def
 gate_diff "$gate_ref"
 case $? in
+  0) if not_released "$def"; then
+       if [[ $mode == check ]]; then todo+=("the gate update on $def (merge dev into $def)")
+       else waiting+=("GitHub runs the gate from $def, which still has the older gate files: merge dev into $def."); fi
+     fi ;;
   1) if [[ $mode == check ]]; then todo+=("gate files out of date"); else waiting+=("Gate files out of date on $gate_ref: run $UPDATE_CMD"); fi ;;
   3) if [[ $mode == check ]]; then todo+=("gate files not compared with the templates (can't read $gate_ref or $TEMPLATES)")
      else waiting+=("Gate files not compared with the templates (can't read $gate_ref or $TEMPLATES)."); fi ;;
