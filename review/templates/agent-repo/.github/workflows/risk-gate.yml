@@ -1,17 +1,29 @@
 name: Risk gate
 
-# Holds a PR until the owner adds the `approved` label when it is risky: it touches CI,
-# dependencies, build, deploy or test config, or a path listed in .github/risk-paths;
-# deletes tests; changes more than 400 lines; or targets the default branch. A held PR
-# also gets the `needs-review` label. A new push drops `approved`, so each sign-off
-# covers the code the owner saw.
+# Decides whether a PR needs the owner's sign-off before it merges, and says why in a comment.
 #
-# pull_request_target runs this file as it is on the base branch, and risk-paths is read
+# Two sets of rules live here. The old rules are the inline script below. The new rules are the
+# scripts in .github/agent-gate/: a PR is flagged by its paths, size, deleted tests, the needs-review
+# label, a missing proof section and a classifier's answer, and a flagged PR waits for the owner.
+# The classifier is a model asked one question about the change, through Anthropic's official action.
+# The repo variable AGENT_GATE_MODE picks which set decides:
+#   - Unset, or anything but exactly "enforce": report-only. The old rules decide, and the check is
+#     red or green as it always was. The new rules write a comment that starts "Report only" and
+#     says what they would have done, and change no labels.
+#   - "enforce": only the new rules run. They set the awaiting-owner label and drop approved when
+#     a sign-off no longer holds, and the check passes only when the PR can merge.
+# AGENT_AUTOMERGE set to "off" pauses auto-merge. AGENT_GATE_MODEL names the classifier's model.
+#
+# pull_request_target runs this file as it is on the base branch. The scripts and risk-paths come
 # from the base branch too, so a PR can't edit its own gate. It never checks out PR code.
+# A newer run doesn't cancel one that has started. A run stops only when it finishes or hits the
+# 10-minute limit, so a sign-off's record is stored before a later push is judged. A run still
+# waiting can be replaced by a newer one. Then a sign-off that was not recorded is dropped, and the
+# owner adds the label again.
 
 on:
   pull_request_target:
-    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled, edited]
 
 permissions:
   contents: read
@@ -20,13 +32,36 @@ permissions:
 
 concurrency:
   group: risk-gate-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   risk-gate:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
+      # The base branch, and only the gate's scripts. Nothing from the PR.
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: .github/agent-gate
+          persist-credentials: false
+
+      # GitHub compares strings in expressions without regard to case, so "Enforce" would count as
+      # "enforce" there. The scripts compare exactly, so the mode is decided once, here.
+      - name: Read the gate mode
+        id: mode
+        env:
+          AGENT_GATE_MODE: ${{ vars.AGENT_GATE_MODE }}
+        run: |
+          if [[ ${AGENT_GATE_MODE:-} == enforce ]]; then
+            echo "enforce=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "enforce=false" >>"$GITHUB_OUTPUT"
+          fi
+
       - name: Decide whether the owner must sign off
+        id: legacy
+        if: steps.mode.outputs.enforce != 'true'
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -71,3 +106,85 @@ jobs:
             exit 1
           fi
           echo "Low risk: no sign-off needed."
+
+      # The new rules, in three steps. The classifier is Anthropic's own base action, so the gate doesn't
+      # download or run the model CLI itself. The steps share a folder in the runner's temp folder.
+      #
+      # 1. prepare reads the PR once and runs the rules. When they ask for the classifier it writes the
+      #    prompt and the flags. It has no model token. In report-only mode it can't fail the job: the old
+      #    gate's result decides.
+      - name: Prepare the new rules
+        id: prepare
+        continue-on-error: ${{ steps.mode.outputs.enforce != 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          AGENT_GATE_MODE: ${{ vars.AGENT_GATE_MODE }}
+          AGENT_AUTOMERGE: ${{ vars.AGENT_AUTOMERGE }}
+          # Provisional until the owner records the model to use.
+          AGENT_GATE_MODEL: ${{ vars.AGENT_GATE_MODEL || 'claude-sonnet-5-5' }}
+          GATE_EVENT_ACTION: ${{ github.event.action }}
+          GATE_EVENT_LABEL: ${{ github.event.label.name }}
+          GATE_EVENT_SENDER: ${{ github.event.sender.login }}
+          GATE_REPO_OWNER: ${{ github.repository_owner }}
+          LEGACY_RESULT: ${{ steps.legacy.outcome }}
+          GATE_STATE: ${{ runner.temp }}/agent-gate
+        run: .github/agent-gate/run prepare
+
+      # 2. The classifier: the base action runs Claude Code on the prompt and nothing else. It gets the
+      #    model token and no GitHub token, and works in an empty folder beside the state folder, not in
+      #    it. It may use no tool but the one that carries its answer. It can't fail the job: any way it
+      #    ends, finish turns the result into an answer, and anything but a clean answer from a run with
+      #    no tools flags the PR. The step runs only when prepare asked for it, and stops after 5 minutes.
+      - name: Ask the classifier
+        id: classify
+        if: steps.prepare.outputs.classify == 'true'
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: anthropics/claude-code-action/base-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt_file: ${{ runner.temp }}/agent-gate/prompt.txt
+          claude_args: ${{ steps.prepare.outputs.claude_args }}
+        env:
+          CLAUDE_WORKING_DIR: ${{ runner.temp }}/agent-gate-empty
+          CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1"
+
+      # 3. finish judges what the classifier step gave, runs the rules again and applies the outcome.
+      #    In enforce mode a failed prepare has already made the job red, so finish is skipped and
+      #    applies nothing. In report-only mode it runs even then, so the failure shows in the comment,
+      #    and it can't fail the job. A cancelled run doesn't comment.
+      - name: Finish the new rules
+        id: gate
+        if: ${{ !cancelled() && (steps.mode.outputs.enforce != 'true' || steps.prepare.outcome == 'success') }}
+        continue-on-error: ${{ steps.mode.outputs.enforce != 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          AGENT_GATE_MODE: ${{ vars.AGENT_GATE_MODE }}
+          AGENT_AUTOMERGE: ${{ vars.AGENT_AUTOMERGE }}
+          AGENT_GATE_MODEL: ${{ vars.AGENT_GATE_MODEL || 'claude-sonnet-5-5' }}
+          GATE_EVENT_ACTION: ${{ github.event.action }}
+          GATE_EVENT_LABEL: ${{ github.event.label.name }}
+          GATE_EVENT_SENDER: ${{ github.event.sender.login }}
+          GATE_REPO_OWNER: ${{ github.repository_owner }}
+          LEGACY_RESULT: ${{ steps.legacy.outcome }}
+          GATE_STATE: ${{ runner.temp }}/agent-gate
+          # What prepare asked, from its step output. The classifier step can't change it, and finish
+          # refuses a state that disagrees with it.
+          GATE_CLASSIFY_ASKED: ${{ steps.prepare.outputs.classify }}
+          GATE_CLASSIFIER_OUTCOME: ${{ steps.classify.outcome }}
+          GATE_CLASSIFIER_OUTPUT: ${{ steps.classify.outputs.structured_output }}
+          GATE_CLASSIFIER_LOG: ${{ steps.classify.outputs.execution_file }}
+        run: .github/agent-gate/run finish
+
+      # In report-only mode the check keeps the old gate's colour.
+      - name: Keep the old gate's result
+        if: steps.mode.outputs.enforce != 'true' && steps.legacy.outcome != 'success'
+        run: |
+          echo "::error::The old gate needs the owner's review. See its step above."
+          exit 1

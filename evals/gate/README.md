@@ -1,0 +1,60 @@
+# Gate replay tables
+
+Each table runs the new gate rules over a repo's merged PRs into `dev`, newest first. It shows what the new rules would have done with each PR. You read it and fill the last column.
+
+Make one with `review/gate-replay <owner/repo> [--limit N] [--classify <model>]`.
+
+| File | Repo | Classifier |
+| --- | --- | --- |
+| `agent-forge-2026-12.md` | NoYume/agent-forge | skipped |
+| `agent-forge-2026-12-classified.md` | NoYume/agent-forge | `claude-sonnet-5-5` |
+| `daniellam-2026-12.md` | NoYume/daniellam | skipped |
+| `daniellam-2026-12-classified.md` | NoYume/daniellam | `claude-sonnet-5-5` |
+
+## Which model
+
+On 2026-12-16 Haiku, Sonnet and Opus (all 5.5) each ran three times over both repos, 12 merged PRs in all, 9 of which reached the model.
+
+| Model | Same answer on all three runs | daniellam #5 | daniellam #9 |
+| --- | --- | --- | --- |
+| `claude-haiku-5-5` | no: #6 was flagged once and passed twice | flagged | flagged |
+| `claude-sonnet-5-5` | yes | passed | flagged |
+| `claude-opus-5-5` | yes | flagged | flagged |
+
+The models agree on every other PR. #5 steadies two flaky tests by switching off a fade and retrying a hover. The owner marked it not sensitive on 2026-12-16. He said the test was flaky, passing only after CI had been run two or three times, and that the agent had told him why it changed it. Sonnet's answer matches his.
+
+Sonnet is the default, which the owner chose for now. Before a repo moves to enforce, replay the PRs merged during the trial with Sonnet and Opus, and move the default to Opus if it flags something the owner wanted to see that Sonnet passes.
+
+## Columns
+
+- **PR**: the PR number.
+- **title**: the PR title. A `|` in it is shown as `/`.
+- **old**: what the old gate did. `held` if the PR's labels include `needs-review` or `approved`, else `passed`. The old gate held a PR by failing its check until you added `approved`, and the `needs-review` label it added is often gone by merge time.
+- **new**: the tier the new rules give. `auto` merges without you. `owner` waits for your sign-off. `blocked` is for a PR with no proof, which the replay never shows (see Proof).
+- **reasons**: why the new tier is `owner`. Empty for `auto`. The codes are `path` (a protected path), `size`, `deleted-tests`, `sensitive` (the classifier said yes), `classifier-failed` (no usable answer) and `gate-error` (facts the gate could not trust).
+- **proof**: `yes` if the PR's real body has a `## Verification` section with a `Level:` line and a `## How to undo` section, else `no`.
+- **classifier**: the model's answer and its reason, or one of:
+  - `skipped`: the table was made without `--classify`. The classifier answers `no` for every PR.
+  - `not asked`: a fixed rule already flagged the PR, so the gate does not ask the model.
+  - `error: ...`: the call failed, the output was unusable, the call ran past 120 seconds (`classifier timed out`), or the diff was over 200,000 characters. The gate treats this as a flag.
+- **sensitive?**: yours. Write `yes` if the PR should need your sign-off, `no` if it should not.
+
+## Totals line
+
+The line under each table counts the rows: PRs listed, how many the old gate held, how many the new rules put in each tier (`auto`, flagged for you as `owner`, `blocked`), and how many had no proof in the real body.
+
+## How the classified tables were made
+
+Each model call had no tools it can act with: the only entry in its tool list is `StructuredOutput`, which is how it returns the answer. It had no MCP servers, hooks, plugins or skills, no CLAUDE.md or memory files, and no user or project settings, and it stopped after 120 seconds. The model sees only the prompt and the diff.
+
+The tables in this folder were made with the local call, `agent-gate/classify`, which runs the Claude Code CLI on your machine. On GitHub the same prompt, schema, model and flags go through the official action's base action (`anthropics/claude-code-action/base-action`), and the gate checks that action's log for the same tool list before it trusts an answer.
+
+## Proof
+
+No PR in these tables is newer than the proof rule, so none has the proof sections. Without a fix every row would come out `blocked` with `no-proof`. So the replay judges each PR as if proof were present: it runs the gate on the real body, and if that gives `no-proof` it runs it again with a stock proof body. The `proof` column says which case it was. `no` is expected on every row.
+
+## Other things the replay assumes
+
+- Every PR is judged as new and unlabelled, with auto-merge on and no earlier sign-off. Labels are left empty on purpose. The old gate added `needs-review` itself, so feeding it back would flag every PR it held.
+- `.github/risk-paths` is read from the repo's default branch as it is now, not as it was when the PR merged.
+- Only PRs merged into `dev` are listed.

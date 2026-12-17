@@ -1,0 +1,154 @@
+#!/usr/bin/env bash
+# Ask the model whether a change is sensitive, the way the gate asks it on GitHub, from a laptop.
+#
+#   classify <input.md> <model>   prints one JSON object, {"answer": "yes|no|unsure", "reason": "..."}
+#   classify --args <model>       prints the claude_args string the workflow gives the action
+#
+# The first form always exits 0. Any failure is {"answer": "error", "reason": "..."}: a failed or slow
+# call, output that isn't JSON, or an answer outside yes, no and unsure. The reason is a fixed short
+# text. What the CLI printed is never copied into it. The gate treats "error" as a flag.
+# gate-replay calls this form. In CI the workflow asks through Anthropic's base action instead, with
+# the same prompt, schema, model and flags, and run finish judges what comes back.
+#
+# The second form prints one line, the flags for a model: the model, one tool (StructuredOutput, which
+# carries the answer), no MCP tools, project settings only, the schema. The local call builds its
+# command line from the same list, so CI and the replay ask the same way. It prints nothing and exits 3
+# for a model name that isn't usable, and exits 1 for any other failure.
+#
+# The environment goes to the CLI as it is, so it uses the user's own login. The CLI doesn't get
+# GH_TOKEN or GITHUB_TOKEN.
+# Env: GATE_CLAUDE: the command to run, as an absolute path. Otherwise `claude` if it is on PATH,
+#      otherwise the answer is an error.
+#      GATE_CLASSIFY_TIMEOUT: seconds before the call is stopped (default 120). The call and everything
+#      it started get TERM, then KILL after GATE_CLASSIFY_GRACE seconds (default 5).
+
+set -uo pipefail
+
+dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+
+fail() {
+  jq -c -n --arg r "$1" '{answer: "error", reason: $r}' 2>/dev/null \
+    || printf '{"answer":"error","reason":"classify failed"}\n'
+  exit 0
+}
+
+# build_flags <model>: the list both forms use, in $flags.
+build_flags() {
+  local schema
+  schema=$(jq -c . "$dir/classify-schema.json") || return 1
+  flags=(--model "$1" --tools StructuredOutput --disallowedTools 'mcp__*' --strict-mcp-config
+         --setting-sources project --disable-slash-commands --no-session-persistence --json-schema "$schema")
+}
+
+model_ok() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; }
+
+if [[ ${1:-} == --args ]]; then
+  [[ $# -eq 2 ]] || { echo "usage: classify --args <model>" >&2; exit 1; }
+  command -v jq >/dev/null || { echo "classify: jq is not installed" >&2; exit 1; }
+  model_ok "$2" || { echo "classify: the model name is not usable" >&2; exit 3; }
+  build_flags "$2" || { echo "classify: can't read classify-schema.json" >&2; exit 1; }
+  # Each flag as the action's parser reads it: bare when it is plain, in double quotes when it has only
+  # a wildcard or the like, else in single quotes. A flag with a single quote can't be given.
+  line=''
+  for f in "${flags[@]}"; do
+    if [[ $f =~ ^[A-Za-z0-9._-]+$ ]]; then q=$f
+    elif [[ $f == *\'* ]]; then echo "classify: a flag holds a single quote" >&2; exit 1
+    elif [[ $f != *[\"\$\`\\]* ]]; then q=\"$f\"
+    else q="'$f'"; fi
+    line+=${line:+ }$q
+  done
+  printf '%s\n' "$line"
+  exit 0
+fi
+
+[[ $# -eq 2 ]] || fail "usage: classify <input.md> <model>"
+input=$1 model=$2
+[[ -r $input && -f $input ]] || fail "can't read the classifier input: $input"
+model_ok "$model" || fail "the model name is not usable"
+command -v jq >/dev/null || fail "jq is not installed"
+
+timeout=${GATE_CLASSIFY_TIMEOUT:-120}
+[[ $timeout =~ ^[1-9][0-9]*$ ]] || timeout=120
+grace=${GATE_CLASSIFY_GRACE:-5}
+[[ $grace =~ ^[1-9][0-9]*$ ]] || grace=5
+
+if [[ -n ${GATE_CLAUDE:-} ]]; then
+  read -r -a cmd <<<"$GATE_CLAUDE"
+elif command -v claude >/dev/null; then
+  cmd=(claude)
+else
+  fail "claude is not installed"
+fi
+
+tmp=$(mktemp -d) || fail "can't make a temporary folder"
+trap 'rm -rf "$tmp"' EXIT
+mkdir "$tmp/empty" || fail "can't make a temporary folder"
+build_flags "$model" || fail "can't read classify-schema.json"
+{ cat "$dir/classify-prompt.md" && cat "$input"; } >"$tmp/prompt.txt" || fail "can't build the prompt"
+
+# Run from an empty folder, with no CLAUDE.md files, skills, MCP servers or tools but the one that
+# carries the answer. Only project settings are read, and the folder has none, so only the prompt
+# reaches the model.
+# macOS has no timeout command, so a background watchdog stops a call that runs too long.
+( cd "$tmp/empty" && export CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 && unset GH_TOKEN GITHUB_TOKEN &&
+  exec "${cmd[@]}" -p "${flags[@]}" --output-format json <"$tmp/prompt.txt" >"$tmp/out" 2>"$tmp/err" ) &
+call=$!
+# tree <pid>: the pids of everything below pid. The model CLI may start children of its own.
+tree() {
+  ps -A -o pid= -o ppid= 2>/dev/null | awk -v root="$1" '
+    { parent[$1] = $2 }
+    END {
+      seen[root] = 1
+      do {
+        added = 0
+        for (p in parent) if (!(p in seen) && (parent[p] in seen)) { seen[p] = 1; added = 1; print p }
+      } while (added)
+    }'
+}
+# The watchdog waits out the timeout in short sleeps, so nothing long-lived is left behind when the
+# call ends first. Then it sends TERM to the call and everything below it, waits up to the grace
+# period for them to go, and sends KILL to what is left.
+( trap 'exit 0' TERM
+  i=0
+  while (( i < timeout * 5 )); do
+    kill -0 "$call" 2>/dev/null || exit 0
+    sleep 0.2
+    i=$((i + 1))
+  done
+  {
+    : >"$tmp/timed-out"
+    # shellcheck disable=SC2046
+    victims="$call $(tree "$call")"
+    # shellcheck disable=SC2086
+    kill -TERM $victims 2>/dev/null
+    i=0
+    while (( i < grace * 5 )); do
+      alive=0
+      for v in $victims; do kill -0 "$v" 2>/dev/null && alive=1; done
+      (( alive )) || break
+      sleep 0.2
+      i=$((i + 1))
+    done
+    # shellcheck disable=SC2086
+    kill -KILL $victims $(tree "$call") 2>/dev/null
+  } ) >/dev/null 2>&1 &
+watchdog=$!
+rc=0
+{ wait "$call" || rc=$?; } 2>/dev/null
+if [[ -e $tmp/timed-out ]]; then
+  # Let the watchdog finish clearing up what is left of the call.
+  wait "$watchdog" 2>/dev/null
+else
+  kill "$watchdog" 2>/dev/null
+  wait "$watchdog" 2>/dev/null
+fi
+
+[[ ! -e $tmp/timed-out ]] || fail "the model call timed out after $timeout seconds"
+(( rc == 0 )) || fail "the model call failed (exit $rc)"
+# Exactly one JSON document, with a usable answer in it. Two documents, or one followed by junk, are an error.
+jq -L "$dir" -c -e -s '
+  include "common";
+  select(length == 1) | .[0]
+  | select(.is_error != true and (.structured_output | type) == "object")
+  | .structured_output | classifier_answer' "$tmp/out" 2>/dev/null || fail "no usable answer in the model output"
+exit 0

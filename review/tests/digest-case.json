@@ -1,0 +1,15 @@
+{
+  "input": [
+    {"number": 12, "title": "fix the retry timer", "url": "https://github.com/o/r/pull/12",
+     "gate": {"v": 1, "mode": "enforce", "tier": "auto", "reasons": [], "signoff": "none", "record": null, "head": "aaaa1111aaaa"}},
+    {"number": 13, "title": "move the guard", "url": "https://github.com/o/r/pull/13",
+     "gate": {"v": 1, "mode": "enforce", "tier": "owner", "reasons": [{"code": "path", "detail": "touches review/git-guard.sh"}],
+              "signoff": "fresh", "record": {"files": {"review/git-guard.sh": "s1 modified -"}, "reasons": ["path"]},
+              "head": "bbbb2222bbbb"}},
+    {"number": 14, "title": "tidy the readme", "url": "https://github.com/o/r/pull/14", "gate": null}
+  ],
+  "commits": [
+    {"sha": "cccc3333cccc3333cccc3333cccc3333cccc3333", "subject": "hotfix the config"}
+  ],
+  "want": "<!-- agent-gate-digest -->\n## Merged since the last release\n\n3 PRs and 1 commit with no PR.\n\n### Merged without you\n\n- [#12](https://github.com/o/r/pull/12) `fix the retry timer`: no flags; proof: Verification section of the PR\n\n### Signed off by you\n\n- [#13](https://github.com/o/r/pull/13) `move the guard`: flagged for `path` (`touches review/git-guard.sh`); signed off at `bbbb222`\n\n### No gate record\n\n- [#14](https://github.com/o/r/pull/14) `tidy the readme`: no gate comment\n\n### Commits with no PR\n\n- `cccc333` `hotfix the config`"
+}

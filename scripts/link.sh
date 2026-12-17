@@ -29,6 +29,7 @@ pairs() {
     global/RTK.md RTK.md \
     review/git-guard.sh hooks/git-guard.sh \
     review/agent-repo-setup bin/agent-repo-setup \
+    review/agent-automerge bin/agent-automerge \
     review/templates/agent-repo templates/agent-repo \
     settings/statusline-command.sh statusline-command.sh
   local d

@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# Post the digest on a PR into the default branch: every PR that reached the branch it comes from
+# since the last release, as the PR's one digest comment.
+#
+#   digest <owner/repo> <pr>
+#
+# It reads the PR, then the commits between the PR's base and head, then the merged PR of each commit,
+# then each PR's newest gate comment, and renders the list with digest.jq. A commit with no merged PR
+# is listed too. Then it makes the comment whose first line is <!-- agent-gate-digest -->, or updates the
+# newest one by github-actions[bot]. A failed call exits non-zero, and nothing is written until every
+# read has worked. When the list wouldn't fit in a comment, digest.jq lists what fits and says how
+# many it left out.
+# Env: GH_TOKEN. It reads about one PR's worth of calls per commit, so a long release can reach the
+# token's hourly limit; then the run fails and writes nothing.
+
+set -euo pipefail
+
+die() { printf 'digest: %s\n' "$*" >&2; exit 1; }
+
+dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+max_comment=65536
+max_pages=100   # of 100 commits each
+
+(( $# == 2 )) || die "usage: digest <owner/repo> <pr>"
+repo=$1 pr=$2
+[[ $repo =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "the repo must look like owner/name"
+[[ $pr =~ ^[1-9][0-9]*$ ]] || die "the PR must be a number"
+command -v jq >/dev/null || die "jq is not installed"
+command -v gh >/dev/null || die "gh is not installed"
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+# api <out file> <what> <gh api args>: a failed call ends the run. gh's stderr is shown only then.
+api() {
+  local out=$1 what=$2; shift 2
+  gh api "$@" >"$out" 2>"$tmp/err" || die "can't $what: $(head -n 1 "$tmp/err")"
+}
+pages() { # pages <out file> <what> <endpoint>: every page of a list, joined into one array
+  api "$tmp/pages" "$2" "$3" --paginate
+  [[ -s $tmp/pages ]] || die "can't $2: the answer is empty"
+  jq -s -e 'add // [] | select(type == "array" and all(.[]; type == "object"))' "$tmp/pages" >"$1" \
+    || die "can't $2: the answer is not a list of objects"
+}
+
+api "$tmp/pr.json" "read PR #$pr" "repos/$repo/pulls/$pr"
+jq -e '(.base.ref | type == "string" and length > 0) and (.head.sha | type == "string" and test("^[0-9a-fA-F]{40}$"))' \
+  "$tmp/pr.json" >/dev/null || die "PR #$pr has an unexpected shape"
+base=$(jq -r '.base.ref | @uri' "$tmp/pr.json")
+head_sha=$(jq -r '.head.sha' "$tmp/pr.json")
+
+# The commits the PR would bring in, oldest first, a page of 100 at a time, until there are as many as
+# the compare says. A page that adds nothing new before then is an error, not the end.
+echo '[]' >"$tmp/commits.json"
+total=0 page=1
+while :; do
+  api "$tmp/compare.json" "compare the branches of PR #$pr, page $page" \
+    "repos/$repo/compare/$base...$head_sha?per_page=100&page=$page"
+  jq -e '(.total_commits | type == "number")
+         and (.commits | type == "array"
+              and all(.[]; (.sha | type == "string" and test("^[0-9a-fA-F]{40}$")) and (.commit.message // "" | type) == "string"))' \
+    "$tmp/compare.json" >/dev/null || die "the compare for PR #$pr, page $page, has an unexpected shape"
+  total=$(jq '.total_commits' "$tmp/compare.json")
+  before=$(jq 'length' "$tmp/commits.json")
+  jq -c --slurpfile new "$tmp/compare.json" '
+    reduce ($new[0].commits[] | {sha, subject: (.commit.message // "" | split("\n") | (.[0] // "") | sub("\r$"; ""))}) as $c
+      ({seen: (map({key: .sha, value: true}) | from_entries), out: .};
+       if .seen[$c.sha] then . else .seen[$c.sha] = true | .out += [$c] end)
+    | .out' "$tmp/commits.json" >"$tmp/commits.new" || die "can't join the commits"
+  mv "$tmp/commits.new" "$tmp/commits.json"
+  have=$(jq 'length' "$tmp/commits.json")
+  (( have < total )) || break
+  (( have > before )) || die "the compare says $total commits but gave only $have"
+  (( page < max_pages )) || die "more than $((max_pages * 100)) commits to list"
+  page=$((page + 1))
+done
+
+# The merged PR of each commit. A commit with none is a direct push (or a PR still open).
+# The lists are written to files first, so a jq that fails ends the run instead of shortening a loop.
+: >"$tmp/prs.jsonl"
+: >"$tmp/nopr.jsonl"
+jq -c '.[]' "$tmp/commits.json" >"$tmp/commit-lines.jsonl"
+while IFS= read -r commit; do
+  sha=$(jq -r '.sha' <<<"$commit")
+  pages "$tmp/commit-pulls.json" "read the PRs of commit ${sha:0:7}" "repos/$repo/commits/$sha/pulls"
+  jq -e 'all(.[]; (.merged_at == null) or ((.number | type) == "number"))' "$tmp/commit-pulls.json" >/dev/null \
+    || die "the PRs of commit ${sha:0:7} have an unexpected shape"
+  merged=$(jq -c '[.[] | select(.merged_at != null) | {number, title, url: .html_url}]' "$tmp/commit-pulls.json")
+  n_merged=$(jq 'length' <<<"$merged")
+  if (( n_merged == 0 )); then
+    printf '%s\n' "$commit" >>"$tmp/nopr.jsonl"
+  else
+    jq -c '.[]' <<<"$merged" >>"$tmp/prs.jsonl"
+  fi
+done <"$tmp/commit-lines.jsonl"
+jq -s '.' "$tmp/nopr.jsonl" >"$tmp/nopr.json"
+
+# Each PR once, in the order its first commit came, with its newest gate comment's marker.
+: >"$tmp/records.jsonl"
+jq -c -s 'reduce .[] as $p ({seen: {}, out: []};
+            if .seen[$p.number | tostring] then . else .seen[$p.number | tostring] = true | .out += [$p] end)
+          | .out[]' "$tmp/prs.jsonl" >"$tmp/pr-lines.jsonl"
+while IFS= read -r meta; do
+  n=$(jq -r '.number' <<<"$meta")
+  pages "$tmp/comments.json" "read the comments of PR #$n" "repos/$repo/issues/$n/comments"
+  jq -c -L "$dir" --argjson meta "$meta" 'include "common";
+    (gate_comments | last) as $c
+    | $meta + (if $c == null then {gate: null, state: "none"}
+               else ($c | marker) as $m
+                    | if ($m | type) == "object" and ($m.tier | type) == "string"
+                      then {gate: $m, state: "ok"}
+                      else {gate: null, state: "unreadable"} end
+               end)' "$tmp/comments.json" >>"$tmp/records.jsonl" || die "can't read the gate comment of PR #$n"
+done <"$tmp/pr-lines.jsonl"
+jq -s '.' "$tmp/records.jsonl" >"$tmp/records.json"
+
+jq -r -L "$dir" -f "$dir/digest.jq" --slurpfile commits "$tmp/nopr.json" --argjson max "$max_comment" "$tmp/records.json" >"$tmp/body.md" \
+  || die "can't render the digest"
+[[ $(head -n 1 "$tmp/body.md") == '<!-- agent-gate-digest -->' ]] || die "the digest doesn't start with its marker"
+chars=$(jq -R -s 'length' "$tmp/body.md")
+(( chars <= max_comment )) || die "the digest is $chars characters, and GitHub's limit is $max_comment"
+
+# Every read has worked. Now the one write.
+pages "$tmp/own.json" "read the comments of PR #$pr" "repos/$repo/issues/$pr/comments"
+id=$(jq -r -L "$dir" 'include "common"; digest_comments | map(.id) | max // empty' "$tmp/own.json")
+jq -n --rawfile body "$tmp/body.md" '{body: $body}' >"$tmp/comment.json"
+if [[ -z $id ]]; then
+  api "$tmp/out" "write the digest on PR #$pr" -X POST "repos/$repo/issues/$pr/comments" --input "$tmp/comment.json"
+else
+  [[ $id =~ ^[0-9]+$ ]] || die "the digest comment has an odd id: $id"
+  api "$tmp/out" "update the digest on PR #$pr" -X PATCH "repos/$repo/issues/comments/$id" --input "$tmp/comment.json"
+fi

@@ -1,0 +1,40 @@
+name: Digest
+
+# On a PR into the default branch, lists every PR that reached the branch it comes from since the last
+# release, in one comment: the ones that merged without the owner, the ones the owner signed off, and
+# the ones with no gate record. A commit that came in without a PR is listed too.
+#
+# The default branch has no gate scripts until the first release merges, so they come from the PR's
+# head commit, not its base. Only .github/agent-gate is checked out. The workflow uses no secrets.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [main, master]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+# One run at a time per PR, so two runs can't both make the comment.
+concurrency:
+  group: digest-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  digest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          sparse-checkout: .github/agent-gate
+          persist-credentials: false
+
+      - name: Post the digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: .github/agent-gate/digest "$REPO" "$PR"

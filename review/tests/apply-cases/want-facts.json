@@ -1,0 +1,7 @@
+{"base": "dev", "default_branch": "main", "head": "abc123", "labels": ["needs-review"],
+ "body": "## Verification\nRan the tests.\nLevel: unit\n\n## How to undo\nRevert the commit.\n",
+ "files": [{"path": "src/app.ts", "previous_path": null, "status": "modified", "additions": 3, "deletions": 1, "sha": "b1"},
+           {"path": "public/logo.png", "previous_path": null, "status": "added", "additions": 0, "deletions": 0, "sha": "b2"},
+           {"path": "src/new.ts", "previous_path": "src/old.ts", "status": "renamed", "additions": 0, "deletions": 0, "sha": "b3"}],
+ "files_complete": true, "risk_paths": ["^docs/", "# a comment", ""],
+ "automerge": "on", "classifier": null, "signoff": null, "fresh_allowed": false}

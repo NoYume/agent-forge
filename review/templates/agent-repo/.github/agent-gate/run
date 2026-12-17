@@ -1,0 +1,259 @@
+#!/usr/bin/env bash
+# The gate's flow, in two halves with the classifier step between them. The workflow calls each once:
+#
+#   run prepare   read the PR once, run the rules and, when they ask for the classifier, build its prompt
+#   run finish    turn the classifier step's result into an answer, run the rules again and apply the outcome
+#
+# Environment variables:
+#   GH_TOKEN, REPO (owner/name), PR (number)
+#   AGENT_GATE_MODE   exactly "enforce" enforces; anything else, or unset, is report-only
+#   AGENT_AUTOMERGE, AGENT_GATE_MODEL
+#   GATE_EVENT_ACTION, GATE_EVENT_LABEL, GATE_EVENT_SENDER, GATE_REPO_OWNER, PR_HEAD_SHA
+#   LEGACY_RESULT     what the old gate decided, as text; used only in report-only mode
+#   GATE_STATE        the folder the halves share; default $RUNNER_TEMP/agent-gate. prepare makes it
+#                     (mode 700, so it must not exist yet), and finish reads it. prepare also makes
+#                     <GATE_STATE>-empty (mode 700), the folder the model works in. It sits beside the
+#                     state folder, not in it, so a model with a tool that could write still could not
+#                     reach the state. One that is there already must be empty.
+# prepare also needs GITHUB_OUTPUT. finish also takes what prepare told the workflow, which the
+# classifier step can't rewrite, and what the classifier step gave:
+#   GATE_CLASSIFY_ASKED       prepare's classify output. The state's "ready" is "action" exactly when
+#                             this is "true"; any other pair is an unreadable state.
+#   GATE_CLASSIFIER_OUTCOME   the step's outcome: success, failure, cancelled, skipped, or empty
+#   GATE_CLASSIFIER_OUTPUT    its structured_output
+#   GATE_CLASSIFIER_LOG       its execution_file, the path of the session's messages
+#
+# The flow: prepare gathers the facts and runs the rules. If the rules ask for the classifier, it
+# builds the input for exactly the paths they named from the file list the facts were built from. It
+# keeps everything finish needs in the state folder, and writes two step outputs: classify=true|false,
+# and, when true, claude_args, the flags for the action. The prompt is <state>/prompt.txt, and
+# <state>-empty is an empty folder for the model to work in. prepare applies nothing.
+# The classifier step runs only when classify=true.
+# finish takes the step's answer, adds it to the facts and runs the rules again. The PR is read once,
+# in prepare, so every step judges the same snapshot, and only the last outcome is applied.
+#
+# The step's answer counts only when its outcome is exactly "success", its output is one JSON object
+# with an answer of yes, no or unsure and a reason that is a string, and its log shows one init
+# message whose tools hold at most StructuredOutput and whose MCP servers are none. Anything else is
+# an error answer with a fixed reason, and the rules flag that as a classifier failure. A diff too
+# large to send and a model name that isn't usable are error answers too, stored by prepare.
+#
+# Enforce mode exits with apply's status (0 pass, 1 not pass, 2 error), and exits 2 without calling
+# apply when gather, gate or the classifier input fails or the state can't be used. prepare exits 2
+# in that case too, after recording why, and finish reports it.
+# Report-only mode always exits 0. apply writes a comment that says what the new rules would
+# have done, or that they hit an error, and changes no labels.
+
+set -uo pipefail
+
+dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+
+[[ $# -eq 1 && ( $1 == prepare || $1 == finish ) ]] || { echo "usage: run prepare|finish" >&2; exit 2; }
+half=$1
+
+enforce=0
+[[ ${AGENT_GATE_MODE:-} != enforce ]] || enforce=1
+# A missing value is the scripts' error to report, not an unbound variable that would end this one.
+REPO=${REPO:-} PR=${PR:-}
+
+state=${GATE_STATE:-}
+[[ -n $state || -z ${RUNNER_TEMP:-} ]] || state=$RUNNER_TEMP/agent-gate
+
+tmp=$(mktemp -d) || tmp=''
+[[ -n $tmp ]] && trap 'rm -rf "$tmp"' EXIT
+
+failure=''   # why the new rules have no outcome
+
+# first_line <file>: the first line of a command's stderr, which is also shown in full on stderr.
+first_line() { cat "$1" >&2; head -n 1 "$1" | head -c 400; }
+
+# The error answers whose text is fixed here. None of them holds anything the model or the action printed.
+error_answer() { printf '{"answer":"error","reason":"%s"}\n' "$1"; }
+
+# prepare: leaves what finish needs in the state folder, or sets $failure and returns 1.
+# $ready says what finish does: "none" (the rules had their outcome without the classifier), "stored"
+# (the classifier's answer is already known, an error) or "action" (the step's answer is awaited).
+ready='' claude_args=''
+prepare() {
+  local rc paths args
+  [[ -n $state ]] || { failure="neither GATE_STATE nor RUNNER_TEMP is set"; return 1; }
+  [[ -n $tmp ]] || { failure="can't make a temporary folder"; return 1; }
+  [[ -n ${GITHUB_OUTPUT:-} ]] || { failure="GITHUB_OUTPUT is not set"; return 1; }
+  # A folder that is there already may hold the state of another run, so it is not used.
+  [[ ! -e $state && ! -L $state ]] || { failure="the state folder $state already exists"; return 1; }
+  mkdir -m 700 "$state" || { failure="can't make the state folder $state"; return 1; }
+  # The model's folder is beside the state, not in it. One that is there must be a real, empty folder.
+  if [[ -L $state-empty ]]; then
+    failure="the folder $state-empty is a link"; return 1
+  elif [[ -e $state-empty ]] && ! { [[ -d $state-empty ]] && [[ -z $(ls -A "$state-empty" 2>/dev/null) ]]; }; then
+    failure="the folder $state-empty is there already and is not empty"; return 1
+  fi
+  # Private whether it was made here or found empty.
+  [[ -d $state-empty ]] || mkdir "$state-empty" || { failure="can't make the folder $state-empty"; return 1; }
+  chmod 700 "$state-empty" || { failure="can't make the folder $state-empty private"; return 1; }
+
+  "$dir/gather" "$REPO" "$PR" --save-files "$state/files.json" >"$state/facts.json" 2>"$tmp/err" \
+    || { failure="gather failed: $(first_line "$tmp/err")"; return 1; }
+  "$dir/gate" "$state/facts.json" >"$state/outcome.json" 2>"$tmp/err" \
+    || { failure="gate failed: $(first_line "$tmp/err")"; return 1; }
+  paths=$(jq -c '.classify_paths' "$state/outcome.json" 2>"$tmp/err") \
+    || { failure="gate printed an outcome I can't read: $(first_line "$tmp/err")"; return 1; }
+
+  if [[ $paths == null ]]; then
+    ready=none
+    return 0
+  fi
+
+  printf '%s\n' "$paths" >"$state/paths.json"
+  rc=0
+  "$dir/gather" --classify-input "$state/files.json" "$state/paths.json" >"$state/input.md" 2>"$tmp/err" || rc=$?
+  case $rc in
+    0)
+      rc=0
+      args=$("$dir/classify" --args "${AGENT_GATE_MODEL:-}" 2>"$tmp/err") || rc=$?
+      if (( rc == 3 )); then
+        error_answer "the model name is not usable" >"$state/answer.json"; ready=stored
+      elif (( rc != 0 )) || [[ $args != '--model '* || $args == *$'\n'* || $args == *$'\r'* ]]; then
+        # One line of flags, or no call: a value that could carry a second output line never reaches GITHUB_OUTPUT.
+        error_answer "the classifier script failed" >"$state/answer.json"; ready=stored
+      else
+        { cat "$dir/classify-prompt.md" && cat "$state/input.md"; } >"$state/prompt.txt" \
+          || { failure="can't build the classifier prompt"; return 1; }
+        ready=action claude_args=$args
+      fi ;;
+    3)
+      cat "$tmp/err" >&2
+      error_answer "diff too large to classify" >"$state/answer.json"; ready=stored ;;
+    *)
+      failure="gather --classify-input failed: $(first_line "$tmp/err")"; return 1 ;;
+  esac
+  return 0
+}
+
+# publish: the state's last file and the step outputs. $ready is written first, so a state with no
+# "ready" file is one prepare did not finish.
+publish() {
+  printf '%s\n' "$ready" >"$state/ready" || { failure="can't write the state"; return 1; }
+  if [[ $ready == action ]]; then
+    printf 'classify=true\nclaude_args=%s\n' "$claude_args" >>"$GITHUB_OUTPUT"
+  else
+    printf 'classify=false\n' >>"$GITHUB_OUTPUT"
+  fi || { failure="can't write GITHUB_OUTPUT"; return 1; }
+}
+
+# record_failure: tells finish why prepare has no outcome, and tells the workflow not to ask the model.
+# Whatever was left in the state folder, including an older "ready", is replaced.
+record_failure() {
+  if [[ -d $state && ! -L $state ]]; then
+    rm -f "$state/ready"
+    printf '%s\n' "$failure" >"$state/failure"
+    printf 'failed\n' >"$state/ready"
+  fi 2>/dev/null
+  [[ -z ${GITHUB_OUTPUT:-} ]] || printf 'classify=false\n' >>"$GITHUB_OUTPUT" 2>/dev/null
+  return 0
+}
+
+# action_answer: one JSON line, the step's answer, or an error answer with a fixed reason.
+action_answer() {
+  local log=${GATE_CLASSIFIER_LOG:-} out
+  if [[ ${GATE_CLASSIFIER_OUTCOME:-} != success ]]; then
+    error_answer "the classifier step did not succeed"; return
+  fi
+  # The same test classify applies to the CLI's answer.
+  out=$(printf '%s' "${GATE_CLASSIFIER_OUTPUT:-}" \
+    | jq -L "$dir" -c -e -s 'include "common"; select(length == 1) | .[0] | classifier_answer' 2>/dev/null) \
+    || { error_answer "the classifier gave no usable answer"; return; }
+  # The log is the session's messages. The answer counts only if the model ran with no tool but the one
+  # that carries the answer, and no MCP server.
+  if [[ -n $log && -f $log ]] && jq -e -s '
+        length == 1 and (.[0] | type == "array")
+        and ([.[0][] | select(type == "object" and .type == "system" and .subtype == "init")] as $init
+             | ($init | length) == 1
+               and ($init[0].tools | type == "array" and all(.[]; . == "StructuredOutput"))
+               and ($init[0] | (has("mcp_servers") | not) or .mcp_servers == null or .mcp_servers == []))' "$log" >/dev/null 2>&1; then
+    printf '%s\n' "$out"
+  else
+    error_answer "the classifier's log did not show a run with no tools"
+  fi
+}
+
+# finish: leaves the final outcome in $final, or sets $failure and returns 1.
+final=''
+finish() {
+  local ready paths
+  [[ -n $tmp ]] || { failure="can't make a temporary folder"; return 1; }
+  [[ -n $state ]] || { failure="neither GATE_STATE nor RUNNER_TEMP is set"; return 1; }
+  [[ -d $state && ! -L $state ]] || { failure="the state folder $state is missing"; return 1; }
+  ready=$(cat "$state/ready" 2>/dev/null) || { failure="the state in $state is missing or unfinished"; return 1; }
+
+  case $ready in
+    failed)
+      failure=$(head -n 1 "$state/failure" 2>/dev/null | head -c 400)
+      [[ -n $failure ]] || failure="the first half of the gate failed"
+      return 1 ;;
+    none | stored | action) ;;
+    *) failure="the state in $state is unreadable"; return 1 ;;
+  esac
+  # What prepare told the workflow must match the state. The state is a folder the model's run might have
+  # touched, the workflow's step output is not.
+  if [[ $ready == action && ${GATE_CLASSIFY_ASKED:-} != true ]] || [[ $ready != action && ${GATE_CLASSIFY_ASKED:-} == true ]]; then
+    failure="the state in $state is unreadable: it disagrees with what the workflow says prepare asked"; return 1
+  fi
+  [[ -f $state/facts.json && -f $state/outcome.json ]] || { failure="the state in $state is unreadable"; return 1; }
+
+  if [[ $ready == none ]]; then
+    final=$state/outcome.json
+    return 0
+  fi
+
+  paths=$(jq -c '.classify_paths' "$state/outcome.json" 2>"$tmp/err") \
+    || { failure="gate printed an outcome I can't read: $(first_line "$tmp/err")"; return 1; }
+  [[ $paths != null ]] || { failure="the state in $state is unreadable"; return 1; }
+  if [[ $ready == stored ]]; then
+    cp "$state/answer.json" "$tmp/answer.json" 2>/dev/null || { failure="the state in $state is unreadable"; return 1; }
+  else
+    action_answer >"$tmp/answer.json"
+  fi
+
+  "$dir/gather" --with-classifier "$state/facts.json" "$tmp/answer.json" >"$tmp/facts2.json" 2>"$tmp/err" \
+    || { failure="gather failed: $(first_line "$tmp/err")"; return 1; }
+  "$dir/gate" "$tmp/facts2.json" >"$tmp/final.json" 2>"$tmp/err" \
+    || { failure="gate failed: $(first_line "$tmp/err")"; return 1; }
+  # The answer is for the files the model saw. If the rules now want a different set, it doesn't hold.
+  jq -e --argjson asked "$paths" '.classify_paths == null or .classify_paths == $asked' "$tmp/final.json" >/dev/null 2>&1 \
+    || { failure="the rules asked about different files the second time"; return 1; }
+  final=$tmp/final.json
+  return 0
+}
+
+if [[ $half == prepare ]]; then
+  if prepare && publish; then
+    exit 0
+  fi
+  printf 'run: %s\n' "$failure" >&2
+  record_failure
+  (( enforce )) && exit 2
+  exit 0
+fi
+
+if finish; then
+  # The marker's head is the snapshot's, not the event's.
+  head_args=()
+  head=$(jq -r '.head // empty' "$state/facts.json" 2>/dev/null) && [[ -n $head ]] && head_args=(--head "$head")
+  if (( enforce )); then
+    "$dir/apply" "$REPO" "$PR" "$final" ${head_args[@]+"${head_args[@]}"}
+    status=$?
+    case $status in 0|1|2) exit "$status" ;; *) exit 2 ;; esac
+  fi
+  "$dir/apply" "$REPO" "$PR" "$final" --report-only "${LEGACY_RESULT:-}" ${head_args[@]+"${head_args[@]}"} \
+    || echo "::warning::agent-gate (report only): apply exited $?"
+  exit 0
+fi
+
+printf 'run: %s\n' "$failure" >&2
+if (( enforce )); then
+  exit 2
+fi
+"$dir/apply" "$REPO" "$PR" --report-only "${LEGACY_RESULT:-}" --gate-error "$failure" \
+  || echo "::warning::agent-gate (report only): apply exited $?"
+exit 0

@@ -1,0 +1,854 @@
+#!/usr/bin/env bash
+# Run every case in gate-cases.json against the gate and report the ones that disagree.
+# Each case is {"name", "facts", "want"}: facts are merged over the defaults below, and
+# only the keys in want are compared. want.reasons is a list of codes, compared after sorting, so a repeated code counts twice.
+# A fact set to the string "__absent__" is deleted after the merge, to test a missing key.
+# GATE picks the script under test; the default is the copy in this checkout.
+set -euo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+gate=${GATE:-$here/../templates/agent-repo/.github/agent-gate/gate}
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+defaults='{"base": "dev", "default_branch": "main", "automerge": "on", "labels": [],
+  "body": "## Verification\nRan the tests.\nLevel: unit\n\n## How to undo\nRevert the commit.\n",
+  "files": [{"path": "src/a.ts", "previous_path": null, "status": "modified", "additions": 10, "deletions": 2, "sha": "a1"}],
+  "files_complete": true, "risk_paths": [],
+  "classifier": {"answer": "no", "reason": "ordinary change"}, "signoff": null, "fresh_allowed": false}'
+
+fail=0; n=0
+while IFS= read -r line; do
+  n=$((n + 1))
+  name=$(jq -r '.name' <<<"$line")
+  jq --argjson d "$defaults" '$d + .facts | with_entries(select(.value != "__absent__"))' <<<"$line" > "$tmp/facts.json"
+  if ! out=$("$gate" "$tmp/facts.json" 2>"$tmp/err"); then
+    fail=$((fail + 1))
+    printf 'FAIL  %s: gate exited non-zero  %s\n' "$name" "$(head -n 1 "$tmp/err")"
+    continue
+  fi
+  diffs=$(jq -r --argjson want "$(jq -c '.want' <<<"$line")" '
+    . as $got | $want | to_entries[]
+    | . as $e
+    | (if .key == "reasons" then [$got.reasons[].code] | sort else $got[.key] end) as $g
+    | (if .key == "reasons" then .value | sort else .value end) as $w
+    | select($g != $w or ($got | has($e.key) | not))
+    | "\(.key): want \($w | tojson), got \($g | tojson)\(if $got | has($e.key) | not then " (the gate has no such key)" else "" end)"' <<<"$out")
+  if [[ -n $diffs ]]; then
+    fail=$((fail + 1))
+    while IFS= read -r d; do
+      printf 'FAIL  %s: %s\n' "$name" "$d"
+    done <<<"$diffs"
+  fi
+done < <(jq -c '.[]' "$here/gate-cases.json")
+
+echo "$((n - fail)) of $n gate cases pass"
+
+# The wrapper must exit non-zero whenever it can't print exactly one outcome.
+wfail=0; wn=0
+printf '' > "$tmp/empty.json"
+printf ' \n\t\n' > "$tmp/blank.json"
+printf '{' > "$tmp/invalid.json"
+printf '{}\n{}\n' > "$tmp/two.json"
+for w in empty blank invalid two missing; do
+  wn=$((wn + 1))
+  if "$gate" "$tmp/$w.json" >"$tmp/out" 2>/dev/null; then
+    wfail=$((wfail + 1))
+    printf 'FAIL  wrapper: %s facts file exited 0\n' "$w"
+  elif [[ -s $tmp/out ]]; then
+    wfail=$((wfail + 1))
+    printf 'FAIL  wrapper: %s facts file exited non-zero but printed output\n' "$w"
+  fi
+done
+# A pipe can be read once, so the wrapper must work from /dev/stdin.
+wn=$((wn + 1))
+if ! jq -c -n --argjson d "$defaults" '$d' | "$gate" /dev/stdin >"$tmp/out" 2>/dev/null ||
+   ! jq -e -s 'length == 1 and .[0].tier == "auto"' "$tmp/out" >/dev/null 2>&1; then
+  wfail=$((wfail + 1))
+  printf 'FAIL  wrapper: valid facts piped through /dev/stdin gave no single outcome\n'
+fi
+echo "$((wn - wfail)) of $wn wrapper checks pass"
+
+# The classifier's input: one block per listed path, in the order given. A file with no
+# patch key (an image, a large file) still appears, with its status, so the model can judge it.
+cfail=0; cn=0
+input_jq=$(dirname "$gate")/classify-input.jq
+cat > "$tmp/pr-files.json" <<'JSON'
+[{"filename": "src/app.ts", "status": "modified", "patch": "@@ -1 +1 @@\n-old\n+new"},
+ {"filename": "public/logo.png", "status": "added"},
+ {"filename": "README.md", "status": "modified", "patch": "@@ -1 +1 @@\n-a\n+b"}]
+JSON
+printf '%s\n' '### added public/logo.png' '(no text diff)' '' '### modified src/app.ts' '@@ -1 +1 @@' '-old' '+new' > "$tmp/want-input.txt"
+cn=$((cn + 1))
+if ! jq -r -f "$input_jq" --argjson paths '["public/logo.png", "src/app.ts"]' "$tmp/pr-files.json" > "$tmp/got-input.txt" 2>"$tmp/err" ||
+   ! diff "$tmp/want-input.txt" "$tmp/got-input.txt" >"$tmp/diff" 2>&1; then
+  cfail=$((cfail + 1))
+  printf 'FAIL  classifier input: the two listed files in order  %s\n' "$(head -n 1 "$tmp/err" "$tmp/diff" 2>/dev/null | tr '\n' ' ')"
+fi
+cn=$((cn + 1))
+after_heading=$(grep -xF -A1 '### added public/logo.png' "$tmp/got-input.txt" 2>/dev/null | tail -n 1 || true)
+if [[ $after_heading != '(no text diff)' ]]; then
+  cfail=$((cfail + 1))
+  printf 'FAIL  classifier input: the image is not shown as "### added public/logo.png" then "(no text diff)"\n'
+fi
+echo "$((cn - cfail)) of $cn classifier input checks pass"
+
+# classify --args prints the flags the workflow gives the official action; common.jq's classifier_answer is
+# the one test of a model's answer, used by classify and by run finish. Neither calls a model.
+kfail=0; kn=0
+kbad() { kfail=$((kfail + 1)); printf 'FAIL  classify: %s\n' "$1"; }
+kdir=$(dirname "$gate")
+kn=$((kn + 1))
+if ! "$kdir/classify" --args claude-sonnet-5-5 >"$tmp/args.txt" 2>/dev/null || [[ $(wc -l <"$tmp/args.txt" | tr -d ' ') -ne 1 ]] ||
+   [[ $(cat "$tmp/args.txt") != "--model claude-sonnet-5-5 --tools StructuredOutput --disallowedTools \"mcp__*\" --strict-mcp-config --setting-sources project --disable-slash-commands --no-session-persistence --json-schema '$(jq -c . "$kdir/classify-schema.json")'" ]]; then
+  kbad "--args for a good model is not the documented one-line string"
+fi
+for m in '' -p 'a b' 'a;b' '$(x)'; do
+  kn=$((kn + 1))
+  rc=0; "$kdir/classify" --args "$m" >"$tmp/args.txt" 2>/dev/null || rc=$?
+  { (( rc == 3 )) && [[ ! -s $tmp/args.txt ]]; } || kbad "--args for the model '$m' exited $rc or printed something, want exit 3 and nothing"
+done
+kn=$((kn + 1))
+# A command line with no claude on the PATH is an error answer, not a download.
+printf 'x\n' >"$tmp/in.md"; mkdir "$tmp/nobin"; ln -s "$(command -v jq)" "$tmp/nobin/jq"
+if ! env -u GATE_CLAUDE PATH="$tmp/nobin:/usr/bin:/bin" "$kdir/classify" "$tmp/in.md" m >"$tmp/ans.json" 2>/dev/null ||
+   [[ $(jq -c . "$tmp/ans.json") != '{"answer":"error","reason":"claude is not installed"}' ]]; then
+  kbad "no claude on the PATH is not the error answer 'claude is not installed'"
+fi
+while IFS='|' read -r input want; do
+  kn=$((kn + 1))
+  got=$(printf '%s' "$input" | jq -L "$kdir" -c 'include "common"; classifier_answer' 2>/dev/null || true)
+  [[ $got == "$want" ]] || kbad "classifier_answer of $input gave '$got', want '$want'"
+done <<'CASES'
+{"answer":"no","reason":"r"}|{"answer":"no","reason":"r"}
+{"answer":"yes","reason":""}|{"answer":"yes","reason":""}
+{"answer":"unsure","reason":"r","extra":1}|{"answer":"unsure","reason":"r"}
+{"answer":"maybe","reason":"r"}|
+{"answer":"No","reason":"r"}|
+{"answer":"no"}|
+{"answer":"no","reason":null}|
+{"answer":"no","reason":["r"]}|
+{"answer":["no"],"reason":"r"}|
+["no"]|
+"no"|
+null|
+CASES
+echo "$((kn - kfail)) of $kn classify checks pass"
+
+# digest.jq: the comment on a PR into the default branch. It needs -L <agent-gate folder> for common.jq.
+# The first case is digest-case.json; the rest check one thing each with a few lines of input.
+dfail=0; dn=0
+gdir=$(dirname "$gate")
+dbad() { dfail=$((dfail + 1)); printf 'FAIL  digest: %s\n' "$1"; }
+# drender <input> <commits> [jq args]: the comment text, or JSON with --raw-output off.
+drender() { local in=$1 commits=$2; shift 2; jq -r -L "$gdir" -f "$gdir/digest.jq" --argjson commits "$commits" "$@" <<<"$in"; }
+dlen() { local in=$1 commits=$2; shift 2; jq -L "$gdir" -f "$gdir/digest.jq" --argjson commits "$commits" "$@" <<<"$in" | jq 'length'; }
+dhas() { # dhas <name> <input> <commits> <exact line> [jq args]
+  local name=$1 in=$2 commits=$3 line=$4; shift 4; dn=$((dn + 1))
+  drender "$in" "$commits" "$@" 2>/dev/null | grep -qxF -- "$line" || dbad "$name"
+}
+dhas_not() {
+  local name=$1 in=$2 commits=$3 line=$4; shift 4; dn=$((dn + 1))
+  if drender "$in" "$commits" "$@" 2>/dev/null | grep -qxF -- "$line"; then dbad "$name"; fi
+}
+dn=$((dn + 1))
+if ! drender "$(jq -c .input "$here/digest-case.json")" "$(jq -c .commits "$here/digest-case.json")" >"$tmp/got-digest.md" 2>"$tmp/err" ||
+   ! jq -r .want "$here/digest-case.json" >"$tmp/want-digest.md" ||
+   ! diff "$tmp/want-digest.md" "$tmp/got-digest.md" >"$tmp/diff" 2>&1; then
+  dbad "the three PRs and the commit  $(head -n 1 "$tmp/err" 2>/dev/null) $(head -n 12 "$tmp/diff" 2>/dev/null | tr '\n' ' ')"
+fi
+pr_ro='{"number": 1, "title": "a", "url": "https://github.com/o/r/pull/1",
+        "gate": {"mode": "report-only", "tier": "auto", "reasons": [], "signoff": "none", "record": null, "head": "aaaaaaa1"}}'
+pr_ro2='{"number": 2, "title": "b", "url": "https://github.com/o/r/pull/2",
+         "gate": {"mode": "report-only", "tier": "owner", "reasons": [{"code": "path", "detail": "x"}], "signoff": "none", "record": null, "head": "aaaaaaa2"}}'
+pr_none='{"number": 3, "title": "c", "url": "https://github.com/o/r/pull/3", "gate": null}'
+note='The gate was report-only for every PR here, so none has a sign-off record.'
+dhas "report-only: the note says so once" "[$pr_ro, $pr_ro2]" '[]' "$note"
+dhas "report-only: a PR is listed with what the rules would have said" "[$pr_ro, $pr_ro2]" '[]' \
+  '- [#1](https://github.com/o/r/pull/1) `a`: the gate was report-only (its rules would have said auto)'
+dhas "report-only: it is under no gate record, not merged without you" "[$pr_ro, $pr_ro2]" '[]' \
+  '- [#2](https://github.com/o/r/pull/2) `b`: the gate was report-only (its rules would have said owner)'
+dhas_not "report-only: no note when one PR has no gate comment" "[$pr_ro, $pr_none]" '[]' "$note"
+dhas_not "report-only: no note when there is no PR" '[]' '[]' "$note"
+dhas "a PR with a missing record: no gate comment" "[$pr_none]" '[]' \
+  '- [#3](https://github.com/o/r/pull/3) `c`: no gate comment'
+dhas "an unreadable gate comment" '[{"number": 4, "title": "d", "url": "https://github.com/o/r/pull/4", "gate": null, "state": "unreadable"}]' '[]' \
+  '- [#4](https://github.com/o/r/pull/4) `d`: the gate comment can'"'"'t be read'
+dhas "owner tier with no sign-off" '[{"number": 5, "title": "e", "url": "https://github.com/o/r/pull/5",
+  "gate": {"mode": "enforce", "tier": "owner", "reasons": [], "signoff": "none", "record": null, "head": "abc"}}]' '[]' \
+  '- [#5](https://github.com/o/r/pull/5) `e`: needed your sign-off, but none is recorded'
+dhas "owner tier with a dropped sign-off" '[{"number": 5, "title": "e", "url": "https://github.com/o/r/pull/5",
+  "gate": {"mode": "enforce", "tier": "owner", "reasons": [], "signoff": "dropped", "record": null, "head": "abc"}}]' '[]' \
+  '- [#5](https://github.com/o/r/pull/5) `e`: needed your sign-off, but none is recorded'
+dhas "blocked tier" '[{"number": 6, "title": "f", "url": "https://github.com/o/r/pull/6",
+  "gate": {"mode": "enforce", "tier": "blocked", "reasons": [], "signoff": "none", "record": null, "head": "abc"}}]' '[]' \
+  '- [#6](https://github.com/o/r/pull/6) `f`: the gate marked it blocked'
+dhas "a tier the digest doesn't know" '[{"number": 6, "title": "f", "url": "https://github.com/o/r/pull/6",
+  "gate": {"mode": "enforce", "tier": "maybe", "reasons": [], "signoff": "none", "record": null, "head": "abc"}}]' '[]' \
+  '- [#6](https://github.com/o/r/pull/6) `f`: the gate record has a tier I do not know'
+dhas "a sign-off that stands counts as signed off" '[{"number": 8, "title": "g", "url": "https://github.com/o/r/pull/8",
+  "gate": {"mode": "enforce", "tier": "owner", "reasons": [{"code": "path", "detail": "touches a"}, {"code": "size", "detail": "101 files"}],
+           "signoff": "stands", "record": {"files": {}, "reasons": []}, "head": "ABCDEF0123456"}}]' '[]' \
+  '- [#8](https://github.com/o/r/pull/8) `g`: flagged for `path` (`touches a`), `size` (`101 files`); signed off at `ABCDEF0`'
+dhas "a url that isn't a plain https link is left out" '[{"number": 9, "title": "h", "url": "javascript:alert(1)", "gate": null}]' '[]' \
+  '- #9 `h`: no gate comment'
+dn=$((dn + 1)); echo '[{"sha": "cccc3333", "subject": "hotfix"}]' >"$tmp/commits-file.json"
+jq -r -L "$gdir" -f "$gdir/digest.jq" --slurpfile commits "$tmp/commits-file.json" <<<"[$pr_none]" 2>/dev/null | grep -qxF -- '- `cccc333` `hotfix`' || dbad "a commits list from --slurpfile"
+dhas "the count line says 1 PR and 0 commits" "[$pr_none]" '[]' '1 PR and 0 commits with no PR.'
+dhas "an empty section says None" '[]' '[]' 'None.'
+# The mode in the marker decides: enforce, report-only, or no mode at all.
+pr_mode() { printf '{"number": 7, "title": "i", "url": "https://github.com/o/r/pull/7", "gate": {%s"tier": "auto", "reasons": [], "signoff": "none", "record": null, "head": "abc"}}' "$1"; }
+dhas "mode enforce: merged without you" "[$(pr_mode '"mode": "enforce", ')]" '[]' \
+  '- [#7](https://github.com/o/r/pull/7) `i`: no flags; proof: Verification section of the PR'
+dhas "mode report-only: no gate record" "[$(pr_mode '"mode": "report-only", ')]" '[]' \
+  '- [#7](https://github.com/o/r/pull/7) `i`: the gate was report-only (its rules would have said auto)'
+dhas "no mode: no gate record" "[$(pr_mode '')]" '[]' '- [#7](https://github.com/o/r/pull/7) `i`: the gate comment has no mode'
+dhas "an unknown mode: no gate record" "[$(pr_mode '"mode": "yes", ')]" '[]' '- [#7](https://github.com/o/r/pull/7) `i`: the gate comment has no mode'
+dhas_not "no mode: not merged without you" "[$(pr_mode '')]" '[]' '- [#7](https://github.com/o/r/pull/7) `i`: no flags; proof: Verification section of the PR'
+dhas_not "a signed-off record in report-only mode is not signed off" '[{"number": 7, "title": "i", "url": "https://github.com/o/r/pull/7",
+  "gate": {"mode": "report-only", "tier": "owner", "reasons": [], "signoff": "fresh", "record": null, "head": "abc"}}]' '[]' \
+  '- [#7](https://github.com/o/r/pull/7) `i`: flagged; signed off at `abc`'
+dhas_not "no mode: no report-only note" "[$(pr_mode '')]" '[]' "$note"
+dhas "mode report-only on every PR: the note" "[$(pr_mode '"mode": "report-only", ')]" '[]' "$note"
+# No text: a blank subject or title gets words, and nothing crashes.
+nc='[{"sha": "cccc3333", "subject": ""}, {"sha": "dddd4444"}, {"sha": "eeee5555", "subject": null}, {"sha": "ffff6666", "subject": "\n\nbody"}, {"sha": "aaaa7777", "subject": "  "}]'
+for sha in cccc333 dddd444 eeee555 ffff666 aaaa777; do
+  dhas "no subject: $sha" '[]' "$nc" "- \`$sha\` \`(no message)\`"
+done
+for t in '"title": null, ' '"title": "", ' '"title": "  ", ' ''; do
+  dhas "no title: ${t:-missing}" "[{\"number\": 7, ${t}\"url\": \"https://github.com/o/r/pull/7\", \"gate\": null}]" '[]' \
+    '- [#7](https://github.com/o/r/pull/7) `(no title)`: no gate comment'
+done
+# Over the size limit: as many as fit, the commits with no PR first, then a line with the count.
+big=$(jq -c -n '[range(6) | {number: (. + 1), title: ("t" * 200), url: "https://github.com/o/r/pull/1",
+  gate: {mode: "enforce", tier: "auto", reasons: [], signoff: "none", record: null, head: "abc"}}]')
+one_commit='[{"sha": "cccc3333cccc3333cccc3333cccc3333cccc3333", "subject": "hotfix"}]'
+full=$(dlen "$big" "$one_commit") || full=0
+got=$(dlen "$big" "$one_commit" --argjson max 1500) || got=99999
+dn=$((dn + 1)); (( got <= 1500 )) || dbad "over the limit: $got characters, the limit is 1500"
+dn=$((dn + 1)); (( full > 1500 )) || dbad "over the limit: the full digest ($full) isn't over 1500, so the case proves nothing"
+drender "$big" "$one_commit" --argjson max 1500 >"$tmp/short.md" 2>/dev/null || true
+shown=$(grep -c '^- \[#' "$tmp/short.md" || true)
+left=$(sed -n 's/^\([0-9][0-9]*\) more left out.*/\1/p' "$tmp/short.md")
+dn=$((dn + 1)); [[ -n $left ]] && (( shown + left == 6 && shown >= 1 && left >= 1 )) || dbad "over the limit: $shown PRs shown, left out '${left:-nothing}', want 6 in all"
+dn=$((dn + 1)); grep -qxF -- '- `cccc333` `hotfix`' "$tmp/short.md" || dbad "over the limit: the commit with no PR was dropped"
+drender "$big" "$one_commit" >"$tmp/whole.md" 2>/dev/null || true
+dn=$((dn + 1)); [[ -s $tmp/whole.md ]] && ! grep -q 'left out' "$tmp/whole.md" || dbad "under the limit: no digest, or it says something was left out"
+echo "$((dn - dfail)) of $dn digest checks pass"
+
+# gather and apply, against a stub gh (apply-cases/bin/gh) that answers from apply-cases/api and
+# logs its calls. Nothing here talks to GitHub.
+unset GATE_EVENT_ACTION GATE_EVENT_LABEL GATE_EVENT_SENDER GATE_REPO_OWNER PR_HEAD_SHA AGENT_AUTOMERGE
+gather=$(dirname "$gate")/gather
+apply=$(dirname "$gate")/apply
+fx=$here/apply-cases
+afail=0; an=0
+rc=0
+
+bad() { afail=$((afail + 1)); printf 'FAIL  gather and apply: %s\n' "$1"; }
+new_case() { local c; c=$(mktemp -d "$tmp/case.XXXXXX"); cp "$fx"/api/* "$c/"; printf '%s' "$c"; }
+sg() { local c=$1; shift; PATH="$fx/bin:$PATH" STUB_DIR=$c "$gather" "$@"; }
+sa() { local c=$1; shift; PATH="$fx/bin:$PATH" STUB_DIR=$c "$apply" "$@"; }
+# run_gather and run_apply <case> <args>: stdout and stderr go to <case>/out and <case>/err, the status to rc.
+run_gather() { local c=$1; shift; rc=0; sg "$c" "$@" >"$c/out" 2>"$c/err" || rc=$?; }
+run_apply() { local c=$1; shift; rc=0; sa "$c" "$@" >"$c/out" 2>"$c/err" || rc=$?; }
+check() { local name=$1; shift; an=$((an + 1)); "$@" >/dev/null 2>&1 || bad "$name"; }
+check_not() { local name=$1; shift; an=$((an + 1)); if "$@" >/dev/null 2>&1; then bad "$name"; fi; }
+want_rc() { an=$((an + 1)); (( rc == $3 )) || bad "$1: exit $rc, want $3"; }
+# The last run must have exited non-zero and printed nothing.
+want_fail_clean() { an=$((an + 1)); if (( rc == 0 )) || [[ -s $2/out ]]; then bad "$1: exit $rc, stdout $(wc -c <"$2/out" | tr -d ' ') bytes"; fi; }
+marker_of() { head -n 1 "$1" | sed -e 's/^<!-- agent-gate //' -e 's/ -->$//'; }
+has_marker_line() { grep -q '^<!-- agent-gate {.*} -->$' <<<"$(head -n 1 "$1")"; }
+# Every line of the file after the first has an even number of backticks.
+even_ticks() { sed -n '2,$p' "$1" | awk '{ if (gsub(/`/, "&") % 2) bad = 1 } END { exit bad }'; }
+bot_comment() { # bot_comment <id> <login> <body file>
+  jq -n --argjson id "$1" --arg login "$2" --rawfile body "$3" '{id: $id, user: {login: $login}, body: $body}'
+}
+comments_file() { jq -s '.' >"$1/comments.json"; } # comments_file <case>, objects on stdin
+
+# --- apply --render: the comment body, with no API calls.
+for k in auto flagged dropped fresh; do
+  body=$tmp/render-$k.md
+  an=$((an + 1))
+  if ! "$apply" --render "$fx/outcome-$k.json" 7 >"$body" 2>"$tmp/err"; then
+    bad "render $k exited non-zero: $(head -n 1 "$tmp/err")"; continue
+  fi
+  check "render $k: the first line is the marker" has_marker_line "$body"
+  marker_of "$body" >"$tmp/marker.json"
+  check "render $k: the marker keeps the tier, reasons, sign-off and record" \
+    jq -e --slurpfile o "$fx/outcome-$k.json" \
+      '.v == 1 and .mode == "enforce" and .tier == $o[0].tier and .reasons == $o[0].reasons and .signoff == $o[0].signoff and .record == $o[0].record and .head == ""' "$tmp/marker.json"
+  check "render $k: the body is more than the marker" test "$(wc -l <"$body")" -gt 1
+done
+check "render flagged: tells the owner how to sign off" grep -q 'Sign off with `/signoff-agent-pr 7` in Claude Code, or add the `approved` label.' "$tmp/render-flagged.md"
+check "render flagged: lists the reason detail" grep -qF 'touches .github/workflows/ci.yml' "$tmp/render-flagged.md"
+check_not "render auto: has no sign-off instruction" grep -q 'signoff-agent-pr' "$tmp/render-auto.md"
+check "render dropped: says the sign-off was dropped" grep -qi 'dropped' "$tmp/render-dropped.md"
+check_not "render fresh: has no sign-off instruction" grep -q 'signoff-agent-pr' "$tmp/render-fresh.md"
+
+# The head sha comes from PR_HEAD_SHA.
+PR_HEAD_SHA=deadbeef "$apply" --render "$fx/outcome-flagged.json" 7 >"$tmp/render-head.md" || true
+check "render: the marker carries PR_HEAD_SHA" jq -e '.head == "deadbeef"' <(marker_of "$tmp/render-head.md")
+
+# Report only: the old gate decides; no record in the marker even when the outcome has one.
+"$apply" --render "$fx/outcome-fresh.json" 7 --report-only 'passed (old rules)' >"$tmp/render-ro.md" || true
+check "render report-only: first line is the marker" has_marker_line "$tmp/render-ro.md"
+check "render report-only: the marker keeps the tier and has no record" \
+  jq -e '.mode == "report-only" and .tier == "owner" and .signoff == "fresh" and (has("record") and .record == null)' <(marker_of "$tmp/render-ro.md")
+check "render report-only: says what the old gate said" grep -qF 'Report only. The current gate: `passed (old rules)`. The new rules would have: `owner (path)`.' "$tmp/render-ro.md"
+check "render report-only: says the old gate still decides" grep -q 'old gate still decides' "$tmp/render-ro.md"
+check_not "render report-only: has no sign-off instruction" grep -q 'signoff-agent-pr' "$tmp/render-ro.md"
+"$apply" --render "$fx/outcome-auto.json" 7 --report-only 'passed' >"$tmp/render-ro-auto.md" || true
+check "render report-only auto: says the new rules would have been auto" grep -qF 'The new rules would have: `auto`.' "$tmp/render-ro-auto.md"
+
+# PR-controlled text: a path with "-->", a newline, a heading, a mention, a lone backtick, a tag, a quote, a backslash and a non-ASCII letter.
+evil=$'src/a-->b\n# Injected heading @octocat `x <script> "q" \\ caf\xc3\xa9'
+jq -n --arg p "$evil" '{tier: "owner", pass: false, signoff: "fresh",
+  reasons: [{code: "path", detail: ("touches " + $p)}],
+  record: {files: {($p): "s1 modified -"}, reasons: ["path"]},
+  classify_paths: null, labels: {add: ["awaiting-owner"], remove: []}}' >"$tmp/evil.json"
+"$apply" --render "$tmp/evil.json" 7 >"$tmp/render-evil.md" || true
+check "marker safety: the first line is a marker" has_marker_line "$tmp/render-evil.md"
+check "marker safety: the marker parses to the same path and detail" \
+  jq -e --arg p "$evil" '.record.files[$p] == "s1 modified -" and .reasons[0].detail == ("touches " + $p)' <(marker_of "$tmp/render-evil.md")
+check "marker safety: the first line has one \"-->\", at its end" test "$(head -n 1 "$tmp/render-evil.md" | grep -o -e '-->' | wc -l | tr -d ' ')" -eq 1
+check_not "marker safety: no raw mention anywhere" grep -q '@octocat' "$tmp/render-evil.md"
+check_not "marker safety: the newline did not start a heading" grep -q '^# Injected' "$tmp/render-evil.md"
+check "marker safety: every body line has balanced backticks" even_ticks "$tmp/render-evil.md"
+check "marker safety: the path is in a code span" grep -qF '`touches src/a-->b # Injected heading' "$tmp/render-evil.md"
+
+# --- gather --classify-input: a saved file list goes through classify-input.jq, with no API call.
+c=$(new_case)
+printf '%s\n' '["public/logo.png", "src/app.ts"]' >"$c/paths.json"
+run_gather "$c" --classify-input "$c/files.json" "$c/paths.json"
+want_rc "classify input" "$c" 0
+check_not "classify input: no API call" test -e "$c/log"
+printf '%s\n' '### added public/logo.png' '(no text diff)' '' '### modified src/app.ts' '@@ -1 +1 @@' '-old' '+new' >"$c/want.txt"
+check "classify input: the image shows as added with no text diff, the text file with its patch" diff "$c/want.txt" "$c/out"
+printf '%s\n' '["src/app.ts", "gone.txt"]' >"$c/paths.json"
+run_gather "$c" --classify-input "$c/files.json" "$c/paths.json"
+check "classify input: a listed path the API doesn't return still gets a block" grep -qx '### unknown gone.txt' "$c/out"
+printf '%s\n' '{"not": "a list"}' >"$c/paths.json"
+run_gather "$c" --classify-input "$c/files.json" "$c/paths.json"
+want_fail_clean "classify input: paths that aren't a list" "$c"
+# 200,000 characters pass; one more writes nothing and exits 3.
+for extra in 0 1; do
+  jq -n --argjson n $((199979 + extra)) '[{filename: "big.txt", status: "modified", patch: ("x" * $n)}]' >"$c/files.json"
+  printf '%s\n' '["big.txt"]' >"$c/paths.json"
+  run_gather "$c" --classify-input "$c/files.json" "$c/paths.json"
+  if (( extra == 0 )); then want_rc "classify input: exactly 200,000 characters" "$c" 0
+  else want_rc "classify input: 200,001 characters" "$c" 3; [[ ! -s $c/out ]] || bad "classify input: 200,001 characters wrote output"; fi
+done
+c=$(new_case); printf '%s\n' '["src/app.ts"]' >"$c/paths.json"
+run_gather "$c" --classify-input "$c/missing.json" "$c/paths.json"
+want_fail_clean "classify input: the saved file list is missing" "$c"
+echo '{"not": "a list"}' >"$c/notlist.json"
+run_gather "$c" --classify-input "$c/notlist.json" "$c/paths.json"
+want_fail_clean "classify input: the saved file list is not a list" "$c"
+run_gather "$c" --classify-input "$c/files.json"
+want_fail_clean "classify input: a missing argument" "$c"
+
+# --- gather: the facts.
+c=$(new_case)
+run_gather "$c" o/r 7
+want_rc "facts" "$c" 0
+check "facts: every key, from the API" jq -e --slurpfile w "$fx/want-facts.json" '. == $w[0]' "$c/out"
+check "facts: the gate can read them" "$gate" "$c/out"
+
+# Files from several pages are joined.
+c=$(new_case)
+{ jq -c '.[0:2]' "$fx/api/files.json"; jq -c '.[2:]' "$fx/api/files.json"; } >"$c/files.json"
+run_gather "$c" o/r 7
+check "facts: two pages of files give all three files, complete" jq -e '(.files | length) == 3 and .files_complete == true' "$c/out"
+
+# Fewer files than changed_files: not complete.
+c=$(new_case)
+jq -c '.[0:2]' "$fx/api/files.json" >"$c/files.json"
+run_gather "$c" o/r 7
+want_rc "facts: fewer files than changed_files" "$c" 0
+check "facts: fewer files than changed_files is not complete" jq -e '(.files | length) == 2 and .files_complete == false' "$c/out"
+
+# The file list must belong to the head that was read: an added or modified file whose contents_url has
+# another ref, or none, ends the run. Removed and renamed files aren't checked (their ref is unverified).
+c=$(new_case)
+jq '.[1].contents_url |= sub("ref=abc123"; "ref=old999")' "$fx/api/files.json" >"$c/files.json"
+run_gather "$c" o/r 7
+want_fail_clean "files: one added file has a stale ref" "$c"
+check "files: the stale file is named" grep -q '^gather: .*public/logo.png' "$c/err"
+c=$(new_case)
+jq '.[0].contents_url |= sub("ref=abc123"; "ref=old999")' "$fx/api/files.json" >"$c/files.json"
+run_gather "$c" o/r 7 --save-files "$c/saved.json"
+want_fail_clean "files: one modified file has a stale ref" "$c"
+check_not "files: nothing is saved when a ref is stale" test -e "$c/saved.json"
+c=$(new_case)
+jq 'del(.[0].contents_url)' "$fx/api/files.json" >"$c/files.json"
+run_gather "$c" o/r 7
+want_fail_clean "files: a modified file has no contents_url" "$c"
+check "files: the file without contents_url is named" grep -q '^gather: .*src/app.ts' "$c/err"
+c=$(new_case)
+jq '.[1].contents_url |= sub("[?]ref=abc123"; "")' "$fx/api/files.json" >"$c/files.json"
+run_gather "$c" o/r 7
+want_fail_clean "files: an added file's contents_url has no ref" "$c"
+c=$(new_case)
+jq '.[0].contents_url = null' "$fx/api/files.json" >"$c/files.json"
+run_gather "$c" o/r 7
+want_fail_clean "files: a contents_url that is null" "$c"
+c=$(new_case)
+jq '.[0].filename = "" | .[0].contents_url |= sub("ref=abc123"; "ref=old999")' "$fx/api/files.json" >"$c/files.json"
+run_gather "$c" o/r 7
+want_fail_clean "files: a stale ref on a file with an empty name" "$c"
+check "files: the empty name is reported" grep -q '^gather: the file list is not for head' "$c/err"
+c=$(new_case)
+jq '.[1] = null' "$fx/api/files.json" >"$c/files.json"
+run_gather "$c" o/r 7
+want_fail_clean "files: the file list with a non-object entry is refused" "$c"
+c=$(new_case)
+jq '.[1].filename = "\n" | .[1].contents_url |= sub("ref=abc123"; "ref=old999")' "$fx/api/files.json" >"$c/files.json"
+run_gather "$c" o/r 7
+want_fail_clean "files: a stale ref on a file named only a newline" "$c"
+check "files: the newline-only name is in the message" grep -qF '["\n"]' "$c/err"
+c=$(new_case)
+jq '.[1].filename = "a\nb" | .[1].contents_url |= sub("ref=abc123"; "ref=old999")' "$fx/api/files.json" >"$c/files.json"
+run_gather "$c" o/r 7
+want_fail_clean "files: a stale ref on a file whose name has a newline" "$c"
+check "files: the message for a name with a newline is one line" test "$(wc -l <"$c/err" | tr -d ' ')" -eq 1
+check "files: the name with a newline is shown as JSON" grep -qF '["a\nb"]' "$c/err"
+c=$(new_case)
+jq '.[2].contents_url |= sub("ref=abc123"; "ref=old999")' "$fx/api/files.json" >"$c/files.json"
+run_gather "$c" o/r 7
+want_rc "files: a renamed file's ref is not checked" "$c" 0
+
+# A missing risk-paths file is an empty list.
+c=$(new_case); rm "$c/risk-paths.txt"
+run_gather "$c" o/r 7
+check "facts: no risk-paths file gives an empty list" jq -e '.risk_paths == []' "$c/out"
+
+# A 404 on risk-paths means "no file" only while the base branch is readable with the same token.
+c=$(new_case); rm "$c/risk-paths.txt"
+run_gather "$c" o/r 7
+check "facts: a 404 and a readable base gives an empty list" jq -e '.risk_paths == []' "$c/out"
+check "facts: a 404 and a readable base checked the base" grep -qx 'GET repos/o/r/contents?ref=dev' "$c/log"
+c=$(new_case); rm "$c/risk-paths.txt"
+STUB_NOT_FOUND='GET repos/o/r/contents?ref=dev' run_gather "$c" o/r 7
+want_fail_clean "facts: a 404 and an unreadable base (404)" "$c"
+check "facts: an unreadable base says so" grep -q '^gather: .*risk-paths' "$c/err"
+c=$(new_case); rm "$c/risk-paths.txt"
+STUB_FAIL='GET repos/o/r/contents?ref=dev' run_gather "$c" o/r 7
+want_fail_clean "facts: a 404 and a failing base check (500)" "$c"
+c=$(new_case)
+STUB_FAIL='GET repos/o/r/contents/.github/risk-paths?ref=dev' run_gather "$c" o/r 7
+check_not "facts: a 500 on risk-paths does not look for the base" grep -q 'contents?ref' "$c/log"
+
+# Any failed call, or an answer of the wrong shape, exits non-zero with nothing on stdout.
+for call in 'GET repos/o/r/pulls/7' 'GET repos/o/r/pulls/7/files' 'GET repos/o/r/contents/.github/risk-paths?ref=dev' 'GET repos/o/r/issues/7/comments'; do
+  c=$(new_case)
+  STUB_FAIL=$call run_gather "$c" o/r 7
+  want_fail_clean "facts: $call fails" "$c"
+done
+c=$(new_case); echo '{"message": "nope"}' >"$c/files.json"
+run_gather "$c" o/r 7
+want_fail_clean "facts: the file list is not a list" "$c"
+c=$(new_case); echo '["not a comment"]' >"$c/comments.json"
+run_gather "$c" o/r 7
+want_fail_clean "facts: a comment that is not an object" "$c"
+check "facts: a comment that is not an object gets a readable message" grep -q '^gather: ' "$c/err"
+check_not "facts: a comment that is not an object has no raw jq error" grep -q '^jq: error' "$c/err"
+c=$(new_case); jq 'del(.head)' "$fx/api/pr.json" >"$c/pr.json"
+run_gather "$c" o/r 7
+want_fail_clean "facts: the PR has no head" "$c"
+c=$(new_case); : >"$c/files.json"
+run_gather "$c" o/r 7
+want_fail_clean "facts: the file list call prints nothing" "$c"
+c=$(new_case)
+run_gather "$c" o/r seven
+want_fail_clean "facts: the PR number is not a number" "$c"
+
+# AGENT_AUTOMERGE: exactly "off" pauses; anything else is "on".
+c=$(new_case)
+for v in off on paused OFF ''; do
+  AGENT_AUTOMERGE=$v run_gather "$c" o/r 7
+  want=on; [[ $v == off ]] && want=off
+  check "facts: AGENT_AUTOMERGE='$v' gives $want" jq -e --arg w "$want" '.automerge == $w' "$c/out"
+done
+
+# The classifier answer: copied as-is when it is a JSON object, otherwise an error answer. No API call.
+c=$(new_case)
+run_gather "$c" o/r 7
+cp "$c/out" "$c/facts.json"; rm "$c/log"
+printf '%s\n' '{"answer": "no", "reason": "ordinary change", "extra": [1]}' >"$c/answer.json"
+run_gather "$c" --with-classifier "$c/facts.json" "$c/answer.json"
+want_rc "classifier: an object" "$c" 0
+check "classifier: an object is copied as-is" jq -e '.classifier == {answer: "no", reason: "ordinary change", extra: [1]}' "$c/out"
+check "classifier: everything else in the facts is kept" jq -e --slurpfile f "$c/facts.json" 'del(.classifier) == ($f[0] | del(.classifier))' "$c/out"
+check_not "classifier: no API call" test -e "$c/log"
+echo '["no"]' >"$c/arr.json"; echo '{nope' >"$c/bad.json"; : >"$c/empty.json"; echo '{} {}' >"$c/two.json"
+printf '%s\n' '{"answer": "no", "reason": "x"} junk' >"$c/junk.json"
+for f in arr bad empty two junk missing; do
+  run_gather "$c" --with-classifier "$c/facts.json" "$c/$f.json"
+  check "classifier: $f gives the error answer" jq -e '.classifier == {answer: "error", reason: "unreadable classifier answer"}' "$c/out"
+done
+run_gather "$c" --with-classifier "$c/missing-facts.json" "$c/answer.json"
+want_fail_clean "classifier: the facts file is missing" "$c"
+run_gather "$c" o/r 7
+check "classifier: none given is null" jq -e 'has("classifier") and .classifier == null' "$c/out"
+run_gather "$c" o/r 7 --classifier "$c/answer.json"
+want_fail_clean "classifier: the old --classifier option is gone" "$c"
+
+# One snapshot: the PR is read twice, the files once, and the head is in the facts.
+c=$(new_case)
+run_gather "$c" o/r 7 --save-files "$c/saved.json"
+want_rc "snapshot" "$c" 0
+check "snapshot: the PR was read twice" test "$(grep -cx 'GET repos/o/r/pulls/7' "$c/log")" -eq 2
+check "snapshot: the files were read once" test "$(grep -cx 'GET repos/o/r/pulls/7/files' "$c/log")" -eq 1
+check "snapshot: the second read of the PR is the last call" test "$(tail -n 1 "$c/log")" = 'GET repos/o/r/pulls/7'
+check "snapshot: the saved file list is the one the facts came from" diff <(jq -S . "$c/saved.json") <(jq -S . "$fx/api/files.json")
+c=$(new_case)
+jq '.head.sha = "def456"' "$fx/api/pr.json" >"$c/pr.second.json"
+run_gather "$c" o/r 7 --save-files "$c/saved.json"
+want_fail_clean "snapshot: the head moves between the two reads of the PR" "$c"
+check "snapshot: the head change is named" grep -q 'the PR changed while it was being read' "$c/err"
+check_not "snapshot: nothing is saved when the head moved" test -e "$c/saved.json"
+c=$(new_case)
+PR_HEAD_SHA=zzz9 run_gather "$c" o/r 7
+want_fail_clean "snapshot: PR_HEAD_SHA differs from the API's head" "$c"
+check "snapshot: the mismatch is named" grep -q 'zzz9' "$c/err"
+c=$(new_case)
+PR_HEAD_SHA=abc123 run_gather "$c" o/r 7
+check "snapshot: PR_HEAD_SHA equal to the head is fine" jq -e '.head == "abc123"' "$c/out"
+c=$(new_case)
+STUB_FAIL='GET repos/o/r/pulls/7' run_gather "$c" o/r 7 --save-files "$c/saved.json"
+want_fail_clean "snapshot: the PR can't be read" "$c"
+c=$(new_case)
+run_gather "$c" o/r 7 --save-files "$c/no/such/dir/saved.json"
+want_fail_clean "snapshot: the file list can't be saved" "$c"
+
+# fresh_allowed: only the owner adding the "approved" label, on the head the run started with.
+c=$(new_case)
+fresh() { # fresh <want> <action> <label> <sha> [sender [repo owner]]
+  GATE_EVENT_ACTION=$2 GATE_EVENT_LABEL=$3 PR_HEAD_SHA=$4 GATE_EVENT_SENDER=${5-owner} GATE_REPO_OWNER=${6-owner} run_gather "$c" o/r 7
+  check "fresh_allowed is $1 for '$2' '$3' '$4' sender '${5-owner}' owner '${6-owner}'" jq -e --argjson w "$1" '.fresh_allowed == $w' "$c/out"
+}
+fresh true labeled approved abc123
+fresh false synchronize approved abc123
+fresh false labeled needs-review abc123
+fresh false labeled approved ''
+fresh false '' '' ''
+fresh false labeled approved abc123 claude-bot owner
+fresh false labeled approved abc123 '' owner
+fresh false labeled approved abc123 '' ''
+fresh false labeled approved abc123 owner ''
+fresh false labeled approved abc123 Owner owner
+GATE_EVENT_ACTION=labeled GATE_EVENT_LABEL=approved GATE_EVENT_SENDER=owner GATE_REPO_OWNER=owner run_gather "$c" o/r 7
+check "fresh_allowed is false with PR_HEAD_SHA unset" jq -e '.fresh_allowed == false' "$c/out"
+GATE_EVENT_ACTION=labeled GATE_EVENT_LABEL=approved PR_HEAD_SHA=abc123 run_gather "$c" o/r 7
+check "fresh_allowed is false with the sender and owner unset" jq -e '.fresh_allowed == false' "$c/out"
+
+# The sign-off record: only from a gate comment by github-actions[bot] whose first line is the marker.
+rec_old='{"files":{"src/a.ts":"a1 modified -"},"reasons":["path"]}'
+rec_new='{"files":{"src/a.ts":"a2 modified -"},"reasons":["path","size"]}'
+marker() { printf '<!-- agent-gate {"v":1,"tier":"owner","reasons":[],"signoff":"fresh","record":%s,"head":"abc123"} -->\n\nThe gate says so.\n' "$1"; }
+cm() { marker "$3" >"$tmp/cm.md"; bot_comment "$1" "$2" "$tmp/cm.md"; } # cm <id> <login> <record json>
+c=$(new_case)
+cm 5 'github-actions[bot]' "$rec_old" | comments_file "$c"
+run_gather "$c" o/r 7
+check "signoff: the record from the bot's marker comment" jq -e --argjson r "$rec_old" '.signoff == $r' "$c/out"
+
+c=$(new_case)
+cm 5 mallory "$rec_old" | comments_file "$c"
+run_gather "$c" o/r 7
+check "signoff: a marker comment by someone else is ignored" jq -e 'has("signoff") and .signoff == null' "$c/out"
+
+c=$(new_case)
+{ cm 5 'github-actions[bot]' "$rec_old"; cm 9 mallory "$rec_new"; } | comments_file "$c"
+run_gather "$c" o/r 7
+check "signoff: the bot's record wins over a newer comment by someone else" jq -e --argjson r "$rec_old" '.signoff == $r' "$c/out"
+
+c=$(new_case)
+{ cm 9 'github-actions[bot]' "$rec_new"; cm 5 'github-actions[bot]' "$rec_old"; } | comments_file "$c"
+run_gather "$c" o/r 7
+want_rc "signoff: two gate comments" "$c" 0
+check "signoff: with two gate comments, the newest record" jq -e --argjson r "$rec_new" '.signoff == $r' "$c/out"
+check "signoff: with two gate comments, stderr says so" grep -q '2 gate comments' "$c/err"
+
+c=$(new_case)
+printf 'Review is running.\n\n<!-- agent-gate {"record": %s} -->\n' "$rec_old" >"$tmp/cm.md"
+{ bot_comment 5 'github-actions[bot]' "$tmp/cm.md"; printf 'Some other note.\n' >"$tmp/cm2.md"; bot_comment 6 'github-actions[bot]' "$tmp/cm2.md"; } | comments_file "$c"
+run_gather "$c" o/r 7
+check "signoff: a bot comment whose first line isn't the marker is ignored" jq -e 'has("signoff") and .signoff == null' "$c/out"
+
+c=$(new_case)
+printf '%s\n' '<!-- agent-gate {"v":1,"tier":"auto","reasons":[],"signoff":"none","record":null,"head":"abc123"} -->' >"$tmp/cm.md"
+bot_comment 5 'github-actions[bot]' "$tmp/cm.md" | comments_file "$c"
+run_gather "$c" o/r 7
+check "signoff: a record of null is null, and the key is there" jq -e 'has("signoff") and .signoff == null' "$c/out"
+
+for broken in '<!-- agent-gate {nope -->' '<!-- agent-gate {"v":1,"tier":"owner"} -->' '<!-- agent-gate [] -->' '<!-- agent-gate -->' '<!-- agent-gate {"record":null}'; do
+  c=$(new_case)
+  printf '%s\n\nbody\n' "$broken" >"$tmp/cm.md"
+  bot_comment 5 'github-actions[bot]' "$tmp/cm.md" | comments_file "$c"
+  run_gather "$c" o/r 7
+  want_fail_clean "signoff: the marker '$broken' can't be read" "$c"
+done
+
+# A record written by apply --render, with the awkward path, reads back as the same values.
+c=$(new_case)
+bot_comment 5 'github-actions[bot]' "$tmp/render-evil.md" | comments_file "$c"
+run_gather "$c" o/r 7
+check "signoff: the record with a \"-->\" path reads back" jq -e --arg p "$evil" '.signoff.files[$p] == "s1 modified -"' "$c/out"
+
+# --- apply: the labels first, then the comment, then the exit status.
+export PR_HEAD_SHA=abc123
+lbl() { jq -n '[{name: "approved"}, {name: "awaiting-owner"}]'; }
+
+c=$(new_case); lbl >"$c/labels.json"
+STUB_FAIL='DELETE repos/o/r/issues/7/labels/approved' run_apply "$c" o/r 7 "$fx/outcome-dropped.json"
+check "apply: a failed label removal exits non-zero" test "$rc" -ne 0
+check "apply: a failed label removal was tried" grep -qx 'DELETE repos/o/r/issues/7/labels/approved' "$c/log"
+check_not "apply: a failed label removal leaves the comment alone" grep -q 'comments' "$c/log"
+
+c=$(new_case); lbl >"$c/labels.json"
+STUB_FAIL='POST repos/o/r/issues/7/labels' run_apply "$c" o/r 7 "$fx/outcome-dropped.json"
+check "apply: a failed label add exits non-zero" test "$rc" -ne 0
+check_not "apply: a failed label add leaves the comment alone" grep -q 'comments' "$c/log"
+
+c=$(new_case); lbl >"$c/labels.json"
+run_apply "$c" o/r 7 "$fx/outcome-dropped.json"
+want_rc "apply: a flagged outcome" "$c" 1
+printf '%s\n' 'GET repos/o/r/issues/7/labels' 'DELETE repos/o/r/issues/7/labels/approved' 'POST repos/o/r/issues/7/labels' \
+  'GET repos/o/r/issues/7/comments' 'POST repos/o/r/issues/7/comments' >"$c/want-log"
+check "apply: labels, then the comment, in that order" diff "$c/want-log" "$c/log"
+jq -r .body "$c/body.POST.repos_o_r_issues_7_comments" >"$c/comment.md" 2>/dev/null || true
+check "apply: the comment's marker has the outcome and the head" jq -e '.tier == "owner" and .signoff == "dropped" and .head == "abc123"' <(marker_of "$c/comment.md")
+check "apply: the label add sent awaiting-owner" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
+
+c=$(new_case)
+run_apply "$c" o/r 7 "$fx/outcome-auto.json"
+want_rc "apply: an auto outcome" "$c" 0
+check_not "apply: a label that isn't on the PR is not removed" grep -q '^DELETE' "$c/log"
+check "apply: an auto outcome still writes the comment" grep -qx 'POST repos/o/r/issues/7/comments' "$c/log"
+
+c=$(new_case); lbl >"$c/labels.json"
+STUB_LABEL_GONE=approved run_apply "$c" o/r 7 "$fx/outcome-dropped.json"
+want_rc "apply: a label that vanished is ignored" "$c" 1
+check "apply: after a vanished label the comment is still written" grep -qx 'POST repos/o/r/issues/7/comments' "$c/log"
+
+# An earlier gate comment by the bot is updated, the newest one; a lookalike by someone else is not.
+c=$(new_case)
+{ cm 41 'github-actions[bot]' null; cm 30 'github-actions[bot]' null; cm 99 mallory null; } | comments_file "$c"
+run_apply "$c" o/r 7 "$fx/outcome-flagged.json"
+want_rc "apply: update the comment" "$c" 1
+check "apply: the newest bot gate comment is updated" grep -qx 'PATCH repos/o/r/issues/comments/41' "$c/log"
+check_not "apply: no second comment is created" grep -qx 'POST repos/o/r/issues/7/comments' "$c/log"
+
+c=$(new_case)
+STUB_FAIL='POST repos/o/r/issues/7/comments' run_apply "$c" o/r 7 "$fx/outcome-auto.json"
+check "apply: a failed comment write exits non-zero even when the PR passes" test "$rc" -ne 0
+c=$(new_case)
+STUB_FAIL='GET repos/o/r/issues/7/comments' run_apply "$c" o/r 7 "$fx/outcome-auto.json"
+check "apply: a failed comment lookup exits non-zero" test "$rc" -ne 0
+
+# Report only: no label calls, the comment is written, exit 0, and the record is null.
+for k in fresh flagged; do
+  c=$(new_case); lbl >"$c/labels.json"
+  run_apply "$c" o/r 7 "$fx/outcome-$k.json" --report-only 'passed'
+  want_rc "apply report-only $k" "$c" 0
+  check_not "apply report-only $k: touches no labels" grep -q 'labels' "$c/log"
+  check "apply report-only $k: writes the comment" grep -qx 'POST repos/o/r/issues/7/comments' "$c/log"
+  jq -r .body "$c/body.POST.repos_o_r_issues_7_comments" >"$c/comment.md" 2>/dev/null || true
+  check "apply report-only $k: the record is null and the body says so" jq -e '.record == null' <(marker_of "$c/comment.md")
+  check "apply report-only $k: the body says the old gate decides" grep -q 'old gate still decides' "$c/comment.md"
+done
+
+# The same errors, both ways: without --report-only apply exits 2; with it, apply exits 0, says what
+# went wrong on stderr and prints a "::warning::" line on stdout for the workflow log.
+errs() { # errs <name> <case> <apply args...>: run both ways with the same stub settings
+  local name=$1 c=$2; shift 2
+  run_apply "$c" "$@"
+  want_rc "apply $name" "$c" 2
+  check_not "apply $name: no warning line without --report-only" grep -q '::warning::' "$c/out"
+  run_apply "$c" "$@" --report-only passed
+  want_rc "apply report-only $name" "$c" 0
+  check "apply report-only $name: warning line on stdout" grep -q '^::warning::agent-gate (report only): ' "$c/out"
+  check "apply report-only $name: the message on stderr" grep -q '^apply: ' "$c/err"
+  check "apply report-only $name: stdout is just the warning" test "$(grep -vc '^::warning::' "$c/out")" -eq 0
+}
+c=$(new_case); echo '{"tier":"auto"}' >"$c/bad.json"
+errs "malformed outcome" "$c" o/r 7 "$c/bad.json"
+c=$(new_case)
+STUB_FAIL='POST repos/o/r/issues/7/comments' errs "failed comment write" "$c" o/r 7 "$fx/outcome-auto.json"
+c=$(new_case)
+STUB_FAIL='GET repos/o/r/issues/7/comments' errs "failed comment read" "$c" o/r 7 "$fx/outcome-auto.json"
+c=$(new_case)
+unset PR_HEAD_SHA; STUB_FAIL='GET repos/o/r/pulls/7' errs "failed head lookup" "$c" o/r 7 "$fx/outcome-auto.json"; export PR_HEAD_SHA=abc123
+c=$(new_case); echo '[{"id": 1, "user": "nobody"}, "x"]' >"$c/comments.json"
+errs "comment that is not an object" "$c" o/r 7 "$fx/outcome-auto.json"
+check_not "apply: a comment that is not an object has no raw jq error" grep -q '^jq: error' "$c/err"
+c=$(new_case)
+errs "bad repo" "$c" notarepo 7 "$fx/outcome-auto.json"
+
+# A record too big for one comment (a signed-off PR with hundreds of files): say so, and change nothing.
+c=$(new_case)
+jq -n '{tier: "owner", pass: true, signoff: "fresh", reasons: [], classify_paths: null,
+        record: {files: ([range(0; 800) | {key: ("src/dir/file-\(.)-" + ("x" * 60)), value: "sha1 modified -"}] | from_entries),
+                 reasons: ["path"]},
+        labels: {add: [], remove: ["awaiting-owner"]}}' >"$c/big.json"
+run_apply "$c" o/r 7 "$c/big.json"
+want_rc "apply: a comment over 65,536 characters" "$c" 2
+check "apply: an oversize comment says it is too long to store" grep -q '^apply: the gate comment is too long to store' "$c/err"
+check_not "apply: an oversize comment makes no API call" test -e "$c/log"
+# Report only stores no record, so the same outcome fits; it still exits 0 either way.
+run_apply "$c" o/r 7 "$c/big.json" --report-only passed
+want_rc "apply report-only: the same outcome" "$c" 0
+check "apply report-only: the same outcome is written, without its record" grep -qx 'POST repos/o/r/issues/7/comments' "$c/log"
+
+# Many long reasons fill the report-only body too.
+c=$(new_case)
+jq -n '{tier: "owner", pass: false, signoff: "none", record: null, classify_paths: null,
+        reasons: [range(0; 80) | {code: "path", detail: ("x" * 1000)}],
+        labels: {add: ["awaiting-owner"], remove: []}}' >"$c/long.json"
+errs "reasons over 65,536 characters" "$c" o/r 7 "$c/long.json"
+check "apply report-only: long reasons say the comment is too long" grep -q 'too long to store' "$c/out"
+check_not "apply: long reasons make no API call" test -e "$c/log"
+
+# The head sha: PR_HEAD_SHA, or the PR's own when it is unset.
+c=$(new_case)
+unset PR_HEAD_SHA; run_apply "$c" o/r 7 "$fx/outcome-auto.json"; export PR_HEAD_SHA=abc123
+jq -r .body "$c/body.POST.repos_o_r_issues_7_comments" >"$c/comment.md" 2>/dev/null || true
+check "apply: with PR_HEAD_SHA unset the head comes from the API" jq -e '.head == "abc123"' <(marker_of "$c/comment.md")
+check "apply: with PR_HEAD_SHA unset the PR is read" grep -qx 'GET repos/o/r/pulls/7' "$c/log"
+c=$(new_case)
+PR_HEAD_SHA=zzz9 run_apply "$c" o/r 7 "$fx/outcome-auto.json"
+jq -r .body "$c/body.POST.repos_o_r_issues_7_comments" >"$c/comment.md" 2>/dev/null || true
+check "apply: PR_HEAD_SHA goes into the marker" jq -e '.head == "zzz9"' <(marker_of "$c/comment.md")
+check_not "apply: with PR_HEAD_SHA set the PR is not read" grep -qx 'GET repos/o/r/pulls/7' "$c/log"
+c=$(new_case)
+unset PR_HEAD_SHA; STUB_FAIL='GET repos/o/r/pulls/7' run_apply "$c" o/r 7 "$fx/outcome-auto.json"; export PR_HEAD_SHA=abc123
+check "apply: a failed head lookup exits non-zero" test "$rc" -ne 0
+check_not "apply: a failed head lookup changes nothing" grep -qE '^(POST|PATCH|DELETE)' "$c/log"
+
+# A failing jq while counting the labels is an error, not a skipped label step.
+real_jq=$(command -v jq)
+shim=$tmp/jqshim; mkdir "$shim"
+printf '%s\n' '#!/usr/bin/env bash' \
+  'for a in "$@"; do [[ $a == "$JQ_FAIL_ON" ]] && { echo "jq: injected failure" >&2; exit 5; }; done' \
+  "exec \"$real_jq\" \"\$@\"" >"$shim/jq"
+chmod +x "$shim/jq"
+jq -n '{tier: "auto", pass: true, reasons: [], signoff: "none", record: null, classify_paths: null,
+        labels: {add: ["awaiting-owner"], remove: ["approved"]}}' >"$tmp/outcome-both.json"
+c=$(new_case); lbl >"$c/labels.json"
+JQ_FAIL_ON='.labels.remove | length' PATH="$shim:$PATH" run_apply "$c" o/r 7 "$tmp/outcome-both.json"
+want_rc "apply: the remove count fails" "$c" 2
+check_not "apply: the remove count fails, so no label or comment is written" grep -qE '^(POST|PATCH|DELETE)' "$c/log"
+c=$(new_case); lbl >"$c/labels.json"
+JQ_FAIL_ON='.labels.add | length' PATH="$shim:$PATH" run_apply "$c" o/r 7 "$tmp/outcome-both.json"
+want_rc "apply: the add count fails" "$c" 2
+check_not "apply: the add count fails, so the comment is not written" grep -q 'comments' "$c/log"
+check_not "apply: the add count fails, so no labels are added" grep -qx 'POST repos/o/r/issues/7/labels' "$c/log"
+c=$(new_case); lbl >"$c/labels.json"
+run_apply "$c" o/r 7 "$tmp/outcome-both.json"
+want_rc "apply: both counts work, a passing outcome" "$c" 0
+check "apply: both counts work, the labels are changed" grep -qx 'POST repos/o/r/issues/7/labels' "$c/log"
+
+# --gate-error: the report-only comment for a run where the new gate had no outcome.
+c=$(new_case)
+run_apply "$c" o/r 7 --report-only 'success' --gate-error 'gather: can'"'"'t read PR #7: HTTP 500 @octocat `x`'
+want_rc "apply gate-error" "$c" 0
+jq -r .body "$c/body.POST.repos_o_r_issues_7_comments" >"$c/comment.md" 2>/dev/null || true
+check "apply gate-error: the first line is a marker with no record" jq -e '.mode == "report-only" and (has("record") and .record == null)' <(marker_of "$c/comment.md")
+check "apply gate-error: says report only, the old gate's result and the error" grep -qF 'Report only. The current gate: `success`. The new gate hit an error and made no decision.' "$c/comment.md"
+check "apply gate-error: shows the message in a code span, mention defused" grep -qF '`gate-error`: `gather' "$c/comment.md"
+check_not "apply gate-error: no raw mention" grep -q '@octocat' "$c/comment.md"
+check_not "apply gate-error: changes no labels" grep -q 'labels' "$c/log"
+# The read-back goes through gather: a case whose only comment is the one apply just wrote.
+c2=$(new_case)
+bot_comment 5 'github-actions[bot]' "$c/comment.md" | comments_file "$c2"
+run_gather "$c2" o/r 7
+want_rc "apply gate-error: gather reads the comment back" "$c2" 0
+check "apply gate-error: gather reads its marker as no sign-off" jq -e 'has("signoff") and .signoff == null' "$c2/out"
+c=$(new_case)
+run_apply "$c" o/r 7 --gate-error 'x'
+want_rc "apply gate-error without report-only" "$c" 2
+check_not "apply gate-error without report-only: writes nothing" test -e "$c/log"
+
+# --head: the snapshot's head goes into the marker, ahead of PR_HEAD_SHA, and the PR is not read.
+c=$(new_case)
+PR_HEAD_SHA=zzz9 run_apply "$c" o/r 7 "$fx/outcome-auto.json" --head 5ca1ab1e
+want_rc "apply --head" "$c" 0
+jq -r .body "$c/body.POST.repos_o_r_issues_7_comments" >"$c/comment.md" 2>/dev/null || true
+check "apply --head: the marker has it" jq -e '.head == "5ca1ab1e"' <(marker_of "$c/comment.md")
+check_not "apply --head: the PR is not read" grep -qx 'GET repos/o/r/pulls/7' "$c/log"
+c=$(new_case)
+unset PR_HEAD_SHA; run_apply "$c" o/r 7 "$fx/outcome-auto.json" --head 5ca1ab1e; export PR_HEAD_SHA=abc123
+jq -r .body "$c/body.POST.repos_o_r_issues_7_comments" >"$c/comment.md" 2>/dev/null || true
+check "apply --head without PR_HEAD_SHA: the marker has it" jq -e '.head == "5ca1ab1e"' <(marker_of "$c/comment.md")
+check_not "apply --head without PR_HEAD_SHA: the PR is not read" grep -qx 'GET repos/o/r/pulls/7' "$c/log"
+c=$(new_case)
+run_apply "$c" o/r 7 "$fx/outcome-auto.json" --head 'not a sha'
+want_rc "apply --head with a bad value" "$c" 2
+"$apply" --render "$fx/outcome-flagged.json" 7 --head cafe01 >"$tmp/render-head2.md" || true
+check "apply --render --head: the marker has it" jq -e '.head == "cafe01"' <(marker_of "$tmp/render-head2.md")
+
+# An outcome that isn't what the gate prints: exit non-zero before any API call.
+bad_outcomes='{"tier":"auto"}|{"tier":"maybe","pass":true,"reasons":[],"signoff":"none","record":null,"labels":{"add":[],"remove":[]}}|{"tier":"auto","pass":"yes","reasons":[],"signoff":"none","record":null,"labels":{"add":[],"remove":[]}}|{"tier":"auto","pass":true,"reasons":[],"signoff":"none","record":null,"labels":{"add":[1],"remove":[]}}|{"tier":"auto","pass":true,"reasons":[{"code":"x"}],"signoff":"none","record":null,"labels":{"add":[],"remove":[]}}|{"tier":"auto","pass":true,"reasons":[],"signoff":"none","labels":{"add":[],"remove":[]}}|[]|{|'
+c=$(new_case); n=0
+while IFS= read -r -d '|' o; do
+  n=$((n + 1)); printf '%s\n' "$o" >"$c/o$n.json"
+  run_apply "$c" o/r 7 "$c/o$n.json"
+  check "apply: malformed outcome $n exits non-zero" test "$rc" -ne 0
+  check_not "apply: malformed outcome $n makes no API call" test -e "$c/log"
+done <<<"$bad_outcomes"
+: >"$c/o0.json"
+run_apply "$c" o/r 7 "$c/o0.json"
+check "apply: an empty outcome file exits non-zero" test "$rc" -ne 0
+run_apply "$c" o/r 7 "$c/missing.json"
+check "apply: a missing outcome file exits non-zero" test "$rc" -ne 0
+# A digest comment from the bot is not a gate comment: gather doesn't read it, and apply doesn't update it.
+c=$(new_case)
+"$apply" --render "$fx/outcome-fresh.json" 7 >"$c/gate-comment.md"
+printf '%s\n' '<!-- agent-gate-digest -->' '## Merged since the last release' >"$c/digest-comment.md"
+{ bot_comment 3 'github-actions[bot]' "$c/gate-comment.md"; bot_comment 9 'github-actions[bot]' "$c/digest-comment.md"; } | comments_file "$c"
+run_gather "$c" o/r 7
+want_rc "a newer digest comment: gather" "$c" 0
+check "a newer digest comment: gather still reads the gate's record" jq -e '.signoff.reasons == ["path"]' "$c/out"
+c=$(new_case)
+cp "$fx/outcome-auto.json" "$c/outcome.json"
+"$apply" --render "$fx/outcome-fresh.json" 7 >"$c/gate-comment.md"
+printf '%s\n' '<!-- agent-gate-digest -->' '## Merged since the last release' >"$c/digest-comment.md"
+{ bot_comment 3 'github-actions[bot]' "$c/gate-comment.md"; bot_comment 9 'github-actions[bot]' "$c/digest-comment.md"; } | comments_file "$c"
+run_apply "$c" o/r 7 "$c/outcome.json"
+want_rc "a newer digest comment: apply" "$c" 0
+check "a newer digest comment: apply updates the gate comment" grep -qx 'PATCH repos/o/r/issues/comments/3' "$c/log"
+check_not "a newer digest comment: apply leaves the digest alone" grep -q 'comments/9' "$c/log"
+
+# gh api --paginate prints one JSON array per page, one after the other. gather and apply join them.
+split_pages() { # split_pages <file>: the list in the file as two arrays, the first with one item
+  jq -c '.[:1]' "$1" >"$1.new" && jq -c '.[1:]' "$1" >>"$1.new" && mv "$1.new" "$1"
+}
+c=$(new_case); run_gather "$c" o/r 7; cp "$c/out" "$tmp/facts-whole.json"
+c=$(new_case); split_pages "$c/files.json"
+run_gather "$c" o/r 7
+want_rc "gather: the files on two pages" "$c" 0
+check "gather: the files on two pages give the same facts" cmp -s "$c/out" "$tmp/facts-whole.json"
+c=$(new_case)
+"$apply" --render "$fx/outcome-fresh.json" 7 >"$c/gate-comment.md"
+printf '%s\n' 'an ordinary comment' >"$c/plain.md"
+{ bot_comment 1 'someone' "$c/plain.md"; bot_comment 3 'github-actions[bot]' "$c/gate-comment.md"; } | comments_file "$c"
+split_pages "$c/comments.json"
+run_gather "$c" o/r 7
+want_rc "gather: the comments on two pages" "$c" 0
+check "gather: the gate comment on the second page is read" jq -e '.signoff.reasons == ["path"]' "$c/out"
+c=$(new_case)
+"$apply" --render "$fx/outcome-fresh.json" 7 >"$c/gate-comment.md"
+printf '%s\n' 'an ordinary comment' >"$c/plain.md"
+{ bot_comment 1 'someone' "$c/plain.md"; bot_comment 3 'github-actions[bot]' "$c/gate-comment.md"; } | comments_file "$c"
+split_pages "$c/comments.json"
+printf '%s\n' '[{"name": "other"}]' '[{"name": "approved"}]' >"$c/labels.json"
+run_apply "$c" o/r 7 "$fx/outcome-dropped.json"
+want_rc "apply: the comments and labels on two pages" "$c" 1
+check "apply: the gate comment on the second page is the one updated" grep -qx 'PATCH repos/o/r/issues/comments/3' "$c/log"
+check "apply: the label on the second page is removed" grep -qx 'DELETE repos/o/r/issues/7/labels/approved' "$c/log"
+
+unset PR_HEAD_SHA
+
+echo "$((an - afail)) of $an gather and apply checks pass"
+(( fail == 0 && wfail == 0 && cfail == 0 && kfail == 0 && dfail == 0 && afail == 0 ))

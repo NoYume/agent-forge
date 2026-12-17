@@ -1,0 +1,2 @@
+{"type": "object", "additionalProperties": false, "required": ["answer", "reason"],
+ "properties": {"answer": {"enum": ["yes", "no", "unsure"]}, "reason": {"type": "string"}}}
