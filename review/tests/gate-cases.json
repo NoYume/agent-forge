@@ -127,5 +127,7 @@
   {"name": "a comment opened mid-line does not hide a fence", "facts": {"body": "x <!--\n```\n-->\n## Verification\nRan the tests.\nLevel: unit\n\n## How to undo\nRevert the commit.\n```\n"}, "want": {"tier": "blocked"}},
   {"name": "a comment opener inside a fence is code", "facts": {"body": "```\n<!--\n```\n-->\n```\n## Verification\nRan the tests.\nLevel: unit\n\n## How to undo\nRevert the commit.\n```\n"}, "want": {"tier": "blocked"}},
   {"name": "a shorter fence line does not close a longer fence", "facts": {"body": "````\n```\n## Verification\nRan the tests.\nLevel: unit\n\n## How to undo\nRevert the commit.\n````\n"}, "want": {"tier": "blocked"}},
+  {"name": "a test renamed to a non-test path is a deleted test", "facts": {"files": [{"path": "src/a.py", "previous_path": "tests/a.py", "status": "renamed", "additions": 0, "deletions": 0, "sha": "r1"}]}, "want": {"tier": "owner", "pass": false, "reasons": ["deleted-tests"], "details": ["deletes tests/a.py"]}},
+  {"name": "a test renamed to another test path is not flagged", "facts": {"files": [{"path": "tests/b_test.py", "previous_path": "tests/a_test.py", "status": "renamed", "additions": 0, "deletions": 0, "sha": "r1"}]}, "want": {"tier": "auto", "pass": true, "reasons": []}},
   {"name": "a heading ends a comment opened mid-line", "facts": {"body": "## Verification\nRan the tests <!--\n## Notes\n-->\nLevel: unit\n\n## How to undo\nRevert the commit.\n"}, "want": {"tier": "blocked"}}
 ]

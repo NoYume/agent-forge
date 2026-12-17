@@ -55,8 +55,12 @@ def path_reasons:
   | unique
   | if length > 0 then [reason("path"; "touches \(join(", "))")] else [] end;
 
+# A test renamed to a path outside the test pattern counts as deleted, under its old name.
 def deleted_test_reasons:
-  [.files[] | select(.status == "removed" and (.path | test(test_paths))) | .path]
+  [.files[] | if .status == "removed" and (.path | test(test_paths)) then .path
+              elif .status == "renamed" and (.previous_path | type) == "string" and (.previous_path | test(test_paths))
+                   and (.path | test(test_paths) | not) then .previous_path
+              else empty end]
   | if length > 0 then [reason("deleted-tests"; "deletes \(join(", "))")] else [] end;
 
 # A lockfile's lines don't count only when the path rule flags it: one in a subfolder counts.
