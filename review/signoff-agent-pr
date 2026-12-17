@@ -6,7 +6,9 @@
 #
 # Run it from inside the repo. It shows the PR (repo, number, title, head commit and the reasons in
 # the gate's comment), asks for a fingerprint, reads the PR again, and only if it is still open at
-# the commit shown adds the `approved` label. A PR that isn't open is refused before the prompt.
+# the commit shown adds the `approved` label. A label that is on already comes off first, so GitHub sends
+# the event the gate needs, and the label comes off again when a last read shows the head moved.
+# A PR that isn't open is refused before the prompt.
 # The fingerprint comes from `/usr/bin/swift <this folder>/touchid.swift`, always, run with a cleaned
 # environment (only PATH=/usr/bin:/bin and HOME): /usr/bin/swift is a shim that reads DEVELOPER_DIR,
 # TOOLCHAINS and the like. No variable or argument names the helper. Run through its shebang, the script
@@ -105,17 +107,24 @@ main() {
   esac
 
   # The PR may have changed while the prompt was up. The label belongs to the commit that was shown, on a PR still open.
-  gh pr view "$n" --json state,headRefOid >"$tmp/pr2.json" 2>"$tmp/err" || gh_fail "read PR #$n again"
-  jq -e '(.state | type == "string") and (.headRefOid | type == "string")' "$tmp/pr2.json" >/dev/null 2>&1 \
+  gh pr view "$n" --json state,headRefOid,labels >"$tmp/pr2.json" 2>"$tmp/err" || gh_fail "read PR #$n again"
+  jq -e '(.state | type == "string") and (.headRefOid | type == "string")
+         and (.labels | type == "array" and all(.[]; (.name | type) == "string"))' "$tmp/pr2.json" >/dev/null 2>&1 \
     || die "PR #$n has an unexpected shape on the second read"
   now=$(jq -r .headRefOid "$tmp/pr2.json")
   [[ $now == "$head" ]] || die "not signed off: the head of PR #$n moved from $head to $now. Look at it again and rerun"
   [[ $(jq -r .state "$tmp/pr2.json") == OPEN ]] || die "not signed off: PR #$n is no longer open"
 
+  # A label that is on already sends GitHub no event, and the gate needs the event to record a sign-off.
+  # So the label comes off first and goes on again.
+  if jq -e 'any(.labels[]; .name == "approved")' "$tmp/pr2.json" >/dev/null; then
+    gh pr edit "$n" --remove-label approved >/dev/null 2>"$tmp/err" \
+      || die "not signed off: 'approved' is on PR #$n already, and the script can't take the 'approved' label off to add it again: $(head -n 1 "$tmp/err")"
+  fi
   gh pr edit "$n" --add-label approved >/dev/null 2>"$tmp/err" || gh_fail "add the label to PR #$n"
 
   # One more read: a commit pushed while the label was being added would carry the owner's sign-off.
-  # The label stays on (the script does not take it off); the owner decides.
+  # When the head moved, the label comes off again. When the read fails, it stays on and the owner decides.
   look="Look at PR #$n and take the label off if you did not mean to sign off the new commit."
   if ! gh pr view "$n" --json headRefOid >"$tmp/pr3.json" 2>"$tmp/err" \
      || ! last=$(jq -er '.headRefOid | select(type == "string")' "$tmp/pr3.json" 2>/dev/null); then
@@ -123,7 +132,11 @@ main() {
     exit 1
   fi
   if [[ $last != "$head" ]]; then
-    echo "signoff-agent-pr: PR #$n got a new commit ($last) while the label was being added. The 'approved' label is on. $look" >&2
+    if gh pr edit "$n" --remove-label approved >/dev/null 2>"$tmp/err"; then
+      echo "signoff-agent-pr: not signed off: PR #$n got a new commit ($last) while the label was being added, so the 'approved' label was taken off again. Look at the new commit and rerun." >&2
+    else
+      echo "signoff-agent-pr: PR #$n got a new commit ($last) while the label was being added, and the 'approved' label is still on: taking it off failed ($(head -n 1 "$tmp/err")). $look" >&2
+    fi
     exit 1
   fi
   echo "Signed off PR #$n in $repo: the 'approved' label is on."
