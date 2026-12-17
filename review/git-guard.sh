@@ -9,6 +9,7 @@
 #   - No ruleset, branch protection or repo settings changes; no skipping git hooks.
 #   - `agent-automerge resume` and changes to the gate's variables (AGENT_AUTOMERGE,
 #     AGENT_GATE_MODE) are the user's; Claude may pause with `agent-automerge pause`.
+#   - Running `signoff-agent-pr` or its Touch ID helper `touchid.swift` is the user's.
 # Commits and pushes, in every repo (linked worktrees count as their main repo):
 #   - Claude commits on its own branches, never on main, master or dev. The first commit of
 #     a brand-new repo is the exception.
@@ -76,6 +77,118 @@ fi
 # `resume` (after the script's name and any flags, in one simple command), not naming the file.
 if has "${w}agent-automerge[\"']?([[:space:]]+-[^[:space:];&|]*)*[[:space:]]+[\"']?resume([^[:alnum:]_-]|$)"; then
   deny "Only the user resumes auto-merge ('agent-automerge resume'). Pausing is allowed: 'agent-automerge pause'."
+fi
+# The sign-off script and its Touch ID helper are the user's: the script adds the `approved` label
+# after a fingerprint. The block below runs only when the command text names `signoff-agent-pr` or
+# `touchid.swift`. Inside it, a command that runs one of the files (by its name or through a shell,
+# `eval`, `env`, `xargs`, a loop, an `if` or `swift`) is denied, and one that only names them (grep,
+# cat, git add) is allowed; quotes and backslashes inside a name are ignored. A command with a `claude`
+# run anywhere in it that names `signoff-agent-pr` is denied too. That one is a tripwire: it does not
+# see a prompt that comes from a file or is built at run time, and the fingerprint prompt is the check
+# that holds. The command is cut into simple commands at ; & | ( ) and backticks outside quotes (and at
+# $( and backticks inside double quotes). A name inside a quoted string that is not run is not caught,
+# nor one built at run time or by a glob. Where the command can't be cut (no awk) or is too long to
+# check in the hook's time, it is denied.
+# The longest command checked, in bytes (the C locale counts a multibyte character as several, which only errs
+# toward denying). Bash 3.2 is quadratic on a backslash-heavy command in a multibyte locale: 8000 took 20 s there.
+signoff_max=4000
+signoff_too_long() { local LC_ALL=C; (( ${#cmd} > signoff_max )); }
+# One simple command per line, and a line of \001PIPE where a | was. Each is written as soon as it
+# is cut, so a long word costs a pass over it, not a copy per character.
+simple_commands() {
+  printf '%s' "$cmd" | LC_ALL=C awk 'BEGIN { RS = "\001" } {
+    s = $0; n = length(s); q = ""; st = 1
+    for (i = 1; i <= n; i++) {
+      c = substr(s, i, 1)
+      if (c == "\\" && q != "\047") { i++; continue }
+      if (q == "\047") { if (c == "\047") q = ""; continue }
+      if (q == "\"") {
+        if (c == "\"") q = ""
+        else if (substr(s, i, 2) == "$(") { print substr(s, st, i - st); i++; st = i + 1 }
+        else if (c == "`") { print substr(s, st, i - st); st = i + 1 }
+        continue
+      }
+      if (c == "\047" || c == "\"") { q = c; continue }
+      if (c ~ /[;&|()`]/) {
+        print substr(s, st, i - st)
+        if (c == "|") print "\001PIPE"
+        st = i + 1
+      }
+    }
+    print substr(s, st)
+  }' 2>/dev/null
+}
+# The leading option words of a command (those before the first word that is not one), padded with
+# spaces. -n and -typecheck count only there. A word starting with + is one too: `bash -n +n` runs.
+lead_options() {
+  lead=' '
+  local w
+  for w in "$@"; do
+    [[ $w == -* || $w == +* ]] || break
+    lead+="$w "
+  done
+}
+runs_signoff() {
+  local LC_ALL=C   # bytes, as in the awk: bash 3.2 is quadratic on multibyte text, and nothing here needs it
+  local segs seg claude_run=0 words i w base lead names='(signoff-agent-pr|touchid\.swift)([^[:alnum:]_-]|$)'
+  segs=$(simple_commands) || return 2
+  while IFS= read -r seg; do
+    [[ $seg == $'\001PIPE' ]] && continue
+    seg=${seg//[\"\'\\]/}
+    [[ $seg == *[![:space:]]* ]] || continue
+    read -ra words <<<"$seg"
+    i=0
+    while (( i < ${#words[@]} )); do
+      w=${words[i]}
+      case $w in
+        command) [[ ${words[i + 1]:-} == -[vV] ]] && continue 2; i=$((i + 1)) ;;
+        '>'|'>>'|'<') i=$((i + 2)) ;;
+        *=*|-*|[0-9]*|'>'*|'<'*|'{'|'!'|do|then|else|elif|if|while|until|env|exec|nohup|time|nice|sudo|xargs|builtin|timeout|xcrun) i=$((i + 1)) ;;
+        *)
+          # A wrapper by its path (/usr/bin/env) is still a wrapper.
+          if [[ $w != *=* ]]; then
+            case ${w##*/} in
+              do|then|else|elif|if|while|until|env|exec|nohup|time|nice|sudo|xargs|builtin|timeout|xcrun) i=$((i + 1)); continue ;;
+            esac
+          fi
+          break ;;
+      esac
+    done
+    if (( i < ${#words[@]} )); then
+      base=${words[i]##*/}
+      lead_options "${words[@]:i+1}"
+      local rest=" ${words[*]:i+1} "
+      case $base in
+        signoff-agent-pr) return 0 ;;
+        swift*) [[ $rest =~ touchid\.swift([^[:alnum:]_-]|$) && $lead != *" -typecheck "* ]] && return 0 ;;
+        source|.|eval) [[ $rest =~ $names ]] && return 0 ;;
+        bash|sh|zsh|dash|ksh|fish)
+          # -n alone is a syntax check; with -c the string runs, wherever the -n stands, and a + option
+          # (+n) turns -n off again.
+          if [[ $rest =~ $names ]]; then
+            [[ $lead =~ [[:space:]]-[a-zA-Z]*n[a-zA-Z]*[[:space:]] && ! $lead =~ [[:space:]]-[a-zA-Z]*c[a-zA-Z]*[[:space:]] && $lead != *" +"* ]] || return 0
+          fi ;;
+        claude) claude_run=1 ;;
+      esac
+    fi
+  done <<<"$segs"
+  # A tripwire: any claude run in a command that names the script is denied, wherever the name ends up.
+  # It does not see a prompt that comes from a file or is built at run time; the fingerprint prompt is
+  # the check that holds.
+  if (( claude_run )) && [[ $cmd == *signoff-agent-pr* || $(tr -d "\"'\\\\" <<<"$cmd") == *signoff-agent-pr* ]]; then return 0; fi
+  return 1
+}
+if grep -Eq -- "signoff-agent-pr|touchid\.swift" < <(tr -d "\"'\\\\" <<<"$cmd"); then
+  could_not_check="The guard could not check this command for a sign-off run (it is too long, or it could not be parsed). Put long text in a file with the Write tool and pass the file."
+  if signoff_too_long; then
+    deny "$could_not_check"
+  fi
+  runs_signoff; rc=$?
+  if (( rc == 0 )); then
+    deny "Signing off a PR is the user's: '/signoff-agent-pr' asks for a fingerprint, then adds 'approved'. Leave the PR waiting and tell the user."
+  elif (( rc != 1 )); then
+    deny "$could_not_check"
+  fi
 fi
 # The gate's two repo variables are the user's to change. Reading them is fine. A variable's
 # name is not case-sensitive, so neither is this match.

@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# A stand-in for the Touch ID helper in the signoff-agent-pr tests. The runner swaps it in for the
+# script's ask_fingerprint. It logs its arguments to $STUB_DIR/touchid.log and exits with $FAKE_RC
+# (0 when unset). While the "prompt" is up it can change the PR: $FAKE_MOVE moves the head, and
+# $FAKE_CLOSE closes the PR. Later `gh pr view` calls answer from pr2.json.
+set -uo pipefail
+printf '%s\n' "$*" >>"$STUB_DIR/touchid.log"
+if [[ -n ${FAKE_MOVE:-} ]]; then
+  jq '.headRefOid = "ffffffffffffffffffffffffffffffffffffffff"' "$STUB_DIR/pr.json" >"$STUB_DIR/pr2.json"
+fi
+if [[ -n ${FAKE_CLOSE:-} ]]; then
+  jq '.state = "CLOSED"' "$STUB_DIR/pr.json" >"$STUB_DIR/pr2.json"
+fi
+exit "${FAKE_RC:-0}"

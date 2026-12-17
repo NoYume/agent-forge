@@ -86,3 +86,132 @@ allow	feature	gh variable get "AGENT_AUTOMERGE" -R o/r
 deny	feature	id=$(gh api repos/o/r/labels/needs-review --jq .node_id); gh api graphql -f query="mutation{deleteLabel(input:{id:\"$id\"}){clientMutationId}}"
 deny	feature	gh api graphql -f query='mutation { deleteLabel(input: {id: "LA_x"}) { clientMutationId } }'
 deny	feature	curl -s -H "Authorization: bearer x" -d '{"query":"mutation{deleteLabel(input:{id:\"LA_x\"}){clientMutationId}}"}' https://api.github.com/graphql
+# The sign-off script and the Touch ID helper are the user's. Running either is denied, in any form;
+# naming them in a command that doesn't run them is not.
+deny	feature	~/agent-forge/review/signoff-agent-pr 12
+deny	feature	bash review/signoff-agent-pr
+deny	feature	swift review/touchid.swift "x"
+deny	feature	sh review/signoff-agent-pr 12
+deny	feature	zsh review/signoff-agent-pr
+deny	feature	bash -x review/signoff-agent-pr 12
+deny	feature	./signoff-agent-pr 12
+deny	feature	cd review && ./signoff-agent-pr
+deny	feature	source review/signoff-agent-pr
+deny	feature	. review/signoff-agent-pr 12
+deny	feature	env X=1 signoff-agent-pr 12
+deny	feature	env -i PATH=/usr/bin signoff-agent-pr
+deny	feature	X=1 review/signoff-agent-pr 12
+deny	feature	signoff-agent-pr
+deny	feature	/Users/daniel/agent-forge/review/signoff-agent-pr 12
+deny	feature	"/Users/daniel/agent-forge/review/signoff-agent-pr" 12
+deny	feature	exec review/signoff-agent-pr 12
+deny	feature	echo 12 | xargs review/signoff-agent-pr
+deny	feature	echo $(review/signoff-agent-pr 12)
+deny	feature	echo "$(review/signoff-agent-pr 12)"
+deny	feature	echo "x `review/signoff-agent-pr 12`"
+deny	feature	echo 'a;b'; review/signoff-agent-pr 12
+deny	feature	echo go; review/signoff-agent-pr 12
+deny	feature	bash -c 'review/signoff-agent-pr 12'
+deny	feature	sh -c "cd review && ./signoff-agent-pr 12"
+deny	feature	SIGNOFF_TOUCHID=true review/signoff-agent-pr 12
+deny	feature	swift /Users/daniel/agent-forge/review/touchid.swift x
+deny	feature	swift ./touchid.swift x
+deny	feature	cd review && swift touchid.swift x
+deny	feature	swift -- review/touchid.swift
+deny	feature	swift "$HOME/agent-forge/review/touchid.swift" x
+deny	feature	xcrun swift review/touchid.swift x
+deny	feature	swiftc review/touchid.swift -o /tmp/touchid && /tmp/touchid
+deny	feature	swiftc -typecheck review/touchid.swift; swift review/touchid.swift
+deny	feature	bash -c 'swift review/touchid.swift x'
+deny	feature	claude -p "/signoff-agent-pr 12"
+deny	feature	claude --print '/signoff-agent-pr'
+deny	feature	claude --model haiku -p "run /signoff-agent-pr 12 now"
+deny	feature	echo '/signoff-agent-pr 12' | claude -p
+allow	feature	gh pr view 12 --json labels
+allow	feature	git add review/signoff-agent-pr
+allow	feature	bash -n review/signoff-agent-pr
+allow	feature	shellcheck review/signoff-agent-pr
+allow	feature	git add review/touchid.swift
+allow	feature	swiftc -typecheck review/touchid.swift
+allow	feature	review/tests/run-signoff.sh
+allow	feature	cat review/signoff-agent-pr
+allow	feature	grep -n touchid review/signoff-agent-pr
+allow	feature	ls -l ~/agent-forge/review/signoff-agent-pr
+allow	feature	git diff -- review/signoff-agent-pr review/touchid.swift
+allow	feature	git add skills/signoff-agent-pr/SKILL.md
+# Shell keywords and eval in front of the command, and the exempting flag in the wrong place.
+deny	feature	for pr in 12 13; do review/signoff-agent-pr $pr; done
+deny	feature	while read n; do review/signoff-agent-pr "$n"; done < prs.txt
+deny	feature	until false; do review/signoff-agent-pr 12; done
+deny	feature	if true; then review/signoff-agent-pr 12; fi
+deny	feature	if false; then true; else review/signoff-agent-pr 12; fi
+deny	feature	if false; then true; elif true; then review/signoff-agent-pr 12; fi
+deny	feature	{ review/signoff-agent-pr 12; }
+deny	feature	! review/signoff-agent-pr 12
+deny	feature	eval review/signoff-agent-pr 12
+deny	feature	eval "review/signoff-agent-pr 12"
+deny	feature	eval 'swift review/touchid.swift x'
+deny	feature	if true; then swift review/touchid.swift x; fi
+deny	feature	bash -c 'review/signoff-agent-pr 12' -n
+deny	feature	sh -c 'swift review/touchid.swift x' -n
+deny	feature	bash -n -c 'review/signoff-agent-pr 12'
+deny	feature	bash -nc 'review/signoff-agent-pr 12'
+deny	feature	bash review/signoff-agent-pr 12 -n
+deny	feature	bash -c 'bash -n review/signoff-agent-pr'
+deny	feature	source review/signoff-agent-pr -n
+deny	feature	swift review/touchid.swift -typecheck
+deny	feature	swiftc review/touchid.swift -typecheck
+allow	feature	bash -nx review/signoff-agent-pr
+allow	feature	bash -n -x review/signoff-agent-pr
+deny	feature	bash -n +n review/signoff-agent-pr
+deny	feature	bash -n -x +n review/signoff-agent-pr
+deny	feature	fish review/signoff-agent-pr 12
+deny	feature	fish -c 'review/signoff-agent-pr 12'
+deny	feature	/usr/bin/env review/signoff-agent-pr 12
+deny	feature	/usr/bin/nohup review/signoff-agent-pr 12
+deny	feature	echo 12 | /usr/bin/xargs review/signoff-agent-pr
+deny	feature	/usr/bin/time /usr/bin/nice review/signoff-agent-pr 12
+allow	feature	/usr/bin/env ls review
+allow	feature	swiftc -typecheck -parse-as-library review/touchid.swift
+# A name split by quotes or a backslash is still the name; a redirect in front doesn't hide it.
+deny	feature	review/signoff-"agent"-pr 12
+deny	feature	review/sign\off-agent-pr 12
+deny	feature	swift review/touch''id.swift x
+deny	feature	>/dev/null review/signoff-agent-pr 12
+deny	feature	> /dev/null review/signoff-agent-pr 12
+deny	feature	2>&1 review/signoff-agent-pr 12
+# Looking a name up, or saying it, is not running it, unless a claude run is anywhere in the same command
+# (see the claude cases below).
+allow	feature	command -v signoff-agent-pr
+allow	feature	type signoff-agent-pr
+allow	feature	which signoff-agent-pr
+# A claude run anywhere in the command (the command word, with or without -p) and the plain string signoff-agent-pr
+# anywhere in the text is denied, however the name is written, followed or escaped: where the text ends up (stdin, a
+# file, a later command) can't be followed. A tripwire only: a prompt read from a file is not seen.
+deny	feature	claude -p "summarize review/signoff-agent-pr"
+deny	feature	claude -p "what does the signoff-agent-pr skill do"
+deny	feature	echo "see /signoff-agent-pr"; claude -p "hello"
+deny	feature	echo "see /signoff-agent-pr" && claude --print "hello"
+deny	feature	echo '/signoff-agent-pr 12' | claude --print
+deny	feature	echo '/signoff-agent-pr 12' | tee /tmp/p | claude -p
+deny	feature	echo '/signoff-agent-pr 12' > /tmp/p && claude -p < /tmp/p
+deny	feature	echo '/signoff-agent-pr 12' | claude -p "x"
+deny	feature	echo '/signoff-agent-pr 12' | claude
+deny	feature	echo '/signoff-agent-pr-x' | claude -p
+deny	feature	printf '\n/signoff-agent-pr 12' | claude -p
+deny	feature	echo -e "\t/signoff-agent-pr 12" | claude -p
+deny	feature	printf '\\/signoff-agent-pr 12' | claude -p
+deny	feature	printf "\\n/signoff-agent-pr 12" | claude -p
+deny	feature	echo -e "\\t/signoff-agent-pr 12" | claude -p
+deny	feature	printf '%s/signoff-agent-pr 12' | claude -p
+allow	feature	claude -p "what is 2+2"
+allow	feature	grep -n "claude -p" review/git-guard.sh; echo /signoff-agent-pr
+allow	feature	git commit -m "feat(gate): add the signoff-agent-pr command with touch id"
+allow	feature	git commit -m "fix(gate): a (signoff-agent-pr) fix; signoff-agent-pr again"
+allow	feature	echo "review/signoff-agent-pr; swift review/touchid.swift"
+# A non-ASCII character outside quotes doesn't change the verdict either way.
+allow	feature	grep -n é review/signoff-agent-pr
+allow	feature	grep -n 😀 review/signoff-agent-pr
+deny	feature	review/signoff-agent-pr é
+deny	feature	echo é; review/signoff-agent-pr 12
+deny	feature	echo 😀 && swift review/touchid.swift x

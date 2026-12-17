@@ -133,6 +133,16 @@ done <<'CASES'
 "no"|
 null|
 CASES
+# tidy (common.jq) blanks the C1 controls and the bidi controls, and leaves ordinary non-ASCII text alone.
+for cp in 128 144 159 1564 8206 8207 8234 8238 8294 8297; do
+  kn=$((kn + 1))
+  got=$(jq -n -L "$kdir" -r --argjson cp "$cp" 'include "common"; "a" + ([$cp] | implode) + "b" | tidy' 2>/dev/null || true)
+  [[ $got == "a b" ]] || kbad "tidy of U+$(printf '%04X' "$cp") gave '$got', want 'a b'"
+done
+kn=$((kn + 1))
+got=$(jq -n -L "$kdir" -r 'include "common"; "caf\u00e9 \u65e5\u672c \u200bx \u2065 \u00a0 \u009f." | tidy' 2>/dev/null || true)
+[[ $got == "$(printf 'caf\xc3\xa9 \xe6\x97\xa5\xe6\x9c\xac \xe2\x80\x8bx \xe2\x81\xa5 \xc2\xa0  .')" ]] \
+  || kbad "tidy changed ordinary non-ASCII text, or missed U+009F: got '$got'"
 echo "$((kn - kfail)) of $kn classify checks pass"
 
 # digest.jq: the comment on a PR into the default branch. It needs -L <agent-gate folder> for common.jq.

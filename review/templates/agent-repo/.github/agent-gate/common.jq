@@ -3,7 +3,12 @@
 
 # Text from a PR is untrusted. tidy puts it on one line, and span puts it in a code span that can't
 # be closed from inside: backticks become quotes, and a zero-width space after "@" stops a mention.
-def tidy: explode | map(if . < 32 or . == 127 or . == 133 or . == 8232 or . == 8233 then 32 else . end) | implode;
+# tidy blanks the C0 and C1 controls, the line and paragraph separators, and the bidi controls that can
+# reorder text on a screen. It leaves U+200B alone: span adds that one on purpose, after tidy.
+def tidy: explode
+  | map(if . < 32 or (. >= 127 and . <= 159) or . == 1564 or . == 8206 or . == 8207
+           or (. >= 8232 and . <= 8238) or (. >= 8294 and . <= 8297) then 32 else . end)
+  | implode;
 def span: tidy | gsub("`"; "'") | gsub("@"; "@" + ([8203] | implode))
           | if length > 1000 then .[:1000] + "..." else . end | "`" + . + "`";
 
