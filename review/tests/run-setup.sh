@@ -188,6 +188,38 @@ su --update; want_rc "old version: update" 0
 check "old version: not listed as edited" bash -c '! grep -q "Edited in this repo" "$1"' _ "$c/body.create"
 check "old version: replaced" same_as_template .github/workflows/risk-gate.yml
 
+# --- A changed review.yml adds the warning that reviews pause until dev reaches main.
+review_heading='## Reviews pause until this reaches main'
+review_sentence='Merge dev into main right after this PR.'
+new_repo current
+dev_commit "own review" bash -c 'echo "local tweak" >>.github/workflows/review.yml'
+su --update; want_rc "review.yml: update" 0
+check "review.yml: the body has the pause heading" body_has "$review_heading" "$c/body.create"
+check "review.yml: the body has the merge sentence" grep -qF "$review_sentence" "$c/body.create"
+check "review.yml: the pause section comes before Verification" bash -c 'awk -v a="$2" -v b="## Verification" "\$0 == a {x = NR} \$0 == b {y = NR} END {exit !(x && y && x < y)}" "$1"' _ "$c/body.create" "$review_heading"
+check "review.yml: the body still ends with the undo section" bash -c 'tail -n 1 "$1" | grep -qi revert' _ "$c/body.create"
+check "review.yml: the file is replaced" same_as_template .github/workflows/review.yml
+new_repo current
+dev_commit "own review" bash -c 'echo "local tweak" >>.github/workflows/review.yml'
+su --update --dry-run; want_rc "review.yml dry run: update" 0
+check "review.yml dry run: the heading is printed" grep -Fxq "$review_heading" "$c/out"
+check "review.yml dry run: the sentence is printed" grep -qF "$review_sentence" "$c/out"
+new_repo old
+su --update; want_rc "other files: update" 0
+check_not "other files: no pause heading when review.yml is unchanged" body_has "$review_heading" "$c/body.create"
+new_repo current
+dev_commit "own gate" bash -c 'echo "local tweak" >>.github/workflows/risk-gate.yml'
+su --update; want_rc "risk-gate only: update" 0
+check_not "risk-gate only: no pause heading" body_has "$review_heading" "$c/body.create"
+new_repo current
+dev_commit "own rules" bash -c 'echo "local tweak" >>.github/agent-gate/gate.jq'
+su --update; want_rc "gate folder only: update" 0
+check_not "gate folder only: no pause heading" body_has "$review_heading" "$c/body.create"
+new_repo current
+dev_commit "own digest" bash -c 'echo "local tweak" >>.github/workflows/digest.yml'
+su --update --dry-run; want_rc "digest only: update" 0
+check_not "digest only: no pause heading in the dry run" grep -Fxq "$review_heading" "$c/out"
+
 # --- A stale file in .github/agent-gate/ is removed and listed.
 new_repo current
 dev_commit "stale file" put "$w/.github/agent-gate/old-helper" 'gone'
@@ -395,6 +427,19 @@ check "setup, current: finished" grep -q 'is set up for the Agent PR workflow' "
 printf 'needs-review\napproved\nawaiting-owner\n' >"$c/labels.txt"; : >"$c/log"
 su; want_rc "setup, label there: run" 0
 check_not "setup, label there: not created again" logged 'label create awaiting-owner'
+
+# --- The rulesets require the repo's own CI jobs, but not the digest job: it runs only on PRs into main.
+new_repo current
+mkdir "$c/workflows"
+printf 'name: CI\non:\n  pull_request:\njobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n' >"$c/workflows/ci.yml"
+cp "$here/../templates/agent-repo/.github/workflows/digest.yml" "$c/workflows/digest.yml"
+su; want_rc "required checks: run" 0
+ruleset_body() { awk -F'\t' -v n="\"name\":\"$1\"" '$1 ~ /rulesets/ && index($2, n)' "$c/input.log"; }
+for rs in 'agent-pr: dev' 'agent-pr: default branch'; do
+  check "required checks, $rs: the ruleset was sent" test -n "$(ruleset_body "$rs")"
+  check "required checks, $rs: the repo's CI job is required" bash -c 'grep -qF "{\"context\":\"check\"}" <<<"$1"' _ "$(ruleset_body "$rs")"
+  check_not "required checks, $rs: digest is not required" bash -c 'grep -qF "{\"context\":\"digest\"}" <<<"$1"' _ "$(ruleset_body "$rs")"
+done
 
 # --- A plain run on a repo without the workflows opens the setup PR with the gate files and proof.
 new_repo none

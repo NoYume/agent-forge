@@ -133,6 +133,16 @@ done <<'CASES'
 "no"|
 null|
 CASES
+# tidy (common.jq) blanks the C1 controls and the bidi controls, and leaves ordinary non-ASCII text alone.
+for cp in 128 144 159 1564 8206 8207 8234 8238 8294 8297; do
+  kn=$((kn + 1))
+  got=$(jq -n -L "$kdir" -r --argjson cp "$cp" 'include "common"; "a" + ([$cp] | implode) + "b" | tidy' 2>/dev/null || true)
+  [[ $got == "a b" ]] || kbad "tidy of U+$(printf '%04X' "$cp") gave '$got', want 'a b'"
+done
+kn=$((kn + 1))
+got=$(jq -n -L "$kdir" -r 'include "common"; "caf\u00e9 \u65e5\u672c \u200bx \u2065 \u00a0 \u009f." | tidy' 2>/dev/null || true)
+[[ $got == "$(printf 'caf\xc3\xa9 \xe6\x97\xa5\xe6\x9c\xac \xe2\x80\x8bx \xe2\x81\xa5 \xc2\xa0  .')" ]] \
+  || kbad "tidy changed ordinary non-ASCII text, or missed U+009F: got '$got'"
 echo "$((kn - kfail)) of $kn classify checks pass"
 
 # digest.jq: the comment on a PR into the default branch. It needs -L <agent-gate folder> for common.jq.
@@ -162,52 +172,67 @@ pr_ro='{"number": 1, "title": "a", "url": "https://github.com/o/r/pull/1",
 pr_ro2='{"number": 2, "title": "b", "url": "https://github.com/o/r/pull/2",
          "gate": {"mode": "report-only", "tier": "owner", "reasons": [{"code": "path", "detail": "x"}], "signoff": "none", "record": null, "head": "aaaaaaa2"}}'
 pr_none='{"number": 3, "title": "c", "url": "https://github.com/o/r/pull/3", "gate": null}'
-note='The gate was report-only for every PR here, so none has a sign-off record.'
+note='The gate was on trial for every PR here, so none has a sign-off record.'
 dhas "report-only: the note says so once" "[$pr_ro, $pr_ro2]" '[]' "$note"
 dhas "report-only: a PR is listed with what the rules would have said" "[$pr_ro, $pr_ro2]" '[]' \
-  '- [#1](https://github.com/o/r/pull/1) `a`: the gate was report-only (its rules would have said auto)'
+  '- [#1](https://github.com/o/r/pull/1) `a`: the gate was on trial. Its rules would have let it merge without you.'
 dhas "report-only: it is under no gate record, not merged without you" "[$pr_ro, $pr_ro2]" '[]' \
-  '- [#2](https://github.com/o/r/pull/2) `b`: the gate was report-only (its rules would have said owner)'
+  '- [#2](https://github.com/o/r/pull/2) `b`: the gate was on trial. Its rules would have asked for your sign-off.'
 dhas_not "report-only: no note when one PR has no gate comment" "[$pr_ro, $pr_none]" '[]' "$note"
 dhas_not "report-only: no note when there is no PR" '[]' '[]' "$note"
 dhas "a PR with a missing record: no gate comment" "[$pr_none]" '[]' \
-  '- [#3](https://github.com/o/r/pull/3) `c`: no gate comment'
+  '- [#3](https://github.com/o/r/pull/3) `c`: the gate left no comment.'
 dhas "an unreadable gate comment" '[{"number": 4, "title": "d", "url": "https://github.com/o/r/pull/4", "gate": null, "state": "unreadable"}]' '[]' \
-  '- [#4](https://github.com/o/r/pull/4) `d`: the gate comment can'"'"'t be read'
+  '- [#4](https://github.com/o/r/pull/4) `d`: the gate'"'"'s comment can'"'"'t be read.'
 dhas "owner tier with no sign-off" '[{"number": 5, "title": "e", "url": "https://github.com/o/r/pull/5",
   "gate": {"mode": "enforce", "tier": "owner", "reasons": [], "signoff": "none", "record": null, "head": "abc"}}]' '[]' \
-  '- [#5](https://github.com/o/r/pull/5) `e`: needed your sign-off, but none is recorded'
+  '- [#5](https://github.com/o/r/pull/5) `e`: it needed your sign-off, but none is recorded.'
 dhas "owner tier with a dropped sign-off" '[{"number": 5, "title": "e", "url": "https://github.com/o/r/pull/5",
   "gate": {"mode": "enforce", "tier": "owner", "reasons": [], "signoff": "dropped", "record": null, "head": "abc"}}]' '[]' \
-  '- [#5](https://github.com/o/r/pull/5) `e`: needed your sign-off, but none is recorded'
+  '- [#5](https://github.com/o/r/pull/5) `e`: it needed your sign-off, but none is recorded.'
 dhas "blocked tier" '[{"number": 6, "title": "f", "url": "https://github.com/o/r/pull/6",
   "gate": {"mode": "enforce", "tier": "blocked", "reasons": [], "signoff": "none", "record": null, "head": "abc"}}]' '[]' \
-  '- [#6](https://github.com/o/r/pull/6) `f`: the gate marked it blocked'
+  '- [#6](https://github.com/o/r/pull/6) `f`: the gate'"'"'s last comment blocked it for missing proof.'
 dhas "a tier the digest doesn't know" '[{"number": 6, "title": "f", "url": "https://github.com/o/r/pull/6",
   "gate": {"mode": "enforce", "tier": "maybe", "reasons": [], "signoff": "none", "record": null, "head": "abc"}}]' '[]' \
-  '- [#6](https://github.com/o/r/pull/6) `f`: the gate record has a tier I do not know'
+  '- [#6](https://github.com/o/r/pull/6) `f`: the gate'"'"'s comment has a result this digest does not know.'
 dhas "a sign-off that stands counts as signed off" '[{"number": 8, "title": "g", "url": "https://github.com/o/r/pull/8",
   "gate": {"mode": "enforce", "tier": "owner", "reasons": [{"code": "path", "detail": "touches a"}, {"code": "size", "detail": "101 files"}],
            "signoff": "stands", "record": {"files": {}, "reasons": []}, "head": "ABCDEF0123456"}}]' '[]' \
-  '- [#8](https://github.com/o/r/pull/8) `g`: flagged for `path` (`touches a`), `size` (`101 files`); signed off at `ABCDEF0`'
+  '- [#8](https://github.com/o/r/pull/8) `g`: you signed off at `ABCDEF0`. It was flagged because it changes protected files (`a`) and it is over the size limit (`101 files`).'
 dhas "a url that isn't a plain https link is left out" '[{"number": 9, "title": "h", "url": "javascript:alert(1)", "gate": null}]' '[]' \
-  '- #9 `h`: no gate comment'
+  '- #9 `h`: the gate left no comment.'
 dn=$((dn + 1)); echo '[{"sha": "cccc3333", "subject": "hotfix"}]' >"$tmp/commits-file.json"
 jq -r -L "$gdir" -f "$gdir/digest.jq" --slurpfile commits "$tmp/commits-file.json" <<<"[$pr_none]" 2>/dev/null | grep -qxF -- '- `cccc333` `hotfix`' || dbad "a commits list from --slurpfile"
-dhas "the count line says 1 PR and 0 commits" "[$pr_none]" '[]' '1 PR and 0 commits with no PR.'
+dhas "the count line says 1 PR and 0 commits" "[$pr_none]" '[]' '1 PR reached this branch since the last release. No commit arrived without a PR.'
 dhas "an empty section says None" '[]' '[]' 'None.'
+dhas "the count line: no PR, one commit" '[]' '[{"sha": "cccc3333", "subject": "x"}]' 'No PR reached this branch since the last release. 1 commit arrived without a PR.'
+dhas "the count line: two PRs, two commits" "[$pr_none, $pr_none]" '[{"sha": "cccc3333"}, {"sha": "dddd4444"}]' '2 PRs reached this branch since the last release. 2 commits arrived without a PR.'
+# A signed-off PR says why it was flagged: the classifier's reason, plain names, and an old marker with no reason text.
+pr_signed() { # pr_signed <reasons json>
+  printf '{"number": 10, "title": "j", "url": "https://github.com/o/r/pull/10", "gate": {"mode": "enforce", "tier": "owner", "reasons": %s, "signoff": "fresh", "record": null, "head": "abcdef0123"}}' "$1"
+}
+dhas "signed off, flagged by the classifier: its reason is shown in a code span" "[$(pr_signed '[{"code": "sensitive", "detail": "the classifier flagged the PR", "why": "Adds a billing call."}]')]" '[]' \
+  '- [#10](https://github.com/o/r/pull/10) `j`: you signed off at `abcdef0`. It was flagged because the classifier judged it sensitive (`Adds a billing call.`).'
+dhas "signed off, flagged by the classifier, an old marker with no reason text" "[$(pr_signed '[{"code": "sensitive", "detail": "the classifier flagged the PR"}]')]" '[]' \
+  '- [#10](https://github.com/o/r/pull/10) `j`: you signed off at `abcdef0`. It was flagged because the classifier judged it sensitive.'
+dhas "signed off, three reasons" "[$(pr_signed '[{"code": "path", "detail": "touches a"}, {"code": "needs-review", "detail": "labelled needs-review"}, {"code": "default-branch", "detail": "targets main"}]')]" '[]' \
+  '- [#10](https://github.com/o/r/pull/10) `j`: you signed off at `abcdef0`. It was flagged because it changes protected files (`a`), it carries the `needs-review` label and it targets the default branch (`main`).'
+dhas "signed off, a reason the digest has no name for" "[$(pr_signed '[{"code": "brand-new", "detail": "x"}]')]" '[]' \
+  '- [#10](https://github.com/o/r/pull/10) `j`: you signed off at `abcdef0`. It was flagged because the gate raised a flag this digest has no name for (`brand-new`).'
+dhas "signed off, no reasons" "[$(pr_signed '[]')]" '[]' '- [#10](https://github.com/o/r/pull/10) `j`: you signed off at `abcdef0`.'
 # The mode in the marker decides: enforce, report-only, or no mode at all.
 pr_mode() { printf '{"number": 7, "title": "i", "url": "https://github.com/o/r/pull/7", "gate": {%s"tier": "auto", "reasons": [], "signoff": "none", "record": null, "head": "abc"}}' "$1"; }
 dhas "mode enforce: merged without you" "[$(pr_mode '"mode": "enforce", ')]" '[]' \
-  '- [#7](https://github.com/o/r/pull/7) `i`: no flags; proof: Verification section of the PR'
+  '- [#7](https://github.com/o/r/pull/7) `i`: nothing flagged it.'
 dhas "mode report-only: no gate record" "[$(pr_mode '"mode": "report-only", ')]" '[]' \
-  '- [#7](https://github.com/o/r/pull/7) `i`: the gate was report-only (its rules would have said auto)'
-dhas "no mode: no gate record" "[$(pr_mode '')]" '[]' '- [#7](https://github.com/o/r/pull/7) `i`: the gate comment has no mode'
-dhas "an unknown mode: no gate record" "[$(pr_mode '"mode": "yes", ')]" '[]' '- [#7](https://github.com/o/r/pull/7) `i`: the gate comment has no mode'
-dhas_not "no mode: not merged without you" "[$(pr_mode '')]" '[]' '- [#7](https://github.com/o/r/pull/7) `i`: no flags; proof: Verification section of the PR'
+  '- [#7](https://github.com/o/r/pull/7) `i`: the gate was on trial. Its rules would have let it merge without you.'
+dhas "no mode: no gate record" "[$(pr_mode '')]" '[]' '- [#7](https://github.com/o/r/pull/7) `i`: the gate'"'"'s comment does not say whether the gate was on trial.'
+dhas "an unknown mode: no gate record" "[$(pr_mode '"mode": "yes", ')]" '[]' '- [#7](https://github.com/o/r/pull/7) `i`: the gate'"'"'s comment does not say whether the gate was on trial.'
+dhas_not "no mode: not merged without you" "[$(pr_mode '')]" '[]' '- [#7](https://github.com/o/r/pull/7) `i`: nothing flagged it.'
 dhas_not "a signed-off record in report-only mode is not signed off" '[{"number": 7, "title": "i", "url": "https://github.com/o/r/pull/7",
   "gate": {"mode": "report-only", "tier": "owner", "reasons": [], "signoff": "fresh", "record": null, "head": "abc"}}]' '[]' \
-  '- [#7](https://github.com/o/r/pull/7) `i`: flagged; signed off at `abc`'
+  '- [#7](https://github.com/o/r/pull/7) `i`: you signed off at `abc`.'
 dhas_not "no mode: no report-only note" "[$(pr_mode '')]" '[]' "$note"
 dhas "mode report-only on every PR: the note" "[$(pr_mode '"mode": "report-only", ')]" '[]' "$note"
 # No text: a blank subject or title gets words, and nothing crashes.
@@ -217,7 +242,7 @@ for sha in cccc333 dddd444 eeee555 ffff666 aaaa777; do
 done
 for t in '"title": null, ' '"title": "", ' '"title": "  ", ' ''; do
   dhas "no title: ${t:-missing}" "[{\"number\": 7, ${t}\"url\": \"https://github.com/o/r/pull/7\", \"gate\": null}]" '[]' \
-    '- [#7](https://github.com/o/r/pull/7) `(no title)`: no gate comment'
+    '- [#7](https://github.com/o/r/pull/7) `(no title)`: the gate left no comment.'
 done
 # Over the size limit: as many as fit, the commits with no PR first, then a line with the count.
 big=$(jq -c -n '[range(6) | {number: (. + 1), title: ("t" * 200), url: "https://github.com/o/r/pull/1",
@@ -229,11 +254,19 @@ dn=$((dn + 1)); (( got <= 1500 )) || dbad "over the limit: $got characters, the 
 dn=$((dn + 1)); (( full > 1500 )) || dbad "over the limit: the full digest ($full) isn't over 1500, so the case proves nothing"
 drender "$big" "$one_commit" --argjson max 1500 >"$tmp/short.md" 2>/dev/null || true
 shown=$(grep -c '^- \[#' "$tmp/short.md" || true)
-left=$(sed -n 's/^\([0-9][0-9]*\) more left out.*/\1/p' "$tmp/short.md")
+left=$(sed -nE 's/^([0-9]+) more items? (is|are) left out.*/\1/p' "$tmp/short.md")
 dn=$((dn + 1)); [[ -n $left ]] && (( shown + left == 6 && shown >= 1 && left >= 1 )) || dbad "over the limit: $shown PRs shown, left out '${left:-nothing}', want 6 in all"
 dn=$((dn + 1)); grep -qxF -- '- `cccc333` `hotfix`' "$tmp/short.md" || dbad "over the limit: the commit with no PR was dropped"
 drender "$big" "$one_commit" >"$tmp/whole.md" 2>/dev/null || true
 dn=$((dn + 1)); [[ -s $tmp/whole.md ]] && ! grep -q 'left out' "$tmp/whole.md" || dbad "under the limit: no digest, or it says something was left out"
+# Nothing fits: the section with PRs says so, and the last line counts them.
+one_big='[{"number": 1, "title": "'"$(printf 't%.0s' $(seq 1 200))"'", "url": "https://github.com/o/r/pull/1", "gate": {"mode": "enforce", "tier": "auto", "reasons": [], "signoff": "none", "record": null, "head": "abc"}}]'
+# The room left for items is the limit less the skeleton less 100, so a limit 117 over the skeleton leaves 10 characters, and the item needs more.
+tight=$(( $(dlen "$one_big" '[]' --argjson max 1) + 117 ))
+drender "$one_big" '[]' --argjson max "$tight" >"$tmp/tight.md" 2>/dev/null || true
+dn=$((dn + 1)); grep -qxF "Left out to keep this comment under GitHub's size limit." "$tmp/tight.md" || dbad "nothing fits: the section doesn't say what happened"
+dn=$((dn + 1)); grep -qxF "1 more item is left out to keep this comment under GitHub's size limit." "$tmp/tight.md" || dbad "nothing fits: the last line doesn't count the item"
+dn=$((dn + 1)); (( $(wc -c <"$tmp/tight.md") <= tight )) || dbad "nothing fits: the comment is over the limit"
 echo "$((dn - dfail)) of $dn digest checks pass"
 
 # gather and apply, against a stub gh (apply-cases/bin/gh) that answers from apply-cases/api and
@@ -280,26 +313,26 @@ for k in auto flagged dropped fresh; do
       '.v == 1 and .mode == "enforce" and .tier == $o[0].tier and .reasons == $o[0].reasons and .signoff == $o[0].signoff and .record == $o[0].record and .head == ""' "$tmp/marker.json"
   check "render $k: the body is more than the marker" test "$(wc -l <"$body")" -gt 1
 done
-check "render flagged: tells the owner how to sign off" grep -q 'Sign off with `/signoff-agent-pr 7` in Claude Code, or add the `approved` label.' "$tmp/render-flagged.md"
-check "render flagged: lists the reason detail" grep -qF 'touches .github/workflows/ci.yml' "$tmp/render-flagged.md"
+check "render flagged: tells the owner how to sign off" grep -qxF 'To sign off, type `/signoff-agent-pr 7` in Claude Code, or add the `approved` label on GitHub.' "$tmp/render-flagged.md"
+check "render flagged: lists the reason" grep -qxF -- '- It changes protected files: `.github/workflows/ci.yml`.' "$tmp/render-flagged.md"
 check_not "render auto: has no sign-off instruction" grep -q 'signoff-agent-pr' "$tmp/render-auto.md"
-check "render dropped: says the sign-off was dropped" grep -qi 'dropped' "$tmp/render-dropped.md"
+check "render dropped: says the sign-off was dropped" grep -q 'Your sign-off was dropped because' "$tmp/render-dropped.md"
 check_not "render fresh: has no sign-off instruction" grep -q 'signoff-agent-pr' "$tmp/render-fresh.md"
 
 # The head sha comes from PR_HEAD_SHA.
 PR_HEAD_SHA=deadbeef "$apply" --render "$fx/outcome-flagged.json" 7 >"$tmp/render-head.md" || true
 check "render: the marker carries PR_HEAD_SHA" jq -e '.head == "deadbeef"' <(marker_of "$tmp/render-head.md")
 
-# Report only: the old gate decides; no record in the marker even when the outcome has one.
+# Report only: no record in the marker even when the outcome has one. The old gate's result is not shown.
 "$apply" --render "$fx/outcome-fresh.json" 7 --report-only 'passed (old rules)' >"$tmp/render-ro.md" || true
 check "render report-only: first line is the marker" has_marker_line "$tmp/render-ro.md"
 check "render report-only: the marker keeps the tier and has no record" \
   jq -e '.mode == "report-only" and .tier == "owner" and .signoff == "fresh" and (has("record") and .record == null)' <(marker_of "$tmp/render-ro.md")
-check "render report-only: says what the old gate said" grep -qF 'Report only. The current gate: `passed (old rules)`. The new rules would have: `owner (path)`.' "$tmp/render-ro.md"
-check "render report-only: says the old gate still decides" grep -q 'old gate still decides' "$tmp/render-ro.md"
+check "render report-only: starts with what the new rules would do" grep -qxF 'Report only. Under the new rules, this PR would merge, because your sign-off covers it. Here is what would flag it:' "$tmp/render-ro.md"
+check_not "render report-only: says nothing of the old gate" grep -qi 'old gate' "$tmp/render-ro.md"
 check_not "render report-only: has no sign-off instruction" grep -q 'signoff-agent-pr' "$tmp/render-ro.md"
 "$apply" --render "$fx/outcome-auto.json" 7 --report-only 'passed' >"$tmp/render-ro-auto.md" || true
-check "render report-only auto: says the new rules would have been auto" grep -qF 'The new rules would have: `auto`.' "$tmp/render-ro-auto.md"
+check "render report-only auto: starts with what the new rules would do" grep -qxF 'Report only. Under the new rules, this PR would merge without your sign-off.' "$tmp/render-ro-auto.md"
 
 # PR-controlled text: a path with "-->", a newline, a heading, a mention, a lone backtick, a tag, a quote, a backslash and a non-ASCII letter.
 evil=$'src/a-->b\n# Injected heading @octocat `x <script> "q" \\ caf\xc3\xa9'
@@ -315,7 +348,262 @@ check "marker safety: the first line has one \"-->\", at its end" test "$(head -
 check_not "marker safety: no raw mention anywhere" grep -q '@octocat' "$tmp/render-evil.md"
 check_not "marker safety: the newline did not start a heading" grep -q '^# Injected' "$tmp/render-evil.md"
 check "marker safety: every body line has balanced backticks" even_ticks "$tmp/render-evil.md"
-check "marker safety: the path is in a code span" grep -qF '`touches src/a-->b # Injected heading' "$tmp/render-evil.md"
+check "marker safety: the path is in a code span" grep -qF 'It changes protected files: `src/a-->b # Injected heading' "$tmp/render-evil.md"
+
+# --- The words of each comment shape. Line 1 is the marker and line 2 is blank, so the first
+# sentence is line 3. body_is compares everything after the marker.
+zwsp=$(printf '\342\200\213')
+mk_outcome() { jq -n "$2" >"$tmp/out-$1.json"; } # mk_outcome <name> <jq program>
+render_k() { "$apply" --render "$tmp/out-$1.json" 7 "${@:2}" >"$tmp/body-$1.md"; } # render_k <name> [apply args]
+body_is() { [[ $(tail -n +3 "$1") == "$2" ]]; } # body_is <file> <the text after the marker>
+first_is() { [[ $(sed -n 3p "$1") == "$2" ]]; }
+# No visible line (all but the marker) has a dash, a semicolon outside a code span, a heading, bold or an old internal word.
+plain_ok() { ! tail -n +2 "$1" | grep -qE ' — |Owner tier|tier:|\*\*|^#|^Auto:|^Blocked:' && ! tail -n +2 "$1" | sed 's/`[^`]*`//g' | grep -q ';'; }
+mk_outcome stands '{tier: "owner", pass: true, signoff: "stands", classify_paths: null,
+  record: {files: {"review/x": "s1 modified -"}, reasons: ["path"]}, labels: {add: [], remove: ["awaiting-owner"]},
+  reasons: [{code: "path", detail: "touches review/x"}]}'
+mk_outcome proof '{tier: "blocked", pass: false, signoff: "none", record: null, classify_paths: null, labels: {add: [], remove: ["awaiting-owner"]},
+  reasons: [{code: "no-proof", detail: "## Verification is missing or empty; ## How to undo is missing or empty"},
+            {code: "path", detail: "touches .github/workflows/ci.yml"}]}'
+mk_outcome proof-dropped '{tier: "blocked", pass: false, signoff: "dropped", record: null, classify_paths: null, labels: {add: [], remove: ["awaiting-owner", "approved"]},
+  reasons: [{code: "no-proof", detail: "## Verification needs a Level: unit, simulation, hardware, manual or ci; sign-off dropped: the PR has no proof"}]}'
+mk_outcome sensitive '{tier: "owner", pass: false, signoff: "none", record: null, classify_paths: ["src/billing.ts"], labels: {add: ["awaiting-owner"], remove: []},
+  reasons: [{code: "sensitive", detail: "the classifier flagged the PR", why: "Rewrites the billing retry in `src/billing.ts` and tells @finance <!-- x -->"}]}'
+mk_outcome sensitive-old '{tier: "owner", pass: false, signoff: "none", record: null, classify_paths: ["src/billing.ts"], labels: {add: ["awaiting-owner"], remove: []},
+  reasons: [{code: "sensitive", detail: "the classifier flagged the PR"}, {code: "classifier-failed", detail: "no usable classifier answer for the PR", why: ""}]}'
+mk_outcome long-why "{tier: \"owner\", pass: false, signoff: \"none\", record: null, classify_paths: null, labels: {add: [], remove: []},
+  reasons: [{code: \"sensitive\", detail: \"the classifier flagged the PR\", why: (\"x\" * 500)}]}"
+mk_outcome ugly-why '{tier: "owner", pass: false, signoff: "none", record: null, classify_paths: null, labels: {add: [], remove: []},
+  reasons: [{code: "sensitive", detail: "the classifier flagged the PR", why: "line one\n# not a heading\u0007 `tick` @bob --> <script>"}]}'
+mk_outcome many '{tier: "owner", pass: false, signoff: "none", record: null, classify_paths: null, labels: {add: ["awaiting-owner"], remove: []},
+  reasons: [{code: "size", detail: "101 files, 2500 changed lines without lockfiles"}, {code: "deleted-tests", detail: "deletes tests/a.py, src/b.test.ts"},
+            {code: "needs-review", detail: "labelled needs-review"}, {code: "default-branch", detail: "targets main"}, {code: "paused", detail: "auto-merge is not on"},
+            {code: "classifier-failed", detail: "no usable classifier answer for the PR", why: "the classifier step did not succeed"},
+            {code: "gate-error", detail: "the file list is incomplete"}]}'
+mk_outcome odd '{tier: "owner", pass: false, signoff: "none", record: null, classify_paths: null, labels: {add: ["awaiting-owner"], remove: []},
+  reasons: [{code: "path", detail: "something the renderer has no wording for"}, {code: "brand-new", detail: "a rule from the future"}, {code: "brand-newer", detail: ""}]}'
+mk_outcome dropped-causes '{tier: "owner", pass: false, signoff: "dropped", record: null, classify_paths: ["src/b.ts"], labels: {add: ["awaiting-owner"], remove: ["approved"]},
+  reasons: [{code: "needs-review", detail: "labelled needs-review; sign-off dropped: needs-review was not there when you signed off"},
+            {code: "paused", detail: "auto-merge is not on; sign-off dropped: paused needs a fresh sign-off after a content change to src/b.ts, src/c.ts"},
+            {code: "gate-error", detail: "the file list is incomplete; sign-off dropped: the gate'"'"'s facts can'"'"'t be trusted"},
+            {code: "gate-error", detail: "the file list is malformed; sign-off dropped: the gate'"'"'s facts can'"'"'t be trusted"},
+            {code: "sensitive", detail: "sign-off dropped: the classifier flagged the files changed since sign-off: src/b.ts", why: "Adds a billing call."},
+            {code: "size", detail: "101 files, 5 changed lines without lockfiles; sign-off dropped: changed since sign-off, 3 files, 4 changed lines without lockfiles"},
+            {code: "deleted-tests", detail: "deletes a.test.ts; sign-off dropped: changed since sign-off, deletes a.test.ts"},
+            {code: "gate-error", detail: "sign-off dropped: no usable content hash or status for src/z.ts"},
+            {code: "gate-error", detail: "sign-off dropped: the sign-off record is malformed"}]}'
+mk_outcome unrecorded '{tier: "owner", pass: false, signoff: "dropped", record: null, classify_paths: null, labels: {add: ["awaiting-owner"], remove: ["approved"]},
+  reasons: [{code: "path", detail: "touches a.yml; sign-off dropped: signed off before the gate could record it; add the label again"},
+            {code: "size", detail: "101 files, 5 changed lines without lockfiles; sign-off dropped: signed off before the gate could record it; add the label again"}]}'
+mk_outcome auto-dropped '{tier: "auto", pass: true, reasons: [], signoff: "dropped", record: null, classify_paths: null, labels: {add: [], remove: ["awaiting-owner", "approved"]}}'
+mk_outcome auto-fresh '{tier: "auto", pass: true, reasons: [], signoff: "fresh", record: {files: {}, reasons: []}, classify_paths: null, labels: {add: [], remove: ["awaiting-owner"]}}'
+mk_outcome auto-stands '{tier: "auto", pass: true, reasons: [], signoff: "stands", record: {files: {}, reasons: []}, classify_paths: null, labels: {add: [], remove: ["awaiting-owner"]}}'
+mk_outcome waiting-stands '{tier: "owner", pass: false, signoff: "stands", record: null, classify_paths: ["a"], labels: {add: ["awaiting-owner"], remove: []},
+  reasons: [{code: "classifier-failed", detail: "no usable classifier answer for the PR"}]}'
+mk_outcome carried '{tier: "owner", pass: true, signoff: "stands", record: {files: {}, reasons: ["sensitive", "classifier-failed"]}, classify_paths: null, labels: {add: [], remove: ["awaiting-owner"]},
+  reasons: [{code: "sensitive", detail: "carried over from the earlier sign-off"}, {code: "classifier-failed", detail: "carried over from the earlier sign-off"}]}'
+for k in flagged dropped fresh auto; do cp "$fx/outcome-$k.json" "$tmp/out-$k.json"; done
+for k in flagged dropped fresh auto stands proof proof-dropped sensitive sensitive-old long-why ugly-why many odd dropped-causes unrecorded auto-dropped auto-fresh auto-stands waiting-stands carried; do render_k "$k"; done
+
+# The seven shapes, each on its first sentence.
+check "shape enforce, nothing flagged: first sentence" first_is "$tmp/body-auto.md" 'This PR can merge without your sign-off. No rule flagged it, and the classifier found nothing sensitive.'
+check "shape enforce, flagged and never signed off: first sentence" first_is "$tmp/body-flagged.md" 'This PR waits for your sign-off. Here is what flagged it:'
+check "shape enforce, an earlier sign-off was dropped: first sentence" first_is "$tmp/body-dropped.md" 'This PR waits for a new sign-off, because your earlier one no longer covers it. Here is what flagged it:'
+check "shape enforce, signed off just now: first sentence" first_is "$tmp/body-fresh.md" 'You signed off on this PR, so it can merge. Here is what flagged it:'
+check "shape enforce, an earlier sign-off still holds: first sentence" first_is "$tmp/body-stands.md" 'Your earlier sign-off still covers this PR, so it can merge. Here is what flagged it:'
+check "shape enforce, proof missing: first sentence" first_is "$tmp/body-proof.md" "This PR can't merge yet, because its description is missing proof:"
+RO='Report only. Under the new rules, this PR would'
+"$apply" --render "$tmp/out-flagged.json" 7 --report-only success >"$tmp/body-ro-flagged.md"
+"$apply" --render "$tmp/out-auto.json" 7 --report-only failure >"$tmp/body-ro-auto.md"
+"$apply" --render "$tmp/out-proof.json" 7 --report-only '' >"$tmp/body-ro-proof.md"
+"$apply" --render "$tmp/out-fresh.json" 7 --report-only 'passed (old rules)' >"$tmp/body-ro-fresh.md"
+"$apply" --render "$tmp/out-flagged.json" 7 --report-only failure >"$tmp/body-ro-flagged-failure.md"
+"$apply" --render "$tmp/out-flagged.json" 7 --report-only '' >"$tmp/body-ro-flagged-empty.md"
+# The error comment is written by a whole run, since --render has no error to show.
+c=$(new_case)
+run_apply "$c" o/r 7 --report-only success --gate-error "gather failed: boom"
+jq -r .body "$c/body.POST.repos_o_r_issues_7_comments" >"$tmp/body-ro-error.md"
+check "shape report-only: first sentence" first_is "$tmp/body-ro-flagged.md" "$RO wait for your sign-off. Here is what would flag it:"
+check "shape report-only, the new gate hit an error: first sentence" first_is "$tmp/body-ro-error.md" 'Report only. The new rules hit an error and reached no decision.'
+
+# The whole comment, for each shape.
+check "body enforce, nothing flagged" body_is "$tmp/body-auto.md" 'This PR can merge without your sign-off. No rule flagged it, and the classifier found nothing sensitive.'
+check "body enforce, flagged and never signed off" body_is "$tmp/body-flagged.md" 'This PR waits for your sign-off. Here is what flagged it:
+
+- It changes protected files: `.github/workflows/ci.yml`.
+
+To sign off, type `/signoff-agent-pr 7` in Claude Code, or add the `approved` label on GitHub.'
+check "body enforce, an earlier sign-off was dropped" body_is "$tmp/body-dropped.md" 'This PR waits for a new sign-off, because your earlier one no longer covers it. Here is what flagged it:
+
+- It changes protected files: `review/x`. Your sign-off was dropped because protected files changed after you signed off: `review/x`.
+
+To sign off again, type `/signoff-agent-pr 7` in Claude Code, or add the `approved` label on GitHub.'
+check "body enforce, signed off just now" body_is "$tmp/body-fresh.md" 'You signed off on this PR, so it can merge. Here is what flagged it:
+
+- It changes protected files: `review/x`.'
+check "body enforce, an earlier sign-off still holds" body_is "$tmp/body-stands.md" 'Your earlier sign-off still covers this PR, so it can merge. Here is what flagged it:
+
+- It changes protected files: `review/x`.'
+check "body enforce, proof missing, with another reason" body_is "$tmp/body-proof.md" "This PR can't merge yet, because its description is missing proof:
+
+- The \`## Verification\` section is missing or empty.
+- The \`## How to undo\` section is missing or empty.
+
+Add the missing sections to the PR description. The gate checks again when the description changes.
+
+Once the proof is there, these will still flag it:
+
+- It changes protected files: \`.github/workflows/ci.yml\`."
+check "body enforce, proof missing and a sign-off dropped" body_is "$tmp/body-proof-dropped.md" "This PR can't merge yet, because its description is missing proof:
+
+- The \`## Verification\` section needs a \`Level:\` line that says unit, simulation, hardware, manual or ci. Your sign-off was dropped because the description has no proof.
+
+Add the missing sections to the PR description. The gate checks again when the description changes."
+check "report-only: the old gate's result changes nothing in the comment" bash -c 'cmp -s "$1" "$2" && cmp -s "$1" "$3"' _ "$tmp/body-ro-flagged.md" "$tmp/body-ro-flagged-failure.md" "$tmp/body-ro-flagged-empty.md"
+check_not "report-only: the old gate is not mentioned in any report-only body" grep -qi 'old gate' "$tmp/body-ro-flagged.md" "$tmp/body-ro-auto.md" "$tmp/body-ro-proof.md" "$tmp/body-ro-fresh.md" "$tmp/body-ro-error.md"
+check "body report-only, the new gate hit an error" body_is "$tmp/body-ro-error.md" 'Report only. The new rules hit an error and reached no decision.
+
+- The gate could not trust what it read: `gather failed: boom`.'
+check "body report-only, held for review" body_is "$tmp/body-ro-flagged.md" "$RO wait for your sign-off. Here is what would flag it:
+
+- It changes protected files: \`.github/workflows/ci.yml\`."
+check "body report-only, nothing flagged" body_is "$tmp/body-ro-auto.md" "$RO merge without your sign-off."
+check "body report-only, missing proof" body_is "$tmp/body-ro-proof.md" "$RO be blocked until its description has proof. Here is what would flag it:
+
+- The \`## Verification\` section is missing or empty.
+- The \`## How to undo\` section is missing or empty.
+- It changes protected files: \`.github/workflows/ci.yml\`."
+check "body report-only, a sign-off that covers it" body_is "$tmp/body-ro-fresh.md" "$RO merge, because your sign-off covers it. Here is what would flag it:
+
+- It changes protected files: \`review/x\`."
+
+# Each reason, in a sentence of its own.
+check "body every reason code" body_is "$tmp/body-many.md" 'This PR waits for your sign-off. Here is what flagged it:
+
+- It is over the size limit of 100 files or 2,000 changed lines: `101 files, 2500 changed lines, lockfiles not counted`.
+- It deletes test files: `tests/a.py, src/b.test.ts`.
+- It carries the `needs-review` label.
+- It targets the default branch, `main`.
+- Auto-merge is paused.
+- The classifier gave no usable answer, so the gate treats the change as sensitive: `the classifier step did not succeed`
+- The gate could not trust what it read: `the file list is incomplete`.
+
+To sign off, type `/signoff-agent-pr 7` in Claude Code, or add the `approved` label on GitHub.'
+check "body a reason it has no wording for is still listed, with its detail" body_is "$tmp/body-odd.md" 'This PR waits for your sign-off. Here is what flagged it:
+
+- The gate flagged this PR for protected files: `something the renderer has no wording for`.
+- The gate flagged this PR for `brand-new`: `a rule from the future`.
+- The gate flagged this PR for `brand-newer`.
+
+To sign off, type `/signoff-agent-pr 7` in Claude Code, or add the `approved` label on GitHub.'
+check "body every cause that drops a sign-off" body_is "$tmp/body-dropped-causes.md" "This PR waits for a new sign-off, because your earlier one no longer covers it. Here is what flagged it:
+
+- It carries the \`needs-review\` label. Your sign-off was dropped because this reason was not there when you signed off.
+- Auto-merge is paused. Your sign-off was dropped because these files changed after you signed off: \`src/b.ts, src/c.ts\`.
+- The gate could not trust what it read: \`the file list is incomplete\`. Your sign-off was dropped because the gate could not trust what it read.
+- The gate could not trust what it read: \`the file list is malformed\`.
+- The classifier judged the files changed since your sign-off sensitive: \`Adds a billing call.\`
+- It is over the size limit of 100 files or 2,000 changed lines: \`101 files, 5 changed lines, lockfiles not counted\`. Your sign-off was dropped because the files that changed after you signed off are over the size limit: \`3 files, 4 changed lines, lockfiles not counted\`.
+- It deletes test files: \`a.test.ts\`. Your sign-off was dropped because test files were deleted after you signed off: \`a.test.ts\`.
+- Your sign-off was dropped because the gate could not read a content hash or status for \`src/z.ts\`.
+- Your sign-off was dropped because the gate could not read your sign-off record.
+
+To sign off again, type \`/signoff-agent-pr 7\` in Claude Code, or add the \`approved\` label on GitHub."
+check "body a sign-off made before the gate could record it: said once" body_is "$tmp/body-unrecorded.md" "This PR waits for a new sign-off, because your earlier one no longer covers it. Here is what flagged it:
+
+- It changes protected files: \`a.yml\`. Your sign-off was dropped because the gate could not record the \`approved\` label as your sign-off.
+- It is over the size limit of 100 files or 2,000 changed lines: \`101 files, 5 changed lines, lockfiles not counted\`.
+
+To sign off again, type \`/signoff-agent-pr 7\` in Claude Code, or add the \`approved\` label on GitHub."
+check "body nothing flagged, the label did not count" body_is "$tmp/body-auto-dropped.md" 'This PR can merge without your sign-off. No rule flagged it, and the classifier found nothing sensitive.
+
+The `approved` label did not count as a sign-off, and the gate removed it.'
+check "body nothing flagged, signed off anyway" body_is "$tmp/body-auto-fresh.md" 'This PR can merge without your sign-off. No rule flagged it, and the classifier found nothing sensitive.
+
+You also signed off, but nothing here needed it.'
+check "body nothing flagged, an earlier sign-off" body_is "$tmp/body-auto-stands.md" 'This PR can merge without your sign-off. No rule flagged it, and the classifier found nothing sensitive.
+
+Your earlier sign-off still stands, but nothing here needs it.'
+check "body flagged but the sign-off can't count yet" first_is "$tmp/body-waiting-stands.md" 'This PR waits for your sign-off. Here is what flagged it:'
+check "body flags carried over from an earlier sign-off" body_is "$tmp/body-carried.md" 'Your earlier sign-off still covers this PR, so it can merge. Here is what flagged it:
+
+- The classifier flagged this at your earlier sign-off, and that still applies.
+- At your earlier sign-off the classifier gave no usable answer, so the gate treated the change as sensitive, and that still applies.'
+
+# The classifier's reason is display text: it shows inside a code span and nowhere else.
+check "classifier reason: shown in a code span, backtick and mention defused" body_is "$tmp/body-sensitive.md" "This PR waits for your sign-off. Here is what flagged it:
+
+- The classifier judged the change sensitive: \`Rewrites the billing retry in 'src/billing.ts' and tells @${zwsp}finance <!-- x -->\`
+
+To sign off, type \`/signoff-agent-pr 7\` in Claude Code, or add the \`approved\` label on GitHub."
+check_not "classifier reason: no raw mention" grep -q '@finance' "$tmp/body-sensitive.md"
+check "classifier reason: every line has balanced backticks" even_ticks "$tmp/body-sensitive.md"
+check "classifier reason: the marker still parses and keeps the reasons" jq -e --slurpfile o "$tmp/out-sensitive.json" '.reasons == $o[0].reasons and .tier == "owner"' <(marker_of "$tmp/body-sensitive.md")
+check "classifier reason: the marker line has one -->, at its end" test "$(head -n 1 "$tmp/body-sensitive.md" | grep -o -e '-->' | wc -l | tr -d ' ')" -eq 1
+check "classifier reason: missing or empty text, the sentence ends without a code span" body_is "$tmp/body-sensitive-old.md" 'This PR waits for your sign-off. Here is what flagged it:
+
+- The classifier judged the change sensitive.
+- The classifier gave no usable answer, so the gate treats the change as sensitive.
+
+To sign off, type `/signoff-agent-pr 7` in Claude Code, or add the `approved` label on GitHub.'
+check "classifier reason: cut to 300 characters" bash -c 'p="- The classifier judged the change sensitive: \`"; [[ $(grep -F -- "$p" "$1" | awk "{print length}") -eq $((${#p} + 300 + 1)) ]]' _ "$tmp/body-long-why.md"
+check "classifier reason: control characters, a newline and a heading stay on one line" body_is "$tmp/body-ugly-why.md" "This PR waits for your sign-off. Here is what flagged it:
+
+- The classifier judged the change sensitive: \`line one # not a heading  'tick' @${zwsp}bob --> <script>\`
+
+To sign off, type \`/signoff-agent-pr 7\` in Claude Code, or add the \`approved\` label on GitHub."
+check_not "classifier reason: no raw heading" grep -q '^# not' "$tmp/body-ugly-why.md"
+
+# Plain words: no dashes, semicolons outside a code span, headings, bold or old internal words, in any shape.
+for k in auto flagged dropped fresh stands proof proof-dropped sensitive sensitive-old long-why ugly-why many odd dropped-causes unrecorded auto-dropped auto-fresh auto-stands waiting-stands carried ro-flagged ro-auto ro-proof ro-fresh ro-error; do
+  check "plain words: $k" plain_ok "$tmp/body-$k.md"
+done
+check "plain words: a hostile path" plain_ok "$tmp/render-evil.md"
+
+# The reason text changes no decision. Two answers that differ only in their reason give the same outcome, apart from the text itself.
+dec() { # dec <name> <facts patch> <reason>: the gate's outcome in $tmp/dec-<name>.json
+  jq -n --argjson d "$defaults" --argjson p "$2" --arg r "$3" '$d + $p | .classifier.reason = $r' >"$tmp/dec-facts.json"
+  "$gate" "$tmp/dec-facts.json" >"$tmp/dec-$1.json"
+}
+same_but_text() { cmp -s <(jq -S 'del(.reasons[].why)' "$tmp/dec-$1-a.json") <(jq -S 'del(.reasons[].why)' "$tmp/dec-$1-b.json"); }
+two_files='[{"path": "src/a.ts", "previous_path": null, "status": "modified", "additions": 10, "deletions": 2, "sha": "a1"}, {"path": "src/b.ts", "previous_path": null, "status": "modified", "additions": 5, "deletions": 0, "sha": "b1"}]'
+while IFS='|' read -r name patch; do
+  rc1=0; rc2=0
+  dec "$name-a" "$patch" 'Reason one.' || rc1=$?
+  dec "$name-b" "$patch" 'A different reason, with `ticks` and @names.' || rc2=$?
+  check "reason text: $name, both runs exit the same" test "$rc1" -eq "$rc2" -a "$rc1" -eq 0
+  check "reason text: $name, the outcome is the same apart from the text" same_but_text "$name"
+  check "reason text: $name, the record has codes and fingerprints and no reason text" bash -c '! jq -c ".record" "$1" | grep -q "Reason one"' _ "$tmp/dec-$name-a.json"
+done <<CASES
+yes|{"classifier": {"answer": "yes"}}
+unsure|{"classifier": {"answer": "unsure"}}
+error|{"classifier": {"answer": "error"}}
+no|{"classifier": {"answer": "no"}}
+fresh-signoff|{"labels": ["approved"], "fresh_allowed": true, "classifier": {"answer": "yes"}}
+dropped-by-classifier|{"files": $two_files, "labels": ["approved"], "signoff": {"files": {"src/a.ts": "a1 modified -"}, "reasons": []}, "classifier": {"answer": "yes"}}
+CASES
+check "reason text: a yes carries the reason as display text" jq -e '.reasons == [{code: "sensitive", detail: "the classifier flagged the PR", why: "Reason one."}]' "$tmp/dec-yes-a.json"
+check "reason text: an unsure carries it too" jq -e '.reasons[0].code == "classifier-failed" and .reasons[0].why == "Reason one."' "$tmp/dec-unsure-a.json"
+check "reason text: a fresh sign-off still records only the code" jq -e '.record.reasons == ["sensitive"] and .signoff == "fresh" and .pass == true' "$tmp/dec-fresh-signoff-a.json"
+check "reason text: dropped by the classifier, the cause carries it" jq -e '.signoff == "dropped" and (.reasons | map(select(.code == "sensitive") | .why) == ["Reason one."])' "$tmp/dec-dropped-by-classifier-a.json"
+check "reason text: a no leaves no reasons" jq -e '.reasons == [] and .tier == "auto"' "$tmp/dec-no-a.json"
+dec long '{"classifier": {"answer": "yes"}}' "$(printf 'y%.0s' $(seq 1 400))" || true
+check "reason text: cut to 300 characters in the outcome" jq -e '.reasons[0].why | length == 300' "$tmp/dec-long.json"
+for odd_reason in 'null' '""' '5'; do
+  jq -n --argjson d "$defaults" --argjson r "$odd_reason" '$d | .classifier = {answer: "yes", reason: $r}' >"$tmp/dec-facts.json"
+  check "reason text: a reason of $odd_reason adds no text and changes nothing" bash -c '"$1" "$2" | jq -e ".tier == \"owner\" and .reasons == [{code: \"sensitive\", detail: \"the classifier flagged the PR\"}]"' _ "$gate" "$tmp/dec-facts.json"
+done
+
+# An old marker, with no reason text in its reasons, is still read back.
+for fmt in old new; do
+  c=$(new_case)
+  if [[ $fmt == old ]]; then why=''; else why=', "why": "Rewrites the billing retry."'; fi
+  printf '<!-- agent-gate %s -->\n\nbody\n' '{"v":1,"mode":"enforce","tier":"owner","reasons":[{"code":"sensitive","detail":"the classifier flagged the PR"'"$why"'}],"signoff":"fresh","record":{"files":{"src/a.ts":"a1 modified -"},"reasons":["sensitive"]},"head":"abc"}' >"$c/m.md"
+  bot_comment 5 'github-actions[bot]' "$c/m.md" | comments_file "$c"
+  run_gather "$c" o/r 7
+  want_rc "a $fmt-format marker" "$c" 0
+  check "a $fmt-format marker: gather reads its record back" jq -e '.signoff == {files: {"src/a.ts": "a1 modified -"}, reasons: ["sensitive"]}' "$c/out"
+done
 
 # --- gather --classify-input: a saved file list goes through classify-input.jq, with no API call.
 c=$(new_case)
@@ -656,7 +944,8 @@ for k in fresh flagged; do
   check "apply report-only $k: writes the comment" grep -qx 'POST repos/o/r/issues/7/comments' "$c/log"
   jq -r .body "$c/body.POST.repos_o_r_issues_7_comments" >"$c/comment.md" 2>/dev/null || true
   check "apply report-only $k: the record is null and the body says so" jq -e '.record == null' <(marker_of "$c/comment.md")
-  check "apply report-only $k: the body says the old gate decides" grep -q 'old gate still decides' "$c/comment.md"
+  check "apply report-only $k: the body starts with what the new rules would do" grep -q '^Report only\. Under the new rules, this PR would ' "$c/comment.md"
+  check_not "apply report-only $k: the body says nothing of the old gate" grep -qi 'old gate' "$c/comment.md"
 done
 
 # The same errors, both ways: without --report-only apply exits 2; with it, apply exits 0, says what
@@ -755,8 +1044,9 @@ run_apply "$c" o/r 7 --report-only 'success' --gate-error 'gather: can'"'"'t rea
 want_rc "apply gate-error" "$c" 0
 jq -r .body "$c/body.POST.repos_o_r_issues_7_comments" >"$c/comment.md" 2>/dev/null || true
 check "apply gate-error: the first line is a marker with no record" jq -e '.mode == "report-only" and (has("record") and .record == null)' <(marker_of "$c/comment.md")
-check "apply gate-error: says report only, the old gate's result and the error" grep -qF 'Report only. The current gate: `success`. The new gate hit an error and made no decision.' "$c/comment.md"
-check "apply gate-error: shows the message in a code span, mention defused" grep -qF '`gate-error`: `gather' "$c/comment.md"
+check "apply gate-error: starts with the error" first_is "$c/comment.md" 'Report only. The new rules hit an error and reached no decision.'
+check_not "apply gate-error: says nothing of the old gate" grep -qi 'old gate' "$c/comment.md"
+check "apply gate-error: shows the message in a code span, mention defused" grep -qF 'The gate could not trust what it read: `gather' "$c/comment.md"
 check_not "apply gate-error: no raw mention" grep -q '@octocat' "$c/comment.md"
 check_not "apply gate-error: changes no labels" grep -q 'labels' "$c/log"
 # The read-back goes through gather: a case whose only comment is the one apply just wrote.

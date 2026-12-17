@@ -410,7 +410,7 @@ The last line is the known false positive: a read-only call that names `needs-re
 - Modify: `review/git-guard.sh`, `review/tests/cases.tsv`, `.github/workflows/ci.yml`
 
 **Interfaces:**
-- Produces: `signoff-agent-pr [<pr number>]`, run from inside the repo. Env `SIGNOFF_TOUCHID` names the helper command (default `swift <dir>/touchid.swift`); tests point it at a fake. Exit 0 signed, 1 refused or failed, 2 no Touch ID.
+- Produces: `signoff-agent-pr [<pr number>]`, run from inside the repo. The helper is always `/usr/bin/swift <dir>/touchid.swift`; tests source the script and swap `ask_fingerprint`. Exit 0 signed, 1 refused or failed, 2 no Touch ID.
 
 - [ ] **Step 1: Prove Touch ID works from a skill. Daniel.** Write `touchid.swift`:
 
