@@ -453,6 +453,31 @@ printf 'needs-review\napproved\nawaiting-owner\n' >"$c/labels.txt"; : >"$c/log"
 su; want_rc "setup, label there: run" 0
 check_not "setup, label there: not created again" logged 'label create awaiting-owner'
 
+# --- GitHub deletes a merged PR's head branch when that setting is on, and dev is the head of every
+# release PR. So the setting is on only while a rule forbids deleting dev.
+edit_on='repo edit NoYume/stub --enable-auto-merge --delete-branch-on-merge=true --enable-squash-merge=false --enable-rebase-merge --enable-merge-commit'
+edit_off='repo edit NoYume/stub --enable-auto-merge --delete-branch-on-merge=false --enable-squash-merge=false --enable-rebase-merge --enable-merge-commit'
+new_repo current
+su; want_rc "dev kept, delete on: run" 0
+check_not "dev kept, delete on: settings left alone" logged 'repo edit'
+echo false >"$c/delete_on_merge.txt"; : >"$c/log"
+su; want_rc "dev kept, delete off: run" 0
+check "dev kept, delete off: turned on" logged "$edit_on"
+new_repo current
+touch "$c/no_dev_rule"
+su --check; want_rc "dev unprotected, delete on: check" 1
+check "dev unprotected, delete on: check lists the merge settings" grep -q 'merge settings' "$c/out"
+check_not "dev unprotected, delete on: check changes nothing" logged 'repo edit'
+su; want_rc "dev unprotected, delete on: run" 0
+check "dev unprotected, delete on: turned off" logged "$edit_off"
+check "dev unprotected, delete on: says why" grep -q 'would delete dev after each merge into main' "$c/out"
+su --dry-run; want_rc "dev unprotected, delete on: dry run" 0
+check "dev unprotected, delete on: dry run prints the command" grep -qF "would run: gh $edit_off" "$c/out"
+echo false >"$c/delete_on_merge.txt"; : >"$c/log"
+su; want_rc "dev unprotected, delete off: run" 0
+check_not "dev unprotected, delete off: settings left alone" logged 'repo edit'
+su --check; want_rc "dev unprotected, delete off: check" 0
+
 # --- The rulesets require the repo's own CI jobs, but not the digest job: it runs only on PRs into main.
 new_repo current
 mkdir "$c/workflows"
