@@ -6,10 +6,8 @@
 #
 # Environment variables:
 #   GH_TOKEN, REPO (owner/name), PR (number)
-#   AGENT_GATE_MODE   exactly "enforce" enforces; anything else, or unset, is report-only
 #   AGENT_AUTOMERGE, AGENT_GATE_MODEL
 #   GATE_EVENT_ACTION, GATE_EVENT_LABEL, GATE_EVENT_SENDER, GATE_REPO_OWNER, PR_HEAD_SHA
-#   LEGACY_RESULT     what the old gate decided, as text; used only in report-only mode
 #   GATE_STATE        the folder the halves share; default $RUNNER_TEMP/agent-gate. prepare makes it
 #                     (mode 700, so it must not exist yet), and finish reads it. prepare also makes
 #                     <GATE_STATE>-empty (mode 700), the folder the model works in. It sits beside the
@@ -38,11 +36,10 @@
 # an error answer with a fixed reason, and the rules flag that as a classifier failure. A diff too
 # large to send and a model name that isn't usable are error answers too, stored by prepare.
 #
-# Enforce mode exits with apply's status (0 pass, 1 not pass, 2 error), and exits 2 without calling
-# apply when gather, gate or the classifier input fails or the state can't be used. prepare exits 2
-# in that case too, after recording why, and finish reports it.
-# Report-only mode always exits 0. apply writes a comment that says what the new rules would
-# have done, or that they hit an error, and changes no labels.
+# finish exits with apply's status (0 pass, 1 not pass, 2 error), and exits 2 without calling apply
+# when gather, gate or the classifier input fails or the state can't be used. prepare exits 2 in that
+# case too, after recording why. The workflow then ends red without running finish, so the PR gets
+# no comment. The record is for a finish that runs anyway: it refuses to judge from a failed prepare.
 
 set -uo pipefail
 
@@ -51,8 +48,6 @@ dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 [[ $# -eq 1 && ( $1 == prepare || $1 == finish ) ]] || { echo "usage: run prepare|finish" >&2; exit 2; }
 half=$1
 
-enforce=0
-[[ ${AGENT_GATE_MODE:-} != enforce ]] || enforce=1
 # A missing value is the scripts' error to report, not an unbound variable that would end this one.
 REPO=${REPO:-} PR=${PR:-}
 
@@ -62,7 +57,7 @@ state=${GATE_STATE:-}
 tmp=$(mktemp -d) || tmp=''
 [[ -n $tmp ]] && trap 'rm -rf "$tmp"' EXIT
 
-failure=''   # why the new rules have no outcome
+failure=''   # why the gate has no outcome
 
 # first_line <file>: the first line of a command's stderr, which is also shown in full on stderr.
 first_line() { cat "$1" >&2; head -n 1 "$1" | head -c 400; }
@@ -232,28 +227,17 @@ if [[ $half == prepare ]]; then
   fi
   printf 'run: %s\n' "$failure" >&2
   record_failure
-  (( enforce )) && exit 2
-  exit 0
+  exit 2
 fi
 
 if finish; then
   # The marker's head is the snapshot's, not the event's.
   head_args=()
   head=$(jq -r '.head // empty' "$state/facts.json" 2>/dev/null) && [[ -n $head ]] && head_args=(--head "$head")
-  if (( enforce )); then
-    "$dir/apply" "$REPO" "$PR" "$final" ${head_args[@]+"${head_args[@]}"}
-    status=$?
-    case $status in 0|1|2) exit "$status" ;; *) exit 2 ;; esac
-  fi
-  "$dir/apply" "$REPO" "$PR" "$final" --report-only "${LEGACY_RESULT:-}" ${head_args[@]+"${head_args[@]}"} \
-    || echo "::warning::agent-gate (report only): apply exited $?"
-  exit 0
+  "$dir/apply" "$REPO" "$PR" "$final" ${head_args[@]+"${head_args[@]}"}
+  status=$?
+  case $status in 0|1|2) exit "$status" ;; *) exit 2 ;; esac
 fi
 
 printf 'run: %s\n' "$failure" >&2
-if (( enforce )); then
-  exit 2
-fi
-"$dir/apply" "$REPO" "$PR" --report-only "${LEGACY_RESULT:-}" --gate-error "$failure" \
-  || echo "::warning::agent-gate (report only): apply exited $?"
-exit 0
+exit 2

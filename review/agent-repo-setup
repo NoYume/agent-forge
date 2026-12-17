@@ -320,12 +320,6 @@ if ! grep -qx awaiting-owner <<<"$have_labels"; then
   todo+=("awaiting-owner label"); fix && run gh label create awaiting-owner -R "$repo" --color FBCA04 --description "Flagged by the gate, waiting for the owner's sign-off" --force
 fi
 
-# Merge settings: auto-merge, rebase into dev, merge commits into the default branch.
-settings=$(gh api "repos/$repo" --jq '[.allow_auto_merge, .delete_branch_on_merge, .allow_squash_merge, .allow_rebase_merge, .allow_merge_commit] | map(tostring) | join(" ")')
-if [[ $settings != "true true false true true" ]]; then
-  todo+=("merge settings"); fix && run gh repo edit "$repo" --enable-auto-merge --delete-branch-on-merge --enable-squash-merge=false --enable-rebase-merge --enable-merge-commit
-fi
-
 # Public repos block pull_request_target unless an Actions policy allows it (GitHub, since
 # 2026-12-02). Allow it for the risk gate only: it reads PR metadata and never runs PR code.
 POLICY_NAME="agent-pr: allow risk-gate pull_request_target"
@@ -455,6 +449,29 @@ if on_branch "$def" && on_branch dev; then
     fi
   done
   [[ -n $ci_checks ]] && say "Required CI checks: $(echo $ci_checks)"
+fi
+
+# Merge settings: auto-merge, rebase into dev, merge commits into the default branch. GitHub deletes
+# a merged PR's head branch when delete_branch_on_merge is on, and dev is the head of every PR into
+# the default branch. So that setting is on only while a rule forbids deleting dev. A private repo
+# without GitHub Pro has no rulesets, and there it stays off. This comes after the rulesets so a
+# ruleset this run created counts. Only GitHub's "upgrade to Pro" answer means "no rules". When the
+# lookup fails for another reason, the setting is left as it is.
+settings=$(gh api "repos/$repo" --jq '[.allow_auto_merge, .delete_branch_on_merge, .allow_squash_merge, .allow_rebase_merge, .allow_merge_commit] | map(tostring) | join(" ")')
+keep_dev=false
+if dev_rules=$(gh api "repos/$repo/rules/branches/dev" --jq 'any(.[]; .type == "deletion")' 2>&1); then
+  [[ $dev_rules == true ]] && keep_dev=true
+elif [[ $dev_rules != *"Upgrade to GitHub Pro"* ]]; then
+  keep_dev=$(awk '{print $2}' <<<"$settings")
+  if [[ $mode == check ]]; then todo+=("rules on dev not read")
+  else waiting+=("Couldn't read the rules on dev, so the automatic deletion of merged branches is left as it is. Run agent-repo-setup again."); fi
+fi
+if [[ $settings != "true $keep_dev false true true" ]]; then
+  todo+=("merge settings")
+  if fix; then
+    [[ $keep_dev == true ]] || say "No rule forbids deleting dev here, so GitHub would delete dev after each merge into $def. Turning off the automatic deletion of merged branches. A merged PR's branch now stays until someone deletes it."
+    run gh repo edit "$repo" --enable-auto-merge "--delete-branch-on-merge=$keep_dev" --enable-squash-merge=false --enable-rebase-merge --enable-merge-commit
+  fi
 fi
 
 # Gate files against the templates, on origin/dev (or the default branch). Setup doesn't open

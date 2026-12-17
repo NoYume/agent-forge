@@ -123,7 +123,7 @@ When the user hands off the rest of a directed task ("keep going", "finish the r
 3. Push the branch and run `gh pr create --base dev`. The title uses the commit format. The body says what changed, how it was verified, and the preview link if the host posts one. Add one line `Decided with the owner: <decision>` for each lasting decision the user actually made in chat, so the review agent doesn't argue it again. After those lines, the body ends with `## Verification` (what was run, what it showed, and a `Level:` line naming `unit`, `simulation`, `hardware`, `manual` or `ci`) and `## How to undo`. Add `--label needs-review` when the change is risky.
 4. Run `gh pr checks <n> --watch`, then read every review comment, inline threads included. Fix each one or reply with a reason, then resolve the thread. Push and repeat, two rounds at most. If serious findings survive round two, add `needs-review` and stop. If a review run errors out, rerun it once. If it errors again, add `needs-review` and stop. A `risk-gate` or review check that is red only because the PR waits on the user is the hold, and the PR is done. A `risk-gate` check that is red because the proof is missing is the agent's to fix in the PR body.
 5. Check that `gh api repos/{owner}/{repo}/rules/branches/dev` lists `required_status_checks`, then turn on auto-merge with `gh pr merge <n> --auto --rebase`. If no such rule exists, the repo isn't set up yet: run `agent-repo-setup` and give the user the PR link.
-6. After the merge, remove the worktree and delete the local branch.
+6. After the merge, remove the worktree and delete the local branch. If GitHub left the branch on the remote, delete it too with `git push origin --delete <branch>`.
 
 Report each PR as a link plus its state: merged, waiting on checks, or waiting on the user (`awaiting-owner`, or `needs-review` if that is the label the PR carries). For a PR waiting on the user, say that the user can sign off with `/signoff-agent-pr <n>`. When `finishing-a-development-branch` or pstack offers a local merge, take the PR option instead.
 
@@ -263,7 +263,8 @@ The "Mine alone" list in `global/AGENTS.md` covers what only the user does: push
 
 - copies `review.yml`, `risk-gate.yml`, `digest.yml`, the gate scripts in `.github/agent-gate/` and `.github/risk-paths` from `review/templates/agent-repo/` (it reads them through the `~/.claude/templates/agent-repo` link) and opens a setup PR from `agent/chore/agent-pr-setup` for the user to merge;
 - creates the `needs-review`, `approved` and `awaiting-owner` labels and a `dev` branch from the default branch;
-- turns on auto-merge and branch deletion after merge, and turns off squash merges;
+- turns on auto-merge and turns off squash merges;
+- turns on GitHub's deletion of merged branches only where a rule forbids deleting `dev`, and turns it off otherwise. `dev` is the head branch of every PR into `main`, so without that rule GitHub would delete `dev` after each release. A private repo without GitHub Pro has no rulesets, so the deletion stays off there;
 - on public repos, adds an Actions policy that allows `pull_request_target` for `risk-gate.yml` only, since GitHub blocks that event in public repos by default from 2026-12-02;
 - sets the `CLAUDE_CODE_OAUTH_TOKEN` secret from the macOS Keychain (service `claude-review-oauth`) without printing it;
 - finds the CI job names and creates or updates both rulesets.

@@ -323,17 +323,6 @@ check_not "render fresh: has no sign-off instruction" grep -q 'signoff-agent-pr'
 PR_HEAD_SHA=deadbeef "$apply" --render "$fx/outcome-flagged.json" 7 >"$tmp/render-head.md" || true
 check "render: the marker carries PR_HEAD_SHA" jq -e '.head == "deadbeef"' <(marker_of "$tmp/render-head.md")
 
-# Report only: no record in the marker even when the outcome has one. The old gate's result is not shown.
-"$apply" --render "$fx/outcome-fresh.json" 7 --report-only 'passed (old rules)' >"$tmp/render-ro.md" || true
-check "render report-only: first line is the marker" has_marker_line "$tmp/render-ro.md"
-check "render report-only: the marker keeps the tier and has no record" \
-  jq -e '.mode == "report-only" and .tier == "owner" and .signoff == "fresh" and (has("record") and .record == null)' <(marker_of "$tmp/render-ro.md")
-check "render report-only: starts with what the new rules would do" grep -qxF 'Report only. Under the new rules, this PR would merge, because your sign-off covers it. Here is what would flag it:' "$tmp/render-ro.md"
-check_not "render report-only: says nothing of the old gate" grep -qi 'old gate' "$tmp/render-ro.md"
-check_not "render report-only: has no sign-off instruction" grep -q 'signoff-agent-pr' "$tmp/render-ro.md"
-"$apply" --render "$fx/outcome-auto.json" 7 --report-only 'passed' >"$tmp/render-ro-auto.md" || true
-check "render report-only auto: starts with what the new rules would do" grep -qxF 'Report only. Under the new rules, this PR would merge without your sign-off.' "$tmp/render-ro-auto.md"
-
 # PR-controlled text: a path with "-->", a newline, a heading, a mention, a lone backtick, a tag, a quote, a backslash and a non-ASCII letter.
 evil=$'src/a-->b\n# Injected heading @octocat `x <script> "q" \\ caf\xc3\xa9'
 jq -n --arg p "$evil" '{tier: "owner", pass: false, signoff: "fresh",
@@ -405,26 +394,13 @@ mk_outcome carried '{tier: "owner", pass: true, signoff: "stands", record: {file
 for k in flagged dropped fresh auto; do cp "$fx/outcome-$k.json" "$tmp/out-$k.json"; done
 for k in flagged dropped fresh auto stands proof proof-dropped sensitive sensitive-old long-why ugly-why many odd dropped-causes unrecorded auto-dropped auto-fresh auto-stands waiting-stands carried; do render_k "$k"; done
 
-# The seven shapes, each on its first sentence.
+# The six shapes, each on its first sentence.
 check "shape enforce, nothing flagged: first sentence" first_is "$tmp/body-auto.md" 'This PR can merge without your sign-off. No rule flagged it, and the classifier found nothing sensitive.'
 check "shape enforce, flagged and never signed off: first sentence" first_is "$tmp/body-flagged.md" 'This PR waits for your sign-off. Here is what flagged it:'
 check "shape enforce, an earlier sign-off was dropped: first sentence" first_is "$tmp/body-dropped.md" 'This PR waits for a new sign-off, because your earlier one no longer covers it. Here is what flagged it:'
 check "shape enforce, signed off just now: first sentence" first_is "$tmp/body-fresh.md" 'You signed off on this PR, so it can merge. Here is what flagged it:'
 check "shape enforce, an earlier sign-off still holds: first sentence" first_is "$tmp/body-stands.md" 'Your earlier sign-off still covers this PR, so it can merge. Here is what flagged it:'
 check "shape enforce, proof missing: first sentence" first_is "$tmp/body-proof.md" "This PR can't merge yet, because its description is missing proof:"
-RO='Report only. Under the new rules, this PR would'
-"$apply" --render "$tmp/out-flagged.json" 7 --report-only success >"$tmp/body-ro-flagged.md"
-"$apply" --render "$tmp/out-auto.json" 7 --report-only failure >"$tmp/body-ro-auto.md"
-"$apply" --render "$tmp/out-proof.json" 7 --report-only '' >"$tmp/body-ro-proof.md"
-"$apply" --render "$tmp/out-fresh.json" 7 --report-only 'passed (old rules)' >"$tmp/body-ro-fresh.md"
-"$apply" --render "$tmp/out-flagged.json" 7 --report-only failure >"$tmp/body-ro-flagged-failure.md"
-"$apply" --render "$tmp/out-flagged.json" 7 --report-only '' >"$tmp/body-ro-flagged-empty.md"
-# The error comment is written by a whole run, since --render has no error to show.
-c=$(new_case)
-run_apply "$c" o/r 7 --report-only success --gate-error "gather failed: boom"
-jq -r .body "$c/body.POST.repos_o_r_issues_7_comments" >"$tmp/body-ro-error.md"
-check "shape report-only: first sentence" first_is "$tmp/body-ro-flagged.md" "$RO wait for your sign-off. Here is what would flag it:"
-check "shape report-only, the new gate hit an error: first sentence" first_is "$tmp/body-ro-error.md" 'Report only. The new rules hit an error and reached no decision.'
 
 # The whole comment, for each shape.
 check "body enforce, nothing flagged" body_is "$tmp/body-auto.md" 'This PR can merge without your sign-off. No rule flagged it, and the classifier found nothing sensitive.'
@@ -459,24 +435,6 @@ check "body enforce, proof missing and a sign-off dropped" body_is "$tmp/body-pr
 - The \`## Verification\` section needs a \`Level:\` line that says unit, simulation, hardware, manual or ci. Your sign-off was dropped because the description has no proof.
 
 Add the missing sections to the PR description. The gate checks again when the description changes."
-check "report-only: the old gate's result changes nothing in the comment" bash -c 'cmp -s "$1" "$2" && cmp -s "$1" "$3"' _ "$tmp/body-ro-flagged.md" "$tmp/body-ro-flagged-failure.md" "$tmp/body-ro-flagged-empty.md"
-check_not "report-only: the old gate is not mentioned in any report-only body" grep -qi 'old gate' "$tmp/body-ro-flagged.md" "$tmp/body-ro-auto.md" "$tmp/body-ro-proof.md" "$tmp/body-ro-fresh.md" "$tmp/body-ro-error.md"
-check "body report-only, the new gate hit an error" body_is "$tmp/body-ro-error.md" 'Report only. The new rules hit an error and reached no decision.
-
-- The gate could not trust what it read: `gather failed: boom`.'
-check "body report-only, held for review" body_is "$tmp/body-ro-flagged.md" "$RO wait for your sign-off. Here is what would flag it:
-
-- It changes protected files: \`.github/workflows/ci.yml\`."
-check "body report-only, nothing flagged" body_is "$tmp/body-ro-auto.md" "$RO merge without your sign-off."
-check "body report-only, missing proof" body_is "$tmp/body-ro-proof.md" "$RO be blocked until its description has proof. Here is what would flag it:
-
-- The \`## Verification\` section is missing or empty.
-- The \`## How to undo\` section is missing or empty.
-- It changes protected files: \`.github/workflows/ci.yml\`."
-check "body report-only, a sign-off that covers it" body_is "$tmp/body-ro-fresh.md" "$RO merge, because your sign-off covers it. Here is what would flag it:
-
-- It changes protected files: \`review/x\`."
-
 # Each reason, in a sentence of its own.
 check "body every reason code" body_is "$tmp/body-many.md" 'This PR waits for your sign-off. Here is what flagged it:
 
@@ -935,31 +893,13 @@ c=$(new_case)
 STUB_FAIL='GET repos/o/r/issues/7/comments' run_apply "$c" o/r 7 "$fx/outcome-auto.json"
 check "apply: a failed comment lookup exits non-zero" test "$rc" -ne 0
 
-# Report only: no label calls, the comment is written, exit 0, and the record is null.
-for k in fresh flagged; do
-  c=$(new_case); lbl >"$c/labels.json"
-  run_apply "$c" o/r 7 "$fx/outcome-$k.json" --report-only 'passed'
-  want_rc "apply report-only $k" "$c" 0
-  check_not "apply report-only $k: touches no labels" grep -q 'labels' "$c/log"
-  check "apply report-only $k: writes the comment" grep -qx 'POST repos/o/r/issues/7/comments' "$c/log"
-  jq -r .body "$c/body.POST.repos_o_r_issues_7_comments" >"$c/comment.md" 2>/dev/null || true
-  check "apply report-only $k: the record is null and the body says so" jq -e '.record == null' <(marker_of "$c/comment.md")
-  check "apply report-only $k: the body starts with what the new rules would do" grep -q '^Report only\. Under the new rules, this PR would ' "$c/comment.md"
-  check_not "apply report-only $k: the body says nothing of the old gate" grep -qi 'old gate' "$c/comment.md"
-done
-
-# The same errors, both ways: without --report-only apply exits 2; with it, apply exits 0, says what
-# went wrong on stderr and prints a "::warning::" line on stdout for the workflow log.
-errs() { # errs <name> <case> <apply args...>: run both ways with the same stub settings
+# Every error is exit 2, says what went wrong on stderr and prints nothing on stdout.
+errs() { # errs <name> <case> <apply args...>
   local name=$1 c=$2; shift 2
   run_apply "$c" "$@"
   want_rc "apply $name" "$c" 2
-  check_not "apply $name: no warning line without --report-only" grep -q '::warning::' "$c/out"
-  run_apply "$c" "$@" --report-only passed
-  want_rc "apply report-only $name" "$c" 0
-  check "apply report-only $name: warning line on stdout" grep -q '^::warning::agent-gate (report only): ' "$c/out"
-  check "apply report-only $name: the message on stderr" grep -q '^apply: ' "$c/err"
-  check "apply report-only $name: stdout is just the warning" test "$(grep -vc '^::warning::' "$c/out")" -eq 0
+  check "apply $name: the message on stderr" grep -q '^apply: ' "$c/err"
+  check "apply $name: stdout is empty" test ! -s "$c/out"
 }
 c=$(new_case); echo '{"tier":"auto"}' >"$c/bad.json"
 errs "malformed outcome" "$c" o/r 7 "$c/bad.json"
@@ -985,18 +925,14 @@ run_apply "$c" o/r 7 "$c/big.json"
 want_rc "apply: a comment over 65,536 characters" "$c" 2
 check "apply: an oversize comment says it is too long to store" grep -q '^apply: the gate comment is too long to store' "$c/err"
 check_not "apply: an oversize comment makes no API call" test -e "$c/log"
-# Report only stores no record, so the same outcome fits; it still exits 0 either way.
-run_apply "$c" o/r 7 "$c/big.json" --report-only passed
-want_rc "apply report-only: the same outcome" "$c" 0
-check "apply report-only: the same outcome is written, without its record" grep -qx 'POST repos/o/r/issues/7/comments' "$c/log"
 
-# Many long reasons fill the report-only body too.
+# Many long reasons fill the body too.
 c=$(new_case)
 jq -n '{tier: "owner", pass: false, signoff: "none", record: null, classify_paths: null,
         reasons: [range(0; 80) | {code: "path", detail: ("x" * 1000)}],
         labels: {add: ["awaiting-owner"], remove: []}}' >"$c/long.json"
 errs "reasons over 65,536 characters" "$c" o/r 7 "$c/long.json"
-check "apply report-only: long reasons say the comment is too long" grep -q 'too long to store' "$c/out"
+check "apply: long reasons say the comment is too long" grep -q 'too long to store' "$c/err"
 check_not "apply: long reasons make no API call" test -e "$c/log"
 
 # The head sha: PR_HEAD_SHA, or the PR's own when it is unset.
@@ -1038,27 +974,22 @@ run_apply "$c" o/r 7 "$tmp/outcome-both.json"
 want_rc "apply: both counts work, a passing outcome" "$c" 0
 check "apply: both counts work, the labels are changed" grep -qx 'POST repos/o/r/issues/7/labels' "$c/log"
 
-# --gate-error: the report-only comment for a run where the new gate had no outcome.
+# An open PR can still carry a comment with a report-only marker and no record. gather reads it as no sign-off.
 c=$(new_case)
-run_apply "$c" o/r 7 --report-only 'success' --gate-error 'gather: can'"'"'t read PR #7: HTTP 500 @octocat `x`'
-want_rc "apply gate-error" "$c" 0
-jq -r .body "$c/body.POST.repos_o_r_issues_7_comments" >"$c/comment.md" 2>/dev/null || true
-check "apply gate-error: the first line is a marker with no record" jq -e '.mode == "report-only" and (has("record") and .record == null)' <(marker_of "$c/comment.md")
-check "apply gate-error: starts with the error" first_is "$c/comment.md" 'Report only. The new rules hit an error and reached no decision.'
-check_not "apply gate-error: says nothing of the old gate" grep -qi 'old gate' "$c/comment.md"
-check "apply gate-error: shows the message in a code span, mention defused" grep -qF 'The gate could not trust what it read: `gather' "$c/comment.md"
-check_not "apply gate-error: no raw mention" grep -q '@octocat' "$c/comment.md"
-check_not "apply gate-error: changes no labels" grep -q 'labels' "$c/log"
-# The read-back goes through gather: a case whose only comment is the one apply just wrote.
-c2=$(new_case)
-bot_comment 5 'github-actions[bot]' "$c/comment.md" | comments_file "$c2"
-run_gather "$c2" o/r 7
-want_rc "apply gate-error: gather reads the comment back" "$c2" 0
-check "apply gate-error: gather reads its marker as no sign-off" jq -e 'has("signoff") and .signoff == null' "$c2/out"
+printf '%s\n\n%s\n' '<!-- agent-gate {"v":1,"mode":"report-only","tier":"owner","reasons":[],"signoff":"fresh","record":null,"head":"abc123"} -->' 'Report only. Under the new rules, this PR would wait for your sign-off.' >"$c/comment.md"
+bot_comment 5 'github-actions[bot]' "$c/comment.md" | comments_file "$c"
+run_gather "$c" o/r 7
+want_rc "gather reads a report-only comment" "$c" 0
+check "gather reads a report-only marker as no sign-off" jq -e 'has("signoff") and .signoff == null' "$c/out"
 c=$(new_case)
-run_apply "$c" o/r 7 --gate-error 'x'
-want_rc "apply gate-error without report-only" "$c" 2
-check_not "apply gate-error without report-only: writes nothing" test -e "$c/log"
+run_apply "$c" o/r 7 "$fx/outcome-auto.json" --report-only passed
+want_rc "apply: --report-only is an unknown option" "$c" 2
+check "apply: --report-only is named in the message" grep -qx 'apply: unknown option: --report-only' "$c/err"
+check_not "apply: --report-only writes nothing" test -e "$c/log"
+c=$(new_case)
+run_apply "$c" o/r 7 --gate-error x
+want_rc "apply: --gate-error is an unknown option" "$c" 2
+check_not "apply: --gate-error writes nothing" test -e "$c/log"
 
 # --head: the snapshot's head goes into the marker, ahead of PR_HEAD_SHA, and the PR is not read.
 c=$(new_case)
