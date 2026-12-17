@@ -749,11 +749,11 @@ c=$(new_case)
 run_gather "$c" o/r seven
 want_fail_clean "facts: the PR number is not a number" "$c"
 
-# AGENT_AUTOMERGE: exactly "off" pauses; anything else is "on".
+# AGENT_AUTOMERGE: unset, empty or exactly "on" is "on"; anything else pauses.
 c=$(new_case)
-for v in off on paused OFF ''; do
+for v in off on paused OFF false On ' on' ''; do
   AGENT_AUTOMERGE=$v run_gather "$c" o/r 7
-  want=on; [[ $v == off ]] && want=off
+  want=off; [[ $v == on || -z $v ]] && want=on
   check "facts: AGENT_AUTOMERGE='$v' gives $want" jq -e --arg w "$want" '.automerge == $w' "$c/out"
 done
 
