@@ -13,6 +13,10 @@
 include "common";
 
 def count($n; $one; $many): "\($n) \(if $n == 1 then $one else $many end)";
+# "a", "a and b", "a, b and c", each clause once.
+def join_and:
+  reduce .[] as $c ([]; if any(.[]; . == $c) then . else . + [$c] end)
+  | if length < 2 then (.[0] // "") elif length == 2 then "\(.[0]) and \(.[1])" else "\(.[:-1] | join(", ")) and \(.[-1])" end;
 def short: if type == "string" and test("^[0-9A-Fa-f]{4,40}$") then .[:7] else "unknown" end;
 def link:
   (.number | tostring | gsub("[^0-9]"; "")) as $n
@@ -31,22 +35,20 @@ def kind:
   elif .gate.tier == "blocked" then "blocked"
   else "unknown" end;
 
-def why:
-  [(.gate.reasons // [])[]? | select(type == "object")
-   | (.code // "" | tostring | span) + (if (.detail // "" | tostring) == "" then "" else " (\(.detail | tostring | span))" end)]
-  | join(", ");
+# Why the gate flagged a PR, as clauses joined into one phrase (reason_clause is in common.jq).
+def why: [(.gate.reasons // [])[]? | select(type == "object") | reason_clause] | join_and;
 def note:
   kind as $k
-  | if $k == "auto" then (why | if . == "" then "no flags" else "notes: \(.)" end) + "; proof: Verification section of the PR"
-    elif $k == "signed" then (why | if . == "" then "flagged" else "flagged for \(.)" end) + "; signed off at \(.gate.head | short | span)"
-    elif $k == "none" then "no gate comment"
-    elif $k == "unreadable" then "the gate comment can't be read"
+  | if $k == "auto" then (why | if . == "" then "nothing flagged it." else "it was flagged because \(.), but the gate did not ask for your sign-off." end)
+    elif $k == "signed" then "you signed off at \(.gate.head | short | span)." + (why | if . == "" then "" else " It was flagged because \(.)." end)
+    elif $k == "none" then "the gate left no comment."
+    elif $k == "unreadable" then "the gate's comment can't be read."
     elif $k == "report-only" then
-      "the gate was report-only (its rules would have said \(.gate.tier | if IN("auto", "owner", "blocked") then . else "nothing I can read" end))"
-    elif $k == "no-mode" then "the gate comment has no mode"
-    elif $k == "owner-unsigned" then "needed your sign-off, but none is recorded"
-    elif $k == "blocked" then "the gate marked it blocked"
-    else "the gate record has a tier I do not know" end;
+      "the gate was on trial. Its rules would have \(.gate.tier | if . == "auto" then "let it merge without you" elif . == "owner" then "asked for your sign-off" elif . == "blocked" then "blocked it" else "given a result this digest can't read" end)."
+    elif $k == "no-mode" then "the gate's comment does not say whether the gate was on trial."
+    elif $k == "owner-unsigned" then "it needed your sign-off, but none is recorded."
+    elif $k == "blocked" then "the gate's last comment blocked it for missing proof."
+    else "the gate's comment has a result this digest does not know." end;
 
 # The section a PR goes under: 0 merged without you, 1 signed off, 2 no gate record.
 def section: kind | if . == "auto" then 0 elif . == "signed" then 1 else 2 end;
@@ -64,13 +66,14 @@ def section: kind | if . == "auto" then 0 elif . == "signed" then 1 else 2 end;
 | ($prs | length > 0 and all($prs[]; kind == "report-only")) as $all_report_only
 | def render($shown; $left):
     ["<!-- agent-gate-digest -->", "## Merged since the last release", "",
-     "\(count($prs | length; "PR"; "PRs")) and \(count($commits | length; "commit"; "commits")) with no PR."]
-    + (if $all_report_only then ["", "The gate was report-only for every PR here, so none has a sign-off record."] else [] end)
+     (if ($prs | length) == 0 then "No PR reached this branch since the last release." else "\(count($prs | length; "PR"; "PRs")) reached this branch since the last release." end)
+     + " " + (if ($commits | length) == 0 then "No commit arrived without a PR." else "\(count($commits | length; "commit"; "commits")) arrived without a PR." end)]
+    + (if $all_report_only then ["", "The gate was on trial for every PR here, so none has a sign-off record."] else [] end)
     + ([range(0; 4) as $s
         | ["", "### \($heads[$s])", ""]
-          + ([$shown[] | select(.sec == $s) | .text] | if length > 0 then . elif ([$items[] | select(.sec == $s)] | length) > 0 then ["Not shown."] else ["None."] end)]
+          + ([$shown[] | select(.sec == $s) | .text] | if length > 0 then . elif ([$items[] | select(.sec == $s)] | length) > 0 then ["Left out to keep this comment under GitHub's size limit."] else ["None."] end)]
        | add)
-    + (if $left > 0 then ["", "\($left) more left out because this comment would be over GitHub's size limit."] else [] end);
+    + (if $left > 0 then ["", "\($left) more \(if $left == 1 then "item is" else "items are" end) left out to keep this comment under GitHub's size limit."] else [] end);
   # The room left for items once everything else is in. The 100 is slack for the lines that change.
   ($max - (render([]; 99999999) | join("\n") | length) - 100) as $room
   | ([range(0; $items | length) as $i | $items[$i] + {i: $i}]

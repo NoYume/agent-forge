@@ -299,14 +299,14 @@ n=$((n + 1)); (( rc != 0 && rc != 3 )) || bad "classify --args: a schema with a 
 check_not "classify --args: a schema with a single quote prints nothing" test -s "$tmp/args.out"
 
 # --- run: the flow, in report-only and enforce mode.
-# Report only, the happy path: the comment says so, no label is touched, exit 0, the old result is shown.
+# Report only, the happy path: the comment says so, no label is touched, exit 0, and the old result is not shown.
 c=$(new_case); plain_pr "$c"
 STUB_CLAUDE=no run_flow "$c"
 want_rc "report-only happy path" "$c" 0
 check "report-only: a comment was written" grep -qx 'POST repos/o/r/issues/7/comments' "$c/log"
 check "report-only: the comment says Report only" grep -q 'Report only' <(comment_text "$c")
-check "report-only: the comment shows the old gate's result" grep -qF 'The current gate: `success`' <(comment_text "$c")
-check "report-only: the comment says the new rules would have passed it" grep -qF 'The new rules would have: `auto`' <(comment_text "$c")
+check "report-only: the comment starts with what the new rules would do" grep -q '^Report only\. Under the new rules, this PR would merge without your sign-off\.$' <(comment_text "$c")
+check_not "report-only: the comment says nothing of the old gate" grep -qi 'old gate' <(comment_text "$c")
 check_not "report-only: no label call" grep -q 'issues/7/labels' "$c/log"
 check "report-only: the files were read once" test "$(grep -cx 'GET repos/o/r/pulls/7/files' "$c/log")" -eq 1
 check "report-only: the PR was read twice, by gather, and not by apply" test "$(grep -cx 'GET repos/o/r/pulls/7' "$c/log")" -eq 2
@@ -342,7 +342,8 @@ STUB_FAIL='GET repos/o/r/pulls/7/files' run_flow "$c"
 want_rc "report-only, gather fails" "$c" 0
 check "report-only, gather fails: a comment says the new gate errored" grep -q 'hit an error' <(comment_text "$c")
 check "report-only, gather fails: the comment says what failed" grep -q 'gather' <(comment_text "$c")
-check "report-only, gather fails: the comment has the old result" grep -qF '`success`' <(comment_text "$c")
+check "report-only, gather fails: the comment starts with the error" grep -q '^Report only\. The new rules hit an error and reached no decision\.$' <(comment_text "$c")
+check_not "report-only, gather fails: the comment says nothing of the old gate" grep -qi 'old gate' <(comment_text "$c")
 check_not "report-only, gather fails: no label call" grep -q 'issues/7/labels' "$c/log"
 check "report-only, gather fails: the marker has no record, and its mode" jq -e '.record == null and .mode == "report-only"' <(comment_text "$c" | marker_of)
 check "report-only, gather fails: the error is also on stderr" grep -q 'gather' "$c/err"
@@ -414,7 +415,7 @@ check "report-only, the classifier input fails: a comment says the new gate erro
 c=$(new_case); plain_pr "$c"; broken "$c" classify 'exit 7'
 flow_script=$c/gate-copy/run run_flow "$c" AGENT_GATE_MODE=enforce
 want_rc "enforce, classify itself crashes" "$c" 1
-check "enforce, classify itself crashes: the PR is flagged, with the error" grep -q 'classifier-failed' <(comment_text "$c")
+check "enforce, classify itself crashes: the PR is flagged, with the error" grep -qF 'The classifier gave no usable answer, so the gate treats the change as sensitive' <(comment_text "$c")
 check "enforce, classify itself crashes: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
 
 # The second gate pass fails, or asks about other files than the model saw: enforce stops, report-only says so.
@@ -479,7 +480,7 @@ c=$(new_case); plain_pr "$c"
 STUB_CLAUDE=no run_flow "$c" AGENT_GATE_MODE=enforce
 want_rc "enforce auto" "$c" 0
 check_not "enforce auto: the comment doesn't say Report only" grep -q 'Report only' <(comment_text "$c")
-check "enforce auto: says nothing needs the owner" grep -q 'Auto: nothing here needs' <(comment_text "$c")
+check "enforce auto: says it can merge without your sign-off" grep -q '^This PR can merge without your sign-off\.' <(comment_text "$c")
 check_not "enforce auto: no label is added" grep -qx 'POST repos/o/r/issues/7/labels' "$c/log"
 
 c=$(new_case)
@@ -487,7 +488,8 @@ run_flow "$c" AGENT_GATE_MODE=enforce
 want_rc "enforce flagged without sign-off" "$c" 1
 check "enforce flagged: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
 check "enforce flagged: the model is not called" test "$(claude_calls "$c")" -eq 0
-check "enforce flagged: the comment tells the owner how to sign off" grep -q 'signoff-agent-pr 7' <(comment_text "$c")
+check "enforce flagged: the comment tells the owner how to sign off" grep -qF 'To sign off, type `/signoff-agent-pr 7` in Claude Code, or add the `approved` label on GitHub.' <(comment_text "$c")
+check "enforce flagged: the comment says the PR waits for the sign-off" grep -q '^This PR waits for your sign-off\.' <(comment_text "$c")
 
 # The stand-in for the action runs the fake claude. A call that gives no structured output ends the
 # step in failure, and an answer the gate can't use ends in an error answer, so both are flagged.
@@ -502,7 +504,9 @@ for a in no yes unsure maybe garbage nostruct iserror exit1; do
     want_rc "enforce, classifier $a" "$c" 1
     check "enforce, classifier $a: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
     want_code=classifier-failed; [[ $a == yes ]] && want_code=sensitive
-    check "enforce, classifier $a: the comment says $want_code" grep -q "$want_code" <(comment_text "$c")
+    want_text='The classifier gave no usable answer, so the gate treats the change as sensitive'; [[ $a == yes ]] && want_text='The classifier judged the change sensitive: `stub says yes`'
+    check "enforce, classifier $a: the comment says $want_code" grep -qF "$want_text" <(comment_text "$c")
+    check "enforce, classifier $a: the marker has $want_code" jq -e --arg w "$want_code" '[.reasons[].code] == [$w]' <(comment_text "$c" | marker_of)
   fi
   check "enforce, classifier $a: the model was called once" test "$(claude_calls "$c")" -eq 1
 done
@@ -514,7 +518,8 @@ jq -n '[{filename: "src/app.ts", contents_url: "https://api.github.com/repos/o/r
 STUB_CLAUDE=no run_flow "$c" AGENT_GATE_MODE=enforce
 want_rc "enforce, the input is too large" "$c" 1
 check "enforce, too large: the model is not called" test "$(claude_calls "$c")" -eq 0
-check "enforce, too large: flagged as a classifier failure" grep -q 'classifier-failed' <(comment_text "$c")
+check "enforce, too large: flagged as a classifier failure" grep -qF 'The classifier gave no usable answer, so the gate treats the change as sensitive: `diff too large to classify`' <(comment_text "$c")
+check "enforce, too large: the marker has the code" grep -q 'classifier-failed' <(comment_text "$c" | head -n 1)
 check "enforce, too large: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
 c=$(new_case); plain_pr "$c"
 jq '.changed_files = 1' "$c/pr.json" >"$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"
@@ -522,7 +527,8 @@ jq -n '[{filename: "src/app.ts", contents_url: "https://api.github.com/repos/o/r
 STUB_CLAUDE=no run_flow "$c"
 want_rc "report-only, the input is too large" "$c" 0
 check "report-only, too large: the model is not called" test "$(claude_calls "$c")" -eq 0
-check "report-only, too large: the comment says what the new rules would have" grep -qF 'owner (classifier-failed)' <(comment_text "$c")
+check "report-only, too large: the comment says what the new rules would have" grep -qF 'Under the new rules, this PR would wait for your sign-off. Here is what would flag it:' <(comment_text "$c")
+check "report-only, too large: and why" grep -qF 'The classifier gave no usable answer, so the gate treats the change as sensitive: `diff too large to classify`' <(comment_text "$c")
 
 # Enforce, gather fails: non-zero, and apply never runs.
 for call in 'GET repos/o/r/pulls/7' 'GET repos/o/r/pulls/7/files' 'GET repos/o/r/issues/7/comments'; do
@@ -548,7 +554,7 @@ want_rc "enforce, sign-off stands, the changed file is fine" "$c" 0
 check "sign-off: the model was asked about one file" test "$(count_blocks "$c/claude.in")" -eq 1
 check "sign-off: and it is the changed one" grep -qx '### renamed src/new.ts' "$c/claude.in"
 check_not "sign-off: not the unchanged ones" grep -q 'src/app.ts' "$c/claude.in"
-check "sign-off: the earlier sign-off stands" grep -q 'earlier sign-off still stands' <(comment_text "$c")
+check "sign-off: the earlier sign-off stands" grep -qxF 'Your earlier sign-off still stands, but nothing here needs it.' <(comment_text "$c")
 c=$(new_case); sign_record "$c"
 STUB_CLAUDE=yes run_flow "$c" AGENT_GATE_MODE=enforce
 want_rc "enforce, sign-off dropped by the classifier" "$c" 1
@@ -568,7 +574,8 @@ jq '.labels = [{name: "approved"}]' "$c/pr.json" >"$c/pr2.json" && mv "$c/pr2.js
 jq -n '[{name: "approved"}]' >"$c/labels.json"
 STUB_CLAUDE=yes run_flow "$c" AGENT_GATE_MODE=enforce GATE_EVENT_ACTION=labeled GATE_EVENT_LABEL=approved GATE_EVENT_SENDER=someone-else
 want_rc "enforce, someone else adds the approved label" "$c" 1
-check "not the owner: the sign-off is dropped" grep -q 'sign-off dropped' <(comment_text "$c")
+check "not the owner: the sign-off is dropped" grep -qF 'Your sign-off was dropped because the gate could not record the `approved` label as your sign-off.' <(comment_text "$c")
+check "not the owner: the PR waits for a new sign-off" grep -q '^This PR waits for a new sign-off, because your earlier one no longer covers it\.' <(comment_text "$c")
 
 # --- the split: run prepare, the classifier step, run finish.
 noanswer="the classifier gave no usable answer"
@@ -584,14 +591,16 @@ seen_flow() {
   flow_script=$c/gate-copy/run run_flow "$c" AGENT_GATE_MODE=enforce "$@"
   want_rc "enforce, $name" "$c" 1
   check "enforce, $name: the answer is an error with the fixed reason" jq -e --arg r "$reason" '. == {answer: "error", reason: $r}' "$c/gate-copy/answer.seen"
-  check "enforce, $name: flagged as a classifier failure" grep -q 'classifier-failed' <(comment_text "$c")
+  check "enforce, $name: flagged as a classifier failure" grep -qF "The classifier gave no usable answer, so the gate treats the change as sensitive: \`$reason\`" <(comment_text "$c")
+  check "enforce, $name: the marker has the code" grep -q 'classifier-failed' <(comment_text "$c" | head -n 1)
   check "enforce, $name: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
   check_not "enforce, $name: nothing the model said is in an output" grep -rqF LEAKME "$c/out" "$c/err" "$c/gate-copy/answer.seen"
   c=$(new_case); plain_pr "$c"; broken "$c" gather-spy
   flow_script=$c/gate-copy/run run_flow "$c" "$@"
   want_rc "report-only, $name" "$c" 0
   check "report-only, $name: the answer is an error with the fixed reason" jq -e --arg r "$reason" '. == {answer: "error", reason: $r}' "$c/gate-copy/answer.seen"
-  check "report-only, $name: the comment says the new rules would have flagged it" grep -qF 'owner (classifier-failed)' <(comment_text "$c")
+  check "report-only, $name: the comment says the new rules would have flagged it" grep -qF 'Under the new rules, this PR would wait for your sign-off. Here is what would flag it:' <(comment_text "$c")
+  check "report-only, $name: the comment says the classifier failed" grep -qF "The classifier gave no usable answer, so the gate treats the change as sensitive: \`$reason\`" <(comment_text "$c")
   check_not "report-only, $name: nothing the model said is in an output or the comment" grep -rqF LEAKME "$c/out" "$c/err" "$c/gate-copy/answer.seen" <(comment_text "$c")
   check_not "report-only, $name: no label call" grep -q 'issues/7/labels' "$c/log"
 }
@@ -640,12 +649,17 @@ good_run() { # good_run <name> <answer> <log kind> <enforce rc>
   want_rc "enforce, answer $2, log $3" "$c" "$4"
   check "enforce, answer $2, log $3: the answer is the model's, without the extra key" jq -e --arg a "$2" '. == {answer: $a, reason: "because"}' "$c/gate-copy/answer.seen"
   if [[ $2 == no ]]; then
-    check "enforce, answer $2, log $3: auto, nothing flagged" grep -q 'Auto: nothing here needs' <(comment_text "$c")
+    check "enforce, answer $2, log $3: auto, nothing flagged" grep -q '^This PR can merge without your sign-off\.' <(comment_text "$c")
     check_not "enforce, answer $2, log $3: no label is added" grep -qx 'POST repos/o/r/issues/7/labels' "$c/log"
   else
     # The rules flag a "yes" as sensitive and an "unsure" as a classifier failure. Either way the PR waits.
     want_code=sensitive; [[ $2 == unsure ]] && want_code=classifier-failed
-    check "enforce, answer $2, log $3: flagged as $want_code" grep -q "$want_code" <(comment_text "$c")
+    check "enforce, answer $2, log $3: flagged as $want_code" grep -q "$want_code" <(comment_text "$c" | head -n 1)
+    if [[ $2 == yes ]]; then
+      check "enforce, answer $2, log $3: the comment shows the model's reason in a code span" grep -qF 'The classifier judged the change sensitive: `because`' <(comment_text "$c")
+    else
+      check "enforce, answer $2, log $3: the comment says the classifier gave no usable answer" grep -qF 'The classifier gave no usable answer, so the gate treats the change as sensitive: `because`' <(comment_text "$c")
+    fi
     check "enforce, answer $2, log $3: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
   fi
 }
@@ -681,7 +695,7 @@ for mode in enforce report; do
   check "$mode, too large: prepare said classify=false" grep -qx 'classify=false' "$c/gh_output"
   check_not "$mode, too large: the action stand-in did not run" test -e "$c/action.ran"
   check "$mode, too large: the stored answer is the fixed error" jq -e '. == {answer: "error", reason: "diff too large to classify"}' "$c/gate-copy/answer.seen"
-  check "$mode, too large: flagged as a classifier failure" grep -qF 'classifier-failed' <(comment_text "$c")
+  check "$mode, too large: flagged as a classifier failure" grep -qF 'The classifier gave no usable answer, so the gate treats the change as sensitive: `diff too large to classify`' <(comment_text "$c")
   check_not "$mode, too large: the model's text is nowhere" grep -rqF LEAKME "$c/out" "$c/err" "$c/gate-copy/answer.seen"
 done
 # An unusable model name: the same.
@@ -695,7 +709,7 @@ for model in 'a b' '-p' 'a;b' ''; do
     check_not "$mode, model '$model': the action stand-in did not run" test -e "$c/action.ran"
     check_not "$mode, model '$model': the model was never called" test -e "$c/claude.calls"
     check "$mode, model '$model': the stored answer is the fixed error" jq -e '. == {answer: "error", reason: "the model name is not usable"}' "$c/gate-copy/answer.seen"
-    check "$mode, model '$model': flagged as a classifier failure" grep -qF 'classifier-failed' <(comment_text "$c")
+    check "$mode, model '$model': flagged as a classifier failure" grep -qF 'The classifier gave no usable answer, so the gate treats the change as sensitive: `the model name is not usable`' <(comment_text "$c")
   done
 done
 
@@ -988,14 +1002,14 @@ dwant_rc "a digest on a new PR" "$c" 0
 dcheck "creates the comment when there is none: one POST" test "$(grep -cx 'POST repos/o/r/issues/9/comments' "$c/log")" -eq 1
 dcheck "creates the comment when there is none: nothing else is written" test "$(dwrites "$c")" -eq 1
 dcheck "the first line is the digest marker" test "$(dbody "$c" | head -n 1)" = '<!-- agent-gate-digest -->'
-dcheck "merged without you" dline "$c" '- [#12](https://github.com/o/r/pull/12) `fix the retry timer`: no flags; proof: Verification section of the PR'
-dcheck "signed off, with the reason and the short sha" dline "$c" '- [#13](https://github.com/o/r/pull/13) `move the guard`: flagged for `path` (`touches review/x`); signed off at `bbbb222`'
-dcheck "no gate comment" dline "$c" '- [#14](https://github.com/o/r/pull/14) `tidy the readme`: no gate comment'
+dcheck "merged without you" dline "$c" '- [#12](https://github.com/o/r/pull/12) `fix the retry timer`: nothing flagged it.'
+dcheck "signed off, with the reason and the short sha" dline "$c" '- [#13](https://github.com/o/r/pull/13) `move the guard`: you signed off at `bbbb222`. It was flagged because it changes protected files (`review/x`).'
+dcheck "no gate comment" dline "$c" '- [#14](https://github.com/o/r/pull/14) `tidy the readme`: the gate left no comment.'
 dcheck "a PR merged by two commits is listed once" test "$(dbody "$c" | grep -c '^- \[#12\]')" -eq 1
 dcheck "a PR merged by two commits has its comments read once" test "$(grep -cx 'GET repos/o/r/issues/12/comments' "$c/log")" -eq 1
 dcheck "a direct push is listed with its short sha and first line" dline "$c" '- `ab00005` `hotfix the config`'
 dcheck "a commit whose PR isn't merged is listed too" dline "$c" '- `ab00006` `not merged yet`'
-dcheck_not "an open PR is not listed as merged" dline "$c" '- [#30](https://github.com/o/r/pull/30) `not merged yet`: no gate comment'
+dcheck_not "an open PR is not listed as merged" dline "$c" '- [#30](https://github.com/o/r/pull/30) `not merged yet`: the gate left no comment.'
 dcheck "the headings, in order" bash -c '[[ $(grep "^### " <<<"$1" | tr "\n" "|") == "### Merged without you|### Signed off by you|### No gate record|### Commits with no PR|" ]]' _ "$(dbody "$c")"
 dcheck "the PR is read once and the compare is asked for the right range" grep -qx "GET repos/o/r/compare/main...$dhead?per_page=100&page=1" "$c/log"
 dcheck "the token is not in the comment" bash -c '! grep -qF "$1" "$2"' _ "$ghtok" "$c/body.POST.repos_o_r_issues_9_comments"
@@ -1009,7 +1023,7 @@ dwant_rc "a digest with one already there" "$c" 0
 dcheck "updates the newest digest comment" grep -qx 'PATCH repos/o/r/issues/comments/55' "$c/log"
 dcheck_not "updates only one comment" grep -qx 'PATCH repos/o/r/issues/comments/40' "$c/log"
 dcheck_not "makes no new comment when one is there" grep -qx 'POST repos/o/r/issues/9/comments' "$c/log"
-dcheck "the update holds the new digest" dline "$c" '- [#12](https://github.com/o/r/pull/12) `a change`: no gate comment'
+dcheck "the update holds the new digest" dline "$c" '- [#12](https://github.com/o/r/pull/12) `a change`: the gate left no comment.'
 
 # Only the bot's comment whose first line is exactly the marker counts.
 c=$(dnew); dcommit "$c" 1 'a change'; dlink "$c" 1 12 'a change'; dseal "$c"
@@ -1079,10 +1093,10 @@ dcheck "a blank first line is listed" dline "$c" '- `ab00002` `(no message)`'
 dcheck "a message of spaces is listed" dline "$c" '- `ab00003` `(no message)`'
 dcheck "a commit with no message key is listed" dline "$c" '- `ab00004` `(no message)`'
 dcheck "a commit with a null message is listed" dline "$c" '- `ab00005` `(no message)`'
-dcheck "an empty PR title is listed" dline "$c" '- [#51](https://github.com/o/r/pull/51) `(no title)`: no gate comment'
-dcheck "a null PR title is listed" dline "$c" '- [#52](https://github.com/o/r/pull/52) `(no title)`: no gate comment'
-dcheck "a PR with no title key is listed" dline "$c" '- [#53](https://github.com/o/r/pull/53) `(no title)`: no gate comment'
-dcheck "a PR titled with spaces is listed" dline "$c" '- [#54](https://github.com/o/r/pull/54) `(no title)`: no gate comment'
+dcheck "an empty PR title is listed" dline "$c" '- [#51](https://github.com/o/r/pull/51) `(no title)`: the gate left no comment.'
+dcheck "a null PR title is listed" dline "$c" '- [#52](https://github.com/o/r/pull/52) `(no title)`: the gate left no comment.'
+dcheck "a PR with no title key is listed" dline "$c" '- [#53](https://github.com/o/r/pull/53) `(no title)`: the gate left no comment.'
+dcheck "a PR titled with spaces is listed" dline "$c" '- [#54](https://github.com/o/r/pull/54) `(no title)`: the gate left no comment.'
 dcheck "an empty message with a PR is not a commit with no PR" bash -c '! grep -q "ab00007\|ab00008" <<<"$1"' _ "$(dbody "$c")"
 
 # One commit with an empty message, as git allows with --allow-empty-message.
@@ -1106,7 +1120,7 @@ bot_comment 55 'github-actions[bot]' "$c/old.md" | jq -s -c '.' >>"$c/comments.9
 run_digest "$c"
 dwant_rc "lists that arrive a page at a time" "$c" 0
 dcheck "pages of a commit's PRs are joined" test "$(dbody "$c" | grep -c '^- \[#1[2345]\]')" -eq 4
-dcheck "pages of a PR's comments are joined" dline "$c" '- [#15](https://github.com/o/r/pull/15) `pr 15`: no flags; proof: Verification section of the PR'
+dcheck "pages of a PR's comments are joined" dline "$c" '- [#15](https://github.com/o/r/pull/15) `pr 15`: nothing flagged it.'
 dcheck "pages of the digest PR's comments are joined: the digest on page two is updated" grep -qx 'PATCH repos/o/r/issues/comments/55' "$c/log"
 
 # Several pages of commits.
@@ -1128,7 +1142,7 @@ dcheck "the compare says 3 commits and gives 1: writes nothing" test "$(dwrites 
 c=$(dnew); dseal "$c"
 run_digest "$c"
 dwant_rc "no commits since the last release" "$c" 0
-dcheck "no commits: the digest says so" dline "$c" '0 PRs and 0 commits with no PR.'
+dcheck "no commits: the digest says so" dline "$c" 'No PR reached this branch since the last release. No commit arrived without a PR.'
 
 # PR-controlled text can't change the digest's structure.
 c=$(dnew)
@@ -1142,13 +1156,13 @@ dgate "$c" 22 "$c/hostile-outcome.json" --head bbbb2222bbbb
 dseal "$c"
 run_digest "$c"
 dwant_rc "hostile text" "$c" 0
-dcheck "a hostile title: one line, nothing active" dline "$c" "- [#21](https://github.com/o/r/pull/21) \`'x' @${zwsp}someone ](http://x) line1 line2 --> <!-- agent-gate-digest -->\`: no gate comment"
-dcheck "a hostile reason: one line, nothing active" dline "$c" "- [#22](https://github.com/o/r/pull/22) \`plain title\`: flagged for \`path\` (\`touches a'b @${zwsp}x ](http://y) <!-- x -->\`); signed off at \`bbbb222\`"
+dcheck "a hostile title: one line, nothing active" dline "$c" "- [#21](https://github.com/o/r/pull/21) \`'x' @${zwsp}someone ](http://x) line1 line2 --> <!-- agent-gate-digest -->\`: the gate left no comment."
+dcheck "a hostile reason: one line, nothing active" dline "$c" "- [#22](https://github.com/o/r/pull/22) \`plain title\`: you signed off at \`bbbb222\`. It was flagged because it changes protected files (\`a'b @${zwsp}x ](http://y) <!-- x -->\`)."
 dcheck "a hostile commit message: its first line only, nothing active" dline "$c" "- \`ab00003\` \`'c' @${zwsp}bob ](http://z) --> x\`"
 dcheck_not "the second line of a message is not a heading" dline "$c" '## injected heading'
 dcheck "only the first line is a comment marker" test "$(dbody "$c" | grep -c '^<!--')" -eq 1
 dcheck "there is one h2 and four h3" test "$(dbody "$c" | grep -c '^## ')-$(dbody "$c" | grep -c '^### ')" = '1-4'
-dcheck "every line is a marker, heading, list item, count or None" bash -c '! grep -vE "^(<!-- agent-gate-digest -->|## |### |- |None\.|[0-9]+ PRs? and |$)" <<<"$1"' _ "$(dbody "$c")"
+dcheck "every line is a marker, heading, list item, count or None" bash -c '! grep -vE "^(<!-- agent-gate-digest -->|## |### |- |None\.|[0-9]+ PRs? reached |No PR reached |$)" <<<"$1"' _ "$(dbody "$c")"
 
 # Who wrote a gate comment, which is the newest, and what a report-only comment is.
 c=$(dnew)
@@ -1170,13 +1184,13 @@ printf '%s\n' '<!-- agent-gate-digest -->' 'an earlier digest' >"$c/earlier.md"
   bot_comment 8003 'github-actions[bot]' "$c/earlier.md"; } | jq -s '.' >"$c/comments.45.json"
 run_digest "$c"
 dwant_rc "the kinds of gate comment" "$c" 0
-dcheck "a report-only comment is under no gate record" dline "$c" '- [#41](https://github.com/o/r/pull/41) `change 1`: the gate was report-only (its rules would have said auto)'
-dcheck "a comment by someone else is no gate record" dline "$c" '- [#43](https://github.com/o/r/pull/43) `change 3`: no gate comment'
-dcheck "a marker that can't be read" dline "$c" "- [#44](https://github.com/o/r/pull/44) \`change 4\`: the gate comment can't be read"
-dcheck "the newest gate comment wins, and a digest comment is not one" dline "$c" '- [#45](https://github.com/o/r/pull/45) `change 5`: no flags; proof: Verification section of the PR'
-dcheck "an enforce-mode auto comment is merged without you" dline "$c" '- [#42](https://github.com/o/r/pull/42) `change 2`: no flags; proof: Verification section of the PR'
-dcheck "a comment from before the mode was recorded" dline "$c" '- [#46](https://github.com/o/r/pull/46) `change 6`: the gate comment has no mode'
-dcheck_not "not every PR is report-only, so no note" dline "$c" 'The gate was report-only for every PR here, so none has a sign-off record.'
+dcheck "a report-only comment is under no gate record" dline "$c" '- [#41](https://github.com/o/r/pull/41) `change 1`: the gate was on trial. Its rules would have let it merge without you.'
+dcheck "a comment by someone else is no gate record" dline "$c" '- [#43](https://github.com/o/r/pull/43) `change 3`: the gate left no comment.'
+dcheck "a marker that can't be read" dline "$c" "- [#44](https://github.com/o/r/pull/44) \`change 4\`: the gate's comment can't be read."
+dcheck "the newest gate comment wins, and a digest comment is not one" dline "$c" '- [#45](https://github.com/o/r/pull/45) `change 5`: nothing flagged it.'
+dcheck "an enforce-mode auto comment is merged without you" dline "$c" '- [#42](https://github.com/o/r/pull/42) `change 2`: nothing flagged it.'
+dcheck "a comment from before the mode was recorded" dline "$c" '- [#46](https://github.com/o/r/pull/46) `change 6`: the gate'"'"'s comment does not say whether the gate was on trial.'
+dcheck_not "not every PR is report-only, so no note" dline "$c" 'The gate was on trial for every PR here, so none has a sign-off record.'
 c=$(dnew)
 for i in 1 2; do dcommit "$c" "$i" "change $i"; dlink "$c" "$i" "$((40 + i))" "change $i"; done
 dseal "$c"
@@ -1184,7 +1198,7 @@ dgate "$c" 41 "$fx/outcome-auto.json" --report-only success --head 1111111
 dgate "$c" 42 "$fx/outcome-flagged.json" --report-only success --head 2222222
 run_digest "$c"
 dwant_rc "all report-only" "$c" 0
-dcheck "all report-only: one line at the top says so" dline "$c" 'The gate was report-only for every PR here, so none has a sign-off record.'
+dcheck "all report-only: one line at the top says so" dline "$c" 'The gate was on trial for every PR here, so none has a sign-off record.'
 
 # A comment over the size limit: as many as fit, then a line with how many were left out.
 c=$(dnew)
@@ -1196,7 +1210,7 @@ run_digest "$c"
 dwant_rc "a very long digest" "$c" 0
 dcheck "a very long digest: under GitHub's limit" test "$(jq '.body | length' "$c/body.POST.repos_o_r_issues_9_comments")" -le 65536
 shown=$(dbody "$c" | grep -c '^- \[#' || true)
-left=$(dbody "$c" | sed -n 's/^\([0-9][0-9]*\) more left out.*/\1/p' || true)
+left=$(dbody "$c" | sed -nE 's/^([0-9]+) more items? (is|are) left out.*/\1/p' || true)
 dn=$((dn + 1)); [[ -n $left ]] && (( shown + left == 100 && shown >= 1 && left >= 1 )) || dbad "a very long digest: $shown PRs shown, ${left:-no} left out, want 100 in all"
 dcheck "a very long digest: the commit with no PR is kept" dline "$c" '- `ab00065` `a push with no PR`'
 

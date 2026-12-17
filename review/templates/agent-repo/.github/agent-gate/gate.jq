@@ -104,12 +104,16 @@ def proof_reasons:
   else proof_problems | if length > 0 then [reason("no-proof"; join("; "))] else [] end
   end;
 
-# The classifier's answer as a flag reason. Only a plain "no" leaves the PR unflagged.
+# The classifier's answer as a flag reason. Only a plain "no" leaves the PR unflagged. The classifier's
+# own sentence rides along in "why" (at most 300 characters) for the comment to show. It is display text:
+# no rule reads it, and the sign-off record never stores it.
 def classifier_reasons($what):
   (.classifier | if type == "object" then .answer else null end) as $a
-  | if $a == "no" then []
-    elif $a == "yes" then [reason("sensitive"; "the classifier flagged \($what)")]
-    else [reason("classifier-failed"; "no usable classifier answer for \($what)")] end;
+  | (.classifier | if type == "object" and (.reason | type) == "string" then .reason[:300] else "" end) as $why
+  | def with_why: if $why == "" then . else . + {why: $why} end;
+    if $a == "no" then []
+    elif $a == "yes" then [reason("sensitive"; "the classifier flagged \($what)") | with_why]
+    else [reason("classifier-failed"; "no usable classifier answer for \($what)") | with_why] end;
 
 def approved: any(.labels[]; . == "approved");
 
@@ -221,7 +225,7 @@ def with_causes($causes):
   reduce $causes[] as $c (.;
     if any(.[]; .code == $c.code)
     then map(if .code == $c.code then .detail += "; sign-off dropped: \($c.detail)" else . end)
-    else . + [reason($c.code; "sign-off dropped: \($c.detail)")] end);
+    else . + [$c + {detail: "sign-off dropped: \($c.detail)"}] end);
 
 def outcome($proof; $bad; $fixed):
   . as $f

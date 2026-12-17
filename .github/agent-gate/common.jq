@@ -35,3 +35,132 @@ def marker:
 def classifier_answer:
   select(type == "object" and (.answer | IN("yes", "no", "unsure")) and (.reason | type) == "string")
   | {answer, reason};
+
+# The words for a reason from gate.jq: an object {code, detail} and, for the classifier's reasons, the
+# classifier's own sentence in "why". Both the gate comment (apply) and the digest use these. A reason
+# the wording below doesn't know still gets a sentence with its detail in a code span, never nothing.
+# A detail can end in "; sign-off dropped: <cause>" (one per cause), or be a cause alone.
+def detail_parts:
+  (.detail // "" | tostring) as $d
+  | if $d | startswith("sign-off dropped: ") then {base: null, causes: [$d | ltrimstr("sign-off dropped: ")]}
+    else ($d | split("; sign-off dropped: ")) as $p | {base: ($p[0] // ""), causes: $p[1:]} end;
+
+# The classifier's text: tidy, at most 300 characters, or "" when there is none.
+def why_text: (.why | if type == "string" then tidy | .[:300] else "" end);
+
+def plain_name:
+  tostring | {"path": "protected files", "size": "the size limit", "deleted-tests": "deleted tests",
+              "needs-review": "the `needs-review` label", "default-branch": "the default branch",
+              "paused": "paused auto-merge", "sensitive": "a sensitive change", "classifier-failed": "a classifier failure",
+              "gate-error": "a gate error", "no-proof": "missing proof"}[.] // span;
+
+# A sentence for a reason the wording has no case for.
+def generic_sentence($code; $detail):
+  "The gate flagged this PR for \($code | plain_name)" + (if $detail == "" then "." else ": \($detail | span)." end);
+
+# One sentence per problem in the PR description.
+def proof_sentence:
+  if . == "## Verification is missing or empty" then "The `## Verification` section is missing or empty."
+  elif . == "## How to undo is missing or empty" then "The `## How to undo` section is missing or empty."
+  elif startswith("## Verification needs a Level: ") then
+    "The `## Verification` section needs a `Level:` line that says \(ltrimstr("## Verification needs a Level: "))."
+  else "The PR description has a proof problem: \(span)." end;
+
+# The sentences for the reason itself, without any cause. $text is the detail to word.
+def core_sentences($code; $text; $why):
+  def with_why($lead): $lead + (if $why == "" then "." else ": \($why | span)" end);
+  if $code == "path" and ($text | startswith("touches ")) then
+    ["It changes protected files: \($text | ltrimstr("touches ") | span)."]
+  elif $code == "deleted-tests" and ($text | startswith("deletes ")) then
+    ["It deletes test files: \($text | ltrimstr("deletes ") | span)."]
+  elif $code == "size" then
+    ["It is over the size limit of 100 files or 2,000 changed lines" + (if $text == "" then "." else ": \($text | sub(" without lockfiles$"; ", lockfiles not counted") | span)." end)]
+  elif $code == "needs-review" then ["It carries the `needs-review` label."]
+  elif $code == "default-branch" and ($text | startswith("targets ")) then
+    ["It targets the default branch, \($text | ltrimstr("targets ") | span)."]
+  elif $code == "paused" then ["Auto-merge is paused."]
+  elif $code == "gate-error" then ["The gate could not trust what it read: \($text | span)."]
+  elif $code == "no-proof" then
+    [$text | split("; ")[] | select(length > 0) | proof_sentence] | if length > 0 then . else [generic_sentence($code; $text)] end
+  elif $code == "sensitive" then
+    if $text | startswith("carried over") then ["The classifier flagged this at your earlier sign-off, and that still applies."]
+    elif $text | startswith("the classifier flagged the files changed since sign-off") then
+      [with_why("The classifier judged the files changed since your sign-off sensitive")]
+    else [with_why("The classifier judged the change sensitive")] end
+  elif $code == "classifier-failed" then
+    if $text | startswith("carried over") then
+      ["At your earlier sign-off the classifier gave no usable answer, so the gate treated the change as sensitive, and that still applies."]
+    elif $text | startswith("no usable classifier answer for the files changed since sign-off") then
+      [with_why("The classifier gave no usable answer for the files changed since your sign-off, so the gate treats them as sensitive")]
+    else [with_why("The classifier gave no usable answer, so the gate treats the change as sensitive")] end
+  else [generic_sentence($code; $text)] end;
+
+# Why a sign-off was dropped, as one sentence. $code is the code of the reason it is on.
+def cause_sentence($code):
+  def lead: "Your sign-off was dropped because ";
+  if . == "the PR has no proof" then lead + "the description has no proof."
+  elif . == "the gate's facts can't be trusted" then lead + "the gate could not trust what it read."
+  elif startswith("no usable content hash or status for ") then
+    lead + "the gate could not read a content hash or status for \(ltrimstr("no usable content hash or status for ") | span)."
+  elif . == "the sign-off record is missing from the facts" then lead + "the gate could not find your sign-off record."
+  elif . == "the sign-off record is malformed" then lead + "the gate could not read your sign-off record."
+  elif endswith(" was not there when you signed off") then lead + "this reason was not there when you signed off."
+  elif test(" needs a fresh sign-off after a content change to ") then
+    lead + "these files changed after you signed off: \(split(" needs a fresh sign-off after a content change to ")[1] | span)."
+  elif startswith("changed since sign-off, ") then
+    ltrimstr("changed since sign-off, ") as $r
+    | if $code == "path" and ($r | startswith("touches ")) then lead + "protected files changed after you signed off: \($r | ltrimstr("touches ") | span)."
+      elif $code == "deleted-tests" and ($r | startswith("deletes ")) then lead + "test files were deleted after you signed off: \($r | ltrimstr("deletes ") | span)."
+      elif $code == "size" then lead + "the files that changed after you signed off are over the size limit: \($r | sub(" without lockfiles$"; ", lockfiles not counted") | span)."
+      elif $code == "gate-error" then lead + "the gate could not trust the files that changed after you signed off: \($r | span)."
+      else lead + "of a change after you signed off: \($r | span)." end
+  elif startswith("signed off before the gate could record it") then
+    lead + "the gate could not record the `approved` label as your sign-off."
+  elif startswith("the classifier flagged the files changed since sign-off") then
+    lead + "the classifier judged the files changed after you signed off sensitive."
+  elif startswith("no usable classifier answer for the files changed since sign-off") then
+    lead + "the classifier gave no usable answer for the files changed after you signed off."
+  else lead + "of this: \(span)." end;
+
+# {base, causes}: the sentences for a reason, and the sentences for why a sign-off was dropped.
+def reason_parts:
+  (.code // "" | tostring) as $code
+  | why_text as $why
+  | detail_parts as $p
+  | if $p.base == null then
+      ($p.causes[0]) as $c
+      | if ($code == "sensitive" or $code == "classifier-failed") and ($c | test("^(the classifier flagged|no usable classifier answer for) the files changed since sign-off"))
+        then {base: core_sentences($code; $c; $why), causes: []}
+        else {base: [$c | cause_sentence($code)], causes: []} end
+    else {base: core_sentences($code; $p.base; $why), causes: [$p.causes[] | cause_sentence($code)]} end;
+
+# The bullets of a list of reasons, one per sentence about the reason, with the causes on the last
+# bullet of their reason. A cause that was already said on an earlier bullet is not said again.
+def reason_bullets:
+  reduce .[] as $r ({seen: [], out: []};
+    . as $acc
+    | ($r | reason_parts) as $p
+    | ([$p.causes[] | select(. as $s | $acc.seen | any(.[]; . == $s) | not)] | unique) as $fresh
+    | (if ($p.base | length) == 0 then ["The gate flagged this PR."] else $p.base end) as $b
+    | .seen += $fresh
+    | .out += [range(0; $b | length) as $i
+               | $b[$i] + (if $i == ($b | length) - 1 and ($fresh | length) > 0 then " " + ($fresh | join(" ")) else "" end)])
+  | .out;
+
+# A reason as a clause for the digest: "it changes protected files (`a, b`)".
+def reason_clause:
+  (.code // "" | tostring) as $code
+  | why_text as $why
+  | (detail_parts.base // "") as $d
+  | def item($x): if $x == "" then "" else " (\($x | span))" end;
+    if $code == "path" then "it changes protected files" + item($d | ltrimstr("touches "))
+    elif $code == "deleted-tests" then "it deletes test files" + item($d | ltrimstr("deletes "))
+    elif $code == "size" then "it is over the size limit" + item($d | sub(" without lockfiles$"; ", lockfiles not counted"))
+    elif $code == "needs-review" then "it carries the `needs-review` label"
+    elif $code == "default-branch" then "it targets the default branch" + item($d | ltrimstr("targets "))
+    elif $code == "paused" then "auto-merge was paused"
+    elif $code == "sensitive" then "the classifier judged it sensitive" + item($why)
+    elif $code == "classifier-failed" then "the classifier gave no usable answer" + item($why)
+    elif $code == "gate-error" then "the gate could not trust what it read" + item($d)
+    elif $code == "no-proof" then "its description was missing proof"
+    else "the gate raised a flag this digest has no name for" + item($code) end;
