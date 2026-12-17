@@ -263,7 +263,8 @@ The "Mine alone" list in `global/AGENTS.md` covers what only the user does: push
 
 - copies `review.yml`, `risk-gate.yml`, `digest.yml`, the gate scripts in `.github/agent-gate/` and `.github/risk-paths` from `review/templates/agent-repo/` (it reads them through the `~/.claude/templates/agent-repo` link) and opens a setup PR from `agent/chore/agent-pr-setup` for the user to merge;
 - creates the `needs-review`, `approved` and `awaiting-owner` labels and a `dev` branch from the default branch;
-- turns on auto-merge and branch deletion after merge, and turns off squash merges;
+- turns on auto-merge and turns off squash merges;
+- turns on GitHub's deletion of merged branches only where a rule forbids deleting `dev`, and turns it off otherwise. `dev` is the head branch of every PR into `main`, so without that rule GitHub would delete `dev` after each release. A private repo without GitHub Pro has no rulesets, so the deletion stays off there;
 - on public repos, adds an Actions policy that allows `pull_request_target` for `risk-gate.yml` only, since GitHub blocks that event in public repos by default from 2026-12-02;
 - sets the `CLAUDE_CODE_OAUTH_TOKEN` secret from the macOS Keychain (service `claude-review-oauth`) without printing it;
 - finds the CI job names and creates or updates both rulesets.
