@@ -77,26 +77,48 @@ def paused_reasons:
   if .automerge != "on" then [reason("paused"; "auto-merge is not on")] else [] end;
 
 # Proof: a non-empty "## Verification" with a valid "Level:" line, and a non-empty "## How to undo".
-# Headings inside a code fence don't count, and a section runs to the next "## " heading.
+# Headings inside a code fence (``` or ~~~) don't count, and a section runs to the next "## " heading.
+# Nothing inside an HTML comment counts. A comment that opens at the start of a line hides every line
+# up to its "-->". One opened mid-line also ends at a heading or a fence line, as it does on GitHub.
+def fence_mark: (capture("^(?<m>`{3,}|~{3,})") | .m) // null;
+
 def sections:
-  reduce (.[] | sub("\r$"; "")) as $l ({fence: false, cur: null, sec: {}};
-    if (.fence | not) and ($l | test("^## ")) then
-      .cur = ($l | sub("^## +"; "") | sub("\\s+$"; "") | ascii_downcase)
-      | .sec[.cur] //= []
-    elif $l | test("^```") then
-      .fence |= not
-    elif .cur != null then
-      .sec[.cur] += [{text: $l, fenced: .fence}]
-    else . end)
+  reduce (.[] | sub("\r$"; "")) as $l ({fence: null, comment: null, cur: null, sec: {}};
+    ($l | fence_mark) as $m
+    | if .comment == "inline" and ($m != null or ($l | test("^## "))) then .comment = null else . end
+    | if .comment != null then
+        if $l | test("-->") then .comment = null else . end
+      elif .fence != null then
+        # A fence closes on a line of the same character, at least as long, and nothing else.
+        if $m != null and $m[:1] == .fence[:1] and ($m | length) >= (.fence | length) and ($l | test("^[`~]+\\s*$"))
+        then .fence = null
+        elif .cur != null then .sec[.cur] += [{text: $l, fenced: true}]
+        else . end
+      elif $m != null then
+        .fence = $m
+      elif $l | test("^## ") then
+        .cur = ($l | sub("^## +"; "") | sub("\\s+$"; "") | ascii_downcase)
+        | .sec[.cur] //= []
+      else
+        ($l | gsub("<!--.*?-->"; "")) as $t
+        | (if $t | test("<!--") then .comment = (if $t | test("^\\s{0,3}<!--") then "block" else "inline" end) else . end)
+        | if .cur != null then .sec[.cur] += [{text: ($t | sub("<!--.*"; "")), fenced: false}] else . end
+      end)
   | .sec;
+
+# The level is the first word after "Level:", in a plain, list or bold line; trailing punctuation is dropped.
+def level_line: test("^\\s*([-*+]\\s+)?(\\*\\*)?level:"; "i");
+
+def level_word:
+  sub("^\\s*([-*+]\\s+)?(\\*\\*)?level:(\\*\\*)?\\s*"; ""; "i")
+  | (capture("^(?<w>\\S+)") | .w) // "" | sub("[.,;:!]+$"; "") | ascii_downcase;
 
 def has_text: any(.[]; .text | test("\\S"));
 
 def proof_problems:
   ((.body | if type == "string" then . else "" end) | split("\n") | sections) as $s
   | ($s["verification"] // []) as $v
-  | ([$v[] | select(.fenced | not) | .text | select(test("^\\s*level:"; "i"))
-      | sub("^\\s*level:\\s*"; ""; "i") | sub("\\s+$"; "") | ascii_downcase]) as $levels
+  | ([$v[] | select(.fenced | not) | .text | select(level_line) | level_word]) as $levels
   | [ if ($v | has_text | not) then "## Verification is missing or empty" else empty end,
       if ($levels | length) == 0 or any($levels[]; IN("unit", "simulation", "hardware", "manual", "ci") | not)
       then "## Verification needs a Level: unit, simulation, hardware, manual or ci" else empty end,
