@@ -192,13 +192,13 @@ if grep -Eq -- "signoff-agent-pr|touchid\.swift" < <(tr -d "\"'\\\\" <<<"$cmd");
 fi
 # The gate's two repo variables are the user's to change. Reading them is fine. A variable's
 # name is not case-sensitive, so neither is this match.
-gate_var='AGENT_(AUTOMERGE|GATE_MODE)'
+gate_var='AGENT_(AUTOMERGE|GATE_MODEL)'
 if grep -Eqi -- "${w}gh[[:space:]]+variable[[:space:]]+(set|delete)([[:space:]][^;&|]*)?[[:space:]][\"']?${gate_var}[\"']?([^[:alnum:]_]|\$)" <<<"$cmd"; then
-  deny "AGENT_AUTOMERGE and AGENT_GATE_MODE are the user's to change. Pause with 'agent-automerge pause'; the user resumes."
+  deny "AGENT_AUTOMERGE and AGENT_GATE_MODEL are the user's to change. Pause with 'agent-automerge pause'; the user resumes."
 fi
 if has "${w}gh[[:space:]]+api|${w}curl[[:space:]]" && has "$write_method|(--request)[[:space:]=]*(POST|PUT|PATCH|DELETE)|(^|[[:space:]])(-d|--data[a-z-]*|--json)([[:space:]=]|$)" \
   && grep -Eqi -- "$gate_var" <<<"$cmd"; then
-  deny "AGENT_AUTOMERGE and AGENT_GATE_MODE are the user's to change. Pause with 'agent-automerge pause'; the user resumes."
+  deny "AGENT_AUTOMERGE and AGENT_GATE_MODEL are the user's to change. Pause with 'agent-automerge pause'; the user resumes."
 fi
 
 if has "${git_re}.*(--no-verify|core\.hooksPath)|${git_re}commit([[:space:]]+[^;&|]*)?[[:space:]]-n([[:space:]]|$)"; then

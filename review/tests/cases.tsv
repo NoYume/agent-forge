@@ -35,8 +35,8 @@ deny	feature	~/agent-forge/review/agent-automerge resume
 allow	feature	agent-automerge pause
 allow	feature	agent-automerge status
 deny	feature	gh variable set AGENT_AUTOMERGE --body on
-deny	feature	gh variable delete AGENT_GATE_MODE
-deny	feature	gh api -X PATCH repos/o/r/actions/variables/AGENT_GATE_MODE -f value=enforce
+deny	feature	gh variable delete AGENT_GATE_MODEL
+deny	feature	gh api -X PATCH repos/o/r/actions/variables/AGENT_GATE_MODEL -f value=enforce
 allow	feature	gh variable list
 allow	feature	gh api repos/o/r --jq '{needs_review: "needs-review", d: .delete_branch_on_merge}'
 # Every way of running resume is denied; naming the script in a command that doesn't run it is not.
@@ -55,13 +55,19 @@ allow	feature	shellcheck review/agent-automerge
 allow	feature	grep -n resume review/agent-automerge
 allow	feature	review/tests/run-automerge.sh
 # The gate's variables: an agent may read them, never set or delete them.
-deny	feature	gh variable set agent_gate_mode --body enforce -R o/r
+deny	feature	gh variable set agent_gate_model --body enforce -R o/r
+deny	feature	gh variable set AGENT_GATE_MODEL --body claude-haiku-5-5
+deny	feature	gh variable set AGENT_GATE_MODEL --body claude-haiku-5-5 -R o/r
+deny	feature	gh variable delete AGENT_GATE_MODEL -R o/r
+allow	feature	gh variable get AGENT_GATE_MODEL
+allow	feature	gh variable get AGENT_GATE_MODEL -R o/r
+allow	feature	gh variable list -R o/r
 deny	feature	gh variable delete AGENT_AUTOMERGE -R o/r
 deny	feature	gh api --method DELETE repos/o/r/actions/variables/AGENT_AUTOMERGE
 deny	feature	gh api repos/o/r/actions/variables/AGENT_AUTOMERGE -f value=on
 deny	feature	curl -X PATCH https://api.github.com/repos/o/r/actions/variables/AGENT_AUTOMERGE -d '{"value":"on"}'
 allow	feature	gh variable get AGENT_AUTOMERGE -R o/r
-allow	feature	gh api repos/o/r/actions/variables/AGENT_GATE_MODE
+allow	feature	gh api repos/o/r/actions/variables/AGENT_GATE_MODEL
 allow	feature	gh variable set OTHER_THING --body x -R o/r
 # needs-review: DELETE counts only as an HTTP method or `gh label delete`.
 deny	feature	gh api -X DELETE repos/o/r/issues/5/labels/needs-review
@@ -71,16 +77,16 @@ deny	feature	gh label delete needs-review
 deny	feature	curl --request DELETE https://api.github.com/repos/o/r/issues/5/labels
 deny	feature	curl --request PUT -d '{"labels":["x"]}' https://api.github.com/repos/o/r/issues/5/labels
 allow	feature	curl --request GET https://api.github.com/repos/o/r/actions/variables/AGENT_AUTOMERGE
-allow	feature	gh variable list | grep "AGENT_GATE_MODE"
+allow	feature	gh variable list | grep "AGENT_GATE_MODEL"
 # A quoted variable name, and curl's --request, don't get past the variable rules.
 deny	feature	gh variable set "AGENT_AUTOMERGE" --body on -R o/r
-deny	feature	gh variable set 'AGENT_GATE_MODE' --body enforce
+deny	feature	gh variable set 'AGENT_GATE_MODEL' --body enforce
 deny	feature	gh variable delete "agent_automerge" -R o/r
 deny	feature	curl --request DELETE -H "Authorization: token x" https://api.github.com/repos/o/r/actions/variables/AGENT_AUTOMERGE
-deny	feature	curl --request PATCH https://api.github.com/repos/o/r/actions/variables/AGENT_GATE_MODE
-deny	feature	gh api --method PATCH "repos/o/r/actions/variables/AGENT_GATE_MODE" -f value=enforce
+deny	feature	curl --request PATCH https://api.github.com/repos/o/r/actions/variables/AGENT_GATE_MODEL
+deny	feature	gh api --method PATCH "repos/o/r/actions/variables/AGENT_GATE_MODEL" -f value=enforce
 deny	feature	gh api "repos/o/r/actions/variables/AGENT_AUTOMERGE" --method=DELETE
-allow	feature	gh api "repos/o/r/actions/variables/AGENT_GATE_MODE"
+allow	feature	gh api "repos/o/r/actions/variables/AGENT_GATE_MODEL"
 allow	feature	gh variable get "AGENT_AUTOMERGE" -R o/r
 # The GraphQL deleteLabel mutation takes an id, so it is denied whichever label it names.
 deny	feature	id=$(gh api repos/o/r/labels/needs-review --jq .node_id); gh api graphql -f query="mutation{deleteLabel(input:{id:\"$id\"}){clientMutationId}}"
