@@ -5,8 +5,9 @@
 #   gate-replay <owner/repo> [--limit N] [--classify <model>]
 #
 #   --limit N           how many merged PRs, newest first (default 50)
-#   --classify <model>  ask the classifier, like the live gate does; without it the
-#                       classifier is skipped and answers "no"
+#   --classify <model>  ask the classifier through agent-gate/classify, like the live gate does,
+#                       with your Claude Code login; without it the classifier is skipped and
+#                       answers "no"
 #
 # Reads from GitHub only. Every PR is judged as if it were new and unlabelled, with proof
 # assumed: old PRs have no proof sections, so the "proof" column says what the real body had.
@@ -33,7 +34,6 @@ done
 [[ $repo =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "usage: gate-replay <owner/repo> [--limit N] [--classify <model>]"
 [[ $limit =~ ^[1-9][0-9]*$ ]] || die "--limit must be a positive number"
 for tool in gh jq; do command -v "$tool" >/dev/null || die "$tool is not installed"; done
-[[ -z $model ]] || command -v claude >/dev/null || die "claude is not installed"
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -41,7 +41,6 @@ trap 'rm -rf "$tmp"' EXIT
 # The proof body from the test runner's defaults.
 stock_body=$'## Verification\nRan the tests.\nLevel: unit\n\n## How to undo\nRevert the commit.\n'
 max_input=200000
-call_timeout=${GATE_REPLAY_TIMEOUT:-120}  # seconds per model call; the variable is for testing
 
 default_branch=$(gh api "repos/$repo" --jq .default_branch) || die "can't read $repo from GitHub"
 [[ -n $default_branch ]] || die "$repo has no default branch"
@@ -66,47 +65,16 @@ cell() { tr '\r\n|' '  /' | sed -e 's/  */ /g' -e 's/^ //' -e 's/ $//'; }
 
 # The model's answer as {"answer", "reason"} on stdout. Anything wrong is answer "error".
 classify() {
-  local paths=$1 input out call watchdog rc
+  local paths=$1 input
   input=$(jq -r -f "$GATE/classify-input.jq" --argjson paths "$paths" "$tmp/files.json") || { error_answer "can't build the classifier input"; return; }
   if (( $(printf '%s' "$input" | jq -R -s 'length') > max_input )); then
     error_answer "diff too large to classify"; return
   fi
-  # Run from an empty folder with no user or project settings, hooks, plugins, skills, MCP
-  # servers or CLAUDE.md files, and no tools, so only the prompt reaches the model.
-  { cat "$GATE/classify-prompt.md"; printf '%s\n' "$input"; } >"$tmp/prompt.txt"
-  # macOS has no timeout command, so a background watchdog kills a call that runs too long.
-  rm -f "$tmp/timed-out"
-  ( cd "$tmp/empty" && export CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 &&
-    exec claude -p --model "$model" --tools "" --disallowedTools "mcp__*" \
-      --setting-sources project --strict-mcp-config --disable-slash-commands \
-      --no-session-persistence --output-format json \
-      --json-schema "$(cat "$GATE/classify-schema.json")" <"$tmp/prompt.txt" >"$tmp/claude-out" 2>"$tmp/claude-err" ) &
-  call=$!
-  # The watchdog stops its own sleep when it is told to quit, so no sleep outlives the call.
-  ( trap 'kill "$nap" 2>/dev/null; exit 0' TERM
-    sleep "$call_timeout" & nap=$!
-    if wait "$nap"; then : >"$tmp/timed-out"; kill "$call" 2>/dev/null; fi ) >/dev/null 2>&1 &
-  watchdog=$!
-  rc=0
-  wait "$call" || rc=$?
-  kill "$watchdog" 2>/dev/null || true
-  wait "$watchdog" 2>/dev/null || true
-  if [[ -e $tmp/timed-out ]]; then
-    error_answer "classifier timed out"; return
-  fi
-  if (( rc != 0 )); then
-    error_answer "the model call failed: $(head -n 1 "$tmp/claude-err")"; return
-  fi
-  out=$(cat "$tmp/claude-out")
-  jq -c -e '
-    select(.is_error != true and (.structured_output | type) == "object")
-    | .structured_output
-    | select((.answer | IN("yes", "no", "unsure")) and (.reason | type) == "string")
-    | {answer, reason}' <<<"$out" 2>/dev/null || error_answer "no usable answer in the model output"
+  printf '%s\n' "$input" >"$tmp/input.md"
+  "$GATE/classify" "$tmp/input.md" "$model"
 }
 error_answer() { jq -c -n --arg r "$1" '{answer: "error", reason: $r}'; }
 
-mkdir "$tmp/empty"
 rows=$tmp/rows.md
 : >"$rows"
 total=0 held=0 auto=0 flagged=0 blocked=0 noproof=0

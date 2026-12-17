@@ -1,0 +1,420 @@
+#!/usr/bin/env bash
+# Tests for review/agent-repo-setup: the gate files, the awaiting-owner label and --update.
+# Nothing here talks to GitHub or the network. Each case is a temp git repo whose origin is a
+# local bare repo with github.com/NoYume/ in its path, so the script treats it as the owner's.
+# gh is the stub in setup-cases/bin, and HOME and TMPDIR are temp folders. The templates come
+# from a small fake repository with two commits (an old and a current version), so the tests
+# don't depend on how much history this checkout has. SETUP picks the script under test.
+set -euo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+script=${SETUP:-$here/../agent-repo-setup}
+stub=$here/setup-cases/bin
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com
+export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+unset STUB_FAIL AGENT_REPO_TEMPLATES
+
+fail=0; n=0
+bad() { fail=$((fail + 1)); printf 'FAIL  %s\n' "$1"; }
+check() { local name=$1; shift; n=$((n + 1)); "$@" >/dev/null 2>&1 || bad "$name"; }
+check_not() { local name=$1; shift; n=$((n + 1)); if "$@" >/dev/null 2>&1; then bad "$name"; fi; }
+want_rc() { n=$((n + 1)); (( rc == $2 )) || bad "$1: exit $rc, want $2  $(head -c 300 "$c/err" 2>/dev/null | tr '\n' ' ')"; }
+
+# --- The fake template repository: v1 is the old version, v2 the current one.
+tpl_repo=$tmp/tpl
+tpl=$tpl_repo/review/templates/agent-repo
+put() { mkdir -p "$(dirname "$1")"; printf '%s\n' "$2" >"$1"; }
+git init -q -b main "$tpl_repo"
+put "$tpl/.github/workflows/review.yml" 'review workflow'
+put "$tpl/.github/workflows/risk-gate.yml" 'gate workflow v1'
+put "$tpl/.github/risk-paths" '# paths'
+put "$tpl/.github/agent-gate/gate.jq" 'rules v1'
+put "$tpl/.github/agent-gate/run" 'echo run v1'
+chmod 755 "$tpl/.github/agent-gate/run"
+git -C "$tpl_repo" add -A
+git -C "$tpl_repo" commit -q -m v1
+v1=$(git -C "$tpl_repo" rev-parse HEAD)
+put "$tpl/.github/workflows/risk-gate.yml" 'gate workflow v2'
+put "$tpl/.github/workflows/digest.yml" 'digest workflow'
+put "$tpl/.github/agent-gate/gate.jq" 'rules v2'
+put "$tpl/.github/agent-gate/run" 'echo run v2'
+put "$tpl/.github/agent-gate/digest" 'echo digest'
+chmod 755 "$tpl/.github/agent-gate/digest"
+git -C "$tpl_repo" add -A
+git -C "$tpl_repo" commit -q -m v2
+ln -s "$tpl" "$tmp/link"            # the live setup reaches the templates through a link too
+cp -R "$tpl" "$tmp/plain"           # a copy with no git history
+
+branch=agent/chore/agent-gate-update
+title='chore(ci): update the agent gate files'
+update_cmd='~/agent-forge/review/agent-repo-setup --update'
+
+# new_repo <old|current|none>: a clone ($w) with main and dev on the same commit, an origin
+# ($bare), and the stub's files in a case folder ($c). "none" has no gate at all.
+new_repo() {
+  c=$(mktemp -d "$tmp/case.XXXXXX")
+  mkdir -p "$c/home" "$c/tmp" "$c/remote/github.com/NoYume"
+  bare=$c/remote/github.com/NoYume/stub.git
+  w=$c/work
+  git init -q --bare -b main "$bare"
+  git init -q -b main "$w"
+  git -C "$w" remote add origin "$bare"
+  put "$w/README.md" hi
+  case $1 in
+    old) git -C "$tpl_repo" archive "$v1" review/templates/agent-repo | tar -x -C "$w" --strip-components=3 ;;
+    current) cp -R "$tpl/." "$w/" ;;
+  esac
+  git -C "$w" add -A
+  git -C "$w" commit -q -m init
+  git -C "$w" branch dev
+  git -C "$w" push -q origin main dev
+  git -C "$w" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+  : >"$c/log"
+  printf 'needs-review\napproved\nawaiting-owner\n' >"$c/labels.txt"
+  if [[ $1 == none ]]; then : >"$c/gate_branches.txt"; else printf 'main\ndev\n' >"$c/gate_branches.txt"; fi
+}
+# dev_commit <message> <command...>: run the command on dev, commit and push it.
+dev_commit() {
+  local msg=$1; shift
+  git -C "$w" checkout -q dev
+  (cd "$w" && "$@")
+  git -C "$w" add -A
+  git -C "$w" commit -q -m "$msg"
+  git -C "$w" push -q origin dev
+  git -C "$w" checkout -q main
+}
+# su <args...>: run the script in the clone. TPL picks the template folder, STUB_FAIL a failing call.
+su() {
+  rc=0
+  (cd "$w" && env HOME="$c/home" TMPDIR="$c/tmp" PATH="$stub:$PATH" STUB_DIR="$c" STUB_FAIL="${STUB_FAIL:-}" \
+    AGENT_REPO_TEMPLATES="${TPL:-$tmp/link}" "$script" "$@") >"$c/out" 2>"$c/err" || rc=$?
+}
+logged() { grep -Fq -- "$1" "$c/log"; }
+writes() { grep -cE '^(pr create|pr edit|label create|api -X|secret set|repo edit)' "$c/log" || true; }
+show() { git -C "$bare" show "$branch:$1" 2>/dev/null; }
+mode_of() { git -C "$bare" ls-tree -r "$branch" | awk -v p="$1" '$4 == p {print $1}'; }
+branch_exists() { git -C "$bare" rev-parse -q --verify "refs/heads/$branch"; }
+worktrees() { git -C "$w" worktree list | wc -l | tr -d ' '; }
+body_has() { grep -Fxq -- "$1" "$2"; }
+section() { awk -v h="## $2" '/^## /{s = ($0 == h)} s' "$1"; }   # section <body> <heading>
+section_has() { section "$1" "$2" | grep -Fxq -- "$3"; }
+same_as_template() { cmp -s <(show "$1") "$tpl/$1"; }
+
+# --- Up to date: the session hook is silent, --update says so and calls nothing.
+new_repo current
+su --session; want_rc "up to date: session" 0
+check "up to date: session prints nothing" test ! -s "$c/out"
+check "up to date: session makes no gh call" test ! -s "$c/log"
+su --update; want_rc "up to date: update" 0
+check "up to date: update says so" grep -qi 'up to date' "$c/out"
+check "up to date: update calls no gh" test ! -s "$c/log"
+check_not "up to date: no branch pushed" branch_exists
+check "up to date: no worktree left" test "$(worktrees)" -eq 1
+su --update --dry-run; want_rc "up to date: update --dry-run" 0
+check "up to date: dry run says so" grep -qi 'up to date' "$c/out"
+su --help; want_rc "help" 0
+check "help: starts with the usage comment" test "$(head -n 1 "$c/out")" = '# agent-repo-setup: puts a GitHub repo you own (or your fork) on the Agent PR workflow in'
+check "help: ends with the comment, not the code after it" bash -c 'tail -n 1 "$1" | grep -q "^# and the Claude GitHub App" && ! grep -q "set -uo" "$1"' _ "$c/out"
+su --check; want_rc "up to date: check" 0
+check "up to date: check lists no gate gap" bash -c '! grep -qi "gate files" "$1"' _ "$c/out"
+check "up to date: the repo is not listed as missing anything" grep -q 'fully set up' "$c/out"
+
+# --- An old, unedited version: session names the command, --update opens the PR.
+new_repo old
+su --session; want_rc "old: session" 0
+check "old: session prints one line" test "$(wc -l <"$c/out" | tr -d ' ')" -eq 1
+check "old: session says the gate files are out of date" grep -q 'gate files out of date' "$c/out"
+check "old: session names the command" grep -qF "$update_cmd" "$c/out"
+check "old: session makes no gh call" test ! -s "$c/log"
+su --check; want_rc "old: check" 1
+check "old: check says the gate files are out of date" grep -q 'gate files out of date' "$c/out"
+: >"$c/log"
+su --update; want_rc "old: update" 0
+check "old: the branch was pushed" branch_exists
+check "old: a PR was opened into dev" logged "pr create"
+check "old: the PR is based on dev" logged "--base dev"
+check "old: the PR is from the update branch" logged "--head $branch"
+check "old: the PR carries needs-review" logged "--label needs-review"
+check "old: the PR has the commit title" logged "--title $title"
+check "old: the body goes in as a file" logged "--body-file"
+check "old: the PR link is printed last" test "$(tail -n 1 "$c/out")" = "https://github.com/NoYume/stub/pull/1"
+check "old: the commit is the title" test "$(git -C "$bare" log -1 --format=%s "$branch" 2>/dev/null)" = "$title"
+check "old: the commit is one step above dev" test "$(git -C "$bare" rev-parse "$branch^" 2>/dev/null)" = "$(git -C "$bare" rev-parse dev)"
+check "old: risk-gate.yml is the template's" same_as_template .github/workflows/risk-gate.yml
+check "old: gate.jq is the template's" same_as_template .github/agent-gate/gate.jq
+check "old: run is the template's" same_as_template .github/agent-gate/run
+check "old: run is still executable" test "$(mode_of .github/agent-gate/run)" = 100755
+check "old: the new digest script is executable" test "$(mode_of .github/agent-gate/digest)" = 100755
+check "old: gate.jq stays a plain file" test "$(mode_of .github/agent-gate/gate.jq)" = 100644
+check "old: digest.yml was added" same_as_template .github/workflows/digest.yml
+check "old: risk-paths is as dev had it" test "$(show .github/risk-paths)" = "$(git -C "$bare" show dev:.github/risk-paths)"
+check "old: the README is untouched" test "$(show README.md)" = hi
+check "old: no worktree left" test "$(worktrees)" -eq 1
+check "old: no temp folder left" test -z "$(ls -A "$c/tmp")"
+check_not "old: no local update branch left" git -C "$w" rev-parse -q --verify "refs/heads/$branch"
+check "old: the body has no edited-files section" bash -c '! grep -q "Edited in this repo" "$1"' _ "$c/body.create"
+check "old: the body has a Verification section" body_has '## Verification' "$c/body.create"
+check "old: the body says Level: ci" body_has 'Level: ci' "$c/body.create"
+check "old: the body has a How to undo section" body_has '## How to undo' "$c/body.create"
+check "old: the body lists the files it changes" section_has "$c/body.create" 'Changed' '- .github/workflows/risk-gate.yml'
+check "old: the body lists the files it adds" section_has "$c/body.create" 'Added' '- .github/workflows/digest.yml'
+check "old: the body ends with the undo section" bash -c 'tail -n 1 "$1" | grep -qi revert' _ "$c/body.create"
+# Once the PR is merged the repo is current, and a second run does nothing.
+git -C "$w" fetch -q origin 2>/dev/null || true
+git -C "$w" push -q origin "refs/remotes/origin/$branch:refs/heads/dev" 2>/dev/null || true
+git -C "$w" fetch -q origin 2>/dev/null || true
+: >"$c/log"
+su --update; want_rc "old: update after the merge" 0
+check "old: after the merge it says up to date" grep -qi 'up to date' "$c/out"
+check "old: after the merge no gh call" test ! -s "$c/log"
+
+# --- A file edited in this repo is listed; an old version of the template is not.
+new_repo old
+dev_commit edit bash -c 'echo "local tweak" >>.github/workflows/risk-gate.yml'
+su --update; want_rc "edited: update" 0
+check "edited: the body has the edited-files section" body_has '## Edited in this repo' "$c/body.create"
+check "edited: the edited file is listed" section_has "$c/body.create" 'Edited in this repo' '- .github/workflows/risk-gate.yml'
+check_not "edited: a file with an old template version is not listed as edited" section_has "$c/body.create" 'Edited in this repo' '- .github/agent-gate/gate.jq'
+check "edited: the file is still replaced" same_as_template .github/workflows/risk-gate.yml
+check "edited: the body keeps the proof sections" body_has '## How to undo' "$c/body.create"
+
+# --- A file whose old version is in the template history is not edited, even two versions back.
+new_repo current
+dev_commit "back to v1" bash -c 'git -C "'"$tpl_repo"'" show "'"$v1"':review/templates/agent-repo/.github/workflows/risk-gate.yml" >.github/workflows/risk-gate.yml'
+su --update; want_rc "old version: update" 0
+check "old version: not listed as edited" bash -c '! grep -q "Edited in this repo" "$1"' _ "$c/body.create"
+check "old version: replaced" same_as_template .github/workflows/risk-gate.yml
+
+# --- A stale file in .github/agent-gate/ is removed and listed.
+new_repo current
+dev_commit "stale file" put "$w/.github/agent-gate/old-helper" 'gone'
+su --session
+check "stale: session says out of date" grep -q 'gate files out of date' "$c/out"
+su --update; want_rc "stale: update" 0
+check "stale: the file is gone from the branch" bash -c '! git -C "$1" cat-file -e "$2:.github/agent-gate/old-helper"' _ "$bare" "$branch"
+check "stale: the body has a Removed section" body_has '## Removed' "$c/body.create"
+check "stale: the removed file is listed under Removed" section_has "$c/body.create" 'Removed' '- .github/agent-gate/old-helper'
+check "stale: the branch mirrors the template folder" test "$(git -C "$bare" ls-tree -r --name-only "$branch" .github/agent-gate | wc -l | tr -d ' ')" -eq 3
+check "stale: a removed file is not called edited" bash -c '! grep -q "Edited in this repo" "$1"' _ "$c/body.create"
+
+# --- A missing digest.yml is added.
+new_repo current
+dev_commit "no digest" git rm -q .github/workflows/digest.yml
+su --session
+check "missing digest: session says out of date" grep -q 'gate files out of date' "$c/out"
+su --update; want_rc "missing digest: update" 0
+check "missing digest: digest.yml is back" same_as_template .github/workflows/digest.yml
+check "missing digest: listed under Added" section_has "$c/body.create" 'Added' '- .github/workflows/digest.yml'
+
+# --- Only the executable bit differs: still out of date, and the PR sets it right.
+new_repo current
+dev_commit "run lost its bit" bash -c 'chmod -x .github/agent-gate/run'
+check "exec bit: dev has run as 100644" test "$(git -C "$bare" ls-tree -r dev | awk '$4 == ".github/agent-gate/run" {print $1}')" = 100644
+su --session
+check "exec bit: session says out of date" grep -q 'gate files out of date' "$c/out"
+su --update; want_rc "exec bit: update" 0
+check "exec bit: run is executable on the branch" test "$(mode_of .github/agent-gate/run)" = 100755
+check "exec bit: not called edited" bash -c '! grep -q "Edited in this repo" "$1"' _ "$c/body.create"
+
+# --- risk-paths is the repo's own and is never touched, even when it differs from the template.
+new_repo old
+dev_commit "own paths" bash -c 'echo "^worker/" >>.github/risk-paths'
+su --update; want_rc "risk-paths: update" 0
+check "risk-paths: unchanged on the branch" test "$(show .github/risk-paths)" = "$(git -C "$bare" show dev:.github/risk-paths)"
+check_not "risk-paths: not listed in the body" body_has '- .github/risk-paths' "$c/body.create"
+new_repo current
+dev_commit "own paths" bash -c 'echo "^worker/" >>.github/risk-paths'
+su --session
+check "risk-paths: a different file is not out of date" test ! -s "$c/out"
+
+# --- --update --dry-run prints the PR and changes nothing.
+new_repo old
+dev_commit edit bash -c 'echo "local tweak" >>.github/workflows/risk-gate.yml'
+dev_commit "stale file" put "$w/.github/agent-gate/old-helper" 'gone'
+before=$(git -C "$bare" for-each-ref --format='%(refname) %(objectname)' | sort)
+head_before=$(git -C "$w" rev-parse HEAD)
+: >"$c/log"
+su --update --dry-run; want_rc "dry run: update" 0
+check "dry run: no write reached gh" test "$(writes)" -eq 0
+check "dry run: no branch pushed" test "$(git -C "$bare" for-each-ref --format='%(refname) %(objectname)' | sort)" = "$before"
+check "dry run: no worktree left" test "$(worktrees)" -eq 1
+check "dry run: no temp folder left" test -z "$(ls -A "$c/tmp")"
+check_not "dry run: no local update branch" git -C "$w" rev-parse -q --verify "refs/heads/$branch"
+check "dry run: HEAD did not move" test "$(git -C "$w" rev-parse HEAD)" = "$head_before"
+check "dry run: the title is printed" grep -qF "$title" "$c/out"
+check "dry run: changed files are printed" grep -qF '.github/workflows/risk-gate.yml' "$c/out"
+check "dry run: added files are printed" grep -qF '.github/workflows/digest.yml' "$c/out"
+check "dry run: the edited list is printed" grep -qF 'Edited in this repo' "$c/out"
+check "dry run: the removed list is printed" grep -qF '.github/agent-gate/old-helper' "$c/out"
+check "dry run: the proof sections are printed" grep -qF '## How to undo' "$c/out"
+check "dry run: it says nothing was changed" grep -Fxq 'Dry run: nothing changed.' "$c/out"
+check "dry run: no PR call at all" bash -c '! grep -qE "^pr (create|edit)" "$1"' _ "$c/log"
+
+# --- An update PR that is already open is reused: push, refresh the body, no second PR.
+new_repo old
+printf 'https://github.com/NoYume/stub/pull/7\n' >"$c/open_pr.txt"
+su --update; want_rc "reuse: update" 0
+check "reuse: the branch was pushed" branch_exists
+check "reuse: the body of PR 7 was refreshed" logged "pr edit https://github.com/NoYume/stub/pull/7"
+check "reuse: the body goes in as a file" test -s "$c/body.edit"
+check "reuse: no second PR" bash -c '! grep -q "^pr create" "$1"' _ "$c/log"
+check "reuse: the existing link is printed last" test "$(tail -n 1 "$c/out")" = "https://github.com/NoYume/stub/pull/7"
+# A branch that has moved on since the last run (another commit on it) is replaced, not merged.
+stray=$(git -C "$w" commit-tree -p origin/dev -m stray 'origin/dev^{tree}')
+git -C "$w" push -q -f origin "$stray:refs/heads/$branch"
+git -C "$w" fetch -q origin
+su --update; want_rc "reuse: update again" 0
+check "reuse: the stray commit is gone" test "$(git -C "$bare" rev-parse "$branch" 2>/dev/null)" != "$stray"
+check "reuse: the branch is one step above dev again" test "$(git -C "$bare" rev-parse "$branch^" 2>/dev/null)" = "$(git -C "$bare" rev-parse dev)"
+# A run that finds no such branch on GitHub works even when an old tracking ref is still local.
+git -C "$bare" update-ref -d "refs/heads/$branch"
+su --update; want_rc "reuse: update with a stale tracking ref" 0
+check "reuse: the branch is back" branch_exists
+
+# --- A repo with no gate: say so, exit 1, call nothing that writes.
+new_repo none
+su --update; want_rc "no gate: update" 1
+check "no gate: tells you to run plain setup" grep -qF 'agent-repo-setup' "$c/out"
+check "no gate: no write" test "$(writes)" -eq 0
+check_not "no gate: no branch" branch_exists
+su --session; want_rc "no gate: session" 0
+check "no gate: session does not call it out of date" bash -c '! grep -q "gate files out of date" "$1"' _ "$c/out"
+su --check
+check "no gate: check does not call it out of date" bash -c '! grep -q "gate files out of date" "$1"' _ "$c/out"
+
+# --- A repo with no dev branch cannot take an update PR.
+new_repo old
+git -C "$bare" branch -q -D dev
+git -C "$w" update-ref -d refs/remotes/origin/dev
+su --update; want_rc "no dev: update" 1
+check "no dev: tells you to run plain setup" grep -qF 'agent-repo-setup' "$c/out"
+check "no dev: no write" test "$(writes)" -eq 0
+# The session hook prints one line: when setup is incomplete (no dev) that line alone, even with old gate files.
+su --session; want_rc "no dev: session" 0
+check "no dev: session prints one line" test "$(wc -l <"$c/out" | tr -d ' ')" -eq 1
+check "no dev: session says setup is incomplete" grep -q 'setup is incomplete' "$c/out"
+check "no dev: session leaves the gate files line out" bash -c '! grep -qi "gate files" "$1"' _ "$c/out"
+
+# --- A repo that isn't the owner's is left alone.
+new_repo old
+git -C "$w" remote set-url origin "$c/remote/github.com/someone-else/stub.git"
+su --update; want_rc "other owner: update" 1
+check "other owner: no write" test "$(writes)" -eq 0
+su --session; want_rc "other owner: session" 0
+check "other owner: session is silent" test ! -s "$c/out"
+
+# --- The session hook is local: with the origin gone it still answers, and it calls no gh.
+new_repo old
+mv "$c/remote" "$c/remote.gone"
+su --session; want_rc "offline: session" 0
+check "offline: session still says out of date" grep -q 'gate files out of date' "$c/out"
+check "offline: session made no gh call" test ! -s "$c/log"
+
+# --- A failing step: non-zero, says which step, and leaves no worktree, temp folder or PR.
+new_repo old
+cat >"$bare/hooks/pre-receive" <<'HOOK'
+#!/bin/sh
+echo "rejected by the test" >&2
+exit 1
+HOOK
+chmod +x "$bare/hooks/pre-receive"
+su --update; n=$((n + 1)); (( rc != 0 )) || bad "failed push: exit 0, want non-zero"
+check "failed push: says the push failed" grep -qF -- '--update: git push failed' "$c/err"
+check "failed push: no PR was opened" bash -c '! grep -q "^pr create" "$1"' _ "$c/log"
+check "failed push: no worktree left" test "$(worktrees)" -eq 1
+check "failed push: no temp folder left" test -z "$(ls -A "$c/tmp")"
+check_not "failed push: no local update branch" git -C "$w" rev-parse -q --verify "refs/heads/$branch"
+rm "$bare/hooks/pre-receive"
+STUB_FAIL='pr create' su --update; n=$((n + 1)); (( rc != 0 )) || bad "failed pr create: exit 0, want non-zero"
+check "failed pr create: says which step" grep -qi 'pr create\|open the PR' "$c/err"
+check "failed pr create: says the branch is already pushed" grep -qF "$branch is already pushed" "$c/err"
+check "failed pr create: says running --update again opens the PR" grep -qF "$update_cmd again" "$c/err"
+check "failed pr create: the branch is on origin" branch_exists
+check "failed pr create: no worktree left" test "$(worktrees)" -eq 1
+check "failed pr create: no temp folder left" test -z "$(ls -A "$c/tmp")"
+git -C "$bare" update-ref -d "refs/heads/$branch"
+STUB_FAIL='pr list' su --update; n=$((n + 1)); (( rc != 0 )) || bad "failed pr list: exit 0, want non-zero"
+check_not "failed pr list: nothing was pushed" branch_exists
+STUB_FAIL='pr list' su --update --dry-run; n=$((n + 1)); (( rc != 0 )) || bad "failed pr list, dry run: exit 0, want non-zero"
+
+# --- The template history can't be read: every replaced file is listed, with a note.
+new_repo old
+TPL=$tmp/plain su --update --dry-run; want_rc "no history: dry run" 0
+check "no history: the edited list is printed" grep -qF 'Edited in this repo' "$c/out"
+check "no history: a replaced file is listed" grep -qF -- '- .github/workflows/risk-gate.yml' "$c/out"
+check "no history: says the history couldn't be checked" grep -qi "history couldn't be checked\|history could not be checked" "$c/out"
+TPL=$tmp/plain su --update; want_rc "no history: update" 0
+check "no history: the note is in the PR body" grep -qi "history couldn't be checked\|history could not be checked" "$c/body.create"
+check "no history: a replaced file is listed in the PR body" section_has "$c/body.create" 'Edited in this repo' '- .github/workflows/risk-gate.yml'
+
+# --- The templates can't be read: nothing is reported as up to date.
+new_repo current
+TPL=$tmp/nowhere su --update; n=$((n + 1)); (( rc != 0 )) || bad "no templates: update exit 0, want non-zero"
+check "no templates: update does not say up to date" bash -c '! grep -qi "up to date" "$1"' _ "$c/out"
+TPL=$tmp/nowhere su --session; want_rc "no templates: session" 0
+check "no templates: session prints one line" test "$(wc -l <"$c/out" | tr -d ' ')" -eq 1
+check "no templates: session says the gate files were not compared" grep -q 'gate files in this repo could not be compared with the templates' "$c/out"
+check "no templates: session names the check command" grep -qF '~/agent-forge/review/agent-repo-setup --check' "$c/out"
+check "no templates: session makes no gh call" test ! -s "$c/log"
+# An incomplete template folder (no digest.yml) is the same case.
+rm -rf "$tmp/partial"; cp -R "$tpl" "$tmp/partial"; rm "$tmp/partial/.github/workflows/digest.yml"
+TPL=$tmp/partial su --session
+check "partial templates: session says the gate files were not compared" grep -q 'gate files in this repo could not be compared with the templates' "$c/out"
+# A repo with no gate says nothing about gate files even when the templates can't be read
+# (the usual "setup is incomplete" line is still there).
+new_repo none
+TPL=$tmp/nowhere su --session; want_rc "no templates, no gate: session" 0
+check "no templates, no gate: says setup is incomplete" grep -q 'setup is incomplete' "$c/out"
+check "no templates, no gate: no line about the gate files" bash -c '! grep -qi "gate files" "$1"' _ "$c/out"
+# With readable templates and an up-to-date repo the session is still silent.
+new_repo current
+su --session
+check "templates readable, up to date: session is silent" test ! -s "$c/out"
+new_repo current
+TPL=$tmp/nowhere su --check; n=$((n + 1)); (( rc != 0 )) || bad "no templates: check exit 0, want non-zero"
+
+# --- A plain run on an out-of-date repo: label created, says to run --update, not finished, no PR.
+new_repo old
+printf 'needs-review\napproved\n' >"$c/labels.txt"
+su; want_rc "setup, old: run" 1
+check "setup, old: awaiting-owner label created" logged 'label create awaiting-owner -R NoYume/stub --color FBCA04 --description Flagged by the gate, waiting for the owner'"'"'s sign-off --force'
+check "setup, old: says the gate files are out of date" grep -qi 'gate files out of date' "$c/out"
+check "setup, old: names the update command" grep -qF "$update_cmd" "$c/out"
+check "setup, old: opens no update PR" bash -c '! grep -q "^pr create" "$1"' _ "$c/log"
+check_not "setup, old: no update branch" branch_exists
+
+# --- A plain run on a current repo is finished, and still adds the label.
+new_repo current
+printf 'needs-review\napproved\n' >"$c/labels.txt"
+su; want_rc "setup, current: run" 0
+check "setup, current: awaiting-owner label created" logged 'label create awaiting-owner'
+check "setup, current: finished" grep -q 'is set up for the Agent PR workflow' "$c/out"
+printf 'needs-review\napproved\nawaiting-owner\n' >"$c/labels.txt"; : >"$c/log"
+su; want_rc "setup, label there: run" 0
+check_not "setup, label there: not created again" logged 'label create awaiting-owner'
+
+# --- A plain run on a repo without the workflows opens the setup PR with the gate files and proof.
+new_repo none
+printf 'needs-review\napproved\n' >"$c/labels.txt"
+su; want_rc "setup PR: run" 1
+sbranch=agent/chore/agent-pr-setup
+smode() { git -C "$bare" ls-tree -r "$sbranch" | awk -v p="$1" '$4 == p {print $1}'; }
+check "setup PR: a PR was created" logged "pr create"
+check "setup PR: the body goes in as a file" logged "--body-file"
+check "setup PR: the branch has digest.yml" test "$(smode .github/workflows/digest.yml)" = 100644
+check "setup PR: the branch has the gate scripts" test "$(smode .github/agent-gate/gate.jq)" = 100644
+check "setup PR: run is executable" test "$(smode .github/agent-gate/run)" = 100755
+check "setup PR: digest is executable" test "$(smode .github/agent-gate/digest)" = 100755
+check "setup PR: risk-paths is there" test "$(smode .github/risk-paths)" = 100644
+check "setup PR: the body has a Verification section" body_has '## Verification' "$c/body.create"
+check "setup PR: the body says Level: ci" body_has 'Level: ci' "$c/body.create"
+check "setup PR: the body has a How to undo section" body_has '## How to undo' "$c/body.create"
+check "setup PR: the label is made" logged 'label create awaiting-owner'
+check "setup PR: no temp folder left" test -z "$(ls -A "$c/tmp")"
+check "setup PR: no worktree left" test "$(worktrees)" -eq 1
+
+echo "$((n - fail)) of $n setup checks pass"
+(( fail == 0 ))

@@ -1,0 +1,5 @@
+{"tier": "owner", "pass": true,
+ "reasons": [{"code": "path", "detail": "touches review/x"}],
+ "signoff": "fresh",
+ "record": {"files": {"review/x": "s1 modified -"}, "reasons": ["path"]},
+ "classify_paths": ["review/x"], "labels": {"add": [], "remove": ["awaiting-owner"]}}

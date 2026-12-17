@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# A stand-in for mktemp in the agent-repo-setup tests. macOS mktemp ignores TMPDIR when it gets no
+# template, so the tests' "no temp folder left" checks would look in a folder nothing is written to.
+# With no arguments but -d this makes the folder under $TMPDIR; anything else goes to the real one.
+if [[ $# -eq 1 && $1 == -d ]]; then
+  exec /usr/bin/mktemp -d "${TMPDIR:-/tmp}/tmp.XXXXXXXXXX"
+fi
+exec /usr/bin/mktemp "$@"

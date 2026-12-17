@@ -7,6 +7,8 @@
 #   - The `approved` label is the user's sign-off: Claude never adds it, and never
 #     removes `needs-review` (risk-gate workflows read both).
 #   - No ruleset, branch protection or repo settings changes; no skipping git hooks.
+#   - `agent-automerge resume` and changes to the gate's variables (AGENT_AUTOMERGE,
+#     AGENT_GATE_MODE) are the user's; Claude may pause with `agent-automerge pause`.
 # Commits and pushes, in every repo (linked worktrees count as their main repo):
 #   - Claude commits on its own branches, never on main, master or dev. The first commit of
 #     a brand-new repo is the exception.
@@ -48,10 +50,15 @@ if has "$label_cmd"; then
   if has "(--add-label|--label|${w}-l|labels|${w}gh[[:space:]]+label)[^;&|]*${w}approved([^[:alnum:]_-]|$)"; then
     deny "The 'approved' label is the user's sign-off on a flagged PR. Leave it for the user."
   fi
-  if has 'needs-review' && has "--remove-label|[Dd][Ee][Ll][Ee][Tt][Ee]|${w}gh[[:space:]]+label[[:space:]]+edit|removeLabels|clearLabels"; then
+  # DELETE counts as an HTTP method or in `gh label delete`, not as a word inside a --jq filter.
+  if has 'needs-review' && has "--remove-label|(-X|--method|--request)[[:space:]=]*[Dd][Ee][Ll][Ee][Tt][Ee]|${w}gh[[:space:]]+label[[:space:]]+(delete|edit)|removeLabels|clearLabels"; then
     deny "Only the user clears 'needs-review'. Leave the label on and tell the user the PR is waiting for them."
   fi
-  if has "${w}gh[[:space:]]+api|${w}curl[[:space:]]" && has 'labels' && has '(-X|--method)[[:space:]=]*(PUT|DELETE)|removeLabels|clearLabels'; then
+  # The GraphQL mutation takes a label's id, so the command can't be checked for which label it is.
+  if has "${w}gh[[:space:]]+api|${w}curl[[:space:]]" && has 'deleteLabel'; then
+    deny "Deleting a label through GraphQL could remove 'needs-review'. Leave labels alone and tell the user."
+  fi
+  if has "${w}gh[[:space:]]+api|${w}curl[[:space:]]" && has 'labels' && has '(-X|--method|--request)[[:space:]=]*(PUT|DELETE)|removeLabels|clearLabels'; then
     deny "Replacing or deleting PR labels through the API could drop 'needs-review'. Add labels with 'gh pr edit <n> --add-label <name>'."
   fi
 fi
@@ -63,6 +70,22 @@ if has "${w}gh[[:space:]]+api" && has "$write_method"; then
   if has 'rulesets|/protection|repos/[^/[:space:]]+/[^/[:space:]]+/?([[:space:]\"'"'"']|$)'; then
     deny "Repo settings, rulesets and branch protection are the user's. Give the user the command instead."
   fi
+fi
+
+# agent-automerge: an agent may pause auto-merge, only the user resumes it. This denies running
+# `resume` (after the script's name and any flags, in one simple command), not naming the file.
+if has "${w}agent-automerge[\"']?([[:space:]]+-[^[:space:];&|]*)*[[:space:]]+[\"']?resume([^[:alnum:]_-]|$)"; then
+  deny "Only the user resumes auto-merge ('agent-automerge resume'). Pausing is allowed: 'agent-automerge pause'."
+fi
+# The gate's two repo variables are the user's to change. Reading them is fine. A variable's
+# name is not case-sensitive, so neither is this match.
+gate_var='AGENT_(AUTOMERGE|GATE_MODE)'
+if grep -Eqi -- "${w}gh[[:space:]]+variable[[:space:]]+(set|delete)([[:space:]][^;&|]*)?[[:space:]][\"']?${gate_var}[\"']?([^[:alnum:]_]|\$)" <<<"$cmd"; then
+  deny "AGENT_AUTOMERGE and AGENT_GATE_MODE are the user's to change. Pause with 'agent-automerge pause'; the user resumes."
+fi
+if has "${w}gh[[:space:]]+api|${w}curl[[:space:]]" && has "$write_method|(--request)[[:space:]=]*(POST|PUT|PATCH|DELETE)|(^|[[:space:]])(-d|--data[a-z-]*|--json)([[:space:]=]|$)" \
+  && grep -Eqi -- "$gate_var" <<<"$cmd"; then
+  deny "AGENT_AUTOMERGE and AGENT_GATE_MODE are the user's to change. Pause with 'agent-automerge pause'; the user resumes."
 fi
 
 if has "${git_re}.*(--no-verify|core\.hooksPath)|${git_re}commit([[:space:]]+[^;&|]*)?[[:space:]]-n([[:space:]]|$)"; then

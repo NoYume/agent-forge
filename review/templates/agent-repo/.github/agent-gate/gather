@@ -1,0 +1,205 @@
+#!/usr/bin/env bash
+# Build what the gate needs to know about a PR, from the GitHub API (read-only).
+#
+#   gather <owner/repo> <pr> [--save-files <files.json>] > facts.json
+#   gather --classify-input <files.json> <paths.json> > input.md
+#   gather --with-classifier <facts.json> <answer.json> > facts.json
+#
+# The first form reads the PR once: the PR, its files, the risk paths and the gate comment, then
+# the PR again. It fails unless the head sha is the same both times, and also unless it is
+# PR_HEAD_SHA when that is set, so the facts describe one snapshot. The facts carry that head as
+# "head". It also fails when an added or modified file's contents_url doesn't end in ?ref=<that head>
+# (removed, renamed and copied files are not checked: their ref has not been confirmed on real PRs).
+# --save-files keeps the file list the facts were built from.
+# The other two forms make no API call. --classify-input builds the classifier's input for the
+# listed paths from a saved file list. --with-classifier prints the facts with the classifier's
+# answer set; anything that isn't exactly one JSON object becomes an error answer.
+#
+# Env: GH_TOKEN; AGENT_AUTOMERGE (exactly "off" pauses, anything else is on); and from the event
+# that started the run GATE_EVENT_ACTION, GATE_EVENT_LABEL, GATE_EVENT_SENDER and PR_HEAD_SHA,
+# with GATE_REPO_OWNER to compare the sender against.
+# Any failed call or unreadable answer exits non-zero with nothing on stdout. --classify-input
+# also exits 3, with nothing written, when the input is over 200,000 characters.
+
+set -euo pipefail
+
+die() { printf 'gather: %s\n' "$*" >&2; exit 1; }
+
+dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+max_input=200000
+
+mode=facts save_files='' n_pos=0 pos1='' pos2='' pos3=''
+while (( $# )); do
+  case $1 in
+    --classify-input) mode=classify ;;
+    --with-classifier) mode=with ;;
+    --save-files) [[ $# -ge 2 ]] || die "--save-files needs a file"; save_files=$2; shift ;;
+    -*) die "unknown option: $1" ;;
+    *)
+      n_pos=$((n_pos + 1))
+      case $n_pos in 1) pos1=$1 ;; 2) pos2=$1 ;; *) die "too many arguments" ;; esac ;;
+  esac
+  shift
+done
+case $mode in
+  classify)
+    (( n_pos == 2 )) && [[ -z $save_files ]] || die "usage: gather --classify-input <files.json> <paths.json>" ;;
+  with)
+    (( n_pos == 2 )) && [[ -z $save_files ]] || die "usage: gather --with-classifier <facts.json> <answer.json>" ;;
+  *)
+    (( n_pos == 2 )) || die "usage: gather <owner/repo> <pr> [--save-files <files.json>]"
+    repo=$pos1 pr=$pos2
+    [[ $repo =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "the repo must look like owner/name"
+    [[ $pr =~ ^[1-9][0-9]*$ ]] || die "the PR must be a number"
+    command -v gh >/dev/null || die "gh is not installed" ;;
+esac
+command -v jq >/dev/null || die "jq is not installed"
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+if [[ $mode == classify ]]; then
+  files_file=$pos1 paths_file=$pos2
+  paths=$(jq -c -e 'select(type == "array" and all(.[]; type == "string"))' "$paths_file") \
+    || die "$paths_file must hold a JSON list of paths"
+  jq -e -s 'length == 1 and (.[0] | type == "array" and all(.[]; type == "object"))' "$files_file" >/dev/null 2>&1 \
+    || die "$files_file must hold a JSON list of files"
+  jq -r -f "$dir/classify-input.jq" --argjson paths "$paths" "$files_file" >"$tmp/input.md" \
+    || die "can't build the classifier input"
+  input=$(cat "$tmp/input.md")
+  if (( $(printf '%s' "$input" | jq -R -s 'length') > max_input )); then
+    echo "gather: the classifier input is over $max_input characters" >&2
+    exit 3
+  fi
+  printf '%s\n' "$input"
+  exit 0
+fi
+
+if [[ $mode == with ]]; then
+  facts_file=$pos1 answer_file=$pos2
+  jq -e -s 'length == 1 and (.[0] | type == "object")' "$facts_file" >/dev/null 2>&1 \
+    || die "$facts_file must hold one JSON object"
+  if jq -e -s 'length == 1 and (.[0] | type == "object")' "$answer_file" >/dev/null 2>&1; then
+    jq -c '.' "$answer_file" >"$tmp/classifier.json"
+  else
+    echo '{"answer":"error","reason":"unreadable classifier answer"}' >"$tmp/classifier.json"
+  fi
+  jq --slurpfile c "$tmp/classifier.json" '.classifier = $c[0]' "$facts_file" || die "can't add the answer to the facts"
+  exit 0
+fi
+
+# api <out file> <what> <gh api args>: the answer goes to the file; a failure ends the run.
+# gh adds a hint to stderr for agents, so stderr is shown only when the call fails.
+api() {
+  local out=$1 what=$2; shift 2
+  gh api "$@" >"$out" 2>"$tmp/err" || die "can't read $what: $(head -n 1 "$tmp/err")"
+}
+
+# pages <out file> <what> <endpoint>: every page of a list, joined into one array.
+pages() {
+  api "$tmp/pages" "$2" "$3" --paginate
+  [[ -s $tmp/pages ]] || die "$2: the answer is empty"
+  jq -s -e 'add // [] | select(type == "array" and all(.[]; type == "object"))' "$tmp/pages" >"$1" \
+    || die "$2: the answer is not a list of objects"
+}
+
+api "$tmp/pr.json" "PR #$pr" "repos/$repo/pulls/$pr"
+jq -e '
+  (.base.ref | type == "string" and length > 0)
+  and (.base.repo.default_branch | type == "string" and length > 0)
+  and (.head.sha | type == "string" and length > 0)
+  and (.changed_files | type == "number")
+  and (.body == null or (.body | type) == "string")
+  and (.labels | type == "array" and all(.[]; (.name | type) == "string"))' "$tmp/pr.json" >/dev/null \
+  || die "PR #$pr has an unexpected shape"
+base=$(jq -r '.base.ref' "$tmp/pr.json")
+head_sha=$(jq -r '.head.sha' "$tmp/pr.json")
+if [[ -n ${PR_HEAD_SHA:-} && $PR_HEAD_SHA != "$head_sha" ]]; then
+  die "the PR's head is $head_sha, not the $PR_HEAD_SHA this run started with"
+fi
+
+pages "$tmp/files.json" "the files of PR #$pr" "repos/$repo/pulls/$pr/files"
+
+# Each added or modified file's contents_url ends in ?ref=<head sha>. A list that names another head, or
+# none, belongs to another snapshot. Removed, renamed and copied files are not checked: their ref has not
+# been confirmed on real PRs. An entry that isn't an object is refused. jq prints the offending names as
+# one JSON array on one line, and only exactly [] passes, so a name made of newlines or no output at all
+# can't read as "nothing wrong".
+stale=$(jq -c --arg h "$head_sha" '
+  [.[] | if type != "object" then "(an entry that is not an object)"
+         elif (.status == "added" or .status == "modified")
+              and ((.contents_url | if type == "string" then (capture("[?&]ref=(?<r>[^&#]*)") // {r: null}).r else null end) != $h)
+           then (.filename | if type == "string" and . != "" then . else "(no name)" end)
+         else empty end]' "$tmp/files.json") || die "can't check the file list against the head"
+[[ $stale == '[]' ]] || die "the file list is not for head $head_sha; these entries have another ref or none in their contents_url: $stale"
+
+# The risk paths come from the base branch. GitHub answers 404 for a missing file but also when the token
+# can't see the contents or the base branch is gone, and then the repo's own flags would silently vanish.
+# So a 404 counts as "no file" only if listing the base branch's root with the same token works.
+# Any other failure ends the run.
+ref=$(jq -rn --arg r "$base" '$r | @uri')
+if gh api "repos/$repo/contents/.github/risk-paths?ref=$ref" -H 'Accept: application/vnd.github.raw' \
+     >"$tmp/risk-paths.txt" 2>"$tmp/err"; then
+  jq -R -s 'split("\n")' "$tmp/risk-paths.txt" >"$tmp/risk-paths.json"
+elif grep -q 'HTTP 404' "$tmp/err"; then
+  gh api "repos/$repo/contents?ref=$ref" >/dev/null 2>"$tmp/err" \
+    || die "no .github/risk-paths on $base, but I can't read $base to be sure it is missing: $(head -n 1 "$tmp/err")"
+  echo '[]' >"$tmp/risk-paths.json"
+else
+  die "can't read .github/risk-paths: $(head -n 1 "$tmp/err")"
+fi
+
+# The sign-off record: the newest comment by github-actions[bot] whose first line is the gate's marker.
+# A marker that can't be read ends the run. Reading it as "never signed" could turn a label into a fresh sign-off.
+pages "$tmp/comments.json" "the comments of PR #$pr" "repos/$repo/issues/$pr/comments"
+jq -L "$dir" 'include "common"; gate_comments' "$tmp/comments.json" >"$tmp/gate-comments.json"
+count=$(jq 'length' "$tmp/gate-comments.json")
+(( count <= 1 )) || echo "gather: $count gate comments found; using the newest" >&2
+jq -L "$dir" 'include "common";
+  if length == 0 then null
+  else
+    (last | marker) as $m
+    | if ($m | type) == "object" and ($m | has("record")) then $m.record
+      else error("unreadable marker") end
+  end' "$tmp/gate-comments.json" >"$tmp/signoff.json" || die "the newest gate comment has a marker I can't read"
+
+# The PR again: if the head moved while the rest was being read, the facts mix two snapshots.
+api "$tmp/pr-again.json" "PR #$pr again" "repos/$repo/pulls/$pr"
+head_again=$(jq -r '.head.sha // empty' "$tmp/pr-again.json")
+[[ $head_again == "$head_sha" ]] || die "the PR changed while it was being read: its head went from $head_sha to ${head_again:-nothing}"
+
+automerge=on
+[[ ${AGENT_AUTOMERGE:-} != off ]] || automerge=off
+
+# A fresh sign-off is allowed only for the owner adding the label to the head this run started with.
+fresh=false
+if [[ ${GATE_EVENT_ACTION:-} == labeled && ${GATE_EVENT_LABEL:-} == approved \
+      && -n ${GATE_EVENT_SENDER:-} && ${GATE_EVENT_SENDER:-} == "${GATE_REPO_OWNER:-}" \
+      && -n ${PR_HEAD_SHA:-} && ${PR_HEAD_SHA:-} == "$head_sha" ]]; then
+  fresh=true
+fi
+
+echo 'null' >"$tmp/classifier.json"
+jq -n -e --slurpfile pr "$tmp/pr.json" --slurpfile files "$tmp/files.json" \
+      --slurpfile rp "$tmp/risk-paths.json" --slurpfile so "$tmp/signoff.json" \
+      --slurpfile cl "$tmp/classifier.json" \
+      --arg automerge "$automerge" --argjson fresh "$fresh" '
+  $pr[0] as $p
+  | {base: $p.base.ref,
+     default_branch: $p.base.repo.default_branch,
+     head: $p.head.sha,
+     labels: [$p.labels[].name],
+     body: ($p.body // ""),
+     files: [$files[0][] | {path: .filename, previous_path: (.previous_filename // null), status,
+                            additions, deletions, sha}],
+     files_complete: (($files[0] | length) == $p.changed_files),
+     risk_paths: $rp[0],
+     automerge: $automerge,
+     classifier: $cl[0],
+     signoff: $so[0],
+     fresh_allowed: $fresh}' >"$tmp/facts.json" || die "can't build the facts"
+
+if [[ -n $save_files ]]; then
+  cp "$tmp/files.json" "$save_files" || die "can't save the file list to $save_files"
+fi
+cat "$tmp/facts.json"

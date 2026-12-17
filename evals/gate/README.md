@@ -7,9 +7,23 @@ Make one with `review/gate-replay <owner/repo> [--limit N] [--classify <model>]`
 | File | Repo | Classifier |
 | --- | --- | --- |
 | `agent-forge-2026-12.md` | NoYume/agent-forge | skipped |
-| `agent-forge-2026-12-classified.md` | NoYume/agent-forge | `claude-haiku-5-5` |
+| `agent-forge-2026-12-classified.md` | NoYume/agent-forge | `claude-sonnet-5-5` |
 | `daniellam-2026-12.md` | NoYume/daniellam | skipped |
-| `daniellam-2026-12-classified.md` | NoYume/daniellam | `claude-haiku-5-5` |
+| `daniellam-2026-12-classified.md` | NoYume/daniellam | `claude-sonnet-5-5` |
+
+## Which model
+
+On 2026-12-16 Haiku, Sonnet and Opus (all 5.5) each ran three times over both repos, 12 merged PRs in all, 9 of which reached the model.
+
+| Model | Same answer on all three runs | daniellam #5 | daniellam #9 |
+| --- | --- | --- | --- |
+| `claude-haiku-5-5` | no: #6 was flagged once and passed twice | flagged | flagged |
+| `claude-sonnet-5-5` | yes | passed | flagged |
+| `claude-opus-5-5` | yes | flagged | flagged |
+
+The models agree on every other PR. #5 steadies two flaky tests by switching off a fade and retrying a hover. The owner marked it not sensitive on 2026-12-16. He said the test was flaky, passing only after CI had been run two or three times, and that the agent had told him why it changed it. Sonnet's answer matches his.
+
+Sonnet is the default, which the owner chose for now. Before a repo moves to enforce, replay the PRs merged during the trial with Sonnet and Opus, and move the default to Opus if it flags something the owner wanted to see that Sonnet passes.
 
 ## Columns
 
@@ -31,7 +45,9 @@ The line under each table counts the rows: PRs listed, how many the old gate hel
 
 ## How the classified tables were made
 
-Each model call ran with no tools, no MCP servers, no hooks, plugins or skills, no CLAUDE.md or memory files, and no user or project settings, and it stopped after 120 seconds. The model sees only the prompt and the diff.
+Each model call had no tools it can act with: the only entry in its tool list is `StructuredOutput`, which is how it returns the answer. It had no MCP servers, hooks, plugins or skills, no CLAUDE.md or memory files, and no user or project settings, and it stopped after 120 seconds. The model sees only the prompt and the diff.
+
+The tables in this folder were made with the local call, `agent-gate/classify`, which runs the Claude Code CLI on your machine. On GitHub the same prompt, schema, model and flags go through the official action's base action (`anthropics/claude-code-action/base-action`), and the gate checks that action's log for the same tool list before it trusts an answer.
 
 ## Proof
 
