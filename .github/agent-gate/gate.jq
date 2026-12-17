@@ -201,7 +201,8 @@ def signed($block; $bad; $fixed):
       $f | unsigned($block; $fixed)
       | .signoff = "dropped"
       | .reasons |= map(.detail += "; sign-off dropped: signed off before the gate could record it; add the label again")
-    elif $f.signoff == null then
+    elif $f.signoff == null or $f.fresh_allowed == true then
+      # The owner added the label to this head just now: a fresh sign-off, whatever an older record says.
       ($fixed + (if $ask then ($f | classifier_reasons("the PR")) else [] end)) as $reasons
       | {signoff: "fresh", causes: [], reasons: $reasons,
          classify_paths: (if $ask then ($f | file_paths) else null end),
