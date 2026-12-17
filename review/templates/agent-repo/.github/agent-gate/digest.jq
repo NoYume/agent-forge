@@ -39,7 +39,7 @@ def kind:
 def why: [(.gate.reasons // [])[]? | select(type == "object") | reason_clause] | join_and;
 def note:
   kind as $k
-  | if $k == "auto" then (why | if . == "" then "nothing flagged it." else "it was flagged because \(.), but the gate did not ask for your sign-off." end)
+  | if $k == "auto" then (why | if . == "" then "nothing flagged it, and its proof is in the `## Verification` section of the PR." else "it was flagged because \(.), but the gate did not ask for your sign-off." end)
     elif $k == "signed" then "you signed off at \(.gate.head | short | span)." + (why | if . == "" then "" else " It was flagged because \(.)." end)
     elif $k == "none" then "the gate left no comment."
     elif $k == "unreadable" then "the gate's comment can't be read."

@@ -234,12 +234,12 @@ dhas "signed off, no reasons" "[$(pr_signed '[]')]" '[]' '- [#10](https://github
 # The mode in the marker decides: enforce, report-only, or no mode at all.
 pr_mode() { printf '{"number": 7, "title": "i", "url": "https://github.com/o/r/pull/7", "gate": {%s"tier": "auto", "reasons": [], "signoff": "none", "record": null, "head": "abc"}}' "$1"; }
 dhas "mode enforce: merged without you" "[$(pr_mode '"mode": "enforce", ')]" '[]' \
-  '- [#7](https://github.com/o/r/pull/7) `i`: nothing flagged it.'
+  '- [#7](https://github.com/o/r/pull/7) `i`: nothing flagged it, and its proof is in the `## Verification` section of the PR.'
 dhas "mode report-only: no gate record" "[$(pr_mode '"mode": "report-only", ')]" '[]' \
   '- [#7](https://github.com/o/r/pull/7) `i`: the gate was on trial. Its rules would have let it merge without you.'
 dhas "no mode: no gate record" "[$(pr_mode '')]" '[]' '- [#7](https://github.com/o/r/pull/7) `i`: the gate'"'"'s comment does not say whether the gate was on trial.'
 dhas "an unknown mode: no gate record" "[$(pr_mode '"mode": "yes", ')]" '[]' '- [#7](https://github.com/o/r/pull/7) `i`: the gate'"'"'s comment does not say whether the gate was on trial.'
-dhas_not "no mode: not merged without you" "[$(pr_mode '')]" '[]' '- [#7](https://github.com/o/r/pull/7) `i`: nothing flagged it.'
+dhas_not "no mode: not merged without you" "[$(pr_mode '')]" '[]' '- [#7](https://github.com/o/r/pull/7) `i`: nothing flagged it, and its proof is in the `## Verification` section of the PR.'
 dhas_not "a signed-off record in report-only mode is not signed off" '[{"number": 7, "title": "i", "url": "https://github.com/o/r/pull/7",
   "gate": {"mode": "report-only", "tier": "owner", "reasons": [], "signoff": "fresh", "record": null, "head": "abc"}}]' '[]' \
   '- [#7](https://github.com/o/r/pull/7) `i`: you signed off at `abc`.'

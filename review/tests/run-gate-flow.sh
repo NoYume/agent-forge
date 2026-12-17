@@ -916,7 +916,7 @@ dwant_rc "a digest on a new PR" "$c" 0
 dcheck "creates the comment when there is none: one POST" test "$(grep -cx 'POST repos/o/r/issues/9/comments' "$c/log")" -eq 1
 dcheck "creates the comment when there is none: nothing else is written" test "$(dwrites "$c")" -eq 1
 dcheck "the first line is the digest marker" test "$(dbody "$c" | head -n 1)" = '<!-- agent-gate-digest -->'
-dcheck "merged without you" dline "$c" '- [#12](https://github.com/o/r/pull/12) `fix the retry timer`: nothing flagged it.'
+dcheck "merged without you" dline "$c" '- [#12](https://github.com/o/r/pull/12) `fix the retry timer`: nothing flagged it, and its proof is in the `## Verification` section of the PR.'
 dcheck "signed off, with the reason and the short sha" dline "$c" '- [#13](https://github.com/o/r/pull/13) `move the guard`: you signed off at `bbbb222`. It was flagged because it changes protected files (`review/x`).'
 dcheck "no gate comment" dline "$c" '- [#14](https://github.com/o/r/pull/14) `tidy the readme`: the gate left no comment.'
 dcheck "a PR merged by two commits is listed once" test "$(dbody "$c" | grep -c '^- \[#12\]')" -eq 1
@@ -1034,7 +1034,7 @@ bot_comment 55 'github-actions[bot]' "$c/old.md" | jq -s -c '.' >>"$c/comments.9
 run_digest "$c"
 dwant_rc "lists that arrive a page at a time" "$c" 0
 dcheck "pages of a commit's PRs are joined" test "$(dbody "$c" | grep -c '^- \[#1[2345]\]')" -eq 4
-dcheck "pages of a PR's comments are joined" dline "$c" '- [#15](https://github.com/o/r/pull/15) `pr 15`: nothing flagged it.'
+dcheck "pages of a PR's comments are joined" dline "$c" '- [#15](https://github.com/o/r/pull/15) `pr 15`: nothing flagged it, and its proof is in the `## Verification` section of the PR.'
 dcheck "pages of the digest PR's comments are joined: the digest on page two is updated" grep -qx 'PATCH repos/o/r/issues/comments/55' "$c/log"
 
 # Several pages of commits.
@@ -1101,8 +1101,8 @@ dwant_rc "the kinds of gate comment" "$c" 0
 dcheck "a report-only comment is under no gate record" dline "$c" '- [#41](https://github.com/o/r/pull/41) `change 1`: the gate was on trial. Its rules would have let it merge without you.'
 dcheck "a comment by someone else is no gate record" dline "$c" '- [#43](https://github.com/o/r/pull/43) `change 3`: the gate left no comment.'
 dcheck "a marker that can't be read" dline "$c" "- [#44](https://github.com/o/r/pull/44) \`change 4\`: the gate's comment can't be read."
-dcheck "the newest gate comment wins, and a digest comment is not one" dline "$c" '- [#45](https://github.com/o/r/pull/45) `change 5`: nothing flagged it.'
-dcheck "an enforce-mode auto comment is merged without you" dline "$c" '- [#42](https://github.com/o/r/pull/42) `change 2`: nothing flagged it.'
+dcheck "the newest gate comment wins, and a digest comment is not one" dline "$c" '- [#45](https://github.com/o/r/pull/45) `change 5`: nothing flagged it, and its proof is in the `## Verification` section of the PR.'
+dcheck "an enforce-mode auto comment is merged without you" dline "$c" '- [#42](https://github.com/o/r/pull/42) `change 2`: nothing flagged it, and its proof is in the `## Verification` section of the PR.'
 dcheck "a comment from before the mode was recorded" dline "$c" '- [#46](https://github.com/o/r/pull/46) `change 6`: the gate'"'"'s comment does not say whether the gate was on trial.'
 dcheck_not "not every PR is report-only, so no note" dline "$c" 'The gate was on trial for every PR here, so none has a sign-off record.'
 c=$(dnew)
