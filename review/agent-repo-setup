@@ -461,7 +461,7 @@ settings=$(gh api "repos/$repo" --jq '[.allow_auto_merge, .delete_branch_on_merg
 keep_dev=false
 if dev_rules=$(gh api "repos/$repo/rules/branches/dev" --jq 'any(.[]; .type == "deletion")' 2>&1); then
   [[ $dev_rules == true ]] && keep_dev=true
-elif [[ $dev_rules != *Upgrade* && $dev_rules != *403* ]]; then
+elif [[ $dev_rules != *"Upgrade to GitHub Pro"* ]]; then
   keep_dev=$(awk '{print $2}' <<<"$settings")
   if [[ $mode == check ]]; then todo+=("rules on dev not read")
   else waiting+=("Couldn't read the rules on dev, so the automatic deletion of merged branches is left as it is. Run agent-repo-setup again."); fi

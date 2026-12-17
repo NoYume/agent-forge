@@ -485,6 +485,12 @@ check "rules unreadable: says the lookup failed" grep -q "Couldn't read the rule
 check_not "rules unreadable: does not claim there is no rule" grep -q 'No rule forbids' "$c/out"
 STUB_FAIL='rules/branches/dev' su --check; want_rc "rules unreadable: check" 1
 check "rules unreadable: check lists it" grep -q 'rules on dev not read' "$c/out"
+# A 403 that is not the Pro answer, such as a rate limit, is a failed lookup too.
+new_repo current
+touch "$c/rate_limited"
+su; want_rc "rate limited: run" 1
+check_not "rate limited: settings left alone" logged 'repo edit'
+check "rate limited: says the lookup failed" grep -q "Couldn't read the rules on dev" "$c/out"
 
 # --- The rulesets require the repo's own CI jobs, but not the digest job: it runs only on PRs into main.
 new_repo current
