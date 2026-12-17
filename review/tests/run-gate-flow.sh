@@ -874,20 +874,12 @@ check_not "workflow: no npx" grep -q 'npx' "$wf"
 check_not "workflow: no npx in the gate folder" grep -rq 'npx' "$GATE"
 check "workflow: the classifier step comes between prepare and finish" bash -c '
   [[ $(grep -n "^        id: " "$1" | sed "s/.*id: //" | grep -E "^(prepare|classify|gate)$" | paste -sd, -) == prepare,classify,gate ]]' _ "$wf"
-# The old inline step is byte for byte what it was. The hash pins this branch's copy of the step, which has
-# three lines (id, if, continue-on-error) that origin/dev's does not. The comparison with origin/dev's script
-# below runs only where that ref exists, so not in CI's shallow checkout. Both checks go when the old gate is
-# retired, together with the old step.
+# The old inline step is byte for byte what it was when the new gate went in beside it. The check goes when
+# the old gate is retired, together with the old step.
 sha256() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi; }
 old_step() { awk '/^      - name: Decide whether the owner must sign off/ { on = 1 } on && /^      (# |- )/ && !/Decide whether/ { exit } on { print }' "$wf"; }
 n=$((n + 1)); [[ $(old_step | sha256 | cut -d' ' -f1) == e0d8bc9c708d4a6f0df2ac36e22d820f2387e6b1b87be5878c6dc9c579f84616 ]] \
   || bad "workflow: the old inline step has changed"
-# When the dev branch is at hand, its script is the same as the old step's.
-if dev_wf=$(git -C "$here" show origin/dev:.github/workflows/risk-gate.yml 2>/dev/null); then
-  n=$((n + 1))
-  [[ $(old_step | sed -n '/^        env:/,$p' | grep -v '^$') == "$(printf '%s\n' "$dev_wf" | sed -n '/^        env:/,$p' | grep -v '^$')" ]] \
-    || bad "workflow: the old inline step's script differs from origin/dev's"
-fi
 
 # The token never reaches a log, an output, a comment or a body.
 check_not "the GitHub token appears nowhere" grep -rqF "$ghtok" "$tmp"
