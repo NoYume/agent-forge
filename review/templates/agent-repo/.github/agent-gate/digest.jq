@@ -63,7 +63,7 @@ def section: kind | if . == "auto" then 0 elif . == "signed" then 1 else 2 end;
    + [$commits[] | {sec: 3, text: "- \(.sha | short | span) \((.subject // "") | tostring | split("\n") | (.[0] // "") | if test("\\S") then . else "(no message)" end | span)"}]) as $items
 | ($prs | length > 0 and all($prs[]; kind == "report-only")) as $all_report_only
 | def render($shown; $left):
-    ["<!-- agent-gate-digest -->", "## Merged since the last release", "",
+    ["<!-- agent-gate-digest -->", "**NEWER GATE**", "", "## Merged since the last release", "",
      "\(count($prs | length; "PR"; "PRs")) and \(count($commits | length; "commit"; "commits")) with no PR."]
     + (if $all_report_only then ["", "The gate was report-only for every PR here, so none has a sign-off record."] else [] end)
     + ([range(0; 4) as $s

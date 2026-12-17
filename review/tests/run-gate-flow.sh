@@ -878,8 +878,10 @@ check "workflow: the classifier step comes between prepare and finish" bash -c '
 # the old gate is retired, together with the old step.
 sha256() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi; }
 old_step() { awk '/^      - name: Decide whether the owner must sign off/ { on = 1 } on && /^      (# |- )/ && !/Decide whether/ { exit } on { print }' "$wf"; }
-n=$((n + 1)); [[ $(old_step | sha256 | cut -d' ' -f1) == e0d8bc9c708d4a6f0df2ac36e22d820f2387e6b1b87be5878c6dc9c579f84616 ]] \
+n=$((n + 1)); [[ $(old_step | sha256 | cut -d' ' -f1) == 2642cd32894c9f00af05d4b37d72f35da190d6e19313506786e1967f1629427d ]] \
   || bad "workflow: the old inline step has changed"
+check "workflow: the old gate's messages carry its label" test "$(grep -c '::\(error\|warning\)::OLDER GATE: ' "$wf")" -eq 3
+check "review workflow: its hold message and its summary carry the label" test "$(grep -cF 'OLDER GATE (review agent)' "$GATE/../workflows/review.yml")" -eq 2
 
 # The token never reaches a log, an output, a comment or a body.
 check_not "the GitHub token appears nowhere" grep -rqF "$ghtok" "$tmp"
@@ -988,6 +990,7 @@ dwant_rc "a digest on a new PR" "$c" 0
 dcheck "creates the comment when there is none: one POST" test "$(grep -cx 'POST repos/o/r/issues/9/comments' "$c/log")" -eq 1
 dcheck "creates the comment when there is none: nothing else is written" test "$(dwrites "$c")" -eq 1
 dcheck "the first line is the digest marker" test "$(dbody "$c" | head -n 1)" = '<!-- agent-gate-digest -->'
+dcheck "the second line is the gate's label" test "$(dbody "$c" | sed -n 2p)" = '**NEWER GATE**'
 dcheck "merged without you" dline "$c" '- [#12](https://github.com/o/r/pull/12) `fix the retry timer`: no flags; proof: Verification section of the PR'
 dcheck "signed off, with the reason and the short sha" dline "$c" '- [#13](https://github.com/o/r/pull/13) `move the guard`: flagged for `path` (`touches review/x`); signed off at `bbbb222`'
 dcheck "no gate comment" dline "$c" '- [#14](https://github.com/o/r/pull/14) `tidy the readme`: no gate comment'
@@ -1148,7 +1151,7 @@ dcheck "a hostile commit message: its first line only, nothing active" dline "$c
 dcheck_not "the second line of a message is not a heading" dline "$c" '## injected heading'
 dcheck "only the first line is a comment marker" test "$(dbody "$c" | grep -c '^<!--')" -eq 1
 dcheck "there is one h2 and four h3" test "$(dbody "$c" | grep -c '^## ')-$(dbody "$c" | grep -c '^### ')" = '1-4'
-dcheck "every line is a marker, heading, list item, count or None" bash -c '! grep -vE "^(<!-- agent-gate-digest -->|## |### |- |None\.|[0-9]+ PRs? and |$)" <<<"$1"' _ "$(dbody "$c")"
+dcheck "every line is a marker, heading, list item, count or None" bash -c '! grep -vE "^(<!-- agent-gate-digest -->|\*\*NEWER GATE\*\*|## |### |- |None\.|[0-9]+ PRs? and |$)" <<<"$1"' _ "$(dbody "$c")"
 
 # Who wrote a gate comment, which is the newest, and what a report-only comment is.
 c=$(dnew)

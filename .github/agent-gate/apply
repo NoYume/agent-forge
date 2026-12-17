@@ -125,7 +125,7 @@ def next_step:
     "", "The old gate still decides whether this PR can merge. This comment changes no labels and blocks nothing."]
    + what_changes
  else [headline, signoff_line] + what_changes + next_step end) as $lines
-| ([marker, ""] + $lines) | join("\n")
+| ([marker, "", "**NEWER GATE**", ""] + $lines) | join("\n")
 JQ
 render() { # render <head sha>: the comment on stdout
   jq -r -L "$dir" --arg head "$1" --argjson n "$pr" --argjson ro "$report_only" --arg old "$old_result" --arg err "$gate_error" "$render_jq" "$tmp/outcome.json"

@@ -8,8 +8,8 @@ name: Risk gate
 # The classifier is a model asked one question about the change, through Anthropic's official action.
 # The repo variable AGENT_GATE_MODE picks which set decides:
 #   - Unset, or anything but exactly "enforce": report-only. The old rules decide, and the check is
-#     red or green as it always was. The new rules write a comment that starts "Report only" and
-#     says what they would have done, and change no labels.
+#     red or green as it always was. The new rules write a comment headed NEWER GATE that says
+#     what they would have done, and change no labels.
 #   - "enforce": only the new rules run. They set the awaiting-owner label and drop approved when
 #     a sign-off no longer holds, and the check passes only when the PR can merge.
 # AGENT_AUTOMERGE set to "off" pauses auto-merge. AGENT_GATE_MODEL names the classifier's model.
@@ -101,8 +101,8 @@ jobs:
 
           if [[ -n $reasons ]]; then
             # The label lets the owner find every PR waiting on them in one list.
-            gh pr edit "$PR" -R "$REPO" --add-label needs-review >/dev/null 2>&1 || echo "::warning::Couldn't add the needs-review label."
-            echo "::error::Needs the owner's review (${reasons%; }). Review it, then add the approved label."
+            gh pr edit "$PR" -R "$REPO" --add-label needs-review >/dev/null 2>&1 || echo "::warning::OLDER GATE: Couldn't add the needs-review label."
+            echo "::error::OLDER GATE: Needs the owner's review (${reasons%; }). Review it, then add the approved label."
             exit 1
           fi
           echo "Low risk: no sign-off needed."
@@ -186,5 +186,5 @@ jobs:
       - name: Keep the old gate's result
         if: steps.mode.outputs.enforce != 'true' && steps.legacy.outcome != 'success'
         run: |
-          echo "::error::The old gate needs the owner's review. See its step above."
+          echo "::error::OLDER GATE: Needs the owner's review. See its step above."
           exit 1

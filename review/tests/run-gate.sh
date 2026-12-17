@@ -293,6 +293,8 @@ check "render: the marker carries PR_HEAD_SHA" jq -e '.head == "deadbeef"' <(mar
 # Report only: the old gate decides; no record in the marker even when the outcome has one.
 "$apply" --render "$fx/outcome-fresh.json" 7 --report-only 'passed (old rules)' >"$tmp/render-ro.md" || true
 check "render report-only: first line is the marker" has_marker_line "$tmp/render-ro.md"
+check "render report-only: the label comes right after the marker" test "$(sed -n 2,4p "$tmp/render-ro.md" | paste -sd'|' -)" = '|**NEWER GATE**|'
+check "render enforce: the label comes right after the marker" test "$(sed -n 2,4p "$tmp/render-auto.md" | paste -sd'|' -)" = '|**NEWER GATE**|'
 check "render report-only: the marker keeps the tier and has no record" \
   jq -e '.mode == "report-only" and .tier == "owner" and .signoff == "fresh" and (has("record") and .record == null)' <(marker_of "$tmp/render-ro.md")
 check "render report-only: says what the old gate said" grep -qF 'Report only. The current gate: `passed (old rules)`. The new rules would have: `owner (path)`.' "$tmp/render-ro.md"
