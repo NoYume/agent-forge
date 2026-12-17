@@ -393,7 +393,7 @@ fi
 # Rulesets. Required checks: review and risk-gate, plus every CI job that runs on PRs.
 if on_branch "$def" && on_branch dev; then
   ci_checks=$(gh api "repos/$repo/contents/.github/workflows?ref=$def" --jq '.[].name' 2>/dev/null |
-    grep -Ev '^(review|risk-gate)\.ya?ml$' | while read -r f; do
+    grep -Ev '^(review|risk-gate|digest)\.ya?ml$' | while read -r f; do
       gh api -H 'Accept: application/vnd.github.raw' "repos/$repo/contents/.github/workflows/$f?ref=$def" 2>/dev/null |
         ruby -ryaml -e '
           y = (YAML.safe_load($stdin.read) rescue nil)

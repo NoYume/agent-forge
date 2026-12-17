@@ -4,10 +4,12 @@
 #   gate_branches.txt  the branches whose risk-gate.yml exists; any other branch answers 404
 #   labels.txt         the repo's labels, one per line
 #   open_pr.txt        the URL of an open PR from the setup or update branch; none when absent
+#   workflows/         the files in the default branch's .github/workflows/; the listing is empty
+#                      when the folder is absent
 #                      (`pr list` is answered only for --head of one of those two and --state open)
 # `gh api repos/<repo>` answers with a repo the script finds in order (default branch main, admin,
-# private, merge settings as it wants them). The secret is set, no CI workflow exists and both
-# rulesets exist. A call whose arguments contain $STUB_FAIL fails with HTTP 500. `pr create` and
+# private, merge settings as it wants them). The secret is set and both rulesets exist. A body sent
+# with `--input -` is logged to input.log as the call, a tab and the JSON on one line. A call whose arguments contain $STUB_FAIL fails with HTTP 500. `pr create` and
 # `pr edit` copy the file given with --body-file to body.create and body.edit, because the script
 # deletes it afterwards, and `pr create` prints a PR link.
 set -uo pipefail
@@ -18,7 +20,7 @@ if [[ -n ${STUB_FAIL:-} && " $orig " == *"$STUB_FAIL"* ]]; then
   echo "gh: Server Error (HTTP 500)" >&2; exit 1
 fi
 
-jqp='' bodyfile='' silent='' head='' state='' args=()
+jqp='' bodyfile='' silent='' head='' state='' inp='' args=()
 while (( $# )); do
   case $1 in
     --jq|-q) jqp=$2; shift ;;
@@ -26,13 +28,15 @@ while (( $# )); do
     --silent) silent=1 ;;
     --head) head=$2; shift ;;
     --state) state=$2; shift ;;
-    -R|-X|-H|-F|-f|--json|--limit|--base|--title|--label|--color|--description|--input) shift ;;
+    --input) inp=$2; shift ;;
+    -R|-X|-H|-F|-f|--json|--limit|--base|--title|--label|--color|--description) shift ;;
     -*) ;;
     *) args+=("$1") ;;
   esac
   shift
 done
 set -- "${args[@]}"
+if [[ $inp == - ]]; then printf '%s\t%s\n' "$*" "$(jq -c .)" >>"$STUB_DIR/input.log"; fi
 # gh prints a JSON null as an empty line; --silent prints nothing.
 out() {
   [[ -z $silent ]] || return 0
@@ -49,7 +53,12 @@ case "$1 ${2:-}" in
   "api repos/"*"/contents/.github/workflows/risk-gate.yml?ref="*)
     grep -qx "${2##*ref=}" "$d/gate_branches.txt" || not_found
     echo '{"name": "risk-gate.yml"}' | out ;;
-  "api repos/"*"/contents/.github/workflows?ref="*) echo '[]' | out ;;
+  "api repos/"*"/contents/.github/workflows?ref="*)
+    if [[ -d $d/workflows ]]; then ls "$d/workflows" | jq -R '{name: .}' | jq -s . | out; else echo '[]' | out; fi ;;
+  "api repos/"*"/contents/.github/workflows/"*"?ref="*)
+    f=${2##*/workflows/}; f=${f%%\?*}
+    [[ -f $d/workflows/$f ]] || not_found
+    out <"$d/workflows/$f" ;;
   "api repos/"*"/branches/dev") echo '{}' | out ;;
   "api repos/"*"/rulesets") echo '[{"id": 1, "name": "agent-pr: dev"}, {"id": 2, "name": "agent-pr: default branch"}]' | out ;;
   "api repos/"*) echo "$repo_json" | out ;;

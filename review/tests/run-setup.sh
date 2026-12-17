@@ -428,6 +428,19 @@ printf 'needs-review\napproved\nawaiting-owner\n' >"$c/labels.txt"; : >"$c/log"
 su; want_rc "setup, label there: run" 0
 check_not "setup, label there: not created again" logged 'label create awaiting-owner'
 
+# --- The rulesets require the repo's own CI jobs, but not the digest job: it runs only on PRs into main.
+new_repo current
+mkdir "$c/workflows"
+printf 'name: CI\non:\n  pull_request:\njobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n' >"$c/workflows/ci.yml"
+cp "$here/../templates/agent-repo/.github/workflows/digest.yml" "$c/workflows/digest.yml"
+su; want_rc "required checks: run" 0
+ruleset_body() { awk -F'\t' -v n="\"name\":\"$1\"" '$1 ~ /rulesets/ && index($2, n)' "$c/input.log"; }
+for rs in 'agent-pr: dev' 'agent-pr: default branch'; do
+  check "required checks, $rs: the ruleset was sent" test -n "$(ruleset_body "$rs")"
+  check "required checks, $rs: the repo's CI job is required" bash -c 'grep -qF "{\"context\":\"check\"}" <<<"$1"' _ "$(ruleset_body "$rs")"
+  check_not "required checks, $rs: digest is not required" bash -c 'grep -qF "{\"context\":\"digest\"}" <<<"$1"' _ "$(ruleset_body "$rs")"
+done
+
 # --- A plain run on a repo without the workflows opens the setup PR with the gate files and proof.
 new_repo none
 printf 'needs-review\napproved\n' >"$c/labels.txt"
