@@ -455,10 +455,17 @@ fi
 # a merged PR's head branch when delete_branch_on_merge is on, and dev is the head of every PR into
 # the default branch. So that setting is on only while a rule forbids deleting dev. A private repo
 # without GitHub Pro has no rulesets, and there it stays off. This comes after the rulesets so a
-# ruleset this run created counts.
-keep_dev=false
-[[ $(gh api "repos/$repo/rules/branches/dev" --jq 'any(.[]; .type == "deletion")' 2>/dev/null) == true ]] && keep_dev=true
+# ruleset this run created counts. Only GitHub's "upgrade to Pro" answer means "no rules". When the
+# lookup fails for another reason, the setting is left as it is.
 settings=$(gh api "repos/$repo" --jq '[.allow_auto_merge, .delete_branch_on_merge, .allow_squash_merge, .allow_rebase_merge, .allow_merge_commit] | map(tostring) | join(" ")')
+keep_dev=false
+if dev_rules=$(gh api "repos/$repo/rules/branches/dev" --jq 'any(.[]; .type == "deletion")' 2>&1); then
+  [[ $dev_rules == true ]] && keep_dev=true
+elif [[ $dev_rules != *Upgrade* && $dev_rules != *403* ]]; then
+  keep_dev=$(awk '{print $2}' <<<"$settings")
+  if [[ $mode == check ]]; then todo+=("rules on dev not read")
+  else waiting+=("Couldn't read the rules on dev, so the automatic deletion of merged branches is left as it is. Run agent-repo-setup again."); fi
+fi
 if [[ $settings != "true $keep_dev false true true" ]]; then
   todo+=("merge settings")
   if fix; then

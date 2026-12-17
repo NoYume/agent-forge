@@ -477,6 +477,14 @@ echo false >"$c/delete_on_merge.txt"; : >"$c/log"
 su; want_rc "dev unprotected, delete off: run" 0
 check_not "dev unprotected, delete off: settings left alone" logged 'repo edit'
 su --check; want_rc "dev unprotected, delete off: check" 0
+# A lookup that fails for any other reason says nothing about the rules, so the setting stays.
+new_repo current
+STUB_FAIL='rules/branches/dev' su; want_rc "rules unreadable: run" 1
+check_not "rules unreadable: settings left alone" logged 'repo edit'
+check "rules unreadable: says the lookup failed" grep -q "Couldn't read the rules on dev" "$c/out"
+check_not "rules unreadable: does not claim there is no rule" grep -q 'No rule forbids' "$c/out"
+STUB_FAIL='rules/branches/dev' su --check; want_rc "rules unreadable: check" 1
+check "rules unreadable: check lists it" grep -q 'rules on dev not read' "$c/out"
 
 # --- The rulesets require the repo's own CI jobs, but not the digest job: it runs only on PRs into main.
 new_repo current
