@@ -2,8 +2,9 @@
 # agent-automerge: pause or resume auto-merge in every repo you own that runs the risk gate.
 #
 #   agent-automerge pause     set AGENT_AUTOMERGE=off on each repo (the gate then flags every PR
-#                             as "paused"), then turn auto-merge off on each open PR that had it
-#                             on, and write those PRs to ~/.claude/agent-automerge-paused.tsv
+#                             as "paused"), turn auto-merge off on each open PR that had it on,
+#                             write those PRs to ~/.claude/agent-automerge-paused.tsv, and re-run
+#                             each open PR's newest risk-gate run so its check turns red
 #   agent-automerge resume    set AGENT_AUTOMERGE=on, turn auto-merge back on for the PRs in that
 #                             file that are still open, re-run each open PR's newest risk-gate run
 #                             so the "paused" flag clears, and delete the file once every PR in it
@@ -86,6 +87,25 @@ do_status() {
   done
 }
 
+# Re-run the newest risk-gate run of every open PR, so each check reads the variable as it is now.
+rerun_gates() {
+  local r n sha run prs
+  for r in $repos; do
+    prs=$(open_prs "$r") || { problem "could not list the open PRs of $r"; continue; }
+    while IFS=$'\t' read -r n sha; do
+      [[ -n $n ]] || continue
+      if ! run=$(gh run list -R "$r" --workflow risk-gate.yml --commit "$sha" --limit 20 \
+          --json databaseId,createdAt --jq 'max_by([.createdAt, .databaseId]) | .databaseId // empty'); then
+        problem "could not find the risk-gate run of $r#$n"; continue
+      fi
+      if [[ -z $run ]]; then
+        echo "agent-automerge: no risk-gate run for $r#$n, nothing to re-run" >&2; continue
+      fi
+      write gh run rerun "$run" -R "$r" || problem "could not re-run risk-gate run $run of $r#$n"
+    done <<<"$prs"
+  done
+}
+
 do_pause() {
   local r n prs
   # The variable first, so no PR is flagged "not paused" while its auto-merge is being switched off.
@@ -103,10 +123,12 @@ do_pause() {
       fi
     done <<<"$prs"
   done
+  # A PR whose check is already green would still merge: the gate has to run again to flag it paused.
+  rerun_gates
 }
 
 do_resume() {
-  local r n prs sha run line st
+  local r n line st
   for r in $repos; do
     write gh variable set "$VAR" --body on -R "$r" || problem "could not set $VAR=on on $r"
   done
@@ -132,20 +154,7 @@ do_resume() {
   fi
 
   # A PR the gate flagged as paused only clears when the gate runs again.
-  for r in $repos; do
-    prs=$(open_prs "$r") || { problem "could not list the open PRs of $r"; continue; }
-    while IFS=$'\t' read -r n sha; do
-      [[ -n $n ]] || continue
-      if ! run=$(gh run list -R "$r" --workflow risk-gate.yml --commit "$sha" --limit 20 \
-          --json databaseId,createdAt --jq 'max_by([.createdAt, .databaseId]) | .databaseId // empty'); then
-        problem "could not find the risk-gate run of $r#$n"; continue
-      fi
-      if [[ -z $run ]]; then
-        echo "agent-automerge: no risk-gate run for $r#$n, nothing to re-run" >&2; continue
-      fi
-      write gh run rerun "$run" -R "$r" || problem "could not re-run risk-gate run $run of $r#$n"
-    done <<<"$prs"
-  done
+  rerun_gates
 
   (( dry )) && return 0
   if [[ -s $keep ]]; then
