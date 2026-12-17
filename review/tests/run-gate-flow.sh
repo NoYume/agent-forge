@@ -460,6 +460,7 @@ for call in 'GET repos/o/r/pulls/7' 'GET repos/o/r/pulls/7/files' 'GET repos/o/r
   want_nonzero "enforce, gather fails on $call" "$c"
   check_not "enforce, gather fails on $call: nothing written" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
   check "enforce, gather fails on $call: the model is not called" test "$(claude_calls "$c")" -eq 0
+  check "enforce, gather fails on $call: the error is on stderr" grep -q 'gather failed' "$c/err"
 done
 
 # With a sign-off on record, only the files that changed since go to the model.
