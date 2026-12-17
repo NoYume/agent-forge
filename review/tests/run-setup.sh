@@ -306,6 +306,31 @@ git -C "$bare" update-ref -d "refs/heads/$branch"
 su --update; want_rc "reuse: update with a stale tracking ref" 0
 check "reuse: the branch is back" branch_exists
 
+# --- The update is on dev but not on main. GitHub runs the gate from the default branch, so the
+# older gate still decides until dev is merged into main. There is nothing left to update.
+new_repo old
+dev_commit "the update PR" cp -R "$tpl/." .
+su --session; want_rc "not released: session" 0
+check "not released: session prints one line" test "$(wc -l <"$c/out" | tr -d ' ')" -eq 1
+check "not released: session says main still has the older gate" grep -q 'main still has the older gate files' "$c/out"
+check "not released: session says what fixes it" grep -q 'merges dev into main' "$c/out"
+check_not "not released: session does not ask for an update" grep -qF -- '--update' "$c/out"
+check "not released: session makes no gh call" test ! -s "$c/log"
+su --check; want_rc "not released: check" 1
+check "not released: check names the gate update on main" grep -q 'the gate update on main (merge dev into main)' "$c/out"
+check_not "not released: check does not call dev out of date" grep -q 'gate files out of date' "$c/out"
+: >"$c/log"
+su; want_rc "not released: setup" 1
+check "not released: setup hands the merge to the user" grep -q 'merge dev into main' "$c/out"
+su --update; want_rc "not released: update" 0
+check "not released: update finds nothing to do" grep -qi 'up to date' "$c/out"
+check_not "not released: no branch pushed" branch_exists
+
+# --- Both branches are old: only the update is named, since it comes first.
+new_repo old
+su --session
+check_not "both old: session names only the update" grep -q 'still has the older gate files' "$c/out"
+
 # --- A repo with no gate: say so, exit 1, call nothing that writes.
 new_repo none
 su --update; want_rc "no gate: update" 1
