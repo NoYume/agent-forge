@@ -13,21 +13,35 @@ def span: tidy | gsub("`"; "'") | gsub("@"; "@" + ([8203] | implode))
           | if length > 1000 then .[:1000] + "..." else . end | "`" + . + "`";
 # prose is for the model's text, shown as plain words rather than in a code span. It gives one line
 # that can't open an HTML tag, comment or entity, a link, an autolink, a mention, an issue reference,
-# a code block, a heading, a quote, a list, a task box or a footnote. Code spans stay only when every
-# backtick is single and has a partner. It is cut at $max characters, with "..." added.
+# math, a code block, a heading, a quote, a list, a task box or a footnote. The text is cut at $max
+# characters, with "..." added, before anything is escaped, so the result can be longer than $max;
+# digest.jq sizes the comment from the rendered summary. Code spans stay, untouched, only when every
+# backtick is single and has a partner; otherwise every backtick becomes a quote.
 def prose($max):
   ([8203] | implode) as $zw
-  | tidy | gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "")
-  | gsub("&"; "&amp;") | gsub("<"; "&lt;")
-  | gsub("\\]\\("; "] (")
-  | gsub("@"; "@" + $zw)
-  | gsub("://"; ":" + $zw + "//") | gsub("(?<w>www)\\."; "\(.w)" + $zw + "."; "i") | gsub("#(?=[0-9])"; "#" + $zw)
-  | gsub("~~+"; "~")
-  # Every "&" now starts an escape, so a cut that ends in "&" and letters drops that part.
-  | if length > $max then .[:$max] | sub("&[a-z]*$"; "") | . + "..." else . end
+  # Text outside code spans. A zero-width space after "GH-", "#", "www" or "://" stops a reference or
+  # an autolink, and one before "$" stops math.
+  | def plain:
+      gsub("&"; "&amp;") | gsub("<"; "&lt;")
+      | gsub("\\]\\("; "] (")
+      | gsub("@"; "@" + $zw)
+      | gsub("://"; ":" + $zw + "//") | gsub("(?<w>www)"; "\(.w)" + $zw; "i") | gsub("#(?=[0-9])"; "#" + $zw)
+      | gsub("(?<g>gh-)(?=[0-9])"; "\(.g)" + $zw; "i") | gsub("\\$"; $zw + "$")
+      | gsub("~~+"; "~");
+  # One space for each run of whitespace, trimmed. tidy has made the controls and line separators
+  # spaces, and the map does the same for the other characters that "\s" matches. A split stays fast
+  # on a long text, where gsub does not.
+  tidy | explode | map(if . == 160 or . == 5760 or (. >= 8192 and . <= 8202) or . == 8239 or . == 8287 or . == 12288 then 32 else . end)
+  | implode | split(" ") | map(select(. != "")) | join(" ")
+  | (length > $max) as $cut
+  | .[:$max]
   | if ([scan("`")] | length) % 2 == 1 or test("``") then gsub("`"; "'") else . end
-  # A leading "&" is one of the escapes above, which a backslash would show as text. A leading "["
-  # also gets a zero-width space, as GitHub makes a task box of "\[x]".
+  # The backticks left pair up in order, so the even pieces are plain text and the odd ones code spans.
+  | [split("`") | to_entries[] | if .key % 2 == 0 then .value | plain else .value end] | join("`")
+  | if $cut then . + "..." else . end
+  # A leading "&" is one of the escapes above, which a backslash would show as text, and a leading
+  # zero-width space needs nothing. A leading "[" also gets a zero-width space, as GitHub makes a task
+  # box of "\[x]".
   | if test("^[0-9]+[.)]") then sub("^(?<d>[0-9]+)(?<p>[.)])"; "\(.d)\\\(.p)")
     elif startswith("[") then "\\[" + $zw + .[1:]
     elif test("^[!-%'-/:-@\\[-_{-~]") then "\\" + .

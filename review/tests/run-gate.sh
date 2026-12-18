@@ -227,7 +227,7 @@ dhas "mode enforce: merged without you" "[$(pr_mode '"mode": "enforce", ')]" '[]
   '- [#7](https://github.com/o/r/pull/7) `i`: nothing flagged it, and its proof is in the `## Verification` section of the PR.'
 drender "[$(pr_mode '"mode": "report-only", ')]" '[]' 2>/dev/null | sed -n '/^### No gate record$/,/^### /p' >"$tmp/no-record.md" || true
 dn=$((dn + 1)); grep -qxF -- '- [#7](https://github.com/o/r/pull/7) `i`: the gate left no record.' "$tmp/no-record.md" \
-  || dbad "a mode other than enforce: listed under no gate record as a PR with no gate comment"
+  || dbad "a mode other than enforce: listed under no gate record as a PR the gate left no record for"
 dhas_not "no mode: not merged without you" "[$(pr_mode '')]" '[]' '- [#7](https://github.com/o/r/pull/7) `i`: nothing flagged it, and its proof is in the `## Verification` section of the PR.'
 dhas_not "a signed-off record in report-only mode is not signed off" '[{"number": 7, "title": "i", "url": "https://github.com/o/r/pull/7",
   "gate": {"mode": "report-only", "tier": "owner", "reasons": [], "signoff": "fresh", "record": null, "head": "abc"}}]' '[]' \
@@ -345,6 +345,7 @@ done <<'CASES'
 "a `b` c"|"a `b` c"
 "a ``b`` c"|"a ''b'' c"
 "a\nb\tc"|"a b c"
+" a\u00a0\u3000b\u2009 "|"a b"
 "& more"|"&amp; more"
 "~~~x"|"\\~x"
 "````x"|"\\''''x"
@@ -362,6 +363,16 @@ done <<'CASES'
 "1. step"|"1\\. step"
 "- item"|"\\- item"
 "`risk-gate` now does x"|"`risk-gate` now does x"
+"GH-5 fixed"|"GH-\u200b5 fixed"
+"gh-5"|"gh-\u200b5"
+"a $\\color{white}{x}$ b"|"a \u200b$\\color{white}{x}\u200b$ b"
+"$$x$$"|"\u200b$\u200b$x\u200b$\u200b$"
+"$x$ b"|"\u200b$x\u200b$ b"
+"a $`x`$ b"|"a \u200b$`x`\u200b$ b"
+"run `a && b < c` first"|"run `a && b < c` first"
+"use `/signoff-agent-pr <n>` to sign"|"use `/signoff-agent-pr <n>` to sign"
+"a & b < c `d & e <f>`"|"a &amp; b &lt; c `d & e <f>`"
+"`@x` and @y"|"`@x` and @\u200by"
 CASES
 dn=$((dn + 1))
 got=$(jq -n -L "$gdir" -r 'include "common"; "x" * 400 | prose | "\(length) \(endswith("..."))"' 2>/dev/null || true)
@@ -369,12 +380,20 @@ got=$(jq -n -L "$gdir" -r 'include "common"; "x" * 400 | prose | "\(length) \(en
 dn=$((dn + 1))
 got=$(jq -n -L "$gdir" -r 'include "common"; "a `" + "x" * 400 + "`" | prose | test("`")' 2>/dev/null || true)
 [[ $got == false ]] || dbad "prose: a cut that leaves one backtick of a pair still turns it into a quote"
+# The source is cut before anything is escaped, so an escape is never cut in two.
 dn=$((dn + 1))
-got=$(jq -n -L "$gdir" -r 'include "common"; "x" * 298 + "<b" | prose' 2>/dev/null || true)
-[[ $got == "$(printf 'x%.0s' $(seq 1 298))..." ]] || dbad "prose: a cut inside an escape leaves part of it: got '${got: -12}'"
+got=$(jq -n -L "$gdir" -r 'include "common"; ("x" * 299 + "<b" | prose) == "x" * 299 + "&lt;..."' 2>/dev/null || true)
+[[ $got == true ]] || dbad "prose: the source is not cut before the escapes"
 dn=$((dn + 1))
-got=$(jq -n -L "$gdir" -r 'include "common"; "a" + "&" * 400 | prose | "\(length <= 303) \(test("&(?![a-z]+;)"))"' 2>/dev/null || true)
-[[ $got == "true false" ]] || dbad "prose of 400 ampersands: over 303 characters, or a broken escape: got '$got'"
+got=$(jq -n -L "$gdir" -r 'include "common"; ("&" * 400 | prose) == "&amp;" * 300 + "..."' 2>/dev/null || true)
+[[ $got == true ]] || dbad "prose of 400 ampersands: not 300 escapes and ..."
+dn=$((dn + 1))
+got=$(jq -n -L "$gdir" -c 'include "common"; "x" * 296 + " www.evil.example/a" | prose | .[-7:]' 2>/dev/null || true)
+[[ $got == "$(jq -c . <<<'"www\u200b..."')" ]] || dbad "prose: a cut right after www can make an autolink: got '$got'"
+# A cut inside a code span leaves one backtick, so all become quotes and the whole text is plain.
+dn=$((dn + 1))
+got=$(jq -n -L "$gdir" -r 'include "common"; ("a < `b & " + "x" * 400 + "`" | prose) == "a &lt; '"'"'b &amp; " + "x" * 291 + "..."' 2>/dev/null || true)
+[[ $got == true ]] || dbad "prose: a cut inside a code span does not leave plain, escaped text"
 # The summary counts toward the size limit, so the lists are fitted around it.
 s_big=$(sfile big "{\"changes\": [{\"text\": \"$(printf 's%.0s' $(seq 1 200))\", \"prs\": [1]}], \"before_merge\": []}")
 got=$(dlen "$big" "$one_commit" --argjson max 1500 --slurpfile summary "$s_big") || got=99999
