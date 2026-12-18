@@ -173,6 +173,8 @@ When no fixed rule flags the PR, the gate asks a classifier one question: is thi
 
 The classifier is one model call through Anthropic's official action (`anthropics/claude-code-action/base-action`, pinned to a commit). The model sees only the prompt and the diff. It has no tools except the one that returns its answer, and the gate reads the action's log to confirm that before it trusts the answer. A `yes` flags the PR as `sensitive`. An `unsure`, an error or a timeout flags it as `classifier-failed`. Only a plain `no` leaves the PR at `auto`.
 
+The model gives a reason with its answer, in at most three sentences and 600 characters: what the change does and in which file, which kind of sensitive change it is, and what the model could not see. When the classifier flags a PR, the gate's comment shows the reason on a quoted line under that bullet. The digest shows the first 300 characters in brackets.
+
 Two reason codes put a PR in the `blocked` tier, beside `no-proof` (see "Proof" below). GitHub attaches the gate's check to the head commit, so a passing run for one PR also counts for any other PR on that commit.
 
 - `other-base`: the PR targets a branch other than `dev` or the default branch. Point it at `dev`.
@@ -213,7 +215,7 @@ When the gate drops a sign-off, it removes `approved`, says why in its comment, 
 
 #### Repo variables
 
-The gate reads two repo variables. `AGENT_AUTOMERGE` is the pause switch described below. `AGENT_GATE_MODEL` names the classifier's model, which is `claude-sonnet-5-5` when the variable is unset.
+The gate reads two repo variables. `AGENT_AUTOMERGE` is the pause switch described below. `AGENT_GATE_MODEL` names the model that answers the classifier's question and writes the digest's summary. It is `claude-sonnet-5-5` when the variable is unset.
 
 A repo may still have `AGENT_GATE_MODE` set from the gate's trial. Nothing reads it.
 
@@ -221,11 +223,16 @@ A repo may still have `AGENT_GATE_MODE` set from the gate's trial. Nothing reads
 
 `digest.yml` runs on a PR into `main` or `master`. It posts one comment that lists every PR that reached `dev` since the last release, in three groups: merged without the user, signed off by the user, and no gate record. The comment also lists any commit that arrived without a PR. The user reads it before merging `dev` into `main`.
 
+Above the lists, a section headed "What this release brings" says what the release changes. A model writes it from the merged PRs' titles and descriptions: up to eight points, each at most 240 characters, and up to five more under "Before you merge:" for what a description says the user must do or know, such as a manual step or something that was not tested. The digest's code adds the PR links to each point and tags them `signed off`, `merged without you` or `no gate record` from the gate's records. The model runs through the same pinned action as the classifier, with no tools and no GitHub token.
+
+The comment shows `The summary could not be written.` in place of the points when the model call fails, times out or gives an answer the digest can't trust, and when the section would push an item out of the lists. The lists post either way.
+
 #### Known limits
 
 - A workflow run can write the sign-off record. The gate stores a sign-off as a comment by `github-actions[bot]`, and every workflow run in the repo posts under that name. A PR can add a workflow that asks for `issues: write` and, on its own `pull_request` run, writes a record and adds `approved`. The gate then trusts both. The gate flags a PR that touches `.github/`, but the PR's workflow runs before anyone signs it off, and the guard doesn't see a pushed file.
 - A repo whose rulesets require the plain `risk-gate` check can merge an unflagged PR into the default branch without the user. Its default branch has a gate workflow that doesn't name the check after the base branch. There, after a PR passes into `dev`, a second PR from the same commit into the default branch can auto-merge before GitHub creates its gate run. To close it, update the repo's gate files (see "Setting up a repo" below).
 - A sign-off on a PR of about 300 files or more can't be stored. The record lives in the gate's comment, and GitHub limits a comment to 65,536 characters. The `risk-gate` check then ends red with "the gate comment is too long to store". Split the PR.
+- The digest's summary repeats the PR descriptions and checks nothing against the code. A description that is wrong or out of date puts a wrong sentence in the summary, and one PR's description can make a claim about another PR. The links, the tags and the three lists come from the gate's records, not from the model.
 - `agent-automerge pause` and `resume` have not been run end to end against GitHub. Both rely on a re-run reading a repo variable's current value, which was confirmed on a test repo. After a pause, check that an open PR's `risk-gate` check turned red.
 
 ### Pausing auto-merge
