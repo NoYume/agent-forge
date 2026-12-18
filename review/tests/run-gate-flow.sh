@@ -860,6 +860,17 @@ for j in dev default; do
   check "workflow, $j: finish is the job's last step" test "$(grep -v '^ *$' "$tmp/job-$j" | tail -n 1)" = '        run: .github/agent-gate/run finish'
   check "workflow, $j: the classifier step comes between prepare and finish" test "$(grep '^        id: ' "$tmp/job-$j" | sed 's/.*id: //' | paste -sd, -)" = prepare,classify,gate
 done
+# The job that runs the gate gets ubuntu-latest. The one whose first step fails gets the 1-core ubuntu-slim.
+# The runs-on test is the negation of the first step's test, so the two can't drift apart.
+check "workflow, dev: runs-on picks the runner from the base" grep -qxF "    runs-on: \${{ github.event.pull_request.base.ref != github.event.repository.default_branch && 'ubuntu-latest' || 'ubuntu-slim' }}" "$tmp/job-dev"
+check "workflow, default: runs-on picks the runner from the base" grep -qxF "    runs-on: \${{ github.event.pull_request.base.ref == github.event.repository.default_branch && 'ubuntu-latest' || 'ubuntu-slim' }}" "$tmp/job-default"
+check_not "workflow: no job runs on a plain ubuntu-latest" grep -qE '^ *runs-on: ubuntu-latest$' "$wf"
+for j in dev default; do
+  check "workflow, $j: one runs-on line" test "$(grep -c '^    runs-on: ' "$tmp/job-$j")" -eq 1
+  cond=$(sed -n "s/^    runs-on: \${{ \(.*\) \&\& 'ubuntu-latest' || 'ubuntu-slim' }}\$/\1/p" "$tmp/job-$j")
+  neg=$(sed -n 's/^        if: //p' "$tmp/first-$j" | sed 's/ == / =!= /; s/ != / == /; s/ =!= / != /')
+  check "workflow, $j: ubuntu-latest exactly when the first step passes" test -n "$cond" -a "$cond" = "$neg"
+done
 rc=0; BASE=main bash "$tmp/first-dev.sh" >"$tmp/first-dev.out" 2>&1 || rc=$?
 check "workflow: the dev job's first step fails for a PR into main" test "$rc" -eq 1
 check "workflow: the dev job's first step names the base and the check" test "$(cat "$tmp/first-dev.out")" = 'This PR is into `main`. Its verdict is under `risk-gate (main)`.'
