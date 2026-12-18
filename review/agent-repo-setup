@@ -299,7 +299,7 @@ if [[ $mode == update ]]; then
       # written through. It gets the mode a new file gets, and it is removed when the write fails.
       part=''
       { mkdir -p "$(dirname "$t")" && part=$(mktemp "$(dirname "$t")/.saving.XXXXXX") &&
-          git cat-file blob "origin/dev:$f" >"$part" && chmod "$new_mode" "$part" && mv "$part" "$t"; } ||
+          git cat-file blob "origin/dev:$f" >"$part" && chmod "$new_mode" "$part" && mv -- "$part" "$t"; } ||
         { [[ -z $part ]] || rm -f -- "$part"; step_failed "saving a copy of $f in $main/$kept"; }
     done
   fi

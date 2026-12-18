@@ -334,6 +334,24 @@ check_not "save fails: no branch pushed" branch_exists
 check_not "save fails: no PR call" grep -qE '^pr (create|edit)' "$c/log"
 check "save fails: no worktree left" test "$(worktrees)" -eq 1
 check "save fails: no temp folder left" test -z "$(ls -A "$c/tmp")"
+# A write that fails after mktemp made the temp file: the temp file is removed. A git wrapper on PATH fails
+# the blob read for one path and runs the real git for everything else.
+new_repo current
+dev_commit "stale file" put "$w/.github/agent-gate/old-helper" 'gone'
+mkdir -p "$c/gitbin"
+cat >"$c/gitbin/git" <<'EOF'
+#!/usr/bin/env bash
+if [[ $* == "cat-file blob origin/dev:.github/agent-gate/old-helper" ]]; then echo "fatal: failed by the test" >&2; exit 1; fi
+exec "$REAL_GIT" "$@"
+EOF
+chmod +x "$c/gitbin/git"
+: >"$c/log"
+REAL_GIT=$(command -v git) PATH="$c/gitbin:$PATH" su --update; n=$((n + 1)); (( rc != 0 )) || bad "write fails: exit 0, want non-zero"
+check "write fails: says saving failed" grep -qF 'saving a copy of .github/agent-gate/old-helper' "$c/err"
+check "write fails: the kept folder was made" test -d "$w/$kept/agent-gate"
+check "write fails: no temp file left in the kept folder" test -z "$(ls -A "$w/$kept/agent-gate")"
+check_not "write fails: no branch pushed" branch_exists
+check_not "write fails: no PR call" grep -qE '^pr (create|edit)' "$c/log"
 # A symlink in the gate folder is saved as the blob git holds: the link's text, not what it points to.
 new_repo current
 dev_commit "a link" ln -s ../../README.md .github/agent-gate/link
