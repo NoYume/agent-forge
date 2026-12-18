@@ -10,7 +10,10 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 gate=${GATE:-$here/../templates/agent-repo/.github/agent-gate/gate}
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+# A run that stops before its last line fails. bash 3.2 exits 0 when an unset variable kills it
+# while an EXIT trap is set, so the trap checks that the end was reached.
+finished=0
+trap 'rm -rf "$tmp"; (( finished )) || { echo "${0##*/}: stopped before its end" >&2; exit 1; }' EXIT
 
 defaults='{"base": "dev", "default_branch": "main", "automerge": "on", "labels": [],
   "body": "## Verification\nRan the tests.\nLevel: unit\n\n## How to undo\nRevert the commit.\n",
@@ -1530,4 +1533,5 @@ check "apply: the label on the second page is removed" grep -qx 'DELETE repos/o/
 unset PR_HEAD_SHA
 
 echo "$((an - afail)) of $an gather and apply checks pass"
+finished=1
 (( fail == 0 && wfail == 0 && cfail == 0 && kfail == 0 && dfail == 0 && sfail == 0 && afail == 0 ))
