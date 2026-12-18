@@ -240,7 +240,7 @@ if [[ $mode == update ]]; then
     [[ -z $added ]] || { printf '\n## Added\n\n'; sed 's/^/- /' <<<"$added"; }
     if [[ -n $removed ]]; then
       printf '\n## Removed\n\n'
-      echo "The template folder no longer has these files, and this PR deletes them. A copy of each is in \`$kept/\` in the checkout that ran the update. Git ignores that folder, so it is never pushed."
+      echo "The template folder no longer has these files, and this PR deletes them. A copy of each is in \`$kept/\` at the root of the main checkout on the machine that ran the update. Git ignores that folder, so it is never pushed."
       # shellcheck disable=SC2086  # paths have no spaces
       echo; kept_list $removed
     fi
@@ -248,7 +248,7 @@ if [[ $mode == update ]]; then
       printf '\n## Edited in this repo\n\n'
       if [[ $history == ok ]]; then echo "These files match no version of the template in agent-forge's history, so they were edited here."
       else echo "The template history couldn't be checked, so every replaced file is listed. Some of them may be unedited."; fi
-      echo "This PR replaces them. A copy of each, as it is on dev, is in \`$kept/\` in the checkout that ran the update. Git ignores that folder, so it is never pushed. Keep any change you still need."
+      echo "This PR replaces them. A copy of each, as it is on dev, is in \`$kept/\` at the root of the main checkout on the machine that ran the update. Git ignores that folder, so it is never pushed. Keep any change you still need."
       # shellcheck disable=SC2086  # paths have no spaces
       echo; kept_list $edited
     fi
@@ -294,7 +294,8 @@ if [[ $mode == update ]]; then
     fi
     for f in $to_save; do
       t=$main/$(kept_path "$f")
-      mkdir -p "$(dirname "$t")" && git cat-file blob "origin/dev:$f" >"$t.part" && mv "$t.part" "$t" ||
+      # A leftover .part is removed first, so a link there is never written through.
+      mkdir -p "$(dirname "$t")" && rm -f -- "$t.part" && git cat-file blob "origin/dev:$f" >"$t.part" && mv "$t.part" "$t" ||
         step_failed "saving a copy of $f in $main/$kept"
     done
   fi

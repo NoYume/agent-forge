@@ -195,7 +195,7 @@ check "edited: an unedited changed file is not saved" test ! -e "$w/$kept/agent-
 check "edited: nothing under agent-gate-removed/ in the branch" nothing_kept_in_branch
 check "edited: git status doesn't list the folder" not_in_status
 check "edited: the exclude line is there once" excluded_once
-check "edited: the section says where the copies are" in_section "$c/body.create" 'Edited in this repo' "A copy of each, as it is on dev, is in \`$kept/\` in the checkout that ran the update."
+check "edited: the section says where the copies are" in_section "$c/body.create" 'Edited in this repo' "A copy of each, as it is on dev, is in \`$kept/\` at the root of the main checkout on the machine that ran the update."
 check "edited: the section says git ignores the folder" in_section "$c/body.create" 'Edited in this repo' 'Git ignores that folder, so it is never pushed.'
 # A second run on the same day finds the same copies and goes on.
 su --update; want_rc "edited: a second run the same day" 0
@@ -254,7 +254,7 @@ check "stale: the removed file is listed with where it went" section_has "$c/bod
 check "stale: the file is saved in the main checkout with its content" test "$(saved .github/agent-gate/old-helper)" = gone
 check "stale: nothing under agent-gate-removed/ in the branch" nothing_kept_in_branch
 check "stale: git status doesn't list the folder" not_in_status
-check "stale: the section says where the copies are" in_section "$c/body.create" 'Removed' "A copy of each is in \`$kept/\` in the checkout that ran the update."
+check "stale: the section says where the copies are" in_section "$c/body.create" 'Removed' "A copy of each is in \`$kept/\` at the root of the main checkout on the machine that ran the update."
 check "stale: the section says git ignores the folder" in_section "$c/body.create" 'Removed' 'Git ignores that folder, so it is never pushed.'
 check "stale: the branch mirrors the template folder" test "$(git -C "$bare" ls-tree -r --name-only "$branch" .github/agent-gate | wc -l | tr -d ' ')" -eq 3
 check "stale: a removed file is not called edited" bash -c '! grep -q "Edited in this repo" "$1"' _ "$c/body.create"
@@ -295,6 +295,42 @@ w=$main_w
 check "linked worktree: the copy is in the main checkout" test "$(saved .github/agent-gate/old-helper)" = gone
 check "linked worktree: nothing saved in the linked worktree" test ! -e "$c/linked/agent-gate-removed"
 check "linked worktree: the exclude line is in the common git folder" excluded_once
+# A symlink at agent-gate-removed or at the date folder stops the update: nothing is written through it.
+for at in agent-gate-removed "$kept"; do
+  new_repo current
+  dev_commit "stale file" put "$w/.github/agent-gate/old-helper" 'gone'
+  mkdir -p "$c/outside" "$(dirname "$w/$at")"
+  ln -s "$c/outside" "$w/$at"
+  : >"$c/log"
+  su --update; want_rc "a link at $at: update" 1
+  check "a link at $at: names the path" grep -qF "\`$at\`" "$c/err"
+  check "a link at $at: nothing written through it" test -z "$(ls -A "$c/outside")"
+  check_not "a link at $at: no branch pushed" branch_exists
+  check "a link at $at: no write" test "$(writes)" -eq 0
+done
+# A leftover .part that is a link is removed, not written through.
+new_repo current
+dev_commit "stale file" put "$w/.github/agent-gate/old-helper" 'gone'
+put "$c/outside-file" 'outside'
+mkdir -p "$w/$kept/agent-gate"
+ln -s "$c/outside-file" "$w/$kept/agent-gate/old-helper.part"
+su --update; want_rc "a .part link: update" 0
+check "a .part link: the file outside is unchanged" test "$(cat "$c/outside-file")" = outside
+check "a .part link: the copy is a regular file" bash -c 'test -f "$1" && ! test -L "$1"' _ "$w/$kept/agent-gate/old-helper"
+check "a .part link: the copy has the content" test "$(saved .github/agent-gate/old-helper)" = gone
+check "a .part link: no .part left" bash -c '! test -e "$1" && ! test -L "$1"' _ "$w/$kept/agent-gate/old-helper.part"
+# Saving comes before the push: when it fails, nothing is pushed, no PR is touched and no worktree is left.
+new_repo current
+dev_commit "stale file" put "$w/.github/agent-gate/old-helper" 'gone'
+mkdir -p "$w/$kept/agent-gate"; chmod 555 "$w/$kept/agent-gate"
+: >"$c/log"
+su --update; n=$((n + 1)); (( rc != 0 )) || bad "save fails: exit 0, want non-zero"
+chmod 755 "$w/$kept/agent-gate"
+check "save fails: says saving failed" grep -qF 'saving a copy of .github/agent-gate/old-helper' "$c/err"
+check_not "save fails: no branch pushed" branch_exists
+check_not "save fails: no PR call" grep -qE '^pr (create|edit)' "$c/log"
+check "save fails: no worktree left" test "$(worktrees)" -eq 1
+check "save fails: no temp folder left" test -z "$(ls -A "$c/tmp")"
 # A symlink in the gate folder is saved as the blob git holds: the link's text, not what it points to.
 new_repo current
 dev_commit "a link" ln -s ../../README.md .github/agent-gate/link
