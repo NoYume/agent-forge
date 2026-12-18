@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** The digest comment on a PR into the default branch opens with a short summary of what the release brings, written by one model call from the PR descriptions.
+**Goal:** The digest comment on a PR into the default branch opens with a short summary of what the release brings, written by one model call from the PR descriptions. The gate comment shows a fuller reason from the classifier.
 
 **Architecture:** `digest` splits into `prepare` (reads GitHub, builds the lists' data and the model's prompt) and `finish` (checks the model's answer, renders, writes the one comment). Between them the workflow runs Anthropic's base action, the way `risk-gate.yml` runs the classifier. `digest.jq` renders the summary from a cleaned answer; `common.jq` owns the cleaning.
 
@@ -27,7 +27,7 @@
   - failure line: `The summary could not be written.`
   - tags: `signed off`, `merged without you`, `no gate record`
   - count line: `N PRs reached this branch since the last release.` (or `1 PR reached…`, or `No PR reached this branch since the last release.`), followed by ` N commits arrived without a PR.` only when N is above zero.
-- Limits: at most 8 changes and 5 before-merge items; an item's text is cut at 300 characters with `...`; a description is cut at 4,000 characters, or at `max(400, 120000 / number of PRs)` when the release has more than 30 PRs.
+- Limits: at most 8 changes and 5 before-merge items; an item's text is cut at 300 characters with `...`; the classifier's reason is cut at 600 in the gate comment and 300 in the digest; a description is cut at 4,000 characters, or at `max(400, 120000 / number of PRs)` when the release has more than 30 PRs.
 - Comments in code say what the code does, with no history. Commit messages: `<type>(<scope>): <summary>`, one line, lowercase, no trailing period, no AI trailers.
 - A live hook scans Bash command text. Put text that names guarded commands in files with the Write or Edit tool, not in heredocs.
 
@@ -49,11 +49,12 @@
 
 **Interfaces:**
 - Produces, in `common.jq`:
-  - `def prose:` string in, one clean line out. In order: `tidy`; runs of whitespace to one space; trim; strip a leading run of `#`, `>`, `-`, `*`, `+` or `<digits>.`/`<digits>)` with the spaces after it; `<` to `&lt;`; `](` to `] (`; `@` to `@` plus U+200B; when the count of backticks is odd, every backtick to `'`; cut at 300 characters, with `...` added.
+  - `def prose($max):` string in, one clean line out. In order: `tidy`; runs of whitespace to one space; trim; strip a leading run of `#`, `>`, `-`, `*`, `+` or `<digits>.`/`<digits>)` with the spaces after it; `<` to `&lt;`; `](` to `] (`; `@` to `@` plus U+200B; when the count of backticks is odd, every backtick to `'`; cut at `$max` characters, with `...` added. `def prose: prose(300);` is the form the summary uses.
   - `def summary_answer($numbers):` the model's structured output in; `{changes: [{text, prs}], before_merge: [{text, prs}]}` out, or nothing (`empty`). It gives nothing unless the input is an object whose `changes` and `before_merge` are arrays. Each item must be an object with a string `text` and an array `prs`; others are dropped. `text` goes through `prose` and an empty result drops the item. `prs` keeps the numbers that are in `$numbers`, once each, in first-seen order; an item with none left is dropped. `changes` keeps its first 8, `before_merge` its first 5. No `changes` left gives nothing.
 - Produces, in `digest.jq`: a named argument `summary` (pass with `--slurpfile summary <file>`; the file holds `null`, `"failed"`, or a cleaned answer). `null` or no argument: no summary section. `"failed"`: heading and the failure line. An object: heading, `Written from the PR descriptions.`, the changes as bullets, then `Before you merge:` and its bullets when there are any.
 - A change bullet is `- <text> (<refs>)`. `<refs>` groups the item's PRs by tag in the order signed off, merged without you, no gate record (`section` 1, 0, 2); inside a group the links are joined with `join_and`, followed by `, <tag>`; groups are joined with `; `. A before-merge bullet is `- <text> (<links joined with join_and>)` with no tag. Links use the existing `link`.
 - The summary section sits after the count line and before `### Merged without you`. Its length is part of the fixed size that `$room` is computed from.
+- `digest.jq` loses the code that only served the gate's trial: the kinds `report-only` and `no-mode`, their sentences, and `$all_report_only`. One test stays: a marker whose `mode` is not `"enforce"` is a PR with no gate record, listed under "No gate record" with the sentence that section already uses for a PR with no marker. Update the header comment and the tests that pin the removed sentences.
 
 - [ ] **Step 1: Write the failing tests** in the digest block of `run-gate.sh`, using its `drender`/`dhas` helpers plus `--slurpfile summary`:
   - count line: `[]` PRs and `[]` commits gives `No PR reached this branch since the last release.`; 1 PR and no commits gives `1 PR reached this branch since the last release.`; 3 PRs and 1 commit keeps ` 1 commit arrived without a PR.` Update `digest-case.json`'s `want` only if its count line changes (it has 1 commit, so it should not).
@@ -167,7 +168,38 @@
 - [ ] **Step 4: Run** every runner in `review/tests/` and `bash /tmp/forge-check/ci-local.sh "$PWD"`. Expected: every line PASS.
 - [ ] **Step 5: Copy** to `.github/`, then commit: `feat(gate): ask a model for the digest's release summary`.
 
-### Task 4: Trial on real releases (controller, with Daniel)
+### Task 4: A fuller reason from the classifier
+
+Daniel signs off on the classifier's reason, so it has to say enough. Today it is one sentence, cut at 300 characters, shown inside a code span.
+
+**Files:**
+- Modify: `GATE/classify-prompt.md`, `GATE/gate.jq`, `GATE/common.jq`, and the copies in `.github/agent-gate/`
+- Test: `review/tests/run-gate.sh`, `review/tests/run-gate-flow.sh`
+
+**Interfaces:**
+- Consumes: `prose($max)` from Task 1.
+- `classify-prompt.md`: the line `Give the reason in one sentence, naming the file.` becomes, verbatim:
+
+  ```
+  Give the reason in at most three sentences, for a reviewer who has not opened the diff:
+  1. Name the file and say what the change does there.
+  2. Say which item of the list above it falls under, or that it falls under none.
+  3. Say what you could not see or are not sure of. Leave this sentence out when there is nothing.
+  Use plain words and the real names from the diff. No headings, lists, links or quotes of long code.
+  ```
+
+- `gate.jq`, `classifier_reasons`: `why` keeps the first 600 characters of the reason (today 300). Update the comment's number.
+- `common.jq`: `why_text` is `.why | prose(600)` for the gate comment. In `core_sentences`, the reason follows the lead sentence as its own sentence, as cleaned plain text and not a code span: `<lead>. The classifier's reason: <why>`. A `why` that doesn't end in `.`, `!` or `?` gets a `.`. With no `why`, the lead sentence stands alone, as today.
+- The digest's lists keep the reason short: where `digest.jq` shows `why`, it shows `prose(300)`.
+- The sign-off record still never stores the reason, and no rule reads it.
+
+- [ ] **Step 1: Write the failing tests.** Rules: a reason of 700 characters comes out of `gate.jq` as 600. Gate comment (the render helpers in `run-gate.sh`): a three-sentence reason shows whole after `The classifier's reason: ` with no backticks around it; a reason holding `<!-- agent-gate`, `](http://e)`, `@bob` and one stray backtick shows as plain text, and the comment's hidden marker is still found and parsed by `marker`; a 700-character reason is cut at 600 with `...`; no reason gives the lead sentence alone. Digest: the same reason in a list line is cut at 300. Prompt: the file holds the five new lines and not the old one.
+- [ ] **Step 2: Run** `review/tests/run-gate.sh` and `run-gate-flow.sh`. Expected: the new checks FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** every runner in `review/tests/` and `bash /tmp/forge-check/ci-local.sh "$PWD"`. Expected: every line PASS.
+- [ ] **Step 5: Copy** to `.github/agent-gate/`, then commit: `feat(gate): ask the classifier for a fuller reason and show it as text`.
+
+### Task 5: Trial on real releases (controller, with Daniel)
 
 No new code. The prompt runs on real descriptions, and Daniel reads the result before the PR opens.
 
@@ -175,4 +207,5 @@ No new code. The prompt runs on real descriptions, and Daniel reads the result b
 - [ ] **Step 2:** Build the prompt (`summary-prompt.md` plus `summary-input.jq`), and ask the model locally from an empty folder with the flags `classify --args claude-sonnet-5-5 GATE/summary-schema.json` prints and `--output-format json`, the way `GATE/classify` makes its local call. Take `.structured_output`.
 - [ ] **Step 3:** Render with `digest.jq --slurpfile summary` after `summary_answer`, and show Daniel both comments.
 - [ ] **Step 4:** If he wants the wording changed, change `summary-prompt.md` only, rerun, and commit: `fix(gate): tighten the release summary's prompt`.
-- [ ] **Step 5:** Propose the doc changes through `updating-documentation` ("The digest" in `docs/claude-code-setup.md`), then open the PR into `dev`.
+- [ ] **Step 5:** Run `review/gate-replay` with the classifier for both repos (it calls the model through the local `claude`, as it did for the committed tables). Compare each PR's answer with `evals/gate/*-classified.md`. Show Daniel every PR whose answer changed and three of the new reasons. Commit the regenerated tables: `doc(evals): regenerate the classified replay tables`.
+- [ ] **Step 6:** Propose the doc changes through `updating-documentation` ("The digest" in `docs/claude-code-setup.md`), then open the PR into `dev`.
