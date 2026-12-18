@@ -886,14 +886,19 @@ check "classifier reason: a long reason with -->, a newline and a marker opener 
 check "classifier reason: that marker is found and its reasons read back whole" marker_reads "$tmp/body-mark-why.md" "$tmp/out-mark-why.json"
 check "classifier reason: that marker line has one -->, at its end" test "$(head -n 1 "$tmp/body-mark-why.md" | grep -o -e '-->' | wc -l | tr -d ' ')" -eq 1
 
-# The prompt asks for at most three sentences, in the five lines below, and no longer for one.
-prompt_lines="Give the reason in at most three sentences, for a reviewer who has not opened the diff:
+# The prompt asks for at most three sentences and 600 characters, in the five lines below, and no longer for one.
+prompt_lines="Give the reason in at most three sentences and 600 characters, for a reviewer who has not opened the diff:
 1. Name the file and say what the change does there.
 2. Say which item of the list above it falls under, or that it falls under none.
 3. Say what you could not see or are not sure of. Leave this sentence out when there is nothing.
 Use plain words and the real names from the diff. No headings, lists, links or quotes of long code."
 check "classifier prompt: holds the five new lines together" bash -c '[[ $(<"$1") == *"$2"* ]]' _ "$gdir/classify-prompt.md" "$prompt_lines"
 check_not "classifier prompt: the one-sentence line is gone" grep -qF 'Give the reason in one sentence, naming the file.' "$gdir/classify-prompt.md"
+# It judges by what the diff shows, and keeps "unsure" for a change it cannot tell about.
+check "classifier prompt: the line on judging by the diff comes right after the answer line" bash -c '[[ $(grep -A 1 -xF "$2" "$1" | sed -n 2p) == "$3" ]]' _ "$gdir/classify-prompt.md" \
+  'Answer "yes" if it does, "no" if it clearly does not, and "unsure" if you cannot tell.' \
+  'Judge by what the diff shows. Something you could not see goes in the reason; when what you can see touches an item, the answer is "yes".'
+check "classifier schema: the reason is at most 600 characters" jq -e '.properties.reason == {type: "string", maxLength: 600}' "$gdir/classify-schema.json"
 
 # Plain words: no dashes, semicolons outside a code span, headings, bold or old internal words, in any shape.
 for k in auto flagged dropped fresh stands proof proof-dropped other-base shared-head shared-heads other-base-dropped sensitive sensitive-old long-why stored-why ugly-why three-why imitate-why why-cause exact-why spaced-why mark-why why-mix many odd dropped-causes unrecorded left auto-dropped auto-fresh auto-stands waiting-stands carried ro-flagged ro-auto ro-proof ro-fresh ro-error; do

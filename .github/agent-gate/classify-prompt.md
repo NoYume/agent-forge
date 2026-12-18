@@ -11,7 +11,8 @@ A change is sensitive if it touches any of these:
 - a test made weaker, or a test or performance budget lowered
 
 Answer "yes" if it does, "no" if it clearly does not, and "unsure" if you cannot tell.
-Give the reason in at most three sentences, for a reviewer who has not opened the diff:
+Judge by what the diff shows. Something you could not see goes in the reason; when what you can see touches an item, the answer is "yes".
+Give the reason in at most three sentences and 600 characters, for a reviewer who has not opened the diff:
 1. Name the file and say what the change does there.
 2. Say which item of the list above it falls under, or that it falls under none.
 3. Say what you could not see or are not sure of. Leave this sentence out when there is nothing.
