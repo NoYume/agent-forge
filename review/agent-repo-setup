@@ -292,11 +292,15 @@ if [[ $mode == update ]]; then
         { [[ ! -s $exclude || -z $(tail -c 1 "$exclude") ]] || echo >>"$exclude"; } &&
         echo '/agent-gate-removed/' >>"$exclude"; } || step_failed "adding /agent-gate-removed/ to $exclude"
     fi
+    new_mode=$(printf '%o' $(( 0666 & ~$(umask) )))
     for f in $to_save; do
       t=$main/$(kept_path "$f")
-      # A leftover .part is removed first, so a link there is never written through.
-      mkdir -p "$(dirname "$t")" && rm -f -- "$t.part" && git cat-file blob "origin/dev:$f" >"$t.part" && mv "$t.part" "$t" ||
-        step_failed "saving a copy of $f in $main/$kept"
+      # The blob goes to a fresh file that mktemp makes beside the copy, so nothing already there is
+      # written through. It gets the mode a new file gets, and it is removed when the write fails.
+      part=''
+      { mkdir -p "$(dirname "$t")" && part=$(mktemp "$(dirname "$t")/.saving.XXXXXX") &&
+          git cat-file blob "origin/dev:$f" >"$part" && chmod "$new_mode" "$part" && mv "$part" "$t"; } ||
+        { [[ -z $part ]] || rm -f -- "$part"; step_failed "saving a copy of $f in $main/$kept"; }
     done
   fi
 

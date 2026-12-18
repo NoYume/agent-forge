@@ -308,17 +308,20 @@ for at in agent-gate-removed "$kept"; do
   check_not "a link at $at: no branch pushed" branch_exists
   check "a link at $at: no write" test "$(writes)" -eq 0
 done
-# A leftover .part that is a link is removed, not written through.
+# A planted link beside the copy, such as old-helper.part, is never written through: the copy goes
+# through a fresh temp file. The link is left as it was, and the update goes on.
 new_repo current
 dev_commit "stale file" put "$w/.github/agent-gate/old-helper" 'gone'
 put "$c/outside-file" 'outside'
 mkdir -p "$w/$kept/agent-gate"
 ln -s "$c/outside-file" "$w/$kept/agent-gate/old-helper.part"
-su --update; want_rc "a .part link: update" 0
-check "a .part link: the file outside is unchanged" test "$(cat "$c/outside-file")" = outside
-check "a .part link: the copy is a regular file" bash -c 'test -f "$1" && ! test -L "$1"' _ "$w/$kept/agent-gate/old-helper"
-check "a .part link: the copy has the content" test "$(saved .github/agent-gate/old-helper)" = gone
-check "a .part link: no .part left" bash -c '! test -e "$1" && ! test -L "$1"' _ "$w/$kept/agent-gate/old-helper.part"
+su --update; want_rc "a link beside the copy: update" 0
+check "a link beside the copy: the file outside is unchanged" test "$(cat "$c/outside-file")" = outside
+check "a link beside the copy: the copy is a regular file" bash -c 'test -f "$1" && ! test -L "$1"' _ "$w/$kept/agent-gate/old-helper"
+check "a link beside the copy: the copy has the content" test "$(saved .github/agent-gate/old-helper)" = gone
+check "a link beside the copy: the link is left as it was" test "$(readlink "$w/$kept/agent-gate/old-helper.part")" = "$c/outside-file"
+check "a link beside the copy: the copy has the mode a new file gets" bash -c 'touch "$2"; test "$(ls -l "$1" | cut -c1-10)" = "$(ls -l "$2" | cut -c1-10)"' _ "$w/$kept/agent-gate/old-helper" "$c/mode-ref"
+check "a link beside the copy: no temp file left" test "$(ls -A "$w/$kept/agent-gate" | paste -sd' ' -)" = 'old-helper old-helper.part'
 # Saving comes before the push: when it fails, nothing is pushed, no PR is touched and no worktree is left.
 new_repo current
 dev_commit "stale file" put "$w/.github/agent-gate/old-helper" 'gone'
