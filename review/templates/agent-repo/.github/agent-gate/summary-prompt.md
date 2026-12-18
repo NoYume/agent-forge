@@ -15,7 +15,7 @@ five items. Leave the list empty when no description says such a thing.
 Each item has "text" and "prs", the numbers of the pull requests it comes from.
 
 How to write "text":
-- One sentence. Add a second only for a fact the reader needs. At most 40 words and 300 characters.
+- One sentence. Add a second only for a fact the reader needs. At most 40 words and 240 characters.
 - Start with the thing that changed, then say what it does for the user or the system.
 - Use the real names from the descriptions (files, commands, flags, labels), in backticks.
 - Use short, everyday words, and say who or what acts.
