@@ -907,7 +907,7 @@ PIN_HEAD_DEFAULT
 # Group 3, the gate steps, the same in both jobs: the checkout, the values the event hands to prepare and
 # finish, the conditions, the classifier and the run lines.
 cat >"$tmp/pin-gate" <<'PIN_GATE'
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           sparse-checkout: .github/agent-gate
           persist-credentials: false
@@ -1011,6 +1011,9 @@ check "workflow: the default job's first step fails for a PR into another branch
 check "workflow: the default job's first step names the base and the check" test "$(cat "$tmp/first-default.out")" = 'This PR is into `feature`. Its verdict is under `risk-gate (dev)`.'
 check "workflow: the gate steps are there" test -s "$tmp/gate-steps-dev"
 check "workflow: both jobs have the same gate steps" cmp -s "$tmp/gate-steps-dev" "$tmp/gate-steps-default"
+# A tag can be moved to other code. Every template names the checkout action by commit, with the version beside it.
+check "workflows: every template uses the checkout action" test "$(cat "$GATE"/../workflows/*.yml | grep -c 'uses: actions/checkout@')" -eq 4
+check_not "workflows: no template names the checkout action by tag" bash -c 'cat "$1"/*.yml | grep "uses: actions/checkout@" | grep -qvE "^      - uses: actions/checkout@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$"' _ "$GATE/../workflows"
 check "workflow: the classifier is the base action, pinned to a 40 character commit" grep -Eq '^        uses: anthropics/claude-code-action/base-action@[0-9a-f]{40}( #.*)?$' "$tmp/step-classify"
 check "workflow: the pin is the one the owner chose" grep -qxF '        uses: anthropics/claude-code-action/base-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298' "$tmp/step-classify"
 check "workflow: the classifier step can't fail the job" grep -qx '        continue-on-error: true' "$tmp/step-classify"
