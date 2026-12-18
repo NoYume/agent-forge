@@ -209,17 +209,37 @@ if [[ $mode == update ]]; then
   done
   edited=${edited%$'\n'}
 
+  # Nothing is lost: a removed file moves, and an edited file is copied before the template replaces
+  # it, to agent-gate-removed/<today in UTC>/<path without .github/>. A kept path that is already on
+  # dev stops the update before it changes anything.
+  kept=agent-gate-removed/$(date -u +%F)
+  kept_path() { printf '%s/%s' "$kept" "${1#.github/}"; }
+  for f in $removed $edited; do
+    if git cat-file -e "origin/dev:$(kept_path "$f")" 2>/dev/null; then
+      say "agent-repo-setup --update: \`$(kept_path "$f")\` is already on dev. The update keeps \`$f\` there, so it stops and changes nothing. Move or delete that path on dev, then run $UPDATE_CMD again." >&2
+      exit 1
+    fi
+  done
+  kept_list() { for f in "$@"; do printf -- '- `%s` to `%s`\n' "$f" "$(kept_path "$f")"; done; }
+
   title='chore(ci): update the agent gate files'
   body=$(
     echo "This PR makes the workflow files and .github/agent-gate/ match the templates in agent-forge, and the lists below say what changes. It leaves .github/risk-paths alone."
     [[ -z $changed ]] || { printf '\n## Changed\n\n'; sed 's/^/- /' <<<"$changed"; }
     [[ -z $added ]] || { printf '\n## Added\n\n'; sed 's/^/- /' <<<"$added"; }
-    [[ -z $removed ]] || { printf '\n## Removed\n\nThe template folder no longer has these files.\n\n'; sed 's/^/- /' <<<"$removed"; }
+    if [[ -n $removed ]]; then
+      printf '\n## Removed\n\n'
+      echo "The template folder no longer has these files. This PR moves each one to \`$kept/\`, so nothing is lost. The folder can be deleted once you have checked it."
+      # shellcheck disable=SC2086  # paths have no spaces
+      echo; kept_list $removed
+    fi
     if [[ -n $edited ]]; then
       printf '\n## Edited in this repo\n\n'
-      if [[ $history == ok ]]; then echo "These files match no version of the template in agent-forge's history, so they were edited here. This PR replaces them. Keep any change you still need."
-      else echo "The template history couldn't be checked, so every replaced file is listed. Some of them may be unedited. This PR replaces them. Keep any change you still need."; fi
-      echo; sed 's/^/- /' <<<"$edited"
+      if [[ $history == ok ]]; then echo "These files match no version of the template in agent-forge's history, so they were edited here."
+      else echo "The template history couldn't be checked, so every replaced file is listed. Some of them may be unedited."; fi
+      echo "This PR replaces them and keeps a copy of each in \`$kept/\`, so nothing is lost. Keep any change you still need. The folder can be deleted once you have checked it."
+      # shellcheck disable=SC2086  # paths have no spaces
+      echo; kept_list $edited
     fi
     if grep -qx '.github/workflows/review.yml' <<<"$changed"; then
       printf '\n## Reviews pause until this reaches main\n\n'
@@ -265,7 +285,11 @@ if [[ $mode == update ]]; then
   remote_sha=${remote_sha%%[[:space:]]*}
   git worktree add -q --detach "$wt" origin/dev || step_failed "git worktree add"
   for f in $removed; do
-    git -C "$wt" rm -q -- "$f" || step_failed "removing $f"
+    mkdir -p "$wt/$(dirname "$(kept_path "$f")")" && git -C "$wt" mv -- "$f" "$(kept_path "$f")" || step_failed "moving $f"
+  done
+  for f in $edited; do
+    mkdir -p "$wt/$(dirname "$(kept_path "$f")")" && cp -p "$wt/$f" "$wt/$(kept_path "$f")" &&
+      git -C "$wt" add -- "$(kept_path "$f")" || step_failed "keeping a copy of $f"
   done
   for f in $changed $added; do
     mkdir -p "$wt/$(dirname "$f")" && rm -f "$wt/$f" && cp "$TEMPLATES/$f" "$wt/$f" || step_failed "copying $f"
