@@ -210,9 +210,11 @@ jq -c -s 'reduce .[] as $p ({seen: {}, out: []};
 while IFS= read -r meta; do
   n=$(jq -r '.number' <<<"$meta")
   pages "$tmp/comments.json" "read the comments of PR #$n" "repos/$repo/issues/$n/comments"
-  jq -c -L "$dir" --argjson meta "$meta" 'include "common";
+  # The record goes to jq in a file: a long description can be more than one argument may hold.
+  printf '%s\n' "$meta" >"$tmp/meta.json"
+  jq -c -L "$dir" --slurpfile meta "$tmp/meta.json" 'include "common";
     (gate_comments | last) as $c
-    | $meta + (if $c == null then {gate: null, state: "none"}
+    | $meta[0] + (if $c == null then {gate: null, state: "none"}
                else ($c | marker) as $m
                     | if ($m | type) == "object" and ($m.tier | type) == "string"
                       then {gate: $m, state: "ok"}

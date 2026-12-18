@@ -1379,6 +1379,19 @@ dwant_rc "a render that fails with the answer" "$c" 0
 dcheck "a render that fails with the answer: the failure line" dline "$c" 'The summary could not be written.'
 dcheck "a render that fails with the answer: the lists are there" dline "$c" "$line12"
 
+# A description of over 1 MB, more than one command-line argument may hold, still gives a digest.
+c=$(dnew); dcommit "$c" 1 'a huge description'
+head -c 1200000 /dev/zero | tr '\0' 'a' >"$c/huge-body.txt"
+jq -n --rawfile b "$c/huge-body.txt" '[{number: 12, title: "a huge description", html_url: "https://github.com/o/r/pull/12",
+  merged_at: "2026-12-16T00:00:00Z", body: $b}]' >"$c/pulls.$(dsha 1).json"
+dseal "$c"
+DSUM_OUTCOME=success DSUM_OUTPUT='{"changes":[{"text":"A huge description.","prs":[12]}],"before_merge":[]}' DSUM_LOG=good run_digest "$c"
+dwant_rc "a description of 1,200,000 characters" "$c" 0
+dcheck "a description of 1,200,000 characters: the record keeps it whole" jq -e '.[0].body | length == 1200000' "$c/dstate/records.json"
+dcheck "a description of 1,200,000 characters: the prompt is written" grep -qxF '### PR #12: a huge description' "$c/dstate/prompt.txt"
+dcheck "a description of 1,200,000 characters: the PR is listed" dline "$c" '- [#12](https://github.com/o/r/pull/12) `a huge description`: the gate left no record.'
+dcheck "a description of 1,200,000 characters: the summary is there" dline "$c" '- A huge description. ([#12](https://github.com/o/r/pull/12), no gate record)'
+
 # The model's text can't change the comment's structure.
 for hostile in '<!-- agent-gate-digest -->' '[x](http://e) @bob'; do
   dsum_case
