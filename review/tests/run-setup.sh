@@ -615,7 +615,7 @@ check_not "ruleset unread: the dev ruleset is fine" grep -qF "ruleset 'agent-pr:
 rename_heading='## Rollout: pause, merge, set up, resume'
 rename_text() { printf '%s' 'This PR renames the risk-gate check after the PR'"'"'s base branch: `risk-gate (dev)`, `risk-gate ('"$1"')`. The rulesets require the old name until agent-repo-setup runs again. In between, an open PR that already passed keeps its green check whatever happens to it. Do these in order:'; }
 rename_steps() { printf '%s\n' '1. Run `agent-automerge pause`.' "2. Merge dev into $1." '3. Run agent-repo-setup in this repo.' '4. Run `agent-automerge resume`.'; }
-rename_after='After step 3, an open PR has no check under the new name until its gate runs on a new event: push to it or edit its description. A re-run doesn'"'"'t count, because it runs the workflow as it was.'
+rename_after='After step 3, an open PR has no check under the new name until its gate runs on a new event: push to it or edit its description. A re-run may not report the new name: GitHub re-runs a workflow at the commit of the original run.'
 rename_has() { # rename_has <body> <default branch>: the section's text, steps and closing line, in order
   section "$1" 'Rollout: pause, merge, set up, resume' >"$c/rollout"
   body_has "$(rename_text "$2")" "$c/rollout" && body_has "$rename_after" "$c/rollout" &&
