@@ -412,14 +412,44 @@ got=$(jq -n -L "$gdir" -c 'include "common"; "x" * 296 + " www.evil.example/a" |
 dn=$((dn + 1))
 got=$(jq -n -L "$gdir" -r 'include "common"; ("a < `b & " + "x" * 400 + "`" | prose) == "a &lt; '"'"'b &amp; " + "x" * 291 + "..."' 2>/dev/null || true)
 [[ $got == true ]] || dbad "prose: a cut inside a code span does not leave plain, escaped text"
-# The summary counts toward the size limit, so the lists are fitted around it.
+# The summary gives way to the lists: when it would leave out an item that shows without it, the failure
+# line stands in its place, and the lists are the ones the render with no summary shows. A summary that
+# fits in the room the lists leave stays.
+drender "$big" "$one_commit" --argjson max 1500 >"$tmp/short-nosum.md" 2>/dev/null || true
+dn=$((dn + 1)); [[ -n $(grep '^- ' "$tmp/short-nosum.md") ]] && grep -qE '^[0-9]+ more items? (is|are) left out' "$tmp/short-nosum.md" \
+  || dbad "over the limit with no summary: no list item shows, or nothing says items were left out"
 s_big=$(sfile big "{\"changes\": [{\"text\": \"$(printf 's%.0s' $(seq 1 200))\", \"prs\": [1]}], \"before_merge\": []}")
-got=$(dlen "$big" "$one_commit" --argjson max 1500 --slurpfile summary "$s_big") || got=99999
-dn=$((dn + 1)); (( got <= 1500 )) || dbad "over the limit with a summary: $got characters, the limit is 1500"
-drender "$big" "$one_commit" --argjson max 1500 --slurpfile summary "$s_big" >"$tmp/short-summary.md" 2>/dev/null || true
-dn=$((dn + 1)); grep -qxF -- "- $(printf 's%.0s' $(seq 1 200)) ([#1](https://github.com/o/r/pull/1), merged without you)" "$tmp/short-summary.md" \
-  || dbad "over the limit with a summary: the summary is gone"
-dn=$((dn + 1)); grep -qE '^[0-9]+ more items? (is|are) left out' "$tmp/short-summary.md" || dbad "over the limit with a summary: nothing says items were left out"
+s_big3=$(sfile big3 "$(jq -c -n '{changes: [range(3) | {text: ("c" * 300), prs: [1]}], before_merge: []}')")
+for sv in big:"$s_big" big3:"$s_big3"; do
+  name=${sv%%:*} f=${sv#*:}
+  got=$(dlen "$big" "$one_commit" --argjson max 1500 --slurpfile summary "$f") || got=99999
+  dn=$((dn + 1)); (( got < 1500 )) || dbad "over the limit with the $name summary: $got characters, the limit is 1500"
+  drender "$big" "$one_commit" --argjson max 1500 --slurpfile summary "$f" >"$tmp/short-$name.md" 2>/dev/null || true
+  dn=$((dn + 1)); [[ $(grep '^- \[#\|^- `' "$tmp/short-$name.md") == "$(grep '^- ' "$tmp/short-nosum.md")" ]] \
+    || dbad "over the limit with the $name summary: the lists differ from the render with no summary"
+  dn=$((dn + 1)); grep -qE '^[0-9]+ more items? (is|are) left out' "$tmp/short-$name.md" || dbad "over the limit with the $name summary: nothing says items were left out"
+done
+dn=$((dn + 1)); grep -qxF -- "- $(printf 's%.0s' $(seq 1 200)) ([#1](https://github.com/o/r/pull/1), merged without you)" "$tmp/short-big.md" \
+  || dbad "over the limit with a summary that fits in the room the lists leave: the summary is gone"
+dn=$((dn + 1)); grep -qxF 'The summary could not be written.' "$tmp/short-big3.md" && ! grep -q '^- ccc' "$tmp/short-big3.md" \
+  || dbad "over the limit with a summary that would push an item out: no failure line in its place"
+# A release whose lists just fit with no summary: a long summary would push items out, so it gives way;
+# a short one still fits, so it stays.
+fit=$(jq -c -n '[range(1; 101) as $n | {number: $n, title: ("t" * 520), url: "https://github.com/o/r/pull/\($n)",
+  gate: {mode: "enforce", tier: "auto", reasons: [], signoff: "none", record: null, head: "abc"}}]')
+s_fit=$(sfile fit "$(jq -c -n '{changes: [range(8) | {text: ("c" * 300), prs: [1]}], before_merge: []}')")
+drender "$fit" '[]' >"$tmp/fit-nosum.md" 2>/dev/null || true
+drender "$fit" '[]' --slurpfile summary "$s_fit" >"$tmp/fit-sum.md" 2>/dev/null || true
+dn=$((dn + 1)); [[ $(grep -c '^- \[#' "$tmp/fit-nosum.md") -eq 100 && $(wc -c <"$tmp/fit-nosum.md") -gt 64000 ]] && ! grep -q 'left out' "$tmp/fit-nosum.md" \
+  || dbad "a release that just fits: with no summary, its 100 PRs don't all show in over 64,000 characters"
+dn=$((dn + 1)); grep -qxF 'The summary could not be written.' "$tmp/fit-sum.md" || dbad "a release that just fits: a long summary is not replaced by the failure line"
+dn=$((dn + 1)); [[ $(grep '^- ' "$tmp/fit-sum.md") == "$(grep '^- ' "$tmp/fit-nosum.md")" ]] && ! grep -q 'left out' "$tmp/fit-sum.md" \
+  || dbad "a release that just fits: a long summary changes the lists"
+got=$(dlen "$fit" '[]' --slurpfile summary "$s_fit") || got=99999
+dn=$((dn + 1)); (( got < 65536 )) || dbad "a release that just fits, with a long summary: $got characters, over 65536"
+drender "$fit" '[]' --slurpfile summary "$(sfile fit-short '{"changes": [{"text": "Short.", "prs": [1]}], "before_merge": []}')" >"$tmp/fit-short.md" 2>/dev/null || true
+dn=$((dn + 1)); grep -qxF -- '- Short. ([#1](https://github.com/o/r/pull/1), merged without you)' "$tmp/fit-short.md" && [[ $(grep -c '^- \[#' "$tmp/fit-short.md") -eq 100 ]] \
+  || dbad "a release that just fits: a short summary that leaves the lists whole is not shown"
 # A long release: each item cites at most 10 PRs, so the summary can't push the comment over GitHub's limit.
 many=$(jq -c -n '[range(1; 401) as $n | {number: $n, title: "t", url: "https://github.com/o/r/pull/\($n)",
   gate: {mode: "enforce", tier: "auto", reasons: [], signoff: "none", record: null, head: "abc"}}]')
