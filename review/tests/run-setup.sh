@@ -102,10 +102,15 @@ body_has() { grep -Fxq -- "$1" "$2"; }
 section() { awk -v h="## $2" '/^## /{s = ($0 == h)} s' "$1"; }   # section <body> <heading>
 section_has() { section "$1" "$2" | grep -Fxq -- "$3"; }
 same_as_template() { cmp -s <(show "$1") "$tpl/$1"; }
-# Where an update keeps a file it removes or replaces: agent-gate-removed/<today in UTC>/<path without .github/>.
+# Where an update saves a file it removes or replaces: agent-gate-removed/<today in UTC>/<path without .github/>,
+# in the main checkout, ignored by git.
 kept=agent-gate-removed/$(date -u +%F)
-kept_line() { printf -- '- `%s` to `%s`' "$1" "$kept/${1#.github/}"; }   # kept_line <path>: its line in the PR body
-no_kept_folder() { test -z "$(git -C "$bare" ls-tree "$branch" agent-gate-removed)"; }
+kept_line() { printf -- '- `%s`, saved as `%s`' "$1" "$kept/${1#.github/}"; }   # kept_line <path>: its line in the PR body
+saved() { cat "$w/$kept/${1#.github/}"; }   # saved <path>: the saved copy of a gate file
+nothing_kept_in_branch() { test -z "$(git -C "$bare" ls-tree -r --name-only "$branch" | grep agent-gate-removed)"; }
+excluded_once() { test "$(grep -cxF '/agent-gate-removed/' "$w/.git/info/exclude")" -eq 1; }
+not_in_status() { ! git -C "$w" status --porcelain --ignored=no | grep -q agent-gate-removed; }
+in_section() { awk -v h="## $2" '/^## /{s = ($0 == h)} s' "$1" | grep -qF -- "$3"; }   # in_section <body> <heading> <text>
 
 # --- Up to date: the session hook is silent, --update says so and calls nothing.
 new_repo current
@@ -166,7 +171,8 @@ check "old: the body has a How to undo section" body_has '## How to undo' "$c/bo
 check "old: the body lists the files it changes" section_has "$c/body.create" 'Changed' '- .github/workflows/risk-gate.yml'
 check "old: the body lists the files it adds" section_has "$c/body.create" 'Added' '- .github/workflows/digest.yml'
 check "old: the body ends with the undo section" bash -c 'tail -n 1 "$1" | grep -qi revert' _ "$c/body.create"
-check "old: nothing removed or edited, so no folder of kept files" no_kept_folder
+check "old: nothing removed or edited, so no folder is made" test ! -e "$w/agent-gate-removed"
+check "old: nothing under agent-gate-removed/ in the branch" nothing_kept_in_branch
 # Once the PR is merged the repo is current, and a second run does nothing.
 git -C "$w" fetch -q origin 2>/dev/null || true
 git -C "$w" push -q origin "refs/remotes/origin/$branch:refs/heads/dev" 2>/dev/null || true
@@ -184,10 +190,17 @@ check "edited: the body has the edited-files section" body_has '## Edited in thi
 check "edited: the edited file is listed with where its copy went" section_has "$c/body.create" 'Edited in this repo' "$(kept_line .github/workflows/risk-gate.yml)"
 check_not "edited: a file with an old template version is not listed as edited" bash -c 'awk -v h="## Edited in this repo" "/^## /{s = (\$0 == h)} s" "$1" | grep -qF .github/agent-gate/gate.jq' _ "$c/body.create"
 check "edited: the file is still replaced" same_as_template .github/workflows/risk-gate.yml
-check "edited: the old content is kept in the folder" test "$(show "$kept/workflows/risk-gate.yml")" = "$(git -C "$bare" show dev:.github/workflows/risk-gate.yml)"
-check "edited: an unedited changed file is not copied" bash -c '! git -C "$1" cat-file -e "$2:$3/agent-gate/gate.jq"' _ "$bare" "$branch" "$kept"
-check "edited: the section says nothing is lost" bash -c 'awk -v h="## Edited in this repo" "/^## /{s = (\$0 == h)} s" "$1" | grep -qF "so nothing is lost"' _ "$c/body.create"
-check "edited: the section says the folder can be deleted once checked" bash -c 'awk -v h="## Edited in this repo" "/^## /{s = (\$0 == h)} s" "$1" | grep -qF "can be deleted once you have checked it"' _ "$c/body.create"
+check "edited: dev's version is saved in the main checkout" test "$(saved .github/workflows/risk-gate.yml)" = "$(git -C "$bare" show dev:.github/workflows/risk-gate.yml)"
+check "edited: an unedited changed file is not saved" test ! -e "$w/$kept/agent-gate/gate.jq"
+check "edited: nothing under agent-gate-removed/ in the branch" nothing_kept_in_branch
+check "edited: git status doesn't list the folder" not_in_status
+check "edited: the exclude line is there once" excluded_once
+check "edited: the section says where the copies are" in_section "$c/body.create" 'Edited in this repo' "A copy of each, as it is on dev, is in \`$kept/\` in the checkout that ran the update."
+check "edited: the section says git ignores the folder" in_section "$c/body.create" 'Edited in this repo' 'Git ignores that folder, so it is never pushed.'
+# A second run on the same day finds the same copies and goes on.
+su --update; want_rc "edited: a second run the same day" 0
+check "edited: the exclude line is still there once" excluded_once
+check "edited: the copy is unchanged" test "$(saved .github/workflows/risk-gate.yml)" = "$(git -C "$bare" show dev:.github/workflows/risk-gate.yml)"
 check "edited: the body keeps the proof sections" body_has '## How to undo' "$c/body.create"
 
 # --- A file whose old version is in the template history is not edited, even two versions back.
@@ -238,9 +251,11 @@ su --update; want_rc "stale: update" 0
 check "stale: the file is gone from the branch" bash -c '! git -C "$1" cat-file -e "$2:.github/agent-gate/old-helper"' _ "$bare" "$branch"
 check "stale: the body has a Removed section" body_has '## Removed' "$c/body.create"
 check "stale: the removed file is listed with where it went" section_has "$c/body.create" 'Removed' "$(kept_line .github/agent-gate/old-helper)"
-check "stale: the file is kept in the folder with its content" test "$(show "$kept/agent-gate/old-helper")" = gone
-check "stale: the section says nothing is lost" bash -c 'awk -v h="## Removed" "/^## /{s = (\$0 == h)} s" "$1" | grep -qF "so nothing is lost"' _ "$c/body.create"
-check "stale: the section says the folder can be deleted once checked" bash -c 'awk -v h="## Removed" "/^## /{s = (\$0 == h)} s" "$1" | grep -qF "can be deleted once you have checked it"' _ "$c/body.create"
+check "stale: the file is saved in the main checkout with its content" test "$(saved .github/agent-gate/old-helper)" = gone
+check "stale: nothing under agent-gate-removed/ in the branch" nothing_kept_in_branch
+check "stale: git status doesn't list the folder" not_in_status
+check "stale: the section says where the copies are" in_section "$c/body.create" 'Removed' "A copy of each is in \`$kept/\` in the checkout that ran the update."
+check "stale: the section says git ignores the folder" in_section "$c/body.create" 'Removed' 'Git ignores that folder, so it is never pushed.'
 check "stale: the branch mirrors the template folder" test "$(git -C "$bare" ls-tree -r --name-only "$branch" .github/agent-gate | wc -l | tr -d ' ')" -eq 3
 check "stale: a removed file is not called edited" bash -c '! grep -q "Edited in this repo" "$1"' _ "$c/body.create"
 # Once the PR is merged, the kept folder is not a gate file: the repo is up to date.
@@ -252,23 +267,40 @@ su --update; want_rc "stale, merged: update" 0
 check "stale, merged: says up to date" grep -qi 'up to date' "$c/out"
 su --session
 check "stale, merged: session is silent" test ! -s "$c/out"
-# A kept path that is already on dev stops the update before it changes anything.
+# A saved path with other content stops the update before the push, and leaves that file alone.
 new_repo current
 dev_commit "stale file" put "$w/.github/agent-gate/old-helper" 'gone'
-dev_commit "kept before" put "$w/$kept/agent-gate/old-helper" 'kept earlier'
+put "$w/$kept/agent-gate/old-helper" 'saved earlier'
 : >"$c/log"
-su --update; want_rc "kept path taken: update" 1
-check "kept path taken: names the path" grep -qF "$kept/agent-gate/old-helper" "$c/err"
-check_not "kept path taken: no branch pushed" branch_exists
-check "kept path taken: no write" test "$(writes)" -eq 0
-check "kept path taken: no worktree left" test "$(worktrees)" -eq 1
-su --update --dry-run; want_rc "kept path taken: dry run" 1
+su --update; want_rc "saved path taken: update" 1
+check "saved path taken: names the path" grep -qF "$kept/agent-gate/old-helper" "$c/err"
+check_not "saved path taken: no branch pushed" branch_exists
+check "saved path taken: no write" test "$(writes)" -eq 0
+check "saved path taken: no worktree left" test "$(worktrees)" -eq 1
+check "saved path taken: the file there is untouched" test "$(saved .github/agent-gate/old-helper)" = 'saved earlier'
+# A file where a folder is needed stops it too.
 new_repo old
 dev_commit edit bash -c 'echo "local tweak" >>.github/workflows/risk-gate.yml'
-dev_commit "kept before" put "$w/$kept/workflows/risk-gate.yml" 'kept earlier'
-su --update; want_rc "kept copy taken: update" 1
-check "kept copy taken: names the path" grep -qF "$kept/workflows/risk-gate.yml" "$c/err"
-check_not "kept copy taken: no branch pushed" branch_exists
+put "$w/$kept" 'a file, not a folder'
+su --update; want_rc "a file in the way: update" 1
+check "a file in the way: names the path" grep -qF "$kept" "$c/err"
+check_not "a file in the way: no branch pushed" branch_exists
+# A run from a linked worktree saves into the main checkout.
+new_repo current
+dev_commit "stale file" put "$w/.github/agent-gate/old-helper" 'gone'
+git -C "$w" worktree add -q --detach "$c/linked" dev
+main_w=$w; w=$c/linked
+su --update; want_rc "linked worktree: update" 0
+w=$main_w
+check "linked worktree: the copy is in the main checkout" test "$(saved .github/agent-gate/old-helper)" = gone
+check "linked worktree: nothing saved in the linked worktree" test ! -e "$c/linked/agent-gate-removed"
+check "linked worktree: the exclude line is in the common git folder" excluded_once
+# A symlink in the gate folder is saved as the blob git holds: the link's text, not what it points to.
+new_repo current
+dev_commit "a link" ln -s ../../README.md .github/agent-gate/link
+su --update; want_rc "symlink: update" 0
+check "symlink: saved as a plain file" test ! -L "$w/$kept/agent-gate/link"
+check "symlink: saved as git's blob" test "$(saved .github/agent-gate/link)" = ../../README.md
 
 # --- A missing digest.yml is added.
 new_repo current
@@ -319,6 +351,8 @@ check "dry run: changed files are printed" grep -qF '.github/workflows/risk-gate
 check "dry run: added files are printed" grep -qF '.github/workflows/digest.yml' "$c/out"
 check "dry run: the edited list is printed" grep -qF 'Edited in this repo' "$c/out"
 check "dry run: the removed list is printed" grep -qF '.github/agent-gate/old-helper' "$c/out"
+check "dry run: no folder is made" test ! -e "$w/agent-gate-removed"
+check "dry run: no exclude line is added" bash -c '! grep -qxF /agent-gate-removed/ "$1/.git/info/exclude"' _ "$w"
 check "dry run: the removed file's new place is printed" grep -qxF -- "$(kept_line .github/agent-gate/old-helper)" "$c/out"
 check "dry run: the edited file's copy is printed" grep -qxF -- "$(kept_line .github/workflows/risk-gate.yml)" "$c/out"
 check "dry run: the proof sections are printed" grep -qF '## How to undo' "$c/out"
@@ -447,7 +481,7 @@ check "no history: says the history couldn't be checked" grep -qi "history could
 TPL=$tmp/plain su --update; want_rc "no history: update" 0
 check "no history: the note is in the PR body" grep -qi "history couldn't be checked\|history could not be checked" "$c/body.create"
 check "no history: a replaced file is listed in the PR body" section_has "$c/body.create" 'Edited in this repo' "$(kept_line .github/workflows/risk-gate.yml)"
-check "no history: every replaced file is kept" test "$(show "$kept/agent-gate/gate.jq")" = "$(git -C "$bare" show dev:.github/agent-gate/gate.jq)"
+check "no history: every replaced file is saved" test "$(saved .github/agent-gate/gate.jq)" = "$(git -C "$bare" show dev:.github/agent-gate/gate.jq)"
 
 # --- The templates can't be read: nothing is reported as up to date.
 new_repo current

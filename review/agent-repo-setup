@@ -209,18 +209,29 @@ if [[ $mode == update ]]; then
   done
   edited=${edited%$'\n'}
 
-  # Nothing is lost: a removed file moves, and an edited file is copied before the template replaces
-  # it, to agent-gate-removed/<today in UTC>/<path without .github/>. A kept path that is already on
-  # dev stops the update before it changes anything.
+  # Each removed file and each edited file is saved, as git holds it on origin/dev, in the main checkout
+  # under agent-gate-removed/<today in UTC>/<path without .github/>. Git ignores that folder through
+  # info/exclude, so it is never pushed. A copy that is there already with the same content is left as
+  # it is. Anything else in the way stops the update before anything is saved or pushed.
   kept=agent-gate-removed/$(date -u +%F)
+  main=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
+  [[ -n $main && -d $main ]] || step_failed "finding the main checkout"
   kept_path() { printf '%s/%s' "$kept" "${1#.github/}"; }
+  in_the_way() { say "agent-repo-setup --update: \`$1\` in $main $2, so the copy of \`$3\` can't be saved there. The update stops and changes nothing. Move that path, then run $UPDATE_CMD again." >&2; exit 1; }
+  to_save=
   for f in $removed $edited; do
-    if git cat-file -e "origin/dev:$(kept_path "$f")" 2>/dev/null; then
-      say "agent-repo-setup --update: \`$(kept_path "$f")\` is already on dev. The update keeps \`$f\` there, so it stops and changes nothing. Move or delete that path on dev, then run $UPDATE_CMD again." >&2
-      exit 1
+    t=$main/$(kept_path "$f"); d=$(dirname "$t")
+    while [[ $d != "$main" ]]; do
+      [[ ! -L $d ]] && { [[ ! -e $d ]] || [[ -d $d ]]; } || in_the_way "${d#"$main"/}" "is not a folder" "$f"
+      d=$(dirname "$d")
+    done
+    if [[ -e $t || -L $t ]]; then
+      [[ -f $t && ! -L $t ]] && cmp -s "$t" <(git cat-file blob "origin/dev:$f") || in_the_way "$(kept_path "$f")" "holds something else" "$f"
+      continue
     fi
+    to_save+="$f"$'\n'
   done
-  kept_list() { for f in "$@"; do printf -- '- `%s` to `%s`\n' "$f" "$(kept_path "$f")"; done; }
+  kept_list() { for f in "$@"; do printf -- '- `%s`, saved as `%s`\n' "$f" "$(kept_path "$f")"; done; }
 
   title='chore(ci): update the agent gate files'
   body=$(
@@ -229,7 +240,7 @@ if [[ $mode == update ]]; then
     [[ -z $added ]] || { printf '\n## Added\n\n'; sed 's/^/- /' <<<"$added"; }
     if [[ -n $removed ]]; then
       printf '\n## Removed\n\n'
-      echo "The template folder no longer has these files. This PR moves each one to \`$kept/\`, so nothing is lost. The folder can be deleted once you have checked it."
+      echo "The template folder no longer has these files, and this PR deletes them. A copy of each is in \`$kept/\` in the checkout that ran the update. Git ignores that folder, so it is never pushed."
       # shellcheck disable=SC2086  # paths have no spaces
       echo; kept_list $removed
     fi
@@ -237,7 +248,7 @@ if [[ $mode == update ]]; then
       printf '\n## Edited in this repo\n\n'
       if [[ $history == ok ]]; then echo "These files match no version of the template in agent-forge's history, so they were edited here."
       else echo "The template history couldn't be checked, so every replaced file is listed. Some of them may be unedited."; fi
-      echo "This PR replaces them and keeps a copy of each in \`$kept/\`, so nothing is lost. Keep any change you still need. The folder can be deleted once you have checked it."
+      echo "This PR replaces them. A copy of each, as it is on dev, is in \`$kept/\` in the checkout that ran the update. Git ignores that folder, so it is never pushed. Keep any change you still need."
       # shellcheck disable=SC2086  # paths have no spaces
       echo; kept_list $edited
     fi
@@ -273,6 +284,21 @@ if [[ $mode == update ]]; then
     exit 0
   fi
 
+  # The copies are saved before anything is pushed. If saving fails, nothing is pushed.
+  if [[ -n $removed$edited ]]; then
+    exclude=$common/info/exclude
+    if ! grep -qxF '/agent-gate-removed/' "$exclude" 2>/dev/null; then
+      { mkdir -p "$common/info" &&
+        { [[ ! -s $exclude || -z $(tail -c 1 "$exclude") ]] || echo >>"$exclude"; } &&
+        echo '/agent-gate-removed/' >>"$exclude"; } || step_failed "adding /agent-gate-removed/ to $exclude"
+    fi
+    for f in $to_save; do
+      t=$main/$(kept_path "$f")
+      mkdir -p "$(dirname "$t")" && git cat-file blob "origin/dev:$f" >"$t.part" && mv "$t.part" "$t" ||
+        step_failed "saving a copy of $f in $main/$kept"
+    done
+  fi
+
   # Everything happens in a temporary worktree on a detached HEAD, removed on any exit.
   tmpdir=$(mktemp -d) || step_failed "mktemp"
   wt=$tmpdir/agent-gate-update
@@ -285,11 +311,7 @@ if [[ $mode == update ]]; then
   remote_sha=${remote_sha%%[[:space:]]*}
   git worktree add -q --detach "$wt" origin/dev || step_failed "git worktree add"
   for f in $removed; do
-    mkdir -p "$wt/$(dirname "$(kept_path "$f")")" && git -C "$wt" mv -- "$f" "$(kept_path "$f")" || step_failed "moving $f"
-  done
-  for f in $edited; do
-    mkdir -p "$wt/$(dirname "$(kept_path "$f")")" && cp -p "$wt/$f" "$wt/$(kept_path "$f")" &&
-      git -C "$wt" add -- "$(kept_path "$f")" || step_failed "keeping a copy of $f"
+    git -C "$wt" rm -q -- "$f" || step_failed "removing $f"
   done
   for f in $changed $added; do
     mkdir -p "$wt/$(dirname "$f")" && rm -f "$wt/$f" && cp "$TEMPLATES/$f" "$wt/$f" || step_failed "copying $f"
