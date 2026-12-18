@@ -20,7 +20,9 @@ trap 'rm -rf "$tmp"' EXIT
 unset AGENT_AUTOMERGE AGENT_GATE_MODEL GATE_EVENT_ACTION GATE_EVENT_LABEL GATE_EVENT_SENDER \
   GATE_REPO_OWNER PR_HEAD_SHA GATE_CLAUDE GATE_CLASSIFY_TIMEOUT CLAUDE_CODE_OAUTH_TOKEN STUB_CLAUDE \
   STUB_FAIL STUB_NOT_FOUND STUB_LABEL_GONE GATE_STATE GITHUB_OUTPUT RUNNER_TEMP GATE_CLASSIFIER_OUTCOME \
-  GATE_CLASSIFIER_OUTPUT GATE_CLASSIFIER_LOG GATE_CLASSIFY_ASKED ACT_OUTCOME ACT_OUTPUT ACT_LOG ACT_ASKED
+  GATE_CLASSIFIER_OUTPUT GATE_CLASSIFIER_LOG GATE_CLASSIFY_ASKED ACT_OUTCOME ACT_OUTPUT ACT_LOG ACT_ASKED \
+  DIGEST_STATE DIGEST_SUMMARY_ASKED DIGEST_SUMMARY_OUTCOME DIGEST_SUMMARY_OUTPUT DIGEST_SUMMARY_LOG \
+  DSUM_ASKED DSUM_OUTCOME DSUM_OUTPUT DSUM_LOG
 
 fail=0; n=0
 bad() { fail=$((fail + 1)); printf 'FAIL  %s\n' "$1"; }
@@ -604,6 +606,9 @@ for a in garbage nostruct iserror exit1 twodocs junk; do
   STUB_CLAUDE=$a seen_flow "the fake model's mode $a" "$nostep"
 done
 STUB_CLAUDE=maybe seen_flow "the fake model's mode maybe" "$noanswer"
+# The log test above is common.jq's ran_without_tools, which the digest uses too.
+check "run judges the log with common.jq's ran_without_tools" grep -qF "include \"common\"; ran_without_tools" "$run"
+check "common.jq defines ran_without_tools" grep -qx 'def ran_without_tools:' "$GATE/common.jq"
 
 # A usable answer, from a log that shows no tools or only StructuredOutput, is used as it is.
 good_run() { # good_run <name> <answer> <log kind> <enforce rc>
@@ -909,7 +914,34 @@ dgate_old() {
   bot_comment "$((pr + 1000))" 'github-actions[bot]' "$c/gate-body.md" | jq -s '.' >"$c/comments.$pr.json"
 }
 bot_comment() { jq -n --argjson id "$1" --arg login "$2" --rawfile body "$3" '{id: $id, user: {login: $login}, body: $body}'; }
-run_digest() { local c=$1; shift; rc=0; env PATH="$fx/bin:$PATH" STUB_DIR="$c" GH_TOKEN="$ghtok" "$@" "$digest" o/r 9 >"$c/out" 2>"$c/err" || rc=$?; }
+# denv <case> [VAR=value ...]: the environment of the digest workflow's prepare and post steps.
+denv() {
+  local c=$1; shift
+  env PATH="$fx/bin:$PATH" STUB_DIR="$c" GH_TOKEN="$ghtok" AGENT_GATE_MODEL=test-model DIGEST_STATE="$c/dstate" \
+    GITHUB_OUTPUT="$c/dgh_output" "$@"
+}
+# run_digest <case> [VAR=value ...]: what the workflow does: digest prepare, the summary step, digest finish.
+# finish is skipped when prepare fails, and $rc is the status of the last half that ran. The summary step
+# is not run. What it gave finish is DSUM_OUTCOME, DSUM_OUTPUT and DSUM_LOG (a kind for make_log), each
+# empty unless set. finish's DIGEST_SUMMARY_ASKED is prepare's summarise output, or DSUM_ASKED when set.
+# digest_script, when set, is the digest to run.
+run_digest() {
+  local c=$1 asked log=''; shift; rc=0
+  : >"$c/dgh_output"
+  denv "$c" "$@" "${digest_script:-$digest}" prepare o/r 9 >"$c/out" 2>"$c/err" || rc=$?
+  (( rc == 0 )) || return 0
+  asked=$(sed -n 's/^summarise=//p' "$c/dgh_output" | tail -n 1)
+  [[ -z ${DSUM_ASKED+x} ]] || asked=$DSUM_ASKED
+  [[ -z ${DSUM_LOG:-} ]] || log=$(make_log "$c" "$DSUM_LOG")
+  denv "$c" DIGEST_SUMMARY_ASKED="$asked" DIGEST_SUMMARY_OUTCOME="${DSUM_OUTCOME:-}" DIGEST_SUMMARY_OUTPUT="${DSUM_OUTPUT:-}" \
+    DIGEST_SUMMARY_LOG="$log" "$@" "${digest_script:-$digest}" finish o/r 9 >>"$c/out" 2>>"$c/err" || rc=$?
+}
+# run_dhalf <case> <prepare|finish> [VAR=value ...]: one half alone, with the environment of its step.
+run_dhalf() {
+  local c=$1 half=$2; shift 2; rc=0
+  [[ $half != prepare ]] || : >"$c/dgh_output"
+  denv "$c" "$@" "$digest" "$half" o/r 9 >"$c/out" 2>"$c/err" || rc=$?
+}
 dbody() { # the comment the digest wrote, by POST or by PATCH
   local f
   for f in "$1"/body.POST.repos_o_r_issues_9_comments "$1"/body.PATCH.repos_o_r_issues_comments_*; do
@@ -944,7 +976,8 @@ dcheck "a PR merged by two commits has its comments read once" test "$(grep -cx 
 dcheck "a direct push is listed with its short sha and first line" dline "$c" '- `ab00005` `hotfix the config`'
 dcheck "a commit whose PR isn't merged is listed too" dline "$c" '- `ab00006` `not merged yet`'
 dcheck_not "an open PR is not listed as merged" dline "$c" '- [#30](https://github.com/o/r/pull/30) `not merged yet`: the gate left no record.'
-dcheck "the headings, in order" bash -c '[[ $(grep "^### " <<<"$1" | tr "\n" "|") == "### Merged without you|### Signed off by you|### No gate record|### Commits with no PR|" ]]' _ "$(dbody "$c")"
+dcheck "the headings, in order, the summary first" bash -c '[[ $(grep "^### " <<<"$1" | tr "\n" "|") == "### What this release brings|### Merged without you|### Signed off by you|### No gate record|### Commits with no PR|" ]]' _ "$(dbody "$c")"
+dcheck "no summary step ran, so the summary could not be written" dline "$c" 'The summary could not be written.'
 dcheck "the PR is read once and the compare is asked for the right range" grep -qx "GET repos/o/r/compare/main...$dhead?per_page=100&page=1" "$c/log"
 dcheck "the token is not in the comment" bash -c '! grep -qF "$1" "$2"' _ "$ghtok" "$c/body.POST.repos_o_r_issues_9_comments"
 
@@ -1003,10 +1036,18 @@ c=$(dnew); dcommit "$c" 1 'a'; dseal "$c"; echo '[]' >"$c/pulls.$(dsha 1).json";
 run_digest "$c"
 dwant_nonzero "the PRs of a commit in a shape I don't know"
 dcheck "the PRs of a commit in a shape I don't know: writes nothing" test "$(dwrites "$c")" -eq 0
-for bad in '' 'o/r' 'o/r 9 extra' 'not-a-repo 9' 'o/r nine' 'o/r 0'; do
-  rc=0; env PATH="$fx/bin:$PATH" STUB_DIR="$tmp" GH_TOKEN="$ghtok" "$digest" $bad >/dev/null 2>&1 || rc=$?
-  dwant_nonzero "the arguments '$bad'"
+for half in prepare finish; do
+  for bad in '' 'o/r' 'o/r 9 extra' 'not-a-repo 9' 'o/r nine' 'o/r 0'; do
+    rc=0; env PATH="$fx/bin:$PATH" STUB_DIR="$tmp" GH_TOKEN="$ghtok" "$digest" "$half" $bad >/dev/null 2>&1 || rc=$?
+    dwant_nonzero "the arguments '$half $bad'"
+  done
 done
+# The old form, with no half, is gone.
+c=$(dnew); dcommit "$c" 1 'a'; dlink "$c" 1 12 'a'; dseal "$c"
+rc=0; env PATH="$fx/bin:$PATH" STUB_DIR="$c" GH_TOKEN="$ghtok" "$digest" o/r 9 >"$c/out" 2>"$c/err" || rc=$?
+dwant_nonzero "the old form 'digest o/r 9'"
+dcheck "the old form: the usage line names the two halves" grep -qxF 'digest: usage: digest prepare|finish <owner/repo> <pr>' "$c/err"
+dcheck "the old form: reads and writes nothing" test ! -s "$c/log"
 
 # Commits and PRs with no text: each is still listed, with words where the text would be.
 c=$(dnew)
@@ -1095,8 +1136,8 @@ dcheck "a hostile reason: one line, nothing active" dline "$c" "- [#22](https://
 dcheck "a hostile commit message: its first line only, nothing active" dline "$c" "- \`ab00003\` \`'c' @${zwsp}bob ](http://z) --> x\`"
 dcheck_not "the second line of a message is not a heading" dline "$c" '## injected heading'
 dcheck "only the first line is a comment marker" test "$(dbody "$c" | grep -c '^<!--')" -eq 1
-dcheck "there is one h2 and four h3" test "$(dbody "$c" | grep -c '^## ')-$(dbody "$c" | grep -c '^### ')" = '1-4'
-dcheck "every line is a marker, heading, list item, count or None" bash -c '! grep -vE "^(<!-- agent-gate-digest -->|## |### |- |None\.|[0-9]+ PRs? reached |No PR reached |$)" <<<"$1"' _ "$(dbody "$c")"
+dcheck "there is one h2 and five h3" test "$(dbody "$c" | grep -c '^## ')-$(dbody "$c" | grep -c '^### ')" = '1-5'
+dcheck "every line is a marker, heading, list item, count, None or the summary's failure line" bash -c '! grep -vE "^(<!-- agent-gate-digest -->|## |### |- |None\.|The summary could not be written\.|[0-9]+ PRs? reached |No PR reached |$)" <<<"$1"' _ "$(dbody "$c")"
 
 # Who wrote a gate comment, which is the newest, and what a report-only comment is.
 c=$(dnew)
@@ -1147,6 +1188,254 @@ shown=$(dbody "$c" | grep -c '^- \[#' || true)
 left=$(dbody "$c" | sed -nE 's/^([0-9]+) more items? (is|are) left out.*/\1/p' || true)
 dn=$((dn + 1)); [[ -n $left ]] && (( shown + left == 100 && shown >= 1 && left >= 1 )) || dbad "a very long digest: $shown PRs shown, ${left:-no} left out, want 100 in all"
 dcheck "a very long digest: the commit with no PR is kept" dline "$c" '- `ab00065` `a push with no PR`'
+
+# --- the summary: digest prepare writes the model's prompt, and digest finish judges what the summary step gave.
+# dsum_case: PR 12 merged without you, PR 13 signed off, each with a description, and a direct push.
+dsum_case() {
+  c=$(dnew)
+  dcommit "$c" 1 'fix the retry timer'
+  dlink_json "$c" 1 '{"number": 12, "title": "fix the retry timer", "html_url": "https://github.com/o/r/pull/12",
+    "merged_at": "2026-12-16T00:00:00Z", "body": "The retry timer waits 5 s now.\n\nRun the migration first."}'
+  dcommit "$c" 2 'move the guard'
+  dlink_json "$c" 2 '{"number": 13, "title": "move the guard", "html_url": "https://github.com/o/r/pull/13",
+    "merged_at": "2026-12-16T00:00:00Z", "body": "Moves the guard."}'
+  dcommit "$c" 3 'hotfix the config'
+  dseal "$c"
+  dgate "$c" 12 "$fx/outcome-auto.json" --head aaaa1111aaaa
+  dgate "$c" 13 "$fx/outcome-fresh.json" --head bbbb2222bbbb
+}
+line12='- [#12](https://github.com/o/r/pull/12) `fix the retry timer`: nothing flagged it, and its proof is in the `## Verification` section of the PR.'
+good_sum='{"changes":[{"text":"The retry timer waits `5 s` now & logs LEAKME each retry.","prs":[12,13]}],"before_merge":[{"text":"Run the migration first.","prs":[12]}]}'
+
+# prepare on a release with PRs: the prompt, the flags and the state, and no write.
+dsum_case
+run_dhalf "$c" prepare
+dwant_rc "prepare, a release with PRs" "$c" 0
+dcheck "prepare: exactly two outputs" test "$(wc -l <"$c/dgh_output" | tr -d ' ')" -eq 2
+dcheck "prepare: summarise=true is the first" test "$(sed -n 1p "$c/dgh_output")" = 'summarise=true'
+dcheck "prepare: claude_args is one line and starts with the model" grep -q '^claude_args=--model test-model ' "$c/dgh_output"
+dcheck "prepare: claude_args is what classify --args prints for the summary schema" bash -c '
+  [[ $(sed -n "s/^claude_args=//p" "$1") == "$("$2" --args test-model "$3")" ]]' _ "$c/dgh_output" "$classify" "$GATE/summary-schema.json"
+dcheck "prepare: claude_args, read as a shell reads them, ends with the summary schema, compact" bash -c '
+  schema=$(jq -c . "$2"); eval "set -- $(sed -n "s/^claude_args=//p" "$1")"; [[ ${@: -2:1} == --json-schema && ${@: -1} == "$schema" ]]' _ "$c/dgh_output" "$GATE/summary-schema.json"
+dcheck "prepare: the prompt starts with the prompt file's first line" bash -c '[[ $(head -n 1 "$1") == "$(head -n 1 "$2")" ]]' _ "$c/dstate/prompt.txt" "$GATE/summary-prompt.md"
+dcheck "prepare: the prompt holds PR 12's heading" grep -qxF '### PR #12: fix the retry timer' "$c/dstate/prompt.txt"
+dcheck "prepare: the prompt holds PR 12's description" grep -qxF '> The retry timer waits 5 s now.' "$c/dstate/prompt.txt"
+dcheck "prepare: the prompt holds PR 13's description" grep -qxF '> Moves the guard.' "$c/dstate/prompt.txt"
+dcheck "prepare: the prompt is the prompt file, one blank line, then the PRs" bash -c '
+  { cat "$1/summary-prompt.md"; echo; jq -r -L "$1" -f "$1/summary-input.jq" "$2/dstate/records.json"; } | cmp -s - "$2/dstate/prompt.txt"' _ "$GATE" "$c"
+dcheck_not "prepare: the direct push is not in the prompt" grep -q 'hotfix' "$c/dstate/prompt.txt"
+dcheck "prepare: the records keep each PR's description" jq -e '[.[] | {number, body}] == [{number: 12, body: "The retry timer waits 5 s now.\n\nRun the migration first."}, {number: 13, body: "Moves the guard."}]' "$c/dstate/records.json"
+dcheck "prepare: the direct push is in the state" jq -e 'length == 1 and .[0].subject == "hotfix the config"' "$c/dstate/nopr.json"
+dcheck "prepare: no write to GitHub" test "$(dwrites "$c")" -eq 0
+dcheck_not "prepare: the digest PR's comments are not read yet" grep -qx 'GET repos/o/r/issues/9/comments' "$c/log"
+dcheck "prepare: nothing printed" test ! -s "$c/out"
+dcheck "prepare: the state folder is private" bash -c '[[ $(ls -ld "$1" | cut -c1-10) == drwx------ ]]' _ "$c/dstate"
+dcheck "prepare: the empty folder is there, empty and private" bash -c '[[ -d $1-empty && -z $(ls -A "$1-empty") && $(ls -ld "$1-empty" | cut -c1-10) == drwx------ ]]' _ "$c/dstate"
+# The default state folder is $RUNNER_TEMP/agent-digest. With neither variable, both halves fail.
+dsum_case; mkdir "$c/rt"
+run_dhalf "$c" prepare DIGEST_STATE= RUNNER_TEMP="$c/rt"
+dwant_rc "prepare, the default state folder" "$c" 0
+dcheck "prepare, the default state folder is RUNNER_TEMP/agent-digest" test -s "$c/rt/agent-digest/prompt.txt"
+dcheck "prepare, the default empty folder is beside it" test -d "$c/rt/agent-digest-empty"
+for half in prepare finish; do
+  dsum_case
+  run_dhalf "$c" "$half" DIGEST_STATE=
+  dwant_nonzero "$half, no state folder"
+  dcheck "$half, no state folder: says why" grep -q 'DIGEST_STATE' "$c/err"
+  dcheck_not "$half, no state folder: nothing written" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
+done
+
+# prepare on a release with no merged PR: no prompt and no summary section.
+c=$(dnew); dcommit "$c" 1 'a push'; dcommit "$c" 2 'not merged yet'; dlink "$c" 2 30 'not merged yet' open; dseal "$c"
+run_dhalf "$c" prepare
+dwant_rc "prepare, no merged PR" "$c" 0
+dcheck "prepare, no merged PR: summarise=false and nothing else" test "$(cat "$c/dgh_output")" = 'summarise=false'
+dcheck "prepare, no merged PR: no prompt" test ! -e "$c/dstate/prompt.txt"
+c=$(dnew); dcommit "$c" 1 'a push'; dseal "$c"
+DSUM_ASKED=true DSUM_OUTCOME=success DSUM_OUTPUT=$good_sum DSUM_LOG=good run_digest "$c"
+dwant_rc "no merged PR, with an answer in the environment anyway" "$c" 0
+dcheck_not "no merged PR: no summary heading" dline "$c" '### What this release brings'
+dcheck_not "no merged PR: no failure line" dline "$c" 'The summary could not be written.'
+dcheck "no merged PR: the lists are there" dline "$c" '- `ab00001` `a push`'
+
+# An unusable model name: no prompt, and finish posts with the failure line.
+dsum_case
+DSUM_OUTCOME=success DSUM_OUTPUT=$good_sum DSUM_LOG=good run_digest "$c" AGENT_GATE_MODEL='bad name'
+dwant_rc "the model name 'bad name'" "$c" 0
+dcheck "the model name 'bad name': summarise=false and nothing else" test "$(cat "$c/dgh_output")" = 'summarise=false'
+dcheck "the model name 'bad name': no prompt" test ! -e "$c/dstate/prompt.txt"
+dcheck "the model name 'bad name': the failure line" dline "$c" 'The summary could not be written.'
+dcheck "the model name 'bad name': the lists are there" dline "$c" "$line12"
+dcheck_not "the model name 'bad name': the answer in the environment is not used" grep -qF LEAKME <(dbody "$c")
+dsum_case
+run_digest "$c" AGENT_GATE_MODEL=
+dwant_rc "no model name" "$c" 0
+dcheck "no model name: summarise=false" test "$(cat "$c/dgh_output")" = 'summarise=false'
+dcheck "no model name: the failure line" dline "$c" 'The summary could not be written.'
+
+# A state folder or model folder that is there already: prepare refuses it and reads and writes nothing.
+dsum_case; mkdir "$c/dstate"
+run_dhalf "$c" prepare
+dwant_nonzero "prepare, the state folder is there already"
+dcheck "prepare, the state folder is there already: says why" grep -q 'already exists' "$c/err"
+dcheck "prepare, the state folder is there already: no call to GitHub" test ! -s "$c/log"
+dcheck "prepare, the state folder is there already: no output" test ! -s "$c/dgh_output"
+dcheck "prepare, the state folder is there already: left empty" test -z "$(ls -A "$c/dstate")"
+dsum_case; mkdir "$c/dstate-empty"; : >"$c/dstate-empty/leftover"
+run_dhalf "$c" prepare
+dwant_nonzero "prepare, the model's folder is not empty"
+dcheck "prepare, the model's folder is not empty: no call to GitHub" test ! -s "$c/log"
+dsum_case; mkdir "$c/elsewhere"; ln -s "$c/elsewhere" "$c/dstate-empty"
+run_dhalf "$c" prepare
+dwant_nonzero "prepare, the model's folder is a link"
+dsum_case; mkdir "$c/dstate-empty"; chmod 755 "$c/dstate-empty"
+run_dhalf "$c" prepare
+dwant_rc "prepare, the model's folder is there but empty" "$c" 0
+dcheck "prepare, the model's folder that was there already ends up private" bash -c '[[ $(ls -ld "$1" | cut -c1-10) == drwx------ ]]' _ "$c/dstate-empty"
+# finish with no state, or one it can't read, exits non-zero and writes nothing.
+for st in missing records-garbage nopr-missing; do
+  dsum_case
+  case $st in
+    missing) ;;
+    records-garbage) mkdir "$c/dstate"; echo 'not json' >"$c/dstate/records.json"; echo '[]' >"$c/dstate/nopr.json" ;;
+    nopr-missing) mkdir "$c/dstate"; echo '[]' >"$c/dstate/records.json" ;;
+  esac
+  run_dhalf "$c" finish DIGEST_SUMMARY_ASKED=true DIGEST_SUMMARY_OUTCOME=success DIGEST_SUMMARY_OUTPUT="$good_sum" DIGEST_SUMMARY_LOG="$(make_log "$c" good)"
+  dwant_nonzero "finish, state $st"
+  dcheck_not "finish, state $st: nothing written" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
+done
+
+# A good answer from a run with no tools: the summary, above the lists.
+dsum_case
+DSUM_OUTCOME=success DSUM_OUTPUT=$good_sum DSUM_LOG=good run_digest "$c"
+dwant_rc "a good answer" "$c" 0
+dcheck "a good answer: the heading" dline "$c" '### What this release brings'
+dcheck "a good answer: the line under it" dline "$c" 'Written from the PR descriptions.'
+dcheck "a good answer: the change, with its PR links and tags, signed off first" dline "$c" \
+  '- The retry timer waits `5 s` now &amp; logs LEAKME each retry. ([#13](https://github.com/o/r/pull/13), signed off; [#12](https://github.com/o/r/pull/12), merged without you)'
+dcheck "a good answer: the before-merge lead-in" dline "$c" 'Before you merge:'
+dcheck "a good answer: the before-merge item" dline "$c" '- Run the migration first. ([#12](https://github.com/o/r/pull/12))'
+dcheck_not "a good answer: no failure line" dline "$c" 'The summary could not be written.'
+dcheck_not "a good answer: the text is cleaned once, not twice" grep -qF '&amp;amp;' <(dbody "$c")
+dcheck "a good answer: the summary comes before the lists" bash -c '[[ $(grep "^### " <<<"$1" | head -n 2 | tr "\n" "|") == "### What this release brings|### Merged without you|" ]]' _ "$(dbody "$c")"
+dcheck "a good answer: the lists are there" dline "$c" "$line12"
+dcheck "a good answer: one write" test "$(dwrites "$c")" -eq 1
+dcheck "a good answer: the first line is the digest marker" test "$(dbody "$c" | head -n 1)" = '<!-- agent-gate-digest -->'
+
+# Every way the summary fails posts the digest with the failure line, and exits 0.
+# dsum_fail <name> <why> [VAR=value ...]: DSUM_* in front of the call set what the summary step gave. why is
+# "step" when finish must refuse the step's result, "output" when it must refuse the output, and "render"
+# when finish passes the answer on and digest.jq finds nothing usable in it.
+dsum_fail() {
+  local name=$1 why=$2; shift 2
+  dsum_case
+  run_digest "$c" "$@"
+  dwant_rc "summary fails, $name" "$c" 0
+  case $why in
+    step)   dcheck "summary fails, $name: finish refused the step's result" grep -q 'did not give an answer from a run with no tools' "$c/err" ;;
+    output) dcheck "summary fails, $name: finish refused the output" grep -q 'output is not one JSON object' "$c/err" ;;
+    render) dcheck_not "summary fails, $name: finish passed the answer on" grep -qE 'did not give an answer|not one JSON object' "$c/err" ;;
+  esac
+  dcheck_not "summary fails, $name: the render did not fail" grep -q 'did not render' "$c/err"
+  dcheck "summary fails, $name: the heading" dline "$c" '### What this release brings'
+  dcheck "summary fails, $name: the failure line" dline "$c" 'The summary could not be written.'
+  dcheck_not "summary fails, $name: nothing the model said" grep -qF LEAKME <(dbody "$c")
+  dcheck_not "summary fails, $name: no before-merge list" dline "$c" 'Before you merge:'
+  dcheck "summary fails, $name: the lists are there" dline "$c" "$line12"
+  dcheck "summary fails, $name: one write" test "$(dwrites "$c")" -eq 1
+}
+DSUM_OUTCOME=failure DSUM_OUTPUT=$good_sum DSUM_LOG=good dsum_fail "outcome failure" step
+DSUM_OUTCOME=cancelled DSUM_OUTPUT=$good_sum DSUM_LOG=good dsum_fail "outcome cancelled" step
+DSUM_OUTCOME=skipped DSUM_OUTPUT=$good_sum DSUM_LOG=good dsum_fail "outcome skipped" step
+DSUM_OUTCOME=Success DSUM_OUTPUT=$good_sum DSUM_LOG=good dsum_fail "outcome Success is not success" step
+dsum_fail "no summary step at all" step
+DSUM_OUTCOME=success DSUM_OUTPUT='not json LEAKME' DSUM_LOG=good dsum_fail "output that is not JSON" output
+DSUM_OUTCOME=success DSUM_OUTPUT= DSUM_LOG=good dsum_fail "empty output" output
+DSUM_OUTCOME=success DSUM_OUTPUT="$good_sum $good_sum" DSUM_LOG=good dsum_fail "two JSON documents" output
+DSUM_OUTCOME=success DSUM_OUTPUT="$good_sum junk" DSUM_LOG=good dsum_fail "an answer then junk" output
+DSUM_OUTCOME=success DSUM_OUTPUT="[$good_sum]" DSUM_LOG=good dsum_fail "a list" output
+DSUM_OUTCOME=success DSUM_OUTPUT='"LEAKME"' DSUM_LOG=good dsum_fail "a string" output
+DSUM_OUTCOME=success DSUM_OUTPUT='{"changes":[{"text":"LEAKME \ud800 x","prs":[12]}],"before_merge":[]}' DSUM_LOG=good dsum_fail "a lone surrogate in a text" output
+DSUM_OUTCOME=success DSUM_OUTPUT='{"changes":[{"text":"LEAKME","prs":[99]}],"before_merge":[{"text":"LEAKME","prs":[12]}]}' DSUM_LOG=good dsum_fail "an answer citing only PR 99" render
+DSUM_OUTCOME=success DSUM_OUTPUT='{"answer":"no","reason":"LEAKME"}' DSUM_LOG=good dsum_fail "an answer in another shape" render
+DSUM_OUTCOME=success DSUM_OUTPUT=$good_sum DSUM_LOG=tool dsum_fail "a log whose tools hold Bash" step
+DSUM_OUTCOME=success DSUM_OUTPUT=$good_sum DSUM_LOG=mcp dsum_fail "a log with an MCP server" step
+DSUM_OUTCOME=success DSUM_OUTPUT=$good_sum DSUM_LOG=notjson dsum_fail "a log that is not JSON" step
+DSUM_OUTCOME=success DSUM_OUTPUT=$good_sum DSUM_LOG=missing dsum_fail "no log file" step
+DSUM_OUTCOME=success DSUM_OUTPUT=$good_sum dsum_fail "no log path" step
+DSUM_ASKED=false DSUM_OUTCOME=success DSUM_OUTPUT=$good_sum DSUM_LOG=good dsum_fail "asked false, with a good answer supplied" step
+DSUM_ASKED= DSUM_OUTCOME=success DSUM_OUTPUT=$good_sum DSUM_LOG=good dsum_fail "asked empty, with a good answer supplied" step
+# A render that fails with the answer: the digest is rendered again without it.
+dsum_case; cp -R "$GATE" "$c/gate-copy"
+sed 's/^\["Merged without you"/(if (($ARGS.named.summary \/\/ [null])[0] | type) == "object" then error("broken on purpose") else . end) | &/' \
+  "$GATE/digest.jq" >"$c/gate-copy/digest.jq"
+dcheck "the broken copy of digest.jq is broken" bash -c '! cmp -s "$1/digest.jq" "$2/gate-copy/digest.jq"' _ "$GATE" "$c"
+digest_script=$c/gate-copy/digest DSUM_OUTCOME=success DSUM_OUTPUT=$good_sum DSUM_LOG=good run_digest "$c"
+dwant_rc "a render that fails with the answer" "$c" 0
+dcheck "a render that fails with the answer: the failure line" dline "$c" 'The summary could not be written.'
+dcheck "a render that fails with the answer: the lists are there" dline "$c" "$line12"
+
+# The model's text can't change the comment's structure.
+for hostile in '<!-- agent-gate-digest -->' '[x](http://e) @bob'; do
+  dsum_case
+  ans=$(jq -c -n --arg t "$hostile" '{changes: [{text: $t, prs: [12]}], before_merge: []}')
+  DSUM_OUTCOME=success DSUM_OUTPUT=$ans DSUM_LOG=good run_digest "$c"
+  dwant_rc "a model text of '$hostile'" "$c" 0
+  dcheck "a model text of '$hostile': the first line is still the digest marker" test "$(dbody "$c" | head -n 1)" = '<!-- agent-gate-digest -->'
+  dcheck "a model text of '$hostile': one line starts a comment" test "$(dbody "$c" | grep -c '^<!--')" -eq 1
+  dcheck "a model text of '$hostile': the summary is there" dline "$c" 'Written from the PR descriptions.'
+  dcheck "a model text of '$hostile': the PR link after it" bash -c 'grep -qF " ([#12](https://github.com/o/r/pull/12), merged without you)" <<<"$1"' _ "$(dbody "$c")"
+  if [[ $hostile == '<!--'* ]]; then
+    dcheck "a model text of an HTML comment shows as text" dline "$c" '- &lt;!-- agent-gate-digest --> ([#12](https://github.com/o/r/pull/12), merged without you)'
+  else
+    dcheck "a model text of a link: no live link" grep -qF 'x] (http:' <(dbody "$c")
+    dcheck_not "a model text of a mention: no live mention" grep -qF '@bob' <(dbody "$c")
+    dcheck "a model text of a mention: the name is still there" grep -qF "@${zwsp}bob" <(dbody "$c")
+  fi
+done
+
+# --- the digest workflow, read as text.
+wf=$GATE/../workflows/digest.yml
+step_of prepare >"$tmp/dstep-prepare"; step_of summary >"$tmp/dstep-summary"; step_of post >"$tmp/dstep-post"
+for f in prepare summary post; do dcheck "workflow: the $f step is there" test -s "$tmp/dstep-$f"; done
+dcheck "workflow: the steps are prepare, summary, post, in order" bash -c '
+  [[ $(grep "^        id: " "$1" | sed "s/.*id: //" | paste -sd, -) == prepare,summary,post ]]' _ "$wf"
+dcheck "workflow: prepare is named" grep -qxF '      - name: Prepare the digest' "$tmp/dstep-prepare"
+dcheck "workflow: the summary step is named" grep -qxF '      - name: Write the summary' "$tmp/dstep-summary"
+dcheck "workflow: post is named" grep -qxF '      - name: Post the digest' "$tmp/dstep-post"
+dcheck "workflow: prepare calls digest prepare" grep -qxF '        run: .github/agent-gate/digest prepare "$REPO" "$PR"' "$tmp/dstep-prepare"
+dcheck "workflow: post calls digest finish" grep -qxF '        run: .github/agent-gate/digest finish "$REPO" "$PR"' "$tmp/dstep-post"
+for s in prepare post; do
+  for v in 'GH_TOKEN: ${{ github.token }}' 'REPO: ${{ github.repository }}' 'PR: ${{ github.event.pull_request.number }}' \
+           "AGENT_GATE_MODEL: \${{ vars.AGENT_GATE_MODEL || 'claude-sonnet-5-5' }}" 'DIGEST_STATE: ${{ runner.temp }}/agent-digest'; do
+    dcheck "workflow: $s has $v" grep -qxF "          $v" "$tmp/dstep-$s"
+  done
+done
+dcheck "workflow: the summary step is the pinned base action" grep -qxF '        uses: anthropics/claude-code-action/base-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298' "$tmp/dstep-summary"
+dcheck "workflow: the summary step can't fail the job" grep -qxF '        continue-on-error: true' "$tmp/dstep-summary"
+dcheck "workflow: the summary step stops after 5 minutes" grep -qxF '        timeout-minutes: 5' "$tmp/dstep-summary"
+dcheck "workflow: the summary step runs only when prepare asked for it" grep -qxF "        if: steps.prepare.outputs.summarise == 'true'" "$tmp/dstep-summary"
+dcheck "workflow: the summary step has the model token" grep -qxF '          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}' "$tmp/dstep-summary"
+dcheck "workflow: the summary step reads the prompt from the state folder" grep -qxF '          prompt_file: ${{ runner.temp }}/agent-digest/prompt.txt' "$tmp/dstep-summary"
+dcheck "workflow: the summary step takes prepare's flags" grep -qxF '          claude_args: ${{ steps.prepare.outputs.claude_args }}' "$tmp/dstep-summary"
+dcheck "workflow: the summary step works in the empty folder beside the state folder" grep -qxF '          CLAUDE_WORKING_DIR: ${{ runner.temp }}/agent-digest-empty' "$tmp/dstep-summary"
+dcheck "workflow: the summary step has CLAUDE.md files off" grep -qxF '          CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1"' "$tmp/dstep-summary"
+dcheck_not "workflow: the summary step has no GitHub token" grep -Eqi 'GH_TOKEN|GITHUB_TOKEN|github\.token' "$tmp/dstep-summary"
+dcheck "workflow: the model token is named once in the file" test "$(grep -c 'CLAUDE_CODE_OAUTH_TOKEN' "$wf")" -eq 1
+dcheck "workflow: GH_TOKEN is in prepare and post and nowhere else" bash -c '
+  [[ $(grep -c "GH_TOKEN" "$1") -eq 2 && $(grep -c "GH_TOKEN" "$2") -eq 1 && $(grep -c "GH_TOKEN" "$3") -eq 1 ]]' _ "$wf" "$tmp/dstep-prepare" "$tmp/dstep-post"
+dcheck "workflow: post runs after the summary step however it ended, but not after a failed prepare or a cancel" \
+  grep -qxF "        if: \${{ !cancelled() && steps.prepare.outcome == 'success' }}" "$tmp/dstep-post"
+for v in 'ASKED: ${{ steps.prepare.outputs.summarise }}' 'OUTCOME: ${{ steps.summary.outcome }}' \
+         'OUTPUT: ${{ steps.summary.outputs.structured_output }}' 'LOG: ${{ steps.summary.outputs.execution_file }}'; do
+  dcheck "workflow: post gets DIGEST_SUMMARY_${v%%:*}" grep -qxF "          DIGEST_SUMMARY_$v" "$tmp/dstep-post"
+done
+dcheck_not "workflow: prepare and post can't fail without failing the job" grep -q 'continue-on-error' "$tmp/dstep-prepare" "$tmp/dstep-post"
+dcheck "workflow: post is the last step" bash -c '[[ $(tail -n 1 "$1") == "        run: .github/agent-gate/digest finish \"\$REPO\" \"\$PR\"" ]]' _ "$wf"
+dcheck_not "workflow: the file no longer says it uses no secrets" grep -q 'uses no secrets' "$wf"
+dcheck_not "workflow: the old call is gone" grep -qF 'digest "$REPO" "$PR"' "$wf"
+dcheck_not "the GitHub token appears nowhere after the digest runs" grep -rqF "$ghtok" "$tmp"
 
 echo "$((dn - dfail)) of $dn digest flow checks pass"
 (( fail == 0 && dfail == 0 ))

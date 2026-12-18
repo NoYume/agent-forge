@@ -160,12 +160,7 @@ action_answer() {
     || { error_answer "the classifier gave no usable answer"; return; }
   # The log is the session's messages. The answer counts only if the model ran with no tool but the one
   # that carries the answer, and no MCP server.
-  if [[ -n $log && -f $log ]] && jq -e -s '
-        length == 1 and (.[0] | type == "array")
-        and ([.[0][] | select(type == "object" and .type == "system" and .subtype == "init")] as $init
-             | ($init | length) == 1
-               and ($init[0].tools | type == "array" and all(.[]; . == "StructuredOutput"))
-               and ($init[0] | (has("mcp_servers") | not) or .mcp_servers == null or .mcp_servers == []))' "$log" >/dev/null 2>&1; then
+  if [[ -n $log && -f $log ]] && jq -L "$dir" -e -s 'include "common"; ran_without_tools' "$log" >/dev/null 2>&1; then
     printf '%s\n' "$out"
   else
     error_answer "the classifier's log did not show a run with no tools"

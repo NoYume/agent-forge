@@ -2,10 +2,14 @@ name: Digest
 
 # On a PR into the default branch, lists every PR that reached the branch it comes from since the last
 # release, in one comment: the ones that merged without the owner, the ones the owner signed off, and
-# the ones with no gate record. A commit that came in without a PR is listed too.
+# the ones with no gate record. A commit that came in without a PR is listed too. Above the lists, a
+# model writes a short summary of what the release brings from the PRs' descriptions.
 #
 # The default branch has no gate scripts until the first release merges, so they come from the PR's
-# head commit, not its base. Only .github/agent-gate is checked out. The workflow uses no secrets.
+# head commit, not its base. Only .github/agent-gate is checked out.
+#
+# The model token goes to the summary step only, which gets no GitHub token. A PR from a fork gets no
+# secrets, so it has no token and its digest has no summary. AGENT_GATE_MODEL names the model.
 
 on:
   pull_request:
@@ -32,9 +36,54 @@ jobs:
           sparse-checkout: .github/agent-gate
           persist-credentials: false
 
-      - name: Post the digest
+      # The digest runs in three steps that share a folder in the runner's temp folder.
+      #
+      # 1. prepare reads the PRs and, when at least one merged, writes the model's prompt and flags.
+      #    It has no model token. A failure here makes the job red and writes nothing.
+      - name: Prepare the digest
+        id: prepare
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
-        run: .github/agent-gate/digest "$REPO" "$PR"
+          # The model the summary runs on. The repo variable picks it; unset, it is claude-sonnet-5-5.
+          AGENT_GATE_MODEL: ${{ vars.AGENT_GATE_MODEL || 'claude-sonnet-5-5' }}
+          DIGEST_STATE: ${{ runner.temp }}/agent-digest
+        run: .github/agent-gate/digest prepare "$REPO" "$PR"
+
+      # 2. The summary: the base action runs Claude Code on the prompt and nothing else. It gets the
+      #    model token and no GitHub token, and works in an empty folder beside the state folder, not in
+      #    it. It may use no tool but the one that carries its answer. It can't fail the job: any way it
+      #    ends, the digest is posted, without the summary when it gave no clean answer from a run with
+      #    no tools. The step runs only when prepare asked for it, and stops after 5 minutes.
+      - name: Write the summary
+        id: summary
+        if: steps.prepare.outputs.summarise == 'true'
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: anthropics/claude-code-action/base-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt_file: ${{ runner.temp }}/agent-digest/prompt.txt
+          claude_args: ${{ steps.prepare.outputs.claude_args }}
+        env:
+          CLAUDE_WORKING_DIR: ${{ runner.temp }}/agent-digest-empty
+          CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1"
+
+      # 3. finish judges what the summary step gave, renders the digest and writes the comment. A failed
+      #    prepare has already made the job red, so finish is skipped. A cancelled run doesn't comment.
+      - name: Post the digest
+        id: post
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          AGENT_GATE_MODEL: ${{ vars.AGENT_GATE_MODEL || 'claude-sonnet-5-5' }}
+          DIGEST_STATE: ${{ runner.temp }}/agent-digest
+          # What prepare asked, from its step output, which the summary step can't change.
+          DIGEST_SUMMARY_ASKED: ${{ steps.prepare.outputs.summarise }}
+          DIGEST_SUMMARY_OUTCOME: ${{ steps.summary.outcome }}
+          DIGEST_SUMMARY_OUTPUT: ${{ steps.summary.outputs.structured_output }}
+          DIGEST_SUMMARY_LOG: ${{ steps.summary.outputs.execution_file }}
+        run: .github/agent-gate/digest finish "$REPO" "$PR"

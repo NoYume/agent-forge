@@ -73,6 +73,16 @@ def classifier_answer:
   select(type == "object" and (.answer | IN("yes", "no", "unsure")) and (.reason | type) == "string")
   | {answer, reason};
 
+# The test of the action's log, the session's messages, read with jq -s. It holds when the log is one
+# list with exactly one init message, whose tools hold at most StructuredOutput and whose MCP servers
+# are none. run (for the classifier) and digest (for the summary) both apply it before they use an answer.
+def ran_without_tools:
+  length == 1 and (.[0] | type == "array")
+  and ([.[0][] | select(type == "object" and .type == "system" and .subtype == "init")] as $init
+       | ($init | length) == 1
+         and ($init[0].tools | type == "array" and all(.[]; . == "StructuredOutput"))
+         and ($init[0] | (has("mcp_servers") | not) or .mcp_servers == null or .mcp_servers == []));
+
 # The model's release summary, as the digest accepts it: {changes, before_merge}, each a list of
 # {text, prs}. text goes through prose, and prs keeps the first 10 numbers that are in $numbers, once
 # each. An item with no text or no PR left is dropped, then changes keeps 8 and before_merge 5. It
