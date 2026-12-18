@@ -27,7 +27,7 @@
   - failure line: `The summary could not be written.`
   - tags: `signed off`, `merged without you`, `no gate record`
   - count line: `N PRs reached this branch since the last release.` (or `1 PR reached…`, or `No PR reached this branch since the last release.`), followed by ` N commits arrived without a PR.` only when N is above zero.
-- Limits: at most 8 changes and 5 before-merge items; an item's text is cut at 300 characters with `...`; the classifier's reason is cut at 600 in the gate comment and 300 in the digest; a description longer than its cap, `floor(120000 / number of PRs)` held between 400 and 12,000, keeps its first `cap - floor(cap / 3)` characters and its last `floor(cap / 3)`, with a line `[cut: <n> characters]` between them.
+- Limits: at most 8 changes and 5 before-merge items; the schema holds an item's text to 240 characters, and the code cuts it at 300 with `...`; the classifier's reason is cut at 600 in the gate comment and 300 in the digest; a description longer than its cap, `floor(120000 / number of PRs)` held between 400 and 12,000, keeps its first `cap - floor(cap / 3)` characters and its last `floor(cap / 3)`, with a line `[cut: <n> characters]` between them.
 - Comments in code say what the code does, with no history. Commit messages: `<type>(<scope>): <summary>`, one line, lowercase, no trailing period, no AI trailers.
 - A live hook scans Bash command text. Put text that names guarded commands in files with the Write or Edit tool, not in heredocs.
 
@@ -111,7 +111,7 @@
   Each item has "text" and "prs", the numbers of the pull requests it comes from.
 
   How to write "text":
-  - One sentence. Add a second only for a fact the reader needs. At most 40 words and 300 characters.
+  - One sentence. Add a second only for a fact the reader needs. At most 40 words and 240 characters.
   - Start with the thing that changed, then say what it does for the user or the system.
   - Use the real names from the descriptions (files, commands, flags, labels), in backticks.
   - Use short, everyday words, and say who or what acts.
@@ -188,6 +188,7 @@ Daniel signs off on the classifier's reason, so it has to say enough. Today it i
   Use plain words and the real names from the diff. No headings, lists, links or quotes of long code.
   ```
 
+- `classify-prompt.md`: after the line `Answer "yes" if it does, "no" if it clearly does not, and "unsure" if you cannot tell.` comes the line `Judge by what the diff shows. Something you could not see goes in the reason; when what you can see touches an item, the answer is "yes".`
 - `gate.jq`, `classifier_reasons`: `why` keeps the first 600 characters of the reason (today 300). Update the comment's number.
 - `common.jq`: `why_text` is `.why | prose(600)` for the gate comment. In `core_sentences`, the reason follows the lead sentence as its own sentence, as cleaned plain text and not a code span: `<lead>. The classifier's reason: <why>`. A `why` that doesn't end in `.`, `!` or `?` gets a `.`. With no `why`, the lead sentence stands alone, as today.
 - The digest's lists keep the reason short: where `digest.jq` shows `why`, it shows `prose(300)`.

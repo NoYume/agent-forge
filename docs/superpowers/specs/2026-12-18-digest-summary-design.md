@@ -62,13 +62,13 @@ Decided by Daniel:
 
 ## Rules
 
-- **Length.** Three to eight points under the heading, most important first, and up to five under "Before you merge:". The code cuts a longer list and cuts a point at 300 characters.
+- **Length.** Three to eight points under the heading, most important first, and up to five under "Before you merge:". The schema holds a point to 240 characters. The code cuts a longer list and cuts a point at 300 characters.
 - **"Before you merge:"** holds what a description says he must do or know: a manual step, a rollout order, something that was not tested. It is left out when empty.
 - **PR references come from the code, not the model.** The model returns PR numbers with each point. The digest turns them into links and adds "signed off", "merged without you" or "no gate record" from the gate's records. A number that is not in the release is dropped, and a point left with no PR is dropped.
 - **All merged PRs are summarised,** including those with no gate record, which are tagged as such.
 - **The model's text is untrusted,** like every PR text. Before it reaches the comment, the digest puts it on one line and takes out what could open a link, an HTML tag or comment, a mention, a heading or list, or a code span that doesn't close.
 - **The model** runs through `anthropics/claude-code-action/base-action` at the gate's pinned commit, with the model the repo variable `AGENT_GATE_MODEL` names (`claude-sonnet-5-5` when unset). It has no tool but the one that carries its answer, no GitHub token and an empty folder. It sees each PR's number, title and description. A description longer than 120,000 characters divided by the number of PRs (at most 12,000, at least 400) keeps its start and its end, with a line between them that says how many characters were left out.
-- **Failure.** If the call fails, times out, answers in another shape, or its log shows it had tools, the digest posts as before with one line under the heading: `The summary could not be written.` A release with no PR gets no heading and no call.
+- **Failure.** If the call fails, times out, answers in another shape, or its log shows it had tools, the digest posts as before with one line under the heading: `The summary could not be written.` The same line shows when the summary would push an item out of the lists: the lists keep their room and the summary gives way. A release with no PR gets no heading and no call.
 - **Writing rules.** The GitHub runner has no skills installed, and the model runs with no tools, so it can't load `humanizer` or `technical-writing`. Their rules that apply to a one-sentence summary go into the prompt as text (`summary-prompt.md`).
 
 ## Known limits
