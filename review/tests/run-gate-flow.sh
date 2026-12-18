@@ -836,6 +836,10 @@ step_of() { # step_of <job file> <id>: the lines of the step with that id, up to
     END { if (hit) printf "%s", blk }' "$1"
 }
 job_of dev >"$tmp/job-dev"; job_of default >"$tmp/job-default"
+printf '%s\n' "        if: steps.prepare.outputs.classify == 'true'" \
+  "        if: \${{ !cancelled() && steps.prepare.outcome == 'success' }}" >"$tmp/ifs-want"
+printf '%s\n' '          GATE_EVENT_BASE: ${{ github.event.pull_request.base.ref }}' \
+  '        uses: anthropics/claude-code-action/base-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298' >"$tmp/base-allowed"
 for j in dev default; do
   first_step "$tmp/job-$j" >"$tmp/first-$j"; gate_steps "$tmp/job-$j" >"$tmp/gate-steps-$j"
   # The first step's script, as the runner gets it.
@@ -856,8 +860,16 @@ for j in dev default; do
   check "workflow, $j: the first step's script has no expression in it" bash -c 'test -s "$1" && ! grep -qF "\${{" "$1"' _ "$tmp/first-$j.sh"
   check_not "workflow, $j: the first step can fail the job" grep -q 'continue-on-error' "$tmp/first-$j"
   check_not "workflow, $j: no gate step runs after a failed step except finish" grep -qE 'always\(\)|failure\(\)' "$tmp/gate-steps-$j"
-  # Only the first step reads the base. A base test on a gate step could skip the gate on ubuntu-latest and leave the job green.
-  check_not "workflow, $j: no gate step has an if that reads the PR's base" grep -qE '^ +if:.*(base\.ref|default_branch)' "$tmp/gate-steps-$j"
+  # Only the first step reads the base. A condition on a gate step could skip the gate on ubuntu-latest and
+  # leave the job green, so the gate steps' conditions are pinned exactly, in order. An if key counts in any
+  # spelling: after "- ", in quotes, with a space before the colon. A folded or literal block fails on its own.
+  grep -E "^ *(- +)?[\"']?if[\"']? *:" "$tmp/gate-steps-$j" >"$tmp/ifs-$j" || true
+  check "workflow, $j: the gate steps' conditions are exactly the expected ones" cmp -s "$tmp/ifs-$j" "$tmp/ifs-want"
+  check_not "workflow, $j: no gate step condition is a folded or literal block" grep -qE "^ *(- +)?[\"']?if[\"']? *: *[>|]" "$tmp/gate-steps-$j"
+  # Every gate step line that names the base is on this list. GATE_EVENT_BASE hands the event's base to
+  # gather, which stops when the PR's base differs. The classifier's action is named base-action.
+  { grep -iE 'base|default_branch' "$tmp/gate-steps-$j" || true; } | { grep -vxF -f "$tmp/base-allowed" || true; } >"$tmp/base-other-$j"
+  check "workflow, $j: no other gate step line names the base" test ! -s "$tmp/base-other-$j"
   check "workflow, $j: only finish checks for a cancel, and it needs prepare's success" test "$(grep -c 'cancelled()' "$tmp/gate-steps-$j")" -eq 1
   check "workflow, $j: finish is the job's last step" test "$(grep -v '^ *$' "$tmp/job-$j" | tail -n 1)" = '        run: .github/agent-gate/run finish'
   check "workflow, $j: the classifier step comes between prepare and finish" test "$(grep '^        id: ' "$tmp/job-$j" | sed 's/.*id: //' | paste -sd, -)" = prepare,classify,gate
