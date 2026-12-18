@@ -11,6 +11,15 @@ def tidy: explode
   | implode;
 def span: tidy | gsub("`"; "'") | gsub("@"; "@" + ([8203] | implode))
           | if length > 1000 then .[:1000] + "..." else . end | "`" + . + "`";
+# prose is for the model's text, shown as plain words rather than in a code span. It gives one line
+# that can't open an HTML tag or comment, a link, a mention, a heading, a quote or a list, and keeps
+# code spans only when every backtick has a partner. It is cut at $max characters, with "..." added.
+def prose($max): tidy | gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "")
+  | sub("^(([#>*+-]|[0-9]+[.)]) *)+"; "")
+  | gsub("<"; "&lt;") | gsub("\\]\\("; "] (") | gsub("@"; "@" + ([8203] | implode))
+  | if length > $max then .[:$max] + "..." else . end
+  | if ([scan("`")] | length) % 2 == 1 then gsub("`"; "'") else . end;
+def prose: prose(300);
 
 # These work on a PR comment. Only the bot's own comments count, newest last.
 def first_line: (.body // "") | split("\n")[0] | sub("\r$"; "");
@@ -35,6 +44,20 @@ def marker:
 def classifier_answer:
   select(type == "object" and (.answer | IN("yes", "no", "unsure")) and (.reason | type) == "string")
   | {answer, reason};
+
+# The model's release summary, as the digest accepts it: {changes, before_merge}, each a list of
+# {text, prs}. text goes through prose, and prs keeps only the numbers in $numbers, once each. An item
+# with no text or no PR left is dropped, then changes keeps 8 and before_merge 5. It gives nothing
+# when the answer has another shape or no change is left.
+def summary_answer($numbers):
+  def items($n):
+    [.[] | select(type == "object" and (.text | type) == "string" and (.prs | type) == "array")
+     | {text: (.text | prose),
+        prs: (reduce .prs[] as $p ([]; if any($numbers[]; . == $p) and (any(.[]; . == $p) | not) then . + [$p] else . end))}
+     | select(.text != "" and (.prs | length) > 0)][:$n];
+  select(type == "object" and (.changes | type) == "array" and (.before_merge | type) == "array")
+  | {changes: (.changes | items(8)), before_merge: (.before_merge | items(5))}
+  | select(.changes | length > 0);
 
 # The words for a reason from gate.jq: an object {code, detail} and, for the classifier's reasons, the
 # classifier's own sentence in "why". Both the gate comment (apply) and the digest use these. A reason

@@ -1076,7 +1076,7 @@ dcheck "the compare says 3 commits and gives 1: writes nothing" test "$(dwrites 
 c=$(dnew); dseal "$c"
 run_digest "$c"
 dwant_rc "no commits since the last release" "$c" 0
-dcheck "no commits: the digest says so" dline "$c" 'No PR reached this branch since the last release. No commit arrived without a PR.'
+dcheck "no commits: the digest says so" dline "$c" 'No PR reached this branch since the last release.'
 
 # PR-controlled text can't change the digest's structure.
 c=$(dnew)
@@ -1118,12 +1118,12 @@ printf '%s\n' '<!-- agent-gate-digest -->' 'an earlier digest' >"$c/earlier.md"
   bot_comment 8003 'github-actions[bot]' "$c/earlier.md"; } | jq -s '.' >"$c/comments.45.json"
 run_digest "$c"
 dwant_rc "the kinds of gate comment" "$c" 0
-dcheck "a report-only comment is under no gate record" dline "$c" '- [#41](https://github.com/o/r/pull/41) `change 1`: the gate was on trial. Its rules would have let it merge without you.'
+dcheck "a report-only comment is under no gate record" dline "$c" '- [#41](https://github.com/o/r/pull/41) `change 1`: the gate left no comment.'
 dcheck "a comment by someone else is no gate record" dline "$c" '- [#43](https://github.com/o/r/pull/43) `change 3`: the gate left no comment.'
 dcheck "a marker that can't be read" dline "$c" "- [#44](https://github.com/o/r/pull/44) \`change 4\`: the gate's comment can't be read."
 dcheck "the newest gate comment wins, and a digest comment is not one" dline "$c" '- [#45](https://github.com/o/r/pull/45) `change 5`: nothing flagged it, and its proof is in the `## Verification` section of the PR.'
 dcheck "an enforce-mode auto comment is merged without you" dline "$c" '- [#42](https://github.com/o/r/pull/42) `change 2`: nothing flagged it, and its proof is in the `## Verification` section of the PR.'
-dcheck "a comment from before the mode was recorded" dline "$c" '- [#46](https://github.com/o/r/pull/46) `change 6`: the gate'"'"'s comment does not say whether the gate was on trial.'
+dcheck "a comment from before the mode was recorded" dline "$c" '- [#46](https://github.com/o/r/pull/46) `change 6`: the gate left no comment.'
 dcheck_not "not every PR is report-only, so no note" dline "$c" 'The gate was on trial for every PR here, so none has a sign-off record.'
 c=$(dnew)
 for i in 1 2; do dcommit "$c" "$i" "change $i"; dlink "$c" "$i" "$((40 + i))" "change $i"; done
@@ -1132,7 +1132,7 @@ dgate_old "$c" 41 auto 1111111
 dgate_old "$c" 42 owner 2222222
 run_digest "$c"
 dwant_rc "all report-only" "$c" 0
-dcheck "all report-only: one line at the top says so" dline "$c" 'The gate was on trial for every PR here, so none has a sign-off record.'
+dcheck_not "all report-only: no line about a trial" dline "$c" 'The gate was on trial for every PR here, so none has a sign-off record.'
 
 # A comment over the size limit: as many as fit, then a line with how many were left out.
 c=$(dnew)

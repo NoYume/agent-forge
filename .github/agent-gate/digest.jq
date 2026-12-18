@@ -1,15 +1,18 @@
 # The digest comment for a PR into the default branch. No I/O: PRs and commits in, Markdown out.
 #
-#   jq -r -L <this folder> -f digest.jq --argjson commits <commits> [--argjson max <chars>] <prs.json>
+#   jq -r -L <this folder> -f digest.jq --argjson commits <commits> [--argjson max <chars>]
+#      [--slurpfile summary <file>] <prs.json>
 #
 # A long commits list can be passed with --slurpfile instead, so it isn't an argument.
 #
 # The input is a list of {number, title, url, gate, state}. gate is the marker object of the PR's newest
 # gate comment, or null. state is "unreadable" for a comment whose marker can't be read, and absent
 # or anything else otherwise. Only a marker whose mode is "enforce" can land under the first two
-# headings; "report-only" and a missing mode go under no gate record. commits lists the commits that
-# reached the branch with no merged PR, as {sha, subject}. max is the most characters the comment may
-# have, 65,536 unless given. Titles, reasons and subjects are PR-controlled, so each goes through span.
+# headings; any other marker counts as no gate record. commits lists the commits that reached the
+# branch with no merged PR, as {sha, subject}. max is the most characters the comment may have,
+# 65,536 unless given. Titles, reasons and subjects are PR-controlled, so each goes through span.
+# summary's file holds null for no summary section, "failed" for the section with a line saying the
+# summary could not be written, or the model's answer as summary_answer (common.jq) cleaned it.
 include "common";
 
 def count($n; $one; $many): "\($n) \(if $n == 1 then $one else $many end)";
@@ -27,8 +30,7 @@ def title: .title | if type == "string" and test("\\S") then . else "(no title)"
 def kind:
   if .gate == null then (if .state == "unreadable" then "unreadable" else "none" end)
   elif (.gate | type) != "object" then "unreadable"
-  elif .gate.mode == "report-only" then "report-only"
-  elif .gate.mode != "enforce" then "no-mode"
+  elif .gate.mode != "enforce" then "none"
   elif .gate.tier == "auto" then "auto"
   elif .gate.tier == "owner" and (.gate.signoff | IN("fresh", "stands")) then "signed"
   elif .gate.tier == "owner" then "owner-unsigned"
@@ -43,9 +45,6 @@ def note:
     elif $k == "signed" then "you signed off at \(.gate.head | short | span)." + (why | if . == "" then "" else " It was flagged because \(.)." end)
     elif $k == "none" then "the gate left no comment."
     elif $k == "unreadable" then "the gate's comment can't be read."
-    elif $k == "report-only" then
-      "the gate was on trial. Its rules would have \(.gate.tier | if . == "auto" then "let it merge without you" elif . == "owner" then "asked for your sign-off" elif . == "blocked" then "blocked it" else "given a result this digest can't read" end)."
-    elif $k == "no-mode" then "the gate's comment does not say whether the gate was on trial."
     elif $k == "owner-unsigned" then "it needed your sign-off, but none is recorded."
     elif $k == "blocked" then "the gate's last comment blocked it" + (why | if . == "" then "." else " because \(.)." end)
     else "the gate's comment has a result this digest does not know." end;
@@ -63,12 +62,29 @@ def section: kind | if . == "auto" then 0 elif . == "signed" then 1 else 2 end;
 | ([range(0; $prs | length) as $i | $prs[$i]
     | {sec: section, text: "- \(link) \(title): \(note)"}]
    + [$commits[] | {sec: 3, text: "- \(.sha | short | span) \((.subject // "") | tostring | split("\n") | (.[0] // "") | if test("\\S") then . else "(no message)" end | span)"}]) as $items
-| ($prs | length > 0 and all($prs[]; kind == "report-only")) as $all_report_only
-| def render($shown; $left):
+| ($ARGS.named.summary | if type == "array" then .[0] else . end) as $summary
+# A summary item's PRs, as the input's entries, in the order the item gives them.
+| def cited: [.prs[] as $n | first($prs[] | select(.number == $n))];
+  # A change's links are grouped by section, signed off first, each group followed by its tag.
+  def change_bullet:
+    .text as $text
+    | cited as $ps
+    | [[[1, "signed off"], [0, "merged without you"], [2, "no gate record"]][] as [$s, $tag]
+       | [$ps[] | select(section == $s) | link] | select(length > 0) | "\(join_and), \($tag)"]
+    | "- \($text) (\(join("; ")))";
+  def summary_lines:
+    if $summary == null then []
+    elif ($summary | type) != "object" then ["", "### What this release brings", "", "The summary could not be written."]
+    else ["", "### What this release brings", "", "Written from the PR descriptions.", ""]
+         + [$summary.changes[] | change_bullet]
+         + (if ($summary.before_merge | length) > 0
+            then ["", "Before you merge:", ""] + [$summary.before_merge[] | "- \(.text) (\([cited[] | link] | join_and))"]
+            else [] end) end;
+  def render($shown; $left):
     ["<!-- agent-gate-digest -->", "## Merged since the last release", "",
      (if ($prs | length) == 0 then "No PR reached this branch since the last release." else "\(count($prs | length; "PR"; "PRs")) reached this branch since the last release." end)
-     + " " + (if ($commits | length) == 0 then "No commit arrived without a PR." else "\(count($commits | length; "commit"; "commits")) arrived without a PR." end)]
-    + (if $all_report_only then ["", "The gate was on trial for every PR here, so none has a sign-off record."] else [] end)
+     + (if ($commits | length) == 0 then "" else " \(count($commits | length; "commit"; "commits")) arrived without a PR." end)]
+    + summary_lines
     + ([range(0; 4) as $s
         | ["", "### \($heads[$s])", ""]
           + ([$shown[] | select(.sec == $s) | .text] | if length > 0 then . elif ([$items[] | select(.sec == $s)] | length) > 0 then ["Left out to keep this comment under GitHub's size limit."] else ["None."] end)]

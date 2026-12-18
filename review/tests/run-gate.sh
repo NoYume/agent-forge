@@ -168,19 +168,7 @@ if ! drender "$(jq -c .input "$here/digest-case.json")" "$(jq -c .commits "$here
    ! diff "$tmp/want-digest.md" "$tmp/got-digest.md" >"$tmp/diff" 2>&1; then
   dbad "the three PRs and the commit  $(head -n 1 "$tmp/err" 2>/dev/null) $(head -n 12 "$tmp/diff" 2>/dev/null | tr '\n' ' ')"
 fi
-pr_ro='{"number": 1, "title": "a", "url": "https://github.com/o/r/pull/1",
-        "gate": {"mode": "report-only", "tier": "auto", "reasons": [], "signoff": "none", "record": null, "head": "aaaaaaa1"}}'
-pr_ro2='{"number": 2, "title": "b", "url": "https://github.com/o/r/pull/2",
-         "gate": {"mode": "report-only", "tier": "owner", "reasons": [{"code": "path", "detail": "x"}], "signoff": "none", "record": null, "head": "aaaaaaa2"}}'
 pr_none='{"number": 3, "title": "c", "url": "https://github.com/o/r/pull/3", "gate": null}'
-note='The gate was on trial for every PR here, so none has a sign-off record.'
-dhas "report-only: the note says so once" "[$pr_ro, $pr_ro2]" '[]' "$note"
-dhas "report-only: a PR is listed with what the rules would have said" "[$pr_ro, $pr_ro2]" '[]' \
-  '- [#1](https://github.com/o/r/pull/1) `a`: the gate was on trial. Its rules would have let it merge without you.'
-dhas "report-only: it is under no gate record, not merged without you" "[$pr_ro, $pr_ro2]" '[]' \
-  '- [#2](https://github.com/o/r/pull/2) `b`: the gate was on trial. Its rules would have asked for your sign-off.'
-dhas_not "report-only: no note when one PR has no gate comment" "[$pr_ro, $pr_none]" '[]' "$note"
-dhas_not "report-only: no note when there is no PR" '[]' '[]' "$note"
 dhas "a PR with a missing record: no gate comment" "[$pr_none]" '[]' \
   '- [#3](https://github.com/o/r/pull/3) `c`: the gate left no comment.'
 dhas "an unreadable gate comment" '[{"number": 4, "title": "d", "url": "https://github.com/o/r/pull/4", "gate": null, "state": "unreadable"}]' '[]' \
@@ -214,7 +202,9 @@ dhas "a url that isn't a plain https link is left out" '[{"number": 9, "title": 
   '- #9 `h`: the gate left no comment.'
 dn=$((dn + 1)); echo '[{"sha": "cccc3333", "subject": "hotfix"}]' >"$tmp/commits-file.json"
 jq -r -L "$gdir" -f "$gdir/digest.jq" --slurpfile commits "$tmp/commits-file.json" <<<"[$pr_none]" 2>/dev/null | grep -qxF -- '- `cccc333` `hotfix`' || dbad "a commits list from --slurpfile"
-dhas "the count line says 1 PR and 0 commits" "[$pr_none]" '[]' '1 PR reached this branch since the last release. No commit arrived without a PR.'
+dhas "the count line says 1 PR and nothing about commits" "[$pr_none]" '[]' '1 PR reached this branch since the last release.'
+dhas "the count line: no PR, no commit" '[]' '[]' 'No PR reached this branch since the last release.'
+dhas "the count line: three PRs, one commit" "[$pr_none, $pr_none, $pr_none]" '[{"sha": "cccc3333"}]' '3 PRs reached this branch since the last release. 1 commit arrived without a PR.'
 dhas "an empty section says None" '[]' '[]' 'None.'
 dhas "the count line: no PR, one commit" '[]' '[{"sha": "cccc3333", "subject": "x"}]' 'No PR reached this branch since the last release. 1 commit arrived without a PR.'
 dhas "the count line: two PRs, two commits" "[$pr_none, $pr_none]" '[{"sha": "cccc3333"}, {"sha": "dddd4444"}]' '2 PRs reached this branch since the last release. 2 commits arrived without a PR.'
@@ -231,20 +221,17 @@ dhas "signed off, three reasons" "[$(pr_signed '[{"code": "path", "detail": "tou
 dhas "signed off, a reason the digest has no name for" "[$(pr_signed '[{"code": "brand-new", "detail": "x"}]')]" '[]' \
   '- [#10](https://github.com/o/r/pull/10) `j`: you signed off at `abcdef0`. It was flagged because the gate raised a flag this digest has no name for (`brand-new`).'
 dhas "signed off, no reasons" "[$(pr_signed '[]')]" '[]' '- [#10](https://github.com/o/r/pull/10) `j`: you signed off at `abcdef0`.'
-# The mode in the marker decides: enforce, report-only, or no mode at all.
+# The mode in the marker decides: only enforce counts, and any other marker is no gate record.
 pr_mode() { printf '{"number": 7, "title": "i", "url": "https://github.com/o/r/pull/7", "gate": {%s"tier": "auto", "reasons": [], "signoff": "none", "record": null, "head": "abc"}}' "$1"; }
 dhas "mode enforce: merged without you" "[$(pr_mode '"mode": "enforce", ')]" '[]' \
   '- [#7](https://github.com/o/r/pull/7) `i`: nothing flagged it, and its proof is in the `## Verification` section of the PR.'
-dhas "mode report-only: no gate record" "[$(pr_mode '"mode": "report-only", ')]" '[]' \
-  '- [#7](https://github.com/o/r/pull/7) `i`: the gate was on trial. Its rules would have let it merge without you.'
-dhas "no mode: no gate record" "[$(pr_mode '')]" '[]' '- [#7](https://github.com/o/r/pull/7) `i`: the gate'"'"'s comment does not say whether the gate was on trial.'
-dhas "an unknown mode: no gate record" "[$(pr_mode '"mode": "yes", ')]" '[]' '- [#7](https://github.com/o/r/pull/7) `i`: the gate'"'"'s comment does not say whether the gate was on trial.'
+drender "[$(pr_mode '"mode": "report-only", ')]" '[]' 2>/dev/null | sed -n '/^### No gate record$/,/^### /p' >"$tmp/no-record.md" || true
+dn=$((dn + 1)); grep -qxF -- '- [#7](https://github.com/o/r/pull/7) `i`: the gate left no comment.' "$tmp/no-record.md" \
+  || dbad "a mode other than enforce: listed under no gate record as a PR with no gate comment"
 dhas_not "no mode: not merged without you" "[$(pr_mode '')]" '[]' '- [#7](https://github.com/o/r/pull/7) `i`: nothing flagged it, and its proof is in the `## Verification` section of the PR.'
 dhas_not "a signed-off record in report-only mode is not signed off" '[{"number": 7, "title": "i", "url": "https://github.com/o/r/pull/7",
   "gate": {"mode": "report-only", "tier": "owner", "reasons": [], "signoff": "fresh", "record": null, "head": "abc"}}]' '[]' \
   '- [#7](https://github.com/o/r/pull/7) `i`: you signed off at `abc`.'
-dhas_not "no mode: no report-only note" "[$(pr_mode '')]" '[]' "$note"
-dhas "mode report-only on every PR: the note" "[$(pr_mode '"mode": "report-only", ')]" '[]' "$note"
 # No text: a blank subject or title gets words, and nothing crashes.
 nc='[{"sha": "cccc3333", "subject": ""}, {"sha": "dddd4444"}, {"sha": "eeee5555", "subject": null}, {"sha": "ffff6666", "subject": "\n\nbody"}, {"sha": "aaaa7777", "subject": "  "}]'
 for sha in cccc333 dddd444 eeee555 ffff666 aaaa777; do
@@ -277,6 +264,89 @@ drender "$one_big" '[]' --argjson max "$tight" >"$tmp/tight.md" 2>/dev/null || t
 dn=$((dn + 1)); grep -qxF "Left out to keep this comment under GitHub's size limit." "$tmp/tight.md" || dbad "nothing fits: the section doesn't say what happened"
 dn=$((dn + 1)); grep -qxF "1 more item is left out to keep this comment under GitHub's size limit." "$tmp/tight.md" || dbad "nothing fits: the last line doesn't count the item"
 dn=$((dn + 1)); (( $(wc -c <"$tmp/tight.md") <= tight )) || dbad "nothing fits: the comment is over the limit"
+# The release summary, from a file passed with --slurpfile summary: null, "failed", or a cleaned answer.
+dblock() { # dblock <name> <input> <commits> <lines that must appear together> [jq args]
+  local name=$1 in=$2 commits=$3 block=$4 out; shift 4; dn=$((dn + 1))
+  out=$(drender "$in" "$commits" "$@" 2>/dev/null) || true
+  [[ $out == *"$block"* ]] || dbad "$name"
+}
+sfile() { printf '%s\n' "$2" >"$tmp/summary-$1.json"; printf '%s' "$tmp/summary-$1.json"; }
+sauto() { printf '{"number": %s, "title": "t", "url": "https://github.com/o/r/pull/%s", "gate": {"mode": "enforce", "tier": "auto", "reasons": [], "signoff": "none", "record": null, "head": "abc"}}' "$1" "$1"; }
+ssigned='{"number": 13, "title": "t", "url": "https://github.com/o/r/pull/13", "gate": {"mode": "enforce", "tier": "owner", "reasons": [], "signoff": "fresh", "record": null, "head": "abc"}}'
+spr="[$(sauto 12), $ssigned, $(sauto 14), $pr_none]"
+heading='### What this release brings'
+dhas_not "summary: no argument, no section" "$spr" '[]' "$heading"
+dhas_not "summary: null, no section" "$spr" '[]' "$heading" --slurpfile summary "$(sfile null null)"
+dblock "summary: failed, the heading and the failure line" "$spr" '[]' "$heading"$'\n\nThe summary could not be written.\n\n### Merged without you' \
+  --slurpfile summary "$(sfile failed '"failed"')"
+s_one=$(sfile one '{"changes": [{"text": "Retries wait longer.", "prs": [12, 13]}], "before_merge": []}')
+dblock "summary: after the count line" "$spr" '[]' $'4 PRs reached this branch since the last release.\n\n'"$heading" --slurpfile summary "$s_one"
+dblock "summary: tags in the order signed off, merged without you" "$spr" '[]' "$heading"$'\n\nWritten from the PR descriptions.\n\n- Retries wait longer. ([#13](https://github.com/o/r/pull/13), signed off; [#12](https://github.com/o/r/pull/12), merged without you)\n\n### Merged without you' \
+  --slurpfile summary "$s_one"
+dhas_not "summary: no before-merge items, no lead-in" "$spr" '[]' 'Before you merge:' --slurpfile summary "$s_one"
+dhas "summary: two PRs in a group, then no gate record" "$spr" '[]' \
+  '- The docs match. ([#12](https://github.com/o/r/pull/12) and [#14](https://github.com/o/r/pull/14), merged without you; [#3](https://github.com/o/r/pull/3), no gate record)' \
+  --slurpfile summary "$(sfile group '{"changes": [{"text": "The docs match.", "prs": [3, 12, 14]}], "before_merge": []}')"
+dblock "summary: before-merge items under their lead-in, with no tag" "$spr" '[]' \
+  $'- A. ([#12](https://github.com/o/r/pull/12), merged without you)\n\nBefore you merge:\n\n- Run the setup again. ([#13](https://github.com/o/r/pull/13))\n\n### Merged without you' \
+  --slurpfile summary "$(sfile before '{"changes": [{"text": "A.", "prs": [12]}], "before_merge": [{"text": "Run the setup again.", "prs": [13]}]}')"
+# summary_answer (common.jq) cleans the model's answer against the release's PR numbers.
+while IFS='|' read -r input want; do
+  dn=$((dn + 1))
+  got=$(printf '%s' "$input" | jq -L "$gdir" -c 'include "common"; summary_answer([12,13])' 2>/dev/null || true)
+  [[ $got == "$want" ]] || dbad "summary_answer of $input gave '$got', want '$want'"
+done <<'CASES'
+"x"|
+null|
+{"changes":[{"text":"a","prs":[12]}]}|
+{"before_merge":[]}|
+{"changes":[],"before_merge":[]}|
+{"changes":{"text":"a","prs":[12]},"before_merge":[]}|
+{"changes":[{"text":"a","prs":[12,99]}],"before_merge":[]}|{"changes":[{"text":"a","prs":[12]}],"before_merge":[]}
+{"changes":[{"text":"a","prs":[99]},{"text":"b","prs":[13]}],"before_merge":[{"text":"c","prs":[99]}]}|{"changes":[{"text":"b","prs":[13]}],"before_merge":[]}
+{"changes":[{"text":"a","prs":[99]}],"before_merge":[]}|
+{"changes":[{"text":"a","prs":[13,12,13,12]}],"before_merge":[]}|{"changes":[{"text":"a","prs":[13,12]}],"before_merge":[]}
+{"changes":[{"text":"a","prs":["12",13]}],"before_merge":[]}|{"changes":[{"text":"a","prs":[13]}],"before_merge":[]}
+{"changes":[{"text":"a","prs":["12"]}],"before_merge":[]}|
+{"changes":[{"text":1,"prs":[12]},{"prs":[12]},"a",{"text":"b","prs":12},{"text":"ok","prs":[12]}],"before_merge":[]}|{"changes":[{"text":"ok","prs":[12]}],"before_merge":[]}
+{"changes":[{"text":"  ## ","prs":[12]},{"text":"ok","prs":[12]}],"before_merge":[]}|{"changes":[{"text":"ok","prs":[12]}],"before_merge":[]}
+{"changes":[{"text":"## a\nb","prs":[12]}],"before_merge":[{"text":"c","prs":[13]}]}|{"changes":[{"text":"a b","prs":[12]}],"before_merge":[{"text":"c","prs":[13]}]}
+CASES
+dn=$((dn + 1))
+got=$(jq -n -L "$gdir" -r 'include "common";
+  {changes: [range(9) | {text: "c\(.)", prs: [12]}], before_merge: [range(6) | {text: "b\(.)", prs: [13]}]}
+  | summary_answer([12,13]) | [.changes[].text, .before_merge[].text] | join(",")' 2>/dev/null || true)
+[[ $got == "c0,c1,c2,c3,c4,c5,c6,c7,b0,b1,b2,b3,b4" ]] || dbad "summary_answer keeps 8 changes and 5 before-merge items: got '$got'"
+# prose (common.jq): one clean line that can't open a tag, link, mention, heading, list or code span.
+while IFS='|' read -r input want; do
+  dn=$((dn + 1))
+  got=$(jq -L "$gdir" -c 'include "common"; prose' <<<"$input" 2>/dev/null || true)
+  [[ $got == "$(jq -c . <<<"$want")" ]] || dbad "prose of $input gave '$got', want '$want'"
+done <<'CASES'
+"a <!-- b"|"a &lt;!-- b"
+"[x](http://e)"|"[x] (http://e)"
+"@bob"|"@\u200bbob"
+"# Title"|"Title"
+"1. step"|"step"
+"> - step"|"step"
+"a `b"|"a 'b"
+"a `b` c"|"a `b` c"
+"a\nb\tc"|"a b c"
+CASES
+dn=$((dn + 1))
+got=$(jq -n -L "$gdir" -r 'include "common"; "x" * 400 | prose | "\(length) \(endswith("..."))"' 2>/dev/null || true)
+[[ $got == "303 true" ]] || dbad "prose of 400 characters: got '$got', want 303 characters ending in ..."
+dn=$((dn + 1))
+got=$(jq -n -L "$gdir" -r 'include "common"; "a `" + "x" * 400 + "`" | prose | test("`")' 2>/dev/null || true)
+[[ $got == false ]] || dbad "prose: a cut that leaves one backtick of a pair still turns it into a quote"
+# The summary counts toward the size limit, so the lists are fitted around it.
+s_big=$(sfile big "{\"changes\": [{\"text\": \"$(printf 's%.0s' $(seq 1 200))\", \"prs\": [1]}], \"before_merge\": []}")
+got=$(dlen "$big" "$one_commit" --argjson max 1500 --slurpfile summary "$s_big") || got=99999
+dn=$((dn + 1)); (( got <= 1500 )) || dbad "over the limit with a summary: $got characters, the limit is 1500"
+drender "$big" "$one_commit" --argjson max 1500 --slurpfile summary "$s_big" >"$tmp/short-summary.md" 2>/dev/null || true
+dn=$((dn + 1)); grep -qxF -- "- $(printf 's%.0s' $(seq 1 200)) ([#1](https://github.com/o/r/pull/1), merged without you)" "$tmp/short-summary.md" \
+  || dbad "over the limit with a summary: the summary is gone"
+dn=$((dn + 1)); grep -qE '^[0-9]+ more items? (is|are) left out' "$tmp/short-summary.md" || dbad "over the limit with a summary: nothing says items were left out"
 echo "$((dn - dfail)) of $dn digest checks pass"
 
 # gather and apply, against a stub gh (apply-cases/bin/gh) that answers from apply-cases/api and
