@@ -29,6 +29,8 @@ SETUP_BRANCH=agent/chore/agent-pr-setup
 UPDATE_BRANCH=agent/chore/agent-gate-update
 UPDATE_CMD='~/agent-forge/review/agent-repo-setup --update'
 OVERRIDES=$HOME/.claude/git-repo-overrides
+# The line in risk-gate.yml that names the gate's check after the PR's base branch.
+PER_BASE_NAME='name: risk-gate (${{ github.event.pull_request.base.ref }})'
 
 mode=setup visibility= dry=0
 while (( $# )); do
@@ -217,6 +219,11 @@ if [[ $mode == update ]]; then
     if grep -qx '.github/workflows/review.yml' <<<"$changed"; then
       printf '\n## Reviews pause until this reaches main\n\n'
       echo "This PR changes .github/workflows/review.yml. The review action only runs when that file matches the copy on main, so it skips this PR and every later PR into dev, without a red check, until dev is merged into main. Merge dev into main right after this PR."
+    fi
+    if ! grep -qF "$PER_BASE_NAME" < <(git show origin/dev:.github/workflows/risk-gate.yml 2>/dev/null) &&
+       grep -qF "$PER_BASE_NAME" "$TEMPLATES/.github/workflows/risk-gate.yml"; then
+      printf '\n## Run agent-repo-setup after this reaches main\n\n'
+      echo "This PR renames the risk-gate check after the PR's base branch: \`risk-gate (dev)\`, \`risk-gate (main)\`. The rulesets require the old name until agent-repo-setup runs again. Right after dev is merged into main, run agent-repo-setup in this repo. Until then no new gate run satisfies the rulesets, and a PR that passed before the merge keeps its old result."
     fi
     proof_sections
   )
@@ -412,8 +419,17 @@ if on_branch "$def" && on_branch dev; then
     done | sort -u)
   [[ -z $ci_checks ]] && say "Note: no CI workflow runs on pull requests here, so PRs are checked only by the review and the risk gate. Add one."
 
+  # GitHub runs the gate from $def, so $def's risk-gate.yml decides the gate's check name: risk-gate (<base>)
+  # when it names the job after the PR's base branch, plain risk-gate when it is older.
+  gate_dev='' gate_def=''
+  if gate_wf=$(gh api -H 'Accept: application/vnd.github.raw' "repos/$repo/contents/.github/workflows/risk-gate.yml?ref=$def" 2>/dev/null); then
+    if grep -qF "$PER_BASE_NAME" <<<"$gate_wf"; then gate_dev='risk-gate (dev)' gate_def="risk-gate ($def)"
+    else gate_dev=risk-gate gate_def=risk-gate; fi
+  elif [[ $mode == check ]]; then todo+=("gate workflow on $def not read")
+  else waiting+=("Couldn't read the gate workflow on $def, so the rulesets are left as they are. Run agent-repo-setup again."); fi
+
   checks_json() { { printf '%s\n' "$@"; printf '%s\n' "$ci_checks"; } | grep -v '^$' | jq -R '{context: .}' | jq -s .; }
-  dev_rules=$(jq -n --argjson checks "$(checks_json review risk-gate)" '{
+  dev_rules=$(jq -n --argjson checks "$(checks_json review "$gate_dev")" '{
     name: "agent-pr: dev", target: "branch", enforcement: "active", bypass_actors: [],
     conditions: {ref_name: {include: ["refs/heads/dev"], exclude: []}},
     rules: [{type: "deletion"}, {type: "non_fast_forward"}, {type: "required_linear_history"},
@@ -421,7 +437,7 @@ if on_branch "$def" && on_branch dev; then
         require_code_owner_review: false, require_last_push_approval: false,
         required_approving_review_count: 0, required_review_thread_resolution: true}},
       {type: "required_status_checks", parameters: {strict_required_status_checks_policy: false, required_status_checks: $checks}}]}')
-  def_rules=$(jq -n --argjson checks "$(checks_json risk-gate)" '{
+  def_rules=$(jq -n --argjson checks "$(checks_json "$gate_def")" '{
     name: "agent-pr: default branch", target: "branch", enforcement: "active", bypass_actors: [],
     conditions: {ref_name: {include: ["~DEFAULT_BRANCH"], exclude: []}},
     rules: [{type: "deletion"}, {type: "non_fast_forward"},
@@ -432,6 +448,7 @@ if on_branch "$def" && on_branch dev; then
 
   existing=$(gh api "repos/$repo/rulesets" --jq '.[] | "\(.id)\t\(.name)"' 2>/dev/null)
   for body in "$dev_rules" "$def_rules"; do
+    [[ -n $gate_dev ]] || break   # the gate workflow wasn't read: change no ruleset
     name=$(jq -r .name <<<"$body")
     id=$(awk -F'\t' -v n="$name" '$2 == n {print $1}' <<<"$existing")
     if [[ -z $id ]]; then
@@ -440,6 +457,12 @@ if on_branch "$def" && on_branch dev; then
       [[ $name == 'agent-pr: dev' ]] && dev_ruleset_new=1
       method=POST path="repos/$repo/rulesets"
     else
+      want=$gate_def; [[ $name == 'agent-pr: dev' ]] && want=$gate_dev
+      if ! have=$(gh api "repos/$repo/rulesets/$id" --jq '.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context' 2>/dev/null); then
+        todo+=("ruleset '$name' not read")
+      elif ! grep -qxF "$want" <<<"$have"; then
+        todo+=("ruleset '$name' requires another risk-gate check name than $def reports")
+      fi
       fix || continue   # exists; setup runs re-sync the required checks
       method=PUT path="repos/$repo/rulesets/$id"
     fi

@@ -529,6 +529,104 @@ for rs in 'agent-pr: dev' 'agent-pr: default branch'; do
   check_not "required checks, $rs: digest is not required" bash -c 'grep -qF "{\"context\":\"digest\"}" <<<"$1"' _ "$(ruleset_body "$rs")"
 done
 
+# --- The rulesets require the risk-gate check name the default branch's risk-gate.yml reports:
+# risk-gate (<base>) when the job is named after the PR's base branch, plain risk-gate when it is older.
+sent_to() { ruleset_body "$1" | tail -n 1 | cut -f1; }   # the call that sent the ruleset's last body
+contexts() { ruleset_body "$1" | tail -n 1 | cut -f2- | jq -r '.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context' | paste -sd, -; }
+old_gate_wf() { mkdir -p "$c/workflows"; printf 'name: Risk gate\njobs:\n  risk-gate:\n    runs-on: ubuntu-latest\n' >"$c/workflows/risk-gate.yml"; }
+ci_wf() { mkdir -p "$c/workflows"; printf 'name: CI\non:\n  pull_request:\njobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n' >"$c/workflows/ci.yml"; }
+put_ruleset() { mkdir -p "$c/rulesets"; jq -cn --argjson id "$1" --arg n "$2" --arg cs "$3" \
+  '{id: $id, name: $n, rules: [{type: "deletion"}, {type: "required_status_checks", parameters: {required_status_checks: ($cs | split(",") | map({context: .}))}}]}' >"$c/rulesets/$1.json"; }
+not_named() { printf "ruleset '%s' requires another risk-gate check name than %s reports" "$1" "$2"; }
+# 1. Per-base workflow on main, no rulesets yet.
+new_repo current; touch "$c/no_rulesets"; ci_wf
+su; want_rc "per-base, new rulesets: run" 0
+check "per-base, new rulesets: main's workflow was read raw" logged 'api -H Accept: application/vnd.github.raw repos/NoYume/stub/contents/.github/workflows/risk-gate.yml?ref=main'
+check "per-base, new rulesets: the dev ruleset was created" test "$(sent_to 'agent-pr: dev')" = 'api repos/NoYume/stub/rulesets'
+check "per-base, new rulesets: the default ruleset was created" test "$(sent_to 'agent-pr: default branch')" = 'api repos/NoYume/stub/rulesets'
+check "per-base, new rulesets: dev requires review, risk-gate (dev) and CI" test "$(contexts 'agent-pr: dev')" = 'review,risk-gate (dev),check'
+check "per-base, new rulesets: the default branch requires risk-gate (main) and CI" test "$(contexts 'agent-pr: default branch')" = 'risk-gate (main),check'
+check_not "per-base, new rulesets: no ruleset requires the bare name" grep -qF '{"context":"risk-gate"}' "$c/input.log"
+# 2. The older workflow on main: both rulesets require the bare name.
+new_repo current; touch "$c/no_rulesets"; old_gate_wf
+su; want_rc "older workflow, new rulesets: run" 0
+check "older workflow, new rulesets: dev requires review and risk-gate" test "$(contexts 'agent-pr: dev')" = 'review,risk-gate'
+check "older workflow, new rulesets: the default branch requires risk-gate" test "$(contexts 'agent-pr: default branch')" = 'risk-gate'
+check_not "older workflow, new rulesets: no per-base name" grep -qF 'risk-gate (' "$c/input.log"
+# 3. A default branch that isn't main.
+new_repo current; touch "$c/no_rulesets"; echo trunk >"$c/default_branch.txt"; printf 'trunk\ndev\n' >"$c/gate_branches.txt"
+su; want_rc "trunk: run" 0
+check "trunk: trunk's workflow was read" logged 'workflows/risk-gate.yml?ref=trunk'
+check "trunk: dev requires risk-gate (dev)" test "$(contexts 'agent-pr: dev')" = 'review,risk-gate (dev)'
+check "trunk: the default branch requires risk-gate (trunk)" test "$(contexts 'agent-pr: default branch')" = 'risk-gate (trunk)'
+# 4. The rulesets still require the bare name and main has the per-base workflow: --check names both,
+# a setup run replaces both, and --check is clean after it.
+new_repo current
+put_ruleset 1 'agent-pr: dev' 'review,risk-gate'; put_ruleset 2 'agent-pr: default branch' 'risk-gate'
+su --check; want_rc "renamed check: check" 1
+check "renamed check: check names the dev ruleset" grep -qF "$(not_named 'agent-pr: dev' main)" "$c/out"
+check "renamed check: check names the default ruleset" grep -qF "$(not_named 'agent-pr: default branch' main)" "$c/out"
+check "renamed check: check read each ruleset" bash -c 'grep -q "^api repos/NoYume/stub/rulesets/1 " "$1" && grep -q "^api repos/NoYume/stub/rulesets/2 " "$1"' _ "$c/log"
+check "renamed check: check changes nothing" test "$(writes)" -eq 0
+su --dry-run; want_rc "renamed check: dry run" 0
+check "renamed check: dry run would replace the dev ruleset" grep -qF "would run: gh api -X PUT repos/NoYume/stub/rulesets/1 (ruleset 'agent-pr: dev')" "$c/out"
+check "renamed check: dry run would replace the default ruleset" grep -qF "would run: gh api -X PUT repos/NoYume/stub/rulesets/2 (ruleset 'agent-pr: default branch')" "$c/out"
+check "renamed check: dry run changes nothing" test "$(writes)" -eq 0
+su; want_rc "renamed check: run" 0
+check "renamed check: the dev ruleset was replaced" test "$(sent_to 'agent-pr: dev')" = 'api repos/NoYume/stub/rulesets/1'
+check "renamed check: the default ruleset was replaced" test "$(sent_to 'agent-pr: default branch')" = 'api repos/NoYume/stub/rulesets/2'
+check "renamed check: dev requires risk-gate (dev)" test "$(contexts 'agent-pr: dev')" = 'review,risk-gate (dev)'
+check "renamed check: the default branch requires risk-gate (main)" test "$(contexts 'agent-pr: default branch')" = 'risk-gate (main)'
+su --check; want_rc "renamed check: check after the run" 0
+check "renamed check: check after the run is clean" grep -q 'fully set up' "$c/out"
+# 5. The rulesets already require the per-base names.
+new_repo current
+put_ruleset 1 'agent-pr: dev' 'review,risk-gate (dev)'; put_ruleset 2 'agent-pr: default branch' 'risk-gate (main)'
+su --check; want_rc "per-base rulesets: check" 0
+check_not "per-base rulesets: no ruleset named" grep -qF 'requires another risk-gate check name' "$c/out"
+# The older workflow with per-base rulesets is a mismatch too.
+old_gate_wf
+su --check; want_rc "per-base rulesets, older workflow: check" 1
+check "per-base rulesets, older workflow: names the dev ruleset" grep -qF "$(not_named 'agent-pr: dev' main)" "$c/out"
+# 6. main's workflow can't be read: no ruleset changes, setup waits, --check lists it.
+raw_gate='vnd.github.raw repos/NoYume/stub/contents/.github/workflows/risk-gate.yml'
+new_repo current
+STUB_FAIL=$raw_gate su; want_rc "workflow unread: run" 1
+check "workflow unread: says the rulesets are left" grep -qF "Couldn't read the gate workflow on main, so the rulesets are left as they are. Run agent-repo-setup again." "$c/out"
+check_not "workflow unread: no ruleset sent" grep -qE '^api -X (PUT|POST) repos/NoYume/stub/rulesets' "$c/log"
+STUB_FAIL=$raw_gate su --check; want_rc "workflow unread: check" 1
+check "workflow unread: check lists it" grep -qF 'gate workflow on main not read' "$c/out"
+new_repo current; touch "$c/no_rulesets"
+STUB_FAIL=$raw_gate su; want_rc "workflow unread, no rulesets: run" 1
+check_not "workflow unread, no rulesets: no ruleset created" grep -qE '^api -X (PUT|POST) repos/NoYume/stub/rulesets' "$c/log"
+# 7. A ruleset that can't be read.
+new_repo current
+STUB_FAIL='rulesets/2' su --check; want_rc "ruleset unread: check" 1
+check "ruleset unread: check lists it" grep -qF "ruleset 'agent-pr: default branch' not read" "$c/out"
+check_not "ruleset unread: the dev ruleset is fine" grep -qF "ruleset 'agent-pr: dev'" "$c/out"
+
+# --- --update into the per-base name: the body says to run agent-repo-setup once it reaches main.
+rename_heading='## Run agent-repo-setup after this reaches main'
+rename_text='This PR renames the risk-gate check after the PR'"'"'s base branch: `risk-gate (dev)`, `risk-gate (main)`. The rulesets require the old name until agent-repo-setup runs again. Right after dev is merged into main, run agent-repo-setup in this repo. Until then no new gate run satisfies the rulesets, and a PR that passed before the merge keeps its old result.'
+per_base_line='    name: risk-gate (${{ github.event.pull_request.base.ref }})'
+rm -rf "$tmp/perbase"; cp -R "$tpl" "$tmp/perbase"; printf '%s\n' "$per_base_line" >>"$tmp/perbase/.github/workflows/risk-gate.yml"
+new_repo current
+TPL=$tmp/perbase su --update; want_rc "rename: update" 0
+check "rename: the body has the heading" body_has "$rename_heading" "$c/body.create"
+check "rename: the body has the text" body_has "$rename_text" "$c/body.create"
+check "rename: the section comes before Verification" bash -c 'awk -v a="$2" -v b="## Verification" "\$0 == a {x = NR} \$0 == b {y = NR} END {exit !(x && y && x < y)}" "$1"' _ "$c/body.create" "$rename_heading"
+new_repo current
+TPL=$tmp/perbase su --update --dry-run; want_rc "rename: dry run" 0
+check "rename: dry run prints the heading" grep -Fxq "$rename_heading" "$c/out"
+new_repo current
+dev_commit "per-base already" bash -c 'printf "%s\n" "$1" >>.github/workflows/risk-gate.yml; echo "local tweak" >>.github/agent-gate/gate.jq' _ "$per_base_line"
+TPL=$tmp/perbase su --update; want_rc "rename on dev already: update" 0
+check "rename on dev already: a PR was opened" test -s "$c/body.create"
+check_not "rename on dev already: no rename section" body_has "$rename_heading" "$c/body.create"
+new_repo old
+su --update; want_rc "no rename in the template: update" 0
+check_not "no rename in the template: no rename section" body_has "$rename_heading" "$c/body.create"
+
 # --- A plain run on a repo without the workflows opens the setup PR with the gate files and proof.
 new_repo none
 printf 'needs-review\napproved\n' >"$c/labels.txt"
