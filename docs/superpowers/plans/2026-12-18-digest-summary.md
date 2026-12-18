@@ -27,7 +27,7 @@
   - failure line: `The summary could not be written.`
   - tags: `signed off`, `merged without you`, `no gate record`
   - count line: `N PRs reached this branch since the last release.` (or `1 PR reached…`, or `No PR reached this branch since the last release.`), followed by ` N commits arrived without a PR.` only when N is above zero.
-- Limits: at most 8 changes and 5 before-merge items; an item's text is cut at 300 characters with `...`; the classifier's reason is cut at 600 in the gate comment and 300 in the digest; a description is cut at 4,000 characters, or at `max(400, 120000 / number of PRs)` when the release has more than 30 PRs.
+- Limits: at most 8 changes and 5 before-merge items; an item's text is cut at 300 characters with `...`; the classifier's reason is cut at 600 in the gate comment and 300 in the digest; a description longer than its cap, `floor(120000 / number of PRs)` held between 400 and 12,000, keeps its first `cap - floor(cap / 3)` characters and its last `floor(cap / 3)`, with a line `[cut: <n> characters]` between them.
 - Comments in code say what the code does, with no history. Commit messages: `<type>(<scope>): <summary>`, one line, lowercase, no trailing period, no AI trailers.
 - A live hook scans Bash command text. Put text that names guarded commands in files with the Write or Edit tool, not in heredocs.
 
@@ -89,7 +89,7 @@
      "properties": {"text": {"type": "string"}, "prs": {"type": "array", "items": {"type": "integer"}}}}}}
   ```
   If the CLI refuses `$ref` in a `--json-schema`, write the item out twice instead.
-- `summary-input.jq`: run with `-r`; input is the records list (`[{number, title, body, …}]`); prints one block per PR, in order, joined by a blank line: `### PR #<number>: <title through tidy>` then the description, or `(no description)` when it is null or blank. The description keeps its line breaks, loses other control characters (use `tidy` per line), and is cut at the cap from Global Constraints with ` [cut]` added.
+- `summary-input.jq`: run with `-r`; input is the records list (`[{number, title, body, …}]`); prints one block per PR, in order, joined by a blank line: `### PR #<number>: <title through tidy>` then the description, or `(no description)` when it is null or blank. The description keeps its line breaks, loses other control characters (use `tidy` per line), and is cut at the cap from Global Constraints, with the cut line quoted like the rest.
 - `classify --args <model> [<schema file>]`: the optional third argument replaces `classify-schema.json`. Everything else about the form is unchanged, including exit 3 for an unusable model name.
 - `summary-prompt.md`, verbatim:
 
@@ -111,12 +111,13 @@
   Each item has "text" and "prs", the numbers of the pull requests it comes from.
 
   How to write "text":
-  - One sentence. Add a second only for a fact the reader needs. At most 40 words.
+  - One sentence. Add a second only for a fact the reader needs. At most 40 words and 300 characters.
   - Start with the thing that changed, then say what it does for the user or the system.
   - Use the real names from the descriptions (files, commands, flags, labels), in backticks.
   - Use short, everyday words, and say who or what acts.
   - Give numbers with their units.
   - State only what a description says. Do not guess, judge or praise.
+  - Keep each name and number with the thing the description ties it to. Leave a detail out when you are not sure what it belongs to.
   - Do not write "not X but Y", a list of three for rhythm, a dash that joins two clauses, or a semicolon.
   - Do not use words such as "robust", "seamless", "enhance", "comprehensive", "streamline", "ensure" or "leverage".
   - No headings, bold, links, emoji or pull request numbers in the text.
@@ -180,7 +181,7 @@ Daniel signs off on the classifier's reason, so it has to say enough. Today it i
 - `classify-prompt.md`: the line `Give the reason in one sentence, naming the file.` becomes, verbatim:
 
   ```
-  Give the reason in at most three sentences, for a reviewer who has not opened the diff:
+  Give the reason in at most three sentences and 600 characters, for a reviewer who has not opened the diff:
   1. Name the file and say what the change does there.
   2. Say which item of the list above it falls under, or that it falls under none.
   3. Say what you could not see or are not sure of. Leave this sentence out when there is nothing.
