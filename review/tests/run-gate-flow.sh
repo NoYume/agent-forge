@@ -1042,12 +1042,12 @@ for half in prepare finish; do
     dwant_nonzero "the arguments '$half $bad'"
   done
 done
-# The old form, with no half, is gone.
+# digest with no half prints the usage line and fails.
 c=$(dnew); dcommit "$c" 1 'a'; dlink "$c" 1 12 'a'; dseal "$c"
 rc=0; env PATH="$fx/bin:$PATH" STUB_DIR="$c" GH_TOKEN="$ghtok" "$digest" o/r 9 >"$c/out" 2>"$c/err" || rc=$?
-dwant_nonzero "the old form 'digest o/r 9'"
-dcheck "the old form: the usage line names the two halves" grep -qxF 'digest: usage: digest prepare|finish <owner/repo> <pr>' "$c/err"
-dcheck "the old form: reads and writes nothing" test ! -s "$c/log"
+dwant_nonzero "digest with no half, 'digest o/r 9', fails"
+dcheck "digest with no half: the usage line names the two halves" grep -qxF 'digest: usage: digest prepare|finish <owner/repo> <pr>' "$c/err"
+dcheck "digest with no half: reads and writes nothing" test ! -s "$c/log"
 
 # Commits and PRs with no text: each is still listed, with words where the text would be.
 c=$(dnew)
@@ -1415,6 +1415,9 @@ done
 dcheck "workflow: the summary step is the pinned base action" grep -qxF '        uses: anthropics/claude-code-action/base-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298' "$tmp/dstep-summary"
 dcheck "workflow: the summary step can't fail the job" grep -qxF '        continue-on-error: true' "$tmp/dstep-summary"
 dcheck "workflow: the summary step stops after 5 minutes" grep -qxF '        timeout-minutes: 5' "$tmp/dstep-summary"
+dcheck "workflow: the job's timeout leaves at least 10 minutes beside the summary step's" bash -c '
+  job=$(sed -n "s/^    timeout-minutes: \([0-9][0-9]*\)$/\1/p" "$1"); step=$(sed -n "s/^        timeout-minutes: \([0-9][0-9]*\)$/\1/p" "$2")
+  [[ -n $job && -n $step ]] && (( job >= step + 10 ))' _ "$wf" "$tmp/dstep-summary"
 dcheck "workflow: the summary step runs only when prepare asked for it" grep -qxF "        if: steps.prepare.outputs.summarise == 'true'" "$tmp/dstep-summary"
 dcheck "workflow: the summary step has the model token" grep -qxF '          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}' "$tmp/dstep-summary"
 dcheck "workflow: the summary step reads the prompt from the state folder" grep -qxF '          prompt_file: ${{ runner.temp }}/agent-digest/prompt.txt' "$tmp/dstep-summary"
@@ -1433,8 +1436,8 @@ for v in 'ASKED: ${{ steps.prepare.outputs.summarise }}' 'OUTCOME: ${{ steps.sum
 done
 dcheck_not "workflow: prepare and post can't fail without failing the job" grep -q 'continue-on-error' "$tmp/dstep-prepare" "$tmp/dstep-post"
 dcheck "workflow: post is the last step" bash -c '[[ $(tail -n 1 "$1") == "        run: .github/agent-gate/digest finish \"\$REPO\" \"\$PR\"" ]]' _ "$wf"
-dcheck_not "workflow: the file no longer says it uses no secrets" grep -q 'uses no secrets' "$wf"
-dcheck_not "workflow: the old call is gone" grep -qF 'digest "$REPO" "$PR"' "$wf"
+dcheck_not "workflow: the file does not say it uses no secrets, as the summary step holds one" grep -q 'uses no secrets' "$wf"
+dcheck_not "workflow: every call to digest names a half" grep -qF 'digest "$REPO" "$PR"' "$wf"
 dcheck_not "the GitHub token appears nowhere after the digest runs" grep -rqF "$ghtok" "$tmp"
 
 echo "$((dn - dfail)) of $dn digest flow checks pass"
