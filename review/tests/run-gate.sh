@@ -983,6 +983,23 @@ for fmt in old new; do
   check "a $fmt-format marker: gather reads its record back" jq -e '.signoff == {files: {"src/a.ts": "a1 modified -"}, reasons: ["sensitive"]}' "$c/out"
 done
 
+# --- A closed or merged PR: one plain line, exit 1, and nothing read after the PR.
+for st in closed merged; do
+  c=$(new_case)
+  if [[ $st == merged ]]; then f='.state = "closed" | .merged = true'; else f='.state = "closed"'; fi
+  jq "$f" "$c/pr.json" >"$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"
+  run_gather "$c" o/r 7
+  want_rc "gather, a $st PR" "$c" 1
+  check "gather, a $st PR: says so in one plain line" test "$(cat "$c/err")" = 'PR #7 is closed. The gate judges open PRs only.'
+  check_not "gather, a $st PR: no facts" test -s "$c/out"
+  check "gather, a $st PR: only the PR was read" test "$(cat "$c/log")" = 'GET repos/o/r/pulls/7'
+done
+c=$(new_case)
+jq 'del(.state)' "$c/pr.json" >"$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"
+run_gather "$c" o/r 7
+want_rc "gather, a PR with no state" "$c" 1
+check "gather, a PR with no state: an unexpected shape" grep -q 'unexpected shape' "$c/err"
+
 # --- gather --classify-input: a saved file list goes through classify-input.jq, with no API call.
 c=$(new_case)
 printf '%s\n' '["public/logo.png", "src/app.ts"]' >"$c/paths.json"

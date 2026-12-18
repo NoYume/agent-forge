@@ -10,6 +10,8 @@
 # PR_HEAD_SHA when that is set, so the facts describe one snapshot. The facts carry that head as
 # "head". It also fails when an added or modified file's contents_url doesn't end in ?ref=<that head>
 # (removed, renamed and copied files are not checked: their ref has not been confirmed on real PRs).
+# A PR that isn't open stops it at the first read: it prints "PR #<n> is closed. The gate judges open
+# PRs only." on stderr and exits 1, with nothing else read.
 # --save-files keeps the file list the facts were built from.
 # The other two forms make no API call. --classify-input builds the classifier's input for the
 # listed paths from a saved file list. --with-classifier prints the facts with the classifier's
@@ -105,6 +107,12 @@ pages() {
 }
 
 api "$tmp/pr.json" "PR #$pr" "repos/$repo/pulls/$pr"
+# The gate judges open PRs only. A closed or merged PR stops here, with nothing else read, and exits 1.
+jq -e '.state | type == "string"' "$tmp/pr.json" >/dev/null || die "PR #$pr has an unexpected shape"
+if [[ $(jq -r '.state' "$tmp/pr.json") != open ]]; then
+  printf 'PR #%s is closed. The gate judges open PRs only.\n' "$pr" >&2
+  exit 1
+fi
 jq -e '
   (.base.ref | type == "string" and length > 0)
   and (.base.repo.default_branch | type == "string" and length > 0)

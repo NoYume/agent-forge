@@ -415,6 +415,20 @@ STUB_CLAUDE=no run_flow "$c" PR_HEAD_SHA=zzz9
 want_nonzero "enforce, PR_HEAD_SHA differs from the API's head" "$c"
 check_not "enforce, PR_HEAD_SHA differs: nothing written" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
 check "enforce, PR_HEAD_SHA differs: the model is not called" test "$(claude_calls "$c")" -eq 0
+# A closed or merged PR stops the run at once: red, nothing read after the PR, no model, nothing written.
+for st in closed merged; do
+  c=$(new_case); plain_pr "$c"
+  if [[ $st == merged ]]; then f='.state = "closed" | .merged = true'; else f='.state = "closed"'; fi
+  jq "$f" "$c/pr.json" >"$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"
+  STUB_CLAUDE=no run_flow "$c"
+  want_nonzero "a $st PR" "$c"
+  check "a $st PR: the log has the plain line" grep -qF 'PR #7 is closed. The gate judges open PRs only.' "$c/err"
+  check_not "a $st PR: the file list is not read" grep -q 'pulls/7/files' "$c/log"
+  check_not "a $st PR: the classifier is not asked" grep -qx 'classify=true' "$c/gh_output"
+  check "a $st PR: prepare told the workflow classify=false" grep -qx 'classify=false' "$c/gh_output"
+  check_not "a $st PR: no POST, PATCH or DELETE" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
+  check "a $st PR: the model is not called" test "$(claude_calls "$c")" -eq 0
+done
 # The PR's base is not the one the event named: it was retargeted, and the retarget's run judges it.
 c=$(new_case); plain_pr "$c"
 STUB_CLAUDE=no run_flow "$c" GATE_EVENT_BASE=main
