@@ -1628,7 +1628,7 @@ done
 
 # --- the digest workflow, read as text.
 wf=$GATE/../workflows/digest.yml
-step_of prepare >"$tmp/dstep-prepare"; step_of summary >"$tmp/dstep-summary"; step_of post >"$tmp/dstep-post"
+step_of "$wf" prepare >"$tmp/dstep-prepare"; step_of "$wf" summary >"$tmp/dstep-summary"; step_of "$wf" post >"$tmp/dstep-post"
 for f in prepare summary post; do dcheck "workflow: the $f step is there" test -s "$tmp/dstep-$f"; done
 dcheck "workflow: the steps are prepare, summary, post, in order" bash -c '
   [[ $(grep "^        id: " "$1" | sed "s/.*id: //" | paste -sd, -) == prepare,summary,post ]]' _ "$wf"
