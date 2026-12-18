@@ -530,7 +530,7 @@ for rs in 'agent-pr: dev' 'agent-pr: default branch'; do
 done
 
 # --- The rulesets require the risk-gate check name the default branch's risk-gate.yml reports:
-# risk-gate (<base>) when the job is named after the PR's base branch, plain risk-gate when it is older.
+# risk-gate (<base>) when the check is named after the PR's base branch, plain risk-gate when it is older.
 sent_to() { ruleset_body "$1" | tail -n 1 | cut -f1; }   # the call that sent the ruleset's last body
 contexts() { ruleset_body "$1" | tail -n 1 | cut -f2- | jq -r '.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context' | paste -sd, -; }
 old_gate_wf() { mkdir -p "$c/workflows"; printf 'name: Risk gate\njobs:\n  risk-gate:\n    runs-on: ubuntu-latest\n' >"$c/workflows/risk-gate.yml"; }
@@ -610,6 +610,32 @@ new_repo current
 STUB_FAIL='rulesets/2' su --check; want_rc "ruleset unread: check" 1
 check "ruleset unread: check lists it" grep -qF "ruleset 'agent-pr: default branch' not read" "$c/out"
 check_not "ruleset unread: the dev ruleset is fine" grep -qF "ruleset 'agent-pr: dev'" "$c/out"
+# 8. The three shapes of main's workflow: one job named after the base, a job for dev and one for the
+# default branch, or the older plain name. Each gives its names in setup, --check and --dry-run.
+two_job_lines=('  dev:' '    name: risk-gate (dev)' '  default:' '    name: risk-gate (${{ github.event.repository.default_branch }})')
+one_job_wf() { mkdir -p "$c/workflows"; printf '%s\n' 'name: Risk gate' 'jobs:' '  risk-gate:' '    name: risk-gate (${{ github.event.pull_request.base.ref }})' >"$c/workflows/risk-gate.yml"; }
+two_job_wf() { mkdir -p "$c/workflows"; printf '%s\n' 'name: Risk gate' 'jobs:' "${two_job_lines[@]}" >"$c/workflows/risk-gate.yml"; }
+for shape in one_job_wf:per-base two_job_wf:per-base old_gate_wf:plain; do
+  s=${shape%%:*}
+  if [[ ${shape#*:} == per-base ]]; then want_dev='review,risk-gate (dev)' want_def='risk-gate (main)' other_dev='review,risk-gate' other_def='risk-gate'
+  else want_dev='review,risk-gate' want_def='risk-gate' other_dev='review,risk-gate (dev)' other_def='risk-gate (main)'; fi
+  new_repo current; touch "$c/no_rulesets"; $s
+  su; want_rc "$s: setup" 0
+  check "$s: setup, dev requires $want_dev" test "$(contexts 'agent-pr: dev')" = "$want_dev"
+  check "$s: setup, the default branch requires $want_def" test "$(contexts 'agent-pr: default branch')" = "$want_def"
+  new_repo current; $s
+  put_ruleset 1 'agent-pr: dev' "$want_dev"; put_ruleset 2 'agent-pr: default branch' "$want_def"
+  su --check; want_rc "$s: check, rulesets that match" 0
+  su --dry-run; want_rc "$s: dry run, rulesets that match" 0
+  check_not "$s: dry run, rulesets that match: no ruleset named" grep -qF 'requires another risk-gate check name' "$c/out"
+  put_ruleset 1 'agent-pr: dev' "$other_dev"; put_ruleset 2 'agent-pr: default branch' "$other_def"
+  su --check; want_rc "$s: check, rulesets with the other names" 1
+  check "$s: check names the dev ruleset" grep -qF "$(not_named 'agent-pr: dev' main)" "$c/out"
+  check "$s: check names the default ruleset" grep -qF "$(not_named 'agent-pr: default branch' main)" "$c/out"
+  su --dry-run; want_rc "$s: dry run, rulesets with the other names" 0
+  check "$s: dry run names the dev ruleset" grep -Fxq "  $(not_named 'agent-pr: dev' main)" "$c/out"
+  check "$s: dry run names the default ruleset" grep -Fxq "  $(not_named 'agent-pr: default branch' main)" "$c/out"
+done
 
 # --- --update into the per-base name: the body gives the rollout order, named for the default branch.
 rename_heading='## Rollout: pause, merge, set up, resume'
@@ -652,6 +678,26 @@ check_not "rename on dev already: no rename section" body_has "$rename_heading" 
 new_repo old
 su --update; want_rc "no rename in the template: update" 0
 check_not "no rename in the template: no rename section" body_has "$rename_heading" "$c/body.create"
+# Templates with a job for dev and one for the default branch rename the check too.
+rm -rf "$tmp/perbase2"; cp -R "$tpl" "$tmp/perbase2"; printf '%s\n' "${two_job_lines[@]}" >>"$tmp/perbase2/.github/workflows/risk-gate.yml"
+new_repo current
+TPL=$tmp/perbase2 su --update; want_rc "rename, two jobs: update" 0
+check "rename, two jobs: the body has the text, the four steps and the closing line" rename_has "$c/body.create" main
+new_repo current
+TPL=$tmp/perbase2 su --update --dry-run; want_rc "rename, two jobs: dry run" 0
+check "rename, two jobs: dry run prints the heading" grep -Fxq "$rename_heading" "$c/out"
+# dev already reports the per-base names, in either shape: no rollout, whichever shape the templates have.
+for pair in perbase:two perbase2:two perbase:one perbase2:one; do
+  t=${pair%%:*} d=${pair#*:}
+  new_repo current
+  if [[ $d == two ]]; then lines=("${two_job_lines[@]}"); else lines=("$per_base_line"); fi
+  dev_commit "per-base on dev" bash -c 'printf "%s\n" "${@:2}" >>.github/workflows/risk-gate.yml; echo "local tweak" >>"$1"' _ .github/agent-gate/gate.jq "${lines[@]}"
+  TPL=$tmp/$t su --update; want_rc "$d-job names on dev, $t templates: update" 0
+  check "$d-job names on dev, $t templates: a PR was opened" test -s "$c/body.create"
+  check_not "$d-job names on dev, $t templates: no rename section" body_has "$rename_heading" "$c/body.create"
+  TPL=$tmp/$t su --update --dry-run
+  check_not "$d-job names on dev, $t templates: no rename section in the dry run" grep -Fxq "$rename_heading" "$c/out"
+done
 
 # --- A plain run on a repo without the workflows opens the setup PR with the gate files and proof.
 new_repo none

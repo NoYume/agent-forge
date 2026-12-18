@@ -793,18 +793,51 @@ check "finish, a recorded failure: stderr has the recorded text" grep -q '^run: 
 
 # --- the workflow, read as text.
 wf=$GATE/../workflows/risk-gate.yml
-step_of() { # step_of <id>: the lines of the step with that id, up to the next step or comment
-  awk -v want="        id: $1" '
+job_of() { # job_of <id>: the lines of that job, up to the next job
+  awk -v want="  $1:" '/^jobs:/ {j = 1; next} j && /^  [^ #]/ {hit = ($0 == want)} j && hit' "$wf"
+}
+first_step() { awk '/^      - / {k++} k == 1 && !/^ *#/' "$1"; }   # first_step <job file>, without comments
+gate_steps() { awk '/^      - / {k++} k >= 2 && !/^ *(#|$)/' "$1"; }   # gate_steps <job file>: every later step, without comments or blank lines
+step_of() { # step_of <job file> <id>: the lines of the step with that id, up to the next step or comment
+  awk -v want="        id: $2" '
     /^      (- |# )/ { if (hit) exit; blk = "" }
     { blk = blk $0 "\n" }
     $0 == want { hit = 1 }
-    END { if (hit) printf "%s", blk }' "$wf"
+    END { if (hit) printf "%s", blk }' "$1"
 }
-step_of classify >"$tmp/step-classify"; step_of prepare >"$tmp/step-prepare"; step_of gate >"$tmp/step-gate"
+job_of dev >"$tmp/job-dev"; job_of default >"$tmp/job-default"
+for j in dev default; do
+  first_step "$tmp/job-$j" >"$tmp/first-$j"; gate_steps "$tmp/job-$j" >"$tmp/gate-steps-$j"
+  # The first step's script, as the runner gets it.
+  awk '/^        run: \|$/ {r = 1; next} r {sub(/^          /, ""); print}' "$tmp/first-$j" >"$tmp/first-$j.sh"
+done
+step_of "$tmp/job-dev" classify >"$tmp/step-classify"; step_of "$tmp/job-dev" prepare >"$tmp/step-prepare"; step_of "$tmp/job-dev" gate >"$tmp/step-gate"
+step_of "$tmp/job-default" classify >"$tmp/step-classify-default"
 for f in classify prepare gate; do check "workflow: the $f step is there" test -s "$tmp/step-$f"; done
-check "workflow: the job is risk-gate, named after the PR's base branch" bash -c '
-  [[ $(awk "/^  risk-gate:\$/ {hit = 1; next} hit && /^    name: / {print; exit} hit && /^    steps:/ {exit}" "$1") == "    name: risk-gate (\${{ github.event.pull_request.base.ref }})" ]]' _ "$wf"
-check "workflow: the job has one name line" test "$(grep -c '^    name: ' "$wf")" -eq 1
+check "workflow: the jobs are dev and default, in that order" test "$(awk '/^jobs:/ {j = 1; next} j && /^  [^ #]/' "$wf" | paste -sd, -)" = '  dev:,  default:'
+check "workflow: the dev job is risk-gate (dev)" test "$(grep -m 1 '^    name: ' "$tmp/job-dev")" = '    name: risk-gate (dev)'
+check "workflow: the default job is named after the default branch" test "$(grep -m 1 '^    name: ' "$tmp/job-default")" = '    name: risk-gate (${{ github.event.repository.default_branch }})'
+check "workflow: two name lines, one per job" test "$(grep -c '^    name: ' "$wf")" -eq 2
+check_not "workflow: no job-level if, so no job is ever skipped" grep -qE '^    if:' "$wf"
+check "workflow: the dev job's first step runs only for a PR into the default branch" grep -qxF '        if: github.event.pull_request.base.ref == github.event.repository.default_branch' "$tmp/first-dev"
+check "workflow: the default job's first step runs only for a PR into another branch" grep -qxF '        if: github.event.pull_request.base.ref != github.event.repository.default_branch' "$tmp/first-default"
+for j in dev default; do
+  check "workflow, $j: the first step gets the base through env" grep -qxF '          BASE: ${{ github.event.pull_request.base.ref }}' "$tmp/first-$j"
+  check "workflow, $j: the first step's script has no expression in it" bash -c 'test -s "$1" && ! grep -qF "\${{" "$1"' _ "$tmp/first-$j.sh"
+  check_not "workflow, $j: the first step can fail the job" grep -q 'continue-on-error' "$tmp/first-$j"
+  check_not "workflow, $j: no gate step runs after a failed step except finish" grep -qE 'always\(\)|failure\(\)' "$tmp/gate-steps-$j"
+  check "workflow, $j: only finish checks for a cancel, and it needs prepare's success" test "$(grep -c 'cancelled()' "$tmp/gate-steps-$j")" -eq 1
+  check "workflow, $j: finish is the job's last step" test "$(grep -v '^ *$' "$tmp/job-$j" | tail -n 1)" = '        run: .github/agent-gate/run finish'
+  check "workflow, $j: the classifier step comes between prepare and finish" test "$(grep '^        id: ' "$tmp/job-$j" | sed 's/.*id: //' | paste -sd, -)" = prepare,classify,gate
+done
+rc=0; BASE=main bash "$tmp/first-dev.sh" >"$tmp/first-dev.out" 2>&1 || rc=$?
+check "workflow: the dev job's first step fails for a PR into main" test "$rc" -eq 1
+check "workflow: the dev job's first step names the base and the check" test "$(cat "$tmp/first-dev.out")" = 'This PR is into `main`. Its verdict is under `risk-gate (main)`.'
+rc=0; BASE=feature bash "$tmp/first-default.sh" >"$tmp/first-default.out" 2>&1 || rc=$?
+check "workflow: the default job's first step fails for a PR into another branch" test "$rc" -eq 1
+check "workflow: the default job's first step names the base and the check" test "$(cat "$tmp/first-default.out")" = 'This PR is into `feature`. Its verdict is under `risk-gate (dev)`.'
+check "workflow: the gate steps are there" test -s "$tmp/gate-steps-dev"
+check "workflow: both jobs have the same gate steps" cmp -s "$tmp/gate-steps-dev" "$tmp/gate-steps-default"
 check "workflow: the classifier is the base action, pinned to a 40 character commit" grep -Eq '^        uses: anthropics/claude-code-action/base-action@[0-9a-f]{40}( #.*)?$' "$tmp/step-classify"
 check "workflow: the pin is the one the owner chose" grep -qxF '        uses: anthropics/claude-code-action/base-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298' "$tmp/step-classify"
 check "workflow: the classifier step can't fail the job" grep -qx '        continue-on-error: true' "$tmp/step-classify"
@@ -816,7 +849,9 @@ check "workflow: the classifier step takes prepare's flags" grep -qxF '         
 check "workflow: the classifier step works in an empty folder outside the state folder" grep -qxF '          CLAUDE_WORKING_DIR: ${{ runner.temp }}/agent-gate-empty' "$tmp/step-classify"
 check "workflow: the classifier step has CLAUDE.md files off" grep -qxF '          CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1"' "$tmp/step-classify"
 check_not "workflow: the classifier step has no GitHub token" grep -Eqi 'GH_TOKEN|GITHUB_TOKEN|github\.token' "$tmp/step-classify"
-check "workflow: the model token is named once, in the classifier step" test "$(grep -c 'secrets.CLAUDE_CODE_OAUTH_TOKEN' "$wf")" -eq 1
+check "workflow: the model token is named only in the two classifier steps" bash -c '
+  [[ $(grep -c "secrets.CLAUDE_CODE_OAUTH_TOKEN" "$1") == 2 && $(grep -c "secrets.CLAUDE_CODE_OAUTH_TOKEN" "$2") == 1 && $(grep -c "secrets.CLAUDE_CODE_OAUTH_TOKEN" "$3") == 1 ]]' _ \
+  "$wf" "$tmp/step-classify" "$tmp/step-classify-default"
 check_not "workflow: prepare and finish have no model token in their environment" grep -q 'CLAUDE_CODE_OAUTH_TOKEN' "$tmp/step-prepare" "$tmp/step-gate"
 check "workflow: prepare calls run prepare" grep -qxF '        run: .github/agent-gate/run prepare' "$tmp/step-prepare"
 check "workflow: finish calls run finish" grep -qxF '        run: .github/agent-gate/run finish' "$tmp/step-gate"
@@ -827,13 +862,10 @@ for v in OUTCOME:outcome OUTPUT:outputs.structured_output LOG:outputs.execution_
 done
 check_not "workflow: prepare and finish can't fail without failing the job" grep -q 'continue-on-error' "$tmp/step-prepare" "$tmp/step-gate"
 check "workflow: finish runs after the classifier step however it ended, but not after a failed prepare or a cancel" grep -qxF "        if: \${{ !cancelled() && steps.prepare.outcome == 'success' }}" "$tmp/step-gate"
-check "workflow: finish is the last step, so the job ends with its status" bash -c '[[ $(tail -n 1 "$1") == "        run: .github/agent-gate/run finish" ]]' _ "$wf"
 check_not "workflow: there is one gate, with no mode and no old step" grep -qE 'steps\.mode|AGENT_GATE_MODE([^L]|$)|legacy|LEGACY' "$wf"
 check_not "workflow: no id-token permission" grep -q 'id-token' "$wf"
 check_not "workflow: no npx" grep -q 'npx' "$wf"
 check_not "workflow: no npx in the gate folder" grep -rq 'npx' "$GATE"
-check "workflow: the classifier step comes between prepare and finish" bash -c '
-  [[ $(grep -n "^        id: " "$1" | sed "s/.*id: //" | grep -E "^(prepare|classify|gate)$" | paste -sd, -) == prepare,classify,gate ]]' _ "$wf"
 # The token never reaches a log, an output, a comment or a body.
 check_not "the GitHub token appears nowhere" grep -rqF "$ghtok" "$tmp"
 check_not "the model token appears nowhere" grep -rqF "$tok" "$tmp"
