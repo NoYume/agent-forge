@@ -15,8 +15,9 @@ def span: tidy | gsub("`"; "'") | gsub("@"; "@" + ([8203] | implode))
 # that can't open an HTML tag, comment or entity, a link, an autolink, a mention, an issue reference,
 # math, a code block, a heading, a quote, a list, a task box or a footnote. The text is cut at $max
 # characters, with "..." added, before anything is escaped, so the result can be longer than $max;
-# digest.jq sizes the comment from the rendered summary. Code spans stay, untouched, only when every
-# backtick is single and has a partner; otherwise every backtick becomes a quote.
+# digest.jq sizes the comment from the rendered summary. Code spans stay, untouched, only when the
+# backticks pair up the way GitHub pairs them. So every backtick becomes a quote when their count is
+# odd, when two or more stand together, or when a backslash comes right before one.
 def prose($max):
   ([8203] | implode) as $zw
   # Text outside code spans. A zero-width space after "GH-", "#", "www" or "://" stops a reference or
@@ -35,7 +36,7 @@ def prose($max):
   | implode | split(" ") | map(select(. != "")) | join(" ")
   | (length > $max) as $cut
   | .[:$max]
-  | if ([scan("`")] | length) % 2 == 1 or test("``") then gsub("`"; "'") else . end
+  | if ([scan("`")] | length) % 2 == 1 or test("``") or test("\\\\`") then gsub("`"; "'") else . end
   # The backticks left pair up in order, so the even pieces are plain text and the odd ones code spans.
   | [split("`") | to_entries[] | if .key % 2 == 0 then .value | plain else .value end] | join("`")
   | if $cut then . + "..." else . end

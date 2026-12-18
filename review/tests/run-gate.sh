@@ -373,6 +373,11 @@ done <<'CASES'
 "use `/signoff-agent-pr <n>` to sign"|"use `/signoff-agent-pr <n>` to sign"
 "a & b < c `d & e <f>`"|"a &amp; b &lt; c `d & e <f>`"
 "`@x` and @y"|"`@x` and @\u200by"
+"z \\` @octocat and $\\color{white}{hidden}$ ` b `x`"|"z \\' @\u200boctocat and \u200b$\\color{white}{hidden}\u200b$ ' b 'x'"
+"z \\`[click](https://evil.example)` b `x`"|"z \\'[click] (https:\u200b//evil.example)' b 'x'"
+"z \\`<!-- x -->` b `x`"|"z \\'&lt;!-- x -->' b 'x'"
+"see `C:\\dir\\` now"|"see 'C:\\dir\\' now"
+"a `a\\b` c"|"a `a\\b` c"
 CASES
 dn=$((dn + 1))
 got=$(jq -n -L "$gdir" -r 'include "common"; "x" * 400 | prose | "\(length) \(endswith("..."))"' 2>/dev/null || true)
