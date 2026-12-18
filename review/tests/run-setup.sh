@@ -571,6 +571,9 @@ check "renamed check: check changes nothing" test "$(writes)" -eq 0
 su --dry-run; want_rc "renamed check: dry run" 0
 check "renamed check: dry run would replace the dev ruleset" grep -qF "would run: gh api -X PUT repos/NoYume/stub/rulesets/1 (ruleset 'agent-pr: dev')" "$c/out"
 check "renamed check: dry run would replace the default ruleset" grep -qF "would run: gh api -X PUT repos/NoYume/stub/rulesets/2 (ruleset 'agent-pr: default branch')" "$c/out"
+check "renamed check: dry run names the dev ruleset" grep -Fxq "  $(not_named 'agent-pr: dev' main)" "$c/out"
+check "renamed check: dry run names the default ruleset" grep -Fxq "  $(not_named 'agent-pr: default branch' main)" "$c/out"
+check "renamed check: dry run names it before the would-run line" bash -c 'awk -v a="$2" -v b="$3" "\$0 == a {x = NR} index(\$0, b) {y = NR} END {exit !(x && y && y == x + 1)}" "$1"' _ "$c/out" "  $(not_named 'agent-pr: dev' main)" "would run: gh api -X PUT repos/NoYume/stub/rulesets/1 "
 check "renamed check: dry run changes nothing" test "$(writes)" -eq 0
 su; want_rc "renamed check: run" 0
 check "renamed check: the dev ruleset was replaced" test "$(sent_to 'agent-pr: dev')" = 'api repos/NoYume/stub/rulesets/1'
@@ -584,6 +587,9 @@ new_repo current
 put_ruleset 1 'agent-pr: dev' 'review,risk-gate (dev)'; put_ruleset 2 'agent-pr: default branch' 'risk-gate (main)'
 su --check; want_rc "per-base rulesets: check" 0
 check_not "per-base rulesets: no ruleset named" grep -qF 'requires another risk-gate check name' "$c/out"
+su --dry-run; want_rc "per-base rulesets: dry run" 0
+check_not "per-base rulesets: dry run names no ruleset" grep -qF 'requires another risk-gate check name' "$c/out"
+check "per-base rulesets: dry run still shows the would-run line" grep -qF "would run: gh api -X PUT repos/NoYume/stub/rulesets/1 (ruleset 'agent-pr: dev')" "$c/out"
 # The older workflow with per-base rulesets is a mismatch too.
 old_gate_wf
 su --check; want_rc "per-base rulesets, older workflow: check" 1
@@ -605,15 +611,35 @@ STUB_FAIL='rulesets/2' su --check; want_rc "ruleset unread: check" 1
 check "ruleset unread: check lists it" grep -qF "ruleset 'agent-pr: default branch' not read" "$c/out"
 check_not "ruleset unread: the dev ruleset is fine" grep -qF "ruleset 'agent-pr: dev'" "$c/out"
 
-# --- --update into the per-base name: the body says to run agent-repo-setup once it reaches main.
-rename_heading='## Run agent-repo-setup after this reaches main'
-rename_text='This PR renames the risk-gate check after the PR'"'"'s base branch: `risk-gate (dev)`, `risk-gate (main)`. The rulesets require the old name until agent-repo-setup runs again. Right after dev is merged into main, run agent-repo-setup in this repo. Until then no new gate run satisfies the rulesets, and a PR that passed before the merge keeps its old result.'
+# --- --update into the per-base name: the body gives the rollout order, named for the default branch.
+rename_heading='## Rollout: pause, merge, set up, resume'
+rename_text() { printf '%s' 'This PR renames the risk-gate check after the PR'"'"'s base branch: `risk-gate (dev)`, `risk-gate ('"$1"')`. The rulesets require the old name until agent-repo-setup runs again. In between, an open PR that already passed keeps its green check whatever happens to it. Do these in order:'; }
+rename_steps() { printf '%s\n' '1. Run `agent-automerge pause`.' "2. Merge dev into $1." '3. Run agent-repo-setup in this repo.' '4. Run `agent-automerge resume`.'; }
+rename_after='After step 3, an open PR has no check under the new name until its gate runs on a new event: push to it or edit its description. A re-run doesn'"'"'t count, because it runs the workflow as it was.'
+rename_has() { # rename_has <body> <default branch>: the section's text, steps and closing line, in order
+  section "$1" 'Rollout: pause, merge, set up, resume' >"$c/rollout"
+  body_has "$(rename_text "$2")" "$c/rollout" && body_has "$rename_after" "$c/rollout" &&
+    [[ $(grep -E '^[0-9]\. ' "$c/rollout") == "$(rename_steps "$2")" ]]
+}
 per_base_line='    name: risk-gate (${{ github.event.pull_request.base.ref }})'
 rm -rf "$tmp/perbase"; cp -R "$tpl" "$tmp/perbase"; printf '%s\n' "$per_base_line" >>"$tmp/perbase/.github/workflows/risk-gate.yml"
 new_repo current
 TPL=$tmp/perbase su --update; want_rc "rename: update" 0
 check "rename: the body has the heading" body_has "$rename_heading" "$c/body.create"
-check "rename: the body has the text" body_has "$rename_text" "$c/body.create"
+check "rename: the body has the text, the four steps and the closing line" rename_has "$c/body.create" main
+check "rename: the review section is not added" bash -c '! grep -q "Reviews pause until this reaches main" "$1"' _ "$c/body.create"
+new_repo current
+git -C "$w" update-ref refs/remotes/origin/trunk refs/remotes/origin/main
+git -C "$w" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk
+TPL=$tmp/perbase su --update; want_rc "rename, trunk: update" 0
+check "rename, trunk: the body names risk-gate (trunk) and merging into trunk" rename_has "$c/body.create" trunk
+check "rename, trunk: says Merge dev into trunk." grep -qxF '2. Merge dev into trunk.' "$c/body.create"
+new_repo current
+git -C "$w" symbolic-ref --delete refs/remotes/origin/HEAD
+TPL=$tmp/perbase su --update; want_rc "rename, no origin/HEAD: update" 0
+check "rename, no origin/HEAD: falls back to main" rename_has "$c/body.create" main
+new_repo current
+TPL=$tmp/perbase su --update; want_rc "rename: update again" 0
 check "rename: the section comes before Verification" bash -c 'awk -v a="$2" -v b="## Verification" "\$0 == a {x = NR} \$0 == b {y = NR} END {exit !(x && y && x < y)}" "$1"' _ "$c/body.create" "$rename_heading"
 new_repo current
 TPL=$tmp/perbase su --update --dry-run; want_rc "rename: dry run" 0
