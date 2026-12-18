@@ -1,0 +1,6 @@
+{"type": "object", "additionalProperties": false, "required": ["changes", "before_merge"],
+ "properties": {
+   "changes": {"type": "array", "maxItems": 8, "items": {"$ref": "#/$defs/item"}},
+   "before_merge": {"type": "array", "maxItems": 5, "items": {"$ref": "#/$defs/item"}}},
+ "$defs": {"item": {"type": "object", "additionalProperties": false, "required": ["text", "prs"],
+   "properties": {"text": {"type": "string", "maxLength": 240}, "prs": {"type": "array", "maxItems": 30, "items": {"type": "integer"}}}}}}

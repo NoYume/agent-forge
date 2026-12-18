@@ -3,9 +3,10 @@
 
 def reason($code; $detail): {code: $code, detail: $detail};
 
-# The patterns every repo gets: CI, dependencies, build, deploy and test config.
+# The patterns every repo gets: CI, dependencies, build, deploy and test config. Each name matches in
+# any folder, after a slash or at the start. .github/ matches only at the root, where GitHub reads it.
 def common_paths:
-  "^(\\.github/|\\.claude/|package\\.json$|bun\\.lockb?$|package-lock\\.json$|pnpm-lock\\.yaml$|yarn\\.lock$|pyproject\\.toml$|uv\\.lock$|requirements[^/]*\\.txt$|environment\\.ya?ml$|\\.bun-version$|\\.python-version$|\\.nvmrc$|Dockerfile|docker-compose|wrangler\\.(toml|jsonc?)$|vercel\\.json$|netlify\\.toml$|fly\\.toml$|tsconfig[^/]*\\.json$|playwright\\.config|vitest\\.config|jest\\.config|pytest\\.ini$|conftest\\.py$|lighthouserc)";
+  "^\\.github/|(^|/)(\\.claude/|package\\.json$|bun\\.lockb?$|package-lock\\.json$|pnpm-lock\\.yaml$|yarn\\.lock$|pyproject\\.toml$|uv\\.lock$|requirements[^/]*\\.txt$|environment\\.ya?ml$|\\.bun-version$|\\.python-version$|\\.nvmrc$|Dockerfile|docker-compose|wrangler\\.(toml|jsonc?)$|vercel\\.json$|netlify\\.toml$|fly\\.toml$|tsconfig[^/]*\\.json$|playwright\\.config|vitest\\.config|jest\\.config|pytest\\.ini$|conftest\\.py$|lighthouserc)";
 
 def test_paths:
   "^((.*/)?(tests?|__tests__)/|.*\\.(test|spec)\\.[cm]?[jt]sx?$|.*_test\\.py$|(.*/)?test_[^/]*\\.py$)";
@@ -63,7 +64,8 @@ def deleted_test_reasons:
               else empty end]
   | if length > 0 then [reason("deleted-tests"; "deletes \(join(", "))")] else [] end;
 
-# A lockfile's lines don't count only when the path rule flags it: one in a subfolder counts.
+# A lockfile's lines don't count only when common_paths flags it. A Cargo.lock or poetry.lock isn't
+# in common_paths, so its lines count.
 def size_reasons:
   (.files | length) as $count
   | ([.files[] | select(.path | lockfile and test(common_paths) | not) | .additions + .deletions] | add // 0) as $lines
@@ -149,11 +151,13 @@ def block_cause: {"no-proof": "the PR has no proof", "other-base": "the PR targe
                   "shared-head": "another open PR has the same head commit"}[.] // "the PR is blocked";
 
 # The classifier's answer as a flag reason. Only a plain "no" leaves the PR unflagged. The classifier's
-# own sentence rides along in "why" (at most 300 characters) for the comment to show. It is display text:
-# no rule reads it, and the sign-off record never stores it.
+# own text rides along in "why" for the comment to show: its first 600 characters, then "..." when it was
+# longer. It is display text: no rule reads it, and the sign-off record never stores it.
 def classifier_reasons($what):
   (.classifier | if type == "object" then .answer else null end) as $a
-  | (.classifier | if type == "object" and (.reason | type) == "string" then .reason[:300] else "" end) as $why
+  | (.classifier | if type == "object" and (.reason | type) == "string"
+                    then .reason | if length > 600 then .[:600] + "..." else . end
+                    else "" end) as $why
   | def with_why: if $why == "" then . else . + {why: $why} end;
     if $a == "no" then []
     elif $a == "yes" then [reason("sensitive"; "the classifier flagged \($what)") | with_why]

@@ -10,14 +10,17 @@
 # PR_HEAD_SHA when that is set, so the facts describe one snapshot. The facts carry that head as
 # "head". It also fails when an added or modified file's contents_url doesn't end in ?ref=<that head>
 # (removed, renamed and copied files are not checked: their ref has not been confirmed on real PRs).
+# A PR that isn't open stops it at the first read: it prints "PR #<n> is closed. The gate judges open
+# PRs only." on stderr and exits 1, with nothing else read.
 # --save-files keeps the file list the facts were built from.
 # The other two forms make no API call. --classify-input builds the classifier's input for the
 # listed paths from a saved file list. --with-classifier prints the facts with the classifier's
 # answer set; anything that isn't exactly one JSON object becomes an error answer.
 #
 # Env: GH_TOKEN; AGENT_AUTOMERGE (unset, empty or exactly "on" is on, anything else pauses); and from the event
-# that started the run GATE_EVENT_ACTION, GATE_EVENT_LABEL, GATE_EVENT_SENDER and PR_HEAD_SHA,
-# with GATE_REPO_OWNER to compare the sender against.
+# that started the run GATE_EVENT_ACTION, GATE_EVENT_LABEL, GATE_EVENT_SENDER, GATE_EVENT_BASE and PR_HEAD_SHA,
+# with GATE_REPO_OWNER to compare the sender against. The first form fails when the PR's base isn't
+# GATE_EVENT_BASE, and in a workflow run (GITHUB_ACTIONS=true) also when GATE_EVENT_BASE is unset or empty.
 # Any failed call or unreadable answer exits non-zero with nothing on stdout. --classify-input
 # also exits 3, with nothing written, when the input is over 200,000 characters.
 
@@ -104,6 +107,12 @@ pages() {
 }
 
 api "$tmp/pr.json" "PR #$pr" "repos/$repo/pulls/$pr"
+# The gate judges open PRs only. A closed or merged PR stops here, with nothing else read, and exits 1.
+jq -e '.state | type == "string"' "$tmp/pr.json" >/dev/null || die "PR #$pr has an unexpected shape"
+if [[ $(jq -r '.state' "$tmp/pr.json") != open ]]; then
+  printf 'PR #%s is closed. The gate judges open PRs only.\n' "$pr" >&2
+  exit 1
+fi
 jq -e '
   (.base.ref | type == "string" and length > 0)
   and (.base.repo.default_branch | type == "string" and length > 0)
@@ -113,6 +122,14 @@ jq -e '
   and (.labels | type == "array" and all(.[]; (.name | type) == "string"))' "$tmp/pr.json" >/dev/null \
   || die "PR #$pr has an unexpected shape"
 base=$(jq -r '.base.ref' "$tmp/pr.json")
+# The run judges the base its event named, so the verdict under each check name is for that name's base.
+# A PR retargeted since the event is judged by the run the retarget started.
+if [[ ${GITHUB_ACTIONS:-} == true && -z ${GATE_EVENT_BASE:-} ]]; then
+  die "GATE_EVENT_BASE is not set, so I can't tell which base this run is for"
+fi
+if [[ -n ${GATE_EVENT_BASE:-} && $GATE_EVENT_BASE != "$base" ]]; then
+  die "the PR's base is $base, not the $GATE_EVENT_BASE this run started for"
+fi
 head_sha=$(jq -r '.head.sha' "$tmp/pr.json")
 if [[ -n ${PR_HEAD_SHA:-} && $PR_HEAD_SHA != "$head_sha" ]]; then
   die "the PR's head is $head_sha, not the $PR_HEAD_SHA this run started with"

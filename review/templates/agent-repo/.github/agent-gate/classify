@@ -2,7 +2,8 @@
 # Ask the model whether a change is sensitive, the way the gate asks it on GitHub, from a laptop.
 #
 #   classify <input.md> <model>   prints one JSON object, {"answer": "yes|no|unsure", "reason": "..."}
-#   classify --args <model>       prints the claude_args string the workflow gives the action
+#   classify --args <model> [<schema file>]
+#                                 prints the claude_args string the workflow gives the action
 #
 # The first form always exits 0. Any failure is {"answer": "error", "reason": "..."}: a failed or slow
 # call, output that isn't JSON, or an answer outside yes, no and unsure. The reason is a fixed short
@@ -11,7 +12,8 @@
 # the same prompt, schema, model and flags, and run finish judges what comes back.
 #
 # The second form prints one line, the flags for a model: the model, one tool (StructuredOutput, which
-# carries the answer), no MCP tools, project settings only, the schema. The local call builds its
+# carries the answer), no MCP tools, project settings only, the schema. The schema is classify-schema.json,
+# or the file named as the third argument. The local call builds its
 # command line from the same list, so CI and the replay ask the same way. It prints nothing and exits 3
 # for a model name that isn't usable, and exits 1 for any other failure.
 #
@@ -32,10 +34,10 @@ fail() {
   exit 0
 }
 
-# build_flags <model>: the list both forms use, in $flags.
+# build_flags <model> [<schema file>]: the list both forms use, in $flags.
 build_flags() {
   local schema
-  schema=$(jq -c . "$dir/classify-schema.json") || return 1
+  schema=$(jq -c . "${2:-$dir/classify-schema.json}") || return 1
   flags=(--model "$1" --tools StructuredOutput --disallowedTools 'mcp__*' --strict-mcp-config
          --setting-sources project --disable-slash-commands --no-session-persistence --json-schema "$schema")
 }
@@ -43,10 +45,11 @@ build_flags() {
 model_ok() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; }
 
 if [[ ${1:-} == --args ]]; then
-  [[ $# -eq 2 ]] || { echo "usage: classify --args <model>" >&2; exit 1; }
+  [[ $# -eq 2 || $# -eq 3 ]] || { echo "usage: classify --args <model> [<schema file>]" >&2; exit 1; }
   command -v jq >/dev/null || { echo "classify: jq is not installed" >&2; exit 1; }
   model_ok "$2" || { echo "classify: the model name is not usable" >&2; exit 3; }
-  build_flags "$2" || { echo "classify: can't read classify-schema.json" >&2; exit 1; }
+  [[ $# -eq 2 || -n $3 ]] || { echo "classify: the schema file name is empty" >&2; exit 1; }
+  build_flags "$2" ${3:+"$3"} || { echo "classify: can't read the schema" >&2; exit 1; }
   # Each flag as the action's parser reads it: bare when it is plain, in double quotes when it has only
   # a wildcard or the like, else in single quotes. A flag with a single quote can't be given.
   line=''

@@ -29,8 +29,13 @@ SETUP_BRANCH=agent/chore/agent-pr-setup
 UPDATE_BRANCH=agent/chore/agent-gate-update
 UPDATE_CMD='~/agent-forge/review/agent-repo-setup --update'
 OVERRIDES=$HOME/.claude/git-repo-overrides
-# The line in risk-gate.yml that names the gate's check after the PR's base branch.
-PER_BASE_NAME='name: risk-gate (${{ github.event.pull_request.base.ref }})'
+# per_base: true when the risk-gate.yml on stdin names the gate's check after the PR's base branch,
+# with one job named after the base or with a job for dev and one for the default branch.
+per_base() {
+  local wf; wf=$(cat)
+  grep -qF 'name: risk-gate (${{ github.event.pull_request.base.ref }})' <<<"$wf" ||
+    { grep -qF 'name: risk-gate (dev)' <<<"$wf" && grep -qF 'name: risk-gate (${{ github.event.repository.default_branch }})' <<<"$wf"; }
+}
 
 mode=setup visibility= dry=0
 while (( $# )); do
@@ -204,24 +209,55 @@ if [[ $mode == update ]]; then
   done
   edited=${edited%$'\n'}
 
+  # Each removed file and each edited file is saved, as git holds it on origin/dev, in the main checkout
+  # under agent-gate-removed/<today in UTC>/<path without .github/>. Git ignores that folder through
+  # info/exclude, so it is never pushed. A copy that is there already with the same content is left as
+  # it is. Anything else in the way stops the update before anything is saved or pushed.
+  kept=agent-gate-removed/$(date -u +%F)
+  main=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
+  [[ -n $main && -d $main ]] || step_failed "finding the main checkout"
+  kept_path() { printf '%s/%s' "$kept" "${1#.github/}"; }
+  in_the_way() { say "agent-repo-setup --update: \`$1\` in $main $2, so the copy of \`$3\` can't be saved there. The update stops and changes nothing. Move that path, then run $UPDATE_CMD again." >&2; exit 1; }
+  to_save=
+  for f in $removed $edited; do
+    t=$main/$(kept_path "$f"); d=$(dirname "$t")
+    while [[ $d != "$main" ]]; do
+      [[ ! -L $d ]] && { [[ ! -e $d ]] || [[ -d $d ]]; } || in_the_way "${d#"$main"/}" "is not a folder" "$f"
+      d=$(dirname "$d")
+    done
+    if [[ -e $t || -L $t ]]; then
+      [[ -f $t && ! -L $t ]] && cmp -s "$t" <(git cat-file blob "origin/dev:$f") || in_the_way "$(kept_path "$f")" "holds something else" "$f"
+      continue
+    fi
+    to_save+="$f"$'\n'
+  done
+  kept_list() { for f in "$@"; do printf -- '- `%s`, saved as `%s`\n' "$f" "$(kept_path "$f")"; done; }
+
   title='chore(ci): update the agent gate files'
   body=$(
     echo "This PR makes the workflow files and .github/agent-gate/ match the templates in agent-forge, and the lists below say what changes. It leaves .github/risk-paths alone."
     [[ -z $changed ]] || { printf '\n## Changed\n\n'; sed 's/^/- /' <<<"$changed"; }
     [[ -z $added ]] || { printf '\n## Added\n\n'; sed 's/^/- /' <<<"$added"; }
-    [[ -z $removed ]] || { printf '\n## Removed\n\nThe template folder no longer has these files.\n\n'; sed 's/^/- /' <<<"$removed"; }
+    if [[ -n $removed ]]; then
+      printf '\n## Removed\n\n'
+      echo "The template folder no longer has these files, and this PR deletes them. A copy of each is in \`$kept/\` at the root of the main checkout on the machine that ran the update. Git ignores that folder, so it is never pushed."
+      # shellcheck disable=SC2086  # paths have no spaces
+      echo; kept_list $removed
+    fi
     if [[ -n $edited ]]; then
       printf '\n## Edited in this repo\n\n'
-      if [[ $history == ok ]]; then echo "These files match no version of the template in agent-forge's history, so they were edited here. This PR replaces them. Keep any change you still need."
-      else echo "The template history couldn't be checked, so every replaced file is listed. Some of them may be unedited. This PR replaces them. Keep any change you still need."; fi
-      echo; sed 's/^/- /' <<<"$edited"
+      if [[ $history == ok ]]; then echo "These files match no version of the template in agent-forge's history, so they were edited here."
+      else echo "The template history couldn't be checked, so every replaced file is listed. Some of them may be unedited."; fi
+      echo "This PR replaces them. A copy of each, as it is on dev, is in \`$kept/\` at the root of the main checkout on the machine that ran the update. Git ignores that folder, so it is never pushed. Keep any change you still need."
+      # shellcheck disable=SC2086  # paths have no spaces
+      echo; kept_list $edited
     fi
     if grep -qx '.github/workflows/review.yml' <<<"$changed"; then
       printf '\n## Reviews pause until this reaches main\n\n'
       echo "This PR changes .github/workflows/review.yml. The review action only runs when that file matches the copy on main, so it skips this PR and every later PR into dev, without a red check, until dev is merged into main. Merge dev into main right after this PR."
     fi
-    if ! grep -qF "$PER_BASE_NAME" < <(git show origin/dev:.github/workflows/risk-gate.yml 2>/dev/null) &&
-       grep -qF "$PER_BASE_NAME" "$TEMPLATES/.github/workflows/risk-gate.yml"; then
+    if ! per_base < <(git show origin/dev:.github/workflows/risk-gate.yml 2>/dev/null) &&
+       per_base <"$TEMPLATES/.github/workflows/risk-gate.yml"; then
       def=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null); def=${def#origin/}; def=${def:-main}
       printf '\n## Rollout: pause, merge, set up, resume\n\n'
       echo "This PR renames the risk-gate check after the PR's base branch: \`risk-gate (dev)\`, \`risk-gate ($def)\`. The rulesets require the old name until agent-repo-setup runs again. In between, an open PR that already passed keeps its green check whatever happens to it. Do these in order:"
@@ -246,6 +282,26 @@ if [[ $mode == update ]]; then
     say "Body:"; say "$body"
     say "Dry run: nothing changed."
     exit 0
+  fi
+
+  # The copies are saved before anything is pushed. If saving fails, nothing is pushed.
+  if [[ -n $removed$edited ]]; then
+    exclude=$common/info/exclude
+    if ! grep -qxF '/agent-gate-removed/' "$exclude" 2>/dev/null; then
+      { mkdir -p "$common/info" &&
+        { [[ ! -s $exclude || -z $(tail -c 1 "$exclude") ]] || echo >>"$exclude"; } &&
+        echo '/agent-gate-removed/' >>"$exclude"; } || step_failed "adding /agent-gate-removed/ to $exclude"
+    fi
+    new_mode=$(printf '%o' $(( 0666 & ~$(umask) )))
+    for f in $to_save; do
+      t=$main/$(kept_path "$f")
+      # The blob goes to a fresh file that mktemp makes beside the copy, so nothing already there is
+      # written through. It gets the mode a new file gets, and it is removed when the write fails.
+      part=''
+      { mkdir -p "$(dirname "$t")" && part=$(mktemp "$(dirname "$t")/.saving.XXXXXX") &&
+          git cat-file blob "origin/dev:$f" >"$part" && chmod "$new_mode" "$part" && mv -- "$part" "$t"; } ||
+        { [[ -z $part ]] || rm -f -- "$part"; step_failed "saving a copy of $f in $main/$kept"; }
+    done
   fi
 
   # Everything happens in a temporary worktree on a detached HEAD, removed on any exit.
@@ -428,10 +484,10 @@ if on_branch "$def" && on_branch dev; then
   [[ -z $ci_checks ]] && say "Note: no CI workflow runs on pull requests here, so PRs are checked only by the review and the risk gate. Add one."
 
   # GitHub runs the gate from $def, so $def's risk-gate.yml decides the gate's check name: risk-gate (<base>)
-  # when it names the job after the PR's base branch, plain risk-gate when it is older.
+  # when it names the check after the PR's base branch, plain risk-gate when it is older.
   gate_dev='' gate_def=''
   if gate_wf=$(gh api -H 'Accept: application/vnd.github.raw' "repos/$repo/contents/.github/workflows/risk-gate.yml?ref=$def" 2>/dev/null); then
-    if grep -qF "$PER_BASE_NAME" <<<"$gate_wf"; then gate_dev='risk-gate (dev)' gate_def="risk-gate ($def)"
+    if per_base <<<"$gate_wf"; then gate_dev='risk-gate (dev)' gate_def="risk-gate ($def)"
     else gate_dev=risk-gate gate_def=risk-gate; fi
   elif [[ $mode == check ]]; then todo+=("gate workflow on $def not read")
   else waiting+=("Couldn't read the gate workflow on $def, so the rulesets are left as they are. Run agent-repo-setup again."); fi

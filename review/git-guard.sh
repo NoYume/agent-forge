@@ -8,7 +8,7 @@
 #     removes `needs-review` (risk-gate workflows read both).
 #   - No ruleset, branch protection or repo settings changes; no skipping git hooks.
 #   - `agent-automerge resume` and changes to the gate's variables (AGENT_AUTOMERGE,
-#     AGENT_GATE_MODE) are the user's; Claude may pause with `agent-automerge pause`.
+#     AGENT_GATE_MODEL) are the user's; Claude may pause with `agent-automerge pause`.
 #   - Running `signoff-agent-pr` or its Touch ID helper `touchid.swift` is the user's.
 # Commits and pushes, in every repo (linked worktrees count as their main repo):
 #   - Claude commits on its own branches, never on main, master or dev. The first commit of

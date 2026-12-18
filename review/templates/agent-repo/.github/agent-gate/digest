@@ -1,17 +1,40 @@
 #!/usr/bin/env bash
 # Post the digest on a PR into the default branch: every PR that reached the branch it comes from
-# since the last release, as the PR's one digest comment.
+# since the last release, as the PR's one digest comment, under a summary a model writes from the PRs'
+# descriptions. The workflow calls each half once, with the summary step between them:
 #
-#   digest <owner/repo> <pr>
+#   digest prepare <owner/repo> <pr>   read everything and write the model's prompt
+#   digest finish <owner/repo> <pr>    judge what the summary step gave, render and write the comment
 #
-# It reads the PR, then the commits between the PR's base and head, then the merged PR of each commit,
-# then each PR's newest gate comment, and renders the list with digest.jq. A commit with no merged PR
-# is listed too. Then it makes the comment whose first line is <!-- agent-gate-digest -->, or updates the
-# newest one by github-actions[bot]. A failed call exits non-zero, and nothing is written until every
-# read has worked. When the list wouldn't fit in a comment, digest.jq lists what fits and says how
-# many it left out.
+# prepare reads the PR, then the commits between the PR's base and head, then the merged PR of each
+# commit, then each PR's newest gate comment. A commit with no merged PR is listed too. It keeps the
+# PRs, with their descriptions, and the commits with no PR in the state folder. When at least one PR
+# merged and the model name is usable, it writes the prompt, <state>/prompt.txt, and the step outputs
+# summarise=true and claude_args, the flags for the action. Otherwise it writes summarise=false.
+# prepare writes nothing to GitHub.
+#
+# finish renders the comment with digest.jq. The summary is left out when no PR merged. The model's
+# answer is used only when prepare asked for it, the step's outcome is exactly "success", its output is
+# one JSON object and its log shows a run with no tools (ran_without_tools in common.jq). The answer
+# goes to digest.jq as it came, and digest.jq cleans it. Any other way, the comment says the summary
+# could not be written. Then finish reads the PR's comments, and makes the comment whose first line is
+# <!-- agent-gate-digest -->, or updates the newest one by github-actions[bot]. When the list wouldn't
+# fit in a comment, digest.jq lists what fits and says how many it left out.
+#
+# A failed read exits non-zero, and nothing is written until every read has worked. A failed summary
+# never fails the digest.
 # Env: GH_TOKEN. It reads about one PR's worth of calls per commit, so a long release can reach the
 # token's hourly limit; then the run fails and writes nothing.
+#   DIGEST_STATE   the folder the halves share; default $RUNNER_TEMP/agent-digest. prepare makes it
+#                  (mode 700, so it must not exist yet), and finish reads it. prepare also makes
+#                  <DIGEST_STATE>-empty (mode 700), the folder the model works in. It sits beside the
+#                  state folder, not in it. One that is there already must be empty.
+# prepare also needs GITHUB_OUTPUT and AGENT_GATE_MODEL, the model's name. finish also takes what
+# prepare told the workflow and what the summary step gave:
+#   DIGEST_SUMMARY_ASKED     prepare's summarise output
+#   DIGEST_SUMMARY_OUTCOME   the step's outcome: success, failure, cancelled, skipped, or empty
+#   DIGEST_SUMMARY_OUTPUT    its structured_output
+#   DIGEST_SUMMARY_LOG       its execution_file, the path of the session's messages
 
 set -euo pipefail
 
@@ -21,12 +44,16 @@ dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 max_comment=65536
 max_pages=100   # of 100 commits each
 
-(( $# == 2 )) || die "usage: digest <owner/repo> <pr>"
-repo=$1 pr=$2
+(( $# == 3 )) && [[ $1 == prepare || $1 == finish ]] || die "usage: digest prepare|finish <owner/repo> <pr>"
+half=$1 repo=$2 pr=$3
 [[ $repo =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "the repo must look like owner/name"
 [[ $pr =~ ^[1-9][0-9]*$ ]] || die "the PR must be a number"
 command -v jq >/dev/null || die "jq is not installed"
 command -v gh >/dev/null || die "gh is not installed"
+
+state=${DIGEST_STATE:-}
+[[ -n $state || -z ${RUNNER_TEMP:-} ]] || state=$RUNNER_TEMP/agent-digest
+[[ -n $state ]] || die "neither DIGEST_STATE nor RUNNER_TEMP is set"
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -42,6 +69,86 @@ pages() { # pages <out file> <what> <endpoint>: every page of a list, joined int
   jq -s -e 'add // [] | select(type == "array" and all(.[]; type == "object"))' "$tmp/pages" >"$1" \
     || die "can't $2: the answer is not a list of objects"
 }
+
+# render <summary file>: the comment in $tmp/body.md, checked. 1: digest.jq failed, 2: no marker, 3: too long.
+render() {
+  jq -r -L "$dir" -f "$dir/digest.jq" --slurpfile commits "$state/nopr.json" --slurpfile summary "$1" \
+    --argjson max "$max_comment" "$state/records.json" >"$tmp/body.md" || return 1
+  [[ $(head -n 1 "$tmp/body.md") == '<!-- agent-gate-digest -->' ]] || return 2
+  chars=$(jq -R -s 'length' "$tmp/body.md")
+  (( chars <= max_comment )) || return 3
+}
+
+finish() {
+  local summary=$tmp/summary.json log=${DIGEST_SUMMARY_LOG:-} rc=0
+  [[ -d $state && ! -L $state ]] || die "the state folder $state is missing"
+  jq -e 'type == "array"' "$state/records.json" >/dev/null 2>&1 || die "the state in $state can't be read"
+  jq -e 'type == "array"' "$state/nopr.json" >/dev/null 2>&1 || die "the state in $state can't be read"
+
+  # The summary file holds null (no PR merged, so no summary), the model's answer, or "failed".
+  if [[ $(jq 'length' "$state/records.json") == 0 ]]; then
+    echo null >"$summary"
+  else
+    echo '"failed"' >"$summary"
+    if [[ ${DIGEST_SUMMARY_ASKED:-} == true && ${DIGEST_SUMMARY_OUTCOME:-} == success ]] \
+       && [[ -n $log && -f $log ]] && jq -L "$dir" -e -s 'include "common"; ran_without_tools' "$log" >/dev/null 2>&1; then
+      printf '%s' "${DIGEST_SUMMARY_OUTPUT:-}" >"$tmp/answer.json"
+      # The answer is read back the way digest.jq reads it, so text jq can't read, such as a lone
+      # surrogate, never reaches the render.
+      if jq -e -n --slurpfile a "$tmp/answer.json" '$a | length == 1 and (.[0] | type == "object")' >/dev/null 2>&1; then
+        cp "$tmp/answer.json" "$summary"
+      else
+        echo "digest: the summary step's output is not one JSON object" >&2
+      fi
+    else
+      echo "digest: the summary step did not give an answer from a run with no tools" >&2
+    fi
+  fi
+
+  render "$summary" || rc=$?
+  # A summary that breaks the render is a failed summary: the digest is rendered again without it.
+  if (( rc != 0 )) && [[ $(jq -c . "$summary") != null && $(jq -c . "$summary") != '"failed"' ]]; then
+    echo "digest: the digest did not render with the summary, so it is left out" >&2
+    echo '"failed"' >"$summary"
+    rc=0; render "$summary" || rc=$?
+  fi
+  case $rc in
+    0) ;;
+    1) die "can't render the digest" ;;
+    2) die "the digest doesn't start with its marker" ;;
+    *) die "the digest is $chars characters, and GitHub's limit is $max_comment" ;;
+  esac
+
+  # Every read has worked. Now the one write.
+  pages "$tmp/own.json" "read the comments of PR #$pr" "repos/$repo/issues/$pr/comments"
+  id=$(jq -r -L "$dir" 'include "common"; digest_comments | map(.id) | max // empty' "$tmp/own.json")
+  jq -n --rawfile body "$tmp/body.md" '{body: $body}' >"$tmp/comment.json"
+  if [[ -z $id ]]; then
+    api "$tmp/out" "write the digest on PR #$pr" -X POST "repos/$repo/issues/$pr/comments" --input "$tmp/comment.json"
+  else
+    [[ $id =~ ^[0-9]+$ ]] || die "the digest comment has an odd id: $id"
+    api "$tmp/out" "update the digest on PR #$pr" -X PATCH "repos/$repo/issues/comments/$id" --input "$tmp/comment.json"
+  fi
+}
+
+if [[ $half == finish ]]; then
+  finish
+  exit 0
+fi
+
+# prepare from here. A folder that is there already may hold the state of another run, so it is not used.
+[[ -n ${GITHUB_OUTPUT:-} ]] || die "GITHUB_OUTPUT is not set"
+[[ ! -e $state && ! -L $state ]] || die "the state folder $state already exists"
+# The model's folder is beside the state, not in it. One that is there must be a real, empty folder.
+if [[ -L $state-empty ]]; then
+  die "the folder $state-empty is a link"
+elif [[ -e $state-empty ]] && ! { [[ -d $state-empty ]] && [[ -z $(ls -A "$state-empty" 2>/dev/null) ]]; }; then
+  die "the folder $state-empty is there already and is not empty"
+fi
+mkdir -m 700 "$state" || die "can't make the state folder $state"
+# Private whether it was made here or found empty.
+[[ -d $state-empty ]] || mkdir "$state-empty" || die "can't make the folder $state-empty"
+chmod 700 "$state-empty" || die "can't make the folder $state-empty private"
 
 api "$tmp/pr.json" "read PR #$pr" "repos/$repo/pulls/$pr"
 jq -e '(.base.ref | type == "string" and length > 0) and (.head.sha | type == "string" and test("^[0-9a-fA-F]{40}$"))' \
@@ -85,7 +192,7 @@ while IFS= read -r commit; do
   pages "$tmp/commit-pulls.json" "read the PRs of commit ${sha:0:7}" "repos/$repo/commits/$sha/pulls"
   jq -e 'all(.[]; (.merged_at == null) or ((.number | type) == "number"))' "$tmp/commit-pulls.json" >/dev/null \
     || die "the PRs of commit ${sha:0:7} have an unexpected shape"
-  merged=$(jq -c '[.[] | select(.merged_at != null) | {number, title, url: .html_url}]' "$tmp/commit-pulls.json")
+  merged=$(jq -c '[.[] | select(.merged_at != null) | {number, title, url: .html_url, body}]' "$tmp/commit-pulls.json")
   n_merged=$(jq 'length' <<<"$merged")
   if (( n_merged == 0 )); then
     printf '%s\n' "$commit" >>"$tmp/nopr.jsonl"
@@ -93,7 +200,7 @@ while IFS= read -r commit; do
     jq -c '.[]' <<<"$merged" >>"$tmp/prs.jsonl"
   fi
 done <"$tmp/commit-lines.jsonl"
-jq -s '.' "$tmp/nopr.jsonl" >"$tmp/nopr.json"
+jq -s '.' "$tmp/nopr.jsonl" >"$state/nopr.json"
 
 # Each PR once, in the order its first commit came, with its newest gate comment's marker.
 : >"$tmp/records.jsonl"
@@ -103,30 +210,38 @@ jq -c -s 'reduce .[] as $p ({seen: {}, out: []};
 while IFS= read -r meta; do
   n=$(jq -r '.number' <<<"$meta")
   pages "$tmp/comments.json" "read the comments of PR #$n" "repos/$repo/issues/$n/comments"
-  jq -c -L "$dir" --argjson meta "$meta" 'include "common";
+  # The record goes to jq in a file: a long description can be more than one argument may hold.
+  printf '%s\n' "$meta" >"$tmp/meta.json"
+  jq -c -L "$dir" --slurpfile meta "$tmp/meta.json" 'include "common";
     (gate_comments | last) as $c
-    | $meta + (if $c == null then {gate: null, state: "none"}
+    | $meta[0] + (if $c == null then {gate: null, state: "none"}
                else ($c | marker) as $m
                     | if ($m | type) == "object" and ($m.tier | type) == "string"
                       then {gate: $m, state: "ok"}
                       else {gate: null, state: "unreadable"} end
                end)' "$tmp/comments.json" >>"$tmp/records.jsonl" || die "can't read the gate comment of PR #$n"
 done <"$tmp/pr-lines.jsonl"
-jq -s '.' "$tmp/records.jsonl" >"$tmp/records.json"
+jq -s '.' "$tmp/records.jsonl" >"$state/records.json"
 
-jq -r -L "$dir" -f "$dir/digest.jq" --slurpfile commits "$tmp/nopr.json" --argjson max "$max_comment" "$tmp/records.json" >"$tmp/body.md" \
-  || die "can't render the digest"
-[[ $(head -n 1 "$tmp/body.md") == '<!-- agent-gate-digest -->' ]] || die "the digest doesn't start with its marker"
-chars=$(jq -R -s 'length' "$tmp/body.md")
-(( chars <= max_comment )) || die "the digest is $chars characters, and GitHub's limit is $max_comment"
-
-# Every read has worked. Now the one write.
-pages "$tmp/own.json" "read the comments of PR #$pr" "repos/$repo/issues/$pr/comments"
-id=$(jq -r -L "$dir" 'include "common"; digest_comments | map(.id) | max // empty' "$tmp/own.json")
-jq -n --rawfile body "$tmp/body.md" '{body: $body}' >"$tmp/comment.json"
-if [[ -z $id ]]; then
-  api "$tmp/out" "write the digest on PR #$pr" -X POST "repos/$repo/issues/$pr/comments" --input "$tmp/comment.json"
-else
-  [[ $id =~ ^[0-9]+$ ]] || die "the digest comment has an odd id: $id"
-  api "$tmp/out" "update the digest on PR #$pr" -X PATCH "repos/$repo/issues/comments/$id" --input "$tmp/comment.json"
+# The model's prompt, when a PR merged: the prompt file, a blank line, then one block per PR. Anything
+# that goes wrong here leaves the summary out, not the digest.
+summarise=false claude_args=''
+if [[ $(jq 'length' "$state/records.json") != 0 ]]; then
+  rc=0
+  args=$("$dir/classify" --args "${AGENT_GATE_MODEL:-}" "$dir/summary-schema.json" 2>"$tmp/err") || rc=$?
+  # One line of flags, or no call: a value that could carry a second output line never reaches GITHUB_OUTPUT.
+  if (( rc != 0 )) || [[ $args != '--model '* || $args == *$'\n'* || $args == *$'\r'* ]]; then
+    printf 'digest: the summary is left out: %s\n' "$(head -n 1 "$tmp/err" | head -c 400)" >&2
+  elif ! { cat "$dir/summary-prompt.md" && echo && jq -r -L "$dir" -f "$dir/summary-input.jq" "$state/records.json"; } \
+         >"$state/prompt.txt"; then
+    rm -f "$state/prompt.txt"
+    echo "digest: the summary is left out: can't build its prompt" >&2
+  else
+    summarise=true claude_args=$args
+  fi
 fi
+if [[ $summarise == true ]]; then
+  printf 'summarise=true\nclaude_args=%s\n' "$claude_args" >>"$GITHUB_OUTPUT"
+else
+  printf 'summarise=false\n' >>"$GITHUB_OUTPUT"
+fi || die "can't write GITHUB_OUTPUT"

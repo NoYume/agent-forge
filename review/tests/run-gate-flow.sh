@@ -20,7 +20,9 @@ trap 'rm -rf "$tmp"' EXIT
 unset AGENT_AUTOMERGE AGENT_GATE_MODEL GATE_EVENT_ACTION GATE_EVENT_LABEL GATE_EVENT_SENDER \
   GATE_REPO_OWNER PR_HEAD_SHA GATE_CLAUDE GATE_CLASSIFY_TIMEOUT CLAUDE_CODE_OAUTH_TOKEN STUB_CLAUDE \
   STUB_FAIL STUB_NOT_FOUND STUB_LABEL_GONE GATE_STATE GITHUB_OUTPUT RUNNER_TEMP GATE_CLASSIFIER_OUTCOME \
-  GATE_CLASSIFIER_OUTPUT GATE_CLASSIFIER_LOG GATE_CLASSIFY_ASKED ACT_OUTCOME ACT_OUTPUT ACT_LOG ACT_ASKED
+  GATE_CLASSIFIER_OUTPUT GATE_CLASSIFIER_LOG GATE_CLASSIFY_ASKED ACT_OUTCOME ACT_OUTPUT ACT_LOG ACT_ASKED \
+  DIGEST_STATE DIGEST_SUMMARY_ASKED DIGEST_SUMMARY_OUTCOME DIGEST_SUMMARY_OUTPUT DIGEST_SUMMARY_LOG \
+  DSUM_ASKED DSUM_OUTCOME DSUM_OUTPUT DSUM_LOG GATE_EVENT_BASE GITHUB_ACTIONS
 
 fail=0; n=0
 bad() { fail=$((fail + 1)); printf 'FAIL  %s\n' "$1"; }
@@ -34,6 +36,11 @@ new_case() { local c; c=$(mktemp -d "$tmp/case.XXXXXX"); cp "$fx"/api/* "$c/"; p
 plain_pr() { jq '.labels = []' "$1/pr.json" >"$1/pr2.json" && mv "$1/pr2.json" "$1/pr.json"; }
 # The gate's comment: the new one, or the update of the one a sign-off left.
 comment_text() { jq -r .body "$1"/body.POST.repos_o_r_issues_7_comments "$1"/body.PATCH.repos_o_r_issues_comments_* 2>/dev/null; }
+# has_reason <case> <lead sentence> <reason>: the comment has the lead, the label, then the reason as the whole of a quoted line.
+has_reason() {
+  local t lead; t=$(comment_text "$1"); lead="$2 The classifier's reason:"$'\n'"  > $3"
+  [[ $t == *"$lead"$'\n'* || $t == *"$lead" ]]
+}
 marker_of() { head -n 1 | sed -e 's/^<!-- agent-gate //' -e 's/ -->$//'; }
 writes() { grep -cE '^(POST|PATCH|DELETE) ' "$1/log" 2>/dev/null || true; }
 claude_calls() { if [[ -f $1/claude.calls ]]; then wc -l <"$1/claude.calls" | tr -d ' '; else echo 0; fi; }
@@ -96,10 +103,10 @@ run_action() {
   return 0
 }
 # flow_env <case> [VAR=value ...]: the environment of the workflow's prepare and finish steps.
-# The model token is not in it: only the classifier step has it.
+# The model token is not in it: only the classifier step has it. The event's base is the stub PR's.
 flow_env() {
   local c=$1; shift
-  env PATH="$fx/bin:$PATH" STUB_DIR="$c" GH_TOKEN="$ghtok" REPO=o/r PR=7 PR_HEAD_SHA=abc123 GATE_REPO_OWNER=owner \
+  env PATH="$fx/bin:$PATH" STUB_DIR="$c" GH_TOKEN="$ghtok" REPO=o/r PR=7 PR_HEAD_SHA=abc123 GATE_REPO_OWNER=owner GATE_EVENT_BASE=dev \
     AGENT_GATE_MODEL=test-model GATE_STATE="$c/state" GITHUB_OUTPUT="$c/gh_output" "$@"
 }
 # run_flow <case> [VAR=value ...]: what the workflow does, in order: run prepare, the classifier step, run finish.
@@ -408,6 +415,36 @@ STUB_CLAUDE=no run_flow "$c" PR_HEAD_SHA=zzz9
 want_nonzero "enforce, PR_HEAD_SHA differs from the API's head" "$c"
 check_not "enforce, PR_HEAD_SHA differs: nothing written" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
 check "enforce, PR_HEAD_SHA differs: the model is not called" test "$(claude_calls "$c")" -eq 0
+# A closed or merged PR stops the run at once: red, nothing read after the PR, no model, nothing written.
+for st in closed merged; do
+  c=$(new_case); plain_pr "$c"
+  if [[ $st == merged ]]; then f='.state = "closed" | .merged = true'; else f='.state = "closed"'; fi
+  jq "$f" "$c/pr.json" >"$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"
+  STUB_CLAUDE=no run_flow "$c"
+  want_nonzero "a $st PR" "$c"
+  check "a $st PR: the log has the plain line" grep -qF 'PR #7 is closed. The gate judges open PRs only.' "$c/err"
+  check_not "a $st PR: the file list is not read" grep -q 'pulls/7/files' "$c/log"
+  check_not "a $st PR: the classifier is not asked" grep -qx 'classify=true' "$c/gh_output"
+  check "a $st PR: prepare told the workflow classify=false" grep -qx 'classify=false' "$c/gh_output"
+  check_not "a $st PR: no POST, PATCH or DELETE" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
+  check "a $st PR: the model is not called" test "$(claude_calls "$c")" -eq 0
+done
+# The PR's base is not the one the event named: it was retargeted, and the retarget's run judges it.
+c=$(new_case); plain_pr "$c"
+STUB_CLAUDE=no run_flow "$c" GATE_EVENT_BASE=main
+want_nonzero "enforce, the PR's base is not the event's" "$c"
+check_not "enforce, the PR's base is not the event's: no comment, no label change" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
+check "enforce, the PR's base is not the event's: the model is not called" test "$(claude_calls "$c")" -eq 0
+check "enforce, the PR's base is not the event's: the error names both" grep -q "the PR's base is dev, not the main this run started for" "$c/err"
+# In a workflow run (GITHUB_ACTIONS=true) the event's base must be given. Outside one, a caller may leave it out.
+c=$(new_case); plain_pr "$c"
+STUB_CLAUDE=no run_flow "$c" GITHUB_ACTIONS=true GATE_EVENT_BASE=
+want_nonzero "enforce, a workflow run with no GATE_EVENT_BASE" "$c"
+check_not "enforce, a workflow run with no GATE_EVENT_BASE: nothing written" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
+check "enforce, a workflow run with no GATE_EVENT_BASE: the error says so" grep -q 'GATE_EVENT_BASE is not set' "$c/err"
+c=$(new_case); plain_pr "$c"
+STUB_CLAUDE=no run_flow "$c" GATE_EVENT_BASE=
+want_rc "outside a workflow run, no GATE_EVENT_BASE" "$c" 0
 # Enforce: auto passes, a flagged PR waits, and the classifier decides the rest.
 c=$(new_case); plain_pr "$c"
 STUB_CLAUDE=no run_flow "$c"
@@ -436,8 +473,9 @@ for a in no yes unsure maybe garbage nostruct iserror exit1; do
     want_rc "enforce, classifier $a" "$c" 1
     check "enforce, classifier $a: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
     want_code=classifier-failed; [[ $a == yes ]] && want_code=sensitive
-    want_text='The classifier gave no usable answer, so the gate treats the change as sensitive'; [[ $a == yes ]] && want_text='The classifier judged the change sensitive: `stub says yes`'
+    want_text='The classifier gave no usable answer, so the gate treats the change as sensitive'; [[ $a == yes ]] && want_text='The classifier judged the change sensitive.'
     check "enforce, classifier $a: the comment says $want_code" grep -qF "$want_text" <(comment_text "$c")
+    [[ $a != yes ]] || check "enforce, classifier $a: the comment quotes the reason" has_reason "$c" "$want_text" "stub says yes."
     check "enforce, classifier $a: the marker has $want_code" jq -e --arg w "$want_code" '[.reasons[].code] == [$w]' <(comment_text "$c" | marker_of)
   fi
   check "enforce, classifier $a: the model was called once" test "$(claude_calls "$c")" -eq 1
@@ -450,7 +488,8 @@ jq -n '[{filename: "src/app.ts", contents_url: "https://api.github.com/repos/o/r
 STUB_CLAUDE=no run_flow "$c"
 want_rc "enforce, the input is too large" "$c" 1
 check "enforce, too large: the model is not called" test "$(claude_calls "$c")" -eq 0
-check "enforce, too large: flagged as a classifier failure" grep -qF 'The classifier gave no usable answer, so the gate treats the change as sensitive: `diff too large to classify`' <(comment_text "$c")
+check "enforce, too large: flagged as a classifier failure" has_reason "$c" "The classifier gave no usable answer, so the gate treats the change as sensitive." "diff too large to classify."
+check_not "has_reason matches the whole quoted line, not its start" has_reason "$c" "The classifier gave no usable answer, so the gate treats the change as sensitive." "diff too large"
 check "enforce, too large: the marker has the code" grep -q 'classifier-failed' <(comment_text "$c" | head -n 1)
 check "enforce, too large: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
 # Enforce, gather fails: non-zero, and apply never runs.
@@ -505,7 +544,7 @@ check "file left, flagged: the comment names the file" grep -qF 'Your sign-off w
 # Another base, or another open PR with the same head: blocked, no model call, and no sign-off clears it.
 c=$(new_case); plain_pr "$c"
 jq '.base.ref = "agent/chore/base"' "$c/pr.json" >"$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"
-STUB_CLAUDE=no run_flow "$c"
+STUB_CLAUDE=no run_flow "$c" GATE_EVENT_BASE=agent/chore/base
 want_rc "enforce, another base" "$c" 1
 check "another base: the marker says other-base, blocked" jq -e '.tier == "blocked" and [.reasons[].code] == ["other-base"]' <(comment_text "$c" | marker_of)
 check "another base: the comment names the base" grep -qxF -- '- It targets `agent/chore/base`. The gate passes only PRs into `dev` or the default branch.' <(comment_text "$c")
@@ -514,7 +553,7 @@ check_not "another base: awaiting-owner is not added" grep -qx 'POST repos/o/r/i
 check "another base: risk-paths are read from that base" grep -qx 'GET repos/o/r/contents/.github/risk-paths?ref=agent%2Fchore%2Fbase' "$c/log"
 c=$(new_case); sign_record "$c"
 jq '.base.ref = "agent/chore/base"' "$c/pr.json" >"$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"
-STUB_CLAUDE=no run_flow "$c" GATE_EVENT_ACTION=labeled GATE_EVENT_LABEL=approved GATE_EVENT_SENDER=owner
+STUB_CLAUDE=no run_flow "$c" GATE_EVENT_ACTION=labeled GATE_EVENT_LABEL=approved GATE_EVENT_SENDER=owner GATE_EVENT_BASE=agent/chore/base
 want_rc "enforce, another base, signed off with a record and the owner's label" "$c" 1
 check "another base, signed off: the sign-off is dropped" grep -qx 'DELETE repos/o/r/issues/7/labels/approved' "$c/log"
 c=$(new_case); plain_pr "$c"
@@ -563,7 +602,7 @@ seen_flow() {
   flow_script=$c/gate-copy/run run_flow "$c" "$@"
   want_rc "enforce, $name" "$c" 1
   check "enforce, $name: the answer is an error with the fixed reason" jq -e --arg r "$reason" '. == {answer: "error", reason: $r}' "$c/gate-copy/answer.seen"
-  check "enforce, $name: flagged as a classifier failure" grep -qF "The classifier gave no usable answer, so the gate treats the change as sensitive: \`$reason\`" <(comment_text "$c")
+  check "enforce, $name: flagged as a classifier failure" has_reason "$c" "The classifier gave no usable answer, so the gate treats the change as sensitive." "$reason."
   check "enforce, $name: the marker has the code" grep -q 'classifier-failed' <(comment_text "$c" | head -n 1)
   check "enforce, $name: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
   check_not "enforce, $name: nothing the model said is in an output" grep -rqF LEAKME "$c/out" "$c/err" "$c/gate-copy/answer.seen"
@@ -604,6 +643,9 @@ for a in garbage nostruct iserror exit1 twodocs junk; do
   STUB_CLAUDE=$a seen_flow "the fake model's mode $a" "$nostep"
 done
 STUB_CLAUDE=maybe seen_flow "the fake model's mode maybe" "$noanswer"
+# The log test above is common.jq's ran_without_tools, which the digest uses too.
+check "run judges the log with common.jq's ran_without_tools" grep -qF "include \"common\"; ran_without_tools" "$run"
+check "common.jq defines ran_without_tools" grep -qx 'def ran_without_tools:' "$GATE/common.jq"
 
 # A usable answer, from a log that shows no tools or only StructuredOutput, is used as it is.
 good_run() { # good_run <name> <answer> <log kind> <enforce rc>
@@ -620,9 +662,9 @@ good_run() { # good_run <name> <answer> <log kind> <enforce rc>
     want_code=sensitive; [[ $2 == unsure ]] && want_code=classifier-failed
     check "enforce, answer $2, log $3: flagged as $want_code" grep -q "$want_code" <(comment_text "$c" | head -n 1)
     if [[ $2 == yes ]]; then
-      check "enforce, answer $2, log $3: the comment shows the model's reason in a code span" grep -qF 'The classifier judged the change sensitive: `because`' <(comment_text "$c")
+      check "enforce, answer $2, log $3: the comment shows the model's reason as plain text" has_reason "$c" "The classifier judged the change sensitive." "because."
     else
-      check "enforce, answer $2, log $3: the comment says the classifier gave no usable answer" grep -qF 'The classifier gave no usable answer, so the gate treats the change as sensitive: `because`' <(comment_text "$c")
+      check "enforce, answer $2, log $3: the comment says the classifier gave no usable answer" has_reason "$c" "The classifier gave no usable answer, so the gate treats the change as sensitive." "because."
     fi
     check "enforce, answer $2, log $3: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
   fi
@@ -657,7 +699,7 @@ want_rc "enforce, too large, a stray answer in the environment" "$c" 1
 check "enforce, too large: prepare said classify=false" grep -qx 'classify=false' "$c/gh_output"
 check_not "enforce, too large: the action stand-in did not run" test -e "$c/action.ran"
 check "enforce, too large: the stored answer is the fixed error" jq -e '. == {answer: "error", reason: "diff too large to classify"}' "$c/gate-copy/answer.seen"
-check "enforce, too large: flagged as a classifier failure" grep -qF 'The classifier gave no usable answer, so the gate treats the change as sensitive: `diff too large to classify`' <(comment_text "$c")
+check "enforce, too large: flagged as a classifier failure" has_reason "$c" "The classifier gave no usable answer, so the gate treats the change as sensitive." "diff too large to classify."
 check_not "enforce, too large: the model's text is nowhere" grep -rqF LEAKME "$c/out" "$c/err" "$c/gate-copy/answer.seen"
 # An unusable model name: the same.
 for model in 'a b' '-p' 'a;b' ''; do
@@ -668,7 +710,7 @@ for model in 'a b' '-p' 'a;b' ''; do
   check_not "enforce, model '$model': the action stand-in did not run" test -e "$c/action.ran"
   check_not "enforce, model '$model': the model was never called" test -e "$c/claude.calls"
   check "enforce, model '$model': the stored answer is the fixed error" jq -e '. == {answer: "error", reason: "the model name is not usable"}' "$c/gate-copy/answer.seen"
-  check "enforce, model '$model': flagged as a classifier failure" grep -qF 'The classifier gave no usable answer, so the gate treats the change as sensitive: `the model name is not usable`' <(comment_text "$c")
+  check "enforce, model '$model': flagged as a classifier failure" has_reason "$c" "The classifier gave no usable answer, so the gate treats the change as sensitive." "the model name is not usable."
 done
 
 # What prepare leaves for the classifier step and for finish.
@@ -781,18 +823,194 @@ check "finish, a recorded failure: stderr has the recorded text" grep -q '^run: 
 
 # --- the workflow, read as text.
 wf=$GATE/../workflows/risk-gate.yml
-step_of() { # step_of <id>: the lines of the step with that id, up to the next step or comment
-  awk -v want="        id: $1" '
+job_of() { # job_of <id>: the lines of that job, up to the next job
+  awk -v want="  $1:" '/^jobs:/ {j = 1; next} j && /^  [^ #]/ {hit = ($0 == want)} j && hit' "$wf"
+}
+first_step() { awk '/^      - / {k++} k == 1 && !/^ *#/' "$1"; }   # first_step <job file>, without comments
+gate_steps() { awk '/^      - / {k++} k >= 2 && !/^ *(#|$)/' "$1"; }   # gate_steps <job file>: every later step, without comments or blank lines
+step_of() { # step_of <job file> <id>: the lines of the step with that id, up to the next step or comment
+  awk -v want="        id: $2" '
     /^      (- |# )/ { if (hit) exit; blk = "" }
     { blk = blk $0 "\n" }
     $0 == want { hit = 1 }
-    END { if (hit) printf "%s", blk }' "$wf"
+    END { if (hit) printf "%s", blk }' "$1"
 }
-step_of classify >"$tmp/step-classify"; step_of prepare >"$tmp/step-prepare"; step_of gate >"$tmp/step-gate"
+wf_text() { grep -vE '^[[:space:]]*(#|$)' "$wf"; }   # wf_text: the workflow's text, see the text pin below
+job_of dev >"$tmp/job-dev"; job_of default >"$tmp/job-default"
+printf '%s\n' "        if: steps.prepare.outputs.classify == 'true'" \
+  "        if: \${{ !cancelled() && steps.prepare.outcome == 'success' }}" >"$tmp/ifs-want"
+for j in dev default; do
+  first_step "$tmp/job-$j" >"$tmp/first-$j"; gate_steps "$tmp/job-$j" >"$tmp/gate-steps-$j"
+  # The first step's script, as the runner gets it.
+  awk '/^        run: \|$/ {r = 1; next} r {sub(/^          /, ""); print}' "$tmp/first-$j" >"$tmp/first-$j.sh"
+done
+step_of "$tmp/job-dev" classify >"$tmp/step-classify"; step_of "$tmp/job-dev" prepare >"$tmp/step-prepare"; step_of "$tmp/job-dev" gate >"$tmp/step-gate"
+step_of "$tmp/job-default" classify >"$tmp/step-classify-default"
 for f in classify prepare gate; do check "workflow: the $f step is there" test -s "$tmp/step-$f"; done
-check "workflow: the job is risk-gate, named after the PR's base branch" bash -c '
-  [[ $(awk "/^  risk-gate:\$/ {hit = 1; next} hit && /^    name: / {print; exit} hit && /^    steps:/ {exit}" "$1") == "    name: risk-gate (\${{ github.event.pull_request.base.ref }})" ]]' _ "$wf"
-check "workflow: the job has one name line" test "$(grep -c '^    name: ' "$wf")" -eq 1
+check "workflow: the jobs are dev and default, in that order" test "$(awk '/^jobs:/ {j = 1; next} j && /^  [^ #]/' "$wf" | paste -sd, -)" = '  dev:,  default:'
+check "workflow: the dev job is risk-gate (dev)" test "$(grep -m 1 '^    name: ' "$tmp/job-dev")" = '    name: risk-gate (dev)'
+check "workflow: the default job is named after the default branch" test "$(grep -m 1 '^    name: ' "$tmp/job-default")" = '    name: risk-gate (${{ github.event.repository.default_branch }})'
+check "workflow: two name lines, one per job" test "$(grep -c '^    name: ' "$wf")" -eq 2
+check_not "workflow: no job-level if, so no job is ever skipped" grep -qE '^    if:' "$wf"
+# The workflow's text is every line that is not blank and does not start with # after its spaces. A
+# comment at the end of a value line stays in the line. The text is compared with the literals below, in
+# three groups, so a line added, removed, changed or moved anywhere in the file fails one of them: a key
+# in any spelling, a continuation line, an anchor or merge key, another step, a changed value. The checks
+# after this block say why a line matters. This pin catches whatever they do not name.
+wf_text >"$tmp/wf-text"
+# Group 1, the top: the trigger and its event types (the gate reruns when a label or the PR body changes),
+# the token's permissions, and one concurrency group per PR that never cancels a started run.
+cat >"$tmp/pin-top" <<'PIN_TOP'
+name: Risk gate
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled, edited]
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+concurrency:
+  group: risk-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+jobs:
+PIN_TOP
+# Group 2, each job's own lines and its first step: the job id, name, runner, time limit and the step that
+# fails the job when the PR's base belongs to the other job. The two jobs differ here, so one literal each.
+cat >"$tmp/pin-head-dev" <<'PIN_HEAD_DEV'
+  dev:
+    name: risk-gate (dev)
+    runs-on: ${{ github.event.pull_request.base.ref != github.event.repository.default_branch && 'ubuntu-latest' || 'ubuntu-slim' }}
+    timeout-minutes: 10
+    steps:
+      - name: Check the PR's base
+        if: github.event.pull_request.base.ref == github.event.repository.default_branch
+        env:
+          BASE: ${{ github.event.pull_request.base.ref }}
+        run: |
+          printf 'This PR is into `%s`. Its verdict is under `risk-gate (%s)`.\n' "$BASE" "$BASE"
+          exit 1
+PIN_HEAD_DEV
+cat >"$tmp/pin-head-default" <<'PIN_HEAD_DEFAULT'
+  default:
+    name: risk-gate (${{ github.event.repository.default_branch }})
+    runs-on: ${{ github.event.pull_request.base.ref == github.event.repository.default_branch && 'ubuntu-latest' || 'ubuntu-slim' }}
+    timeout-minutes: 10
+    steps:
+      - name: Check the PR's base
+        if: github.event.pull_request.base.ref != github.event.repository.default_branch
+        env:
+          BASE: ${{ github.event.pull_request.base.ref }}
+        run: |
+          printf 'This PR is into `%s`. Its verdict is under `risk-gate (dev)`.\n' "$BASE"
+          exit 1
+PIN_HEAD_DEFAULT
+# Group 3, the gate steps, the same in both jobs: the checkout, the values the event hands to prepare and
+# finish, the conditions, the classifier and the run lines.
+cat >"$tmp/pin-gate" <<'PIN_GATE'
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: .github/agent-gate
+          persist-credentials: false
+      - name: Prepare the gate
+        id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          AGENT_AUTOMERGE: ${{ vars.AGENT_AUTOMERGE }}
+          AGENT_GATE_MODEL: ${{ vars.AGENT_GATE_MODEL || 'claude-sonnet-5-5' }}
+          GATE_EVENT_ACTION: ${{ github.event.action }}
+          GATE_EVENT_LABEL: ${{ github.event.label.name }}
+          GATE_EVENT_SENDER: ${{ github.event.sender.login }}
+          GATE_EVENT_BASE: ${{ github.event.pull_request.base.ref }}
+          GATE_REPO_OWNER: ${{ github.repository_owner }}
+          GATE_STATE: ${{ runner.temp }}/agent-gate
+        run: .github/agent-gate/run prepare
+      - name: Ask the classifier
+        id: classify
+        if: steps.prepare.outputs.classify == 'true'
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: anthropics/claude-code-action/base-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt_file: ${{ runner.temp }}/agent-gate/prompt.txt
+          claude_args: ${{ steps.prepare.outputs.claude_args }}
+        env:
+          CLAUDE_WORKING_DIR: ${{ runner.temp }}/agent-gate-empty
+          CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1"
+      - name: Finish the gate
+        id: gate
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          AGENT_AUTOMERGE: ${{ vars.AGENT_AUTOMERGE }}
+          AGENT_GATE_MODEL: ${{ vars.AGENT_GATE_MODEL || 'claude-sonnet-5-5' }}
+          GATE_EVENT_ACTION: ${{ github.event.action }}
+          GATE_EVENT_LABEL: ${{ github.event.label.name }}
+          GATE_EVENT_SENDER: ${{ github.event.sender.login }}
+          GATE_EVENT_BASE: ${{ github.event.pull_request.base.ref }}
+          GATE_REPO_OWNER: ${{ github.repository_owner }}
+          GATE_STATE: ${{ runner.temp }}/agent-gate
+          GATE_CLASSIFY_ASKED: ${{ steps.prepare.outputs.classify }}
+          GATE_CLASSIFIER_OUTCOME: ${{ steps.classify.outcome }}
+          GATE_CLASSIFIER_OUTPUT: ${{ steps.classify.outputs.structured_output }}
+          GATE_CLASSIFIER_LOG: ${{ steps.classify.outputs.execution_file }}
+        run: .github/agent-gate/run finish
+PIN_GATE
+awk '{print} /^jobs:/ {exit}' "$tmp/wf-text" >"$tmp/text-top"
+check "workflow text: the top, through jobs:, is exactly the expected one" cmp -s "$tmp/text-top" "$tmp/pin-top"
+for j in dev default; do
+  awk -v want="  $j:" '/^jobs:/ {j = 1; next} j && /^  [^ ]/ {hit = ($0 == want)} j && hit' "$tmp/wf-text" >"$tmp/text-job-$j"
+  awk '/^      - / {k++} k <= 1' "$tmp/text-job-$j" >"$tmp/text-head-$j"
+  awk '/^      - / {k++} k >= 2' "$tmp/text-job-$j" >"$tmp/text-gate-$j"
+  check "workflow text, $j: the job's own lines and first step are exactly the expected ones" cmp -s "$tmp/text-head-$j" "$tmp/pin-head-$j"
+  check "workflow text, $j: the gate steps are exactly the expected ones" cmp -s "$tmp/text-gate-$j" "$tmp/pin-gate"
+done
+# The groups, put back together, are the whole text. This catches a line outside every group, such as a
+# third job or a line after the last step.
+cat "$tmp/pin-top" "$tmp/pin-head-dev" "$tmp/pin-gate" "$tmp/pin-head-default" "$tmp/pin-gate" >"$tmp/pin-all"
+check "workflow text: the three groups together are the workflow's whole text" cmp -s "$tmp/wf-text" "$tmp/pin-all"
+check "workflow: the dev job's first step runs only for a PR into the default branch" grep -qxF '        if: github.event.pull_request.base.ref == github.event.repository.default_branch' "$tmp/first-dev"
+check "workflow: the default job's first step runs only for a PR into another branch" grep -qxF '        if: github.event.pull_request.base.ref != github.event.repository.default_branch' "$tmp/first-default"
+for j in dev default; do
+  check "workflow, $j: the first step gets the base through env" grep -qxF '          BASE: ${{ github.event.pull_request.base.ref }}' "$tmp/first-$j"
+  check "workflow, $j: the first step's script has no expression in it" bash -c 'test -s "$1" && ! grep -qF "\${{" "$1"' _ "$tmp/first-$j.sh"
+  check_not "workflow, $j: the first step can fail the job" grep -q 'continue-on-error' "$tmp/first-$j"
+  check_not "workflow, $j: no gate step runs after a failed step except finish" grep -qE 'always\(\)|failure\(\)' "$tmp/gate-steps-$j"
+  # Only the first step reads the base. A condition on a gate step could skip the gate on ubuntu-latest and
+  # leave the job green, so the gate steps' conditions are pinned exactly, in order. An if key counts in any
+  # spelling: after "- ", in quotes, with a space before the colon. A folded or literal block fails on its own.
+  grep -E "^ *(- +)?[\"']?if[\"']? *:" "$tmp/gate-steps-$j" >"$tmp/ifs-$j" || true
+  check "workflow, $j: the gate steps' conditions are exactly the expected ones" cmp -s "$tmp/ifs-$j" "$tmp/ifs-want"
+  check_not "workflow, $j: no gate step condition is a folded or literal block" grep -qE "^ *(- +)?[\"']?if[\"']? *: *[>|]" "$tmp/gate-steps-$j"
+  check "workflow, $j: only finish checks for a cancel, and it needs prepare's success" test "$(grep -c 'cancelled()' "$tmp/gate-steps-$j")" -eq 1
+  check "workflow, $j: finish is the job's last step" test "$(grep -v '^ *$' "$tmp/job-$j" | tail -n 1)" = '        run: .github/agent-gate/run finish'
+  check "workflow, $j: the classifier step comes between prepare and finish" test "$(grep '^        id: ' "$tmp/job-$j" | sed 's/.*id: //' | paste -sd, -)" = prepare,classify,gate
+done
+# The job that runs the gate gets ubuntu-latest. The one whose first step fails gets the 1-core ubuntu-slim.
+# The runs-on test is the negation of the first step's test, so the two can't drift apart.
+check "workflow, dev: runs-on picks the runner from the base" grep -qxF "    runs-on: \${{ github.event.pull_request.base.ref != github.event.repository.default_branch && 'ubuntu-latest' || 'ubuntu-slim' }}" "$tmp/job-dev"
+check "workflow, default: runs-on picks the runner from the base" grep -qxF "    runs-on: \${{ github.event.pull_request.base.ref == github.event.repository.default_branch && 'ubuntu-latest' || 'ubuntu-slim' }}" "$tmp/job-default"
+check_not "workflow: no job runs on a plain ubuntu-latest" grep -qE '^ *runs-on: ubuntu-latest$' "$wf"
+for j in dev default; do
+  check "workflow, $j: one runs-on line" test "$(grep -c '^    runs-on: ' "$tmp/job-$j")" -eq 1
+  cond=$(sed -n "s/^    runs-on: \${{ \(.*\) \&\& 'ubuntu-latest' || 'ubuntu-slim' }}\$/\1/p" "$tmp/job-$j")
+  neg=$(sed -n 's/^        if: //p' "$tmp/first-$j" | sed 's/ == / =!= /; s/ != / == /; s/ =!= / != /')
+  check "workflow, $j: ubuntu-latest exactly when the first step passes" test -n "$cond" -a "$cond" = "$neg"
+done
+rc=0; BASE=main bash "$tmp/first-dev.sh" >"$tmp/first-dev.out" 2>&1 || rc=$?
+check "workflow: the dev job's first step fails for a PR into main" test "$rc" -eq 1
+check "workflow: the dev job's first step names the base and the check" test "$(cat "$tmp/first-dev.out")" = 'This PR is into `main`. Its verdict is under `risk-gate (main)`.'
+rc=0; BASE=feature bash "$tmp/first-default.sh" >"$tmp/first-default.out" 2>&1 || rc=$?
+check "workflow: the default job's first step fails for a PR into another branch" test "$rc" -eq 1
+check "workflow: the default job's first step names the base and the check" test "$(cat "$tmp/first-default.out")" = 'This PR is into `feature`. Its verdict is under `risk-gate (dev)`.'
+check "workflow: the gate steps are there" test -s "$tmp/gate-steps-dev"
+check "workflow: both jobs have the same gate steps" cmp -s "$tmp/gate-steps-dev" "$tmp/gate-steps-default"
 check "workflow: the classifier is the base action, pinned to a 40 character commit" grep -Eq '^        uses: anthropics/claude-code-action/base-action@[0-9a-f]{40}( #.*)?$' "$tmp/step-classify"
 check "workflow: the pin is the one the owner chose" grep -qxF '        uses: anthropics/claude-code-action/base-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298' "$tmp/step-classify"
 check "workflow: the classifier step can't fail the job" grep -qx '        continue-on-error: true' "$tmp/step-classify"
@@ -804,24 +1022,28 @@ check "workflow: the classifier step takes prepare's flags" grep -qxF '         
 check "workflow: the classifier step works in an empty folder outside the state folder" grep -qxF '          CLAUDE_WORKING_DIR: ${{ runner.temp }}/agent-gate-empty' "$tmp/step-classify"
 check "workflow: the classifier step has CLAUDE.md files off" grep -qxF '          CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1"' "$tmp/step-classify"
 check_not "workflow: the classifier step has no GitHub token" grep -Eqi 'GH_TOKEN|GITHUB_TOKEN|github\.token' "$tmp/step-classify"
-check "workflow: the model token is named once, in the classifier step" test "$(grep -c 'secrets.CLAUDE_CODE_OAUTH_TOKEN' "$wf")" -eq 1
+check "workflow: the model token is named only in the two classifier steps" bash -c '
+  [[ $(grep -c "secrets.CLAUDE_CODE_OAUTH_TOKEN" "$1") == 2 && $(grep -c "secrets.CLAUDE_CODE_OAUTH_TOKEN" "$2") == 1 && $(grep -c "secrets.CLAUDE_CODE_OAUTH_TOKEN" "$3") == 1 ]]' _ \
+  "$wf" "$tmp/step-classify" "$tmp/step-classify-default"
 check_not "workflow: prepare and finish have no model token in their environment" grep -q 'CLAUDE_CODE_OAUTH_TOKEN' "$tmp/step-prepare" "$tmp/step-gate"
 check "workflow: prepare calls run prepare" grep -qxF '        run: .github/agent-gate/run prepare' "$tmp/step-prepare"
 check "workflow: finish calls run finish" grep -qxF '        run: .github/agent-gate/run finish' "$tmp/step-gate"
 check "workflow: prepare and finish share the state folder" bash -c 'grep -qxF "          GATE_STATE: \${{ runner.temp }}/agent-gate" "$1" && grep -qxF "          GATE_STATE: \${{ runner.temp }}/agent-gate" "$2"' _ "$tmp/step-prepare" "$tmp/step-gate"
+for j in dev default; do
+  for id in prepare gate; do
+    check "workflow, $j: the $id step gets the event's base" bash -c 'grep -qxF "          GATE_EVENT_BASE: \${{ github.event.pull_request.base.ref }}" <<<"$1"' _ "$(step_of "$tmp/job-$j" "$id")"
+  done
+done
 check "workflow: finish gets what prepare asked, as a step output" grep -qxF "          GATE_CLASSIFY_ASKED: \${{ steps.prepare.outputs.classify }}" "$tmp/step-gate"
 for v in OUTCOME:outcome OUTPUT:outputs.structured_output LOG:outputs.execution_file; do
   check "workflow: finish gets GATE_CLASSIFIER_${v%%:*}" grep -qxF "          GATE_CLASSIFIER_${v%%:*}: \${{ steps.classify.${v#*:} }}" "$tmp/step-gate"
 done
 check_not "workflow: prepare and finish can't fail without failing the job" grep -q 'continue-on-error' "$tmp/step-prepare" "$tmp/step-gate"
 check "workflow: finish runs after the classifier step however it ended, but not after a failed prepare or a cancel" grep -qxF "        if: \${{ !cancelled() && steps.prepare.outcome == 'success' }}" "$tmp/step-gate"
-check "workflow: finish is the last step, so the job ends with its status" bash -c '[[ $(tail -n 1 "$1") == "        run: .github/agent-gate/run finish" ]]' _ "$wf"
 check_not "workflow: there is one gate, with no mode and no old step" grep -qE 'steps\.mode|AGENT_GATE_MODE([^L]|$)|legacy|LEGACY' "$wf"
 check_not "workflow: no id-token permission" grep -q 'id-token' "$wf"
 check_not "workflow: no npx" grep -q 'npx' "$wf"
 check_not "workflow: no npx in the gate folder" grep -rq 'npx' "$GATE"
-check "workflow: the classifier step comes between prepare and finish" bash -c '
-  [[ $(grep -n "^        id: " "$1" | sed "s/.*id: //" | grep -E "^(prepare|classify|gate)$" | paste -sd, -) == prepare,classify,gate ]]' _ "$wf"
 # The token never reaches a log, an output, a comment or a body.
 check_not "the GitHub token appears nowhere" grep -rqF "$ghtok" "$tmp"
 check_not "the model token appears nowhere" grep -rqF "$tok" "$tmp"
@@ -909,7 +1131,34 @@ dgate_old() {
   bot_comment "$((pr + 1000))" 'github-actions[bot]' "$c/gate-body.md" | jq -s '.' >"$c/comments.$pr.json"
 }
 bot_comment() { jq -n --argjson id "$1" --arg login "$2" --rawfile body "$3" '{id: $id, user: {login: $login}, body: $body}'; }
-run_digest() { local c=$1; shift; rc=0; env PATH="$fx/bin:$PATH" STUB_DIR="$c" GH_TOKEN="$ghtok" "$@" "$digest" o/r 9 >"$c/out" 2>"$c/err" || rc=$?; }
+# denv <case> [VAR=value ...]: the environment of the digest workflow's prepare and post steps.
+denv() {
+  local c=$1; shift
+  env PATH="$fx/bin:$PATH" STUB_DIR="$c" GH_TOKEN="$ghtok" AGENT_GATE_MODEL=test-model DIGEST_STATE="$c/dstate" \
+    GITHUB_OUTPUT="$c/dgh_output" "$@"
+}
+# run_digest <case> [VAR=value ...]: what the workflow does: digest prepare, the summary step, digest finish.
+# finish is skipped when prepare fails, and $rc is the status of the last half that ran. The summary step
+# is not run. What it gave finish is DSUM_OUTCOME, DSUM_OUTPUT and DSUM_LOG (a kind for make_log), each
+# empty unless set. finish's DIGEST_SUMMARY_ASKED is prepare's summarise output, or DSUM_ASKED when set.
+# digest_script, when set, is the digest to run.
+run_digest() {
+  local c=$1 asked log=''; shift; rc=0
+  : >"$c/dgh_output"
+  denv "$c" "$@" "${digest_script:-$digest}" prepare o/r 9 >"$c/out" 2>"$c/err" || rc=$?
+  (( rc == 0 )) || return 0
+  asked=$(sed -n 's/^summarise=//p' "$c/dgh_output" | tail -n 1)
+  [[ -z ${DSUM_ASKED+x} ]] || asked=$DSUM_ASKED
+  [[ -z ${DSUM_LOG:-} ]] || log=$(make_log "$c" "$DSUM_LOG")
+  denv "$c" DIGEST_SUMMARY_ASKED="$asked" DIGEST_SUMMARY_OUTCOME="${DSUM_OUTCOME:-}" DIGEST_SUMMARY_OUTPUT="${DSUM_OUTPUT:-}" \
+    DIGEST_SUMMARY_LOG="$log" "$@" "${digest_script:-$digest}" finish o/r 9 >>"$c/out" 2>>"$c/err" || rc=$?
+}
+# run_dhalf <case> <prepare|finish> [VAR=value ...]: one half alone, with the environment of its step.
+run_dhalf() {
+  local c=$1 half=$2; shift 2; rc=0
+  [[ $half != prepare ]] || : >"$c/dgh_output"
+  denv "$c" "$@" "$digest" "$half" o/r 9 >"$c/out" 2>"$c/err" || rc=$?
+}
 dbody() { # the comment the digest wrote, by POST or by PATCH
   local f
   for f in "$1"/body.POST.repos_o_r_issues_9_comments "$1"/body.PATCH.repos_o_r_issues_comments_*; do
@@ -938,13 +1187,14 @@ dcheck "creates the comment when there is none: nothing else is written" test "$
 dcheck "the first line is the digest marker" test "$(dbody "$c" | head -n 1)" = '<!-- agent-gate-digest -->'
 dcheck "merged without you" dline "$c" '- [#12](https://github.com/o/r/pull/12) `fix the retry timer`: nothing flagged it, and its proof is in the `## Verification` section of the PR.'
 dcheck "signed off, with the reason and the short sha" dline "$c" '- [#13](https://github.com/o/r/pull/13) `move the guard`: you signed off at `bbbb222`. It was flagged because it changes protected files (`review/x`).'
-dcheck "no gate comment" dline "$c" '- [#14](https://github.com/o/r/pull/14) `tidy the readme`: the gate left no comment.'
+dcheck "no gate comment" dline "$c" '- [#14](https://github.com/o/r/pull/14) `tidy the readme`: the gate left no record.'
 dcheck "a PR merged by two commits is listed once" test "$(dbody "$c" | grep -c '^- \[#12\]')" -eq 1
 dcheck "a PR merged by two commits has its comments read once" test "$(grep -cx 'GET repos/o/r/issues/12/comments' "$c/log")" -eq 1
 dcheck "a direct push is listed with its short sha and first line" dline "$c" '- `ab00005` `hotfix the config`'
 dcheck "a commit whose PR isn't merged is listed too" dline "$c" '- `ab00006` `not merged yet`'
-dcheck_not "an open PR is not listed as merged" dline "$c" '- [#30](https://github.com/o/r/pull/30) `not merged yet`: the gate left no comment.'
-dcheck "the headings, in order" bash -c '[[ $(grep "^### " <<<"$1" | tr "\n" "|") == "### Merged without you|### Signed off by you|### No gate record|### Commits with no PR|" ]]' _ "$(dbody "$c")"
+dcheck_not "an open PR is not listed as merged" dline "$c" '- [#30](https://github.com/o/r/pull/30) `not merged yet`: the gate left no record.'
+dcheck "the headings, in order, the summary first" bash -c '[[ $(grep "^### " <<<"$1" | tr "\n" "|") == "### What this release brings|### Merged without you|### Signed off by you|### No gate record|### Commits with no PR|" ]]' _ "$(dbody "$c")"
+dcheck "no summary step ran, so the summary could not be written" dline "$c" 'The summary could not be written.'
 dcheck "the PR is read once and the compare is asked for the right range" grep -qx "GET repos/o/r/compare/main...$dhead?per_page=100&page=1" "$c/log"
 dcheck "the token is not in the comment" bash -c '! grep -qF "$1" "$2"' _ "$ghtok" "$c/body.POST.repos_o_r_issues_9_comments"
 
@@ -957,7 +1207,7 @@ dwant_rc "a digest with one already there" "$c" 0
 dcheck "updates the newest digest comment" grep -qx 'PATCH repos/o/r/issues/comments/55' "$c/log"
 dcheck_not "updates only one comment" grep -qx 'PATCH repos/o/r/issues/comments/40' "$c/log"
 dcheck_not "makes no new comment when one is there" grep -qx 'POST repos/o/r/issues/9/comments' "$c/log"
-dcheck "the update holds the new digest" dline "$c" '- [#12](https://github.com/o/r/pull/12) `a change`: the gate left no comment.'
+dcheck "the update holds the new digest" dline "$c" '- [#12](https://github.com/o/r/pull/12) `a change`: the gate left no record.'
 
 # Only the bot's comment whose first line is exactly the marker counts.
 c=$(dnew); dcommit "$c" 1 'a change'; dlink "$c" 1 12 'a change'; dseal "$c"
@@ -1003,10 +1253,18 @@ c=$(dnew); dcommit "$c" 1 'a'; dseal "$c"; echo '[]' >"$c/pulls.$(dsha 1).json";
 run_digest "$c"
 dwant_nonzero "the PRs of a commit in a shape I don't know"
 dcheck "the PRs of a commit in a shape I don't know: writes nothing" test "$(dwrites "$c")" -eq 0
-for bad in '' 'o/r' 'o/r 9 extra' 'not-a-repo 9' 'o/r nine' 'o/r 0'; do
-  rc=0; env PATH="$fx/bin:$PATH" STUB_DIR="$tmp" GH_TOKEN="$ghtok" "$digest" $bad >/dev/null 2>&1 || rc=$?
-  dwant_nonzero "the arguments '$bad'"
+for half in prepare finish; do
+  for bad in '' 'o/r' 'o/r 9 extra' 'not-a-repo 9' 'o/r nine' 'o/r 0'; do
+    rc=0; env PATH="$fx/bin:$PATH" STUB_DIR="$tmp" GH_TOKEN="$ghtok" "$digest" "$half" $bad >/dev/null 2>&1 || rc=$?
+    dwant_nonzero "the arguments '$half $bad'"
+  done
 done
+# digest with no half prints the usage line and fails.
+c=$(dnew); dcommit "$c" 1 'a'; dlink "$c" 1 12 'a'; dseal "$c"
+rc=0; env PATH="$fx/bin:$PATH" STUB_DIR="$c" GH_TOKEN="$ghtok" "$digest" o/r 9 >"$c/out" 2>"$c/err" || rc=$?
+dwant_nonzero "digest with no half, 'digest o/r 9', fails"
+dcheck "digest with no half: the usage line names the two halves" grep -qxF 'digest: usage: digest prepare|finish <owner/repo> <pr>' "$c/err"
+dcheck "digest with no half: reads and writes nothing" test ! -s "$c/log"
 
 # Commits and PRs with no text: each is still listed, with words where the text would be.
 c=$(dnew)
@@ -1027,10 +1285,10 @@ dcheck "a blank first line is listed" dline "$c" '- `ab00002` `(no message)`'
 dcheck "a message of spaces is listed" dline "$c" '- `ab00003` `(no message)`'
 dcheck "a commit with no message key is listed" dline "$c" '- `ab00004` `(no message)`'
 dcheck "a commit with a null message is listed" dline "$c" '- `ab00005` `(no message)`'
-dcheck "an empty PR title is listed" dline "$c" '- [#51](https://github.com/o/r/pull/51) `(no title)`: the gate left no comment.'
-dcheck "a null PR title is listed" dline "$c" '- [#52](https://github.com/o/r/pull/52) `(no title)`: the gate left no comment.'
-dcheck "a PR with no title key is listed" dline "$c" '- [#53](https://github.com/o/r/pull/53) `(no title)`: the gate left no comment.'
-dcheck "a PR titled with spaces is listed" dline "$c" '- [#54](https://github.com/o/r/pull/54) `(no title)`: the gate left no comment.'
+dcheck "an empty PR title is listed" dline "$c" '- [#51](https://github.com/o/r/pull/51) `(no title)`: the gate left no record.'
+dcheck "a null PR title is listed" dline "$c" '- [#52](https://github.com/o/r/pull/52) `(no title)`: the gate left no record.'
+dcheck "a PR with no title key is listed" dline "$c" '- [#53](https://github.com/o/r/pull/53) `(no title)`: the gate left no record.'
+dcheck "a PR titled with spaces is listed" dline "$c" '- [#54](https://github.com/o/r/pull/54) `(no title)`: the gate left no record.'
 dcheck "an empty message with a PR is not a commit with no PR" bash -c '! grep -q "ab00007\|ab00008" <<<"$1"' _ "$(dbody "$c")"
 
 # One commit with an empty message, as git allows with --allow-empty-message.
@@ -1076,7 +1334,7 @@ dcheck "the compare says 3 commits and gives 1: writes nothing" test "$(dwrites 
 c=$(dnew); dseal "$c"
 run_digest "$c"
 dwant_rc "no commits since the last release" "$c" 0
-dcheck "no commits: the digest says so" dline "$c" 'No PR reached this branch since the last release. No commit arrived without a PR.'
+dcheck "no commits: the digest says so" dline "$c" 'No PR reached this branch since the last release.'
 
 # PR-controlled text can't change the digest's structure.
 c=$(dnew)
@@ -1090,13 +1348,13 @@ dgate "$c" 22 "$c/hostile-outcome.json" --head bbbb2222bbbb
 dseal "$c"
 run_digest "$c"
 dwant_rc "hostile text" "$c" 0
-dcheck "a hostile title: one line, nothing active" dline "$c" "- [#21](https://github.com/o/r/pull/21) \`'x' @${zwsp}someone ](http://x) line1 line2 --> <!-- agent-gate-digest -->\`: the gate left no comment."
+dcheck "a hostile title: one line, nothing active" dline "$c" "- [#21](https://github.com/o/r/pull/21) \`'x' @${zwsp}someone ](http://x) line1 line2 --> <!-- agent-gate-digest -->\`: the gate left no record."
 dcheck "a hostile reason: one line, nothing active" dline "$c" "- [#22](https://github.com/o/r/pull/22) \`plain title\`: you signed off at \`bbbb222\`. It was flagged because it changes protected files (\`a'b @${zwsp}x ](http://y) <!-- x -->\`)."
 dcheck "a hostile commit message: its first line only, nothing active" dline "$c" "- \`ab00003\` \`'c' @${zwsp}bob ](http://z) --> x\`"
 dcheck_not "the second line of a message is not a heading" dline "$c" '## injected heading'
 dcheck "only the first line is a comment marker" test "$(dbody "$c" | grep -c '^<!--')" -eq 1
-dcheck "there is one h2 and four h3" test "$(dbody "$c" | grep -c '^## ')-$(dbody "$c" | grep -c '^### ')" = '1-4'
-dcheck "every line is a marker, heading, list item, count or None" bash -c '! grep -vE "^(<!-- agent-gate-digest -->|## |### |- |None\.|[0-9]+ PRs? reached |No PR reached |$)" <<<"$1"' _ "$(dbody "$c")"
+dcheck "there is one h2 and five h3" test "$(dbody "$c" | grep -c '^## ')-$(dbody "$c" | grep -c '^### ')" = '1-5'
+dcheck "every line is a marker, heading, list item, count, None or the summary's failure line" bash -c '! grep -vE "^(<!-- agent-gate-digest -->|## |### |- |None\.|The summary could not be written\.|[0-9]+ PRs? reached |No PR reached |$)" <<<"$1"' _ "$(dbody "$c")"
 
 # Who wrote a gate comment, which is the newest, and what a report-only comment is.
 c=$(dnew)
@@ -1118,13 +1376,12 @@ printf '%s\n' '<!-- agent-gate-digest -->' 'an earlier digest' >"$c/earlier.md"
   bot_comment 8003 'github-actions[bot]' "$c/earlier.md"; } | jq -s '.' >"$c/comments.45.json"
 run_digest "$c"
 dwant_rc "the kinds of gate comment" "$c" 0
-dcheck "a report-only comment is under no gate record" dline "$c" '- [#41](https://github.com/o/r/pull/41) `change 1`: the gate was on trial. Its rules would have let it merge without you.'
-dcheck "a comment by someone else is no gate record" dline "$c" '- [#43](https://github.com/o/r/pull/43) `change 3`: the gate left no comment.'
+dcheck "a report-only comment is under no gate record" dline "$c" '- [#41](https://github.com/o/r/pull/41) `change 1`: the gate left no record.'
+dcheck "a comment by someone else is no gate record" dline "$c" '- [#43](https://github.com/o/r/pull/43) `change 3`: the gate left no record.'
 dcheck "a marker that can't be read" dline "$c" "- [#44](https://github.com/o/r/pull/44) \`change 4\`: the gate's comment can't be read."
 dcheck "the newest gate comment wins, and a digest comment is not one" dline "$c" '- [#45](https://github.com/o/r/pull/45) `change 5`: nothing flagged it, and its proof is in the `## Verification` section of the PR.'
 dcheck "an enforce-mode auto comment is merged without you" dline "$c" '- [#42](https://github.com/o/r/pull/42) `change 2`: nothing flagged it, and its proof is in the `## Verification` section of the PR.'
-dcheck "a comment from before the mode was recorded" dline "$c" '- [#46](https://github.com/o/r/pull/46) `change 6`: the gate'"'"'s comment does not say whether the gate was on trial.'
-dcheck_not "not every PR is report-only, so no note" dline "$c" 'The gate was on trial for every PR here, so none has a sign-off record.'
+dcheck "a comment from before the mode was recorded" dline "$c" '- [#46](https://github.com/o/r/pull/46) `change 6`: the gate left no record.'
 c=$(dnew)
 for i in 1 2; do dcommit "$c" "$i" "change $i"; dlink "$c" "$i" "$((40 + i))" "change $i"; done
 dseal "$c"
@@ -1132,7 +1389,9 @@ dgate_old "$c" 41 auto 1111111
 dgate_old "$c" 42 owner 2222222
 run_digest "$c"
 dwant_rc "all report-only" "$c" 0
-dcheck "all report-only: one line at the top says so" dline "$c" 'The gate was on trial for every PR here, so none has a sign-off record.'
+dcheck "all report-only: an auto comment is under no gate record" dline "$c" '- [#41](https://github.com/o/r/pull/41) `change 1`: the gate left no record.'
+dcheck "all report-only: an owner comment is under no gate record" dline "$c" '- [#42](https://github.com/o/r/pull/42) `change 2`: the gate left no record.'
+dcheck "all report-only: nothing is merged without you or signed off" bash -c '[[ $1 == *$'"'"'### Merged without you\n\nNone.\n\n### Signed off by you\n\nNone.\n'"'"'* ]]' _ "$(dbody "$c")"
 
 # A comment over the size limit: as many as fit, then a line with how many were left out.
 c=$(dnew)
@@ -1147,6 +1406,270 @@ shown=$(dbody "$c" | grep -c '^- \[#' || true)
 left=$(dbody "$c" | sed -nE 's/^([0-9]+) more items? (is|are) left out.*/\1/p' || true)
 dn=$((dn + 1)); [[ -n $left ]] && (( shown + left == 100 && shown >= 1 && left >= 1 )) || dbad "a very long digest: $shown PRs shown, ${left:-no} left out, want 100 in all"
 dcheck "a very long digest: the commit with no PR is kept" dline "$c" '- `ab00065` `a push with no PR`'
+
+# --- the summary: digest prepare writes the model's prompt, and digest finish judges what the summary step gave.
+# dsum_case: PR 12 merged without you, PR 13 signed off, each with a description, and a direct push.
+dsum_case() {
+  c=$(dnew)
+  dcommit "$c" 1 'fix the retry timer'
+  dlink_json "$c" 1 '{"number": 12, "title": "fix the retry timer", "html_url": "https://github.com/o/r/pull/12",
+    "merged_at": "2026-12-16T00:00:00Z", "body": "The retry timer waits 5 s now.\n\nRun the migration first."}'
+  dcommit "$c" 2 'move the guard'
+  dlink_json "$c" 2 '{"number": 13, "title": "move the guard", "html_url": "https://github.com/o/r/pull/13",
+    "merged_at": "2026-12-16T00:00:00Z", "body": "Moves the guard."}'
+  dcommit "$c" 3 'hotfix the config'
+  dseal "$c"
+  dgate "$c" 12 "$fx/outcome-auto.json" --head aaaa1111aaaa
+  dgate "$c" 13 "$fx/outcome-fresh.json" --head bbbb2222bbbb
+}
+line12='- [#12](https://github.com/o/r/pull/12) `fix the retry timer`: nothing flagged it, and its proof is in the `## Verification` section of the PR.'
+good_sum='{"changes":[{"text":"The retry timer waits `5 s` now & logs LEAKME each retry.","prs":[12,13]}],"before_merge":[{"text":"Run the migration first.","prs":[12]}]}'
+
+# prepare on a release with PRs: the prompt, the flags and the state, and no write.
+dsum_case
+run_dhalf "$c" prepare
+dwant_rc "prepare, a release with PRs" "$c" 0
+dcheck "prepare: exactly two outputs" test "$(wc -l <"$c/dgh_output" | tr -d ' ')" -eq 2
+dcheck "prepare: summarise=true is the first" test "$(sed -n 1p "$c/dgh_output")" = 'summarise=true'
+dcheck "prepare: claude_args is one line and starts with the model" grep -q '^claude_args=--model test-model ' "$c/dgh_output"
+dcheck "prepare: claude_args is what classify --args prints for the summary schema" bash -c '
+  [[ $(sed -n "s/^claude_args=//p" "$1") == "$("$2" --args test-model "$3")" ]]' _ "$c/dgh_output" "$classify" "$GATE/summary-schema.json"
+dcheck "prepare: claude_args, read as a shell reads them, ends with the summary schema, compact" bash -c '
+  schema=$(jq -c . "$2"); eval "set -- $(sed -n "s/^claude_args=//p" "$1")"; [[ ${@: -2:1} == --json-schema && ${@: -1} == "$schema" ]]' _ "$c/dgh_output" "$GATE/summary-schema.json"
+dcheck "prepare: the prompt starts with the prompt file's first line" bash -c '[[ $(head -n 1 "$1") == "$(head -n 1 "$2")" ]]' _ "$c/dstate/prompt.txt" "$GATE/summary-prompt.md"
+dcheck "prepare: the prompt holds PR 12's heading" grep -qxF '### PR #12: fix the retry timer' "$c/dstate/prompt.txt"
+dcheck "prepare: the prompt holds PR 12's description" grep -qxF '> The retry timer waits 5 s now.' "$c/dstate/prompt.txt"
+dcheck "prepare: the prompt holds PR 13's description" grep -qxF '> Moves the guard.' "$c/dstate/prompt.txt"
+dcheck "prepare: the prompt is the prompt file, one blank line, then the PRs" bash -c '
+  { cat "$1/summary-prompt.md"; echo; jq -r -L "$1" -f "$1/summary-input.jq" "$2/dstate/records.json"; } | cmp -s - "$2/dstate/prompt.txt"' _ "$GATE" "$c"
+dcheck_not "prepare: the direct push is not in the prompt" grep -q 'hotfix' "$c/dstate/prompt.txt"
+dcheck "prepare: the records keep each PR's description" jq -e '[.[] | {number, body}] == [{number: 12, body: "The retry timer waits 5 s now.\n\nRun the migration first."}, {number: 13, body: "Moves the guard."}]' "$c/dstate/records.json"
+dcheck "prepare: the direct push is in the state" jq -e 'length == 1 and .[0].subject == "hotfix the config"' "$c/dstate/nopr.json"
+dcheck "prepare: no write to GitHub" test "$(dwrites "$c")" -eq 0
+dcheck_not "prepare: the digest PR's comments are not read yet" grep -qx 'GET repos/o/r/issues/9/comments' "$c/log"
+dcheck "prepare: nothing printed" test ! -s "$c/out"
+dcheck "prepare: the state folder is private" bash -c '[[ $(ls -ld "$1" | cut -c1-10) == drwx------ ]]' _ "$c/dstate"
+dcheck "prepare: the empty folder is there, empty and private" bash -c '[[ -d $1-empty && -z $(ls -A "$1-empty") && $(ls -ld "$1-empty" | cut -c1-10) == drwx------ ]]' _ "$c/dstate"
+# The default state folder is $RUNNER_TEMP/agent-digest. With neither variable, both halves fail.
+dsum_case; mkdir "$c/rt"
+run_dhalf "$c" prepare DIGEST_STATE= RUNNER_TEMP="$c/rt"
+dwant_rc "prepare, the default state folder" "$c" 0
+dcheck "prepare, the default state folder is RUNNER_TEMP/agent-digest" test -s "$c/rt/agent-digest/prompt.txt"
+dcheck "prepare, the default empty folder is beside it" test -d "$c/rt/agent-digest-empty"
+for half in prepare finish; do
+  dsum_case
+  run_dhalf "$c" "$half" DIGEST_STATE=
+  dwant_nonzero "$half, no state folder"
+  dcheck "$half, no state folder: says why" grep -q 'DIGEST_STATE' "$c/err"
+  dcheck_not "$half, no state folder: nothing written" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
+done
+
+# prepare on a release with no merged PR: no prompt and no summary section.
+c=$(dnew); dcommit "$c" 1 'a push'; dcommit "$c" 2 'not merged yet'; dlink "$c" 2 30 'not merged yet' open; dseal "$c"
+run_dhalf "$c" prepare
+dwant_rc "prepare, no merged PR" "$c" 0
+dcheck "prepare, no merged PR: summarise=false and nothing else" test "$(cat "$c/dgh_output")" = 'summarise=false'
+dcheck "prepare, no merged PR: no prompt" test ! -e "$c/dstate/prompt.txt"
+c=$(dnew); dcommit "$c" 1 'a push'; dseal "$c"
+DSUM_ASKED=true DSUM_OUTCOME=success DSUM_OUTPUT=$good_sum DSUM_LOG=good run_digest "$c"
+dwant_rc "no merged PR, with an answer in the environment anyway" "$c" 0
+dcheck_not "no merged PR: no summary heading" dline "$c" '### What this release brings'
+dcheck_not "no merged PR: no failure line" dline "$c" 'The summary could not be written.'
+dcheck "no merged PR: the lists are there" dline "$c" '- `ab00001` `a push`'
+
+# An unusable model name: no prompt, and finish posts with the failure line.
+dsum_case
+DSUM_OUTCOME=success DSUM_OUTPUT=$good_sum DSUM_LOG=good run_digest "$c" AGENT_GATE_MODEL='bad name'
+dwant_rc "the model name 'bad name'" "$c" 0
+dcheck "the model name 'bad name': summarise=false and nothing else" test "$(cat "$c/dgh_output")" = 'summarise=false'
+dcheck "the model name 'bad name': no prompt" test ! -e "$c/dstate/prompt.txt"
+dcheck "the model name 'bad name': the failure line" dline "$c" 'The summary could not be written.'
+dcheck "the model name 'bad name': the lists are there" dline "$c" "$line12"
+dcheck_not "the model name 'bad name': the answer in the environment is not used" grep -qF LEAKME <(dbody "$c")
+dsum_case
+run_digest "$c" AGENT_GATE_MODEL=
+dwant_rc "no model name" "$c" 0
+dcheck "no model name: summarise=false" test "$(cat "$c/dgh_output")" = 'summarise=false'
+dcheck "no model name: the failure line" dline "$c" 'The summary could not be written.'
+
+# A state folder or model folder that is there already: prepare refuses it and reads and writes nothing.
+dsum_case; mkdir "$c/dstate"
+run_dhalf "$c" prepare
+dwant_nonzero "prepare, the state folder is there already"
+dcheck "prepare, the state folder is there already: says why" grep -q 'already exists' "$c/err"
+dcheck "prepare, the state folder is there already: no call to GitHub" test ! -s "$c/log"
+dcheck "prepare, the state folder is there already: no output" test ! -s "$c/dgh_output"
+dcheck "prepare, the state folder is there already: left empty" test -z "$(ls -A "$c/dstate")"
+dsum_case; mkdir "$c/dstate-empty"; : >"$c/dstate-empty/leftover"
+run_dhalf "$c" prepare
+dwant_nonzero "prepare, the model's folder is not empty"
+dcheck "prepare, the model's folder is not empty: no call to GitHub" test ! -s "$c/log"
+dsum_case; mkdir "$c/elsewhere"; ln -s "$c/elsewhere" "$c/dstate-empty"
+run_dhalf "$c" prepare
+dwant_nonzero "prepare, the model's folder is a link"
+dsum_case; mkdir "$c/dstate-empty"; chmod 755 "$c/dstate-empty"
+run_dhalf "$c" prepare
+dwant_rc "prepare, the model's folder is there but empty" "$c" 0
+dcheck "prepare, the model's folder that was there already ends up private" bash -c '[[ $(ls -ld "$1" | cut -c1-10) == drwx------ ]]' _ "$c/dstate-empty"
+# finish with no state, or one it can't read, exits non-zero and writes nothing.
+for st in missing records-garbage nopr-missing; do
+  dsum_case
+  case $st in
+    missing) ;;
+    records-garbage) mkdir "$c/dstate"; echo 'not json' >"$c/dstate/records.json"; echo '[]' >"$c/dstate/nopr.json" ;;
+    nopr-missing) mkdir "$c/dstate"; echo '[]' >"$c/dstate/records.json" ;;
+  esac
+  run_dhalf "$c" finish DIGEST_SUMMARY_ASKED=true DIGEST_SUMMARY_OUTCOME=success DIGEST_SUMMARY_OUTPUT="$good_sum" DIGEST_SUMMARY_LOG="$(make_log "$c" good)"
+  dwant_nonzero "finish, state $st"
+  dcheck_not "finish, state $st: nothing written" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
+done
+
+# A good answer from a run with no tools: the summary, above the lists.
+dsum_case
+DSUM_OUTCOME=success DSUM_OUTPUT=$good_sum DSUM_LOG=good run_digest "$c"
+dwant_rc "a good answer" "$c" 0
+dcheck "a good answer: the heading" dline "$c" '### What this release brings'
+dcheck "a good answer: the line under it" dline "$c" 'Written from the PR descriptions.'
+dcheck "a good answer: the change, with its PR links and tags, signed off first" dline "$c" \
+  '- The retry timer waits `5 s` now &amp; logs LEAKME each retry. ([#13](https://github.com/o/r/pull/13), signed off; [#12](https://github.com/o/r/pull/12), merged without you)'
+dcheck "a good answer: the before-merge lead-in" dline "$c" 'Before you merge:'
+dcheck "a good answer: the before-merge item" dline "$c" '- Run the migration first. ([#12](https://github.com/o/r/pull/12))'
+dcheck_not "a good answer: no failure line" dline "$c" 'The summary could not be written.'
+dcheck_not "a good answer: the text is cleaned once, not twice" grep -qF '&amp;amp;' <(dbody "$c")
+dcheck "a good answer: the summary comes before the lists" bash -c '[[ $(grep "^### " <<<"$1" | head -n 2 | tr "\n" "|") == "### What this release brings|### Merged without you|" ]]' _ "$(dbody "$c")"
+dcheck "a good answer: the lists are there" dline "$c" "$line12"
+dcheck "a good answer: one write" test "$(dwrites "$c")" -eq 1
+dcheck "a good answer: the first line is the digest marker" test "$(dbody "$c" | head -n 1)" = '<!-- agent-gate-digest -->'
+
+# Every way the summary fails posts the digest with the failure line, and exits 0.
+# dsum_fail <name> <why> [VAR=value ...]: DSUM_* in front of the call set what the summary step gave. why is
+# "step" when finish must refuse the step's result, "output" when it must refuse the output, and "render"
+# when finish passes the answer on and digest.jq finds nothing usable in it.
+dsum_fail() {
+  local name=$1 why=$2; shift 2
+  dsum_case
+  run_digest "$c" "$@"
+  dwant_rc "summary fails, $name" "$c" 0
+  case $why in
+    step)   dcheck "summary fails, $name: finish refused the step's result" grep -q 'did not give an answer from a run with no tools' "$c/err" ;;
+    output) dcheck "summary fails, $name: finish refused the output" grep -q 'output is not one JSON object' "$c/err" ;;
+    render) dcheck_not "summary fails, $name: finish passed the answer on" grep -qE 'did not give an answer|not one JSON object' "$c/err" ;;
+  esac
+  dcheck_not "summary fails, $name: the render did not fail" grep -q 'did not render' "$c/err"
+  dcheck "summary fails, $name: the heading" dline "$c" '### What this release brings'
+  dcheck "summary fails, $name: the failure line" dline "$c" 'The summary could not be written.'
+  dcheck_not "summary fails, $name: nothing the model said" grep -qF LEAKME <(dbody "$c")
+  dcheck_not "summary fails, $name: no before-merge list" dline "$c" 'Before you merge:'
+  dcheck "summary fails, $name: the lists are there" dline "$c" "$line12"
+  dcheck "summary fails, $name: one write" test "$(dwrites "$c")" -eq 1
+}
+DSUM_OUTCOME=failure DSUM_OUTPUT=$good_sum DSUM_LOG=good dsum_fail "outcome failure" step
+DSUM_OUTCOME=cancelled DSUM_OUTPUT=$good_sum DSUM_LOG=good dsum_fail "outcome cancelled" step
+DSUM_OUTCOME=skipped DSUM_OUTPUT=$good_sum DSUM_LOG=good dsum_fail "outcome skipped" step
+DSUM_OUTCOME=Success DSUM_OUTPUT=$good_sum DSUM_LOG=good dsum_fail "outcome Success is not success" step
+dsum_fail "no summary step at all" step
+DSUM_OUTCOME=success DSUM_OUTPUT='not json LEAKME' DSUM_LOG=good dsum_fail "output that is not JSON" output
+DSUM_OUTCOME=success DSUM_OUTPUT= DSUM_LOG=good dsum_fail "empty output" output
+DSUM_OUTCOME=success DSUM_OUTPUT="$good_sum $good_sum" DSUM_LOG=good dsum_fail "two JSON documents" output
+DSUM_OUTCOME=success DSUM_OUTPUT="$good_sum junk" DSUM_LOG=good dsum_fail "an answer then junk" output
+DSUM_OUTCOME=success DSUM_OUTPUT="[$good_sum]" DSUM_LOG=good dsum_fail "a list" output
+DSUM_OUTCOME=success DSUM_OUTPUT='"LEAKME"' DSUM_LOG=good dsum_fail "a string" output
+DSUM_OUTCOME=success DSUM_OUTPUT='{"changes":[{"text":"LEAKME \ud800 x","prs":[12]}],"before_merge":[]}' DSUM_LOG=good dsum_fail "a lone surrogate in a text" output
+DSUM_OUTCOME=success DSUM_OUTPUT='{"changes":[{"text":"LEAKME","prs":[99]}],"before_merge":[{"text":"LEAKME","prs":[12]}]}' DSUM_LOG=good dsum_fail "an answer citing only PR 99" render
+DSUM_OUTCOME=success DSUM_OUTPUT='{"answer":"no","reason":"LEAKME"}' DSUM_LOG=good dsum_fail "an answer in another shape" render
+DSUM_OUTCOME=success DSUM_OUTPUT=$good_sum DSUM_LOG=tool dsum_fail "a log whose tools hold Bash" step
+DSUM_OUTCOME=success DSUM_OUTPUT=$good_sum DSUM_LOG=mcp dsum_fail "a log with an MCP server" step
+DSUM_OUTCOME=success DSUM_OUTPUT=$good_sum DSUM_LOG=notjson dsum_fail "a log that is not JSON" step
+DSUM_OUTCOME=success DSUM_OUTPUT=$good_sum DSUM_LOG=missing dsum_fail "no log file" step
+DSUM_OUTCOME=success DSUM_OUTPUT=$good_sum dsum_fail "no log path" step
+DSUM_ASKED=false DSUM_OUTCOME=success DSUM_OUTPUT=$good_sum DSUM_LOG=good dsum_fail "asked false, with a good answer supplied" step
+DSUM_ASKED= DSUM_OUTCOME=success DSUM_OUTPUT=$good_sum DSUM_LOG=good dsum_fail "asked empty, with a good answer supplied" step
+# A render that fails with the answer: the digest is rendered again without it.
+dsum_case; cp -R "$GATE" "$c/gate-copy"
+sed 's/^\["Merged without you"/(if (($ARGS.named.summary \/\/ [null])[0] | type) == "object" then error("broken on purpose") else . end) | &/' \
+  "$GATE/digest.jq" >"$c/gate-copy/digest.jq"
+dcheck "the broken copy of digest.jq is broken" bash -c '! cmp -s "$1/digest.jq" "$2/gate-copy/digest.jq"' _ "$GATE" "$c"
+digest_script=$c/gate-copy/digest DSUM_OUTCOME=success DSUM_OUTPUT=$good_sum DSUM_LOG=good run_digest "$c"
+dwant_rc "a render that fails with the answer" "$c" 0
+dcheck "a render that fails with the answer: the failure line" dline "$c" 'The summary could not be written.'
+dcheck "a render that fails with the answer: the lists are there" dline "$c" "$line12"
+
+# A description of over 1 MB, more than one command-line argument may hold, still gives a digest.
+c=$(dnew); dcommit "$c" 1 'a huge description'
+head -c 1200000 /dev/zero | tr '\0' 'a' >"$c/huge-body.txt"
+jq -n --rawfile b "$c/huge-body.txt" '[{number: 12, title: "a huge description", html_url: "https://github.com/o/r/pull/12",
+  merged_at: "2026-12-16T00:00:00Z", body: $b}]' >"$c/pulls.$(dsha 1).json"
+dseal "$c"
+DSUM_OUTCOME=success DSUM_OUTPUT='{"changes":[{"text":"A huge description.","prs":[12]}],"before_merge":[]}' DSUM_LOG=good run_digest "$c"
+dwant_rc "a description of 1,200,000 characters" "$c" 0
+dcheck "a description of 1,200,000 characters: the record keeps it whole" jq -e '.[0].body | length == 1200000' "$c/dstate/records.json"
+dcheck "a description of 1,200,000 characters: the prompt is written" grep -qxF '### PR #12: a huge description' "$c/dstate/prompt.txt"
+dcheck "a description of 1,200,000 characters: the PR is listed" dline "$c" '- [#12](https://github.com/o/r/pull/12) `a huge description`: the gate left no record.'
+dcheck "a description of 1,200,000 characters: the summary is there" dline "$c" '- A huge description. ([#12](https://github.com/o/r/pull/12), no gate record)'
+
+# The model's text can't change the comment's structure.
+for hostile in '<!-- agent-gate-digest -->' '[x](http://e) @bob'; do
+  dsum_case
+  ans=$(jq -c -n --arg t "$hostile" '{changes: [{text: $t, prs: [12]}], before_merge: []}')
+  DSUM_OUTCOME=success DSUM_OUTPUT=$ans DSUM_LOG=good run_digest "$c"
+  dwant_rc "a model text of '$hostile'" "$c" 0
+  dcheck "a model text of '$hostile': the first line is still the digest marker" test "$(dbody "$c" | head -n 1)" = '<!-- agent-gate-digest -->'
+  dcheck "a model text of '$hostile': one line starts a comment" test "$(dbody "$c" | grep -c '^<!--')" -eq 1
+  dcheck "a model text of '$hostile': the summary is there" dline "$c" 'Written from the PR descriptions.'
+  dcheck "a model text of '$hostile': the PR link after it" bash -c 'grep -qF " ([#12](https://github.com/o/r/pull/12), merged without you)" <<<"$1"' _ "$(dbody "$c")"
+  if [[ $hostile == '<!--'* ]]; then
+    dcheck "a model text of an HTML comment shows as text" dline "$c" '- &lt;!-- agent-gate-digest --> ([#12](https://github.com/o/r/pull/12), merged without you)'
+  else
+    dcheck "a model text of a link: no live link" grep -qF 'x] (http:' <(dbody "$c")
+    dcheck_not "a model text of a mention: no live mention" grep -qF '@bob' <(dbody "$c")
+    dcheck "a model text of a mention: the name is still there" grep -qF "@${zwsp}bob" <(dbody "$c")
+  fi
+done
+
+# --- the digest workflow, read as text.
+wf=$GATE/../workflows/digest.yml
+step_of "$wf" prepare >"$tmp/dstep-prepare"; step_of "$wf" summary >"$tmp/dstep-summary"; step_of "$wf" post >"$tmp/dstep-post"
+for f in prepare summary post; do dcheck "workflow: the $f step is there" test -s "$tmp/dstep-$f"; done
+dcheck "workflow: the steps are prepare, summary, post, in order" bash -c '
+  [[ $(grep "^        id: " "$1" | sed "s/.*id: //" | paste -sd, -) == prepare,summary,post ]]' _ "$wf"
+dcheck "workflow: prepare is named" grep -qxF '      - name: Prepare the digest' "$tmp/dstep-prepare"
+dcheck "workflow: the summary step is named" grep -qxF '      - name: Write the summary' "$tmp/dstep-summary"
+dcheck "workflow: post is named" grep -qxF '      - name: Post the digest' "$tmp/dstep-post"
+dcheck "workflow: prepare calls digest prepare" grep -qxF '        run: .github/agent-gate/digest prepare "$REPO" "$PR"' "$tmp/dstep-prepare"
+dcheck "workflow: post calls digest finish" grep -qxF '        run: .github/agent-gate/digest finish "$REPO" "$PR"' "$tmp/dstep-post"
+for s in prepare post; do
+  for v in 'GH_TOKEN: ${{ github.token }}' 'REPO: ${{ github.repository }}' 'PR: ${{ github.event.pull_request.number }}' \
+           "AGENT_GATE_MODEL: \${{ vars.AGENT_GATE_MODEL || 'claude-sonnet-5-5' }}" 'DIGEST_STATE: ${{ runner.temp }}/agent-digest'; do
+    dcheck "workflow: $s has $v" grep -qxF "          $v" "$tmp/dstep-$s"
+  done
+done
+dcheck "workflow: the summary step is the pinned base action" grep -qxF '        uses: anthropics/claude-code-action/base-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298' "$tmp/dstep-summary"
+dcheck "workflow: the summary step can't fail the job" grep -qxF '        continue-on-error: true' "$tmp/dstep-summary"
+dcheck "workflow: the summary step stops after 5 minutes" grep -qxF '        timeout-minutes: 5' "$tmp/dstep-summary"
+dcheck "workflow: the job's timeout leaves at least 10 minutes beside the summary step's" bash -c '
+  job=$(sed -n "s/^    timeout-minutes: \([0-9][0-9]*\)$/\1/p" "$1"); step=$(sed -n "s/^        timeout-minutes: \([0-9][0-9]*\)$/\1/p" "$2")
+  [[ -n $job && -n $step ]] && (( job >= step + 10 ))' _ "$wf" "$tmp/dstep-summary"
+dcheck "workflow: the summary step runs only when prepare asked for it" grep -qxF "        if: steps.prepare.outputs.summarise == 'true'" "$tmp/dstep-summary"
+dcheck "workflow: the summary step has the model token" grep -qxF '          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}' "$tmp/dstep-summary"
+dcheck "workflow: the summary step reads the prompt from the state folder" grep -qxF '          prompt_file: ${{ runner.temp }}/agent-digest/prompt.txt' "$tmp/dstep-summary"
+dcheck "workflow: the summary step takes prepare's flags" grep -qxF '          claude_args: ${{ steps.prepare.outputs.claude_args }}' "$tmp/dstep-summary"
+dcheck "workflow: the summary step works in the empty folder beside the state folder" grep -qxF '          CLAUDE_WORKING_DIR: ${{ runner.temp }}/agent-digest-empty' "$tmp/dstep-summary"
+dcheck "workflow: the summary step has CLAUDE.md files off" grep -qxF '          CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1"' "$tmp/dstep-summary"
+dcheck_not "workflow: the summary step has no GitHub token" grep -Eqi 'GH_TOKEN|GITHUB_TOKEN|github\.token' "$tmp/dstep-summary"
+dcheck "workflow: the model token is named once in the file" test "$(grep -c 'CLAUDE_CODE_OAUTH_TOKEN' "$wf")" -eq 1
+dcheck "workflow: GH_TOKEN is in prepare and post and nowhere else" bash -c '
+  [[ $(grep -c "GH_TOKEN" "$1") -eq 2 && $(grep -c "GH_TOKEN" "$2") -eq 1 && $(grep -c "GH_TOKEN" "$3") -eq 1 ]]' _ "$wf" "$tmp/dstep-prepare" "$tmp/dstep-post"
+dcheck "workflow: post runs after the summary step however it ended, but not after a failed prepare or a cancel" \
+  grep -qxF "        if: \${{ !cancelled() && steps.prepare.outcome == 'success' }}" "$tmp/dstep-post"
+for v in 'ASKED: ${{ steps.prepare.outputs.summarise }}' 'OUTCOME: ${{ steps.summary.outcome }}' \
+         'OUTPUT: ${{ steps.summary.outputs.structured_output }}' 'LOG: ${{ steps.summary.outputs.execution_file }}'; do
+  dcheck "workflow: post gets DIGEST_SUMMARY_${v%%:*}" grep -qxF "          DIGEST_SUMMARY_$v" "$tmp/dstep-post"
+done
+dcheck_not "workflow: prepare and post can't fail without failing the job" grep -q 'continue-on-error' "$tmp/dstep-prepare" "$tmp/dstep-post"
+dcheck "workflow: post is the last step" bash -c '[[ $(tail -n 1 "$1") == "        run: .github/agent-gate/digest finish \"\$REPO\" \"\$PR\"" ]]' _ "$wf"
+dcheck_not "workflow: the file does not say it uses no secrets, as the summary step holds one" grep -q 'uses no secrets' "$wf"
+dcheck_not "workflow: every call to digest names a half" grep -qF 'digest "$REPO" "$PR"' "$wf"
+dcheck_not "the GitHub token appears nowhere after the digest runs" grep -rqF "$ghtok" "$tmp"
 
 echo "$((dn - dfail)) of $dn digest flow checks pass"
 (( fail == 0 && dfail == 0 ))

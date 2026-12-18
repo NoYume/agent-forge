@@ -11,6 +11,43 @@ def tidy: explode
   | implode;
 def span: tidy | gsub("`"; "'") | gsub("@"; "@" + ([8203] | implode))
           | if length > 1000 then .[:1000] + "..." else . end | "`" + . + "`";
+# prose is for the model's text, shown as plain words rather than in a code span. It gives one line
+# that can't open an HTML tag, comment or entity, a link, an autolink, a mention, an issue reference,
+# math, a code block, a heading, a quote, a list, a task box or a footnote. The text is cut at $max
+# characters, with "..." added, before anything is escaped, so the result can be longer than $max;
+# digest.jq sizes the comment from the rendered summary. Code spans stay, untouched, only when the
+# backticks pair up the way GitHub pairs them. So every backtick becomes a quote when their count is
+# odd, when two or more stand together, or when a backslash comes right before one.
+def prose($max):
+  ([8203] | implode) as $zw
+  # Text outside code spans. A zero-width space after "GH-", "#", "www" or "://" stops a reference or
+  # an autolink, and one before "$" stops math.
+  | def plain:
+      gsub("&"; "&amp;") | gsub("<"; "&lt;")
+      | gsub("\\]\\("; "] (")
+      | gsub("@"; "@" + $zw)
+      | gsub("://"; ":" + $zw + "//") | gsub("(?<w>www)"; "\(.w)" + $zw; "i") | gsub("#(?=[0-9])"; "#" + $zw)
+      | gsub("(?<g>gh-)(?=[0-9])"; "\(.g)" + $zw; "i") | gsub("\\$"; $zw + "$")
+      | gsub("~~+"; "~");
+  # One space for each run of whitespace, trimmed. tidy has made the controls and line separators
+  # spaces, and the map does the same for the other characters that "\s" matches. A split stays fast
+  # on a long text, where gsub does not.
+  tidy | explode | map(if . == 160 or . == 5760 or (. >= 8192 and . <= 8202) or . == 8239 or . == 8287 or . == 12288 then 32 else . end)
+  | implode | split(" ") | map(select(. != "")) | join(" ")
+  | (length > $max) as $cut
+  | .[:$max]
+  | if ([scan("`")] | length) % 2 == 1 or test("``") or test("\\\\`") then gsub("`"; "'") else . end
+  # The backticks left pair up in order, so the even pieces are plain text and the odd ones code spans.
+  | [split("`") | to_entries[] | if .key % 2 == 0 then .value | plain else .value end] | join("`")
+  | if $cut then . + "..." else . end
+  # A leading "&" is one of the escapes above, which a backslash would show as text, and a leading
+  # zero-width space needs nothing. A leading "[" also gets a zero-width space, as GitHub makes a task
+  # box of "\[x]".
+  | if test("^[0-9]+[.)]") then sub("^(?<d>[0-9]+)(?<p>[.)])"; "\(.d)\\\(.p)")
+    elif startswith("[") then "\\[" + $zw + .[1:]
+    elif test("^[!-%'-/:-@\\[-_{-~]") then "\\" + .
+    else . end;
+def prose: prose(300);
 
 # These work on a PR comment. Only the bot's own comments count, newest last.
 def first_line: (.body // "") | split("\n")[0] | sub("\r$"; "");
@@ -36,6 +73,31 @@ def classifier_answer:
   select(type == "object" and (.answer | IN("yes", "no", "unsure")) and (.reason | type) == "string")
   | {answer, reason};
 
+# The test of the action's log, the session's messages, read with jq -s. It holds when the log is one
+# list with exactly one init message, whose tools hold at most StructuredOutput and whose MCP servers
+# are none. run (for the classifier) and digest (for the summary) both apply it before they use an answer.
+def ran_without_tools:
+  length == 1 and (.[0] | type == "array")
+  and ([.[0][] | select(type == "object" and .type == "system" and .subtype == "init")] as $init
+       | ($init | length) == 1
+         and ($init[0].tools | type == "array" and all(.[]; . == "StructuredOutput"))
+         and ($init[0] | (has("mcp_servers") | not) or .mcp_servers == null or .mcp_servers == []));
+
+# The model's release summary, as the digest accepts it: {changes, before_merge}, each a list of
+# {text, prs}. text goes through prose, and prs keeps the first 10 numbers that are in $numbers, once
+# each. An item with no text or no PR left is dropped, then changes keeps 8 and before_merge 5. It
+# gives nothing when the answer has another shape or no change is left.
+def summary_answer($numbers):
+  def items($n):
+    [.[] | select(type == "object" and (.text | type) == "string" and (.prs | type) == "array")
+     | {text: (.text | prose),
+        prs: (reduce .prs[] as $p ([];
+                if length < 10 and any($numbers[]; . == $p) and (any(.[]; . == $p) | not) then . + [$p] else . end))}
+     | select(.text != "" and (.prs | length) > 0)][:$n];
+  select(type == "object" and (.changes | type) == "array" and (.before_merge | type) == "array")
+  | {changes: (.changes | items(8)), before_merge: (.before_merge | items(5))}
+  | select(.changes | length > 0);
+
 # The words for a reason from gate.jq: an object {code, detail} and, for the classifier's reasons, the
 # classifier's own sentence in "why". Both the gate comment (apply) and the digest use these. A reason
 # the wording below doesn't know still gets a sentence with its detail in a code span, never nothing.
@@ -45,8 +107,16 @@ def detail_parts:
   | if $d | startswith("sign-off dropped: ") then {base: null, causes: [$d | ltrimstr("sign-off dropped: ")]}
     else ($d | split("; sign-off dropped: ")) as $p | {base: ($p[0] // ""), causes: $p[1:]} end;
 
-# The classifier's text: tidy, at most 300 characters, or "" when there is none.
-def why_text: (.why | if type == "string" then tidy | .[:300] else "" end);
+# The classifier's text as plain words, cut at $max characters, or "" when there is none. It is run once,
+# where the text is shown: prose does not give the same text back when it is run twice. A text that
+# gate.jq cut ends in "...". That is set aside while prose cleans the rest, then put back, so the
+# result ends in "..." once.
+def why_text($max):
+  (.why | if type == "string" then
+            if endswith("...") then
+              (.[:-3] | prose($max)) as $t | if $t == "" or ($t | endswith("...")) then $t else $t + "..." end
+            else prose($max) end
+          else "" end);
 
 def plain_name:
   tostring | {"path": "protected files", "size": "the size limit", "deleted-tests": "deleted tests",
@@ -67,9 +137,13 @@ def proof_sentence:
     "The `## Verification` section needs a `Level:` line that says \(ltrimstr("## Verification needs a Level: "))."
   else "The PR description has a proof problem: \(span)." end;
 
+# Whether the sentence for a reason is the lead of one that shows the classifier's own text.
+def shows_why($code; $text):
+  ($code == "sensitive" or $code == "classifier-failed") and ($text | startswith("carried over") | not);
+
 # The sentences for the reason itself, without any cause. $text is the detail to word.
-def core_sentences($code; $text; $why):
-  def with_why($lead): $lead + (if $why == "" then "." else ": \($why | span)" end);
+def core_sentences($code; $text):
+  def with_why($lead): $lead + ".";
   if $code == "path" and ($text | startswith("touches ")) then
     ["It changes protected files: \($text | ltrimstr("touches ") | span)."]
   elif $code == "deleted-tests" and ($text | startswith("deletes ")) then
@@ -134,20 +208,24 @@ def cause_sentence($code):
     lead + "the classifier gave no usable answer for the files changed after you signed off."
   else lead + "of this: \(span)." end;
 
-# {base, causes}: the sentences for a reason, and the sentences for why a sign-off was dropped.
+# {base, quote, causes}: the sentences for a reason, the classifier's own text to quote under them (or ""),
+# and the sentences for why a sign-off was dropped.
 def reason_parts:
   (.code // "" | tostring) as $code
-  | why_text as $why
+  | why_text(600) as $why
   | detail_parts as $p
-  | if $p.base == null then
+  | def quote($text): if $why != "" and shows_why($code; $text) then $why else "" end;
+    if $p.base == null then
       ($p.causes[0]) as $c
       | if ($code == "sensitive" or $code == "classifier-failed") and ($c | test("^(the classifier flagged|no usable classifier answer for) the files changed since sign-off"))
-        then {base: core_sentences($code; $c; $why), causes: []}
-        else {base: [$c | cause_sentence($code)], causes: []} end
-    else {base: core_sentences($code; $p.base; $why), causes: [$p.causes[] | cause_sentence($code)]} end;
+        then {base: core_sentences($code; $c), quote: quote($c), causes: []}
+        else {base: [$c | cause_sentence($code)], quote: "", causes: []} end
+    else {base: core_sentences($code; $p.base), quote: quote($p.base), causes: [$p.causes[] | cause_sentence($code)]} end;
 
 # The bullets of a list of reasons, one per sentence about the reason, with the causes on the last
-# bullet of their reason. A cause that was already said on an earlier bullet is not said again.
+# bullet of their reason. A cause that was already said on an earlier bullet is not said again. The
+# classifier's text comes last in its bullet: after a label, alone on a quoted line indented to the
+# bullet's text, so the quote holds that text and nothing the gate wrote. It ends in ".", "!" or "?".
 def reason_bullets:
   reduce .[] as $r ({seen: [], out: []};
     . as $acc
@@ -156,23 +234,28 @@ def reason_bullets:
     | (if ($p.base | length) == 0 then ["The gate flagged this PR."] else $p.base end) as $b
     | .seen += $fresh
     | .out += [range(0; $b | length) as $i
-               | $b[$i] + (if $i == ($b | length) - 1 and ($fresh | length) > 0 then " " + ($fresh | join(" ")) else "" end)])
+               | $b[$i]
+                 + (if $i == ($b | length) - 1 and ($fresh | length) > 0 then " " + ($fresh | join(" ")) else "" end)
+                 + (if $i == ($b | length) - 1 and $p.quote != ""
+                    then " The classifier's reason:\n  > " + $p.quote + (if $p.quote | test("[.!?]$") then "" else "." end)
+                    else "" end)])
   | .out;
 
 # A reason as a clause for the digest: "it changes protected files (`a, b`)".
 def reason_clause:
   (.code // "" | tostring) as $code
-  | why_text as $why
+  | why_text(300) as $why
   | (detail_parts.base // "") as $d
   | def item($x): if $x == "" then "" else " (\($x | span))" end;
+    def text_item: if $why == "" then "" else " (\($why | if endswith(".") and (endswith("...") | not) then .[:-1] else . end))" end;
     if $code == "path" then "it changes protected files" + item($d | ltrimstr("touches "))
     elif $code == "deleted-tests" then "it deletes test files" + item($d | ltrimstr("deletes "))
     elif $code == "size" then "it is over the size limit" + item($d | sub(" without lockfiles$"; ", lockfiles not counted"))
     elif $code == "needs-review" then "it carries the `needs-review` label"
     elif $code == "default-branch" then "it targets the default branch" + item($d | ltrimstr("targets "))
     elif $code == "paused" then "auto-merge was paused"
-    elif $code == "sensitive" then "the classifier judged it sensitive" + item($why)
-    elif $code == "classifier-failed" then "the classifier gave no usable answer" + item($why)
+    elif $code == "sensitive" then "the classifier judged it sensitive" + text_item
+    elif $code == "classifier-failed" then "the classifier gave no usable answer" + text_item
     elif $code == "gate-error" then "the gate could not trust what it read" + item($d)
     elif $code == "no-proof" then "its description was missing proof"
     elif $code == "other-base" then "it targets a branch the gate does not pass" + item($d | ltrimstr("targets "))

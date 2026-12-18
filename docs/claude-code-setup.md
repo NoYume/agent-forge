@@ -131,6 +131,8 @@ Report each PR as a link plus its state: merged, waiting on checks, or waiting o
 
 The risk gate (`risk-gate.yml`) decides whether a PR can merge without the user, and says why in a comment on the PR. It runs through `pull_request_target`, which GitHub runs from the default branch whatever branch the PR targets. So the workflow and the gate scripts in `.github/agent-gate/` are the copies on `main`, and a change to them takes effect once `dev` is merged into `main`. The gate reads `.github/risk-paths` from the PR's base branch. None of these come from the PR, so a PR can't edit the gate's scripts or rules. The sign-off record the gate stores is weaker: a workflow run can write it (see "Known limits" below). The gate never checks out PR code.
 
+The gate's check is named after the PR's base branch: `risk-gate (dev)` for a PR into `dev`, `risk-gate (main)` for a PR into `main`. Each ruleset requires its own name, so a pass into `dev` doesn't count for a PR from the same commit into `main`. `gh pr checks` shows the check under that name.
+
 The gate gives each PR one of three tiers:
 
 | Tier      | What it means                                                                                     |
@@ -161,7 +163,7 @@ Fixed rules run first. No model takes part in them, so nothing written in a PR c
 
 - `path`: the PR touches `.github/`, `.claude/`, a package manifest or lockfile, a pinned runtime version, Docker, Wrangler, Vercel, Netlify or Fly config, TypeScript or test-runner config, Lighthouse config, or a pattern in the repo's `.github/risk-paths`.
 - `size`: the PR changes more than 100 files or more than 2,000 lines. A lockfile's lines are left out only when the `path` rule flags that file, which covers `bun.lock`, `bun.lockb`, `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock` and `uv.lock` at the repo root. A lockfile in a subfolder counts.
-- `deleted-tests`: the PR removes a test file.
+- `deleted-tests`: the PR removes a test file, or renames one to a path that no longer matches the test pattern.
 - `needs-review`: the PR carries that label.
 - `default-branch`: the PR targets the default branch.
 - `paused`: auto-merge is paused (see "Pausing auto-merge" below).
@@ -170,6 +172,8 @@ Fixed rules run first. No model takes part in them, so nothing written in a PR c
 When no fixed rule flags the PR, the gate asks a classifier one question: is this change sensitive? A change is sensitive when it touches billing or payments, user data, security checks, login or sessions, credentials, a data migration or schema change, robot actuation or limits, or when it weakens a test or lowers a budget.
 
 The classifier is one model call through Anthropic's official action (`anthropics/claude-code-action/base-action`, pinned to a commit). The model sees only the prompt and the diff. It has no tools except the one that returns its answer, and the gate reads the action's log to confirm that before it trusts the answer. A `yes` flags the PR as `sensitive`. An `unsure`, an error or a timeout flags it as `classifier-failed`. Only a plain `no` leaves the PR at `auto`.
+
+The model gives a reason with its answer, in at most three sentences and 600 characters: what the change does and in which file, which kind of sensitive change it is, and what the model could not see. When the classifier flags a PR, the gate's comment shows the reason on a quoted line under that bullet. The digest shows the first 300 characters in brackets.
 
 Two reason codes put a PR in the `blocked` tier, beside `no-proof` (see "Proof" below). GitHub attaches the gate's check to the head commit, so a passing run for one PR also counts for any other PR on that commit.
 
@@ -202,6 +206,7 @@ On a machine without Touch ID, the script exits with status 2 and adds nothing. 
 A sign-off covers the content the user saw and the reasons the gate gave at that moment. When the user signs off, the gate stores a hash of every file in the PR and the reason codes. The gate then checks each later run against that record:
 
 - A fixed-rule reason that was not there at sign-off drops the sign-off, even when no file changed. Adding `needs-review` after the sign-off is one example.
+- A file the sign-off covered that is no longer in the PR drops the sign-off. A rename counts as leaving. The gate then judges the PR as if it had no sign-off, so a PR whose remaining files flag nothing merges on its own.
 - With no new reason, a rebase that changes no file keeps the sign-off.
 - After a push that changes files, the gate judges the changed files again. It keeps the sign-off when they trip no fixed rule and the classifier answers `no` for them.
 - While the PR carries `needs-review`, targets the default branch, or auto-merge is paused, any content change drops the sign-off.
@@ -210,7 +215,7 @@ When the gate drops a sign-off, it removes `approved`, says why in its comment, 
 
 #### Repo variables
 
-The gate reads two repo variables. `AGENT_AUTOMERGE` is the pause switch described below. `AGENT_GATE_MODEL` names the classifier's model, which is `claude-sonnet-5-5` when the variable is unset.
+The gate reads two repo variables. `AGENT_AUTOMERGE` is the pause switch described below. `AGENT_GATE_MODEL` names the model that answers the classifier's question and writes the digest's summary. It is `claude-sonnet-5-5` when the variable is unset.
 
 A repo may still have `AGENT_GATE_MODE` set from the gate's trial. Nothing reads it.
 
@@ -218,11 +223,16 @@ A repo may still have `AGENT_GATE_MODE` set from the gate's trial. Nothing reads
 
 `digest.yml` runs on a PR into `main` or `master`. It posts one comment that lists every PR that reached `dev` since the last release, in three groups: merged without the user, signed off by the user, and no gate record. The comment also lists any commit that arrived without a PR. The user reads it before merging `dev` into `main`.
 
+Above the lists, a section headed "What this release brings" says what the release changes. A model writes it from the merged PRs' titles and descriptions: up to eight points, each at most 240 characters, and up to five more under "Before you merge:" for what a description says the user must do or know, such as a manual step or something that was not tested. The digest's code adds the PR links to each point and tags them `signed off`, `merged without you` or `no gate record` from the gate's records. The model runs through the same pinned action as the classifier, with no tools and no GitHub token.
+
+The comment shows `The summary could not be written.` in place of the points when the model call fails, times out or gives an answer the digest can't trust, and when the section would push an item out of the lists. The lists post either way.
+
 #### Known limits
 
 - A workflow run can write the sign-off record. The gate stores a sign-off as a comment by `github-actions[bot]`, and every workflow run in the repo posts under that name. A PR can add a workflow that asks for `issues: write` and, on its own `pull_request` run, writes a record and adds `approved`. The gate then trusts both. The gate flags a PR that touches `.github/`, but the PR's workflow runs before anyone signs it off, and the guard doesn't see a pushed file.
-- A repo whose rulesets require the plain `risk-gate` check can merge an unflagged PR into the default branch without the user. The current gate names its check after the PR's base branch, `risk-gate (dev)` or `risk-gate (main)`, and each ruleset requires its own name, so a pass into `dev` doesn't count for a PR into `main`. A repo whose default branch has a gate workflow with the plain name lacks that: after a PR passes into `dev`, a second PR from the same commit into the default branch can auto-merge before GitHub creates its gate run. To close it, run `agent-repo-setup --update`, merge `dev` into the default branch, then run `agent-repo-setup`.
+- A repo whose rulesets require the plain `risk-gate` check can merge an unflagged PR into the default branch without the user. Its default branch has a gate workflow that doesn't name the check after the base branch. There, after a PR passes into `dev`, a second PR from the same commit into the default branch can auto-merge before GitHub creates its gate run. To close it, update the repo's gate files (see "Setting up a repo" below).
 - A sign-off on a PR of about 300 files or more can't be stored. The record lives in the gate's comment, and GitHub limits a comment to 65,536 characters. The `risk-gate` check then ends red with "the gate comment is too long to store". Split the PR.
+- The digest's summary repeats the PR descriptions and checks nothing against the code. A description that is wrong or out of date puts a wrong sentence in the summary, and one PR's description can make a claim about another PR. The links, the tags and the three lists come from the gate's records, not from the model.
 - `agent-automerge pause` and `resume` have not been run end to end against GitHub. Both rely on a re-run reading a repo variable's current value, which was confirmed on a test repo. After a pause, check that an open PR's `risk-gate` check turned red.
 
 ### Pausing auto-merge
@@ -265,7 +275,7 @@ Commits and PRs carry the user's name only. Add an AI trailer (`Co-Authored-By:`
 - `"onFailure": "block"` on the guard's hook entry in `settings/claude.json`. Claude Code lets the command through when a hook fails to start, so without this key a broken link would turn the guard off silently. With it, a missing guard blocks every Bash command and shows the error.
 - `review/tests/run.sh`, which pipes each case in `review/tests/cases.tsv` into the guard and compares the decision. CI runs it, and a change to the guard adds or updates a case.
 - `autoMode.hard_deny` in `settings/claude.json`, which repeats those limits for auto mode.
-- Two GitHub rulesets per repo. "agent-pr: dev" requires a PR, the review, risk-gate and CI checks, resolved threads and rebase merges. "agent-pr: default branch" requires a PR, the risk-gate and CI checks, and merge commits. Neither has bypass actors, and both block deletion and force pushes. Rulesets are the only enforcement that also covers Codex, Antigravity and OpenCode, because the guard is a Claude Code hook.
+- Two GitHub rulesets per repo. "agent-pr: dev" requires a PR, the `review`, `risk-gate (dev)` and CI checks, resolved threads and rebase merges. "agent-pr: default branch" requires a PR, the `risk-gate (<default branch>)` and CI checks, and merge commits. Neither has bypass actors, and both block deletion and force pushes. Rulesets are the only enforcement that also covers Codex, Antigravity and OpenCode, because the guard is a Claude Code hook.
 
 The "Mine alone" list in `global/AGENTS.md` covers what only the user does: pushing to `main`, `master` or `dev`, merging `dev` into `main`, the `approved` label, running `/signoff-agent-pr`, removing `needs-review`, merging a PR without `--auto`, `agent-automerge resume`, setting or deleting the `AGENT_AUTOMERGE` and `AGENT_GATE_MODEL` variables any other way, repo settings and rulesets outside `agent-repo-setup`, and skipping hooks. When one is needed, give the user the command.
 
@@ -279,11 +289,20 @@ The "Mine alone" list in `global/AGENTS.md` covers what only the user does: push
 - turns on GitHub's deletion of merged branches only where a rule forbids deleting `dev`, and turns it off otherwise. `dev` is the head branch of every PR into `main`, so without that rule GitHub would delete `dev` after each release. A private repo without GitHub Pro has no rulesets, so the deletion stays off there;
 - on public repos, adds an Actions policy that allows `pull_request_target` for `risk-gate.yml` only, since GitHub blocks that event in public repos by default from 2026-12-02;
 - sets the `CLAUDE_CODE_OAUTH_TOKEN` secret from the macOS Keychain (service `claude-review-oauth`) without printing it;
-- finds the CI job names and creates or updates both rulesets.
+- finds the CI job names and creates or updates both rulesets. The rulesets require the gate check name that the default branch's `risk-gate.yml` reports: `risk-gate (<base>)`, or plain `risk-gate` while the default branch has an older workflow.
 
-Modes: no flag sets up the repo you're in; `--create public|private` creates the GitHub repo for a new local project; `--check` reports what's missing, including gate files that differ from the templates, and changes nothing; `--session` is the SessionStart hook; `--update` opens a PR that brings the repo's gate files up to date; `--dry-run` prints the commands without running them, and with `--update` it prints the PR it would open.
+Modes: no flag sets up the repo you're in; `--create public|private` creates the GitHub repo for a new local project; `--check` reports what's missing, including gate files that differ from the templates and a ruleset that requires another gate check name than the default branch reports, and changes nothing; `--session` is the SessionStart hook; `--update` opens a PR that brings the repo's gate files up to date; `--dry-run` prints the commands without running them and names a ruleset that requires another gate check name, and with `--update` it prints the PR it would open.
 
 `--update` opens a PR from `agent/chore/agent-gate-update` into `dev`. The PR replaces the three workflow files and `.github/agent-gate/` with the current templates and leaves `.github/risk-paths` alone. If a file it replaces matches no version of its template in agent-forge's history, the PR body lists that file under "Edited in this repo". If the PR changes `review.yml`, the body also says that reviews pause until `dev` is merged into `main`, because the review action runs only when that file matches the copy on the default branch. The updated gate takes effect once `dev` is merged into `main`. Until then the older gate on `main` decides, and `--check`, plain setup and the session-start note say so.
+
+An update that renames the gate's check needs the rulesets switched too, and the PR body lists the order:
+
+1. Run `agent-automerge pause`.
+2. Merge `dev` into `main`.
+3. Run `agent-repo-setup` in the repo, which switches the rulesets to the new names.
+4. Run `agent-automerge resume`.
+
+Between steps 2 and 3 the rulesets require the old name, so an open PR that already passed keeps its green check whatever happens to it. The pause covers that. After step 3, an open PR has no check under the new name until its gate runs on a new event: push to it or edit its description.
 
 When to run it:
 
