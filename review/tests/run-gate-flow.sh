@@ -438,7 +438,7 @@ for a in no yes unsure maybe garbage nostruct iserror exit1; do
     want_rc "enforce, classifier $a" "$c" 1
     check "enforce, classifier $a: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
     want_code=classifier-failed; [[ $a == yes ]] && want_code=sensitive
-    want_text='The classifier gave no usable answer, so the gate treats the change as sensitive'; [[ $a == yes ]] && want_text='The classifier judged the change sensitive: `stub says yes`'
+    want_text='The classifier gave no usable answer, so the gate treats the change as sensitive'; [[ $a == yes ]] && want_text="The classifier judged the change sensitive. The classifier's reason: stub says yes."
     check "enforce, classifier $a: the comment says $want_code" grep -qF "$want_text" <(comment_text "$c")
     check "enforce, classifier $a: the marker has $want_code" jq -e --arg w "$want_code" '[.reasons[].code] == [$w]' <(comment_text "$c" | marker_of)
   fi
@@ -452,7 +452,7 @@ jq -n '[{filename: "src/app.ts", contents_url: "https://api.github.com/repos/o/r
 STUB_CLAUDE=no run_flow "$c"
 want_rc "enforce, the input is too large" "$c" 1
 check "enforce, too large: the model is not called" test "$(claude_calls "$c")" -eq 0
-check "enforce, too large: flagged as a classifier failure" grep -qF 'The classifier gave no usable answer, so the gate treats the change as sensitive: `diff too large to classify`' <(comment_text "$c")
+check "enforce, too large: flagged as a classifier failure" grep -qF "The classifier gave no usable answer, so the gate treats the change as sensitive. The classifier's reason: diff too large to classify." <(comment_text "$c")
 check "enforce, too large: the marker has the code" grep -q 'classifier-failed' <(comment_text "$c" | head -n 1)
 check "enforce, too large: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
 # Enforce, gather fails: non-zero, and apply never runs.
@@ -565,7 +565,7 @@ seen_flow() {
   flow_script=$c/gate-copy/run run_flow "$c" "$@"
   want_rc "enforce, $name" "$c" 1
   check "enforce, $name: the answer is an error with the fixed reason" jq -e --arg r "$reason" '. == {answer: "error", reason: $r}' "$c/gate-copy/answer.seen"
-  check "enforce, $name: flagged as a classifier failure" grep -qF "The classifier gave no usable answer, so the gate treats the change as sensitive: \`$reason\`" <(comment_text "$c")
+  check "enforce, $name: flagged as a classifier failure" grep -qF "The classifier gave no usable answer, so the gate treats the change as sensitive. The classifier's reason: $reason." <(comment_text "$c")
   check "enforce, $name: the marker has the code" grep -q 'classifier-failed' <(comment_text "$c" | head -n 1)
   check "enforce, $name: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
   check_not "enforce, $name: nothing the model said is in an output" grep -rqF LEAKME "$c/out" "$c/err" "$c/gate-copy/answer.seen"
@@ -625,9 +625,9 @@ good_run() { # good_run <name> <answer> <log kind> <enforce rc>
     want_code=sensitive; [[ $2 == unsure ]] && want_code=classifier-failed
     check "enforce, answer $2, log $3: flagged as $want_code" grep -q "$want_code" <(comment_text "$c" | head -n 1)
     if [[ $2 == yes ]]; then
-      check "enforce, answer $2, log $3: the comment shows the model's reason in a code span" grep -qF 'The classifier judged the change sensitive: `because`' <(comment_text "$c")
+      check "enforce, answer $2, log $3: the comment shows the model's reason as plain text" grep -qF "The classifier judged the change sensitive. The classifier's reason: because." <(comment_text "$c")
     else
-      check "enforce, answer $2, log $3: the comment says the classifier gave no usable answer" grep -qF 'The classifier gave no usable answer, so the gate treats the change as sensitive: `because`' <(comment_text "$c")
+      check "enforce, answer $2, log $3: the comment says the classifier gave no usable answer" grep -qF "The classifier gave no usable answer, so the gate treats the change as sensitive. The classifier's reason: because." <(comment_text "$c")
     fi
     check "enforce, answer $2, log $3: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
   fi
@@ -662,7 +662,7 @@ want_rc "enforce, too large, a stray answer in the environment" "$c" 1
 check "enforce, too large: prepare said classify=false" grep -qx 'classify=false' "$c/gh_output"
 check_not "enforce, too large: the action stand-in did not run" test -e "$c/action.ran"
 check "enforce, too large: the stored answer is the fixed error" jq -e '. == {answer: "error", reason: "diff too large to classify"}' "$c/gate-copy/answer.seen"
-check "enforce, too large: flagged as a classifier failure" grep -qF 'The classifier gave no usable answer, so the gate treats the change as sensitive: `diff too large to classify`' <(comment_text "$c")
+check "enforce, too large: flagged as a classifier failure" grep -qF "The classifier gave no usable answer, so the gate treats the change as sensitive. The classifier's reason: diff too large to classify." <(comment_text "$c")
 check_not "enforce, too large: the model's text is nowhere" grep -rqF LEAKME "$c/out" "$c/err" "$c/gate-copy/answer.seen"
 # An unusable model name: the same.
 for model in 'a b' '-p' 'a;b' ''; do
@@ -673,7 +673,7 @@ for model in 'a b' '-p' 'a;b' ''; do
   check_not "enforce, model '$model': the action stand-in did not run" test -e "$c/action.ran"
   check_not "enforce, model '$model': the model was never called" test -e "$c/claude.calls"
   check "enforce, model '$model': the stored answer is the fixed error" jq -e '. == {answer: "error", reason: "the model name is not usable"}' "$c/gate-copy/answer.seen"
-  check "enforce, model '$model': flagged as a classifier failure" grep -qF 'The classifier gave no usable answer, so the gate treats the change as sensitive: `the model name is not usable`' <(comment_text "$c")
+  check "enforce, model '$model': flagged as a classifier failure" grep -qF "The classifier gave no usable answer, so the gate treats the change as sensitive. The classifier's reason: the model name is not usable." <(comment_text "$c")
 done
 
 # What prepare leaves for the classifier step and for finish.

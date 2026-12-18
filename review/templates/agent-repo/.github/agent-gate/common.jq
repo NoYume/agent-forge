@@ -107,8 +107,9 @@ def detail_parts:
   | if $d | startswith("sign-off dropped: ") then {base: null, causes: [$d | ltrimstr("sign-off dropped: ")]}
     else ($d | split("; sign-off dropped: ")) as $p | {base: ($p[0] // ""), causes: $p[1:]} end;
 
-# The classifier's text: tidy, at most 300 characters, or "" when there is none.
-def why_text: (.why | if type == "string" then tidy | .[:300] else "" end);
+# The classifier's text as plain words, cut at $max characters, or "" when there is none. It is run once,
+# where the text is shown: prose does not give the same text back when it is run twice.
+def why_text($max): (.why | if type == "string" then prose($max) else "" end);
 
 def plain_name:
   tostring | {"path": "protected files", "size": "the size limit", "deleted-tests": "deleted tests",
@@ -131,7 +132,8 @@ def proof_sentence:
 
 # The sentences for the reason itself, without any cause. $text is the detail to word.
 def core_sentences($code; $text; $why):
-  def with_why($lead): $lead + (if $why == "" then "." else ": \($why | span)" end);
+  def with_why($lead):
+    $lead + "." + (if $why == "" then "" else " The classifier's reason: \($why)" + (if $why | test("[.!?]$") then "" else "." end) end);
   if $code == "path" and ($text | startswith("touches ")) then
     ["It changes protected files: \($text | ltrimstr("touches ") | span)."]
   elif $code == "deleted-tests" and ($text | startswith("deletes ")) then
@@ -199,7 +201,7 @@ def cause_sentence($code):
 # {base, causes}: the sentences for a reason, and the sentences for why a sign-off was dropped.
 def reason_parts:
   (.code // "" | tostring) as $code
-  | why_text as $why
+  | why_text(600) as $why
   | detail_parts as $p
   | if $p.base == null then
       ($p.causes[0]) as $c
@@ -224,17 +226,18 @@ def reason_bullets:
 # A reason as a clause for the digest: "it changes protected files (`a, b`)".
 def reason_clause:
   (.code // "" | tostring) as $code
-  | why_text as $why
+  | why_text(300) as $why
   | (detail_parts.base // "") as $d
   | def item($x): if $x == "" then "" else " (\($x | span))" end;
+    def text_item: if $why == "" then "" else " (\($why))" end;
     if $code == "path" then "it changes protected files" + item($d | ltrimstr("touches "))
     elif $code == "deleted-tests" then "it deletes test files" + item($d | ltrimstr("deletes "))
     elif $code == "size" then "it is over the size limit" + item($d | sub(" without lockfiles$"; ", lockfiles not counted"))
     elif $code == "needs-review" then "it carries the `needs-review` label"
     elif $code == "default-branch" then "it targets the default branch" + item($d | ltrimstr("targets "))
     elif $code == "paused" then "auto-merge was paused"
-    elif $code == "sensitive" then "the classifier judged it sensitive" + item($why)
-    elif $code == "classifier-failed" then "the classifier gave no usable answer" + item($why)
+    elif $code == "sensitive" then "the classifier judged it sensitive" + text_item
+    elif $code == "classifier-failed" then "the classifier gave no usable answer" + text_item
     elif $code == "gate-error" then "the gate could not trust what it read" + item($d)
     elif $code == "no-proof" then "its description was missing proof"
     elif $code == "other-base" then "it targets a branch the gate does not pass" + item($d | ltrimstr("targets "))
