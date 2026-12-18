@@ -839,7 +839,18 @@ job_of dev >"$tmp/job-dev"; job_of default >"$tmp/job-default"
 printf '%s\n' "        if: steps.prepare.outputs.classify == 'true'" \
   "        if: \${{ !cancelled() && steps.prepare.outcome == 'success' }}" >"$tmp/ifs-want"
 printf '%s\n' '          GATE_EVENT_BASE: ${{ github.event.pull_request.base.ref }}' \
-  '        uses: anthropics/claude-code-action/base-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298' >"$tmp/base-allowed"
+  '        uses: anthropics/claude-code-action/base-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298' \
+  '          GATE_EVENT_BASE: ${{ github.event.pull_request.base.ref }}' >"$tmp/base-want"
+outline() { grep -vE '^ *(#|$)' "$1" | grep -E '^ {0,8}[^ ]' | sed 's/:.*/:/' || true; }   # outline <file>: see below
+printf '%s\n' 'name:' 'on:' '  pull_request_target:' '    types:' 'permissions:' '  contents:' '  issues:' \
+  '  pull-requests:' 'concurrency:' '  group:' '  cancel-in-progress:' 'jobs:' >"$tmp/outline-top-want"
+printf '%s\n' \
+  '    name:' '    runs-on:' '    timeout-minutes:' '    steps:' \
+  '      - name:' '        if:' '        env:' '        run:' \
+  '      - uses:' '        with:' \
+  '      - name:' '        id:' '        env:' '        run:' \
+  '      - name:' '        id:' '        if:' '        continue-on-error:' '        timeout-minutes:' '        uses:' '        with:' '        env:' \
+  '      - name:' '        id:' '        if:' '        env:' '        run:' >"$tmp/outline-job-want"
 for j in dev default; do
   first_step "$tmp/job-$j" >"$tmp/first-$j"; gate_steps "$tmp/job-$j" >"$tmp/gate-steps-$j"
   # The first step's script, as the runner gets it.
@@ -853,6 +864,19 @@ check "workflow: the dev job is risk-gate (dev)" test "$(grep -m 1 '^    name: '
 check "workflow: the default job is named after the default branch" test "$(grep -m 1 '^    name: ' "$tmp/job-default")" = '    name: risk-gate (${{ github.event.repository.default_branch }})'
 check "workflow: two name lines, one per job" test "$(grep -c '^    name: ' "$wf")" -eq 2
 check_not "workflow: no job-level if, so no job is ever skipped" grep -qE '^    if:' "$wf"
+# The outline of the workflow is every line that is not a comment or blank and is indented 8 spaces or
+# fewer, cut after its first colon, so it lists every key down to each step's own keys. Skipping a job or
+# a step, or ending one green without the gate, takes a key added or respelled: an if in any spelling, a
+# shell, continue-on-error, defaults, an anchor or merge key, another step. So the outline is pinned whole
+# and in order, and a key it doesn't list fails. The values are left to the other checks.
+awk '{print} /^jobs:/ {exit}' "$wf" >"$tmp/top"
+outline "$tmp/top" >"$tmp/outline-top"
+check "workflow: the outline up to jobs is exactly the expected one" cmp -s "$tmp/outline-top" "$tmp/outline-top-want"
+for j in dev default; do
+  outline "$tmp/job-$j" >"$tmp/outline-$j"
+  { printf '  %s:\n' "$j"; cat "$tmp/outline-job-want"; } >"$tmp/outline-$j-want"
+  check "workflow, $j: the job's outline is exactly the expected one" cmp -s "$tmp/outline-$j" "$tmp/outline-$j-want"
+done
 check "workflow: the dev job's first step runs only for a PR into the default branch" grep -qxF '        if: github.event.pull_request.base.ref == github.event.repository.default_branch' "$tmp/first-dev"
 check "workflow: the default job's first step runs only for a PR into another branch" grep -qxF '        if: github.event.pull_request.base.ref != github.event.repository.default_branch' "$tmp/first-default"
 for j in dev default; do
@@ -866,10 +890,11 @@ for j in dev default; do
   grep -E "^ *(- +)?[\"']?if[\"']? *:" "$tmp/gate-steps-$j" >"$tmp/ifs-$j" || true
   check "workflow, $j: the gate steps' conditions are exactly the expected ones" cmp -s "$tmp/ifs-$j" "$tmp/ifs-want"
   check_not "workflow, $j: no gate step condition is a folded or literal block" grep -qE "^ *(- +)?[\"']?if[\"']? *: *[>|]" "$tmp/gate-steps-$j"
-  # Every gate step line that names the base is on this list. GATE_EVENT_BASE hands the event's base to
-  # gather, which stops when the PR's base differs. The classifier's action is named base-action.
-  { grep -iE 'base|default_branch' "$tmp/gate-steps-$j" || true; } | { grep -vxF -f "$tmp/base-allowed" || true; } >"$tmp/base-other-$j"
-  check "workflow, $j: no other gate step line names the base" test ! -s "$tmp/base-other-$j"
+  # The gate step lines that name the base are exactly these three, in order. Prepare and finish hand the
+  # event's base to gather through GATE_EVENT_BASE, and gather stops when the PR's base differs. The
+  # classifier's action is named base-action.
+  grep -iE 'base|default_branch' "$tmp/gate-steps-$j" >"$tmp/base-$j" || true
+  check "workflow, $j: the gate step lines that name the base are exactly the expected ones" cmp -s "$tmp/base-$j" "$tmp/base-want"
   check "workflow, $j: only finish checks for a cancel, and it needs prepare's success" test "$(grep -c 'cancelled()' "$tmp/gate-steps-$j")" -eq 1
   check "workflow, $j: finish is the job's last step" test "$(grep -v '^ *$' "$tmp/job-$j" | tail -n 1)" = '        run: .github/agent-gate/run finish'
   check "workflow, $j: the classifier step comes between prepare and finish" test "$(grep '^        id: ' "$tmp/job-$j" | sed 's/.*id: //' | paste -sd, -)" = prepare,classify,gate
