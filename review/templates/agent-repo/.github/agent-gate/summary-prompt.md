@@ -15,12 +15,13 @@ five items. Leave the list empty when no description says such a thing.
 Each item has "text" and "prs", the numbers of the pull requests it comes from.
 
 How to write "text":
-- One sentence. Add a second only for a fact the reader needs. At most 40 words.
+- One sentence. Add a second only for a fact the reader needs. At most 40 words and 300 characters.
 - Start with the thing that changed, then say what it does for the user or the system.
 - Use the real names from the descriptions (files, commands, flags, labels), in backticks.
 - Use short, everyday words, and say who or what acts.
 - Give numbers with their units.
 - State only what a description says. Do not guess, judge or praise.
+- Keep each name and number with the thing the description ties it to. Leave a detail out when you are not sure what it belongs to.
 - Do not write "not X but Y", a list of three for rhythm, a dash that joins two clauses, or a semicolon.
 - Do not use words such as "robust", "seamless", "enhance", "comprehensive", "streamline", "ensure" or "leverage".
 - No headings, bold, links, emoji or pull request numbers in the text.
