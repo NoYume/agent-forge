@@ -13,7 +13,10 @@ script=${SIGNOFF:-$here/../signoff-agent-pr}
 stub=$here/signoff-cases/bin
 fake=$here/signoff-cases/touchid
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+# A run that stops before its last line fails. bash 3.2 exits 0 when an unset variable kills it
+# while an EXIT trap is set, so the trap checks that the end was reached.
+finished=0
+trap 'rm -rf "$tmp"; (( finished )) || { echo "${0##*/}: stopped before its end" >&2; exit 1; }' EXIT
 unset STUB_FAIL FAKE_RC FAKE_MOVE FAKE_CLOSE FAKE_HELPER SIGNOFF_TOUCHID
 
 fail=0; n=0
@@ -426,4 +429,5 @@ n=$((n + 1)); out=$( ( check_not "x" grep -q '[' /dev/null ) 2>/dev/null ); [[ $
 check "grep takes the control-character range" bash -c 'printf "a\033b" | grep -q "$(printf "[\001-\010\013-\037]")"'
 
 echo "$((n - fail)) of $n signoff checks pass"
+finished=1
 (( fail == 0 ))

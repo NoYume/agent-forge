@@ -6,7 +6,10 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 guard=${GUARD:-$here/../git-guard.sh}
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+# A run that stops before its last line fails. bash 3.2 exits 0 when an unset variable kills it
+# while an EXIT trap is set, so the trap checks that the end was reached.
+finished=0
+trap 'rm -rf "$tmp"; (( finished )) || { echo "${0##*/}: stopped before its end" >&2; exit 1; }' EXIT
 
 g() { git -c user.name=test -c user.email=test@example.com -c init.defaultBranch=main "$@"; }
 repo() { # repo <name> <branch> [commit]
@@ -117,4 +120,5 @@ expect "a backslash-heavy command at the limit is denied" deny "$got"
 n=$((n + 1)); (( elapsed <= 8 )) || { fail=$((fail + 1)); printf 'FAIL  a backslash-heavy command at the limit took %ss\n' "$elapsed"; }
 
 echo "$((n - fail)) of $n guard cases pass"
+finished=1
 (( fail == 0 ))

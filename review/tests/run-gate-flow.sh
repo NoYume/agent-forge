@@ -16,7 +16,10 @@ stub=$here/flow-cases/claude
 tok=sk-ant-oat01-flow-test-token
 ghtok=ghp_flowTestToken
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+# A run that stops before its last line fails. bash 3.2 exits 0 when an unset variable kills it
+# while an EXIT trap is set, so the trap checks that the end was reached.
+finished=0
+trap 'rm -rf "$tmp"; (( finished )) || { echo "${0##*/}: stopped before its end" >&2; exit 1; }' EXIT
 unset AGENT_AUTOMERGE AGENT_GATE_MODEL GATE_EVENT_ACTION GATE_EVENT_LABEL GATE_EVENT_SENDER \
   GATE_REPO_OWNER PR_HEAD_SHA GATE_CLAUDE GATE_CLASSIFY_TIMEOUT CLAUDE_CODE_OAUTH_TOKEN STUB_CLAUDE \
   STUB_FAIL STUB_NOT_FOUND STUB_LABEL_GONE GATE_STATE GITHUB_OUTPUT RUNNER_TEMP GATE_CLASSIFIER_OUTCOME \
@@ -1675,4 +1678,5 @@ dcheck_not "workflow: every call to digest names a half" grep -qF 'digest "$REPO
 dcheck_not "the GitHub token appears nowhere after the digest runs" grep -rqF "$ghtok" "$tmp"
 
 echo "$((dn - dfail)) of $dn digest flow checks pass"
+finished=1
 (( fail == 0 && dfail == 0 ))

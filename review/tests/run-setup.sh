@@ -11,7 +11,10 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 script=${SETUP:-$here/../agent-repo-setup}
 stub=$here/setup-cases/bin
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+# A run that stops before its last line fails. bash 3.2 exits 0 when an unset variable kills it
+# while an EXIT trap is set, so the trap checks that the end was reached.
+finished=0
+trap 'rm -rf "$tmp"; (( finished )) || { echo "${0##*/}: stopped before its end" >&2; exit 1; }' EXIT
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com
 export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
@@ -852,4 +855,5 @@ check "setup PR: no temp folder left" test -z "$(ls -A "$c/tmp")"
 check "setup PR: no worktree left" test "$(worktrees)" -eq 1
 
 echo "$((n - fail)) of $n setup checks pass"
+finished=1
 (( fail == 0 ))
