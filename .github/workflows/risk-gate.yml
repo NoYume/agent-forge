@@ -79,6 +79,7 @@ jobs:
           GATE_EVENT_ACTION: ${{ github.event.action }}
           GATE_EVENT_LABEL: ${{ github.event.label.name }}
           GATE_EVENT_SENDER: ${{ github.event.sender.login }}
+          GATE_EVENT_BASE: ${{ github.event.pull_request.base.ref }}
           GATE_REPO_OWNER: ${{ github.repository_owner }}
           GATE_STATE: ${{ runner.temp }}/agent-gate
         run: .github/agent-gate/run prepare
@@ -119,6 +120,7 @@ jobs:
           GATE_EVENT_ACTION: ${{ github.event.action }}
           GATE_EVENT_LABEL: ${{ github.event.label.name }}
           GATE_EVENT_SENDER: ${{ github.event.sender.login }}
+          GATE_EVENT_BASE: ${{ github.event.pull_request.base.ref }}
           GATE_REPO_OWNER: ${{ github.repository_owner }}
           GATE_STATE: ${{ runner.temp }}/agent-gate
           # What prepare asked, from its step output. The classifier step can't change it, and finish
@@ -161,6 +163,7 @@ jobs:
           GATE_EVENT_ACTION: ${{ github.event.action }}
           GATE_EVENT_LABEL: ${{ github.event.label.name }}
           GATE_EVENT_SENDER: ${{ github.event.sender.login }}
+          GATE_EVENT_BASE: ${{ github.event.pull_request.base.ref }}
           GATE_REPO_OWNER: ${{ github.repository_owner }}
           GATE_STATE: ${{ runner.temp }}/agent-gate
         run: .github/agent-gate/run prepare
@@ -192,6 +195,7 @@ jobs:
           GATE_EVENT_ACTION: ${{ github.event.action }}
           GATE_EVENT_LABEL: ${{ github.event.label.name }}
           GATE_EVENT_SENDER: ${{ github.event.sender.login }}
+          GATE_EVENT_BASE: ${{ github.event.pull_request.base.ref }}
           GATE_REPO_OWNER: ${{ github.repository_owner }}
           GATE_STATE: ${{ runner.temp }}/agent-gate
           GATE_CLASSIFY_ASKED: ${{ steps.prepare.outputs.classify }}

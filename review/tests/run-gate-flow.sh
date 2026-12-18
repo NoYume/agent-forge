@@ -22,7 +22,7 @@ unset AGENT_AUTOMERGE AGENT_GATE_MODEL GATE_EVENT_ACTION GATE_EVENT_LABEL GATE_E
   STUB_FAIL STUB_NOT_FOUND STUB_LABEL_GONE GATE_STATE GITHUB_OUTPUT RUNNER_TEMP GATE_CLASSIFIER_OUTCOME \
   GATE_CLASSIFIER_OUTPUT GATE_CLASSIFIER_LOG GATE_CLASSIFY_ASKED ACT_OUTCOME ACT_OUTPUT ACT_LOG ACT_ASKED \
   DIGEST_STATE DIGEST_SUMMARY_ASKED DIGEST_SUMMARY_OUTCOME DIGEST_SUMMARY_OUTPUT DIGEST_SUMMARY_LOG \
-  DSUM_ASKED DSUM_OUTCOME DSUM_OUTPUT DSUM_LOG
+  DSUM_ASKED DSUM_OUTCOME DSUM_OUTPUT DSUM_LOG GATE_EVENT_BASE GITHUB_ACTIONS
 
 fail=0; n=0
 bad() { fail=$((fail + 1)); printf 'FAIL  %s\n' "$1"; }
@@ -103,10 +103,10 @@ run_action() {
   return 0
 }
 # flow_env <case> [VAR=value ...]: the environment of the workflow's prepare and finish steps.
-# The model token is not in it: only the classifier step has it.
+# The model token is not in it: only the classifier step has it. The event's base is the stub PR's.
 flow_env() {
   local c=$1; shift
-  env PATH="$fx/bin:$PATH" STUB_DIR="$c" GH_TOKEN="$ghtok" REPO=o/r PR=7 PR_HEAD_SHA=abc123 GATE_REPO_OWNER=owner \
+  env PATH="$fx/bin:$PATH" STUB_DIR="$c" GH_TOKEN="$ghtok" REPO=o/r PR=7 PR_HEAD_SHA=abc123 GATE_REPO_OWNER=owner GATE_EVENT_BASE=dev \
     AGENT_GATE_MODEL=test-model GATE_STATE="$c/state" GITHUB_OUTPUT="$c/gh_output" "$@"
 }
 # run_flow <case> [VAR=value ...]: what the workflow does, in order: run prepare, the classifier step, run finish.
@@ -415,6 +415,22 @@ STUB_CLAUDE=no run_flow "$c" PR_HEAD_SHA=zzz9
 want_nonzero "enforce, PR_HEAD_SHA differs from the API's head" "$c"
 check_not "enforce, PR_HEAD_SHA differs: nothing written" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
 check "enforce, PR_HEAD_SHA differs: the model is not called" test "$(claude_calls "$c")" -eq 0
+# The PR's base is not the one the event named: it was retargeted, and the retarget's run judges it.
+c=$(new_case); plain_pr "$c"
+STUB_CLAUDE=no run_flow "$c" GATE_EVENT_BASE=main
+want_nonzero "enforce, the PR's base is not the event's" "$c"
+check_not "enforce, the PR's base is not the event's: no comment, no label change" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
+check "enforce, the PR's base is not the event's: the model is not called" test "$(claude_calls "$c")" -eq 0
+check "enforce, the PR's base is not the event's: the error names both" grep -q "the PR's base is dev, not the main this run started for" "$c/err"
+# In a workflow run (GITHUB_ACTIONS=true) the event's base must be given. Outside one, a caller may leave it out.
+c=$(new_case); plain_pr "$c"
+STUB_CLAUDE=no run_flow "$c" GITHUB_ACTIONS=true GATE_EVENT_BASE=
+want_nonzero "enforce, a workflow run with no GATE_EVENT_BASE" "$c"
+check_not "enforce, a workflow run with no GATE_EVENT_BASE: nothing written" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
+check "enforce, a workflow run with no GATE_EVENT_BASE: the error says so" grep -q 'GATE_EVENT_BASE is not set' "$c/err"
+c=$(new_case); plain_pr "$c"
+STUB_CLAUDE=no run_flow "$c" GATE_EVENT_BASE=
+want_rc "outside a workflow run, no GATE_EVENT_BASE" "$c" 0
 # Enforce: auto passes, a flagged PR waits, and the classifier decides the rest.
 c=$(new_case); plain_pr "$c"
 STUB_CLAUDE=no run_flow "$c"
@@ -514,7 +530,7 @@ check "file left, flagged: the comment names the file" grep -qF 'Your sign-off w
 # Another base, or another open PR with the same head: blocked, no model call, and no sign-off clears it.
 c=$(new_case); plain_pr "$c"
 jq '.base.ref = "agent/chore/base"' "$c/pr.json" >"$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"
-STUB_CLAUDE=no run_flow "$c"
+STUB_CLAUDE=no run_flow "$c" GATE_EVENT_BASE=agent/chore/base
 want_rc "enforce, another base" "$c" 1
 check "another base: the marker says other-base, blocked" jq -e '.tier == "blocked" and [.reasons[].code] == ["other-base"]' <(comment_text "$c" | marker_of)
 check "another base: the comment names the base" grep -qxF -- '- It targets `agent/chore/base`. The gate passes only PRs into `dev` or the default branch.' <(comment_text "$c")
@@ -523,7 +539,7 @@ check_not "another base: awaiting-owner is not added" grep -qx 'POST repos/o/r/i
 check "another base: risk-paths are read from that base" grep -qx 'GET repos/o/r/contents/.github/risk-paths?ref=agent%2Fchore%2Fbase' "$c/log"
 c=$(new_case); sign_record "$c"
 jq '.base.ref = "agent/chore/base"' "$c/pr.json" >"$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"
-STUB_CLAUDE=no run_flow "$c" GATE_EVENT_ACTION=labeled GATE_EVENT_LABEL=approved GATE_EVENT_SENDER=owner
+STUB_CLAUDE=no run_flow "$c" GATE_EVENT_ACTION=labeled GATE_EVENT_LABEL=approved GATE_EVENT_SENDER=owner GATE_EVENT_BASE=agent/chore/base
 want_rc "enforce, another base, signed off with a record and the owner's label" "$c" 1
 check "another base, signed off: the sign-off is dropped" grep -qx 'DELETE repos/o/r/issues/7/labels/approved' "$c/log"
 c=$(new_case); plain_pr "$c"
@@ -856,6 +872,11 @@ check_not "workflow: prepare and finish have no model token in their environment
 check "workflow: prepare calls run prepare" grep -qxF '        run: .github/agent-gate/run prepare' "$tmp/step-prepare"
 check "workflow: finish calls run finish" grep -qxF '        run: .github/agent-gate/run finish' "$tmp/step-gate"
 check "workflow: prepare and finish share the state folder" bash -c 'grep -qxF "          GATE_STATE: \${{ runner.temp }}/agent-gate" "$1" && grep -qxF "          GATE_STATE: \${{ runner.temp }}/agent-gate" "$2"' _ "$tmp/step-prepare" "$tmp/step-gate"
+for j in dev default; do
+  for id in prepare gate; do
+    check "workflow, $j: the $id step gets the event's base" bash -c 'grep -qxF "          GATE_EVENT_BASE: \${{ github.event.pull_request.base.ref }}" <<<"$1"' _ "$(step_of "$tmp/job-$j" "$id")"
+  done
+done
 check "workflow: finish gets what prepare asked, as a step output" grep -qxF "          GATE_CLASSIFY_ASKED: \${{ steps.prepare.outputs.classify }}" "$tmp/step-gate"
 for v in OUTCOME:outcome OUTPUT:outputs.structured_output LOG:outputs.execution_file; do
   check "workflow: finish gets GATE_CLASSIFIER_${v%%:*}" grep -qxF "          GATE_CLASSIFIER_${v%%:*}: \${{ steps.classify.${v#*:} }}" "$tmp/step-gate"

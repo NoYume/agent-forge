@@ -570,7 +570,7 @@ echo "$((sn - sfail)) of $sn summary input checks pass"
 
 # gather and apply, against a stub gh (apply-cases/bin/gh) that answers from apply-cases/api and
 # logs its calls. Nothing here talks to GitHub.
-unset GATE_EVENT_ACTION GATE_EVENT_LABEL GATE_EVENT_SENDER GATE_REPO_OWNER PR_HEAD_SHA AGENT_AUTOMERGE
+unset GATE_EVENT_ACTION GATE_EVENT_LABEL GATE_EVENT_SENDER GATE_EVENT_BASE GATE_REPO_OWNER PR_HEAD_SHA AGENT_AUTOMERGE GITHUB_ACTIONS
 gather=$(dirname "$gate")/gather
 apply=$(dirname "$gate")/apply
 fx=$here/apply-cases
