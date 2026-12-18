@@ -442,7 +442,7 @@ jq -c -n --arg long "line one"$'\r\n'"bell"$'\a'"x"$'\n'"$body_5000" \
 sinput "$tmp/s-two.json" >"$tmp/s-two.md" 2>/dev/null || true
 sn=$((sn + 1)); [[ $(sed -n 1p "$tmp/s-two.md") == '### PR #7: First `title` second' ]] || sbad "the first heading line is not '### PR #<number>: <title>' with the title on one line"
 sn=$((sn + 1)); [[ $(sed -n '2,3p' "$tmp/s-two.md") == $'> line one\n> bell x' ]] || sbad "a CR or a bell is not blanked, or the line breaks are not kept, or a line has no '> ' prefix: $(sed -n '2,3p' "$tmp/s-two.md" | od -c | head -3)"
-sn=$((sn + 1)); [[ $(sed -n 4p "$tmp/s-two.md") == "> $(printf 'a%.0s' $(seq 1 3984)) [cut]" ]] || sbad "a 5,000-character body is not cut so the whole description is 4,000 characters, then ' [cut]'"
+sn=$((sn + 1)); [[ $(sed -n 4p "$tmp/s-two.md") == "> $body_5000" ]] || sbad "a 5,000-character body in a release of two PRs, under the cap of 12,000, is not kept whole"
 sn=$((sn + 1)); [[ $(sed -n '5,7p' "$tmp/s-two.md") == $'\n### PR #8: No body\n(no description)' ]] || sbad "the blocks are not separated by one blank line, or a null body is not '(no description)'"
 sn=$((sn + 1)); [[ $(wc -l <"$tmp/s-two.md" | tr -d ' ') -eq 7 ]] || sbad "two records do not give exactly two blocks"
 # A CRLF body reads the same as an LF body, and a blank body counts as no body.
@@ -450,15 +450,34 @@ jq -c -n '[{number: 1, title: "t", body: "a\r\n\r\nb\r\n"}, {number: 2, title: "
 sinput "$tmp/s-crlf.json" >"$tmp/s-crlf.md" 2>/dev/null || true
 sn=$((sn + 1)); [[ $(sed -n '2,4p' "$tmp/s-crlf.md") == $'> a\n>\n> b' ]] || sbad "a CRLF body does not read as the same lines with no extra blank lines, or an empty line is not '>' alone"
 sn=$((sn + 1)); [[ $(grep -c '^(no description)$' "$tmp/s-crlf.md") -eq 2 ]] || sbad "a blank or empty body is not '(no description)'"
-# The cap is 4,000 for up to 30 PRs, and 120000 divided by the count, rounded down, above that.
-mkrecords() { jq -c -n --argjson n "$1" --arg b "$body_5000" '[range(1; $n + 1) | {number: ., title: "t", body: $b}]'; }
-for n in 30 31 100 400; do
+# The cap is 120000 divided by the count, rounded down, held between 400 and 12,000. A longer body keeps
+# its first cap - cap/3 characters, a line saying how many were left out, then its last cap/3.
+body_20000=$(head -c 20000 /dev/zero | tr '\0' a)
+mkrecords() { jq -c -n --argjson n "$1" --arg b "$body_20000" '[range(1; $n + 1) | {number: ., title: "t", body: $b}]'; }
+for nc in 10:12000 30:4000 31:3870 300:400 301:400; do
+  n=${nc%:*} want=${nc#*:}
   sn=$((sn + 1))
-  want=$(( n <= 30 ? 4000 : 120000 / n )); (( want >= 400 )) || want=400
-  got=$(mkrecords "$n" | jq -r -L "$gdir" -f "$gdir/summary-input.jq" 2>/dev/null | awk -v w="$want" 'length($0) > 0 && !/^###/ && !/^\(no/ { if (length($0) != w + 8 || substr($0, w + 3) != " [cut]") bad++; seen++ } END { print (seen == '"$n"' && !bad) ? "ok" : "seen " seen " bad " bad }') || got=error
-  [[ $got == ok ]] || sbad "$n records with 5,000-character bodies are not each cut at $want: $got"
+  got=$(mkrecords "$n" | jq -r -L "$gdir" -f "$gdir/summary-input.jq" 2>/dev/null | awk -v cap="$want" -v n="$n" '
+    /^### PR #/ { k = 0; blocks++; next }
+    /^$/ { next }
+    { k++
+      if (k == 1 && length($0) != 2 + cap - int(cap / 3)) bad++
+      if (k == 2 && $0 != "> [cut: " (20000 - cap) " characters]") bad++
+      if (k == 3 && length($0) != 2 + int(cap / 3)) bad++
+      if (k > 3) bad++ }
+    END { print (blocks == n && !bad) ? "ok" : "blocks " blocks " bad " bad }') || got=error
+  [[ $got == ok ]] || sbad "$n records with 20,000-character bodies are not each cut to a cap of $want, as its first $((want - want / 3)), a cut line and its last $((want / 3)): $got"
 done
-sn=$((sn + 1)); [[ $(mkrecords 31 | jq -r -L "$gdir" -f "$gdir/summary-input.jq" 2>/dev/null | sed -n 2p | wc -c | tr -d ' ') -eq 3879 ]] || sbad "31 records are not cut at 3,870 characters ('> ' and 3,870 and ' [cut]' and a line feed)"
+# A long body keeps its end: a word in its last 100 characters is there, the cut line gives the count, and
+# every line under the heading still starts with ">".
+marker_body=$(printf 'word word word\n%.0s' $(seq 1 1330); printf 'MARKERWORD%s' "$(printf 'z%.0s' $(seq 1 40))")
+jq -c -n --arg b "$marker_body" '[{number: 1, title: "t", body: $b}]' >"$tmp/s-end.json"
+sinput "$tmp/s-end.json" >"$tmp/s-end.md" 2>/dev/null || true
+sn=$((sn + 1)); [[ ${#marker_body} -eq 20000 ]] || sbad "the marker body is ${#marker_body} characters, want 20,000"
+sn=$((sn + 1)); grep -qF MARKERWORD "$tmp/s-end.md" || sbad "a word in the last 100 characters of a 20,000-character body is lost"
+sn=$((sn + 1)); grep -qxF '> [cut: 8000 characters]' "$tmp/s-end.md" || sbad "a 20,000-character body in a release of one PR has no line '> [cut: 8000 characters]'"
+sn=$((sn + 1)); [[ $(sed 1d "$tmp/s-end.md" | grep -vc '^>' || true) -eq 0 && $(wc -l <"$tmp/s-end.md" | tr -d ' ') -gt 3 ]] || sbad "a line of a cut description does not start with '>'"
+sn=$((sn + 1)); ! grep -q '\[cut\]$' "$tmp/s-end.md" || sbad "a cut description still ends a line with ' [cut]'"
 # A description line never starts at column 0, so a line that imitates a block heading is not one.
 jq -c -n '[{number: 1, title: "t", body: "a\n### PR #99: fake\n\n### PR #1: fake"}, {number: 2, title: "t", body: "### PR #99: fake"}, {number: 3, title: "t", body: null}]' >"$tmp/s-forge.json"
 sinput "$tmp/s-forge.json" >"$tmp/s-forge.md" 2>/dev/null || true
@@ -470,9 +489,11 @@ jq -c -n '[{number: 1, title: "t", body: "\u200b"}, {number: 2, title: "t", body
 sinput "$tmp/s-zw.json" >"$tmp/s-zw.md" 2>/dev/null || true
 sn=$((sn + 1)); [[ $(grep -c '^(no description)$' "$tmp/s-zw.md") -eq 2 ]] || sbad "a body of only zero-width characters and whitespace is not '(no description)'"
 sn=$((sn + 1)); [[ $(grep -c '^> ' "$tmp/s-zw.md") -eq 1 ]] || sbad "a body with a visible character after a zero-width one is not kept"
-# A body at the cap is not cut.
-sn=$((sn + 1)); got=$(jq -c -n --arg b "$(printf 'b%.0s' $(seq 1 4000))" '[{number: 1, title: "t", body: $b}]' | jq -r -L "$gdir" -f "$gdir/summary-input.jq" 2>/dev/null | sed -n 2p | wc -c | tr -d ' ')
-(( got == 4003 )) || sbad "a body of exactly 4,000 characters is cut or changed: line is $got bytes with its line feed"
+# A body at the cap is not cut, and one a character longer is.
+sn=$((sn + 1)); got=$(jq -c -n --arg b "$(head -c 12000 /dev/zero | tr '\0' b)" '[{number: 1, title: "t", body: $b}]' | jq -r -L "$gdir" -f "$gdir/summary-input.jq" 2>/dev/null | sed -n 2p | wc -c | tr -d ' ')
+(( got == 12003 )) || sbad "a body of exactly 12,000 characters in a release of one PR is cut or changed: line is $got bytes with its line feed"
+sn=$((sn + 1)); jq -c -n --arg b "$(head -c 12001 /dev/zero | tr '\0' b)" '[{number: 1, title: "t", body: $b}]' | jq -r -L "$gdir" -f "$gdir/summary-input.jq" 2>/dev/null | grep -qx '> \[cut: 1 characters\]' \
+  || sbad "a body of 12,001 characters in a release of one PR is not cut"
 sn=$((sn + 1)); [[ $(printf '[]' | jq -r -L "$gdir" -f "$gdir/summary-input.jq" 2>/dev/null) == '' ]] || sbad "no records give output"
 # classify --args with the summary's schema, and without a third argument.
 sn=$((sn + 1))
