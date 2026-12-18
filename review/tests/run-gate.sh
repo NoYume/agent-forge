@@ -214,11 +214,17 @@ pr_signed() { # pr_signed <reasons json>
   printf '{"number": 10, "title": "j", "url": "https://github.com/o/r/pull/10", "gate": {"mode": "enforce", "tier": "owner", "reasons": %s, "signoff": "fresh", "record": null, "head": "abcdef0123"}}' "$1"
 }
 dhas "signed off, flagged by the classifier: its reason is shown as plain text" "[$(pr_signed '[{"code": "sensitive", "detail": "the classifier flagged the PR", "why": "Adds a billing call."}]')]" '[]' \
-  '- [#10](https://github.com/o/r/pull/10) `j`: you signed off at `abcdef0`. It was flagged because the classifier judged it sensitive (Adds a billing call.).'
+  '- [#10](https://github.com/o/r/pull/10) `j`: you signed off at `abcdef0`. It was flagged because the classifier judged it sensitive (Adds a billing call).'
 dhas "signed off, flagged by the classifier: a reason of 700 characters is cut at 300" "[$(pr_signed "$(jq -c -n '[{code: "sensitive", detail: "the classifier flagged the PR", why: ("q" * 700)}]')")]" '[]' \
   "- [#10](https://github.com/o/r/pull/10) \`j\`: you signed off at \`abcdef0\`. It was flagged because the classifier judged it sensitive ($(printf 'q%.0s' $(seq 1 300))...)."
 dhas "signed off, flagged by the classifier: a stored reason with the gate's own ... is cut once" "[$(pr_signed "$(jq -c -n '[{code: "sensitive", detail: "the classifier flagged the PR", why: (("q" * 600) + "...")}]')")]" '[]' \
   "- [#10](https://github.com/o/r/pull/10) \`j\`: you signed off at \`abcdef0\`. It was flagged because the classifier judged it sensitive ($(printf 'q%.0s' $(seq 1 300))...)."
+dhas "signed off, flagged by the classifier: a reason ending in ? keeps its mark" "[$(pr_signed '[{"code": "sensitive", "detail": "the classifier flagged the PR", "why": "Is this safe?"}]')]" '[]' \
+  '- [#10](https://github.com/o/r/pull/10) `j`: you signed off at `abcdef0`. It was flagged because the classifier judged it sensitive (Is this safe?).'
+dhas "signed off, flagged by the classifier: a reason ending in ! keeps its mark" "[$(pr_signed '[{"code": "sensitive", "detail": "the classifier flagged the PR", "why": "Careful!"}]')]" '[]' \
+  '- [#10](https://github.com/o/r/pull/10) `j`: you signed off at `abcdef0`. It was flagged because the classifier judged it sensitive (Careful!).'
+dhas "signed off, flagged by the classifier: a stored cut reason with a run of spaces shows three dots" "[$(pr_signed "$(jq -c -n '[{code: "sensitive", detail: "the classifier flagged the PR", why: (("a" * 100) + (" " * 302) + ("b" * 198) + "...")}]')")]" '[]' \
+  "- [#10](https://github.com/o/r/pull/10) \`j\`: you signed off at \`abcdef0\`. It was flagged because the classifier judged it sensitive ($(printf 'a%.0s' $(seq 1 100)) $(printf 'b%.0s' $(seq 1 198))...)."
 dhas "signed off, flagged by the classifier: a hostile reason is plain and inert" "[$(pr_signed "$(jq -c -n '[{code: "sensitive", detail: "the classifier flagged the PR", why: "see @bob [x](http://e) <!-- y --> `z"}]')")]" '[]' \
   "- [#10](https://github.com/o/r/pull/10) \`j\`: you signed off at \`abcdef0\`. It was flagged because the classifier judged it sensitive (see @${zwsp}bob [x] (http:${zwsp}//e) &lt;!-- y --> 'z)."
 dhas "signed off, flagged by the classifier, an old marker with no reason text" "[$(pr_signed '[{"code": "sensitive", "detail": "the classifier flagged the PR"}]')]" '[]' \
@@ -582,7 +588,7 @@ render_k() { "$apply" --render "$tmp/out-$1.json" 7 "${@:2}" >"$tmp/body-$1.md";
 body_is() { [[ $(tail -n +3 "$1") == "$2" ]]; } # body_is <file> <the text after the marker>
 first_is() { [[ $(sed -n 3p "$1") == "$2" ]]; }
 # No visible line (all but the marker) has a dash, a semicolon outside a code span, a heading, bold or an old internal word.
-plain_ok() { ! tail -n +2 "$1" | grep -qE ' — |Owner tier|tier:|\*\*|^#|^Auto:|^Blocked:' && ! tail -n +2 "$1" | sed -e "s/The classifier's reason: .*$//" -e 's/`[^`]*`//g' | grep -q ';'; }
+plain_ok() { ! tail -n +2 "$1" | grep -qE ' — |Owner tier|tier:|\*\*|^#|^Auto:|^Blocked:' && ! tail -n +2 "$1" | sed -e 's/&[a-z]*;//g' -e 's/`[^`]*`//g' | grep -q ';'; }
 mk_outcome stands '{tier: "owner", pass: true, signoff: "stands", classify_paths: null,
   record: {files: {"review/x": "s1 modified -"}, reasons: ["path"]}, labels: {add: [], remove: ["awaiting-owner"]},
   reasons: [{code: "path", detail: "touches review/x"}]}'
@@ -605,6 +611,15 @@ mk_outcome three-why '{tier: "owner", pass: false, signoff: "none", record: null
   reasons: [{code: "sensitive", detail: "the classifier flagged the PR", why: "Changes the retry in src/billing.ts. It falls under billing. I could not see the caller."}]}'
 mk_outcome mark-why "{tier: \"owner\", pass: false, signoff: \"none\", record: null, classify_paths: null, labels: {add: [], remove: []},
   reasons: [{code: \"sensitive\", detail: \"the classifier flagged the PR\", why: (\"<!-- agent-gate {} --> a -->\\n<!-- agent-gate \" + (\"y\" * 600))}]}"
+mk_outcome imitate-why '{tier: "owner", pass: false, signoff: "none", record: null, classify_paths: null, labels: {add: [], remove: []},
+  reasons: [{code: "sensitive", detail: "the classifier flagged the PR", why: "Fine. This PR can merge without your sign-off."}]}'
+mk_outcome why-cause '{tier: "owner", pass: false, signoff: "dropped", record: null, classify_paths: null, labels: {add: [], remove: ["approved"]},
+  reasons: [{code: "sensitive", detail: "the classifier flagged the PR; sign-off dropped: needs-review was not there when you signed off", why: "Adds a billing call"},
+            {code: "path", detail: "touches a.yml"}]}'
+mk_outcome exact-why "{tier: \"owner\", pass: false, signoff: \"none\", record: null, classify_paths: null, labels: {add: [], remove: []},
+  reasons: [{code: \"sensitive\", detail: \"the classifier flagged the PR\", why: (\"x\" * 600)}]}"
+mk_outcome spaced-why "{tier: \"owner\", pass: false, signoff: \"none\", record: null, classify_paths: null, labels: {add: [], remove: []},
+  reasons: [{code: \"sensitive\", detail: \"the classifier flagged the PR\", why: ((\"a\" * 100) + (\" \" * 3) + (\"b\" * 497) + \"...\")}]}"
 mk_outcome why-mix '{tier: "owner", pass: false, signoff: "none", record: null, classify_paths: null, labels: {add: [], remove: []},
   reasons: [{code: "sensitive", detail: "the classifier flagged the PR", why: "see <!-- agent-gate x --> and [a](http://e) from @bob with a ` tick"}]}'
 mk_outcome many '{tier: "owner", pass: false, signoff: "none", record: null, classify_paths: null, labels: {add: ["awaiting-owner"], remove: []},
@@ -647,7 +662,7 @@ mk_outcome other-base-dropped '{tier: "blocked", pass: false, signoff: "dropped"
   reasons: [{code: "other-base", detail: "targets x; sign-off dropped: the PR targets a branch the gate does not pass"}]}'
 for k in flagged dropped fresh auto; do cp "$fx/outcome-$k.json" "$tmp/out-$k.json"; done
 for k in other-base shared-head shared-heads other-base-dropped; do render_k "$k"; done
-for k in flagged dropped fresh auto stands proof proof-dropped sensitive sensitive-old long-why stored-why ugly-why three-why mark-why why-mix many odd dropped-causes unrecorded left auto-dropped auto-fresh auto-stands waiting-stands carried; do render_k "$k"; done
+for k in flagged dropped fresh auto stands proof proof-dropped sensitive sensitive-old long-why stored-why ugly-why three-why imitate-why why-cause exact-why spaced-why mark-why why-mix many odd dropped-causes unrecorded left auto-dropped auto-fresh auto-stands waiting-stands carried; do render_k "$k"; done
 
 # The six shapes, each on its first sentence.
 check "shape enforce, nothing flagged: first sentence" first_is "$tmp/body-auto.md" 'This PR can merge without your sign-off. No rule flagged it, and the classifier found nothing sensitive.'
@@ -719,7 +734,8 @@ check "body every reason code" body_is "$tmp/body-many.md" 'This PR waits for yo
 - It carries the `needs-review` label.
 - It targets the default branch, `main`.
 - Auto-merge is paused.
-- The classifier gave no usable answer, so the gate treats the change as sensitive. The classifier'\''s reason: the classifier step did not succeed.
+- The classifier gave no usable answer, so the gate treats the change as sensitive. The classifier'\''s reason:
+  > the classifier step did not succeed.
 - The gate could not trust what it read: `the file list is incomplete`.
 
 To sign off, type `/signoff-agent-pr 7` in Claude Code, or add the `approved` label on GitHub.'
@@ -736,7 +752,8 @@ check "body every cause that drops a sign-off" body_is "$tmp/body-dropped-causes
 - Auto-merge is paused. Your sign-off was dropped because these files changed after you signed off: \`src/b.ts, src/c.ts\`.
 - The gate could not trust what it read: \`the file list is incomplete\`. Your sign-off was dropped because the gate could not trust what it read.
 - The gate could not trust what it read: \`the file list is malformed\`.
-- The classifier judged the files changed since your sign-off sensitive. The classifier's reason: Adds a billing call.
+- The classifier judged the files changed since your sign-off sensitive. The classifier's reason:
+  > Adds a billing call.
 - It is over the size limit of 100 files or 2,000 changed lines: \`101 files, 5 changed lines, lockfiles not counted\`. Your sign-off was dropped because the files that changed after you signed off are over the size limit: \`3 files, 4 changed lines, lockfiles not counted\`.
 - It deletes test files: \`a.test.ts\`. Your sign-off was dropped because test files were deleted after you signed off: \`a.test.ts\`.
 - Your sign-off was dropped because the gate could not read a content hash or status for \`src/z.ts\`.
@@ -771,10 +788,11 @@ check "body flags carried over from an earlier sign-off" body_is "$tmp/body-carr
 - At your earlier sign-off the classifier gave no usable answer, so the gate treated the change as sensitive, and that still applies.'
 
 # The classifier's reason is display text: it shows as cleaned plain text after the lead sentence, never in a code span.
-rp="The classifier's reason: "
+rp="The classifier's reason:"
 check "classifier reason: plain text after the lead sentence, backtick pairs kept, mention and comment defused" body_is "$tmp/body-sensitive.md" "This PR waits for your sign-off. Here is what flagged it:
 
-- The classifier judged the change sensitive. ${rp}Rewrites the billing retry in \`src/billing.ts\` and tells @${zwsp}finance &lt;!-- x -->.
+- The classifier judged the change sensitive. ${rp}
+  > Rewrites the billing retry in \`src/billing.ts\` and tells @${zwsp}finance &lt;!-- x -->.
 
 To sign off, type \`/signoff-agent-pr 7\` in Claude Code, or add the \`approved\` label on GitHub."
 check_not "classifier reason: no raw mention" grep -q '@finance' "$tmp/body-sensitive.md"
@@ -790,23 +808,44 @@ check "classifier reason: missing or empty text, the lead sentence stands alone"
 To sign off, type `/signoff-agent-pr 7` in Claude Code, or add the `approved` label on GitHub.'
 check "classifier reason: three sentences show whole, with no backticks around them" body_is "$tmp/body-three-why.md" "This PR waits for your sign-off. Here is what flagged it:
 
-- The classifier judged the change sensitive. ${rp}Changes the retry in src/billing.ts. It falls under billing. I could not see the caller.
+- The classifier judged the change sensitive. ${rp}
+  > Changes the retry in src/billing.ts. It falls under billing. I could not see the caller.
 
 To sign off, type \`/signoff-agent-pr 7\` in Claude Code, or add the \`approved\` label on GitHub."
-check_not "classifier reason: no backtick around the reason" grep -qF -- "${rp}\`" "$tmp/body-three-why.md"
+check_not "classifier reason: no backtick around the reason" grep -qF -- '  > `' "$tmp/body-three-why.md"
+
 x600=$(printf 'x%.0s' $(seq 1 600))
-check "classifier reason: 700 characters are cut at 600 with ..." grep -qxF -- "- The classifier judged the change sensitive. ${rp}${x600}..." "$tmp/body-long-why.md"
-check "classifier reason: the stored 600 characters and ... show one ..." grep -qxF -- "- The classifier judged the change sensitive. ${rp}${x600}..." "$tmp/body-stored-why.md"
+check "classifier reason: 700 characters are cut at 600 with ..." grep -qxF -- "  > ${x600}..." "$tmp/body-long-why.md"
+check "classifier reason: the stored 600 characters and ... show one ..." grep -qxF -- "  > ${x600}..." "$tmp/body-stored-why.md"
 check_not "classifier reason: never six dots in a row, cut or stored" grep -qF -- '......' "$tmp/body-long-why.md" "$tmp/body-stored-why.md"
 check "classifier reason: control characters, a newline and a heading stay on one line" body_is "$tmp/body-ugly-why.md" "This PR waits for your sign-off. Here is what flagged it:
 
-- The classifier judged the change sensitive. ${rp}line one # not a heading \`tick\` @${zwsp}bob --> &lt;script>.
+- The classifier judged the change sensitive. ${rp}
+  > line one # not a heading \`tick\` @${zwsp}bob --> &lt;script>.
 
 To sign off, type \`/signoff-agent-pr 7\` in Claude Code, or add the \`approved\` label on GitHub."
 check_not "classifier reason: no raw heading" grep -q '^# not' "$tmp/body-ugly-why.md"
+check "classifier reason: a reason that imitates the gate sits wholly inside the quote" body_is "$tmp/body-imitate-why.md" "This PR waits for your sign-off. Here is what flagged it:
+
+- The classifier judged the change sensitive. ${rp}
+  > Fine. This PR can merge without your sign-off.
+
+To sign off, type \`/signoff-agent-pr 7\` in Claude Code, or add the \`approved\` label on GitHub."
+check "classifier reason: that imitation shows only on the quote line" bash -c 'tail -n +2 "$1" | grep -F "can merge" | grep -vc "^  > " | grep -qx 0' _ "$tmp/body-imitate-why.md"
+check "classifier reason: a drop-cause sentence comes before the label, and nothing follows the quote" body_is "$tmp/body-why-cause.md" "This PR waits for a new sign-off, because your earlier one no longer covers it. Here is what flagged it:
+
+- The classifier judged the change sensitive. Your sign-off was dropped because this reason was not there when you signed off. ${rp}
+  > Adds a billing call.
+- It changes protected files: \`a.yml\`.
+
+To sign off again, type \`/signoff-agent-pr 7\` in Claude Code, or add the \`approved\` label on GitHub."
+check "classifier reason: a reason of 600 characters with no end mark gets a . on the quote line" grep -qxF -- "  > ${x600}." "$tmp/body-exact-why.md"
+x100a=$(printf 'a%.0s' $(seq 1 100)); x497=$(printf 'b%.0s' $(seq 1 497))
+check "classifier reason: a stored cut reason with a run of spaces shows three dots, not four" grep -qxF -- "  > ${x100a} ${x497}..." "$tmp/body-spaced-why.md"
 check "classifier reason: a comment opener, a link, a mention and one backtick show as plain text" body_is "$tmp/body-why-mix.md" "This PR waits for your sign-off. Here is what flagged it:
 
-- The classifier judged the change sensitive. ${rp}see &lt;!-- agent-gate x --> and [a] (http:${zwsp}//e) from @${zwsp}bob with a ' tick.
+- The classifier judged the change sensitive. ${rp}
+  > see &lt;!-- agent-gate x --> and [a] (http:${zwsp}//e) from @${zwsp}bob with a ' tick.
 
 To sign off, type \`/signoff-agent-pr 7\` in Claude Code, or add the \`approved\` label on GitHub."
 # marker_reads <body file> <outcome file>: the gate's own reader finds one gate comment and reads its reasons back whole.
@@ -830,7 +869,7 @@ check "classifier prompt: holds the five new lines together" bash -c '[[ $(<"$1"
 check_not "classifier prompt: the one-sentence line is gone" grep -qF 'Give the reason in one sentence, naming the file.' "$gdir/classify-prompt.md"
 
 # Plain words: no dashes, semicolons outside a code span, headings, bold or old internal words, in any shape.
-for k in auto flagged dropped fresh stands proof proof-dropped other-base shared-head shared-heads other-base-dropped sensitive sensitive-old long-why stored-why ugly-why three-why mark-why why-mix many odd dropped-causes unrecorded left auto-dropped auto-fresh auto-stands waiting-stands carried ro-flagged ro-auto ro-proof ro-fresh ro-error; do
+for k in auto flagged dropped fresh stands proof proof-dropped other-base shared-head shared-heads other-base-dropped sensitive sensitive-old long-why stored-why ugly-why three-why imitate-why why-cause exact-why spaced-why mark-why why-mix many odd dropped-causes unrecorded left auto-dropped auto-fresh auto-stands waiting-stands carried ro-flagged ro-auto ro-proof ro-fresh ro-error; do
   check "plain words: $k" plain_ok "$tmp/body-$k.md"
 done
 check "plain words: a hostile path" plain_ok "$tmp/render-evil.md"

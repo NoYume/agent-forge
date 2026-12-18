@@ -108,8 +108,15 @@ def detail_parts:
     else ($d | split("; sign-off dropped: ")) as $p | {base: ($p[0] // ""), causes: $p[1:]} end;
 
 # The classifier's text as plain words, cut at $max characters, or "" when there is none. It is run once,
-# where the text is shown: prose does not give the same text back when it is run twice.
-def why_text($max): (.why | if type == "string" then prose($max) else "" end);
+# where the text is shown: prose does not give the same text back when it is run twice. A text that
+# gate.jq cut ends in "...". That is set aside while prose cleans the rest, then put back, so the
+# result ends in "..." once.
+def why_text($max):
+  (.why | if type == "string" then
+            if endswith("...") then
+              (.[:-3] | prose($max)) as $t | if $t == "" or ($t | endswith("...")) then $t else $t + "..." end
+            else prose($max) end
+          else "" end);
 
 def plain_name:
   tostring | {"path": "protected files", "size": "the size limit", "deleted-tests": "deleted tests",
@@ -130,10 +137,13 @@ def proof_sentence:
     "The `## Verification` section needs a `Level:` line that says \(ltrimstr("## Verification needs a Level: "))."
   else "The PR description has a proof problem: \(span)." end;
 
+# Whether the sentence for a reason is the lead of one that shows the classifier's own text.
+def shows_why($code; $text):
+  ($code == "sensitive" or $code == "classifier-failed") and ($text | startswith("carried over") | not);
+
 # The sentences for the reason itself, without any cause. $text is the detail to word.
-def core_sentences($code; $text; $why):
-  def with_why($lead):
-    $lead + "." + (if $why == "" then "" else " The classifier's reason: \($why)" + (if $why | test("[.!?]$") then "" else "." end) end);
+def core_sentences($code; $text):
+  def with_why($lead): $lead + ".";
   if $code == "path" and ($text | startswith("touches ")) then
     ["It changes protected files: \($text | ltrimstr("touches ") | span)."]
   elif $code == "deleted-tests" and ($text | startswith("deletes ")) then
@@ -198,20 +208,24 @@ def cause_sentence($code):
     lead + "the classifier gave no usable answer for the files changed after you signed off."
   else lead + "of this: \(span)." end;
 
-# {base, causes}: the sentences for a reason, and the sentences for why a sign-off was dropped.
+# {base, quote, causes}: the sentences for a reason, the classifier's own text to quote under them (or ""),
+# and the sentences for why a sign-off was dropped.
 def reason_parts:
   (.code // "" | tostring) as $code
   | why_text(600) as $why
   | detail_parts as $p
-  | if $p.base == null then
+  | def quote($text): if $why != "" and shows_why($code; $text) then $why else "" end;
+    if $p.base == null then
       ($p.causes[0]) as $c
       | if ($code == "sensitive" or $code == "classifier-failed") and ($c | test("^(the classifier flagged|no usable classifier answer for) the files changed since sign-off"))
-        then {base: core_sentences($code; $c; $why), causes: []}
-        else {base: [$c | cause_sentence($code)], causes: []} end
-    else {base: core_sentences($code; $p.base; $why), causes: [$p.causes[] | cause_sentence($code)]} end;
+        then {base: core_sentences($code; $c), quote: quote($c), causes: []}
+        else {base: [$c | cause_sentence($code)], quote: "", causes: []} end
+    else {base: core_sentences($code; $p.base), quote: quote($p.base), causes: [$p.causes[] | cause_sentence($code)]} end;
 
 # The bullets of a list of reasons, one per sentence about the reason, with the causes on the last
-# bullet of their reason. A cause that was already said on an earlier bullet is not said again.
+# bullet of their reason. A cause that was already said on an earlier bullet is not said again. The
+# classifier's text comes last in its bullet: after a label, alone on a quoted line indented to the
+# bullet's text, so the quote holds that text and nothing the gate wrote. It ends in ".", "!" or "?".
 def reason_bullets:
   reduce .[] as $r ({seen: [], out: []};
     . as $acc
@@ -220,7 +234,11 @@ def reason_bullets:
     | (if ($p.base | length) == 0 then ["The gate flagged this PR."] else $p.base end) as $b
     | .seen += $fresh
     | .out += [range(0; $b | length) as $i
-               | $b[$i] + (if $i == ($b | length) - 1 and ($fresh | length) > 0 then " " + ($fresh | join(" ")) else "" end)])
+               | $b[$i]
+                 + (if $i == ($b | length) - 1 and ($fresh | length) > 0 then " " + ($fresh | join(" ")) else "" end)
+                 + (if $i == ($b | length) - 1 and $p.quote != ""
+                    then " The classifier's reason:\n  > " + $p.quote + (if $p.quote | test("[.!?]$") then "" else "." end)
+                    else "" end)])
   | .out;
 
 # A reason as a clause for the digest: "it changes protected files (`a, b`)".
@@ -229,7 +247,7 @@ def reason_clause:
   | why_text(300) as $why
   | (detail_parts.base // "") as $d
   | def item($x): if $x == "" then "" else " (\($x | span))" end;
-    def text_item: if $why == "" then "" else " (\($why))" end;
+    def text_item: if $why == "" then "" else " (\($why | if endswith(".") and (endswith("...") | not) then .[:-1] else . end))" end;
     if $code == "path" then "it changes protected files" + item($d | ltrimstr("touches "))
     elif $code == "deleted-tests" then "it deletes test files" + item($d | ltrimstr("deletes "))
     elif $code == "size" then "it is over the size limit" + item($d | sub(" without lockfiles$"; ", lockfiles not counted"))
