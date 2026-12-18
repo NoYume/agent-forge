@@ -232,6 +232,13 @@ def signed($block; $bad; $fixed):
       | {signoff: "fresh", causes: [], reasons: $reasons,
          classify_paths: (if $ask then ($f | file_paths) else null end),
          record: {files: ($f | file_prints), reasons: ($reasons | codes | unique)}}
+    elif (($f.signoff.files | keys) - ($f | file_paths) | length) > 0 then
+      # A signed file is no longer a path of the PR, so it left the PR; a rename counts as leaving.
+      # The PR is judged as if unlabelled; the drop adds no flag of its own.
+      (($f.signoff.files | keys) - ($f | file_paths)) as $gone
+      | $f | unsigned($block; $fixed)
+      | .signoff = "dropped"
+      | .reasons |= map(.detail += "; sign-off dropped: \($gone | join(", ")) left the PR after you signed off")
     else
       $f.signoff as $r
       | ($f | delta($r)) as $d

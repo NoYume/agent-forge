@@ -484,6 +484,23 @@ STUB_CLAUDE=yes run_flow "$c"
 want_rc "enforce, sign-off dropped by the classifier" "$c" 1
 check "sign-off dropped: approved is removed" grep -qx 'DELETE repos/o/r/issues/7/labels/approved' "$c/log"
 check "sign-off dropped: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
+# A signed file that left the PR drops the sign-off: the whole PR goes to the model, as with no sign-off.
+sign_record_gone() { sign_record "$1"; jq '.record.files["src/gone.ts"] = "g1 modified -"' "$1/marker.json" >"$1/m2.json"
+  printf '<!-- agent-gate %s -->\n\nOwner signed off.\n' "$(jq -c . "$1/m2.json")" >"$1/cm.md"
+  jq -n --rawfile b "$1/cm.md" '[{id: 5, user: {login: "github-actions[bot]"}, body: $b}]' >"$1/comments.json"; }
+c=$(new_case); sign_record_gone "$c"
+STUB_CLAUDE=no run_flow "$c"
+want_rc "enforce, a signed file left the PR, the rest is fine" "$c" 0
+check "file left: the model was asked about the whole PR" test "$(count_blocks "$c/claude.in")" -eq 3
+check "file left: approved is removed" grep -qx 'DELETE repos/o/r/issues/7/labels/approved' "$c/log"
+check "file left: the label did not count" grep -qxF 'The `approved` label did not count as a sign-off, and the gate removed it.' <(comment_text "$c")
+check "file left: the marker has no record" jq -e '.signoff == "dropped" and .record == null' <(comment_text "$c" | marker_of)
+c=$(new_case); sign_record_gone "$c"
+STUB_CLAUDE=yes run_flow "$c"
+want_rc "enforce, a signed file left the PR, the classifier flags the rest" "$c" 1
+check "file left, flagged: approved is removed" grep -qx 'DELETE repos/o/r/issues/7/labels/approved' "$c/log"
+check "file left, flagged: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
+check "file left, flagged: the comment names the file" grep -qF 'Your sign-off was dropped because these files left the PR after you signed off: `src/gone.ts`.' <(comment_text "$c")
 
 # Another base, or another open PR with the same head: blocked, no model call, and no sign-off clears it.
 c=$(new_case); plain_pr "$c"
@@ -773,6 +790,9 @@ step_of() { # step_of <id>: the lines of the step with that id, up to the next s
 }
 step_of classify >"$tmp/step-classify"; step_of prepare >"$tmp/step-prepare"; step_of gate >"$tmp/step-gate"
 for f in classify prepare gate; do check "workflow: the $f step is there" test -s "$tmp/step-$f"; done
+check "workflow: the job is risk-gate, named after the PR's base branch" bash -c '
+  [[ $(awk "/^  risk-gate:\$/ {hit = 1; next} hit && /^    name: / {print; exit} hit && /^    steps:/ {exit}" "$1") == "    name: risk-gate (\${{ github.event.pull_request.base.ref }})" ]]' _ "$wf"
+check "workflow: the job has one name line" test "$(grep -c '^    name: ' "$wf")" -eq 1
 check "workflow: the classifier is the base action, pinned to a 40 character commit" grep -Eq '^        uses: anthropics/claude-code-action/base-action@[0-9a-f]{40}( #.*)?$' "$tmp/step-classify"
 check "workflow: the pin is the one the owner chose" grep -qxF '        uses: anthropics/claude-code-action/base-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298' "$tmp/step-classify"
 check "workflow: the classifier step can't fail the job" grep -qx '        continue-on-error: true' "$tmp/step-classify"

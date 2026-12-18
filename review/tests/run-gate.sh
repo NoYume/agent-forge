@@ -394,6 +394,9 @@ mk_outcome dropped-causes '{tier: "owner", pass: false, signoff: "dropped", reco
 mk_outcome unrecorded '{tier: "owner", pass: false, signoff: "dropped", record: null, classify_paths: null, labels: {add: ["awaiting-owner"], remove: ["approved"]},
   reasons: [{code: "path", detail: "touches a.yml; sign-off dropped: signed off before the gate could record it; add the label again"},
             {code: "size", detail: "101 files, 5 changed lines without lockfiles; sign-off dropped: signed off before the gate could record it; add the label again"}]}'
+mk_outcome left '{tier: "owner", pass: false, signoff: "dropped", record: null, classify_paths: null, labels: {add: ["awaiting-owner"], remove: ["approved"]},
+  reasons: [{code: "path", detail: "touches a.yml; sign-off dropped: src/b.ts, src/c.ts left the PR after you signed off"},
+            {code: "size", detail: "101 files, 5 changed lines without lockfiles; sign-off dropped: src/b.ts, src/c.ts left the PR after you signed off"}]}'
 mk_outcome auto-dropped '{tier: "auto", pass: true, reasons: [], signoff: "dropped", record: null, classify_paths: null, labels: {add: [], remove: ["awaiting-owner", "approved"]}}'
 mk_outcome auto-fresh '{tier: "auto", pass: true, reasons: [], signoff: "fresh", record: {files: {}, reasons: []}, classify_paths: null, labels: {add: [], remove: ["awaiting-owner"]}}'
 mk_outcome auto-stands '{tier: "auto", pass: true, reasons: [], signoff: "stands", record: {files: {}, reasons: []}, classify_paths: null, labels: {add: [], remove: ["awaiting-owner"]}}'
@@ -411,7 +414,7 @@ mk_outcome other-base-dropped '{tier: "blocked", pass: false, signoff: "dropped"
   reasons: [{code: "other-base", detail: "targets x; sign-off dropped: the PR targets a branch the gate does not pass"}]}'
 for k in flagged dropped fresh auto; do cp "$fx/outcome-$k.json" "$tmp/out-$k.json"; done
 for k in other-base shared-head shared-heads other-base-dropped; do render_k "$k"; done
-for k in flagged dropped fresh auto stands proof proof-dropped sensitive sensitive-old long-why ugly-why many odd dropped-causes unrecorded auto-dropped auto-fresh auto-stands waiting-stands carried; do render_k "$k"; done
+for k in flagged dropped fresh auto stands proof proof-dropped sensitive sensitive-old long-why ugly-why many odd dropped-causes unrecorded left auto-dropped auto-fresh auto-stands waiting-stands carried; do render_k "$k"; done
 
 # The six shapes, each on its first sentence.
 check "shape enforce, nothing flagged: first sentence" first_is "$tmp/body-auto.md" 'This PR can merge without your sign-off. No rule flagged it, and the classifier found nothing sensitive.'
@@ -513,6 +516,12 @@ check "body a sign-off made before the gate could record it: said once" body_is 
 - It is over the size limit of 100 files or 2,000 changed lines: \`101 files, 5 changed lines, lockfiles not counted\`.
 
 To sign off again, type \`/signoff-agent-pr 7\` in Claude Code, or add the \`approved\` label on GitHub."
+check "body a signed file left the PR: said once" body_is "$tmp/body-left.md" "This PR waits for a new sign-off, because your earlier one no longer covers it. Here is what flagged it:
+
+- It changes protected files: \`a.yml\`. Your sign-off was dropped because these files left the PR after you signed off: \`src/b.ts, src/c.ts\`.
+- It is over the size limit of 100 files or 2,000 changed lines: \`101 files, 5 changed lines, lockfiles not counted\`.
+
+To sign off again, type \`/signoff-agent-pr 7\` in Claude Code, or add the \`approved\` label on GitHub."
 check "body nothing flagged, the label did not count" body_is "$tmp/body-auto-dropped.md" 'This PR can merge without your sign-off. No rule flagged it, and the classifier found nothing sensitive.
 
 The `approved` label did not count as a sign-off, and the gate removed it.'
@@ -553,7 +562,7 @@ To sign off, type \`/signoff-agent-pr 7\` in Claude Code, or add the \`approved\
 check_not "classifier reason: no raw heading" grep -q '^# not' "$tmp/body-ugly-why.md"
 
 # Plain words: no dashes, semicolons outside a code span, headings, bold or old internal words, in any shape.
-for k in auto flagged dropped fresh stands proof proof-dropped other-base shared-head shared-heads other-base-dropped sensitive sensitive-old long-why ugly-why many odd dropped-causes unrecorded auto-dropped auto-fresh auto-stands waiting-stands carried ro-flagged ro-auto ro-proof ro-fresh ro-error; do
+for k in auto flagged dropped fresh stands proof proof-dropped other-base shared-head shared-heads other-base-dropped sensitive sensitive-old long-why ugly-why many odd dropped-causes unrecorded left auto-dropped auto-fresh auto-stands waiting-stands carried ro-flagged ro-auto ro-proof ro-fresh ro-error; do
   check "plain words: $k" plain_ok "$tmp/body-$k.md"
 done
 check "plain words: a hostile path" plain_ok "$tmp/render-evil.md"

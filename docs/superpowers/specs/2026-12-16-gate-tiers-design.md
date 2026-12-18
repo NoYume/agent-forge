@@ -35,7 +35,7 @@ He wants to trust the setup: a PR the gate doesn't flag merges on its own, wheth
 ## Constraints
 
 - Agents commit and open PRs as Daniel, with his GitHub credentials. Nothing on GitHub can tell his action from an agent's. The local guard (`review/git-guard.sh`) is what stops an agent adding `approved`, and that stays true here.
-- The gate must keep running from the base branch (`pull_request_target`) and must never run PR code, so a PR can't edit its own gate.
+- The gate must keep running from the default branch (`pull_request_target` runs the default branch's workflow, whatever branch the PR targets) and must never run PR code, so a PR can't edit its own gate.
 - agent-forge is bash and jq, checked by shellcheck and a case table in CI. The gate follows that.
 - Private repos get rulesets and auto-merge only once GitHub Pro is active (about 2026-12-18). Until then the gate can be built, tested and replayed, but not enforced on agent-forge.
 - Model calls in workflows use the subscription token already stored as `CLAUDE_CODE_OAUTH_TOKEN`.
@@ -155,7 +155,7 @@ When to switch each repo is his decision. I'd suggest once the replay has no row
 Left to the builder except where marked.
 
 - **The gate script** lives in `review/gate/` and is pure: PR facts in as JSON (files with status, line counts and content hashes; labels; base and default branch; body; `risk-paths`; classifier answer; the last sign-off record; mode and pause variables), outcome out as JSON (tier, reasons, whether a sign-off stands). The workflow gathers the facts with `gh api` and acts on the outcome. This split is decided; it is what makes the rules testable offline.
-- **Distribution.** `agent-repo-setup` copies the script into each repo under `.github/`, next to the workflows, and the gate workflow runs the base branch's copy. It also creates the `awaiting-owner` label. `.github/` is already a flagged path, so changing the gate always needs Daniel. agent-forge's CI checks that its own copies match the templates, as it does for the workflows now.
+- **Distribution.** `agent-repo-setup` copies the script into each repo under `.github/`, next to the workflows, and the gate workflow runs the default branch's copy. It also creates the `awaiting-owner` label. `.github/` is already a flagged path, so changing the gate always needs Daniel. agent-forge's CI checks that its own copies match the templates, as it does for the workflows now.
 - **Repos already set up.** `agent-repo-setup` skips files that exist, so it gains an update mode that opens a PR replacing the workflows, the gate script and nothing else. If a repo's copy differs from the template it was installed from, the PR body says so and lists the difference. The PR touches `.github/`, so Daniel signs it off. The website repo and agent-forge are updated this way first. My call.
 - **Tests.** A case table for the gate script, run in CI by the same pattern as `review/tests/run.sh`. It must cover every flag reason, the blocked outcomes, the sign-off carry-over rules, and these known PRs: the five website PRs held only for size (expected: auto) and agent-forge PR #1, 1,241 lines of notes (expected: auto, under the 2,000-line cap).
 - **Guard.** New deny rules for the sign-off script and the pause variable, each with cases in `review/tests/cases.tsv`. One existing false positive is fixed in passing: a read-only `gh` command that names both `needs-review` and `delete_branch_on_merge` is denied today.
