@@ -856,6 +856,8 @@ for j in dev default; do
   check "workflow, $j: the first step's script has no expression in it" bash -c 'test -s "$1" && ! grep -qF "\${{" "$1"' _ "$tmp/first-$j.sh"
   check_not "workflow, $j: the first step can fail the job" grep -q 'continue-on-error' "$tmp/first-$j"
   check_not "workflow, $j: no gate step runs after a failed step except finish" grep -qE 'always\(\)|failure\(\)' "$tmp/gate-steps-$j"
+  # Only the first step reads the base. A base test on a gate step could skip the gate on ubuntu-latest and leave the job green.
+  check_not "workflow, $j: no gate step has an if that reads the PR's base" grep -qE '^ +if:.*(base\.ref|default_branch)' "$tmp/gate-steps-$j"
   check "workflow, $j: only finish checks for a cancel, and it needs prepare's success" test "$(grep -c 'cancelled()' "$tmp/gate-steps-$j")" -eq 1
   check "workflow, $j: finish is the job's last step" test "$(grep -v '^ *$' "$tmp/job-$j" | tail -n 1)" = '        run: .github/agent-gate/run finish'
   check "workflow, $j: the classifier step comes between prepare and finish" test "$(grep '^        id: ' "$tmp/job-$j" | sed 's/.*id: //' | paste -sd, -)" = prepare,classify,gate
