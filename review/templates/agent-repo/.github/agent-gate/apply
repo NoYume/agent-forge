@@ -64,8 +64,8 @@ jq -e -s '
 jq -c '.' "$outcome_file" >"$tmp/outcome.json"
 
 # The comment: the marker on the first line, then text for a person. Paths and details are
-# PR-controlled, so they go in code spans (span, in common.jq) with line breaks, backticks and mentions removed. So is the
-# classifier's reason (a reason's "why"), which is display text only. common.jq words each reason. In the
+# PR-controlled, so they go in code spans (span, in common.jq) with line breaks, backticks and mentions removed. The
+# classifier's reason (a reason's "why") is display text only, and shows as plain text through prose. common.jq words each reason. In the
 # marker, "<", ">" and "@" are written as \u escapes: the JSON can't contain "-->" and still reads back the same.
 IFS= read -r -d '' render_jq <<'JQ' || true
 include "common";

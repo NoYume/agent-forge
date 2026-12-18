@@ -149,11 +149,13 @@ def block_cause: {"no-proof": "the PR has no proof", "other-base": "the PR targe
                   "shared-head": "another open PR has the same head commit"}[.] // "the PR is blocked";
 
 # The classifier's answer as a flag reason. Only a plain "no" leaves the PR unflagged. The classifier's
-# own sentence rides along in "why" (at most 300 characters) for the comment to show. It is display text:
-# no rule reads it, and the sign-off record never stores it.
+# own text rides along in "why" for the comment to show: its first 600 characters, then "..." when it was
+# longer. It is display text: no rule reads it, and the sign-off record never stores it.
 def classifier_reasons($what):
   (.classifier | if type == "object" then .answer else null end) as $a
-  | (.classifier | if type == "object" and (.reason | type) == "string" then .reason[:300] else "" end) as $why
+  | (.classifier | if type == "object" and (.reason | type) == "string"
+                    then .reason | if length > 600 then .[:600] + "..." else . end
+                    else "" end) as $why
   | def with_why: if $why == "" then . else . + {why: $why} end;
     if $a == "no" then []
     elif $a == "yes" then [reason("sensitive"; "the classifier flagged \($what)") | with_why]
