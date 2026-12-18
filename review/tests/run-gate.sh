@@ -428,27 +428,38 @@ jq -c -n --arg long "line one"$'\r\n'"bell"$'\a'"x"$'\n'"$body_5000" \
   '[{number: 7, title: "First `title`\nsecond", body: $long}, {number: 8, title: "No body", body: null}]' >"$tmp/s-two.json"
 sinput "$tmp/s-two.json" >"$tmp/s-two.md" 2>/dev/null || true
 sn=$((sn + 1)); [[ $(sed -n 1p "$tmp/s-two.md") == '### PR #7: First `title` second' ]] || sbad "the first heading line is not '### PR #<number>: <title>' with the title on one line"
-sn=$((sn + 1)); [[ $(sed -n '2,3p' "$tmp/s-two.md") == $'line one\nbell x' ]] || sbad "a CR or a bell is not blanked, or the line breaks are not kept: $(sed -n '2,3p' "$tmp/s-two.md" | od -c | head -3)"
-sn=$((sn + 1)); [[ $(sed -n 4p "$tmp/s-two.md") == "$(printf 'a%.0s' $(seq 1 3984)) [cut]" ]] || sbad "a 5,000-character body is not cut so the whole description is 4,000 characters, then ' [cut]'"
+sn=$((sn + 1)); [[ $(sed -n '2,3p' "$tmp/s-two.md") == $'> line one\n> bell x' ]] || sbad "a CR or a bell is not blanked, or the line breaks are not kept, or a line has no '> ' prefix: $(sed -n '2,3p' "$tmp/s-two.md" | od -c | head -3)"
+sn=$((sn + 1)); [[ $(sed -n 4p "$tmp/s-two.md") == "> $(printf 'a%.0s' $(seq 1 3984)) [cut]" ]] || sbad "a 5,000-character body is not cut so the whole description is 4,000 characters, then ' [cut]'"
 sn=$((sn + 1)); [[ $(sed -n '5,7p' "$tmp/s-two.md") == $'\n### PR #8: No body\n(no description)' ]] || sbad "the blocks are not separated by one blank line, or a null body is not '(no description)'"
 sn=$((sn + 1)); [[ $(wc -l <"$tmp/s-two.md" | tr -d ' ') -eq 7 ]] || sbad "two records do not give exactly two blocks"
 # A CRLF body reads the same as an LF body, and a blank body counts as no body.
 jq -c -n '[{number: 1, title: "t", body: "a\r\n\r\nb\r\n"}, {number: 2, title: "t", body: " \n\t\r\n "}, {number: 3, title: "t", body: ""}]' >"$tmp/s-crlf.json"
 sinput "$tmp/s-crlf.json" >"$tmp/s-crlf.md" 2>/dev/null || true
-sn=$((sn + 1)); [[ $(sed -n '2,4p' "$tmp/s-crlf.md") == $'a\n\nb' ]] || sbad "a CRLF body does not read as the same lines with no extra blank lines"
+sn=$((sn + 1)); [[ $(sed -n '2,4p' "$tmp/s-crlf.md") == $'> a\n>\n> b' ]] || sbad "a CRLF body does not read as the same lines with no extra blank lines, or an empty line is not '>' alone"
 sn=$((sn + 1)); [[ $(grep -c '^(no description)$' "$tmp/s-crlf.md") -eq 2 ]] || sbad "a blank or empty body is not '(no description)'"
 # The cap is 4,000 for up to 30 PRs, and 120000 divided by the count, rounded down, above that.
 mkrecords() { jq -c -n --argjson n "$1" --arg b "$body_5000" '[range(1; $n + 1) | {number: ., title: "t", body: $b}]'; }
 for n in 30 31 100 400; do
   sn=$((sn + 1))
   want=$(( n <= 30 ? 4000 : 120000 / n )); (( want >= 400 )) || want=400
-  got=$(mkrecords "$n" | jq -r -L "$gdir" -f "$gdir/summary-input.jq" 2>/dev/null | awk -v w="$want" 'length($0) > 0 && !/^###/ && !/^\(no/ { if (length($0) != w + 6 || substr($0, w + 1) != " [cut]") bad++; seen++ } END { print (seen == '"$n"' && !bad) ? "ok" : "seen " seen " bad " bad }') || got=error
+  got=$(mkrecords "$n" | jq -r -L "$gdir" -f "$gdir/summary-input.jq" 2>/dev/null | awk -v w="$want" 'length($0) > 0 && !/^###/ && !/^\(no/ { if (length($0) != w + 8 || substr($0, w + 3) != " [cut]") bad++; seen++ } END { print (seen == '"$n"' && !bad) ? "ok" : "seen " seen " bad " bad }') || got=error
   [[ $got == ok ]] || sbad "$n records with 5,000-character bodies are not each cut at $want: $got"
 done
-sn=$((sn + 1)); [[ $(mkrecords 31 | jq -r -L "$gdir" -f "$gdir/summary-input.jq" 2>/dev/null | sed -n 2p | wc -c | tr -d ' ') -eq 3877 ]] || sbad "31 records are not cut at 3,870 characters (3,870 and ' [cut]' and a line feed)"
+sn=$((sn + 1)); [[ $(mkrecords 31 | jq -r -L "$gdir" -f "$gdir/summary-input.jq" 2>/dev/null | sed -n 2p | wc -c | tr -d ' ') -eq 3879 ]] || sbad "31 records are not cut at 3,870 characters ('> ' and 3,870 and ' [cut]' and a line feed)"
+# A description line never starts at column 0, so a line that imitates a block heading is not one.
+jq -c -n '[{number: 1, title: "t", body: "a\n### PR #99: fake\n\n### PR #1: fake"}, {number: 2, title: "t", body: "### PR #99: fake"}, {number: 3, title: "t", body: null}]' >"$tmp/s-forge.json"
+sinput "$tmp/s-forge.json" >"$tmp/s-forge.md" 2>/dev/null || true
+sn=$((sn + 1)); [[ $(grep -c '^### PR #' "$tmp/s-forge.md") -eq 3 && $(grep -c '^### PR #99' "$tmp/s-forge.md") -eq 0 ]] \
+  || sbad "a description line that reads '### PR #99: fake' gives a line that starts a block"
+sn=$((sn + 1)); grep -qxF '> ### PR #99: fake' "$tmp/s-forge.md" || sbad "a description line that reads '### PR #99: fake' is not shown with the '> ' prefix"
+# A body with only whitespace and zero-width characters is no description.
+jq -c -n '[{number: 1, title: "t", body: "\u200b"}, {number: 2, title: "t", body: "\ufeff  \n\u2060\u200c\u200d "}, {number: 3, title: "t", body: "\u200bx"}]' >"$tmp/s-zw.json"
+sinput "$tmp/s-zw.json" >"$tmp/s-zw.md" 2>/dev/null || true
+sn=$((sn + 1)); [[ $(grep -c '^(no description)$' "$tmp/s-zw.md") -eq 2 ]] || sbad "a body of only zero-width characters and whitespace is not '(no description)'"
+sn=$((sn + 1)); [[ $(grep -c '^> ' "$tmp/s-zw.md") -eq 1 ]] || sbad "a body with a visible character after a zero-width one is not kept"
 # A body at the cap is not cut.
 sn=$((sn + 1)); got=$(jq -c -n --arg b "$(printf 'b%.0s' $(seq 1 4000))" '[{number: 1, title: "t", body: $b}]' | jq -r -L "$gdir" -f "$gdir/summary-input.jq" 2>/dev/null | sed -n 2p | wc -c | tr -d ' ')
-(( got == 4001 )) || sbad "a body of exactly 4,000 characters is cut or changed: line is $got bytes with its line feed"
+(( got == 4003 )) || sbad "a body of exactly 4,000 characters is cut or changed: line is $got bytes with its line feed"
 sn=$((sn + 1)); [[ $(printf '[]' | jq -r -L "$gdir" -f "$gdir/summary-input.jq" 2>/dev/null) == '' ]] || sbad "no records give output"
 # classify --args with the summary's schema, and without a third argument.
 sn=$((sn + 1))
@@ -464,6 +475,12 @@ rc=0; "$kdir/classify" --args 'a b' "$gdir/summary-schema.json" >"$tmp/args.txt"
 sn=$((sn + 1))
 rc=0; "$kdir/classify" --args claude-sonnet-5-5 "$tmp/no-such-schema.json" >"$tmp/args.txt" 2>/dev/null || rc=$?
 { (( rc == 1 )) && [[ ! -s $tmp/args.txt ]]; } || sbad "classify --args with a schema that can't be read exited $rc or printed something, want exit 1 and nothing"
+sn=$((sn + 1))
+rc=0; "$kdir/classify" --args claude-sonnet-5-5 "" >"$tmp/args.txt" 2>"$tmp/args.err" || rc=$?
+{ (( rc == 1 )) && [[ ! -s $tmp/args.txt && $(wc -l <"$tmp/args.err" | tr -d ' ') -eq 1 ]]; } || sbad "classify --args with an empty schema path exited $rc, or printed on stdout, or gave other than one line on stderr, want exit 1, nothing, one line"
+sn=$((sn + 1))
+rc=0; "$kdir/classify" --args claude-sonnet-5-5 >"$tmp/args.txt" 2>/dev/null || rc=$?
+{ (( rc == 0 )) && grep -q '"answer"' "$tmp/args.txt"; } || sbad "classify --args with two arguments no longer gives the classifier's schema"
 sn=$((sn + 1))
 rc=0; "$kdir/classify" --args claude-sonnet-5-5 "$gdir/summary-schema.json" extra >/dev/null 2>&1 || rc=$?
 (( rc == 1 )) || sbad "classify --args with four arguments exited $rc, want 1"

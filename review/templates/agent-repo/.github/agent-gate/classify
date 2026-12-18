@@ -48,6 +48,7 @@ if [[ ${1:-} == --args ]]; then
   [[ $# -eq 2 || $# -eq 3 ]] || { echo "usage: classify --args <model> [<schema file>]" >&2; exit 1; }
   command -v jq >/dev/null || { echo "classify: jq is not installed" >&2; exit 1; }
   model_ok "$2" || { echo "classify: the model name is not usable" >&2; exit 3; }
+  [[ $# -eq 2 || -n $3 ]] || { echo "classify: the schema file name is empty" >&2; exit 1; }
   build_flags "$2" ${3:+"$3"} || { echo "classify: can't read the schema" >&2; exit 1; }
   # Each flag as the action's parser reads it: bare when it is plain, in double quotes when it has only
   # a wildcard or the like, else in single quotes. A flag with a single quote can't be given.
