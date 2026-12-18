@@ -53,7 +53,7 @@ The tables in this folder were made with the local call, `agent-gate/classify`, 
 
 ## Proof
 
-No PR in these tables is newer than the proof rule, so none has the proof sections. Without a fix every row would come out `blocked` with `no-proof`. So the replay judges each PR as if proof were present: it runs the gate on the real body, and if that gives `no-proof` it runs it again with a stock proof body. The `proof` column says which case it was. `no` is expected on every row.
+A PR older than the proof rule has no proof sections, and its row would come out `blocked` with `no-proof`. So the replay judges each PR as if proof were present: it runs the gate on the real body, and if that gives `no-proof` it runs it again with a stock proof body. The `proof` column says which case it was: `yes` when the real body had the sections, `no` when the stock body stood in. The totals line counts the `no` rows.
 
 ## Other things the replay assumes
 
