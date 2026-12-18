@@ -4,7 +4,7 @@
 
 **Goal:** Replace the risk gate's hold-on-size rule with tested tier rules, so unflagged PRs auto-merge and flagged PRs wait for Daniel's sign-off from chat (Touch ID) or by label.
 
-**Architecture:** A pure jq program takes PR facts as JSON and returns the tier, its reasons and what to do about labels and sign-off. Small bash scripts around it gather the facts from GitHub and apply the outcome. The gate workflow runs them from the base branch, first in report-only mode beside the old rules.
+**Architecture:** A pure jq program takes PR facts as JSON and returns the tier, its reasons and what to do about labels and sign-off. Small bash scripts around it gather the facts from GitHub and apply the outcome. The gate workflow runs them from the default branch, first in report-only mode beside the old rules.
 
 **Tech Stack:** bash, jq 1.7+, `gh`, GitHub Actions (`pull_request_target`), `anthropics/claude-code-action`, Swift (LocalAuthentication) for Touch ID, Claude Code skills and hooks.
 
@@ -16,7 +16,7 @@
 - Four PRs into `dev`, one per phase below. Each touches `review/` or `.github/`, so each waits for Daniel's `approved` label. Rebase the branch on `origin/dev` after each merge.
 - Commit format: `<type>(<scope>): <summary>`, one line, lowercase, no trailing period, no AI trailer. Types `feat`, `fix`, `doc`, `chore`.
 - Before each PR run what CI runs: `bash -n` and `shellcheck -S error` on every script, `jq empty settings/claude.json vendor/lock.json`, `review/tests/run.sh`, and the new test runners.
-- The gate runs from the base branch and never checks out or runs PR code.
+- The gate runs from the default branch, whatever branch the PR targets, and never checks out or runs PR code.
 - No PR text (body, title, commits, comments) may remove a flag. The body is read only to check proof.
 - Any error, missing input or unsure answer makes the outcome flagged or the check red. Nothing fails open.
 - A guard change adds or updates a line in `review/tests/cases.tsv`.
