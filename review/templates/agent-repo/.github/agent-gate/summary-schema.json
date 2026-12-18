@@ -1,0 +1,6 @@
+{"type": "object", "additionalProperties": false, "required": ["changes", "before_merge"],
+ "properties": {
+   "changes": {"type": "array", "items": {"$ref": "#/$defs/item"}},
+   "before_merge": {"type": "array", "items": {"$ref": "#/$defs/item"}}},
+ "$defs": {"item": {"type": "object", "additionalProperties": false, "required": ["text", "prs"],
+   "properties": {"text": {"type": "string"}, "prs": {"type": "array", "items": {"type": "integer"}}}}}}
