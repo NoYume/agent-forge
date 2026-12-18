@@ -12,13 +12,26 @@ def tidy: explode
 def span: tidy | gsub("`"; "'") | gsub("@"; "@" + ([8203] | implode))
           | if length > 1000 then .[:1000] + "..." else . end | "`" + . + "`";
 # prose is for the model's text, shown as plain words rather than in a code span. It gives one line
-# that can't open an HTML tag or comment, a link, a mention, a heading, a quote or a list, and keeps
-# code spans only when every backtick has a partner. It is cut at $max characters, with "..." added.
-def prose($max): tidy | gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "")
-  | sub("^(([#>*+-]|[0-9]+[.)]) *)+"; "")
-  | gsub("<"; "&lt;") | gsub("\\]\\("; "] (") | gsub("@"; "@" + ([8203] | implode))
-  | if length > $max then .[:$max] + "..." else . end
-  | if ([scan("`")] | length) % 2 == 1 then gsub("`"; "'") else . end;
+# that can't open an HTML tag, comment or entity, a link, an autolink, a mention, an issue reference,
+# a code block, a heading, a quote, a list, a task box or a footnote. Code spans stay only when every
+# backtick is single and has a partner. It is cut at $max characters, with "..." added.
+def prose($max):
+  ([8203] | implode) as $zw
+  | tidy | gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "")
+  | gsub("&"; "&amp;") | gsub("<"; "&lt;")
+  | gsub("\\]\\("; "] (")
+  | gsub("@"; "@" + $zw)
+  | gsub("://"; ":" + $zw + "//") | gsub("(?<w>www)\\."; "\(.w)" + $zw + "."; "i") | gsub("#(?=[0-9])"; "#" + $zw)
+  | gsub("~~+"; "~")
+  # Every "&" now starts an escape, so a cut that ends in "&" and letters drops that part.
+  | if length > $max then .[:$max] | sub("&[a-z]*$"; "") | . + "..." else . end
+  | if ([scan("`")] | length) % 2 == 1 or test("``") then gsub("`"; "'") else . end
+  # A leading "&" is one of the escapes above, which a backslash would show as text. A leading "["
+  # also gets a zero-width space, as GitHub makes a task box of "\[x]".
+  | if test("^[0-9]+[.)]") then sub("^(?<d>[0-9]+)(?<p>[.)])"; "\(.d)\\\(.p)")
+    elif startswith("[") then "\\[" + $zw + .[1:]
+    elif test("^[!-%'-/:-@\\[-_{-~]") then "\\" + .
+    else . end;
 def prose: prose(300);
 
 # These work on a PR comment. Only the bot's own comments count, newest last.
@@ -46,14 +59,15 @@ def classifier_answer:
   | {answer, reason};
 
 # The model's release summary, as the digest accepts it: {changes, before_merge}, each a list of
-# {text, prs}. text goes through prose, and prs keeps only the numbers in $numbers, once each. An item
-# with no text or no PR left is dropped, then changes keeps 8 and before_merge 5. It gives nothing
-# when the answer has another shape or no change is left.
+# {text, prs}. text goes through prose, and prs keeps the first 10 numbers that are in $numbers, once
+# each. An item with no text or no PR left is dropped, then changes keeps 8 and before_merge 5. It
+# gives nothing when the answer has another shape or no change is left.
 def summary_answer($numbers):
   def items($n):
     [.[] | select(type == "object" and (.text | type) == "string" and (.prs | type) == "array")
      | {text: (.text | prose),
-        prs: (reduce .prs[] as $p ([]; if any($numbers[]; . == $p) and (any(.[]; . == $p) | not) then . + [$p] else . end))}
+        prs: (reduce .prs[] as $p ([];
+                if length < 10 and any($numbers[]; . == $p) and (any(.[]; . == $p) | not) then . + [$p] else . end))}
      | select(.text != "" and (.prs | length) > 0)][:$n];
   select(type == "object" and (.changes | type) == "array" and (.before_merge | type) == "array")
   | {changes: (.changes | items(8)), before_merge: (.before_merge | items(5))}

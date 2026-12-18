@@ -938,12 +938,12 @@ dcheck "creates the comment when there is none: nothing else is written" test "$
 dcheck "the first line is the digest marker" test "$(dbody "$c" | head -n 1)" = '<!-- agent-gate-digest -->'
 dcheck "merged without you" dline "$c" '- [#12](https://github.com/o/r/pull/12) `fix the retry timer`: nothing flagged it, and its proof is in the `## Verification` section of the PR.'
 dcheck "signed off, with the reason and the short sha" dline "$c" '- [#13](https://github.com/o/r/pull/13) `move the guard`: you signed off at `bbbb222`. It was flagged because it changes protected files (`review/x`).'
-dcheck "no gate comment" dline "$c" '- [#14](https://github.com/o/r/pull/14) `tidy the readme`: the gate left no comment.'
+dcheck "no gate comment" dline "$c" '- [#14](https://github.com/o/r/pull/14) `tidy the readme`: the gate left no record.'
 dcheck "a PR merged by two commits is listed once" test "$(dbody "$c" | grep -c '^- \[#12\]')" -eq 1
 dcheck "a PR merged by two commits has its comments read once" test "$(grep -cx 'GET repos/o/r/issues/12/comments' "$c/log")" -eq 1
 dcheck "a direct push is listed with its short sha and first line" dline "$c" '- `ab00005` `hotfix the config`'
 dcheck "a commit whose PR isn't merged is listed too" dline "$c" '- `ab00006` `not merged yet`'
-dcheck_not "an open PR is not listed as merged" dline "$c" '- [#30](https://github.com/o/r/pull/30) `not merged yet`: the gate left no comment.'
+dcheck_not "an open PR is not listed as merged" dline "$c" '- [#30](https://github.com/o/r/pull/30) `not merged yet`: the gate left no record.'
 dcheck "the headings, in order" bash -c '[[ $(grep "^### " <<<"$1" | tr "\n" "|") == "### Merged without you|### Signed off by you|### No gate record|### Commits with no PR|" ]]' _ "$(dbody "$c")"
 dcheck "the PR is read once and the compare is asked for the right range" grep -qx "GET repos/o/r/compare/main...$dhead?per_page=100&page=1" "$c/log"
 dcheck "the token is not in the comment" bash -c '! grep -qF "$1" "$2"' _ "$ghtok" "$c/body.POST.repos_o_r_issues_9_comments"
@@ -957,7 +957,7 @@ dwant_rc "a digest with one already there" "$c" 0
 dcheck "updates the newest digest comment" grep -qx 'PATCH repos/o/r/issues/comments/55' "$c/log"
 dcheck_not "updates only one comment" grep -qx 'PATCH repos/o/r/issues/comments/40' "$c/log"
 dcheck_not "makes no new comment when one is there" grep -qx 'POST repos/o/r/issues/9/comments' "$c/log"
-dcheck "the update holds the new digest" dline "$c" '- [#12](https://github.com/o/r/pull/12) `a change`: the gate left no comment.'
+dcheck "the update holds the new digest" dline "$c" '- [#12](https://github.com/o/r/pull/12) `a change`: the gate left no record.'
 
 # Only the bot's comment whose first line is exactly the marker counts.
 c=$(dnew); dcommit "$c" 1 'a change'; dlink "$c" 1 12 'a change'; dseal "$c"
@@ -1027,10 +1027,10 @@ dcheck "a blank first line is listed" dline "$c" '- `ab00002` `(no message)`'
 dcheck "a message of spaces is listed" dline "$c" '- `ab00003` `(no message)`'
 dcheck "a commit with no message key is listed" dline "$c" '- `ab00004` `(no message)`'
 dcheck "a commit with a null message is listed" dline "$c" '- `ab00005` `(no message)`'
-dcheck "an empty PR title is listed" dline "$c" '- [#51](https://github.com/o/r/pull/51) `(no title)`: the gate left no comment.'
-dcheck "a null PR title is listed" dline "$c" '- [#52](https://github.com/o/r/pull/52) `(no title)`: the gate left no comment.'
-dcheck "a PR with no title key is listed" dline "$c" '- [#53](https://github.com/o/r/pull/53) `(no title)`: the gate left no comment.'
-dcheck "a PR titled with spaces is listed" dline "$c" '- [#54](https://github.com/o/r/pull/54) `(no title)`: the gate left no comment.'
+dcheck "an empty PR title is listed" dline "$c" '- [#51](https://github.com/o/r/pull/51) `(no title)`: the gate left no record.'
+dcheck "a null PR title is listed" dline "$c" '- [#52](https://github.com/o/r/pull/52) `(no title)`: the gate left no record.'
+dcheck "a PR with no title key is listed" dline "$c" '- [#53](https://github.com/o/r/pull/53) `(no title)`: the gate left no record.'
+dcheck "a PR titled with spaces is listed" dline "$c" '- [#54](https://github.com/o/r/pull/54) `(no title)`: the gate left no record.'
 dcheck "an empty message with a PR is not a commit with no PR" bash -c '! grep -q "ab00007\|ab00008" <<<"$1"' _ "$(dbody "$c")"
 
 # One commit with an empty message, as git allows with --allow-empty-message.
@@ -1090,7 +1090,7 @@ dgate "$c" 22 "$c/hostile-outcome.json" --head bbbb2222bbbb
 dseal "$c"
 run_digest "$c"
 dwant_rc "hostile text" "$c" 0
-dcheck "a hostile title: one line, nothing active" dline "$c" "- [#21](https://github.com/o/r/pull/21) \`'x' @${zwsp}someone ](http://x) line1 line2 --> <!-- agent-gate-digest -->\`: the gate left no comment."
+dcheck "a hostile title: one line, nothing active" dline "$c" "- [#21](https://github.com/o/r/pull/21) \`'x' @${zwsp}someone ](http://x) line1 line2 --> <!-- agent-gate-digest -->\`: the gate left no record."
 dcheck "a hostile reason: one line, nothing active" dline "$c" "- [#22](https://github.com/o/r/pull/22) \`plain title\`: you signed off at \`bbbb222\`. It was flagged because it changes protected files (\`a'b @${zwsp}x ](http://y) <!-- x -->\`)."
 dcheck "a hostile commit message: its first line only, nothing active" dline "$c" "- \`ab00003\` \`'c' @${zwsp}bob ](http://z) --> x\`"
 dcheck_not "the second line of a message is not a heading" dline "$c" '## injected heading'
@@ -1118,12 +1118,12 @@ printf '%s\n' '<!-- agent-gate-digest -->' 'an earlier digest' >"$c/earlier.md"
   bot_comment 8003 'github-actions[bot]' "$c/earlier.md"; } | jq -s '.' >"$c/comments.45.json"
 run_digest "$c"
 dwant_rc "the kinds of gate comment" "$c" 0
-dcheck "a report-only comment is under no gate record" dline "$c" '- [#41](https://github.com/o/r/pull/41) `change 1`: the gate left no comment.'
-dcheck "a comment by someone else is no gate record" dline "$c" '- [#43](https://github.com/o/r/pull/43) `change 3`: the gate left no comment.'
+dcheck "a report-only comment is under no gate record" dline "$c" '- [#41](https://github.com/o/r/pull/41) `change 1`: the gate left no record.'
+dcheck "a comment by someone else is no gate record" dline "$c" '- [#43](https://github.com/o/r/pull/43) `change 3`: the gate left no record.'
 dcheck "a marker that can't be read" dline "$c" "- [#44](https://github.com/o/r/pull/44) \`change 4\`: the gate's comment can't be read."
 dcheck "the newest gate comment wins, and a digest comment is not one" dline "$c" '- [#45](https://github.com/o/r/pull/45) `change 5`: nothing flagged it, and its proof is in the `## Verification` section of the PR.'
 dcheck "an enforce-mode auto comment is merged without you" dline "$c" '- [#42](https://github.com/o/r/pull/42) `change 2`: nothing flagged it, and its proof is in the `## Verification` section of the PR.'
-dcheck "a comment from before the mode was recorded" dline "$c" '- [#46](https://github.com/o/r/pull/46) `change 6`: the gate left no comment.'
+dcheck "a comment from before the mode was recorded" dline "$c" '- [#46](https://github.com/o/r/pull/46) `change 6`: the gate left no record.'
 dcheck_not "not every PR is report-only, so no note" dline "$c" 'The gate was on trial for every PR here, so none has a sign-off record.'
 c=$(dnew)
 for i in 1 2; do dcommit "$c" "$i" "change $i"; dlink "$c" "$i" "$((40 + i))" "change $i"; done

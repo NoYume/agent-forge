@@ -11,8 +11,10 @@
 # headings; any other marker counts as no gate record. commits lists the commits that reached the
 # branch with no merged PR, as {sha, subject}. max is the most characters the comment may have,
 # 65,536 unless given. Titles, reasons and subjects are PR-controlled, so each goes through span.
-# summary's file holds null for no summary section, "failed" for the section with a line saying the
-# summary could not be written, or the model's answer as summary_answer (common.jq) cleaned it.
+# summary's file holds null for no summary section, or the model's raw answer, which goes through
+# summary_answer (common.jq) here. "failed", an answer that gives nothing once cleaned, or anything
+# else in the file shows the section with a line saying the summary could not be written. With no
+# summary argument there is no section.
 include "common";
 
 def count($n; $one; $many): "\($n) \(if $n == 1 then $one else $many end)";
@@ -43,7 +45,7 @@ def note:
   kind as $k
   | if $k == "auto" then (why | if . == "" then "nothing flagged it, and its proof is in the `## Verification` section of the PR." else "it was flagged because \(.), but the gate did not ask for your sign-off." end)
     elif $k == "signed" then "you signed off at \(.gate.head | short | span)." + (why | if . == "" then "" else " It was flagged because \(.)." end)
-    elif $k == "none" then "the gate left no comment."
+    elif $k == "none" then "the gate left no record."
     elif $k == "unreadable" then "the gate's comment can't be read."
     elif $k == "owner-unsigned" then "it needed your sign-off, but none is recorded."
     elif $k == "blocked" then "the gate's last comment blocked it" + (why | if . == "" then "." else " because \(.)." end)
@@ -62,7 +64,11 @@ def section: kind | if . == "auto" then 0 elif . == "signed" then 1 else 2 end;
 | ([range(0; $prs | length) as $i | $prs[$i]
     | {sec: section, text: "- \(link) \(title): \(note)"}]
    + [$commits[] | {sec: 3, text: "- \(.sha | short | span) \((.subject // "") | tostring | split("\n") | (.[0] // "") | if test("\\S") then . else "(no message)" end | span)"}]) as $items
-| ($ARGS.named.summary | if type == "array" then .[0] else . end) as $summary
+| ($ARGS.named | if has("summary") | not then null
+                 else .summary | if type == "array" and length == 1 then .[0] else "failed" end
+                   | if . == null then null
+                     elif type == "object" then summary_answer([$prs[].number]) // "failed"
+                     else "failed" end end) as $summary
 # A summary item's PRs, as the input's entries, in the order the item gives them.
 | def cited: [.prs[] as $n | first($prs[] | select(.number == $n))];
   # A change's links are grouped by section, signed off first, each group followed by its tag.

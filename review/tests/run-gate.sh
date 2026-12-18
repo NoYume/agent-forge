@@ -170,7 +170,7 @@ if ! drender "$(jq -c .input "$here/digest-case.json")" "$(jq -c .commits "$here
 fi
 pr_none='{"number": 3, "title": "c", "url": "https://github.com/o/r/pull/3", "gate": null}'
 dhas "a PR with a missing record: no gate comment" "[$pr_none]" '[]' \
-  '- [#3](https://github.com/o/r/pull/3) `c`: the gate left no comment.'
+  '- [#3](https://github.com/o/r/pull/3) `c`: the gate left no record.'
 dhas "an unreadable gate comment" '[{"number": 4, "title": "d", "url": "https://github.com/o/r/pull/4", "gate": null, "state": "unreadable"}]' '[]' \
   '- [#4](https://github.com/o/r/pull/4) `d`: the gate'"'"'s comment can'"'"'t be read.'
 dhas "owner tier with no sign-off" '[{"number": 5, "title": "e", "url": "https://github.com/o/r/pull/5",
@@ -199,7 +199,7 @@ dhas "a sign-off that stands counts as signed off" '[{"number": 8, "title": "g",
            "signoff": "stands", "record": {"files": {}, "reasons": []}, "head": "ABCDEF0123456"}}]' '[]' \
   '- [#8](https://github.com/o/r/pull/8) `g`: you signed off at `ABCDEF0`. It was flagged because it changes protected files (`a`) and it is over the size limit (`101 files`).'
 dhas "a url that isn't a plain https link is left out" '[{"number": 9, "title": "h", "url": "javascript:alert(1)", "gate": null}]' '[]' \
-  '- #9 `h`: the gate left no comment.'
+  '- #9 `h`: the gate left no record.'
 dn=$((dn + 1)); echo '[{"sha": "cccc3333", "subject": "hotfix"}]' >"$tmp/commits-file.json"
 jq -r -L "$gdir" -f "$gdir/digest.jq" --slurpfile commits "$tmp/commits-file.json" <<<"[$pr_none]" 2>/dev/null | grep -qxF -- '- `cccc333` `hotfix`' || dbad "a commits list from --slurpfile"
 dhas "the count line says 1 PR and nothing about commits" "[$pr_none]" '[]' '1 PR reached this branch since the last release.'
@@ -226,7 +226,7 @@ pr_mode() { printf '{"number": 7, "title": "i", "url": "https://github.com/o/r/p
 dhas "mode enforce: merged without you" "[$(pr_mode '"mode": "enforce", ')]" '[]' \
   '- [#7](https://github.com/o/r/pull/7) `i`: nothing flagged it, and its proof is in the `## Verification` section of the PR.'
 drender "[$(pr_mode '"mode": "report-only", ')]" '[]' 2>/dev/null | sed -n '/^### No gate record$/,/^### /p' >"$tmp/no-record.md" || true
-dn=$((dn + 1)); grep -qxF -- '- [#7](https://github.com/o/r/pull/7) `i`: the gate left no comment.' "$tmp/no-record.md" \
+dn=$((dn + 1)); grep -qxF -- '- [#7](https://github.com/o/r/pull/7) `i`: the gate left no record.' "$tmp/no-record.md" \
   || dbad "a mode other than enforce: listed under no gate record as a PR with no gate comment"
 dhas_not "no mode: not merged without you" "[$(pr_mode '')]" '[]' '- [#7](https://github.com/o/r/pull/7) `i`: nothing flagged it, and its proof is in the `## Verification` section of the PR.'
 dhas_not "a signed-off record in report-only mode is not signed off" '[{"number": 7, "title": "i", "url": "https://github.com/o/r/pull/7",
@@ -239,7 +239,7 @@ for sha in cccc333 dddd444 eeee555 ffff666 aaaa777; do
 done
 for t in '"title": null, ' '"title": "", ' '"title": "  ", ' ''; do
   dhas "no title: ${t:-missing}" "[{\"number\": 7, ${t}\"url\": \"https://github.com/o/r/pull/7\", \"gate\": null}]" '[]' \
-    '- [#7](https://github.com/o/r/pull/7) `(no title)`: the gate left no comment.'
+    '- [#7](https://github.com/o/r/pull/7) `(no title)`: the gate left no record.'
 done
 # Over the size limit: as many as fit, the commits with no PR first, then a line with the count.
 big=$(jq -c -n '[range(6) | {number: (. + 1), title: ("t" * 200), url: "https://github.com/o/r/pull/1",
@@ -264,7 +264,7 @@ drender "$one_big" '[]' --argjson max "$tight" >"$tmp/tight.md" 2>/dev/null || t
 dn=$((dn + 1)); grep -qxF "Left out to keep this comment under GitHub's size limit." "$tmp/tight.md" || dbad "nothing fits: the section doesn't say what happened"
 dn=$((dn + 1)); grep -qxF "1 more item is left out to keep this comment under GitHub's size limit." "$tmp/tight.md" || dbad "nothing fits: the last line doesn't count the item"
 dn=$((dn + 1)); (( $(wc -c <"$tmp/tight.md") <= tight )) || dbad "nothing fits: the comment is over the limit"
-# The release summary, from a file passed with --slurpfile summary: null, "failed", or a cleaned answer.
+# The release summary, from a file passed with --slurpfile summary: null, "failed", or the model's raw answer.
 dblock() { # dblock <name> <input> <commits> <lines that must appear together> [jq args]
   local name=$1 in=$2 commits=$3 block=$4 out; shift 4; dn=$((dn + 1))
   out=$(drender "$in" "$commits" "$@" 2>/dev/null) || true
@@ -279,6 +279,13 @@ dhas_not "summary: no argument, no section" "$spr" '[]' "$heading"
 dhas_not "summary: null, no section" "$spr" '[]' "$heading" --slurpfile summary "$(sfile null null)"
 dblock "summary: failed, the heading and the failure line" "$spr" '[]' "$heading"$'\n\nThe summary could not be written.\n\n### Merged without you' \
   --slurpfile summary "$(sfile failed '"failed"')"
+# An answer digest.jq can't use shows the failure line and still exits 0: the wrong shape, no change
+# left once cleaned, another type, an empty file, or two values.
+for v in '{}' '{"changes": [{"text": "a", "prs": [99]}], "before_merge": []}' '42' '"other"' '' 'null null'; do
+  dn=$((dn + 1)); drc=0
+  out=$(drender "$spr" '[]' --slurpfile summary "$(sfile odd "$v")" 2>/dev/null) || drc=$?
+  [[ $drc -eq 0 && $out == *"$heading"$'\n\nThe summary could not be written.'* ]] || dbad "summary: '$v' exited $drc or has no failure line"
+done
 s_one=$(sfile one '{"changes": [{"text": "Retries wait longer.", "prs": [12, 13]}], "before_merge": []}')
 dblock "summary: after the count line" "$spr" '[]' $'4 PRs reached this branch since the last release.\n\n'"$heading" --slurpfile summary "$s_one"
 dblock "summary: tags in the order signed off, merged without you" "$spr" '[]' "$heading"$'\n\nWritten from the PR descriptions.\n\n- Retries wait longer. ([#13](https://github.com/o/r/pull/13), signed off; [#12](https://github.com/o/r/pull/12), merged without you)\n\n### Merged without you' \
@@ -290,11 +297,14 @@ dhas "summary: two PRs in a group, then no gate record" "$spr" '[]' \
 dblock "summary: before-merge items under their lead-in, with no tag" "$spr" '[]' \
   $'- A. ([#12](https://github.com/o/r/pull/12), merged without you)\n\nBefore you merge:\n\n- Run the setup again. ([#13](https://github.com/o/r/pull/13))\n\n### Merged without you' \
   --slurpfile summary "$(sfile before '{"changes": [{"text": "A.", "prs": [12]}], "before_merge": [{"text": "Run the setup again.", "prs": [13]}]}')"
+s_raw=$(sfile raw '{"changes": [{"text": "# Retries\nwait", "prs": [12, 99]}], "before_merge": [{"text": 1, "prs": [13]}]}')
+dhas "summary: digest.jq cleans the raw answer" "$spr" '[]' '- \# Retries wait ([#12](https://github.com/o/r/pull/12), merged without you)' --slurpfile summary "$s_raw"
+dhas_not "summary: a before-merge item with no text is dropped" "$spr" '[]' 'Before you merge:' --slurpfile summary "$s_raw"
 # summary_answer (common.jq) cleans the model's answer against the release's PR numbers.
 while IFS='|' read -r input want; do
-  dn=$((dn + 1))
-  got=$(printf '%s' "$input" | jq -L "$gdir" -c 'include "common"; summary_answer([12,13])' 2>/dev/null || true)
-  [[ $got == "$want" ]] || dbad "summary_answer of $input gave '$got', want '$want'"
+  dn=$((dn + 1)); drc=0
+  got=$(printf '%s' "$input" | jq -L "$gdir" -c 'include "common"; summary_answer([12,13])' 2>/dev/null) || drc=$?
+  [[ $drc -eq 0 && $got == "$want" ]] || dbad "summary_answer of $input gave '$got' and exit $drc, want '$want' and exit 0"
 done <<'CASES'
 "x"|
 null|
@@ -309,29 +319,49 @@ null|
 {"changes":[{"text":"a","prs":["12",13]}],"before_merge":[]}|{"changes":[{"text":"a","prs":[13]}],"before_merge":[]}
 {"changes":[{"text":"a","prs":["12"]}],"before_merge":[]}|
 {"changes":[{"text":1,"prs":[12]},{"prs":[12]},"a",{"text":"b","prs":12},{"text":"ok","prs":[12]}],"before_merge":[]}|{"changes":[{"text":"ok","prs":[12]}],"before_merge":[]}
-{"changes":[{"text":"  ## ","prs":[12]},{"text":"ok","prs":[12]}],"before_merge":[]}|{"changes":[{"text":"ok","prs":[12]}],"before_merge":[]}
-{"changes":[{"text":"## a\nb","prs":[12]}],"before_merge":[{"text":"c","prs":[13]}]}|{"changes":[{"text":"a b","prs":[12]}],"before_merge":[{"text":"c","prs":[13]}]}
+{"changes":[{"text":" \n\t ","prs":[12]},{"text":"ok","prs":[12]}],"before_merge":[]}|{"changes":[{"text":"ok","prs":[12]}],"before_merge":[]}
+{"changes":[{"text":"## a\nb","prs":[12]}],"before_merge":[{"text":"c","prs":[13]}]}|{"changes":[{"text":"\\## a b","prs":[12]}],"before_merge":[{"text":"c","prs":[13]}]}
 CASES
 dn=$((dn + 1))
 got=$(jq -n -L "$gdir" -r 'include "common";
   {changes: [range(9) | {text: "c\(.)", prs: [12]}], before_merge: [range(6) | {text: "b\(.)", prs: [13]}]}
   | summary_answer([12,13]) | [.changes[].text, .before_merge[].text] | join(",")' 2>/dev/null || true)
 [[ $got == "c0,c1,c2,c3,c4,c5,c6,c7,b0,b1,b2,b3,b4" ]] || dbad "summary_answer keeps 8 changes and 5 before-merge items: got '$got'"
-# prose (common.jq): one clean line that can't open a tag, link, mention, heading, list or code span.
+dn=$((dn + 1))
+got=$(jq -n -L "$gdir" -r 'include "common";
+  {changes: [{text: "a", prs: [99, range(1; 15)]}], before_merge: []} | summary_answer([range(1; 20)]) | .changes[0].prs | map(tostring) | join(",")' 2>/dev/null || true)
+[[ $got == "1,2,3,4,5,6,7,8,9,10" ]] || dbad "summary_answer keeps an item's first 10 valid PR numbers: got '$got'"
+# prose (common.jq): one clean line that can't open a tag, link, mention, heading, list, code block or
+# code span. Each expected value was checked inside a bullet with GitHub's renderer (gh api markdown).
 while IFS='|' read -r input want; do
   dn=$((dn + 1))
   got=$(jq -L "$gdir" -c 'include "common"; prose' <<<"$input" 2>/dev/null || true)
   [[ $got == "$(jq -c . <<<"$want")" ]] || dbad "prose of $input gave '$got', want '$want'"
 done <<'CASES'
 "a <!-- b"|"a &lt;!-- b"
-"[x](http://e)"|"[x] (http://e)"
-"@bob"|"@\u200bbob"
-"# Title"|"Title"
-"1. step"|"step"
-"> - step"|"step"
+"see [x](http://e)"|"see [x] (http:\u200b//e)"
+"@bob"|"\\@\u200bbob"
 "a `b"|"a 'b"
 "a `b` c"|"a `b` c"
+"a ``b`` c"|"a ''b'' c"
 "a\nb\tc"|"a b c"
+"& more"|"&amp; more"
+"~~~x"|"\\~x"
+"````x"|"\\''''x"
+"[^1]: note"|"\\[\u200b^1]: note"
+"[x] done"|"\\[\u200bx] done"
+"&#64;bob"|"&amp;#\u200b64;bob"
+"&#60;!-- x"|"&amp;#\u200b60;!-- x"
+"https://evil.example/a"|"https:\u200b//evil.example/a"
+"www.evil.example"|"www\u200b.evil.example"
+"o/r#5 and #7"|"o/r#\u200b5 and #\u200b7"
+"3.5 times faster"|"3\\.5 times faster"
+"-30% latency"|"\\-30% latency"
+"# Title"|"\\# Title"
+"> quote"|"\\> quote"
+"1. step"|"1\\. step"
+"- item"|"\\- item"
+"`risk-gate` now does x"|"`risk-gate` now does x"
 CASES
 dn=$((dn + 1))
 got=$(jq -n -L "$gdir" -r 'include "common"; "x" * 400 | prose | "\(length) \(endswith("..."))"' 2>/dev/null || true)
@@ -339,6 +369,12 @@ got=$(jq -n -L "$gdir" -r 'include "common"; "x" * 400 | prose | "\(length) \(en
 dn=$((dn + 1))
 got=$(jq -n -L "$gdir" -r 'include "common"; "a `" + "x" * 400 + "`" | prose | test("`")' 2>/dev/null || true)
 [[ $got == false ]] || dbad "prose: a cut that leaves one backtick of a pair still turns it into a quote"
+dn=$((dn + 1))
+got=$(jq -n -L "$gdir" -r 'include "common"; "x" * 298 + "<b" | prose' 2>/dev/null || true)
+[[ $got == "$(printf 'x%.0s' $(seq 1 298))..." ]] || dbad "prose: a cut inside an escape leaves part of it: got '${got: -12}'"
+dn=$((dn + 1))
+got=$(jq -n -L "$gdir" -r 'include "common"; "a" + "&" * 400 | prose | "\(length <= 303) \(test("&(?![a-z]+;)"))"' 2>/dev/null || true)
+[[ $got == "true false" ]] || dbad "prose of 400 ampersands: over 303 characters, or a broken escape: got '$got'"
 # The summary counts toward the size limit, so the lists are fitted around it.
 s_big=$(sfile big "{\"changes\": [{\"text\": \"$(printf 's%.0s' $(seq 1 200))\", \"prs\": [1]}], \"before_merge\": []}")
 got=$(dlen "$big" "$one_commit" --argjson max 1500 --slurpfile summary "$s_big") || got=99999
@@ -347,6 +383,15 @@ drender "$big" "$one_commit" --argjson max 1500 --slurpfile summary "$s_big" >"$
 dn=$((dn + 1)); grep -qxF -- "- $(printf 's%.0s' $(seq 1 200)) ([#1](https://github.com/o/r/pull/1), merged without you)" "$tmp/short-summary.md" \
   || dbad "over the limit with a summary: the summary is gone"
 dn=$((dn + 1)); grep -qE '^[0-9]+ more items? (is|are) left out' "$tmp/short-summary.md" || dbad "over the limit with a summary: nothing says items were left out"
+# A long release: each item cites at most 10 PRs, so the summary can't push the comment over GitHub's limit.
+many=$(jq -c -n '[range(1; 401) as $n | {number: $n, title: "t", url: "https://github.com/o/r/pull/\($n)",
+  gate: {mode: "enforce", tier: "auto", reasons: [], signoff: "none", record: null, head: "abc"}}]')
+s_many=$(sfile many "$(jq -c -n '{changes: [range(8) | {text: ("c" * 300), prs: [range(1; 401)]}], before_merge: [range(5) | {text: ("b" * 300), prs: [range(1; 401)]}]}')")
+got=$(dlen "$many" '[]' --slurpfile summary "$s_many") || got=99999
+dn=$((dn + 1)); (( got <= 65536 )) || dbad "400 PRs, each item citing all of them: $got characters, over 65536"
+drender "$many" '[]' --slurpfile summary "$s_many" >"$tmp/many.md" 2>/dev/null || true
+dn=$((dn + 1)); grep -q '^- \[#[0-9]*\](https://github.com/o/r/pull/[0-9]*) `t`: ' "$tmp/many.md" || dbad "400 PRs: the lists don't render"
+dn=$((dn + 1)); [[ $(grep -m 1 '^- ccc' "$tmp/many.md" | grep -o '](https' | wc -l | tr -d ' ') == 10 ]] || dbad "400 PRs: a change doesn't cite exactly 10 PRs"
 echo "$((dn - dfail)) of $dn digest checks pass"
 
 # gather and apply, against a stub gh (apply-cases/bin/gh) that answers from apply-cases/api and
