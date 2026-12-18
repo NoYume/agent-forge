@@ -218,6 +218,13 @@ A repo may still have `AGENT_GATE_MODE` set from the gate's trial. Nothing reads
 
 `digest.yml` runs on a PR into `main` or `master`. It posts one comment that lists every PR that reached `dev` since the last release, in three groups: merged without the user, signed off by the user, and no gate record. The comment also lists any commit that arrived without a PR. The user reads it before merging `dev` into `main`.
 
+#### Known limits
+
+- A workflow run can write the sign-off record. The gate stores a sign-off as a comment by `github-actions[bot]`, and every workflow run in the repo posts under that name. A PR can add a workflow that asks for `issues: write` and, on its own `pull_request` run, writes a record and adds `approved`. The gate then trusts both. The gate flags a PR that touches `.github/`, but the PR's workflow runs before anyone signs it off, and the guard doesn't see a pushed file.
+- A repo whose rulesets require the plain `risk-gate` check can merge an unflagged PR into the default branch without the user. The current gate names its check after the PR's base branch, `risk-gate (dev)` or `risk-gate (main)`, and each ruleset requires its own name, so a pass into `dev` doesn't count for a PR into `main`. A repo whose default branch has a gate workflow with the plain name lacks that: after a PR passes into `dev`, a second PR from the same commit into the default branch can auto-merge before GitHub creates its gate run. To close it, run `agent-repo-setup --update`, merge `dev` into the default branch, then run `agent-repo-setup`.
+- A sign-off on a PR of about 300 files or more can't be stored. The record lives in the gate's comment, and GitHub limits a comment to 65,536 characters. The `risk-gate` check then ends red with "the gate comment is too long to store". Split the PR.
+- `agent-automerge pause` and `resume` have not been run end to end against GitHub. Both rely on a re-run reading a repo variable's current value, which was confirmed on a test repo. After a pause, check that an open PR's `risk-gate` check turned red.
+
 ### Pausing auto-merge
 
 `review/agent-automerge`, linked at `~/.claude/bin/agent-automerge`, stops PRs from merging on their own in every repo the user owns whose default branch has `risk-gate.yml`.
