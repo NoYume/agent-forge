@@ -53,7 +53,8 @@ set -- "${args[@]}"
 if [[ $inp == - ]]; then input=$(jq -c .); printf '%s\t%s\n' "$*" "$input" >>"$STUB_DIR/input.log"; fi
 # gh prints a JSON null as an empty line; --silent prints nothing.
 out() {
-  [[ -z $silent ]] || return 0
+  # Read the input to its end even when nothing is printed, so the writer never meets a closed pipe.
+  [[ -z $silent ]] || { cat >/dev/null; return 0; }
   if [[ -n $jqp ]]; then jq -r "$jqp" | sed 's/^null$//'; else cat; fi
 }
 not_found() { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
