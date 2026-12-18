@@ -57,7 +57,7 @@ jobs:
           exit 1
 
       # The default branch, and only the gate's scripts. Nothing from the PR.
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           sparse-checkout: .github/agent-gate
           persist-credentials: false
@@ -148,7 +148,7 @@ jobs:
           exit 1
 
       # The same gate steps as the dev job. The comments there say what each does.
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           sparse-checkout: .github/agent-gate
           persist-credentials: false

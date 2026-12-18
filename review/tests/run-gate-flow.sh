@@ -16,7 +16,10 @@ stub=$here/flow-cases/claude
 tok=sk-ant-oat01-flow-test-token
 ghtok=ghp_flowTestToken
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+# A run that stops before its last line fails. bash 3.2 exits 0 when an unset variable kills it
+# while an EXIT trap is set, so the trap checks that the end was reached.
+finished=0
+trap 'rm -rf "$tmp"; (( finished )) || { echo "${0##*/}: stopped before its end" >&2; exit 1; }' EXIT
 unset AGENT_AUTOMERGE AGENT_GATE_MODEL GATE_EVENT_ACTION GATE_EVENT_LABEL GATE_EVENT_SENDER \
   GATE_REPO_OWNER PR_HEAD_SHA GATE_CLAUDE GATE_CLASSIFY_TIMEOUT CLAUDE_CODE_OAUTH_TOKEN STUB_CLAUDE \
   STUB_FAIL STUB_NOT_FOUND STUB_LABEL_GONE GATE_STATE GITHUB_OUTPUT RUNNER_TEMP GATE_CLASSIFIER_OUTCOME \
@@ -907,7 +910,7 @@ PIN_HEAD_DEFAULT
 # Group 3, the gate steps, the same in both jobs: the checkout, the values the event hands to prepare and
 # finish, the conditions, the classifier and the run lines.
 cat >"$tmp/pin-gate" <<'PIN_GATE'
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           sparse-checkout: .github/agent-gate
           persist-credentials: false
@@ -1011,6 +1014,9 @@ check "workflow: the default job's first step fails for a PR into another branch
 check "workflow: the default job's first step names the base and the check" test "$(cat "$tmp/first-default.out")" = 'This PR is into `feature`. Its verdict is under `risk-gate (dev)`.'
 check "workflow: the gate steps are there" test -s "$tmp/gate-steps-dev"
 check "workflow: both jobs have the same gate steps" cmp -s "$tmp/gate-steps-dev" "$tmp/gate-steps-default"
+# A tag can be moved to other code. Every template names the checkout action by commit, with the version beside it.
+check "workflows: every template uses the checkout action" test "$(cat "$GATE"/../workflows/*.yml | grep -c 'uses: actions/checkout@')" -eq 4
+check_not "workflows: no template names the checkout action by tag" bash -c 'cat "$1"/*.yml | grep "uses: actions/checkout@" | grep -qvE "^      - uses: actions/checkout@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$"' _ "$GATE/../workflows"
 check "workflow: the classifier is the base action, pinned to a 40 character commit" grep -Eq '^        uses: anthropics/claude-code-action/base-action@[0-9a-f]{40}( #.*)?$' "$tmp/step-classify"
 check "workflow: the pin is the one the owner chose" grep -qxF '        uses: anthropics/claude-code-action/base-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298' "$tmp/step-classify"
 check "workflow: the classifier step can't fail the job" grep -qx '        continue-on-error: true' "$tmp/step-classify"
@@ -1672,4 +1678,5 @@ dcheck_not "workflow: every call to digest names a half" grep -qF 'digest "$REPO
 dcheck_not "the GitHub token appears nowhere after the digest runs" grep -rqF "$ghtok" "$tmp"
 
 echo "$((dn - dfail)) of $dn digest flow checks pass"
+finished=1
 (( fail == 0 && dfail == 0 ))

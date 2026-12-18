@@ -9,7 +9,10 @@ script=${AUTOMERGE:-$here/../agent-automerge}
 setup=$here/../agent-repo-setup
 stub=$here/automerge-cases/bin
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+# A run that stops before its last line fails. bash 3.2 exits 0 when an unset variable kills it
+# while an EXIT trap is set, so the trap checks that the end was reached.
+finished=0
+trap 'rm -rf "$tmp"; (( finished )) || { echo "${0##*/}: stopped before its end" >&2; exit 1; }' EXIT
 unset STUB_FAIL STUB_REPO_LIST_FAIL STUB_GATE_ERROR
 
 fail=0; n=0
@@ -227,4 +230,5 @@ check "a failed repo list: nothing else was called" test "$(wc -l <"$c/log" | tr
 n=$((n + 1)); [[ $(grep -m1 '^OWNER=' "$script") == "$(grep -m1 '^OWNER=' "$setup")" ]] || bad "OWNER differs between agent-automerge and agent-repo-setup"
 
 echo "$((n - fail)) of $n automerge checks pass"
+finished=1
 (( fail == 0 ))
