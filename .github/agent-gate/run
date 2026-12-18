@@ -8,6 +8,7 @@
 #   GH_TOKEN, REPO (owner/name), PR (number)
 #   AGENT_AUTOMERGE, AGENT_GATE_MODEL
 #   GATE_EVENT_ACTION, GATE_EVENT_LABEL, GATE_EVENT_SENDER, GATE_REPO_OWNER, PR_HEAD_SHA
+#   GATE_EVENT_BASE   the base the event named. gather stops when the PR's base differs.
 #   GATE_STATE        the folder the halves share; default $RUNNER_TEMP/agent-gate. prepare makes it
 #                     (mode 700, so it must not exist yet), and finish reads it. prepare also makes
 #                     <GATE_STATE>-empty (mode 700), the folder the model works in. It sits beside the
