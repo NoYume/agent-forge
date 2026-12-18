@@ -10,7 +10,15 @@
 #                      does for a private repo without Pro
 #   rate_limited       when present, the rules lookup answers 403 "API rate limit exceeded"
 #   delete_on_merge.txt  the repo's delete_branch_on_merge setting; true when absent
+#   auto_merge.txt     the repo's allow_auto_merge setting; true when absent
+#   no_rulesets        when present, the repo has no rulesets yet and no rule covers dev
 #                      (`pr list` is answered only for --head of one of those two and --state open)
+#   default_branch.txt the repo's default branch; main when absent
+#   rulesets/<id>.json what reading ruleset <id> answers; when absent, ruleset 1 is agent-pr: dev and
+#                      requires review and risk-gate (dev), ruleset 2 is agent-pr: default branch and
+#                      requires risk-gate (main). A PUT to ruleset <id> stores its body there when the
+#                      folder exists.
+# Reading risk-gate.yml raw answers workflows/risk-gate.yml, or the template's risk-gate.yml when absent.
 # `gh api repos/<repo>` answers with a repo the script finds in order (default branch main, admin,
 # private, merge settings as it wants them). The secret is set and both rulesets exist. A body sent
 # with `--input -` is logged to input.log as the call, a tab and the JSON on one line. A call whose arguments contain $STUB_FAIL fails with HTTP 500. `pr create` and
@@ -24,7 +32,7 @@ if [[ -n ${STUB_FAIL:-} && " $orig " == *"$STUB_FAIL"* ]]; then
   echo "gh: Server Error (HTTP 500)" >&2; exit 1
 fi
 
-jqp='' bodyfile='' silent='' head='' state='' inp='' args=()
+jqp='' bodyfile='' silent='' head='' state='' inp='' method='' accept='' args=()
 while (( $# )); do
   case $1 in
     --jq|-q) jqp=$2; shift ;;
@@ -33,14 +41,16 @@ while (( $# )); do
     --head) head=$2; shift ;;
     --state) state=$2; shift ;;
     --input) inp=$2; shift ;;
-    -R|-X|-H|-F|-f|--json|--limit|--base|--title|--label|--color|--description) shift ;;
+    -X) method=$2; shift ;;
+    -H) accept=$2; shift ;;
+    -R|-F|-f|--json|--limit|--base|--title|--label|--color|--description) shift ;;
     -*) ;;
     *) args+=("$1") ;;
   esac
   shift
 done
 set -- "${args[@]}"
-if [[ $inp == - ]]; then printf '%s\t%s\n' "$*" "$(jq -c .)" >>"$STUB_DIR/input.log"; fi
+if [[ $inp == - ]]; then input=$(jq -c .); printf '%s\t%s\n' "$*" "$input" >>"$STUB_DIR/input.log"; fi
 # gh prints a JSON null as an empty line; --silent prints nothing.
 out() {
   [[ -z $silent ]] || return 0
@@ -49,14 +59,16 @@ out() {
 not_found() { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
 d=$STUB_DIR
 
-repo_json='{"default_branch": "main", "fork": false, "permissions": {"admin": true}, "visibility": "private",
-  "allow_auto_merge": true, "delete_branch_on_merge": '$(cat "$d/delete_on_merge.txt" 2>/dev/null || echo true)', "allow_squash_merge": false,
+repo_json='{"default_branch": "'$(cat "$d/default_branch.txt" 2>/dev/null || echo main)'", "fork": false, "permissions": {"admin": true}, "visibility": "private",
+  "allow_auto_merge": '$(cat "$d/auto_merge.txt" 2>/dev/null || echo true)', "delete_branch_on_merge": '$(cat "$d/delete_on_merge.txt" 2>/dev/null || echo true)', "allow_squash_merge": false,
   "allow_rebase_merge": true, "allow_merge_commit": true}'
 
 case "$1 ${2:-}" in
   "api repos/"*"/contents/.github/workflows/risk-gate.yml?ref="*)
     grep -qx "${2##*ref=}" "$d/gate_branches.txt" || not_found
-    echo '{"name": "risk-gate.yml"}' | out ;;
+    if [[ $accept == *raw* ]]; then
+      cat "$d/workflows/risk-gate.yml" 2>/dev/null || cat "$(dirname "$0")/../../../templates/agent-repo/.github/workflows/risk-gate.yml"
+    else echo '{"name": "risk-gate.yml"}' | out; fi ;;
   "api repos/"*"/contents/.github/workflows?ref="*)
     if [[ -d $d/workflows ]]; then ls "$d/workflows" | jq -R '{name: .}' | jq -s . | out; else echo '[]' | out; fi ;;
   "api repos/"*"/contents/.github/workflows/"*"?ref="*)
@@ -66,10 +78,22 @@ case "$1 ${2:-}" in
   "api repos/"*"/rules/branches/dev")
     if [[ -e $d/rate_limited ]]; then echo "gh: API rate limit exceeded (HTTP 403)" >&2; exit 1; fi
     if [[ -e $d/no_dev_rule ]]; then echo "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)" >&2; exit 1; fi
+    if [[ -e $d/no_rulesets ]]; then echo '[]' | out; exit 0; fi
     echo '[{"type": "deletion"}, {"type": "non_fast_forward"}]' | out ;;
   "api repos/"*"/branches/dev") echo '{}' | out ;;
   "repo edit") ;;
-  "api repos/"*"/rulesets") echo '[{"id": 1, "name": "agent-pr: dev"}, {"id": 2, "name": "agent-pr: default branch"}]' | out ;;
+  "api repos/"*"/rulesets")
+    if [[ -e $d/no_rulesets ]]; then echo '[]' | out; exit 0; fi
+    echo '[{"id": 1, "name": "agent-pr: dev"}, {"id": 2, "name": "agent-pr: default branch"}]' | out ;;
+  "api repos/"*"/rulesets/"*)
+    id=${2##*/}
+    if [[ $method == PUT ]]; then [[ ! -d $d/rulesets ]] || printf '%s\n' "$input" >"$d/rulesets/$id.json"; exit 0; fi
+    if [[ -f $d/rulesets/$id.json ]]; then out <"$d/rulesets/$id.json"; exit 0; fi
+    case $id in
+      1) echo '{"id": 1, "name": "agent-pr: dev", "rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "review"}, {"context": "risk-gate (dev)"}]}}]}' | out ;;
+      2) echo '{"id": 2, "name": "agent-pr: default branch", "rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "risk-gate (main)"}]}}]}' | out ;;
+      *) not_found ;;
+    esac ;;
   "api repos/"*) echo "$repo_json" | out ;;
   "label list") jq -R '{name: .}' "$d/labels.txt" | jq -s . | out ;;
   "label create") ;;

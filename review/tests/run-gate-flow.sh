@@ -454,7 +454,7 @@ check "enforce, too large: flagged as a classifier failure" grep -qF 'The classi
 check "enforce, too large: the marker has the code" grep -q 'classifier-failed' <(comment_text "$c" | head -n 1)
 check "enforce, too large: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
 # Enforce, gather fails: non-zero, and apply never runs.
-for call in 'GET repos/o/r/pulls/7' 'GET repos/o/r/pulls/7/files' 'GET repos/o/r/issues/7/comments'; do
+for call in 'GET repos/o/r/pulls/7' 'GET repos/o/r/pulls/7/files' 'GET repos/o/r/issues/7/comments' 'GET repos/o/r/pulls?state=open'; do
   c=$(new_case); plain_pr "$c"
   STUB_FAIL=$call run_flow "$c"
   want_nonzero "enforce, gather fails on $call" "$c"
@@ -484,6 +484,54 @@ STUB_CLAUDE=yes run_flow "$c"
 want_rc "enforce, sign-off dropped by the classifier" "$c" 1
 check "sign-off dropped: approved is removed" grep -qx 'DELETE repos/o/r/issues/7/labels/approved' "$c/log"
 check "sign-off dropped: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
+# A signed file that left the PR drops the sign-off: the whole PR goes to the model, as with no sign-off.
+sign_record_gone() { sign_record "$1"; jq '.record.files["src/gone.ts"] = "g1 modified -"' "$1/marker.json" >"$1/m2.json"
+  printf '<!-- agent-gate %s -->\n\nOwner signed off.\n' "$(jq -c . "$1/m2.json")" >"$1/cm.md"
+  jq -n --rawfile b "$1/cm.md" '[{id: 5, user: {login: "github-actions[bot]"}, body: $b}]' >"$1/comments.json"; }
+c=$(new_case); sign_record_gone "$c"
+STUB_CLAUDE=no run_flow "$c"
+want_rc "enforce, a signed file left the PR, the rest is fine" "$c" 0
+check "file left: the model was asked about the whole PR" test "$(count_blocks "$c/claude.in")" -eq 3
+check "file left: approved is removed" grep -qx 'DELETE repos/o/r/issues/7/labels/approved' "$c/log"
+check "file left: the label did not count" grep -qxF 'The `approved` label did not count as a sign-off, and the gate removed it.' <(comment_text "$c")
+check "file left: the marker has no record" jq -e '.signoff == "dropped" and .record == null' <(comment_text "$c" | marker_of)
+c=$(new_case); sign_record_gone "$c"
+STUB_CLAUDE=yes run_flow "$c"
+want_rc "enforce, a signed file left the PR, the classifier flags the rest" "$c" 1
+check "file left, flagged: approved is removed" grep -qx 'DELETE repos/o/r/issues/7/labels/approved' "$c/log"
+check "file left, flagged: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
+check "file left, flagged: the comment names the file" grep -qF 'Your sign-off was dropped because these files left the PR after you signed off: `src/gone.ts`.' <(comment_text "$c")
+
+# Another base, or another open PR with the same head: blocked, no model call, and no sign-off clears it.
+c=$(new_case); plain_pr "$c"
+jq '.base.ref = "agent/chore/base"' "$c/pr.json" >"$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"
+STUB_CLAUDE=no run_flow "$c"
+want_rc "enforce, another base" "$c" 1
+check "another base: the marker says other-base, blocked" jq -e '.tier == "blocked" and [.reasons[].code] == ["other-base"]' <(comment_text "$c" | marker_of)
+check "another base: the comment names the base" grep -qxF -- '- It targets `agent/chore/base`. The gate passes only PRs into `dev` or the default branch.' <(comment_text "$c")
+check "another base: the model is not called" test "$(claude_calls "$c")" -eq 0
+check_not "another base: awaiting-owner is not added" grep -qx 'POST repos/o/r/issues/7/labels' "$c/log"
+check "another base: risk-paths are read from that base" grep -qx 'GET repos/o/r/contents/.github/risk-paths?ref=agent%2Fchore%2Fbase' "$c/log"
+c=$(new_case); sign_record "$c"
+jq '.base.ref = "agent/chore/base"' "$c/pr.json" >"$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"
+STUB_CLAUDE=no run_flow "$c" GATE_EVENT_ACTION=labeled GATE_EVENT_LABEL=approved GATE_EVENT_SENDER=owner
+want_rc "enforce, another base, signed off with a record and the owner's label" "$c" 1
+check "another base, signed off: the sign-off is dropped" grep -qx 'DELETE repos/o/r/issues/7/labels/approved' "$c/log"
+c=$(new_case); plain_pr "$c"
+jq '. + [{number: 12, head: {sha: "abc123"}, base: {ref: "agent/chore/base"}}]' "$c/open-pulls.json" >"$c/op2.json" && mv "$c/op2.json" "$c/open-pulls.json"
+STUB_CLAUDE=no run_flow "$c"
+want_rc "enforce, a shared head" "$c" 1
+check "shared head: the marker says shared-head, blocked" jq -e '.tier == "blocked" and [.reasons[].code] == ["shared-head"]' <(comment_text "$c" | marker_of)
+check "shared head: the comment names the other PR" grep -qF 'PR `#12` has the same head commit.' <(comment_text "$c")
+check "shared head: the model is not called" test "$(claude_calls "$c")" -eq 0
+check_not "shared head: awaiting-owner is not added" grep -qx 'POST repos/o/r/issues/7/labels' "$c/log"
+c=$(new_case); plain_pr "$c"
+jq '.labels = [{name: "approved"}]' "$c/pr.json" >"$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"
+jq -n '[{name: "approved"}]' >"$c/labels.json"
+jq '. + [{number: 12, head: {sha: "abc123"}, base: {ref: "agent/chore/base"}}]' "$c/open-pulls.json" >"$c/op2.json" && mv "$c/op2.json" "$c/open-pulls.json"
+STUB_CLAUDE=no run_flow "$c" GATE_EVENT_ACTION=labeled GATE_EVENT_LABEL=approved GATE_EVENT_SENDER=owner
+want_rc "enforce, a shared head, the owner signs off" "$c" 1
+check "shared head, signed off: the marker is blocked with no record" jq -e '.tier == "blocked" and .record == null' <(comment_text "$c" | marker_of)
 
 # Both passes see the same event: a fresh sign-off by the owner survives the second pass.
 c=$(new_case); plain_pr "$c"
@@ -742,6 +790,9 @@ step_of() { # step_of <id>: the lines of the step with that id, up to the next s
 }
 step_of classify >"$tmp/step-classify"; step_of prepare >"$tmp/step-prepare"; step_of gate >"$tmp/step-gate"
 for f in classify prepare gate; do check "workflow: the $f step is there" test -s "$tmp/step-$f"; done
+check "workflow: the job is risk-gate, named after the PR's base branch" bash -c '
+  [[ $(awk "/^  risk-gate:\$/ {hit = 1; next} hit && /^    name: / {print; exit} hit && /^    steps:/ {exit}" "$1") == "    name: risk-gate (\${{ github.event.pull_request.base.ref }})" ]]' _ "$wf"
+check "workflow: the job has one name line" test "$(grep -c '^    name: ' "$wf")" -eq 1
 check "workflow: the classifier is the base action, pinned to a 40 character commit" grep -Eq '^        uses: anthropics/claude-code-action/base-action@[0-9a-f]{40}( #.*)?$' "$tmp/step-classify"
 check "workflow: the pin is the one the owner chose" grep -qxF '        uses: anthropics/claude-code-action/base-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298' "$tmp/step-classify"
 check "workflow: the classifier step can't fail the job" grep -qx '        continue-on-error: true' "$tmp/step-classify"
@@ -885,7 +936,7 @@ dwant_rc "a digest on a new PR" "$c" 0
 dcheck "creates the comment when there is none: one POST" test "$(grep -cx 'POST repos/o/r/issues/9/comments' "$c/log")" -eq 1
 dcheck "creates the comment when there is none: nothing else is written" test "$(dwrites "$c")" -eq 1
 dcheck "the first line is the digest marker" test "$(dbody "$c" | head -n 1)" = '<!-- agent-gate-digest -->'
-dcheck "merged without you" dline "$c" '- [#12](https://github.com/o/r/pull/12) `fix the retry timer`: nothing flagged it.'
+dcheck "merged without you" dline "$c" '- [#12](https://github.com/o/r/pull/12) `fix the retry timer`: nothing flagged it, and its proof is in the `## Verification` section of the PR.'
 dcheck "signed off, with the reason and the short sha" dline "$c" '- [#13](https://github.com/o/r/pull/13) `move the guard`: you signed off at `bbbb222`. It was flagged because it changes protected files (`review/x`).'
 dcheck "no gate comment" dline "$c" '- [#14](https://github.com/o/r/pull/14) `tidy the readme`: the gate left no comment.'
 dcheck "a PR merged by two commits is listed once" test "$(dbody "$c" | grep -c '^- \[#12\]')" -eq 1
@@ -1003,7 +1054,7 @@ bot_comment 55 'github-actions[bot]' "$c/old.md" | jq -s -c '.' >>"$c/comments.9
 run_digest "$c"
 dwant_rc "lists that arrive a page at a time" "$c" 0
 dcheck "pages of a commit's PRs are joined" test "$(dbody "$c" | grep -c '^- \[#1[2345]\]')" -eq 4
-dcheck "pages of a PR's comments are joined" dline "$c" '- [#15](https://github.com/o/r/pull/15) `pr 15`: nothing flagged it.'
+dcheck "pages of a PR's comments are joined" dline "$c" '- [#15](https://github.com/o/r/pull/15) `pr 15`: nothing flagged it, and its proof is in the `## Verification` section of the PR.'
 dcheck "pages of the digest PR's comments are joined: the digest on page two is updated" grep -qx 'PATCH repos/o/r/issues/comments/55' "$c/log"
 
 # Several pages of commits.
@@ -1070,8 +1121,8 @@ dwant_rc "the kinds of gate comment" "$c" 0
 dcheck "a report-only comment is under no gate record" dline "$c" '- [#41](https://github.com/o/r/pull/41) `change 1`: the gate was on trial. Its rules would have let it merge without you.'
 dcheck "a comment by someone else is no gate record" dline "$c" '- [#43](https://github.com/o/r/pull/43) `change 3`: the gate left no comment.'
 dcheck "a marker that can't be read" dline "$c" "- [#44](https://github.com/o/r/pull/44) \`change 4\`: the gate's comment can't be read."
-dcheck "the newest gate comment wins, and a digest comment is not one" dline "$c" '- [#45](https://github.com/o/r/pull/45) `change 5`: nothing flagged it.'
-dcheck "an enforce-mode auto comment is merged without you" dline "$c" '- [#42](https://github.com/o/r/pull/42) `change 2`: nothing flagged it.'
+dcheck "the newest gate comment wins, and a digest comment is not one" dline "$c" '- [#45](https://github.com/o/r/pull/45) `change 5`: nothing flagged it, and its proof is in the `## Verification` section of the PR.'
+dcheck "an enforce-mode auto comment is merged without you" dline "$c" '- [#42](https://github.com/o/r/pull/42) `change 2`: nothing flagged it, and its proof is in the `## Verification` section of the PR.'
 dcheck "a comment from before the mode was recorded" dline "$c" '- [#46](https://github.com/o/r/pull/46) `change 6`: the gate'"'"'s comment does not say whether the gate was on trial.'
 dcheck_not "not every PR is report-only, so no note" dline "$c" 'The gate was on trial for every PR here, so none has a sign-off record.'
 c=$(dnew)

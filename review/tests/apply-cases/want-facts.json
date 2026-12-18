@@ -4,4 +4,4 @@
            {"path": "public/logo.png", "previous_path": null, "status": "added", "additions": 0, "deletions": 0, "sha": "b2"},
            {"path": "src/new.ts", "previous_path": "src/old.ts", "status": "renamed", "additions": 0, "deletions": 0, "sha": "b3"}],
  "files_complete": true, "risk_paths": ["^docs/", "# a comment", ""],
- "automerge": "on", "classifier": null, "signoff": null, "fresh_allowed": false}
+ "automerge": "on", "classifier": null, "signoff": null, "fresh_allowed": false, "same_head": []}

@@ -91,7 +91,7 @@ for n in $(jq -r '.[].number' "$tmp/prs-sorted.json"); do
         --slurpfile rp "$tmp/risk-paths.json" --arg default "$default_branch" '
     $pr[0] as $p
     | {base: "dev", default_branch: $default, automerge: "on", labels: [], signoff: null,
-       fresh_allowed: false, body: ($p.body // ""),
+       fresh_allowed: false, same_head: [], body: ($p.body // ""),
        files: [$files[0][] | {path: .filename, previous_path: (.previous_filename // null), status,
                               additions, deletions, sha}],
        files_complete: (($files[0] | length) == $p.changedFiles),

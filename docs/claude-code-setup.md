@@ -129,23 +129,23 @@ Report each PR as a link plus its state: merged, waiting on checks, or waiting o
 
 ### The risk gate and sign-off
 
-The risk gate (`risk-gate.yml`) decides whether a PR can merge without the user, and says why in a comment on the PR. It runs through `pull_request_target`, which GitHub runs from the default branch whatever branch the PR targets. So the workflow and the gate scripts in `.github/agent-gate/` are the copies on `main`, and a change to them takes effect once `dev` is merged into `main`. The gate reads `.github/risk-paths` from the PR's base branch. None of these come from the PR, so a PR can't edit its own gate. The gate never checks out PR code.
+The risk gate (`risk-gate.yml`) decides whether a PR can merge without the user, and says why in a comment on the PR. It runs through `pull_request_target`, which GitHub runs from the default branch whatever branch the PR targets. So the workflow and the gate scripts in `.github/agent-gate/` are the copies on `main`, and a change to them takes effect once `dev` is merged into `main`. The gate reads `.github/risk-paths` from the PR's base branch. None of these come from the PR, so a PR can't edit the gate's scripts or rules. The sign-off record the gate stores is weaker: a workflow run can write it (see "Known limits" below). The gate never checks out PR code.
 
 The gate gives each PR one of three tiers:
 
 | Tier      | What it means                                                                                     |
 | --------- | ------------------------------------------------------------------------------------------------- |
 | `auto`    | Nothing flagged the PR. It merges once CI and the review pass.                                    |
-| `owner`   | Something flagged the PR. It waits for the user's sign-off, and in enforce mode it carries the `awaiting-owner` label. |
-| `blocked` | The PR body has no proof. The author agent fixes the body. A sign-off doesn't clear this tier.    |
+| `owner`   | Something flagged the PR. It carries the `awaiting-owner` label and waits for the user's sign-off. |
+| `blocked` | The PR body has no proof, the PR targets a branch other than `dev` or the default branch, or another open PR has the same head commit. The author agent fixes it. A sign-off doesn't clear this tier. |
 
-The gate checks the proof first, then its fixed rules in `gate.jq`. It asks the classifier only when neither flagged the PR.
+The gate checks the three blocking rules first, then its fixed rules in `gate.jq`. It asks the classifier only when neither flagged the PR.
 
 ```mermaid
 flowchart TD
-    pr["PR into dev"] --> proof{"Proof sections in the PR body?"}
-    proof -->|no| blocked["blocked: no-proof"]
-    proof -->|yes| fixed{"Fixed rules in gate.jq flag it?"}
+    pr["PR"] --> block{"Blocking rules pass: proof, base branch, no shared head?"}
+    block -->|no| blocked["blocked: no-proof, other-base or shared-head"]
+    block -->|yes| fixed{"Fixed rules in gate.jq flag it?"}
     fixed -->|yes| owner["owner: awaiting-owner label"]
     fixed -->|no| classifier[("classifier: is the change sensitive?")]
     classifier -->|no| auto["auto"]
@@ -160,7 +160,7 @@ flowchart TD
 Fixed rules run first. No model takes part in them, so nothing written in a PR can argue past them. Each rule is a reason code in the gate's comment:
 
 - `path`: the PR touches `.github/`, `.claude/`, a package manifest or lockfile, a pinned runtime version, Docker, Wrangler, Vercel, Netlify or Fly config, TypeScript or test-runner config, Lighthouse config, or a pattern in the repo's `.github/risk-paths`.
-- `size`: the PR changes more than 100 files, or more than 2,000 lines with lockfiles left out.
+- `size`: the PR changes more than 100 files or more than 2,000 lines. A lockfile's lines are left out only when the `path` rule flags that file, which covers `bun.lock`, `bun.lockb`, `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock` and `uv.lock` at the repo root. A lockfile in a subfolder counts.
 - `deleted-tests`: the PR removes a test file.
 - `needs-review`: the PR carries that label.
 - `default-branch`: the PR targets the default branch.
@@ -171,25 +171,31 @@ When no fixed rule flags the PR, the gate asks a classifier one question: is thi
 
 The classifier is one model call through Anthropic's official action (`anthropics/claude-code-action/base-action`, pinned to a commit). The model sees only the prompt and the diff. It has no tools except the one that returns its answer, and the gate reads the action's log to confirm that before it trusts the answer. A `yes` flags the PR as `sensitive`. An `unsure`, an error or a timeout flags it as `classifier-failed`. Only a plain `no` leaves the PR at `auto`.
 
+Two reason codes put a PR in the `blocked` tier, beside `no-proof` (see "Proof" below). GitHub attaches the gate's check to the head commit, so a passing run for one PR also counts for any other PR on that commit.
+
+- `other-base`: the PR targets a branch other than `dev` or the default branch. Point it at `dev`.
+- `shared-head`: another open PR has the same head commit. Close one of the two, then edit the other PR's description or push to it, so the gate runs again.
+
 #### Proof
 
-A PR into any branch except the default branch needs two sections in its body, both with text in them: `## Verification`, with a `Level:` line naming `unit`, `simulation`, `hardware`, `manual` or `ci`, and `## How to undo`. Without them the PR is `blocked` with the reason `no-proof`. The gate runs again when the PR body is edited, so a fixed body clears the block.
+A PR into any branch except the default branch needs two sections in its body, both with text in them: `## Verification`, with a `Level:` line naming `unit`, `simulation`, `hardware`, `manual` or `ci`, and `## How to undo`. The gate reads the first word after `Level:`, so text may follow it, and the line may be a list item or have `Level:` in bold. A heading inside a code fence or an HTML comment doesn't count. Without them the PR is `blocked` with the reason `no-proof`. The gate runs again when the PR body is edited, so a fixed body clears the block.
 
 #### The three labels
 
-- `awaiting-owner`: in enforce mode, the gate adds it to a flagged PR that waits for the user and removes it from every other PR. In report-only mode the gate changes no labels.
-- `needs-review`: the author agent or the review agent adds it, and only the user removes it. In report-only mode the old rules add it too.
+- `awaiting-owner`: the gate adds it to a flagged PR that waits for the user and removes it from every other PR.
+- `needs-review`: the author agent or the review agent adds it, and only the user removes it.
   - The author agent adds it for what the gate can't see: auth or secrets, data migrations, robotics control code (actuation, limits, e-stop), a lasting decision the user hasn't made, a test it weakened or a budget it lowered, a review finding it couldn't settle in two rounds, and anything it isn't sure is safe to merge unseen.
   - The review agent (`review.yml`, which runs claude-code-action on PRs into `dev`) posts inline comments starting `Blocking:` or `Suggestion:` and a summary. It adds the label for a blocking finding the author may not settle alone, a major change that could break the app, or a lasting decision: choosing or switching a service, provider, framework, database or major dependency, redesigning the whole app, or changing the architecture, data model, API contracts, auth, hosting or deploy. The test is whether undoing it later would take real rework. A `Decided with the owner:` line in the PR body tells the review agent what the user chose, so it doesn't argue the choice again. The author writes that line, so the review agent still adds the label for a lasting decision.
 - `approved`: the user's sign-off. Only the user adds it.
 
 #### Signing off
 
-The user signs off a flagged PR by typing `/signoff-agent-pr <n>` in Claude Code, from inside the repo. `<n>` is the PR number. Without a number, the command takes the current branch's PR. The skill runs `review/signoff-agent-pr`, which does three things in order:
+The user signs off a flagged PR by typing `/signoff-agent-pr <n>` in Claude Code, from inside the repo. `<n>` is the PR number. Without a number, the command takes the current branch's PR. The skill runs `review/signoff-agent-pr`, which does four things in order:
 
 1. It prints the repo, the PR number and title, the head commit and the gate's reasons. It refuses a PR that isn't open.
 2. It asks for a fingerprint. The Touch ID dialog names the PR number, the repo, the head commit and the title.
-3. It reads the PR again and adds `approved` only if the PR is still open at the commit shown.
+3. It reads the PR again and adds `approved` only if the PR is still open at the commit shown. If the PR already carries `approved`, it stops and adds nothing: GitHub sends no event for a label that is on already, so the gate would record no sign-off. Wait for the `risk-gate` check to finish, then run the command again.
+4. It reads the head once more. If a commit arrived while the label was being added, it takes `approved` off again and exits with status 1.
 
 On a machine without Touch ID, the script exits with status 2 and adds nothing. There the user adds the `approved` label on GitHub by hand.
 
@@ -202,28 +208,34 @@ A sign-off covers the content the user saw and the reasons the gate gave at that
 
 When the gate drops a sign-off, it removes `approved`, says why in its comment, and the user signs off again.
 
-#### Report-only and enforce
+#### Repo variables
 
-The repo variable `AGENT_GATE_MODE` picks which rules decide the `risk-gate` check:
+The gate reads two repo variables. `AGENT_AUTOMERGE` is the pause switch described below. `AGENT_GATE_MODEL` names the classifier's model, which is `claude-sonnet-5-5` when the variable is unset.
 
-- Unset, or anything except exactly `enforce`: report-only. The old rules decide, as they did before the tiers existed. They add `needs-review` to a PR that matches the path list, removes tests, changes more than 400 lines or targets the default branch, and they keep the check red until the user adds `approved`. A new push removes `approved` again. The new rules post a comment that starts "Report only" and says what they would have done. They change no labels.
-- `enforce`: only the new rules run.
-
-Every repo starts in report-only. The user switches a repo with `gh variable set AGENT_GATE_MODE --body enforce -R <repo>` once the report-only comments match the user's own judgement. Two more repo variables exist. `AGENT_AUTOMERGE` is the pause switch described below. `AGENT_GATE_MODEL` names the classifier's model, which is `claude-sonnet-5-5` when the variable is unset.
+A repo may still have `AGENT_GATE_MODE` set from the gate's trial. Nothing reads it.
 
 #### The digest
 
 `digest.yml` runs on a PR into `main` or `master`. It posts one comment that lists every PR that reached `dev` since the last release, in three groups: merged without the user, signed off by the user, and no gate record. The comment also lists any commit that arrived without a PR. The user reads it before merging `dev` into `main`.
 
+#### Known limits
+
+- A workflow run can write the sign-off record. The gate stores a sign-off as a comment by `github-actions[bot]`, and every workflow run in the repo posts under that name. A PR can add a workflow that asks for `issues: write` and, on its own `pull_request` run, writes a record and adds `approved`. The gate then trusts both. The gate flags a PR that touches `.github/`, but the PR's workflow runs before anyone signs it off, and the guard doesn't see a pushed file.
+- A repo whose rulesets require the plain `risk-gate` check can merge an unflagged PR into the default branch without the user. The current gate names its check after the PR's base branch, `risk-gate (dev)` or `risk-gate (main)`, and each ruleset requires its own name, so a pass into `dev` doesn't count for a PR into `main`. A repo whose default branch has a gate workflow with the plain name lacks that: after a PR passes into `dev`, a second PR from the same commit into the default branch can auto-merge before GitHub creates its gate run. To close it, run `agent-repo-setup --update`, merge `dev` into the default branch, then run `agent-repo-setup`.
+- A sign-off on a PR of about 300 files or more can't be stored. The record lives in the gate's comment, and GitHub limits a comment to 65,536 characters. The `risk-gate` check then ends red with "the gate comment is too long to store". Split the PR.
+- `agent-automerge pause` and `resume` have not been run end to end against GitHub. Both rely on a re-run reading a repo variable's current value, which was confirmed on a test repo. After a pause, check that an open PR's `risk-gate` check turned red.
+
 ### Pausing auto-merge
 
 `review/agent-automerge`, linked at `~/.claude/bin/agent-automerge`, stops PRs from merging on their own in every repo the user owns whose default branch has `risk-gate.yml`.
 
-- `agent-automerge pause` sets `AGENT_AUTOMERGE` to `off` on each repo, so the gate flags every PR as `paused`. It then turns auto-merge off on each open PR that had it on, and writes those PRs to `~/.claude/agent-automerge-paused.tsv`.
+- `agent-automerge pause` sets `AGENT_AUTOMERGE` to `off` on each repo, so the gate flags every PR as `paused`. It then turns auto-merge off on each open PR that had it on, and writes those PRs to `~/.claude/agent-automerge-paused.tsv`. Last, it re-runs each open PR's newest `risk-gate` run, so a check that was green turns red.
 - `agent-automerge resume` sets the variable back to `on` and turns auto-merge on again for the listed PRs that are still open. It also re-runs each open PR's newest `risk-gate` run, so the `paused` flag clears.
 - `agent-automerge status` prints each repo and its setting.
 
-Add `--dry-run` to `pause` or `resume` to print the writes without making them. An agent may pause and check the status. Only the user resumes. In a report-only repo the `paused` flag appears only in the gate's comment, so there the pause rests on auto-merge being turned off on the open PRs.
+The gate treats `AGENT_AUTOMERGE` as on only when the variable is unset, empty or exactly `on`. Any other value pauses.
+
+Add `--dry-run` to `pause` or `resume` to print the writes without making them. An agent may pause and check the status. Only the user resumes.
 
 ### Commit message format
 
@@ -248,14 +260,14 @@ Commits and PRs carry the user's name only. Add an AI trailer (`Co-Authored-By:`
 
 ### What enforces the rules
 
-- `review/git-guard.sh`, linked at `~/.claude/hooks/git-guard.sh`, a PreToolUse hook that runs in every permission mode. It denies commits on `main`, `master` and `dev` (a new repo's first commit is allowed), pushes to them, merging a PR without `--auto` or with `--admin`, merges through `gh api`, adding `approved`, removing `needs-review`, running the sign-off script or its Touch ID helper, a `claude` command that names the sign-off, `agent-automerge resume`, setting or deleting the `AGENT_GATE_MODE` and `AGENT_AUTOMERGE` variables, repo edits, ruleset and branch-protection writes, and skipping hooks (`--no-verify`, `commit -n`, `core.hooksPath`). It scans the command text, so a command that only mentions a blocked pattern is denied too: a heredoc, or a read-only `gh` call that names both `needs-review` and the `delete_branch_on_merge` setting. Put such text in a file first.
+- `review/git-guard.sh`, linked at `~/.claude/hooks/git-guard.sh`, a PreToolUse hook that runs in every permission mode. It denies commits on `main`, `master` and `dev` (a new repo's first commit is allowed), pushes to them, merging a PR without `--auto` or with `--admin`, merges through `gh api`, adding `approved`, removing `needs-review`, running the sign-off script or its Touch ID helper, a `claude` command that names the sign-off, `agent-automerge resume`, setting or deleting the `AGENT_AUTOMERGE` and `AGENT_GATE_MODEL` variables, repo edits, ruleset and branch-protection writes, and skipping hooks (`--no-verify`, `commit -n`, `core.hooksPath`). It scans the command text, so a command that only mentions a blocked pattern is denied too: a heredoc, or a read-only `gh` call that names both `needs-review` and the `delete_branch_on_merge` setting. Put such text in a file first.
 - The Touch ID prompt in `review/signoff-agent-pr`. Claude Code doesn't run PreToolUse hooks for a skill's inline shell line, so the guard never sees the command that `/signoff-agent-pr` runs. The fingerprint is the check that holds there, whoever started the command.
 - `"onFailure": "block"` on the guard's hook entry in `settings/claude.json`. Claude Code lets the command through when a hook fails to start, so without this key a broken link would turn the guard off silently. With it, a missing guard blocks every Bash command and shows the error.
 - `review/tests/run.sh`, which pipes each case in `review/tests/cases.tsv` into the guard and compares the decision. CI runs it, and a change to the guard adds or updates a case.
 - `autoMode.hard_deny` in `settings/claude.json`, which repeats those limits for auto mode.
 - Two GitHub rulesets per repo. "agent-pr: dev" requires a PR, the review, risk-gate and CI checks, resolved threads and rebase merges. "agent-pr: default branch" requires a PR, the risk-gate and CI checks, and merge commits. Neither has bypass actors, and both block deletion and force pushes. Rulesets are the only enforcement that also covers Codex, Antigravity and OpenCode, because the guard is a Claude Code hook.
 
-The "Mine alone" list in `global/AGENTS.md` covers what only the user does: pushing to `main`, `master` or `dev`, merging `dev` into `main`, the `approved` label, running `/signoff-agent-pr`, removing `needs-review`, merging a PR without `--auto`, `agent-automerge resume`, setting or deleting the `AGENT_GATE_MODE` and `AGENT_AUTOMERGE` variables any other way, repo settings and rulesets outside `agent-repo-setup`, and skipping hooks. When one is needed, give the user the command.
+The "Mine alone" list in `global/AGENTS.md` covers what only the user does: pushing to `main`, `master` or `dev`, merging `dev` into `main`, the `approved` label, running `/signoff-agent-pr`, removing `needs-review`, merging a PR without `--auto`, `agent-automerge resume`, setting or deleting the `AGENT_AUTOMERGE` and `AGENT_GATE_MODEL` variables any other way, repo settings and rulesets outside `agent-repo-setup`, and skipping hooks. When one is needed, give the user the command.
 
 ### Setting up a repo: `agent-repo-setup`
 

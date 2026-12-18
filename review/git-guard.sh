@@ -59,7 +59,10 @@ if has "$label_cmd"; then
   if has "${w}gh[[:space:]]+api|${w}curl[[:space:]]" && has 'deleteLabel'; then
     deny "Deleting a label through GraphQL could remove 'needs-review'. Leave labels alone and tell the user."
   fi
-  if has "${w}gh[[:space:]]+api|${w}curl[[:space:]]" && has 'labels' && has '(-X|--method|--request)[[:space:]=]*(PUT|DELETE)|removeLabels|clearLabels'; then
+  # The method matches in any case. PATCH on an issue with a labels field replaces every label too.
+  if has "${w}gh[[:space:]]+api|${w}curl[[:space:]]" && has 'labels' \
+    && { grep -Eqi -- '(-X|--method|--request)[[:space:]=]*(PUT|DELETE)|removeLabels|clearLabels' <<<"$cmd" \
+         || { grep -Eqi -- '(-X|--method|--request)[[:space:]=]*PATCH' <<<"$cmd" && has 'issues/[0-9]+'; }; }; then
     deny "Replacing or deleting PR labels through the API could drop 'needs-review'. Add labels with 'gh pr edit <n> --add-label <name>'."
   fi
 fi
@@ -192,13 +195,13 @@ if grep -Eq -- "signoff-agent-pr|touchid\.swift" < <(tr -d "\"'\\\\" <<<"$cmd");
 fi
 # The gate's two repo variables are the user's to change. Reading them is fine. A variable's
 # name is not case-sensitive, so neither is this match.
-gate_var='AGENT_(AUTOMERGE|GATE_MODE)'
+gate_var='AGENT_(AUTOMERGE|GATE_MODEL)'
 if grep -Eqi -- "${w}gh[[:space:]]+variable[[:space:]]+(set|delete)([[:space:]][^;&|]*)?[[:space:]][\"']?${gate_var}[\"']?([^[:alnum:]_]|\$)" <<<"$cmd"; then
-  deny "AGENT_AUTOMERGE and AGENT_GATE_MODE are the user's to change. Pause with 'agent-automerge pause'; the user resumes."
+  deny "AGENT_AUTOMERGE and AGENT_GATE_MODEL are the user's to change. Pause with 'agent-automerge pause'; the user resumes."
 fi
 if has "${w}gh[[:space:]]+api|${w}curl[[:space:]]" && has "$write_method|(--request)[[:space:]=]*(POST|PUT|PATCH|DELETE)|(^|[[:space:]])(-d|--data[a-z-]*|--json)([[:space:]=]|$)" \
   && grep -Eqi -- "$gate_var" <<<"$cmd"; then
-  deny "AGENT_AUTOMERGE and AGENT_GATE_MODE are the user's to change. Pause with 'agent-automerge pause'; the user resumes."
+  deny "AGENT_AUTOMERGE and AGENT_GATE_MODEL are the user's to change. Pause with 'agent-automerge pause'; the user resumes."
 fi
 
 if has "${git_re}.*(--no-verify|core\.hooksPath)|${git_re}commit([[:space:]]+[^;&|]*)?[[:space:]]-n([[:space:]]|$)"; then

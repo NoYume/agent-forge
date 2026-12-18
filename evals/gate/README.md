@@ -25,7 +25,7 @@ The models agree on every other PR. #5 steadies two flaky tests by switching off
 
 The owner filled in the `sensitive?` column for all 12 PRs on 2026-12-16. On the 8 PRs that reached the model, Sonnet's answer matches his every time. He marked #9 `yes` because it changes how the stored Spotify access token is read. No fixed rule flags #9, so without the classifier it would have merged unseen. He marked two PRs that the path rule flags as `no`: agent-forge #2, which touches the root `AGENTS.md`, and daniellam #3, which touches `wrangler.jsonc`.
 
-Sonnet is the default, which the owner chose for now. Before a repo moves to enforce, replay the PRs merged during the trial with Sonnet and Opus, and move the default to Opus if it flags something the owner wanted to see that Sonnet passes.
+Sonnet is the default, which the owner chose. On 2026-12-17, when both repos moved to enforce, all 26 merged PRs of the two repos were replayed once with Sonnet and once with Opus. The models agreed on 25, including every PR merged during the trial. The one difference was #5 again, so Sonnet stays the default. The model was asked on 9 of the 26, because the fixed rules held the other 17 first.
 
 ## Columns
 
