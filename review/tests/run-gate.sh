@@ -570,7 +570,7 @@ echo "$((sn - sfail)) of $sn summary input checks pass"
 
 # gather and apply, against a stub gh (apply-cases/bin/gh) that answers from apply-cases/api and
 # logs its calls. Nothing here talks to GitHub.
-unset GATE_EVENT_ACTION GATE_EVENT_LABEL GATE_EVENT_SENDER GATE_REPO_OWNER PR_HEAD_SHA AGENT_AUTOMERGE
+unset GATE_EVENT_ACTION GATE_EVENT_LABEL GATE_EVENT_SENDER GATE_EVENT_BASE GATE_REPO_OWNER PR_HEAD_SHA AGENT_AUTOMERGE GITHUB_ACTIONS
 gather=$(dirname "$gate")/gather
 apply=$(dirname "$gate")/apply
 fx=$here/apply-cases
@@ -982,6 +982,23 @@ for fmt in old new; do
   want_rc "a $fmt-format marker" "$c" 0
   check "a $fmt-format marker: gather reads its record back" jq -e '.signoff == {files: {"src/a.ts": "a1 modified -"}, reasons: ["sensitive"]}' "$c/out"
 done
+
+# --- A closed or merged PR: one plain line, exit 1, and nothing read after the PR.
+for st in closed merged; do
+  c=$(new_case)
+  if [[ $st == merged ]]; then f='.state = "closed" | .merged = true'; else f='.state = "closed"'; fi
+  jq "$f" "$c/pr.json" >"$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"
+  run_gather "$c" o/r 7
+  want_rc "gather, a $st PR" "$c" 1
+  check "gather, a $st PR: says so in one plain line" test "$(cat "$c/err")" = 'PR #7 is closed. The gate judges open PRs only.'
+  check_not "gather, a $st PR: no facts" test -s "$c/out"
+  check "gather, a $st PR: only the PR was read" test "$(cat "$c/log")" = 'GET repos/o/r/pulls/7'
+done
+c=$(new_case)
+jq 'del(.state)' "$c/pr.json" >"$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"
+run_gather "$c" o/r 7
+want_rc "gather, a PR with no state" "$c" 1
+check "gather, a PR with no state: an unexpected shape" grep -q 'unexpected shape' "$c/err"
 
 # --- gather --classify-input: a saved file list goes through classify-input.jq, with no API call.
 c=$(new_case)

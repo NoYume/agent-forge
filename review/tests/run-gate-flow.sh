@@ -22,7 +22,7 @@ unset AGENT_AUTOMERGE AGENT_GATE_MODEL GATE_EVENT_ACTION GATE_EVENT_LABEL GATE_E
   STUB_FAIL STUB_NOT_FOUND STUB_LABEL_GONE GATE_STATE GITHUB_OUTPUT RUNNER_TEMP GATE_CLASSIFIER_OUTCOME \
   GATE_CLASSIFIER_OUTPUT GATE_CLASSIFIER_LOG GATE_CLASSIFY_ASKED ACT_OUTCOME ACT_OUTPUT ACT_LOG ACT_ASKED \
   DIGEST_STATE DIGEST_SUMMARY_ASKED DIGEST_SUMMARY_OUTCOME DIGEST_SUMMARY_OUTPUT DIGEST_SUMMARY_LOG \
-  DSUM_ASKED DSUM_OUTCOME DSUM_OUTPUT DSUM_LOG
+  DSUM_ASKED DSUM_OUTCOME DSUM_OUTPUT DSUM_LOG GATE_EVENT_BASE GITHUB_ACTIONS
 
 fail=0; n=0
 bad() { fail=$((fail + 1)); printf 'FAIL  %s\n' "$1"; }
@@ -103,10 +103,10 @@ run_action() {
   return 0
 }
 # flow_env <case> [VAR=value ...]: the environment of the workflow's prepare and finish steps.
-# The model token is not in it: only the classifier step has it.
+# The model token is not in it: only the classifier step has it. The event's base is the stub PR's.
 flow_env() {
   local c=$1; shift
-  env PATH="$fx/bin:$PATH" STUB_DIR="$c" GH_TOKEN="$ghtok" REPO=o/r PR=7 PR_HEAD_SHA=abc123 GATE_REPO_OWNER=owner \
+  env PATH="$fx/bin:$PATH" STUB_DIR="$c" GH_TOKEN="$ghtok" REPO=o/r PR=7 PR_HEAD_SHA=abc123 GATE_REPO_OWNER=owner GATE_EVENT_BASE=dev \
     AGENT_GATE_MODEL=test-model GATE_STATE="$c/state" GITHUB_OUTPUT="$c/gh_output" "$@"
 }
 # run_flow <case> [VAR=value ...]: what the workflow does, in order: run prepare, the classifier step, run finish.
@@ -415,6 +415,36 @@ STUB_CLAUDE=no run_flow "$c" PR_HEAD_SHA=zzz9
 want_nonzero "enforce, PR_HEAD_SHA differs from the API's head" "$c"
 check_not "enforce, PR_HEAD_SHA differs: nothing written" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
 check "enforce, PR_HEAD_SHA differs: the model is not called" test "$(claude_calls "$c")" -eq 0
+# A closed or merged PR stops the run at once: red, nothing read after the PR, no model, nothing written.
+for st in closed merged; do
+  c=$(new_case); plain_pr "$c"
+  if [[ $st == merged ]]; then f='.state = "closed" | .merged = true'; else f='.state = "closed"'; fi
+  jq "$f" "$c/pr.json" >"$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"
+  STUB_CLAUDE=no run_flow "$c"
+  want_nonzero "a $st PR" "$c"
+  check "a $st PR: the log has the plain line" grep -qF 'PR #7 is closed. The gate judges open PRs only.' "$c/err"
+  check_not "a $st PR: the file list is not read" grep -q 'pulls/7/files' "$c/log"
+  check_not "a $st PR: the classifier is not asked" grep -qx 'classify=true' "$c/gh_output"
+  check "a $st PR: prepare told the workflow classify=false" grep -qx 'classify=false' "$c/gh_output"
+  check_not "a $st PR: no POST, PATCH or DELETE" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
+  check "a $st PR: the model is not called" test "$(claude_calls "$c")" -eq 0
+done
+# The PR's base is not the one the event named: it was retargeted, and the retarget's run judges it.
+c=$(new_case); plain_pr "$c"
+STUB_CLAUDE=no run_flow "$c" GATE_EVENT_BASE=main
+want_nonzero "enforce, the PR's base is not the event's" "$c"
+check_not "enforce, the PR's base is not the event's: no comment, no label change" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
+check "enforce, the PR's base is not the event's: the model is not called" test "$(claude_calls "$c")" -eq 0
+check "enforce, the PR's base is not the event's: the error names both" grep -q "the PR's base is dev, not the main this run started for" "$c/err"
+# In a workflow run (GITHUB_ACTIONS=true) the event's base must be given. Outside one, a caller may leave it out.
+c=$(new_case); plain_pr "$c"
+STUB_CLAUDE=no run_flow "$c" GITHUB_ACTIONS=true GATE_EVENT_BASE=
+want_nonzero "enforce, a workflow run with no GATE_EVENT_BASE" "$c"
+check_not "enforce, a workflow run with no GATE_EVENT_BASE: nothing written" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
+check "enforce, a workflow run with no GATE_EVENT_BASE: the error says so" grep -q 'GATE_EVENT_BASE is not set' "$c/err"
+c=$(new_case); plain_pr "$c"
+STUB_CLAUDE=no run_flow "$c" GATE_EVENT_BASE=
+want_rc "outside a workflow run, no GATE_EVENT_BASE" "$c" 0
 # Enforce: auto passes, a flagged PR waits, and the classifier decides the rest.
 c=$(new_case); plain_pr "$c"
 STUB_CLAUDE=no run_flow "$c"
@@ -514,7 +544,7 @@ check "file left, flagged: the comment names the file" grep -qF 'Your sign-off w
 # Another base, or another open PR with the same head: blocked, no model call, and no sign-off clears it.
 c=$(new_case); plain_pr "$c"
 jq '.base.ref = "agent/chore/base"' "$c/pr.json" >"$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"
-STUB_CLAUDE=no run_flow "$c"
+STUB_CLAUDE=no run_flow "$c" GATE_EVENT_BASE=agent/chore/base
 want_rc "enforce, another base" "$c" 1
 check "another base: the marker says other-base, blocked" jq -e '.tier == "blocked" and [.reasons[].code] == ["other-base"]' <(comment_text "$c" | marker_of)
 check "another base: the comment names the base" grep -qxF -- '- It targets `agent/chore/base`. The gate passes only PRs into `dev` or the default branch.' <(comment_text "$c")
@@ -523,7 +553,7 @@ check_not "another base: awaiting-owner is not added" grep -qx 'POST repos/o/r/i
 check "another base: risk-paths are read from that base" grep -qx 'GET repos/o/r/contents/.github/risk-paths?ref=agent%2Fchore%2Fbase' "$c/log"
 c=$(new_case); sign_record "$c"
 jq '.base.ref = "agent/chore/base"' "$c/pr.json" >"$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"
-STUB_CLAUDE=no run_flow "$c" GATE_EVENT_ACTION=labeled GATE_EVENT_LABEL=approved GATE_EVENT_SENDER=owner
+STUB_CLAUDE=no run_flow "$c" GATE_EVENT_ACTION=labeled GATE_EVENT_LABEL=approved GATE_EVENT_SENDER=owner GATE_EVENT_BASE=agent/chore/base
 want_rc "enforce, another base, signed off with a record and the owner's label" "$c" 1
 check "another base, signed off: the sign-off is dropped" grep -qx 'DELETE repos/o/r/issues/7/labels/approved' "$c/log"
 c=$(new_case); plain_pr "$c"
@@ -793,18 +823,194 @@ check "finish, a recorded failure: stderr has the recorded text" grep -q '^run: 
 
 # --- the workflow, read as text.
 wf=$GATE/../workflows/risk-gate.yml
-step_of() { # step_of <id>: the lines of the step with that id, up to the next step or comment
-  awk -v want="        id: $1" '
+job_of() { # job_of <id>: the lines of that job, up to the next job
+  awk -v want="  $1:" '/^jobs:/ {j = 1; next} j && /^  [^ #]/ {hit = ($0 == want)} j && hit' "$wf"
+}
+first_step() { awk '/^      - / {k++} k == 1 && !/^ *#/' "$1"; }   # first_step <job file>, without comments
+gate_steps() { awk '/^      - / {k++} k >= 2 && !/^ *(#|$)/' "$1"; }   # gate_steps <job file>: every later step, without comments or blank lines
+step_of() { # step_of <job file> <id>: the lines of the step with that id, up to the next step or comment
+  awk -v want="        id: $2" '
     /^      (- |# )/ { if (hit) exit; blk = "" }
     { blk = blk $0 "\n" }
     $0 == want { hit = 1 }
-    END { if (hit) printf "%s", blk }' "$wf"
+    END { if (hit) printf "%s", blk }' "$1"
 }
-step_of classify >"$tmp/step-classify"; step_of prepare >"$tmp/step-prepare"; step_of gate >"$tmp/step-gate"
+wf_text() { grep -vE '^[[:space:]]*(#|$)' "$wf"; }   # wf_text: the workflow's text, see the text pin below
+job_of dev >"$tmp/job-dev"; job_of default >"$tmp/job-default"
+printf '%s\n' "        if: steps.prepare.outputs.classify == 'true'" \
+  "        if: \${{ !cancelled() && steps.prepare.outcome == 'success' }}" >"$tmp/ifs-want"
+for j in dev default; do
+  first_step "$tmp/job-$j" >"$tmp/first-$j"; gate_steps "$tmp/job-$j" >"$tmp/gate-steps-$j"
+  # The first step's script, as the runner gets it.
+  awk '/^        run: \|$/ {r = 1; next} r {sub(/^          /, ""); print}' "$tmp/first-$j" >"$tmp/first-$j.sh"
+done
+step_of "$tmp/job-dev" classify >"$tmp/step-classify"; step_of "$tmp/job-dev" prepare >"$tmp/step-prepare"; step_of "$tmp/job-dev" gate >"$tmp/step-gate"
+step_of "$tmp/job-default" classify >"$tmp/step-classify-default"
 for f in classify prepare gate; do check "workflow: the $f step is there" test -s "$tmp/step-$f"; done
-check "workflow: the job is risk-gate, named after the PR's base branch" bash -c '
-  [[ $(awk "/^  risk-gate:\$/ {hit = 1; next} hit && /^    name: / {print; exit} hit && /^    steps:/ {exit}" "$1") == "    name: risk-gate (\${{ github.event.pull_request.base.ref }})" ]]' _ "$wf"
-check "workflow: the job has one name line" test "$(grep -c '^    name: ' "$wf")" -eq 1
+check "workflow: the jobs are dev and default, in that order" test "$(awk '/^jobs:/ {j = 1; next} j && /^  [^ #]/' "$wf" | paste -sd, -)" = '  dev:,  default:'
+check "workflow: the dev job is risk-gate (dev)" test "$(grep -m 1 '^    name: ' "$tmp/job-dev")" = '    name: risk-gate (dev)'
+check "workflow: the default job is named after the default branch" test "$(grep -m 1 '^    name: ' "$tmp/job-default")" = '    name: risk-gate (${{ github.event.repository.default_branch }})'
+check "workflow: two name lines, one per job" test "$(grep -c '^    name: ' "$wf")" -eq 2
+check_not "workflow: no job-level if, so no job is ever skipped" grep -qE '^    if:' "$wf"
+# The workflow's text is every line that is not blank and does not start with # after its spaces. A
+# comment at the end of a value line stays in the line. The text is compared with the literals below, in
+# three groups, so a line added, removed, changed or moved anywhere in the file fails one of them: a key
+# in any spelling, a continuation line, an anchor or merge key, another step, a changed value. The checks
+# after this block say why a line matters. This pin catches whatever they do not name.
+wf_text >"$tmp/wf-text"
+# Group 1, the top: the trigger and its event types (the gate reruns when a label or the PR body changes),
+# the token's permissions, and one concurrency group per PR that never cancels a started run.
+cat >"$tmp/pin-top" <<'PIN_TOP'
+name: Risk gate
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled, edited]
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+concurrency:
+  group: risk-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+jobs:
+PIN_TOP
+# Group 2, each job's own lines and its first step: the job id, name, runner, time limit and the step that
+# fails the job when the PR's base belongs to the other job. The two jobs differ here, so one literal each.
+cat >"$tmp/pin-head-dev" <<'PIN_HEAD_DEV'
+  dev:
+    name: risk-gate (dev)
+    runs-on: ${{ github.event.pull_request.base.ref != github.event.repository.default_branch && 'ubuntu-latest' || 'ubuntu-slim' }}
+    timeout-minutes: 10
+    steps:
+      - name: Check the PR's base
+        if: github.event.pull_request.base.ref == github.event.repository.default_branch
+        env:
+          BASE: ${{ github.event.pull_request.base.ref }}
+        run: |
+          printf 'This PR is into `%s`. Its verdict is under `risk-gate (%s)`.\n' "$BASE" "$BASE"
+          exit 1
+PIN_HEAD_DEV
+cat >"$tmp/pin-head-default" <<'PIN_HEAD_DEFAULT'
+  default:
+    name: risk-gate (${{ github.event.repository.default_branch }})
+    runs-on: ${{ github.event.pull_request.base.ref == github.event.repository.default_branch && 'ubuntu-latest' || 'ubuntu-slim' }}
+    timeout-minutes: 10
+    steps:
+      - name: Check the PR's base
+        if: github.event.pull_request.base.ref != github.event.repository.default_branch
+        env:
+          BASE: ${{ github.event.pull_request.base.ref }}
+        run: |
+          printf 'This PR is into `%s`. Its verdict is under `risk-gate (dev)`.\n' "$BASE"
+          exit 1
+PIN_HEAD_DEFAULT
+# Group 3, the gate steps, the same in both jobs: the checkout, the values the event hands to prepare and
+# finish, the conditions, the classifier and the run lines.
+cat >"$tmp/pin-gate" <<'PIN_GATE'
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: .github/agent-gate
+          persist-credentials: false
+      - name: Prepare the gate
+        id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          AGENT_AUTOMERGE: ${{ vars.AGENT_AUTOMERGE }}
+          AGENT_GATE_MODEL: ${{ vars.AGENT_GATE_MODEL || 'claude-sonnet-5-5' }}
+          GATE_EVENT_ACTION: ${{ github.event.action }}
+          GATE_EVENT_LABEL: ${{ github.event.label.name }}
+          GATE_EVENT_SENDER: ${{ github.event.sender.login }}
+          GATE_EVENT_BASE: ${{ github.event.pull_request.base.ref }}
+          GATE_REPO_OWNER: ${{ github.repository_owner }}
+          GATE_STATE: ${{ runner.temp }}/agent-gate
+        run: .github/agent-gate/run prepare
+      - name: Ask the classifier
+        id: classify
+        if: steps.prepare.outputs.classify == 'true'
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: anthropics/claude-code-action/base-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt_file: ${{ runner.temp }}/agent-gate/prompt.txt
+          claude_args: ${{ steps.prepare.outputs.claude_args }}
+        env:
+          CLAUDE_WORKING_DIR: ${{ runner.temp }}/agent-gate-empty
+          CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1"
+      - name: Finish the gate
+        id: gate
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          AGENT_AUTOMERGE: ${{ vars.AGENT_AUTOMERGE }}
+          AGENT_GATE_MODEL: ${{ vars.AGENT_GATE_MODEL || 'claude-sonnet-5-5' }}
+          GATE_EVENT_ACTION: ${{ github.event.action }}
+          GATE_EVENT_LABEL: ${{ github.event.label.name }}
+          GATE_EVENT_SENDER: ${{ github.event.sender.login }}
+          GATE_EVENT_BASE: ${{ github.event.pull_request.base.ref }}
+          GATE_REPO_OWNER: ${{ github.repository_owner }}
+          GATE_STATE: ${{ runner.temp }}/agent-gate
+          GATE_CLASSIFY_ASKED: ${{ steps.prepare.outputs.classify }}
+          GATE_CLASSIFIER_OUTCOME: ${{ steps.classify.outcome }}
+          GATE_CLASSIFIER_OUTPUT: ${{ steps.classify.outputs.structured_output }}
+          GATE_CLASSIFIER_LOG: ${{ steps.classify.outputs.execution_file }}
+        run: .github/agent-gate/run finish
+PIN_GATE
+awk '{print} /^jobs:/ {exit}' "$tmp/wf-text" >"$tmp/text-top"
+check "workflow text: the top, through jobs:, is exactly the expected one" cmp -s "$tmp/text-top" "$tmp/pin-top"
+for j in dev default; do
+  awk -v want="  $j:" '/^jobs:/ {j = 1; next} j && /^  [^ ]/ {hit = ($0 == want)} j && hit' "$tmp/wf-text" >"$tmp/text-job-$j"
+  awk '/^      - / {k++} k <= 1' "$tmp/text-job-$j" >"$tmp/text-head-$j"
+  awk '/^      - / {k++} k >= 2' "$tmp/text-job-$j" >"$tmp/text-gate-$j"
+  check "workflow text, $j: the job's own lines and first step are exactly the expected ones" cmp -s "$tmp/text-head-$j" "$tmp/pin-head-$j"
+  check "workflow text, $j: the gate steps are exactly the expected ones" cmp -s "$tmp/text-gate-$j" "$tmp/pin-gate"
+done
+# The groups, put back together, are the whole text. This catches a line outside every group, such as a
+# third job or a line after the last step.
+cat "$tmp/pin-top" "$tmp/pin-head-dev" "$tmp/pin-gate" "$tmp/pin-head-default" "$tmp/pin-gate" >"$tmp/pin-all"
+check "workflow text: the three groups together are the workflow's whole text" cmp -s "$tmp/wf-text" "$tmp/pin-all"
+check "workflow: the dev job's first step runs only for a PR into the default branch" grep -qxF '        if: github.event.pull_request.base.ref == github.event.repository.default_branch' "$tmp/first-dev"
+check "workflow: the default job's first step runs only for a PR into another branch" grep -qxF '        if: github.event.pull_request.base.ref != github.event.repository.default_branch' "$tmp/first-default"
+for j in dev default; do
+  check "workflow, $j: the first step gets the base through env" grep -qxF '          BASE: ${{ github.event.pull_request.base.ref }}' "$tmp/first-$j"
+  check "workflow, $j: the first step's script has no expression in it" bash -c 'test -s "$1" && ! grep -qF "\${{" "$1"' _ "$tmp/first-$j.sh"
+  check_not "workflow, $j: the first step can fail the job" grep -q 'continue-on-error' "$tmp/first-$j"
+  check_not "workflow, $j: no gate step runs after a failed step except finish" grep -qE 'always\(\)|failure\(\)' "$tmp/gate-steps-$j"
+  # Only the first step reads the base. A condition on a gate step could skip the gate on ubuntu-latest and
+  # leave the job green, so the gate steps' conditions are pinned exactly, in order. An if key counts in any
+  # spelling: after "- ", in quotes, with a space before the colon. A folded or literal block fails on its own.
+  grep -E "^ *(- +)?[\"']?if[\"']? *:" "$tmp/gate-steps-$j" >"$tmp/ifs-$j" || true
+  check "workflow, $j: the gate steps' conditions are exactly the expected ones" cmp -s "$tmp/ifs-$j" "$tmp/ifs-want"
+  check_not "workflow, $j: no gate step condition is a folded or literal block" grep -qE "^ *(- +)?[\"']?if[\"']? *: *[>|]" "$tmp/gate-steps-$j"
+  check "workflow, $j: only finish checks for a cancel, and it needs prepare's success" test "$(grep -c 'cancelled()' "$tmp/gate-steps-$j")" -eq 1
+  check "workflow, $j: finish is the job's last step" test "$(grep -v '^ *$' "$tmp/job-$j" | tail -n 1)" = '        run: .github/agent-gate/run finish'
+  check "workflow, $j: the classifier step comes between prepare and finish" test "$(grep '^        id: ' "$tmp/job-$j" | sed 's/.*id: //' | paste -sd, -)" = prepare,classify,gate
+done
+# The job that runs the gate gets ubuntu-latest. The one whose first step fails gets the 1-core ubuntu-slim.
+# The runs-on test is the negation of the first step's test, so the two can't drift apart.
+check "workflow, dev: runs-on picks the runner from the base" grep -qxF "    runs-on: \${{ github.event.pull_request.base.ref != github.event.repository.default_branch && 'ubuntu-latest' || 'ubuntu-slim' }}" "$tmp/job-dev"
+check "workflow, default: runs-on picks the runner from the base" grep -qxF "    runs-on: \${{ github.event.pull_request.base.ref == github.event.repository.default_branch && 'ubuntu-latest' || 'ubuntu-slim' }}" "$tmp/job-default"
+check_not "workflow: no job runs on a plain ubuntu-latest" grep -qE '^ *runs-on: ubuntu-latest$' "$wf"
+for j in dev default; do
+  check "workflow, $j: one runs-on line" test "$(grep -c '^    runs-on: ' "$tmp/job-$j")" -eq 1
+  cond=$(sed -n "s/^    runs-on: \${{ \(.*\) \&\& 'ubuntu-latest' || 'ubuntu-slim' }}\$/\1/p" "$tmp/job-$j")
+  neg=$(sed -n 's/^        if: //p' "$tmp/first-$j" | sed 's/ == / =!= /; s/ != / == /; s/ =!= / != /')
+  check "workflow, $j: ubuntu-latest exactly when the first step passes" test -n "$cond" -a "$cond" = "$neg"
+done
+rc=0; BASE=main bash "$tmp/first-dev.sh" >"$tmp/first-dev.out" 2>&1 || rc=$?
+check "workflow: the dev job's first step fails for a PR into main" test "$rc" -eq 1
+check "workflow: the dev job's first step names the base and the check" test "$(cat "$tmp/first-dev.out")" = 'This PR is into `main`. Its verdict is under `risk-gate (main)`.'
+rc=0; BASE=feature bash "$tmp/first-default.sh" >"$tmp/first-default.out" 2>&1 || rc=$?
+check "workflow: the default job's first step fails for a PR into another branch" test "$rc" -eq 1
+check "workflow: the default job's first step names the base and the check" test "$(cat "$tmp/first-default.out")" = 'This PR is into `feature`. Its verdict is under `risk-gate (dev)`.'
+check "workflow: the gate steps are there" test -s "$tmp/gate-steps-dev"
+check "workflow: both jobs have the same gate steps" cmp -s "$tmp/gate-steps-dev" "$tmp/gate-steps-default"
 check "workflow: the classifier is the base action, pinned to a 40 character commit" grep -Eq '^        uses: anthropics/claude-code-action/base-action@[0-9a-f]{40}( #.*)?$' "$tmp/step-classify"
 check "workflow: the pin is the one the owner chose" grep -qxF '        uses: anthropics/claude-code-action/base-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298' "$tmp/step-classify"
 check "workflow: the classifier step can't fail the job" grep -qx '        continue-on-error: true' "$tmp/step-classify"
@@ -816,24 +1022,28 @@ check "workflow: the classifier step takes prepare's flags" grep -qxF '         
 check "workflow: the classifier step works in an empty folder outside the state folder" grep -qxF '          CLAUDE_WORKING_DIR: ${{ runner.temp }}/agent-gate-empty' "$tmp/step-classify"
 check "workflow: the classifier step has CLAUDE.md files off" grep -qxF '          CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1"' "$tmp/step-classify"
 check_not "workflow: the classifier step has no GitHub token" grep -Eqi 'GH_TOKEN|GITHUB_TOKEN|github\.token' "$tmp/step-classify"
-check "workflow: the model token is named once, in the classifier step" test "$(grep -c 'secrets.CLAUDE_CODE_OAUTH_TOKEN' "$wf")" -eq 1
+check "workflow: the model token is named only in the two classifier steps" bash -c '
+  [[ $(grep -c "secrets.CLAUDE_CODE_OAUTH_TOKEN" "$1") == 2 && $(grep -c "secrets.CLAUDE_CODE_OAUTH_TOKEN" "$2") == 1 && $(grep -c "secrets.CLAUDE_CODE_OAUTH_TOKEN" "$3") == 1 ]]' _ \
+  "$wf" "$tmp/step-classify" "$tmp/step-classify-default"
 check_not "workflow: prepare and finish have no model token in their environment" grep -q 'CLAUDE_CODE_OAUTH_TOKEN' "$tmp/step-prepare" "$tmp/step-gate"
 check "workflow: prepare calls run prepare" grep -qxF '        run: .github/agent-gate/run prepare' "$tmp/step-prepare"
 check "workflow: finish calls run finish" grep -qxF '        run: .github/agent-gate/run finish' "$tmp/step-gate"
 check "workflow: prepare and finish share the state folder" bash -c 'grep -qxF "          GATE_STATE: \${{ runner.temp }}/agent-gate" "$1" && grep -qxF "          GATE_STATE: \${{ runner.temp }}/agent-gate" "$2"' _ "$tmp/step-prepare" "$tmp/step-gate"
+for j in dev default; do
+  for id in prepare gate; do
+    check "workflow, $j: the $id step gets the event's base" bash -c 'grep -qxF "          GATE_EVENT_BASE: \${{ github.event.pull_request.base.ref }}" <<<"$1"' _ "$(step_of "$tmp/job-$j" "$id")"
+  done
+done
 check "workflow: finish gets what prepare asked, as a step output" grep -qxF "          GATE_CLASSIFY_ASKED: \${{ steps.prepare.outputs.classify }}" "$tmp/step-gate"
 for v in OUTCOME:outcome OUTPUT:outputs.structured_output LOG:outputs.execution_file; do
   check "workflow: finish gets GATE_CLASSIFIER_${v%%:*}" grep -qxF "          GATE_CLASSIFIER_${v%%:*}: \${{ steps.classify.${v#*:} }}" "$tmp/step-gate"
 done
 check_not "workflow: prepare and finish can't fail without failing the job" grep -q 'continue-on-error' "$tmp/step-prepare" "$tmp/step-gate"
 check "workflow: finish runs after the classifier step however it ended, but not after a failed prepare or a cancel" grep -qxF "        if: \${{ !cancelled() && steps.prepare.outcome == 'success' }}" "$tmp/step-gate"
-check "workflow: finish is the last step, so the job ends with its status" bash -c '[[ $(tail -n 1 "$1") == "        run: .github/agent-gate/run finish" ]]' _ "$wf"
 check_not "workflow: there is one gate, with no mode and no old step" grep -qE 'steps\.mode|AGENT_GATE_MODE([^L]|$)|legacy|LEGACY' "$wf"
 check_not "workflow: no id-token permission" grep -q 'id-token' "$wf"
 check_not "workflow: no npx" grep -q 'npx' "$wf"
 check_not "workflow: no npx in the gate folder" grep -rq 'npx' "$GATE"
-check "workflow: the classifier step comes between prepare and finish" bash -c '
-  [[ $(grep -n "^        id: " "$1" | sed "s/.*id: //" | grep -E "^(prepare|classify|gate)$" | paste -sd, -) == prepare,classify,gate ]]' _ "$wf"
 # The token never reaches a log, an output, a comment or a body.
 check_not "the GitHub token appears nowhere" grep -rqF "$ghtok" "$tmp"
 check_not "the model token appears nowhere" grep -rqF "$tok" "$tmp"
@@ -1418,7 +1628,7 @@ done
 
 # --- the digest workflow, read as text.
 wf=$GATE/../workflows/digest.yml
-step_of prepare >"$tmp/dstep-prepare"; step_of summary >"$tmp/dstep-summary"; step_of post >"$tmp/dstep-post"
+step_of "$wf" prepare >"$tmp/dstep-prepare"; step_of "$wf" summary >"$tmp/dstep-summary"; step_of "$wf" post >"$tmp/dstep-post"
 for f in prepare summary post; do dcheck "workflow: the $f step is there" test -s "$tmp/dstep-$f"; done
 dcheck "workflow: the steps are prepare, summary, post, in order" bash -c '
   [[ $(grep "^        id: " "$1" | sed "s/.*id: //" | paste -sd, -) == prepare,summary,post ]]' _ "$wf"

@@ -1,3 +1,3 @@
-{"number": 7, "body": "## Verification\nRan the tests.\nLevel: unit\n\n## How to undo\nRevert the commit.\n",
+{"number": 7, "state": "open", "body": "## Verification\nRan the tests.\nLevel: unit\n\n## How to undo\nRevert the commit.\n",
  "labels": [{"name": "needs-review"}], "base": {"ref": "dev", "repo": {"default_branch": "main"}},
  "head": {"sha": "abc123"}, "changed_files": 3}

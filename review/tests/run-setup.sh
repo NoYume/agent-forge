@@ -102,6 +102,15 @@ body_has() { grep -Fxq -- "$1" "$2"; }
 section() { awk -v h="## $2" '/^## /{s = ($0 == h)} s' "$1"; }   # section <body> <heading>
 section_has() { section "$1" "$2" | grep -Fxq -- "$3"; }
 same_as_template() { cmp -s <(show "$1") "$tpl/$1"; }
+# Where an update saves a file it removes or replaces: agent-gate-removed/<today in UTC>/<path without .github/>,
+# in the main checkout, ignored by git.
+kept=agent-gate-removed/$(date -u +%F)
+kept_line() { printf -- '- `%s`, saved as `%s`' "$1" "$kept/${1#.github/}"; }   # kept_line <path>: its line in the PR body
+saved() { cat "$w/$kept/${1#.github/}"; }   # saved <path>: the saved copy of a gate file
+nothing_kept_in_branch() { test -z "$(git -C "$bare" ls-tree -r --name-only "$branch" | grep agent-gate-removed)"; }
+excluded_once() { test "$(grep -cxF '/agent-gate-removed/' "$w/.git/info/exclude")" -eq 1; }
+not_in_status() { ! git -C "$w" status --porcelain --ignored=no | grep -q agent-gate-removed; }
+in_section() { awk -v h="## $2" '/^## /{s = ($0 == h)} s' "$1" | grep -qF -- "$3"; }   # in_section <body> <heading> <text>
 
 # --- Up to date: the session hook is silent, --update says so and calls nothing.
 new_repo current
@@ -162,6 +171,8 @@ check "old: the body has a How to undo section" body_has '## How to undo' "$c/bo
 check "old: the body lists the files it changes" section_has "$c/body.create" 'Changed' '- .github/workflows/risk-gate.yml'
 check "old: the body lists the files it adds" section_has "$c/body.create" 'Added' '- .github/workflows/digest.yml'
 check "old: the body ends with the undo section" bash -c 'tail -n 1 "$1" | grep -qi revert' _ "$c/body.create"
+check "old: nothing removed or edited, so no folder is made" test ! -e "$w/agent-gate-removed"
+check "old: nothing under agent-gate-removed/ in the branch" nothing_kept_in_branch
 # Once the PR is merged the repo is current, and a second run does nothing.
 git -C "$w" fetch -q origin 2>/dev/null || true
 git -C "$w" push -q origin "refs/remotes/origin/$branch:refs/heads/dev" 2>/dev/null || true
@@ -176,9 +187,20 @@ new_repo old
 dev_commit edit bash -c 'echo "local tweak" >>.github/workflows/risk-gate.yml'
 su --update; want_rc "edited: update" 0
 check "edited: the body has the edited-files section" body_has '## Edited in this repo' "$c/body.create"
-check "edited: the edited file is listed" section_has "$c/body.create" 'Edited in this repo' '- .github/workflows/risk-gate.yml'
-check_not "edited: a file with an old template version is not listed as edited" section_has "$c/body.create" 'Edited in this repo' '- .github/agent-gate/gate.jq'
+check "edited: the edited file is listed with where its copy went" section_has "$c/body.create" 'Edited in this repo' "$(kept_line .github/workflows/risk-gate.yml)"
+check_not "edited: a file with an old template version is not listed as edited" bash -c 'awk -v h="## Edited in this repo" "/^## /{s = (\$0 == h)} s" "$1" | grep -qF .github/agent-gate/gate.jq' _ "$c/body.create"
 check "edited: the file is still replaced" same_as_template .github/workflows/risk-gate.yml
+check "edited: dev's version is saved in the main checkout" test "$(saved .github/workflows/risk-gate.yml)" = "$(git -C "$bare" show dev:.github/workflows/risk-gate.yml)"
+check "edited: an unedited changed file is not saved" test ! -e "$w/$kept/agent-gate/gate.jq"
+check "edited: nothing under agent-gate-removed/ in the branch" nothing_kept_in_branch
+check "edited: git status doesn't list the folder" not_in_status
+check "edited: the exclude line is there once" excluded_once
+check "edited: the section says where the copies are" in_section "$c/body.create" 'Edited in this repo' "A copy of each, as it is on dev, is in \`$kept/\` at the root of the main checkout on the machine that ran the update."
+check "edited: the section says git ignores the folder" in_section "$c/body.create" 'Edited in this repo' 'Git ignores that folder, so it is never pushed.'
+# A second run on the same day finds the same copies and goes on.
+su --update; want_rc "edited: a second run the same day" 0
+check "edited: the exclude line is still there once" excluded_once
+check "edited: the copy is unchanged" test "$(saved .github/workflows/risk-gate.yml)" = "$(git -C "$bare" show dev:.github/workflows/risk-gate.yml)"
 check "edited: the body keeps the proof sections" body_has '## How to undo' "$c/body.create"
 
 # --- A file whose old version is in the template history is not edited, even two versions back.
@@ -228,9 +250,114 @@ check "stale: session says out of date" grep -q 'gate files out of date' "$c/out
 su --update; want_rc "stale: update" 0
 check "stale: the file is gone from the branch" bash -c '! git -C "$1" cat-file -e "$2:.github/agent-gate/old-helper"' _ "$bare" "$branch"
 check "stale: the body has a Removed section" body_has '## Removed' "$c/body.create"
-check "stale: the removed file is listed under Removed" section_has "$c/body.create" 'Removed' '- .github/agent-gate/old-helper'
+check "stale: the removed file is listed with where it went" section_has "$c/body.create" 'Removed' "$(kept_line .github/agent-gate/old-helper)"
+check "stale: the file is saved in the main checkout with its content" test "$(saved .github/agent-gate/old-helper)" = gone
+check "stale: nothing under agent-gate-removed/ in the branch" nothing_kept_in_branch
+check "stale: git status doesn't list the folder" not_in_status
+check "stale: the section says where the copies are" in_section "$c/body.create" 'Removed' "A copy of each is in \`$kept/\` at the root of the main checkout on the machine that ran the update."
+check "stale: the section says git ignores the folder" in_section "$c/body.create" 'Removed' 'Git ignores that folder, so it is never pushed.'
 check "stale: the branch mirrors the template folder" test "$(git -C "$bare" ls-tree -r --name-only "$branch" .github/agent-gate | wc -l | tr -d ' ')" -eq 3
 check "stale: a removed file is not called edited" bash -c '! grep -q "Edited in this repo" "$1"' _ "$c/body.create"
+# Once the PR is merged, the kept folder is not a gate file: the repo is up to date.
+git -C "$w" fetch -q origin
+git -C "$w" push -q origin "refs/remotes/origin/$branch:refs/heads/dev"
+git -C "$w" fetch -q origin
+: >"$c/log"
+su --update; want_rc "stale, merged: update" 0
+check "stale, merged: says up to date" grep -qi 'up to date' "$c/out"
+su --session
+check "stale, merged: session is silent" test ! -s "$c/out"
+# A saved path with other content stops the update before the push, and leaves that file alone.
+new_repo current
+dev_commit "stale file" put "$w/.github/agent-gate/old-helper" 'gone'
+put "$w/$kept/agent-gate/old-helper" 'saved earlier'
+: >"$c/log"
+su --update; want_rc "saved path taken: update" 1
+check "saved path taken: names the path" grep -qF "$kept/agent-gate/old-helper" "$c/err"
+check_not "saved path taken: no branch pushed" branch_exists
+check "saved path taken: no write" test "$(writes)" -eq 0
+check "saved path taken: no worktree left" test "$(worktrees)" -eq 1
+check "saved path taken: the file there is untouched" test "$(saved .github/agent-gate/old-helper)" = 'saved earlier'
+# A file where a folder is needed stops it too.
+new_repo old
+dev_commit edit bash -c 'echo "local tweak" >>.github/workflows/risk-gate.yml'
+put "$w/$kept" 'a file, not a folder'
+su --update; want_rc "a file in the way: update" 1
+check "a file in the way: names the path" grep -qF "$kept" "$c/err"
+check_not "a file in the way: no branch pushed" branch_exists
+# A run from a linked worktree saves into the main checkout.
+new_repo current
+dev_commit "stale file" put "$w/.github/agent-gate/old-helper" 'gone'
+git -C "$w" worktree add -q --detach "$c/linked" dev
+main_w=$w; w=$c/linked
+su --update; want_rc "linked worktree: update" 0
+w=$main_w
+check "linked worktree: the copy is in the main checkout" test "$(saved .github/agent-gate/old-helper)" = gone
+check "linked worktree: nothing saved in the linked worktree" test ! -e "$c/linked/agent-gate-removed"
+check "linked worktree: the exclude line is in the common git folder" excluded_once
+# A symlink at agent-gate-removed or at the date folder stops the update: nothing is written through it.
+for at in agent-gate-removed "$kept"; do
+  new_repo current
+  dev_commit "stale file" put "$w/.github/agent-gate/old-helper" 'gone'
+  mkdir -p "$c/outside" "$(dirname "$w/$at")"
+  ln -s "$c/outside" "$w/$at"
+  : >"$c/log"
+  su --update; want_rc "a link at $at: update" 1
+  check "a link at $at: names the path" grep -qF "\`$at\`" "$c/err"
+  check "a link at $at: nothing written through it" test -z "$(ls -A "$c/outside")"
+  check_not "a link at $at: no branch pushed" branch_exists
+  check "a link at $at: no write" test "$(writes)" -eq 0
+done
+# A planted link beside the copy, such as old-helper.part, is never written through: the copy goes
+# through a fresh temp file. The link is left as it was, and the update goes on.
+new_repo current
+dev_commit "stale file" put "$w/.github/agent-gate/old-helper" 'gone'
+put "$c/outside-file" 'outside'
+mkdir -p "$w/$kept/agent-gate"
+ln -s "$c/outside-file" "$w/$kept/agent-gate/old-helper.part"
+su --update; want_rc "a link beside the copy: update" 0
+check "a link beside the copy: the file outside is unchanged" test "$(cat "$c/outside-file")" = outside
+check "a link beside the copy: the copy is a regular file" bash -c 'test -f "$1" && ! test -L "$1"' _ "$w/$kept/agent-gate/old-helper"
+check "a link beside the copy: the copy has the content" test "$(saved .github/agent-gate/old-helper)" = gone
+check "a link beside the copy: the link is left as it was" test "$(readlink "$w/$kept/agent-gate/old-helper.part")" = "$c/outside-file"
+check "a link beside the copy: the copy has the mode a new file gets" bash -c 'touch "$2"; test "$(ls -l "$1" | cut -c1-10)" = "$(ls -l "$2" | cut -c1-10)"' _ "$w/$kept/agent-gate/old-helper" "$c/mode-ref"
+check "a link beside the copy: no temp file left" test "$(ls -A "$w/$kept/agent-gate" | paste -sd' ' -)" = 'old-helper old-helper.part'
+# Saving comes before the push: when it fails, nothing is pushed, no PR is touched and no worktree is left.
+new_repo current
+dev_commit "stale file" put "$w/.github/agent-gate/old-helper" 'gone'
+mkdir -p "$w/$kept/agent-gate"; chmod 555 "$w/$kept/agent-gate"
+: >"$c/log"
+su --update; n=$((n + 1)); (( rc != 0 )) || bad "save fails: exit 0, want non-zero"
+chmod 755 "$w/$kept/agent-gate"
+check "save fails: says saving failed" grep -qF 'saving a copy of .github/agent-gate/old-helper' "$c/err"
+check_not "save fails: no branch pushed" branch_exists
+check_not "save fails: no PR call" grep -qE '^pr (create|edit)' "$c/log"
+check "save fails: no worktree left" test "$(worktrees)" -eq 1
+check "save fails: no temp folder left" test -z "$(ls -A "$c/tmp")"
+# A write that fails after mktemp made the temp file: the temp file is removed. A git wrapper on PATH fails
+# the blob read for one path and runs the real git for everything else.
+new_repo current
+dev_commit "stale file" put "$w/.github/agent-gate/old-helper" 'gone'
+mkdir -p "$c/gitbin"
+cat >"$c/gitbin/git" <<'EOF'
+#!/usr/bin/env bash
+if [[ $* == "cat-file blob origin/dev:.github/agent-gate/old-helper" ]]; then echo "fatal: failed by the test" >&2; exit 1; fi
+exec "$REAL_GIT" "$@"
+EOF
+chmod +x "$c/gitbin/git"
+: >"$c/log"
+REAL_GIT=$(command -v git) PATH="$c/gitbin:$PATH" su --update; n=$((n + 1)); (( rc != 0 )) || bad "write fails: exit 0, want non-zero"
+check "write fails: says saving failed" grep -qF 'saving a copy of .github/agent-gate/old-helper' "$c/err"
+check "write fails: the kept folder was made" test -d "$w/$kept/agent-gate"
+check "write fails: no temp file left in the kept folder" test -z "$(ls -A "$w/$kept/agent-gate")"
+check_not "write fails: no branch pushed" branch_exists
+check_not "write fails: no PR call" grep -qE '^pr (create|edit)' "$c/log"
+# A symlink in the gate folder is saved as the blob git holds: the link's text, not what it points to.
+new_repo current
+dev_commit "a link" ln -s ../../README.md .github/agent-gate/link
+su --update; want_rc "symlink: update" 0
+check "symlink: saved as a plain file" test ! -L "$w/$kept/agent-gate/link"
+check "symlink: saved as git's blob" test "$(saved .github/agent-gate/link)" = ../../README.md
 
 # --- A missing digest.yml is added.
 new_repo current
@@ -281,6 +408,10 @@ check "dry run: changed files are printed" grep -qF '.github/workflows/risk-gate
 check "dry run: added files are printed" grep -qF '.github/workflows/digest.yml' "$c/out"
 check "dry run: the edited list is printed" grep -qF 'Edited in this repo' "$c/out"
 check "dry run: the removed list is printed" grep -qF '.github/agent-gate/old-helper' "$c/out"
+check "dry run: no folder is made" test ! -e "$w/agent-gate-removed"
+check "dry run: no exclude line is added" bash -c '! grep -qxF /agent-gate-removed/ "$1/.git/info/exclude"' _ "$w"
+check "dry run: the removed file's new place is printed" grep -qxF -- "$(kept_line .github/agent-gate/old-helper)" "$c/out"
+check "dry run: the edited file's copy is printed" grep -qxF -- "$(kept_line .github/workflows/risk-gate.yml)" "$c/out"
 check "dry run: the proof sections are printed" grep -qF '## How to undo' "$c/out"
 check "dry run: the body starts with what the PR does" grep -qxF 'This PR makes the workflow files and .github/agent-gate/ match the templates in agent-forge, and the lists below say what changes. It leaves .github/risk-paths alone.' "$c/out"
 check "dry run: it says nothing was changed" grep -Fxq 'Dry run: nothing changed.' "$c/out"
@@ -402,11 +533,12 @@ STUB_FAIL='pr list' su --update --dry-run; n=$((n + 1)); (( rc != 0 )) || bad "f
 new_repo old
 TPL=$tmp/plain su --update --dry-run; want_rc "no history: dry run" 0
 check "no history: the edited list is printed" grep -qF 'Edited in this repo' "$c/out"
-check "no history: a replaced file is listed" grep -qF -- '- .github/workflows/risk-gate.yml' "$c/out"
+check "no history: a replaced file is listed" grep -qxF -- "$(kept_line .github/workflows/risk-gate.yml)" "$c/out"
 check "no history: says the history couldn't be checked" grep -qi "history couldn't be checked\|history could not be checked" "$c/out"
 TPL=$tmp/plain su --update; want_rc "no history: update" 0
 check "no history: the note is in the PR body" grep -qi "history couldn't be checked\|history could not be checked" "$c/body.create"
-check "no history: a replaced file is listed in the PR body" section_has "$c/body.create" 'Edited in this repo' '- .github/workflows/risk-gate.yml'
+check "no history: a replaced file is listed in the PR body" section_has "$c/body.create" 'Edited in this repo' "$(kept_line .github/workflows/risk-gate.yml)"
+check "no history: every replaced file is saved" test "$(saved .github/agent-gate/gate.jq)" = "$(git -C "$bare" show dev:.github/agent-gate/gate.jq)"
 
 # --- The templates can't be read: nothing is reported as up to date.
 new_repo current
@@ -530,7 +662,7 @@ for rs in 'agent-pr: dev' 'agent-pr: default branch'; do
 done
 
 # --- The rulesets require the risk-gate check name the default branch's risk-gate.yml reports:
-# risk-gate (<base>) when the job is named after the PR's base branch, plain risk-gate when it is older.
+# risk-gate (<base>) when the check is named after the PR's base branch, plain risk-gate when it is older.
 sent_to() { ruleset_body "$1" | tail -n 1 | cut -f1; }   # the call that sent the ruleset's last body
 contexts() { ruleset_body "$1" | tail -n 1 | cut -f2- | jq -r '.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context' | paste -sd, -; }
 old_gate_wf() { mkdir -p "$c/workflows"; printf 'name: Risk gate\njobs:\n  risk-gate:\n    runs-on: ubuntu-latest\n' >"$c/workflows/risk-gate.yml"; }
@@ -610,6 +742,32 @@ new_repo current
 STUB_FAIL='rulesets/2' su --check; want_rc "ruleset unread: check" 1
 check "ruleset unread: check lists it" grep -qF "ruleset 'agent-pr: default branch' not read" "$c/out"
 check_not "ruleset unread: the dev ruleset is fine" grep -qF "ruleset 'agent-pr: dev'" "$c/out"
+# 8. The three shapes of main's workflow: one job named after the base, a job for dev and one for the
+# default branch, or the older plain name. Each gives its names in setup, --check and --dry-run.
+two_job_lines=('  dev:' '    name: risk-gate (dev)' '  default:' '    name: risk-gate (${{ github.event.repository.default_branch }})')
+one_job_wf() { mkdir -p "$c/workflows"; printf '%s\n' 'name: Risk gate' 'jobs:' '  risk-gate:' '    name: risk-gate (${{ github.event.pull_request.base.ref }})' >"$c/workflows/risk-gate.yml"; }
+two_job_wf() { mkdir -p "$c/workflows"; printf '%s\n' 'name: Risk gate' 'jobs:' "${two_job_lines[@]}" >"$c/workflows/risk-gate.yml"; }
+for shape in one_job_wf:per-base two_job_wf:per-base old_gate_wf:plain; do
+  s=${shape%%:*}
+  if [[ ${shape#*:} == per-base ]]; then want_dev='review,risk-gate (dev)' want_def='risk-gate (main)' other_dev='review,risk-gate' other_def='risk-gate'
+  else want_dev='review,risk-gate' want_def='risk-gate' other_dev='review,risk-gate (dev)' other_def='risk-gate (main)'; fi
+  new_repo current; touch "$c/no_rulesets"; $s
+  su; want_rc "$s: setup" 0
+  check "$s: setup, dev requires $want_dev" test "$(contexts 'agent-pr: dev')" = "$want_dev"
+  check "$s: setup, the default branch requires $want_def" test "$(contexts 'agent-pr: default branch')" = "$want_def"
+  new_repo current; $s
+  put_ruleset 1 'agent-pr: dev' "$want_dev"; put_ruleset 2 'agent-pr: default branch' "$want_def"
+  su --check; want_rc "$s: check, rulesets that match" 0
+  su --dry-run; want_rc "$s: dry run, rulesets that match" 0
+  check_not "$s: dry run, rulesets that match: no ruleset named" grep -qF 'requires another risk-gate check name' "$c/out"
+  put_ruleset 1 'agent-pr: dev' "$other_dev"; put_ruleset 2 'agent-pr: default branch' "$other_def"
+  su --check; want_rc "$s: check, rulesets with the other names" 1
+  check "$s: check names the dev ruleset" grep -qF "$(not_named 'agent-pr: dev' main)" "$c/out"
+  check "$s: check names the default ruleset" grep -qF "$(not_named 'agent-pr: default branch' main)" "$c/out"
+  su --dry-run; want_rc "$s: dry run, rulesets with the other names" 0
+  check "$s: dry run names the dev ruleset" grep -Fxq "  $(not_named 'agent-pr: dev' main)" "$c/out"
+  check "$s: dry run names the default ruleset" grep -Fxq "  $(not_named 'agent-pr: default branch' main)" "$c/out"
+done
 
 # --- --update into the per-base name: the body gives the rollout order, named for the default branch.
 rename_heading='## Rollout: pause, merge, set up, resume'
@@ -652,6 +810,26 @@ check_not "rename on dev already: no rename section" body_has "$rename_heading" 
 new_repo old
 su --update; want_rc "no rename in the template: update" 0
 check_not "no rename in the template: no rename section" body_has "$rename_heading" "$c/body.create"
+# Templates with a job for dev and one for the default branch rename the check too.
+rm -rf "$tmp/perbase2"; cp -R "$tpl" "$tmp/perbase2"; printf '%s\n' "${two_job_lines[@]}" >>"$tmp/perbase2/.github/workflows/risk-gate.yml"
+new_repo current
+TPL=$tmp/perbase2 su --update; want_rc "rename, two jobs: update" 0
+check "rename, two jobs: the body has the text, the four steps and the closing line" rename_has "$c/body.create" main
+new_repo current
+TPL=$tmp/perbase2 su --update --dry-run; want_rc "rename, two jobs: dry run" 0
+check "rename, two jobs: dry run prints the heading" grep -Fxq "$rename_heading" "$c/out"
+# dev already reports the per-base names, in either shape: no rollout, whichever shape the templates have.
+for pair in perbase:two perbase2:two perbase:one perbase2:one; do
+  t=${pair%%:*} d=${pair#*:}
+  new_repo current
+  if [[ $d == two ]]; then lines=("${two_job_lines[@]}"); else lines=("$per_base_line"); fi
+  dev_commit "per-base on dev" bash -c 'printf "%s\n" "${@:2}" >>.github/workflows/risk-gate.yml; echo "local tweak" >>"$1"' _ .github/agent-gate/gate.jq "${lines[@]}"
+  TPL=$tmp/$t su --update; want_rc "$d-job names on dev, $t templates: update" 0
+  check "$d-job names on dev, $t templates: a PR was opened" test -s "$c/body.create"
+  check_not "$d-job names on dev, $t templates: no rename section" body_has "$rename_heading" "$c/body.create"
+  TPL=$tmp/$t su --update --dry-run
+  check_not "$d-job names on dev, $t templates: no rename section in the dry run" grep -Fxq "$rename_heading" "$c/out"
+done
 
 # --- A plain run on a repo without the workflows opens the setup PR with the gate files and proof.
 new_repo none

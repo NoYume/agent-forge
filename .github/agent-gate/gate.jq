@@ -3,9 +3,10 @@
 
 def reason($code; $detail): {code: $code, detail: $detail};
 
-# The patterns every repo gets: CI, dependencies, build, deploy and test config.
+# The patterns every repo gets: CI, dependencies, build, deploy and test config. Each name matches in
+# any folder, after a slash or at the start. .github/ matches only at the root, where GitHub reads it.
 def common_paths:
-  "^(\\.github/|\\.claude/|package\\.json$|bun\\.lockb?$|package-lock\\.json$|pnpm-lock\\.yaml$|yarn\\.lock$|pyproject\\.toml$|uv\\.lock$|requirements[^/]*\\.txt$|environment\\.ya?ml$|\\.bun-version$|\\.python-version$|\\.nvmrc$|Dockerfile|docker-compose|wrangler\\.(toml|jsonc?)$|vercel\\.json$|netlify\\.toml$|fly\\.toml$|tsconfig[^/]*\\.json$|playwright\\.config|vitest\\.config|jest\\.config|pytest\\.ini$|conftest\\.py$|lighthouserc)";
+  "^\\.github/|(^|/)(\\.claude/|package\\.json$|bun\\.lockb?$|package-lock\\.json$|pnpm-lock\\.yaml$|yarn\\.lock$|pyproject\\.toml$|uv\\.lock$|requirements[^/]*\\.txt$|environment\\.ya?ml$|\\.bun-version$|\\.python-version$|\\.nvmrc$|Dockerfile|docker-compose|wrangler\\.(toml|jsonc?)$|vercel\\.json$|netlify\\.toml$|fly\\.toml$|tsconfig[^/]*\\.json$|playwright\\.config|vitest\\.config|jest\\.config|pytest\\.ini$|conftest\\.py$|lighthouserc)";
 
 def test_paths:
   "^((.*/)?(tests?|__tests__)/|.*\\.(test|spec)\\.[cm]?[jt]sx?$|.*_test\\.py$|(.*/)?test_[^/]*\\.py$)";
@@ -63,7 +64,8 @@ def deleted_test_reasons:
               else empty end]
   | if length > 0 then [reason("deleted-tests"; "deletes \(join(", "))")] else [] end;
 
-# A lockfile's lines don't count only when the path rule flags it: one in a subfolder counts.
+# A lockfile's lines don't count only when common_paths flags it. A Cargo.lock or poetry.lock isn't
+# in common_paths, so its lines count.
 def size_reasons:
   (.files | length) as $count
   | ([.files[] | select(.path | lockfile and test(common_paths) | not) | .additions + .deletions] | add // 0) as $lines
