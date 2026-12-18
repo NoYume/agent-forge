@@ -39,7 +39,7 @@ def kind:
 def why: [(.gate.reasons // [])[]? | select(type == "object") | reason_clause] | join_and;
 def note:
   kind as $k
-  | if $k == "auto" then (why | if . == "" then "nothing flagged it." else "it was flagged because \(.), but the gate did not ask for your sign-off." end)
+  | if $k == "auto" then (why | if . == "" then "nothing flagged it, and its proof is in the `## Verification` section of the PR." else "it was flagged because \(.), but the gate did not ask for your sign-off." end)
     elif $k == "signed" then "you signed off at \(.gate.head | short | span)." + (why | if . == "" then "" else " It was flagged because \(.)." end)
     elif $k == "none" then "the gate left no comment."
     elif $k == "unreadable" then "the gate's comment can't be read."
@@ -47,7 +47,7 @@ def note:
       "the gate was on trial. Its rules would have \(.gate.tier | if . == "auto" then "let it merge without you" elif . == "owner" then "asked for your sign-off" elif . == "blocked" then "blocked it" else "given a result this digest can't read" end)."
     elif $k == "no-mode" then "the gate's comment does not say whether the gate was on trial."
     elif $k == "owner-unsigned" then "it needed your sign-off, but none is recorded."
-    elif $k == "blocked" then "the gate's last comment blocked it for missing proof."
+    elif $k == "blocked" then "the gate's last comment blocked it" + (why | if . == "" then "." else " because \(.)." end)
     else "the gate's comment has a result this digest does not know." end;
 
 # The section a PR goes under: 0 merged without you, 1 signed off, 2 no gate record.

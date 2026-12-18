@@ -52,7 +52,8 @@ def plain_name:
   tostring | {"path": "protected files", "size": "the size limit", "deleted-tests": "deleted tests",
               "needs-review": "the `needs-review` label", "default-branch": "the default branch",
               "paused": "paused auto-merge", "sensitive": "a sensitive change", "classifier-failed": "a classifier failure",
-              "gate-error": "a gate error", "no-proof": "missing proof"}[.] // span;
+              "gate-error": "a gate error", "no-proof": "missing proof", "other-base": "a branch the gate does not pass",
+              "shared-head": "a shared head commit"}[.] // span;
 
 # A sentence for a reason the wording has no case for.
 def generic_sentence($code; $detail):
@@ -82,6 +83,13 @@ def core_sentences($code; $text; $why):
   elif $code == "gate-error" then ["The gate could not trust what it read: \($text | span)."]
   elif $code == "no-proof" then
     [$text | split("; ")[] | select(length > 0) | proof_sentence] | if length > 0 then . else [generic_sentence($code; $text)] end
+  elif $code == "other-base" and ($text | startswith("targets ")) then
+    ["It targets \($text | ltrimstr("targets ") | span). The gate passes only PRs into `dev` or the default branch."]
+  elif $code == "shared-head" and ($text | startswith("same head as ")) then
+    ($text | ltrimstr("same head as ")) as $prs
+    | " edit this PR's description or push to it, so the gate runs again." as $then
+    | if $prs | contains(", ") then ["PRs \($prs | span) have the same head commit. Once only one of them is open," + $then]
+      else ["PR \($prs | span) has the same head commit. Once one of the two is closed," + $then] end
   elif $code == "sensitive" then
     if $text | startswith("carried over") then ["The classifier flagged this at your earlier sign-off, and that still applies."]
     elif $text | startswith("the classifier flagged the files changed since sign-off") then
@@ -99,6 +107,8 @@ def core_sentences($code; $text; $why):
 def cause_sentence($code):
   def lead: "Your sign-off was dropped because ";
   if . == "the PR has no proof" then lead + "the description has no proof."
+  elif . == "the PR targets a branch the gate does not pass" then lead + "the PR targets a branch the gate does not pass."
+  elif . == "another open PR has the same head commit" then lead + "another open PR has the same head commit."
   elif . == "the gate's facts can't be trusted" then lead + "the gate could not trust what it read."
   elif startswith("no usable content hash or status for ") then
     lead + "the gate could not read a content hash or status for \(ltrimstr("no usable content hash or status for ") | span)."
@@ -163,4 +173,6 @@ def reason_clause:
     elif $code == "classifier-failed" then "the classifier gave no usable answer" + item($why)
     elif $code == "gate-error" then "the gate could not trust what it read" + item($d)
     elif $code == "no-proof" then "its description was missing proof"
+    elif $code == "other-base" then "it targets a branch the gate does not pass" + item($d | ltrimstr("targets "))
+    elif $code == "shared-head" then "another open PR has the same head commit" + item($d | ltrimstr("same head as "))
     else "the gate raised a flag this digest has no name for" + item($code) end;

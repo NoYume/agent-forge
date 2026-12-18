@@ -1,5 +1,5 @@
 # Paths the risk gate holds for the owner's `approved` label, on top of the common list in
-# workflows/risk-gate.yml. One extended regex per line, matched against each changed path.
+# .github/agent-gate/gate.jq. One extended regex per line, matched against each changed path.
 # Everything here changes how agents behave in every session.
 ^global/
 ^review/

@@ -204,7 +204,7 @@ if [[ $mode == update ]]; then
 
   title='chore(ci): update the agent gate files'
   body=$(
-    echo "Brings the gate files in this repo up to the current templates in agent-forge. It replaces .github/workflows/review.yml, risk-gate.yml and digest.yml and makes .github/agent-gate/ match the template folder. It leaves .github/risk-paths alone."
+    echo "This PR makes the workflow files and .github/agent-gate/ match the templates in agent-forge, and the lists below say what changes. It leaves .github/risk-paths alone."
     [[ -z $changed ]] || { printf '\n## Changed\n\n'; sed 's/^/- /' <<<"$changed"; }
     [[ -z $added ]] || { printf '\n## Added\n\n'; sed 's/^/- /' <<<"$added"; }
     [[ -z $removed ]] || { printf '\n## Removed\n\nThe template folder no longer has these files.\n\n'; sed 's/^/- /' <<<"$removed"; }
@@ -397,6 +397,7 @@ if on_branch "$def"; then
 fi
 
 # Rulesets. Required checks: review and risk-gate, plus every CI job that runs on PRs.
+dev_ruleset_new=0   # 1 when this run creates the dev ruleset
 if on_branch "$def" && on_branch dev; then
   ci_checks=$(gh api "repos/$repo/contents/.github/workflows?ref=$def" --jq '.[].name' 2>/dev/null |
     grep -Ev '^(review|risk-gate|digest)\.ya?ml$' | while read -r f; do
@@ -436,6 +437,7 @@ if on_branch "$def" && on_branch dev; then
     if [[ -z $id ]]; then
       todo+=("ruleset '$name'")
       fix || continue
+      [[ $name == 'agent-pr: dev' ]] && dev_ruleset_new=1
       method=POST path="repos/$repo/rulesets"
     else
       fix || continue   # exists; setup runs re-sync the required checks
@@ -456,20 +458,28 @@ fi
 # the default branch. So that setting is on only while a rule forbids deleting dev. A private repo
 # without GitHub Pro has no rulesets, and there it stays off. This comes after the rulesets so a
 # ruleset this run created counts. Only GitHub's "upgrade to Pro" answer means "no rules". When the
-# lookup fails for another reason, the setting is left as it is.
-settings=$(gh api "repos/$repo" --jq '[.allow_auto_merge, .delete_branch_on_merge, .allow_squash_merge, .allow_rebase_merge, .allow_merge_commit] | map(tostring) | join(" ")')
+# lookup fails for another reason, the setting is left as it is. When the settings can't be read,
+# none of them is changed.
+settings_read=1
+settings=$(gh api "repos/$repo" --jq '[.allow_auto_merge, .delete_branch_on_merge, .allow_squash_merge, .allow_rebase_merge, .allow_merge_commit] | map(tostring) | join(" ")') || {
+  settings_read=0
+  if [[ $mode == check ]]; then todo+=("merge settings not read")
+  else waiting+=("Couldn't read the merge settings, so they are left as they are. Run agent-repo-setup again."); fi
+}
 keep_dev=false
 if dev_rules=$(gh api "repos/$repo/rules/branches/dev" --jq 'any(.[]; .type == "deletion")' 2>&1); then
   [[ $dev_rules == true ]] && keep_dev=true
+  # A dry run creates no ruleset, but the real run creates the dev ruleset before this lookup.
+  (( dry && dev_ruleset_new )) && keep_dev=true
 elif [[ $dev_rules != *"Upgrade to GitHub Pro"* ]]; then
   keep_dev=$(awk '{print $2}' <<<"$settings")
   if [[ $mode == check ]]; then todo+=("rules on dev not read")
   else waiting+=("Couldn't read the rules on dev, so the automatic deletion of merged branches is left as it is. Run agent-repo-setup again."); fi
 fi
-if [[ $settings != "true $keep_dev false true true" ]]; then
+if (( settings_read )) && [[ $settings != "true $keep_dev false true true" ]]; then
   todo+=("merge settings")
   if fix; then
-    [[ $keep_dev == true ]] || say "No rule forbids deleting dev here, so GitHub would delete dev after each merge into $def. Turning off the automatic deletion of merged branches. A merged PR's branch now stays until someone deletes it."
+    [[ $keep_dev == false && $(awk '{print $2}' <<<"$settings") == true ]] && say "No rule forbids deleting dev here, so GitHub would delete dev after each merge into $def. Turning off the automatic deletion of merged branches. A merged PR's branch now stays until someone deletes it."
     run gh repo edit "$repo" --enable-auto-merge "--delete-branch-on-merge=$keep_dev" --enable-squash-merge=false --enable-rebase-merge --enable-merge-commit
   fi
 fi

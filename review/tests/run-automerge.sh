@@ -89,6 +89,15 @@ check "pause: every variable is set before the first auto-merge change" bash -c 
   first=$(grep -n "^pr merge" "$1" | head -n 1 | cut -d: -f1)
   [[ -n $last && -n $first ]] && (( last < first ))' _ "$c/log"
 check "pause: the state file lists both PRs" test "$(cat "$(state "$c")")" = "$(printf 'o/a\t1\no/b\t3')"
+check "pause: o/a#2, auto-merge off, has its newest gate run re-run" logged "$c" 'run rerun 103 -R o/a'
+check "pause: o/a#1's newest gate run re-run" logged "$c" 'run rerun 102 -R o/a'
+check "pause: o/b#3's gate run re-run" logged "$c" 'run rerun 104 -R o/b'
+check_not "pause: an older run is not re-run" logged "$c" 'run rerun 101 -R o/a'
+check_not "pause: o/c has no gate, no re-run" grep -q '^run .* -R o/c' "$c/log"
+check "pause: every re-run comes after the variable is off" bash -c '
+  last=$(grep -n "^variable set" "$1" | tail -n 1 | cut -d: -f1)
+  first=$(grep -n "^run rerun" "$1" | head -n 1 | cut -d: -f1)
+  [[ -n $last && -n $first ]] && (( last < first ))' _ "$c/log"
 am "$c" -- status
 check "pause: status now reads off" grep -Fxq 'o/b  off' "$c/out"
 
@@ -110,6 +119,7 @@ for form in "pause --dry-run" "--dry-run pause"; do
   check "$form: no state file" test ! -e "$(state "$c")"
   check "$form: the variable writes are printed" grep -Fxq 'would run: gh variable set AGENT_AUTOMERGE --body off -R o/a' "$c/out"
   check "$form: the auto-merge writes are printed" grep -Fxq 'would run: gh pr merge 3 --disable-auto -R o/b' "$c/out"
+  check "$form: the re-runs are printed" grep -Fxq 'would run: gh run rerun 103 -R o/a' "$c/out"
   check "$form: the PRs still have auto-merge on" jq -e '.[0].autoMergeRequest != null' "$c/prs.o_a.json"
 done
 
@@ -123,6 +133,18 @@ c=$(new_world)
 am "$c" STUB_FAIL='pr merge 1 --disable-auto -R o/a' -- pause; want_nonzero "pause: a failed disable"
 check "pause: a failed disable says which PR" grep -q 'o/a#1' "$c/err"
 check "pause: a PR that could not be turned off is not recorded" test "$(cat "$(state "$c")")" = "$(printf 'o/b\t3')"
+c=$(new_world)
+am "$c" STUB_FAIL='run rerun 103 -R o/a' -- pause; want_nonzero "pause: a failed re-run"
+check "pause: a failed re-run says which run and PR" grep -q 'run 103 of o/a#2' "$c/err"
+check "pause: the other re-runs still happened" logged "$c" 'run rerun 104 -R o/b'
+check "pause: the state file is written although a re-run failed" test "$(cat "$(state "$c")")" = "$(printf 'o/a\t1\no/b\t3')"
+c=$(new_world)
+am "$c" STUB_FAIL='run list -R o/a --workflow risk-gate.yml --commit aaa2' -- pause; want_nonzero "pause: a failed run lookup"
+check "pause: a failed run lookup says which PR" grep -q 'o/a#2' "$c/err"
+c=$(new_world)
+rm "$c/runs.aaa2.json"
+am "$c" -- pause; want_rc "pause: a PR with no gate run" "$c" 0
+check "pause: a PR with no gate run is mentioned" grep -q 'o/a#2' "$c/err"
 
 # --- resume: variable on, recorded open PRs back on auto-merge, newest gate runs re-run, state gone.
 c=$(new_world)

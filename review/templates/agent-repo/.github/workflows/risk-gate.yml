@@ -7,7 +7,7 @@ name: Risk gate
 # the owner. The classifier is a model asked one question about the change, through Anthropic's official
 # action. The gate sets the awaiting-owner label and drops approved when a sign-off no longer holds, and
 # the check passes only when the PR can merge.
-# AGENT_AUTOMERGE set to "off" pauses auto-merge. AGENT_GATE_MODEL names the classifier's model.
+# AGENT_AUTOMERGE pauses auto-merge unless it is unset, empty or "on". AGENT_GATE_MODEL names the classifier's model.
 #
 # GitHub runs a pull_request_target workflow from the default branch, whatever branch the PR
 # targets. So this file and the scripts are the ones on main, and a change to them decides nothing
@@ -55,7 +55,7 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           AGENT_AUTOMERGE: ${{ vars.AGENT_AUTOMERGE }}
-          # Provisional until the owner records the model to use.
+          # The model the classifier runs on. The repo variable picks it; unset, it is claude-sonnet-5-5.
           AGENT_GATE_MODEL: ${{ vars.AGENT_GATE_MODEL || 'claude-sonnet-5-5' }}
           GATE_EVENT_ACTION: ${{ github.event.action }}
           GATE_EVENT_LABEL: ${{ github.event.label.name }}

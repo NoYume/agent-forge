@@ -29,7 +29,7 @@ head1=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 new_world() {
   local c; c=$(mktemp -d "$tmp/case.XXXXXX")
   printf 'o/r' >"$c/repo.txt"
-  jq -n --arg h "$head1" '{number: 12, title: "Add the thing", state: "OPEN", headRefOid: $h}' >"$c/pr.json"
+  jq -n --arg h "$head1" '{number: 12, title: "Add the thing", state: "OPEN", headRefOid: $h, labels: []}' >"$c/pr.json"
   : >"$c/log"
   printf '%s' "$c"
 }
@@ -180,10 +180,35 @@ so "$c" -- 12; want_rc "head moved after the label" "$c" 1
 check "head moved after the label: the label was added" labelled "$c"
 check "head moved after the label: the head is read a third time" test "$(grep -c '^pr view' "$c/log")" -eq 3
 check "head moved after the label: stderr says the PR got a new commit" grep -qi 'new commit' "$c/err"
-check "head moved after the label: stderr says the label is on" grep -qi 'label is on' "$c/err"
-check "head moved after the label: stderr says to look and take it off" grep -qi 'take the label off' "$c/err"
-check_not "head moved after the label: the label is not removed" grep -q -- '--remove-label' "$c/log"
+check "head moved after the label: the label is taken off again" logged "$c" 'pr edit 12 --remove-label approved'
+check "head moved after the label: the label is taken off after it was added" bash -c '
+  a=$(grep -n -- "--add-label approved" "$1" | cut -d: -f1); r=$(grep -n -- "--remove-label approved" "$1" | cut -d: -f1)
+  [[ -n $a && -n $r ]] && (( a < r ))' _ "$c/log"
+check "head moved after the label: stderr says the label was taken off" grep -qi 'label was taken off' "$c/err"
 check "head moved after the label: it does not say signed off" bash -c '! grep -qi "signed off" "$1"' _ "$c/out"
+# Taking the label off again fails: exit 1, and the user is told it is still on.
+c=$(new_world)
+jq '.headRefOid = "ffffffffffffffffffffffffffffffffffffffff"' "$c/pr.json" >"$c/pr3.json"
+so "$c" STUB_FAIL='pr edit 12 --remove-label approved' -- 12; want_rc "head moved after the label, the label can't be taken off" "$c" 1
+check "head moved after the label, the label can't be taken off: stderr says it is still on" grep -qi 'still on' "$c/err"
+check "head moved after the label, the label can't be taken off: stderr says to take it off" grep -qi 'take the label off' "$c/err"
+check "head moved after the label, the label can't be taken off: it does not say signed off" bash -c '! grep -qi "signed off" "$1"' _ "$c/out"
+# --- approved is on already: the script stops, changes no label, and says so.
+c=$(new_world)
+jq '.labels = [{name: "approved"}]' "$c/pr.json" >"$c/pr.tmp" && mv "$c/pr.tmp" "$c/pr.json"
+so "$c" -- 12; want_rc "approved already on" "$c" 1
+check_not "approved already on: no label is added" logged "$c" 'pr edit 12 --add-label approved'
+check_not "approved already on: no label is removed" logged "$c" 'pr edit 12 --remove-label approved'
+check_not "approved already on: no pr edit call at all" grep -q '^pr edit' "$c/log"
+check "approved already on: stderr gives the message" grep -Fxq "signoff-agent-pr: not signed off: PR #12 already carries 'approved'. If you pushed after your last sign-off, wait for the risk-gate check to finish, then run this again" "$c/err"
+check "approved already on: it does not say signed off on stdout" bash -c '! grep -qi "signed off" "$1"' _ "$c/out"
+c=$(new_world)
+so "$c" -- 12; want_rc "approved not on" "$c" 0
+check_not "approved not on: no label is taken off" grep -q -- '--remove-label' "$c/log"
+c=$(new_world)
+jq 'del(.labels)' "$c/pr.json" >"$c/pr2.json"
+so "$c" -- 12; want_rc "no labels on the second read" "$c" 1
+check_not "no labels on the second read: no label added" labelled "$c"
 # The third read fails: the label is on, exit 1, and the message says the last check could not be made.
 c=$(new_world)
 so "$c" STUB_FAIL='pr view 12 --json headRefOid' -- 12; want_rc "last read fails" "$c" 1
