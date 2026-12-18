@@ -10,7 +10,8 @@
 # or anything else otherwise. Only a marker whose mode is "enforce" can land under the first two
 # headings; any other marker counts as no gate record. commits lists the commits that reached the
 # branch with no merged PR, as {sha, subject}. max is the most characters the comment may have,
-# 65,536 unless given. Titles, reasons and subjects are PR-controlled, so each goes through span. The classifier's reason goes through prose.
+# 65,536 unless given. Titles, reasons and subjects are PR-controlled, so each goes through span.
+# The classifier's reason goes through prose.
 # summary's file holds null for no summary section, or the model's raw answer, which goes through
 # summary_answer (common.jq) here. "failed", an answer that gives nothing once cleaned, or anything
 # else in the file shows the section with a line saying the summary could not be written. So does a

@@ -28,7 +28,7 @@ concurrency:
 jobs:
   digest:
     runs-on: ubuntu-latest
-    # Room for prepare and post besides the summary step's 5 minutes.
+    # Room for prepare and post besides the summary step's own timeout.
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6

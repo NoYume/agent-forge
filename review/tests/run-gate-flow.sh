@@ -36,8 +36,11 @@ new_case() { local c; c=$(mktemp -d "$tmp/case.XXXXXX"); cp "$fx"/api/* "$c/"; p
 plain_pr() { jq '.labels = []' "$1/pr.json" >"$1/pr2.json" && mv "$1/pr2.json" "$1/pr.json"; }
 # The gate's comment: the new one, or the update of the one a sign-off left.
 comment_text() { jq -r .body "$1"/body.POST.repos_o_r_issues_7_comments "$1"/body.PATCH.repos_o_r_issues_comments_* 2>/dev/null; }
-# has_reason <case> <lead sentence> <reason>: the comment has the lead, the label, then the reason alone on a quoted line.
-has_reason() { local t; t=$(comment_text "$1"); [[ $t == *"$2 The classifier's reason:"$'\n'"  > $3"* ]]; }
+# has_reason <case> <lead sentence> <reason>: the comment has the lead, the label, then the reason as the whole of a quoted line.
+has_reason() {
+  local t lead; t=$(comment_text "$1"); lead="$2 The classifier's reason:"$'\n'"  > $3"
+  [[ $t == *"$lead"$'\n'* || $t == *"$lead" ]]
+}
 marker_of() { head -n 1 | sed -e 's/^<!-- agent-gate //' -e 's/ -->$//'; }
 writes() { grep -cE '^(POST|PATCH|DELETE) ' "$1/log" 2>/dev/null || true; }
 claude_calls() { if [[ -f $1/claude.calls ]]; then wc -l <"$1/claude.calls" | tr -d ' '; else echo 0; fi; }
@@ -456,6 +459,7 @@ STUB_CLAUDE=no run_flow "$c"
 want_rc "enforce, the input is too large" "$c" 1
 check "enforce, too large: the model is not called" test "$(claude_calls "$c")" -eq 0
 check "enforce, too large: flagged as a classifier failure" has_reason "$c" "The classifier gave no usable answer, so the gate treats the change as sensitive." "diff too large to classify."
+check_not "has_reason matches the whole quoted line, not its start" has_reason "$c" "The classifier gave no usable answer, so the gate treats the change as sensitive." "diff too large"
 check "enforce, too large: the marker has the code" grep -q 'classifier-failed' <(comment_text "$c" | head -n 1)
 check "enforce, too large: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
 # Enforce, gather fails: non-zero, and apply never runs.
@@ -1168,7 +1172,6 @@ dcheck "a marker that can't be read" dline "$c" "- [#44](https://github.com/o/r/
 dcheck "the newest gate comment wins, and a digest comment is not one" dline "$c" '- [#45](https://github.com/o/r/pull/45) `change 5`: nothing flagged it, and its proof is in the `## Verification` section of the PR.'
 dcheck "an enforce-mode auto comment is merged without you" dline "$c" '- [#42](https://github.com/o/r/pull/42) `change 2`: nothing flagged it, and its proof is in the `## Verification` section of the PR.'
 dcheck "a comment from before the mode was recorded" dline "$c" '- [#46](https://github.com/o/r/pull/46) `change 6`: the gate left no record.'
-dcheck_not "not every PR is report-only, so no note" dline "$c" 'The gate was on trial for every PR here, so none has a sign-off record.'
 c=$(dnew)
 for i in 1 2; do dcommit "$c" "$i" "change $i"; dlink "$c" "$i" "$((40 + i))" "change $i"; done
 dseal "$c"
@@ -1176,7 +1179,9 @@ dgate_old "$c" 41 auto 1111111
 dgate_old "$c" 42 owner 2222222
 run_digest "$c"
 dwant_rc "all report-only" "$c" 0
-dcheck_not "all report-only: no line about a trial" dline "$c" 'The gate was on trial for every PR here, so none has a sign-off record.'
+dcheck "all report-only: an auto comment is under no gate record" dline "$c" '- [#41](https://github.com/o/r/pull/41) `change 1`: the gate left no record.'
+dcheck "all report-only: an owner comment is under no gate record" dline "$c" '- [#42](https://github.com/o/r/pull/42) `change 2`: the gate left no record.'
+dcheck "all report-only: nothing is merged without you or signed off" bash -c '[[ $1 == *$'"'"'### Merged without you\n\nNone.\n\n### Signed off by you\n\nNone.\n'"'"'* ]]' _ "$(dbody "$c")"
 
 # A comment over the size limit: as many as fit, then a line with how many were left out.
 c=$(dnew)
