@@ -124,6 +124,8 @@ def cause_sentence($code):
       elif $code == "size" then lead + "the files that changed after you signed off are over the size limit: \($r | sub(" without lockfiles$"; ", lockfiles not counted") | span)."
       elif $code == "gate-error" then lead + "the gate could not trust the files that changed after you signed off: \($r | span)."
       else lead + "of a change after you signed off: \($r | span)." end
+  elif endswith(" left the PR after you signed off") then
+    lead + "these files left the PR after you signed off: \(rtrimstr(" left the PR after you signed off") | span)."
   elif startswith("signed off before the gate could record it") then
     lead + "the gate could not record the `approved` label as your sign-off."
   elif startswith("the classifier flagged the files changed since sign-off") then
