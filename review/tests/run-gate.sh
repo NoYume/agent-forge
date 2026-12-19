@@ -180,31 +180,31 @@ fi
 pr_none='{"number": 3, "title": "c", "url": "https://github.com/o/r/pull/3", "gate": null}'
 dhas "a PR with a missing record: no gate comment" "[$pr_none]" '[]' \
   '- [#3](https://github.com/o/r/pull/3) `c`: the gate left no record.'
-dhas "an unreadable gate comment" '[{"number": 4, "title": "d", "url": "https://github.com/o/r/pull/4", "gate": null, "state": "unreadable"}]' '[]' \
-  '- [#4](https://github.com/o/r/pull/4) `d`: the gate'"'"'s comment can'"'"'t be read.'
+dhas "an unreadable gate record" '[{"number": 4, "title": "d", "url": "https://github.com/o/r/pull/4", "gate": null, "state": "unreadable"}]' '[]' \
+  '- [#4](https://github.com/o/r/pull/4) `d`: the gate'"'"'s record can'"'"'t be read.'
 dhas "owner tier with no sign-off" '[{"number": 5, "title": "e", "url": "https://github.com/o/r/pull/5",
-  "gate": {"mode": "enforce", "tier": "owner", "reasons": [], "signoff": "none", "record": null, "head": "abc"}}]' '[]' \
+  "gate": {"v": 2, "tier": "owner", "reasons": [], "signoff": "none", "record": null, "head": "abc"}}]' '[]' \
   '- [#5](https://github.com/o/r/pull/5) `e`: it needed your sign-off, but none is recorded.'
 dhas "owner tier with a dropped sign-off" '[{"number": 5, "title": "e", "url": "https://github.com/o/r/pull/5",
-  "gate": {"mode": "enforce", "tier": "owner", "reasons": [], "signoff": "dropped", "record": null, "head": "abc"}}]' '[]' \
+  "gate": {"v": 2, "tier": "owner", "reasons": [], "signoff": "dropped", "record": null, "head": "abc"}}]' '[]' \
   '- [#5](https://github.com/o/r/pull/5) `e`: it needed your sign-off, but none is recorded.'
 dhas "blocked tier" '[{"number": 6, "title": "f", "url": "https://github.com/o/r/pull/6",
-  "gate": {"mode": "enforce", "tier": "blocked", "reasons": [], "signoff": "none", "record": null, "head": "abc"}}]' '[]' \
-  '- [#6](https://github.com/o/r/pull/6) `f`: the gate'"'"'s last comment blocked it.'
+  "gate": {"v": 2, "tier": "blocked", "reasons": [], "signoff": "none", "record": null, "head": "abc"}}]' '[]' \
+  '- [#6](https://github.com/o/r/pull/6) `f`: the gate'"'"'s last verdict blocked it.'
 pr_blocked() { # pr_blocked <reasons json>
-  printf '{"number": 6, "title": "f", "url": "https://github.com/o/r/pull/6", "gate": {"mode": "enforce", "tier": "blocked", "reasons": %s, "signoff": "none", "record": null, "head": "abc"}}' "$1"
+  printf '{"number": 6, "title": "f", "url": "https://github.com/o/r/pull/6", "gate": {"v": 2, "tier": "blocked", "reasons": %s, "signoff": "none", "record": null, "head": "abc"}}' "$1"
 }
 dhas "blocked for missing proof" "[$(pr_blocked '[{"code": "no-proof", "detail": "## How to undo is missing or empty"}]')]" '[]' \
-  '- [#6](https://github.com/o/r/pull/6) `f`: the gate'"'"'s last comment blocked it because its description was missing proof.'
+  '- [#6](https://github.com/o/r/pull/6) `f`: the gate'"'"'s last verdict blocked it because its description was missing proof.'
 dhas "blocked for another base" "[$(pr_blocked '[{"code": "other-base", "detail": "targets agent/x"}]')]" '[]' \
-  '- [#6](https://github.com/o/r/pull/6) `f`: the gate'"'"'s last comment blocked it because it targets a branch the gate does not pass (`agent/x`).'
+  '- [#6](https://github.com/o/r/pull/6) `f`: the gate'"'"'s last verdict blocked it because it targets a branch the gate does not pass (`agent/x`).'
 dhas "blocked for a shared head" "[$(pr_blocked '[{"code": "shared-head", "detail": "same head as #12; sign-off dropped: another open PR has the same head commit"}]')]" '[]' \
-  '- [#6](https://github.com/o/r/pull/6) `f`: the gate'"'"'s last comment blocked it because another open PR has the same head commit (`#12`).'
+  '- [#6](https://github.com/o/r/pull/6) `f`: the gate'"'"'s last verdict blocked it because another open PR has the same head commit (`#12`).'
 dhas "a tier the digest doesn't know" '[{"number": 6, "title": "f", "url": "https://github.com/o/r/pull/6",
-  "gate": {"mode": "enforce", "tier": "maybe", "reasons": [], "signoff": "none", "record": null, "head": "abc"}}]' '[]' \
-  '- [#6](https://github.com/o/r/pull/6) `f`: the gate'"'"'s comment has a result this digest does not know.'
+  "gate": {"v": 2, "tier": "maybe", "reasons": [], "signoff": "none", "record": null, "head": "abc"}}]' '[]' \
+  '- [#6](https://github.com/o/r/pull/6) `f`: the gate'"'"'s record has a result this digest does not know.'
 dhas "a sign-off that stands counts as signed off" '[{"number": 8, "title": "g", "url": "https://github.com/o/r/pull/8",
-  "gate": {"mode": "enforce", "tier": "owner", "reasons": [{"code": "path", "detail": "touches a"}, {"code": "size", "detail": "101 files"}],
+  "gate": {"v": 2, "tier": "owner", "reasons": [{"code": "path", "detail": "touches a"}, {"code": "size", "detail": "101 files"}],
            "signoff": "stands", "record": {"files": {}, "reasons": []}, "head": "ABCDEF0123456"}}]' '[]' \
   '- [#8](https://github.com/o/r/pull/8) `g`: you signed off at `ABCDEF0`. It was flagged because it changes protected files (`a`) and it is over the size limit (`101 files`).'
 dhas "a url that isn't a plain https link is left out" '[{"number": 9, "title": "h", "url": "javascript:alert(1)", "gate": null}]' '[]' \
@@ -219,7 +219,7 @@ dhas "the count line: no PR, one commit" '[]' '[{"sha": "cccc3333", "subject": "
 dhas "the count line: two PRs, two commits" "[$pr_none, $pr_none]" '[{"sha": "cccc3333"}, {"sha": "dddd4444"}]' '2 PRs reached this branch since the last release. 2 commits arrived without a PR.'
 # A signed-off PR says why it was flagged: the classifier's reason, plain names, and an old marker with no reason text.
 pr_signed() { # pr_signed <reasons json>
-  printf '{"number": 10, "title": "j", "url": "https://github.com/o/r/pull/10", "gate": {"mode": "enforce", "tier": "owner", "reasons": %s, "signoff": "fresh", "record": null, "head": "abcdef0123"}}' "$1"
+  printf '{"number": 10, "title": "j", "url": "https://github.com/o/r/pull/10", "gate": {"v": 2, "tier": "owner", "reasons": %s, "signoff": "fresh", "record": null, "head": "abcdef0123"}}' "$1"
 }
 dhas "signed off, flagged by the classifier: its reason is shown as plain text" "[$(pr_signed '[{"code": "sensitive", "detail": "the classifier flagged the PR", "why": "Adds a billing call."}]')]" '[]' \
   '- [#10](https://github.com/o/r/pull/10) `j`: you signed off at `abcdef0`. It was flagged because the classifier judged it sensitive (Adds a billing call).'
@@ -250,16 +250,23 @@ dhas "signed off, a label taken off without the owner" "[$(pr_signed '[{"code": 
 dhas "signed off, a reason the digest has no name for" "[$(pr_signed '[{"code": "brand-new", "detail": "x"}]')]" '[]' \
   '- [#10](https://github.com/o/r/pull/10) `j`: you signed off at `abcdef0`. It was flagged because the gate raised a flag this digest has no name for (`brand-new`).'
 dhas "signed off, no reasons" "[$(pr_signed '[]')]" '[]' '- [#10](https://github.com/o/r/pull/10) `j`: you signed off at `abcdef0`.'
-# The mode in the marker decides: only enforce counts, and any other marker is no gate record.
-pr_mode() { printf '{"number": 7, "title": "i", "url": "https://github.com/o/r/pull/7", "gate": {%s"tier": "auto", "reasons": [], "signoff": "none", "record": null, "head": "abc"}}' "$1"; }
-dhas "mode enforce: merged without you" "[$(pr_mode '"mode": "enforce", ')]" '[]' \
-  '- [#7](https://github.com/o/r/pull/7) `i`: nothing flagged it, and its proof is in the `## Verification` section of the PR.'
-drender "[$(pr_mode '"mode": "report-only", ')]" '[]' 2>/dev/null | sed -n '/^### No gate record$/,/^### /p' >"$tmp/no-record.md" || true
+# The state's version decides. Only a v2 state, the one the app's check holds, counts. A record in the
+# shape an older gate left in its comment is no gate record.
+pr_v() { printf '{"number": 7, "title": "i", "url": "https://github.com/o/r/pull/7", "gate": {%s"tier": "auto", "reasons": [], "signoff": "none", "record": null, "head": "abc"}}' "$1"; }
+under() { sed -n "/^### $1\$/,/^### /p"; }   # under <heading>: the lines of that section
+drender "[$(pr_v '"v": 2, ')]" '[]' 2>/dev/null | under 'Merged without you' >"$tmp/v2-auto.md" || true
+dn=$((dn + 1)); grep -qxF -- '- [#7](https://github.com/o/r/pull/7) `i`: nothing flagged it, and its proof is in the `## Verification` section of the PR.' "$tmp/v2-auto.md" \
+  || dbad "a v2 auto state is 'Merged without you'"
+drender '[{"number": 7, "title": "i", "url": "https://github.com/o/r/pull/7",
+  "gate": {"v": 2, "tier": "owner", "reasons": [], "signoff": "fresh", "record": null, "head": "abcdef0123"}}]' '[]' 2>/dev/null | under 'Signed off by you' >"$tmp/v2-signed.md" || true
+dn=$((dn + 1)); grep -qxF -- '- [#7](https://github.com/o/r/pull/7) `i`: you signed off at `abcdef0`.' "$tmp/v2-signed.md" \
+  || dbad "a v2 owner state with signoff fresh is 'Signed off by you'"
+drender "[$(pr_v '"v": 1, "mode": "enforce", ')]" '[]' 2>/dev/null | under 'No gate record' >"$tmp/no-record.md" || true
 dn=$((dn + 1)); grep -qxF -- '- [#7](https://github.com/o/r/pull/7) `i`: the gate left no record.' "$tmp/no-record.md" \
-  || dbad "a mode other than enforce: listed under no gate record as a PR the gate left no record for"
-dhas_not "no mode: not merged without you" "[$(pr_mode '')]" '[]' '- [#7](https://github.com/o/r/pull/7) `i`: nothing flagged it, and its proof is in the `## Verification` section of the PR.'
-dhas_not "a signed-off record in report-only mode is not signed off" '[{"number": 7, "title": "i", "url": "https://github.com/o/r/pull/7",
-  "gate": {"mode": "report-only", "tier": "owner", "reasons": [], "signoff": "fresh", "record": null, "head": "abc"}}]' '[]' \
+  || dbad "an older marker's record: listed under no gate record as a PR the gate left no record for"
+dhas_not "no version: not merged without you" "[$(pr_v '')]" '[]' '- [#7](https://github.com/o/r/pull/7) `i`: nothing flagged it, and its proof is in the `## Verification` section of the PR.'
+dhas_not "a signed-off record in an older marker's shape is not signed off" '[{"number": 7, "title": "i", "url": "https://github.com/o/r/pull/7",
+  "gate": {"v": 1, "mode": "enforce", "tier": "owner", "reasons": [], "signoff": "fresh", "record": null, "head": "abc"}}]' '[]' \
   '- [#7](https://github.com/o/r/pull/7) `i`: you signed off at `abc`.'
 # No text: a blank subject or title gets words, and nothing crashes.
 nc='[{"sha": "cccc3333", "subject": ""}, {"sha": "dddd4444"}, {"sha": "eeee5555", "subject": null}, {"sha": "ffff6666", "subject": "\n\nbody"}, {"sha": "aaaa7777", "subject": "  "}]'
@@ -272,7 +279,7 @@ for t in '"title": null, ' '"title": "", ' '"title": "  ", ' ''; do
 done
 # Over the size limit: as many as fit, the commits with no PR first, then a line with the count.
 big=$(jq -c -n '[range(6) | {number: (. + 1), title: ("t" * 200), url: "https://github.com/o/r/pull/1",
-  gate: {mode: "enforce", tier: "auto", reasons: [], signoff: "none", record: null, head: "abc"}}]')
+  gate: {v: 2, tier: "auto", reasons: [], signoff: "none", record: null, head: "abc"}}]')
 one_commit='[{"sha": "cccc3333cccc3333cccc3333cccc3333cccc3333", "subject": "hotfix"}]'
 full=$(dlen "$big" "$one_commit") || full=0
 got=$(dlen "$big" "$one_commit" --argjson max 1500) || got=99999
@@ -286,7 +293,7 @@ dn=$((dn + 1)); grep -qxF -- '- `cccc333` `hotfix`' "$tmp/short.md" || dbad "ove
 drender "$big" "$one_commit" >"$tmp/whole.md" 2>/dev/null || true
 dn=$((dn + 1)); [[ -s $tmp/whole.md ]] && ! grep -q 'left out' "$tmp/whole.md" || dbad "under the limit: no digest, or it says something was left out"
 # Nothing fits: the section with PRs says so, and the last line counts them.
-one_big='[{"number": 1, "title": "'"$(printf 't%.0s' $(seq 1 200))"'", "url": "https://github.com/o/r/pull/1", "gate": {"mode": "enforce", "tier": "auto", "reasons": [], "signoff": "none", "record": null, "head": "abc"}}]'
+one_big='[{"number": 1, "title": "'"$(printf 't%.0s' $(seq 1 200))"'", "url": "https://github.com/o/r/pull/1", "gate": {"v": 2, "tier": "auto", "reasons": [], "signoff": "none", "record": null, "head": "abc"}}]'
 # The room left for items is the limit less the skeleton less 100, so a limit 117 over the skeleton leaves 10 characters, and the item needs more.
 tight=$(( $(dlen "$one_big" '[]' --argjson max 1) + 117 ))
 drender "$one_big" '[]' --argjson max "$tight" >"$tmp/tight.md" 2>/dev/null || true
@@ -300,8 +307,8 @@ dblock() { # dblock <name> <input> <commits> <lines that must appear together> [
   [[ $out == *"$block"* ]] || dbad "$name"
 }
 sfile() { printf '%s\n' "$2" >"$tmp/summary-$1.json"; printf '%s' "$tmp/summary-$1.json"; }
-sauto() { printf '{"number": %s, "title": "t", "url": "https://github.com/o/r/pull/%s", "gate": {"mode": "enforce", "tier": "auto", "reasons": [], "signoff": "none", "record": null, "head": "abc"}}' "$1" "$1"; }
-ssigned='{"number": 13, "title": "t", "url": "https://github.com/o/r/pull/13", "gate": {"mode": "enforce", "tier": "owner", "reasons": [], "signoff": "fresh", "record": null, "head": "abc"}}'
+sauto() { printf '{"number": %s, "title": "t", "url": "https://github.com/o/r/pull/%s", "gate": {"v": 2, "tier": "auto", "reasons": [], "signoff": "none", "record": null, "head": "abc"}}' "$1" "$1"; }
+ssigned='{"number": 13, "title": "t", "url": "https://github.com/o/r/pull/13", "gate": {"v": 2, "tier": "owner", "reasons": [], "signoff": "fresh", "record": null, "head": "abc"}}'
 spr="[$(sauto 12), $ssigned, $(sauto 14), $pr_none]"
 heading='### What this release brings'
 dhas_not "summary: no argument, no section" "$spr" '[]' "$heading"
@@ -452,7 +459,7 @@ dn=$((dn + 1)); grep -qxF 'The summary could not be written.' "$tmp/short-big3.m
 # A release whose lists just fit with no summary: a long summary would push items out, so it gives way;
 # a short one still fits, so it stays.
 fit=$(jq -c -n '[range(1; 101) as $n | {number: $n, title: ("t" * 520), url: "https://github.com/o/r/pull/\($n)",
-  gate: {mode: "enforce", tier: "auto", reasons: [], signoff: "none", record: null, head: "abc"}}]')
+  gate: {v: 2, tier: "auto", reasons: [], signoff: "none", record: null, head: "abc"}}]')
 s_fit=$(sfile fit "$(jq -c -n '{changes: [range(8) | {text: ("c" * 300), prs: [1]}], before_merge: []}')")
 drender "$fit" '[]' >"$tmp/fit-nosum.md" 2>/dev/null || true
 drender "$fit" '[]' --slurpfile summary "$s_fit" >"$tmp/fit-sum.md" 2>/dev/null || true
@@ -468,7 +475,7 @@ dn=$((dn + 1)); grep -qxF -- '- Short. ([#1](https://github.com/o/r/pull/1), mer
   || dbad "a release that just fits: a short summary that leaves the lists whole is not shown"
 # A long release: each item cites at most 10 PRs, so the summary can't push the comment over GitHub's limit.
 many=$(jq -c -n '[range(1; 401) as $n | {number: $n, title: "t", url: "https://github.com/o/r/pull/\($n)",
-  gate: {mode: "enforce", tier: "auto", reasons: [], signoff: "none", record: null, head: "abc"}}]')
+  gate: {v: 2, tier: "auto", reasons: [], signoff: "none", record: null, head: "abc"}}]')
 s_many=$(sfile many "$(jq -c -n '{changes: [range(8) | {text: ("c" * 300), prs: [range(1; 401)]}], before_merge: [range(5) | {text: ("b" * 300), prs: [range(1; 401)]}]}')")
 got=$(dlen "$many" '[]' --slurpfile summary "$s_many") || got=99999
 dn=$((dn + 1)); (( got <= 65536 )) || dbad "400 PRs, each item citing all of them: $got characters, over 65536"
@@ -1039,6 +1046,9 @@ check "classifier prompt: holds the second question's six lines together" bash -
 check "classifier prompt: the second question sits between the first answer and the reason" bash -c '
   a=$(grep -n "^Put that answer in \"answer\"\.$" "$1" | cut -d: -f1); b=$(grep -n "^Second: " "$1" | cut -d: -f1); c=$(grep -n "^Give the reason " "$1" | cut -d: -f1)
   [[ -n $a && -n $b && -n $c ]] && (( a < b && b < c ))' _ "$gdir/classify-prompt.md"
+# With the digest on the app's checks, nothing reads a comment an older gate wrote as github-actions[bot].
+check_not "common.jq keeps no form for a comment by github-actions[bot]" grep -qE 'github-actions|^def (marker|by_bot|gate_comments|digest_comments):' "$gdir/common.jq"
+check "common.jq keeps the forms that take the app's slug" bash -c 'for f in by_bot gate_comments digest_comments; do grep -q "^def $f(\$slug):" "$1" || exit 1; done' _ "$gdir/common.jq"
 check "the schema requires lasting" jq -e '.required == ["answer", "lasting", "reason"]' "$gdir/classify-schema.json"
 check "classifier schema: lasting is yes, no or unsure" jq -e '.properties.lasting == {enum: ["yes", "no", "unsure"]}' "$gdir/classify-schema.json"
 check "classifier schema: nothing but the three fields" jq -e '.additionalProperties == false and (.properties | keys) == ["answer", "lasting", "reason"]' "$gdir/classify-schema.json"

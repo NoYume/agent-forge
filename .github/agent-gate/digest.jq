@@ -5,10 +5,10 @@
 #
 # A long commits list can be passed with --slurpfile instead, so it isn't an argument.
 #
-# The input is a list of {number, title, url, gate, state}. gate is the marker object of the PR's newest
-# gate comment, or null. state is "unreadable" for a comment whose marker can't be read, and absent
-# or anything else otherwise. Only a marker whose mode is "enforce" can land under the first two
-# headings; any other marker counts as no gate record. commits lists the commits that reached the
+# The input is a list of {number, title, url, gate, state}. gate is the state the gate's app left in its
+# verdict check on the PR's head, or null. state is "unreadable" for a check whose text can't be read,
+# and absent or anything else otherwise. Only a state whose "v" is 2 can land under the first two
+# headings; anything else counts as no gate record. commits lists the commits that reached the
 # branch with no merged PR, as {sha, subject}. max is the most characters the comment may have,
 # 65,536 unless given. Titles, reasons and subjects are PR-controlled, so each goes through span.
 # The classifier's reason goes through prose.
@@ -34,7 +34,7 @@ def title: .title | if type == "string" and test("\\S") then . else "(no title)"
 def kind:
   if .gate == null then (if .state == "unreadable" then "unreadable" else "none" end)
   elif (.gate | type) != "object" then "unreadable"
-  elif .gate.mode != "enforce" then "none"
+  elif .gate.v != 2 then "none"
   elif .gate.tier == "auto" then "auto"
   elif .gate.tier == "owner" and (.gate.signoff | IN("fresh", "stands")) then "signed"
   elif .gate.tier == "owner" then "owner-unsigned"
@@ -48,10 +48,10 @@ def note:
   | if $k == "auto" then (why | if . == "" then "nothing flagged it, and its proof is in the `## Verification` section of the PR." else "it was flagged because \(.), but the gate did not ask for your sign-off." end)
     elif $k == "signed" then "you signed off at \(.gate.head | short | span)." + (why | if . == "" then "" else " It was flagged because \(.)." end)
     elif $k == "none" then "the gate left no record."
-    elif $k == "unreadable" then "the gate's comment can't be read."
+    elif $k == "unreadable" then "the gate's record can't be read."
     elif $k == "owner-unsigned" then "it needed your sign-off, but none is recorded."
-    elif $k == "blocked" then "the gate's last comment blocked it" + (why | if . == "" then "." else " because \(.)." end)
-    else "the gate's comment has a result this digest does not know." end;
+    elif $k == "blocked" then "the gate's last verdict blocked it" + (why | if . == "" then "." else " because \(.)." end)
+    else "the gate's record has a result this digest does not know." end;
 
 # The section a PR goes under: 0 merged without you, 1 signed off, 2 no gate record.
 def section: kind | if . == "auto" then 0 elif . == "signed" then 1 else 2 end;

@@ -5,6 +5,8 @@ rules:
       # It never checks out or runs the PR's code. docs/superpowers/specs/2026-12-18-reviewer-trust-design.md
       # gives the research for and against, under "What the research supports".
       - risk-gate.yml
+      # The digest runs from the default branch for the same reason, and never checks out the PR.
+      - digest.yml
   artipacked:
     ignore:
       # Temporary. review.yml is replaced by the reviewer project. Editing it before then stops
