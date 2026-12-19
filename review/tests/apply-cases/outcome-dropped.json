@@ -1,4 +1,4 @@
 {"tier": "owner", "pass": false,
  "reasons": [{"code": "path", "detail": "touches review/x; sign-off dropped: changed since sign-off, touches review/x"}],
  "signoff": "dropped", "record": null, "classify_paths": null,
- "labels": {"add": ["awaiting-owner"], "remove": ["approved"]}}
+ "needs_review": false, "labels": {"add": ["awaiting-owner"], "remove": ["approved"]}}

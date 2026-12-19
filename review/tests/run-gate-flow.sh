@@ -372,6 +372,39 @@ want_rc "a symlink among the files" "$c" 1
 check "a symlink among the files: the comment names it" grep -qxF -- '- It adds or changes a symlink: `public/logo.png`.' <(comment_text "$c")
 check "a symlink among the files: the state keeps the reason" jq -e '.tier == "owner" and ([.reasons[].detail] == ["adds or changes a symlink: public/logo.png"])' <(state_of "$c")
 
+# needs-review is remembered in the state. A label taken off by anything but the owner starts no run,
+# so the next run finds no label, and it must still hold the PR.
+held_state() { # held_state <case>: the last run held the PR for needs-review, and the label is gone since
+  plain_pr "$1"
+  jq -n '{v: 2, pr: 7, base: "dev", head: "abc123", tier: "owner", signoff: "none", record: null, needs_review: true,
+          reasons: [{code: "needs-review", detail: "labelled needs-review"}]}' >"$1/state.json"
+  mkdir -p "$1/checks"
+  jq -n --arg n "$vname" --arg t "$(jq -c . "$1/state.json")" \
+    '{total_count: 1, check_runs: [{id: 30, name: $n, status: "completed", conclusion: "success", app: {slug: "penguin-review-bot"}, output: {title: "t", summary: "s", text: $t}}]}' >"$1/checks/abc123.json"
+}
+c=$(new_case); held_state "$c"
+STUB_CLAUDE=no run_flow "$c" GATE_EVENT_ACTION=synchronize
+want_rc "a label that vanished" "$c" 1
+check "a label that vanished: the comment says so and how to release the PR" grep -qxF -- '- The `needs-review` label was taken off, but the gate did not see you do it. To release the PR, add the label and remove it again.' <(comment_text "$c")
+check "a label that vanished: the PR waits for the owner" grep -qx 'POST repos/o/r/issues/7/labels' "$c/log"
+check "a label that vanished: the verdict is a failure" verdict_is "$c" failure
+check "a label that vanished: the new state still remembers it" jq -e '.needs_review == true and .tier == "owner"' <(state_of "$c")
+check "a label that vanished: the model was not asked" test "$(claude_calls "$c")" -eq 0
+c=$(new_case); held_state "$c"
+STUB_CLAUDE=no run_flow "$c" GATE_EVENT_ACTION=unlabeled GATE_EVENT_LABEL=needs-review GATE_EVENT_SENDER='github-actions[bot]'
+want_rc "a label a workflow took off" "$c" 1
+check "a label a workflow took off: still remembered" jq -e '.needs_review == true' <(state_of "$c")
+c=$(new_case); held_state "$c"
+STUB_CLAUDE=no run_flow "$c" GATE_EVENT_ACTION=unlabeled GATE_EVENT_LABEL=needs-review GATE_EVENT_SENDER=owner
+want_rc "a label the owner took off" "$c" 0
+check "a label the owner took off: the PR can merge" verdict_is "$c" success
+check "a label the owner took off: the state forgets it" jq -e '.needs_review == false and .tier == "auto"' <(state_of "$c")
+check "a label the owner took off: the comment says it can merge" grep -q '^This PR can merge without your sign-off\.' <(comment_text "$c")
+c=$(new_case)
+run_flow "$c"
+want_rc "a PR with the label" "$c" 1
+check "a PR with the label: the state remembers it" jq -e '.needs_review == true' <(state_of "$c")
+
 # A comment that can't be written is an error, even after the labels were set.
 c=$(new_case)
 STUB_FAIL='POST repos/o/r/issues/7/comments' run_flow "$c"
@@ -1497,7 +1530,7 @@ dcommit "$c" 1 'a'; dlink "$c" 1 21 "$hostile_title"
 dcommit "$c" 2 'b'; dlink "$c" 2 22 'plain title'
 dcommit "$c" 3 $'`c` @bob ](http://z) --> x\n## injected heading'
 jq -n '{tier: "owner", pass: true, reasons: [{code: "path", detail: "touches a`b\n@x ](http://y) <!-- x -->"}], signoff: "fresh",
-        record: {files: {}, reasons: ["path"]}, classify_paths: null, labels: {add: [], remove: []}}' >"$c/hostile-outcome.json"
+        record: {files: {}, reasons: ["path"]}, classify_paths: null, needs_review: false, labels: {add: [], remove: []}}' >"$c/hostile-outcome.json"
 dgate "$c" 22 "$c/hostile-outcome.json" --head bbbb2222bbbb
 dseal "$c"
 run_digest "$c"

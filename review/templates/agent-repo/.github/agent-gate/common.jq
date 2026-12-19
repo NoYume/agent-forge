@@ -171,6 +171,8 @@ def core_sentences($code; $text):
     ["It deletes test files: \($text | ltrimstr("deletes ") | span)."]
   elif $code == "size" then
     ["It is over the size limit of 100 files or 2,000 changed lines" + (if $text == "" then "." else ": \($text | sub(" without lockfiles$"; ", lockfiles not counted") | span)." end)]
+  elif $code == "needs-review" and ($text | startswith("needs-review was taken off")) then
+    ["The `needs-review` label was taken off, but the gate did not see you do it. To release the PR, add the label and remove it again."]
   elif $code == "needs-review" then ["It carries the `needs-review` label."]
   elif $code == "default-branch" and ($text | startswith("targets ")) then
     ["It targets the default branch, \($text | ltrimstr("targets ") | span)."]
@@ -276,6 +278,7 @@ def reason_clause:
     elif $code == "path" then "it changes protected files" + item($d | ltrimstr("touches "))
     elif $code == "deleted-tests" then "it deletes test files" + item($d | ltrimstr("deletes "))
     elif $code == "size" then "it is over the size limit" + item($d | sub(" without lockfiles$"; ", lockfiles not counted"))
+    elif $code == "needs-review" and ($d | startswith("needs-review was taken off")) then "it carried the `needs-review` label, which the gate did not see you remove"
     elif $code == "needs-review" then "it carries the `needs-review` label"
     elif $code == "default-branch" then "it targets the default branch" + item($d | ltrimstr("targets "))
     elif $code == "paused" then "auto-merge was paused"
