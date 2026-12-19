@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # A stand-in for gh in the gate tests. It answers `gh api` calls for PR 7 of o/r from the files in
-# $STUB_DIR and logs each call as "METHOD endpoint" to $STUB_DIR/log. A call whose "METHOD endpoint"
+# $STUB_DIR and logs each call as "METHOD endpoint" to $STUB_DIR/log, and with the checksum (cksum) of the
+# token it came with (GH_TOKEN) as a third word to $STUB_DIR/tokens. The token itself is written nowhere.
+# A call whose "METHOD endpoint"
 # equals $STUB_FAIL fails with HTTP 500, and one that equals $STUB_NOT_FOUND fails with HTTP 404. A DELETE of the label named in $STUB_LABEL_GONE fails the
 # way GitHub does for a label that isn't on the PR. A body sent with --input is kept in
 # $STUB_DIR/body.<METHOD>.<endpoint with / replaced by _>. When $STUB_DIR/pr.second.json exists, the
@@ -9,14 +11,21 @@
 # The digest's calls are answered too, for PR 9 of o/r: pulls/9 from dpr.json, each page of the
 # compare from compare.<page>.json, the pulls of a commit from pulls.<sha>.json (a list, or [] when
 # the file is missing) and the comments of any other PR n from comments.<n>.json (or []).
+# The check runs: a POST to check-runs keeps its body in check.<id>.json and answers with the id (41,
+# then 42, and so on), and a PATCH to check-runs/<id> replaces that file. Reading check-runs/<id>
+# answers the kept body's output, with its text cut to $STUB_CUT characters when that is set. The
+# check runs on a commit come from checks/<sha>.json (none when the file is missing), PR 7's commits
+# from pr-commits.json (or []), and a GraphQL query that names HeadRefForcePushedEvent from
+# force-pushes.json (or no force-push).
 set -euo pipefail
 [[ ${1:-} == api ]] || { echo "stub gh: only api calls are stubbed" >&2; exit 99; }
 shift
-method=GET endpoint='' input=''
+method=GET endpoint='' input='' query=''
 while (( $# )); do
   case $1 in
     -X|--method) method=$2; shift ;;
-    -H|--header|-f|-F|--field|--raw-field|--jq|-q) shift ;;
+    -f|-F|--field|--raw-field) [[ $2 != query=* ]] || query=${2#query=}; shift ;;
+    -H|--header|--jq|-q) shift ;;
     --input) input=$2; shift ;;
     -*) ;;
     *) endpoint=$1 ;;
@@ -24,6 +33,7 @@ while (( $# )); do
   shift
 done
 printf '%s %s\n' "$method" "$endpoint" >>"$STUB_DIR/log"
+printf '%s %s %s\n' "$method" "$endpoint" "$(printf '%s' "${GH_TOKEN:-}" | cksum | cut -d' ' -f1)" >>"$STUB_DIR/tokens"
 if [[ -n $input ]]; then
   key=${endpoint//\//_}
   cp "$input" "$STUB_DIR/body.$method.${key%%\?*}"
@@ -66,5 +76,22 @@ case "$method $endpoint" in
   "POST repos/o/r/issues/7/comments") echo '{"id": 900}' ;;
   "POST repos/o/r/issues/9/comments") echo '{"id": 901}' ;;
   "PATCH repos/o/r/issues/comments/"*) echo '{}' ;;
+  "POST repos/o/r/check-runs")
+    id=$(( $(cat "$STUB_DIR/check-id" 2>/dev/null || echo 40) + 1 )); echo "$id" >"$STUB_DIR/check-id"
+    cp "$input" "$STUB_DIR/check.$id.json"; echo "{\"id\": $id}" ;;
+  "PATCH repos/o/r/check-runs/"*)
+    cp "$input" "$STUB_DIR/check.${endpoint##*/}.json"; echo "{\"id\": ${endpoint##*/}}" ;;
+  "GET repos/o/r/check-runs/"*)
+    jq --arg cut "${STUB_CUT:-}" '{output: (.output // {} | if $cut != "" and .text != null then .text |= .[0:($cut | tonumber)] else . end)}' \
+      "$STUB_DIR/check.${endpoint##*/}.json" ;;
+  "GET repos/o/r/commits/"*"/check-runs"*)
+    sha=${endpoint#repos/o/r/commits/}; sha=${sha%%/*}
+    if [[ -f $STUB_DIR/checks/$sha.json ]]; then cat "$STUB_DIR/checks/$sha.json"; else echo '{"total_count": 0, "check_runs": []}'; fi ;;
+  "GET repos/o/r/pulls/7/commits"*)
+    if [[ -f $STUB_DIR/pr-commits.json ]]; then cat "$STUB_DIR/pr-commits.json"; else echo '[]'; fi ;;
+  "GET graphql")
+    [[ $query == *HeadRefForcePushedEvent* ]] || { echo "stub gh: unexpected GraphQL query: $query" >&2; exit 98; }
+    if [[ -f $STUB_DIR/force-pushes.json ]]; then cat "$STUB_DIR/force-pushes.json"
+    else echo '{"data": {"repository": {"pullRequest": {"timelineItems": {"nodes": []}}}}}'; fi ;;
   *) echo "stub gh: unexpected call: $method $endpoint" >&2; exit 98 ;;
 esac

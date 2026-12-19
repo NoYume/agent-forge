@@ -1,33 +1,74 @@
 #!/usr/bin/env bash
-# Carry out the gate's outcome on a PR: the labels, then the gate's comment, then the exit status.
+# Carry out the gate's outcome on a PR: the labels, the gate's comment, the two verdict checks, then
+# the exit status.
 #
-#   apply <owner/repo> <pr> <outcome.json> [--head <sha>]
+#   apply <owner/repo> <pr> <outcome.json> --base <ref> --default <ref> [--head <sha>] [--check-id <id>]
 #   apply --render <outcome.json> <pr>
 #
-# Exits 0 when the outcome passes and 1 when it doesn't. Any error exits 2, and a label change that
-# fails leaves the comment, with its record, as it was.
+# Exits 0 when the outcome passes and 1 when it doesn't. Any error exits 2.
 # --render prints the comment body and calls nothing.
-# --head <sha> is the head the outcome was judged on; it goes into the comment's marker. Without it
-# the head is PR_HEAD_SHA, the head sha of the event that started the run, and when that is unset
-# apply reads the head sha from the PR.
-# Env: GH_TOKEN; PR_HEAD_SHA.
+# --base is the PR's base and --default the repo's default branch. They name the two verdict checks
+# (verdict_name, in common.jq): this PR's verdict goes under its base's name, and the other name is
+# written as failed.
+# --head <sha> is the head the outcome was judged on: the checks go on that commit, and the state names
+# it. Without it the head is PR_HEAD_SHA, the head sha of the event that started the run, and when that
+# is unset apply reads the head sha from the PR.
+# --check-id <id> is the verdict check the run started (checks start). apply completes that one. Without
+# it apply creates the verdict check.
+#
+# The order is fixed. The labels go first, with GATE_LABEL_TOKEN, the workflow's own token: a label
+# changed with it starts no new run, and one changed with the app's token would. Then the comment, then
+# the other name's failed check, and the verdict last, so nothing passes before the rest is in place.
+# The verdict check's text is the gate's state, one line of JSON:
+#   {"v":2,"pr":<number>,"base":"<ref>","head":"<sha>","tier":…,"signoff":…,"reasons":[…],"record":…,"needs_review":false}
+# A check's text holds 65,535 bytes. A state over that is stored with each reason cut to its code. If it
+# is still over, the sign-off record is too large: apply changes nothing on the PR and fails.
+# Once the arguments are read, any error also completes the verdict check as a failure with no state,
+# under the title "The gate could not finish". A run that stops never leaves a pass, or a check that
+# hangs, and the next run finds the last state on an earlier check.
+# Env: GH_TOKEN (the app's token); GATE_LABEL_TOKEN; GATE_APP_SLUG, the app's slug, which finds the
+# app's own comment; PR_HEAD_SHA.
 
 set -Eeuo pipefail
 
 dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 
+# fail_closed: complete the verdict check as a failure, with the app's token whichever token the failing
+# call used. It does nothing until the arguments are read (armed) and runs once. Its own failure changes
+# nothing: the run is exiting 2 either way.
+armed=0 tmp='' repo='' head_sha='' verdict_name='' check_id=''
+app_token=${GH_TOKEN:-}
+fail_title='The gate could not finish'
+fail_summary='The gate stopped before it could write its verdict. The log of the run says why. Run the gate again.'
+fail_closed() {
+  (( armed )) || return 0
+  armed=0
+  trap - ERR
+  [[ -n $tmp && -n $head_sha && -n $verdict_name ]] || return 0
+  printf '%s\n' "$fail_summary" >"$tmp/fail-summary" || return 0
+  : >"$tmp/fail-state" || return 0
+  if [[ -n $check_id ]]; then
+    GH_TOKEN=$app_token "$dir/checks" write "$repo" "$head_sha" "$verdict_name" fail "$fail_title" "$tmp/fail-summary" "$tmp/fail-state" --id "$check_id" >/dev/null 2>&1 || true
+  else
+    GH_TOKEN=$app_token "$dir/checks" write "$repo" "$head_sha" "$verdict_name" fail "$fail_title" "$tmp/fail-summary" "$tmp/fail-state" >/dev/null 2>&1 || true
+  fi
+}
 die() {
   printf 'apply: %s\n' "$*" >&2
+  fail_closed
   exit 2
 }
 # Anything set -e catches that I didn't plan for is an error too, not a bare jq or gh status.
 trap 'die "unexpected failure near line $LINENO"' ERR
 
-render_only=0 head_arg='' n_pos=0 pos1='' pos2='' pos3=''
+render_only=0 head_arg='' base='' default='' n_pos=0 pos1='' pos2='' pos3=''
 while (( $# )); do
   case $1 in
     --render) render_only=1 ;;
-    --head) [[ $# -ge 2 && $2 =~ ^[A-Za-z0-9]+$ ]] || die "--head needs a commit sha"; head_arg=$2; shift ;;
+    --head) [[ $# -ge 2 && $2 =~ ^[0-9a-f]+$ ]] || die "--head needs a commit sha"; head_arg=$2; shift ;;
+    --base) [[ $# -ge 2 && -n $2 ]] || die "--base needs a branch"; base=$2; shift ;;
+    --default) [[ $# -ge 2 && -n $2 ]] || die "--default needs a branch"; default=$2; shift ;;
+    --check-id) [[ $# -ge 2 && $2 =~ ^[0-9]+$ ]] || die "--check-id needs a check run's id"; check_id=$2; shift ;;
     -*) die "unknown option: $1" ;;
     *)
       n_pos=$((n_pos + 1))
@@ -37,9 +78,10 @@ while (( $# )); do
 done
 if (( render_only )); then
   (( n_pos == 2 )) || die "usage: apply --render <outcome.json> <pr>"
-  outcome_file=$pos1 pr=$pos2 repo=''
+  outcome_file=$pos1 pr=$pos2
 else
-  (( n_pos == 3 )) || die "usage: apply <owner/repo> <pr> <outcome.json> [--head <sha>]"
+  (( n_pos == 3 )) && [[ -n $base && -n $default ]] \
+    || die "usage: apply <owner/repo> <pr> <outcome.json> --base <ref> --default <ref> [--head <sha>] [--check-id <id>]"
   repo=$pos1 pr=$pos2 outcome_file=$pos3
   [[ $repo =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "the repo must look like owner/name"
 fi
@@ -48,6 +90,23 @@ command -v jq >/dev/null || die "jq is not installed"
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+
+if (( ! render_only )); then
+  command -v gh >/dev/null || die "gh is not installed"
+  verdict_name=$(jq -rn -L "$dir" --arg b "$base" --arg d "$default" 'include "common"; verdict_name($b; $d)')
+  other_name=$(jq -rn -L "$dir" --arg b "$base" --arg d "$default" 'include "common"; other_verdict_name($b; $d)')
+  # The head is known here unless the PR has to be read for it. A head that is not a commit sha names no
+  # commit to put a failed check on.
+  head_sha=${head_arg:-${PR_HEAD_SHA:-}}
+  if [[ -n $head_sha && ! $head_sha =~ ^[0-9a-f]+$ ]]; then
+    head_sha=''
+    die "the head is not a commit sha: ${head_arg:-${PR_HEAD_SHA:-}}"
+  fi
+  # From here on, an error completes the verdict check as a failure.
+  armed=1
+  [[ -n ${GATE_APP_SLUG:-} ]] || die "GATE_APP_SLUG is not set, so I can't tell which comment is the gate's"
+  [[ -n ${GATE_LABEL_TOKEN:-} ]] || die "GATE_LABEL_TOKEN is not set, so I can't change a label without starting a new run"
+fi
 
 # The outcome must be exactly what gate prints. Anything else is an error, never a pass.
 jq -e -s '
@@ -63,16 +122,13 @@ jq -e -s '
   "$outcome_file" >/dev/null 2>&1 || die "$outcome_file is not a gate outcome"
 jq -c '.' "$outcome_file" >"$tmp/outcome.json"
 
-# The comment: the marker on the first line, then text for a person. Paths and details are
+# The comment: a first line that marks it as the gate's and holds no data, then text for a person. The
+# gate's state is in the app's verdict check, and no run reads this comment back. Paths and details are
 # PR-controlled, so they go in code spans (span, in common.jq) with line breaks, backticks and mentions removed. The
-# classifier's reason (a reason's "why") is display text only, and shows as plain text through prose. common.jq words each reason. In the
-# marker, "<", ">" and "@" are written as \u escapes: the JSON can't contain "-->" and still reads back the same.
+# classifier's reason (a reason's "why") is display text only, and shows as plain text through prose. common.jq words each reason.
 IFS= read -r -d '' render_jq <<'JQ' || true
 include "common";
-def marker:
-  {v: 1, mode: "enforce", tier, reasons, signoff, record, head: $head}
-  | tojson | gsub("<"; "\\u003c") | gsub(">"; "\\u003e") | gsub("@"; "\\u0040")
-  | "<!-- agent-gate \(.) -->";
+def marker: "<!-- agent-gate -->";
 def bullets($rs): ($rs | reason_bullets | map("- " + .));
 def sign_off($line): ["", $line];
 # A blocked PR: missing proof, a base the gate doesn't pass, or another open PR with the same head.
@@ -110,17 +166,17 @@ def enforce_lines:
   end;
 ([marker, ""] + enforce_lines) | join("\n")
 JQ
-render() { # render <head sha>: the comment on stdout
-  jq -r -L "$dir" --arg head "$1" --argjson n "$pr" "$render_jq" "$tmp/outcome.json"
+render() { # render: the comment on stdout
+  jq -r -L "$dir" --argjson n "$pr" "$render_jq" "$tmp/outcome.json"
 }
 
 if (( render_only )); then
-  render "${head_arg:-${PR_HEAD_SHA:-}}"
+  render
   exit 0
 fi
 
-command -v gh >/dev/null || die "gh is not installed"
-max_comment=65536
+max_comment=65536   # characters in a comment
+max_state=65535     # bytes in a check's text
 
 # api <out file> <what> <gh api args>: a failed call ends the run. gh's stderr is shown only then.
 api() {
@@ -133,32 +189,52 @@ pages() { # pages <out file> <what> <endpoint>: every page of a list, joined int
   jq -s -e 'add // [] | select(type == "array" and all(.[]; type == "object"))' "$tmp/pages" >"$1" \
     || die "can't $2: the answer is not a list of objects"
 }
+# as_label <command>: the command runs with the workflow's own token, for the label calls.
+as_label() { GH_TOKEN=$GATE_LABEL_TOKEN "$@"; }
 
-head_sha=${head_arg:-${PR_HEAD_SHA:-}}
 if [[ -z $head_sha ]]; then
   api "$tmp/pr.json" "read PR #$pr" "repos/$repo/pulls/$pr"
-  head_sha=$(jq -e -r '.head.sha | select(type == "string" and length > 0)' "$tmp/pr.json") \
+  head_sha=$(jq -e -r '.head.sha | select(type == "string" and test("^[0-9a-f]+$"))' "$tmp/pr.json") \
     || die "PR #$pr has no head sha"
 fi
-render "$head_sha" >"$tmp/body.md"
-# A comment holds 65,536 characters. A signed-off PR with several hundred files can need more, since
-# the record has an entry per file. Say so before anything changes.
+render >"$tmp/body.md"
+# A comment holds 65,536 characters, and many long reasons can need more. Say so before anything changes.
 chars=$(jq -R -s 'length' "$tmp/body.md")
 (( chars <= max_comment )) \
   || die "the gate comment is too long to store: $chars characters, and GitHub's limit is $max_comment"
 
-# Labels first: the gate's own label changes start no new run, so the comment must not run ahead of them.
+# The state, as one line with no line break. Over the limit, each reason keeps only its code: the comment
+# still words the reasons, and the record, which the next run needs whole, is untouched. If it is still
+# over, the record itself is too large for a check. Say so before anything changes.
+build_state() { # build_state <jq filter for the reasons>: the state in $tmp/state.json, its size in $bytes
+  jq -cj --argjson pr "$pr" --arg base "$base" --arg head "$head_sha" \
+    "{v: 2, pr: \$pr, base: \$base, head: \$head, tier, signoff, reasons: (.reasons | $1), record, needs_review: false}" \
+    "$tmp/outcome.json" >"$tmp/state.json"
+  bytes=$(jq -R -s 'utf8bytelength' "$tmp/state.json")
+  [[ $bytes =~ ^[0-9]+$ ]] || die "can't measure the state"
+}
+build_state '.'
+if (( bytes > max_state )); then
+  build_state 'map({code})'
+  if (( bytes > max_state )); then
+    fail_title='The sign-off record is too large to store'
+    fail_summary="This PR's sign-off record is over the 65,535 bytes a check holds, so the gate has nowhere to keep it. Split the PR into smaller ones."
+    die "the sign-off record is too large to store: the state is $bytes bytes, and a check holds $max_state"
+  fi
+fi
+
+# Labels first: the comment and the verdict must not run ahead of them.
 # The counts are read first, so a failing jq is an error and not a skipped step.
 n_remove=$(jq '.labels.remove | length' "$tmp/outcome.json") || die "can't count the labels to remove"
 n_add=$(jq '.labels.add | length' "$tmp/outcome.json") || die "can't count the labels to add"
 [[ $n_remove =~ ^[0-9]+$ && $n_add =~ ^[0-9]+$ ]] || die "the label counts are not numbers"
 if (( n_remove > 0 )); then
-  pages "$tmp/current.json" "read the labels of PR #$pr" "repos/$repo/issues/$pr/labels"
+  as_label pages "$tmp/current.json" "read the labels of PR #$pr" "repos/$repo/issues/$pr/labels"
   jq -r --slurpfile cur "$tmp/current.json" \
     '.labels.remove[] | . as $l | select($cur[0] | any(.name == $l))' "$tmp/outcome.json" >"$tmp/to-remove.txt"
   while IFS= read -r label; do
     enc=$(jq -rn --arg l "$label" '$l | @uri')
-    if ! gh api -X DELETE "repos/$repo/issues/$pr/labels/$enc" >"$tmp/out" 2>"$tmp/err"; then
+    if ! as_label gh api -X DELETE "repos/$repo/issues/$pr/labels/$enc" >"$tmp/out" 2>"$tmp/err"; then
       # A label that left the PR since the list was read is fine; any other failure is not.
       grep -q 'Label does not exist' "$tmp/err" || die "can't remove the $label label: $(head -n 1 "$tmp/err")"
     fi
@@ -166,12 +242,12 @@ if (( n_remove > 0 )); then
 fi
 if (( n_add > 0 )); then
   jq -c '{labels: .labels.add}' "$tmp/outcome.json" >"$tmp/add.json"
-  api "$tmp/out" "add labels to PR #$pr" -X POST "repos/$repo/issues/$pr/labels" --input "$tmp/add.json"
+  as_label api "$tmp/out" "add labels to PR #$pr" -X POST "repos/$repo/issues/$pr/labels" --input "$tmp/add.json"
 fi
 
-# Then the comment: the newest gate comment by the bot is updated, or a new one is made.
+# Then the comment: the app's newest gate comment is updated, or a new one is made.
 pages "$tmp/comments.json" "read the comments of PR #$pr" "repos/$repo/issues/$pr/comments"
-id=$(jq -r -L "$dir" 'include "common"; gate_comments | map(.id) | max // empty' "$tmp/comments.json")
+id=$(jq -r -L "$dir" --arg s "$GATE_APP_SLUG" 'include "common"; gate_comments($s) | map(.id) | max // empty' "$tmp/comments.json")
 jq -n --rawfile body "$tmp/body.md" '{body: $body}' >"$tmp/comment.json"
 if [[ -z $id ]]; then
   api "$tmp/out" "write the gate comment on PR #$pr" -X POST "repos/$repo/issues/$pr/comments" --input "$tmp/comment.json"
@@ -180,4 +256,33 @@ else
   api "$tmp/out" "update the gate comment on PR #$pr" -X PATCH "repos/$repo/issues/comments/$id" --input "$tmp/comment.json"
 fi
 
-jq -e '.pass == true' "$tmp/outcome.json" >/dev/null || exit 1
+# The checks come last, and the other base's name before the verdict, so at no moment does a pass stand
+# under a name it was not judged for. The verdict's summary is the comment's text, and its text the state.
+# checks write reads each text back.
+write_check() { # write_check <name> <pass|fail> <title> <summary file> <state file> [--id <id>]
+  "$dir/checks" write "$repo" "$head_sha" "$@" 2>"$tmp/err" \
+    || die "can't write the check $1: $(head -n 1 "$tmp/err" | sed 's/^checks: //')"
+}
+if [[ $other_name != "$verdict_name" ]]; then
+  jq -rn -L "$dir" --arg b "$base" --arg n "$verdict_name" \
+    'include "common"; "This PR targets \($b | span), so its verdict is in the check \($n | span)."' >"$tmp/other-summary.md"
+  other_title=$(jq -rn -L "$dir" --arg b "$base" 'include "common"; "This PR targets \($b | tidy | .[:200])"')
+  : >"$tmp/no-state"
+  write_check "$other_name" fail "$other_title" "$tmp/other-summary.md" "$tmp/no-state"
+fi
+sed -n '3,$p' "$tmp/body.md" >"$tmp/summary.md"
+title=$(jq -r '
+  if .pass and .tier == "auto" then "This PR can merge without your sign-off"
+  elif .pass then "This PR can merge"
+  elif .tier == "blocked" then "This PR can\u0027t merge yet"
+  elif .signoff == "dropped" then "This PR waits for a new sign-off"
+  else "This PR waits for your sign-off" end' "$tmp/outcome.json")
+verdict=fail
+if jq -e '.pass == true' "$tmp/outcome.json" >/dev/null; then verdict=pass; fi
+if [[ -n $check_id ]]; then
+  write_check "$verdict_name" "$verdict" "$title" "$tmp/summary.md" "$tmp/state.json" --id "$check_id"
+else
+  write_check "$verdict_name" "$verdict" "$title" "$tmp/summary.md" "$tmp/state.json"
+fi
+
+[[ $verdict == pass ]] || exit 1

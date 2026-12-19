@@ -44,8 +44,25 @@ has_reason() {
   local t lead; t=$(comment_text "$1"); lead="$2 The classifier's reason:"$'\n'"  > $3"
   [[ $t == *"$lead"$'\n'* || $t == *"$lead" ]]
 }
-marker_of() { head -n 1 | sed -e 's/^<!-- agent-gate //' -e 's/ -->$//'; }
-writes() { grep -cE '^(POST|PATCH|DELETE) ' "$1/log" 2>/dev/null || true; }
+vname='risk-gate verdict (dev)'
+# check_file <case> [<name>]: the file of the newest completed check run of that name, or nothing. The stub
+# keeps each check run in <case>/check.<id>.json, numbered from 41, and prepare starts the first one.
+check_file() {
+  local f best=''
+  for f in "$1"/check.*.json; do
+    [[ -f $f ]] && jq -e --arg n "${2:-$vname}" '.name == $n and .status == "completed"' "$f" >/dev/null 2>&1 && best=$f
+  done
+  printf '%s' "$best"
+}
+# state_of <case>: the state the gate stored, the text of its verdict check. verdict_is <case> <conclusion> [<name>].
+state_of() { local f; f=$(check_file "$1"); [[ -n $f ]] && jq -r '.output.text // ""' "$f"; }
+verdict_is() { local f; f=$(check_file "$1" "${3:-$vname}"); [[ -n $f ]] && jq -e --arg c "$2" '.conclusion == $c' "$f" >/dev/null; }
+# writes <case>: how many labels and comments were written. wrote_pr <case>: at least one was. The check runs
+# are not counted: a run that got as far as starting its check completes it, as a failure when it can't finish.
+writes() { grep -E '^(POST|PATCH|DELETE) ' "$1/log" 2>/dev/null | grep -vc ' repos/o/r/check-runs' || true; }
+wrote_pr() { [[ $(writes "$1") -gt 0 ]]; }
+# check_failed <case>: the check prepare started is completed as a failure, and no check is a success.
+check_failed() { jq -e '.status == "completed" and .conclusion == "failure"' "$1/check.41.json" >/dev/null && ! grep -lq '"success"' "$1"/check.*.json; }
 claude_calls() { if [[ -f $1/claude.calls ]]; then wc -l <"$1/claude.calls" | tr -d ' '; else echo 0; fi; }
 count_blocks() { grep -c '^### ' "$1" || true; }
 
@@ -110,7 +127,7 @@ run_action() {
 flow_env() {
   local c=$1; shift
   env PATH="$fx/bin:$PATH" STUB_DIR="$c" GH_TOKEN="$ghtok" REPO=o/r PR=7 PR_HEAD_SHA=abc123 GATE_REPO_OWNER=owner GATE_EVENT_BASE=dev \
-    AGENT_GATE_MODEL=test-model GATE_STATE="$c/state" GITHUB_OUTPUT="$c/gh_output" "$@"
+    GATE_APP_SLUG=penguin-review-bot GATE_LABEL_TOKEN=ghs_flowLabelToken AGENT_GATE_MODEL=test-model GATE_STATE="$c/state" GITHUB_OUTPUT="$c/gh_output" "$@"
 }
 # run_flow <case> [VAR=value ...]: what the workflow does, in order: run prepare, the classifier step, run finish.
 # Finish is skipped when prepare fails, as the workflow does. Output goes to <case>/out and
@@ -316,7 +333,21 @@ check "happy path: a comment was written" grep -qx 'POST repos/o/r/issues/7/comm
 check "happy path: the files were read once" test "$(grep -cx 'GET repos/o/r/pulls/7/files' "$c/log")" -eq 1
 check "happy path: the PR was read twice, by gather, and not by apply" test "$(grep -cx 'GET repos/o/r/pulls/7' "$c/log")" -eq 2
 check "happy path: the model CLI got no GitHub token" grep -qx 'gh-token ' "$c/claude.args"
-check "happy path: one write, the comment" test "$(writes "$c")" -eq 1
+check "happy path: one write to the PR, the comment" test "$(writes "$c")" -eq 1
+printf '%s\n' 'POST repos/o/r/check-runs' 'PATCH repos/o/r/check-runs/41' >"$c/want-checks"
+check "happy path: prepare starts the verdict check, and finish writes the other name's check and completes the first" \
+  diff "$c/want-checks" <(grep -E '^(POST|PATCH) repos/o/r/check-runs' "$c/log" | sed -n '1p;$p')
+check "happy path: the check was started before anything was written to the PR" bash -c '
+  s=$(grep -n "^POST repos/o/r/check-runs$" "$1/log" | head -n 1 | cut -d: -f1); p=$(grep -n "^POST repos/o/r/issues/7/comments$" "$1/log" | cut -d: -f1)
+  [[ -n $s && -n $p ]] && (( s < p ))' _ "$c"
+check "happy path: the verdict is a success" verdict_is "$c" success
+check "happy path: the other base's name is failed" verdict_is "$c" failure 'risk-gate verdict (main)'
+check "happy path: the state is for this PR, base and head" jq -e '.v == 2 and .pr == 7 and .base == "dev" and .head == "abc123" and .tier == "auto" and .record == null' <(state_of "$c")
+check "happy path: the comment is the last write before the checks" bash -c '
+  p=$(grep -n "^POST repos/o/r/issues/7/comments$" "$1/log" | cut -d: -f1); v=$(grep -n "^PATCH repos/o/r/check-runs/41$" "$1/log" | cut -d: -f1)
+  [[ $(tail -n 1 "$1/log") == "GET repos/o/r/check-runs/41" ]] && (( p < v ))' _ "$c"
+check "happy path: every call but a label's carries the run's token" bash -c '
+  [[ $(grep -v " repos/o/r/issues/7/labels" "$1/tokens" | awk "{print \$NF}" | sort -u) == "$2" ]]' _ "$c" "$(printf '%s' "$ghtok" | cksum | cut -d' ' -f1)"
 check "happy path: the model was asked once" test "$(claude_calls "$c")" -eq 1
 check "happy path: the model saw all three files, in order" bash -c '
   grep "^### " "$1" | paste -sd"|" - | grep -qx "### modified src/app.ts|### added public/logo.png|### renamed src/new.ts"' _ "$c/claude.in"
@@ -327,6 +358,7 @@ check "happy path: the model call used the token" test -f "$c/claude.calls"
 c=$(new_case)
 STUB_FAIL='POST repos/o/r/issues/7/comments' run_flow "$c"
 want_rc "the comment can't be written" "$c" 2
+check "the comment can't be written: the verdict check is completed as a failure" check_failed "$c"
 
 # A missing REPO or PR is an error like any other.
 c=$(new_case)
@@ -366,11 +398,14 @@ broken() { # broken <case> <name> <script body>: copy the gate folder and replac
 c=$(new_case); broken "$c" gate 'echo "gate: broken on purpose" >&2; exit 1'
 flow_script=$c/gate-copy/run run_flow "$c"
 want_nonzero "enforce, gate fails" "$c"
-check_not "enforce, gate fails: apply was not called, nothing written" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
+check_not "enforce, gate fails: apply was not called, no label or comment written" wrote_pr "$c"
+check "enforce, gate fails: the verdict check is completed as a failure" check_failed "$c"
+check "enforce, gate fails: the check's title says the gate could not finish" jq -e '.output.title == "The gate could not finish" and (.output | has("text") | not)' "$c/check.41.json"
 c=$(new_case); plain_pr "$c"; broken "$c" gather-classify
 flow_script=$c/gate-copy/run STUB_CLAUDE=no run_flow "$c"
 want_nonzero "enforce, the classifier input fails" "$c"
-check_not "enforce, the classifier input fails: nothing written" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
+check_not "enforce, the classifier input fails: no label or comment written" wrote_pr "$c"
+check "enforce, the classifier input fails: the verdict check is completed as a failure" check_failed "$c"
 check "enforce, the classifier input fails: the model was not called" test "$(claude_calls "$c")" -eq 0
 c=$(new_case); plain_pr "$c"; broken "$c" classify 'exit 7'
 flow_script=$c/gate-copy/run run_flow "$c"
@@ -383,13 +418,14 @@ for mode in gate-second gate-different; do
   c=$(new_case); plain_pr "$c"; broken "$c" $mode
   flow_script=$c/gate-copy/run STUB_CLAUDE=no run_flow "$c"
   want_nonzero "enforce, $mode" "$c"
-  check_not "enforce, $mode: apply was not called, nothing written" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
+  check_not "enforce, $mode: apply was not called, no label or comment written" wrote_pr "$c"
+  check "enforce, $mode: the verdict check is completed as a failure" check_failed "$c"
   check "enforce, $mode: the model was asked once" test "$(claude_calls "$c")" -eq 1
   [[ $mode != gate-different ]] || check "enforce, $mode: the error says why" grep -q 'different files' "$c/err"
 done
 
 # One snapshot: the PR is pushed to while the model runs. The outcome is for the head and files
-# that were read first, and the marker has that head.
+# that were read first, and the state has that head.
 c=$(new_case); plain_pr "$c"
 mkdir "$c/swap"
 jq '.head.sha = "newhead9" | .changed_files = 4' "$c/pr.json" >"$c/swap/pr.json"
@@ -399,7 +435,8 @@ want_rc "enforce, a push while the model runs" "$c" 0
 check "snapshot: the files were read once" test "$(grep -cx 'GET repos/o/r/pulls/7/files' "$c/log")" -eq 1
 check "snapshot: the PR was read twice" test "$(grep -cx 'GET repos/o/r/pulls/7' "$c/log")" -eq 2
 check "snapshot: the swap did happen" jq -e '.head.sha == "newhead9"' "$c/pr.json"
-check "snapshot: the marker has the head that was judged" jq -e '.head == "abc123"' <(comment_text "$c" | marker_of)
+check "snapshot: the state has the head that was judged" jq -e '.head == "abc123"' <(state_of "$c")
+check "snapshot: the checks are on the head that was judged" bash -c 'for f in "$1"/check.*.json; do jq -e "(.head_sha // \"abc123\") == \"abc123\"" "$f" >/dev/null || exit 1; done' _ "$c"
 check_not "snapshot: the comment knows nothing of the new file" grep -q 'x.yml' <(comment_text "$c")
 check "snapshot: the model saw only the original three files" test "$(count_blocks "$c/claude.in")" -eq 3
 check_not "snapshot: the model never saw the new file" grep -q 'x.yml' "$c/claude.in"
@@ -479,7 +516,8 @@ for a in no yes unsure maybe garbage nostruct iserror exit1; do
     want_text='The classifier gave no usable answer, so the gate treats the change as sensitive'; [[ $a == yes ]] && want_text='The classifier judged the change sensitive.'
     check "enforce, classifier $a: the comment says $want_code" grep -qF "$want_text" <(comment_text "$c")
     [[ $a != yes ]] || check "enforce, classifier $a: the comment quotes the reason" has_reason "$c" "$want_text" "stub says yes."
-    check "enforce, classifier $a: the marker has $want_code" jq -e --arg w "$want_code" '[.reasons[].code] == [$w]' <(comment_text "$c" | marker_of)
+    check "enforce, classifier $a: the state has $want_code" jq -e --arg w "$want_code" '[.reasons[].code] == [$w]' <(state_of "$c")
+    check "enforce, classifier $a: the verdict is a failure" verdict_is "$c" failure
   fi
   check "enforce, classifier $a: the model was called once" test "$(claude_calls "$c")" -eq 1
 done
@@ -493,10 +531,10 @@ want_rc "enforce, the input is too large" "$c" 1
 check "enforce, too large: the model is not called" test "$(claude_calls "$c")" -eq 0
 check "enforce, too large: flagged as a classifier failure" has_reason "$c" "The classifier gave no usable answer, so the gate treats the change as sensitive." "diff too large to classify."
 check_not "has_reason matches the whole quoted line, not its start" has_reason "$c" "The classifier gave no usable answer, so the gate treats the change as sensitive." "diff too large"
-check "enforce, too large: the marker has the code" grep -q 'classifier-failed' <(comment_text "$c" | head -n 1)
+check "enforce, too large: the state has the code" jq -e '[.reasons[].code] == ["classifier-failed"]' <(state_of "$c")
 check "enforce, too large: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
 # Enforce, gather fails: non-zero, and apply never runs.
-for call in 'GET repos/o/r/pulls/7' 'GET repos/o/r/pulls/7/files' 'GET repos/o/r/issues/7/comments' 'GET repos/o/r/pulls?state=open'; do
+for call in 'GET repos/o/r/pulls/7' 'GET repos/o/r/pulls/7/files' 'GET repos/o/r/commits/abc123/check-runs?check_name=risk-gate%20verdict%20%28dev%29&filter=all&per_page=100' 'GET repos/o/r/pulls?state=open'; do
   c=$(new_case); plain_pr "$c"
   STUB_FAIL=$call run_flow "$c"
   want_nonzero "enforce, gather fails on $call" "$c"
@@ -506,11 +544,16 @@ for call in 'GET repos/o/r/pulls/7' 'GET repos/o/r/pulls/7/files' 'GET repos/o/r
 done
 
 # With a sign-off on record, only the files that changed since go to the model.
+# seed_state <case>: the head carries the app's verdict check, with <case>/state.json as its text.
+seed_state() {
+  mkdir -p "$1/checks"
+  jq -n --arg n "$vname" --arg t "$(jq -c . "$1/state.json")" \
+    '{total_count: 1, check_runs: [{id: 30, name: $n, status: "completed", conclusion: "success", app: {slug: "penguin-review-bot"}, output: {title: "t", summary: "s", text: $t}}]}' >"$1/checks/abc123.json"
+}
 sign_record() { # sign_record <case>: a record that matches two of the three files
-  jq -n '{v: 1, tier: "owner", reasons: [], signoff: "fresh", head: "old",
-          record: {files: {"src/app.ts": "b1 modified -", "public/logo.png": "b2 added -", "src/new.ts": "zz renamed src/old.ts"}, reasons: []}}' >"$1/marker.json"
-  printf '<!-- agent-gate %s -->\n\nOwner signed off.\n' "$(jq -c . "$1/marker.json")" >"$1/cm.md"
-  jq -n --rawfile b "$1/cm.md" '[{id: 5, user: {login: "github-actions[bot]"}, body: $b}]' >"$1/comments.json"
+  jq -n '{v: 2, pr: 7, base: "dev", head: "abc123", tier: "owner", reasons: [], signoff: "fresh", needs_review: false,
+          record: {files: {"src/app.ts": "b1 modified -", "public/logo.png": "b2 added -", "src/new.ts": "zz renamed src/old.ts"}, reasons: []}}' >"$1/state.json"
+  seed_state "$1"
   jq '.labels = [{name: "approved"}]' "$1/pr.json" >"$1/pr2.json" && mv "$1/pr2.json" "$1/pr.json"
   jq -n '[{name: "approved"}]' >"$1/labels.json"
 }
@@ -521,22 +564,41 @@ check "sign-off: the model was asked about one file" test "$(count_blocks "$c/cl
 check "sign-off: and it is the changed one" grep -qx '### renamed src/new.ts' "$c/claude.in"
 check_not "sign-off: not the unchanged ones" grep -q 'src/app.ts' "$c/claude.in"
 check "sign-off: the earlier sign-off stands" grep -qxF 'Your earlier sign-off still stands, but nothing here needs it.' <(comment_text "$c")
+check "sign-off: the record is carried into the new state" jq -e '.signoff == "stands" and (.record.files | has("src/app.ts"))' <(state_of "$c")
+# The head has no verdict yet (a push): the record is on the event's before commit, and the run says so.
+c=$(new_case); sign_record "$c"; mv "$c/checks/abc123.json" "$c/checks/bbb222.json"
+STUB_CLAUDE=no run_flow "$c" GATE_EVENT_BEFORE=bbb222
+want_rc "enforce, the sign-off is on the earlier head" "$c" 0
+check "earlier head: the model was asked about the one changed file" test "$(count_blocks "$c/claude.in")" -eq 1
+check "earlier head: the earlier sign-off stands" grep -qxF 'Your earlier sign-off still stands, but nothing here needs it.' <(comment_text "$c")
+check "earlier head: the run's log says where the state was found" grep -q 'earlier state found on bbb222' "$c/err"
+check "earlier head: the new state is on the head" jq -e '.head == "abc123" and .signoff == "stands"' <(state_of "$c")
+c=$(new_case); sign_record "$c"; mv "$c/checks/abc123.json" "$c/checks/bbb222.json"
+STUB_CLAUDE=no run_flow "$c"
+want_rc "enforce, the sign-off is on a commit the run was not told of" "$c" 0
+check "earlier head, not named: the label did not count" grep -qxF 'The `approved` label did not count as a sign-off, and the gate removed it.' <(comment_text "$c")
+# The verdict check can't be started: the run stops before the model, with nothing written.
+c=$(new_case); plain_pr "$c"
+STUB_FAIL='POST repos/o/r/check-runs' STUB_CLAUDE=no run_flow "$c"
+want_rc "enforce, the verdict check can't be started" "$c" 2
+check "the check can't be started: the model is not called" test "$(claude_calls "$c")" -eq 0
+check_not "the check can't be started: no label or comment written" wrote_pr "$c"
+check "the check can't be started: prepare told the workflow classify=false" grep -qx 'classify=false' "$c/gh_output"
 c=$(new_case); sign_record "$c"
 STUB_CLAUDE=yes run_flow "$c"
 want_rc "enforce, sign-off dropped by the classifier" "$c" 1
 check "sign-off dropped: approved is removed" grep -qx 'DELETE repos/o/r/issues/7/labels/approved' "$c/log"
 check "sign-off dropped: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
 # A signed file that left the PR drops the sign-off: the whole PR goes to the model, as with no sign-off.
-sign_record_gone() { sign_record "$1"; jq '.record.files["src/gone.ts"] = "g1 modified -"' "$1/marker.json" >"$1/m2.json"
-  printf '<!-- agent-gate %s -->\n\nOwner signed off.\n' "$(jq -c . "$1/m2.json")" >"$1/cm.md"
-  jq -n --rawfile b "$1/cm.md" '[{id: 5, user: {login: "github-actions[bot]"}, body: $b}]' >"$1/comments.json"; }
+sign_record_gone() { sign_record "$1"; jq '.record.files["src/gone.ts"] = "g1 modified -"' "$1/state.json" >"$1/s2.json" && mv "$1/s2.json" "$1/state.json"
+  seed_state "$1"; }
 c=$(new_case); sign_record_gone "$c"
 STUB_CLAUDE=no run_flow "$c"
 want_rc "enforce, a signed file left the PR, the rest is fine" "$c" 0
 check "file left: the model was asked about the whole PR" test "$(count_blocks "$c/claude.in")" -eq 3
 check "file left: approved is removed" grep -qx 'DELETE repos/o/r/issues/7/labels/approved' "$c/log"
 check "file left: the label did not count" grep -qxF 'The `approved` label did not count as a sign-off, and the gate removed it.' <(comment_text "$c")
-check "file left: the marker has no record" jq -e '.signoff == "dropped" and .record == null' <(comment_text "$c" | marker_of)
+check "file left: the state has no record" jq -e '.signoff == "dropped" and .record == null' <(state_of "$c")
 c=$(new_case); sign_record_gone "$c"
 STUB_CLAUDE=yes run_flow "$c"
 want_rc "enforce, a signed file left the PR, the classifier flags the rest" "$c" 1
@@ -549,7 +611,9 @@ c=$(new_case); plain_pr "$c"
 jq '.base.ref = "agent/chore/base"' "$c/pr.json" >"$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"
 STUB_CLAUDE=no run_flow "$c" GATE_EVENT_BASE=agent/chore/base
 want_rc "enforce, another base" "$c" 1
-check "another base: the marker says other-base, blocked" jq -e '.tier == "blocked" and [.reasons[].code] == ["other-base"]' <(comment_text "$c" | marker_of)
+check "another base: the state says other-base, blocked" jq -e '.tier == "blocked" and [.reasons[].code] == ["other-base"] and .base == "agent/chore/base"' <(state_of "$c")
+check "another base: the verdict under the dev name is a failure" verdict_is "$c" failure
+check "another base: the default branch's name is failed too" verdict_is "$c" failure 'risk-gate verdict (main)'
 check "another base: the comment names the base" grep -qxF -- '- It targets `agent/chore/base`. The gate passes only PRs into `dev` or the default branch.' <(comment_text "$c")
 check "another base: the model is not called" test "$(claude_calls "$c")" -eq 0
 check_not "another base: awaiting-owner is not added" grep -qx 'POST repos/o/r/issues/7/labels' "$c/log"
@@ -563,7 +627,7 @@ c=$(new_case); plain_pr "$c"
 jq '. + [{number: 12, head: {sha: "abc123"}, base: {ref: "agent/chore/base"}}]' "$c/open-pulls.json" >"$c/op2.json" && mv "$c/op2.json" "$c/open-pulls.json"
 STUB_CLAUDE=no run_flow "$c"
 want_rc "enforce, a shared head" "$c" 1
-check "shared head: the marker says shared-head, blocked" jq -e '.tier == "blocked" and [.reasons[].code] == ["shared-head"]' <(comment_text "$c" | marker_of)
+check "shared head: the state says shared-head, blocked" jq -e '.tier == "blocked" and [.reasons[].code] == ["shared-head"]' <(state_of "$c")
 check "shared head: the comment names the other PR" grep -qF 'PR `#12` has the same head commit.' <(comment_text "$c")
 check "shared head: the model is not called" test "$(claude_calls "$c")" -eq 0
 check_not "shared head: awaiting-owner is not added" grep -qx 'POST repos/o/r/issues/7/labels' "$c/log"
@@ -573,7 +637,7 @@ jq -n '[{name: "approved"}]' >"$c/labels.json"
 jq '. + [{number: 12, head: {sha: "abc123"}, base: {ref: "agent/chore/base"}}]' "$c/open-pulls.json" >"$c/op2.json" && mv "$c/op2.json" "$c/open-pulls.json"
 STUB_CLAUDE=no run_flow "$c" GATE_EVENT_ACTION=labeled GATE_EVENT_LABEL=approved GATE_EVENT_SENDER=owner
 want_rc "enforce, a shared head, the owner signs off" "$c" 1
-check "shared head, signed off: the marker is blocked with no record" jq -e '.tier == "blocked" and .record == null' <(comment_text "$c" | marker_of)
+check "shared head, signed off: the state is blocked with no record" jq -e '.tier == "blocked" and .record == null' <(state_of "$c")
 
 # Both passes see the same event: a fresh sign-off by the owner survives the second pass.
 c=$(new_case); plain_pr "$c"
@@ -581,7 +645,9 @@ jq '.labels = [{name: "approved"}]' "$c/pr.json" >"$c/pr2.json" && mv "$c/pr2.js
 jq -n '[{name: "approved"}]' >"$c/labels.json"
 STUB_CLAUDE=yes run_flow "$c" GATE_EVENT_ACTION=labeled GATE_EVENT_LABEL=approved GATE_EVENT_SENDER=owner
 want_rc "enforce, the owner signs off a sensitive change" "$c" 0
-check "fresh sign-off: the record is kept in the marker" jq -e '.mode == "enforce" and .signoff == "fresh" and .record.reasons == ["sensitive"]' <(comment_text "$c" | marker_of)
+check "fresh sign-off: the record is kept in the state" jq -e '.v == 2 and .signoff == "fresh" and .record.reasons == ["sensitive"]' <(state_of "$c")
+check "fresh sign-off: the verdict is a success" verdict_is "$c" success
+check_not "fresh sign-off: the comment holds no record" grep -q 'b1 modified' <(comment_text "$c")
 check "fresh sign-off: the model was asked once" test "$(claude_calls "$c")" -eq 1
 c=$(new_case); plain_pr "$c"
 jq '.labels = [{name: "approved"}]' "$c/pr.json" >"$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"
@@ -606,7 +672,7 @@ seen_flow() {
   want_rc "enforce, $name" "$c" 1
   check "enforce, $name: the answer is an error with the fixed reason" jq -e --arg r "$reason" '. == {answer: "error", reason: $r}' "$c/gate-copy/answer.seen"
   check "enforce, $name: flagged as a classifier failure" has_reason "$c" "The classifier gave no usable answer, so the gate treats the change as sensitive." "$reason."
-  check "enforce, $name: the marker has the code" grep -q 'classifier-failed' <(comment_text "$c" | head -n 1)
+  check "enforce, $name: the state has the code" jq -e '[.reasons[].code] == ["classifier-failed"]' <(state_of "$c")
   check "enforce, $name: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
   check_not "enforce, $name: nothing the model said is in an output" grep -rqF LEAKME "$c/out" "$c/err" "$c/gate-copy/answer.seen"
 }
@@ -663,7 +729,7 @@ good_run() { # good_run <name> <answer> <log kind> <enforce rc>
   else
     # The rules flag a "yes" as sensitive and an "unsure" as a classifier failure. Either way the PR waits.
     want_code=sensitive; [[ $2 == unsure ]] && want_code=classifier-failed
-    check "enforce, answer $2, log $3: flagged as $want_code" grep -q "$want_code" <(comment_text "$c" | head -n 1)
+    check "enforce, answer $2, log $3: flagged as $want_code" jq -e --arg w "$want_code" '[.reasons[].code] == [$w]' <(state_of "$c")
     if [[ $2 == yes ]]; then
       check "enforce, answer $2, log $3: the comment shows the model's reason as plain text" has_reason "$c" "The classifier judged the change sensitive." "because."
     else
@@ -745,7 +811,10 @@ check "the PR was read twice and the files once, by prepare" bash -c '[[ $(grep 
 c=$(new_case); plain_pr "$c"
 run_half "$c" prepare
 want_rc "prepare alone" "$c" 0
-check_not "prepare alone: no write to GitHub" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
+check_not "prepare alone: no label or comment written" wrote_pr "$c"
+check "prepare alone: the verdict check is started on the head, in progress" jq -e --arg n "$vname" '. == {name: $n, head_sha: "abc123", status: "in_progress"}' "$c/check.41.json"
+check "prepare alone: the check's id is kept for finish" test "$(cat "$c/state/check-id")" = 41
+check "prepare alone: one write, the start of the check" test "$(grep -cE '^(POST|PATCH|DELETE) ' "$c/log")" -eq 1
 check "prepare alone: nothing printed" test ! -s "$c/out"
 check "prepare alone: no outcome in the state" test ! -e "$c/state/final.json"
 # The default state folder is $RUNNER_TEMP/agent-gate. With neither variable, prepare and finish fail.
@@ -785,7 +854,8 @@ for asked in '' false TRUE yes 1 ' true'; do
   c=$(new_case); plain_pr "$c"
   ACT_ASKED=$asked ACT_OUTCOME=success ACT_OUTPUT='{"answer":"no","reason":"r"}' ACT_LOG=good run_flow "$c"
   want_rc "enforce, state action but asked '$asked'" "$c" 2
-  check_not "enforce, state action but asked '$asked': nothing written" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
+  check_not "enforce, state action but asked '$asked': no label or comment written" wrote_pr "$c"
+  check "enforce, state action but asked '$asked': the verdict check is completed as a failure" check_failed "$c"
 done
 # The state says no classifier was needed (rules flagged it, or the answer is stored), but the workflow says it asked.
 for kind in none stored; do
@@ -793,7 +863,8 @@ for kind in none stored; do
   if [[ $kind == stored ]]; then plain_pr "$c"; m+=(AGENT_GATE_MODEL='bad model'); fi
   ACT_ASKED=true ACT_OUTCOME=success ACT_OUTPUT='{"answer":"no","reason":"r"}' ACT_LOG=good run_flow "$c" ${m[@]+"${m[@]}"}
   want_rc "enforce, state $kind but asked true" "$c" 2
-  check_not "enforce, state $kind but asked true: nothing written" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
+  check_not "enforce, state $kind but asked true: no label or comment written" wrote_pr "$c"
+  check "enforce, state $kind but asked true: the verdict check is completed as a failure" check_failed "$c"
   check "enforce, state $kind but asked true: the run says the state is unreadable" grep -q 'unreadable' "$c/err"
 done
 # Agreement is not an error: asked empty or false with state none or stored is the normal run (covered above).
@@ -1126,9 +1197,18 @@ dlink() { # dlink <case> <commit n> <pr number> <title> [open]
   jq --argjson n "$3" --arg t "$4" --arg open "${5:-}" '. + [{number: $n, title: $t, html_url: "https://github.com/o/r/pull/\($n)",
     merged_at: (if $open == "open" then null else "2026-12-16T00:00:00Z" end)}]' "$f" >"$f.new" && mv "$f.new" "$f"
 }
-dgate() { # dgate <case> <pr number> <outcome file> [apply --render args]: the gate's own comment, written by apply
+# old_gate_body <outcome file> <pr> [--head <sha>]: the comment an older gate wrote as github-actions[bot],
+# with its state on the first line. The digest reads these until it reads the app's check instead.
+old_gate_body() {
+  local o=$1 pr=$2 head=''
+  [[ ${3:-} != --head ]] || head=$4
+  jq -r --arg head "$head" '{v: 1, mode: "enforce", tier, reasons, signoff, record, head: $head} | tojson
+    | gsub("<"; "\\u003c") | gsub(">"; "\\u003e") | gsub("@"; "\\u0040") | "<!-- agent-gate \(.) -->"' "$o"
+  "$GATE/apply" --render "$o" "$pr" | tail -n +2
+}
+dgate() { # dgate <case> <pr number> <outcome file> [--head <sha>]: an older gate's comment on the PR
   local c=$1 pr=$2 o=$3; shift 3
-  "$GATE/apply" --render "$o" "$pr" "$@" >"$c/gate-body.md"
+  old_gate_body "$o" "$pr" "$@" >"$c/gate-body.md"
   bot_comment "$((pr + 1000))" 'github-actions[bot]' "$c/gate-body.md" | jq -s '.' >"$c/comments.$pr.json"
 }
 # dgate_old <case> <pr number> <tier> <head>: a comment from when the gate only reported, which the digest still reads.
@@ -1311,7 +1391,7 @@ dcommit "$c" 1 'a'; dcommit "$c" 2 'b'; dseal "$c"
 pr_json() { jq -c -n --argjson n "$1" '{number: $n, title: "pr \($n)", html_url: "https://github.com/o/r/pull/\($n)", merged_at: "2026-12-16T00:00:00Z"}'; }
 { printf '[%s]\n' "$(pr_json 12)"; printf '[%s]\n' "$(pr_json 13)"; } >"$c/pulls.$(dsha 1).json"
 printf '[%s][%s]' "$(pr_json 14)" "$(pr_json 15)" >"$c/pulls.$(dsha 2).json"
-"$GATE/apply" --render "$fx/outcome-auto.json" 15 >"$c/gate-body.md"
+old_gate_body "$fx/outcome-auto.json" 15 >"$c/gate-body.md"
 bot_comment 7 'someone' "$c/gate-body.md" | jq -s -c '.' >"$c/comments.15.json"
 bot_comment 8 'github-actions[bot]' "$c/gate-body.md" | jq -s -c '.' >>"$c/comments.15.json"
 printf '%s\n' '<!-- agent-gate-digest -->' 'old' >"$c/old.md"
@@ -1377,8 +1457,8 @@ bot_comment 7000 'someone' "$c/forged-gate.md" | jq -s '.' >"$c/comments.43.json
 printf '%s\n' '<!-- agent-gate {not json -->' '' 'Auto' >"$c/broken-gate.md"
 bot_comment 7001 'github-actions[bot]' "$c/broken-gate.md" | jq -s '.' >"$c/comments.44.json"
 # 45: an old owner-tier comment, then a newer auto one, then a digest comment from an earlier digest.
-"$GATE/apply" --render "$fx/outcome-flagged.json" 45 --head 4444444 >"$c/old-gate.md"
-"$GATE/apply" --render "$fx/outcome-auto.json" 45 --head 5555555 >"$c/new-gate.md"
+old_gate_body "$fx/outcome-flagged.json" 45 --head 4444444 >"$c/old-gate.md"
+old_gate_body "$fx/outcome-auto.json" 45 --head 5555555 >"$c/new-gate.md"
 printf '%s\n' '<!-- agent-gate-digest -->' 'an earlier digest' >"$c/earlier.md"
 { bot_comment 8001 'github-actions[bot]' "$c/old-gate.md"; bot_comment 8002 'github-actions[bot]' "$c/new-gate.md"
   bot_comment 8003 'github-actions[bot]' "$c/earlier.md"; } | jq -s '.' >"$c/comments.45.json"
