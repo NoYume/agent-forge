@@ -150,7 +150,7 @@ def blocked:
     end;
 def enforce_lines:
   if .tier == "auto" then
-    ["This PR can merge without your sign-off. No rule flagged it, and the classifier found nothing sensitive."]
+    ["This PR can merge without your sign-off. No rule flagged it, and the classifier found nothing sensitive and no lasting decision."]
     + ({fresh: ["", "You also signed off, but nothing here needed it."],
         stands: ["", "Your earlier sign-off still stands, but nothing here needs it."],
         dropped: ["", "The `approved` label did not count as a sign-off, and the gate removed it."]}[.signoff] // [])

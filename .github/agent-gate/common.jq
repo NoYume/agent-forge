@@ -83,12 +83,14 @@ def marker:
   | if ($line | startswith("<!-- agent-gate ") and endswith(" -->"))
     then ($line | .[16:-4] | try fromjson catch null) else null end;
 
-# The classifier's answer, as the gate accepts it: an object whose "answer" is yes, no or unsure and
-# whose "reason" is a string. It gives {answer, reason}, or nothing for anything else. classify (for the
-# local call) and run (for the action's output) both use it, so the two accept the same answers.
+# The classifier's answer, as the gate accepts it: an object whose "answer" (is the change sensitive?)
+# and "lasting" (does it make a lasting decision?) are each yes, no or unsure, and whose "reason" is a
+# string. It gives {answer, lasting, reason}, or nothing for anything else. classify (for the local
+# call) and run (for the action's output) both use it, so the two accept the same answers.
 def classifier_answer:
-  select(type == "object" and (.answer | IN("yes", "no", "unsure")) and (.reason | type) == "string")
-  | {answer, reason};
+  select(type == "object" and (.answer | IN("yes", "no", "unsure")) and (.lasting | IN("yes", "no", "unsure"))
+         and (.reason | type) == "string")
+  | {answer, lasting, reason};
 
 # The test of the action's log, the session's messages, read with jq -s. It holds when the log is one
 # list with exactly one init message, whose tools hold at most StructuredOutput and whose MCP servers
@@ -138,7 +140,7 @@ def why_text($max):
 def plain_name:
   tostring | {"path": "protected files", "size": "the size limit", "deleted-tests": "deleted tests",
               "needs-review": "the `needs-review` label", "default-branch": "the default branch",
-              "paused": "paused auto-merge", "sensitive": "a sensitive change", "classifier-failed": "a classifier failure",
+              "paused": "paused auto-merge", "sensitive": "a sensitive change", "lasting-decision": "a lasting decision", "classifier-failed": "a classifier failure",
               "gate-error": "a gate error", "no-proof": "missing proof", "other-base": "a branch the gate does not pass",
               "shared-head": "a shared head commit"}[.] // span;
 
@@ -156,7 +158,7 @@ def proof_sentence:
 
 # Whether the sentence for a reason is the lead of one that shows the classifier's own text.
 def shows_why($code; $text):
-  ($code == "sensitive" or $code == "classifier-failed") and ($text | startswith("carried over") | not);
+  ($code | IN("sensitive", "lasting-decision", "classifier-failed")) and ($text | startswith("carried over") | not);
 
 # The sentences for the reason itself, without any cause. $text is the detail to word.
 def core_sentences($code; $text):
@@ -192,6 +194,11 @@ def core_sentences($code; $text):
     elif $text | startswith("the classifier flagged the files changed since sign-off") then
       [with_why("The classifier judged the files changed since your sign-off sensitive")]
     else [with_why("The classifier judged the change sensitive")] end
+  elif $code == "lasting-decision" then
+    if $text | startswith("carried over") then ["The classifier found a lasting decision at your earlier sign-off, and that still applies."]
+    elif $text | startswith("the classifier found a lasting decision in the files changed since sign-off") then
+      [with_why("The classifier found a lasting decision in the files changed since your sign-off")]
+    else [with_why("The classifier found a lasting decision in the change")] end
   elif $code == "classifier-failed" then
     if $text | startswith("carried over") then
       ["At your earlier sign-off the classifier gave no usable answer, so the gate treated the change as sensitive, and that still applies."]
@@ -229,6 +236,8 @@ def cause_sentence($code):
     lead + "the gate could not record the `approved` label as your sign-off."
   elif startswith("the classifier flagged the files changed since sign-off") then
     lead + "the classifier judged the files changed after you signed off sensitive."
+  elif startswith("the classifier found a lasting decision in the files changed since sign-off") then
+    lead + "the classifier found a lasting decision in the files changed after you signed off."
   elif startswith("no usable classifier answer for the files changed since sign-off") then
     lead + "the classifier gave no usable answer for the files changed after you signed off."
   else lead + "of this: \(span)." end;
@@ -242,7 +251,8 @@ def reason_parts:
   | def quote($text): if $why != "" and shows_why($code; $text) then $why else "" end;
     if $p.base == null then
       ($p.causes[0]) as $c
-      | if ($code == "sensitive" or $code == "classifier-failed") and ($c | test("^(the classifier flagged|no usable classifier answer for) the files changed since sign-off"))
+      | if ($code | IN("sensitive", "lasting-decision", "classifier-failed"))
+           and ($c | test("^(the classifier flagged|the classifier found a lasting decision in|no usable classifier answer for) the files changed since sign-off"))
         then {base: core_sentences($code; $c), quote: quote($c), causes: []}
         else {base: [$c | cause_sentence($code)], quote: "", causes: []} end
     else {base: core_sentences($code; $p.base), quote: quote($p.base), causes: [$p.causes[] | cause_sentence($code)]} end;
@@ -283,6 +293,7 @@ def reason_clause:
     elif $code == "default-branch" then "it targets the default branch" + item($d | ltrimstr("targets "))
     elif $code == "paused" then "auto-merge was paused"
     elif $code == "sensitive" then "the classifier judged it sensitive" + text_item
+    elif $code == "lasting-decision" then "the classifier found a lasting decision in it" + text_item
     elif $code == "classifier-failed" then "the classifier gave no usable answer" + text_item
     elif $code == "gate-error" then "the gate could not trust what it read" + item($d)
     elif $code == "no-proof" then "its description was missing proof"

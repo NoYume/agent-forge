@@ -2,7 +2,8 @@
 # A stand-in for the claude CLI in the flow tests. It records how it was called in $STUB_DIR
 # (claude.args one line per argument, claude.in the prompt, claude.calls one line per call),
 # checks that the token is the one the test set (when STUB_TOKEN is set), and then behaves as $STUB_CLAUDE says:
-#   no, yes, unsure  an answer of that value
+#   no, yes, unsure  an answer of that value, with "no" to the lasting-decision question
+#   lasting          answers "no", and "yes" to the lasting-decision question
 #   maybe            an answer outside yes|no|unsure
 #   garbage          text that isn't JSON
 #   nostruct         a result with no structured_output
@@ -37,14 +38,17 @@ if [[ -n ${STUB_TOKEN:-} && ${CLAUDE_CODE_OAUTH_TOKEN:-} != "$STUB_TOKEN" ]]; th
   echo "stub claude: the token is missing or wrong" >&2; exit 97
 fi
 echo called >>"$STUB_DIR/claude.calls"
-answer() { jq -c -n --arg a "$1" '{type: "result", is_error: false, structured_output: {answer: $a, reason: ("stub says " + $a)}}'; }
+answer() { # answer <answer> [<lasting> [<word in the reason>]]
+  jq -c -n --arg a "$1" --arg l "${2:-no}" --arg w "${3:-$1}" '{type: "result", is_error: false, structured_output: {answer: $a, lasting: $l, reason: ("stub says " + $w)}}'
+}
 mode=${STUB_CLAUDE:-no}
 case $mode in
   no|yes|unsure) answer "$mode" ;;
+  lasting) answer no yes lasting ;;
   maybe) answer maybe ;;
   garbage) echo 'this is not json' ;;
   nostruct) echo '{"type": "result", "is_error": false, "result": "hello"}' ;;
-  iserror) echo '{"type": "result", "is_error": true, "structured_output": {"answer": "no", "reason": "x"}}' ;;
+  iserror) echo '{"type": "result", "is_error": true, "structured_output": {"answer": "no", "lasting": "no", "reason": "x"}}' ;;
   exit1) echo "stub claude: boom" >&2; exit 1 ;;
   auth) echo "Invalid API key sk-ant-oat01-FAKEFAKE. Please run /login" >&2; exit 1 ;;
   leak) echo "boom $CLAUDE_CODE_OAUTH_TOKEN" >&2; exit 1 ;;

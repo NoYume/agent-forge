@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Ask the model whether a change is sensitive, the way the gate asks it on GitHub, from a laptop.
 #
-#   classify <input.md> <model>   prints one JSON object, {"answer": "yes|no|unsure", "reason": "..."}
+#   classify <input.md> <model>   prints one JSON object, {"answer": "yes|no|unsure", "lasting": "yes|no|unsure", "reason": "..."}
 #   classify --args <model> [<schema file>]
 #                                 prints the claude_args string the workflow gives the action
 #
