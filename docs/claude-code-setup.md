@@ -356,6 +356,8 @@ A repo whose default branch still has the gate that posts as `github-actions[bot
 
 Steps 1, 3 and 6 are the user's. The pause covers the time between steps 3 and 4, when the rulesets don't yet require the verdict check.
 
+Until a repo switches, `/signoff-agent-pr` prints `Gate:   no verdict from penguin-review-bot on this head` there, because the older gate writes no verdict check. The sign-off still works, and the gate's comment on the PR gives the reasons.
+
 When to run it:
 
 - New project: ask the user for the repo name and public or private, make the first commit on `main` (the one commit allowed there), then run `agent-repo-setup --create <public|private>`.
