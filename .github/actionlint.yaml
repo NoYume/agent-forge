@@ -1,0 +1,5 @@
+# risk-gate.yml prints Markdown backticks from a single-quoted printf format on purpose.
+paths:
+  .github/workflows/risk-gate.yml:
+    ignore:
+      - 'SC2016'
