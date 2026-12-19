@@ -44,7 +44,7 @@
 # in prepare, so every step judges the same snapshot, and only the last outcome is applied.
 #
 # The step's answer counts only when its outcome is exactly "success", its output is one JSON object
-# with an answer of yes, no or unsure and a reason that is a string, and its log shows one init
+# whose answer and lasting are each yes, no or unsure and whose reason is a string, and its log shows one init
 # message whose tools hold at most StructuredOutput and whose MCP servers are none. Anything else is
 # an error answer with a fixed reason, and the rules flag that as a classifier failure. A diff too
 # large to send and a model name that isn't usable are error answers too, stored by prepare.

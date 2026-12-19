@@ -4,9 +4,10 @@ name: Risk gate
 #
 # The rules are the scripts in .github/agent-gate/: a PR is flagged by its paths, size, deleted tests,
 # the needs-review label, a missing proof section and a classifier's answer, and a flagged PR waits for
-# the owner. The classifier is a model asked one question about the change, through Anthropic's official
-# action. The gate sets the awaiting-owner label and drops approved when a sign-off no longer holds, and
-# the check passes only when the PR can merge.
+# the owner. The classifier is a model asked two questions about the change, through Anthropic's
+# official action: is it sensitive, and does it make a lasting decision? The gate sets the
+# awaiting-owner label and drops approved when a sign-off no longer holds, and the check passes only
+# when the PR can merge.
 # AGENT_AUTOMERGE pauses auto-merge unless it is unset, empty or "on". AGENT_GATE_MODEL names the classifier's model.
 #
 # GitHub runs a pull_request_target workflow from the default branch, whatever branch the PR
