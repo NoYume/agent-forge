@@ -2,7 +2,8 @@
 # Tests for review/agent-repo-setup: the gate files, the awaiting-owner label and --update.
 # Nothing here talks to GitHub or the network. Each case is a temp git repo whose origin is a
 # local bare repo with github.com/NoYume/ in its path, so the script treats it as the owner's.
-# gh is the stub in setup-cases/bin, and HOME and TMPDIR are temp folders. The templates come
+# gh and security are the stubs in setup-cases/bin, so no case reaches the real Keychain, and HOME
+# and TMPDIR are temp folders. The templates come
 # from a small fake repository with two commits (an old and a current version), so the tests
 # don't depend on how much history this checkout has. SETUP picks the script under test.
 set -euo pipefail
@@ -78,7 +79,18 @@ new_repo() {
   : >"$c/log"
   printf 'needs-review\napproved\nawaiting-owner\n' >"$c/labels.txt"
   if [[ $1 == none ]]; then : >"$c/gate_branches.txt"; else printf 'main\ndev\n' >"$c/gate_branches.txt"; fi
+  # The Keychain items, and what a finished setup leaves for the app: both environments limited to
+  # main, their secrets and the client id.
+  mkdir -p "$c/keychain" "$c/environments/agent-model" "$c/environments/agent-verdict"
+  echo FAKE-TOKEN >"$c/keychain/claude-review-oauth"
+  printf '%s' "$pem" | base64 >"$c/keychain/agent-forge-app-key"
+  env_branches agent-model main; env_branches agent-verdict main
+  echo CLAUDE_CODE_OAUTH_TOKEN >"$c/environments/agent-model/secrets"
+  printf 'CLAUDE_CODE_OAUTH_TOKEN\nAGENT_APP_KEY\n' >"$c/environments/agent-verdict/secrets"
+  echo 'AGENT_APP_CLIENT_ID=Iv23liV6BOjqJkKPtmda' >"$c/variables"
 }
+pem='-----BEGIN FAKE-PEM-----'   # stands in for the app's key, which the Keychain holds base64-encoded
+env_branches() { local e=$1; shift; printf '%s\n' "$@" >"$c/environments/$e/branches"; }   # env_branches <environment> <branch>...
 # dev_commit <message> <command...>: run the command on dev, commit and push it.
 dev_commit() {
   local msg=$1; shift
@@ -92,11 +104,11 @@ dev_commit() {
 # su <args...>: run the script in the clone. TPL picks the template folder, STUB_FAIL a failing call.
 su() {
   rc=0
-  (cd "$w" && env HOME="$c/home" TMPDIR="$c/tmp" PATH="$stub:$PATH" STUB_DIR="$c" STUB_FAIL="${STUB_FAIL:-}" \
+  (cd "$w" && env HOME="$c/home" USER=tester TMPDIR="$c/tmp" PATH="$stub:$PATH" STUB_DIR="$c" STUB_FAIL="${STUB_FAIL:-}" \
     AGENT_REPO_TEMPLATES="${TPL:-$tmp/link}" "$script" "$@") >"$c/out" 2>"$c/err" || rc=$?
 }
 logged() { grep -Fq -- "$1" "$c/log"; }
-writes() { grep -cE '^(pr create|pr edit|label create|api -X|secret set|repo edit)' "$c/log" || true; }
+writes() { grep -cE '^(pr create|pr edit|label create|api -X|secret set|variable set|repo edit)' "$c/log" || true; }
 show() { git -C "$bare" show "$branch:$1" 2>/dev/null; }
 mode_of() { git -C "$bare" ls-tree -r "$branch" | awk -v p="$1" '$4 == p {print $1}'; }
 branch_exists() { git -C "$bare" rev-parse -q --verify "refs/heads/$branch"; }
@@ -660,8 +672,8 @@ su; want_rc "required checks: run" 0
 ruleset_body() { awk -F'\t' -v n="\"name\":\"$1\"" '$1 ~ /rulesets/ && index($2, n)' "$c/input.log"; }
 for rs in 'agent-pr: dev' 'agent-pr: default branch'; do
   check "required checks, $rs: the ruleset was sent" test -n "$(ruleset_body "$rs")"
-  check "required checks, $rs: the repo's CI job is required" bash -c 'grep -qF "{\"context\":\"check\"}" <<<"$1"' _ "$(ruleset_body "$rs")"
-  check_not "required checks, $rs: digest is not required" bash -c 'grep -qF "{\"context\":\"digest\"}" <<<"$1"' _ "$(ruleset_body "$rs")"
+  check "required checks, $rs: the repo's CI job is required" bash -c 'grep -qF "{\"context\":\"check\"," <<<"$1"' _ "$(ruleset_body "$rs")"
+  check_not "required checks, $rs: digest is not required" bash -c 'grep -qF "{\"context\":\"digest\"" <<<"$1"' _ "$(ruleset_body "$rs")"
 done
 
 # --- The rulesets require the risk-gate check name the default branch's risk-gate.yml reports:
@@ -670,8 +682,11 @@ sent_to() { ruleset_body "$1" | tail -n 1 | cut -f1; }   # the call that sent th
 contexts() { ruleset_body "$1" | tail -n 1 | cut -f2- | jq -r '.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context' | paste -sd, -; }
 old_gate_wf() { mkdir -p "$c/workflows"; printf 'name: Risk gate\njobs:\n  risk-gate:\n    runs-on: ubuntu-latest\n' >"$c/workflows/risk-gate.yml"; }
 ci_wf() { mkdir -p "$c/workflows"; printf 'name: CI\non:\n  pull_request:\njobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n' >"$c/workflows/ci.yml"; }
+# put_ruleset <id> <name> <checks>: the checks are comma-separated. Each is tied to GitHub Actions,
+# or to the app id after an @. A check that ends in @ is tied to nothing.
 put_ruleset() { mkdir -p "$c/rulesets"; jq -cn --argjson id "$1" --arg n "$2" --arg cs "$3" \
-  '{id: $id, name: $n, rules: [{type: "deletion"}, {type: "required_status_checks", parameters: {required_status_checks: ($cs | split(",") | map({context: .}))}}]}' >"$c/rulesets/$1.json"; }
+  '{id: $id, name: $n, rules: [{type: "deletion"}, {type: "required_status_checks", parameters: {required_status_checks: ($cs | split(",") | map(split("@") |
+    if length == 1 then {context: .[0], integration_id: 15368} elif .[1] == "" then {context: .[0]} else {context: .[0], integration_id: (.[1] | tonumber)} end))}}]}' >"$c/rulesets/$1.json"; }
 not_named() { printf "ruleset '%s' requires another risk-gate check name than %s reports" "$1" "$2"; }
 # 1. Per-base workflow on main, no rulesets yet.
 new_repo current; touch "$c/no_rulesets"; ci_wf
@@ -681,7 +696,7 @@ check "per-base, new rulesets: the dev ruleset was created" test "$(sent_to 'age
 check "per-base, new rulesets: the default ruleset was created" test "$(sent_to 'agent-pr: default branch')" = 'api repos/NoYume/stub/rulesets'
 check "per-base, new rulesets: dev requires review, risk-gate (dev) and CI" test "$(contexts 'agent-pr: dev')" = 'review,risk-gate (dev),check'
 check "per-base, new rulesets: the default branch requires risk-gate (main) and CI" test "$(contexts 'agent-pr: default branch')" = 'risk-gate (main),check'
-check_not "per-base, new rulesets: no ruleset requires the bare name" grep -qF '{"context":"risk-gate"}' "$c/input.log"
+check_not "per-base, new rulesets: no ruleset requires the bare name" grep -qF '{"context":"risk-gate",' "$c/input.log"
 # 2. The older workflow on main: both rulesets require the bare name.
 new_repo current; touch "$c/no_rulesets"; old_gate_wf
 su; want_rc "older workflow, new rulesets: run" 0
@@ -690,6 +705,7 @@ check "older workflow, new rulesets: the default branch requires risk-gate" test
 check_not "older workflow, new rulesets: no per-base name" grep -qF 'risk-gate (' "$c/input.log"
 # 3. A default branch that isn't main.
 new_repo current; touch "$c/no_rulesets"; echo trunk >"$c/default_branch.txt"; printf 'trunk\ndev\n' >"$c/gate_branches.txt"
+env_branches agent-model trunk; env_branches agent-verdict trunk
 su; want_rc "trunk: run" 0
 check "trunk: trunk's workflow was read" logged 'workflows/risk-gate.yml?ref=trunk'
 check "trunk: dev requires risk-gate (dev)" test "$(contexts 'agent-pr: dev')" = 'review,risk-gate (dev)'
@@ -853,6 +869,281 @@ check "setup PR: the body has a How to undo section" body_has '## How to undo' "
 check "setup PR: the label is made" logged 'label create awaiting-owner'
 check "setup PR: no temp folder left" test -z "$(ls -A "$c/tmp")"
 check "setup PR: no worktree left" test "$(worktrees)" -eq 1
+
+# --- The app's identity. Setup makes two environments that admit the default branch only, puts the
+# token in both and the app's key in agent-verdict, stores the client id as a variable, and ties each
+# required check to the app that reports it.
+no_app_setup() { rm -rf "$c/environments" "$c/variables"; }   # a repo where this part of setup never ran
+sources() { ruleset_body "$1" | tail -n 1 | cut -f2- | jq -r '.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | "\(.context)=\(.integration_id)"' | paste -sd, -; }
+verdict_wf() { two_job_wf; printf '%s\n' '    environment: agent-verdict' >>"$c/workflows/risk-gate.yml"; }
+# quiet: the run printed neither secret, nor the key in the form the Keychain holds it.
+quiet() { ! grep -qF -e FAKE-TOKEN -e FAKE-PEM -e "$(printf '%s' "$pem" | base64)" "$c/out" "$c/err"; }
+keychain_unread() { ! grep -q -- ' -w' "$c/security.log" 2>/dev/null; }   # no call asked for an item's value
+
+new_repo current; no_app_setup; touch "$c/no_rulesets"; ci_wf; two_job_wf
+su; want_rc "app setup: run" 0
+check "setup creates both environments" bash -c 'grep -q "^api -X PUT repos/NoYume/stub/environments/agent-model " "$1" && grep -q "^api -X PUT repos/NoYume/stub/environments/agent-verdict " "$1"' _ "$c/log"
+check "each environment is limited to chosen branches" test "$(grep -c $'^api repos/NoYume/stub/environments/agent-[a-z]*\t{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}$' "$c/input.log")" -eq 2
+check "each environment admits the default branch only" bash -c '[[ $(cat "$1/agent-model/branches") == main && $(cat "$1/agent-verdict/branches") == main ]]' _ "$c/environments"
+check "the token goes into both environments" bash -c '[[ $(cat "$1/secret.agent-model.CLAUDE_CODE_OAUTH_TOKEN") == FAKE-TOKEN && $(cat "$1/secret.agent-verdict.CLAUDE_CODE_OAUTH_TOKEN") == FAKE-TOKEN ]]' _ "$c"
+check "the key is decoded on its way in" test "$(cat "$c/secret.agent-verdict.AGENT_APP_KEY")" = "$pem"
+check_not "the key never goes into agent-model" test -e "$c/secret.agent-model.AGENT_APP_KEY"
+check "nothing secret is printed: setup" quiet
+check "the client id is a variable" grep -qx 'AGENT_APP_CLIENT_ID=Iv23liV6BOjqJkKPtmda' "$c/variables"
+check_not "the repo-level token stays" logged 'secret delete'
+check "job checks are tied to GitHub Actions" test "$(sources 'agent-pr: dev')" = 'review=15368,risk-gate (dev)=15368,check=15368'
+check "job checks are tied to GitHub Actions on the default branch too" test "$(sources 'agent-pr: default branch')" = 'risk-gate (main)=15368,check=15368'
+check_not "app setup: a private repo gets no Actions policy" logged 'actions/policies'
+check "app setup: finished" grep -q 'is set up for the Agent PR workflow' "$c/out"
+: >"$c/log"; : >"$c/security.log"
+su; want_rc "app setup: second run" 0
+check_not "a second run makes no environment, secret or variable" grep -qE '^(api -X (PUT|POST) repos/NoYume/stub/environments|secret set|variable set)' "$c/log"
+check "a second run reads nothing from the Keychain" test ! -s "$c/security.log"
+
+# --check lists each missing piece and --dry-run shows each command. Neither writes, and neither
+# asks the Keychain for a value.
+new_repo current; no_app_setup; touch "$c/no_rulesets"; two_job_wf
+su --check; want_rc "app setup missing: check" 1
+for gap in 'environment agent-model, limited to chosen branches' 'environment agent-verdict, limited to chosen branches' \
+  'CLAUDE_CODE_OAUTH_TOKEN secret in agent-model' 'CLAUDE_CODE_OAUTH_TOKEN secret in agent-verdict' \
+  'AGENT_APP_KEY secret in agent-verdict' 'AGENT_APP_CLIENT_ID variable'; do
+  check "app setup missing: check lists $gap" grep -qF "$gap" "$c/out"
+done
+check "app setup missing: check writes nothing" test "$(writes)" -eq 0
+check "app setup missing: check reads nothing from the Keychain" keychain_unread
+check "nothing secret is printed: --check" quiet
+: >"$c/log"
+su --dry-run; want_rc "--dry-run: run" 0
+check "--dry-run changes nothing" test "$(writes)" -eq 0
+check "--dry-run reads nothing from the Keychain" keychain_unread
+check "--dry-run shows the environment" grep -qF 'would run: gh api -X PUT repos/NoYume/stub/environments/agent-verdict' "$c/out"
+check "--dry-run shows the branch it admits" grep -qF 'would run: gh api -X POST repos/NoYume/stub/environments/agent-verdict/deployment-branch-policies -f name=main -f type=branch' "$c/out"
+check "--dry-run shows the token's command without the Keychain read" grep -qxF '  would run: security find-generic-password ... | gh secret set CLAUDE_CODE_OAUTH_TOKEN --env agent-model -R NoYume/stub' "$c/out"
+check "--dry-run shows the key's command without the Keychain read" grep -qxF '  would run: security find-generic-password ... | base64 -d | gh secret set AGENT_APP_KEY --env agent-verdict -R NoYume/stub' "$c/out"
+check "--dry-run shows the variable" grep -qF 'would run: gh variable set AGENT_APP_CLIENT_ID -R NoYume/stub --body Iv23liV6BOjqJkKPtmda' "$c/out"
+check "nothing secret is printed: --dry-run" quiet
+
+# An environment that admits another branch is reported and left as it is: a workflow on that branch
+# could read the secrets, and only the owner knows why the branch is there.
+new_repo current; env_branches agent-verdict main dev
+su --check; want_rc "another branch: check" 1
+check "an environment with another branch is reported" grep -qF 'agent-verdict admits branches other than main' "$c/out"
+check_not "another branch: the other environment is fine" grep -qF 'agent-model admits' "$c/out"
+su; want_rc "another branch: run" 1
+check "another branch: setup leaves it to the owner" bash -c 'grep -q "Waiting on the user" "$1" && grep -qF "Environment agent-verdict admits branches other than main (dev)" "$1"' _ "$c/out"
+check_not "another branch: nothing is deleted" logged 'api -X DELETE'
+# An environment made by hand admits every branch until it is limited.
+new_repo current; touch "$c/environments/agent-model/all_branches"
+su --check; want_rc "open environment: check" 1
+check "an environment open to every branch is reported" grep -qF 'environment agent-model, limited to chosen branches' "$c/out"
+su; want_rc "open environment: run" 0
+check "an environment open to every branch is limited" logged 'api -X PUT repos/NoYume/stub/environments/agent-model'
+check_not "open environment: the other one is left alone" logged 'api -X PUT repos/NoYume/stub/environments/agent-verdict'
+
+# The Keychain items. A missing one waits on the owner, and so does a key that isn't base64 of a PEM
+# file: `security` prints a multi-line item as hex, and hex decodes without an error.
+new_repo current; no_app_setup; rm "$c/keychain/agent-forge-app-key"
+su; want_rc "a missing key waits on the owner" 1
+check "missing key: says who it waits on" grep -q 'Waiting on the user' "$c/out"
+check "missing key: names the Keychain item" grep -qF -- '-s agent-forge-app-key' "$c/out"
+check_not "missing key: no secret is set for it" logged 'secret set AGENT_APP_KEY'
+check "missing key: the token still goes in" test -e "$c/secret.agent-verdict.CLAUDE_CODE_OAUTH_TOKEN"
+new_repo current; no_app_setup; printf '%s' "$pem" | od -An -tx1 | tr -d ' \n' >"$c/keychain/agent-forge-app-key"
+su; want_rc "a key in another form waits on the owner" 1
+check "key in another form: names the Keychain item" grep -qF -- '-s agent-forge-app-key' "$c/out"
+check_not "key in another form: no secret is set for it" logged 'secret set AGENT_APP_KEY'
+check "key in another form: none of it is printed" bash -c '! grep -qF "$(cat "$1/keychain/agent-forge-app-key")" "$1/out" "$1/err"' _ "$c"
+new_repo current; no_app_setup; rm "$c/keychain/claude-review-oauth"
+su; want_rc "a missing token waits on the owner" 1
+check "missing token: asked for once" test "$(grep -c 'claude setup-token' "$c/out")" -eq 1
+check_not "missing token: no secret is set for it" logged 'secret set CLAUDE_CODE_OAUTH_TOKEN'
+
+# The verdict check is required, from the app, once the default branch's gate writes it.
+new_repo current; touch "$c/no_rulesets"; ci_wf; verdict_wf
+su; want_rc "verdict: run" 0
+check "the verdict is required once the default branch writes it" test "$(sources 'agent-pr: dev')" = 'review=15368,risk-gate (dev)=15368,risk-gate verdict (dev)=6294574,check=15368'
+check "the verdict is required on the default branch too" test "$(sources 'agent-pr: default branch')" = 'risk-gate (main)=15368,risk-gate verdict (main)=6294574,check=15368'
+new_repo current; touch "$c/no_rulesets"; two_job_wf
+su; want_rc "no verdict yet: run" 0
+check "no verdict yet: the rulesets were sent" test -n "$(ruleset_body 'agent-pr: dev')"
+check_not "no verdict is required before that" grep -qF 'risk-gate verdict' "$c/input.log"
+new_repo current; touch "$c/no_rulesets"; echo trunk >"$c/default_branch.txt"; printf 'trunk\ndev\n' >"$c/gate_branches.txt"
+env_branches agent-model trunk; env_branches agent-verdict trunk; verdict_wf
+su; want_rc "verdict, trunk: run" 0
+check "verdict, trunk: named after the default branch" test "$(sources 'agent-pr: default branch')" = 'risk-gate (trunk)=15368,risk-gate verdict (trunk)=6294574'
+
+# --check compares each required check with its source. A verdict check tied to nothing, or to GitHub
+# Actions, could be reported by any workflow.
+dev_ok='review,risk-gate (dev),risk-gate verdict (dev)@6294574' def_ok='risk-gate (main),risk-gate verdict (main)@6294574'
+source_gap() { printf "ruleset '%s' requires other checks or check sources than agent-repo-setup sets" "$1"; }
+new_repo current; verdict_wf
+put_ruleset 1 'agent-pr: dev' "$dev_ok"; put_ruleset 2 'agent-pr: default branch' "$def_ok"
+su --check; want_rc "check sources that match: check" 0
+put_ruleset 1 'agent-pr: dev' 'review,risk-gate (dev),risk-gate verdict (dev)@'
+su --check; want_rc "--check sees a check tied to the wrong source" 1
+check "wrong source: names the ruleset" grep -qF "$(source_gap 'agent-pr: dev')" "$c/out"
+check_not "wrong source: the other ruleset is fine" grep -qF "$(source_gap 'agent-pr: default branch')" "$c/out"
+put_ruleset 1 'agent-pr: dev' 'review,risk-gate (dev),risk-gate verdict (dev)'
+su --check; want_rc "verdict tied to GitHub Actions: check" 1
+check "verdict tied to GitHub Actions: names the ruleset" grep -qF "$(source_gap 'agent-pr: dev')" "$c/out"
+put_ruleset 1 'agent-pr: dev' 'review,risk-gate (dev)'
+su --check; want_rc "verdict not required: check" 1
+check "verdict not required: names the ruleset" grep -qF "$(source_gap 'agent-pr: dev')" "$c/out"
+su --dry-run; want_rc "verdict not required: dry run" 0
+check "verdict not required: dry run names the ruleset" grep -Fxq "  $(source_gap 'agent-pr: dev')" "$c/out"
+su; want_rc "verdict not required: run" 0
+su --check; want_rc "verdict not required: check after the run" 0
+
+# A public repo's Actions policy lets the gate run on pull_request_target, and the digest too once
+# the default branch's digest.yml runs on that event. A policy lists the only events its workflows
+# may run on, so a digest that still runs on pull_request stays out of it. A policy of this name
+# that covers other files is replaced, not doubled.
+policy_name='agent-pr: allow risk-gate pull_request_target'
+gate_file='[".github/workflows/risk-gate.yml"]'
+both_files='[".github/workflows/risk-gate.yml",".github/workflows/digest.yml"]'
+policy_sent() { awk -F'\t' '$1 ~ /actions\/policies/' "$c/input.log" | tail -n 1; }
+policy_files() { policy_sent | cut -f2- | jq -c '.conditions.workflow_path.include'; }
+digest_on() { mkdir -p "$c/workflows"; printf '%s\n' 'on:' "  $1:" >"$c/workflows/digest.yml"; }   # digest_on <event>: the default branch's digest.yml
+put_policy() { # put_policy <the files the repo's policy covers, as a JSON array>
+  jq -cn --arg n "$policy_name" --argjson files "$1" '{total_count: 1, policies: [{id: 7, name: $n, enforcement: "active", conditions: {workflow_path: {include: $files, exclude: []}}}]}' >"$c/policies.json"; }
+gate_gap='Actions policy allowing pull_request_target for the risk gate'
+new_repo current; echo public >"$c/visibility.txt"; digest_on pull_request
+su --check; want_rc "public, no policy: check" 1
+check "public, no policy: check lists it" grep -qF "$gate_gap" "$c/out"
+check_not "public, no policy: check does not name the digest" grep -qF "$gate_gap and the digest" "$c/out"
+su; want_rc "public, no policy: run" 0
+check "public, no policy: the policy is created" test "$(policy_sent | cut -f1)" = 'api repos/NoYume/stub/actions/policies'
+check "a digest that runs on pull_request stays out of the policy" test "$(policy_files)" = "$gate_file"
+check "public, no policy: the policy keeps its name" test "$(policy_sent | cut -f2- | jq -r .name)" = "$policy_name"
+new_repo current; echo public >"$c/visibility.txt"
+su; want_rc "public, no digest on the default branch: run" 0
+check "a repo with no digest gets the gate's policy" test "$(policy_files)" = "$gate_file"
+new_repo current; echo public >"$c/visibility.txt"; digest_on pull_request_target
+su; want_rc "public, digest on pull_request_target: run" 0
+check "a public repo's policy covers the digest" test "$(policy_files)" = "$both_files"
+new_repo current; echo public >"$c/visibility.txt"; digest_on pull_request_target; put_policy "$gate_file"
+su --check; want_rc "public, older policy: check" 1
+check "public, older policy: check lists it" grep -qF "$gate_gap and the digest" "$c/out"
+su; want_rc "public, older policy: run" 0
+check "public, older policy: it is replaced" logged 'api -X PUT repos/NoYume/stub/actions/policies/7'
+check_not "public, older policy: no second policy" logged 'api -X POST repos/NoYume/stub/actions/policies'
+check "public, older policy: the new one covers the digest" test "$(policy_files)" = "$both_files"
+new_repo current; echo public >"$c/visibility.txt"; digest_on pull_request_target; put_policy "$both_files"
+su --check; want_rc "public, current policy: check" 0
+su; want_rc "public, current policy: run" 0
+check_not "public, current policy: left alone" grep -qE '^api -X (PUT|POST) repos/NoYume/stub/actions/policies' "$c/log"
+new_repo current; echo public >"$c/visibility.txt"
+STUB_FAIL='actions/policies' su; want_rc "public, policies unread: run" 1
+check "public, policies unread: run says so" grep -qF "Couldn't read the Actions policies" "$c/out"
+check_not "public, policies unread: no policy is sent" grep -qE '^api -X (PUT|POST) repos/NoYume/stub/actions/policies' "$c/log"
+STUB_FAIL='actions/policies' su --check; want_rc "public, policies unread: check" 1
+check "public, policies unread: check says so" grep -qF 'the Actions policies not read' "$c/out"
+
+# A user's token can't list the app's installations. So --check looks for a check from the app on
+# the newest PR into dev, once the default branch's gate writes one.
+no_verdict='no verdict from penguin-review-bot on the newest PR into dev: the app may not be installed here, or no trusted run has fired'
+head_sha=0123456789abcdef0123456789abcdef01234567
+newest_pr() { printf '[{"number": 5, "head": {"sha": "%s"}}]\n' "$head_sha" >"$c/newest_pr.json"; }
+check_from() { printf '{"total_count": 1, "check_runs": [{"name": "risk-gate verdict (dev)", "app": {"slug": "%s"}}]}\n' "$1" >"$c/checks.json"; }
+new_repo current; verdict_wf; newest_pr
+put_ruleset 1 'agent-pr: dev' "$dev_ok"; put_ruleset 2 'agent-pr: default branch' "$def_ok"
+su --check; want_rc "--check reports no verdict from the app" 1
+check "no verdict: check says so" grep -qF "$no_verdict" "$c/out"
+check "no verdict: the newest PR's head was read" logged "commits/$head_sha/check-runs"
+check_from github-actions
+su --check; want_rc "a check of that name from GitHub Actions: check" 1
+check "a check of that name from GitHub Actions is no verdict" grep -qF "$no_verdict" "$c/out"
+check_from penguin-review-bot
+su --check; want_rc "a verdict from the app: check" 0
+STUB_FAIL='check-runs' su --check; want_rc "checks unread: check" 1
+check "checks unread: check says so" grep -qF "the app's checks on the newest PR into dev not read" "$c/out"
+check_not "checks unread: not called a missing verdict" grep -qF "$no_verdict" "$c/out"
+rm "$c/newest_pr.json" "$c/checks.json"
+su --check; want_rc "no PR into dev yet: check" 0
+new_repo current; two_job_wf; newest_pr
+su --check; want_rc "before the gate writes a verdict: check" 0
+check_not "before the gate writes a verdict: no PR is read" logged 'pulls?base=dev'
+
+# Secrets go only into an environment this run saw limited to the default branch. A refused write or
+# another admitted branch leaves that environment's secrets unset, and the other environment is finished.
+no_secrets() { : >"$c/environments/agent-model/secrets"; : >"$c/environments/agent-verdict/secrets"; }
+set_in() { grep -qE "^secret set .* --env $1 " "$c/log"; }   # set_in <environment>: a secret was set there
+new_repo current; no_secrets; touch "$c/environments/agent-verdict/all_branches"
+STUB_FAIL='-X PUT repos/NoYume/stub/environments/agent-verdict' su; want_rc "open environment, limit refused: run" 1
+check "open environment, limit refused: run says so" grep -qF 'GitHub refused environment agent-verdict' "$c/out"
+check_not "open environment, limit refused: no secret goes in" set_in agent-verdict
+check "open environment, limit refused: the other environment gets its token" set_in agent-model
+check_not "open environment, limit refused: not called set up" grep -q 'is set up' "$c/out"
+new_repo current; no_secrets; env_branches agent-verdict main 'agent/*'
+su; want_rc "another branch, no secrets yet: run" 1
+check_not "another branch, no secrets yet: no secret goes in" set_in agent-verdict
+check "another branch, no secrets yet: the other environment gets its token" set_in agent-model
+new_repo current; no_app_setup
+STUB_FAIL='-X POST repos/NoYume/stub/environments/agent-model/deployment-branch-policies' su; want_rc "branch not admitted: run" 1
+check "branch not admitted: run says so" grep -qF 'GitHub refused main admitted to environment agent-model' "$c/out"
+check_not "branch not admitted: no secret goes in" set_in agent-model
+check "branch not admitted: the other environment is finished" set_in agent-verdict
+
+# A lookup that fails is "not read", never "missing" or "none".
+new_repo current; env_branches agent-verdict main dev
+STUB_FAIL='agent-verdict/deployment-branch-policies' su; want_rc "branches unread: run" 1
+check "branches unread: run says so" grep -qF "Couldn't read the branches environment agent-verdict admits" "$c/out"
+check_not "branches unread: not called set up" grep -q 'is set up' "$c/out"
+STUB_FAIL='agent-verdict/deployment-branch-policies' su --check; want_rc "branches unread: check" 1
+check "branches unread: check says so" grep -qF 'the branches environment agent-verdict admits not read' "$c/out"
+check_not "branches unread: check names no missing branch" grep -qF 'admitted to environment' "$c/out"
+new_repo current
+STUB_FAIL='environments/agent-model --jq' su; want_rc "environment unread: run" 1
+check "environment unread: run says so" grep -qF "Couldn't read environment agent-model" "$c/out"
+check_not "environment unread: nothing is sent to it" grep -qE '^api -X (PUT|POST) repos/NoYume/stub/environments/agent-model' "$c/log"
+STUB_FAIL='environments/agent-model --jq' su --check; want_rc "environment unread: check" 1
+check "environment unread: check says so" grep -qF 'environment agent-model not read' "$c/out"
+new_repo current; verdict_wf; newest_pr
+put_ruleset 1 'agent-pr: dev' "$dev_ok"; put_ruleset 2 'agent-pr: default branch' "$def_ok"
+STUB_FAIL='pulls?base=dev' su --check; want_rc "newest PR unread: check" 1
+check "newest PR unread: check says so" grep -qF 'the newest PR into dev not read' "$c/out"
+
+# A write that fails is reported, and the run does not end as set up.
+new_repo current; no_app_setup
+STUB_FAIL='secret set AGENT_APP_KEY' su; want_rc "key not stored: run" 1
+check "key not stored: run names it" grep -qF 'AGENT_APP_KEY secret in agent-verdict (see the error above)' "$c/out"
+check_not "key not stored: not called set up" grep -q 'is set up' "$c/out"
+new_repo current; no_app_setup
+STUB_FAIL='secret set CLAUDE_CODE_OAUTH_TOKEN --env agent-model' su; want_rc "token not stored: run" 1
+check "token not stored: run names it" grep -qF 'CLAUDE_CODE_OAUTH_TOKEN secret in agent-model (see the error above)' "$c/out"
+new_repo current; no_app_setup
+STUB_FAIL='variable set' su; want_rc "variable not set: run" 1
+check "variable not set: run names it" grep -qF 'AGENT_APP_CLIENT_ID variable (see the error above)' "$c/out"
+# A locked Keychain knows an item and won't hand its value over. Nothing is stored then: gh would
+# store the empty value it was piped, and a later run would see the secret's name and leave it.
+new_repo current; no_app_setup; touch "$c/keychain_locked"
+su; want_rc "Keychain locked: run" 1
+check "Keychain locked: run says so, once for each item" test "$(grep -c "won't hand it over" "$c/out")" -eq 2
+check_not "Keychain locked: no secret is set" logged 'secret set'
+
+# --- --update into a gate that writes the verdict: the same rollout section, with its own first lines.
+verdict_para() { printf '%s' 'This PR has the gate write its verdict as a check from the penguin-review-bot app as well: `risk-gate verdict (dev)`, `risk-gate verdict ('"$1"')`. Install that app on this repo first: without it the gate can'"'"'t get a token, and every PR'"'"'s gate fails. The gate also needs the environments and secrets agent-repo-setup makes, and the rulesets don'"'"'t require the new check until it runs again.'; }
+rm -rf "$tmp/verdict"; cp -R "$tpl" "$tmp/verdict"; printf '%s\n' '    environment: agent-verdict' >>"$tmp/verdict/.github/workflows/risk-gate.yml"
+new_repo current
+TPL=$tmp/verdict su --update; want_rc "verdict rollout: update" 0
+check "verdict rollout: the body has the heading" body_has "$rename_heading" "$c/body.create"
+section "$c/body.create" 'Rollout: pause, merge, set up, resume' >"$c/rollout"
+check "verdict rollout: the first lines name the new checks and the app" body_has "$(verdict_para main) Do these in order:" "$c/rollout"
+check "verdict rollout: the four steps" test "$(grep -E '^[0-9]\. ' "$c/rollout")" = "$(rename_steps main)"
+check "verdict rollout: the closing line" body_has "$rename_after" "$c/rollout"
+check_not "verdict rollout: no rename line" body_has "$(rename_text main)" "$c/rollout"
+new_repo current
+dev_commit "verdict on dev already" bash -c 'echo "    environment: agent-verdict" >>.github/workflows/risk-gate.yml; echo "local tweak" >>.github/agent-gate/gate.jq'
+TPL=$tmp/verdict su --update; want_rc "verdict on dev already: update" 0
+check "verdict on dev already: a PR was opened" test -s "$c/body.create"
+check_not "verdict on dev already: no rollout section" body_has "$rename_heading" "$c/body.create"
+# A repo that takes the rename and the verdict in one update gets one section with both.
+rm -rf "$tmp/both"; cp -R "$tmp/perbase2" "$tmp/both"; printf '%s\n' '    environment: agent-verdict' >>"$tmp/both/.github/workflows/risk-gate.yml"
+new_repo current
+TPL=$tmp/both su --update; want_rc "rename and verdict: update" 0
+check "rename and verdict: the rename's text, steps and closing line" rename_has "$c/body.create" main
+check "rename and verdict: the verdict's lines" body_has "$(verdict_para main)" "$c/rollout"
+check "rename and verdict: one heading" test "$(grep -cxF "$rename_heading" "$c/body.create")" -eq 1
 
 echo "$((n - fail)) of $n setup checks pass"
 finished=1

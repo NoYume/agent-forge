@@ -15,8 +15,10 @@
 #   --dry-run                           print the commands that would change things; with
 #                                       --update, print the PR it would open
 #
-# One-time machine setup it relies on: the review token in the macOS Keychain
+# One-time machine setup it relies on: the review token and the app's key in the macOS Keychain
 #   security add-generic-password -a "$USER" -s claude-review-oauth -w
+#   security add-generic-password -a "$USER" -s agent-forge-app-key -w "$(base64 -i <key.pem> | tr -d '\n')"
+# the penguin-review-bot GitHub App installed on the repo,
 # and the Claude GitHub App installed on your account (https://github.com/apps/claude).
 
 set -uo pipefail
@@ -25,6 +27,14 @@ OWNER=NoYume
 TEMPLATES=${AGENT_REPO_TEMPLATES:-$HOME/.claude/templates/agent-repo}  # the variable is for tests
 KEYCHAIN_SERVICE=claude-review-oauth
 SECRET=CLAUDE_CODE_OAUTH_TOKEN
+# The owner's GitHub App writes the verdict checks. GitHub Actions' own app reports every job's check.
+APP_SLUG=penguin-review-bot
+APP_ID=6294574
+APP_CLIENT_ID=Iv23liV6BOjqJkKPtmda
+ACTIONS_APP_ID=15368
+APP_KEYCHAIN_SERVICE=agent-forge-app-key   # the key, base64-encoded on one line: security prints a multi-line item as hex
+APP_SECRET=AGENT_APP_KEY
+APP_VARIABLE=AGENT_APP_CLIENT_ID
 SETUP_BRANCH=agent/chore/agent-pr-setup
 UPDATE_BRANCH=agent/chore/agent-gate-update
 UPDATE_CMD='~/agent-forge/review/agent-repo-setup --update'
@@ -36,6 +46,9 @@ per_base() {
   grep -qF 'name: risk-gate (${{ github.event.pull_request.base.ref }})' <<<"$wf" ||
     { grep -qF 'name: risk-gate (dev)' <<<"$wf" && grep -qF 'name: risk-gate (${{ github.event.repository.default_branch }})' <<<"$wf"; }
 }
+# writes_verdict: true when the risk-gate.yml on stdin has a job in the agent-verdict environment,
+# which is where the gate gets the app's token and writes its verdict as a check from the app.
+writes_verdict() { grep -qF 'environment: agent-verdict'; }
 
 mode=setup visibility= dry=0
 while (( $# )); do
@@ -45,7 +58,7 @@ while (( $# )); do
     --update) mode=update ;;
     --dry-run) dry=1 ;;
     --create) mode=create; visibility=${2:-}; shift ;;
-    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
   shift
@@ -256,11 +269,17 @@ if [[ $mode == update ]]; then
       printf '\n## Reviews pause until this reaches main\n\n'
       echo "This PR changes .github/workflows/review.yml. The review action only runs when that file matches the copy on main, so it skips this PR and every later PR into dev, without a red check, until dev is merged into main. Merge dev into main right after this PR."
     fi
-    if ! per_base < <(git show origin/dev:.github/workflows/risk-gate.yml 2>/dev/null) &&
-       per_base <"$TEMPLATES/.github/workflows/risk-gate.yml"; then
+    dev_gate=$(git show origin/dev:.github/workflows/risk-gate.yml 2>/dev/null)
+    renames=0 adds_verdict=0
+    ! per_base <<<"$dev_gate" && per_base <"$TEMPLATES/.github/workflows/risk-gate.yml" && renames=1
+    ! writes_verdict <<<"$dev_gate" && writes_verdict <"$TEMPLATES/.github/workflows/risk-gate.yml" && adds_verdict=1
+    if (( renames || adds_verdict )); then
       def=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null); def=${def#origin/}; def=${def:-main}
+      rename_note="This PR renames the risk-gate check after the PR's base branch: \`risk-gate (dev)\`, \`risk-gate ($def)\`. The rulesets require the old name until agent-repo-setup runs again. In between, an open PR that already passed keeps its green check whatever happens to it."
+      verdict_note="This PR has the gate write its verdict as a check from the $APP_SLUG app as well: \`risk-gate verdict (dev)\`, \`risk-gate verdict ($def)\`. Install that app on this repo first: without it the gate can't get a token, and every PR's gate fails. The gate also needs the environments and secrets agent-repo-setup makes, and the rulesets don't require the new check until it runs again."
       printf '\n## Rollout: pause, merge, set up, resume\n\n'
-      echo "This PR renames the risk-gate check after the PR's base branch: \`risk-gate (dev)\`, \`risk-gate ($def)\`. The rulesets require the old name until agent-repo-setup runs again. In between, an open PR that already passed keeps its green check whatever happens to it. Do these in order:"
+      if (( renames && adds_verdict )); then echo "$verdict_note"; echo; fi
+      if (( renames )); then echo "$rename_note Do these in order:"; else echo "$verdict_note Do these in order:"; fi
       echo
       echo "1. Run \`agent-automerge pause\`."
       echo "2. Merge dev into $def."
@@ -391,34 +410,141 @@ if ! grep -qx awaiting-owner <<<"$have_labels"; then
   todo+=("awaiting-owner label"); fix && run gh label create awaiting-owner -R "$repo" --color FBCA04 --description "Flagged by the gate, waiting for the owner's sign-off" --force
 fi
 
+# Environments. agent-model holds the model's token and agent-verdict holds the app's key. Each admits
+# the default branch only, so a workflow on any other branch can't read its secrets. A branch someone
+# else admitted is reported and left: only the owner knows why it is there. `sealed` lists the
+# environments this run saw limited to the default branch alone, and secrets go into no other, so a
+# lookup or a write that fails never leaves the key where another branch could read it.
+unread() { # <what>: a lookup failed for another reason than "not there"
+  if [[ $mode == check ]]; then todo+=("$1 not read")
+  else waiting+=("Couldn't read $1, so setup left it alone. Run agent-repo-setup again."); fi
+}
+refused() { say "GitHub refused $1: $2"; waiting+=("$1 (see the error above)"); }   # <what> <gh's error>
+sealed=' '
+for e in agent-model agent-verdict; do
+  if ! limited=$(gh api "repos/$repo/environments/$e" --jq '.deployment_branch_policy | "\(.protected_branches) \(.custom_branch_policies)"' 2>&1); then
+    [[ $limited == *'HTTP 404'* ]] || { unread "environment $e"; continue; }
+    limited=missing
+  fi
+  if [[ $limited != 'false true' ]]; then
+    todo+=("environment $e, limited to chosen branches")
+    fix || continue
+    if (( dry )); then say "  would run: gh api -X PUT repos/$repo/environments/$e (limited to chosen branches)"
+    elif ! err=$(gh api -X PUT "repos/$repo/environments/$e" --input - --silent <<<'{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}' 2>&1); then
+      refused "environment $e" "$err"; continue
+    fi
+  fi
+  admitted=
+  if [[ $limited != missing ]] || (( ! dry )); then   # a dry run made no environment, so it has no list to read
+    admitted=$(gh api "repos/$repo/environments/$e/deployment-branch-policies" --jq '.branch_policies[].name' 2>&1) ||
+      { unread "the branches environment $e admits"; continue; }
+  fi
+  if ! grep -qxF "$def" <<<"$admitted"; then
+    [[ $limited != 'false true' ]] || todo+=("$def admitted to environment $e")
+    fix || continue
+    if (( dry )); then say "  would run: gh api -X POST repos/$repo/environments/$e/deployment-branch-policies -f name=$def -f type=branch"
+    elif ! err=$(gh api -X POST "repos/$repo/environments/$e/deployment-branch-policies" -f name="$def" -f type=branch --silent 2>&1); then
+      refused "$def admitted to environment $e" "$err"; continue
+    fi
+  fi
+  others=$(grep -vxF "$def" <<<"$admitted" | grep -v '^$' | paste -sd, -)
+  if [[ -n $others ]]; then
+    if [[ $mode == check ]]; then todo+=("$e admits branches other than $def")
+    else waiting+=("Environment $e admits branches other than $def ($others). Remove them: Settings > Environments > $e. Until then setup puts no secret there."); fi
+    continue
+  fi
+  sealed+="$e "
+done
+
 # Public repos block pull_request_target unless an Actions policy allows it (GitHub, since
-# 2026-12-02). Allow it for the risk gate only: it reads PR metadata and never runs PR code.
+# 2026-12-02). Allow it for the risk gate, and for the digest once the default branch's digest.yml
+# runs on that event: they read PR metadata and never run PR code. A policy lists the only events its
+# workflows may run on, so a digest that still runs on pull_request stays out of it. A policy of this
+# name that covers other files is replaced, so there is never a second one.
 POLICY_NAME="agent-pr: allow risk-gate pull_request_target"
-if [[ $(gh api "repos/$repo" --jq .visibility) == public ]] &&
-   ! gh api "repos/$repo/actions/policies" --jq '.policies[] | select(.enforcement == "active") | .name' 2>/dev/null | grep -qxF "$POLICY_NAME"; then
-  todo+=("Actions policy allowing pull_request_target for the risk gate")
-  if fix; then
-    policy=$(jq -n --arg n "$POLICY_NAME" '{name: $n, enforcement: "active",
-      conditions: {workflow_path: {include: [".github/workflows/risk-gate.yml"], exclude: []}},
-      rules: [{type: "restrict_action_events", parameters: {allowed_events: ["pull_request_target"]}}]}')
-    if (( dry )); then say "  would run: gh api -X POST repos/$repo/actions/policies (policy '$POLICY_NAME')"
-    elif ! err=$(gh api -X POST "repos/$repo/actions/policies" --input - --silent <<<"$policy" 2>&1); then
-      say "GitHub refused the Actions policy: $err"
-      waiting+=("Allow pull_request_target for .github/workflows/risk-gate.yml: Settings > Actions > Policies")
+if [[ $(gh api "repos/$repo" --jq .visibility) == public ]]; then
+  policy_files='[".github/workflows/risk-gate.yml"]' policy_for='the risk gate'
+  if gh api -H 'Accept: application/vnd.github.raw' "repos/$repo/contents/.github/workflows/digest.yml?ref=$def" 2>/dev/null |
+      grep -cE '^[[:space:]]*pull_request_target:' >/dev/null; then
+    policy_files='[".github/workflows/risk-gate.yml", ".github/workflows/digest.yml"]' policy_for='the risk gate and the digest'
+  fi
+  policy=$(jq -n --arg n "$POLICY_NAME" --argjson files "$policy_files" '{name: $n, enforcement: "active",
+    conditions: {workflow_path: {include: $files, exclude: []}},
+    rules: [{type: "restrict_action_events", parameters: {allowed_events: ["pull_request_target"]}}]}')
+  covers='"\(.enforcement) \(.conditions.workflow_path.include | sort | join(" "))"'
+  if ! policies=$(gh api "repos/$repo/actions/policies" 2>/dev/null); then unread "the Actions policies"
+  else
+    mine=$(jq -c --arg n "$POLICY_NAME" '[.policies[] | select(.name == $n)][0] // empty' <<<"$policies")
+    if [[ -z $mine || $(jq -r "$covers" <<<"$mine" 2>/dev/null) != "$(jq -r "$covers" <<<"$policy")" ]]; then
+      todo+=("Actions policy allowing pull_request_target for $policy_for")
+      method=POST path="repos/$repo/actions/policies"
+      [[ -z $mine ]] || method=PUT path="repos/$repo/actions/policies/$(jq -r .id <<<"$mine")"
+      if fix; then
+        if (( dry )); then say "  would run: gh api -X $method $path (policy '$POLICY_NAME')"
+        elif ! err=$(gh api -X "$method" "$path" --input - --silent <<<"$policy" 2>&1); then
+          say "GitHub refused the Actions policy: $err"
+          waiting+=("Allow pull_request_target for $policy_for: Settings > Actions > Policies")
+        fi
+      fi
     fi
   fi
 fi
 
 # Reviewer token, piped from the Keychain so it never prints.
+need_token=0   # 1 when a secret needs the token and the Keychain doesn't have it
 if ! gh secret list -R "$repo" --json name --jq '.[].name' 2>/dev/null | grep -qx "$SECRET"; then
   todo+=("$SECRET secret")
   if fix; then
     if security find-generic-password -a "$USER" -s "$KEYCHAIN_SERVICE" >/dev/null 2>&1; then
       if (( dry )); then say "  would run: security find-generic-password ... | gh secret set $SECRET -R $repo"
       else security find-generic-password -a "$USER" -s "$KEYCHAIN_SERVICE" -w | gh secret set "$SECRET" -R "$repo"; fi
-    else
-      waiting+=("Store the review token once: run 'claude setup-token', then: security add-generic-password -a \"\$USER\" -s $KEYCHAIN_SERVICE -w   (paste it when asked)")
+    else need_token=1; fi
+  fi
+fi
+
+# The same token in both environments, and the app's key in agent-verdict only: the job that calls the
+# model never holds the key. Each is piped from the Keychain so it never prints, and only into a sealed
+# environment. The repo-level token above stays until the review workflow reads the environment's.
+env_lacks() { ! grep -qxF "$2" <<<"$(gh secret list --env "$1" -R "$repo" --json name --jq '.[].name' 2>/dev/null)"; }   # <environment> <secret>
+in_keychain() { security find-generic-password -a "$USER" -s "$1" >/dev/null 2>&1; }
+# hands_over <service>: a locked Keychain knows an item and refuses its value. gh would then store
+# the empty value it was piped, and a later run would see the secret's name and leave it.
+hands_over() { security find-generic-password -a "$USER" -s "$1" -w >/dev/null 2>&1; }
+locked() { waiting+=("The Keychain has $1 and won't hand it over (it is locked, or has no window to ask in). Unlock it, then run agent-repo-setup again."); }
+token_locked=0
+for e in agent-model agent-verdict; do
+  env_lacks "$e" "$SECRET" || continue
+  todo+=("$SECRET secret in $e")
+  fix && [[ $sealed == *" $e "* ]] || continue
+  if ! in_keychain "$KEYCHAIN_SERVICE"; then need_token=1
+  elif (( dry )); then say "  would run: security find-generic-password ... | gh secret set $SECRET --env $e -R $repo"
+  elif ! hands_over "$KEYCHAIN_SERVICE"; then token_locked=1
+  elif ! security find-generic-password -a "$USER" -s "$KEYCHAIN_SERVICE" -w | gh secret set "$SECRET" --env "$e" -R "$repo"; then
+    waiting+=("$SECRET secret in $e (see the error above)")
+  fi
+done
+(( need_token )) && waiting+=("Store the review token once: run 'claude setup-token', then: security add-generic-password -a \"\$USER\" -s $KEYCHAIN_SERVICE -w   (paste it when asked)")
+(( token_locked )) && locked "$KEYCHAIN_SERVICE"
+if env_lacks agent-verdict "$APP_SECRET"; then
+  todo+=("$APP_SECRET secret in agent-verdict")
+  if fix && [[ $sealed == *' agent-verdict '* ]]; then
+    store_key="Store the app's key once, base64-encoded on one line: security add-generic-password -U -a \"\$USER\" -s $APP_KEYCHAIN_SERVICE -w \"\$(base64 -i <the app's .pem file> | tr -d '\\n')\""
+    if ! in_keychain "$APP_KEYCHAIN_SERVICE"; then waiting+=("$store_key")
+    elif (( dry )); then say "  would run: security find-generic-password ... | base64 -d | gh secret set $APP_SECRET --env agent-verdict -R $repo"
+    elif ! hands_over "$APP_KEYCHAIN_SERVICE"; then locked "$APP_KEYCHAIN_SERVICE"
+    # A key stored as plain text comes back from security as hex, which decodes to bytes that are no key.
+    elif [[ $(security find-generic-password -a "$USER" -s "$APP_KEYCHAIN_SERVICE" -w | base64 -d 2>/dev/null | head -c 10 | tr -d '\0') != '-----BEGIN' ]]; then
+      waiting+=("The Keychain item $APP_KEYCHAIN_SERVICE doesn't decode to a PEM key. $store_key")
+    elif ! security find-generic-password -a "$USER" -s "$APP_KEYCHAIN_SERVICE" -w | base64 -d | gh secret set "$APP_SECRET" --env agent-verdict -R "$repo"; then
+      waiting+=("$APP_SECRET secret in agent-verdict (see the error above)")
     fi
+  fi
+fi
+# The app's client id is public, so it is a variable. The gate's job hands it to the token action.
+if ! grep -qxF "$APP_VARIABLE=$APP_CLIENT_ID" <<<"$(gh variable list -R "$repo" --json name,value --jq '.[] | "\(.name)=\(.value)"' 2>/dev/null)"; then
+  todo+=("$APP_VARIABLE variable")
+  if fix && ! run gh variable set "$APP_VARIABLE" -R "$repo" --body "$APP_CLIENT_ID"; then
+    waiting+=("$APP_VARIABLE variable (see the error above)")
   fi
 fi
 
@@ -467,7 +593,9 @@ if on_branch "$def"; then
   fi
 fi
 
-# Rulesets. Required checks: review and risk-gate, plus every CI job that runs on PRs.
+# Rulesets. Required checks: review and risk-gate, plus every CI job that runs on PRs, each tied to
+# GitHub Actions, and the gate's verdict tied to the app once the default branch's gate writes it. A
+# required check with no source passes on a check of that name from anyone.
 dev_ruleset_new=0   # 1 when this run creates the dev ruleset
 if on_branch "$def" && on_branch dev; then
   ci_checks=$(gh api "repos/$repo/contents/.github/workflows?ref=$def" --jq '.[].name' 2>/dev/null |
@@ -485,15 +613,23 @@ if on_branch "$def" && on_branch dev; then
 
   # GitHub runs the gate from $def, so $def's risk-gate.yml decides the gate's check name: risk-gate (<base>)
   # when it names the check after the PR's base branch, plain risk-gate when it is older.
-  gate_dev='' gate_def=''
+  gate_dev='' gate_def='' verdict_dev='' verdict_def=''
   if gate_wf=$(gh api -H 'Accept: application/vnd.github.raw' "repos/$repo/contents/.github/workflows/risk-gate.yml?ref=$def" 2>/dev/null); then
     if per_base <<<"$gate_wf"; then gate_dev='risk-gate (dev)' gate_def="risk-gate ($def)"
     else gate_dev=risk-gate gate_def=risk-gate; fi
+    if writes_verdict <<<"$gate_wf"; then verdict_dev='risk-gate verdict (dev)' verdict_def="risk-gate verdict ($def)"; fi
   elif [[ $mode == check ]]; then todo+=("gate workflow on $def not read")
   else waiting+=("Couldn't read the gate workflow on $def, so the rulesets are left as they are. Run agent-repo-setup again."); fi
 
-  checks_json() { { printf '%s\n' "$@"; printf '%s\n' "$ci_checks"; } | grep -v '^$' | jq -R '{context: .}' | jq -s .; }
-  dev_rules=$(jq -n --argjson checks "$(checks_json review "$gate_dev")" '{
+  # checks_json <integration id> <name>...: the named checks, each from the app whose id comes before
+  # it, then the repo's CI jobs from GitHub Actions. A pair with an empty name is left out.
+  checks_json() {
+    { while (( $# > 1 )); do printf '%s\t%s\n' "$1" "$2"; shift 2; done
+      sed "s/^/$ACTIONS_APP_ID"$'\t/' <<<"$ci_checks"; } | grep -v $'\t$' |
+      jq -R 'split("\t") | {context: .[1], integration_id: (.[0] | tonumber)}' | jq -s .
+  }
+  sources='.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | "\(.context)\t\(.integration_id)"'
+  dev_rules=$(jq -n --argjson checks "$(checks_json "$ACTIONS_APP_ID" review "$ACTIONS_APP_ID" "$gate_dev" "$APP_ID" "$verdict_dev")" '{
     name: "agent-pr: dev", target: "branch", enforcement: "active", bypass_actors: [],
     conditions: {ref_name: {include: ["refs/heads/dev"], exclude: []}},
     rules: [{type: "deletion"}, {type: "non_fast_forward"}, {type: "required_linear_history"},
@@ -501,7 +637,7 @@ if on_branch "$def" && on_branch dev; then
         require_code_owner_review: false, require_last_push_approval: false,
         required_approving_review_count: 0, required_review_thread_resolution: true}},
       {type: "required_status_checks", parameters: {strict_required_status_checks_policy: false, required_status_checks: $checks}}]}')
-  def_rules=$(jq -n --argjson checks "$(checks_json "$gate_def")" '{
+  def_rules=$(jq -n --argjson checks "$(checks_json "$ACTIONS_APP_ID" "$gate_def" "$APP_ID" "$verdict_def")" '{
     name: "agent-pr: default branch", target: "branch", enforcement: "active", bypass_actors: [],
     conditions: {ref_name: {include: ["~DEFAULT_BRANCH"], exclude: []}},
     rules: [{type: "deletion"}, {type: "non_fast_forward"},
@@ -522,11 +658,14 @@ if on_branch "$def" && on_branch dev; then
       method=POST path="repos/$repo/rulesets"
     else
       want=$gate_def; [[ $name == 'agent-pr: dev' ]] && want=$gate_dev
-      if ! have=$(gh api "repos/$repo/rulesets/$id" --jq '.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context' 2>/dev/null); then
+      if ! have=$(gh api "repos/$repo/rulesets/$id" --jq "$sources" 2>/dev/null); then
         todo+=("ruleset '$name' not read")
-      elif ! grep -qxF "$want" <<<"$have"; then
+      elif ! grep -qxF "$want" <<<"$(cut -f1 <<<"$have")"; then
         todo+=("ruleset '$name' requires another risk-gate check name than $def reports")
         (( dry )) && say "  ruleset '$name' requires another risk-gate check name than $def reports"
+      elif [[ $(sort <<<"$have") != "$(jq -r "$sources" <<<"$body" | sort)" ]]; then
+        todo+=("ruleset '$name' requires other checks or check sources than agent-repo-setup sets")
+        (( dry )) && say "  ruleset '$name' requires other checks or check sources than agent-repo-setup sets"
       fi
       fix || continue   # exists; setup runs re-sync the required checks
       method=PUT path="repos/$repo/rulesets/$id"
@@ -539,6 +678,20 @@ if on_branch "$def" && on_branch dev; then
     fi
   done
   [[ -n $ci_checks ]] && say "Required CI checks: $(echo $ci_checks)"
+
+  # A user's token can't list the app's installations, and a repo without the app gets no verdict.
+  # So --check looks for a check from the app on the newest PR into dev.
+  if [[ $mode == check && -n $verdict_dev ]]; then
+    if ! newest=$(gh api "repos/$repo/pulls?base=dev&state=all&per_page=1" --jq '.[0].head.sha // empty' 2>/dev/null); then
+      todo+=("the newest PR into dev not read")
+    elif [[ -n $newest ]]; then
+      if ! from_app=$(gh api "repos/$repo/commits/$newest/check-runs?filter=all&per_page=100" --jq "[.check_runs[] | select(.app.slug == \"$APP_SLUG\")] | length" 2>/dev/null); then
+        todo+=("the app's checks on the newest PR into dev not read")
+      elif [[ $from_app == 0 ]]; then
+        todo+=("no verdict from $APP_SLUG on the newest PR into dev: the app may not be installed here, or no trusted run has fired")
+      fi
+    fi
+  fi
 fi
 
 # Merge settings: auto-merge, rebase into dev, merge commits into the default branch. GitHub deletes
