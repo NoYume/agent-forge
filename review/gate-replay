@@ -95,7 +95,7 @@ for n in $(jq -r '.[].number' "$tmp/prs-sorted.json"); do
        fresh_allowed: false, same_head: [], body: ($p.body // ""),
        files: [$files[0][] | {path: .filename, previous_path: (.previous_filename // null), status,
                               additions, deletions, sha}],
-       files_complete: (($files[0] | length) == $p.changedFiles), modes_complete: true,
+       files_complete: (($files[0] | length) == $p.changedFiles), modes_complete: true, held: false, unheld: false,
        risk_paths: $rp[0], classifier: null}' >"$tmp/facts.json"
 
   # Judge the tier with proof present; the proof column says what the real body had.

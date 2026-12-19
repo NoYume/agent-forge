@@ -1,2 +1,2 @@
 {"tier": "auto", "pass": true, "reasons": [], "signoff": "none", "record": null,
- "classify_paths": ["src/a.ts"], "labels": {"add": [], "remove": ["awaiting-owner"]}}
+ "classify_paths": ["src/a.ts"], "needs_review": false, "labels": {"add": [], "remove": ["awaiting-owner"]}}

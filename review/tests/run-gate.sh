@@ -19,7 +19,7 @@ defaults='{"base": "dev", "default_branch": "main", "automerge": "on", "labels":
   "body": "## Verification\nRan the tests.\nLevel: unit\n\n## How to undo\nRevert the commit.\n",
   "files": [{"path": "src/a.ts", "previous_path": null, "status": "modified", "additions": 10, "deletions": 2, "sha": "a1"}],
   "files_complete": true, "modes_complete": true, "risk_paths": [],
-  "classifier": {"answer": "no", "reason": "ordinary change"}, "signoff": null, "fresh_allowed": false, "same_head": []}'
+  "classifier": {"answer": "no", "reason": "ordinary change"}, "signoff": null, "fresh_allowed": false, "held": false, "unheld": false, "same_head": []}'
 
 fail=0; n=0
 while IFS= read -r line; do
@@ -236,6 +236,8 @@ dhas "signed off, three reasons" "[$(pr_signed '[{"code": "path", "detail": "tou
   '- [#10](https://github.com/o/r/pull/10) `j`: you signed off at `abcdef0`. It was flagged because it changes protected files (`a`), it carries the `needs-review` label and it targets the default branch (`main`).'
 dhas "signed off, a symlink and a submodule pointer" "[$(pr_signed '[{"code": "path", "detail": "adds or changes a symlink: docs/link.md"}, {"code": "path", "detail": "changes a submodule pointer: lib/dep"}]')]" '[]' \
   '- [#10](https://github.com/o/r/pull/10) `j`: you signed off at `abcdef0`. It was flagged because it adds or changes a symlink (`docs/link.md`) and it changes a submodule pointer (`lib/dep`).'
+dhas "signed off, a label taken off without the owner" "[$(pr_signed '[{"code": "needs-review", "detail": "needs-review was taken off, and the gate saw no removal by the owner"}]')]" '[]' \
+  '- [#10](https://github.com/o/r/pull/10) `j`: you signed off at `abcdef0`. It was flagged because it carried the `needs-review` label, which the gate did not see you remove.'
 dhas "signed off, a reason the digest has no name for" "[$(pr_signed '[{"code": "brand-new", "detail": "x"}]')]" '[]' \
   '- [#10](https://github.com/o/r/pull/10) `j`: you signed off at `abcdef0`. It was flagged because the gate raised a flag this digest has no name for (`brand-new`).'
 dhas "signed off, no reasons" "[$(pr_signed '[]')]" '[]' '- [#10](https://github.com/o/r/pull/10) `j`: you signed off at `abcdef0`.'
@@ -663,7 +665,7 @@ evil=$'src/a-->b\n# Injected heading @octocat `x <script> "q" \\ caf\xc3\xa9'
 jq -n --arg p "$evil" '{tier: "owner", pass: false, signoff: "fresh",
   reasons: [{code: "path", detail: ("touches " + $p)}],
   record: {files: {($p): "s1 modified -"}, reasons: ["path"]},
-  classify_paths: null, labels: {add: ["awaiting-owner"], remove: []}}' >"$tmp/evil.json"
+  classify_paths: null, needs_review: false, labels: {add: ["awaiting-owner"], remove: []}}' >"$tmp/evil.json"
 "$apply" --render "$tmp/evil.json" 7 >"$tmp/render-evil.md" || true
 check "marker safety: the first line is the marker, with no data" has_marker_line "$tmp/render-evil.md"
 check "marker safety: the path opens no second comment" test "$(grep -c '<!--' "$tmp/render-evil.md")" -eq 1
@@ -680,10 +682,10 @@ body_is() { [[ $(tail -n +3 "$1") == "$2" ]]; } # body_is <file> <the text after
 first_is() { [[ $(sed -n 3p "$1") == "$2" ]]; }
 # No visible line (all but the marker) has a dash, a semicolon outside a code span, a heading, bold or an old internal word.
 plain_ok() { ! tail -n +2 "$1" | grep -qE ' — |Owner tier|tier:|\*\*|^#|^Auto:|^Blocked:' && ! tail -n +2 "$1" | sed -e 's/&[a-z]*;//g' -e 's/`[^`]*`//g' | grep -q ';'; }
-mk_outcome modes '{tier: "owner", pass: false, signoff: "none", record: null, classify_paths: null, labels: {add: ["awaiting-owner"], remove: []},
+mk_outcome modes '{tier: "owner", pass: false, signoff: "none", record: null, classify_paths: null, needs_review: false, labels: {add: ["awaiting-owner"], remove: []},
   reasons: [{code: "path", detail: "adds or changes a symlink: docs/link.md, docs/other"}, {code: "path", detail: "changes a submodule pointer: lib/dep"},
             {code: "gate-error", detail: "the file modes could not be read"}]}'
-mk_outcome modes-dropped '{tier: "owner", pass: false, signoff: "dropped", record: null, classify_paths: null, labels: {add: ["awaiting-owner"], remove: ["approved"]},
+mk_outcome modes-dropped '{tier: "owner", pass: false, signoff: "dropped", record: null, classify_paths: null, needs_review: false, labels: {add: ["awaiting-owner"], remove: ["approved"]},
   reasons: [{code: "path", detail: "touches .github/x; sign-off dropped: changed since sign-off, adds or changes a symlink: docs/link.md"},
             {code: "path", detail: "changes a submodule pointer: lib/dep; sign-off dropped: changed since sign-off, changes a submodule pointer: lib/dep"}]}'
 render_k modes; render_k modes-dropped
@@ -694,47 +696,56 @@ check "words: a symlink added after the sign-off" grep -qxF -- '- It changes pro
 check "words: a submodule pointer changed after the sign-off" grep -qxF -- '- It changes a submodule pointer: `lib/dep`. Your sign-off was dropped because a submodule pointer changed after you signed off: `lib/dep`.' "$tmp/body-modes-dropped.md"
 check "words: the mode reasons read as plain text" plain_ok "$tmp/body-modes.md"
 check "words: the dropped mode reasons read as plain text" plain_ok "$tmp/body-modes-dropped.md"
+mk_outcome held '{tier: "owner", pass: false, signoff: "none", record: null, classify_paths: null, needs_review: true, labels: {add: ["awaiting-owner"], remove: []},
+  reasons: [{code: "needs-review", detail: "needs-review was taken off, and the gate saw no removal by the owner"}]}'
+render_k held
+check "words: a label that was taken off without the owner" body_is "$tmp/body-held.md" 'This PR waits for your sign-off. Here is what flagged it:
+
+- The `needs-review` label was taken off, but the gate did not see you do it. To release the PR, add the label and remove it again.
+
+To sign off, type `/signoff-agent-pr 7` in Claude Code, or add the `approved` label on GitHub.'
+check "words: the held reason reads as plain text" plain_ok "$tmp/body-held.md"
 mk_outcome stands '{tier: "owner", pass: true, signoff: "stands", classify_paths: null,
-  record: {files: {"review/x": "s1 modified -"}, reasons: ["path"]}, labels: {add: [], remove: ["awaiting-owner"]},
+  record: {files: {"review/x": "s1 modified -"}, reasons: ["path"]}, needs_review: false, labels: {add: [], remove: ["awaiting-owner"]},
   reasons: [{code: "path", detail: "touches review/x"}]}'
-mk_outcome proof '{tier: "blocked", pass: false, signoff: "none", record: null, classify_paths: null, labels: {add: [], remove: ["awaiting-owner"]},
+mk_outcome proof '{tier: "blocked", pass: false, signoff: "none", record: null, classify_paths: null, needs_review: false, labels: {add: [], remove: ["awaiting-owner"]},
   reasons: [{code: "no-proof", detail: "## Verification is missing or empty; ## How to undo is missing or empty"},
             {code: "path", detail: "touches .github/workflows/ci.yml"}]}'
-mk_outcome proof-dropped '{tier: "blocked", pass: false, signoff: "dropped", record: null, classify_paths: null, labels: {add: [], remove: ["awaiting-owner", "approved"]},
+mk_outcome proof-dropped '{tier: "blocked", pass: false, signoff: "dropped", record: null, classify_paths: null, needs_review: false, labels: {add: [], remove: ["awaiting-owner", "approved"]},
   reasons: [{code: "no-proof", detail: "## Verification needs a Level: unit, simulation, hardware, manual or ci; sign-off dropped: the PR has no proof"}]}'
-mk_outcome sensitive '{tier: "owner", pass: false, signoff: "none", record: null, classify_paths: ["src/billing.ts"], labels: {add: ["awaiting-owner"], remove: []},
+mk_outcome sensitive '{tier: "owner", pass: false, signoff: "none", record: null, classify_paths: ["src/billing.ts"], needs_review: false, labels: {add: ["awaiting-owner"], remove: []},
   reasons: [{code: "sensitive", detail: "the classifier flagged the PR", why: "Rewrites the billing retry in `src/billing.ts` and tells @finance <!-- x -->"}]}'
-mk_outcome sensitive-old '{tier: "owner", pass: false, signoff: "none", record: null, classify_paths: ["src/billing.ts"], labels: {add: ["awaiting-owner"], remove: []},
+mk_outcome sensitive-old '{tier: "owner", pass: false, signoff: "none", record: null, classify_paths: ["src/billing.ts"], needs_review: false, labels: {add: ["awaiting-owner"], remove: []},
   reasons: [{code: "sensitive", detail: "the classifier flagged the PR"}, {code: "classifier-failed", detail: "no usable classifier answer for the PR", why: ""}]}'
-mk_outcome long-why "{tier: \"owner\", pass: false, signoff: \"none\", record: null, classify_paths: null, labels: {add: [], remove: []},
+mk_outcome long-why "{tier: \"owner\", pass: false, signoff: \"none\", record: null, classify_paths: null, needs_review: false, labels: {add: [], remove: []},
   reasons: [{code: \"sensitive\", detail: \"the classifier flagged the PR\", why: (\"x\" * 700)}]}"
-mk_outcome stored-why "{tier: \"owner\", pass: false, signoff: \"none\", record: null, classify_paths: null, labels: {add: [], remove: []},
+mk_outcome stored-why "{tier: \"owner\", pass: false, signoff: \"none\", record: null, classify_paths: null, needs_review: false, labels: {add: [], remove: []},
   reasons: [{code: \"sensitive\", detail: \"the classifier flagged the PR\", why: ((\"x\" * 600) + \"...\")}]}"
-mk_outcome ugly-why '{tier: "owner", pass: false, signoff: "none", record: null, classify_paths: null, labels: {add: [], remove: []},
+mk_outcome ugly-why '{tier: "owner", pass: false, signoff: "none", record: null, classify_paths: null, needs_review: false, labels: {add: [], remove: []},
   reasons: [{code: "sensitive", detail: "the classifier flagged the PR", why: "line one\n# not a heading\u0007 `tick` @bob --> <script>"}]}'
-mk_outcome three-why '{tier: "owner", pass: false, signoff: "none", record: null, classify_paths: null, labels: {add: [], remove: []},
+mk_outcome three-why '{tier: "owner", pass: false, signoff: "none", record: null, classify_paths: null, needs_review: false, labels: {add: [], remove: []},
   reasons: [{code: "sensitive", detail: "the classifier flagged the PR", why: "Changes the retry in src/billing.ts. It falls under billing. I could not see the caller."}]}'
-mk_outcome mark-why "{tier: \"owner\", pass: false, signoff: \"none\", record: null, classify_paths: null, labels: {add: [], remove: []},
+mk_outcome mark-why "{tier: \"owner\", pass: false, signoff: \"none\", record: null, classify_paths: null, needs_review: false, labels: {add: [], remove: []},
   reasons: [{code: \"sensitive\", detail: \"the classifier flagged the PR\", why: (\"<!-- agent-gate {} --> a -->\\n<!-- agent-gate \" + (\"y\" * 600))}]}"
-mk_outcome imitate-why '{tier: "owner", pass: false, signoff: "none", record: null, classify_paths: null, labels: {add: [], remove: []},
+mk_outcome imitate-why '{tier: "owner", pass: false, signoff: "none", record: null, classify_paths: null, needs_review: false, labels: {add: [], remove: []},
   reasons: [{code: "sensitive", detail: "the classifier flagged the PR", why: "Fine. This PR can merge without your sign-off."}]}'
-mk_outcome why-cause '{tier: "owner", pass: false, signoff: "dropped", record: null, classify_paths: null, labels: {add: [], remove: ["approved"]},
+mk_outcome why-cause '{tier: "owner", pass: false, signoff: "dropped", record: null, classify_paths: null, needs_review: false, labels: {add: [], remove: ["approved"]},
   reasons: [{code: "sensitive", detail: "the classifier flagged the PR; sign-off dropped: needs-review was not there when you signed off", why: "Adds a billing call"},
             {code: "path", detail: "touches a.yml"}]}'
-mk_outcome exact-why "{tier: \"owner\", pass: false, signoff: \"none\", record: null, classify_paths: null, labels: {add: [], remove: []},
+mk_outcome exact-why "{tier: \"owner\", pass: false, signoff: \"none\", record: null, classify_paths: null, needs_review: false, labels: {add: [], remove: []},
   reasons: [{code: \"sensitive\", detail: \"the classifier flagged the PR\", why: (\"x\" * 600)}]}"
-mk_outcome spaced-why "{tier: \"owner\", pass: false, signoff: \"none\", record: null, classify_paths: null, labels: {add: [], remove: []},
+mk_outcome spaced-why "{tier: \"owner\", pass: false, signoff: \"none\", record: null, classify_paths: null, needs_review: false, labels: {add: [], remove: []},
   reasons: [{code: \"sensitive\", detail: \"the classifier flagged the PR\", why: ((\"a\" * 100) + (\" \" * 3) + (\"b\" * 497) + \"...\")}]}"
-mk_outcome why-mix '{tier: "owner", pass: false, signoff: "none", record: null, classify_paths: null, labels: {add: [], remove: []},
+mk_outcome why-mix '{tier: "owner", pass: false, signoff: "none", record: null, classify_paths: null, needs_review: false, labels: {add: [], remove: []},
   reasons: [{code: "sensitive", detail: "the classifier flagged the PR", why: "see <!-- agent-gate x --> and [a](http://e) from @bob with a ` tick"}]}'
-mk_outcome many '{tier: "owner", pass: false, signoff: "none", record: null, classify_paths: null, labels: {add: ["awaiting-owner"], remove: []},
+mk_outcome many '{tier: "owner", pass: false, signoff: "none", record: null, classify_paths: null, needs_review: true, labels: {add: ["awaiting-owner"], remove: []},
   reasons: [{code: "size", detail: "101 files, 2500 changed lines without lockfiles"}, {code: "deleted-tests", detail: "deletes tests/a.py, src/b.test.ts"},
             {code: "needs-review", detail: "labelled needs-review"}, {code: "default-branch", detail: "targets main"}, {code: "paused", detail: "auto-merge is not on"},
             {code: "classifier-failed", detail: "no usable classifier answer for the PR", why: "the classifier step did not succeed"},
             {code: "gate-error", detail: "the file list is incomplete"}]}'
-mk_outcome odd '{tier: "owner", pass: false, signoff: "none", record: null, classify_paths: null, labels: {add: ["awaiting-owner"], remove: []},
+mk_outcome odd '{tier: "owner", pass: false, signoff: "none", record: null, classify_paths: null, needs_review: false, labels: {add: ["awaiting-owner"], remove: []},
   reasons: [{code: "path", detail: "something the renderer has no wording for"}, {code: "brand-new", detail: "a rule from the future"}, {code: "brand-newer", detail: ""}]}'
-mk_outcome dropped-causes '{tier: "owner", pass: false, signoff: "dropped", record: null, classify_paths: ["src/b.ts"], labels: {add: ["awaiting-owner"], remove: ["approved"]},
+mk_outcome dropped-causes '{tier: "owner", pass: false, signoff: "dropped", record: null, classify_paths: ["src/b.ts"], needs_review: true, labels: {add: ["awaiting-owner"], remove: ["approved"]},
   reasons: [{code: "needs-review", detail: "labelled needs-review; sign-off dropped: needs-review was not there when you signed off"},
             {code: "paused", detail: "auto-merge is not on; sign-off dropped: paused needs a fresh sign-off after a content change to src/b.ts, src/c.ts"},
             {code: "gate-error", detail: "the file list is incomplete; sign-off dropped: the gate'"'"'s facts can'"'"'t be trusted"},
@@ -744,26 +755,26 @@ mk_outcome dropped-causes '{tier: "owner", pass: false, signoff: "dropped", reco
             {code: "deleted-tests", detail: "deletes a.test.ts; sign-off dropped: changed since sign-off, deletes a.test.ts"},
             {code: "gate-error", detail: "sign-off dropped: no usable content hash or status for src/z.ts"},
             {code: "gate-error", detail: "sign-off dropped: the sign-off record is malformed"}]}'
-mk_outcome unrecorded '{tier: "owner", pass: false, signoff: "dropped", record: null, classify_paths: null, labels: {add: ["awaiting-owner"], remove: ["approved"]},
+mk_outcome unrecorded '{tier: "owner", pass: false, signoff: "dropped", record: null, classify_paths: null, needs_review: false, labels: {add: ["awaiting-owner"], remove: ["approved"]},
   reasons: [{code: "path", detail: "touches a.yml; sign-off dropped: signed off before the gate could record it; add the label again"},
             {code: "size", detail: "101 files, 5 changed lines without lockfiles; sign-off dropped: signed off before the gate could record it; add the label again"}]}'
-mk_outcome left '{tier: "owner", pass: false, signoff: "dropped", record: null, classify_paths: null, labels: {add: ["awaiting-owner"], remove: ["approved"]},
+mk_outcome left '{tier: "owner", pass: false, signoff: "dropped", record: null, classify_paths: null, needs_review: false, labels: {add: ["awaiting-owner"], remove: ["approved"]},
   reasons: [{code: "path", detail: "touches a.yml; sign-off dropped: src/b.ts, src/c.ts left the PR after you signed off"},
             {code: "size", detail: "101 files, 5 changed lines without lockfiles; sign-off dropped: src/b.ts, src/c.ts left the PR after you signed off"}]}'
-mk_outcome auto-dropped '{tier: "auto", pass: true, reasons: [], signoff: "dropped", record: null, classify_paths: null, labels: {add: [], remove: ["awaiting-owner", "approved"]}}'
-mk_outcome auto-fresh '{tier: "auto", pass: true, reasons: [], signoff: "fresh", record: {files: {}, reasons: []}, classify_paths: null, labels: {add: [], remove: ["awaiting-owner"]}}'
-mk_outcome auto-stands '{tier: "auto", pass: true, reasons: [], signoff: "stands", record: {files: {}, reasons: []}, classify_paths: null, labels: {add: [], remove: ["awaiting-owner"]}}'
-mk_outcome waiting-stands '{tier: "owner", pass: false, signoff: "stands", record: null, classify_paths: ["a"], labels: {add: ["awaiting-owner"], remove: []},
+mk_outcome auto-dropped '{tier: "auto", pass: true, reasons: [], signoff: "dropped", record: null, classify_paths: null, needs_review: false, labels: {add: [], remove: ["awaiting-owner", "approved"]}}'
+mk_outcome auto-fresh '{tier: "auto", pass: true, reasons: [], signoff: "fresh", record: {files: {}, reasons: []}, classify_paths: null, needs_review: false, labels: {add: [], remove: ["awaiting-owner"]}}'
+mk_outcome auto-stands '{tier: "auto", pass: true, reasons: [], signoff: "stands", record: {files: {}, reasons: []}, classify_paths: null, needs_review: false, labels: {add: [], remove: ["awaiting-owner"]}}'
+mk_outcome waiting-stands '{tier: "owner", pass: false, signoff: "stands", record: null, classify_paths: ["a"], needs_review: false, labels: {add: ["awaiting-owner"], remove: []},
   reasons: [{code: "classifier-failed", detail: "no usable classifier answer for the PR"}]}'
-mk_outcome carried '{tier: "owner", pass: true, signoff: "stands", record: {files: {}, reasons: ["sensitive", "classifier-failed"]}, classify_paths: null, labels: {add: [], remove: ["awaiting-owner"]},
+mk_outcome carried '{tier: "owner", pass: true, signoff: "stands", record: {files: {}, reasons: ["sensitive", "classifier-failed"]}, classify_paths: null, needs_review: false, labels: {add: [], remove: ["awaiting-owner"]},
   reasons: [{code: "sensitive", detail: "carried over from the earlier sign-off"}, {code: "classifier-failed", detail: "carried over from the earlier sign-off"}]}'
-mk_outcome other-base '{tier: "blocked", pass: false, signoff: "none", record: null, classify_paths: null, labels: {add: [], remove: ["awaiting-owner"]},
+mk_outcome other-base '{tier: "blocked", pass: false, signoff: "none", record: null, classify_paths: null, needs_review: false, labels: {add: [], remove: ["awaiting-owner"]},
   reasons: [{code: "other-base", detail: "targets agent/chore/base"}, {code: "path", detail: "touches .github/workflows/ci.yml"}]}'
-mk_outcome shared-head '{tier: "blocked", pass: false, signoff: "dropped", record: null, classify_paths: null, labels: {add: [], remove: ["awaiting-owner", "approved"]},
+mk_outcome shared-head '{tier: "blocked", pass: false, signoff: "dropped", record: null, classify_paths: null, needs_review: false, labels: {add: [], remove: ["awaiting-owner", "approved"]},
   reasons: [{code: "shared-head", detail: "same head as #12; sign-off dropped: another open PR has the same head commit"}]}'
-mk_outcome shared-heads '{tier: "blocked", pass: false, signoff: "none", record: null, classify_paths: null, labels: {add: [], remove: ["awaiting-owner"]},
+mk_outcome shared-heads '{tier: "blocked", pass: false, signoff: "none", record: null, classify_paths: null, needs_review: false, labels: {add: [], remove: ["awaiting-owner"]},
   reasons: [{code: "no-proof", detail: "## How to undo is missing or empty"}, {code: "shared-head", detail: "same head as #12, #13"}]}'
-mk_outcome other-base-dropped '{tier: "blocked", pass: false, signoff: "dropped", record: null, classify_paths: null, labels: {add: [], remove: ["awaiting-owner", "approved"]},
+mk_outcome other-base-dropped '{tier: "blocked", pass: false, signoff: "dropped", record: null, classify_paths: null, needs_review: false, labels: {add: [], remove: ["awaiting-owner", "approved"]},
   reasons: [{code: "other-base", detail: "targets x; sign-off dropped: the PR targets a branch the gate does not pass"}]}'
 for k in flagged dropped fresh auto; do cp "$fx/outcome-$k.json" "$tmp/out-$k.json"; done
 for k in other-base shared-head shared-heads other-base-dropped; do render_k "$k"; done
@@ -1359,6 +1370,51 @@ check "fresh_allowed is false with PR_HEAD_SHA unset" jq -e '.fresh_allowed == f
 GATE_EVENT_ACTION=labeled GATE_EVENT_LABEL=approved PR_HEAD_SHA=abc123 run_gather "$c" o/r 7
 check "fresh_allowed is false with the sender and owner unset" jq -e '.fresh_allowed == false' "$c/out"
 
+# unheld: only the owner taking the needs-review label off. The head doesn't matter: the label is the PR's.
+unheld() { # unheld <name> <want> <action> <label> [sender [repo owner]]
+  c=$(new_case)
+  GATE_EVENT_ACTION=$3 GATE_EVENT_LABEL=$4 GATE_EVENT_SENDER=${5-owner} GATE_REPO_OWNER=${6-owner} run_gather "$c" o/r 7
+  check "$1" jq -e --argjson w "$2" '.unheld == $w' "$c/out"
+}
+unheld "unheld needs the owner as sender" true unlabeled needs-review
+unheld "another sender does not release" false unlabeled needs-review 'github-actions[bot]'
+unheld "the app as sender does not release" false unlabeled needs-review "${bot}[bot]"
+unheld "another label's removal does not release" false unlabeled awaiting-owner
+unheld "adding the label does not release" false labeled needs-review
+unheld "a push does not release" false synchronize needs-review
+unheld "no sender does not release" false unlabeled needs-review '' owner
+unheld "no sender and no owner do not release" false unlabeled needs-review '' ''
+unheld "a sender in another case does not release" false unlabeled needs-review Owner owner
+c=$(new_case); run_gather "$c" o/r 7
+check "unheld is false with no event" jq -e '.unheld == false' "$c/out"
+# held: what the gate's last state remembers, whatever base that run judged.
+check "no state means not held" jq -e '.held == false' "$c/out"
+c=$(new_case); seed_state "$c" abc123 "$(a_state null '.needs_review = true')"
+run_gather "$c" o/r 7
+want_rc "held" "$c" 0
+check "held comes from the state" jq -e '.held == true and .signoff == null' "$c/out"
+c=$(new_case); seed_state "$c" abc123 "$(a_state null)"
+run_gather "$c" o/r 7
+check "a state that remembers nothing means not held" jq -e '.held == false' "$c/out"
+c=$(new_case); seed_state "$c" bbb111 "$(a_state null '.needs_review = true | .head = "bbb111"')"
+GATE_EVENT_BEFORE=bbb111 run_gather "$c" o/r 7
+check "held comes from the state on the head before the push" jq -e '.held == true' "$c/out"
+c=$(new_case); seed_state "$c" abc123 "$(a_state '{"files": {}, "reasons": []}' '.needs_review = true | .base = "other"')"
+run_gather "$c" o/r 7
+check "held survives a change of base, though the record does not" jq -e '.held == true and .signoff == null' "$c/out"
+c=$(new_case); seed_state "$c" abc123 "$(a_state null '.needs_review = true | .pr = 8')"
+run_gather "$c" o/r 7
+check "another PR's state holds nothing here" jq -e '.held == false' "$c/out"
+for odd in '"yes"' 'null' '1'; do
+  c=$(new_case); seed_state "$c" abc123 "$(a_state null ".needs_review = $odd")"
+  run_gather "$c" o/r 7
+  want_fail_clean "held: a state whose needs_review is $odd" "$c"
+  check "held: a state whose needs_review is $odd says so" grep -q "^gather: the gate's last state, on abc123, doesn't say whether needs-review held" "$c/err"
+done
+c=$(new_case); seed_state "$c" abc123 "$(a_state null 'del(.needs_review)')"
+run_gather "$c" o/r 7
+want_fail_clean "held: a state with no needs_review" "$c"
+
 # The sign-off record: the state in the app's verdict check on the PR's head, or on an earlier head.
 # checks last finds it. No comment is read.
 rec_old='{"files":{"src/a.ts":"a1 modified -"},"reasons":["path"]}'
@@ -1439,8 +1495,23 @@ check "walk: gather says where the state was" grep -qx 'gather: earlier state fo
 export PR_HEAD_SHA=abc123
 lbl() { jq -n '[{name: "approved"}, {name: "awaiting-owner"}]'; }
 # want_state <outcome file> [<head>]: the state apply must store for it, on the stub's PR.
-want_state() { jq -c --arg h "${2:-abc123}" '{v: 2, pr: 7, base: "dev", head: $h, tier, signoff, reasons, record, needs_review: false}' "$1"; }
+want_state() { jq -c --arg h "${2:-abc123}" '{v: 2, pr: 7, base: "dev", head: $h, tier, signoff, reasons, record, needs_review}' "$1"; }
 comment_of() { jq -r .body "$1/body.POST.repos_o_r_issues_7_comments" >"$1/comment.md" 2>/dev/null || true; }
+
+# The state keeps what the outcome says of needs-review, and an outcome that doesn't say is no outcome.
+c=$(new_case); jq '.needs_review = true' "$fx/outcome-flagged.json" >"$c/held.json"
+run_apply "$c" o/r 7 "$c/held.json"
+check "apply stores needs_review when the outcome holds" jq -e '.needs_review == true' <(state_of "$c")
+check "apply: the stored state is the outcome's" test "$(state_of "$c")" = "$(want_state "$c/held.json")"
+c=$(new_case); run_apply "$c" o/r 7 "$fx/outcome-flagged.json"
+check "apply stores needs_review when the outcome does not hold" jq -e '.needs_review == false' <(state_of "$c")
+for odd in 'del(.needs_review)' '.needs_review = "true"' '.needs_review = null' '.needs_review = 1'; do
+  c=$(new_case); jq "$odd" "$fx/outcome-flagged.json" >"$c/odd.json"
+  run_apply "$c" o/r 7 "$c/odd.json"
+  want_rc "apply: an outcome with $odd" "$c" 2
+  check_not "apply: an outcome with $odd writes no label or comment" wrote_pr "$c"
+  check_not "apply: an outcome with $odd stores no state" bash -c '[[ -n $(cat) ]]' < <(state_of "$c" || true)
+done
 
 c=$(new_case); lbl >"$c/labels.json"
 STUB_FAIL='DELETE repos/o/r/issues/7/labels/approved' run_apply "$c" o/r 7 "$fx/outcome-dropped.json"
@@ -1503,7 +1574,7 @@ c=$(new_case)
 run_apply "$c" o/r 7 "$fx/outcome-fresh.json"
 check "apply: a signed-off outcome's title says it can merge" jq -e '.output.title == "This PR can merge"' "$(check_file "$c" "$vname")"
 mk_outcome blocked-title '{tier: "blocked", pass: false, signoff: "none", record: null, classify_paths: null,
-  reasons: [{code: "no-proof", detail: "## Verification is missing or empty"}], labels: {add: [], remove: []}}'
+  reasons: [{code: "no-proof", detail: "## Verification is missing or empty"}], needs_review: false, labels: {add: [], remove: []}}'
 c=$(new_case)
 run_apply "$c" o/r 7 "$tmp/out-blocked-title.json"
 check "apply: a blocked outcome's title says it can't merge yet" jq -e '.output.title == "This PR can'"'"'t merge yet"' "$(check_file "$c" "$vname")"
@@ -1631,7 +1702,7 @@ check_not "apply: no app slug changes no label or comment" wrote_pr "$c"
 c=$(new_case)
 jq -n '{tier: "owner", pass: false, signoff: "none", record: null, classify_paths: null,
         reasons: [range(0; 30) | {code: "path", detail: ("touches " + ("x" * 3000)), why: "w"}],
-        labels: {add: ["awaiting-owner"], remove: []}}' >"$c/wide.json"
+        needs_review: false, labels: {add: ["awaiting-owner"], remove: []}}' >"$c/wide.json"
 run_apply "$c" o/r 7 "$c/wide.json"
 want_rc "a state over the limit drops the details" "$c" 1
 check "a state over the limit drops the details" jq -e '.reasons == [range(0; 30) | {code: "path"}] and .tier == "owner" and .v == 2 and .pr == 7' <(state_of "$c")
@@ -1639,7 +1710,7 @@ comment_of "$c"
 check "a state over the limit: the comment still words each reason" test "$(grep -c '^- It changes protected files' "$c/comment.md")" -eq 30
 # The limit is in bytes, and it is exact: 65,535 are stored whole, one more is not.
 fit() { jq -n --argjson k "$1" '{tier: "owner", pass: false, signoff: "none", record: null, classify_paths: null,
-          reasons: [{code: "path", detail: (("x" * $k) // "")}], labels: {add: [], remove: []}}'; }
+          reasons: [{code: "path", detail: (("x" * $k) // "")}], needs_review: false, labels: {add: [], remove: []}}'; }
 fit 0 >"$tmp/fit0.json"
 room=$((65535 - $(want_state "$tmp/fit0.json" | tr -d '\n' | wc -c)))
 c=$(new_case); fit "$room" >"$c/fit.json"
@@ -1655,7 +1726,7 @@ c=$(new_case); lbl >"$c/labels.json"
 jq -n '{tier: "owner", pass: true, signoff: "fresh", reasons: [], classify_paths: null,
         record: {files: ([range(0; 900) | {key: ("src/" + ("é" * 30) + "/file-\(.)"), value: "sha1 modified -"}] | from_entries),
                  reasons: ["path"]},
-        labels: {add: [], remove: ["awaiting-owner"]}}' >"$c/big.json"
+        needs_review: false, labels: {add: [], remove: ["awaiting-owner"]}}' >"$c/big.json"
 want_state "$c/big.json" >"$c/big-state"
 check "the big record is under 65,535 characters and over 65,535 bytes" jq -e -Rs 'length < 65535 and utf8bytelength > 65535' "$c/big-state"
 run_apply "$c" o/r 7 "$c/big.json"
@@ -1669,7 +1740,7 @@ check "a state still over the limit: the check is failure, with that title" \
 c=$(new_case)
 jq -n '{tier: "owner", pass: false, signoff: "none", record: null, classify_paths: null,
         reasons: [range(0; 80) | {code: "path", detail: ("x" * 1000)}],
-        labels: {add: ["awaiting-owner"], remove: []}}' >"$c/long.json"
+        needs_review: false, labels: {add: ["awaiting-owner"], remove: []}}' >"$c/long.json"
 errs "reasons over 65,536 characters" "$c" o/r 7 "$c/long.json"
 check "apply: long reasons say the comment is too long" grep -q 'too long to store' "$c/err"
 check_not "apply: long reasons change no label or comment" wrote_pr "$c"
@@ -1702,7 +1773,7 @@ printf '%s\n' '#!/usr/bin/env bash' \
   "exec \"$real_jq\" \"\$@\"" >"$shim/jq"
 chmod +x "$shim/jq"
 jq -n '{tier: "auto", pass: true, reasons: [], signoff: "none", record: null, classify_paths: null,
-        labels: {add: ["awaiting-owner"], remove: ["approved"]}}' >"$tmp/outcome-both.json"
+        needs_review: false, labels: {add: ["awaiting-owner"], remove: ["approved"]}}' >"$tmp/outcome-both.json"
 c=$(new_case); lbl >"$c/labels.json"
 JQ_FAIL_ON='.labels.remove | length' PATH="$shim:$PATH" run_apply "$c" o/r 7 "$tmp/outcome-both.json"
 want_rc "apply: the remove count fails" "$c" 2

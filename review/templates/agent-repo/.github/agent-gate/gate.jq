@@ -27,7 +27,8 @@ def malformed:
     if (.risk_paths | type) != "array" then "risk_paths is not a list" else empty end,
     if (.labels | type) != "array" then "labels is not a list" else empty end,
     if (.base | type) != "string" or (.default_branch | type) != "string" then "base or default branch is missing" else empty end,
-    if (.same_head | type == "array" and all(.[]; type == "number")) | not then "same_head is not a list of PR numbers" else empty end
+    if (.same_head | type == "array" and all(.[]; type == "number")) | not then "same_head is not a list of PR numbers" else empty end,
+    if (.held | type) != "boolean" or (.unheld | type) != "boolean" then "held or unheld is not true or false" else empty end
   ] | map(reason("gate-error"; .));
 
 def list: if type == "array" then . else [] end;
@@ -36,7 +37,9 @@ def normalise:
   .files = [(.files | list)[] | select(well_formed_file)]
   | .labels |= list
   | .risk_paths |= list
-  | .same_head = [(.same_head | list)[] | numbers];
+  | .same_head = [(.same_head | list)[] | numbers]
+  | .held = (.held == true)
+  | .unheld = (.unheld == true);
 
 # Lines of .github/risk-paths: comments, blank lines and CR are dropped.
 def repo_patterns:
@@ -83,8 +86,14 @@ def size_reasons:
     then [reason("size"; "\($count) files, \($lines) changed lines without lockfiles")]
     else [] end;
 
+# needs-review holds a PR while the label is on. It goes on holding after the label is gone, until a run
+# started by the owner taking the label off: .held is what the gate's last state remembers, and .unheld
+# says this run is that one. Anything else that removes the label, a workflow's token for one, starts no
+# run and releases nothing.
 def label_reasons:
-  if any(.labels[]; . == "needs-review") then [reason("needs-review"; "labelled needs-review")] else [] end;
+  if any(.labels[]; . == "needs-review") then [reason("needs-review"; "labelled needs-review")]
+  elif .held and (.unheld | not) then [reason("needs-review"; "needs-review was taken off, and the gate saw no removal by the owner")]
+  else [] end;
 
 def branch_reasons:
   if .base == .default_branch then [reason("default-branch"; "targets \(.base)")] else [] end;
@@ -311,6 +320,8 @@ def outcome($block; $bad; $fixed):
      signoff: $s.signoff,
      record: $s.record,
      classify_paths: $s.classify_paths,
+     # What the next run reads as .held.
+     needs_review: ($f | label_reasons | length > 0),
      labels: ((if $tier == "owner" and ($pass | not)
                then {add: ["awaiting-owner"], remove: []}
                else {add: [], remove: ["awaiting-owner"]} end)
