@@ -26,8 +26,9 @@
 #   newest_pr.json     what listing the newest PR into dev answers; no PR when absent
 #   checks.json        what listing a commit's check runs answers; no check run when absent
 #   rulesets/<id>.json what reading ruleset <id> answers; when absent, ruleset 1 is agent-pr: dev and
-#                      requires review and risk-gate (dev), ruleset 2 is agent-pr: default branch and
-#                      requires risk-gate (main). A PUT to ruleset <id> stores its body there when the
+#                      requires review, risk-gate (dev) and the app's risk-gate verdict (dev), ruleset 2
+#                      is agent-pr: default branch and requires risk-gate (main) and the app's
+#                      risk-gate verdict (main). A PUT to ruleset <id> stores its body there when the
 #                      folder exists.
 # Reading risk-gate.yml raw answers workflows/risk-gate.yml, or the template's risk-gate.yml when absent.
 # `gh api repos/<repo>` answers with a repo the script finds in order (default branch main, admin,
@@ -105,8 +106,8 @@ case "$1 ${2:-}" in
     if [[ $method == PUT ]]; then [[ ! -d $d/rulesets ]] || printf '%s\n' "$input" >"$d/rulesets/$id.json"; exit 0; fi
     if [[ -f $d/rulesets/$id.json ]]; then out <"$d/rulesets/$id.json"; exit 0; fi
     case $id in
-      1) echo '{"id": 1, "name": "agent-pr: dev", "rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "review", "integration_id": 15368}, {"context": "risk-gate (dev)", "integration_id": 15368}]}}]}' | out ;;
-      2) echo '{"id": 2, "name": "agent-pr: default branch", "rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "risk-gate (main)", "integration_id": 15368}]}}]}' | out ;;
+      1) echo '{"id": 1, "name": "agent-pr: dev", "rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "review", "integration_id": 15368}, {"context": "risk-gate (dev)", "integration_id": 15368}, {"context": "risk-gate verdict (dev)", "integration_id": 6294574}]}}]}' | out ;;
+      2) echo '{"id": 2, "name": "agent-pr: default branch", "rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "risk-gate (main)", "integration_id": 15368}, {"context": "risk-gate verdict (main)", "integration_id": 6294574}]}}]}' | out ;;
       *) not_found ;;
     esac ;;
   "api repos/"*"/environments/"*"/deployment-branch-policies")

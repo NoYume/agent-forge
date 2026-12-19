@@ -694,8 +694,8 @@ su; want_rc "per-base, new rulesets: run" 0
 check "per-base, new rulesets: main's workflow was read raw" logged 'api -H Accept: application/vnd.github.raw repos/NoYume/stub/contents/.github/workflows/risk-gate.yml?ref=main'
 check "per-base, new rulesets: the dev ruleset was created" test "$(sent_to 'agent-pr: dev')" = 'api repos/NoYume/stub/rulesets'
 check "per-base, new rulesets: the default ruleset was created" test "$(sent_to 'agent-pr: default branch')" = 'api repos/NoYume/stub/rulesets'
-check "per-base, new rulesets: dev requires review, risk-gate (dev) and CI" test "$(contexts 'agent-pr: dev')" = 'review,risk-gate (dev),check'
-check "per-base, new rulesets: the default branch requires risk-gate (main) and CI" test "$(contexts 'agent-pr: default branch')" = 'risk-gate (main),check'
+check "per-base, new rulesets: dev requires review, risk-gate (dev), its verdict and CI" test "$(contexts 'agent-pr: dev')" = 'review,risk-gate (dev),risk-gate verdict (dev),check'
+check "per-base, new rulesets: the default branch requires risk-gate (main), its verdict and CI" test "$(contexts 'agent-pr: default branch')" = 'risk-gate (main),risk-gate verdict (main),check'
 check_not "per-base, new rulesets: no ruleset requires the bare name" grep -qF '{"context":"risk-gate",' "$c/input.log"
 # 2. The older workflow on main: both rulesets require the bare name.
 new_repo current; touch "$c/no_rulesets"; old_gate_wf
@@ -708,8 +708,8 @@ new_repo current; touch "$c/no_rulesets"; echo trunk >"$c/default_branch.txt"; p
 env_branches agent-model trunk; env_branches agent-verdict trunk
 su; want_rc "trunk: run" 0
 check "trunk: trunk's workflow was read" logged 'workflows/risk-gate.yml?ref=trunk'
-check "trunk: dev requires risk-gate (dev)" test "$(contexts 'agent-pr: dev')" = 'review,risk-gate (dev)'
-check "trunk: the default branch requires risk-gate (trunk)" test "$(contexts 'agent-pr: default branch')" = 'risk-gate (trunk)'
+check "trunk: dev requires risk-gate (dev) and its verdict" test "$(contexts 'agent-pr: dev')" = 'review,risk-gate (dev),risk-gate verdict (dev)'
+check "trunk: the default branch requires risk-gate (trunk) and its verdict" test "$(contexts 'agent-pr: default branch')" = 'risk-gate (trunk),risk-gate verdict (trunk)'
 # 4. The rulesets still require the bare name and main has the per-base workflow: --check names both,
 # a setup run replaces both, and --check is clean after it.
 new_repo current
@@ -729,13 +729,13 @@ check "renamed check: dry run changes nothing" test "$(writes)" -eq 0
 su; want_rc "renamed check: run" 0
 check "renamed check: the dev ruleset was replaced" test "$(sent_to 'agent-pr: dev')" = 'api repos/NoYume/stub/rulesets/1'
 check "renamed check: the default ruleset was replaced" test "$(sent_to 'agent-pr: default branch')" = 'api repos/NoYume/stub/rulesets/2'
-check "renamed check: dev requires risk-gate (dev)" test "$(contexts 'agent-pr: dev')" = 'review,risk-gate (dev)'
-check "renamed check: the default branch requires risk-gate (main)" test "$(contexts 'agent-pr: default branch')" = 'risk-gate (main)'
+check "renamed check: dev requires risk-gate (dev) and its verdict" test "$(contexts 'agent-pr: dev')" = 'review,risk-gate (dev),risk-gate verdict (dev)'
+check "renamed check: the default branch requires risk-gate (main) and its verdict" test "$(contexts 'agent-pr: default branch')" = 'risk-gate (main),risk-gate verdict (main)'
 su --check; want_rc "renamed check: check after the run" 0
 check "renamed check: check after the run is clean" grep -q 'fully set up' "$c/out"
 # 5. The rulesets already require the per-base names.
 new_repo current
-put_ruleset 1 'agent-pr: dev' 'review,risk-gate (dev)'; put_ruleset 2 'agent-pr: default branch' 'risk-gate (main)'
+put_ruleset 1 'agent-pr: dev' 'review,risk-gate (dev),risk-gate verdict (dev)@6294574'; put_ruleset 2 'agent-pr: default branch' 'risk-gate (main),risk-gate verdict (main)@6294574'
 su --check; want_rc "per-base rulesets: check" 0
 check_not "per-base rulesets: no ruleset named" grep -qF 'requires another risk-gate check name' "$c/out"
 su --dry-run; want_rc "per-base rulesets: dry run" 0
@@ -1061,6 +1061,7 @@ check_not "checks unread: not called a missing verdict" grep -qF "$no_verdict" "
 rm "$c/newest_pr.json" "$c/checks.json"
 su --check; want_rc "no PR into dev yet: check" 0
 new_repo current; two_job_wf; newest_pr
+put_ruleset 1 'agent-pr: dev' 'review,risk-gate (dev)'; put_ruleset 2 'agent-pr: default branch' 'risk-gate (main)'
 su --check; want_rc "before the gate writes a verdict: check" 0
 check_not "before the gate writes a verdict: no PR is read" logged 'pulls?base=dev'
 
