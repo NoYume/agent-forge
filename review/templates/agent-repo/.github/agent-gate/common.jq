@@ -49,20 +49,11 @@ def prose($max):
     else . end;
 def prose: prose(300);
 
-# These work on a PR comment. Only the bot's own comments count, newest last.
+# These work on a PR comment. Only the comments the app wrote count, newest last. $slug is the app's
+# slug, and its login is "<slug>[bot]". The gate's comment starts with the line "<!-- agent-gate -->",
+# which holds no data: its state is in the app's verdict check. The digest's own comment starts with
+# the line "<!-- agent-gate-digest -->".
 def first_line: (.body // "") | split("\n")[0] | sub("\r$"; "");
-def by_bot: .user.login == "github-actions[bot]";
-# The gate's comments start "<!-- agent-gate ". The digest's own comment starts "<!-- agent-gate-digest",
-# and is not one of them.
-def gate_comments:
-  [.[] | select(by_bot and (first_line | startswith("<!-- agent-gate") and (startswith("<!-- agent-gate-digest") | not)))]
-  | sort_by(.id);
-def digest_comments:
-  [.[] | select(by_bot and first_line == "<!-- agent-gate-digest -->")] | sort_by(.id);
-
-# The same, for comments the app writes. $slug is the app's slug, and its login is "<slug>[bot]". The
-# gate's comment starts with the line "<!-- agent-gate -->", which holds no data: its state is in the
-# app's verdict check. The forms above, and marker, are for comments an older gate wrote as github-actions[bot].
 def by_bot($slug): .user.login == "\($slug)[bot]";
 def gate_comments($slug):
   [.[] | select(by_bot($slug) and first_line == "<!-- agent-gate -->")] | sort_by(.id);
@@ -76,12 +67,6 @@ def verdict_name($base; $default):
   if $base == $default then "risk-gate verdict (\($default))" else "risk-gate verdict (dev)" end;
 def other_verdict_name($base; $default):
   if $base == $default then "risk-gate verdict (dev)" else "risk-gate verdict (\($default))" end;
-
-# The marker on the first line of a gate comment, or null when it is not one that reads back.
-def marker:
-  first_line as $line
-  | if ($line | startswith("<!-- agent-gate ") and endswith(" -->"))
-    then ($line | .[16:-4] | try fromjson catch null) else null end;
 
 # The classifier's answer, as the gate accepts it: an object whose "answer" (is the change sensitive?)
 # and "lasting" (does it make a lasting decision?) are each yes, no or unsure, and whose "reason" is a

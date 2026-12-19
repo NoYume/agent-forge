@@ -1309,21 +1309,30 @@ dlink() { # dlink <case> <commit n> <pr number> <title> [open]
   jq --argjson n "$3" --arg t "$4" --arg open "${5:-}" '. + [{number: $n, title: $t, html_url: "https://github.com/o/r/pull/\($n)",
     merged_at: (if $open == "open" then null else "2026-12-16T00:00:00Z" end)}]' "$f" >"$f.new" && mv "$f.new" "$f"
 }
-# old_gate_body <outcome file> <pr> [--head <sha>]: the comment an older gate wrote as github-actions[bot],
-# with its state on the first line. The digest reads these until it reads the app's check instead.
-old_gate_body() {
-  local o=$1 pr=$2 head=''
-  [[ ${3:-} != --head ]] || head=$4
-  jq -r --arg head "$head" '{v: 1, mode: "enforce", tier, reasons, signoff, record, head: $head} | tojson
-    | gsub("<"; "\\u003c") | gsub(">"; "\\u003e") | gsub("@"; "\\u0040") | "<!-- agent-gate \(.) -->"' "$o"
-  "$GATE/apply" --render "$o" "$pr" | tail -n +2
+phead() { printf 'cd%05x%033d' "$1" 0; }   # phead <pr number>: the head the stub gives a merged PR
+dbot=penguin-review-bot
+denc=$(jq -rn --arg n "$vname" '$n | @uri')
+dchecks_of() { printf 'GET repos/o/r/commits/%s/check-runs?check_name=%s&filter=all&per_page=100' "$(phead "$1")" "${2:-$denc}"; }   # dchecks_of <pr number> [<encoded name>]: the call that reads its checks
+# dcheck_run <case> <pr number> <app slug> <text> [<id> [<name>]]: add a completed check run to the PR's head.
+dcheck_run() {
+  local f; f=$1/checks/$(phead "$2").json
+  mkdir -p "$1/checks"; [[ -f $f ]] || echo '{"total_count": 0, "check_runs": []}' >"$f"
+  jq --arg slug "$3" --arg t "$4" --argjson id "${5:-30}" --arg n "${6:-$vname}" \
+    '.check_runs += [{id: $id, name: $n, status: "completed", conclusion: "success", app: {slug: $slug}, output: {title: "t", summary: "s", text: $t}}]
+     | .total_count = (.check_runs | length)' "$f" >"$f.new" && mv "$f.new" "$f"
 }
-dgate() { # dgate <case> <pr number> <outcome file> [--head <sha>]: an older gate's comment on the PR
-  local c=$1 pr=$2 o=$3; shift 3
-  old_gate_body "$o" "$pr" "$@" >"$c/gate-body.md"
-  bot_comment "$((pr + 1000))" 'github-actions[bot]' "$c/gate-body.md" | jq -s '.' >"$c/comments.$pr.json"
+# dstate <outcome file> <pr number> [<head>]: the state the gate keeps for that outcome, on one line.
+dstate() {
+  jq -c --argjson pr "$2" --arg head "${3:-$(phead "$2")}" \
+    '{v: 2, pr: $pr, base: "dev", head: $head, tier, signoff, reasons, record, needs_review: (.needs_review // false)}' "$1"
 }
-# dgate_old <case> <pr number> <tier> <head>: a comment from when the gate only reported, which the digest still reads.
+dgate() { # dgate <case> <pr number> <outcome file> [--head <sha>]: the app's verdict check on the PR's head, with the gate's state
+  local c=$1 pr=$2 o=$3 head=''
+  [[ ${4:-} != --head ]] || head=$5
+  dcheck_run "$c" "$pr" "$dbot" "$(dstate "$o" "$pr" ${head:+"$head"})"
+}
+# dgate_old <case> <pr number> <tier> <head>: the comment an older gate wrote as github-actions[bot], with its
+# record on the first line. The digest reads no comment for a record, so this is no gate record.
 dgate_old() {
   local c=$1 pr=$2
   printf '%s\n\n%s\n' '<!-- agent-gate {"v":1,"mode":"report-only","tier":"'"$3"'","reasons":[],"signoff":"none","record":null,"head":"'"$4"'"} -->' \
@@ -1334,7 +1343,7 @@ bot_comment() { jq -n --argjson id "$1" --arg login "$2" --rawfile body "$3" '{i
 # denv <case> [VAR=value ...]: the environment of the digest workflow's prepare and post steps.
 denv() {
   local c=$1; shift
-  env PATH="$fx/bin:$PATH" STUB_DIR="$c" GH_TOKEN="$ghtok" AGENT_GATE_MODEL=test-model DIGEST_STATE="$c/dstate" \
+  env PATH="$fx/bin:$PATH" STUB_DIR="$c" GH_TOKEN="$ghtok" GATE_APP_SLUG="$dbot" AGENT_GATE_MODEL=test-model DIGEST_STATE="$c/dstate" \
     GITHUB_OUTPUT="$c/dgh_output" "$@"
 }
 # run_digest <case> [VAR=value ...]: what the workflow does: digest prepare, the summary step, digest finish.
@@ -1387,9 +1396,12 @@ dcheck "creates the comment when there is none: nothing else is written" test "$
 dcheck "the first line is the digest marker" test "$(dbody "$c" | head -n 1)" = '<!-- agent-gate-digest -->'
 dcheck "merged without you" dline "$c" '- [#12](https://github.com/o/r/pull/12) `fix the retry timer`: nothing flagged it, and its proof is in the `## Verification` section of the PR.'
 dcheck "signed off, with the reason and the short sha" dline "$c" '- [#13](https://github.com/o/r/pull/13) `move the guard`: you signed off at `bbbb222`. It was flagged because it changes protected files (`review/x`).'
-dcheck "no gate comment" dline "$c" '- [#14](https://github.com/o/r/pull/14) `tidy the readme`: the gate left no record.'
+dcheck "a PR with no check is 'No gate record'" dline "$c" '- [#14](https://github.com/o/r/pull/14) `tidy the readme`: the gate left no record.'
 dcheck "a PR merged by two commits is listed once" test "$(dbody "$c" | grep -c '^- \[#12\]')" -eq 1
-dcheck "a PR merged by two commits has its comments read once" test "$(grep -cx 'GET repos/o/r/issues/12/comments' "$c/log")" -eq 1
+dcheck "the digest reads each PR's state from the app's check" grep -qxF "$(dchecks_of 13)" "$c/log"
+dcheck_not "the digest reads no merged PR's comments" grep -qE '^GET repos/o/r/issues/1[234]/comments' "$c/log"
+dcheck "a PR merged by two commits is read once" test "$(grep -cx 'GET repos/o/r/pulls/12' "$c/log")" -eq 1
+dcheck "a PR merged by two commits has its checks read once" test "$(grep -cxF "$(dchecks_of 12)" "$c/log")" -eq 1
 dcheck "a direct push is listed with its short sha and first line" dline "$c" '- `ab00005` `hotfix the config`'
 dcheck "a commit whose PR isn't merged is listed too" dline "$c" '- `ab00006` `not merged yet`'
 dcheck_not "an open PR is not listed as merged" dline "$c" '- [#30](https://github.com/o/r/pull/30) `not merged yet`: the gate left no record.'
@@ -1398,10 +1410,35 @@ dcheck "no summary step ran, so the summary could not be written" dline "$c" 'Th
 dcheck "the PR is read once and the compare is asked for the right range" grep -qx "GET repos/o/r/compare/main...$dhead?per_page=100&page=1" "$c/log"
 dcheck "the token is not in the comment" bash -c '! grep -qF "$1" "$2"' _ "$ghtok" "$c/body.POST.repos_o_r_issues_9_comments"
 
-# An existing digest comment by the bot is updated, the newest one if there are several.
+# The check's name follows the merged PR's base: dev's name, or the default branch's for a PR merged into it.
+c=$(dnew); dcommit "$c" 1 'a'; dlink "$c" 1 12 'a'; dcommit "$c" 2 'b'; dlink "$c" 2 16 'b'; dseal "$c"
+jq -n --arg h "$(phead 16)" '{number: 16, head: {sha: $h}, base: {ref: "main"}}' >"$c/dpull.16.json"
+dgate "$c" 12 "$fx/outcome-auto.json"
+dcheck_run "$c" 16 "$dbot" "$(dstate "$fx/outcome-auto.json" 16)" 30 'risk-gate verdict (main)'
+dcheck_run "$c" 16 "$dbot" "$(dstate "$fx/outcome-flagged.json" 16)" 31
+run_digest "$c"
+dwant_rc "the name follows the merged PR's base" "$c" 0
+dcheck "the name follows the merged PR's base: a PR merged into dev is read under dev's name" grep -qxF "$(dchecks_of 12)" "$c/log"
+dcheck "the name follows the merged PR's base: one merged into the default branch under that branch's" \
+  grep -qxF "$(dchecks_of 16 "$(jq -rn '"risk-gate verdict (main)" | @uri')")" "$c/log"
+dcheck "the name follows the merged PR's base: the state under that name is the one shown" dline "$c" '- [#16](https://github.com/o/r/pull/16) `b`: nothing flagged it, and its proof is in the `## Verification` section of the PR.'
+# A merged PR whose answer has no head or base stops the digest.
+c=$(dnew); dcommit "$c" 1 'a'; dlink "$c" 1 12 'a'; dseal "$c"
+echo '{"number": 12}' >"$c/dpull.12.json"
+run_digest "$c"
+dwant_nonzero "a merged PR in a shape I don't know"
+dcheck "a merged PR in a shape I don't know: writes nothing" test "$(dwrites "$c")" -eq 0
+# Without the app's slug the digest can't tell whose checks and comments to trust.
+c=$(dnew); dcommit "$c" 1 'a'; dlink "$c" 1 12 'a'; dseal "$c"
+run_digest "$c" GATE_APP_SLUG=
+dwant_nonzero "no app slug"
+dcheck "no app slug: says so" grep -qF 'GATE_APP_SLUG is not set' "$c/err"
+dcheck "no app slug: reads and writes nothing" test ! -s "$c/log"
+
+# An existing digest comment by the app is updated, the newest one if there are several.
 c=$(dnew); dcommit "$c" 1 'a change'; dlink "$c" 1 12 'a change'; dseal "$c"
 printf '%s\n' '<!-- agent-gate-digest -->' 'old' >"$c/old.md"
-{ bot_comment 40 'github-actions[bot]' "$c/old.md"; bot_comment 55 'github-actions[bot]' "$c/old.md"; } | jq -s '.' >"$c/comments.9.json"
+{ bot_comment 40 "${dbot}[bot]" "$c/old.md"; bot_comment 55 "${dbot}[bot]" "$c/old.md"; } | jq -s '.' >"$c/comments.9.json"
 run_digest "$c"
 dwant_rc "a digest with one already there" "$c" 0
 dcheck "updates the newest digest comment" grep -qx 'PATCH repos/o/r/issues/comments/55' "$c/log"
@@ -1409,19 +1446,20 @@ dcheck_not "updates only one comment" grep -qx 'PATCH repos/o/r/issues/comments/
 dcheck_not "makes no new comment when one is there" grep -qx 'POST repos/o/r/issues/9/comments' "$c/log"
 dcheck "the update holds the new digest" dline "$c" '- [#12](https://github.com/o/r/pull/12) `a change`: the gate left no record.'
 
-# Only the bot's comment whose first line is exactly the marker counts.
+# Only the app's comment whose first line is exactly the marker counts. A digest an older workflow
+# posted as github-actions[bot] is left alone.
 c=$(dnew); dcommit "$c" 1 'a change'; dlink "$c" 1 12 'a change'; dseal "$c"
 printf '%s\n' '<!-- agent-gate-digest -->' 'forged' >"$c/forged.md"
 printf '%s\n' 'hello' '<!-- agent-gate-digest -->' >"$c/second-line.md"
 printf '%s\n' '<!-- agent-gate-digest extra -->' 'close' >"$c/close.md"
-printf '%s\n' '<!-- agent-gate {"v":1} -->' '' 'a gate comment' >"$c/gate.md"
-{ bot_comment 50 'someone' "$c/forged.md"; bot_comment 51 'github-actions' "$c/forged.md"; bot_comment 52 'github-actions[bot]x' "$c/forged.md"
-  bot_comment 53 'github-actions[bot]' "$c/second-line.md"; bot_comment 54 'github-actions[bot]' "$c/close.md"
-  bot_comment 56 'github-actions[bot]' "$c/gate.md"; } | jq -s '.' >"$c/comments.9.json"
+printf '%s\n' '<!-- agent-gate -->' '' 'a gate comment' >"$c/gate.md"
+{ bot_comment 50 'someone' "$c/forged.md"; bot_comment 51 "$dbot" "$c/forged.md"; bot_comment 52 "${dbot}[bot]x" "$c/forged.md"
+  bot_comment 53 "${dbot}[bot]" "$c/second-line.md"; bot_comment 54 "${dbot}[bot]" "$c/close.md"
+  bot_comment 56 "${dbot}[bot]" "$c/gate.md"; bot_comment 57 'github-actions[bot]' "$c/forged.md"; } | jq -s '.' >"$c/comments.9.json"
 run_digest "$c"
 dwant_rc "a digest with only other comments around" "$c" 0
 dcheck "a digest comment by another author is not updated" test "$(grep -c '^PATCH ' "$c/log" || true)" -eq 0
-dcheck "so a new comment is made" test "$(grep -cx 'POST repos/o/r/issues/9/comments' "$c/log")" -eq 1
+dcheck "the digest finds its own comment by the app's login" test "$(grep -cx 'POST repos/o/r/issues/9/comments' "$c/log")" -eq 1
 
 # A failed call exits non-zero and writes nothing.
 dfailcase() { # dfailcase <name> <failing call>
@@ -1436,13 +1474,14 @@ dfailcase() { # dfailcase <name> <failing call>
 dfailcase "the PR can't be read" 'GET repos/o/r/pulls/9'
 dfailcase "the compare fails" "GET repos/o/r/compare/main...$dhead?per_page=100&page=1"
 dfailcase "a commit's PRs can't be read" "GET repos/o/r/commits/$(dsha 2)/pulls"
-dfailcase "a PR's comments can't be read" 'GET repos/o/r/issues/13/comments'
+dfailcase "a merged PR can't be read" 'GET repos/o/r/pulls/13'
+dfailcase "a merged PR's checks can't be read" "$(dchecks_of 13)"
 dfailcase "the digest PR's comments can't be read" 'GET repos/o/r/issues/9/comments'
 c=$(dnew); dcommit "$c" 1 'a'; dlink "$c" 1 12 'a'; dseal "$c"
 run_digest "$c" 'STUB_FAIL=POST repos/o/r/issues/9/comments'
 dwant_nonzero "the write itself fails"
 c=$(dnew); dcommit "$c" 1 'a'; dlink "$c" 1 12 'a'; dseal "$c"
-printf '%s\n' '<!-- agent-gate-digest -->' 'old' >"$c/old.md"; bot_comment 55 'github-actions[bot]' "$c/old.md" | jq -s '.' >"$c/comments.9.json"
+printf '%s\n' '<!-- agent-gate-digest -->' 'old' >"$c/old.md"; bot_comment 55 "${dbot}[bot]" "$c/old.md" | jq -s '.' >"$c/comments.9.json"
 run_digest "$c" 'STUB_FAIL=PATCH repos/o/r/issues/comments/55'
 dwant_nonzero "the update itself fails"
 c=$(dnew); dcommit "$c" 1 'a'; dseal "$c"; echo 'not json' >"$c/compare.1.json"
@@ -1503,40 +1542,19 @@ dcommit "$c" 1 'a'; dcommit "$c" 2 'b'; dseal "$c"
 pr_json() { jq -c -n --argjson n "$1" '{number: $n, title: "pr \($n)", html_url: "https://github.com/o/r/pull/\($n)", merged_at: "2026-12-16T00:00:00Z"}'; }
 { printf '[%s]\n' "$(pr_json 12)"; printf '[%s]\n' "$(pr_json 13)"; } >"$c/pulls.$(dsha 1).json"
 printf '[%s][%s]' "$(pr_json 14)" "$(pr_json 15)" >"$c/pulls.$(dsha 2).json"
-old_gate_body "$fx/outcome-auto.json" 15 >"$c/gate-body.md"
-bot_comment 7 'someone' "$c/gate-body.md" | jq -s -c '.' >"$c/comments.15.json"
-bot_comment 8 'github-actions[bot]' "$c/gate-body.md" | jq -s -c '.' >>"$c/comments.15.json"
+# PR 15's check runs come a page at a time: another app's on the first page, the app's on the second.
+mkdir -p "$c/checks"
+{ jq -c -n --arg n "$vname" '{total_count: 2, check_runs: [{id: 30, name: $n, status: "completed", app: {slug: "github-actions"}, output: {text: "{\"v\":2}"}}]}'
+  jq -c -n --arg n "$vname" --arg s "$dbot" --arg t "$(dstate "$fx/outcome-auto.json" 15)" '{total_count: 2, check_runs: [{id: 31, name: $n, status: "completed", app: {slug: $s}, output: {text: $t}}]}'
+} >"$c/checks/$(phead 15).json"
 printf '%s\n' '<!-- agent-gate-digest -->' 'old' >"$c/old.md"
 bot_comment 3 'someone' "$c/old.md" | jq -s -c '.' >"$c/comments.9.json"
-bot_comment 55 'github-actions[bot]' "$c/old.md" | jq -s -c '.' >>"$c/comments.9.json"
+bot_comment 55 "${dbot}[bot]" "$c/old.md" | jq -s -c '.' >>"$c/comments.9.json"
 run_digest "$c"
 dwant_rc "lists that arrive a page at a time" "$c" 0
 dcheck "pages of a commit's PRs are joined" test "$(dbody "$c" | grep -c '^- \[#1[2345]\]')" -eq 4
-dcheck "pages of a PR's comments are joined" dline "$c" '- [#15](https://github.com/o/r/pull/15) `pr 15`: nothing flagged it, and its proof is in the `## Verification` section of the PR.'
-dcheck "pages of the digest PR's comments are joined: the digest on page two is updated" grep -qx 'PATCH repos/o/r/issues/comments/55' "$c/log"
-
-# Several pages of commits.
-c=$(dnew)
-dcommit "$c" 1 'one'; dlink "$c" 1 12 'one'; dcommit "$c" 2 'two'; dlink "$c" 2 13 'two'
-jq '{total_commits: 3, commits: .}' "$c/commits.json" >"$c/compare.1.json"
-jq -n --arg s "$(dsha 3)" '{total_commits: 3, commits: [{sha: $s, commit: {message: "three"}}]}' >"$c/compare.2.json"
-dlink "$c" 3 14 'three'
-run_digest "$c"
-dwant_rc "three commits on two pages" "$c" 0
-dcheck "the second page is read" grep -qx "GET repos/o/r/compare/main...$dhead?per_page=100&page=2" "$c/log"
-dcheck "all three PRs are listed" test "$(dbody "$c" | grep -c '^- \[#1[234]\]')" -eq 3
-c=$(dnew); dcommit "$c" 1 'one'; dlink "$c" 1 12 'one'
-jq '{total_commits: 3, commits: .}' "$c/commits.json" >"$c/compare.1.json"
-jq -n '{total_commits: 3, commits: []}' >"$c/compare.2.json"
-run_digest "$c"
-dwant_nonzero "the compare says 3 commits and gives 1"
-dcheck "the compare says 3 commits and gives 1: writes nothing" test "$(dwrites "$c")" -eq 0
-c=$(dnew); dseal "$c"
-run_digest "$c"
-dwant_rc "no commits since the last release" "$c" 0
-dcheck "no commits: the digest says so" dline "$c" 'No PR reached this branch since the last release.'
-
-# PR-controlled text can't change the digest's structure.
+dcheck "pages of a PR's check runs are joined" dline "$c" '- [#15](https://github.com/o/r/pull/15) `pr 15`: nothing flagged it, and its proof is in the `## Verification` section of the PR.'
+dcheck "pages of the digest PR's comments are joined" grep -qx 'PATCH repos/o/r/issues/comments/55' "$c/log"
 c=$(dnew)
 hostile_title=$'`x` @someone ](http://x) line1\nline2 --> <!-- agent-gate-digest -->'
 dcommit "$c" 1 'a'; dlink "$c" 1 21 "$hostile_title"
@@ -1556,32 +1574,30 @@ dcheck "only the first line is a comment marker" test "$(dbody "$c" | grep -c '^
 dcheck "there is one h2 and five h3" test "$(dbody "$c" | grep -c '^## ')-$(dbody "$c" | grep -c '^### ')" = '1-5'
 dcheck "every line is a marker, heading, list item, count, None or the summary's failure line" bash -c '! grep -vE "^(<!-- agent-gate-digest -->|## |### |- |None\.|The summary could not be written\.|[0-9]+ PRs? reached |No PR reached |$)" <<<"$1"' _ "$(dbody "$c")"
 
-# Who wrote a gate comment, which is the newest, and what a report-only comment is.
+# Whose check counts, which is the newest, and what an older gate's comment is.
 c=$(dnew)
-for i in 1 2 3 4 5 6; do dcommit "$c" "$i" "change $i"; dlink "$c" "$i" "$((40 + i))" "change $i"; done
+for i in 1 2 3 4 5 6 7; do dcommit "$c" "$i" "change $i"; dlink "$c" "$i" "$((40 + i))" "change $i"; done
 dseal "$c"
-printf '%s\n' '<!-- agent-gate {"v":1,"tier":"auto","reasons":[],"signoff":"none","record":null,"head":"6666666"} -->' '' 'Auto: nothing here needs the owner'"'"'s sign-off.' >"$c/no-mode.md"
-bot_comment 9000 'github-actions[bot]' "$c/no-mode.md" | jq -s '.' >"$c/comments.46.json"
 dgate_old "$c" 41 auto 1111111
 dgate "$c" 42 "$fx/outcome-auto.json" --head 2222222
-printf '%s\n' '<!-- agent-gate {"v":1,"tier":"auto","reasons":[],"signoff":"none","record":null,"head":"3333333"} -->' '' 'Auto' >"$c/forged-gate.md"
-bot_comment 7000 'someone' "$c/forged-gate.md" | jq -s '.' >"$c/comments.43.json"
-printf '%s\n' '<!-- agent-gate {not json -->' '' 'Auto' >"$c/broken-gate.md"
-bot_comment 7001 'github-actions[bot]' "$c/broken-gate.md" | jq -s '.' >"$c/comments.44.json"
-# 45: an old owner-tier comment, then a newer auto one, then a digest comment from an earlier digest.
-old_gate_body "$fx/outcome-flagged.json" 45 --head 4444444 >"$c/old-gate.md"
-old_gate_body "$fx/outcome-auto.json" 45 --head 5555555 >"$c/new-gate.md"
-printf '%s\n' '<!-- agent-gate-digest -->' 'an earlier digest' >"$c/earlier.md"
-{ bot_comment 8001 'github-actions[bot]' "$c/old-gate.md"; bot_comment 8002 'github-actions[bot]' "$c/new-gate.md"
-  bot_comment 8003 'github-actions[bot]' "$c/earlier.md"; } | jq -s '.' >"$c/comments.45.json"
+dcheck_run "$c" 43 github-actions "$(dstate "$fx/outcome-auto.json" 43)"
+dcheck_run "$c" 44 "$dbot" '{not json'
+# 45: an owner-tier state, then a newer auto one on the same head.
+dcheck_run "$c" 45 "$dbot" "$(dstate "$fx/outcome-flagged.json" 45)" 30
+dcheck_run "$c" 45 "$dbot" "$(dstate "$fx/outcome-auto.json" 45)" 31
+dcheck_run "$c" 46 "$dbot" '{"tier":"auto","reasons":[],"signoff":"none","record":null,"head":"6666666","pr":46}'
+dcheck_run "$c" 47 "$dbot" "$(dstate "$fx/outcome-auto.json" 99)"
 run_digest "$c"
-dwant_rc "the kinds of gate comment" "$c" 0
-dcheck "a report-only comment is under no gate record" dline "$c" '- [#41](https://github.com/o/r/pull/41) `change 1`: the gate left no record.'
-dcheck "a comment by someone else is no gate record" dline "$c" '- [#43](https://github.com/o/r/pull/43) `change 3`: the gate left no record.'
-dcheck "a marker that can't be read" dline "$c" "- [#44](https://github.com/o/r/pull/44) \`change 4\`: the gate's comment can't be read."
-dcheck "the newest gate comment wins, and a digest comment is not one" dline "$c" '- [#45](https://github.com/o/r/pull/45) `change 5`: nothing flagged it, and its proof is in the `## Verification` section of the PR.'
-dcheck "an enforce-mode auto comment is merged without you" dline "$c" '- [#42](https://github.com/o/r/pull/42) `change 2`: nothing flagged it, and its proof is in the `## Verification` section of the PR.'
-dcheck "a comment from before the mode was recorded" dline "$c" '- [#46](https://github.com/o/r/pull/46) `change 6`: the gate left no record.'
+dwant_rc "the kinds of gate record" "$c" 0
+dcheck "a PR with only an old comment marker is 'No gate record'" dline "$c" '- [#41](https://github.com/o/r/pull/41) `change 1`: the gate left no record.'
+dcheck_not "a PR with only an old comment marker: its comments are not read" grep -qx 'GET repos/o/r/issues/41/comments' "$c/log"
+dcheck "a check by another app is 'No gate record'" dline "$c" '- [#43](https://github.com/o/r/pull/43) `change 3`: the gate left no record.'
+dcheck "an unreadable state is 'No gate record', and the digest still posts" dline "$c" "- [#44](https://github.com/o/r/pull/44) \`change 4\`: the gate's record can't be read."
+dcheck "an unreadable state: it is listed under No gate record" bash -c '[[ $(sed -n "/^### No gate record\$/,/^### /p" <<<"$1") == *"[#44]"* ]]' _ "$(dbody "$c")"
+dcheck "the newest check wins" dline "$c" '- [#45](https://github.com/o/r/pull/45) `change 5`: nothing flagged it, and its proof is in the `## Verification` section of the PR.'
+dcheck "the app's v2 auto state is merged without you" dline "$c" '- [#42](https://github.com/o/r/pull/42) `change 2`: nothing flagged it, and its proof is in the `## Verification` section of the PR.'
+dcheck "a state with no version is no gate record" dline "$c" '- [#46](https://github.com/o/r/pull/46) `change 6`: the gate left no record.'
+dcheck "a state that names another PR is no gate record" dline "$c" '- [#47](https://github.com/o/r/pull/47) `change 7`: the gate left no record.'
 c=$(dnew)
 for i in 1 2; do dcommit "$c" "$i" "change $i"; dlink "$c" "$i" "$((40 + i))" "change $i"; done
 dseal "$c"
@@ -1828,17 +1844,38 @@ done
 
 # --- the digest workflow, read as text.
 wf=$GATE/../workflows/digest.yml
+step_of "$wf" app >"$tmp/dstep-app"
 step_of "$wf" prepare >"$tmp/dstep-prepare"; step_of "$wf" summary >"$tmp/dstep-summary"; step_of "$wf" post >"$tmp/dstep-post"
-for f in prepare summary post; do dcheck "workflow: the $f step is there" test -s "$tmp/dstep-$f"; done
-dcheck "workflow: the steps are prepare, summary, post, in order" bash -c '
-  [[ $(grep "^        id: " "$1" | sed "s/.*id: //" | paste -sd, -) == prepare,summary,post ]]' _ "$wf"
+for f in app prepare summary post; do dcheck "workflow: the $f step is there" test -s "$tmp/dstep-$f"; done
+dcheck "workflow: the steps are app, prepare, summary, post, in order" bash -c '
+  [[ $(grep -E "^      (- |  )id: " "$1" | sed "s/.*id: //" | paste -sd, -) == app,prepare,summary,post ]]' _ "$wf"
+dwf_text() { grep -vE '^[[:space:]]*(#|$)' "$wf"; }   # the workflow's text: no blank line, no comment line
+dcheck "workflow: the trigger is pull_request_target on main and master" test "$(dwf_text | sed -n '/^on:/,/^permissions:/p' | paste -sd'|' -)" = \
+  'on:|  pull_request_target:|    types: [opened, synchronize, reopened]|    branches: [main, master]|permissions: {}'
+dcheck "workflow: the workflow has no workflow-level permission" test "$(grep -c '^permissions:' "$wf")-$(grep -cxF 'permissions: {}' "$wf")" = 1-1
+dcheck "workflow: the job's own token may read the contents and nothing else" test \
+  "$(dwf_text | awk '/^    permissions:$/ {p = 1; next} p && /^      [^ ]/ {print; next} {p = 0}' | paste -sd'|' -)" = '      contents: read'
+dcheck_not "workflow: the checkout has no ref" grep -qE '^[[:space:]]*ref:' "$wf"
+dcheck "workflow: the checkout is the pinned one" grep -qxF '      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1' "$wf"
+dcheck "workflow: the checkout takes the gate's folder and keeps no credentials" bash -c '
+  grep -qxF "          sparse-checkout: .github/agent-gate" "$1" && grep -qxF "          persist-credentials: false" "$1"' _ "$wf"
+dcheck "workflow: the job names the agent-verdict environment" test "$(grep -cxF '    environment: agent-verdict' "$wf")" -eq 1
+dcheck "workflow: a PR from a fork gets no digest" grep -qxF '    if: github.event.pull_request.head.repo.full_name == github.repository' "$wf"
+dcheck "workflow: the app step is the pinned token action" grep -qxF '        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0' "$tmp/dstep-app"
+dcheck "workflow: the app step asks for checks read, pull-requests write, issues write and contents read" test \
+  "$(grep -E '^          permission-' "$tmp/dstep-app" | sed 's/^ *//' | paste -sd, -)" = 'permission-checks: read,permission-pull-requests: write,permission-issues: write,permission-contents: read'
+dcheck "workflow: the app step takes the client id and the key" bash -c '
+  grep -qxF "          client-id: \${{ vars.AGENT_APP_CLIENT_ID }}" "$1" && grep -qxF "          private-key: \${{ secrets.AGENT_APP_KEY }}" "$1"' _ "$tmp/dstep-app"
+dcheck "workflow: the key is named once in the file" test "$(grep -c 'AGENT_APP_KEY' "$wf")" -eq 1
+dcheck_not "workflow: github.token is not used" bash -c 'grep -vE "^[[:space:]]*(#|\$)" "$1" | grep -qE "github\.token|GITHUB_TOKEN"' _ "$wf"
+dcheck_not "workflow: the model step has neither the app's token nor the key" grep -Eq 'steps\.app|AGENT_APP_KEY|GH_TOKEN' "$tmp/dstep-summary"
 dcheck "workflow: prepare is named" grep -qxF '      - name: Prepare the digest' "$tmp/dstep-prepare"
 dcheck "workflow: the summary step is named" grep -qxF '      - name: Write the summary' "$tmp/dstep-summary"
 dcheck "workflow: post is named" grep -qxF '      - name: Post the digest' "$tmp/dstep-post"
 dcheck "workflow: prepare calls digest prepare" grep -qxF '        run: .github/agent-gate/digest prepare "$REPO" "$PR"' "$tmp/dstep-prepare"
 dcheck "workflow: post calls digest finish" grep -qxF '        run: .github/agent-gate/digest finish "$REPO" "$PR"' "$tmp/dstep-post"
 for s in prepare post; do
-  for v in 'GH_TOKEN: ${{ github.token }}' 'REPO: ${{ github.repository }}' 'PR: ${{ github.event.pull_request.number }}' \
+  for v in 'GH_TOKEN: ${{ steps.app.outputs.token }}' 'GATE_APP_SLUG: ${{ steps.app.outputs.app-slug }}' 'REPO: ${{ github.repository }}' 'PR: ${{ github.event.pull_request.number }}' \
            "AGENT_GATE_MODEL: \${{ vars.AGENT_GATE_MODEL || 'claude-sonnet-5-5' }}" 'DIGEST_STATE: ${{ runner.temp }}/agent-digest'; do
     dcheck "workflow: $s has $v" grep -qxF "          $v" "$tmp/dstep-$s"
   done

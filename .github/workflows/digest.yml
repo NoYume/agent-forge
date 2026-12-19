@@ -5,20 +5,21 @@ name: Digest
 # the ones with no gate record. A commit that came in without a PR is listed too. Above the lists, a
 # model writes a short summary of what the release brings from the PRs' descriptions.
 #
-# The default branch has no gate scripts until the first release merges, so they come from the PR's
-# head commit, not its base. Only .github/agent-gate is checked out.
+# This is a trusted run. pull_request_target runs the workflow and the gate scripts from the default
+# branch, so the PR can't edit the code that reports on it, and the PR's code is never checked out or
+# run. The job runs in the agent-verdict environment, which holds the app's key, and posts as the app.
+# A gate record is read only from a check the app wrote. A PR from a fork gets no digest.
 #
-# The model token goes to the summary step only, which gets no GitHub token. A PR from a fork gets no
-# secrets, so it has no token and its digest has no summary. AGENT_GATE_MODEL names the model.
+# The model token goes to the summary step only, which gets no GitHub token and no tools.
+# AGENT_GATE_MODEL names the model.
 
 on:
-  pull_request:
+  pull_request_target:
     types: [opened, synchronize, reopened]
     branches: [main, master]
 
-permissions:
-  contents: read
-  pull-requests: write
+# The job's own token gets what its job block names, and every write goes through the app's token.
+permissions: {}
 
 # One run at a time per PR, so two runs can't both make the comment.
 concurrency:
@@ -27,15 +28,30 @@ concurrency:
 
 jobs:
   digest:
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
+    environment: agent-verdict
+    permissions:
+      contents: read
     # Room for prepare and post besides the summary step's own timeout.
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      # No ref: the checkout is the default branch, where this workflow came from.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
           sparse-checkout: .github/agent-gate
           persist-credentials: false
+
+      # The app's token: it reads the gate's checks and writes the digest comment.
+      - id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.AGENT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AGENT_APP_KEY }}
+          permission-checks: read
+          permission-pull-requests: write
+          permission-issues: write
+          permission-contents: read
 
       # The digest runs in three steps that share a folder in the runner's temp folder.
       #
@@ -44,7 +60,8 @@ jobs:
       - name: Prepare the digest
         id: prepare
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GATE_APP_SLUG: ${{ steps.app.outputs.app-slug }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           # The model the summary runs on. The repo variable picks it; unset, it is claude-sonnet-5-5.
@@ -77,7 +94,8 @@ jobs:
         id: post
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GATE_APP_SLUG: ${{ steps.app.outputs.app-slug }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           AGENT_GATE_MODEL: ${{ vars.AGENT_GATE_MODEL || 'claude-sonnet-5-5' }}

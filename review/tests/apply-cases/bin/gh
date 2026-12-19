@@ -10,7 +10,9 @@
 # open-pulls.json, and the risk paths and the root listing answer for any ref.
 # The digest's calls are answered too, for PR 9 of o/r: pulls/9 from dpr.json, each page of the
 # compare from compare.<page>.json, the pulls of a commit from pulls.<sha>.json (a list, or [] when
-# the file is missing) and the comments of any other PR n from comments.<n>.json (or []).
+# the file is missing) and the comments of any other PR n from comments.<n>.json (or []). Any other
+# PR n, which the digest reads as a merged PR, comes from dpull.<n>.json. Without that file it is a
+# PR into dev whose head is "cd", the number as five hex digits, then zeros.
 # The check runs: a POST to check-runs keeps its body in check.<id>.json and answers with the id (41,
 # then 42, and so on), and a PATCH to check-runs/<id> replaces that file. Reading check-runs/<id>
 # answers the kept body's output, with its text cut to $STUB_CUT characters when that is set. The
@@ -93,6 +95,11 @@ case "$method $endpoint" in
     if [[ -f $STUB_DIR/checks/$sha.json ]]; then cat "$STUB_DIR/checks/$sha.json"; else echo '{"total_count": 0, "check_runs": []}'; fi ;;
   "GET repos/o/r/pulls/7/commits"*)
     if [[ -f $STUB_DIR/pr-commits.json ]]; then cat "$STUB_DIR/pr-commits.json"; else echo '[]'; fi ;;
+  "GET repos/o/r/pulls/"*)
+    n=${endpoint#repos/o/r/pulls/}
+    [[ $n =~ ^[0-9]+$ ]] || { echo "stub gh: unexpected call: $method $endpoint" >&2; exit 98; }
+    if [[ -f $STUB_DIR/dpull.$n.json ]]; then cat "$STUB_DIR/dpull.$n.json"
+    else jq -n --argjson n "$n" --arg h "$(printf 'cd%05x%033d' "$n" 0)" '{number: $n, head: {sha: $h}, base: {ref: "dev"}}'; fi ;;
   "GET graphql")
     [[ $query == *HeadRefForcePushedEvent* ]] || { echo "stub gh: unexpected GraphQL query: $query" >&2; exit 98; }
     if [[ -f $STUB_DIR/force-pushes.json ]]; then cat "$STUB_DIR/force-pushes.json"

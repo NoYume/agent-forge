@@ -7,7 +7,9 @@
 #   digest finish <owner/repo> <pr>    judge what the summary step gave, render and write the comment
 #
 # prepare reads the PR, then the commits between the PR's base and head, then the merged PR of each
-# commit, then each PR's newest gate comment. A commit with no merged PR is listed too. It keeps the
+# commit, then the state the gate's app left in its verdict check on each PR's head. No comment is read
+# for a gate record: anyone who can comment could write one, and only the app can write its checks.
+# A commit with no merged PR is listed too. It keeps the
 # PRs, with their descriptions, and the commits with no PR in the state folder. When at least one PR
 # merged and the model name is usable, it writes the prompt, <state>/prompt.txt, and the step outputs
 # summarise=true and claude_args, the flags for the action. Otherwise it writes summarise=false.
@@ -18,13 +20,14 @@
 # one JSON object and its log shows a run with no tools (ran_without_tools in common.jq). The answer
 # goes to digest.jq as it came, and digest.jq cleans it. Any other way, the comment says the summary
 # could not be written. Then finish reads the PR's comments, and makes the comment whose first line is
-# <!-- agent-gate-digest -->, or updates the newest one by github-actions[bot]. When the list wouldn't
+# <!-- agent-gate-digest -->, or updates the newest one the app wrote. When the list wouldn't
 # fit in a comment, digest.jq lists what fits and says how many it left out.
 #
 # A failed read exits non-zero, and nothing is written until every read has worked. A failed summary
 # never fails the digest.
-# Env: GH_TOKEN. It reads about one PR's worth of calls per commit, so a long release can reach the
-# token's hourly limit; then the run fails and writes nothing.
+# Env: GH_TOKEN, the app's token, and GATE_APP_SLUG, the app's slug: a check or a comment counts only
+# when that app wrote it. It reads about one PR's worth of calls per commit, so a long release can
+# reach the token's hourly limit; then the run fails and writes nothing.
 #   DIGEST_STATE   the folder the halves share; default $RUNNER_TEMP/agent-digest. prepare makes it
 #                  (mode 700, so it must not exist yet), and finish reads it. prepare also makes
 #                  <DIGEST_STATE>-empty (mode 700), the folder the model works in. It sits beside the
@@ -50,6 +53,8 @@ half=$1 repo=$2 pr=$3
 [[ $pr =~ ^[1-9][0-9]*$ ]] || die "the PR must be a number"
 command -v jq >/dev/null || die "jq is not installed"
 command -v gh >/dev/null || die "gh is not installed"
+slug=${GATE_APP_SLUG:-}
+[[ -n $slug ]] || die "GATE_APP_SLUG is not set"
 
 state=${DIGEST_STATE:-}
 [[ -n $state || -z ${RUNNER_TEMP:-} ]] || state=$RUNNER_TEMP/agent-digest
@@ -121,7 +126,7 @@ finish() {
 
   # Every read has worked. Now the one write.
   pages "$tmp/own.json" "read the comments of PR #$pr" "repos/$repo/issues/$pr/comments"
-  id=$(jq -r -L "$dir" 'include "common"; digest_comments | map(.id) | max // empty' "$tmp/own.json")
+  id=$(jq -r -L "$dir" --arg s "$slug" 'include "common"; digest_comments($s) | map(.id) | max // empty' "$tmp/own.json")
   jq -n --rawfile body "$tmp/body.md" '{body: $body}' >"$tmp/comment.json"
   if [[ -z $id ]]; then
     api "$tmp/out" "write the digest on PR #$pr" -X POST "repos/$repo/issues/$pr/comments" --input "$tmp/comment.json"
@@ -154,6 +159,7 @@ api "$tmp/pr.json" "read PR #$pr" "repos/$repo/pulls/$pr"
 jq -e '(.base.ref | type == "string" and length > 0) and (.head.sha | type == "string" and test("^[0-9a-fA-F]{40}$"))' \
   "$tmp/pr.json" >/dev/null || die "PR #$pr has an unexpected shape"
 base=$(jq -r '.base.ref | @uri' "$tmp/pr.json")
+default=$(jq -r '.base.ref' "$tmp/pr.json")   # the digest's PR goes into the default branch
 head_sha=$(jq -r '.head.sha' "$tmp/pr.json")
 
 # The commits the PR would bring in, oldest first, a page of 100 at a time, until there are as many as
@@ -202,24 +208,35 @@ while IFS= read -r commit; do
 done <"$tmp/commit-lines.jsonl"
 jq -s '.' "$tmp/nopr.jsonl" >"$state/nopr.json"
 
-# Each PR once, in the order its first commit came, with its newest gate comment's marker.
+# Each PR once, in the order its first commit came, with the gate's state from the app's verdict check
+# on the PR's head. The check is named for the PR's base. A state that names another PR is that PR's.
 : >"$tmp/records.jsonl"
 jq -c -s 'reduce .[] as $p ({seen: {}, out: []};
             if .seen[$p.number | tostring] then . else .seen[$p.number | tostring] = true | .out += [$p] end)
           | .out[]' "$tmp/prs.jsonl" >"$tmp/pr-lines.jsonl"
 while IFS= read -r meta; do
   n=$(jq -r '.number' <<<"$meta")
-  pages "$tmp/comments.json" "read the comments of PR #$n" "repos/$repo/issues/$n/comments"
+  api "$tmp/merged.json" "read PR #$n" "repos/$repo/pulls/$n"
+  jq -e '(.base.ref | type == "string" and length > 0) and (.head.sha | type == "string" and test("^[0-9a-fA-F]{40}$"))' \
+    "$tmp/merged.json" >/dev/null || die "PR #$n has an unexpected shape"
+  name=$(jq -r -L "$dir" --arg d "$default" 'include "common"; verdict_name(.base.ref; $d)' "$tmp/merged.json") \
+    || die "can't name the gate's check of PR #$n"
+  found=1 crc=0
+  "$dir/checks" read "$repo" "$(jq -r '.head.sha | ascii_downcase' "$tmp/merged.json")" "$name" "$slug" >"$tmp/state.txt" 2>"$tmp/err" || crc=$?
+  case $crc in
+    0) ;;
+    3) found=0; : >"$tmp/state.txt" ;;
+    *) die "can't read the gate's check of PR #$n: $(head -n 1 "$tmp/err")" ;;
+  esac
   # The record goes to jq in a file: a long description can be more than one argument may hold.
   printf '%s\n' "$meta" >"$tmp/meta.json"
-  jq -c -L "$dir" --slurpfile meta "$tmp/meta.json" 'include "common";
-    (gate_comments | last) as $c
-    | $meta[0] + (if $c == null then {gate: null, state: "none"}
-               else ($c | marker) as $m
-                    | if ($m | type) == "object" and ($m.tier | type) == "string"
-                      then {gate: $m, state: "ok"}
-                      else {gate: null, state: "unreadable"} end
-               end)' "$tmp/comments.json" >>"$tmp/records.jsonl" || die "can't read the gate comment of PR #$n"
+  jq -c -n --slurpfile meta "$tmp/meta.json" --rawfile text "$tmp/state.txt" --argjson found "$found" --argjson pr "$n" '
+    $meta[0] + (if $found == 0 then {gate: null, state: "none"}
+                else (try ($text | fromjson) catch null) as $s
+                  | if ($s | type) != "object" or ($s.tier | type) != "string" then {gate: null, state: "unreadable"}
+                    elif $s.pr != $pr then {gate: null, state: "none"}
+                    else {gate: $s, state: "ok"} end
+                end)' >>"$tmp/records.jsonl" || die "can't read the gate's record of PR #$n"
 done <"$tmp/pr-lines.jsonl"
 jq -s '.' "$tmp/records.jsonl" >"$state/records.json"
 
