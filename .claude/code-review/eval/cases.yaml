@@ -1,0 +1,26 @@
+cases:
+  - name: pr-5
+    base: 1354a86baeb52b4fb407de30661ee51f2bffb8bc
+    head: 35c5eeaac2b548dcce604f7f3ec6e7f55317a3f3
+    expected_findings:
+      - file: review/templates/agent-repo/.github/agent-gate/gate.jq
+        line: 57
+        severity: important
+        summary: "deleted_test_reasons counts only files whose status is removed, so a test renamed to a path outside test_paths leaves the suite without the deleted-tests reason and the PR is not held."
+        failure_scenario: "A PR renames src/cart.test.ts to src/cart.ts.bak. GitHub reports the file as renamed, the rule returns nothing, and the PR auto-merges with one test fewer."
+    source: "fixed in PR 24, commit 6f24bdb"
+  - name: pr-6
+    base: 35c5eeaac2b548dcce604f7f3ec6e7f55317a3f3
+    head: 5ec3159efc7a99fea37e0591b6420b9568208091
+    expected_findings:
+      - file: review/git-guard.sh
+        line: 82
+        severity: important
+        summary: "gate_var protects AGENT_AUTOMERGE and AGENT_GATE_MODE, but risk-gate.yml also reads vars.AGENT_GATE_MODEL to pick the classifier's model. gh variable set AGENT_GATE_MODEL passes the guard, so an agent can choose the model that judges its own PRs."
+        failure_scenario: An agent runs gh variable set AGENT_GATE_MODEL --body some-weaker-model. The guard allows it and the next gate run classifies PRs with that model.
+      - file: .github/agent-gate/gather
+        line: 172
+        severity: important
+        summary: "Auto-merge pauses only when AGENT_AUTOMERGE is exactly off. Any other value leaves automerge=on, so the pause switch fails open."
+        failure_scenario: "The owner sets the variable to OFF or paused in the GitHub UI. gather reports automerge on, paused_reasons returns nothing, and PRs keep auto-merging."
+    source: "fixed in PR 24, commits 8817ff1 and ebb5a1e"
