@@ -4,10 +4,13 @@
 #
 #   signoff-agent-pr [<pr number>]
 #
-# Run it from inside the repo. It shows the PR (repo, number, title, head commit and the reasons in
-# the gate's comment), asks for a fingerprint, reads the PR again, and only if it is still open at
+# Run it from inside the repo. It shows the PR (repo, number, title, head commit and the gate's tier
+# and reasons), asks for a fingerprint, reads the PR again, and only if it is still open at
 # the commit shown adds the `approved` label. When the label is on already it stops and says so, and
 # the label comes off again when a last read shows the head moved.
+# The tier and the reasons come from the verdict check the gate's app wrote on the head commit. Only
+# that app can write or change its checks, so nothing an agent posts on the PR can alter what is shown.
+# No comment is read.
 # A PR that isn't open is refused before the prompt.
 # The fingerprint comes from `/usr/bin/swift <this folder>/touchid.swift`, always, run with a cleaned
 # environment (only PATH=/usr/bin:/bin and HOME): /usr/bin/swift is a shim that reads DEVELOPER_DIR,
@@ -35,6 +38,7 @@ while [[ -L $src ]]; do
 done
 dir=$(CDPATH= cd "$(folder_of "$src")" && pwd -P) || die "can't find its own folder"
 gate_dir=$dir/templates/agent-repo/.github/agent-gate
+APP_SLUG=penguin-review-bot   # the GitHub App whose check carries the gate's verdict
 
 # Ask for the fingerprint, with the reason in $1. Only /usr/bin/swift runs, and only the helper in this
 # folder: no variable or argument can point it elsewhere. The environment is cleaned: /usr/bin/swift
@@ -64,37 +68,46 @@ main() {
   [[ $repo =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "the repo name '$repo' looks wrong"
 
   if [[ -n $arg ]]; then
-    gh pr view "$arg" --json number,title,state,headRefOid >"$tmp/pr.json" 2>"$tmp/err" || gh_fail "read PR #$arg"
+    gh pr view "$arg" --json number,title,state,headRefOid,baseRefName >"$tmp/pr.json" 2>"$tmp/err" || gh_fail "read PR #$arg"
   else
-    gh pr view --json number,title,state,headRefOid >"$tmp/pr.json" 2>"$tmp/err" || gh_fail "read the current PR"
+    gh pr view --json number,title,state,headRefOid,baseRefName >"$tmp/pr.json" 2>"$tmp/err" || gh_fail "read the current PR"
   fi
   jq -e '(.number | type == "number" and . > 0 and . == floor) and (.title | type == "string")
-         and (.state | type == "string") and (.headRefOid | type == "string" and test("^[0-9a-fA-F]{40}$"))' \
+         and (.state | type == "string") and (.headRefOid | type == "string" and test("^[0-9a-fA-F]{40}$"))
+         and (.baseRefName | type == "string" and length > 0)' \
     "$tmp/pr.json" >/dev/null 2>&1 || die "the PR has an unexpected shape"
   n=$(jq -r .number "$tmp/pr.json")
   head=$(jq -r .headRefOid "$tmp/pr.json")
   [[ $(jq -r .state "$tmp/pr.json") == OPEN ]] || die "PR #$n is not open"
 
-  gh api "repos/$repo/issues/$n/comments" --paginate >"$tmp/pages" 2>"$tmp/err" || gh_fail "read the comments of PR #$n"
-  jq -s -e 'add // [] | select(type == "array")' "$tmp/pages" >"$tmp/comments.json" 2>/dev/null \
-    || die "the comments of PR #$n are not a list"
+  # The gate's verdict is the check named for the PR's base. gh prints one JSON document per page.
+  check_name=$(jq -r '"risk-gate verdict (\(.baseRefName))"' "$tmp/pr.json")
+  gh api --paginate "repos/$repo/commits/$head/check-runs?check_name=$(jq -rn --arg c "$check_name" '$c | @uri')&filter=all&per_page=100" \
+    >"$tmp/pages" 2>"$tmp/err" || gh_fail "read the checks on the head of PR #$n"
+  jq -s -e 'map(.check_runs) | add // [] | select(type == "array")' "$tmp/pages" >"$tmp/runs.json" 2>/dev/null \
+    || die "the checks on the head of PR #$n are not a list"
 
   # The PR's text is untrusted: tidy (from the gate's common.jq) takes control characters out.
   title=$(jq -r -L "$gate_dir" 'include "common"; .title | tidy | .[:200]' "$tmp/pr.json") || die "can't read the title"
   # The fingerprint dialog is what the owner sees when he runs this through a skill, so it names the PR, the head and the title.
   dialog_title=$(jq -r -L "$gate_dir" 'include "common"; .title | tidy | .[:80]' "$tmp/pr.json") || die "can't read the title"
-  gate=$(jq -r -L "$gate_dir" --arg head "$head" 'include "common";
+  # The app's newest completed check of that name that has a text holds the gate's state, one line of
+  # JSON. A check of the same name from anything else is not the gate's, and a state that names
+  # another PR is that PR's: a branch built on its head has its checks too.
+  gate=$(jq -r -L "$gate_dir" --arg head "$head" --arg name "$check_name" --arg slug "$APP_SLUG" --argjson pr "$n" 'include "common";
     def short: tostring | tidy | .[:200];
-    gate_comments as $g
-    | if ($g | length) == 0 then "Gate:   no gate comment on this PR"
-      else ($g[-1] | marker) as $m
-        | if ($m | type) != "object" or ($m.tier | type) != "string" then "Gate:   the gate comment is unreadable"
-          else "Gate:   \($m.tier | short)"
-            + (if $m.head == $head then "" else " (the comment is about another commit, \($m.head | short))" end),
-            ((if ($m.reasons | type) == "array" then $m.reasons else [] end)[]
+    ([.[] | select(type == "object" and .name == $name and .app.slug == $slug and .status == "completed" and (.output.text // "") != "")]
+     | max_by(.id)) as $run
+    | if $run == null then "Gate:   no verdict from \($slug) on this head"
+      else (try ($run.output.text | fromjson) catch null) as $s
+        | if ($s | type) != "object" or ($s.tier | type) != "string" then "Gate:   the verdict'"'"'s record is unreadable"
+          elif $s.pr != $pr then "Gate:   no verdict from \($slug) for this PR on this head"
+          else "Gate:   \($s.tier | short)"
+            + (if $s.head == $head then "" else " (the verdict is about another commit, \($s.head | short))" end),
+            ((if ($s.reasons | type) == "array" then $s.reasons else [] end)[]
              | if type == "object" then "  - \(.code // "?" | short): \(.detail // "" | short)" else "  - \(short)" end)
           end
-      end' "$tmp/comments.json") || die "can't read the gate comment"
+      end' "$tmp/runs.json") || die "can't read the gate's verdict"
 
   printf 'Repo:   %s\nPR:     #%s\nTitle:  %s\nHead:   %s\n%s\n' "$repo" "$n" "$title" "$head" "$gate"
 
