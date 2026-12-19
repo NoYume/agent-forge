@@ -28,7 +28,7 @@ def malformed:
     if (.labels | type) != "array" then "labels is not a list" else empty end,
     if (.base | type) != "string" or (.default_branch | type) != "string" then "base or default branch is missing" else empty end,
     if (.same_head | type == "array" and all(.[]; type == "number")) | not then "same_head is not a list of PR numbers" else empty end,
-    if (.held | type) != "boolean" or (.unheld | type) != "boolean" then "held or unheld is not true or false" else empty end
+    if (.held | type) != "boolean" or (.approved_by_other | type) != "boolean" then "held or approved_by_other is not true or false" else empty end
   ] | map(reason("gate-error"; .));
 
 def list: if type == "array" then . else [] end;
@@ -39,7 +39,7 @@ def normalise:
   | .risk_paths |= list
   | .same_head = [(.same_head | list)[] | numbers]
   | .held = (.held == true)
-  | .unheld = (.unheld == true);
+  | .approved_by_other = (.approved_by_other != false);
 
 # Lines of .github/risk-paths: comments, blank lines and CR are dropped.
 def repo_patterns:
@@ -86,13 +86,12 @@ def size_reasons:
     then [reason("size"; "\($count) files, \($lines) changed lines without lockfiles")]
     else [] end;
 
-# needs-review holds a PR while the label is on. It goes on holding after the label is gone, until a run
-# started by the owner taking the label off: .held is what the gate's last state remembers, and .unheld
-# says this run is that one. Anything else that removes the label, a workflow's token for one, starts no
-# run and releases nothing.
+# needs-review holds a PR while the label is on. It goes on holding after the label is gone, until the
+# owner takes it off: .held says the label has been on and its last event in GitHub's list is not the
+# owner's removal. Anything else that removes the label, a workflow's token for one, releases nothing.
 def label_reasons:
   if any(.labels[]; . == "needs-review") then [reason("needs-review"; "labelled needs-review")]
-  elif .held and (.unheld | not) then [reason("needs-review"; "needs-review was taken off, and the gate saw no removal by the owner")]
+  elif .held then [reason("needs-review"; "needs-review was taken off, and the gate saw no removal by the owner")]
   else [] end;
 
 def branch_reasons:
@@ -252,6 +251,13 @@ def signed($block; $bad; $fixed):
       $f | unsigned($block; $fixed)
     elif ($untrusted | length) > 0 then
       dropped($block + $fixed; $untrusted; null)
+    elif $f.approved_by_other then
+      # The label is on, but the owner did not put it there: its last event is someone else's. A record
+      # that matches is not enough, because the owner may have taken the sign-off back since.
+      # The PR is judged as if unlabelled; the drop adds no flag of its own.
+      $f | unsigned($block; $fixed)
+      | .signoff = "dropped"
+      | .reasons |= map(.detail += "; sign-off dropped: the approved label was put on by someone else; add the label again")
     elif $f.signoff == null and $f.fresh_allowed != true then
       # The label has no record, and this run wasn't started by the owner adding it to this head.
       # The PR is judged as if unlabelled; the drop adds no flag of its own.

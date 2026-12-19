@@ -14,10 +14,12 @@
 # PRs only." on stderr and exits 1, with nothing else read.
 # The last state is the text of the app's verdict check, on the head or on an earlier head of the PR;
 # checks last finds it, and no comment is read. Its record becomes "signoff" when the state is version 2
-# and names this PR and this base. Its needs_review becomes "held" when the state names this PR, whatever
-# its base: the label is the PR's. "unheld" is true when this run was started by the owner taking the
-# needs-review label off. When the state came from another commit than the head, gather prints
+# and names this PR and this base. When the state came from another commit than the head, gather prints
 # "gather: earlier state found on <sha>" on stderr.
+# Who put a label on and who took it off comes from GitHub's list of the PR's events, which nobody can
+# edit and which is the same whatever commit the head is moved to. "held" is true when needs-review has
+# been on and its last event is not the owner taking it off. "approved_by_other" is true when the last
+# event of approved is not the owner putting it on. Nothing the gate stored is read for either.
 # Each file carries its mode from the head's tree in "mode" (null for a removed file), which is how the
 # gate tells a symlink (120000) or a submodule pointer (160000) from a plain file. The tree call is the
 # one call that may fail without ending the run: when it fails, when GitHub cut the tree short or when a
@@ -32,7 +34,9 @@
 # empty or exactly "on" is on, anything else pauses); and from the event that started the run
 # GATE_EVENT_ACTION, GATE_EVENT_LABEL, GATE_EVENT_SENDER, GATE_EVENT_BASE, PR_HEAD_SHA and
 # GATE_EVENT_BEFORE (the head before a push, where the last state usually is),
-# with GATE_REPO_OWNER to compare the sender against. The first form fails when the PR's base isn't
+# with GATE_REPO_OWNER to compare the sender and the events' actors against, and GATE_RUN_ATTEMPT, the
+# run's attempt: a re-run carries the first attempt's event, so only attempt 1 can be a fresh sign-off.
+# The first form fails when the PR's base isn't
 # GATE_EVENT_BASE, and in a workflow run (GITHUB_ACTIONS=true) also when GATE_EVENT_BASE is unset or empty.
 # Any other failed call or unreadable answer exits non-zero with nothing on stdout. --classify-input
 # also exits 3, with nothing written, when the input is over 200,000 characters.
@@ -215,18 +219,32 @@ case $rc in
       | if .v == 2 and .pr == $pr and .base == $b
         then (if has("record") then .record else error("no record") end)
         else null end' "$tmp/last.json" >"$tmp/signoff.json" 2>/dev/null \
-      || die "the gate's last state, on $found, holds a record I can't read"
-    # Whether the last run held the PR for needs-review. A state that doesn't say ends the run: reading it
-    # as "not held" could release a PR.
-    held=$(jq -r --argjson pr "$pr" '
-      .state
-      | if .v == 2 and .pr == $pr
-        then (.needs_review | if type == "boolean" then . else error("not a boolean") end)
-        else false end' "$tmp/last.json" 2>/dev/null) \
-      || die "the gate's last state, on $found, doesn't say whether needs-review held" ;;
-  3) echo 'null' >"$tmp/signoff.json"; held=false ;;
+      || die "the gate's last state, on $found, holds a record I can't read" ;;
+  3) echo 'null' >"$tmp/signoff.json" ;;
   *) die "can't read the gate's last state: $(head -n 1 "$tmp/err" | sed 's/^checks: //')" ;;
 esac
+
+# The PR's label events. GitHub writes this list and names who made each change, so it says whether the
+# owner or something else took needs-review off, and who put approved on, on every run alike. An event
+# with no actor, or a repo owner that is not known, counts as someone else.
+pages "$tmp/events.json" "the events of PR #$pr" "repos/$repo/issues/$pr/events?per_page=100"
+jq -e 'all(.[]; (.id | type) == "number" and (.event | type) == "string"
+         and (if .event == "labeled" or .event == "unlabeled"
+              then (.label.name | type) == "string" and (.actor == null or (.actor.login | type) == "string")
+              else true end))' "$tmp/events.json" >/dev/null 2>&1 || die "the events of PR #$pr have an unexpected shape"
+label_facts=$(jq -c --arg owner "${GATE_REPO_OWNER:-}" '
+  def last_of($name): [.[] | select((.event == "labeled" or .event == "unlabeled") and .label.name == $name)] | sort_by(.id) | last;
+  def by_owner: $owner != "" and .actor != null and .actor.login == $owner;
+  last_of("needs-review") as $n | last_of("approved") as $a
+  | {held: ($n != null and (($n.event == "unlabeled" and ($n | by_owner)) | not)),
+     approved_by_other: ($a != null and (($a.event == "labeled" and ($a | by_owner)) | not)),
+     listed: ($n != null)}' "$tmp/events.json") || die "can't read the events of PR #$pr"
+# A run that a needs-review event started must find the label in the list. If it is not there, GitHub's
+# list is behind the event, and judging from it could release the PR.
+if [[ ${GATE_EVENT_LABEL:-} == needs-review && ( ${GATE_EVENT_ACTION:-} == labeled || ${GATE_EVENT_ACTION:-} == unlabeled ) ]] \
+   && [[ $(jq -r '.listed' <<<"$label_facts") != true ]]; then
+  die "GitHub's list of PR #$pr's events doesn't show the needs-review event that started this run. Run the gate again."
+fi
 
 # The other open PRs with this head. The check belongs to the head commit, so another PR from it could
 # decide this PR's check. An entry without a number and a head sha ends the run: skipping it could miss one.
@@ -245,19 +263,13 @@ head_again=$(jq -r '.head.sha // empty' "$tmp/pr-again.json")
 automerge=off
 [[ ${AGENT_AUTOMERGE:-} == '' || ${AGENT_AUTOMERGE:-} == on ]] && automerge=on
 
-# A fresh sign-off is allowed only for the owner adding the label to the head this run started with.
+# A fresh sign-off is allowed only for the owner adding the label to the head this run started with, and
+# only on the run's first attempt: a re-run carries the same event, long after the owner's act.
 fresh=false
 if [[ ${GATE_EVENT_ACTION:-} == labeled && ${GATE_EVENT_LABEL:-} == approved \
       && -n ${GATE_EVENT_SENDER:-} && ${GATE_EVENT_SENDER:-} == "${GATE_REPO_OWNER:-}" \
-      && -n ${PR_HEAD_SHA:-} && ${PR_HEAD_SHA:-} == "$head_sha" ]]; then
+      && -n ${PR_HEAD_SHA:-} && ${PR_HEAD_SHA:-} == "$head_sha" && ${GATE_RUN_ATTEMPT-1} == 1 ]]; then
   fresh=true
-fi
-
-# The hold for needs-review ends only when the owner takes the label off. The head doesn't matter here.
-unheld=false
-if [[ ${GATE_EVENT_ACTION:-} == unlabeled && ${GATE_EVENT_LABEL:-} == needs-review \
-      && -n ${GATE_EVENT_SENDER:-} && ${GATE_EVENT_SENDER:-} == "${GATE_REPO_OWNER:-}" ]]; then
-  unheld=true
 fi
 
 echo 'null' >"$tmp/classifier.json"
@@ -265,7 +277,7 @@ jq -n -e --slurpfile pr "$tmp/pr.json" --slurpfile files "$tmp/files.json" \
       --slurpfile rp "$tmp/risk-paths.json" --slurpfile so "$tmp/signoff.json" \
       --slurpfile cl "$tmp/classifier.json" --slurpfile sh "$tmp/same-head.json" \
       --slurpfile modes "$tmp/modes.json" --argjson modes_ok "$modes_ok" \
-      --arg automerge "$automerge" --argjson fresh "$fresh" --argjson held "$held" --argjson unheld "$unheld" '
+      --arg automerge "$automerge" --argjson fresh "$fresh" --argjson lf "$label_facts" '
   $pr[0] as $p
   | {base: $p.base.ref,
      default_branch: $p.base.repo.default_branch,
@@ -282,8 +294,8 @@ jq -n -e --slurpfile pr "$tmp/pr.json" --slurpfile files "$tmp/files.json" \
      classifier: $cl[0],
      signoff: $so[0],
      fresh_allowed: $fresh,
-     held: $held,
-     unheld: $unheld,
+     held: $lf.held,
+     approved_by_other: $lf.approved_by_other,
      same_head: $sh[0]}' >"$tmp/facts.json" || die "can't build the facts"
 
 if [[ -n $save_files ]]; then

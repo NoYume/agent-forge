@@ -8,6 +8,7 @@
 # $STUB_DIR/body.<METHOD>.<endpoint with / replaced by _>. When $STUB_DIR/pr.second.json exists, the
 # second and later reads of the PR answer from it instead of pr.json. The open PRs of o/r come from
 # open-pulls.json, and the risk paths and the root listing answer for any ref.
+# PR 7's events, where GitHub lists who put a label on and who took it off, come from events.json (or []).
 # The digest's calls are answered too, for PR 9 of o/r: pulls/9 from dpr.json, each page of the
 # compare from compare.<page>.json, the pulls of a commit from pulls.<sha>.json (a list, or [] when
 # the file is missing) and the comments of any other PR n from comments.<n>.json (or []). Any other
@@ -63,6 +64,8 @@ case "$method $endpoint" in
     if [[ -f $STUB_DIR/risk-paths.txt ]]; then cat "$STUB_DIR/risk-paths.txt"
     else echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi ;;
   "GET repos/o/r/contents?ref="*) echo '[{"name": ".github", "type": "dir"}]' ;;
+  "GET repos/o/r/issues/7/events"*)
+    if [[ -f $STUB_DIR/events.json ]]; then cat "$STUB_DIR/events.json"; else echo '[]'; fi ;;
   "GET repos/o/r/issues/7/comments") cat "$STUB_DIR/comments.json" ;;
   "GET repos/o/r/pulls/9") cat "$STUB_DIR/dpr.json" ;;
   "GET repos/o/r/compare/"*) cat "$STUB_DIR/compare.${endpoint##*page=}.json" ;;

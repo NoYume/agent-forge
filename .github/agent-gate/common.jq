@@ -217,6 +217,8 @@ def cause_sentence($code):
       else lead + "of a change after you signed off: \($r | span)." end
   elif endswith(" left the PR after you signed off") then
     lead + "these files left the PR after you signed off: \(rtrimstr(" left the PR after you signed off") | span)."
+  elif startswith("the approved label was put on by someone else") then
+    lead + "someone else put the `approved` label on."
   elif startswith("signed off before the gate could record it") then
     lead + "the gate could not record the `approved` label as your sign-off."
   elif startswith("the classifier flagged the files changed since sign-off") then

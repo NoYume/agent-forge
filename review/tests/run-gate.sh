@@ -19,7 +19,7 @@ defaults='{"base": "dev", "default_branch": "main", "automerge": "on", "labels":
   "body": "## Verification\nRan the tests.\nLevel: unit\n\n## How to undo\nRevert the commit.\n",
   "files": [{"path": "src/a.ts", "previous_path": null, "status": "modified", "additions": 10, "deletions": 2, "sha": "a1"}],
   "files_complete": true, "modes_complete": true, "risk_paths": [],
-  "classifier": {"answer": "no", "lasting": "no", "reason": "ordinary change"}, "signoff": null, "fresh_allowed": false, "held": false, "unheld": false, "same_head": []}'
+  "classifier": {"answer": "no", "lasting": "no", "reason": "ordinary change"}, "signoff": null, "fresh_allowed": false, "held": false, "approved_by_other": false, "same_head": []}'
 
 fail=0; n=0
 while IFS= read -r line; do
@@ -1426,7 +1426,7 @@ fresh() { # fresh <want> <action> <label> <sha> [sender [repo owner]]
 }
 fresh true labeled approved abc123
 fresh false synchronize approved abc123
-fresh false labeled needs-review abc123
+fresh false labeled awaiting-owner abc123
 fresh false labeled approved ''
 fresh false '' '' ''
 fresh false labeled approved abc123 claude-bot owner
@@ -1438,51 +1438,87 @@ GATE_EVENT_ACTION=labeled GATE_EVENT_LABEL=approved GATE_EVENT_SENDER=owner GATE
 check "fresh_allowed is false with PR_HEAD_SHA unset" jq -e '.fresh_allowed == false' "$c/out"
 GATE_EVENT_ACTION=labeled GATE_EVENT_LABEL=approved PR_HEAD_SHA=abc123 run_gather "$c" o/r 7
 check "fresh_allowed is false with the sender and owner unset" jq -e '.fresh_allowed == false' "$c/out"
+# A re-run carries the first attempt's event. Only the first attempt is the owner's act.
+GATE_EVENT_ACTION=labeled GATE_EVENT_LABEL=approved GATE_EVENT_SENDER=owner GATE_REPO_OWNER=owner PR_HEAD_SHA=abc123 GATE_RUN_ATTEMPT=1 run_gather "$c" o/r 7
+check "fresh_allowed is true on the first attempt" jq -e '.fresh_allowed == true' "$c/out"
+for attempt in 2 10 0 x ''; do
+  GATE_EVENT_ACTION=labeled GATE_EVENT_LABEL=approved GATE_EVENT_SENDER=owner GATE_REPO_OWNER=owner PR_HEAD_SHA=abc123 GATE_RUN_ATTEMPT=$attempt run_gather "$c" o/r 7
+  check "fresh_allowed is false on attempt '$attempt'" jq -e '.fresh_allowed == false' "$c/out"
+done
 
-# unheld: only the owner taking the needs-review label off. The head doesn't matter: the label is the PR's.
-unheld() { # unheld <name> <want> <action> <label> [sender [repo owner]]
-  c=$(new_case)
-  GATE_EVENT_ACTION=$3 GATE_EVENT_LABEL=$4 GATE_EVENT_SENDER=${5-owner} GATE_REPO_OWNER=${6-owner} run_gather "$c" o/r 7
-  check "$1" jq -e --argjson w "$2" '.unheld == $w' "$c/out"
+# held: GitHub's own list of the PR's label events says who put needs-review on and who took it off. The
+# PR is held from the label's first event until the last one is the owner taking it off. Nothing the
+# gate stored is read for this, so no commit the head is moved to can bring an older answer back.
+ev() { jq -cn --argjson id "$1" --arg e "$2" --arg l "$3" --arg a "$4" '{id: $id, event: $e, label: {name: $l}, actor: (if $a == "" then null else {login: $a} end)}'; }
+events_url='GET repos/o/r/issues/7/events?per_page=100'
+held() { # held <name> <want held> <want approved_by_other> [repo owner], the events on stdin
+  c=$(new_case); jq -s '.' >"$c/events.json"
+  GATE_REPO_OWNER=${4-owner} run_gather "$c" o/r 7
+  want_rc "$1" "$c" 0
+  check "$1" jq -e --argjson h "$2" --argjson a "$3" '.held == $h and .approved_by_other == $a' "$c/out"
 }
-unheld "unheld needs the owner as sender" true unlabeled needs-review
-unheld "another sender does not release" false unlabeled needs-review 'github-actions[bot]'
-unheld "the app as sender does not release" false unlabeled needs-review "${bot}[bot]"
-unheld "another label's removal does not release" false unlabeled awaiting-owner
-unheld "adding the label does not release" false labeled needs-review
-unheld "a push does not release" false synchronize needs-review
-unheld "no sender does not release" false unlabeled needs-review '' owner
-unheld "no sender and no owner do not release" false unlabeled needs-review '' ''
-unheld "a sender in another case does not release" false unlabeled needs-review Owner owner
-c=$(new_case); run_gather "$c" o/r 7
-check "unheld is false with no event" jq -e '.unheld == false' "$c/out"
-# held: what the gate's last state remembers, whatever base that run judged.
-check "no state means not held" jq -e '.held == false' "$c/out"
+held "no label event: not held" false false </dev/null
+check "the label events are read" grep -qxF "$events_url" "$c/log"
+check "the facts carry no unheld" jq -e 'has("unheld") | not' "$c/out"
+ev 1 labeled needs-review someone | held "the label is on: held" true false
+{ ev 1 labeled needs-review someone; ev 2 unlabeled needs-review owner; } | held "the owner took it off: released" false false
+{ ev 1 labeled needs-review someone; ev 2 unlabeled needs-review 'github-actions[bot]'; } | held "a workflow took it off: held" true false
+{ ev 1 labeled needs-review someone; ev 2 unlabeled needs-review "${bot}[bot]"; } | held "the app took it off: held" true false
+{ ev 1 labeled needs-review someone; ev 2 unlabeled needs-review Owner; } | held "a login in another case took it off: held" true false
+{ ev 1 labeled needs-review someone; ev 2 unlabeled needs-review ''; } | held "an event with no actor: held" true false
+{ ev 1 labeled needs-review someone; ev 2 unlabeled needs-review ''; } | held "no actor and no owner: held" true false ''
+{ ev 1 labeled needs-review someone; ev 2 unlabeled needs-review owner; } | held "no owner to compare with: held" true false ''
+{ ev 1 labeled needs-review a; ev 2 unlabeled needs-review owner; ev 3 labeled needs-review a; ev 4 unlabeled needs-review 'github-actions[bot]'; } |
+  held "the owner's removal, then on again and off by a workflow: held" true false
+{ ev 1 labeled needs-review a; ev 2 unlabeled needs-review 'github-actions[bot]'; ev 3 labeled needs-review a; ev 4 unlabeled needs-review owner; } |
+  held "off by a workflow, then on again and off by the owner: released" false false
+{ ev 2 unlabeled needs-review owner; ev 1 labeled needs-review someone; } | held "the events are taken by id, not by their place in the list" false false
+{ ev 2 unlabeled needs-review 'github-actions[bot]'; ev 1 labeled needs-review someone; ev 3 unlabeled awaiting-owner owner; } |
+  held "another label's removal by the owner releases nothing" true false
+{ ev 1 labeled needs-review someone; jq -cn '{id: 2, event: "closed", actor: {login: "owner"}}'; jq -cn '{id: 3, event: "renamed", actor: null}'; } |
+  held "events that are not label events are passed over" true false
+# The state the gate stored is not asked: a head moved back to a commit with an older state changes nothing.
+c=$(new_case); seed_state "$c" abc123 "$(a_state null '.needs_review = false')"
+{ ev 1 labeled needs-review someone; ev 2 unlabeled needs-review 'github-actions[bot]'; } | jq -s '.' >"$c/events.json"
+run_gather "$c" o/r 7
+check "held does not come from an older state on the head" jq -e '.held == true' "$c/out"
 c=$(new_case); seed_state "$c" abc123 "$(a_state null '.needs_review = true')"
 run_gather "$c" o/r 7
-want_rc "held" "$c" 0
-check "held comes from the state" jq -e '.held == true and .signoff == null' "$c/out"
-c=$(new_case); seed_state "$c" abc123 "$(a_state null)"
-run_gather "$c" o/r 7
-check "a state that remembers nothing means not held" jq -e '.held == false' "$c/out"
-c=$(new_case); seed_state "$c" bbb111 "$(a_state null '.needs_review = true | .head = "bbb111"')"
-GATE_EVENT_BEFORE=bbb111 run_gather "$c" o/r 7
-check "held comes from the state on the head before the push" jq -e '.held == true' "$c/out"
-c=$(new_case); seed_state "$c" abc123 "$(a_state '{"files": {}, "reasons": []}' '.needs_review = true | .base = "other"')"
-run_gather "$c" o/r 7
-check "held survives a change of base, though the record does not" jq -e '.held == true and .signoff == null' "$c/out"
-c=$(new_case); seed_state "$c" abc123 "$(a_state null '.needs_review = true | .pr = 8')"
-run_gather "$c" o/r 7
-check "another PR's state holds nothing here" jq -e '.held == false' "$c/out"
-for odd in '"yes"' 'null' '1'; do
-  c=$(new_case); seed_state "$c" abc123 "$(a_state null ".needs_review = $odd")"
+check "a state that says held, with no label event, holds nothing" jq -e '.held == false' "$c/out"
+# approved_by_other: the label's last event is not the owner putting it on.
+ev 1 labeled approved owner | held "the owner put approved on" false false
+ev 1 labeled approved 'github-actions[bot]' | held "a workflow put approved on" false true
+{ ev 1 labeled approved owner; ev 2 unlabeled approved owner; ev 3 labeled approved 'github-actions[bot]'; } | held "the owner took approved off and a workflow put it back" false true
+{ ev 1 labeled approved 'github-actions[bot]'; ev 2 unlabeled approved 'github-actions[bot]'; ev 3 labeled approved owner; } | held "a workflow's approved, then the owner's" false false
+ev 1 labeled approved owner | held "approved with no owner to compare with" false true ''
+{ ev 1 labeled approved owner; ev 2 labeled needs-review someone; } | held "both labels, each by its own events" true false
+# A list that can't be read, or is not what GitHub sends, ends the run.
+c=$(new_case)
+STUB_FAIL=$events_url run_gather "$c" o/r 7
+want_fail_clean "held: the events can't be read" "$c"
+for odd in '{"not": "a list"}' '[1]'; do
+  c=$(new_case); printf '%s\n' "$odd" >"$c/events.json"
   run_gather "$c" o/r 7
-  want_fail_clean "held: a state whose needs_review is $odd" "$c"
-  check "held: a state whose needs_review is $odd says so" grep -q "^gather: the gate's last state, on abc123, doesn't say whether needs-review held" "$c/err"
+  want_fail_clean "held: events in the shape $odd" "$c"
 done
-c=$(new_case); seed_state "$c" abc123 "$(a_state null 'del(.needs_review)')"
-run_gather "$c" o/r 7
-want_fail_clean "held: a state with no needs_review" "$c"
+for odd in '[{"event": "labeled", "label": {"name": "needs-review"}, "actor": {"login": "a"}}]' \
+           '[{"id": 1, "event": "labeled", "label": {}, "actor": {"login": "a"}}]' '[{"id": 1, "event": "unlabeled", "label": {"name": "needs-review"}, "actor": {"login": 5}}]' \
+           '[{"id": "1", "event": "labeled", "label": {"name": "needs-review"}, "actor": null}]'; do
+  c=$(new_case); printf '%s\n' "$odd" >"$c/events.json"
+  run_gather "$c" o/r 7
+  want_fail_clean "held: events in the shape $odd" "$c"
+  check "held: events in the shape $odd: says so" grep -q "^gather: the events of PR #7 have an unexpected shape" "$c/err"
+done
+# A run a needs-review event started must find that label in the list. If GitHub's list is behind, the run stops.
+for act in labeled unlabeled; do
+  c=$(new_case)
+  GATE_EVENT_ACTION=$act GATE_EVENT_LABEL=needs-review GATE_EVENT_SENDER=owner GATE_REPO_OWNER=owner run_gather "$c" o/r 7
+  want_fail_clean "held: a $act event the list does not show yet" "$c"
+  check "held: a $act event the list does not show yet: says so" grep -q "^gather: GitHub's list of PR #7's events doesn't show the needs-review event that started this run" "$c/err"
+done
+c=$(new_case); ev 1 labeled needs-review someone | jq -s '.' >"$c/events.json"
+GATE_EVENT_ACTION=labeled GATE_EVENT_LABEL=needs-review run_gather "$c" o/r 7
+want_rc "held: a labeled event the list shows" "$c" 0
 
 # The sign-off record: the state in the app's verdict check on the PR's head, or on an earlier head.
 # checks last finds it. No comment is read.
@@ -1493,7 +1529,8 @@ run_gather "$c" o/r 7
 want_rc "gather reads the record from the app's check" "$c" 0
 check "gather reads the record from the app's check" jq -e --argjson r "$rec_old" '.signoff == $r' "$c/out"
 check "signoff: the head's check runs are read by name" grep -qxF "$checks_url" "$c/log"
-check_not "signoff: a state on the head needs no walk" grep -q 'pulls/7/commits\|graphql' "$c/log"
+# The head's state does not end the search: a head moved back to an earlier commit has an older state on it.
+check "signoff: the replaced commits and the PR's commits are asked too" bash -c 'grep -q "pulls/7/commits" "$1" && grep -qx "GET graphql" "$1"' _ "$c/log"
 check_not "gather reads no comment" grep -q 'issues/7/comments' "$c/log"
 check_not "signoff: a state on the head is not announced" grep -q 'earlier state found' "$c/err"
 
@@ -2060,7 +2097,44 @@ c=$(xcase); a_run 30 completed "$bot" "$(state 7 head)" | on_commit "$c" "$H"
 xrun "$c" last o/r 7 "$vname" "$bot" "$H" "$B"
 xrc "last finds the state on the head" "$c" 0
 xcheck "last finds the state on the head: the commit and the state" found_on "$c" "$H" head
-xcheck "last finds the state on the head: one commit read" test "$(listed "$c")" -eq 1
+# The head is not the end of the search. A head moved back to an earlier commit has that commit's older
+# state on it, and the newer one is on the commit the push replaced.
+c=$(xcase); a_run 10 completed "$bot" "$(state 7 old)" | on_commit "$c" "$H"; a_run 30 completed "$bot" "$(state 7 newer)" | on_commit "$c" "$B"
+xrun "$c" last o/r 7 "$vname" "$bot" "$H" "$B"
+xrc "last: a newer state on before beats an older one on the head" "$c" 0
+xcheck "last: a newer state on before beats an older one on the head: the commit" found_on "$c" "$B" newer
+c=$(xcase); pr_commits "$c" "$H"; force_pushes "$c" "$F1"
+a_run 10 completed "$bot" "$(state 7 old)" | on_commit "$c" "$H"; a_run 30 completed "$bot" "$(state 7 newer)" | on_commit "$c" "$F1"
+xrun "$c" last o/r 7 "$vname" "$bot" "$H"
+xrc "last: a newer state on a replaced commit beats an older one on the head" "$c" 0
+xcheck "last: a newer state on a replaced commit beats an older one on the head: the commit" found_on "$c" "$F1" newer
+c=$(xcase); pr_commits "$c" "$C3" "$H"
+a_run 10 completed "$bot" "$(state 7 old)" | on_commit "$c" "$H"; a_run 30 completed "$bot" "$(state 7 newer)" | on_commit "$c" "$C3"
+xrun "$c" last o/r 7 "$vname" "$bot" "$H"
+xrc "last: a newer state on an earlier commit of the PR beats an older one on the head" "$c" 0
+xcheck "last: a newer state on an earlier commit of the PR beats an older one on the head: the commit" found_on "$c" "$C3" newer
+# Two PRs can share a commit. Each one's newest state on it is its own.
+c=$(xcase); { a_run 30 completed "$bot" "$(state 7 ours)"; a_run 31 completed "$bot" "$(state 9 theirs)"; } | on_commit "$c" "$H"
+xrun "$c" last o/r 7 "$vname" "$bot" "$H"
+xrc "last: another PR's newer state on the same commit hides nothing" "$c" 0
+xcheck "last: another PR's newer state on the same commit hides nothing: ours" found_on "$c" "$H" ours
+c=$(xcase); { a_run 29 completed "$bot" "$(state 7 older)"; a_run 30 completed "$bot" "$(state 7 ours)"; a_run 31 completed "$bot" "$(state 9 theirs)"; } | on_commit "$c" "$H"
+xrun "$c" last o/r 7 "$vname" "$bot" "$H"
+xcheck "last: the newest of this PR's states on a commit" found_on "$c" "$H" ours
+# A text that is not JSON can't be told from this PR's state, so a newer one than this PR's ends the run.
+c=$(xcase); { a_run 20 completed "$bot" 'not json'; a_run 30 completed "$bot" "$(state 7 ours)"; } | on_commit "$c" "$H"
+xrun "$c" last o/r 7 "$vname" "$bot" "$H"
+xrc "last: an older text that is not JSON is passed over" "$c" 0
+c=$(xcase); { a_run 31 completed "$bot" 'not json'; a_run 30 completed "$bot" "$(state 7 ours)"; } | on_commit "$c" "$H"
+xrun "$c" last o/r 7 "$vname" "$bot" "$H"
+xrc "last: a newer text that is not JSON is an error" "$c" 2
+# The commits force-pushes replaced are read first, whatever the PR's length.
+c=$(xcase); pr_commits "$c" $(for i in $(seq 35); do printf '%040d ' "$i"; done) "$H"; force_pushes "$c" "$F1"
+a_run 20 completed "$bot" "$(state 7 pushed)" | on_commit "$c" "$F1"
+xrun "$c" last o/r 7 "$vname" "$bot" "$H"
+xrc "last: a replaced commit is read on a PR of more than 30 commits" "$c" 0
+xcheck "last: a replaced commit is read on a PR of more than 30 commits: the commit" found_on "$c" "$F1" pushed
+xcheck "last: a replaced commit is read on a PR of more than 30 commits: the head's, the replaced one and 30 more" test "$(listed "$c")" -eq 32
 c=$(xcase); a_run 30 completed "$bot" "$(state 7 before)" | on_commit "$c" "$B"
 xrun "$c" last o/r 7 "$vname" "$bot" "$H" "$B"
 xrc "last falls back to before" "$c" 0
