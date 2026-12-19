@@ -118,7 +118,7 @@ When the user hands off the rest of a directed task ("keep going", "finish the r
 
 ### From branch to merged PR
 
-1. Branch from `origin/dev` after `git fetch origin`. Before making a worktree, confirm `.claude/` is gitignored.
+1. Branch from `origin/dev` after `git fetch origin`. Before making a worktree, confirm `.claude/worktrees/` is gitignored.
 2. Run the commands the repo's CI workflow runs until they all pass locally.
 3. Push the branch and run `gh pr create --base dev`. The title uses the commit format. The body says what changed, how it was verified, and the preview link if the host posts one. Add one line `Decided with the owner: <decision>` for each lasting decision the user actually made in chat, so the review agent doesn't argue it again. After those lines, the body ends with `## Verification` (what was run, what it showed, and a `Level:` line naming `unit`, `simulation`, `hardware`, `manual` or `ci`) and `## How to undo`. Add `--label needs-review` when the change is risky.
 4. Run `gh pr checks <n> --watch --required`, then read every review comment, inline threads included. Fix each one or reply with a reason, then resolve the thread. Push and repeat, two rounds at most. If serious findings survive round two, add `needs-review` and stop. If a review run errors out, rerun it once. If it errors again, add `needs-review` and stop. A `risk-gate` or review check that is red only because the PR waits on the user is the hold, and the PR is done. A `risk-gate` check that is red because the proof is missing is the agent's to fix in the PR body. A repo whose rulesets aren't set up yet has no required checks, so run plain `gh pr checks <n> --watch` there.
