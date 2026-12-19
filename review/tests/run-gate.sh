@@ -19,7 +19,7 @@ defaults='{"base": "dev", "default_branch": "main", "automerge": "on", "labels":
   "body": "## Verification\nRan the tests.\nLevel: unit\n\n## How to undo\nRevert the commit.\n",
   "files": [{"path": "src/a.ts", "previous_path": null, "status": "modified", "additions": 10, "deletions": 2, "sha": "a1"}],
   "files_complete": true, "modes_complete": true, "risk_paths": [],
-  "classifier": {"answer": "no", "reason": "ordinary change"}, "signoff": null, "fresh_allowed": false, "held": false, "unheld": false, "same_head": []}'
+  "classifier": {"answer": "no", "lasting": "no", "reason": "ordinary change"}, "signoff": null, "fresh_allowed": false, "held": false, "unheld": false, "same_head": []}'
 
 fail=0; n=0
 while IFS= read -r line; do
@@ -124,15 +124,20 @@ while IFS='|' read -r input want; do
   got=$(printf '%s' "$input" | jq -L "$kdir" -c 'include "common"; classifier_answer' 2>/dev/null || true)
   [[ $got == "$want" ]] || kbad "classifier_answer of $input gave '$got', want '$want'"
 done <<'CASES'
-{"answer":"no","reason":"r"}|{"answer":"no","reason":"r"}
-{"answer":"yes","reason":""}|{"answer":"yes","reason":""}
-{"answer":"unsure","reason":"r","extra":1}|{"answer":"unsure","reason":"r"}
-{"answer":"maybe","reason":"r"}|
-{"answer":"No","reason":"r"}|
-{"answer":"no"}|
-{"answer":"no","reason":null}|
-{"answer":"no","reason":["r"]}|
-{"answer":["no"],"reason":"r"}|
+{"answer":"no","lasting":"no","reason":"r"}|{"answer":"no","lasting":"no","reason":"r"}
+{"answer":"yes","lasting":"yes","reason":""}|{"answer":"yes","lasting":"yes","reason":""}
+{"answer":"unsure","lasting":"unsure","reason":"r","extra":1}|{"answer":"unsure","lasting":"unsure","reason":"r"}
+{"answer":"maybe","lasting":"no","reason":"r"}|
+{"answer":"No","lasting":"no","reason":"r"}|
+{"answer":"no","lasting":"no"}|
+{"answer":"no","lasting":"no","reason":null}|
+{"answer":"no","lasting":"no","reason":["r"]}|
+{"answer":["no"],"lasting":"no","reason":"r"}|
+{"answer":"no","reason":"r"}|
+{"answer":"no","lasting":"maybe","reason":"r"}|
+{"answer":"no","lasting":"Yes","reason":"r"}|
+{"answer":"no","lasting":null,"reason":"r"}|
+{"answer":"no","lasting":["no"],"reason":"r"}|
 ["no"]|
 "no"|
 null|
@@ -232,6 +237,10 @@ dhas "signed off, flagged by the classifier: a hostile reason is plain and inert
   "- [#10](https://github.com/o/r/pull/10) \`j\`: you signed off at \`abcdef0\`. It was flagged because the classifier judged it sensitive (see @${zwsp}bob [x] (http:${zwsp}//e) &lt;!-- y --> 'z)."
 dhas "signed off, flagged by the classifier, an old marker with no reason text" "[$(pr_signed '[{"code": "sensitive", "detail": "the classifier flagged the PR"}]')]" '[]' \
   '- [#10](https://github.com/o/r/pull/10) `j`: you signed off at `abcdef0`. It was flagged because the classifier judged it sensitive.'
+dhas "signed off, flagged for a lasting decision: its reason is shown as plain text" "[$(pr_signed '[{"code": "lasting-decision", "detail": "the classifier found a lasting decision in the PR", "why": "Moves the job queue to Kafka."}]')]" '[]' \
+  '- [#10](https://github.com/o/r/pull/10) `j`: you signed off at `abcdef0`. It was flagged because the classifier found a lasting decision in it (Moves the job queue to Kafka).'
+dhas "signed off, a lasting decision carried over, with no reason text" "[$(pr_signed '[{"code": "lasting-decision", "detail": "carried over from the earlier sign-off"}]')]" '[]' \
+  '- [#10](https://github.com/o/r/pull/10) `j`: you signed off at `abcdef0`. It was flagged because the classifier found a lasting decision in it.'
 dhas "signed off, three reasons" "[$(pr_signed '[{"code": "path", "detail": "touches a"}, {"code": "needs-review", "detail": "labelled needs-review"}, {"code": "default-branch", "detail": "targets main"}]')]" '[]' \
   '- [#10](https://github.com/o/r/pull/10) `j`: you signed off at `abcdef0`. It was flagged because it changes protected files (`a`), it carries the `needs-review` label and it targets the default branch (`main`).'
 dhas "signed off, a symlink and a submodule pointer" "[$(pr_signed '[{"code": "path", "detail": "adds or changes a symlink: docs/link.md"}, {"code": "path", "detail": "changes a submodule pointer: lib/dep"}]')]" '[]' \
@@ -696,6 +705,32 @@ check "words: a symlink added after the sign-off" grep -qxF -- '- It changes pro
 check "words: a submodule pointer changed after the sign-off" grep -qxF -- '- It changes a submodule pointer: `lib/dep`. Your sign-off was dropped because a submodule pointer changed after you signed off: `lib/dep`.' "$tmp/body-modes-dropped.md"
 check "words: the mode reasons read as plain text" plain_ok "$tmp/body-modes.md"
 check "words: the dropped mode reasons read as plain text" plain_ok "$tmp/body-modes-dropped.md"
+mk_outcome lasting '{tier: "owner", pass: false, signoff: "none", record: null, classify_paths: ["infra/queue.tf"], needs_review: false, labels: {add: ["awaiting-owner"], remove: []},
+  reasons: [{code: "lasting-decision", detail: "the classifier found a lasting decision in the PR", why: "Moves the job queue from SQS to Kafka in `infra/queue.tf`."}]}'
+mk_outcome lasting-both '{tier: "owner", pass: false, signoff: "none", record: null, classify_paths: ["src/pay.ts"], needs_review: false, labels: {add: ["awaiting-owner"], remove: []},
+  reasons: [{code: "sensitive", detail: "the classifier flagged the PR", why: "Adds a second payment provider."}, {code: "lasting-decision", detail: "the classifier found a lasting decision in the PR"}]}'
+mk_outcome lasting-dropped '{tier: "owner", pass: false, signoff: "dropped", record: null, classify_paths: ["src/b.ts"], needs_review: false, labels: {add: ["awaiting-owner"], remove: ["approved"]},
+  reasons: [{code: "path", detail: "touches .github/x"},
+            {code: "lasting-decision", detail: "sign-off dropped: the classifier found a lasting decision in the files changed since sign-off: src/b.ts", why: "Swaps the database driver."}]}'
+mk_outcome lasting-cause '{tier: "owner", pass: false, signoff: "dropped", record: null, classify_paths: ["src/b.ts"], needs_review: false, labels: {add: ["awaiting-owner"], remove: ["approved"]},
+  reasons: [{code: "lasting-decision", detail: "the classifier found a lasting decision in the PR; sign-off dropped: the classifier found a lasting decision in the files changed since sign-off: src/b.ts"}]}'
+mk_outcome lasting-carried '{tier: "owner", pass: true, signoff: "stands", record: {files: {}, reasons: ["lasting-decision"]}, classify_paths: null, needs_review: false, labels: {add: [], remove: ["awaiting-owner"]},
+  reasons: [{code: "lasting-decision", detail: "carried over from the earlier sign-off"}]}'
+for k in lasting lasting-both lasting-dropped lasting-cause lasting-carried; do render_k "$k"; done
+check "words: a lasting decision, with the classifier's reason under it" bash -c '[[ $(<"$1") == *"$2"* ]]' _ "$tmp/body-lasting.md" "- The classifier found a lasting decision in the change. The classifier's reason:
+  > Moves the job queue from SQS to Kafka in \`infra/queue.tf\`."
+check "words: sensitive and lasting, the reason is quoted once, under the first" bash -c '[[ $(<"$1") == *"$2"* ]]' _ "$tmp/body-lasting-both.md" "- The classifier judged the change sensitive. The classifier's reason:
+  > Adds a second payment provider.
+- The classifier found a lasting decision in the change.
+"
+check "words: sensitive and lasting, one quoted line" test "$(grep -c '^  > ' "$tmp/body-lasting-both.md")" -eq 1
+check "words: a lasting decision in the files changed since the sign-off" bash -c '[[ $(<"$1") == *"$2"* ]]' _ "$tmp/body-lasting-dropped.md" "- The classifier found a lasting decision in the files changed since your sign-off. The classifier's reason:
+  > Swaps the database driver."
+check "words: a lasting decision as the cause of a dropped sign-off" grep -qxF -- '- The classifier found a lasting decision in the change. Your sign-off was dropped because the classifier found a lasting decision in the files changed after you signed off.' "$tmp/body-lasting-cause.md"
+check "words: a lasting decision carried over from an earlier sign-off" grep -qxF -- '- The classifier found a lasting decision at your earlier sign-off, and that still applies.' "$tmp/body-lasting-carried.md"
+for k in lasting lasting-both lasting-dropped lasting-cause lasting-carried; do
+  check "words: the lasting reasons read as plain text, $k" plain_ok "$tmp/body-$k.md"
+done
 mk_outcome held '{tier: "owner", pass: false, signoff: "none", record: null, classify_paths: null, needs_review: true, labels: {add: ["awaiting-owner"], remove: []},
   reasons: [{code: "needs-review", detail: "needs-review was taken off, and the gate saw no removal by the owner"}]}'
 render_k held
@@ -781,7 +816,7 @@ for k in other-base shared-head shared-heads other-base-dropped; do render_k "$k
 for k in flagged dropped fresh auto stands proof proof-dropped sensitive sensitive-old long-why stored-why ugly-why three-why imitate-why why-cause exact-why spaced-why mark-why why-mix many odd dropped-causes unrecorded left auto-dropped auto-fresh auto-stands waiting-stands carried; do render_k "$k"; done
 
 # The six shapes, each on its first sentence.
-check "shape enforce, nothing flagged: first sentence" first_is "$tmp/body-auto.md" 'This PR can merge without your sign-off. No rule flagged it, and the classifier found nothing sensitive.'
+check "shape enforce, nothing flagged: first sentence" first_is "$tmp/body-auto.md" 'This PR can merge without your sign-off. No rule flagged it, and the classifier found nothing sensitive and no lasting decision.'
 check "shape enforce, flagged and never signed off: first sentence" first_is "$tmp/body-flagged.md" 'This PR waits for your sign-off. Here is what flagged it:'
 check "shape enforce, an earlier sign-off was dropped: first sentence" first_is "$tmp/body-dropped.md" 'This PR waits for a new sign-off, because your earlier one no longer covers it. Here is what flagged it:'
 check "shape enforce, signed off just now: first sentence" first_is "$tmp/body-fresh.md" 'You signed off on this PR, so it can merge. Here is what flagged it:'
@@ -789,7 +824,7 @@ check "shape enforce, an earlier sign-off still holds: first sentence" first_is 
 check "shape enforce, proof missing: first sentence" first_is "$tmp/body-proof.md" "This PR can't merge yet, because its description is missing proof:"
 
 # The whole comment, for each shape.
-check "body enforce, nothing flagged" body_is "$tmp/body-auto.md" 'This PR can merge without your sign-off. No rule flagged it, and the classifier found nothing sensitive.'
+check "body enforce, nothing flagged" body_is "$tmp/body-auto.md" 'This PR can merge without your sign-off. No rule flagged it, and the classifier found nothing sensitive and no lasting decision.'
 check "body enforce, flagged and never signed off" body_is "$tmp/body-flagged.md" 'This PR waits for your sign-off. Here is what flagged it:
 
 - It changes protected files: `.github/workflows/ci.yml`.
@@ -888,13 +923,13 @@ check "body a signed file left the PR: said once" body_is "$tmp/body-left.md" "T
 - It is over the size limit of 100 files or 2,000 changed lines: \`101 files, 5 changed lines, lockfiles not counted\`.
 
 To sign off again, type \`/signoff-agent-pr 7\` in Claude Code, or add the \`approved\` label on GitHub."
-check "body nothing flagged, the label did not count" body_is "$tmp/body-auto-dropped.md" 'This PR can merge without your sign-off. No rule flagged it, and the classifier found nothing sensitive.
+check "body nothing flagged, the label did not count" body_is "$tmp/body-auto-dropped.md" 'This PR can merge without your sign-off. No rule flagged it, and the classifier found nothing sensitive and no lasting decision.
 
 The `approved` label did not count as a sign-off, and the gate removed it.'
-check "body nothing flagged, signed off anyway" body_is "$tmp/body-auto-fresh.md" 'This PR can merge without your sign-off. No rule flagged it, and the classifier found nothing sensitive.
+check "body nothing flagged, signed off anyway" body_is "$tmp/body-auto-fresh.md" 'This PR can merge without your sign-off. No rule flagged it, and the classifier found nothing sensitive and no lasting decision.
 
 You also signed off, but nothing here needed it.'
-check "body nothing flagged, an earlier sign-off" body_is "$tmp/body-auto-stands.md" 'This PR can merge without your sign-off. No rule flagged it, and the classifier found nothing sensitive.
+check "body nothing flagged, an earlier sign-off" body_is "$tmp/body-auto-stands.md" 'This PR can merge without your sign-off. No rule flagged it, and the classifier found nothing sensitive and no lasting decision.
 
 Your earlier sign-off still stands, but nothing here needs it.'
 check "body flagged but the sign-off can't count yet" first_is "$tmp/body-waiting-stands.md" 'This PR waits for your sign-off. Here is what flagged it:'
@@ -979,7 +1014,7 @@ check "classifier reason: that marker line has one -->, at its end" test "$(head
 # The prompt asks for at most three sentences and 600 characters, in the five lines below, and no longer for one.
 prompt_lines="Give the reason in at most three sentences and 600 characters, for a reviewer who has not opened the diff:
 1. Name the file and say what the change does there.
-2. Say which item of the list above it falls under, or that it falls under none.
+2. Say which items of the two lists it falls under, or that it falls under none.
 3. Say what you could not see or are not sure of. Leave this sentence out when there is nothing.
 Use plain words and the real names from the diff. No headings, lists, links or quotes of long code."
 check "classifier prompt: holds the five new lines together" bash -c '[[ $(<"$1") == *"$2"* ]]' _ "$gdir/classify-prompt.md" "$prompt_lines"
@@ -989,6 +1024,24 @@ check "classifier prompt: the line on judging by the diff comes right after the 
   'Answer "yes" if it does, "no" if it clearly does not, and "unsure" if you cannot tell.' \
   'Judge by what the diff shows. Something you could not see goes in the reason; when what you can see touches an item, the answer is "yes".'
 check "classifier schema: the reason is at most 600 characters" jq -e '.properties.reason == {type: "string", maxLength: 600}' "$gdir/classify-schema.json"
+# It asks two questions, the sensitive one and then the lasting-decision one, and each has its own field.
+check "classifier prompt: the first line asks for two answers" test "$(head -n 1 "$gdir/classify-prompt.md")" = 'You are classifying a code change. Answer two questions.'
+check "classifier prompt: the first question opens its list" grep -qxF 'First: is this change sensitive? A change is sensitive if it touches any of these:' "$gdir/classify-prompt.md"
+check "classifier prompt: the first answer's field is named right after the line on judging by the diff" bash -c '[[ $(grep -A 1 "^Judge by what the diff shows\." "$1" | sed -n 2p) == "$2" ]]' _ "$gdir/classify-prompt.md" \
+  'Put that answer in "answer".'
+lasting_lines='Second: does this change make a lasting decision? It does if it does any of these:
+- chooses or switches a service, a provider, a framework, a database or a major dependency
+- redesigns the site or the app as a whole
+- decides how a system is built, or restructures one
+The test is whether undoing it later would take real rework.
+Put that answer in "lasting": "yes", "no", or "unsure" if you cannot tell.'
+check "classifier prompt: holds the second question's six lines together" bash -c '[[ $(<"$1") == *"$2"* ]]' _ "$gdir/classify-prompt.md" "$lasting_lines"
+check "classifier prompt: the second question sits between the first answer and the reason" bash -c '
+  a=$(grep -n "^Put that answer in \"answer\"\.$" "$1" | cut -d: -f1); b=$(grep -n "^Second: " "$1" | cut -d: -f1); c=$(grep -n "^Give the reason " "$1" | cut -d: -f1)
+  [[ -n $a && -n $b && -n $c ]] && (( a < b && b < c ))' _ "$gdir/classify-prompt.md"
+check "the schema requires lasting" jq -e '.required == ["answer", "lasting", "reason"]' "$gdir/classify-schema.json"
+check "classifier schema: lasting is yes, no or unsure" jq -e '.properties.lasting == {enum: ["yes", "no", "unsure"]}' "$gdir/classify-schema.json"
+check "classifier schema: nothing but the three fields" jq -e '.additionalProperties == false and (.properties | keys) == ["answer", "lasting", "reason"]' "$gdir/classify-schema.json"
 
 # Plain words: no dashes, semicolons outside a code span, headings, bold or old internal words, in any shape.
 for k in auto flagged dropped fresh stands proof proof-dropped other-base shared-head shared-heads other-base-dropped sensitive sensitive-old long-why stored-why ugly-why three-why imitate-why why-cause exact-why spaced-why mark-why why-mix many odd dropped-causes unrecorded left auto-dropped auto-fresh auto-stands waiting-stands carried ro-flagged ro-auto ro-proof ro-fresh ro-error; do
@@ -1011,24 +1064,30 @@ while IFS='|' read -r name patch; do
   check "reason text: $name, the outcome is the same apart from the text" same_but_text "$name"
   check "reason text: $name, the record has codes and fingerprints and no reason text" bash -c '! jq -c ".record" "$1" | grep -q "Reason one"' _ "$tmp/dec-$name-a.json"
 done <<CASES
-yes|{"classifier": {"answer": "yes"}}
-unsure|{"classifier": {"answer": "unsure"}}
+yes|{"classifier": {"answer": "yes", "lasting": "no"}}
+unsure|{"classifier": {"answer": "unsure", "lasting": "no"}}
 error|{"classifier": {"answer": "error"}}
-no|{"classifier": {"answer": "no"}}
-fresh-signoff|{"labels": ["approved"], "fresh_allowed": true, "classifier": {"answer": "yes"}}
-dropped-by-classifier|{"files": $two_files, "labels": ["approved"], "signoff": {"files": {"src/a.ts": "a1 modified -"}, "reasons": []}, "classifier": {"answer": "yes"}}
+no|{"classifier": {"answer": "no", "lasting": "no"}}
+lasting|{"classifier": {"answer": "no", "lasting": "yes"}}
+both|{"classifier": {"answer": "yes", "lasting": "yes"}}
+fresh-signoff|{"labels": ["approved"], "fresh_allowed": true, "classifier": {"answer": "yes", "lasting": "no"}}
+dropped-by-classifier|{"files": $two_files, "labels": ["approved"], "signoff": {"files": {"src/a.ts": "a1 modified -"}, "reasons": []}, "classifier": {"answer": "yes", "lasting": "no"}}
+dropped-by-lasting|{"files": $two_files, "labels": ["approved"], "signoff": {"files": {"src/a.ts": "a1 modified -"}, "reasons": []}, "classifier": {"answer": "no", "lasting": "yes"}}
 CASES
 check "reason text: a yes carries the reason as display text" jq -e '.reasons == [{code: "sensitive", detail: "the classifier flagged the PR", why: "Reason one."}]' "$tmp/dec-yes-a.json"
 check "reason text: an unsure carries it too" jq -e '.reasons[0].code == "classifier-failed" and .reasons[0].why == "Reason one."' "$tmp/dec-unsure-a.json"
 check "reason text: a fresh sign-off still records only the code" jq -e '.record.reasons == ["sensitive"] and .signoff == "fresh" and .pass == true' "$tmp/dec-fresh-signoff-a.json"
 check "reason text: dropped by the classifier, the cause carries it" jq -e '.signoff == "dropped" and (.reasons | map(select(.code == "sensitive") | .why) == ["Reason one."])' "$tmp/dec-dropped-by-classifier-a.json"
+check "reason text: a lasting decision carries the reason as display text" jq -e '.reasons == [{code: "lasting-decision", detail: "the classifier found a lasting decision in the PR", why: "Reason one."}]' "$tmp/dec-lasting-a.json"
+check "reason text: sensitive and lasting, the text is on the first reason only" jq -e '.reasons == [{code: "sensitive", detail: "the classifier flagged the PR", why: "Reason one."}, {code: "lasting-decision", detail: "the classifier found a lasting decision in the PR"}]' "$tmp/dec-both-a.json"
+check "reason text: dropped by a lasting decision, the cause carries it" jq -e '.signoff == "dropped" and (.reasons | map(select(.code == "lasting-decision") | .why) == ["Reason one."])' "$tmp/dec-dropped-by-lasting-a.json"
 check "reason text: a no leaves no reasons" jq -e '.reasons == [] and .tier == "auto"' "$tmp/dec-no-a.json"
-dec long '{"classifier": {"answer": "yes"}}' "$(printf 'y%.0s' $(seq 1 700))" || true
+dec long '{"classifier": {"answer": "yes", "lasting": "no"}}' "$(printf 'y%.0s' $(seq 1 700))" || true
 check "reason text: a reason of 700 characters comes out as its first 600 and ..." jq -e '.reasons[0].why == (("y" * 600) + "...")' "$tmp/dec-long.json"
-dec exact '{"classifier": {"answer": "yes"}}' "$(printf 'y%.0s' $(seq 1 600))" || true
+dec exact '{"classifier": {"answer": "yes", "lasting": "no"}}' "$(printf 'y%.0s' $(seq 1 600))" || true
 check "reason text: a reason of 600 characters comes out unchanged" jq -e '.reasons[0].why == ("y" * 600)' "$tmp/dec-exact.json"
 for odd_reason in 'null' '""' '5'; do
-  jq -n --argjson d "$defaults" --argjson r "$odd_reason" '$d | .classifier = {answer: "yes", reason: $r}' >"$tmp/dec-facts.json"
+  jq -n --argjson d "$defaults" --argjson r "$odd_reason" '$d | .classifier = {answer: "yes", lasting: "no", reason: $r}' >"$tmp/dec-facts.json"
   check "reason text: a reason of $odd_reason adds no text and changes nothing" bash -c '"$1" "$2" | jq -e ".tier == \"owner\" and .reasons == [{code: \"sensitive\", detail: \"the classifier flagged the PR\"}]"' _ "$gate" "$tmp/dec-facts.json"
 done
 

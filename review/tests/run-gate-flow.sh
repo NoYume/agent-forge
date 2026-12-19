@@ -154,7 +154,7 @@ run_classify() {
   env STUB_DIR="$c" STUB_TOKEN="$tok" GATE_CLAUDE="$stub" CLAUDE_CODE_OAUTH_TOKEN="$tok" "$@" \
     "$classify" "$input" "$model" >"$c/out" 2>"$c/err" || rc=$?
 }
-one_object() { jq -e -s 'length == 1 and (.[0] | type == "object" and (keys == ["answer", "reason"]))' "$1/out"; }
+one_object() { jq -e -s 'length == 1 and (.[0] | type == "object" and (keys == ["answer", "lasting", "reason"]))' "$1/out"; }
 answer_is() { jq -e -s --arg a "$2" '.[0].answer == $a' "$1/out"; }
 
 # --- classify: one model call, one JSON object, exit 0 whatever happens.
@@ -162,7 +162,7 @@ c=$(new_case)
 printf '%s\n' '### modified src/app.ts' '@@ -1 +1 @@' '-old' '+new' >"$c/input.md"
 STUB_CLAUDE=no run_classify "$c" "$c/input.md" test-model
 want_rc "classify: a normal call" "$c" 0
-check "classify: prints exactly the answer and a reason" jq -e -s '. == [{answer: "no", reason: "stub says no"}]' "$c/out"
+check "classify: prints exactly the answer and a reason" jq -e -s '. == [{answer: "no", lasting: "no", reason: "stub says no"}]' "$c/out"
 check "classify: the model was called once" test "$(claude_calls "$c")" -eq 1
 check "classify: the prompt file, then the input" bash -c '
   { cat "$1"; cat "$2"; } | cmp -s - "$3"' _ "$GATE/classify-prompt.md" "$c/input.md" "$c/claude.in"
@@ -273,7 +273,7 @@ fakes() { # fakes <dir> <name>...: stand-ins that log who they are and answer "n
   local d=$1; shift; mkdir -p "$d"
   for f in "$@"; do
     printf '%s\n' '#!/usr/bin/env bash' "printf '%s %s\\n' \"$f\" \"\$*\" >>\"\$STUB_DIR/who\"" 'cat >/dev/null' \
-      "echo '{\"is_error\": false, \"structured_output\": {\"answer\": \"no\", \"reason\": \"fake\"}}'" >"$d/$f"
+      "echo '{\"is_error\": false, \"structured_output\": {\"answer\": \"no\", \"lasting\": \"no\", \"reason\": \"fake\"}}'" >"$d/$f"
     chmod +x "$d/$f"
   done
 }
@@ -351,7 +351,7 @@ check "happy path: every call but a label's carries the run's token" bash -c '
 check "happy path: the model was asked once" test "$(claude_calls "$c")" -eq 1
 check "happy path: the model saw all three files, in order" bash -c '
   grep "^### " "$1" | paste -sd"|" - | grep -qx "### modified src/app.ts|### added public/logo.png|### renamed src/new.ts"' _ "$c/claude.in"
-check "happy path: the model's input starts with the prompt" bash -c 'head -n 1 "$1/claude.in" | grep -qx "You are classifying a code change. Answer one question: is this change sensitive?"' _ "$c"
+check "happy path: the model's input starts with the prompt" bash -c 'head -n 1 "$1/claude.in" | grep -qx "You are classifying a code change. Answer two questions."' _ "$c"
 check "happy path: the model call used the token" test -f "$c/claude.calls"
 
 # The tree is read by prepare, once. A tree GitHub cut short hides symlinks and submodule pointers, so the
@@ -572,6 +572,16 @@ for a in no yes unsure maybe garbage nostruct iserror exit1; do
   fi
   check "enforce, classifier $a: the model was called once" test "$(claude_calls "$c")" -eq 1
 done
+# The second question. A lasting decision holds the PR by itself, with its own sentence and its own code.
+c=$(new_case); plain_pr "$c"
+STUB_CLAUDE=lasting run_flow "$c"
+want_rc "enforce, classifier lasting" "$c" 1
+check "enforce, classifier lasting: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
+check "enforce, classifier lasting: the comment says so and quotes the reason" has_reason "$c" "The classifier found a lasting decision in the change." "stub says lasting."
+check_not "enforce, classifier lasting: the comment does not call the change sensitive" grep -qF 'sensitive' <(comment_text "$c")
+check "enforce, classifier lasting: the state has lasting-decision" jq -e '[.reasons[].code] == ["lasting-decision"]' <(state_of "$c")
+check "enforce, classifier lasting: the verdict is a failure" verdict_is "$c" failure
+check "enforce, classifier lasting: the model was called once" test "$(claude_calls "$c")" -eq 1
 
 # A diff over 200,000 characters is never sent: flagged, model not called.
 c=$(new_case); plain_pr "$c"
@@ -727,7 +737,7 @@ seen_flow() {
   check "enforce, $name: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
   check_not "enforce, $name: nothing the model said is in an output" grep -rqF LEAKME "$c/out" "$c/err" "$c/gate-copy/answer.seen"
 }
-good_out='{"answer":"no","reason":"LEAKME"}'
+good_out='{"answer":"no","lasting":"no","reason":"LEAKME"}'
 # The step ended any way but success: whatever it printed is ignored.
 ACT_OUTCOME=failure ACT_OUTPUT=$good_out seen_flow "step outcome failure" "$nostep"
 ACT_OUTCOME=cancelled ACT_OUTPUT=$good_out seen_flow "step outcome cancelled" "$nostep"
@@ -737,12 +747,15 @@ ACT_OUTCOME=Success ACT_OUTPUT=$good_out seen_flow "step outcome Success is not 
 ACT_OUTCOME='success ' ACT_OUTPUT=$good_out seen_flow "step outcome 'success ' is not success" "$nostep"
 # The step succeeded, but what it gave is not one usable answer.
 ACT_OUTCOME=success ACT_OUTPUT= seen_flow "success, empty output" "$noanswer"
-ACT_OUTCOME=success ACT_OUTPUT='{"answer":"no","reason":"LEAKME"} {"answer":"no","reason":"LEAKME"}' seen_flow "success, two JSON documents" "$noanswer"
-ACT_OUTCOME=success ACT_OUTPUT='{"answer":"no","reason":"LEAKME"} junk' seen_flow "success, an answer then junk" "$noanswer"
-ACT_OUTCOME=success ACT_OUTPUT='{"answer":"maybe","reason":"LEAKME"}' seen_flow "success, an answer outside the three" "$noanswer"
-ACT_OUTCOME=success ACT_OUTPUT='{"answer":"No","reason":"LEAKME"}' seen_flow "success, an answer in the wrong case" "$noanswer"
-ACT_OUTCOME=success ACT_OUTPUT='{"answer":"no","reason":["LEAKME"]}' seen_flow "success, a reason that is not a string" "$noanswer"
-ACT_OUTCOME=success ACT_OUTPUT='{"answer":"no"}' seen_flow "success, no reason" "$noanswer"
+ACT_OUTCOME=success ACT_OUTPUT='{"answer":"no","lasting":"no","reason":"LEAKME"} {"answer":"no","lasting":"no","reason":"LEAKME"}' seen_flow "success, two JSON documents" "$noanswer"
+ACT_OUTCOME=success ACT_OUTPUT='{"answer":"no","lasting":"no","reason":"LEAKME"} junk' seen_flow "success, an answer then junk" "$noanswer"
+ACT_OUTCOME=success ACT_OUTPUT='{"answer":"maybe","lasting":"no","reason":"LEAKME"}' seen_flow "success, an answer outside the three" "$noanswer"
+ACT_OUTCOME=success ACT_OUTPUT='{"answer":"No","lasting":"no","reason":"LEAKME"}' seen_flow "success, an answer in the wrong case" "$noanswer"
+ACT_OUTCOME=success ACT_OUTPUT='{"answer":"no","lasting":"no","reason":["LEAKME"]}' seen_flow "success, a reason that is not a string" "$noanswer"
+ACT_OUTCOME=success ACT_OUTPUT='{"answer":"no","lasting":"no"}' seen_flow "success, no reason" "$noanswer"
+ACT_OUTCOME=success ACT_OUTPUT='{"answer":"no","reason":"LEAKME"}' seen_flow "success, no lasting answer" "$noanswer"
+ACT_OUTCOME=success ACT_OUTPUT='{"answer":"no","lasting":"maybe","reason":"LEAKME"}' seen_flow "success, a lasting answer outside the three" "$noanswer"
+ACT_OUTCOME=success ACT_OUTPUT='{"answer":"no","lasting":["LEAKME"],"reason":"r"}' seen_flow "success, a lasting answer that is not a string" "$noanswer"
 ACT_OUTCOME=success ACT_OUTPUT='["LEAKME"]' seen_flow "success, a list" "$noanswer"
 ACT_OUTCOME=success ACT_OUTPUT='"LEAKME"' seen_flow "success, a string" "$noanswer"
 ACT_OUTCOME=success ACT_OUTPUT='LEAKME is not json' seen_flow "success, text that is not JSON" "$noanswer"
@@ -770,10 +783,10 @@ check "common.jq defines ran_without_tools" grep -qx 'def ran_without_tools:' "$
 # A usable answer, from a log that shows no tools or only StructuredOutput, is used as it is.
 good_run() { # good_run <name> <answer> <log kind> <enforce rc>
   c=$(new_case); plain_pr "$c"; broken "$c" gather-spy
-  flow_script=$c/gate-copy/run ACT_OUTCOME=success ACT_OUTPUT="{\"answer\":\"$2\",\"reason\":\"because\",\"extra\":1}" ACT_LOG=$3 \
+  flow_script=$c/gate-copy/run ACT_OUTCOME=success ACT_OUTPUT="{\"answer\":\"$2\",\"lasting\":\"no\",\"reason\":\"because\",\"extra\":1}" ACT_LOG=$3 \
     run_flow "$c"
   want_rc "enforce, answer $2, log $3" "$c" "$4"
-  check "enforce, answer $2, log $3: the answer is the model's, without the extra key" jq -e --arg a "$2" '. == {answer: $a, reason: "because"}' "$c/gate-copy/answer.seen"
+  check "enforce, answer $2, log $3: the answer is the model's, without the extra key" jq -e --arg a "$2" '. == {answer: $a, lasting: "no", reason: "because"}' "$c/gate-copy/answer.seen"
   if [[ $2 == no ]]; then
     check "enforce, answer $2, log $3: auto, nothing flagged" grep -q '^This PR can merge without your sign-off\.' <(comment_text "$c")
     check_not "enforce, answer $2, log $3: no label is added" grep -qx 'POST repos/o/r/issues/7/labels' "$c/log"
@@ -797,7 +810,7 @@ done
 
 # The step is skipped, or its output is ignored, whenever prepare did not ask for it. A "no" in the
 # environment anyway changes nothing.
-ignored_no='{"answer":"no","reason":"LEAKME"}'
+ignored_no='{"answer":"no","lasting":"no","reason":"LEAKME"}'
 # A PR a fixed rule already flagged: the classifier is not needed.
 c=$(new_case)
 ACT_OUTCOME=success ACT_OUTPUT=$ignored_no ACT_LOG=good run_flow "$c"
@@ -903,7 +916,7 @@ want_rc "enforce, the model's folder is a symlink" "$c" 2
 # Either way, the state is unreadable: finish exits 2 and applies nothing.
 for asked in '' false TRUE yes 1 ' true'; do
   c=$(new_case); plain_pr "$c"
-  ACT_ASKED=$asked ACT_OUTCOME=success ACT_OUTPUT='{"answer":"no","reason":"r"}' ACT_LOG=good run_flow "$c"
+  ACT_ASKED=$asked ACT_OUTCOME=success ACT_OUTPUT='{"answer":"no","lasting":"no","reason":"r"}' ACT_LOG=good run_flow "$c"
   want_rc "enforce, state action but asked '$asked'" "$c" 2
   check_not "enforce, state action but asked '$asked': no label or comment written" wrote_pr "$c"
   check "enforce, state action but asked '$asked': the verdict check is completed as a failure" check_failed "$c"
@@ -912,7 +925,7 @@ done
 for kind in none stored; do
   c=$(new_case); m=()
   if [[ $kind == stored ]]; then plain_pr "$c"; m+=(AGENT_GATE_MODEL='bad model'); fi
-  ACT_ASKED=true ACT_OUTCOME=success ACT_OUTPUT='{"answer":"no","reason":"r"}' ACT_LOG=good run_flow "$c" ${m[@]+"${m[@]}"}
+  ACT_ASKED=true ACT_OUTCOME=success ACT_OUTPUT='{"answer":"no","lasting":"no","reason":"r"}' ACT_LOG=good run_flow "$c" ${m[@]+"${m[@]}"}
   want_rc "enforce, state $kind but asked true" "$c" 2
   check_not "enforce, state $kind but asked true: no label or comment written" wrote_pr "$c"
   check "enforce, state $kind but asked true: the verdict check is completed as a failure" check_failed "$c"
@@ -1246,7 +1259,7 @@ rp_run CLAUDE_CODE_OAUTH_TOKEN="$tok" STUB_CLAUDE=no
 want_rc "replay with the classifier" "$rp" 0
 check "replay: the usage text says it does not see file modes" bash -c '"$1" --help | grep -q "does not see file modes"' _ "$replay"
 check "replay: the row shows the model's answer" grep -q '^| #7 | a change | passed | auto | ' "$rp/out"
-check "replay: the row shows the classifier answer" grep -qF 'no: stub says no' "$rp/out"
+check "replay: the row shows the classifier answer" grep -qF 'no, lasting no: stub says no' "$rp/out"
 check "replay: the model was called once through classify" test "$(claude_calls "$rp")" -eq 1
 check "replay: with the same flags" bash -c '
   seen=$2/claude.args; eval "set -- $("$1" --args test-model)"
@@ -1255,7 +1268,7 @@ check "replay: with the same input blocks" test "$(count_blocks "$rp/claude.in")
 rm -f "$rp/claude.calls"
 rp_run CLAUDE_CODE_OAUTH_TOKEN= STUB_TOKEN= STUB_CLAUDE=no
 want_rc "replay with the classifier and no token" "$rp" 0
-check "replay with no token: the row shows the model's answer" grep -qF 'no: stub says no' "$rp/out"
+check "replay with no token: the row shows the model's answer" grep -qF 'no, lasting no: stub says no' "$rp/out"
 check "replay with no token: the model was called" test "$(claude_calls "$rp")" -eq 1
 
 echo "$((n - fail)) of $n flow checks pass"
@@ -1763,7 +1776,7 @@ DSUM_OUTCOME=success DSUM_OUTPUT="[$good_sum]" DSUM_LOG=good dsum_fail "a list" 
 DSUM_OUTCOME=success DSUM_OUTPUT='"LEAKME"' DSUM_LOG=good dsum_fail "a string" output
 DSUM_OUTCOME=success DSUM_OUTPUT='{"changes":[{"text":"LEAKME \ud800 x","prs":[12]}],"before_merge":[]}' DSUM_LOG=good dsum_fail "a lone surrogate in a text" output
 DSUM_OUTCOME=success DSUM_OUTPUT='{"changes":[{"text":"LEAKME","prs":[99]}],"before_merge":[{"text":"LEAKME","prs":[12]}]}' DSUM_LOG=good dsum_fail "an answer citing only PR 99" render
-DSUM_OUTCOME=success DSUM_OUTPUT='{"answer":"no","reason":"LEAKME"}' DSUM_LOG=good dsum_fail "an answer in another shape" render
+DSUM_OUTCOME=success DSUM_OUTPUT='{"answer":"no","lasting":"no","reason":"LEAKME"}' DSUM_LOG=good dsum_fail "an answer in another shape" render
 DSUM_OUTCOME=success DSUM_OUTPUT=$good_sum DSUM_LOG=tool dsum_fail "a log whose tools hold Bash" step
 DSUM_OUTCOME=success DSUM_OUTPUT=$good_sum DSUM_LOG=mcp dsum_fail "a log with an MCP server" step
 DSUM_OUTCOME=success DSUM_OUTPUT=$good_sum DSUM_LOG=notjson dsum_fail "a log that is not JSON" step

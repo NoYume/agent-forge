@@ -169,7 +169,7 @@ def block_reasons: proof_reasons + other_base_reasons + shared_head_reasons;
 def block_cause: {"no-proof": "the PR has no proof", "other-base": "the PR targets a branch the gate does not pass",
                   "shared-head": "another open PR has the same head commit"}[.] // "the PR is blocked";
 
-# The classifier's answer as a flag reason. Only a plain "no" leaves the PR unflagged. The classifier's
+# The classifier's answer as flag reasons. Only a plain "no" to both questions leaves the PR unflagged. The classifier's
 # own text rides along in "why" for the comment to show: its first 600 characters, then "..." when it was
 # longer. It is display text: no rule reads it, and the sign-off record never stores it.
 def classifier_reasons($what):
@@ -177,10 +177,14 @@ def classifier_reasons($what):
   | (.classifier | if type == "object" and (.reason | type) == "string"
                     then .reason | if length > 600 then .[:600] + "..." else . end
                     else "" end) as $why
-  | def with_why: if $why == "" then . else . + {why: $why} end;
-    if $a == "no" then []
-    elif $a == "yes" then [reason("sensitive"; "the classifier flagged \($what)") | with_why]
-    else [reason("classifier-failed"; "no usable classifier answer for \($what)") | with_why] end;
+  | (.classifier | if type == "object" then .lasting else null end) as $l
+  # Each question flags by itself on a yes. An answer that is neither yes nor no, to either question,
+  # is a classifier failure. The classifier's text goes on the first reason, so it is shown once.
+  | [ if $a == "yes" then reason("sensitive"; "the classifier flagged \($what)") else empty end,
+      if $l == "yes" then reason("lasting-decision"; "the classifier found a lasting decision in \($what)") else empty end,
+      if ($a | IN("yes", "no")) and ($l | IN("yes", "no")) then empty
+      else reason("classifier-failed"; "no usable classifier answer for \($what)") end ]
+  | if $why != "" and length > 0 then .[0] += {why: $why} else . end;
 
 def approved: any(.labels[]; . == "approved");
 
@@ -214,7 +218,7 @@ def delta($r): [.files[] | select($r.files[.path] != fingerprint)];
 def codes: map(.code);
 
 def carried($r):
-  [$r.reasons[] | select(. == "sensitive" or . == "classifier-failed")] | unique
+  [$r.reasons[] | select(IN("sensitive", "lasting-decision", "classifier-failed"))] | unique
   | map(reason(.; "carried over from the earlier sign-off"));
 
 # What stops a sign-off from being trusted at all: it is dropped. $bad is the facts the gate

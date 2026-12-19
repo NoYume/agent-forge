@@ -64,7 +64,7 @@ jq 'sort_by(-.number)' "$tmp/prs.json" >"$tmp/prs-sorted.json"
 # One line of text for a table cell: no pipes, no line breaks.
 cell() { tr '\r\n|' '  /' | sed -e 's/  */ /g' -e 's/^ //' -e 's/ $//'; }
 
-# The model's answer as {"answer", "reason"} on stdout. Anything wrong is answer "error".
+# The model's answer as {"answer", "lasting", "reason"} on stdout. Anything wrong is answer "error".
 classify() {
   local paths=$1 input
   input=$(jq -r -f "$GATE/classify-input.jq" --argjson paths "$paths" "$tmp/files.json") || { error_answer "can't build the classifier input"; return; }
@@ -111,7 +111,7 @@ for n in $(jq -r '.[].number' "$tmp/prs-sorted.json"); do
 
   if [[ -z $model ]]; then
     classifier=skipped
-    jq '.classifier = {answer: "no", reason: "replay without classifier"}' "$tmp/facts.json" >"$tmp/facts2.json"
+    jq '.classifier = {answer: "no", lasting: "no", reason: "replay without classifier"}' "$tmp/facts.json" >"$tmp/facts2.json"
     mv "$tmp/facts2.json" "$tmp/facts.json"
     "$GATE/gate" "$tmp/facts.json" >"$tmp/outcome.json" || die "the gate failed on PR #$n"
   elif jq -e '.classify_paths == null' "$tmp/outcome.json" >/dev/null; then
@@ -121,7 +121,7 @@ for n in $(jq -r '.[].number' "$tmp/prs-sorted.json"); do
     jq --argjson c "$answer" '.classifier = $c' "$tmp/facts.json" >"$tmp/facts2.json"
     mv "$tmp/facts2.json" "$tmp/facts.json"
     "$GATE/gate" "$tmp/facts.json" >"$tmp/outcome.json" || die "the gate failed on PR #$n"
-    classifier=$(jq -r '"\(.answer): \(.reason)"' <<<"$answer")
+    classifier=$(jq -r '.answer + (if has("lasting") then ", lasting \(.lasting)" else "" end) + ": \(.reason)"' <<<"$answer")
   fi
 
   tier=$(jq -r '.tier' "$tmp/outcome.json")
