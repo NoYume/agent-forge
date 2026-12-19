@@ -523,9 +523,11 @@ sinput "$tmp/s-zw.json" >"$tmp/s-zw.md" 2>/dev/null || true
 sn=$((sn + 1)); [[ $(grep -c '^(no description)$' "$tmp/s-zw.md") -eq 2 ]] || sbad "a body of only zero-width characters and whitespace is not '(no description)'"
 sn=$((sn + 1)); [[ $(grep -c '^> ' "$tmp/s-zw.md") -eq 1 ]] || sbad "a body with a visible character after a zero-width one is not kept"
 # A body at the cap is not cut, and one a character longer is.
+# The second check counts with grep -c, which reads to the end. grep -q stops at the match, so jq's
+# last write can fail with a broken pipe, and pipefail then fails the check.
 sn=$((sn + 1)); got=$(jq -c -n --arg b "$(head -c 12000 /dev/zero | tr '\0' b)" '[{number: 1, title: "t", body: $b}]' | jq -r -L "$gdir" -f "$gdir/summary-input.jq" 2>/dev/null | sed -n 2p | wc -c | tr -d ' ')
 (( got == 12003 )) || sbad "a body of exactly 12,000 characters in a release of one PR is cut or changed: line is $got bytes with its line feed"
-sn=$((sn + 1)); jq -c -n --arg b "$(head -c 12001 /dev/zero | tr '\0' b)" '[{number: 1, title: "t", body: $b}]' | jq -r -L "$gdir" -f "$gdir/summary-input.jq" 2>/dev/null | grep -qx '> \[cut: 1 characters\]' \
+sn=$((sn + 1)); jq -c -n --arg b "$(head -c 12001 /dev/zero | tr '\0' b)" '[{number: 1, title: "t", body: $b}]' | jq -r -L "$gdir" -f "$gdir/summary-input.jq" 2>/dev/null | grep -cx '> \[cut: 1 characters\]' >/dev/null \
   || sbad "a body of 12,001 characters in a release of one PR is not cut"
 sn=$((sn + 1)); [[ $(printf '[]' | jq -r -L "$gdir" -f "$gdir/summary-input.jq" 2>/dev/null) == '' ]] || sbad "no records give output"
 # classify --args with the summary's schema, and without a third argument.
