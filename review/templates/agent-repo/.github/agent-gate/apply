@@ -211,7 +211,8 @@ build_state() { # build_state <jq filter for the reasons>: the state in $tmp/sta
   jq -cj --argjson pr "$pr" --arg base "$base" --arg head "$head_sha" \
     "{v: 2, pr: \$pr, base: \$base, head: \$head, tier, signoff, reasons: (.reasons | $1), record, needs_review}" \
     "$tmp/outcome.json" >"$tmp/state.json"
-  bytes=$(jq -R -s 'utf8bytelength' "$tmp/state.json")
+  # --rawfile, not -R -s: jq 1.8.1 reading raw input splits a character that crosses its 4 KB buffer.
+  bytes=$(jq -n --rawfile s "$tmp/state.json" '$s | utf8bytelength')
   [[ $bytes =~ ^[0-9]+$ ]] || die "can't measure the state"
 }
 build_state '.'
