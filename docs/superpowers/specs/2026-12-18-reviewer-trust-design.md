@@ -330,6 +330,8 @@ All five ran on 2026-12-18 and 2026-12-19. Each item ends with its result, and [
 - The review's model is offered `Bash` behind a hook that admits one command, the read of `REVIEW.md` from the default branch's commit. The first proof showed `/code-review` can't read the repo's rules without it.
 - Whether the eval's first result moves the review's level or model waits for plan 4, when the eval set has grown.
 - The review resolves its own threads, with the workflow's token in its verdict job. The author agent resolves none.
+- The gate reads the `needs-review` hold, and who put `approved` on, from GitHub's list of the PR's events. Its record carries neither.
+- A design or plan PR that settles a lasting decision waits for his sign-off. The gate can't tell whether he drove the session that wrote it, so the classifier's `lasting-decision` flag on such a PR stands.
 
 ## Shown to him in chat, with no objection
 

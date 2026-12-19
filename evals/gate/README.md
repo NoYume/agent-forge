@@ -23,7 +23,7 @@ On 2026-12-16 Haiku, Sonnet and Opus (all 5.5) each ran three times over both re
 
 The models agree on every other PR. #5 steadies two flaky tests by switching off a fade and retrying a hover. The owner marked it not sensitive on 2026-12-16. He said the test was flaky, passing only after CI had been run two or three times, and that the agent had told him why it changed it. Sonnet's answer matches his.
 
-The owner filled in the `sensitive?` column for the 12 PRs the tables held on 2026-12-16. The classified tables now list 43 PRs, 31 in agent-forge and 12 in daniellam, and the column is empty for the 31 added since. On the 8 of those 12 that reached the model, Sonnet's answer to the one-question prompt matched his every time. He marked #9 `yes` because it changes how the stored Spotify access token is read. No fixed rule flags #9, so without the classifier it would have merged unseen. He marked two PRs that the path rule flags as `no`: agent-forge #2, which touches the root `AGENTS.md`, and daniellam #3, which touches `wrangler.jsonc`.
+The owner filled in the `sensitive?` column for the 12 PRs the tables held on 2026-12-16. The classified tables now list 43 PRs, 31 in agent-forge and 12 in daniellam, and he has marked 2 of the 31 added since (see "The two-question prompt" below). On the 8 of those 12 that reached the model, Sonnet's answer to the one-question prompt matched the marks he gave that day every time. He marked #9 `yes` because it changes how the stored Spotify access token is read. No fixed rule flags #9, so without the classifier it would have merged unseen. He marked two PRs that the path rule flags as `no`: agent-forge #2, which touches the root `AGENTS.md`, and daniellam #3, which touches `wrangler.jsonc`.
 
 Sonnet is the default, which the owner chose. On 2026-12-17, when both repos moved to enforce, all 26 merged PRs of the two repos were replayed once with Sonnet and once with Opus. The models agreed on 25, including every PR merged during the trial. The one difference was #5 again, so Sonnet stays the default. The model was asked on 9 of the 26, because the fixed rules held the other 17 first.
 
@@ -35,7 +35,12 @@ On 2026-12-19 the classified tables were made again with Sonnet and the prompt t
 - One answer to the first question changed on a PR the owner had marked. daniellam #8 adds docs that describe the Spotify tokens and the tables that store them, and changes no behaviour. The owner marked it `no`. The saved run answered `yes`. A second run the same day answered `no` for #8 and gave the same answers as the saved run for the other 11 PRs. So Sonnet's answer on #8 is not steady under this prompt.
 - Every other PR that reached the model under both prompts got the same answer to the first question.
 
-The owner has not yet marked #37, #39 or the other rows added since 2026-12-16.
+The owner marked two of the new rows the same day and changed one earlier mark:
+
+- agent-forge #37 and #39: `yes`. He said the answer depends on who drove the work. A design he settled turn by turn in chat needs no second look, and one an agent wrote alone does. The gate can't tell the two apart, so the safe mark is `yes`, and a design or plan PR that settles a lasting decision waits for his sign-off.
+- daniellam #8: `yes`, changed from the `no` he gave on 2026-12-16. He said it deals with a token, so `yes` is the safe mark, and that he would normally say `no` to a PR that changes only docs. The one-question prompt answered `no` for #8, so that answer no longer matches his mark.
+
+The other 29 rows added since 2026-12-16 are unmarked. A fixed rule flags 25 of them, and the model answered `no` to both questions for the remaining 4: agent-forge #10, #20 and #35, and daniellam #17.
 
 ## Columns
 
