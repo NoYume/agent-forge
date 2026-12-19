@@ -1826,6 +1826,14 @@ check "a state of exactly 65,535 bytes is stored whole" \
 c=$(new_case); fit "$((room + 1))" >"$c/fit.json"
 run_apply "$c" o/r 7 "$c/fit.json"
 check "a state one byte over drops the details" jq -e '.reasons == [{code: "path"}]' <(state_of "$c")
+# The same size in two-byte characters. jq 1.8.1 counts extra bytes when it reads such a line as raw input.
+c=$(new_case)
+jq -n --argjson k "$((room / 2))" --argjson pad "$((room % 2))" \
+  '{tier: "owner", pass: false, signoff: "none", record: null, classify_paths: null,
+    reasons: [{code: "path", detail: ((("é" * $k) // "") + (("x" * $pad) // ""))}], needs_review: false, labels: {add: [], remove: []}}' >"$c/fit.json"
+run_apply "$c" o/r 7 "$c/fit.json"
+check "a state of exactly 65,535 bytes of two-byte text is stored whole" \
+  jq -e --argjson n "$((room / 2 + room % 2))" '.output.text | (utf8bytelength == 65535) and (fromjson | .reasons[0].detail | length == $n)' "$(check_file "$c" "$vname")"
 # A record too large even then: the PR's labels and comment stay as they were, and the check says why.
 # These paths have accents, so the state is under 65,535 characters and over 65,535 bytes.
 c=$(new_case); lbl >"$c/labels.json"

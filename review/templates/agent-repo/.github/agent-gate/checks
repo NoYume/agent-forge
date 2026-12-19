@@ -116,7 +116,8 @@ case $cmd in
     esac
     [[ -f $summary_file ]] || die "no summary file at $summary_file"
     [[ -f $state_file ]] || die "no state file at $state_file"
-    bytes=$(jq -Rs 'utf8bytelength' "$state_file")
+    # --rawfile, not -Rs: jq 1.8.1 reading raw input splits a character that crosses its 4 KB buffer.
+    bytes=$(jq -n --rawfile s "$state_file" '$s | utf8bytelength')
     (( bytes <= LIMIT )) || die "the state is $(commas "$bytes") bytes, over the $(commas "$LIMIT") a check holds"
     # A new check run names its commit. An update can't move a check run to another commit.
     jq -n --arg n "$name" --arg sha "$sha" --arg c "$conclusion" --arg t "$title" --arg id "$id" --argjson limit "$LIMIT" \
