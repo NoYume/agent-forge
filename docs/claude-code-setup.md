@@ -1,6 +1,6 @@
 # Claude Code setup: writing, reviewing and shipping code
 
-How this user's Claude Code is set up, as of 2026-12-16. The setup moved into `~/agent-forge` on 2026-12-15. It covers how code gets written, how it gets reviewed, what CI checks, and the Agent PR workflow that gets changes into `dev` and `main`.
+How this user's Claude Code is set up, as of 2026-12-19. The setup moved into `~/agent-forge` on 2026-12-15. It covers how code gets written, how it gets reviewed, what CI checks, and the Agent PR workflow that gets changes into `dev` and `main`.
 
 The files below are the source of truth. This document summarises them; if one disagrees with this file, the file wins. Paths starting `global/`, `settings/`, `review/` and `scripts/` are inside `~/agent-forge`.
 
@@ -129,13 +129,25 @@ Report each PR as a link plus its state: merged, waiting on checks, or waiting o
 
 ### The risk gate and sign-off
 
-The risk gate (`risk-gate.yml`) decides whether a PR can merge without the user, and says why in a comment on the PR. It runs through `pull_request_target`, which GitHub runs from the default branch whatever branch the PR targets. So the workflow and the gate scripts in `.github/agent-gate/` are the copies on `main`, and a change to them takes effect once `dev` is merged into `main`. The gate reads `.github/risk-paths` from the PR's base branch. None of these come from the PR, so a PR can't edit the gate's scripts or rules. The sign-off record the gate stores is weaker: a workflow run can write it (see "Known limits" below). The gate never checks out PR code.
+The risk gate (`risk-gate.yml`) decides whether a PR can merge without the user, and says why in a comment on the PR. It runs through `pull_request_target`, which GitHub runs from the default branch whatever branch the PR targets. So the workflow and the gate scripts in `.github/agent-gate/` are the copies on `main`, and a change to them takes effect once `dev` is merged into `main`. The gate reads `.github/risk-paths` from the PR's base branch. None of these come from the PR, so a PR can't edit the gate's scripts or rules. The gate never checks out PR code.
 
 The gate's check is named after the PR's base branch: `risk-gate (dev)` for a PR into `dev`, `risk-gate (main)` for a PR into `main`. Each ruleset requires its own name, so a pass into `dev` doesn't count for a PR from the same commit into `main`. `gh pr checks` shows the check under that name.
 
 Every run reports both names, from two jobs in `risk-gate.yml`. The job named for the PR's base runs the gate. The other job fails at its first step, on the 1-core `ubuntu-slim` runner, so every PR carries a second `risk-gate` check that is always red. No ruleset requires that name for that base, so it never blocks a merge, and `gh pr checks --required` leaves it out.
 
 The gate judges open PRs only. On a closed or merged PR the check ends red and the gate writes no comment. The same happens when the PR's base changed after the run started. The run's log says which.
+
+#### The gate's app and its verdict check
+
+The gate acts on a PR as `penguin-review-bot`, a GitHub App the user owns. Each gate job runs in the `agent-verdict` environment, which holds the app's key and admits only the default branch. The job trades the key for a token for that one repo, which expires within an hour. The gate writes its comment with that token. It changes labels with the workflow's own token, because a label changed with that token starts no new run.
+
+With the app's token the gate also writes a second check, the verdict check: `risk-gate verdict (dev)` for a PR into `dev`, and `risk-gate verdict (<default branch>)` for a PR into the default branch. The rulesets require it from the app, so a check of the same name from a workflow run doesn't count. The job check, `risk-gate (<base>)`, comes from GitHub Actions, and any workflow run in the repo can report one.
+
+The verdict check's text holds the gate's state as one line of JSON: the PR number, the base, the head commit, the tier, the reasons and the sign-off record. The gate's next run reads its state from there, and only from a check the app wrote. It takes the newest state for the PR from the head commit, the commit before a push, the commits a force push replaced (the last 20) and up to 30 of the PR's commits. A state that names another PR is passed over.
+
+The gate's comment on the PR is for the reader. The gate keeps no data in it and reads nothing back from it.
+
+The gate starts the verdict check, in progress, before it reads the PR. A run that then fails ends with a failed verdict check on that head, so an older pass doesn't stand there.
 
 The gate gives each PR one of three tiers:
 
@@ -153,9 +165,9 @@ flowchart TD
     block -->|no| blocked["blocked: no-proof, other-base or shared-head"]
     block -->|yes| fixed{"Fixed rules in gate.jq flag it?"}
     fixed -->|yes| owner["owner: awaiting-owner label"]
-    fixed -->|no| classifier[("classifier: is the change sensitive?")]
-    classifier -->|no| auto["auto"]
-    classifier -->|yes, unsure or no answer| owner
+    fixed -->|no| classifier[("classifier: is the change sensitive? does it make a lasting decision?")]
+    classifier -->|no to both| auto["auto"]
+    classifier -->|a yes, an unsure or no answer| owner
     owner --> signoff["/signoff-agent-pr or the approved label"]
     signoff --> merge["merges after CI and review"]
     auto --> merge
@@ -165,19 +177,22 @@ flowchart TD
 
 Fixed rules run first. No model takes part in them, so nothing written in a PR can argue past them. Each rule is a reason code in the gate's comment:
 
-- `path`: the PR touches `.github/` at the repo root, a pattern in the repo's `.github/risk-paths`, or one of these in any folder: `.claude/`, a package manifest or lockfile, a pinned runtime version, Docker, Wrangler, Vercel, Netlify or Fly config, TypeScript or test-runner config, or Lighthouse config.
+- `path`: the PR touches `.github/` at the repo root, a pattern in the repo's `.github/risk-paths`, or one of these in any folder: `.claude/`, `.gitattributes`, `.gitmodules`, `CODEOWNERS`, a package manifest or lockfile, a pinned runtime version, Docker, Wrangler, Vercel, Netlify or Fly config, TypeScript or test-runner config, or Lighthouse config. The same code flags a PR that adds or changes a symlink, or changes a submodule pointer. A symlink can point at a file the diff doesn't show, and a submodule pointer brings in another repo's code.
 - `size`: the PR changes more than 100 files or more than 2,000 lines. A lockfile's lines are left out only when the `path` rule flags that file, which covers `bun.lock`, `bun.lockb`, `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock` and `uv.lock` in any folder.
 - `deleted-tests`: the PR removes a test file, or renames one to a path that no longer matches the test pattern.
-- `needs-review`: the PR carries that label.
+- `needs-review`: the PR carries that label, or carried it and the owner did not take it off (see "The three labels" below).
 - `default-branch`: the PR targets the default branch.
 - `paused`: auto-merge is paused (see "Pausing auto-merge" below).
-- `gate-error`: the gate could not read or trust a fact it needs, or a line in `.github/risk-paths` is not a valid pattern.
+- `gate-error`: the gate could not read or trust a fact it needs, or a line in `.github/risk-paths` is not a valid pattern. A PR in a repo whose file tree GitHub cuts short (over 100,000 entries or 7 MB) always gets this code, because the gate can't read the file modes there.
 
-When no fixed rule flags the PR, the gate asks a classifier one question: is this change sensitive? A change is sensitive when it touches billing or payments, user data, security checks, login or sessions, credentials, a data migration or schema change, robot actuation or limits, or when it weakens a test or lowers a budget.
+When no fixed rule flags the PR, the gate asks a classifier two questions in one call:
 
-The classifier is one model call through Anthropic's official action (`anthropics/claude-code-action/base-action`, pinned to a commit). The model sees only the prompt and the diff. It has no tools except the one that returns its answer, and the gate reads the action's log to confirm that before it trusts the answer. A `yes` flags the PR as `sensitive`. An `unsure`, an error or a timeout flags it as `classifier-failed`. Only a plain `no` leaves the PR at `auto`.
+- Is this change sensitive? A change is sensitive when it touches billing or payments, user data, security checks, login or sessions, credentials, a data migration or schema change, robot actuation or limits, or when it weakens a test or lowers a budget.
+- Does it make a lasting decision? It does when it chooses or switches a service, provider, framework, database or major dependency, redesigns the site or app as a whole, or decides how a system is built or restructures one. The test is whether undoing it later would take real rework.
 
-The model gives a reason with its answer, in at most three sentences and 600 characters: what the change does and in which file, which kind of sensitive change it is, and what the model could not see. When the classifier flags a PR, the gate's comment shows the reason on a quoted line under that bullet. The digest shows the first 300 characters in brackets.
+The classifier is one model call through Anthropic's official action (`anthropics/claude-code-action/base-action`, pinned to a commit). The model sees only the prompt and the diff. It has no tools except the one that returns its answer, and the gate reads the action's log to confirm that before it trusts the answer. The answer has two fields, `answer` and `lasting`, each `yes`, `no` or `unsure`. A `yes` in `answer` flags the PR as `sensitive`, and a `yes` in `lasting` flags it as `lasting-decision`. An `unsure` in either field, an error or a timeout flags it as `classifier-failed`. Only a plain `no` to both leaves the PR at `auto`.
+
+The model gives one reason with its answer, in at most three sentences and 600 characters: what the change does and in which file, which items of the two lists it falls under, and what the model could not see. When the classifier flags a PR, the gate's comment shows the reason on a quoted line under that bullet. The digest shows the first 300 characters in brackets.
 
 Two reason codes put a PR in the `blocked` tier, beside `no-proof` (see "Proof" below). GitHub attaches the gate's check to the head commit, so a passing run for one PR also counts for any other PR on that commit.
 
@@ -191,23 +206,27 @@ A PR into any branch except the default branch needs two sections in its body, b
 #### The three labels
 
 - `awaiting-owner`: the gate adds it to a flagged PR that waits for the user and removes it from every other PR.
-- `needs-review`: the author agent or the review agent adds it, and only the user removes it.
+- `needs-review`: the author agent or the review agent adds it, and only the user removes it. The label holds the PR until the user takes it off. The gate reads who did what from GitHub's list of the PR's events, which names the account behind each label change. If the last `needs-review` event is anything but a removal by the repo's owner, the PR stays flagged, even when the label is gone. So a workflow or an agent that removes the label releases nothing. To release a PR held that way, the user adds the label again and removes it.
   - The author agent adds it for what the gate can't see: a lasting decision the user hasn't made, a test it weakened or a budget it lowered, a review finding it couldn't settle in two rounds, and anything it isn't sure is safe to merge unseen.
   - The review agent (`review.yml`, which runs `anthropics/claude-code-action`, pinned to a commit, on PRs into `dev`) posts inline comments starting `Blocking:` or `Suggestion:` and a summary. It adds the label for a blocking finding the author may not settle alone, a major change that could break the app, or a lasting decision: choosing or switching a service, provider, framework, database or major dependency, redesigning the whole app, or changing the architecture, data model, API contracts, auth, hosting or deploy. The test is whether undoing it later would take real rework. A `Decided with the owner:` line in the PR body tells the review agent what the user chose, so it doesn't argue the choice again. The author writes that line, so the review agent still adds the label for a lasting decision.
-- `approved`: the user's sign-off. Only the user adds it.
+- `approved`: the user's sign-off. Only the user adds it. The gate counts the label only when its last event in that list is the owner adding it. A label anyone else put on is treated as absent, and the gate's comment says "someone else put the `approved` label on."
 
 #### Signing off
 
 The user signs off a flagged PR by typing `/signoff-agent-pr <n>` in Claude Code, from inside the repo. `<n>` is the PR number. Without a number, the command takes the current branch's PR. The skill runs `review/signoff-agent-pr`, which does four things in order:
 
-1. It prints the repo, the PR number and title, the head commit and the gate's reasons. It refuses a PR that isn't open.
+1. It prints the repo, the PR number and title, the head commit, and the gate's tier and reasons. The tier and reasons come from the app's verdict check on the head commit. When the app has no verdict for that PR on that head, the command prints `no verdict` in their place. It refuses a PR that isn't open.
 2. It asks for a fingerprint. The Touch ID dialog names the PR number, the repo, the head commit and the title.
 3. It reads the PR again and adds `approved` only if the PR is still open at the commit shown. If the PR already carries `approved`, it stops and adds nothing: GitHub sends no event for a label that is on already, so the gate would record no sign-off. Wait for the `risk-gate` check to finish, then run the command again.
 4. It reads the head once more. If a commit arrived while the label was being added, it takes `approved` off again and exits with status 1.
 
 On a machine without Touch ID, the script exits with status 2 and adds nothing. There the user adds the `approved` label on GitHub by hand.
 
-A sign-off covers the content the user saw and the reasons the gate gave at that moment. When the user signs off, the gate stores a hash of every file in the PR and the reason codes. The gate then checks each later run against that record:
+A sign-off covers the content the user saw and the reasons the gate gave at that moment. When the user signs off, the gate stores a hash of every file in the PR and the reason codes. That record is part of the state in the verdict check's text, so only the app can write it.
+
+The gate records a sign-off only on the first attempt of the run the user's label started, and only when the PR's head is still the commit the label went onto. A re-run of that run records nothing, because a re-run replays the first attempt's event. The re-run drops the sign-off instead, so after a failed sign-off run the user signs off again.
+
+The gate then checks each later run against the record:
 
 - A fixed-rule reason that was not there at sign-off drops the sign-off, even when no file changed. Adding `needs-review` after the sign-off is one example.
 - A file the sign-off covered that is no longer in the PR drops the sign-off. A rename counts as leaving. The gate then judges the PR as if it had no sign-off, so a PR whose remaining files flag nothing merges on its own.
@@ -219,7 +238,7 @@ When the gate drops a sign-off, it removes `approved`, says why in its comment, 
 
 #### Repo variables
 
-The gate reads two repo variables. `AGENT_AUTOMERGE` is the pause switch described below. `AGENT_GATE_MODEL` names the model that answers the classifier's question and writes the digest's summary. It is `claude-sonnet-5-5` when the variable is unset.
+The gate reads three repo variables. `AGENT_AUTOMERGE` is the pause switch described below. `AGENT_GATE_MODEL` names the model that answers the classifier's questions and writes the digest's summary. It is `claude-sonnet-5-5` when the variable is unset. `AGENT_APP_CLIENT_ID` is the client ID of `penguin-review-bot`, which the gate and the digest use to ask for the app's token. `agent-repo-setup` sets it.
 
 A repo may still have `AGENT_GATE_MODE` set from the gate's trial. Nothing reads it.
 
@@ -227,15 +246,18 @@ A repo may still have `AGENT_GATE_MODE` set from the gate's trial. Nothing reads
 
 `digest.yml` runs on a PR into `main` or `master`. It posts one comment that lists every PR that reached `dev` since the last release, in three groups: merged without the user, signed off by the user, and no gate record. The comment also lists any commit that arrived without a PR. The user reads it before merging `dev` into `main`.
 
+The digest runs through `pull_request_target`, like the gate. GitHub runs it from the default branch, so the release PR can't edit the code that reports on it, and the PR's code is never checked out. The job runs in the `agent-verdict` environment and posts as `penguin-review-bot`. For each merged PR it reads the gate's record from the app's verdict check on that PR's head commit. A PR with no such check, or with a check whose state names another PR, goes under "No gate record". A release PR from a fork gets no digest.
+
 Above the lists, a section headed "What this release brings" says what the release changes. A model writes it from the merged PRs' titles and descriptions: up to eight points, each at most 240 characters, and up to five more under "Before you merge:" for what a description says the user must do or know, such as a manual step or something that was not tested. The digest's code adds the PR links to each point and tags them `signed off`, `merged without you` or `no gate record` from the gate's records. The model runs through the same pinned action as the classifier, with no tools and no GitHub token.
 
 The comment shows `The summary could not be written.` in place of the points when the model call fails, times out or gives an answer the digest can't trust, and when the section would push an item out of the lists. The lists post either way.
 
 #### Known limits
 
-- A workflow run can write the sign-off record. The gate stores a sign-off as a comment by `github-actions[bot]`, and every workflow run in the repo posts under that name. A PR can add a workflow that asks for `issues: write` and, on its own `pull_request` run, writes a record and adds `approved`. The gate then trusts both. The gate flags a PR that touches `.github/`, but the PR's workflow runs before anyone signs it off, and the guard doesn't see a pushed file.
+- A PR that is open when its repo switches to the app loses its earlier sign-off. The older gate kept the record in its comment, and the gate now reads only the app's check. The user signs such a PR off again.
+- A PR can never pass in a repo whose file tree GitHub cuts short (over 100,000 entries or 7 MB). The gate can't read the file modes there, so it flags every PR with `gate-error`, and a sign-off doesn't clear that code.
 - A repo whose rulesets require the plain `risk-gate` check can merge an unflagged PR into the default branch without the user. Its default branch has a gate workflow that doesn't name the check after the base branch. There, after a PR passes into `dev`, a second PR from the same commit into the default branch can auto-merge before GitHub creates its gate run. To close it, update the repo's gate files (see "Setting up a repo" below).
-- A sign-off on a PR of about 300 files or more can't be stored. The record lives in the gate's comment, and GitHub limits a comment to 65,536 characters. The `risk-gate` check then ends red with "the gate comment is too long to store". Split the PR.
+- A sign-off on a PR of about 600 files or more can't be stored, and long paths lower that number. The record lives in the verdict check's text, which holds 65,535 bytes, and each file takes its path plus about 60 bytes. The gate first cuts each reason to its code. If the state is still over the limit, the verdict check ends red with the title "The sign-off record is too large to store" and the gate changes nothing on the PR. Split the PR.
 - The digest's summary repeats the PR descriptions and checks nothing against the code. A description that is wrong or out of date puts a wrong sentence in the summary, and one PR's description can make a claim about another PR. The links, the tags and the three lists come from the gate's records, not from the model.
 - `agent-automerge pause` and `resume` have not been run end to end against GitHub. Both rely on a re-run reading a repo variable's current value, which was confirmed on a test repo. After a pause, check that an open PR's `risk-gate` check turned red.
 
@@ -320,6 +342,19 @@ An update that renames the gate's check needs the rulesets switched too, and the
 4. Run `agent-automerge resume`.
 
 Between steps 2 and 3 the rulesets require the old name, so an open PR that already passed keeps its green check whatever happens to it. The pause covers that. After step 3, an open PR has no check under the new name until its gate runs on a new event: push to it or edit its description.
+
+#### Switching a repo to the app
+
+A repo whose default branch still has the gate that posts as `github-actions[bot]` switches in six steps. Do them with no PR open, because a sign-off given before step 3 doesn't carry over.
+
+1. Install `penguin-review-bot` on the repo: GitHub > Settings > Applications > Configure.
+2. Run `agent-automerge pause`.
+3. Merge `dev` into `main`.
+4. Run `agent-repo-setup` in the repo. It creates the environments, sets their secrets and the `AGENT_APP_CLIENT_ID` variable, and makes the rulesets require each check from its source.
+5. Run `agent-repo-setup --check`. It must report the repo set up.
+6. Run `agent-automerge resume`.
+
+Steps 1, 3 and 6 are the user's. The pause covers the time between steps 3 and 4, when the rulesets don't yet require the verdict check.
 
 When to run it:
 

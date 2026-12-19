@@ -244,7 +244,7 @@ A round counts only when the code or the thread changed since the last run. That
 - **Identity.** The gate writes its comment as the app. It writes its record into its verdict check and reads a record only from there (see "Where the records live"). Sign-offs recorded before the switch don't carry over.
 - **Protected paths.** The fixed rules also flag `.gitattributes`, `.gitmodules`, `CODEOWNERS`, a changed submodule pointer and an added or changed symlink. Each can change what a later run reads or who has to approve.
 - **Lasting decisions.** The classifier's question gains them, with their own reason code. The reviewer stops adding `needs-review` for them. The author agent still adds the label for a decision it knows it made. The replay tables are run again with the new prompt, and Daniel marks any new row he disagrees with.
-- **Label removal.** `needs-review` stops counting only after an `unlabeled` event whose sender is the repo owner. The record remembers the label until then.
+- **Label removal.** `needs-review` stops counting only after an `unlabeled` event whose sender is the repo owner. The gate reads that from GitHub's list of the PR's events, which names the account behind each label change: the PR is held while the last `needs-review` event is anything but the owner's removal. The gate's record doesn't carry the hold, so a head moved back to an earlier commit can't lose it. `approved` is read the same way: it counts only when its last event is the owner adding it.
 - **Rerunning the review.** The gate reruns the review's newest run as described under "Daniel's sign-off". Its token gains the permission to rerun a workflow.
 - **Forks.** The builder confirms the gate never sends a fork PR's content to a model with tools.
 
