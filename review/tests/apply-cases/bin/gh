@@ -16,7 +16,8 @@
 # answers the kept body's output, with its text cut to $STUB_CUT characters when that is set. The
 # check runs on a commit come from checks/<sha>.json (none when the file is missing), PR 7's commits
 # from pr-commits.json (or []), and a GraphQL query that names HeadRefForcePushedEvent from
-# force-pushes.json (or no force-push).
+# force-pushes.json (or no force-push). The tree of any commit comes from tree.json. Without that file
+# it is built from files.json: every file that is not removed, as a plain file (100644).
 set -euo pipefail
 [[ ${1:-} == api ]] || { echo "stub gh: only api calls are stubbed" >&2; exit 99; }
 shift
@@ -53,6 +54,9 @@ case "$method $endpoint" in
     fi ;;
   "GET repos/o/r/pulls/7/files") cat "$STUB_DIR/files.json" ;;
   "GET repos/o/r/pulls?state=open") cat "$STUB_DIR/open-pulls.json" ;;
+  "GET repos/o/r/git/trees/"*)
+    if [[ -f $STUB_DIR/tree.json ]]; then cat "$STUB_DIR/tree.json"
+    else jq -s '{truncated: false, tree: [.[] | arrays | .[] | objects | select(.status != "removed") | {path: .filename, mode: "100644", type: "blob"}]}' "$STUB_DIR/files.json"; fi ;;
   "GET repos/o/r/contents/.github/risk-paths?ref="*)
     if [[ -f $STUB_DIR/risk-paths.txt ]]; then cat "$STUB_DIR/risk-paths.txt"
     else echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi ;;

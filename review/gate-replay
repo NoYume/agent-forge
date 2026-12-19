@@ -11,6 +11,7 @@
 #
 # Reads from GitHub only. Every PR is judged as if it were new and unlabelled, with proof
 # assumed: old PRs have no proof sections, so the "proof" column says what the real body had.
+# The replay does not see file modes, so it never flags a symlink or a submodule pointer.
 # Leave the "sensitive?" column for the owner to fill in.
 
 set -euo pipefail
@@ -25,7 +26,7 @@ while (( $# )); do
   case $1 in
     --limit) [[ $# -ge 2 ]] || die "--limit needs a number"; limit=$2; shift ;;
     --classify) [[ $# -ge 2 ]] || die "--classify needs a model"; model=$2; shift ;;
-    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
     -*) die "unknown option: $1" ;;
     *) [[ -z $repo ]] || die "one repo only"; repo=$1 ;;
   esac
@@ -94,7 +95,7 @@ for n in $(jq -r '.[].number' "$tmp/prs-sorted.json"); do
        fresh_allowed: false, same_head: [], body: ($p.body // ""),
        files: [$files[0][] | {path: .filename, previous_path: (.previous_filename // null), status,
                               additions, deletions, sha}],
-       files_complete: (($files[0] | length) == $p.changedFiles),
+       files_complete: (($files[0] | length) == $p.changedFiles), modes_complete: true,
        risk_paths: $rp[0], classifier: null}' >"$tmp/facts.json"
 
   # Judge the tier with proof present; the proof column says what the real body had.

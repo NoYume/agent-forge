@@ -18,7 +18,7 @@ trap 'rm -rf "$tmp"; (( finished )) || { echo "${0##*/}: stopped before its end"
 defaults='{"base": "dev", "default_branch": "main", "automerge": "on", "labels": [],
   "body": "## Verification\nRan the tests.\nLevel: unit\n\n## How to undo\nRevert the commit.\n",
   "files": [{"path": "src/a.ts", "previous_path": null, "status": "modified", "additions": 10, "deletions": 2, "sha": "a1"}],
-  "files_complete": true, "risk_paths": [],
+  "files_complete": true, "modes_complete": true, "risk_paths": [],
   "classifier": {"answer": "no", "reason": "ordinary change"}, "signoff": null, "fresh_allowed": false, "same_head": []}'
 
 fail=0; n=0
@@ -234,6 +234,8 @@ dhas "signed off, flagged by the classifier, an old marker with no reason text" 
   '- [#10](https://github.com/o/r/pull/10) `j`: you signed off at `abcdef0`. It was flagged because the classifier judged it sensitive.'
 dhas "signed off, three reasons" "[$(pr_signed '[{"code": "path", "detail": "touches a"}, {"code": "needs-review", "detail": "labelled needs-review"}, {"code": "default-branch", "detail": "targets main"}]')]" '[]' \
   '- [#10](https://github.com/o/r/pull/10) `j`: you signed off at `abcdef0`. It was flagged because it changes protected files (`a`), it carries the `needs-review` label and it targets the default branch (`main`).'
+dhas "signed off, a symlink and a submodule pointer" "[$(pr_signed '[{"code": "path", "detail": "adds or changes a symlink: docs/link.md"}, {"code": "path", "detail": "changes a submodule pointer: lib/dep"}]')]" '[]' \
+  '- [#10](https://github.com/o/r/pull/10) `j`: you signed off at `abcdef0`. It was flagged because it adds or changes a symlink (`docs/link.md`) and it changes a submodule pointer (`lib/dep`).'
 dhas "signed off, a reason the digest has no name for" "[$(pr_signed '[{"code": "brand-new", "detail": "x"}]')]" '[]' \
   '- [#10](https://github.com/o/r/pull/10) `j`: you signed off at `abcdef0`. It was flagged because the gate raised a flag this digest has no name for (`brand-new`).'
 dhas "signed off, no reasons" "[$(pr_signed '[]')]" '[]' '- [#10](https://github.com/o/r/pull/10) `j`: you signed off at `abcdef0`.'
@@ -678,6 +680,20 @@ body_is() { [[ $(tail -n +3 "$1") == "$2" ]]; } # body_is <file> <the text after
 first_is() { [[ $(sed -n 3p "$1") == "$2" ]]; }
 # No visible line (all but the marker) has a dash, a semicolon outside a code span, a heading, bold or an old internal word.
 plain_ok() { ! tail -n +2 "$1" | grep -qE ' — |Owner tier|tier:|\*\*|^#|^Auto:|^Blocked:' && ! tail -n +2 "$1" | sed -e 's/&[a-z]*;//g' -e 's/`[^`]*`//g' | grep -q ';'; }
+mk_outcome modes '{tier: "owner", pass: false, signoff: "none", record: null, classify_paths: null, labels: {add: ["awaiting-owner"], remove: []},
+  reasons: [{code: "path", detail: "adds or changes a symlink: docs/link.md, docs/other"}, {code: "path", detail: "changes a submodule pointer: lib/dep"},
+            {code: "gate-error", detail: "the file modes could not be read"}]}'
+mk_outcome modes-dropped '{tier: "owner", pass: false, signoff: "dropped", record: null, classify_paths: null, labels: {add: ["awaiting-owner"], remove: ["approved"]},
+  reasons: [{code: "path", detail: "touches .github/x; sign-off dropped: changed since sign-off, adds or changes a symlink: docs/link.md"},
+            {code: "path", detail: "changes a submodule pointer: lib/dep; sign-off dropped: changed since sign-off, changes a submodule pointer: lib/dep"}]}'
+render_k modes; render_k modes-dropped
+check "words: a symlink" grep -qxF -- '- It adds or changes a symlink: `docs/link.md, docs/other`.' "$tmp/body-modes.md"
+check "words: a submodule pointer" grep -qxF -- '- It changes a submodule pointer: `lib/dep`.' "$tmp/body-modes.md"
+check "words: modes that could not be read" grep -qxF -- '- The gate could not trust what it read: `the file modes could not be read`.' "$tmp/body-modes.md"
+check "words: a symlink added after the sign-off" grep -qxF -- '- It changes protected files: `.github/x`. Your sign-off was dropped because a symlink was added or changed after you signed off: `docs/link.md`.' "$tmp/body-modes-dropped.md"
+check "words: a submodule pointer changed after the sign-off" grep -qxF -- '- It changes a submodule pointer: `lib/dep`. Your sign-off was dropped because a submodule pointer changed after you signed off: `lib/dep`.' "$tmp/body-modes-dropped.md"
+check "words: the mode reasons read as plain text" plain_ok "$tmp/body-modes.md"
+check "words: the dropped mode reasons read as plain text" plain_ok "$tmp/body-modes-dropped.md"
 mk_outcome stands '{tier: "owner", pass: true, signoff: "stands", classify_paths: null,
   record: {files: {"review/x": "s1 modified -"}, reasons: ["path"]}, labels: {add: [], remove: ["awaiting-owner"]},
   reasons: [{code: "path", detail: "touches review/x"}]}'
@@ -1084,6 +1100,63 @@ jq -c '.[0:2]' "$fx/api/files.json" >"$c/files.json"
 run_gather "$c" o/r 7
 want_rc "facts: fewer files than changed_files" "$c" 0
 check "facts: fewer files than changed_files is not complete" jq -e '(.files | length) == 2 and .files_complete == false' "$c/out"
+
+# Each file's mode comes from the head's tree, read once. A removed file has none.
+tree_url='GET repos/o/r/git/trees/abc123?recursive=1'
+with_link() { # with_link <case>: the PR also adds docs/link.md, and removes src/gone.ts
+  jq '. + [{filename: "docs/link.md", contents_url: "https://api.github.com/repos/o/r/contents/docs/link.md?ref=abc123", status: "added", additions: 1, deletions: 0, changes: 1, sha: "b4"},
+           {filename: "src/gone.ts", contents_url: "https://api.github.com/repos/o/r/contents/src/gone.ts?ref=base000", status: "removed", additions: 0, deletions: 4, changes: 4, sha: "b5"}]' \
+    "$fx/api/files.json" >"$1/files.json"
+  jq '.changed_files = 5' "$1/pr.json" >"$1/pr2.json" && mv "$1/pr2.json" "$1/pr.json"
+}
+tree_of() { # tree_of <case> <mode of docs/link.md> [jq filter over the tree]
+  jq -n --arg m "$2" '{sha: "abc123", truncated: false, tree: [
+    {path: "src", mode: "040000", type: "tree"}, {path: "src/app.ts", mode: "100644", type: "blob"}, {path: "public/logo.png", mode: "100644", type: "blob"},
+    {path: "src/new.ts", mode: "100644", type: "blob"}, {path: "docs/link.md", mode: $m, type: "blob"}, {path: "other/untouched.sh", mode: "100755", type: "blob"}]}' |
+    jq "${3:-.}" >"$1/tree.json"
+}
+c=$(new_case); with_link "$c"; tree_of "$c" 120000
+run_gather "$c" o/r 7
+want_rc "modes" "$c" 0
+check "gather gives each file its mode" jq -e '[.files[] | select(.path == "docs/link.md")] == [{path: "docs/link.md", previous_path: null, status: "added", additions: 1, deletions: 0, sha: "b4", mode: "120000"}]
+  and ([.files[] | select(.status != "removed") | .mode] | length == 4 and .[0:3] == ["100644", "100644", "100644"])' "$c/out"
+check "a removed file has no mode" jq -e '[.files[] | select(.path == "src/gone.ts")] | length == 1 and (.[0] | has("mode") and .mode == null)' "$c/out"
+check "modes: the facts say they are complete" jq -e '.modes_complete == true and .files_complete == true' "$c/out"
+check "modes: the head's tree was read once" test "$(grep -cxF "$tree_url" "$c/log")" -eq 1
+check "modes: a file the PR doesn't change is not in the facts" jq -e '[.files[].path] | index("other/untouched.sh") == null' "$c/out"
+check "modes: a run that read them says nothing on stderr" test ! -s "$c/err"
+check "modes: the gate flags the symlink" bash -c '"$1" "$2" | jq -e "[.reasons[].detail] | index(\"adds or changes a symlink: docs/link.md\") != null"' _ "$gate" "$c/out"
+c=$(new_case); with_link "$c"; tree_of "$c" 160000
+run_gather "$c" o/r 7
+check "modes: a submodule pointer has its mode" jq -e '[.files[] | select(.path == "docs/link.md") | .mode] == ["160000"]' "$c/out"
+# A tree GitHub cut short, a call that failed, an answer in another shape and a changed file the tree
+# doesn't list all leave the modes unknown. gather still gives the facts, and the gate flags the PR.
+unknown_modes() { # unknown_modes <name> <case>: after run_gather
+  want_rc "$1" "$2" 0
+  check "$1 is incomplete" jq -e '.modes_complete == false' "$2/out"
+  check "$1: the rest of the facts are there" jq -e '(.files | length) == 5 and .files_complete == true and .head == "abc123"' "$2/out"
+  check "$1: stderr says the modes are unknown, in one line" bash -c '[[ $(wc -l <"$1") -eq 1 ]] && grep -q "^gather: .*the file modes are unknown" "$1"' _ "$2/err"
+  check "$1: the gate flags the PR" bash -c '"$1" "$2" | jq -e ".tier == \"owner\" and .pass == false and ([.reasons[] | select(.code == \"gate-error\") | .detail] == [\"the file modes could not be read\"])"' _ "$gate" "$2/out"
+}
+c=$(new_case); with_link "$c"; tree_of "$c" 120000 '.truncated = true'
+run_gather "$c" o/r 7
+unknown_modes "a truncated tree" "$c"
+c=$(new_case); with_link "$c"; tree_of "$c" 120000 'del(.truncated)'
+run_gather "$c" o/r 7
+unknown_modes "a tree that doesn't say whether it was cut" "$c"
+c=$(new_case); with_link "$c"; tree_of "$c" 120000
+STUB_FAIL=$tree_url run_gather "$c" o/r 7
+unknown_modes "a failed tree call" "$c"
+check "a failed tree call: stderr has GitHub's error" grep -q 'HTTP 500' "$c/err"
+c=$(new_case); with_link "$c"; echo '{"message": "nope"}' >"$c/tree.json"
+run_gather "$c" o/r 7
+unknown_modes "a tree in another shape" "$c"
+c=$(new_case); with_link "$c"; tree_of "$c" 120000 '.tree |= map(select(.path != "docs/link.md"))'
+run_gather "$c" o/r 7
+unknown_modes "a changed file the tree doesn't list" "$c"
+c=$(new_case); with_link "$c"; tree_of "$c" 120000 '.tree |= map(if .path == "docs/link.md" then .mode = 120000 else . end)'
+run_gather "$c" o/r 7
+unknown_modes "a mode that is not a string" "$c"
 
 # The file list must belong to the head that was read: an added or modified file whose contents_url has
 # another ref, or none, ends the run. Removed and renamed files aren't checked (their ref is unverified).
