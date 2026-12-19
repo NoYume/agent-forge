@@ -5,10 +5,6 @@ rules:
       # It never checks out or runs the PR's code. docs/superpowers/specs/2026-12-18-reviewer-trust-design.md
       # gives the research for and against, under "What the research supports".
       - risk-gate.yml
-  excessive-permissions:
-    ignore:
-      # Temporary. The permissions move to the jobs when the gate starts writing with the app's token.
-      - risk-gate.yml
   artipacked:
     ignore:
       # Temporary. review.yml is replaced by the reviewer project. Editing it before then stops
