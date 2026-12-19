@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# A stand-in for security in the agent-repo-setup tests, so no test reaches the real Keychain. It
+# logs every call, one line of arguments, to $STUB_DIR/security.log, and answers
+# find-generic-password only, from $STUB_DIR/keychain/<service>: without -w it exits 0 when that
+# file exists and 44 when it doesn't, and with -w it prints the file. Any other call exits 98. With
+# $STUB_DIR/keychain_locked there, the Keychain is locked: it knows its items and a call with -w exits 36.
+set -uo pipefail
+
+printf '%s\n' "$*" >>"$STUB_DIR/security.log"
+unexpected() { echo "stub security: unexpected call: $1" >&2; exit 98; }
+orig=$*
+[[ ${1:-} == find-generic-password ]] || unexpected "$orig"
+shift
+service='' print=''
+while (( $# )); do
+  case $1 in
+    -s) service=${2:-}; shift ;;
+    -a) shift ;;
+    -w) print=1 ;;
+    *) unexpected "$orig" ;;
+  esac
+  shift
+done
+[[ -n $service && -f $STUB_DIR/keychain/$service ]] || exit 44
+[[ -n $print ]] || exit 0
+[[ ! -e $STUB_DIR/keychain_locked ]] || exit 36
+cat "$STUB_DIR/keychain/$service"
