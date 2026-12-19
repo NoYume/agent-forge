@@ -7,5 +7,8 @@ auth.json
 settings.local.json
 .DS_Store
 
-# Worktrees for work on this repo.
-.claude/
+# Worktrees and other local Claude Code files. The code review eval set is tracked.
+.claude/*
+!.claude/code-review/
+.claude/code-review/*
+!.claude/code-review/eval/
