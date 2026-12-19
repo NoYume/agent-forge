@@ -28,11 +28,11 @@ check_not() { local name=$1 r=0; shift; n=$((n + 1)); "$@" >/dev/null 2>&1 || r=
 want_rc() { n=$((n + 1)); (( rc == $3 )) || bad "$1: exit $rc, want $3  $(head -c 300 "$2/err" 2>/dev/null | tr '\n' ' ')"; }
 
 head1=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-# A world: o/r, PR 12 open at head1, no comments yet.
+# A world: o/r, PR 12 into dev, open at head1, with no check on it yet.
 new_world() {
   local c; c=$(mktemp -d "$tmp/case.XXXXXX")
   printf 'o/r' >"$c/repo.txt"
-  jq -n --arg h "$head1" '{number: 12, title: "Add the thing", state: "OPEN", headRefOid: $h, labels: []}' >"$c/pr.json"
+  jq -n --arg h "$head1" '{number: 12, title: "Add the thing", state: "OPEN", headRefOid: $h, baseRefName: "dev", labels: []}' >"$c/pr.json"
   : >"$c/log"
   printf '%s' "$c"
 }
@@ -47,20 +47,24 @@ so() {
 logged() { grep -Fxq -- "$2" "$1/log"; }
 labelled() { grep -q -- '--add-label' "$1/log"; }
 helper_ran() { [[ -s $1/touchid.log ]]; }
-# comment <case> <id> <login> <first line>: add a PR comment.
-comment() {
-  local f=$1/comments.json
-  [[ -f $f ]] || echo '[]' >"$f"
-  jq --argjson id "$2" --arg l "$3" --arg b "$4" '. + [{id: $id, user: {login: $l}, body: $b}]' "$f" >"$f.tmp" && mv "$f.tmp" "$f"
+# verdict <case> <app slug> <status> <text> [<name>]: add a check run to the head. Its id is one above
+# the last, so a later call is the newer check.
+verdict() {
+  local f=$1/checks.json
+  [[ -s $f ]] || echo '{"total_count": 0, "check_runs": []}' >"$f"
+  jq --arg slug "$2" --arg st "$3" --arg text "$4" --arg name "${5:-risk-gate verdict (dev)}" \
+    '.check_runs += [{id: (.check_runs | length + 1), name: $name, status: $st, app: {slug: $slug}, output: {text: $text}}]
+     | .total_count = (.check_runs | length)' "$f" >"$f.tmp" && mv "$f.tmp" "$f"
 }
-marker() { # marker <tier> <head> <reasons json>
-  printf '<!-- agent-gate {"v":1,"mode":"report-only","tier":"%s","reasons":%s,"signoff":"needed","head":"%s"} -->\nGate report' "$1" "$3" "$2"
+state() { # state <tier> <head> <reasons json> [<pr>]: the gate's state, as the check's text holds it
+  printf '{"v":2,"pr":%s,"base":"dev","head":"%s","tier":"%s","signoff":"none","reasons":%s,"record":null,"needs_review":false}' "${4:-12}" "$2" "$1" "$3"
 }
-reasons='[{"code":"risky-path","detail":"review/git-guard.sh"},{"code":"size","detail":"120 files"}]'
+bot=penguin-review-bot
+reasons='[{"code":"path","detail":"touches review/git-guard.sh"},{"code":"size","detail":"120 files"}]'
 
 # --- the helper approves: the label is added, the helper was asked for the reason, exit 0.
 c=$(new_world)
-comment "$c" 1 'github-actions[bot]' "$(marker flagged "$head1" "$reasons")"
+verdict "$c" "$bot" completed "$(state owner "$head1" "$reasons")"
 so "$c" -- 12; want_rc "approved" "$c" 0
 check "approved: the label is added" logged "$c" 'pr edit 12 --add-label approved'
 check "approved: the helper gets the reason" grep -Fxq 'Sign off PR #12 in o/r at aaaaaaa: Add the thing' "$c/touchid.log"
@@ -68,8 +72,9 @@ check "approved: the repo is shown" grep -q 'o/r' "$c/out"
 check "approved: the number is shown" grep -q '#12' "$c/out"
 check "approved: the title is shown" grep -q 'Add the thing' "$c/out"
 check "approved: the head is shown" grep -q "$head1" "$c/out"
-check "approved: the reasons are shown" grep -q 'risky-path.*review/git-guard.sh' "$c/out"
-check "approved: every reason is shown" grep -q 'size.*120 files' "$c/out"
+check "approved: the tier is shown" grep -Fxq 'Gate:   owner' "$c/out"
+check "approved: the reasons are shown" grep -Fxq '  - path: touches review/git-guard.sh' "$c/out"
+check "approved: every reason is shown" grep -Fxq '  - size: 120 files' "$c/out"
 check "approved: nothing on stderr" test ! -s "$c/err"
 
 # --- the reason on the fingerprint dialog: the PR, the head's first 7 characters and the title cut to 80.
@@ -242,53 +247,88 @@ so "$c" -- 12   # pr2.json is served from the second read on
 want_rc "merged after the prompt" "$c" 1
 check_not "merged after the prompt: no label" labelled "$c"
 
-# --- no gate comment: said so, and the sign-off goes on.
+# --- no verdict on the head: said so, and the sign-off goes on.
+no_verdict='Gate:   no verdict from penguin-review-bot on this head'
 c=$(new_world)
-so "$c" -- 12; want_rc "no gate comment" "$c" 0
-check "no gate comment: said so" grep -qi 'no gate comment' "$c/out"
-check "no gate comment: the label is added" logged "$c" 'pr edit 12 --add-label approved'
+so "$c" -- 12; want_rc "no verdict" "$c" 0
+check "no verdict: said so" grep -Fxq "$no_verdict" "$c/out"
+check "no verdict does not stop a sign-off" logged "$c" 'pr edit 12 --add-label approved'
+check "no verdict: the head's checks of the base's name were read" grep -Fq "repos/o/r/commits/$head1/check-runs?check_name=risk-gate%20verdict%20" "$c/log"
+check "a comment is never read" bash -c '! grep -q "issues/12/comments" "$1"' _ "$c/log"
 
-# --- which comment counts: the gate's newest by the bot. A person's copy of the marker, the digest
-# comment and an unreadable marker are not it.
+# --- which check counts: the app's newest completed one of the base's name that has a text. A check
+# by another app, one still running, one with no text and one named for another base are not it.
 c=$(new_world)
-comment "$c" 1 'github-actions[bot]' "$(marker flagged "$head1" '[{"code":"old-reason","detail":"x"}]')"
-comment "$c" 2 'github-actions[bot]' "$(marker flagged "$head1" '[{"code":"new-reason","detail":"y"}]')"
-comment "$c" 3 'someone' "$(marker auto "$head1" '[{"code":"faked","detail":"z"}]')"
-comment "$c" 4 'github-actions[bot]' '<!-- agent-gate-digest -->
-digest'
-so "$c" -- 12; want_rc "which comment" "$c" 0
-check "which comment: the newest gate comment is used" grep -q 'new-reason' "$c/out"
-check_not "which comment: an older one is not" grep -q 'old-reason' "$c/out"
-check_not "which comment: a person's is not" grep -q 'faked' "$c/out"
+verdict "$c" "$bot" completed "$(state owner "$head1" '[{"code":"old-reason","detail":"x"}]')"
+verdict "$c" "$bot" completed "$(state owner "$head1" '[{"code":"new-reason","detail":"y"}]')"
+verdict "$c" github-actions completed "$(state auto "$head1" '[{"code":"faked","detail":"z"}]')"
+verdict "$c" "$bot" in_progress "$(state auto "$head1" '[{"code":"unfinished","detail":"w"}]')"
+verdict "$c" "$bot" completed ''
+verdict "$c" "$bot" completed "$(state auto "$head1" '[{"code":"other-base","detail":"v"}]')" 'risk-gate verdict (main)'
+so "$c" -- 12; want_rc "which check" "$c" 0
+check "the tier and reasons come from the app's check" bash -c 'grep -Fxq "Gate:   owner" "$1" && grep -Fxq "  - new-reason: y" "$1"' _ "$c/out"
+check_not "which check: an older one is not used" grep -q 'old-reason' "$c/out"
+check_not "which check: another app's is not" grep -q 'faked' "$c/out"
+check_not "which check: one still running is not" grep -q 'unfinished' "$c/out"
+check_not "which check: one named for another base is not" grep -q 'other-base' "$c/out"
+check "which check: no comment was read" bash -c '! grep -q "issues/12/comments" "$1"' _ "$c/log"
+# gh --paginate prints one JSON document per page. The newest check is found on any page.
 c=$(new_world)
-comment "$c" 1 'github-actions[bot]' '<!-- agent-gate {not json} -->'
-so "$c" -- 12; want_rc "unreadable marker" "$c" 0
-check "unreadable marker: said so" grep -qi 'unreadable' "$c/out"
+verdict "$c" "$bot" completed "$(state owner "$head1" '[{"code":"page-two","detail":"y"}]')"
+jq -c '.check_runs[0].id = 9' "$c/checks.json" >"$c/page2.json"
+: >"$c/checks.json"; verdict "$c" "$bot" completed "$(state owner "$head1" '[{"code":"page-one","detail":"x"}]')"
+jq -c . "$c/checks.json" >"$c/page1.json"; cat "$c/page1.json" "$c/page2.json" >"$c/checks.json"
+so "$c" -- 12; want_rc "two pages" "$c" 0
+check "two pages: the newest check is on the second" grep -Fxq '  - page-two: y' "$c/out"
+check_not "two pages: the first page's older check is not used" grep -q 'page-one' "$c/out"
 c=$(new_world)
-comment "$c" 1 'github-actions[bot]' "$(marker flagged "$head1" '[]')"
+verdict "$c" github-actions completed "$(state auto "$head1" '[{"code":"faked","detail":"z"}]')"
+so "$c" -- 12; want_rc "another app's check" "$c" 0
+check "a check by another app is not shown" bash -c 'grep -Fxq "$2" "$1" && ! grep -q faked "$1"' _ "$c/out" "$no_verdict"
+c=$(new_world)
+verdict "$c" "$bot" completed "$(state owner "$head1" '[{"code":"theirs","detail":"z"}]' 13)"
+so "$c" -- 12; want_rc "another PR's state" "$c" 0
+check "another PR's state on this head is not shown" bash -c 'grep -Fxq "Gate:   no verdict from penguin-review-bot for this PR on this head" "$1" && ! grep -q theirs "$1"' _ "$c/out"
+for text in '{not json' '["a list"]' '{"v":2,"pr":12,"reasons":[]}'; do
+  c=$(new_world)
+  verdict "$c" "$bot" completed "$text"
+  so "$c" -- 12; want_rc "unreadable state $text" "$c" 0
+  check "an unreadable state says so ($text)" grep -Fxq "Gate:   the verdict's record is unreadable" "$c/out"
+  check "an unreadable state does not stop a sign-off ($text)" logged "$c" 'pr edit 12 --add-label approved'
+done
+c=$(new_world)
+verdict "$c" "$bot" completed "$(state owner "$head1" '[]')"
 so "$c" -- 12; want_rc "no reasons" "$c" 0
-check "no reasons: tier shown" grep -q 'flagged' "$c/out"
+check "no reasons: tier shown" grep -Fxq 'Gate:   owner' "$c/out"
+check_not "no reasons: no reason line" grep -q '^  - ' "$c/out"
 
-# --- a gate comment about another commit is said to be.
+# --- a state about another commit is said to be.
 c=$(new_world)
-comment "$c" 1 'github-actions[bot]' "$(marker flagged bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb "$reasons")"
-so "$c" -- 12; want_rc "old gate comment" "$c" 0
-check "old gate comment: said so" grep -qi 'other commit\|older commit\|another commit' "$c/out"
+verdict "$c" "$bot" completed "$(state owner bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb "$reasons")"
+so "$c" -- 12; want_rc "a state for an older head" "$c" 0
+check "a state for an older head says so" grep -Fxq 'Gate:   owner (the verdict is about another commit, bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb)' "$c/out"
 c=$(new_world)
-comment "$c" 1 'github-actions[bot]' "$(marker flagged "$head1" "$reasons")"
+verdict "$c" "$bot" completed "$(state owner "$head1" "$reasons")"
 so "$c" -- 12
-check_not "current gate comment: no such note" grep -qi 'other commit\|older commit\|another commit' "$c/out"
+check_not "a state for this head: no such note" grep -qi 'another commit' "$c/out"
 
 # --- text from the PR can't change the screen: control characters in the title and the reasons go.
 c=$(new_world)
 jq '.title = "Hi\u001b[2J\u0007there"' "$c/pr.json" >"$c/pr.tmp" && mv "$c/pr.tmp" "$c/pr.json"
-comment "$c" 1 'github-actions[bot]' "$(marker flagged "$head1" '[{"code":"risky-path","detail":"a\u001b[31mred"}]')"
+verdict "$c" "$bot" completed "$(state owner "$head1" '[{"code":"path","detail":"a\u001b[31mred"}]')"
 so "$c" -- 12; want_rc "control characters" "$c" 0
 check_not "control characters: none on stdout" grep -q "$(printf '[\001-\010\013-\037]')" "$c/out"
 check "control characters: the rest of the title is kept" grep -q 'there' "$c/out"
+check "control characters: the rest of the reason is kept" grep -q 'red' "$c/out"
+# A PR whose base has no name can't be matched to a check.
+c=$(new_world)
+jq 'del(.baseRefName)' "$c/pr.json" >"$c/pr.tmp" && mv "$c/pr.tmp" "$c/pr.json"
+so "$c" -- 12; want_rc "no base name" "$c" 1
+check_not "no base name: no label" labelled "$c"
+check "no base name: the helper was never run" test ! -e "$c/touchid.log"
 
 # --- a gh call that fails stops the run: exit 1, a message, no label, and no helper before the failure.
-for call in 'repo view' 'pr view 12 --json number' 'issues/12/comments' 'pr view 12 --json state,headRefOid' 'pr edit'; do
+for call in 'repo view' 'pr view 12 --json number' 'check-runs' 'pr view 12 --json state,headRefOid' 'pr edit'; do
   c=$(new_world)
   so "$c" STUB_FAIL="$call" -- 12; want_rc "failing [$call]" "$c" 1
   check "failing [$call]: stderr says something" test -s "$c/err"
@@ -299,7 +339,7 @@ for call in 'repo view' 'pr view 12 --json number' 'issues/12/comments' 'pr view
     check_not "failing [$call]: no label" labelled "$c"
   fi
   case $call in
-    'repo view'|'pr view 12 --json number'|'issues/12/comments')
+    'repo view'|'pr view 12 --json number'|'check-runs')
       check "failing [$call]: the helper was never run" test ! -e "$c/touchid.log" ;;
   esac
 done
