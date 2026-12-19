@@ -584,18 +584,50 @@ rc=0
 
 bad() { afail=$((afail + 1)); printf 'FAIL  gather and apply: %s\n' "$1"; }
 new_case() { local c; c=$(mktemp -d "$tmp/case.XXXXXX"); cp "$fx"/api/* "$c/"; printf '%s' "$c"; }
-sg() { local c=$1; shift; PATH="$fx/bin:$PATH" STUB_DIR=$c "$gather" "$@"; }
-sa() { local c=$1; shift; PATH="$fx/bin:$PATH" STUB_DIR=$c "$apply" "$@"; }
+bot=penguin-review-bot
+vname='risk-gate verdict (dev)'
+sg() { local c=$1; shift; PATH="$fx/bin:$PATH" STUB_DIR=$c GH_TOKEN=ghs_appToken GATE_APP_SLUG=$bot "$gather" "$@"; }
+# LABEL_TOKEN and APP_SLUG, when set (even to empty), replace what apply gets as GATE_LABEL_TOKEN and GATE_APP_SLUG.
+sa() {
+  local c=$1; shift
+  PATH="$fx/bin:$PATH" STUB_DIR=$c GH_TOKEN=ghs_appToken GATE_LABEL_TOKEN=${LABEL_TOKEN-ghs_labelToken} GATE_APP_SLUG=${APP_SLUG-$bot} "$apply" "$@"
+}
 # run_gather and run_apply <case> <args>: stdout and stderr go to <case>/out and <case>/err, the status to rc.
+# run_apply adds the stub PR's base and the repo's default branch; run_apply_on <case> <base> <default> <args> names them.
 run_gather() { local c=$1; shift; rc=0; sg "$c" "$@" >"$c/out" 2>"$c/err" || rc=$?; }
-run_apply() { local c=$1; shift; rc=0; sa "$c" "$@" >"$c/out" 2>"$c/err" || rc=$?; }
+run_apply() { local c=$1; shift; rc=0; sa "$c" "$@" --base dev --default main >"$c/out" 2>"$c/err" || rc=$?; }
+run_apply_on() { local c=$1 b=$2 d=$3; shift 3; rc=0; sa "$c" "$@" --base "$b" --default "$d" >"$c/out" 2>"$c/err" || rc=$?; }
 check() { local name=$1; shift; an=$((an + 1)); "$@" >/dev/null 2>&1 || bad "$name"; }
 check_not() { local name=$1; shift; an=$((an + 1)); if "$@" >/dev/null 2>&1; then bad "$name"; fi; }
 want_rc() { an=$((an + 1)); (( rc == $3 )) || bad "$1: exit $rc, want $3"; }
 # The last run must have exited non-zero and printed nothing.
 want_fail_clean() { an=$((an + 1)); if (( rc == 0 )) || [[ -s $2/out ]]; then bad "$1: exit $rc, stdout $(wc -c <"$2/out" | tr -d ' ') bytes"; fi; }
-marker_of() { head -n 1 "$1" | sed -e 's/^<!-- agent-gate //' -e 's/ -->$//'; }
-has_marker_line() { grep -q '^<!-- agent-gate {.*} -->$' <<<"$(head -n 1 "$1")"; }
+# The comment's first line marks it as the gate's and holds no data.
+has_marker_line() { [[ $(head -n 1 "$1") == '<!-- agent-gate -->' ]]; }
+# check_file <case> <name>: the file of the newest completed check run of that name that apply wrote, or nothing.
+check_file() {
+  local f best=''
+  for f in "$1"/check.*.json; do
+    [[ -f $f ]] && jq -e --arg n "$2" '.name == $n and .status == "completed"' "$f" >/dev/null 2>&1 && best=$f
+  done
+  printf '%s' "$best"
+}
+# state_of <case>: the state apply stored, the text of the verdict check. verdict_is <case> <conclusion> [<name>].
+state_of() { local f; f=$(check_file "$1" "${2:-$vname}"); [[ -n $f ]] && jq -r '.output.text // ""' "$f"; }
+verdict_is() { local f; f=$(check_file "$1" "${3:-$vname}"); [[ -n $f ]] && jq -e --arg c "$2" '.conclusion == $c' "$f" >/dev/null; }
+# wrote_pr <case>: a label or a comment was written. The check runs are not counted.
+wrote_pr() { [[ -n $(grep -E '^(POST|PATCH|DELETE) ' "$1/log" 2>/dev/null | grep -v ' repos/o/r/check-runs' || true) ]]; }
+# a_state <record json> [<jq patch>]: a state as apply stores it, for PR 7 into dev on the stub's head.
+a_state() {
+  jq -cn --argjson r "$1" '{v: 2, pr: 7, base: "dev", head: "abc123", tier: "owner", signoff: "fresh", reasons: [], record: $r, needs_review: false} | '"${2:-.}"
+}
+# seed_state <case> <sha> <text> [<app slug> [<id>]]: the commit carries one completed verdict check with that text.
+seed_state() {
+  mkdir -p "$1/checks"
+  jq -n --arg t "$3" --arg s "${4:-$bot}" --argjson id "${5:-30}" --arg n "$vname" \
+    '{total_count: 1, check_runs: [{id: $id, name: $n, status: "completed", conclusion: "success", app: {slug: $s}, output: {title: "t", summary: "s", text: $t}}]}' >"$1/checks/$2.json"
+}
+checks_url='GET repos/o/r/commits/abc123/check-runs?check_name=risk-gate%20verdict%20%28dev%29&filter=all&per_page=100'
 # Every line of the file after the first has an even number of backticks.
 even_ticks() { sed -n '2,$p' "$1" | awk '{ if (gsub(/`/, "&") % 2) bad = 1 } END { exit bad }'; }
 bot_comment() { # bot_comment <id> <login> <body file>
@@ -610,11 +642,8 @@ for k in auto flagged dropped fresh; do
   if ! "$apply" --render "$fx/outcome-$k.json" 7 >"$body" 2>"$tmp/err"; then
     bad "render $k exited non-zero: $(head -n 1 "$tmp/err")"; continue
   fi
-  check "render $k: the first line is the marker" has_marker_line "$body"
-  marker_of "$body" >"$tmp/marker.json"
-  check "render $k: the marker keeps the tier, reasons, sign-off and record" \
-    jq -e --slurpfile o "$fx/outcome-$k.json" \
-      '.v == 1 and .mode == "enforce" and .tier == $o[0].tier and .reasons == $o[0].reasons and .signoff == $o[0].signoff and .record == $o[0].record and .head == ""' "$tmp/marker.json"
+  check "render $k: the first line is the marker, with no data" has_marker_line "$body"
+  check "render $k: no other line is a comment" test "$(grep -c '<!--' "$body")" -eq 1
   check "render $k: the body is more than the marker" test "$(wc -l <"$body")" -gt 1
 done
 check "render flagged: tells the owner how to sign off" grep -qxF 'To sign off, type `/signoff-agent-pr 7` in Claude Code, or add the `approved` label on GitHub.' "$tmp/render-flagged.md"
@@ -623,9 +652,9 @@ check_not "render auto: has no sign-off instruction" grep -q 'signoff-agent-pr' 
 check "render dropped: says the sign-off was dropped" grep -q 'Your sign-off was dropped because' "$tmp/render-dropped.md"
 check_not "render fresh: has no sign-off instruction" grep -q 'signoff-agent-pr' "$tmp/render-fresh.md"
 
-# The head sha comes from PR_HEAD_SHA.
+# The comment holds no head: the same outcome renders the same text whatever head the run has.
 PR_HEAD_SHA=deadbeef "$apply" --render "$fx/outcome-flagged.json" 7 >"$tmp/render-head.md" || true
-check "render: the marker carries PR_HEAD_SHA" jq -e '.head == "deadbeef"' <(marker_of "$tmp/render-head.md")
+check "render: the comment is the same whatever PR_HEAD_SHA is" cmp -s "$tmp/render-head.md" "$tmp/render-flagged.md"
 
 # PR-controlled text: a path with "-->", a newline, a heading, a mention, a lone backtick, a tag, a quote, a backslash and a non-ASCII letter.
 evil=$'src/a-->b\n# Injected heading @octocat `x <script> "q" \\ caf\xc3\xa9'
@@ -634,10 +663,8 @@ jq -n --arg p "$evil" '{tier: "owner", pass: false, signoff: "fresh",
   record: {files: {($p): "s1 modified -"}, reasons: ["path"]},
   classify_paths: null, labels: {add: ["awaiting-owner"], remove: []}}' >"$tmp/evil.json"
 "$apply" --render "$tmp/evil.json" 7 >"$tmp/render-evil.md" || true
-check "marker safety: the first line is a marker" has_marker_line "$tmp/render-evil.md"
-check "marker safety: the marker parses to the same path and detail" \
-  jq -e --arg p "$evil" '.record.files[$p] == "s1 modified -" and .reasons[0].detail == ("touches " + $p)' <(marker_of "$tmp/render-evil.md")
-check "marker safety: the first line has one \"-->\", at its end" test "$(head -n 1 "$tmp/render-evil.md" | grep -o -e '-->' | wc -l | tr -d ' ')" -eq 1
+check "marker safety: the first line is the marker, with no data" has_marker_line "$tmp/render-evil.md"
+check "marker safety: the path opens no second comment" test "$(grep -c '<!--' "$tmp/render-evil.md")" -eq 1
 check_not "marker safety: no raw mention anywhere" grep -q '@octocat' "$tmp/render-evil.md"
 check_not "marker safety: the newline did not start a heading" grep -q '^# Injected' "$tmp/render-evil.md"
 check "marker safety: every body line has balanced backticks" even_ticks "$tmp/render-evil.md"
@@ -860,7 +887,7 @@ To sign off, type \`/signoff-agent-pr 7\` in Claude Code, or add the \`approved\
 check_not "classifier reason: no raw mention" grep -q '@finance' "$tmp/body-sensitive.md"
 check_not "classifier reason: no raw comment opener after the marker" bash -c 'tail -n +2 "$1" | grep -q "<!--"' _ "$tmp/body-sensitive.md"
 check "classifier reason: every line has balanced backticks" even_ticks "$tmp/body-sensitive.md"
-check "classifier reason: the marker still parses and keeps the reasons" jq -e --slurpfile o "$tmp/out-sensitive.json" '.reasons == $o[0].reasons and .tier == "owner"' <(marker_of "$tmp/body-sensitive.md")
+check "classifier reason: the marker line holds none of it" has_marker_line "$tmp/body-sensitive.md"
 check "classifier reason: the marker line has one -->, at its end" test "$(head -n 1 "$tmp/body-sensitive.md" | grep -o -e '-->' | wc -l | tr -d ' ')" -eq 1
 check "classifier reason: missing or empty text, the lead sentence stands alone" body_is "$tmp/body-sensitive-old.md" 'This PR waits for your sign-off. Here is what flagged it:
 
@@ -910,15 +937,16 @@ check "classifier reason: a comment opener, a link, a mention and one backtick s
   > see &lt;!-- agent-gate x --> and [a] (http:${zwsp}//e) from @${zwsp}bob with a ' tick.
 
 To sign off, type \`/signoff-agent-pr 7\` in Claude Code, or add the \`approved\` label on GitHub."
-# marker_reads <body file> <outcome file>: the gate's own reader finds one gate comment and reads its reasons back whole.
-marker_reads() {
-  bot_comment 1 'github-actions[bot]' "$1" | jq -s -e -L "$gdir" --slurpfile o "$2" \
-    'include "common"; gate_comments | length == 1 and (.[0] | marker | .reasons == $o[0].reasons)'
+# one_gate_comment <body file>: the gate's own reader takes the text, posted by the app, as one gate comment,
+# and the text has one marker line, its first.
+one_gate_comment() {
+  has_marker_line "$1" && [[ $(grep -c '^<!-- agent-gate' "$1") -eq 1 ]] \
+    && bot_comment 1 "${bot}[bot]" "$1" | jq -s -e -L "$gdir" --arg s "$bot" 'include "common"; gate_comments($s) | length == 1'
 }
-check "classifier reason: that comment's marker is found and parsed by marker" marker_reads "$tmp/body-why-mix.md" "$tmp/out-why-mix.json"
+check "classifier reason: that comment is found as the gate's" one_gate_comment "$tmp/body-why-mix.md"
 # A long reason holding "-->", a newline and "<!-- agent-gate" can't end the marker early or add a second one.
 check "classifier reason: a long reason with -->, a newline and a marker opener leaves one marker" test "$(grep -c '<!-- agent-gate' "$tmp/body-mark-why.md")" -eq 1
-check "classifier reason: that marker is found and its reasons read back whole" marker_reads "$tmp/body-mark-why.md" "$tmp/out-mark-why.json"
+check "classifier reason: that comment is found as the gate's, with one marker line" one_gate_comment "$tmp/body-mark-why.md"
 check "classifier reason: that marker line has one -->, at its end" test "$(head -n 1 "$tmp/body-mark-why.md" | grep -o -e '-->' | wc -l | tr -d ' ')" -eq 1
 
 # The prompt asks for at most three sentences and 600 characters, in the five lines below, and no longer for one.
@@ -977,15 +1005,16 @@ for odd_reason in 'null' '""' '5'; do
   check "reason text: a reason of $odd_reason adds no text and changes nothing" bash -c '"$1" "$2" | jq -e ".tier == \"owner\" and .reasons == [{code: \"sensitive\", detail: \"the classifier flagged the PR\"}]"' _ "$gate" "$tmp/dec-facts.json"
 done
 
-# An old marker, with no reason text in its reasons, is still read back.
-for fmt in old new; do
+# A comment is never state. The marker an older gate left in its comment, record and all, is not read,
+# whoever posted it: the workflow's bot, the app or a person.
+for who in 'github-actions[bot]' "${bot}[bot]" mallory; do
   c=$(new_case)
-  if [[ $fmt == old ]]; then why=''; else why=', "why": "Rewrites the billing retry."'; fi
-  printf '<!-- agent-gate %s -->\n\nbody\n' '{"v":1,"mode":"enforce","tier":"owner","reasons":[{"code":"sensitive","detail":"the classifier flagged the PR"'"$why"'}],"signoff":"fresh","record":{"files":{"src/a.ts":"a1 modified -"},"reasons":["sensitive"]},"head":"abc"}' >"$c/m.md"
-  bot_comment 5 'github-actions[bot]' "$c/m.md" | comments_file "$c"
+  printf '<!-- agent-gate %s -->\n\nbody\n' '{"v":1,"mode":"enforce","tier":"owner","reasons":[{"code":"sensitive","detail":"the classifier flagged the PR"}],"signoff":"fresh","record":{"files":{"src/a.ts":"a1 modified -"},"reasons":["sensitive"]},"head":"abc"}' >"$c/m.md"
+  bot_comment 5 "$who" "$c/m.md" | comments_file "$c"
   run_gather "$c" o/r 7
-  want_rc "a $fmt-format marker" "$c" 0
-  check "a $fmt-format marker: gather reads its record back" jq -e '.signoff == {files: {"src/a.ts": "a1 modified -"}, reasons: ["sensitive"]}' "$c/out"
+  want_rc "a comment's marker, by $who" "$c" 0
+  check "a comment's marker is ignored, by $who" jq -e 'has("signoff") and .signoff == null' "$c/out"
+  check_not "gather reads no comment, by $who" grep -q 'issues/7/comments' "$c/log"
 done
 
 # --- A closed or merged PR: one plain line, exit 1, and nothing read after the PR.
@@ -1128,7 +1157,7 @@ STUB_FAIL='GET repos/o/r/contents/.github/risk-paths?ref=dev' run_gather "$c" o/
 check_not "facts: a 500 on risk-paths does not look for the base" grep -q 'contents?ref' "$c/log"
 
 # Any failed call, or an answer of the wrong shape, exits non-zero with nothing on stdout.
-for call in 'GET repos/o/r/pulls/7' 'GET repos/o/r/pulls/7/files' 'GET repos/o/r/contents/.github/risk-paths?ref=dev' 'GET repos/o/r/issues/7/comments' 'GET repos/o/r/pulls?state=open'; do
+for call in 'GET repos/o/r/pulls/7' 'GET repos/o/r/pulls/7/files' 'GET repos/o/r/contents/.github/risk-paths?ref=dev' "$checks_url" 'GET repos/o/r/pulls/7/commits?per_page=100' 'GET graphql' 'GET repos/o/r/pulls?state=open'; do
   c=$(new_case)
   STUB_FAIL=$call run_gather "$c" o/r 7
   want_fail_clean "facts: $call fails" "$c"
@@ -1136,11 +1165,16 @@ done
 c=$(new_case); echo '{"message": "nope"}' >"$c/files.json"
 run_gather "$c" o/r 7
 want_fail_clean "facts: the file list is not a list" "$c"
-c=$(new_case); echo '["not a comment"]' >"$c/comments.json"
+c=$(new_case); mkdir "$c/checks"; echo '["not a list of check runs"]' >"$c/checks/abc123.json"
 run_gather "$c" o/r 7
-want_fail_clean "facts: a comment that is not an object" "$c"
-check "facts: a comment that is not an object gets a readable message" grep -q '^gather: ' "$c/err"
-check_not "facts: a comment that is not an object has no raw jq error" grep -q '^jq: error' "$c/err"
+want_fail_clean "facts: check runs in another shape" "$c"
+check "facts: check runs in another shape get a readable message" grep -q '^gather: ' "$c/err"
+check_not "facts: check runs in another shape leave no raw jq error" grep -q '^jq: error' "$c/err"
+c=$(new_case)
+run_gather_no_slug() { rc=0; PATH="$fx/bin:$PATH" STUB_DIR=$c GH_TOKEN=ghs_appToken "$gather" o/r 7 >"$c/out" 2>"$c/err" || rc=$?; }
+run_gather_no_slug
+want_fail_clean "facts: no GATE_APP_SLUG" "$c"
+check "facts: no GATE_APP_SLUG says so" grep -q '^gather: GATE_APP_SLUG is not set' "$c/err"
 c=$(new_case); jq 'del(.head)' "$fx/api/pr.json" >"$c/pr.json"
 run_gather "$c" o/r 7
 want_fail_clean "facts: the PR has no head" "$c"
@@ -1252,109 +1286,230 @@ check "fresh_allowed is false with PR_HEAD_SHA unset" jq -e '.fresh_allowed == f
 GATE_EVENT_ACTION=labeled GATE_EVENT_LABEL=approved PR_HEAD_SHA=abc123 run_gather "$c" o/r 7
 check "fresh_allowed is false with the sender and owner unset" jq -e '.fresh_allowed == false' "$c/out"
 
-# The sign-off record: only from a gate comment by github-actions[bot] whose first line is the marker.
+# The sign-off record: the state in the app's verdict check on the PR's head, or on an earlier head.
+# checks last finds it. No comment is read.
 rec_old='{"files":{"src/a.ts":"a1 modified -"},"reasons":["path"]}'
 rec_new='{"files":{"src/a.ts":"a2 modified -"},"reasons":["path","size"]}'
-marker() { printf '<!-- agent-gate {"v":1,"tier":"owner","reasons":[],"signoff":"fresh","record":%s,"head":"abc123"} -->\n\nThe gate says so.\n' "$1"; }
-cm() { marker "$3" >"$tmp/cm.md"; bot_comment "$1" "$2" "$tmp/cm.md"; } # cm <id> <login> <record json>
-c=$(new_case)
-cm 5 'github-actions[bot]' "$rec_old" | comments_file "$c"
+c=$(new_case); seed_state "$c" abc123 "$(a_state "$rec_old")"
 run_gather "$c" o/r 7
-check "signoff: the record from the bot's marker comment" jq -e --argjson r "$rec_old" '.signoff == $r' "$c/out"
+want_rc "gather reads the record from the app's check" "$c" 0
+check "gather reads the record from the app's check" jq -e --argjson r "$rec_old" '.signoff == $r' "$c/out"
+check "signoff: the head's check runs are read by name" grep -qxF "$checks_url" "$c/log"
+check_not "signoff: a state on the head needs no walk" grep -q 'pulls/7/commits\|graphql' "$c/log"
+check_not "gather reads no comment" grep -q 'issues/7/comments' "$c/log"
+check_not "signoff: a state on the head is not announced" grep -q 'earlier state found' "$c/err"
 
-c=$(new_case)
-cm 5 mallory "$rec_old" | comments_file "$c"
+c=$(new_case); seed_state "$c" abc123 "$(a_state "$rec_old")" github-actions
 run_gather "$c" o/r 7
-check "signoff: a marker comment by someone else is ignored" jq -e 'has("signoff") and .signoff == null' "$c/out"
+check "signoff: a check of that name by another app is ignored" jq -e 'has("signoff") and .signoff == null' "$c/out"
 
-c=$(new_case)
-{ cm 5 'github-actions[bot]' "$rec_old"; cm 9 mallory "$rec_new"; } | comments_file "$c"
+# Two of the app's checks on the head: the newer one's record.
+c=$(new_case); mkdir "$c/checks"
+jq -n --arg n "$vname" --arg b "$bot" --arg o "$(a_state "$rec_old")" --arg w "$(a_state "$rec_new")" \
+  '{check_runs: [{id: 31, name: $n, status: "completed", app: {slug: $b}, output: {text: $w}},
+                 {id: 30, name: $n, status: "completed", app: {slug: $b}, output: {text: $o}}]}' >"$c/checks/abc123.json"
 run_gather "$c" o/r 7
-check "signoff: the bot's record wins over a newer comment by someone else" jq -e --argjson r "$rec_old" '.signoff == $r' "$c/out"
+check "signoff: with two checks, the newest record" jq -e --argjson r "$rec_new" '.signoff == $r' "$c/out"
 
-c=$(new_case)
-{ cm 9 'github-actions[bot]' "$rec_new"; cm 5 'github-actions[bot]' "$rec_old"; } | comments_file "$c"
-run_gather "$c" o/r 7
-want_rc "signoff: two gate comments" "$c" 0
-check "signoff: with two gate comments, the newest record" jq -e --argjson r "$rec_new" '.signoff == $r' "$c/out"
-check "signoff: with two gate comments, stderr says so" grep -q '2 gate comments' "$c/err"
-
-c=$(new_case)
-printf 'Review is running.\n\n<!-- agent-gate {"record": %s} -->\n' "$rec_old" >"$tmp/cm.md"
-{ bot_comment 5 'github-actions[bot]' "$tmp/cm.md"; printf 'Some other note.\n' >"$tmp/cm2.md"; bot_comment 6 'github-actions[bot]' "$tmp/cm2.md"; } | comments_file "$c"
-run_gather "$c" o/r 7
-check "signoff: a bot comment whose first line isn't the marker is ignored" jq -e 'has("signoff") and .signoff == null' "$c/out"
-
-c=$(new_case)
-printf '%s\n' '<!-- agent-gate {"v":1,"tier":"auto","reasons":[],"signoff":"none","record":null,"head":"abc123"} -->' >"$tmp/cm.md"
-bot_comment 5 'github-actions[bot]' "$tmp/cm.md" | comments_file "$c"
+c=$(new_case); seed_state "$c" abc123 "$(a_state null)"
 run_gather "$c" o/r 7
 check "signoff: a record of null is null, and the key is there" jq -e 'has("signoff") and .signoff == null' "$c/out"
 
-for broken in '<!-- agent-gate {nope -->' '<!-- agent-gate {"v":1,"tier":"owner"} -->' '<!-- agent-gate [] -->' '<!-- agent-gate -->' '<!-- agent-gate {"record":null}'; do
-  c=$(new_case)
-  printf '%s\n\nbody\n' "$broken" >"$tmp/cm.md"
-  bot_comment 5 'github-actions[bot]' "$tmp/cm.md" | comments_file "$c"
-  run_gather "$c" o/r 7
-  want_fail_clean "signoff: the marker '$broken' can't be read" "$c"
-done
-
-# A record written by apply --render, with the awkward path, reads back as the same values.
-c=$(new_case)
-bot_comment 5 'github-actions[bot]' "$tmp/render-evil.md" | comments_file "$c"
+c=$(new_case); seed_state "$c" abc123 "$(a_state "$rec_old" '.base = "main"')"
 run_gather "$c" o/r 7
-check "signoff: the record with a \"-->\" path reads back" jq -e --arg p "$evil" '.signoff.files[$p] == "s1 modified -"' "$c/out"
+want_rc "a state of another base" "$c" 0
+check "a state of another base gives no record" jq -e 'has("signoff") and .signoff == null' "$c/out"
 
-# --- apply: the labels first, then the comment, then the exit status.
+c=$(new_case); seed_state "$c" abc123 "$(a_state "$rec_old" '.v = 1')"
+run_gather "$c" o/r 7
+want_rc "a v1 text" "$c" 0
+check "a v1 text gives no record" jq -e 'has("signoff") and .signoff == null' "$c/out"
+
+# Another PR's state on this PR's head, as on a branch built on that PR's head, is not this PR's.
+c=$(new_case); seed_state "$c" abc123 "$(a_state "$rec_old" '.pr = 8')"
+run_gather "$c" o/r 7
+want_rc "a state of another PR" "$c" 0
+check "a state of another PR gives no record" jq -e 'has("signoff") and .signoff == null' "$c/out"
+
+# A state that can't be read ends the run. Reading it as "never signed" could turn a label into a fresh sign-off.
+c=$(new_case); seed_state "$c" abc123 'not json'
+run_gather "$c" o/r 7
+want_fail_clean "an unreadable state stops the run" "$c"
+check "an unreadable state: the message names the commit" grep -q '^gather: .*abc123 is not a JSON object' "$c/err"
+for broken in '[]' '"text"' '7'; do
+  c=$(new_case); seed_state "$c" abc123 "$broken"
+  run_gather "$c" o/r 7
+  want_fail_clean "signoff: the state $broken can't be read" "$c"
+done
+c=$(new_case); seed_state "$c" abc123 '{"v":2,"pr":7,"base":"dev","head":"abc123"}'
+run_gather "$c" o/r 7
+want_fail_clean "signoff: a state with no record key can't be read" "$c"
+check "signoff: a state with no record key has a record I can't read" grep -q "^gather: .*a record I can't read" "$c/err"
+
+# The head has no state: the event's before commit is read next, and gather says where the state came from.
+c=$(new_case); seed_state "$c" bbb222 "$(a_state "$rec_old" '.head = "bbb222"')"
+GATE_EVENT_BEFORE=bbb222 run_gather "$c" o/r 7
+want_rc "gather passes before to the walk" "$c" 0
+check "gather passes before to the walk" grep -q '^GET repos/o/r/commits/bbb222/check-runs' "$c/log"
+check "before: the record on the earlier head is the PR's" jq -e --argjson r "$rec_old" '.signoff == $r' "$c/out"
+check "before: gather says where the state was" grep -qx 'gather: earlier state found on bbb222' "$c/err"
+c=$(new_case); seed_state "$c" bbb222 "$(a_state "$rec_old")"
+run_gather "$c" o/r 7
+check "before: without it, a commit the PR does not list is not read" jq -e 'has("signoff") and .signoff == null' "$c/out"
+# Neither has one: the PR's own commits are read.
+c=$(new_case); seed_state "$c" ccc333 "$(a_state "$rec_new")"; echo '[{"sha": "ccc333"}, {"sha": "abc123"}]' >"$c/pr-commits.json"
+run_gather "$c" o/r 7
+check "walk: the record on an earlier commit of the PR" jq -e --argjson r "$rec_new" '.signoff == $r' "$c/out"
+check "walk: gather says where the state was" grep -qx 'gather: earlier state found on ccc333' "$c/err"
+
+# --- apply: the labels first, then the comment, then the two checks, then the exit status.
 export PR_HEAD_SHA=abc123
 lbl() { jq -n '[{name: "approved"}, {name: "awaiting-owner"}]'; }
+# want_state <outcome file> [<head>]: the state apply must store for it, on the stub's PR.
+want_state() { jq -c --arg h "${2:-abc123}" '{v: 2, pr: 7, base: "dev", head: $h, tier, signoff, reasons, record, needs_review: false}' "$1"; }
+comment_of() { jq -r .body "$1/body.POST.repos_o_r_issues_7_comments" >"$1/comment.md" 2>/dev/null || true; }
 
 c=$(new_case); lbl >"$c/labels.json"
 STUB_FAIL='DELETE repos/o/r/issues/7/labels/approved' run_apply "$c" o/r 7 "$fx/outcome-dropped.json"
-check "apply: a failed label removal exits non-zero" test "$rc" -ne 0
+want_rc "apply: a failed label removal" "$c" 2
 check "apply: a failed label removal was tried" grep -qx 'DELETE repos/o/r/issues/7/labels/approved' "$c/log"
 check_not "apply: a failed label removal leaves the comment alone" grep -q 'comments' "$c/log"
+check "apply: a failed label removal leaves a failed verdict" verdict_is "$c" failure
 
 c=$(new_case); lbl >"$c/labels.json"
 STUB_FAIL='POST repos/o/r/issues/7/labels' run_apply "$c" o/r 7 "$fx/outcome-dropped.json"
-check "apply: a failed label add exits non-zero" test "$rc" -ne 0
+want_rc "apply: a failed label add" "$c" 2
 check_not "apply: a failed label add leaves the comment alone" grep -q 'comments' "$c/log"
+check "apply: a failed label add leaves a failed verdict" verdict_is "$c" failure
 
 c=$(new_case); lbl >"$c/labels.json"
 run_apply "$c" o/r 7 "$fx/outcome-dropped.json"
 want_rc "apply: a flagged outcome" "$c" 1
 printf '%s\n' 'GET repos/o/r/issues/7/labels' 'DELETE repos/o/r/issues/7/labels/approved' 'POST repos/o/r/issues/7/labels' \
-  'GET repos/o/r/issues/7/comments' 'POST repos/o/r/issues/7/comments' >"$c/want-log"
-check "apply: labels, then the comment, in that order" diff "$c/want-log" "$c/log"
-jq -r .body "$c/body.POST.repos_o_r_issues_7_comments" >"$c/comment.md" 2>/dev/null || true
-check "apply: the comment's marker has the outcome and the head" jq -e '.tier == "owner" and .signoff == "dropped" and .head == "abc123"' <(marker_of "$c/comment.md")
+  'GET repos/o/r/issues/7/comments' 'POST repos/o/r/issues/7/comments' \
+  'POST repos/o/r/check-runs' 'GET repos/o/r/check-runs/41' 'POST repos/o/r/check-runs' 'GET repos/o/r/check-runs/42' >"$c/want-log"
+check "apply writes the verdict last" diff "$c/want-log" "$c/log"
+check "apply writes both names: the other base's is failed and says why" \
+  jq -e '.name == "risk-gate verdict (main)" and .status == "completed" and .conclusion == "failure" and .head_sha == "abc123"
+         and .output.title == "This PR targets dev" and (.output | has("text") | not)' "$c/check.41.json"
+check "apply writes both names: this base's holds the verdict" \
+  jq -e --arg n "$vname" '.name == $n and .status == "completed" and .conclusion == "failure" and .head_sha == "abc123"' "$c/check.42.json"
+check "the state holds what the marker held" jq -e --argjson w "$(want_state "$fx/outcome-dropped.json")" '. == $w' <(state_of "$c")
+check "the state is one line, with no line break at its end" jq -e '.output.text | contains("\n") | not' "$c/check.42.json"
 check "apply: the label add sent awaiting-owner" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
+comment_of "$c"
+check "the comment's first line holds no data" has_marker_line "$c/comment.md"
+check "apply: the check's summary is the comment's text" test "$(jq -r '.output.summary' "$c/check.42.json")" = "$(tail -n +3 "$c/comment.md")"
+check "apply: the check's title says the PR waits for a new sign-off" jq -e '.output.title == "This PR waits for a new sign-off"' "$c/check.42.json"
+# The stub logs each call with the checksum of its token. Three label calls, and six others.
+tok_id() { printf '%s' "$1" | cksum | cut -d' ' -f1; }
+check "labels go out with the label token" bash -c '
+  l=$(grep " repos/o/r/issues/7/labels" "$1/tokens" | awk "{print \$NF}" | sort | uniq -c | tr -s " ")
+  o=$(grep -v " repos/o/r/issues/7/labels" "$1/tokens" | awk "{print \$NF}" | sort | uniq -c | tr -s " ")
+  [[ $l == " 3 $2" && $o == " 6 $3" ]]' _ "$c" "$(tok_id ghs_labelToken)" "$(tok_id ghs_appToken)"
 
+# Each shape of outcome stores its state, and the verdict follows "pass".
+for k in auto flagged dropped fresh; do
+  c=$(new_case); lbl >"$c/labels.json"
+  run_apply "$c" o/r 7 "$fx/outcome-$k.json"
+  check "apply $k: the state keeps the tier, sign-off, reasons and record" jq -e --argjson w "$(want_state "$fx/outcome-$k.json")" '. == $w' <(state_of "$c")
+  if jq -e '.pass' "$fx/outcome-$k.json" >/dev/null; then want=success; else want=failure; fi
+  check "apply $k: the verdict is $want" verdict_is "$c" "$want"
+  check "apply $k: the other base's check is failed" verdict_is "$c" failure 'risk-gate verdict (main)'
+done
 c=$(new_case)
 run_apply "$c" o/r 7 "$fx/outcome-auto.json"
 want_rc "apply: an auto outcome" "$c" 0
 check_not "apply: a label that isn't on the PR is not removed" grep -q '^DELETE' "$c/log"
 check "apply: an auto outcome still writes the comment" grep -qx 'POST repos/o/r/issues/7/comments' "$c/log"
+check "apply: an auto outcome's title says it can merge without a sign-off" jq -e '.output.title == "This PR can merge without your sign-off"' "$(check_file "$c" "$vname")"
+c=$(new_case)
+run_apply "$c" o/r 7 "$fx/outcome-flagged.json"
+check "apply: a flagged outcome's title says it waits for the sign-off" jq -e '.output.title == "This PR waits for your sign-off"' "$(check_file "$c" "$vname")"
+c=$(new_case)
+run_apply "$c" o/r 7 "$fx/outcome-fresh.json"
+check "apply: a signed-off outcome's title says it can merge" jq -e '.output.title == "This PR can merge"' "$(check_file "$c" "$vname")"
+mk_outcome blocked-title '{tier: "blocked", pass: false, signoff: "none", record: null, classify_paths: null,
+  reasons: [{code: "no-proof", detail: "## Verification is missing or empty"}], labels: {add: [], remove: []}}'
+c=$(new_case)
+run_apply "$c" o/r 7 "$tmp/out-blocked-title.json"
+check "apply: a blocked outcome's title says it can't merge yet" jq -e '.output.title == "This PR can'"'"'t merge yet"' "$(check_file "$c" "$vname")"
+
+# A PR into the default branch has its verdict under that branch's name, and the dev name is failed.
+c=$(new_case)
+run_apply_on "$c" main main o/r 7 "$fx/outcome-auto.json"
+want_rc "a PR into the default branch" "$c" 0
+check "a PR into the default branch swaps them: main holds the verdict" verdict_is "$c" success 'risk-gate verdict (main)'
+check "a PR into the default branch swaps them: dev is failed and says why" jq -e '.conclusion == "failure" and .output.title == "This PR targets main"' "$(check_file "$c" "$vname")"
+check "a PR into the default branch: the state names main" jq -e '.base == "main"' <(state_of "$c" 'risk-gate verdict (main)')
+# Any other base is judged under the dev name.
+c=$(new_case)
+run_apply_on "$c" agent/chore/base main o/r 7 "$fx/outcome-flagged.json"
+want_rc "apply: another base" "$c" 1
+check "another base: the verdict is under the dev name" jq -e '.base == "agent/chore/base"' <(state_of "$c")
+check "another base: the default branch's name is failed" jq -e '.output.title == "This PR targets agent/chore/base"' "$(check_file "$c" 'risk-gate verdict (main)')"
+# A repo whose default branch is dev has one name. It is written once, with the verdict.
+c=$(new_case)
+run_apply_on "$c" dev dev o/r 7 "$fx/outcome-auto.json"
+want_rc "apply: the default branch is dev" "$c" 0
+check "the default branch is dev: one check is written" test "$(grep -cx 'POST repos/o/r/check-runs' "$c/log")" -eq 1
+check "the default branch is dev: it holds the verdict" verdict_is "$c" success
+
+# The check the run started is the one completed. The stub numbers new check runs from 41, so 77 is not one of them.
+c=$(new_case)
+run_apply "$c" o/r 7 "$fx/outcome-auto.json" --check-id 77
+want_rc "apply completes the check that run started" "$c" 0
+check "apply completes the check that run started" grep -qx 'PATCH repos/o/r/check-runs/77' "$c/log"
+check "apply --check-id: only the other base's check is new" test "$(grep -cx 'POST repos/o/r/check-runs' "$c/log")" -eq 1
+check "apply --check-id: that check holds the verdict and the state" \
+  jq -e --arg n "$vname" '.name == $n and .conclusion == "success" and (.output.text | fromjson | .v == 2 and .pr == 7)' "$c/check.77.json"
 
 c=$(new_case); lbl >"$c/labels.json"
 STUB_LABEL_GONE=approved run_apply "$c" o/r 7 "$fx/outcome-dropped.json"
 want_rc "apply: a label that vanished is ignored" "$c" 1
 check "apply: after a vanished label the comment is still written" grep -qx 'POST repos/o/r/issues/7/comments' "$c/log"
 
-# An earlier gate comment by the bot is updated, the newest one; a lookalike by someone else is not.
+# The app's own gate comment is updated, the newest one. One by the workflow's bot, from before the app, or by
+# someone else is left alone.
+gc() { printf '<!-- agent-gate -->\n\nThe gate says so.\n' >"$tmp/cm.md"; bot_comment "$1" "$2" "$tmp/cm.md"; } # gc <id> <login>
 c=$(new_case)
-{ cm 41 'github-actions[bot]' null; cm 30 'github-actions[bot]' null; cm 99 mallory null; } | comments_file "$c"
+{ gc 41 "${bot}[bot]"; gc 30 "${bot}[bot]"; gc 99 mallory; gc 98 'github-actions[bot]'; } | comments_file "$c"
 run_apply "$c" o/r 7 "$fx/outcome-flagged.json"
 want_rc "apply: update the comment" "$c" 1
-check "apply: the newest bot gate comment is updated" grep -qx 'PATCH repos/o/r/issues/comments/41' "$c/log"
+check "the comment is found by the app's login" grep -qx 'PATCH repos/o/r/issues/comments/41' "$c/log"
 check_not "apply: no second comment is created" grep -qx 'POST repos/o/r/issues/7/comments' "$c/log"
+c=$(new_case)
+{ gc 98 'github-actions[bot]'; gc 99 mallory; } | comments_file "$c"
+run_apply "$c" o/r 7 "$fx/outcome-flagged.json"
+check "apply: with no comment by the app, a new one is made" grep -qx 'POST repos/o/r/issues/7/comments' "$c/log"
+check_not "apply: a comment by another login is not touched" grep -q '^PATCH repos/o/r/issues/comments/' "$c/log"
 
+# A write that fails after the verdict is known must not leave a pass.
 c=$(new_case)
 STUB_FAIL='POST repos/o/r/issues/7/comments' run_apply "$c" o/r 7 "$fx/outcome-auto.json"
-check "apply: a failed comment write exits non-zero even when the PR passes" test "$rc" -ne 0
+want_rc "a failed write leaves no pass" "$c" 2
+check "a failed write leaves no pass: the verdict is failure" verdict_is "$c" failure
+check "a failed write leaves no pass: the title says the gate could not finish" \
+  jq -e '.output.title == "The gate could not finish" and (.output | has("text") | not)' "$(check_file "$c" "$vname")"
+check_not "a failed write leaves no pass: no check is a success" grep -lq '"success"' "$c"/check.*.json
+c=$(new_case)
+STUB_FAIL='POST repos/o/r/issues/7/comments' run_apply "$c" o/r 7 "$fx/outcome-auto.json" --check-id 77
+want_rc "a failed write, with the run's check" "$c" 2
+check "a failed write, with the run's check: that check is completed as failure" jq -e '.status == "completed" and .conclusion == "failure"' "$c/check.77.json"
+check_not "a failed write, with the run's check: no other check is made" grep -qx 'POST repos/o/r/check-runs' "$c/log"
 c=$(new_case)
 STUB_FAIL='GET repos/o/r/issues/7/comments' run_apply "$c" o/r 7 "$fx/outcome-auto.json"
-check "apply: a failed comment lookup exits non-zero" test "$rc" -ne 0
+want_rc "apply: a failed comment lookup" "$c" 2
+check "apply: a failed comment lookup leaves a failed verdict" verdict_is "$c" failure
+# A check that can't be written, or that GitHub stores cut, is an error too.
+c=$(new_case)
+STUB_FAIL='POST repos/o/r/check-runs' run_apply "$c" o/r 7 "$fx/outcome-auto.json"
+want_rc "apply: the checks can't be written" "$c" 2
+check_not "apply: the checks can't be written, so none is stored" bash -c 'ls "$1"/check.*.json' _ "$c"
+c=$(new_case)
+STUB_CUT=20 run_apply "$c" o/r 7 "$fx/outcome-auto.json"
+want_rc "apply: GitHub stores a cut state" "$c" 2
+check_not "apply: a cut state leaves no check as a success" grep -lq '"success"' "$c"/check.*.json
 
 # Every error is exit 2, says what went wrong on stderr and prints nothing on stdout.
 errs() { # errs <name> <case> <apply args...>
@@ -1377,42 +1532,94 @@ errs "comment that is not an object" "$c" o/r 7 "$fx/outcome-auto.json"
 check_not "apply: a comment that is not an object has no raw jq error" grep -q '^jq: error' "$c/err"
 c=$(new_case)
 errs "bad repo" "$c" notarepo 7 "$fx/outcome-auto.json"
-
-# A record too big for one comment (a signed-off PR with hundreds of files): say so, and change nothing.
+check_not "apply: a bad repo calls nothing" test -e "$c/log"
 c=$(new_case)
+errs "a check id that is not a number" "$c" o/r 7 "$fx/outcome-auto.json" --check-id abc
+check_not "apply: a check id that is not a number calls nothing" test -e "$c/log"
+c=$(new_case)
+rc=0; sa "$c" o/r 7 "$fx/outcome-auto.json" >"$c/out" 2>"$c/err" || rc=$?
+want_rc "apply: no --base" "$c" 2
+check_not "apply: no --base calls nothing" test -e "$c/log"
+c=$(new_case)
+rc=0; sa "$c" o/r 7 "$fx/outcome-auto.json" --base dev >"$c/out" 2>"$c/err" || rc=$?
+want_rc "apply: no --default" "$c" 2
+check_not "apply: no --default calls nothing" test -e "$c/log"
+c=$(new_case); lbl >"$c/labels.json"
+LABEL_TOKEN='' errs "no label token" "$c" o/r 7 "$fx/outcome-dropped.json"
+check "apply: no label token says so" grep -q '^apply: GATE_LABEL_TOKEN is not set' "$c/err"
+check_not "apply: no label token changes no label or comment" wrote_pr "$c"
+c=$(new_case)
+APP_SLUG='' errs "no app slug" "$c" o/r 7 "$fx/outcome-auto.json"
+check "apply: no app slug says so" grep -q '^apply: GATE_APP_SLUG is not set' "$c/err"
+check_not "apply: no app slug changes no label or comment" wrote_pr "$c"
+
+# The comment holds no record now, so a signed-off PR with hundreds of files fits it. The state is what
+# can grow. One over the 65,535 bytes a check holds is stored with each reason cut to its code.
+c=$(new_case)
+jq -n '{tier: "owner", pass: false, signoff: "none", record: null, classify_paths: null,
+        reasons: [range(0; 30) | {code: "path", detail: ("touches " + ("x" * 3000)), why: "w"}],
+        labels: {add: ["awaiting-owner"], remove: []}}' >"$c/wide.json"
+run_apply "$c" o/r 7 "$c/wide.json"
+want_rc "a state over the limit drops the details" "$c" 1
+check "a state over the limit drops the details" jq -e '.reasons == [range(0; 30) | {code: "path"}] and .tier == "owner" and .v == 2 and .pr == 7' <(state_of "$c")
+comment_of "$c"
+check "a state over the limit: the comment still words each reason" test "$(grep -c '^- It changes protected files' "$c/comment.md")" -eq 30
+# The limit is in bytes, and it is exact: 65,535 are stored whole, one more is not.
+fit() { jq -n --argjson k "$1" '{tier: "owner", pass: false, signoff: "none", record: null, classify_paths: null,
+          reasons: [{code: "path", detail: (("x" * $k) // "")}], labels: {add: [], remove: []}}'; }
+fit 0 >"$tmp/fit0.json"
+room=$((65535 - $(want_state "$tmp/fit0.json" | tr -d '\n' | wc -c)))
+c=$(new_case); fit "$room" >"$c/fit.json"
+run_apply "$c" o/r 7 "$c/fit.json"
+check "a state of exactly 65,535 bytes is stored whole" \
+  jq -e --argjson k "$room" '.output.text | (utf8bytelength == 65535) and (fromjson | .reasons[0].detail | length == $k)' "$(check_file "$c" "$vname")"
+c=$(new_case); fit "$((room + 1))" >"$c/fit.json"
+run_apply "$c" o/r 7 "$c/fit.json"
+check "a state one byte over drops the details" jq -e '.reasons == [{code: "path"}]' <(state_of "$c")
+# A record too large even then: the PR's labels and comment stay as they were, and the check says why.
+# These paths have accents, so the state is under 65,535 characters and over 65,535 bytes.
+c=$(new_case); lbl >"$c/labels.json"
 jq -n '{tier: "owner", pass: true, signoff: "fresh", reasons: [], classify_paths: null,
-        record: {files: ([range(0; 800) | {key: ("src/dir/file-\(.)-" + ("x" * 60)), value: "sha1 modified -"}] | from_entries),
+        record: {files: ([range(0; 900) | {key: ("src/" + ("é" * 30) + "/file-\(.)"), value: "sha1 modified -"}] | from_entries),
                  reasons: ["path"]},
         labels: {add: [], remove: ["awaiting-owner"]}}' >"$c/big.json"
+want_state "$c/big.json" >"$c/big-state"
+check "the big record is under 65,535 characters and over 65,535 bytes" jq -e -Rs 'length < 65535 and utf8bytelength > 65535' "$c/big-state"
 run_apply "$c" o/r 7 "$c/big.json"
-want_rc "apply: a comment over 65,536 characters" "$c" 2
-check "apply: an oversize comment says it is too long to store" grep -q '^apply: the gate comment is too long to store' "$c/err"
-check_not "apply: an oversize comment makes no API call" test -e "$c/log"
+want_rc "a state still over the limit fails closed" "$c" 2
+check "a state still over the limit: says so" grep -q '^apply: the sign-off record is too large to store' "$c/err"
+check_not "a state still over the limit: no label or comment is written" wrote_pr "$c"
+check "a state still over the limit: the check is failure, with that title" \
+  jq -e '.conclusion == "failure" and .output.title == "The sign-off record is too large to store" and (.output | has("text") | not)' "$(check_file "$c" "$vname")"
 
-# Many long reasons fill the body too.
+# Many long reasons fill the comment: say so, and change nothing on the PR.
 c=$(new_case)
 jq -n '{tier: "owner", pass: false, signoff: "none", record: null, classify_paths: null,
         reasons: [range(0; 80) | {code: "path", detail: ("x" * 1000)}],
         labels: {add: ["awaiting-owner"], remove: []}}' >"$c/long.json"
 errs "reasons over 65,536 characters" "$c" o/r 7 "$c/long.json"
 check "apply: long reasons say the comment is too long" grep -q 'too long to store' "$c/err"
-check_not "apply: long reasons make no API call" test -e "$c/log"
+check_not "apply: long reasons change no label or comment" wrote_pr "$c"
+check "apply: long reasons leave a failed verdict" verdict_is "$c" failure
 
-# The head sha: PR_HEAD_SHA, or the PR's own when it is unset.
+# The head sha: --head, then PR_HEAD_SHA, then the PR's own. The checks go on that commit, and the state names it.
 c=$(new_case)
 unset PR_HEAD_SHA; run_apply "$c" o/r 7 "$fx/outcome-auto.json"; export PR_HEAD_SHA=abc123
-jq -r .body "$c/body.POST.repos_o_r_issues_7_comments" >"$c/comment.md" 2>/dev/null || true
-check "apply: with PR_HEAD_SHA unset the head comes from the API" jq -e '.head == "abc123"' <(marker_of "$c/comment.md")
+check "apply: with PR_HEAD_SHA unset the head comes from the API" jq -e '.head == "abc123"' <(state_of "$c")
 check "apply: with PR_HEAD_SHA unset the PR is read" grep -qx 'GET repos/o/r/pulls/7' "$c/log"
 c=$(new_case)
-PR_HEAD_SHA=zzz9 run_apply "$c" o/r 7 "$fx/outcome-auto.json"
-jq -r .body "$c/body.POST.repos_o_r_issues_7_comments" >"$c/comment.md" 2>/dev/null || true
-check "apply: PR_HEAD_SHA goes into the marker" jq -e '.head == "zzz9"' <(marker_of "$c/comment.md")
+PR_HEAD_SHA=fee1dead run_apply "$c" o/r 7 "$fx/outcome-auto.json"
+check "apply: PR_HEAD_SHA goes into the state" jq -e '.head == "fee1dead"' <(state_of "$c")
+check "apply: PR_HEAD_SHA is the commit the check goes on" jq -e '.head_sha == "fee1dead"' "$(check_file "$c" "$vname")"
 check_not "apply: with PR_HEAD_SHA set the PR is not read" grep -qx 'GET repos/o/r/pulls/7' "$c/log"
 c=$(new_case)
 unset PR_HEAD_SHA; STUB_FAIL='GET repos/o/r/pulls/7' run_apply "$c" o/r 7 "$fx/outcome-auto.json"; export PR_HEAD_SHA=abc123
 check "apply: a failed head lookup exits non-zero" test "$rc" -ne 0
 check_not "apply: a failed head lookup changes nothing" grep -qE '^(POST|PATCH|DELETE)' "$c/log"
+c=$(new_case)
+PR_HEAD_SHA=zzz9 run_apply "$c" o/r 7 "$fx/outcome-auto.json"
+want_rc "apply: a head that is not a commit sha" "$c" 2
+check_not "apply: a head that is not a commit sha changes nothing" grep -qE '^(POST|PATCH|DELETE)' "$c/log"
 
 # A failing jq while counting the labels is an error, not a skipped label step.
 real_jq=$(command -v jq)
@@ -1426,7 +1633,8 @@ jq -n '{tier: "auto", pass: true, reasons: [], signoff: "none", record: null, cl
 c=$(new_case); lbl >"$c/labels.json"
 JQ_FAIL_ON='.labels.remove | length' PATH="$shim:$PATH" run_apply "$c" o/r 7 "$tmp/outcome-both.json"
 want_rc "apply: the remove count fails" "$c" 2
-check_not "apply: the remove count fails, so no label or comment is written" grep -qE '^(POST|PATCH|DELETE)' "$c/log"
+check_not "apply: the remove count fails, so no label or comment is written" wrote_pr "$c"
+check_not "apply: the remove count fails, so no check is a success" grep -lq '"success"' "$c"/check.*.json
 c=$(new_case); lbl >"$c/labels.json"
 JQ_FAIL_ON='.labels.add | length' PATH="$shim:$PATH" run_apply "$c" o/r 7 "$tmp/outcome-both.json"
 want_rc "apply: the add count fails" "$c" 2
@@ -1437,13 +1645,7 @@ run_apply "$c" o/r 7 "$tmp/outcome-both.json"
 want_rc "apply: both counts work, a passing outcome" "$c" 0
 check "apply: both counts work, the labels are changed" grep -qx 'POST repos/o/r/issues/7/labels' "$c/log"
 
-# An open PR can still carry a comment with a report-only marker and no record. gather reads it as no sign-off.
-c=$(new_case)
-printf '%s\n\n%s\n' '<!-- agent-gate {"v":1,"mode":"report-only","tier":"owner","reasons":[],"signoff":"fresh","record":null,"head":"abc123"} -->' 'Report only. Under the new rules, this PR would wait for your sign-off.' >"$c/comment.md"
-bot_comment 5 'github-actions[bot]' "$c/comment.md" | comments_file "$c"
-run_gather "$c" o/r 7
-want_rc "gather reads a report-only comment" "$c" 0
-check "gather reads a report-only marker as no sign-off" jq -e 'has("signoff") and .signoff == null' "$c/out"
+# Options of older gates are unknown now, and an unknown option stops apply before any call.
 c=$(new_case)
 run_apply "$c" o/r 7 "$fx/outcome-auto.json" --report-only passed
 want_rc "apply: --report-only is an unknown option" "$c" 2
@@ -1454,57 +1656,50 @@ run_apply "$c" o/r 7 --gate-error x
 want_rc "apply: --gate-error is an unknown option" "$c" 2
 check_not "apply: --gate-error writes nothing" test -e "$c/log"
 
-# --head: the snapshot's head goes into the marker, ahead of PR_HEAD_SHA, and the PR is not read.
+# --head: the snapshot's head, ahead of PR_HEAD_SHA, and the PR is not read.
 c=$(new_case)
-PR_HEAD_SHA=zzz9 run_apply "$c" o/r 7 "$fx/outcome-auto.json" --head 5ca1ab1e
+PR_HEAD_SHA=fee1dead run_apply "$c" o/r 7 "$fx/outcome-auto.json" --head 5ca1ab1e
 want_rc "apply --head" "$c" 0
-jq -r .body "$c/body.POST.repos_o_r_issues_7_comments" >"$c/comment.md" 2>/dev/null || true
-check "apply --head: the marker has it" jq -e '.head == "5ca1ab1e"' <(marker_of "$c/comment.md")
+check "apply --head: the state has it" jq -e '.head == "5ca1ab1e"' <(state_of "$c")
+check "apply --head: both checks go on it" bash -c 'for f in "$1"/check.*.json; do jq -e ".head_sha == \"5ca1ab1e\"" "$f" >/dev/null || exit 1; done' _ "$c"
 check_not "apply --head: the PR is not read" grep -qx 'GET repos/o/r/pulls/7' "$c/log"
 c=$(new_case)
 unset PR_HEAD_SHA; run_apply "$c" o/r 7 "$fx/outcome-auto.json" --head 5ca1ab1e; export PR_HEAD_SHA=abc123
-jq -r .body "$c/body.POST.repos_o_r_issues_7_comments" >"$c/comment.md" 2>/dev/null || true
-check "apply --head without PR_HEAD_SHA: the marker has it" jq -e '.head == "5ca1ab1e"' <(marker_of "$c/comment.md")
+check "apply --head without PR_HEAD_SHA: the state has it" jq -e '.head == "5ca1ab1e"' <(state_of "$c")
 check_not "apply --head without PR_HEAD_SHA: the PR is not read" grep -qx 'GET repos/o/r/pulls/7' "$c/log"
 c=$(new_case)
 run_apply "$c" o/r 7 "$fx/outcome-auto.json" --head 'not a sha'
 want_rc "apply --head with a bad value" "$c" 2
-"$apply" --render "$fx/outcome-flagged.json" 7 --head cafe01 >"$tmp/render-head2.md" || true
-check "apply --render --head: the marker has it" jq -e '.head == "cafe01"' <(marker_of "$tmp/render-head2.md")
 
-# An outcome that isn't what the gate prints: exit non-zero before any API call.
+# An outcome that isn't what the gate prints: no label, no comment, and never a pass.
 bad_outcomes='{"tier":"auto"}|{"tier":"maybe","pass":true,"reasons":[],"signoff":"none","record":null,"labels":{"add":[],"remove":[]}}|{"tier":"auto","pass":"yes","reasons":[],"signoff":"none","record":null,"labels":{"add":[],"remove":[]}}|{"tier":"auto","pass":true,"reasons":[],"signoff":"none","record":null,"labels":{"add":[1],"remove":[]}}|{"tier":"auto","pass":true,"reasons":[{"code":"x"}],"signoff":"none","record":null,"labels":{"add":[],"remove":[]}}|{"tier":"auto","pass":true,"reasons":[],"signoff":"none","labels":{"add":[],"remove":[]}}|[]|{|'
 c=$(new_case); n=0
 while IFS= read -r -d '|' o; do
   n=$((n + 1)); printf '%s\n' "$o" >"$c/o$n.json"
   run_apply "$c" o/r 7 "$c/o$n.json"
   check "apply: malformed outcome $n exits non-zero" test "$rc" -ne 0
-  check_not "apply: malformed outcome $n makes no API call" test -e "$c/log"
+  check_not "apply: malformed outcome $n changes no label or comment" wrote_pr "$c"
+  check_not "apply: malformed outcome $n leaves no check as a success" grep -lq '"success"' "$c"/check.*.json
 done <<<"$bad_outcomes"
+check "apply: a malformed outcome leaves a failed verdict" verdict_is "$c" failure
 : >"$c/o0.json"
 run_apply "$c" o/r 7 "$c/o0.json"
 check "apply: an empty outcome file exits non-zero" test "$rc" -ne 0
 run_apply "$c" o/r 7 "$c/missing.json"
 check "apply: a missing outcome file exits non-zero" test "$rc" -ne 0
-# A digest comment from the bot is not a gate comment: gather doesn't read it, and apply doesn't update it.
+check_not "apply: an empty or missing outcome file changes no label or comment" wrote_pr "$c"
+
+# A digest comment from the app is not a gate comment: apply doesn't update it.
 c=$(new_case)
 "$apply" --render "$fx/outcome-fresh.json" 7 >"$c/gate-comment.md"
 printf '%s\n' '<!-- agent-gate-digest -->' '## Merged since the last release' >"$c/digest-comment.md"
-{ bot_comment 3 'github-actions[bot]' "$c/gate-comment.md"; bot_comment 9 'github-actions[bot]' "$c/digest-comment.md"; } | comments_file "$c"
-run_gather "$c" o/r 7
-want_rc "a newer digest comment: gather" "$c" 0
-check "a newer digest comment: gather still reads the gate's record" jq -e '.signoff.reasons == ["path"]' "$c/out"
-c=$(new_case)
-cp "$fx/outcome-auto.json" "$c/outcome.json"
-"$apply" --render "$fx/outcome-fresh.json" 7 >"$c/gate-comment.md"
-printf '%s\n' '<!-- agent-gate-digest -->' '## Merged since the last release' >"$c/digest-comment.md"
-{ bot_comment 3 'github-actions[bot]' "$c/gate-comment.md"; bot_comment 9 'github-actions[bot]' "$c/digest-comment.md"; } | comments_file "$c"
-run_apply "$c" o/r 7 "$c/outcome.json"
+{ bot_comment 3 "${bot}[bot]" "$c/gate-comment.md"; bot_comment 9 "${bot}[bot]" "$c/digest-comment.md"; } | comments_file "$c"
+run_apply "$c" o/r 7 "$fx/outcome-auto.json"
 want_rc "a newer digest comment: apply" "$c" 0
 check "a newer digest comment: apply updates the gate comment" grep -qx 'PATCH repos/o/r/issues/comments/3' "$c/log"
 check_not "a newer digest comment: apply leaves the digest alone" grep -q 'comments/9' "$c/log"
 
-# gh api --paginate prints one JSON array per page, one after the other. gather and apply join them.
+# gh api --paginate prints one JSON document per page, one after the other. gather and apply join them.
 split_pages() { # split_pages <file>: the list in the file as two arrays, the first with one item
   jq -c '.[:1]' "$1" >"$1.new" && jq -c '.[1:]' "$1" >>"$1.new" && mv "$1.new" "$1"
 }
@@ -1513,18 +1708,17 @@ c=$(new_case); split_pages "$c/files.json"
 run_gather "$c" o/r 7
 want_rc "gather: the files on two pages" "$c" 0
 check "gather: the files on two pages give the same facts" cmp -s "$c/out" "$tmp/facts-whole.json"
-c=$(new_case)
-"$apply" --render "$fx/outcome-fresh.json" 7 >"$c/gate-comment.md"
-printf '%s\n' 'an ordinary comment' >"$c/plain.md"
-{ bot_comment 1 'someone' "$c/plain.md"; bot_comment 3 'github-actions[bot]' "$c/gate-comment.md"; } | comments_file "$c"
-split_pages "$c/comments.json"
+c=$(new_case); mkdir "$c/checks"
+jq -cn --arg n "$vname" '{total_count: 2, check_runs: [{id: 29, name: $n, status: "completed", app: {slug: "github-actions"}, output: {text: "x"}}]}' >"$c/checks/abc123.json"
+jq -cn --arg n "$vname" --arg b "$bot" --arg t "$(a_state "$rec_old")" \
+  '{total_count: 2, check_runs: [{id: 30, name: $n, status: "completed", app: {slug: $b}, output: {text: $t}}]}' >>"$c/checks/abc123.json"
 run_gather "$c" o/r 7
-want_rc "gather: the comments on two pages" "$c" 0
-check "gather: the gate comment on the second page is read" jq -e '.signoff.reasons == ["path"]' "$c/out"
+want_rc "gather: the check runs on two pages" "$c" 0
+check "gather: the state on the second page is read" jq -e --argjson r "$rec_old" '.signoff == $r' "$c/out"
 c=$(new_case)
 "$apply" --render "$fx/outcome-fresh.json" 7 >"$c/gate-comment.md"
 printf '%s\n' 'an ordinary comment' >"$c/plain.md"
-{ bot_comment 1 'someone' "$c/plain.md"; bot_comment 3 'github-actions[bot]' "$c/gate-comment.md"; } | comments_file "$c"
+{ bot_comment 1 'someone' "$c/plain.md"; bot_comment 3 "${bot}[bot]" "$c/gate-comment.md"; } | comments_file "$c"
 split_pages "$c/comments.json"
 printf '%s\n' '[{"name": "other"}]' '[{"name": "approved"}]' >"$c/labels.json"
 run_apply "$c" o/r 7 "$fx/outcome-dropped.json"
@@ -1532,8 +1726,171 @@ want_rc "apply: the comments and labels on two pages" "$c" 1
 check "apply: the gate comment on the second page is the one updated" grep -qx 'PATCH repos/o/r/issues/comments/3' "$c/log"
 check "apply: the label on the second page is removed" grep -qx 'DELETE repos/o/r/issues/7/labels/approved' "$c/log"
 
+# What apply stores, gather reads back: a record with an awkward path, through the check's text.
+c=$(new_case)
+run_apply "$c" o/r 7 "$tmp/evil.json"
+want_rc "apply: an awkward path" "$c" 1
+check "the state keeps an awkward path whole" \
+  jq -e --arg p "$evil" '.record.files[$p] == "s1 modified -" and .reasons[0].detail == ("touches " + $p)' <(state_of "$c")
+c2=$(new_case); seed_state "$c2" abc123 "$(state_of "$c")"
+run_gather "$c2" o/r 7
+want_rc "gather: the state apply stored" "$c2" 0
+check "signoff: the record with an awkward path reads back" jq -e --arg p "$evil" '.signoff.files[$p] == "s1 modified -"' "$c2/out"
+
 unset PR_HEAD_SHA
 
 echo "$((an - afail)) of $an gather and apply checks pass"
+
+# checks, the one script that reads and writes the app's check runs, against the same stub gh. A check
+# run is listed from <case>/checks/<sha>.json, and one that checks creates or updates is kept in
+# <case>/check.<id>.json. Ids of new check runs start at 41.
+checks=$(dirname "$gate")/checks
+xfail=0; xn=0
+xbad() { xfail=$((xfail + 1)); printf 'FAIL  checks: %s\n' "$1"; }
+xcase() { local c; c=$(mktemp -d "$tmp/checks.XXXXXX"); mkdir "$c/checks"; : >"$c/log"; echo 'All clear.' >"$c/summary"; printf '%s' "$c"; }
+xrun() { local c=$1; shift; rc=0; PATH="$fx/bin:$PATH" STUB_DIR=$c "$checks" "$@" >"$c/out" 2>"$c/err" || rc=$?; }
+xcheck() { local name=$1; shift; xn=$((xn + 1)); "$@" >/dev/null 2>&1 || xbad "$name"; }
+xcheck_not() { local name=$1; shift; xn=$((xn + 1)); if "$@" >/dev/null 2>&1; then xbad "$name"; fi; }
+xrc() { xn=$((xn + 1)); (( rc == $3 )) || xbad "$1: exit $rc, want $3  $(head -c 200 "$2/err" | tr '\n' ' ')"; }
+vname='risk-gate verdict (dev)'
+bot=penguin-review-bot
+sha() { printf "$1%.0s" $(seq 40); }   # sha <hex digit>: a commit sha of that digit
+H=$(sha a) B=$(sha b) C2=$(sha c) C3=$(sha d) F1=$(sha f)
+# a_run <id> <status> <app slug> <text> [<name>]: one check run, as GitHub lists it
+a_run() { jq -cn --argjson id "$1" --arg st "$2" --arg app "$3" --arg text "$4" --arg n "${5:-$vname}" \
+  '{id: $id, name: $n, status: $st, app: {slug: $app}, output: {title: "t", summary: "s", text: (if $text == "" then null else $text end)}}'; }
+on_commit() { jq -s '{total_count: length, check_runs: .}' >"$1/checks/$2.json"; }   # on_commit <case> <sha>, check runs on stdin
+state() { jq -cn --argjson pr "$1" --arg tag "$2" '{v: 2, pr: $pr, tag: $tag}'; }   # state <pr> <tag>: a state of that PR
+pr_commits() { local c=$1; shift; printf '%s\n' "$@" | jq -R '{sha: .}' | jq -s . >"$c/pr-commits.json"; }   # oldest first, as GitHub lists them
+force_pushes() { local c=$1; shift; printf '%s\n' "$@" | jq -R '{beforeCommit: {oid: .}}' |
+  jq -s '{data: {repository: {pullRequest: {timelineItems: {nodes: .}}}}}' >"$c/force-pushes.json"; }   # oldest first
+listed() { grep -c 'check-runs?check_name=' "$1/log" || true; }   # how many commits were asked for their check runs
+found_on() { jq -e --arg sha "$2" --arg tag "$3" '.sha == $sha and .state.tag == $tag' "$1/out"; }   # found_on <case> <sha> <tag>
+
+# write
+c=$(xcase); state 7 one >"$c/state"
+xrun "$c" write o/r "$H" "$vname" pass 'Can merge' "$c/summary" "$c/state"
+xrc "write posts a completed check" "$c" 0
+xcheck "write posts a completed check: the body" jq -e --rawfile st "$c/state" --rawfile su "$c/summary" --arg sha "$H" --arg n "$vname" \
+  '.name == $n and .head_sha == $sha and .status == "completed" and .conclusion == "success" and .output.title == "Can merge" and .output.summary == $su and .output.text == $st' "$c/check.41.json"
+xcheck "write posts a completed check: one POST, then the read back" test "$(paste -sd, - <"$c/log")" = 'POST repos/o/r/check-runs,GET repos/o/r/check-runs/41'
+xcheck "write prints nothing" test ! -s "$c/out"
+c=$(xcase); state 7 one >"$c/state"
+xrun "$c" write o/r "$H" "$vname" fail 'Waits for sign-off' "$c/summary" "$c/state" --id 41
+xrc "write --id patches that check" "$c" 0
+xcheck "write --id patches that check: the call" grep -qx 'PATCH repos/o/r/check-runs/41' "$c/log"
+xcheck_not "write --id patches that check: no POST" grep -q '^POST' "$c/log"
+xcheck "fail maps to failure" jq -e '.conclusion == "failure" and .status == "completed"' "$c/check.41.json"
+c=$(xcase); head -c 65535 /dev/zero | tr '\0' a >"$c/state"
+xrun "$c" write o/r "$H" "$vname" pass t "$c/summary" "$c/state"
+xrc "a state of 65,535 bytes is written" "$c" 0
+c=$(xcase); head -c 65536 /dev/zero | tr '\0' a >"$c/state"
+xrun "$c" write o/r "$H" "$vname" pass t "$c/summary" "$c/state"
+xrc "a state of 65,536 bytes is refused" "$c" 2
+xcheck_not "a state of 65,536 bytes is refused: nothing is sent" test -s "$c/log"
+xcheck "a state of 65,536 bytes is refused: the reason" grep -qF '65,536 bytes, over the 65,535 a check holds' "$c/err"
+c=$(xcase); printf 'é%.0s' $(seq 40000) >"$c/state"
+xrun "$c" write o/r "$H" "$vname" pass t "$c/summary" "$c/state"
+xrc "bytes are counted, not characters" "$c" 2
+xcheck_not "bytes are counted, not characters: nothing is sent" test -s "$c/log"
+xcheck "bytes are counted, not characters: the reason" grep -qF '80,000 bytes' "$c/err"
+c=$(xcase); printf 'x%.0s' $(seq 300) >"$c/state"
+STUB_CUT=100 xrun "$c" write o/r "$H" "$vname" pass t "$c/summary" "$c/state"
+xrc "a text GitHub cut is caught" "$c" 2
+xcheck "a text GitHub cut is caught: the reason" grep -qF 'read back differs' "$c/err"
+xcheck "a text GitHub cut is caught: the check does not stay green" jq -e '.conclusion == "failure"' "$c/check.41.json"
+c=$(xcase); state 7 one >"$c/state"; head -c 70000 /dev/zero | tr '\0' a >"$c/summary"
+xrun "$c" write o/r "$H" "$vname" pass t "$c/summary" "$c/state"
+xrc "a summary over the limit is replaced" "$c" 0
+xcheck "a summary over the limit is replaced: the text" jq -e '.output.summary == "The full text is in the gate'"'"'s comment on the PR."' "$c/check.41.json"
+c=$(xcase); state 7 one >"$c/state"
+STUB_FAIL='POST repos/o/r/check-runs' xrun "$c" write o/r "$H" "$vname" pass t "$c/summary" "$c/state"
+xrc "write: a refused call is an error" "$c" 2
+xrun "$c" write o/r "$H" "$vname" maybe t "$c/summary" "$c/state"
+xrc "write: a verdict other than pass or fail is an error" "$c" 2
+
+# read
+c=$(xcase); { a_run 10 completed "$bot" older; a_run 11 completed github-actions newer; } | on_commit "$c" "$H"
+xrun "$c" read o/r "$H" "$vname" "$bot"
+xrc "read takes the app's check only" "$c" 0
+xcheck "read takes the app's check only: the text" test "$(cat "$c/out")" = older
+c=$(xcase); { a_run 10 completed "$bot" finished; a_run 12 in_progress "$bot" ''; } | on_commit "$c" "$H"
+xrun "$c" read o/r "$H" "$vname" "$bot"
+xrc "read skips a check in progress" "$c" 0
+xcheck "read skips a check in progress: the text" test "$(cat "$c/out")" = finished
+c=$(xcase); { a_run 10 completed "$bot" first; a_run 12 completed "$bot" second; a_run 13 completed "$bot" ''; a_run 14 completed "$bot" other 'review verdict'; } | on_commit "$c" "$H"
+xrun "$c" read o/r "$H" "$vname" "$bot"
+xrc "read takes the newest check of that name that has a text" "$c" 0
+xcheck "read takes the newest check of that name that has a text: the text" test "$(cat "$c/out")" = second
+c=$(xcase)
+xrun "$c" read o/r "$H" "$vname" "$bot"
+xrc "read with none exits 3" "$c" 3
+xcheck "read with none exits 3: nothing printed" test ! -s "$c/out"
+xcheck "read asks for every check of that name" grep -qxF "GET repos/o/r/commits/$H/check-runs?check_name=risk-gate%20verdict%20%28dev%29&filter=all&per_page=100" "$c/log"
+STUB_FAIL="GET repos/o/r/commits/$H/check-runs?check_name=risk-gate%20verdict%20%28dev%29&filter=all&per_page=100" xrun "$c" read o/r "$H" "$vname" "$bot"
+xrc "read: a failed call is an error, not 'none'" "$c" 2
+
+# start
+c=$(xcase); { a_run 20 in_progress "$bot" ''; a_run 21 in_progress github-actions ''; a_run 19 completed "$bot" done; } | on_commit "$c" "$H"
+xrun "$c" start o/r "$H" "$vname" "$bot"
+xrc "start reuses an in-progress check" "$c" 0
+xcheck "start reuses an in-progress check: the app's, not another's of that name" test "$(cat "$c/out")" = 20
+xcheck_not "start reuses an in-progress check: no POST" grep -q '^POST' "$c/log"
+c=$(xcase); a_run 19 completed "$bot" done | on_commit "$c" "$H"
+xrun "$c" start o/r "$H" "$vname" "$bot"
+xrc "start creates a check when none is in progress" "$c" 0
+xcheck "start creates a check when none is in progress: its id" test "$(cat "$c/out")" = 41
+xcheck "start creates a check when none is in progress: the body" jq -e --arg sha "$H" --arg n "$vname" '. == {name: $n, head_sha: $sha, status: "in_progress"}' "$c/check.41.json"
+
+# last
+c=$(xcase); a_run 30 completed "$bot" "$(state 7 head)" | on_commit "$c" "$H"
+xrun "$c" last o/r 7 "$vname" "$bot" "$H" "$B"
+xrc "last finds the state on the head" "$c" 0
+xcheck "last finds the state on the head: the commit and the state" found_on "$c" "$H" head
+xcheck "last finds the state on the head: one commit read" test "$(listed "$c")" -eq 1
+c=$(xcase); a_run 30 completed "$bot" "$(state 7 before)" | on_commit "$c" "$B"
+xrun "$c" last o/r 7 "$vname" "$bot" "$H" "$B"
+xrc "last falls back to before" "$c" 0
+xcheck "last falls back to before: the commit" found_on "$c" "$B" before
+c=$(xcase)
+xrun "$c" last o/r 7 "$vname" "$bot" "$H" 0000000000000000000000000000000000000000
+xrc "last ignores a zero before" "$c" 3
+xcheck_not "last ignores a zero before: no call for it" grep -q 'commits/0000000000' "$c/log"
+c=$(xcase); pr_commits "$c" "$C2" "$C3" "$H"; a_run 30 completed "$bot" "$(state 7 walked)" | on_commit "$c" "$C3"
+xrun "$c" last o/r 7 "$vname" "$bot" "$H" "$B"
+xrc "last walks the PR's commits" "$c" 0
+xcheck "last walks the PR's commits: the commit" found_on "$c" "$C3" walked
+c=$(xcase); pr_commits "$c" "$C2" "$C3" "$H"; force_pushes "$c" "$F1"
+a_run 10 completed "$bot" "$(state 7 nearest)" | on_commit "$c" "$C3"; a_run 20 completed "$bot" "$(state 7 newest)" | on_commit "$c" "$F1"
+xrun "$c" last o/r 7 "$vname" "$bot" "$H"
+xrc "last takes the newest state, not the nearest" "$c" 0
+xcheck "last takes the newest state, not the nearest: the commit" found_on "$c" "$F1" newest
+c=$(xcase); pr_commits "$c" "$H"; force_pushes "$c" "$F1"; a_run 20 completed "$bot" "$(state 7 pushed)" | on_commit "$c" "$F1"
+xrun "$c" last o/r 7 "$vname" "$bot" "$H"
+xrc "last follows a force-push" "$c" 0
+xcheck "last follows a force-push: the commit" found_on "$c" "$F1" pushed
+c=$(xcase); pr_commits "$c" "$C3" "$H"
+a_run 31 completed "$bot" "$(state 5 theirs)" | on_commit "$c" "$H"; a_run 30 completed "$bot" "$(state 7 ours)" | on_commit "$c" "$C3"
+xrun "$c" last o/r 7 "$vname" "$bot" "$H"
+xrc "last skips another PR's state" "$c" 0
+xcheck "last skips another PR's state: the commit" found_on "$c" "$C3" ours
+c=$(xcase); pr_commits "$c" "$C2" "$C3" "$H"
+xrun "$c" last o/r 7 "$vname" "$bot" "$H" "$B"
+xrc "last with none exits 3" "$c" 3
+xcheck "last with none exits 3: nothing printed" test ! -s "$c/out"
+c=$(xcase); pr_commits "$c" $(for i in $(seq 35); do printf '%040d ' "$i"; done) "$H"
+xrun "$c" last o/r 7 "$vname" "$bot" "$H"
+xrc "last stops after 30 commits" "$c" 3
+xcheck "last stops after 30 commits: the head's and 30 more" test "$(listed "$c")" -eq 31
+xcheck "last stops after 30 commits: the newest ones" bash -c 'grep -q "commits/$(printf %040d 35)/" "$1" && ! grep -q "commits/$(printf %040d 5)/" "$1"' _ "$c/log"
+c=$(xcase); a_run 30 completed "$bot" 'not json' | on_commit "$c" "$H"
+xrun "$c" last o/r 7 "$vname" "$bot" "$H"
+xrc "last refuses a text that is not JSON" "$c" 2
+xcheck "last refuses a text that is not JSON: names the commit" grep -qF "$H" "$c/err"
+xcheck "last refuses a text that is not JSON: nothing printed" test ! -s "$c/out"
+c=$(xcase); pr_commits "$c" "$H"
+STUB_FAIL='GET graphql' xrun "$c" last o/r 7 "$vname" "$bot" "$H"
+xrc "last: a failed call is an error, not 'none'" "$c" 2
+echo "$((xn - xfail)) of $xn checks checks pass"
 finished=1
-(( fail == 0 && wfail == 0 && cfail == 0 && kfail == 0 && dfail == 0 && sfail == 0 && afail == 0 ))
+(( fail == 0 && wfail == 0 && cfail == 0 && kfail == 0 && dfail == 0 && sfail == 0 && afail == 0 && xfail == 0 ))

@@ -60,6 +60,23 @@ def gate_comments:
 def digest_comments:
   [.[] | select(by_bot and first_line == "<!-- agent-gate-digest -->")] | sort_by(.id);
 
+# The same, for comments the app writes. $slug is the app's slug, and its login is "<slug>[bot]". The
+# gate's comment starts with the line "<!-- agent-gate -->", which holds no data: its state is in the
+# app's verdict check. The forms above, and marker, are for comments an older gate wrote as github-actions[bot].
+def by_bot($slug): .user.login == "\($slug)[bot]";
+def gate_comments($slug):
+  [.[] | select(by_bot($slug) and first_line == "<!-- agent-gate -->")] | sort_by(.id);
+def digest_comments($slug):
+  [.[] | select(by_bot($slug) and first_line == "<!-- agent-gate-digest -->")] | sort_by(.id);
+
+# The names of the two verdict checks. A PR into the default branch has its verdict under that branch's
+# name, and any other PR under dev's. The gate writes the other name as failed on every run, so a verdict
+# for one base never stands for the other. In a repo whose default branch is dev the two are one name.
+def verdict_name($base; $default):
+  if $base == $default then "risk-gate verdict (\($default))" else "risk-gate verdict (dev)" end;
+def other_verdict_name($base; $default):
+  if $base == $default then "risk-gate verdict (dev)" else "risk-gate verdict (\($default))" end;
+
 # The marker on the first line of a gate comment, or null when it is not one that reads back.
 def marker:
   first_line as $line

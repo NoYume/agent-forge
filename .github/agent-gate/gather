@@ -5,20 +5,26 @@
 #   gather --classify-input <files.json> <paths.json> > input.md
 #   gather --with-classifier <facts.json> <answer.json> > facts.json
 #
-# The first form reads the PR once: the PR, its files, the risk paths, the gate comment and the
+# The first form reads the PR once: the PR, its files, the risk paths, the gate's last state and the
 # repo's open PRs (for the others with the same head, in "same_head"), then the PR again. It fails unless the head sha is the same both times, and also unless it is
 # PR_HEAD_SHA when that is set, so the facts describe one snapshot. The facts carry that head as
 # "head". It also fails when an added or modified file's contents_url doesn't end in ?ref=<that head>
 # (removed, renamed and copied files are not checked: their ref has not been confirmed on real PRs).
 # A PR that isn't open stops it at the first read: it prints "PR #<n> is closed. The gate judges open
 # PRs only." on stderr and exits 1, with nothing else read.
+# The last state is the text of the app's verdict check, on the head or on an earlier head of the PR;
+# checks last finds it, and no comment is read. Its record becomes "signoff" when the state is version 2
+# and names this PR and this base. When the state came from another commit than the head, gather prints
+# "gather: earlier state found on <sha>" on stderr.
 # --save-files keeps the file list the facts were built from.
 # The other two forms make no API call. --classify-input builds the classifier's input for the
 # listed paths from a saved file list. --with-classifier prints the facts with the classifier's
 # answer set; anything that isn't exactly one JSON object becomes an error answer.
 #
-# Env: GH_TOKEN; AGENT_AUTOMERGE (unset, empty or exactly "on" is on, anything else pauses); and from the event
-# that started the run GATE_EVENT_ACTION, GATE_EVENT_LABEL, GATE_EVENT_SENDER, GATE_EVENT_BASE and PR_HEAD_SHA,
+# Env: GH_TOKEN; GATE_APP_SLUG, the slug of the app whose checks hold the state; AGENT_AUTOMERGE (unset,
+# empty or exactly "on" is on, anything else pauses); and from the event that started the run
+# GATE_EVENT_ACTION, GATE_EVENT_LABEL, GATE_EVENT_SENDER, GATE_EVENT_BASE, PR_HEAD_SHA and
+# GATE_EVENT_BEFORE (the head before a push, where the last state usually is),
 # with GATE_REPO_OWNER to compare the sender against. The first form fails when the PR's base isn't
 # GATE_EVENT_BASE, and in a workflow run (GITHUB_ACTIONS=true) also when GATE_EVENT_BASE is unset or empty.
 # Any failed call or unreadable answer exits non-zero with nothing on stdout. --classify-input
@@ -54,7 +60,8 @@ case $mode in
     repo=$pos1 pr=$pos2
     [[ $repo =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "the repo must look like owner/name"
     [[ $pr =~ ^[1-9][0-9]*$ ]] || die "the PR must be a number"
-    command -v gh >/dev/null || die "gh is not installed" ;;
+    command -v gh >/dev/null || die "gh is not installed"
+    [[ -n ${GATE_APP_SLUG:-} ]] || die "GATE_APP_SLUG is not set, so I can't tell which app's checks hold the gate's state" ;;
 esac
 command -v jq >/dev/null || die "jq is not installed"
 
@@ -166,19 +173,26 @@ else
   die "can't read .github/risk-paths: $(head -n 1 "$tmp/err")"
 fi
 
-# The sign-off record: the newest comment by github-actions[bot] whose first line is the gate's marker.
-# A marker that can't be read ends the run. Reading it as "never signed" could turn a label into a fresh sign-off.
-pages "$tmp/comments.json" "the comments of PR #$pr" "repos/$repo/issues/$pr/comments"
-jq -L "$dir" 'include "common"; gate_comments' "$tmp/comments.json" >"$tmp/gate-comments.json"
-count=$(jq 'length' "$tmp/gate-comments.json")
-(( count <= 1 )) || echo "gather: $count gate comments found; using the newest" >&2
-jq -L "$dir" 'include "common";
-  if length == 0 then null
-  else
-    (last | marker) as $m
-    | if ($m | type) == "object" and ($m | has("record")) then $m.record
-      else error("unreadable marker") end
-  end' "$tmp/gate-comments.json" >"$tmp/signoff.json" || die "the newest gate comment has a marker I can't read"
+# The sign-off record: in the gate's last state, the text of the app's verdict check on the head or on an
+# earlier head. Only the app can write that check, so nothing a person or another workflow posts is read.
+# A state that can't be read ends the run. Reading it as "never signed" could turn a label into a fresh sign-off.
+verdict=$(jq -rn -L "$dir" --arg b "$base" --arg d "$(jq -r '.base.repo.default_branch' "$tmp/pr.json")" \
+  'include "common"; verdict_name($b; $d)') || die "can't name the verdict check"
+rc=0
+"$dir/checks" last "$repo" "$pr" "$verdict" "$GATE_APP_SLUG" "$head_sha" "${GATE_EVENT_BEFORE:-}" >"$tmp/last.json" 2>"$tmp/err" || rc=$?
+case $rc in
+  0)
+    found=$(jq -er '.sha | select(type == "string" and length > 0)' "$tmp/last.json") || die "the gate's last state is not in the shape checks prints"
+    [[ $found == "$head_sha" ]] || echo "gather: earlier state found on $found" >&2
+    jq --argjson pr "$pr" --arg b "$base" '
+      .state
+      | if .v == 2 and .pr == $pr and .base == $b
+        then (if has("record") then .record else error("no record") end)
+        else null end' "$tmp/last.json" >"$tmp/signoff.json" 2>/dev/null \
+      || die "the gate's last state, on $found, holds a record I can't read" ;;
+  3) echo 'null' >"$tmp/signoff.json" ;;
+  *) die "can't read the gate's last state: $(head -n 1 "$tmp/err" | sed 's/^checks: //')" ;;
+esac
 
 # The other open PRs with this head. The check belongs to the head commit, so another PR from it could
 # decide this PR's check. An entry without a number and a head sha ends the run: skipping it could miss one.
