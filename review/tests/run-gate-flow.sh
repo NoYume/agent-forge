@@ -354,6 +354,24 @@ check "happy path: the model saw all three files, in order" bash -c '
 check "happy path: the model's input starts with the prompt" bash -c 'head -n 1 "$1/claude.in" | grep -qx "You are classifying a code change. Answer one question: is this change sensitive?"' _ "$c"
 check "happy path: the model call used the token" test -f "$c/claude.calls"
 
+# The tree is read by prepare, once. A tree GitHub cut short hides symlinks and submodule pointers, so the
+# PR waits for the owner. A symlink among the changed files flags it too.
+check "happy path: the head's tree was read once" test "$(grep -cx 'GET repos/o/r/git/trees/abc123?recursive=1' "$c/log")" -eq 1
+c=$(new_case); plain_pr "$c"; echo '{"sha": "abc123", "truncated": true, "tree": []}' >"$c/tree.json"
+STUB_CLAUDE=no run_flow "$c"
+want_rc "a truncated tree" "$c" 1
+check "a truncated tree: the PR waits for the owner" grep -q '^This PR waits for your sign-off\.' <(comment_text "$c")
+check "a truncated tree: the comment says why" grep -qxF -- '- The gate could not trust what it read: `the file modes could not be read`.' <(comment_text "$c")
+check "a truncated tree: the verdict is a failure" verdict_is "$c" failure
+check "a truncated tree: the model was not asked" test "$(claude_calls "$c")" -eq 0
+check "a truncated tree: the run's log says the modes are unknown" grep -q '^gather: .*the file modes are unknown' "$c/err"
+c=$(new_case); plain_pr "$c"
+jq -n '{sha: "abc123", truncated: false, tree: [{path: "src/app.ts", mode: "100644"}, {path: "public/logo.png", mode: "120000"}, {path: "src/new.ts", mode: "100644"}]}' >"$c/tree.json"
+STUB_CLAUDE=no run_flow "$c"
+want_rc "a symlink among the files" "$c" 1
+check "a symlink among the files: the comment names it" grep -qxF -- '- It adds or changes a symlink: `public/logo.png`.' <(comment_text "$c")
+check "a symlink among the files: the state keeps the reason" jq -e '.tier == "owner" and ([.reasons[].detail] == ["adds or changes a symlink: public/logo.png"])' <(state_of "$c")
+
 # A comment that can't be written is an error, even after the labels were set.
 c=$(new_case)
 STUB_FAIL='POST repos/o/r/issues/7/comments' run_flow "$c"
@@ -1193,6 +1211,7 @@ chmod +x "$rp/bin/gh"
 rp_run() { rc=0; env PATH="$rp/bin:$PATH" REPLAY_DIR="$rp" STUB_DIR="$rp" STUB_TOKEN="$tok" GATE_CLAUDE="$stub" "$@" "$replay" o/r --classify test-model >"$rp/out" 2>"$rp/err" || rc=$?; }
 rp_run CLAUDE_CODE_OAUTH_TOKEN="$tok" STUB_CLAUDE=no
 want_rc "replay with the classifier" "$rp" 0
+check "replay: the usage text says it does not see file modes" bash -c '"$1" --help | grep -q "does not see file modes"' _ "$replay"
 check "replay: the row shows the model's answer" grep -q '^| #7 | a change | passed | auto | ' "$rp/out"
 check "replay: the row shows the classifier answer" grep -qF 'no: stub says no' "$rp/out"
 check "replay: the model was called once through classify" test "$(claude_calls "$rp")" -eq 1

@@ -3,10 +3,11 @@
 
 def reason($code; $detail): {code: $code, detail: $detail};
 
-# The patterns every repo gets: CI, dependencies, build, deploy and test config. Each name matches in
+# The patterns every repo gets: CI, dependencies, build, deploy and test config, and the files that tell
+# git or GitHub how to treat other files (.gitattributes, .gitmodules, CODEOWNERS). Each name matches in
 # any folder, after a slash or at the start. .github/ matches only at the root, where GitHub reads it.
 def common_paths:
-  "^\\.github/|(^|/)(\\.claude/|package\\.json$|bun\\.lockb?$|package-lock\\.json$|pnpm-lock\\.yaml$|yarn\\.lock$|pyproject\\.toml$|uv\\.lock$|requirements[^/]*\\.txt$|environment\\.ya?ml$|\\.bun-version$|\\.python-version$|\\.nvmrc$|Dockerfile|docker-compose|wrangler\\.(toml|jsonc?)$|vercel\\.json$|netlify\\.toml$|fly\\.toml$|tsconfig[^/]*\\.json$|playwright\\.config|vitest\\.config|jest\\.config|pytest\\.ini$|conftest\\.py$|lighthouserc)";
+  "^\\.github/|(^|/)(\\.claude/|\\.gitattributes$|\\.gitmodules$|CODEOWNERS$|package\\.json$|bun\\.lockb?$|package-lock\\.json$|pnpm-lock\\.yaml$|yarn\\.lock$|pyproject\\.toml$|uv\\.lock$|requirements[^/]*\\.txt$|environment\\.ya?ml$|\\.bun-version$|\\.python-version$|\\.nvmrc$|Dockerfile|docker-compose|wrangler\\.(toml|jsonc?)$|vercel\\.json$|netlify\\.toml$|fly\\.toml$|tsconfig[^/]*\\.json$|playwright\\.config|vitest\\.config|jest\\.config|pytest\\.ini$|conftest\\.py$|lighthouserc)";
 
 def test_paths:
   "^((.*/)?(tests?|__tests__)/|.*\\.(test|spec)\\.[cm]?[jt]sx?$|.*_test\\.py$|(.*/)?test_[^/]*\\.py$)";
@@ -22,6 +23,7 @@ def well_formed_file:
 def malformed:
   [ if (.files | type) != "array" or (.files | all(well_formed_file) | not) then "the file list is malformed" else empty end,
     if .files_complete != true then "the file list is incomplete" else empty end,
+    if .modes_complete != true then "the file modes could not be read" else empty end,
     if (.risk_paths | type) != "array" then "risk_paths is not a list" else empty end,
     if (.labels | type) != "array" then "labels is not a list" else empty end,
     if (.base | type) != "string" or (.default_branch | type) != "string" then "base or default branch is missing" else empty end,
@@ -55,6 +57,14 @@ def path_reasons:
      | select(. as $f | test(common_paths) or any($repo[]; . as $p | $f | test($p)))]
   | unique
   | if length > 0 then [reason("path"; "touches \(join(", "))")] else [] end;
+
+# A symlink can point at a file the diff doesn't show, and a submodule pointer brings in another repo's
+# code. The file list shows neither as anything but a file, so the mode from the head's tree decides.
+def mode_reasons:
+  def of($mode; $what):
+    [.files[] | select(.status != "removed" and .mode == $mode) | .path] | unique
+    | if length > 0 then [reason("path"; "\($what): \(join(", "))")] else [] end;
+  of("120000"; "adds or changes a symlink") + of("160000"; "changes a submodule pointer");
 
 # A test renamed to a path outside the test pattern counts as deleted, under its old name.
 def deleted_test_reasons:
@@ -168,7 +178,11 @@ def approved: any(.labels[]; . == "approved");
 def file_paths: [.files[].path];
 
 # A file's fingerprint is "<sha> <status> <previous_path or ->", so a status or rename change counts.
-def fingerprint: "\(.sha) \(.status) \(.previous_path | if type == "string" and length > 0 then . else "-" end)";
+# Any mode but a plain file's follows the status, as in "<sha> added:120000 -": the same content turned
+# into a symlink, or made executable, is a change too.
+def fingerprint:
+  "\(.sha) \(.status)\(.mode | if type == "string" and . != "100644" then ":" + . else "" end) "
+  + (.previous_path | if type == "string" and length > 0 then . else "-" end);
 
 def file_prints: [.files[] | {key: .path, value: fingerprint}] | from_entries;
 
@@ -258,7 +272,7 @@ def signed($block; $bad; $fixed):
                    | reason(.; "\(.) needs a fresh sign-off after a content change to \($d | map(.path) | join(", "))")];
                   null)
         else
-          ($f | .files = $d | error_reasons + path_reasons + deleted_test_reasons + size_reasons) as $dflags
+          ($f | .files = $d | error_reasons + path_reasons + mode_reasons + deleted_test_reasons + size_reasons) as $dflags
           | ($d | map(.path)) as $dp
           | if ($dflags | length) > 0 then
               dropped($fixed; [$dflags[] | .detail |= "changed since sign-off, " + .]; null)
@@ -305,5 +319,5 @@ def outcome($block; $bad; $fixed):
 malformed as $bad
 | normalise
 | outcome(block_reasons; $bad;
-          $bad + error_reasons + path_reasons + deleted_test_reasons + size_reasons
+          $bad + error_reasons + path_reasons + mode_reasons + deleted_test_reasons + size_reasons
           + label_reasons + branch_reasons + paused_reasons)

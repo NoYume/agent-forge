@@ -163,6 +163,10 @@ def core_sentences($code; $text):
   def with_why($lead): $lead + ".";
   if $code == "path" and ($text | startswith("touches ")) then
     ["It changes protected files: \($text | ltrimstr("touches ") | span)."]
+  elif $code == "path" and ($text | startswith("adds or changes a symlink: ")) then
+    ["It adds or changes a symlink: \($text | ltrimstr("adds or changes a symlink: ") | span)."]
+  elif $code == "path" and ($text | startswith("changes a submodule pointer: ")) then
+    ["It changes a submodule pointer: \($text | ltrimstr("changes a submodule pointer: ") | span)."]
   elif $code == "deleted-tests" and ($text | startswith("deletes ")) then
     ["It deletes test files: \($text | ltrimstr("deletes ") | span)."]
   elif $code == "size" then
@@ -211,6 +215,8 @@ def cause_sentence($code):
   elif startswith("changed since sign-off, ") then
     ltrimstr("changed since sign-off, ") as $r
     | if $code == "path" and ($r | startswith("touches ")) then lead + "protected files changed after you signed off: \($r | ltrimstr("touches ") | span)."
+      elif $code == "path" and ($r | startswith("adds or changes a symlink: ")) then lead + "a symlink was added or changed after you signed off: \($r | ltrimstr("adds or changes a symlink: ") | span)."
+      elif $code == "path" and ($r | startswith("changes a submodule pointer: ")) then lead + "a submodule pointer changed after you signed off: \($r | ltrimstr("changes a submodule pointer: ") | span)."
       elif $code == "deleted-tests" and ($r | startswith("deletes ")) then lead + "test files were deleted after you signed off: \($r | ltrimstr("deletes ") | span)."
       elif $code == "size" then lead + "the files that changed after you signed off are over the size limit: \($r | sub(" without lockfiles$"; ", lockfiles not counted") | span)."
       elif $code == "gate-error" then lead + "the gate could not trust the files that changed after you signed off: \($r | span)."
@@ -265,7 +271,9 @@ def reason_clause:
   | (detail_parts.base // "") as $d
   | def item($x): if $x == "" then "" else " (\($x | span))" end;
     def text_item: if $why == "" then "" else " (\($why | if endswith(".") and (endswith("...") | not) then .[:-1] else . end))" end;
-    if $code == "path" then "it changes protected files" + item($d | ltrimstr("touches "))
+    if $code == "path" and ($d | startswith("adds or changes a symlink: ")) then "it adds or changes a symlink" + item($d | ltrimstr("adds or changes a symlink: "))
+    elif $code == "path" and ($d | startswith("changes a submodule pointer: ")) then "it changes a submodule pointer" + item($d | ltrimstr("changes a submodule pointer: "))
+    elif $code == "path" then "it changes protected files" + item($d | ltrimstr("touches "))
     elif $code == "deleted-tests" then "it deletes test files" + item($d | ltrimstr("deletes "))
     elif $code == "size" then "it is over the size limit" + item($d | sub(" without lockfiles$"; ", lockfiles not counted"))
     elif $code == "needs-review" then "it carries the `needs-review` label"
