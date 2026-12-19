@@ -903,10 +903,10 @@ job_of() { # job_of <id>: the lines of that job, up to the next job
 first_step() { awk '/^      - / {k++} k == 1 && !/^ *#/' "$1"; }   # first_step <job file>, without comments
 gate_steps() { awk '/^      - / {k++} k >= 2 && !/^ *(#|$)/' "$1"; }   # gate_steps <job file>: every later step, without comments or blank lines
 step_of() { # step_of <job file> <id>: the lines of the step with that id, up to the next step or comment
-  awk -v want="        id: $2" '
+  awk -v want="        id: $2" -v first="      - id: $2" '
     /^      (- |# )/ { if (hit) exit; blk = "" }
     { blk = blk $0 "\n" }
-    $0 == want { hit = 1 }
+    $0 == want || $0 == first { hit = 1 }
     END { if (hit) printf "%s", blk }' "$1"
 }
 wf_text() { grep -vE '^[[:space:]]*(#|$)' "$wf"; }   # wf_text: the workflow's text, see the text pin below
@@ -920,7 +920,8 @@ for j in dev default; do
 done
 step_of "$tmp/job-dev" classify >"$tmp/step-classify"; step_of "$tmp/job-dev" prepare >"$tmp/step-prepare"; step_of "$tmp/job-dev" gate >"$tmp/step-gate"
 step_of "$tmp/job-default" classify >"$tmp/step-classify-default"
-for f in classify prepare gate; do check "workflow: the $f step is there" test -s "$tmp/step-$f"; done
+step_of "$tmp/job-dev" app >"$tmp/step-app"; step_of "$tmp/job-default" app >"$tmp/step-app-default"
+for f in app classify prepare gate; do check "workflow: the $f step is there" test -s "$tmp/step-$f"; done
 check "workflow: the jobs are dev and default, in that order" test "$(awk '/^jobs:/ {j = 1; next} j && /^  [^ #]/' "$wf" | paste -sd, -)" = '  dev:,  default:'
 check "workflow: the dev job is risk-gate (dev)" test "$(grep -m 1 '^    name: ' "$tmp/job-dev")" = '    name: risk-gate (dev)'
 check "workflow: the default job is named after the default branch" test "$(grep -m 1 '^    name: ' "$tmp/job-default")" = '    name: risk-gate (${{ github.event.repository.default_branch }})'
@@ -933,28 +934,30 @@ check_not "workflow: no job-level if, so no job is ever skipped" grep -qE '^    
 # after this block say why a line matters. This pin catches whatever they do not name.
 wf_text >"$tmp/wf-text"
 # Group 1, the top: the trigger and its event types (the gate reruns when a label or the PR body changes),
-# the token's permissions, and one concurrency group per PR that never cancels a started run.
+# no permission for the workflow as a whole, and one concurrency group per PR that never cancels a started run.
 cat >"$tmp/pin-top" <<'PIN_TOP'
 name: Risk gate
 on:
   pull_request_target:
     types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled, edited]
-permissions:
-  contents: read
-  issues: write
-  pull-requests: write
+permissions: {}
 concurrency:
   group: risk-gate-${{ github.event.pull_request.number }}
   cancel-in-progress: false
 jobs:
 PIN_TOP
-# Group 2, each job's own lines and its first step: the job id, name, runner, time limit and the step that
-# fails the job when the PR's base belongs to the other job. The two jobs differ here, so one literal each.
+# Group 2, each job's own lines and its first step: the job id, name, runner, time limit, environment, the
+# workflow token's permissions and the step that fails the job when the PR's base belongs to the other job. The two jobs differ here, so one literal each.
 cat >"$tmp/pin-head-dev" <<'PIN_HEAD_DEV'
   dev:
     name: risk-gate (dev)
     runs-on: ${{ github.event.pull_request.base.ref != github.event.repository.default_branch && 'ubuntu-latest' || 'ubuntu-slim' }}
     timeout-minutes: 10
+    environment: agent-verdict
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
     steps:
       - name: Check the PR's base
         if: github.event.pull_request.base.ref == github.event.repository.default_branch
@@ -969,6 +972,11 @@ cat >"$tmp/pin-head-default" <<'PIN_HEAD_DEFAULT'
     name: risk-gate (${{ github.event.repository.default_branch }})
     runs-on: ${{ github.event.pull_request.base.ref == github.event.repository.default_branch && 'ubuntu-latest' || 'ubuntu-slim' }}
     timeout-minutes: 10
+    environment: agent-verdict
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
     steps:
       - name: Check the PR's base
         if: github.event.pull_request.base.ref != github.event.repository.default_branch
@@ -978,17 +986,27 @@ cat >"$tmp/pin-head-default" <<'PIN_HEAD_DEFAULT'
           printf 'This PR is into `%s`. Its verdict is under `risk-gate (dev)`.\n' "$BASE"
           exit 1
 PIN_HEAD_DEFAULT
-# Group 3, the gate steps, the same in both jobs: the checkout, the values the event hands to prepare and
-# finish, the conditions, the classifier and the run lines.
+# Group 3, the gate steps, the same in both jobs: the checkout, the step that gets the app's token, the
+# values the event hands to prepare and finish, the conditions, the classifier and the run lines.
 cat >"$tmp/pin-gate" <<'PIN_GATE'
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: .github/agent-gate
           persist-credentials: false
+      - id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.AGENT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AGENT_APP_KEY }}
+          permission-checks: write
+          permission-pull-requests: write
+          permission-issues: write
+          permission-contents: read
       - name: Prepare the gate
         id: prepare
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GATE_APP_SLUG: ${{ steps.app.outputs.app-slug }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -998,6 +1016,7 @@ cat >"$tmp/pin-gate" <<'PIN_GATE'
           GATE_EVENT_LABEL: ${{ github.event.label.name }}
           GATE_EVENT_SENDER: ${{ github.event.sender.login }}
           GATE_EVENT_BASE: ${{ github.event.pull_request.base.ref }}
+          GATE_EVENT_BEFORE: ${{ github.event.before }}
           GATE_REPO_OWNER: ${{ github.repository_owner }}
           GATE_STATE: ${{ runner.temp }}/agent-gate
         run: .github/agent-gate/run prepare
@@ -1018,7 +1037,9 @@ cat >"$tmp/pin-gate" <<'PIN_GATE'
         id: gate
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GATE_LABEL_TOKEN: ${{ github.token }}
+          GATE_APP_SLUG: ${{ steps.app.outputs.app-slug }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -1064,8 +1085,33 @@ for j in dev default; do
   check_not "workflow, $j: no gate step condition is a folded or literal block" grep -qE "^ *(- +)?[\"']?if[\"']? *: *[>|]" "$tmp/gate-steps-$j"
   check "workflow, $j: only finish checks for a cancel, and it needs prepare's success" test "$(grep -c 'cancelled()' "$tmp/gate-steps-$j")" -eq 1
   check "workflow, $j: finish is the job's last step" test "$(grep -v '^ *$' "$tmp/job-$j" | tail -n 1)" = '        run: .github/agent-gate/run finish'
-  check "workflow, $j: the classifier step comes between prepare and finish" test "$(grep '^        id: ' "$tmp/job-$j" | sed 's/.*id: //' | paste -sd, -)" = prepare,classify,gate
+  check "workflow, $j: the step ids are app, prepare, classify, gate in that order" test "$(grep -E '^      (- |  )id: ' "$tmp/job-$j" | sed 's/.*id: //' | paste -sd, -)" = app,prepare,classify,gate
+  # The app's token and its key. The workflow's own token only changes labels, so it is named once, in
+  # finish. The key reaches the step that trades it for a token and no other.
+  check "workflow, $j: github.token appears once in the gate steps, as GATE_LABEL_TOKEN" bash -c '
+    [[ $(grep -c "github\.token" "$1") == 1 ]] && grep -qxF "          GATE_LABEL_TOKEN: \${{ github.token }}" <<<"$2"' _ "$tmp/gate-steps-$j" "$(step_of "$tmp/job-$j" gate)"
+  check_not "workflow, $j: no step names the workflow's token another way" grep -Eq 'GITHUB_TOKEN|secrets\.GITHUB' "$tmp/job-$j"
+  check "workflow, $j: the key is named once, in the app step" bash -c '
+    [[ $(grep -c "AGENT_APP_KEY" "$1") == 1 ]] && grep -qxF "          private-key: \${{ secrets.AGENT_APP_KEY }}" <<<"$2"' _ "$tmp/job-$j" "$(step_of "$tmp/job-$j" app)"
+  check_not "workflow, $j: the classifier step has neither the app's token nor the key" bash -c 'grep -Eq "steps\.app|AGENT_APP|private-key" <<<"$1"' _ "$(step_of "$tmp/job-$j" classify)"
+  check "workflow, $j: the job names the agent-verdict environment" bash -c '
+    [[ $(grep -c "environment" "$1") == 1 ]] && grep -qxF "    environment: agent-verdict" "$1"' _ "$tmp/job-$j"
+  check "workflow, $j: the job's own token can read the code and write issues and PRs, nothing else" test \
+    "$(awk '/^    permissions:$/ {p = 1; next} p && /^      [^ ]/ {print; next} {p = 0}' "$tmp/job-$j" | paste -sd, -)" = '      contents: read,      issues: write,      pull-requests: write'
+  check "workflow, $j: the app step asks for exactly four permissions" test \
+    "$(step_of "$tmp/job-$j" app | grep '^          permission-' | sort | paste -sd, -)" = '          permission-checks: write,          permission-contents: read,          permission-issues: write,          permission-pull-requests: write'
+  check "workflow, $j: the app step names the app by the repo variable" bash -c 'grep -qxF "          client-id: \${{ vars.AGENT_APP_CLIENT_ID }}" <<<"$1"' _ "$(step_of "$tmp/job-$j" app)"
+  check_not "workflow, $j: the app step can't fail without failing the job" bash -c 'grep -Eq "continue-on-error|^ *if:" <<<"$1"' _ "$(step_of "$tmp/job-$j" app)"
+  for id in prepare gate; do
+    check "workflow, $j: the $id step writes with the app's token" bash -c 'grep -qxF "          GH_TOKEN: \${{ steps.app.outputs.token }}" <<<"$1"' _ "$(step_of "$tmp/job-$j" "$id")"
+    check "workflow, $j: the $id step gets the app's slug" bash -c 'grep -qxF "          GATE_APP_SLUG: \${{ steps.app.outputs.app-slug }}" <<<"$1"' _ "$(step_of "$tmp/job-$j" "$id")"
+  done
+  check "workflow, $j: prepare gets the head before the push" bash -c 'grep -qxF "          GATE_EVENT_BEFORE: \${{ github.event.before }}" <<<"$1"' _ "$(step_of "$tmp/job-$j" prepare)"
 done
+check "workflow: the workflow has no workflow-level permission" bash -c '
+  [[ $(grep -c "^permissions:" "$1") == 1 ]] && grep -qxF "permissions: {}" "$1"' _ "$wf"
+check "workflow: the permissions are the two jobs' own" test "$(grep -c '^ *permissions:' "$wf")" -eq 3
+check "workflow: the key is named in the app steps and nowhere else" test "$(grep -c 'AGENT_APP_KEY' "$wf")" -eq 2
 # The job that runs the gate gets ubuntu-latest. The one whose first step fails gets the 1-core ubuntu-slim.
 # The runs-on test is the negation of the first step's test, so the two can't drift apart.
 check "workflow, dev: runs-on picks the runner from the base" grep -qxF "    runs-on: \${{ github.event.pull_request.base.ref != github.event.repository.default_branch && 'ubuntu-latest' || 'ubuntu-slim' }}" "$tmp/job-dev"
@@ -1086,6 +1132,7 @@ check "workflow: the default job's first step names the base and the check" test
 check "workflow: the gate steps are there" test -s "$tmp/gate-steps-dev"
 check "workflow: both jobs have the same gate steps" cmp -s "$tmp/gate-steps-dev" "$tmp/gate-steps-default"
 # A tag can be moved to other code. Every template names the checkout action by commit, with the version beside it.
+check "workflow: the checkout is the version the owner chose" grep -qxF '      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1' "$tmp/gate-steps-dev"
 check "workflows: every template uses the checkout action" test "$(cat "$GATE"/../workflows/*.yml | grep -c 'uses: actions/checkout@')" -eq 4
 check_not "workflows: no template names the checkout action by tag" bash -c 'cat "$1"/*.yml | grep "uses: actions/checkout@" | grep -qvE "^      - uses: actions/checkout@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$"' _ "$GATE/../workflows"
 # The same holds for every other action a template uses, the review action included.
