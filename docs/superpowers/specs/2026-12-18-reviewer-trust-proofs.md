@@ -131,7 +131,7 @@ In run 50448479904 the app's token posted an inline comment on the PR, which sho
 
 Run 50457180732 made the same call with the workflow's own token, `github.token`, in two jobs. With `pull-requests: write` alone GitHub refused it with the same error. With `contents: write` added the thread was resolved, and GitHub shows it as resolved by `github-actions[bot]`.
 
-The app keeps read-only Contents. The design has the author agent resolve a thread once the review has marked its finding fixed or withdrawn. The ruleset on `dev` requires every thread resolved before a merge, so who resolves them on a PR the owner signed off, and on a PR from a bot with no agent behind it, is open. The second run shows one way to close it: the job that writes the verdict resolves the threads with the workflow's token.
+The app keeps read-only Contents. The ruleset on `dev` requires every thread resolved before a merge, and a PR the owner signed off or one from a bot has no author agent to resolve them. So the owner decided that the review resolves its own threads: the job that writes the verdict does it with the workflow's token, as the second run did.
 
 ## 4. `/eval-builder` on this repo
 

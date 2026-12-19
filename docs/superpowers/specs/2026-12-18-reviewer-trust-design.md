@@ -106,6 +106,7 @@ Each trusted workflow writes with the least it needs:
 | Verdict checks and the records in them, the gate's comment, the review's comments | the app | The rulesets and the gate accept these from the app only |
 | `needs-review`, added by the review | the app | The label must start a gate run |
 | `awaiting-owner`, and dropping `approved`, by the gate | the workflow's token | These must not start a run, or the gate would loop |
+| Resolving the review's own threads | the workflow's token, in the review's verdict job, with `contents: write` on that job only | GitHub refuses the app without write access to Contents, and the app doesn't get it |
 
 The environment names are my call.
 
@@ -201,10 +202,10 @@ Daniel decided the reviewer settles them, and that a finding still disputed afte
 
 1. The author agent fixes an Important finding, or replies in its thread with a concrete reason and reruns the review (`gh run rerun`).
 2. The next run reads the code and the reply. It marks the finding fixed, withdraws it as wrong or as intentional, or keeps it open. It posts at most one reply in a thread per run.
-3. The author agent resolves the thread once the review has marked its finding fixed or withdrawn. The third proof showed GitHub refuses the app's attempt without write access to Contents, which the app doesn't get. Resolving a thread clears nothing in the verdict, which reads the record. The ruleset on `dev` still requires every thread resolved before a merge. Who resolves the threads on a PR Daniel signed off, and on a PR whose author is a bot with no agent behind it, is open and is his to decide in the review's plan. The third proof showed one way: the workflow's own token can resolve a thread when its job has `contents: write`.
+3. The review resolves its own thread once it has marked the finding fixed, withdrawn, dismissed or overridden. Daniel decided this. The verdict job does it with the workflow's own token, which needs `contents: write` on that job: the third proof showed GitHub refuses the app, and refuses a workflow token that has `pull-requests: write` alone. The job runs only the default branch's scripts and no model. The author agent resolves nothing. Resolving a thread clears nothing in the verdict, which reads the record, and it is what lets the PR past the rule on `dev` that every thread be resolved.
 4. A finding the reviewer keeps open through two such rounds goes one of two ways.
    - **It reaches Daniel** when it is about security or data loss, or sits in a path the gate's fixed rules flag. The PR gets `needs-review`. The summary states the finding and the author's reason in one sentence each, so he can decide from it.
-   - **Any other finding is closed on the author's reason.** The record marks it dismissed by the author, the author agent resolves its thread, and it stops blocking. The summary and the tally keep the finding, the reviewer's reason for keeping it and the author's reason for dismissing it.
+   - **Any other finding is closed on the author's reason.** The record marks it dismissed by the author, the review resolves its thread, and it stops blocking. The summary and the tally keep the finding, the reviewer's reason for keeping it and the author's reason for dismissing it.
 
 Each Important finding carries a category so the script can tell the two apart: `security`, `data loss` or `other`. `/code-review` already marks security findings. The second call assigns the rest, and a finding with no category counts as serious.
 
@@ -219,7 +220,7 @@ A round counts only when the code or the thread changed since the last run. That
 **Daniel's sign-off.** His sign-off covers what the review had posted when he signed: its open Important findings, or the fact that no review had run. He decided the second part, so a broken or unavailable reviewer can't lock `dev`.
 
 - The review learns of a sign-off from the gate's record, written by the app, and only when that record is for the current head. It doesn't read the label or the label's event, which a queued run can lose.
-- When the gate finishes with a sign-off standing and the `review verdict` is red, the gate reruns the review's newest run. That run makes no model call. It marks the covered findings as overridden, replies in their threads and turns the verdict green. That run does not resolve the threads, which step 3 under Disputes leaves open. Where no review had run, the summary and the record say "signed off by the owner with no review".
+- When the gate finishes with a sign-off standing and the `review verdict` is red, the gate reruns the review's newest run. That run makes no model call. It marks the covered findings as overridden, replies in their threads, resolves them and turns the verdict green. Where no review had run, the summary and the record say "signed off by the owner with no review".
 - A finding posted after he signed blocks again, including one from a review that runs after a sign-off given without one. So does everything the sign-off covered once the gate drops it.
 - If the gate's rerun fails, the review stays red and the author agent reruns it.
 
@@ -258,7 +259,7 @@ A round counts only when the code or the thread changed since the last run. That
 - **CI** lints the workflow files with actionlint and zizmor. zizmor warns about `pull_request_target` wherever it appears. A config file silences that one warning for the three trusted workflows and gives the reason. Daniel approved the two tools.
 - **Pins.** The builder moves `actions/checkout` to its current release and pins every action by commit, as now. GitHub's workflow lockfiles would pin what those actions pull in too. They are left for a later change.
 - **Tests.** A case table for the review's rules covers every red reason, the carry-over, the rounds, both modes, the sign-off, the text check and the size limits. The flow test pins `review.yml`'s text as it pins `risk-gate.yml`'s. The setup test covers the environments, the token move and the rulesets.
-- **Rules and docs,** through `updating-documentation`: the review loop in `global/AGENTS.md` (reply with a concrete reason and rerun, the author agent resolves a thread once the review has marked it, two rounds, which findings then reach Daniel), the "Mine alone" list (the app, its key, the environments), `docs/claude-code-setup.md`, the root `AGENTS.md`, and `evals/reviewer/README.md`.
+- **Rules and docs,** through `updating-documentation`: the review loop in `global/AGENTS.md` (reply with a concrete reason and rerun, the review resolves its own threads, two rounds, which findings then reach Daniel), the "Mine alone" list (the app, its key, the environments), `docs/claude-code-setup.md`, the root `AGENTS.md`, and `evals/reviewer/README.md`.
 
 ## The eval
 
@@ -299,7 +300,7 @@ All five ran on 2026-12-18 and 2026-12-19. Each item ends with its result, and [
 
 1. **`/code-review` in a trusted run.** It runs through the action's base action, or the `claude` CLI at a pinned version, on the subscription token; its helpers work; no file of the PR acts as configuration; `REVIEW.md` comes from the default branch. It reads the PR's head from the second directory, and its read tools reach nothing outside the two directories. Find out whether it can return its findings in a schema, and whether a review can be limited to named files. If it can't be limited, every review is a full one. Measure what a `medium` and a `high` review of a real past PR cost. If neither route runs it, stop and ask Daniel, because the eval would then measure something else. **Result:** it passes on the CLI at 2.1.353 and not through the base action; it returns no schema, and naming files does not narrow it. Three parts were not shown: the helpers were never called, the review opened no file of the PR's head, and no trusted run had a PR based on a branch other than the default.
 2. **The identity holds.** The rulesets count the app's checks and nothing else of the same name, with or without Commit statuses write. No token but the app's can create or change a check run that a trusted run reads as the app's: not Daniel's own token, and not another workflow's. A record fits in a check's output, which holds 65,535 characters, and a run can find the last record on a PR's earlier heads. The environments admit a trusted run and refuse every other. Note how much each environment adds to a PR's timeline. **Result:** it holds where tested, with no Commit statuses permission; the output's limit is 65,535 bytes, not characters; an environment adds 2 to 3 seconds. The same-name question and untrusted triggers other than `pull_request` were not tested.
-3. **Resolving threads.** The app can resolve a review thread with the permissions listed. If that needs write access to Contents, the app doesn't get it. The author agent resolves the thread once the review has marked the finding fixed or withdrawn, which clears nothing by itself. **Result:** GitHub refused the app, so the author agent resolves threads. Who resolves them where there is no author agent is open, and a workflow's own token can when its job has `contents: write`.
+3. **Resolving threads.** The app can resolve a review thread with the permissions listed. If that needs write access to Contents, the app doesn't get it. The author agent resolves the thread once the review has marked the finding fixed or withdrawn, which clears nothing by itself. **Result:** GitHub refused the app. A workflow's own token can resolve a thread when its job has `contents: write`, so the review's verdict job resolves them.
 4. **`/eval-builder` on this repo.** It runs with `.claude/` ignored. It reads the working copy's `REVIEW.md`, as its docs say, so a change can be tested before it reaches `main`. Its `config.yaml` takes `level: medium`. Note what two baseline runs cost. **Result:** it runs once `.gitignore` lets the eval folder through, and needs `--branch dev` to find fixes; one run of the first two cases cost $2.19 and caught none of their three bugs as Important.
 5. **Events.** The app's `needs-review` starts a gate run, and the gate's own label writes start none. **Result:** both hold.
 
@@ -328,6 +329,7 @@ All five ran on 2026-12-18 and 2026-12-19. Each item ends with its result, and [
 - CI lints the workflow files with actionlint and zizmor.
 - The review's model is offered `Bash` behind a hook that admits one command, the read of `REVIEW.md` from the default branch's commit. The first proof showed `/code-review` can't read the repo's rules without it.
 - Whether the eval's first result moves the review's level or model waits for plan 4, when the eval set has grown.
+- The review resolves its own threads, with the workflow's token in its verdict job. The author agent resolves none.
 
 ## Shown to him in chat, with no objection
 
@@ -359,7 +361,7 @@ Each of these differs from what he saw in chat. The reason is in "What the resea
 
 - Two environments, so a model with tools never shares a machine with the key. The gate's and the digest's tool-less calls do share one.
 - The review learns of a sign-off from the gate's record, and the gate reruns the review.
-- The app keeps read-only access to Contents even if that means the author agent resolves threads.
+- The app keeps read-only access to Contents.
 - Both the job check and the app's verdict are required, under different names.
 - Nits and Pre-existing findings go in the summary only, so no thread of theirs can hold a merge.
 - A second model call with no tools shapes the findings and settles open ones. The eval doesn't score that call, and its replay table does.
@@ -426,6 +428,7 @@ Building a model reviewer that gates merges is common practice, and its sharpest
 | The reviewer settles a disputed finding | Split | For: Anthropic's Code Review, Claude Approvals, Cloudflare's coordinator. Against: Anthropic's internal practice, CodeRabbit, pstack, where the author closes a thread with a reason |
 | After two rounds, only a serious finding reaches Daniel and the author's reason closes the rest | Supported in part | pstack's triage dismisses with a concrete disproof and asks its person about security, data or high-severity findings. Anthropic's internal practice lets the author close a thread with a reason. The count of two is assumed. Stripe returns a branch to its person after the second push, Anthropic asks for a rethink after three rounds, and Peter Steinberger's review-and-fix loop runs up to five |
 | Lasting decisions move to the gate's classifier | Assumed | No source covers it |
+| The review resolves its own threads once a finding is settled | Supported | Copilot code review, CodeRabbit, CodeAnt and Anthropic's Code Review each do. Bito leaves it to the user. Doing it with the workflow's token rests on the third proof, and no source covers that |
 | His sign-off stands in for a review that didn't run | Split | Cloudflare's override forces approval. Claude Approvals asks for more people |
 
 ### The eval
