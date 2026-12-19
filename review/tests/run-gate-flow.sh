@@ -25,7 +25,8 @@ unset AGENT_AUTOMERGE AGENT_GATE_MODEL GATE_EVENT_ACTION GATE_EVENT_LABEL GATE_E
   STUB_FAIL STUB_NOT_FOUND STUB_LABEL_GONE GATE_STATE GITHUB_OUTPUT RUNNER_TEMP GATE_CLASSIFIER_OUTCOME \
   GATE_CLASSIFIER_OUTPUT GATE_CLASSIFIER_LOG GATE_CLASSIFY_ASKED ACT_OUTCOME ACT_OUTPUT ACT_LOG ACT_ASKED \
   DIGEST_STATE DIGEST_SUMMARY_ASKED DIGEST_SUMMARY_OUTCOME DIGEST_SUMMARY_OUTPUT DIGEST_SUMMARY_LOG \
-  DSUM_ASKED DSUM_OUTCOME DSUM_OUTPUT DSUM_LOG GATE_EVENT_BASE GITHUB_ACTIONS
+  DSUM_ASKED DSUM_OUTCOME DSUM_OUTPUT DSUM_LOG GATE_EVENT_BASE GITHUB_ACTIONS GATE_DEFAULT_BRANCH GATE_EVENT_STATE \
+  GATE_RUN_ATTEMPT
 
 fail=0; n=0
 bad() { fail=$((fail + 1)); printf 'FAIL  %s\n' "$1"; }
@@ -126,7 +127,7 @@ run_action() {
 # The model token is not in it: only the classifier step has it. The event's base is the stub PR's.
 flow_env() {
   local c=$1; shift
-  env PATH="$fx/bin:$PATH" STUB_DIR="$c" GH_TOKEN="$ghtok" REPO=o/r PR=7 PR_HEAD_SHA=abc123 GATE_REPO_OWNER=owner GATE_EVENT_BASE=dev \
+  env PATH="$fx/bin:$PATH" STUB_DIR="$c" GH_TOKEN="$ghtok" REPO=o/r PR=7 PR_HEAD_SHA=abc123 GATE_REPO_OWNER=owner GATE_EVENT_BASE=dev GATE_DEFAULT_BRANCH=main \
     GATE_APP_SLUG=penguin-review-bot GATE_LABEL_TOKEN=ghs_flowLabelToken AGENT_GATE_MODEL=test-model GATE_STATE="$c/state" GITHUB_OUTPUT="$c/gh_output" "$@"
 }
 # run_flow <case> [VAR=value ...]: what the workflow does, in order: run prepare, the classifier step, run finish.
@@ -372,38 +373,75 @@ want_rc "a symlink among the files" "$c" 1
 check "a symlink among the files: the comment names it" grep -qxF -- '- It adds or changes a symlink: `public/logo.png`.' <(comment_text "$c")
 check "a symlink among the files: the state keeps the reason" jq -e '.tier == "owner" and ([.reasons[].detail] == ["adds or changes a symlink: public/logo.png"])' <(state_of "$c")
 
-# needs-review is remembered in the state. A label taken off by anything but the owner starts no run,
-# so the next run finds no label, and it must still hold the PR.
-held_state() { # held_state <case>: the last run held the PR for needs-review, and the label is gone since
+# needs-review holds a PR until the owner takes the label off. A label taken off by anything else starts
+# no run, so the next run finds no label. It reads who took it off from GitHub's list of the PR's events.
+held_events() { # held_events <case> <who took the label off>: the label was on, and is gone since
   plain_pr "$1"
-  jq -n '{v: 2, pr: 7, base: "dev", head: "abc123", tier: "owner", signoff: "none", record: null, needs_review: true,
-          reasons: [{code: "needs-review", detail: "labelled needs-review"}]}' >"$1/state.json"
-  mkdir -p "$1/checks"
-  jq -n --arg n "$vname" --arg t "$(jq -c . "$1/state.json")" \
-    '{total_count: 1, check_runs: [{id: 30, name: $n, status: "completed", conclusion: "success", app: {slug: "penguin-review-bot"}, output: {title: "t", summary: "s", text: $t}}]}' >"$1/checks/abc123.json"
+  jq -n --arg a "$2" '[{id: 1, event: "labeled", label: {name: "needs-review"}, actor: {login: "someone"}},
+                       {id: 2, event: "unlabeled", label: {name: "needs-review"}, actor: {login: $a}}]' >"$1/events.json"
 }
-c=$(new_case); held_state "$c"
+c=$(new_case); held_events "$c" 'github-actions[bot]'
 STUB_CLAUDE=no run_flow "$c" GATE_EVENT_ACTION=synchronize
 want_rc "a label that vanished" "$c" 1
 check "a label that vanished: the comment says so and how to release the PR" grep -qxF -- '- The `needs-review` label was taken off, but the gate did not see you do it. To release the PR, add the label and remove it again.' <(comment_text "$c")
 check "a label that vanished: the PR waits for the owner" grep -qx 'POST repos/o/r/issues/7/labels' "$c/log"
 check "a label that vanished: the verdict is a failure" verdict_is "$c" failure
-check "a label that vanished: the new state still remembers it" jq -e '.needs_review == true and .tier == "owner"' <(state_of "$c")
+check "a label that vanished: the new state says so" jq -e '.needs_review == true and .tier == "owner"' <(state_of "$c")
 check "a label that vanished: the model was not asked" test "$(claude_calls "$c")" -eq 0
-c=$(new_case); held_state "$c"
+check "a label that vanished: the events were read" grep -qxF 'GET repos/o/r/issues/7/events?per_page=100' "$c/log"
+c=$(new_case); held_events "$c" 'github-actions[bot]'
 STUB_CLAUDE=no run_flow "$c" GATE_EVENT_ACTION=unlabeled GATE_EVENT_LABEL=needs-review GATE_EVENT_SENDER='github-actions[bot]'
 want_rc "a label a workflow took off" "$c" 1
-check "a label a workflow took off: still remembered" jq -e '.needs_review == true' <(state_of "$c")
-c=$(new_case); held_state "$c"
+check "a label a workflow took off: still held" jq -e '.needs_review == true' <(state_of "$c")
+# The owner's removal run, run again after the label went on again and a workflow took it off, releases nothing.
+c=$(new_case); held_events "$c" 'github-actions[bot]'
+STUB_CLAUDE=no run_flow "$c" GATE_EVENT_ACTION=unlabeled GATE_EVENT_LABEL=needs-review GATE_EVENT_SENDER=owner GATE_RUN_ATTEMPT=2
+want_rc "the owner's removal, run again after a workflow's" "$c" 1
+check "the owner's removal, run again after a workflow's: still held" jq -e '.needs_review == true' <(state_of "$c")
+# The head moved back to a commit whose older state says nothing held.
+c=$(new_case); held_events "$c" 'github-actions[bot]'
+jq -n '{v: 2, pr: 7, base: "dev", head: "abc123", tier: "auto", signoff: "none", record: null, needs_review: false, reasons: []}' >"$c/state.json"
+mkdir -p "$c/checks"
+jq -n --arg n "$vname" --arg t "$(jq -c . "$c/state.json")" \
+  '{total_count: 1, check_runs: [{id: 30, name: $n, status: "completed", conclusion: "success", app: {slug: "penguin-review-bot"}, output: {title: "t", summary: "s", text: $t}}]}' >"$c/checks/abc123.json"
+STUB_CLAUDE=no run_flow "$c" GATE_EVENT_ACTION=synchronize
+want_rc "a head moved back to an older state" "$c" 1
+check "a head moved back to an older state: still held" jq -e '.needs_review == true and .tier == "owner"' <(state_of "$c")
+# The label went on while a run was going, and a workflow took it off before the waiting run began.
+c=$(new_case); held_events "$c" 'github-actions[bot]'
+STUB_CLAUDE=no run_flow "$c" GATE_EVENT_ACTION=labeled GATE_EVENT_LABEL=needs-review GATE_EVENT_SENDER=someone
+want_rc "a label gone before its own run began" "$c" 1
+check "a label gone before its own run began: held" jq -e '.needs_review == true' <(state_of "$c")
+c=$(new_case); held_events "$c" owner
 STUB_CLAUDE=no run_flow "$c" GATE_EVENT_ACTION=unlabeled GATE_EVENT_LABEL=needs-review GATE_EVENT_SENDER=owner
 want_rc "a label the owner took off" "$c" 0
 check "a label the owner took off: the PR can merge" verdict_is "$c" success
-check "a label the owner took off: the state forgets it" jq -e '.needs_review == false and .tier == "auto"' <(state_of "$c")
+check "a label the owner took off: the state says so" jq -e '.needs_review == false and .tier == "auto"' <(state_of "$c")
 check "a label the owner took off: the comment says it can merge" grep -q '^This PR can merge without your sign-off\.' <(comment_text "$c")
+# Any later run sees the owner's removal too: it is in the list, not in one run's event.
+c=$(new_case); held_events "$c" owner
+STUB_CLAUDE=no run_flow "$c" GATE_EVENT_ACTION=synchronize
+want_rc "a push after the owner took the label off" "$c" 0
 c=$(new_case)
 run_flow "$c"
 want_rc "a PR with the label" "$c" 1
-check "a PR with the label: the state remembers it" jq -e '.needs_review == true' <(state_of "$c")
+check "a PR with the label: the state says so" jq -e '.needs_review == true' <(state_of "$c")
+# The events can't be read: the run stops, and the check it started is completed as a failure.
+c=$(new_case); plain_pr "$c"
+STUB_FAIL='GET repos/o/r/issues/7/events?per_page=100' STUB_CLAUDE=no run_flow "$c"
+want_nonzero "the events can't be read" "$c"
+check "the events can't be read: the verdict check is a failure" check_failed "$c"
+check_not "the events can't be read: no label or comment written" wrote_pr "$c"
+
+# The verdict check is started before the PR is read, so a run that can't read it still leaves a failure
+# on the head and no older pass stands.
+c=$(new_case); plain_pr "$c"
+STUB_CLAUDE=no run_flow "$c"
+want_rc "a plain run" "$c" 0
+check "the verdict check is started before the PR is read" bash -c '
+  s=$(grep -n -m1 -x "POST repos/o/r/check-runs" "$1" | cut -d: -f1); r=$(grep -n -m1 -x "GET repos/o/r/pulls/7" "$1" | cut -d: -f1)
+  [[ -n $s && -n $r ]] && (( s < r ))' _ "$c/log"
+check "a plain run makes two checks, one under each name" test "$(ls "$c"/check.4[0-9].json | wc -l | tr -d ' ')" -eq 2
 
 # A comment that can't be written is an error, even after the labels were set.
 c=$(new_case)
@@ -498,20 +536,27 @@ c=$(new_case); plain_pr "$c"
 jq '.head.sha = "def456"' "$c/pr.json" >"$c/pr.second.json"
 STUB_CLAUDE=no run_flow "$c"
 want_nonzero "enforce, the head moves between the two PR reads" "$c"
-check_not "enforce, the head moves: nothing written" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
+check "enforce, the head moves: the verdict check is a failure" check_failed "$c"
+check_not "enforce, the head moves: no label or comment written" wrote_pr "$c"
 check "enforce, the head moves: the model is not called" test "$(claude_calls "$c")" -eq 0
 check "enforce, the head moves: the error says why" grep -q 'changed while it was being read' "$c/err"
 c=$(new_case); plain_pr "$c"
-STUB_CLAUDE=no run_flow "$c" PR_HEAD_SHA=zzz9
+STUB_CLAUDE=no run_flow "$c" PR_HEAD_SHA=def456
 want_nonzero "enforce, PR_HEAD_SHA differs from the API's head" "$c"
-check_not "enforce, PR_HEAD_SHA differs: nothing written" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
+check "enforce, PR_HEAD_SHA differs: the check on the event's head is a failure" check_failed "$c"
+check "enforce, PR_HEAD_SHA differs: the check was started on the event's head" jq -e '.head_sha == "def456"' "$c/body.POST.repos_o_r_check-runs"
+check_not "enforce, PR_HEAD_SHA differs: no label or comment written" wrote_pr "$c"
+c=$(new_case); plain_pr "$c"
+STUB_CLAUDE=no run_flow "$c" PR_HEAD_SHA=zzz9
+want_nonzero "enforce, a PR_HEAD_SHA that is no sha" "$c"
+check_not "enforce, a PR_HEAD_SHA that is no sha: nothing written" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
 check "enforce, PR_HEAD_SHA differs: the model is not called" test "$(claude_calls "$c")" -eq 0
 # A closed or merged PR stops the run at once: red, nothing read after the PR, no model, nothing written.
 for st in closed merged; do
   c=$(new_case); plain_pr "$c"
   if [[ $st == merged ]]; then f='.state = "closed" | .merged = true'; else f='.state = "closed"'; fi
   jq "$f" "$c/pr.json" >"$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"
-  STUB_CLAUDE=no run_flow "$c"
+  STUB_CLAUDE=no run_flow "$c" GATE_EVENT_STATE=closed
   want_nonzero "a $st PR" "$c"
   check "a $st PR: the log has the plain line" grep -qF 'PR #7 is closed. The gate judges open PRs only.' "$c/err"
   check_not "a $st PR: the file list is not read" grep -q 'pulls/7/files' "$c/log"
@@ -520,11 +565,20 @@ for st in closed merged; do
   check_not "a $st PR: no POST, PATCH or DELETE" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
   check "a $st PR: the model is not called" test "$(claude_calls "$c")" -eq 0
 done
+# A PR closed after the event that started the run: the check the run started is completed as a failure.
+c=$(new_case); plain_pr "$c"
+jq '.state = "closed"' "$c/pr.json" >"$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"
+STUB_CLAUDE=no run_flow "$c" GATE_EVENT_STATE=open
+want_nonzero "a PR closed since its event" "$c"
+check "a PR closed since its event: the check is a failure" check_failed "$c"
+check_not "a PR closed since its event: no label or comment written" wrote_pr "$c"
 # The PR's base is not the one the event named: it was retargeted, and the retarget's run judges it.
 c=$(new_case); plain_pr "$c"
 STUB_CLAUDE=no run_flow "$c" GATE_EVENT_BASE=main
 want_nonzero "enforce, the PR's base is not the event's" "$c"
-check_not "enforce, the PR's base is not the event's: no comment, no label change" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
+check_not "enforce, the PR's base is not the event's: no comment, no label change" wrote_pr "$c"
+check "enforce, the PR's base is not the event's: the check under the event's base is a failure" check_failed "$c"
+check "enforce, the PR's base is not the event's: that check has the event's base in its name" jq -e '.name == "risk-gate verdict (main)"' "$c/body.POST.repos_o_r_check-runs"
 check "enforce, the PR's base is not the event's: the model is not called" test "$(claude_calls "$c")" -eq 0
 check "enforce, the PR's base is not the event's: the error names both" grep -q "the PR's base is dev, not the main this run started for" "$c/err"
 # In a workflow run (GITHUB_ACTIONS=true) the event's base must be given. Outside one, a caller may leave it out.
@@ -595,11 +649,12 @@ check_not "has_reason matches the whole quoted line, not its start" has_reason "
 check "enforce, too large: the state has the code" jq -e '[.reasons[].code] == ["classifier-failed"]' <(state_of "$c")
 check "enforce, too large: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
 # Enforce, gather fails: non-zero, and apply never runs.
-for call in 'GET repos/o/r/pulls/7' 'GET repos/o/r/pulls/7/files' 'GET repos/o/r/commits/abc123/check-runs?check_name=risk-gate%20verdict%20%28dev%29&filter=all&per_page=100' 'GET repos/o/r/pulls?state=open'; do
+for call in 'GET repos/o/r/pulls/7' 'GET repos/o/r/pulls/7/files' 'GET repos/o/r/pulls/7/commits?per_page=100' 'GET repos/o/r/pulls?state=open'; do
   c=$(new_case); plain_pr "$c"
   STUB_FAIL=$call run_flow "$c"
   want_nonzero "enforce, gather fails on $call" "$c"
-  check_not "enforce, gather fails on $call: nothing written" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
+  check "enforce, gather fails on $call: the verdict check is a failure" check_failed "$c"
+  check_not "enforce, gather fails on $call: no label or comment written" wrote_pr "$c"
   check "enforce, gather fails on $call: the model is not called" test "$(claude_calls "$c")" -eq 0
   check "enforce, gather fails on $call: the error is on stderr" grep -q 'gather failed' "$c/err"
 done
@@ -626,6 +681,36 @@ check "sign-off: and it is the changed one" grep -qx '### renamed src/new.ts' "$
 check_not "sign-off: not the unchanged ones" grep -q 'src/app.ts' "$c/claude.in"
 check "sign-off: the earlier sign-off stands" grep -qxF 'Your earlier sign-off still stands, but nothing here needs it.' <(comment_text "$c")
 check "sign-off: the record is carried into the new state" jq -e '.signoff == "stands" and (.record.files | has("src/app.ts"))' <(state_of "$c")
+# The approved label counts only when the owner put it on. A record that matches is not enough: the owner
+# may have taken the sign-off back, and a workflow's token can put the label on again.
+approved_events() { # approved_events <case> <who put the label on last>
+  jq -n --arg a "$2" '[{id: 1, event: "labeled", label: {name: "approved"}, actor: {login: "owner"}},
+                       {id: 2, event: "unlabeled", label: {name: "approved"}, actor: {login: "owner"}},
+                       {id: 3, event: "labeled", label: {name: "approved"}, actor: {login: $a}}]' >"$1/events.json"
+}
+c=$(new_case); sign_record "$c"; approved_events "$c" 'github-actions[bot]'
+STUB_CLAUDE=no run_flow "$c"
+want_rc "an approved label a workflow put back" "$c" 0
+check "an approved label a workflow put back: the label is removed" grep -qx 'DELETE repos/o/r/issues/7/labels/approved' "$c/log"
+check "an approved label a workflow put back: the comment says it did not count" grep -qxF 'The `approved` label did not count as a sign-off, and the gate removed it.' <(comment_text "$c")
+check "an approved label a workflow put back: the state keeps no record" jq -e '.signoff == "dropped" and .record == null' <(state_of "$c")
+c=$(new_case); sign_record "$c"; approved_events "$c" owner
+STUB_CLAUDE=no run_flow "$c"
+want_rc "an approved label the owner put back" "$c" 0
+check "an approved label the owner put back: the sign-off stands" jq -e '.signoff == "stands"' <(state_of "$c")
+# A re-run of the owner's sign-off run is not a new sign-off.
+c=$(new_case)
+jq '.labels = [{name: "approved"}]' "$c/pr.json" >"$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"
+jq -n '[{name: "approved"}]' >"$c/labels.json"
+STUB_CLAUDE=no run_flow "$c" GATE_EVENT_ACTION=labeled GATE_EVENT_LABEL=approved GATE_EVENT_SENDER=owner GATE_RUN_ATTEMPT=1
+check "the owner's sign-off, first attempt: a fresh sign-off" jq -e '.signoff == "fresh" and .record != null' <(state_of "$c")
+c=$(new_case)
+jq '.labels = [{name: "approved"}]' "$c/pr.json" >"$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"
+jq -n '[{name: "approved"}]' >"$c/labels.json"
+STUB_CLAUDE=no run_flow "$c" GATE_EVENT_ACTION=labeled GATE_EVENT_LABEL=approved GATE_EVENT_SENDER=owner GATE_RUN_ATTEMPT=2
+check "the owner's sign-off run, run again: no sign-off" jq -e '.signoff == "dropped" and .record == null' <(state_of "$c")
+check "the owner's sign-off run, run again: the label is removed" grep -qx 'DELETE repos/o/r/issues/7/labels/approved' "$c/log"
+
 # The head has no verdict yet (a push): the record is on the event's before commit, and the run says so.
 c=$(new_case); sign_record "$c"; mv "$c/checks/abc123.json" "$c/checks/bbb222.json"
 STUB_CLAUDE=no run_flow "$c" GATE_EVENT_BEFORE=bbb222
@@ -638,6 +723,12 @@ c=$(new_case); sign_record "$c"; mv "$c/checks/abc123.json" "$c/checks/bbb222.js
 STUB_CLAUDE=no run_flow "$c"
 want_rc "enforce, the sign-off is on a commit the run was not told of" "$c" 0
 check "earlier head, not named: the label did not count" grep -qxF 'The `approved` label did not count as a sign-off, and the gate removed it.' <(comment_text "$c")
+# The head's check runs can't be listed: the check can't be started, and nothing is written.
+c=$(new_case); plain_pr "$c"
+STUB_FAIL='GET repos/o/r/commits/abc123/check-runs?check_name=risk-gate%20verdict%20%28dev%29&filter=all&per_page=100' STUB_CLAUDE=no run_flow "$c"
+want_rc "enforce, the head's check runs can't be listed" "$c" 2
+check_not "the head's check runs can't be listed: nothing written" grep -qE '^(POST|PATCH|DELETE) ' "$c/log"
+check "the head's check runs can't be listed: the error says so" grep -q "can't start the verdict check" "$c/err"
 # The verdict check can't be started: the run stops before the model, with nothing written.
 c=$(new_case); plain_pr "$c"
 STUB_FAIL='POST repos/o/r/check-runs' STUB_CLAUDE=no run_flow "$c"
@@ -1081,6 +1172,9 @@ cat >"$tmp/pin-gate" <<'PIN_GATE'
           GATE_EVENT_SENDER: ${{ github.event.sender.login }}
           GATE_EVENT_BASE: ${{ github.event.pull_request.base.ref }}
           GATE_EVENT_BEFORE: ${{ github.event.before }}
+          GATE_EVENT_STATE: ${{ github.event.pull_request.state }}
+          GATE_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GATE_RUN_ATTEMPT: ${{ github.run_attempt }}
           GATE_REPO_OWNER: ${{ github.repository_owner }}
           GATE_STATE: ${{ runner.temp }}/agent-gate
         run: .github/agent-gate/run prepare
@@ -1222,6 +1316,12 @@ check "workflow: prepare and finish share the state folder" bash -c 'grep -qxF "
 for j in dev default; do
   for id in prepare gate; do
     check "workflow, $j: the $id step gets the event's base" bash -c 'grep -qxF "          GATE_EVENT_BASE: \${{ github.event.pull_request.base.ref }}" <<<"$1"' _ "$(step_of "$tmp/job-$j" "$id")"
+  done
+done
+for j in dev default; do
+  for line in 'GATE_EVENT_STATE: ${{ github.event.pull_request.state }}' 'GATE_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}' \
+              'GATE_RUN_ATTEMPT: ${{ github.run_attempt }}' 'PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}'; do
+    check "workflow, $j: prepare gets $line" bash -c 'grep -qxF "          $2" <<<"$1"' _ "$(step_of "$tmp/job-$j" prepare)" "$line"
   done
 done
 check "workflow: finish gets what prepare asked, as a step output" grep -qxF "          GATE_CLASSIFY_ASKED: \${{ steps.prepare.outputs.classify }}" "$tmp/step-gate"

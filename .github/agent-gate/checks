@@ -26,18 +26,18 @@
 # refuses a longer state before it sends anything. If the text it reads back still differs, it sets
 # the check to failed, so a check never stays green over a state the run did not write.
 #
-# last looks at the head first, then at the before sha when it is hex and not all zeros, and
-# stops at the first of the two that holds this PR's state. When neither does, it reads up to 30 more
-# commits: the PR's commits, newest first, then the commits the PR's last 20 force-pushes replaced.
-# Among those it takes the state whose check run has the highest id, which is the newest. A state
-# that names another PR never counts: a branch built on another PR's head has that PR's checks in
-# its history.
+# last reads the head, the before sha when it is hex and not all zeros, the commits the PR's last 20
+# force-pushes replaced, and then up to 30 more of the PR's commits, newest first. Among all of them it
+# takes this PR's state whose check run has the highest id, which is the newest. It does not stop at
+# the head: a head moved back to an earlier commit carries that commit's older state, and the newer one
+# is on the commit the push replaced. A state that names another PR never counts, on a commit of this
+# PR or on one two PRs share: a branch built on another PR's head has that PR's checks in its history.
 # Env: GH_TOKEN.
 
 set -Eeuo pipefail
 
 LIMIT=65535       # bytes in a check's output text, and in its summary
-MORE=30           # commits last reads after the head and the before sha
+MORE=30           # commits of the PR last reads besides the head, the before sha and the replaced ones
 FORCE_PUSHES=20   # force-pushes whose replaced commit last looks at
 
 die() {
@@ -152,36 +152,52 @@ case $cmd in
     repo=$1 pr=$2 name=$3 slug=$4 head=$5 before=${6:-}
     need_repo "$repo"; need_sha "$head"
     [[ $pr =~ ^[1-9][0-9]*$ ]] || die "the PR must be a number"
-    # state_on <sha>: this PR's state on the commit, as {sha, id, state} in $tmp/state.json. Returns 3
-    # when the commit holds none, or holds another PR's.
+    # state_on <sha>: this PR's newest state on the commit, as {sha, id, state} in $tmp/state.json. Returns 3
+    # when the commit holds none. Another PR's state on the same commit is passed over. A text that is
+    # not a JSON object can't be told from this PR's state, so one newer than this PR's newest ends the run.
     state_on() {
-      newest "$repo" "$1" "$name" "$slug" || return 3
-      jq -e --arg sha "$1" '. as $run | (try ($run.text | fromjson) catch null) | select(type == "object")
-        | {sha: $sha, id: $run.id, state: .}' "$tmp/newest.json" >"$tmp/state.json" 2>/dev/null ||
-        die "the state on $1 is not a JSON object"
-      jq -e --argjson pr "$pr" '.state.pr == $pr' "$tmp/state.json" >/dev/null || return 3
+      runs "$repo" "$1" "$name"
+      jq -c --arg slug "$slug" --arg sha "$1" --argjson pr "$pr" '
+        [.[] | select(.app.slug == $slug and .status == "completed" and (.output.text // "") != "")
+             | {id, state: (.output.text | try fromjson catch null)}] as $all
+        | ([$all[] | select((.state | type) == "object" and .state.pr == $pr)] | max_by(.id)) as $mine
+        | ([$all[] | select((.state | type) != "object") | .id] | max) as $bad
+        | if $bad != null and ($mine == null or $bad > $mine.id) then "bad"
+          elif $mine == null then "none"
+          else $mine + {sha: $sha} end' "$tmp/runs.json" >"$tmp/state.json" 2>/dev/null ||
+        die "the check runs on $1 are not in the shape GitHub lists them"
+      case $(jq -r 'if type == "string" then . else "found" end' "$tmp/state.json") in
+        found) return 0 ;;
+        none) return 3 ;;
+        *) die "the state on $1 is not a JSON object" ;;
+      esac
     }
-    seen=" $head "
-    if state_on "$head"; then jq -c '{sha, state}' "$tmp/state.json"; exit 0; fi
-    if [[ $before =~ ^[0-9a-f]+$ && ! $before =~ ^0+$ && $before != "$head" ]]; then
-      seen+="$before "
-      if state_on "$before"; then jq -c '{sha, state}' "$tmp/state.json"; exit 0; fi
-    fi
-    # Neither holds it: a run died, or the workflow was off for a push. Look further back.
-    api "$tmp/pages" "list PR #$pr's commits" --paginate "repos/$repo/pulls/$pr/commits?per_page=100"
-    jq -s -r '[.[][] | .sha] | reverse | .[]' "$tmp/pages" >"$tmp/candidates" 2>/dev/null || die "PR #$pr's commits are not in the shape GitHub lists them"
+    : >"$tmp/found.jsonl"
+    seen=' '
+    # look <sha>: adds this PR's state on the commit, if it has one, to the ones found. A commit is read once.
+    look() {
+      [[ $1 =~ ^[0-9a-f]+$ && $seen != *" $1 "* ]] || return 0
+      seen+="$1 "
+      if state_on "$1"; then jq -c '.' "$tmp/state.json" >>"$tmp/found.jsonl"; fi
+    }
+    look "$head"
+    if [[ ! $before =~ ^0+$ ]]; then look "$before"; fi
+    # The commits force-pushes replaced come before the PR's own: after a force-push the newest state is
+    # on one of them, and a long PR must not use up the reads first.
     query='query($owner: String!, $name: String!, $pr: Int!, $n: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $pr) {
       timelineItems(last: $n, itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT]) { nodes { ... on HeadRefForcePushedEvent { beforeCommit { oid } } } } } } }'
     api "$tmp/pushes.json" "read PR #$pr's force-pushes" graphql -f query="$query" -f owner="${repo%%/*}" -f name="${repo#*/}" -F pr="$pr" -F n="$FORCE_PUSHES"
-    jq -r '[.data.repository.pullRequest.timelineItems.nodes[] | .beforeCommit.oid // empty] | reverse | .[]' "$tmp/pushes.json" >>"$tmp/candidates" 2>/dev/null ||
+    jq -r '[.data.repository.pullRequest.timelineItems.nodes[] | .beforeCommit.oid // empty] | reverse | .[]' "$tmp/pushes.json" >"$tmp/pushed" 2>/dev/null ||
       die "PR #$pr's force-pushes are not in the shape GitHub sends them"
-    : >"$tmp/found.jsonl"
+    while IFS= read -r sha; do look "$sha"; done <"$tmp/pushed"
+    api "$tmp/pages" "list PR #$pr's commits" --paginate "repos/$repo/pulls/$pr/commits?per_page=100"
+    jq -s -r '[.[][] | .sha] | reverse | .[]' "$tmp/pages" >"$tmp/candidates" 2>/dev/null || die "PR #$pr's commits are not in the shape GitHub lists them"
     more=0
     while IFS= read -r sha; do
       [[ $sha =~ ^[0-9a-f]+$ && $seen != *" $sha "* ]] || continue
       (( more < MORE )) || break
-      seen+="$sha "; more=$((more + 1))
-      if state_on "$sha"; then jq -c '.' "$tmp/state.json" >>"$tmp/found.jsonl"; fi
+      more=$((more + 1))
+      look "$sha"
     done <"$tmp/candidates"
     [[ -s $tmp/found.jsonl ]] || exit 3
     jq -c -s 'max_by(.id) | {sha, state}' "$tmp/found.jsonl" ;;

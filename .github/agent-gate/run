@@ -11,6 +11,10 @@
 #   GATE_EVENT_ACTION, GATE_EVENT_LABEL, GATE_EVENT_SENDER, GATE_REPO_OWNER, PR_HEAD_SHA
 #   GATE_EVENT_BASE   the base the event named. gather stops when the PR's base differs.
 #   GATE_EVENT_BEFORE the head before the push that started the run (prepare only).
+#   GATE_DEFAULT_BRANCH, GATE_EVENT_STATE  the repo's default branch and the PR's state, as the event gave
+#                     them (prepare only). With PR_HEAD_SHA and GATE_EVENT_BASE they name the verdict
+#                     check before the PR is read.
+#   GATE_RUN_ATTEMPT  the run's attempt. gather takes a sign-off as fresh on attempt 1 only.
 #   GATE_LABEL_TOKEN  the workflow's own token, for the label changes (finish only).
 #   GATE_STATE        the folder the halves share; default $RUNNER_TEMP/agent-gate. prepare makes it
 #                     (mode 700, so it must not exist yet), and finish reads it. prepare also makes
@@ -29,9 +33,12 @@
 # builds the input for exactly the paths they named from the file list the facts were built from. It
 # keeps everything finish needs in the state folder, and writes two step outputs: classify=true|false,
 # and, when true, claude_args, the flags for the action. The prompt is <state>/prompt.txt, and
-# <state>-empty is an empty folder for the model to work in. prepare changes nothing on the PR. Once
-# it has the facts it starts the verdict check on the head (checks start), in progress, and keeps the
-# check's id in <state>/check-id. finish hands that id to apply, which completes the check.
+# <state>-empty is an empty folder for the model to work in. prepare changes nothing on the PR. Before
+# it reads the PR it starts the verdict check (checks start), in progress, on the head and under the base
+# the event named, and keeps the check's id, head and name in <state>/check-id, check-head and
+# check-name. So a run that then can't read the PR still ends with a failed check on that head, and no
+# older pass stands there. A PR the event called closed gets no check, and a caller that gave no event
+# values gets its check once the facts are read. finish hands the id to apply, which completes the check.
 # The classifier step runs only when classify=true.
 # finish takes the step's answer, adds it to the facts and runs the rules again. The PR is read once,
 # in prepare, so every step judges the same snapshot, and only the last outcome is applied.
@@ -73,20 +80,19 @@ first_line() { cat "$1" >&2; head -n 1 "$1" | head -c 400; }
 # The error answers whose text is fixed here. None of them holds anything the model or the action printed.
 error_answer() { printf '{"answer":"error","reason":"%s"}\n' "$1"; }
 
-# verdict_of: the name of the verdict check for the PR the facts describe, or nothing.
-verdict_of() { jq -r -L "$dir" 'include "common"; verdict_name(.base; .default_branch)' "$state/facts.json" 2>/dev/null; }
+# name_of <base> <default branch>: the name of the verdict check for a PR into that base, or nothing.
+name_of() { jq -rn -L "$dir" --arg b "$1" --arg d "$2" 'include "common"; verdict_name($b; $d)' 2>/dev/null; }
 
-# start_check: starts the verdict check on the head the facts were read at and keeps its id in the state
-# folder, or sets $failure and returns 1.
+# start_check <head> <name>: starts the verdict check of that name on the commit and keeps its id, the
+# commit and the name in the state folder, or sets $failure and returns 1.
 start_check() {
-  local head name id
-  head=$(jq -r '.head // empty' "$state/facts.json" 2>/dev/null)
-  name=$(verdict_of)
-  [[ -n $head && -n $name ]] || { failure="the facts name no head or base to start the verdict check on"; return 1; }
-  id=$("$dir/checks" start "$REPO" "$head" "$name" "${GATE_APP_SLUG:-}" 2>"$tmp/err") \
+  local id
+  [[ -n $1 && -n $2 ]] || { failure="no head or base to start the verdict check on"; return 1; }
+  id=$("$dir/checks" start "$REPO" "$1" "$2" "${GATE_APP_SLUG:-}" 2>"$tmp/err") \
     || { failure="can't start the verdict check: $(first_line "$tmp/err")"; return 1; }
   [[ $id =~ ^[0-9]+$ ]] || { failure="checks start printed no check run id"; return 1; }
-  printf '%s\n' "$id" >"$state/check-id" || { failure="can't write the state"; return 1; }
+  printf '%s\n' "$id" >"$state/check-id" && printf '%s\n' "$1" >"$state/check-head" && printf '%s\n' "$2" >"$state/check-name" \
+    || { failure="can't write the state"; return 1; }
 }
 
 # fail_check: completes the verdict check prepare started as a failure with no state. It does nothing when
@@ -96,8 +102,8 @@ fail_check() {
   [[ -n $tmp && -n $state && -d $state && ! -L $state ]] || return 0
   id=$(cat "$state/check-id" 2>/dev/null) || return 0
   [[ $id =~ ^[0-9]+$ ]] || return 0
-  head=$(jq -r '.head // empty' "$state/facts.json" 2>/dev/null)
-  name=$(verdict_of)
+  head=$(cat "$state/check-head" 2>/dev/null) || head=''
+  name=$(cat "$state/check-name" 2>/dev/null) || name=''
   [[ -n $head && -n $name ]] || return 0
   printf '%s\n' 'The gate stopped before it had a verdict. The log of the run says why. Run the gate again.' >"$tmp/fail-summary" || return 0
   : >"$tmp/fail-state" || return 0
@@ -110,7 +116,7 @@ fail_check() {
 # (the classifier's answer is already known, an error) or "action" (the step's answer is awaited).
 ready='' claude_args=''
 prepare() {
-  local rc paths args
+  local rc paths args started=0 head name
   [[ -n $state ]] || { failure="neither GATE_STATE nor RUNNER_TEMP is set"; return 1; }
   [[ -n $tmp ]] || { failure="can't make a temporary folder"; return 1; }
   [[ -n ${GITHUB_OUTPUT:-} ]] || { failure="GITHUB_OUTPUT is not set"; return 1; }
@@ -127,11 +133,25 @@ prepare() {
   [[ -d $state-empty ]] || mkdir "$state-empty" || { failure="can't make the folder $state-empty"; return 1; }
   chmod 700 "$state-empty" || { failure="can't make the folder $state-empty private"; return 1; }
 
+  # The check first, from what the event said. A PR the event called closed gets none: gather stops at a
+  # closed PR, and its head needs no verdict.
+  if [[ -n ${PR_HEAD_SHA:-} && -n ${GATE_EVENT_BASE:-} && -n ${GATE_DEFAULT_BRANCH:-} && ${GATE_EVENT_STATE:-} != closed ]]; then
+    start_check "$PR_HEAD_SHA" "$(name_of "$GATE_EVENT_BASE" "$GATE_DEFAULT_BRANCH")" || return 1
+    started=1
+  fi
   "$dir/gather" "$REPO" "$PR" --save-files "$state/files.json" >"$state/facts.json" 2>"$tmp/err" \
     || { failure="gather failed: $(first_line "$tmp/err")"; return 1; }
   # What gather noted, such as the commit it found the gate's earlier state on, belongs in the run's log.
   cat "$tmp/err" >&2
-  start_check || return 1
+  head=$(jq -r '.head // empty' "$state/facts.json" 2>/dev/null)
+  name=$(name_of "$(jq -r '.base // empty' "$state/facts.json" 2>/dev/null)" "$(jq -r '.default_branch // empty' "$state/facts.json" 2>/dev/null)")
+  if (( started )); then
+    # gather stops unless the PR has the event's head and base, so this holds unless the default branch changed.
+    [[ $head == "$PR_HEAD_SHA" && $name == "$(cat "$state/check-name" 2>/dev/null)" ]] \
+      || { failure="the PR read is not the one the verdict check was started for"; return 1; }
+  else
+    start_check "$head" "$name" || return 1
+  fi
   "$dir/gate" "$state/facts.json" >"$state/outcome.json" 2>"$tmp/err" \
     || { failure="gate failed: $(first_line "$tmp/err")"; return 1; }
   paths=$(jq -c '.classify_paths' "$state/outcome.json" 2>"$tmp/err") \
