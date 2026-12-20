@@ -17,6 +17,10 @@
 # "signoff" is true when the gate's verdict check on the head holds a state for this PR, this base and
 # this head whose signoff is "fresh" or "stands". The gate stores "fresh" on the run the owner's label
 # started and "stands" on later ones. The label itself is never read.
+# "signed_here" is true when the owner gave that sign-off on this head: among the gate's states for this
+# PR on the head, newest first and back to the last one with no sign-off, one is "fresh". A sign-off
+# the gate kept through a push has no such state on the new head. The rules then review the new code,
+# because a sign-off covers what was posted when the owner signed and nothing after it.
 # "record" is this PR's newest review record, from the app's "review verdict" check on the head or an
 # earlier head. "head_record" is the newest one on the head whichever PR it names: two PRs on one
 # commit share the check. Only the app's checks are read, so a check of the same name from a workflow
@@ -134,7 +138,13 @@ text_on() {
     *) die "can't read the check $1 on $head_sha: $(head -n 1 "$tmp/err" | sed 's/^checks: //')" ;;
   esac
 }
-text_on "$verdict" "$tmp/gate-state.json"
+# The gate's states on the head, newest first. The first is the state that counts now. The earlier
+# ones say whether the owner signed this head or the gate kept an earlier sign-off.
+"$dir/checks" texts "$repo" "$head_sha" "$verdict" "$GATE_APP_SLUG" >"$tmp/gate-texts.json" 2>"$tmp/err" \
+  || die "can't read the check $verdict on $head_sha: $(head -n 1 "$tmp/err" | sed 's/^checks: //')"
+jq -e 'type == "array" and all(.[]; type == "string")' "$tmp/gate-texts.json" >/dev/null 2>&1 || die "the texts of $verdict are not in the shape checks prints"
+jq '[.[] | (try fromjson catch null) | if type == "object" then . else null end]' "$tmp/gate-texts.json" >"$tmp/gate-states.json"
+jq '.[0]' "$tmp/gate-states.json" >"$tmp/gate-state.json"
 text_on "$review_check" "$tmp/head-record.json"
 
 # This PR's own record, on the head or on an earlier head.
@@ -191,7 +201,7 @@ run=null
 [[ ! ${GITHUB_RUN_ID:-} =~ ^[0-9]+$ ]] || run=$GITHUB_RUN_ID
 
 jq -n -e -L "$dir" --slurpfile pr "$tmp/pr.json" --slurpfile src "$tmp/source.json" --slurpfile reasons "$tmp/reasons.json" \
-      --slurpfile gate "$tmp/gate-state.json" --slurpfile record "$tmp/record.json" --slurpfile head_record "$tmp/head-record.json" \
+      --slurpfile gate "$tmp/gate-state.json" --slurpfile gates "$tmp/gate-states.json" --slurpfile record "$tmp/record.json" --slurpfile head_record "$tmp/head-record.json" \
       --slurpfile comments "$tmp/comments.json" --slurpfile threads "$tmp/threads.json" \
       --argjson n "$pr" --arg slug "$GATE_APP_SLUG" --arg mode "$mode" --arg level "$level" \
       --argjson rules_sha "$rules_sha" --argjson run "$run" '
@@ -218,6 +228,10 @@ jq -n -e -L "$dir" --slurpfile pr "$tmp/pr.json" --slurpfile src "$tmp/source.js
      default_level: $level,
      signoff: ($g != null and $g.v == 2 and $g.pr == $n and $g.base == $p.base.ref and $g.head == $p.head.sha
                and ($g.signoff == "fresh" or $g.signoff == "stands")),
+     signed_here: ($g != null and $g.v == 2 and $g.pr == $n and $g.base == $p.base.ref and $g.head == $p.head.sha
+                   and ([$gates[0][] | objects | select(.v == 2 and .pr == $n and .base == $p.base.ref and .head == $p.head.sha) | .signoff] as $mine
+                        | ($mine | map(. == "fresh" or . == "stands") | index(false) // length) as $k
+                        | any($mine[:$k][]; . == "fresh"))),
      record: $record[0],
      same_head: $s.same_head,
      head_record: $head_record[0],

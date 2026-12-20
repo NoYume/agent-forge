@@ -26,13 +26,17 @@ def has_new_reply($f): (.seen // 0) as $seen | any(replies($f)[]; .id > $seen);
 def thread_ref($f): {id, thread: (thread($f) // {}).thread} | select(.thread | type == "string");
 
 # What the run needs. The first match wins.
+# A sign-off needs no model when the owner gave it on this head (signed_here). One that the gate kept
+# through a later push covers what was posted when he signed and nothing after it, so the new code
+# is reviewed like any other. A review that left findings out is run again, whatever changed: nothing
+# else would ever post them.
 def plan($f):
   $f.record as $rec
   | if (($f.same_head // []) | length) > 0 then "shared"
     elif $f.draft == true then "draft"
-    elif $f.signoff == true then "signoff"
+    elif $f.signoff == true and $f.signed_here == true then "signoff"
     elif $f.fork == true then "fork"
-    elif $rec == null or $rec.reviewed == null or $rec.reviewed.files != $f.files then "review"
+    elif $rec == null or $rec.reviewed == null or $rec.reviewed.files != $f.files or ($rec.notes.left_out // 0) > 0 then "review"
     elif any($rec.findings[]?; .state == "open" and has_new_reply($f)) then "settle"
     else "carry" end;
 
@@ -120,9 +124,11 @@ def apply_list($f; $list; $plan):
                   left_out: ([($imp | length) - 10, 0] | max)}
     end;
 
-# A sign-off the gate no longer shows: what it covered blocks again.
-def drop_signoff:
-  if .signoff != null or any(.findings[]; .state == "overridden") then
+# A sign-off the gate no longer shows: what it covered blocks again. One the gate still shows stays:
+# what the owner signed stays covered while the run judges what came after it.
+def drop_signoff($f):
+  if $f.signoff == true then .
+  elif .signoff != null or any(.findings[]; .state == "overridden") then
     .findings |= map(if .state == "overridden" then .state = "open" | ._reopen = true else . end) | .signoff = null
   else . end;
 
@@ -211,7 +217,11 @@ def outcome($verdict; $cause; $f; $post):
             else nothing end),
      labels: {add: (if $post and any($rec.findings[]; ._held_now == true) then ["needs-review"] else [] end)}};
 
-def judged($f; $ok): if any(.findings[]; .state == "open") then outcome("fail"; "open-findings"; $f; true) else outcome("pass"; $ok; $f; true) end;
+# A pass with a finding still overridden rests on the owner's sign-off, and its cause says so: the
+# gate reruns a review with that cause when it drops the sign-off.
+def judged($f; $ok):
+  if any(.findings[]; .state == "open") then outcome("fail"; "open-findings"; $f; true)
+  else outcome("pass"; (if any(.findings[]; .state == "overridden") then "signed-off" else $ok end); $f; true) end;
 
 def decide($f; $r):
   plan($f) as $plan
@@ -233,15 +243,16 @@ def decide($f; $r):
       # The run called no model. That is right for a PR nothing changed in, and no review for one
       # that needs it.
       if $plan == "review" then $rec | outcome("fail"; "model-failed"; $f; true)
-      else $rec | drop_signoff | judged($f; "carried") end
+      else $rec | drop_signoff($f) | judged($f; "carried") end
     elif $r.status != "ok" then $rec | outcome("fail"; "model-failed"; $f; true)
     elif $plan == "review" and $f.rules_sha != null and $r.report_ok != true then $rec | outcome("fail"; "rules-not-read"; $f; true)
     elif ($r.list | list_ok | not) then $rec | outcome("fail"; "bad-list"; $f; true)
     else
       # A list for a PR whose files are what the last review saw settles replies and raises nothing.
       (if $plan == "review" then "review" else "settle" end) as $mode
-      | $rec | drop_signoff | apply_list($f; $r.list; $mode)
-      | (if $mode == "review" then .reviewed = {head: $f.head, files: $f.files} else . end)
+      | $rec | drop_signoff($f) | apply_list($f; $r.list; $mode)
+      # A review has now run, so a sign-off given without one no longer stands in for it.
+      | (if $mode == "review" then .reviewed = {head: $f.head, files: $f.files} | (if .signoff != null then .signoff.no_review = false else . end) else . end)
       | judged($f; "clean")
     end;
 

@@ -218,6 +218,31 @@ c=$(gcase); a_run 10 completed "$bot" "$gname" "$(gate_state 13 abc123 stands)" 
 gwant "another PR's state doesn't" "$c" '.signoff == false' .signoff
 c=$(gcase); a_run 10 completed github-actions "$gname" "$(gate_state 7 abc123 stands)" | on_commit "$c" abc123; grun "$c"
 gwant "a state another app wrote doesn't" "$c" '.signoff == false' .signoff
+# The owner signed this head when the gate's states on it, back to the last one with no sign-off, hold
+# a fresh one. A sign-off the gate kept through a push has only "stands" there.
+c=$(gcase); grun "$c"
+gwant "a PR nobody signed is not signed here" "$c" '.signed_here == false' .signed_here
+c=$(gcase); a_run 10 completed "$bot" "$gname" "$(gate_state 7 abc123 fresh)" | on_commit "$c" abc123; grun "$c"
+gwant "a fresh sign-off on this head is signed here" "$c" '.signoff == true and .signed_here == true' '[.signoff, .signed_here]'
+c=$(gcase); { a_run 10 completed "$bot" "$gname" "$(gate_state 7 abc123 fresh)"; a_run 11 completed "$bot" "$gname" "$(gate_state 7 abc123 stands)"
+              a_run 12 in_progress "$bot" "$gname" ''; } | on_commit "$c" abc123; grun "$c"
+gwant "a sign-off that stands after a fresh one on this head is signed here" "$c" '.signoff == true and .signed_here == true' '[.signoff, .signed_here]'
+c=$(gcase); a_run 11 completed "$bot" "$gname" "$(gate_state 7 abc123 stands)" | on_commit "$c" abc123; grun "$c"
+gwant "a sign-off the gate kept through a push is not signed here" "$c" '.signoff == true and .signed_here == false' '[.signoff, .signed_here]'
+c=$(gcase); { a_run 10 completed "$bot" "$gname" "$(gate_state 13 abc123 fresh)"; a_run 11 completed "$bot" "$gname" "$(gate_state 7 abc123 stands)"; } | on_commit "$c" abc123; grun "$c"
+gwant "another PR's fresh sign-off on this commit doesn't count" "$c" '.signoff == true and .signed_here == false' '[.signoff, .signed_here]'
+c=$(gcase); { a_run 10 completed github-actions "$gname" "$(gate_state 7 abc123 fresh)"; a_run 11 completed "$bot" "$gname" "$(gate_state 7 abc123 stands)"; } | on_commit "$c" abc123; grun "$c"
+gwant "a fresh sign-off another app wrote doesn't count" "$c" '.signoff == true and .signed_here == false' '[.signoff, .signed_here]'
+c=$(gcase); { a_run 10 completed "$bot" "$gname" "$(gate_state 7 aaa111 fresh)"; a_run 11 completed "$bot" "$gname" "$(gate_state 7 abc123 stands)"; } | on_commit "$c" abc123; grun "$c"
+gwant "a fresh sign-off that names another head doesn't count" "$c" '.signoff == true and .signed_here == false' '[.signoff, .signed_here]'
+c=$(gcase); { a_run 10 completed "$bot" "$gname" "$(gate_state 7 abc123 fresh)"; a_run 11 completed "$bot" "$gname" "$(gate_state 7 abc123 dropped)"; } | on_commit "$c" abc123; grun "$c"
+gwant "a fresh sign-off the gate dropped is not signed here" "$c" '.signoff == false and .signed_here == false' '[.signoff, .signed_here]'
+c=$(gcase); { a_run 10 completed "$bot" "$gname" "$(gate_state 7 abc123 fresh)"; a_run 11 completed "$bot" "$gname" "$(gate_state 7 abc123 dropped)"
+              a_run 12 completed "$bot" "$gname" "$(gate_state 7 abc123 stands)"; } | on_commit "$c" abc123; grun "$c"
+gwant "a fresh sign-off from before a drop doesn't count" "$c" '.signoff == true and .signed_here == false' '[.signoff, .signed_here]'
+c=$(gcase); { a_run 10 completed "$bot" "$gname" "$(gate_state 7 abc123 dropped)"; a_run 11 completed "$bot" "$gname" "$(gate_state 7 abc123 fresh)"
+              a_run 12 completed "$bot" "$gname" 'not json'; a_run 13 completed "$bot" "$gname" "$(gate_state 7 abc123 stands)"; } | on_commit "$c" abc123; grun "$c"
+gwant "a fresh sign-off given again after a drop counts" "$c" '.signoff == true and .signed_here == true' '[.signoff, .signed_here]'
 
 c=$(gcase); a_run 20 completed "$bot" 'review verdict' "$(record 7)" | on_commit "$c" abc123; grun "$c"
 gwant "the record comes from the app's check" "$c" '.record.pr == 7 and .record.cause == "clean" and .head_record == .record' '[.record, .head_record]'
@@ -711,7 +736,7 @@ aok "the label is added by the app" test "$(jq -c .labels "$c/body.POST.repos_o_
 aok "the label goes on before the comments" test "$(grep -n -E '^POST repos/o/r/issues/7/labels|^POST repos/o/r/pulls/7/comments' "$c/log" | head -n 1 | cut -d' ' -f2)" = repos/o/r/issues/7/labels
 
 # A sign-off, a shared head and a result with no model.
-c=$(acase '{"name": "x", "kind": "outcome", "record": true, "facts": {"signoff": true}, "result": {"status": "none"}}'); arun "$c"
+c=$(acase '{"name": "x", "kind": "outcome", "record": true, "facts": {"signoff": true, "signed_here": true}, "result": {"status": "none"}}'); arun "$c"
 arc "a sign-off passes" "$c" 0
 aok "a sign-off replies, resolves and says so" test "$(jq -r .body "$c/reply.4711.json")" = 'Signed off by the owner.' -a "$(posts "$c" 'GRAPHQL resolveReviewThread T1')" = 1 \
   -a "$(jq -r .output.title <(check_of "$c"))" = 'Signed off by the owner'
