@@ -7,8 +7,7 @@ rules:
       - risk-gate.yml
       # The digest runs from the default branch for the same reason, and never checks out the PR.
       - digest.yml
-  artipacked:
-    ignore:
-      # Temporary. review.yml is replaced by the reviewer project. Editing it before then stops
-      # every review until dev reaches main, because the action skips when the file differs from main's.
+      # The review runs from the default branch so a PR can't edit its reviewer. It never checks out
+      # the PR: the reading job fetches the PR's files as an archive into a second folder and reads
+      # them as data.
       - review.yml

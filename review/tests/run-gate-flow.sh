@@ -1281,7 +1281,7 @@ check "workflow: one runs-on line" test "$(grep -c '^ *runs-on:' "$wf")" -eq 1
 check "workflow: the gate steps are there" test -s "$tmp/gate-steps"
 # A tag can be moved to other code. Every template names the checkout action by commit, with the version beside it.
 check "workflow: the checkout is the version the owner chose" grep -qxF '      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1' "$tmp/gate-steps"
-check "workflows: every template uses the checkout action" test "$(cat "$GATE"/../workflows/*.yml | grep -c 'uses: actions/checkout@')" -eq 3
+check "workflows: every template uses the checkout action" bash -c 'for f in "$1"/*.yml; do grep -q "uses: actions/checkout@" "$f" || exit 1; done' _ "$GATE/../workflows"
 check_not "workflows: no template names the checkout action by tag" bash -c 'cat "$1"/*.yml | grep "uses: actions/checkout@" | grep -qvE "^      - uses: actions/checkout@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$"' _ "$GATE/../workflows"
 # The same holds for every other action a template uses, the review action included.
 check_not "workflows: no template names any action by tag" bash -c 'cat "$1"/*.yml | grep -E "^[[:space:]]*(- )?uses:" | grep -qvE "uses: [^@ ]+@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$"' _ "$GATE/../workflows"

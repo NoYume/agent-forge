@@ -10,7 +10,8 @@
 #       list. Env: the model token.
 #   review-read result <the review step's outcome> <the shape step's outcome>
 #       Writes result.json, the object review.jq reads. The outcomes are GitHub's words for a step:
-#       success, failure, cancelled or skipped.
+#       success, failure, cancelled or skipped. Env: REVIEW_TOKEN_CHECK, the model token, to compare
+#       only. A list that holds it is left out, and the result's status is "refused".
 #
 # What is in $REVIEW_DIR:
 #   pr/             the one folder the model is given: tree/ (the head's files), base/ (the base
@@ -331,6 +332,8 @@ case $cmd in
       case $o in success | failure | cancelled | skipped) ;; *) die "an outcome must be success, failure, cancelled or skipped" ;; esac
     done
     review_outcome=$1 shape_outcome=$2
+    REVIEW_TOKEN_CHECK=${REVIEW_TOKEN_CHECK:-}
+    export REVIEW_TOKEN_CHECK
     # A run whose prepare step never made the folder still gets a result: a failed one.
     [[ -d $R ]] || mkdir -m 700 "$R" || die "can't make the folder $R"
     head_json=null
@@ -345,6 +348,15 @@ case $cmd in
          && jq -e -s -L "$dir" "include \"common\"; [$last_session] | ran_without_tools" "$R/shape.log" >/dev/null 2>&1 \
          && jq -e -s 'length == 1 and (.[0] | type) == "object"' "$R/list.json" >/dev/null 2>&1; then
       status=ok
+    fi
+
+    # The result leaves this job as an artifact, and anyone who can read the repo can download one. A
+    # list that holds the model token is not written to it. The status is "refused", which the rules
+    # read as a list that must not be posted.
+    if [[ $status == ok && ${#REVIEW_TOKEN_CHECK} -ge 8 ]] \
+       && jq -e -n --rawfile l "$R/list.json" '$l | contains(env.REVIEW_TOKEN_CHECK)' >/dev/null 2>&1; then
+      status=refused
+      echo "review-read: the list held the model token, so the result leaves the list out" >&2
     fi
 
     # The review followed REVIEW.md when three things hold: the commit has one, the last session's log
