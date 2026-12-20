@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# A stand-in for the claude CLI in the review tests. It records how it was called in $STUB_DIR:
+# claude.argv holds the arguments of the last call, each ended by a NUL; claude.args one line per
+# argument of every call, with the folder it ran in and whether GH_TOKEN, GITHUB_TOKEN, the updater
+# switch and the CLAUDE.md switch reached it; claude.in the last call's stdin; claude.calls one line
+# per call.
+# It then behaves as $STUB_CLAUDE says. That is a list with commas: the first call takes the first
+# word, the second the second, and the last word serves every later call. A call with --json-schema
+# is the second call (it answers with a list), any other is the review (it answers with a report).
+#   ok          the review: a session with the four tools that reads REVIEW.md at the commit in
+#               $STUB_DIR/rules-sha and reports the text of $STUB_DIR/report.txt, or a report that
+#               names that commit. The second call: a session with StructuredOutput alone that
+#               answers $STUB_DIR/list.json, or a list with no findings.
+#   exit1       a failed call with a message on stderr
+#   iserror     a session that ends in an error result
+#   hang        no answer for 30 seconds
+#   webfetch    the review, with WebFetch in its tool list
+#   tool        the second call, with Bash in its tool list
+#   norules     the review, with no read of REVIEW.md
+#   ruleserror  the review, with the read of REVIEW.md refused
+#   nostruct    the second call, with no structured_output in its result
+set -euo pipefail
+# The call is counted first, so a test with a short limit sees it however slow the machine is.
+echo called >>"$STUB_DIR/claude.calls"
+shape=no
+for a in "$@"; do [[ $a != --json-schema ]] || shape=yes; done
+printf '%s\0' "$@" >"$STUB_DIR/claude.argv"
+{
+  printf 'cwd %s\n' "$PWD"
+  printf 'cwd-empty %s\n' "$([[ -z $(ls -A) ]] && echo yes || echo no)"
+  printf 'disable-mds %s\n' "${CLAUDE_CODE_DISABLE_CLAUDE_MDS:-}"
+  printf 'updater-off %s\n' "${DISABLE_AUTOUPDATER:-}"
+  printf 'gh-token %s\n' "${GH_TOKEN+set}"
+  printf 'github-token %s\n' "${GITHUB_TOKEN+set}"
+  printf 'arg %s\n' "$@"
+} >>"$STUB_DIR/claude.args"
+cat >"$STUB_DIR/claude.in"
+n=$(wc -l <"$STUB_DIR/claude.calls" | tr -d ' ')
+IFS=, read -r -a modes <<<"${STUB_CLAUDE:-ok}"
+i=$n
+(( i <= ${#modes[@]} )) || i=${#modes[@]}
+mode=${modes[i - 1]}
+sha=$(cat "$STUB_DIR/rules-sha" 2>/dev/null || echo 0000000000000000)
+
+init() { jq -cn --argjson tools "$1" '{type: "system", subtype: "init", tools: $tools, mcp_servers: [], model: "claude-sonnet-5-5"}'; }
+rules_read() { # rules_read <is_error>: the review reading its rules, and what came back
+  jq -cn --arg c "git show $sha:REVIEW.md" '{type: "assistant", message: {content: [{type: "tool_use", id: "toolu_1", name: "Bash", input: {command: $c}}]}}'
+  jq -cn --argjson e "$1" '{type: "user", message: {content: [{type: "tool_result", tool_use_id: "toolu_1", is_error: $e, content: "the rules"}]}}'
+}
+report() {
+  if [[ -f $STUB_DIR/report.txt ]]; then cat "$STUB_DIR/report.txt"
+  else printf 'Followed REVIEW.md from the default branch at %s.\n\nCall %s found nothing.\n' "${sha:0:12}" "$n"; fi |
+    jq -Rsc '{type: "result", subtype: "success", is_error: false, result: .}'
+}
+list() {
+  if [[ -f $STUB_DIR/list.json ]]; then jq -c --argjson n "$n" '{type: "result", subtype: "success", is_error: false, structured_output: (. + {call: $n})}' "$STUB_DIR/list.json"
+  else jq -cn --argjson n "$n" '{type: "result", subtype: "success", is_error: false, structured_output: {findings: [], not_checked: "", call: $n}}'; fi
+}
+case $mode in
+  ok)
+    if [[ $shape == yes ]]; then init '["StructuredOutput"]'; list
+    else init '["Bash", "Glob", "Grep", "Read"]'; rules_read null; report; fi ;;
+  exit1) echo "stub claude: boom" >&2; exit 1 ;;
+  iserror) init '["Bash", "Glob", "Grep", "Read"]'; echo '{"type": "result", "subtype": "error_during_execution", "is_error": true, "result": "broken"}' ;;
+  hang) sleep 30 ;;
+  webfetch) init '["Bash", "Glob", "Grep", "Read", "WebFetch"]'; rules_read null; report ;;
+  tool) init '["StructuredOutput", "Bash"]'; list ;;
+  norules) init '["Bash", "Glob", "Grep", "Read"]'; report ;;
+  ruleserror) init '["Bash", "Glob", "Grep", "Read"]'; rules_read true; report ;;
+  nostruct) init '["StructuredOutput"]'; echo '{"type": "result", "subtype": "success", "is_error": false, "result": "hello"}' ;;
+  *) echo "stub claude: unknown STUB_CLAUDE word: $mode" >&2; exit 98 ;;
+esac
