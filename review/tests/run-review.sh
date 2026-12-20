@@ -855,14 +855,39 @@ c=$(gcase); { v_run 60 success "$rname" "$(rec pass signed-off)"; v_run 61 failu
 urun "$c"
 rerun_is "a signed-off record under a newer red check is not green" "$c" 0
 
-# A review still running is waited for.
+# A review still running may have read an older state of the gate. When a sign-off is in play it is
+# waited for. The first four reads of the head's checks show it running, the later ones finished.
 c=$(ucase stands failure "$(rec fail open-findings)")
 { v_run 50 success "$gname" "$(gate_state 7 abc123 stands)"; v_run 60 failure "$rname" "$(rec fail open-findings)"; a_run 61 in_progress "$bot" "$rname" ''; } |
   jq -s '{total_count: length, check_runs: .}' > "$c/checks/abc123.1.json"
-cp "$c/checks/abc123.1.json" "$c/checks/abc123.2.json"
+for i in 2 3 4; do cp "$c/checks/abc123.1.json" "$c/checks/abc123.$i.json"; done
 urun "$c"
 rerun_is "a review still running is waited for" "$c" 1
 uok "it looked three times before it reran" test "$(sed -n '/^POST repos\/o\/r\/actions/q;p' "$c/log" | grep -cxF "$checks_url")" -ge 3
+# The review that was running wrote a green verdict on a sign-off the gate has dropped: it is rerun.
+c=$(gcase); { v_run 50 success "$gname" "$(gate_state 7 abc123 dropped)"; v_run 60 failure "$rname" "$(rec fail open-findings)"; v_run 61 success "$rname" "$(rec pass signed-off)"; } | on_commit "$c" abc123
+{ v_run 50 success "$gname" "$(gate_state 7 abc123 dropped)"; v_run 60 failure "$rname" "$(rec fail open-findings)"; a_run 61 in_progress "$bot" "$rname" ''; } |
+  jq -s '{total_count: length, check_runs: .}' > "$c/checks/abc123.1.json"
+for i in 2 3 4; do cp "$c/checks/abc123.1.json" "$c/checks/abc123.$i.json"; done
+urun "$c"
+rerun_is "a dropped sign-off waits for the running review, then reruns what it wrote" "$c" 1
+c=$(gcase); { v_run 50 success "$gname" "$(gate_state 7 abc123 none)"; v_run 60 success "$rname" "$(rec pass signed-off)"; a_run 61 queued "$bot" "$rname" ''; } | on_commit "$c" abc123
+urun "$c" REVIEW_RERUN_WAIT=1 REVIEW_RERUN_POLL=1
+rerun_is "a signed-off record the gate no longer backs waits for a running review" "$c" 0
+uok "that wait is said when it ends" grep -q 'the review was still running' "$c/err"
+# With no sign-off in play there is nothing to wait for. Every push starts a review that runs for
+# minutes, and the gate's job must not sit through it.
+for g in none -; do
+  c=$(gcase); { [[ $g == - ]] || v_run 50 success "$gname" "$(gate_state 7 abc123 none)"; v_run 60 failure "$rname" "$(rec fail open-findings)"; a_run 61 in_progress "$bot" "$rname" ''; } | on_commit "$c" abc123
+  urun "$c" REVIEW_RERUN_WAIT=3 REVIEW_RERUN_POLL=1
+  rerun_is "a running review is not waited for when no sign-off is in play ($g)" "$c" 0
+  unot "no wait is said ($g)" grep -q 'still running' "$c/err"
+  uok "the review's checks are read once ($g)" test "$(grep -cxF "$checks_url" "$c/log")" = 1
+done
+c=$(gcase); { v_run 50 success "$gname" "$(gate_state 7 abc123 none)"; a_run 61 in_progress "$bot" "$rname" ''; } | on_commit "$c" abc123
+urun "$c" REVIEW_RERUN_WAIT=3 REVIEW_RERUN_POLL=1
+rerun_is "a first review still running is not waited for" "$c" 0
+unot "no wait is said for a first review" grep -q 'still running' "$c/err"
 c=$(gcase); { v_run 50 success "$gname" "$(gate_state 7 abc123 stands)"; v_run 60 failure "$rname" "$(rec fail open-findings)"; a_run 61 queued "$bot" "$rname" ''; } | on_commit "$c" abc123
 urun "$c" REVIEW_RERUN_WAIT=1 REVIEW_RERUN_POLL=1
 rerun_is "it gives up when the review never finishes" "$c" 0
