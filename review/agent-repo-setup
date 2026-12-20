@@ -112,6 +112,8 @@ template_lines() { # "path mode blob" for each template file; fails if the templ
 # gate_diff <ref>: compare the gate files on <ref> with the templates. Fills gate_changes with
 # "changed|added|removed <path>" lines. Returns 0 when they match, 1 when they differ, 2 when
 # <ref> has no gate, 3 when <ref> or the templates can't be read. Local refs only.
+# The starter REVIEW.md counts as "added" when <ref> has no REVIEW.md, so a repo set up before the
+# starter existed gets it from --update. A REVIEW.md the repo has is never compared or replaced.
 gate_diff() {
   local ref=$1 mine theirs
   gate_changes=
@@ -126,6 +128,9 @@ gate_diff() {
       for (p in t) { if (!(p in r)) print "added " p; else if (r[p] != t[p]) print "changed " p }
       for (p in r) if (!(p in t) && p ~ /^\.github\/agent-gate\//) print "removed " p
     }' | sort)
+  if [[ -f $TEMPLATES/REVIEW.md ]] && ! git cat-file -e "$ref:REVIEW.md" 2>/dev/null; then
+    gate_changes+=${gate_changes:+$'\n'}'added REVIEW.md'
+  fi
   [[ -z $gate_changes ]]
 }
 # not_released <default branch>: true when dev's gate files match the templates and the default
@@ -253,6 +258,7 @@ if [[ $mode == update ]]; then
   title='chore(ci): update the agent gate files'
   body=$(
     echo "This PR makes the workflow files and .github/agent-gate/ match the templates in agent-forge, and the lists below say what changes. It leaves .github/risk-paths alone."
+    ! grep -qx REVIEW.md <<<"$added" || echo "It adds the starter \`REVIEW.md\`, the rules the review follows, because dev has none. Edit it to fit this repo."
     [[ -z $changed ]] || { printf '\n## Changed\n\n'; sed 's/^/- /' <<<"$changed"; }
     [[ -z $added ]] || { printf '\n## Added\n\n'; sed 's/^/- /' <<<"$added"; }
     if [[ -n $removed ]]; then
