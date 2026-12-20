@@ -193,7 +193,7 @@ Red in every other case. The check and the summary name which case it is, so a f
 
 No job is skipped, because GitHub counts a skipped required check as passed.
 
-The author agent reruns a review that errored once, and adds `needs-review` if it errors again, as the workflow rules already say.
+The author agent reruns a review that errored once, and adds `needs-review` if it errors again, as the workflow rules already say. A rerun has to rerun every job. One that leaves `review: start` out would work from an earlier attempt's plan, so it calls no model and ends red with a verdict that says to rerun all jobs.
 
 ### Later pushes
 
