@@ -139,7 +139,7 @@ The gate judges open PRs only. On a closed or merged PR the check ends red and t
 
 #### The gate's app and its verdict check
 
-The gate acts on a PR as `penguin-review-bot`, a GitHub App the user owns. Each gate job runs in the `agent-verdict` environment, which holds the app's key and admits only the default branch. The job trades the key for a token for that one repo, which expires within an hour. The gate writes its comment with that token. It changes labels with the workflow's own token, because a label changed with that token starts no new run.
+The gate acts on a PR as `code-review-penguin`, a GitHub App the user owns. Each gate job runs in the `agent-verdict` environment, which holds the app's key and admits only the default branch. The job trades the key for a token for that one repo, which expires within an hour. The gate writes its comment with that token. It changes labels with the workflow's own token, because a label changed with that token starts no new run.
 
 With the app's token the gate also writes a second check, the verdict check: `risk-gate verdict (dev)` for a PR into `dev`, and `risk-gate verdict (<default branch>)` for a PR into the default branch. The rulesets require it from the app, so a check of the same name from a workflow run doesn't count. The job check, `risk-gate (<base>)`, comes from GitHub Actions, and any workflow run in the repo can report one.
 
@@ -242,7 +242,7 @@ When the gate drops a sign-off, it removes `approved`, says why in its comment, 
 
 #### Repo variables
 
-The gate reads three repo variables. `AGENT_AUTOMERGE` is the pause switch described below. `AGENT_GATE_MODEL` names the model that answers the classifier's questions and writes the digest's summary. It is `claude-sonnet-5-5` when the variable is unset. `AGENT_APP_CLIENT_ID` is the client ID of `penguin-review-bot`, which the gate and the digest use to ask for the app's token. `agent-repo-setup` sets it.
+The gate reads three repo variables. `AGENT_AUTOMERGE` is the pause switch described below. `AGENT_GATE_MODEL` names the model that answers the classifier's questions and writes the digest's summary. It is `claude-sonnet-5-5` when the variable is unset. `AGENT_APP_CLIENT_ID` is the client ID of `code-review-penguin`, which the gate and the digest use to ask for the app's token. `agent-repo-setup` sets it.
 
 A repo may still have `AGENT_GATE_MODE` set from the gate's trial. Nothing reads it.
 
@@ -250,7 +250,7 @@ A repo may still have `AGENT_GATE_MODE` set from the gate's trial. Nothing reads
 
 `digest.yml` runs on a PR into `main` or `master`. It posts one comment that lists every PR that reached `dev` since the last release, in three groups: merged without the user, signed off by the user, and no gate record. The comment also lists any commit that arrived without a PR. The user reads it before merging `dev` into `main`.
 
-The digest runs through `pull_request_target`, like the gate. GitHub runs it from the default branch, so the release PR can't edit the code that reports on it, and the PR's code is never checked out. The job runs in the `agent-verdict` environment and posts as `penguin-review-bot`. For each merged PR it reads the gate's record from the app's verdict check on that PR's head commit. A PR with no such check, or with a check whose state names another PR, goes under "No gate record". A release PR from a fork gets no digest.
+The digest runs through `pull_request_target`, like the gate. GitHub runs it from the default branch, so the release PR can't edit the code that reports on it, and the PR's code is never checked out. The job runs in the `agent-verdict` environment and posts as `code-review-penguin`. For each merged PR it reads the gate's record from the app's verdict check on that PR's head commit. A PR with no such check, or with a check whose state names another PR, goes under "No gate record". A release PR from a fork gets no digest.
 
 Above the lists, a section headed "What this release brings" says what the release changes. A model writes it from the merged PRs' titles and descriptions: up to eight points, each at most 240 characters, and up to five more under "Before you merge:" for what a description says the user must do or know, such as a manual step or something that was not tested. The digest's code adds the PR links to each point and tags them `signed off`, `merged without you` or `no gate record` from the gate's records. The model runs through the same pinned action as the classifier, with no tools and no GitHub token.
 
@@ -305,7 +305,7 @@ Commits and PRs carry the user's name only. Add an AI trailer (`Co-Authored-By:`
 - `"onFailure": "block"` on the guard's hook entry in `settings/claude.json`. Claude Code lets the command through when a hook fails to start, so without this key a broken link would turn the guard off silently. With it, a missing guard blocks every Bash command and shows the error.
 - `review/tests/run.sh`, which pipes each case in `review/tests/cases.tsv` into the guard and compares the decision. CI runs it, and a change to the guard adds or updates a case.
 - `autoMode.hard_deny` in `settings/claude.json`, which repeats those limits for auto mode.
-- Two GitHub rulesets per repo. "agent-pr: dev" requires a PR, the `review`, `risk-gate (dev)` and CI checks, resolved threads and rebase merges. "agent-pr: default branch" requires a PR, the `risk-gate (<default branch>)` and CI checks, and merge commits. Neither has bypass actors, and both block deletion and force pushes. Each required check names its source. The job checks come from GitHub Actions, so any workflow run in the repo can report one. The verdict checks, `risk-gate verdict (dev)` and `risk-gate verdict (<default branch>)`, come from the `penguin-review-bot` GitHub App, and only the app can report those. The rulesets require a verdict check once the default branch's `risk-gate.yml` runs in the `agent-verdict` environment. Rulesets are the only enforcement that also covers Codex, Antigravity and OpenCode, because the guard is a Claude Code hook.
+- Two GitHub rulesets per repo. "agent-pr: dev" requires a PR, the `review`, `risk-gate (dev)` and CI checks, resolved threads and rebase merges. "agent-pr: default branch" requires a PR, the `risk-gate (<default branch>)` and CI checks, and merge commits. Neither has bypass actors, and both block deletion and force pushes. Each required check names its source. The job checks come from GitHub Actions, so any workflow run in the repo can report one. The verdict checks, `risk-gate verdict (dev)` and `risk-gate verdict (<default branch>)`, come from the `code-review-penguin` GitHub App, and only the app can report those. The rulesets require a verdict check once the default branch's `risk-gate.yml` runs in the `agent-verdict` environment. Rulesets are the only enforcement that also covers Codex, Antigravity and OpenCode, because the guard is a Claude Code hook.
 
 The "Mine alone" list in `global/AGENTS.md` covers what only the user does: pushing to `main`, `master` or `dev`, merging `dev` into `main`, the `approved` label, running `/signoff-agent-pr`, removing `needs-review`, merging a PR without `--auto`, `agent-automerge resume`, setting or deleting the `AGENT_AUTOMERGE`, `AGENT_GATE_MODEL`, `AGENT_REVIEW_MODE` and `AGENT_APP_CLIENT_ID` variables any other way, repo settings, rulesets, environments and their secrets outside `agent-repo-setup`, reading the reviewer's token or the app's key from the Keychain, creating or installing the GitHub App, and skipping hooks. When one is needed, give the user the command.
 
@@ -332,7 +332,7 @@ security add-generic-password -a "$USER" -s claude-review-oauth -w
 security add-generic-password -U -a "$USER" -s agent-forge-app-key -w "$(base64 -i <key.pem> | tr -d '\n')"
 ```
 
-The third is installing `penguin-review-bot` on the repo. Without it the gate can't get a token, and every PR's gate fails. GitHub also refuses the app as a check source in that repo, so setup can't update the rulesets. It prints GitHub's reason, says the app isn't installed and lists the install as the step to do, and the rulesets keep the checks they had. A missing or locked Keychain item stops only the secret it feeds: the script says which, and the next run sets it.
+The third is installing `code-review-penguin` on the repo. Without it the gate can't get a token, and every PR's gate fails. GitHub also refuses the app as a check source in that repo, so setup can't update the rulesets. It prints GitHub's reason, says the app isn't installed and lists the install as the step to do, and the rulesets keep the checks they had. A missing or locked Keychain item stops only the secret it feeds: the script says which, and the next run sets it.
 
 Modes: no flag sets up the repo you're in; `--create public|private` creates the GitHub repo for a new local project; `--check` reports what's missing and changes nothing. That includes gate files that differ from the templates, an environment that admits another branch than the default one, a ruleset that requires another gate check name than the default branch reports or other check sources than setup sets, and a newest PR into `dev` with no check from the app, which means the app may not be installed; `--session` is the SessionStart hook; `--update` opens a PR that brings the repo's gate files up to date; `--dry-run` prints the commands without running them and names a ruleset that requires another gate check name, and with `--update` it prints the PR it would open.
 
@@ -351,7 +351,7 @@ Between steps 2 and 3 the rulesets require the old name, so an open PR that alre
 
 A repo whose default branch still has the gate that posts as `github-actions[bot]` switches in six steps. Do them with no PR open, because a sign-off given before step 3 doesn't carry over.
 
-1. Install `penguin-review-bot` on the repo: GitHub > Settings > Applications > Configure. If the install didn't take, step 4 prints `GitHub doesn't accept code-review-penguin as a check source` and changes no ruleset.
+1. Install `code-review-penguin` on the repo: GitHub > Settings > Applications > Configure. If the install didn't take, step 4 prints `GitHub doesn't accept code-review-penguin as a check source` and changes no ruleset.
 2. Run `agent-automerge pause`.
 3. Merge `dev` into `main`.
 4. Run `agent-repo-setup` in the repo. It creates the environments, sets their secrets and the `AGENT_APP_CLIENT_ID` variable, and makes the rulesets require each check from its source.
@@ -360,7 +360,7 @@ A repo whose default branch still has the gate that posts as `github-actions[bot
 
 Steps 1, 3 and 6 are the user's. The pause covers the time between steps 3 and 4, when the rulesets don't yet require the verdict check.
 
-Until a repo switches, `/signoff-agent-pr` prints `Gate:   no verdict from penguin-review-bot on this head` there, because the older gate writes no verdict check. The sign-off still works, and the gate's comment on the PR gives the reasons.
+Until a repo switches, `/signoff-agent-pr` prints `Gate:   no verdict from code-review-penguin on this head` there, because the older gate writes no verdict check. The sign-off still works, and the gate's comment on the PR gives the reasons.
 
 When to run it:
 
