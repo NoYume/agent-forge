@@ -201,6 +201,7 @@ The author agent reruns a review that errored once, and adds `needs-review` if i
 - A push that changes no file's content costs no model call. The verdict carries over to the new head.
 - Every review reads the whole PR. The first proof showed that naming files does not narrow `/code-review`. Handing a later review a narrower diff might, and was not tried.
 - In every review the second call settles the open findings against the new code.
+- A closed finding stays closed. When a later review finds the problem of a finding marked fixed in the code again, the second call raises it as a new finding, with its own thread and its own rounds. Daniel decided this on 2026-12-20. A finding that was withdrawn, closed on the author's reason or signed off is not raised again, even when the report repeats it.
 - A reply with no push gets a smaller run. When the author reruns the review and no file changed, `/code-review` doesn't run again. The second call alone reads the open findings and their new replies, and it can raise nothing new.
 
 ### Disputes
@@ -436,6 +437,7 @@ Building a model reviewer that gates merges is common practice, and its sharpest
 | Resolving a thread by hand clears nothing | Supported | Claude Approvals |
 | The owner's override, tied to the commit | Supported | Claude Approvals, `agent-approval-check`, Cloudflare's "break glass" |
 | Unchanged content keeps the verdict; later reviews don't reopen closed findings | Supported | Anthropic, Bugbot |
+| A finding marked fixed that a later review finds again is raised as a new finding | Assumed | No source covers a fix that is undone. The sources above say closed findings aren't reopened, and this keeps that: the old finding stays closed. Two local runs of the second call on 2026-12-20 raised a returning fixed finding as new, and two left out a repeated finding closed as intentional |
 | Depth follows risk | Supported | Cloudflare, Claude Approvals |
 | A classifier apart from the reviewer decides risk | Supported | Anthropic, Vercel, Cursor. Rootly and Greptile differ |
 | `REVIEW.md` from the default branch | Supported | Anthropic. Copilot differs |
