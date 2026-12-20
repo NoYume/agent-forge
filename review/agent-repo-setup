@@ -650,6 +650,7 @@ if on_branch "$def" && on_branch dev; then
       {type: "required_status_checks", parameters: {strict_required_status_checks_policy: false, required_status_checks: $checks}}]}')
 
   existing=$(gh api "repos/$repo/rulesets" --jq '.[] | "\(.id)\t\(.name)"' 2>/dev/null)
+  app_refused=0   # 1 once a ruleset was refused over the app's id, so the install step is listed once
   for body in "$dev_rules" "$def_rules"; do
     [[ -n $gate_dev ]] || break   # the gate workflow wasn't read: change no ruleset
     name=$(jq -r .name <<<"$body")
@@ -674,10 +675,20 @@ if on_branch "$def" && on_branch dev; then
       method=PUT path="repos/$repo/rulesets/$id"
     fi
     if (( dry )); then say "  would run: gh api -X $method $path (ruleset '$name')"; continue; fi
-    if ! err=$(gh api -X "$method" "$path" --input - --silent <<<"$body" 2>&1); then
-      say "GitHub refused ruleset '$name': $err"
+    # No --silent: gh's own line holds only GitHub's message, and the reasons are in the body's errors.
+    if ! err=$(gh api -X "$method" "$path" --input - <<<"$body" 2>&1); then
+      why=$(grep '^{' <<<"$err" | jq -rs '.[0].errors // [] | map(if type == "object" then .message // tojson else tostring end) | join("; ")' 2>/dev/null)
+      err=$(grep -v '^{' <<<"$err")
+      say "GitHub refused ruleset '$name': $err${why:+: $why}"
       [[ $err == *Upgrade* || $err == *403* ]] && say "Private repos need GitHub Pro for rulesets. The local hook still blocks pushes to main and dev, but GitHub enforces no checks here."
-      waiting+=("ruleset '$name' (see the error above)")
+      # GitHub takes an app as a check source only in a repo the app is installed on.
+      if [[ -n $verdict_dev && $why == *'Invalid integration ids'* ]]; then
+        if (( ! app_refused )); then
+          say "GitHub doesn't accept $APP_SLUG as a check source in $repo, so the app isn't installed on it."
+          waiting+=("Install $APP_SLUG on $repo (https://github.com/settings/installations), then run agent-repo-setup again.")
+        fi
+        app_refused=1
+      else waiting+=("ruleset '$name' (see the error above)"); fi
     fi
   done
   [[ -n $ci_checks ]] && say "Required CI checks: $(echo $ci_checks)"

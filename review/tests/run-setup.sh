@@ -994,6 +994,42 @@ check "verdict not required: dry run names the ruleset" grep -Fxq "  $(source_ga
 su; want_rc "verdict not required: run" 0
 su --check; want_rc "verdict not required: check after the run" 0
 
+# A ruleset GitHub refuses is reported with GitHub's reason. gh's own line holds only the message,
+# and the reason is in the errors of the body. A repo without the app refuses the app as a check
+# source, and then the user's step is to install it. Setup never sends a ruleset without the verdict.
+refusal() { printf '%s\n' "$1" >"$c/ruleset_refusal.json"; }   # refusal <the body GitHub answers a ruleset write with>
+ruleset_writes() { grep -cE '^api -X (PUT|POST) repos/NoYume/stub/rulesets' "$c/log" || true; }
+no_app_reason="Invalid rule 'required_status_checks': Invalid parameter required_status_checks: Invalid integration ids"
+no_app_body='{"message":"Validation Failed","errors":["'$no_app_reason'"],"documentation_url":"https://docs.github.com/rest/repos/rules#update-a-repository-ruleset","status":"422"}'
+install_step='Install penguin-review-bot on NoYume/stub (https://github.com/settings/installations), then run agent-repo-setup again.'
+new_repo current; verdict_wf; refusal "$no_app_body"
+su; want_rc "app not installed: run" 1
+check "app not installed: run prints GitHub's reason" grep -qF "GitHub refused ruleset 'agent-pr: dev': gh: Validation Failed (HTTP 422): $no_app_reason" "$c/out"
+check "app not installed: the default ruleset's reason too" grep -qF "GitHub refused ruleset 'agent-pr: default branch': gh: Validation Failed (HTTP 422): $no_app_reason" "$c/out"
+check "app not installed: run says what it means, once" test "$(grep -cF "GitHub doesn't accept penguin-review-bot as a check source in NoYume/stub, so the app isn't installed on it." "$c/out")" -eq 1
+check "app not installed: the install step waits on the user, once" test "$(grep -cFx "  - $install_step" "$c/out")" -eq 1
+check "app not installed: both rulesets were sent once" test "$(ruleset_writes)" -eq 2
+check "app not installed: no ruleset is sent without the verdict" test "$(awk -F'\t' '$1 ~ /rulesets/' "$c/input.log" | grep -c 'risk-gate verdict')" -eq 2
+check_not "app not installed: not called set up" grep -q 'is set up' "$c/out"
+new_repo current; two_job_wf; refusal "$no_app_body"
+su; want_rc "source refused, no verdict required: run" 1
+check_not "source refused, no verdict required: not blamed on the app" grep -qF 'as a check source' "$c/out"
+check "source refused, no verdict required: the ruleset waits on the user" grep -qFx "  - ruleset 'agent-pr: dev' (see the error above)" "$c/out"
+new_repo current; verdict_wf; refusal '{"message":"Validation Failed","errors":[{"message":"Name must be unique"}],"status":"422"}'
+su; want_rc "another refusal: run" 1
+check "another refusal: run prints GitHub's reason" grep -qF "GitHub refused ruleset 'agent-pr: dev': gh: Validation Failed (HTTP 422): Name must be unique" "$c/out"
+check_not "another refusal: not blamed on the app" grep -qF 'as a check source' "$c/out"
+check "another refusal: the ruleset waits on the user" grep -qFx "  - ruleset 'agent-pr: dev' (see the error above)" "$c/out"
+new_repo current; verdict_wf; refusal '{"message":"Upgrade to GitHub Pro or make this repository public to enable this feature.","status":"403"}'
+su; want_rc "rulesets need Pro: run" 1
+check "rulesets need Pro: run prints gh's line as it is" grep -qFx "GitHub refused ruleset 'agent-pr: dev': gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)" "$c/out"
+check "rulesets need Pro: run says so" grep -qF 'Private repos need GitHub Pro for rulesets.' "$c/out"
+check "rulesets need Pro: the ruleset waits on the user" grep -qFx "  - ruleset 'agent-pr: dev' (see the error above)" "$c/out"
+new_repo current; verdict_wf
+STUB_FAIL='-X PUT repos/NoYume/stub/rulesets/1' su; want_rc "a refusal with no body: run" 1
+check "a refusal with no body: run prints gh's line as it is" grep -qFx "GitHub refused ruleset 'agent-pr: dev': gh: Server Error (HTTP 500)" "$c/out"
+check_not "a refusal with no body: the other ruleset is fine" grep -qF "ruleset 'agent-pr: default branch'" "$c/out"
+
 # A public repo's Actions policy lets the gate run on pull_request_target, and the digest too once
 # the default branch's digest.yml runs on that event. A policy lists the only events its workflows
 # may run on, so a digest that still runs on pull_request stays out of it. A policy of this name
