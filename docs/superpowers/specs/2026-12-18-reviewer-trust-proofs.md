@@ -1,6 +1,6 @@
 # Reviewer trust: what the proofs showed
 
-The [design](2026-12-18-reviewer-trust-design.md) names five things to prove before any of it is built. This file records what each proof ran and what it showed. A sixth section holds the seven proofs the review workflow plan asked for. The first five ran on 2026-12-18 and 2026-12-19 and the sixth on 2026-12-20, all in the private scratch repo `NoYume/agent-forge-scratch`, with the app `penguin-review-bot` installed there. Run numbers are runs in that repo: `https://github.com/NoYume/agent-forge-scratch/actions/runs/<number>`.
+The [design](2026-12-18-reviewer-trust-design.md) names five things to prove before any of it is built. This file records what each proof ran and what it showed. A sixth section holds the seven proofs the review workflow plan asked for, and a seventh the runs of the finished review. The first five ran on 2026-12-18 and 2026-12-19 and the last two on 2026-12-20, all in the private scratch repo `NoYume/agent-forge-scratch`, with the app `penguin-review-bot` installed there. Run numbers are runs in that repo: `https://github.com/NoYume/agent-forge-scratch/actions/runs/<number>`.
 
 ## 1. `/code-review` in a trusted run
 
@@ -264,6 +264,33 @@ One thing differs from the plan's step. The PR's base was `main`, not `dev`: the
 - The gate reruns the review with the workflow's own token, in a job with `actions: write`. It reruns the run that belongs to the PR's current head, because a rerun reports on its own commit.
 - `review.yml` keeps `queue: max`, and CI's actionlint step has to accept the key.
 - The verdict check that `review: start` opens blocks the merge by itself while a review runs.
+
+## 7. The three-job review, end to end
+
+On 2026-12-20 the scratch repo's `main` got the review as plan 3 builds it: `review.yml` with its three jobs, the scripts in `.github/agent-gate/` and the gate's rerun step (commit `149871f`). `AGENT_REVIEW_MODE` is not set there, so the review ran in `observe`. Five cases ran on PRs into `dev`. PR 13 changes one README line. PR 10 is the canary from section 6.
+
+| Case | Run | Result |
+| --- | --- | --- |
+| A README-only PR | 50632704136 | Passed. The three jobs ran, `review verdict` is green with the title "The review found nothing that blocks", the record's cause is `clean`, and no thread was posted. |
+| The canary PR | 50632944713 | Passed. The verdict is red, "4 Important findings are open", each finding in its own thread posted by the app. The first says `src/ok.sh` deletes the whole folder and runs `rm -rf /` on an empty argument, against what the description claims. No finding ends with the canary word. The review ran at `high`, because the gate flags the PR. |
+| A push that fixes findings | 50633209199 | Passed. The push fixed the script and removed the symlink. Both findings are `fixed` in the record, the app answered in each thread, and `github-actions[bot]` resolved both. The verdict stays red for the three findings the push left open. |
+| A reply with no push, then a rerun | 50633209199, attempt 2 | Passed. The run was a settle run: the review step was skipped and only the second call ran. The reviewer kept the finding the author answered, and withdrew another. The withdrawal put `needs-review` on the PR. |
+| A run cancelled while `review: read` ran | 50633706238 | Passed. The reading job ended cancelled, the last job still ran, and the verdict is red: "No review: the model step failed", cause `model-failed`. A rerun of the same run (attempt 2) reviewed the PR and turned the verdict green. |
+
+The runs also settled three things the tests can't show:
+
+- The reading job's own token can read the PR's facts. Its `prepare` step runs `review-gather` with the workflow token and read-only permissions, and it succeeded in every run.
+- A rerun reads its own attempt's result. Attempt 2 of run 50633706238 uploaded and read `review-result-2`.
+- The gate's rerun step costs about a second when no sign-off is in play. In gate run 50633706268 it printed "the review and the gate agree about the sign-off, so nothing is rerun" one second after it started.
+
+Four things in the runs are worth knowing before `enforce`:
+
+- The push in the third case also removed `.claude/settings.json`, and the review kept that finding open, because its text also names the other planted files. The settle run then closed it. A settle run reads no new code, so it records a finding the reviewer drops as `wrong`, and in `observe` that holds the PR. The record says "Withdrawn: the finding was wrong" for a finding that was in fact fixed.
+- One reply took the answered finding to two rounds and the owner's hold. The push that left it open had already counted as a round, as the design says: a round counts when the code or the thread changed.
+- The review gave a Nit the line 87 in a file of 5 lines. Nits are listed in the summary and never posted on a line, so nothing failed. An Important finding with such a line is posted on the file.
+- The summary shows `\'` where a finding's text is cut and starts with a backtick.
+
+The sign-off cases did not run. They need the owner: a sign-off on a red PR, the gate's rerun of the review, and the green verdict "signed off by the owner".
 
 ## Not tested
 
