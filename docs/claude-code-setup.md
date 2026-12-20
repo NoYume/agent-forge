@@ -121,7 +121,7 @@ When the user hands off the rest of a directed task ("keep going", "finish the r
 1. Branch from `origin/dev` after `git fetch origin`. Before making a worktree, confirm `.claude/worktrees/` is gitignored.
 2. Run the commands the repo's CI workflow runs until they all pass locally.
 3. Push the branch and run `gh pr create --base dev`. The title uses the commit format. The body says what changed, how it was verified, and the preview link if the host posts one. Add one line `Decided with the owner: <decision>` for each lasting decision the user actually made in chat, so the review agent doesn't argue it again. After those lines, the body ends with `## Verification` (what was run, what it showed, and a `Level:` line naming `unit`, `simulation`, `hardware`, `manual` or `ci`) and `## How to undo`. Add `--label needs-review` when the change is risky.
-4. Run `gh pr checks <n> --watch --required`, then read the review's summary and every thread it opened. Fix each finding or reply in its thread with a concrete reason. A push starts the next review, and after a reply with no push the agent reruns the review's run. The review resolves its own threads. Two rounds at most (see "The review" below). If a review run errors out, rerun it once. If it errors again, add `needs-review` and stop. A `risk-gate` or review check that is red only because the PR waits on the user is the hold, and the PR is done. A `risk-gate` check that is red because the proof is missing is the agent's to fix in the PR body. A repo whose rulesets aren't set up yet has no required checks, so run plain `gh pr checks <n> --watch` there.
+4. Run `gh pr checks <n> --watch --required`, then read the review's summary and every thread it opened. Fix each finding or reply in its thread with a concrete reason. A push starts the next review, and after a reply with no push the agent reruns the review's run. The review resolves its own threads. Two rounds at most (see "The review" below). If a review run errors out, or ends with `review verdict` still in progress, rerun it once with every job. If it errors again, add `needs-review` and stop. A `risk-gate` or review check that is red only because the PR waits on the user is the hold, and the PR is done. A `risk-gate` check that is red because the proof is missing is the agent's to fix in the PR body. A repo whose rulesets aren't set up yet has no required checks, so run plain `gh pr checks <n> --watch` there.
 5. Check that `gh api repos/{owner}/{repo}/rules/branches/dev` lists `required_status_checks`, then turn on auto-merge with `gh pr merge <n> --auto --rebase`. If no such rule exists, the repo isn't set up yet: run `agent-repo-setup` and give the user the PR link.
 6. After the merge, remove the worktree and delete the local branch. If GitHub left the branch on the remote, delete it too with `git push origin --delete <branch>`.
 
@@ -139,9 +139,9 @@ Every PR into `dev` is reviewed by Claude Code's built-in `/code-review`. The re
 | --- | --- | --- |
 | `review: start` | `agent-verdict` | Starts `review verdict`, in progress, so an older pass on the same commit can't stand while the review runs. Then it reads the PR and decides what the run needs and at which level. |
 | `review: read` | `agent-model` | Runs `/code-review` on a copy of the PR, then makes a second model call with no tools that turns the report into a list of findings. It hands the list on as an artifact, kept for one day. |
-| `review` | `agent-verdict` | Checks the list, posts it as the app, stores the record and writes the verdict. It runs whatever happened to the other two, so a cancelled or failed run ends with a red verdict. |
+| `review` | `agent-verdict` | Checks the list, posts it as the app, stores the record and writes the verdict. It runs whatever happened to the other two, so a cancelled or failed run still ends with a verdict: red when the PR needed a review and none arrived. |
 
-`agent-verdict` holds the app's key and `agent-model` holds the model token. The model never runs in a job that can read the key. The last job treats the model's text as data: it checks every string before posting it, and refuses the whole list when one holds what looks like a credential.
+`agent-verdict` holds the app's key. The model token is in both environments: `agent-model` calls the model with it, and `agent-verdict` uses it only to check that no text it posts contains the token. The model never runs in a job that can read the key. The last job treats the model's text as data: it checks every string before posting it, and refuses the whole list when one holds what looks like a credential.
 
 The start job picks one plan for the run. Only the first two call the model.
 
@@ -179,6 +179,7 @@ The verdict check's text holds the review's record as one line of JSON: the PR, 
 | `signed-off-no-review` | green | Signed off by the owner with no review |
 | `open-findings` | red | 1 Important finding is open, or the count |
 | `model-failed`, `model-timeout` | red | No review: the model step failed, or ran out of time |
+| `partial-rerun` | red | No review: only the last job was rerun |
 | `rules-not-read` | red | No review: the reviewer did not read REVIEW.md |
 | `bad-list` | red | No review: the findings could not be read |
 | `text-refused` | red | No review: a finding held what looks like a credential |
@@ -188,6 +189,8 @@ The verdict check's text holds the review's record as one line of JSON: the PR, 
 | `record-too-large` | red | The review's record is too large to store |
 
 A check belongs to a commit, so two open PRs on one head commit would share the check and overwrite each other's record. Neither gets a pass (`shared-head`): close one and rerun the review on the other. A run that fails before it can judge ends red with the title "The review could not finish".
+
+A rerun has to rerun every job, which is what `gh run rerun <id>` does. "Re-run failed jobs" on the run's page, or `gh run rerun <id> --failed`, leaves `review: start` out. The jobs after it would then work from the plan of an earlier attempt, so the reading job calls no model and the verdict is red (`partial-rerun`) until every job is rerun. When the last job dies before it writes the verdict, because the runner was lost for example, `review verdict` stays in progress after the run has ended. Rerun the review then too.
 
 GitHub deletes a check run at the repo's retention period, 90 days by default. A PR open for longer loses its record. Its next review is then a full one, and a sign-off has to be given again.
 
