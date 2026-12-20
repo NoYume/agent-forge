@@ -14,5 +14,5 @@ umask 077
 tar -czf "$out" -C "$HOME" .claude || [[ -s $out ]]
 chmod 600 "$out"
 # Keep the five newest archives and delete the older ones.
-ls -t "$dest"/claude-*.tar.gz | tail -n 5 | xargs rm -f
+ls -t "$dest"/claude-*.tar.gz | tail -n +6 | xargs rm -f
 echo "$out  $(du -h "$out" | cut -f1)  $(tar -tzf "$out" | wc -l | tr -d ' ') entries"
