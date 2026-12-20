@@ -61,8 +61,9 @@ def digest_comments($slug):
   [.[] | select(by_bot($slug) and first_line == "<!-- agent-gate-digest -->")] | sort_by(.id);
 
 # The names of the two verdict checks. A PR into the default branch has its verdict under that branch's
-# name, and any other PR under dev's. The gate writes the other name as failed on every run, so a verdict
-# for one base never stands for the other. In a repo whose default branch is dev the two are one name.
+# name, and any other PR under dev's. The gate fails a pass it finds under the other name on the PR's
+# head, so a verdict for one base never stands for the other. In a repo whose default branch is dev the
+# two are one name.
 def verdict_name($base; $default):
   if $base == $default then "risk-gate verdict (\($default))" else "risk-gate verdict (dev)" end;
 def other_verdict_name($base; $default):
