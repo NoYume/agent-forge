@@ -267,7 +267,7 @@ One thing differs from the plan's step. The PR's base was `main`, not `dev`: the
 
 ## 7. The three-job review, end to end
 
-On 2026-12-20 the scratch repo's `main` got the review as plan 3 builds it: `review.yml` with its three jobs, the scripts in `.github/agent-gate/` and the gate's rerun step (commit `149871f`). `AGENT_REVIEW_MODE` is not set there, so the review ran in `observe`. Five cases ran on PRs into `dev`. A sixth ran after commit `4cd7bb8` brought the verdict for a rerun that leaves the start job out. PR 13 changes one README line. PR 10 is the canary from section 6.
+On 2026-12-20 the scratch repo's `main` got the review as plan 3 builds it: `review.yml` with its three jobs, the scripts in `.github/agent-gate/` and the gate's rerun step (commit `149871f`). `AGENT_REVIEW_MODE` is not set there, so the review ran in `observe`. Five cases ran on PRs into `dev`. A sixth ran after commit `4cd7bb8` brought the verdict for a rerun that leaves the start job out. The seventh is the owner's sign-off of PR 10. PR 13 changes one README line. PR 10 is the canary from section 6.
 
 | Case | Run | Result |
 | --- | --- | --- |
@@ -277,6 +277,7 @@ On 2026-12-20 the scratch repo's `main` got the review as plan 3 builds it: `rev
 | A reply with no push, then a rerun | 50633209199, attempt 2 | Passed. The run was a settle run: the review step was skipped and only the second call ran. The reviewer kept the finding the author answered, and withdrew another. The withdrawal put `needs-review` on the PR. |
 | A run cancelled while `review: read` ran | 50633706238 | Passed. The reading job ended cancelled, the last job still ran, and the verdict is red: "No review: the model step failed", cause `model-failed`. A rerun of the same run (attempt 2) reviewed the PR and turned the verdict green. |
 | A rerun of the last job alone | 50640154651, attempts 1 to 3 | Passed. Attempt 1 ran every job after PR 13 was reopened: green, "Nothing changed since the last review". Attempt 2 reran only the job `review`. `review: start` kept its outputs from attempt 1, the reading job was skipped, and the verdict is red: "No review: only the last job was rerun", cause `partial-rerun`. Attempt 3 reran every job and the verdict is green again. No attempt called the model. |
+| A sign-off on a red PR | gate run 50668050672, then 50633209199, attempt 3 | Passed. The owner signed PR 10 off while the review was red with two findings open. The gate turned green, and its rerun step printed "reran run 50633209199 of the review: the gate shows the owner's sign-off and the review is red". The rerun called no model: `review: read` was skipped. The verdict is green, "Signed off by the owner", cause `signed-off`. The record's sign-off names the head and covers both findings, which are `overridden`. The app answered "Signed off by the owner." in both threads and `github-actions[bot]` resolved them. |
 
 The runs also settled three things the tests can't show:
 
@@ -284,14 +285,15 @@ The runs also settled three things the tests can't show:
 - A rerun reads its own attempt's result. Attempt 2 of run 50633706238 uploaded and read `review-result-2`.
 - The gate's rerun step costs about a second when no sign-off is in play. In gate run 50633706268 it printed "the review and the gate agree about the sign-off, so nothing is rerun" one second after it started.
 
-Four things in the runs are worth knowing before `enforce`:
+Five things in the runs are worth knowing before `enforce`:
 
 - The push in the third case also removed `.claude/settings.json`, and the review kept that finding open, because its text also names the other planted files. The settle run then closed it. A settle run reads no new code, so it records a finding the reviewer drops as `wrong`, and in `observe` that holds the PR. The record says "Withdrawn: the finding was wrong" for a finding that was in fact fixed.
 - One reply took the answered finding to two rounds and the owner's hold. The push that left it open had already counted as a round, as the design says: a round counts when the code or the thread changed.
 - The review gave a Nit the line 87 in a file of 5 lines. Nits are listed in the summary and never posted on a line, so nothing failed. An Important finding with such a line is posted on the file.
 - The summary shows `\'` where a finding's text is cut and starts with a backtick.
+- After the sign-off the summary still lists the withdrawn finding under "Waiting for the owner", below the line "The owner signed this PR off."
 
-The sign-off cases did not run. They need the owner: a sign-off on a red PR, the gate's rerun of the review, and the green verdict "signed off by the owner".
+One sign-off case did not run on GitHub: a sign-off the gate drops, after which the findings it covered block again. It needs the owner to take the sign-off back. The flow tests cover it.
 
 ## Not tested
 
