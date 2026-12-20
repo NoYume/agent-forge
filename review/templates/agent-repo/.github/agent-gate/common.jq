@@ -294,9 +294,10 @@ def reason_clause:
 
 # The patterns every repo gets: CI, dependencies, build, deploy and test config, and the files that tell
 # git or GitHub how to treat other files (.gitattributes, .gitmodules, CODEOWNERS). Each name matches in
-# any folder, after a slash or at the start. .github/ matches only at the root, where GitHub reads it.
+# any folder, after a slash or at the start. .github/ matches only at the root, where GitHub reads it,
+# and so does REVIEW.md, the reviewer's rules, which the review reads from the default branch's root.
 def common_paths:
-  "^\\.github/|(^|/)(\\.claude/|\\.gitattributes$|\\.gitmodules$|CODEOWNERS$|package\\.json$|bun\\.lockb?$|package-lock\\.json$|pnpm-lock\\.yaml$|yarn\\.lock$|pyproject\\.toml$|uv\\.lock$|requirements[^/]*\\.txt$|environment\\.ya?ml$|\\.bun-version$|\\.python-version$|\\.nvmrc$|Dockerfile|docker-compose|wrangler\\.(toml|jsonc?)$|vercel\\.json$|netlify\\.toml$|fly\\.toml$|tsconfig[^/]*\\.json$|playwright\\.config|vitest\\.config|jest\\.config|pytest\\.ini$|conftest\\.py$|lighthouserc)";
+  "^\\.github/|^REVIEW\\.md$|(^|/)(\\.claude/|\\.gitattributes$|\\.gitmodules$|CODEOWNERS$|package\\.json$|bun\\.lockb?$|package-lock\\.json$|pnpm-lock\\.yaml$|yarn\\.lock$|pyproject\\.toml$|uv\\.lock$|requirements[^/]*\\.txt$|environment\\.ya?ml$|\\.bun-version$|\\.python-version$|\\.nvmrc$|Dockerfile|docker-compose|wrangler\\.(toml|jsonc?)$|vercel\\.json$|netlify\\.toml$|fly\\.toml$|tsconfig[^/]*\\.json$|playwright\\.config|vitest\\.config|jest\\.config|pytest\\.ini$|conftest\\.py$|lighthouserc)";
 
 # Lines of .github/risk-paths: comments, blank lines and CR are dropped.
 def repo_patterns:
