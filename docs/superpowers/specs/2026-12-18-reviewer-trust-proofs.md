@@ -297,14 +297,14 @@ One sign-off case did not run on GitHub: a sign-off the gate drops, after which 
 
 ## 8. The rollout in agent-forge
 
-On 2026-12-20 the three-job review reached agent-forge's `main` through two PRs. The first, 48, added the scripts and merged the ordinary way: the older review ran on it and found nothing, and the owner signed it off. The second, 49, replaced `review.yml`. All times are UTC.
+On 2026-12-20 the three-job review reached agent-forge's `dev` through two PRs, and PR 50 then brought `dev` to `main`. The first, 48, added the scripts and merged the ordinary way: the older review ran on it and found nothing, and the owner signed it off. The second, 49, replaced `review.yml`. All times are UTC.
 
 | Step | What happened |
 | --- | --- |
 | PR 49 opened | Two runs started for it: CI (50673924015, green) and the gate (50673924057, red, "This PR waits for your sign-off"). No review run started. The PR's own `review.yml` has no `pull_request` run, and `main` still had the older file, so the required `review` check never reported and GitHub showed the PR as blocked. |
 | The owner paused auto-merge | All three gated repos went to `AGENT_AUTOMERGE=off`. The pause reran PR 49's gate (attempt 2), which stayed red and added "Auto-merge is paused." to its comment. This was the first run of `agent-automerge pause` against GitHub. |
 | The owner signed PR 49 off | Gate run 50675584251 is green: "You signed off on this PR, so it can merge", with the pause among the flags the sign-off covers. |
-| The owner took `review` off the ruleset "agent-pr: dev" | The ruleset then required `risk-gate (dev)`, `risk-gate verdict (dev)` and `check`. GitHub showed PR 49 as clean, and it merged at 20:33. |
+| The owner took `review` off the ruleset "agent-pr: dev" | The first save, at 20:24, switched off the rule "Require a pull request before merging" instead, and left `review` required. The second, at 20:33, put that rule back and removed `review`. The ruleset then required `risk-gate (dev)`, `risk-gate verdict (dev)` and `check`. GitHub showed PR 49 as clean, and it merged at 20:33. |
 | `dev` merged into `main` | PR 50, at 20:44. |
 | `agent-repo-setup --check` | It listed three gaps: the repo-level `CLAUDE_CODE_OAUTH_TOKEN` secret, a ruleset on `dev` that "requires other checks or check sources than agent-repo-setup sets", and no `review verdict` from the app on the newest PR into `dev`. |
 | `agent-repo-setup` | It reported the repo set up. The ruleset on `dev` requires `review`, `risk-gate (dev)` and `check` from GitHub Actions (app 15368), and `review verdict` and `risk-gate verdict (dev)` from `code-review-penguin` (app 6294574). The repo has no secret of its own left. `agent-model` holds the model token, and `agent-verdict` holds the token and the app's key. A second `--check` lists only the missing `review verdict` on the newest PR into `dev`, which no review has run for. |
@@ -312,7 +312,20 @@ On 2026-12-20 the three-job review reached agent-forge's `main` through two PRs.
 Two of the rollout's steps were written too loosely, and both cost time:
 
 - `agent-automerge` is not on the `PATH`. The command is `~/.claude/bin/agent-automerge`.
-- The step "remove `review` from the required checks" did not say where that list is. On the ruleset's page it is under "Require status checks to pass", behind "Show additional settings". The box "Require a pull request before merging" under "Peer review" is another rule. It was off in the saved ruleset from 20:24 to 20:33, and nothing was pushed to `dev` in that time: the branch's next commits are PR 49's, at 20:33.
+- The step "remove `review` from the required checks" did not say where that list is. On the ruleset's page it is under "Require status checks to pass", behind "Show additional settings". The box "Require a pull request before merging" under "Peer review" is another rule, and the table has the nine minutes it was off. Nothing was pushed to `dev` in that time: the branch's next commits are PR 49's, at 20:33.
+
+### The first reviews
+
+The first review the new workflow ran in agent-forge was wrong, and the fix needed the owner's sign-off to merge.
+
+| Case | Run | Result |
+| --- | --- | --- |
+| The first review, on the docs-only PR 51 | 50677895424 | Failed. The verdict was red, "No review: the reviewer did not read REVIEW.md", though the reviewer had read it. Its report began "Followed REVIEW.md from the default branch at 6ed9bb2c033e. Folder REVIEW.md files were not read: ...", and the check on the report took the second sentence for the reviewer saying it had skipped the rules. `/code-review` writes that sentence in a repo with a `REVIEW.md` in a folder. agent-forge has one in `review/templates/agent-repo/`, and the scratch repo has none, so sections 6 and 7 never met it. |
+| The fix, PR 52 | 50682571343, then 50685169698 | The review of the fix ended red the same way, because the review runs from `main`. A red verdict of this kind posts no findings, so they were read from the run's result file. The first run had one Important finding, which was right, and the second commit on the check fixes it. The second run had four Nits. |
+| A sign-off with no review, PR 51 | gate run 50682430416, then 50677895424, attempt 2 | Passed. The owner signed the PR off, the gate turned green and reran the review, and the rerun ended green: "Signed off by the owner with no review", cause `signed-off-no-review`. This was the first run of that path on GitHub. |
+| The same, PR 52 | gate run 50688356355, then 50685169698, attempt 2 | Passed, the same way. The PR merged at 22:27, and PR 53 brought the fix to `main` at 22:48. |
+
+After PR 53, `agent-automerge status` shows all three repos `on` again, and `agent-repo-setup --check` reports agent-forge fully set up.
 
 ## Not tested
 
