@@ -576,6 +576,184 @@ prep "$c"; rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- r
 rok "the hostile PR is still read" jq -e '.status == "ok"' "$c/review/result.json"
 rok "no PR text reaches a command line" test -z "$(find "$c" -name pwned)" -a "$(cat "$c/log" "$c/claude.args" | grep -c pwned)" = 0
 
+# review-apply: the outcome carried out on the PR, against the stub gh. The facts and the result are
+# built as the rules' cases are, for PR 7 of o/r at the head abc123.
+rapply=$gatedir/review-apply
+app_token=ghs_appTokenForTheTests model_token=sk-test-modelTokenForTheTests thread_token=ghs_threadTokenForTheTests
+sum_of() { printf '%s' "$1" | cksum | cut -d' ' -f1; }
+# acase <case JSON>: a case folder with facts.json and result.json.
+acase() {
+  local c; c=$(gcase)
+  printf '%s\n' "$1" > "$c/case.json"; build "$c/case.json"
+  jq '.pr = 7 | .head = "abc123" | if .record then .record.pr = 7 else . end' "$tmp/facts.json" > "$c/facts.json"
+  jq '.read_head = "abc123"' "$tmp/result.json" > "$c/result.json"
+  printf '%s' "$c"
+}
+# arun <case> [VAR=value ...] [-- <more arguments>]: runs review-apply. The status goes to rc.
+arun() {
+  local c=$1 envs=(); shift
+  while (( $# )) && [[ $1 != -- ]]; do envs+=("$1"); shift; done
+  (( $# == 0 )) || shift
+  rc=0
+  env PATH="$here/review-cases/bin:$PATH" STUB_DIR="$c" GH_TOKEN=$app_token REVIEW_THREAD_TOKEN=$thread_token REVIEW_TOKEN_CHECK=$model_token \
+    GATE_APP_SLUG=$bot ${envs[@]+"${envs[@]}"} "$rapply" o/r 7 "$c/facts.json" "$c/result.json" "$@" > "$c/out" 2>"$c/err" || rc=$?
+}
+aok() { local name=$1; shift; n=$((n + 1)); "$@" >/dev/null 2>&1 || bad "apply: $name"; }
+anot() { local name=$1; shift; n=$((n + 1)); if "$@" >/dev/null 2>&1; then bad "apply: $name"; fi; }
+arc() { n=$((n + 1)); (( rc == $3 )) || bad "apply: $1: exit $rc, want $3  $(head -n 2 "$2/err" | tr '\n' ' ' | head -c 300)"; }
+# check_of <case>: the check run the script wrote last, as the stub kept it.
+check_of() { cat "$1/check.$(cat "$1/check-id").json"; }
+posts() { grep -c "^$2" "$1/log" || true; }   # posts <case> <start of a log line>: how many such calls
+one_finding='{"name": "x", "kind": "outcome", "list": [{}]}'
+with_secret() { jq -cn --arg t "$1" '{name: "x", kind: "outcome", list: [{}, {text: ("The key is " + $t + " in the log.")}]}'; }
+# nothing_posted <case>: no comment, reply, label or thread call, whatever the verdict
+nothing_posted() { ! grep -qE '^(POST|PATCH) repos/o/r/(pulls|issues)|^GRAPHQL' "$1/log"; }
+refused() { # refused <name> <case>: the last run refused the list
+  arc "$1" "$2" 1
+  aok "$1: nothing is posted" nothing_posted "$2"
+  aok "$1: the verdict says a credential was found" jq -e '.conclusion == "failure" and .output.title == "No review: a finding held what looks like a credential"' <(check_of "$2")
+}
+
+c=$(acase "$one_finding"); arun "$c"
+arc "an Important finding is posted and blocks" "$c" 1
+aok "the finding is one inline comment on the head" jq -e '. == {body: "A bug.", commit_id: "abc123", path: "src/a.ts", line: 3, side: "RIGHT"}' "$c/review-post.9001.json"
+aok "threads are written by the app" grep -qx "POST repos/o/r/pulls/7/comments $(sum_of "$app_token")" "$c/tokens"
+aok "the summary is one comment from the app" test "$(posts "$c" 'POST repos/o/r/issues/7/comments')" = 1 -a -n "$(grep -x "POST repos/o/r/issues/7/comments $(sum_of "$app_token")" "$c/tokens")"
+aok "the summary starts with the marker" test "$(jq -r '.body | split("\n")[0]' "$c/body.POST.repos_o_r_issues_7_comments")" = '<!-- agent-review -->'
+aok "the record is the check's text" jq -e '(.output.text | fromjson) as $r
+  | $r.v == 1 and $r.pr == 7 and $r.head == "abc123" and $r.cause == "open-findings" and ($r.findings | map([.id, .state, .comment, .seen])) == [["f1", "open", 9001, 9001]]' <(check_of "$c")
+aok "the check has the title and the summary" jq -e '.conclusion == "failure" and .output.title == "1 Important finding is open"
+  and (.output.summary | startswith("1 Important finding is open.")) and (.output.summary | contains("agent-review") | not)' <(check_of "$c")
+aok "the order is post, then record, then verdict" test "$(grep -n -E '^POST repos/o/r/(pulls/7|issues/7)/comments|^POST repos/o/r/check-runs' "$c/log" | cut -d' ' -f2 | tr '\n' ' ')" \
+  = 'repos/o/r/pulls/7/comments repos/o/r/issues/7/comments repos/o/r/check-runs '
+aok "nothing is resolved and no label is added for a plain finding" test "$(posts "$c" GRAPHQL)" = 0 -a "$(posts "$c" 'POST repos/o/r/issues/7/labels')" = 0
+anot "nothing secret is printed" grep -q -e "$app_token" -e "$model_token" -e "$thread_token" "$c/out" "$c/err"
+
+c=$(acase '{"name": "x", "kind": "outcome"}'); arun "$c"
+arc "a clean review passes" "$c" 0
+aok "a clean review writes a green check with its record" jq -e '.conclusion == "success" and .output.title == "The review found nothing that blocks" and (.output.text | fromjson | .cause) == "clean"' <(check_of "$c")
+c=$(acase '{"name": "x", "kind": "outcome"}'); arun "$c" -- --check-id 77
+arc "a clean review with the run's check" "$c" 0
+aok "the check the run started is the one completed" test "$(posts "$c" 'PATCH repos/o/r/check-runs/77')" = 1 -a "$(posts "$c" 'POST repos/o/r/check-runs')" = 0
+c=$(acase '{"name": "x", "kind": "outcome"}')
+jq -n --arg b "${bot}[bot]" '[{id: 554, user: {login: $b}, body: "<!-- agent-gate -->\nThe gate."}, {id: 555, user: {login: $b}, body: "<!-- agent-review -->\nOld."},
+  {id: 556, user: {login: "author"}, body: "<!-- agent-review -->\nNot the app."}]' > "$c/comments.json"
+arun "$c"
+aok "one summary comment, kept current" test "$(posts "$c" 'PATCH repos/o/r/issues/comments/555')" = 1 -a "$(posts "$c" 'POST repos/o/r/issues/7/comments')" = 0
+
+# The text check. Each shape is refused whole, and so is every token the job holds.
+c=$(acase "$(with_secret "$model_token")"); arun "$c"
+refused "the model token in a finding refuses the list" "$c"
+anot "the model token is in no output" grep -rq "$model_token" "$c/out" "$c/err" "$c"/check.*.json
+aok "a refused list names the finding, not the text" jq -e '.output.summary | contains("item 2") and (contains("The key is") | not) and (contains("src/a.ts") | not)' <(check_of "$c")
+aok "a refused list stores no finding" jq -e '(.output.text | fromjson | .findings) == []' <(check_of "$c")
+for t in "$app_token" "$thread_token"; do
+  c=$(acase "$(with_secret "$t")"); arun "$c"
+  refused "every token the job holds is compared" "$c"
+  anot "a job token is in no output" grep -rq "$t" "$c/out" "$c/err" "$c"/check.*.json
+done
+c=$(acase "$(jq -cn --arg t "$model_token" '{name: "x", kind: "outcome", record: true, list: [{ref: "f1", state: "fixed", reply: ("Fixed with " + $t)}]}')"); arun "$c"
+refused "a token in a reply refuses the list" "$c"
+c=$(acase "$(jq -cn --arg t "$model_token" '{name: "x", kind: "outcome", result: {list: {not_checked: ("Not run: " + $t)}}}')"); arun "$c"
+refused "a token in what was not checked refuses the list" "$c"
+l36=abcdefghijklmnopqrstuvwxyz0123456789
+for s in "ghp_$l36" "gho_$l36" "ghu_$l36" "ghr_$l36" "ghs_$l36" "ghs_$(printf 'Ab1.%.0s' $(seq 130))" "github_pat_11ABCDEFG0abcdefghijkl_$l36$l36" \
+         "sk-ant-api03-$l36" "AKIAABCDEFGHIJKLMNOP" "ASIAABCDEFGHIJKLMNOP" "-----BEGIN RSA PRIVATE KEY-----" "-----BEGIN OPENSSH PRIVATE KEY-----" "-----BEGIN PRIVATE KEY-----" \
+         "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c" "xoxb-123456789012-abcdefghijklmnop"; do
+  c=$(acase "$(with_secret "$s")"); arun "$c"
+  refused "a credential shape refuses it (${s:0:14})" "$c"
+done
+c=$(acase "$(with_secret "ghp_$(printf '\xe2\x80\x8b')$l36")"); arun "$c"
+refused "a shape split by an invisible character" "$c"
+c=$(acase "$(with_secret "$(printf '\xef\xbd\x87\xef\xbd\x88\xef\xbd\x90\xef\xbc\xbf')$l36")"); arun "$c"
+refused "a shape in look-alike wide letters" "$c"
+c=$(acase '{"name": "x", "kind": "outcome", "list": [{"text": "The script prints a ghp_ token and the words BEGIN PRIVATE KEY. See sk-ant and AKIA in the docs."}]}'); arun "$c"
+arc "text that only names a shape passes" "$c" 1
+aok "text that only names a shape is posted" test "$(posts "$c" 'POST repos/o/r/pulls/7/comments')" = 1
+
+# The head is read again before anything is written.
+c=$(acase "$one_finding"); jq '.head.sha = "def456"' "$c/pr.json" > "$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"; arun "$c"
+arc "the head is checked before the write" "$c" 1
+aok "a moved head posts nothing" nothing_posted "$c"
+aok "a moved head says a newer push replaced the run" jq -e '.conclusion == "failure" and .output.title == "A newer push replaced this run" and .head_sha == "abc123"' <(check_of "$c")
+
+# Where a finding lands.
+c=$(acase "$one_finding"); arun "$c" STUB_422=line
+aok "a finding on a line outside the diff goes on the file" jq -e '. == {body: "A bug.", commit_id: "abc123", path: "src/a.ts", subject_type: "file"}' "$c/review-post.9001.json"
+aok "a finding on the file keeps its comment" jq -e '(.output.text | fromjson | .findings[0].comment) == 9001' <(check_of "$c")
+c=$(acase "$one_finding"); arun "$c" STUB_422=all
+arc "a finding GitHub takes nowhere still blocks" "$c" 1
+aok "a finding with no thread goes in the summary" jq -e '(.output.text | fromjson | .findings[0] | [.state, .comment]) == ["open", null]
+  and (.output.summary | contains("f1 has no thread"))' <(check_of "$c")
+aok "the summary comment says it too" grep -q 'f1 has no thread' "$c/body.POST.repos_o_r_issues_7_comments"
+
+# Replies, resolving and the label.
+c=$(acase '{"name": "x", "kind": "outcome", "record": true, "list": [{"ref": "f1", "state": "fixed", "reply": "The loop now runs to the end."}]}'); arun "$c"
+arc "a fixed finding passes" "$c" 0
+aok "the reply goes in the finding's thread, from the app" test "$(jq -r .body "$c/reply.4711.json")" = 'Fixed. The loop now runs to the end.' \
+  -a -n "$(grep -x "POST repos/o/r/pulls/7/comments/4711/replies $(sum_of "$app_token")" "$c/tokens")"
+aok "threads are resolved by the workflow's token" grep -qx "GRAPHQL resolveReviewThread T1 $(sum_of "$thread_token")" "$c/tokens"
+anot "the app's token resolves nothing" grep -q "^GRAPHQL .* $(sum_of "$app_token")$" "$c/tokens"
+c=$(acase '{"name": "x", "kind": "outcome", "record": true, "list": [{"ref": "f1", "state": "fixed", "reply": "Done."}]}'); arun "$c" STUB_RESOLVE_FORBIDDEN=1
+arc "a refused resolve leaves the verdict unchanged" "$c" 0
+aok "a refused resolve is named" jq -e '.conclusion == "success" and (.output.summary | contains("could not resolve the thread of f1"))' <(check_of "$c")
+aok "a refused resolve is named in the comment" grep -q 'could not resolve the thread of f1' "$c/body.POST.repos_o_r_issues_7_comments"
+c=$(acase '{"name": "x", "kind": "outcome", "record": true, "list": [{"ref": "f1", "state": "fixed", "reply": "Done."}]}'); arun "$c" STUB_NOT_FOUND='POST repos/o/r/pulls/7/comments/4711/replies'
+arc "a thread that is gone stops nothing" "$c" 0
+aok "a reply GitHub has no thread for is named" jq -e '.conclusion == "success" and (.output.summary | contains("could not reply in the thread of f1"))' <(check_of "$c")
+c=$(acase '{"name": "x", "kind": "outcome", "record": true, "list": [{"ref": "f1", "state": "fixed", "reply": "Done."}]}'); arun "$c" STUB_FAIL='POST repos/o/r/pulls/7/comments/4711/replies'
+arc "a reply that fails for another reason is an error" "$c" 2
+c=$(acase '{"name": "x", "kind": "outcome", "record": true, "same_files": true, "f1": {"state": "overridden"}}'); arun "$c"
+aok "a dropped sign-off reopens the thread with the workflow's token" grep -qx "GRAPHQL unresolveReviewThread T1 $(sum_of "$thread_token")" "$c/tokens"
+c=$(acase '{"name": "x", "kind": "outcome", "record": true, "reply": "It is meant.", "list": [{"ref": "f1", "state": "intentional", "reply": "The caller relies on it."}]}'); arun "$c"
+arc "a withdrawal in observe mode passes the review" "$c" 0
+aok "the label is added by the app" test "$(jq -c .labels "$c/body.POST.repos_o_r_issues_7_labels")" = '["needs-review"]' -a -n "$(grep -x "POST repos/o/r/issues/7/labels $(sum_of "$app_token")" "$c/tokens")"
+aok "the label goes on before the comments" test "$(grep -n -E '^POST repos/o/r/issues/7/labels|^POST repos/o/r/pulls/7/comments' "$c/log" | head -n 1 | cut -d' ' -f2)" = repos/o/r/issues/7/labels
+
+# A sign-off, a shared head and a result with no model.
+c=$(acase '{"name": "x", "kind": "outcome", "record": true, "facts": {"signoff": true}, "result": {"status": "none"}}'); arun "$c"
+arc "a sign-off passes" "$c" 0
+aok "a sign-off replies, resolves and says so" test "$(jq -r .body "$c/reply.4711.json")" = 'Signed off by the owner.' -a "$(posts "$c" 'GRAPHQL resolveReviewThread T1')" = 1 \
+  -a "$(jq -r .output.title <(check_of "$c"))" = 'Signed off by the owner'
+c=$(acase '{"name": "x", "kind": "outcome", "facts": {"same_head": [13], "head_record": {"v": 1, "pr": 13, "head": "abc123", "findings": []}}, "result": {"status": "none"}}'); arun "$c"
+arc "a shared head is red" "$c" 1
+aok "a shared head posts nothing and writes the commit's record back" test "$(jq -c '.output.text | fromjson' <(check_of "$c"))" = '{"v":1,"pr":13,"head":"abc123","findings":[]}' \
+  -a "$(jq -r .output.title <(check_of "$c"))" = 'No review: PR #13 has the same head commit' -a -z "$(grep -E '^(POST|PATCH) repos/o/r/(pulls|issues)' "$c/log")"
+c=$(acase '{"name": "x", "kind": "outcome", "facts": {"same_head": [13]}, "result": {"status": "none"}}'); arun "$c"
+aok "a shared head with no record writes none" jq -e '.conclusion == "failure" and (.output | has("text") | not)' <(check_of "$c")
+c=$(acase '{"name": "x", "kind": "outcome", "facts": {"draft": true}, "result": {"status": "none"}}'); arun "$c"
+aok "a draft is red in the check and posts nothing" test "$(jq -r .output.title <(check_of "$c"))" = 'No review: the PR is a draft' -a -z "$(grep -E '^(POST|PATCH) repos/o/r/(pulls|issues)' "$c/log")"
+
+# A record that is too large for a check is refused before anything is posted.
+c=$(acase "$one_finding")
+jq '.files = ([range(600) | {key: ("src/" + ("d" * 110) + "/\(.).ts"), value: "0123456789abcdef0123456789abcdef01234567 modified -"}] | from_entries)' "$c/facts.json" > "$c/f2.json" && mv "$c/f2.json" "$c/facts.json"
+arun "$c"
+arc "a record over 65,535 bytes is refused" "$c" 1
+aok "a record that is too large posts nothing" nothing_posted "$c"
+aok "a record that is too large is said, and no text is cut" jq -e '.conclusion == "failure" and .output.title == "The review'"'"'s record is too large to store" and (.output | has("text") | not)' <(check_of "$c")
+
+# Errors: the check is completed as failed, and what was posted is kept in its text.
+c=$(acase "$one_finding"); arun "$c" STUB_FAIL='POST repos/o/r/issues/7/comments'
+arc "a failed call is an error" "$c" 2
+aok "an error completes the check as failed" jq -e '.conclusion == "failure" and .output.title == "The review could not finish"' <(check_of "$c")
+aok "an error keeps the thread it posted in the record" jq -e '(.output.text | fromjson | .findings[0].comment) == 9001' <(check_of "$c")
+c=$(acase "$one_finding"); arun "$c" STUB_FAIL='POST repos/o/r/pulls/7/comments' STUB_FAIL_SAYS="Bad credentials for $app_token"
+arc "a finding GitHub refuses for another reason than its line is an error" "$c" 2
+aok "only HTTP 422 moves a finding to its file" test "$(posts "$c" 'POST repos/o/r/pulls/7/comments')" = 1
+aok "the error says what GitHub said" grep -q 'Bad credentials for \[a token\]' "$c/err"
+anot "an error message holds no token" grep -q -e "$app_token" -e "$model_token" -e "$thread_token" "$c/out" "$c/err"
+c=$(acase "$one_finding"); arun "$c" STUB_FAIL='GET repos/o/r/pulls/7'
+arc "a head that can't be read is an error" "$c" 2
+aok "an error before anything is posted leaves no thread" nothing_posted "$c"
+c=$(acase "$one_finding"); arun "$c" GATE_APP_SLUG=
+arc "no app slug is an error" "$c" 2
+c=$(acase "$one_finding"); arun "$c" REVIEW_THREAD_TOKEN=
+arc "no thread token is an error" "$c" 2
+c=$(acase "$one_finding"); echo '[]' > "$c/result.json"; arun "$c"
+arc "a result that is not an object is an error" "$c" 2
+c=$(acase "$one_finding"); arun "$c" -- extra
+arc "too many arguments is an error" "$c" 2
+
 echo "$((n - fail)) of $n review checks pass"
 finished=1
 (( fail == 0 ))
