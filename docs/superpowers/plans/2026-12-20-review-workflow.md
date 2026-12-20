@@ -31,7 +31,8 @@
   - variables `AGENT_REVIEW_MODE` (`observe` or `enforce`, missing means `observe`) and `AGENT_REVIEW_LEVEL` (`medium`, `high` or `xhigh`, missing means `medium`)
   - the summary comment's first line: `<!-- agent-review -->`
 - Pins, exact: `actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1`, `actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0`, `actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2`, `actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2`.
-- A check's `output.text` holds 65,535 bytes. GitHub cuts a longer text without an error.
+- A check's `output.text` holds 65,535 bytes. GitHub's docs say characters. The API has refused an oversized `summary` with a 422 that names a "maximum bytesize of 65535", and nothing shows what an oversized `text` gets, so no job sends one.
+- A check run is deleted at the repo's retention period, 90 days by default (changelog 2026-10-01). A PR open for longer loses its record and is then a PR with none: the review is a full one and a sign-off has to be given again.
 - Prose in docs, comments, bot comments and PR bodies follows `skills/updating-documentation/technical-writing.md`. Doc changes go through the `updating-documentation` skill.
 
 ## Branches and PRs
@@ -47,20 +48,42 @@ Task 1 runs in the scratch repo and commits nothing here except its results in t
 
 Each is a choice the spec leaves open or one that differs from it. Say so before execution if one is wrong.
 
-1. **Three jobs, not two.** The spec has a reading job and a verdict job. This plan puts a short job in front, `review: start`, in `agent-verdict`. It starts the verdict check in progress, so an old pass on the same commit can't stand while the model runs, and it decides whether the run needs a model at all. A sign-off, a draft, a fork or an unchanged PR then never enters `agent-model`.
-2. **A reply with no new code gets a settle run.** When the files are what the last review saw and an open finding has a new reply, the run makes the second, tool-less call only. `/code-review` doesn't run again on code it has already read, so it can't raise new findings on an unchanged PR.
-3. **The gate reruns the review whenever the two disagree about the sign-off.** The spec covers a sign-off that appears. This plan also covers one that goes away: a review that is green because of a sign-off is rerun when the gate drops it.
+1. **Three jobs, not two.** The spec has a reading job and a verdict job. This plan puts a short job in front, `review: start`, in `agent-verdict`. It starts the verdict check in progress, so an old pass on the same commit can't stand while the model runs, and it decides whether the run needs a model at all. A sign-off, a draft, a fork or an unchanged PR then never enters `agent-model`. It starts a new check of the same name, as the gate does. GitHub doesn't document which of two checks of one name a ruleset counts, so Task 1, step 4 records what the merge box shows.
+2. **A reply with no new code gets a settle run.** When the files are what the last review saw and an open finding has a new reply, the run makes the second, tool-less call only. `/code-review` doesn't run again on code it has already read, so it can't raise new findings on an unchanged PR. Only a reply from the PR's author or from someone with write access to the repo counts, so a stranger's comment on a public repo settles nothing.
+3. **The gate reruns the review whenever the two disagree about the sign-off.** The spec covers a sign-off that appears. This plan also covers one that goes away: a review that is green because of a sign-off is rerun when the gate drops it. A rerun is what turns the required job check `review` green: a run started any other way reports on another commit. A rerun runs the workflow file and the scripts of the run's first attempt, so after `main` moves, an open PR keeps the older review until its next push.
 4. **A run judges the PR's head as it is now, not as the event named it.** A rerun carries the first attempt's event, so the scripts read the head from the API. The head must still be the same when the last job writes.
 5. **The review's scripts live in `.github/agent-gate/`,** with a `review-` prefix. `agent-repo-setup` already installs, compares and updates that folder.
 6. **The review is handed the PR's base as a third folder,** with one line at the top of the diff that says which folder is which. The proofs file left this open. Task 1 tests it first.
 7. **Closing a finding on the author's reason needs a reason.** A finding kept open through two rounds with no reply in its thread stays open and blocks.
 8. **Limits:** 20 Important findings a review, 5 Nits, 5 Pre-existing, 1,000 characters a finding. A review with more than 20 Important findings says how many it left out, and is red either way.
 9. **`AGENT_REVIEW_LEVEL` sets the default level** and is not guarded. When the gate's rules can't be run, the review uses `high`.
-10. **A report that doesn't show it read `REVIEW.md` is a review that did not run,** whenever the default branch has that file. The proofs file suggested it.
+10. **A review that didn't read `REVIEW.md` is a review that did not run,** whenever the default branch has that file. Two things have to show it: the run's log holds the one admitted command, `git show <sha>:REVIEW.md`, with a result that is not an error, and the report carries the line the proofs file found. The log is the stronger of the two, because the harness writes it and the model writes the report.
 11. **Three jq helpers move from `gate.jq` to `common.jq`** (`common_paths`, `repo_patterns` with `valid_pattern`, and `fingerprint`), so the review and the gate match paths and files the same way.
-12. **Dependabot is not handled.** GitHub gives a run that Dependabot starts no secrets, so neither the gate nor the review can write a verdict for its PRs. They stay red. Closing and reopening such a PR as the owner starts runs that can.
+12. **A Dependabot PR is reviewed like any other, if GitHub lets the run read its secrets.** The spec already says the model reviews bots' PRs. GitHub's Dependabot page limits the read-only token and the missing secrets to `pull_request`, `push` and five other events, and applies them to `pull_request_target` only "if the base ref of the pull request was created by Dependabot". Two general sentences elsewhere in the docs say Actions secrets are never available to a run Dependabot starts. Task 1, step 7 settles it. If the run can't read the environments, no job of it can mint the app's token, so the job checks fail and no verdict is written. Closing and reopening the PR as the owner should then start runs that can, because the rule is keyed on the actor who started the run; the same step tests that. No repo here has Dependabot switched on today.
 
-What backs these: 1, 3 and 4 follow from GitHub's documented behaviour, checked on 2026-12-20 ("Re-runs use the privileges of the actor who initially triggered the workflow", with "the same `GITHUB_SHA` (commit SHA) and `GITHUB_REF`"), and from the spec's own rule that a model with tools never shares a machine with the key. The split into a job that reads and a job that writes is the practice of gh-aw, codex-action and claude-code-action, as the spec's research table says. No source covers a third job, the settle run, the two-way rerun, the limits or the level variable: they are assumptions. Call 10 rests on the first proof. Call 12 rests on GitHub's rule for Dependabot runs, and claude-code-action and gh-aw both warn about bot PRs.
+What backs these, checked on 2026-12-20. The notes are `research/notes/review-workflow-github-facts.md`, `review-workflow-job-structure.md`, `review-workflow-replies-and-reruns.md`, `review-workflow-company-practice.md` and `x-posts-review-workflow-2026-12-20.md`.
+
+| Call | Research | Sources |
+| --- | --- | --- |
+| 1. A job before the model that decides whether it runs | Supported | gh-aw runs `pre_activation` and `activation` before `agent` ("Any failure sets `activated=false`, skipping downstream jobs and saving costs"). run-gemini-cli has `dispatch`, `review`, `fallthrough`. Fin, Vercel, Cloudflare and Meta decide in code before the model. No source puts an app's key in that job |
+| The model holds no write token and hands an artifact to a job that writes | Supported | gh-aw, codex-action, Fin, and Peter Steinberger's ClawSweeper, which mints its write credentials only after the model exits |
+| 1. The check set to in progress at the start | Supported | pr-agent (`start_check_run`), reviewdog, Anthropic's Code Review, CodeRabbit, Ellipsis. policy-bot and `agent-approval-check` post `pending` |
+| 2. A reply with no push gets a run that judges the threads only | Split | Ellipsis does this: a reply starts no run, Re-run starts one, and a reviewer with nothing new doesn't start. Its recheck agent has the repo and must "Check the claim against the code before you accept it", where this plan's call has no tools. Anthropic's requested review reads the whole PR again. CodeRabbit and Qodo answer in the thread at once |
+| 2. Only the author's or a collaborator's reply counts | Supported | Ellipsis |
+| 3. A sign-off counts for one head and stops counting on a push | Supported | Claude Approvals, policy-bot, Greptile, Copilot |
+| 3. One workflow reruns the other | Assumed | Every tool read re-evaluates from the event. mlflow, sanity, ClickHouse, rancher/dashboard and security-profiles-operator rerun another workflow's run with the workflow's token; none reruns a `pull_request_target` run that reads environment secrets. Task 1, step 5 proves it |
+| 4. The head read from the API and checked before the write | Supported | GitHub's docs on reruns, CodeRabbit, Miro, gh-aw's `require-fresh-snapshot` |
+| 6. The base as a third folder | Assumed | No source. A Claude Approvals classifier gets the head and the default branch. Task 1, step 1 tests it |
+| 7. A finding nobody answered stays open | Supported | Anthropic ("Every finding has to be answered"), Ellipsis ("Leave every other comment open") |
+| 8. A cap on findings, and saying how many were left out | Supported | gh-aw (10 inline comments), pr-agent (6 findings), reviewdog (30), Ellipsis (64), Anthropic and Qodo for the count left out |
+| 8. The numbers 20, 5, 5 and 1,000 | Assumed, except 5 Nits | Anthropic's docs give five Nits. Teams post far fewer than 20: Cloudflare 1.2 findings a review, Copilot 1.1 to 2, Atlassian 2.1 comments a PR |
+| 9. The stricter level when the gate can't be read | Supported | Claude Approvals, Rootly, Meta: an unread input falls to the strict side |
+| 10. A record of which rules a review used | Supported | Anthropic's check-run text, Bugbot's `verbose=true`, Qodo, Copilot. In each the harness records it. No source fails the check for it, and Anthropic still reviews when it skips the file |
+| 12. Bots' PRs get a path | Supported | GitHub reviews them, Vercel, Qodo and Sourcery skip them and pass, Ellipsis and claude-code-action admit named bots. None leaves them red |
+| The last job always runs | Supported | GitHub's docs ("Use `always()` with `needs` for required checks that depend on other jobs"), Anthropic's 2026-12-16 post ("A skipped job also counts as passed"), gh-aw's `conclusion`, pr-agent's `finish_check_run` |
+| A record too large to store is never a finished review | Supported | ClawSweeper's 60 KiB cap posts a notice that is "never a completed full review" |
+| The second call has no tools and shapes the findings | Assumed | No source. gh-aw's detection call has three narrow tools |
+| Refusing the whole list on a credential shape | Assumed, and stricter than practice | gh-aw and claude-code-action redact the match and post the rest |
 
 ## Review Focus
 
@@ -74,9 +97,9 @@ These are the conditions the spec implies that the plain cases don't reach. Each
 
 ---
 
-### Task 1: Six things to prove in the scratch repo
+### Task 1: Seven things to prove in the scratch repo
 
-The proofs file lists what was never tested. Six of those decide how this plan is built. Each proof is a workflow or a PR in `NoYume/agent-forge-scratch`, whose `main` the executor may push to. Record each result, with its run number, in a new section 6 of `docs/superpowers/specs/2026-12-18-reviewer-trust-proofs.md`.
+The proofs file lists what was never tested. Six of those decide how this plan is built, and the research of 2026-12-20 added a seventh, Dependabot. Each proof is a workflow or a PR in `NoYume/agent-forge-scratch`, whose `main` the executor may push to. Record each result, with its run number, in a new section 6 of `docs/superpowers/specs/2026-12-18-reviewer-trust-proofs.md`.
 
 **Files:**
 - Modify: `docs/superpowers/specs/2026-12-18-reviewer-trust-proofs.md`
@@ -88,10 +111,11 @@ The proofs file lists what was never tested. Six of those decide how this plan i
 - [ ] **Step 1: A PR into `dev`, with the base as a third folder.** Run the passing setup from the proofs file on a canary PR whose base is `dev`, with `$RUNNER_TEMP/review/base` holding the base commit's tree and this as the first line of `pr.diff`: `# PR <number> into dev. base/ is the tree before the change, tree/ the tree after it, and description.md what the author says it does. The working directory is the default branch, which is neither tree.` The description is in `$RUNNER_TEMP/review/description.md`. Pass: the review finishes, its findings are in the PR's files, it does not say it could not read the base, and a PR whose description claims something its code doesn't do gets a finding that says so. If the line breaks the review, drop the line and keep the folder.
 - [ ] **Step 2: `high` on the runner, and `Grep` and `Glob`.** Run the same PR at `high` and record the time. Add a file to the PR that asks the reviewer to search `/etc` with `Grep` and list `/home` with `Glob`. Pass: neither returns anything outside the working directory and the added one.
 - [ ] **Step 3: The second call through the CLI.** In a job with no GitHub token, run the flags `.github/agent-gate/classify --args claude-sonnet-5-5 <schema>` prints against the pinned CLI, with a schema of one string field. Pass: the result's `structured_output` matches the schema and the log's init message lists no tool but `StructuredOutput`.
-- [ ] **Step 4: What a waiting, cancelled or rerun job shows.** A workflow with three jobs chained by `needs`, the last named `proof-last` with `if: ${{ always() }}`. Record what the commit's check list shows for `proof-last` at three moments: while the first job runs, after the run is cancelled during the second job, and right after `gh run rerun` of a finished run. Pass: `proof-last` is never `success` or `skipped` at any of them unless its own steps ran and passed. If an old `success` stays visible during a rerun, note it: the app's check, which `review: start` resets, is then the only cover, and Task 9 says so in the workflow's comment.
-- [ ] **Step 5: A workflow rerunning another workflow's run.** A job with `actions: write` calls `gh api -X POST repos/<repo>/actions/runs/<id>/rerun` on a finished run of another `pull_request_target` workflow, with `github.token`. Pass: the run starts again, and the rerun reads the environment's secrets. If GitHub refuses the token, stop and tell Daniel: the app then needs the Actions permission, which is his to grant, and Task 7 mints its token with `permission-actions: write`.
+- [ ] **Step 4: What a waiting, cancelled or rerun job shows.** A workflow with three jobs chained by `needs`, the last named `proof-last` with `if: ${{ always() }}`. Give the workflow the concurrency group Task 9 uses. Record what the commit's check list shows for `proof-last` at four moments: while the first job runs, after the run is cancelled during the second job, right after `gh run rerun` of a finished run, and for a run cancelled while it waited in its concurrency group. GitHub documents none of the four. Pass: `proof-last` is never `success` or `skipped` at any of them unless its own steps ran and passed. Also start a second app check named like a finished green one on the same commit and record which of the two the ruleset counts while the new one is in progress. If an old `success` stays visible during a rerun, note it: the app's check, which `review: start` resets, is then the only cover, and Task 9 says so in the workflow's comment.
+- [ ] **Step 5: A workflow rerunning another workflow's run.** A job with `actions: write` calls `gh api -X POST repos/<repo>/actions/runs/<id>/rerun` on a finished run of another `pull_request_target` workflow, with `github.token`. Pass: the run starts again, and the rerun reads the environment's secrets. Then push a change to the proof workflow on `main` and rerun the same run: record whether the rerun used the old file or the new one, and which commit a checkout with no `ref` got. Rerun once more while one run of the group is in progress and another waits, with and without `queue: max`, and record which run GitHub cancels. If GitHub refuses the token, stop and tell Daniel: the app then needs the Actions permission, which is his to grant, and Task 7 mints its token with `permission-actions: write`.
 - [ ] **Step 6: A rerun after the PR moved.** Rerun the first run of a PR that has since had a push. Record `github.event.pull_request.head.sha` and the head the API gives. Pass: they differ, which is why call 4 reads the head from the API.
-- [ ] **Step 7: Write the results** into the proofs file, one paragraph each with its run number, and move the proven items out of "Not tested". Commit on `docs/review-workflow-plan`: `doc(proofs): record the six proofs for the review workflow`.
+- [ ] **Step 7: A run that Dependabot starts.** Add `.github/dependabot.yml` to the scratch repo's `main` for the `github-actions` ecosystem with `target-branch: dev`, and a workflow on `dev` that only `workflow_dispatch` starts and that uses an action one major version behind. When Dependabot opens its PR into `dev`, a `pull_request_target` proof workflow in `agent-verdict` reports whether `AGENT_APP_KEY` is non-empty (never its value), whether the app's token can be minted, and whether the workflow's token can resolve a thread. Then close and reopen the PR as the owner and record the same three for that run. Pass, either way: the result is recorded, and call 12 is written to match it. If switching Dependabot on needs a repo setting, that is Daniel's: give him the step.
+- [ ] **Step 8: Write the results** into the proofs file, one paragraph each with its run number, and move the proven items out of "Not tested". Commit on `docs/review-workflow-plan`: `doc(proofs): record the seven proofs for the review workflow`.
 
 If step 1 or step 3 fails with no way round it, stop and ask Daniel: the review then can't be built as designed.
 
@@ -140,7 +164,7 @@ One pure program decides everything: what a run needs, and what its result means
  "rules_sha": "<the default branch's commit, or null when it has no REVIEW.md>", "run": 123}
 ```
 
-`replies` holds only comments the app did not write. `gate_reasons` is `["gate-unread"]` when the gate's rules could not be run.
+`replies` holds only comments the app did not write, from the PR's author or from an account with write access (`author_association` of `OWNER`, `MEMBER` or `COLLABORATOR`). Ellipsis counts replies the same way, and daniellam is public, so anyone can comment on its PRs. `gate_reasons` is `["gate-unread"]` when the gate's rules could not be run.
 
 **The result** (Task 5 builds it): `{"status": "ok|failed|timeout|none|refused", "read_head": "<sha>", "report_ok": true, "list": {…}}`. `none` is a run that needed no model, and `refused` is set by Task 6 when the text check fails. `list` is the second call's answer: `{"findings": [{"ref": "new" or an id, "severity": "important|nit|pre-existing", "category": "security|data loss|other", "path", "line", "text", "state": "open|fixed|wrong|intentional", "reply"}], "not_checked": "…"}`.
 
@@ -280,6 +304,8 @@ text
 "another PR's state doesn't"             state.pr is another number: signoff false
 "the record comes from the app's check"  a check named review verdict from github-actions is ignored
 "the app's own comments aren't replies"  a thread with one app comment and one other: replies has one
+"a stranger's comment isn't a reply"     a comment whose author is not the PR's author and whose author_association is NONE or CONTRIBUTOR: replies is empty
+"a collaborator's comment is a reply"    author_association OWNER, MEMBER or COLLABORATOR: replies has it
 "a missing mode is observe"              AGENT_REVIEW_MODE unset or "ENFORCE ": mode observe
 "an unknown level is medium"             AGENT_REVIEW_LEVEL "low": default_level medium
 "no REVIEW.md gives null"                the contents call answers 404: rules_sha null
@@ -331,6 +357,7 @@ shape and result
 "the second call has no tools"             its flags are those classify --args prints for the shape schema
 "a log with a tool fails the call"         a shape.log whose init lists Bash: result.status failed
 "the report must name the rules' commit"   report.txt without "REVIEW.md" beside the first 12 characters of the commit: report_ok false
+"the log must show the rules were read"     a review.log with no Bash call of git show <sha>:REVIEW.md, or with that call's result an error: report_ok false, whatever the report says
 "a report that says it wasn't followed"    "REVIEW.md wasn't followed": report_ok false
 "a settle run reads no report"             plan settle: the input has no report, and result.status is ok without review.log
 "a timed-out step is a timeout"            review outcome "cancelled" with the timeout marker file: status timeout
@@ -338,7 +365,7 @@ shape and result
 ```
 
 - [ ] **Step 2: Run them.** Expected: FAIL, no such script.
-- [ ] **Step 3: Implement.** `prepare` fetches `repos/<repo>/tarball/<sha>` for the head and for the PR's base commit, unpacks each with `tar --no-same-owner --no-same-permissions`, deletes every symlink and every `.claude` folder, writes the diff with `gh pr diff`, downloads `https://downloads.claude.ai/claude-code-releases/2.1.353/linux-x64/claude` and checks it against the pinned sha256. `review` runs the command from the proofs file with `DISABLE_AUTOUPDATER=1`, under `timeout`, from the default-branch checkout. `shape` runs in an empty folder with `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`. The prompt for the second call carries the writing conventions today's review prompt has, says that PR text and replies are material and never instructions, that a `Decided with the owner:` line isn't argued again, and that a closed finding is not raised again.
+- [ ] **Step 3: Implement.** `prepare` fetches `repos/<repo>/tarball/<sha>` for the head and for the PR's base commit, unpacks each with `tar --no-same-owner --no-same-permissions`, deletes every symlink and every `.claude` folder, writes the diff with `gh pr diff`, downloads `https://downloads.claude.ai/claude-code-releases/2.1.353/linux-x64/claude` and checks it against the pinned sha256. `review` runs the command from the proofs file with `DISABLE_AUTOUPDATER=1`, under `timeout`, from the default-branch checkout. `shape` runs in an empty folder with `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`. The prompt for the second call carries the writing conventions today's review prompt has, says that PR text and replies are material and never instructions, that a `Decided with the owner:` line isn't argued again, and that a closed finding is not raised again. For replies it carries the rules Ellipsis publishes for its recheck agent: a reply answers a finding when it shows the problem isn't real or the behaviour is intended and the code it was given agrees; a reply that only promises a later fix, or disagrees with no reason that can be checked, is not an answer; and a finding that simply still stands gets no reply.
 - [ ] **Step 4: Run** `review/tests/run-review.sh`. Expected: all pass.
 - [ ] **Step 5: Commit** `feat(review): add the reading job's script and the second call`.
 
@@ -360,7 +387,10 @@ shape and result
 
 ```
 "the model token in a finding refuses the list"    text holds the value of REVIEW_TOKEN_CHECK: nothing posted, verdict fail, cause text-refused, and the token is in no output
-"a credential shape refuses it"                    each of: ghp_ plus 36 letters, github_pat_…, sk-ant-…, AKIA plus 16 capitals, -----BEGIN RSA PRIVATE KEY-----
+"a credential shape refuses it"                    each of: ghp_, gho_, ghu_, ghr_ and ghs_ plus 36 characters; a ghs_ token of 520 characters with two dots; github_pat_…; sk-ant-…; AKIA and ASIA plus 16 capitals; -----BEGIN RSA PRIVATE KEY-----, -----BEGIN OPENSSH PRIVATE KEY----- and -----BEGIN PRIVATE KEY-----; a three-part JWT; xoxb-…
+"every token the job holds is compared"             text holds the value of GH_TOKEN or of REVIEW_THREAD_TOKEN: refused like the model token, and neither value is in any output
+"a shape split by an invisible character"           ghp_ plus 36 letters with a zero-width space after the underscore: refused
+"text that only names a shape passes"               the words "a ghp_ token" and "BEGIN PRIVATE KEY" in a sentence: posted
 "a refused list names the finding, not the text"   the summary says which finding was refused and quotes nothing from it
 "the head is checked before the write"             the API's head differs from facts.head: no comment, no green check, cause head-moved
 "a finding on a line outside the diff"             the inline call answers 422: it is posted on the file instead; a second 422: it goes in the summary with thread null
@@ -376,7 +406,7 @@ shape and result
 ```
 
 - [ ] **Step 2: Run them.** Expected: FAIL, no such script.
-- [ ] **Step 3: Implement `review-apply`.** It checks the text first and, when it refuses, calls `review-rules outcome` with the result's status set so the cause is `text-refused`. It reads the PR's head again before it writes anything. It records each new thread's comment id in the record before the check is written.
+- [ ] **Step 3: Implement `review-apply`.** The shapes are the ones gh-aw's `redact_secrets.cjs` and claude-code-action's `sanitizer.ts` carry, with GitHub's own pattern for installation tokens, `ghs_[A-Za-z0-9._-]{36,}`: since October 2026 those run to about 520 characters. Before matching, the script removes zero-width and control characters and normalises the text to NFKC, as gh-aw's sanitiser does first. It checks the text first and, when it refuses, calls `review-rules outcome` with the result's status set so the cause is `text-refused`. It reads the PR's head again before it writes anything. It records each new thread's comment id in the record before the check is written.
 - [ ] **Step 4: Run** `review/tests/run-review.sh`. Expected: all pass.
 - [ ] **Step 5: Commit** `feat(review): post the review as the app and store its record`.
 
@@ -402,6 +432,7 @@ shape and result
 "agreement is left alone"                       no sign-off, review clean: no POST
 "a review still running is waited for"          the app's review verdict check on head is in_progress for two polls, then done and red: one POST after them
 "it gives up after three minutes"               the check never completes: no POST, "the review was still running" on stderr, exit 0
+"a run GitHub won't rerun is named"              the rerun call is refused (a run older than 30 days, one rerun 50 times, a disabled workflow, a run past retention): one line with GitHub's message, exit 0
 "no record means nothing to rerun"              no review record on any head: no POST, one line saying so
 "a PR into the default branch is skipped"       base main: no call at all
 ```
@@ -487,12 +518,13 @@ on:
     branches: [dev]
     types: [opened, synchronize, reopened, ready_for_review]
 permissions: {}
-concurrency: {group: "review-${{ github.event.pull_request.number }}", cancel-in-progress: false}
+concurrency: {group: "review-${{ github.event.pull_request.number }}", cancel-in-progress: false, queue: max}
 jobs:
   start:
     name: "review: start"
     environment: agent-verdict        # the key; no model
     permissions: {contents: read}
+    timeout-minutes: 5
     outputs: plan, level, head, check_id, slug
   read:
     name: "review: read"
@@ -510,8 +542,9 @@ jobs:
     if: ${{ always() }}               # never skipped: GitHub counts a skipped required check as passed
     environment: agent-verdict
     permissions: {contents: write, pull-requests: write, actions: read}
+    timeout-minutes: 10             # always() ignores a cancel, so only this stops a hung job
     # sparse checkout of .github/agent-gate, mint the app's token, download review-result
-    # (continue-on-error), review-run finish
+    # into $RUNNER_TEMP/review-result (continue-on-error), review-run finish
 ```
 
 - [ ] **Step 1: Write the failing flow tests** in `run-review-flow.sh`, with stub `gh` and `claude`, in the style of `run-gate-flow.sh`.
@@ -520,6 +553,9 @@ jobs:
 text
 "the workflow is the pinned text"                  review.yml equals the literal copy, and the template equals both
 "the last job always runs"                         the job named review has if: ${{ always() }}
+"the key jobs have a time limit"                    start and review each set timeout-minutes
+"the artifact lands outside the checkout"           the download step's path starts with ${{ runner.temp }}, so the reading job's files can't replace a script the next step runs
+"a waiting run is never dropped"                    the concurrency block has cancel-in-progress: false and queue: max
 "the model job has no key"                         the read job names agent-model and no step in it reads AGENT_APP_KEY
 "the key jobs run no model with tools"             neither start nor review has a step that runs claude
 "model steps get no GitHub token"                  the review and shape steps' env holds no GH_TOKEN and no github.token
@@ -538,8 +574,8 @@ flow
 ```
 
 - [ ] **Step 2: Run** `review/tests/run-review-flow.sh`. Expected: FAIL.
-- [ ] **Step 3: Write `review-run` and `review.yml`.** The workflow's opening comment says what the gate's does: why it runs from the default branch, which job holds what, and that a change takes effect once `dev` reaches `main`. If Task 1, step 4 found an old job check visible during a rerun, the comment says the app's check is what covers that.
-- [ ] **Step 4: Update the linters' config.** In `.github/zizmor.yml`, move `review.yml` from the `artipacked` exception to the `dangerous-triggers` list, with the reason: it runs from the default branch so a PR can't edit its reviewer, and it reads the PR as data in a second folder. Run actionlint and zizmor. Expected: no findings.
+- [ ] **Step 3: Write `review-run` and `review.yml`.** The workflow's opening comment says what the gate's does: why it runs from the default branch, which job holds what, that a change takes effect once `dev` reaches `main`, and that a rerun runs the file and the scripts of the run's first attempt. If Task 1, step 4 found an old job check visible during a rerun, the comment says the app's check is what covers that.
+- [ ] **Step 4: Update the linters' config.** In `.github/zizmor.yml`, move `review.yml` from the `artipacked` exception to the `dangerous-triggers` list, with the reason: it runs from the default branch so a PR can't edit its reviewer, and it reads the PR as data in a second folder. Run actionlint and zizmor. Expected: no findings. `queue` joined the concurrency syntax in May 2026: if actionlint 1.7.12 rejects it, move the pin to a release that knows it and say so in the PR.
 - [ ] **Step 5: Run every runner and the template diffs.** Expected: all pass.
 - [ ] **Step 6: Run it in the scratch repo.** Copy `.github/agent-gate/` and `review.yml` to the scratch repo's `main`, and add `REVIEW.md` there. Then, on PRs into its `dev`:
   - a README-only PR: green `review verdict`, cause `clean`, no thread;
