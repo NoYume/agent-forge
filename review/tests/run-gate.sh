@@ -2196,6 +2196,11 @@ STUB_FAIL="GET repos/o/r/commits/$H/check-runs?check_name=risk-gate%20verdict%20
 xrc "stands: a failed call is an error, not 'no'" "$c" 2
 c=$(xcase); xrun "$c" stands o/r "$H" "$other"
 xrc "stands needs the app's slug" "$c" 2
+# A check run it can't read is an error. Read as "no pass", it would leave a pass standing.
+c=$(xcase); jq -cn --arg n "$other" '{id: 30, name: $n, status: "completed", conclusion: "success", app: "not an object"}' | on_commit "$c" "$H"
+xrun "$c" stands o/r "$H" "$other" "$bot"
+xrc "stands: a check run in an odd shape is an error, not 'no'" "$c" 2
+xcheck "stands: a check run in an odd shape: the error names the check and the commit" grep -qF "can't tell whether a pass stands under $other on $H" "$c/err"
 
 # last
 c=$(xcase); a_run 30 completed "$bot" "$(state 7 head)" | on_commit "$c" "$H"

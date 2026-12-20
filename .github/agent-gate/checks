@@ -210,8 +210,15 @@ case $cmd in
     (( $# == 4 )) || die "usage: checks stands <owner/repo> <sha> <name> <app slug>"
     need_repo "$1"; need_sha "$2"
     runs "$1" "$2" "$3"
+    # jq -e exits 1 for false. Any other failure is an error: read as "no", it would leave a pass standing.
+    rc=0
     jq -e --arg slug "$4" '[.[] | select(.app.slug == $slug)] | max_by(.id)
-      | . != null and .status == "completed" and (.conclusion | IN("success", "neutral", "skipped"))' "$tmp/runs.json" >/dev/null || exit 3 ;;
+      | . != null and .status == "completed" and (.conclusion | IN("success", "neutral", "skipped"))' "$tmp/runs.json" >/dev/null 2>&1 || rc=$?
+    case $rc in
+      0) ;;
+      1) exit 3 ;;
+      *) die "can't tell whether a pass stands under $3 on $2" ;;
+    esac ;;
 
   *) die "usage: checks start|write|read|last|stands ..." ;;
 esac
