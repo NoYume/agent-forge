@@ -584,6 +584,20 @@ c=$(rcase); prep "$c"; R=$c/review; rrun "$c" -- review medium; rrun "$c" -- sha
 rok "a list that is not an object is a failed result" jq -e '.status == "failed" and .list == null' "$R/result.json"
 c=$(rcase); prep "$c"; rrun "$c" -- result success
 rrc "result needs both outcomes" "$c" 2
+# The result leaves the job as an artifact, which anyone who can read the repo can download. A list
+# that holds the model token is never written to it.
+read_tok=sk-test-modelTokenForTheReadTests
+c=$(rcase); prep "$c"; R=$c/review
+jq -n --arg t "$read_tok" '{findings: [{ref: "new", severity: "important", category: "other", path: "src/a.ts", line: 1, text: ("The key is " + $t + "."), state: "open", reply: ""}], not_checked: ""}' > "$c/list.json"
+rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" REVIEW_TOKEN_CHECK=$read_tok -- result success success
+rrc "result with the model token in the list still writes one" "$c" 0
+rok "a list that holds the model token is refused" jq -e '.status == "refused" and .list == null and .read_head == "abc123"' "$R/result.json"
+rnot "the model token is not in the result" grep -qF "$read_tok" "$R/result.json"
+rnot "the model token is not in what result printed" grep -qF "$read_tok" "$c/out" "$c/err"
+rrun "$c" REVIEW_TOKEN_CHECK=sk-test-anotherTokenForTheReadTests -- result success success
+rok "a list without the token is kept" jq -e '.status == "ok" and (.list.findings | length) == 1' "$R/result.json"
+rrun "$c" REVIEW_TOKEN_CHECK= -- result success success
+rok "no token to compare keeps the list" jq -e '.status == "ok" and (.list.findings | length) == 1' "$R/result.json"
 
 # The diff the second call gets: whole when it is small, else only the files with an open finding, else none.
 big_diff() { # big_diff <case> <characters in the other file's part>
