@@ -133,7 +133,7 @@ The risk gate (`risk-gate.yml`) decides whether a PR can merge without the user,
 
 The gate's check is named after the PR's base branch: `risk-gate (dev)` for a PR into `dev`, `risk-gate (main)` for a PR into `main`. Each ruleset requires its own name, so a pass into `dev` doesn't count for a PR from the same commit into `main`. `gh pr checks` shows the check under that name.
 
-Every run reports both names, from two jobs in `risk-gate.yml`. The job named for the PR's base runs the gate. The other job fails at its first step, on the 1-core `ubuntu-slim` runner, so every PR carries a second `risk-gate` check that is always red. No ruleset requires that name for that base, so it never blocks a merge, and `gh pr checks --required` leaves it out.
+Each run reports one name, from one job in `risk-gate.yml`. A PR has no gate check named for the other base unless its base was changed, or an earlier PR left one on the same head commit.
 
 The gate judges open PRs only. On a closed or merged PR the check ends red and the gate writes no comment. The same happens when the PR's base changed after the run started. The run's log says which.
 
@@ -142,6 +142,10 @@ The gate judges open PRs only. On a closed or merged PR the check ends red and t
 The gate acts on a PR as `penguin-review-bot`, a GitHub App the user owns. Each gate job runs in the `agent-verdict` environment, which holds the app's key and admits only the default branch. The job trades the key for a token for that one repo, which expires within an hour. The gate writes its comment with that token. It changes labels with the workflow's own token, because a label changed with that token starts no new run.
 
 With the app's token the gate also writes a second check, the verdict check: `risk-gate verdict (dev)` for a PR into `dev`, and `risk-gate verdict (<default branch>)` for a PR into the default branch. The rulesets require it from the app, so a check of the same name from a workflow run doesn't count. The job check, `risk-gate (<base>)`, comes from GitHub Actions, and any workflow run in the repo can report one.
+
+A pass left under the other base's name must not stand: a PR moved from `dev` to `main` and back could merge on its old pass into `dev`. On every run the gate looks at the PR's head commit for a pass from the app under the other `risk-gate verdict` name, and writes a failed check over it. It can't do that to the job check, which GitHub Actions writes, so an old `risk-gate (<base>)` can stay green on such a PR. The verdict check is the one that blocks, which is why a ruleset must require it. No ruleset requires the other base's name, so the failed check never blocks a merge, and `gh pr checks --required` leaves it out.
+
+A repo whose default branch still has the two-job gate reports both names on every run, and the one named for the other base is always red. Update its gate files (see "Setting up a repo" below) to get one check per PR.
 
 The verdict check's text holds the gate's state as one line of JSON: the PR number, the base, the head commit, the tier, the reasons and the sign-off record. The gate's next run reads its state from there, and only from a check the app wrote. It takes the newest state for the PR from the head commit, the commit before a push, the commits a force push replaced (the last 20) and up to 30 of the PR's commits. A state that names another PR is passed over.
 
