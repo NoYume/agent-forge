@@ -474,11 +474,14 @@ if [[ $(gh api "repos/$repo" --jq .visibility) == public ]]; then
   covers='"\(.enforcement) \(.conditions.workflow_path.include | sort | join(" "))"'
   if ! policies=$(gh api "repos/$repo/actions/policies" 2>/dev/null); then unread "the Actions policies"
   else
-    mine=$(jq -c --arg n "$POLICY_NAME" '[.policies[] | select(.name == $n)][0] // empty' <<<"$policies")
-    if [[ -z $mine || $(jq -r "$covers" <<<"$mine" 2>/dev/null) != "$(jq -r "$covers" <<<"$policy")" ]]; then
+    # The list holds each policy's id and name. Its files and rules are only in its own record.
+    mine='' policy_id=$(jq -r --arg n "$POLICY_NAME" '[.policies[] | select(.name == $n)][0].id // empty' <<<"$policies")
+    if [[ -n $policy_id ]] && ! mine=$(gh api "repos/$repo/actions/policies/$policy_id" 2>/dev/null); then
+      unread "the Actions policy '$POLICY_NAME'"
+    elif [[ -z $policy_id || $(jq -r "$covers" <<<"$mine" 2>/dev/null) != "$(jq -r "$covers" <<<"$policy")" ]]; then
       todo+=("Actions policy allowing pull_request_target for $policy_for")
       method=POST path="repos/$repo/actions/policies"
-      [[ -z $mine ]] || method=PUT path="repos/$repo/actions/policies/$(jq -r .id <<<"$mine")"
+      [[ -z $policy_id ]] || method=PUT path="repos/$repo/actions/policies/$policy_id"
       if fix; then
         if (( dry )); then say "  would run: gh api -X $method $path (policy '$POLICY_NAME')"
         elif ! err=$(gh api -X "$method" "$path" --input - --silent <<<"$policy" 2>&1); then
