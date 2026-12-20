@@ -336,13 +336,13 @@ check "happy path: the PR was read twice, by gather, and not by apply" test "$(g
 check "happy path: the model CLI got no GitHub token" grep -qx 'gh-token ' "$c/claude.args"
 check "happy path: one write to the PR, the comment" test "$(writes "$c")" -eq 1
 printf '%s\n' 'POST repos/o/r/check-runs' 'PATCH repos/o/r/check-runs/41' >"$c/want-checks"
-check "happy path: prepare starts the verdict check, and finish writes the other name's check and completes the first" \
+check "happy path: prepare starts the verdict check, and finish completes it" \
   diff "$c/want-checks" <(grep -E '^(POST|PATCH) repos/o/r/check-runs' "$c/log" | sed -n '1p;$p')
 check "happy path: the check was started before anything was written to the PR" bash -c '
   s=$(grep -n "^POST repos/o/r/check-runs$" "$1/log" | head -n 1 | cut -d: -f1); p=$(grep -n "^POST repos/o/r/issues/7/comments$" "$1/log" | cut -d: -f1)
   [[ -n $s && -n $p ]] && (( s < p ))' _ "$c"
 check "happy path: the verdict is a success" verdict_is "$c" success
-check "happy path: the other base's name is failed" verdict_is "$c" failure 'risk-gate verdict (main)'
+check "happy path: nothing is written under the other base's name" test -z "$(check_file "$c" 'risk-gate verdict (main)')"
 check "happy path: the state is for this PR, base and head" jq -e '.v == 2 and .pr == 7 and .base == "dev" and .head == "abc123" and .tier == "auto" and .record == null' <(state_of "$c")
 check "happy path: the comment is the last write before the checks" bash -c '
   p=$(grep -n "^POST repos/o/r/issues/7/comments$" "$1/log" | cut -d: -f1); v=$(grep -n "^PATCH repos/o/r/check-runs/41$" "$1/log" | cut -d: -f1)
@@ -441,7 +441,17 @@ want_rc "a plain run" "$c" 0
 check "the verdict check is started before the PR is read" bash -c '
   s=$(grep -n -m1 -x "POST repos/o/r/check-runs" "$1" | cut -d: -f1); r=$(grep -n -m1 -x "GET repos/o/r/pulls/7" "$1" | cut -d: -f1)
   [[ -n $s && -n $r ]] && (( s < r ))' _ "$c/log"
-check "a plain run makes two checks, one under each name" test "$(ls "$c"/check.4[0-9].json | wc -l | tr -d ' ')" -eq 2
+check "a plain run makes one check, under its base's name" test "$(ls "$c"/check.4[0-9].json | wc -l | tr -d ' ')" -eq 1
+# The head carries a pass under the other base's name: the PR's base was changed, or an earlier PR left it.
+c=$(new_case); plain_pr "$c"; mkdir -p "$c/checks"
+jq -n '{total_count: 1, check_runs: [{id: 30, name: "risk-gate verdict (main)", status: "completed", conclusion: "success", app: {slug: "penguin-review-bot"}, output: {title: "t", summary: "s", text: null}}]}' >"$c/checks/abc123.json"
+STUB_CLAUDE=no run_flow "$c"
+want_rc "a run over a pass under the other name" "$c" 0
+check "a pass under the other name: the run fails it" verdict_is "$c" failure 'risk-gate verdict (main)'
+check "a pass under the other name: this base's verdict is still a success" verdict_is "$c" success
+check "a pass under the other name: it is failed before the verdict is completed" bash -c '
+  o=$(grep -n -x "POST repos/o/r/check-runs" "$1" | tail -n 1 | cut -d: -f1); v=$(grep -n -x "PATCH repos/o/r/check-runs/41" "$1" | tail -n 1 | cut -d: -f1)
+  [[ -n $o && -n $v ]] && (( o < v ))' _ "$c/log"
 
 # A comment that can't be written is an error, even after the labels were set.
 c=$(new_case)
@@ -765,7 +775,7 @@ STUB_CLAUDE=no run_flow "$c" GATE_EVENT_BASE=agent/chore/base
 want_rc "enforce, another base" "$c" 1
 check "another base: the state says other-base, blocked" jq -e '.tier == "blocked" and [.reasons[].code] == ["other-base"] and .base == "agent/chore/base"' <(state_of "$c")
 check "another base: the verdict under the dev name is a failure" verdict_is "$c" failure
-check "another base: the default branch's name is failed too" verdict_is "$c" failure 'risk-gate verdict (main)'
+check "another base: nothing is written under the default branch's name" test -z "$(check_file "$c" 'risk-gate verdict (main)')"
 check "another base: the comment names the base" grep -qxF -- '- It targets `agent/chore/base`. The gate passes only PRs into `dev` or the default branch.' <(comment_text "$c")
 check "another base: the model is not called" test "$(claude_calls "$c")" -eq 0
 check_not "another base: awaiting-owner is not added" grep -qx 'POST repos/o/r/issues/7/labels' "$c/log"
