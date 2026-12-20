@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Run the review's rules on a facts file.
+#
+#   review-rules plan <facts.json>
+#       Prints {"plan": "review|settle|carry|signoff|draft|fork|shared", "level": "medium|high|xhigh"}:
+#       what this run needs, and how deep a review is.
+#   review-rules outcome <facts.json> <result.json>
+#       Prints the verdict, the record to store and what to post, for the facts and the model step's
+#       result.
+#
+# Each file is read once, so /dev/stdin works. Both forms exit non-zero, with nothing printed, unless
+# each file holds exactly one JSON object. The rules are review.jq, which does no I/O. The files go
+# to jq as files: a PR with thousands of changed files makes facts too long for a command line.
+set -euo pipefail
+dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+
+what=${1:-}
+case "$what $#" in
+  'plan 2' | 'outcome 3') ;;
+  *) echo "usage: review-rules plan <facts.json> | review-rules outcome <facts.json> <result.json>" >&2; exit 1 ;;
+esac
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+one_object() { jq -e -s 'length == 1 and (.[0] | type) == "object"' "$1" >/dev/null; }
+cat "$2" > "$tmp/facts.json"
+one_object "$tmp/facts.json"
+echo null > "$tmp/result.json"
+if [[ $what == outcome ]]; then
+  cat "$3" > "$tmp/result.json"
+  one_object "$tmp/result.json"
+fi
+jq -e -n -L "$dir" --slurpfile facts "$tmp/facts.json" --slurpfile result "$tmp/result.json" --arg what "$what" \
+  -f "$dir/review.jq" > "$tmp/out.json"
+cat "$tmp/out.json"
