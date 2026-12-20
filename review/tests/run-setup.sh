@@ -1004,8 +1004,12 @@ both_files='[".github/workflows/risk-gate.yml",".github/workflows/digest.yml"]'
 policy_sent() { awk -F'\t' '$1 ~ /actions\/policies/' "$c/input.log" | tail -n 1; }
 policy_files() { policy_sent | cut -f2- | jq -c '.conditions.workflow_path.include'; }
 digest_on() { mkdir -p "$c/workflows"; printf '%s\n' 'on:' "  $1:" >"$c/workflows/digest.yml"; }   # digest_on <event>: the default branch's digest.yml
-put_policy() { # put_policy <the files the repo's policy covers, as a JSON array>
-  jq -cn --arg n "$policy_name" --argjson files "$1" '{total_count: 1, policies: [{id: 7, name: $n, enforcement: "active", conditions: {workflow_path: {include: $files, exclude: []}}}]}' >"$c/policies.json"; }
+# put_policy <the files the repo's policy covers, as a JSON array>. As on GitHub, the list holds the
+# policy's id and name, and its files and rules are only in the policy's own record.
+put_policy() {
+  jq -cn --arg n "$policy_name" '{total_count: 1, policies: [{id: 7, name: $n, target: "actions", enforcement: "active"}]}' >"$c/policies.json"
+  jq -cn --arg n "$policy_name" --argjson files "$1" '{id: 7, name: $n, target: "actions", enforcement: "active", conditions: {workflow_path: {include: $files, exclude: []}},
+    rules: [{type: "restrict_action_events", parameters: {allowed_events: ["pull_request_target"]}}]}' >"$c/policy.7.json"; }
 gate_gap='Actions policy allowing pull_request_target for the risk gate'
 new_repo current; echo public >"$c/visibility.txt"; digest_on pull_request
 su --check; want_rc "public, no policy: check" 1
@@ -1030,6 +1034,8 @@ check_not "public, older policy: no second policy" logged 'api -X POST repos/NoY
 check "public, older policy: the new one covers the digest" test "$(policy_files)" = "$both_files"
 new_repo current; echo public >"$c/visibility.txt"; digest_on pull_request_target; put_policy "$both_files"
 su --check; want_rc "public, current policy: check" 0
+check_not "public, current policy: check names no policy gap" grep -qF "$gate_gap" "$c/out"
+check "public, current policy: check read the policy's own record" logged 'api repos/NoYume/stub/actions/policies/7'
 su; want_rc "public, current policy: run" 0
 check_not "public, current policy: left alone" grep -qE '^api -X (PUT|POST) repos/NoYume/stub/actions/policies' "$c/log"
 new_repo current; echo public >"$c/visibility.txt"
@@ -1038,6 +1044,13 @@ check "public, policies unread: run says so" grep -qF "Couldn't read the Actions
 check_not "public, policies unread: no policy is sent" grep -qE '^api -X (PUT|POST) repos/NoYume/stub/actions/policies' "$c/log"
 STUB_FAIL='actions/policies' su --check; want_rc "public, policies unread: check" 1
 check "public, policies unread: check says so" grep -qF 'the Actions policies not read' "$c/out"
+new_repo current; echo public >"$c/visibility.txt"; digest_on pull_request_target; put_policy "$both_files"
+STUB_FAIL='actions/policies/7' su; want_rc "public, policy unread: run" 1
+check "public, policy unread: run says so" grep -qF "Couldn't read the Actions policy '$policy_name'" "$c/out"
+check_not "public, policy unread: no policy is sent" grep -qE '^api -X (PUT|POST) repos/NoYume/stub/actions/policies' "$c/log"
+STUB_FAIL='actions/policies/7' su --check; want_rc "public, policy unread: check" 1
+check "public, policy unread: check says so" grep -qF "the Actions policy '$policy_name' not read" "$c/out"
+check_not "public, policy unread: not called a missing policy" grep -qF "$gate_gap" "$c/out"
 
 # A user's token can't list the app's installations. So --check looks for a check from the app on
 # the newest PR into dev, once the default branch's gate writes one.
