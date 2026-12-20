@@ -169,7 +169,7 @@ The split into scripts around one model step is the gate's, and is decided: it k
 
 ### What gets posted
 
-- **Important** findings get an inline thread each. A review posts at most 10, and its summary says how many it left out.
+- **Important** findings get an inline thread each. A review posts at most 10, and its summary says how many it left out. A record with findings left out gets a full review on the next run, whatever changed, so the rest are posted.
 - **Nit** and **Pre-existing** findings are listed in the summary comment only, in a collapsed section. They never block and open no thread. `REVIEW.md` caps Nits at five per review. The author agent's rules say a summary finding needs no reply and no push.
 - **One summary comment,** kept current, carries the counts and what was not checked. It shows what the record holds, and no run reads it back.
 - The comments follow Daniel's technical-writing conventions. The second model call's prompt carries them, as today's prompt does.
@@ -230,6 +230,7 @@ A round counts only when the code or the thread changed since the last run. That
 
 - The review learns of a sign-off from the gate's record, written by the app, and only when that record is for the current head. It doesn't read the label or the label's event, which a queued run can lose.
 - When the gate finishes with a sign-off standing and the `review verdict` is red, the gate reruns the review's newest run. That run makes no model call. It marks the covered findings as overridden, replies in their threads, resolves them and turns the verdict green. Where no review had run, the summary and the record say "signed off by the owner with no review".
+- The run skips the model only when he signed the head it is looking at. The gate keeps a sign-off through some pushes, and its record then looks the same as a fresh one, so the review reads the gate's states on the head: one of them must be the sign-off itself, with no state without a sign-off after it. A sign-off the gate only kept gets a review of the new code, and what he signed stays covered.
 - A finding posted after he signed blocks again, including one from a review that runs after a sign-off given without one. So does everything the sign-off covered once the gate drops it: the gate reruns the review then too, whenever the review's green rests on a sign-off the gate no longer shows.
 - A rerun is what turns the required job check green, because a run started any other way reports on another commit. It runs the workflow file and the scripts of the run's first attempt, so after `main` moves, an open PR keeps the older review until its next push.
 - If the gate's rerun fails, the review stays red and the author agent reruns it.
