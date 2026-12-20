@@ -328,7 +328,7 @@ security add-generic-password -a "$USER" -s claude-review-oauth -w
 security add-generic-password -U -a "$USER" -s agent-forge-app-key -w "$(base64 -i <key.pem> | tr -d '\n')"
 ```
 
-The third is installing `penguin-review-bot` on the repo. Without it the gate can't get a token, and every PR's gate fails. A missing or locked Keychain item stops only the secret it feeds: the script says which, and the next run sets it.
+The third is installing `penguin-review-bot` on the repo. Without it the gate can't get a token, and every PR's gate fails. GitHub also refuses the app as a check source in that repo, so setup can't update the rulesets. It prints GitHub's reason, says the app isn't installed and lists the install as the step to do, and the rulesets keep the checks they had. A missing or locked Keychain item stops only the secret it feeds: the script says which, and the next run sets it.
 
 Modes: no flag sets up the repo you're in; `--create public|private` creates the GitHub repo for a new local project; `--check` reports what's missing and changes nothing. That includes gate files that differ from the templates, an environment that admits another branch than the default one, a ruleset that requires another gate check name than the default branch reports or other check sources than setup sets, and a newest PR into `dev` with no check from the app, which means the app may not be installed; `--session` is the SessionStart hook; `--update` opens a PR that brings the repo's gate files up to date; `--dry-run` prints the commands without running them and names a ruleset that requires another gate check name, and with `--update` it prints the PR it would open.
 
@@ -347,11 +347,11 @@ Between steps 2 and 3 the rulesets require the old name, so an open PR that alre
 
 A repo whose default branch still has the gate that posts as `github-actions[bot]` switches in six steps. Do them with no PR open, because a sign-off given before step 3 doesn't carry over.
 
-1. Install `penguin-review-bot` on the repo: GitHub > Settings > Applications > Configure.
+1. Install `penguin-review-bot` on the repo: GitHub > Settings > Applications > Configure. If the install didn't take, step 4 prints `GitHub doesn't accept penguin-review-bot as a check source` and changes no ruleset.
 2. Run `agent-automerge pause`.
 3. Merge `dev` into `main`.
 4. Run `agent-repo-setup` in the repo. It creates the environments, sets their secrets and the `AGENT_APP_CLIENT_ID` variable, and makes the rulesets require each check from its source.
-5. Run `agent-repo-setup --check`. It must report the repo set up.
+5. Run `agent-repo-setup --check`. It must list nothing but `no verdict from penguin-review-bot on the newest PR into dev`. That item stays until the gate has judged a PR into `dev`, and then `--check` reports the repo set up.
 6. Run `agent-automerge resume`.
 
 Steps 1, 3 and 6 are the user's. The pause covers the time between steps 3 and 4, when the rulesets don't yet require the verdict check.
