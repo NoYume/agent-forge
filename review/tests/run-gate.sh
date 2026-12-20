@@ -2198,6 +2198,31 @@ STUB_FAIL="GET repos/o/r/commits/$H/check-runs?check_name=risk-gate%20verdict%20
 xrc "stands: a failed call is an error, not 'no'" "$c" 2
 c=$(xcase); xrun "$c" stands o/r "$H" "$other"
 xrc "stands needs the app's slug" "$c" 2
+
+# running: is the app's newest check of that name on the commit unfinished?
+for st in in_progress queued; do
+  c=$(xcase); { a_run 10 completed "$bot" finished; a_run 12 "$st" "$bot" ''; } | on_commit "$c" "$H"
+  xrun "$c" running o/r "$H" "$vname" "$bot"
+  xrc "running: the newest check is $st" "$c" 0
+done
+xcheck "running prints nothing" test ! -s "$c/out"
+xcheck "running makes one call" test "$(wc -l <"$c/log" | tr -d ' ')" -eq 1
+c=$(xcase); { a_run 12 completed "$bot" finished; a_run 10 in_progress "$bot" ''; } | on_commit "$c" "$H"
+xrun "$c" running o/r "$H" "$vname" "$bot"
+xrc "running: an unfinished check older than a finished one is not the newest" "$c" 3
+c=$(xcase); { a_run 10 completed "$bot" finished; a_run 12 in_progress github-actions ''; } | on_commit "$c" "$H"
+xrun "$c" running o/r "$H" "$vname" "$bot"
+xrc "running: another app's unfinished check of that name is not the app's" "$c" 3
+c=$(xcase); a_run 12 in_progress "$bot" '' 'review verdict' | on_commit "$c" "$H"
+xrun "$c" running o/r "$H" "$vname" "$bot"
+xrc "running: an unfinished check under another name does not count" "$c" 3
+c=$(xcase)
+xrun "$c" running o/r "$H" "$vname" "$bot"
+xrc "running with no check exits 3" "$c" 3
+STUB_FAIL="GET repos/o/r/commits/$H/check-runs?check_name=risk-gate%20verdict%20%28dev%29&filter=all&per_page=100" xrun "$c" running o/r "$H" "$vname" "$bot"
+xrc "running: a failed call is an error, not 'no'" "$c" 2
+c=$(xcase); xrun "$c" running o/r "$H" "$vname"
+xrc "running needs the app's slug" "$c" 2
 # A check run it can't read is an error. Read as "no pass", it would leave a pass standing.
 c=$(xcase); jq -cn --arg n "$other" '{id: 30, name: $n, status: "completed", conclusion: "success", app: "not an object"}' | on_commit "$c" "$H"
 xrun "$c" stands o/r "$H" "$other" "$bot"

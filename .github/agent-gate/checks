@@ -19,13 +19,16 @@
 #   checks stands <owner/repo> <sha> <name> <app slug>
 #       Exit 0 when the app's newest check of that name on the commit is completed with a conclusion
 #       GitHub counts as passed: success, neutral or skipped. Exit 3 when it is not, 2 for an error.
+#   checks running <owner/repo> <sha> <name> <app slug>
+#       Exit 0 when the app's newest check of that name on the commit is not completed yet. Exit 3 when
+#       it is completed or the commit has none, 2 for an error.
 #
 # Only the app that created a check run can change it, and every check run names its app. So read
 # and last take a text only from a check whose app has the given slug, and start never picks up a
 # check of the same name that something else left in progress. A completed check with no text holds
 # no state: the gate writes one over a pass that stands under the other base's name.
 #
-# A check's output text holds 65,535 bytes, and GitHub cuts a longer one without an error. write
+# A check's output text holds 65,535 bytes, and nothing shows what GitHub does with a longer one. write
 # refuses a longer state before it sends anything. If the text it reads back still differs, it sets
 # the check to failed, so a check never stays green over a state the run did not write.
 #
@@ -220,5 +223,18 @@ case $cmd in
       *) die "can't tell whether a pass stands under $3 on $2" ;;
     esac ;;
 
-  *) die "usage: checks start|write|read|last|stands ..." ;;
+  running)
+    (( $# == 4 )) || die "usage: checks running <owner/repo> <sha> <name> <app slug>"
+    need_repo "$1"; need_sha "$2"
+    runs "$1" "$2" "$3"
+    # jq -e exits 1 for false. Any other failure is an error: read as "no", it would end a wait too early.
+    rc=0
+    jq -e --arg slug "$4" '[.[] | select(.app.slug == $slug)] | max_by(.id) | . != null and .status != "completed"' "$tmp/runs.json" >/dev/null 2>&1 || rc=$?
+    case $rc in
+      0) ;;
+      1) exit 3 ;;
+      *) die "can't tell whether a check of $3 is still running on $2" ;;
+    esac ;;
+
+  *) die "usage: checks start|write|read|last|stands|running ..." ;;
 esac

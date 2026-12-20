@@ -754,6 +754,145 @@ arc "a result that is not an object is an error" "$c" 2
 c=$(acase "$one_finding"); arun "$c" -- extra
 arc "too many arguments is an error" "$c" 2
 
+# --- review-rerun: the gate reruns the review when the two disagree about the sign-off.
+rrerun=$gatedir/review-rerun
+rerun_token=ghs_rerunTokenForTheTests
+rname='review verdict'
+# rec <verdict> <cause>: the review's record for PR 7 at abc123, from run 70
+rec() { record 7 | jq -c --arg v "$1" --arg c "$2" '.verdict = $v | .cause = $c'; }
+# v_run <id> <conclusion> <name> <text>: one completed check of the app
+v_run() { a_run "$1" completed "$bot" "$3" "$4" | jq -c --arg c "$2" '. + {conclusion: $c}'; }
+# ucase <gate signoff or -> <review conclusion or -> [<record>]: a case whose head carries the gate's state and the review's check
+ucase() {
+  local c; c=$(gcase)
+  { [[ $1 == - ]] || v_run 50 success "$gname" "$(gate_state 7 abc123 "$1")"
+    [[ $2 == - ]] || v_run 60 "$2" "$rname" "${3:-}"; } | on_commit "$c" abc123
+  printf '%s' "$c"
+}
+# urun <case> [VAR=value ...]: runs review-rerun for PR 7 at abc123. The status goes to rc.
+urun() {
+  local c=$1; shift; rc=0
+  env PATH="$here/review-cases/bin:$PATH" STUB_DIR="$c" GH_TOKEN=$app_token REVIEW_RERUN_TOKEN=$rerun_token GATE_APP_SLUG=$bot \
+    GATE_EVENT_BASE=dev GATE_DEFAULT_BRANCH=main REVIEW_RERUN_POLL=0 "$@" "$rrerun" o/r 7 abc123 > "$c/out" 2>"$c/err" || rc=$?
+}
+uok() { local name=$1; shift; n=$((n + 1)); "$@" >/dev/null 2>&1 || bad "rerun: $name"; }
+unot() { local name=$1; shift; n=$((n + 1)); if "$@" >/dev/null 2>&1; then bad "rerun: $name"; fi; }
+urc() { n=$((n + 1)); (( rc == $3 )) || bad "rerun: $1: exit $rc, want $3  $(head -n 2 "$2/err" | tr '\n' ' ' | head -c 300)"; }
+reruns() { grep -c '^POST repos/o/r/actions/runs/' "$1/log" || true; }   # reruns <case>: how many rerun calls
+# rerun_is <name> <case> <how many>: the run exited 0 and made that many rerun calls, each for run 70
+rerun_is() {
+  urc "$1" "$2" 0
+  uok "$1: $3 rerun" test "$(reruns "$2")" = "$3" -a "$(grep -c '^POST repos/o/r/actions/runs/70/rerun$' "$2/log" || true)" = "$3"
+}
+checks_url='GET repos/o/r/commits/abc123/check-runs?check_name=review%20verdict&filter=all&per_page=100'
+
+c=$(ucase stands failure "$(rec fail open-findings)"); urun "$c"
+rerun_is "a sign-off over a red review reruns it" "$c" 1
+uok "the rerun is asked with the workflow's token" grep -qx "POST repos/o/r/actions/runs/70/rerun $(sum_of "$rerun_token")" "$c/tokens"
+uok "the app's token reads the checks and nothing of Actions" bash -c '
+  ! grep "actions/runs" "$1" | grep -q " $2\$" && ! grep "check-runs" "$1" | grep -qv " $2\$"' _ "$c/tokens" "$(sum_of "$app_token")"
+uok "the rerun is said" grep -q 'reran run 70' "$c/out"
+unot "no token is printed" grep -q -e "$app_token" -e "$rerun_token" "$c/out" "$c/err"
+c=$(ucase fresh failure "$(rec fail open-findings)"); urun "$c"
+rerun_is "a sign-off given on this run counts too" "$c" 1
+c=$(ucase stands success "$(rec pass signed-off)"); urun "$c"
+rerun_is "a green review under a sign-off is left" "$c" 0
+c=$(ucase stands success "$(rec pass clean)"); urun "$c"
+rerun_is "a clean review under a sign-off is left" "$c" 0
+for gone in dropped none -; do
+  c=$(ucase "$gone" success "$(rec pass signed-off)"); urun "$c"
+  rerun_is "a dropped sign-off reruns a signed-off review ($gone)" "$c" 1
+done
+c=$(ucase none success "$(rec pass signed-off-no-review)"); urun "$c"
+rerun_is "a dropped sign-off reruns a review signed off with no review" "$c" 1
+c=$(ucase none success "$(rec pass clean)"); urun "$c"
+rerun_is "agreement is left alone" "$c" 0
+uok "agreement is said" grep -q 'agree' "$c/out"
+c=$(ucase none failure "$(rec fail open-findings)"); urun "$c"
+rerun_is "a red review with no sign-off is left alone" "$c" 0
+c=$(ucase none success "$(rec pass carried)"); urun "$c"
+rerun_is "a carried pass with no sign-off is left alone" "$c" 0
+
+# The gate's state counts only for this PR, this base and this head, as the review reads it.
+for other in '.pr = 8' '.head = "ffff999"' '.base = "main"' '.v = 1'; do
+  c=$(gcase); { v_run 50 success "$gname" "$(gate_state 7 abc123 stands | jq -c "$other")"; v_run 60 failure "$rname" "$(rec fail open-findings)"; } | on_commit "$c" abc123
+  urun "$c"
+  rerun_is "a sign-off in a state for something else is none ($other)" "$c" 0
+done
+
+# The verdict is the check's conclusion, not the record's: a run that stopped left its record under a red check.
+c=$(ucase stands failure "$(rec pass clean)"); urun "$c"
+rerun_is "a red check over a record that says pass is red" "$c" 1
+c=$(gcase); { v_run 50 success "$gname" "$(gate_state 7 abc123 stands)"; v_run 60 failure "$rname" "$(rec fail open-findings)"; v_run 61 failure "$rname" ''; } | on_commit "$c" abc123
+urun "$c"
+rerun_is "a newer red check with no text is rerun through the record under it" "$c" 1
+c=$(gcase); { v_run 60 success "$rname" "$(rec pass signed-off)"; v_run 61 failure "$rname" ''; } | on_commit "$c" abc123
+urun "$c"
+rerun_is "a signed-off record under a newer red check is not green" "$c" 0
+
+# A review still running is waited for.
+c=$(ucase stands failure "$(rec fail open-findings)")
+{ v_run 50 success "$gname" "$(gate_state 7 abc123 stands)"; v_run 60 failure "$rname" "$(rec fail open-findings)"; a_run 61 in_progress "$bot" "$rname" ''; } |
+  jq -s '{total_count: length, check_runs: .}' > "$c/checks/abc123.1.json"
+cp "$c/checks/abc123.1.json" "$c/checks/abc123.2.json"
+urun "$c"
+rerun_is "a review still running is waited for" "$c" 1
+uok "it looked three times before it reran" test "$(sed -n '/^POST repos\/o\/r\/actions/q;p' "$c/log" | grep -cxF "$checks_url")" -ge 3
+c=$(gcase); { v_run 50 success "$gname" "$(gate_state 7 abc123 stands)"; v_run 60 failure "$rname" "$(rec fail open-findings)"; a_run 61 queued "$bot" "$rname" ''; } | on_commit "$c" abc123
+urun "$c" REVIEW_RERUN_WAIT=1 REVIEW_RERUN_POLL=1
+rerun_is "it gives up when the review never finishes" "$c" 0
+uok "giving up is said" grep -q 'the review was still running' "$c/err"
+c=$(gcase); { v_run 50 success "$gname" "$(gate_state 7 abc123 stands)"; v_run 60 failure "$rname" "$(rec fail open-findings)"; a_run 61 in_progress github-actions "$rname" ''; } | on_commit "$c" abc123
+urun "$c" REVIEW_RERUN_WAIT=1 REVIEW_RERUN_POLL=1
+rerun_is "another app's check of that name is not waited for" "$c" 1
+
+# The review's run can still be finishing after its check is written. GitHub reruns only a finished run.
+c=$(ucase stands failure "$(rec fail open-findings)"); echo 2 > "$c/run-polls"; urun "$c"
+rerun_is "a run still finishing is waited for" "$c" 1
+uok "the run was read three times, with the workflow's token" test "$(grep -cx "GET repos/o/r/actions/runs/70 $(sum_of "$rerun_token")" "$c/tokens")" = 3
+c=$(ucase stands failure "$(rec fail open-findings)"); echo 99 > "$c/run-polls"; urun "$c" REVIEW_RERUN_WAIT=1 REVIEW_RERUN_POLL=1
+rerun_is "it gives up when the run never finishes" "$c" 0
+uok "giving up on the run is said" grep -q 'the review was still running' "$c/err"
+
+# A run GitHub won't rerun: one line with GitHub's message, and the gate's job is not failed.
+c=$(ucase stands failure "$(rec fail open-findings)"); urun "$c" STUB_FAIL='POST repos/o/r/actions/runs/70/rerun' STUB_FAIL_SAYS='This workflow run cannot be retried'
+urc "a run GitHub won't rerun is not an error" "$c" 0
+uok "a run GitHub won't rerun is named" test "$(grep -c 'This workflow run cannot be retried' "$c/err")" = 1 -a "$(wc -l < "$c/err" | tr -d ' ')" = 1
+c=$(ucase stands failure "$(rec fail open-findings)"); urun "$c" STUB_NOT_FOUND='GET repos/o/r/actions/runs/70'
+rerun_is "a run GitHub no longer has is not rerun" "$c" 0
+uok "a run GitHub no longer has is named" grep -q 'Not Found' "$c/err"
+
+# Nothing to rerun.
+c=$(ucase stands -); urun "$c"
+rerun_is "no record means nothing to rerun" "$c" 0
+uok "no record is said in one line" test "$(grep -c 'no record' "$c/out")" = 1 -a "$(wc -l < "$c/out" | tr -d ' ')" = 1
+c=$(ucase stands failure "$(record 8 | jq -c '.verdict = "fail" | .cause = "open-findings"')"); urun "$c"
+rerun_is "another PR's record on the head is not this PR's" "$c" 0
+c=$(ucase stands failure "$(rec fail open-findings | jq -c '.head = "ffff999"')"); urun "$c"
+rerun_is "a record for another head is not this head's" "$c" 0
+c=$(ucase stands failure "$(rec fail open-findings | jq -c '.run = "7; rm"')"); urun "$c"
+rerun_is "a record with no run id is not rerun" "$c" 0
+c=$(ucase stands failure 'not json'); urun "$c"
+rerun_is "a text that is no record is not rerun" "$c" 0
+c=$(ucase stands failure "$(rec fail open-findings)"); urun "$c" GATE_EVENT_BASE=main
+urc "a PR into the default branch is skipped" "$c" 0
+uok "a PR into the default branch makes no call" test ! -s "$c/log"
+
+# Errors: a read that fails ends the run with 2, and nothing is rerun on a guess.
+c=$(ucase stands failure "$(rec fail open-findings)"); urun "$c" STUB_FAIL="$checks_url"
+urc "a failed read is an error" "$c" 2
+uok "a failed read reruns nothing" test "$(reruns "$c")" = 0
+c=$(ucase stands failure "$(rec fail open-findings)"); urun "$c" REVIEW_RERUN_TOKEN=
+urc "no rerun token is an error" "$c" 2
+c=$(ucase stands failure "$(rec fail open-findings)"); urun "$c" GATE_APP_SLUG=
+urc "no app slug is an error" "$c" 2
+c=$(ucase stands failure "$(rec fail open-findings)"); urun "$c" GATE_DEFAULT_BRANCH=
+urc "no default branch is an error" "$c" 2
+c=$(ucase stands failure "$(rec fail open-findings)"); rc=0
+env PATH="$here/review-cases/bin:$PATH" STUB_DIR="$c" GH_TOKEN=$app_token REVIEW_RERUN_TOKEN=$rerun_token GATE_APP_SLUG=$bot GATE_EVENT_BASE=dev GATE_DEFAULT_BRANCH=main \
+  "$rrerun" o/r 7 > "$c/out" 2>"$c/err" || rc=$?
+urc "a missing head is an error" "$c" 2
+
 echo "$((n - fail)) of $n review checks pass"
 finished=1
 (( fail == 0 ))
