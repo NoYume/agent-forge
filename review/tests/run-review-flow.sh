@@ -25,7 +25,7 @@ trap 'rm -rf "$tmp"; (( finished )) || { echo "${0##*/}: stopped before its end"
 unset GATE_EVENT_ACTION GATE_EVENT_LABEL GATE_EVENT_SENDER GATE_EVENT_BASE GATE_EVENT_BEFORE GATE_REPO_OWNER GATE_RUN_ATTEMPT \
   PR_HEAD_SHA AGENT_AUTOMERGE GITHUB_ACTIONS AGENT_REVIEW_MODE AGENT_REVIEW_LEVEL STUB_FAIL STUB_NOT_FOUND STUB_CLAUDE GITHUB_OUTPUT \
   REVIEW_START_HEAD REVIEW_CHECK_ID REVIEW_READ_RESULT REVIEW_RESULT_DIR REVIEW_DIR REVIEW_CLAUDE REVIEW_THREAD_TOKEN REVIEW_TOKEN_CHECK \
-  CLAUDE_CODE_OAUTH_TOKEN GATE_APP_SLUG
+  CLAUDE_CODE_OAUTH_TOKEN GATE_APP_SLUG REVIEW_START_ATTEMPT GITHUB_RUN_ATTEMPT
 
 fail=0; n=0
 bad() { fail=$((fail + 1)); printf 'FAIL  %s\n' "$1"; }
@@ -81,6 +81,7 @@ jobs:
       head: ${{ steps.start.outputs.head }}
       check_id: ${{ steps.start.outputs.check_id }}
       slug: ${{ steps.start.outputs.slug }}
+      attempt: ${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -109,7 +110,7 @@ jobs:
   read:
     name: "review: read"
     needs: start
-    if: needs.start.outputs.plan == 'review' || needs.start.outputs.plan == 'settle'
+    if: needs.start.outputs.attempt == github.run_attempt && (needs.start.outputs.plan == 'review' || needs.start.outputs.plan == 'settle')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: agent-model
@@ -217,6 +218,7 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           REVIEW_START_HEAD: ${{ needs.start.outputs.head }}
           REVIEW_CHECK_ID: ${{ needs.start.outputs.check_id }}
+          REVIEW_START_ATTEMPT: ${{ needs.start.outputs.attempt }}
           REVIEW_READ_RESULT: ${{ needs.read.result }}
           REVIEW_RESULT_DIR: ${{ runner.temp }}/review-result
           AGENT_REVIEW_MODE: ${{ vars.AGENT_REVIEW_MODE }}
@@ -241,6 +243,11 @@ check "workflow: the artifact lands outside the checkout" grep -qxF '          p
 check "workflow: the last job reads the result from that folder" grep -qxF '          REVIEW_RESULT_DIR: ${{ runner.temp }}/review-result' "$tmp/job-review"
 # An artifact's name holds the attempt, so a rerun never downloads what an earlier attempt uploaded.
 check "workflow: the artifact is named for the attempt, on both sides" test "$(grep -cxF '          name: review-result-${{ github.run_attempt }}' "$tmp/wf-text")" = 2
+# "Re-run failed jobs" reruns the last job alone, with the first job's outputs of an earlier attempt.
+# The last job has to see that, and the reading job must not spend a model call on it.
+check "workflow: start hands on the attempt it ran in" grep -qxF '      attempt: ${{ github.run_attempt }}' "$tmp/job-start"
+check "workflow: the reading job runs only in the attempt start ran in" grep -qxF "    if: needs.start.outputs.attempt == github.run_attempt && (needs.start.outputs.plan == 'review' || needs.start.outputs.plan == 'settle')" "$tmp/job-read"
+check "workflow: the last job learns which attempt start ran in" grep -qxF '          REVIEW_START_ATTEMPT: ${{ needs.start.outputs.attempt }}' "$tmp/job-review"
 check "workflow: a started run is never cancelled by a newer one" grep -qxF '  cancel-in-progress: false' "$tmp/wf-text"
 check "workflow: a waiting run is never dropped" grep -qxF '  queue: max' "$tmp/wf-text"
 check "workflow: the model job runs in agent-model" grep -qxF '    environment: agent-model' "$tmp/job-read"
@@ -348,7 +355,7 @@ read_job() {
       if rd CLAUDE_CODE_OAUTH_TOKEN=$model_token "$@" "$read_script" shape "$o_plan"; then shape_outcome=success; else shape_outcome=failure; fi
     fi
   fi
-  if rd "$read_script" result "$review_outcome" "$shape_outcome"; then mkdir -p "$c/review-result"; cp "$c/review/result.json" "$c/review-result/result.json"; fi
+  if rd REVIEW_TOKEN_CHECK=$model_token "$read_script" result "$review_outcome" "$shape_outcome"; then mkdir -p "$c/review-result"; cp "$c/review/result.json" "$c/review-result/result.json"; fi
   if (( prc == 0 )); then read_result=success; else read_result=failure; fi
 }
 # finish_job: the last job's script step, with what the workflow hands it from the other two. Its exit status goes to rc.
@@ -356,7 +363,7 @@ finish_job() {
   local c=$1; shift; rc=0
   env PATH="$here/review-cases/bin:$PATH" STUB_DIR="$c" GH_TOKEN=$app_token REVIEW_THREAD_TOKEN=$thread_token REVIEW_TOKEN_CHECK=$model_token \
     GATE_APP_SLUG=$bot GITHUB_RUN_ID=77 REVIEW_START_HEAD="$o_head" REVIEW_CHECK_ID="$o_check_id" REVIEW_READ_RESULT="$read_result" \
-    REVIEW_RESULT_DIR="$c/review-result" "$@" "$run" finish o/r 7 >"$c/out" 2>"$c/err" || rc=$?
+    REVIEW_START_ATTEMPT=1 GITHUB_RUN_ATTEMPT=1 REVIEW_RESULT_DIR="$c/review-result" "$@" "$run" finish o/r 7 >"$c/out" 2>"$c/err" || rc=$?
 }
 flow() { start_job "$@"; read_job "$@"; finish_job "$@"; }
 
@@ -509,6 +516,48 @@ check "no outputs from start: the verdict is red" jq -e '.conclusion == "failure
 c=$(fcase); o_plan='' o_level='' o_head='' o_check_id='' o_slug='' read_result=skipped; finish_job "$c"
 check "no outputs from start and no check: finish makes one, red" test "$(posts "$c" 'POST repos/o/r/check-runs')" = 1 -a "$rc" = 1 -a "$(check_json "$c" | jq -r .conclusion)" = failure
 
+# "Re-run failed jobs" on a red review reruns the last job alone. start's outputs and the reading job's
+# result are an earlier attempt's, so the attempt judges nothing and says how to rerun.
+c=$(fcase); printf '%s\n' "$one_finding" >"$c/list.json"; flow "$c"
+threads=$(posts "$c" 'POST repos/o/r/pulls/7/comments')
+a_run 41 completed failure "$bot" 'review verdict' "$(record_of "$c")" | on_commit "$c" abc123   # the head now holds the first attempt's record
+rm -rf "$c/review-result"; read_result=success; finish_job "$c" GITHUB_RUN_ATTEMPT=2
+want_rc "the last job rerun alone: finish says the review does not pass" "$c" "$rc" 1
+check "the last job rerun alone: the verdict says so" jq -e '.conclusion == "failure" and .output.title == "No review: only the last job was rerun"' <(check_json "$c")
+check "the last job rerun alone: the summary says to rerun every job" jq -e '.output.summary | test("Rerun the review with all its jobs")' <(check_json "$c")
+check "the last job rerun alone: the record keeps the finding" jq -e '.cause == "partial-rerun" and (.findings | map([.id, .state])) == [["f1", "open"]]' <(record_of "$c")
+check "the last job rerun alone: no finding is posted again" test "$(posts "$c" 'POST repos/o/r/pulls/7/comments')" = "$threads"
+check "the last job rerun alone: the log says what happened" grep -q 'only the last job was rerun' "$c/err"
+# A result that lies in the folder is an earlier attempt's too, and is not used.
+c=$(fcase); printf '%s\n' "$one_finding" >"$c/list.json"; flow "$c"
+a_run 41 completed failure "$bot" 'review verdict' "$(record_of "$c")" | on_commit "$c" abc123
+printf '%s\n' "$ok_result" >"$c/review-result/result.json"; read_result=success; finish_job "$c" GITHUB_RUN_ATTEMPT=2
+check "the last job rerun alone: an earlier attempt's result is not used" test "$rc" = 1 -a "$(record_of "$c" | jq -r '.cause + " " + .findings[0].state')" = 'partial-rerun open'
+# A rerun of every job is a run like any other.
+c=$(fcase); start_job "$c"; mkdir "$c/review-result"; printf '%s\n' "$ok_result" >"$c/review-result/result.json"; read_result=success
+finish_job "$c" REVIEW_START_ATTEMPT=3 GITHUB_RUN_ATTEMPT=3
+check "a rerun of every job: the result counts" test "$rc" = 0 -a "$(record_of "$c" | jq -r .cause)" = clean
+
+# The model token in the list: the reading job keeps the list out of the artifact, and the verdict says so.
+c=$(fcase); jq -c --arg t "$model_token" '.findings[0].text += " " + $t' <<<"$one_finding" >"$c/list.json"; flow "$c"
+want_rc "the model token in the list: finish says the review does not pass" "$c" "$rc" 1
+check "the model token in the list: the artifact holds no list" jq -e '.status == "refused" and .list == null' "$c/review-result/result.json"
+check_not "the model token in the list: the artifact does not hold the token" grep -qF "$model_token" "$c/review-result/result.json"
+check "the model token in the list: the verdict is red and says why" jq -e '.conclusion == "failure" and .output.title == "No review: a finding held what looks like a credential"' <(check_json "$c")
+check "the model token in the list: the summary is a whole sentence" jq -e '.output.summary | test("The reading job found the model token in the list") and (test(", in \\.") | not)' <(check_json "$c")
+check "the model token in the list: nothing is posted" nothing_posted "$c"
+
+# perl checks the model's text. Without it finish ends the check itself, so none is left in progress.
+c=$(fcase); start_job "$c"; read_result=skipped; mkdir "$c/noperl"
+IFS=: read -ra path_dirs <<<"$PATH"
+for d in "${path_dirs[@]}"; do [[ ! -d $d ]] || ln -s "$d"/* "$c/noperl/" 2>/dev/null || true; done
+rm -f "$c/noperl"/perl*
+finish_job "$c" PATH="$here/review-cases/bin:$c/noperl"
+want_rc "no perl on the runner: finish stops" "$c" "$rc" 2
+check "no perl on the runner: finish says so" grep -q 'perl is not installed' "$c/err"
+check "no perl on the runner: the check is completed as a failure" jq -e '.status == "completed" and .conclusion == "failure" and .output.title == "The review could not finish"' <(check_json "$c")
+check "no perl on the runner: nothing is posted" nothing_posted "$c"
+
 # A closed PR gets no check and no verdict.
 c=$(fcase); jq '.state = "closed"' "$c/pr.json" >"$c/pr2.json"; mv "$c/pr2.json" "$c/pr.json"; start_job "$c"
 want_rc "a closed PR: start stops" "$c" "$start_rc" 1
@@ -526,6 +575,9 @@ lines() { wc -l <"$1/log" | tr -d ' '; }
 c=$(fcase); start_job "$c"; read_result=skipped; before=$(lines "$c"); finish_job "$c" REVIEW_CHECK_ID='41; rm -rf x'
 want_rc "finish with a check id that is no number stops" "$c" "$rc" 2
 check "finish with a check id that is no number reads nothing" test "$(lines "$c")" = "$before"
+c=$(fcase); start_job "$c"; read_result=skipped; before=$(lines "$c"); finish_job "$c" REVIEW_START_ATTEMPT='1; rm -rf x'
+want_rc "finish with an attempt that is no number stops" "$c" "$rc" 2
+check "finish with an attempt that is no number reads nothing" test "$(lines "$c")" = "$before"
 c=$(fcase); start_job "$c"; read_result=skipped; before=$(lines "$c"); finish_job "$c" REVIEW_START_HEAD=
 want_rc "finish with a check id and no head stops" "$c" "$rc" 2
 check "finish with a check id and no head reads nothing" test "$(lines "$c")" = "$before"

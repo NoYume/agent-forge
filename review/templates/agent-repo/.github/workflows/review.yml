@@ -34,6 +34,11 @@ name: Review
 # A newer run never cancels one that has started, and with queue: max a waiting run is never dropped
 # either. Runs for one PR finish in order, so the last push is always the last one judged.
 #
+# A rerun has to rerun every job. "Re-run failed jobs" leaves the first job out, so the jobs after it
+# get its outputs from an earlier attempt. The first job hands on the attempt it ran in. When that is
+# not the attempt the run is in, the reading job calls no model and the last job writes a red verdict
+# that says to rerun all jobs.
+#
 # A rerun runs this file and the scripts of the run's first attempt, with the first attempt's event.
 # So the scripts read the PR's head from the API, and after main moves an open PR keeps the older
 # review until its next push. The gate reruns the review when the two disagree about the owner's
@@ -69,6 +74,7 @@ jobs:
       head: ${{ steps.start.outputs.head }}
       check_id: ${{ steps.start.outputs.check_id }}
       slug: ${{ steps.start.outputs.slug }}
+      attempt: ${{ github.run_attempt }}
     steps:
       # The default branch, and only the scripts. Nothing from the PR.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -105,7 +111,7 @@ jobs:
   read:
     name: "review: read"
     needs: start
-    if: needs.start.outputs.plan == 'review' || needs.start.outputs.plan == 'settle'
+    if: needs.start.outputs.attempt == github.run_attempt && (needs.start.outputs.plan == 'review' || needs.start.outputs.plan == 'settle')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: agent-model
@@ -245,6 +251,7 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           REVIEW_START_HEAD: ${{ needs.start.outputs.head }}
           REVIEW_CHECK_ID: ${{ needs.start.outputs.check_id }}
+          REVIEW_START_ATTEMPT: ${{ needs.start.outputs.attempt }}
           REVIEW_READ_RESULT: ${{ needs.read.result }}
           REVIEW_RESULT_DIR: ${{ runner.temp }}/review-result
           AGENT_REVIEW_MODE: ${{ vars.AGENT_REVIEW_MODE }}

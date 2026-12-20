@@ -289,7 +289,9 @@ if jq -e '.post.summary | type == "string"' "$tmp/outcome.json" >/dev/null; then
   sed -n '3,$p' "$tmp/body.md" >"$tmp/summary.md"
 else
   case $cause in
-    text-refused) printf "The review's list held what looks like a credential, in %s. Nothing from the list was posted. Rerun the review.\n" "$where" ;;
+    text-refused)
+      if [[ -n $where ]]; then printf "The review's list held what looks like a credential, in %s. Nothing from the list was posted. Rerun the review.\n" "$where"
+      else echo "The reading job found the model token in the list and kept the list out of its result. Nothing from the list was posted. Rerun the review."; fi ;;
     head-moved) echo "The PR's head changed while the review ran, so this run decides nothing. The run for the new head does." ;;
     *) printf '%s.\n' "$title" ;;
   esac >"$tmp/summary.md"

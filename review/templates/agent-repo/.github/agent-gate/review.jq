@@ -146,6 +146,7 @@ def title($cause; $rec; $f):
   elif $cause == "shared-head" then "No review: PR #\(($f.same_head // [])[0]) has the same head commit"
   else {"clean": "The review found nothing that blocks", "carried": "Nothing changed since the last review",
         "signed-off": "Signed off by the owner", "signed-off-no-review": "Signed off by the owner with no review",
+        "partial-rerun": "No review: only the last job was rerun",
         "model-failed": "No review: the model step failed", "model-timeout": "No review: the model step ran out of time",
         "rules-not-read": "No review: the reviewer did not read REVIEW.md", "bad-list": "No review: the findings could not be read",
         "text-refused": "No review: a finding held what looks like a credential", "head-moved": "A newer push replaced this run",
@@ -170,6 +171,7 @@ def lead($cause; $rec; $f):
   elif $cause == "open-findings" then title($cause; $rec; $f) + "."
   elif $cause == "signed-off" then "The owner signed this PR off."
   elif $cause == "signed-off-no-review" then "Signed off by the owner with no review."
+  elif $cause == "partial-rerun" then "No review ran: only the last job of the run was rerun, so it has no new result to judge. Rerun the review with all its jobs."
   elif $cause == "model-failed" then "No review ran: the model step failed. Rerun the review."
   elif $cause == "model-timeout" then "No review ran: the model step ran out of time. Rerun the review."
   elif $cause == "rules-not-read" then "No review ran: the reviewer did not read `REVIEW.md` from the default branch. Rerun the review."
@@ -181,7 +183,7 @@ def summary($cause; $f):
   | [.findings[] | select(.held == true and .state != "overridden")] as $held
   | (.notes.nits // []) as $nits | (.notes.pre_existing // []) as $pre
   | ["<!-- agent-review -->", lead($cause; $rec; $f)]
-    + (if (["model-failed", "model-timeout", "rules-not-read", "bad-list"] | index($cause)) != null and (.findings | length) > 0
+    + (if (["partial-rerun", "model-failed", "model-timeout", "rules-not-read", "bad-list"] | index($cause)) != null and (.findings | length) > 0
        then ["What follows is from the last review that ran."] else [] end)
     + (if (.notes.left_out // 0) > 0 then ["The review found \(.notes.left_out) more Important \(if .notes.left_out == 1 then "finding" else "findings" end) and left \(if .notes.left_out == 1 then "it" else "them" end) out. It posts at most 10 a review."] else [] end)
     + (if ($open | length) > 0 then ["Open, each in its own thread:\n\n" + ($open | map(finding_line) | listed(30))] else [] end)
@@ -237,6 +239,8 @@ def decide($f; $r):
     elif $plan == "signoff" then
       $rec | sign_off($f) | outcome("pass"; (if .signoff.no_review then "signed-off-no-review" else "signed-off" end); $f; true)
     elif $r.status == "refused" then $rec | outcome("fail"; "text-refused"; $f; false)
+    # An attempt that reran the last job alone has the first job's plan and no result of its own.
+    elif $r.status == "stale" then $rec | outcome("fail"; "partial-rerun"; $f; true)
     elif $r.status == "failed" then $rec | outcome("fail"; "model-failed"; $f; true)
     elif $r.status == "timeout" then $rec | outcome("fail"; "model-timeout"; $f; true)
     elif $r.status == "none" then
