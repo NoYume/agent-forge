@@ -286,12 +286,12 @@ if [[ $mode == update ]]; then
       echo "This PR moves the review to a run GitHub starts from $def. \`review.yml\` now runs on \`pull_request_target\`, so GitHub takes the file from $def, and the $APP_SLUG app writes the result as the check \`review verdict\`. Once this PR is in dev, no PR into dev gets a review until dev is merged into $def. This PR can't get the \`review\` check that the ruleset on dev requires: its own \`review.yml\` no longer runs on \`pull_request\`, and $def still has the older file. So for this one merge the owner takes that check off the ruleset, with auto-merge paused. Do these in order:"
       echo
       echo "1. Merge the other open PRs into dev first. One that stays open waits for step 7."
-      echo "2. Run \`agent-automerge pause\`. Every PR then waits for a sign-off, so none merges without a review while the check is off."
-      echo "3. On GitHub, open Settings > Rules > Rulesets > \"agent-pr: dev\" and remove \`review\` from the required checks."
+      echo "2. Run \`~/.claude/bin/agent-automerge pause\`. Every PR then waits for a sign-off, so none merges without a review while the check is off."
+      echo "3. On GitHub, open Settings > Rules > Rulesets > \"agent-pr: dev\". Under \"Require status checks to pass\", open \"Show additional settings\" and remove \`review\` from the list. Change no other rule."
       echo "4. Sign this PR off and merge it. A sign-off from before step 2 doesn't cover the pause, so sign after it."
       echo "5. Merge dev into $def."
       echo "6. Run agent-repo-setup in this repo. It puts \`review\` back in the ruleset, makes \`review verdict\` a required check on dev and deletes the repo-level \`$SECRET\` secret, which the review no longer reads."
-      echo "7. Run \`agent-automerge resume\`."
+      echo "7. Run \`~/.claude/bin/agent-automerge resume\`."
       echo
       echo "After step 6, an open PR has no \`review verdict\` until a review runs for it: push to it."
     fi
@@ -307,10 +307,10 @@ if [[ $mode == update ]]; then
       if (( renames && adds_verdict )); then echo "$verdict_note"; echo; fi
       if (( renames )); then echo "$rename_note Do these in order:"; else echo "$verdict_note Do these in order:"; fi
       echo
-      echo "1. Run \`agent-automerge pause\`."
+      echo "1. Run \`~/.claude/bin/agent-automerge pause\`."
       echo "2. Merge dev into $def."
       echo "3. Run agent-repo-setup in this repo."
-      echo "4. Run \`agent-automerge resume\`."
+      echo "4. Run \`~/.claude/bin/agent-automerge resume\`."
       echo
       echo "After step 3, an open PR has no check under the new name until its gate runs on a new event: push to it or edit its description. A re-run may not report the new name: GitHub re-runs a workflow at the commit of the original run."
     fi

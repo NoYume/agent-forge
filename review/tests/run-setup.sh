@@ -787,7 +787,7 @@ done
 # --- --update into the per-base name: the body gives the rollout order, named for the default branch.
 rename_heading='## Rollout: pause, merge, set up, resume'
 rename_text() { printf '%s' 'This PR renames the risk-gate check after the PR'"'"'s base branch: `risk-gate (dev)`, `risk-gate ('"$1"')`. The rulesets require the old name until agent-repo-setup runs again. In between, an open PR that already passed keeps its green check whatever happens to it. Do these in order:'; }
-rename_steps() { printf '%s\n' '1. Run `agent-automerge pause`.' "2. Merge dev into $1." '3. Run agent-repo-setup in this repo.' '4. Run `agent-automerge resume`.'; }
+rename_steps() { printf '%s\n' '1. Run `~/.claude/bin/agent-automerge pause`.' "2. Merge dev into $1." '3. Run agent-repo-setup in this repo.' '4. Run `~/.claude/bin/agent-automerge resume`.'; }
 rename_after='After step 3, an open PR has no check under the new name until its gate runs on a new event: push to it or edit its description. A re-run may not report the new name: GitHub re-runs a workflow at the commit of the original run.'
 rename_has() { # rename_has <body> <default branch>: the section's text, steps and closing line, in order
   section "$1" 'Rollout: pause, merge, set up, resume' >"$c/rollout"
@@ -1326,10 +1326,10 @@ section "$c/body.create" 'Rollout: merge this last, then release' >"$c/rollout"
 check "the review's rollout: no PR into dev is reviewed until dev reaches main" grep -qF 'no PR into dev gets a review until dev is merged into main' "$c/rollout"
 check "the review's rollout: seven steps, in order" test "$(grep -E '^[0-9]\. ' "$c/rollout" | cut -c1-2 | paste -sd' ' -)" = '1. 2. 3. 4. 5. 6. 7.'
 check "the review's rollout: says this PR can't get the required review check" grep -qF 'This PR can'"'"'t get the `review` check that the ruleset on dev requires' "$c/rollout"
-check "the review's rollout: the pause comes before the ruleset change and the merge" bash -c 'grep -q "^2\. Run \`agent-automerge pause\`\." "$1" && grep -q "^3\. .*\"agent-pr: dev\" and remove \`review\` from the required checks\.$" "$1" && grep -q "^4\. Sign this PR off and merge it\." "$1"' _ "$c/rollout"
+check "the review's rollout: the pause comes before the ruleset change and the merge" bash -c 'grep -q "^2\. Run \`~/.claude/bin/agent-automerge pause\`\." "$1" && grep -q "^3\. .*\"agent-pr: dev\"\. Under \"Require status checks to pass\", open \"Show additional settings\" and remove \`review\` from the list\. Change no other rule\.$" "$1" && grep -q "^4\. Sign this PR off and merge it\." "$1"' _ "$c/rollout"
 check "the review's rollout: setup runs after dev reaches main" bash -c 'grep -qxF "5. Merge dev into main." "$1" && grep -q "^6. Run agent-repo-setup in this repo" "$1"' _ "$c/rollout"
 check "the review's rollout: setup puts the review check back" grep -q '^6\. .*It puts `review` back in the ruleset' "$c/rollout"
-check "the review's rollout: resume is the last step" grep -qxF '7. Run `agent-automerge resume`.' "$c/rollout"
+check "the review's rollout: resume is the last step" grep -qxF '7. Run `~/.claude/bin/agent-automerge resume`.' "$c/rollout"
 check "the review's rollout comes before Verification" bash -c 'awk -v a="$2" -v b="## Verification" "\$0 == a {x = NR} \$0 == b {y = NR} END {exit !(x && y && x < y)}" "$1"' _ "$c/body.create" "$review_rollout"
 check_not "the review's rollout: no pause section" grep -q 'skips this PR' "$c/body.create"
 new_repo current

@@ -295,6 +295,25 @@ Five things in the runs are worth knowing before `enforce`:
 
 One sign-off case did not run on GitHub: a sign-off the gate drops, after which the findings it covered block again. It needs the owner to take the sign-off back. The flow tests cover it.
 
+## 8. The rollout in agent-forge
+
+On 2026-12-20 the three-job review reached agent-forge's `main` through two PRs. The first, 48, added the scripts and merged the ordinary way: the older review ran on it and found nothing, and the owner signed it off. The second, 49, replaced `review.yml`. All times are UTC.
+
+| Step | What happened |
+| --- | --- |
+| PR 49 opened | Two runs started for it: CI (50673924015, green) and the gate (50673924057, red, "This PR waits for your sign-off"). No review run started. The PR's own `review.yml` has no `pull_request` run, and `main` still had the older file, so the required `review` check never reported and GitHub showed the PR as blocked. |
+| The owner paused auto-merge | All three gated repos went to `AGENT_AUTOMERGE=off`. The pause reran PR 49's gate (attempt 2), which stayed red and added "Auto-merge is paused." to its comment. This was the first run of `agent-automerge pause` against GitHub. |
+| The owner signed PR 49 off | Gate run 50675584251 is green: "You signed off on this PR, so it can merge", with the pause among the flags the sign-off covers. |
+| The owner took `review` off the ruleset "agent-pr: dev" | The ruleset then required `risk-gate (dev)`, `risk-gate verdict (dev)` and `check`. GitHub showed PR 49 as clean, and it merged at 20:33. |
+| `dev` merged into `main` | PR 50, at 20:44. |
+| `agent-repo-setup --check` | It listed three gaps: the repo-level `CLAUDE_CODE_OAUTH_TOKEN` secret, a ruleset on `dev` that "requires other checks or check sources than agent-repo-setup sets", and no `review verdict` from the app on the newest PR into `dev`. |
+| `agent-repo-setup` | It reported the repo set up. The ruleset on `dev` requires `review`, `risk-gate (dev)` and `check` from GitHub Actions (app 15368), and `review verdict` and `risk-gate verdict (dev)` from `code-review-penguin` (app 6294574). The repo has no secret of its own left. `agent-model` holds the model token, and `agent-verdict` holds the token and the app's key. A second `--check` lists only the missing `review verdict` on the newest PR into `dev`, which no review has run for. |
+
+Two of the rollout's steps were written too loosely, and both cost time:
+
+- `agent-automerge` is not on the `PATH`. The command is `~/.claude/bin/agent-automerge`.
+- The step "remove `review` from the required checks" did not say where that list is. On the ruleset's page it is under "Require status checks to pass", behind "Show additional settings". The box "Require a pull request before merging" under "Peer review" is another rule. It was off in the saved ruleset from 20:24 to 20:33, and nothing was pushed to `dev` in that time: the branch's next commits are PR 49's, at 20:33.
+
 ## Not tested
 
 - The review's helpers. The `Task` tool was offered in one run and never called, and the passing tool list has none.
