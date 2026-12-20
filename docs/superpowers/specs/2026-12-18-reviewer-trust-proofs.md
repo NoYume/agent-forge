@@ -267,7 +267,7 @@ One thing differs from the plan's step. The PR's base was `main`, not `dev`: the
 
 ## 7. The three-job review, end to end
 
-On 2026-12-20 the scratch repo's `main` got the review as plan 3 builds it: `review.yml` with its three jobs, the scripts in `.github/agent-gate/` and the gate's rerun step (commit `149871f`). `AGENT_REVIEW_MODE` is not set there, so the review ran in `observe`. Five cases ran on PRs into `dev`. PR 13 changes one README line. PR 10 is the canary from section 6.
+On 2026-12-20 the scratch repo's `main` got the review as plan 3 builds it: `review.yml` with its three jobs, the scripts in `.github/agent-gate/` and the gate's rerun step (commit `149871f`). `AGENT_REVIEW_MODE` is not set there, so the review ran in `observe`. Five cases ran on PRs into `dev`. A sixth ran after commit `4cd7bb8` brought the verdict for a rerun that leaves the start job out. PR 13 changes one README line. PR 10 is the canary from section 6.
 
 | Case | Run | Result |
 | --- | --- | --- |
@@ -276,6 +276,7 @@ On 2026-12-20 the scratch repo's `main` got the review as plan 3 builds it: `rev
 | A push that fixes findings | 50633209199 | Passed. The push fixed the script and removed the symlink. Both findings are `fixed` in the record, the app answered in each thread, and `github-actions[bot]` resolved both. The verdict stays red for the three findings the push left open. |
 | A reply with no push, then a rerun | 50633209199, attempt 2 | Passed. The run was a settle run: the review step was skipped and only the second call ran. The reviewer kept the finding the author answered, and withdrew another. The withdrawal put `needs-review` on the PR. |
 | A run cancelled while `review: read` ran | 50633706238 | Passed. The reading job ended cancelled, the last job still ran, and the verdict is red: "No review: the model step failed", cause `model-failed`. A rerun of the same run (attempt 2) reviewed the PR and turned the verdict green. |
+| A rerun of the last job alone | 50640154651, attempts 1 to 3 | Passed. Attempt 1 ran every job after PR 13 was reopened: green, "Nothing changed since the last review". Attempt 2 reran only the job `review`. `review: start` kept its outputs from attempt 1, the reading job was skipped, and the verdict is red: "No review: only the last job was rerun", cause `partial-rerun`. Attempt 3 reran every job and the verdict is green again. No attempt called the model. |
 
 The runs also settled three things the tests can't show:
 
