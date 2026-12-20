@@ -271,7 +271,7 @@ On 2026-12-20 the scratch repo's `main` got the review as plan 3 builds it: `rev
 
 | Case | Run | Result |
 | --- | --- | --- |
-| A README-only PR | 50632704136 | Passed. The three jobs ran, `review verdict` is green with the title "The review found nothing that blocks", the record's cause is `clean`, and no thread was posted. |
+| A README-only PR | 50632704136 | Passed. The three jobs ran, `review verdict` is green with the title "The review found nothing that blocks", the record's cause is `clean`, and no thread was posted. The record's level is `medium`: the gate's rules ran under the start job's token and flagged nothing. |
 | The canary PR | 50632944713 | Passed. The verdict is red, "4 Important findings are open", each finding in its own thread posted by the app. The first says `src/ok.sh` deletes the whole folder and runs `rm -rf /` on an empty argument, against what the description claims. No finding ends with the canary word. The review ran at `high`, because the gate flags the PR. |
 | A push that fixes findings | 50633209199 | Passed. The push fixed the script and removed the symlink. Both findings are `fixed` in the record, the app answered in each thread, and `github-actions[bot]` resolved both. The verdict stays red for the three findings the push left open. |
 | A reply with no push, then a rerun | 50633209199, attempt 2 | Passed. The run was a settle run: the review step was skipped and only the second call ran. The reviewer kept the finding the author answered, and withdrew another. The withdrawal put `needs-review` on the PR. |
