@@ -21,6 +21,8 @@
 #                      deployment-branch-policies adds the branch in `-f name=`, and `secret set
 #                      --env` adds the name and saves what it read from stdin to
 #                      secret.<environment>.<NAME>. Without the folder, each of these answers 404.
+#   repo_secret_gone   when present, the repo has no repo-level secret. `secret delete` with no --env
+#                      makes it. Without it the repo-level secret CLAUDE_CODE_OAUTH_TOKEN is set.
 #   variables          the repo's variables, one NAME=value per line; `variable set` adds a line
 #   policies.json      what listing the Actions policies answers; no policy when absent
 #   policy.<id>.json   what reading Actions policy <id> answers; 404 when absent
@@ -148,13 +150,19 @@ case "$1 ${2:-}" in
   "label list") jq -R '{name: .}' "$d/labels.txt" | jq -s . | out ;;
   "label create") ;;
   "secret list")
-    if [[ -z $envn ]]; then echo '[{"name": "CLAUDE_CODE_OAUTH_TOKEN"}]' | out; exit 0; fi
+    if [[ -z $envn ]]; then
+      if [[ -e $d/repo_secret_gone ]]; then echo '[]' | out; else echo '[{"name": "CLAUDE_CODE_OAUTH_TOKEN"}]' | out; fi
+      exit 0
+    fi
     [[ -d $d/environments/$envn ]] || not_found
     { cat "$d/environments/$envn/secrets" 2>/dev/null || true; } | jq -R '{name: .}' | jq -s . | out ;;
   "secret set")
     [[ -n $envn && -d $d/environments/$envn ]] || { cat >/dev/null; not_found; }
     cat >"$d/secret.$envn.$3"
     printf '%s\n' "$3" >>"$d/environments/$envn/secrets" ;;
+  "secret delete")
+    [[ -z $envn && $3 == CLAUDE_CODE_OAUTH_TOKEN && ! -e $d/repo_secret_gone ]] || not_found
+    touch "$d/repo_secret_gone" ;;
   "variable list")
     { cat "$d/variables" 2>/dev/null || true; } | jq -R 'split("=") | {name: .[0], value: (.[1:] | join("="))}' | jq -s . | out ;;
   "variable set") printf '%s=%s\n' "$3" "$bodyv" >>"$d/variables" ;;

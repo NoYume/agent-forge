@@ -164,7 +164,9 @@ if [[ $mode == session ]]; then
   exit 0
 fi
 
-setup_files() { template_files; echo .github/risk-paths; }  # what a setup run installs
+# What a setup run installs. It keeps a file the repo already has, so a repo's own risk-paths and
+# REVIEW.md are never replaced.
+setup_files() { template_files; echo .github/risk-paths; echo REVIEW.md; }
 
 install_templates() { # <dir>: copy workflow and gate templates in, keeping files that already exist
   local d=$1 f
@@ -267,9 +269,20 @@ if [[ $mode == update ]]; then
       # shellcheck disable=SC2086  # paths have no spaces
       echo; kept_list $edited
     fi
-    if grep -qx '.github/workflows/review.yml' <<<"$changed"; then
-      printf '\n## Reviews pause until this reaches main\n\n'
-      echo "This PR changes .github/workflows/review.yml. The review action only runs when that file matches the copy on main, so it skips this PR and every later PR into dev, without a red check, until dev is merged into main. Merge dev into main right after this PR."
+    # The trusted review runs on pull_request_target, which GitHub takes from the default branch. The
+    # update that brings it leaves dev with no review at all until dev reaches the default branch.
+    on_target() { grep -qE '^[[:space:]]*pull_request_target:'; }
+    if ! git show origin/dev:.github/workflows/review.yml 2>/dev/null | on_target && on_target <"$TEMPLATES/.github/workflows/review.yml"; then
+      def=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null); def=${def#origin/}; def=${def:-main}
+      printf '\n## Rollout: merge this last, then release\n\n'
+      echo "This PR moves the review to a run GitHub starts from $def. \`review.yml\` now runs on \`pull_request_target\`, so GitHub takes the file from $def, and the $APP_SLUG app writes the result as the check \`review verdict\`. Once this PR is in dev, no PR into dev gets a review until dev is merged into $def, so none can merge. Do these in order:"
+      echo
+      echo "1. Merge the other open PRs into dev first. One that stays open waits for step 4."
+      echo "2. Merge this PR."
+      echo "3. Merge dev into $def."
+      echo "4. Run agent-repo-setup in this repo. It makes \`review verdict\` a required check on dev and deletes the repo-level \`$SECRET\` secret, which the review no longer reads."
+      echo
+      echo "After step 4, an open PR has no \`review verdict\` until a review runs for it: push to it."
     fi
     dev_gate=$(git show origin/dev:.github/workflows/risk-gate.yml 2>/dev/null)
     renames=0 adds_verdict=0
@@ -458,18 +471,38 @@ for e in agent-model agent-verdict; do
   sealed+="$e "
 done
 
+# The default branch's review.yml says which review GitHub runs. The trusted one has a job in the
+# agent-verdict environment, where the app writes the check "review verdict". Three things below wait
+# for it: requiring that check on dev, deleting the repo-level token, and the review's place in a
+# public repo's Actions policy. A repo whose default branch still has the older review is left as it
+# is. When the file can't be read it is neither, and those three and the rulesets are left alone.
+review_read=1
+if ! review_wf=$(gh api -H 'Accept: application/vnd.github.raw' "repos/$repo/contents/.github/workflows/review.yml?ref=$def" 2>&1); then
+  [[ $review_wf == *'HTTP 404'* ]] || { review_read=0; unread "the review workflow on $def"; }
+  review_wf=''
+fi
+review_trusted() { grep -qF 'environment: agent-verdict' <<<"$review_wf"; }
+
 # Public repos block pull_request_target unless an Actions policy allows it (GitHub, since
-# 2026-12-02). Allow it for the risk gate, and for the digest once the default branch's digest.yml
-# runs on that event: they read PR metadata and never run PR code. A policy lists the only events its
-# workflows may run on, so a digest that still runs on pull_request stays out of it. A policy of this
-# name that covers other files is replaced, so there is never a second one.
+# 2026-12-02). Allow it for the risk gate, for the digest once the default branch's digest.yml runs on
+# that event, and for the review once it is the trusted one: they read PR metadata and never run PR
+# code. A policy lists the only events its workflows may run on, so a digest or a review that still
+# runs on pull_request stays out of it. A policy of this name that covers other files is replaced, so
+# there is never a second one.
 POLICY_NAME="agent-pr: allow risk-gate pull_request_target"
-if [[ $(gh api "repos/$repo" --jq .visibility) == public ]]; then
-  policy_files='[".github/workflows/risk-gate.yml"]' policy_for='the risk gate'
+if (( review_read )) && [[ $(gh api "repos/$repo" --jq .visibility) == public ]]; then
+  policy_paths=(.github/workflows/risk-gate.yml) policy_names=('the risk gate')
   if gh api -H 'Accept: application/vnd.github.raw' "repos/$repo/contents/.github/workflows/digest.yml?ref=$def" 2>/dev/null |
       grep -cE '^[[:space:]]*pull_request_target:' >/dev/null; then
-    policy_files='[".github/workflows/risk-gate.yml", ".github/workflows/digest.yml"]' policy_for='the risk gate and the digest'
+    policy_paths+=(.github/workflows/digest.yml); policy_names+=('the digest')
   fi
+  if review_trusted; then policy_paths+=(.github/workflows/review.yml); policy_names+=('the review'); fi
+  policy_files=$(printf '%s\n' "${policy_paths[@]}" | jq -R . | jq -cs .)
+  case ${#policy_names[@]} in
+    1) policy_for=${policy_names[0]} ;;
+    2) policy_for="${policy_names[0]} and ${policy_names[1]}" ;;
+    *) policy_for="${policy_names[0]}, ${policy_names[1]} and ${policy_names[2]}" ;;
+  esac
   policy=$(jq -n --arg n "$POLICY_NAME" --argjson files "$policy_files" '{name: $n, enforcement: "active",
     conditions: {workflow_path: {include: $files, exclude: []}},
     rules: [{type: "restrict_action_events", parameters: {allowed_events: ["pull_request_target"]}}]}')
@@ -495,9 +528,12 @@ if [[ $(gh api "repos/$repo" --jq .visibility) == public ]]; then
   fi
 fi
 
-# Reviewer token, piped from the Keychain so it never prints.
+# Reviewer token, piped from the Keychain so it never prints. The older review reads it as a
+# repo-level secret, so a repo gets one until its default branch has the trusted review.
 need_token=0   # 1 when a secret needs the token and the Keychain doesn't have it
-if ! gh secret list -R "$repo" --json name --jq '.[].name' 2>/dev/null | grep -qx "$SECRET"; then
+repo_token=0   # 1 when the repo-level secret is there
+gh secret list -R "$repo" --json name --jq '.[].name' 2>/dev/null | grep -qx "$SECRET" && repo_token=1
+if (( ! repo_token && review_read )) && ! review_trusted; then
   todo+=("$SECRET secret")
   if fix; then
     if security find-generic-password -a "$USER" -s "$KEYCHAIN_SERVICE" >/dev/null 2>&1; then
@@ -509,7 +545,7 @@ fi
 
 # The same token in both environments, and the app's key in agent-verdict only: the job that calls the
 # model never holds the key. Each is piped from the Keychain so it never prints, and only into a sealed
-# environment. The repo-level token above stays until the review workflow reads the environment's.
+# environment.
 env_lacks() { ! grep -qxF "$2" <<<"$(gh secret list --env "$1" -R "$repo" --json name --jq '.[].name' 2>/dev/null)"; }   # <environment> <secret>
 in_keychain() { security find-generic-password -a "$USER" -s "$1" >/dev/null 2>&1; }
 # hands_over <service>: a locked Keychain knows an item and refuses its value. gh would then store
@@ -543,6 +579,14 @@ if env_lacks agent-verdict "$APP_SECRET"; then
     elif ! security find-generic-password -a "$USER" -s "$APP_KEYCHAIN_SERVICE" -w | base64 -d | gh secret set "$APP_SECRET" --env agent-verdict -R "$repo"; then
       waiting+=("$APP_SECRET secret in agent-verdict (see the error above)")
     fi
+  fi
+fi
+# The trusted review reads the token from its environment, so the repo-level one goes: a workflow on
+# any branch can read a repo-level secret. It goes only once both environments hold the token.
+if review_trusted && (( repo_token )); then
+  todo+=("removal of the repo-level $SECRET secret")
+  if fix && ! env_lacks agent-model "$SECRET" && ! env_lacks agent-verdict "$SECRET"; then
+    run gh secret delete "$SECRET" -R "$repo" || waiting+=("Couldn't delete the repo-level $SECRET secret (see the error above). Run agent-repo-setup again.")
   fi
 fi
 # The app's client id is public, so it is a variable. The gate's job hands it to the token action.
@@ -599,8 +643,9 @@ if on_branch "$def"; then
 fi
 
 # Rulesets. Required checks: review and risk-gate, plus every CI job that runs on PRs, each tied to
-# GitHub Actions, and the gate's verdict tied to the app once the default branch's gate writes it. A
-# required check with no source passes on a check of that name from anyone.
+# GitHub Actions. The gate's verdict and the review's verdict are tied to the app, each once the
+# default branch's workflow writes it. A required check with no source passes on a check of that name
+# from anyone.
 dev_ruleset_new=0   # 1 when this run creates the dev ruleset
 if on_branch "$def" && on_branch dev; then
   ci_checks=$(gh api "repos/$repo/contents/.github/workflows?ref=$def" --jq '.[].name' 2>/dev/null |
@@ -634,7 +679,8 @@ if on_branch "$def" && on_branch dev; then
       jq -R 'split("\t") | {context: .[1], integration_id: (.[0] | tonumber)}' | jq -s .
   }
   sources='.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | "\(.context)\t\(.integration_id)"'
-  dev_rules=$(jq -n --argjson checks "$(checks_json "$ACTIONS_APP_ID" review "$ACTIONS_APP_ID" "$gate_dev" "$APP_ID" "$verdict_dev")" '{
+  review_verdict=''; ! review_trusted || review_verdict='review verdict'
+  dev_rules=$(jq -n --argjson checks "$(checks_json "$ACTIONS_APP_ID" review "$APP_ID" "$review_verdict" "$ACTIONS_APP_ID" "$gate_dev" "$APP_ID" "$verdict_dev")" '{
     name: "agent-pr: dev", target: "branch", enforcement: "active", bypass_actors: [],
     conditions: {ref_name: {include: ["refs/heads/dev"], exclude: []}},
     rules: [{type: "deletion"}, {type: "non_fast_forward"}, {type: "required_linear_history"},
@@ -654,7 +700,7 @@ if on_branch "$def" && on_branch dev; then
   existing=$(gh api "repos/$repo/rulesets" --jq '.[] | "\(.id)\t\(.name)"' 2>/dev/null)
   app_refused=0   # 1 once a ruleset was refused over the app's id, so the install step is listed once
   for body in "$dev_rules" "$def_rules"; do
-    [[ -n $gate_dev ]] || break   # the gate workflow wasn't read: change no ruleset
+    [[ -n $gate_dev ]] && (( review_read )) || break   # the gate or the review workflow wasn't read: change no ruleset
     name=$(jq -r .name <<<"$body")
     id=$(awk -F'\t' -v n="$name" '$2 == n {print $1}' <<<"$existing")
     if [[ -z $id ]]; then
@@ -696,15 +742,18 @@ if on_branch "$def" && on_branch dev; then
   [[ -n $ci_checks ]] && say "Required CI checks: $(echo $ci_checks)"
 
   # A user's token can't list the app's installations, and a repo without the app gets no verdict.
-  # So --check looks for a check from the app on the newest PR into dev.
+  # So --check looks for a check from the app on the newest PR into dev, and for the review's verdict
+  # among them once the default branch has the trusted review.
   if [[ $mode == check && -n $verdict_dev ]]; then
     if ! newest=$(gh api "repos/$repo/pulls?base=dev&state=all&per_page=1" --jq '.[0].head.sha // empty' 2>/dev/null); then
       todo+=("the newest PR into dev not read")
     elif [[ -n $newest ]]; then
-      if ! from_app=$(gh api "repos/$repo/commits/$newest/check-runs?filter=all&per_page=100" --jq "[.check_runs[] | select(.app.id == $APP_ID)] | length" 2>/dev/null); then
+      if ! from_app=$(gh api "repos/$repo/commits/$newest/check-runs?filter=all&per_page=100" --jq "[.check_runs[] | select(.app.id == $APP_ID) | .name] | unique | .[]" 2>/dev/null); then
         todo+=("the app's checks on the newest PR into dev not read")
-      elif [[ $from_app == 0 ]]; then
+      elif [[ -z $from_app ]]; then
         todo+=("no verdict from $APP_SLUG on the newest PR into dev: the app may not be installed here, or no trusted run has fired")
+      elif review_trusted && ! grep -qxF 'review verdict' <<<"$from_app"; then
+        todo+=("no review verdict from $APP_SLUG on the newest PR into dev")
       fi
     fi
   fi
