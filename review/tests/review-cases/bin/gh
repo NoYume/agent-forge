@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# A stand-in for gh in the review tests. It answers the calls only the review makes, for PR 7 of o/r,
+# and hands every other call to the gate tests' stub (apply-cases/bin/gh), which reads the same
+# $STUB_DIR and writes the same log. So $STUB_FAIL and $STUB_NOT_FOUND work here as they do there.
+#   the PR's review comments          review-comments.json (or [])
+#   a GraphQL query for reviewThreads threads.json (or no thread)
+#   the default branch's ref          {"object": {"sha": "d0d0d0"}}, or ref.json
+#   REVIEW.md on any commit           the text "rules", or HTTP 404 when no-review-md exists
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+other=$here/../../apply-cases/bin/gh
+args=("$@")
+[[ ${1:-} == api ]] || exec "$other" "$@"
+shift
+method=GET endpoint='' query=''
+while (( $# )); do
+  case $1 in
+    -X|--method) method=$2; shift ;;
+    -f|-F|--field|--raw-field) [[ $2 != query=* ]] || query=${2#query=}; shift ;;
+    -H|--header|--jq|-q|--input) shift ;;
+    -*) ;;
+    *) endpoint=$1 ;;
+  esac
+  shift
+done
+case "$method $endpoint" in
+  "GET repos/o/r/pulls/7/comments"*|"GET repos/o/r/git/ref/heads/"*|"GET repos/o/r/contents/REVIEW.md?ref="*) ;;
+  "GET graphql") [[ $query == *reviewThreads* ]] || exec "$other" "${args[@]}" ;;
+  *) exec "$other" "${args[@]}" ;;
+esac
+printf '%s %s\n' "$method" "$endpoint" >>"$STUB_DIR/log"
+if [[ "$method $endpoint" == "${STUB_FAIL:-}" ]]; then
+  echo "gh: Server Error (HTTP 500)" >&2; exit 1
+fi
+if [[ "$method $endpoint" == "${STUB_NOT_FOUND:-}" ]]; then
+  echo "gh: Not Found (HTTP 404)" >&2; exit 1
+fi
+case "$method $endpoint" in
+  "GET repos/o/r/pulls/7/comments"*)
+    if [[ -f $STUB_DIR/review-comments.json ]]; then cat "$STUB_DIR/review-comments.json"; else echo '[]'; fi ;;
+  "GET repos/o/r/git/ref/heads/"*)
+    if [[ -f $STUB_DIR/ref.json ]]; then cat "$STUB_DIR/ref.json"; else echo '{"object": {"sha": "d0d0d0"}}'; fi ;;
+  "GET repos/o/r/contents/REVIEW.md?ref="*)
+    if [[ -e $STUB_DIR/no-review-md ]]; then echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi
+    echo rules ;;
+  "GET graphql")
+    if [[ -f $STUB_DIR/threads.json ]]; then cat "$STUB_DIR/threads.json"
+    else echo '{"data": {"repository": {"pullRequest": {"reviewThreads": {"pageInfo": {"hasNextPage": false, "endCursor": null}, "nodes": []}}}}}'; fi ;;
+esac
