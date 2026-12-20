@@ -1056,6 +1056,8 @@ check "classifier prompt: the second question sits between the first answer and 
 # With the digest on the app's checks, nothing reads a comment an older gate wrote as github-actions[bot].
 check_not "common.jq keeps no form for a comment by github-actions[bot]" grep -qE 'github-actions|^def (marker|by_bot|gate_comments|digest_comments):' "$gdir/common.jq"
 check "common.jq keeps the forms that take the app's slug" bash -c 'for f in by_bot gate_comments digest_comments; do grep -q "^def $f(\$slug):" "$1" || exit 1; done' _ "$gdir/common.jq"
+# The path and fingerprint rules are in common.jq, so the review matches paths and files as the gate does.
+check "common.jq has the fingerprint rule" bash -c '[[ $(jq -cn -L "$1" "include \"common\"; {sha:\"a\",status:\"added\",mode:\"120000\",previous_path:null} | fingerprint") == "\"a added:120000 -\"" ]]' _ "$gdir"
 check "the schema requires lasting" jq -e '.required == ["answer", "lasting", "reason"]' "$gdir/classify-schema.json"
 check "classifier schema: lasting is yes, no or unsure" jq -e '.properties.lasting == {enum: ["yes", "no", "unsure"]}' "$gdir/classify-schema.json"
 check "classifier schema: nothing but the three fields" jq -e '.additionalProperties == false and (.properties | keys) == ["answer", "lasting", "reason"]' "$gdir/classify-schema.json"
