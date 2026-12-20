@@ -648,6 +648,13 @@ seed_state() {
     '{total_count: 1, check_runs: [{id: $id, name: $n, status: "completed", conclusion: "success", app: {slug: $s}, output: {title: "t", summary: "s", text: $t}}]}' >"$1/checks/$2.json"
 }
 checks_url='GET repos/o/r/commits/abc123/check-runs?check_name=risk-gate%20verdict%20%28dev%29&filter=all&per_page=100'
+other_url='GET repos/o/r/commits/abc123/check-runs?check_name=risk-gate%20verdict%20%28main%29&filter=all&per_page=100'
+# seed_verdict <case> <name> <conclusion> [<app slug> [<id>]]: the stub's head carries one completed check of that name.
+seed_verdict() {
+  mkdir -p "$1/checks"
+  jq -n --arg n "$2" --arg c "$3" --arg s "${4:-$bot}" --argjson id "${5:-30}" \
+    '{total_count: 1, check_runs: [{id: $id, name: $n, status: "completed", conclusion: $c, app: {slug: $s}, output: {title: "t", summary: "s", text: null}}]}' >"$1/checks/abc123.json"
+}
 # Every line of the file after the first has an even number of backticks.
 even_ticks() { sed -n '2,$p' "$1" | awk '{ if (gsub(/`/, "&") % 2) bad = 1 } END { exit bad }'; }
 bot_comment() { # bot_comment <id> <login> <body file>
@@ -1597,7 +1604,7 @@ run_gather "$c" o/r 7
 check "walk: the record on an earlier commit of the PR" jq -e --argjson r "$rec_new" '.signoff == $r' "$c/out"
 check "walk: gather says where the state was" grep -qx 'gather: earlier state found on ccc333' "$c/err"
 
-# --- apply: the labels first, then the comment, then the two checks, then the exit status.
+# --- apply: the labels first, then the comment, then the checks, then the exit status.
 export PR_HEAD_SHA=abc123
 lbl() { jq -n '[{name: "approved"}, {name: "awaiting-owner"}]'; }
 # want_state <outcome file> [<head>]: the state apply must store for it, on the stub's PR.
@@ -1637,26 +1644,24 @@ run_apply "$c" o/r 7 "$fx/outcome-dropped.json"
 want_rc "apply: a flagged outcome" "$c" 1
 printf '%s\n' 'GET repos/o/r/issues/7/labels' 'DELETE repos/o/r/issues/7/labels/approved' 'POST repos/o/r/issues/7/labels' \
   'GET repos/o/r/issues/7/comments' 'POST repos/o/r/issues/7/comments' \
-  'POST repos/o/r/check-runs' 'GET repos/o/r/check-runs/41' 'POST repos/o/r/check-runs' 'GET repos/o/r/check-runs/42' >"$c/want-log"
+  "$other_url" 'POST repos/o/r/check-runs' 'GET repos/o/r/check-runs/41' >"$c/want-log"
 check "apply writes the verdict last" diff "$c/want-log" "$c/log"
-check "apply writes both names: the other base's is failed and says why" \
-  jq -e '.name == "risk-gate verdict (main)" and .status == "completed" and .conclusion == "failure" and .head_sha == "abc123"
-         and .output.title == "This PR targets dev" and (.output | has("text") | not)' "$c/check.41.json"
-check "apply writes both names: this base's holds the verdict" \
-  jq -e --arg n "$vname" '.name == $n and .status == "completed" and .conclusion == "failure" and .head_sha == "abc123"' "$c/check.42.json"
+check "apply writes one check when nothing stands under the other base's name" test "$(ls "$c"/check.*.json | wc -l | tr -d ' ')" -eq 1
+check "apply: that check holds the verdict under this base's name" \
+  jq -e --arg n "$vname" '.name == $n and .status == "completed" and .conclusion == "failure" and .head_sha == "abc123"' "$c/check.41.json"
 check "the state holds what the marker held" jq -e --argjson w "$(want_state "$fx/outcome-dropped.json")" '. == $w' <(state_of "$c")
-check "the state is one line, with no line break at its end" jq -e '.output.text | contains("\n") | not' "$c/check.42.json"
+check "the state is one line, with no line break at its end" jq -e '.output.text | contains("\n") | not' "$c/check.41.json"
 check "apply: the label add sent awaiting-owner" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
 comment_of "$c"
 check "the comment's first line holds no data" has_marker_line "$c/comment.md"
-check "apply: the check's summary is the comment's text" test "$(jq -r '.output.summary' "$c/check.42.json")" = "$(tail -n +3 "$c/comment.md")"
-check "apply: the check's title says the PR waits for a new sign-off" jq -e '.output.title == "This PR waits for a new sign-off"' "$c/check.42.json"
-# The stub logs each call with the checksum of its token. Three label calls, and six others.
+check "apply: the check's summary is the comment's text" test "$(jq -r '.output.summary' "$c/check.41.json")" = "$(tail -n +3 "$c/comment.md")"
+check "apply: the check's title says the PR waits for a new sign-off" jq -e '.output.title == "This PR waits for a new sign-off"' "$c/check.41.json"
+# The stub logs each call with the checksum of its token. Three label calls, and five others.
 tok_id() { printf '%s' "$1" | cksum | cut -d' ' -f1; }
 check "labels go out with the label token" bash -c '
   l=$(grep " repos/o/r/issues/7/labels" "$1/tokens" | awk "{print \$NF}" | sort | uniq -c | tr -s " ")
   o=$(grep -v " repos/o/r/issues/7/labels" "$1/tokens" | awk "{print \$NF}" | sort | uniq -c | tr -s " ")
-  [[ $l == " 3 $2" && $o == " 6 $3" ]]' _ "$c" "$(tok_id ghs_labelToken)" "$(tok_id ghs_appToken)"
+  [[ $l == " 3 $2" && $o == " 5 $3" ]]' _ "$c" "$(tok_id ghs_labelToken)" "$(tok_id ghs_appToken)"
 
 # Each shape of outcome stores its state, and the verdict follows "pass".
 for k in auto flagged dropped fresh; do
@@ -1665,8 +1670,46 @@ for k in auto flagged dropped fresh; do
   check "apply $k: the state keeps the tier, sign-off, reasons and record" jq -e --argjson w "$(want_state "$fx/outcome-$k.json")" '. == $w' <(state_of "$c")
   if jq -e '.pass' "$fx/outcome-$k.json" >/dev/null; then want=success; else want=failure; fi
   check "apply $k: the verdict is $want" verdict_is "$c" "$want"
-  check "apply $k: the other base's check is failed" verdict_is "$c" failure 'risk-gate verdict (main)'
+  check "apply $k: nothing is written under the other base's name" test -z "$(check_file "$c" 'risk-gate verdict (main)')"
 done
+
+# A pass that stands under the other base's name on the head is covered with a failed check, before the
+# verdict. The PR's base was changed, or an earlier PR left it on this commit.
+c=$(new_case); seed_verdict "$c" 'risk-gate verdict (main)' success
+run_apply "$c" o/r 7 "$fx/outcome-auto.json"
+want_rc "apply: a pass stands under the other name" "$c" 0
+printf '%s\n' 'GET repos/o/r/issues/7/labels' 'GET repos/o/r/issues/7/comments' 'POST repos/o/r/issues/7/comments' \
+  "$other_url" 'POST repos/o/r/check-runs' 'GET repos/o/r/check-runs/41' 'POST repos/o/r/check-runs' 'GET repos/o/r/check-runs/42' >"$c/want-log"
+check "a pass under the other name: it is failed before the verdict is written" diff "$c/want-log" "$c/log"
+check "a pass under the other name: the failed check says why and holds no state" \
+  jq -e '.name == "risk-gate verdict (main)" and .status == "completed" and .conclusion == "failure" and .head_sha == "abc123"
+         and .output.title == "This PR targets dev" and (.output | has("text") | not)' "$c/check.41.json"
+check "a pass under the other name: this base's check holds the verdict" \
+  jq -e --arg n "$vname" '.name == $n and .conclusion == "success" and (.output.text | fromjson | .pr == 7)' "$c/check.42.json"
+for ok in neutral skipped; do
+  c=$(new_case); seed_verdict "$c" 'risk-gate verdict (main)' "$ok"
+  run_apply "$c" o/r 7 "$fx/outcome-auto.json"
+  check "a $ok check under the other name counts as a pass, so it is failed" verdict_is "$c" failure 'risk-gate verdict (main)'
+done
+# Nothing to cover: the newest check under that name is already a failure, or it is not the app's.
+c=$(new_case); seed_verdict "$c" 'risk-gate verdict (main)' failure
+run_apply "$c" o/r 7 "$fx/outcome-auto.json"
+want_rc "apply: a failure under the other name" "$c" 0
+check "a failure under the other name is left as it is" test "$(grep -cx 'POST repos/o/r/check-runs' "$c/log")" -eq 1
+c=$(new_case); seed_verdict "$c" 'risk-gate verdict (main)' success github-actions
+run_apply "$c" o/r 7 "$fx/outcome-auto.json"
+check "another app's pass under the other name is not the gate's to cover" test "$(grep -cx 'POST repos/o/r/check-runs' "$c/log")" -eq 1
+# A pass under this base's own name is not the other name's.
+c=$(new_case); seed_verdict "$c" "$vname" success
+run_apply "$c" o/r 7 "$fx/outcome-auto.json"
+check "a pass under this base's name is not covered" test "$(grep -cx 'POST repos/o/r/check-runs' "$c/log")" -eq 1
+# The other name can't be read: no verdict is written as a pass.
+c=$(new_case)
+STUB_FAIL="$other_url" run_apply "$c" o/r 7 "$fx/outcome-auto.json"
+want_rc "apply: the other name can't be read" "$c" 2
+check "the other name can't be read: the verdict is a failure" verdict_is "$c" failure
+check_not "the other name can't be read: no check is a success" grep -lq '"success"' "$c"/check.*.json
+check "the other name can't be read: the error says so" grep -q "can't read the checks under risk-gate verdict (main)" "$c/err"
 c=$(new_case)
 run_apply "$c" o/r 7 "$fx/outcome-auto.json"
 want_rc "apply: an auto outcome" "$c" 0
@@ -1685,23 +1728,29 @@ c=$(new_case)
 run_apply "$c" o/r 7 "$tmp/out-blocked-title.json"
 check "apply: a blocked outcome's title says it can't merge yet" jq -e '.output.title == "This PR can'"'"'t merge yet"' "$(check_file "$c" "$vname")"
 
-# A PR into the default branch has its verdict under that branch's name, and the dev name is failed.
+# A PR into the default branch has its verdict under that branch's name, and a pass under the dev name is failed.
 c=$(new_case)
 run_apply_on "$c" main main o/r 7 "$fx/outcome-auto.json"
 want_rc "a PR into the default branch" "$c" 0
+check "a PR into the default branch: main holds the verdict" verdict_is "$c" success 'risk-gate verdict (main)'
+check "a PR into the default branch: the dev name was looked up" grep -qxF "$checks_url" "$c/log"
+check "a PR into the default branch: nothing is written under the dev name" test -z "$(check_file "$c" "$vname")"
+c=$(new_case); seed_verdict "$c" "$vname" success
+run_apply_on "$c" main main o/r 7 "$fx/outcome-auto.json"
 check "a PR into the default branch swaps them: main holds the verdict" verdict_is "$c" success 'risk-gate verdict (main)'
 check "a PR into the default branch swaps them: dev is failed and says why" jq -e '.conclusion == "failure" and .output.title == "This PR targets main"' "$(check_file "$c" "$vname")"
 check "a PR into the default branch: the state names main" jq -e '.base == "main"' <(state_of "$c" 'risk-gate verdict (main)')
 # Any other base is judged under the dev name.
-c=$(new_case)
+c=$(new_case); seed_verdict "$c" 'risk-gate verdict (main)' success
 run_apply_on "$c" agent/chore/base main o/r 7 "$fx/outcome-flagged.json"
 want_rc "apply: another base" "$c" 1
 check "another base: the verdict is under the dev name" jq -e '.base == "agent/chore/base"' <(state_of "$c")
 check "another base: the default branch's name is failed" jq -e '.output.title == "This PR targets agent/chore/base"' "$(check_file "$c" 'risk-gate verdict (main)')"
 # A repo whose default branch is dev has one name. It is written once, with the verdict.
-c=$(new_case)
+c=$(new_case); seed_verdict "$c" "$vname" success
 run_apply_on "$c" dev dev o/r 7 "$fx/outcome-auto.json"
 want_rc "apply: the default branch is dev" "$c" 0
+check_not "the default branch is dev: no other name is looked up" grep -q '/check-runs?check_name=' "$c/log"
 check "the default branch is dev: one check is written" test "$(grep -cx 'POST repos/o/r/check-runs' "$c/log")" -eq 1
 check "the default branch is dev: it holds the verdict" verdict_is "$c" success
 
@@ -1710,7 +1759,11 @@ c=$(new_case)
 run_apply "$c" o/r 7 "$fx/outcome-auto.json" --check-id 77
 want_rc "apply completes the check that run started" "$c" 0
 check "apply completes the check that run started" grep -qx 'PATCH repos/o/r/check-runs/77' "$c/log"
-check "apply --check-id: only the other base's check is new" test "$(grep -cx 'POST repos/o/r/check-runs' "$c/log")" -eq 1
+check_not "apply --check-id: no check is new" grep -qx 'POST repos/o/r/check-runs' "$c/log"
+c=$(new_case); seed_verdict "$c" 'risk-gate verdict (main)' success
+run_apply "$c" o/r 7 "$fx/outcome-auto.json" --check-id 77
+check "apply --check-id, a pass under the other name: only that name's check is new" test "$(grep -cx 'POST repos/o/r/check-runs' "$c/log")" -eq 1
+check "apply --check-id, a pass under the other name: it is failed" verdict_is "$c" failure 'risk-gate verdict (main)'
 check "apply --check-id: that check holds the verdict and the state" \
   jq -e --arg n "$vname" '.name == $n and .conclusion == "success" and (.output.text | fromjson | .v == 2 and .pr == 7)' "$c/check.77.json"
 
@@ -2099,6 +2152,55 @@ xrun "$c" start o/r "$H" "$vname" "$bot"
 xrc "start creates a check when none is in progress" "$c" 0
 xcheck "start creates a check when none is in progress: its id" test "$(cat "$c/out")" = 41
 xcheck "start creates a check when none is in progress: the body" jq -e --arg sha "$H" --arg n "$vname" '. == {name: $n, head_sha: $sha, status: "in_progress"}' "$c/check.41.json"
+
+# stands: does the app's newest check of that name on the commit count as passed?
+# c_run <id> <conclusion> <app slug> <text> [<name>]: one completed check run with that conclusion
+c_run() { a_run "$1" completed "$3" "$4" "${5:-$vname}" | jq -c --arg c "$2" '. + {conclusion: $c}'; }
+other='risk-gate verdict (main)'
+c=$(xcase); c_run 30 success "$bot" "$(state 7 one)" "$other" | on_commit "$c" "$H"
+xrun "$c" stands o/r "$H" "$other" "$bot"
+xrc "stands: a success is a pass that stands" "$c" 0
+xcheck "stands prints nothing" test ! -s "$c/out"
+xcheck "stands asks for every check of that name" grep -qxF "GET repos/o/r/commits/$H/check-runs?check_name=risk-gate%20verdict%20%28main%29&filter=all&per_page=100" "$c/log"
+xcheck "stands makes one call" test "$(wc -l <"$c/log" | tr -d ' ')" -eq 1
+for ok in neutral skipped; do
+  c=$(xcase); c_run 30 "$ok" "$bot" '' "$other" | on_commit "$c" "$H"
+  xrun "$c" stands o/r "$H" "$other" "$bot"
+  xrc "stands: GitHub counts $ok as passed, so it stands" "$c" 0
+done
+c=$(xcase); { c_run 30 success "$bot" "$(state 7 one)" "$other"; c_run 31 failure "$bot" '' "$other"; } | on_commit "$c" "$H"
+xrun "$c" stands o/r "$H" "$other" "$bot"
+xrc "stands: a newer failure covers an older success" "$c" 3
+c=$(xcase); { c_run 31 success "$bot" "$(state 7 one)" "$other"; c_run 30 failure "$bot" '' "$other"; } | on_commit "$c" "$H"
+xrun "$c" stands o/r "$H" "$other" "$bot"
+xrc "stands: a success newer than a failure stands" "$c" 0
+c=$(xcase); { c_run 30 success "$bot" "$(state 7 one)" "$other"; a_run 31 in_progress "$bot" '' "$other"; } | on_commit "$c" "$H"
+xrun "$c" stands o/r "$H" "$other" "$bot"
+xrc "stands: a newer check still running stands for nothing yet" "$c" 3
+c=$(xcase); c_run 30 success github-actions "$(state 7 one)" "$other" | on_commit "$c" "$H"
+xrun "$c" stands o/r "$H" "$other" "$bot"
+xrc "stands: another app's success of that name is not the app's" "$c" 3
+c=$(xcase); c_run 30 success "$bot" "$(state 7 one)" | on_commit "$c" "$H"
+xrun "$c" stands o/r "$H" "$other" "$bot"
+xrc "stands: a success under another name does not count" "$c" 3
+c=$(xcase)
+xrun "$c" stands o/r "$H" "$other" "$bot"
+xrc "stands with no check exits 3" "$c" 3
+for odd in timed_out cancelled action_required stale; do
+  c=$(xcase); c_run 30 "$odd" "$bot" '' "$other" | on_commit "$c" "$H"
+  xrun "$c" stands o/r "$H" "$other" "$bot"
+  xrc "stands: $odd is not a pass" "$c" 3
+done
+c=$(xcase)
+STUB_FAIL="GET repos/o/r/commits/$H/check-runs?check_name=risk-gate%20verdict%20%28main%29&filter=all&per_page=100" xrun "$c" stands o/r "$H" "$other" "$bot"
+xrc "stands: a failed call is an error, not 'no'" "$c" 2
+c=$(xcase); xrun "$c" stands o/r "$H" "$other"
+xrc "stands needs the app's slug" "$c" 2
+# A check run it can't read is an error. Read as "no pass", it would leave a pass standing.
+c=$(xcase); jq -cn --arg n "$other" '{id: 30, name: $n, status: "completed", conclusion: "success", app: "not an object"}' | on_commit "$c" "$H"
+xrun "$c" stands o/r "$H" "$other" "$bot"
+xrc "stands: a check run in an odd shape is an error, not 'no'" "$c" 2
+xcheck "stands: a check run in an odd shape: the error names the check and the commit" grep -qF "can't tell whether a pass stands under $other on $H" "$c/err"
 
 # last
 c=$(xcase); a_run 30 completed "$bot" "$(state 7 head)" | on_commit "$c" "$H"

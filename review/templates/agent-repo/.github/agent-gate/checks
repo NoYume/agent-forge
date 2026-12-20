@@ -16,11 +16,14 @@
 #   checks last <owner/repo> <pr> <name> <app slug> <head sha> [<before sha>]
 #       Prints {"sha": "<commit>", "state": <the text as JSON>} for the PR's last state.
 #       Exit 0 found, 3 none, 2 error or a text that is not a JSON object.
+#   checks stands <owner/repo> <sha> <name> <app slug>
+#       Exit 0 when the app's newest check of that name on the commit is completed with a conclusion
+#       GitHub counts as passed: success, neutral or skipped. Exit 3 when it is not, 2 for an error.
 #
 # Only the app that created a check run can change it, and every check run names its app. So read
 # and last take a text only from a check whose app has the given slug, and start never picks up a
 # check of the same name that something else left in progress. A completed check with no text holds
-# no state: the gate writes one under the other base's name on every run.
+# no state: the gate writes one over a pass that stands under the other base's name.
 #
 # A check's output text holds 65,535 bytes, and GitHub cuts a longer one without an error. write
 # refuses a longer state before it sends anything. If the text it reads back still differs, it sets
@@ -203,5 +206,19 @@ case $cmd in
     [[ -s $tmp/found.jsonl ]] || exit 3
     jq -c -s 'max_by(.id) | {sha, state}' "$tmp/found.jsonl" ;;
 
-  *) die "usage: checks start|write|read|last ..." ;;
+  stands)
+    (( $# == 4 )) || die "usage: checks stands <owner/repo> <sha> <name> <app slug>"
+    need_repo "$1"; need_sha "$2"
+    runs "$1" "$2" "$3"
+    # jq -e exits 1 for false. Any other failure is an error: read as "no", it would leave a pass standing.
+    rc=0
+    jq -e --arg slug "$4" '[.[] | select(.app.slug == $slug)] | max_by(.id)
+      | . != null and .status == "completed" and (.conclusion | IN("success", "neutral", "skipped"))' "$tmp/runs.json" >/dev/null 2>&1 || rc=$?
+    case $rc in
+      0) ;;
+      1) exit 3 ;;
+      *) die "can't tell whether a pass stands under $3 on $2" ;;
+    esac ;;
+
+  *) die "usage: checks start|write|read|last|stands ..." ;;
 esac

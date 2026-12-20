@@ -23,6 +23,7 @@
 #                      secret.<environment>.<NAME>. Without the folder, each of these answers 404.
 #   variables          the repo's variables, one NAME=value per line; `variable set` adds a line
 #   policies.json      what listing the Actions policies answers; no policy when absent
+#   policy.<id>.json   what reading Actions policy <id> answers; 404 when absent
 #   newest_pr.json     what listing the newest PR into dev answers; no PR when absent
 #   checks.json        what listing a commit's check runs answers; no check run when absent
 #   rulesets/<id>.json what reading ruleset <id> answers; when absent, ruleset 1 is agent-pr: dev and
@@ -30,6 +31,9 @@
 #                      is agent-pr: default branch and requires risk-gate (main) and the app's
 #                      risk-gate verdict (main). A PUT to ruleset <id> stores its body there when the
 #                      folder exists.
+#   ruleset_refusal.json  when present, GitHub refuses every write to a ruleset with this body: gh
+#                      prints the body, which --silent drops, and its own line with the body's
+#                      message and status
 # Reading risk-gate.yml raw answers workflows/risk-gate.yml, or the template's risk-gate.yml when absent.
 # `gh api repos/<repo>` answers with a repo the script finds in order (default branch main, admin,
 # merge settings as it wants them). The repo-level secret is set and both rulesets exist. A body sent
@@ -73,6 +77,11 @@ out() {
   if [[ -n $jqp ]]; then jq -r "$jqp" | sed 's/^null$//'; else cat; fi
 }
 not_found() { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+ruleset_refused() {
+  [[ -f $STUB_DIR/ruleset_refusal.json ]] || return 0
+  out <"$STUB_DIR/ruleset_refusal.json"
+  echo "gh: $(jq -r '"\(.message) (HTTP \(.status))"' "$STUB_DIR/ruleset_refusal.json")" >&2; exit 1
+}
 d=$STUB_DIR
 
 repo_json='{"default_branch": "'$(cat "$d/default_branch.txt" 2>/dev/null || echo main)'", "fork": false, "permissions": {"admin": true}, "visibility": "'$(cat "$d/visibility.txt" 2>/dev/null || echo private)'",
@@ -99,11 +108,12 @@ case "$1 ${2:-}" in
   "api repos/"*"/branches/dev") echo '{}' | out ;;
   "repo edit") ;;
   "api repos/"*"/rulesets")
+    [[ $method != POST ]] || ruleset_refused
     if [[ -e $d/no_rulesets ]]; then echo '[]' | out; exit 0; fi
     echo '[{"id": 1, "name": "agent-pr: dev"}, {"id": 2, "name": "agent-pr: default branch"}]' | out ;;
   "api repos/"*"/rulesets/"*)
     id=${2##*/}
-    if [[ $method == PUT ]]; then [[ ! -d $d/rulesets ]] || printf '%s\n' "$input" >"$d/rulesets/$id.json"; exit 0; fi
+    if [[ $method == PUT ]]; then ruleset_refused; [[ ! -d $d/rulesets ]] || printf '%s\n' "$input" >"$d/rulesets/$id.json"; exit 0; fi
     if [[ -f $d/rulesets/$id.json ]]; then out <"$d/rulesets/$id.json"; exit 0; fi
     case $id in
       1) echo '{"id": 1, "name": "agent-pr: dev", "rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "review", "integration_id": 15368}, {"context": "risk-gate (dev)", "integration_id": 15368}, {"context": "risk-gate verdict (dev)", "integration_id": 6294574}]}}]}' | out ;;
@@ -126,7 +136,10 @@ case "$1 ${2:-}" in
   "api repos/"*"/actions/policies")
     [[ $method != POST ]] || exit 0
     { cat "$d/policies.json" 2>/dev/null || echo '{"total_count": 0, "policies": []}'; } | out ;;
-  "api repos/"*"/actions/policies/"*) [[ $method == PUT ]] || not_found ;;
+  "api repos/"*"/actions/policies/"*)
+    [[ $method != PUT ]] || exit 0
+    [[ -f $d/policy.${2##*/}.json ]] || not_found
+    out <"$d/policy.${2##*/}.json" ;;
   "api repos/"*"/pulls?base=dev&state=all&per_page=1")
     { cat "$d/newest_pr.json" 2>/dev/null || echo '[]'; } | out ;;
   "api repos/"*"/commits/"*"/check-runs"*)

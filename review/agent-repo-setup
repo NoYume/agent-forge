@@ -18,7 +18,7 @@
 # One-time machine setup it relies on: the review token and the app's key in the macOS Keychain
 #   security add-generic-password -a "$USER" -s claude-review-oauth -w
 #   security add-generic-password -a "$USER" -s agent-forge-app-key -w "$(base64 -i <key.pem> | tr -d '\n')"
-# the penguin-review-bot GitHub App installed on the repo,
+# the code-review-penguin GitHub App installed on the repo,
 # and the Claude GitHub App installed on your account (https://github.com/apps/claude).
 
 set -uo pipefail
@@ -28,7 +28,7 @@ TEMPLATES=${AGENT_REPO_TEMPLATES:-$HOME/.claude/templates/agent-repo}  # the var
 KEYCHAIN_SERVICE=claude-review-oauth
 SECRET=CLAUDE_CODE_OAUTH_TOKEN
 # The owner's GitHub App writes the verdict checks. GitHub Actions' own app reports every job's check.
-APP_SLUG=penguin-review-bot
+APP_SLUG=code-review-penguin   # what the output calls the app; APP_ID is what finds its checks
 APP_ID=6294574
 APP_CLIENT_ID=Iv23liV6BOjqJkKPtmda
 ACTIONS_APP_ID=15368
@@ -39,11 +39,13 @@ SETUP_BRANCH=agent/chore/agent-pr-setup
 UPDATE_BRANCH=agent/chore/agent-gate-update
 UPDATE_CMD='~/agent-forge/review/agent-repo-setup --update'
 OVERRIDES=$HOME/.claude/git-repo-overrides
-# per_base: true when the risk-gate.yml on stdin names the gate's check after the PR's base branch,
-# with one job named after the base or with a job for dev and one for the default branch.
+# per_base: true when the risk-gate.yml on stdin names the gate's check after the PR's base branch:
+# with one job whose name is the default branch's for a PR into it and dev's for any other, with one
+# job named after the base as it is, or with a job for dev and one for the default branch.
 per_base() {
   local wf; wf=$(cat)
-  grep -qF 'name: risk-gate (${{ github.event.pull_request.base.ref }})' <<<"$wf" ||
+  grep -qF "name: risk-gate (\${{ github.event.pull_request.base.ref == github.event.repository.default_branch && github.event.repository.default_branch || 'dev' }})" <<<"$wf" ||
+    grep -qF 'name: risk-gate (${{ github.event.pull_request.base.ref }})' <<<"$wf" ||
     { grep -qF 'name: risk-gate (dev)' <<<"$wf" && grep -qF 'name: risk-gate (${{ github.event.repository.default_branch }})' <<<"$wf"; }
 }
 # writes_verdict: true when the risk-gate.yml on stdin has a job in the agent-verdict environment,
@@ -474,11 +476,14 @@ if [[ $(gh api "repos/$repo" --jq .visibility) == public ]]; then
   covers='"\(.enforcement) \(.conditions.workflow_path.include | sort | join(" "))"'
   if ! policies=$(gh api "repos/$repo/actions/policies" 2>/dev/null); then unread "the Actions policies"
   else
-    mine=$(jq -c --arg n "$POLICY_NAME" '[.policies[] | select(.name == $n)][0] // empty' <<<"$policies")
-    if [[ -z $mine || $(jq -r "$covers" <<<"$mine" 2>/dev/null) != "$(jq -r "$covers" <<<"$policy")" ]]; then
+    # The list holds each policy's id and name. Its files and rules are only in its own record.
+    mine='' policy_id=$(jq -r --arg n "$POLICY_NAME" '[.policies[] | select(.name == $n)][0].id // empty' <<<"$policies")
+    if [[ -n $policy_id ]] && ! mine=$(gh api "repos/$repo/actions/policies/$policy_id" 2>/dev/null); then
+      unread "the Actions policy '$POLICY_NAME'"
+    elif [[ -z $policy_id || $(jq -r "$covers" <<<"$mine" 2>/dev/null) != "$(jq -r "$covers" <<<"$policy")" ]]; then
       todo+=("Actions policy allowing pull_request_target for $policy_for")
       method=POST path="repos/$repo/actions/policies"
-      [[ -z $mine ]] || method=PUT path="repos/$repo/actions/policies/$(jq -r .id <<<"$mine")"
+      [[ -z $policy_id ]] || method=PUT path="repos/$repo/actions/policies/$policy_id"
       if fix; then
         if (( dry )); then say "  would run: gh api -X $method $path (policy '$POLICY_NAME')"
         elif ! err=$(gh api -X "$method" "$path" --input - --silent <<<"$policy" 2>&1); then
@@ -647,6 +652,7 @@ if on_branch "$def" && on_branch dev; then
       {type: "required_status_checks", parameters: {strict_required_status_checks_policy: false, required_status_checks: $checks}}]}')
 
   existing=$(gh api "repos/$repo/rulesets" --jq '.[] | "\(.id)\t\(.name)"' 2>/dev/null)
+  app_refused=0   # 1 once a ruleset was refused over the app's id, so the install step is listed once
   for body in "$dev_rules" "$def_rules"; do
     [[ -n $gate_dev ]] || break   # the gate workflow wasn't read: change no ruleset
     name=$(jq -r .name <<<"$body")
@@ -671,10 +677,20 @@ if on_branch "$def" && on_branch dev; then
       method=PUT path="repos/$repo/rulesets/$id"
     fi
     if (( dry )); then say "  would run: gh api -X $method $path (ruleset '$name')"; continue; fi
-    if ! err=$(gh api -X "$method" "$path" --input - --silent <<<"$body" 2>&1); then
-      say "GitHub refused ruleset '$name': $err"
+    # No --silent: gh's own line holds only GitHub's message, and the reasons are in the body's errors.
+    if ! err=$(gh api -X "$method" "$path" --input - <<<"$body" 2>&1); then
+      why=$(grep '^{' <<<"$err" | jq -rs '.[0].errors // [] | map(if type == "object" then .message // tojson else tostring end) | join("; ")' 2>/dev/null)
+      err=$(grep -v '^{' <<<"$err")
+      say "GitHub refused ruleset '$name': $err${why:+: $why}"
       [[ $err == *Upgrade* || $err == *403* ]] && say "Private repos need GitHub Pro for rulesets. The local hook still blocks pushes to main and dev, but GitHub enforces no checks here."
-      waiting+=("ruleset '$name' (see the error above)")
+      # GitHub takes an app as a check source only in a repo the app is installed on.
+      if [[ -n $verdict_dev && $why == *'Invalid integration ids'* ]]; then
+        if (( ! app_refused )); then
+          say "GitHub doesn't accept $APP_SLUG as a check source in $repo, so the app isn't installed on it."
+          waiting+=("Install $APP_SLUG on $repo (https://github.com/settings/installations), then run agent-repo-setup again.")
+        fi
+        app_refused=1
+      else waiting+=("ruleset '$name' (see the error above)"); fi
     fi
   done
   [[ -n $ci_checks ]] && say "Required CI checks: $(echo $ci_checks)"
@@ -685,7 +701,7 @@ if on_branch "$def" && on_branch dev; then
     if ! newest=$(gh api "repos/$repo/pulls?base=dev&state=all&per_page=1" --jq '.[0].head.sha // empty' 2>/dev/null); then
       todo+=("the newest PR into dev not read")
     elif [[ -n $newest ]]; then
-      if ! from_app=$(gh api "repos/$repo/commits/$newest/check-runs?filter=all&per_page=100" --jq "[.check_runs[] | select(.app.slug == \"$APP_SLUG\")] | length" 2>/dev/null); then
+      if ! from_app=$(gh api "repos/$repo/commits/$newest/check-runs?filter=all&per_page=100" --jq "[.check_runs[] | select(.app.id == $APP_ID)] | length" 2>/dev/null); then
         todo+=("the app's checks on the newest PR into dev not read")
       elif [[ $from_app == 0 ]]; then
         todo+=("no verdict from $APP_SLUG on the newest PR into dev: the app may not be installed here, or no trusted run has fired")

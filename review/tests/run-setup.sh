@@ -761,12 +761,16 @@ new_repo current
 STUB_FAIL='rulesets/2' su --check; want_rc "ruleset unread: check" 1
 check "ruleset unread: check lists it" grep -qF "ruleset 'agent-pr: default branch' not read" "$c/out"
 check_not "ruleset unread: the dev ruleset is fine" grep -qF "ruleset 'agent-pr: dev'" "$c/out"
-# 8. The three shapes of main's workflow: one job named after the base, a job for dev and one for the
-# default branch, or the older plain name. Each gives its names in setup, --check and --dry-run.
+# 8. The four shapes of main's workflow: one job whose name is the default branch's for a PR into it and
+# dev's for any other, which is the template's; one job named after the base as it is; a job for dev and
+# one for the default branch; or the older plain name. Each gives its names in setup, --check and --dry-run.
+gate_job_line="    name: risk-gate (\${{ github.event.pull_request.base.ref == github.event.repository.default_branch && github.event.repository.default_branch || 'dev' }})"
+check "the template's gate job has the name setup reads as per-base" grep -qxF "$gate_job_line" "$here/../templates/agent-repo/.github/workflows/risk-gate.yml"
+gate_job_wf() { mkdir -p "$c/workflows"; printf '%s\n' 'name: Risk gate' 'jobs:' '  gate:' "$gate_job_line" >"$c/workflows/risk-gate.yml"; }
 two_job_lines=('  dev:' '    name: risk-gate (dev)' '  default:' '    name: risk-gate (${{ github.event.repository.default_branch }})')
 one_job_wf() { mkdir -p "$c/workflows"; printf '%s\n' 'name: Risk gate' 'jobs:' '  risk-gate:' '    name: risk-gate (${{ github.event.pull_request.base.ref }})' >"$c/workflows/risk-gate.yml"; }
 two_job_wf() { mkdir -p "$c/workflows"; printf '%s\n' 'name: Risk gate' 'jobs:' "${two_job_lines[@]}" >"$c/workflows/risk-gate.yml"; }
-for shape in one_job_wf:per-base two_job_wf:per-base old_gate_wf:plain; do
+for shape in gate_job_wf:per-base one_job_wf:per-base two_job_wf:per-base old_gate_wf:plain; do
   s=${shape%%:*}
   if [[ ${shape#*:} == per-base ]]; then want_dev='review,risk-gate (dev)' want_def='risk-gate (main)' other_dev='review,risk-gate' other_def='risk-gate'
   else want_dev='review,risk-gate' want_def='risk-gate' other_dev='review,risk-gate (dev)' other_def='risk-gate (main)'; fi
@@ -994,6 +998,42 @@ check "verdict not required: dry run names the ruleset" grep -Fxq "  $(source_ga
 su; want_rc "verdict not required: run" 0
 su --check; want_rc "verdict not required: check after the run" 0
 
+# A ruleset GitHub refuses is reported with GitHub's reason. gh's own line holds only the message,
+# and the reason is in the errors of the body. A repo without the app refuses the app as a check
+# source, and then the user's step is to install it. Setup never sends a ruleset without the verdict.
+refusal() { printf '%s\n' "$1" >"$c/ruleset_refusal.json"; }   # refusal <the body GitHub answers a ruleset write with>
+ruleset_writes() { grep -cE '^api -X (PUT|POST) repos/NoYume/stub/rulesets' "$c/log" || true; }
+no_app_reason="Invalid rule 'required_status_checks': Invalid parameter required_status_checks: Invalid integration ids"
+no_app_body='{"message":"Validation Failed","errors":["'$no_app_reason'"],"documentation_url":"https://docs.github.com/rest/repos/rules#update-a-repository-ruleset","status":"422"}'
+install_step='Install code-review-penguin on NoYume/stub (https://github.com/settings/installations), then run agent-repo-setup again.'
+new_repo current; verdict_wf; refusal "$no_app_body"
+su; want_rc "app not installed: run" 1
+check "app not installed: run prints GitHub's reason" grep -qF "GitHub refused ruleset 'agent-pr: dev': gh: Validation Failed (HTTP 422): $no_app_reason" "$c/out"
+check "app not installed: the default ruleset's reason too" grep -qF "GitHub refused ruleset 'agent-pr: default branch': gh: Validation Failed (HTTP 422): $no_app_reason" "$c/out"
+check "app not installed: run says what it means, once" test "$(grep -cF "GitHub doesn't accept code-review-penguin as a check source in NoYume/stub, so the app isn't installed on it." "$c/out")" -eq 1
+check "app not installed: the install step waits on the user, once" test "$(grep -cFx "  - $install_step" "$c/out")" -eq 1
+check "app not installed: both rulesets were sent once" test "$(ruleset_writes)" -eq 2
+check "app not installed: no ruleset is sent without the verdict" test "$(awk -F'\t' '$1 ~ /rulesets/' "$c/input.log" | grep -c 'risk-gate verdict')" -eq 2
+check_not "app not installed: not called set up" grep -q 'is set up' "$c/out"
+new_repo current; two_job_wf; refusal "$no_app_body"
+su; want_rc "source refused, no verdict required: run" 1
+check_not "source refused, no verdict required: not blamed on the app" grep -qF 'as a check source' "$c/out"
+check "source refused, no verdict required: the ruleset waits on the user" grep -qFx "  - ruleset 'agent-pr: dev' (see the error above)" "$c/out"
+new_repo current; verdict_wf; refusal '{"message":"Validation Failed","errors":[{"message":"Name must be unique"}],"status":"422"}'
+su; want_rc "another refusal: run" 1
+check "another refusal: run prints GitHub's reason" grep -qF "GitHub refused ruleset 'agent-pr: dev': gh: Validation Failed (HTTP 422): Name must be unique" "$c/out"
+check_not "another refusal: not blamed on the app" grep -qF 'as a check source' "$c/out"
+check "another refusal: the ruleset waits on the user" grep -qFx "  - ruleset 'agent-pr: dev' (see the error above)" "$c/out"
+new_repo current; verdict_wf; refusal '{"message":"Upgrade to GitHub Pro or make this repository public to enable this feature.","status":"403"}'
+su; want_rc "rulesets need Pro: run" 1
+check "rulesets need Pro: run prints gh's line as it is" grep -qFx "GitHub refused ruleset 'agent-pr: dev': gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)" "$c/out"
+check "rulesets need Pro: run says so" grep -qF 'Private repos need GitHub Pro for rulesets.' "$c/out"
+check "rulesets need Pro: the ruleset waits on the user" grep -qFx "  - ruleset 'agent-pr: dev' (see the error above)" "$c/out"
+new_repo current; verdict_wf
+STUB_FAIL='-X PUT repos/NoYume/stub/rulesets/1' su; want_rc "a refusal with no body: run" 1
+check "a refusal with no body: run prints gh's line as it is" grep -qFx "GitHub refused ruleset 'agent-pr: dev': gh: Server Error (HTTP 500)" "$c/out"
+check_not "a refusal with no body: the other ruleset is fine" grep -qF "ruleset 'agent-pr: default branch'" "$c/out"
+
 # A public repo's Actions policy lets the gate run on pull_request_target, and the digest too once
 # the default branch's digest.yml runs on that event. A policy lists the only events its workflows
 # may run on, so a digest that still runs on pull_request stays out of it. A policy of this name
@@ -1004,8 +1044,12 @@ both_files='[".github/workflows/risk-gate.yml",".github/workflows/digest.yml"]'
 policy_sent() { awk -F'\t' '$1 ~ /actions\/policies/' "$c/input.log" | tail -n 1; }
 policy_files() { policy_sent | cut -f2- | jq -c '.conditions.workflow_path.include'; }
 digest_on() { mkdir -p "$c/workflows"; printf '%s\n' 'on:' "  $1:" >"$c/workflows/digest.yml"; }   # digest_on <event>: the default branch's digest.yml
-put_policy() { # put_policy <the files the repo's policy covers, as a JSON array>
-  jq -cn --arg n "$policy_name" --argjson files "$1" '{total_count: 1, policies: [{id: 7, name: $n, enforcement: "active", conditions: {workflow_path: {include: $files, exclude: []}}}]}' >"$c/policies.json"; }
+# put_policy <the files the repo's policy covers, as a JSON array>. As on GitHub, the list holds the
+# policy's id and name, and its files and rules are only in the policy's own record.
+put_policy() {
+  jq -cn --arg n "$policy_name" '{total_count: 1, policies: [{id: 7, name: $n, target: "actions", enforcement: "active"}]}' >"$c/policies.json"
+  jq -cn --arg n "$policy_name" --argjson files "$1" '{id: 7, name: $n, target: "actions", enforcement: "active", conditions: {workflow_path: {include: $files, exclude: []}},
+    rules: [{type: "restrict_action_events", parameters: {allowed_events: ["pull_request_target"]}}]}' >"$c/policy.7.json"; }
 gate_gap='Actions policy allowing pull_request_target for the risk gate'
 new_repo current; echo public >"$c/visibility.txt"; digest_on pull_request
 su --check; want_rc "public, no policy: check" 1
@@ -1030,6 +1074,8 @@ check_not "public, older policy: no second policy" logged 'api -X POST repos/NoY
 check "public, older policy: the new one covers the digest" test "$(policy_files)" = "$both_files"
 new_repo current; echo public >"$c/visibility.txt"; digest_on pull_request_target; put_policy "$both_files"
 su --check; want_rc "public, current policy: check" 0
+check_not "public, current policy: check names no policy gap" grep -qF "$gate_gap" "$c/out"
+check "public, current policy: check read the policy's own record" logged 'api repos/NoYume/stub/actions/policies/7'
 su; want_rc "public, current policy: run" 0
 check_not "public, current policy: left alone" grep -qE '^api -X (PUT|POST) repos/NoYume/stub/actions/policies' "$c/log"
 new_repo current; echo public >"$c/visibility.txt"
@@ -1038,22 +1084,37 @@ check "public, policies unread: run says so" grep -qF "Couldn't read the Actions
 check_not "public, policies unread: no policy is sent" grep -qE '^api -X (PUT|POST) repos/NoYume/stub/actions/policies' "$c/log"
 STUB_FAIL='actions/policies' su --check; want_rc "public, policies unread: check" 1
 check "public, policies unread: check says so" grep -qF 'the Actions policies not read' "$c/out"
+new_repo current; echo public >"$c/visibility.txt"; digest_on pull_request_target; put_policy "$both_files"
+STUB_FAIL='actions/policies/7' su; want_rc "public, policy unread: run" 1
+check "public, policy unread: run says so" grep -qF "Couldn't read the Actions policy '$policy_name'" "$c/out"
+check_not "public, policy unread: no policy is sent" grep -qE '^api -X (PUT|POST) repos/NoYume/stub/actions/policies' "$c/log"
+STUB_FAIL='actions/policies/7' su --check; want_rc "public, policy unread: check" 1
+check "public, policy unread: check says so" grep -qF "the Actions policy '$policy_name' not read" "$c/out"
+check_not "public, policy unread: not called a missing policy" grep -qF "$gate_gap" "$c/out"
 
 # A user's token can't list the app's installations. So --check looks for a check from the app on
 # the newest PR into dev, once the default branch's gate writes one.
-no_verdict='no verdict from penguin-review-bot on the newest PR into dev: the app may not be installed here, or no trusted run has fired'
+no_verdict='no verdict from code-review-penguin on the newest PR into dev: the app may not be installed here, or no trusted run has fired'
 head_sha=0123456789abcdef0123456789abcdef01234567
 newest_pr() { printf '[{"number": 5, "head": {"sha": "%s"}}]\n' "$head_sha" >"$c/newest_pr.json"; }
-check_from() { printf '{"total_count": 1, "check_runs": [{"name": "risk-gate verdict (dev)", "app": {"slug": "%s"}}]}\n' "$1" >"$c/checks.json"; }
+# check_from <app slug> <app id>: the newest PR's head carries one verdict check from that app.
+check_from() { printf '{"total_count": 1, "check_runs": [{"name": "risk-gate verdict (dev)", "app": {"slug": "%s", "id": %s}}]}\n' "$1" "$2" >"$c/checks.json"; }
 new_repo current; verdict_wf; newest_pr
 put_ruleset 1 'agent-pr: dev' "$dev_ok"; put_ruleset 2 'agent-pr: default branch' "$def_ok"
 su --check; want_rc "--check reports no verdict from the app" 1
 check "no verdict: check says so" grep -qF "$no_verdict" "$c/out"
 check "no verdict: the newest PR's head was read" logged "commits/$head_sha/check-runs"
-check_from github-actions
+check_from github-actions 15368
 su --check; want_rc "a check of that name from GitHub Actions: check" 1
 check "a check of that name from GitHub Actions is no verdict" grep -qF "$no_verdict" "$c/out"
-check_from penguin-review-bot
+# The app is known by its id. Its slug changes when the owner renames it, and the old one is then free
+# for another app to take.
+check_from penguin-review-bot 999
+su --check; want_rc "a check from another app under the app's old name: check" 1
+check "a check from another app under the app's old name is no verdict" grep -qF "$no_verdict" "$c/out"
+check_from some-new-name 6294574
+su --check; want_rc "a verdict from the app, whatever it is called now: check" 0
+check_from code-review-penguin 6294574
 su --check; want_rc "a verdict from the app: check" 0
 STUB_FAIL='check-runs' su --check; want_rc "checks unread: check" 1
 check "checks unread: check says so" grep -qF "the app's checks on the newest PR into dev not read" "$c/out"
@@ -1123,7 +1184,7 @@ check "Keychain locked: run says so, once for each item" test "$(grep -c "won't 
 check_not "Keychain locked: no secret is set" logged 'secret set'
 
 # --- --update into a gate that writes the verdict: the same rollout section, with its own first lines.
-verdict_para() { printf '%s' 'This PR has the gate write its verdict as a check from the penguin-review-bot app as well: `risk-gate verdict (dev)`, `risk-gate verdict ('"$1"')`. Install that app on this repo first: without it the gate can'"'"'t get a token, and every PR'"'"'s gate fails. The gate also needs the environments and secrets agent-repo-setup makes, and the rulesets don'"'"'t require the new check until it runs again.'; }
+verdict_para() { printf '%s' 'This PR has the gate write its verdict as a check from the code-review-penguin app as well: `risk-gate verdict (dev)`, `risk-gate verdict ('"$1"')`. Install that app on this repo first: without it the gate can'"'"'t get a token, and every PR'"'"'s gate fails. The gate also needs the environments and secrets agent-repo-setup makes, and the rulesets don'"'"'t require the new check until it runs again.'; }
 rm -rf "$tmp/verdict"; cp -R "$tpl" "$tmp/verdict"; printf '%s\n' '    environment: agent-verdict' >>"$tmp/verdict/.github/workflows/risk-gate.yml"
 new_repo current
 TPL=$tmp/verdict su --update; want_rc "verdict rollout: update" 0

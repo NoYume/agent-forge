@@ -121,7 +121,7 @@ Each trusted run reports twice. The job ends red or green as it does today, and 
 
 - An old pass on the same commit must not stand while a new run decides. The required job check covers this once GitHub creates it. The builder confirms when that is. If a gap is left, the first job that holds the key sets the verdict check to in progress.
 - The job checks stay required because a run that dies before it can write anything still has to block.
-- The gate keeps its two jobs. Each run writes both `risk-gate verdict` names, the other base's as failed, as the jobs do now.
+- The gate runs as one job, named `risk-gate (<base>)` from the PR's base, and writes this base's `risk-gate verdict`. When the PR's head carries a pass from the app under the other base's verdict name, the run writes a failed check over it. Daniel asked for one check per PR on 2026-12-19, in place of the two jobs that reported both names on every run.
 - The verdict names differ from the job names on purpose. Requiring both, and the names, are my calls.
 
 ### Where the records live

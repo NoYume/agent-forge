@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Carry out the gate's outcome on a PR: the labels, the gate's comment, the two verdict checks, then
-# the exit status.
+# Carry out the gate's outcome on a PR: the labels, the gate's comment, the verdict check, then the
+# exit status.
 #
 #   apply <owner/repo> <pr> <outcome.json> --base <ref> --default <ref> [--head <sha>] [--check-id <id>]
 #   apply --render <outcome.json> <pr>
@@ -8,8 +8,9 @@
 # Exits 0 when the outcome passes and 1 when it doesn't. Any error exits 2.
 # --render prints the comment body and calls nothing.
 # --base is the PR's base and --default the repo's default branch. They name the two verdict checks
-# (verdict_name, in common.jq): this PR's verdict goes under its base's name, and the other name is
-# written as failed.
+# (verdict_name, in common.jq): this PR's verdict goes under its base's name. When the head carries a
+# pass under the other name, from before the PR's base changed or from an earlier PR, that name gets a
+# failed check, so a pass never stands under a name this PR was not judged for.
 # --head <sha> is the head the outcome was judged on: the checks go on that commit, and the state names
 # it. Without it the head is PR_HEAD_SHA, the head sha of the event that started the run, and when that
 # is unset apply reads the head sha from the PR.
@@ -18,7 +19,8 @@
 #
 # The order is fixed. The labels go first, with GATE_LABEL_TOKEN, the workflow's own token: a label
 # changed with it starts no new run, and one changed with the app's token would. Then the comment, then
-# the other name's failed check, and the verdict last, so nothing passes before the rest is in place.
+# the other name's failed check when a pass stands there, and the verdict last, so nothing passes before
+# the rest is in place.
 # The verdict check's text is the gate's state, one line of JSON:
 #   {"v":2,"pr":<number>,"base":"<ref>","head":"<sha>","tier":…,"signoff":…,"reasons":[…],"record":…,"needs_review":<true|false>}
 # A check's text holds 65,535 bytes. A state over that is stored with each reason cut to its code. If it
@@ -259,13 +261,24 @@ else
 fi
 
 # The checks come last, and the other base's name before the verdict, so at no moment does a pass stand
-# under a name it was not judged for. The verdict's summary is the comment's text, and its text the state.
-# checks write reads each text back.
+# under a name it was not judged for. The other name is written only over a pass (checks stands): an
+# ordinary PR has no check under it, and so gets none. The verdict's summary is the comment's text, and
+# its text the state. checks write reads each text back.
 write_check() { # write_check <name> <pass|fail> <title> <summary file> <state file> [--id <id>]
   "$dir/checks" write "$repo" "$head_sha" "$@" 2>"$tmp/err" \
     || die "can't write the check $1: $(head -n 1 "$tmp/err" | sed 's/^checks: //')"
 }
+covers=0
 if [[ $other_name != "$verdict_name" ]]; then
+  rc=0
+  "$dir/checks" stands "$repo" "$head_sha" "$other_name" "$GATE_APP_SLUG" 2>"$tmp/err" || rc=$?
+  case $rc in
+    0) covers=1 ;;
+    3) ;;
+    *) die "can't read the checks under $other_name: $(head -n 1 "$tmp/err" | sed 's/^checks: //')" ;;
+  esac
+fi
+if (( covers )); then
   jq -rn -L "$dir" --arg b "$base" --arg n "$verdict_name" \
     'include "common"; "This PR targets \($b | span), so its verdict is in the check \($n | span)."' >"$tmp/other-summary.md"
   other_title=$(jq -rn -L "$dir" --arg b "$base" 'include "common"; "This PR targets \($b | tidy | .[:200])"')
