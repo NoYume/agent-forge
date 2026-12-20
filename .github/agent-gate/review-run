@@ -40,6 +40,10 @@
 # reads (AGENT_REVIEW_MODE, AGENT_REVIEW_LEVEL, AGENT_AUTOMERGE, GITHUB_RUN_ID).
 # start also needs GITHUB_OUTPUT. finish also takes:
 #   REVIEW_START_HEAD, REVIEW_CHECK_ID   start's head and check_id outputs, both or neither
+#   REVIEW_START_ATTEMPT                 the attempt of the run that start ran in. When it is not this
+#                                        attempt (GITHUB_RUN_ATTEMPT), only the last job was rerun: the
+#                                        plan and the result are an earlier attempt's, so finish uses
+#                                        neither and the verdict says to rerun every job
 #   REVIEW_READ_RESULT                   the reading job's result: success, failure, cancelled or skipped
 #   REVIEW_RESULT_DIR                    the folder the reading job's artifact was downloaded to
 #   REVIEW_THREAD_TOKEN, REVIEW_TOKEN_CHECK   passed on to review-apply
@@ -131,7 +135,11 @@ case $half in
     [[ -z $start_head || $start_head =~ ^[0-9a-f]+$ ]] || die "REVIEW_START_HEAD is not a commit"
     [[ -n $id || -z $start_head ]] || die "REVIEW_START_HEAD came without REVIEW_CHECK_ID"
     [[ -z $id || -n $start_head ]] || die "REVIEW_CHECK_ID came without REVIEW_START_HEAD"
+    start_attempt=${REVIEW_START_ATTEMPT:-}
+    [[ -z $start_attempt || $start_attempt =~ ^[0-9]+$ ]] || die "REVIEW_START_ATTEMPT is not a number"
     head_sha=$start_head check_id=$id
+    # review-apply checks the model's text with perl and stops without it, before it takes the check.
+    command -v perl >/dev/null || die "perl is not installed, so the review's text can't be checked"
 
     gather_facts
     if [[ -z $id ]]; then
@@ -151,18 +159,23 @@ case $half in
     # The result: the reading job's, or the one its absence stands for.
     status=failed
     file=${REVIEW_RESULT_DIR:-}/result.json
-    case ${REVIEW_READ_RESULT:-} in
-      success | failure)
-        if [[ -n ${REVIEW_RESULT_DIR:-} && -f $file && ! -L $file ]] \
-           && jq -e -s 'length == 1 and (.[0] | type) == "object"' "$file" >/dev/null 2>&1; then
-          status=''
-          cat "$file" >"$tmp/result.json"
-        else
-          echo "review-run: the reading job left no usable result" >&2
-        fi ;;
-      skipped) status=none ;;
-      *) echo "review-run: the reading job ended as '${REVIEW_READ_RESULT:-}'" >&2 ;;
-    esac
+    if [[ -n $start_attempt && $start_attempt != "${GITHUB_RUN_ATTEMPT:-}" ]]; then
+      status=stale
+      echo "review-run: only the last job was rerun (start ran in attempt $start_attempt). Rerun every job of the run." >&2
+    else
+      case ${REVIEW_READ_RESULT:-} in
+        success | failure)
+          if [[ -n ${REVIEW_RESULT_DIR:-} && -f $file && ! -L $file ]] \
+             && jq -e -s 'length == 1 and (.[0] | type) == "object"' "$file" >/dev/null 2>&1; then
+            status=''
+            cat "$file" >"$tmp/result.json"
+          else
+            echo "review-run: the reading job left no usable result" >&2
+          fi ;;
+        skipped) status=none ;;
+        *) echo "review-run: the reading job ended as '${REVIEW_READ_RESULT:-}'" >&2 ;;
+      esac
+    fi
     [[ -z $status ]] || jq -n --arg s "$status" '{status: $s, read_head: null, report_ok: false, list: null}' >"$tmp/result.json"
 
     # From here the check is review-apply's to complete, also when it fails.
