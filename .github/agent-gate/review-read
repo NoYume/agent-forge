@@ -361,9 +361,10 @@ case $cmd in
 
     # The review followed REVIEW.md when three things hold: the commit has one, the last session's log
     # shows the read of it at that commit with a result that is not an error, and the report names
-    # the file beside the commit in a sentence, with no sentence about that commit saying the file
-    # went unread. The report is judged a sentence at a time: /code-review also says when it read no
-    # REVIEW.md files in folders, and that sentence is not about the default branch's file.
+    # the file beside the commit on one line and has no sentence that says the file went unread.
+    # /code-review also writes "Folder REVIEW.md files were not read" in a repo that has such files.
+    # That is not about the default branch's file, so a mention that follows the word "folder" is let
+    # through, and the search for "unread" stays inside one sentence.
     report_ok=false
     if [[ $status == ok && $plan == review && -f $R/rules.json && -f $R/review.log ]]; then
       sha=$(jq -r '.sha' "$R/rules.json")
@@ -375,9 +376,10 @@ case $cmd in
                     .type == "tool_result" and (.tool_use_id as $t | any($ids[]; . == $t)) and .is_error != true)' \
               "$R/review.log" >/dev/null 2>&1 \
          && jq -e -n --rawfile r "$R/report.txt" --arg s "${sha:0:12}" '
-              ($r | gsub("\\.[ \t]+"; ".\n") | split("\n")) as $lines
+              ($r | split("\n")) as $lines
+              | [$lines[] | gsub("\\.[ \t]+"; ".\n") | split("\n")[]] as $sentences
               | any($lines[]; contains("REVIEW.md") and contains($s))
-                and (any($lines[]; contains($s) and test("REVIEW\\.md\\b.{0,40}(wasn.t|was not|weren.t|not|couldn.t|could not|can.t|cannot) (be )?(followed|read|loaded|found)"; "i")) | not)' \
+                and (any($sentences[]; test("(?<!folder )REVIEW\\.md\\b.{0,40}(wasn.t|was not|weren.t|not|couldn.t|could not|can.t|cannot) (be )?(followed|read|loaded|found)"; "i")) | not)' \
               >/dev/null 2>&1; then
         report_ok=true
       fi

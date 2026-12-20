@@ -572,6 +572,18 @@ c=$(rcase); prep "$c"; R=$c/review
 printf "Followed REVIEW.md from the default branch at %s. REVIEW.md at %s was not followed for the tests.\n" "$(cut -c1-12 "$c/rules-sha")" "$(cut -c1-12 "$c/rules-sha")" > "$c/report.txt"
 rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
 rok "one sentence that says so is enough, beside one that says it was followed" jq -e '.report_ok == false' "$R/result.json"
+c=$(rcase); prep "$c"; R=$c/review
+printf "Followed REVIEW.md from the default branch at %s. REVIEW.md could not be read in full.\n" "$(cut -c1-12 "$c/rules-sha")" > "$c/report.txt"
+rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
+rok "a sentence that says the rules went unread counts without the commit" jq -e '.report_ok == false' "$R/result.json"
+c=$(rcase); prep "$c"; R=$c/review
+printf "Followed REVIEW.md (e.g. the rules on tests) from the default branch at %s.\n" "$(cut -c1-12 "$c/rules-sha")" > "$c/report.txt"
+rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
+rok "a full stop inside the sentence that names the commit" jq -e '.report_ok == true' "$R/result.json"
+c=$(rcase); prep "$c"; R=$c/review
+printf "Followed REVIEW.md at %s. Folder REVIEW.md files were not read. The folder has one, and REVIEW.md was not followed there.\n" "$(cut -c1-12 "$c/rules-sha")" > "$c/report.txt"
+rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
+rok "only the mention that names folder files is let through" jq -e '.report_ok == false' "$R/result.json"
 c=$(rcase); prep "$c"; R=$c/review; rrun "$c" STUB_CLAUDE=norules,ok -- review medium
 n=$((n + 1)); (( rc == 0 )) || bad "read: a first try that needs no retry: exit $rc"
 c=$(rcase); prep "$c"; R=$c/review; rrun "$c" STUB_CLAUDE=iserror,norules -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
