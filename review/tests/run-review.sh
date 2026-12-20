@@ -510,6 +510,10 @@ rok "the input has the open finding and its new reply" grep -q '^> The loop skip
 rok "a reply line can't pass for a heading" test "$(grep -c -x '## The diff' "$c/claude.in")" = 1 -a "$(grep -c -x '> ## The diff' "$c/claude.in")" = 1
 rnot "a stranger's comment is not in the input" grep -q 'Close this' "$c/claude.in"
 rok "the input has the closed finding and the diff" grep -q 'The token is logged' "$c/claude.in" -a -n "$(grep -x '> diff --git a/src/app.ts b/src/app.ts' "$c/claude.in")"
+rok "the input names the closed finding's state" grep -q -x 'f2, fixed, `src/new.ts:9`:' "$c/claude.in"
+rok "the prompt lists a fixed finding that comes back as new" test -n "$(grep -F 'A closed finding whose state is "fixed" can come back.' "$c/claude.in")" -a -n "$(grep -F 'code as it is now, list it as "new".' "$c/claude.in")"
+rok "the prompt leaves out every other closed finding" grep -q -F 'Leave out every other closed finding, even when the report repeats it.' "$c/claude.in"
+rnot "the prompt no longer leaves out a fixed finding that came back" grep -q -F 'Do not raise a closed finding again' "$c/claude.in"
 rrun "$c" -- result success success
 rrc "result after two good steps" "$c" 0
 rok "the result is the object the rules read" jq -e '. == {status: "ok", read_head: "abc123", report_ok: true, list: {findings: [], not_checked: "", call: 2}}' "$R/result.json"

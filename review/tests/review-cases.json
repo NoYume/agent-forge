@@ -67,6 +67,8 @@
    "want": {".post.resolve": [{"id": "f1", "thread": "T1"}], ".post.replies": []}},
   {"name": "the model can't reopen a closed finding", "kind": "outcome", "record": true, "f1": {"state": "fixed"}, "list": [{"ref": "f1", "state": "open"}],
    "want": {".record.findings[0].state": "fixed", ".verdict": "pass", ".post.reopen": []}},
+  {"name": "a fixed finding the report finds again is raised as a new finding", "kind": "outcome", "record": true, "f1": {"state": "fixed"}, "list": [{"ref": "new"}],
+   "want": {".record.findings[0].state": "fixed", ".record.findings[1].id": "f2", ".record.findings[1].state": "open", ".verdict": "fail", ".record.cause": "open-findings", ".post.reopen": []}},
   {"name": "kept open after a change is a round", "kind": "outcome", "record": true, "list": [{"ref": "f1"}],
    "want": {".record.findings[0].rounds": 1, ".verdict": "fail", ".labels.add": []}},
   {"name": "a finding named twice is settled once", "kind": "outcome", "record": true, "list": [{"ref": "f1"}, {"ref": "f1", "state": "fixed"}],
