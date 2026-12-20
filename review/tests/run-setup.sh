@@ -1359,6 +1359,42 @@ su; want_rc "own REVIEW.md: run" 1
 check "own REVIEW.md: a setup PR was created" logged "pr create"
 check "an existing REVIEW.md is never overwritten" test "$(git -C "$bare" show "$sbranch:REVIEW.md")" = mine
 
+# --- A repo that was set up before the starter existed has current gate files and no REVIEW.md. The
+# update PR adds the starter, and it never replaces a REVIEW.md the repo has.
+new_repo current
+git -C "$w" rm -q REVIEW.md; git -C "$w" commit -q -m "no rules"; git -C "$w" branch -f dev main; git -C "$w" push -q origin main dev
+su --session; want_rc "no rules: session" 0
+check "no rules: session asks for the update" grep -qF "$update_cmd" "$c/out"
+su --check; want_rc "no rules: check" 1
+check "no rules: check says the gate files are out of date" grep -q 'gate files out of date' "$c/out"
+: >"$c/log"
+su --update; want_rc "no rules: update" 0
+check "no rules: a PR was opened" logged "pr create"
+check "no rules: the update adds the starter" test "$(show REVIEW.md)" = "$starter"
+check "no rules: the starter is a plain file" test "$(mode_of REVIEW.md)" = 100644
+check "no rules: the update changes nothing else" test "$(git -C "$bare" diff --name-only dev "$branch" 2>/dev/null)" = REVIEW.md
+check "no rules: the body lists the starter as added" section_has "$c/body.create" 'Added' '- REVIEW.md'
+check "no rules: the body says what the file is" grep -qF 'It adds the starter `REVIEW.md`' "$c/body.create"
+new_repo old
+su --update; want_rc "old, no rules: update" 0
+check "old, no rules: the update adds the starter" test "$(show REVIEW.md)" = "$starter"
+check "old, no rules: the gate files are updated in the same PR" same_as_template .github/workflows/risk-gate.yml
+new_repo old
+dev_commit "own rules" bash -c 'echo mine >REVIEW.md'
+su --update; want_rc "own rules: update" 0
+check "own rules: a PR was opened" logged "pr create"
+check "own rules: the update never replaces a REVIEW.md" test "$(show REVIEW.md)" = mine
+check_not "own rules: the body does not name the file" grep -qF 'REVIEW.md' "$c/body.create"
+# The review reads REVIEW.md from the default branch, so a starter that is on dev only is not in use yet.
+new_repo current
+git -C "$w" rm -q REVIEW.md; git -C "$w" commit -q -m "no rules on main"; git -C "$w" push -q origin main
+su --session; want_rc "rules on dev only: session" 0
+check "rules on dev only: session says main is behind" grep -q 'main still has the older gate files' "$c/out"
+su --check; want_rc "rules on dev only: check" 1
+check "rules on dev only: check names the merge into main" grep -q 'the gate update on main (merge dev into main)' "$c/out"
+su --update; want_rc "rules on dev only: update" 0
+check "rules on dev only: update finds nothing to do" grep -qi 'up to date' "$c/out"
+
 echo "$((n - fail)) of $n setup checks pass"
 finished=1
 (( fail == 0 ))
