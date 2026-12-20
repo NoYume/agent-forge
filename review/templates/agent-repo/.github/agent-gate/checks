@@ -1,0 +1,207 @@
+#!/usr/bin/env bash
+# Read and write the check runs that carry a trusted run's verdict and its state. No other gate
+# script calls GitHub's check-runs API.
+#
+#   checks start <owner/repo> <sha> <name> <app slug>
+#       Prints the id of the app's newest check of that name on the commit that is not completed.
+#       When there is none, it creates one in progress and prints that id.
+#   checks write <owner/repo> <sha> <name> pass|fail <title> <summary file> <state file> [--id <id>]
+#       Completes the check: with --id it updates that check run, without it it creates one. The
+#       state file's text becomes the check's output text, and write reads it back afterwards. An
+#       empty state file gives a check with no text.
+#       Exit 0 when GitHub holds the text as written, 2 for anything else.
+#   checks read <owner/repo> <sha> <name> <app slug>
+#       Prints the output text of the app's newest completed check of that name on the commit.
+#       Exit 0 found, 3 none, 2 error.
+#   checks last <owner/repo> <pr> <name> <app slug> <head sha> [<before sha>]
+#       Prints {"sha": "<commit>", "state": <the text as JSON>} for the PR's last state.
+#       Exit 0 found, 3 none, 2 error or a text that is not a JSON object.
+#
+# Only the app that created a check run can change it, and every check run names its app. So read
+# and last take a text only from a check whose app has the given slug, and start never picks up a
+# check of the same name that something else left in progress. A completed check with no text holds
+# no state: the gate writes one under the other base's name on every run.
+#
+# A check's output text holds 65,535 bytes, and GitHub cuts a longer one without an error. write
+# refuses a longer state before it sends anything. If the text it reads back still differs, it sets
+# the check to failed, so a check never stays green over a state the run did not write.
+#
+# last reads the head, the before sha when it is hex and not all zeros, the commits the PR's last 20
+# force-pushes replaced, and then up to 30 more of the PR's commits, newest first. Among all of them it
+# takes this PR's state whose check run has the highest id, which is the newest. It does not stop at
+# the head: a head moved back to an earlier commit carries that commit's older state, and the newer one
+# is on the commit the push replaced. A state that names another PR never counts, on a commit of this
+# PR or on one two PRs share: a branch built on another PR's head has that PR's checks in its history.
+# Env: GH_TOKEN.
+
+set -Eeuo pipefail
+
+LIMIT=65535       # bytes in a check's output text, and in its summary
+MORE=30           # commits of the PR last reads besides the head, the before sha and the replaced ones
+FORCE_PUSHES=20   # force-pushes whose replaced commit last looks at
+
+die() {
+  printf 'checks: %s\n' "$*" >&2
+  exit 2
+}
+# Anything set -e catches that I didn't plan for is an error too, not a bare jq or gh status.
+trap 'die "unexpected failure near line $LINENO"' ERR
+
+command -v jq >/dev/null || die "jq is not installed"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+need_repo() { [[ $1 =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "the repo must look like owner/name"; }
+# Hex of any length: enough to be safe in a URL, and GitHub says whether it names a commit.
+need_sha() { [[ $1 =~ ^[0-9a-f]+$ ]] || die "not a commit sha: $1"; }
+commas() { jq -rn --argjson n "$1" '$n | tostring | [match("[0-9]{1,3}(?=(?:[0-9]{3})*$)"; "g").string] | join(",")'; }
+# api <out file> <what> <gh api args>: a failed call ends the run. gh's stderr is shown only then.
+api() {
+  local out=$1 what=$2; shift 2
+  gh api "$@" >"$out" 2>"$tmp/err" || die "can't $what: $(head -n 1 "$tmp/err")"
+}
+# runs <repo> <sha> <name>: every check run of that name on the commit, as one array in $tmp/runs.json.
+runs() {
+  local enc
+  enc=$(jq -rn --arg n "$3" '$n | @uri')
+  api "$tmp/pages" "list the check runs on $2" --paginate "repos/$1/commits/$2/check-runs?check_name=$enc&filter=all&per_page=100"
+  jq -s --arg n "$3" '[.[].check_runs[] | select(.name == $n)]' "$tmp/pages" >"$tmp/runs.json" 2>/dev/null ||
+    die "the check runs on $2 are not in the shape GitHub lists them"
+}
+# newest <repo> <sha> <name> <slug>: the app's newest completed check of that name that has a text,
+# as {id, text} in $tmp/newest.json. Returns 3 when the commit has none.
+newest() {
+  runs "$1" "$2" "$3"
+  jq -e --arg slug "$4" '[.[] | select(.app.slug == $slug and .status == "completed" and (.output.text // "") != "")]
+    | max_by(.id) | select(. != null) | {id, text: .output.text}' "$tmp/runs.json" >"$tmp/newest.json" || return 3
+}
+
+cmd=${1:-}
+(( $# == 0 )) || shift
+case $cmd in
+  start)
+    (( $# == 4 )) || die "usage: checks start <owner/repo> <sha> <name> <app slug>"
+    repo=$1 sha=$2 name=$3 slug=$4
+    need_repo "$repo"; need_sha "$sha"
+    runs "$repo" "$sha" "$name"
+    id=$(jq -r --arg slug "$slug" '[.[] | select(.app.slug == $slug and .status != "completed") | .id] | max // empty' "$tmp/runs.json")
+    if [[ -z $id ]]; then
+      jq -n --arg n "$name" --arg sha "$sha" '{name: $n, head_sha: $sha, status: "in_progress"}' >"$tmp/body.json"
+      api "$tmp/made.json" "create the check run" -X POST "repos/$repo/check-runs" --input "$tmp/body.json"
+      id=$(jq -r '.id // empty' "$tmp/made.json")
+      [[ $id =~ ^[0-9]+$ ]] || die "GitHub sent no id for the new check run"
+    fi
+    printf '%s\n' "$id" ;;
+
+  write)
+    id='' n_pos=0 repo='' sha='' name='' verdict='' title='' summary_file='' state_file=''
+    while (( $# )); do
+      case $1 in
+        --id) [[ $# -ge 2 && $2 =~ ^[0-9]+$ ]] || die "--id needs a check run's id"; id=$2; shift ;;
+        *)
+          n_pos=$((n_pos + 1))
+          case $n_pos in
+            1) repo=$1 ;; 2) sha=$1 ;; 3) name=$1 ;; 4) verdict=$1 ;; 5) title=$1 ;; 6) summary_file=$1 ;; 7) state_file=$1 ;;
+            *) die "too many arguments" ;;
+          esac ;;
+      esac
+      shift
+    done
+    (( n_pos == 7 )) || die "usage: checks write <owner/repo> <sha> <name> pass|fail <title> <summary file> <state file> [--id <id>]"
+    need_repo "$repo"; need_sha "$sha"
+    case $verdict in
+      pass) conclusion=success ;;
+      fail) conclusion=failure ;;
+      *) die "the verdict must be pass or fail" ;;
+    esac
+    [[ -f $summary_file ]] || die "no summary file at $summary_file"
+    [[ -f $state_file ]] || die "no state file at $state_file"
+    # --rawfile, not -Rs: jq 1.8.1 reading raw input splits a character that crosses its 4 KB buffer.
+    bytes=$(jq -n --rawfile s "$state_file" '$s | utf8bytelength')
+    (( bytes <= LIMIT )) || die "the state is $(commas "$bytes") bytes, over the $(commas "$LIMIT") a check holds"
+    # A new check run names its commit. An update can't move a check run to another commit.
+    jq -n --arg n "$name" --arg sha "$sha" --arg c "$conclusion" --arg t "$title" --arg id "$id" --argjson limit "$LIMIT" \
+          --rawfile summary "$summary_file" --rawfile state "$state_file" '
+      {name: $n, status: "completed", conclusion: $c,
+       output: ({title: $t,
+                 summary: (if ($summary | utf8bytelength) > $limit then "The full text is in the gate\u0027s comment on the PR." else $summary end)}
+                + (if $state == "" then {} else {text: $state} end))}
+      + (if $id == "" then {head_sha: $sha} else {} end)' >"$tmp/body.json"
+    if [[ -n $id ]]; then
+      api "$tmp/sent.json" "update check run $id" -X PATCH "repos/$repo/check-runs/$id" --input "$tmp/body.json"
+    else
+      api "$tmp/sent.json" "create the check run" -X POST "repos/$repo/check-runs" --input "$tmp/body.json"
+      id=$(jq -r '.id // empty' "$tmp/sent.json")
+      [[ $id =~ ^[0-9]+$ ]] || die "GitHub sent no id for the new check run"
+    fi
+    api "$tmp/back.json" "read check run $id back" "repos/$repo/check-runs/$id"
+    if ! jq -e --rawfile state "$state_file" '(.output.text // "") == $state' "$tmp/back.json" >/dev/null 2>&1; then
+      jq -n '{status: "completed", conclusion: "failure",
+              output: {title: "The gate could not store its state", text: "",
+                       summary: "GitHub holds another text for this check than the one the gate wrote. Run the gate again."}}' >"$tmp/body.json"
+      gh api -X PATCH "repos/$repo/check-runs/$id" --input "$tmp/body.json" >/dev/null 2>&1 || true
+      die "check run $id: the text read back differs from the text written"
+    fi ;;
+
+  read)
+    (( $# == 4 )) || die "usage: checks read <owner/repo> <sha> <name> <app slug>"
+    need_repo "$1"; need_sha "$2"
+    if newest "$1" "$2" "$3" "$4"; then jq -j '.text' "$tmp/newest.json"; else exit 3; fi ;;
+
+  last)
+    (( $# == 5 || $# == 6 )) || die "usage: checks last <owner/repo> <pr> <name> <app slug> <head sha> [<before sha>]"
+    repo=$1 pr=$2 name=$3 slug=$4 head=$5 before=${6:-}
+    need_repo "$repo"; need_sha "$head"
+    [[ $pr =~ ^[1-9][0-9]*$ ]] || die "the PR must be a number"
+    # state_on <sha>: this PR's newest state on the commit, as {sha, id, state} in $tmp/state.json. Returns 3
+    # when the commit holds none. Another PR's state on the same commit is passed over. A text that is
+    # not a JSON object can't be told from this PR's state, so one newer than this PR's newest ends the run.
+    state_on() {
+      runs "$repo" "$1" "$name"
+      jq -c --arg slug "$slug" --arg sha "$1" --argjson pr "$pr" '
+        [.[] | select(.app.slug == $slug and .status == "completed" and (.output.text // "") != "")
+             | {id, state: (.output.text | try fromjson catch null)}] as $all
+        | ([$all[] | select((.state | type) == "object" and .state.pr == $pr)] | max_by(.id)) as $mine
+        | ([$all[] | select((.state | type) != "object") | .id] | max) as $bad
+        | if $bad != null and ($mine == null or $bad > $mine.id) then "bad"
+          elif $mine == null then "none"
+          else $mine + {sha: $sha} end' "$tmp/runs.json" >"$tmp/state.json" 2>/dev/null ||
+        die "the check runs on $1 are not in the shape GitHub lists them"
+      case $(jq -r 'if type == "string" then . else "found" end' "$tmp/state.json") in
+        found) return 0 ;;
+        none) return 3 ;;
+        *) die "the state on $1 is not a JSON object" ;;
+      esac
+    }
+    : >"$tmp/found.jsonl"
+    seen=' '
+    # look <sha>: adds this PR's state on the commit, if it has one, to the ones found. A commit is read once.
+    look() {
+      [[ $1 =~ ^[0-9a-f]+$ && $seen != *" $1 "* ]] || return 0
+      seen+="$1 "
+      if state_on "$1"; then jq -c '.' "$tmp/state.json" >>"$tmp/found.jsonl"; fi
+    }
+    look "$head"
+    if [[ ! $before =~ ^0+$ ]]; then look "$before"; fi
+    # The commits force-pushes replaced come before the PR's own: after a force-push the newest state is
+    # on one of them, and a long PR must not use up the reads first.
+    query='query($owner: String!, $name: String!, $pr: Int!, $n: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $pr) {
+      timelineItems(last: $n, itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT]) { nodes { ... on HeadRefForcePushedEvent { beforeCommit { oid } } } } } } }'
+    api "$tmp/pushes.json" "read PR #$pr's force-pushes" graphql -f query="$query" -f owner="${repo%%/*}" -f name="${repo#*/}" -F pr="$pr" -F n="$FORCE_PUSHES"
+    jq -r '[.data.repository.pullRequest.timelineItems.nodes[] | .beforeCommit.oid // empty] | reverse | .[]' "$tmp/pushes.json" >"$tmp/pushed" 2>/dev/null ||
+      die "PR #$pr's force-pushes are not in the shape GitHub sends them"
+    while IFS= read -r sha; do look "$sha"; done <"$tmp/pushed"
+    api "$tmp/pages" "list PR #$pr's commits" --paginate "repos/$repo/pulls/$pr/commits?per_page=100"
+    jq -s -r '[.[][] | .sha] | reverse | .[]' "$tmp/pages" >"$tmp/candidates" 2>/dev/null || die "PR #$pr's commits are not in the shape GitHub lists them"
+    more=0
+    while IFS= read -r sha; do
+      [[ $sha =~ ^[0-9a-f]+$ && $seen != *" $sha "* ]] || continue
+      (( more < MORE )) || break
+      more=$((more + 1))
+      look "$sha"
+    done <"$tmp/candidates"
+    [[ -s $tmp/found.jsonl ]] || exit 3
+    jq -c -s 'max_by(.id) | {sha, state}' "$tmp/found.jsonl" ;;
+
+  *) die "usage: checks start|write|read|last ..." ;;
+esac

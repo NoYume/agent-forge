@@ -1,0 +1,39 @@
+# What the docs say about `/code-review` and `/eval-builder`
+
+Research agent report, 2026-12-18, saved as returned. Before the project 2 design (`docs/superpowers/specs/2026-12-18-reviewer-trust-design.md`) was written, it checked what Claude Code's docs state about running `/code-review` headless and in CI, about `/eval-builder`, and about the action's workflow validation. The local Claude Code version was 2.1.353 when the design was written; the report names the version given in the question.
+
+**Scope:** The local `/code-review` (`code-review-local`) and the managed Code Review service (`code-review`) have separate docs. I cite each where it applies. Where a point is missing from the pages I read, I say "not documented."
+
+## A. `/code-review`
+
+**A1. Headless: yes, with limits.** "Run it in non-interactive mode, with the `-p` flag… Claude Code waits for a local review and includes the findings in the response." (https://code.claude.com/docs/en/code-review-local). Flags go before the target: "type a target after the effort level and any flags." So use `claude -p "/code-review medium --comment 1234"`. Limits: "a level you pass in a non-interactive `-p` run doesn't update the remembered level," and `--max-findings` "a value passed in a non-interactive `-p` run isn't remembered." Background subagents stop at a 10-minute cap (https://code.claude.com/docs/en/headless). Whether `--comment` posts to GitHub from `-p` is not stated.
+
+**A2. In the action: documented only as a plugin.** The example uses `plugin_marketplaces: "https://github.com/anthropics/claude-plugins-official.git"`, `plugins: "code-review@claude-plugins-official"` and `prompt: "/code-review:code-review --comment …"` (https://code.claude.com/docs/en/github-actions, "Run a skill"). Running the built-in `/code-review` inside the action is not documented. The bundled Claude Code version is not documented (https://github.com/anthropics/claude-code-action/blob/main/docs/usage.md gives none). Whether the plugin and built-in use one pipeline is not documented. The example also needs `claude_args: '--allowedTools "mcp__github_inline_comment__create_inline_comment"'`: "the Claude Code GitHub Action starts the MCP server that posts inline comments only when `--allowedTools` in `claude_args` names it."
+
+**A3. Subscription token in CI: yes.** "`CLAUDE_CODE_OAUTH_TOKEN`… Use this for CI pipelines and scripts where browser login isn't available" (https://code.claude.com/docs/en/authentication). "This token authenticates with your Claude subscription and requires a Pro, Max, Ultra, Team, or Enterprise plan." Caveat: an `ANTHROPIC_API_KEY` in the environment ranks above the token, and "In non-interactive mode (`-p`), the key is always used when present." Bare mode ignores the token. Local `/code-review` "works on any plan" (code-review-local).
+
+**A4. Levels.** Documented: at `low`, "the review reports the findings it's most confident in"; "From `medium` through `max`, the review broadens coverage." Severities: Important ("should be fixed before merging"), Pre-existing ("already in the codebase"), Nit ("minor issue worth fixing") (code-review-local). Finder-agent counts, a per-finding verification step, and per-level token cost or duration are not documented for the local command.
+
+**A5. REVIEW.md and CLAUDE.md.** Root `REVIEW.md` is read "from your `origin` remote's default branch, as of your last fetch. Requires Claude Code v2.1.333 or later" (code-review-local). Subdirectory files need v2.1.334. Local reviews read it from the default branch, not the PR head. The managed service reads it "never from the pull request's own changes" (https://code.claude.com/docs/en/code-review-customize). On size, the customize page gives: at most eight included files, the root plus includes "under 150,000 bytes combined," at most 64 Markdown links, and skill files of 30,000 bytes. "Write `REVIEW.md` in freeform Markdown." CLAUDE.md is read: "the review follows your `CLAUDE.md`, including in a non-interactive `-p` run."
+
+**A6. Posting and re-runs.** `--comment` "posts the findings on a GitHub pull request as inline comments" (code-review-local). Whether a re-run skips findings already posted is not documented for the local command. Machine-readable output: `-p` returns text or JSON, and findings are marked only as `category` `security` or `review-md`. No severity field or gating schema is documented.
+
+**A7. Permissions.** No tool list is documented for `/code-review`. The general rule: "In a Manual mode `claude -p` run, a call that needs approval is denied unless something approves it" (headless). Pass `--allowedTools` (or a `--permission-mode`). Whether `gh` is required for GitHub posting is not documented.
+
+## B. `/eval-builder`
+
+**B1. Requirements.** "A Claude subscription. API keys aren't supported." Claude Code "v2.1.346 or later" (your 2.1.347 qualifies). Telemetry must stay on: "`DISABLE_TELEMETRY`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`… turn `/eval-builder` off." "A full clone of a Git repository whose history includes bug fixes or reverts." A session model "other than Claude Opus 5." Git Bash is needed on native Windows (https://code.claude.com/docs/en/eval-builder).
+
+**B2. Building cases.** It "finds up to three pull requests that introduced a bug, plus similar healthy ones." Bug PRs are "pull requests that introduced a bug you later fixed." Tracing uses "incidents, or… Git history alone." How healthy PRs are paired: not documented. Targets: "at least 20 that introduced a bug, and as many healthy ones." Hold-out: "Once your test set has 20… the eval keeps about a third of it as a final check." Noise: you "run the eval twice before you change `REVIEW.md`," but no numeric "two unchanged runs" band is documented. Catch rule: "A bug counts as caught when more than half of its pull request's reviews give it a severity of important." Default is "three times at `high` effort."
+
+**B3. Small repos.** No minimum below which it refuses or warns is documented; "at least 20" is a target. Commits pushed straight to a branch: not documented (the docs only describe pull requests). Seeded or synthetic bugs: not documented.
+
+**B4. What it scores.** It "runs `/code-review` on old pull requests." Custom reviewer prompts: not documented. REVIEW.md changes are tested before and after: "Run the eval again. Claude shows whether the scores changed by `more than chance`." Side-by-side comparison of two variants or effort levels: not documented.
+
+**B5. Storage, CI, cost.** The test set goes in `.claude/code-review/eval/`, and "To share the test set with your team, commit that folder." Results are "saved next to your test set" (exact path not documented). It runs interactively at the Claude Code prompt. Headless or CI use is not documented. Cost: "Before each run, Claude shows the number of reviews and the run's cost limit." No per-run token or time figure is given.
+
+## C. Workflow validation on `pull_request`
+
+Not documented. I checked `github-actions`, `usage.md`, `security.md` and `faq.md` in the action repo. The closest documented case is fork PRs (`security.md`): the action "logs a warning, checks nothing out and doesn't start Claude, and the step succeeds without Claude's outputs, so a required check that only runs the action passes without a review." For a skip signal, `usage.md` says structured output "is empty when the action skips the run." Whether a workflow-file mismatch triggers that is not documented, so test it on a throwaway PR before relying on it. Separately, "On public repositories, GitHub withholds secrets from runs triggered by fork pull requests."
+
+**Suggested safeguard (my design advice, not documented behavior):** have a later step fail the job when the review output is missing, rather than trusting the action to fail.

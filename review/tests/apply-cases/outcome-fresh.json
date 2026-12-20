@@ -2,4 +2,4 @@
  "reasons": [{"code": "path", "detail": "touches review/x"}],
  "signoff": "fresh",
  "record": {"files": {"review/x": "s1 modified -"}, "reasons": ["path"]},
- "classify_paths": ["review/x"], "labels": {"add": [], "remove": ["awaiting-owner"]}}
+ "classify_paths": ["review/x"], "needs_review": false, "labels": {"add": [], "remove": ["awaiting-owner"]}}

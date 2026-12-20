@@ -7,8 +7,11 @@
 #   - The `approved` label is the user's sign-off: Claude never adds it, and never
 #     removes `needs-review` (risk-gate workflows read both).
 #   - No ruleset, branch protection or repo settings changes; no skipping git hooks.
-#   - `agent-automerge resume` and changes to the gate's variables (AGENT_AUTOMERGE,
-#     AGENT_GATE_MODEL) are the user's; Claude may pause with `agent-automerge pause`.
+#   - `agent-automerge resume` and changes to the gate's and the review's variables
+#     (AGENT_AUTOMERGE, AGENT_GATE_MODEL, AGENT_REVIEW_MODE, AGENT_APP_CLIENT_ID) are the
+#     user's; Claude may pause with `agent-automerge pause`.
+#   - The review token and the app's key in the Keychain are never read, and the environments
+#     and their secrets are never written: only `agent-repo-setup` does either.
 #   - Running `signoff-agent-pr` or its Touch ID helper `touchid.swift` is the user's.
 # Commits and pushes, in every repo (linked worktrees count as their main repo):
 #   - Claude commits on its own branches, never on main, master or dev. The first commit of
@@ -193,15 +196,30 @@ if grep -Eq -- "signoff-agent-pr|touchid\.swift" < <(tr -d "\"'\\\\" <<<"$cmd");
     deny "$could_not_check"
   fi
 fi
-# The gate's two repo variables are the user's to change. Reading them is fine. A variable's
-# name is not case-sensitive, so neither is this match.
-gate_var='AGENT_(AUTOMERGE|GATE_MODEL)'
+# The gate's and the review's repo variables are the user's to change. Reading them is fine. A
+# variable's name is not case-sensitive, so neither is this match.
+gate_var='AGENT_(AUTOMERGE|GATE_MODEL|REVIEW_MODE|APP_CLIENT_ID)'
+gate_var_reason="AGENT_AUTOMERGE, AGENT_GATE_MODEL, AGENT_REVIEW_MODE and AGENT_APP_CLIENT_ID are the user's to change. Pause with 'agent-automerge pause'; the user resumes."
+api_write="$write_method|(--request)[[:space:]=]*(POST|PUT|PATCH|DELETE)|(^|[[:space:]])(-d|--data[a-z-]*|--json)([[:space:]=]|$)"
 if grep -Eqi -- "${w}gh[[:space:]]+variable[[:space:]]+(set|delete)([[:space:]][^;&|]*)?[[:space:]][\"']?${gate_var}[\"']?([^[:alnum:]_]|\$)" <<<"$cmd"; then
-  deny "AGENT_AUTOMERGE and AGENT_GATE_MODEL are the user's to change. Pause with 'agent-automerge pause'; the user resumes."
+  deny "$gate_var_reason"
 fi
-if has "${w}gh[[:space:]]+api|${w}curl[[:space:]]" && has "$write_method|(--request)[[:space:]=]*(POST|PUT|PATCH|DELETE)|(^|[[:space:]])(-d|--data[a-z-]*|--json)([[:space:]=]|$)" \
-  && grep -Eqi -- "$gate_var" <<<"$cmd"; then
-  deny "AGENT_AUTOMERGE and AGENT_GATE_MODEL are the user's to change. Pause with 'agent-automerge pause'; the user resumes."
+if has "${w}gh[[:space:]]+api|${w}curl[[:space:]]" && has "$api_write" && grep -Eqi -- "$gate_var" <<<"$cmd"; then
+  deny "$gate_var_reason"
+fi
+
+# The Keychain holds the review token and the app's key. Asking whether an item is there is fine.
+# Asking for its value (-w, -g) is not, wherever in the command the item's name and the flag are, and
+# neither is dumping the Keychain.
+if has "${w}security[[:space:]]+dump-keychain" ||
+   { has "${w}security[[:space:]]" && has 'claude-review-oauth|agent-forge-app-key' && has '[[:space:]]-[[:alpha:]]*[wg][[:alpha:]]*([^[:alnum:]_-]|$)'; }; then
+  deny "The Keychain holds the review token and the app's key. Only agent-repo-setup reads them."
+fi
+
+# The environments hold those two secrets and say which branch may read them. Listing them is fine.
+if has "${w}gh[[:space:]]+secret[[:space:]]+(set|delete|remove)([[:space:]][^;&|]*)?[[:space:]](--env([[:space:]=]|$)|-e)" ||
+   { has "${w}gh[[:space:]]+api|${w}curl[[:space:]]" && has "$api_write" && has '(repos|repositories)/[^[:space:]]*/environments'; }; then
+  deny "Environments and their secrets are set by agent-repo-setup."
 fi
 
 if has "${git_re}.*(--no-verify|core\.hooksPath)|${git_re}commit([[:space:]]+[^;&|]*)?[[:space:]]-n([[:space:]]|$)"; then

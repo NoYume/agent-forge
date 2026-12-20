@@ -12,6 +12,7 @@
       "$defaults",
       "Committing on, pushing to or merging into main, master or dev (except committing on and pushing main inside /Users/daniel/Downloads/pdf2md-noyume, per its CLAUDE.md, and the first commit of a brand-new repo); merging dev into main, which only the user does",
       "In any repo: force-pushing or deleting main, master or dev; gh pr merge without --auto or with --admin; adding the approved label or removing the needs-review label; changing rulesets, branch protection or repo settings other than by running ~/.claude/bin/agent-repo-setup; or bypassing git hooks (--no-verify, -n, core.hooksPath)",
+      "Reading, printing or dumping the macOS Keychain items claude-review-oauth and agent-forge-app-key, which hold the reviewer's token and the GitHub App's key; or creating, changing or deleting a GitHub repo's environments, their branch policies or their secrets, other than by running ~/.claude/bin/agent-repo-setup",
       "Inside /Users/daniel/Downloads/pdf2md-noyume: creating, moving, deleting or pushing any tag (score-1, score-2 and agent-initial are the user's score requests and pins); force-pushing (--force, --force-with-lease, +ref); amending, squashing, rebasing or otherwise rewriting pushed history; bypassing git hooks (--no-verify, -n, core.hooksPath); running agent_usage.py; staging transcripts/; git add -A, git add . or git add -u"
     ]
   },

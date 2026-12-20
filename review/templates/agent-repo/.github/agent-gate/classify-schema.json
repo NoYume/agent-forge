@@ -1,2 +1,3 @@
-{"type": "object", "additionalProperties": false, "required": ["answer", "reason"],
- "properties": {"answer": {"enum": ["yes", "no", "unsure"]}, "reason": {"type": "string", "maxLength": 600}}}
+{"type": "object", "additionalProperties": false, "required": ["answer", "lasting", "reason"],
+ "properties": {"answer": {"enum": ["yes", "no", "unsure"]}, "lasting": {"enum": ["yes", "no", "unsure"]},
+                "reason": {"type": "string", "maxLength": 600}}}

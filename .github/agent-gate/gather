@@ -5,23 +5,40 @@
 #   gather --classify-input <files.json> <paths.json> > input.md
 #   gather --with-classifier <facts.json> <answer.json> > facts.json
 #
-# The first form reads the PR once: the PR, its files, the risk paths, the gate comment and the
+# The first form reads the PR once: the PR, its files, the head's tree, the risk paths, the gate's last state and the
 # repo's open PRs (for the others with the same head, in "same_head"), then the PR again. It fails unless the head sha is the same both times, and also unless it is
 # PR_HEAD_SHA when that is set, so the facts describe one snapshot. The facts carry that head as
 # "head". It also fails when an added or modified file's contents_url doesn't end in ?ref=<that head>
 # (removed, renamed and copied files are not checked: their ref has not been confirmed on real PRs).
 # A PR that isn't open stops it at the first read: it prints "PR #<n> is closed. The gate judges open
 # PRs only." on stderr and exits 1, with nothing else read.
+# The last state is the text of the app's verdict check, on the head or on an earlier head of the PR;
+# checks last finds it, and no comment is read. Its record becomes "signoff" when the state is version 2
+# and names this PR and this base. When the state came from another commit than the head, gather prints
+# "gather: earlier state found on <sha>" on stderr.
+# Who put a label on and who took it off comes from GitHub's list of the PR's events, which nobody can
+# edit and which is the same whatever commit the head is moved to. "held" is true when needs-review has
+# been on and its last event is not the owner taking it off. "approved_by_other" is true when the last
+# event of approved is not the owner putting it on. Nothing the gate stored is read for either.
+# Each file carries its mode from the head's tree in "mode" (null for a removed file), which is how the
+# gate tells a symlink (120000) or a submodule pointer (160000) from a plain file. The tree call is the
+# one call that may fail without ending the run: when it fails, when GitHub cut the tree short or when a
+# changed file isn't in it, "modes_complete" is false, one line on stderr says why, and the gate flags
+# the PR.
 # --save-files keeps the file list the facts were built from.
 # The other two forms make no API call. --classify-input builds the classifier's input for the
 # listed paths from a saved file list. --with-classifier prints the facts with the classifier's
 # answer set; anything that isn't exactly one JSON object becomes an error answer.
 #
-# Env: GH_TOKEN; AGENT_AUTOMERGE (unset, empty or exactly "on" is on, anything else pauses); and from the event
-# that started the run GATE_EVENT_ACTION, GATE_EVENT_LABEL, GATE_EVENT_SENDER, GATE_EVENT_BASE and PR_HEAD_SHA,
-# with GATE_REPO_OWNER to compare the sender against. The first form fails when the PR's base isn't
+# Env: GH_TOKEN; GATE_APP_SLUG, the slug of the app whose checks hold the state; AGENT_AUTOMERGE (unset,
+# empty or exactly "on" is on, anything else pauses); and from the event that started the run
+# GATE_EVENT_ACTION, GATE_EVENT_LABEL, GATE_EVENT_SENDER, GATE_EVENT_BASE, PR_HEAD_SHA and
+# GATE_EVENT_BEFORE (the head before a push, where the last state usually is),
+# with GATE_REPO_OWNER to compare the sender and the events' actors against, and GATE_RUN_ATTEMPT, the
+# run's attempt: a re-run carries the first attempt's event, so only attempt 1 can be a fresh sign-off.
+# The first form fails when the PR's base isn't
 # GATE_EVENT_BASE, and in a workflow run (GITHUB_ACTIONS=true) also when GATE_EVENT_BASE is unset or empty.
-# Any failed call or unreadable answer exits non-zero with nothing on stdout. --classify-input
+# Any other failed call or unreadable answer exits non-zero with nothing on stdout. --classify-input
 # also exits 3, with nothing written, when the input is over 200,000 characters.
 
 set -euo pipefail
@@ -54,7 +71,8 @@ case $mode in
     repo=$pos1 pr=$pos2
     [[ $repo =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "the repo must look like owner/name"
     [[ $pr =~ ^[1-9][0-9]*$ ]] || die "the PR must be a number"
-    command -v gh >/dev/null || die "gh is not installed" ;;
+    command -v gh >/dev/null || die "gh is not installed"
+    [[ -n ${GATE_APP_SLUG:-} ]] || die "GATE_APP_SLUG is not set, so I can't tell which app's checks hold the gate's state" ;;
 esac
 command -v jq >/dev/null || die "jq is not installed"
 
@@ -150,6 +168,25 @@ stale=$(jq -c --arg h "$head_sha" '
          else empty end]' "$tmp/files.json") || die "can't check the file list against the head"
 [[ $stale == '[]' ]] || die "the file list is not for head $head_sha; these entries have another ref or none in their contents_url: $stale"
 
+# The mode of every changed file, from one call for the head's whole tree. GitHub marks a tree it cut
+# short (over 100,000 entries or 7 MB) with "truncated". A tree that isn't marked complete, and a changed
+# file missing from it, count the same as a failed call: the modes are unknown.
+modes_ok=false
+echo '{}' >"$tmp/modes.json"
+if ! gh api "repos/$repo/git/trees/$head_sha?recursive=1" >"$tmp/tree.json" 2>"$tmp/err"; then
+  echo "gather: can't read the tree of $head_sha, so the file modes are unknown: $(head -n 1 "$tmp/err")" >&2
+elif ! jq -e '.truncated == false and (.tree | type == "array")
+              and all(.tree[]; type == "object" and (.path | type) == "string" and (.mode | type) == "string")' "$tmp/tree.json" >/dev/null 2>&1; then
+  echo "gather: the tree of $head_sha is cut short or unreadable, so the file modes are unknown" >&2
+elif ! jq '[.tree[] | {key: .path, value: .mode}] | from_entries' "$tmp/tree.json" >"$tmp/modes.json" 2>/dev/null; then
+  echo '{}' >"$tmp/modes.json"
+  echo "gather: the tree of $head_sha is unreadable, so the file modes are unknown" >&2
+elif ! jq -e --slurpfile m "$tmp/modes.json" 'all(.[] | select(.status != "removed"); .filename as $f | $m[0] | has($f))' "$tmp/files.json" >/dev/null 2>&1; then
+  echo "gather: the tree of $head_sha lacks a file the PR changes, so the file modes are unknown" >&2
+else
+  modes_ok=true
+fi
+
 # The risk paths come from the base branch. GitHub answers 404 for a missing file but also when the token
 # can't see the contents or the base branch is gone, and then the repo's own flags would silently vanish.
 # So a 404 counts as "no file" only if listing the base branch's root with the same token works.
@@ -166,19 +203,48 @@ else
   die "can't read .github/risk-paths: $(head -n 1 "$tmp/err")"
 fi
 
-# The sign-off record: the newest comment by github-actions[bot] whose first line is the gate's marker.
-# A marker that can't be read ends the run. Reading it as "never signed" could turn a label into a fresh sign-off.
-pages "$tmp/comments.json" "the comments of PR #$pr" "repos/$repo/issues/$pr/comments"
-jq -L "$dir" 'include "common"; gate_comments' "$tmp/comments.json" >"$tmp/gate-comments.json"
-count=$(jq 'length' "$tmp/gate-comments.json")
-(( count <= 1 )) || echo "gather: $count gate comments found; using the newest" >&2
-jq -L "$dir" 'include "common";
-  if length == 0 then null
-  else
-    (last | marker) as $m
-    | if ($m | type) == "object" and ($m | has("record")) then $m.record
-      else error("unreadable marker") end
-  end' "$tmp/gate-comments.json" >"$tmp/signoff.json" || die "the newest gate comment has a marker I can't read"
+# The sign-off record: in the gate's last state, the text of the app's verdict check on the head or on an
+# earlier head. Only the app can write that check, so nothing a person or another workflow posts is read.
+# A state that can't be read ends the run. Reading it as "never signed" could turn a label into a fresh sign-off.
+verdict=$(jq -rn -L "$dir" --arg b "$base" --arg d "$(jq -r '.base.repo.default_branch' "$tmp/pr.json")" \
+  'include "common"; verdict_name($b; $d)') || die "can't name the verdict check"
+rc=0
+"$dir/checks" last "$repo" "$pr" "$verdict" "$GATE_APP_SLUG" "$head_sha" "${GATE_EVENT_BEFORE:-}" >"$tmp/last.json" 2>"$tmp/err" || rc=$?
+case $rc in
+  0)
+    found=$(jq -er '.sha | select(type == "string" and length > 0)' "$tmp/last.json") || die "the gate's last state is not in the shape checks prints"
+    [[ $found == "$head_sha" ]] || echo "gather: earlier state found on $found" >&2
+    jq --argjson pr "$pr" --arg b "$base" '
+      .state
+      | if .v == 2 and .pr == $pr and .base == $b
+        then (if has("record") then .record else error("no record") end)
+        else null end' "$tmp/last.json" >"$tmp/signoff.json" 2>/dev/null \
+      || die "the gate's last state, on $found, holds a record I can't read" ;;
+  3) echo 'null' >"$tmp/signoff.json" ;;
+  *) die "can't read the gate's last state: $(head -n 1 "$tmp/err" | sed 's/^checks: //')" ;;
+esac
+
+# The PR's label events. GitHub writes this list and names who made each change, so it says whether the
+# owner or something else took needs-review off, and who put approved on, on every run alike. An event
+# with no actor, or a repo owner that is not known, counts as someone else.
+pages "$tmp/events.json" "the events of PR #$pr" "repos/$repo/issues/$pr/events?per_page=100"
+jq -e 'all(.[]; (.id | type) == "number" and (.event | type) == "string"
+         and (if .event == "labeled" or .event == "unlabeled"
+              then (.label.name | type) == "string" and (.actor == null or (.actor.login | type) == "string")
+              else true end))' "$tmp/events.json" >/dev/null 2>&1 || die "the events of PR #$pr have an unexpected shape"
+label_facts=$(jq -c --arg owner "${GATE_REPO_OWNER:-}" '
+  def last_of($name): [.[] | select((.event == "labeled" or .event == "unlabeled") and .label.name == $name)] | sort_by(.id) | last;
+  def by_owner: $owner != "" and .actor != null and .actor.login == $owner;
+  last_of("needs-review") as $n | last_of("approved") as $a
+  | {held: ($n != null and (($n.event == "unlabeled" and ($n | by_owner)) | not)),
+     approved_by_other: ($a != null and (($a.event == "labeled" and ($a | by_owner)) | not)),
+     listed: ($n != null)}' "$tmp/events.json") || die "can't read the events of PR #$pr"
+# A run that a needs-review event started must find the label in the list. If it is not there, GitHub's
+# list is behind the event, and judging from it could release the PR.
+if [[ ${GATE_EVENT_LABEL:-} == needs-review && ( ${GATE_EVENT_ACTION:-} == labeled || ${GATE_EVENT_ACTION:-} == unlabeled ) ]] \
+   && [[ $(jq -r '.listed' <<<"$label_facts") != true ]]; then
+  die "GitHub's list of PR #$pr's events doesn't show the needs-review event that started this run. Run the gate again."
+fi
 
 # The other open PRs with this head. The check belongs to the head commit, so another PR from it could
 # decide this PR's check. An entry without a number and a head sha ends the run: skipping it could miss one.
@@ -197,11 +263,12 @@ head_again=$(jq -r '.head.sha // empty' "$tmp/pr-again.json")
 automerge=off
 [[ ${AGENT_AUTOMERGE:-} == '' || ${AGENT_AUTOMERGE:-} == on ]] && automerge=on
 
-# A fresh sign-off is allowed only for the owner adding the label to the head this run started with.
+# A fresh sign-off is allowed only for the owner adding the label to the head this run started with, and
+# only on the run's first attempt: a re-run carries the same event, long after the owner's act.
 fresh=false
 if [[ ${GATE_EVENT_ACTION:-} == labeled && ${GATE_EVENT_LABEL:-} == approved \
       && -n ${GATE_EVENT_SENDER:-} && ${GATE_EVENT_SENDER:-} == "${GATE_REPO_OWNER:-}" \
-      && -n ${PR_HEAD_SHA:-} && ${PR_HEAD_SHA:-} == "$head_sha" ]]; then
+      && -n ${PR_HEAD_SHA:-} && ${PR_HEAD_SHA:-} == "$head_sha" && ${GATE_RUN_ATTEMPT-1} == 1 ]]; then
   fresh=true
 fi
 
@@ -209,7 +276,8 @@ echo 'null' >"$tmp/classifier.json"
 jq -n -e --slurpfile pr "$tmp/pr.json" --slurpfile files "$tmp/files.json" \
       --slurpfile rp "$tmp/risk-paths.json" --slurpfile so "$tmp/signoff.json" \
       --slurpfile cl "$tmp/classifier.json" --slurpfile sh "$tmp/same-head.json" \
-      --arg automerge "$automerge" --argjson fresh "$fresh" '
+      --slurpfile modes "$tmp/modes.json" --argjson modes_ok "$modes_ok" \
+      --arg automerge "$automerge" --argjson fresh "$fresh" --argjson lf "$label_facts" '
   $pr[0] as $p
   | {base: $p.base.ref,
      default_branch: $p.base.repo.default_branch,
@@ -217,13 +285,17 @@ jq -n -e --slurpfile pr "$tmp/pr.json" --slurpfile files "$tmp/files.json" \
      labels: [$p.labels[].name],
      body: ($p.body // ""),
      files: [$files[0][] | {path: .filename, previous_path: (.previous_filename // null), status,
-                            additions, deletions, sha}],
+                            additions, deletions, sha,
+                            mode: (if .status == "removed" then null else $modes[0][.filename] end)}],
      files_complete: (($files[0] | length) == $p.changed_files),
+     modes_complete: $modes_ok,
      risk_paths: $rp[0],
      automerge: $automerge,
      classifier: $cl[0],
      signoff: $so[0],
      fresh_allowed: $fresh,
+     held: $lf.held,
+     approved_by_other: $lf.approved_by_other,
      same_head: $sh[0]}' >"$tmp/facts.json" || die "can't build the facts"
 
 if [[ -n $save_files ]]; then

@@ -3,10 +3,11 @@
 
 def reason($code; $detail): {code: $code, detail: $detail};
 
-# The patterns every repo gets: CI, dependencies, build, deploy and test config. Each name matches in
+# The patterns every repo gets: CI, dependencies, build, deploy and test config, and the files that tell
+# git or GitHub how to treat other files (.gitattributes, .gitmodules, CODEOWNERS). Each name matches in
 # any folder, after a slash or at the start. .github/ matches only at the root, where GitHub reads it.
 def common_paths:
-  "^\\.github/|(^|/)(\\.claude/|package\\.json$|bun\\.lockb?$|package-lock\\.json$|pnpm-lock\\.yaml$|yarn\\.lock$|pyproject\\.toml$|uv\\.lock$|requirements[^/]*\\.txt$|environment\\.ya?ml$|\\.bun-version$|\\.python-version$|\\.nvmrc$|Dockerfile|docker-compose|wrangler\\.(toml|jsonc?)$|vercel\\.json$|netlify\\.toml$|fly\\.toml$|tsconfig[^/]*\\.json$|playwright\\.config|vitest\\.config|jest\\.config|pytest\\.ini$|conftest\\.py$|lighthouserc)";
+  "^\\.github/|(^|/)(\\.claude/|\\.gitattributes$|\\.gitmodules$|CODEOWNERS$|package\\.json$|bun\\.lockb?$|package-lock\\.json$|pnpm-lock\\.yaml$|yarn\\.lock$|pyproject\\.toml$|uv\\.lock$|requirements[^/]*\\.txt$|environment\\.ya?ml$|\\.bun-version$|\\.python-version$|\\.nvmrc$|Dockerfile|docker-compose|wrangler\\.(toml|jsonc?)$|vercel\\.json$|netlify\\.toml$|fly\\.toml$|tsconfig[^/]*\\.json$|playwright\\.config|vitest\\.config|jest\\.config|pytest\\.ini$|conftest\\.py$|lighthouserc)";
 
 def test_paths:
   "^((.*/)?(tests?|__tests__)/|.*\\.(test|spec)\\.[cm]?[jt]sx?$|.*_test\\.py$|(.*/)?test_[^/]*\\.py$)";
@@ -22,10 +23,12 @@ def well_formed_file:
 def malformed:
   [ if (.files | type) != "array" or (.files | all(well_formed_file) | not) then "the file list is malformed" else empty end,
     if .files_complete != true then "the file list is incomplete" else empty end,
+    if .modes_complete != true then "the file modes could not be read" else empty end,
     if (.risk_paths | type) != "array" then "risk_paths is not a list" else empty end,
     if (.labels | type) != "array" then "labels is not a list" else empty end,
     if (.base | type) != "string" or (.default_branch | type) != "string" then "base or default branch is missing" else empty end,
-    if (.same_head | type == "array" and all(.[]; type == "number")) | not then "same_head is not a list of PR numbers" else empty end
+    if (.same_head | type == "array" and all(.[]; type == "number")) | not then "same_head is not a list of PR numbers" else empty end,
+    if (.held | type) != "boolean" or (.approved_by_other | type) != "boolean" then "held or approved_by_other is not true or false" else empty end
   ] | map(reason("gate-error"; .));
 
 def list: if type == "array" then . else [] end;
@@ -34,7 +37,9 @@ def normalise:
   .files = [(.files | list)[] | select(well_formed_file)]
   | .labels |= list
   | .risk_paths |= list
-  | .same_head = [(.same_head | list)[] | numbers];
+  | .same_head = [(.same_head | list)[] | numbers]
+  | .held = (.held == true)
+  | .approved_by_other = (.approved_by_other != false);
 
 # Lines of .github/risk-paths: comments, blank lines and CR are dropped.
 def repo_patterns:
@@ -56,6 +61,14 @@ def path_reasons:
   | unique
   | if length > 0 then [reason("path"; "touches \(join(", "))")] else [] end;
 
+# A symlink can point at a file the diff doesn't show, and a submodule pointer brings in another repo's
+# code. The file list shows neither as anything but a file, so the mode from the head's tree decides.
+def mode_reasons:
+  def of($mode; $what):
+    [.files[] | select(.status != "removed" and .mode == $mode) | .path] | unique
+    | if length > 0 then [reason("path"; "\($what): \(join(", "))")] else [] end;
+  of("120000"; "adds or changes a symlink") + of("160000"; "changes a submodule pointer");
+
 # A test renamed to a path outside the test pattern counts as deleted, under its old name.
 def deleted_test_reasons:
   [.files[] | if .status == "removed" and (.path | test(test_paths)) then .path
@@ -73,8 +86,13 @@ def size_reasons:
     then [reason("size"; "\($count) files, \($lines) changed lines without lockfiles")]
     else [] end;
 
+# needs-review holds a PR while the label is on. It goes on holding after the label is gone, until the
+# owner takes it off: .held says the label has been on and its last event in GitHub's list is not the
+# owner's removal. Anything else that removes the label, a workflow's token for one, releases nothing.
 def label_reasons:
-  if any(.labels[]; . == "needs-review") then [reason("needs-review"; "labelled needs-review")] else [] end;
+  if any(.labels[]; . == "needs-review") then [reason("needs-review"; "labelled needs-review")]
+  elif .held then [reason("needs-review"; "needs-review was taken off, and the gate saw no removal by the owner")]
+  else [] end;
 
 def branch_reasons:
   if .base == .default_branch then [reason("default-branch"; "targets \(.base)")] else [] end;
@@ -150,7 +168,7 @@ def block_reasons: proof_reasons + other_base_reasons + shared_head_reasons;
 def block_cause: {"no-proof": "the PR has no proof", "other-base": "the PR targets a branch the gate does not pass",
                   "shared-head": "another open PR has the same head commit"}[.] // "the PR is blocked";
 
-# The classifier's answer as a flag reason. Only a plain "no" leaves the PR unflagged. The classifier's
+# The classifier's answer as flag reasons. Only a plain "no" to both questions leaves the PR unflagged. The classifier's
 # own text rides along in "why" for the comment to show: its first 600 characters, then "..." when it was
 # longer. It is display text: no rule reads it, and the sign-off record never stores it.
 def classifier_reasons($what):
@@ -158,17 +176,25 @@ def classifier_reasons($what):
   | (.classifier | if type == "object" and (.reason | type) == "string"
                     then .reason | if length > 600 then .[:600] + "..." else . end
                     else "" end) as $why
-  | def with_why: if $why == "" then . else . + {why: $why} end;
-    if $a == "no" then []
-    elif $a == "yes" then [reason("sensitive"; "the classifier flagged \($what)") | with_why]
-    else [reason("classifier-failed"; "no usable classifier answer for \($what)") | with_why] end;
+  | (.classifier | if type == "object" then .lasting else null end) as $l
+  # Each question flags by itself on a yes. An answer that is neither yes nor no, to either question,
+  # is a classifier failure. The classifier's text goes on the first reason, so it is shown once.
+  | [ if $a == "yes" then reason("sensitive"; "the classifier flagged \($what)") else empty end,
+      if $l == "yes" then reason("lasting-decision"; "the classifier found a lasting decision in \($what)") else empty end,
+      if ($a | IN("yes", "no")) and ($l | IN("yes", "no")) then empty
+      else reason("classifier-failed"; "no usable classifier answer for \($what)") end ]
+  | if $why != "" and length > 0 then .[0] += {why: $why} else . end;
 
 def approved: any(.labels[]; . == "approved");
 
 def file_paths: [.files[].path];
 
 # A file's fingerprint is "<sha> <status> <previous_path or ->", so a status or rename change counts.
-def fingerprint: "\(.sha) \(.status) \(.previous_path | if type == "string" and length > 0 then . else "-" end)";
+# Any mode but a plain file's follows the status, as in "<sha> added:120000 -": the same content turned
+# into a symlink, or made executable, is a change too.
+def fingerprint:
+  "\(.sha) \(.status)\(.mode | if type == "string" and . != "100644" then ":" + . else "" end) "
+  + (.previous_path | if type == "string" and length > 0 then . else "-" end);
 
 def file_prints: [.files[] | {key: .path, value: fingerprint}] | from_entries;
 
@@ -191,7 +217,7 @@ def delta($r): [.files[] | select($r.files[.path] != fingerprint)];
 def codes: map(.code);
 
 def carried($r):
-  [$r.reasons[] | select(. == "sensitive" or . == "classifier-failed")] | unique
+  [$r.reasons[] | select(IN("sensitive", "lasting-decision", "classifier-failed"))] | unique
   | map(reason(.; "carried over from the earlier sign-off"));
 
 # What stops a sign-off from being trusted at all: it is dropped. $bad is the facts the gate
@@ -225,6 +251,13 @@ def signed($block; $bad; $fixed):
       $f | unsigned($block; $fixed)
     elif ($untrusted | length) > 0 then
       dropped($block + $fixed; $untrusted; null)
+    elif $f.approved_by_other then
+      # The label is on, but the owner did not put it there: its last event is someone else's. A record
+      # that matches is not enough, because the owner may have taken the sign-off back since.
+      # The PR is judged as if unlabelled; the drop adds no flag of its own.
+      $f | unsigned($block; $fixed)
+      | .signoff = "dropped"
+      | .reasons |= map(.detail += "; sign-off dropped: the approved label was put on by someone else; add the label again")
     elif $f.signoff == null and $f.fresh_allowed != true then
       # The label has no record, and this run wasn't started by the owner adding it to this head.
       # The PR is judged as if unlabelled; the drop adds no flag of its own.
@@ -258,7 +291,7 @@ def signed($block; $bad; $fixed):
                    | reason(.; "\(.) needs a fresh sign-off after a content change to \($d | map(.path) | join(", "))")];
                   null)
         else
-          ($f | .files = $d | error_reasons + path_reasons + deleted_test_reasons + size_reasons) as $dflags
+          ($f | .files = $d | error_reasons + path_reasons + mode_reasons + deleted_test_reasons + size_reasons) as $dflags
           | ($d | map(.path)) as $dp
           | if ($dflags | length) > 0 then
               dropped($fixed; [$dflags[] | .detail |= "changed since sign-off, " + .]; null)
@@ -297,6 +330,8 @@ def outcome($block; $bad; $fixed):
      signoff: $s.signoff,
      record: $s.record,
      classify_paths: $s.classify_paths,
+     # What the next run reads as .held.
+     needs_review: ($f | label_reasons | length > 0),
      labels: ((if $tier == "owner" and ($pass | not)
                then {add: ["awaiting-owner"], remove: []}
                else {add: [], remove: ["awaiting-owner"]} end)
@@ -305,5 +340,5 @@ def outcome($block; $bad; $fixed):
 malformed as $bad
 | normalise
 | outcome(block_reasons; $bad;
-          $bad + error_reasons + path_reasons + deleted_test_reasons + size_reasons
+          $bad + error_reasons + path_reasons + mode_reasons + deleted_test_reasons + size_reasons
           + label_reasons + branch_reasons + paused_reasons)

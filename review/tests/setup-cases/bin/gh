@@ -14,13 +14,25 @@
 #   no_rulesets        when present, the repo has no rulesets yet and no rule covers dev
 #                      (`pr list` is answered only for --head of one of those two and --state open)
 #   default_branch.txt the repo's default branch; main when absent
+#   visibility.txt     the repo's visibility; private when absent
+#   environments/<name>/  an environment. `branches` lists the branches it admits and `secrets` the
+#                      names of its secrets, one per line. With `all_branches` in it, the environment
+#                      admits every branch. A PUT to the environment makes the folder, a POST to its
+#                      deployment-branch-policies adds the branch in `-f name=`, and `secret set
+#                      --env` adds the name and saves what it read from stdin to
+#                      secret.<environment>.<NAME>. Without the folder, each of these answers 404.
+#   variables          the repo's variables, one NAME=value per line; `variable set` adds a line
+#   policies.json      what listing the Actions policies answers; no policy when absent
+#   newest_pr.json     what listing the newest PR into dev answers; no PR when absent
+#   checks.json        what listing a commit's check runs answers; no check run when absent
 #   rulesets/<id>.json what reading ruleset <id> answers; when absent, ruleset 1 is agent-pr: dev and
-#                      requires review and risk-gate (dev), ruleset 2 is agent-pr: default branch and
-#                      requires risk-gate (main). A PUT to ruleset <id> stores its body there when the
+#                      requires review, risk-gate (dev) and the app's risk-gate verdict (dev), ruleset 2
+#                      is agent-pr: default branch and requires risk-gate (main) and the app's
+#                      risk-gate verdict (main). A PUT to ruleset <id> stores its body there when the
 #                      folder exists.
 # Reading risk-gate.yml raw answers workflows/risk-gate.yml, or the template's risk-gate.yml when absent.
 # `gh api repos/<repo>` answers with a repo the script finds in order (default branch main, admin,
-# private, merge settings as it wants them). The secret is set and both rulesets exist. A body sent
+# merge settings as it wants them). The repo-level secret is set and both rulesets exist. A body sent
 # with `--input -` is logged to input.log as the call, a tab and the JSON on one line. A call whose arguments contain $STUB_FAIL fails with HTTP 500. `pr create` and
 # `pr edit` copy the file given with --body-file to body.create and body.edit, because the script
 # deletes it afterwards, and `pr create` prints a PR link.
@@ -32,7 +44,7 @@ if [[ -n ${STUB_FAIL:-} && " $orig " == *"$STUB_FAIL"* ]]; then
   echo "gh: Server Error (HTTP 500)" >&2; exit 1
 fi
 
-jqp='' bodyfile='' silent='' head='' state='' inp='' method='' accept='' args=()
+jqp='' bodyfile='' silent='' head='' state='' inp='' method='' accept='' envn='' bodyv='' fname='' args=()
 while (( $# )); do
   case $1 in
     --jq|-q) jqp=$2; shift ;;
@@ -43,7 +55,10 @@ while (( $# )); do
     --input) inp=$2; shift ;;
     -X) method=$2; shift ;;
     -H) accept=$2; shift ;;
-    -R|-F|-f|--json|--limit|--base|--title|--label|--color|--description) shift ;;
+    --env) envn=$2; shift ;;
+    --body) bodyv=$2; shift ;;
+    -F|-f) [[ $2 != name=* ]] || fname=${2#name=}; shift ;;
+    -R|--json|--limit|--base|--title|--label|--color|--description) shift ;;
     -*) ;;
     *) args+=("$1") ;;
   esac
@@ -60,7 +75,7 @@ out() {
 not_found() { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
 d=$STUB_DIR
 
-repo_json='{"default_branch": "'$(cat "$d/default_branch.txt" 2>/dev/null || echo main)'", "fork": false, "permissions": {"admin": true}, "visibility": "private",
+repo_json='{"default_branch": "'$(cat "$d/default_branch.txt" 2>/dev/null || echo main)'", "fork": false, "permissions": {"admin": true}, "visibility": "'$(cat "$d/visibility.txt" 2>/dev/null || echo private)'",
   "allow_auto_merge": '$(cat "$d/auto_merge.txt" 2>/dev/null || echo true)', "delete_branch_on_merge": '$(cat "$d/delete_on_merge.txt" 2>/dev/null || echo true)', "allow_squash_merge": false,
   "allow_rebase_merge": true, "allow_merge_commit": true}'
 
@@ -91,14 +106,45 @@ case "$1 ${2:-}" in
     if [[ $method == PUT ]]; then [[ ! -d $d/rulesets ]] || printf '%s\n' "$input" >"$d/rulesets/$id.json"; exit 0; fi
     if [[ -f $d/rulesets/$id.json ]]; then out <"$d/rulesets/$id.json"; exit 0; fi
     case $id in
-      1) echo '{"id": 1, "name": "agent-pr: dev", "rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "review"}, {"context": "risk-gate (dev)"}]}}]}' | out ;;
-      2) echo '{"id": 2, "name": "agent-pr: default branch", "rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "risk-gate (main)"}]}}]}' | out ;;
+      1) echo '{"id": 1, "name": "agent-pr: dev", "rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "review", "integration_id": 15368}, {"context": "risk-gate (dev)", "integration_id": 15368}, {"context": "risk-gate verdict (dev)", "integration_id": 6294574}]}}]}' | out ;;
+      2) echo '{"id": 2, "name": "agent-pr: default branch", "rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "risk-gate (main)", "integration_id": 15368}, {"context": "risk-gate verdict (main)", "integration_id": 6294574}]}}]}' | out ;;
       *) not_found ;;
     esac ;;
+  "api repos/"*"/environments/"*"/deployment-branch-policies")
+    e=${2%/deployment-branch-policies}; e=${e##*/}
+    [[ -d $d/environments/$e ]] || not_found
+    if [[ $method == POST ]]; then printf '%s\n' "$fname" >>"$d/environments/$e/branches"; exit 0; fi
+    { cat "$d/environments/$e/branches" 2>/dev/null || true; } | jq -R '{name: ., type: "branch"}' |
+      jq -s '{total_count: length, branch_policies: .}' | out ;;
+  "api repos/"*"/environments/"*)
+    e=${2##*/}
+    if [[ $method == PUT ]]; then mkdir -p "$d/environments/$e"; rm -f "$d/environments/$e/all_branches"; exit 0; fi
+    [[ -d $d/environments/$e ]] || not_found
+    if [[ -e $d/environments/$e/all_branches ]]; then policy=null
+    else policy='{"protected_branches": false, "custom_branch_policies": true}'; fi
+    echo '{"name": "'"$e"'", "deployment_branch_policy": '"$policy"'}' | out ;;
+  "api repos/"*"/actions/policies")
+    [[ $method != POST ]] || exit 0
+    { cat "$d/policies.json" 2>/dev/null || echo '{"total_count": 0, "policies": []}'; } | out ;;
+  "api repos/"*"/actions/policies/"*) [[ $method == PUT ]] || not_found ;;
+  "api repos/"*"/pulls?base=dev&state=all&per_page=1")
+    { cat "$d/newest_pr.json" 2>/dev/null || echo '[]'; } | out ;;
+  "api repos/"*"/commits/"*"/check-runs"*)
+    { cat "$d/checks.json" 2>/dev/null || echo '{"total_count": 0, "check_runs": []}'; } | out ;;
   "api repos/"*) echo "$repo_json" | out ;;
   "label list") jq -R '{name: .}' "$d/labels.txt" | jq -s . | out ;;
   "label create") ;;
-  "secret list") echo '[{"name": "CLAUDE_CODE_OAUTH_TOKEN"}]' | out ;;
+  "secret list")
+    if [[ -z $envn ]]; then echo '[{"name": "CLAUDE_CODE_OAUTH_TOKEN"}]' | out; exit 0; fi
+    [[ -d $d/environments/$envn ]] || not_found
+    { cat "$d/environments/$envn/secrets" 2>/dev/null || true; } | jq -R '{name: .}' | jq -s . | out ;;
+  "secret set")
+    [[ -n $envn && -d $d/environments/$envn ]] || { cat >/dev/null; not_found; }
+    cat >"$d/secret.$envn.$3"
+    printf '%s\n' "$3" >>"$d/environments/$envn/secrets" ;;
+  "variable list")
+    { cat "$d/variables" 2>/dev/null || true; } | jq -R 'split("=") | {name: .[0], value: (.[1:] | join("="))}' | jq -s . | out ;;
+  "variable set") printf '%s=%s\n' "$3" "$bodyv" >>"$d/variables" ;;
   "pr list")
     # The open-PR lookup: the update branch, or the setup branch on a plain run, and only open PRs.
     case "$head $state" in

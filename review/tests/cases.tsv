@@ -227,3 +227,35 @@ allow	feature	grep -n 😀 review/signoff-agent-pr
 deny	feature	review/signoff-agent-pr é
 deny	feature	echo é; review/signoff-agent-pr 12
 deny	feature	echo 😀 && swift review/touchid.swift x
+deny	none	security find-generic-password -a me -s agent-forge-app-key -w
+deny	none	security find-generic-password -s claude-review-oauth -g
+deny	none	security find-generic-password -w -s agent-forge-app-key | base64 -d
+deny	none	security dump-keychain -d
+allow	none	security find-generic-password -a me -s agent-forge-app-key
+allow	none	security find-generic-password -a me -s some-other-service -w
+deny	none	gh secret set AGENT_APP_KEY --env agent-verdict -R o/r
+deny	none	gh secret set CLAUDE_CODE_OAUTH_TOKEN -e agent-model
+deny	none	gh secret delete AGENT_APP_KEY --env agent-verdict
+deny	none	gh api -X PUT repos/o/r/environments/agent-verdict
+deny	none	gh api -X POST repos/o/r/environments/agent-model/deployment-branch-policies -f name=dev
+deny	none	gh api -X DELETE repos/o/r/environments/agent-verdict
+allow	none	gh secret list --env agent-verdict -R o/r
+allow	none	gh api repos/o/r/environments/agent-verdict/deployment-branch-policies
+deny	none	gh variable set AGENT_REVIEW_MODE --body enforce
+deny	none	gh variable delete AGENT_REVIEW_MODE
+deny	none	gh variable set AGENT_APP_CLIENT_ID --body Iv1.other
+deny	none	gh api -X PATCH repos/o/r/actions/variables/AGENT_REVIEW_MODE -f value=enforce
+allow	none	gh variable list
+allow	none	review/agent-repo-setup --check
+deny	none	s=agent-forge-app-key; security find-generic-password -a me -s "$s" -w
+deny	none	gh secret set AGENT_APP_KEY --env=agent-verdict
+deny	none	curl -X PUT https://api.github.com/repos/o/r/environments/agent-verdict/secrets/AGENT_APP_KEY -d @body.json
+allow	none	gh secret set --env-file .env
+allow	none	grep -rnw agent-forge-app-key docs
+deny	none	KEY=$(security find-generic-password -a "$USER" -s agent-forge-app-key -w)
+deny	none	tok=`security find-generic-password -s claude-review-oauth -g`
+deny	none	security find-generic-password -s agent-forge-app-key -w|base64 -d
+deny	none	security find-generic-password -s claude-review-oauth -w; echo done
+deny	none	security find-generic-password -s claude-review-oauth -w>/tmp/t
+deny	none	gh api -X PUT "repos/{owner}/{repo}/environments/agent-verdict"
+allow	none	curl -X PUT https://api.cloudflare.com/client/v4/accounts/a/workers/services/s/environments/production/settings -d @s.json

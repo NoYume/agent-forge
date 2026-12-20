@@ -1,6 +1,6 @@
 # Research
 
-Notes behind the design of this setup, gathered on 2026-12-15 by research agents and saved as they returned them. `sources/links.md` lists every link they cite.
+Notes behind the design of this setup, gathered by research agents and saved as they returned them. The first nine date from 2026-12-15. The last seven date from 2026-12-18 and check the design of the reviewer, its eval and trusted checks (`docs/superpowers/specs/2026-12-18-reviewer-trust-design.md`). `sources/links.md` lists every link they cite.
 
 | Note | Covers |
 | --- | --- |
@@ -13,6 +13,13 @@ Notes behind the design of this setup, gathered on 2026-12-15 by research agents
 | `notes/reviewer-evals-and-escalation.md` | Benchmarks, building an eval set from a repo's history, risk tiers, repos CI can't prove |
 | `notes/buy-vs-build-reviewers.md` | What CodeRabbit, Greptile and similar tools do beyond reading a diff, and their prices |
 | `notes/retry-2026-12-15.md` | A second attempt at every source the notes above could not read, with corrections to them |
+| `notes/github-check-and-environment-facts.md` | What GitHub documents about environments on a Pro plan, check sources in rulesets, apps on a personal account and `pull_request_target` |
+| `notes/code-review-and-eval-builder-facts.md` | What Claude Code's docs say about running `/code-review` headless and in CI, and about `/eval-builder` |
+| `notes/reviewer-ci-isolation.md` | How teams isolate a review agent that reads untrusted PRs in CI, and where they disagree about `pull_request_target` |
+| `notes/check-source-trust.md` | How merge-policy tools prove a required check came from the right source, and why a comment can't hold a record |
+| `notes/reviewer-findings-disputes-override.md` | What blocks a merge, who settles a disputed finding, how an owner overrides, and how re-reviews are scoped |
+| `notes/reviewer-eval-practice.md` | How teams build and run an eval for a review agent, and what `/eval-builder` will and won't conclude |
+| `notes/x-posts-review-practice-retry.md` | The X posts the four notes above could not read: what Cherny, Cat Wu, Thariq, Steinberger and Tan say about review, and two Claude Code team posts they link |
 
 ## How far to trust them
 
@@ -22,4 +29,6 @@ Notes behind the design of this setup, gathered on 2026-12-15 by research agents
 - Talk quotes are from YouTube's auto-generated captions, so spellings are the captions' own.
 - Vercel's and DoorDash's posts were read from archive copies, because the live pages still refuse.
 - No source documents review practice for agent-written robotics control code. LeRobot, Isaac Lab and PX4 are the nearest.
+- The four 2026-12-18 research notes mark each quote as read raw or relayed. The two fact notes quote docs pages only.
+- X keyword search was broken on 2026-12-18, so `notes/x-posts-review-practice-retry.md` rests on each person's latest 40 posts. Most of the earlier six months stay unread for Thariq, Steinberger and Tan.
 - Each note ends with its own list of what it could not confirm.

@@ -2,10 +2,12 @@
 # A stand-in for gh in the signoff-agent-pr tests. It logs every call, one line of arguments, to
 # $STUB_DIR/log, and answers from files in $STUB_DIR:
 #   repo.txt        the repo, owner/name; `gh repo view` fails when there is none
-#   pr.json         the PR as `gh pr view --json number,title,state,headRefOid` gives it
+#   pr.json         the PR as `gh pr view --json number,title,state,headRefOid,baseRefName` gives it
 #   pr2.json        the PR on every `gh pr view` after the first; pr.json when there is no file
 #   pr3.json        the PR on every `gh pr view` after the second; pr2.json (or pr.json) when there is no file
-#   comments.json   the PR's comments as the API gives them; none when there is no file
+#   checks.json     the check runs on the PR's head as the API lists them, one JSON document per
+#                   page; none when there is no file. The call must name the head in pr.json and
+#                   the check "risk-gate verdict (<the PR's base>)".
 # A call whose arguments contain $STUB_FAIL fails with HTTP 500. `gh pr view <n>` fails with a 404
 # when n is not the number in pr.json. `gh pr edit` only logs.
 set -uo pipefail
@@ -42,10 +44,11 @@ case "$1 ${2:-}" in
       echo "gh: Could not resolve to a PullRequest (HTTP 404)" >&2; exit 1
     fi
     out <"$f" ;;
-  "api repos/"*"/issues/"*"/comments")
-    r=$(cat "$d/repo.txt"); want="repos/$r/issues/$(jq -r .number "$d/pr.json")/comments"
+  "api repos/"*"/commits/"*"/check-runs"*)
+    r=$(cat "$d/repo.txt")
+    want="repos/$r/commits/$(jq -r .headRefOid "$d/pr.json")/check-runs?check_name=$(jq -r '"risk-gate verdict (\(.baseRefName))" | @uri' "$d/pr.json")&filter=all&per_page=100"
     [[ $2 == "$want" ]] || { echo "stub gh: api $2, want $want" >&2; exit 98; }
-    if [[ -f $d/comments.json ]]; then out <"$d/comments.json"; else echo '[]' | out; fi ;;
+    if [[ -f $d/checks.json ]]; then out <"$d/checks.json"; else echo '{"total_count": 0, "check_runs": []}' | out; fi ;;
   "pr edit") ;;
   *) echo "stub gh: unexpected call: $*" >&2; exit 98 ;;
 esac

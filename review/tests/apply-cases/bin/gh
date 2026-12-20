@@ -1,22 +1,35 @@
 #!/usr/bin/env bash
 # A stand-in for gh in the gate tests. It answers `gh api` calls for PR 7 of o/r from the files in
-# $STUB_DIR and logs each call as "METHOD endpoint" to $STUB_DIR/log. A call whose "METHOD endpoint"
+# $STUB_DIR and logs each call as "METHOD endpoint" to $STUB_DIR/log, and with the checksum (cksum) of the
+# token it came with (GH_TOKEN) as a third word to $STUB_DIR/tokens. The token itself is written nowhere.
+# A call whose "METHOD endpoint"
 # equals $STUB_FAIL fails with HTTP 500, and one that equals $STUB_NOT_FOUND fails with HTTP 404. A DELETE of the label named in $STUB_LABEL_GONE fails the
 # way GitHub does for a label that isn't on the PR. A body sent with --input is kept in
 # $STUB_DIR/body.<METHOD>.<endpoint with / replaced by _>. When $STUB_DIR/pr.second.json exists, the
 # second and later reads of the PR answer from it instead of pr.json. The open PRs of o/r come from
 # open-pulls.json, and the risk paths and the root listing answer for any ref.
+# PR 7's events, where GitHub lists who put a label on and who took it off, come from events.json (or []).
 # The digest's calls are answered too, for PR 9 of o/r: pulls/9 from dpr.json, each page of the
 # compare from compare.<page>.json, the pulls of a commit from pulls.<sha>.json (a list, or [] when
-# the file is missing) and the comments of any other PR n from comments.<n>.json (or []).
+# the file is missing) and the comments of any other PR n from comments.<n>.json (or []). Any other
+# PR n, which the digest reads as a merged PR, comes from dpull.<n>.json. Without that file it is a
+# PR into dev whose head is "cd", the number as five hex digits, then zeros.
+# The check runs: a POST to check-runs keeps its body in check.<id>.json and answers with the id (41,
+# then 42, and so on), and a PATCH to check-runs/<id> replaces that file. Reading check-runs/<id>
+# answers the kept body's output, with its text cut to $STUB_CUT characters when that is set. The
+# check runs on a commit come from checks/<sha>.json (none when the file is missing), PR 7's commits
+# from pr-commits.json (or []), and a GraphQL query that names HeadRefForcePushedEvent from
+# force-pushes.json (or no force-push). The tree of any commit comes from tree.json. Without that file
+# it is built from files.json: every file that is not removed, as a plain file (100644).
 set -euo pipefail
 [[ ${1:-} == api ]] || { echo "stub gh: only api calls are stubbed" >&2; exit 99; }
 shift
-method=GET endpoint='' input=''
+method=GET endpoint='' input='' query=''
 while (( $# )); do
   case $1 in
     -X|--method) method=$2; shift ;;
-    -H|--header|-f|-F|--field|--raw-field|--jq|-q) shift ;;
+    -f|-F|--field|--raw-field) [[ $2 != query=* ]] || query=${2#query=}; shift ;;
+    -H|--header|--jq|-q) shift ;;
     --input) input=$2; shift ;;
     -*) ;;
     *) endpoint=$1 ;;
@@ -24,6 +37,7 @@ while (( $# )); do
   shift
 done
 printf '%s %s\n' "$method" "$endpoint" >>"$STUB_DIR/log"
+printf '%s %s %s\n' "$method" "$endpoint" "$(printf '%s' "${GH_TOKEN:-}" | cksum | cut -d' ' -f1)" >>"$STUB_DIR/tokens"
 if [[ -n $input ]]; then
   key=${endpoint//\//_}
   cp "$input" "$STUB_DIR/body.$method.${key%%\?*}"
@@ -43,10 +57,15 @@ case "$method $endpoint" in
     fi ;;
   "GET repos/o/r/pulls/7/files") cat "$STUB_DIR/files.json" ;;
   "GET repos/o/r/pulls?state=open") cat "$STUB_DIR/open-pulls.json" ;;
+  "GET repos/o/r/git/trees/"*)
+    if [[ -f $STUB_DIR/tree.json ]]; then cat "$STUB_DIR/tree.json"
+    else jq -s '{truncated: false, tree: [.[] | arrays | .[] | objects | select(.status != "removed") | {path: .filename, mode: "100644", type: "blob"}]}' "$STUB_DIR/files.json"; fi ;;
   "GET repos/o/r/contents/.github/risk-paths?ref="*)
     if [[ -f $STUB_DIR/risk-paths.txt ]]; then cat "$STUB_DIR/risk-paths.txt"
     else echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi ;;
   "GET repos/o/r/contents?ref="*) echo '[{"name": ".github", "type": "dir"}]' ;;
+  "GET repos/o/r/issues/7/events"*)
+    if [[ -f $STUB_DIR/events.json ]]; then cat "$STUB_DIR/events.json"; else echo '[]'; fi ;;
   "GET repos/o/r/issues/7/comments") cat "$STUB_DIR/comments.json" ;;
   "GET repos/o/r/pulls/9") cat "$STUB_DIR/dpr.json" ;;
   "GET repos/o/r/compare/"*) cat "$STUB_DIR/compare.${endpoint##*page=}.json" ;;
@@ -66,5 +85,27 @@ case "$method $endpoint" in
   "POST repos/o/r/issues/7/comments") echo '{"id": 900}' ;;
   "POST repos/o/r/issues/9/comments") echo '{"id": 901}' ;;
   "PATCH repos/o/r/issues/comments/"*) echo '{}' ;;
+  "POST repos/o/r/check-runs")
+    id=$(( $(cat "$STUB_DIR/check-id" 2>/dev/null || echo 40) + 1 )); echo "$id" >"$STUB_DIR/check-id"
+    cp "$input" "$STUB_DIR/check.$id.json"; echo "{\"id\": $id}" ;;
+  "PATCH repos/o/r/check-runs/"*)
+    cp "$input" "$STUB_DIR/check.${endpoint##*/}.json"; echo "{\"id\": ${endpoint##*/}}" ;;
+  "GET repos/o/r/check-runs/"*)
+    jq --arg cut "${STUB_CUT:-}" '{output: (.output // {} | if $cut != "" and .text != null then .text |= .[0:($cut | tonumber)] else . end)}' \
+      "$STUB_DIR/check.${endpoint##*/}.json" ;;
+  "GET repos/o/r/commits/"*"/check-runs"*)
+    sha=${endpoint#repos/o/r/commits/}; sha=${sha%%/*}
+    if [[ -f $STUB_DIR/checks/$sha.json ]]; then cat "$STUB_DIR/checks/$sha.json"; else echo '{"total_count": 0, "check_runs": []}'; fi ;;
+  "GET repos/o/r/pulls/7/commits"*)
+    if [[ -f $STUB_DIR/pr-commits.json ]]; then cat "$STUB_DIR/pr-commits.json"; else echo '[]'; fi ;;
+  "GET repos/o/r/pulls/"*)
+    n=${endpoint#repos/o/r/pulls/}
+    [[ $n =~ ^[0-9]+$ ]] || { echo "stub gh: unexpected call: $method $endpoint" >&2; exit 98; }
+    if [[ -f $STUB_DIR/dpull.$n.json ]]; then cat "$STUB_DIR/dpull.$n.json"
+    else jq -n --argjson n "$n" --arg h "$(printf 'cd%05x%033d' "$n" 0)" '{number: $n, head: {sha: $h}, base: {ref: "dev"}}'; fi ;;
+  "GET graphql")
+    [[ $query == *HeadRefForcePushedEvent* ]] || { echo "stub gh: unexpected GraphQL query: $query" >&2; exit 98; }
+    if [[ -f $STUB_DIR/force-pushes.json ]]; then cat "$STUB_DIR/force-pushes.json"
+    else echo '{"data": {"repository": {"pullRequest": {"timelineItems": {"nodes": []}}}}}'; fi ;;
   *) echo "stub gh: unexpected call: $method $endpoint" >&2; exit 98 ;;
 esac
