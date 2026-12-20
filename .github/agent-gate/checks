@@ -13,6 +13,9 @@
 #   checks read <owner/repo> <sha> <name> <app slug>
 #       Prints the output text of the app's newest completed check of that name on the commit.
 #       Exit 0 found, 3 none, 2 error.
+#   checks texts <owner/repo> <sha> <name> <app slug>
+#       Prints a JSON array: the output text of each of the app's completed checks of that name on the
+#       commit that has one, newest first. Exit 0, also for an empty array, and 2 for an error.
 #   checks last <owner/repo> <pr> <name> <app slug> <head sha> [<before sha>]
 #       Prints {"sha": "<commit>", "state": <the text as JSON>} for the PR's last state.
 #       Exit 0 found, 3 none, 2 error or a text that is not a JSON object.
@@ -154,6 +157,14 @@ case $cmd in
     need_repo "$1"; need_sha "$2"
     if newest "$1" "$2" "$3" "$4"; then jq -j '.text' "$tmp/newest.json"; else exit 3; fi ;;
 
+  texts)
+    (( $# == 4 )) || die "usage: checks texts <owner/repo> <sha> <name> <app slug>"
+    need_repo "$1"; need_sha "$2"
+    runs "$1" "$2" "$3"
+    jq -c --arg slug "$4" '[.[] | select(.app.slug == $slug and .status == "completed" and (.output.text // "") != "")]
+      | sort_by(.id) | reverse | map(.output.text)' "$tmp/runs.json" >"$tmp/texts.json" || die "can't list the texts of $3 on $2"
+    cat "$tmp/texts.json" ;;
+
   last)
     (( $# == 5 || $# == 6 )) || die "usage: checks last <owner/repo> <pr> <name> <app slug> <head sha> [<before sha>]"
     repo=$1 pr=$2 name=$3 slug=$4 head=$5 before=${6:-}
@@ -236,5 +247,5 @@ case $cmd in
       *) die "can't tell whether a check of $3 is still running on $2" ;;
     esac ;;
 
-  *) die "usage: checks start|write|read|last|stands|running ..." ;;
+  *) die "usage: checks start|write|read|texts|last|stands|running ..." ;;
 esac

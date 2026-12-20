@@ -2143,6 +2143,22 @@ xcheck "read asks for every check of that name" grep -qxF "GET repos/o/r/commits
 STUB_FAIL="GET repos/o/r/commits/$H/check-runs?check_name=risk-gate%20verdict%20%28dev%29&filter=all&per_page=100" xrun "$c" read o/r "$H" "$vname" "$bot"
 xrc "read: a failed call is an error, not 'none'" "$c" 2
 
+# texts
+c=$(xcase); { a_run 10 completed "$bot" first; a_run 12 completed "$bot" second; a_run 13 completed "$bot" ''; a_run 14 completed "$bot" other 'review verdict'
+              a_run 15 completed github-actions forged; a_run 16 in_progress "$bot" ''; a_run 17 in_progress "$bot" unfinished; } | on_commit "$c" "$H"
+xrun "$c" texts o/r "$H" "$vname" "$bot"
+xrc "texts lists the app's completed checks of that name" "$c" 0
+xcheck "texts gives each text, newest first, and only the app's finished checks" jq -e '. == ["second", "first"]' "$c/out"
+c=$(xcase)
+xrun "$c" texts o/r "$H" "$vname" "$bot"
+xrc "texts with none exits 0" "$c" 0
+xcheck "texts with none prints an empty list" jq -e '. == []' "$c/out"
+STUB_FAIL="GET repos/o/r/commits/$H/check-runs?check_name=risk-gate%20verdict%20%28dev%29&filter=all&per_page=100" xrun "$c" texts o/r "$H" "$vname" "$bot"
+xrc "texts: a failed call is an error, not an empty list" "$c" 2
+xcheck "texts: a failed call prints nothing" test ! -s "$c/out"
+xrun "$c" texts o/r "$H" "$vname"
+xrc "texts needs the app's slug" "$c" 2
+
 # start
 c=$(xcase); { a_run 20 in_progress "$bot" ''; a_run 21 in_progress github-actions ''; a_run 19 completed "$bot" done; } | on_commit "$c" "$H"
 xrun "$c" start o/r "$H" "$vname" "$bot"
