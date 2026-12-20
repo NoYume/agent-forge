@@ -1,0 +1,60 @@
+# The second call's input: what follows the prompt.
+#
+#   jq -r -n -L <this folder> --slurpfile input <input.json> --rawfile report <report.txt> \
+#      --rawfile diff <the PR's diff> --arg plan review|settle -f review-shape-input.jq
+#
+# input.json is what review-read prepare wrote: {pr, base, head, description, findings}, each finding
+# with the replies in its thread. A settle run has no report and is given an empty file.
+# Every line of text that someone else wrote (the description, a finding, a reply, the report, the
+# diff) comes after "> ", so no such line can pass for one of this file's headings. Prose lines go
+# through tidy. Diff lines keep their characters, apart from the ones that could end a line.
+# The description keeps its first 10,000 characters, a reply its first 2,000 and the report its first
+# 60,000. A diff over 200,000 characters is cut to the files that have an open finding, and left out
+# when that is still too long.
+include "common";
+
+def lines: gsub("\r\n?"; "\n") | split("\n");
+def quoted: lines | map("> " + tidy | sub(" +$"; "")) | join("\n");
+def cut($n): if length > $n then .[:$n] + "\n[cut: \(length - $n) more characters]" else . end;
+def where: "\(.path)\(if (.line | type) == "number" then ":\(.line)" else "" end)" | span;
+def reply: "Reply \(.id):\n" + (.body | cut(2000) | quoted);
+
+# The diff's part for each file, keyed by the path its "diff --git" line ends with.
+def parts:
+  [lines | foreach .[] as $l ({n: -1}; if ($l | startswith("diff --git ")) then .n += 1 else . end; {n, l: $l}) | select(.n >= 0)]
+  | group_by(.n) | map({head: .[0].l, text: (map(.l) | join("\n"))});
+def shown($paths):
+  200000 as $max
+  | if length <= $max then {note: "", text: .}
+    else ([parts[] | select(.head as $h | any($paths[]; . as $p | $h | endswith(" b/" + $p))) | .text] | join("\n")) as $some
+      | if ($some | length) > 0 and ($some | length) <= $max
+        then {note: "Only the files with an open finding are shown. The whole diff is \(length) characters.", text: $some}
+        else {note: "The diff is too large to show here: \(length) characters.", text: ""} end
+    end;
+def diff_lines: lines | map("> " + gsub("[\u000b\u000c\u0085\u2028\u2029]"; " ")) | join("\n");
+
+$input[0] as $in
+| [$in.findings[] | select(.state == "open")] as $open
+| [$in.findings[] | select(.state != "open")] as $closed
+| ($diff | shown([$open[].path])) as $d
+| [ "## The pull request",
+    "PR #\($in.pr) into \($in.base | span). The author's description:",
+    ($in.description | if test("\\S") then cut(10000) | quoted else "(no description)" end),
+    "## Open findings",
+    (if ($open | length) == 0 then "None."
+     else $open[]
+       | "### \(.id)\n\n"
+         + "Where: \(where). Category: \(.category). Severity: \(.severity // "important"). Kept open for \(.rounds) rounds so far.\n\n"
+         + (.text | quoted)
+         + (if (.reviewer_reason // "") != "" then "\n\nWhy the reviewer kept it open last time:\n\n" + (.reviewer_reason | quoted) else "" end)
+         + ([.replies[] | select(.new | not)] | if length > 0 then "\n\nReplies an earlier run has read:\n\n" + (map(reply) | join("\n\n")) else "" end)
+         + ([.replies[] | select(.new)] | if length > 0 then "\n\nNew replies in its thread:\n\n" + (map(reply) | join("\n\n")) else "\n\nNo new reply in its thread." end)
+     end),
+    "## Closed findings",
+    (if ($closed | length) == 0 then "None."
+     else $closed[] | "\(.id), \(.state), \(where):\n" + (.text | quoted) end),
+    (if $plan == "review" then "## The review's report", ($report | cut(60000) | quoted) else empty end),
+    "## The diff",
+    (if $d.note != "" then $d.note else empty end),
+    (if $d.text != "" then ($d.text | diff_lines) else empty end) ]
+| join("\n\n")

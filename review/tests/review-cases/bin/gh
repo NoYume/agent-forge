@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# A stand-in for gh in the review tests. It answers the calls only the review makes, for PR 7 of o/r,
+# and hands every other call to the gate tests' stub (apply-cases/bin/gh), which reads the same
+# $STUB_DIR and writes the same log. So $STUB_FAIL and $STUB_NOT_FOUND work here as they do there.
+#   the PR's review comments          review-comments.json (or [])
+#   a GraphQL query for reviewThreads threads.json (or no thread)
+#   the default branch's ref          {"object": {"sha": "d0d0d0"}}, or ref.json
+#   REVIEW.md on any commit           the text "rules", or HTTP 404 when no-review-md exists
+#   the PR read as a diff             pr.diff (or a one-file diff), logged as "GET repos/o/r/pulls/7.diff"
+#   the archive of a commit           tarball.<sha>
+#   a new review comment              answers {"id": 9001}, then 9002 and so on, and keeps each body in
+#                                     review-post.<id>.json. With $STUB_422 set to "line", a body with a
+#                                     line is refused with HTTP 422, and with "all" every body is.
+#   a reply in a thread               answers the next id and keeps the body in reply.<root id>.json
+#   resolveReviewThread and unresolveReviewThread
+#                                     logged as "GRAPHQL <mutation> <thread id>". With
+#                                     $STUB_RESOLVE_FORBIDDEN set, GitHub refuses them.
+#   the check runs on a commit        the nth read of them answers from checks/<sha>.<n>.json when that file
+#                                     exists. Without it the other stub answers, from checks/<sha>.json.
+#   a workflow run                    {"status": "completed"}. The first reads answer "in_progress": as many
+#                                     as the number in the file run-polls.
+#   a rerun of a workflow run         answers {}
+# A call named in $STUB_FAIL fails with HTTP 500, and its message is $STUB_FAIL_SAYS when that is set.
+# These calls also log the checksum of the token they came with to $STUB_DIR/tokens, as the other stub does.
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+other=$here/../../apply-cases/bin/gh
+args=("$@")
+[[ ${1:-} == api ]] || exec "$other" "$@"
+shift
+method=GET endpoint='' query='' accept='' input='' thread=''
+while (( $# )); do
+  case $1 in
+    -X|--method) method=$2; shift ;;
+    -f|-F|--field|--raw-field)
+      [[ $2 != query=* ]] || query=${2#query=}
+      [[ $2 != thread=* ]] || thread=${2#thread=}
+      shift ;;
+    -H|--header) [[ $2 != Accept:* ]] || accept=${2#Accept: }; shift ;;
+    --input) input=$2; shift ;;
+    --jq|-q) shift ;;
+    -*) ;;
+    *) endpoint=$1 ;;
+  esac
+  shift
+done
+[[ "$method $endpoint $accept" != "GET repos/o/r/pulls/7 application/vnd.github.diff" ]] || endpoint=repos/o/r/pulls/7.diff
+case "$method $endpoint" in
+  "GET repos/o/r/pulls/7/comments"*|"GET repos/o/r/git/ref/heads/"*|"GET repos/o/r/contents/REVIEW.md?ref="*) ;;
+  "GET repos/o/r/pulls/7.diff"|"GET repos/o/r/tarball/"*) ;;
+  "POST repos/o/r/pulls/7/comments"|"POST repos/o/r/pulls/7/comments/"*"/replies") ;;
+  "GET repos/o/r/actions/runs/"*|"POST repos/o/r/actions/runs/"*"/rerun") ;;
+  "GET repos/o/r/commits/"*"/check-runs"*)
+    sha=${endpoint#repos/o/r/commits/}; sha=${sha%%/*}
+    nth=$(( $(grep -c "^GET repos/o/r/commits/$sha/check-runs" "$STUB_DIR/log" || true) + 1 ))
+    [[ -f $STUB_DIR/checks/$sha.$nth.json ]] || exec "$other" "${args[@]}" ;;
+  "GET graphql")
+    case $query in
+      *unresolveReviewThread*) method=GRAPHQL endpoint="unresolveReviewThread $thread" ;;
+      *resolveReviewThread*) method=GRAPHQL endpoint="resolveReviewThread $thread" ;;
+      *reviewThreads*) ;;
+      *) exec "$other" "${args[@]}" ;;
+    esac ;;
+  *) exec "$other" "${args[@]}" ;;
+esac
+printf '%s %s\n' "$method" "$endpoint" >>"$STUB_DIR/log"
+printf '%s %s %s\n' "$method" "$endpoint" "$(printf '%s' "${GH_TOKEN:-}" | cksum | cut -d' ' -f1)" >>"$STUB_DIR/tokens"
+next_id() { local id; id=$(( $(cat "$STUB_DIR/comment-id" 2>/dev/null || echo 9000) + 1 )); echo "$id" >"$STUB_DIR/comment-id"; printf '%s' "$id"; }
+if [[ "$method $endpoint" == "${STUB_FAIL:-}" ]]; then
+  echo "gh: ${STUB_FAIL_SAYS:-Server Error} (HTTP 500)" >&2; exit 1
+fi
+if [[ "$method $endpoint" == "${STUB_NOT_FOUND:-}" ]]; then
+  echo "gh: Not Found (HTTP 404)" >&2; exit 1
+fi
+case "$method $endpoint" in
+  "GET repos/o/r/pulls/7/comments"*)
+    if [[ -f $STUB_DIR/review-comments.json ]]; then cat "$STUB_DIR/review-comments.json"; else echo '[]'; fi ;;
+  "GET repos/o/r/git/ref/heads/"*)
+    if [[ -f $STUB_DIR/ref.json ]]; then cat "$STUB_DIR/ref.json"; else echo '{"object": {"sha": "d0d0d0"}}'; fi ;;
+  "GET repos/o/r/contents/REVIEW.md?ref="*)
+    if [[ -e $STUB_DIR/no-review-md ]]; then echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi
+    echo rules ;;
+  "GET repos/o/r/pulls/7.diff")
+    if [[ -f $STUB_DIR/pr.diff ]]; then cat "$STUB_DIR/pr.diff"
+    else printf 'diff --git a/src/app.ts b/src/app.ts\n--- a/src/app.ts\n+++ b/src/app.ts\n@@ -1 +1 @@\n-old\n+new\n'; fi ;;
+  "GET repos/o/r/tarball/"*)
+    [[ -f $STUB_DIR/tarball.${endpoint##*/} ]] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+    cat "$STUB_DIR/tarball.${endpoint##*/}" ;;
+  "POST repos/o/r/pulls/7/comments")
+    if [[ ${STUB_422:-} == all ]] || { [[ ${STUB_422:-} == line ]] && jq -e 'has("line")' "$input" >/dev/null; }; then
+      echo "gh: Validation Failed (HTTP 422)" >&2; exit 1
+    fi
+    id=$(next_id); cp "$input" "$STUB_DIR/review-post.$id.json"; echo "{\"id\": $id}" ;;
+  "POST repos/o/r/pulls/7/comments/"*"/replies")
+    root=${endpoint#repos/o/r/pulls/7/comments/}; root=${root%/replies}
+    cp "$input" "$STUB_DIR/reply.$root.json"; echo "{\"id\": $(next_id)}" ;;
+  "GET repos/o/r/commits/"*"/check-runs"*) cat "$STUB_DIR/checks/$sha.$nth.json" ;;
+  "GET repos/o/r/actions/runs/"*)
+    if (( $(grep -cx "GET $endpoint" "$STUB_DIR/log") <= $(cat "$STUB_DIR/run-polls" 2>/dev/null || echo 0) )); then echo '{"status": "in_progress"}'
+    else echo '{"status": "completed"}'; fi ;;
+  "POST repos/o/r/actions/runs/"*"/rerun") echo '{}' ;;
+  "GRAPHQL "*)
+    if [[ -n ${STUB_RESOLVE_FORBIDDEN:-} ]]; then echo "gh: Resource not accessible by integration (FORBIDDEN)" >&2; exit 1; fi
+    echo '{"data": {"thread": {"thread": {"isResolved": true}}}}' ;;
+  "GET graphql")
+    if [[ -f $STUB_DIR/threads.json ]]; then cat "$STUB_DIR/threads.json"
+    else echo '{"data": {"repository": {"pullRequest": {"reviewThreads": {"pageInfo": {"hasNextPage": false, "endCursor": null}, "nodes": []}}}}}'; fi ;;
+esac

@@ -6,4 +6,4 @@ set -euo pipefail
 dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 facts=$(cat "$1")
 jq -e -s 'length == 1' <<<"$facts" >/dev/null
-exec jq -e -f "$dir/gate.jq" <<<"$facts"
+exec jq -e -L "$dir" -f "$dir/gate.jq" <<<"$facts"

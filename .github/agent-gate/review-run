@@ -1,0 +1,187 @@
+#!/usr/bin/env bash
+# The review's flow, in two halves with the reading job between them. The workflow calls each once, in
+# a job of its own:
+#
+#   review-run start <owner/repo> <pr>
+#       Starts the "review verdict" check on the PR's head, reads the PR's facts and decides what the
+#       run needs. It writes five step outputs to $GITHUB_OUTPUT: head and check_id (the commit and the
+#       check it started), slug (the app's), plan and level (what review-rules plan said).
+#   review-run finish <owner/repo> <pr>
+#       Reads the facts again, takes the reading job's result, and hands both to review-apply, which
+#       posts and writes the verdict.
+#
+# start reads the PR's head from the API, never from the run's event: a rerun carries the event of the
+# first attempt. It starts the check before it reads the facts. The check is a new one, in progress, so
+# a pass an earlier run left on the commit stops counting while this run works. The gate waits for a
+# review whose check is in progress, which is why the check comes before the read of the gate's state.
+# head, check_id and slug are written as soon as the check exists, so finish has them when the rest of
+# start fails. None of the five outputs is text the PR controls, and each is checked before it is written.
+# A PR that isn't open gets no check: start prints why and exits 1.
+#
+# finish judges the PR as it is now. The result is the reading job's result.json only when that job
+# ended in success or failure in this attempt and the file is one JSON object in a plain file. A job
+# that was skipped called no model, so the result is {"status": "none"}: right for a sign-off, a
+# draft, a fork, a shared head or a PR nothing changed in, and a review that did not run for a PR that
+# needed one. Anything else (a cancelled job, a missing or unreadable file) is {"status": "failed"}.
+# So a run cancelled during the model step ends red.
+# When the facts name another head than the one start named, the PR moved under the run. finish then
+# hands review-apply the facts under the first head, review-apply finds the move itself, and the
+# verdict is head-moved on the commit the check is on.
+# When start handed nothing on, finish takes over the check start left in progress on the head, or
+# makes one.
+#
+# Exit: start exits 0 when the outputs are written, 1 for a PR that isn't open and 2 for an error.
+# finish exits with review-apply's status (0 the review passes, 1 it doesn't, 2 an error), and 2 when it
+# can't get that far. A half that fails after the check was started completes it as a failure with no
+# text, under the title "The review could not finish", so the check never hangs and never passes.
+# review-apply does the same for its own errors and keeps the record so far.
+#
+# Env, both halves: GH_TOKEN (the app's token); GATE_APP_SLUG, the app's slug; and what review-gather
+# reads (AGENT_REVIEW_MODE, AGENT_REVIEW_LEVEL, AGENT_AUTOMERGE, GITHUB_RUN_ID).
+# start also needs GITHUB_OUTPUT. finish also takes:
+#   REVIEW_START_HEAD, REVIEW_CHECK_ID   start's head and check_id outputs, both or neither
+#   REVIEW_START_ATTEMPT                 the attempt of the run that start ran in. When it is not this
+#                                        attempt (GITHUB_RUN_ATTEMPT), only the last job was rerun: the
+#                                        plan and the result are an earlier attempt's, so finish uses
+#                                        neither and the verdict says to rerun every job
+#   REVIEW_READ_RESULT                   the reading job's result: success, failure, cancelled or skipped
+#   REVIEW_RESULT_DIR                    the folder the reading job's artifact was downloaded to
+#   REVIEW_THREAD_TOKEN, REVIEW_TOKEN_CHECK   passed on to review-apply
+
+set -Eeuo pipefail
+
+dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+check_name='review verdict'
+
+# fail_closed: complete the check this run started as a failure. It does nothing until a check is
+# known and runs once. Its own failure changes nothing: the half exits 2 either way.
+tmp='' repo='' head_sha='' check_id=''
+fail_closed() {
+  local id=$check_id
+  check_id=''
+  trap - ERR
+  [[ -n $tmp && -n $id && -n $head_sha ]] || return 0
+  echo 'The review stopped before it could write its verdict. The log of the run says why. Rerun the review.' >"$tmp/fail-summary" || return 0
+  : >"$tmp/fail-state" || return 0
+  "$dir/checks" write "$repo" "$head_sha" "$check_name" fail 'The review could not finish' "$tmp/fail-summary" "$tmp/fail-state" --id "$id" >/dev/null 2>&1 || true
+}
+die() {
+  printf 'review-run: %s\n' "$*" >&2
+  fail_closed
+  exit 2
+}
+# Anything set -e catches that I didn't plan for is an error too, not a bare jq or gh status.
+trap 'die "unexpected failure near line $LINENO"' ERR
+
+half=${1:-}
+[[ $# -eq 3 && ( $half == start || $half == finish ) ]] || die "usage: review-run start|finish <owner/repo> <pr>"
+repo=$2 pr=$3
+[[ $repo =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "the repo must look like owner/name"
+[[ $pr =~ ^[1-9][0-9]*$ ]] || die "the PR must be a number"
+command -v jq >/dev/null || die "jq is not installed"
+command -v gh >/dev/null || die "gh is not installed"
+[[ -n ${GH_TOKEN:-} ]] || die "GH_TOKEN is not set"
+slug=${GATE_APP_SLUG:-}
+[[ $slug =~ ^[A-Za-z0-9-]+$ ]] || die "GATE_APP_SLUG is not an app's slug"
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+# gather_facts: the PR's facts in $tmp/facts.json. What review-gather said goes to the run's log.
+gather_facts() {
+  local rc=0
+  "$dir/review-gather" "$repo" "$pr" >"$tmp/facts.json" 2>"$tmp/err" || rc=$?
+  cat "$tmp/err" >&2
+  (( rc == 0 )) || die "can't read PR #$pr's facts"
+  jq -e -s 'length == 1 and (.[0] | type) == "object" and (.[0].head | type) == "string"' "$tmp/facts.json" >/dev/null 2>&1 \
+    || die "the facts have an unexpected shape"
+}
+
+case $half in
+  start)
+    [[ -n ${GITHUB_OUTPUT:-} ]] || die "GITHUB_OUTPUT is not set"
+    # put <name> <value>: one step output. Every value here is one word of plain characters.
+    put() { printf '%s=%s\n' "$1" "$2" >>"$GITHUB_OUTPUT" || die "can't write the step output $1"; }
+
+    gh api "repos/$repo/pulls/$pr" >"$tmp/pr.json" 2>"$tmp/err" || die "can't read PR #$pr: $(head -n 1 "$tmp/err")"
+    if [[ $(jq -r '.state // empty' "$tmp/pr.json") != open ]]; then
+      echo "review-run: PR #$pr is $(jq -r '.state | strings' "$tmp/pr.json"). The review judges open PRs only." >&2
+      exit 1
+    fi
+    head=$(jq -r '.head.sha | strings' "$tmp/pr.json")
+    [[ $head =~ ^[0-9a-f]+$ ]] || die "PR #$pr has an unexpected shape"
+
+    id=$("$dir/checks" start "$repo" "$head" "$check_name" "$slug" 2>"$tmp/err") || die "can't start the check: $(head -n 1 "$tmp/err")"
+    [[ $id =~ ^[0-9]+$ ]] || die "checks start printed no check run id"
+    head_sha=$head check_id=$id
+    put head "$head"
+    put check_id "$id"
+    put slug "$slug"
+
+    gather_facts
+    [[ $(jq -r '.head' "$tmp/facts.json") == "$head" ]] || die "PR #$pr's head moved while the run started"
+    "$dir/review-rules" plan "$tmp/facts.json" >"$tmp/plan.json" 2>"$tmp/err" || die "the review's rules gave no plan: $(head -n 1 "$tmp/err")"
+    plan=$(jq -r '.plan | strings' "$tmp/plan.json")
+    level=$(jq -r '.level | strings' "$tmp/plan.json")
+    case $plan in review | settle | carry | signoff | draft | fork | shared) ;; *) die "the rules gave a plan I don't know" ;; esac
+    case $level in medium | high | xhigh) ;; *) die "the rules gave a level I don't know" ;; esac
+    put plan "$plan"
+    put level "$level"
+    echo "review-run: PR #$pr at $head: the plan is $plan, at the level $level" >&2 ;;
+
+  finish)
+    start_head=${REVIEW_START_HEAD:-} id=${REVIEW_CHECK_ID:-}
+    [[ -z $id || $id =~ ^[0-9]+$ ]] || die "REVIEW_CHECK_ID is not a check run's id"
+    [[ -z $start_head || $start_head =~ ^[0-9a-f]+$ ]] || die "REVIEW_START_HEAD is not a commit"
+    [[ -n $id || -z $start_head ]] || die "REVIEW_START_HEAD came without REVIEW_CHECK_ID"
+    [[ -z $id || -n $start_head ]] || die "REVIEW_CHECK_ID came without REVIEW_START_HEAD"
+    start_attempt=${REVIEW_START_ATTEMPT:-}
+    [[ -z $start_attempt || $start_attempt =~ ^[0-9]+$ ]] || die "REVIEW_START_ATTEMPT is not a number"
+    head_sha=$start_head check_id=$id
+    # review-apply checks the model's text with perl and stops without it, before it takes the check.
+    command -v perl >/dev/null || die "perl is not installed, so the review's text can't be checked"
+
+    gather_facts
+    if [[ -z $id ]]; then
+      # start handed nothing on. Take over the check it left in progress on this head, or make one.
+      start_head=$(jq -r '.head' "$tmp/facts.json")
+      [[ $start_head =~ ^[0-9a-f]+$ ]] || die "the facts name no head commit"
+      id=$("$dir/checks" start "$repo" "$start_head" "$check_name" "$slug" 2>"$tmp/err") || die "can't start the check: $(head -n 1 "$tmp/err")"
+      [[ $id =~ ^[0-9]+$ ]] || die "checks start printed no check run id"
+      head_sha=$start_head check_id=$id
+    elif [[ $(jq -r '.head' "$tmp/facts.json") != "$start_head" ]]; then
+      # The PR moved under the run. review-apply reads the head again and judges the move, on the
+      # commit the check is on.
+      echo "review-run: PR #$pr's head is no longer $start_head" >&2
+      jq --arg h "$start_head" '.head = $h' "$tmp/facts.json" >"$tmp/facts2.json" && mv "$tmp/facts2.json" "$tmp/facts.json"
+    fi
+
+    # The result: the reading job's, or the one its absence stands for.
+    status=failed
+    file=${REVIEW_RESULT_DIR:-}/result.json
+    if [[ -n $start_attempt && $start_attempt != "${GITHUB_RUN_ATTEMPT:-}" ]]; then
+      status=stale
+      echo "review-run: only the last job was rerun (start ran in attempt $start_attempt). Rerun every job of the run." >&2
+    else
+      case ${REVIEW_READ_RESULT:-} in
+        success | failure)
+          if [[ -n ${REVIEW_RESULT_DIR:-} && -f $file && ! -L $file ]] \
+             && jq -e -s 'length == 1 and (.[0] | type) == "object"' "$file" >/dev/null 2>&1; then
+            status=''
+            cat "$file" >"$tmp/result.json"
+          else
+            echo "review-run: the reading job left no usable result" >&2
+          fi ;;
+        skipped) status=none ;;
+        *) echo "review-run: the reading job ended as '${REVIEW_READ_RESULT:-}'" >&2 ;;
+      esac
+    fi
+    [[ -z $status ]] || jq -n --arg s "$status" '{status: $s, read_head: null, report_ok: false, list: null}' >"$tmp/result.json"
+
+    # From here the check is review-apply's to complete, also when it fails.
+    check_id=''
+    trap - ERR
+    rc=0
+    "$dir/review-apply" "$repo" "$pr" "$tmp/facts.json" "$tmp/result.json" --check-id "$id" || rc=$?
+    exit "$rc" ;;
+esac

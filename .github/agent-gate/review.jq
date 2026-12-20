@@ -1,0 +1,265 @@
+# The review's rules. Facts and the model step's result in, a plan or an outcome out. No I/O.
+# review-rules runs this with $facts, $result and $what, and -L pointing at this folder.
+#
+# The facts are what review-gather read from GitHub. The result is what the reading job left:
+# {status, read_head, report_ok, list}. The record is the review's state for one PR, stored as the
+# text of the app's "review verdict" check. Every finding in it is an Important one:
+#   {id, severity, category, path, line, text, state, rounds, comment, seen, held, author_reason,
+#    reviewer_reason}
+# state is open, fixed, wrong, intentional, dismissed or overridden. Only open blocks. comment is the
+# id of the finding's inline comment, and seen the highest comment id in its thread that a run has
+# read. held says the PR got needs-review for this finding, so the label is added once.
+include "common";
+
+def cut($n): if length > $n then .[:$n] + "..." else . end;
+# Text kept in the record: one line, cut. It is escaped later, at the point it goes into a body.
+def clean($n): if type == "string" then tidy | cut($n) else "" end;
+def said: type == "string" and test("\\S");
+
+def closed: .state as $s | any("fixed", "wrong", "intentional", "dismissed", "overridden"; . == $s);
+def observe($f): $f.mode != "enforce";
+
+# For a finding: its thread in the facts, and the replies the review counts, oldest first.
+def thread($f): ($f.threads // {})[(.comment // "") | tostring];
+def replies($f): [(thread($f) // {}).replies // [] | .[] | select((.id | type) == "number")] | sort_by(.id);
+def has_new_reply($f): (.seen // 0) as $seen | any(replies($f)[]; .id > $seen);
+def thread_ref($f): {id, thread: (thread($f) // {}).thread} | select(.thread | type == "string");
+
+# What the run needs. The first match wins.
+# A sign-off needs no model when the owner gave it on this head (signed_here). One that the gate kept
+# through a later push covers what was posted when he signed and nothing after it, so the new code
+# is reviewed like any other. A review that left findings out is run again, whatever changed: nothing
+# else would ever post them.
+def plan($f):
+  $f.record as $rec
+  | if (($f.same_head // []) | length) > 0 then "shared"
+    elif $f.draft == true then "draft"
+    elif $f.signoff == true and $f.signed_here == true then "signoff"
+    elif $f.fork == true then "fork"
+    elif $rec == null or $rec.reviewed == null or $rec.reviewed.files != $f.files or ($rec.notes.left_out // 0) > 0 then "review"
+    elif any($rec.findings[]?; .state == "open" and has_new_reply($f)) then "settle"
+    else "carry" end;
+
+# The level is the repo's default, and at least high when the gate's fixed rules flag the PR or the
+# review could not run them. low, max and ultra are never used.
+def level($f):
+  ($f.default_level | if . == "high" or . == "xhigh" then . else "medium" end) as $d
+  | if $d == "medium" and any(($f.gate_reasons // [])[];
+      . == "path" or . == "size" or . == "deleted-tests" or . == "needs-review" or . == "gate-unread")
+    then "high" else $d end;
+
+def fresh($f):
+  {v: 1, pr: $f.pr, base: $f.base, head: $f.head, run: $f.run, verdict: "fail", cause: "", mode: $f.mode, level: "medium",
+   reviewed: null, next_id: 1, findings: [], notes: {nits: [], pre_existing: [], not_checked: "", left_out: 0}, signoff: null};
+
+# The list is the second call's answer. Anything outside this shape is a list the review can't read.
+def item_ok:
+  type == "object" and (.ref | type) == "string"
+  and (.severity as $s | any("important", "nit", "pre-existing"; . == $s))
+  and (.state as $s | any("open", "fixed", "wrong", "intentional"; . == $s))
+  and (.path | type) == "string" and (.text | type) == "string"
+  and (.line | type | . == "number" or . == "null");
+def list_ok: type == "object" and (.findings | type) == "array" and (.findings | length) <= 100 and all(.findings[]; item_ok);
+
+# A finding is serious when it is about security or data loss, or sits in a path the gate flags.
+def serious($f): .category == "security" or .category == "data loss" or (.path as $p | any(($f.flagged // [])[]; . == $p));
+def hold: if .held == true then . else .held = true | ._held_now = true end;
+
+# One open finding of the record, with the list's item for it ($it, null when the list leaves it
+# out). A finding the list leaves out stays as it is. ._reply is what the review answers in its thread.
+def settle($f; $it; $plan):
+  replies($f) as $rs
+  | has_new_reply($f) as $new
+  | (if $new then .author_reason = ($rs[-1].body | clean(500)) else . end)
+  | .seen = ([(.seen // 0), ($rs[-1].id // 0)] | max)
+  | if $it == null then .
+    else
+      (if ($it.reply | said) then .reviewer_reason = ($it.reply | clean(500)) | ._why = .reviewer_reason else . end)
+      # A settle run reads no new code, so "fixed" there is the reviewer giving way to the reply.
+      | ($it.state | if $plan == "settle" and . == "fixed" then "wrong" else . end) as $st
+      | if $st == "fixed" then .state = "fixed" | ._reply = "Fixed."
+        elif $st == "wrong" then .state = "wrong" | ._reply = "Withdrawn: the finding was wrong." | (if observe($f) then hold else . end)
+        elif $st == "intentional" then .state = "intentional" | ._reply = "Withdrawn: the behaviour is intended." | (if observe($f) then hold else . end)
+        else
+          # Kept open. A round counts only when the code or the thread changed since the last run.
+          (if $plan == "review" or $new then .rounds += 1 else . end)
+          | (($rs | length) > 0 or .author_reason != "") as $answered
+          | if .rounds >= 2 and $answered and (serious($f) | not) then
+              .state = "dismissed" | ._reply = "Closed on the author's reason after two rounds. The summary keeps both reasons." | ._why = null
+              | (if observe($f) then hold else . end)
+            elif .rounds >= 2 and $answered then
+              hold | (if ._held_now then ._reply = "Still open after two rounds. The owner decides this one." else . end)
+            elif .rounds >= 3 then
+              hold | (if ._held_now then ._reply = "Nobody answered this finding in three rounds, so the owner decides it." | ._why = null else . end)
+            else . end
+          | if ._reply == null and $new and ._why != null then ._reply = "Still open." else . end
+        end
+      | if ._held_now and closed then ._reply += " The owner checks this before the PR merges." else . end
+    end;
+
+def reply_body: ._reply + (if ._why != null then " " + (._why | prose(500)) else "" end);
+
+# A new Important finding from the list, with the id it gets.
+def new_finding($id):
+  {id: $id, severity: "important",
+   category: (.category as $c | if any("security", "data loss", "other"; . == $c) then $c else "security" end),
+   path: (.path | tidy), line: (.line | if type == "number" then floor else null end), text: (.text | clean(1000)),
+   state: "open", rounds: 0, comment: null, seen: 0, held: false, author_reason: "", reviewer_reason: ""};
+def note: {path: (.path | tidy), line: (.line | if type == "number" then floor else null end), text: (.text | clean(1000))};
+
+# The list applied to the record. A settle run raises nothing new and keeps the last review's notes.
+def apply_list($f; $list; $plan):
+  ($list.findings | map(select(.ref != "new")) | group_by(.ref) | map({key: .[0].ref, value: .[0]}) | from_entries) as $by
+  | .findings |= map(if .state == "open" then settle($f; $by[.id]; $plan) else . end)
+  | if $plan == "settle" then .
+    else
+      ($list.findings | map(select(.ref == "new" and .state == "open"))) as $new
+      | ($new | map(select(.severity == "important"))) as $imp
+      | .next_id as $next
+      | .findings += [$imp[:10] | to_entries[] | .key as $i | .value | new_finding("f\($next + $i)")]
+      | .next_id = $next + ([$imp | length, 10] | min)
+      | .notes = {nits: [$new[] | select(.severity == "nit") | note][:5],
+                  pre_existing: [$new[] | select(.severity == "pre-existing") | note][:5],
+                  not_checked: ($list.not_checked | clean(600)),
+                  left_out: ([($imp | length) - 10, 0] | max)}
+    end;
+
+# A sign-off the gate no longer shows: what it covered blocks again. One the gate still shows stays:
+# what the owner signed stays covered while the run judges what came after it.
+def drop_signoff($f):
+  if $f.signoff == true then .
+  elif .signoff != null or any(.findings[]; .state == "overridden") then
+    .findings |= map(if .state == "overridden" then .state = "open" | ._reopen = true else . end) | .signoff = null
+  else . end;
+
+# The owner's sign-off covers what is open now. It is stored with the head it was read for.
+def sign_off($f):
+  [.findings[] | select(.state == "open") | .id] as $now
+  | .findings |= map(if .state == "open" then .state = "overridden" | ._reply = "Signed off by the owner." else . end)
+  | .signoff = {head: $f.head, covers: ((.signoff.covers // []) + $now | unique),
+                no_review: (if .signoff != null then .signoff.no_review == true else .reviewed == null end)};
+
+def count($s): [.findings[] | select(.state == $s)] | length;
+def title($cause; $rec; $f):
+  if $cause == "open-findings" then ($rec | count("open")) as $n
+    | if $n == 1 then "1 Important finding is open" else "\($n) Important findings are open" end
+  elif $cause == "shared-head" then "No review: PR #\(($f.same_head // [])[0]) has the same head commit"
+  else {"clean": "The review found nothing that blocks", "carried": "Nothing changed since the last review",
+        "signed-off": "Signed off by the owner", "signed-off-no-review": "Signed off by the owner with no review",
+        "partial-rerun": "No review: only the last job was rerun",
+        "model-failed": "No review: the model step failed", "model-timeout": "No review: the model step ran out of time",
+        "rules-not-read": "No review: the reviewer did not read REVIEW.md", "bad-list": "No review: the findings could not be read",
+        "text-refused": "No review: a finding held what looks like a credential", "head-moved": "A newer push replaced this run",
+        "draft": "No review: the PR is a draft", "fork": "No review: the PR comes from a fork",
+        "record-too-large": "The review's record is too large to store"}[$cause] end;
+
+# The summary comment. It shows what the record holds, and no run reads it back.
+def where: "\(.path)\(if (.line | type) == "number" then ":\(.line)" else "" end)" | span;
+def reasons:
+  (if .author_reason != "" then " The author's reason: " + (.author_reason | prose(200)) else "" end)
+  + (if .reviewer_reason != "" then " The reviewer's reason: " + (.reviewer_reason | prose(200)) else "" end);
+def finding_line: "- " + where + " (" + .id + (if .category != "other" then ", " + .category else "" end) + "): " + (.text | prose(300)) + reasons;
+def why_held($f):
+  if .state == "open" and .author_reason == "" then " Nobody answered this finding in three rounds."
+  elif .state == "open" then " It is still open after two rounds, and it is one the owner decides."
+  elif .state == "dismissed" then " It was closed on the author's reason after two rounds."
+  else " The reviewer withdrew it." end;
+def listed($max): if length > $max then .[:$max] + ["- and \(length - $max) more"] else . end | join("\n");
+def lead($cause; $rec; $f):
+  if $cause == "clean" then "The review found nothing that blocks."
+  elif $cause == "carried" then "Nothing changed since the last review, so its result stands."
+  elif $cause == "open-findings" then title($cause; $rec; $f) + "."
+  elif $cause == "signed-off" then "The owner signed this PR off."
+  elif $cause == "signed-off-no-review" then "Signed off by the owner with no review."
+  elif $cause == "partial-rerun" then "No review ran: only the last job of the run was rerun, so it has no new result to judge. Rerun the review with all its jobs."
+  elif $cause == "model-failed" then "No review ran: the model step failed. Rerun the review."
+  elif $cause == "model-timeout" then "No review ran: the model step ran out of time. Rerun the review."
+  elif $cause == "rules-not-read" then "No review ran: the reviewer did not read `REVIEW.md` from the default branch. Rerun the review."
+  elif $cause == "bad-list" then "No review ran: the findings could not be read. Rerun the review."
+  else title($cause; $rec; $f) + "." end;
+def summary($cause; $f):
+  . as $rec
+  | [.findings[] | select(.state == "open" and .held != true)] as $open
+  | [.findings[] | select(.held == true and .state != "overridden")] as $held
+  | (.notes.nits // []) as $nits | (.notes.pre_existing // []) as $pre
+  | ["<!-- agent-review -->", lead($cause; $rec; $f)]
+    + (if (["partial-rerun", "model-failed", "model-timeout", "rules-not-read", "bad-list"] | index($cause)) != null and (.findings | length) > 0
+       then ["What follows is from the last review that ran."] else [] end)
+    + (if (.notes.left_out // 0) > 0 then ["The review found \(.notes.left_out) more Important \(if .notes.left_out == 1 then "finding" else "findings" end) and left \(if .notes.left_out == 1 then "it" else "them" end) out. It posts at most 10 a review."] else [] end)
+    + (if ($open | length) > 0 then ["Open, each in its own thread:\n\n" + ($open | map(finding_line) | listed(30))] else [] end)
+    + (if ($held | length) > 0 then ["Waiting for the owner:\n\n" + ($held | map(finding_line + why_held($f)) | listed(10))] else [] end)
+    + (if any(.findings[]; closed) then
+        ["Closed: " + ([[count("fixed"), "fixed"], [count("wrong") + count("intentional"), "withdrawn"],
+                        [count("dismissed"), "closed on the author's reason"], [count("overridden"), "signed off"]]
+                       | map(select(.[0] > 0) | "\(.[0]) \(.[1])") | join(", ")) + "."]
+       else [] end)
+    + (if (.notes.not_checked // "") != "" then ["Not checked: " + (.notes.not_checked | prose(600))] else [] end)
+    + (if ($nits | length) + ($pre | length) > 0 then
+        ["<details>\n<summary>\($nits | length) \(if ($nits | length) == 1 then "Nit" else "Nits" end) and \($pre | length) Pre-existing \(if ($pre | length) == 1 then "finding" else "findings" end)</summary>\n\n"
+         + ([$nits[] | "- Nit, " + where + ": " + (.text | prose(300))] + [$pre[] | "- Pre-existing, " + where + ": " + (.text | prose(300))] | join("\n"))
+         + "\n\n</details>"]
+       else [] end)
+  | join("\n\n") + "\n";
+
+def nothing: {threads: [], replies: [], resolve: [], reopen: [], summary: null};
+def bare: del(._reply, ._why, ._held_now, ._reopen, ._new);
+
+# The outcome for a record that was worked on. Everything the run posts is read off the findings'
+# marks, and the marks are then taken off.
+def outcome($verdict; $cause; $f; $post):
+  (.verdict = $verdict | .cause = $cause) as $rec
+  | {verdict: $verdict, cause: $cause, title: title($cause; $rec; $f),
+     record: ($rec | .findings |= map(bare)),
+     post: (if $post then
+              {threads: [$rec.findings[] | select(.comment == null and .state == "open") | {id, path, line, body: (.text | prose(1000))}],
+               replies: [$rec.findings[] | select(._reply != null and .comment != null) | {id, comment, body: reply_body}],
+               resolve: [$rec.findings[] | select(closed) | thread_ref($f) as $t | select((thread($f) // {}).resolved != true) | $t],
+               reopen: [$rec.findings[] | select(._reopen == true and .state == "open") | thread_ref($f)],
+               summary: ($rec | .findings |= map(bare) | summary($cause; $f))}
+            else nothing end),
+     labels: {add: (if $post and any($rec.findings[]; ._held_now == true) then ["needs-review"] else [] end)}};
+
+# A pass with a finding still overridden rests on the owner's sign-off, and its cause says so: the
+# gate reruns a review with that cause when it drops the sign-off.
+def judged($f; $ok):
+  if any(.findings[]; .state == "open") then outcome("fail"; "open-findings"; $f; true)
+  else outcome("pass"; (if any(.findings[]; .state == "overridden") then "signed-off" else $ok end); $f; true) end;
+
+def decide($f; $r):
+  plan($f) as $plan
+  | (($f.record // fresh($f)) | .pr = $f.pr | .base = $f.base | .head = $f.head | .run = $f.run | .mode = $f.mode | .level = level($f)) as $rec
+  | if ($r.read_head | type) == "string" and $r.read_head != $f.head then
+      # The head moved under the run. The record stays as it was, on the commit the run read.
+      $rec | .head = $r.read_head | outcome("fail"; "head-moved"; $f; false)
+    elif $plan == "shared" then
+      # Two PRs on one commit share one check. Write back what the commit already holds.
+      {verdict: "fail", cause: "shared-head", title: title("shared-head"; null; $f), record: $f.head_record, post: nothing, labels: {add: []}}
+    elif $plan == "draft" then $rec | outcome("fail"; "draft"; $f; false)
+    elif $plan == "fork" then $rec | outcome("fail"; "fork"; $f; false)
+    elif $plan == "signoff" then
+      $rec | sign_off($f) | outcome("pass"; (if .signoff.no_review then "signed-off-no-review" else "signed-off" end); $f; true)
+    elif $r.status == "refused" then $rec | outcome("fail"; "text-refused"; $f; false)
+    # An attempt that reran the last job alone has the first job's plan and no result of its own.
+    elif $r.status == "stale" then $rec | outcome("fail"; "partial-rerun"; $f; true)
+    elif $r.status == "failed" then $rec | outcome("fail"; "model-failed"; $f; true)
+    elif $r.status == "timeout" then $rec | outcome("fail"; "model-timeout"; $f; true)
+    elif $r.status == "none" then
+      # The run called no model. That is right for a PR nothing changed in, and no review for one
+      # that needs it.
+      if $plan == "review" then $rec | outcome("fail"; "model-failed"; $f; true)
+      else $rec | drop_signoff($f) | judged($f; "carried") end
+    elif $r.status != "ok" then $rec | outcome("fail"; "model-failed"; $f; true)
+    elif $plan == "review" and $f.rules_sha != null and $r.report_ok != true then $rec | outcome("fail"; "rules-not-read"; $f; true)
+    elif ($r.list | list_ok | not) then $rec | outcome("fail"; "bad-list"; $f; true)
+    else
+      # A list for a PR whose files are what the last review saw settles replies and raises nothing.
+      (if $plan == "review" then "review" else "settle" end) as $mode
+      | $rec | drop_signoff($f) | apply_list($f; $r.list; $mode)
+      # A review has now run, so a sign-off given without one no longer stands in for it.
+      | (if $mode == "review" then .reviewed = {head: $f.head, files: $f.files} | (if .signoff != null then .signoff.no_review = false else . end) else . end)
+      | judged($f; "clean")
+    end;
+
+$facts[0] as $f
+| if $what == "plan" then {plan: plan($f), level: level($f)}
+  else decide($f; $result[0]) end

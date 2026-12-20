@@ -1056,6 +1056,8 @@ check "classifier prompt: the second question sits between the first answer and 
 # With the digest on the app's checks, nothing reads a comment an older gate wrote as github-actions[bot].
 check_not "common.jq keeps no form for a comment by github-actions[bot]" grep -qE 'github-actions|^def (marker|by_bot|gate_comments|digest_comments):' "$gdir/common.jq"
 check "common.jq keeps the forms that take the app's slug" bash -c 'for f in by_bot gate_comments digest_comments; do grep -q "^def $f(\$slug):" "$1" || exit 1; done' _ "$gdir/common.jq"
+# The path and fingerprint rules are in common.jq, so the review matches paths and files as the gate does.
+check "common.jq has the fingerprint rule" bash -c '[[ $(jq -cn -L "$1" "include \"common\"; {sha:\"a\",status:\"added\",mode:\"120000\",previous_path:null} | fingerprint") == "\"a added:120000 -\"" ]]' _ "$gdir"
 check "the schema requires lasting" jq -e '.required == ["answer", "lasting", "reason"]' "$gdir/classify-schema.json"
 check "classifier schema: lasting is yes, no or unsure" jq -e '.properties.lasting == {enum: ["yes", "no", "unsure"]}' "$gdir/classify-schema.json"
 check "classifier schema: nothing but the three fields" jq -e '.additionalProperties == false and (.properties | keys) == ["answer", "lasting", "reason"]' "$gdir/classify-schema.json"
@@ -2141,6 +2143,22 @@ xcheck "read asks for every check of that name" grep -qxF "GET repos/o/r/commits
 STUB_FAIL="GET repos/o/r/commits/$H/check-runs?check_name=risk-gate%20verdict%20%28dev%29&filter=all&per_page=100" xrun "$c" read o/r "$H" "$vname" "$bot"
 xrc "read: a failed call is an error, not 'none'" "$c" 2
 
+# texts
+c=$(xcase); { a_run 10 completed "$bot" first; a_run 12 completed "$bot" second; a_run 13 completed "$bot" ''; a_run 14 completed "$bot" other 'review verdict'
+              a_run 15 completed github-actions forged; a_run 16 in_progress "$bot" ''; a_run 17 in_progress "$bot" unfinished; } | on_commit "$c" "$H"
+xrun "$c" texts o/r "$H" "$vname" "$bot"
+xrc "texts lists the app's completed checks of that name" "$c" 0
+xcheck "texts gives each text, newest first, and only the app's finished checks" jq -e '. == ["second", "first"]' "$c/out"
+c=$(xcase)
+xrun "$c" texts o/r "$H" "$vname" "$bot"
+xrc "texts with none exits 0" "$c" 0
+xcheck "texts with none prints an empty list" jq -e '. == []' "$c/out"
+STUB_FAIL="GET repos/o/r/commits/$H/check-runs?check_name=risk-gate%20verdict%20%28dev%29&filter=all&per_page=100" xrun "$c" texts o/r "$H" "$vname" "$bot"
+xrc "texts: a failed call is an error, not an empty list" "$c" 2
+xcheck "texts: a failed call prints nothing" test ! -s "$c/out"
+xrun "$c" texts o/r "$H" "$vname"
+xrc "texts needs the app's slug" "$c" 2
+
 # start
 c=$(xcase); { a_run 20 in_progress "$bot" ''; a_run 21 in_progress github-actions ''; a_run 19 completed "$bot" done; } | on_commit "$c" "$H"
 xrun "$c" start o/r "$H" "$vname" "$bot"
@@ -2196,6 +2214,31 @@ STUB_FAIL="GET repos/o/r/commits/$H/check-runs?check_name=risk-gate%20verdict%20
 xrc "stands: a failed call is an error, not 'no'" "$c" 2
 c=$(xcase); xrun "$c" stands o/r "$H" "$other"
 xrc "stands needs the app's slug" "$c" 2
+
+# running: is the app's newest check of that name on the commit unfinished?
+for st in in_progress queued; do
+  c=$(xcase); { a_run 10 completed "$bot" finished; a_run 12 "$st" "$bot" ''; } | on_commit "$c" "$H"
+  xrun "$c" running o/r "$H" "$vname" "$bot"
+  xrc "running: the newest check is $st" "$c" 0
+done
+xcheck "running prints nothing" test ! -s "$c/out"
+xcheck "running makes one call" test "$(wc -l <"$c/log" | tr -d ' ')" -eq 1
+c=$(xcase); { a_run 12 completed "$bot" finished; a_run 10 in_progress "$bot" ''; } | on_commit "$c" "$H"
+xrun "$c" running o/r "$H" "$vname" "$bot"
+xrc "running: an unfinished check older than a finished one is not the newest" "$c" 3
+c=$(xcase); { a_run 10 completed "$bot" finished; a_run 12 in_progress github-actions ''; } | on_commit "$c" "$H"
+xrun "$c" running o/r "$H" "$vname" "$bot"
+xrc "running: another app's unfinished check of that name is not the app's" "$c" 3
+c=$(xcase); a_run 12 in_progress "$bot" '' 'review verdict' | on_commit "$c" "$H"
+xrun "$c" running o/r "$H" "$vname" "$bot"
+xrc "running: an unfinished check under another name does not count" "$c" 3
+c=$(xcase)
+xrun "$c" running o/r "$H" "$vname" "$bot"
+xrc "running with no check exits 3" "$c" 3
+STUB_FAIL="GET repos/o/r/commits/$H/check-runs?check_name=risk-gate%20verdict%20%28dev%29&filter=all&per_page=100" xrun "$c" running o/r "$H" "$vname" "$bot"
+xrc "running: a failed call is an error, not 'no'" "$c" 2
+c=$(xcase); xrun "$c" running o/r "$H" "$vname"
+xrc "running needs the app's slug" "$c" 2
 # A check run it can't read is an error. Read as "no pass", it would leave a pass standing.
 c=$(xcase); jq -cn --arg n "$other" '{id: 30, name: $n, status: "completed", conclusion: "success", app: "not an object"}' | on_commit "$c" "$H"
 xrun "$c" stands o/r "$H" "$other" "$bot"

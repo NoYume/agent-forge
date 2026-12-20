@@ -1,0 +1,303 @@
+#!/usr/bin/env bash
+# Carry out the review's outcome on a PR: the label, the threads, the replies, the summary comment,
+# the record, then the verdict.
+#
+#   review-apply <owner/repo> <pr> <facts.json> <result.json> [--check-id <id>]
+#
+# Exits 0 when the review passes and 1 when it doesn't. Any error exits 2.
+# facts.json is what review-gather printed and result.json what the reading job left. review-rules
+# decides the outcome from the two, and this script does what the outcome says.
+# --check-id <id> is the "review verdict" check the run started (checks start). The script completes
+# that one. Without it the script creates the check on the facts' head.
+#
+# Before anything is decided, the script checks every string of the model's list. It refuses the
+# whole list when a string holds a token this job has (GH_TOKEN, REVIEW_THREAD_TOKEN or
+# REVIEW_TOKEN_CHECK) or text shaped like a credential. The verdict is then red with the cause
+# text-refused, nothing from the list is posted, and the check names the item by its number and
+# quotes nothing from it. The text is compared after its invisible and control characters are taken
+# out and it is normalised to NFKC, so a token split by a zero-width space or written in wide
+# letters is still found. perl does that step, and the script stops when perl is missing.
+#
+# Then it reads the PR's head again. When the head is no longer the facts' head, it posts nothing and
+# writes a red verdict with the cause head-moved: the run for the new head decides.
+#
+# The order is fixed. The needs-review label goes first, so a PR that must wait for the owner is held
+# even if a later call fails. Then each new finding gets a thread, each answer a reply, and closed
+# findings have their threads resolved. Then the one summary comment is updated or made. The check
+# comes last, so nothing passes before the rest is in place: its text is the record, one line of
+# JSON, and its summary the summary comment's text.
+# A finding is posted on its line. When GitHub refuses the line (HTTP 422) it is posted on the file,
+# and when GitHub refuses that too it has no thread: the record keeps it with no comment, and the
+# summary says so. Each new thread's comment id is put in the record before the check is written.
+# A reply to a thread GitHub no longer has (HTTP 404 or 422) is left out, and the summary says so.
+# The app writes the label, the threads, the replies and the summary. Threads are resolved and
+# reopened with REVIEW_THREAD_TOKEN, the workflow's own token: GitHub refuses the app. A refused
+# resolve changes no verdict. The summary names the thread, and it stays open.
+# A check's text holds 65,535 bytes. A record over that is refused before anything is posted: the
+# verdict is red with the cause record-too-large and the check has no text.
+# Once the arguments are read, any error also completes the check as a failure under the title "The
+# review could not finish". Its text is the record as far as it got, so a thread this run posted is
+# not posted again by the next.
+# Nothing this script prints holds a token.
+# Env: GH_TOKEN (the app's token); REVIEW_THREAD_TOKEN; GATE_APP_SLUG, the app's slug, which finds
+# the app's own summary comment; REVIEW_TOKEN_CHECK, the model token when the job has it.
+
+set -Eeuo pipefail
+
+dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+check_name='review verdict'
+limit=65535   # bytes in a check's text
+
+# scrub <text>: the text with every token this job holds replaced.
+scrub() {
+  local s=$1 t
+  for t in "${GH_TOKEN:-}" "${REVIEW_THREAD_TOKEN:-}" "${REVIEW_TOKEN_CHECK:-}"; do
+    [[ ${#t} -lt 8 ]] || s=${s//"$t"/[a token]}
+  done
+  printf '%s' "$s"
+}
+
+# fail_closed: complete the check as a failure, with the record as far as it got. It does nothing until
+# the arguments are read (armed) and runs once. Its own failure changes nothing: the run exits 2 either way.
+armed=0 tmp='' repo='' head_sha='' check_id='' record_file=''
+fail_closed() {
+  (( armed )) || return 0
+  armed=0
+  trap - ERR
+  [[ -n $tmp && -n $head_sha ]] || return 0
+  echo 'The review stopped before it could write its verdict. The log of the run says why. Rerun the review.' >"$tmp/fail-summary" || return 0
+  : >"$tmp/fail-state" || return 0
+  if [[ -n $record_file && -s $record_file ]]; then
+    jq -cj 'select(type == "object")' "$record_file" >"$tmp/fail-state" 2>/dev/null || : >"$tmp/fail-state"
+  fi
+  if [[ -n $check_id ]]; then
+    "$dir/checks" write "$repo" "$head_sha" "$check_name" fail 'The review could not finish' "$tmp/fail-summary" "$tmp/fail-state" --id "$check_id" >/dev/null 2>&1 || true
+  else
+    "$dir/checks" write "$repo" "$head_sha" "$check_name" fail 'The review could not finish' "$tmp/fail-summary" "$tmp/fail-state" >/dev/null 2>&1 || true
+  fi
+}
+die() {
+  printf 'review-apply: %s\n' "$(scrub "$*")" >&2
+  fail_closed
+  exit 2
+}
+# Anything set -e catches that I didn't plan for is an error too, not a bare jq or gh status.
+trap 'die "unexpected failure near line $LINENO"' ERR
+
+n_pos=0 pos=()
+while (( $# )); do
+  case $1 in
+    --check-id) [[ $# -ge 2 && $2 =~ ^[0-9]+$ ]] || die "--check-id needs a check run's id"; check_id=$2; shift ;;
+    -*) die "unknown option: $1" ;;
+    *) n_pos=$((n_pos + 1)); pos+=("$1") ;;
+  esac
+  shift
+done
+(( n_pos == 4 )) || die "usage: review-apply <owner/repo> <pr> <facts.json> <result.json> [--check-id <id>]"
+repo=${pos[0]} pr=${pos[1]} facts_file=${pos[2]} result_file=${pos[3]}
+[[ $repo =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "the repo must look like owner/name"
+[[ $pr =~ ^[1-9][0-9]*$ ]] || die "the PR must be a number"
+command -v jq >/dev/null || die "jq is not installed"
+command -v gh >/dev/null || die "gh is not installed"
+command -v perl >/dev/null || die "perl is not installed, so the text can't be checked"
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+one_object() { jq -e -s 'length == 1 and (.[0] | type) == "object"' "$1" >/dev/null 2>&1; }
+cat "$facts_file" >"$tmp/facts.json" 2>/dev/null || die "can't read the facts"
+one_object "$tmp/facts.json" || die "the facts must hold one JSON object"
+head_sha=$(jq -r '.head | strings' "$tmp/facts.json")
+if [[ ! $head_sha =~ ^[0-9a-f]+$ ]]; then
+  head_sha=''
+  die "the facts name no head commit"
+fi
+[[ $(jq -r '.pr' "$tmp/facts.json") == "$pr" ]] || { head_sha=''; die "the facts are for another PR"; }
+# From here on, an error completes the check as a failure.
+armed=1
+cat "$result_file" >"$tmp/result.json" 2>/dev/null || die "can't read the result"
+one_object "$tmp/result.json" || die "the result must hold one JSON object"
+[[ -n ${GH_TOKEN:-} ]] || die "GH_TOKEN is not set"
+[[ -n ${GATE_APP_SLUG:-} ]] || die "GATE_APP_SLUG is not set, so I can't tell which comment is the review's"
+[[ -n ${REVIEW_THREAD_TOKEN:-} ]] || die "REVIEW_THREAD_TOKEN is not set, so I can't resolve a thread"
+
+# api <out file> <what> <gh api args>: a failed call ends the run. gh's stderr is shown only then.
+api() {
+  local out=$1 what=$2; shift 2
+  gh api "$@" >"$out" 2>"$tmp/err" || die "can't $what: $(head -n 1 "$tmp/err")"
+}
+# write_check <pass|fail> <title> <summary file> <state file>: completes the run's check, or makes one.
+write_check() {
+  if [[ -n $check_id ]]; then
+    "$dir/checks" write "$repo" "$head_sha" "$check_name" "$@" --id "$check_id" 2>"$tmp/err" \
+      || die "can't write the check: $(head -n 1 "$tmp/err" | sed 's/^checks: //')"
+  else
+    "$dir/checks" write "$repo" "$head_sha" "$check_name" "$@" 2>"$tmp/err" \
+      || die "can't write the check: $(head -n 1 "$tmp/err" | sed 's/^checks: //')"
+  fi
+}
+
+# The text check. Every string of the list goes on a line of its own, cleaned, and the first line that
+# holds a token or a credential's shape refuses the list. $where says which string it was.
+jq -c '.list as $l | [$l | paths(type == "string")] | map({p: ., s: (. as $p | $l | getpath($p))})' "$tmp/result.json" >"$tmp/strings.json" \
+  || die "can't read the list's text"
+jq -r '.[].s | gsub("[\n\r\t]"; " ")' "$tmp/strings.json" |
+  perl -CSD -MUnicode::Normalize -ne '
+    sub clean { $_[0] =~ s/[\x{00AD}\x{034F}\x{061C}\x{115F}\x{1160}\x{17B4}\x{17B5}\x{180B}-\x{180F}\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2060}-\x{206F}\x{FE00}-\x{FE0F}\x{FEFF}]//g;
+                $_[0] =~ s/[\x00-\x09\x0B-\x1F\x7F-\x{9F}]//g; }
+    clean($_); $_ = NFKC($_); clean($_); print' >"$tmp/clean.txt" || die "can't clean the list's text"
+[[ $(wc -l <"$tmp/clean.txt") -eq $(jq 'length' "$tmp/strings.json") ]] || die "the cleaned text has another number of lines than the list has strings"
+hit=$(jq -R -n '
+  [env.GH_TOKEN, env.REVIEW_THREAD_TOKEN, env.REVIEW_TOKEN_CHECK | strings | select(length >= 8)] as $tokens
+  | ("gh[pousr]_[A-Za-z0-9]{36,}|ghs_[A-Za-z0-9._-]{36,}|github_pat_[A-Za-z0-9_]{22,}|sk-ant-[A-Za-z0-9_-]{20,}"
+     + "|(AKIA|ASIA)[A-Z0-9]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----"
+     + "|eyJ[A-Za-z0-9_-]{8,}\\.eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}|xox[abprs]-[A-Za-z0-9-]{10,}") as $shapes
+  | [inputs] | to_entries
+  | map(select(.value as $v | ($v | test($shapes)) or any($tokens[]; . as $t | $v | contains($t))) | .key) | .[0] // empty' "$tmp/clean.txt") \
+  || die "can't check the list's text"
+where=''
+if [[ -n $hit ]]; then
+  where=$(jq -r --argjson i "$hit" '.[$i].p
+    | if .[0] == "findings" and (.[1] | type) == "number"
+      then "item \(.[1] + 1) of the list" + (.[2] as $k | if any("text", "reply", "path", "ref"; . == $k) then " (its \($k))" else "" end)
+      elif . == ["not_checked"] then "the note on what was not checked"
+      else "a field outside the findings" end' "$tmp/strings.json") || die "can't name the refused text"
+  jq '.status = "refused" | .list = null' "$tmp/result.json" >"$tmp/result2.json" && mv "$tmp/result2.json" "$tmp/result.json"
+  echo "review-apply: the list held what looks like a credential, in $where" >&2
+fi
+
+# The head again, before anything is written. A moved head is judged as one: the facts get the new
+# head and the result the one that was read.
+api "$tmp/pr.json" "read PR #$pr" "repos/$repo/pulls/$pr"
+now=$(jq -r '.head.sha | strings' "$tmp/pr.json")
+[[ $now =~ ^[0-9a-f]+$ ]] || die "PR #$pr has an unexpected shape"
+moved=0
+if [[ $now != "$head_sha" ]]; then
+  moved=1
+  jq --arg h "$now" '.head = $h' "$tmp/facts.json" >"$tmp/facts2.json" && mv "$tmp/facts2.json" "$tmp/facts.json"
+  jq --arg h "$head_sha" '.read_head = $h' "$tmp/result.json" >"$tmp/result2.json" && mv "$tmp/result2.json" "$tmp/result.json"
+fi
+
+"$dir/review-rules" outcome "$tmp/facts.json" "$tmp/result.json" >"$tmp/outcome.json" 2>"$tmp/err" \
+  || die "the review's rules gave no outcome: $(head -n 1 "$tmp/err")"
+jq -e '(.verdict == "pass" or .verdict == "fail") and (.cause | type) == "string" and (.title | type) == "string"
+       and (.post | type) == "object" and (.labels.add | type) == "array"' "$tmp/outcome.json" >/dev/null || die "the outcome has an unexpected shape"
+verdict=$(jq -r '.verdict' "$tmp/outcome.json")
+cause=$(jq -r '.cause' "$tmp/outcome.json")
+title=$(jq -r '.title' "$tmp/outcome.json")
+(( ! moved )) || [[ $cause == head-moved ]] || die "the head moved and the rules did not say so"
+
+# The record so far. A null record (a shared head with none) is an empty text.
+jq -cj '.record // empty' "$tmp/outcome.json" >"$tmp/record.json"
+n_threads=$(jq '.post.threads | length' "$tmp/outcome.json")
+bytes=$(jq -n --rawfile s "$tmp/record.json" '$s | utf8bytelength')
+[[ $bytes =~ ^[0-9]+$ && $n_threads =~ ^[0-9]+$ ]] || die "can't measure the record"
+# Each new thread adds its comment id to the record twice, at most 20 digits each.
+if (( bytes + 40 * n_threads > limit )); then
+  echo "The review's record for this PR is over the 65,535 bytes a check holds, so the review has nowhere to keep it. Split the PR into smaller ones." >"$tmp/summary.md"
+  : >"$tmp/state"
+  write_check fail "The review's record is too large to store" "$tmp/summary.md" "$tmp/state"
+  echo "fail record-too-large"
+  exit 1
+fi
+record_file=$tmp/record.json
+
+# The label first.
+if jq -e '.labels.add | length > 0' "$tmp/outcome.json" >/dev/null; then
+  jq -c '{labels: .labels.add}' "$tmp/outcome.json" >"$tmp/add.json"
+  api "$tmp/out" "add labels to PR #$pr" -X POST "repos/$repo/issues/$pr/labels" --input "$tmp/add.json"
+fi
+
+# The new threads. Each one's comment id goes into the record as soon as GitHub gives it.
+: >"$tmp/notes.txt"
+post_comment() { # post_comment <body file>: 0 posted (the id is in $tmp/out), 1 refused with HTTP 422
+  if gh api -X POST "repos/$repo/pulls/$pr/comments" --input "$1" >"$tmp/out" 2>"$tmp/err"; then return 0; fi
+  grep -q 'HTTP 422' "$tmp/err" || die "can't post a finding on PR #$pr: $(head -n 1 "$tmp/err")"
+  return 1
+}
+i=0
+while (( i < n_threads )); do
+  jq -c --argjson i "$i" --arg h "$head_sha" '.post.threads[$i] | {body, commit_id: $h, path} + (if (.line | type) == "number" then {line, side: "RIGHT"} else {subject_type: "file"} end)' \
+    "$tmp/outcome.json" >"$tmp/thread.json"
+  fid=$(jq -r --argjson i "$i" '.post.threads[$i].id' "$tmp/outcome.json")
+  [[ $fid =~ ^f[0-9]+$ ]] || die "a finding has an odd id"
+  posted=1
+  if ! post_comment "$tmp/thread.json"; then
+    jq -c 'del(.line, .side) + {subject_type: "file"}' "$tmp/thread.json" >"$tmp/thread-file.json"
+    if jq -e 'has("line") | not' "$tmp/thread.json" >/dev/null || ! post_comment "$tmp/thread-file.json"; then
+      posted=0
+      printf 'GitHub took no comment for %s on its line or on its file, so %s has no thread.\n' "$fid" "$fid" >>"$tmp/notes.txt"
+    fi
+  fi
+  if (( posted )); then
+    cid=$(jq -r '.id // empty' "$tmp/out")
+    [[ $cid =~ ^[0-9]+$ ]] || die "GitHub sent no id for the comment on $fid"
+    jq -c --arg f "$fid" --argjson c "$cid" '.findings |= map(if .id == $f then .comment = $c | .seen = $c else . end)' "$tmp/record.json" >"$tmp/record2.json"
+    jq -cj '.' "$tmp/record2.json" >"$tmp/record.json"
+  fi
+  i=$((i + 1))
+done
+
+# The replies, one per thread. A thread that is gone gets none, and the summary says so.
+n=$(jq '.post.replies | length' "$tmp/outcome.json")
+i=0
+while (( i < n )); do
+  jq -c --argjson i "$i" '.post.replies[$i] | {body}' "$tmp/outcome.json" >"$tmp/reply.json"
+  root=$(jq -r --argjson i "$i" '.post.replies[$i].comment' "$tmp/outcome.json")
+  fid=$(jq -r --argjson i "$i" '.post.replies[$i].id' "$tmp/outcome.json")
+  [[ $root =~ ^[0-9]+$ && $fid =~ ^f[0-9]+$ ]] || die "a reply names no comment or no finding"
+  if ! gh api -X POST "repos/$repo/pulls/$pr/comments/$root/replies" --input "$tmp/reply.json" >"$tmp/out" 2>"$tmp/err"; then
+    grep -q 'HTTP 404\|HTTP 422' "$tmp/err" || die "can't reply in a thread on PR #$pr: $(head -n 1 "$tmp/err")"
+    printf 'The review could not reply in the thread of %s: GitHub no longer has that thread.\n' "$fid" >>"$tmp/notes.txt"
+  fi
+  i=$((i + 1))
+done
+
+# Resolving and reopening, with the workflow's token. A refusal is named in the summary and changes
+# nothing else: the verdict reads the record, not the threads.
+threads() { # threads <.post key> <mutation> <what the note says>
+  local key=$1 mutation=$2 verb=$3 fid thread
+  while IFS=$'\t' read -r fid thread; do
+    [[ $fid =~ ^f[0-9]+$ ]] || die "a finding has an odd id"
+    if [[ $thread =~ ^[A-Za-z0-9_=-]+$ ]] && GH_TOKEN=$REVIEW_THREAD_TOKEN gh api graphql \
+         -f query="mutation(\$thread: ID!) { thread: $mutation(input: {threadId: \$thread}) { thread { isResolved } } }" \
+         -f thread="$thread" >"$tmp/out" 2>"$tmp/err"; then
+      continue
+    fi
+    printf 'The review could not %s the thread of %s. It stays as it is until someone with write access changes it.\n' "$verb" "$fid" >>"$tmp/notes.txt"
+  done < <(jq -r --arg k "$key" '.post[$k][] | [.id, .thread] | @tsv' "$tmp/outcome.json")
+}
+threads resolve resolveReviewThread resolve
+threads reopen unresolveReviewThread reopen
+
+# The summary comment: the app's newest one is updated, or a new one is made. An outcome with no
+# summary (a draft, a fork, a moved head, a refused text) leaves the comment as it is.
+if jq -e '.post.summary | type == "string"' "$tmp/outcome.json" >/dev/null; then
+  { jq -j '.post.summary' "$tmp/outcome.json"
+    if [[ -s $tmp/notes.txt ]]; then echo; cat "$tmp/notes.txt"; fi; } >"$tmp/body.md"
+  api "$tmp/pages" "read the comments of PR #$pr" --paginate "repos/$repo/issues/$pr/comments"
+  jq -s 'add // []' "$tmp/pages" >"$tmp/comments.json" || die "the comments of PR #$pr are not a list"
+  id=$(jq -r -L "$dir" --arg s "$GATE_APP_SLUG" 'include "common";
+    [.[] | objects | select(by_bot($s) and first_line == "<!-- agent-review -->") | .id] | max // empty' "$tmp/comments.json") || die "can't find the review's comment"
+  jq -n --rawfile body "$tmp/body.md" '{body: $body}' >"$tmp/comment.json"
+  if [[ -z $id ]]; then
+    api "$tmp/out" "write the review's summary on PR #$pr" -X POST "repos/$repo/issues/$pr/comments" --input "$tmp/comment.json"
+  else
+    [[ $id =~ ^[0-9]+$ ]] || die "the review's comment has an odd id"
+    api "$tmp/out" "update the review's summary on PR #$pr" -X PATCH "repos/$repo/issues/comments/$id" --input "$tmp/comment.json"
+  fi
+  sed -n '3,$p' "$tmp/body.md" >"$tmp/summary.md"
+else
+  case $cause in
+    text-refused)
+      if [[ -n $where ]]; then printf "The review's list held what looks like a credential, in %s. Nothing from the list was posted. Rerun the review.\n" "$where"
+      else echo "The reading job found the model token in the list and kept the list out of its result. Nothing from the list was posted. Rerun the review."; fi ;;
+    head-moved) echo "The PR's head changed while the review ran, so this run decides nothing. The run for the new head does." ;;
+    *) printf '%s.\n' "$title" ;;
+  esac >"$tmp/summary.md"
+fi
+
+# The verdict last, with the record as its text.
+write_check "$verdict" "$title" "$tmp/summary.md" "$tmp/record.json"
+echo "$verdict $cause"
+[[ $verdict == pass ]] || exit 1

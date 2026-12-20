@@ -1,5 +1,5 @@
-# What apply, gather and digest share. A program that needs it starts with include "common"; and
-# runs jq with -L pointing at this folder.
+# What the gate, apply, gather, digest and the review share. A program that needs it starts with
+# include "common"; and runs jq with -L pointing at this folder.
 
 # Text from a PR is untrusted. tidy puts it on one line, and span puts it in a code span that can't
 # be closed from inside: backticks become quotes, and a zero-width space after "@" stops a mention.
@@ -288,3 +288,26 @@ def reason_clause:
     elif $code == "other-base" then "it targets a branch the gate does not pass" + item($d | ltrimstr("targets "))
     elif $code == "shared-head" then "another open PR has the same head commit" + item($d | ltrimstr("same head as "))
     else "the gate raised a flag this digest has no name for" + item($code) end;
+
+# The path and fingerprint rules. The gate and the review both use them, so the two match paths and
+# tell a changed file the same way.
+
+# The patterns every repo gets: CI, dependencies, build, deploy and test config, and the files that tell
+# git or GitHub how to treat other files (.gitattributes, .gitmodules, CODEOWNERS). Each name matches in
+# any folder, after a slash or at the start. .github/ matches only at the root, where GitHub reads it,
+# and so does REVIEW.md, the reviewer's rules, which the review reads from the default branch's root.
+def common_paths:
+  "^\\.github/|^REVIEW\\.md$|(^|/)(\\.claude/|\\.gitattributes$|\\.gitmodules$|CODEOWNERS$|package\\.json$|bun\\.lockb?$|package-lock\\.json$|pnpm-lock\\.yaml$|yarn\\.lock$|pyproject\\.toml$|uv\\.lock$|requirements[^/]*\\.txt$|environment\\.ya?ml$|\\.bun-version$|\\.python-version$|\\.nvmrc$|Dockerfile|docker-compose|wrangler\\.(toml|jsonc?)$|vercel\\.json$|netlify\\.toml$|fly\\.toml$|tsconfig[^/]*\\.json$|playwright\\.config|vitest\\.config|jest\\.config|pytest\\.ini$|conftest\\.py$|lighthouserc)";
+
+# Lines of .github/risk-paths: comments, blank lines and CR are dropped.
+def repo_patterns:
+  [.risk_paths[] | strings | gsub("\r"; "") | sub("#.*"; "") | select(test("^\\s*$") | not)];
+
+def valid_pattern: . as $p | try ("" | test($p) | true) catch false;
+
+# A file's fingerprint is "<sha> <status> <previous_path or ->", so a status or rename change counts.
+# Any mode but a plain file's follows the status, as in "<sha> added:120000 -": the same content turned
+# into a symlink, or made executable, is a change too.
+def fingerprint:
+  "\(.sha) \(.status)\(.mode | if type == "string" and . != "100644" then ":" + . else "" end) "
+  + (.previous_path | if type == "string" and length > 0 then . else "-" end);

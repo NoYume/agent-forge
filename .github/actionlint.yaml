@@ -1,5 +1,11 @@
 # risk-gate.yml prints Markdown backticks from a single-quoted printf format on purpose.
+# review.yml sets queue: max in its concurrency block, so a waiting run is never dropped. GitHub added
+# the key in May 2026, and actionlint 1.7.12, the newest release, does not know it yet. Drop the
+# exception once a release does.
 paths:
   .github/workflows/risk-gate.yml:
     ignore:
       - 'SC2016'
+  .github/workflows/review.yml:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'

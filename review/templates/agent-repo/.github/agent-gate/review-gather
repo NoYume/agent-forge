@@ -1,0 +1,249 @@
+#!/usr/bin/env bash
+# Build what the review needs to know about a PR, from the GitHub API (read-only).
+#
+#   review-gather <owner/repo> <pr> > facts.json
+#
+# The facts are the object review.jq reads. Everything in them comes from the API as it is now: the
+# head is the PR's current one, whatever commit the run's event named. The PR is read first and again
+# at the end, and the run fails when the head changed in between, so the facts describe one snapshot.
+#
+# The files, the paths the gate flags and the gate's reasons come from the gate's own scripts: gather
+# reads the PR as the gate does and gate runs its rules, with the event values set from the PR just
+# read. So "files" holds the gate's fingerprints, and "flagged" the paths its path rules flag. When
+# either script fails, "gate_reasons" is ["gate-unread"] and the review runs at the higher level. When
+# gather is the one that failed, this script reads the file list and the open PRs itself: the
+# fingerprints then lack the file modes, and only the patterns every repo gets flag a path.
+#
+# "signoff" is true when the gate's verdict check on the head holds a state for this PR, this base and
+# this head whose signoff is "fresh" or "stands". The gate stores "fresh" on the run the owner's label
+# started and "stands" on later ones. The label itself is never read.
+# "signed_here" is true when the owner gave that sign-off on this head: among the gate's states for this
+# PR on the head, newest first and back to the last one with no sign-off, one is "fresh". A sign-off
+# the gate kept through a push has no such state on the new head. The rules then review the new code,
+# because a sign-off covers what was posted when the owner signed and nothing after it.
+# "record" is this PR's newest review record, from the app's "review verdict" check on the head or an
+# earlier head. "head_record" is the newest one on the head whichever PR it names: two PRs on one
+# commit share the check. Only the app's checks are read, so a check of the same name from a workflow
+# counts for nothing.
+# "threads" has one entry for each review thread the app started, under the id of its first comment.
+# Its replies are the comments the app did not write, from the PR's author or from an account with
+# write access (author_association OWNER, MEMBER or COLLABORATOR). Anyone can comment on a public
+# repo's PR, and a stranger's comment must not settle a finding.
+# "rules_sha" is the default branch's commit when it has a REVIEW.md, and null when it has none.
+#
+# A PR that isn't open stops it at the first read: it prints "PR #<n> is closed. The review judges
+# open PRs only." on stderr and exits 1. Any failed call or unreadable answer exits 2. Both print
+# nothing on stdout.
+#
+# Env: GH_TOKEN; GATE_APP_SLUG, the slug of the app whose checks hold the state; AGENT_REVIEW_MODE
+# (exactly "enforce" is enforce, anything else observe); AGENT_REVIEW_LEVEL (medium, high or xhigh,
+# anything else medium); GITHUB_RUN_ID, stored as "run"; and AGENT_AUTOMERGE, which gather reads.
+
+set -Eeuo pipefail
+
+die() { printf 'review-gather: %s\n' "$*" >&2; exit 2; }
+# Anything set -e catches that I didn't plan for is an error too, not a bare jq or gh status.
+trap 'die "unexpected failure near line $LINENO"' ERR
+
+dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+review_check='review verdict'
+
+(( $# == 2 )) || die "usage: review-gather <owner/repo> <pr>"
+repo=$1 pr=$2
+[[ $repo =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "the repo must look like owner/name"
+[[ $pr =~ ^[1-9][0-9]*$ ]] || die "the PR must be a number"
+command -v gh >/dev/null || die "gh is not installed"
+command -v jq >/dev/null || die "jq is not installed"
+[[ -n ${GATE_APP_SLUG:-} ]] || die "GATE_APP_SLUG is not set, so I can't tell which app's checks hold the review's record"
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+# api <out file> <what> <gh api args>: the answer goes to the file; a failure ends the run.
+# gh adds a hint to stderr for agents, so stderr is shown only when the call fails.
+api() {
+  local out=$1 what=$2; shift 2
+  gh api "$@" >"$out" 2>"$tmp/err" || die "can't read $what: $(head -n 1 "$tmp/err")"
+}
+# pages <out file> <what> <endpoint>: every page of a list, joined into one array.
+pages() {
+  api "$tmp/pages" "$2" "$3" --paginate
+  [[ -s $tmp/pages ]] || die "$2: the answer is empty"
+  jq -s -e 'add // [] | select(type == "array" and all(.[]; type == "object"))' "$tmp/pages" >"$1" \
+    || die "$2: the answer is not a list of objects"
+}
+
+api "$tmp/pr.json" "PR #$pr" "repos/$repo/pulls/$pr"
+jq -e '.state | type == "string"' "$tmp/pr.json" >/dev/null || die "PR #$pr has an unexpected shape"
+if [[ $(jq -r '.state' "$tmp/pr.json") != open ]]; then
+  printf 'PR #%s is closed. The review judges open PRs only.\n' "$pr" >&2
+  exit 1
+fi
+jq -e '
+  (.base.ref | type == "string" and length > 0)
+  and (.base.repo.default_branch | type == "string" and test("^[A-Za-z0-9._/-]+$"))
+  and (.base.repo.full_name | type == "string" and length > 0)
+  and (.base.repo.owner.login | type == "string" and length > 0)
+  and (.head.sha | type == "string" and test("^[0-9a-f]+$"))
+  and (.head.repo == null or (.head.repo.full_name | type) == "string")
+  and (.user.login | type == "string" and length > 0)
+  and (.draft | type == "boolean")
+  and (.body == null or (.body | type) == "string")' "$tmp/pr.json" >/dev/null \
+  || die "PR #$pr has an unexpected shape"
+base=$(jq -r '.base.ref' "$tmp/pr.json")
+default=$(jq -r '.base.repo.default_branch' "$tmp/pr.json")
+head_sha=$(jq -r '.head.sha' "$tmp/pr.json")
+owner=$(jq -r '.base.repo.owner.login' "$tmp/pr.json")
+
+# The gate's view of the PR. Its event values are set from the PR just read, and the ones that make a
+# fresh sign-off are taken away: this run judges nothing for the gate.
+echo '["gate-unread"]' >"$tmp/reasons.json"
+if env -u GATE_EVENT_ACTION -u GATE_EVENT_LABEL -u GATE_EVENT_SENDER -u GATE_EVENT_BEFORE -u GATE_RUN_ATTEMPT \
+     GATE_EVENT_BASE="$base" PR_HEAD_SHA="$head_sha" GATE_REPO_OWNER="$owner" \
+     "$dir/gather" "$repo" "$pr" >"$tmp/gate-facts.json" 2>"$tmp/err"; then
+  jq '{files: [.files[] | {path, previous_path, status, sha, mode}], risk_paths, same_head}' "$tmp/gate-facts.json" >"$tmp/source.json" \
+    || die "the gate's facts are not in the shape gather prints"
+  if "$dir/gate" "$tmp/gate-facts.json" >"$tmp/gate-out.json" 2>"$tmp/err" \
+     && jq -e '.reasons | type == "array" and all(.[]; (.code | type) == "string")' "$tmp/gate-out.json" >/dev/null 2>&1; then
+    jq '[.reasons[].code] | unique' "$tmp/gate-out.json" >"$tmp/reasons.json"
+  else
+    echo "review-gather: the gate's rules could not be run on this PR" >&2
+  fi
+else
+  echo "review-gather: the gate's facts could not be read, so I read the files myself: $(head -n 1 "$tmp/err")" >&2
+  pages "$tmp/files.json" "the files of PR #$pr" "repos/$repo/pulls/$pr/files"
+  # The other open PRs with this head. An entry without a number and a head sha ends the run: skipping
+  # it could miss one.
+  pages "$tmp/open.json" "the open PRs of $repo" "repos/$repo/pulls?state=open"
+  jq -e -n --slurpfile files "$tmp/files.json" --slurpfile open "$tmp/open.json" --arg h "$head_sha" --argjson n "$pr" '
+    if all($files[0][]; (.filename | type) == "string" and (.status | type) == "string")
+       and all($open[0][]; (.number | type) == "number" and (.head.sha | type) == "string")
+    then {files: [$files[0][] | {path: .filename, previous_path: (.previous_filename // null), status, sha, mode: null}],
+          risk_paths: [],
+          same_head: [$open[0][] | select(.head.sha == $h and .number != $n) | .number]}
+    else error("bad entry") end' >"$tmp/source.json" 2>/dev/null \
+    || die "the files or the open PRs of PR #$pr have an unexpected shape"
+fi
+
+# The gate's sign-off, from the state its verdict check holds on the head.
+verdict=$(jq -rn -L "$dir" --arg b "$base" --arg d "$default" 'include "common"; verdict_name($b; $d)') || die "can't name the gate's verdict check"
+# text_on <check name> <out file>: the text of the app's newest completed check of that name on the head,
+# as JSON when it is one object and null otherwise. No such check gives null too.
+text_on() {
+  local rc=0
+  "$dir/checks" read "$repo" "$head_sha" "$1" "$GATE_APP_SLUG" >"$tmp/text" 2>"$tmp/err" || rc=$?
+  case $rc in
+    0) jq -n --rawfile t "$tmp/text" '($t | try fromjson catch null) | if type == "object" then . else null end' >"$2" ;;
+    3) echo null >"$2" ;;
+    *) die "can't read the check $1 on $head_sha: $(head -n 1 "$tmp/err" | sed 's/^checks: //')" ;;
+  esac
+}
+# The gate's states on the head, newest first. The first is the state that counts now. The earlier
+# ones say whether the owner signed this head or the gate kept an earlier sign-off.
+"$dir/checks" texts "$repo" "$head_sha" "$verdict" "$GATE_APP_SLUG" >"$tmp/gate-texts.json" 2>"$tmp/err" \
+  || die "can't read the check $verdict on $head_sha: $(head -n 1 "$tmp/err" | sed 's/^checks: //')"
+jq -e 'type == "array" and all(.[]; type == "string")' "$tmp/gate-texts.json" >/dev/null 2>&1 || die "the texts of $verdict are not in the shape checks prints"
+jq '[.[] | (try fromjson catch null) | if type == "object" then . else null end]' "$tmp/gate-texts.json" >"$tmp/gate-states.json"
+jq '.[0]' "$tmp/gate-states.json" >"$tmp/gate-state.json"
+text_on "$review_check" "$tmp/head-record.json"
+
+# This PR's own record, on the head or on an earlier head.
+rc=0
+"$dir/checks" last "$repo" "$pr" "$review_check" "$GATE_APP_SLUG" "$head_sha" >"$tmp/last.json" 2>"$tmp/err" || rc=$?
+case $rc in
+  0) jq '.state | if type == "object" and .v == 1 then . else null end' "$tmp/last.json" >"$tmp/record.json" 2>/dev/null \
+       || die "the review's last record is not in the shape checks prints" ;;
+  3) echo null >"$tmp/record.json" ;;
+  *) die "can't read the review's last record: $(head -n 1 "$tmp/err" | sed 's/^checks: //')" ;;
+esac
+
+# The review comments, and for each thread its node id and whether it is resolved. REST lists every
+# comment with its author's association; only GraphQL knows the threads.
+pages "$tmp/comments.json" "the review comments of PR #$pr" "repos/$repo/pulls/$pr/comments?per_page=100"
+jq -e 'all(.[]; (.id | type) == "number" and (.user == null or (.user.login | type) == "string")
+         and (.in_reply_to_id == null or (.in_reply_to_id | type) == "number")
+         and (.body == null or (.body | type) == "string"))' "$tmp/comments.json" >/dev/null 2>&1 \
+  || die "the review comments of PR #$pr have an unexpected shape"
+query='query($owner: String!, $name: String!, $pr: Int!, $endCursor: String) { repository(owner: $owner, name: $name) { pullRequest(number: $pr) {
+  reviewThreads(first: 100, after: $endCursor) { pageInfo { hasNextPage endCursor } nodes { id isResolved comments(first: 1) { nodes { databaseId } } } } } } }'
+api "$tmp/thread-pages" "the review threads of PR #$pr" graphql --paginate -f query="$query" -f owner="${repo%%/*}" -f name="${repo#*/}" -F pr="$pr"
+jq -s -e '[.[].data.repository.pullRequest.reviewThreads.nodes[]
+           | if (.id | type) == "string" and (.isResolved | type) == "boolean" then . else error("bad thread") end
+           | select((.comments.nodes[0].databaseId | type) == "number")
+           | {key: (.comments.nodes[0].databaseId | tostring), value: {thread: .id, resolved: .isResolved}}] | from_entries' \
+  "$tmp/thread-pages" >"$tmp/threads.json" 2>/dev/null || die "the review threads of PR #$pr are not in the shape GitHub sends them"
+
+# REVIEW.md on the default branch's commit. GitHub answers 404 for a missing file but also when the
+# token can't see the contents, so a 404 counts as "no file" only if listing that commit's root works.
+api "$tmp/ref.json" "the default branch $default" "repos/$repo/git/ref/heads/$default"
+rules_commit=$(jq -er '.object.sha | select(type == "string" and test("^[0-9a-f]+$"))' "$tmp/ref.json") \
+  || die "the default branch $default has an unexpected shape"
+if gh api "repos/$repo/contents/REVIEW.md?ref=$rules_commit" -H 'Accept: application/vnd.github.raw' >/dev/null 2>"$tmp/err"; then
+  rules_sha=$(jq -n --arg s "$rules_commit" '$s')
+elif grep -q 'HTTP 404' "$tmp/err"; then
+  gh api "repos/$repo/contents?ref=$rules_commit" >/dev/null 2>"$tmp/err" \
+    || die "no REVIEW.md on $default, but I can't read $default to be sure it is missing: $(head -n 1 "$tmp/err")"
+  rules_sha=null
+else
+  die "can't read REVIEW.md on $default: $(head -n 1 "$tmp/err")"
+fi
+
+# The PR again: if the head moved while the rest was being read, the facts mix two snapshots.
+api "$tmp/pr-again.json" "PR #$pr again" "repos/$repo/pulls/$pr"
+head_again=$(jq -r '.head.sha // empty' "$tmp/pr-again.json")
+[[ $head_again == "$head_sha" ]] || die "the PR changed while it was being read: its head went from $head_sha to ${head_again:-nothing}"
+
+mode=observe
+[[ ${AGENT_REVIEW_MODE:-} != enforce ]] || mode=enforce
+level=medium
+case ${AGENT_REVIEW_LEVEL:-} in high | xhigh) level=$AGENT_REVIEW_LEVEL ;; esac
+run=null
+[[ ! ${GITHUB_RUN_ID:-} =~ ^[0-9]+$ ]] || run=$GITHUB_RUN_ID
+
+jq -n -e -L "$dir" --slurpfile pr "$tmp/pr.json" --slurpfile src "$tmp/source.json" --slurpfile reasons "$tmp/reasons.json" \
+      --slurpfile gate "$tmp/gate-state.json" --slurpfile gates "$tmp/gate-states.json" --slurpfile record "$tmp/record.json" --slurpfile head_record "$tmp/head-record.json" \
+      --slurpfile comments "$tmp/comments.json" --slurpfile threads "$tmp/threads.json" \
+      --argjson n "$pr" --arg slug "$GATE_APP_SLUG" --arg mode "$mode" --arg level "$level" \
+      --argjson rules_sha "$rules_sha" --argjson run "$run" '
+  include "common";
+  $pr[0] as $p | $src[0] as $s | $gate[0] as $g | $comments[0] as $cs
+  | ($s | [repo_patterns[] | select(valid_pattern)]) as $repo
+  | {pr: $n,
+     base: $p.base.ref,
+     default_branch: $p.base.repo.default_branch,
+     head: $p.head.sha,
+     state: "open",
+     draft: $p.draft,
+     # A head whose repo is gone can only have been a fork.
+     fork: (($p.head.repo.full_name // null) != $p.base.repo.full_name),
+     description: ($p.body // ""),
+     files: ([$s.files[] | {key: .path, value: fingerprint}] | from_entries),
+     # A rename counts under its old name too, and a symlink or a submodule pointer as the gate counts it.
+     flagged: ([$s.files[]
+                | select(any(.path, .previous_path | strings; . as $f | test(common_paths) or any($repo[]; . as $pat | $f | test($pat)))
+                         or (.status != "removed" and (.mode == "120000" or .mode == "160000")))
+                | .path] | unique),
+     gate_reasons: $reasons[0],
+     mode: $mode,
+     default_level: $level,
+     signoff: ($g != null and $g.v == 2 and $g.pr == $n and $g.base == $p.base.ref and $g.head == $p.head.sha
+               and ($g.signoff == "fresh" or $g.signoff == "stands")),
+     signed_here: ($g != null and $g.v == 2 and $g.pr == $n and $g.base == $p.base.ref and $g.head == $p.head.sha
+                   and ([$gates[0][] | objects | select(.v == 2 and .pr == $n and .base == $p.base.ref and .head == $p.head.sha) | .signoff] as $mine
+                        | ($mine | map(. == "fresh" or . == "stands") | index(false) // length) as $k
+                        | any($mine[:$k][]; . == "fresh"))),
+     record: $record[0],
+     same_head: $s.same_head,
+     head_record: $head_record[0],
+     threads: ([$cs[] | select(.in_reply_to_id == null and by_bot($slug))
+                | .id as $root
+                | {key: ($root | tostring),
+                   value: (($threads[0][$root | tostring] // {thread: null, resolved: false})
+                           + {replies: ([$cs[] | select(.in_reply_to_id == $root and (by_bot($slug) | not)
+                                                        and (.user != null)
+                                                        and (.user.login == $p.user.login
+                                                             or (.author_association as $a | any("OWNER", "MEMBER", "COLLABORATOR"; . == $a))))
+                                         | {id, body: (.body // "")}] | sort_by(.id))})}] | from_entries),
+     rules_sha: $rules_sha,
+     run: $run}' >"$tmp/facts.json" || die "can't build the facts"
+cat "$tmp/facts.json"

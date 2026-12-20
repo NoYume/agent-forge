@@ -1,6 +1,6 @@
 # Research
 
-Notes behind the design of this setup, gathered by research agents and saved as they returned them. The first nine date from 2026-12-15. The last seven date from 2026-12-18 and check the design of the reviewer, its eval and trusted checks (`docs/superpowers/specs/2026-12-18-reviewer-trust-design.md`). `sources/links.md` lists every link they cite.
+Notes behind the design of this setup, gathered by research agents and saved as they returned them. The first nine date from 2026-12-15. The last seven date from 2026-12-18 and check the design of the reviewer, its eval and trusted checks (`docs/superpowers/specs/2026-12-18-reviewer-trust-design.md`). One dates from 2026-12-19. Five date from 2026-12-20 and check the review workflow's plan (`docs/superpowers/plans/2026-12-20-review-workflow.md`). `sources/links.md` lists every link they cite.
 
 | Note | Covers |
 | --- | --- |
@@ -20,6 +20,12 @@ Notes behind the design of this setup, gathered by research agents and saved as 
 | `notes/reviewer-findings-disputes-override.md` | What blocks a merge, who settles a disputed finding, how an owner overrides, and how re-reviews are scoped |
 | `notes/reviewer-eval-practice.md` | How teams build and run an eval for a review agent, and what `/eval-builder` will and won't conclude |
 | `notes/x-posts-review-practice-retry.md` | The X posts the four notes above could not read: what Cherny, Cat Wu, Thariq, Steinberger and Tan say about review, and two Claude Code team posts they link |
+| `notes/review-thread-resolution.md` | Which review agents resolve their own threads, and which token GitHub lets do it |
+| `notes/review-workflow-github-facts.md` | What GitHub documents about Dependabot runs, reruns, skipped and cancelled checks, concurrency, check-run limits and artifacts |
+| `notes/review-workflow-job-structure.md` | The jobs gh-aw, codex-action, claude-code-action and other open-source review tools put around the model, their caps, their text checks and how they pin a CLI |
+| `notes/review-workflow-replies-and-reruns.md` | What shipped reviewers do with a reply, a sign-off, an unanswered finding, bot PRs and a run in progress |
+| `notes/review-workflow-company-practice.md` | 39 company write-ups read for nine points: stages around the model, failure, re-review, volume, override, rule files, bot PRs, rollout and results |
+| `notes/x-posts-review-workflow-2026-12-20.md` | X posts since June 2026 from Tan, Cherny, Thariq, Steinberger and Lopopolo, ClawSweeper's files and pstack as installed |
 
 ## How far to trust them
 
@@ -31,4 +37,6 @@ Notes behind the design of this setup, gathered by research agents and saved as 
 - No source documents review practice for agent-written robotics control code. LeRobot, Isaac Lab and PX4 are the nearest.
 - The four 2026-12-18 research notes mark each quote as read raw or relayed. The two fact notes quote docs pages only.
 - X keyword search was broken on 2026-12-18, so `notes/x-posts-review-practice-retry.md` rests on each person's latest 40 posts. Most of the earlier six months stay unread for Thariq, Steinberger and Tan.
+- The four `review-workflow-*` notes of 2026-12-20 read their sources raw, with `curl` or `gh api`, and say so per item. GitHub's docs disagree with themselves on Dependabot runs, and document nothing about what a rerun or a cancelled run shows in the merge box. The plan's first task tests those.
+- On 2026-12-20 the X reading tool failed with a sign-in error on every call. `notes/x-posts-review-workflow-2026-12-20.md` read timelines through a mirror and confirmed each post through X's embed endpoint, which cuts a long post at about 280 characters. Keyword search ran for no one, and Steinberger's replies and Tan's replies from June to September stay unread.
 - Each note ends with its own list of what it could not confirm.

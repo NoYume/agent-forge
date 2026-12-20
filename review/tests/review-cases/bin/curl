@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# A stand-in for curl in the review tests. It writes the file $STUB_DIR/download to the path given
+# after -o and logs the URL to $STUB_DIR/curl.log. With no such file the download fails.
+set -euo pipefail
+out='' url=''
+while (( $# )); do
+  case $1 in
+    -o|--output) out=$2; shift ;;
+    --proto|--retry|--max-time) shift ;;
+    -*) ;;
+    *) url=$1 ;;
+  esac
+  shift
+done
+printf '%s\n' "$url" >>"$STUB_DIR/curl.log"
+[[ -f $STUB_DIR/download && -n $out ]] || { echo "curl: (22) The requested URL returned error: 404" >&2; exit 22; }
+cp "$STUB_DIR/download" "$out"

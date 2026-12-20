@@ -1,0 +1,175 @@
+#!/usr/bin/env bash
+# Rerun the review when it and the gate disagree about the owner's sign-off. The gate's workflow calls
+# this after its own verdict is written.
+#
+#   review-rerun <owner/repo> <pr> <head sha>
+#
+# Exits 0 whether it reran anything or not, and says in one line what it did. A read that fails exits 2.
+#
+# The review learns of a sign-off from the state in the gate's verdict check, so the two can disagree
+# in two ways, and a rerun of the review settles both:
+#   - the gate shows a sign-off for the head and the review's verdict is red. The rerun turns it green.
+#   - the review's verdict is green because of a sign-off (the cause signed-off or signed-off-no-review)
+#     and the gate shows none for the head any more. The rerun makes the findings block again.
+# The gate's state counts as the review counts it (review-gather): it must name this PR, this base and
+# this head, and its signoff must be "fresh" or "stands". The review's verdict is the conclusion of the
+# app's newest "review verdict" check on the head. Its cause and the id of its run come from the record
+# in the newest such check that has a text.
+#
+# It reruns the run the record names, and only a record on the head counts. A rerun reports its job
+# checks on the commit the run first ran for, so only that run can turn the head's required check
+# green. With no record of this PR on the head there is nothing to rerun: the next push starts a review.
+#
+# The two can disagree only when a sign-off is in play: the gate shows one, the gate dropped one on
+# this run ("dropped"), or the review's record passed because of one. With none in play the script
+# says so and stops, without a wait. Otherwise, before it compares, it waits for a review that is
+# still running on the head, because that run may have read the gate's state before this gate run
+# wrote it, and reads the record again afterwards. Before it reruns, it waits for the review's
+# run to finish, because GitHub reruns only a finished run. Both waits share one limit,
+# REVIEW_RERUN_WAIT seconds (180). It looks every REVIEW_RERUN_POLL seconds (10). When the limit
+# passes it reruns nothing and says so: the review stays as it is, and the author reruns it.
+# A rerun GitHub refuses is not an error either. A run older than 30 days, one rerun 50 times, a
+# disabled workflow and a run past its retention are refused, and the script prints GitHub's message.
+#
+# A PR into the default branch gets no review, so the script makes no call for one.
+# Env: GH_TOKEN, the app's token, reads the checks. REVIEW_RERUN_TOKEN, the workflow's own token from a
+# job with actions: write, reads the run and reruns it: the app has no permission on Actions.
+# GATE_APP_SLUG; GATE_EVENT_BASE, the PR's base branch; GATE_DEFAULT_BRANCH.
+
+set -Eeuo pipefail
+
+dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+review_check='review verdict'
+
+die() {
+  printf 'review-rerun: %s\n' "$*" >&2
+  exit 2
+}
+# Anything set -e catches that I didn't plan for is an error too, not a bare jq or gh status.
+trap 'die "unexpected failure near line $LINENO"' ERR
+
+(( $# == 3 )) || die "usage: review-rerun <owner/repo> <pr> <head sha>"
+repo=$1 pr=$2 head_sha=$3
+[[ $repo =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "the repo must look like owner/name"
+[[ $pr =~ ^[1-9][0-9]*$ ]] || die "the PR must be a number"
+[[ $head_sha =~ ^[0-9a-f]+$ ]] || die "not a commit sha: $head_sha"
+base=${GATE_EVENT_BASE:-} default=${GATE_DEFAULT_BRANCH:-}
+[[ -n $base ]] || die "GATE_EVENT_BASE is not set"
+[[ -n $default ]] || die "GATE_DEFAULT_BRANCH is not set"
+if [[ $base == "$default" ]]; then
+  echo "review-rerun: PR #$pr goes into the default branch, where no review runs"
+  exit 0
+fi
+[[ -n ${GH_TOKEN:-} ]] || die "GH_TOKEN is not set"
+[[ -n ${REVIEW_RERUN_TOKEN:-} ]] || die "REVIEW_RERUN_TOKEN is not set, so I can't rerun a run"
+[[ -n ${GATE_APP_SLUG:-} ]] || die "GATE_APP_SLUG is not set, so I can't tell which checks are the app's"
+wait_s=${REVIEW_RERUN_WAIT:-180} poll_s=${REVIEW_RERUN_POLL:-10}
+[[ $wait_s =~ ^[0-9]+$ && $poll_s =~ ^[0-9]+$ ]] || die "REVIEW_RERUN_WAIT and REVIEW_RERUN_POLL must be whole seconds"
+command -v jq >/dev/null || die "jq is not installed"
+command -v gh >/dev/null || die "gh is not installed"
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+deadline=$((SECONDS + wait_s))
+
+# checks_rc <subcommand> <check name>: runs checks on the head, its output in $tmp/text. Sets rc to 0 or 3.
+checks_rc() {
+  rc=0
+  "$dir/checks" "$1" "$repo" "$head_sha" "$2" "$GATE_APP_SLUG" >"$tmp/text" 2>"$tmp/err" || rc=$?
+  (( rc == 0 || rc == 3 )) || die "can't read the check $2 on $head_sha: $(head -n 1 "$tmp/err" | sed 's/^checks: //')"
+}
+# still_waiting: sleeps one interval. Returns 1 when the limit has passed, after saying so.
+still_waiting() {
+  if (( SECONDS >= deadline )); then
+    echo "review-rerun: the review was still running after $wait_s seconds, so nothing was rerun. Rerun the review when it has finished." >&2
+    return 1
+  fi
+  sleep "$poll_s"
+}
+
+# The gate's sign-off, from the state its verdict check holds on the head. "involved" says a sign-off
+# is in play at the gate: it shows one, or it dropped one on this run.
+verdict=$(jq -rn -L "$dir" --arg b "$base" --arg d "$default" 'include "common"; verdict_name($b; $d)') || die "can't name the gate's verdict check"
+signed=false involved=false
+checks_rc read "$verdict"
+if (( rc == 0 )); then
+  gate=$(jq -rn --rawfile t "$tmp/text" --argjson pr "$pr" --arg b "$base" --arg h "$head_sha" '
+    ($t | try fromjson catch null) as $g
+    | if ($g | type) == "object" and $g.v == 2 and $g.pr == $pr and $g.base == $b and $g.head == $h then ($g.signoff | strings) else "" end') \
+    || die "can't read the gate's state"
+  case $gate in
+    fresh | stands) signed=true involved=true ;;
+    dropped) involved=true ;;
+  esac
+fi
+
+# read_review: the record on the head, as {run, cause} in $record, or null when it holds none of this PR's.
+record=null cause='' run=''
+read_review() {
+  checks_rc read "$review_check"
+  record=null cause='' run=''
+  (( rc == 0 )) || return 0
+  record=$(jq -cn --rawfile t "$tmp/text" --argjson pr "$pr" --arg h "$head_sha" '
+    ($t | try fromjson catch null) as $r
+    | if ($r | type) == "object" and $r.v == 1 and $r.pr == $pr and $r.head == $h then {run: $r.run, cause: $r.cause} else null end') \
+    || die "can't read the review's record"
+  [[ $record != null ]] || return 0
+  cause=$(jq -r '.cause | strings' <<<"$record")
+  run=$(jq -r '.run | if type == "number" then tostring elif type == "string" then . else "" end' <<<"$record")
+}
+signed_off() { [[ $cause == signed-off || $cause == signed-off-no-review ]]; }
+
+# Nothing can be out of step unless a sign-off is in play: at the gate, or in the review's last record.
+# Every push starts a review that runs for minutes, so the wait below is kept for the runs that need it.
+read_review
+signed_off && involved=true
+if [[ $involved == false ]]; then
+  echo "review-rerun: the review and the gate agree about the sign-off, so nothing is rerun"
+  exit 0
+fi
+
+# A review still running on the head may have read an older state of the gate. Wait for it, then read
+# what it wrote.
+waited=0
+while checks_rc running "$review_check"; (( rc == 0 )); do
+  still_waiting || exit 0
+  waited=1
+done
+(( ! waited )) || read_review
+
+# Is the review's newest check green?
+checks_rc stands "$review_check"
+green=false; (( rc != 0 )) || green=true
+if [[ $record == null ]]; then
+  echo "review-rerun: the head of PR #$pr has no record of a review, so there is nothing to rerun"
+  exit 0
+fi
+
+why=''
+if [[ $signed == true && $green == false ]]; then
+  why="the gate shows the owner's sign-off and the review is red"
+elif [[ $signed == false && $green == true ]] && signed_off; then
+  why="the review is green on a sign-off the gate no longer shows"
+fi
+if [[ -z $why ]]; then
+  echo "review-rerun: the review and the gate agree about the sign-off, so nothing is rerun"
+  exit 0
+fi
+if [[ ! $run =~ ^[1-9][0-9]*$ ]]; then
+  echo "review-rerun: $why, but the review's record names no run, so nothing is rerun"
+  exit 0
+fi
+
+# refused <what>: GitHub's answer in one line. The gate's verdict is written, so this is no error.
+refused() {
+  echo "review-rerun: $why, but GitHub would not $1 run $run: $(head -n 1 "$tmp/err"). Rerun the review by hand." >&2
+  exit 0
+}
+# GitHub reruns only a finished run, and the review's run ends a little after it writes its check.
+while true; do
+  GH_TOKEN=$REVIEW_RERUN_TOKEN gh api "repos/$repo/actions/runs/$run" >"$tmp/run.json" 2>"$tmp/err" || refused read
+  [[ $(jq -r '.status | strings' "$tmp/run.json") != completed ]] || break
+  still_waiting || exit 0
+done
+GH_TOKEN=$REVIEW_RERUN_TOKEN gh api -X POST "repos/$repo/actions/runs/$run/rerun" >/dev/null 2>"$tmp/err" || refused rerun
+echo "review-rerun: reran run $run of the review: $why"
