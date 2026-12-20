@@ -327,6 +327,20 @@ The first review the new workflow ran in agent-forge was wrong, and the fix need
 
 After PR 53, `agent-automerge status` shows all three repos `on` again, and `agent-repo-setup --check` reports agent-forge fully set up.
 
+### The first clean review and the first loop
+
+With the fix on `main`, two more PRs ran the review as it is meant to work: one that merges with no sign-off, and one with a bug planted in it.
+
+| Case | Run | Result |
+| --- | --- | --- |
+| A docs-only PR, 54 | 50690885552 | Passed. The verdict was green, "The review found nothing that blocks", cause `clean`, at level `medium`, with no findings and one Nit in the summary. `review`, `review verdict`, `risk-gate (dev)`, `risk-gate verdict (dev)` and `check` were all green, and auto-merge merged the PR at 22:56 with no sign-off. |
+| A PR with a planted bug, 55 | 50691787829 | Passed. The PR added a step to `scripts/backup.sh` that was meant to keep the five newest archives and deleted the five oldest instead, which is every archive when there are five or fewer (`tail -n 5` where `tail -n +6` was needed). It carried `needs-review`, and the gate held it for the protected path too. The review ended red, "1 Important finding is open", and put the finding in a thread on `scripts/backup.sh:17`, with two Nits in the summary. |
+| The fix pushed to PR 55 | 50692024924 | Passed. The review closed the finding as `fixed`, replied "Fixed." in its thread, and `github-actions[bot]` resolved the thread. The verdict stayed red on two new Important findings on the same line: the step also runs after a failed `tar`, and a failed delete stops the script before its last line. The PR was closed without merging. |
+
+The summary of each of these three runs says that folder `REVIEW.md` files were not read, and none of the runs ended `rules-not-read`.
+
+The second review of PR 55 raised two findings the first had not, on a line where the push changed one argument. Both are fair, and each would have cost another round on a real PR. How often a review finds new problems in code it has already read is something plan 4's eval set can measure.
+
 ## Not tested
 
 - The review's helpers. The `Task` tool was offered in one run and never called, and the passing tool list has none.
