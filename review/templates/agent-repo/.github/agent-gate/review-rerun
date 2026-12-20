@@ -20,8 +20,11 @@
 # checks on the commit the run first ran for, so only that run can turn the head's required check
 # green. With no record of this PR on the head there is nothing to rerun: the next push starts a review.
 #
-# Before it compares, it waits for a review that is still running on the head, because that run may
-# have read the gate's state before this gate run wrote it. Before it reruns, it waits for the review's
+# The two can disagree only when a sign-off is in play: the gate shows one, the gate dropped one on
+# this run ("dropped"), or the review's record passed because of one. With none in play the script
+# says so and stops, without a wait. Otherwise, before it compares, it waits for a review that is
+# still running on the head, because that run may have read the gate's state before this gate run
+# wrote it, and reads the record again afterwards. Before it reruns, it waits for the review's
 # run to finish, because GitHub reruns only a finished run. Both waits share one limit,
 # REVIEW_RERUN_WAIT seconds (180). It looks every REVIEW_RERUN_POLL seconds (10). When the limit
 # passes it reruns nothing and says so: the review stays as it is, and the author reruns it.
@@ -84,44 +87,68 @@ still_waiting() {
   sleep "$poll_s"
 }
 
-# A review still running on the head may have read an older state of the gate. Wait for it.
-while checks_rc running "$review_check"; (( rc == 0 )); do
-  still_waiting || exit 0
-done
-
-# The gate's sign-off, from the state its verdict check holds on the head.
+# The gate's sign-off, from the state its verdict check holds on the head. "involved" says a sign-off
+# is in play at the gate: it shows one, or it dropped one on this run.
 verdict=$(jq -rn -L "$dir" --arg b "$base" --arg d "$default" 'include "common"; verdict_name($b; $d)') || die "can't name the gate's verdict check"
-signed=false
+signed=false involved=false
 checks_rc read "$verdict"
 if (( rc == 0 )); then
-  signed=$(jq -n --rawfile t "$tmp/text" --argjson pr "$pr" --arg b "$base" --arg h "$head_sha" '
+  gate=$(jq -rn --rawfile t "$tmp/text" --argjson pr "$pr" --arg b "$base" --arg h "$head_sha" '
     ($t | try fromjson catch null) as $g
-    | ($g | type) == "object" and $g.v == 2 and $g.pr == $pr and $g.base == $b and $g.head == $h
-      and ($g.signoff == "fresh" or $g.signoff == "stands")') || die "can't read the gate's state"
+    | if ($g | type) == "object" and $g.v == 2 and $g.pr == $pr and $g.base == $b and $g.head == $h then ($g.signoff | strings) else "" end') \
+    || die "can't read the gate's state"
+  case $gate in
+    fresh | stands) signed=true involved=true ;;
+    dropped) involved=true ;;
+  esac
 fi
 
-# The review: is its newest check green, and what does the record on the head say?
-checks_rc stands "$review_check"
-green=false; (( rc != 0 )) || green=true
-checks_rc read "$review_check"
-record=null
-if (( rc == 0 )); then
+# read_review: the record on the head, as {run, cause} in $record, or null when it holds none of this PR's.
+record=null cause='' run=''
+read_review() {
+  checks_rc read "$review_check"
+  record=null cause='' run=''
+  (( rc == 0 )) || return 0
   record=$(jq -cn --rawfile t "$tmp/text" --argjson pr "$pr" --arg h "$head_sha" '
     ($t | try fromjson catch null) as $r
     | if ($r | type) == "object" and $r.v == 1 and $r.pr == $pr and $r.head == $h then {run: $r.run, cause: $r.cause} else null end') \
     || die "can't read the review's record"
+  [[ $record != null ]] || return 0
+  cause=$(jq -r '.cause | strings' <<<"$record")
+  run=$(jq -r '.run | if type == "number" then tostring elif type == "string" then . else "" end' <<<"$record")
+}
+signed_off() { [[ $cause == signed-off || $cause == signed-off-no-review ]]; }
+
+# Nothing can be out of step unless a sign-off is in play: at the gate, or in the review's last record.
+# Every push starts a review that runs for minutes, so the wait below is kept for the runs that need it.
+read_review
+signed_off && involved=true
+if [[ $involved == false ]]; then
+  echo "review-rerun: the review and the gate agree about the sign-off, so nothing is rerun"
+  exit 0
 fi
+
+# A review still running on the head may have read an older state of the gate. Wait for it, then read
+# what it wrote.
+waited=0
+while checks_rc running "$review_check"; (( rc == 0 )); do
+  still_waiting || exit 0
+  waited=1
+done
+(( ! waited )) || read_review
+
+# Is the review's newest check green?
+checks_rc stands "$review_check"
+green=false; (( rc != 0 )) || green=true
 if [[ $record == null ]]; then
   echo "review-rerun: the head of PR #$pr has no record of a review, so there is nothing to rerun"
   exit 0
 fi
-cause=$(jq -r '.cause | strings' <<<"$record")
-run=$(jq -r '.run | if type == "number" then tostring elif type == "string" then . else "" end' <<<"$record")
 
 why=''
 if [[ $signed == true && $green == false ]]; then
   why="the gate shows the owner's sign-off and the review is red"
-elif [[ $signed == false && $green == true && ( $cause == signed-off || $cause == signed-off-no-review ) ]]; then
+elif [[ $signed == false && $green == true ]] && signed_off; then
   why="the review is green on a sign-off the gate no longer shows"
 fi
 if [[ -z $why ]]; then
