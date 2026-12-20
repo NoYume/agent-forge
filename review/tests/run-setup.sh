@@ -761,12 +761,16 @@ new_repo current
 STUB_FAIL='rulesets/2' su --check; want_rc "ruleset unread: check" 1
 check "ruleset unread: check lists it" grep -qF "ruleset 'agent-pr: default branch' not read" "$c/out"
 check_not "ruleset unread: the dev ruleset is fine" grep -qF "ruleset 'agent-pr: dev'" "$c/out"
-# 8. The three shapes of main's workflow: one job named after the base, a job for dev and one for the
-# default branch, or the older plain name. Each gives its names in setup, --check and --dry-run.
+# 8. The four shapes of main's workflow: one job whose name is the default branch's for a PR into it and
+# dev's for any other, which is the template's; one job named after the base as it is; a job for dev and
+# one for the default branch; or the older plain name. Each gives its names in setup, --check and --dry-run.
+gate_job_line="    name: risk-gate (\${{ github.event.pull_request.base.ref == github.event.repository.default_branch && github.event.repository.default_branch || 'dev' }})"
+check "the template's gate job has the name setup reads as per-base" grep -qxF "$gate_job_line" "$here/../templates/agent-repo/.github/workflows/risk-gate.yml"
+gate_job_wf() { mkdir -p "$c/workflows"; printf '%s\n' 'name: Risk gate' 'jobs:' '  gate:' "$gate_job_line" >"$c/workflows/risk-gate.yml"; }
 two_job_lines=('  dev:' '    name: risk-gate (dev)' '  default:' '    name: risk-gate (${{ github.event.repository.default_branch }})')
 one_job_wf() { mkdir -p "$c/workflows"; printf '%s\n' 'name: Risk gate' 'jobs:' '  risk-gate:' '    name: risk-gate (${{ github.event.pull_request.base.ref }})' >"$c/workflows/risk-gate.yml"; }
 two_job_wf() { mkdir -p "$c/workflows"; printf '%s\n' 'name: Risk gate' 'jobs:' "${two_job_lines[@]}" >"$c/workflows/risk-gate.yml"; }
-for shape in one_job_wf:per-base two_job_wf:per-base old_gate_wf:plain; do
+for shape in gate_job_wf:per-base one_job_wf:per-base two_job_wf:per-base old_gate_wf:plain; do
   s=${shape%%:*}
   if [[ ${shape#*:} == per-base ]]; then want_dev='review,risk-gate (dev)' want_def='risk-gate (main)' other_dev='review,risk-gate' other_def='risk-gate'
   else want_dev='review,risk-gate' want_def='risk-gate' other_dev='review,risk-gate (dev)' other_def='risk-gate (main)'; fi
