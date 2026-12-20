@@ -1,6 +1,6 @@
 # Claude Code setup: writing, reviewing and shipping code
 
-How this user's Claude Code is set up, as of 2026-12-19. The setup moved into `~/agent-forge` on 2026-12-15. It covers how code gets written, how it gets reviewed, what CI checks, and the Agent PR workflow that gets changes into `dev` and `main`.
+How this user's Claude Code is set up, as of 2026-12-20. The setup moved into `~/agent-forge` on 2026-12-15. It covers how code gets written, how it gets reviewed, what CI checks, and the Agent PR workflow that gets changes into `dev` and `main`.
 
 The files below are the source of truth. This document summarises them; if one disagrees with this file, the file wins. Paths starting `global/`, `settings/`, `review/` and `scripts/` are inside `~/agent-forge`.
 
@@ -11,9 +11,9 @@ The files below are the source of truth. This document summarises them; if one d
 | `global/CLAUDE.md`                       | Imports `AGENTS.md` and `RTK.md`, and adds the Claude Code parts: how the writing skill loads and which skill library drives a session |
 | `settings/claude.json`                   | The user's keys of `~/.claude/settings.json`: model, hooks, permissions, `autoMode` git rules     |
 | `review/git-guard.sh`                    | Blocks commits and pushes to `main`, `master` and `dev`, unsafe merges, label changes, the sign-off command, resuming auto-merge, changes to the gate's repo variables, reads of the Keychain items, writes to environments, and hook skips |
-| `review/tests/`                          | The guard's test cases (`cases.tsv`) and the test runners for the guard, the gate, the pause switch, setup and sign-off, which CI runs |
+| `review/tests/`                          | The guard's test cases (`cases.tsv`) and the test runners for the guard, the gate, the review, the pause switch, setup and sign-off, which CI runs |
 | `review/agent-repo-setup`                | Sets up a GitHub repo for the Agent PR workflow and keeps its gate files up to date               |
-| `review/templates/agent-repo/`           | What the setup script installs: the review, risk-gate and digest workflows, the gate scripts in `.github/agent-gate/`, and the `risk-paths` file |
+| `review/templates/agent-repo/`           | What the setup script installs: the review, risk-gate and digest workflows, the gate's and the review's scripts in `.github/agent-gate/`, the `risk-paths` file and a starter `REVIEW.md` |
 | `review/signoff-agent-pr`, `review/touchid.swift` | The sign-off command and the Touch ID prompt it runs                                     |
 | `skills/signoff-agent-pr/`               | The `/signoff-agent-pr` skill the user types to run the sign-off command                          |
 | `review/agent-automerge`                 | Pauses and resumes auto-merge in every repo that runs the risk gate                               |
@@ -76,7 +76,7 @@ Each repo defines its own pipeline in `.github/workflows/`. In the user's repos,
 | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Python with uv                    | `uv sync --locked`, `uv run ruff check`, `uv run ruff format --check`, `uv run pytest`                                                                          |
 | Bun website (Astro on Cloudflare) | `bun install --frozen-lockfile`, `bun run check`, `bun run test`, Playwright e2e on Chromium and WebKit, then `bunx lhci autorun` for phone performance budgets |
-| agent-forge (shell and JSON)      | `bash -n` on every script, `shellcheck -S error`, `jq empty settings/claude.json vendor/lock.json`, the seven test runners in `review/tests/` (`run.sh`, `run-gate.sh`, `run-gate-flow.sh`, `run-automerge.sh`, `run-setup.sh`, `run-signoff.sh`, `run-review.sh`), a diff of the repo's own workflows and `.github/agent-gate/` against the templates, and `actionlint` and `zizmor` on `.github/workflows/` |
+| agent-forge (shell and JSON)      | `bash -n` on every script, `shellcheck -S error`, `jq empty settings/claude.json vendor/lock.json`, the eight test runners in `review/tests/` (`run.sh`, `run-gate.sh`, `run-gate-flow.sh`, `run-automerge.sh`, `run-setup.sh`, `run-signoff.sh`, `run-review.sh`, `run-review-flow.sh`), a diff of the repo's own workflows and `.github/agent-gate/` against the templates, and `actionlint` and `zizmor` on `.github/workflows/` |
 
 
 What to do about CI:
@@ -121,11 +121,83 @@ When the user hands off the rest of a directed task ("keep going", "finish the r
 1. Branch from `origin/dev` after `git fetch origin`. Before making a worktree, confirm `.claude/worktrees/` is gitignored.
 2. Run the commands the repo's CI workflow runs until they all pass locally.
 3. Push the branch and run `gh pr create --base dev`. The title uses the commit format. The body says what changed, how it was verified, and the preview link if the host posts one. Add one line `Decided with the owner: <decision>` for each lasting decision the user actually made in chat, so the review agent doesn't argue it again. After those lines, the body ends with `## Verification` (what was run, what it showed, and a `Level:` line naming `unit`, `simulation`, `hardware`, `manual` or `ci`) and `## How to undo`. Add `--label needs-review` when the change is risky.
-4. Run `gh pr checks <n> --watch --required`, then read every review comment, inline threads included. Fix each one or reply with a reason, then resolve the thread. Push and repeat, two rounds at most. If serious findings survive round two, add `needs-review` and stop. If a review run errors out, rerun it once. If it errors again, add `needs-review` and stop. A `risk-gate` or review check that is red only because the PR waits on the user is the hold, and the PR is done. A `risk-gate` check that is red because the proof is missing is the agent's to fix in the PR body. A repo whose rulesets aren't set up yet has no required checks, so run plain `gh pr checks <n> --watch` there.
+4. Run `gh pr checks <n> --watch --required`, then read the review's summary and every thread it opened. Fix each finding or reply in its thread with a concrete reason. A push starts the next review, and after a reply with no push the agent reruns the review's run. The review resolves its own threads. Two rounds at most (see "The review" below). If a review run errors out, rerun it once. If it errors again, add `needs-review` and stop. A `risk-gate` or review check that is red only because the PR waits on the user is the hold, and the PR is done. A `risk-gate` check that is red because the proof is missing is the agent's to fix in the PR body. A repo whose rulesets aren't set up yet has no required checks, so run plain `gh pr checks <n> --watch` there.
 5. Check that `gh api repos/{owner}/{repo}/rules/branches/dev` lists `required_status_checks`, then turn on auto-merge with `gh pr merge <n> --auto --rebase`. If no such rule exists, the repo isn't set up yet: run `agent-repo-setup` and give the user the PR link.
 6. After the merge, remove the worktree and delete the local branch. If GitHub left the branch on the remote, delete it too with `git push origin --delete <branch>`.
 
 Report each PR as a link plus its state: merged, waiting on checks, or waiting on the user (`awaiting-owner`, or `needs-review` if that is the label the PR carries). For a PR waiting on the user, say that the user can sign off with `/signoff-agent-pr <n>`. When `finishing-a-development-branch` or pstack offers a local merge, take the PR option instead.
+
+### The review
+
+Every PR into `dev` is reviewed by Claude Code's built-in `/code-review`. The result is a check named `review verdict`, which the `code-review-penguin` app writes. It is green only when a usable review of the PR's head exists with no Important finding open, or the user signed the PR off. The "agent-pr: dev" ruleset requires it from the app.
+
+`review.yml` runs through `pull_request_target`, like the gate. GitHub takes the workflow and its scripts (`.github/agent-gate/review-*`) from the default branch, so a PR can't edit its own review, and a change to them takes effect once `dev` is merged into `main`. A run starts when a PR into `dev` is opened, pushed to, reopened or marked ready. One run at a time works on a PR, and a second one waits for the first.
+
+#### The three jobs
+
+| Job | Environment | What it does |
+| --- | --- | --- |
+| `review: start` | `agent-verdict` | Starts `review verdict`, in progress, so an older pass on the same commit can't stand while the review runs. Then it reads the PR and decides what the run needs and at which level. |
+| `review: read` | `agent-model` | Runs `/code-review` on a copy of the PR, then makes a second model call with no tools that turns the report into a list of findings. It hands the list on as an artifact, kept for one day. |
+| `review` | `agent-verdict` | Checks the list, posts it as the app, stores the record and writes the verdict. It runs whatever happened to the other two, so a cancelled or failed run ends with a red verdict. |
+
+`agent-verdict` holds the app's key and `agent-model` holds the model token. The model never runs in a job that can read the key. The last job treats the model's text as data: it checks every string before posting it, and refuses the whole list when one holds what looks like a credential.
+
+The start job picks one plan for the run. Only the first two call the model.
+
+| Plan | When | What happens |
+| --- | --- | --- |
+| review | The PR has no review yet, its files differ from what the last review saw, or the last review left findings out | `/code-review`, then the second call |
+| settle | The files are what the last review saw, and the author answered an open finding | The second call only. It judges the replies and raises nothing new |
+| carry | Nothing changed since the last review | The last verdict stands |
+| signoff | The user signed this head off | Green on the user's word |
+| draft, fork, shared | The PR is a draft, comes from a fork, or shares its head commit with another open PR | No review, and a red verdict |
+
+The reading job copies the PR's files to a folder `tree/` and the base branch's to `base/`, outside the checkout, and writes the diff to a file that starts with the PR's description. The review's working directory is the default branch's checkout, so no `CLAUDE.md`, skill or settings file from the PR is loaded. The reviewer follows `REVIEW.md` from the default branch, and a review that didn't read it counts as no review. The `claude` CLI is pinned to a version and a checksum. A model step that is interrupted is tried once more. A timeout is final.
+
+The level is `medium` unless the repo variable `AGENT_REVIEW_LEVEL` says `high` or `xhigh`. A PR that the gate's fixed rules flag is reviewed at `high` at least, and so is one whose gate rules couldn't be run.
+
+#### Findings and rounds
+
+Each Important finding gets its own thread on its line, posted by the app. A review posts at most 10, and says in its summary how many it left out. The next run reviews again until none is left out. Up to five Nits and five Pre-existing findings are listed in the summary comment and need no answer. The summary is one comment whose first line is `<!-- agent-review -->`.
+
+The author agent fixes a finding or replies in its thread with a concrete reason. A push starts the next review. After a reply with no push, the agent reruns the review's run, and that run settles the replies. Only a reply from the PR's author or from someone with write access counts. The review closes a finding as fixed, withdrawn, or closed on the author's reason, answers in the thread, and resolves it with the workflow's own token, so the thread shows `github-actions[bot]` as the one who resolved it. The author agent resolves no thread.
+
+A round counts when a finding stays open through a run for which the code or the thread changed. After two rounds with a reply from the author, a finding about security or data loss, or in a path the gate flags, waits for the user: the PR gets `needs-review`. Any other is closed on the author's reason. A finding nobody answered stays open, and after three rounds the PR gets `needs-review` too.
+
+`AGENT_REVIEW_MODE` is `observe` or `enforce`, and a repo without the variable is in `observe`. In `observe`, a finding the reviewer withdraws, or one closed on the author's reason, also puts `needs-review` on the PR, so the user sees every finding that was closed without a fix. In `enforce` those close without a hold. Only the user sets the variable.
+
+#### The record and the causes
+
+The verdict check's text holds the review's record as one line of JSON: the PR, the base, the head, the run, the verdict and its cause, the mode and level, the files the review saw, every finding with its state, rounds and both reasons, and the sign-off. The next run reads it from there, and only from a check the app wrote. A record that would not fit in the 65,535 bytes a check's text holds is never stored cut: the verdict ends red instead.
+
+| Cause | Verdict | Title of the check |
+| --- | --- | --- |
+| `clean` | green | The review found nothing that blocks |
+| `carried` | green | Nothing changed since the last review |
+| `signed-off` | green | Signed off by the owner |
+| `signed-off-no-review` | green | Signed off by the owner with no review |
+| `open-findings` | red | 1 Important finding is open, or the count |
+| `model-failed`, `model-timeout` | red | No review: the model step failed, or ran out of time |
+| `rules-not-read` | red | No review: the reviewer did not read REVIEW.md |
+| `bad-list` | red | No review: the findings could not be read |
+| `text-refused` | red | No review: a finding held what looks like a credential |
+| `head-moved` | red | A newer push replaced this run |
+| `draft`, `fork` | red | No review: the PR is a draft, or comes from a fork |
+| `shared-head` | red | No review: PR #n has the same head commit |
+| `record-too-large` | red | The review's record is too large to store |
+
+A check belongs to a commit, so two open PRs on one head commit would share the check and overwrite each other's record. Neither gets a pass (`shared-head`): close one and rerun the review on the other. A run that fails before it can judge ends red with the title "The review could not finish".
+
+GitHub deletes a check run at the repo's retention period, 90 days by default. A PR open for longer loses its record. Its next review is then a full one, and a sign-off has to be given again.
+
+A Dependabot PR is reviewed like any other. A `pull_request_target` run that Dependabot starts can read both environments.
+
+#### What a sign-off covers in the review
+
+The review learns of a sign-off from the gate's state, never from the label. A sign-off covers what the review had posted when the user signed. When the user signed the head the review is looking at, the run calls no model: the open findings are marked as signed off, their threads are resolved, and the verdict is green with the cause `signed-off`, or `signed-off-no-review` when no review had run.
+
+After a push, the gate may keep the sign-off (see "Signing off" below). The review still reviews the new code. Findings the user signed stay covered, and a new Important finding blocks until it is settled or the user signs again. When the gate drops the sign-off, the findings it covered block again, and the gate reruns the review so the verdict shows it.
 
 ### The risk gate and sign-off
 
@@ -212,9 +284,9 @@ A PR into any branch except the default branch needs two sections in its body, b
 #### The three labels
 
 - `awaiting-owner`: the gate adds it to a flagged PR that waits for the user and removes it from every other PR.
-- `needs-review`: the author agent or the review agent adds it, and only the user removes it. The label holds the PR until the user takes it off. The gate reads who did what from GitHub's list of the PR's events, which names the account behind each label change. If the last `needs-review` event is anything but a removal by the repo's owner, the PR stays flagged, even when the label is gone. So a workflow or an agent that removes the label releases nothing. To release a PR held that way, the user adds the label again and removes it.
+- `needs-review`: the author agent or the review adds it, and only the user removes it. The label holds the PR until the user takes it off. The gate reads who did what from GitHub's list of the PR's events, which names the account behind each label change. If the last `needs-review` event is anything but a removal by the repo's owner, the PR stays flagged, even when the label is gone. So a workflow or an agent that removes the label releases nothing. To release a PR held that way, the user adds the label again and removes it.
   - The author agent adds it for what the gate can't see: a lasting decision the user hasn't made, a test it weakened or a budget it lowered, a review finding it couldn't settle in two rounds, and anything it isn't sure is safe to merge unseen.
-  - The review agent (`review.yml`, which runs `anthropics/claude-code-action`, pinned to a commit, on PRs into `dev`) posts inline comments starting `Blocking:` or `Suggestion:` and a summary. It adds the label for a blocking finding the author may not settle alone, a major change that could break the app, or a lasting decision: choosing or switching a service, provider, framework, database or major dependency, redesigning the whole app, or changing the architecture, data model, API contracts, auth, hosting or deploy. The test is whether undoing it later would take real rework. A `Decided with the owner:` line in the PR body tells the review agent what the user chose, so it doesn't argue the choice again. The author writes that line, so the review agent still adds the label for a lasting decision.
+  - The review (`review.yml`, see "The review" above) adds it as the app in three cases: a serious finding still disputed after two rounds, a finding nobody answered in three rounds, and, in `observe` mode, a finding that was withdrawn or closed on the author's reason. A `Decided with the owner:` line in the PR body tells the reviewer what the user chose, so it doesn't argue the choice again. The gate's classifier, not the review, flags a lasting decision.
 - `approved`: the user's sign-off. Only the user adds it. The gate counts the label only when its last event in that list is the owner adding it. A label anyone else put on is treated as absent, and the gate's comment says "someone else put the `approved` label on."
 
 #### Signing off
@@ -244,7 +316,7 @@ When the gate drops a sign-off, it removes `approved`, says why in its comment, 
 
 #### Repo variables
 
-The gate reads three repo variables. `AGENT_AUTOMERGE` is the pause switch described below. `AGENT_GATE_MODEL` names the model that answers the classifier's questions and writes the digest's summary. It is `claude-sonnet-5-5` when the variable is unset. `AGENT_APP_CLIENT_ID` is the client ID of `code-review-penguin`, which the gate and the digest use to ask for the app's token. `agent-repo-setup` sets it.
+The gate reads three repo variables. `AGENT_AUTOMERGE` is the pause switch described below. `AGENT_GATE_MODEL` names the model that answers the classifier's questions and writes the digest's summary. It is `claude-sonnet-5-5` when the variable is unset. `AGENT_APP_CLIENT_ID` is the client ID of `code-review-penguin`, which the gate, the review and the digest use to ask for the app's token. `agent-repo-setup` sets it. The review reads two more, `AGENT_REVIEW_MODE` and `AGENT_REVIEW_LEVEL`, described under "The review".
 
 A repo may still have `AGENT_GATE_MODE` set from the gate's trial. Nothing reads it.
 
