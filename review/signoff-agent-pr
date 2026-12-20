@@ -38,7 +38,10 @@ while [[ -L $src ]]; do
 done
 dir=$(CDPATH= cd "$(folder_of "$src")" && pwd -P) || die "can't find its own folder"
 gate_dir=$dir/templates/agent-repo/.github/agent-gate
-APP_SLUG=penguin-review-bot   # the GitHub App whose check carries the gate's verdict
+# The GitHub App whose check carries the gate's verdict. The id finds its checks: a slug changes when the
+# app is renamed, and the old one is then free for another app. The slug is only what the output calls it.
+APP_ID=6294574
+APP_SLUG=code-review-penguin
 
 # Ask for the fingerprint, with the reason in $1. Only /usr/bin/swift runs, and only the helper in this
 # folder: no variable or argument can point it elsewhere. The environment is cleaned: /usr/bin/swift
@@ -94,9 +97,9 @@ main() {
   # The app's newest completed check of that name that has a text holds the gate's state, one line of
   # JSON. A check of the same name from anything else is not the gate's, and a state that names
   # another PR is that PR's: a branch built on its head has its checks too.
-  gate=$(jq -r -L "$gate_dir" --arg head "$head" --arg name "$check_name" --arg slug "$APP_SLUG" --argjson pr "$n" 'include "common";
+  gate=$(jq -r -L "$gate_dir" --arg head "$head" --arg name "$check_name" --arg slug "$APP_SLUG" --argjson app "$APP_ID" --argjson pr "$n" 'include "common";
     def short: tostring | tidy | .[:200];
-    ([.[] | select(type == "object" and .name == $name and .app.slug == $slug and .status == "completed" and (.output.text // "") != "")]
+    ([.[] | select(type == "object" and .name == $name and .app.id == $app and .status == "completed" and (.output.text // "") != "")]
      | max_by(.id)) as $run
     | if $run == null then "Gate:   no verdict from \($slug) on this head"
       else (try ($run.output.text | fromjson) catch null) as $s
