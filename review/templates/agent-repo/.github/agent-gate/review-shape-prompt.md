@@ -29,7 +29,9 @@ Findings from the report
   cannot tell, use "security".
 - When the report repeats an open finding, give one item with that finding's id as "ref". Do not
   list it again as "new".
-- Do not raise a closed finding again. Leave it out, even when the report repeats it.
+- A closed finding whose state is "fixed" can come back. When the report finds its problem in the
+  code as it is now, list it as "new".
+- Leave out every other closed finding, even when the report repeats it.
 - A line in the description that starts with "Decided with the owner:" is a choice the owner made.
   Leave out a finding that only argues with that choice.
 - A new finding has the state "open" and the reply "".
