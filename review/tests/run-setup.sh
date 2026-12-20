@@ -1001,12 +1001,12 @@ refusal() { printf '%s\n' "$1" >"$c/ruleset_refusal.json"; }   # refusal <the bo
 ruleset_writes() { grep -cE '^api -X (PUT|POST) repos/NoYume/stub/rulesets' "$c/log" || true; }
 no_app_reason="Invalid rule 'required_status_checks': Invalid parameter required_status_checks: Invalid integration ids"
 no_app_body='{"message":"Validation Failed","errors":["'$no_app_reason'"],"documentation_url":"https://docs.github.com/rest/repos/rules#update-a-repository-ruleset","status":"422"}'
-install_step='Install penguin-review-bot on NoYume/stub (https://github.com/settings/installations), then run agent-repo-setup again.'
+install_step='Install code-review-penguin on NoYume/stub (https://github.com/settings/installations), then run agent-repo-setup again.'
 new_repo current; verdict_wf; refusal "$no_app_body"
 su; want_rc "app not installed: run" 1
 check "app not installed: run prints GitHub's reason" grep -qF "GitHub refused ruleset 'agent-pr: dev': gh: Validation Failed (HTTP 422): $no_app_reason" "$c/out"
 check "app not installed: the default ruleset's reason too" grep -qF "GitHub refused ruleset 'agent-pr: default branch': gh: Validation Failed (HTTP 422): $no_app_reason" "$c/out"
-check "app not installed: run says what it means, once" test "$(grep -cF "GitHub doesn't accept penguin-review-bot as a check source in NoYume/stub, so the app isn't installed on it." "$c/out")" -eq 1
+check "app not installed: run says what it means, once" test "$(grep -cF "GitHub doesn't accept code-review-penguin as a check source in NoYume/stub, so the app isn't installed on it." "$c/out")" -eq 1
 check "app not installed: the install step waits on the user, once" test "$(grep -cFx "  - $install_step" "$c/out")" -eq 1
 check "app not installed: both rulesets were sent once" test "$(ruleset_writes)" -eq 2
 check "app not installed: no ruleset is sent without the verdict" test "$(awk -F'\t' '$1 ~ /rulesets/' "$c/input.log" | grep -c 'risk-gate verdict')" -eq 2
@@ -1090,19 +1090,27 @@ check_not "public, policy unread: not called a missing policy" grep -qF "$gate_g
 
 # A user's token can't list the app's installations. So --check looks for a check from the app on
 # the newest PR into dev, once the default branch's gate writes one.
-no_verdict='no verdict from penguin-review-bot on the newest PR into dev: the app may not be installed here, or no trusted run has fired'
+no_verdict='no verdict from code-review-penguin on the newest PR into dev: the app may not be installed here, or no trusted run has fired'
 head_sha=0123456789abcdef0123456789abcdef01234567
 newest_pr() { printf '[{"number": 5, "head": {"sha": "%s"}}]\n' "$head_sha" >"$c/newest_pr.json"; }
-check_from() { printf '{"total_count": 1, "check_runs": [{"name": "risk-gate verdict (dev)", "app": {"slug": "%s"}}]}\n' "$1" >"$c/checks.json"; }
+# check_from <app slug> <app id>: the newest PR's head carries one verdict check from that app.
+check_from() { printf '{"total_count": 1, "check_runs": [{"name": "risk-gate verdict (dev)", "app": {"slug": "%s", "id": %s}}]}\n' "$1" "$2" >"$c/checks.json"; }
 new_repo current; verdict_wf; newest_pr
 put_ruleset 1 'agent-pr: dev' "$dev_ok"; put_ruleset 2 'agent-pr: default branch' "$def_ok"
 su --check; want_rc "--check reports no verdict from the app" 1
 check "no verdict: check says so" grep -qF "$no_verdict" "$c/out"
 check "no verdict: the newest PR's head was read" logged "commits/$head_sha/check-runs"
-check_from github-actions
+check_from github-actions 15368
 su --check; want_rc "a check of that name from GitHub Actions: check" 1
 check "a check of that name from GitHub Actions is no verdict" grep -qF "$no_verdict" "$c/out"
-check_from penguin-review-bot
+# The app is known by its id. Its slug changes when the owner renames it, and the old one is then free
+# for another app to take.
+check_from penguin-review-bot 999
+su --check; want_rc "a check from another app under the app's old name: check" 1
+check "a check from another app under the app's old name is no verdict" grep -qF "$no_verdict" "$c/out"
+check_from some-new-name 6294574
+su --check; want_rc "a verdict from the app, whatever it is called now: check" 0
+check_from code-review-penguin 6294574
 su --check; want_rc "a verdict from the app: check" 0
 STUB_FAIL='check-runs' su --check; want_rc "checks unread: check" 1
 check "checks unread: check says so" grep -qF "the app's checks on the newest PR into dev not read" "$c/out"
@@ -1172,7 +1180,7 @@ check "Keychain locked: run says so, once for each item" test "$(grep -c "won't 
 check_not "Keychain locked: no secret is set" logged 'secret set'
 
 # --- --update into a gate that writes the verdict: the same rollout section, with its own first lines.
-verdict_para() { printf '%s' 'This PR has the gate write its verdict as a check from the penguin-review-bot app as well: `risk-gate verdict (dev)`, `risk-gate verdict ('"$1"')`. Install that app on this repo first: without it the gate can'"'"'t get a token, and every PR'"'"'s gate fails. The gate also needs the environments and secrets agent-repo-setup makes, and the rulesets don'"'"'t require the new check until it runs again.'; }
+verdict_para() { printf '%s' 'This PR has the gate write its verdict as a check from the code-review-penguin app as well: `risk-gate verdict (dev)`, `risk-gate verdict ('"$1"')`. Install that app on this repo first: without it the gate can'"'"'t get a token, and every PR'"'"'s gate fails. The gate also needs the environments and secrets agent-repo-setup makes, and the rulesets don'"'"'t require the new check until it runs again.'; }
 rm -rf "$tmp/verdict"; cp -R "$tpl" "$tmp/verdict"; printf '%s\n' '    environment: agent-verdict' >>"$tmp/verdict/.github/workflows/risk-gate.yml"
 new_repo current
 TPL=$tmp/verdict su --update; want_rc "verdict rollout: update" 0

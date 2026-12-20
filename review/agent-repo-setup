@@ -18,7 +18,7 @@
 # One-time machine setup it relies on: the review token and the app's key in the macOS Keychain
 #   security add-generic-password -a "$USER" -s claude-review-oauth -w
 #   security add-generic-password -a "$USER" -s agent-forge-app-key -w "$(base64 -i <key.pem> | tr -d '\n')"
-# the penguin-review-bot GitHub App installed on the repo,
+# the code-review-penguin GitHub App installed on the repo,
 # and the Claude GitHub App installed on your account (https://github.com/apps/claude).
 
 set -uo pipefail
@@ -28,7 +28,7 @@ TEMPLATES=${AGENT_REPO_TEMPLATES:-$HOME/.claude/templates/agent-repo}  # the var
 KEYCHAIN_SERVICE=claude-review-oauth
 SECRET=CLAUDE_CODE_OAUTH_TOKEN
 # The owner's GitHub App writes the verdict checks. GitHub Actions' own app reports every job's check.
-APP_SLUG=penguin-review-bot
+APP_SLUG=code-review-penguin   # what the output calls the app; APP_ID is what finds its checks
 APP_ID=6294574
 APP_CLIENT_ID=Iv23liV6BOjqJkKPtmda
 ACTIONS_APP_ID=15368
@@ -699,7 +699,7 @@ if on_branch "$def" && on_branch dev; then
     if ! newest=$(gh api "repos/$repo/pulls?base=dev&state=all&per_page=1" --jq '.[0].head.sha // empty' 2>/dev/null); then
       todo+=("the newest PR into dev not read")
     elif [[ -n $newest ]]; then
-      if ! from_app=$(gh api "repos/$repo/commits/$newest/check-runs?filter=all&per_page=100" --jq "[.check_runs[] | select(.app.slug == \"$APP_SLUG\")] | length" 2>/dev/null); then
+      if ! from_app=$(gh api "repos/$repo/commits/$newest/check-runs?filter=all&per_page=100" --jq "[.check_runs[] | select(.app.id == $APP_ID)] | length" 2>/dev/null); then
         todo+=("the app's checks on the newest PR into dev not read")
       elif [[ $from_app == 0 ]]; then
         todo+=("no verdict from $APP_SLUG on the newest PR into dev: the app may not be installed here, or no trusted run has fired")

@@ -347,11 +347,11 @@ Between steps 2 and 3 the rulesets require the old name, so an open PR that alre
 
 A repo whose default branch still has the gate that posts as `github-actions[bot]` switches in six steps. Do them with no PR open, because a sign-off given before step 3 doesn't carry over.
 
-1. Install `penguin-review-bot` on the repo: GitHub > Settings > Applications > Configure. If the install didn't take, step 4 prints `GitHub doesn't accept penguin-review-bot as a check source` and changes no ruleset.
+1. Install `penguin-review-bot` on the repo: GitHub > Settings > Applications > Configure. If the install didn't take, step 4 prints `GitHub doesn't accept code-review-penguin as a check source` and changes no ruleset.
 2. Run `agent-automerge pause`.
 3. Merge `dev` into `main`.
 4. Run `agent-repo-setup` in the repo. It creates the environments, sets their secrets and the `AGENT_APP_CLIENT_ID` variable, and makes the rulesets require each check from its source.
-5. Run `agent-repo-setup --check`. It must list nothing but `no verdict from penguin-review-bot on the newest PR into dev`. That item stays until the gate has judged a PR into `dev`, and then `--check` reports the repo set up.
+5. Run `agent-repo-setup --check`. It must list nothing but `no verdict from code-review-penguin on the newest PR into dev`. That item stays until the gate has judged a PR into `dev`, and then `--check` reports the repo set up.
 6. Run `agent-automerge resume`.
 
 Steps 1, 3 and 6 are the user's. The pause covers the time between steps 3 and 4, when the rulesets don't yet require the verdict check.

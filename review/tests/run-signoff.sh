@@ -48,18 +48,20 @@ logged() { grep -Fxq -- "$2" "$1/log"; }
 labelled() { grep -q -- '--add-label' "$1/log"; }
 helper_ran() { [[ -s $1/touchid.log ]]; }
 # verdict <case> <app slug> <status> <text> [<name>]: add a check run to the head. Its id is one above
-# the last, so a later call is the newer check.
+# the last, so a later call is the newer check. The app's id is the gate app's for $bot and GitHub
+# Actions' for any other slug, unless VERDICT_APP_ID names one.
 verdict() {
   local f=$1/checks.json
   [[ -s $f ]] || echo '{"total_count": 0, "check_runs": []}' >"$f"
-  jq --arg slug "$2" --arg st "$3" --arg text "$4" --arg name "${5:-risk-gate verdict (dev)}" \
-    '.check_runs += [{id: (.check_runs | length + 1), name: $name, status: $st, app: {slug: $slug}, output: {text: $text}}]
+  local app_id=15368; [[ $2 != "$bot" ]] || app_id=6294574
+  jq --arg slug "$2" --arg st "$3" --arg text "$4" --arg name "${5:-risk-gate verdict (dev)}" --argjson app "${VERDICT_APP_ID:-$app_id}" \
+    '.check_runs += [{id: (.check_runs | length + 1), name: $name, status: $st, app: {slug: $slug, id: $app}, output: {text: $text}}]
      | .total_count = (.check_runs | length)' "$f" >"$f.tmp" && mv "$f.tmp" "$f"
 }
 state() { # state <tier> <head> <reasons json> [<pr>]: the gate's state, as the check's text holds it
   printf '{"v":2,"pr":%s,"base":"dev","head":"%s","tier":"%s","signoff":"none","reasons":%s,"record":null,"needs_review":false}' "${4:-12}" "$2" "$1" "$3"
 }
-bot=penguin-review-bot
+bot=code-review-penguin
 reasons='[{"code":"path","detail":"touches review/git-guard.sh"},{"code":"size","detail":"120 files"}]'
 
 # --- the helper approves: the label is added, the helper was asked for the reason, exit 0.
@@ -248,7 +250,7 @@ want_rc "merged after the prompt" "$c" 1
 check_not "merged after the prompt: no label" labelled "$c"
 
 # --- no verdict on the head: said so, and the sign-off goes on.
-no_verdict='Gate:   no verdict from penguin-review-bot on this head'
+no_verdict='Gate:   no verdict from code-review-penguin on this head'
 c=$(new_world)
 so "$c" -- 12; want_rc "no verdict" "$c" 0
 check "no verdict: said so" grep -Fxq "$no_verdict" "$c/out"
@@ -272,6 +274,17 @@ check_not "which check: another app's is not" grep -q 'faked' "$c/out"
 check_not "which check: one still running is not" grep -q 'unfinished' "$c/out"
 check_not "which check: one named for another base is not" grep -q 'other-base' "$c/out"
 check "which check: no comment was read" bash -c '! grep -q "issues/12/comments" "$1"' _ "$c/log"
+# The app is known by its id, not its slug: the slug changes when the owner renames the app, and the
+# old one is then free for another app to take.
+c=$(new_world)
+VERDICT_APP_ID=6294574 verdict "$c" some-new-name completed "$(state owner "$head1" '[{"code":"renamed","detail":"y"}]')"
+so "$c" -- 12; want_rc "the app under another name" "$c" 0
+check "the app's check counts whatever the app is called" grep -Fxq "  - renamed: y" "$c/out"
+c=$(new_world)
+VERDICT_APP_ID=999 verdict "$c" "$bot" completed "$(state auto "$head1" '[{"code":"impostor","detail":"z"}]')"
+so "$c" -- 12; want_rc "another app under the app's name" "$c" 0
+check_not "another app's check under the app's name is not used" grep -q 'impostor' "$c/out"
+check "another app under the app's name: no verdict is shown" grep -Fxq "$no_verdict" "$c/out"
 # gh --paginate prints one JSON document per page. The newest check is found on any page.
 c=$(new_world)
 verdict "$c" "$bot" completed "$(state owner "$head1" '[{"code":"page-two","detail":"y"}]')"
@@ -288,7 +301,7 @@ check "a check by another app is not shown" bash -c 'grep -Fxq "$2" "$1" && ! gr
 c=$(new_world)
 verdict "$c" "$bot" completed "$(state owner "$head1" '[{"code":"theirs","detail":"z"}]' 13)"
 so "$c" -- 12; want_rc "another PR's state" "$c" 0
-check "another PR's state on this head is not shown" bash -c 'grep -Fxq "Gate:   no verdict from penguin-review-bot for this PR on this head" "$1" && ! grep -q theirs "$1"' _ "$c/out"
+check "another PR's state on this head is not shown" bash -c 'grep -Fxq "Gate:   no verdict from code-review-penguin for this PR on this head" "$1" && ! grep -q theirs "$1"' _ "$c/out"
 for text in '{not json' '["a list"]' '{"v":2,"pr":12,"reasons":[]}'; do
   c=$(new_world)
   verdict "$c" "$bot" completed "$text"
