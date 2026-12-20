@@ -15,6 +15,11 @@
 #   resolveReviewThread and unresolveReviewThread
 #                                     logged as "GRAPHQL <mutation> <thread id>". With
 #                                     $STUB_RESOLVE_FORBIDDEN set, GitHub refuses them.
+#   the check runs on a commit        the nth read of them answers from checks/<sha>.<n>.json when that file
+#                                     exists. Without it the other stub answers, from checks/<sha>.json.
+#   a workflow run                    {"status": "completed"}. The first reads answer "in_progress": as many
+#                                     as the number in the file run-polls.
+#   a rerun of a workflow run         answers {}
 # A call named in $STUB_FAIL fails with HTTP 500, and its message is $STUB_FAIL_SAYS when that is set.
 # These calls also log the checksum of the token they came with to $STUB_DIR/tokens, as the other stub does.
 set -euo pipefail
@@ -44,6 +49,11 @@ case "$method $endpoint" in
   "GET repos/o/r/pulls/7/comments"*|"GET repos/o/r/git/ref/heads/"*|"GET repos/o/r/contents/REVIEW.md?ref="*) ;;
   "GET repos/o/r/pulls/7.diff"|"GET repos/o/r/tarball/"*) ;;
   "POST repos/o/r/pulls/7/comments"|"POST repos/o/r/pulls/7/comments/"*"/replies") ;;
+  "GET repos/o/r/actions/runs/"*|"POST repos/o/r/actions/runs/"*"/rerun") ;;
+  "GET repos/o/r/commits/"*"/check-runs"*)
+    sha=${endpoint#repos/o/r/commits/}; sha=${sha%%/*}
+    nth=$(( $(grep -c "^GET repos/o/r/commits/$sha/check-runs" "$STUB_DIR/log" || true) + 1 ))
+    [[ -f $STUB_DIR/checks/$sha.$nth.json ]] || exec "$other" "${args[@]}" ;;
   "GET graphql")
     case $query in
       *unresolveReviewThread*) method=GRAPHQL endpoint="unresolveReviewThread $thread" ;;
@@ -84,6 +94,11 @@ case "$method $endpoint" in
   "POST repos/o/r/pulls/7/comments/"*"/replies")
     root=${endpoint#repos/o/r/pulls/7/comments/}; root=${root%/replies}
     cp "$input" "$STUB_DIR/reply.$root.json"; echo "{\"id\": $(next_id)}" ;;
+  "GET repos/o/r/commits/"*"/check-runs"*) cat "$STUB_DIR/checks/$sha.$nth.json" ;;
+  "GET repos/o/r/actions/runs/"*)
+    if (( $(grep -cx "GET $endpoint" "$STUB_DIR/log") <= $(cat "$STUB_DIR/run-polls" 2>/dev/null || echo 0) )); then echo '{"status": "in_progress"}'
+    else echo '{"status": "completed"}'; fi ;;
+  "POST repos/o/r/actions/runs/"*"/rerun") echo '{}' ;;
   "GRAPHQL "*)
     if [[ -n ${STUB_RESOLVE_FORBIDDEN:-} ]]; then echo "gh: Resource not accessible by integration (FORBIDDEN)" >&2; exit 1; fi
     echo '{"data": {"thread": {"thread": {"isResolved": true}}}}' ;;
