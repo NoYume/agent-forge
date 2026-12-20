@@ -1,13 +1,10 @@
 # The gate's rules. Facts in, outcome out. No I/O.
+# The path and fingerprint rules are in common.jq, which the review uses too. Run jq with -L pointing
+# at this folder.
+include "common";
 # Each rule below returns a list of reasons: {code, detail}.
 
 def reason($code; $detail): {code: $code, detail: $detail};
-
-# The patterns every repo gets: CI, dependencies, build, deploy and test config, and the files that tell
-# git or GitHub how to treat other files (.gitattributes, .gitmodules, CODEOWNERS). Each name matches in
-# any folder, after a slash or at the start. .github/ matches only at the root, where GitHub reads it.
-def common_paths:
-  "^\\.github/|(^|/)(\\.claude/|\\.gitattributes$|\\.gitmodules$|CODEOWNERS$|package\\.json$|bun\\.lockb?$|package-lock\\.json$|pnpm-lock\\.yaml$|yarn\\.lock$|pyproject\\.toml$|uv\\.lock$|requirements[^/]*\\.txt$|environment\\.ya?ml$|\\.bun-version$|\\.python-version$|\\.nvmrc$|Dockerfile|docker-compose|wrangler\\.(toml|jsonc?)$|vercel\\.json$|netlify\\.toml$|fly\\.toml$|tsconfig[^/]*\\.json$|playwright\\.config|vitest\\.config|jest\\.config|pytest\\.ini$|conftest\\.py$|lighthouserc)";
 
 def test_paths:
   "^((.*/)?(tests?|__tests__)/|.*\\.(test|spec)\\.[cm]?[jt]sx?$|.*_test\\.py$|(.*/)?test_[^/]*\\.py$)";
@@ -40,12 +37,6 @@ def normalise:
   | .same_head = [(.same_head | list)[] | numbers]
   | .held = (.held == true)
   | .approved_by_other = (.approved_by_other != false);
-
-# Lines of .github/risk-paths: comments, blank lines and CR are dropped.
-def repo_patterns:
-  [.risk_paths[] | strings | gsub("\r"; "") | sub("#.*"; "") | select(test("^\\s*$") | not)];
-
-def valid_pattern: . as $p | try ("" | test($p) | true) catch false;
 
 def error_reasons:
   [repo_patterns[] | select(valid_pattern | not)
@@ -188,13 +179,6 @@ def classifier_reasons($what):
 def approved: any(.labels[]; . == "approved");
 
 def file_paths: [.files[].path];
-
-# A file's fingerprint is "<sha> <status> <previous_path or ->", so a status or rename change counts.
-# Any mode but a plain file's follows the status, as in "<sha> added:120000 -": the same content turned
-# into a symlink, or made executable, is a change too.
-def fingerprint:
-  "\(.sha) \(.status)\(.mode | if type == "string" and . != "100644" then ":" + . else "" end) "
-  + (.previous_path | if type == "string" and length > 0 then . else "-" end);
 
 def file_prints: [.files[] | {key: .path, value: fingerprint}] | from_entries;
 
