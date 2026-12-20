@@ -1,0 +1,14 @@
+{"type": "object", "additionalProperties": false, "required": ["findings", "not_checked"],
+ "properties": {
+   "findings": {"type": "array", "maxItems": 100, "items": {"type": "object", "additionalProperties": false,
+     "required": ["ref", "severity", "category", "path", "line", "text", "state", "reply"],
+     "properties": {
+       "ref": {"type": "string", "maxLength": 20},
+       "severity": {"type": "string", "enum": ["important", "nit", "pre-existing"]},
+       "category": {"type": "string", "enum": ["security", "data loss", "other"]},
+       "path": {"type": "string", "maxLength": 400},
+       "line": {"type": ["integer", "null"]},
+       "text": {"type": "string", "maxLength": 1000},
+       "state": {"type": "string", "enum": ["open", "fixed", "wrong", "intentional"]},
+       "reply": {"type": "string", "maxLength": 500}}}},
+   "not_checked": {"type": "string", "maxLength": 600}}}

@@ -6,25 +6,30 @@
 #   a GraphQL query for reviewThreads threads.json (or no thread)
 #   the default branch's ref          {"object": {"sha": "d0d0d0"}}, or ref.json
 #   REVIEW.md on any commit           the text "rules", or HTTP 404 when no-review-md exists
+#   the PR read as a diff             pr.diff (or a one-file diff), logged as "GET repos/o/r/pulls/7.diff"
+#   the archive of a commit           tarball.<sha>
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 other=$here/../../apply-cases/bin/gh
 args=("$@")
 [[ ${1:-} == api ]] || exec "$other" "$@"
 shift
-method=GET endpoint='' query=''
+method=GET endpoint='' query='' accept=''
 while (( $# )); do
   case $1 in
     -X|--method) method=$2; shift ;;
     -f|-F|--field|--raw-field) [[ $2 != query=* ]] || query=${2#query=}; shift ;;
-    -H|--header|--jq|-q|--input) shift ;;
+    -H|--header) [[ $2 != Accept:* ]] || accept=${2#Accept: }; shift ;;
+    --jq|-q|--input) shift ;;
     -*) ;;
     *) endpoint=$1 ;;
   esac
   shift
 done
+[[ "$method $endpoint $accept" != "GET repos/o/r/pulls/7 application/vnd.github.diff" ]] || endpoint=repos/o/r/pulls/7.diff
 case "$method $endpoint" in
   "GET repos/o/r/pulls/7/comments"*|"GET repos/o/r/git/ref/heads/"*|"GET repos/o/r/contents/REVIEW.md?ref="*) ;;
+  "GET repos/o/r/pulls/7.diff"|"GET repos/o/r/tarball/"*) ;;
   "GET graphql") [[ $query == *reviewThreads* ]] || exec "$other" "${args[@]}" ;;
   *) exec "$other" "${args[@]}" ;;
 esac
@@ -43,6 +48,12 @@ case "$method $endpoint" in
   "GET repos/o/r/contents/REVIEW.md?ref="*)
     if [[ -e $STUB_DIR/no-review-md ]]; then echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi
     echo rules ;;
+  "GET repos/o/r/pulls/7.diff")
+    if [[ -f $STUB_DIR/pr.diff ]]; then cat "$STUB_DIR/pr.diff"
+    else printf 'diff --git a/src/app.ts b/src/app.ts\n--- a/src/app.ts\n+++ b/src/app.ts\n@@ -1 +1 @@\n-old\n+new\n'; fi ;;
+  "GET repos/o/r/tarball/"*)
+    [[ -f $STUB_DIR/tarball.${endpoint##*/} ]] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+    cat "$STUB_DIR/tarball.${endpoint##*/}" ;;
   "GET graphql")
     if [[ -f $STUB_DIR/threads.json ]]; then cat "$STUB_DIR/threads.json"
     else echo '{"data": {"repository": {"pullRequest": {"reviewThreads": {"pageInfo": {"hasNextPage": false, "endCursor": null}, "nodes": []}}}}}'; fi ;;
