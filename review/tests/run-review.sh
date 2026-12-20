@@ -560,6 +560,18 @@ c=$(rcase); prep "$c"; R=$c/review
 printf "REVIEW.md wasn't followed: git doesn't know the default branch at %s.\n" "$(cut -c1-12 "$c/rules-sha")" > "$c/report.txt"
 rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
 rok "a report that says it wasn't followed" jq -e '.report_ok == false' "$R/result.json"
+c=$(rcase); prep "$c"; R=$c/review
+printf "Followed REVIEW.md from the default branch at %s. Folder REVIEW.md files were not read: for a target other than a range, the changed files aren't known before the review starts.\n\nNothing found.\n" "$(cut -c1-12 "$c/rules-sha")" > "$c/report.txt"
+rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
+rok "a report that followed the rules and read no folder REVIEW.md" jq -e '.status == "ok" and .report_ok == true' "$R/result.json"
+c=$(rcase); prep "$c"; R=$c/review
+printf "Followed the PR's description. REVIEW.md at %s could not be read.\n" "$(cut -c1-12 "$c/rules-sha")" > "$c/report.txt"
+rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
+rok "a later sentence that says the rules at that commit went unread" jq -e '.report_ok == false' "$R/result.json"
+c=$(rcase); prep "$c"; R=$c/review
+printf "Followed REVIEW.md from the default branch at %s. REVIEW.md at %s was not followed for the tests.\n" "$(cut -c1-12 "$c/rules-sha")" "$(cut -c1-12 "$c/rules-sha")" > "$c/report.txt"
+rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
+rok "one sentence that says so is enough, beside one that says it was followed" jq -e '.report_ok == false' "$R/result.json"
 c=$(rcase); prep "$c"; R=$c/review; rrun "$c" STUB_CLAUDE=norules,ok -- review medium
 n=$((n + 1)); (( rc == 0 )) || bad "read: a first try that needs no retry: exit $rc"
 c=$(rcase); prep "$c"; R=$c/review; rrun "$c" STUB_CLAUDE=iserror,norules -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
