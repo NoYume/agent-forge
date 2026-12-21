@@ -341,6 +341,26 @@ The summary of each of these three runs says that folder `REVIEW.md` files were 
 
 The second review of PR 55 raised two findings the first had not, on a line where the push changed one argument. Both are fair, and each would have cost another round on a real PR. How often a review finds new problems in code it has already read is something plan 4's eval set can measure.
 
+### The rollout in daniellam
+
+daniellam got the same update later that night, through its PR 22. It is the first public repo with the three-job review. Times are UTC, and the rows from the merge into `main` on are on 2026-12-21.
+
+| Step | What happened |
+| --- | --- |
+| `agent-repo-setup --update` | It opened daniellam PR 22 with the `needs-review` label. The PR also added the starter `REVIEW.md`, because the repo had none. |
+| The owner paused auto-merge | The second run of `agent-automerge pause`. PR 22's gate reran (run 50695945768, attempt 2), stayed red and listed the pause. |
+| The owner signed PR 22 off | Gate run 50696462212 is green. |
+| The owner took `review` off a ruleset | The first save, at 23:47, was on agent-forge's "agent-pr: dev", so daniellam still required the check and PR 22 stayed blocked. For three minutes agent-forge required `review verdict`, `risk-gate (dev)`, `risk-gate verdict (dev)` and `check`. No PR was open there and auto-merge was paused, and `agent-repo-setup` put `review` back at 23:50. The second save, at 23:54, was on daniellam's ruleset, and PR 22 merged in the same minute. |
+| `dev` merged into `main` | PR 23, at 00:22. |
+| `agent-repo-setup --check` | It listed four gaps: an Actions policy that allows `pull_request_target` for the review, the repo-level `CLAUDE_CODE_OAUTH_TOKEN` secret, the ruleset on `dev`, and no `review verdict` from the app on the newest PR into `dev`. |
+| `agent-repo-setup` | It reported the repo set up, at 00:24. The ruleset on `dev` requires `review`, `risk-gate (dev)` and `test` from GitHub Actions, and `review verdict` and `risk-gate verdict (dev)` from `code-review-penguin`. The repo has no secret of its own left. |
+| A docs-only PR, 24 | Review run 50700736375 is green, "The review found nothing that blocks". The gate (run 50700736400) was red for one reason, "Auto-merge is paused". |
+| The owner resumed auto-merge | The second run of `resume`. The owner also added the `approved` label at 00:30, which started gate run 50701319123. It is green: "This PR can merge without your sign-off", and "You also signed off, but nothing here needed it." CI took 22 minutes, and auto-merge merged the PR at 00:47. `agent-repo-setup --check` then reports daniellam fully set up. |
+
+The rollout's third step says "On GitHub, open Settings" and does not name the repo, which is how the first save landed on agent-forge. The step will not run again, because agent-forge, daniellam and the scratch repo all have the three-job review now.
+
+Whether `resume` alone turns an open PR's gate green is still not observed. On PR 24 the label started the run that turned it green.
+
 ## Not tested
 
 - The review's helpers. The `Task` tool was offered in one run and never called, and the passing tool list has none.
@@ -351,7 +371,7 @@ The second review of PR 55 raised two findings the first had not, on a line wher
 - An environment's refusal of untrusted triggers other than `pull_request`.
 - The check-name question: whether a check of the same name from another source can satisfy a ruleset that names the app. No workflow that imitates a required check was written. The design keeps assuming the worst and ties every required check to the app's `integration_id`.
 - A Dependabot PR whose base is `dev`, and one in a public repo.
-- A public repo, where the Actions policy for fork PRs applies.
+- A fork's PR in a public repo, where the Actions policy for fork PRs applies. daniellam is public, and the one review there ran on a branch of the repo itself.
 - A second, narrower diff for later reviews of the same PR.
 - `/code-review` at `high` on the runner on a large diff. The runner's `high` run was on 92 lines.
 - The app resolving a thread with write access to Contents, which it does not get.
