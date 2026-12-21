@@ -1,0 +1,17 @@
+Followed REVIEW.md from the default branch at 6ed9bb2c033e. Folder REVIEW.md files were not read: for a target other than a range, the changed files aren't known before the review starts. A review of a range, such as origin/HEAD...HEAD for the checked-out branch, reads the REVIEW.md files of the folders above its changes.
+
+The diff adds one section of prose to a docs file. It changes no code or tests, so I found no bug someone would hit. The three nits below are all about wording in the new section.
+
+3 findings (3 nits):
+
+1. Nit `docs/superpowers/specs/2026-12-18-reviewer-trust-proofs.md:49`: The last bullet says the 'Require a pull request before merging' box 'was off in the saved ruleset from 20:24 to 20:33'. A reader cannot tell who turned it off, or whether it was off by accident while `review` was being removed. The table says only that the owner took `review` off the ruleset, so this looks like an unrecorded second change to the ruleset. Fix: say in the table or the bullet who unchecked the box and why, or that it happened by mistake. If the bullet only means the rule was a possible confusion, reword it so it does not read as a recorded fact.
+
+   Failure scenario: Someone reading the rollout log sees that a protection rule on `dev` was disabled for about nine minutes. The log gives no cause, and the table row for 20:24 to 20:33 mentions only the `review` check.
+
+2. Nit `docs/superpowers/specs/2026-12-18-reviewer-trust-proofs.md:34`: The section says the three-job review reached `main` 'through two PRs', 48 and 49. The table then adds PR 50, which merged `dev` into `main`. PR 50 is the one that put the files on `main`, so the count is off. Fix: say that 48 and 49 reached `dev` and that PR 50 brought them to `main`.
+
+   Failure scenario: A reader counting PRs from the intro finds a third PR (50) in the table. They then cannot tell which PR put the files on `main`.
+
+3. Nit `docs/superpowers/specs/2026-12-18-reviewer-trust-proofs.md:44`: The last table row says the ruleset on `dev` requires `review verdict` and `risk-gate verdict (dev)` from the app 6294574. An earlier row gives the ruleset after the owner's edit as `risk-gate (dev)`, `risk-gate verdict (dev)` and `check`, with `risk-gate verdict (dev)` already required. Fix: say that the owner's edit left `risk-gate verdict (dev)` in place and that `agent-repo-setup` added `review` and `review verdict`, and note whether the app source for `risk-gate verdict (dev)` changed.
+
+   Failure scenario: Someone using the section to rebuild the ruleset cannot tell which required checks `agent-repo-setup` added or changed, so they might configure the sources differently.

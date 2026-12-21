@@ -1,0 +1,7 @@
+{
+  "pr": 13,
+  "base": "dev",
+  "head": "746aa5b9dc4edef921830866a4fb283efc852f04",
+  "description": "Adds one line to the README, to test the three-job review on a PR that changes nothing else.\n\n## Verification\n\nRead the README after the change.\n\nLevel: manual\n\n## How to undo\n\nRevert the commit.\n",
+  "findings": []
+}
