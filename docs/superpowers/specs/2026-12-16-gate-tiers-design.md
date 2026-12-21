@@ -79,7 +79,7 @@ The author agent's own list for adding `needs-review` shrinks to what the gate c
 
 - a lasting decision Daniel hasn't made (choosing or switching a service, framework, database or major dependency; a redesign; how a system is built);
 - a test it weakened, or a test or performance budget it lowered;
-- a review finding it couldn't settle in two rounds;
+- a review finding it couldn't settle in three rounds (two until 2026-12-20);
 - anything it isn't sure is safe to merge unseen.
 
 Paths, size, deleted tests, auth, migrations and robot control code leave that list: the fixed rules, `risk-paths` and the classifier cover them. The "Risky" paragraph in `global/AGENTS.md` changes to match.

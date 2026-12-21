@@ -154,6 +154,8 @@ A run counts a round when it ends `open-findings` and the code or a thread chang
 ```
 
   `result` reads the field from `list.json` and drops the sentence pattern.
+
+  Changed while executing: with the text above, the fourth model check in step 5 answered `true`. The shipped prompt says `true` also needs "no sentence says otherwise", and that one sentence saying the file went unfollowed is enough for `false`. `review-shape-prompt.md` has the wording that passed the four checks.
 - [ ] **Step 4: Run** the runner. Expected: all pass.
 - [ ] **Step 5: Check it with the model, locally.** Run `review-read shape review` four times with the pinned CLI, on the report of PR 51 unchanged, on it with "Folder-level `REVIEW.md` files were not read", on it with its first sentence replaced by "REVIEW.md could not be read from the default branch.", and on one that follows the rules in one sentence and says in a later one "e.g. REVIEW.md was not followed for the test files". Expected: true, true, false, false. Record the four answers and the cost in the ledger.
 - [ ] **Step 6: Commit** `fix(review): let the second call say whether the report followed REVIEW.md`
