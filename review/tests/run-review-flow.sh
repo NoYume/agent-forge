@@ -492,6 +492,16 @@ want_rc "a head that moved: finish says the review does not pass" "$c" "$rc" 1
 check "a head that moved: the verdict is red on the check start made" jq -e '.conclusion == "failure" and .output.title == "A newer push replaced this run"' <(check_json "$c")
 check "a head that moved: no other check is made" test "$(posts "$c" 'POST repos/o/r/check-runs')" = 1
 check "a head that moved: nothing is posted" nothing_posted "$c"
+# The same move, on a runner whose jq can't rewrite the facts for the head start named: finish stops
+# with a reason and a red check. It does not go on with the facts of the newer head.
+c=$(fcase); jq '.head.sha = "def456"' "$c/pr.json" >"$c/pr.second.json"; start_job "$c"; read_job "$c"
+mkdir "$c/jqbin"; real_jq=$(command -v jq)
+printf '#!/usr/bin/env bash\nfor a in "$@"; do [[ $a != %s ]] || exit 5; done\nexec %s "$@"\n' "'.head = \$h'" "$real_jq" >"$c/jqbin/jq"; chmod +x "$c/jqbin/jq"
+finish_job "$c" PATH="$c/jqbin:$here/review-cases/bin:$PATH"
+want_rc "the facts can't be rewritten when the head moved: finish fails" "$c" "$rc" 2
+check "the facts can't be rewritten when the head moved: finish says why" grep -q "can't write the facts for the head this run started on" "$c/err"
+check "the facts can't be rewritten when the head moved: the check is completed as a failure" jq -e '.status == "completed" and .conclusion == "failure" and .output.title == "The review could not finish"' <(check_json "$c")
+check "the facts can't be rewritten when the head moved: nothing is posted" nothing_posted "$c"
 
 # start can't read the PR's facts: it completes its check as failed, and finish does the same.
 c=$(fcase); start_job "$c" STUB_FAIL='GET repos/o/r/pulls/7/files'
@@ -563,6 +573,13 @@ c=$(fcase); jq '.state = "closed"' "$c/pr.json" >"$c/pr2.json"; mv "$c/pr2.json"
 want_rc "a closed PR: start stops" "$c" "$start_rc" 1
 check "a closed PR: no check is started and nothing is handed on" test "$(posts "$c" 'POST repos/o/r/check-runs')" = 0 -a ! -s "$c/start.out"
 check "a closed PR: start says why" grep -q 'PR #7 is closed' "$c/start.err"
+# A PR answer with no state is not a closed PR: start says it can't read the state.
+for st in 'del(.state)' '.state = 5' '.state = ""'; do
+  c=$(fcase); jq "$st" "$c/pr.json" >"$c/pr2.json"; mv "$c/pr2.json" "$c/pr.json"; start_job "$c"
+  want_rc "a PR answer with no state ($st): start fails" "$c" "$start_rc" 2
+  check "a PR answer with no state ($st): start says what it can't read" grep -q "can't read the state of PR #7" "$c/start.err"
+  check "a PR answer with no state ($st): no check is started" test "$(posts "$c" 'POST repos/o/r/check-runs')" = 0
+done
 
 # What start and finish refuse.
 c=$(fcase); start_job "$c" GITHUB_OUTPUT=
