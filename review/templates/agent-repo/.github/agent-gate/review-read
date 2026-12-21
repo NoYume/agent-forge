@@ -359,12 +359,13 @@ case $cmd in
       echo "review-read: the list held the model token, so the result leaves the list out" >&2
     fi
 
-    # The review followed REVIEW.md when three things hold: the commit has one, the last session's log
-    # shows the read of it at that commit with a result that is not an error, and the report names
-    # the file beside the commit on one line and has no sentence that says the file went unread.
-    # /code-review also writes "Folder REVIEW.md files were not read" in a repo that has such files.
-    # That is not about the default branch's file, so a mention that follows the word "folder" is let
-    # through, and the search for "unread" stays inside one sentence.
+    # The review followed REVIEW.md when four things hold: the commit has one, the last session's log
+    # shows the read of it at that commit with a result that is not an error, the report names the
+    # file beside the commit on one line, and the second call's list says the report followed it
+    # (rules_followed is true). The second call judges the report's wording, because a pattern can't:
+    # /code-review words the sentence itself, and it also writes sentences such as "Folder REVIEW.md
+    # files were not read", which are not about the default branch's file. A list with no
+    # rules_followed, or with anything but true, does not pass.
     report_ok=false
     if [[ $status == ok && $plan == review && -f $R/rules.json && -f $R/review.log ]]; then
       sha=$(jq -r '.sha' "$R/rules.json")
@@ -375,12 +376,9 @@ case $cmd in
               | any(.[] | select(.type == "user") | .message.content | arrays | .[];
                     .type == "tool_result" and (.tool_use_id as $t | any($ids[]; . == $t)) and .is_error != true)' \
               "$R/review.log" >/dev/null 2>&1 \
-         && jq -e -n --rawfile r "$R/report.txt" --arg s "${sha:0:12}" '
-              ($r | split("\n")) as $lines
-              | [$lines[] | gsub("\\.[ \t]+"; ".\n") | split("\n")[]] as $sentences
-              | any($lines[]; contains("REVIEW.md") and contains($s))
-                and (any($sentences[]; test("(?<!folder )REVIEW\\.md\\b.{0,40}(wasn.t|was not|weren.t|not|couldn.t|could not|can.t|cannot) (be )?(followed|read|loaded|found)"; "i")) | not)' \
-              >/dev/null 2>&1; then
+         && jq -e -n --rawfile r "$R/report.txt" --arg s "${sha:0:12}" \
+              'any($r | split("\n")[]; contains("REVIEW.md") and contains($s))' >/dev/null 2>&1 \
+         && jq -e '.rules_followed == true' "$R/list.json" >/dev/null 2>&1; then
         report_ok=true
       fi
     fi

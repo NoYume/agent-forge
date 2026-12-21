@@ -516,7 +516,7 @@ rok "the prompt leaves out every other closed finding" grep -q -F 'Leave out eve
 rnot "the prompt no longer leaves out a fixed finding that came back" grep -q -F 'Do not raise a closed finding again' "$c/claude.in"
 rrun "$c" -- result success success
 rrc "result after two good steps" "$c" 0
-rok "the result is the object the rules read" jq -e '. == {status: "ok", read_head: "abc123", report_ok: true, list: {findings: [], not_checked: "", call: 2}}' "$R/result.json"
+rok "the result is the object the rules read" jq -e '. == {status: "ok", read_head: "abc123", report_ok: true, list: {findings: [], not_checked: "", rules_followed: true, call: 2}}' "$R/result.json"
 rok "the rules accept that result" bash -c "PATH='$here/review-cases/bin':\$PATH STUB_DIR='$c' GH_TOKEN=x GATE_APP_SLUG=$bot '$rgather' o/r 7 > '$c/facts.json' && '$rules' outcome '$c/facts.json' '$R/result.json' | jq -e '.cause == \"open-findings\"'"
 
 c=$(rcase); prep "$c"; R=$c/review; rrun "$c" -- review medium; rrun "$c" STUB_CLAUDE=tool -- shape review
@@ -556,34 +556,38 @@ for m in norules ruleserror; do
   c=$(rcase); prep "$c"; R=$c/review; rrun "$c" STUB_CLAUDE=$m -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
   rok "the log must show the rules were read ($m)" jq -e '.status == "ok" and .report_ok == false' "$R/result.json"
 done
+# Whether the report followed the rules is the second call's answer, in the list's rules_followed.
+# The script still checks the three things it can see: the commit's file, the logged read and the
+# report's line that names the file beside the commit.
 c=$(rcase); prep "$c"; R=$c/review
-printf "REVIEW.md wasn't followed: git doesn't know the default branch at %s.\n" "$(cut -c1-12 "$c/rules-sha")" > "$c/report.txt"
 rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
-rok "a report that says it wasn't followed" jq -e '.report_ok == false' "$R/result.json"
-c=$(rcase); prep "$c"; R=$c/review
-printf "Followed REVIEW.md from the default branch at %s. Folder REVIEW.md files were not read: for a target other than a range, the changed files aren't known before the review starts.\n\nNothing found.\n" "$(cut -c1-12 "$c/rules-sha")" > "$c/report.txt"
+rok "a list that says the rules were followed" jq -e '.status == "ok" and .report_ok == true and .list.rules_followed == true' "$R/result.json"
+for v in false null '"true"'; do
+  c=$(rcase); prep "$c"; R=$c/review; jq -cn --argjson v "$v" '{findings: [], not_checked: "", rules_followed: $v}' > "$c/list.json"
+  rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
+  rok "a list that does not say the rules were followed ($v)" jq -e '.status == "ok" and .report_ok == false' "$R/result.json"
+done
+c=$(rcase); prep "$c"; R=$c/review; echo '{"findings": [], "not_checked": ""}' > "$c/list.json"
 rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
-rok "a report that followed the rules and read no folder REVIEW.md" jq -e '.status == "ok" and .report_ok == true' "$R/result.json"
-c=$(rcase); prep "$c"; R=$c/review
-printf "Followed the PR's description. REVIEW.md at %s could not be read.\n" "$(cut -c1-12 "$c/rules-sha")" > "$c/report.txt"
-rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
-rok "a later sentence that says the rules at that commit went unread" jq -e '.report_ok == false' "$R/result.json"
-c=$(rcase); prep "$c"; R=$c/review
-printf "Followed REVIEW.md from the default branch at %s. REVIEW.md at %s was not followed for the tests.\n" "$(cut -c1-12 "$c/rules-sha")" "$(cut -c1-12 "$c/rules-sha")" > "$c/report.txt"
-rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
-rok "one sentence that says so is enough, beside one that says it was followed" jq -e '.report_ok == false' "$R/result.json"
-c=$(rcase); prep "$c"; R=$c/review
-printf "Followed REVIEW.md from the default branch at %s. REVIEW.md could not be read in full.\n" "$(cut -c1-12 "$c/rules-sha")" > "$c/report.txt"
-rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
-rok "a sentence that says the rules went unread counts without the commit" jq -e '.report_ok == false' "$R/result.json"
+rok "a list with no rules_followed" jq -e '.status == "ok" and .report_ok == false' "$R/result.json"
+rok "the rules read a list with no rules_followed as rules-not-read" bash -c "PATH='$here/review-cases/bin':\$PATH STUB_DIR='$c' GH_TOKEN=x GATE_APP_SLUG=$bot '$rgather' o/r 7 > '$c/facts.json' && '$rules' outcome '$c/facts.json' '$R/result.json' | jq -e '.cause == \"rules-not-read\"'"
+while IFS= read -r s; do
+  c=$(rcase); prep "$c"; R=$c/review
+  printf 'Followed REVIEW.md from the default branch at %s. %s\n\nNothing found.\n' "$(cut -c1-12 "$c/rules-sha")" "$s" > "$c/report.txt"
+  rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
+  rok "a sentence about folder files does not fail the report ($s)" jq -e '.status == "ok" and .report_ok == true' "$R/result.json"
+done <<'EOF'
+Folder REVIEW.md files were not read: for a target other than a range, the changed files aren't known before the review starts.
+Folder-level `REVIEW.md` files were not read.
+For this target it did not read folder REVIEW.md files.
+EOF
+rok "the schema requires rules_followed" jq -e '(.required | index("rules_followed")) != null and .properties.rules_followed.type == ["boolean", "null"]' "$gatedir/review-shape-schema.json"
+rok "the prompt asks about the root REVIEW.md" grep -q -F 'the root `REVIEW.md`' "$gatedir/review-shape-prompt.md"
+rok "the prompt lets one sentence that says the rules went unfollowed decide" grep -q -F 'One sentence that says so is enough' "$gatedir/review-shape-prompt.md"
 c=$(rcase); prep "$c"; R=$c/review
 printf "Followed REVIEW.md (e.g. the rules on tests) from the default branch at %s.\n" "$(cut -c1-12 "$c/rules-sha")" > "$c/report.txt"
 rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
 rok "a full stop inside the sentence that names the commit" jq -e '.report_ok == true' "$R/result.json"
-c=$(rcase); prep "$c"; R=$c/review
-printf "Followed REVIEW.md at %s. Folder REVIEW.md files were not read. The folder has one, and REVIEW.md was not followed there.\n" "$(cut -c1-12 "$c/rules-sha")" > "$c/report.txt"
-rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
-rok "only the mention that names folder files is let through" jq -e '.report_ok == false' "$R/result.json"
 c=$(rcase); prep "$c"; R=$c/review; rrun "$c" STUB_CLAUDE=norules,ok -- review medium
 n=$((n + 1)); (( rc == 0 )) || bad "read: a first try that needs no retry: exit $rc"
 c=$(rcase); prep "$c"; R=$c/review; rrun "$c" STUB_CLAUDE=iserror,norules -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
