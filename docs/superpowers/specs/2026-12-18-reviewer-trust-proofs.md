@@ -289,11 +289,11 @@ Five things in the runs are worth knowing before `enforce`:
 
 - The push in the third case also removed `.claude/settings.json`, and the review kept that finding open, because its text also names the other planted files. The settle run then closed it. A settle run reads no new code, so it records a finding the reviewer drops as `wrong`, and in `observe` that holds the PR. The record says "Withdrawn: the finding was wrong" for a finding that was in fact fixed.
 - One reply took the answered finding to two rounds and the owner's hold. The push that left it open had already counted as a round, as the design says: a round counts when the code or the thread changed.
-- The review gave a Nit the line 87 in a file of 5 lines. Nits are listed in the summary and never posted on a line, so nothing failed. An Important finding with such a line is posted on the file.
-- The summary shows `\'` where a finding's text is cut and starts with a backtick.
+- The review gave a Nit the line 87 in a file of 5 lines. Nits are listed in the summary and never posted on a line, so nothing failed. An Important finding with such a line is posted on the file. Line 87 is a line of the diff file the review read, not of `src/ok.sh`: it is line 71 of the PR's diff, which comes after the 16 lines of the folder line and the description.
+- The summary shows `\'` where a finding's text is cut and starts with a backtick. That is the comment's raw text. GitHub renders `\'` as `'`, so a reader of the PR sees nothing odd.
 - After the sign-off the summary still lists the withdrawn finding under "Waiting for the owner", below the line "The owner signed this PR off."
 
-One sign-off case did not run on GitHub: a sign-off the gate drops, after which the findings it covered block again. It needs the owner to take the sign-off back. The flow tests cover it.
+The last sign-off case ran on GitHub the same evening, though nobody planned it: a sign-off the gate drops, after which the findings it covered block again. At 20:23 UTC the owner paused auto-merge for the rollout in section 8. A pause is a reason that was not there when he signed, so the gate dropped PR 10's sign-off. It removed `approved` at 20:23:45, added `awaiting-owner`, and reran the review (run 50633209199, attempt 4, started by `github-actions[bot]` at 20:23:51). That attempt called no model and ended red, "2 Important findings are open": the two findings the sign-off had covered.
 
 ## 8. The rollout in agent-forge
 
@@ -360,6 +360,19 @@ daniellam got the same update later that night, through its PR 22. It is the fir
 The rollout's third step says "On GitHub, open Settings" and does not name the repo, which is how the first save landed on agent-forge. The step will not run again, because agent-forge, daniellam and the scratch repo all have the three-job review now.
 
 Whether `resume` alone turns an open PR's gate green is still not observed. On PR 24 the label started the run that turned it green.
+
+### The second call's answer on `REVIEW.md`
+
+The check that failed PR 51 was a pattern over the report's text. The review's fix pass replaces it with a field in the second call's list, `rules_followed`. The script still checks the commit's file, the logged read and the report's line that names the file beside its commit. Local calls of `review-read shape review`, with the CLI at 2.1.353, checked the prompt on PR 51's report and three edited copies of it.
+
+| Report | `rules_followed` |
+| --- | --- |
+| Unchanged. Its second sentence is "Folder REVIEW.md files were not read: ..." | `true` |
+| The second sentence replaced by "Folder-level `REVIEW.md` files were not read." | `true` |
+| The first sentence replaced by "REVIEW.md could not be read from the default branch." | `false` |
+| The second sentence replaced by "The review applied its rules to the docs, e.g. REVIEW.md was not followed for the test files." | `false` |
+
+The prompt's first wording answered `true` for the fourth report. The prompt now says that one sentence saying the file went unfollowed is enough, even beside one that says it was followed. With that wording the fourth report answered `false` in four calls of four, and the other three kept their answers. The twelve calls cost about $0.35 of reported usage in all.
 
 ## Not tested
 
