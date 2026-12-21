@@ -385,6 +385,21 @@ On 2026-12-21 the scratch repo's `main` got the fix pass's scripts (commit `0603
 
 Two of the fix pass's rules have not run on GitHub. No run shows a line put back from the diff file to its source line: the job's log does not say which line the reviewer first gave for `src/ok.sh`. And no PR has stayed red for three rounds, so the hold that follows has not been seen. The tests cover both.
 
+### The fix pass's own PR
+
+PR 58 brought the fix pass to `dev` on 2026-12-21. Its review ran from `main`, with the scripts the PR replaces. Times are UTC.
+
+| Case | Run | Result |
+| --- | --- | --- |
+| The first review | 50731009305 | Failed, the third time in the same way. The verdict was red, "No review: the reviewer did not read REVIEW.md", though the reviewer had read it. The second call noted that the report said "folder REVIEW.md files were not read". The list in the run's result file had no Important finding and five Nits. Three were fair points about the docs, and a push fixed them. |
+| The second review, after that push | 50732247952 | The owner signed the PR off at 05:04, while `review: read` ran (05:03 to 05:09). The last job read the sign-off and wrote a green verdict, "Signed off by the owner with no review". The run's own list was dropped. Its result file shows the same false red, with one Important finding and four Nits. Auto-merge merged the PR at 05:10. |
+
+The Important finding the sign-off covered is a fair one: no test in CI judges how the second call reads a report's wording, because the tests stub the model. The twelve local calls above are the evidence for the prompt. The four reports belong in the replay table plan 4 builds for the second call.
+
+The second run is the first on GitHub of a sign-off that arrives while the model reads. The last job judges the PR as it is when it runs, so the sign-off covered findings that were never posted.
+
+`review-rerun` now leaves a run alone when it started for another commit, and it reads that from the run's `head_sha`. For a `pull_request_target` run that is the PR's head, not the base branch's: scratch run 50726385161 has the event `pull_request_target` and the `head_sha` `746aa5b`, the head of PR 13 at the time.
+
 ## Not tested
 
 - The review's helpers. The `Task` tool was offered in one run and never called, and the passing tool list has none.
