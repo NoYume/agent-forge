@@ -59,13 +59,13 @@ has "a PR signed off with no review has one row" "$o" "| #102 | - | - | - | sign
 has "an old record's finding reads with 0 rounds" "$o" "| #101 | f1 | important | lib/x.sh:3 | fixed | 0 | An old finding. |  |"
 check_not "a PR with no record has no row" grep -q '^| #100 ' "$o"
 has "a PR with no record is named under the tables" "$o" "No record: #100"
-has "the PR table: a held PR at three rounds" "$o" "| #104 | 3 | yes | 1 | 3 | no |"
+has "the PR table: the most rounds and the hold come from the findings, since a sign-off zeroes the PR's own" "$o" "| #104 | 3 | yes | 1 | 3 | no |"
 has "the PR table: a clean PR" "$o" "| #103 | 0 | no | 0 | 0 | no |"
-has "the PR table: signed off with no review" "$o" "| #102 | 0 | no | 0 | 0 | yes |"
+has "the PR table: signed off with no review" "$o" "| #102 | 0 | no | 0 | 0 | signed off |"
 has "the PR table: an old record reads as zero" "$o" "| #101 | 0 | no | 0 | 0 | no |"
 has "the two headings" "$o" "## Findings"
 has "the second heading" "$o" "## PRs"
-has "the totals line" "$o" "Totals: 4 PRs. Findings: 3 fixed (1 by reply), 1 wrong, 1 intentional, 1 dismissed by the author, 1 didn't matter, 2 left for the owner. PRs by rounds: 3 at 0, 0 at 1, 0 at 2, 1 at 3 or more. PRs held: 1. Withdrawn on a reply: 3 (0 agreed). Dismissed by the author: 1 (0 agreed). Signed off with no review: 1. Findings never posted: 1. Nits and Pre-existing notes: 3. Reverts among the 5 merged PRs read: 1. Later fixes: not counted."
+has "the totals line" "$o" "Totals: 4 PRs. Findings: 3 fixed (1 by reply), 1 wrong, 1 intentional, 1 dismissed by the author, 1 didn't matter, 2 left for the owner. PRs by the most rounds on a finding: 3 at 0, 0 at 1, 0 at 2, 1 at 3 or more. PRs held: 1. Withdrawn on a reply: 3 (0 agreed). Dismissed by the author: 1 (0 agreed). Signed off with no review: 1. Merged with no review and no sign-off: 0. Findings never posted: 1. Nits and Pre-existing notes: 3. Reverts among the 5 merged PRs read: 1. Later fixes: not counted."
 has "a fix PR is a candidate" "$o" "Candidates for the eval: #104"
 check "every table row is one line of eight or six cells" awk -F'|' '/^\| #/ && NF != 10 && NF != 8 { bad = 1 } END { exit bad }' "$o"
 
@@ -75,6 +75,14 @@ run NoYume/x
 want_rc "a PR with one unposted finding" 0
 has "it gets the clean row" "$d/out" "| #106 | - | - | - | clean | - | - |  |"
 has "and counts the finding as never posted" "$d/out" "| #106 | 0 | no | 1 | 0 | no |"
+
+# --- A PR that merged with no review and no sign-off is not called signed off.
+setup unsigned 107 103
+run NoYume/x
+want_rc "a PR whose review failed and nobody signed" 0
+has "its row says no review" "$d/out" "| #107 | - | - | - | no review | - | - |  |"
+has "the PR table says unsigned" "$d/out" "| #107 | 0 | no | 0 | 0 | unsigned |"
+check "the totals count it apart from the signed-off ones" grep -q 'Signed off with no review: 0\. Merged with no review and no sign-off: 1\.' "$d/out"
 
 # --- The saved table: rows the owner edited stay byte for byte, and only a new PR is read.
 setup saved 104 103 102 101 100
@@ -98,7 +106,7 @@ has "the new PR is added" "$t" "| #105 | - | - | - | clean | - | - |  |"
 check "no row is written twice" test "$(grep -c '^| #104 | f4 ' "$t")" = 1
 check_not "a listed PR's record is not read again" grep -q 'a104a104' "$d/log"
 check "the new PR's record is read" grep -q 'a105a105' "$d/log"
-has "an agree is counted" "$t" "Totals: 5 PRs. Findings: 3 fixed (1 by reply), 1 wrong, 1 intentional, 1 dismissed by the author, 1 didn't matter, 2 left for the owner. PRs by rounds: 4 at 0, 0 at 1, 0 at 2, 1 at 3 or more. PRs held: 1. Withdrawn on a reply: 3 (1 agreed). Dismissed by the author: 1 (0 agreed). Signed off with no review: 1. Findings never posted: 1. Nits and Pre-existing notes: 3. Reverts among the 6 merged PRs read: 1. Later fixes: not counted."
+has "an agree is counted" "$t" "Totals: 5 PRs. Findings: 3 fixed (1 by reply), 1 wrong, 1 intentional, 1 dismissed by the author, 1 didn't matter, 2 left for the owner. PRs by the most rounds on a finding: 4 at 0, 0 at 1, 0 at 2, 1 at 3 or more. PRs held: 1. Withdrawn on a reply: 3 (1 agreed). Dismissed by the author: 1 (0 agreed). Signed off with no review: 1. Merged with no review and no sign-off: 0. Findings never posted: 1. Nits and Pre-existing notes: 3. Reverts among the 6 merged PRs read: 1. Later fixes: not counted."
 has "only the new fix PR is a candidate" "$t" "Candidates for the eval: #105"
 has "it says how many it added" "$d/out" "review-tally: added 1 PR to $t, 5 listed"
 
@@ -109,6 +117,29 @@ run NoYume/x --table "$t"
 want_rc "a run after the records are gone" 0
 has "the totals are the same" "$t" "$totals"
 has "nothing was added" "$d/out" "review-tally: added 0 PRs to $t, 5 listed"
+
+# --- A saved table the script can't read in full is refused, not rewritten without its rows.
+refused() { # refused <name> <word the message must hold>
+  cp "$d/tally.md" "$d/edited.md"
+  run NoYume/x --table "$d/tally.md"
+  check "$1 is refused" test "$rc" -ne 0
+  check "$1: the file is left as it was" cmp -s "$d/tally.md" "$d/edited.md"
+  check_not "$1: nothing on stdout" test -s "$d/out"
+  check "$1: the message says why" grep -q -- "$2" "$d/err"
+  check "$1: no temp file is left" test "$(find "$d" -name 'tally.md*' | wc -l | tr -d ' ')" = 1
+}
+setup unreadable 105 104 103 102 101 100
+sed 's/^## Findings$/## Findings (reviewed)/' "$tmp/saved/before.md" >"$d/tally.md"
+refused "a renamed heading" "## Findings"
+awk '{ printf "%s\r\n", $0 }' "$tmp/saved/before.md" >"$d/tally.md"
+refused "a file with CRLF line ends" "## Findings"
+sed 's/^| #104 | f4 /  | #104 | f4 /' "$tmp/saved/before.md" >"$d/tally.md"
+refused "an indented row" "line "
+printf 'notes to self\n' >"$d/tally.md"
+refused "a file that is no tally" "## Findings"
+: >"$d/tally.md"
+run NoYume/x --table "$d/tally.md"
+want_rc "an empty file is a fresh table" 0
 
 # --- A failure halfway leaves nothing behind.
 setup broken 104 103 102 101 100

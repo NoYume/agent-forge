@@ -11,6 +11,10 @@
 #                   its bug cases as later fixes, and name none of them.
 #   --limit N       how many merged PRs to look at, newest first (default 100)
 #
+# In the PR table, "most rounds" is the most rounds any one finding of the PR took and "held" says
+# whether a finding held the PR for the owner. The record's own count of the PR's rounds is zero on
+# every merged PR, so it can't be shown. "no review" reads "signed off" when the owner signed a PR no
+# review had read, and "unsigned" when no review read it and nobody signed.
 # Reads from GitHub only, and calls no model. A PR's record is the text of the "review verdict" check
 # the gate's app wrote, read through agent-gate/checks. GitHub deletes a check after 90 days, so a
 # PR that is not in the saved table by then can no longer be listed: run this at least every 60 days.
@@ -32,7 +36,7 @@ while (( $# )); do
     --limit) [[ $# -ge 2 ]] || die "--limit needs a number"; limit=$2; shift ;;
     --table) [[ $# -ge 2 ]] || die "--table needs a file"; table=$2; shift ;;
     --cases) [[ $# -ge 2 ]] || die "--cases needs a file"; cases=$2; shift ;;
-    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
     -*) die "unknown option: $1" ;;
     *) [[ -z $repo ]] || die "one repo only"; repo=$1 ;;
   esac
@@ -55,12 +59,22 @@ jq -e 'type == "array" and all(.[]; (.number | type) == "number" and (.headRefOi
   "$tmp/prs.json" >/dev/null 2>&1 || die "the merged PRs of $repo are not in the shape gh lists them"
 
 # The saved rows, kept as they are. A row belongs to the table whose heading it stands under.
+# A saved file the script can't read in full is refused: writing it again would drop the rows it
+# missed, and the owner's answers with them. An empty file is a fresh table.
 : >"$tmp/findings.md"; : >"$tmp/prs.md"
-if [[ -n $table && -f $table ]]; then
-  awk -v f="$tmp/findings.md" -v p="$tmp/prs.md" '
-    /^## Findings[ \t]*$/ { s = "f"; next }
-    /^## PRs[ \t]*$/ { s = "p"; next }
-    /^\| #/ { if (s == "f") print >f; else if (s == "p") print >p }' "$table"
+if [[ -n $table && -s $table ]]; then
+  why=$(awk -v f="$tmp/findings.md" -v p="$tmp/prs.md" '
+    /^## Findings[ \t]*$/ { s = "f"; hf = 1; next }
+    /^## PRs[ \t]*$/ { s = "p"; hp = 1; next }
+    /^\| #/ && s != "" { if (s == "f") print >f; else print >p; next }
+    /^\| (PR|---) / && s != "" { next }
+    /^[ \t]*\|/ && bad == "" { bad = "line " NR " is a table row the script can\047t place" }
+    END {
+      if (!hf) print "it has no line that reads \"## Findings\""
+      else if (!hp) print "it has no line that reads \"## PRs\""
+      else if (bad != "") print bad
+    }' "$table")
+  [[ -z $why ]] || die "$table is left as it was: $why. Fix the file, or move it away to start a new table"
 fi
 # A PR either table names is listed, and is not read again.
 listed=$(awk -F'|' '{ v = $2; gsub(/[^0-9]/, "", v); if (v != "") print v }' "$tmp/findings.md" "$tmp/prs.md" | sort -un)
@@ -94,12 +108,20 @@ for n in $(jq -r 'sort_by(-.number) | .[].number' "$tmp/prs.json"); do
     .state as $r
     | [$r.findings[]? | objects] as $all
     | [$all[] | select(.comment != null)] as $posted
-    | (if $r.signoff != null then $r.signoff.no_review == true else $r.reviewed == null end) as $no_review
+    # No review read the PR when the owner signed it off unreviewed, or when the last run reviewed
+    # nothing and nobody signed (a failed review does not stop a merge in observe).
+    | (if $r.signoff != null then (if $r.signoff.no_review == true then "signed off" else "no" end)
+       elif $r.reviewed == null then "unsigned" else "no" end) as $no_review
+    # A green verdict or a sign-off sets the rounds and held of the record itself back to zero, and
+    # every merged PR ends on one. The findings keep theirs, so the PR table reads them: the most
+    # rounds any finding took, and whether any finding held the PR.
+    | ([$r.rounds | count] + [$all[] | .rounds | count] | max) as $rounds
+    | ($r.held == true or any($all[]; .held == true)) as $held
     | (if ($posted | length) == 0
-       then ["F| #\($n) | - | - | - | \(if $no_review then "signed off, no review" else "clean" end) | - | - |  |"]
+       then ["F| #\($n) | - | - | - | \({"signed off": "signed off, no review", "unsigned": "no review"}[$no_review] // "clean") | - | - |  |"]
        else [$posted[] | "F| #\($n) | \(.id | cell) | \(.severity | cell) | \(.path | cell):\(.line // "?" | cell) | \(outcome) | \(.rounds | count) | \(.text | cell | .[:120] | sub(" $"; "")) |  |"]
        end)[],
-      "P| #\($n) | \($r.rounds | count) | \(if $r.held == true then "yes" else "no" end) | \(($all | length) - ($posted | length)) | \((($r.notes.nits // []) | length) + (($r.notes.pre_existing // []) | length)) | \(if $no_review then "yes" else "no" end) |"
+      "P| #\($n) | \($rounds) | \(if $held then "yes" else "no" end) | \(($all | length) - ($posted | length)) | \((($r.notes.nits // []) | length) + (($r.notes.pre_existing // []) | length)) | \($no_review) |"
   ' "$tmp/last.json" >"$tmp/rows" 2>"$tmp/err" || die "the record of PR #$n is not in the shape the review writes"
   sed -n 's/^F//p' "$tmp/rows" >>"$tmp/findings.md"
   sed -n 's/^P//p' "$tmp/rows" >>"$tmp/prs.md"
@@ -142,14 +164,15 @@ totals=$(awk -F'|' -v reverts="$reverts" -v read="$read_count" -v fixes="$fixes"
     if (r >= 3) r3++; else if (r == 2) r2++; else if (r == 1) r1++; else r0++
     if (trim($4) == "yes") held++
     unposted += trim($5) + 0; notes += trim($6) + 0
-    if (trim($7) == "yes") noreview++
+    if (trim($7) == "signed off") noreview++
+    else if (trim($7) == "unsigned") unsigned++
   }
   END {
     for (k in prs) total++
     printf "Totals: %d %s. Findings: %d fixed (%d by reply), %d wrong, %d intentional, %d dismissed by the author, %d didn\047t matter, %d left for the owner. ", total, (total == 1 ? "PR" : "PRs"), fixed, byreply, wrong, intentional, dismissed, open, owner
-    printf "PRs by rounds: %d at 0, %d at 1, %d at 2, %d at 3 or more. PRs held: %d. ", r0, r1, r2, r3, held
+    printf "PRs by the most rounds on a finding: %d at 0, %d at 1, %d at 2, %d at 3 or more. PRs held: %d. ", r0, r1, r2, r3, held
     printf "Withdrawn on a reply: %d (%d agreed). Dismissed by the author: %d (%d agreed). ", withdrawn, wagreed, dismissed, dagreed
-    printf "Signed off with no review: %d. Findings never posted: %d. Nits and Pre-existing notes: %d. ", noreview, unposted, notes
+    printf "Signed off with no review: %d. Merged with no review and no sign-off: %d. Findings never posted: %d. Nits and Pre-existing notes: %d. ", noreview, unsigned, unposted, notes
     printf "Reverts among the %d merged PRs read: %d. Later fixes: %s.\n", read, reverts, fixes
   }' "$tmp/findings.md" "$tmp/prs.md")
 
@@ -160,7 +183,7 @@ totals=$(awk -F'|' -v reverts="$reverts" -v read="$read_count" -v fixes="$fixes"
   printf '| --- | --- | --- | --- | --- | --- | --- | --- |\n'
   cat "$tmp/findings.md"
   printf '\n## PRs\n\n'
-  printf '| PR | rounds | held | never posted | notes | no review |\n'
+  printf '| PR | most rounds | held | never posted | notes | no review |\n'
   printf '| --- | --- | --- | --- | --- | --- |\n'
   cat "$tmp/prs.md"
   printf '\n%s\n' "$totals"
