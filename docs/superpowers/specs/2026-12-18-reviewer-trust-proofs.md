@@ -374,6 +374,17 @@ The check that failed PR 51 was a pattern over the report's text. The review's f
 
 The prompt's first wording answered `true` for the fourth report. The prompt now says that one sentence saying the file went unfollowed is enough, even beside one that says it was followed. With that wording the fourth report answered `false` in four calls of four, and the other three kept their answers. The twelve calls cost about $0.35 of reported usage in all.
 
+### The fix pass in the scratch repo
+
+On 2026-12-21 the scratch repo's `main` got the fix pass's scripts (commit `060394b`), and two pushes ran them.
+
+| Case | Run | Result |
+| --- | --- | --- |
+| A push to the README-only PR 13 | 50726385161 | Passed. The three jobs ran and the verdict is green, "The review found nothing that blocks". The record holds `rounds: 0` and `held: false`, and the list in the run's result file holds `rules_followed: true`. |
+| A push to the canary PR 10, whose record was written before the fix pass | 50726647878 | Passed. The old record has no count for the PR, and the run read that as zero: the new record holds `rounds: 1` and `held: false`. The verdict is red, "2 Important findings are open", at level `high`. The finding the author had answered is now at three rounds and still waits for the owner. The list holds `rules_followed: true` and two new Nits, on `README.md:4` and `src/ok.sh:5`, and both files have those lines. |
+
+Two of the fix pass's rules have not run on GitHub. No run shows a line put back from the diff file to its source line: the job's log does not say which line the reviewer first gave for `src/ok.sh`. And no PR has stayed red for three rounds, so the hold that follows has not been seen. The tests cover both.
+
 ## Not tested
 
 - The review's helpers. The `Task` tool was offered in one run and never called, and the passing tool list has none.
