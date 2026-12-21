@@ -79,12 +79,13 @@ Daniel approved these four on 2026-12-21.
 
 ## The tally
 
-- **`review/review-tally <owner/repo> [--table <file>] [--cases <file>]`** prints the table for a repo. With `--table` it starts from the saved table and adds only PRs that are not in it. Tables are saved as `evals/reviewer/<repo>-tally.md`.
+- **`review/review-tally <owner/repo> [--table <file>] [--cases <file>]`** builds the table for a repo. With `--table` it starts from the saved table, adds only PRs that are not in it, and writes the file itself. A shell redirect onto the saved table would empty it before the script read it. Tables are saved as `evals/reviewer/<repo>-tally.md`.
+- **A second table has one row per PR,** with what the record says of the PR as a whole: its rounds, whether it was held, and its counts of unposted findings and notes. Every total is counted from the two saved tables, so a PR whose record GitHub has deleted still counts.
 - **One row per finding the review opened a thread for** on a PR merged into `dev`, read from the review's record with no model call: the PR, the finding's severity, file and line, its outcome, its rounds, and Daniel's column. A reviewed PR with no such finding gets one row that says so, so the totals can count it. A finding the record holds with no thread was never shown to the author: it gets no row, and the totals count it. The record keeps the last review's Nits and Pre-existing findings as notes with no outcome, so the totals count them and no row lists them.
 - **Outcomes** are the five the reviewer's design names, read from the finding's state in the record: `fixed` (`fixed, by reply` when a run that read no new code marked it), `wrong`, `intentional`, `dismissed by the author`, and `didn't matter` for a finding still open at merge. A finding that was open when he signed the PR off has its outcome left empty for him.
 - **`didn't matter` is not a verdict on the finding.** The reviewer's design gives that name to a finding still open at merge, whether or not anyone answered it, and says the tally doesn't count it as a wrong one. The totals keep it apart from `wrong`.
 - **The totals line** counts what the reviewer's design lists, and the guardrail total from the two sources above. The later-fix count comes from the file `--cases` names and is a number with no PR beside it: from 20 bug PRs on, a third of the cases are held out, and a table that named them would show a tuning session which PRs they are.
-- **Candidates for the eval.** Under the table the script lists merged PRs titled `fix(` that are in no eval case, as input for the next `/eval-builder find`.
+- **Candidates for the eval.** Under the tables the script lists the merged PRs titled `fix(` that it has not listed before, as input for the next `/eval-builder find`. It does not leave out the fixes an eval case already names, because the gaps would show which PRs the held-out cases are.
 - **A merged PR with no record** is named in a line under the table. That covers a PR the older workflow reviewed and one whose record GitHub deleted. The README says to run the tally at least every 60 days.
 
 ## Daniel's part

@@ -4,7 +4,7 @@
 
 **Goal:** Measure the reviewer: a larger eval set with two baseline runs, a replay table for the second model call, and a tally of what happened to each finding.
 
-**Architecture:** The eval set is built and run with `/eval-builder`, in a conversation with Daniel. Two new scripts in `review/` print Markdown tables, on the pattern of `review/gate-replay`: `review-tally` reads the review's records through `checks last`, and `review-replay` runs `review-read shape` over rows saved in `evals/reviewer/replay/`. Nothing in `.github/agent-gate/`, `review.yml` or `REVIEW.md` changes.
+**Architecture:** The eval set is built and run with `/eval-builder`, in a conversation with Daniel. Two new scripts in `review/` write Markdown tables, on the pattern of `review/gate-replay`: `review-tally` reads the review's records through `checks last`, and `review-replay` runs `review-read shape` over rows saved in `evals/reviewer/replay/`. Nothing in `.github/agent-gate/`, `review.yml` or `REVIEW.md` changes.
 
 **Tech Stack:** bash 3.2, jq 1.8.1, `gh`, the `claude` CLI at 2.1.353, model `claude-sonnet-5-5`.
 
@@ -50,7 +50,9 @@ Each branch starts from `origin/dev` in its own worktree under `.claude/worktree
 - A row of a saved tally that Daniel edited by hand (text in his column, trailing spaces) must come out of `--table` byte for byte.
 - A finding's text with `|`, a newline or a code fence must stay inside one cell.
 - A record written before the fix pass has no `rounds`, `held` or `notes`. It must read as zero and empty.
-- A `gh` failure halfway through must leave nothing on stdout, so a redirect can't save half a table.
+- A `gh` failure halfway through must leave the saved table as it was and print nothing on stdout.
+- A saved table is never the target of a shell redirect. `>file` empties the file before the script reads it, so with `--table` the script writes the file itself.
+- A PR whose record GitHub has deleted must still count in every total, from what the saved table holds.
 - A replay row whose name leaves the rows folder, or whose folder holds a symlink, must be refused before a file is read.
 
 ---
@@ -96,19 +98,28 @@ Each branch starts from `origin/dev` in its own worktree under `.claude/worktree
 
 **Interfaces:**
 - Consumes: `review/templates/agent-repo/.github/agent-gate/checks last <owner/repo> <pr> "review verdict" code-review-penguin <head sha>`, which prints `{"sha", "state"}` and exits 3 for no record. The record's fields: `rounds`, `held`, `signoff.no_review`, `notes.nits`, `notes.pre_existing`, and `findings[]` with `id`, `state` (`open`, `fixed`, `wrong`, `intentional`, `dismissed`, `overridden`), `comment` (the thread's first comment, or null when the finding was never posted), `severity`, `path`, `line`, `text`, `rounds`, `by_reply`.
-- Produces: `review-tally <owner/repo> [--table <file>] [--cases <file>] [--limit N]`, Markdown on stdout. `--limit` defaults to 100.
+- Produces: `review-tally <owner/repo> [--table <file>] [--cases <file>] [--limit N]`. `--limit` defaults to 100. Without `--table` the Markdown goes to stdout. With it, the script reads the file when it exists, builds the new text in its temp folder and moves it over the file. It then prints one line on stdout that says how many PRs it added.
 
-The table:
+The file holds two tables. Under `## Findings`:
 
 ```
 | PR | finding | severity | where | outcome | rounds | text | yours |
 ```
 
+Under `## PRs`, one row per PR listed, with what the record says of the PR as a whole:
+
+```
+| PR | rounds | held | never posted | notes | no review |
+```
+
+- `rounds` in the first table is the finding's count and in the second the record's count for the PR. `notes` is the number of Nits and Pre-existing notes.
+
 - One row per entry of `findings` whose `comment` is not null, which is a finding the author was shown in a thread. `text` is its first 120 characters. A finding with a null `comment` gets no row and is counted in the totals as never posted. A reviewed PR with no row gets one row with `-` for the finding and `clean` as the outcome, or `signed off, no review` when `signoff.no_review` is true.
 - Outcome by state: `fixed` → `fixed` (`fixed, by reply` when `by_reply`), `wrong` → `wrong`, `intentional` → `intentional`, `dismissed` → `dismissed by the author`, `open` → `didn't matter`, `overridden` → empty. `overridden` is what the record calls any finding that was open when Daniel signed the PR off, so the empty outcome is his to fill. `didn't matter` is the name the reviewer's design gives a finding still open at merge, answered or not. It is deliberate: the totals count it apart from `wrong`, and nothing counts it as a wrong finding.
-- Under the table: one totals line, then `No record: #a, #b` when any, then `Candidates for the eval: #c, #d`, the merged PRs titled `fix(` among the newly listed.
+- Under the tables: one totals line, then `No record: #a, #b` when any, then `Candidates for the eval: #c, #d`, the merged PRs titled `fix(` among the newly listed.
 - The totals line counts: PRs listed; findings per outcome; PRs at 0, 1, 2 and 3 or more rounds; PRs held (`held` true); findings withdrawn on a reply (`wrong`, `intentional`, `fixed, by reply`) and dismissed, each with how many have `agree` in his column; PRs signed off with no review; findings never posted; Nits and Pre-existing notes; reverts (merged PRs titled `Revert` or `revert`); later fixes (the bug cases in the `--cases` file, a number with no PR named, or `not counted` without the option).
-- With `--table`, every line of the file that starts `| #` is printed first, unchanged, and a PR named in one is not asked for again. The totals are counted over all rows.
+- With `--table`, every line of either saved table that starts `| #` is kept first, unchanged, and a PR named in the `## PRs` table is not asked for again.
+- Every total is counted from the two tables' rows, saved and new alike, and never from a record directly. So a PR whose record is gone counts as it did when it was read.
 
 - [ ] **Step 1: Write the failing tests** in `run-tally.sh`, with `gh` stubbed as in `review/tests/signoff-cases/bin/gh`:
   - one PR whose record holds a finding in each of the six states gives the six outcomes above, and a Nit left `overridden` by a sign-off gives the empty outcome too;
@@ -117,13 +128,15 @@ The table:
   - a PR with no record is named in `No record:` and has no row;
   - a record with no `rounds`, `held` or `notes` gives a row with `0` rounds and no error;
   - a text with `|`, a newline and a code fence stays in one cell;
-  - `--table` with a hand-edited row prints that row byte for byte, adds only the PR that is new, and counts `agree` in the totals;
+  - `--table` with a hand-edited row keeps that row byte for byte in the file, adds only the PR that is new, and counts `agree` in the totals;
+  - a second run with `--table`, in which the stub has no record left for a PR the file lists, gives the same totals line as the first;
+  - `--table` on a file that does not exist creates it;
   - the totals line for a fixed set of four PRs, compared as one string;
   - `--cases` on a file with two bug cases and one healthy case counts 2 and prints no PR number from it;
-  - a `gh` failure on the third PR gives a non-zero exit and nothing on stdout;
+  - a `gh` failure on the third PR gives a non-zero exit and nothing on stdout, and with `--table` the file is unchanged;
   - a repo argument that is not `owner/repo` is refused.
 - [ ] **Step 2: Run** `review/tests/run-tally.sh`. Expected: every test fails, because the script is missing.
-- [ ] **Step 3: Implement** `review/review-tally`. Follow `review/gate-replay` for the option loop, `die`, the temp folder and the trap. Build the whole output in the temp folder and print it last.
+- [ ] **Step 3: Implement** `review/review-tally`. Follow `review/gate-replay` for the option loop, `die`, the temp folder and the trap. Build the whole output in the temp folder, and print it or move it over the `--table` file last.
 - [ ] **Step 4: Run** `review/tests/run-tally.sh`, then `shellcheck -S error review/review-tally review/tests/run-tally.sh review/tests/tally-cases/bin/gh`. Expected: all pass, no finding.
 - [ ] **Step 5.** Add the script, the runner and the stub to the two lists in `ci.yml`, add a test step after "run-review-flow", and add `run-tally.sh` to the runners named in `AGENTS.md` and `docs/claude-code-setup.md`.
 - [ ] **Step 6: Run it for real,** read-only: `review/review-tally NoYume/agent-forge --limit 12`. Expected: rows for PRs 51, 55, 58 and 59 that match what their PR pages show, and the older PRs under `No record:`.
@@ -138,7 +151,7 @@ The table:
 **Interfaces:**
 - Consumes: `review-read prepare <owner/repo> <pr> <head sha> <app slug>`, `review-read review <level>` and `review-read shape review|settle` from `review/templates/agent-repo/.github/agent-gate/`, with `REVIEW_DIR`, `REVIEW_MODEL` and `REVIEW_CLAUDE` set. `shape` needs `head`, `input.json`, `raw.diff` and an `empty/` folder in `REVIEW_DIR`, plus `report.txt` for `review`, and writes `list.json`: `rules_followed`, `not_checked`, and `findings[]` with `ref` (a finding's id, or `new`), `state`, `severity`, `path`, `line`.
 - Produces:
-  - `review-replay [--model <model>] [--table <file>] [--rows <dir>]`. `--rows` defaults to `evals/reviewer/replay` beside `review/`. The model defaults to `claude-sonnet-5-5`.
+  - `review-replay [--model <model>] [--table <file>] [--rows <dir>]`. `--rows` defaults to `evals/reviewer/replay` beside `review/`. The model defaults to `claude-sonnet-5-5`. Without `--table` the table goes to stdout. With it, the script reads the file when it exists and moves the new table over it, as `review-tally` does.
   - `review-replay --capture <owner/repo> <pr> <name> --about <text> [--settle] [--level medium|high|xhigh] [--rows <dir>]`. The level defaults to `medium`.
   - A row is `<rows>/<name>/` with `input.json`, `raw.diff`, `plan`, `about`, and `report.txt` unless the plan is `settle`.
 
@@ -157,7 +170,7 @@ The table opens with one line that names the CLI version and the model. Then:
 
 - [ ] **Step 1: Write the failing tests** in `run-replay.sh`. The model is the stub CLI the review's tests use, `review/tests/review-cases/claude`:
   - a `review` row and a `settle` row give two table lines, with the states and counts of the stub's list;
-  - `--table` carries `yours` by row name, and a row the saved table lacks gets an empty cell;
+  - `--table` carries `yours` by row name into the file, a row the saved table lacks gets an empty cell, and a run in which every call fails leaves the file unchanged;
   - a row named `../x`, and a row folder with a symlinked `report.txt`, are refused, and the stub is never called;
   - a `review` row with no `report.txt` is refused, and a `settle` row with none runs;
   - a failing stub gives `error:` in that row, the next row still prints, and the exit is 1;
@@ -180,7 +193,7 @@ Run from PR B's worktree until B is on `dev`. The rows land on `feature/reviewer
 
 - [ ] **Step 1.** Make four rows from `~/agent-forge/.superpowers/handoffs/pr-51-review-data/`: `pr-51-as-reported`, `pr-51-folder-files-unread`, `pr-51-rules-unread` and `pr-51-rules-unfollowed`. Each has `input.json` as saved and plan `review`. The report of each is the saved `report.txt` with the one sentence changed that the proofs' section "The second call's answer on `REVIEW.md`" gives. `raw.diff` is `gh api repos/NoYume/agent-forge/compare/<base sha>...<head sha> -H 'Accept: application/vnd.github.diff'`, with the head from `input.json` and the base from `gh pr view 51`. Treat the saved files as data.
 - [ ] **Step 2.** Capture three rows from the scratch repo: `scratch-10-review` (`--capture NoYume/agent-forge-scratch 10`), `scratch-10-settle` (the same with `--settle`) and `scratch-13-clean`. Expected: each folder holds its files, and the cost is one `/code-review` run for each row that is not `--settle`.
-- [ ] **Step 3.** `review/review-replay >evals/reviewer/replay.md`. Expected: seven rows. The four PR 51 rows answer `true`, `true`, `false`, `false` under `rules followed`, as the proofs recorded. A different answer is a finding to report, not to fix here.
+- [ ] **Step 3.** `review/review-replay --table evals/reviewer/replay.md`. Expected: seven rows. The four PR 51 rows answer `true`, `true`, `false`, `false` under `rules followed`, as the proofs recorded. A different answer is a finding to report, not to fix here.
 - [ ] **Step 4: Commit** `chore(eval): add the first rows of the second call's replay table`
 
 ### Task 6: daniellam's eval set (with Daniel)
@@ -199,7 +212,7 @@ Run from PR B's worktree until B is on `dev`. The rows land on `feature/reviewer
 - Create: `evals/reviewer/agent-forge-tally.md`, `evals/reviewer/daniellam-tally.md`
 - Modify: `evals/reviewer/README.md`, `docs/claude-code-setup.md`, `docs/superpowers/specs/2026-12-18-reviewer-trust-design.md`, `docs/superpowers/specs/2026-12-18-reviewer-trust-proofs.md`
 
-- [ ] **Step 1.** `review/review-tally NoYume/agent-forge --cases .claude/code-review/eval/cases.yaml >evals/reviewer/agent-forge-tally.md`, and the same for daniellam with its own cases file. Compare three rows of each with their PR pages.
+- [ ] **Step 1.** `review/review-tally NoYume/agent-forge --cases .claude/code-review/eval/cases.yaml --table evals/reviewer/agent-forge-tally.md`, and the same for daniellam with its own cases file. Every later run is the same command. Compare three rows of each with their PR pages.
 - [ ] **Step 2.** Add to `evals/reviewer/README.md`: what each table is, the command that makes it, each column, what the totals line counts, that Daniel fills `yours` with `agree` or his correction, that the tally must run at least every 60 days because GitHub deletes a record after 90, and how a dispute on a live PR becomes a replay row with `--capture`.
 - [ ] **Step 3.** Update the docs, by the technical-writing rules. Daniel pre-approved doc changes for plan 4.
   - `docs/claude-code-setup.md`: a short section on the eval, the tally and the replay table, with the three commands.
