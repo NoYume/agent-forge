@@ -119,7 +119,7 @@ Nothing new turned up.
 ## X posts to fetch
 
 Not read:
-- https://x.com/cursor_ai/status/2064774675021119825 is Cursor's June 2026 Bugbot update announcing incremental review. Its wording may show how they framed the default. I found it only through a third-party write-up.
+- https://x.com/cursor_ai/status/2064774675021119825 is Cursor's June 2026 Bugbot update announcing incremental review. Its wording may show how they framed the default. I found it only through a third-party write-up. (Added 2026-12-21: the owner read this post, and it does not mention incremental review. See the correction at the top. Don't cite it for the default.)
 
 Read through the teapawt.org mirror (relayed):
 - https://x.com/poteto/status/2134680206749352047, Dec 20: "whenever you find yourself correcting your agent, tell it to "shift left"". Only loosely relevant; its replies may say more.
