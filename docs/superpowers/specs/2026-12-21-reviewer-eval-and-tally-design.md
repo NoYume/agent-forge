@@ -1,0 +1,115 @@
+# The reviewer's eval, replay table and tally
+
+Short design for plan 4a of the reviewer project. [The reviewer's design](2026-12-18-reviewer-trust-design.md) decides most of it in "The eval", "The second call's replay" and "The tally". This file settles what those sections left open.
+
+Daniel split plan 4 in two on 2026-12-21. Plan 4a is this file. Plan 4b is the narrower diff for later rounds and three fixes to the gate files, and it gets its own design.
+
+## Why
+
+The review can already hold a PR, withdraw a finding on a reply and close one on the author's reason. Nothing yet measures how often it is right. Daniel sets `AGENT_REVIEW_MODE` to `enforce` when a repo's tally shows withdrawals and dismissals he agrees with, so he needs the tally first. Plan 4b changes what the model reads on a later push, so it needs the eval's baseline first, to show whether the narrower diff loses bugs.
+
+## Goals
+
+- The eval set in agent-forge grows past its two cases, with two unchanged baseline runs behind it.
+- daniellam gets its own eval set.
+- The second model call has a replay table Daniel can mark.
+- `review/review-tally` builds a table of what happened to each review comment, and it keeps the rows and his corrections from one run to the next.
+
+## Not in this plan
+
+- The narrower diff for later rounds, and the three gate-file fixes. Plan 4b.
+- Any change to `review.yml`, `.github/agent-gate/` or `REVIEW.md`. Nothing here changes what the live review does.
+- Tuning `REVIEW.md`. That needs a fresh session, because this one reads the cases.
+- The switch to `enforce`. It is Daniel's.
+- Dependabot. It follows plan 4.
+
+## What would make it a failure
+
+- A bug joins the eval set on a reviewer's word, with no confirmation from Daniel.
+- A number in a README comes from anywhere but what `/eval-builder show` or `run` printed.
+- A tally run rewrites a row Daniel has corrected, or drops a row whose record GitHub has since deleted.
+- The tally counts a comment nobody answered as a wrong finding.
+
+## Constraints
+
+- `/eval-builder` keeps its results closed: nobody opens `results/` or `aggregate-result.json`. `find` takes `--branch dev`, and `show` and `run` take `--model`.
+- The baseline is valid for one CLI version and one model: 2.1.353 and `claude-sonnet-5-5`, the two CI pins. An added case or a change to `config.yaml` starts it again, so cases join in one batch before the two runs.
+- GitHub deletes a check run after 90 days, and the review's record lives in one. The first records date from 2026-12-20. A workflow artifact, which holds the second call's input, expires too.
+- `review/` and `.github/` are protected paths. A PR that touches either waits for Daniel's sign-off. `evals/` and `.claude/code-review/eval/` are not protected.
+
+## Approaches
+
+The reviewer's design fixes what each part does. Four choices were open.
+
+1. **Where the tally's rows come from on a second run.**
+   - Rebuild the table from GitHub each time, as `review/gate-replay` does. It needs no state, and it loses every PR older than 90 days.
+   - **Read the saved table and add to it (chosen).** The script takes the table it wrote before, copies every row in it unchanged, and adds rows for PRs merged since. His column survives because the script never writes a row twice.
+2. **Where the replay table's inputs live.**
+   - Fetch each input from its review run's artifact when the table is replayed. The artifact expires, and a row made by hand has none.
+   - **Save each row's input in the repo (chosen).** A row is a folder with the report and the call's input.
+3. **What the guardrail counts.**
+   - Ask a model which merged PRs a later PR fixed. It would be a guess behind a number that is meant to check the model.
+   - **Count from two sources that need no judgment (chosen):** merged PRs that revert another, and the eval cases, whose `source` line names the PR that fixed each bug Daniel confirmed.
+4. **How the work reaches `dev`.**
+   - One PR. It would hold the eval set behind the sign-off the scripts need.
+   - **Three PRs (chosen):** the eval set and its baseline, the two scripts, then the first tables.
+
+Daniel approved these four on 2026-12-21.
+
+## The eval
+
+- **Cases.** The set holds PRs 5 and 6 today. The next candidates are agent-forge 11, 13 and 21, and whatever `/eval-builder find --branch dev` traces from the fixes merged since. Each bug case is paired with a healthy PR.
+- **Confirmation.** Before a bug joins, Daniel is shown the bug, the line, the PR that fixed it and how it was found. He confirms that it is in the PR's head, is not in its base, and that a real caller reaches it.
+- **Runs.** Two runs with nothing changed, at `medium` with three reviews per case. Before each, he is shown the cost limit the tool prints. A `high` run is offered once, with its cost, after the two baselines.
+- **Healthy PRs.** After the first run he labels each comment the reviews made on a healthy PR as `real` or `not_worth_raising`.
+- **`evals/reviewer/README.md`** gives each score as a count, with and without the cases a review found, and says beside each that a count this small shows only large gaps. It also gives how many cases changed outcome between the two runs. It states the two differences from production that the reviewer's design lists.
+- **After the baseline** Daniel decides whether the result moves the review's level or model. Until he does, both stay as they are.
+- **daniellam** follows as a second batch in its own repo, with PR 6 as its first bug case and its own two runs.
+
+## The replay table
+
+- **A row** is a folder `evals/reviewer/replay/<name>/` with `report.txt` and `input.json`, the two files the second call reads, and a line in `evals/reviewer/replay.md`.
+- **`review/review-replay [--model <model>]`** runs the second call over every row through `review-read shape`, the command the live review uses. It prints the table: the row, what the row tests, the state the call gave each open finding, the new findings it raised by severity, and its `rules_followed` answer. The last column is Daniel's. The script copies his column from the saved table by row name.
+- **The first rows** are the four variants of PR 51's report that the proofs describe, the inputs of the live reviews of agent-forge 51, 55, 58 and 59 and daniellam 24 and 25 where their artifacts still exist, and the two disputed findings on scratch PR 10.
+- **Row data is untrusted.** A report quotes PR text. The script reads the files as data and runs nothing from a row's folder.
+- **It runs again** when the call's prompt or model changes. That PR pastes how many rows match his answers.
+
+## The tally
+
+- **`review/review-tally <owner/repo> [--table <file>]`** prints the table for a repo. With `--table` it starts from the saved table and adds only PRs that are not in it. Tables are saved as `evals/reviewer/<repo>-tally.md`.
+- **One row per comment** the reviewer posted on a PR merged into `dev`, read from the review's record with no model call: the PR, the finding's severity, file and line, its outcome, its rounds, and Daniel's column. A reviewed PR with no comment gets one row that says so, so the totals can count it.
+- **Outcomes** are the five the reviewer's design names. An Important finding open at merge under his sign-off has its outcome left empty for him.
+- **The totals line** counts what the reviewer's design lists, and the guardrail total from the two sources above.
+- **Candidates for the eval.** Under the table the script lists merged PRs titled `fix(` that are in no eval case, as input for the next `/eval-builder find`.
+- **A merged PR whose record is gone** gets a row that says the record expired. The README says to run the tally at least every 60 days.
+
+## Daniel's part
+
+- Confirm each bug before it joins the set.
+- Label the eval's comments on healthy PRs.
+- Fill the last column of the replay table and of each tally.
+- Sign off the PR that adds the two scripts.
+- Decide whether the baseline moves the level or the model.
+
+## My calls, for him to check
+
+- **`--classify` is left out of the first tally.** The reviewer's design has a model sort the comments on older PRs, which the old prompt reviewed. Those comments say nothing about the new review's withdrawals and dismissals, which is what the `enforce` decision reads. The option needs a prompt, a schema and tests of its own. It can be added when a question needs the older PRs.
+- **The replay table's first rows come from live reviews, not from the eval's reviews.** The reviewer's design names the eval's reviews of past PRs. `/eval-builder` keeps those closed.
+- **The README reports how many cases changed outcome between the two baseline runs.** The research below backs it.
+- **Both scripts get tests with a stubbed `gh` and `claude`,** in `review/tests/`, and CI runs them.
+
+## What the research supports
+
+Checked on 2026-12-21. The notes are in `research/notes/`, and `later-round-review-scope.md` holds the newest pass.
+
+- **Counting cases that flip between unchanged runs: supported.** VeilPRBench held the model fixed and ran three times over 70 PRs. One reviewer blocked 20, 20 and 19, and 17 of the 70 changed outcome at least once. A stable total says little about one PR.
+- **A count of comments that led to a change: supported.** Graphite's dashboard tracks "Issues accepted: Number of issues that led to code changes". Cursor's write-up, already in the reviewer's design, warns against reading an unanswered comment as a wrong one.
+- **A human column on the judge's answers: supported.** Anthropic says a grading model should be calibrated against people, and Cursor spot-checks its judge with PR authors. Stripe checked one judge against another model, which is weaker evidence.
+- **Reverts and later fixes as the guardrail: supported in kind.** Anthropic watches revert and incident rates. Counting later fixes from the eval cases alone is an assumption: it misses a fix nobody traced.
+- **Nothing published since 2026-12-20** by Anthropic, Cursor, Stripe or Lauren Tan bears on the eval or the tally.
+
+## Left to the builder
+
+- The exact columns and the wording of each table's totals line.
+- How `review-tally` finds a merged PR's record. `.github/agent-gate/checks` already reads one.
+- The names of the replay rows.
