@@ -593,6 +593,65 @@ n=$((n + 1)); (( rc == 0 )) || bad "read: a first try that needs no retry: exit 
 c=$(rcase); prep "$c"; R=$c/review; rrun "$c" STUB_CLAUDE=iserror,norules -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
 rok "only the last session's read of the rules counts" jq -e '.report_ok == false' "$R/result.json"
 
+# A new finding's line is checked against its file in pr/tree. The fixture has a 5-line src/ok.sh
+# whose line 5 is line 87 of the diff file, as on scratch PR 13, where the reviewer gave 87.
+c=$(rcase); t=$c/src/o-r-abc123/src
+printf 'echo %s\n' one two three four five > "$t/ok.sh"
+printf '%s\n' one two THREE extra four > "$t/mod.txt"
+seq 1 47 > "$t/big.txt"
+tar -czf "$c/tarball.abc123" -C "$c/src" o-r-abc123
+{ printf '%s\n' 'diff --git a/src/big.txt b/src/big.txt' '--- a/src/big.txt' '+++ b/src/big.txt' '@@ -1,2 +1,47 @@' ' 1' '+++ b/src/ok.sh' ' 3'
+  printf '+filler %s\n' $(seq 1 44)
+  printf '%s\n' 'diff --git a/src/mod.txt b/src/mod.txt' 'index 1111111..2222222 100644' '--- a/src/mod.txt' '+++ b/src/mod.txt' '@@ -2,3 +2,4 @@ heading' \
+    ' two' '-three' '+THREE' '+extra' ' four' '\ No newline at end of file'
+  printf '%s\n' 'diff --git a/src/gone.txt b/src/gone.txt' 'deleted file mode 100644' '--- a/src/gone.txt' '+++ /dev/null' '@@ -1 +0,0 @@' '-bye'
+  printf '%s\n' 'diff --git a/src/ok.sh b/src/ok.sh' 'new file mode 100755' '--- /dev/null' '+++ b/src/ok.sh' '@@ -0,0 +1,5 @@' \
+    '+echo one' '+echo two' '+echo three' '+echo four' '+echo five'; } > "$c/pr.diff"
+prep "$c"; R=$c/review
+at() { grep -n -x -F -- "$1" "$R/pr/pr.diff" | head -n 1 | cut -d: -f1; }
+rok "the fixture's fifth line is line 87 of the diff file" test "$(at '+echo five')" = 87
+seq 1 500 > "$R/pr/outside"; ln -s ok.sh "$R/pr/tree/src/sym.sh"; ln -s src "$R/pr/tree/dir"
+jq -n --arg abs "$R/pr/tree/src/ok.sh" --argjson two "$(at ' two')" --argjson extra "$(at '+extra')" --argjson three "$(at '-three')" \
+  --argjson fake "$(at '+++ b/src/ok.sh')" --argjson bye "$(at '-bye')" '
+  def f($ref; $path; $line): {ref: $ref, severity: "important", category: "other", path: $path, line: $line, text: "A bug.", state: "open", reply: ""};
+  {rules_followed: true, not_checked: "", findings: [
+    f("new"; "src/ok.sh"; 3), f("new"; "src/ok.sh"; 87), f("new"; "src/ok.sh"; 400), f("new"; "src/nope.sh"; 3),
+    f("new"; "../outside"; 3), f("new"; $abs; 3), f("new"; "src/sym.sh"; 3), f("new"; "dir/ok.sh"; 3),
+    f("new"; "src/ok.sh"; null), f("new"; "src/mod.txt"; $two), f("new"; "src/mod.txt"; $extra), f("new"; "src/mod.txt"; $three),
+    f("new"; "src/ok.sh"; $fake + 1), f("new"; "src/gone.txt"; $bye), f("f1"; "src/ok.sh"; 400), f("new"; "src/ok.sh"; 0),
+    f("new"; "src/ok.sh"; 5), f("new"; "src/ok.sh"; 6), f("new"; "src/nope\n0\tsrc/ok.sh"; 3), f("new"; "src/../src/ok.sh"; 3)]}' > "$c/list.json"
+rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
+rrc "result with lines to check" "$c" 0
+lwant() { rok "$1" jq -e --argjson i "$2" --argjson want "$3" '.status == "ok" and .list.findings[$i].line == $want' "$R/result.json"; }
+lwant "a line the file has stays" 0 3
+lwant "a line of the diff file becomes the source line it shows" 1 5
+lwant "a line past the file's end that the diff does not show is left out" 2 null
+lwant "a path that is not in the tree gets no line" 3 null
+lwant "a path that leaves the tree gets no line, though the file outside has that line" 4 null
+lwant "an absolute path gets no line" 5 null
+lwant "a symlink in the tree gets no line" 6 null
+lwant "a path through a symlinked folder gets no line" 7 null
+lwant "a finding with no line keeps none" 8 null
+lwant "an unchanged line of the diff becomes its source line" 9 2
+lwant "an added line after a removed one becomes its source line" 10 4
+lwant "a removed line of the diff gets no line" 11 null
+lwant "an added line that looks like a file header does not change whose diff it is" 12 null
+lwant "a line of a deleted file's diff gets no line" 13 null
+lwant "an open finding's line is not the list's to change" 14 400
+lwant "line 0 is no line" 15 null
+lwant "the file's last line stays" 16 5
+lwant "a line of the description in the diff file is no source line" 17 null
+lwant "a path with a line break gets no line" 18 null
+lwant "a path with a .. part gets no line, wherever it ends" 19 null
+rok "the rest of the list is unchanged" jq -e '.list.rules_followed == true and (.list.findings | length) == 20 and all(.list.findings[]; .text == "A bug.") and .list.findings[4].path == "../outside"' "$R/result.json"
+rok "the line check leaves no file behind" test -z "$(find "$R" -maxdepth 1 \( -name '*.tsv' -o -name 'list.lines.json' \))"
+c=$(rcase); prep "$c"; R=$c/review; echo '{"findings": "x", "rules_followed": true, "not_checked": ""}' > "$c/list.json"
+rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
+rok "a list whose findings are not a list is left for the rules to refuse" jq -e '.status == "ok" and .list.findings == "x"' "$R/result.json"
+c=$(rcase); prep "$c"; R=$c/review; echo '{"findings": [1, {"ref": "new", "line": 9, "path": 7}], "rules_followed": true, "not_checked": ""}' > "$c/list.json"
+rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
+rok "an item that is not a finding does not stop the check" jq -e '.status == "ok" and .list.findings[0] == 1 and .list.findings[1].line == null' "$R/result.json"
+
 c=$(rcase); with_record "$c"; prep "$c"; R=$c/review; rrun "$c" -- shape settle
 rrc "a settle run needs no report" "$c" 0
 rnot "a settle run reads no report" grep -q "The review's report" "$c/claude.in"
