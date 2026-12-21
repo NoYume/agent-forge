@@ -22,10 +22,10 @@
 | --- | --- | --- | --- |
 | A | `feature/reviewer-eval-set` | agent-forge's eval cases, `evals/reviewer/README.md` | after CI and review |
 | B | `feature/reviewer-tally-replay` | the two scripts, their tests, the CI lines | after Daniel's sign-off (`review/`, `.github/`, root `AGENTS.md`) |
-| C | `feature/reviewer-first-tables` | the first replay rows and tables, the docs | after CI and review, once B is on `dev` |
+| C | `feature/reviewer-first-tables` | the first replay rows and tables, the docs | after CI and review, once A and B are on `dev` |
 | D | `feature/code-review-eval-set` in daniellam | daniellam's eval cases | after CI and review |
 
-Each branch starts from `origin/dev` in its own worktree under `.claude/worktrees/`. Opening each PR needs Daniel's yes.
+Each branch starts from `origin/dev` in its own worktree under `.claude/worktrees/`. Opening each PR needs Daniel's yes. PR C edits `evals/reviewer/README.md`, which PR A creates, and uses the scripts of PR B. So its branch is made, or rebased, once both are on `dev`, and until then its files are prepared in PR B's worktree and left uncommitted.
 
 ## Proposals Daniel confirms by approving this plan
 
@@ -95,7 +95,7 @@ Each branch starts from `origin/dev` in its own worktree under `.claude/worktree
 - Modify: `.github/workflows/ci.yml` (the `bash -n` list, the `shellcheck` list, one test step), `AGENTS.md` (the list of runners), `docs/claude-code-setup.md` (the line that lists what CI runs)
 
 **Interfaces:**
-- Consumes: `review/templates/agent-repo/.github/agent-gate/checks last <owner/repo> <pr> "review verdict" code-review-penguin <head sha>`, which prints `{"sha", "state"}` and exits 3 for no record. The record's fields: `rounds`, `held`, `signoff.no_review`, `notes.nits`, `notes.pre_existing`, and `findings[]` with `id`, `state` (`open`, `fixed`, `wrong`, `intentional`, `dismissed`, `overridden`), `severity`, `path`, `line`, `text`, `rounds`, `by_reply`.
+- Consumes: `review/templates/agent-repo/.github/agent-gate/checks last <owner/repo> <pr> "review verdict" code-review-penguin <head sha>`, which prints `{"sha", "state"}` and exits 3 for no record. The record's fields: `rounds`, `held`, `signoff.no_review`, `notes.nits`, `notes.pre_existing`, and `findings[]` with `id`, `state` (`open`, `fixed`, `wrong`, `intentional`, `dismissed`, `overridden`), `comment` (the thread's first comment, or null when the finding was never posted), `severity`, `path`, `line`, `text`, `rounds`, `by_reply`.
 - Produces: `review-tally <owner/repo> [--table <file>] [--cases <file>] [--limit N]`, Markdown on stdout. `--limit` defaults to 100.
 
 The table:
@@ -104,15 +104,16 @@ The table:
 | PR | finding | severity | where | outcome | rounds | text | yours |
 ```
 
-- One row per entry of `findings`. `text` is its first 120 characters. A reviewed PR with none gets one row with `-` for the finding and `clean` as the outcome, or `signed off, no review` when `signoff.no_review` is true.
-- Outcome by state: `fixed` → `fixed` (`fixed, by reply` when `by_reply`), `wrong` → `wrong`, `intentional` → `intentional`, `dismissed` → `dismissed by the author`, `open` → `didn't matter`, `overridden` → empty.
+- One row per entry of `findings` whose `comment` is not null, which is a finding the author was shown in a thread. `text` is its first 120 characters. A finding with a null `comment` gets no row and is counted in the totals as never posted. A reviewed PR with no row gets one row with `-` for the finding and `clean` as the outcome, or `signed off, no review` when `signoff.no_review` is true.
+- Outcome by state: `fixed` → `fixed` (`fixed, by reply` when `by_reply`), `wrong` → `wrong`, `intentional` → `intentional`, `dismissed` → `dismissed by the author`, `open` → `didn't matter`, `overridden` → empty. `overridden` is what the record calls an Important finding that was open when Daniel signed the PR off, so the empty outcome is his to fill.
 - Under the table: one totals line, then `No record: #a, #b` when any, then `Candidates for the eval: #c, #d`, the merged PRs titled `fix(` among the newly listed.
-- The totals line counts: PRs listed; findings per outcome; PRs at 0, 1, 2 and 3 or more rounds; PRs held (`held` true); findings withdrawn on a reply (`wrong`, `intentional`, `fixed, by reply`) and dismissed, each with how many have `agree` in his column; PRs signed off with no review; Nits and Pre-existing notes; reverts (merged PRs titled `Revert` or `revert`); later fixes (the bug cases in the `--cases` file, a number with no PR named, or `not counted` without the option).
+- The totals line counts: PRs listed; findings per outcome; PRs at 0, 1, 2 and 3 or more rounds; PRs held (`held` true); findings withdrawn on a reply (`wrong`, `intentional`, `fixed, by reply`) and dismissed, each with how many have `agree` in his column; PRs signed off with no review; findings never posted; Nits and Pre-existing notes; reverts (merged PRs titled `Revert` or `revert`); later fixes (the bug cases in the `--cases` file, a number with no PR named, or `not counted` without the option).
 - With `--table`, every line of the file that starts `| #` is printed first, unchanged, and a PR named in one is not asked for again. The totals are counted over all rows.
 
 - [ ] **Step 1: Write the failing tests** in `run-tally.sh`, with `gh` stubbed as in `review/tests/signoff-cases/bin/gh`:
   - one PR whose record holds a finding in each of the six states gives the six outcomes above;
   - a clean PR and a PR signed off with no review each give their one row;
+  - a finding with a null `comment` gives no row and adds one to "never posted", and a PR whose only finding is such a one gets the `clean` row;
   - a PR with no record is named in `No record:` and has no row;
   - a record with no `rounds`, `held` or `notes` gives a row with `0` rounds and no error;
   - a text with `|`, a newline and a code fence stays in one cell;
@@ -204,7 +205,7 @@ Run from PR B's worktree until B is on `dev`. The rows land on `feature/reviewer
   - `docs/claude-code-setup.md`: a short section on the eval, the tally and the replay table, with the three commands.
   - The reviewer's design: in "The second call's replay", the rows are captured locally; in "The tally", `--classify` is not built and why; one line each, pointing to the 4a design.
   - The proofs: take "The second baseline run of the eval" out of "Not tested" and add the two runs' summaries as `show` printed them.
-- [ ] **Step 4: Commit** `chore(eval): add the first review tallies` and `doc(review): describe the eval, the tally and the replay table`. With his yes, open PR C once B is on `dev`.
+- [ ] **Step 4: Commit** `chore(eval): add the first review tallies` and `doc(review): describe the eval, the tally and the replay table`. With his yes, open PR C once A and B are on `dev`.
 - [ ] **Step 5.** Give Daniel the three tables to fill: `evals/reviewer/replay.md` and the two tallies. His answers go in with a later commit, `chore(eval): record the owner's answers`.
 
 ## Not in this plan
