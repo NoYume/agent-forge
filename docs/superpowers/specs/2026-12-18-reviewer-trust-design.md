@@ -147,7 +147,8 @@ The model runs for every PR whose branch is in this repo, whoever its author is,
 
 1. A script gathers the PR's facts: files with content hashes, the description, the review's last record, and the replies in its open threads. It holds no model token.
 2. `/code-review` reads the PR's code and returns its report. It runs on the `claude` CLI at the pinned version, which the job downloads and checks against the release's published checksum. The action's base action bundles an older version and is not used. When the CLI exits with an error inside the job's time limit, the job runs it once more. Its tools are `Read`, `Grep`, `Glob` and `Bash`, with no allow rule, no network tool and `--permission-prompts none`. A hook admits one `Bash` command, `git show <default branch's commit>:REVIEW.md`, which is how the review reads its rules, and refuses every other. [The proofs](2026-12-18-reviewer-trust-proofs.md) list the exact flags and the settings that break this.
-3. A second model call, with no tools, turns that report and the open findings into one list that matches a JSON schema. Each finding has an id, a severity, a path and line, the text, and a state. The first proof showed `/code-review` does not return its findings in a schema, and that its report's shape changes with the diff, so this call always does the shaping.
+3. A second model call, with no tools, turns that report and the open findings into one list that matches a JSON schema. Each finding has an id, a severity, a path and line, the text, and a state. The first proof showed `/code-review` does not return its findings in a schema, and that its report's shape changes with the diff, so this call always does the shaping. The list also says whether the report read and followed the root `REVIEW.md`, in a field `rules_followed`. A pattern over the report's text did that at first and gave two false reds on the first night, because `/code-review` words the sentence itself and also writes about `REVIEW.md` files in folders.
+4. A script checks each new finding's line against its file in the PR's copy. The reviewer sometimes gives the line of the diff file it read, as in `src/ok.sh:87` for a 5-line file. Such a line becomes the source line it shows, when it is an added or unchanged line in that file's part of the diff. Any other line the file does not have is dropped, and the finding is then posted on its file. A path that is absolute, has a `..` part or meets a symlink gets no line.
 
 Job 1 reads the PR's code as data. These rules hold it to that:
 
@@ -160,10 +161,10 @@ Job 1 reads the PR's code as data. These rules hold it to that:
 
 **Job 2, `review`** (environment `agent-verdict`, runs even when job 1 failed):
 
-4. A script checks the list against the schema and its size limits. It treats every string as untrusted text.
-5. The script checks the text before any of it is posted. It refuses the whole list, and the verdict is red, when the text contains the model token or a string shaped like a credential. It removes images and raw HTML, and it keeps an `@` from notifying anyone.
-6. The script confirms the PR's head is still the commit job 1 read. If the head moved, it writes no green verdict and leaves the decision to the newer run.
-7. It posts as the app, updates the record, and writes the verdict.
+5. A script checks the list against the schema and its size limits. It treats every string as untrusted text.
+6. The script checks the text before any of it is posted. It refuses the whole list, and the verdict is red, when the text contains the model token or a string shaped like a credential. It removes images and raw HTML, and it keeps an `@` from notifying anyone.
+7. The script confirms the PR's head is still the commit job 1 read. If the head moved, it writes no green verdict and leaves the decision to the newer run.
+8. It posts as the app, updates the record, and writes the verdict.
 
 The split into scripts around one model step is the gate's, and is decided: it keeps every rule testable offline.
 
@@ -184,7 +185,7 @@ Green needs both of these on the head commit, or Daniel's sign-off in their plac
 Red in every other case. The check and the summary name which case it is, so a failed run never reads like a finding:
 
 - the model step failed twice, or it timed out;
-- the run's log doesn't show that the review read `REVIEW.md`, when the default branch has one;
+- the review did not follow `REVIEW.md`, when the default branch has one: the run's log doesn't show the read, the report doesn't name the file beside its commit, or the second call says the report did not follow it;
 - the list failed the schema, or its text was refused;
 - a newer push replaced this run;
 - the PR is a draft;
@@ -199,22 +200,23 @@ The author agent reruns a review that errored once, and adds `needs-review` if i
 
 - The record stores each file's content hash at review time, as the gate's sign-off record does.
 - A push that changes no file's content costs no model call. The verdict carries over to the new head.
-- Every review reads the whole PR. The first proof showed that naming files does not narrow `/code-review`. Handing a later review a narrower diff might, and was not tried.
+- Every review reads the whole PR. The first proof showed that naming files does not narrow `/code-review`. Handing a later review a narrower diff might, and was not tried. Daniel decided on 2026-12-20 that later rounds review a narrower diff. Plan 4 designs it, because it changes what the model reads and needs its own proof runs.
 - In every review the second call settles the open findings against the new code.
 - A closed finding stays closed. When a later review finds the problem of a finding marked fixed in the code again, the second call raises it as a new finding, with its own thread and its own rounds. Daniel decided this on 2026-12-20. A finding that was withdrawn, closed on the author's reason or signed off is not raised again, even when the report repeats it.
 - A reply with no push gets a smaller run. When the author reruns the review and no file changed, `/code-review` doesn't run again. The second call alone reads the open findings and their new replies, and it can raise nothing new.
 
 ### Disputes
 
-Daniel decided the reviewer settles them, and that a finding still disputed after two rounds reaches him only when it is a serious one. The second half follows pstack's triage, where the author dismisses a finding with a concrete disproof and asks its person only about security, data or high-severity findings.
+Daniel decided the reviewer settles them, and that a finding still disputed after three rounds reaches him only when it is a serious one. He first set the count at two. On 2026-12-20 he changed it to three, the count Anthropic's reviewer uses. The second half follows pstack's triage, where the author dismisses a finding with a concrete disproof and asks its person only about security, data or high-severity findings.
 
 1. The author agent fixes an Important finding, or replies in its thread with a concrete reason and reruns the review (`gh run rerun`).
-2. The next run reads the code and the reply. It marks the finding fixed, withdraws it as wrong or as intentional, or keeps it open. It posts at most one reply in a thread per run. A reply counts only when the PR's author or an account with write access wrote it. A reply that only promises a later fix, or disagrees with no reason that can be checked, is not an answer.
+2. The next run reads the code and the reply. It marks the finding fixed, withdraws it as wrong or as intentional, or keeps it open. A run that only settles replies can mark a finding fixed too, when the code it was given already shows the fix: the record says `fixed`, not `wrong`, so the tally counts a real finding as one. It posts at most one reply in a thread per run. A reply counts only when the PR's author or an account with write access wrote it. A reply that only promises a later fix, or disagrees with no reason that can be checked, is not an answer.
 3. The review resolves its own thread once it has marked the finding fixed, withdrawn, dismissed or overridden. Daniel decided this. The verdict job does it with the workflow's own token, which needs `contents: write` on that job: the third proof showed GitHub refuses the app, and refuses a workflow token that has `pull-requests: write` alone. The job runs only the default branch's scripts and no model. The author agent resolves nothing. Resolving a thread clears nothing in the verdict, which reads the record, and it is what lets the PR past the rule on `dev` that every thread be resolved. A run whose token GitHub made read-only can't resolve a thread, and a run started by Dependabot may be one: that case is not tested. The verdict job then names the threads it left open in its summary, and they stay open until Daniel resolves them.
-4. A finding the reviewer keeps open through two such rounds goes one of two ways.
+4. A finding the reviewer keeps open through three such rounds goes one of two ways.
    - **It reaches Daniel** when it is about security or data loss, or sits in a path the gate's fixed rules flag. The PR gets `needs-review`. The summary states the finding and the author's reason in one sentence each, so he can decide from it.
    - **Any other finding is closed on the author's reason.** The record marks it dismissed by the author, the review resolves its thread, and it stops blocking. The summary and the tally keep the finding, the reviewer's reason for keeping it and the author's reason for dismissing it.
    - **A finding nobody answered stays open.** With no reply in its thread there is no reason to close it on. After a third round with still no reply, the PR gets `needs-review` in either mode, and the summary says nobody answered.
+5. A PR whose review is still red after three rounds reaches Daniel, whatever its findings. The record counts the rounds of the PR as a whole. The first review is not a round. Each later run that reviews changed code or settles replies, and still leaves an Important finding open, is one. At three the PR gets `needs-review` in either mode and the summary says the owner decides it. A green verdict or his sign-off sets the count back to zero, so a later red review starts at one.
 
 Each Important finding carries a category so the script can tell the two apart: `security`, `data loss` or `other`. `/code-review` already marks security findings. The second call assigns the rest, and a finding with no category counts as serious.
 
@@ -222,7 +224,7 @@ A round counts only when the code or the thread changed since the last run. That
 
 **Observe first.** Other teams' practice is split on a reviewer that settles its own disputes, and no source reports this exact rule (see "What the research supports"). So the rule starts in an observe mode, set by a repo variable `AGENT_REVIEW_MODE` that only Daniel changes.
 
-- In `observe`, a finding the reviewer withdraws on the author's reply holds the PR with `needs-review`. So does a finding closed on the author's reason after two rounds. The summary shows the finding, the reply and the reviewer's reason. A finding fixed in code doesn't hold it.
+- In `observe`, a finding the reviewer withdraws on the author's reply holds the PR with `needs-review`. So does a finding closed on the author's reason after three rounds, and one the reviewer marks fixed in a run that only settled replies, where no new code was reviewed. The summary shows the finding, the reply and the reviewer's reason. A finding fixed in code that a review read doesn't hold it.
 - In `enforce`, both stop blocking, as steps 2 to 4 say.
 - He switches to `enforce` when the tally shows withdrawals and dismissals he agrees with. A missing variable means `observe`.
 
@@ -230,6 +232,8 @@ A round counts only when the code or the thread changed since the last run. That
 
 - The review learns of a sign-off from the gate's record, written by the app, and only when that record is for the current head. It doesn't read the label or the label's event, which a queued run can lose.
 - When the gate finishes with a sign-off standing and the `review verdict` is red, the gate reruns the review's newest run. That run makes no model call. It marks the covered findings as overridden, replies in their threads, resolves them and turns the verdict green. Where no review had run, the summary and the record say "signed off by the owner with no review".
+- A sign-off also clears the findings that waited for him: one the review held in `observe`, or one that ran out of rounds, is no longer listed as waiting. When the review is green and still lists such findings right after he signs, the gate reruns it so the summary stops saying so. Once the gate drops the sign-off, they are listed as waiting again.
+- The gate reruns nothing when a rerun could not change the verdict: for a draft's review, for a review that already counts the sign-off and found something after it, and when the newest run started for another commit. In the last case its log says to push or reopen the PR.
 - The run skips the model only when he signed the head it is looking at. The gate keeps a sign-off through some pushes, and its record then looks the same as a fresh one, so the review reads the gate's states on the head: one of them must be the sign-off itself, with no state without a sign-off after it. A sign-off the gate only kept gets a review of the new code, and what he signed stays covered.
 - A finding posted after he signed blocks again, including one from a review that runs after a sign-off given without one. So does everything the sign-off covered once the gate drops it: the gate reruns the review then too, whenever the review's green rests on a sign-off the gate no longer shows.
 - A rerun is what turns the required job check green, because a run started any other way reports on another commit. It runs the workflow file and the scripts of the run's first attempt, so after `main` moves, an open PR keeps the older review until its next push.
@@ -270,7 +274,7 @@ A round counts only when the code or the thread changed since the last run. That
 - **CI** lints the workflow files with actionlint and zizmor. zizmor warns about `pull_request_target` wherever it appears. A config file silences that one warning for the three trusted workflows and gives the reason. Daniel approved the two tools.
 - **Pins.** The builder moves `actions/checkout` to its current release and pins every action by commit, as now. GitHub's workflow lockfiles would pin what those actions pull in too. They are left for a later change.
 - **Tests.** A case table for the review's rules covers every red reason, the carry-over, the rounds, both modes, the sign-off, the text check and the size limits. The flow test pins `review.yml`'s text as it pins `risk-gate.yml`'s. The setup test covers the environments, the token move and the rulesets.
-- **Rules and docs,** through `updating-documentation`: the review loop in `global/AGENTS.md` (reply with a concrete reason and rerun, the review resolves its own threads, two rounds, which findings then reach Daniel), the "Mine alone" list (the app, its key, the environments), `docs/claude-code-setup.md`, the root `AGENTS.md`, and `evals/reviewer/README.md`.
+- **Rules and docs,** through `updating-documentation`: the review loop in `global/AGENTS.md` (reply with a concrete reason and rerun, the review resolves its own threads, three rounds, which findings then reach Daniel), the "Mine alone" list (the app, its key, the environments), `docs/claude-code-setup.md`, the root `AGENTS.md`, and `evals/reviewer/README.md`.
 
 ## The eval
 
@@ -297,12 +301,12 @@ The research contradicted an unchecked second call: Cursor spot-checks its judge
 
 `review/review-tally <owner/repo>` lists every comment the reviewer posted on merged PRs into `dev`, in a table kept in `evals/reviewer/`, on the pattern of `review/gate-replay`.
 
-- **Outcomes:** `fixed`, `wrong`, `intentional`, `dismissed by the author` (closed on the author's reason after two rounds), `didn't matter` (still open at merge). A comment nobody answered stays `didn't matter`. The tally doesn't count it as a wrong finding, which is the reading Cursor's write-up warns about.
+- **Outcomes:** `fixed`, `wrong`, `intentional`, `dismissed by the author` (closed on the author's reason after three rounds), `didn't matter` (still open at merge). A comment nobody answered stays `didn't matter`. The tally doesn't count it as a wrong finding, which is the reading Cursor's write-up warns about.
 - **New PRs** are read from the review's records, with no model call.
 - **Older PRs,** reviewed by the old prompt, are sorted by a model when `--classify <model>` is given.
 - **An Important finding open at merge under Daniel's sign-off** is listed with its outcome empty, for him to fill.
 - **The last column is his,** for corrections. It is also the live check on the second call's `fixed`, `wrong` and `intentional` answers.
-- **The totals line** counts each outcome, the rounds per PR, the PRs that reached him through the two-round rule, the findings withdrawn on a reply or dismissed by the author and how many of each he agreed with, and the PRs signed off with no review.
+- **The totals line** counts each outcome, the rounds per PR, the PRs that reached him through the three-round rules, the findings withdrawn on a reply or dismissed by the author and how many of each he agreed with, and the PRs signed off with no review.
 - **The guardrail** is one more total: merged PRs that a later PR fixed or reverted. Anthropic uses revert and incident rates this way. A reviewer whose scores rise while this number rises is getting worse.
 
 ## Five things to prove first
@@ -332,7 +336,7 @@ All five ran on 2026-12-18 and 2026-12-19. Each item ends with its result, and [
 - The eval uses real cases only, with a tally of what happened to each comment.
 - Trusted runs with their own identity.
 - That identity is his own GitHub App, not an existing bot.
-- The reviewer settles a disputed Important finding. After two rounds, a finding about security or data loss, or in a path the gate flags, reaches him with `needs-review`. Any other is closed on the author's reason and logged.
+- The reviewer settles a disputed Important finding. After three rounds (two until 2026-12-20), a finding about security or data loss, or in a path the gate flags, reaches him with `needs-review`. Any other is closed on the author's reason and logged.
 - The model reviews every PR from a branch in the repo, whoever authored it. Only fork PRs wait for him without a review.
 - The setup exists so he reviews less: it builds trust in agent PRs through evals, the tally and lint rules, and leans on models more as they improve.
 - His sign-off also stands in for a review that didn't run.
@@ -344,6 +348,8 @@ All five ran on 2026-12-18 and 2026-12-19. Each item ends with its result, and [
 - The gate reads the `needs-review` hold, and who put `approved` on, from GitHub's list of the PR's events. Its record carries neither.
 - He keeps a model reviewer. He follows Lauren Tan's way of building trust in generated code (verification that runs the change, lint rules grown from repeat findings, evals for every rule), and decided on 2026-12-20 not to follow her in dropping review. He is the last gate, for what the other checks flag.
 - Decided on 2026-12-20, after the research check of the review workflow: the settle run has no tools for now; a review posts at most 10 Important findings; a finding nobody answers through three rounds reaches him with `needs-review`; the review gives no pass while another open PR has the same head commit; the starter `REVIEW.md` says to skip generated files and lockfiles; an interrupted model step is tried once more inside the run.
+- Decided on 2026-12-20, after the first night of reviews: a disputed finding gets three rounds, as Anthropic's reviewer gives; a PR whose review is still red after three rounds reaches him with `needs-review`, whatever its findings; later rounds review a narrower diff, which plan 4 designs; Dependabot is added after plan 4.
+- Approved on 2026-12-20 with the plan for the review's fix pass: a finding the reviewer marks fixed in a run that only settles replies is recorded as `fixed`, and holds the PR in `observe`; the second call says whether the report followed `REVIEW.md`; a finding's line is checked against its file; the gate reruns a green review that still lists findings as waiting for him after his sign-off.
 - A design or plan PR that settles a lasting decision waits for his sign-off. The gate can't tell whether he drove the session that wrote it, so the classifier's `lasting-decision` flag on such a PR stands.
 
 ## Shown to him in chat, with no objection
@@ -444,7 +450,8 @@ Building a model reviewer that gates merges is common practice, and its sharpest
 | `REVIEW.md` from the default branch | Supported | Anthropic. Copilot differs |
 | An observe period before a rule enforces | Supported | Claude Approvals, Rootly, Anthropic. Boris Cherny's advice for Approvals: "observe mode until you trust it" |
 | The reviewer settles a disputed finding | Split | For: Anthropic's Code Review, Claude Approvals, Cloudflare's coordinator. Against: Anthropic's internal practice, CodeRabbit, pstack, where the author closes a thread with a reason |
-| After two rounds, only a serious finding reaches Daniel and the author's reason closes the rest | Supported in part | pstack's triage dismisses with a concrete disproof and asks its person about security, data or high-severity findings. Anthropic's internal practice lets the author close a thread with a reason. The count of two is assumed. Stripe returns a branch to its person after the second push, Anthropic asks for a rethink after three rounds, and Peter Steinberger's review-and-fix loop runs up to five |
+| After three rounds, only a serious finding reaches Daniel and the author's reason closes the rest | Supported in part | pstack's triage dismisses with a concrete disproof and asks its person about security, data or high-severity findings. Anthropic's internal practice lets the author close a thread with a reason. The count of three is Anthropic's: "After three rounds, the reviewer asks the author to step back and reconsider the approach", and its author tool pushes at most three times for one issue. Stripe returns a branch to its person after the second push, and Peter Steinberger's review-and-fix loop runs up to five |
+| A PR still red after three rounds reaches Daniel, whatever its findings | Supported | Anthropic ("If a check is still failing after three rounds, Claude stops and brings in a human") |
 | Lasting decisions move to the gate's classifier | Assumed | No source covers it |
 | The review resolves its own threads once a finding is settled | Supported | Copilot code review, CodeRabbit, CodeAnt and Anthropic's Code Review each do. Bito leaves it to the user. Doing it with the workflow's token rests on the third proof, and no source covers that |
 | His sign-off stands in for a review that didn't run | Split | Cloudflare's override forces approval. Claude Approvals asks for more people |
@@ -458,6 +465,8 @@ Building a model reviewer that gates merges is common practice, and its sharpest
 | One more try for an interrupted model step | Supported | Anthropic's Code Review, pr-agent, gh-aw |
 | No pass while another open PR has the same head commit | Supported | `agent-approval-check`, Claude Approvals |
 | The review's proof that it read `REVIEW.md` comes from the run's log | Supported in part | Anthropic, Bugbot, Qodo and Copilot record which rules a review used, from the harness. None fails the check for it |
+| The second call, not a pattern, judges whether the report says it followed `REVIEW.md` | Assumed | No source. The proofs' eighth section shows the pattern's two false reds and the four local checks of the call |
+| A finding's line is checked against its file, and a line of the diff file is put back to its source line | Assumed | No source. GitHub refuses a comment on a line outside the diff, and the review already falls back to the file. The proofs' eighth section shows the case that led to it |
 | The gate reruns the review when the two disagree about a sign-off | Assumed | Every tool read re-evaluates from the event. mlflow, sanity, ClickHouse and others rerun another workflow's run with the workflow's token, none on a `pull_request_target` run that reads environment secrets. The plan's first task proves it |
 | A bot's PR from a branch in the repo is reviewed like any other | Supported | GitHub's Copilot review, Ellipsis and claude-code-action admit named bots. Vercel, Qodo and Sourcery skip them and pass. None leaves them red. The plan's first task showed that a run Dependabot starts reads the environments |
 | The second call has no tools | Assumed | No source. gh-aw's detection call has three narrow tools |
