@@ -51,7 +51,15 @@ has "a review row" "$d/out" "$row_a"
 has "a settle row, with the pipe in its note shown as a slash" "$d/out" "$row_b"
 check "the first line names the model" grep -q '^Replay of the review.s second call: 2 rows, model claude-sonnet-5-5, CLI ' "$d/out"
 check "the CLI ran once for its version and once for each row" test "$(calls)" = 3
-check "the second call got the row's report" grep -q 'a is wrong' "$d/claude.in"
+# The stub keeps the last call's input, so the report is checked on a run of the review row alone,
+# with a word that is in the report and nowhere else.
+setup report
+rm -rf "$d/rows/b-settle"
+printf 'Only the report says pelican.\n' >>"$d/rows/a-review/report.txt"
+run -- --rows "$d/rows"
+want_rc "a replay of the review row alone" 0
+check "the second call got the row's report" grep -q 'Only the report says pelican' "$d/claude.in"
+setup two
 run -- --rows "$d/rows" --model claude-opus-5-5
 check "--model reaches the first line" grep -q ', model claude-opus-5-5, CLI ' "$d/out"
 check "and the call" grep -qx 'arg claude-opus-5-5' "$d/claude.args"
@@ -70,6 +78,29 @@ want_rc "a second run with --table" 0
 has "the owner's answer is carried" "$t" "| a-review | review | A report with one finding still open | f1 fixed, f2 open | 1 important, 2 nit | true | agree |"
 has "a row the saved table lacks has an empty cell" "$t" "| c-new | settle | Replies only / no report | f1 fixed, f2 open | 1 important, 2 nit | true |  |"
 has "a row he left empty stays empty" "$t" "$row_b"
+# A row he ended without its closing pipe still carries his answer.
+sed "s/^\(| b-settle .*\)|  |\$/\1| no: f2 was fixed/" "$t" >"$t.new" && mv "$t.new" "$t"
+check "the edit left the row open-ended" grep -q '| true | no: f2 was fixed$' "$t"
+run -- --rows "$d/rows" --table "$t"
+has "an answer in a row with no closing pipe is carried" "$t" "| b-settle | settle | Replies only / no report | f1 fixed, f2 open | 1 important, 2 nit | true | no: f2 was fixed |"
+# When the call answers differently, his answer was about the old one: it is kept and marked.
+jq '.findings[0].state = "wrong"' "$cases/list.json" >"$d/list.json"
+run -- --rows "$d/rows" --table "$t"
+want_rc "a run in which the answers changed" 0
+has "an agree on an answer that changed is marked" "$t" "| a-review | review | A report with one finding still open | f1 wrong, f2 open | 1 important, 2 nit | true | answer changed; was: agree |"
+has "and so is a correction" "$t" "| b-settle | settle | Replies only / no report | f1 wrong, f2 open | 1 important, 2 nit | true | answer changed; was: no: f2 was fixed |"
+has "an empty cell stays empty" "$t" "| c-new | settle | Replies only / no report | f1 wrong, f2 open | 1 important, 2 nit | true |  |"
+run -- --rows "$d/rows" --table "$t"
+has "a second run with the same answers marks nothing twice" "$t" "| a-review | review | A report with one finding still open | f1 wrong, f2 open | 1 important, 2 nit | true | answer changed; was: agree |"
+cp "$cases/list.json" "$d/list.json"
+run -- --rows "$d/rows" --table "$t"
+sed "s/^\(| a-review .*\)| answer changed; was: agree |\$/\1| agree |/" "$t" >"$t.new" && mv "$t.new" "$t"
+# A failed call is no new answer: the cell is carried as it is.
+rm -f "$d/claude.calls"   # the stub counts calls from the start of the folder
+run STUB_CLAUDE=ok,exit1,exit1,ok -- --rows "$d/rows" --table "$t"
+check "a row whose call failed keeps his answer unmarked" grep -q '^| a-review | review | A report with one finding still open | error: .* | agree |$' "$t"
+run -- --rows "$d/rows" --table "$t"
+has "and so does the run after it" "$t" "| a-review | review | A report with one finding still open | f1 fixed, f2 open | 1 important, 2 nit | true | agree |"
 cp "$t" "$d/before.md"
 run STUB_CLAUDE=ok,exit1 -- --rows "$d/rows" --table "$t"
 want_rc "a run in which every call fails" 1
@@ -144,6 +175,7 @@ capcase() {
   sha=$(git -C "$d/checkout" -c user.name=t -c user.email=t@example.com commit-tree "$tree" -m rules)
   git -C "$d/checkout" update-ref refs/remotes/origin/main "$sha"
   git -C "$d/checkout" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+  git -C "$d/checkout" remote add origin "${2:-https://github.com/o/r.git}"
   printf '%s' "$sha" >"$d/rules-sha"
   rm -f "$d/list.json"
 }
@@ -170,6 +202,22 @@ cap o/r 7 pr-7-review --about 'again' --rows "$d/rows"
 want_rc "--capture onto a name that exists" 1
 check "changes nothing" test "$(cat "$r/about")" = 'A plain PR / with a pipe'
 check "and calls no model" test "$(calls)" = 1
+
+# --capture runs only from a clone of the PR's repo: the review takes REVIEW.md from the clone.
+capcase otherclone https://github.com/o/another.git
+cap o/r 7 wrong-clone --about 'x' --rows "$d/rows"
+want_rc "--capture from a clone of another repo" 1
+check "says which repo the folder is" grep -q 'o/another' "$d/err"
+check "reads nothing from GitHub" test ! -s "$d/log"
+check "and calls no model" test "$(calls)" = 0
+check "and makes no row" test ! -e "$d/rows/wrong-clone"
+capcase noclone
+git -C "$d/checkout" remote remove origin
+cap o/r 7 no-clone --about 'x' --rows "$d/rows"
+want_rc "--capture from a folder with no origin" 1
+capcase sshclone git@github.com:O/R.git
+cap o/r 7 ssh-clone --about 'x' --rows "$d/rows"
+want_rc "--capture from a clone over ssh, whatever the case of the name" 0
 
 capcase settle
 cap o/r 7 pr-7-settle --about 'Replies only' --settle --rows "$d/rows"

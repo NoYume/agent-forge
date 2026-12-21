@@ -8,7 +8,9 @@
 #
 #   --model <model>  the model for the call (default claude-sonnet-5-5)
 #   --table <file>   the saved table. The owner's column is carried over by row name, and the script
-#                    writes the file itself. Without the option the table goes to stdout.
+#                    writes the file itself. An answer of his on a row whose answer has changed is
+#                    kept and marked "answer changed; was: ...". Without the option the table goes
+#                    to stdout.
 #   --rows <dir>     where the rows are (default evals/reviewer/replay, beside review/)
 #   --capture        makes the row <name> from an open PR: it reads the PR and runs /code-review on
 #                    it on this machine, as the reading job does, and keeps what the second call
@@ -46,7 +48,7 @@ while (( $# )); do
     --about) [[ $# -ge 2 ]] || die "--about needs a text"; about=$2; have_about=1; shift ;;
     --settle) plan=settle ;;
     --level) [[ $# -ge 2 ]] || die "--level needs a level"; level=$2; shift ;;
-    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
     -*) die "unknown option: $1" ;;
     *) rest+=("$1") ;;
   esac
@@ -83,6 +85,13 @@ if [[ $mode == capture ]]; then
   [[ -d $rows ]] || die "no rows folder at $rows"
   [[ ! -e $rows/$name && ! -L $rows/$name ]] || die "the row $name already exists"
   command -v gh >/dev/null || die "gh is not installed"
+  # The review takes REVIEW.md from this folder's origin/HEAD, so the folder has to be a clone of
+  # the PR's repo. In any other clone the row would hold a review under another repo's rules.
+  origin=$(git remote get-url origin 2>/dev/null) || die "run --capture from a clone of $repo: this folder has no origin"
+  origin=${origin%/}; origin=${origin%.git}
+  origin=$(printf '%s' "$origin" | sed -E 's#^.*[:/]([^/:]+/[^/]+)$#\1#' | tr '[:upper:]' '[:lower:]')
+  [[ $origin == "$(printf '%s' "$repo" | tr '[:upper:]' '[:lower:]')" ]] \
+    || die "run --capture from a clone of $repo: this folder is a clone of $origin"
 
   gh api "repos/$repo/pulls/$pr" >"$tmp/pr.json" 2>"$tmp/err" || die "can't read PR #$pr of $repo: $(head -n 1 "$tmp/err")"
   head=$(jq -r '.head.sha // empty' "$tmp/pr.json" 2>/dev/null) || head=''
@@ -143,14 +152,20 @@ done
 
 version=$("$exe" --version </dev/null 2>/dev/null | head -n 1 | cell | cut -c1-40) || version=unknown
 
-# The owner's column of a saved row: everything after the sixth cell.
-yours_of() {
+# saved_of <row>: two lines about a saved row, its three answer cells joined by tabs and the owner's
+# column, which is everything after the sixth cell. A row may end with or without its closing pipe.
+saved_of() {
   [[ -n $table && -f $table ]] || return 0
-  awk -F'|' -v want="$1" '
-    { r = $2; gsub(/^[ \t]+|[ \t]+$/, "", r) }
-    r == want && NF >= 9 {
-      y = $8; for (i = 9; i < NF; i++) y = y "|" $i
-      gsub(/^[ \t]+|[ \t]+$/, "", y); print y; exit
+  awk -v want="$1" '
+    function trim(x) { gsub(/^[ \t]+|[ \t]+$/, "", x); return x }
+    {
+      line = $0; sub(/[ \t\r]+$/, "", line); sub(/\|$/, "", line)
+      n = split(line, c, "|")
+    }
+    n >= 7 && trim(c[2]) == want {
+      y = ""
+      for (i = 8; i <= n; i++) y = y (i > 8 ? "|" : "") c[i]
+      print trim(c[5]) "\t" trim(c[6]) "\t" trim(c[7]); print trim(y); exit
     }' "$table"
 }
 
@@ -167,7 +182,9 @@ for n in "${names[@]}"; do
   cp "$path/raw.diff" "$R/raw.diff"
   [[ $plan != review ]] || cp "$path/report.txt" "$R/report.txt"
   jq -r '.head' "$path/input.json" >"$R/head"
-  yours=$(yours_of "$n")
+  saved=$(saved_of "$n")
+  was=${saved%%$'\n'*}
+  yours=''; [[ $saved != *$'\n'* ]] || yours=${saved#*$'\n'}
   if env -u GH_TOKEN -u GITHUB_TOKEN REVIEW_DIR="$R" REVIEW_MODEL="$model" REVIEW_CLAUDE="$exe" "$READ" shape "$plan" >"$tmp/shape.out" 2>"$tmp/shape.err" \
      && jq -e 'type == "object" and (.findings | type) == "array"' "$R/list.json" >/dev/null 2>&1; then
     settled=$(jq -r '[.findings[] | objects | select(.ref != "new") | "\(.ref) \(.state)"] | if length == 0 then "-" else join(", ") end' "$R/list.json" | cell)
@@ -179,6 +196,13 @@ for n in "${names[@]}"; do
     failed=$((failed + 1))
     settled="error: $(tail -n 1 "$tmp/shape.err" | cell | cut -c1-100)"
     new=- followed=-
+  fi
+  # His answer was about the answer the table showed. When the call now answers differently, the
+  # cell is kept and marked, so an old "agree" is not read as agreeing with the new answer. A failed
+  # call is no answer, on either side.
+  if [[ -n $yours && $yours != 'answer changed; was: '* && $was != error:* && $settled != error:* \
+        && $was != "$settled"$'\t'"$new"$'\t'"$followed" ]]; then
+    yours="answer changed; was: $yours"
   fi
   printf '| %s | %s | %s | %s | %s | %s | %s |\n' "$n" "$plan" "$note" "$settled" "$new" "$followed" "$yours" >>"$tmp/rows.md"
   rm -rf "$work"; work=''
