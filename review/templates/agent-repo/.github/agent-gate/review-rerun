@@ -22,6 +22,11 @@
 # It reruns the run the record names, and only a record on the head counts. A rerun reports its job
 # checks on the commit the run first ran for, so only that run can turn the head's required check
 # green. With no record of this PR on the head there is nothing to rerun: the next push starts a review.
+# A run that first ran for another commit is not rerun either.
+#
+# A rerun that can't change the verdict is not made. A draft's review stays red under any sign-off.
+# A red review whose record already holds a sign-off found something after it, and only a new
+# sign-off ("fresh") covers that.
 #
 # The two can disagree only when a sign-off is in play: the gate shows one, the gate dropped one on
 # this run ("dropped"), or the review's record passed because of one. With none in play the script
@@ -107,22 +112,24 @@ if (( rc == 0 )); then
 fi
 
 # read_review: the record on the head, as {run, cause} in $record, or null when it holds none of this PR's.
-record=null cause='' run='' waiting=false
+record=null cause='' run='' waiting=false counted=false
 read_review() {
   checks_rc read "$review_check"
-  record=null cause='' run='' waiting=false
+  record=null cause='' run='' waiting=false counted=false
   (( rc == 0 )) || return 0
   record=$(jq -cn --rawfile t "$tmp/text" --argjson pr "$pr" --arg h "$head_sha" '
     ($t | try fromjson catch null) as $r
     | if ($r | type) == "object" and $r.v == 1 and $r.pr == $pr and $r.head == $h then
         {run: $r.run, cause: $r.cause,
-         waiting: any($r.findings[]?; .held == true and .cleared != true and .state != "overridden")}
+         waiting: any($r.findings[]?; .held == true and .cleared != true and .state != "overridden"),
+         counted: ($r.signoff != null)}
       else null end') \
     || die "can't read the review's record"
   [[ $record != null ]] || return 0
   cause=$(jq -r '.cause | strings' <<<"$record")
   run=$(jq -r '.run | if type == "number" then tostring elif type == "string" then . else "" end' <<<"$record")
   waiting=$(jq -r '.waiting == true' <<<"$record")
+  counted=$(jq -r '.counted == true' <<<"$record")
 }
 signed_off() { [[ $cause == signed-off || $cause == signed-off-no-review ]]; }
 
@@ -153,7 +160,13 @@ if [[ $record == null ]]; then
 fi
 
 why=''
-if [[ $signed == true && $green == false ]]; then
+if [[ $signed == true && $green == false && $cause == draft ]]; then
+  echo "review-rerun: the gate shows the owner's sign-off, but a rerun would not change a draft's review, so nothing is rerun"
+  exit 0
+elif [[ $gate == stands && $green == false && $cause == open-findings && $counted == true ]]; then
+  echo "review-rerun: the review already counts the sign-off and found something after it, so nothing is rerun"
+  exit 0
+elif [[ $signed == true && $green == false ]]; then
   why="the gate shows the owner's sign-off and the review is red"
 elif [[ $signed == false && $green == true ]] && signed_off; then
   why="the review is green on a sign-off the gate no longer shows"
@@ -180,5 +193,9 @@ while true; do
   [[ $(jq -r '.status | strings' "$tmp/run.json") != completed ]] || break
   still_waiting || exit 0
 done
+if [[ $(jq -r '.head_sha | strings' "$tmp/run.json") != "$head_sha" ]]; then
+  echo "review-rerun: $why, but run $run started for another commit, so nothing is rerun. Push, or reopen the PR, to start a review for this one." >&2
+  exit 0
+fi
 GH_TOKEN=$REVIEW_RERUN_TOKEN gh api -X POST "repos/$repo/actions/runs/$run/rerun" >/dev/null 2>"$tmp/err" || refused rerun
 echo "review-rerun: reran run $run of the review: $why"

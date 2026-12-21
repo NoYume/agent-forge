@@ -895,6 +895,26 @@ rerun_is "a signed-off finding is not waiting" "$c" 0
 c=$(ucase fresh success "$(waiting '{"held": false}')"); urun "$c"
 rerun_is "a closed finding that never waited is not waiting" "$c" 0
 
+# A rerun that can't change the verdict is not made: a draft stays red under any sign-off, and a
+# review that already counted the sign-off found something after it.
+counted() { rec fail open-findings | jq -c '.signoff = {head: "aaa111", covers: ["f1"], no_review: false}'; }
+for g in stands fresh; do
+  c=$(ucase "$g" failure "$(rec fail draft)"); urun "$c"
+  rerun_is "a signed-off draft is not rerun ($g)" "$c" 0
+  uok "a draft is named ($g)" grep -q "a rerun would not change a draft's review" "$c/out"
+done
+c=$(ucase stands failure "$(counted)"); urun "$c"
+rerun_is "a sign-off the review already counted is not rerun" "$c" 0
+uok "that is said" grep -q 'the review already counts the sign-off' "$c/out"
+c=$(ucase fresh failure "$(counted)"); urun "$c"
+rerun_is "a fresh sign-off over that record is rerun" "$c" 1
+c=$(ucase stands failure "$(counted | jq -c '.cause = "model-failed"')"); urun "$c"
+rerun_is "a review that did not run is rerun under a sign-off that stands" "$c" 1
+# A rerun reports its job checks on the commit the run first ran for.
+c=$(ucase stands failure "$(rec fail open-findings)"); echo ffff999 > "$c/run-head"; urun "$c"
+rerun_is "a run that started for another commit is not rerun" "$c" 0
+uok "the other commit is said" grep -q 'run 70 started for another commit, so nothing is rerun. Push, or reopen the PR, to start a review for this one.' "$c/err"
+
 # The gate's state counts only for this PR, this base and this head, as the review reads it.
 for other in '.pr = 8' '.head = "ffff999"' '.base = "main"' '.v = 1'; do
   c=$(gcase); { v_run 50 success "$gname" "$(gate_state 7 abc123 stands | jq -c "$other")"; v_run 60 failure "$rname" "$(rec fail open-findings)"; } | on_commit "$c" abc123
