@@ -11,6 +11,10 @@
 #   - the gate shows a sign-off for the head and the review's verdict is red. The rerun turns it green.
 #   - the review's verdict is green because of a sign-off (the cause signed-off or signed-off-no-review)
 #     and the gate shows none for the head any more. The rerun makes the findings block again.
+# Two more reruns change no verdict. A green review can list findings as waiting for the owner, ones
+# it closed without a fix. When the owner signs off on this gate run ("fresh"), the rerun takes them
+# off that list. And when the gate no longer shows a sign-off that took findings off that list, the
+# rerun puts them back, whatever the review's cause is.
 # The gate's state counts as the review counts it (review-gather): it must name this PR, this base and
 # this head, and its signoff must be "fresh" or "stands". The review's verdict is the conclusion of the
 # app's newest "review verdict" check on the head. Its cause and the id of its run come from the record
@@ -19,6 +23,12 @@
 # It reruns the run the record names, and only a record on the head counts. A rerun reports its job
 # checks on the commit the run first ran for, so only that run can turn the head's required check
 # green. With no record of this PR on the head there is nothing to rerun: the next push starts a review.
+# A run that first ran for another commit is not rerun either.
+#
+# A rerun that can't change the verdict is not made. A draft's review stays red under any sign-off.
+# A red review whose record already holds a sign-off found something after it, and only a new
+# sign-off covers that: one given on this gate run ("fresh"), or one given on this head earlier that
+# the record does not hold yet, because its rerun was missed.
 #
 # The two can disagree only when a sign-off is in play: the gate shows one, the gate dropped one on
 # this run ("dropped"), or the review's record passed because of one. With none in play the script
@@ -90,7 +100,7 @@ still_waiting() {
 # The gate's sign-off, from the state its verdict check holds on the head. "involved" says a sign-off
 # is in play at the gate: it shows one, or it dropped one on this run.
 verdict=$(jq -rn -L "$dir" --arg b "$base" --arg d "$default" 'include "common"; verdict_name($b; $d)') || die "can't name the gate's verdict check"
-signed=false involved=false
+signed=false involved=false gate=''
 checks_rc read "$verdict"
 if (( rc == 0 )); then
   gate=$(jq -rn --rawfile t "$tmp/text" --argjson pr "$pr" --arg b "$base" --arg h "$head_sha" '
@@ -104,25 +114,45 @@ if (( rc == 0 )); then
 fi
 
 # read_review: the record on the head, as {run, cause} in $record, or null when it holds none of this PR's.
-record=null cause='' run=''
+record=null cause='' run='' waiting=false cleared=false counted=false counted_here=false
 read_review() {
   checks_rc read "$review_check"
-  record=null cause='' run=''
+  record=null cause='' run='' waiting=false cleared=false counted=false counted_here=false
   (( rc == 0 )) || return 0
   record=$(jq -cn --rawfile t "$tmp/text" --argjson pr "$pr" --arg h "$head_sha" '
     ($t | try fromjson catch null) as $r
-    | if ($r | type) == "object" and $r.v == 1 and $r.pr == $pr and $r.head == $h then {run: $r.run, cause: $r.cause} else null end') \
+    | if ($r | type) == "object" and $r.v == 1 and $r.pr == $pr and $r.head == $h then
+        {run: $r.run, cause: $r.cause,
+         waiting: any($r.findings[]?; .held == true and .cleared != true and .state != "overridden"),
+         cleared: any($r.findings[]?; .cleared == true),
+         counted: ($r.signoff != null), counted_here: (($r.signoff.head? // null) == $h)}
+      else null end') \
     || die "can't read the review's record"
   [[ $record != null ]] || return 0
   cause=$(jq -r '.cause | strings' <<<"$record")
   run=$(jq -r '.run | if type == "number" then tostring elif type == "string" then . else "" end' <<<"$record")
+  waiting=$(jq -r '.waiting == true' <<<"$record")
+  cleared=$(jq -r '.cleared == true' <<<"$record")
+  counted=$(jq -r '.counted == true' <<<"$record")
+  counted_here=$(jq -r '.counted_here == true' <<<"$record")
+}
+# signed_here: whether the owner signed this head off. The gate keeps a sign-off through some pushes,
+# and its state then reads "stands", as it does on the runs after a sign-off given here. One given
+# here is among the gate's states on the head, with no state without a sign-off after it.
+signed_here() {
+  "$dir/checks" texts "$repo" "$head_sha" "$verdict" "$GATE_APP_SLUG" >"$tmp/gate-texts.json" 2>"$tmp/err" \
+    || die "can't read the gate's states on $head_sha: $(head -n 1 "$tmp/err" | sed 's/^checks: //')"
+  jq -e --argjson pr "$pr" --arg b "$base" --arg h "$head_sha" '
+    [.[] | strings | (try fromjson catch null) | objects | select(.v == 2 and .pr == $pr and .base == $b and .head == $h) | .signoff] as $mine
+    | ($mine | map(. == "fresh" or . == "stands") | index(false) // length) as $k
+    | any($mine[:$k][]; . == "fresh")' "$tmp/gate-texts.json" >/dev/null 2>&1
 }
 signed_off() { [[ $cause == signed-off || $cause == signed-off-no-review ]]; }
 
 # Nothing can be out of step unless a sign-off is in play: at the gate, or in the review's last record.
 # Every push starts a review that runs for minutes, so the wait below is kept for the runs that need it.
 read_review
-signed_off && involved=true
+if signed_off || [[ $cleared == true ]]; then involved=true; fi
 if [[ $involved == false ]]; then
   echo "review-rerun: the review and the gate agree about the sign-off, so nothing is rerun"
   exit 0
@@ -146,10 +176,26 @@ if [[ $record == null ]]; then
 fi
 
 why=''
-if [[ $signed == true && $green == false ]]; then
+if [[ $signed == true && $green == false && $cause == draft ]]; then
+  echo "review-rerun: the gate shows the owner's sign-off, but a rerun would not change a draft's review, so nothing is rerun"
+  exit 0
+elif [[ $gate == stands && $green == false && $cause == open-findings && $counted == true ]]; then
+  # The record's sign-off may be one the gate kept from an earlier head. A sign-off given on this
+  # head since then, whose rerun was missed, still has to reach the review.
+  if [[ $counted_here == false ]] && signed_here; then
+    why="the owner signed this commit off and the review has not counted it"
+  else
+    echo "review-rerun: the review already counts the sign-off and found something after it, so nothing is rerun"
+    exit 0
+  fi
+elif [[ $signed == true && $green == false ]]; then
   why="the gate shows the owner's sign-off and the review is red"
 elif [[ $signed == false && $green == true ]] && signed_off; then
   why="the review is green on a sign-off the gate no longer shows"
+elif [[ $signed == false && $green == true && $cleared == true ]]; then
+  why="the review still clears findings on a sign-off the gate no longer shows"
+elif [[ $gate == fresh && $green == true && $waiting == true ]]; then
+  why="the owner signed off and the review still lists findings as waiting for the owner"
 fi
 if [[ -z $why ]]; then
   echo "review-rerun: the review and the gate agree about the sign-off, so nothing is rerun"
@@ -171,5 +217,9 @@ while true; do
   [[ $(jq -r '.status | strings' "$tmp/run.json") != completed ]] || break
   still_waiting || exit 0
 done
+if [[ $(jq -r '.head_sha | strings' "$tmp/run.json") != "$head_sha" ]]; then
+  echo "review-rerun: $why, but run $run started for another commit, so nothing is rerun. Push, or reopen the PR, to start a review for this one." >&2
+  exit 0
+fi
 GH_TOKEN=$REVIEW_RERUN_TOKEN gh api -X POST "repos/$repo/actions/runs/$run/rerun" >/dev/null 2>"$tmp/err" || refused rerun
 echo "review-rerun: reran run $run of the review: $why"

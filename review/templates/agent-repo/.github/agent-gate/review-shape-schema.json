@@ -1,4 +1,4 @@
-{"type": "object", "additionalProperties": false, "required": ["findings", "not_checked"],
+{"type": "object", "additionalProperties": false, "required": ["findings", "rules_followed", "not_checked"],
  "properties": {
    "findings": {"type": "array", "maxItems": 100, "items": {"type": "object", "additionalProperties": false,
      "required": ["ref", "severity", "category", "path", "line", "text", "state", "reply"],
@@ -11,4 +11,5 @@
        "text": {"type": "string", "maxLength": 1000},
        "state": {"type": "string", "enum": ["open", "fixed", "wrong", "intentional"]},
        "reply": {"type": "string", "maxLength": 500}}}},
+   "rules_followed": {"type": ["boolean", "null"]},
    "not_checked": {"type": "string", "maxLength": 600}}}

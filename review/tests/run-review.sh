@@ -516,7 +516,7 @@ rok "the prompt leaves out every other closed finding" grep -q -F 'Leave out eve
 rnot "the prompt no longer leaves out a fixed finding that came back" grep -q -F 'Do not raise a closed finding again' "$c/claude.in"
 rrun "$c" -- result success success
 rrc "result after two good steps" "$c" 0
-rok "the result is the object the rules read" jq -e '. == {status: "ok", read_head: "abc123", report_ok: true, list: {findings: [], not_checked: "", call: 2}}' "$R/result.json"
+rok "the result is the object the rules read" jq -e '. == {status: "ok", read_head: "abc123", report_ok: true, list: {findings: [], not_checked: "", rules_followed: true, call: 2}}' "$R/result.json"
 rok "the rules accept that result" bash -c "PATH='$here/review-cases/bin':\$PATH STUB_DIR='$c' GH_TOKEN=x GATE_APP_SLUG=$bot '$rgather' o/r 7 > '$c/facts.json' && '$rules' outcome '$c/facts.json' '$R/result.json' | jq -e '.cause == \"open-findings\"'"
 
 c=$(rcase); prep "$c"; R=$c/review; rrun "$c" -- review medium; rrun "$c" STUB_CLAUDE=tool -- shape review
@@ -556,38 +556,101 @@ for m in norules ruleserror; do
   c=$(rcase); prep "$c"; R=$c/review; rrun "$c" STUB_CLAUDE=$m -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
   rok "the log must show the rules were read ($m)" jq -e '.status == "ok" and .report_ok == false' "$R/result.json"
 done
+# Whether the report followed the rules is the second call's answer, in the list's rules_followed.
+# The script still checks the three things it can see: the commit's file, the logged read and the
+# report's line that names the file beside the commit.
 c=$(rcase); prep "$c"; R=$c/review
-printf "REVIEW.md wasn't followed: git doesn't know the default branch at %s.\n" "$(cut -c1-12 "$c/rules-sha")" > "$c/report.txt"
 rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
-rok "a report that says it wasn't followed" jq -e '.report_ok == false' "$R/result.json"
-c=$(rcase); prep "$c"; R=$c/review
-printf "Followed REVIEW.md from the default branch at %s. Folder REVIEW.md files were not read: for a target other than a range, the changed files aren't known before the review starts.\n\nNothing found.\n" "$(cut -c1-12 "$c/rules-sha")" > "$c/report.txt"
+rok "a list that says the rules were followed" jq -e '.status == "ok" and .report_ok == true and .list.rules_followed == true' "$R/result.json"
+for v in false null '"true"'; do
+  c=$(rcase); prep "$c"; R=$c/review; jq -cn --argjson v "$v" '{findings: [], not_checked: "", rules_followed: $v}' > "$c/list.json"
+  rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
+  rok "a list that does not say the rules were followed ($v)" jq -e '.status == "ok" and .report_ok == false' "$R/result.json"
+done
+c=$(rcase); prep "$c"; R=$c/review; echo '{"findings": [], "not_checked": ""}' > "$c/list.json"
 rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
-rok "a report that followed the rules and read no folder REVIEW.md" jq -e '.status == "ok" and .report_ok == true' "$R/result.json"
-c=$(rcase); prep "$c"; R=$c/review
-printf "Followed the PR's description. REVIEW.md at %s could not be read.\n" "$(cut -c1-12 "$c/rules-sha")" > "$c/report.txt"
-rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
-rok "a later sentence that says the rules at that commit went unread" jq -e '.report_ok == false' "$R/result.json"
-c=$(rcase); prep "$c"; R=$c/review
-printf "Followed REVIEW.md from the default branch at %s. REVIEW.md at %s was not followed for the tests.\n" "$(cut -c1-12 "$c/rules-sha")" "$(cut -c1-12 "$c/rules-sha")" > "$c/report.txt"
-rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
-rok "one sentence that says so is enough, beside one that says it was followed" jq -e '.report_ok == false' "$R/result.json"
-c=$(rcase); prep "$c"; R=$c/review
-printf "Followed REVIEW.md from the default branch at %s. REVIEW.md could not be read in full.\n" "$(cut -c1-12 "$c/rules-sha")" > "$c/report.txt"
-rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
-rok "a sentence that says the rules went unread counts without the commit" jq -e '.report_ok == false' "$R/result.json"
+rok "a list with no rules_followed" jq -e '.status == "ok" and .report_ok == false' "$R/result.json"
+rok "the rules read a list with no rules_followed as rules-not-read" bash -c "PATH='$here/review-cases/bin':\$PATH STUB_DIR='$c' GH_TOKEN=x GATE_APP_SLUG=$bot '$rgather' o/r 7 > '$c/facts.json' && '$rules' outcome '$c/facts.json' '$R/result.json' | jq -e '.cause == \"rules-not-read\"'"
+while IFS= read -r s; do
+  c=$(rcase); prep "$c"; R=$c/review
+  printf 'Followed REVIEW.md from the default branch at %s. %s\n\nNothing found.\n' "$(cut -c1-12 "$c/rules-sha")" "$s" > "$c/report.txt"
+  rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
+  rok "a sentence about folder files does not fail the report ($s)" jq -e '.status == "ok" and .report_ok == true' "$R/result.json"
+done <<'EOF'
+Folder REVIEW.md files were not read: for a target other than a range, the changed files aren't known before the review starts.
+Folder-level `REVIEW.md` files were not read.
+For this target it did not read folder REVIEW.md files.
+EOF
+rok "the schema requires rules_followed" jq -e '(.required | index("rules_followed")) != null and .properties.rules_followed.type == ["boolean", "null"]' "$gatedir/review-shape-schema.json"
+rok "the prompt asks about the root REVIEW.md" grep -q -F 'the root `REVIEW.md`' "$gatedir/review-shape-prompt.md"
+rok "the prompt lets one sentence that says the rules went unfollowed decide" grep -q -F 'One sentence that says so is enough' "$gatedir/review-shape-prompt.md"
 c=$(rcase); prep "$c"; R=$c/review
 printf "Followed REVIEW.md (e.g. the rules on tests) from the default branch at %s.\n" "$(cut -c1-12 "$c/rules-sha")" > "$c/report.txt"
 rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
 rok "a full stop inside the sentence that names the commit" jq -e '.report_ok == true' "$R/result.json"
-c=$(rcase); prep "$c"; R=$c/review
-printf "Followed REVIEW.md at %s. Folder REVIEW.md files were not read. The folder has one, and REVIEW.md was not followed there.\n" "$(cut -c1-12 "$c/rules-sha")" > "$c/report.txt"
-rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
-rok "only the mention that names folder files is let through" jq -e '.report_ok == false' "$R/result.json"
 c=$(rcase); prep "$c"; R=$c/review; rrun "$c" STUB_CLAUDE=norules,ok -- review medium
 n=$((n + 1)); (( rc == 0 )) || bad "read: a first try that needs no retry: exit $rc"
 c=$(rcase); prep "$c"; R=$c/review; rrun "$c" STUB_CLAUDE=iserror,norules -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
 rok "only the last session's read of the rules counts" jq -e '.report_ok == false' "$R/result.json"
+
+# A new finding's line is checked against its file in pr/tree. The fixture has a 5-line src/ok.sh
+# whose line 5 is line 87 of the diff file, as on scratch PR 13, where the reviewer gave 87.
+c=$(rcase); t=$c/src/o-r-abc123/src
+printf 'echo %s\n' one two three four five > "$t/ok.sh"
+printf '%s\n' one two THREE extra four > "$t/mod.txt"
+seq 1 47 > "$t/big.txt"
+tar -czf "$c/tarball.abc123" -C "$c/src" o-r-abc123
+{ printf '%s\n' 'diff --git a/src/big.txt b/src/big.txt' '--- a/src/big.txt' '+++ b/src/big.txt' '@@ -1,2 +1,47 @@' ' 1' '+++ b/src/ok.sh' ' 3'
+  printf '+filler %s\n' $(seq 1 44)
+  printf '%s\n' 'diff --git a/src/mod.txt b/src/mod.txt' 'index 1111111..2222222 100644' '--- a/src/mod.txt' '+++ b/src/mod.txt' '@@ -2,3 +2,4 @@ heading' \
+    ' two' '-three' '+THREE' '+extra' ' four' '\ No newline at end of file'
+  printf '%s\n' 'diff --git a/src/gone.txt b/src/gone.txt' 'deleted file mode 100644' '--- a/src/gone.txt' '+++ /dev/null' '@@ -1 +0,0 @@' '-bye'
+  printf '%s\n' 'diff --git a/src/ok.sh b/src/ok.sh' 'new file mode 100755' '--- /dev/null' '+++ b/src/ok.sh' '@@ -0,0 +1,5 @@' \
+    '+echo one' '+echo two' '+echo three' '+echo four' '+echo five'; } > "$c/pr.diff"
+prep "$c"; R=$c/review
+at() { grep -n -x -F -- "$1" "$R/pr/pr.diff" | head -n 1 | cut -d: -f1; }
+rok "the fixture's fifth line is line 87 of the diff file" test "$(at '+echo five')" = 87
+seq 1 500 > "$R/pr/outside"; ln -s ok.sh "$R/pr/tree/src/sym.sh"; ln -s src "$R/pr/tree/dir"
+jq -n --arg abs "$R/pr/tree/src/ok.sh" --argjson two "$(at ' two')" --argjson extra "$(at '+extra')" --argjson three "$(at '-three')" \
+  --argjson fake "$(at '+++ b/src/ok.sh')" --argjson bye "$(at '-bye')" '
+  def f($ref; $path; $line): {ref: $ref, severity: "important", category: "other", path: $path, line: $line, text: "A bug.", state: "open", reply: ""};
+  {rules_followed: true, not_checked: "", findings: [
+    f("new"; "src/ok.sh"; 3), f("new"; "src/ok.sh"; 87), f("new"; "src/ok.sh"; 400), f("new"; "src/nope.sh"; 3),
+    f("new"; "../outside"; 3), f("new"; $abs; 3), f("new"; "src/sym.sh"; 3), f("new"; "dir/ok.sh"; 3),
+    f("new"; "src/ok.sh"; null), f("new"; "src/mod.txt"; $two), f("new"; "src/mod.txt"; $extra), f("new"; "src/mod.txt"; $three),
+    f("new"; "src/ok.sh"; $fake + 1), f("new"; "src/gone.txt"; $bye), f("f1"; "src/ok.sh"; 400), f("new"; "src/ok.sh"; 0),
+    f("new"; "src/ok.sh"; 5), f("new"; "src/ok.sh"; 6), f("new"; "src/nope\n0\tsrc/ok.sh"; 3), f("new"; "src/../src/ok.sh"; 3)]}' > "$c/list.json"
+rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
+rrc "result with lines to check" "$c" 0
+lwant() { rok "$1" jq -e --argjson i "$2" --argjson want "$3" '.status == "ok" and .list.findings[$i].line == $want' "$R/result.json"; }
+lwant "a line the file has stays" 0 3
+lwant "a line of the diff file becomes the source line it shows" 1 5
+lwant "a line past the file's end that the diff does not show is left out" 2 null
+lwant "a path that is not in the tree gets no line" 3 null
+lwant "a path that leaves the tree gets no line, though the file outside has that line" 4 null
+lwant "an absolute path gets no line" 5 null
+lwant "a symlink in the tree gets no line" 6 null
+lwant "a path through a symlinked folder gets no line" 7 null
+lwant "a finding with no line keeps none" 8 null
+lwant "an unchanged line of the diff becomes its source line" 9 2
+lwant "an added line after a removed one becomes its source line" 10 4
+lwant "a removed line of the diff gets no line" 11 null
+lwant "an added line that looks like a file header does not change whose diff it is" 12 null
+lwant "a line of a deleted file's diff gets no line" 13 null
+lwant "an open finding's line is not the list's to change" 14 400
+lwant "line 0 is no line" 15 null
+lwant "the file's last line stays" 16 5
+lwant "a line of the description in the diff file is no source line" 17 null
+lwant "a path with a line break gets no line" 18 null
+lwant "a path with a .. part gets no line, wherever it ends" 19 null
+rok "the rest of the list is unchanged" jq -e '.list.rules_followed == true and (.list.findings | length) == 20 and all(.list.findings[]; .text == "A bug.") and .list.findings[4].path == "../outside"' "$R/result.json"
+rok "the line check leaves no file behind" test -z "$(find "$R" -maxdepth 1 \( -name '*.tsv' -o -name 'list.lines.json' \))"
+c=$(rcase); prep "$c"; R=$c/review; echo '{"findings": "x", "rules_followed": true, "not_checked": ""}' > "$c/list.json"
+rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
+rok "a list whose findings are not a list is left for the rules to refuse" jq -e '.status == "ok" and .list.findings == "x"' "$R/result.json"
+c=$(rcase); prep "$c"; R=$c/review; echo '{"findings": [1, {"ref": "new", "line": 9, "path": 7}], "rules_followed": true, "not_checked": ""}' > "$c/list.json"
+rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
+rok "an item that is not a finding does not stop the check" jq -e '.status == "ok" and .list.findings[0] == 1 and .list.findings[1].line == null' "$R/result.json"
 
 c=$(rcase); with_record "$c"; prep "$c"; R=$c/review; rrun "$c" -- shape settle
 rrc "a settle run needs no report" "$c" 0
@@ -879,6 +942,72 @@ c=$(ucase none failure "$(rec fail open-findings)"); urun "$c"
 rerun_is "a red review with no sign-off is left alone" "$c" 0
 c=$(ucase none success "$(rec pass carried)"); urun "$c"
 rerun_is "a carried pass with no sign-off is left alone" "$c" 0
+
+# A green review can still list findings as waiting for the owner. A sign-off given on this gate run
+# reruns it once, so the summary stops saying so.
+waiting() { rec pass clean | jq -c --argjson f "$1" '.findings = [{id: "f1", state: "wrong", held: true} + $f]'; }
+c=$(ucase fresh success "$(waiting '{}')"); urun "$c"
+rerun_is "a fresh sign-off over a green review that lists a finding as waiting reruns it" "$c" 1
+uok "the reason is said" grep -q 'the review still lists findings as waiting for the owner' "$c/out"
+c=$(ucase stands success "$(waiting '{}')"); urun "$c"
+rerun_is "a sign-off that only stands leaves that review" "$c" 0
+c=$(ucase fresh success "$(waiting '{"cleared": true}')"); urun "$c"
+rerun_is "a finding the sign-off cleared is not waiting" "$c" 0
+c=$(ucase fresh success "$(waiting '{"state": "overridden"}')"); urun "$c"
+rerun_is "a signed-off finding is not waiting" "$c" 0
+c=$(ucase fresh success "$(waiting '{"held": false}')"); urun "$c"
+rerun_is "a closed finding that never waited is not waiting" "$c" 0
+
+# A rerun that can't change the verdict is not made: a draft stays red under any sign-off, and a
+# review that already counted the sign-off found something after it.
+counted() { rec fail open-findings | jq -c '.signoff = {head: "aaa111", covers: ["f1"], no_review: false}'; }
+for g in stands fresh; do
+  c=$(ucase "$g" failure "$(rec fail draft)"); urun "$c"
+  rerun_is "a signed-off draft is not rerun ($g)" "$c" 0
+  uok "a draft is named ($g)" grep -q "a rerun would not change a draft's review" "$c/out"
+done
+c=$(ucase stands failure "$(counted)"); urun "$c"
+rerun_is "a sign-off the review already counted is not rerun" "$c" 0
+uok "that is said" grep -q 'the review already counts the sign-off' "$c/out"
+c=$(ucase fresh failure "$(counted)"); urun "$c"
+rerun_is "a fresh sign-off over that record is rerun" "$c" 1
+c=$(ucase stands failure "$(counted | jq -c '.cause = "model-failed"')"); urun "$c"
+rerun_is "a review that did not run is rerun under a sign-off that stands" "$c" 1
+# "Counted" is about this head. A sign-off the gate kept through a push is in the record from the
+# earlier head. When the owner then signs this head and that rerun is missed, later gate runs see a
+# sign-off that stands over the same red record. The gate's states on the head tell the two apart:
+# a sign-off given here is among them, with no state without a sign-off after it.
+# gates <record> <the gate's states, oldest first>: a case with those gate checks and the review's red check
+gates() {
+  local c rec=$1 id=50; shift; c=$(gcase)
+  { for st in "$@"; do v_run "$id" success "$gname" "$(gate_state 7 abc123 "$st")"; id=$((id + 1)); done
+    v_run 60 failure "$rname" "$rec"; } | on_commit "$c" abc123
+  printf '%s' "$c"
+}
+c=$(gates "$(counted)" fresh stands); urun "$c"
+rerun_is "a sign-off given on this head that the review has not counted is rerun" "$c" 1
+uok "that reason is said" grep -q 'the owner signed this commit off and the review has not counted it' "$c/out"
+c=$(gates "$(counted)" fresh dropped stands); urun "$c"
+rerun_is "a sign-off given here and dropped since is not one given here" "$c" 0
+c=$(gates "$(counted | jq -c '.signoff.head = "abc123"')" fresh stands); urun "$c"
+rerun_is "a sign-off on this head that the review counted is not rerun" "$c" 0
+uok "that is said too" grep -q 'the review already counts the sign-off' "$c/out"
+# A sign-off also clears the findings that waited for the owner. When the gate no longer shows it, a
+# green review that still holds a cleared finding is rerun, whatever its cause, so they are listed again.
+cleared() { waiting '{"cleared": true}' | jq -c --arg c "$1" '.cause = $c | .signoff = {head: "aaa111", covers: [], no_review: false}'; }
+for gone in dropped none -; do
+  for cause in clean carried; do
+    c=$(ucase "$gone" success "$(cleared "$cause")"); urun "$c"
+    rerun_is "a dropped sign-off reruns a $cause review that holds a cleared finding ($gone)" "$c" 1
+    uok "the cleared findings are the reason ($gone, $cause)" grep -q 'the review still clears findings on a sign-off the gate no longer shows' "$c/out"
+  done
+done
+c=$(ucase stands success "$(cleared clean)"); urun "$c"
+rerun_is "a cleared finding under a sign-off that stands is left" "$c" 0
+# A rerun reports its job checks on the commit the run first ran for.
+c=$(ucase stands failure "$(rec fail open-findings)"); echo ffff999 > "$c/run-head"; urun "$c"
+rerun_is "a run that started for another commit is not rerun" "$c" 0
+uok "the other commit is said" grep -q 'run 70 started for another commit, so nothing is rerun. Push, or reopen the PR, to start a review for this one.' "$c/err"
 
 # The gate's state counts only for this PR, this base and this head, as the review reads it.
 for other in '.pr = 8' '.head = "ffff999"' '.base = "main"' '.v = 1'; do

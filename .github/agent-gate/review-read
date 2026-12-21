@@ -359,12 +359,82 @@ case $cmd in
       echo "review-read: the list held the model token, so the result leaves the list out" >&2
     fi
 
-    # The review followed REVIEW.md when three things hold: the commit has one, the last session's log
-    # shows the read of it at that commit with a result that is not an error, and the report names
-    # the file beside the commit on one line and has no sentence that says the file went unread.
-    # /code-review also writes "Folder REVIEW.md files were not read" in a repo that has such files.
-    # That is not about the default branch's file, so a mention that follows the word "folder" is let
-    # through, and the search for "unread" stays inside one sentence.
+    # A new finding's line must be a line of its file as the PR leaves it. The reviewer sometimes
+    # gives the line of the diff file it read (pr/pr.diff) instead. Such a line becomes the source
+    # line it shows, when it is an added or unchanged line in the diff of the finding's own file.
+    # Any other line the file does not have becomes null, and the finding is then posted on its
+    # file. A path is looked up inside pr/tree only: one that is absolute, has an empty, "." or ".."
+    # part or a control character, or meets a symlink on the way, gets no line. An open finding
+    # keeps the record's line, so the list's is left alone.
+    if [[ $status == ok ]]; then
+      # The index and path of each finding to check, one per line.
+      jq -r '.findings | arrays | to_entries[] | select(.value | type == "object" and .ref == "new" and (.line | type) == "number")
+             | select(.value.path | type == "string" and (test("[\u0000-\u001f\u007f]") | not)
+                      and (split("/") | length > 0 and all(. != "" and . != "." and . != "..")))
+             | "\(.key)\t\(.value.path)"' "$R/list.json" >"$R/paths.tsv" || die "can't read the findings' paths"
+      # The index and the number of lines its file has, for each path that is a regular file.
+      : >"$R/counts.tsv"
+      while IFS=$'\t' read -r i p; do
+        f=$R/pr/tree
+        IFS=/ read -r -a parts <<<"$p"
+        for part in "${parts[@]}"; do
+          f=$f/$part
+          [[ ! -L $f ]] || continue 2
+        done
+        [[ -f $f ]] || continue
+        printf '%s\t%s\n' "$i" "$(LC_ALL=C awk 'END { print NR }' <"$f")" >>"$R/counts.tsv"
+      done <"$R/paths.tsv"
+      # The diff file's added and unchanged lines: the line of the diff file, the source line it
+      # shows and the file. A hunk's header says how many lines it has, so a line inside one is
+      # never read as a header, whatever it looks like. A path git put in quotes is left out.
+      : >"$R/diff-lines.tsv"
+      if [[ -s $R/counts.tsv && -f $R/pr/pr.diff ]]; then
+        LC_ALL=C awk '
+          BEGIN { OFS = "\t" }
+          old > 0 || new > 0 {
+            c = substr($0, 1, 1)
+            if (c == "+") { if (path != "") print NR, line, path; line++; new--; next }
+            if (c == "-") { old--; next }
+            if (c == "\\") next
+            if (c == " " || $0 == "") { if (path != "") print NR, line, path; line++; new--; old--; next }
+            old = 0; new = 0
+          }
+          /^diff --git / { path = ""; next }
+          /^\+\+\+ / {
+            path = substr($0, 5); sub(/\t$/, "", path)
+            if (path ~ /^b\// && path !~ /\t/) path = substr(path, 3); else path = ""
+            next
+          }
+          /^@@ -[0-9]+(,[0-9]+)? \+[0-9]+(,[0-9]+)? @@/ {
+            split($0, f, " ")
+            old = 1; if (split(f[2], t, ",") == 2) old = t[2] + 0
+            new = 1; k = split(substr(f[3], 2), t, ","); line = t[1] + 0; if (k == 2) new = t[2] + 0
+          }' <"$R/pr/pr.diff" >"$R/diff-lines.tsv" || die "can't read the diff file's lines"
+      fi
+      jq --rawfile counts "$R/counts.tsv" --rawfile shown "$R/diff-lines.tsv" '
+        def rows: split("\n") | map(select(length > 0) | split("\t"));
+        ($counts | rows | map({key: .[0], value: (.[1] | tonumber)}) | from_entries) as $count
+        | ($shown | rows | map({key: .[0], value: {line: (.[1] | tonumber), path: .[2]}}) | from_entries) as $at
+        | if (.findings | type) == "array" then
+            .findings |= (to_entries | map(.key as $i | .value
+              | if type == "object" and .ref == "new" and (.line | type) == "number" then
+                  (.line | floor) as $l | ($count[$i | tostring] // 0) as $n | .path as $p | $at[$l | tostring] as $d
+                  | .line = (if $l >= 1 and $l <= $n then $l
+                             elif $d != null and $d.path == $p and $d.line <= $n then $d.line
+                             else null end)
+                else . end))
+          else . end' "$R/list.json" >"$R/list.lines.json" || die "can't check the findings' lines"
+      mv "$R/list.lines.json" "$R/list.json"
+      rm -f "$R/paths.tsv" "$R/counts.tsv" "$R/diff-lines.tsv"
+    fi
+
+    # The review followed REVIEW.md when four things hold: the commit has one, the last session's log
+    # shows the read of it at that commit with a result that is not an error, the report names the
+    # file beside the commit on one line, and the second call's list says the report followed it
+    # (rules_followed is true). The second call judges the report's wording, because a pattern can't:
+    # /code-review words the sentence itself, and it also writes sentences such as "Folder REVIEW.md
+    # files were not read", which are not about the default branch's file. A list with no
+    # rules_followed, or with anything but true, does not pass.
     report_ok=false
     if [[ $status == ok && $plan == review && -f $R/rules.json && -f $R/review.log ]]; then
       sha=$(jq -r '.sha' "$R/rules.json")
@@ -375,12 +445,9 @@ case $cmd in
               | any(.[] | select(.type == "user") | .message.content | arrays | .[];
                     .type == "tool_result" and (.tool_use_id as $t | any($ids[]; . == $t)) and .is_error != true)' \
               "$R/review.log" >/dev/null 2>&1 \
-         && jq -e -n --rawfile r "$R/report.txt" --arg s "${sha:0:12}" '
-              ($r | split("\n")) as $lines
-              | [$lines[] | gsub("\\.[ \t]+"; ".\n") | split("\n")[]] as $sentences
-              | any($lines[]; contains("REVIEW.md") and contains($s))
-                and (any($sentences[]; test("(?<!folder )REVIEW\\.md\\b.{0,40}(wasn.t|was not|weren.t|not|couldn.t|could not|can.t|cannot) (be )?(followed|read|loaded|found)"; "i")) | not)' \
-              >/dev/null 2>&1; then
+         && jq -e -n --rawfile r "$R/report.txt" --arg s "${sha:0:12}" \
+              'any($r | split("\n")[]; contains("REVIEW.md") and contains($s))' >/dev/null 2>&1 \
+         && jq -e '.rules_followed == true' "$R/list.json" >/dev/null 2>&1; then
         report_ok=true
       fi
     fi

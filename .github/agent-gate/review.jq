@@ -8,7 +8,10 @@
 #    reviewer_reason}
 # state is open, fixed, wrong, intentional, dismissed or overridden. Only open blocks. comment is the
 # id of the finding's inline comment, and seen the highest comment id in its thread that a run has
-# read. held says the PR got needs-review for this finding, so the label is added once.
+# read. held says the PR got needs-review for this finding, so the label is added once. cleared says
+# the owner signed off after a closed finding was held for him, so it no longer waits.
+# The record's own rounds counts the runs that ended red after the code or a thread changed, and its
+# held says the PR got needs-review for three of them. A record from before the count has neither.
 include "common";
 
 def cut($n): if length > $n then .[:$n] + "..." else . end;
@@ -50,7 +53,8 @@ def level($f):
 
 def fresh($f):
   {v: 1, pr: $f.pr, base: $f.base, head: $f.head, run: $f.run, verdict: "fail", cause: "", mode: $f.mode, level: "medium",
-   reviewed: null, next_id: 1, findings: [], notes: {nits: [], pre_existing: [], not_checked: "", left_out: 0}, signoff: null};
+   reviewed: null, next_id: 1, findings: [], notes: {nits: [], pre_existing: [], not_checked: "", left_out: 0}, signoff: null,
+   rounds: 0, held: false};
 
 # The list is the second call's answer. Anything outside this shape is a list the review can't read.
 def item_ok:
@@ -75,20 +79,23 @@ def settle($f; $it; $plan):
   | if $it == null then .
     else
       (if ($it.reply | said) then .reviewer_reason = ($it.reply | clean(500)) | ._why = .reviewer_reason else . end)
-      # A settle run reads no new code, so "fixed" there is the reviewer giving way to the reply.
-      | ($it.state | if $plan == "settle" and . == "fixed" then "wrong" else . end) as $st
+      | $it.state as $st
+      # A settle run reads no new code. "fixed" there means the last review kept open what the code
+      # had already fixed, or the reply changed the reviewer's mind. The finding says so in by_reply.
+      # In observe the owner checks it, as he checks a withdrawal.
       | if $st == "fixed" then .state = "fixed" | ._reply = "Fixed."
+          | (if $plan == "settle" then .by_reply = true | (if observe($f) then hold else . end) else . end)
         elif $st == "wrong" then .state = "wrong" | ._reply = "Withdrawn: the finding was wrong." | (if observe($f) then hold else . end)
         elif $st == "intentional" then .state = "intentional" | ._reply = "Withdrawn: the behaviour is intended." | (if observe($f) then hold else . end)
         else
           # Kept open. A round counts only when the code or the thread changed since the last run.
           (if $plan == "review" or $new then .rounds += 1 else . end)
           | (($rs | length) > 0 or .author_reason != "") as $answered
-          | if .rounds >= 2 and $answered and (serious($f) | not) then
-              .state = "dismissed" | ._reply = "Closed on the author's reason after two rounds. The summary keeps both reasons." | ._why = null
+          | if .rounds >= 3 and $answered and (serious($f) | not) then
+              .state = "dismissed" | ._reply = "Closed on the author's reason after three rounds. The summary keeps both reasons." | ._why = null
               | (if observe($f) then hold else . end)
-            elif .rounds >= 2 and $answered then
-              hold | (if ._held_now then ._reply = "Still open after two rounds. The owner decides this one." else . end)
+            elif .rounds >= 3 and $answered then
+              hold | (if ._held_now then ._reply = "Still open after three rounds. The owner decides this one." else . end)
             elif .rounds >= 3 then
               hold | (if ._held_now then ._reply = "Nobody answered this finding in three rounds, so the owner decides it." | ._why = null else . end)
             else . end
@@ -129,13 +136,14 @@ def apply_list($f; $list; $plan):
 def drop_signoff($f):
   if $f.signoff == true then .
   elif .signoff != null or any(.findings[]; .state == "overridden") then
-    .findings |= map(if .state == "overridden" then .state = "open" | ._reopen = true else . end) | .signoff = null
+    .findings |= map(del(.cleared) | if .state == "overridden" then .state = "open" | ._reopen = true else . end) | .signoff = null
   else . end;
 
 # The owner's sign-off covers what is open now. It is stored with the head it was read for.
 def sign_off($f):
   [.findings[] | select(.state == "open") | .id] as $now
-  | .findings |= map(if .state == "open" then .state = "overridden" | ._reply = "Signed off by the owner." else . end)
+  | .findings |= map(if .state == "open" then .state = "overridden" | ._reply = "Signed off by the owner."
+                     elif closed and .held == true then .cleared = true else . end)
   | .signoff = {head: $f.head, covers: ((.signoff.covers // []) + $now | unique),
                 no_review: (if .signoff != null then .signoff.no_review == true else .reviewed == null end)};
 
@@ -161,8 +169,10 @@ def reasons:
 def finding_line: "- " + where + " (" + .id + (if .category != "other" then ", " + .category else "" end) + "): " + (.text | prose(300)) + reasons;
 def why_held($f):
   if .state == "open" and .author_reason == "" then " Nobody answered this finding in three rounds."
-  elif .state == "open" then " It is still open after two rounds, and it is one the owner decides."
-  elif .state == "dismissed" then " It was closed on the author's reason after two rounds."
+  elif .state == "open" then " It is still open after three rounds, and it is one the owner decides."
+  elif .state == "dismissed" then " It was closed on the author's reason after three rounds."
+  elif .state == "fixed" and .by_reply == true then " The reviewer marked it fixed after a reply, with no new code."
+  elif .state == "fixed" then " It waited for the owner while it was open, and a later review found it fixed in the code."
   else " The reviewer withdrew it." end;
 def listed($max): if length > $max then .[:$max] + ["- and \(length - $max) more"] else . end | join("\n");
 def lead($cause; $rec; $f):
@@ -180,9 +190,10 @@ def lead($cause; $rec; $f):
 def summary($cause; $f):
   . as $rec
   | [.findings[] | select(.state == "open" and .held != true)] as $open
-  | [.findings[] | select(.held == true and .state != "overridden")] as $held
+  | [.findings[] | select(.held == true and .state != "overridden" and .cleared != true)] as $held
   | (.notes.nits // []) as $nits | (.notes.pre_existing // []) as $pre
   | ["<!-- agent-review -->", lead($cause; $rec; $f)]
+    + (if $cause == "open-findings" and .held == true then ["The review is still red after three rounds, so the owner decides this PR."] else [] end)
     + (if (["partial-rerun", "model-failed", "model-timeout", "rules-not-read", "bad-list"] | index($cause)) != null and (.findings | length) > 0
        then ["What follows is from the last review that ran."] else [] end)
     + (if (.notes.left_out // 0) > 0 then ["The review found \(.notes.left_out) more Important \(if .notes.left_out == 1 then "finding" else "findings" end) and left \(if .notes.left_out == 1 then "it" else "them" end) out. It posts at most 10 a review."] else [] end)
@@ -209,7 +220,7 @@ def bare: del(._reply, ._why, ._held_now, ._reopen, ._new);
 def outcome($verdict; $cause; $f; $post):
   (.verdict = $verdict | .cause = $cause) as $rec
   | {verdict: $verdict, cause: $cause, title: title($cause; $rec; $f),
-     record: ($rec | .findings |= map(bare)),
+     record: ($rec | del(._held_now) | .findings |= map(bare)),
      post: (if $post then
               {threads: [$rec.findings[] | select(.comment == null and .state == "open") | {id, path, line, body: (.text | prose(1000))}],
                replies: [$rec.findings[] | select(._reply != null and .comment != null) | {id, comment, body: reply_body}],
@@ -217,13 +228,24 @@ def outcome($verdict; $cause; $f; $post):
                reopen: [$rec.findings[] | select(._reopen == true and .state == "open") | thread_ref($f)],
                summary: ($rec | .findings |= map(bare) | summary($cause; $f))}
             else nothing end),
-     labels: {add: (if $post and any($rec.findings[]; ._held_now == true) then ["needs-review"] else [] end)}};
+     labels: {add: (if $post and ($rec._held_now == true or any($rec.findings[]; ._held_now == true)) then ["needs-review"] else [] end)}};
 
 # A pass with a finding still overridden rests on the owner's sign-off, and its cause says so: the
 # gate reruns a review with that cause when it drops the sign-off.
-def judged($f; $ok):
-  if any(.findings[]; .state == "open") then outcome("fail"; "open-findings"; $f; true)
-  else outcome("pass"; (if any(.findings[]; .state == "overridden") then "signed-off" else $ok end); $f; true) end;
+# A red run counts a round for the PR when $counted says the code or a thread changed since the last
+# run. The third such round holds the PR for the owner, in either mode, and a pass starts the count
+# again.
+def no_rounds: .rounds = 0 | .held = false;
+def judged($f; $ok; $counted):
+  if any(.findings[]; .state == "open") then
+    .rounds = (.rounds // 0) + (if $counted then 1 else 0 end)
+    | (if .rounds >= 3 and .held != true then ._held_now = true else . end)
+    | .held = (.held == true or ._held_now == true)
+    | outcome("fail"; "open-findings"; $f; true)
+  else no_rounds | outcome("pass"; (if any(.findings[]; .state == "overridden") then "signed-off" else $ok end); $f; true) end;
+# The first review of a PR counts no round, and neither does one that only posts findings left out.
+def counted($f; $plan):
+  $plan == "settle" or ($plan == "review" and ($f.record.reviewed // null) != null and $f.record.reviewed.files != $f.files);
 
 def decide($f; $r):
   plan($f) as $plan
@@ -237,7 +259,7 @@ def decide($f; $r):
     elif $plan == "draft" then $rec | outcome("fail"; "draft"; $f; false)
     elif $plan == "fork" then $rec | outcome("fail"; "fork"; $f; false)
     elif $plan == "signoff" then
-      $rec | sign_off($f) | outcome("pass"; (if .signoff.no_review then "signed-off-no-review" else "signed-off" end); $f; true)
+      $rec | sign_off($f) | no_rounds | outcome("pass"; (if .signoff.no_review then "signed-off-no-review" else "signed-off" end); $f; true)
     elif $r.status == "refused" then $rec | outcome("fail"; "text-refused"; $f; false)
     # An attempt that reran the last job alone has the first job's plan and no result of its own.
     elif $r.status == "stale" then $rec | outcome("fail"; "partial-rerun"; $f; true)
@@ -247,7 +269,7 @@ def decide($f; $r):
       # The run called no model. That is right for a PR nothing changed in, and no review for one
       # that needs it.
       if $plan == "review" then $rec | outcome("fail"; "model-failed"; $f; true)
-      else $rec | drop_signoff($f) | judged($f; "carried") end
+      else $rec | drop_signoff($f) | judged($f; "carried"; false) end
     elif $r.status != "ok" then $rec | outcome("fail"; "model-failed"; $f; true)
     elif $plan == "review" and $f.rules_sha != null and $r.report_ok != true then $rec | outcome("fail"; "rules-not-read"; $f; true)
     elif ($r.list | list_ok | not) then $rec | outcome("fail"; "bad-list"; $f; true)
@@ -257,7 +279,7 @@ def decide($f; $r):
       | $rec | drop_signoff($f) | apply_list($f; $r.list; $mode)
       # A review has now run, so a sign-off given without one no longer stands in for it.
       | (if $mode == "review" then .reviewed = {head: $f.head, files: $f.files} | (if .signoff != null then .signoff.no_review = false else . end) else . end)
-      | judged($f; "clean")
+      | judged($f; "clean"; counted($f; $plan))
     end;
 
 $facts[0] as $f

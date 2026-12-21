@@ -104,8 +104,10 @@ case $half in
     put() { printf '%s=%s\n' "$1" "$2" >>"$GITHUB_OUTPUT" || die "can't write the step output $1"; }
 
     gh api "repos/$repo/pulls/$pr" >"$tmp/pr.json" 2>"$tmp/err" || die "can't read PR #$pr: $(head -n 1 "$tmp/err")"
-    if [[ $(jq -r '.state // empty' "$tmp/pr.json") != open ]]; then
-      echo "review-run: PR #$pr is $(jq -r '.state | strings' "$tmp/pr.json"). The review judges open PRs only." >&2
+    state=$(jq -r '.state | strings' "$tmp/pr.json" 2>/dev/null) || state=''
+    [[ -n $state ]] || die "can't read the state of PR #$pr"
+    if [[ $state != open ]]; then
+      echo "review-run: PR #$pr is $state. The review judges open PRs only." >&2
       exit 1
     fi
     head=$(jq -r '.head.sha | strings' "$tmp/pr.json")
@@ -153,7 +155,8 @@ case $half in
       # The PR moved under the run. review-apply reads the head again and judges the move, on the
       # commit the check is on.
       echo "review-run: PR #$pr's head is no longer $start_head" >&2
-      jq --arg h "$start_head" '.head = $h' "$tmp/facts.json" >"$tmp/facts2.json" && mv "$tmp/facts2.json" "$tmp/facts.json"
+      jq --arg h "$start_head" '.head = $h' "$tmp/facts.json" >"$tmp/facts2.json" && mv "$tmp/facts2.json" "$tmp/facts.json" \
+        || die "can't write the facts for the head this run started on"
     fi
 
     # The result: the reading job's, or the one its absence stands for.

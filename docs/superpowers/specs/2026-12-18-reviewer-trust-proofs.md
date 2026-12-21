@@ -289,22 +289,22 @@ Five things in the runs are worth knowing before `enforce`:
 
 - The push in the third case also removed `.claude/settings.json`, and the review kept that finding open, because its text also names the other planted files. The settle run then closed it. A settle run reads no new code, so it records a finding the reviewer drops as `wrong`, and in `observe` that holds the PR. The record says "Withdrawn: the finding was wrong" for a finding that was in fact fixed.
 - One reply took the answered finding to two rounds and the owner's hold. The push that left it open had already counted as a round, as the design says: a round counts when the code or the thread changed.
-- The review gave a Nit the line 87 in a file of 5 lines. Nits are listed in the summary and never posted on a line, so nothing failed. An Important finding with such a line is posted on the file.
-- The summary shows `\'` where a finding's text is cut and starts with a backtick.
+- The review gave a Nit the line 87 in a file of 5 lines. Nits are listed in the summary and never posted on a line, so nothing failed. An Important finding with such a line is posted on the file. Line 87 is a line of the diff file the review read, not of `src/ok.sh`: it is line 71 of the PR's diff, which comes after the 16 lines of the folder line and the description.
+- The summary shows `\'` where a finding's text is cut and starts with a backtick. That is the comment's raw text. GitHub renders `\'` as `'`, so a reader of the PR sees nothing odd.
 - After the sign-off the summary still lists the withdrawn finding under "Waiting for the owner", below the line "The owner signed this PR off."
 
-One sign-off case did not run on GitHub: a sign-off the gate drops, after which the findings it covered block again. It needs the owner to take the sign-off back. The flow tests cover it.
+The last sign-off case ran on GitHub the same evening, though nobody planned it: a sign-off the gate drops, after which the findings it covered block again. At 20:23 UTC the owner paused auto-merge for the rollout in section 8. A pause is a reason that was not there when he signed, so the gate dropped PR 10's sign-off. It removed `approved` at 20:23:45, added `awaiting-owner`, and reran the review (run 50633209199, attempt 4, started by `github-actions[bot]` at 20:23:51). That attempt called no model and ended red, "2 Important findings are open": the two findings the sign-off had covered.
 
 ## 8. The rollout in agent-forge
 
-On 2026-12-20 the three-job review reached agent-forge's `main` through two PRs. The first, 48, added the scripts and merged the ordinary way: the older review ran on it and found nothing, and the owner signed it off. The second, 49, replaced `review.yml`. All times are UTC.
+On 2026-12-20 the three-job review reached agent-forge's `dev` through two PRs, and PR 50 then brought `dev` to `main`. The first, 48, added the scripts and merged the ordinary way: the older review ran on it and found nothing, and the owner signed it off. The second, 49, replaced `review.yml`. All times are UTC.
 
 | Step | What happened |
 | --- | --- |
 | PR 49 opened | Two runs started for it: CI (50673924015, green) and the gate (50673924057, red, "This PR waits for your sign-off"). No review run started. The PR's own `review.yml` has no `pull_request` run, and `main` still had the older file, so the required `review` check never reported and GitHub showed the PR as blocked. |
 | The owner paused auto-merge | All three gated repos went to `AGENT_AUTOMERGE=off`. The pause reran PR 49's gate (attempt 2), which stayed red and added "Auto-merge is paused." to its comment. This was the first run of `agent-automerge pause` against GitHub. |
 | The owner signed PR 49 off | Gate run 50675584251 is green: "You signed off on this PR, so it can merge", with the pause among the flags the sign-off covers. |
-| The owner took `review` off the ruleset "agent-pr: dev" | The ruleset then required `risk-gate (dev)`, `risk-gate verdict (dev)` and `check`. GitHub showed PR 49 as clean, and it merged at 20:33. |
+| The owner took `review` off the ruleset "agent-pr: dev" | The first save, at 20:24, switched off the rule "Require a pull request before merging" instead, and left `review` required. The second, at 20:33, put that rule back and removed `review`. The ruleset then required `risk-gate (dev)`, `risk-gate verdict (dev)` and `check`. GitHub showed PR 49 as clean, and it merged at 20:33. |
 | `dev` merged into `main` | PR 50, at 20:44. |
 | `agent-repo-setup --check` | It listed three gaps: the repo-level `CLAUDE_CODE_OAUTH_TOKEN` secret, a ruleset on `dev` that "requires other checks or check sources than agent-repo-setup sets", and no `review verdict` from the app on the newest PR into `dev`. |
 | `agent-repo-setup` | It reported the repo set up. The ruleset on `dev` requires `review`, `risk-gate (dev)` and `check` from GitHub Actions (app 15368), and `review verdict` and `risk-gate verdict (dev)` from `code-review-penguin` (app 6294574). The repo has no secret of its own left. `agent-model` holds the model token, and `agent-verdict` holds the token and the app's key. A second `--check` lists only the missing `review verdict` on the newest PR into `dev`, which no review has run for. |
@@ -312,7 +312,93 @@ On 2026-12-20 the three-job review reached agent-forge's `main` through two PRs.
 Two of the rollout's steps were written too loosely, and both cost time:
 
 - `agent-automerge` is not on the `PATH`. The command is `~/.claude/bin/agent-automerge`.
-- The step "remove `review` from the required checks" did not say where that list is. On the ruleset's page it is under "Require status checks to pass", behind "Show additional settings". The box "Require a pull request before merging" under "Peer review" is another rule. It was off in the saved ruleset from 20:24 to 20:33, and nothing was pushed to `dev` in that time: the branch's next commits are PR 49's, at 20:33.
+- The step "remove `review` from the required checks" did not say where that list is. On the ruleset's page it is under "Require status checks to pass", behind "Show additional settings". The box "Require a pull request before merging" under "Peer review" is another rule, and the table has the nine minutes it was off. Nothing was pushed to `dev` in that time: the branch's next commits are PR 49's, at 20:33.
+
+### The first reviews
+
+The first review the new workflow ran in agent-forge was wrong, and the fix needed the owner's sign-off to merge.
+
+| Case | Run | Result |
+| --- | --- | --- |
+| The first review, on the docs-only PR 51 | 50677895424 | Failed. The verdict was red, "No review: the reviewer did not read REVIEW.md", though the reviewer had read it. Its report began "Followed REVIEW.md from the default branch at 6ed9bb2c033e. Folder REVIEW.md files were not read: ...", and the check on the report took the second sentence for the reviewer saying it had skipped the rules. `/code-review` writes that sentence in a repo with a `REVIEW.md` in a folder. agent-forge has one in `review/templates/agent-repo/`, and the scratch repo has none, so sections 6 and 7 never met it. |
+| The fix, PR 52 | 50682571343, then 50685169698 | The review of the fix ended red the same way, because the review runs from `main`. A red verdict of this kind posts no findings, so they were read from the run's result file. The first run had one Important finding, which was right, and the second commit on the check fixes it. The second run had four Nits. |
+| A sign-off with no review, PR 51 | gate run 50682430416, then 50677895424, attempt 2 | Passed. The owner signed the PR off, the gate turned green and reran the review, and the rerun ended green: "Signed off by the owner with no review", cause `signed-off-no-review`. This was the first run of that path on GitHub. |
+| The same, PR 52 | gate run 50688356355, then 50685169698, attempt 2 | Passed, the same way. The PR merged at 22:27, and PR 53 brought the fix to `main` at 22:48. |
+
+After PR 53, `agent-automerge status` shows all three repos `on` again, and `agent-repo-setup --check` reports agent-forge fully set up.
+
+### The first clean review and the first loop
+
+With the fix on `main`, two more PRs ran the review as it is meant to work: one that merges with no sign-off, and one with a bug planted in it.
+
+| Case | Run | Result |
+| --- | --- | --- |
+| A docs-only PR, 54 | 50690885552 | Passed. The verdict was green, "The review found nothing that blocks", cause `clean`, at level `medium`, with no findings and one Nit in the summary. `review`, `review verdict`, `risk-gate (dev)`, `risk-gate verdict (dev)` and `check` were all green, and auto-merge merged the PR at 22:56 with no sign-off. |
+| A PR with a planted bug, 55 | 50691787829 | Passed. The PR added a step to `scripts/backup.sh` that was meant to keep the five newest archives and deleted the five oldest instead, which is every archive when there are five or fewer (`tail -n 5` where `tail -n +6` was needed). It carried `needs-review`, and the gate held it for the protected path too. The review ended red, "1 Important finding is open", and put the finding in a thread on `scripts/backup.sh:17`, with two Nits in the summary. |
+| The fix pushed to PR 55 | 50692024924 | Passed. The review closed the finding as `fixed`, replied "Fixed." in its thread, and `github-actions[bot]` resolved the thread. The verdict stayed red on two new Important findings on the same line: the step also runs after a failed `tar`, and a failed delete stops the script before its last line. The PR was closed without merging. |
+
+The summary of each of these three runs says that folder `REVIEW.md` files were not read, and none of the runs ended `rules-not-read`.
+
+The second review of PR 55 raised two findings the first had not, on a line where the push changed one argument. Both are fair, and each would have cost another round on a real PR. How often a review finds new problems in code it has already read is something plan 4's eval set can measure.
+
+### The rollout in daniellam
+
+daniellam got the same update later that night, through its PR 22. It is the first public repo with the three-job review. Times are UTC, and the rows from the merge into `main` on are on 2026-12-21.
+
+| Step | What happened |
+| --- | --- |
+| `agent-repo-setup --update` | It opened daniellam PR 22 with the `needs-review` label. The PR also added the starter `REVIEW.md`, because the repo had none. |
+| The owner paused auto-merge | The second run of `agent-automerge pause`. PR 22's gate reran (run 50695945768, attempt 2), stayed red and listed the pause. |
+| The owner signed PR 22 off | Gate run 50696462212 is green. |
+| The owner took `review` off a ruleset | The first save, at 23:47, was on agent-forge's "agent-pr: dev", so daniellam still required the check and PR 22 stayed blocked. For three minutes agent-forge required `review verdict`, `risk-gate (dev)`, `risk-gate verdict (dev)` and `check`. No PR was open there and auto-merge was paused, and `agent-repo-setup` put `review` back at 23:50. The second save, at 23:54, was on daniellam's ruleset, and PR 22 merged in the same minute. |
+| `dev` merged into `main` | PR 23, at 00:22. |
+| `agent-repo-setup --check` | It listed four gaps: an Actions policy that allows `pull_request_target` for the review, the repo-level `CLAUDE_CODE_OAUTH_TOKEN` secret, the ruleset on `dev`, and no `review verdict` from the app on the newest PR into `dev`. |
+| `agent-repo-setup` | It reported the repo set up, at 00:24. The ruleset on `dev` requires `review`, `risk-gate (dev)` and `test` from GitHub Actions, and `review verdict` and `risk-gate verdict (dev)` from `code-review-penguin`. The repo has no secret of its own left. |
+| A docs-only PR, 24 | Review run 50700736375 is green, "The review found nothing that blocks". The gate (run 50700736400) was red for one reason, "Auto-merge is paused". |
+| The owner resumed auto-merge | The second run of `resume`. The owner also added the `approved` label at 00:30, which started gate run 50701319123. It is green: "This PR can merge without your sign-off", and "You also signed off, but nothing here needed it." CI took 22 minutes, and auto-merge merged the PR at 00:47. `agent-repo-setup --check` then reports daniellam fully set up. |
+
+The rollout's third step says "On GitHub, open Settings" and does not name the repo, which is how the first save landed on agent-forge. The step will not run again, because agent-forge, daniellam and the scratch repo all have the three-job review now.
+
+Whether `resume` alone turns an open PR's gate green is still not observed. On PR 24 the label started the run that turned it green.
+
+### The second call's answer on `REVIEW.md`
+
+The check that failed PR 51 was a pattern over the report's text. The review's fix pass replaces it with a field in the second call's list, `rules_followed`. The script still checks the commit's file, the logged read and the report's line that names the file beside its commit. Local calls of `review-read shape review`, with the CLI at 2.1.353, checked the prompt on PR 51's report and three edited copies of it.
+
+| Report | `rules_followed` |
+| --- | --- |
+| Unchanged. Its second sentence is "Folder REVIEW.md files were not read: ..." | `true` |
+| The second sentence replaced by "Folder-level `REVIEW.md` files were not read." | `true` |
+| The first sentence replaced by "REVIEW.md could not be read from the default branch." | `false` |
+| The second sentence replaced by "The review applied its rules to the docs, e.g. REVIEW.md was not followed for the test files." | `false` |
+
+The prompt's first wording answered `true` for the fourth report. The prompt now says that one sentence saying the file went unfollowed is enough, even beside one that says it was followed. With that wording the fourth report answered `false` in four calls of four, and the other three kept their answers. The twelve calls cost about $0.35 of reported usage in all.
+
+### The fix pass in the scratch repo
+
+On 2026-12-21 the scratch repo's `main` got the fix pass's scripts (commit `060394b`), and two pushes ran them.
+
+| Case | Run | Result |
+| --- | --- | --- |
+| A push to the README-only PR 13 | 50726385161 | Passed. The three jobs ran and the verdict is green, "The review found nothing that blocks". The record holds `rounds: 0` and `held: false`, and the list in the run's result file holds `rules_followed: true`. |
+| A push to the canary PR 10, whose record was written before the fix pass | 50726647878 | Passed. The old record has no count for the PR, and the run read that as zero: the new record holds `rounds: 1` and `held: false`. The verdict is red, "2 Important findings are open", at level `high`. The finding the author had answered is now at three rounds and still waits for the owner. The list holds `rules_followed: true` and two new Nits, on `README.md:4` and `src/ok.sh:5`, and both files have those lines. |
+
+Two of the fix pass's rules have not run on GitHub. No run shows a line put back from the diff file to its source line: the job's log does not say which line the reviewer first gave for `src/ok.sh`. And no PR has stayed red for three rounds, so the hold that follows has not been seen. The tests cover both.
+
+### The fix pass's own PR
+
+PR 58 brought the fix pass to `dev` on 2026-12-21. Its review ran from `main`, with the scripts the PR replaces. Times are UTC.
+
+| Case | Run | Result |
+| --- | --- | --- |
+| The first review | 50731009305 | Failed, the third time in the same way. The verdict was red, "No review: the reviewer did not read REVIEW.md", though the reviewer had read it. The second call noted that the report said "folder REVIEW.md files were not read". The list in the run's result file had no Important finding and five Nits. Three were fair points about the docs, and a push fixed them. |
+| The second review, after that push | 50732247952 | The owner signed the PR off at 05:04, while `review: read` ran (05:03 to 05:09). The last job read the sign-off and wrote a green verdict, "Signed off by the owner with no review". The run's own list was dropped. Its result file shows the same false red, with one Important finding and four Nits. Auto-merge merged the PR at 05:10. |
+
+The Important finding the sign-off covered is a fair one: no test in CI judges how the second call reads a report's wording, because the tests stub the model. The twelve local calls above are the evidence for the prompt. The four reports belong in the replay table plan 4 builds for the second call.
+
+The second run is the first on GitHub of a sign-off that arrives while the model reads. The last job judges the PR as it is when it runs, so the sign-off covered findings that were never posted.
+
+`review-rerun` now leaves a run alone when it started for another commit, and it reads that from the run's `head_sha`. For a `pull_request_target` run that is the PR's head, not the base branch's: scratch run 50726385161 has the event `pull_request_target` and the `head_sha` `746aa5b`, the head of PR 13 at the time.
 
 ## Not tested
 
@@ -324,7 +410,7 @@ Two of the rollout's steps were written too loosely, and both cost time:
 - An environment's refusal of untrusted triggers other than `pull_request`.
 - The check-name question: whether a check of the same name from another source can satisfy a ruleset that names the app. No workflow that imitates a required check was written. The design keeps assuming the worst and ties every required check to the app's `integration_id`.
 - A Dependabot PR whose base is `dev`, and one in a public repo.
-- A public repo, where the Actions policy for fork PRs applies.
+- A fork's PR in a public repo, where the Actions policy for fork PRs applies. daniellam is public, and the one review there ran on a branch of the repo itself.
 - A second, narrower diff for later reviews of the same PR.
 - `/code-review` at `high` on the runner on a large diff. The runner's `high` run was on 92 lines.
 - The app resolving a thread with write access to Contents, which it does not get.
