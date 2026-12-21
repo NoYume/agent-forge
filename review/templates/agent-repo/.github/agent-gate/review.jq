@@ -81,9 +81,10 @@ def settle($f; $it; $plan):
       (if ($it.reply | said) then .reviewer_reason = ($it.reply | clean(500)) | ._why = .reviewer_reason else . end)
       | $it.state as $st
       # A settle run reads no new code. "fixed" there means the last review kept open what the code
-      # had already fixed, or the reply changed the reviewer's mind. In observe the owner checks it,
-      # as he checks a withdrawal.
-      | if $st == "fixed" then .state = "fixed" | ._reply = "Fixed." | (if $plan == "settle" and observe($f) then hold else . end)
+      # had already fixed, or the reply changed the reviewer's mind. The finding says so in by_reply.
+      # In observe the owner checks it, as he checks a withdrawal.
+      | if $st == "fixed" then .state = "fixed" | ._reply = "Fixed."
+          | (if $plan == "settle" then .by_reply = true | (if observe($f) then hold else . end) else . end)
         elif $st == "wrong" then .state = "wrong" | ._reply = "Withdrawn: the finding was wrong." | (if observe($f) then hold else . end)
         elif $st == "intentional" then .state = "intentional" | ._reply = "Withdrawn: the behaviour is intended." | (if observe($f) then hold else . end)
         else
@@ -170,7 +171,8 @@ def why_held($f):
   if .state == "open" and .author_reason == "" then " Nobody answered this finding in three rounds."
   elif .state == "open" then " It is still open after three rounds, and it is one the owner decides."
   elif .state == "dismissed" then " It was closed on the author's reason after three rounds."
-  elif .state == "fixed" then " The reviewer marked it fixed after a reply, with no new code."
+  elif .state == "fixed" and .by_reply == true then " The reviewer marked it fixed after a reply, with no new code."
+  elif .state == "fixed" then " It waited for the owner while it was open, and a later review found it fixed in the code."
   else " The reviewer withdrew it." end;
 def listed($max): if length > $max then .[:$max] + ["- and \(length - $max) more"] else . end | join("\n");
 def lead($cause; $rec; $f):
