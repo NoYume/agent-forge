@@ -84,11 +84,11 @@ def settle($f; $it; $plan):
           # Kept open. A round counts only when the code or the thread changed since the last run.
           (if $plan == "review" or $new then .rounds += 1 else . end)
           | (($rs | length) > 0 or .author_reason != "") as $answered
-          | if .rounds >= 2 and $answered and (serious($f) | not) then
-              .state = "dismissed" | ._reply = "Closed on the author's reason after two rounds. The summary keeps both reasons." | ._why = null
+          | if .rounds >= 3 and $answered and (serious($f) | not) then
+              .state = "dismissed" | ._reply = "Closed on the author's reason after three rounds. The summary keeps both reasons." | ._why = null
               | (if observe($f) then hold else . end)
-            elif .rounds >= 2 and $answered then
-              hold | (if ._held_now then ._reply = "Still open after two rounds. The owner decides this one." else . end)
+            elif .rounds >= 3 and $answered then
+              hold | (if ._held_now then ._reply = "Still open after three rounds. The owner decides this one." else . end)
             elif .rounds >= 3 then
               hold | (if ._held_now then ._reply = "Nobody answered this finding in three rounds, so the owner decides it." | ._why = null else . end)
             else . end
@@ -161,8 +161,8 @@ def reasons:
 def finding_line: "- " + where + " (" + .id + (if .category != "other" then ", " + .category else "" end) + "): " + (.text | prose(300)) + reasons;
 def why_held($f):
   if .state == "open" and .author_reason == "" then " Nobody answered this finding in three rounds."
-  elif .state == "open" then " It is still open after two rounds, and it is one the owner decides."
-  elif .state == "dismissed" then " It was closed on the author's reason after two rounds."
+  elif .state == "open" then " It is still open after three rounds, and it is one the owner decides."
+  elif .state == "dismissed" then " It was closed on the author's reason after three rounds."
   else " The reviewer withdrew it." end;
 def listed($max): if length > $max then .[:$max] + ["- and \(length - $max) more"] else . end | join("\n");
 def lead($cause; $rec; $f):
