@@ -97,7 +97,7 @@ case "$method $endpoint" in
   "GET repos/o/r/commits/"*"/check-runs"*) cat "$STUB_DIR/checks/$sha.$nth.json" ;;
   "GET repos/o/r/actions/runs/"*)
     if (( $(grep -cx "GET $endpoint" "$STUB_DIR/log") <= $(cat "$STUB_DIR/run-polls" 2>/dev/null || echo 0) )); then echo '{"status": "in_progress"}'
-    else echo '{"status": "completed"}'; fi ;;
+    else echo "{\"status\": \"completed\", \"head_sha\": \"$(cat "$STUB_DIR/run-head" 2>/dev/null || echo abc123)\"}"; fi ;;
   "POST repos/o/r/actions/runs/"*"/rerun") echo '{}' ;;
   "GRAPHQL "*)
     if [[ -n ${STUB_RESOLVE_FORBIDDEN:-} ]]; then echo "gh: Resource not accessible by integration (FORBIDDEN)" >&2; exit 1; fi
