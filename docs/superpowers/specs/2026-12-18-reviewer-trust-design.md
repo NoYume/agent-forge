@@ -296,7 +296,7 @@ A round counts only when the code or the thread changed since the last run. That
 The research contradicted an unchecked second call: Cursor spot-checks its judge with PR authors, and Anthropic says a model that grades should be calibrated against people. So the call gets a replay table in `evals/reviewer/`, on the pattern of `review/gate-replay`.
 
 - Each row is a recorded input (a report, the open findings, the author's reply, the new code), the call's answer, and a column for Daniel's.
-- The first rows come from the eval's reviews of past PRs. Rows for a settled dispute join as live PRs produce them.
+- The rows are captured on this machine with `review/review-replay --capture`. `/eval-builder` keeps the eval's reviews closed, and a live run's artifact holds no report. A settled dispute joins the same way, while its PR is still open. The [plan 4a design](2026-12-21-reviewer-eval-and-tally-design.md) names the first rows.
 - The table is run again when the call's prompt or model changes. That PR pastes how many rows match his answers.
 
 ## The tally
@@ -305,7 +305,7 @@ The research contradicted an unchecked second call: Cursor spot-checks its judge
 
 - **Outcomes:** `fixed`, `wrong`, `intentional`, `dismissed by the author` (closed on the author's reason after three rounds), `didn't matter` (still open at merge). A comment nobody answered stays `didn't matter`. The tally doesn't count it as a wrong finding, which is the reading Cursor's write-up warns about.
 - **New PRs** are read from the review's records, with no model call.
-- **Older PRs,** reviewed by the old prompt, are sorted by a model when `--classify <model>` is given.
+- **Older PRs,** reviewed by the old prompt, are left out. `--classify <model>` is not built: those comments say nothing about the new review's withdrawals and dismissals, which the `enforce` decision reads. The [plan 4a design](2026-12-21-reviewer-eval-and-tally-design.md) gives the reason in full.
 - **An Important finding open at merge under Daniel's sign-off** is listed with its outcome empty, for him to fill.
 - **The last column is his,** for corrections. It is also the live check on the second call's `fixed`, `wrong` and `intentional` answers.
 - **The totals line** counts each outcome, the rounds per PR, the PRs that reached him through the three-round rules, the findings withdrawn on a reply or dismissed by the author and how many of each he agreed with, and the PRs signed off with no review.

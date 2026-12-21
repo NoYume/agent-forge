@@ -86,7 +86,7 @@ Daniel approved these four on 2026-12-21.
 - **`didn't matter` is not a verdict on the finding.** The reviewer's design gives that name to a finding still open at merge, whether or not anyone answered it, and says the tally doesn't count it as a wrong one. The totals keep it apart from `wrong`.
 - **The totals line** counts what the reviewer's design lists, the late findings, and the guardrail total from the two sources above. The later-fix count comes from the file `--cases` names and is a number with no PR beside it: from 20 bug PRs on, a third of the cases are held out, and a table that named them would show a tuning session which PRs they are.
 - **Candidates for the eval.** Under the tables the script lists the merged PRs titled `fix(` that it has not listed before, as input for the next `/eval-builder find`. It does not leave out the fixes an eval case already names, because the gaps would show which PRs the held-out cases are.
-- **A merged PR with no record** is named in a line under the table. That covers a PR the older workflow reviewed and one whose record GitHub deleted. The README says to run the tally at least every 60 days.
+- **A merged PR with no record** is named in a line under the tables. That covers a PR the older workflow reviewed and one whose record GitHub deleted. The README says to run the tally at least every 60 days.
 
 ## Daniel's part
 
