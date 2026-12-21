@@ -219,6 +219,30 @@ After a push, the gate may keep the sign-off (see "Signing off" below). The revi
 
 A sign-off also clears the findings that waited for the user, such as one held in `observe`: the summary stops listing them as waiting. They are listed again once the gate drops the sign-off.
 
+#### Checking the reviewer
+
+Three checks show how far the review can be trusted. `evals/reviewer/README.md` describes their tables and columns.
+
+- **The eval** reviews past PRs again, some with a known bug and some healthy, and scores what `/code-review` reports. The cases live in `.claude/code-review/eval/`. Build and run it with `/eval-builder`, which asks before each run:
+
+  ```bash
+  claude code-review eval run
+  ```
+
+- **The replay table** shows what the review's second model call answers on saved inputs. Run it again when the call's prompt or model changes:
+
+  ```bash
+  review/review-replay --table evals/reviewer/replay.md
+  ```
+
+- **The tally** lists what happened to each finding the review posted on a merged PR. Run it at least every 60 days, because GitHub deletes a PR's record after 90:
+
+  ```bash
+  review/review-tally <owner/repo> --cases <the repo's cases.yaml> --table evals/reviewer/<repo>-tally.md
+  ```
+
+The user fills the `yours` column of the replay table and the tallies with `agree` or a correction.
+
 ### The risk gate and sign-off
 
 The risk gate (`risk-gate.yml`) decides whether a PR can merge without the user, and says why in a comment on the PR. It runs through `pull_request_target`, which GitHub runs from the default branch whatever branch the PR targets. So the workflow and the gate scripts in `.github/agent-gate/` are the copies on `main`, and a change to them takes effect once `dev` is merged into `main`. The gate reads `.github/risk-paths` from the PR's base branch. None of these come from the PR, so a PR can't edit the gate's scripts or rules. The gate never checks out PR code.
