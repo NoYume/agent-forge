@@ -973,6 +973,37 @@ c=$(ucase fresh failure "$(counted)"); urun "$c"
 rerun_is "a fresh sign-off over that record is rerun" "$c" 1
 c=$(ucase stands failure "$(counted | jq -c '.cause = "model-failed"')"); urun "$c"
 rerun_is "a review that did not run is rerun under a sign-off that stands" "$c" 1
+# "Counted" is about this head. A sign-off the gate kept through a push is in the record from the
+# earlier head. When the owner then signs this head and that rerun is missed, later gate runs see a
+# sign-off that stands over the same red record. The gate's states on the head tell the two apart:
+# a sign-off given here is among them, with no state without a sign-off after it.
+# gates <record> <the gate's states, oldest first>: a case with those gate checks and the review's red check
+gates() {
+  local c rec=$1 id=50; shift; c=$(gcase)
+  { for st in "$@"; do v_run "$id" success "$gname" "$(gate_state 7 abc123 "$st")"; id=$((id + 1)); done
+    v_run 60 failure "$rname" "$rec"; } | on_commit "$c" abc123
+  printf '%s' "$c"
+}
+c=$(gates "$(counted)" fresh stands); urun "$c"
+rerun_is "a sign-off given on this head that the review has not counted is rerun" "$c" 1
+uok "that reason is said" grep -q 'the owner signed this commit off and the review has not counted it' "$c/out"
+c=$(gates "$(counted)" fresh dropped stands); urun "$c"
+rerun_is "a sign-off given here and dropped since is not one given here" "$c" 0
+c=$(gates "$(counted | jq -c '.signoff.head = "abc123"')" fresh stands); urun "$c"
+rerun_is "a sign-off on this head that the review counted is not rerun" "$c" 0
+uok "that is said too" grep -q 'the review already counts the sign-off' "$c/out"
+# A sign-off also clears the findings that waited for the owner. When the gate no longer shows it, a
+# green review that still holds a cleared finding is rerun, whatever its cause, so they are listed again.
+cleared() { waiting '{"cleared": true}' | jq -c --arg c "$1" '.cause = $c | .signoff = {head: "aaa111", covers: [], no_review: false}'; }
+for gone in dropped none -; do
+  for cause in clean carried; do
+    c=$(ucase "$gone" success "$(cleared "$cause")"); urun "$c"
+    rerun_is "a dropped sign-off reruns a $cause review that holds a cleared finding ($gone)" "$c" 1
+    uok "the cleared findings are the reason ($gone, $cause)" grep -q 'the review still clears findings on a sign-off the gate no longer shows' "$c/out"
+  done
+done
+c=$(ucase stands success "$(cleared clean)"); urun "$c"
+rerun_is "a cleared finding under a sign-off that stands is left" "$c" 0
 # A rerun reports its job checks on the commit the run first ran for.
 c=$(ucase stands failure "$(rec fail open-findings)"); echo ffff999 > "$c/run-head"; urun "$c"
 rerun_is "a run that started for another commit is not rerun" "$c" 0
