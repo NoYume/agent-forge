@@ -1,0 +1,181 @@
+#!/usr/bin/env bash
+# review-tally: lists what happened to each finding the review posted on a repo's merged PRs into
+# dev, as two Markdown tables, so the owner can check the reviewer's answers against his own.
+#
+#   review-tally <owner/repo> [--table <file>] [--cases <file>] [--limit N]
+#
+#   --table <file>  the saved tally. Its rows are kept as they are, and only PRs it does not list are
+#                   read and added. The script writes the file itself. Without the option the tables
+#                   go to stdout.
+#   --cases <file>  the repo's eval cases (.claude/code-review/eval/cases.yaml). The totals then count
+#                   its bug cases as later fixes, and name none of them.
+#   --limit N       how many merged PRs to look at, newest first (default 100)
+#
+# Reads from GitHub only, and calls no model. A PR's record is the text of the "review verdict" check
+# the gate's app wrote, read through agent-gate/checks. GitHub deletes a check after 90 days, so a
+# PR that is not in the saved table by then can no longer be listed: run this at least every 60 days.
+# Never redirect the output onto the saved table. The shell would empty it before it is read.
+# Leave the "yours" column for the owner: "agree", or what he would have answered.
+
+set -euo pipefail
+
+die() { printf 'review-tally: %s\n' "$*" >&2; exit 1; }
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+CHECKS=$here/templates/agent-repo/.github/agent-gate/checks
+APP_SLUG=code-review-penguin
+CHECK='review verdict'
+
+repo='' limit=100 table='' cases=''
+while (( $# )); do
+  case $1 in
+    --limit) [[ $# -ge 2 ]] || die "--limit needs a number"; limit=$2; shift ;;
+    --table) [[ $# -ge 2 ]] || die "--table needs a file"; table=$2; shift ;;
+    --cases) [[ $# -ge 2 ]] || die "--cases needs a file"; cases=$2; shift ;;
+    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+    -*) die "unknown option: $1" ;;
+    *) [[ -z $repo ]] || die "one repo only"; repo=$1 ;;
+  esac
+  shift
+done
+[[ $repo =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "usage: review-tally <owner/repo> [--table <file>] [--cases <file>] [--limit N]"
+[[ $limit =~ ^[1-9][0-9]*$ ]] || die "--limit must be a positive number"
+[[ -z $cases || -f $cases ]] || die "no cases file at $cases"
+[[ -z $table || -d $(dirname "$table") ]] || die "the folder of $table does not exist"
+[[ -z $table || ! -e $table || -f $table ]] || die "$table is not a file"
+for tool in gh jq; do command -v "$tool" >/dev/null || die "$tool is not installed"; done
+
+tmp=$(mktemp -d)
+stage=''
+trap 'rm -rf "$tmp"; [[ -z $stage ]] || rm -f "$stage"' EXIT
+
+gh pr list -R "$repo" --state merged --base dev --limit "$limit" --json number,title,headRefOid >"$tmp/prs.json" 2>"$tmp/err" \
+  || die "can't list the merged PRs of $repo: $(head -n 1 "$tmp/err")"
+jq -e 'type == "array" and all(.[]; (.number | type) == "number" and (.headRefOid | type) == "string" and (.headRefOid | test("^[0-9a-f]+$")))' \
+  "$tmp/prs.json" >/dev/null 2>&1 || die "the merged PRs of $repo are not in the shape gh lists them"
+
+# The saved rows, kept as they are. A row belongs to the table whose heading it stands under.
+: >"$tmp/findings.md"; : >"$tmp/prs.md"
+if [[ -n $table && -f $table ]]; then
+  awk -v f="$tmp/findings.md" -v p="$tmp/prs.md" '
+    /^## Findings[ \t]*$/ { s = "f"; next }
+    /^## PRs[ \t]*$/ { s = "p"; next }
+    /^\| #/ { if (s == "f") print >f; else if (s == "p") print >p }' "$table"
+fi
+# A PR either table names is listed, and is not read again.
+listed=$(awk -F'|' '{ v = $2; gsub(/[^0-9]/, "", v); if (v != "") print v }' "$tmp/findings.md" "$tmp/prs.md" | sort -un)
+is_listed() { grep -qx -- "$1" <<<"$listed"; }
+
+added=0 norecord='' candidates=''
+for n in $(jq -r 'sort_by(-.number) | .[].number' "$tmp/prs.json"); do
+  ! is_listed "$n" || continue
+  head=$(jq -r --argjson n "$n" '.[] | select(.number == $n) | .headRefOid' "$tmp/prs.json")
+  rc=0
+  "$CHECKS" last "$repo" "$n" "$CHECK" "$APP_SLUG" "$head" >"$tmp/last.json" 2>"$tmp/err" || rc=$?
+  case $rc in
+    0) ;;
+    3) norecord+="${norecord:+, }#$n"; continue ;;
+    *) die "can't read the record of PR #$n: $(head -n 1 "$tmp/err" | sed 's/^checks: //')" ;;
+  esac
+  # Every string of a record is text a model wrote about a PR: one line, and nothing that can end a
+  # cell, open a code span or start an HTML tag or comment.
+  jq -r --argjson n "$n" '
+    def cell: tostring | gsub("[\u0000-\u001f\u007f\u0085\u2028\u2029]"; " ") | gsub("\\|"; "/") | gsub("`"; "\u0027") | gsub("<"; "&lt;")
+      | gsub("  +"; " ") | sub("^ "; "") | sub(" $"; "");
+    def count: if type == "number" then . else 0 end;
+    def outcome:
+      if .state == "fixed" then (if .by_reply == true then "fixed, by reply" else "fixed" end)
+      elif .state == "wrong" then "wrong"
+      elif .state == "intentional" then "intentional"
+      elif .state == "dismissed" then "dismissed by the author"
+      elif .state == "open" then "didn\u0027t matter"
+      elif .state == "overridden" then ""
+      else "unknown state" end;
+    .state as $r
+    | [$r.findings[]? | objects] as $all
+    | [$all[] | select(.comment != null)] as $posted
+    | (if $r.signoff != null then $r.signoff.no_review == true else $r.reviewed == null end) as $no_review
+    | (if ($posted | length) == 0
+       then ["F| #\($n) | - | - | - | \(if $no_review then "signed off, no review" else "clean" end) | - | - |  |"]
+       else [$posted[] | "F| #\($n) | \(.id | cell) | \(.severity | cell) | \(.path | cell):\(.line // "?" | cell) | \(outcome) | \(.rounds | count) | \(.text | cell | .[:120] | sub(" $"; "")) |  |"]
+       end)[],
+      "P| #\($n) | \($r.rounds | count) | \(if $r.held == true then "yes" else "no" end) | \(($all | length) - ($posted | length)) | \((($r.notes.nits // []) | length) + (($r.notes.pre_existing // []) | length)) | \(if $no_review then "yes" else "no" end) |"
+  ' "$tmp/last.json" >"$tmp/rows" 2>"$tmp/err" || die "the record of PR #$n is not in the shape the review writes"
+  sed -n 's/^F//p' "$tmp/rows" >>"$tmp/findings.md"
+  sed -n 's/^P//p' "$tmp/rows" >>"$tmp/prs.md"
+  added=$((added + 1))
+  if jq -e --argjson n "$n" 'any(.[]; .number == $n and (.title // "" | test("^fix\\(")))' "$tmp/prs.json" >/dev/null; then
+    candidates+="${candidates:+, }#$n"
+  fi
+done
+
+# Every count comes from the rows, saved and new alike, so a PR whose record is gone still counts.
+# The two that follow do not: reverts are read from the titles of the PRs looked at in this run, and
+# later fixes from the cases file.
+read_count=$(jq 'length' "$tmp/prs.json")
+reverts=$(jq '[.[] | select(.title // "" | test("^[Rr]evert\\b"))] | length' "$tmp/prs.json")
+if [[ -n $cases ]]; then
+  # A bug case is a case with at least one expected finding. The count names none of them: from 20
+  # bug PRs on, a third of the cases are held out, and a table that named them would give them away.
+  fixes=$(awk '/^  - name:/ { if (bug) c++; bug = 0 } /^      - file:/ { bug = 1 } END { if (bug) c++; print c + 0 }' "$cases")
+else
+  fixes='not counted'
+fi
+totals=$(awk -F'|' -v reverts="$reverts" -v read="$read_count" -v fixes="$fixes" '
+  function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+  FILENAME == ARGV[1] {
+    prs[trim($2)] = 1
+    if (trim($3) == "-") next
+    o = trim($6); yours = tolower(trim($9))
+    if (o == "fixed") fixed++
+    else if (o == "fixed, by reply") { fixed++; byreply++; withdrawn++; if (yours == "agree") wagreed++ }
+    else if (o == "wrong") { wrong++; withdrawn++; if (yours == "agree") wagreed++ }
+    else if (o == "intentional") { intentional++; withdrawn++; if (yours == "agree") wagreed++ }
+    else if (o == "dismissed by the author") { dismissed++; if (yours == "agree") dagreed++ }
+    else if (o == "didn\047t matter") open++
+    else if (o == "") owner++
+    next
+  }
+  {
+    prs[trim($2)] = 1
+    r = trim($3) + 0
+    if (r >= 3) r3++; else if (r == 2) r2++; else if (r == 1) r1++; else r0++
+    if (trim($4) == "yes") held++
+    unposted += trim($5) + 0; notes += trim($6) + 0
+    if (trim($7) == "yes") noreview++
+  }
+  END {
+    for (k in prs) total++
+    printf "Totals: %d %s. Findings: %d fixed (%d by reply), %d wrong, %d intentional, %d dismissed by the author, %d didn\047t matter, %d left for the owner. ", total, (total == 1 ? "PR" : "PRs"), fixed, byreply, wrong, intentional, dismissed, open, owner
+    printf "PRs by rounds: %d at 0, %d at 1, %d at 2, %d at 3 or more. PRs held: %d. ", r0, r1, r2, r3, held
+    printf "Withdrawn on a reply: %d (%d agreed). Dismissed by the author: %d (%d agreed). ", withdrawn, wagreed, dismissed, dagreed
+    printf "Signed off with no review: %d. Findings never posted: %d. Nits and Pre-existing notes: %d. ", noreview, unposted, notes
+    printf "Reverts among the %d merged PRs read: %d. Later fixes: %s.\n", read, reverts, fixes
+  }' "$tmp/findings.md" "$tmp/prs.md")
+
+{
+  printf 'Review tally of %s: what happened to each finding the review posted on a PR merged into dev, read from the review'\''s records.\n\n' "$repo"
+  printf '## Findings\n\n'
+  printf '| PR | finding | severity | where | outcome | rounds | text | yours |\n'
+  printf '| --- | --- | --- | --- | --- | --- | --- | --- |\n'
+  cat "$tmp/findings.md"
+  printf '\n## PRs\n\n'
+  printf '| PR | rounds | held | never posted | notes | no review |\n'
+  printf '| --- | --- | --- | --- | --- | --- |\n'
+  cat "$tmp/prs.md"
+  printf '\n%s\n' "$totals"
+  [[ -z $norecord ]] || printf '\nNo record: %s\n' "$norecord"
+  [[ -z $candidates ]] || printf '\nCandidates for the eval: %s\n' "$candidates"
+} >"$tmp/out.md"
+
+if [[ -z $table ]]; then
+  cat "$tmp/out.md"
+else
+  # Staged beside the file, so the move is a rename on one filesystem and never leaves half a table.
+  stage=$(mktemp "$table.XXXXXX")
+  cat "$tmp/out.md" >"$stage"
+  mv "$stage" "$table"
+  stage=''
+  listed_now=$(awk -F'|' '{ v = $2; gsub(/[^0-9]/, "", v); if (v != "") print v }' "$tmp/findings.md" "$tmp/prs.md" | sort -un | grep -c . || true)
+  printf 'review-tally: added %s %s to %s, %s listed\n' "$added" "$( (( added == 1 )) && echo PR || echo PRs)" "$table" "$listed_now"
+fi

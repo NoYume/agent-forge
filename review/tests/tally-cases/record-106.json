@@ -1,0 +1,1 @@
+{"v":1,"pr":106,"base":"dev","head":"a106","verdict":"pass","cause":"clean","reviewed":{"head":"a106","files":{}},"rounds":0,"held":false,"signoff":null,"notes":{"nits":[],"pre_existing":[],"not_checked":"","left_out":0},"findings":[{"id":"f1","state":"open","severity":"important","path":"src/j.sh","line":2,"text":"Only this, never posted.","rounds":0,"comment":null}]}

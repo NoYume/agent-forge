@@ -1,0 +1,1 @@
+{"v":1,"pr":101,"base":"dev","head":"a101","verdict":"pass","cause":"clean","reviewed":{"head":"a101","files":{}},"signoff":null,"findings":[{"id":"f1","state":"fixed","severity":"important","path":"lib/x.sh","line":3,"text":"An old finding.","comment":21}]}

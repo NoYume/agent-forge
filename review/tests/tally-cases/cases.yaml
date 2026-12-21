@@ -1,0 +1,31 @@
+cases:
+  - name: pr-900
+    base: 1111111111111111111111111111111111111111
+    head: 2222222222222222222222222222222222222222
+    expected_findings:
+      - file: src/a.sh
+        line: 5
+        severity: important
+        summary: "A bug."
+        failure_scenario: "It breaks."
+    source: "fixed in PR 950"
+  - name: pr-901
+    base: 3333333333333333333333333333333333333333
+    head: 4444444444444444444444444444444444444444
+    expected_findings:
+      - file: src/b.sh
+        line: 6
+        severity: important
+        summary: "Another bug."
+        failure_scenario: "It breaks too."
+      - file: src/c.sh
+        line: 7
+        severity: important
+        summary: "A second finding in the same PR."
+        failure_scenario: "It breaks again."
+    source: "fixed in PR 951"
+  - name: pr-902
+    base: 5555555555555555555555555555555555555555
+    head: 6666666666666666666666666666666666666666
+    expected_findings: []
+    source: "healthy"
