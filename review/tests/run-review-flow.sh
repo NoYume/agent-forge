@@ -324,7 +324,7 @@ with_record() {
 }
 open_f1='[{"id": "f1", "severity": "important", "category": "other", "path": "src/app.ts", "line": 3, "text": "The loop skips the last item.", "state": "open",
   "rounds": 0, "comment": 4711, "seen": 4711, "held": false, "author_reason": "", "reviewer_reason": ""}]'
-one_finding='{"findings": [{"ref": "new", "severity": "important", "category": "other", "path": "src/app.ts", "line": 3, "text": "A bug.", "state": "open", "reply": ""}], "not_checked": ""}'
+one_finding='{"findings": [{"ref": "new", "severity": "important", "category": "other", "path": "src/app.ts", "line": 3, "text": "A bug.", "state": "open", "reply": ""}], "rules_followed": true, "not_checked": ""}'
 
 # The three jobs. Each takes the case and then VAR=value words for its environment.
 # start_job: the start job's script step. Its exit status goes to start_rc, and what it wrote to

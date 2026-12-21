@@ -10,7 +10,8 @@
 #   ok          the review: a session with the four tools that reads REVIEW.md at the commit in
 #               $STUB_DIR/rules-sha and reports the text of $STUB_DIR/report.txt, or a report that
 #               names that commit. The second call: a session with StructuredOutput alone that
-#               answers $STUB_DIR/list.json, or a list with no findings.
+#               answers $STUB_DIR/list.json, or a list with no findings that says the report
+#               followed the rules.
 #   exit1       a failed call with a message on stderr
 #   iserror     a session that ends in an error result
 #   hang        no answer for 30 seconds
@@ -54,7 +55,7 @@ report() {
 }
 list() {
   if [[ -f $STUB_DIR/list.json ]]; then jq -c --argjson n "$n" '{type: "result", subtype: "success", is_error: false, structured_output: (. + {call: $n})}' "$STUB_DIR/list.json"
-  else jq -cn --argjson n "$n" '{type: "result", subtype: "success", is_error: false, structured_output: {findings: [], not_checked: "", call: $n}}'; fi
+  else jq -cn --argjson n "$n" '{type: "result", subtype: "success", is_error: false, structured_output: {findings: [], not_checked: "", rules_followed: true, call: $n}}'; fi
 }
 case $mode in
   ok)
