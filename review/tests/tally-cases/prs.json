@@ -1,0 +1,37 @@
+[
+  {
+    "number": 104,
+    "title": "fix(review): map a finding's line back to its file",
+    "headRefOid": "a104a104a104a104a104a104a104a104a104a104"
+  },
+  {
+    "number": 103,
+    "title": "feat(digest): group the release notes",
+    "headRefOid": "a103a103a103a103a103a103a103a103a103a103"
+  },
+  {
+    "number": 102,
+    "title": "chore(setup): rename a label",
+    "headRefOid": "a102a102a102a102a102a102a102a102a102a102"
+  },
+  {
+    "number": 101,
+    "title": "Revert \"feat(digest): group the release notes\"",
+    "headRefOid": "a101a101a101a101a101a101a101a101a101a101"
+  },
+  {
+    "number": 100,
+    "title": "feat(gate): an older change",
+    "headRefOid": "a100a100a100a100a100a100a100a100a100a100"
+  },
+  {
+    "number": 105,
+    "title": "fix(gate): count a renamed test as deleted",
+    "headRefOid": "a105a105a105a105a105a105a105a105a105a105"
+  },
+  {
+    "number": 106,
+    "title": "feat(setup): one more step",
+    "headRefOid": "a106a106a106a106a106a106a106a106a106a106"
+  }
+]

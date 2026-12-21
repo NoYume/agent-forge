@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# A stand-in for gh in the review-tally tests. It logs every call, one line of arguments, to
+# $STUB_DIR/log, and answers from files in $STUB_DIR:
+#   prs.json          the merged PRs as `gh pr list --json number,title,headRefOid` gives them
+#   record-<n>.json   the review's record of PR n, one JSON object. The stub serves it as the text of
+#                     the app's "review verdict" check on that PR's head. A PR with no file has no check.
+# A call whose arguments contain $STUB_FAIL fails with HTTP 500.
+set -uo pipefail
+
+orig=$*
+printf '%s\n' "$orig" >>"$STUB_DIR/log"
+if [[ -n ${STUB_FAIL:-} && " $orig " == *"$STUB_FAIL"* ]]; then
+  echo "gh: Server Error (HTTP 500)" >&2; exit 1
+fi
+d=$STUB_DIR
+
+path=''
+for a in "$@"; do
+  case $a in repos/*) path=$a ;; esac
+done
+
+case "$1 ${2:-}" in
+  "pr list")
+    cat "$d/prs.json" ;;
+  "api graphql")
+    echo '{"data": {"repository": {"pullRequest": {"timelineItems": {"nodes": []}}}}}' ;;
+  "api "*)
+    case $path in
+      repos/*/pulls/*/commits*)
+        n=${path#repos/*/pulls/}; n=${n%%/*}
+        jq --argjson n "$n" '[.[] | select(.number == $n) | {sha: .headRefOid}]' "$d/prs.json" ;;
+      repos/*/commits/*/check-runs*)
+        sha=${path#repos/*/commits/}; sha=${sha%%/*}
+        n=$(jq -r --arg s "$sha" '.[] | select(.headRefOid == $s) | .number' "$d/prs.json")
+        if [[ -n $n && -f $d/record-$n.json ]]; then
+          jq -n --rawfile t "$d/record-$n.json" --argjson n "$n" \
+            '{total_count: 1, check_runs: [{id: (1000 + $n), name: "review verdict", status: "completed",
+              conclusion: "success", app: {slug: "code-review-penguin"}, output: {text: ($t | rtrimstr("\n"))}}]}'
+        else
+          echo '{"total_count": 0, "check_runs": []}'
+        fi ;;
+      *) echo "stub gh: unexpected api call: $orig" >&2; exit 98 ;;
+    esac ;;
+  *) echo "stub gh: unexpected call: $orig" >&2; exit 98 ;;
+esac
