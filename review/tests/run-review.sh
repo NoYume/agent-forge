@@ -880,6 +880,21 @@ rerun_is "a red review with no sign-off is left alone" "$c" 0
 c=$(ucase none success "$(rec pass carried)"); urun "$c"
 rerun_is "a carried pass with no sign-off is left alone" "$c" 0
 
+# A green review can still list findings as waiting for the owner. A sign-off given on this gate run
+# reruns it once, so the summary stops saying so.
+waiting() { rec pass clean | jq -c --argjson f "$1" '.findings = [{id: "f1", state: "wrong", held: true} + $f]'; }
+c=$(ucase fresh success "$(waiting '{}')"); urun "$c"
+rerun_is "a fresh sign-off over a green review that lists a finding as waiting reruns it" "$c" 1
+uok "the reason is said" grep -q 'the review still lists findings as waiting for the owner' "$c/out"
+c=$(ucase stands success "$(waiting '{}')"); urun "$c"
+rerun_is "a sign-off that only stands leaves that review" "$c" 0
+c=$(ucase fresh success "$(waiting '{"cleared": true}')"); urun "$c"
+rerun_is "a finding the sign-off cleared is not waiting" "$c" 0
+c=$(ucase fresh success "$(waiting '{"state": "overridden"}')"); urun "$c"
+rerun_is "a signed-off finding is not waiting" "$c" 0
+c=$(ucase fresh success "$(waiting '{"held": false}')"); urun "$c"
+rerun_is "a closed finding that never waited is not waiting" "$c" 0
+
 # The gate's state counts only for this PR, this base and this head, as the review reads it.
 for other in '.pr = 8' '.head = "ffff999"' '.base = "main"' '.v = 1'; do
   c=$(gcase); { v_run 50 success "$gname" "$(gate_state 7 abc123 stands | jq -c "$other")"; v_run 60 failure "$rname" "$(rec fail open-findings)"; } | on_commit "$c" abc123

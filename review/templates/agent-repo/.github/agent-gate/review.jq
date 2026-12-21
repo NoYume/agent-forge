@@ -8,7 +8,8 @@
 #    reviewer_reason}
 # state is open, fixed, wrong, intentional, dismissed or overridden. Only open blocks. comment is the
 # id of the finding's inline comment, and seen the highest comment id in its thread that a run has
-# read. held says the PR got needs-review for this finding, so the label is added once.
+# read. held says the PR got needs-review for this finding, so the label is added once. cleared says
+# the owner signed off after a closed finding was held for him, so it no longer waits.
 # The record's own rounds counts the runs that ended red after the code or a thread changed, and its
 # held says the PR got needs-review for three of them. A record from before the count has neither.
 include "common";
@@ -134,13 +135,14 @@ def apply_list($f; $list; $plan):
 def drop_signoff($f):
   if $f.signoff == true then .
   elif .signoff != null or any(.findings[]; .state == "overridden") then
-    .findings |= map(if .state == "overridden" then .state = "open" | ._reopen = true else . end) | .signoff = null
+    .findings |= map(del(.cleared) | if .state == "overridden" then .state = "open" | ._reopen = true else . end) | .signoff = null
   else . end;
 
 # The owner's sign-off covers what is open now. It is stored with the head it was read for.
 def sign_off($f):
   [.findings[] | select(.state == "open") | .id] as $now
-  | .findings |= map(if .state == "open" then .state = "overridden" | ._reply = "Signed off by the owner." else . end)
+  | .findings |= map(if .state == "open" then .state = "overridden" | ._reply = "Signed off by the owner."
+                     elif closed and .held == true then .cleared = true else . end)
   | .signoff = {head: $f.head, covers: ((.signoff.covers // []) + $now | unique),
                 no_review: (if .signoff != null then .signoff.no_review == true else .reviewed == null end)};
 
@@ -186,7 +188,7 @@ def lead($cause; $rec; $f):
 def summary($cause; $f):
   . as $rec
   | [.findings[] | select(.state == "open" and .held != true)] as $open
-  | [.findings[] | select(.held == true and .state != "overridden")] as $held
+  | [.findings[] | select(.held == true and .state != "overridden" and .cleared != true)] as $held
   | (.notes.nits // []) as $nits | (.notes.pre_existing // []) as $pre
   | ["<!-- agent-review -->", lead($cause; $rec; $f)]
     + (if $cause == "open-findings" and .held == true then ["The review is still red after three rounds, so the owner decides this PR."] else [] end)
