@@ -2,7 +2,7 @@
 
 Research agent report, 2026-12-21, saved as returned. It is the research check that opens plan 4 of the reviewer project. Its four questions: what each review product hands the model on a later push, which Bugbot default is current, what a diff-only re-review misses and how much reviewers churn on unchanged code, and what Anthropic, Cursor, Stripe and Lauren Tan published since 2026-12-20 on evals and tallies. It reports only what the earlier notes in this folder lack.
 
-One correction, added after the owner read the X post by hand: the post listed under "X posts to fetch" says nothing about incremental review. It announces that the review agent is "over 3x faster, 22% cheaper, and finds 10% more bugs" and that `/review` runs Bugbot locally. The date of the default's switch rests on the archived docs in section 2.
+The rest is saved as returned, but for one entry under "X posts to fetch", rewritten after the owner read that post by hand: the post says nothing about incremental review. It announces that the review agent is "over 3x faster, 22% cheaper, and finds 10% more bugs" and that `/review` runs Bugbot locally. The date of the default's switch rests on the archived docs in section 2.
 
 I answered all four questions. The main open point from the notes is now settled: Bugbot's default changed from whole-PR to incremental between 2026-08-12 and 2026-09-06. Tags: [P] means I fetched the primary text raw with curl and copied the quote from it. [S] means a search snippet or second-hand. Vendor docs were read on 2026-12-21.
 
@@ -118,8 +118,8 @@ Nothing new turned up.
 
 ## X posts to fetch
 
-Not read:
-- https://x.com/cursor_ai/status/2064774675021119825 is Cursor's June 2026 Bugbot update announcing incremental review. Its wording may show how they framed the default. I found it only through a third-party write-up. (Added 2026-12-21: the owner read this post, and it does not mention incremental review. See the correction at the top. Don't cite it for the default.)
+Read by the owner on 2026-12-21, after the agent could not:
+- https://x.com/cursor_ai/status/2064774675021119825, 2026-06-10. A third-party write-up described it as announcing incremental review. It does not mention incremental review: it announces the speed, cost and bug-rate gains quoted at the top and local `/review`. It is no evidence for when the default changed. Section 2 dates that from the archived docs.
 
 Read through the teapawt.org mirror (relayed):
 - https://x.com/poteto/status/2134680206749352047, Dec 20: "whenever you find yourself correcting your agent, tell it to "shift left"". Only loosely relevant; its replies may say more.
