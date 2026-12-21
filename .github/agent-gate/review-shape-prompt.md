@@ -57,6 +57,15 @@ Its "reply" is one or two sentences for the thread.
 When there is no report, this is a run that only settles replies. Give the open findings and
 nothing new.
 
+"rules_followed": whether the report read and followed the root `REVIEW.md` of the repository.
+- true when the report says it read or followed that file, and no sentence says otherwise.
+- false when the report says it could not read it, did not follow it, or says nothing about it.
+  One sentence that says so is enough, even when it is about part of the change and another
+  sentence says the file was followed.
+- A sentence about `REVIEW.md` files in folders, such as "Folder REVIEW.md files were not read", is
+  not about the root file. It does not make the answer false.
+- null when there is no report.
+
 "not_checked": one sentence on what the report says it did not check or could not see. Give "" when
 it says no such thing.
 
