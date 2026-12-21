@@ -1,0 +1,56 @@
+{
+  "findings": [
+    {
+      "ref": "f1",
+      "state": "fixed",
+      "severity": "important",
+      "category": "bug",
+      "path": "src/a.ts",
+      "line": 1,
+      "text": "a is wrong",
+      "reply": "Fixed."
+    },
+    {
+      "ref": "f2",
+      "state": "open",
+      "severity": "important",
+      "category": "bug",
+      "path": "src/a.ts",
+      "line": 1,
+      "text": "a is unused",
+      "reply": ""
+    },
+    {
+      "ref": "new",
+      "state": "open",
+      "severity": "important",
+      "category": "bug",
+      "path": "src/a.ts",
+      "line": 1,
+      "text": "new one",
+      "reply": ""
+    },
+    {
+      "ref": "new",
+      "state": "open",
+      "severity": "nit",
+      "category": "style",
+      "path": "src/a.ts",
+      "line": 1,
+      "text": "nit one",
+      "reply": ""
+    },
+    {
+      "ref": "new",
+      "state": "open",
+      "severity": "nit",
+      "category": "style",
+      "path": "src/a.ts",
+      "line": 1,
+      "text": "nit two",
+      "reply": ""
+    }
+  ],
+  "not_checked": "",
+  "rules_followed": true
+}
