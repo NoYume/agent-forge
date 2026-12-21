@@ -105,13 +105,13 @@ The table:
 ```
 
 - One row per entry of `findings` whose `comment` is not null, which is a finding the author was shown in a thread. `text` is its first 120 characters. A finding with a null `comment` gets no row and is counted in the totals as never posted. A reviewed PR with no row gets one row with `-` for the finding and `clean` as the outcome, or `signed off, no review` when `signoff.no_review` is true.
-- Outcome by state: `fixed` → `fixed` (`fixed, by reply` when `by_reply`), `wrong` → `wrong`, `intentional` → `intentional`, `dismissed` → `dismissed by the author`, `open` → `didn't matter`, `overridden` → empty. `overridden` is what the record calls an Important finding that was open when Daniel signed the PR off, so the empty outcome is his to fill.
+- Outcome by state: `fixed` → `fixed` (`fixed, by reply` when `by_reply`), `wrong` → `wrong`, `intentional` → `intentional`, `dismissed` → `dismissed by the author`, `open` → `didn't matter`, `overridden` → empty. `overridden` is what the record calls any finding that was open when Daniel signed the PR off, so the empty outcome is his to fill. `didn't matter` is the name the reviewer's design gives a finding still open at merge, answered or not. It is deliberate: the totals count it apart from `wrong`, and nothing counts it as a wrong finding.
 - Under the table: one totals line, then `No record: #a, #b` when any, then `Candidates for the eval: #c, #d`, the merged PRs titled `fix(` among the newly listed.
 - The totals line counts: PRs listed; findings per outcome; PRs at 0, 1, 2 and 3 or more rounds; PRs held (`held` true); findings withdrawn on a reply (`wrong`, `intentional`, `fixed, by reply`) and dismissed, each with how many have `agree` in his column; PRs signed off with no review; findings never posted; Nits and Pre-existing notes; reverts (merged PRs titled `Revert` or `revert`); later fixes (the bug cases in the `--cases` file, a number with no PR named, or `not counted` without the option).
 - With `--table`, every line of the file that starts `| #` is printed first, unchanged, and a PR named in one is not asked for again. The totals are counted over all rows.
 
 - [ ] **Step 1: Write the failing tests** in `run-tally.sh`, with `gh` stubbed as in `review/tests/signoff-cases/bin/gh`:
-  - one PR whose record holds a finding in each of the six states gives the six outcomes above;
+  - one PR whose record holds a finding in each of the six states gives the six outcomes above, and a Nit left `overridden` by a sign-off gives the empty outcome too;
   - a clean PR and a PR signed off with no review each give their one row;
   - a finding with a null `comment` gives no row and adds one to "never posted", and a PR whose only finding is such a one gets the `clean` row;
   - a PR with no record is named in `No record:` and has no row;
