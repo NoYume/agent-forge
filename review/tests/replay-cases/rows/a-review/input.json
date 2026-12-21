@@ -1,0 +1,38 @@
+{
+  "pr": 7,
+  "base": "dev",
+  "head": "abc123",
+  "description": "Adds a.",
+  "findings": [
+    {
+      "id": "f1",
+      "state": "open",
+      "severity": "important",
+      "category": "bug",
+      "path": "src/a.ts",
+      "line": 1,
+      "text": "a is wrong",
+      "rounds": 1,
+      "reviewer_reason": "",
+      "replies": [
+        {
+          "id": 5,
+          "body": "Fixed in the last push.",
+          "new": true
+        }
+      ]
+    },
+    {
+      "id": "f2",
+      "state": "open",
+      "severity": "important",
+      "category": "bug",
+      "path": "src/a.ts",
+      "line": 1,
+      "text": "a is unused",
+      "rounds": 0,
+      "reviewer_reason": "",
+      "replies": []
+    }
+  ]
+}
