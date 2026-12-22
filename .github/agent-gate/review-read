@@ -491,9 +491,9 @@ case $cmd in
     #   5. When the number the report gave is a removed line of the finding's own file in the diff
     #      file, it is null, whatever the other rules say. The finding is then likely about the removed
     #      line, and the number is only by chance a line of the file. The line is chosen as above.
-    #   6. When git writes the path in quotes in a diff, for a byte outside printable ASCII, a quote or
-    #      a backslash, it is null. The diff file's lines of that file are not read, so rule 5 can't be
-    #      judged.
+    #   6. When git writes the path in quotes in a diff, for a byte outside printable ASCII, a double
+    #      quote or a backslash, it is null. The diff file's lines of that file are not read, so rule 5
+    #      can't be judged.
 
     if [[ $status == ok ]]; then
       # The items whose lines are judged are the new ones, those with a listed finding's id, and those

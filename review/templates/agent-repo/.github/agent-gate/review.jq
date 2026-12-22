@@ -153,15 +153,17 @@ def note: {path: (.path | tidy), line: line_number, text: (.text | clean(1000))}
 # One listed finding of the record, with every item of the list that has its id ($items). When a
 # repeat of it would not be listed now, it starts to block and takes that item's text, category and
 # line, so the thread says what the review found there, also when the call filed a new problem under
-# this id. When every repeat would still be listed, it takes the first line one of them has. It closes
-# only when the code is fixed and no item repeats it.
+# this id. An item with no text leaves the saved one, so the thread is never empty. When every repeat
+# would still be listed, it takes the first line one of them has. It closes only when the code is fixed
+# and no item repeats it.
 def relist($f; $items; $compared):
   [$items[] | select(repeats)] as $again
   | if ($again | length) == 0 then (if any($items[]; .state == "fixed") then .state = "fixed" else . end)
     else
       # Of several that block, a security or data loss one counts first, then one with a line.
       ([$again[] | select(blocks($f; $compared; true))] | sort_by([category == "other", line_number == null])) as $block
-      | (if ($block | length) > 0 then .state = "open" | .category = ($block[0] | category) | .text = ($block[0].text | clean(1000)) else . end)
+      | (if ($block | length) > 0 then .state = "open" | .category = ($block[0] | category)
+           | ($block[0].text) as $t | (if $t | said then .text = ($t | clean(1000)) else . end) else . end)
       | .line = (first((if ($block | length) > 0 then $block[0] else $again[] end) | line_number | numbers) // .line)
     end;
 
