@@ -55,7 +55,7 @@ build() {
       else . end
     | . * ($c.facts // {}) | absent' "$1" > "$tmp/facts.json"
   jq '
-    def item: {ref: "new", severity: "important", category: "other", path: "src/a.ts", line: 3, text: "A bug.", state: "open", reply: ""};
+    def item: {ref: "new", severity: "important", category: "other", path: "src/a.ts", line: 3, text: "A bug.", state: "open", reply: "", from_push: false};
     def absent: del(.. | select(. == "__absent__"));
     . as $c
     | {status: "ok", read_head: "h2", compared: "h1", report_ok: true, list: {findings: [], not_checked: ""}}
