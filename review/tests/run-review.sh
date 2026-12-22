@@ -594,6 +594,34 @@ Folder REVIEW.md files were not read: for a target other than a range, the chang
 Folder-level `REVIEW.md` files were not read.
 For this target it did not read folder REVIEW.md files.
 EOF
+# The script also fails a report where one clause names the file and the commit and says no. One case
+# serves every sentence, since only the result step reads the report. <c> is the rules' commit.
+c=$(rcase); prep "$c"; R=$c/review; rrun "$c" -- review medium; rrun "$c" -- shape review
+h=$(cut -c1-12 "$c/rules-sha")
+while IFS= read -r s; do
+  printf 'Followed REVIEW.md from the default branch at %s.\n%s\n\nNothing found.\n' "$h" "${s//<c>/$h}" > "$R/report.txt"
+  rrun "$c" -- result success success
+  rok "a report that says the rules went unread ($s)" jq -e '.status == "ok" and .report_ok == false' "$R/result.json"
+done <<'EOF'
+REVIEW.md at <c> was not read.
+I could not read REVIEW.md from the default branch at <c>.
+The rules in REVIEW.md at <c> weren't followed for the test files.
+The rules in REVIEW.md at <c> weren’t followed for the test files.
+Reviewed without following REVIEW.md from the default branch at <c>.
+REVIEW.md from the default branch at <c> went unread.
+REVIEW.md from the default branch at <c> could not be read.
+I was unable to read REVIEW.md at <c>.
+EOF
+while IFS= read -r s; do
+  printf '%s\n\nNothing found.\n' "${s//<c>/$h}" > "$R/report.txt"
+  rrun "$c" -- result success success
+  rok "a no about something else does not fail the report ($s)" jq -e '.status == "ok" and .report_ok == true' "$R/result.json"
+done <<'EOF'
+Followed REVIEW.md from the default branch at <c>, but folder REVIEW.md files were not read.
+Followed REVIEW.md from the default branch at <c>; folder REVIEW.md files were not read.
+Followed REVIEW.md from the default branch at <c>, not the copy in the working tree.
+Followed REVIEW.md (not the PR's copy) from the default branch at <c>.
+EOF
 rok "the schema requires rules_followed" jq -e '(.required | index("rules_followed")) != null and .properties.rules_followed.type == ["boolean", "null"]' "$gatedir/review-shape-schema.json"
 rok "the prompt asks about the root REVIEW.md" grep -q -F 'the root `REVIEW.md`' "$gatedir/review-shape-prompt.md"
 rok "the prompt lets one sentence that says the rules went unfollowed decide" grep -q -F 'One sentence that says so is enough' "$gatedir/review-shape-prompt.md"
