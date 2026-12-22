@@ -167,10 +167,17 @@ def relist($f; $items; $compared):
 
 # The list applied to the record. A settle run raises nothing new and keeps the last review's notes.
 def apply_list($f; $list; $plan; $compared):
-  # A repeat of a listed finding in another file is a new finding: the call gave it the wrong id, or
-  # the file has a new name. Its changed is about that file.
-  (.findings | map(select(.state == "listed") | {key: .id, value: .path}) | from_entries) as $listed
-  | ($list.findings | map(if $listed[.ref] != null and repeats and (.path | tidy) != $listed[.ref] then .ref = "new" else . end)) as $items
+  # Two kinds of item are new findings, though they carry an id. In a review, an open one under the id
+  # of a fixed finding, which it then returns, or of no finding: the call put the id in the wrong field.
+  # And a repeat of a listed finding in another file: the call gave it the wrong id, or the file has a
+  # new name, and its changed is about that file.
+  (($f.record.findings // []) | map({key: .id, value: .state}) | from_entries) as $was
+  | (.findings | map(select(.state == "listed") | {key: .id, value: .path}) | from_entries) as $listed
+  | ($list.findings
+     | map(if .ref != "new" and .state == "open" and ($was[.ref] == null or $was[.ref] == "fixed")
+             then (if $was[.ref] == "fixed" then .returns = .ref else . end) | .ref = "new"
+           elif $listed[.ref] != null and repeats and (.path | tidy) != $listed[.ref] then .ref = "new"
+           else . end)) as $items
   | ($items | map(select(.ref != "new")) | group_by(.ref) | map({key: .[0].ref, value: .}) | from_entries) as $by
   | .findings |= map(if .state == "open" then settle($f; $by[.id][0]; $plan)
                      elif .state == "listed" and $plan == "review" then relist($f; $by[.id] // []; $compared)

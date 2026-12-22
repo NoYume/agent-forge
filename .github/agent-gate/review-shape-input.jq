@@ -26,7 +26,9 @@ include "common";
 def lines: split("\r\n") | join("\n") | split("\r") | join("\n") | split("\n");
 def quoted: lines | map("> " + tidy | sub(" +$"; "")) | join("\n");
 def cut($n): if length > $n then .[:$n] + "\n[cut: \(length - $n) more characters]" else . end;
-def where: "\(.path)\(if (.line | type) == "number" then ":\(.line)" else "" end)" | span;
+# The call copies a path from here into its answer, and this input is no comment. So the zero-width
+# space that span puts after "@" comes out again.
+def where: "\(.path)\(if (.line | type) == "number" then ":\(.line)" else "" end)" | span | gsub("@\u200b"; "@");
 def reply: "Reply \(.id):\n" + (.body | cut(2000) | quoted);
 
 # The diff's part for each file, keyed by the path its "diff --git" line ends with. Only a line feed

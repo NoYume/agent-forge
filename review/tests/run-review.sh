@@ -1057,6 +1057,10 @@ rok "a listed finding has a part of its own" test "$(listed_part "$c" | sed '$d'
 rok "and is not among the closed ones" test "$(grep -c '^f2, ' "$c/claude.in")" = 0
 rrun "$c" -- shape settle
 rok "a settle run does not list it as closed either" test -n "$(grep -x '## Closed findings' "$c/claude.in")" -a "$(grep -c '^f2, ' "$c/claude.in")" = 0
+# The call copies a path from here into its answer, so it is the record's path, with no character added.
+c=$(rcase); listed "$c" 'app/@modal/page.tsx'; prep "$c"; rrun "$c" -- review medium; rrun "$c" -- shape review
+rok "a path with an @ is shown to the second call as it is" grep -q -x -F \
+  -- 'Where: `app/@modal/page.tsx:9`. Category: security. Severity: important.' "$c/claude.in"
 c=$(rcase); listed "$c" src/named.ts; { file_diff src/app.ts 0; file_diff src/named.ts 0; file_diff src/huge.ts 300000; } > "$c/pr.diff"
 prep "$c"; R=$c/review; cp "$c/pr.diff" "$R/push.diff"; rrun "$c" -- review medium; rrun "$c" -- shape review
 rok "a long diff keeps a listed finding's file" test "$(grep -c -x '> +changed in src/named\.ts' "$c/claude.in")" = 2 \
