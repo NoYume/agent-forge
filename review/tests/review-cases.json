@@ -66,7 +66,7 @@
   {"name": "a closed finding whose thread is still open is resolved", "kind": "outcome", "record": true, "f1": {"state": "fixed"},
    "want": {".post.resolve": [{"id": "f1", "thread": "T1"}], ".post.replies": []}},
   {"name": "the model can't reopen a closed finding", "kind": "outcome", "record": true, "f1": {"state": "fixed"}, "list": [{"ref": "f1", "state": "open"}],
-   "want": {".record.findings[0].state": "fixed", ".verdict": "pass", ".post.reopen": []}},
+   "want": {".record.findings[0].state": "fixed", ".record.findings[1:] | map([.id, .state])": [["f2", "open"]], ".verdict": "fail", ".post.reopen": []}},
   {"name": "a fixed finding the report finds again is raised as a new finding", "kind": "outcome", "record": true, "f1": {"state": "fixed"}, "list": [{"ref": "new"}],
    "want": {".record.findings[0].state": "fixed", ".record.findings[1].id": "f2", ".record.findings[1].state": "open", ".verdict": "fail", ".record.cause": "open-findings", ".post.reopen": []}},
   {"name": "kept open after a change is a round", "kind": "outcome", "record": true, "list": [{"ref": "f1"}],
@@ -365,5 +365,10 @@
   {"name": "a carried run counts no review", "kind": "outcome", "record": true, "same_files": true, "facts": {"record": {"reviews": 2}}, "result": {"status": "none"}, "want": {".record.reviews": 2, ".cause": "open-findings"}},
   {"name": "a settle run counts no review", "kind": "outcome", "record": true, "same_files": true, "reply": "It is fine.", "facts": {"record": {"reviews": 2}}, "list": [{"ref": "f1"}], "want": {".record.reviews": 2}},
   {"name": "a failed run counts no review", "kind": "outcome", "record": true, "facts": {"record": {"reviews": 2}}, "result": {"status": "failed"}, "want": {".record.reviews": 2}},
-  {"name": "a green verdict keeps the count of reviews", "kind": "outcome", "record": true, "facts": {"record": {"reviews": 2}}, "list": [{"ref": "f1", "state": "fixed", "reply": "Done."}], "want": {".verdict": "pass", ".record.rounds": 0, ".record.reviews": 3}}
+  {"name": "a green verdict keeps the count of reviews", "kind": "outcome", "record": true, "facts": {"record": {"reviews": 2}}, "list": [{"ref": "f1", "state": "fixed", "reply": "Done."}], "want": {".verdict": "pass", ".record.rounds": 0, ".record.reviews": 3}},
+  {"name": "an item under a fixed finding's id is a new finding that returns it", "kind": "outcome", "record": true, "f1": {"state": "fixed"}, "list": [{"ref": "f1", "changed": false}], "want": {".record.findings[1:] | map([.id, .state])": [["f2", "open"]], ".record.findings[0].state": "fixed", ".verdict": "fail"}},
+  {"name": "an item under an id no finding has is a new finding", "kind": "outcome", "record": true, "f1": {"state": "fixed"}, "list": [{"ref": "f9", "changed": false}], "want": {".record.findings[1:] | map([.id, .state])": [["f2", "listed"]], ".verdict": "pass"}},
+  {"name": "an item under a withdrawn finding's id is dropped", "kind": "outcome", "record": true, "f1": {"state": "wrong"}, "list": [{"ref": "f1", "changed": false}], "want": {".record.findings[1:] | map([.id, .state])": [], ".record.findings[0].state": "wrong", ".verdict": "pass"}},
+  {"name": "a settle run takes no new finding from a fixed one's id or an unknown one", "kind": "outcome", "record": true, "f1": {"state": "fixed"}, "list": [{"ref": "f1", "changed": false}, {"ref": "f9", "changed": false}], "want": {".record.findings | map(.id)": ["f1", "f2"], ".record.next_id": 3}, "same_files": true, "f2": {}, "facts": {"threads": {"4712": {"replies": [{"id": 4801, "body": "It is fine."}]}}}},
+  {"name": "two repeats that block: the security one counts", "kind": "outcome", "record": true, "f1": {"state": "listed", "late": true, "comment": null, "seen": 0}, "list": [{"ref": "f1", "line": 9, "changed": true}, {"ref": "f1", "line": 40, "changed": true, "category": "security"}], "want": {".record.findings[0] | [.state, .line, .category]": ["open", 40, "security"]}}
 ]
