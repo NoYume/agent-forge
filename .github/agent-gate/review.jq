@@ -129,17 +129,18 @@ def line_number: .line | if type == "number" then floor else null end;
 # exceptions. A missing from_push or returns is the model naming nothing, and a record with no
 # notes.left_out left nothing out. $f.record is the record before the run. $compared is the commit the
 # reading job compared the head with. $again says the item is a listed finding the report repeats. That
-# one was shown before, so findings left out don't count, and a review of the same commit has no push
-# that could have changed its code.
+# one was shown before, so findings left out don't count. A review of the same commit has no push that
+# could have changed its code, caused it or brought a fixed one back, so there it blocks only for its
+# category.
 def blocks($f; $compared; $again):
   $f.record as $rec
   | .category != "other"
     or ($rec.reviewed // null) == null
     or (($again | not) and ($rec.notes.left_out // 0) > 0)
     or (($again and $rec.reviewed.head == $f.head | not)
-        and (($compared | type) != "string" or $compared != $rec.reviewed.head or .changed != false))
-    or (.from_push | . != false and . != null)
-    or (.returns as $r | ($r != null and ($r | type) != "string") or any($rec.findings[]?; .id == $r and .state == "fixed"));
+        and ((($compared | type) != "string" or $compared != $rec.reviewed.head or .changed != false)
+             or (.from_push | . != false and . != null)
+             or (.returns as $r | ($r != null and ($r | type) != "string") or any($rec.findings[]?; .id == $r and .state == "fixed"))));
 
 # A new Important finding from the list, with the id it gets.
 def new_finding($id):
@@ -149,16 +150,17 @@ def new_finding($id):
 def note: {path: (.path | tidy), line: line_number, text: (.text | clean(1000))};
 
 # One listed finding of the record, with every item of the list that has its id ($items). When a
-# repeat of it would not be listed now, it starts to block and takes that item's category and line.
-# When every repeat would still be listed, it takes the first line one of them has. It closes only
-# when the code is fixed and no item repeats it.
+# repeat of it would not be listed now, it starts to block and takes that item's text, category and
+# line, so the thread says what the review found there, also when the call filed a new problem under
+# this id. When every repeat would still be listed, it takes the first line one of them has. It closes
+# only when the code is fixed and no item repeats it.
 def relist($f; $items; $compared):
   [$items[] | select(repeats)] as $again
   | if ($again | length) == 0 then (if any($items[]; .state == "fixed") then .state = "fixed" else . end)
     else
       # Of several that block, a security or data loss one counts first, then one with a line.
       ([$again[] | select(blocks($f; $compared; true))] | sort_by([category == "other", line_number == null])) as $block
-      | (if ($block | length) > 0 then .state = "open" | .category = ($block[0] | category) else . end)
+      | (if ($block | length) > 0 then .state = "open" | .category = ($block[0] | category) | .text = ($block[0].text | clean(1000)) else . end)
       | .line = (first((if ($block | length) > 0 then $block[0] else $again[] end) | line_number | numbers) // .line)
     end;
 
