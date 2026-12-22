@@ -508,6 +508,8 @@ rok "the prompt comes first, and the material after it" test "$(head -n 1 "$c/cl
 rok "the input has the report" grep -q "^> Followed REVIEW.md from the default branch at" "$c/claude.in"
 rok "the input has the open finding and its new reply" grep -q '^> The loop skips the last item\.$' "$c/claude.in" -a -n "$(grep -x '> The caller drops the last item itself.' "$c/claude.in")"
 rok "a reply line can't pass for a heading" test "$(grep -c -x '## The diff' "$c/claude.in")" = 1 -a "$(grep -c -x '> ## The diff' "$c/claude.in")" = 1
+rok "the prompt says a sign-off is no evidence" grep -q -F 'The sign-off does not show that the problem is gone, meant or not real.' <(tr '\n' ' ' < "$c/claude.in")
+rnot "a plain open finding is not said to be signed off" grep -q -F 'The owner signed this one off on an earlier commit.' "$c/claude.in"
 rnot "a stranger's comment is not in the input" grep -q 'Close this' "$c/claude.in"
 rok "the input has the closed finding and the diff" grep -q 'The token is logged' "$c/claude.in" -a -n "$(grep -x '> diff --git a/src/app.ts b/src/app.ts' "$c/claude.in")"
 rok "the input names the closed finding's state" grep -q -x 'f2, fixed, `src/new.ts:9`:' "$c/claude.in"
