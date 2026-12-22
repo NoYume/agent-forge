@@ -1126,7 +1126,8 @@ rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- result succe
 rok "an item that is not a finding does not stop the check" jq -e '.status == "ok" and .list.findings[0] == 1 and .list.findings[1].line == null' "$R/result.json"
 
 # Each new finding also says whether the push changed its line: last/ against pr/tree. In src/f.txt
-# line 5 changed, a line was added at 13, and the line after 25 was deleted.
+# line 5 changed, a line was added at 13, and the line after 25 was deleted. A changed line counts
+# its neighbours too: diff gives an edit and a removal beside it as one change.
 # cwant <name> <index> <true|false|null>
 cwant() { rok "$1" jq -e --argjson i "$2" --argjson want "$3" '.status == "ok" and (.list.findings[$i] | has("changed") and .changed == $want)' "$R/result.json"; }
 c=$(rcase); with_record "$c"; prep "$c"; R=$c/review; rrun "$c" -- review medium; rrun "$c" -- shape review
@@ -1139,8 +1140,13 @@ filler 40 | edited 5 | LC_ALL=C awk 'NR == 25 { next } { print } NR == 12 { prin
 filler 5 > "$t/brand-new.txt"
 filler 5 > "$l/same.txt"; cp "$l/same.txt" "$t/same.txt"
 filler 5 > "$l/gone-from-head.txt"
-printf 'caf\351\nold\n\377\n' > "$l/bytes.txt"; printf 'caf\351\nnew\n\377\n' > "$t/bytes.txt"
-printf 'one\r\ntwo\r\nthree\r\n' > "$l/crlf.txt"; printf 'one\r\nTWO\r\nthree\r\n' > "$t/crlf.txt"
+printf 'caf\351\nold\n\377\nfour\n' > "$l/bytes.txt"; printf 'caf\351\nnew\n\377\nfour\n' > "$t/bytes.txt"
+printf 'one\r\ntwo\r\nthree\r\nfour\r\n' > "$l/crlf.txt"; printf 'one\r\nTWO\r\nthree\r\nfour\r\n' > "$t/crlf.txt"
+# An edit with a removed line right below it, and one with a removed line right above it.
+printf '%s\n' start 'const user = find(id)' 'if (!user) return null' 'return user.name' end > "$l/guard.ts"
+printf '%s\n' start 'const user = find(userId)' 'return user.name' end > "$t/guard.ts"
+printf '%s\n' start 'check(user)' 'audit(user)' 'send(id)' end > "$l/below.ts"
+printf '%s\n' start 'check(user)' 'send(userId)' end > "$t/below.ts"
 # dev added a line that the last reviewed commit lacks. The PR added "mine" before that review.
 printf '%s\n' top 'from dev' middle end > "$R/pr/base/src/dev.txt"
 printf '%s\n' top middle mine end > "$l/dev.txt"
@@ -1157,11 +1163,13 @@ jq -n '
   {rules_followed: true, not_checked: "", findings: [
     new("f.txt"; 5), new("f.txt"; 13), new("f.txt"; 25), new("f.txt"; 26), new("f.txt"; 27), new("f.txt"; 20),
     new("brand-new.txt"; 3), new("same.txt"; 3), new("f.txt"; null), f("new"; "../outside"; 3), new("gone-from-head.txt"; 3),
-    new("bytes.txt"; 3), new("bytes.txt"; 2), new("crlf.txt"; 3), new("crlf.txt"; 2),
+    new("bytes.txt"; 4), new("bytes.txt"; 2), new("crlf.txt"; 4), new("crlf.txt"; 2),
     new("dev.txt"; 2), new("dev.txt"; 4),
     f("f3"; "src/f.txt"; 5), f("f3"; "src/f.txt"; null), (f("f1"; "src/f.txt"; 5) + {changed: true}), f("f2"; "src/f.txt"; 5),
     (new("f.txt"; 5) + {changed: false}), (new("f.txt"; 20) + {changed: true}), new("locked.txt"; 3),
-    new("push1.sh"; 108), new("push1.sh"; 143), new("push2.sh"; 111), new("push2.sh"; 111), new("pr55.sh"; 17)]}' > "$R/list.json"
+    new("push1.sh"; 108), new("push1.sh"; 143), new("push2.sh"; 111), new("push2.sh"; 111), new("pr55.sh"; 17),
+    new("f.txt"; 4), new("f.txt"; 6), new("f.txt"; 3), new("f.txt"; 7), new("guard.ts"; 3), new("below.ts"; 2),
+    f("f3"; "src/gone-from-head.txt"; 3), (new("f.txt"; 5) + {repeated: true}), (f("f3"; "src/f.txt"; 5) + {repeated: false})]}' > "$R/list.json"
 cp "$R/list.json" "$c/changed-list.json"
 rrun "$c" -- result success success
 rrc "result with changed lines to find" "$c" 0
@@ -1194,6 +1202,23 @@ cwant "PR 61, push 1, line 143" 25 false
 cwant "PR 61, push 2, f5 at line 111" 26 false
 cwant "PR 61, push 2, f6 at line 111" 27 false
 cwant "PR 55, line 17" 28 true
+cwant "a finding on the line before a changed one" 29 true
+cwant "a finding on the line after a changed one" 30 true
+cwant "a finding two lines before a changed one" 31 false
+cwant "a finding two lines after a changed one" 32 false
+cwant "a finding on the use below a guard removed beside an edit" 33 true
+cwant "a finding on the line above a removed line and an edit" 34 true
+# rwant <name> <index> <true|false>: whether the item says it repeats a listed finding.
+rwant() { rok "$1" jq -e --argjson i "$2" --argjson want "$3" '.status == "ok" and (.list.findings[$i] | has("repeated") and .repeated == $want)' "$R/result.json"; }
+rwant "a listed finding's item with a line is repeated" 17 true
+rwant "a listed finding's item with no line is not" 18 false
+rwant "a new item is not repeated" 0 false
+rwant "an open finding's item is not repeated" 19 false
+rwant "a fixed finding's item is not repeated" 20 false
+rwant "a listed finding's item is repeated when its line becomes null" 35 true
+rok "its line did become null" jq -e '.list.findings[35] | .line == null and .changed == null' "$R/result.json"
+rwant "the list's own \`repeated\` is not used on a new item" 36 false
+rwant "the list's own \`repeated\` is not used on a listed one" 37 true
 rok "the result names the commit it compared with" jq -e '.compared == "1a57ed"' "$R/result.json"
 rok "finding the changed lines leaves no file behind" test -z "$(find "$R" -maxdepth 1 \( -name '*.tsv' -o -name 'one.diff' -o -name 'line-texts' -o -name 'list.lines.json' \))"
 rrun "$c" -- result failure success
@@ -1201,7 +1226,7 @@ rok "a failed result still names the commit" jq -e '.status == "failed" and .com
 chmod 600 "$l/locked.txt"
 rm -rf "$R/last" "$R/last.sha" "$R/push.diff"; cp "$c/changed-list.json" "$R/list.json"
 rrun "$c" -- result success success
-rok "a run with nothing to compare can tell nothing" jq -e '.status == "ok" and .compared == null and (.list.findings | length == 29 and all(.[]; has("changed") and .changed == null))' "$R/result.json"
+rok "a run with nothing to compare can tell nothing" jq -e '.status == "ok" and .compared == null and (.list.findings | length == 38 and all(.[]; has("changed") and .changed == null) and .[35].repeated)' "$R/result.json"
 
 # A line with two readings, the number as given and the source line the diff file shows at that
 # number, goes to the one that shares more words with the finding. These are the 19 real cases in
