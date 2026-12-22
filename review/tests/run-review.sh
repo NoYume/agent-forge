@@ -849,6 +849,74 @@ rok "a check of the sentences that could not run fails the report" jq -e '.statu
 c=$(rcase); prep "$c"; R=$c/review; jq -c '.has_rules = false' "$R/rules.json" > "$c/rules.json" && cp "$c/rules.json" "$R/rules.json"; ran
 why "a commit with no REVIEW.md names no failed condition" ''
 
+# What the author's last push changed, and the findings listed without blocking. No script lists a
+# finding yet, so these put one in the record by hand.
+push_part() { sed -n '/^## What changed since the last review$/,/^## The diff$/p' "$1/claude.in"; }
+listed_part() { sed -n '/^## Listed findings$/,/^## Closed findings$/p' "$1/claude.in"; }
+push_head='## What changed since the last review'
+c=$(rcase); with_record "$c"; prep "$c"; rrun "$c" -- review medium; rrun "$c" -- shape review
+rok "a later review's input has what changed" test "$(grep -c -x "$push_head" "$c/claude.in")" = 1 \
+  -a "$(push_part "$c" | grep -c -x '> +two, pushed')" = 1
+rok "what changed stands between the report and the diff" test "$(grep -x -e '## Open findings' -e '## Listed findings' -e '## Closed findings' \
+  -e "## The review's report" -e "$push_head" -e '## The diff' "$c/claude.in" | tr '\n' '|')" = \
+  "## Open findings|## Listed findings|## Closed findings|## The review's report|$push_head|## The diff|"
+rrun "$c" -- shape settle
+rok "a settle run shows neither part" test -s "$c/claude.in" -a "$(grep -c -x -e '## Listed findings' -e "$push_head" "$c/claude.in")" = 0
+c=$(rcase); prep "$c"; rrun "$c" -- review medium; rrun "$c" -- shape review
+rnot "a first review's input has no such part" grep -q -x "$push_head" "$c/claude.in"
+c=$(rcase); with_record "$c"; rm "$c/tarball.1a57ed"; prep "$c"; rrun "$c" -- review medium; rrun "$c" -- shape review
+rok "nor has one whose last commit was not found" test -n "$(grep -x '## The pull request' "$c/claude.in")" -a "$(grep -c -x "$push_head" "$c/claude.in")" = 0
+c=$(rcase); with_record "$c"; prep "$c"; R=$c/review; : > "$R/push.diff"; rrun "$c" -- review medium; rrun "$c" -- shape review
+rok "an empty push is said" test "$(push_part "$c" | grep -c -x 'Nothing in these files\.')" = 1
+
+# file_diff <path> <characters>: one file's diff, with a changed line that names the file.
+file_diff() {
+  printf 'diff --git a/%s b/%s\n--- a/%s\n+++ b/%s\n@@ -1 +1 @@\n+changed in %s\n' "$1" "$1" "$1" "$1" "$1"
+  (( $2 == 0 )) || { printf '+'; head -c "$2" /dev/zero | tr '\0' y; echo; }
+}
+shown_files() { push_part "$1" | sed -n 's/^> diff --git a\/\(.*\) b\/.*$/\1/p' | tr '\n' ' '; }
+c=$(rcase); with_record "$c"; prep "$c"; R=$c/review
+jq '.findings |= map(select(.id == "f1"))' "$R/input.json" > "$c/input.json" && cp "$c/input.json" "$R/input.json"
+{ file_diff src/app.ts 0; file_diff src/big.ts 300000; file_diff src/new.ts 0; } > "$R/push.diff"
+printf 'Followed REVIEW.md.\n\n`src/new.ts:1` exports the wrong value.\n' > "$c/report.txt"
+rrun "$c" -- review medium; rrun "$c" -- shape review
+rok "a push too long to show keeps the files the report names" test "$(shown_files "$c")" = 'src/app.ts src/new.ts ' \
+  -a "$(push_part "$c" | grep -c -x '> +changed in src/new\.ts')" = 1 \
+  -a "$(push_part "$c" | grep -c '^Only the files with an open or listed finding, or that the report names, are shown\. The whole diff is ')" = 1
+# A report that names the long file makes the cut too long, so it keeps the open findings' files alone.
+printf 'Followed REVIEW.md.\n\n`src/big.ts:1` and `src/new.ts:1` are wrong.\n' > "$R/report.txt"; rrun "$c" -- shape review
+rok "a cut that is still too long keeps the open findings' files of the push" test "$(shown_files "$c")" = 'src/app.ts ' \
+  -a "$(push_part "$c" | grep -c '^Only the files with an open finding are shown\. ')" = 1
+
+# listed <case> <path of f2>: with_record, with f2 listed and at that path.
+listed() {
+  with_record "$1"
+  a_run 20 completed "$bot" 'review verdict' "$(jq -c --arg p "$2" '.findings[1] |= (.state = "listed" | .path = $p)' "$1/rec.json")" | on_commit "$1" abc123
+}
+c=$(rcase); listed "$c" src/new.ts; prep "$c"; rrun "$c" -- review medium; rrun "$c" -- shape review
+rok "a listed finding has a part of its own" test "$(listed_part "$c" | sed '$d' | tr '\n' '|')" = \
+  '## Listed findings||### f2||Where: `src/new.ts:9`. Category: security. Severity: important.||> The token is logged.||'
+rok "and is not among the closed ones" test "$(grep -c '^f2, ' "$c/claude.in")" = 0
+rrun "$c" -- shape settle
+rok "a settle run does not list it as closed either" test -n "$(grep -x '## Closed findings' "$c/claude.in")" -a "$(grep -c '^f2, ' "$c/claude.in")" = 0
+c=$(rcase); listed "$c" src/named.ts; { file_diff src/app.ts 0; file_diff src/named.ts 0; file_diff src/huge.ts 300000; } > "$c/pr.diff"
+prep "$c"; R=$c/review; cp "$c/pr.diff" "$R/push.diff"; rrun "$c" -- review medium; rrun "$c" -- shape review
+rok "a long diff keeps a listed finding's file" test "$(grep -c -x '> +changed in src/named\.ts' "$c/claude.in")" = 2 \
+  -a "$(grep -c -x '> +changed in src/huge\.ts' "$c/claude.in")" = 0 \
+  -a "$(grep -c '^Only the files with an open or listed finding are shown\. ' "$c/claude.in")" = 1 \
+  -a "$(grep -c '^Only the files with an open or listed finding, or that the report names, are shown\. ' "$c/claude.in")" = 1
+c=$(rcase); listed "$c" src/big.ts; { file_diff src/app.ts 0; file_diff src/big.ts 300000; } > "$c/pr.diff"
+prep "$c"; R=$c/review; cp "$c/pr.diff" "$R/push.diff"; rrun "$c" -- review medium; rrun "$c" -- shape review
+rok "a listed finding's large file does not hide the open one's diff" test "$(grep -c -x '> +changed in src/app\.ts' "$c/claude.in")" = 2 \
+  -a "$(grep -c -x '> +changed in src/big\.ts' "$c/claude.in")" = 0 -a "$(grep -c '^Only the files with an open finding are shown\. ' "$c/claude.in")" = 2
+
+rok "the schema requires the two new fields" jq -e '.properties.findings.items
+  | (.required | index("from_push") != null and index("returns") != null)
+    and .properties.from_push.type == ["boolean", "null"] and .properties.returns.type == ["string", "null"]
+    and .properties.returns.maxLength == 20' "$gatedir/review-shape-schema.json"
+rok "the prompt judges pre-existing against the whole pull request" grep -q -F \
+  -- '- Judge "pre-existing" against the whole pull request, never against this part. Code that an earlier' "$gatedir/review-shape-prompt.md"
+
 # A new finding's line is checked against its file in pr/tree. The fixture has a 5-line src/ok.sh
 # whose line 5 is line 87 of the diff file, as on scratch PR 13, where the reviewer gave 87.
 c=$(rcase); t=$c/src/o-r-abc123/src
@@ -1029,18 +1097,19 @@ c=$(rcase); with_record "$c"; big_diff "$c" 1000; prep "$c"; rrun "$c" -- shape 
 rok "a small diff is given whole" test "$(grep -c -x '> diff --git a/src/big.ts b/src/big.ts' "$c/claude.in")" = 1
 # A review also shows the findings the owner signed off. When their files make the cut too long, the
 # cut keeps the files of the open ones alone.
+diff_part() { sed -n '/^## The diff$/,$p' "$1/claude.in"; }   # the PR's diff, without the push's
 signed_off() { # signed_off <case>: with_record plus f3, signed off, in src/big.ts
   with_record "$1"
   a_run 20 completed "$bot" 'review verdict' "$(jq -c '.next_id = 4 | .findings += [.findings[0] + {id: "f3", path: "src/big.ts", state: "overridden", comment: 4713}]' "$1/rec.json")" | on_commit "$1" abc123
 }
 c=$(rcase); signed_off "$c"; big_diff "$c" 400000; prep "$c"; rrun "$c" -- review medium; rrun "$c" -- shape review
 rok "a signed-off finding's large file does not hide the open one's diff" test "$(grep -c -x '### f3' "$c/claude.in")" = 1 \
-  -a "$(grep -c -x '> diff --git a/src/app.ts b/src/app.ts' "$c/claude.in")" = 1 -a "$(grep -c -x '> diff --git a/src/big.ts b/src/big.ts' "$c/claude.in")" = 0
+  -a "$(diff_part "$c" | grep -c -x '> diff --git a/src/app.ts b/src/app.ts')" = 1 -a "$(diff_part "$c" | grep -c -x '> diff --git a/src/big.ts b/src/big.ts')" = 0
 c=$(rcase); signed_off "$c"; big_diff "$c" 1000
 { printf 'diff --git a/src/huge.ts b/src/huge.ts\n--- a/src/huge.ts\n+++ b/src/huge.ts\n@@ -1 +1 @@\n+'; head -c 300000 /dev/zero | tr '\0' y; echo; } >> "$c/pr.diff"
 prep "$c"; rrun "$c" -- review medium; rrun "$c" -- shape review
-rok "a signed-off finding's file is shown when the cut fits" test "$(grep -c -x '> diff --git a/src/app.ts b/src/app.ts' "$c/claude.in")" = 1 \
-  -a "$(grep -c -x '> diff --git a/src/big.ts b/src/big.ts' "$c/claude.in")" = 1 -a "$(grep -c -x '> diff --git a/src/huge.ts b/src/huge.ts' "$c/claude.in")" = 0
+rok "a signed-off finding's file is shown when the cut fits" test "$(diff_part "$c" | grep -c -x '> diff --git a/src/app.ts b/src/app.ts')" = 1 \
+  -a "$(diff_part "$c" | grep -c -x '> diff --git a/src/big.ts b/src/big.ts')" = 1 -a "$(diff_part "$c" | grep -c -x '> diff --git a/src/huge.ts b/src/huge.ts')" = 0
 
 # No text the PR controls reaches a command line: a title and a branch that would run a command.
 c=$(rcase); jq '.title = "$(touch pwned)" | .head.ref = "$(touch pwned)" | .body = "Plain words."' "$c/pr.json" > "$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"
