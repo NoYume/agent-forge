@@ -224,8 +224,8 @@ id as "ref", its severity, category and path unchanged, and the reply "".
 - "state" is "fixed" when the code no longer has the problem, and "open" for anything else.
 - "line" is the line the new report gives when it makes the same finding again. Otherwise it is
   null. Do not list that finding as "new" as well.
-- "from_push" is answered as for a new finding when the report makes the finding again. Otherwise it
-  is null. "returns" is always null.
+- "from_push" and "returns" are answered as for a new finding when the report makes the finding
+  again. Otherwise both are null.
 ```
 
 - [ ] **Step 1: Write the tests.**
@@ -237,7 +237,7 @@ id as "ref", its severity, category and path unchanged, and the reply "".
   - "a settle run shows neither part".
   - "the schema requires the two new fields": `required` has `from_push` and `returns`, with types `["boolean", "null"]` and `["string", "null"]`.
   - "the prompt judges pre-existing against the whole pull request": `grep -F` for that sentence's first line.
-  - "the prompt says what from_push is for a listed finding": `grep -F` for that bullet's first line.
+  - "the prompt says what from_push and returns are for a listed finding": `grep -F` for that bullet's first line.
   - In `run-replay.sh`: "a row's push.diff reaches the call" and "a row without one still runs". "The `new` cell names a finding the push caused and one that returns": a list with one of each gives `1 important (from push), 1 important (returns f1)`. With neither field the cell reads as it does today.
 - [ ] **Step 2: Run** both runners. Expected: the new checks fail, apart from "a row without one still runs".
 - [ ] **Step 3: Implement.** In the replay table, each finding with a mark gets its own entry after the plain counts, in list order.
