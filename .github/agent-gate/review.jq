@@ -169,7 +169,7 @@ def apply_list($f; $list; $plan; $compared):
   # wrong field.
   .findings as $old
   | ($list.findings
-     | map(if new_despite_id($old) then
+     | map(if new_despite_id($old; $list.findings) then
              .ref as $ref | (if any($old[]; .id == $ref and .state == "fixed") then .returns = $ref else . end) | .ref = "new"
            else . end)) as $items
   | ($items | map(select(.ref != "new")) | group_by(.ref) | map({key: .[0].ref, value: .}) | from_entries) as $by

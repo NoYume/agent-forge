@@ -1260,10 +1260,13 @@ seq 1 10 > "$R/last/src/kept.txt"; cp "$R/last/src/kept.txt" "$R/pr/tree/src/kep
   printf '%s\n' 'diff --git a/src/short.txt b/src/short.txt' '--- a/src/short.txt' '+++ b/src/short.txt' '@@ -5,0 +5 @@' '+five' \
     'diff --git a/src/kept.txt b/src/kept.txt' '--- a/src/kept.txt' '+++ b/src/kept.txt' '@@ -2,0 +2 @@' '+2'; } > "$R/pr/pr.diff"
 jq -n 'def f($ref; $path; $line): {ref: $ref, severity: "important", category: "other", path: $path, line: $line, text: "A bug.", state: "open", reply: ""};
-  {rules_followed: true, not_checked: "", findings: [f("f2"; "src/short.txt"; 25), f("f9"; "src/kept.txt"; 30)]}' > "$R/list.json"
+  {rules_followed: true, not_checked: "", findings: [f("f2"; "src/short.txt"; 25), f("f9"; "src/kept.txt"; 30),
+    f("f1"; "src/app.ts"; 1), f("f1"; "src/short.txt"; 25)]}' > "$R/list.json"
 rrun "$c" -- result success success
 rok "an item under a fixed finding's id gets its line and \`changed\`" jq -e '.status == "ok" and (.list.findings[0] | [.ref, .line, .changed, .repeated] == ["f2", 5, true, false])' "$R/result.json"
 rok "an item under an unknown id does too" jq -e '.list.findings[1] | [.ref, .line, .changed, .repeated] == ["f9", 2, false, false]' "$R/result.json"
+rok "and a second item under an open finding's id in another file, but not the one in its own" jq -e \
+  '.list.findings[2:] | map([.ref, .line, .changed]) == [["f1", 1, null], ["f1", 5, true]]' "$R/result.json"
 
 # A line with two readings, the number as given and the source line the diff file shows at that
 # number, goes to the one that shares more words with the finding. These are the 19 real cases in
