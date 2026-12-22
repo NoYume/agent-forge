@@ -1112,6 +1112,8 @@ jq -n --arg abs "$R/pr/tree/src/ok.sh" --argjson two "$(at ' two')" --argjson ex
     f("new"; "src/ok.sh"; null), f("new"; "src/mod.txt"; $two), f("new"; "src/mod.txt"; $extra), f("new"; "src/mod.txt"; $three),
     f("new"; "src/ok.sh"; $fake + 1), f("new"; "src/gone.txt"; $bye), f("f1"; "src/ok.sh"; 400), f("new"; "src/ok.sh"; 0),
     f("new"; "src/ok.sh"; 5), f("new"; "src/ok.sh"; 6), f("new"; "src/nope\n0\tsrc/ok.sh"; 3), f("new"; "src/../src/ok.sh"; 3)]}' > "$c/list.json"
+# f1 is an open finding, so its item's line is left alone.
+jq '.findings += [{id: "f1", state: "open", path: "src/ok.sh", line: 3, text: "Open.", replies: []}]' "$R/input.json" > "$c/input.json" && cp "$c/input.json" "$R/input.json"
 rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
 rrc "result with lines to check" "$c" 0
 lwant() { rok "$1" jq -e --argjson i "$2" --argjson want "$3" '.status == "ok" and .list.findings[$i].line == $want' "$R/result.json"; }
@@ -1212,7 +1214,7 @@ cwant "a line merged in from dev counts as changed, and the PR's own old line do
 cwant "a listed finding's item is judged" 17 true
 cwant "a listed finding's item with no line" 18 null
 cwant "an open finding's item is not judged" 19 null
-cwant "a fixed finding's item is not judged" 20 null
+cwant "a fixed finding's item is judged like a new one" 20 true
 cwant "the list's own \`changed\` is not used on a changed line" 21 true
 cwant "the list's own \`changed\` is not used on an unchanged line" 22 false
 cwant "a file diff can't read can't be told" 23 null
@@ -1246,6 +1248,22 @@ chmod 600 "$l/locked.txt"
 rm -rf "$R/last" "$R/last.sha" "$R/push.diff"; cp "$c/changed-list.json" "$R/list.json"
 rrun "$c" -- result success success
 rok "a run with nothing to compare can tell nothing" jq -e '.status == "ok" and .compared == null and (.list.findings | length == 38 and all(.[]; has("changed") and .changed == null) and .[35].repeated)' "$R/result.json"
+
+# An item under a fixed finding's id, or under no finding's, is a new finding to the rules, so its line
+# and "changed" are worked out like a new one's. Line 25 of this diff file shows line 5 of
+# src/short.txt, which the push changed, and line 30 line 2 of src/kept.txt, which it didn't. Neither
+# file has 25 lines.
+c=$(rcase); with_record "$c"; prep "$c"; R=$c/review; rrun "$c" -- review medium; rrun "$c" -- shape review
+seq 1 10 > "$R/last/src/short.txt"; sed 's/^5$/five/' "$R/last/src/short.txt" > "$R/pr/tree/src/short.txt"
+seq 1 10 > "$R/last/src/kept.txt"; cp "$R/last/src/kept.txt" "$R/pr/tree/src/kept.txt"
+{ seq 1 20 | sed 's/^/# | /'
+  printf '%s\n' 'diff --git a/src/short.txt b/src/short.txt' '--- a/src/short.txt' '+++ b/src/short.txt' '@@ -5,0 +5 @@' '+five' \
+    'diff --git a/src/kept.txt b/src/kept.txt' '--- a/src/kept.txt' '+++ b/src/kept.txt' '@@ -2,0 +2 @@' '+2'; } > "$R/pr/pr.diff"
+jq -n 'def f($ref; $path; $line): {ref: $ref, severity: "important", category: "other", path: $path, line: $line, text: "A bug.", state: "open", reply: ""};
+  {rules_followed: true, not_checked: "", findings: [f("f2"; "src/short.txt"; 25), f("f9"; "src/kept.txt"; 30)]}' > "$R/list.json"
+rrun "$c" -- result success success
+rok "an item under a fixed finding's id gets its line and \`changed\`" jq -e '.status == "ok" and (.list.findings[0] | [.ref, .line, .changed, .repeated] == ["f2", 5, true, false])' "$R/result.json"
+rok "an item under an unknown id does too" jq -e '.list.findings[1] | [.ref, .line, .changed, .repeated] == ["f9", 2, false, false]' "$R/result.json"
 
 # A line with two readings, the number as given and the source line the diff file shows at that
 # number, goes to the one that shares more words with the finding. These are the 19 real cases in
