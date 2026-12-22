@@ -613,10 +613,10 @@ c=$(rcase); with_record "$c"; renamed_as src/b-new.ts "$was"; rerecord "$c" ".re
 compared "a rename that both lists have"
 rok "a rename that both lists have is not shown" test "$(grep -a -c -e 'b-new' -e 'old name' "$R/push.diff")" = 0
 
-# The content is the same and the fingerprints differ.
+# No line differs in the archives and the fingerprints do.
 c=$(rcase); holds o-r-1a57ed src/run.sh; holds o-r-abc123 src/run.sh; with_record "$c"
 listed_as src/run.sh modified '.reviewed.files["src/run.sh"] = "b1 modified:100755 -"'; prep "$c"; R=$c/review
-rok "a mode change is said" test "$(part src/run.sh)" = "diff --git a/src/run.sh b/src/run.sh|The content is the same. The file's mode or status changed.|"
+rok "a mode change is said" test "$(part src/run.sh)" = "diff --git a/src/run.sh b/src/run.sh|No line differs. The file's line ends, mode or status changed.|"
 
 # A path that could leave the folder, or holds a control character, ends the comparison. Each is listed
 # as removed, so that nothing but the path's form ends it.
