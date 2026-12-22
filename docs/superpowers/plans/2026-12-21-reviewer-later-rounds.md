@@ -212,6 +212,8 @@ changed after that review.
   finding about a line the part does not show: a change makes a function return nothing, and a
   caller that was there before now breaks.
 - It is false when the problem was there before those changes.
+- When a note in that part says it does not show every file, or is too large to show, and you can't
+  tell from the rest, answer true.
 - It is null when the material has no such part, and for an open finding.
 - Judge "pre-existing" against the whole pull request, never against this part. Code that an earlier
   push of this pull request added is not pre-existing.
@@ -237,6 +239,7 @@ id as "ref", its severity, category and path unchanged, and the reply "".
   - "a settle run shows neither part".
   - "the schema requires the two new fields": `required` has `from_push` and `returns`, with types `["boolean", "null"]` and `["string", "null"]`.
   - "the prompt judges pre-existing against the whole pull request": `grep -F` for that sentence's first line.
+  - "the prompt says what to answer when the push is not all shown": `grep -F` for that bullet's first line.
   - "the prompt says what from_push and returns are for a listed finding": `grep -F` for that bullet's first line.
   - In `run-replay.sh`: "a row's push.diff reaches the call" and "a row without one still runs". "The `new` cell names a finding the push caused and one that returns": a list with one of each gives `1 important (from push), 1 important (returns f1)`. With neither field the cell reads as it does today.
 - [ ] **Step 2: Run** both runners. Expected: the new checks fail, apart from "a row without one still runs".
@@ -260,6 +263,7 @@ An item is judged when its `ref` is `new` or the id of a listed finding, or Task
 2. `last/` has no such file: true.
 3. The line is in a changed range: true. Otherwise: false.
 4. Two readings, a margin under 2, and rule 3 gives them different answers: null.
+5. The number the report gave is a removed line of the finding's own file in `pr/pr.diff`: null, whatever the other rules say. The finding is then likely about the removed line, and the number is only by chance a line of the file. The line itself is chosen as before.
 
 The changed ranges come from the command lines of plain `LC_ALL=C diff -a last/<path> pr/tree/<path>`, such as `3,5c3,6`, `7a8,9` and `4d3`. For `a`, the range is the right-hand one. For `c`, it is the right-hand one and one line more on each side, because a `c` removes lines too: a push that drops a guard and edits the line beside it gives `2,3c2`, and the use on the next line is where the bug is. For `d`, with right-hand line N, it is N to N+1.
 
@@ -274,6 +278,7 @@ The changed ranges come from the command lines of plain `LC_ALL=C diff -a last/<
   - in a file that is not UTF-8, on an unchanged line → false;
   - "a line merged in from dev counts as changed, and the PR's own old line does not": `last/` lacks a line that both `base/` and `tree/` have → true on it, false on the PR's older line;
   - two readings, margin 1, only one changed → null; margin 2 → the chosen line's answer;
+  - a number that is a removed line of the finding's file in the diff file, and an unchanged line of the file → null, with the line kept as given; the same number for a finding in another file → that file's own answer;
   - a listed finding's item with a line → judged; with a null line → null; an open finding's item → null;
   - `repeated`: a listed finding's item with a line → true, also when its file is missing from the head and the line becomes null; with a null line, a new item and an open finding's item → false;
   - "the list's own `changed` is not used": an item that arrives with `"changed": false` on a changed line → true.
@@ -310,6 +315,8 @@ It is true when any of these holds, with `$rec` for `$f.record`:
 - `.from_push` is `true`;
 - `.returns` names a finding that `$rec` has as `fixed`.
 
+The last two are also skipped when `$again` is true and `$rec.reviewed.head` is `$f.head`. In a review of the same commit, a listed finding blocks only for its category.
+
 - [ ] **Step 1: Write the cases for a new finding.** Each has `record: true`, `f1: {"state": "fixed"}` and one item `{"changed": false}` plus what is named. "Blocks" means `record.findings[1].state` is `open`, one thread and verdict `fail`. "Listed" means the state is `listed`, `late` is `true`, `comment` is null, no thread, no label and verdict `pass`.
   - Listed: nothing added; `from_push` false; `from_push` null; `returns` `"f9"`; `returns` `"f1"` when f1 is `wrong`; the path in `facts.flagged`; a record with no `notes.left_out`.
   - Blocks: category `security`; category `data loss`; no category; `changed` true; `changed` null; no `changed`; `from_push` true; `returns` `"f1"`; `result.compared` null; `result.compared` `"h0"`; `record.reviewed` null; `record.notes.left_out` 2; no record at all.
@@ -321,7 +328,7 @@ It is true when any of these holds, with `$rec` for `$f.record`:
   - `open`, `line` null, `changed` null, `repeated` false → `listed`, line still 3.
   - `open`, `line` null, `changed` null, `repeated` true → `open`, line still 3: the script can't tell. With `reviewed.head` the head, → `listed`.
   - `open`, `line` null, `repeated` false, `from_push` true → `open`, line still 3.
-  - "an item in another file is a new finding": `open`, `line` 9, another `path`, `changed` false → f1 `listed` as it was, and a new `listed` f2 with the item's path, line and text. With `changed` true → f2 `open`. With `reviewed.head` the head and `record.notes.left_out` 2 → f2 `open`.
+  - "an item in another file is a new finding": `open`, `line` 9, another `path`, `changed` false → f1 `listed` as it was, and a new `listed` f2 with the item's path, line and text. With `changed` true → f2 `open`. With `reviewed.head` the head and `record.notes.left_out` 2 → f2 `open`. With `line` null and `changed` null → f2 `open`, because a finding with no line blocks.
   - "an item under a fixed finding's id is a new finding": f1 `fixed`, and an `open` item with `ref` `f1`, no `returns`, `changed` false → f2 `open`, because it returns f1. The same with `ref` `f9`, which no finding has → f2 `listed`. With `ref` `f1` and f1 `wrong` → no new finding. In a settle run → no new finding.
   - "an item under a closed finding's id in another file is a new finding": f1 `wrong` in `src/a.ts`, and an `open` item with `ref` `f1` in `src/z.ts`, `changed` true → f1 `wrong`, f2 `open` in `src/z.ts`. The same with f1 `dismissed`. An `open` item under a `dismissed` id in its own file, and one under an id that a standing sign-off covers → no new finding.
   - "a second item under an open finding's id in another file is a new finding": f1 `open` in `src/a.ts`, one `open` item for it there and one in `src/z.ts` with `changed` true → f1 `open`, f2 `open` in `src/z.ts`. The same when the item in its own file says `fixed` → f1 `fixed`, f2 `open`. Only the item in `src/z.ts` → f1 `open`, no f2. One in `src/y.ts` and one in `src/z.ts`, none in f1's own file → f1 `open`, f2 and f3 `open` in those two files. In a settle run, f1 `fixed` in its own file and an `open` item in `src/z.ts` → f1 `open`, no f2, verdict `fail`.
@@ -329,15 +336,15 @@ It is true when any of these holds, with `$rec` for `$f.record`:
   - "two items for one listed finding": `line` null, then `line` 9 with `changed` true → `open`, line 9. `line` 9 with `changed` false, then `line` 40 with `changed` true and category `security` → `open`, line 40, category `security`. `state` `fixed`, then `line` 9 with `changed` true → `open`, line 9. `state` `fixed`, then `line` 9 with `changed` false → `listed`, line 9.
   - "a repeated finding when the commits can't be compared": `line` 9, `changed` false, with `result.compared` null, and with `"h0"` → `open`.
   - `open`, `line` 9, `changed` false → `listed`, line 9, and the same with `record.notes.left_out` 2.
-  - `open`, `line` 9, `changed` true → `open`, line 9, a thread for f1, rounds 0, verdict `fail`. The same with `from_push` true.
+  - `open`, `line` 9, `changed` true → `open`, line 9, the item's text in the record and in the thread for f1, rounds 0, verdict `fail`. The same with `from_push` true. With `changed` false → the record's text stays.
   - `open`, `line` 9, `changed` false, category `security` → `open`, category `security`.
-  - "a review of the same commit keeps a listed finding listed": `facts.head` and `result.read_head` `"h1"`, `result.compared` null, `open`, `line` 9, `changed` null → `listed`, line 9. The same with category `security` → `open`. A new finding in the same run → `open`.
+  - "a review of the same commit keeps a listed finding listed": `facts.head` and `result.read_head` `"h1"`, `result.compared` null, `open`, `line` 9, `changed` null → `listed`, line 9. The same with category `security` → `open`. With `from_push` true, and with `returns` naming a `fixed` finding → `listed`. A new finding in the same run → `open`.
   - "a settle run leaves a listed finding alone": `same_files`, a reply on f1 which is `open`, f2 `listed`, the list says f2 `fixed` → f2 `listed`.
   - "a sign-off leaves a listed finding alone": `signoff` and `signed_here` true → `listed`, `signoff.covers` `[]`, verdict `pass`.
   - "a finding the list leaves out keeps its reply unread": a settle run where f2 is `open` and answered, and f1 is `overridden` in the record, has a reply newer than its `seen`, and reopens because the gate dropped the sign-off. The list names f2 only → f1 `open`, its `seen` as it was, and the next run's plan is `settle`. Today `settle` moves `seen` past a reply that no call has read, and the author has to write it again.
   - "a listed finding counts no round": record `rounds` 2, one `listed` finding, a clean list → verdict `pass`, `rounds` 0, no label.
 - [ ] **Step 3: Run** `review/tests/run-review.sh`. Expected: the new cases fail. The cases that were there before pass.
-- [ ] **Step 4: Implement.** Read `blocks` against the record as it was before the run, since `apply_list` replaces the notes. In a review, an `open` item whose `ref` is the id of a `fixed` finding, or of no finding at all, is a new finding: the call put the id in the wrong field, and dropping the item would lose it without a word. For a fixed one, that id is its `returns`. An item for a finding closed in another way is new only when its path is not the record's. In that finding's own file it is still dropped, as the prompt asks. The test for all of this is one definition in `common.jq`, which `review-read` uses too, so that the line of such an item is checked like a new one's. When the list has several items for an open finding, an `open` one wins. An `open` item under an open finding's id in another file is a new finding only when the list has another item with that id in a different file. With one item, the file most likely has a new name. A settle run takes no item with an id for a new finding, so an `open` one there still keeps its finding open. An item repeats a listed finding when its `state` is `open` and it has `repeated` true, a number in `line` or `from_push` true. When such an item's path, after `tidy`, is not the record's, it is a new finding: the call gave it the wrong id or the file has a new name, and `changed` is about the item's file. It then goes through the rules for new findings, and the listed one stays as it is. A listed finding looks at every item with its id. When one that repeats it blocks, that one counts, and the finding takes its line, when it has one, and its category. When some repeat it and none blocks, it takes the first line one of them has. It becomes `fixed` only when an item says so and none repeats it. In `settle`, move `seen` and set `author_reason` only when the list has an item for the finding.
+- [ ] **Step 4: Implement.** Read `blocks` against the record as it was before the run, since `apply_list` replaces the notes. In a review, an `open` item whose `ref` is the id of a `fixed` finding, or of no finding at all, is a new finding: the call put the id in the wrong field, and dropping the item would lose it without a word. For a fixed one, that id is its `returns`. An item for a finding closed in another way is new only when its path is not the record's. In that finding's own file it is still dropped, as the prompt asks. The test for all of this is one definition in `common.jq`, which `review-read` uses too, so that the line of such an item is checked like a new one's. When the list has several items for an open finding, an `open` one wins. An `open` item under an open finding's id in another file is a new finding only when the list has another item with that id in a different file. With one item, the file most likely has a new name. A settle run takes no item with an id for a new finding, so an `open` one there still keeps its finding open. An item repeats a listed finding when its `state` is `open` and it has `repeated` true, a number in `line` or `from_push` true. When an `open` item's path, after `tidy`, is not the listed finding's, it is a new finding, with or without a line: the call gave it the wrong id or the file has a new name, and `changed` is about the item's file. It then goes through the rules for new findings, and the listed one stays as it is. A listed finding looks at every item with its id. When one that repeats it blocks, that one counts, and the finding takes its text, its category, and its line when it has one. The thread then says what the review found at that line, also when the call filed a new problem under this id. When some repeat it and none blocks, it takes the first line one of them has. It becomes `fixed` only when an item says so and none repeats it. In `settle`, move `seen` and set `author_reason` only when the list has an item for the finding.
 - [ ] **Step 5: Run** `review/tests/run-review.sh` and `review/tests/run-review-flow.sh`. Expected: all pass.
 - [ ] **Step 6: Commit** `feat(review): list a late finding on untouched code instead of blocking on it`
 
@@ -355,7 +362,7 @@ The summary's new lines, between "Waiting for the owner" and "Closed":
 
 - `Found late, not blocking. An earlier review already read this code, and the last push did not change it:`, a blank line, then each listed finding with `finding_line`, at most 20.
 - `The review found <n> more late findings and left them out.`, or `1 more late finding and left it out`, when `late_left_out` is above 0.
-- `The last review could not compare its commit with the one before it, so every new finding blocked.` when `not_compared` is true. The words are about the review that set the note, because a later run that reviews nothing shows it again. A review sets it when the record has a `reviewed.head` that is neither the head nor the result's `compared`.
+- `The last review could not compare its commit with the one the review before it read. When that happens, every new finding blocks.` when `not_compared` is true. The words are about the review that set the note, because a later run that reviews nothing shows it again. A review sets it when the record has a `reviewed.head` that is neither the head nor the result's `compared`.
 
 `reviews` goes up by one each time a review finishes, which is where `decide` sets `reviewed`. A record with no `reviews` and no `reviewed` starts at 1. One with a `reviewed` and no `reviews` stays without it.
 
