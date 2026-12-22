@@ -551,13 +551,26 @@ compared "a file the push brought back"
 
 # A file the push took back to the base's content, or deleted, is no longer one of the PR's files. The
 # record's files still name it.
-back='.reviewed.files["src/back.ts"] = "a1 modified -"'
-c=$(rcase); holds o-r-1a57ed src/back.ts reviewed; with_record "$c"; rerecord "$c" "$back"; prep "$c"; R=$c/review
-rok "a file the push deleted is in the push's diff" test "$(part src/back.ts)" = \
-  'diff --git a/src/back.ts b/src/back.ts|--- a/src/back.ts|+++ /dev/null|@@ -1 +0,0 @@|-reviewed|'
-c=$(rcase); holds o-r-1a57ed src/back.ts reviewed; holds o-r-abc123 src/back.ts base; with_record "$c"; rerecord "$c" "$back"; prep "$c"; R=$c/review
+# back <status>: the record's review had src/back.ts in the PR's files with that status. The PR no
+# longer does.
+back() { rerecord "$c" ".reviewed.files[\"src/back.ts\"] = \"a1 $1 -\""; }
+# The PR had added the file, so the base has none, and a head without it has really lost it.
+for st in added renamed copied; do
+  c=$(rcase); holds o-r-1a57ed src/back.ts reviewed; with_record "$c"; back "$st"; prep "$c"; R=$c/review
+  rok "a file the PR had $st and the push deleted is in the push's diff" test "$(part src/back.ts)" = \
+    'diff --git a/src/back.ts b/src/back.ts|--- a/src/back.ts|+++ /dev/null|@@ -1 +0,0 @@|-reviewed|'
+done
+c=$(rcase); holds o-r-1a57ed src/back.ts reviewed; holds o-r-abc123 src/back.ts base; with_record "$c"; back added; prep "$c"; R=$c/review
 rok "a file the push took back is in the push's diff" test "$(part src/back.ts)" = \
   'diff --git a/src/back.ts b/src/back.ts|--- a/src/back.ts|+++ b/src/back.ts|@@ -1 +1 @@|-reviewed|+base|'
+# With any other status the base has the file. The push gave it back that content, so the head has it,
+# and one that is not there was left out of the archive.
+for st in modified modified:100755 changed; do
+  c=$(rcase); holds o-r-1a57ed src/back.ts reviewed; with_record "$c"; back "$st"; prep "$c"; R=$c/review
+  uncompared "a restored file, $st before, that the head's archive leaves out"
+done
+c=$(rcase); with_record "$c"; back removed; prep "$c"; R=$c/review
+uncompared "a restored file, removed before, that neither archive has"
 c=$(rcase); with_record "$c"; rerecord "$c" 'del(.reviewed.files)'; prep "$c"; R=$c/review
 compared "a record with no list of files"
 rok "a record with no list of files leaves the PR's files alone to compare" test "$(grep -a '^diff --git ' "$R/push.diff" | tr '\n' '|')" = \
