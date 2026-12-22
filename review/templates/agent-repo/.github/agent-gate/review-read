@@ -11,7 +11,9 @@
 #   review-read result <the review step's outcome> <the shape step's outcome>
 #       Writes result.json, the object review.jq reads. The outcomes are GitHub's words for a step:
 #       success, failure, cancelled or skipped. Env: REVIEW_TOKEN_CHECK, the model token, to compare
-#       only. A list that holds it is left out, and the result's status is "refused".
+#       only. A list that holds it is left out, and the result's status is "refused". Each finding in
+#       the list says in "changed" whether the push changed its line: true, false, or null when that
+#       can't be told. "compared" names the commit it was compared with, or is null.
 #
 # What is in $REVIEW_DIR:
 #   pr/             the one folder the model is given: tree/ (the head's files), base/ (the base
@@ -457,7 +459,8 @@ case $cmd in
       echo "review-read: the list held the model token, so the result leaves the list out" >&2
     fi
 
-    # A new finding's line must be a line of its file as the PR leaves it. The reviewer sometimes
+    # The line of a new finding, or of a listed one the report repeats, must be a line of its file as
+    # the PR leaves it. The reviewer sometimes
     # gives the line of the diff file it read (pr/pr.diff) instead. So a line has up to two readings:
     # the number as given, when the file has it, and the source line the diff file shows at that
     # number, when it is an added or unchanged line in the diff of the finding's own file. With two
@@ -466,9 +469,22 @@ case $cmd in
     # file. A path is looked up inside pr/tree only: one that is absolute, has an empty, "." or ".."
     # part or a control character, or meets a symlink on the way, gets no line. An open finding
     # keeps the record's line, so the list's is left alone.
+    #
+    # Every item of the list then gets "changed", whatever it held: whether the push changed its
+    # line. It is null for an item that is not judged above, or has no line. For the others:
+    #   1. Without last/, or with a path that fails the checks above, it is null.
+    #   2. A file that last/ doesn't have is changed: true.
+    #   3. A line in a changed range of diff's from last/'s file to pr/tree's is true, any other
+    #      false. The range is the new lines, or for a deletion the lines on both sides of it. When
+    #      diff fails, it is null.
+    #   4. With two readings whose counts of shared words are less than 2 apart, and only one of
+    #      them changed, it is null.
     if [[ $status == ok ]]; then
+      # The items whose lines are judged.
+      judged='def judged: .ref as $r | $r == "new" or any($input[0].findings[]; .state == "listed" and .id == $r);'
       # The index and path of each finding to check, one per line.
-      jq -r '.findings | arrays | to_entries[] | select(.value | type == "object" and .ref == "new" and (.line | type) == "number")
+      jq -r --slurpfile input "$R/input.json" "$judged"'
+             .findings | arrays | to_entries[] | select(.value | type == "object" and judged and (.line | type) == "number")
              | select(.value.path | type == "string" and (test("[\u0000-\u001f\u007f]") | not)
                       and (split("/") | length > 0 and all(. != "" and . != "." and . != "..")))
              | "\(.key)\t\(.value.path)"' "$R/list.json" >"$R/paths.tsv" || die "can't read the findings' paths"
@@ -511,13 +527,13 @@ case $cmd in
             new = 1; k = split(substr(f[3], 2), t, ","); line = t[1] + 0; if (k == 2) new = t[2] + 0
           }' <"$R/pr/pr.diff" >"$R/diff-lines.tsv" || die "can't read the diff file's lines"
       fi
-      # Each new finding's index, its two readings (0 for one it lacks) and its file.
-      jq -r --rawfile counts "$R/counts.tsv" --rawfile shown "$R/diff-lines.tsv" '
+      # Each judged finding's index, its two readings (0 for one it lacks) and its file.
+      jq -r --rawfile counts "$R/counts.tsv" --rawfile shown "$R/diff-lines.tsv" --slurpfile input "$R/input.json" "$judged"'
         def rows: split("\n") | map(select(length > 0) | split("\t"));
         ($counts | rows | map({key: .[0], value: {n: (.[1] | tonumber), file: .[2]}}) | from_entries) as $count
         | ($shown | rows | map({key: .[0], value: {line: (.[1] | tonumber), path: .[2]}}) | from_entries) as $at
         | .findings | arrays | to_entries[] | (.key | tostring) as $i | .value
-        | select(type == "object" and .ref == "new" and (.line | type) == "number")
+        | select(type == "object" and judged and (.line | type) == "number")
         | (.line | floor) as $l | ($count[$i].n // 0) as $n | .path as $p | $at[$l | tostring] as $d
         | (if $l >= 1 and $l <= $n then $l else 0 end) as $given
         | (if $d != null and $d.path == $p and $d.line <= $n then $d.line else 0 end) as $diff
@@ -535,29 +551,64 @@ case $cmd in
           NR == b { y = substr($0, 1, 4000) }
           END { gsub(/[^ -~]/, " ", x); gsub(/[^ -~]/, " ", y); print i; print x; print y }' <"$f" >>"$R/line-texts" || die "can't read a finding's lines"
       done <"$R/readings.tsv"
-      jq --rawfile readings "$R/readings.tsv" --rawfile texts "$R/line-texts" '
+      # Whether the push changed each reading's line: the index, then true, false or null for the line
+      # as given and for the diff file's. diff's command lines, such as 3,5c3,6, 7a8,9 and 4d3, are
+      # the only ones that start with a digit.
+      : >"$R/changed.tsv"
+      if [[ -f $R/last.sha ]]; then
+        while IFS=$'\t' read -r i a b f; do
+          (( a || b )) || continue
+          old=$R/last/${f#"$R/pr/tree/"}
+          if [[ ! -f $old ]]; then
+            printf '%s\ttrue\ttrue\n' "$i" >>"$R/changed.tsv"
+            continue
+          fi
+          rc=0
+          LC_ALL=C diff -a "$old" "$f" >"$R/one.diff" || rc=$?
+          (( rc < 2 )) || continue # no row: null
+          LC_ALL=C awk -v i="$i" -v a="$a" -v b="$b" '
+            /^[0-9]/ {
+              split($0, side, /[acd]/); n = split(side[2], r, ",")
+              from = r[1] + 0; to = r[n] + 0
+              if ($0 ~ /d/) to = from + 1
+              if (a >= from && a <= to) x = 1
+              if (b >= from && b <= to) y = 1
+            }
+            END { print i "\t" (x ? "true" : "false") "\t" (y ? "true" : "false") }' <"$R/one.diff" >>"$R/changed.tsv" || die "can't read a finding's changes"
+        done <"$R/readings.tsv"
+      fi
+      jq --rawfile readings "$R/readings.tsv" --rawfile texts "$R/line-texts" --rawfile changed "$R/changed.tsv" \
+        --slurpfile input "$R/input.json" "$judged"'
         def words: ascii_downcase | [scan("[a-z0-9_./-]+") | gsub("^[._/-]+|[._/-]+$"; "") | select(length >= 4)] | unique;
         def shared($a; $b): ($a - ($a - $b)) | length;
         ($readings | split("\n") | map(select(length > 0) | split("\t")
            | {key: .[0], value: {given: (.[1] | tonumber), diff: (.[2] | tonumber)}}) | from_entries) as $read
         | ($texts | split("\n")) as $t
         | ([range(0; ($t | length) - 2; 3) | {key: $t[.], value: {given: $t[. + 1], diff: $t[. + 2]}}] | from_entries) as $text
+        | ($changed | split("\n") | map(select(length > 0) | split("\t")
+           | {key: .[0], value: {given: (.[1] | fromjson), diff: (.[2] | fromjson)}}) | from_entries) as $pushed
         | if (.findings | type) == "array" then
             .findings |= (to_entries | map((.key | tostring) as $i | .value
-              | if type == "object" and .ref == "new" and (.line | type) == "number" then
-                  $read[$i] as $r | $text[$i] as $line
-                  | .line = (if $line != null then
-                               (((.text | strings) // "") | words) as $said
-                               | shared($said; $line.given | words) as $given_shared
-                               | shared($said; $line.diff | words) as $diff_shared
-                               | if $given_shared > $diff_shared then $r.given else $r.diff end
+              | if type != "object" then .
+                elif judged and (.line | type) == "number" then
+                  $read[$i] as $r | $text[$i] as $line | $pushed[$i] as $p
+                  # The words the finding shares with each of two readings.
+                  | (if $line == null then null else
+                       (((.text | strings) // "") | words) as $said
+                       | {given: shared($said; $line.given | words), diff: shared($said; $line.diff | words)}
+                     end) as $shared
+                  | .line = (if $shared != null then (if $shared.given > $shared.diff then $r.given else $r.diff end)
                              elif $r.given > 0 then $r.given
                              elif $r.diff > 0 then $r.diff
                              else null end)
-                else . end))
+                  | .changed = (if .line == null or $p == null then null
+                                elif $shared != null and $p.given != $p.diff and (($shared.given - $shared.diff) | fabs) < 2 then null
+                                elif .line == $r.given then $p.given
+                                else $p.diff end)
+                else .changed = null end))
           else . end' "$R/list.json" >"$R/list.lines.json" || die "can't check the findings' lines"
       mv "$R/list.lines.json" "$R/list.json"
-      rm -f "$R/paths.tsv" "$R/counts.tsv" "$R/diff-lines.tsv" "$R/readings.tsv" "$R/line-texts"
+      rm -f "$R/paths.tsv" "$R/counts.tsv" "$R/diff-lines.tsv" "$R/readings.tsv" "$R/line-texts" "$R/changed.tsv" "$R/one.diff"
     fi
 
     # The review followed REVIEW.md when five things hold: the commit has one, the last session's log
@@ -623,8 +674,10 @@ case $cmd in
 
     list=$R/list.json
     [[ $status == ok ]] || { echo null >"$R/no-list.json"; list=$R/no-list.json; }
-    jq -n --arg status "$status" --argjson head "$head_json" --argjson report_ok "$report_ok" --slurpfile list "$list" \
-      '{status: $status, read_head: $head, report_ok: $report_ok, list: $list[0]}' >"$R/result.json" || die "can't write the result"
+    compared=null
+    [[ ! -s $R/last.sha ]] || compared=$(jq -Rs '.' "$R/last.sha")
+    jq -n --arg status "$status" --argjson head "$head_json" --argjson compared "$compared" --argjson report_ok "$report_ok" --slurpfile list "$list" \
+      '{status: $status, read_head: $head, compared: $compared, report_ok: $report_ok, list: $list[0]}' >"$R/result.json" || die "can't write the result"
     rm -f "$R/no-list.json" ;;
 
   *) die "usage: review-read prepare|review|shape|result ..." ;;

@@ -732,7 +732,7 @@ rok "the prompt leaves out every other closed finding" grep -q -F 'Leave out eve
 rnot "the prompt no longer leaves out a fixed finding that came back" grep -q -F 'Do not raise a closed finding again' "$c/claude.in"
 rrun "$c" -- result success success
 rrc "result after two good steps" "$c" 0
-rok "the result is the object the rules read" jq -e '. == {status: "ok", read_head: "abc123", report_ok: true, list: {findings: [], not_checked: "", rules_followed: true, call: 2}}' "$R/result.json"
+rok "the result is the object the rules read" jq -e '. == {status: "ok", read_head: "abc123", compared: "1a57ed", report_ok: true, list: {findings: [], not_checked: "", rules_followed: true, call: 2}}' "$R/result.json"
 rok "the rules accept that result" bash -c "PATH='$here/review-cases/bin':\$PATH STUB_DIR='$c' GH_TOKEN=x GATE_APP_SLUG=$bot '$rgather' o/r 7 > '$c/facts.json' && '$rules' outcome '$c/facts.json' '$R/result.json' | jq -e '.cause == \"open-findings\"'"
 
 # A dropped sign-off reopens what it covered, so a review is shown those findings as open ones. A
@@ -1124,6 +1124,84 @@ c=$(rcase); prep "$c"; R=$c/review; echo '{"findings": [1, {"ref": "new", "line"
 rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
 rok "an item that is not a finding does not stop the check" jq -e '.status == "ok" and .list.findings[0] == 1 and .list.findings[1].line == null' "$R/result.json"
 
+# Each new finding also says whether the push changed its line: last/ against pr/tree. In src/f.txt
+# line 5 changed, a line was added at 13, and the line after 25 was deleted.
+# cwant <name> <index> <true|false|null>
+cwant() { rok "$1" jq -e --argjson i "$2" --argjson want "$3" '.status == "ok" and (.list.findings[$i] | has("changed") and .changed == $want)' "$R/result.json"; }
+c=$(rcase); with_record "$c"; prep "$c"; R=$c/review; rrun "$c" -- review medium; rrun "$c" -- shape review
+t=$R/pr/tree/src l=$R/last/src
+filler() { seq 1 "$1" | sed 's/^/filler /'; } # filler <count>
+# edited <line>...: stdin with each of those lines changed.
+edited() { LC_ALL=C awk -v at=" $* " 'index(at, " " NR " ") { print "changed " NR; next } { print }'; }
+filler 40 > "$l/f.txt"
+filler 40 | edited 5 | LC_ALL=C awk 'NR == 25 { next } { print } NR == 12 { print "added" }' > "$t/f.txt"
+filler 5 > "$t/brand-new.txt"
+filler 5 > "$l/same.txt"; cp "$l/same.txt" "$t/same.txt"
+filler 5 > "$l/gone-from-head.txt"
+printf 'caf\351\nold\n\377\n' > "$l/bytes.txt"; printf 'caf\351\nnew\n\377\n' > "$t/bytes.txt"
+printf 'one\r\ntwo\r\nthree\r\n' > "$l/crlf.txt"; printf 'one\r\nTWO\r\nthree\r\n' > "$t/crlf.txt"
+# dev added a line that the last reviewed commit lacks. The PR added "mine" before that review.
+printf '%s\n' top 'from dev' middle end > "$R/pr/base/src/dev.txt"
+printf '%s\n' top middle mine end > "$l/dev.txt"
+printf '%s\n' top 'from dev' middle mine end > "$t/dev.txt"
+filler 5 > "$l/locked.txt"; cp "$l/locked.txt" "$t/locked.txt"; chmod 000 "$l/locked.txt"
+# PR 61's two pushes and PR 55's, as filler lines with the changed lines the real diffs had.
+filler 220 > "$l/push1.sh"; filler 220 | edited 25 28 98 107 108 110 116 208 > "$t/push1.sh"
+cp "$t/push1.sh" "$l/push2.sh"; edited 108 114 < "$l/push2.sh" > "$t/push2.sh"
+filler 30 > "$l/pr55.sh"; edited 17 < "$l/pr55.sh" > "$t/pr55.sh"
+jq '.findings += [{id: "f3", state: "listed", path: "src/f.txt", line: 5, text: "Listed."}]' "$R/input.json" > "$c/input.json" && cp "$c/input.json" "$R/input.json"
+jq -n '
+  def f($ref; $path; $line): {ref: $ref, severity: "important", category: "other", path: $path, line: $line, text: "A bug.", state: "open", reply: ""};
+  def new($path; $line): f("new"; "src/" + $path; $line);
+  {rules_followed: true, not_checked: "", findings: [
+    new("f.txt"; 5), new("f.txt"; 13), new("f.txt"; 25), new("f.txt"; 26), new("f.txt"; 27), new("f.txt"; 20),
+    new("brand-new.txt"; 3), new("same.txt"; 3), new("f.txt"; null), f("new"; "../outside"; 3), new("gone-from-head.txt"; 3),
+    new("bytes.txt"; 3), new("bytes.txt"; 2), new("crlf.txt"; 3), new("crlf.txt"; 2),
+    new("dev.txt"; 2), new("dev.txt"; 4),
+    f("f3"; "src/f.txt"; 5), f("f3"; "src/f.txt"; null), (f("f1"; "src/f.txt"; 5) + {changed: true}), f("f2"; "src/f.txt"; 5),
+    (new("f.txt"; 5) + {changed: false}), (new("f.txt"; 20) + {changed: true}), new("locked.txt"; 3),
+    new("push1.sh"; 108), new("push1.sh"; 143), new("push2.sh"; 111), new("push2.sh"; 111), new("pr55.sh"; 17)]}' > "$R/list.json"
+cp "$R/list.json" "$c/changed-list.json"
+rrun "$c" -- result success success
+rrc "result with changed lines to find" "$c" 0
+cwant "a finding on a changed line" 0 true
+cwant "a finding on an added line" 1 true
+cwant "a finding on the line before a deletion" 2 true
+cwant "a finding on the line after a deletion" 3 true
+cwant "a finding two lines after a deletion" 4 false
+cwant "a line nobody changed, whose number an added line moved" 5 false
+cwant "a finding in a file that is new in the head" 6 true
+cwant "a finding in a file that is the same in both" 7 false
+cwant "a finding with no line can't be told" 8 null
+cwant "a path that leaves the tree can't be told" 9 null
+cwant "a file missing from the head can't be told" 10 null
+cwant "an unchanged line of a file that is not UTF-8" 11 false
+cwant "a changed line of a file that is not UTF-8" 12 true
+cwant "an unchanged line of a file with Windows line ends" 13 false
+cwant "a changed line of a file with Windows line ends" 14 true
+cwant "a line merged in from dev counts as changed, and the PR's own old line does not: dev's" 15 true
+cwant "a line merged in from dev counts as changed, and the PR's own old line does not: the PR's" 16 false
+cwant "a listed finding's item is judged" 17 true
+cwant "a listed finding's item with no line" 18 null
+cwant "an open finding's item is not judged" 19 null
+cwant "a fixed finding's item is not judged" 20 null
+cwant "the list's own \`changed\` is not used on a changed line" 21 true
+cwant "the list's own \`changed\` is not used on an unchanged line" 22 false
+cwant "a file diff can't read can't be told" 23 null
+cwant "PR 61, push 1, line 108" 24 true
+cwant "PR 61, push 1, line 143" 25 false
+cwant "PR 61, push 2, f5 at line 111" 26 false
+cwant "PR 61, push 2, f6 at line 111" 27 false
+cwant "PR 55, line 17" 28 true
+rok "the result names the commit it compared with" jq -e '.compared == "1a57ed"' "$R/result.json"
+rok "finding the changed lines leaves no file behind" test -z "$(find "$R" -maxdepth 1 \( -name '*.tsv' -o -name 'one.diff' -o -name 'line-texts' -o -name 'list.lines.json' \))"
+rrun "$c" -- result failure success
+rok "a failed result still names the commit" jq -e '.status == "failed" and .compared == "1a57ed"' "$R/result.json"
+chmod 600 "$l/locked.txt"
+rm -rf "$R/last" "$R/last.sha" "$R/push.diff"; cp "$c/changed-list.json" "$R/list.json"
+rrun "$c" -- result success success
+rok "a run with nothing to compare can tell nothing" jq -e '.status == "ok" and .compared == null and (.list.findings | length == 29 and all(.[]; has("changed") and .changed == null))' "$R/result.json"
+
 # A line with two readings, the number as given and the source line the diff file shows at that
 # number, goes to the one that shares more words with the finding. These are the 19 real cases in
 # research/notes/finding-line-readings.jsonl. One prepared case serves them all: only the file, the
@@ -1194,6 +1272,31 @@ lpick "a line cut at 4,000 bytes inside a character is still matched" 40
 # The given line shares its words only after byte 4,000, so both counts are 0.
 two 'The saved_of helper reads rows twice.' "$(printf 'x%.0s' $(seq 4000)) saved_of rows"
 lpick "words past a line's first 4,000 bytes don't count" 25
+# With two readings, the margin is the difference between their counts of shared words. Under 2, and
+# with only one of the lines changed, whether the push changed the finding's line can't be told.
+# pushed <line>...: last/ is src/case.txt with those lines different.
+pushed() {
+  mkdir -p "$R/last/src"; printf 1a57ed > "$R/last.sha"
+  LC_ALL=C awk -v at=" $* " 'index(at, " " NR " ") { print "before the push"; next } { print }' "$R/pr/tree/src/case.txt" > "$R/last/src/case.txt"
+}
+# cpick <name> <wanted line> <wanted changed>
+cpick() {
+  rrun "$c" -- result success success
+  rok "$1" jq -e --argjson l "$2" --argjson want "$3" '.list.findings[0] | .line == $l and has("changed") and .changed == $want' "$R/result.json"
+}
+said='The saved_of helper reads rows twice.'
+two "$said" rows; pushed 40; cpick "a margin of 1 with only the chosen line changed" 40 null
+two "$said" rows; pushed 25; cpick "a margin of 1 with only the other line changed" 40 null
+two "$said" rows; pushed 25 40; cpick "a margin of 1 with both lines changed" 40 true
+two "$said" rows; pushed; cpick "a margin of 1 with neither line changed" 40 false
+two "$said" 'saved_of rows'; pushed 40; cpick "a margin of 2 takes the chosen line's answer, changed" 40 true
+two "$said" 'saved_of rows'; pushed 25; cpick "a margin of 2 takes the chosen line's answer, unchanged" 40 false
+two 'Bug.' filler; pushed 40; cpick "a tie with only one line changed" 25 null
+jq '.findings += [{id: "f3", state: "listed"}]' "$R/input.json" > "$c/input.json" && cp "$c/input.json" "$R/input.json"
+two "$said" 'saved_of rows'; pushed 40
+jq '.findings[0].ref = "f3"' "$R/list.json" > "$c/listed.json" && cp "$c/listed.json" "$R/list.json"
+cpick "a listed finding's line is chosen like a new one's" 40 true
+rm -rf "$R/last" "$R/last.sha"
 rok "choosing between two readings leaves no file behind" test -z "$(find "$R" -maxdepth 1 \( -name '*.tsv' -o -name 'line-texts' -o -name 'list.lines.json' \))"
 
 c=$(rcase); with_record "$c"; prep "$c"; R=$c/review; rrun "$c" -- shape settle
@@ -1205,12 +1308,12 @@ rok "a settle run is ok without review.log" jq -e '.status == "ok" and .report_o
 c=$(rcase); prep "$c"; R=$c/review; rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- result skipped success
 rok "a review plan whose review step was skipped is a failed result" jq -e '.status == "failed" and .list == null' "$R/result.json"
 c=$(rcase); prep "$c"; R=$c/review; rrun "$c" STUB_CLAUDE=hang REVIEW_TIMEOUT=1 REVIEW_GRACE=1 -- review medium; rrun "$c" -- result cancelled skipped
-rok "a timed-out step is a timeout" jq -e '. == {status: "timeout", read_head: "abc123", report_ok: false, list: null}' "$R/result.json"
+rok "a timed-out step is a timeout" jq -e '. == {status: "timeout", read_head: "abc123", compared: null, report_ok: false, list: null}' "$R/result.json"
 c=$(rcase); prep "$c"; R=$c/review; rrun "$c" STUB_CLAUDE=exit1 -- review medium; rrun "$c" -- result failure skipped
-rok "a failed review step is a failed result" jq -e '. == {status: "failed", read_head: "abc123", report_ok: false, list: null}' "$R/result.json"
+rok "a failed review step is a failed result" jq -e '. == {status: "failed", read_head: "abc123", compared: null, report_ok: false, list: null}' "$R/result.json"
 c=$(rcase); rrun "$c" -- result failure skipped
 rrc "result with nothing prepared still writes one" "$c" 0
-rok "a run that prepared nothing is a failed result with no head" jq -e '. == {status: "failed", read_head: null, report_ok: false, list: null}' "$c/review/result.json"
+rok "a run that prepared nothing is a failed result with no head" jq -e '. == {status: "failed", read_head: null, compared: null, report_ok: false, list: null}' "$c/review/result.json"
 c=$(rcase); prep "$c"; R=$c/review; rrun "$c" -- review medium; rrun "$c" -- shape review; echo '[1, 2]' > "$R/list.json"; rrun "$c" -- result success success
 rok "a list that is not an object is a failed result" jq -e '.status == "failed" and .list == null' "$R/result.json"
 c=$(rcase); prep "$c"; rrun "$c" -- result success
