@@ -1043,14 +1043,23 @@ rrun "$c" -- review medium; rrun "$c" -- shape review
 rok "a lone CR does not cut off the rest of a file the report names, in the push" test "$(push_part "$c" | grep -c -x '> +after the CR in new')" = 1
 rok "nor the rest of an open finding's file, in the PR's diff" test "$(sed -n '/^## The diff$/,$p' "$c/claude.in" | grep -c -x '> +after the CR in app')" = 1
 
-# Lines that end in CRLF are split in time that grows with their number, not with its square. Both
-# diffs hold 20,000 of them. The limit is far above what the call needs, for a slow machine.
+# Splitting at CRLF line ends with gsub takes time that grows with the square of their number. These
+# two cases show only that each call ends within 30 seconds, a limit far above what it needs, for a
+# slow machine. Both diffs of the first are over 200,000 characters, so they are split into files.
 crlf_diff() { awk 'BEGIN { print "diff --git a/src/app.ts b/src/app.ts"; for (i = 0; i < 20000; i++) printf "+const value%05d = %05d // forty chars\r\n", i, i }'; }
 c=$(rcase); with_record "$c"; crlf_diff > "$c/pr.diff"; prep "$c"; R=$c/review; crlf_diff > "$R/push.diff"
 rrun "$c" -- review medium
 start=$SECONDS; rrun "$c" -- shape review; took=$((SECONDS - start))
 rrc "a second call over long CRLF diffs" "$c" 0
 rok "long CRLF diffs are split in time (took $took s)" test "$took" -lt 30
+# A diff under that size is shown whole, so all its lines are split: here 65,000 of them.
+crlf_lines() { awk 'BEGIN { print "diff --git a/src/app.ts b/src/app.ts"; for (i = 0; i < 65000; i++) printf "+\r\n" }'; }
+c=$(rcase); with_record "$c"; crlf_lines > "$c/pr.diff"; prep "$c"; R=$c/review; crlf_lines > "$R/push.diff"
+rrun "$c" -- review medium
+start=$SECONDS; rrun "$c" -- shape review; took=$((SECONDS - start))
+rrc "a second call over many short CRLF lines" "$c" 0
+rok "both diffs are shown whole" test "$(grep -c -x '> +' "$c/claude.in")" = 130000
+rok "many short CRLF lines are split in time (took $took s)" test "$took" -lt 30
 
 # listed <case> <path of f2>: with_record, with f2 listed and at that path.
 listed() {
