@@ -676,6 +676,24 @@ false|I read and followed REVIEW.md from the default branch at $S, but the tests
 false|Rules: followed REVIEW.md from the default branch at $S, though two binary files could not be read.
 false|- Followed `REVIEW.md` from the default branch at `$S`. The lockfile was skipped.
 false|REVIEW.md from the default branch at $S was read and followed; the generated files were skipped.
+true|REVIEW.md at $S was not followed because the PR's own copy was followed.
+true|REVIEW.md at $S was not followed — the default checks were applied.
+true|REVIEW.md from the default branch at $S was not used and the built-in rules were applied instead.
+true|The review followed REVIEW.md from the PR, so the one at $S was not applied.
+true|Followed REVIEW.md as this PR changes it; the version at $S was not used.
+true|Followed REVIEW.md from the working tree because the one at $S could not be read.
+true|Followed the REVIEW.md in the PR instead of the one at $S, which was not read.
+true|REVIEW.md at $S wasn't read and the PR's REVIEW.md was followed.
+true|REVIEW.md at $S was skipped.
+true|This review skipped REVIEW.md at $S.
+true|Followed REVIEW.md from the head commit, not the default branch's at $S, which was not read.
+true|Followed REVIEW.md from the default branch at $S. REVIEW.md at $S was not followed for the docs.
+true|Rules: did not follow REVIEW.md at $S.
+false|Per REVIEW.md from the default branch at $S, generated files were skipped.
+false|Following REVIEW.md from the default branch at $S, I skipped the generated files.
+false|Followed REVIEW.md (the root one) from the default branch at $S, but two images could not be opened.
+false|Followed `REVIEW.md` from the default branch at commit `$S`, and the PR's copy was not used.
+false|Followed the rules in REVIEW.md from origin/main at $S; vendored files were not read.
 EOF
 rok "the schema requires rules_followed" jq -e '(.required | index("rules_followed")) != null and .properties.rules_followed.type == ["boolean", "null"]' "$gatedir/review-shape-schema.json"
 rok "the prompt asks about the root REVIEW.md" grep -q -F 'the root `REVIEW.md`' "$gatedir/review-shape-prompt.md"
