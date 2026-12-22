@@ -258,11 +258,12 @@ An item is judged when its `ref` is `new` or the id of a listed finding and its 
 3. The line is in a changed range: true. Otherwise: false.
 4. Two readings, a margin under 2, and rule 3 gives them different answers: null.
 
-The changed ranges come from the command lines of plain `LC_ALL=C diff -a last/<path> pr/tree/<path>`, such as `3,5c3,6`, `7a8,9` and `4d3`. For `a` and `c`, the range is the right-hand one. For `d`, with right-hand line N, it is N to N+1.
+The changed ranges come from the command lines of plain `LC_ALL=C diff -a last/<path> pr/tree/<path>`, such as `3,5c3,6`, `7a8,9` and `4d3`. For `a`, the range is the right-hand one. For `c`, it is the right-hand one and one line more on each side, because a `c` removes lines too: a push that drops a guard and edits the line beside it gives `2,3c2`, and the use on the next line is where the bug is. For `d`, with right-hand line N, it is N to N+1.
 
 - [ ] **Step 1: Write the tests** with a helper `cwant <name> <index> <true|false|null>` like `lwant`. The fixture's `last/src/f.txt` and `pr/tree/src/f.txt` differ by one changed line, one added line and one deleted line, well apart:
   - on the changed line, and on the added one → true;
   - on the line before the deletion, and on the one after it → true; two lines after it → false;
+  - on the line before a changed range, and on the one after it → true; two lines away on either side → false. One case has a removed guard beside an edited line (`2,3c2`), with the finding on the use below it → true, and one has the edit below the removed line, with the finding on the line above → true;
   - on a line nobody changed, below an added line, so its number moved → false;
   - in a file that is new in the head → true;
   - in a file that is the same in both → false;
