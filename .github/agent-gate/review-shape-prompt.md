@@ -46,6 +46,7 @@ line unchanged. Its state is one of these.
 - "intentional": a reply shows the behaviour is meant, and the code you were given agrees.
 - "open": anything else. A reply that only promises a later fix is not an answer. Neither is a reply
   that disagrees without a reason you can check against the code.
+- A finding the owner signed off on an earlier commit is judged like any other open finding.
 
 Its "reply" is one or two sentences for the thread.
 
