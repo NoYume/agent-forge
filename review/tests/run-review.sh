@@ -9,7 +9,8 @@
 #   reply       a text: the PR's author answered in f1's thread, after everything the review has seen.
 #   f1, f2      an object merged into that finding. f2 also adds the finding, with its own thread.
 #   facts       merged over the facts, after the keys above.
-#   result      merged over the model step's result: a finished run with an empty list.
+#   result      merged over the model step's result: a finished run with an empty list, compared with
+#               h1, the commit the record names.
 #   list        the list's findings, each merged over a new Important finding in src/a.ts.
 #   list_repeat [n, item]: n findings like item, each with its own text.
 #   long_text   n: one new Important finding whose text is n characters.
@@ -56,7 +57,7 @@ build() {
     def item: {ref: "new", severity: "important", category: "other", path: "src/a.ts", line: 3, text: "A bug.", state: "open", reply: ""};
     def absent: del(.. | select(. == "__absent__"));
     . as $c
-    | {status: "ok", read_head: "h2", report_ok: true, list: {findings: [], not_checked: ""}}
+    | {status: "ok", read_head: "h2", compared: "h1", report_ok: true, list: {findings: [], not_checked: ""}}
     | if $c.list then .list.findings = [$c.list[] | item * .] else . end
     | if $c.list_repeat then .list.findings = [range($c.list_repeat[0]) | item * $c.list_repeat[1] * {text: "Finding \(. + 1)."}] else . end
     | if $c.long_text then .list.findings = [item * {text: ("x" * $c.long_text)}] else . end
@@ -976,8 +977,8 @@ rok "a check of the sentences that could not run fails the report" jq -e '.statu
 c=$(rcase); prep "$c"; R=$c/review; jq -c '.has_rules = false' "$R/rules.json" > "$c/rules.json" && cp "$c/rules.json" "$R/rules.json"; ran
 why "a commit with no REVIEW.md names no failed condition" ''
 
-# What the author's last push changed, and the findings listed without blocking. No script lists a
-# finding yet, so these put one in the record by hand.
+# What the author's last push changed, and the findings listed without blocking. These put a listed
+# finding in the record by hand.
 push_part() { sed -n '/^## What changed since the last review$/,/^## The diff$/p' "$1/claude.in"; }
 listed_part() { sed -n '/^## Listed findings$/,/^## Closed findings$/p' "$1/claude.in"; }
 push_head='## What changed since the last review'
