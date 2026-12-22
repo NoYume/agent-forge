@@ -107,6 +107,52 @@ want_rc "a run in which every call fails" 1
 check "leaves the file unchanged" cmp -s "$t" "$d/before.md"
 check "and leaves no temp file beside it" test "$(find "$d" -maxdepth 1 -name 'replay.md*' | wc -l | tr -d ' ')" = 1
 
+# A failed call keeps the last real answer beside the error, so his answer is still compared with it.
+failed_row() { grep -q "^| a-review | review | A report with one finding still open | error: .*; last answer: f1 fixed, f2 open | 1 important, 2 nit | true | agree |\$" "$t"; }
+rm -f "$d/claude.calls"
+run STUB_CLAUDE=ok,exit1,exit1,ok -- --rows "$d/rows" --table "$t"
+check "a failed call keeps the last answer beside the error" failed_row
+rm -f "$d/claude.calls"
+run STUB_CLAUDE=ok,exit1,exit1,ok -- --rows "$d/rows" --table "$t"
+check "and so does a second failed call" failed_row
+jq '.findings[0].state = "wrong"' "$cases/list.json" >"$d/list.json"
+run -- --rows "$d/rows" --table "$t"
+has "an agree on an answer that changed across a failed call is marked" "$t" "| a-review | review | A report with one finding still open | f1 wrong, f2 open | 1 important, 2 nit | true | answer changed; was: agree |"
+
+# --- A saved table the script can't carry over in full is refused before any call.
+# refused <name> <word the message must hold>: runs with --table and wants the file left alone.
+refused() {
+  cp "$t" "$d/before.md"
+  run -- --rows "$d/rows" --table "$t"
+  want_rc "$1" 1
+  check "$1: the message says what is wrong" grep -q -- "$2" "$d/err"
+  check "$1: the file is unchanged" cmp -s "$t" "$d/before.md"
+  check "$1: the CLI is never called" test "$(calls)" = 0
+}
+saved_table() { # saved_table <name>: two rows, a saved table with his answer on the first
+  setup "$1"; t=$d/replay.md
+  run -- --rows "$d/rows" --table "$t"
+  sed "s/^\(| a-review .*\)|  |\$/\1| agree |/" "$t" >"$t.new" && mv "$t.new" "$t"
+  rm -f "$d/claude.calls"
+}
+saved_table renamed
+mv "$d/rows/a-review" "$d/rows/a-renamed"
+refused "a saved row whose folder is gone" a-review
+saved_table note
+printf '\nMy own note.\n' >>"$t"
+refused "a line that is no row" 'line 8'
+saved_table short
+sed 's/^| a-review .*/| a-review | review | agree |/' "$t" >"$t.new" && mv "$t.new" "$t"
+refused "a row with cells missing" 'line 5'
+saved_table twice
+grep '^| a-review ' "$t" >"$d/again"; cat "$d/again" >>"$t"
+refused "a row listed twice" a-review
+saved_table crlf
+sed 's/$/'$'\r''/' "$t" >"$t.new" && mv "$t.new" "$t"
+run -- --rows "$d/rows" --table "$t"
+want_rc "a saved table with CRLF line ends" 0
+has "keeps his answer" "$t" "| a-review | review | A report with one finding still open | f1 fixed, f2 open | 1 important, 2 nit | true | agree |"
+
 # --- One failing row does not stop the others.
 setup failing
 run STUB_CLAUDE=ok,exit1,exit1,ok -- --rows "$d/rows"

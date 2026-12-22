@@ -9,8 +9,9 @@
 #   --model <model>  the model for the call (default claude-sonnet-5-5)
 #   --table <file>   the saved table. The owner's column is carried over by row name, and the script
 #                    writes the file itself. An answer of his on a row whose answer has changed is
-#                    kept and marked "answer changed; was: ...". Without the option the table goes
-#                    to stdout.
+#                    kept and marked "answer changed; was: ...". A failed call keeps the last answer
+#                    beside its error. A saved table the script can't carry over in full is refused.
+#                    Without the option the table goes to stdout.
 #   --rows <dir>     where the rows are (default evals/reviewer/replay, beside review/)
 #   --capture        makes the row <name> from an open PR: it reads the PR and runs /code-review on
 #                    it on this machine, as the reading job does, and keeps what the second call
@@ -150,6 +151,25 @@ for path in "$rows"/*; do
 done
 (( ${#names[@]} > 0 )) || die "no rows in $rows"
 
+# A saved table is written again from the rows folder, so anything else in it would be lost, his
+# answers included. Every line must be the first line, the table's head or a row of the folder, once.
+if [[ -n $table && -f $table ]]; then
+  problem=$(printf '%s\n' "${names[@]}" | awk '
+    function trim(x) { gsub(/^[ \t]+|[ \t]+$/, "", x); return x }
+    NR == FNR { folder[$0] = 1; next }
+    { line = $0; sub(/[ \t\r]+$/, "", line) }
+    line == "" || (FNR == 1 && line ~ /^Replay of the review/) || line ~ /^\|[ |-]+$/ { next }
+    {
+      n = split(line, c, "|"); if (line ~ /\|$/) n--
+      name = trim(c[2])
+      if (name == "row" && trim(c[3]) == "plan") next
+      if (line !~ /^\|/ || n < 7) { print "line " FNR " is not a row I can read"; exit }
+      if (!(name in folder)) { print "it has a row " name ", and the rows folder does not"; exit }
+      if (seen[name]++) { print "it lists the row " name " twice"; exit }
+    }' - "$table") || die "can't read $table"
+  [[ -z $problem ]] || die "$table is left as it was: $problem"
+fi
+
 version=$("$exe" --version </dev/null 2>/dev/null | head -n 1 | cell | cut -c1-40) || version=unknown
 
 # saved_of <row>: two lines about a saved row, its three answer cells joined by tabs and the owner's
@@ -185,6 +205,12 @@ for n in "${names[@]}"; do
   saved=$(saved_of "$n")
   was=${saved%%$'\n'*}
   yours=''; [[ $saved != *$'\n'* ]] || yours=${saved#*$'\n'}
+  # After a failed call the saved row holds the error, then the last answer when there was one.
+  case $was in
+    error:*'; last answer: '*) was=${was##*; last answer: } ;;
+    error:*) was='' ;;
+  esac
+  answered=1
   if env -u GH_TOKEN -u GITHUB_TOKEN REVIEW_DIR="$R" REVIEW_MODEL="$model" REVIEW_CLAUDE="$exe" "$READ" shape "$plan" >"$tmp/shape.out" 2>"$tmp/shape.err" \
      && jq -e 'type == "object" and (.findings | type) == "array"' "$R/list.json" >/dev/null 2>&1; then
     settled=$(jq -r '[.findings[] | objects | select(.ref != "new") | "\(.ref) \(.state)"] | if length == 0 then "-" else join(", ") end' "$R/list.json" | cell)
@@ -193,14 +219,18 @@ for n in "${names[@]}"; do
       | if length == 0 then "-" else join(", ") end' "$R/list.json" | cell)
     followed=$(jq -r 'if (.rules_followed | type) == "boolean" then .rules_followed else "-" end' "$R/list.json" | cell)
   else
-    failed=$((failed + 1))
+    failed=$((failed + 1)) answered=0
     settled="error: $(tail -n 1 "$tmp/shape.err" | cell | cut -c1-100)"
     new=- followed=-
+    if [[ -n $was ]]; then
+      IFS=$'\t' read -r last new followed <<<"$was"
+      settled="$settled; last answer: $last"
+    fi
   fi
   # His answer was about the answer the table showed. When the call now answers differently, the
   # cell is kept and marked, so an old "agree" is not read as agreeing with the new answer. A failed
-  # call is no answer, on either side.
-  if [[ -n $yours && $yours != 'answer changed; was: '* && $was != error:* && $settled != error:* \
+  # call is no answer, so it marks nothing.
+  if (( answered )) && [[ -n $yours && $yours != 'answer changed; was: '* && -n $was \
         && $was != "$settled"$'\t'"$new"$'\t'"$followed" ]]; then
     yours="answer changed; was: $yours"
   fi
