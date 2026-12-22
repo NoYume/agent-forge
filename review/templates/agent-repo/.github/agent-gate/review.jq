@@ -5,8 +5,9 @@
 # {status, read_head, compared, report_ok, list}. compared is the commit the reading job compared the
 # head with, or null. Each of the list's findings has changed, whether the push changed its line;
 # repeated, true for a listed finding that the report gave a line for again; and from_push and
-# returns, the model's word on whether the push caused it and which fixed finding it repeats. The
-# record is the review's state for one PR, stored as the text of the app's "review verdict" check.
+# returns, the model's word on whether the push caused it and which fixed finding it repeats. Only a
+# from_push of false lets a finding be listed. The record is the review's state for one PR, stored as
+# the text of the app's "review verdict" check.
 # Every finding in it is an Important one:
 #   {id, severity, category, path, line, text, state, rounds, comment, seen, held, author_reason,
 #    reviewer_reason, late}
@@ -125,13 +126,13 @@ def line_number: .line | if type == "number" then floor else null end;
 
 # Whether an Important item of the list blocks. It is listed instead when the script can tell that it
 # was found late: it is about neither security nor data loss, an earlier review read its code, and the
-# push neither changed its line nor caused it. Anything missing or odd makes it block, with three
-# exceptions. A missing from_push or returns is the model naming nothing, and a record with no
-# notes.left_out left nothing out. $f.record is the record before the run. $compared is the commit the
-# reading job compared the head with. $again says the item is a listed finding the report repeats. That
-# one was shown before, so findings left out don't count. A review of the same commit has no push that
-# could have changed its code, caused it or brought a fixed one back, so there it blocks only for its
-# category.
+# push neither changed its line nor caused it. Anything missing or odd makes it block, with two
+# exceptions. A missing returns names nothing, and a record with no notes.left_out left nothing out. A
+# missing or null from_push is no answer, so only false says the push didn't cause it. $f.record is the
+# record before the run. $compared is the commit the reading job compared the head with. $again says
+# the item is a listed finding the report repeats. That one was shown before, so findings left out
+# don't count. A review of the same commit has no push that could have changed its code, caused it or
+# brought a fixed one back, so there it blocks only for its category.
 def blocks($f; $compared; $again):
   $f.record as $rec
   | .category != "other"
@@ -139,7 +140,7 @@ def blocks($f; $compared; $again):
     or (($again | not) and ($rec.notes.left_out // 0) > 0)
     or (($again and $rec.reviewed.head == $f.head | not)
         and ((($compared | type) != "string" or $compared != $rec.reviewed.head or .changed != false)
-             or (.from_push | . != false and . != null)
+             or .from_push != false
              or (.returns as $r | ($r != null and ($r | type) != "string") or any($rec.findings[]?; .id == $r and .state == "fixed"))));
 
 # A new Important finding from the list, with the id it gets.
