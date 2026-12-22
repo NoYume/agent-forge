@@ -5,6 +5,8 @@
 #
 # input.json is what review-read prepare wrote: {pr, base, head, description, findings}, each finding
 # with the replies in its thread. A settle run has no report and is given an empty file.
+# A review drops a sign-off the gate no longer shows, so it is shown the findings the owner signed
+# off among the open ones. A settle run lists them as closed.
 # Every line of text that someone else wrote (the description, a finding, a reply, the report, the
 # diff) comes after "> ", so no such line can pass for one of this file's headings. Prose lines go
 # through tidy. Diff lines keep their characters, apart from the ones that could end a line.
@@ -34,8 +36,9 @@ def shown($paths):
 def diff_lines: lines | map("> " + gsub("[\u000b\u000c\u0085\u2028\u2029]"; " ")) | join("\n");
 
 $input[0] as $in
-| [$in.findings[] | select(.state == "open")] as $open
-| [$in.findings[] | select(.state != "open")] as $closed
+| def judged: .state == "open" or ($plan == "review" and .state == "overridden");
+  [$in.findings[] | select(judged)] as $open
+| [$in.findings[] | select(judged | not)] as $closed
 | ($diff | shown([$open[].path])) as $d
 | [ "## The pull request",
     "PR #\($in.pr) into \($in.base | span). The author's description:",
@@ -45,6 +48,7 @@ $input[0] as $in
      else $open[]
        | "### \(.id)\n\n"
          + "Where: \(where). Category: \(.category). Severity: \(.severity // "important"). Kept open for \(.rounds) rounds so far.\n\n"
+         + (if .state == "overridden" then "The owner signed this one off on an earlier commit.\n\n" else "" end)
          + (.text | quoted)
          + (if (.reviewer_reason // "") != "" then "\n\nWhy the reviewer kept it open last time:\n\n" + (.reviewer_reason | quoted) else "" end)
          + ([.replies[] | select(.new | not)] | if length > 0 then "\n\nReplies an earlier run has read:\n\n" + (map(reply) | join("\n\n")) else "" end)

@@ -519,6 +519,19 @@ rrc "result after two good steps" "$c" 0
 rok "the result is the object the rules read" jq -e '. == {status: "ok", read_head: "abc123", report_ok: true, list: {findings: [], not_checked: "", rules_followed: true, call: 2}}' "$R/result.json"
 rok "the rules accept that result" bash -c "PATH='$here/review-cases/bin':\$PATH STUB_DIR='$c' GH_TOKEN=x GATE_APP_SLUG=$bot '$rgather' o/r 7 > '$c/facts.json' && '$rules' outcome '$c/facts.json' '$R/result.json' | jq -e '.cause == \"open-findings\"'"
 
+# A dropped sign-off reopens what it covered, so a review is shown those findings as open ones. A
+# settle run keeps them among the closed ones.
+open_part() { sed -n '/^## Open findings$/,/^## Closed findings$/p' "$1/claude.in"; }
+closed_part() { sed -n '/^## Closed findings$/,/^## The diff$/p' "$1/claude.in"; }
+c=$(rcase); with_record "$c"
+a_run 20 completed "$bot" 'review verdict' "$(jq -c '.findings[0].state = "overridden"' "$c/rec.json")" | on_commit "$c" abc123
+prep "$c"; rrun "$c" -- review medium; rrun "$c" -- shape review
+rok "a review shows a signed-off finding among the open ones" test "$(open_part "$c" | grep -c -x '### f1')" = 1 \
+  -a "$(open_part "$c" | sed -n '/^### f1$/,$p' | grep -c -x 'The owner signed this one off on an earlier commit\.')" = 1
+rok "a signed-off finding is not also listed as closed" test "$(grep -c '^f1, overridden' "$c/claude.in")" = 0
+rrun "$c" -- shape settle
+rok "a settle run still lists it as closed" test "$(closed_part "$c" | grep -c '^f1, overridden')" = 1
+
 c=$(rcase); prep "$c"; R=$c/review; rrun "$c" -- review medium; rrun "$c" STUB_CLAUDE=tool -- shape review
 rrc "a second call with a tool fails" "$c" 2
 rok "a second call with a tool leaves no list" test ! -e "$R/list.json" -a "$(wc -l < "$c/claude.calls" | tr -d ' ')" = 2
