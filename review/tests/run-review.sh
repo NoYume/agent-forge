@@ -594,9 +594,9 @@ Folder REVIEW.md files were not read: for a target other than a range, the chang
 Folder-level `REVIEW.md` files were not read.
 For this target it did not read folder REVIEW.md files.
 EOF
-# The script also fails a report with a clause that names the file and the commit and says the rules
-# were not read or followed. Each line is whether the report must fail, then a sentence, with $S for
-# the rules' commit. A sentence that must fail comes after a good first line, and one that must pass is
+# The script also fails a report with a part that names the file and the commit and says no, unless the
+# part opens by saying the rules were followed. Each line is whether the report must fail, then a
+# sentence, with $S for the rules' commit. A sentence that must fail comes after a good first line, and one that must pass is
 # the report's only line. One case serves every sentence, since only the result step reads the report.
 c=$(rcase); prep "$c"; R=$c/review; rrun "$c" -- review medium; rrun "$c" -- shape review
 h=$(cut -c1-12 "$c/rules-sha")
@@ -651,6 +651,31 @@ false|Followed REVIEW.md from the default branch at $S, but I could not read the
 false|Followed REVIEW.md from the default branch at $S, but the binary files were not read.
 false|Followed REVIEW.md from the default branch at $S and did not open any other file.
 false|Followed REVIEW.md from the default branch at $S, which says a nit is not posted.
+true|I did not follow the REVIEW.md from the default branch at $S.
+true|Could not read the default branch's REVIEW.md at $S.
+true|Reviewed without following the REVIEW.md from the default branch at $S.
+true|REVIEW.md at $S was not read during this review.
+true|REVIEW.md at $S was not followed due to its length.
+true|REVIEW.md at $S was not followed here.
+true|REVIEW.md at $S was not strictly followed.
+true|REVIEW.md at $S was not followed to the letter.
+true|REVIEW.md at $S was read, but its rules were not followed.
+true|I read REVIEW.md at $S, but this review did not follow it.
+true|The review ignored REVIEW.md at $S.
+true|This review didn’t use REVIEW.md from the default branch at $S.
+true|REVIEW.md ($S): not read.
+false|Followed REVIEW.md from the default branch at $S, but could not read one of the changed files.
+false|Followed REVIEW.md from the default branch at $S—folder REVIEW.md files were not read.
+false|Followed REVIEW.md from the default branch at $S (the PR's own copy was not followed).
+false|Followed REVIEW.md from the default branch at $S and did not read it from the working tree.
+false|Followed REVIEW.md from the default branch at $S, but I could not read 2 of the changed files.
+false|Followed REVIEW.md from the default branch at $S (nested REVIEW.md files were not read).
+false|REVIEW.md from the default branch at $S was followed, but I could not read the workflow logs.
+false|The review followed REVIEW.md from the default branch at $S; no folder files were read.
+false|I read and followed REVIEW.md from the default branch at $S, but the tests were not opened.
+false|Rules: followed REVIEW.md from the default branch at $S, though two binary files could not be read.
+false|- Followed `REVIEW.md` from the default branch at `$S`. The lockfile was skipped.
+false|REVIEW.md from the default branch at $S was read and followed; the generated files were skipped.
 EOF
 rok "the schema requires rules_followed" jq -e '(.required | index("rules_followed")) != null and .properties.rules_followed.type == ["boolean", "null"]' "$gatedir/review-shape-schema.json"
 rok "the prompt asks about the root REVIEW.md" grep -q -F 'the root `REVIEW.md`' "$gatedir/review-shape-prompt.md"

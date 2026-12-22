@@ -465,14 +465,16 @@ case $cmd in
     # The review followed REVIEW.md when five things hold: the commit has one, the last session's log
     # shows the read of it at that commit with a result that is not an error, the report names the
     # file beside the commit on one line, the second call's list says the report followed it
-    # (rules_followed is true), and no clause of the report names the file and the commit and says
-    # it was not read or followed. The second call judges the report's wording, because a pattern
-    # can't: /code-review words the sentence itself, and it also writes sentences such as "Folder
-    # REVIEW.md files were not read", which are not about the default branch's file. A list with no
+    # (rules_followed is true), and no part of the report names the file and the commit and says no
+    # without opening by saying the rules were followed. The second call judges the report's
+    # wording, because a pattern can't: /code-review words the sentence itself. A list with no
     # rules_followed, or with anything but true, does not pass. That answer is a model's and can be
-    # wrong, so the fifth check catches the plain cases. It takes the lines that name both, cuts
-    # them into clauses, and counts a "no" only when its verb is about the rules. It must print
-    # false, so a jq that fails does not pass.
+    # wrong, so the fifth check catches the plain cases. It takes the lines that name both and cuts
+    # them where a sentence ends and before a mention of folder files. A part that opens with
+    # "Followed REVIEW.md" is taken at its word: what its "no" is about is often something else,
+    # such as a file that was not read, and patterns that tried to tell failed good reports. So
+    # "Followed ..., except that it was not followed for the docs" is left to the second call. The
+    # check must print false, so a jq that fails does not pass.
     report_ok=false
     if [[ $status == ok && $plan == review && -f $R/rules.json && -f $R/review.log ]]; then
       sha=$(jq -r '.sha' "$R/rules.json")
@@ -487,17 +489,17 @@ case $cmd in
               'any($r | split("\n")[]; contains("REVIEW.md") and contains($s))' >/dev/null 2>&1 \
          && jq -e '.rules_followed == true' "$R/list.json" >/dev/null 2>&1 \
          && [[ $(jq -n --rawfile r "$R/report.txt" --arg s "${sha:0:12}" \
-              '# verb and about_rules build says_no, which matches a "no" that is about the rules file.
-              def verb: "(?:read|followed|follow|loaded|load|opened|open|applied|apply|found|available)";
-              # What follows the verb when it is about the rules: nothing, "it", the file, or where and why.
-              def about_rules: "(?= *(?:$|[^ a-z`])| (?:it|its|them|for|in|from|at|by|on|as|because|when|the rules|the file|that file|the root|`?review))";
-              def clauses:
-                gsub("[*_]"; "") | gsub("[ \t]+"; " ")
-                # A sentence ends, a mention of folder files starts, or "and", "but" and the like start a clause with a subject of its own.
-                | splits("[.;:!?](?: |$)|(?:,| [(\u2013\u2014-]) ?(?=(?:[a-z]+ ){0,2}folder)|,? (?:and|but|though|although|while) (?!(?:(?:i|it|was|were|did|could|had) ){0,2}(?:not|never|cannot|[a-z]+n[\u0027\u2019]t) )"; "i");
+              '# A sentence that opens by saying the rules were followed is taken at its word.
+              def affirms:
+                test("^[^a-z]*(?:[a-z]+: )?(?:(?:i|we|it|this review|the review) )?(?:read and )?(?:followed|applied) (?:only )?(?:the )?(?:rules in )?`?REVIEW\\.md|^[^a-z]*(?:the )?(?:rules in )?`?REVIEW\\.md[^,;]* (?:was|were) (?:read and )?(?:followed|applied)\\b"; "i");
+              # "not read", "never followed", "could not be applied", "unread", "unable to open", "without following" and the like.
               def says_no:
-                test("(?:\\b(?:not|never|cannot)|n[\u0027\u2019]t)(?: (?!the |an? )[a-z]+){0,2} \(verb)\\b\(about_rules)|\\bunread\\b|\\b(?:unable|failed) to \(verb)\\b\(about_rules)|\\bwithout (?:reading|following)\\b\(about_rules)"; "i");
-              any($r | split("\n")[] | select(contains("REVIEW.md") and contains($s)) | clauses; contains("REVIEW.md") and contains($s) and says_no)' 2>/dev/null) == false ]]; then
+                test("(?:\\b(?:not|never|cannot)|n[\u0027\u2019]t)(?: (?!the |an? )[a-z]+){0,2} (?:read|follow(?:ed)?|load(?:ed)?|open(?:ed)?|appl(?:y|ied)|used?|found|available)\\b|\\b(?:unread|ignored|skipped)\\b|\\b(?:unable|failed) to (?:read|follow|load|open|apply|use|find)\\b|\\bwithout (?:reading|following)\\b"; "i");
+              any($r | split("\n")[] | select(contains("REVIEW.md") and contains($s))
+                  | gsub("[*_]+"; "") | gsub("[ \t]+"; " ")
+                  # Cut at the end of a sentence, and before a mention of folder files.
+                  | splits("[.!?](?: |$)|(?:[,;:]| ?[(\u2013\u2014-]) ?(?=(?:[a-z]+ ){0,2}folder)"; "i");
+                  contains("REVIEW.md") and contains($s) and (affirms | not) and says_no)' 2>/dev/null) == false ]]; then
         report_ok=true
       fi
     fi
