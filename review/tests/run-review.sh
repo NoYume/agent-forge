@@ -118,24 +118,26 @@ n=$((n + 1))
 "$rules" plan /dev/stdin < "$tmp/good-facts.json" > "$tmp/out" 2>/dev/null && [[ $(jq -r .plan "$tmp/out") == review ]] ||
   bad "wrapper: facts piped through /dev/stdin gave no plan"
 
-# The summary fits in one comment whatever the record holds: 40 findings in every state, each with
-# the longest text and reasons the record can store.
+# The summary fits in one comment whatever the record holds: 40 findings in every state and 25 more
+# listed ones, each with the longest text and reasons the record can store. The listed ones are more
+# than the summary shows.
 n=$((n + 1))
 jq '
-  ["open", "fixed", "wrong", "intentional", "dismissed", "overridden"] as $states
+  ["open", "fixed", "wrong", "intentional", "dismissed", "overridden", "listed"] as $states
   | ("word " * 240) as $long
   | .record = {v: 1, pr: 12, base: "dev", head: "h1", run: 70, verdict: "fail", cause: "open-findings", mode: "observe", level: "medium",
-      reviewed: {head: "h1", files: .files}, next_id: 41,
-      findings: [range(40) | {id: "f\(. + 1)", severity: "important", category: (if . % 3 == 0 then "security" else "other" end), path: ("src/" + ("d/" * 60) + "a.ts"),
-        line: 3, text: $long[:1000], state: $states[. % 6], rounds: (. % 4), comment: (5000 + .), seen: (5000 + .), held: (. % 2 == 0),
+      reviewed: {head: "h1", files: .files}, next_id: 66,
+      findings: [range(65) | {id: "f\(. + 1)", severity: "important", category: (if . % 3 == 0 then "security" else "other" end), path: ("src/" + ("d/" * 60) + "a.ts"),
+        line: 3, text: $long[:1000], state: (if . < 40 then $states[. % 7] else "listed" end), rounds: (. % 4), comment: (5000 + .), seen: (5000 + .), held: (. % 2 == 0),
         author_reason: $long[:500], reviewer_reason: $long[:500]}],
       notes: {nits: [range(5) | {path: "a", line: 1, text: $long[:1000]}], pre_existing: [range(5) | {path: "a", line: 1, text: $long[:1000]}],
-        not_checked: $long[:600], left_out: 7}, signoff: null}' "$tmp/good-facts.json" > "$tmp/facts.json"
+        not_checked: $long[:600], left_out: 7, late_left_out: 7, not_compared: true}, signoff: null}' "$tmp/good-facts.json" > "$tmp/facts.json"
 printf '{"status": "none", "read_head": "h2", "report_ok": true}\n' > "$tmp/result.json"
 if ! "$rules" outcome "$tmp/facts.json" "$tmp/result.json" > "$tmp/out.json" 2>"$tmp/err"; then
   bad "summary size: review-rules exited non-zero  $(head -n 1 "$tmp/err")"
-elif ! jq -e '.post.summary | startswith("<!-- agent-review -->\n") and length < 60000 and length > 2000' "$tmp/out.json" >/dev/null; then
-  bad "summary size: the summary of 40 findings is $(jq '.post.summary | length' "$tmp/out.json") characters, or doesn't start with the marker"
+elif ! jq -e '.post.summary | startswith("<!-- agent-review -->\n") and length < 60000 and length > 2000
+      and test("Found late, not blocking[^\n]*\n\n(- `[^\n]*\n){20}- and 10 more\n")' "$tmp/out.json" >/dev/null; then
+  bad "summary size: the summary of 65 findings is $(jq '.post.summary | length' "$tmp/out.json") characters, or doesn't start with the marker, or doesn't list 20 late findings"
 fi
 
 # review-gather, against a stub gh (review-cases/bin/gh over the gate tests' stub). It answers for PR 7 of
