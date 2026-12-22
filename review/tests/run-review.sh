@@ -1084,6 +1084,8 @@ rok "the schema requires the two new fields" jq -e '.properties.findings.items
     and .properties.returns.maxLength == 20' "$gatedir/review-shape-schema.json"
 rok "the prompt judges pre-existing against the whole pull request" grep -q -F \
   -- '- Judge "pre-existing" against the whole pull request, never against this part. Code that an earlier' "$gatedir/review-shape-prompt.md"
+rok "the prompt says what from_push is for a listed finding" grep -q -F \
+  -- '- "from_push" is answered as for a new finding when the report makes the finding again. Otherwise it' "$gatedir/review-shape-prompt.md"
 
 # A new finding's line is checked against its file in pr/tree. The fixture has a 5-line src/ok.sh
 # whose line 5 is line 87 of the diff file, as on scratch PR 13, where the reviewer gave 87.
