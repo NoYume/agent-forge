@@ -314,7 +314,7 @@ It is true when any of these holds, with `$rec` for `$f.record`:
 - `$rec.reviewed` is null;
 - `$again` is false and `$rec.notes.left_out` is above 0;
 - `$compared` is not `$rec.reviewed.head`, or `.changed` is not `false`. This one is skipped when `$again` is true and `$rec.reviewed.head` is `$f.head`: the review read the same commit again, so no push can have changed the finding's code;
-- `.from_push` is anything but `false`. The call is shown what changed whenever two commits were compared, so a null there means it gave no answer. On a push too large to show, the real call answered null once in three runs, although the prompt asks for true. On bugs the push didn't cause it answered false 15 times out of 15;
+- `.from_push` is anything but `false`. The call is shown what changed whenever two commits were compared, so for a new finding a null means it gave no answer. For a listed one the report didn't repeat, the prompt asks for null; such an item also has no line, so it isn't a repeat and stays listed. On a push too large to show, the real call answered null once in three runs, although the prompt asks for true. On bugs the push didn't cause it answered false 15 times out of 15;
 - `.returns` names a finding that `$rec` has as `fixed`.
 
 The last two are also skipped when `$again` is true and `$rec.reviewed.head` is `$f.head`. In a review of the same commit, a listed finding blocks only for its category.
@@ -338,7 +338,7 @@ The last two are also skipped when `$again` is true and `$rec.reviewed.head` is 
   - "two items for one listed finding": `line` null, then `line` 9 with `changed` true → `open`, line 9. `line` 9 with `changed` false, then `line` 40 with `changed` true and category `security` → `open`, line 40, category `security`. `state` `fixed`, then `line` 9 with `changed` true → `open`, line 9. `state` `fixed`, then `line` 9 with `changed` false → `listed`, line 9.
   - "a repeated finding when the commits can't be compared": `line` 9, `changed` false, with `result.compared` null, and with `"h0"` → `open`.
   - `open`, `line` 9, `changed` false → `listed`, line 9, and the same with `record.notes.left_out` 2.
-  - `open`, `line` 9, `changed` true → `open`, line 9, the item's text in the record and in the thread for f1, rounds 0, verdict `fail`. The same with `from_push` true. With `changed` false → the record's text stays.
+  - `open`, `line` 9, `changed` true → `open`, line 9, the item's text in the record and in the thread for f1, rounds 0, verdict `fail`. The same with `from_push` true. With `changed` false → the record's text stays. With `changed` true and a `text` that is empty or only spaces → `open`, line 9, and the record's text in the record and in the thread.
   - `open`, `line` 9, `changed` false, category `security` → `open`, category `security`.
   - "a review of the same commit keeps a listed finding listed": `facts.head` and `result.read_head` `"h1"`, `result.compared` null, `open`, `line` 9, `changed` null → `listed`, line 9. The same with category `security` → `open`. With `from_push` true, and with `returns` naming a `fixed` finding → `listed`. A new finding in the same run → `open`.
   - "a settle run leaves a listed finding alone": `same_files`, a reply on f1 which is `open`, f2 `listed`, the list says f2 `fixed` → f2 `listed`.
