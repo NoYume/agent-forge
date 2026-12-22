@@ -18,6 +18,12 @@
 # finding was held for him, so it no longer waits.
 # The record's own rounds counts the runs that ended red after a push or with a reply to read, and its
 # held says the PR got needs-review for three of them. A record from before the count has neither.
+# reviews counts the reviews of the PR that finished, and nothing sets it back. A record reviewed
+# before this count has no reviews and never gets one, because the number can't be known.
+# notes is what the last review says beside its findings: {nits, pre_existing, not_checked, left_out,
+# late_left_out, not_compared}. The two left_out count the blocking and the listed findings beyond the
+# limit. not_compared is true when that review could not compare the head with the commit the review
+# before it read, and missing otherwise.
 include "common";
 
 def cut($n): if length > $n then .[:$n] + "..." else . end;
@@ -60,7 +66,7 @@ def level($f):
 def fresh($f):
   {v: 1, pr: $f.pr, base: $f.base, head: $f.head, run: $f.run, verdict: "fail", cause: "", mode: $f.mode, level: "medium",
    reviewed: null, next_id: 1, findings: [], notes: {nits: [], pre_existing: [], not_checked: "", left_out: 0, late_left_out: 0}, signoff: null,
-   rounds: 0, held: false};
+   rounds: 0, held: false, reviews: 0};
 
 # The list is the second call's answer. Anything outside this shape is a list the review can't read.
 def item_ok:
@@ -186,6 +192,8 @@ def apply_list($f; $list; $plan; $compared):
                   not_checked: ($list.not_checked | clean(600)),
                   left_out: ([($block | length) - 10, 0] | max),
                   late_left_out: ([($late | length) - 10, 0] | max)}
+      | ($f.record.reviewed.head // null) as $last
+      | if $last != null and $last != $f.head and $last != $compared then .notes.not_compared = true else . end
     end;
 
 # A sign-off the gate no longer shows: what it covered blocks again. One the gate still shows stays:
@@ -248,6 +256,7 @@ def summary($cause; $f):
   . as $rec
   | [.findings[] | select(.state == "open" and .held != true)] as $open
   | [.findings[] | select(.held == true and .state != "overridden" and .cleared != true)] as $held
+  | [.findings[] | select(.state == "listed")] as $late
   | (.notes.nits // []) as $nits | (.notes.pre_existing // []) as $pre
   | ["<!-- agent-review -->", lead($cause; $rec; $f)]
     + (if $cause == "open-findings" and .held == true then ["The review is still red after three rounds, so the owner decides this PR."] else [] end)
@@ -256,6 +265,9 @@ def summary($cause; $f):
     + (if (.notes.left_out // 0) > 0 then ["The review found \(.notes.left_out) more Important \(if .notes.left_out == 1 then "finding" else "findings" end) and left \(if .notes.left_out == 1 then "it" else "them" end) out. It posts at most 10 a review."] else [] end)
     + (if ($open | length) > 0 then ["Open, each in its own thread:\n\n" + ($open | map(finding_line) | listed(30))] else [] end)
     + (if ($held | length) > 0 then ["Waiting for the owner:\n\n" + ($held | map(finding_line + why_held($f)) | listed(10))] else [] end)
+    + (if ($late | length) > 0 then ["Found late, not blocking. An earlier review already read this code, and the last push did not change it:\n\n" + ($late | map(finding_line) | listed(20))] else [] end)
+    + (if (.notes.late_left_out // 0) > 0 then ["The review found \(.notes.late_left_out) more late \(if .notes.late_left_out == 1 then "finding and left it" else "findings and left them" end) out."] else [] end)
+    + (if .notes.not_compared == true then ["This commit could not be compared with the one the last review read, so every new finding blocks."] else [] end)
     + (if any(.findings[]; closed) then
         ["Closed: " + ([[count("fixed"), "fixed"], [count("wrong") + count("intentional"), "withdrawn"],
                         [count("dismissed"), "closed on the author's reason"], [count("overridden"), "signed off"]]
@@ -334,6 +346,10 @@ def decide($f; $r):
       # A list for a PR whose files are what the last review saw settles replies and raises nothing.
       (if $plan == "review" then "review" else "settle" end) as $mode
       | $rec | drop_signoff($f) | apply_list($f; $r.list; $mode; $r.compared)
+      # The count starts on a PR no review has finished on. A record reviewed without one stays without.
+      | (if $mode == "review" then
+           (if .reviews != null then .reviews += 1 elif .reviewed == null then .reviews = 1 else . end)
+         else . end)
       # A review has now run, so a sign-off given without one no longer stands in for it.
       | (if $mode == "review" then .reviewed = {head: $f.head, files: $f.files} | (if .signoff != null then .signoff.no_review = false else . end) else . end)
       | judged($f; "clean"; counted($f; $plan))
