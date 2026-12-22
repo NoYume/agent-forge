@@ -264,10 +264,11 @@ case $cmd in
         rc=0
         LC_ALL=C diff -a -u -L "$la" -L "$lb" "$a" "$b" >"$R/one.diff" 2>"$R/api.err" || rc=$?
         (( rc < 2 )) || { why="can't compare a file with the head's: $(head -n 1 "$R/api.err")"; return 1; }
-        # The lists show the path differently, so it is written even with the same content in both: a
-        # script that lost its executable bit is a change no other line shows.
+        # The lists show the path differently, so it is written even when no line differs: a script that
+        # lost its executable bit is a change no other line shows, and an archive can rewrite line ends
+        # as .gitattributes says.
         if (( rc == 0 )) && [[ $a != /dev/null && $b != /dev/null ]]; then
-          printf "The content is the same. The file's mode or status changed.\n" >"$R/one.diff" || return 1
+          printf "No line differs. The file's line ends, mode or status changed.\n" >"$R/one.diff" || return 1
         fi
         # A diff that holds a NUL byte is a binary file's: one line stands for it, as in GitHub's diff,
         # so that a changed image does not fill the second call's input.
