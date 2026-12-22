@@ -973,6 +973,27 @@ printf 'Followed REVIEW.md.\n\n`src/big.ts:1` and `src/new.ts:1` are wrong.\n' >
 rok "a cut that is still too long keeps the open findings' files of the push" test "$(shown_files "$c")" = 'src/app.ts ' \
   -a "$(push_part "$c" | grep -c '^Only the files with an open finding are shown\. ')" = 1
 
+# A lone CR inside a line starts no new file, so a cut diff keeps the rest of that file. A heading
+# that ends in CR still names its file.
+c=$(rcase); with_record "$c"
+{ file_diff src/app.ts 0; printf '+x\rdiff --git a/zz b/zz\n+after the CR in app\n'; file_diff src/big.ts 300000; } > "$c/pr.diff"
+prep "$c"; R=$c/review
+{ file_diff src/new.ts 0 | sed '1s/$/'$'\r''/'; printf '+x\rdiff --git a/zz b/zz\n+after the CR in new\n'; file_diff src/big.ts 300000; } > "$R/push.diff"
+jq '.findings |= map(select(.id == "f1"))' "$R/input.json" > "$c/input.json" && cp "$c/input.json" "$R/input.json"
+printf 'Followed REVIEW.md.\n\n`src/new.ts:1` exports the wrong value.\n' > "$c/report.txt"
+rrun "$c" -- review medium; rrun "$c" -- shape review
+rok "a lone CR does not cut off the rest of a file the report names, in the push" test "$(push_part "$c" | grep -c -x '> +after the CR in new')" = 1
+rok "nor the rest of an open finding's file, in the PR's diff" test "$(sed -n '/^## The diff$/,$p' "$c/claude.in" | grep -c -x '> +after the CR in app')" = 1
+
+# Lines that end in CRLF are split in time that grows with their number, not with its square. Both
+# diffs hold 20,000 of them. The limit is far above what the call needs, for a slow machine.
+crlf_diff() { awk 'BEGIN { print "diff --git a/src/app.ts b/src/app.ts"; for (i = 0; i < 20000; i++) printf "+const value%05d = %05d // forty chars\r\n", i, i }'; }
+c=$(rcase); with_record "$c"; crlf_diff > "$c/pr.diff"; prep "$c"; R=$c/review; crlf_diff > "$R/push.diff"
+rrun "$c" -- review medium
+start=$SECONDS; rrun "$c" -- shape review; took=$((SECONDS - start))
+rrc "a second call over long CRLF diffs" "$c" 0
+rok "long CRLF diffs are split in time (took $took s)" test "$took" -lt 30
+
 # listed <case> <path of f2>: with_record, with f2 listed and at that path.
 listed() {
   with_record "$1"
