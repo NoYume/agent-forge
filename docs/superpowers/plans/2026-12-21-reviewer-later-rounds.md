@@ -99,26 +99,17 @@ def shared($a; $b): ($a - ($a - $b)) | length;
 - Modify: `G/review-read` (`result`, the `report_ok` block)
 - Test: `review/tests/run-review.sh`
 
-The check sits beside the four that are there. It splits the report into clauses and fails when one clause holds `REVIEW.md`, the first 12 characters of the rules' commit, and a word that says no. Use these two patterns, tried on every sentence below:
+The check sits beside the four that are there. It takes the report's lines that hold both `REVIEW.md` and the first 12 characters of the rules' commit, cuts them into clauses, and fails when one clause holds both and says the file was not read or followed.
 
-- clause ends: `[.;:!?](?: +|$)|\n|,? +(?:and|but|though|although|while) +`
-- says no, without regard to case: `(?:\b(?:not|never|cannot)|n['’]t)(?: +[a-z]+){0,2} +(?:read|follow(?:ed)?|load(?:ed)?|open(?:ed)?|appl(?:y|ied)|found|available)\b|\bunread\b|\bunable to\b|\bfailed to\b|\bwithout (?:reading|following)\b`
+- **A clause ends** where a sentence does, before a mention of folder files, and before "and", "but", "though", "although" or "while" when a subject of its own follows. So "read, but not followed" stays one clause.
+- **It says no** when a negated verb of reading or following is about the rules: nothing follows the verb, or "it", the file, or where and why. "I could not read the workflow logs" is about something else.
 
-- [ ] **Step 1: Write the tests.** In each, the second call answers `rules_followed: true`, and `<c>` is the commit's first 12 characters. One loop, "a report that says the rules went unread (<sentence>)", wants `.report_ok == false` for a report whose first line is `Followed REVIEW.md from the default branch at <c>.` and whose second is:
-  - `REVIEW.md at <c> was not read.`
-  - `I could not read REVIEW.md from the default branch at <c>.`
-  - `The rules in REVIEW.md at <c> weren't followed for the test files.`
-  - `Reviewed without following REVIEW.md from the default branch at <c>.`
-  - `REVIEW.md from the default branch at <c> went unread.`
-  - `REVIEW.md from the default branch at <c> could not be read.`
-  - `I was unable to read REVIEW.md at <c>.`
+The review of this task found that the first version of the pattern let "read, but did not follow it" through and failed good reports on a bracket or a dash. This version gives the right answer on 38 sentences, and the test holds them all.
 
-  Four more, checked like the existing "a sentence about folder files" loop and wanting `true`. That loop already holds the sentences of the two PR 51 reports that must pass, and the other two fail on the second call's own answer:
-  - `Followed REVIEW.md from the default branch at <c>, but folder REVIEW.md files were not read.`
-  - `Followed REVIEW.md from the default branch at <c>; folder REVIEW.md files were not read.`
-  - `Followed REVIEW.md from the default branch at <c>, not the copy in the working tree.`
-  - `Followed REVIEW.md (not the PR's copy) from the default branch at <c>.`
-- [ ] **Step 2: Run** `review/tests/run-review.sh`. Expected: the seven fail, the four pass.
+- [ ] **Step 1: Write the tests.** The second call answers `rules_followed: true` in each. One loop over a table of sentences, each with the answer it must give:
+  - 18 that must fail, each after a good first line `Followed REVIEW.md from the default branch at <c>.`, such as `REVIEW.md at <c> was not read.`, `I read REVIEW.md at <c> but did not follow it.` and `REVIEW.md at <c> was **not** read.`
+  - 20 that must pass, each as the report's only line, such as `Followed REVIEW.md from the default branch at <c> (folder REVIEW.md files were not read).`, `Followed REVIEW.md from the default branch at <c>, not the copy in the working tree.` and `Followed REVIEW.md from the default branch at <c>, but I could not read the workflow logs.`
+- [ ] **Step 2: Run** `review/tests/run-review.sh`. Expected: the 18 fail, the 20 pass.
 - [ ] **Step 3: Implement,** and add the fifth condition to the comment above the block.
 - [ ] **Step 4: Run** `review/tests/run-review.sh`. Expected: all pass.
 - [ ] **Step 5: Commit** `fix(review): fail a report with a sentence that says the rules went unread`
