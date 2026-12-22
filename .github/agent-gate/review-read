@@ -13,7 +13,8 @@
 #       success, failure, cancelled or skipped. Env: REVIEW_TOKEN_CHECK, the model token, to compare
 #       only. A list that holds it is left out, and the result's status is "refused". Each finding in
 #       the list says in "changed" whether the push changed its line: true, false, or null when that
-#       can't be told. "compared" names the commit it was compared with, or is null.
+#       can't be told. "repeated" is true for a listed finding that the report gave a line for again.
+#       "compared" names the commit it was compared with, or is null.
 #
 # What is in $REVIEW_DIR:
 #   pr/             the one folder the model is given: tree/ (the head's files), base/ (the base
@@ -460,25 +461,32 @@ case $cmd in
     fi
 
     # The line of a new finding, or of a listed one the report repeats, must be a line of its file as
-    # the PR leaves it. The reviewer sometimes
-    # gives the line of the diff file it read (pr/pr.diff) instead. So a line has up to two readings:
-    # the number as given, when the file has it, and the source line the diff file shows at that
-    # number, when it is an added or unchanged line in the diff of the finding's own file. With two
-    # that differ, the line that shares more words with the finding's text wins, and a tie takes the
-    # diff file's. With no reading the line becomes null, and the finding is then posted on its
-    # file. A path is looked up inside pr/tree only: one that is absolute, has an empty, "." or ".."
-    # part or a control character, or meets a symlink on the way, gets no line. An open finding
-    # keeps the record's line, so the list's is left alone.
+    # the PR leaves it. The reviewer sometimes gives the line of the diff file it read (pr/pr.diff)
+    # instead. So a line has up to two readings: the number as given, when the file has it, and the
+    # source line the diff file shows at that number, when it is an added or unchanged line in the
+    # diff of the finding's own file. With two that differ, the line that shares more words with the
+    # finding's text wins, and a tie takes the diff file's. With no reading the line becomes null, and
+    # the finding is then posted on its file. A path is looked up inside pr/tree only: one that is
+    # absolute, has an empty, "." or ".." part or a control character, or meets a symlink on the way,
+    # gets no line. An open finding keeps the record's line, so the list's is left alone.
     #
-    # Every item of the list then gets "changed", whatever it held: whether the push changed its
-    # line. It is null for an item that is not judged above, or has no line. For the others:
-    #   1. Without last/, or with a path that fails the checks above, it is null.
+    # Every item of the list then gets two facts of the script's own, whatever it held. "repeated" is
+    # true when its ref is a listed finding's and its line was a number before the choice above.
+    # "changed" says whether the push changed its line. It is null for an item that is not judged
+    # above, or has no line. For the others:
+    #   1. When no last reviewed commit was read (there is no last.sha), or the path fails the checks
+    #      above, it is null.
     #   2. A file that last/ doesn't have is changed: true.
     #   3. A line in a changed range of diff's from last/'s file to pr/tree's is true, any other
-    #      false. The range is the new lines, or for a deletion the lines on both sides of it. When
-    #      diff fails, it is null.
+    #      false. The range of an addition is the new lines. An edit can remove lines as well, so its
+    #      range takes one more line on each side, and a deletion's is the lines on both sides of it.
+    #      When diff fails, it is null.
     #   4. With two readings whose counts of shared words are less than 2 apart, and only one of
     #      them changed, it is null.
+    # The last reviewed commit, or null. Only a prepare that read all of it writes last.sha.
+    compared=null
+    [[ ! -s $R/last.sha ]] || compared=$(jq -Rs '.' "$R/last.sha")
+
     if [[ $status == ok ]]; then
       # The items whose lines are judged.
       judged='def judged: .ref as $r | $r == "new" or any($input[0].findings[]; .state == "listed" and .id == $r);'
@@ -551,11 +559,12 @@ case $cmd in
           NR == b { y = substr($0, 1, 4000) }
           END { gsub(/[^ -~]/, " ", x); gsub(/[^ -~]/, " ", y); print i; print x; print y }' <"$f" >>"$R/line-texts" || die "can't read a finding's lines"
       done <"$R/readings.tsv"
-      # Whether the push changed each reading's line: the index, then true, false or null for the line
-      # as given and for the diff file's. diff's command lines, such as 3,5c3,6, 7a8,9 and 4d3, are
-      # the only ones that start with a digit.
+      # Whether the push changed each reading's line: the index, then true or false for the line as
+      # given and for the diff file's. A finding with no row can't be told. diff's command lines, such
+      # as 3,5c3,6, 7a8,9 and 4d3, are the only ones that start with a digit. A reading of 0 is none,
+      # though a range at line 1 can start at 0.
       : >"$R/changed.tsv"
-      if [[ -f $R/last.sha ]]; then
+      if [[ $compared != null ]]; then
         while IFS=$'\t' read -r i a b f; do
           (( a || b )) || continue
           old=$R/last/${f#"$R/pr/tree/"}
@@ -565,14 +574,15 @@ case $cmd in
           fi
           rc=0
           LC_ALL=C diff -a "$old" "$f" >"$R/one.diff" || rc=$?
-          (( rc < 2 )) || continue # no row: null
+          (( rc < 2 )) || continue
           LC_ALL=C awk -v i="$i" -v a="$a" -v b="$b" '
             /^[0-9]/ {
               split($0, side, /[acd]/); n = split(side[2], r, ",")
               from = r[1] + 0; to = r[n] + 0
+              if ($0 ~ /c/) { from--; to++ }
               if ($0 ~ /d/) to = from + 1
-              if (a >= from && a <= to) x = 1
-              if (b >= from && b <= to) y = 1
+              if (a > 0 && a >= from && a <= to) x = 1
+              if (b > 0 && b >= from && b <= to) y = 1
             }
             END { print i "\t" (x ? "true" : "false") "\t" (y ? "true" : "false") }' <"$R/one.diff" >>"$R/changed.tsv" || die "can't read a finding's changes"
         done <"$R/readings.tsv"
@@ -589,8 +599,10 @@ case $cmd in
            | {key: .[0], value: {given: (.[1] | fromjson), diff: (.[2] | fromjson)}}) | from_entries) as $pushed
         | if (.findings | type) == "array" then
             .findings |= (to_entries | map((.key | tostring) as $i | .value
-              | if type != "object" then .
-                elif judged and (.line | type) == "number" then
+              | if type != "object" then . else
+                .repeated = (.ref as $ref | (.line | type) == "number"
+                             and any($input[0].findings[]; .state == "listed" and .id == $ref))
+                | if judged and (.line | type) == "number" then
                   $read[$i] as $r | $text[$i] as $line | $pushed[$i] as $p
                   # The words the finding shares with each of two readings.
                   | (if $line == null then null else
@@ -605,7 +617,8 @@ case $cmd in
                                 elif $shared != null and $p.given != $p.diff and (($shared.given - $shared.diff) | fabs) < 2 then null
                                 elif .line == $r.given then $p.given
                                 else $p.diff end)
-                else .changed = null end))
+                else .changed = null end
+                end))
           else . end' "$R/list.json" >"$R/list.lines.json" || die "can't check the findings' lines"
       mv "$R/list.lines.json" "$R/list.json"
       rm -f "$R/paths.tsv" "$R/counts.tsv" "$R/diff-lines.tsv" "$R/readings.tsv" "$R/line-texts" "$R/changed.tsv" "$R/one.diff"
@@ -674,8 +687,6 @@ case $cmd in
 
     list=$R/list.json
     [[ $status == ok ]] || { echo null >"$R/no-list.json"; list=$R/no-list.json; }
-    compared=null
-    [[ ! -s $R/last.sha ]] || compared=$(jq -Rs '.' "$R/last.sha")
     jq -n --arg status "$status" --argjson head "$head_json" --argjson compared "$compared" --argjson report_ok "$report_ok" --slurpfile list "$list" \
       '{status: $status, read_head: $head, compared: $compared, report_ok: $report_ok, list: $list[0]}' >"$R/result.json" || die "can't write the result"
     rm -f "$R/no-list.json" ;;
