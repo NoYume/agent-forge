@@ -652,6 +652,56 @@ c=$(rcase); prep "$c"; R=$c/review; echo '{"findings": [1, {"ref": "new", "line"
 rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
 rok "an item that is not a finding does not stop the check" jq -e '.status == "ok" and .list.findings[0] == 1 and .list.findings[1].line == null' "$R/result.json"
 
+# A line with two readings, the number as given and the source line the diff file shows at that
+# number, goes to the one that shares more words with the finding. These are the 19 real cases in
+# research/notes/finding-line-readings.jsonl. One prepared case serves them all: only the file, the
+# diff file and the list are replaced for each.
+c=$(rcase); jq '.body = null' "$c/pr.json" > "$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"; prep "$c"; R=$c/review
+rrun "$c" -- review medium; rrun "$c" -- shape review
+sed -n 1,2p "$R/pr/pr.diff" > "$c/diff-top"
+# lset <row file>: the row's two lines in src/case.txt, a diff file whose line .given shows the
+# source line .diff_reading, and a list with one finding at line .given.
+lset() {
+  jq -r '. as $r | range([.file_reading, .diff_reading] | max) | . + 1
+         | if . == $r.file_reading then $r.line_text_file elif . == $r.diff_reading then $r.line_text_diff else "filler" end' \
+    "$1" > "$R/pr/tree/src/case.txt"
+  # Before that line: the diff file's 2 lines, a new file of .given - 11 lines and two headers of 4.
+  { cat "$c/diff-top"
+    jq -r '(.given - 11) as $pad
+      | "diff --git a/src/pad.txt b/src/pad.txt", "--- /dev/null", "+++ b/src/pad.txt", "@@ -0,0 +1,\($pad) @@", (range($pad) | "+pad"),
+        "diff --git a/src/case.txt b/src/case.txt", "--- a/src/case.txt", "+++ b/src/case.txt", "@@ -\(.diff_reading),0 +\(.diff_reading) @@",
+        "+" + .line_text_diff' "$1"; } > "$R/pr/pr.diff"
+  jq '{rules_followed: true, not_checked: "", findings: [{ref: "new", severity: "important", category: "other", path: "src/case.txt",
+       line: .given, text: .text, state: "open", reply: ""}]}' "$1" > "$R/list.json"
+}
+# lpick <name> <wanted line>: runs result on what lset wrote.
+lpick() {
+  rrun "$c" -- result success success
+  rok "$1" jq -e --argjson want "$2" '.list.findings[0].line == $want' "$R/result.json"
+}
+cases=0
+while IFS= read -r row; do
+  cases=$((cases + 1))
+  printf '%s\n' "$row" > "$c/row.json"
+  lset "$c/row.json"
+  lpick "line reading: PR $(jq -r '"\(.pr) \(.finding) line \(.given)"' "$c/row.json")" "$(jq .right "$c/row.json")"
+done < "$here/../../research/notes/finding-line-readings.jsonl"
+rok "line reading: 19 cases ran" test "$cases" = 19
+# two <text> <line at 40>: a row with the readings 40, as given, and 25, the diff file's.
+two() {
+  jq -n --arg t "$1" --arg l "$2" '{given: 40, file_reading: 40, diff_reading: 25, text: $t, line_text_file: $l, line_text_diff: "filler"}' > "$c/row.json"
+  lset "$c/row.json"
+}
+two 'Bug.' filler
+lpick "a tie takes the diff file's reading" 25
+two 'The saved_of helper reads rows twice.' 'saved_of rows'
+LC_ALL=C awk 'NR == 40 { printf "\377\376" } { print }' "$R/pr/tree/src/case.txt" > "$c/bytes" && cp "$c/bytes" "$R/pr/tree/src/case.txt"
+lpick "a file that is not UTF-8 is still matched" 40
+two 'The saved_of helper reads rows twice.' 'saved_of rows'
+LC_ALL=C awk '{ printf "%s\r\n", $0 }' "$R/pr/tree/src/case.txt" > "$c/bytes" && cp "$c/bytes" "$R/pr/tree/src/case.txt"
+lpick "Windows line ends don't stop the match" 40
+rok "choosing between two readings leaves no file behind" test -z "$(find "$R" -maxdepth 1 \( -name '*.tsv' -o -name 'line-texts' -o -name 'list.lines.json' \))"
+
 c=$(rcase); with_record "$c"; prep "$c"; R=$c/review; rrun "$c" -- shape settle
 rrc "a settle run needs no report" "$c" 0
 rnot "a settle run reads no report" grep -q "The review's report" "$c/claude.in"

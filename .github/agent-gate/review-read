@@ -360,9 +360,11 @@ case $cmd in
     fi
 
     # A new finding's line must be a line of its file as the PR leaves it. The reviewer sometimes
-    # gives the line of the diff file it read (pr/pr.diff) instead. Such a line becomes the source
-    # line it shows, when it is an added or unchanged line in the diff of the finding's own file.
-    # Any other line the file does not have becomes null, and the finding is then posted on its
+    # gives the line of the diff file it read (pr/pr.diff) instead. So a line has up to two readings:
+    # the number as given, when the file has it, and the source line the diff file shows at that
+    # number, when it is an added or unchanged line in the diff of the finding's own file. With two
+    # that differ, the line that shares more words with the finding's text wins, and a tie takes the
+    # diff file's. With no reading the line becomes null, and the finding is then posted on its
     # file. A path is looked up inside pr/tree only: one that is absolute, has an empty, "." or ".."
     # part or a control character, or meets a symlink on the way, gets no line. An open finding
     # keeps the record's line, so the list's is left alone.
@@ -372,7 +374,7 @@ case $cmd in
              | select(.value.path | type == "string" and (test("[\u0000-\u001f\u007f]") | not)
                       and (split("/") | length > 0 and all(. != "" and . != "." and . != "..")))
              | "\(.key)\t\(.value.path)"' "$R/list.json" >"$R/paths.tsv" || die "can't read the findings' paths"
-      # The index and the number of lines its file has, for each path that is a regular file.
+      # The index, the number of lines and the file, for each path that is a regular file.
       : >"$R/counts.tsv"
       while IFS=$'\t' read -r i p; do
         f=$R/pr/tree
@@ -382,7 +384,7 @@ case $cmd in
           [[ ! -L $f ]] || continue 2
         done
         [[ -f $f ]] || continue
-        printf '%s\t%s\n' "$i" "$(LC_ALL=C awk 'END { print NR }' <"$f")" >>"$R/counts.tsv"
+        printf '%s\t%s\t%s\n' "$i" "$(LC_ALL=C awk 'END { print NR }' <"$f")" "$f" >>"$R/counts.tsv"
       done <"$R/paths.tsv"
       # The diff file's added and unchanged lines: the line of the diff file, the source line it
       # shows and the file. A hunk's header says how many lines it has, so a line inside one is
@@ -411,21 +413,50 @@ case $cmd in
             new = 1; k = split(substr(f[3], 2), t, ","); line = t[1] + 0; if (k == 2) new = t[2] + 0
           }' <"$R/pr/pr.diff" >"$R/diff-lines.tsv" || die "can't read the diff file's lines"
       fi
-      jq --rawfile counts "$R/counts.tsv" --rawfile shown "$R/diff-lines.tsv" '
+      # Each new finding's index, its two readings (0 for one it lacks) and its file.
+      jq -r --rawfile counts "$R/counts.tsv" --rawfile shown "$R/diff-lines.tsv" '
         def rows: split("\n") | map(select(length > 0) | split("\t"));
-        ($counts | rows | map({key: .[0], value: (.[1] | tonumber)}) | from_entries) as $count
+        ($counts | rows | map({key: .[0], value: {n: (.[1] | tonumber), file: .[2]}}) | from_entries) as $count
         | ($shown | rows | map({key: .[0], value: {line: (.[1] | tonumber), path: .[2]}}) | from_entries) as $at
+        | .findings | arrays | to_entries[] | (.key | tostring) as $i | .value
+        | select(type == "object" and .ref == "new" and (.line | type) == "number")
+        | (.line | floor) as $l | ($count[$i].n // 0) as $n | .path as $p | $at[$l | tostring] as $d
+        | "\($i)\t\(if $l >= 1 and $l <= $n then $l else 0 end)\t\(if $d != null and $d.path == $p and $d.line <= $n then $d.line else 0 end)\t\($count[$i].file // "-")"' \
+        "$R/list.json" >"$R/readings.tsv" || die "can't read the findings' lines"
+      # Where the two readings differ: three lines of line-texts, the index, then the text of the line
+      # as given and of the diff file's, each cut to 4,000 bytes. A line's text holds no line break,
+      # so nothing in it can move another into its place.
+      : >"$R/line-texts"
+      while IFS=$'\t' read -r i a b f; do
+        (( a && b && a != b )) || continue
+        LC_ALL=C awk -v i="$i" -v a="$a" -v b="$b" '
+          NR == a { x = substr($0, 1, 4000) }
+          NR == b { y = substr($0, 1, 4000) }
+          END { print i; print x; print y }' <"$f" >>"$R/line-texts" || die "can't read a finding's lines"
+      done <"$R/readings.tsv"
+      jq --rawfile readings "$R/readings.tsv" --rawfile texts "$R/line-texts" '
+        def words: ascii_downcase | [scan("[a-z0-9_./-]+") | gsub("^[._/-]+|[._/-]+$"; "") | select(length >= 4)] | unique;
+        def shared($a; $b): ($a - ($a - $b)) | length;
+        ($readings | split("\n") | map(select(length > 0) | split("\t")
+           | {key: .[0], value: {given: (.[1] | tonumber), diff: (.[2] | tonumber)}}) | from_entries) as $read
+        | ($texts | split("\n")) as $t
+        | ([range(0; ($t | length) - 2; 3) | {key: $t[.], value: {given: $t[. + 1], diff: $t[. + 2]}}] | from_entries) as $text
         | if (.findings | type) == "array" then
-            .findings |= (to_entries | map(.key as $i | .value
+            .findings |= (to_entries | map((.key | tostring) as $i | .value
               | if type == "object" and .ref == "new" and (.line | type) == "number" then
-                  (.line | floor) as $l | ($count[$i | tostring] // 0) as $n | .path as $p | $at[$l | tostring] as $d
-                  | .line = (if $l >= 1 and $l <= $n then $l
-                             elif $d != null and $d.path == $p and $d.line <= $n then $d.line
+                  $read[$i] as $r | $text[$i] as $line
+                  | .line = (if $line != null then
+                               (((.text | strings) // "") | words) as $said
+                               | shared($said; $line.given | words) as $given_shared
+                               | shared($said; $line.diff | words) as $diff_shared
+                               | if $given_shared > $diff_shared then $r.given else $r.diff end
+                             elif $r.given > 0 then $r.given
+                             elif $r.diff > 0 then $r.diff
                              else null end)
                 else . end))
           else . end' "$R/list.json" >"$R/list.lines.json" || die "can't check the findings' lines"
       mv "$R/list.lines.json" "$R/list.json"
-      rm -f "$R/paths.tsv" "$R/counts.tsv" "$R/diff-lines.tsv"
+      rm -f "$R/paths.tsv" "$R/counts.tsv" "$R/diff-lines.tsv" "$R/readings.tsv" "$R/line-texts"
     fi
 
     # The review followed REVIEW.md when four things hold: the commit has one, the last session's log
