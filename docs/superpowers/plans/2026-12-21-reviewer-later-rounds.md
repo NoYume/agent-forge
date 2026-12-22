@@ -349,14 +349,14 @@ The summary's new lines, between "Waiting for the owner" and "Closed":
 
 - `Found late, not blocking. An earlier review already read this code, and the last push did not change it:`, a blank line, then each listed finding with `finding_line`, at most 20.
 - `The review found <n> more late findings and left them out.`, or `1 more late finding and left it out`, when `late_left_out` is above 0.
-- `This commit could not be compared with the one the last review read, so every new finding blocks.` when `not_compared` is true. A review sets it when the record has a `reviewed.head` that is neither the head nor the result's `compared`.
+- `The last review could not compare its commit with the one before it, so every new finding blocked.` when `not_compared` is true. The words are about the review that set the note, because a later run that reviews nothing shows it again. A review sets it when the record has a `reviewed.head` that is neither the head nor the result's `compared`.
 
 `reviews` goes up by one each time a review finishes, which is where `decide` sets `reviewed`. A record with no `reviews` and no `reviewed` starts at 1. One with a `reviewed` and no `reviews` stays without it.
 
-In the tally, a finding with `late` true and no comment has the outcome `listed`, or `listed, fixed` when its state is `fixed`. One that got a thread later has the outcome of its state, like any posted finding. The totals' `fixed` doesn't count `listed, fixed` rows.
+In the tally, a finding whose state is `listed` has the outcome `listed`. One with `late` true, no comment and the state `fixed` has `listed, fixed`. Any other has the outcome of its state, like a posted finding: it started to block, even when GitHub refused its thread. The totals' `fixed` doesn't count `listed, fixed` rows.
 
 - [ ] **Step 1: Write the rule cases.** The three texts, each present when it should be and absent for a clean review. The list text comes before `Closed:` and before the Nits. "A red review shows its late findings too": one open and one listed. `reviews`: no record → 1; 2 → 3; a record from before → `has("reviews")` is false; a `carry` run and a failed run leave 2 at 2; a green verdict leaves it. In the summary size check, add `listed` to the states and set `late_left_out` to 7.
-- [ ] **Step 2: Write the tally tests,** with a new fixture `record-108.json` (add PR 108 to `prs.json`): f1 `listed`, f2 `fixed` with `late` true and no comment, f3 `open` with `late` true and a comment, `reviews` 3.
+- [ ] **Step 2: Write the tally tests,** with a new fixture `record-108.json` (add PR 108 to `prs.json`): f1 `listed`, f2 `fixed` with `late` true and no comment, f3 `open` with `late` true and a comment, `reviews` 3. Also a late finding with no comment that is `open`, and one that is `overridden`, in a fixture or in a changed copy: each has the outcome of its state.
   - Rows: f1's outcome is `listed`, f2's is `listed, fixed`, f3's is `didn't matter`.
   - PR row: `| #108 | 0 | no | 0 | 0 | no | 3 |`. PR 104, whose record has no `reviews`: `| #104 | 3 | yes | 1 | 3 | no | ? |`.
   - The PR table's head ends in `| no review | reviews |`.
