@@ -433,20 +433,22 @@ rrc "no folder stops it" "$c" 2
 
 # A record with an open finding, a closed one, and replies: what the second call settles. The record's
 # review read commit 1a57ed. Its src/app.ts differs from the head's, and so does its src/a.ts, which
-# the PR does not change. Only the head has src/new.ts, and only 1a57ed has public/logo.png.
+# the PR does not change. Only the head has src/new.ts and public/logo.png, and only 1a57ed has
+# src/old.png, which the PR no longer changes.
 with_record() { # with_record <case> [the record's reviewed head]
   local h=$1/src/o-r-abc123 l=$1/src/o-r-1a57ed
-  mkdir -p "$l/src" "$l/public" "$l/.claude"
+  mkdir -p "$h/public" "$l/src" "$l/.claude"
   printf '%s\n' one 'two, pushed' > "$h/src/app.ts"
   printf '%s\n' one 'two, reviewed' > "$l/src/app.ts"
   echo 'export const b = 1' > "$h/src/new.ts"
   echo 'export const a = 0' > "$l/src/a.ts"
-  printf 'a\0b\n' > "$l/public/logo.png"
+  printf 'a\0c\n' > "$h/public/logo.png"
+  printf 'a\0b\n' > "$l/src/old.png"
   echo '{}' > "$l/.claude/settings.json"
   ln -s /etc/hostname "$l/link"
   tar -czf "$1/tarball.abc123" -C "$1/src" o-r-abc123
   tar -czf "$1/tarball.1a57ed" -C "$1/src" o-r-1a57ed
-  record 7 | jq -c --arg last "${2:-1a57ed}" '.reviewed.head = $last | .reviewed.files = {"src/app.ts": "b0 modified -"} | .next_id = 3 | .verdict = "fail" | .cause = "open-findings"
+  record 7 | jq -c --arg last "${2:-1a57ed}" '.reviewed.head = $last | .reviewed.files = {"src/app.ts": "b0 modified -", "src/old.png": "a8 added -"} | .next_id = 3 | .verdict = "fail" | .cause = "open-findings"
     | .findings = [{id: "f1", severity: "important", category: "other", path: "src/app.ts", line: 3, text: "The loop skips the last item.", state: "open",
                     rounds: 1, comment: 4711, seen: 4800, held: false, author_reason: "It is intended.", reviewer_reason: "The caller needs every item."},
                    {id: "f2", severity: "important", category: "security", path: "src/new.ts", line: 9, text: "The token is logged.", state: "fixed",
@@ -475,8 +477,8 @@ rok "the model is not given it" test "$(ls "$R/pr" | sort | tr '\n' ' ')" = 'bas
 rok "the push's diff has the PR's files" test "$(grep -cxF -e 'diff --git a/src/app.ts b/src/app.ts' -e '--- a/src/app.ts' -e '+++ b/src/app.ts' \
   -e '-two, reviewed' -e '+two, pushed' "$R/push.diff")" = 5
 rok "a file only one commit has is compared with /dev/null" test "$(grep -aE '^(diff|---|\+\+\+) ' "$R/push.diff" | tr '\n' '|')" = \
-  'diff --git a/public/logo.png b/public/logo.png|diff --git a/src/app.ts b/src/app.ts|--- a/src/app.ts|+++ b/src/app.ts|diff --git a/src/new.ts b/src/new.ts|--- /dev/null|+++ b/src/new.ts|'
-rok "a binary file that only the last commit has is named, not shown" grep -aqx 'Binary files a/public/logo.png and /dev/null differ' "$R/push.diff"
+  'diff --git a/public/logo.png b/public/logo.png|diff --git a/src/app.ts b/src/app.ts|--- a/src/app.ts|+++ b/src/app.ts|diff --git a/src/new.ts b/src/new.ts|--- /dev/null|+++ b/src/new.ts|diff --git a/src/old.png b/src/old.png|'
+rok "a binary file that only the last commit has is named, not shown" grep -aqx 'Binary files a/src/old.png and /dev/null differ' "$R/push.diff"
 rok "a file the PR does not change is not in the push's diff" test -s "$R/push.diff" -a "$(grep -c 'src/a\.ts' "$R/push.diff")" = 0 \
   -a "$(cat "$R/last/src/a.ts" 2>/dev/null)" != "$(cat "$R/pr/tree/src/a.ts")"
 
@@ -485,8 +487,8 @@ rok "a .gitattributes from the PR hides nothing" grep -qx '+two, pushed' "$R/pus
 
 # A binary file is named in one line, as GitHub's diff does it. Here public/logo.png changes, and only
 # the head has new.bin. latin.txt holds bytes that are not UTF-8 and no NUL, so it is text.
-c=$(rcase); h=$c/src/o-r-abc123 l=$c/src/o-r-1a57ed; mkdir -p "$h/public" "$l"
-printf 'a\0c\n' > "$h/public/logo.png"
+c=$(rcase); h=$c/src/o-r-abc123 l=$c/src/o-r-1a57ed; mkdir -p "$l/public"
+printf 'a\0b\n' > "$l/public/logo.png"
 printf '\0new\n' > "$h/new.bin"
 printf 'caf\351\nold \377\n' > "$l/latin.txt"
 printf 'caf\351\nnew \376\n' > "$h/latin.txt"
@@ -502,15 +504,85 @@ rok "the push's diff holds no NUL byte" bash -c 'test -s "$1" && LC_ALL=C tr -d 
 rok "a text file that is not UTF-8 is shown line by line" test "$(part latin.txt)" = \
   $'diff --git a/latin.txt b/latin.txt|--- a/latin.txt|+++ b/latin.txt|@@ -1,2 +1,2 @@| caf\351|-old \377|+new \376|'
 
-# Paths come from the PR. The odd but usable one, an empty file, is compared. Each unusable one is
-# skipped, though it would reach a file.
+# Paths come from the PR. The odd but usable one, an empty file, is compared.
 c=$(rcase); odd='-n a "b" $(c).ts'; : > "$c/src/o-r-abc123/$odd"; with_record "$c"
-jq --arg odd "$odd" '. + [(.[0] | .filename = ($odd, "src/./app.ts", "src//app.ts", "/src/app.ts", "../raw.diff", "src/app.ts\nsrc/new.ts", "src/\tapp.ts"))]' \
-  "$c/files.json" > "$c/files2.json" && mv "$c/files2.json" "$c/files.json"
+jq --arg odd "$odd" '. + [(.[0] | .filename = $odd)]' "$c/files.json" > "$c/files2.json" && mv "$c/files2.json" "$c/files.json"
 prep "$c"; R=$c/review
 rok "a path with spaces, quotes and a leading dash is compared" grep -qxF -- "diff --git a/$odd b/$odd" "$R/push.diff"
-rok "a path that is not usable is skipped" test "$(grep -a '^diff --git ' "$R/push.diff" | tr '\n' '|')" = \
-  "diff --git a/$odd b/$odd|diff --git a/public/logo.png b/public/logo.png|diff --git a/src/app.ts b/src/app.ts|diff --git a/src/new.ts b/src/new.ts|"
+
+# When a file the push changed can't be found where the lists say it is, the two commits are not
+# compared: none of the three is made, and every new finding blocks.
+uncompared() { # uncompared <name>: the last prep made none of the three and said why
+  rrc "$1 stops nothing" "$c" 0
+  rok "$1 ends the comparison" none_of_three
+  rok "$1 is said" grep -q "^review-read: can't read the last reviewed commit 1a57ed: a file the push changed can't be compared$" "$c/err"
+}
+compared() { # compared <name>: the last prep made all three
+  rrc "$1 stops nothing" "$c" 0
+  rok "$1 keeps the comparison" test -d "$R/last" -a -f "$R/last.sha" -a -f "$R/push.diff"
+}
+# listed_as <path> <status> [<jq on the record>]: adds the path to the PR's files, then rewrites the record.
+listed_as() {
+  jq --arg p "$1" --arg st "$2" '. + [(.[0] | .filename = $p | .status = $st)]' "$c/files.json" > "$c/files2.json" && mv "$c/files2.json" "$c/files.json"
+  [[ -z ${3:-} ]] || rerecord "$c" "$3"
+}
+rerecord() { a_run 20 completed "$bot" 'review verdict' "$(jq -c "$2" "$1/rec.json")" | on_commit "$1" abc123; }
+# holds <folder of o-r-abc123 or o-r-1a57ed> <path> [text]: writes the file before with_record packs the archive.
+holds() { mkdir -p "$(dirname "$c/src/$1/$2")"; echo "${3:-x}" > "$c/src/$1/$2"; }
+gone='.reviewed.files["src/gone.ts"] = "a1 modified -"'
+c=$(rcase); with_record "$c"; listed_as src/gone.ts modified "$gone"; prep "$c"; R=$c/review
+uncompared "a changed file that neither archive has"
+c=$(rcase); holds o-r-1a57ed src/gone.ts; with_record "$c"; listed_as src/gone.ts modified "$gone"; prep "$c"; R=$c/review
+uncompared "a changed file the head's archive leaves out"
+c=$(rcase); holds o-r-abc123 src/gone.ts; with_record "$c"; listed_as src/gone.ts modified "$gone"; prep "$c"; R=$c/review
+uncompared "a changed file the last commit's archive leaves out"
+# A submodule is an empty folder in an archive.
+c=$(rcase); mkdir -p "$c/src/o-r-abc123/vendor/m" "$c/src/o-r-1a57ed/vendor/m"; with_record "$c"
+listed_as vendor/m modified '.reviewed.files["vendor/m"] = "a1 added:160000 -"'; prep "$c"; R=$c/review
+uncompared "a changed submodule"
+c=$(rcase); with_record "$c"; listed_as src/gone.ts modified '.reviewed.files["src/gone.ts"] = "b1 modified -"'; prep "$c"; R=$c/review
+compared "an unchanged file that the archives leave out"
+rok "an unchanged file is not in the push's diff" test "$(grep -a -c 'gone\.ts' "$R/push.diff")" = 0
+c=$(rcase); holds o-r-1a57ed src/gone.ts; with_record "$c"; listed_as src/gone.ts removed "$gone"; prep "$c"; R=$c/review
+compared "a file the push removed"
+rok "a file the push removed is shown as deleted" grep -aqx '+++ /dev/null' "$R/push.diff"
+c=$(rcase); holds o-r-abc123 src/gone.ts; with_record "$c"; listed_as src/gone.ts modified '.reviewed.files["src/gone.ts"] = "a1 removed -"'; prep "$c"; R=$c/review
+compared "a file the push brought back"
+
+# A file the push took back to the base's content, or deleted, is no longer one of the PR's files. The
+# record's files still name it.
+back='.reviewed.files["src/back.ts"] = "a1 modified -"'
+c=$(rcase); holds o-r-1a57ed src/back.ts reviewed; with_record "$c"; rerecord "$c" "$back"; prep "$c"; R=$c/review
+rok "a file the push deleted is in the push's diff" test "$(part src/back.ts)" = \
+  'diff --git a/src/back.ts b/src/back.ts|--- a/src/back.ts|+++ /dev/null|@@ -1 +0,0 @@|-reviewed|'
+c=$(rcase); holds o-r-1a57ed src/back.ts reviewed; holds o-r-abc123 src/back.ts base; with_record "$c"; rerecord "$c" "$back"; prep "$c"; R=$c/review
+rok "a file the push took back is in the push's diff" test "$(part src/back.ts)" = \
+  'diff --git a/src/back.ts b/src/back.ts|--- a/src/back.ts|+++ b/src/back.ts|@@ -1 +1 @@|-reviewed|+base|'
+c=$(rcase); with_record "$c"; rerecord "$c" 'del(.reviewed.files)'; prep "$c"; R=$c/review
+compared "a record with no list of files"
+rok "a record with no list of files leaves the PR's files alone to compare" test "$(grep -a '^diff --git ' "$R/push.diff" | tr '\n' '|')" = \
+  'diff --git a/public/logo.png b/public/logo.png|diff --git a/src/app.ts b/src/app.ts|diff --git a/src/new.ts b/src/new.ts|'
+
+# A path that could leave the folder, or holds a control character, ends the comparison. Each is listed
+# as removed, so that nothing but the path's form ends it.
+for bad_path in src/./app.ts src//app.ts /src/app.ts ../facts.json $'src/app.ts\nsrc/new.ts' $'src/\tapp.ts'; do
+  c=$(rcase); with_record "$c"; listed_as "$bad_path" removed; prep "$c"; R=$c/review
+  uncompared "the unusable path $(printf '%q' "$bad_path")"
+done
+
+# The archives are saved beside the folder the model is given, and one that stays is a failure.
+# stays <folder name>: a case whose rm can't remove that archive.
+stays() {
+  c=$(rcase); with_record "$c"; mkdir "$c/bin"
+  printf '#!/bin/sh\n[ "$*" = "-f %s" ] && exit 1\nexec %s "$@"\n' "$c/review/$1.tgz" "$(command -v rm)" > "$c/bin/rm"; chmod +x "$c/bin/rm"
+  rrun "$c" PATH="$c/bin:$here/review-cases/bin:$PATH" -- prepare o/r 7 abc123 "$bot"; R=$c/review
+}
+stays tree
+rrc "an archive of the head that can't be removed stops it" "$c" 2
+rok "and it is said" grep -q "^review-read: can't remove the archive of abc123" "$c/err"
+stays last
+rrc "an archive of the last commit that can't be removed stops nothing" "$c" 0
+rok "it leaves none of the three, and no archive" none_of_three
 
 c=$(rcase); with_record "$c"; rm "$c/tarball.1a57ed"; prep "$c"; R=$c/review
 rrc "a last commit GitHub no longer has stops nothing" "$c" 0
