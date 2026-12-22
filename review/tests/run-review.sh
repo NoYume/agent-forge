@@ -687,9 +687,9 @@ while IFS= read -r row; do
   lpick "line reading: PR $(jq -r '"\(.pr) \(.finding) line \(.given)"' "$c/row.json")" "$(jq .right "$c/row.json")"
 done < "$here/../../research/notes/finding-line-readings.jsonl"
 rok "line reading: 19 cases ran" test "$cases" = 19
-# two <text> <line at 40>: a row with the readings 40, as given, and 25, the diff file's.
+# two <text> <line at 40> [line at 25]: a row with the readings 40, as given, and 25, the diff file's.
 two() {
-  jq -n --arg t "$1" --arg l "$2" '{given: 40, file_reading: 40, diff_reading: 25, text: $t, line_text_file: $l, line_text_diff: "filler"}' > "$c/row.json"
+  jq -n --arg t "$1" --arg l "$2" --arg d "${3-filler}" '{given: 40, file_reading: 40, diff_reading: 25, text: $t, line_text_file: $l, line_text_diff: $d}' > "$c/row.json"
   lset "$c/row.json"
 }
 two 'Bug.' filler
@@ -700,6 +700,13 @@ lpick "a file that is not UTF-8 is still matched" 40
 two 'The saved_of helper reads rows twice.' 'saved_of rows'
 LC_ALL=C awk '{ printf "%s\r\n", $0 }' "$R/pr/tree/src/case.txt" > "$c/bytes" && cp "$c/bytes" "$R/pr/tree/src/case.txt"
 lpick "Windows line ends don't stop the match" 40
+# jq reads a character that is cut off near the end of a file together with what follows it.
+two 'Bug.' raz ''
+LC_ALL=C awk 'NR == 40 { printf "raz\363\n"; next } { print }' "$R/pr/tree/src/case.txt" > "$c/bytes" && cp "$c/bytes" "$R/pr/tree/src/case.txt"
+lpick "a broken character at a line's end keeps the tie rule" 25
+# Byte 4,000 is the second of the four bytes of the character after the x's.
+two 'The saved_of helper reads rows twice.' "saved_of rows $(printf 'x%.0s' $(seq 3984))$(printf '\360\237\230\200') tail"
+lpick "a line cut at 4,000 bytes inside a character is still matched" 40
 rok "choosing between two readings leaves no file behind" test -z "$(find "$R" -maxdepth 1 \( -name '*.tsv' -o -name 'line-texts' -o -name 'list.lines.json' \))"
 
 c=$(rcase); with_record "$c"; prep "$c"; R=$c/review; rrun "$c" -- shape settle
