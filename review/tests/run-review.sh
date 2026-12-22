@@ -14,6 +14,7 @@
 #   list        the list's findings, each merged over a new Important finding in src/a.ts.
 #   list_repeat [n, item]: n findings like item, each with its own text.
 #   long_text   n: one new Important finding whose text is n characters.
+#   next_plan   the plan of a next run, on the record this one wrote and the same facts.
 # A value of "__absent__" anywhere deletes its key after the merge, to test a missing one.
 # want maps a jq expression to the value it must give on what review-rules printed. $facts[0] is the
 # facts the rules read.
@@ -82,6 +83,12 @@ while IFS= read -r line; do
     got=$(jq -c --slurpfile facts "$tmp/facts.json" "$key" "$tmp/out.json" 2>&1) || true
     [[ $got == "$want" ]] || miss+=$'\n'"      $key: want $want, got ${got:0:300}"
   done < <(jq -r '.want | keys_unsorted[]' "$tmp/case.json")
+  want=$(jq -r '.next_plan // empty' "$tmp/case.json")
+  if [[ -n $want ]]; then
+    jq --slurpfile out "$tmp/out.json" '.record = $out[0].record' "$tmp/facts.json" > "$tmp/next.json"
+    got=$("$rules" plan "$tmp/next.json" 2>&1 | jq -r '.plan' 2>&1) || true
+    [[ $got == "$want" ]] || miss+=$'\n'"      next_plan: want $want, got ${got:0:300}"
+  fi
   [[ -z $miss ]] || bad "$name$miss"
 done < <(jq -c '.[]' "$here/review-cases.json")
 
