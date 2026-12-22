@@ -474,10 +474,10 @@ case $cmd in
     # the rules were followed is taken at its word: what its "no" is about is often something else,
     # such as a file that was not read, and patterns that tried to tell failed good reports. The
     # opening counts only when it is about the file at that commit, so one that affirms the PR's
-    # copy or other rules does not. "Followed REVIEW.md ...", a passive opening ("REVIEW.md ... was
-    # followed") and one after a short label ("Rules: followed ...") all count. So "Followed ...,
-    # except that it was not followed for the docs" is left to the second call. The check must
-    # print false, so a jq that fails does not pass.
+    # copy or other rules does not. "Followed REVIEW.md ...", a passive opening ("REVIEW.md at
+    # <commit> was followed") and one after a short label ("Rules: followed ...") all count. So
+    # "Followed ..., except that it was not followed for the docs" is left to the second call. The
+    # check must print false, so a jq that fails does not pass.
     report_ok=false
     if [[ $status == ok && $plan == review && -f $R/rules.json && -f $R/review.log ]]; then
       sha=$(jq -r '.sha' "$R/rules.json")
@@ -493,13 +493,13 @@ case $cmd in
          && jq -e '.rules_followed == true' "$R/list.json" >/dev/null 2>&1 \
          && [[ $(jq -n --rawfile r "$R/report.txt" --arg s "${sha:0:12}" \
               '# What may stand between the file and the commit or the verb: no "no", and no change of subject.
-              def gap: "(?: \\([^()]*\\))?(?:(?!\\b(?:not|never|cannot|because|since|as|so|instead|but|working|PR)\\b|n[\u0027\u2019]t)[^,;\u2014])*";
+              def gap: "(?: \\([^()]*\\))?(?:(?!\\b(?:not|never|cannot|because|since|as (?!of )|so|instead|rather|one|but|working|PR)\\b|n[\u0027\u2019]t)(?:[^,;\u2014]|,(?= (?:commit )?`?\($s))))*";
               # A sentence that opens by saying the rules were followed is taken at its word.
               def affirms:
-                test("^[^a-z]*(?:[a-z]+: )?(?:(?:i|we|it|this review|the review) )?(?:read and )?(?:followed|applied) (?:only )?(?:the )?(?:rules in )?`?REVIEW\\.md`?\(gap)\($s)|^[^a-z]*(?:the )?(?:rules in )?`?REVIEW\\.md`?\(gap) (?:was|were) (?:read and )?(?:followed|applied)\\b"; "i");
+                test("^[^a-z]*(?:[a-z]+: )?(?:(?:i|we|it|this review|the review) )?(?:read and )?(?:followed|applied) (?:only )?(?:the )?(?:rules in )?`?REVIEW\\.md`?\(gap)\($s)|^[^a-z]*(?:the )?(?:rules in )?`?REVIEW\\.md`?\(gap)\($s)\(gap) (?:was|were) (?:read and )?(?:followed|applied)\\b"; "i");
               # "not read", "never followed", "could not be applied", "unread", "unable to open", "without following" and the like.
               def says_no:
-                test("(?:\\b(?:not|never|cannot)|n[\u0027\u2019]t)(?: (?!the |an? )[a-z]+){0,2} (?:read|follow(?:ed)?|load(?:ed)?|open(?:ed)?|appl(?:y|ied)|used?|found|available)\\b|\\bunread\\b|\\b(?:ignored|skipped) (?:the )?(?:rules in )?`?REVIEW\\.md|REVIEW\\.md[^,;]* (?:was|were) (?:ignored|skipped)\\b|\\b(?:unable|failed) to (?:read|follow|load|open|apply|use|find)\\b|\\bwithout (?:reading|following)\\b"; "i");
+                test("(?:\\b(?:not|never|cannot)|n[\u0027\u2019]t)(?: (?!the |an? )[a-z]+){0,2} (?:read|follow(?:ed)?|load(?:ed)?|open(?:ed)?|appl(?:y|ied)|used?|found|find|available)\\b|\\bunread\\b|\\b(?:ignored|skipped) (?:the )?(?:rules in )?`?REVIEW\\.md|REVIEW\\.md[^,;]* (?:was|were) (?:ignored|skipped)\\b|\\b(?:unable|failed) to (?:read|follow|load|open|apply|use|find)\\b|\\bwithout (?:reading|following)\\b"; "i");
               any($r | split("\n")[] | select(contains("REVIEW.md") and contains($s))
                   | gsub("[*_]+"; "") | gsub("[ \t]{2,}|\t"; " ")
                   # Cut at the end of a sentence, and before a mention of folder files.
