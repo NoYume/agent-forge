@@ -317,16 +317,17 @@ def fingerprint:
 def repeats: .state == "open" and (.repeated == true or (.line | type) == "number" or .from_push == true);
 # Whether an item of the list is a new finding though it carries an id, so that it isn't lost. It is
 # open, and one of these holds: its id is a fixed finding's or no finding's; or its file is not the
-# finding's, and the finding is closed, or listed and repeated by it, or open with another item in its
-# own file. $findings are the record's, each with its id, state and path. $items is the list's
-# findings as they came.
+# finding's, and the finding is closed, or listed and repeated by it, or open with another item under
+# its id in a file other than this item's. $findings are the record's, each with its id, state and
+# path. $items is the list's findings as they came.
 def new_despite_id($findings; $items):
+  def place: .path | if type == "string" then tidy else . end;
   . as $item
+  | place as $here
   | [$findings[] | select(.id == $item.ref)][0] as $old
-  | def elsewhere: (.path | if type == "string" then tidy else . end) != $old.path;
-    .ref != "new" and .state == "open"
+  | .ref != "new" and .state == "open"
     and ($old == null or $old.state == "fixed"
-         or (elsewhere
-             and if $old.state == "open" then any($items | arrays | .[] | objects; .ref == $item.ref and (elsewhere | not))
+         or ($here != $old.path
+             and if $old.state == "open" then any($items | arrays | .[] | objects; .ref == $item.ref and place != $here)
                  elif $old.state == "listed" then repeats
                  else true end));

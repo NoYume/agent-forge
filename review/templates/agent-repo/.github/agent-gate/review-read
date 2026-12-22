@@ -466,9 +466,10 @@ case $cmd in
     # the file has it, and the source line the diff file shows at that number, when it is an added or
     # unchanged line in the diff of the finding's own file. With two that differ, the line that shares
     # more words with the finding's text wins, and a tie takes the diff file's. With no reading the
-    # line becomes null, and the finding is then posted on its file. A path is looked up inside pr/tree only: one that is
-    # absolute, has an empty, "." or ".." part or a control character, or meets a symlink on the way,
-    # gets no line. An open finding keeps the record's line, so the list's is left alone.
+    # line becomes null, and the finding is then posted on its file. A path is looked up inside pr/tree
+    # only: one that is absolute, has an empty, "." or ".." part or a control character, or meets a
+    # symlink on the way, gets no line. An open finding keeps the record's line, so the list's is left
+    # alone.
     #
     # Every item of the list then gets two facts of the script's own, whatever it held. "repeated" is
     # true when its ref is a listed finding's and its line was a number before the choice above.

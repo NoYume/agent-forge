@@ -1269,6 +1269,11 @@ rok "an item under a fixed finding's id gets its line and \`changed\`" jq -e '.s
 rok "an item under an unknown id does too" jq -e '.list.findings[1] | [.ref, .line, .changed, .repeated] == ["f9", 2, false, false]' "$R/result.json"
 rok "and a second item under an open finding's id in another file, but not the one in its own" jq -e \
   '.list.findings[2:] | map([.ref, .line, .changed]) == [["f1", 1, null], ["f1", 5, true]]' "$R/result.json"
+jq -n 'def f($path; $line): {ref: "f1", severity: "important", category: "other", path: $path, line: $line, text: "A bug.", state: "open", reply: ""};
+  {rules_followed: true, not_checked: "", findings: [f("src/short.txt"; 25), f("src/kept.txt"; 30)]}' > "$R/list.json"
+rrun "$c" -- result success success
+rok "two items under an open finding's id in other files are both judged" jq -e \
+  '.list.findings | map([.ref, .line, .changed]) == [["f1", 5, true], ["f1", 2, false]]' "$R/result.json"
 
 # A line with two readings, the number as given and the source line the diff file shows at that
 # number, goes to the one that shares more words with the finding. These are the 19 real cases in
