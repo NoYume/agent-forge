@@ -22,16 +22,18 @@
 # that is too long as well.
 include "common";
 
-def lines: gsub("\r\n?"; "\n") | split("\n");
+# Not gsub: its time grows with the square of the number of CRLF line ends.
+def lines: split("\r\n") | join("\n") | split("\r") | join("\n") | split("\n");
 def quoted: lines | map("> " + tidy | sub(" +$"; "")) | join("\n");
 def cut($n): if length > $n then .[:$n] + "\n[cut: \(length - $n) more characters]" else . end;
 def where: "\(.path)\(if (.line | type) == "number" then ":\(.line)" else "" end)" | span;
 def reply: "Reply \(.id):\n" + (.body | cut(2000) | quoted);
 
-# The diff's part for each file, keyed by the path its "diff --git" line ends with.
+# The diff's part for each file, keyed by the path its "diff --git" line ends with. Only a line feed
+# starts a line here, so a lone CR inside a line can't start a file. diff_lines splits at the CR later.
 def parts:
-  [lines | foreach .[] as $l ({n: -1}; if ($l | startswith("diff --git ")) then .n += 1 else . end; {n, l: $l}) | select(.n >= 0)]
-  | group_by(.n) | map({head: .[0].l, text: (map(.l) | join("\n"))});
+  [split("\n") | foreach .[] as $l ({n: -1}; if ($l | startswith("diff --git ")) then .n += 1 else . end; {n, l: $l}) | select(.n >= 0)]
+  | group_by(.n) | map({head: (.[0].l | rtrimstr("\r")), text: (map(.l) | join("\n"))});
 # The paths of the push's diff, whose lines read "diff --git a/<path> b/<path>" with one path twice.
 def paths: [parts[].head | .[13:] | .[:(length - 3) / 2]];
 def shown($paths; $which):
@@ -57,7 +59,9 @@ $input[0] as $in
       then shown([$open[] | select(.state == "open") | .path]; "an open finding") else $all end;
   [($open + $listed)[].path] as $paths
 | ($diff | fitted($paths; $which)) as $d
-| ($push | fitted($paths + [paths[] | . as $p | select($report | contains($p))]; $which + ", or that the report names,")) as $since
+| (if $plan == "review"
+   then $push | fitted($paths + [paths[] | . as $p | select($report | contains($p))]; $which + ", or that the report names,")
+   else null end) as $since
 | [ "## The pull request",
     "PR #\($in.pr) into \($in.base | span). The author's description:",
     ($in.description | if test("\\S") then cut(10000) | quoted else "(no description)" end),
