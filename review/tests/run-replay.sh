@@ -278,6 +278,7 @@ echo 'export const a = 3' >"$d/src/o-r-1a57ed/src/app.ts"
 mkdir -p "$d/src/o-r-abc123/src" "$d/src/o-r-abc123/public"; echo 'export const a = 4' >"$d/src/o-r-abc123/src/app.ts"
 # The PR's other files. The push's diff is made only when the head has each file the PR adds.
 echo logo >"$d/src/o-r-abc123/public/logo.png"; echo 'export const b = 1' >"$d/src/o-r-abc123/src/new.ts"
+echo 'export const b = 0' >"$d/src/o-r-1a57ed/src/old.ts" # src/new.ts is a rename of it
 tar -czf "$d/tarball.abc123" -C "$d/src" o-r-abc123
 tar -czf "$d/tarball.1a57ed" -C "$d/src" o-r-1a57ed
 jq -cn '{v: 1, pr: 7, base: "dev", head: "abc123", run: 70, verdict: "pass", cause: "clean", mode: "observe", level: "medium",
