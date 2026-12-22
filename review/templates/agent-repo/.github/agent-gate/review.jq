@@ -3,19 +3,20 @@
 #
 # The facts are what review-gather read from GitHub. The result is what the reading job left:
 # {status, read_head, compared, report_ok, list}. compared is the commit the reading job compared the
-# head with, or null. Each of the list's findings has changed, whether the push changed its line, and
-# from_push and returns, the model's word on whether the push caused it and which fixed finding it
-# repeats. The record is the review's state for one PR, stored as the text of the app's "review
-# verdict" check. Every finding in it is an Important one:
+# head with, or null. Each of the list's findings has changed, whether the push changed its line;
+# repeated, true for a listed finding that the report gave a line for again; and from_push and
+# returns, the model's word on whether the push caused it and which fixed finding it repeats. The
+# record is the review's state for one PR, stored as the text of the app's "review verdict" check.
+# Every finding in it is an Important one:
 #   {id, severity, category, path, line, text, state, rounds, comment, seen, held, author_reason,
 #    reviewer_reason, late}
 # state is open, listed, fixed, wrong, intentional, dismissed or overridden. Only open blocks. A listed
 # finding was found too late to block: it has no thread and no rounds. late is true on every finding
 # that was ever listed, and missing on the others. comment is the id of the finding's inline comment,
-# and seen the highest comment id in its thread that a run has
-# read. held says the PR got needs-review for this finding, so the label is added once. cleared says
-# the owner signed off after a closed finding was held for him, so it no longer waits.
-# The record's own rounds counts the runs that ended red after the code or a thread changed, and its
+# and seen the highest comment id in its thread that a run has read. held says the PR got needs-review
+# for this finding, so the label is added once. cleared says the owner signed off after a closed
+# finding was held for him, so it no longer waits.
+# The record's own rounds counts the runs that ended red after a push or with a reply to read, and its
 # held says the PR got needs-review for three of them. A record from before the count has neither.
 include "common";
 
@@ -116,12 +117,14 @@ def reply_body: ._reply + (if ._why != null then " " + (._why | prose(500)) else
 def category: .category as $c | if any("security", "data loss", "other"; . == $c) then $c else "security" end;
 def line_number: .line | if type == "number" then floor else null end;
 
-# Whether an Important item of the list blocks. It doesn't only when the script can tell that it was
-# found late: it is about neither security nor data loss, an earlier review read its code, and the push
-# neither changed its line nor caused it. Anything missing or odd makes it block. $f.record is the
-# record before the run. $compared is the commit the reading job compared the head with. $again says
-# the item is a listed finding the report repeats. That one was shown before, so findings left out
-# don't count, and a review of the same commit has no push that could have changed its code.
+# Whether an Important item of the list blocks. It is listed instead when the script can tell that it
+# was found late: it is about neither security nor data loss, an earlier review read its code, and the
+# push neither changed its line nor caused it. Anything missing or odd makes it block, with three
+# exceptions. A missing from_push or returns is the model naming nothing, and a record with no
+# notes.left_out left nothing out. $f.record is the record before the run. $compared is the commit the
+# reading job compared the head with. $again says the item is a listed finding the report repeats. That
+# one was shown before, so findings left out don't count, and a review of the same commit has no push
+# that could have changed its code.
 def blocks($f; $compared; $again):
   $f.record as $rec
   | .category != "other"
@@ -139,26 +142,36 @@ def new_finding($id):
    state: "open", rounds: 0, comment: null, seen: 0, held: false, author_reason: "", reviewer_reason: ""};
 def note: {path: (.path | tidy), line: line_number, text: (.text | clean(1000))};
 
-# One listed finding of the record, with the list's item for it ($it). It closes only when the code is
-# fixed. When the report repeats it, which the item shows by giving a line, it takes that line, and it
-# starts to block if it would not be listed now.
-def relist($f; $it; $compared):
-  if $it == null then .
-  elif $it.state == "fixed" then .state = "fixed"
-  elif $it.state != "open" or ($it.line | type) != "number" then .
-  else .line = ($it | line_number)
-    | if $it | blocks($f; $compared; true) then .state = "open" | .category = ($it | category) else . end
-  end;
+# Whether an item with a listed finding's id says the report made that finding again.
+def repeats: .state == "open" and (.repeated == true or (.line | type) == "number" or .from_push == true);
+
+# One listed finding of the record, with every item of the list that has its id ($items). When a
+# repeat of it would not be listed now, it starts to block and takes that item's category and line.
+# When every repeat would still be listed, it takes the first line one of them has. It closes only
+# when the code is fixed and no item repeats it.
+def relist($f; $items; $compared):
+  [$items[] | select(repeats)] as $again
+  | if ($again | length) == 0 then (if any($items[]; .state == "fixed") then .state = "fixed" else . end)
+    else
+      # Of several that block, a security or data loss one counts first, then one with a line.
+      ([$again[] | select(blocks($f; $compared; true))] | sort_by([category == "other", line_number == null])) as $block
+      | (if ($block | length) > 0 then .state = "open" | .category = ($block[0] | category) else . end)
+      | .line = (first((if ($block | length) > 0 then $block[0] else $again[] end) | line_number | numbers) // .line)
+    end;
 
 # The list applied to the record. A settle run raises nothing new and keeps the last review's notes.
 def apply_list($f; $list; $plan; $compared):
-  ($list.findings | map(select(.ref != "new")) | group_by(.ref) | map({key: .[0].ref, value: .[0]}) | from_entries) as $by
-  | .findings |= map(if .state == "open" then settle($f; $by[.id]; $plan)
-                     elif .state == "listed" and $plan == "review" then relist($f; $by[.id]; $compared)
+  # A repeat of a listed finding in another file is a new finding: the call gave it the wrong id, or
+  # the file has a new name. Its changed is about that file.
+  (.findings | map(select(.state == "listed") | {key: .id, value: .path}) | from_entries) as $listed
+  | ($list.findings | map(if $listed[.ref] != null and repeats and (.path | tidy) != $listed[.ref] then .ref = "new" else . end)) as $items
+  | ($items | map(select(.ref != "new")) | group_by(.ref) | map({key: .[0].ref, value: .}) | from_entries) as $by
+  | .findings |= map(if .state == "open" then settle($f; $by[.id][0]; $plan)
+                     elif .state == "listed" and $plan == "review" then relist($f; $by[.id] // []; $compared)
                      else . end)
   | if $plan == "settle" then .
     else
-      ($list.findings | map(select(.ref == "new" and .state == "open"))) as $new
+      ($items | map(select(.ref == "new" and .state == "open"))) as $new
       | ($new | map(select(.severity == "important"))) as $imp
       # The blocking ones and the listed ones have a limit of 10 each. The blocking ones take the
       # first ids.
@@ -276,9 +289,9 @@ def outcome($verdict; $cause; $f; $post):
 
 # A pass with a finding still overridden rests on the owner's sign-off, and its cause says so: the
 # gate reruns a review with that cause when it drops the sign-off.
-# A red run counts a round for the PR when $counted says the code or a thread changed since the last
-# run. The third such round holds the PR for the owner, in either mode, and a pass starts the count
-# again.
+# A red run counts a round for the PR when $counted says it judged a push or a reply. A reply stays
+# unread until a list has an item for its finding, so a rerun on the same reply counts too. The third
+# such round holds the PR for the owner, in either mode, and a pass starts the count again.
 def no_rounds: .rounds = 0 | .held = false;
 def judged($f; $ok; $counted):
   if any(.findings[]; .state == "open") then
