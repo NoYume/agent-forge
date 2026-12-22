@@ -264,6 +264,7 @@ An item is judged when its `ref` is `new` or the id of a listed finding, or Task
 3. The line is in a changed range: true. Otherwise: false.
 4. Two readings, a margin under 2, and rule 3 gives them different answers: null.
 5. The number the report gave is a removed line of the finding's own file in `pr/pr.diff`: null, whatever the other rules say. The finding is then likely about the removed line, and the number is only by chance a line of the file. The line itself is chosen as before.
+6. Git writes the finding's path in quotes in a diff, which it does for a path with a byte outside printable ASCII, a `"` or a `\`: null. The script doesn't match such a path in the diff file, so it can't see whether the number is one of the diff file's.
 
 The changed ranges come from the command lines of plain `LC_ALL=C diff -a last/<path> pr/tree/<path>`, such as `3,5c3,6`, `7a8,9` and `4d3`. For `a`, the range is the right-hand one. For `c`, it is the right-hand one and one line more on each side, because a `c` removes lines too: a push that drops a guard and edits the line beside it gives `2,3c2`, and the use on the next line is where the bug is. For `d`, with right-hand line N, it is N to N+1.
 
@@ -279,6 +280,7 @@ The changed ranges come from the command lines of plain `LC_ALL=C diff -a last/<
   - "a line merged in from dev counts as changed, and the PR's own old line does not": `last/` lacks a line that both `base/` and `tree/` have → true on it, false on the PR's older line;
   - two readings, margin 1, only one changed → null; margin 2 → the chosen line's answer;
   - a number that is a removed line of the finding's file in the diff file, and an unchanged line of the file → null, with the line kept as given; the same number for a finding in another file → that file's own answer;
+  - an unchanged line of `src/café.txt`, which `last/` and `tree/` both have → null, and the same for a name with a `"`; a name with a space → its own answer;
   - a listed finding's item with a line → judged; with a null line → null; an open finding's item → null;
   - `repeated`: a listed finding's item with a line → true, also when its file is missing from the head and the line becomes null; with a null line, a new item and an open finding's item → false;
   - "the list's own `changed` is not used": an item that arrives with `"changed": false` on a changed line → true.
