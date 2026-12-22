@@ -101,12 +101,12 @@ def shared($a; $b): ($a - ($a - $b)) | length;
 
 The check sits beside the four that are there. It takes the report's lines that hold both `REVIEW.md` and the first 12 characters of the rules' commit, and cuts them where a sentence ends and before a mention of folder files. It fails when one part holds both and says no, as in "not read", "never followed", "unread" or "without following". A part that opens by saying the rules were followed, such as "Followed REVIEW.md from ...", is taken at its word. The opening counts only when it is about the file at that commit. So "REVIEW.md at <c> was not followed because the PR's own copy was followed" fails, and so does "followed REVIEW.md from the PR, so the one at <c> was not applied".
 
-The reviews of this task found that two earlier patterns, which tried to work out what the "no" was about, let plain sentences through or failed good ones. This one gives the right answer on 81 sentences, and the test holds them all. It doesn't catch "Followed REVIEW.md ..., except that it was not followed for the docs" or "only partly followed". Those are left to the second call.
+The reviews of this task found that two earlier patterns, which tried to work out what the "no" was about, let plain sentences through or failed good ones. This one gives the right answer on 92 sentences, and the test holds them all. It doesn't catch "Followed REVIEW.md ..., except that it was not followed for the docs" or "only partly followed". Those are left to the second call.
 
 - [ ] **Step 1: Write the tests.** The second call answers `rules_followed: true` in each. One loop over a table of sentences, each with the answer it must give:
-  - 44 that must fail, each after a good first line `Followed REVIEW.md from the default branch at <c>.`, such as `REVIEW.md at <c> was not read.`, `I read REVIEW.md at <c> but did not follow it.` and `REVIEW.md at <c> was **not** read.`
-  - 37 that must pass, each as the report's only line, such as `Followed REVIEW.md from the default branch at <c> (folder REVIEW.md files were not read).`, `Followed REVIEW.md from the default branch at <c>, not the copy in the working tree.` and `Followed REVIEW.md from the default branch at <c>, but I could not read the workflow logs.`
-- [ ] **Step 2: Run** `review/tests/run-review.sh`. Expected: the 44 fail, the 37 pass.
+  - 50 that must fail, each after a good first line `Followed REVIEW.md from the default branch at <c>.`, such as `REVIEW.md at <c> was not read.`, `I read REVIEW.md at <c> but did not follow it.` and `REVIEW.md at <c> was **not** read.`
+  - 42 that must pass, each as the report's only line, such as `Followed REVIEW.md from the default branch at <c> (folder REVIEW.md files were not read).`, `Followed REVIEW.md from the default branch at <c>, not the copy in the working tree.` and `Followed REVIEW.md from the default branch at <c>, but I could not read the workflow logs.`
+- [ ] **Step 2: Run** `review/tests/run-review.sh`. Expected: the 50 fail, the 42 pass.
 - [ ] **Step 3: Implement,** and add the fifth condition to the comment above the block.
 - [ ] **Step 4: Run** `review/tests/run-review.sh`. Expected: all pass.
 - [ ] **Step 5: Commit** `fix(review): fail a report with a sentence that says the rules went unread`
@@ -306,9 +306,10 @@ It is true when any of these holds, with `$rec` for `$f.record`:
   - "a review of the same commit keeps a listed finding listed": `facts.head` and `result.read_head` `"h1"`, `result.compared` null, `open`, `line` 9, `changed` null → `listed`, line 9. The same with category `security` → `open`. A new finding in the same run → `open`.
   - "a settle run leaves a listed finding alone": `same_files`, a reply on f1 which is `open`, f2 `listed`, the list says f2 `fixed` → f2 `listed`.
   - "a sign-off leaves a listed finding alone": `signoff` and `signed_here` true → `listed`, `signoff.covers` `[]`, verdict `pass`.
+  - "a finding the list leaves out keeps its reply unread": a settle run where f2 is `open` and answered, and f1 is `overridden` in the record, has a reply newer than its `seen`, and reopens because the gate dropped the sign-off. The list names f2 only → f1 `open`, its `seen` as it was, and the next run's plan is `settle`. Today `settle` moves `seen` past a reply that no call has read, and the author has to write it again.
   - "a listed finding counts no round": record `rounds` 2, one `listed` finding, a clean list → verdict `pass`, `rounds` 0, no label.
 - [ ] **Step 3: Run** `review/tests/run-review.sh`. Expected: the new cases fail. The cases that were there before pass.
-- [ ] **Step 4: Implement.** Read `blocks` against the record as it was before the run, since `apply_list` replaces the notes. When a listed finding starts to block, it takes the item's line and category.
+- [ ] **Step 4: Implement.** Read `blocks` against the record as it was before the run, since `apply_list` replaces the notes. When a listed finding starts to block, it takes the item's line and category. In `settle`, move `seen` and set `author_reason` only when the list has an item for the finding.
 - [ ] **Step 5: Run** `review/tests/run-review.sh` and `review/tests/run-review-flow.sh`. Expected: all pass.
 - [ ] **Step 6: Commit** `feat(review): list a late finding on untouched code instead of blocking on it`
 
