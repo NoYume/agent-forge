@@ -477,21 +477,26 @@ case $cmd in
     # copy or other rules does not. "Followed REVIEW.md ...", a passive opening ("REVIEW.md at
     # <commit> was followed") and one after a short label ("Rules: followed ...") all count. So
     # "Followed ..., except that it was not followed for the docs" is left to the second call. The
-    # check must print false, so a jq that fails does not pass.
+    # check must print false, so a jq that fails does not pass. When one fails on a commit that has a
+    # REVIEW.md, this step's log names the first that did, and quotes nothing.
     report_ok=false
-    if [[ $status == ok && $plan == review && -f $R/rules.json && -f $R/review.log ]]; then
+    if [[ $status == ok && $plan == review && -f $R/rules.json ]]; then
       sha=$(jq -r '.sha' "$R/rules.json")
-      if [[ $(jq -r '.has_rules' "$R/rules.json") == true && $sha =~ ^[0-9a-f]{12,}$ ]] \
-         && jq -e -s --arg c "git show $sha:REVIEW.md" "$last_session"'
+      if [[ $(jq -r '.has_rules' "$R/rules.json") == true && $sha =~ ^[0-9a-f]{12,}$ ]]; then
+        why=
+        if ! jq -e -s --arg c "git show $sha:REVIEW.md" "$last_session"'
               | [.[] | select(.type == "assistant") | .message.content | arrays | .[]
                  | select(.type == "tool_use" and .name == "Bash" and .input.command == $c) | .id] as $ids
               | any(.[] | select(.type == "user") | .message.content | arrays | .[];
                     .type == "tool_result" and (.tool_use_id as $t | any($ids[]; . == $t)) and .is_error != true)' \
-              "$R/review.log" >/dev/null 2>&1 \
-         && jq -e -n --rawfile r "$R/report.txt" --arg s "${sha:0:12}" \
-              'any($r | split("\n")[]; contains("REVIEW.md") and contains($s))' >/dev/null 2>&1 \
-         && jq -e '.rules_followed == true' "$R/list.json" >/dev/null 2>&1 \
-         && [[ $(jq -n --rawfile r "$R/report.txt" --arg s "${sha:0:12}" \
+              "$R/review.log" >/dev/null 2>&1; then
+          why='the log shows no successful read of REVIEW.md at its commit'
+        elif ! jq -e -n --rawfile r "$R/report.txt" --arg s "${sha:0:12}" \
+              'any($r | split("\n")[]; contains("REVIEW.md") and contains($s))' >/dev/null 2>&1; then
+          why='the report does not name REVIEW.md beside its commit'
+        elif ! jq -e '.rules_followed == true' "$R/list.json" >/dev/null 2>&1; then
+          why='the second call did not say that the rules were followed'
+        elif [[ $(jq -n --rawfile r "$R/report.txt" --arg s "${sha:0:12}" \
               '# What may stand between the file and the commit or the verb: no "no", and no change of subject.
               def gap: "(?: \\([^()]*\\))?(?:(?!\\b(?:not|never|cannot|because|since|as (?!of )|so|instead|rather|one|but|working|PR)\\b|n[\u0027\u2019]t)(?:[^,;\u2014]|,(?= (?:commit )?`?\($s))))*";
               # A sentence that opens by saying the rules were followed is taken at its word.
@@ -504,8 +509,12 @@ case $cmd in
                   | gsub("[*_]+"; "") | gsub("[ \t]{2,}|\t"; " ")
                   # Cut at the end of a sentence, and before a mention of folder files.
                   | splits("[.!?](?: |$)|(?:[,;:]| ?[(\u2013\u2014-]) ?(?=(?:[a-z]+ ){0,2}folder)"; "i");
-                  contains("REVIEW.md") and contains($s) and (affirms | not) and says_no)' 2>/dev/null) == false ]]; then
-        report_ok=true
+                  contains("REVIEW.md") and contains($s) and (affirms | not) and says_no)' 2>/dev/null) != false ]]; then
+          why='a sentence of the report says that REVIEW.md was not read or followed'
+        else
+          report_ok=true
+        fi
+        [[ -z $why ]] || echo "review-read: the rules check failed: $why" >&2
       fi
     fi
 

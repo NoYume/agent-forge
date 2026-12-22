@@ -720,6 +720,29 @@ n=$((n + 1)); (( rc == 0 )) || bad "read: a first try that needs no retry: exit 
 c=$(rcase); prep "$c"; R=$c/review; rrun "$c" STUB_CLAUDE=iserror,norules -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
 rok "only the last session's read of the rules counts" jq -e '.report_ok == false' "$R/result.json"
 
+# A review that fails on REVIEW.md names the first condition that failed in the result step's log. The
+# line is all that step prints, so it quotes nothing.
+why() { rok "$1" test "$(cat "$c/err")" = "${2:+review-read: the rules check failed: $2}"; }
+ran() { rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success; }
+c=$(rcase); prep "$c"; R=$c/review; ran
+why "a good run names no failed condition" ''
+c=$(rcase); prep "$c"; R=$c/review; rrun "$c" STUB_CLAUDE=norules -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
+why "no read of the rules in the log is named" 'the log shows no successful read of REVIEW.md at its commit'
+c=$(rcase); prep "$c"; R=$c/review; ran; rm "$R/review.log"; rrun "$c" -- result success success
+why "a missing log is named as no read" 'the log shows no successful read of REVIEW.md at its commit'
+c=$(rcase); prep "$c"; R=$c/review; printf 'Followed REVIEW.md.\n' > "$c/report.txt"; ran
+why "a report without the commit is named" 'the report does not name REVIEW.md beside its commit'
+c=$(rcase); prep "$c"; R=$c/review; echo '{"findings": [], "not_checked": "", "rules_followed": false}' > "$c/list.json"; ran
+why "a list that does not say followed is named" 'the second call did not say that the rules were followed'
+c=$(rcase); prep "$c"; R=$c/review
+printf 'Followed REVIEW.md from the default branch at %s.\nREVIEW.md at %s was not read for the docs.\n' "$(cut -c1-12 "$c/rules-sha")" "$(cut -c1-12 "$c/rules-sha")" > "$c/report.txt"; ran
+why "a sentence that says no is named" 'a sentence of the report says that REVIEW.md was not read or followed'
+rnot "the line does not quote the sentence" grep -q -F 'for the docs' "$c/err"
+rrun "$c" -- shape settle; rrun "$c" -- result skipped success
+why "a settle run names no failed condition" ''
+c=$(rcase); prep "$c"; R=$c/review; jq -c '.has_rules = false' "$R/rules.json" > "$c/rules.json" && cp "$c/rules.json" "$R/rules.json"; ran
+why "a commit with no REVIEW.md names no failed condition" ''
+
 # A new finding's line is checked against its file in pr/tree. The fixture has a 5-line src/ok.sh
 # whose line 5 is line 87 of the diff file, as on scratch PR 13, where the reviewer gave 87.
 c=$(rcase); t=$c/src/o-r-abc123/src
