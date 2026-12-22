@@ -434,7 +434,7 @@ rrc "no folder stops it" "$c" 2
 # A record with an open finding, a closed one, and replies: what the second call settles. The record's
 # review read commit 1a57ed. Its src/app.ts differs from the head's, and so does its src/a.ts, which
 # the PR does not change. Only the head has src/new.ts and public/logo.png, and only 1a57ed has
-# src/old.png, which the PR no longer changes.
+# src/old.png, which the PR no longer changes, and src/old.ts, which the PR renames to src/new.ts.
 with_record() { # with_record <case> [the record's reviewed head]
   local h=$1/src/o-r-abc123 l=$1/src/o-r-1a57ed
   mkdir -p "$h/public" "$l/src" "$l/.claude"
@@ -442,6 +442,7 @@ with_record() { # with_record <case> [the record's reviewed head]
   printf '%s\n' one 'two, reviewed' > "$l/src/app.ts"
   echo 'export const b = 1' > "$h/src/new.ts"
   echo 'export const a = 0' > "$l/src/a.ts"
+  echo 'export const b = 0' > "$l/src/old.ts"
   printf 'a\0c\n' > "$h/public/logo.png"
   printf 'a\0b\n' > "$l/src/old.png"
   echo '{}' > "$l/.claude/settings.json"
@@ -477,7 +478,7 @@ rok "the model is not given it" test "$(ls "$R/pr" | sort | tr '\n' ' ')" = 'bas
 rok "the push's diff has the PR's files" test "$(grep -cxF -e 'diff --git a/src/app.ts b/src/app.ts' -e '--- a/src/app.ts' -e '+++ b/src/app.ts' \
   -e '-two, reviewed' -e '+two, pushed' "$R/push.diff")" = 5
 rok "a file only one commit has is compared with /dev/null" test "$(grep -aE '^(diff|---|\+\+\+) ' "$R/push.diff" | tr '\n' '|')" = \
-  'diff --git a/public/logo.png b/public/logo.png|diff --git a/src/app.ts b/src/app.ts|--- a/src/app.ts|+++ b/src/app.ts|diff --git a/src/new.ts b/src/new.ts|--- /dev/null|+++ b/src/new.ts|diff --git a/src/old.png b/src/old.png|'
+  'diff --git a/public/logo.png b/public/logo.png|diff --git a/src/app.ts b/src/app.ts|--- a/src/app.ts|+++ b/src/app.ts|diff --git a/src/new.ts b/src/new.ts|--- /dev/null|+++ b/src/new.ts|diff --git a/src/old.png b/src/old.png|diff --git a/src/old.ts b/src/old.ts|--- a/src/old.ts|+++ /dev/null|'
 rok "a binary file that only the last commit has is named, not shown" grep -aqx 'Binary files a/src/old.png and /dev/null differ' "$R/push.diff"
 rok "a file the PR does not change is not in the push's diff" test -s "$R/push.diff" -a "$(grep -c 'src/a\.ts' "$R/push.diff")" = 0 \
   -a "$(cat "$R/last/src/a.ts" 2>/dev/null)" != "$(cat "$R/pr/tree/src/a.ts")"
@@ -551,12 +552,16 @@ compared "a file the push brought back"
 
 # A file the push took back to the base's content, or deleted, is no longer one of the PR's files. The
 # record's files still name it.
-# back <status>: the record's review had src/back.ts in the PR's files with that status. The PR no
-# longer does.
-back() { rerecord "$c" ".reviewed.files[\"src/back.ts\"] = \"a1 $1 -\""; }
-# The PR had added the file, so the base has none, and a head without it has really lost it.
+# back <status> [old name]: the record's review had src/back.ts in the PR's files with that status.
+# The PR no longer does.
+back() { rerecord "$c" ".reviewed.files[\"src/back.ts\"] = \"a1 $1 ${2:--}\""; }
+# The PR had added the file, so the base has none, and a head without it has really lost it. A file the
+# PR had renamed or copied came from src/was.ts, which the head has as the base does.
 for st in added renamed copied; do
-  c=$(rcase); holds o-r-1a57ed src/back.ts reviewed; with_record "$c"; back "$st"; prep "$c"; R=$c/review
+  c=$(rcase); holds o-r-1a57ed src/back.ts reviewed; from=-
+  [[ $st == added ]] || { from=src/was.ts; holds o-r-abc123 src/was.ts was; }
+  [[ $st != copied ]] || holds o-r-1a57ed src/was.ts was
+  with_record "$c"; back "$st" "$from"; prep "$c"; R=$c/review
   rok "a file the PR had $st and the push deleted is in the push's diff" test "$(part src/back.ts)" = \
     'diff --git a/src/back.ts b/src/back.ts|--- a/src/back.ts|+++ /dev/null|@@ -1 +0,0 @@|-reviewed|'
 done
@@ -572,9 +577,46 @@ done
 c=$(rcase); with_record "$c"; back removed; prep "$c"; R=$c/review
 uncompared "a restored file, removed before, that neither archive has"
 c=$(rcase); with_record "$c"; rerecord "$c" 'del(.reviewed.files)'; prep "$c"; R=$c/review
-compared "a record with no list of files"
-rok "a record with no list of files leaves the PR's files alone to compare" test "$(grep -a '^diff --git ' "$R/push.diff" | tr '\n' '|')" = \
-  'diff --git a/public/logo.png b/public/logo.png|diff --git a/src/app.ts b/src/app.ts|diff --git a/src/new.ts b/src/new.ts|'
+uncompared "a record with no list of files"
+
+# A file the push deletes, which the PR had not touched before, is in the PR's files alone.
+c=$(rcase); holds o-r-1a57ed src/gone.ts; with_record "$c"; listed_as src/gone.ts removed; prep "$c"; R=$c/review
+rok "a file the push deleted is shown" test "$(part src/gone.ts)" = 'diff --git a/src/gone.ts b/src/gone.ts|--- a/src/gone.ts|+++ /dev/null|@@ -1 +0,0 @@|-x|'
+c=$(rcase); with_record "$c"; listed_as src/gone.ts removed; prep "$c"; R=$c/review
+uncompared "a deleted file that the last commit's archive leaves out"
+
+# A rename counts as two paths. renamed_as <new name> <old name> adds one to the PR's files.
+renamed_as() {
+  jq --arg p "$1" --arg o "$2" '. + [(.[0] | .filename = $p | .status = "renamed" | .previous_filename = $o)]' "$c/files.json" > "$c/files2.json" &&
+    mv "$c/files2.json" "$c/files.json"
+}
+deleted() { printf 'diff --git a/%s b/%s|--- a/%s|+++ /dev/null|@@ -1 +0,0 @@|-%s|' "$1" "$1" "$1" "$2"; }
+added() { printf 'diff --git a/%s b/%s|--- /dev/null|+++ b/%s|@@ -0,0 +1 @@|+%s|' "$1" "$1" "$1" "$2"; }
+# The old name holds spaces.
+was='src/a  old name.ts'
+for before in '' modified; do
+  c=$(rcase); holds o-r-1a57ed "$was" first; holds o-r-abc123 src/b-new.ts second; with_record "$c"; renamed_as src/b-new.ts "$was"
+  [[ -z $before ]] || rerecord "$c" ".reviewed.files[\"$was\"] = \"a1 $before -\""
+  prep "$c"; R=$c/review
+  rok "a file the push renamed${before:+, $before before,} is shown as deleted under its old name" test "$(part "$was")" = "$(deleted "$was" first)"
+  rok "a file the push renamed${before:+, $before before,} is shown as added under its new name" test "$(part src/b-new.ts)" = "$(added src/b-new.ts second)"
+done
+c=$(rcase); holds o-r-abc123 src/b-new.ts second; with_record "$c"; renamed_as src/b-new.ts "$was"; prep "$c"; R=$c/review
+uncompared "a renamed file whose old name the last commit's archive leaves out"
+undone() { rerecord "$c" ".reviewed.files[\"src/b-new.ts\"] = \"a1 renamed $was\""; }
+c=$(rcase); holds o-r-1a57ed src/b-new.ts second; holds o-r-abc123 "$was" first; with_record "$c"; undone; prep "$c"; R=$c/review
+rok "a rename the push undid shows the old name coming back" test "$(part "$was")" = "$(added "$was" first)"
+rok "a rename the push undid shows the new name going" test "$(part src/b-new.ts)" = "$(deleted src/b-new.ts second)"
+c=$(rcase); holds o-r-1a57ed src/b-new.ts second; with_record "$c"; undone; prep "$c"; R=$c/review
+uncompared "an undone rename whose old name the head's archive leaves out"
+c=$(rcase); with_record "$c"; renamed_as src/b-new.ts "$was"; rerecord "$c" ".reviewed.files[\"src/b-new.ts\"] = \"b1 renamed $was\""; prep "$c"; R=$c/review
+compared "a rename that both lists have"
+rok "a rename that both lists have is not shown" test "$(grep -a -c -e 'b-new' -e 'old name' "$R/push.diff")" = 0
+
+# The content is the same and the fingerprints differ.
+c=$(rcase); holds o-r-1a57ed src/run.sh; holds o-r-abc123 src/run.sh; with_record "$c"
+listed_as src/run.sh modified '.reviewed.files["src/run.sh"] = "b1 modified:100755 -"'; prep "$c"; R=$c/review
+rok "a mode change is said" test "$(part src/run.sh)" = "diff --git a/src/run.sh b/src/run.sh|The content is the same. The file's mode or status changed.|"
 
 # A path that could leave the folder, or holds a control character, ends the comparison. Each is listed
 # as removed, so that nothing but the path's form ends it.

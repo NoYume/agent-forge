@@ -28,8 +28,9 @@
 #                   the files of the commit the last review read, that commit, and the diff from last/
 #                   to pr/tree/, where a binary file is named and not shown. It compares the files the
 #                   push changed: those the PR changes now or changed at that commit, without the ones
-#                   the two lists show alike. All three or none: there are none on a first review,
-#                   when the head is that commit, when it can't be read, or when a file the push
+#                   the two lists show alike. A renamed file counts under both its names. All three or
+#                   none: there are none on a first review, when the head is that commit, when it can't
+#                   be read, when the record doesn't list that commit's files, or when a file the push
 #                   changed can't be compared, because an archive leaves it out or its path is unsafe.
 #   head, rules.json, raw.diff, plan
 #                   the head that was read, the commit the rules come from, the diff alone, and the
@@ -225,18 +226,29 @@ case $cmd in
       local line p a b la lb rc nul
       mkdir "$R/last" || { why="can't make the folder last/"; return 1; }
       get "$R/last" "$1" || return 1
-      # One line for each path the push changed: x for an unsafe one, else whether last/ must have the
-      # file, whether pr/tree/ must, and the path. A fingerprint's second word is the file's status. A
-      # path only the record has is back to the base's content, and the base has that file unless the
-      # PR had added, renamed or copied it.
-      jq -r '(.record.reviewed.files // {}) as $old | .files as $new
-             | def status: split(" ")[1] | split(":")[0];
-               ($old + $new) | keys[] | . as $p | select($old[$p] != $new[$p])
+      # One line for each path the push changed: x when the two commits can't be compared, else whether
+      # last/ must have the file, whether pr/tree/ must, and the path. A fingerprint is "<sha> <status>
+      # <old name>". Each list says which files a commit has that the base doesn't, or lacks:
+      #   - A renamed file's old name counts as removed, unless the list already has that path.
+      #   - In a list: that commit has the file, unless the status is removed.
+      #   - In the record's list only: the head has the base's content, so it has the file unless the PR
+      #     had added, renamed or copied it.
+      #   - In the PR's list only: a removed file was in the last commit. Of any other, last/ need not
+      #     have it, and one it lacks is shown as added.
+      # A record with no list of files says nothing about that commit, so it can't be compared.
+      jq -r 'def status: split(" ")[1] | split(":")[0];
+             def with_old_names: . as $list
+               | ([$list[] | select(status == "renamed") | {key: (split(" ")[2:] | join(" ")), value: "- removed -"}] | from_entries) + $list;
+             if (.record.reviewed.files | type) != "object" then "x" else
+               (.record.reviewed.files | with_old_names) as $old | (.files | with_old_names) as $new
+               | ($old + $new) | keys[] | . as $p | select($old[$p] != $new[$p])
                | if test("[\u0000-\u001f\u007f]") or (split("/") | length == 0 or any(. == "" or . == "." or . == "..")) then "x"
-                 else ($old[$p] != null and ($old[$p] | status) != "removed") as $in_last
+                 else (if $old[$p] != null then ($old[$p] | status) != "removed"
+                       else ($new[$p] | status) == "removed" end) as $in_last
                       | (if $new[$p] != null then ($new[$p] | status) != "removed"
                          else $old[$p] | status | IN("added", "renamed", "copied") | not end) as $in_head
-                      | "\(if $in_last then 1 else 0 end)\(if $in_head then 1 else 0 end)\($p)" end' \
+                      | "\(if $in_last then 1 else 0 end)\(if $in_head then 1 else 0 end)\($p)" end
+             end' \
         "$R/facts.json" >"$R/last.paths" || { why="can't read the PR's paths"; return 1; }
       why="can't write push.diff"
       : >"$R/push.diff" || return 1
@@ -252,8 +264,11 @@ case $cmd in
         rc=0
         LC_ALL=C diff -a -u -L "$la" -L "$lb" "$a" "$b" >"$R/one.diff" 2>"$R/api.err" || rc=$?
         (( rc < 2 )) || { why="can't compare a file with the head's: $(head -n 1 "$R/api.err")"; return 1; }
-        # A file that only one commit has differs, even an empty one.
-        (( rc == 1 )) || [[ $a == /dev/null || $b == /dev/null ]] || continue
+        # The lists show the path differently, so it is written even with the same content in both: a
+        # script that lost its executable bit is a change no other line shows.
+        if (( rc == 0 )) && [[ $a != /dev/null && $b != /dev/null ]]; then
+          printf "The content is the same. The file's mode or status changed.\n" >"$R/one.diff" || return 1
+        fi
         # A diff that holds a NUL byte is a binary file's: one line stands for it, as in GitHub's diff,
         # so that a changed image does not fill the second call's input.
         LC_ALL=C tr -d '\000' <"$R/one.diff" >"$R/one.text" || return 1
