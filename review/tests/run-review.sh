@@ -474,13 +474,33 @@ rok "it is cleaned like the head" test -d "$R/last/src" -a -z "$(find "$R/last" 
 rok "the model is not given it" test "$(ls "$R/pr" | sort | tr '\n' ' ')" = 'base pr.diff tree '
 rok "the push's diff has the PR's files" test "$(grep -cxF -e 'diff --git a/src/app.ts b/src/app.ts' -e '--- a/src/app.ts' -e '+++ b/src/app.ts' \
   -e '-two, reviewed' -e '+two, pushed' "$R/push.diff")" = 5
-rok "a file only one commit has is compared with /dev/null, a binary one as text" test "$(grep -aE '^(diff|---|\+\+\+) ' "$R/push.diff" | tr '\n' '|')" = \
-  'diff --git a/public/logo.png b/public/logo.png|--- a/public/logo.png|+++ /dev/null|diff --git a/src/app.ts b/src/app.ts|--- a/src/app.ts|+++ b/src/app.ts|diff --git a/src/new.ts b/src/new.ts|--- /dev/null|+++ b/src/new.ts|'
+rok "a file only one commit has is compared with /dev/null" test "$(grep -aE '^(diff|---|\+\+\+) ' "$R/push.diff" | tr '\n' '|')" = \
+  'diff --git a/public/logo.png b/public/logo.png|diff --git a/src/app.ts b/src/app.ts|--- a/src/app.ts|+++ b/src/app.ts|diff --git a/src/new.ts b/src/new.ts|--- /dev/null|+++ b/src/new.ts|'
+rok "a binary file that only the last commit has is named, not shown" grep -aqx 'Binary files a/public/logo.png and /dev/null differ' "$R/push.diff"
 rok "a file the PR does not change is not in the push's diff" test -s "$R/push.diff" -a "$(grep -c 'src/a\.ts' "$R/push.diff")" = 0 \
   -a "$(cat "$R/last/src/a.ts" 2>/dev/null)" != "$(cat "$R/pr/tree/src/a.ts")"
 
 c=$(rcase); echo '* -diff' > "$c/src/o-r-abc123/.gitattributes"; with_record "$c"; prep "$c"; R=$c/review
 rok "a .gitattributes from the PR hides nothing" grep -qx '+two, pushed' "$R/push.diff"
+
+# A binary file is named in one line, as GitHub's diff does it. Here public/logo.png changes, and only
+# the head has new.bin. latin.txt holds bytes that are not UTF-8 and no NUL, so it is text.
+c=$(rcase); h=$c/src/o-r-abc123 l=$c/src/o-r-1a57ed; mkdir -p "$h/public" "$l"
+printf 'a\0c\n' > "$h/public/logo.png"
+printf '\0new\n' > "$h/new.bin"
+printf 'caf\351\nold \377\n' > "$l/latin.txt"
+printf 'caf\351\nnew \376\n' > "$h/latin.txt"
+with_record "$c"
+jq '. + [(.[0] | .filename = ("new.bin", "latin.txt"))]' "$c/files.json" > "$c/files2.json" && mv "$c/files2.json" "$c/files.json"
+prep "$c"; R=$c/review
+# part <path>: that file's lines in push.diff, each ended by "|".
+part() { LC_ALL=C awk -v h="diff --git a/$1 b/$1" '/^diff --git / { on = ($0 == h) } on' "$R/push.diff" | LC_ALL=C tr '\n' '|'; }
+rok "a changed binary file is named in one line" test "$(part public/logo.png)" = \
+  'diff --git a/public/logo.png b/public/logo.png|Binary files a/public/logo.png and b/public/logo.png differ|'
+rok "a binary file that only the head has is named in one line" test "$(part new.bin)" = 'diff --git a/new.bin b/new.bin|Binary files /dev/null and b/new.bin differ|'
+rok "the push's diff holds no NUL byte" bash -c 'test -s "$1" && LC_ALL=C tr -d "\000" <"$1" | cmp -s - "$1"' _ "$R/push.diff"
+rok "a text file that is not UTF-8 is shown line by line" test "$(part latin.txt)" = \
+  $'diff --git a/latin.txt b/latin.txt|--- a/latin.txt|+++ b/latin.txt|@@ -1,2 +1,2 @@| caf\351|-old \377|+new \376|'
 
 # Paths come from the PR. The odd but usable one, an empty file, is compared. Each unusable one is
 # skipped, though it would reach a file.
