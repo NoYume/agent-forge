@@ -84,8 +84,8 @@ id as "ref", its severity, category and path unchanged, and the reply "".
 - "state" is "fixed" when the code no longer has the problem, and "open" for anything else.
 - "line" is the line the new report gives when it makes the same finding again. Otherwise it is
   null. Do not list that finding as "new" as well.
-- "from_push" is answered as for a new finding when the report makes the finding again. Otherwise it
-  is null. "returns" is always null.
+- "from_push" and "returns" are answered as for a new finding when the report makes the finding
+  again. Otherwise both are null.
 
 "rules_followed": whether the report read and followed the root `REVIEW.md` of the repository.
 - true when the report says it read or followed that file, and no sentence says otherwise.
