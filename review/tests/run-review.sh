@@ -707,6 +707,9 @@ lpick "a broken character at a line's end keeps the tie rule" 25
 # Byte 4,000 is the second of the four bytes of the character after the x's.
 two 'The saved_of helper reads rows twice.' "saved_of rows $(printf 'x%.0s' $(seq 3984))$(printf '\360\237\230\200') tail"
 lpick "a line cut at 4,000 bytes inside a character is still matched" 40
+# The given line shares its words only after byte 4,000, so both counts are 0.
+two 'The saved_of helper reads rows twice.' "$(printf 'x%.0s' $(seq 4000)) saved_of rows"
+lpick "words past a line's first 4,000 bytes don't count" 25
 rok "choosing between two readings leaves no file behind" test -z "$(find "$R" -maxdepth 1 \( -name '*.tsv' -o -name 'line-texts' -o -name 'list.lines.json' \))"
 
 c=$(rcase); with_record "$c"; prep "$c"; R=$c/review; rrun "$c" -- shape settle
