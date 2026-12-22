@@ -38,5 +38,10 @@
     "number": 107,
     "title": "feat(setup): a change no review read",
     "headRefOid": "a107a107a107a107a107a107a107a107a107a107"
+  },
+  {
+    "number": 108,
+    "title": "feat(review): a change with late findings",
+    "headRefOid": "a108a108a108a108a108a108a108a108a108a108"
   }
 ]
