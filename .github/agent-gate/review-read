@@ -461,12 +461,12 @@ case $cmd in
     fi
 
     # The line of a new finding, also one that carries an id, or of a listed one the report repeats,
-    # must be a line of its file as the PR leaves it. The reviewer sometimes gives the line of the diff file it read (pr/pr.diff)
-    # instead. So a line has up to two readings: the number as given, when the file has it, and the
-    # source line the diff file shows at that number, when it is an added or unchanged line in the
-    # diff of the finding's own file. With two that differ, the line that shares more words with the
-    # finding's text wins, and a tie takes the diff file's. With no reading the line becomes null, and
-    # the finding is then posted on its file. A path is looked up inside pr/tree only: one that is
+    # must be a line of its file as the PR leaves it. The reviewer sometimes gives the line of the diff
+    # file it read (pr/pr.diff) instead. So a line has up to two readings: the number as given, when
+    # the file has it, and the source line the diff file shows at that number, when it is an added or
+    # unchanged line in the diff of the finding's own file. With two that differ, the line that shares
+    # more words with the finding's text wins, and a tie takes the diff file's. With no reading the
+    # line becomes null, and the finding is then posted on its file. A path is looked up inside pr/tree only: one that is
     # absolute, has an empty, "." or ".." part or a control character, or meets a symlink on the way,
     # gets no line. An open finding keeps the record's line, so the list's is left alone.
     #
@@ -488,14 +488,13 @@ case $cmd in
     [[ ! -s $R/last.sha ]] || compared=$(jq -Rs '.' "$R/last.sha")
 
     if [[ $status == ok ]]; then
-      # The items whose lines are judged.
-      # They are the new ones, those with a listed finding's id, and those that are new findings to
-      # the rules though they carry an id.
+      # The items whose lines are judged are the new ones, those with a listed finding's id, and those
+      # that are new findings to the rules though they carry an id.
       judged='include "common";
         def listed_id: .ref as $r | any($input[0].findings[]; .state == "listed" and .id == $r);
-        def judged: .ref == "new" or listed_id or new_despite_id($input[0].findings);'
+        def judged: .ref == "new" or listed_id or new_despite_id($input[0].findings; $list[0].findings);'
       # The index and path of each finding to check, one per line.
-      jq -r -L "$dir" --slurpfile input "$R/input.json" "$judged"'
+      jq -r -L "$dir" --slurpfile input "$R/input.json" --slurpfile list "$R/list.json" "$judged"'
              .findings | arrays | to_entries[] | select(.value | type == "object" and judged and (.line | type) == "number")
              | select(.value.path | type == "string" and (test("[\u0000-\u001f\u007f]") | not)
                       and (split("/") | length > 0 and all(. != "" and . != "." and . != "..")))
@@ -540,7 +539,7 @@ case $cmd in
           }' <"$R/pr/pr.diff" >"$R/diff-lines.tsv" || die "can't read the diff file's lines"
       fi
       # Each judged finding's index, its two readings (0 for one it lacks) and its file.
-      jq -r -L "$dir" --rawfile counts "$R/counts.tsv" --rawfile shown "$R/diff-lines.tsv" --slurpfile input "$R/input.json" "$judged"'
+      jq -r -L "$dir" --rawfile counts "$R/counts.tsv" --rawfile shown "$R/diff-lines.tsv" --slurpfile input "$R/input.json" --slurpfile list "$R/list.json" "$judged"'
         def rows: split("\n") | map(select(length > 0) | split("\t"));
         ($counts | rows | map({key: .[0], value: {n: (.[1] | tonumber), file: .[2]}}) | from_entries) as $count
         | ($shown | rows | map({key: .[0], value: {line: (.[1] | tonumber), path: .[2]}}) | from_entries) as $at
@@ -592,7 +591,7 @@ case $cmd in
         done <"$R/readings.tsv"
       fi
       jq -L "$dir" --rawfile readings "$R/readings.tsv" --rawfile texts "$R/line-texts" --rawfile changed "$R/changed.tsv" \
-        --slurpfile input "$R/input.json" "$judged"'
+        --slurpfile input "$R/input.json" --slurpfile list "$R/list.json" "$judged"'
         def words: ascii_downcase | [scan("[a-z0-9_./-]+") | gsub("^[._/-]+|[._/-]+$"; "") | select(length >= 4)] | unique;
         def shared($a; $b): ($a - ($a - $b)) | length;
         ($readings | split("\n") | map(select(length > 0) | split("\t")
