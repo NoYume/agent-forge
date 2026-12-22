@@ -885,6 +885,20 @@ c=$(rcase); big_diff "$c" 400000; prep "$c"; rrun "$c" -- shape settle
 rok "a large diff with no open finding is left out" test "$(grep -c 'diff --git' "$c/claude.in")" = 0 -a -n "$(grep 'The diff is too large to show here' "$c/claude.in")"
 c=$(rcase); with_record "$c"; big_diff "$c" 1000; prep "$c"; rrun "$c" -- shape settle
 rok "a small diff is given whole" test "$(grep -c -x '> diff --git a/src/big.ts b/src/big.ts' "$c/claude.in")" = 1
+# A review also shows the findings the owner signed off. When their files make the cut too long, the
+# cut keeps the files of the open ones alone.
+signed_off() { # signed_off <case>: with_record plus f3, signed off, in src/big.ts
+  with_record "$1"
+  a_run 20 completed "$bot" 'review verdict' "$(jq -c '.next_id = 4 | .findings += [.findings[0] + {id: "f3", path: "src/big.ts", state: "overridden", comment: 4713}]' "$1/rec.json")" | on_commit "$1" abc123
+}
+c=$(rcase); signed_off "$c"; big_diff "$c" 400000; prep "$c"; rrun "$c" -- review medium; rrun "$c" -- shape review
+rok "a signed-off finding's large file does not hide the open one's diff" test "$(grep -c -x '### f3' "$c/claude.in")" = 1 \
+  -a "$(grep -c -x '> diff --git a/src/app.ts b/src/app.ts' "$c/claude.in")" = 1 -a "$(grep -c -x '> diff --git a/src/big.ts b/src/big.ts' "$c/claude.in")" = 0
+c=$(rcase); signed_off "$c"; big_diff "$c" 1000
+{ printf 'diff --git a/src/huge.ts b/src/huge.ts\n--- a/src/huge.ts\n+++ b/src/huge.ts\n@@ -1 +1 @@\n+'; head -c 300000 /dev/zero | tr '\0' y; echo; } >> "$c/pr.diff"
+prep "$c"; rrun "$c" -- review medium; rrun "$c" -- shape review
+rok "a signed-off finding's file is shown when the cut fits" test "$(grep -c -x '> diff --git a/src/app.ts b/src/app.ts' "$c/claude.in")" = 1 \
+  -a "$(grep -c -x '> diff --git a/src/big.ts b/src/big.ts' "$c/claude.in")" = 1 -a "$(grep -c -x '> diff --git a/src/huge.ts b/src/huge.ts' "$c/claude.in")" = 0
 
 # No text the PR controls reaches a command line: a title and a branch that would run a command.
 c=$(rcase); jq '.title = "$(touch pwned)" | .head.ref = "$(touch pwned)" | .body = "Plain words."' "$c/pr.json" > "$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"

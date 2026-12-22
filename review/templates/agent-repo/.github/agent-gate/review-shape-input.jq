@@ -11,8 +11,9 @@
 # diff) comes after "> ", so no such line can pass for one of this file's headings. Prose lines go
 # through tidy. Diff lines keep their characters, apart from the ones that could end a line.
 # The description keeps its first 10,000 characters, a reply its first 2,000 and the report its first
-# 60,000. A diff over 200,000 characters is cut to the files that have an open finding, and left out
-# when that is still too long.
+# 60,000. A diff over 200,000 characters is cut to the files of the findings shown as open. When that
+# is still too long, it is cut to the files of the findings whose state is open, and left out when
+# that is too long as well.
 include "common";
 
 def lines: gsub("\r\n?"; "\n") | split("\n");
@@ -39,7 +40,8 @@ $input[0] as $in
 | def judged: .state == "open" or ($plan == "review" and .state == "overridden");
   [$in.findings[] | select(judged)] as $open
 | [$in.findings[] | select(judged | not)] as $closed
-| ($diff | shown([$open[].path])) as $d
+| ($diff | shown([$open[].path]) as $all
+   | if $all.note != "" and $all.text == "" then shown([$open[] | select(.state == "open") | .path]) else $all end) as $d
 | [ "## The pull request",
     "PR #\($in.pr) into \($in.base | span). The author's description:",
     ($in.description | if test("\\S") then cut(10000) | quoted else "(no description)" end),
