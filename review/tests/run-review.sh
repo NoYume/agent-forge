@@ -696,6 +696,17 @@ false|Following REVIEW.md from the default branch at $S, I skipped the generated
 false|Followed REVIEW.md (the root one) from the default branch at $S, but two images could not be opened.
 false|Followed `REVIEW.md` from the default branch at commit `$S`, and the PR's copy was not used.
 false|Followed the rules in REVIEW.md from origin/main at $S; vendored files were not read.
+true|REVIEW.md from the checkout was followed; the default branch's copy at $S was not used.
+true|REVIEW.md from the head commit was followed, and the one at $S was not read.
+true|Followed REVIEW.md from the checkout rather than the one at $S, which was not read.
+true|Followed REVIEW.md from the checkout, at $S the file could not be read.
+true|I could not find REVIEW.md at $S.
+true|REVIEW.md at $S was not found.
+false|Followed REVIEW.md (default branch, $S), but could not read one of the changed files.
+false|Followed REVIEW.md from the default branch, commit $S, but could not read one of the changed files.
+false|Followed REVIEW.md as of $S, but could not read one of the changed files.
+false|Followed REVIEW.md from the default branch at $S, but did not find a test for the new path.
+false|Followed REVIEW.md from the default branch at $S and could not find a caller of the old function.
 EOF
 rok "the schema requires rules_followed" jq -e '(.required | index("rules_followed")) != null and .properties.rules_followed.type == ["boolean", "null"]' "$gatedir/review-shape-schema.json"
 rok "the prompt asks about the root REVIEW.md" grep -q -F 'the root `REVIEW.md`' "$gatedir/review-shape-prompt.md"
