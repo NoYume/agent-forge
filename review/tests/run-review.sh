@@ -431,9 +431,22 @@ rrc "a folder name with a space stops it" "$c" 2
 c=$(rcase); rrun "$c" REVIEW_DIR= -- prepare o/r 7 abc123 "$bot"
 rrc "no folder stops it" "$c" 2
 
-# A record with an open finding, a closed one, and replies: what the second call settles.
-with_record() { # with_record <case>
-  record 7 | jq -c '.reviewed.files = {"src/app.ts": "b0 modified -"} | .next_id = 3 | .verdict = "fail" | .cause = "open-findings"
+# A record with an open finding, a closed one, and replies: what the second call settles. The record's
+# review read commit 1a57ed. Its src/app.ts differs from the head's, and so does its src/a.ts, which
+# the PR does not change. Only the head has src/new.ts, and only 1a57ed has public/logo.png.
+with_record() { # with_record <case> [the record's reviewed head]
+  local h=$1/src/o-r-abc123 l=$1/src/o-r-1a57ed
+  mkdir -p "$l/src" "$l/public" "$l/.claude"
+  printf '%s\n' one 'two, pushed' > "$h/src/app.ts"
+  printf '%s\n' one 'two, reviewed' > "$l/src/app.ts"
+  echo 'export const b = 1' > "$h/src/new.ts"
+  echo 'export const a = 0' > "$l/src/a.ts"
+  printf 'a\0b\n' > "$l/public/logo.png"
+  echo '{}' > "$l/.claude/settings.json"
+  ln -s /etc/hostname "$l/link"
+  tar -czf "$1/tarball.abc123" -C "$1/src" o-r-abc123
+  tar -czf "$1/tarball.1a57ed" -C "$1/src" o-r-1a57ed
+  record 7 | jq -c --arg last "${2:-1a57ed}" '.reviewed.head = $last | .reviewed.files = {"src/app.ts": "b0 modified -"} | .next_id = 3 | .verdict = "fail" | .cause = "open-findings"
     | .findings = [{id: "f1", severity: "important", category: "other", path: "src/app.ts", line: 3, text: "The loop skips the last item.", state: "open",
                     rounds: 1, comment: 4711, seen: 4800, held: false, author_reason: "It is intended.", reviewer_reason: "The caller needs every item."},
                    {id: "f2", severity: "important", category: "security", path: "src/new.ts", line: 9, text: "The token is logged.", state: "fixed",
@@ -452,6 +465,60 @@ rok "the input holds the findings and their replies" jq -e '
   and (.findings[0] | .state == "open" and .path == "src/app.ts" and .line == 3 and .rounds == 1 and .reviewer_reason == "The caller needs every item."
        and (.replies | map([.id, .new])) == [[4800, false], [4850, true]])
   and (.findings[1] | .state == "fixed" and .replies == [])' "$R/input.json"
+
+# The last reviewed commit, and what changed between it and the head. All three files or none.
+none_of_three() { [[ -f $R/head && ! -e $R/last && ! -e $R/last.sha && ! -e $R/push.diff && ! -e $R/last.tgz ]]; }
+tarballs() { grep -c '^GET repos/o/r/tarball/' "$c/log"; }
+rok "the last reviewed commit is fetched" test "$(cat "$R/last/src/app.ts" 2>/dev/null)" = $'one\ntwo, reviewed' -a "$(cat "$R/last.sha" 2>/dev/null)" = 1a57ed
+rok "it is cleaned like the head" test -d "$R/last/src" -a -z "$(find "$R/last" -type l -o -name .claude 2>/dev/null)"
+rok "the model is not given it" test "$(ls "$R/pr" | sort | tr '\n' ' ')" = 'base pr.diff tree '
+rok "the push's diff has the PR's files" test "$(grep -cxF -e 'diff --git a/src/app.ts b/src/app.ts' -e '--- a/src/app.ts' -e '+++ b/src/app.ts' \
+  -e '-two, reviewed' -e '+two, pushed' "$R/push.diff")" = 5
+rok "a file only one commit has is compared with /dev/null, a binary one as text" test "$(grep -aE '^(diff|---|\+\+\+) ' "$R/push.diff" | tr '\n' '|')" = \
+  'diff --git a/public/logo.png b/public/logo.png|--- a/public/logo.png|+++ /dev/null|diff --git a/src/app.ts b/src/app.ts|--- a/src/app.ts|+++ b/src/app.ts|diff --git a/src/new.ts b/src/new.ts|--- /dev/null|+++ b/src/new.ts|'
+rok "a file the PR does not change is not in the push's diff" test -s "$R/push.diff" -a "$(grep -c 'src/a\.ts' "$R/push.diff")" = 0 \
+  -a "$(cat "$R/last/src/a.ts" 2>/dev/null)" != "$(cat "$R/pr/tree/src/a.ts")"
+
+c=$(rcase); echo '* -diff' > "$c/src/o-r-abc123/.gitattributes"; with_record "$c"; prep "$c"; R=$c/review
+rok "a .gitattributes from the PR hides nothing" grep -qx '+two, pushed' "$R/push.diff"
+
+# Paths come from the PR. The odd but usable one, an empty file, is compared. Each unusable one is
+# skipped, though it would reach a file.
+c=$(rcase); odd='-n a "b" $(c).ts'; : > "$c/src/o-r-abc123/$odd"; with_record "$c"
+jq --arg odd "$odd" '. + [(.[0] | .filename = ($odd, "src/./app.ts", "src//app.ts", "/src/app.ts", "../raw.diff", "src/app.ts\nsrc/new.ts", "src/\tapp.ts"))]' \
+  "$c/files.json" > "$c/files2.json" && mv "$c/files2.json" "$c/files.json"
+prep "$c"; R=$c/review
+rok "a path with spaces, quotes and a leading dash is compared" grep -qxF -- "diff --git a/$odd b/$odd" "$R/push.diff"
+rok "a path that is not usable is skipped" test "$(grep -a '^diff --git ' "$R/push.diff" | tr '\n' '|')" = \
+  "diff --git a/$odd b/$odd|diff --git a/public/logo.png b/public/logo.png|diff --git a/src/app.ts b/src/app.ts|diff --git a/src/new.ts b/src/new.ts|"
+
+c=$(rcase); with_record "$c"; rm "$c/tarball.1a57ed"; prep "$c"; R=$c/review
+rrc "a last commit GitHub no longer has stops nothing" "$c" 0
+rok "a last commit GitHub no longer has leaves none of the three" none_of_three
+rok "a last commit GitHub no longer has is said" grep -q "^review-read: can't read the last reviewed commit 1a57ed" "$c/err"
+c=$(rcase); with_record "$c"; echo 'not an archive' > "$c/tarball.1a57ed"; prep "$c"; R=$c/review
+rrc "an archive of the last commit that can't be unpacked stops nothing" "$c" 0
+rok "it leaves none of the three" none_of_three
+rok "it is said" grep -q "^review-read: can't read the last reviewed commit 1a57ed.*unpack" "$c/err"
+# A diff that fails on the second file, after the first one is written.
+c=$(rcase); with_record "$c"; mkdir "$c/bin"
+printf '#!/bin/sh\ncase "$*" in *src/app.ts*) exit 2 ;; esac\nexec %s "$@"\n' "$(command -v diff)" > "$c/bin/diff"; chmod +x "$c/bin/diff"
+rrun "$c" PATH="$c/bin:$here/review-cases/bin:$PATH" -- prepare o/r 7 abc123 "$bot"; R=$c/review
+rrc "a diff that fails stops nothing" "$c" 0
+rok "a diff that fails leaves none of the three" none_of_three
+rok "a diff that fails is said" grep -q "^review-read: can't read the last reviewed commit 1a57ed.*compare" "$c/err"
+
+c=$(rcase); with_record "$c" ../x; prep "$c"; R=$c/review
+rrc "a last commit that is not a commit id stops nothing" "$c" 0
+rok "a last commit that is not a commit id is not fetched" test "$(tarballs)" = 2
+rok "a last commit that is not a commit id leaves none of the three" none_of_three
+rok "a last commit that is not a commit id is said" grep -q "^review-read: can't read the last reviewed commit" "$c/err"
+c=$(rcase); prep "$c"; R=$c/review
+rok "a first review fetches no other commit" test "$(tarballs)" = 2
+rok "a first review makes none of the three" none_of_three
+c=$(rcase); with_record "$c" abc123; prep "$c"; R=$c/review
+rok "a review of the same commit fetches no other commit" test "$(tarballs)" = 2
+rok "a review of the same commit makes none of the three" none_of_three
 
 # review
 c=$(rcase); prep "$c"; R=$c/review

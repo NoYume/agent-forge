@@ -24,6 +24,10 @@
 #                   the review's settings, its hook and the CLI. They sit outside pr/, so nothing
 #                   the model can read or the PR can ship replaces them.
 #   input.json      the description, the record's findings and the replies in their threads
+#   last/, last.sha, push.diff
+#                   the files of the commit the last review read, that commit, and the diff from last/
+#                   to pr/tree/ of the files the PR changes. All three or none: there are none on a
+#                   first review, when the head is that commit, or when it can't be read.
 #   head, rules.json, raw.diff, plan
 #                   the head that was read, the commit the rules come from, the diff alone, and the
 #                   plan the second call ran for
@@ -32,11 +36,12 @@
 #   review.timeout, shape.timeout          written when a step outlives its limit
 #   result.json
 #
-# prepare fetches both commits as archives through the API, so pr/ has no git objects, credentials or
-# submodules. It deletes every symlink and every folder named .claude: Claude Code loads skills and
-# settings from a folder it is given, and a skill in a PR once replaced the review. It runs from the
-# default branch's checkout, where origin/HEAD names the commit REVIEW.md is read from.
-# No text the PR controls is put on a command line. Its description and replies travel in files.
+# prepare fetches the commits as archives through the API, so no folder has git objects, credentials
+# or submodules. From each it deletes every symlink and every folder named .claude: Claude Code loads
+# skills and settings from a folder it is given, and a skill in a PR once replaced the review. It runs
+# from the default branch's checkout, where origin/HEAD names the commit REVIEW.md is read from.
+# No text the PR controls is put on a command line, except its files' paths, each with a folder in
+# front. Its description and replies travel in files.
 #
 # review runs from that checkout, with the tools Read, Grep, Glob and Bash, no allow rule, and the
 # hook that admits one Bash command. shape runs in an empty folder with the flags classify --args
@@ -186,18 +191,63 @@ case $cmd in
     base_sha=$(jq -er '.base.sha | select(type == "string" and test("^[0-9a-f]+$"))' "$R/pr.json") || die "PR #$pr has no base commit"
     base=$(jq -er '.base.ref | select(type == "string" and test("^[A-Za-z0-9._/-]+$"))' "$R/pr.json") || die "PR #$pr's base branch has a name I can't use"
 
-    # Each commit as an archive, unpacked with no owners and no modes taken from it.
-    fetch() { # fetch <folder> <sha>
-      api "$R/$1.tgz" "the archive of $2" "repos/$repo/tarball/$2"
-      tar -xzf "$R/$1.tgz" -C "$R/pr/$1" --strip-components 1 --no-same-owner --no-same-permissions 2>"$R/api.err" \
-        || die "can't unpack the archive of $2: $(head -n 1 "$R/api.err")"
-      rm -f "$R/$1.tgz"
-      find "$R/pr/$1" -type l -exec rm -f {} +
-      find "$R/pr/$1" -depth -type d -name .claude -exec rm -rf {} +
-      [[ -z $(find "$R/pr/$1" -type l -o -name .claude | head -n 1) ]] || die "a symlink or a .claude folder is left in $1/"
+    # Each commit as an archive, unpacked with no owners and no modes taken from it. get and
+    # last_commit are called before "||", where set -e and the ERR trap are off, so they check each
+    # command and return 1 with the reason in $why.
+    get() { # get <folder> <sha>
+      local into=$1 sha=$2 left
+      gh api "repos/$repo/tarball/$sha" >"$into.tgz" 2>"$R/api.err" \
+        || { why="can't read the archive of $sha: $(head -n 1 "$R/api.err")"; return 1; }
+      tar -xzf "$into.tgz" -C "$into" --strip-components 1 --no-same-owner --no-same-permissions 2>"$R/api.err" \
+        || { why="can't unpack the archive of $sha: $(head -n 1 "$R/api.err")"; return 1; }
+      rm -f "$into.tgz"
+      why="a symlink or a .claude folder is left in ${into##*/}/"
+      find "$into" -type l -exec rm -f {} + || return 1
+      find "$into" -depth -type d -name .claude -exec rm -rf {} + || return 1
+      left=$(find "$into" -type l -o -name .claude) || return 1
+      [[ -z $left ]] || return 1
     }
+    fetch() { get "$R/pr/$1" "$2" || die "$why"; } # fetch <tree|base> <sha>: one the run can't do without
     fetch tree "$head_sha"
     fetch base "$base_sha"
+
+    # The commit the last review read, so that a later step can tell what the author's last push
+    # changed. push.diff comes from diff, not git diff, which a .gitattributes from the PR can change.
+    # The paths are the PR's. One that could leave the folder or holds a control character is skipped.
+    last_commit() { # last_commit <sha>
+      local p a b la lb rc
+      mkdir "$R/last" || { why="can't make the folder last/"; return 1; }
+      get "$R/last" "$1" || return 1
+      jq -r '.files | keys[] | select((test("[\u0000-\u001f\u007f]") | not) and (split("/") | length > 0 and all(. != "" and . != "." and . != "..")))' \
+        "$R/facts.json" >"$R/last.paths" || { why="can't read the PR's paths"; return 1; }
+      why="can't write push.diff"
+      : >"$R/push.diff" || return 1
+      while IFS= read -r p; do
+        a=$R/last/$p b=$R/pr/tree/$p la=a/$p lb=b/$p
+        [[ -f $a || -f $b ]] || continue
+        [[ -f $a ]] || { a=/dev/null la=/dev/null; }
+        [[ -f $b ]] || { b=/dev/null lb=/dev/null; }
+        rc=0
+        LC_ALL=C diff -a -u -L "$la" -L "$lb" "$a" "$b" >"$R/one.diff" 2>"$R/api.err" || rc=$?
+        (( rc < 2 )) || { why="can't compare a file with the head's: $(head -n 1 "$R/api.err")"; return 1; }
+        # A file that only one commit has differs, even an empty one.
+        (( rc == 1 )) || [[ $a == /dev/null || $b == /dev/null ]] || continue
+        { printf 'diff --git a/%s b/%s\n' "$p" "$p" && cat "$R/one.diff"; } >>"$R/push.diff" || return 1
+      done <"$R/last.paths"
+      printf '%s' "$1" >"$R/last.sha" || { why="can't write last.sha"; return 1; }
+    }
+    # As JSON, so that a value that isn't a plain commit id can't pass for one.
+    last=$(jq -c '.record.reviewed.head?' "$R/facts.json")
+    if [[ $last =~ ^\"([0-9a-f]+)\"$ ]]; then
+      last=${BASH_REMATCH[1]}
+      if [[ $last != "$head_sha" ]] && ! last_commit "$last"; then
+        rm -rf "$R/last" "$R/last.sha" "$R/push.diff" "$R/last.tgz"
+        echo "review-read: can't read the last reviewed commit $last: $why" >&2
+      fi
+    elif [[ $last != null ]]; then
+      echo "review-read: can't read the last reviewed commit: the record's reviewed.head is not a commit id" >&2
+    fi
+    rm -f "$R/last.paths" "$R/one.diff"
 
     # The diff file: the folder line, the description, then the diff as GitHub gives it.
     api "$R/raw.diff" "the diff of PR #$pr" "repos/$repo/pulls/$pr" -H 'Accept: application/vnd.github.diff'
