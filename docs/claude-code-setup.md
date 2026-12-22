@@ -164,7 +164,7 @@ Each Important finding gets its own thread on its line, posted by the app. The r
 A later review can find a problem in code that an earlier one already read. The summary lists such a finding under "Found late, not blocking". It gets no thread and counts no round, and the verdict can be green with it there. From the second review on, a new Important finding still blocks when any of these holds:
 
 - It is about security or data loss.
-- The last push changed its line or a line next to it, or the second call says the push caused it.
+- The last push changed its line or a line next to it, or the second call says the push caused it or doesn't answer that question.
 - It is the problem of a finding marked fixed, back in the code.
 - The last review left findings out because it reached its limit of 10.
 - The script can't tell what changed, for example when the finding has no line or the last reviewed commit can't be read.
