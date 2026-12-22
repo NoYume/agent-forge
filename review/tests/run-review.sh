@@ -594,33 +594,63 @@ Folder REVIEW.md files were not read: for a target other than a range, the chang
 Folder-level `REVIEW.md` files were not read.
 For this target it did not read folder REVIEW.md files.
 EOF
-# The script also fails a report where one clause names the file and the commit and says no. One case
-# serves every sentence, since only the result step reads the report. <c> is the rules' commit.
+# The script also fails a report with a clause that names the file and the commit and says the rules
+# were not read or followed. Each line is whether the report must fail, then a sentence, with $S for
+# the rules' commit. A sentence that must fail comes after a good first line, and one that must pass is
+# the report's only line. One case serves every sentence, since only the result step reads the report.
 c=$(rcase); prep "$c"; R=$c/review; rrun "$c" -- review medium; rrun "$c" -- shape review
 h=$(cut -c1-12 "$c/rules-sha")
-while IFS= read -r s; do
-  printf 'Followed REVIEW.md from the default branch at %s.\n%s\n\nNothing found.\n' "$h" "${s//<c>/$h}" > "$R/report.txt"
+while IFS='|' read -r fails s; do
+  said=${s//\$S/$h}
+  if [[ $fails == true ]]; then
+    printf 'Followed REVIEW.md from the default branch at %s.\n%s\n\nNothing found.\n' "$h" "$said" > "$R/report.txt"
+    want=false
+  else
+    printf '%s\n\nNothing found.\n' "$said" > "$R/report.txt"
+    want=true
+  fi
+  rm -f "$R/result.json"   # a run that dies must not leave the last sentence's answer
   rrun "$c" -- result success success
-  rok "a report that says the rules went unread ($s)" jq -e '.status == "ok" and .report_ok == false' "$R/result.json"
+  rok "report_ok is $want for: $s" jq -e --argjson want "$want" '.status == "ok" and .report_ok == $want' "$R/result.json"
 done <<'EOF'
-REVIEW.md at <c> was not read.
-I could not read REVIEW.md from the default branch at <c>.
-The rules in REVIEW.md at <c> weren't followed for the test files.
-The rules in REVIEW.md at <c> weren’t followed for the test files.
-Reviewed without following REVIEW.md from the default branch at <c>.
-REVIEW.md from the default branch at <c> went unread.
-REVIEW.md from the default branch at <c> could not be read.
-I was unable to read REVIEW.md at <c>.
-EOF
-while IFS= read -r s; do
-  printf '%s\n\nNothing found.\n' "${s//<c>/$h}" > "$R/report.txt"
-  rrun "$c" -- result success success
-  rok "a no about something else does not fail the report ($s)" jq -e '.status == "ok" and .report_ok == true' "$R/result.json"
-done <<'EOF'
-Followed REVIEW.md from the default branch at <c>, but folder REVIEW.md files were not read.
-Followed REVIEW.md from the default branch at <c>; folder REVIEW.md files were not read.
-Followed REVIEW.md from the default branch at <c>, not the copy in the working tree.
-Followed REVIEW.md (not the PR's copy) from the default branch at <c>.
+true|REVIEW.md at $S was not read.
+true|I could not read REVIEW.md from the default branch at $S.
+true|The rules in REVIEW.md at $S weren't followed for the test files.
+true|The rules in REVIEW.md at $S weren’t followed for the test files.
+true|Reviewed without following REVIEW.md from the default branch at $S.
+true|REVIEW.md from the default branch at $S went unread.
+true|REVIEW.md from the default branch at $S could not be read.
+true|I was unable to read REVIEW.md at $S.
+true|I failed to read `REVIEW.md` at `$S`.
+true|I read REVIEW.md at $S but did not follow it.
+true|REVIEW.md from the default branch at $S was read, but not followed.
+true|REVIEW.md from the default branch at $S was read and was not followed.
+true|REVIEW.md from the default branch at $S was loaded, but I didn't apply it.
+true|REVIEW.md at $S was **not** read.
+true|REVIEW.md at $S was read, but it was not fully followed for the docs.
+true|REVIEW.md at $S was not found.
+true|Did not read REVIEW.md at $S because the command was refused.
+true|REVIEW.md ($S) was never applied.
+false|Followed REVIEW.md from the default branch at $S.
+false|Followed `REVIEW.md` from the default branch at `$S`.
+false|Followed REVIEW.md from the default branch at $S. Folder REVIEW.md files were not read: for a target other than a range, the changed files aren't known before the review starts.
+false|Followed REVIEW.md from the default branch at $S. Folder-level `REVIEW.md` files were not read.
+false|Followed REVIEW.md from the default branch at $S, but folder REVIEW.md files were not read.
+false|Followed REVIEW.md from the default branch at $S; folder REVIEW.md files were not read.
+false|Followed REVIEW.md from the default branch at $S (folder REVIEW.md files were not read).
+false|Followed REVIEW.md from the default branch at $S — folder REVIEW.md files were not read.
+false|Followed REVIEW.md from the default branch at $S - folder REVIEW.md files were not read.
+false|Followed REVIEW.md from the default branch at $S, folder REVIEW.md files were not read.
+false|Followed REVIEW.md from the default branch at $S, so folder REVIEW.md files were not read.
+false|Followed REVIEW.md from the default branch at $S, but did not read folder REVIEW.md files.
+false|Followed REVIEW.md from the default branch at $S, not the copy in the working tree.
+false|Followed REVIEW.md from the default branch at $S, not the one found in the working tree.
+false|Followed REVIEW.md (not the PR's copy) from the default branch at $S.
+false|Followed REVIEW.md (e.g. the rules on tests) from the default branch at $S.
+false|Followed REVIEW.md from the default branch at $S, but I could not read the workflow logs.
+false|Followed REVIEW.md from the default branch at $S, but the binary files were not read.
+false|Followed REVIEW.md from the default branch at $S and did not open any other file.
+false|Followed REVIEW.md from the default branch at $S, which says a nit is not posted.
 EOF
 rok "the schema requires rules_followed" jq -e '(.required | index("rules_followed")) != null and .properties.rules_followed.type == ["boolean", "null"]' "$gatedir/review-shape-schema.json"
 rok "the prompt asks about the root REVIEW.md" grep -q -F 'the root `REVIEW.md`' "$gatedir/review-shape-prompt.md"
