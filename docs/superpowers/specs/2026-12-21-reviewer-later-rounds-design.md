@@ -76,7 +76,7 @@ A new Important finding blocks when any of these holds. Otherwise it is listed.
 
 **A changed line** is one that is new or different in the head compared with the last reviewed commit. The lines just before and just after a deletion count too, because a removed check leaves its bug on a line nobody edited. A finding on a line that merging `dev` changed counts as changed.
 
-**The script can't tell** when the finding has no line, its file is not in the head, or the last reviewed commit can't be read. It also can't tell when the finding's line has two readings, the push changed only one of them, and the words favour one by less than two. Then the finding blocks, as it does today. When the commit can't be read, the summary says so in one sentence.
+**The script can't tell** when the finding has no line, its file is not in the head, or the last reviewed commit can't be read or compared. A file the push changed can be missing from GitHub's archive, when a `.gitattributes` file marks it `export-ignore`, and then the two commits can't be compared. It also can't tell when the finding's line has two readings, the push changed only one of them, and the words favour one by less than two. Then the finding blocks, as it does today. When the commit can't be read or compared, the summary says so in one sentence.
 
 A finding in a path the gate flags gets no exception, because Daniel named two. Such a PR waits for his sign-off anyway, and he sees the list in its summary.
 
