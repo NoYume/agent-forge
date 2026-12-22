@@ -717,6 +717,18 @@ lpick "Windows line ends don't stop the match" 40
 two 'Bug.' raz ''
 LC_ALL=C awk 'NR == 40 { printf "raz\363\n"; next } { print }' "$R/pr/tree/src/case.txt" > "$c/bytes" && cp "$c/bytes" "$R/pr/tree/src/case.txt"
 lpick "a broken character at a line's end keeps the tie rule" 25
+# jq reads a file in blocks of 4,096 bytes, and a character cut off before a block's edge takes line
+# breaks with it, as at a file's end. Two findings on the same two readings write line-texts as
+# "0\n", the given line, "\n", the diff file's, "\n", "1\n", the given line. With lines of n and d
+# bytes, the given one ending in \363, the second \363 is at offset 2n + d + 5. A break lost there
+# moves the diff file's words into the given line's text.
+d='saved_of rows.'
+two 'The saved_of helper reads rows twice.' raz "$d"
+LC_ALL=C awk -v n="$(( (4093 - 5 - ${#d}) / 2 ))" 'NR == 40 { for (i = 1; i < n; i++) printf "x"; printf "\363\n"; next } { print }' \
+  "$R/pr/tree/src/case.txt" > "$c/bytes" && cp "$c/bytes" "$R/pr/tree/src/case.txt"
+jq '.findings += [.findings[0]]' "$R/list.json" > "$c/two.json" && cp "$c/two.json" "$R/list.json"
+rrun "$c" -- result success success
+rok "a broken character inside line-texts keeps the next finding's tie rule" jq -e '.list.findings[1].line == 25' "$R/result.json"
 # Byte 4,000 is the second of the four bytes of the character after the x's.
 two 'The saved_of helper reads rows twice.' "saved_of rows $(printf 'x%.0s' $(seq 3984))$(printf '\360\237\230\200') tail"
 lpick "a line cut at 4,000 bytes inside a character is still matched" 40

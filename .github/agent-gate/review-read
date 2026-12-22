@@ -426,18 +426,17 @@ case $cmd in
         | [$i, $given, $diff, ($count[$i].file // "-")] | join("\t")' \
         "$R/list.json" >"$R/readings.tsv" || die "can't read the findings' lines"
       # Where the two readings differ: three lines of line-texts, the index, then the text of the line
-      # as given and of the diff file's, each cut to 4,000 bytes. A line's text holds no line break.
-      # But jq reads a character cut off near the end of a file together with the line breaks after
-      # it, so the file ends with a line that is no record.
+      # as given and of the diff file's. A line's text holds no line break. Each is cut to 4,000
+      # bytes, and every byte outside printable ASCII becomes a space: jq can read a broken character
+      # together with the line break after it. No word holds such a byte, so no count changes.
       : >"$R/line-texts"
       while IFS=$'\t' read -r i a b f; do
         (( a && b && a != b )) || continue
         LC_ALL=C awk -v i="$i" -v a="$a" -v b="$b" '
           NR == a { x = substr($0, 1, 4000) }
           NR == b { y = substr($0, 1, 4000) }
-          END { print i; print x; print y }' <"$f" >>"$R/line-texts" || die "can't read a finding's lines"
+          END { gsub(/[^ -~]/, " ", x); gsub(/[^ -~]/, " ", y); print i; print x; print y }' <"$f" >>"$R/line-texts" || die "can't read a finding's lines"
       done <"$R/readings.tsv"
-      echo end >>"$R/line-texts"
       jq --rawfile readings "$R/readings.tsv" --rawfile texts "$R/line-texts" '
         def words: ascii_downcase | [scan("[a-z0-9_./-]+") | gsub("^[._/-]+|[._/-]+$"; "") | select(length >= 4)] | unique;
         def shared($a; $b): ($a - ($a - $b)) | length;
