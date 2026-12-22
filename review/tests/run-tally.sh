@@ -59,30 +59,82 @@ has "a PR signed off with no review has one row" "$o" "| #102 | - | - | - | sign
 has "an old record's finding reads with 0 rounds" "$o" "| #101 | f1 | important | lib/x.sh:3 | fixed | 0 | An old finding. |  |"
 check_not "a PR with no record has no row" grep -q '^| #100 ' "$o"
 has "a PR with no record is named under the tables" "$o" "No record: #100"
-has "the PR table: the most rounds and the hold come from the findings, since a sign-off zeroes the PR's own" "$o" "| #104 | 3 | yes | 1 | 3 | no |"
-has "the PR table: a clean PR" "$o" "| #103 | 0 | no | 0 | 0 | no |"
-has "the PR table: signed off with no review" "$o" "| #102 | 0 | no | 0 | 0 | signed off |"
-has "the PR table: an old record reads as zero" "$o" "| #101 | 0 | no | 0 | 0 | no |"
+has "the PR table: the most rounds and the hold come from the findings, since a sign-off zeroes the PR's own" "$o" "| #104 | 3 | yes | 1 | 3 | no | ? |"
+has "the PR table: a clean PR" "$o" "| #103 | 0 | no | 0 | 0 | no | ? |"
+has "the PR table: signed off with no review" "$o" "| #102 | 0 | no | 0 | 0 | signed off | ? |"
+has "the PR table: an old record reads as zero" "$o" "| #101 | 0 | no | 0 | 0 | no | ? |"
 has "the two headings" "$o" "## Findings"
 has "the second heading" "$o" "## PRs"
-has "the totals line" "$o" "Totals: 4 PRs. Findings: 3 fixed (1 by reply), 1 wrong, 1 intentional, 1 dismissed by the author, 1 didn't matter, 2 left for the owner. PRs by the most rounds on a finding: 3 at 0, 0 at 1, 0 at 2, 1 at 3 or more. PRs held: 1. Withdrawn on a reply: 3 (0 agreed). Dismissed by the author: 1 (0 agreed). Signed off with no review: 1. Merged with no review and no sign-off: 0. Findings never posted: 1. Nits and Pre-existing notes: 3. Reverts among the 5 merged PRs read: 1. Later fixes: not counted."
+has "the PR table's head ends in the count of reviews" "$o" "| PR | most rounds | held | never posted | notes | no review | reviews |"
+has "the totals line" "$o" "Totals: 4 PRs. Findings: 3 fixed (1 by reply), 1 wrong, 1 intentional, 1 dismissed by the author, 1 didn't matter, 2 left for the owner, 0 listed (0 fixed later). PRs by the most rounds on a finding: 3 at 0, 0 at 1, 0 at 2, 1 at 3 or more. PRs held: 1. Withdrawn on a reply: 3 (0 agreed). Dismissed by the author: 1 (0 agreed). Signed off with no review: 1. Merged with no review and no sign-off: 0. Findings never posted: 1. Nits and Pre-existing notes: 3. Reverts among the 5 merged PRs read: 1. Later fixes: not counted."
 has "a fix PR is a candidate" "$o" "Candidates for the eval: #104"
-check "every table row is one line of eight or six cells" awk -F'|' '/^\| #/ && NF != 10 && NF != 8 { bad = 1 } END { exit bad }' "$o"
+check "every table row is one line of eight or seven cells" awk -F'|' '/^\| #/ && NF != 10 && NF != 9 { bad = 1 } END { exit bad }' "$o"
 
 # --- A PR whose only finding was never posted.
 setup unposted 106
 run NoYume/x
 want_rc "a PR with one unposted finding" 0
 has "it gets the clean row" "$d/out" "| #106 | - | - | - | clean | - | - |  |"
-has "and counts the finding as never posted" "$d/out" "| #106 | 0 | no | 1 | 0 | no |"
+has "and counts the finding as never posted" "$d/out" "| #106 | 0 | no | 1 | 0 | no | ? |"
 
 # --- A PR that merged with no review and no sign-off is not called signed off.
 setup unsigned 107 103
 run NoYume/x
 want_rc "a PR whose review failed and nobody signed" 0
 has "its row says no review" "$d/out" "| #107 | - | - | - | no review | - | - |  |"
-has "the PR table says unsigned" "$d/out" "| #107 | 0 | no | 0 | 0 | unsigned |"
+has "the PR table says unsigned" "$d/out" "| #107 | 0 | no | 0 | 0 | unsigned | ? |"
 check "the totals count it apart from the signed-off ones" grep -q 'Signed off with no review: 0\. Merged with no review and no sign-off: 1\.' "$d/out"
+
+# --- Late findings: listed ones have a row like posted ones, and the PR table counts the reviews.
+setup late 108 104
+run NoYume/x
+want_rc "a PR with late findings" 0
+o=$d/out
+has "a listed finding" "$o" "| #108 | f1 | important | src/k.sh:4 | listed | 0 | Listed and still listed. |  |"
+has "a listed finding fixed by a later push" "$o" "| #108 | f2 | important | src/l.sh:5 | listed, fixed | 0 | Listed, then fixed by a later push. |  |"
+has "a listed finding that got a thread is like any posted one" "$o" "| #108 | f3 | important | src/m.sh:6 | didn't matter | 0 | Listed, then given a thread. |  |"
+has "the PR table: no listed finding counts as never posted, and the reviews are counted" "$o" "| #108 | 0 | no | 0 | 0 | no | 3 |"
+has "a record with no count of reviews shows ?" "$o" "| #104 | 3 | yes | 1 | 3 | no | ? |"
+has "the totals count the listed ones apart from the fixed" "$o" "Totals: 2 PRs. Findings: 2 fixed (1 by reply), 1 wrong, 1 intentional, 1 dismissed by the author, 2 didn't matter, 2 left for the owner, 2 listed (1 fixed later). PRs by the most rounds on a finding: 1 at 0, 0 at 1, 0 at 2, 1 at 3 or more. PRs held: 1. Withdrawn on a reply: 3 (0 agreed). Dismissed by the author: 1 (0 agreed). Signed off with no review: 0. Merged with no review and no sign-off: 0. Findings never posted: 1. Nits and Pre-existing notes: 3. Reverts among the 2 merged PRs read: 0. Later fixes: not counted."
+
+# --- A saved table from before the column gets a ?, and keeps every word of the owner's.
+setup old 108
+t=$d/tally.md
+cat >"$t" <<'OLD'
+Review tally of NoYume/x: what happened to each finding the review posted on a PR merged into dev, read from the review's records.
+
+## Findings
+
+| PR | finding | severity | where | outcome | rounds | text | yours |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| #104 | f4 | important | src/d.sh:5 | wrong | 1 | The finding was wrong. | agree   |   
+| #104 | f6 | important | src/f.sh:7 | dismissed by the author | 3 | Closed on the reason. | no: the bug was real |
+| #103 | - | - | - | clean | - | - |  |
+
+## PRs
+
+| PR | most rounds | held | never posted | notes | no review |
+| --- | --- | --- | --- | --- | --- |
+| #104 | 3 | yes | 1 | 3 | no |
+| #103 | 0 | no | 0 | 0 | no |   
+| #102 | 0 | no | 0 | 0 | signed off |
+| #101 | 0 | no | 0 | 0 | no | ask about this one
+OLD
+grep -E '^\| #[0-9]+ \| (f[0-9]+|-) \|' "$t" >"$d/findings.before"
+run NoYume/x --table "$t"
+want_rc "a saved table from before the column" 0
+has "its PR rows get a ?" "$t" "| #104 | 3 | yes | 1 | 3 | no | ? |"
+has "a row with spaces after it too" "$t" "| #103 | 0 | no | 0 | 0 | no | ? |"
+has "a signed-off row too" "$t" "| #102 | 0 | no | 0 | 0 | signed off | ? |"
+has "a row the owner wrote after is left as it is" "$t" "| #101 | 0 | no | 0 | 0 | no | ask about this one"
+has "the new PR has its count" "$t" "| #108 | 0 | no | 0 | 0 | no | 3 |"
+has "the head has the column" "$t" "| PR | most rounds | held | never posted | notes | no review | reviews |"
+grep -E '^\| #(104|103) \| (f[0-9]+|-) \|' "$t" >"$d/findings.after"
+check "the saved finding rows stay byte for byte" cmp -s "$d/findings.before" "$d/findings.after"
+cp "$t" "$d/once.md"
+run NoYume/x --table "$t"
+want_rc "a second run on the table with the column" 0
+check "adds no second ?" cmp -s "$t" "$d/once.md"
 
 # --- The saved table: rows the owner edited stay byte for byte, and only a new PR is read.
 setup saved 104 103 102 101 100
@@ -106,7 +158,7 @@ has "the new PR is added" "$t" "| #105 | - | - | - | clean | - | - |  |"
 check "no row is written twice" test "$(grep -c '^| #104 | f4 ' "$t")" = 1
 check_not "a listed PR's record is not read again" grep -q 'a104a104' "$d/log"
 check "the new PR's record is read" grep -q 'a105a105' "$d/log"
-has "an agree is counted" "$t" "Totals: 5 PRs. Findings: 3 fixed (1 by reply), 1 wrong, 1 intentional, 1 dismissed by the author, 1 didn't matter, 2 left for the owner. PRs by the most rounds on a finding: 4 at 0, 0 at 1, 0 at 2, 1 at 3 or more. PRs held: 1. Withdrawn on a reply: 3 (1 agreed). Dismissed by the author: 1 (0 agreed). Signed off with no review: 1. Merged with no review and no sign-off: 0. Findings never posted: 1. Nits and Pre-existing notes: 3. Reverts among the 6 merged PRs read: 1. Later fixes: not counted."
+has "an agree is counted" "$t" "Totals: 5 PRs. Findings: 3 fixed (1 by reply), 1 wrong, 1 intentional, 1 dismissed by the author, 1 didn't matter, 2 left for the owner, 0 listed (0 fixed later). PRs by the most rounds on a finding: 4 at 0, 0 at 1, 0 at 2, 1 at 3 or more. PRs held: 1. Withdrawn on a reply: 3 (1 agreed). Dismissed by the author: 1 (0 agreed). Signed off with no review: 1. Merged with no review and no sign-off: 0. Findings never posted: 1. Nits and Pre-existing notes: 3. Reverts among the 6 merged PRs read: 1. Later fixes: not counted."
 has "only the new fix PR is a candidate" "$t" "Candidates for the eval: #105"
 has "it says how many it added" "$d/out" "review-tally: added 1 PR to $t, 5 listed"
 
