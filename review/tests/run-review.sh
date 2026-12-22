@@ -1372,6 +1372,30 @@ cpick "a listed finding's line is chosen like a new one's" 40 true
 rm -rf "$R/last" "$R/last.sha"
 rok "choosing between two readings leaves no file behind" test -z "$(find "$R" -maxdepth 1 \( -name '*.tsv' -o -name 'line-texts' -o -name 'list.lines.json' \))"
 
+# A number that is a removed line of the finding's own file in the diff file says nothing about the
+# push: the finding is likely about the removed line. Line 6 of this diff file is one of src/cut.txt
+# and line 13 one of src/added.txt, which last/ lacks. Both files have those lines unchanged.
+c=$(rcase); with_record "$c"; prep "$c"; R=$c/review; rrun "$c" -- review medium; rrun "$c" -- shape review
+seq 1 20 > "$R/pr/tree/src/cut.txt"; cp "$R/pr/tree/src/cut.txt" "$R/last/src/cut.txt"
+cp "$R/pr/tree/src/cut.txt" "$R/pr/tree/src/other.txt"; cp "$R/pr/tree/src/cut.txt" "$R/last/src/other.txt"
+cp "$R/pr/tree/src/cut.txt" "$R/pr/tree/src/added.txt"
+printf '%s\n' 'diff --git a/src/cut.txt b/src/cut.txt' '--- a/src/cut.txt' '+++ b/src/cut.txt' '@@ -1,3 +1,2 @@' ' 1' '-gone' ' 2' \
+  'diff --git a/src/added.txt b/src/added.txt' '--- a/src/added.txt' '+++ b/src/added.txt' '@@ -1,3 +1,2 @@' ' 1' '-gone' ' 2' > "$R/pr/pr.diff"
+jq '.findings += [{id: "f3", state: "listed", path: "src/cut.txt", line: 3, text: "Listed."}]' "$R/input.json" > "$c/input.json" && cp "$c/input.json" "$R/input.json"
+jq -n '
+  def f($ref; $path; $line): {ref: $ref, severity: "important", category: "other", path: $path, line: $line, text: "A bug.", state: "open", reply: ""};
+  {rules_followed: true, not_checked: "", findings: [f("new"; "src/cut.txt"; 6), f("new"; "src/other.txt"; 6),
+    f("new"; "src/added.txt"; 13), f("f3"; "src/cut.txt"; 6), f("new"; "src/cut.txt"; 5)]}' > "$R/list.json"
+rrun "$c" -- result success success
+rrc "result with a removed line's number" "$c" 0
+cwant "a number that is a removed line of the finding's file can't be told" 0 null
+lwant "the line is kept as given" 0 6
+cwant "the same number for a finding in another file has that file's answer" 1 false
+cwant "a removed line's number can't be told, though the last commit lacks the file" 2 null
+cwant "a listed finding given at a removed line can't be told" 3 null
+rok "it is still repeated" jq -e '.list.findings[3].repeated == true' "$R/result.json"
+cwant "the line beside a removed line is judged" 4 false
+
 c=$(rcase); with_record "$c"; prep "$c"; R=$c/review; rrun "$c" -- shape settle
 rrc "a settle run needs no report" "$c" 0
 rnot "a settle run reads no report" grep -q "The review's report" "$c/claude.in"
