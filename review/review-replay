@@ -21,10 +21,10 @@
 #   --settle         a row that tests replies alone: /code-review does not run, and there is no report
 #   --level          the level /code-review runs at (default medium)
 #
-# A row is a folder: input.json, raw.diff, unless its plan is settle report.txt, and push.diff when
-# an earlier review read another commit of the PR, which are what the second call reads, plus plan
-# (review or settle) and about. The call itself is the live one,
-# agent-gate/review-read shape, with your Claude Code login.
+# A row is a folder. It always holds input.json, raw.diff, plan (review or settle) and about. It holds
+# report.txt unless its plan is settle. It holds push.diff when an earlier review read another commit
+# of the PR. The second call reads the input, the diffs and the report. The call itself is the live
+# one, agent-gate/review-read shape, with your Claude Code login.
 # A row's files are text a model and a PR's author wrote. The script reads them as data and runs
 # nothing from a row's folder.
 # Never redirect the output onto the saved table. The shell would empty it before it is read.
@@ -52,7 +52,7 @@ while (( $# )); do
     --about) [[ $# -ge 2 ]] || die "--about needs a text"; about=$2; have_about=1; shift ;;
     --settle) plan=settle ;;
     --level) [[ $# -ge 2 ]] || die "--level needs a level"; level=$2; shift ;;
-    -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
     -*) die "unknown option: $1" ;;
     *) rest+=("$1") ;;
   esac

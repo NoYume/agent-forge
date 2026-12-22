@@ -270,7 +270,6 @@ want_rc "--capture onto a name that exists" 1
 check "changes nothing" test "$(cat "$r/about")" = 'A plain PR / with a pipe'
 check "and calls no model" test "$(calls)" = 1
 
-# --capture runs only from a clone of the PR's repo: the review takes REVIEW.md from the clone.
 # A PR with an earlier review: the row keeps what changed since the commit that review read.
 capcase later
 mkdir -p "$d/src/o-r-1a57ed/src"
@@ -289,6 +288,7 @@ cap o/r 7 later-review --about 'A second review' --rows "$d/rows"
 want_rc "--capture of a PR an earlier review read" 0
 check "the row keeps the push's diff" grep -qx '+export const a = 4' "$d/rows/later-review/push.diff"
 
+# --capture runs only from a clone of the PR's repo: the review takes REVIEW.md from the clone.
 capcase otherclone https://github.com/o/another.git
 cap o/r 7 wrong-clone --about 'x' --rows "$d/rows"
 want_rc "--capture from a clone of another repo" 1
