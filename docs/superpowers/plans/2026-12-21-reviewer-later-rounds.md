@@ -147,9 +147,15 @@ The reviews of this task found that two earlier patterns, which tried to work ou
 - Produces, in `$REVIEW_DIR`, all three or none:
   - `last/`: the files of the last reviewed commit, cleaned like `pr/tree`;
   - `last.sha`: that commit;
-  - `push.diff`: a unified diff from `last/` to `pr/tree/`, only for the paths that are the keys of `files` in `facts.json`, in the order jq gives them.
+  - `push.diff`: a unified diff from `last/` to `pr/tree/`, only for the paths the push changed: the keys of `files` and of `record.reviewed.files` in `facts.json` together, in the order jq gives them, without the ones whose fingerprints are the same in both.
 
-`prepare` makes them when the record's `reviewed.head` is a commit other than the head. Only a value that matches `^[0-9a-f]+$` counts as a commit. Any other value is never put in an API path or a file name: it is logged as a commit that can't be read. `push.diff` has for each file that differs a line `diff --git a/<path> b/<path>` and then `diff -a -u -L "a/<path>" -L "b/<path>"`, with `/dev/null` for a side that has no such file. When that diff holds a NUL byte, the file is binary, and one line, `Binary files a/<path> and b/<path> differ`, stands in its place, as in the diff GitHub gives. A changed image would otherwise fill the second call's input. A path that is absolute, has an empty, `.` or `..` part, or holds a control character is skipped. Use plain `diff`, not `git diff`, because a `.gitattributes` file from the PR can change what `git diff` shows.
+`prepare` makes them when the record's `reviewed.head` is a commit other than the head. Only a value that matches `^[0-9a-f]+$` counts as a commit. Any other value is never put in an API path or a file name: it is logged as a commit that can't be read. `push.diff` has for each file that differs a line `diff --git a/<path> b/<path>` and then `diff -a -u -L "a/<path>" -L "b/<path>"`, with `/dev/null` for a side that has no such file. When that diff holds a NUL byte, the file is binary, and one line, `Binary files a/<path> and b/<path> differ`, stands in its place, as in the diff GitHub gives. A changed image would otherwise fill the second call's input. Use plain `diff`, not `git diff`, because a `.gitattributes` file from the PR can change what `git diff` shows.
+
+GitHub's archives leave out a file that `.gitattributes` marks `export-ignore`, and the cleaning deletes symlinks and `.claude` folders. So a file the push changed can be missing from a folder. When that happens the two commits can't be compared, and none of the three is made, so every new finding blocks. It is so when, for a path the push changed:
+
+- `files` has it with a status other than `removed`, and `pr/tree` has no such file;
+- `reviewed.files` has it with a status other than `removed`, and `last` has no such file;
+- the path is absolute, has an empty, `.` or `..` part, or holds a control character.
 
 - [ ] **Step 1: Write the tests.** Give `with_record`'s record `reviewed.head` `1a57ed`, and add `tarball.1a57ed` from a folder `o-r-1a57ed` whose `src/app.ts` differs from the head's, with a symlink and a `.claude` folder in it.
   - "the last reviewed commit is fetched": `last/src/app.ts` is that commit's, and `last.sha` is `1a57ed`.
@@ -158,6 +164,9 @@ The reviews of this task found that two earlier patterns, which tried to work ou
   - "the push's diff has the PR's files": it holds `diff --git a/src/app.ts b/src/app.ts`, the removed line and the added line.
   - "a file the PR does not change is not in the push's diff": a file that differs between the two folders and is not in the facts' `files` is absent.
   - "a `.gitattributes` from the PR hides nothing": with `* -diff` in the head's `.gitattributes`, the added line is still there.
+  - "a file the push took back is in the push's diff": a path in `reviewed.files` only, which `last` has and the head does not, is shown as deleted. The same with a head that has it with other content.
+  - "a changed file the archive leaves out ends the comparison": a path whose two fingerprints differ, in neither folder; the same missing from the head only, and from `last` only; and the same for a path with a control character. `prepare` exits 0, none of the three exists, and stderr has `a file the push changed can't be compared`.
+  - "an unchanged file the archive leaves out ends nothing": the same path with equal fingerprints.
   - "a last commit GitHub no longer has stops nothing": with no `tarball.1a57ed`, `prepare` exits 0, none of the three exists, and stderr has `can't read the last reviewed commit 1a57ed`.
   - "a last commit that is not a commit id is not fetched": with `reviewed.head` `../x`, `prepare` exits 0, the log has two tarball calls, none of the three exists, and stderr has `can't read the last reviewed commit`.
   - "a first review fetches no other commit": with no record, the log has two tarball calls.
@@ -327,7 +336,7 @@ The summary's new lines, between "Waiting for the owner" and "Closed":
 
 - `Found late, not blocking. An earlier review already read this code, and the last push did not change it:`, a blank line, then each listed finding with `finding_line`, at most 20.
 - `The review found <n> more late findings and left them out.`, or `1 more late finding and left it out`, when `late_left_out` is above 0.
-- `The commit of the last review could not be read, so every new finding blocks.` when `not_compared` is true. A review sets it when the record has a `reviewed.head` that is neither the head nor the result's `compared`.
+- `This commit could not be compared with the one the last review read, so every new finding blocks.` when `not_compared` is true. A review sets it when the record has a `reviewed.head` that is neither the head nor the result's `compared`.
 
 `reviews` goes up by one each time a review finishes, which is where `decide` sets `reviewed`. A record with no `reviews` and no `reviewed` starts at 1. One with a `reviewed` and no `reviews` stays without it.
 
