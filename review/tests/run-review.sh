@@ -1406,6 +1406,23 @@ cwant "a removed line's number can't be told, though the last commit lacks the f
 cwant "a listed finding given at a removed line can't be told" 3 null
 rok "it is still repeated" jq -e '.list.findings[3].repeated == true' "$R/result.json"
 cwant "the line beside a removed line is judged" 4 false
+# Git writes a path with a byte outside printable ASCII, a quote or a backslash in quotes in a diff.
+# The diff file's lines of such a file are not read, so a number could be one of its removed lines. A
+# space puts no quotes around a path.
+odd=("$(printf 'src/caf\303\251.txt')" 'src/say"so.txt' 'src/back\slash.txt' 'src/two words.txt')
+for p in "${odd[@]}"; do
+  cp "$R/pr/tree/src/other.txt" "$R/pr/tree/$p"; cp "$R/pr/tree/src/other.txt" "$R/last/$p"
+done
+jq -n '{rules_followed: true, not_checked: "", findings: [$ARGS.positional[]
+  | {ref: "new", severity: "important", category: "other", path: ., line: 3, text: "A bug.", state: "open", reply: ""}]}' \
+  --args "${odd[@]}" > "$R/list.json"
+rrun "$c" -- result success success
+rrc "result with names git puts in quotes" "$c" 0
+cwant "a name with a byte outside ASCII can't be told" 0 null
+lwant "its line is kept as given" 0 3
+cwant "a name with a quote can't be told" 1 null
+cwant "a name with a backslash can't be told" 2 null
+cwant "a name with a space has its own answer" 3 false
 
 c=$(rcase); with_record "$c"; prep "$c"; R=$c/review; rrun "$c" -- shape settle
 rrc "a settle run needs no report" "$c" 0

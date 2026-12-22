@@ -491,6 +491,9 @@ case $cmd in
     #   5. When the number the report gave is a removed line of the finding's own file in the diff
     #      file, it is null, whatever the other rules say. The finding is then likely about the removed
     #      line, and the number is only by chance a line of the file. The line is chosen as above.
+    #   6. When git writes the path in quotes in a diff, for a byte outside printable ASCII, a quote or
+    #      a backslash, it is null. The diff file's lines of that file are not read, so rule 5 can't be
+    #      judged.
 
     if [[ $status == ok ]]; then
       # The items whose lines are judged are the new ones, those with a listed finding's id, and those
@@ -517,8 +520,8 @@ case $cmd in
         printf '%s\t%s\t%s\n' "$i" "$(LC_ALL=C awk 'END { print NR }' <"$f")" "$f" >>"$R/counts.tsv"
       done <"$R/paths.tsv"
       # The diff file's lines of each file: the line of the diff file, the source line it shows, or 0
-      # for a removed line, and the file. A hunk's header says how many lines it has, so a line inside one is
-      # never read as a header, whatever it looks like. A path git put in quotes is left out.
+      # for a removed line, and the file. A hunk's header says how many lines it has, so a line inside
+      # one is never read as a header, whatever it looks like. A path git put in quotes is left out.
       : >"$R/diff-lines.tsv"
       if [[ -s $R/counts.tsv && -f $R/pr/pr.diff ]]; then
         LC_ALL=C awk '
@@ -617,6 +620,8 @@ case $cmd in
                   $read[$i] as $r | $text[$i] as $line | $pushed[$i] as $p
                   # Whether the number as given is a removed line of the file of the finding.
                   | ($removed[.line | floor | tostring] as $file | $file != null and $file == .path) as $cut
+                  # Whether git writes the path in quotes in a diff.
+                  | (.path | type == "string" and test("[^ -~]|[\"\\\\]")) as $quoted
                   # The words the finding shares with each of two readings.
                   | (if $line == null then null else
                        (((.text | strings) // "") | words) as $said
@@ -626,7 +631,7 @@ case $cmd in
                              elif $r.given > 0 then $r.given
                              elif $r.diff > 0 then $r.diff
                              else null end)
-                  | .changed = (if $cut or .line == null or $p == null then null
+                  | .changed = (if $cut or $quoted or .line == null or $p == null then null
                                 elif $shared != null and $p.given != $p.diff and (($shared.given - $shared.diff) | fabs) < 2 then null
                                 elif .line == $r.given then $p.given
                                 else $p.diff end)
