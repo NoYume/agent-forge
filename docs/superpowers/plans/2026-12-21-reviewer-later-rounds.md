@@ -314,14 +314,14 @@ It is true when any of these holds, with `$rec` for `$f.record`:
 - `$rec.reviewed` is null;
 - `$again` is false and `$rec.notes.left_out` is above 0;
 - `$compared` is not `$rec.reviewed.head`, or `.changed` is not `false`. This one is skipped when `$again` is true and `$rec.reviewed.head` is `$f.head`: the review read the same commit again, so no push can have changed the finding's code;
-- `.from_push` is `true`;
+- `.from_push` is anything but `false`. The call is shown what changed whenever two commits were compared, so a null there means it gave no answer. On a push too large to show, the real call answered null once in three runs, although the prompt asks for true. On bugs the push didn't cause it answered false 15 times out of 15;
 - `.returns` names a finding that `$rec` has as `fixed`.
 
 The last two are also skipped when `$again` is true and `$rec.reviewed.head` is `$f.head`. In a review of the same commit, a listed finding blocks only for its category.
 
-- [ ] **Step 1: Write the cases for a new finding.** Each has `record: true`, `f1: {"state": "fixed"}` and one item `{"changed": false}` plus what is named. "Blocks" means `record.findings[1].state` is `open`, one thread and verdict `fail`. "Listed" means the state is `listed`, `late` is `true`, `comment` is null, no thread, no label and verdict `pass`.
-  - Listed: nothing added; `from_push` false; `from_push` null; `returns` `"f9"`; `returns` `"f1"` when f1 is `wrong`; the path in `facts.flagged`; a record with no `notes.left_out`.
-  - Blocks: category `security`; category `data loss`; no category; `changed` true; `changed` null; no `changed`; `from_push` true; `returns` `"f1"`; `result.compared` null; `result.compared` `"h0"`; `record.reviewed` null; `record.notes.left_out` 2; no record at all.
+- [ ] **Step 1: Write the cases for a new finding.** Each has `record: true`, `f1: {"state": "fixed"}` and one item `{"changed": false, "from_push": false}` plus what is named. The items of Step 2 have `from_push` false too, unless a case says otherwise. "Blocks" means `record.findings[1].state` is `open`, one thread and verdict `fail`. "Listed" means the state is `listed`, `late` is `true`, `comment` is null, no thread, no label and verdict `pass`.
+  - Listed: nothing added; `returns` `"f9"`; `returns` `"f1"` when f1 is `wrong`; the path in `facts.flagged`; a record with no `notes.left_out`.
+  - Blocks: category `security`; category `data loss`; no category; `changed` true; `changed` null; no `changed`; `from_push` true; `from_push` null; no `from_push`; `returns` `"f1"`; `result.compared` null; `result.compared` `"h0"`; `record.reviewed` null; `record.notes.left_out` 2; no record at all.
   - "thirteen late findings list ten": 10 `listed`, `notes.late_left_out` 3, `notes.left_out` 0, verdict `pass`, `next_id` 12.
   - "blocking findings take the first ids": the list is a late item, then one with `changed` true → f2 is the second item and `open`, f3 the first and `listed`.
 - [ ] **Step 2: Write the cases for a listed finding.** f1 is `{"state": "listed", "late": true, "comment": null, "seen": 0}`, and the item has `ref` `f1`.

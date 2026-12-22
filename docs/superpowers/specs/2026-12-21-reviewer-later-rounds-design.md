@@ -70,7 +70,7 @@ A new Important finding blocks when any of these holds. Otherwise it is listed.
 - Its category is `security` or `data loss`, or missing.
 - The last push changed its line, or the script can't tell.
 - It repeats a finding that was marked fixed. The author already had that one, and Daniel decided on 2026-12-20 that it comes back with its own thread and rounds.
-- The second call says the push caused it.
+- The second call says the push caused it, or doesn't answer whether it did.
 
 "The last push" means everything between the last commit a review finished on and the PR's head. After a failed review that can be several pushes.
 
@@ -96,7 +96,7 @@ PR 61 f4 was posted 35 lines too low. At that line it would have been listed, so
 
 **The reading job's `prepare` step** already fetches the head and the base. When the record names a last reviewed commit other than the head, it also fetches that commit's archive, cleans it the same way, and keeps it outside the folder the model is given. From the two it writes the push's diff. A failed fetch is logged and does not stop the run.
 
-**The second call** gets a new part, "What changed since the last review", with the push's diff for the files the PR changes. It is cut by the same size rule as the PR's diff. Each item in its answer gets a field `from_push`: `true` when the changes in that part caused the problem, even though its line did not change, `false` when they did not, and `null` when there is no such part. When the part is cut and what is left can't tell, the answer is `true`, so a push too large to show doesn't let its bugs through. A second field, `returns`, holds the id of the fixed finding that a new one repeats, or `null`. The script uses it only when the record has that finding as fixed. Both fields can only add a block. The prompt also says that "Pre-existing" is judged against the whole PR. Without that sentence, the call could take code from an earlier push for code the PR did not change.
+**The second call** gets a new part, "What changed since the last review", with the push's diff for the files the PR changes. It is cut by the same size rule as the PR's diff. Each item in its answer gets a field `from_push`: `true` when the changes in that part caused the problem, even though its line did not change, `false` when they did not, and `null` when there is no such part. When the part is cut and what is left can't tell, the answer is `true`. Only a clear `false` lets a finding be listed, so a `null` where the part was there blocks too, and a push too large to show doesn't let its bugs through. A second field, `returns`, holds the id of the fixed finding that a new one repeats, or `null`. The script uses it only when the record has that finding as fixed. Both fields can only add a block. The prompt also says that "Pre-existing" is judged against the whole PR. Without that sentence, the call could take code from an earlier push for code the PR did not change.
 
 **The `result` step** picks the line of each new finding and of each listed one the report repeats, then writes `changed` on it: `true`, `false` or `null`. The script writes that field itself, whatever the model's answer held. The result also names the commit it compared with. The verdict job uses `changed` only when that is the commit its own record names.
 
