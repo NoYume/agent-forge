@@ -63,6 +63,7 @@ has "the PR table: the most rounds and the hold come from the findings, since a 
 has "the PR table: a clean PR" "$o" "| #103 | 0 | no | 0 | 0 | no | ? |"
 has "the PR table: signed off with no review" "$o" "| #102 | 0 | no | 0 | 0 | signed off | ? |"
 has "the PR table: an old record reads as zero" "$o" "| #101 | 0 | no | 0 | 0 | no | ? |"
+has "the first line names the listed findings too" "$o" "Review tally of NoYume/x: what happened to each finding the review posted or listed on a PR merged into dev, read from the review's records."
 has "the two headings" "$o" "## Findings"
 has "the second heading" "$o" "## PRs"
 has "the PR table's head ends in the count of reviews" "$o" "| PR | most rounds | held | never posted | notes | no review | reviews |"
@@ -96,6 +97,19 @@ has "a listed finding that got a thread is like any posted one" "$o" "| #108 | f
 has "the PR table: no listed finding counts as never posted, and the reviews are counted" "$o" "| #108 | 0 | no | 0 | 0 | no | 3 |"
 has "a record with no count of reviews shows ?" "$o" "| #104 | 3 | yes | 1 | 3 | no | ? |"
 has "the totals count the listed ones apart from the fixed" "$o" "Totals: 2 PRs. Findings: 2 fixed (1 by reply), 1 wrong, 1 intentional, 1 dismissed by the author, 2 didn't matter, 2 left for the owner, 2 listed (1 fixed later). PRs by the most rounds on a finding: 1 at 0, 0 at 1, 0 at 2, 1 at 3 or more. PRs held: 1. Withdrawn on a reply: 3 (0 agreed). Dismissed by the author: 1 (0 agreed). Signed off with no review: 0. Merged with no review and no sign-off: 0. Findings never posted: 1. Nits and Pre-existing notes: 3. Reverts among the 2 merged PRs read: 0. Later fixes: not counted."
+
+# --- A late finding that blocked and got no thread has the outcome of its state, not "listed".
+setup unthreaded 108
+jq -c '.findings += [["open", "overridden", "wrong"] | to_entries[] | {id: "f\(.key + 4)", state: .value, late: true, severity: "important",
+    path: "src/n.sh", line: (.key + 7), text: "Blocked with no thread.", rounds: 0, comment: null}]' "$cases/record-108.json" >"$d/record-108.json"
+run NoYume/x
+want_rc "late findings that blocked with no thread" 0
+o=$d/out
+has "one merged open didn't matter" "$o" "| #108 | f4 | important | src/n.sh:7 | didn't matter | 0 | Blocked with no thread. |  |"
+has "one the owner signed off is left for him" "$o" "| #108 | f5 | important | src/n.sh:8 |  | 0 | Blocked with no thread. |  |"
+has "a withdrawn one is wrong" "$o" "| #108 | f6 | important | src/n.sh:9 | wrong | 0 | Blocked with no thread. |  |"
+has "none of them counts as never posted" "$o" "| #108 | 0 | no | 0 | 0 | no | 3 |"
+has "and the totals count them by their state" "$o" "Totals: 1 PR. Findings: 0 fixed (0 by reply), 1 wrong, 0 intentional, 0 dismissed by the author, 2 didn't matter, 1 left for the owner, 2 listed (1 fixed later). PRs by the most rounds on a finding: 1 at 0, 0 at 1, 0 at 2, 0 at 3 or more. PRs held: 0. Withdrawn on a reply: 1 (0 agreed). Dismissed by the author: 0 (0 agreed). Signed off with no review: 0. Merged with no review and no sign-off: 0. Findings never posted: 0. Nits and Pre-existing notes: 0. Reverts among the 1 merged PRs read: 0. Later fixes: not counted."
 
 # --- A saved table from before the column gets a ?, and keeps every word of the owner's.
 setup old 108

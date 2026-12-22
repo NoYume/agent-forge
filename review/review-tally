@@ -17,8 +17,9 @@
 # review had read, and "unsigned" when no review read it and nobody signed. "reviews" is how many
 # reviews of the PR finished, and ? when the record can't say or the row was saved before the column.
 # A finding found too late to block has the outcome "listed", or "listed, fixed" when a later push of
-# the PR fixed it. One that got a thread afterwards reads like any posted finding. In its "yours"
-# cell, say whether it should have blocked.
+# the PR fixed it. In its "yours" cell, say whether it should have blocked. One that started to block
+# reads like any posted finding, even with no thread, except that a fixed one with no thread reads
+# "listed, fixed".
 # Reads from GitHub only, and calls no model. A PR's record is the text of the "review verdict" check
 # the gate's app wrote, read through agent-gate/checks. GitHub deletes a check after 90 days, so a
 # PR that is not in the saved table by then can no longer be listed: run this at least every 60 days.
@@ -40,7 +41,7 @@ while (( $# )); do
     --limit) [[ $# -ge 2 ]] || die "--limit needs a number"; limit=$2; shift ;;
     --table) [[ $# -ge 2 ]] || die "--table needs a file"; table=$2; shift ;;
     --cases) [[ $# -ge 2 ]] || die "--cases needs a file"; cases=$2; shift ;;
-    -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,27p' "$0"; exit 0 ;;
     -*) die "unknown option: $1" ;;
     *) [[ -z $repo ]] || die "one repo only"; repo=$1 ;;
   esac
@@ -105,7 +106,8 @@ for n in $(jq -r 'sort_by(-.number) | .[].number' "$tmp/prs.json"); do
       | gsub("  +"; " ") | sub("^ "; "") | sub(" $"; "");
     def count: if type == "number" then . else 0 end;
     def outcome:
-      if .late == true and .comment == null then (if .state == "fixed" then "listed, fixed" else "listed" end)
+      if .state == "listed" then "listed"
+      elif .late == true and .comment == null and .state == "fixed" then "listed, fixed"
       elif .state == "fixed" then (if .by_reply == true then "fixed, by reply" else "fixed" end)
       elif .state == "wrong" then "wrong"
       elif .state == "intentional" then "intentional"
@@ -188,7 +190,7 @@ totals=$(awk -F'|' -v reverts="$reverts" -v read="$read_count" -v fixes="$fixes"
   }' "$tmp/findings.md" "$tmp/prs.md")
 
 {
-  printf 'Review tally of %s: what happened to each finding the review posted on a PR merged into dev, read from the review'\''s records.\n\n' "$repo"
+  printf 'Review tally of %s: what happened to each finding the review posted or listed on a PR merged into dev, read from the review'\''s records.\n\n' "$repo"
   printf '## Findings\n\n'
   printf '| PR | finding | severity | where | outcome | rounds | text | yours |\n'
   printf '| --- | --- | --- | --- | --- | --- | --- | --- |\n'
