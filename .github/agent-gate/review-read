@@ -226,12 +226,17 @@ case $cmd in
       mkdir "$R/last" || { why="can't make the folder last/"; return 1; }
       get "$R/last" "$1" || return 1
       # One line for each path the push changed: x for an unsafe one, else whether last/ must have the
-      # file, whether pr/tree/ must, and the path. A fingerprint's second word is the file's status.
+      # file, whether pr/tree/ must, and the path. A fingerprint's second word is the file's status. A
+      # path only the record has is back to the base's content, and the base has that file unless the
+      # PR had added, renamed or copied it.
       jq -r '(.record.reviewed.files // {}) as $old | .files as $new
-             | def needed: . != null and (split(" ")[1] | split(":")[0]) != "removed";
+             | def status: split(" ")[1] | split(":")[0];
                ($old + $new) | keys[] | . as $p | select($old[$p] != $new[$p])
                | if test("[\u0000-\u001f\u007f]") or (split("/") | length == 0 or any(. == "" or . == "." or . == "..")) then "x"
-                 else "\(if $old[$p] | needed then 1 else 0 end)\(if $new[$p] | needed then 1 else 0 end)\($p)" end' \
+                 else ($old[$p] != null and ($old[$p] | status) != "removed") as $in_last
+                      | (if $new[$p] != null then ($new[$p] | status) != "removed"
+                         else $old[$p] | status | IN("added", "renamed", "copied") | not end) as $in_head
+                      | "\(if $in_last then 1 else 0 end)\(if $in_head then 1 else 0 end)\($p)" end' \
         "$R/facts.json" >"$R/last.paths" || { why="can't read the PR's paths"; return 1; }
       why="can't write push.diff"
       : >"$R/push.diff" || return 1
