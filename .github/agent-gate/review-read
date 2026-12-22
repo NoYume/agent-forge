@@ -357,10 +357,12 @@ case $cmd in
     else
       report=/dev/null
     fi
+    push=/dev/null compared=no
+    [[ ! -f $R/push.diff ]] || push=$R/push.diff compared=yes
     { cat "$dir/review-shape-prompt.md"
       echo
       jq -r -n -L "$dir" --slurpfile input "$R/input.json" --rawfile report "$report" --rawfile diff "$R/raw.diff" \
-        --arg plan "$plan" -f "$dir/review-shape-input.jq"; } >"$R/prompt.txt" || die "can't build the second call's prompt"
+        --rawfile push "$push" --arg compared "$compared" --arg plan "$plan" -f "$dir/review-shape-input.jq"; } >"$R/prompt.txt" || die "can't build the second call's prompt"
     # The flags are the ones classify --args prints, so the gate's classifier and this call ask the
     # same way: one tool that carries the answer, no MCP tools, project settings only.
     line=$("$dir/classify" --args "$model" "$dir/review-shape-schema.json") || die "can't build the second call's flags"
