@@ -155,6 +155,7 @@ GitHub's archives leave out a file that `.gitattributes` marks `export-ignore`, 
 
 - `files` has it with a status other than `removed`, and `pr/tree` has no such file;
 - `reviewed.files` has it with a status other than `removed`, and `last` has no such file;
+- only `reviewed.files` has it, with a status other than `added`, `renamed` or `copied`, and `pr/tree` has no such file. The push gave the file back the base's content, so the head has it;
 - the path is absolute, has an empty, `.` or `..` part, or holds a control character.
 
 - [ ] **Step 1: Write the tests.** Give `with_record`'s record `reviewed.head` `1a57ed`, and add `tarball.1a57ed` from a folder `o-r-1a57ed` whose `src/app.ts` differs from the head's, with a symlink and a `.claude` folder in it.
@@ -164,8 +165,8 @@ GitHub's archives leave out a file that `.gitattributes` marks `export-ignore`, 
   - "the push's diff has the PR's files": it holds `diff --git a/src/app.ts b/src/app.ts`, the removed line and the added line.
   - "a file the PR does not change is not in the push's diff": a file that differs between the two folders and is not in the facts' `files` is absent.
   - "a `.gitattributes` from the PR hides nothing": with `* -diff` in the head's `.gitattributes`, the added line is still there.
-  - "a file the push took back is in the push's diff": a path in `reviewed.files` only, which `last` has and the head does not, is shown as deleted. The same with a head that has it with other content.
-  - "a changed file the archive leaves out ends the comparison": a path whose two fingerprints differ, in neither folder; the same missing from the head only, and from `last` only; and the same for a path with a control character. `prepare` exits 0, none of the three exists, and stderr has `a file the push changed can't be compared`.
+  - "a file the push took back is in the push's diff": a path in `reviewed.files` only, as `added`, which `last` has and the head does not, is shown as deleted. The same with a head that has it with other content.
+  - "a changed file the archive leaves out ends the comparison": a path whose two fingerprints differ, in neither folder; the same missing from the head only, and from `last` only; and the same for a path with a control character. The same for a path in `reviewed.files` only, as `modified` or `removed`, that the head lacks. `prepare` exits 0, none of the three exists, and stderr has `a file the push changed can't be compared`.
   - "an unchanged file the archive leaves out ends nothing": the same path with equal fingerprints.
   - "a last commit GitHub no longer has stops nothing": with no `tarball.1a57ed`, `prepare` exits 0, none of the three exists, and stderr has `can't read the last reviewed commit 1a57ed`.
   - "a last commit that is not a commit id is not fetched": with `reviewed.head` `../x`, `prepare` exits 0, the log has two tarball calls, none of the three exists, and stderr has `can't read the last reviewed commit`.
