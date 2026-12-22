@@ -2,11 +2,11 @@
 
 Short design for plan 4a of the reviewer project. [The reviewer's design](2026-12-18-reviewer-trust-design.md) decides most of it in "The eval", "The second call's replay" and "The tally". This file settles what those sections left open.
 
-Daniel split plan 4 in two on 2026-12-21. Plan 4a is this file. Plan 4b is the narrower diff for later rounds and three fixes to the gate files, and it gets its own design.
+Daniel split plan 4 in two on 2026-12-21. Plan 4a is this file. Plan 4b is the review's later rounds and four fixes to the gate files, in [its own design](2026-12-21-reviewer-later-rounds-design.md).
 
 ## Why
 
-The review can already hold a PR, withdraw a finding on a reply and close one on the author's reason. Nothing yet measures how often it is right. Daniel sets `AGENT_REVIEW_MODE` to `enforce` when a repo's tally shows withdrawals and dismissals he agrees with, so he needs the tally first. Plan 4b changes what the model reads on a later push, so it needs the eval's baseline first, to show whether the narrower diff loses bugs.
+The review can already hold a PR, withdraw a finding on a reply and close one on the author's reason. Nothing yet measures how often it is right. Daniel sets `AGENT_REVIEW_MODE` to `enforce` when a repo's tally shows withdrawals and dismissals he agrees with, so he needs the tally first. Plan 4b leaves what `/code-review` reads as it is, so it doesn't need the eval's baseline first.
 
 ## Goals
 
@@ -17,7 +17,7 @@ The review can already hold a PR, withdraw a finding on a reply and close one on
 
 ## Not in this plan
 
-- The narrower diff for later rounds, and the three gate-file fixes. Plan 4b.
+- The review's later rounds, and the four gate-file fixes. Plan 4b.
 - Any change to `review.yml`, `.github/agent-gate/` or `REVIEW.md`. Nothing here changes what the live review does.
 - Tuning `REVIEW.md`. That needs a fresh session, because this one reads the cases.
 - The switch to `enforce`. It is Daniel's.
