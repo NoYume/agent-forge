@@ -460,6 +460,10 @@ case $cmd in
       echo "review-read: the list held the model token, so the result leaves the list out" >&2
     fi
 
+    # The last reviewed commit, or null. Only a prepare that read all of it writes last.sha.
+    compared=null
+    [[ ! -s $R/last.sha ]] || compared=$(jq -Rs '.' "$R/last.sha")
+
     # The line of a new finding, also one that carries an id, or of a listed one the report repeats,
     # must be a line of its file as the PR leaves it. The reviewer sometimes gives the line of the diff
     # file it read (pr/pr.diff) instead. So a line has up to two readings: the number as given, when
@@ -484,9 +488,9 @@ case $cmd in
     #      When diff fails, it is null.
     #   4. With two readings whose counts of shared words are less than 2 apart, and only one of
     #      them changed, it is null.
-    # The last reviewed commit, or null. Only a prepare that read all of it writes last.sha.
-    compared=null
-    [[ ! -s $R/last.sha ]] || compared=$(jq -Rs '.' "$R/last.sha")
+    #   5. When the number the report gave is a removed line of the finding's own file in the diff
+    #      file, it is null, whatever the other rules say. The finding is then likely about the removed
+    #      line, and the number is only by chance a line of the file. The line is chosen as above.
 
     if [[ $status == ok ]]; then
       # The items whose lines are judged are the new ones, those with a listed finding's id, and those
@@ -512,8 +516,8 @@ case $cmd in
         [[ -f $f ]] || continue
         printf '%s\t%s\t%s\n' "$i" "$(LC_ALL=C awk 'END { print NR }' <"$f")" "$f" >>"$R/counts.tsv"
       done <"$R/paths.tsv"
-      # The diff file's added and unchanged lines: the line of the diff file, the source line it
-      # shows and the file. A hunk's header says how many lines it has, so a line inside one is
+      # The diff file's lines of each file: the line of the diff file, the source line it shows, or 0
+      # for a removed line, and the file. A hunk's header says how many lines it has, so a line inside one is
       # never read as a header, whatever it looks like. A path git put in quotes is left out.
       : >"$R/diff-lines.tsv"
       if [[ -s $R/counts.tsv && -f $R/pr/pr.diff ]]; then
@@ -522,7 +526,7 @@ case $cmd in
           old > 0 || new > 0 {
             c = substr($0, 1, 1)
             if (c == "+") { if (path != "") print NR, line, path; line++; new--; next }
-            if (c == "-") { old--; next }
+            if (c == "-") { if (path != "") print NR, 0, path; old--; next }
             if (c == "\\") next
             if (c == " " || $0 == "") { if (path != "") print NR, line, path; line++; new--; old--; next }
             old = 0; new = 0
@@ -592,6 +596,7 @@ case $cmd in
         done <"$R/readings.tsv"
       fi
       jq -L "$dir" --rawfile readings "$R/readings.tsv" --rawfile texts "$R/line-texts" --rawfile changed "$R/changed.tsv" \
+        --rawfile shown "$R/diff-lines.tsv" \
         --slurpfile input "$R/input.json" --slurpfile list "$R/list.json" "$judged"'
         def words: ascii_downcase | [scan("[a-z0-9_./-]+") | gsub("^[._/-]+|[._/-]+$"; "") | select(length >= 4)] | unique;
         def shared($a; $b): ($a - ($a - $b)) | length;
@@ -601,12 +606,17 @@ case $cmd in
         | ([range(0; ($t | length) - 2; 3) | {key: $t[.], value: {given: $t[. + 1], diff: $t[. + 2]}}] | from_entries) as $text
         | ($changed | split("\n") | map(select(length > 0) | split("\t")
            | {key: .[0], value: {given: (.[1] | fromjson), diff: (.[2] | fromjson)}}) | from_entries) as $pushed
+        # The removed lines: the file of each, by its line in the diff file.
+        | ($shown | split("\n") | map(select(length > 0) | split("\t") | select(.[1] == "0")
+           | {key: .[0], value: .[2]}) | from_entries) as $removed
         | if (.findings | type) == "array" then
             .findings |= (to_entries | map((.key | tostring) as $i | .value
               | if type != "object" then . else
                 .repeated = ((.line | type) == "number" and listed_id)
                 | if judged and (.line | type) == "number" then
                   $read[$i] as $r | $text[$i] as $line | $pushed[$i] as $p
+                  # Whether the number as given is a removed line of the file of the finding.
+                  | ($removed[.line | floor | tostring] as $file | $file != null and $file == .path) as $cut
                   # The words the finding shares with each of two readings.
                   | (if $line == null then null else
                        (((.text | strings) // "") | words) as $said
@@ -616,7 +626,7 @@ case $cmd in
                              elif $r.given > 0 then $r.given
                              elif $r.diff > 0 then $r.diff
                              else null end)
-                  | .changed = (if .line == null or $p == null then null
+                  | .changed = (if $cut or .line == null or $p == null then null
                                 elif $shared != null and $p.given != $p.diff and (($shared.given - $shared.diff) | fabs) < 2 then null
                                 elif .line == $r.given then $p.given
                                 else $p.diff end)
