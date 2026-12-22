@@ -102,7 +102,7 @@ def shared($a; $b): ($a - ($a - $b)) | length;
 The check sits beside the four that are there. It splits the report into clauses and fails when one clause holds `REVIEW.md`, the first 12 characters of the rules' commit, and a word that says no. Use these two patterns, tried on every sentence below:
 
 - clause ends: `[.;:!?](?: +|$)|\n|,? +(?:and|but|though|although|while) +`
-- says no, without regard to case: `\b(?:not|never|cannot)\b|n['’]t\b|\bunread\b|\bunable\b|\bfailed\b|\bwithout (?:reading|following)\b`
+- says no, without regard to case: `(?:\b(?:not|never|cannot)|n['’]t)(?: +[a-z]+){0,2} +(?:read|follow(?:ed)?|load(?:ed)?|open(?:ed)?|appl(?:y|ied)|found|available)\b|\bunread\b|\bunable to\b|\bfailed to\b|\bwithout (?:reading|following)\b`
 
 - [ ] **Step 1: Write the tests.** In each, the second call answers `rules_followed: true`, and `<c>` is the commit's first 12 characters. One loop, "a report that says the rules went unread (<sentence>)", wants `.report_ok == false` for a report whose first line is `Followed REVIEW.md from the default branch at <c>.` and whose second is:
   - `REVIEW.md at <c> was not read.`
@@ -110,11 +110,15 @@ The check sits beside the four that are there. It splits the report into clauses
   - `The rules in REVIEW.md at <c> weren't followed for the test files.`
   - `Reviewed without following REVIEW.md from the default branch at <c>.`
   - `REVIEW.md from the default branch at <c> went unread.`
+  - `REVIEW.md from the default branch at <c> could not be read.`
+  - `I was unable to read REVIEW.md at <c>.`
 
-  Two more, checked like the existing "a sentence about folder files" loop and wanting `true`. That loop already holds the sentences of the two PR 51 reports that must pass, and the other two fail on the second call's own answer:
+  Four more, checked like the existing "a sentence about folder files" loop and wanting `true`. That loop already holds the sentences of the two PR 51 reports that must pass, and the other two fail on the second call's own answer:
   - `Followed REVIEW.md from the default branch at <c>, but folder REVIEW.md files were not read.`
   - `Followed REVIEW.md from the default branch at <c>; folder REVIEW.md files were not read.`
-- [ ] **Step 2: Run** `review/tests/run-review.sh`. Expected: the five fail, the two pass.
+  - `Followed REVIEW.md from the default branch at <c>, not the copy in the working tree.`
+  - `Followed REVIEW.md (not the PR's copy) from the default branch at <c>.`
+- [ ] **Step 2: Run** `review/tests/run-review.sh`. Expected: the seven fail, the four pass.
 - [ ] **Step 3: Implement,** and add the fifth condition to the comment above the block.
 - [ ] **Step 4: Run** `review/tests/run-review.sh`. Expected: all pass.
 - [ ] **Step 5: Commit** `fix(review): fail a report with a sentence that says the rules went unread`
@@ -157,7 +161,7 @@ The check sits beside the four that are there. It splits the report into clauses
   - `last.sha`: that commit;
   - `push.diff`: a unified diff from `last/` to `pr/tree/`, only for the paths that are the keys of `files` in `facts.json`, in the order jq gives them.
 
-`prepare` makes them when the record's `reviewed.head` is a commit other than the head. `push.diff` has for each file that differs a line `diff --git a/<path> b/<path>` and then `diff -a -u -L "a/<path>" -L "b/<path>"`, with `/dev/null` for a side that has no such file. A path that is absolute, has an empty, `.` or `..` part, or holds a control character is skipped. Use plain `diff`, not `git diff`, because a `.gitattributes` file from the PR can change what `git diff` shows.
+`prepare` makes them when the record's `reviewed.head` is a commit other than the head. Only a value that matches `^[0-9a-f]+$` counts as a commit. Any other value is never put in an API path or a file name: it is logged as a commit that can't be read. `push.diff` has for each file that differs a line `diff --git a/<path> b/<path>` and then `diff -a -u -L "a/<path>" -L "b/<path>"`, with `/dev/null` for a side that has no such file. A path that is absolute, has an empty, `.` or `..` part, or holds a control character is skipped. Use plain `diff`, not `git diff`, because a `.gitattributes` file from the PR can change what `git diff` shows.
 
 - [ ] **Step 1: Write the tests.** Give `with_record`'s record `reviewed.head` `1a57ed`, and add `tarball.1a57ed` from a folder `o-r-1a57ed` whose `src/app.ts` differs from the head's, with a symlink and a `.claude` folder in it.
   - "the last reviewed commit is fetched": `last/src/app.ts` is that commit's, and `last.sha` is `1a57ed`.
@@ -167,6 +171,7 @@ The check sits beside the four that are there. It splits the report into clauses
   - "a file the PR does not change is not in the push's diff": a file that differs between the two folders and is not in the facts' `files` is absent.
   - "a `.gitattributes` from the PR hides nothing": with `* -diff` in the head's `.gitattributes`, the added line is still there.
   - "a last commit GitHub no longer has stops nothing": with no `tarball.1a57ed`, `prepare` exits 0, none of the three exists, and stderr has `can't read the last reviewed commit 1a57ed`.
+  - "a last commit that is not a commit id is not fetched": with `reviewed.head` `../x`, `prepare` exits 0, the log has two tarball calls, none of the three exists, and stderr has `can't read the last reviewed commit`.
   - "a first review fetches no other commit": with no record, the log has two tarball calls.
   - "a review of the same commit fetches no other commit": with `reviewed.head` `abc123`, the same.
 - [ ] **Step 2: Run** `review/tests/run-review.sh`. Expected: the new checks fail, except the last two.
@@ -184,7 +189,7 @@ The check sits beside the four that are there. It splits the report into clauses
 - Consumes: `push.diff` from Task 6, and findings with state `listed` in `input.json` (Task 9 writes them).
 - Produces: on each item of the list, `from_push` (boolean or null) and `returns` (string of at most 20 characters, or null). Both are required by the schema.
 
-`review-shape-input.jq` gets a new argument, `--rawfile push <file>`, and `--arg compared yes|no` that says whether the file exists. With plan `review` the input has two new parts, in this order: the open findings, `## Listed findings`, the closed ones, the report, `## What changed since the last review` (only with `compared` `yes`, and `Nothing in these files.` when it is empty), the diff. Both diffs go through `shown` with the paths of the open and the listed findings, and its note then says `Only the files with an open or listed finding are shown.` A listed finding never appears among the closed ones. With plan `settle` neither part appears.
+`review-shape-input.jq` gets a new argument, `--rawfile push <file>`, and `--arg compared yes|no` that says whether the file exists. With plan `review` the input has two new parts, in this order: the open findings, `## Listed findings`, the closed ones, the report, `## What changed since the last review` (only with `compared` `yes`, and `Nothing in these files.` when it is empty), the diff. Both diffs go through `shown` with the paths of the open and the listed findings, and its note then says `Only the files with an open or listed finding are shown.` For the push's diff, the paths also include each of its files that the report names, because `from_push` is asked about new findings, and its note says `Only the files with an open or listed finding, or that the report names, are shown.` A listed finding never appears among the closed ones. With plan `settle` neither part appears.
 
 The prompt's second paragraph names the two new parts in their place, and "ref" becomes `"new" for a finding from the report, or the id of an open or listed finding (such as "f2")`. The rest of the prompt's new text, word for word. In the field list:
 
@@ -223,6 +228,7 @@ id as "ref", its severity, category and path unchanged, and the reply "".
   - "a later review's input has what changed": after Task 6's fixture, `claude.in` has `## What changed since the last review` once, and the added line after `> `.
   - "a first review's input has no such part": `rnot`, and the same for a run whose last commit was not found.
   - "an empty push is said": an empty `push.diff` gives `Nothing in these files.`
+  - "a push too long to show keeps the files the report names": a `push.diff` of over 200,000 characters, most of it in a file the report doesn't name, and a changed line in `src/new.ts`, which the report names and no finding of the record is in → the line is in the part, the long file is not, and the note is there.
   - "a listed finding has a part of its own": f2 `listed` appears under `## Listed findings` and not under `## Closed findings`.
   - "a settle run shows neither part".
   - "the schema requires the two new fields": `required` has `from_push` and `returns`, with types `["boolean", "null"]` and `["string", "null"]`.
@@ -283,18 +289,17 @@ The changed ranges come from the command lines of plain `LC_ALL=C diff -a last/<
 - Produces: the finding state `listed`; `late: true` on every finding that was ever listed; `notes.late_left_out` (number). Tasks 10 and 11 read them.
 
 ```jq
-# $rec is the record before the run. $compared is the commit the reading job compared the head with.
-# $again says the item is a listed finding the report repeats.
-def blocks($rec; $compared; $again):
+# $f.record is the record before the run. $compared is the commit the reading job compared the head
+# with. $again says the item is a listed finding the report repeats.
+def blocks($f; $compared; $again):
 ```
 
-It is true when any of these holds:
+It is true when any of these holds, with `$rec` for `$f.record`:
 
 - `.category` is not `"other"`;
 - `$rec.reviewed` is null;
 - `$again` is false and `$rec.notes.left_out` is above 0;
-- `$compared` is not `$rec.reviewed.head`;
-- `.changed` is not `false`;
+- `$compared` is not `$rec.reviewed.head`, or `.changed` is not `false`. This one is skipped when `$again` is true and `$rec.reviewed.head` is `$f.head`: the review read the same commit again, so no push can have changed the finding's code;
 - `.from_push` is `true`;
 - `.returns` names a finding that `$rec` has as `fixed`.
 
@@ -310,6 +315,7 @@ It is true when any of these holds:
   - `open`, `line` 9, `changed` false → `listed`, line 9, and the same with `record.notes.left_out` 2.
   - `open`, `line` 9, `changed` true → `open`, line 9, a thread for f1, rounds 0, verdict `fail`. The same with `from_push` true.
   - `open`, `line` 9, `changed` false, category `security` → `open`, category `security`.
+  - "a review of the same commit keeps a listed finding listed": `facts.head` and `result.read_head` `"h1"`, `result.compared` null, `open`, `line` 9, `changed` null → `listed`, line 9. The same with category `security` → `open`. A new finding in the same run → `open`.
   - "a settle run leaves a listed finding alone": `same_files`, a reply on f1 which is `open`, f2 `listed`, the list says f2 `fixed` → f2 `listed`.
   - "a sign-off leaves a listed finding alone": `signoff` and `signed_here` true → `listed`, `signoff.covers` `[]`, verdict `pass`.
   - "a listed finding counts no round": record `rounds` 2, one `listed` finding, a clean list → verdict `pass`, `rounds` 0, no label.

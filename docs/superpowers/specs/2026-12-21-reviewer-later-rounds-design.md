@@ -112,7 +112,7 @@ PR 61 f4 was posted 35 lines too low. At that line it would have been listed, so
   > - `docs/superpowers/plans/plan.md:111` (f5): The tally counts its totals over every row, but several totals are not in any column.
 
 - Each later review shows the second call the listed findings too. When the code no longer has the problem, the finding becomes `fixed` and leaves the list. When the report repeats it, the call answers with that finding's id and the line the report gives now, so it is not listed twice. When the report doesn't repeat it, the line in the answer is `null` and the finding stays listed as it was.
-- A repeated one goes through the rules above, except the one on the limit of 10, because it was already shown. So it starts to block, with a thread, when a push changes its code and that push's review still finds the problem. If that review misses it and a later one finds it, it stays listed.
+- A repeated one goes through the rules above, except the one on the limit of 10, because it was already shown. So it starts to block, with a thread, when a push changes its code and that push's review still finds the problem. If that review misses it and a later one finds it, it stays listed. A review that reads the same commit again doesn't make it block either, unless it is about security or data loss, because nothing was pushed.
 - A run that only settles replies leaves listed findings alone. So does Daniel's sign-off, which covers what blocks.
 
 ### The author agent
