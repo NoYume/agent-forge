@@ -475,10 +475,11 @@ case $cmd in
     # such as a file that was not read, and patterns that tried to tell failed good reports. The
     # opening counts only when it is about the file at that commit, so one that affirms the PR's
     # copy or other rules does not. "Followed REVIEW.md ...", a passive opening ("REVIEW.md at
-    # <commit> was followed") and one after a short label ("Rules: followed ...") all count. So
-    # "Followed ..., except that it was not followed for the docs" is left to the second call. The
-    # check must print false, so a jq that fails does not pass. When one fails on a commit that has a
-    # REVIEW.md, this step's log names the first that did, and quotes nothing.
+    # <commit> was followed" or "REVIEW.md was followed at <commit>") and one after a short label
+    # ("Rules: followed ...") all count. So "Followed ..., except that it was not followed for the
+    # docs" is left to the second call. The check must print false, so a jq that fails does not
+    # pass. When one fails on a commit that has a REVIEW.md, this step's log names the first that
+    # did, and quotes nothing.
     report_ok=false
     if [[ $status == ok && $plan == review && -f $R/rules.json ]]; then
       sha=$(jq -r '.sha' "$R/rules.json")
@@ -496,23 +497,27 @@ case $cmd in
           why='the report does not name REVIEW.md beside its commit'
         elif ! jq -e '.rules_followed == true' "$R/list.json" >/dev/null 2>&1; then
           why='the second call did not say that the rules were followed'
-        elif [[ $(jq -n --rawfile r "$R/report.txt" --arg s "${sha:0:12}" \
+        else
+          # A jq that fails is caught inside the substitution, where the script's error trap would fire.
+          said=$(jq -n --rawfile r "$R/report.txt" --arg s "${sha:0:12}" \
               '# What may stand between the file and the commit or the verb: no "no", and no change of subject.
               def gap: "(?: \\([^()]*\\))?(?:(?!\\b(?:not|never|cannot|because|since|as (?!of )|so|instead|rather|one|but|working|PR)\\b|n[\u0027\u2019]t)(?:[^,;\u2014]|,(?= (?:commit )?`?\($s))))*";
               # A sentence that opens by saying the rules were followed is taken at its word.
               def affirms:
-                test("^[^a-z]*(?:[a-z]+: )?(?:(?:i|we|it|this review|the review) )?(?:read and )?(?:followed|applied) (?:only )?(?:the )?(?:rules in )?`?REVIEW\\.md`?\(gap)\($s)|^[^a-z]*(?:the )?(?:rules in )?`?REVIEW\\.md`?\(gap)\($s)\(gap) (?:was|were) (?:read and )?(?:followed|applied)\\b"; "i");
+                test("^[^a-z]*(?:[a-z]+: )?(?:(?:i|we|it|this review|the review) )?(?:read and )?(?:followed|applied) (?:only )?(?:the )?(?:rules in )?`?REVIEW\\.md`?\(gap)\($s)|^[^a-z]*(?:the )?(?:rules in )?`?REVIEW\\.md`?\(gap)(?:\($s)\(gap) (?:was|were) (?:read and )?(?:followed|applied)\\b| (?:was|were) (?:read and )?(?:followed|applied) \\(?(?:(?:at|as of|commit) ){0,2}`?\($s))"; "i");
               # "not read", "never followed", "could not be applied", "unread", "unable to open", "without following" and the like.
               def says_no:
-                test("(?:\\b(?:not|never|cannot)|n[\u0027\u2019]t)(?: (?!the |an? )[a-z]+){0,2} (?:read|follow(?:ed)?|load(?:ed)?|open(?:ed)?|appl(?:y|ied)|used?|found|find|available)\\b|\\bunread\\b|\\b(?:ignored|skipped) (?:the )?(?:rules in )?`?REVIEW\\.md|REVIEW\\.md[^,;]* (?:was|were) (?:ignored|skipped)\\b|\\b(?:unable|failed) to (?:read|follow|load|open|apply|use|find)\\b|\\bwithout (?:reading|following)\\b"; "i");
+                test("(?:\\b(?:not|never|cannot)|n[\u0027\u2019]t)(?: (?!the |an? )[a-z]+){0,2} (?:read|follow(?:ed)?|load(?:ed)?|open(?:ed)?|appl(?:y|ied)|used?|found|available)\\b|(?:\\b(?:not|never|cannot)|n[\u0027\u2019]t) find (?:the |an? )?(?:[a-z]+ ){0,2}`?REVIEW\\.md|\\bunread\\b|\\b(?:ignored|skipped) (?:the )?(?:rules in )?`?REVIEW\\.md|REVIEW\\.md[^,;]* (?:was|were) (?:ignored|skipped)\\b|\\b(?:unable|failed) to (?:read|follow|load|open|apply|use|find)\\b|\\bwithout (?:reading|following)\\b"; "i");
               any($r | split("\n")[] | select(contains("REVIEW.md") and contains($s))
                   | gsub("[*_]+"; "") | gsub("[ \t]{2,}|\t"; " ")
                   # Cut at the end of a sentence, and before a mention of folder files.
                   | splits("[.!?](?: |$)|(?:[,;:]| ?[(\u2013\u2014-]) ?(?=(?:[a-z]+ ){0,2}folder)"; "i");
-                  contains("REVIEW.md") and contains($s) and (affirms | not) and says_no)' 2>/dev/null) != false ]]; then
-          why='a sentence of the report says that REVIEW.md was not read or followed'
-        else
-          report_ok=true
+                  contains("REVIEW.md") and contains($s) and (affirms | not) and says_no)' 2>/dev/null || echo failed)
+          case $said in
+            false) report_ok=true ;;
+            true) why='a sentence of the report says that REVIEW.md was not read or followed' ;;
+            *) why="the check on the report's sentences could not run" ;;
+          esac
         fi
         [[ -z $why ]] || echo "review-read: the rules check failed: $why" >&2
       fi

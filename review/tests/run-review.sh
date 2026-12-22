@@ -707,6 +707,18 @@ false|Followed REVIEW.md from the default branch, commit $S, but could not read 
 false|Followed REVIEW.md as of $S, but could not read one of the changed files.
 false|Followed REVIEW.md from the default branch at $S, but did not find a test for the new path.
 false|Followed REVIEW.md from the default branch at $S and could not find a caller of the old function.
+false|Reviewed against REVIEW.md from the default branch at $S and did not find any problem.
+false|Per REVIEW.md from the default branch at $S, I did not find any problem.
+false|I read REVIEW.md from the default branch at $S and did not find a bug in the change.
+false|REVIEW.md was followed at $S, but the lockfile was not read.
+false|REVIEW.md was read and followed (commit $S), but two images could not be opened.
+false|REVIEW.md was followed as of `$S`; the generated files were not read.
+true|I did not find the REVIEW.md at $S.
+true|The review could not find the root REVIEW.md at $S.
+true|I couldn't find a default branch REVIEW.md at $S.
+true|REVIEW.md was not followed at $S.
+true|REVIEW.md was followed from the PR's copy, and the one at $S was not read.
+true|REVIEW.md was followed in the checkout, not at $S, which could not be read.
 EOF
 rok "the schema requires rules_followed" jq -e '(.required | index("rules_followed")) != null and .properties.rules_followed.type == ["boolean", "null"]' "$gatedir/review-shape-schema.json"
 rok "the prompt asks about the root REVIEW.md" grep -q -F 'the root `REVIEW.md`' "$gatedir/review-shape-prompt.md"
@@ -740,6 +752,13 @@ why "a sentence that says no is named" 'a sentence of the report says that REVIE
 rnot "the line does not quote the sentence" grep -q -F 'for the docs' "$c/err"
 rrun "$c" -- shape settle; rrun "$c" -- result skipped success
 why "a settle run names no failed condition" ''
+# A stub jq that fails on the check of the report's sentences only, and is the real jq otherwise.
+c=$(rcase); prep "$c"; R=$c/review; rrun "$c" -- review medium; rrun "$c" -- shape review; mkdir "$c/jqbin"
+printf '#!/usr/bin/env bash\nfor a in "$@"; do [[ $a != *"def says_no"* ]] || { echo "jq: error" >&2; exit 5; }; done\nexec "%s" "$@"\n' "$(command -v jq)" > "$c/jqbin/jq"
+chmod +x "$c/jqbin/jq"
+rrun "$c" PATH="$c/jqbin:$here/review-cases/bin:$PATH" -- result success success
+why "a check of the sentences that could not run is said" "the check on the report's sentences could not run"
+rok "a check of the sentences that could not run fails the report" jq -e '.status == "ok" and .report_ok == false' "$R/result.json"
 c=$(rcase); prep "$c"; R=$c/review; jq -c '.has_rules = false' "$R/rules.json" > "$c/rules.json" && cp "$c/rules.json" "$R/rules.json"; ran
 why "a commit with no REVIEW.md names no failed condition" ''
 
