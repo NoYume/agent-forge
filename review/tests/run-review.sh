@@ -1121,6 +1121,10 @@ rerun_is "a cleared finding under a sign-off that stands is left" "$c" 0
 c=$(ucase stands failure "$(rec fail open-findings)"); echo ffff999 > "$c/run-head"; urun "$c"
 rerun_is "a run that started for another commit is not rerun" "$c" 0
 uok "the other commit is said" grep -q 'run 70 started for another commit, so nothing is rerun. Push, or reopen the PR, to start a review for this one.' "$c/err"
+c=$(ucase stands failure "$(rec fail open-findings)"); : > "$c/run-head"; urun "$c"
+rerun_is "a run GitHub names no commit for is not rerun" "$c" 0
+uok "the missing commit is said" grep -q "GitHub's answer for run 70 names no commit, so nothing is rerun. Rerun the review by hand." "$c/err"
+unot "the missing commit is not called another commit" grep -q 'another commit' "$c/err"
 
 # The gate's state counts only for this PR, this base and this head, as the review reads it.
 for other in '.pr = 8' '.head = "ffff999"' '.base = "main"' '.v = 1'; do
