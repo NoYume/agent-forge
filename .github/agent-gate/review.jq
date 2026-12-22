@@ -2,12 +2,17 @@
 # review-rules runs this with $facts, $result and $what, and -L pointing at this folder.
 #
 # The facts are what review-gather read from GitHub. The result is what the reading job left:
-# {status, read_head, report_ok, list}. The record is the review's state for one PR, stored as the
-# text of the app's "review verdict" check. Every finding in it is an Important one:
+# {status, read_head, compared, report_ok, list}. compared is the commit the reading job compared the
+# head with, or null. Each of the list's findings has changed, whether the push changed its line, and
+# from_push and returns, the model's word on whether the push caused it and which fixed finding it
+# repeats. The record is the review's state for one PR, stored as the text of the app's "review
+# verdict" check. Every finding in it is an Important one:
 #   {id, severity, category, path, line, text, state, rounds, comment, seen, held, author_reason,
-#    reviewer_reason}
-# state is open, fixed, wrong, intentional, dismissed or overridden. Only open blocks. comment is the
-# id of the finding's inline comment, and seen the highest comment id in its thread that a run has
+#    reviewer_reason, late}
+# state is open, listed, fixed, wrong, intentional, dismissed or overridden. Only open blocks. A listed
+# finding was found too late to block: it has no thread and no rounds. late is true on every finding
+# that was ever listed, and missing on the others. comment is the id of the finding's inline comment,
+# and seen the highest comment id in its thread that a run has
 # read. held says the PR got needs-review for this finding, so the label is added once. cleared says
 # the owner signed off after a closed finding was held for him, so it no longer waits.
 # The record's own rounds counts the runs that ended red after the code or a thread changed, and its
@@ -53,7 +58,7 @@ def level($f):
 
 def fresh($f):
   {v: 1, pr: $f.pr, base: $f.base, head: $f.head, run: $f.run, verdict: "fail", cause: "", mode: $f.mode, level: "medium",
-   reviewed: null, next_id: 1, findings: [], notes: {nits: [], pre_existing: [], not_checked: "", left_out: 0}, signoff: null,
+   reviewed: null, next_id: 1, findings: [], notes: {nits: [], pre_existing: [], not_checked: "", left_out: 0, late_left_out: 0}, signoff: null,
    rounds: 0, held: false};
 
 # The list is the second call's answer. Anything outside this shape is a list the review can't read.
@@ -74,11 +79,13 @@ def hold: if .held == true then . else .held = true | ._held_now = true end;
 def settle($f; $it; $plan):
   replies($f) as $rs
   | has_new_reply($f) as $new
-  | (if $new then .author_reason = ($rs[-1].body | clean(500)) else . end)
-  | .seen = ([(.seen // 0), ($rs[-1].id // 0)] | max)
+  # A reply counts as read only when the list has an item for its finding. Without one, no call may
+  # have read it.
   | if $it == null then .
     else
-      (if ($it.reply | said) then .reviewer_reason = ($it.reply | clean(500)) | ._why = .reviewer_reason else . end)
+      (if $new then .author_reason = ($rs[-1].body | clean(500)) else . end)
+      | .seen = ([(.seen // 0), ($rs[-1].id // 0)] | max)
+      | (if ($it.reply | said) then .reviewer_reason = ($it.reply | clean(500)) | ._why = .reviewer_reason else . end)
       | $it.state as $st
       # A settle run reads no new code. "fixed" there means the last review kept open what the code
       # had already fixed, or the reply changed the reviewer's mind. The finding says so in by_reply.
@@ -106,29 +113,66 @@ def settle($f; $it; $plan):
 
 def reply_body: ._reply + (if ._why != null then " " + (._why | prose(500)) else "" end);
 
+def category: .category as $c | if any("security", "data loss", "other"; . == $c) then $c else "security" end;
+def line_number: .line | if type == "number" then floor else null end;
+
+# Whether an Important item of the list blocks. It doesn't only when the script can tell that it was
+# found late: it is about neither security nor data loss, an earlier review read its code, and the push
+# neither changed its line nor caused it. Anything missing or odd makes it block. $f.record is the
+# record before the run. $compared is the commit the reading job compared the head with. $again says
+# the item is a listed finding the report repeats. That one was shown before, so findings left out
+# don't count, and a review of the same commit has no push that could have changed its code.
+def blocks($f; $compared; $again):
+  $f.record as $rec
+  | .category != "other"
+    or ($rec.reviewed // null) == null
+    or (($again | not) and ($rec.notes.left_out // 0) > 0)
+    or (($again and $rec.reviewed.head == $f.head | not)
+        and (($compared | type) != "string" or $compared != $rec.reviewed.head or .changed != false))
+    or (.from_push | . != false and . != null)
+    or (.returns as $r | ($r != null and ($r | type) != "string") or any($rec.findings[]?; .id == $r and .state == "fixed"));
+
 # A new Important finding from the list, with the id it gets.
 def new_finding($id):
-  {id: $id, severity: "important",
-   category: (.category as $c | if any("security", "data loss", "other"; . == $c) then $c else "security" end),
-   path: (.path | tidy), line: (.line | if type == "number" then floor else null end), text: (.text | clean(1000)),
+  {id: $id, severity: "important", category: category,
+   path: (.path | tidy), line: line_number, text: (.text | clean(1000)),
    state: "open", rounds: 0, comment: null, seen: 0, held: false, author_reason: "", reviewer_reason: ""};
-def note: {path: (.path | tidy), line: (.line | if type == "number" then floor else null end), text: (.text | clean(1000))};
+def note: {path: (.path | tidy), line: line_number, text: (.text | clean(1000))};
+
+# One listed finding of the record, with the list's item for it ($it). It closes only when the code is
+# fixed. When the report repeats it, which the item shows by giving a line, it takes that line, and it
+# starts to block if it would not be listed now.
+def relist($f; $it; $compared):
+  if $it == null then .
+  elif $it.state == "fixed" then .state = "fixed"
+  elif $it.state != "open" or ($it.line | type) != "number" then .
+  else .line = ($it | line_number)
+    | if $it | blocks($f; $compared; true) then .state = "open" | .category = ($it | category) else . end
+  end;
 
 # The list applied to the record. A settle run raises nothing new and keeps the last review's notes.
-def apply_list($f; $list; $plan):
+def apply_list($f; $list; $plan; $compared):
   ($list.findings | map(select(.ref != "new")) | group_by(.ref) | map({key: .[0].ref, value: .[0]}) | from_entries) as $by
-  | .findings |= map(if .state == "open" then settle($f; $by[.id]; $plan) else . end)
+  | .findings |= map(if .state == "open" then settle($f; $by[.id]; $plan)
+                     elif .state == "listed" and $plan == "review" then relist($f; $by[.id]; $compared)
+                     else . end)
   | if $plan == "settle" then .
     else
       ($list.findings | map(select(.ref == "new" and .state == "open"))) as $new
       | ($new | map(select(.severity == "important"))) as $imp
+      # The blocking ones and the listed ones have a limit of 10 each. The blocking ones take the
+      # first ids.
+      | [$imp[] | select(blocks($f; $compared; false))] as $block
+      | [$imp[] | select(blocks($f; $compared; false) | not)] as $late
+      | ([$block[:10][] | [., {}]] + [$late[:10][] | [., {state: "listed", late: true}]]) as $add
       | .next_id as $next
-      | .findings += [$imp[:10] | to_entries[] | .key as $i | .value | new_finding("f\($next + $i)")]
-      | .next_id = $next + ([$imp | length, 10] | min)
+      | .findings += [$add | to_entries[] | .key as $i | .value as [$item, $marks] | $item | new_finding("f\($next + $i)") + $marks]
+      | .next_id = $next + ($add | length)
       | .notes = {nits: [$new[] | select(.severity == "nit") | note][:5],
                   pre_existing: [$new[] | select(.severity == "pre-existing") | note][:5],
                   not_checked: ($list.not_checked | clean(600)),
-                  left_out: ([($imp | length) - 10, 0] | max)}
+                  left_out: ([($block | length) - 10, 0] | max),
+                  late_left_out: ([($late | length) - 10, 0] | max)}
     end;
 
 # A sign-off the gate no longer shows: what it covered blocks again. One the gate still shows stays:
@@ -276,7 +320,7 @@ def decide($f; $r):
     else
       # A list for a PR whose files are what the last review saw settles replies and raises nothing.
       (if $plan == "review" then "review" else "settle" end) as $mode
-      | $rec | drop_signoff($f) | apply_list($f; $r.list; $mode)
+      | $rec | drop_signoff($f) | apply_list($f; $r.list; $mode; $r.compared)
       # A review has now run, so a sign-off given without one no longer stands in for it.
       | (if $mode == "review" then .reviewed = {head: $f.head, files: $f.files} | (if .signoff != null then .signoff.no_review = false else . end) else . end)
       | judged($f; "clean"; counted($f; $plan))
