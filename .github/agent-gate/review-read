@@ -421,11 +421,14 @@ case $cmd in
         | .findings | arrays | to_entries[] | (.key | tostring) as $i | .value
         | select(type == "object" and .ref == "new" and (.line | type) == "number")
         | (.line | floor) as $l | ($count[$i].n // 0) as $n | .path as $p | $at[$l | tostring] as $d
-        | "\($i)\t\(if $l >= 1 and $l <= $n then $l else 0 end)\t\(if $d != null and $d.path == $p and $d.line <= $n then $d.line else 0 end)\t\($count[$i].file // "-")"' \
+        | (if $l >= 1 and $l <= $n then $l else 0 end) as $given
+        | (if $d != null and $d.path == $p and $d.line <= $n then $d.line else 0 end) as $diff
+        | [$i, $given, $diff, ($count[$i].file // "-")] | join("\t")' \
         "$R/list.json" >"$R/readings.tsv" || die "can't read the findings' lines"
       # Where the two readings differ: three lines of line-texts, the index, then the text of the line
-      # as given and of the diff file's, each cut to 4,000 bytes. A line's text holds no line break,
-      # so nothing in it can move another into its place.
+      # as given and of the diff file's, each cut to 4,000 bytes. A line's text holds no line break.
+      # But jq reads a character cut off near the end of a file together with the line breaks after
+      # it, so the file ends with a line that is no record.
       : >"$R/line-texts"
       while IFS=$'\t' read -r i a b f; do
         (( a && b && a != b )) || continue
@@ -434,6 +437,7 @@ case $cmd in
           NR == b { y = substr($0, 1, 4000) }
           END { print i; print x; print y }' <"$f" >>"$R/line-texts" || die "can't read a finding's lines"
       done <"$R/readings.tsv"
+      echo end >>"$R/line-texts"
       jq --rawfile readings "$R/readings.tsv" --rawfile texts "$R/line-texts" '
         def words: ascii_downcase | [scan("[a-z0-9_./-]+") | gsub("^[._/-]+|[._/-]+$"; "") | select(length >= 4)] | unique;
         def shared($a; $b): ($a - ($a - $b)) | length;
