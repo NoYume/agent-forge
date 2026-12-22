@@ -249,7 +249,7 @@ id as "ref", its severity, category and path unchanged, and the reply "".
 
 **Interfaces:**
 - Consumes: `last/` and `last.sha` (Task 6), the two readings and their margin (Task 1), the ids of the `listed` findings in `input.json`.
-- Produces: `result.json` gets `compared`, the text of `last.sha` or null. Every object in `list.findings` gets `changed`: true, false or null, whatever the list held.
+- Produces: `result.json` gets `compared`, the text of `last.sha` or null. Every object in `list.findings` gets `changed`: true, false or null, whatever the list held. It also gets `repeated`: true when its `ref` is the id of a listed finding and its line was a number before the choice, else false. Without it, a repeated finding whose line can't be read looks like one the report didn't repeat.
 
 An item is judged when its `ref` is `new` or the id of a listed finding and its line, after Task 1's choice, is a number. Task 1's line choice now covers listed findings too. For every other item `changed` is null. The rule for a judged item:
 
@@ -272,6 +272,7 @@ The changed ranges come from the command lines of plain `LC_ALL=C diff -a last/<
   - "a line merged in from dev counts as changed, and the PR's own old line does not": `last/` lacks a line that both `base/` and `tree/` have → true on it, false on the PR's older line;
   - two readings, margin 1, only one changed → null; margin 2 → the chosen line's answer;
   - a listed finding's item with a line → judged; with a null line → null; an open finding's item → null;
+  - `repeated`: a listed finding's item with a line → true, also when its file is missing from the head and the line becomes null; with a null line, a new item and an open finding's item → false;
   - "the list's own `changed` is not used": an item that arrives with `"changed": false` on a changed line → true.
 
   Then "a run with nothing to compare": no `last/` → every `changed` is null and `compared` is null. "The result names the commit it compared with" → `compared` is `1a57ed`. The existing check on the whole result object gains `compared: null`.
@@ -314,7 +315,9 @@ It is true when any of these holds, with `$rec` for `$f.record`:
 - [ ] **Step 2: Write the cases for a listed finding.** f1 is `{"state": "listed", "late": true, "comment": null, "seen": 0}`, and the item has `ref` `f1`.
   - `state` `fixed`, `line` null → `fixed`, `late` still true, no reply, nothing to resolve.
   - left out of the list → `listed`; `state` `wrong` → `listed`.
-  - `open`, `line` null, `changed` null → `listed`, line still 3.
+  - `open`, `line` null, `changed` null, `repeated` false → `listed`, line still 3.
+  - `open`, `line` null, `changed` null, `repeated` true → `open`, line still 3: the script can't tell. With `reviewed.head` the head, → `listed`.
+  - `open`, `line` 9, `changed` false, and another `path` → `open`, with the item's path and line: `changed` is about another file than the record's. With `reviewed.head` the head, → `listed`, with the item's path and line.
   - `open`, `line` 9, `changed` false → `listed`, line 9, and the same with `record.notes.left_out` 2.
   - `open`, `line` 9, `changed` true → `open`, line 9, a thread for f1, rounds 0, verdict `fail`. The same with `from_push` true.
   - `open`, `line` 9, `changed` false, category `security` → `open`, category `security`.
@@ -324,7 +327,7 @@ It is true when any of these holds, with `$rec` for `$f.record`:
   - "a finding the list leaves out keeps its reply unread": a settle run where f2 is `open` and answered, and f1 is `overridden` in the record, has a reply newer than its `seen`, and reopens because the gate dropped the sign-off. The list names f2 only → f1 `open`, its `seen` as it was, and the next run's plan is `settle`. Today `settle` moves `seen` past a reply that no call has read, and the author has to write it again.
   - "a listed finding counts no round": record `rounds` 2, one `listed` finding, a clean list → verdict `pass`, `rounds` 0, no label.
 - [ ] **Step 3: Run** `review/tests/run-review.sh`. Expected: the new cases fail. The cases that were there before pass.
-- [ ] **Step 4: Implement.** Read `blocks` against the record as it was before the run, since `apply_list` replaces the notes. When a listed finding starts to block, it takes the item's line and category. In `settle`, move `seen` and set `author_reason` only when the list has an item for the finding.
+- [ ] **Step 4: Implement.** Read `blocks` against the record as it was before the run, since `apply_list` replaces the notes. A listed finding is repeated when its item has `repeated` true or a number in `line`. A repeated one with a line takes the item's path and line. When its path is not the record's, `changed` counts as null. When it starts to block, it also takes the item's category. In `settle`, move `seen` and set `author_reason` only when the list has an item for the finding.
 - [ ] **Step 5: Run** `review/tests/run-review.sh` and `review/tests/run-review-flow.sh`. Expected: all pass.
 - [ ] **Step 6: Commit** `feat(review): list a late finding on untouched code instead of blocking on it`
 
