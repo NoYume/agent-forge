@@ -99,14 +99,14 @@ def shared($a; $b): ($a - ($a - $b)) | length;
 - Modify: `G/review-read` (`result`, the `report_ok` block)
 - Test: `review/tests/run-review.sh`
 
-The check sits beside the four that are there. It takes the report's lines that hold both `REVIEW.md` and the first 12 characters of the rules' commit, and cuts them where a sentence ends and before a mention of folder files. It fails when one part holds both and says no, as in "not read", "never followed", "unread" or "without following". A part that opens by saying the rules were followed, such as "Followed REVIEW.md from ...", is taken at its word.
+The check sits beside the four that are there. It takes the report's lines that hold both `REVIEW.md` and the first 12 characters of the rules' commit, and cuts them where a sentence ends and before a mention of folder files. It fails when one part holds both and says no, as in "not read", "never followed", "unread" or "without following". A part that opens by saying the rules were followed, such as "Followed REVIEW.md from ...", is taken at its word. The opening counts only when it is about the file at that commit. So "REVIEW.md at <c> was not followed because the PR's own copy was followed" fails, and so does "followed REVIEW.md from the PR, so the one at <c> was not applied".
 
-The reviews of this task found that two earlier patterns, which tried to work out what the "no" was about, let plain sentences through or failed good ones. This one gives the right answer on 63 sentences, and the test holds them all. It doesn't catch "Followed REVIEW.md ..., except that it was not followed for the docs" or "only partly followed". Those are left to the second call.
+The reviews of this task found that two earlier patterns, which tried to work out what the "no" was about, let plain sentences through or failed good ones. This one gives the right answer on 81 sentences, and the test holds them all. It doesn't catch "Followed REVIEW.md ..., except that it was not followed for the docs" or "only partly followed". Those are left to the second call.
 
 - [ ] **Step 1: Write the tests.** The second call answers `rules_followed: true` in each. One loop over a table of sentences, each with the answer it must give:
-  - 31 that must fail, each after a good first line `Followed REVIEW.md from the default branch at <c>.`, such as `REVIEW.md at <c> was not read.`, `I read REVIEW.md at <c> but did not follow it.` and `REVIEW.md at <c> was **not** read.`
-  - 32 that must pass, each as the report's only line, such as `Followed REVIEW.md from the default branch at <c> (folder REVIEW.md files were not read).`, `Followed REVIEW.md from the default branch at <c>, not the copy in the working tree.` and `Followed REVIEW.md from the default branch at <c>, but I could not read the workflow logs.`
-- [ ] **Step 2: Run** `review/tests/run-review.sh`. Expected: the 31 fail, the 32 pass.
+  - 44 that must fail, each after a good first line `Followed REVIEW.md from the default branch at <c>.`, such as `REVIEW.md at <c> was not read.`, `I read REVIEW.md at <c> but did not follow it.` and `REVIEW.md at <c> was **not** read.`
+  - 37 that must pass, each as the report's only line, such as `Followed REVIEW.md from the default branch at <c> (folder REVIEW.md files were not read).`, `Followed REVIEW.md from the default branch at <c>, not the copy in the working tree.` and `Followed REVIEW.md from the default branch at <c>, but I could not read the workflow logs.`
+- [ ] **Step 2: Run** `review/tests/run-review.sh`. Expected: the 44 fail, the 37 pass.
 - [ ] **Step 3: Implement,** and add the fifth condition to the comment above the block.
 - [ ] **Step 4: Run** `review/tests/run-review.sh`. Expected: all pass.
 - [ ] **Step 5: Commit** `fix(review): fail a report with a sentence that says the rules went unread`
