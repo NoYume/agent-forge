@@ -40,3 +40,19 @@ cases:
     head: a09de3021ca62d0822ab8e492e1b98ae7101b96f
     expected_findings: []
     source: healthy PR picked for PR 6
+
+  - name: pr-48
+    base: 14b3ab9477e09db64955a2fb24287b2ed678f763
+    head: bc9ae71d5b022939168933ca6e52b342bc82f319
+    expected_findings:
+      - file: .github/agent-gate/review-read
+        line: 366
+        severity: important
+        summary: "result treats the report as saying the rules went unread when any line holds REVIEW.md followed within 40 characters by a negation and \"read\", \"followed\", \"loaded\" or \"found\". A line about another REVIEW.md, such as the folder file in review/templates/agent-repo/, matches too, and a sound review ends red as rules-not-read."
+        failure_scenario: "The report says \"Followed REVIEW.md at abc123def456. Folder REVIEW.md files were not read.\" The second sentence matches, and the verdict says the reviewer did not read REVIEW.md."
+    source: "fixed in PR 52, commit b06b55c"
+  - name: pr-41
+    base: 5c34e1ddbacebf1769580f8f5722594fb085f99d
+    head: 99d7fc57462c6714df2c3b7ab4e7d8461445ae3c
+    expected_findings: []
+    source: healthy PR picked for PR 48
