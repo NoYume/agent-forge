@@ -48,6 +48,8 @@ changed after that review.
   finding about a line the part does not show: a change makes a function return nothing, and a
   caller that was there before now breaks.
 - It is false when the problem was there before those changes.
+- When a note in that part says it does not show every file, or is too large to show, and you can't
+  tell from the rest, answer true.
 - It is null when the material has no such part, and for an open finding.
 - Judge "pre-existing" against the whole pull request, never against this part. Code that an earlier
   push of this pull request added is not pre-existing.

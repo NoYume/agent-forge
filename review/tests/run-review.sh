@@ -1084,6 +1084,8 @@ rok "the schema requires the two new fields" jq -e '.properties.findings.items
     and .properties.returns.maxLength == 20' "$gatedir/review-shape-schema.json"
 rok "the prompt judges pre-existing against the whole pull request" grep -q -F \
   -- '- Judge "pre-existing" against the whole pull request, never against this part. Code that an earlier' "$gatedir/review-shape-prompt.md"
+rok "the prompt says what to answer when the push is not all shown" grep -q -F \
+  -- "- When a note in that part says it does not show every file, or is too large to show, and you can't" "$gatedir/review-shape-prompt.md"
 rok "the prompt says what from_push and returns are for a listed finding" grep -q -F \
   -- '- "from_push" and "returns" are answered as for a new finding when the report makes the finding' "$gatedir/review-shape-prompt.md"
 
