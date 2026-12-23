@@ -2000,12 +2000,12 @@ want_rc "apply --head with a bad value" "$c" 2
 
 # --- When the gate asks for the sign-off: once the review of the head is over and what is left is the
 # owner's to decide. Until then the comment says what flagged the PR and that nothing is asked yet.
-# ask_is <name> <want> <needs_review> <done> <passed> [<jq patch for the review's record> [<no_rerun>]]
+# ask_is <name> <want> <needs_review> <done> <passed> [<jq patch for the review's record> [<no_rerun> [<bot>]]]
 ask_is() {
   local got rec
   rec=$(jq -cn '{v: 1, pr: 7, cause: "clean", held: false, findings: []} | '"${6:-.}")
-  got=$(jq -n -L "$gdir" --argjson n "$3" --argjson d "$4" --argjson p "$5" --arg t "$rec" --argjson r "${7:-false}" \
-    'include "common"; {done: $d, passed: $p, text: (if $t == "null" then null else $t end)} | asks(7; $n; $r)' 2>&1) || true
+  got=$(jq -n -L "$gdir" --argjson n "$3" --argjson d "$4" --argjson p "$5" --arg t "$rec" --argjson r "${7:-false}" --argjson b "${8:-false}" \
+    'include "common"; {done: $d, passed: $p, text: (if $t == "null" then null else $t end)} | asks(7; $n; $r; $b)' 2>&1) || true
   an=$((an + 1)); [[ $got == "$2" ]] || bad "asks: $1: got $got, want $2"
 }
 ask_is "the review passed" true false true true
@@ -2032,6 +2032,10 @@ for why in model-failed model-timeout rules-not-read bad-list text-refused parti
   ask_is "$why on a PR labelled needs-review" true true true false ".cause = \"$why\""
 done
 ask_is "the review could not finish and left no record" false false true false null
+ask_is "findings are open on a PR that a bot opened" true false true false "$open" false true
+ask_is "the review could not finish on a PR that a bot opened" true false true false '.cause = "model-failed"' false true
+ask_is "the review still runs on a PR that a bot opened" false false false false . false true
+ask_is "a draft that a bot opened" false false true false '.cause = "draft"' false true
 ask_is "the review could not finish, on a PR labelled needs-review" true true true false null
 
 reasons_of() { "$apply" --render "$1" 7 | grep '^- '; }   # the bullets of an outcome's comment
@@ -2096,6 +2100,15 @@ check_not "the review failed: the gate does not ask" grep -qx 'POST repos/o/r/is
 c=$(new_case); review_was "$c" red '.cause = "model-failed"'; jq '.needs_review = true' "$fx/outcome-flagged.json" >"$c/held.json"
 run_apply "$c" o/r 7 "$c/held.json"
 check "the review failed on a PR labelled needs-review: the gate asks" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
+# Nobody answers the review of a PR that a bot opened, so what it leaves open is the owner's.
+c=$(new_case); review_was "$c" red "$open"; run_apply "$c" o/r 7 "$fx/outcome-flagged.json"
+check_not "findings are open: the gate does not ask" asked "$c"
+c=$(new_case); review_was "$c" red "$open"; jq '.user = {login: "dependabot[bot]", type: "Bot"}' "$c/pr.json" >"$c/bot.json"; mv "$c/bot.json" "$c/pr.json"
+run_apply "$c" o/r 7 "$fx/outcome-flagged.json"
+check "findings are open on a PR by Dependabot: the gate asks" asked "$c"
+c=$(new_case); review_was "$c" running; jq '.user = {login: "dependabot[bot]", type: "Bot"}' "$c/pr.json" >"$c/bot.json"; mv "$c/bot.json" "$c/pr.json"
+run_apply "$c" o/r 7 "$fx/outcome-flagged.json"
+check_not "a review that runs on a PR by Dependabot: the gate does not ask" asked "$c"
 # A PR into the default branch gets no review, so the gate asks at once and doesn't look for one.
 c=$(new_case)
 run_apply_on "$c" main main o/r 7 "$fx/outcome-flagged.json"
