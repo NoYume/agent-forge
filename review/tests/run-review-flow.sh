@@ -613,7 +613,7 @@ check "the review passes a PR the gate holds: the label goes out with the workfl
   grep -qx "POST repos/o/r/issues/7/labels $(sum_of "$thread_token")" "$c/tokens"
 c=$(fcase); ends_as "$c" failure open-findings
 check_not "the review ends red with a finding open: awaiting-owner is not added" grep -qx 'POST repos/o/r/issues/7/labels' "$c/log"
-check "the review ends red with a finding open: the comment says nothing is asked yet" grep -q "^You don't need to do anything yet\." <(gate_comment "$c")
+check "the review ends red with a finding open: the comment says nothing is asked yet" grep -q "^Your sign-off isn't needed yet\." <(gate_comment "$c")
 c=$(fcase); ends_as "$c" success clean STUB_FAIL='POST repos/o/r/issues/7/labels'
 want_rc "the gate can't ask" "$c" "$rc" 0
 check "the gate can't ask: the review's verdict stands" jq -e '.conclusion == "success"' "$c/check.41.json"
@@ -635,7 +635,7 @@ a_run 41 in_progress null "$bot" 'review verdict' '' | jq -s '{total_count: leng
 start_job "$c"
 want_rc "a new review of a PR the gate asked about" "$c" "$start_rc" 0
 check "a new review of a PR the gate asked about: awaiting-owner comes off" grep -qx "DELETE repos/o/r/issues/7/labels/awaiting-owner $(sum_of "$thread_token")" "$c/tokens"
-check "a new review of a PR the gate asked about: the comment says nothing is asked yet" grep -q "^You don't need to do anything yet\." <(gate_comment "$c")
+check "a new review of a PR the gate asked about: the comment says nothing is asked yet" grep -q "^Your sign-off isn't needed yet\." <(gate_comment "$c")
 check "a new review of a PR the gate asked about: the review's check comes first" \
   awk '/^POST repos.o.r.check-runs$/ { started = NR } /^DELETE .*awaiting-owner$/ { label = NR } END { exit !(started && label > started) }' "$c/log"
 c=$(fcase); echo '[{"name": "awaiting-owner"}]' >"$c/labels.json"

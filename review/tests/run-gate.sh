@@ -2039,7 +2039,7 @@ ask_is "a draft that a bot opened" false false true false '.cause = "draft"' fal
 ask_is "the review could not finish, on a PR labelled needs-review" true true true false null
 
 reasons_of() { "$apply" --render "$1" 7 | grep '^- '; }   # the bullets of an outcome's comment
-not_yet="You don't need to do anything yet. The gate asks here when the review has passed, or when what is still open is yours to decide."
+not_yet="Your sign-off isn't needed yet. Until it is, open findings and a failed review are for the PR's author to deal with. The gate asks here when the review has passed, or when what is still open is yours to decide."
 newest_comment() { jq -r .body "$(ls -t "$1"/body.POST.repos_o_r_issues_7_comments "$1"/body.PATCH.repos_o_r_issues_comments_* 2>/dev/null | head -n 1)"; }
 asked() { newest_comment "$1" | grep -q '^To sign off'; }
 

@@ -42,7 +42,8 @@
 # disabled workflow and a run past its retention are refused, and the script prints GitHub's message.
 #
 # When it can't rerun a review that is green on a sign-off the gate has dropped, no later review will
-# end and have the gate ask for a new one. So the script has it ask now (apply --ask --no-rerun).
+# end and have the gate ask for a new one. So the script has it ask now (apply --ask --no-rerun). It does so
+# after an error too, because apply reads the state again and asks only when that is the case.
 #
 # A PR into the default branch gets no review, so the script makes no call for one. A PR into dev gets one
 # even when dev is the default branch.
@@ -56,9 +57,16 @@ set -Eeuo pipefail
 dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 review_check='review verdict'
 
+ready=0   # 1 when the settings below are read, so the gate can be told
 die() {
   printf 'review-rerun: %s\n' "$*" >&2
+  (( ! ready )) || ask_again
   exit 2
+}
+# ask_again: has the gate ask for a new sign-off, when the review's pass rests on one that the gate has dropped.
+ask_again() {
+  GATE_LABEL_TOKEN=$REVIEW_RERUN_TOKEN "$dir/apply" --ask "$repo" "$pr" --no-rerun >&2 \
+    || echo "review-rerun: the gate could not ask for a new sign-off. Rerun the risk gate." >&2
 }
 # Anything set -e catches that I didn't plan for is an error too, not a bare jq or gh status.
 trap 'die "unexpected failure near line $LINENO"' ERR
@@ -82,6 +90,7 @@ wait_s=${REVIEW_RERUN_WAIT:-180} poll_s=${REVIEW_RERUN_POLL:-10}
 [[ $wait_s =~ ^[0-9]+$ && $poll_s =~ ^[0-9]+$ ]] || die "REVIEW_RERUN_WAIT and REVIEW_RERUN_POLL must be whole seconds"
 command -v jq >/dev/null || die "jq is not installed"
 command -v gh >/dev/null || die "gh is not installed"
+ready=1
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -208,10 +217,7 @@ if [[ -z $why ]]; then
 fi
 # not_rerun: ends the script when the rerun can't be had.
 not_rerun() {
-  if (( stranded )); then
-    GATE_LABEL_TOKEN=$REVIEW_RERUN_TOKEN "$dir/apply" --ask "$repo" "$pr" --no-rerun >&2 \
-      || echo "review-rerun: the gate could not ask for a new sign-off. Rerun the risk gate." >&2
-  fi
+  (( ! stranded )) || ask_again
   exit 0
 }
 if [[ ! $run =~ ^[1-9][0-9]*$ ]]; then
