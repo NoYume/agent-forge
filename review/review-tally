@@ -117,8 +117,10 @@ for n in $(jq -r 'sort_by(-.number) | .[].number' "$tmp/prs.json"); do
       else "unknown state" end;
     .state as $r
     | [$r.findings[]? | objects] as $all
-    # What the author saw: the findings with a thread, and the ones only the summary listed.
-    | [$all[] | select(.comment != null or .late == true)] as $shown
+    # What the author saw: the findings with a thread, and the ones only the summary listed. Those are
+    # the late ones and the ones a review found after the owner had signed, which a later push may have
+    # fixed since. Only an open one with neither was never posted.
+    | [$all[] | select(.comment != null or .late == true or .state != "open")] as $shown
     # No review read the PR when the owner signed it off unreviewed, or when the last run reviewed
     # nothing and nobody signed (a failed review does not stop a merge in observe).
     | (if $r.signoff != null then (if $r.signoff.no_review == true then "signed off" else "no" end)

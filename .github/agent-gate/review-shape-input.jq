@@ -10,8 +10,8 @@
 # file given is empty.
 # A review is also shown the findings listed without blocking, in a part of their own, and what changed
 # since the last review. A settle run is shown neither.
-# A review drops a sign-off the gate no longer shows, so it is shown the findings the owner signed
-# off among the open ones. A settle run lists them as closed.
+# A signed-off finding blocks again when the gate no longer shows the sign-off, or when the sign-off
+# never covered it, so a review is shown them among the open ones. A settle run lists them as closed.
 # Every line of text that someone else wrote (the description, a finding, a reply, the report, the
 # diff) comes after "> ", so no such line can pass for one of this file's headings. Prose lines go
 # through tidy. Diff lines keep their characters, apart from the ones that could end a line.

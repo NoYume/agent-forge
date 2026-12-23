@@ -1654,6 +1654,20 @@ arc "a record over 65,535 bytes is refused" "$c" 1
 aok "a record that is too large posts nothing" nothing_posted "$c"
 aok "a record that is too large is said, and no text is cut" jq -e '.conclusion == "failure" and .output.title == "The review'"'"'s record is too large to store" and (.output | has("text") | not)' <(check_of "$c")
 
+# A sign-off that came while the review was reading. Its findings are kept and get no thread. When the
+# record with them is too large, the sign-off stands without the review, so it still lets the PR merge.
+signed_during='{"name": "x", "kind": "outcome", "facts": {"signoff": true, "signed_here": true}, "list": [{"text": "The guard is gone."}]}'
+c=$(acase "$signed_during"); arun "$c"
+arc "a sign-off during the review passes" "$c" 0
+aok "a sign-off during the review opens no thread" test "$(posts "$c" 'POST repos/o/r/pulls')" = 0
+aok "its finding is in the record and in the check's summary" jq -e '.conclusion == "success" and .output.title == "Signed off by the owner"
+  and (.output.summary | contains("The guard is gone.")) and (.output.text | fromjson | .findings | map([.id, .state, .comment])) == [["f1", "overridden", null]]' <(check_of "$c")
+c=$(acase "$signed_during")
+jq '.files = ([range(600) | {key: ("src/" + ("d" * 110) + "/\(.).ts"), value: "0123456789abcdef0123456789abcdef01234567 modified -"}] | from_entries)' "$c/facts.json" > "$c/f2.json" && mv "$c/f2.json" "$c/facts.json"
+arun "$c"
+arc "a sign-off during a review whose record is too large passes" "$c" 0
+aok "and says there was no review" jq -e '.conclusion == "success" and .output.title == "Signed off by the owner with no review"' <(check_of "$c")
+
 # Errors: the check is completed as failed, and what was posted is kept in its text.
 c=$(acase "$one_finding"); arun "$c" STUB_FAIL='POST repos/o/r/issues/7/comments'
 arc "a failed call is an error" "$c" 2

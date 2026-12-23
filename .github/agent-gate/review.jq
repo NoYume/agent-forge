@@ -11,7 +11,9 @@
 # Every finding in it is an Important one:
 #   {id, severity, category, path, line, text, state, rounds, comment, seen, held, author_reason,
 #    reviewer_reason, late}
-# state is open, listed, fixed, wrong, intentional, dismissed or overridden. Only open blocks. A listed
+# state is open, listed, fixed, wrong, intentional, dismissed or overridden. Only open blocks. An
+# overridden one was signed off by the owner. The record's signoff is {head, covers, no_review}, where
+# covers holds the ids he had seen. An overridden finding outside covers has no thread. A listed
 # finding was found too late to block: it has no thread and no rounds. late is true on every finding
 # that was ever listed, and missing on the others. comment is the id of the finding's inline comment,
 # and seen the highest comment id in its thread that a run has read. held says the PR got needs-review
@@ -103,8 +105,9 @@ def settle($f; $it; $plan):
         elif $st == "wrong" then .state = "wrong" | ._reply = "Withdrawn: the finding was wrong." | (if observe($f) then hold else . end)
         elif $st == "intentional" then .state = "intentional" | ._reply = "Withdrawn: the behaviour is intended." | (if observe($f) then hold else . end)
         else
-          # Kept open. A round counts only when the code or the thread changed since the last run.
-          (if $plan == "review" or $new then .rounds += 1 else . end)
+          # Kept open. A round counts only when the code or the thread changed since the last run, and
+          # not on the run that gives a signed-off finding its first thread: nobody could answer before.
+          (if ($plan == "review" or $new) and ((._reopen == true and .comment == null) | not) then .rounds += 1 else . end)
           | (($rs | length) > 0 or .author_reason != "") as $answered
           | if .rounds >= 3 and $answered and (serious($f) | not) then
               .state = "dismissed" | ._reply = "Closed on the author's reason after three rounds. The summary keeps both reasons." | ._why = null
@@ -203,21 +206,59 @@ def apply_list($f; $list; $plan; $compared):
       | if $last != null and $last != $f.head and $last != $compared then .notes.not_compared = true else . end
     end;
 
+# Whether a finding the owner signed off is one he had not seen: a review that was still running when
+# he signed found it, so it is not among the ids the sign-off covers ($covers).
+def unseen($covers): .state == "overridden" and ($covers | type) == "array" and (.id as $id | any($covers[]; . == $id) | not);
+# A finding with no thread may get its first one on a later commit, so its line is dropped once a push
+# changed its file. Every review checks that against the one before, and so does a finding that blocks again.
+def fresh_line($f):
+  if .comment == null and (.path as $p | ($f.record.reviewed.files // {})[$p] != $f.files[$p]) then .line = null else . end;
+def reopened($f): .state = "open" | ._reopen = true | fresh_line($f);
+
 # A sign-off the gate no longer shows: what it covered blocks again. One the gate still shows stays:
-# what the owner signed stays covered while the run judges what came after it.
+# what the owner signed stays covered while the run judges what came after it. What he had not seen
+# blocks again on the first commit he did not sign.
 def drop_signoff($f):
-  if $f.signoff == true then .
+  if $f.signoff == true then .signoff.covers as $covers | .findings |= map(if unseen($covers) then reopened($f) else . end)
   elif .signoff != null or any(.findings[]; .state == "overridden") then
-    .findings |= map(del(.cleared) | if .state == "overridden" then .state = "open" | ._reopen = true else . end) | .signoff = null
+    .findings |= map(del(.cleared) | if .state == "overridden" then reopened($f) else . end) | .signoff = null
   else . end;
 
-# The owner's sign-off covers what is open now. It is stored with the head it was read for.
+# The owner's sign-off covers what is open now. It is stored with the head it was read for. One given on
+# a newer commit also covers what a review found after the earlier one, since the summary has shown it.
 def sign_off($f):
-  [.findings[] | select(.state == "open") | .id] as $now
+  (.signoff.head != $f.head) as $newer | .signoff.covers as $covers
+  | [.findings[] | select(.state == "open" or ($newer and unseen($covers))) | .id] as $now
   | .findings |= map(if .state == "open" then .state = "overridden" | ._reply = "Signed off by the owner."
                      elif closed and .held == true then .cleared = true else . end)
   | .signoff = {head: $f.head, covers: ((.signoff.covers // []) + $now | unique),
                 no_review: (if .signoff != null then .signoff.no_review == true else .reviewed == null end)};
+
+# What a list does to the record. A list for a PR whose files are what the last review saw settles
+# replies and raises nothing ($mode is "settle").
+def take_list($f; $r; $mode):
+  apply_list($f; $r.list; $mode; $r.compared)
+  | if $mode != "review" then .
+    else
+      # The count starts on a PR no review has finished on. A record reviewed without one stays without.
+      (if .reviews != null then .reviews += 1 elif .reviewed == null then .reviews = 1 else . end)
+      | .findings |= map(if .state == "overridden" then fresh_line($f) else . end)
+      | .reviewed = {head: $f.head, files: $f.files}
+      # A review has now run, so a sign-off given without one no longer stands in for it.
+      | (if .signoff != null then .signoff.no_review = false else . end)
+    end;
+
+# A review that finished after the owner signed this commit. An open finding that it saw fixed closes as
+# fixed. The sign-off covers the other open ones, so an item about one of those is dropped, unless it is
+# a new finding under that id. What the review then finds passes on this commit too, but is not covered,
+# and gets no thread.
+def sign_off_during($f; $r):
+  .findings as $was | $r.list.findings as $items
+  | ($r | .list.findings |= map(select(.ref as $ref
+      | (any($was[]; .id == $ref and .state == "open") | not) or new_despite_id($was; $items)))) as $rest
+  | .findings |= map(.id as $id | [$items[] | select(.ref == $id and (new_despite_id($was; $items) | not))] as $its
+      | if .state == "open" and ($its | length) > 0 and all($its[]; .state == "fixed") then .state = "fixed" | ._reply = "Fixed." else . end)
+  | sign_off($f) | take_list($f; $rest; "review") | .findings |= map(if .state == "open" then .state = "overridden" else . end);
 
 def count($s): [.findings[] | select(.state == $s)] | length;
 def title($cause; $rec; $f):
@@ -264,6 +305,7 @@ def summary($cause; $f):
   | [.findings[] | select(.state == "open" and .held != true)] as $open
   | [.findings[] | select(.held == true and .state != "overridden" and .cleared != true)] as $held
   | [.findings[] | select(.state == "listed")] as $late
+  | .signoff.covers as $covers | [.findings[] | select(unseen($covers))] as $unseen
   | (.notes.nits // []) as $nits | (.notes.pre_existing // []) as $pre
   | ["<!-- agent-review -->", lead($cause; $rec; $f)]
     + (if $cause == "open-findings" and .held == true then ["The review is still red after three rounds, so the owner decides this PR."] else [] end)
@@ -272,6 +314,7 @@ def summary($cause; $f):
     + (if (.notes.left_out // 0) > 0 then ["The review found \(.notes.left_out) more Important \(if .notes.left_out == 1 then "finding" else "findings" end) and left \(if .notes.left_out == 1 then "it" else "them" end) out. It posts at most 10 a review."] else [] end)
     + (if ($open | length) > 0 then ["Open, each in its own thread:\n\n" + ($open | map(finding_line) | listed(30))] else [] end)
     + (if ($held | length) > 0 then ["Waiting for the owner:\n\n" + ($held | map(finding_line + why_held($f)) | listed(10))] else [] end)
+    + (if ($unseen | length) > 0 then ["Signed off before the review finished, so these have no thread:\n\n" + ($unseen | map(finding_line) | listed(20))] else [] end)
     + (if ($late | length) > 0 then ["Found late, not blocking. When these were found, an earlier review had already read the code and the last push had not changed it:\n\n" + ($late | map(finding_line) | listed(20))] else [] end)
     + (if (.notes.late_left_out // 0) > 0 then ["The review found \(.notes.late_left_out) more late \(if .notes.late_left_out == 1 then "finding and left it" else "findings and left them" end) out."] else [] end)
     + (if .notes.not_compared == true then ["The last review could not compare its commit with the one the review before it read. When that happens, every new finding blocks."] else [] end)
@@ -319,6 +362,7 @@ def judged($f; $ok; $counted):
     | .held = (.held == true or ._held_now == true)
     | outcome("fail"; "open-findings"; $f; true)
   else no_rounds | outcome("pass"; (if any(.findings[]; .state == "overridden") then "signed-off" else $ok end); $f; true) end;
+def signed($f): no_rounds | outcome("pass"; (if .signoff.no_review then "signed-off-no-review" else "signed-off" end); $f; true);
 # The first review of a PR counts no round, and neither does one that only posts findings left out.
 def counted($f; $plan):
   $plan == "settle" or ($plan == "review" and ($f.record.reviewed // null) != null and $f.record.reviewed.files != $f.files);
@@ -335,7 +379,13 @@ def decide($f; $r):
     elif $plan == "draft" then $rec | outcome("fail"; "draft"; $f; false)
     elif $plan == "fork" then $rec | outcome("fail"; "fork"; $f; false)
     elif $plan == "signoff" then
-      $rec | sign_off($f) | no_rounds | outcome("pass"; (if .signoff.no_review then "signed-off-no-review" else "signed-off" end); $f; true)
+      ($rec | sign_off($f) | signed($f)) as $signed
+      # When the owner signed while the review was reading, what it found is kept. A review that failed,
+      # or whose record would not fit in a check, is left out, so it can't stop the sign-off.
+      | if plan($f | .signoff = false) == "review" and $r.status == "ok" and ($f.rules_sha == null or $r.report_ok == true) and ($r.list | list_ok) then
+          ($rec | sign_off_during($f; $r) | signed($f)) as $kept
+          | if ($kept.record | tojson | utf8bytelength) <= 65535 then $kept else $signed end
+        else $signed end
     elif $r.status == "refused" then $rec | outcome("fail"; "text-refused"; $f; false)
     # An attempt that reran the last job alone has the first job's plan and no result of its own.
     elif $r.status == "stale" then $rec | outcome("fail"; "partial-rerun"; $f; true)
@@ -350,15 +400,7 @@ def decide($f; $r):
     elif $plan == "review" and $f.rules_sha != null and $r.report_ok != true then $rec | outcome("fail"; "rules-not-read"; $f; true)
     elif ($r.list | list_ok | not) then $rec | outcome("fail"; "bad-list"; $f; true)
     else
-      # A list for a PR whose files are what the last review saw settles replies and raises nothing.
-      (if $plan == "review" then "review" else "settle" end) as $mode
-      | $rec | drop_signoff($f) | apply_list($f; $r.list; $mode; $r.compared)
-      # The count starts on a PR no review has finished on. A record reviewed without one stays without.
-      | (if $mode == "review" then
-           (if .reviews != null then .reviews += 1 elif .reviewed == null then .reviews = 1 else . end)
-         else . end)
-      # A review has now run, so a sign-off given without one no longer stands in for it.
-      | (if $mode == "review" then .reviewed = {head: $f.head, files: $f.files} | (if .signoff != null then .signoff.no_review = false else . end) else . end)
+      $rec | drop_signoff($f) | take_list($f; $r; (if $plan == "review" then "review" else "settle" end))
       | judged($f; "clean"; counted($f; $plan))
     end;
 
