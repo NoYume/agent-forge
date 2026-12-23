@@ -49,7 +49,7 @@ run -- --rows "$d/rows"
 want_rc "a replay of two rows" 0
 has "a review row" "$d/out" "$row_a"
 has "a settle row, with the pipe in its note shown as a slash" "$d/out" "$row_b"
-check "the first line names the model" grep -q '^Replay of the review.s second call: 2 rows, model claude-sonnet-5-5, CLI ' "$d/out"
+check "the first line names the model" grep -q '^Replay of the review.s second call: 2 rows, model claude-sonnet-5-6, CLI ' "$d/out"
 check "the CLI ran once for its version and once for each row" test "$(calls)" = 3
 # The stub keeps the last call's input, so the report is checked on a run of the review row alone,
 # with a word that is in the report and nowhere else.

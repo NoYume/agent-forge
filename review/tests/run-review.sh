@@ -336,7 +336,7 @@ n=$((n + 1)); ! grep -qvE '^GET ' "$c/log" || bad "gather: it made a call that i
 # (review-cases/claude). Each case has a checkout whose origin/HEAD holds a REVIEW.md, as the job's
 # working directory, and the archives of the PR's head and base.
 rread=$gatedir/review-read
-model=claude-sonnet-5-5
+model=claude-sonnet-5-6
 # rcase: a gather case plus the checkout and the archives. The head's archive holds a symlink out of the
 # tree and two .claude folders, which prepare must delete.
 rcase() {
@@ -415,7 +415,7 @@ rok "an empty description is said" test "$(line 2 "$R/pr/pr.diff")" = '# The aut
 
 c=$(rcase); echo 'not the release' > "$c/download"; rrun "$c" REVIEW_CLAUDE= -- prepare o/r 7 abc123 "$bot"
 rrc "the CLI is checked before use" "$c" 2
-rok "a download with another checksum leaves no CLI" test ! -e "$c/review/bin/claude" -a "$(cat "$c/curl.log")" = 'https://downloads.claude.ai/claude-code-releases/2.1.353/linux-x64/claude'
+rok "a download with another checksum leaves no CLI" test ! -e "$c/review/bin/claude" -a "$(cat "$c/curl.log")" = 'https://downloads.claude.ai/claude-code-releases/2.1.354/linux-x64/claude'
 c=$(rcase); rrun "$c" REVIEW_CLAUDE= -- prepare o/r 7 abc123 "$bot"
 rrc "a failed download stops it" "$c" 2
 

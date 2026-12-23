@@ -33,7 +33,7 @@ The review can already hold a PR, withdraw a finding on a reply and close one on
 ## Constraints
 
 - `/eval-builder` keeps its results closed: nobody opens `results/` or `aggregate-result.json`. `find` takes `--branch dev`, and `show` and `run` take `--model`.
-- The baseline is valid for one CLI version and one model: 2.1.353 and `claude-sonnet-5-5`, the two CI pins. An added case or a change to `config.yaml` starts it again, so cases join in one batch before the two runs.
+- The baseline is valid for one CLI version and one model, the two CI pins. Those were 2.1.353 and `claude-sonnet-5-5` until 2026-12-23, and are 2.1.354 and `claude-sonnet-5-6` since. An added case or a change to `config.yaml` starts it again, so cases join in one batch before the two runs.
 - `/eval-builder` allows a number only as a line that `show` or `run` printed. A README quotes those lines and adds no sum or percentage of its own.
 - GitHub deletes a check run after 90 days, and the review's record lives in one. The first records date from 2026-12-20.
 - A review run keeps one artifact, `result.json`, for one day. It holds the second call's list and not the report or the call's input, so no finished run can be replayed from GitHub.
