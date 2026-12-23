@@ -157,6 +157,7 @@ EOF
 bash x.sh"
 quick "200000 open parentheses" deny "git commit -m x $(fill '(' 200000)"
 quick "2000 checkouts" deny "$(times 'git checkout -b feature/y && ' 2000) git commit -m x"
+quick "60000 variables after a push" deny "git push origin main $(times '$x ' 60000)"
 quick "50000 branches in one push" deny "git push origin $(times 'x ' 50000)"
 quick "a variable that doubles 24 times" allow "A=ab; $(times 'A=$A$A; ' 24) git push origin \$A"
 quick "300 variables of 900 variables each" allow "A=; $(times "A=$(times '$A' 900); " 300) git push origin \$A"
