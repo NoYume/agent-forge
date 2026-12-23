@@ -39,11 +39,6 @@ deny() {
   jq -n --arg r "$1" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
   exit 0
 }
-# `env -S` reads `\_` in its string as a blank, and a shell that it starts can read the other escapes here as one. So
-# the rules that search the text of the command get it a second time, with blanks there.
-escaped_blanks() { LC_ALL=C sed 's/\\[_tnfrvc]/ /g' <<<"$1"; }
-typed=$cmd
-if [[ $cmd == *\\[_tnfrvc]* && ( $cmd == *env*-*S* || $cmd == *env*--s* ) ]]; then cmd+=$'\n'$(escaped_blanks "$cmd"); fi
 has() { grep -Eq -- "$1" <<<"$cmd"; }
 
 w='(^|[^[:alnum:]_-])'                                   # start of a word
@@ -54,8 +49,7 @@ api_write="$write_method|(^|[[:space:]])(-d|--data[a-z-]*|--json)([[:space:]=]|$
 # --- Rules that hold in every repo ---------------------------------------------------
 
 if has "${w}gh[[:space:]]+pr[[:space:]]+merge([[:space:]]|$)"; then
-  # --auto lets the command through, so it has to stand in the command as typed.
-  if has '--admin' || ! grep -Eq -- '(^|[[:space:]])--auto([[:space:]]|$)' <<<"$typed"; then
+  if has '--admin' || ! has '(^|[[:space:]])--auto([[:space:]]|$)'; then
     deny "Only 'gh pr merge <n> --auto --rebase' is allowed: GitHub merges once the required checks pass. Merging now, or with --admin, is the user's call."
   fi
 fi
@@ -242,12 +236,14 @@ fi
 
 # --- Commits, pushes and curl calls that change settings ------------------------------
 
-# Whether the text $1 has the words of a command that is judged here.
+# Whether the text $1 has the words of a command that is judged here. `env -S` is one, whatever it runs: its string can
+# spell a command in a way that no rule here sees.
 names_one() {
-  local text=''
-  if [[ $1 == *git* ]]; then text=$(tr -d "\"'\\\\" <<<"$1"$'\n'"$(escaped_blanks "$1")"); fi
-  grep -Eq -- '(^|[^[:alnum:]_])(commit|am|cherry-pick|revert|push)([^[:alnum:]_-]|$)|--continue' <<<"$text" ||
-    { [[ $1 == *curl* ]] && grep -Eq -- 'rulesets|/protection|repos/' <<<"$1"; }
+  local text
+  text=$(tr -d "\"'\\\\" <<<"$1")
+  { [[ $1 == *git* ]] && grep -Eq -- '(^|[^[:alnum:]_])(commit|am|cherry-pick|revert|push)([^[:alnum:]_-]|$)|--continue' <<<"$text"; } ||
+    { [[ $1 == *curl* ]] && grep -Eq -- 'rulesets|/protection|repos/' <<<"$1"; } ||
+    { [[ $1 == *env* ]] && grep -Eq -- '(^|[^[:alnum:]_])-([[:alnum:]]*S|-s)' <<<"$text"; }
 }
 names_one "$cmd" || exit 0
 
@@ -284,8 +280,8 @@ read_commands() {
     if (redirect == "<<") { heredoc[++waiting] = word; expands[waiting] = !quoted }
     else if (redirect == "<<<") text(word)
     else if (redirect) named[base(word)]
-    else if (at && runner == "env" && (last ~ /^(-[^aCPSu-]*S|--s[a-z-]*)$/ || word ~ /^(-[^aCPSu-]*S|--s[a-z-]*=)./)) split_string()
     else {
+      if (at && runner == "env" && word ~ /^(-[^aCPSu-]*S|--s)/) keep = 1
       value = at && (runner " " last) ~ takes_value; front = at && !value   # `sudo -u <name> <command>`: only the command is in front
       if (word ~ /^([^=]*\/)?(git|cd|pushd|popd|eval|curl|ssh)$/ || (front && word ~ /^(trap|([^=]*\/)?(rm|mv|mkdir)|\$(\{[A-Za-z0-9_]+\}|[A-Za-z0-9_]+))$/)) keep = 1
       if (script && word !~ /^[-+]/ && script != 2) { runs_file(word); script = 0 }   # the first word after a shell that is no option
@@ -312,26 +308,6 @@ read_commands() {
       last = word; line = line "\037" word; count++
     }
     word = part = redirect = ""; has = joins = quoted = 0
-  }
-  # The string of `env -S`, after it or in the same word. env cuts it into words of the command by rules of its own:
-  # a quote keeps its text in one word, `\_` is a blank, and `\c` or a `#` that starts a word ends the string.
-  function split_string(   chars, size, k, c, in_q) {
-    if (last !~ /^(-[^aCPSu-]*S|--s[a-z-]*)$/) sub(/^(-[^aCPSu-]*S|--s[a-z-]*=)/, "", word)
-    size = split(word, chars, ""); word = part = last = in_q = ""; has = 0
-    for (k = 1; k <= size; k++) {
-      c = chars[k]
-      if (c == "\\" && (in_q != "\047" || chars[k + 1] ~ /^[\\\047]$/)) {
-        c = chars[++k]
-        if (c == "c") break
-        if (c == "_" && in_q == "") { end_word(); continue }
-        add(c == "n" ? "\036" : c == "_" ? " " : c ~ /^[tfrv]$/ ? "\t" : c)
-      } else if (in_q != "") { if (c == in_q) in_q = ""; else add(c) }
-      else if (c ~ /^["\047]$/) { in_q = c; has = 1 }
-      else if (c ~ /^[ \t\r\f\v\036]$/) end_word()
-      else if (c == "#" && !has) break
-      else add(c)
-    }
-    end_word()
   }
   # Keeps a string that the command may run. Whether it could is clear at the end.
   function text(s) { out[++m] = "text\037" outer chain "\037" s; from[m] = 0; free++ }
@@ -928,6 +904,7 @@ judge() {
     for (( k = 0; k < ${#words[@]}; k++ )); do
       (( k && sets )) && [[ -n $runner && "$runner ${words[k-1]}" =~ $takes_value ]] && continue
       case ${words[k]} in
+        -*S* | --s*) (( sets )) && [[ $runner == env && ${words[k]} =~ ^(-[^aCPSu-]*S|--s) ]] && deny "$env_string" ;;
         [A-Za-z_]*=*) (( sets == 1 )) && [[ ${words[k]%%=*} =~ ^[A-Za-z0-9_]+$ ]] && set_variable "${words[k]}" ;;
         *=* | -* | [0-9]* | export | local | declare | readonly | typeset | builtin | command) ;;
         time) (( sets )) && runner='time' ;;   # as a word of the shell, it leaves the variables after it to the shell
@@ -977,7 +954,7 @@ judge_text() {
   while IFS= read -r line; do
     (( ++judged <= 200 )) || deny "$could_not_read"
     judge "$line"
-  done < <(grep -E 'git.*(commit|am|cherry-pick|revert|push|--continue)|curl' <<<"${text//\\$'\n'/}")
+  done < <(grep -E 'git.*(commit|am|cherry-pick|revert|push|--continue)|curl|env.*-([[:alnum:]]*S|-s)' <<<"${text//\\$'\n'/}")
 }
 # For text that a shell of its own runs: a `cd` in it ends with it.
 judge_inside() {
@@ -996,6 +973,7 @@ not_there=" isn't there yet, so the guard judged the one around or before it. Ma
 in_clone=" The command clones a repo, so the guard took this folder for the clone, on its default branch. Make your own branch in it first."
 unknown_folder=" The guard can't tell which folder this command means, so it judged the one before it. Write out the folder's path."
 could_not_read="The guard could not read this command to its end, so it can't tell what it commits, pushes or changes on GitHub. Run that part on its own, and put long text in a file with the Write tool."
-judge "$typed" || deny "$could_not_read"
+env_string="The guard doesn't read the string of 'env -S', which env cuts into words by rules of its own. Write the command out without -S."
+judge "$cmd" || deny "$could_not_read"
 
 exit 0
