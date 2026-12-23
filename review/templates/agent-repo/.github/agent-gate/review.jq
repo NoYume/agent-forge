@@ -272,7 +272,7 @@ def summary($cause; $f):
     + (if (.notes.left_out // 0) > 0 then ["The review found \(.notes.left_out) more Important \(if .notes.left_out == 1 then "finding" else "findings" end) and left \(if .notes.left_out == 1 then "it" else "them" end) out. It posts at most 10 a review."] else [] end)
     + (if ($open | length) > 0 then ["Open, each in its own thread:\n\n" + ($open | map(finding_line) | listed(30))] else [] end)
     + (if ($held | length) > 0 then ["Waiting for the owner:\n\n" + ($held | map(finding_line + why_held($f)) | listed(10))] else [] end)
-    + (if ($late | length) > 0 then ["Found late, not blocking. An earlier review already read this code, and the last push did not change it:\n\n" + ($late | map(finding_line) | listed(20))] else [] end)
+    + (if ($late | length) > 0 then ["Found late, not blocking. When these were found, an earlier review had already read the code and the last push had not changed it:\n\n" + ($late | map(finding_line) | listed(20))] else [] end)
     + (if (.notes.late_left_out // 0) > 0 then ["The review found \(.notes.late_left_out) more late \(if .notes.late_left_out == 1 then "finding and left it" else "findings and left them" end) out."] else [] end)
     + (if .notes.not_compared == true then ["The last review could not compare its commit with the one the review before it read. When that happens, every new finding blocks."] else [] end)
     + (if any(.findings[]; closed) then

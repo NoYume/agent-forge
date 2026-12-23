@@ -107,7 +107,7 @@ PR 61 f4 was posted 35 lines too low. At that line it would have been listed, so
 - The record keeps it as a finding with its own id and a new state, `listed`. It gets no thread, no rounds and no hold, and it never turns the verdict red.
 - The summary comment shows it in a part of its own, above the Nits:
 
-  > Found late, not blocking. An earlier review already read this code, and the last push did not change it:
+  > Found late, not blocking. When these were found, an earlier review had already read the code and the last push had not changed it:
   >
   > - `docs/superpowers/plans/plan.md:111` (f5): The tally counts its totals over every row, but several totals are not in any column.
 
