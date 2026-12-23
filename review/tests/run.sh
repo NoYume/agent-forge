@@ -136,6 +136,17 @@ git push origin main"
 quick "a long script with few git commands is allowed" allow "$(times 'echo $(date) (x);' 2000) git commit -m x"
 quick "2000 shifts, which are no heredocs" allow "$(times 'x=$((1<<2))
 ' 2000) git commit -m x"
+quick "1800 lines that a backslash joins" allow "cat > f <<'EOF'
+$(times 'run this \
+' 1800)
+EOF"
+quick "1800 such lines in a script whose quote stays open" deny "cat > x.sh <<'EOF'
+echo \"it's
+$(times 'run this \
+' 1800)
+git push origin main
+EOF
+bash x.sh"
 quick "200000 open parentheses" deny "git commit -m x $(fill '(' 200000)"
 quick "2000 checkouts" deny "$(times 'git checkout -b feature/y && ' 2000) git commit -m x"
 quick "50000 branches in one push" deny "git push origin $(times 'x ' 50000)"

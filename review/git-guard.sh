@@ -25,8 +25,8 @@
 #     command, unless nothing in the command could run it.
 #   - Not seen: a git alias, a script that was already in a file, a string handed to
 #     another program (tmux, watch), to a function or to an array, a program whose name another
-#     command prints (`$(which git)`), and a command in a variable after a program that isn't
-#     known here (`stdbuf -oL $A`).
+#     command prints (`$(which git)`), a command in a variable after a program that isn't
+#     known here (`stdbuf -oL $A`), and escapes of `printf` other than \n and \t.
 #   - After `||`, a `cd` or a checkout is taken to have run, although the shell may skip it.
 #   - In ~/.claude/git-repo-overrides (one absolute path per line, # for comments), a path
 #     followed by `push-main` lets Claude commit on and push main or master in that repo.
@@ -159,12 +159,12 @@ runs_signoff() {
       case $w in
         command) [[ ${words[i + 1]:-} == -[vV] ]] && continue 2; i=$((i + 1)) ;;
         '>'|'>>'|'<') i=$((i + 2)) ;;
-        *=*|-*|[0-9]*|'>'*|'<'*|'{'|'!'|do|then|else|elif|if|while|until|env|exec|nohup|setsid|caffeinate|time|nice|sudo|doas|xargs|builtin|timeout|xcrun) i=$((i + 1)) ;;
+        *=*|-*|[0-9]*|'>'*|'<'*|'{'|'!'|do|then|else|elif|if|while|until|env|genv|exec|nohup|setsid|caffeinate|time|nice|sudo|doas|xargs|builtin|timeout|xcrun) i=$((i + 1)) ;;
         *)
           # A wrapper by its path (/usr/bin/env) is still a wrapper.
           if [[ $w != *=* ]]; then
             case ${w##*/} in
-              do|then|else|elif|if|while|until|env|exec|nohup|setsid|caffeinate|time|nice|sudo|doas|xargs|builtin|timeout|xcrun) i=$((i + 1)); continue ;;
+              do|then|else|elif|if|while|until|env|genv|exec|nohup|setsid|caffeinate|time|nice|sudo|doas|xargs|builtin|timeout|xcrun) i=$((i + 1)); continue ;;
             esac
           fi
           break ;;
@@ -239,11 +239,17 @@ fi
 
 # --- Commits, pushes and curl calls that change settings ------------------------------
 
+# joined <text>: the text with a line that ends in a backslash joined to the next one, as a shell does. In awk, because
+# bash 3.2 takes minutes for this in a text of 20 KB, and the hook is stopped after 10 s.
+joined() {
+  LC_ALL=C awk '{ match($0, /\\*$/); if (RLENGTH % 2) printf "%s", substr($0, 1, length($0) - 1); else print }' <<<"$1"
+}
 # Whether the text $1 has the words of a command that is judged here. `env -S` is one, whatever it runs: its string can
 # spell a command in a way that no rule here sees.
 names_one() {
   local text=$1
-  [[ $1 != *\\[nt]* ]] || text+=$'\n'$(sed 's/\\[nt]/ /g' <<<"$1")   # `printf` makes them a newline and a tab
+  [[ $text != *\\$'\n'* ]] || text+=$'\n'$(joined "$1")   # both, because a backslash in a comment joins nothing
+  [[ $text != *\\[nt]* ]] || text+=$'\n'$(sed 's/\\[nt]/ /g' <<<"$text")   # `printf` makes them a newline and a tab
   text=$(tr -d "\"'\\\\" <<<"$text")
   { [[ $text == *git* ]] && grep -Eq -- '(^|[^[:alnum:]_])(commit|am|cherry-pick|revert|push)([^[:alnum:]_-]|$)|--continue' <<<"$text"; } ||
     { [[ $text == *curl* ]] && grep -Eq -- 'rulesets|/protection|repos/' <<<"$text"; } ||
@@ -271,7 +277,7 @@ names_one "$cmd" || exit 0
 takes_value='^(sudo -([^CDRTUghprtu-]*[CDRTUghprtu]|-(user|other-user|group|host|prompt|chdir|chroot|close-from|command-timeout|role|type))'
 takes_value+='|doas -[^aCu-]*[aCu]|env -([^aCPSu-]*[aCPu]|-[auc][a-z0-9]*)|nice -([^n-]*n|-adjustment)|timeout -([^ks-]*[ks]|-(kill-after|signal))'
 takes_value+='|xargs -([^EIJLPRSadns-]*[EIJLPRSadns]|-(arg-file|delimiter|max-args|max-procs|max-chars|process-slot-var))'
-takes_value+='|caffeinate -[^tw-]*[tw]|xcrun --?(sdk|toolchain)|time -([^fo-]*[fo]|-(format|output))|exec -[^a-]*a)$'
+takes_value+='|caffeinate -[^tw-]*[tw]|xcrun --?(sdk|toolchain)|time -([^fo-]*[fo]|-[fo][a-z]*)|exec -[^a-]*a)$'
 # Exits 3 when a quote or a parenthesis never closes (then the text was not read the way the shell reads it), and
 # when there is more to judge than the hook's time allows: 100 lines, or 5000 words in one command.
 read_commands() {
@@ -871,7 +877,7 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
 # Every command in the text $1, and in the text it hands to a shell. pushed holds the folders that `popd` goes back
 # to, each after a \035.
 judge() {
-  local commands status line words split joined sure sets runner k within=$chain chain=$chain outer=()
+  local commands status line words split joined sure sets runner in_env k within=$chain chain=$chain outer=()
   commands=$(read_commands "$1"); status=$?
   while IFS= read -r line; do
     IFS=$'\037' read -ra words <<<"$line"
@@ -904,18 +910,23 @@ judge() {
         left=${pushed##*$'\035'} pushed=${pushed%$'\035'*}
         change_folder "$joined" "$sure" -; continue ;;
     esac
-    sets=1 runner=''
+    sets=1 runner='' in_env=''
     for (( k = 0; k < ${#words[@]}; k++ )); do
       (( k )) && [[ -n $runner && "$runner ${words[k-1]}" =~ $takes_value ]] && continue
-      # Any other word ends the options of the runner before it. A variable is filled in first.
-      [[ ${words[k]} == -* || ${words[k]} == *=* ]] || { (( sets )) && [[ ${words[k]} == \$* ]]; } || runner=''
+      # Any other word ends the options of the runner before it. A variable is filled in first. One that can't be, or
+      # a substitution, may be empty, so an -S after it may still be an option of env.
       case ${words[k]} in
-        -*S* | --s*) [[ $runner == env && ${words[k]} =~ ^(-[0iv]*S|--s(p[a-z-]*)?(=|$)) ]] && deny "$env_string" ;;
+        -* | *=*) ;;
+        \$* | \`*) (( sets )) || runner='' ;;
+        *) runner=''; (( k )) && [[ -n $in_env && "env ${words[k-1]}" =~ $takes_value ]] || in_env='' ;;
+      esac
+      case ${words[k]} in
+        -*S* | --s*) [[ -n $in_env && ${words[k]} =~ ^(-[0iv]*S|--s(p[a-z-]*)?(=|$)) ]] && deny "$env_string" ;;
         [A-Za-z_]*=*) (( sets == 1 )) && [[ ${words[k]%%=*} =~ ^[A-Za-z0-9_]+$ ]] && set_variable "${words[k]}" ;;
         *=* | -* | [0-9]* | export | local | declare | readonly | typeset | builtin | command) ;;
         time) (( sets )) && runner='time' ;;   # as a word of the shell, it leaves the variables after it to the shell
         # These start the command that follows, and a variable set after them is not the shell's.
-        env | genv | */env | */genv) runner=env; (( sets )) && sets=2 ;;   # after a word that isn't known here, too
+        env | genv | */env | */genv) runner=env in_env=1; (( sets )) && sets=2 ;;   # after a word that isn't known here, too
         exec | sudo | doas | nohup | setsid | caffeinate | nice | timeout | xargs | xcrun | */time | */sudo | */doas | */nohup | */setsid | */caffeinate | */nice | */timeout | */xargs | */xcrun) (( sets )) && sets=2 runner=${words[k]##*/} ;;
         rm | mv | mkdir | */rm | */mv | */mkdir) (( sets )) && { touch_folders "${words[k]##*/}" "${words[@]:k+1}"; break; } ;;
         git | */git) judge_git "$joined" "$sure" "${words[@]:k+1}"; break ;;
@@ -962,7 +973,7 @@ judge_text() {
     (( ++judged <= 200 )) || deny "$could_not_read"
     judge "$line"
   done < <(LC_ALL=C awk '{ bare = $0; gsub(/["\047\\]/, "", bare) }
-    bare ~ /git.*(commit|am|cherry-pick|revert|push|--continue)|curl|env.*-([A-Za-z0-9]*S|-s)/' <<<"${text//\\$'\n'/}")
+    bare ~ /git.*(commit|am|cherry-pick|revert|push|--continue)|curl|env.*-([A-Za-z0-9]*S|-s)/' <<<"$(joined "$text")")
 }
 # For text that a shell of its own runs: a `cd` in it ends with it.
 judge_inside() {
