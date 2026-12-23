@@ -6,6 +6,8 @@
 #       Starts the "review verdict" check on the PR's head, reads the PR's facts and decides what the
 #       run needs. It writes five step outputs to $GITHUB_OUTPUT: head and check_id (the commit and the
 #       check it started), slug (the app's), plan and level (what review-rules plan said).
+#       Once the check is started, it has the gate take back a sign-off it asked for on this head
+#       (apply --ask), because the owner should see what this review finds first.
 #   review-run finish <owner/repo> <pr>
 #       Reads the facts again, takes the reading job's result, and hands both to review-apply, which
 #       posts and writes the verdict. Then it has the gate ask the owner for a sign-off, or take the
@@ -39,7 +41,9 @@
 #
 # Env, both halves: GH_TOKEN (the app's token); GATE_APP_SLUG, the app's slug; and what review-gather
 # reads (AGENT_REVIEW_MODE, AGENT_REVIEW_LEVEL, AGENT_AUTOMERGE, GITHUB_RUN_ID).
-# start also needs GITHUB_OUTPUT. finish also takes:
+# start also needs GITHUB_OUTPUT. Both take REVIEW_THREAD_TOKEN, the workflow's own token: the gate's
+# label goes out with it, so it starts no new run of the gate.
+# finish also takes:
 #   REVIEW_START_HEAD, REVIEW_CHECK_ID   start's head and check_id outputs, both or neither
 #   REVIEW_START_ATTEMPT                 the attempt of the run that start ran in. When it is not this
 #                                        attempt (GITHUB_RUN_ATTEMPT), only the last job was rerun: the
@@ -47,9 +51,7 @@
 #                                        neither and the verdict says to rerun every job
 #   REVIEW_READ_RESULT                   the reading job's result: success, failure, cancelled or skipped
 #   REVIEW_RESULT_DIR                    the folder the reading job's artifact was downloaded to
-#   REVIEW_THREAD_TOKEN, REVIEW_TOKEN_CHECK   passed on to review-apply. The gate's label goes out with
-#                                        REVIEW_THREAD_TOKEN too, the workflow's own token, so it starts
-#                                        no new run of the gate
+#   REVIEW_THREAD_TOKEN, REVIEW_TOKEN_CHECK   passed on to review-apply
 
 set -Eeuo pipefail
 
@@ -71,7 +73,16 @@ fail_closed() {
 die() {
   printf 'review-run: %s\n' "$*" >&2
   fail_closed
+  (( ! ending )) || tell_gate 'the review is over'
   exit 2
+}
+# tell_gate <what happened>: the gate asks the owner for a sign-off, or takes the question back, by what
+# the two checks on the head say now. An error is only a line in the log.
+ending=0   # 1 while a failure of finish still has to be told
+tell_gate() {
+  ending=0
+  GATE_LABEL_TOKEN=${REVIEW_THREAD_TOKEN:-} "$dir/apply" --ask "$repo" "$pr" >&2 \
+    || echo "review-run: the gate could not be told that $1. Rerun the risk gate." >&2
 }
 # Anything set -e catches that I didn't plan for is an error too, not a bare jq or gh status.
 trap 'die "unexpected failure near line $LINENO"' ERR
@@ -122,6 +133,7 @@ case $half in
     put head "$head"
     put check_id "$id"
     put slug "$slug"
+    tell_gate 'a review has started'
 
     gather_facts
     [[ $(jq -r '.head' "$tmp/facts.json") == "$head" ]] || die "PR #$pr's head moved while the run started"
@@ -142,7 +154,7 @@ case $half in
     [[ -z $id || -n $start_head ]] || die "REVIEW_CHECK_ID came without REVIEW_START_HEAD"
     start_attempt=${REVIEW_START_ATTEMPT:-}
     [[ -z $start_attempt || $start_attempt =~ ^[0-9]+$ ]] || die "REVIEW_START_ATTEMPT is not a number"
-    head_sha=$start_head check_id=$id
+    head_sha=$start_head check_id=$id ending=1
     # review-apply checks the model's text with perl and stops without it, before it takes the check.
     command -v perl >/dev/null || die "perl is not installed, so the review's text can't be checked"
 
@@ -189,8 +201,6 @@ case $half in
     trap - ERR
     rc=0
     "$dir/review-apply" "$repo" "$pr" "$tmp/facts.json" "$tmp/result.json" --check-id "$id" || rc=$?
-    GATE_LABEL_TOKEN=${REVIEW_THREAD_TOKEN:-} "$dir/apply" --ask "$repo" "$pr" --head "$start_head" \
-      --base "$(jq -r '.base' "$tmp/facts.json")" --default "$(jq -r '.default_branch' "$tmp/facts.json")" \
-      || echo "review-run: the gate could not be told that the review is over. Rerun the risk gate." >&2
+    tell_gate 'the review is over'
     exit "$rc" ;;
 esac

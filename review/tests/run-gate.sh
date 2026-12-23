@@ -2000,12 +2000,12 @@ want_rc "apply --head with a bad value" "$c" 2
 
 # --- When the gate asks for the sign-off: once the review of the head is over and what is left is the
 # owner's to decide. Until then the comment says what flagged the PR and that nothing is asked yet.
-# ask_is <name> <want> <needs_review> <done> <passed> [<jq patch for the review's record>]
+# ask_is <name> <want> <needs_review> <done> <passed> [<jq patch for the review's record> [<no_rerun>]]
 ask_is() {
   local got rec
   rec=$(jq -cn '{v: 1, pr: 7, cause: "clean", held: false, findings: []} | '"${6:-.}")
-  got=$(jq -n -L "$gdir" --argjson n "$3" --argjson d "$4" --argjson p "$5" --arg t "$rec" \
-    'include "common"; {done: $d, passed: $p, text: (if $t == "null" then null else $t end)} | asks(7; $n)' 2>&1) || true
+  got=$(jq -n -L "$gdir" --argjson n "$3" --argjson d "$4" --argjson p "$5" --arg t "$rec" --argjson r "${7:-false}" \
+    'include "common"; {done: $d, passed: $p, text: (if $t == "null" then null else $t end)} | asks(7; $n; $r)' 2>&1) || true
   an=$((an + 1)); [[ $got == "$2" ]] || bad "asks: $1: got $got, want $2"
 }
 ask_is "the review passed" true false true true
@@ -2015,6 +2015,8 @@ ask_is "the review passed for another PR on this commit" false false true true '
 ask_is "the review passed and left no record" false false true true null
 ask_is "the review passed on a sign-off that is gone, so it is about to run again" false false true true '.cause = "signed-off"'
 ask_is "the review passed on a sign-off with no review" false false true true '.cause = "signed-off-no-review"'
+ask_is "the review passed on a sign-off that is gone, and won't run again" true false true true '.cause = "signed-off"' true
+ask_is "a review that won't run again and has findings open" false false true false '.cause = "open-findings" | .findings = [{id: "f1", state: "open", held: false}]' true
 ask_is "the review passed because nothing changed" true false true true '.cause = "carried"'
 open='.cause = "open-findings" | .findings = [{id: "f1", state: "open", held: false}, {id: "f2", state: "open", held: true}, {id: "f3", state: "fixed", held: false}]'
 ask_is "findings are open" false false true false "$open"
@@ -2099,6 +2101,30 @@ c=$(new_case)
 run_apply_on "$c" main main o/r 7 "$fx/outcome-flagged.json"
 check "a PR into the default branch: the gate asks at once" asked "$c"
 check_not "a PR into the default branch: no review is looked for" grep -q 'review%20verdict' "$c/log"
+# A PR into dev gets a review, also in a repo whose default branch is dev.
+c=$(new_case); review_was "$c" running
+run_apply_on "$c" dev dev o/r 7 "$fx/outcome-flagged.json"
+check_not "the default branch is dev, and the review runs: the gate does not ask" asked "$c"
+# A job that was killed leaves the review's check running for good. The owner decides a PR labelled
+# needs-review then, and the review's runs on the head tell the two apart.
+over='{"workflow_runs": [{"status": "completed"}, {"status": "completed"}]}'
+runs_url='GET repos/o/r/actions/workflows/review.yml/runs?head_sha=abc123&per_page=100'
+c=$(new_case); review_was "$c" running; echo "$over" >"$c/review-runs.json"; jq '.needs_review = true' "$fx/outcome-flagged.json" >"$c/held.json"
+run_apply "$c" o/r 7 "$c/held.json"
+check "a killed review on a PR labelled needs-review: the gate asks" asked "$c"
+check "a killed review: the runs are read with the label token" grep -qx "$runs_url $(tok_id ghs_labelToken)" "$c/tokens"
+c=$(new_case); review_was "$c" running; jq '.needs_review = true' "$fx/outcome-flagged.json" >"$c/held.json"
+run_apply "$c" o/r 7 "$c/held.json"
+check_not "a review that runs on a PR labelled needs-review: the gate does not ask" asked "$c"
+c=$(new_case); review_was "$c" running; echo "$over" >"$c/review-runs.json"
+run_apply "$c" o/r 7 "$fx/outcome-flagged.json"
+check_not "a killed review on another PR, which the author reruns: the gate does not ask" asked "$c"
+check_not "a killed review on another PR: its runs are not read" grep -qxF "$runs_url" "$c/log"
+c=$(new_case); review_was "$c" running; jq '.needs_review = true' "$fx/outcome-flagged.json" >"$c/held.json"
+STUB_FAIL=$runs_url run_apply "$c" o/r 7 "$c/held.json"
+want_rc "the review's runs can't be read" "$c" 1
+check_not "the review's runs can't be read: the gate does not ask" asked "$c"
+check "the review's runs can't be read: the log says so" grep -q "can't read the review's runs" "$c/err"
 # No other outcome depends on the review.
 for k in auto fresh; do
   c=$(new_case)
@@ -2111,8 +2137,8 @@ want_rc "the review can't be read" "$c" 2
 check "the review can't be read: says so" grep -q "^apply: can't read the review's verdict" "$c/err"
 check_not "the review can't be read: no label or comment is written" wrote_pr "$c"
 
-# apply --ask: the review's last job calls it when the review is over. It works from the gate's state.
-run_ask() { local c=$1; shift; rc=0; sa "$c" --ask o/r 7 --head abc123 --base dev --default main "$@" >"$c/out" 2>"$c/err" || rc=$?; }
+# apply --ask: the review's first and last job call it. It works from the PR as it is and the gate's state on its head.
+run_ask() { local c=$1; shift; rc=0; sa "$c" --ask o/r 7 "$@" >"$c/out" 2>"$c/err" || rc=$?; }
 gate_said() { # gate_said <case> <outcome file> [<jq patch for the state> [<status> [<conclusion>]]]: the gate's check on the head
   mkdir -p "$1/checks"
   jq -n --arg t "$(want_state "$2" | jq -c "${3:-.}")" --arg s "$bot" --arg n "$vname" --arg st "${4:-completed}" --arg co "${5:-failure}" \
@@ -2134,16 +2160,33 @@ want_rc "apply --ask, findings are open" "$c" 0
 check "apply --ask, findings are open: awaiting-owner comes off" grep -qx 'DELETE repos/o/r/issues/7/labels/awaiting-owner' "$c/log"
 check_not "apply --ask, findings are open: approved is left alone" grep -qx 'DELETE repos/o/r/issues/7/labels/approved' "$c/log"
 check_not "apply --ask, findings are open: the comment does not ask" asked "$c"
+# A new review of the same head has started: the question is taken back until it ends.
+c=$(new_case); lbl >"$c/labels.json"; gate_said "$c" "$fx/outcome-flagged.json"; review_was "$c" running
+run_ask "$c"
+check "apply --ask, a review has started: awaiting-owner comes off" grep -qx 'DELETE repos/o/r/issues/7/labels/awaiting-owner' "$c/log"
+check_not "apply --ask, a review has started: the comment does not ask" asked "$c"
+# A review that passed on a sign-off the gate dropped is about to run again, unless the caller knows it won't.
+c=$(new_case); gate_said "$c" "$fx/outcome-dropped.json"; review_was "$c" passed '.cause = "signed-off"'
+run_ask "$c"
+check_not "apply --ask, the review will run again: it does not ask" asked "$c"
+c=$(new_case); gate_said "$c" "$fx/outcome-dropped.json"; review_was "$c" passed '.cause = "signed-off"'
+run_ask "$c" --no-rerun
+check "apply --ask --no-rerun: it asks" asked "$c"
 # The state keeps what --ask needs of needs-review.
 c=$(new_case); gate_said "$c" "$fx/outcome-flagged.json" '.needs_review = true'; review_was "$c" red '.cause = "model-failed"'
 run_ask "$c"
 check "apply --ask, the review failed on a PR labelled needs-review: it asks" asked "$c"
-# A state stored without the reasons' details can't word the comment. The label still says it.
+# A state stored without the reasons' details words them in general, so the comment and the label agree.
 c=$(new_case); gate_said "$c" "$fx/outcome-flagged.json" '.reasons |= map({code})'; review_was "$c" passed
 run_ask "$c"
 want_rc "apply --ask, a state with no details" "$c" 0
 check "apply --ask, a state with no details: awaiting-owner is added" grep -qx 'POST repos/o/r/issues/7/labels' "$c/log"
-check_not "apply --ask, a state with no details: the comment stays as it is" grep -qE '^(POST|PATCH) .*comments' "$c/log"
+check "apply --ask, a state with no details: the comment asks" asked "$c"
+check "apply --ask, a state with no details: the comment says what kind of flag it was" grep -qx -- '- The gate flagged this PR for protected files\.' <(newest_comment "$c")
+c=$(new_case); lbl >"$c/labels.json"; gate_said "$c" "$fx/outcome-flagged.json" '.reasons = [{code: "gate-error"}]'; review_was "$c" running
+run_ask "$c"
+check "apply --ask, a state with no details and a review that runs: the comment does not ask" grep -qx -- "$not_yet" <(newest_comment "$c")
+check "apply --ask, a gate error with no details" grep -qx -- '- The gate could not trust what it read\.' <(newest_comment "$c")
 # Nothing to ask here: every one of these leaves the PR as it is and is no error.
 quiet() { # quiet <name> <case>
   run_ask "$2"
@@ -2172,9 +2215,12 @@ for call in "$checks_url" "$review_url" 'GET repos/o/r/pulls/7' 'POST repos/o/r/
   check_not "apply --ask, a failed $call: no check is written" grep -qE '^(POST|PATCH) repos/o/r/check-runs' "$c/log"
 done
 c=$(new_case)
-rc=0; sa "$c" --ask o/r 7 --base dev --default main >"$c/out" 2>"$c/err" || rc=$?
-want_rc "apply --ask with no head" "$c" 2
-check_not "apply --ask with no head calls nothing" test -e "$c/log"
+rc=0; sa "$c" --ask o/r >"$c/out" 2>"$c/err" || rc=$?
+want_rc "apply --ask with no PR" "$c" 2
+check_not "apply --ask with no PR calls nothing" test -e "$c/log"
+c=$(new_case); run_ask "$c" --head abc123
+want_rc "apply --ask with a head" "$c" 2
+check_not "apply --ask with a head calls nothing" test -e "$c/log"
 
 # An outcome that isn't what the gate prints: no label, no comment, and never a pass.
 bad_outcomes='{"tier":"auto"}|{"tier":"maybe","pass":true,"reasons":[],"signoff":"none","record":null,"labels":{"add":[],"remove":[]}}|{"tier":"auto","pass":"yes","reasons":[],"signoff":"none","record":null,"labels":{"add":[],"remove":[]}}|{"tier":"auto","pass":true,"reasons":[],"signoff":"none","record":null,"labels":{"add":[1],"remove":[]}}|{"tier":"auto","pass":true,"reasons":[{"code":"x"}],"signoff":"none","record":null,"labels":{"add":[],"remove":[]}}|{"tier":"auto","pass":true,"reasons":[],"signoff":"none","labels":{"add":[],"remove":[]}}|[]|{|'

@@ -76,11 +76,12 @@ def other_verdict_name($base; $default):
 # rounds, and a review that failed on a PR held by needs-review.
 # The input is what checks latest prints for the review's check. $pr is the PR its record must name,
 # because two PRs can share a commit. A pass that rests on a sign-off doesn't count: the gate asks only
-# when no sign-off covers the PR, and then review-rerun runs that review again.
-def asks($pr; $needs_review):
+# when no sign-off covers the PR, and then review-rerun runs that review again. $no_rerun says that it
+# could not, so that pass is all there will be.
+def asks($pr; $needs_review; $no_rerun):
   (.text | (try fromjson catch null) | if type == "object" and .pr == $pr then . else null end) as $record
   | if .done != true then false
-    elif .passed == true then $record != null and ($record.cause | IN("signed-off", "signed-off-no-review") | not)
+    elif .passed == true then $record != null and ($no_rerun or ($record.cause | IN("signed-off", "signed-off-no-review") | not))
     elif $record.cause == "fork" then true
     elif $record.cause | IN("draft", "head-moved") then false
     elif $record.cause == "open-findings" then
@@ -183,7 +184,7 @@ def core_sentences($code; $text):
   elif $code == "default-branch" and ($text | startswith("targets ")) then
     ["It targets the default branch, \($text | ltrimstr("targets ") | span)."]
   elif $code == "paused" then ["Auto-merge is paused."]
-  elif $code == "gate-error" then ["The gate could not trust what it read: \($text | span)."]
+  elif $code == "gate-error" then ["The gate could not trust what it read" + (if $text == "" then "." else ": \($text | span)." end)]
   elif $code == "no-proof" then
     [$text | split("; ")[] | select(length > 0) | proof_sentence] | if length > 0 then . else [generic_sentence($code; $text)] end
   elif $code == "other-base" and ($text | startswith("targets ")) then
