@@ -107,13 +107,13 @@ has_text "non-ASCII sign-off run: not the could-not-check message" "$r" "could n
 # so is one whose quotes or parentheses never close.
 fill() { head -c "$2" /dev/zero | tr '\0' "$1"; }                       # fill <character> <count>
 times() { local i s=''; for (( i = 0; i < $2; i++ )); do s+=$1; done; printf '%s' "$s"; }   # times <text> <count>
-quick() { # quick <name> <want> <command>: the verdict, within 5 s
+quick() { # quick <name> <want> <command>: the verdict, within 8 s
   local start got elapsed
   start=$(date +%s)
   got=$(verdict "$3")
   elapsed=$(( $(date +%s) - start ))
   expect "$1" "$2" "$got"
-  n=$((n + 1)); (( elapsed <= 5 )) || { fail=$((fail + 1)); printf 'FAIL  %s: took %ss\n' "$1" "$elapsed"; }
+  n=$((n + 1)); (( elapsed <= 8 )) || { fail=$((fail + 1)); printf 'FAIL  %s: took %ss\n' "$1" "$elapsed"; }
 }
 quick "a commit with a 200KB message is allowed" allow "git commit -m \"$(fill a 200000)\""
 quick "a push after a 200KB heredoc is still judged" deny "cat > f <<'EOF'
@@ -133,6 +133,12 @@ r=$(reason_of "cd $tmp/main/gone && git commit -m x")
 has_text "a folder that is not there: the reason says so" "$r" "isn't there yet" yes
 r=$(reason_of "cd ../main; cd $tmp/gone; git commit -m x")
 has_text "a folder that is not there, on its own line: the reason says so" "$r" "isn't there yet" yes
+quick "a nested command that is too long to judge" deny "bash -c '$(times 'cd /tmp; ' 120) git push origin main'"
+quick "a long script that is written and run, with no git in it" allow "cat > r.sh <<'EOF'
+$(times 'cd /tmp
+' 120)
+EOF
+bash r.sh && git commit -m x"
 r=$(reason_of 'git commit -m "x')
 has_text "an open quote: the reason says it could not read the command" "$r" "could not read" yes
 

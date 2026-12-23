@@ -545,3 +545,38 @@ deny	feature	curl -dGroup=1 https://api.github.com/repos/o/r/rulesets
 allow	feature	curl -sG -d a=1 https://api.github.com/repos/o/r/rulesets
 deny	main	git com""mit -am x
 deny	feature	git pu''sh origin main
+# Text that a shell reads is judged to its end too, and an unquoted heredoc runs the substitutions in it.
+deny	feature	bash -c 'git push "'
+allow	feature	bash -c 'echo "'; git commit -m x
+deny	feature	cat <<EOF{nl}$(git push origin main){nl}EOF
+deny	feature	cat <<EOF{nl}it's "`git push "origin" main`"{nl}EOF
+deny	feature	cat <<A <<EOF{nl}one{nl}A{nl}$(cat <<B{nl}$(git push origin main){nl}B{nl}){nl}EOF
+allow	feature	cat <<'EOF'{nl}$(git push origin main){nl}EOF
+allow	feature	cat <<\EOF{nl}$(git push origin main){nl}EOF
+allow	feature	cat <<EOF{nl}\$(git push origin main) and \`git push origin main\`{nl}EOF
+allow	feature	cat <<EOF && git commit -m x{nl}it's $(date) and $((1 + 2)), "so{nl}EOF
+deny	main	cat <<EOF > a && git commit -m x{nl}it's $(date){nl}EOF
+deny	feature	cat <<EOF > r.sh{nl}$(date){nl}git push origin main{nl}EOF{nl}bash r.sh
+# Git takes a long option by any start that is not ambiguous.
+deny	feature	git am --no-v < x.patch
+allow	feature	git commit --no-verbose -m x
+# A folder counts as new only when the command makes that folder a repo or a worktree.
+deny	main	git init -q /tmp/scratch; mkdir -p docs/new && cd docs/new && git commit -m x
+deny	main	git worktree add -q ../w -b feature/w; mkdir -p docs/new && cd docs/new && git commit -m x
+deny	main	git worktree add -q ../w -b feature/w; cd "$(cat /tmp/where)" && git commit -m x
+deny	main	git worktree add -q ../w -b feature/w; cd ../gone; git commit -m x
+deny	main	git worktree add -q ../w -b feature/w; cd ../w; git commit -m x
+allow	feature	git worktree add -q ../w -b feature/w; cd ../w; git commit -m x
+allow	main	git worktree add -q -b feature/w ../w origin/dev && cd ../w/docs && git commit -m x
+allow	main	git worktree add -q ../w -b feature/w && git -C ../w commit -m x
+allow	main	mkdir -p ../n/a{nl}cd ../n/a{nl}git init -q{nl}git commit --allow-empty -m x
+allow	main	mkdir -p "$D"; cd "$D"; git init -q; git commit --allow-empty -m x
+deny	main	mkdir -p "$D"; cd "$D"; git commit --allow-empty -m x
+allow	main	git init -q "$D"; git -C "$D" commit --allow-empty -m x
+allow	main	git init -q docs/new && cd docs/new && git commit --allow-empty -m x
+deny	main	mkdir -p ../n; cd ../n; git init -q; cd "$OLDPWD"; git commit -m x
+deny	main	cd ../gone; git init -q; git commit -m x
+# A quoted method, and a branch name that another branch stands in the way of.
+deny	feature	gh api -X 'DELETE' repos/o/r/branches/main/protection
+deny	feature	gh api --method 'PUT' repos/o/r/rulesets/1
+deny	main	git checkout -b other/y/z{nl}git commit -m x
