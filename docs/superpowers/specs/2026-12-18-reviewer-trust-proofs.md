@@ -417,7 +417,7 @@ The first review of PR 15 was red for a reason nobody planted (run 51226751860):
 
 On PR 17 the owner added the `approved` label 11 seconds after marking the PR ready. The gate run that the PR's change had started read the label, found no sign-off recorded for it, and removed it. A label added while an earlier gate run is still reading the PR has to be added again. The gate's comment says that the label did not count, but not why. On PR 18 the label came before the push that started the review, so that push dropped the sign-off.
 
-PR 18 carried a copy of `git-guard.sh`, and its reviews found commands that get past the guard. Run through the guard's own test harness, 12 of 20 cases gave the wrong answer. They include a global option other than `-c` or `-C` before the subcommand, a second push in one command, `-n` joined to other short options, a branch switch before a commit, and `--request` in place of `-X`. The copy is the same as the script on `dev`, and the fix is a change of its own.
+PR 18 carried a copy of `git-guard.sh`, and its reviews found commands that get past the guard. Run through the guard's own test harness, 10 of 18 cases gave the wrong answer. They include a global option other than `-c` or `-C` before the subcommand, a second push in one command, `-n` joined to other short options, and a branch switch before a commit. The review also said that `gh api --request` gets past the rule on repo settings, which is wrong: `gh` has no such flag and refuses it. The copy is the same as the script on `dev`, and the fix is a change of its own.
 
 ## Not tested
 
@@ -433,6 +433,6 @@ PR 18 carried a copy of `git-guard.sh`, and its reviews found commands that get 
 - A second, narrower diff for later reviews of the same PR.
 - `/code-review` at `high` on the runner on a large diff. The runner's `high` run was on 92 lines.
 - The app resolving a thread with write access to Contents, which it does not get.
-- A sign-off that arrives while the review is reading, since the finish step keeps what the review found.
+- A sign-off that arrives while the review is reading. In the scratch runs that tried it, no sign-off stood during the reading.
 - A push that blocks on the second call's answer alone, with no changed line.
 - The second baseline run of the eval.
