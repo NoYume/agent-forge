@@ -397,6 +397,10 @@ read_commands() {
     }
     i = end; joins = was
   }
+  # A quote or a backslash after `$A` ends the name: `"$A"in` is ${A}in.
+  function end_name() {
+    if (C[i + 1] ~ /[A-Za-z0-9_\\]/ && match(part, /\$[A-Za-z_][A-Za-z0-9_]*$/)) part = substr(part, 1, RSTART) "{" substr(part, RSTART + 1) "}"
+  }
   # Reads the characters from start to stop. in_q is the quote they are in: "<" is a heredoc, where only a
   # backslash and a substitution mean something.
   function scan(start, stop, in_q,   c, k) {
@@ -409,7 +413,7 @@ read_commands() {
         continue
       }
       if (c == "\\") {
-        c = C[++i]
+        end_name(); c = C[++i]
         quoted = 1
         if (c != "\n") add(q ~ /["<]/ && c !~ /[$`"\\]/ ? "\\" c : c)
         continue
@@ -417,9 +421,9 @@ read_commands() {
       if (c == "`") { if (d && kinds[d] == "`" && q == "") close_it(); else open("`"); continue }
       if (c == "$" && C[i + 1] == "(") { open("$"); i++; continue }
       if (q == "<") continue
-      if (q == "\"") { if (c == q) q = ""; else add(c == "\n" ? "\036" : c); continue }
+      if (q == "\"") { if (c == q) { q = ""; end_name() } else add(c == "\n" ? "\036" : c); continue }
       if (c == "\047" || c == "\"") {
-        q = c; has = quoted = 1
+        end_name(); q = c; has = quoted = 1
         if (c == "\047" && C[i - 1] == "$" && part ~ /\$$/) { q = "$"; part = substr(part, 1, length(part) - 1) }
         continue
       }

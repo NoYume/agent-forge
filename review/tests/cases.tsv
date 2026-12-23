@@ -854,6 +854,11 @@ allow	feature	ls env -lS && git commit -m x
 deny	feature	ls env -S
 deny	feature	stdbuf -oL env -iS 'git\_push\_origin\_main'
 deny	feature	"gi"t push origin main
+# A quote or a backslash ends the name of a variable.
+deny	feature	A=ma; git push origin "$A"in
+deny	feature	A=ma; git push origin $A"in"
+deny	feature	A=ma; git push origin $A\in
+allow	feature	A=ma; git push origin "$A"y
 allow	feature	env -u S X=1 curl -sS https://x.y && git commit -m x
 allow	feature	kubectl set env --selector=app=x deploy/y A=b && git commit -m x
 allow	feature	env X=1 rsync -S a b && git commit -m x
