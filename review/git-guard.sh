@@ -155,12 +155,12 @@ runs_signoff() {
       case $w in
         command) [[ ${words[i + 1]:-} == -[vV] ]] && continue 2; i=$((i + 1)) ;;
         '>'|'>>'|'<') i=$((i + 2)) ;;
-        *=*|-*|[0-9]*|'>'*|'<'*|'{'|'!'|do|then|else|elif|if|while|until|env|exec|nohup|time|nice|sudo|xargs|builtin|timeout|xcrun) i=$((i + 1)) ;;
+        *=*|-*|[0-9]*|'>'*|'<'*|'{'|'!'|do|then|else|elif|if|while|until|env|exec|nohup|setsid|caffeinate|time|nice|sudo|doas|xargs|builtin|timeout|xcrun) i=$((i + 1)) ;;
         *)
           # A wrapper by its path (/usr/bin/env) is still a wrapper.
           if [[ $w != *=* ]]; then
             case ${w##*/} in
-              do|then|else|elif|if|while|until|env|exec|nohup|time|nice|sudo|xargs|builtin|timeout|xcrun) i=$((i + 1)); continue ;;
+              do|then|else|elif|if|while|until|env|exec|nohup|setsid|caffeinate|time|nice|sudo|doas|xargs|builtin|timeout|xcrun) i=$((i + 1)); continue ;;
             esac
           fi
           break ;;
@@ -305,7 +305,7 @@ read_commands() {
   function end_command(after,   moves, piped) {
     end_word(); redirect = ""
     if (script) runs_text = 1   # a shell with no file reads its input
-    if (line ~ /\037(gh\037repo|([^\037]*\/)?git(\037-[cC]\037[^\037]*|\037-[^\037]*)*)\037clone\037/) clones++
+    if (line ~ /\037(gh\037repo|([^\037]*\/)?git(\037-[cC]\037[^\037]*|\037-[^\037]*)*)\037clone\037/) clones = keep = 1
     if (sets && !keep) { if (length(line) > 2000 || ++setters > 300) sets = 0; else free++ }
     if (keep || sets) {
       # A `cd` before a pipe moves nothing after it. In the last part of a pipe it does in zsh and not in bash, so
@@ -440,7 +440,7 @@ read_commands() {
     end_command()
     if (m - free > 100) exit 3
     for (k in ran) if (k in named) runs_text = 1
-    if (clones) print "clones\037" clones
+    if (clones) print "clones"
     for (k = 1; k <= m; k++) {
       if (k in sure) print out[k] "\037" sure[k] rest[k]
       else if (out[k] !~ /^text/) print out[k]
@@ -515,9 +515,9 @@ folder() {
 }
 
 # What the command does to folders: made is the new repos and worktrees, dirs the folders that are there after a
-# `mkdir` or a `git init`, and removed those it removes. clones is 1 when it clones a repo, and clone_branch is the
-# branch that the clone is on.
-made=('?new') dirs=() removed=() clones=0 clone_branch=''
+# `mkdir` or a `git init`, and removed those it removes. clones is 1 when it clones a repo, cloned holds the folders
+# of its clones, and cloned_on the branch that each is on.
+made=('?new') dirs=() removed=() clones=0 cloned=() cloned_on=()
 is_made() {
   local path
   for path in "${made[@]}"; do [[ $1/ == "$path"/* ]] && return; done
@@ -529,8 +529,43 @@ is_dir() { # a folder that is there, or that the command makes with nothing in i
   for path in "${dirs[@]}"; do [[ $path/ == "$1"/* ]] && return; done
   return 1
 }
-# Where the command clones a repo, a folder that is neither there nor made by it is taken for the clone.
-is_clone() { (( clones )) && ! is_dir "$1" && ! is_made "$1"; }
+new_clone() { # new_clone <folder> <the words after clone>
+  local to=$1 on=main given=() k
+  shift
+  while (( $# )); do
+    case $1 in
+      -b | --branch) known "${2:-}"; on=$filled; shift ;;
+      --branch=*) known "${1#*=}"; on=$filled ;;
+      -o | --origin | -c | --config | --depth | --reference | --reference-if-able | --filter | -j | --jobs | --separate-git-dir | --template | -u | --upload-pack | --upstream-remote-name | --shallow-since | --shallow-exclude | --server-option | --bundle-uri | --ref-format | --revision) shift ;;
+      -*) ;;
+      *) given+=("$1") ;;
+    esac
+    (( $# )) && shift
+  done
+  (( ${#given[@]} )) || return
+  [[ -n $on && $on != *[\$\`]* ]] || on=main
+  if (( ${#given[@]} == 1 )); then   # the folder is named after the repo
+    known "${given[0]}"; filled=${filled%/} filled=${filled%/.git} filled=${filled%.git} given[1]=${filled##*[/:]}
+  fi
+  folder "$to" "${given[1]}"
+  for k in "${!cloned[@]}"; do [[ ${cloned[k]} != "$reached" || ${cloned_on[k]} == "$on" ]] || on=main; done
+  cloned+=("$reached") cloned_on+=("$on") looked=$'\001'
+}
+# Whether the folder $1 is in a clone that the command makes. Sets clone_root, and clone_on to the branch it is on. A
+# folder that is neither there nor made by the command is taken for a clone too, because the name of one can be
+# something that only a run would tell. Its root is then the first folder in the path that isn't there.
+in_a_clone() {
+  local k up
+  (( clones )) && ! is_made "$1" || return 1
+  clone_root='' clone_on=main
+  for k in "${!cloned[@]}"; do
+    if [[ $1/ == "${cloned[k]}"/* && ${#cloned[k]} -ge ${#clone_root} ]]; then clone_root=${cloned[k]} clone_on=${cloned_on[k]}; fi
+  done
+  [[ -z $clone_root ]] || return 0
+  is_dir "$1" && return 1
+  clone_root=$1 up=${1%/*}
+  while [[ -n $up && $up != "$clone_root" ]] && ! is_dir "$up"; do clone_root=$up up=${up%/*}; done
+}
 new_repo() { # new_repo <init|add> <folder> <the words after it>
   local kind=$1 to=$2 path new=0
   shift 2
@@ -559,7 +594,7 @@ change_folder() {
   [[ $3 == - ]] || { folder "$here" "$3"; to=$reached; }
   if [[ $to/ != '?new'/* ]] && ! is_dir "$to"; then
     sure=0
-    if ! is_made "$to" && ! is_clone "$to"; then
+    if ! is_made "$to" && ! in_a_clone "$to"; then
       gone=1
       if (( ! $1 )); then
         if [[ $to == \?* ]]; then cd_note=$unknown_folder; else cd_note=" The folder $to$not_there"; fi
@@ -584,10 +619,8 @@ look() {
   local common repo line k
   if [[ $1 != "$looked" ]]; then
     looked=$1 spot=$1 absent='' tree='' on_disk='' protected='main|master|dev'
-    if is_clone "$1"; then
-      spot=/ tree=clone on_disk=main absent=$in_clone
-      (( clones == 1 )) || tree="clone $1"   # so a checkout in one moves no other
-      (( clones == 1 )) && [[ -n $clone_branch && $clone_branch != *[\$\`]* ]] && on_disk=$clone_branch
+    if in_a_clone "$1"; then
+      spot=/ tree="clone $clone_root" on_disk=$clone_on absent=$in_clone
     elif ! is_made "$1"; then
       if [[ $1 == \?* ]]; then
         spot=$solid absent=$unknown_folder
@@ -625,10 +658,11 @@ look() {
   done
 }
 
-# A checkout or switch: judge_checkout <1 when && follows> <2 when sure to run> <words>. Moves the branch when the words name one.
+# A checkout or switch: judge_checkout <1 when && follows> <2 when sure to run> <checkout|switch> <words>. Moves the
+# branch when the words name one.
 judge_checkout() {
-  local joined=$1 sure=$(( $2 == 2 )) new='' name='' names=0 track=0 makes='' from='' in='' word
-  shift 2
+  local joined=$1 sure=$(( $2 == 2 )) sub=$3 new='' name='' names=0 track=0 makes='' from='' in='' word
+  shift 3
   while (( $# )); do
     case $1 in
       --) (( $# > 1 )) && names=2; break ;;
@@ -653,8 +687,9 @@ judge_checkout() {
     [[ -n $previous ]] || previous=$(git -C "$spot" rev-parse --abbrev-ref '@{-1}' 2>/dev/null)
     if [[ $name == - ]]; then new=$previous
     elif (( track )); then new=${name#*/}
-    # A name that is no branch is a path to restore. In a clone, one with a dot in it is taken for a path.
-    elif [[ $name =~ ^(main|master|dev)$ || $name == "$previous" || ( $tree == clone* && $name != *.* ) ]] || is_branch "$name" ||
+    # A name that is no branch is a path to restore. The guard can't look into a clone: there, a name with a dot in
+    # it or a slash at its end is taken for a path, except after `switch`.
+    elif [[ $name =~ ^(main|master|dev)$ || $name == "$previous" || ( $tree == clone* && ( $sub == switch || $name != *.* && $name != */ ) ) ]] || is_branch "$name" ||
          git -C "$spot" for-each-ref --format='%(refname:lstrip=3)' "refs/remotes/*/$name" 2>/dev/null | grep -Fxq -- "$name"; then new=$name
     fi
   fi
@@ -773,10 +808,9 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
     commit | am | cherry-pick | revert) look "$aim"; judge_commit "$@" ;;
     merge | rebase) [[ " $* " == *' --continue '* ]] && { look "$aim"; judge_commit "$1"; } ;;
     push) look "$aim"; judge_push "${@:2}" ;;
-    checkout | switch) look "$aim"; judge_checkout "$joined" "$sure" "${@:2}" ;;
+    checkout | switch) look "$aim"; judge_checkout "$joined" "$sure" "$@" ;;
     init) new_repo init "$aim" "${@:2}" ;;
-    clone)
-      while (( $# )); do case $1 in -b | --branch) known "${2:-}"; clone_branch=$filled ;; --branch=*) known "${1#*=}"; clone_branch=$filled ;; esac; shift; done ;;
+    clone) new_clone "$aim" "${@:2}" ;;
     worktree) [[ ${2:-} == add ]] && new_repo add "$aim" "${@:3}" ;;
     submodule) judge_apart "${*:2}" ;;           # submodule foreach <command>
     git) judge_git "$joined" "$sure" "${@:2}" ;;   # sudo -u git git ...
@@ -794,7 +828,7 @@ judge() {
       '(') outer+=("$here"$'\036'"$left"$'\036'"$pushed"$'\036'"$cd_in"$'\036'"$cd_from"$'\036'"$cd_gone"); continue ;;
       ')') IFS=$'\036' read -r here left pushed cd_in cd_from cd_gone <<<"${outer[${#outer[@]}-1]}"; unset "outer[${#outer[@]}-1]"; continue ;;
       run | text) chain=${within:+$within.}${words[1]} ;;
-      clones) clones=$(( clones + words[1] )); continue ;;
+      clones) clones=1; continue ;;
       *) continue ;;
     esac
     if [[ -n $cd_in && $chain. != "$cd_in".* ]]; then
@@ -823,7 +857,7 @@ judge() {
           [[ $line == -* ]] && continue
           folder "$here" "$line"
           if [[ ${words[0]} == rm ]]; then removed+=("$reached")
-          elif ! is_clone "$here" || [[ $reached != "$here"/* ]]; then dirs+=("$reached"); fi   # one in a clone is part of it
+          elif ! in_a_clone "$here" || [[ $reached != "$clone_root"/* ]]; then dirs+=("$reached"); fi   # one in a clone is part of it
         done
         continue ;;
     esac
@@ -831,8 +865,9 @@ judge() {
     for (( k = 0; k < ${#words[@]}; k++ )); do
       case ${words[k]} in
         [A-Za-z_]*=*) (( sets )) && [[ ${words[k]%%=*} =~ ^[A-Za-z0-9_]+$ ]] && set_variable "${words[k]}" ;;
-        *=* | -* | export | local | declare | readonly | typeset | env | builtin | command) ;;
+        *=* | -* | [0-9]* | export | local | declare | readonly | typeset | env | builtin | command | exec | sudo | doas | time | nohup | setsid | caffeinate | nice | timeout | xargs) ;;
         git | */git) judge_git "$joined" "$sure" "${words[@]:k+1}"; break ;;
+        gh | */gh) [[ "${words[*]:k+1:2}" == 'repo clone' ]] && new_clone "$here" "${words[@]:k+3}"; sets=0 ;;
         curl | */curl) judge_curl "${words[@]:k+1}"; break ;;
         eval) [[ ${words[k+1]:-} == -- ]] && (( k++ )); inside=0 judge_text "${words[*]:k+1}"; break ;;   # its `cd` stays
         trap) (( sets )) && { [[ ${words[k+1]:-} == -- ]] && (( k++ )); judge_inside "${words[k+1]:-}"; break; } ;;
@@ -844,6 +879,7 @@ judge() {
           known "${words[k]}"
           read -ra split <<<"${filled//$'\036'/ }"
           words=("${split[@]}" "${words[@]:k+1}") k=-1
+          (( ${#words[@]} <= 5000 )) || deny "$could_not_read"
           [[ ${words[0]:-} == \$* ]] && sets=0 ;;
         ssh | */ssh) judge_apart "${words[*]:k+1}"; break ;;
         sh | bash | zsh | dash | ksh | fish | */sh | */bash | */zsh | */dash | */ksh | */fish)

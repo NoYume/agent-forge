@@ -716,3 +716,27 @@ allow	feature	git clone u ../r && cd ../r && git checkout -b fix/x && mkdir docs
 # Other programs that start a script.
 deny	feature	cat > r.sh <<'EOF'{nl}git push origin main{nl}EOF{nl}chmod +x r.sh; setsid ./r.sh
 deny	feature	cat > r.sh <<'EOF'{nl}git push origin main{nl}EOF{nl}chmod +x r.sh; caffeinate -i ./r.sh
+# A clone keeps its branch in all of its folders, however the command names them.
+deny	feature	git clone u ../r && mkdir ../r/docs && cd ../r && git commit -am x
+deny	feature	git clone u ../r && cd ../r/src && mkdir ../docs && cd ../docs && git commit -am x
+deny	feature	git clone "$U" && cd r/src && mkdir ../docs && cd ../docs && git commit -am x
+deny	feature	git clone u ../r1 && git clone u ../r2 && cd ../r1 && git checkout -b fix/x && cd src && git checkout main && cd .. && git commit -am x
+allow	feature	git clone u ../r1 && git clone u ../r2 && cd ../r1 && git checkout -b fix/x && cd src && git commit -am x
+allow	feature	git clone "$U" && git clone "$V" && cd r1 && git checkout -b fix/x && cd src && git commit -am x
+allow	feature	git clone -b fix/x u ../r1 && git clone u ../r2 && cd ../r1 && git commit -am x
+allow	feature	git clone -b fix/x --depth 1 https://github.com/o/r.git && cd r && git commit -am x
+deny	feature	git clone -b fix/x git@github.com:o/r1.git; git clone git@github.com:o/r2.git; cd r2 && git commit -am x
+deny	feature	git clone u ../r || git clone -b fix/x u ../r; cd ../r && git commit -am x
+deny	feature	gh repo clone o/r ../r -- --depth 1 && cd ../r && git commit -am x
+allow	feature	git clone u ../r && cd ../r && git worktree add ../wt -b fix/x && cd ../wt && git commit -am x
+# `git switch` takes no path, and a name that ends in a slash is one.
+allow	feature	git clone u ../r && cd ../r && git switch release-1.x && git commit -am x
+deny	feature	git clone u ../r && cd ../r && git checkout src/ && git commit -am x
+# A command in a variable, after a program that starts others.
+deny	feature	A='git push origin main'; setsid $A
+deny	feature	A='git push origin main'; sudo $A
+deny	feature	A='git push origin main'; timeout 5 nohup $A
+allow	feature	A='git status'; sudo $A && git commit -m x
+deny	feature	setsid review/signoff-agent-pr 5
+deny	feature	caffeinate -i review/signoff-agent-pr 5
+deny	feature	doas review/signoff-agent-pr 5

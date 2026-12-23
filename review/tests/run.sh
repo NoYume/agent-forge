@@ -155,6 +155,7 @@ git commit -am x
 EOF
 bash r.sh"
 quick "a variable that names itself after an option" deny "A='-a \$A'; \$A; git push origin main"
+quick "a long variable that names itself after an option" deny "A='-b \$A $(times '-a ' 600)'; \$A; git push origin main"
 quick "a variable that runs itself" deny "A='$(times 'eval "$A";' 90) git status'; eval \"\$A\"; git commit -m x"
 quick "a 200KB word that names a file" allow "cat > \"$(fill / 200000)\"; git commit -m x"
 r=$(reason_of 'git commit -m "x')
