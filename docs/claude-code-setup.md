@@ -292,7 +292,9 @@ A PR into the default branch gets no review, so the gate asks there at once. Whe
 
 Until it asks, the comment lists what flagged the PR and says that a sign-off will be needed later. The verdict check is red from the start and stays red until the sign-off. A sign-off the user gives before the gate asks still counts.
 
-The gate and the review run at the same time, and the one that ends last asks. The review calls `apply --ask` for this, which changes only the label and the comment. Its last job calls it when the review is over. Its first job calls it too, so a question about this commit is taken back while a new review reads it. If a call fails, the job's log says "the gate could not be told", and the label can be missing after a passed review or left on during a new one. Rerun the risk gate to fix it.
+The gate and the review run at the same time, and the one that ends last asks. The review calls `apply --ask` for this, which changes only the label and the comment. Its last job calls it when the review is over. Its first job calls it too, so a question about this commit is taken back while a new review reads it. If a call fails, the job's log says "the gate could not be told", and the label can be missing after a passed review or left on during a new one. A review that is killed, or whose last job never starts, makes no call and leaves no such line, so a `needs-review` PR can wait without the label. In both cases, rerun the risk gate.
+
+A PR the user wrote by hand follows the same table. The user is its author, so while a finding is open for the author, the gate doesn't ask.
 
 When the gate drops a sign-off that the review's pass rests on, it reruns the review, and the question comes after that rerun. If GitHub refuses the rerun, the gate asks at once.
 
