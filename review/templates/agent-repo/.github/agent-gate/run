@@ -105,7 +105,7 @@ fail_check() {
   head=$(cat "$state/check-head" 2>/dev/null) || head=''
   name=$(cat "$state/check-name" 2>/dev/null) || name=''
   [[ -n $head && -n $name ]] || return 0
-  printf '%s\n' 'The gate stopped before it had a verdict. The log of the run says why. Run the gate again.' >"$tmp/fail-summary" || return 0
+  printf '%s\n' 'The gate stopped before it had a verdict. The log of the run says why. Run the gate again. A rerun is no sign-off. If you had just signed off, it takes the `approved` label off, and you sign off again after it.' >"$tmp/fail-summary" || return 0
   : >"$tmp/fail-state" || return 0
   "$dir/checks" write "$REPO" "$head" "$name" fail 'The gate could not finish' "$tmp/fail-summary" "$tmp/fail-state" --id "$id" >/dev/null 2>&1
   return 0

@@ -57,7 +57,7 @@ dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 armed=0 tmp='' repo='' head_sha='' verdict_name='' check_id=''
 app_token=${GH_TOKEN:-}
 fail_title='The gate could not finish'
-fail_summary='The gate stopped before it could write its verdict. The log of the run says why. Run the gate again.'
+fail_summary='The gate stopped before it could write its verdict. The log of the run says why. Run the gate again. A rerun is no sign-off. If you had just signed off, it takes the `approved` label off, and you sign off again after it.'
 fail_closed() {
   (( armed )) || return 0
   armed=0

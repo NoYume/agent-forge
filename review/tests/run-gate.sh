@@ -1811,6 +1811,8 @@ want_rc "a failed write leaves no pass" "$c" 2
 check "a failed write leaves no pass: the verdict is failure" verdict_is "$c" failure
 check "a failed write leaves no pass: the title says the gate could not finish" \
   jq -e '.output.title == "The gate could not finish" and (.output | has("text") | not)' "$(check_file "$c" "$vname")"
+check "a failed write leaves no pass: the text says that a rerun is no sign-off" \
+  jq -e '.output.summary | contains("A rerun is no sign-off")' "$(check_file "$c" "$vname")"
 check_not "a failed write leaves no pass: no check is a success" grep -lq '"success"' "$c"/check.*.json
 c=$(new_case)
 STUB_FAIL='POST repos/o/r/issues/7/comments' run_apply "$c" o/r 7 "$fx/outcome-auto.json" --check-id 77

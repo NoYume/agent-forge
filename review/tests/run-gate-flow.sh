@@ -506,6 +506,7 @@ want_nonzero "enforce, gate fails" "$c"
 check_not "enforce, gate fails: apply was not called, no label or comment written" wrote_pr "$c"
 check "enforce, gate fails: the verdict check is completed as a failure" check_failed "$c"
 check "enforce, gate fails: the check's title says the gate could not finish" jq -e '.output.title == "The gate could not finish" and (.output | has("text") | not)' "$c/check.41.json"
+check "enforce, gate fails: the check's text says that a rerun is no sign-off" jq -e '.output.summary | contains("A rerun is no sign-off")' "$c/check.41.json"
 c=$(new_case); plain_pr "$c"; broken "$c" gather-classify
 flow_script=$c/gate-copy/run STUB_CLAUDE=no run_flow "$c"
 want_nonzero "enforce, the classifier input fails" "$c"
