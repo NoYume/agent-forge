@@ -182,6 +182,7 @@ deny	feature	bash -n -x +n review/signoff-agent-pr
 deny	feature	fish review/signoff-agent-pr 12
 deny	feature	fish -c 'review/signoff-agent-pr 12'
 deny	feature	/usr/bin/env review/signoff-agent-pr 12
+deny	feature	genv review/signoff-agent-pr 12
 deny	feature	/usr/bin/nohup review/signoff-agent-pr 12
 deny	feature	echo 12 | /usr/bin/xargs review/signoff-agent-pr
 deny	feature	/usr/bin/time /usr/bin/nice review/signoff-agent-pr 12
@@ -812,10 +813,24 @@ deny	feature	find . -exec /usr/bin/env -S 'gh\_pr\_merge\_5' \;
 deny	feature	genv -S 'git\_push\_origin\_main'
 deny	feature	g''it push origin main
 deny	main	env X=1 "$PY" -u git push origin main
-allow	feature	env LC_ALL=C "$SORT" -S 1G f && git commit -m x
 deny	main	stdbuf -oL env X=1 "$PY" -u git push origin main
-allow	feature	stdbuf -oL env X=1 "$SORT" -S 1G f && git commit -m x
 deny	main	stdbuf -oL env X=1 rm -u git push origin main
+# Only a run would tell what these words are. When one is empty, the -S after it is an option of env.
+deny	feature	env LC_ALL=C "$SORT" -S 1G f
+deny	feature	env $UNSET -S 'git\_push\_origin\_main'
+deny	feature	stdbuf -oL env $UNSET -S 'git\_push\_origin\_main'
+deny	feature	env ${DEBUG:+-v} -S 'git\_push\_origin\_main'
+deny	feature	env $(true) -S 'git\_push\_origin\_main'
+deny	feature	env `true` -S 'git\_push\_origin\_main'
+deny	feature	env $UNSET -u X -S 'git\_push\_origin\_main'
+allow	feature	env $UNSET sort -S 1G f && git commit -m x
+# A backslash at the end of a line joins it to the next.
+deny	feature	env -\{nl}S 'git\_push\_origin\_main'
+deny	feature	git pu\{nl}sh origin main
+deny	feature	echo x\\{nl}env -S 'git\_push\_origin\_main'
+deny	feature	#x\{nl}env -S 'git\_push\_origin\_main'
+deny	feature	cat > x.sh <<'EOF'{nl}echo "it's{nl}git pu\{nl}sh origin main{nl}EOF{nl}bash x.sh
+deny	feature	A='git push origin main'; /usr/bin/time --out log $A
 deny	feature	printf 'true\nenv -S gh\\_pr\\_merge\\_5\n' | sh
 deny	feature	printf 'true;\tenv\t-S gh\\_pr\\_merge\\_5\n' | sh
 deny	feature	printf 'git\tpush\torigin\tmain\n' | sh
