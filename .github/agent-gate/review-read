@@ -56,7 +56,7 @@
 # limit. A session whose tool list is not the expected one ends the step at once.
 #
 # Exit: 0 done, 1 the model step failed or timed out, 2 anything else.
-# Env: REVIEW_DIR, an absolute path with plain characters. REVIEW_MODEL (default claude-sonnet-5-5).
+# Env: REVIEW_DIR, an absolute path with plain characters. REVIEW_MODEL (default claude-sonnet-5-6).
 #      REVIEW_CLAUDE names the CLI to run, for tests: with it set, prepare downloads nothing.
 #      REVIEW_TIMEOUT and REVIEW_SHAPE_TIMEOUT, the two limits in seconds (540 and 150, each below
 #      the workflow's limit for its step), and REVIEW_GRACE, the seconds between TERM and KILL (5).
@@ -68,9 +68,9 @@ die() { printf 'review-read: %s\n' "$*" >&2; exit 2; }
 trap 'die "unexpected failure near line $LINENO"' ERR
 
 dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
-cli_url=https://downloads.claude.ai/claude-code-releases/2.1.353/linux-x64/claude
-cli_sha256=6c8bbf41f69362e84ab62bfc261cd6d191de8c8c004fe4c4a93774e4c08df399
-model=${REVIEW_MODEL:-claude-sonnet-5-5}
+cli_url=https://downloads.claude.ai/claude-code-releases/2.1.354/linux-x64/claude
+cli_sha256=90de4f327e39b750d9592f5c5254b398f43b5dbc6faa91dc688b7006966ed7e5
+model=${REVIEW_MODEL:-claude-sonnet-5-6}
 max_description=10000
 
 command -v jq >/dev/null || die "jq is not installed"

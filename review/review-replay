@@ -6,7 +6,7 @@
 #   review-replay --capture <owner/repo> <pr> <name> --about <text> [--settle] [--level medium|high|xhigh]
 #                 [--model <model>] [--rows <dir>]
 #
-#   --model <model>  the model for the call (default claude-sonnet-5-5)
+#   --model <model>  the model for the call (default claude-sonnet-5-6)
 #   --table <file>   the saved table. The owner's column is carried over by row name, and the script
 #                    writes the file itself. An answer of his on a row whose answer has changed is
 #                    kept and marked "answer changed; was: ...". A failed call keeps the last answer
@@ -40,7 +40,7 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 READ=$here/templates/agent-repo/.github/agent-gate/review-read
 APP_SLUG=code-review-penguin
 
-mode=replay model=claude-sonnet-5-5 table='' rows=$here/../evals/reviewer/replay
+mode=replay model=claude-sonnet-5-6 table='' rows=$here/../evals/reviewer/replay
 about='' plan=review level=medium repo='' pr='' name='' have_about=0
 rest=()
 while (( $# )); do
