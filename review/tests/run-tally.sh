@@ -111,6 +111,20 @@ has "a withdrawn one is wrong" "$o" "| #108 | f6 | important | src/n.sh:9 | wron
 has "none of them counts as never posted" "$o" "| #108 | 0 | no | 0 | 0 | no | 3 |"
 has "and the totals count them by their state" "$o" "Totals: 1 PR. Findings: 0 fixed (0 by reply), 1 wrong, 0 intentional, 0 dismissed by the author, 2 didn't matter, 1 left for the owner, 2 listed (1 fixed later). PRs by the most rounds on a finding: 1 at 0, 0 at 1, 0 at 2, 0 at 3 or more. PRs held: 0. Withdrawn on a reply: 1 (0 agreed). Dismissed by the author: 0 (0 agreed). Signed off with no review: 0. Merged with no review and no sign-off: 0. Findings never posted: 0. Nits and Pre-existing notes: 0. Reverts among the 1 merged PRs read: 0. Later fixes: not counted."
 
+# --- A finding from a review that finished after the owner signed has no thread and isn't late.
+setup signed 108
+jq -c '.findings = [{id: "f1", state: "overridden", severity: "important", path: "src/n.sh", line: 7, text: "Found after the sign-off.", rounds: 0, comment: null}]
+  | .cause = "signed-off" | .signoff = {head: "a108", covers: [], no_review: false}' "$cases/record-108.json" >"$d/record-108.json"
+run NoYume/x
+want_rc "a finding found after the sign-off" 0
+o=$d/out
+has "it has a row and is left for the owner" "$o" "| #108 | f1 | important | src/n.sh:7 |  | 0 | Found after the sign-off. |  |"
+has "it doesn't count as never posted" "$o" "| #108 | 0 | no | 0 | 0 | no | 3 |"
+jq -c '.findings[0] += {state: "fixed", line: null} | .cause = "clean"' "$d/record-108.json" >"$d/r.json" && mv "$d/r.json" "$d/record-108.json"
+run NoYume/x
+has "once a push fixes it, it keeps its row" "$d/out" "| #108 | f1 | important | src/n.sh:? | fixed | 0 | Found after the sign-off. |  |"
+has "and still doesn't count as never posted" "$d/out" "| #108 | 0 | no | 0 | 0 | no | 3 |"
+
 # --- A saved table from before the column gets a ?, and keeps every word of the owner's.
 setup old 108
 t=$d/tally.md
