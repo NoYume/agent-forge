@@ -18,19 +18,25 @@ repo() { # repo <name> <branch> [commit]
   [[ ${3:-} == commit ]] && g -C "$tmp/$1" commit -q --allow-empty -m init
   return 0
 }
+export HOME=$tmp   # `~` and $HOME in a case
 mkdir "$tmp/none"
 repo empty main
 repo main main commit
 repo dev dev commit
 repo feature feature/x commit
 repo override main commit
-printf '%s  push-main\n' "$tmp/override" > "$tmp/overrides"
+repo "main two" main commit
+repo "override two" main commit
+g -C "$tmp/main" branch other
+g -C "$tmp/main" branch docs/readme
+printf '%s  push-main\n' "$tmp/override" "$tmp/override two" > "$tmp/overrides"
 
 fail=0; n=0
 while IFS=$'\t' read -r want state cmd; do
   [[ -z $want || $want == \#* ]] && continue
   n=$((n + 1))
   cmd=${cmd//\{main\}/$tmp/main}
+  cmd=${cmd//\{nl\}/$'\n'}
   out=$(jq -n --arg c "$cmd" --arg d "$tmp/$state" '{tool_input: {command: $c}, cwd: $d}' |
     GIT_GUARD_OVERRIDES="$tmp/overrides" "$guard")
   got=allow
@@ -71,6 +77,7 @@ for tool in bash jq grep git tr sed cat dirname; do ln -s "$(command -v "$tool")
 expect "no awk: running the script is denied" deny "$(verdict 'review/signoff-agent-pr 12' "$tmp/noawk")"
 expect "no awk: naming the script is denied too" deny "$(verdict 'git add review/signoff-agent-pr' "$tmp/noawk")"
 expect "no awk: a command that names neither is allowed" allow "$(verdict 'git status' "$tmp/noawk")"
+expect "no awk: a commit can't be read, so it is denied" deny "$(verdict 'git commit -m x' "$tmp/noawk")"
 
 # The reason text. A command the rule could not check is told so, and a sign-off run keeps its own message.
 reason_of() { # reason_of <command> [PATH]: the guard's denial reason
@@ -95,6 +102,35 @@ has_text "a sign-off run: not the could-not-check message" "$r" "could not check
 r=$(reason_of 'review/signoff-agent-pr é')
 has_text "non-ASCII sign-off run: the sign-off message" "$r" "Signing off a PR is the user" yes
 has_text "non-ASCII sign-off run: not the could-not-check message" "$r" "could not check" no
+
+# Commits and pushes in a long command. One that would take longer to judge than the hook's 10 s is denied, and
+# so is one whose quotes or parentheses never close.
+fill() { head -c "$2" /dev/zero | tr '\0' "$1"; }                       # fill <character> <count>
+times() { local i s=''; for (( i = 0; i < $2; i++ )); do s+=$1; done; printf '%s' "$s"; }   # times <text> <count>
+quick() { # quick <name> <want> <command>: the verdict, within 5 s
+  local start got elapsed
+  start=$(date +%s)
+  got=$(verdict "$3")
+  elapsed=$(( $(date +%s) - start ))
+  expect "$1" "$2" "$got"
+  n=$((n + 1)); (( elapsed <= 5 )) || { fail=$((fail + 1)); printf 'FAIL  %s: took %ss\n' "$1" "$elapsed"; }
+}
+quick "a commit with a 200KB message is allowed" allow "git commit -m \"$(fill a 200000)\""
+quick "a push after a 200KB heredoc is still judged" deny "cat > f <<'EOF'
+$(times "it's a line
+" 16000)
+EOF
+git push origin main"
+quick "a long script with few git commands is allowed" allow "$(times 'echo $(date) (x);' 2000) git commit -m x"
+quick "2000 shifts, which are no heredocs" allow "$(times 'x=$((1<<2))
+' 2000) git commit -m x"
+quick "200000 open parentheses" deny "git commit -m x $(fill '(' 200000)"
+quick "2000 checkouts" deny "$(times 'git checkout -b feature/y && ' 2000) git commit -m x"
+quick "50000 branches in one push" deny "git push origin $(times 'x ' 50000)"
+quick "a variable that doubles 24 times" allow "A=ab; $(times 'A=$A$A; ' 24) git push origin \$A"
+quick "300 variables of 900 variables each" allow "A=; $(times "A=$(times '$A' 900); " 300) git push origin \$A"
+r=$(reason_of 'git commit -m "x')
+has_text "an open quote: the reason says it could not read the command" "$r" "could not read" yes
 
 # The limit is 4000 bytes: a command that names the script is checked up to it and denied just over it. A
 # backslash-heavy command at the limit (the slowest to check, bash 3.2 is quadratic on it in a multibyte
