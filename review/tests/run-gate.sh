@@ -655,6 +655,15 @@ seed_verdict() {
   jq -n --arg n "$2" --arg c "$3" --arg s "${4:-$bot}" --argjson id "${5:-30}" \
     '{total_count: 1, check_runs: [{id: $id, name: $n, status: "completed", conclusion: $c, app: {slug: $s}, output: {title: "t", summary: "s", text: null}}]}' >"$1/checks/abc123.json"
 }
+# review_was <case> passed|red|running [<jq patch for its record> [<file>]]: the review's check on the stub's head.
+review_was() {
+  jq -n --arg how "$2" --arg s "$bot" \
+    --arg t "$(jq -cn '{v: 1, pr: 7, cause: "clean", held: false, findings: []} | '"${3:-.}")" \
+    '{total_count: 1, check_runs: [{id: 60, name: "review verdict", app: {slug: $s},
+        status: (if $how == "running" then "in_progress" else "completed" end),
+        conclusion: {passed: "success", red: "failure"}[$how], output: {title: "t", summary: "s", text: $t}}]}' >"$1/${4:-review.json}"
+}
+review_url='GET repos/o/r/commits/abc123/check-runs?check_name=review%20verdict&filter=all&per_page=100'
 # Every line of the file after the first has an even number of backticks.
 even_ticks() { sed -n '2,$p' "$1" | awk '{ if (gsub(/`/, "&") % 2) bad = 1 } END { exit bad }'; }
 bot_comment() { # bot_comment <id> <login> <body file>
@@ -1635,19 +1644,19 @@ check "apply: a failed label removal was tried" grep -qx 'DELETE repos/o/r/issue
 check_not "apply: a failed label removal leaves the comment alone" grep -q 'comments' "$c/log"
 check "apply: a failed label removal leaves a failed verdict" verdict_is "$c" failure
 
-c=$(new_case); lbl >"$c/labels.json"
+c=$(new_case); lbl >"$c/labels.json"; review_was "$c" passed
 STUB_FAIL='POST repos/o/r/issues/7/labels' run_apply "$c" o/r 7 "$fx/outcome-dropped.json"
 want_rc "apply: a failed label add" "$c" 2
 check_not "apply: a failed label add leaves the comment alone" grep -q 'comments' "$c/log"
 check "apply: a failed label add leaves a failed verdict" verdict_is "$c" failure
 
-c=$(new_case); lbl >"$c/labels.json"
+c=$(new_case); lbl >"$c/labels.json"; review_was "$c" passed
 run_apply "$c" o/r 7 "$fx/outcome-dropped.json"
 want_rc "apply: a flagged outcome" "$c" 1
-printf '%s\n' 'GET repos/o/r/issues/7/labels' 'DELETE repos/o/r/issues/7/labels/approved' 'POST repos/o/r/issues/7/labels' \
+printf '%s\n' "$review_url" 'GET repos/o/r/issues/7/labels' 'DELETE repos/o/r/issues/7/labels/approved' 'POST repos/o/r/issues/7/labels' \
   'GET repos/o/r/issues/7/comments' 'POST repos/o/r/issues/7/comments' \
-  "$other_url" 'POST repos/o/r/check-runs' 'GET repos/o/r/check-runs/41' >"$c/want-log"
-check "apply writes the verdict last" diff "$c/want-log" "$c/log"
+  "$other_url" 'POST repos/o/r/check-runs' 'GET repos/o/r/check-runs/41' "$review_url" >"$c/want-log"
+check "apply writes the verdict last, then looks at the review again" diff "$c/want-log" "$c/log"
 check "apply writes one check when nothing stands under the other base's name" test "$(ls "$c"/check.*.json | wc -l | tr -d ' ')" -eq 1
 check "apply: that check holds the verdict under this base's name" \
   jq -e --arg n "$vname" '.name == $n and .status == "completed" and .conclusion == "failure" and .head_sha == "abc123"' "$c/check.41.json"
@@ -1656,14 +1665,17 @@ check "the state is one line, with no line break at its end" jq -e '.output.text
 check "apply: the label add sent awaiting-owner" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
 comment_of "$c"
 check "the comment's first line holds no data" has_marker_line "$c/comment.md"
-check "apply: the check's summary is the comment's text" test "$(jq -r '.output.summary' "$c/check.41.json")" = "$(tail -n +3 "$c/comment.md")"
-check "apply: the check's title says the PR waits for a new sign-off" jq -e '.output.title == "This PR waits for a new sign-off"' "$c/check.41.json"
-# The stub logs each call with the checksum of its token. Three label calls, and five others.
+check "apply: the check's title says the PR needs a new sign-off" jq -e '.output.title == "This PR needs a new sign-off"' "$c/check.41.json"
+check "apply: the check's summary says so with the comment's reasons" test "$(jq -r '.output.summary' "$c/check.41.json")" = \
+  "This PR needs a new sign-off, because your earlier one no longer covers it. Here is what flagged it:
+
+$(grep '^- ' "$c/comment.md")"
+# The stub logs each call with the checksum of its token. Three label calls, and seven others.
 tok_id() { printf '%s' "$1" | cksum | cut -d' ' -f1; }
 check "labels go out with the label token" bash -c '
   l=$(grep " repos/o/r/issues/7/labels" "$1/tokens" | awk "{print \$NF}" | sort | uniq -c | tr -s " ")
   o=$(grep -v " repos/o/r/issues/7/labels" "$1/tokens" | awk "{print \$NF}" | sort | uniq -c | tr -s " ")
-  [[ $l == " 3 $2" && $o == " 5 $3" ]]' _ "$c" "$(tok_id ghs_labelToken)" "$(tok_id ghs_appToken)"
+  [[ $l == " 3 $2" && $o == " 7 $3" ]]' _ "$c" "$(tok_id ghs_labelToken)" "$(tok_id ghs_appToken)"
 
 # Each shape of outcome stores its state, and the verdict follows "pass".
 for k in auto flagged dropped fresh; do
@@ -1717,10 +1729,12 @@ run_apply "$c" o/r 7 "$fx/outcome-auto.json"
 want_rc "apply: an auto outcome" "$c" 0
 check_not "apply: a label that isn't on the PR is not removed" grep -q '^DELETE' "$c/log"
 check "apply: an auto outcome still writes the comment" grep -qx 'POST repos/o/r/issues/7/comments' "$c/log"
+check "apply: an auto outcome's summary is the comment's text" test "$(jq -r '.output.summary' "$(check_file "$c" "$vname")")" = \
+  "$(jq -r .body "$c/body.POST.repos_o_r_issues_7_comments" | tail -n +3)"
 check "apply: an auto outcome's title says it can merge without a sign-off" jq -e '.output.title == "This PR can merge without your sign-off"' "$(check_file "$c" "$vname")"
 c=$(new_case)
 run_apply "$c" o/r 7 "$fx/outcome-flagged.json"
-check "apply: a flagged outcome's title says it waits for the sign-off" jq -e '.output.title == "This PR waits for your sign-off"' "$(check_file "$c" "$vname")"
+check "apply: a flagged outcome's title says it needs the sign-off" jq -e '.output.title == "This PR needs your sign-off"' "$(check_file "$c" "$vname")"
 c=$(new_case)
 run_apply "$c" o/r 7 "$fx/outcome-fresh.json"
 check "apply: a signed-off outcome's title says it can merge" jq -e '.output.title == "This PR can merge"' "$(check_file "$c" "$vname")"
@@ -1984,6 +1998,184 @@ c=$(new_case)
 run_apply "$c" o/r 7 "$fx/outcome-auto.json" --head 'not a sha'
 want_rc "apply --head with a bad value" "$c" 2
 
+# --- When the gate asks for the sign-off: once the review of the head is over and what is left is the
+# owner's to decide. Until then the comment says what flagged the PR and that nothing is asked yet.
+# ask_is <name> <want> <needs_review> <done> <passed> [<jq patch for the review's record>]
+ask_is() {
+  local got rec
+  rec=$(jq -cn '{v: 1, pr: 7, cause: "clean", held: false, findings: []} | '"${6:-.}")
+  got=$(jq -n -L "$gdir" --argjson n "$3" --argjson d "$4" --argjson p "$5" --arg t "$rec" \
+    'include "common"; {done: $d, passed: $p, text: (if $t == "null" then null else $t end)} | asks(7; $n)' 2>&1) || true
+  an=$((an + 1)); [[ $got == "$2" ]] || bad "asks: $1: got $got, want $2"
+}
+ask_is "the review passed" true false true true
+ask_is "the review still runs" false false false false
+ask_is "the review still runs on a PR labelled needs-review" false true false false
+ask_is "the review passed for another PR on this commit" false false true true '.pr = 8'
+ask_is "the review passed and left no record" false false true true null
+ask_is "the review passed on a sign-off that is gone, so it is about to run again" false false true true '.cause = "signed-off"'
+ask_is "the review passed on a sign-off with no review" false false true true '.cause = "signed-off-no-review"'
+ask_is "the review passed because nothing changed" true false true true '.cause = "carried"'
+open='.cause = "open-findings" | .findings = [{id: "f1", state: "open", held: false}, {id: "f2", state: "open", held: true}, {id: "f3", state: "fixed", held: false}]'
+ask_is "findings are open" false false true false "$open"
+ask_is "findings are open on a PR labelled needs-review" false true true false "$open"
+ask_is "the open findings are all held for the owner" true false true false "$open | .findings[0].held = true"
+ask_is "the review is red after three rounds" true false true false "$open | .held = true"
+ask_is "open findings that name none" false false true false '.cause = "open-findings"'
+ask_is "a fork, which gets no review" true false true false '.cause = "fork"'
+ask_is "a draft" false true true false '.cause = "draft"'
+ask_is "a newer push replaced the review" false true true false '.cause = "head-moved"'
+for why in model-failed model-timeout rules-not-read bad-list text-refused partial-rerun; do
+  ask_is "$why, which the author reruns" false false true false ".cause = \"$why\""
+  ask_is "$why on a PR labelled needs-review" true true true false ".cause = \"$why\""
+done
+ask_is "the review could not finish and left no record" false false true false null
+ask_is "the review could not finish, on a PR labelled needs-review" true true true false null
+
+reasons_of() { "$apply" --render "$1" 7 | grep '^- '; }   # the bullets of an outcome's comment
+not_yet="You don't need to do anything yet. The gate asks here when the review has passed, or when what is still open is yours to decide."
+newest_comment() { jq -r .body "$(ls -t "$1"/body.POST.repos_o_r_issues_7_comments "$1"/body.PATCH.repos_o_r_issues_comments_* 2>/dev/null | head -n 1)"; }
+asked() { newest_comment "$1" | grep -q '^To sign off'; }
+
+c=$(new_case); lbl >"$c/labels.json"; review_was "$c" running
+run_apply "$c" o/r 7 "$fx/outcome-flagged.json"
+want_rc "too early to ask" "$c" 1
+check "too early to ask: awaiting-owner comes off" grep -qx 'DELETE repos/o/r/issues/7/labels/awaiting-owner' "$c/log"
+check_not "too early to ask: no label is added" grep -qx 'POST repos/o/r/issues/7/labels' "$c/log"
+comment_of "$c"
+check "too early to ask: the comment says so" body_is "$c/comment.md" "This PR will need your sign-off once the review has passed. Here is what flagged it:
+
+$(reasons_of "$fx/outcome-flagged.json")
+
+$not_yet"
+check "too early to ask: the verdict is a failure and its text says the PR needs a sign-off" jq -e --arg r "$(reasons_of "$fx/outcome-flagged.json")" \
+  '.conclusion == "failure" and .output.title == "This PR needs your sign-off"
+   and .output.summary == "This PR needs your sign-off. Here is what flagged it:\n\n" + $r + "\n"' "$(check_file "$c" "$vname")"
+check "too early to ask: the state is the outcome's" jq -e --argjson w "$(want_state "$fx/outcome-flagged.json")" '. == $w' <(state_of "$c")
+check "too early to ask: the review is read again after the verdict" test "$(tail -n 1 "$c/log")" = "$review_url"
+c=$(new_case); lbl >"$c/labels.json"
+run_apply "$c" o/r 7 "$fx/outcome-dropped.json"
+want_rc "no review yet, and a dropped sign-off" "$c" 1
+check "no review yet, and a dropped sign-off: approved still comes off" grep -qx 'DELETE repos/o/r/issues/7/labels/approved' "$c/log"
+check "no review yet, and a dropped sign-off: awaiting-owner comes off" grep -qx 'DELETE repos/o/r/issues/7/labels/awaiting-owner' "$c/log"
+comment_of "$c"
+check "no review yet, and a dropped sign-off: the comment" body_is "$c/comment.md" "This PR will need a new sign-off once the review has passed, because your earlier one no longer covers it. Here is what flagged it:
+
+$(reasons_of "$fx/outcome-dropped.json")
+
+$not_yet"
+# The review ends while the gate is at work: the gate sees it after its own verdict, and asks then.
+c=$(new_case); review_was "$c" running; review_was "$c" passed . review.second.json
+run_apply "$c" o/r 7 "$fx/outcome-flagged.json"
+want_rc "the review ends during the gate's run" "$c" 1
+check "the review ends during the gate's run: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
+check "the review ends during the gate's run: the last comment asks" asked "$c"
+check "the review ends during the gate's run: the verdict keeps its state" jq -e '.tier == "owner"' <(state_of "$c")
+# Or a rerun of it ends red: the gate takes the question back. A sign-off given meanwhile stays.
+c=$(new_case); lbl >"$c/labels.json"; review_was "$c" passed; review_was "$c" red "$open" review.second.json
+run_apply "$c" o/r 7 "$fx/outcome-dropped.json"
+want_rc "the review turns red during the gate's run" "$c" 1
+check "the review turns red during the gate's run: awaiting-owner comes off again" \
+  test "$(grep -E '^(POST|DELETE) .*/labels' "$c/log" | tail -n 1)" = 'DELETE repos/o/r/issues/7/labels/awaiting-owner'
+check "the review turns red during the gate's run: approved is taken off once" test "$(grep -cx 'DELETE repos/o/r/issues/7/labels/approved' "$c/log")" -eq 1
+check_not "the review turns red during the gate's run: the last comment does not ask" asked "$c"
+c=$(new_case); review_was "$c" running; review_was "$c" passed . review.second.json
+STUB_FAIL='POST repos/o/r/issues/7/labels' run_apply "$c" o/r 7 "$fx/outcome-flagged.json"
+want_rc "asking fails after the verdict" "$c" 2
+check "asking fails after the verdict: the verdict keeps its state" jq -e '.tier == "owner"' <(state_of "$c")
+# Red, with what is left the owner's to decide.
+c=$(new_case); review_was "$c" red '.cause = "open-findings" | .held = true'
+run_apply "$c" o/r 7 "$fx/outcome-flagged.json"
+check "the review is held for the owner: the gate asks" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
+# The outcome's needs_review decides for a review that failed.
+c=$(new_case); review_was "$c" red '.cause = "model-failed"'
+run_apply "$c" o/r 7 "$fx/outcome-flagged.json"
+check_not "the review failed: the gate does not ask" grep -qx 'POST repos/o/r/issues/7/labels' "$c/log"
+c=$(new_case); review_was "$c" red '.cause = "model-failed"'; jq '.needs_review = true' "$fx/outcome-flagged.json" >"$c/held.json"
+run_apply "$c" o/r 7 "$c/held.json"
+check "the review failed on a PR labelled needs-review: the gate asks" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
+# A PR into the default branch gets no review, so the gate asks at once and doesn't look for one.
+c=$(new_case)
+run_apply_on "$c" main main o/r 7 "$fx/outcome-flagged.json"
+check "a PR into the default branch: the gate asks at once" asked "$c"
+check_not "a PR into the default branch: no review is looked for" grep -q 'review%20verdict' "$c/log"
+# No other outcome depends on the review.
+for k in auto fresh; do
+  c=$(new_case)
+  run_apply "$c" o/r 7 "$fx/outcome-$k.json"
+  check_not "apply $k: the review is not read" grep -q 'review%20verdict' "$c/log"
+done
+c=$(new_case)
+STUB_FAIL="$review_url" run_apply "$c" o/r 7 "$fx/outcome-flagged.json"
+want_rc "the review can't be read" "$c" 2
+check "the review can't be read: says so" grep -q "^apply: can't read the review's verdict" "$c/err"
+check_not "the review can't be read: no label or comment is written" wrote_pr "$c"
+
+# apply --ask: the review's last job calls it when the review is over. It works from the gate's state.
+run_ask() { local c=$1; shift; rc=0; sa "$c" --ask o/r 7 --head abc123 --base dev --default main "$@" >"$c/out" 2>"$c/err" || rc=$?; }
+gate_said() { # gate_said <case> <outcome file> [<jq patch for the state> [<status> [<conclusion>]]]: the gate's check on the head
+  mkdir -p "$1/checks"
+  jq -n --arg t "$(want_state "$2" | jq -c "${3:-.}")" --arg s "$bot" --arg n "$vname" --arg st "${4:-completed}" --arg co "${5:-failure}" \
+    '{total_count: 1, check_runs: [{id: 30, name: $n, status: $st, conclusion: $co, app: {slug: $s}, output: {title: "t", summary: "s", text: $t}}]}' >"$1/checks/abc123.json"
+}
+c=$(new_case); gate_said "$c" "$fx/outcome-flagged.json"; review_was "$c" passed; gc 41 "${bot}[bot]" | comments_file "$c"
+run_ask "$c"
+want_rc "apply --ask, the review passed" "$c" 0
+check "apply --ask, the review passed: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
+check "apply --ask, the review passed: the gate's comment is updated" grep -qx 'PATCH repos/o/r/issues/comments/41' "$c/log"
+check "apply --ask, the review passed: the comment is the one the gate writes when it asks" \
+  test "$(newest_comment "$c")" = "$("$apply" --render "$fx/outcome-flagged.json" 7)"
+check_not "apply --ask writes no check" grep -qE '^(POST|PATCH) repos/o/r/check-runs' "$c/log"
+check "apply --ask: the label goes out with the label token" grep -qx "POST repos/o/r/issues/7/labels $(tok_id ghs_labelToken)" "$c/tokens"
+# The review is red again, after a rerun on the same head: the question is taken back.
+c=$(new_case); lbl >"$c/labels.json"; gate_said "$c" "$fx/outcome-flagged.json"; review_was "$c" red "$open"; gc 41 "${bot}[bot]" | comments_file "$c"
+run_ask "$c"
+want_rc "apply --ask, findings are open" "$c" 0
+check "apply --ask, findings are open: awaiting-owner comes off" grep -qx 'DELETE repos/o/r/issues/7/labels/awaiting-owner' "$c/log"
+check_not "apply --ask, findings are open: approved is left alone" grep -qx 'DELETE repos/o/r/issues/7/labels/approved' "$c/log"
+check_not "apply --ask, findings are open: the comment does not ask" asked "$c"
+# The state keeps what --ask needs of needs-review.
+c=$(new_case); gate_said "$c" "$fx/outcome-flagged.json" '.needs_review = true'; review_was "$c" red '.cause = "model-failed"'
+run_ask "$c"
+check "apply --ask, the review failed on a PR labelled needs-review: it asks" asked "$c"
+# A state stored without the reasons' details can't word the comment. The label still says it.
+c=$(new_case); gate_said "$c" "$fx/outcome-flagged.json" '.reasons |= map({code})'; review_was "$c" passed
+run_ask "$c"
+want_rc "apply --ask, a state with no details" "$c" 0
+check "apply --ask, a state with no details: awaiting-owner is added" grep -qx 'POST repos/o/r/issues/7/labels' "$c/log"
+check_not "apply --ask, a state with no details: the comment stays as it is" grep -qE '^(POST|PATCH) .*comments' "$c/log"
+# Nothing to ask here: every one of these leaves the PR as it is and is no error.
+quiet() { # quiet <name> <case>
+  run_ask "$2"
+  want_rc "apply --ask, $1" "$2" 0
+  check_not "apply --ask, $1: nothing is written" grep -qE '^(POST|PATCH|DELETE) ' "$2/log"
+}
+c=$(new_case); review_was "$c" passed; quiet "the gate has not judged the head" "$c"
+c=$(new_case); gate_said "$c" "$fx/outcome-flagged.json" . in_progress; review_was "$c" passed; quiet "the gate still runs, and asks itself" "$c"
+c=$(new_case); gate_said "$c" "$fx/outcome-fresh.json" . completed success; review_was "$c" passed; quiet "the PR is signed off" "$c"
+c=$(new_case); gate_said "$c" "$fx/outcome-auto.json" . completed success; review_was "$c" passed; quiet "no rule flagged the PR" "$c"
+c=$(new_case); gate_said "$c" "$fx/outcome-flagged.json" '.tier = "blocked"'; review_was "$c" passed; quiet "the PR is blocked" "$c"
+c=$(new_case); gate_said "$c" "$fx/outcome-flagged.json" '.pr = 8'; review_was "$c" passed; quiet "the state is another PR's" "$c"
+c=$(new_case); gate_said "$c" "$fx/outcome-flagged.json" '.base = "main"'; review_was "$c" passed; quiet "the state is for another base" "$c"
+c=$(new_case); gate_said "$c" "$fx/outcome-flagged.json" '.v = 1'; review_was "$c" passed; quiet "the state is an older gate's" "$c"
+for moved in '.state = "closed"' '.head.sha = "fee1dead"' '.base.ref = "main"'; do
+  c=$(new_case); gate_said "$c" "$fx/outcome-flagged.json"; review_was "$c" passed
+  jq "$moved" "$c/pr.json" >"$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"
+  quiet "the PR has $moved now" "$c"
+done
+# An error is exit 2, and it never touches the gate's verdict.
+for call in "$checks_url" "$review_url" 'GET repos/o/r/pulls/7' 'POST repos/o/r/issues/7/labels' 'POST repos/o/r/issues/7/comments'; do
+  c=$(new_case); gate_said "$c" "$fx/outcome-flagged.json"; review_was "$c" passed
+  STUB_FAIL=$call run_ask "$c"
+  want_rc "apply --ask, a failed $call" "$c" 2
+  check "apply --ask, a failed $call: says what went wrong" grep -q '^apply: ' "$c/err"
+  check_not "apply --ask, a failed $call: no check is written" grep -qE '^(POST|PATCH) repos/o/r/check-runs' "$c/log"
+done
+c=$(new_case)
+rc=0; sa "$c" --ask o/r 7 --base dev --default main >"$c/out" 2>"$c/err" || rc=$?
+want_rc "apply --ask with no head" "$c" 2
+check_not "apply --ask with no head calls nothing" test -e "$c/log"
+
 # An outcome that isn't what the gate prints: no label, no comment, and never a pass.
 bad_outcomes='{"tier":"auto"}|{"tier":"maybe","pass":true,"reasons":[],"signoff":"none","record":null,"labels":{"add":[],"remove":[]}}|{"tier":"auto","pass":"yes","reasons":[],"signoff":"none","record":null,"labels":{"add":[],"remove":[]}}|{"tier":"auto","pass":true,"reasons":[],"signoff":"none","record":null,"labels":{"add":[1],"remove":[]}}|{"tier":"auto","pass":true,"reasons":[{"code":"x"}],"signoff":"none","record":null,"labels":{"add":[],"remove":[]}}|{"tier":"auto","pass":true,"reasons":[],"signoff":"none","labels":{"add":[],"remove":[]}}|[]|{|'
 c=$(new_case); n=0
@@ -2170,6 +2362,33 @@ xrun "$c" start o/r "$H" "$vname" "$bot"
 xrc "start creates a check when none is in progress" "$c" 0
 xcheck "start creates a check when none is in progress: its id" test "$(cat "$c/out")" = 41
 xcheck "start creates a check when none is in progress: the body" jq -e --arg sha "$H" --arg n "$vname" '. == {name: $n, head_sha: $sha, status: "in_progress"}' "$c/check.41.json"
+
+# latest: the app's newest check of that name on the commit, finished or not, with its text.
+latest_is() { jq -e --argjson d "$2" --argjson p "$3" --argjson t "$4" '. == {done: $d, passed: $p, text: $t}' "$1/out"; }
+c=$(xcase); { a_run 30 completed "$bot" one | jq -c '.conclusion = "success"'; a_run 31 completed "$bot" two | jq -c '.conclusion = "failure"'; } | on_commit "$c" "$H"
+xrun "$c" latest o/r "$H" "$vname" "$bot"
+xrc "latest: a finished check" "$c" 0
+xcheck "latest: a finished check is the newest, done and not passed" latest_is "$c" true false '"two"'
+xcheck "latest makes one call" test "$(wc -l <"$c/log" | tr -d ' ')" -eq 1
+for ok in success neutral skipped; do
+  c=$(xcase); a_run 30 completed "$bot" one | jq -c --arg o "$ok" '.conclusion = $o' | on_commit "$c" "$H"
+  xrun "$c" latest o/r "$H" "$vname" "$bot"
+  xcheck "latest: GitHub counts $ok as passed" latest_is "$c" true true '"one"'
+done
+c=$(xcase); { a_run 30 completed "$bot" one | jq -c '.conclusion = "success"'; a_run 31 in_progress "$bot" ''; } | on_commit "$c" "$H"
+xrun "$c" latest o/r "$H" "$vname" "$bot"
+xcheck "latest: a newer check still running hides the older pass" jq -e '.done == false and .passed == false' "$c/out"
+c=$(xcase); { a_run 30 completed "$bot" one | jq -c '.conclusion = "failure"'; a_run 31 completed github-actions two | jq -c '.conclusion = "success"'; } | on_commit "$c" "$H"
+xrun "$c" latest o/r "$H" "$vname" "$bot"
+xcheck "latest: another app's check does not count" latest_is "$c" true false '"one"'
+c=$(xcase); xrun "$c" latest o/r "$H" "$vname" "$bot"
+xrc "latest with no check exits 3" "$c" 3
+xcheck "latest with no check prints nothing" test ! -s "$c/out"
+c=$(xcase)
+STUB_FAIL="GET repos/o/r/commits/$H/check-runs?check_name=risk-gate%20verdict%20%28dev%29&filter=all&per_page=100" xrun "$c" latest o/r "$H" "$vname" "$bot"
+xrc "latest: a failed call is an error" "$c" 2
+c=$(xcase); xrun "$c" latest o/r "$H" "$vname"
+xrc "latest with an argument missing" "$c" 2
 
 # stands: does the app's newest check of that name on the commit count as passed?
 # c_run <id> <conclusion> <app slug> <text> [<name>]: one completed check run with that conclusion

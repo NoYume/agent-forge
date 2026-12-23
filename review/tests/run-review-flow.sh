@@ -588,6 +588,38 @@ check "start with nowhere to write its outputs starts no check" test "$(posts "$
 c=$(fcase); start_job "$c" GATE_APP_SLUG='bad slug'
 want_rc "start with an unusable slug stops" "$c" "$start_rc" 2
 # Each of these stops finish before it reads anything: the log is as long as start left it.
+# --- the gate asks the owner for a sign-off once the review is over, so the last job calls apply --ask
+# after the verdict is written. The stub doesn't list the check a run writes, so review.json says what
+# GitHub lists by then.
+waiting='{"v": 2, "pr": 7, "base": "dev", "head": "abc123", "tier": "owner", "signoff": "none", "reasons": [{"code": "path", "detail": "touches src/app.ts"}], "record": null, "needs_review": false}'
+ends_as() { # ends_as <case> <conclusion> <the record's cause> [VAR=value ...]: the last job, with that verdict listed when it ends
+  local c=$1 co=$2 cause=$3; shift 3
+  a_run 30 completed failure "$bot" 'risk-gate verdict (dev)' "$waiting" | on_commit "$c" abc123
+  start_job "$c"; read_job "$c"
+  a_run 41 completed "$co" "$bot" 'review verdict' "{\"pr\": 7, \"cause\": \"$cause\", \"findings\": [{\"state\": \"open\", \"held\": false}]}" |
+    jq -s '{total_count: length, check_runs: .}' >"$c/review.json"
+  finish_job "$c" "$@"
+}
+gate_comment() { jq -r .body "$1/body.POST.repos_o_r_issues_7_comments"; }   # the last comment written, which is the gate's
+c=$(fcase); ends_as "$c" success clean
+want_rc "the review passes a PR the gate holds" "$c" "$rc" 0
+check "the review passes a PR the gate holds: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
+check "the review passes a PR the gate holds: the gate's comment asks for the sign-off" grep -q '^This PR waits for your sign-off\.' <(gate_comment "$c")
+check "the review passes a PR the gate holds: it asks after the review's verdict" \
+  awk '/^PATCH repos.o.r.check-runs.41$/ { verdict = NR } /^POST repos.o.r.issues.7.labels$/ { label = NR } END { exit !(verdict && label > verdict) }' "$c/log"
+check "the review passes a PR the gate holds: the label goes out with the workflow's own token" \
+  grep -qx "POST repos/o/r/issues/7/labels $(sum_of "$thread_token")" "$c/tokens"
+c=$(fcase); ends_as "$c" failure open-findings
+check_not "the review ends red with a finding open: awaiting-owner is not added" grep -qx 'POST repos/o/r/issues/7/labels' "$c/log"
+check "the review ends red with a finding open: the comment says nothing is asked yet" grep -q "^You don't need to do anything yet\." <(gate_comment "$c")
+c=$(fcase); ends_as "$c" success clean STUB_FAIL='POST repos/o/r/issues/7/labels'
+want_rc "the gate can't ask" "$c" "$rc" 0
+check "the gate can't ask: the review's verdict stands" jq -e '.conclusion == "success"' "$c/check.41.json"
+check "the gate can't ask: the log says what to do" grep -q '^review-run: the gate could not be told that the review is over\. Rerun the risk gate\.$' "$c/err"
+c=$(fcase); start_job "$c"; read_job "$c"; finish_job "$c"
+want_rc "the gate has no verdict yet" "$c" "$rc" 0
+check_not "the gate has no verdict yet: the review writes no label" grep -qE '^(POST|DELETE) .*/labels' "$c/log"
+
 lines() { wc -l <"$1/log" | tr -d ' '; }
 c=$(fcase); start_job "$c"; read_result=skipped; before=$(lines "$c"); finish_job "$c" REVIEW_CHECK_ID='41; rm -rf x'
 want_rc "finish with a check id that is no number stops" "$c" "$rc" 2

@@ -35,7 +35,13 @@ check_not() { local name=$1; shift; n=$((n + 1)); if "$@" >/dev/null 2>&1; then 
 want_rc() { n=$((n + 1)); (( rc == $3 )) || bad "$1: exit $rc, want $3  $(head -c 300 "$2/err" 2>/dev/null | tr '\n' ' ')"; }
 want_nonzero() { n=$((n + 1)); (( rc != 0 )) || bad "$1: exit 0, want non-zero"; }
 
-new_case() { local c; c=$(mktemp -d "$tmp/case.XXXXXX"); cp "$fx"/api/* "$c/"; printf '%s' "$c"; }
+# The review of the head has passed in every case, so the gate asks for the sign-off a flagged PR needs.
+new_case() {
+  local c; c=$(mktemp -d "$tmp/case.XXXXXX"); cp "$fx"/api/* "$c/"
+  printf '%s\n' '{"total_count": 1, "check_runs": [{"id": 9, "name": "review verdict", "status": "completed", "conclusion": "success",
+    "app": {"slug": "penguin-review-bot"}, "output": {"title": "t", "summary": "s", "text": "{\"pr\": 7, \"cause\": \"clean\"}"}}]}' >"$c/review.json"
+  printf '%s' "$c"
+}
 # An unflagged PR: no needs-review label, so the rules ask the classifier.
 plain_pr() { jq '.labels = []' "$1/pr.json" >"$1/pr2.json" && mv "$1/pr2.json" "$1/pr.json"; }
 # The gate's comment: the new one, or the update of the one a sign-off left.

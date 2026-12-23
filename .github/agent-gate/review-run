@@ -8,7 +8,8 @@
 #       check it started), slug (the app's), plan and level (what review-rules plan said).
 #   review-run finish <owner/repo> <pr>
 #       Reads the facts again, takes the reading job's result, and hands both to review-apply, which
-#       posts and writes the verdict.
+#       posts and writes the verdict. Then it has the gate ask the owner for a sign-off, or take the
+#       question back (apply --ask), because the gate asks only once the review is over.
 #
 # start reads the PR's head from the API, never from the run's event: a rerun carries the event of the
 # first attempt. It starts the check before it reads the facts. The check is a new one, in progress, so
@@ -32,7 +33,7 @@
 #
 # Exit: start exits 0 when the outputs are written, 1 for a PR that isn't open and 2 for an error.
 # finish exits with review-apply's status (0 the review passes, 1 it doesn't, 2 an error), and 2 when it
-# can't get that far. A half that fails after the check was started completes it as a failure with no
+# can't get that far. A gate that can't be told is only a line in the log: the verdict stands. A half that fails after the check was started completes it as a failure with no
 # text, under the title "The review could not finish", so the check never hangs and never passes.
 # review-apply does the same for its own errors and keeps the record so far.
 #
@@ -46,7 +47,9 @@
 #                                        neither and the verdict says to rerun every job
 #   REVIEW_READ_RESULT                   the reading job's result: success, failure, cancelled or skipped
 #   REVIEW_RESULT_DIR                    the folder the reading job's artifact was downloaded to
-#   REVIEW_THREAD_TOKEN, REVIEW_TOKEN_CHECK   passed on to review-apply
+#   REVIEW_THREAD_TOKEN, REVIEW_TOKEN_CHECK   passed on to review-apply. The gate's label goes out with
+#                                        REVIEW_THREAD_TOKEN too, the workflow's own token, so it starts
+#                                        no new run of the gate
 
 set -Eeuo pipefail
 
@@ -186,5 +189,8 @@ case $half in
     trap - ERR
     rc=0
     "$dir/review-apply" "$repo" "$pr" "$tmp/facts.json" "$tmp/result.json" --check-id "$id" || rc=$?
+    GATE_LABEL_TOKEN=${REVIEW_THREAD_TOKEN:-} "$dir/apply" --ask "$repo" "$pr" --head "$start_head" \
+      --base "$(jq -r '.base' "$tmp/facts.json")" --default "$(jq -r '.default_branch' "$tmp/facts.json")" \
+      || echo "review-run: the gate could not be told that the review is over. Rerun the risk gate." >&2
     exit "$rc" ;;
 esac
