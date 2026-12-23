@@ -740,3 +740,16 @@ allow	feature	A='git status'; sudo $A && git commit -m x
 deny	feature	setsid review/signoff-agent-pr 5
 deny	feature	caffeinate -i review/signoff-agent-pr 5
 deny	feature	doas review/signoff-agent-pr 5
+# A clone into a folder that is there already fails or is skipped, so the branch on disk counts.
+deny	feature	[ -d ../main ] || git clone -b fix/x u ../main; cd ../main && git commit -am x
+deny	feature	git clone -b fix/x u ../main; cd ../main && git commit -am x
+allow	main	[ -d ../feature ] || git clone u ../feature; cd ../feature && git commit -am x
+allow	feature	rm -rf ../main && git clone -b fix/x u ../main && cd ../main && git commit -am x
+allow	feature	git clone -b fix/x u new/ && cd new && git commit -am x
+deny	feature	git clone u ../r && cd ../r && git checkout HEAD && git commit -am x
+# A variable set for a program that starts others is not set for the shell.
+deny	feature	A=main; sudo A=fix/x true; git push origin $A
+deny	feature	A=main; env A=fix/x true; git push origin $A
+deny	feature	A='git push origin main'; sudo -u root $A
+deny	feature	A='git push origin main'; timeout -s KILL 5 $A
+deny	feature	A='git push origin main'; /usr/bin/sudo $A
