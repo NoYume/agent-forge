@@ -199,6 +199,7 @@ The verdict check's text holds the review's record as one line of JSON: the PR, 
 | `draft`, `fork` | red | No review: the PR is a draft, or comes from a fork |
 | `shared-head` | red | No review: PR #n has the same head commit |
 | `record-too-large` | red | The review's record is too large to store |
+| `stopped` | red | The review could not finish, and findings were open |
 
 A check belongs to a commit, so two open PRs on one head commit would share the check and overwrite each other's record. Neither gets a pass (`shared-head`): close one and rerun the review on the other. A run that fails before it can judge ends red with the title "The review could not finish".
 
@@ -289,11 +290,11 @@ A sign-off turns the review green, so one given too early merges a PR with its f
 | Failed or was killed, on a PR from a fork                                             | Yes                                     |
 | Red, failed or killed, on a PR that a bot such as Dependabot opened                   | Yes                                     |
 
-A PR into the default branch gets no review, so the gate asks there at once. When the default branch is `dev`, its PRs are reviewed and the table applies.
+A PR into the default branch gets no review, so the gate asks there at once. When the default branch is `dev`, its PRs are reviewed and the table applies. A PR that is moved from the default branch to `dev` gets its first review after the next push, or when it is closed and reopened, and the gate asks after that.
 
 Until it asks, the comment lists what flagged the PR and says that a sign-off will be needed later. The verdict check is red from the start and stays red until the sign-off. A sign-off the user gives before the gate asks still counts.
 
-The gate and the review run at the same time, and the one that ends last asks. The review calls `apply --ask` for this, which changes only the label and the comment. Its last job calls it when the review is over. Its first job calls it too, so a question about this commit is taken back while a new review reads it. If a call fails, the job's log says "the gate could not be told", and the label can be missing after a passed review or left on during a new one. A review that is killed, or whose last job never starts, makes no call and leaves no such line, so a `needs-review` PR can wait without the label. In both cases, rerun the risk gate.
+The gate and the review run at the same time, and the one that ends last asks. The review calls `apply --ask` for this, which changes only the label and the comment. Its last job calls it when the review is over. Its first job calls it too, so a question about this commit is taken back while a new review reads it. If a call fails, the job's log says "the gate could not be told", and the label can be missing after a passed review or left on during a new one. A review that is killed, or whose last job never starts, makes no call and leaves no such line, so a PR that the table says is asked about can wait without the label. In both cases, rerun the risk gate.
 
 A PR the user wrote by hand follows the same table. The user is its author, so while a finding is open for the author, the gate doesn't ask.
 
