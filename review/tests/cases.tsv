@@ -797,6 +797,15 @@ deny	feature	env -S 'git push origin\_main'
 deny	feature	env -S 'bash -c "git push origin\_main"'
 deny	feature	env -S 'git push origin main\c feature/x'
 deny	feature	env -S 'git commit -n -m "a b"'
+deny	feature	env -S 'git\_push\_origin\_main'
+deny	feature	env -S 'bash -c "git\tpush\torigin\tmain"'
+deny	feature	bash -c "env -S 'git\_push\_origin\_main'"
+deny	feature	env -S 'git push\c origin feature/x' && git \push origin main
+deny	feature	env -S 'git\_commit\_--no-verify\_-m\_x'
+deny	feature	env -S 'gh\_pr\_merge\_5'
+deny	feature	env --split-string 'gh\_pr\_edit\_5\_--add-label\_approved'
+allow	feature	env -S 'git\_push\_origin\_feature/x'
+allow	feature	env -S 'printf\_"a\nb"' && git commit -m x
 allow	feature	env -S 'git push origin feature/x # main'
 allow	feature	env -S 'git push origin feature/x\c main'
 allow	feature	env -S 'git push origin feature/x#1'
