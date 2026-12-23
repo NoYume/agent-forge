@@ -1936,6 +1936,9 @@ rerun_is "a text that is no record is not rerun" "$c" 0
 c=$(ucase stands failure "$(rec fail open-findings)"); urun "$c" GATE_EVENT_BASE=main
 urc "a PR into the default branch is skipped" "$c" 0
 uok "a PR into the default branch makes no call" test ! -s "$c/log"
+# In a repo whose default branch is dev, a PR into dev is reviewed like any other.
+c=$(ucase stands failure "$(rec fail open-findings)"); urun "$c" GATE_DEFAULT_BRANCH=dev
+rerun_is "a PR into dev is not skipped when dev is the default branch" "$c" 1
 
 # Errors: a read that fails ends the run with 2, and nothing is rerun on a guess.
 c=$(ucase stands failure "$(rec fail open-findings)"); urun "$c" STUB_FAIL="$checks_url"

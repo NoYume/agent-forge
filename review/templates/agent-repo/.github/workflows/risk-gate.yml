@@ -163,10 +163,10 @@ jobs:
       #    has dropped. This step then reruns the review's run for the head (review-rerun). The gate's
       #    verdict is written by now, so the step can't fail the job, and it stops after 4 minutes. A
       #    review it leaves red is rerun by the author. A PR into the default branch gets no review,
-      #    so the step is skipped there.
+      #    so the step is skipped there, unless that branch is dev, whose PRs are always reviewed.
       - name: Rerun the review
         id: rerun
-        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && github.event.pull_request.base.ref != github.event.repository.default_branch }}
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && (github.event.pull_request.base.ref != github.event.repository.default_branch || github.event.pull_request.base.ref == 'dev') }}
         continue-on-error: true
         timeout-minutes: 4
         env:

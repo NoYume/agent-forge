@@ -44,7 +44,8 @@
 # When it can't rerun a review that is green on a sign-off the gate has dropped, no later review will
 # end and have the gate ask for a new one. So the script has it ask now (apply --ask --no-rerun).
 #
-# A PR into the default branch gets no review, so the script makes no call for one.
+# A PR into the default branch gets no review, so the script makes no call for one. A PR into dev gets one
+# even when dev is the default branch.
 # Env: GH_TOKEN, the app's token, reads the checks. REVIEW_RERUN_TOKEN, the workflow's own token from a
 # job with actions: write, reads the run and reruns it: the app has no permission on Actions. The label
 # goes out with it too, so it starts no new run of the gate.
@@ -70,7 +71,7 @@ repo=$1 pr=$2 head_sha=$3
 base=${GATE_EVENT_BASE:-} default=${GATE_DEFAULT_BRANCH:-}
 [[ -n $base ]] || die "GATE_EVENT_BASE is not set"
 [[ -n $default ]] || die "GATE_DEFAULT_BRANCH is not set"
-if [[ $base == "$default" ]]; then
+if [[ $base == "$default" && $base != dev ]]; then
   echo "review-rerun: PR #$pr goes into the default branch, where no review runs"
   exit 0
 fi
