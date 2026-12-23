@@ -20,8 +20,10 @@
 #   - Every commit and push in a command is judged by the folder and the branch the command has reached by
 #     then (`cd`, `git -C`, `git checkout`, `git switch`). In a new folder (`cd "$(mktemp -d)"`) a commit is
 #     allowed, and a push that names one of those branches is not.
+#   - Text in a command (a heredoc, a here-string, the words of an `echo`) is judged like a
+#     command, unless nothing in the command could run it.
 #   - Not seen: a git alias, a script that was already in a file, and a string handed to
-#     another program (tmux, watch).
+#     another program (tmux, watch), to a function or to an array.
 #   - In ~/.claude/git-repo-overrides (one absolute path per line, # for comments), a path
 #     followed by `push-main` lets Claude commit on and push main or master in that repo.
 # When Claude may commit (after the user's approval, or on its own when autonomous) is
@@ -233,18 +235,24 @@ fi
 
 # --- Commits, pushes and curl calls that change settings ------------------------------
 
-if ! { [[ $cmd == *git* ]] && grep -Eq -- '(^|[^[:alnum:]_])(commit|am|cherry-pick|revert|push)([^[:alnum:]_-]|$)|--continue' < <(tr -d "\"'\\\\" <<<"$cmd"); } &&
-   ! { [[ $cmd == *curl* ]] && has 'rulesets|/protection|repos/'; }; then
-  exit 0
-fi
+# Whether the text $1 has the words of a command that is judged here.
+names_one() {
+  { [[ $1 == *git* ]] && grep -Eq -- '(^|[^[:alnum:]_])(commit|am|cherry-pick|revert|push)([^[:alnum:]_-]|$)|--continue' < <(tr -d "\"'\\\\" <<<"$1"); } ||
+    { [[ $1 == *curl* ]] && grep -Eq -- 'rulesets|/protection|repos/' <<<"$1"; }
+}
+names_one "$cmd" || exit 0
 
 # Reads $1 the way a shell does (quotes, $( ), backticks, heredocs, comments, redirections) and prints, in the
 # order they run, the simple commands that matter here. One per line, its fields separated by \037:
-#   run <chain> <1|0> <1|0> <words>   a command that has a word such as git, cd or bash in it, or that sets a
-#                               variable. The first flag is 1 when `&&` follows it, the second when it is sure to
-#                               run: nothing it waits for, no `if`
-#   text <chain> <string>       a heredoc, a here-string or the words of an `echo` or a `printf` that a shell reads, or
-#                               that go to a file which the command runs (`bash x.sh`, `./x.sh`)
+#   run <chain> <1|0> <2|1|0> <words>   a command that has a word such as git, cd or bash in it, or that sets a
+#                               variable. The first flag is 1 when `&&` follows it. The second is 2 when it is sure to
+#                               run (nothing it waits for, no `if`), and 1 when it is sure to run if the
+#                               parentheses around it do
+#   text <chain> <string>       a heredoc, a here-string or the words of an `echo` or a `printf`, when the command
+#                               could run it. It is data when the command runs no text (a shell that reads its input
+#                               or a string, `eval`, `trap`, `ssh`, a variable) and no file that it also names
+#                               somewhere else: `bash scripts/lint.sh` runs none of the text, `bash x.sh` after
+#                               `cat > x.sh` or `cp a x.sh` may
 #   ( and )                     a subshell or a substitution, one in an unquoted heredoc too: a `cd` in it ends with it
 #   clones                      printed first: the command clones a repo
 # Commands joined by `&&` share a chain: each runs only if the ones before it worked. A chain inside parentheses
@@ -259,76 +267,87 @@ read_commands() {
   function end_word() {
     if (!has) return
     word = word part
-    if (redirect == "<<") { heredoc[++waiting] = word; expands[waiting] = !quoted; pipe_of[-waiting] = pipe }
+    if (redirect == "<<") { heredoc[++waiting] = word; expands[waiting] = !quoted }
     else if (redirect == "<<<") text(word)
-    else if (redirect ~ />/) files[pipe] = files[pipe] "\037" base(word)
-    else if (redirect == "") {
-      if (word ~ /^([^=]*\/)?(git|cd|pushd|popd|eval|curl|ssh)$/ || (at && word ~ /^(rm|mkdir|\$(\{[A-Za-z0-9_]+\}|[A-Za-z0-9_]+))$/)) keep = 1
-      if (script == 2) script = 1
-      else if (script) {   # the first word after a shell that is no option, unless -c or -n comes before it
-        if (word !~ /^[-+]/) { ran[base(word)]; shell[pipe] = 0 }   # so it reads no commands from elsewhere
-        if (word !~ /^[-+]/ || word ~ /^-[a-zA-Z]*[cns]/) script = 0
-        else if (word ~ /[oO]$/) script = 2
-      }
+    else if (redirect) named[base(word)]
+    else {
+      if (word ~ /^([^=]*\/)?(git|cd|pushd|popd|eval|curl|ssh)$/ || (at && word ~ /^(trap|rm|mkdir|\$(\{[A-Za-z0-9_]+\}|[A-Za-z0-9_]+))$/)) keep = 1
+      if (script && word !~ /^[-+]/ && script != 2) { runs_file(word); script = 0 }   # the first word after a shell that is no option
+      else if (script == 2) script = 1
+      else if (script && word ~ /^-[a-zA-Z]*n/) script = 0     # it only checks
+      else if (script && word ~ /^-[a-zA-Z]*[cs]/) { runs_text = 1; script = 0 }
+      else if (script && word ~ /[oO]$/) script = 2
+      else if (at && word ~ /[$`\/]/ && word !~ /^([A-Za-z_][A-Za-z0-9_]*=.*|.*\/(ba|z|da|k|fi)?sh)$/) runs_file(word)
+      else named[base(word)]
       if (word ~ /^([^=]*\/)?(ba|z|da|k|fi)?sh$/ || (at && word ~ /^(source|\.)$/)) {
-        if (last !~ /^(-s|--shell)$/) keep = shell[pipe] = script = 1   # not in `shellcheck -s bash x.sh`
-      } else if (word ~ /^([^=]*\/)?ssh$/) shell[pipe] = 1
-      if (tee) files[pipe] = files[pipe] "\037" base(word)
-      if (at && word == "tee") tee = 1
+        if (last !~ /^(-s|--shell)$/) keep = script = 1   # not in `shellcheck -s bash x.sh`
+      } else if (word ~ /^([^=]*\/)?(ssh|eval)$/ || (at && word == "trap")) runs_text = 1
       if (at && word ~ /^(echo|printf)$/) { says = length(line word) + 3; printf_ = word == "printf" }
       if (at) {   # no word yet but variables, options and commands that run another one
         if (word ~ /^[A-Za-z_][A-Za-z0-9_]*=/) sets = 1
-        else if (word ~ /\//) ran[base(word)]
-        at = word ~ /^([A-Za-z_][A-Za-z0-9_]*=.*|-.*|[0-9.]+[smhd]?|sudo|env|time|nohup|nice|timeout|exec|command|builtin|xargs|export|local|declare|readonly|typeset|if|while|until|then|do|else|elif|!|\{)$/
+        at = last == "function" || word ~ /^([A-Za-z_][A-Za-z0-9_]*=.*|-.*|[0-9.]+[smhd]?|sudo|env|time|nohup|nice|timeout|exec|command|builtin|xargs|export|local|declare|readonly|typeset|function|if|while|until|then|do|else|elif|!|\{)$/
       }
-      last = word
       if (leads) {   # still among the words a command can start with
         if (word ~ /^(if|for|while|until|case|select|\{)$/) block++
         if (word ~ /^(fi|done|esac|\})$/ && block) block--
-        leads = word ~ /^(if|while|until|then|do|else|elif|!|\{)$/
+        leads = last == "function" || word ~ /^(function|if|while|until|then|do|else|elif|!|\{)$/
       }
-      line = line "\037" word; count++
+      last = word; line = line "\037" word; count++
     }
     word = part = redirect = ""; has = joins = quoted = 0
   }
-  # Keeps a string that a shell may read. Which ones are read is clear at the end.
-  function text(s) { out[++m] = "text\037" outer chain "\037" s; from[m] = 0; pipe_of[m] = pipe; free++ }
-  function base(path) { sub(/.*\//, "", path); return path }
-  function end_command(joined) {
+  # Keeps a string that the command may run. Whether it could is clear at the end.
+  function text(s) { out[++m] = "text\037" outer chain "\037" s; from[m] = 0; free++ }
+  function base(path,   parts) { return parts[split(path, parts, /[\/=]/)] }
+  # A file that the command runs. One that only a run would tell, or that is its input, may be any text in it.
+  function runs_file(path) { if (path ~ /^\/(dev|proc)\// || base(path) ~ /[$`*?[{%]/) runs_text = 1; else ran[base(path)] }
+  # after is "&", "|" or empty: the `&&` or the pipe that follows.
+  function end_command(after,   moves, piped) {
     end_word(); redirect = ""
+    if (script) runs_text = 1   # a shell with no file reads its input
     if (line ~ /\037(gh\037repo|([^\037]*\/)?git(\037-[cC]\037[^\037]*|\037-[^\037]*)*)\037clone\037/) clones = 1
     if (sets && !keep) { if (length(line) > 2000 || ++setters > 300) sets = 0; else free++ }
-    if (keep || sets) { out[++m] = "run\037" outer chain "\037" joined "\037" (fresh && !block && outer == "") line; if (count > 5000) exit 3 }
+    if (keep || sets) {
+      # A `cd` before a pipe moves nothing after it. In the last part of a pipe it does in zsh and not in bash, so
+      # there it is a chain of its own that may not run.
+      moves = line ~ /^(\037(do|then|else|elif|if|while|until|!|\{))*\037(cd|pushd|popd)(\037|$)/
+      if (moves && after == "|") { out[++m] = "("; free += 2 }
+      piped = moves && from_pipe && after != "|" ? "." (++chains) : ""
+      out[++m] = "run\037" outer chain piped "\037" (after == "&" && !piped); rest[m] = line
+      sure[m] = piped || !fresh || block ? 0 : outer == "" ? 2 : 1
+      if (moves && after == "|") out[++m] = ")"
+      if (count > 5000) exit 3
+    }
+    if (line) from_pipe = 0
     if (says) {   # `printf` may put each word on a line of its own
       line = substr(line, says); gsub(/\\n/, "\036", line); if (printf_) gsub(/\037/, "\036", line); else gsub(/\037/, " ", line)
       text(line)
     }
-    line = last = ""; keep = sets = script = count = fresh = tee = says = 0; leads = at = 1
+    line = last = ""; keep = sets = script = count = fresh = says = 0; leads = at = 1
   }
-  function end_pipe() { pipe = ++pipes; within[pipe] = d ? piped[d] : 0 }
-  function end_chain() { end_command(0); chain = ++chains; fresh = 1; end_pipe() }
+  function end_chain() { end_command(); chain = ++chains; fresh = 1; from_pipe = 0 }
   # kind is "(" for a subshell, and "$" or "`" for a substitution, which is part of the word around it.
   function open(kind) {
-    if (kind == "(" && redirect == "") end_command(0)
+    if (kind == "(" && redirect == "") end_command()
     d++; kinds[d] = kind; starts[d] = i; quotes[d] = q; words[d] = word part; haves[d] = has
     lines[d] = line; keeps[d] = keep; redirects[d] = redirect; outers[d] = outer; inner[d] = chain
     scripts[d] = script; blocks[d] = block; freshes[d] = fresh; leadses[d] = leads; ats[d] = at; setses[d] = sets; lasts[d] = last
-    tees[d] = tee; sayses[d] = says; printfs[d] = printf_; piped[d] = pipe; end_pipe()
-    script = block = sets = tee = says = 0; leads = at = 1; last = ""
-    outer = outer chain "."; chain = ++chains
+    sayses[d] = says; printfs[d] = printf_; firsts[d] = first; from_pipes[d] = from_pipe
+    script = block = sets = says = from_pipe = 0; leads = at = fresh = 1; last = ""
+    outer = outer chain "."; chain = ++chains; first = m + 2
     q = word = part = line = redirect = ""; has = keep = 0
     out[++m] = "("
     if (m - free > 100) exit 3
   }
   function close_it(   k, s) {
-    end_command(0)
+    end_command()
     if (out[m] == "(") m--; else out[++m] = ")"
     q = quotes[d]; word = words[d]; part = ""; has = haves[d]; line = lines[d]; keep = keeps[d]; redirect = redirects[d]
     outer = outers[d]; chain = inner[d]; script = scripts[d]; block = blocks[d]; fresh = freshes[d]; leads = leadses[d]
-    at = ats[d]; sets = setses[d]; last = lasts[d]; tee = tees[d]; says = sayses[d]; printf_ = printfs[d]; pipe = piped[d]
-    if (kinds[d] != "(" || redirect != "") {
-      for (k = starts[d]; k <= i && k < starts[d] + 200; k++) s = s (C[k] == "\n" ? "\036" : C[k])
-      add(s)
+    at = ats[d]; sets = setses[d]; last = lasts[d]; says = sayses[d]; printf_ = printfs[d]; first = firsts[d]; from_pipe = from_pipes[d]
+    if (kinds[d] != "(" || redirect != "") {   # a long one is left out: what it runs is printed already
+      if (i - starts[d] < 200) for (k = starts[d]; k <= i; k++) s = s (C[k] == "\n" ? "\036" : C[k])
+      add(s ? s : kinds[d] == "`" ? "``" : "$()")
     }
     d--
   }
@@ -340,7 +359,7 @@ read_commands() {
       for (k = i + 1; k <= n + 1; k++) {
         if (k <= n && C[k] != "\n") { if (length(s) < 256) s = s C[k]; continue }
         sub(/^\t+/, "", s)
-        if (s == heredoc[h]) { delete absent[s]; out[++m] = "text\037" outer chain; pipe_of[m] = pipe_of[-h]; from[m] = i + 1; to[m] = k - length(s) - 1
+        if (s == heredoc[h]) { delete absent[s]; out[++m] = "text\037" outer chain; from[m] = i + 1; to[m] = k - length(s) - 1
           if (expands[h]) { first[++bodies] = from[m]; last_of[bodies] = to[m] - 1 }
           i = k; break
         }
@@ -355,17 +374,9 @@ read_commands() {
     }
     i = end; joins = was
   }
-  # Whether a shell reads the text out[k], from its pipeline or one around it, or the command runs a file it goes to.
-  function is_run(k,   p, names, j) {
-    for (p = pipe_of[k]; p; p = within[p]) {
-      if (shell[p]) return 1
-      for (j = split(files[p], names, "\037"); j > 1; j--) if (names[j] in ran) return 1
-    }
-    return 0
-  }
   # Reads the characters from start to stop. in_q is the quote they are in: "<" is a heredoc, where only a
   # backslash and a substitution mean something.
-  function scan(start, stop, in_q,   c) {
+  function scan(start, stop, in_q,   c, k) {
     q = in_q
     for (i = start; i <= stop; i++) {
       c = C[i]
@@ -401,19 +412,21 @@ read_commands() {
       if (c == ")") { if (d) close_it(); else end_chain(); continue }
       if (c == " " || c == "\t") { end_word(); continue }
       if (c == "\n") {   # it ends the chain, except right after `&&` or `|`
-        end_command(0); if (waiting) read_heredocs()
-        if (!joins) end_chain()
+        end_command(); if (waiting) read_heredocs()
+        if (!joins) { end_chain(); first = m + 1 }
         continue
       }
       if (c ~ /[&|]/ && (C[i + 1] == "&" || (c == "|" && C[i + 1] != "|"))) {
-        end_command(c == "&"); joins = 1
-        if (c == "&") end_pipe()
+        end_command(c); joins = 1
+        if (c == "|") from_pipe = 1
         if (C[i + 1] == "&") i++
         continue
       }
       if (c ~ /[;&|]/) {
+        end_command()
+        if (c == "&") for (k = first; k <= m; k++) if (k in sure) sure[k] = 0   # it ran in the background
         end_chain()
-        if (c == "|") { fresh = 0; joins = 1 }
+        if (c == "|") { fresh = 0; joins = 1 } else first = m + 1   # `&` takes what `||` joins with it
         if (C[i + 1] == c) i++
         continue
       }
@@ -422,14 +435,16 @@ read_commands() {
   }
   BEGIN { RS = "\001" }
   {
-    n = split($0, C, ""); chain = chains = fresh = leads = at = pipe = pipes = 1
+    n = split($0, C, ""); chain = chains = fresh = leads = at = first = 1
     scan(1, n, "")
-    end_command(0)
+    end_command()
     if (m - free > 100) exit 3
+    for (k in ran) if (k in named) runs_text = 1
     if (clones) print "clones"
     for (k = 1; k <= m; k++) {
-      if (out[k] !~ /^text/) print out[k]
-      else if (!is_run(k)) continue
+      if (k in sure) print out[k] "\037" sure[k] rest[k]
+      else if (out[k] !~ /^text/) print out[k]
+      else if (!runs_text) continue
       else if (++texts > 100) exit 3
       else if (!from[k]) print out[k]
       else {
@@ -500,13 +515,22 @@ folder() {
 }
 
 # What the command does to folders: made is the new repos and worktrees, dirs the folders that are there after a
-# `mkdir` or a `git init`, and removed those it removes. clones is 1 when it clones a repo.
-made=('?new') dirs=() removed=() clones=0
+# `mkdir` or a `git init`, and removed those it removes. clones is 1 when it clones a repo, and clone_branch is the
+# branch that the clone is on.
+made=('?new') dirs=() removed=() clones=0 clone_branch=main
 is_made() {
   local path
   for path in "${made[@]}"; do [[ $1/ == "$path"/* ]] && return; done
   return 1
 }
+is_dir() { # a folder that is there, or that the command makes with nothing in it
+  local path
+  [[ -d $1 ]] && return
+  for path in "${dirs[@]}"; do [[ $path/ == "$1"/* ]] && return; done
+  return 1
+}
+# Where the command clones a repo, a folder that is neither there nor made by it is taken for the clone.
+is_clone() { (( clones )) && ! is_dir "$1" && ! is_made "$1"; }
 new_repo() { # new_repo <init|add> <folder> <the words after it>
   local kind=$1 to=$2 path new=0
   shift 2
@@ -525,24 +549,21 @@ new_repo() { # new_repo <init|add> <folder> <the words after it>
   (( new )) && made+=("$to") looked=$'\001'
 }
 
-# A `cd`: change_folder <1 when && follows> <1 when sure to run> <path>. One that may fail or not run counts in
+# A `cd`: change_folder <1 when && follows> <0 when it may not run> <path>. One that may fail or not run counts in
 # its own chain (cd_in). After it the command can still be in the old folder (cd_from), which is then the one
 # judged when the folder in the `cd` is missing (cd_gone) or when the old one is on main. solid is the last folder
 # whose path is known.
 change_folder() {
-  local to=$left sure=$2 gone=0 path there=0
+  local to=$left sure=$2 gone=0
   [[ $here == \?* ]] || solid=$here
   [[ $3 == - ]] || { folder "$here" "$3"; to=$reached; }
-  if [[ $to/ != '?new'/* && ! -d $to ]]; then
-    for path in "${dirs[@]}"; do [[ $path/ == "$to"/* ]] && there=1; done
-    if (( ! there )); then
-      sure=0
-      if ! is_made "$to"; then
-        gone=1
-        if (( ! $1 || clones )); then
-          if [[ $to == \?* ]]; then cd_note=$unknown_folder; else cd_note=" The folder $to$not_there"; fi
-          to=$here
-        fi
+  if [[ $to/ != '?new'/* ]] && ! is_dir "$to"; then
+    sure=0
+    if ! is_made "$to" && ! is_clone "$to"; then
+      gone=1
+      if (( ! $1 )); then
+        if [[ $to == \?* ]]; then cd_note=$unknown_folder; else cd_note=" The folder $to$not_there"; fi
+        to=$here
       fi
     fi
   fi
@@ -563,7 +584,9 @@ look() {
   local common repo line k
   if [[ $1 != "$looked" ]]; then
     looked=$1 spot=$1 absent='' tree='' on_disk='' protected='main|master|dev'
-    if ! is_made "$1"; then
+    if is_clone "$1"; then
+      spot=/ tree=clone on_disk=$clone_branch absent=$in_clone
+    elif ! is_made "$1"; then
       if [[ $1 == \?* ]]; then
         spot=$solid absent=$unknown_folder
       else
@@ -573,7 +596,7 @@ look() {
       fi
       tree=$(git -C "$spot" rev-parse --absolute-git-dir 2>/dev/null)
     fi
-    if [[ -n $tree ]]; then
+    if [[ -n $tree && $tree != clone ]]; then
       on_disk=$(git -C "$spot" branch --show-current 2>/dev/null)
       common=$(git -C "$spot" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
       repo=$(cd "${common%/.git}" 2>/dev/null && pwd -P)
@@ -600,9 +623,9 @@ look() {
   done
 }
 
-# A checkout or switch: judge_checkout <1 when && follows> <1 when sure to run> <words>. Moves the branch when the words name one.
+# A checkout or switch: judge_checkout <1 when && follows> <2 when sure to run> <words>. Moves the branch when the words name one.
 judge_checkout() {
-  local joined=$1 sure=$2 new='' name='' names=0 track=0 makes='' from='' in='' word
+  local joined=$1 sure=$(( $2 == 2 )) new='' name='' names=0 track=0 makes='' from='' in='' word
   shift 2
   while (( $# )); do
     case $1 in
@@ -628,8 +651,8 @@ judge_checkout() {
     [[ -n $previous ]] || previous=$(git -C "$spot" rev-parse --abbrev-ref '@{-1}' 2>/dev/null)
     if [[ $name == - ]]; then new=$previous
     elif (( track )); then new=${name#*/}
-    # A name that is no branch is a path to restore.
-    elif [[ $name =~ ^(main|master|dev)$ || $name == "$previous" ]] || is_branch "$name" ||
+    # A name that is no branch is a path to restore. In a clone the guard can't tell the two apart.
+    elif [[ $name =~ ^(main|master|dev)$ || $name == "$previous" || $tree == clone ]] || is_branch "$name" ||
          git -C "$spot" for-each-ref --format='%(refname:lstrip=3)' "refs/remotes/*/$name" 2>/dev/null | grep -Fxq -- "$name"; then new=$name
     fi
   fi
@@ -676,7 +699,7 @@ judge_commit() { # judge_commit <subcommand> <words>
     done
   fi
   # The first commit of a brand-new repo has nowhere else to go.
-  if [[ $branch =~ ^($protected)$ ]] && git -C "$spot" rev-parse -q --verify HEAD >/dev/null 2>&1; then
+  if [[ $branch =~ ^($protected)$ ]] && { [[ $tree == clone ]] || git -C "$spot" rev-parse -q --verify HEAD >/dev/null 2>&1; }; then
     deny "Commit on your own branch, not on $branch: <type>/<description> when the user is directing you, agent/<type>/<description> in a worktree when you're autonomous. See 'Agent PR workflow' in ~/agent-forge/global/AGENTS.md.$not_counted$cd_note$absent"
   fi
 }
@@ -729,7 +752,7 @@ judge_curl() { # judge_curl <words>: the methods and paths of GitHub's settings;
   if (( path )) && [[ $method =~ ^(POST|PUT|PATCH|DELETE)$ || ( -z $method && $body == 1 ) ]]; then deny "$settings"; fi
 }
 
-judge_git() { # judge_git <1 when && follows> <1 when sure to run> <the words after git>
+judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words after git>
   local joined=$1 sure=$2 aim=$here
   shift 2
   while (( $# )); do
@@ -750,22 +773,23 @@ judge_git() { # judge_git <1 when && follows> <1 when sure to run> <the words af
     push) look "$aim"; judge_push "${@:2}" ;;
     checkout | switch) look "$aim"; judge_checkout "$joined" "$sure" "${@:2}" ;;
     init) new_repo init "$aim" "${@:2}" ;;
+    clone) while (( $# )); do case $1 in -b | --branch) clone_branch=${2:-} ;; --branch=*) clone_branch=${1#*=} ;; esac; shift; done ;;
     worktree) [[ ${2:-} == add ]] && new_repo add "$aim" "${@:3}" ;;
     submodule) judge_apart "${*:2}" ;;           # submodule foreach <command>
     git) judge_git "$joined" "$sure" "${@:2}" ;;   # sudo -u git git ...
   esac
 }
 
-# Every command in the text $1, and in the text it hands to a shell. A `cd` in that text ends with it.
+# Every command in the text $1, and in the text it hands to a shell. pushed holds the folders that `popd` goes back
+# to, each after a \035.
 judge() {
-  local commands status line words joined sure sets k within=$chain outer=()
-  local chain=$chain here=$here cd_in=$cd_in cd_from=$cd_from cd_gone=$cd_gone
+  local commands status line words split joined sure sets k within=$chain chain=$chain outer=()
   commands=$(read_commands "$1"); status=$?
   while IFS= read -r line; do
     IFS=$'\037' read -ra words <<<"$line"
     case ${words[0]:-} in
-      '(') outer+=("$here"$'\036'"$cd_in"$'\036'"$cd_from"$'\036'"$cd_gone"); continue ;;
-      ')') IFS=$'\036' read -r here cd_in cd_from cd_gone <<<"${outer[${#outer[@]}-1]}"; unset "outer[${#outer[@]}-1]"; continue ;;
+      '(') outer+=("$here"$'\036'"$left"$'\036'"$pushed"$'\036'"$cd_in"$'\036'"$cd_from"$'\036'"$cd_gone"); continue ;;
+      ')') IFS=$'\036' read -r here left pushed cd_in cd_from cd_gone <<<"${outer[${#outer[@]}-1]}"; unset "outer[${#outer[@]}-1]"; continue ;;
       run | text) chain=${within:+$within.}${words[1]} ;;
       clones) clones=1; continue ;;
       *) continue ;;
@@ -778,18 +802,18 @@ judge() {
       fi
       cd_in=''
     fi
-    if [[ ${words[0]} == text ]]; then judge_apart "${words[2]:-}"; continue; fi
+    if [[ ${words[0]} == text ]]; then judge_apart "${words[2]:-}" lines; continue; fi
     joined=${words[2]} sure=${words[3]} words=("${words[@]:4}")
-    [[ -z $within ]] || sure=0
+    [[ -z $within ]] || (( sure = sure && inside ))   # sure to run if the text around it does
     while [[ ${words[0]:-} =~ ^(do|then|else|elif|if|while|until|!|\{)$ ]]; do words=("${words[@]:1}"); done
     case ${words[0]:-} in
       cd | pushd)
         for (( k = 1; k < ${#words[@]}; k++ )); do [[ ${words[k]} == -?* ]] || break; done
-        [[ ${words[0]} == pushd ]] && pushed+=("$here")
+        [[ ${words[0]} == pushd ]] && pushed+=$'\035'$here
         change_folder "$joined" "$sure" "${words[k]:-}"; continue ;;
       popd)
-        k=$(( ${#pushed[@]} - 1 ))
-        if (( k >= 0 )); then left=${pushed[k]}; unset "pushed[k]"; fi
+        [[ -n $pushed ]] || continue
+        left=${pushed##*$'\035'} pushed=${pushed%$'\035'*}
         change_folder "$joined" "$sure" -; continue ;;
       rm | mkdir)
         for line in "${words[@]:1:10}"; do
@@ -806,17 +830,20 @@ judge() {
         *=* | -* | export | local | declare | readonly | typeset | env) ;;
         git | */git) judge_git "$joined" "$sure" "${words[@]:k+1}"; break ;;
         curl | */curl) judge_curl "${words[@]:k+1}"; break ;;
-        eval) judge_text "${words[*]:k+1}"; break ;;
+        eval) inside=0 judge_text "${words[*]:k+1}"; break ;;   # its `cd` stays
+        trap) (( sets )) && { judge_inside "${words[k+1]:-}"; break; } ;;
         echo | printf | man | grep | rg | which | type) (( sets )) && break ;;   # a `git` after these is text
         \$*)
+          # A command in a variable: a shell cuts the value at spaces and reads no quotes in it.
           (( sets )) || continue
           known "${words[k]}"
-          [[ $filled != "${words[k]}" && ( $filled == *git* || $filled == *curl* ) ]] && { judge_text "$filled ${words[*]:k+1}"; break; }
-          sets=0 ;;
+          read -ra split <<<"${filled//$'\036'/ }"
+          words=("${split[@]}" "${words[@]:k+1}") k=-1
+          [[ ${words[0]:-} == \$* ]] && sets=0 ;;
         ssh | */ssh) judge_apart "${words[*]:k+1}"; break ;;
         sh | bash | zsh | dash | ksh | fish | */sh | */bash | */zsh | */dash | */ksh | */fish)
           for (( k++; k < ${#words[@]}; k++ )); do
-            [[ ${words[k]} =~ ^-[a-zA-Z]*c[a-zA-Z]*$ ]] && { judge_text "${words[k+1]:-}"; break; }
+            [[ ${words[k]} =~ ^-[a-zA-Z]*c[a-zA-Z]*$ ]] && { judge_inside "${words[k+1]:-}"; break; }
           done
           break ;;
         *) sets=0 ;;
@@ -826,19 +853,35 @@ judge() {
   return "$status"
 }
 judged=0   # texts read: variables that run each other have no end
+# judge_text <text> [lines]: one that can't be read to its end is denied, or with `lines` judged line by line. That
+# is for text that may be no shell script at all, such as Python in a heredoc.
 judge_text() {
+  local text line
   (( ++judged <= 200 )) || deny "$could_not_read"
-  judge "$(tr '\036' '\n' <<<"$1")" || [[ $1 != *git* && $1 != *curl* ]] || deny "$could_not_read"
+  text=$(tr '\036' '\n' <<<"$1")
+  judge "$text" && return
+  names_one "$text" || return
+  [[ ${2:-} == lines ]] || deny "$could_not_read"
+  while IFS= read -r line; do
+    (( ++judged <= 200 )) || deny "$could_not_read"
+    judge "$line"
+  done < <(grep -E 'git.*(commit|am|cherry-pick|revert|push|--continue)|curl' <<<"$text")
+}
+# For text that a shell of its own runs: a `cd` in it ends with it.
+judge_inside() {
+  local inside=1 here=$here left=$left pushed=$pushed cd_in=$cd_in cd_from=$cd_from cd_gone=$cd_gone
+  judge_text "$@"
 }
 # For text that runs elsewhere, or may only be written to a file: a checkout in it moves nothing outside it.
 judge_apart() {
   local count=${#moved_to[@]}
-  judge_text "$1"
+  judge_inside "$@"
   moved_trees=("${moved_trees[@]:0:count}") moved_to=("${moved_to[@]:0:count}") moved_in=("${moved_in[@]:0:count}")
 }
 
-here=$cwd left=$cwd pushed=() chain='' cd_in='' cd_from='' cd_gone=0 cd_note='' solid=$cwd
+here=$cwd left=$cwd pushed='' inside=1 chain='' cd_in='' cd_from='' cd_gone=0 cd_note='' solid=$cwd
 not_there=" isn't there yet, so the guard judged the one around or before it. Make it in a command of its own first."
+in_clone=" The command clones a repo, so the guard took this folder for the clone, on its default branch. Make your own branch in it first."
 unknown_folder=" The guard can't tell which folder this command means, so it judged the one before it. Write out the folder's path."
 could_not_read="The guard could not read this command to its end, so it can't tell what it commits, pushes or changes on GitHub. Run that part on its own, and put long text in a file with the Write tool."
 judge "$cmd" || deny "$could_not_read"
