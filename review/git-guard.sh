@@ -285,7 +285,8 @@ read_commands() {
       if (at && word ~ /^(echo|printf)$/) { says = length(line word) + 3; printf_ = word == "printf" }
       if (at) {   # no word yet but variables, options and commands that run another one
         if (word ~ /^[A-Za-z_][A-Za-z0-9_]*=/) sets = 1
-        at = last == "function" || word ~ /^([A-Za-z_][A-Za-z0-9_]*=.*|-.*|[0-9.]+[smhd]?|sudo|doas|env|time|nohup|setsid|caffeinate|nice|timeout|exec|command|builtin|xargs|export|local|declare|readonly|typeset|function|if|while|until|then|do|else|elif|!|\{)$/
+        at = last == "function" || word ~ /^([A-Za-z_][A-Za-z0-9_]*=.*|-.*|[0-9.]+[smhd]?|([^=]*\/)?(sudo|doas|env|time|nohup|setsid|caffeinate|nice|timeout|xargs|xcrun)|exec|command|builtin|export|local|declare|readonly|typeset|function|if|while|until|then|do|else|elif|!|\{)$/ ||
+          (last ~ /^-/ && line ~ /\037([^\037]*\/)?(sudo|doas|env|nice|timeout|xargs|caffeinate|xcrun)\037/)   # sudo -u <name> <command>
       }
       if (leads) {   # still among the words a command can start with
         if (word ~ /^(if|for|while|until|case|select|\{)$/) block++
@@ -530,7 +531,7 @@ is_dir() { # a folder that is there, or that the command makes with nothing in i
   return 1
 }
 new_clone() { # new_clone <folder> <the words after clone>
-  local to=$1 on=main given=() k
+  local to=$1 on=main given=() k gone
   shift
   while (( $# )); do
     case $1 in
@@ -548,6 +549,13 @@ new_clone() { # new_clone <folder> <the words after clone>
     known "${given[0]}"; filled=${filled%/} filled=${filled%/.git} filled=${filled%.git} given[1]=${filled##*[/:]}
   fi
   folder "$to" "${given[1]}"
+  reached=${reached%/}
+  # Into a folder that holds something, a clone fails, unless the command removes that first.
+  if [[ -d $reached && -n $(ls -A "$reached" 2>/dev/null) ]]; then
+    gone=0
+    for k in "${removed[@]}"; do [[ $reached/ == "$k"/* ]] && gone=1; done
+    (( gone )) || return
+  fi
   for k in "${!cloned[@]}"; do [[ ${cloned[k]} != "$reached" || ${cloned_on[k]} == "$on" ]] || on=main; done
   cloned+=("$reached") cloned_on+=("$on") looked=$'\001'
 }
@@ -688,8 +696,8 @@ judge_checkout() {
     if [[ $name == - ]]; then new=$previous
     elif (( track )); then new=${name#*/}
     # A name that is no branch is a path to restore. The guard can't look into a clone: there, a name with a dot in
-    # it or a slash at its end is taken for a path, except after `switch`.
-    elif [[ $name =~ ^(main|master|dev)$ || $name == "$previous" || ( $tree == clone* && ( $sub == switch || $name != *.* && $name != */ ) ) ]] || is_branch "$name" ||
+    # it or a slash at its end is taken for a path, except after `switch`, and HEAD moves nothing.
+    elif [[ $name =~ ^(main|master|dev)$ || $name == "$previous" || ( $tree == clone* && ( $sub == switch || ! $name =~ ^(HEAD|@)$|[.]|/$ ) ) ]] || is_branch "$name" ||
          git -C "$spot" for-each-ref --format='%(refname:lstrip=3)' "refs/remotes/*/$name" 2>/dev/null | grep -Fxq -- "$name"; then new=$name
     fi
   fi
@@ -864,8 +872,10 @@ judge() {
     sets=1
     for (( k = 0; k < ${#words[@]}; k++ )); do
       case ${words[k]} in
-        [A-Za-z_]*=*) (( sets )) && [[ ${words[k]%%=*} =~ ^[A-Za-z0-9_]+$ ]] && set_variable "${words[k]}" ;;
-        *=* | -* | [0-9]* | export | local | declare | readonly | typeset | env | builtin | command | exec | sudo | doas | time | nohup | setsid | caffeinate | nice | timeout | xargs) ;;
+        [A-Za-z_]*=*) (( sets == 1 )) && [[ ${words[k]%%=*} =~ ^[A-Za-z0-9_]+$ ]] && set_variable "${words[k]}" ;;
+        *=* | -* | [0-9]* | export | local | declare | readonly | typeset | builtin | command | time) ;;
+        # These start the command that follows, and a variable set after them is not the shell's.
+        env | exec | sudo | doas | nohup | setsid | caffeinate | nice | timeout | xargs | xcrun | */env | */sudo | */doas | */nohup | */setsid | */caffeinate | */nice | */timeout | */xargs | */xcrun) (( sets )) && sets=2 ;;
         git | */git) judge_git "$joined" "$sure" "${words[@]:k+1}"; break ;;
         gh | */gh) [[ "${words[*]:k+1:2}" == 'repo clone' ]] && new_clone "$here" "${words[@]:k+3}"; sets=0 ;;
         curl | */curl) judge_curl "${words[@]:k+1}"; break ;;
@@ -889,7 +899,7 @@ judge() {
             elif (( sets )) && [[ ${words[k]} != [-+]* && ${words[k-1]} != [-+]*[oO] ]]; then judge_inside "${words[k]}"; break; fi
           done
           break ;;
-        *) sets=0 ;;
+        *) (( sets == 2 )) && [[ ${words[k-1]} == -* ]] || sets=0 ;;   # after `sudo -u`, a name and then the command
       esac
     done
   done <<<"$commands"
