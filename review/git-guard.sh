@@ -44,7 +44,25 @@ deny() {
   jq -n --arg r "$1" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
   exit 0
 }
-has() { grep -Eq -- "$1" <<<"$cmd"; }
+# joined <text>: the text with a line that ends in a backslash joined to the next one, as a shell does. A backslash in a
+# comment or in single quotes joins nothing, so after a line with a # or a ' the text comes both ways, and once more
+# from each line that may start a command, up to 20 lines on and 1000 times at most. In awk, because bash 3.2 takes
+# minutes for this in a text of 20 KB, and the hook is stopped after 10 s.
+joined() {
+  LC_ALL=C awk '
+    function put(from, to,   k) { for (k = from; k <= to; k++) printf "%s", part[k]; print "" }
+    function both(   k) { if (ends > 1) put(1, n); for (k = 1; k < ends - 1 && more++ < 1000; k++) put(end[k] + 1, n < end[k] + 20 ? n : end[k] + 20); n = ends = 0 }
+    { match($0, /\\*$/); goes_on = RLENGTH % 2; part[++n] = goes_on ? substr($0, 1, length($0) - 1) : $0 }
+    goes_on && !/[#\047]/ { next }
+    { put(end[ends] + 1, n); end[++ends] = n }
+    goes_on { next }
+    { both() }
+    END { if (n > end[ends]) { put(end[ends] + 1, n); ends++ } both() }' <<<"$1"
+}
+# The rules up to "Commits, pushes" search the command as typed, and as a shell reads its words: without quotes.
+typed=$cmd
+if [[ $cmd == *[\"\'\\]* ]]; then typed+=$'\n'$(joined "$cmd" | tr -d "\"'\\\\"); fi
+has() { grep -Eq -- "$1" <<<"$typed"; }
 
 w='(^|[^[:alnum:]_-])'                                   # start of a word
 # gh takes a method in any case, and --request is curl's name for the flag.
@@ -54,7 +72,7 @@ api_write="$write_method|(^|[[:space:]])(-d|--data[a-z-]*|--json)([[:space:]=]|$
 # --- Rules that hold in every repo ---------------------------------------------------
 
 if has "${w}gh[[:space:]]+pr[[:space:]]+merge([[:space:]]|$)"; then
-  if has '--admin' || ! has '(^|[[:space:]])--auto([[:space:]]|$)'; then
+  if has '--admin' || ! grep -Eq -- '(^|[[:space:]])--auto([[:space:]]|$)' <<<"$cmd"; then   # as typed: a quoted text can name it
     deny "Only 'gh pr merge <n> --auto --rebase' is allowed: GitHub merges once the required checks pass. Merging now, or with --admin, is the user's call."
   fi
 fi
@@ -78,8 +96,8 @@ if has "$label_cmd"; then
   fi
   # The method matches in any case. PATCH on an issue with a labels field replaces every label too.
   if has "${w}gh[[:space:]]+api|${w}curl[[:space:]]" && has 'labels' \
-    && { grep -Eqi -- '(-X|--method|--request)[[:space:]=]*(PUT|DELETE)|removeLabels|clearLabels' <<<"$cmd" \
-         || { grep -Eqi -- '(-X|--method|--request)[[:space:]=]*PATCH' <<<"$cmd" && has 'issues/[0-9]+'; }; }; then
+    && { grep -Eqi -- '(-X|--method|--request)[[:space:]=]*(PUT|DELETE)|removeLabels|clearLabels' <<<"$typed" \
+         || { grep -Eqi -- '(-X|--method|--request)[[:space:]=]*PATCH' <<<"$typed" && has 'issues/[0-9]+'; }; }; then
     deny "Replacing or deleting PR labels through the API could drop 'needs-review'. Add labels with 'gh pr edit <n> --add-label <name>'."
   fi
 fi
@@ -212,10 +230,10 @@ fi
 # variable's name is not case-sensitive, so neither is this match.
 gate_var='AGENT_(AUTOMERGE|GATE_MODEL|REVIEW_MODE|APP_CLIENT_ID)'
 gate_var_reason="AGENT_AUTOMERGE, AGENT_GATE_MODEL, AGENT_REVIEW_MODE and AGENT_APP_CLIENT_ID are the user's to change. Pause with 'agent-automerge pause'; the user resumes."
-if grep -Eqi -- "${w}gh[[:space:]]+variable[[:space:]]+(set|delete)([[:space:]][^;&|]*)?[[:space:]][\"']?${gate_var}[\"']?([^[:alnum:]_]|\$)" <<<"$cmd"; then
+if grep -Eqi -- "${w}gh[[:space:]]+variable[[:space:]]+(set|delete)([[:space:]][^;&|]*)?[[:space:]][\"']?${gate_var}[\"']?([^[:alnum:]_]|\$)" <<<"$typed"; then
   deny "$gate_var_reason"
 fi
-if has "${w}gh[[:space:]]+api|${w}curl[[:space:]]" && has "$api_write" && grep -Eqi -- "$gate_var" <<<"$cmd"; then
+if has "${w}gh[[:space:]]+api|${w}curl[[:space:]]" && has "$api_write" && grep -Eqi -- "$gate_var" <<<"$typed"; then
   deny "$gate_var_reason"
 fi
 
@@ -235,25 +253,12 @@ fi
 
 skipped_hooks="Git hooks always run. Fix whatever the hook reports instead of skipping it."
 # Git takes a long option by any unambiguous start (--no-veri, and --no-v for `git am`), and a config key in any case.
-if grep -Eqi -- "${w}git[[:space:]]+.*(--no-v(er?)?([^[:alnum:]-]|$)|--no-veri|core\.hooksPath)" <<<"$cmd"; then
+if grep -Eqi -- "${w}git[[:space:]]+.*(--no-v(er?)?([^[:alnum:]-]|$)|--no-veri|core\.hooksPath)" <<<"$typed"; then
   deny "$skipped_hooks"
 fi
 
 # --- Commits, pushes and curl calls that change settings ------------------------------
 
-# joined <text>: the text with a line that ends in a backslash joined to the next one, as a shell does. A backslash in a
-# comment or in single quotes joins nothing, so after a line with a # or a ' the text comes both ways. In awk, because
-# bash 3.2 takes minutes for this in a text of 20 KB, and the hook is stopped after 10 s.
-joined() {
-  LC_ALL=C awk '
-    function put(from,   k) { for (k = from; k <= n; k++) printf "%s", part[k]; print "" }
-    { match($0, /\\*$/); goes_on = RLENGTH % 2; part[++n] = goes_on ? substr($0, 1, length($0) - 1) : $0 }
-    goes_on && !/[#\047]/ { next }
-    { put(start + 1); start = n }
-    goes_on { both = 1; next }
-    { if (both) put(1); n = start = both = 0 }
-    END { if (n > start) put(start + 1); if (both) put(1) }' <<<"$1"
-}
 # Whether the text $1 has the words of a command that is judged here. `env -S` is one, whatever it runs: its string can
 # spell a command in a way that no rule here sees.
 names_one() {
@@ -263,6 +268,7 @@ names_one() {
   text=$(tr -d "\"'\\\\" <<<"$text")
   { [[ $text == *git* ]] && grep -Eq -- '(^|[^[:alnum:]_])(commit|am|cherry-pick|revert|push)([^[:alnum:]_-]|$)|--continue' <<<"$text"; } ||
     { [[ $text == *curl* ]] && grep -Eq -- 'rulesets|/protection|repos/' <<<"$text"; } ||
+    { [[ $text == *git* ]] && grep -Eqi -- 'core\.hookspath' <<<"$text"; } ||
     { grep -Eq -- '(^|[^[:alnum:]_.-])g?env([^[:alnum:]_.-]|$)' <<<"$text" && grep -Eq -- "$option" <<<"$text"; }   # an -S, or a variable that may spell it
 }
 names_one "$cmd" || exit 0
@@ -862,6 +868,8 @@ judge_curl() { # judge_curl <words>: the methods and paths of GitHub's settings;
   if (( path )) && [[ $method =~ ^(POST|PUT|PATCH|DELETE)$ || ( -z $method && $body == 1 ) ]]; then deny "$settings"; fi
 }
 
+no_hooks_path() { local word; for word; do known "$word"; ! grep -qi '^core\.hooksPath' <<<"$filled" || deny "$skipped_hooks"; done; }
+
 judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words after git>
   local joined=$1 sure=$2 aim=$here
   shift 2
@@ -869,7 +877,7 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
     case $1 in
       -C | --git-dir) folder "$aim" "${2:-}"; aim=$reached; shift ;;
       --git-dir=*) folder "$aim" "${1#*=}"; aim=$reached ;;
-      -c) grep -qi '^core\.hooksPath' <<<"${2:-}" && deny "$skipped_hooks"; shift ;;
+      -c) no_hooks_path "${2:-}"; shift ;;
       --work-tree | --namespace | --config-env | --attr-source | --super-prefix) shift ;;
       -*) ;;
       *) break ;;
@@ -881,6 +889,7 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
     commit | am | cherry-pick | revert) look "$aim"; judge_commit "$@" ;;
     merge | rebase) [[ " $* " == *' --continue '* ]] && { look "$aim"; judge_commit "$1"; } ;;
     push) look "$aim"; judge_push "${@:2}" ;;
+    config) no_hooks_path "${@:2}" ;;
     checkout | switch) look "$aim"; judge_checkout "$joined" "$sure" "$@" ;;
     init) new_repo init "$aim" "${@:2}" ;;
     clone) new_clone "$aim" "${@:2}" ;;
