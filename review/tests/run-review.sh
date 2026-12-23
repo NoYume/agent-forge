@@ -1203,7 +1203,8 @@ jq -n '
     (new("f.txt"; 5) + {changed: false}), (new("f.txt"; 20) + {changed: true}), new("locked.txt"; 3),
     new("push1.sh"; 108), new("push1.sh"; 143), new("push2.sh"; 111), new("push2.sh"; 111), new("pr55.sh"; 17),
     new("f.txt"; 4), new("f.txt"; 6), new("f.txt"; 3), new("f.txt"; 7), new("guard.ts"; 3), new("below.ts"; 2),
-    f("f3"; "src/gone-from-head.txt"; 3), (new("f.txt"; 5) + {repeated: true}), (f("f3"; "src/f.txt"; 5) + {repeated: false})]}' > "$R/list.json"
+    f("f3"; "src/gone-from-head.txt"; 3), (new("f.txt"; 5) + {repeated: true}), (f("f3"; "src/f.txt"; 5) + {repeated: false}),
+    new("f.txt"; 12), new("f.txt"; 14), new("f.txt"; 11), new("f.txt"; 15)]}' > "$R/list.json"
 cp "$R/list.json" "$c/changed-list.json"
 rrun "$c" -- result success success
 rrc "result with changed lines to find" "$c" 0
@@ -1242,6 +1243,10 @@ cwant "a finding two lines before a changed one" 31 false
 cwant "a finding two lines after a changed one" 32 false
 cwant "a finding on the use below a guard removed beside an edit" 33 true
 cwant "a finding on the line above a removed line and an edit" 34 true
+cwant "a finding on the line before an added one" 38 true
+cwant "a finding on the line after an added one" 39 true
+cwant "a finding two lines before an added one" 40 false
+cwant "a finding two lines after an added one" 41 false
 # rwant <name> <index> <true|false>: whether the item says it repeats a listed finding.
 rwant() { rok "$1" jq -e --argjson i "$2" --argjson want "$3" '.status == "ok" and (.list.findings[$i] | has("repeated") and .repeated == $want)' "$R/result.json"; }
 rwant "a listed finding's item with a line is repeated" 17 true
@@ -1260,7 +1265,7 @@ rok "a failed result still names the commit" jq -e '.status == "failed" and .com
 chmod 600 "$l/locked.txt"
 rm -rf "$R/last" "$R/last.sha" "$R/push.diff"; cp "$c/changed-list.json" "$R/list.json"
 rrun "$c" -- result success success
-rok "a run with nothing to compare can tell nothing" jq -e '.status == "ok" and .compared == null and (.list.findings | length == 38 and all(.[]; has("changed") and .changed == null) and .[35].repeated)' "$R/result.json"
+rok "a run with nothing to compare can tell nothing" jq -e '.status == "ok" and .compared == null and (.list.findings | length == 42 and all(.[]; has("changed") and .changed == null) and .[35].repeated)' "$R/result.json"
 
 # An item under a fixed finding's id, or under no finding's, is a new finding to the rules, so its line
 # and "changed" are worked out like a new one's. Line 25 of this diff file shows line 5 of
@@ -1297,7 +1302,7 @@ sed -n 1,2p "$R/pr/pr.diff" > "$c/diff-top"
 # source line .diff_reading, and a list with one finding at line .given.
 lset() {
   jq -r '. as $r | range([.file_reading, .diff_reading] | max) | . + 1
-         | if . == $r.file_reading then $r.line_text_file elif . == $r.diff_reading then $r.line_text_diff else "filler" end' \
+         | if . == $r.file_reading then $r.line_text_file elif . == $r.diff_reading then $r.line_text_diff else "filler \(.)" end' \
     "$1" > "$R/pr/tree/src/case.txt"
   # Before that line: the diff file's 2 lines, a new file of .given - 11 lines and two headers of 4.
   { cat "$c/diff-top"
