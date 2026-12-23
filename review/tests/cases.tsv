@@ -804,6 +804,9 @@ deny	feature	env -S 'git push\c origin feature/x' && git \push origin main
 deny	feature	env -S 'git\_commit\_--no-verify\_-m\_x'
 deny	feature	env -S 'gh\_pr\_merge\_5'
 deny	feature	env --split-string 'gh\_pr\_edit\_5\_--add-label\_approved'
+deny	feature	gh pr merge 5 --body 'Fix env-Setup\n--auto is off'
+deny	feature	gh pr merge 5 --squash && env -S 'echo\_--auto\_x'
+allow	feature	gh pr merge 5 --auto --rebase --body 'Fix env-Setup\nand more'
 allow	feature	env -S 'git\_push\_origin\_feature/x'
 allow	feature	env -S 'printf\_"a\nb"' && git commit -m x
 allow	feature	env -S 'git push origin feature/x # main'

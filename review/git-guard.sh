@@ -54,7 +54,8 @@ api_write="$write_method|(^|[[:space:]])(-d|--data[a-z-]*|--json)([[:space:]=]|$
 # --- Rules that hold in every repo ---------------------------------------------------
 
 if has "${w}gh[[:space:]]+pr[[:space:]]+merge([[:space:]]|$)"; then
-  if has '--admin' || ! has '(^|[[:space:]])--auto([[:space:]]|$)'; then
+  # --auto lets the command through, so it has to stand in the command as typed.
+  if has '--admin' || ! grep -Eq -- '(^|[[:space:]])--auto([[:space:]]|$)' <<<"$typed"; then
     deny "Only 'gh pr merge <n> --auto --rebase' is allowed: GitHub merges once the required checks pass. Merging now, or with --admin, is the user's call."
   fi
 fi
