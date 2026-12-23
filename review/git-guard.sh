@@ -26,8 +26,9 @@
 #   - Not seen: a git alias, a script that was already in a file, a string handed to
 #     another program (tmux, watch), to a function or to an array, a program whose name another
 #     command prints (`$(which git)`), a command in a variable after a program or a variable
-#     that isn't known here (`stdbuf -oL $A`), a variable with an operator (`${A:0}`), and
-#     escapes of `printf` other than \n and \t.
+#     that isn't known here (`stdbuf -oL $A`), a variable with an operator (`${A:0}`),
+#     escapes of `printf` other than \n and \t, and most ways to spell the option of `env -S` with a
+#     variable or a `$( )` (`env -$(echo S)`) or to hide it behind one that is empty.
 #   - After `||`, a `cd` or a checkout is taken to have run, although the shell may skip it.
 #   - In ~/.claude/git-repo-overrides (one absolute path per line, # for comments), a path
 #     followed by `push-main` lets Claude commit on and push main or master in that repo.
