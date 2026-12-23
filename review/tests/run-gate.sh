@@ -10,6 +10,7 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 gate=${GATE:-$here/../templates/agent-repo/.github/agent-gate/gate}
 tmp=$(mktemp -d)
+export CHECKS_READ_PAUSE=0   # no wait between the reads of a check's text
 # A run that stops before its last line fails. bash 3.2 exits 0 when an unset variable kills it
 # while an EXIT trap is set, so the trap checks that the end was reached.
 finished=0
@@ -2376,6 +2377,17 @@ STUB_CUT=100 xrun "$c" write o/r "$H" "$vname" pass t "$c/summary" "$c/state"
 xrc "a text GitHub cut is caught" "$c" 2
 xcheck "a text GitHub cut is caught: the reason" grep -qF 'read back differs' "$c/err"
 xcheck "a text GitHub cut is caught: the check does not stay green" jq -e '.conclusion == "failure"' "$c/check.41.json"
+xcheck "a text GitHub cut is caught: it is read five times first" test "$(grep -c '^GET repos/o/r/check-runs/41$' "$c/log")" = 5
+# GitHub can answer a read right after the write from an older copy.
+c=$(xcase); state 7 one >"$c/state"
+STUB_STALE=2 xrun "$c" write o/r "$H" "$vname" pass t "$c/summary" "$c/state"
+xrc "an old copy read back is read again" "$c" 0
+xcheck "an old copy read back is read again: until it matches" test "$(grep -c '^GET repos/o/r/check-runs/41$' "$c/log")" = 3
+xcheck "an old copy read back is read again: the check stays green" jq -e '.conclusion == "success"' "$c/check.41.json"
+c=$(xcase); state 7 one >"$c/state"
+CHECKS_READ_PAUSE=x xrun "$c" write o/r "$H" "$vname" pass t "$c/summary" "$c/state"
+xrc "a pause that is no whole number is refused" "$c" 2
+xcheck_not "a pause that is no whole number is refused: nothing is sent" test -s "$c/log"
 c=$(xcase); state 7 one >"$c/state"; head -c 70000 /dev/zero | tr '\0' a >"$c/summary"
 xrun "$c" write o/r "$H" "$vname" pass t "$c/summary" "$c/state"
 xrc "a summary over the limit is replaced" "$c" 0

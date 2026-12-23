@@ -16,7 +16,8 @@
 # PR into dev whose head is "cd", the number as five hex digits, then zeros.
 # The check runs: a POST to check-runs keeps its body in check.<id>.json and answers with the id (41,
 # then 42, and so on), and a PATCH to check-runs/<id> replaces that file. Reading check-runs/<id>
-# answers the kept body's output, with its text cut to $STUB_CUT characters when that is set. The
+# answers the kept body's output, with its text cut to $STUB_CUT characters when that is set. The first
+# $STUB_STALE reads answer no text, as GitHub does when it reads a copy older than the write. The
 # check runs on a commit come from checks/<sha>.json (none when the file is missing). When review.json
 # exists, a question for the "review verdict" checks answers from it instead, and from review.second.json,
 # when that exists, from the second time on. PR 7's commits come
@@ -93,6 +94,8 @@ case "$method $endpoint" in
   "PATCH repos/o/r/check-runs/"*)
     cp "$input" "$STUB_DIR/check.${endpoint##*/}.json"; echo "{\"id\": ${endpoint##*/}}" ;;
   "GET repos/o/r/check-runs/"*)
+    reads=$(grep -c '^GET repos/o/r/check-runs/' "$STUB_DIR/log")
+    (( reads > ${STUB_STALE:-0} )) || { echo '{"output": {"text": null}}'; exit 0; }
     jq --arg cut "${STUB_CUT:-}" '{output: (.output // {} | if $cut != "" and .text != null then .text |= .[0:($cut | tonumber)] else . end)}' \
       "$STUB_DIR/check.${endpoint##*/}.json" ;;
   "GET repos/o/r/commits/"*"/check-runs"*)
