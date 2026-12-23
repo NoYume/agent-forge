@@ -680,3 +680,27 @@ allow	feature	git clone -b fix/x u ../r && cd ../r && git commit -am x
 allow	feature	git clone u ../r && cd ../r && ls && cd ../feature && git commit -am x
 allow	feature	git clone u ../r && git commit -m x
 allow	feature	git clone u ../r && mkdir -p docs/new && cd docs/new && git commit -m x
+# The string that a `trap`, a `bash -c` or an `eval` runs comes after its options.
+deny	feature	trap -- 'git push origin main' EXIT
+deny	feature	builtin trap 'git push origin main' EXIT
+allow	feature	trap - EXIT; git commit -m x
+deny	feature	bash -c -e 'git push origin main'
+deny	feature	bash -c -- 'git push origin main'
+deny	feature	bash -c -o pipefail 'git push origin main'
+allow	feature	bash -c -e 'git status' && git commit -m x
+deny	feature	bash -ceo pipefail 'git push origin main'
+allow	feature	bash -c 'echo "$1"' _ "git commit isn't run"
+deny	feature	eval -- "cd ../main"; git commit -am x
+# Text that is no whole script: a backslash joins two lines of it.
+deny	feature	cat > r.sh <<'EOF'{nl}echo "it's{nl}git \{nl}push origin main{nl}EOF{nl}bash r.sh
+deny	feature	cat > r.sh <<'EOF'{nl}cd ../main{nl}git commit -am x{nl}echo "it's{nl}EOF{nl}bash r.sh
+# Where a command makes more than one clone, `-b` tells nothing: the guard can't match a folder to its clone.
+deny	feature	git clone -b fix/x u ../r1 && git clone u ../r2 && cd ../r2 && git commit -am x
+deny	feature	git clone u ../r2 && git clone -b fix/x u ../r1 && cd ../r2 && git commit -am x
+deny	feature	gh repo clone o/r && git clone -b fix/x u ../r1 && cd r && git commit -am x
+deny	feature	bash -c 'git clone u ../r2'; git clone -b fix/x u ../r1; cd ../r2 && git commit -am x
+deny	feature	B=main; git clone -b "$B" u ../r && cd ../r && git commit -am x
+deny	feature	git clone -b "$B" u ../r && cd ../r && git commit -am x
+allow	feature	B=fix/x; git clone -b "$B" u ../r && cd ../r && git commit -am x
+# A program named by its path is no script that the command writes.
+allow	feature	echo 'note: git push origin main is not allowed'; /bin/echo done; git commit -m x

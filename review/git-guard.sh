@@ -278,7 +278,7 @@ read_commands() {
       else if (script && word ~ /^-[a-zA-Z]*[cs]/) { runs_text = 1; script = 0 }
       else if (script && word ~ /[oO]$/) script = 2
       else if (at && word ~ /[$`\/]/ && word !~ /^([A-Za-z_][A-Za-z0-9_]*=.*|.*\/(ba|z|da|k|fi)?sh)$/) runs_file(word)
-      else named[base(word)]
+      else if (!at || word ~ /=/) named[base(word)]
       if (word ~ /^([^=]*\/)?(ba|z|da|k|fi)?sh$/ || (at && word ~ /^(source|\.)$/)) {
         if (last !~ /^(-s|--shell)$/) keep = script = 1   # not in `shellcheck -s bash x.sh`
       } else if (word ~ /^([^=]*\/)?(ssh|eval)$/ || (at && word == "trap")) runs_text = 1
@@ -305,7 +305,7 @@ read_commands() {
   function end_command(after,   moves, piped) {
     end_word(); redirect = ""
     if (script) runs_text = 1   # a shell with no file reads its input
-    if (line ~ /\037(gh\037repo|([^\037]*\/)?git(\037-[cC]\037[^\037]*|\037-[^\037]*)*)\037clone\037/) clones = 1
+    if (line ~ /\037(gh\037repo|([^\037]*\/)?git(\037-[cC]\037[^\037]*|\037-[^\037]*)*)\037clone\037/) clones++
     if (sets && !keep) { if (length(line) > 2000 || ++setters > 300) sets = 0; else free++ }
     if (keep || sets) {
       # A `cd` before a pipe moves nothing after it. In the last part of a pipe it does in zsh and not in bash, so
@@ -440,7 +440,7 @@ read_commands() {
     end_command()
     if (m - free > 100) exit 3
     for (k in ran) if (k in named) runs_text = 1
-    if (clones) print "clones"
+    if (clones) print "clones\037" clones
     for (k = 1; k <= m; k++) {
       if (k in sure) print out[k] "\037" sure[k] rest[k]
       else if (out[k] !~ /^text/) print out[k]
@@ -453,7 +453,7 @@ read_commands() {
         print ""
       }
     }
-    if (d || q != "") exit 3
+    if (d || q != "") exit 4
   }' 2>/dev/null
 }
 
@@ -517,7 +517,7 @@ folder() {
 # What the command does to folders: made is the new repos and worktrees, dirs the folders that are there after a
 # `mkdir` or a `git init`, and removed those it removes. clones is 1 when it clones a repo, and clone_branch is the
 # branch that the clone is on.
-made=('?new') dirs=() removed=() clones=0 clone_branch=main
+made=('?new') dirs=() removed=() clones=0 clone_branch=''
 is_made() {
   local path
   for path in "${made[@]}"; do [[ $1/ == "$path"/* ]] && return; done
@@ -585,7 +585,8 @@ look() {
   if [[ $1 != "$looked" ]]; then
     looked=$1 spot=$1 absent='' tree='' on_disk='' protected='main|master|dev'
     if is_clone "$1"; then
-      spot=/ tree=clone on_disk=$clone_branch absent=$in_clone
+      spot=/ tree=clone on_disk=main absent=$in_clone
+      (( clones == 1 )) && [[ -n $clone_branch && $clone_branch != *[\$\`]* ]] && on_disk=$clone_branch
     elif ! is_made "$1"; then
       if [[ $1 == \?* ]]; then
         spot=$solid absent=$unknown_folder
@@ -773,7 +774,8 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
     push) look "$aim"; judge_push "${@:2}" ;;
     checkout | switch) look "$aim"; judge_checkout "$joined" "$sure" "${@:2}" ;;
     init) new_repo init "$aim" "${@:2}" ;;
-    clone) while (( $# )); do case $1 in -b | --branch) clone_branch=${2:-} ;; --branch=*) clone_branch=${1#*=} ;; esac; shift; done ;;
+    clone)
+      while (( $# )); do case $1 in -b | --branch) known "${2:-}"; clone_branch=$filled ;; --branch=*) known "${1#*=}"; clone_branch=$filled ;; esac; shift; done ;;
     worktree) [[ ${2:-} == add ]] && new_repo add "$aim" "${@:3}" ;;
     submodule) judge_apart "${*:2}" ;;           # submodule foreach <command>
     git) judge_git "$joined" "$sure" "${@:2}" ;;   # sudo -u git git ...
@@ -791,7 +793,7 @@ judge() {
       '(') outer+=("$here"$'\036'"$left"$'\036'"$pushed"$'\036'"$cd_in"$'\036'"$cd_from"$'\036'"$cd_gone"); continue ;;
       ')') IFS=$'\036' read -r here left pushed cd_in cd_from cd_gone <<<"${outer[${#outer[@]}-1]}"; unset "outer[${#outer[@]}-1]"; continue ;;
       run | text) chain=${within:+$within.}${words[1]} ;;
-      clones) clones=1; continue ;;
+      clones) clones=$(( clones + words[1] )); continue ;;
       *) continue ;;
     esac
     if [[ -n $cd_in && $chain. != "$cd_in".* ]]; then
@@ -827,11 +829,11 @@ judge() {
     for (( k = 0; k < ${#words[@]}; k++ )); do
       case ${words[k]} in
         [A-Za-z_]*=*) (( sets )) && [[ ${words[k]%%=*} =~ ^[A-Za-z0-9_]+$ ]] && set_variable "${words[k]}" ;;
-        *=* | -* | export | local | declare | readonly | typeset | env) ;;
+        *=* | -* | export | local | declare | readonly | typeset | env | builtin | command) ;;
         git | */git) judge_git "$joined" "$sure" "${words[@]:k+1}"; break ;;
         curl | */curl) judge_curl "${words[@]:k+1}"; break ;;
-        eval) inside=0 judge_text "${words[*]:k+1}"; break ;;   # its `cd` stays
-        trap) (( sets )) && { judge_inside "${words[k+1]:-}"; break; } ;;
+        eval) [[ ${words[k+1]:-} == -- ]] && (( k++ )); inside=0 judge_text "${words[*]:k+1}"; break ;;   # its `cd` stays
+        trap) (( sets )) && { [[ ${words[k+1]:-} == -- ]] && (( k++ )); judge_inside "${words[k+1]:-}"; break; } ;;
         echo | printf | man | grep | rg | which | type) (( sets )) && break ;;   # a `git` after these is text
         \$*)
           # A command in a variable: a shell cuts the value at spaces and reads no quotes in it.
@@ -842,8 +844,10 @@ judge() {
           [[ ${words[0]:-} == \$* ]] && sets=0 ;;
         ssh | */ssh) judge_apart "${words[*]:k+1}"; break ;;
         sh | bash | zsh | dash | ksh | fish | */sh | */bash | */zsh | */dash | */ksh | */fish)
+          sets=0   # 1 after `-c`: the string is the first word that is no option and no value of `-o`
           for (( k++; k < ${#words[@]}; k++ )); do
-            [[ ${words[k]} =~ ^-[a-zA-Z]*c[a-zA-Z]*$ ]] && { judge_inside "${words[k+1]:-}"; break; }
+            if [[ ${words[k]} =~ ^-[a-zA-Z]*c[a-zA-Z]*$ ]]; then sets=1
+            elif (( sets )) && [[ ${words[k]} != [-+]* && ${words[k-1]} != [-+]*[oO] ]]; then judge_inside "${words[k]}"; break; fi
           done
           break ;;
         *) sets=0 ;;
@@ -853,19 +857,20 @@ judge() {
   return "$status"
 }
 judged=0   # texts read: variables that run each other have no end
-# judge_text <text> [lines]: one that can't be read to its end is denied, or with `lines` judged line by line. That
-# is for text that may be no shell script at all, such as Python in a heredoc.
+# judge_text <text> [lines]: one that can't be read to its end is denied. With `lines`, one with a quote or a
+# parenthesis that never closes is judged line by line instead: it may be no shell script at all, such as Python in a
+# heredoc.
 judge_text() {
-  local text line
+  local text line status
   (( ++judged <= 200 )) || deny "$could_not_read"
   text=$(tr '\036' '\n' <<<"$1")
-  judge "$text" && return
-  names_one "$text" || return
-  [[ ${2:-} == lines ]] || deny "$could_not_read"
+  judge "$text"; status=$?
+  (( status )) && names_one "$text" || return
+  [[ ${2:-} == lines && $status == 4 ]] || deny "$could_not_read"
   while IFS= read -r line; do
     (( ++judged <= 200 )) || deny "$could_not_read"
     judge "$line"
-  done < <(grep -E 'git.*(commit|am|cherry-pick|revert|push|--continue)|curl' <<<"$text")
+  done < <(grep -E 'git.*(commit|am|cherry-pick|revert|push|--continue)|curl' <<<"${text//\\$'\n'/}")
 }
 # For text that a shell of its own runs: a `cd` in it ends with it.
 judge_inside() {
