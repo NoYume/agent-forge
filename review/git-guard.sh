@@ -40,7 +40,7 @@ has() { grep -Eq -- "$1" <<<"$cmd"; }
 
 w='(^|[^[:alnum:]_-])'                                   # start of a word
 # gh takes a method in any case, and --request is curl's name for the flag.
-write_method='(-X|--method|--request)[[:space:]="]*([Pp][Oo][Ss][Tt]|[Pp][Uu][Tt]|[Pp][Aa][Tt][Cc][Hh]|[Dd][Ee][Ll][Ee][Tt][Ee])|(^|[[:space:]])(-f|-F|--field|--raw-field|--input)([[:space:]=])'
+write_method='(-X|--method|--request)[[:space:]="'\'']*([Pp][Oo][Ss][Tt]|[Pp][Uu][Tt]|[Pp][Aa][Tt][Cc][Hh]|[Dd][Ee][Ll][Ee][Tt][Ee])|(^|[[:space:]])(-f|-F|--field|--raw-field|--input)([[:space:]=])'
 api_write="$write_method|(^|[[:space:]])(-d|--data[a-z-]*|--json)([[:space:]=]|$)"
 
 # --- Rules that hold in every repo ---------------------------------------------------
@@ -226,8 +226,8 @@ if has "${w}gh[[:space:]]+secret[[:space:]]+(set|delete|remove)([[:space:]][^;&|
 fi
 
 skipped_hooks="Git hooks always run. Fix whatever the hook reports instead of skipping it."
-# Git takes a long option by any unambiguous start (--no-veri), and a config key in any case.
-if grep -Eqi -- "${w}git[[:space:]]+.*(--no-veri|core\.hooksPath)" <<<"$cmd"; then
+# Git takes a long option by any unambiguous start (--no-veri, and --no-v for `git am`), and a config key in any case.
+if grep -Eqi -- "${w}git[[:space:]]+.*(--no-v(er?)?([^[:alnum:]-]|$)|--no-veri|core\.hooksPath)" <<<"$cmd"; then
   deny "$skipped_hooks"
 fi
 
@@ -245,8 +245,8 @@ fi
 #                               run: nothing it waits for, no `if`
 #   text <chain> <string>       a heredoc or here-string that a shell reads, or that goes to a file which the
 #                               command runs (`bash x.sh`, `./x.sh`)
-#   ( and )                     a subshell or a substitution: a `cd` in it ends with it
-#   makes and clones            printed first: the command makes a repo or a worktree, or clones a repo
+#   ( and )                     a subshell or a substitution, one in an unquoted heredoc too: a `cd` in it ends with it
+#   clones                      printed first: the command clones a repo
 # Commands joined by `&&` share a chain: each runs only if the ones before it worked. A chain inside parentheses
 # has the outer chain's number in front (2.5 is inside 2).
 # Words come without their quotes, and with \036 for a newline. A `git` inside a string is text, not a command.
@@ -259,11 +259,11 @@ read_commands() {
   function end_word() {
     if (!has) return
     word = word part
-    if (redirect == "<<") heredoc[++waiting] = word
+    if (redirect == "<<") { heredoc[++waiting] = word; expands[waiting] = !quoted }
     else if (redirect == "<<<") { out[++m] = "text\037" outer chain "\037" word; from[m] = 0; row_of[m] = row }
     else if (redirect ~ />/) file[row] = word
     else if (redirect == "") {
-      if (word ~ /^([^=]*\/)?(git|cd|pushd|popd|eval|curl|ssh)$/ || (at && word == "rm")) keep = 1
+      if (word ~ /^([^=]*\/)?(git|cd|pushd|popd|eval|curl|ssh)$/ || (at && word ~ /^(rm|mkdir)$/)) keep = 1
       if (script == 2) script = 1
       else if (script) {   # the first word after a shell that is no option, unless -c or -n comes before it
         if (word !~ /^[-+]/) ran[base(word)] = 1
@@ -287,12 +287,11 @@ read_commands() {
       }
       line = line "\037" word; count++
     }
-    word = part = redirect = ""; has = joins = 0
+    word = part = redirect = ""; has = joins = quoted = 0
   }
   function base(path) { sub(/.*\//, "", path); return path }
   function end_command(joined) {
     end_word(); redirect = ""
-    if (line ~ /^\037/ && line ~ /\037([^\037]*\/)?git(\037-[cC]\037[^\037]*|\037-[^\037]*)*\037(init|worktree\037add)(\037|$)/) makes = 1
     if (line ~ /\037(gh\037repo|([^\037]*\/)?git(\037-[cC]\037[^\037]*|\037-[^\037]*)*)\037clone\037/) clones = 1
     if (sets && !keep && (length(line) > 2000 || ++free > 300)) sets = 0
     if (keep || sets) { out[++m] = "run\037" outer chain "\037" joined "\037" (fresh && !block && outer == "") line; if (count > 5000) exit 3 }
@@ -324,76 +323,92 @@ read_commands() {
     d--
   }
   # The heredocs that wait for this newline. One whose last line never comes was no heredoc (1 << 2).
-  function read_heredocs(   h, k, s) {
+  function read_heredocs(   h, k, s, bodies, first, last_of, end, was, depth) {
     for (h = 1; h <= waiting; h++) {
       if (heredoc[h] in absent) continue
       absent[heredoc[h]]; s = ""
       for (k = i + 1; k <= n + 1; k++) {
         if (k <= n && C[k] != "\n") { if (length(s) < 256) s = s C[k]; continue }
         sub(/^\t+/, "", s)
-        if (s == heredoc[h]) { delete absent[s]; out[++m] = "text\037" outer chain; row_of[m] = row; from[m] = i + 1; to[m] = k - length(s) - 1; i = k; break }
+        if (s == heredoc[h]) { delete absent[s]; out[++m] = "text\037" outer chain; row_of[m] = row; from[m] = i + 1; to[m] = k - length(s) - 1
+          if (expands[h]) { first[++bodies] = from[m]; last_of[bodies] = to[m] - 1 }
+          i = k; break
+        }
         s = ""
       }
     }
-    waiting = 0
+    waiting = 0; end = i; was = joins; depth = d
+    for (h = 1; h <= bodies; h++) {   # a shell runs the substitutions in a body whose last line was named without quotes
+      scan(first[h], last_of[h], "<")
+      if (d != depth) exit 3
+      word = part = q = ""; has = 0
+    }
+    i = end; joins = was
   }
   # Whether a shell reads the text out[k], or the command runs the file it goes to.
   function is_run(k) { return shell[row_of[k]] || (row_of[k] in file && base(file[row_of[k]]) in ran) }
+  # Reads the characters from start to stop. in_q is the quote they are in: "<" is a heredoc, where only a
+  # backslash and a substitution mean something.
+  function scan(start, stop, in_q,   c) {
+    q = in_q
+  for (i = start; i <= stop; i++) {
+    c = C[i]
+    if (q == "\047") { if (c == q) q = ""; else add(c == "\n" ? "\036" : c); continue }
+    if (q == "$") {   # $\047 \047, where a backslash escapes
+      if (c == "\\") { c = C[++i]; add(c == "n" ? "\036" : c) } else if (c == "\047") q = ""; else add(c == "\n" ? "\036" : c)
+      continue
+    }
+    if (c == "\\") {
+      c = C[++i]
+      quoted = 1
+      if (c != "\n") add(q ~ /["<]/ && c !~ /[$`"\\]/ ? "\\" c : c)
+      continue
+    }
+    if (c == "`") { if (d && kinds[d] == "`" && q == "") close_it(); else open("`"); continue }
+    if (c == "$" && C[i + 1] == "(") { open("$"); i++; continue }
+    if (q == "<") continue
+    if (q == "\"") { if (c == q) q = ""; else add(c == "\n" ? "\036" : c); continue }
+    if (c == "\047" || c == "\"") {
+      q = c; has = quoted = 1
+      if (c == "\047" && C[i - 1] == "$" && part ~ /\$$/) { q = "$"; part = substr(part, 1, length(part) - 1) }
+      continue
+    }
+    if (c == "#" && !has) { while (i < n && C[i + 1] != "\n") i++; continue }
+    if (c ~ /[<>]/ || (c == "&" && C[i + 1] == ">")) {
+      if (word part ~ /^[0-9]+$/) { word = part = ""; has = 0 }
+      end_word()
+      for (; C[i] ~ /[<>&|]/; i++) redirect = redirect C[i]
+      if (redirect == "<<" && C[i] == "-") i++
+      i--; continue
+    }
+    if (c == "(") { open("("); continue }
+    if (c == ")") { if (d) close_it(); else end_chain(); continue }
+    if (c == " " || c == "\t") { end_word(); continue }
+    if (c == "\n") {   # it ends the chain, except right after `&&` or `|`
+      end_command(0); if (waiting) read_heredocs()
+      if (!joins) end_chain()
+      row++; continue
+    }
+    if (c ~ /[&|]/ && (C[i + 1] == "&" || (c == "|" && C[i + 1] != "|"))) {
+      end_command(c == "&"); joins = 1
+      if (C[i + 1] == "&") i++
+      continue
+    }
+    if (c ~ /[;&|]/) {
+      end_chain()
+      if (c == "|") { fresh = 0; joins = 1 }
+      if (C[i + 1] == c) i++
+      continue
+    }
+    add(c)
+  }
+  }
   BEGIN { RS = "\001" }
   {
     n = split($0, C, ""); chain = chains = fresh = leads = at = 1
-    for (i = 1; i <= n; i++) {
-      c = C[i]
-      if (q == "\047") { if (c == q) q = ""; else add(c == "\n" ? "\036" : c); continue }
-      if (q == "$") {   # $\047 \047, where a backslash escapes
-        if (c == "\\") { c = C[++i]; add(c == "n" ? "\036" : c) } else if (c == "\047") q = ""; else add(c == "\n" ? "\036" : c)
-        continue
-      }
-      if (c == "\\") {
-        c = C[++i]
-        if (c != "\n") add(q == "\"" && c !~ /[$`"\\]/ ? "\\" c : c)
-        continue
-      }
-      if (c == "`") { if (d && kinds[d] == "`" && q == "") close_it(); else open("`"); continue }
-      if (c == "$" && C[i + 1] == "(") { open("$"); i++; continue }
-      if (q == "\"") { if (c == q) q = ""; else add(c == "\n" ? "\036" : c); continue }
-      if (c == "\047" || c == "\"") {
-        q = c; has = 1
-        if (c == "\047" && C[i - 1] == "$" && part ~ /\$$/) { q = "$"; part = substr(part, 1, length(part) - 1) }
-        continue
-      }
-      if (c == "#" && !has) { while (i < n && C[i + 1] != "\n") i++; continue }
-      if (c ~ /[<>]/ || (c == "&" && C[i + 1] == ">")) {
-        if (word part ~ /^[0-9]+$/) { word = part = ""; has = 0 }
-        end_word()
-        for (; C[i] ~ /[<>&|]/; i++) redirect = redirect C[i]
-        if (redirect == "<<" && C[i] == "-") i++
-        i--; continue
-      }
-      if (c == "(") { open("("); continue }
-      if (c == ")") { if (d) close_it(); else end_chain(); continue }
-      if (c == " " || c == "\t") { end_word(); continue }
-      if (c == "\n") {   # it ends the chain, except right after `&&` or `|`
-        end_command(0); if (waiting) read_heredocs()
-        if (!joins) end_chain()
-        row++; continue
-      }
-      if (c ~ /[&|]/ && (C[i + 1] == "&" || (c == "|" && C[i + 1] != "|"))) {
-        end_command(c == "&"); joins = 1
-        if (C[i + 1] == "&") i++
-        continue
-      }
-      if (c ~ /[;&|]/) {
-        end_chain()
-        if (c == "|") { fresh = 0; joins = 1 }
-        if (C[i + 1] == c) i++
-        continue
-      }
-      add(c)
-    }
+    scan(1, n, "")
     end_command(0)
     if (m - free > 100) exit 3
-    if (makes) print "makes"
     if (clones) print "clones"
     for (k = 1; k <= m; k++) {
       if (out[k] !~ /^text/) print out[k]
@@ -424,7 +439,8 @@ known() {
     whole=${BASH_REMATCH[0]} name=set_${BASH_REMATCH[2]}${BASH_REMATCH[3]} value=${BASH_REMATCH[0]}
     if [[ -n ${!name+set} ]]; then value=${!name}
     elif [[ $name == set_HOME ]]; then value=$HOME
-    elif [[ $name == set_PWD ]]; then value=$here; fi
+    elif [[ $name == set_PWD ]]; then value=$here
+    elif [[ $name == set_OLDPWD ]]; then value=$left; fi
     filled+=${rest%%"$whole"*}$value rest=${rest#*"$whole"}
   done
   filled+=$rest
@@ -435,20 +451,25 @@ set_variable() { # set_variable NAME=value
   printf -v "set_${1%%=*}" %s "$filled"
 }
 
-# Puts in `reached` the folder that $2, a path in the command, means from the folder $1. `?` is one that only a
-# run would tell, and `?new` one that `mktemp -d` makes.
+# Puts in `reached` the folder that $2, a path in the command, means from the folder $1. One that only a run would
+# tell is its text after a `?`, and one that `mktemp -d` makes is `?new`.
 folder() {
-  local part parts
+  local part parts base=$1
   known "$2"
   case $filled in
     '' | '~') reached=$HOME ;;
     \~/*) reached=$HOME/${filled#??} ;;
-    \?*) reached=${filled%%/*} ;;
+    \?*) reached=$filled ;;
     *[\$\`]*)
-      reached='?'
+      reached="?$filled"
       [[ $filled =~ mktemp[^\)]*[[:space:]](-[a-zA-Z]*d|--directory) ]] && reached='?new' ;;
     /*) reached=$filled ;;
-    *) reached=$1/$filled; [[ $1 == \?* ]] && reached=$1 ;;
+    *)
+      if [[ $base == \?* ]]; then
+        while [[ $filled/ == ../* && $base == */* ]]; do base=${base%/*} filled=${filled#..} filled=${filled#/}; done
+        [[ $filled/ == ../* ]] && base="?$base"
+      fi
+      reached=$base${filled:+/$filled} ;;
   esac
   [[ $reached == /*/.* || $reached == *//* ]] || return
   IFS=/ read -ra parts <<<"$reached"
@@ -459,23 +480,51 @@ folder() {
   reached=${reached:-/}
 }
 
-# Whether the command makes a repo or a worktree, or clones a repo. In read_commands' words, so not in a message.
-new_folder=0 clones=0
+# What the command does to folders: made is the new repos and worktrees, dirs the folders that are there after a
+# `mkdir` or a `git init`, and removed those it removes. clones is 1 when it clones a repo.
+made=('?new') dirs=() removed=() clones=0
+is_made() {
+  local path
+  for path in "${made[@]}"; do [[ $1/ == "$path"/* ]] && return; done
+  return 1
+}
+new_repo() { # new_repo <init|add> <folder> <the words after it>
+  local kind=$1 to=$2 path new=0
+  shift 2
+  while (( $# )); do
+    case $1 in
+      -b | -B | --initial-branch | --template | --separate-git-dir | --object-format | --reason) shift ;;
+      -*) ;;
+      *) folder "$to" "$1"; to=$reached; break ;;
+    esac
+    (( $# )) && shift
+  done
+  [[ $kind == init ]] && dirs+=("$to")
+  # Where a repo is now, neither makes a new one, unless the command removes the old one first.
+  [[ -e $to/.git ]] || new=1
+  for path in "${removed[@]}"; do [[ $to/ == "$path"/* || $path == "$to/.git" ]] && new=1; done
+  (( new )) && made+=("$to") looked=$'\001'
+}
 
 # A `cd`: change_folder <1 when && follows> <1 when sure to run> <path>. One that may fail or not run counts in
 # its own chain (cd_in). After it the command can still be in the old folder (cd_from), which is then the one
-# judged when the folder in the `cd` is missing (cd_gone) or when the old one is on main. A clone, and a folder
-# that only a run would tell, are judged like the folder the command is in.
+# judged when the folder in the `cd` is missing (cd_gone) or when the old one is on main. solid is the last folder
+# whose path is known.
 change_folder() {
-  local to=$left sure=$2 gone=0
+  local to=$left sure=$2 gone=0 path there=0
+  [[ $here == \?* ]] || solid=$here
   [[ $3 == - ]] || { folder "$here" "$3"; to=$reached; }
-  if [[ $to == '?' ]]; then
-    (( new_folder )) || { to=$here; cd_note=$unknown_folder; }
-  elif [[ $to != '?new' && ! -d $to ]]; then
-    sure=0
-    if (( ! new_folder )); then
-      gone=1
-      if (( ! $1 || clones )); then cd_note=" The folder $to$not_there" to=$here; fi
+  if [[ $to/ != '?new'/* && ! -d $to ]]; then
+    for path in "${dirs[@]}"; do [[ $path/ == "$to"/* ]] && there=1; done
+    if (( ! there )); then
+      sure=0
+      if ! is_made "$to"; then
+        gone=1
+        if (( ! $1 || clones )); then
+          if [[ $to == \?* ]]; then cd_note=$unknown_folder; else cd_note=" The folder $to$not_there"; fi
+          to=$here
+        fi
+      fi
     fi
   fi
   if (( ! sure )); then
@@ -488,18 +537,23 @@ change_folder() {
 # Sets tree, branch, previous and protected for the folder $1, at the point `chain` of the command. A checkout
 # earlier in the command moved the branch of its worktree: moved_trees and moved_to keep those moves. moved_in is
 # the chain that a move counts in, for one that can fail and leave the command on main, or empty. spot is the folder
-# to ask git in: a folder that is not there yet is in the repo around it, unless the command makes a repo.
+# to ask git in: a folder that is not there yet is in the repo around it, unless the command makes a repo there, and
+# one that only a run would tell is judged like the last one whose path is known.
 looked=$'\001' spot='' absent='' moved_trees=() moved_to=() moved_in=()
 look() {
-  local common repo line k new
+  local common repo line k
   if [[ $1 != "$looked" ]]; then
-    looked=$1 spot=$1 tree='' on_disk='' protected='main|master|dev'
-    new=0
-    for line in "${remade[@]}"; do [[ $1/ == "$line"/* ]] && new=1; done
-    (( new_folder )) || while [[ ! -d $spot && $spot == */* ]]; do spot=${spot%/*}; done
-    spot=${spot:-/} absent=''
-    [[ $spot == "$1" || $1 == \?* ]] || absent=" The folder $1$not_there"
-    [[ $new == 1 || $1 == \?* ]] || tree=$(git -C "$spot" rev-parse --absolute-git-dir 2>/dev/null)
+    looked=$1 spot=$1 absent='' tree='' on_disk='' protected='main|master|dev'
+    if ! is_made "$1"; then
+      if [[ $1 == \?* ]]; then
+        spot=$solid absent=$unknown_folder
+      else
+        while [[ ! -d $spot && $spot == */* ]]; do spot=${spot%/*}; done
+        spot=${spot:-/}
+        [[ $spot == "$1" ]] || absent=" The folder $1$not_there"
+      fi
+      tree=$(git -C "$spot" rev-parse --absolute-git-dir 2>/dev/null)
+    fi
     if [[ -n $tree ]]; then
       on_disk=$(git -C "$spot" branch --show-current 2>/dev/null)
       common=$(git -C "$spot" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
@@ -515,6 +569,7 @@ look() {
       done < "$overrides_file"
     fi
   fi
+  [[ $1 == \?* ]] && looked=$'\001'
   branch=$on_disk previous='' not_counted=''
   for (( k = 0; k < ${#moved_trees[@]}; k++ )); do
     [[ ${moved_trees[k]} == "$tree" ]] || continue
@@ -575,7 +630,10 @@ can_make() {
   [[ $1 != *[\$\`]* ]] && git check-ref-format "refs/heads/$1" || return 1
   [[ $2 == *[BC] || $2 == --force-create ]] && is_branch "$1" && return
   # A branch a/b stands in the way of a, and a of a/b.
-  [[ -z $(git -C "$spot" for-each-ref --count=1 "refs/heads/$1" 2>/dev/null) ]] && ! is_branch "${1%/*}"
+  [[ -z $(git -C "$spot" for-each-ref --count=1 "refs/heads/$1" 2>/dev/null) && $1 != */*/*/*/*/* ]] || return
+  local name=$1
+  while [[ $name == */* ]]; do name=${name%/*}; is_branch "$name" && return 1; done
+  return 0
 }
 is_branch() { git -C "$spot" show-ref --verify --quiet "refs/heads/$1"; }
 
@@ -586,7 +644,7 @@ judge_commit() { # judge_commit <subcommand> <words>
     while (( $# )); do
       case $1 in
         --) break ;;
-        --no-veri*) deny "$skipped_hooks" ;;
+        --no-v | --no-ve | --no-ver | --no-veri*) deny "$skipped_hooks" ;;
         --message | --file | --author | --date | --template | --reuse-message | --reedit-message | --fixup | --squash | --trailer | --cleanup | --pathspec-from-file) shift ;;
         --*) ;;
         # In joined short options, m, F, C, c, t, S and u take the rest of the word as their value, so an n
@@ -609,7 +667,7 @@ judge_push() { # judge_push <words>
   while (( $# )); do
     case $1 in
       --all | --branches | --mirror) deny "This pushes every branch, main and dev too. Name your own branch: git push -u origin <branch>." ;;
-      --no-veri*) deny "$skipped_hooks" ;;
+      --no-v | --no-ve | --no-ver | --no-veri*) deny "$skipped_hooks" ;;
       -d | --delete) deletes=1 ;;
       -o | --push-option | --receive-pack | --exec | --repo) shift ;;
       -*) ;;
@@ -652,24 +710,6 @@ judge_curl() { # judge_curl <words>: the methods and paths of GitHub's settings;
   if (( path )) && [[ $method =~ ^(POST|PUT|PATCH|DELETE)$ || ( -z $method && $body == 1 ) ]]; then deny "$settings"; fi
 }
 
-# A `git init` in a folder that the command removes first makes a new repo, whatever is there now.
-removed=() remade=()
-judge_init() { # judge_init <folder> <words>
-  local to=$1 path
-  shift
-  while (( $# )); do
-    case $1 in
-      -b | --initial-branch | --template | --separate-git-dir | --object-format) shift ;;
-      -*) ;;
-      *) folder "$to" "$1"; to=$reached ;;
-    esac
-    (( $# )) && shift
-  done
-  for path in "${removed[@]}"; do
-    [[ $to/ == "$path"/* || $path == "$to/.git" ]] && remade+=("$to") looked=$'\001'
-  done
-}
-
 judge_git() { # judge_git <1 when && follows> <1 when sure to run> <the words after git>
   local joined=$1 sure=$2 aim=$here
   shift 2
@@ -684,13 +724,14 @@ judge_git() { # judge_git <1 when && follows> <1 when sure to run> <the words af
     esac
     (( $# )) && shift
   done
-  if [[ $aim == '?' ]] && (( ! new_folder )); then aim=$here cd_note=$unknown_folder; fi
+  [[ $here == \?* ]] || solid=$here
   case ${1:-} in
     commit | am | cherry-pick | revert) look "$aim"; judge_commit "$@" ;;
     merge | rebase) [[ " $* " == *' --continue '* ]] && { look "$aim"; judge_commit "$1"; } ;;
     push) look "$aim"; judge_push "${@:2}" ;;
     checkout | switch) look "$aim"; judge_checkout "$joined" "$sure" "${@:2}" ;;
-    init) judge_init "$aim" "${@:2}" ;;
+    init) new_repo init "$aim" "${@:2}" ;;
+    worktree) [[ ${2:-} == add ]] && new_repo add "$aim" "${@:3}" ;;
     submodule) judge_apart "${*:2}" ;;           # submodule foreach <command>
     git) judge_git "$joined" "$sure" "${@:2}" ;;   # sudo -u git git ...
   esac
@@ -707,7 +748,6 @@ judge() {
       '(') outer+=("$here"$'\036'"$cd_in"$'\036'"$cd_from"$'\036'"$cd_gone"); continue ;;
       ')') IFS=$'\036' read -r here cd_in cd_from cd_gone <<<"${outer[${#outer[@]}-1]}"; unset "outer[${#outer[@]}-1]"; continue ;;
       run | text) chain=${within:+$within.}${words[1]} ;;
-      makes) new_folder=1; continue ;;
       clones) clones=1; continue ;;
       *) continue ;;
     esac
@@ -732,9 +772,11 @@ judge() {
         k=$(( ${#pushed[@]} - 1 ))
         if (( k >= 0 )); then left=${pushed[k]}; unset "pushed[k]"; fi
         change_folder "$joined" "$sure" -; continue ;;
-      rm)
-        (( new_folder )) && for line in "${words[@]:1:10}"; do
-          [[ $line == -* ]] || { folder "$here" "$line"; [[ $reached == \?* ]] || removed+=("$reached"); }
+      rm | mkdir)
+        for line in "${words[@]:1:10}"; do
+          [[ $line == -* ]] && continue
+          folder "$here" "$line"
+          if [[ ${words[0]} == rm ]]; then removed+=("$reached"); else dirs+=("$reached"); fi
         done
         continue ;;
     esac
@@ -758,7 +800,7 @@ judge() {
   done <<<"$commands"
   return "$status"
 }
-judge_text() { judge "$(tr '\036' '\n' <<<"$1")"; }
+judge_text() { judge "$(tr '\036' '\n' <<<"$1")" || [[ $1 != *git* && $1 != *curl* ]] || unread=1; }
 # For text that runs elsewhere, or may only be written to a file: a checkout in it moves nothing outside it.
 judge_apart() {
   local count=${#moved_to[@]}
@@ -766,10 +808,11 @@ judge_apart() {
   moved_trees=("${moved_trees[@]:0:count}") moved_to=("${moved_to[@]:0:count}") moved_in=("${moved_in[@]:0:count}")
 }
 
-here=$cwd left=$cwd pushed=() chain='' cd_in='' cd_from='' cd_gone=0 cd_note=''
+here=$cwd left=$cwd pushed=() chain='' cd_in='' cd_from='' cd_gone=0 cd_note='' solid=$cwd unread=0
 not_there=" isn't there yet, so the guard judged the one around or before it. Make it in a command of its own first."
 unknown_folder=" The guard can't tell which folder this command means, so it judged the one before it. Write out the folder's path."
-judge "$cmd" ||
+judge "$cmd" || unread=1
+(( ! unread )) ||
   deny "The guard could not read this command to its end, so it can't tell what it commits, pushes or changes on GitHub. Run that part on its own, and put long text in a file with the Write tool."
 
 exit 0
