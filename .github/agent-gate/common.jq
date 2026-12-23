@@ -73,19 +73,19 @@ def other_verdict_name($base; $default):
 # review still runs, or while its author has findings to fix, is dropped by the next push, or lets the
 # PR merge without the fixes. So the gate asks once the review of the head has passed, or when what the
 # review left open is the owner's to decide: a fork, which gets no review, findings held after three
-# rounds, a review that failed on a PR held by needs-review, and any red review of a PR that a bot such
-# as Dependabot opened ($bot), because nobody answers that one.
+# rounds, a review that failed on a PR held by needs-review, and any red review that nobody answers
+# ($unanswered): the one of a PR that a bot such as Dependabot opened, or that comes from a fork.
 # The input is what checks latest prints for the review's check. $pr is the PR its record must name,
 # because two PRs can share a commit. A pass that rests on a sign-off doesn't count: the gate asks only
 # when no sign-off covers the PR, and then review-rerun runs that review again. $no_rerun says that it
 # could not, so that pass is all there will be.
-def asks($pr; $needs_review; $no_rerun; $bot):
+def asks($pr; $needs_review; $no_rerun; $unanswered):
   (.text | (try fromjson catch null) | if type == "object" and .pr == $pr then . else null end) as $record
   | if .done != true then false
     elif .passed == true then $record != null and ($no_rerun or ($record.cause | IN("signed-off", "signed-off-no-review") | not))
     elif $record.cause == "fork" then true
     elif $record.cause | IN("draft", "head-moved") then false
-    elif $bot then true
+    elif $unanswered then true
     elif $record.cause == "open-findings" then
       $record.held == true or ([$record.findings[]? | select(.state == "open") | .held == true] | length > 0 and all)
     else $needs_review end;
