@@ -2150,6 +2150,24 @@ c=$(new_case); review_was "$c" running; echo "$over" >"$c/review-runs.json"
 run_apply "$c" o/r 7 "$fx/outcome-flagged.json"
 check_not "a killed review on another PR, which the author reruns: the gate does not ask" asked "$c"
 check_not "a killed review on another PR: its runs are not read" grep -qxF "$runs_url" "$c/log"
+# GitHub lists the runs by the branch's name alone, and two forks can both have a branch of that name.
+# runs_of <case> [<repo> <status>]...: the review's runs for that name, each with the repo its branch is in
+runs_of() {
+  local c=$1; shift
+  jq -n '{workflow_runs: [$ARGS.positional as $a | range(0; $a | length; 2) | {status: $a[. + 1], head_repository: (if $a[.] == "" then null else {full_name: $a[.]} end)}]}' --args "$@" >"$c/review-runs.json"
+}
+fork_case() { c=$(new_case); review_was "$c" running; jq '.head.repo.full_name = "other/r"' "$c/pr.json" >"$c/fork.json"; mv "$c/fork.json" "$c/pr.json"; }
+fork_case; runs_of "$c" other/r completed third/r in_progress; run_apply "$c" o/r 7 "$fx/outcome-flagged.json"
+check "a killed review on a fork's PR, while another fork's review runs: the gate asks" asked "$c"
+fork_case; runs_of "$c" third/r completed other/r in_progress; run_apply "$c" o/r 7 "$fx/outcome-flagged.json"
+check_not "a review that runs on a fork's PR: the gate does not ask" asked "$c"
+fork_case; runs_of "$c" other/r completed '' in_progress; run_apply "$c" o/r 7 "$fx/outcome-flagged.json"
+check_not "a run that names no repo may be this PR's: the gate does not ask" asked "$c"
+fork_case; runs_of "$c" other/r completed o/r in_progress; run_apply "$c" o/r 7 "$fx/outcome-flagged.json"
+check_not "a run that names this repo may be the fork's PR's: the gate does not ask" asked "$c"
+c=$(new_case); review_was "$c" running; jq '.needs_review = true' "$fx/outcome-flagged.json" >"$c/held.json"; runs_of "$c" o/r completed other/r in_progress
+run_apply "$c" o/r 7 "$c/held.json"
+check "a killed review on a branch here, while a fork's review runs: the gate asks" asked "$c"
 c=$(new_case); review_was "$c" running; jq '.needs_review = true' "$fx/outcome-flagged.json" >"$c/held.json"
 STUB_FAIL=$runs_url run_apply "$c" o/r 7 "$c/held.json"
 want_rc "the review's runs can't be read" "$c" 1
