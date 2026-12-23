@@ -802,7 +802,20 @@ deny	feature	cat > x.sh <<'EOF'{nl}env -S 'gh\_pr\_merge\_5'{nl}EOF{nl}bash x.sh
 deny	feature	A='git\_push\_origin\_main'; env -S "$A"
 deny	feature	A='-Sgit\_push\_origin\_main'; env $A
 deny	feature	E=env; $E -S 'git\_push\_origin\_main'
+deny	feature	env --uns X -S 'git\_push\_origin\_main'
+deny	feature	env --chd /tmp --sp='git\_push\_origin\_main'
+deny	feature	A='git push origin main'; env --uns X $A
+deny	feature	en''v -S 'git\_push\_origin\_main'
+deny	feature	e\nv "-S" 'git\_push\_origin\_main'
+deny	feature	stdbuf -oL env -S 'git\_push\_origin\_main'
+deny	feature	find . -exec /usr/bin/env -S 'gh\_pr\_merge\_5' \;
+deny	feature	genv -S 'git\_push\_origin\_main'
+deny	feature	g''it push origin main
+deny	feature	"gi"t push origin main
 allow	feature	env -u S X=1 curl -sS https://x.y && git commit -m x
+allow	feature	kubectl set env --selector=app=x deploy/y A=b && git commit -m x
+allow	feature	env X=1 rsync -S a b && git commit -m x
+allow	feature	source .venv/bin/activate; echo "it's" $(curl -sS https://x.y) ")
 allow	feature	env -C S ls -S && git commit -m "use env -S 'x'"
 allow	feature	grep -rn "env -S 'gh\_pr'" docs; echo env -S x
 allow	feature	cat > x.py <<'EOF'{nl}#!/usr/bin/env -S uv run --script{nl}print("it's a test"){nl}EOF{nl}chmod +x x.py && ./x.py && git commit -m x

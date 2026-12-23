@@ -241,9 +241,9 @@ fi
 names_one() {
   local text
   text=$(tr -d "\"'\\\\" <<<"$1")
-  { [[ $1 == *git* ]] && grep -Eq -- '(^|[^[:alnum:]_])(commit|am|cherry-pick|revert|push)([^[:alnum:]_-]|$)|--continue' <<<"$text"; } ||
-    { [[ $1 == *curl* ]] && grep -Eq -- 'rulesets|/protection|repos/' <<<"$1"; } ||
-    { [[ $1 == *env* ]] && grep -Eq -- '(^|[^[:alnum:]_])-([[:alnum:]]*S|-s)' <<<"$text"; }
+  { [[ $text == *git* ]] && grep -Eq -- '(^|[^[:alnum:]_])(commit|am|cherry-pick|revert|push)([^[:alnum:]_-]|$)|--continue' <<<"$text"; } ||
+    { [[ $text == *curl* ]] && grep -Eq -- 'rulesets|/protection|repos/' <<<"$text"; } ||
+    { grep -Eq -- '(^|[^[:alnum:]_.-])g?env([^[:alnum:]_.-]|$)' <<<"$text" && grep -Eq -- '(^|[^[:alnum:]_])-([[:alnum:]]*S|-s(p[a-z-]*)?([^[:alnum:]-]|$))' <<<"$text"; }
 }
 names_one "$cmd" || exit 0
 
@@ -265,7 +265,7 @@ names_one "$cmd" || exit 0
 # Words come without their quotes, and with \036 for a newline. A `git` inside a string is text, not a command.
 # takes_value: a program that starts another one, and an option of it whose value is the next word.
 takes_value='^(sudo -([^CDRTUghprtu-]*[CDRTUghprtu]|-(user|other-user|group|host|prompt|chdir|chroot|close-from|command-timeout|role|type))'
-takes_value+='|doas -[^aCu-]*[aCu]|env -([^aCPSu-]*[aCPu]|-(argv0|unset|chdir))|nice -([^n-]*n|-adjustment)|timeout -([^ks-]*[ks]|-(kill-after|signal))'
+takes_value+='|doas -[^aCu-]*[aCu]|env -([^aCPSu-]*[aCPu]|-[auc][a-z0-9]*)|nice -([^n-]*n|-adjustment)|timeout -([^ks-]*[ks]|-(kill-after|signal))'
 takes_value+='|xargs -([^EIJLPRSadns-]*[EIJLPRSadns]|-(arg-file|delimiter|max-args|max-procs|max-chars|process-slot-var))'
 takes_value+='|caffeinate -[^tw-]*[tw]|xcrun --?(sdk|toolchain)|time -([^fo-]*[fo]|-(format|output))|exec -[^a-]*a)$'
 # Exits 3 when a quote or a parenthesis never closes (then the text was not read the way the shell reads it), and
@@ -281,7 +281,7 @@ read_commands() {
     else if (redirect == "<<<") text(word)
     else if (redirect) named[base(word)]
     else {
-      if (at && runner == "env" && word ~ /^(-[^aCPSu-]*S|--s)/) keep = 1
+      if (word ~ /^(-[^aCPSu-]*S|--s)/ && line ~ /\037([^\037]*\/)?g?env(\037|$)/) keep = 1
       value = at && (runner " " last) ~ takes_value; front = at && !value   # `sudo -u <name> <command>`: only the command is in front
       if (word ~ /^([^=]*\/)?(git|cd|pushd|popd|eval|curl|ssh)$/ || (front && word ~ /^(trap|([^=]*\/)?(rm|mv|mkdir)|\$(\{[A-Za-z0-9_]+\}|[A-Za-z0-9_]+))$/)) keep = 1
       if (script && word !~ /^[-+]/ && script != 2) { runs_file(word); script = 0 }   # the first word after a shell that is no option
@@ -902,17 +902,18 @@ judge() {
     esac
     sets=1 runner=''
     for (( k = 0; k < ${#words[@]}; k++ )); do
-      (( k && sets )) && [[ -n $runner && "$runner ${words[k-1]}" =~ $takes_value ]] && continue
+      (( k )) && [[ -n $runner && "$runner ${words[k-1]}" =~ $takes_value ]] && continue
       case ${words[k]} in
-        -*S* | --s*) (( sets )) && [[ $runner == env && ${words[k]} =~ ^(-[^aCPSu-]*S|--s) ]] && deny "$env_string" ;;
+        -*S* | --s*) [[ $runner == env && ${words[k]} =~ ^(-[^aCPSu-]*S|--s(p[a-z-]*)?(=|$)) ]] && deny "$env_string" ;;
         [A-Za-z_]*=*) (( sets == 1 )) && [[ ${words[k]%%=*} =~ ^[A-Za-z0-9_]+$ ]] && set_variable "${words[k]}" ;;
         *=* | -* | [0-9]* | export | local | declare | readonly | typeset | builtin | command) ;;
         time) (( sets )) && runner='time' ;;   # as a word of the shell, it leaves the variables after it to the shell
         # These start the command that follows, and a variable set after them is not the shell's.
-        env | exec | sudo | doas | nohup | setsid | caffeinate | nice | timeout | xargs | xcrun | */time | */env | */sudo | */doas | */nohup | */setsid | */caffeinate | */nice | */timeout | */xargs | */xcrun) (( sets )) && sets=2 runner=${words[k]##*/} ;;
+        env | genv | */env | */genv) runner=env; (( sets )) && sets=2 ;;   # after a word that isn't known here, too
+        exec | sudo | doas | nohup | setsid | caffeinate | nice | timeout | xargs | xcrun | */time | */sudo | */doas | */nohup | */setsid | */caffeinate | */nice | */timeout | */xargs | */xcrun) (( sets )) && sets=2 runner=${words[k]##*/} ;;
         rm | mv | mkdir | */rm | */mv | */mkdir) (( sets )) && { touch_folders "${words[k]##*/}" "${words[@]:k+1}"; break; } ;;
         git | */git) judge_git "$joined" "$sure" "${words[@]:k+1}"; break ;;
-        gh | */gh) [[ "${words[*]:k+1:2}" == 'repo clone' ]] && new_clone "$here" "${words[@]:k+3}"; sets=0 ;;
+        gh | */gh) [[ "${words[*]:k+1:2}" == 'repo clone' ]] && new_clone "$here" "${words[@]:k+3}"; sets=0 runner='' ;;
         curl | */curl) judge_curl "${words[@]:k+1}"; break ;;
         eval) [[ ${words[k+1]:-} == -- ]] && (( k++ )); inside=0 judge_text "${words[*]:k+1}"; break ;;   # its `cd` stays
         trap) (( sets )) && { [[ ${words[k+1]:-} == -- ]] && (( k++ )); judge_inside "${words[k+1]:-}"; break; } ;;
@@ -934,7 +935,7 @@ judge() {
             elif (( sets )) && [[ ${words[k]} != [-+]* && ${words[k-1]} != [-+]*[oO] ]]; then judge_inside "${words[k]}"; break; fi
           done
           break ;;
-        *) sets=0 ;;
+        *) sets=0 runner='' ;;
       esac
     done
   done <<<"$commands"
