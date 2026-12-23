@@ -996,7 +996,10 @@ judge_text() {
   while IFS= read -r line; do
     (( ++judged <= 200 )) || deny "$could_not_read"
     judge "$line"
-  done < <(LC_ALL=C awk 'NR == FNR { seen[$0] } NR > FNR && $0 in seen { next }   # then the lines that joining changed
+  done < <(LC_ALL=C awk '
+    # First the lines as they are, but for the start of a joined one, unless its backslash is in a comment. Then those
+    # that joining changed.
+    NR == FNR { seen[$0]; match($0, /\\*$/); if (RLENGTH % 2 && !/#/) next } NR > FNR && $0 in seen { next }
     { bare = $0; gsub(/["\047\\]/, "", bare) }
     bare ~ /git.*(commit|am|cherry-pick|revert|push|--continue)|curl|env.*-(.*[S$`]|-.*s)/' - <(joined "$text") <<<"$text")
 }
