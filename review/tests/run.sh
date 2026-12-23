@@ -140,7 +140,15 @@ $(times 'cd /tmp
 ' 120)
 EOF
 bash r.sh && git commit -m x"
-quick "variables that run each other" deny "A='$(times '$A;' 90) git status'; \$A; git commit -m x"
+quick "a variable that names itself is not read again" allow "A='$(times '$A;' 90) git status'; \$A; git commit -m x"
+quick "2000 lines about git that are no shell script" deny "cat > r.py <<'EOF'
+x = \"it's
+$(times 'git push origin feature/x
+' 2000)
+EOF
+bash r.py"
+quick "a variable that runs itself" deny "A='$(times 'eval "$A";' 90) git status'; eval \"\$A\"; git commit -m x"
+quick "a 200KB word that names a file" allow "cat > \"$(fill / 200000)\"; git commit -m x"
 r=$(reason_of 'git commit -m "x')
 has_text "an open quote: the reason says it could not read the command" "$r" "could not read" yes
 

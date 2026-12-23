@@ -607,3 +607,76 @@ deny	main	echo x | xargs git commit -m
 deny	main	rtk proxy git commit -m x
 deny	r&d	cd "$(pwd)" && git commit -m x
 allow	r&d	W=$(pwd)/../feature; cd "$W" && git commit -m x
+# Text is data only when nothing in the command could run it: no shell that reads its input or a string, and no file
+# that the command names anywhere else.
+deny	feature	cat > r.sh <<'EOF'{nl}git push origin main{nl}EOF{nl}bash < r.sh
+deny	feature	cat > r.sh <<'EOF'{nl}git push origin main{nl}EOF{nl}cat r.sh | bash
+deny	feature	cat > r.sh <<'EOF'{nl}git push origin main{nl}EOF{nl}cp r.sh s.sh && bash s.sh
+deny	feature	cat > d/r.sh <<'EOF'{nl}git push origin main{nl}EOF{nl}for f in d/*; do bash "$f"; done
+deny	feature	cat > d/r.sh <<'EOF'{nl}git push origin main{nl}EOF{nl}bash d/*.sh
+deny	feature	f=r.sh; cat > "$f" <<'EOF'{nl}git push origin main{nl}EOF{nl}./r.sh
+deny	feature	eval "$(cat <<'EOF'{nl}git push origin main{nl}EOF{nl})"
+deny	feature	CMD=$(cat <<'EOF'{nl}git push origin main{nl}EOF{nl}){nl}eval "$CMD"
+deny	feature	CMD=$(cat <<'EOF'{nl}git push origin main{nl}EOF{nl}){nl}bash -c "$CMD"
+deny	feature	CMD=$(cat <<'EOF'{nl}git push origin main{nl}EOF{nl}){nl}$CMD
+deny	feature	read -r -d '' CMD <<'EOF'{nl}git push origin main{nl}EOF{nl}eval "$CMD"
+deny	feature	while read -r l; do eval "$l"; done <<'EOF'{nl}git push origin main{nl}EOF
+deny	feature	{ cat <<'EOF'{nl}git push origin main{nl}EOF{nl}} | bash
+deny	feature	for i in 1; do echo 'git push origin main'; done | bash
+deny	feature	f() { echo 'git push origin main'; }; f | bash
+deny	feature	function f { echo 'git push origin main'; }; f | bash
+deny	feature	exec > r.sh; echo 'git push origin main'; bash r.sh
+deny	feature	bash /dev/stdin <<'EOF'{nl}git push origin main{nl}EOF
+deny	feature	bash <(echo 'git push origin main')
+deny	feature	source <(echo 'git push origin main')
+deny	feature	echo 'git push origin main' | xargs -I% sh -c %
+deny	feature	cat > r.sh <<'EOF'{nl}git push origin main{nl}EOF{nl}bash -c './r.sh'
+deny	feature	trap 'git push origin main' EXIT
+allow	feature	cat > a.md <<'EOF'{nl}Don't run `git push origin main`.{nl}EOF{nl}bash scripts/a.sh && ./b.sh && git add a.md && git commit -m x
+allow	feature	cat > a.md <<'EOF'{nl}It's on github.com.{nl}EOF{nl}bash -c 'npm test' && git commit -m x
+allow	feature	trap 'rm -rf "$t"' EXIT; echo "it's done, see git log"; git commit -m x
+allow	feature	python3 - <<'EOF'{nl}a = """can't commit, so git push'{nl}EOF{nl}bash -c 'npm test' && git commit -m x
+deny	feature	cat > r.sh <<'EOF'{nl}git push origin main{nl}echo "it's{nl}EOF{nl}bash r.sh
+deny	feature	cat > r.sh <<'EOF'{nl}echo ${x:-"it's"} "${x:-"it's"}"{nl}git push origin main{nl}EOF{nl}bash r.sh
+allow	feature	bash -c "$(cat <<'EOF'{nl}git status{nl}echo one two three four five six seven eight nine ten a{nl}echo one two three four five six seven eight nine ten b{nl}echo one two three four five six seven eight nine ten c{nl}echo one two three four five six seven eight nine ten d{nl}git commit -m x{nl}EOF{nl})"
+# A variable that holds a command: its value is cut at spaces, and the words after it stay as they are.
+allow	feature	G=git; $G commit -m "don't"
+allow	feature	G=git; $G commit -m "add -n flag; git push origin main"
+deny	feature	G=git; $G commit -n -m x
+deny	feature	G="git -C ../main"; $G commit -am x
+deny	feature	S='sudo git'; A=1 $S push origin main
+# A `cd` in the background or in a pipe moves only its own part of the command.
+deny	main	cd ../feature & git commit -am x
+deny	main	cd ../feature && git add -A & git commit -am x
+deny	main	cd ../gone || cd ../feature & git commit -am x
+deny	main	cd ../feature | cat; git commit -am x
+deny	main	cd ../feature | cat && git commit -am x
+deny	main	true | cd ../feature && git commit -am x
+deny	main	{ cd ../feature; } | cat && git commit -am x
+allow	main	cd ../feature && git add -A | cat && git commit -am x
+allow	main	npm start & cd ../feature && git commit -am x
+allow	feature	cd ../main | cat; git commit -am x
+# Parentheses keep the folder `cd -` and `popd` go back to, and an `eval` keeps its `cd`.
+deny	main	cd ../feature && (cd /tmp && ls); cd - && git commit -am x
+allow	feature	cd ../main && (cd /tmp && ls); cd - && git commit -am x
+deny	main	pushd ../feature && (popd && ls); popd; git commit -am x
+deny	main	cd ../feature && bash -c 'cd /tmp && ls'; cd -; git commit -am x
+deny	main	cd ../feature && cd ../main; popd; git commit -am x
+deny	feature	eval "cd ../main"; git commit -am x
+deny	main	npm test && eval "cd ../feature"; git commit -am x
+allow	main	(cd ../feature; git commit -m x)
+allow	main	bash -c 'cd ../feature; git commit -m x'
+deny	main	npm test && (git checkout -b feature/y); git commit -m x
+# A new clone is on its default branch until a checkout moves it.
+deny	feature	git clone u ../r && cd ../r && git commit -am x && git push
+deny	feature	git clone u ../r; cd ../r; git commit -am x
+deny	feature	git clone u ../r && git -C ../r push
+deny	feature	gh repo clone o/r && cd r/docs && git commit -am x
+deny	feature	git clone u "$D" && cd "$D" && git commit -am x
+deny	feature	git clone u ../r && cd ../r && git checkout feature/x && git checkout main && git commit -am x
+allow	feature	git clone u ../r && cd ../r && git checkout -b fix/x && git commit -am x && git push -u origin fix/x
+allow	feature	git clone u ../r && cd ../r && git checkout fix/x && git commit -am x
+allow	feature	git clone -b fix/x u ../r && cd ../r && git commit -am x
+allow	feature	git clone u ../r && cd ../r && ls && cd ../feature && git commit -am x
+allow	feature	git clone u ../r && git commit -m x
+allow	feature	git clone u ../r && mkdir -p docs/new && cd docs/new && git commit -m x
