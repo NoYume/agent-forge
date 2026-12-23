@@ -233,7 +233,7 @@ fi
 
 # --- Commits, pushes and curl calls that change settings ------------------------------
 
-if ! { [[ $cmd == *git* ]] && has '(^|[^[:alnum:]_])(commit|am|cherry-pick|revert|push)([^[:alnum:]_-]|$)|--continue'; } &&
+if ! { [[ $cmd == *git* ]] && grep -Eq -- '(^|[^[:alnum:]_])(commit|am|cherry-pick|revert|push)([^[:alnum:]_-]|$)|--continue' < <(tr -d "\"'\\\\" <<<"$cmd"); } &&
    ! { [[ $cmd == *curl* ]] && has 'rulesets|/protection|repos/'; }; then
   exit 0
 fi
@@ -475,7 +475,7 @@ change_folder() {
     sure=0
     if (( ! new_folder )); then
       gone=1
-      if (( ! $1 || clones )); then to=$here; fi
+      if (( ! $1 || clones )); then cd_note=" The folder $to$not_there" to=$here; fi
     fi
   fi
   if (( ! sure )); then
@@ -487,18 +487,22 @@ change_folder() {
 
 # Sets tree, branch, previous and protected for the folder $1, at the point `chain` of the command. A checkout
 # earlier in the command moved the branch of its worktree: moved_trees and moved_to keep those moves. moved_in is
-# the chain that a move counts in, for one that can fail and leave the command on main, or empty.
-looked=$'\001' moved_trees=() moved_to=() moved_in=()
+# the chain that a move counts in, for one that can fail and leave the command on main, or empty. spot is the folder
+# to ask git in: a folder that is not there yet is in the repo around it, unless the command makes a repo.
+looked=$'\001' spot='' absent='' moved_trees=() moved_to=() moved_in=()
 look() {
   local common repo line k new
   if [[ $1 != "$looked" ]]; then
-    looked=$1 tree='' on_disk='' protected='main|master|dev'
+    looked=$1 spot=$1 tree='' on_disk='' protected='main|master|dev'
     new=0
     for line in "${remade[@]}"; do [[ $1/ == "$line"/* ]] && new=1; done
-    [[ $new == 1 || $1 == \?* ]] || tree=$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null)
+    (( new_folder )) || while [[ ! -d $spot && $spot == */* ]]; do spot=${spot%/*}; done
+    spot=${spot:-/} absent=''
+    [[ $spot == "$1" || $1 == \?* ]] || absent=" The folder $1$not_there"
+    [[ $new == 1 || $1 == \?* ]] || tree=$(git -C "$spot" rev-parse --absolute-git-dir 2>/dev/null)
     if [[ -n $tree ]]; then
-      on_disk=$(git -C "$1" branch --show-current 2>/dev/null)
-      common=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
+      on_disk=$(git -C "$spot" branch --show-current 2>/dev/null)
+      common=$(git -C "$spot" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
       repo=$(cd "${common%/.git}" 2>/dev/null && pwd -P)
     fi
     if [[ -n $repo && -f $overrides_file ]]; then
@@ -529,11 +533,12 @@ judge_checkout() {
   while (( $# )); do
     case $1 in
       --) (( $# > 1 )) && names=2; break ;;
-      --orphan | --create | --force-create | -*[bBcC]) makes=$1 new=${2:-}; shift; break ;;
+      --orphan | --create | --force-create) makes=$1 new=${2:-}; shift; break ;;
       -p | --patch | -d | --detach) return ;;
       -t | --track | --track=*) track=1 ;;
       --*) ;;
       -[bBcC]?*) makes=${1:0:2} new=${1:2}; break ;;
+      -*[bBcC]) makes=$1 new=${2:-}; shift; break ;;
       -?*) ;;
       *) known "$1"; name=$filled names=$((names + 1)) ;;
     esac
@@ -546,12 +551,12 @@ judge_checkout() {
   if [[ -n $new ]]; then
     known "$new"; new=$filled
   elif (( names == 1 )); then
-    [[ -n $previous ]] || previous=$(git -C "$looked" rev-parse --abbrev-ref '@{-1}' 2>/dev/null)
+    [[ -n $previous ]] || previous=$(git -C "$spot" rev-parse --abbrev-ref '@{-1}' 2>/dev/null)
     if [[ $name == - ]]; then new=$previous
     elif (( track )); then new=${name#*/}
     # A name that is no branch is a path to restore.
     elif [[ $name =~ ^(main|master|dev)$ || $name == "$previous" ]] || is_branch "$name" ||
-         git -C "$looked" for-each-ref --format='%(refname:lstrip=3)' "refs/remotes/*/$name" 2>/dev/null | grep -Fxq -- "$name"; then new=$name
+         git -C "$spot" for-each-ref --format='%(refname:lstrip=3)' "refs/remotes/*/$name" 2>/dev/null | grep -Fxq -- "$name"; then new=$name
     fi
   fi
   [[ -n $new ]] || return
@@ -570,9 +575,9 @@ can_make() {
   [[ $1 != *[\$\`]* ]] && git check-ref-format "refs/heads/$1" || return 1
   [[ $2 == *[BC] || $2 == --force-create ]] && is_branch "$1" && return
   # A branch a/b stands in the way of a, and a of a/b.
-  [[ -z $(git -C "$looked" for-each-ref --count=1 "refs/heads/$1" 2>/dev/null) ]] && ! is_branch "${1%/*}"
+  [[ -z $(git -C "$spot" for-each-ref --count=1 "refs/heads/$1" 2>/dev/null) ]] && ! is_branch "${1%/*}"
 }
-is_branch() { git -C "$looked" show-ref --verify --quiet "refs/heads/$1"; }
+is_branch() { git -C "$spot" show-ref --verify --quiet "refs/heads/$1"; }
 
 judge_commit() { # judge_commit <subcommand> <words>
   local sub=$1
@@ -594,8 +599,8 @@ judge_commit() { # judge_commit <subcommand> <words>
     done
   fi
   # The first commit of a brand-new repo has nowhere else to go.
-  if [[ $branch =~ ^($protected)$ ]] && git -C "$looked" rev-parse -q --verify HEAD >/dev/null 2>&1; then
-    deny "Commit on your own branch, not on $branch: <type>/<description> when the user is directing you, agent/<type>/<description> in a worktree when you're autonomous. See 'Agent PR workflow' in ~/agent-forge/global/AGENTS.md.$not_counted$cd_note"
+  if [[ $branch =~ ^($protected)$ ]] && git -C "$spot" rev-parse -q --verify HEAD >/dev/null 2>&1; then
+    deny "Commit on your own branch, not on $branch: <type>/<description> when the user is directing you, agent/<type>/<description> in a worktree when you're autonomous. See 'Agent PR workflow' in ~/agent-forge/global/AGENTS.md.$not_counted$cd_note$absent"
   fi
 }
 
@@ -620,7 +625,7 @@ judge_push() { # judge_push <words>
     (( $# )) && shift
   done
   if [[ $branch =~ ^($protected)$ ]] && (( names < 2 || (current && ! deletes) )); then
-    deny "This would push $branch. Push your own branch instead.$not_counted$cd_note"
+    deny "This would push $branch. Push your own branch instead.$not_counted$cd_note$absent"
   fi
 }
 
@@ -634,7 +639,7 @@ judge_curl() { # judge_curl <words>: the methods and paths of GitHub's settings;
       --*) ;;
       -*)
         # Joined short options, up to the first that takes a value: the rest of the word, or the next one.
-        if [[ $1 =~ ^-[a-zA-Z]*G ]]; then method=GET; fi
+        if [[ $1 =~ ^-[sSfLkgiIvNnjqRZOJ0-9#]*G ]]; then method=GET; fi
         if [[ $1 =~ ^-[sSfLkgiIvNnjqRZOJG0-9#]*([XdFT])(.*)$ ]]; then
           if [[ ${BASH_REMATCH[1]} == X ]]; then method=${BASH_REMATCH[2]:-${2:-}}; else body=1; fi
           [[ -n ${BASH_REMATCH[2]} ]] || shift
@@ -762,6 +767,7 @@ judge_apart() {
 }
 
 here=$cwd left=$cwd pushed=() chain='' cd_in='' cd_from='' cd_gone=0 cd_note=''
+not_there=" isn't there yet, so the guard judged the one around or before it. Make it in a command of its own first."
 unknown_folder=" The guard can't tell which folder this command means, so it judged the one before it. Write out the folder's path."
 judge "$cmd" ||
   deny "The guard could not read this command to its end, so it can't tell what it commits, pushes or changes on GitHub. Run that part on its own, and put long text in a file with the Write tool."

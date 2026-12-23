@@ -129,6 +129,10 @@ quick "2000 checkouts" deny "$(times 'git checkout -b feature/y && ' 2000) git c
 quick "50000 branches in one push" deny "git push origin $(times 'x ' 50000)"
 quick "a variable that doubles 24 times" allow "A=ab; $(times 'A=$A$A; ' 24) git push origin \$A"
 quick "300 variables of 900 variables each" allow "A=; $(times "A=$(times '$A' 900); " 300) git push origin \$A"
+r=$(reason_of "cd $tmp/main/gone && git commit -m x")
+has_text "a folder that is not there: the reason says so" "$r" "isn't there yet" yes
+r=$(reason_of "cd ../main; cd $tmp/gone; git commit -m x")
+has_text "a folder that is not there, on its own line: the reason says so" "$r" "isn't there yet" yes
 r=$(reason_of 'git commit -m "x')
 has_text "an open quote: the reason says it could not read the command" "$r" "could not read" yes
 
