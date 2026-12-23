@@ -239,10 +239,18 @@ fi
 
 # --- Commits, pushes and curl calls that change settings ------------------------------
 
-# joined <text>: the text with a line that ends in a backslash joined to the next one, as a shell does. In awk, because
+# joined <text>: the text with a line that ends in a backslash joined to the next one, as a shell does. A backslash in a
+# comment or in single quotes joins nothing, so after a line with a # or a ' the text comes both ways. In awk, because
 # bash 3.2 takes minutes for this in a text of 20 KB, and the hook is stopped after 10 s.
 joined() {
-  LC_ALL=C awk '{ match($0, /\\*$/); if (RLENGTH % 2) printf "%s", substr($0, 1, length($0) - 1); else print }' <<<"$1"
+  LC_ALL=C awk '
+    function put(from,   k) { for (k = from; k <= n; k++) printf "%s", part[k]; print "" }
+    { match($0, /\\*$/); goes_on = RLENGTH % 2; part[++n] = goes_on ? substr($0, 1, length($0) - 1) : $0 }
+    goes_on && !/[#\047]/ { next }
+    { put(start + 1); start = n }
+    goes_on { both = 1; next }
+    { if (both) put(1); n = start = both = 0 }
+    END { if (n > start) put(start + 1); if (both) put(1) }' <<<"$1"
 }
 # Whether the text $1 has the words of a command that is judged here. `env -S` is one, whatever it runs: its string can
 # spell a command in a way that no rule here sees.
@@ -996,12 +1004,8 @@ judge_text() {
   while IFS= read -r line; do
     (( ++judged <= 200 )) || deny "$could_not_read"
     judge "$line"
-  done < <(LC_ALL=C awk '
-    # First the lines as they are, but for the start of a joined one, unless its backslash is in a comment. Then those
-    # that joining changed.
-    NR == FNR { seen[$0]; match($0, /\\*$/); if (RLENGTH % 2 && !/#/) next } NR > FNR && $0 in seen { next }
-    { bare = $0; gsub(/["\047\\]/, "", bare) }
-    bare ~ /git.*(commit|am|cherry-pick|revert|push|--continue)|curl|env.*-(.*[S$`]|-.*s)/' - <(joined "$text") <<<"$text")
+  done < <(joined "$text" | LC_ALL=C awk '{ bare = $0; gsub(/["\047\\]/, "", bare) }
+    bare ~ /git.*(commit|am|cherry-pick|revert|push|--continue)|curl|env.*-(.*[S$`]|-.*s)/')
 }
 # For text that a shell of its own runs: a `cd` in it ends with it.
 judge_inside() {
