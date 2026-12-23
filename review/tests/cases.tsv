@@ -893,6 +893,8 @@ deny	feature	"gi"t push origin main
 # A quote or a backslash ends the name of a variable.
 deny	feature	A=ma; git push origin "$A"in
 deny	feature	A=ma; git push origin $A"in"
+deny	feature	A=ma; git push origin $A''in
+deny	feature	A=ma; git push origin $A$''in
 deny	feature	A=ma; git push origin $A\in
 allow	feature	A=ma; git push origin "$A"y
 allow	feature	env -u S X=1 curl -sS https://x.y && git commit -m x
