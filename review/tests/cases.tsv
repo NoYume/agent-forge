@@ -935,3 +935,29 @@ allow	main	mv -f ../old ../feature && cd ../feature && git commit -am x
 allow	main	echo mv ../feature ../old && cd ../feature && git commit -am x
 allow	main	mv; cd ../feature && git commit -am x
 allow	feature	command mkdir -p docs/new && cd docs/new && git commit -m x
+# What GitHub runs is judged by the words as a shell reads them: without quotes, and with the lines joined that end in a backslash.
+deny	feature	gh "pr" merge 5
+deny	feature	g'h' pr merge 5 --squash
+deny	feature	gh pr \{nl}  merge 5
+deny	feature	gh pr merge 5 --auto "--adm"in
+deny	feature	gh pr merge 5 --body "with --auto"
+allow	feature	gh "pr" merge 5 --auto --rebase
+allow	feature	gh pr merge 5 \{nl}  --auto --rebase
+allow	feature	gh "pr" view 5
+deny	feature	gh pr edit 5 --add-label "appr"oved
+deny	feature	gh pr edit 5 "--remove-label" needs-rev"iew"
+deny	feature	gh rule"set" delete 5
+deny	feature	gh api -X "DEL"ETE repos/o/r/rulesets/5
+deny	feature	gh "variable" set AGENT_AUTO"MERGE" --body on
+deny	feature	g''it config core.hooksPath /dev/null
+deny	feature	git config core.'hooksPath' /dev/null
+deny	feature	git config \{nl}  core.hooksPath /dev/null
+deny	feature	git commit --no-ver"ify" -m x
+deny	feature	K=core.hooksPath; git config $K /dev/null
+deny	feature	K=core.hooksPath; git -c $K=/dev/null commit -m x
+allow	feature	grep -rn core.hooksPath docs; git status
+allow	feature	K=user.name; git config $K x
+# In a script with a quote that never closes, a command starts at each line that may be its first.
+deny	feature	bash <<'X'{nl}say it's{nl}# note \{nl}git push 'origin' \{nl}main{nl}X
+deny	feature	bash <<'X'{nl}say it's{nl}echo 'a' \{nl}# b \{nl}git push 'origin' \{nl}main{nl}X
+allow	feature	bash <<'X'{nl}say it's{nl}# note \{nl}git push 'origin' \{nl}feature/x{nl}X
