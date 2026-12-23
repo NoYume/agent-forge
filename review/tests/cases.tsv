@@ -811,6 +811,19 @@ deny	feature	stdbuf -oL env -S 'git\_push\_origin\_main'
 deny	feature	find . -exec /usr/bin/env -S 'gh\_pr\_merge\_5' \;
 deny	feature	genv -S 'git\_push\_origin\_main'
 deny	feature	g''it push origin main
+deny	main	env X=1 "$PY" -u git push origin main
+allow	feature	env LC_ALL=C "$SORT" -S 1G f && git commit -m x
+deny	feature	printf 'true\nenv -S gh\\_pr\\_merge\\_5\n' | sh
+deny	feature	printf 'true;\tenv\t-S gh\\_pr\\_merge\\_5\n' | sh
+deny	feature	printf 'git\tpush\torigin\tmain\n' | sh
+deny	feature	cat > x.sh <<'EOF'{nl}g''it push origin main{nl}echo 'open{nl}EOF{nl}bash x.sh
+deny	feature	cat > x.sh <<'EOF'{nl}en''v -S 'git\_push\_origin\_main'{nl}echo 'open{nl}EOF{nl}bash x.sh
+deny	feature	cat > x.sh <<'EOF'{nl}echo "it's{nl}g''it push origin main{nl}EOF{nl}bash x.sh
+deny	feature	cat > x.sh <<'EOF'{nl}echo "it's{nl}en''v -S 'git\_push\_origin\_main'{nl}EOF{nl}bash x.sh
+deny	feature	A='git push origin main'; genv $A
+deny	feature	A='git push origin main'; genv -u X $A
+allow	feature	ls env -lS && git commit -m x
+deny	feature	stdbuf -oL env -iS 'git\_push\_origin\_main'
 deny	feature	"gi"t push origin main
 allow	feature	env -u S X=1 curl -sS https://x.y && git commit -m x
 allow	feature	kubectl set env --selector=app=x deploy/y A=b && git commit -m x
