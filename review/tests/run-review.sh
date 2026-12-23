@@ -1673,6 +1673,7 @@ c=$(acase "$one_finding"); arun "$c" STUB_FAIL='POST repos/o/r/issues/7/comments
 arc "a failed call is an error" "$c" 2
 aok "an error completes the check as failed" jq -e '.conclusion == "failure" and .output.title == "The review could not finish"' <(check_of "$c")
 aok "an error keeps the thread it posted in the record" jq -e '(.output.text | fromjson | .findings[0].comment) == 9001' <(check_of "$c")
+aok "an error is the record's cause, so the open finding is not taken for a verdict" jq -e '(.output.text | fromjson | .cause) == "stopped"' <(check_of "$c")
 c=$(acase "$one_finding"); arun "$c" STUB_FAIL='POST repos/o/r/pulls/7/comments' STUB_FAIL_SAYS="Bad credentials for $app_token"
 arc "a finding GitHub refuses for another reason than its line is an error" "$c" 2
 aok "only HTTP 422 moves a finding to its file" test "$(posts "$c" 'POST repos/o/r/pulls/7/comments')" = 1
@@ -1892,6 +1893,40 @@ uok "a run GitHub won't rerun is named" test "$(grep -c 'This workflow run canno
 c=$(ucase stands failure "$(rec fail open-findings)"); urun "$c" STUB_NOT_FOUND='GET repos/o/r/actions/runs/70'
 rerun_is "a run GitHub no longer has is not rerun" "$c" 0
 uok "a run GitHub no longer has is named" grep -q 'Not Found' "$c/err"
+# A green review on a sign-off that is gone stays when it can't be rerun, so the gate asks for the new one.
+# dropped_case: the gate dropped the sign-off on this head, and the review is green on it.
+dropped_case() {
+  local c; c=$(gcase)
+  { v_run 50 failure "$gname" "$(gate_state 7 abc123 dropped | jq -c '. + {tier: "owner", reasons: [{code: "needs-review", detail: "labelled needs-review"}], needs_review: true}')"
+    v_run 60 success "$rname" "${1:-$(rec pass signed-off)}"; } | on_commit "$c" abc123
+  printf '%s' "$c"
+}
+asked_again() { grep -q '^POST repos/o/r/issues/7/labels$' "$1/log" && jq -r .body "$1"/body.*comments* | grep -q '^To sign off again'; }
+c=$(dropped_case); urun "$c"
+rerun_is "a dropped sign-off that can be rerun" "$c" 1
+unot "a dropped sign-off that can be rerun: nothing is asked here" asked_again "$c"
+c=$(dropped_case); urun "$c" STUB_FAIL='POST repos/o/r/actions/runs/70/rerun'
+urc "GitHub refuses the rerun after a dropped sign-off" "$c" 0
+uok "GitHub refuses the rerun after a dropped sign-off: the gate asks" asked_again "$c"
+uok "GitHub refuses the rerun after a dropped sign-off: the label goes out with the workflow's token" \
+  grep -qx "POST repos/o/r/issues/7/labels $(sum_of "$rerun_token")" "$c/tokens"
+c=$(dropped_case); echo fee1dead >"$c/run-head"; urun "$c"
+uok "the run is another commit's, after a dropped sign-off: the gate asks" asked_again "$c"
+c=$(dropped_case); : >"$c/run-head"; urun "$c"
+uok "the run names no commit, after a dropped sign-off: the gate asks" asked_again "$c"
+c=$(dropped_case); echo 99 >"$c/run-polls"; urun "$c" REVIEW_RERUN_WAIT=0
+uok "the run never finishes, after a dropped sign-off: the gate asks" asked_again "$c"
+c=$(dropped_case "$(rec pass signed-off | jq -c '.run = null')"); urun "$c"
+uok "the record names no run, after a dropped sign-off: the gate asks" asked_again "$c"
+c=$(dropped_case); echo fee1dead >"$c/run-head"; urun "$c" STUB_FAIL='POST repos/o/r/issues/7/labels'
+urc "the gate can't ask after a dropped sign-off" "$c" 0
+uok "the gate can't ask after a dropped sign-off: the log says so" grep -q 'could not ask for a new sign-off' "$c/err"
+c=$(dropped_case); echo '{"check_runs": 1}' >"$c/checks/abc123.1.json"; urun "$c"
+urc "a failed read after a dropped sign-off is an error" "$c" 2
+uok "a failed read after a dropped sign-off: the gate asks" asked_again "$c"
+uok "a failed read after a dropped sign-off: nothing is rerun" test "$(reruns "$c")" = 0
+c=$(ucase stands failure "$(rec fail open-findings)"); echo '{"check_runs": 1}' >"$c/checks/abc123.1.json"; urun "$c"
+unot "a failed read under a sign-off that stands: nothing is asked" asked_again "$c"
 
 # Nothing to rerun.
 c=$(ucase stands -); urun "$c"
@@ -1908,6 +1943,9 @@ rerun_is "a text that is no record is not rerun" "$c" 0
 c=$(ucase stands failure "$(rec fail open-findings)"); urun "$c" GATE_EVENT_BASE=main
 urc "a PR into the default branch is skipped" "$c" 0
 uok "a PR into the default branch makes no call" test ! -s "$c/log"
+# In a repo whose default branch is dev, a PR into dev is reviewed like any other.
+c=$(ucase stands failure "$(rec fail open-findings)"); urun "$c" GATE_DEFAULT_BRANCH=dev
+rerun_is "a PR into dev is not skipped when dev is the default branch" "$c" 1
 
 # Errors: a read that fails ends the run with 2, and nothing is rerun on a guess.
 c=$(ucase stands failure "$(rec fail open-findings)"); urun "$c" STUB_FAIL="$checks_url"

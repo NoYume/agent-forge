@@ -2,6 +2,8 @@
 # Run every case in cases.tsv against the guard and report the ones that disagree.
 # GUARD picks the script under test; the default is the copy in this checkout.
 set -euo pipefail
+# GitHub's runner ignores this signal. A command that writes to a reader that stopped early then prints an error.
+trap '' PIPE
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 guard=${GUARD:-$here/../git-guard.sh}
@@ -39,12 +41,15 @@ while IFS=$'\t' read -r want state cmd; do
   cmd=${cmd//\{main\}/$tmp/main}
   cmd=${cmd//\{nl\}/$'\n'}
   out=$(jq -n --arg c "$cmd" --arg d "$tmp/$state" '{tool_input: {command: $c}, cwd: $d}' |
-    GIT_GUARD_OVERRIDES="$tmp/overrides" "$guard")
+    GIT_GUARD_OVERRIDES="$tmp/overrides" "$guard" 2>"$tmp/errors")
   got=allow
   [[ $(jq -r '.hookSpecificOutput.permissionDecision // empty' <<<"$out" 2>/dev/null) == deny ]] && got=deny
   if [[ $got != "$want" ]]; then
     fail=$((fail + 1))
     printf 'FAIL  want %s, got %s  [%s]  %s\n' "$want" "$got" "$state" "$cmd"
+  elif [[ -s $tmp/errors ]]; then   # an error of bash: the verdict was luck
+    fail=$((fail + 1))
+    printf 'FAIL  the guard printed "%s"  [%s]  %s\n' "$(head -1 "$tmp/errors")" "$state" "$cmd"
   fi
 done < "$here/cases.tsv"
 
@@ -52,7 +57,7 @@ done < "$here/cases.tsv"
 verdict() {
   local out
   out=$(printf '%s' "$1" | jq -Rs --arg d "$tmp/feature" '{tool_input: {command: .}, cwd: $d}' |
-    PATH=${2:-$PATH} GIT_GUARD_OVERRIDES="$tmp/overrides" "$guard")
+    PATH=${2:-$PATH} GIT_GUARD_OVERRIDES="$tmp/overrides" "$guard" 2>>"$tmp/later_errors")
   if [[ $(jq -r '.hookSpecificOutput.permissionDecision // empty' <<<"$out" 2>/dev/null) == deny ]]; then echo deny; else echo allow; fi
 }
 expect() { # expect <name> <want> <got>
@@ -83,7 +88,7 @@ expect "no awk: a commit can't be read, so it is denied" deny "$(verdict 'git co
 # The reason text. A command the rule could not check is told so, and a sign-off run keeps its own message.
 reason_of() { # reason_of <command> [PATH]: the guard's denial reason
   printf '%s' "$1" | jq -Rs --arg d "$tmp/feature" '{tool_input: {command: .}, cwd: $d}' |
-    PATH=${2:-$PATH} GIT_GUARD_OVERRIDES="$tmp/overrides" "$guard" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty'
+    PATH=${2:-$PATH} GIT_GUARD_OVERRIDES="$tmp/overrides" "$guard" 2>>"$tmp/later_errors" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty'
 }
 has_text() { # has_text <name> <reason> <text> <yes|no>
   local got=no; [[ $2 == *"$3"* ]] && got=yes
@@ -117,6 +122,12 @@ quick() { # quick <name> <want> <command>: the verdict, within 8 s
   n=$((n + 1)); (( elapsed <= 8 )) || { fail=$((fail + 1)); printf 'FAIL  %s: took %ss\n' "$1" "$elapsed"; }
 }
 quick "a commit with a 200KB message is allowed" allow "git commit -m \"$(fill a 200000)\""
+quick "a commit before 100KB of other lines is allowed" allow "git commit -m x
+$(times "echo a line of text
+" 5000)"
+quick "the sign-off script's name before 100KB of other lines is denied" deny "cat signoff-agent-pr
+$(times "echo a line of text
+" 5000)"
 quick "a push after a 200KB heredoc is still judged" deny "cat > f <<'EOF'
 $(times "it's a line
 " 16000)
@@ -125,8 +136,28 @@ git push origin main"
 quick "a long script with few git commands is allowed" allow "$(times 'echo $(date) (x);' 2000) git commit -m x"
 quick "2000 shifts, which are no heredocs" allow "$(times 'x=$((1<<2))
 ' 2000) git commit -m x"
+quick "1800 lines that a backslash joins" allow "cat > f <<'EOF'
+$(times 'run this \
+' 1800)
+EOF"
+quick "1800 such lines in a script whose quote stays open" deny "cat > x.sh <<'EOF'
+echo \"it's
+$(times 'run this \
+' 1800)
+git push origin main
+EOF
+bash x.sh"
+quick "110 pushes of a feature branch and one joined line, in a script whose quote stays open" allow "cat > x.sh <<'EOF'
+echo \"it's
+$(times 'git push origin feature/x
+' 110)
+run this \\
+now
+EOF
+bash x.sh"
 quick "200000 open parentheses" deny "git commit -m x $(fill '(' 200000)"
 quick "2000 checkouts" deny "$(times 'git checkout -b feature/y && ' 2000) git commit -m x"
+quick "60000 variables after a push" deny "git push origin main $(times '$x ' 60000)"
 quick "50000 branches in one push" deny "git push origin $(times 'x ' 50000)"
 quick "a variable that doubles 24 times" allow "A=ab; $(times 'A=$A$A; ' 24) git push origin \$A"
 quick "300 variables of 900 variables each" allow "A=; $(times "A=$(times '$A' 900); " 300) git push origin \$A"
@@ -140,7 +171,24 @@ $(times 'cd /tmp
 ' 120)
 EOF
 bash r.sh && git commit -m x"
-quick "variables that run each other" deny "A='$(times '$A;' 90) git status'; \$A; git commit -m x"
+quick "a variable that names itself is not read again" allow "A='$(times '$A;' 90) git status'; \$A; git commit -m x"
+quick "2000 lines about git that are no shell script" deny "cat > r.py <<'EOF'
+x = \"it's
+$(times 'git push origin feature/x
+' 2000)
+EOF
+bash r.py"
+quick "a script of 150 commands that moves to main" deny "cat > r.sh <<'EOF'
+cd $tmp/main
+$(times 'git status
+' 150)
+git commit -am x
+EOF
+bash r.sh"
+quick "a variable that names itself after an option" deny "A='-a \$A'; \$A; git push origin main"
+quick "a long variable that names itself after an option" deny "A='-b \$A $(times '-a ' 600)'; \$A; git push origin main"
+quick "a variable that runs itself" deny "A='$(times 'eval "$A";' 90) git status'; eval \"\$A\"; git commit -m x"
+quick "a 200KB word that names a file" allow "cat > \"$(fill / 200000)\"; git commit -m x"
 r=$(reason_of 'git commit -m "x')
 has_text "an open quote: the reason says it could not read the command" "$r" "could not read" yes
 
@@ -166,6 +214,8 @@ got=$(verdict "$slow")
 elapsed=$(( $(date +%s) - start ))
 expect "a backslash-heavy command at the limit is denied" deny "$got"
 n=$((n + 1)); (( elapsed <= 8 )) || { fail=$((fail + 1)); printf 'FAIL  a backslash-heavy command at the limit took %ss\n' "$elapsed"; }
+
+expect "the guard printed no error in the checks after cases.tsv" "" "$(head -1 "$tmp/later_errors")"
 
 echo "$((n - fail)) of $n guard cases pass"
 finished=1

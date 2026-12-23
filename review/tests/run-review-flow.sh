@@ -74,7 +74,9 @@ jobs:
     timeout-minutes: 5
     environment: agent-verdict
     permissions:
+      actions: read
       contents: read
+      pull-requests: write
     outputs:
       plan: ${{ steps.start.outputs.plan }}
       level: ${{ steps.start.outputs.level }}
@@ -93,13 +95,14 @@ jobs:
           client-id: ${{ vars.AGENT_APP_CLIENT_ID }}
           private-key: ${{ secrets.AGENT_APP_KEY }}
           permission-checks: write
-          permission-pull-requests: read
-          permission-issues: read
+          permission-pull-requests: write
+          permission-issues: write
           permission-contents: read
       - name: Start the review
         id: start
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          REVIEW_THREAD_TOKEN: ${{ github.token }}
           GATE_APP_SLUG: ${{ steps.app.outputs.app-slug }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
@@ -332,7 +335,7 @@ one_finding='{"findings": [{"ref": "new", "severity": "important", "category": "
 out_of() { sed -n "s/^$2=//p" "$1/start.out" | tail -n 1; }
 start_job() {
   local c=$1; shift; : >"$c/start.out"; start_rc=0
-  env PATH="$here/review-cases/bin:$PATH" STUB_DIR="$c" GH_TOKEN=$app_token GATE_APP_SLUG=$bot GITHUB_RUN_ID=77 GITHUB_OUTPUT="$c/start.out" "$@" \
+  env PATH="$here/review-cases/bin:$PATH" STUB_DIR="$c" GH_TOKEN=$app_token REVIEW_THREAD_TOKEN=$thread_token GATE_APP_SLUG=$bot GITHUB_RUN_ID=77 GITHUB_OUTPUT="$c/start.out" "$@" \
     "$run" start o/r 7 >"$c/start.stdout" 2>"$c/start.err" || start_rc=$?
   o_plan=$(out_of "$c" plan) o_level=$(out_of "$c" level) o_head=$(out_of "$c" head) o_check_id=$(out_of "$c" check_id) o_slug=$(out_of "$c" slug)
 }
@@ -587,6 +590,66 @@ want_rc "start with nowhere to write its outputs stops" "$c" "$start_rc" 2
 check "start with nowhere to write its outputs starts no check" test "$(posts "$c" 'POST repos/o/r/check-runs')" = 0
 c=$(fcase); start_job "$c" GATE_APP_SLUG='bad slug'
 want_rc "start with an unusable slug stops" "$c" "$start_rc" 2
+# --- the gate asks the owner for a sign-off once the review is over, so the last job calls apply --ask
+# after the verdict is written. The stub doesn't list the check a run writes, so review.json says what
+# GitHub lists by then.
+waiting='{"v": 2, "pr": 7, "base": "dev", "head": "abc123", "tier": "owner", "signoff": "none", "reasons": [{"code": "path", "detail": "touches src/app.ts"}], "record": null, "needs_review": false}'
+ends_as() { # ends_as <case> <conclusion> <the record's cause> [VAR=value ...]: the last job, with that verdict listed when it ends
+  local c=$1 co=$2 cause=$3; shift 3
+  a_run 30 completed failure "$bot" 'risk-gate verdict (dev)' "$waiting" | on_commit "$c" abc123
+  start_job "$c"; read_job "$c"
+  a_run 41 completed "$co" "$bot" 'review verdict' "{\"pr\": 7, \"cause\": \"$cause\", \"findings\": [{\"state\": \"open\", \"held\": false}]}" |
+    jq -s '{total_count: length, check_runs: .}' >"$c/review.json"
+  finish_job "$c" "$@"
+}
+gate_comment() { jq -r .body "$1/body.POST.repos_o_r_issues_7_comments"; }   # the last comment written, which is the gate's
+c=$(fcase); ends_as "$c" success clean
+want_rc "the review passes a PR the gate holds" "$c" "$rc" 0
+check "the review passes a PR the gate holds: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
+check "the review passes a PR the gate holds: the gate's comment asks for the sign-off" grep -q '^This PR waits for your sign-off\.' <(gate_comment "$c")
+check "the review passes a PR the gate holds: it asks after the review's verdict" \
+  awk '/^PATCH repos.o.r.check-runs.41$/ { verdict = NR } /^POST repos.o.r.issues.7.labels$/ { label = NR } END { exit !(verdict && label > verdict) }' "$c/log"
+check "the review passes a PR the gate holds: the label goes out with the workflow's own token" \
+  grep -qx "POST repos/o/r/issues/7/labels $(sum_of "$thread_token")" "$c/tokens"
+c=$(fcase); ends_as "$c" failure open-findings
+check_not "the review ends red with a finding open: awaiting-owner is not added" grep -qx 'POST repos/o/r/issues/7/labels' "$c/log"
+check "the review ends red with a finding open: the comment says nothing is asked yet" grep -q "^Your sign-off isn't needed yet\." <(gate_comment "$c")
+c=$(fcase); ends_as "$c" success clean STUB_FAIL='POST repos/o/r/issues/7/labels'
+want_rc "the gate can't ask" "$c" "$rc" 0
+check "the gate can't ask: the review's verdict stands" jq -e '.conclusion == "success"' "$c/check.41.json"
+check "the gate can't ask: the log says what to do" grep -q '^review-run: the gate could not be told that the review is over\. Rerun the risk gate\.$' "$c/err"
+# A review that can't finish is over too, and the owner decides a PR labelled needs-review.
+for stop in 'GET repos/o/r/pulls/7/files' 'GET repos/o/r/git/ref/heads/main'; do
+  c=$(fcase); a_run 30 completed failure "$bot" 'risk-gate verdict (dev)' "${waiting/\"needs_review\": false/\"needs_review\": true}" | on_commit "$c" abc123
+  start_job "$c"; read_job "$c"
+  a_run 41 completed failure "$bot" 'review verdict' '' | jq -s '{total_count: length, check_runs: .}' >"$c/review.json"
+  finish_job "$c" STUB_FAIL="$stop"
+  want_rc "the last job stops early ($stop)" "$c" "$rc" 2
+  check "the last job stops early ($stop): the gate asks about a PR labelled needs-review" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
+done
+# The first job takes an earlier question back, because the review of this head runs again.
+c=$(fcase); echo '[{"name": "awaiting-owner"}]' >"$c/labels.json"
+a_run 30 completed failure "$bot" 'risk-gate verdict (dev)' "$waiting" | on_commit "$c" abc123
+echo '{"total_count": 0, "check_runs": []}' >"$c/review.json"   # start finds no check to take over, then the gate sees the new one
+a_run 41 in_progress null "$bot" 'review verdict' '' | jq -s '{total_count: length, check_runs: .}' >"$c/review.second.json"
+start_job "$c"
+want_rc "a new review of a PR the gate asked about" "$c" "$start_rc" 0
+check "a new review of a PR the gate asked about: awaiting-owner comes off" grep -qx "DELETE repos/o/r/issues/7/labels/awaiting-owner $(sum_of "$thread_token")" "$c/tokens"
+check "a new review of a PR the gate asked about: the comment says nothing is asked yet" grep -q "^Your sign-off isn't needed yet\." <(gate_comment "$c")
+check "a new review of a PR the gate asked about: the review's check comes first" \
+  awk '/^POST repos.o.r.check-runs$/ { started = NR } /^DELETE .*awaiting-owner$/ { label = NR } END { exit !(started && label > started) }' "$c/log"
+c=$(fcase); echo '[{"name": "awaiting-owner"}]' >"$c/labels.json"
+a_run 30 completed failure "$bot" 'risk-gate verdict (dev)' "$waiting" | on_commit "$c" abc123
+a_run 41 in_progress null "$bot" 'review verdict' '' | jq -s '{total_count: length, check_runs: .}' >"$c/review.json"
+start_job "$c" STUB_FAIL='DELETE repos/o/r/issues/7/labels/awaiting-owner'
+want_rc "the first job can't take the question back" "$c" "$start_rc" 0
+check "the first job can't take the question back: the plan is still handed on" test "$o_plan" = review
+check "the first job can't take the question back: the log says so" grep -q '^review-run: the gate could not be told that a review has started\.' "$c/start.err"
+
+c=$(fcase); start_job "$c"; read_job "$c"; finish_job "$c"
+want_rc "the gate has no verdict yet" "$c" "$rc" 0
+check_not "the gate has no verdict yet: the review writes no label" grep -qE '^(POST|DELETE) .*/labels' "$c/log"
+
 # Each of these stops finish before it reads anything: the log is as long as start left it.
 lines() { wc -l <"$1/log" | tr -d ' '; }
 c=$(fcase); start_job "$c"; read_result=skipped; before=$(lines "$c"); finish_job "$c" REVIEW_CHECK_ID='41; rm -rf x'

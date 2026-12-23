@@ -22,6 +22,9 @@
 #   checks stands <owner/repo> <sha> <name> <app slug>
 #       Exit 0 when the app's newest check of that name on the commit is completed with a conclusion
 #       GitHub counts as passed: success, neutral or skipped. Exit 3 when it is not, 2 for an error.
+#   checks latest <owner/repo> <sha> <name> <app slug>
+#       Prints {"done": <bool>, "passed": <bool>, "text": <string or null>} for the app's newest check of
+#       that name on the commit. passed is what stands looks for. Exit 0 found, 3 none, 2 error.
 #   checks running <owner/repo> <sha> <name> <app slug>
 #       Exit 0 when the app's newest check of that name on the commit is not completed yet. Exit 3 when
 #       it is completed or the commit has none, 2 for an error.
@@ -32,7 +35,8 @@
 # no state: the gate writes one over a pass that stands under the other base's name.
 #
 # A check's output text holds 65,535 bytes, and nothing shows what GitHub does with a longer one. write
-# refuses a longer state before it sends anything. If the text it reads back still differs, it sets
+# refuses a longer state before it sends anything. It reads the text back, up to five times, because
+# GitHub can answer a read right after a write from an older copy. If the text still differs, write sets
 # the check to failed, so a check never stays green over a state the run did not write.
 #
 # last reads the head, the before sha when it is hex and not all zeros, the commits the PR's last 20
@@ -41,13 +45,14 @@
 # the head: a head moved back to an earlier commit carries that commit's older state, and the newer one
 # is on the commit the push replaced. A state that names another PR never counts, on a commit of this
 # PR or on one two PRs share: a branch built on another PR's head has that PR's checks in its history.
-# Env: GH_TOKEN.
+# Env: GH_TOKEN; CHECKS_READ_PAUSE, the seconds between two of those reads (2 when unset).
 
 set -Eeuo pipefail
 
 LIMIT=65535       # bytes in a check's output text, and in its summary
 MORE=30           # commits of the PR last reads besides the head, the before sha and the replaced ones
 FORCE_PUSHES=20   # force-pushes whose replaced commit last looks at
+READS=5           # times write reads its text back before it takes the text to differ
 
 die() {
   printf 'checks: %s\n' "$*" >&2
@@ -125,6 +130,8 @@ case $cmd in
     esac
     [[ -f $summary_file ]] || die "no summary file at $summary_file"
     [[ -f $state_file ]] || die "no state file at $state_file"
+    pause=${CHECKS_READ_PAUSE:-2}
+    [[ $pause =~ ^[0-9]+$ ]] || die "CHECKS_READ_PAUSE must be whole seconds"
     # --rawfile, not -Rs: jq 1.8.1 reading raw input splits a character that crosses its 4 KB buffer.
     bytes=$(jq -n --rawfile s "$state_file" '$s | utf8bytelength')
     (( bytes <= LIMIT )) || die "the state is $(commas "$bytes") bytes, over the $(commas "$LIMIT") a check holds"
@@ -143,8 +150,13 @@ case $cmd in
       id=$(jq -r '.id // empty' "$tmp/sent.json")
       [[ $id =~ ^[0-9]+$ ]] || die "GitHub sent no id for the new check run"
     fi
-    api "$tmp/back.json" "read check run $id back" "repos/$repo/check-runs/$id"
-    if ! jq -e --rawfile state "$state_file" '(.output.text // "") == $state' "$tmp/back.json" >/dev/null 2>&1; then
+    same=0
+    for (( i = 1; i <= READS; i++ )); do
+      (( i == 1 )) || sleep "$pause"
+      api "$tmp/back.json" "read check run $id back" "repos/$repo/check-runs/$id"
+      if jq -e --rawfile state "$state_file" '(.output.text // "") == $state' "$tmp/back.json" >/dev/null 2>&1; then same=1; break; fi
+    done
+    if (( ! same )); then
       jq -n '{status: "completed", conclusion: "failure",
               output: {title: "The gate could not store its state", text: "",
                        summary: "GitHub holds another text for this check than the one the gate wrote. Run the gate again."}}' >"$tmp/body.json"
@@ -234,6 +246,17 @@ case $cmd in
       *) die "can't tell whether a pass stands under $3 on $2" ;;
     esac ;;
 
+  latest)
+    (( $# == 4 )) || die "usage: checks latest <owner/repo> <sha> <name> <app slug>"
+    need_repo "$1"; need_sha "$2"
+    runs "$1" "$2" "$3"
+    jq -c --arg slug "$4" '[.[] | select(.app.slug == $slug)] | max_by(.id) | select(. != null)
+      | (.status == "completed") as $done
+      | {done: $done, passed: ($done and (.conclusion | IN("success", "neutral", "skipped"))), text: .output.text}' "$tmp/runs.json" >"$tmp/latest.json" 2>/dev/null ||
+      die "can't read the newest check of $3 on $2"
+    [[ -s $tmp/latest.json ]] || exit 3
+    cat "$tmp/latest.json" ;;
+
   running)
     (( $# == 4 )) || die "usage: checks running <owner/repo> <sha> <name> <app slug>"
     need_repo "$1"; need_sha "$2"
@@ -247,5 +270,5 @@ case $cmd in
       *) die "can't tell whether a check of $3 is still running on $2" ;;
     esac ;;
 
-  *) die "usage: checks start|write|read|texts|last|stands|running ..." ;;
+  *) die "usage: checks start|write|read|texts|last|stands|latest|running ..." ;;
 esac

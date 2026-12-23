@@ -10,7 +10,7 @@ The files below are the source of truth. This document summarises them; if one d
 | `global/AGENTS.md`                       | Global rules for every harness: how to write code, package managers, git, commit format, writing  |
 | `global/CLAUDE.md`                       | Imports `AGENTS.md` and `RTK.md`, and adds the Claude Code parts: how the writing skill loads and which skill library drives a session |
 | `settings/claude.json`                   | The user's keys of `~/.claude/settings.json`: model, hooks, permissions, `autoMode` git rules     |
-| `review/git-guard.sh`                    | Blocks commits and pushes to `main`, `master` and `dev`, unsafe merges, label changes, the sign-off command, resuming auto-merge, changes to the gate's repo variables, reads of the Keychain items, writes to environments, and hook skips |
+| `review/git-guard.sh`                    | Blocks commits and pushes to `main`, `master` and `dev`, unsafe merges, label changes, the sign-off command, resuming auto-merge, changes to the gate's repo variables, reads of the Keychain items, writes to environments, hook skips, and `env -S` |
 | `review/tests/`                          | The guard's test cases (`cases.tsv`) and the test runners for the guard, the gate, the review, the pause switch, setup and sign-off, which CI runs |
 | `review/agent-repo-setup`                | Sets up a GitHub repo for the Agent PR workflow and keeps its gate files up to date               |
 | `review/templates/agent-repo/`           | What the setup script installs: the review, risk-gate and digest workflows, the gate's and the review's scripts in `.github/agent-gate/`, the `risk-paths` file and a starter `REVIEW.md` |
@@ -121,11 +121,11 @@ When the user hands off the rest of a directed task ("keep going", "finish the r
 1. Branch from `origin/dev` after `git fetch origin`. Before making a worktree, confirm `.claude/worktrees/` is gitignored.
 2. Run the commands the repo's CI workflow runs until they all pass locally.
 3. Push the branch and run `gh pr create --base dev`. The title uses the commit format. The body says what changed, how it was verified, and the preview link if the host posts one. Add one line `Decided with the owner: <decision>` for each lasting decision the user actually made in chat, so the review agent doesn't argue it again. After those lines, the body ends with `## Verification` (what was run, what it showed, and a `Level:` line naming `unit`, `simulation`, `hardware`, `manual` or `ci`) and `## How to undo`. Add `--label needs-review` when the change is risky.
-4. Run `gh pr checks <n> --watch --required`, then read the review's summary and every thread it opened. Fix each finding or reply in its thread with a concrete reason. A push starts the next review, and after a reply with no push the agent reruns the review's run. The review resolves its own threads. A finding that is only in the summary needs no reply and no push. Fix one listed as found late when pushing for another reason, and name the ones still listed when reporting the PR. Three rounds at most (see "The review" below). If a review run errors out, or ends with `review verdict` still in progress, rerun it once with every job. If it errors again, add `needs-review` and stop. A `risk-gate` or review check that is red only because the PR waits on the user is the hold, and the PR is done. A `risk-gate` check that is red because the proof is missing is the agent's to fix in the PR body. A repo whose rulesets aren't set up yet has no required checks, so run plain `gh pr checks <n> --watch` there.
+4. Run `gh pr checks <n> --watch --required`, then read the review's summary and every thread it opened. Fix each finding or reply in its thread with a concrete reason. A push starts the next review, and after a reply with no push the agent reruns the review's run. The review resolves its own threads. A finding that is only in the summary needs no reply and no push. Fix one listed as found late when pushing for another reason, and name the ones still listed when reporting the PR. Three rounds at most (see "The review" below). If a review run errors out, or ends with `review verdict` still in progress, rerun it once with every job, even if `awaiting-owner` is on by then. If it errors again, add `needs-review` and stop. A `risk-gate` or review check that is red only because the PR waits on the user is the hold, and the PR is done once it carries `awaiting-owner`. A flagged PR without that label still waits on its review, even one with `needs-review`: the gate adds it when the review leaves nothing for the agent to do. An older gate adds the label when the PR opens, so there the agent finishes the loop first. If a flagged PR's review has passed, or the agent stopped after a second error, and the label is still missing, rerun the `risk-gate` check once. A `risk-gate` check that is red because the proof is missing is the agent's to fix in the PR body. A repo whose rulesets aren't set up yet has no required checks, so run plain `gh pr checks <n> --watch` there.
 5. Check that `gh api repos/{owner}/{repo}/rules/branches/dev` lists `required_status_checks`, then turn on auto-merge with `gh pr merge <n> --auto --rebase`. If no such rule exists, the repo isn't set up yet: run `agent-repo-setup` and give the user the PR link.
 6. After the merge, remove the worktree and delete the local branch. If GitHub left the branch on the remote, delete it too with `git push origin --delete <branch>`.
 
-Report each PR as a link plus its state: merged, waiting on checks, or waiting on the user (`awaiting-owner`, or `needs-review` if that is the label the PR carries). For a PR waiting on the user, say that the user can sign off with `/signoff-agent-pr <n>`. When `finishing-a-development-branch` or pstack offers a local merge, take the PR option instead.
+Report each PR as a link plus its state: merged, waiting on checks or the review, or waiting on the user (`awaiting-owner`). For a PR waiting on the user, say that the user can sign off with `/signoff-agent-pr <n>`. When `finishing-a-development-branch` or pstack offers a local merge, take the PR option instead.
 
 ### The review
 
@@ -199,6 +199,7 @@ The verdict check's text holds the review's record as one line of JSON: the PR, 
 | `draft`, `fork` | red | No review: the PR is a draft, or comes from a fork |
 | `shared-head` | red | No review: PR #n has the same head commit |
 | `record-too-large` | red | The review's record is too large to store |
+| `stopped` | red | The review could not finish, and findings were open |
 
 A check belongs to a commit, so two open PRs on one head commit would share the check and overwrite each other's record. Neither gets a pass (`shared-head`): close one and rerun the review on the other. A run that fails before it can judge ends red with the title "The review could not finish".
 
@@ -212,7 +213,7 @@ A Dependabot PR is reviewed like any other. A `pull_request_target` run that Dep
 
 The review learns of a sign-off from the gate's state, never from the label. A sign-off covers what the review had posted when the user signed. When the user signed the head the review is looking at, the run calls no model: the open findings are marked as signed off, their threads are resolved, and the verdict is green with the cause `signed-off`, or `signed-off-no-review` when no review had run.
 
-When the user signs while a review is reading, the PR still passes on that commit, and with auto-merge on it can merge before the user sees what the review found. The review's findings are kept: the summary lists them under "Signed off before the review finished", with no thread, and `review-tally` gives each a row. The sign-off doesn't cover them, so they block after the next push, even when the gate keeps the sign-off, unless the user signs the new commit. They get their threads then, without a line number when their file has changed since. An open finding that the review saw fixed closes as fixed. If that review failed, or its record is too large to store, nothing of it is kept and the sign-off stands on its own. To see the findings first, sign after `review verdict` has finished.
+When the user signs while a review is reading, the PR still passes on that commit, and with auto-merge on it can merge before the user sees what the review found. The review's findings are kept: the summary lists them under "Signed off before the review finished", with no thread, and `review-tally` gives each a row. The sign-off doesn't cover them, so they block after the next push, even when the gate keeps the sign-off, unless the user signs the new commit. They get their threads then, without a line number when their file has changed since. An open finding that the review saw fixed closes as fixed. If that review failed, or its record is too large to store, nothing of it is kept and the sign-off stands on its own. To see the findings first, sign after the gate has asked.
 
 After a push, the gate may keep the sign-off (see "Signing off" below). The review still reviews the new code. Findings the user signed stay covered, and a new Important finding blocks until it is settled or the user signs again. When the gate drops the sign-off, the findings it covered block again, and the gate reruns the review so the verdict shows it. A review that reads new code also shows the second call the signed findings among the open ones, so a push that fixes one closes it when that review finds the sign-off dropped. While the sign-off stands, that answer counts only for the findings it doesn't cover.
 
@@ -230,7 +231,7 @@ The gate judges open PRs only. On a closed or merged PR the check ends red and t
 
 #### The gate's app and its verdict check
 
-The gate acts on a PR as `code-review-penguin`, a GitHub App the user owns. Each gate job runs in the `agent-verdict` environment, which holds the app's key and admits only the default branch. The job trades the key for a token for that one repo, which expires within an hour. The gate writes its comment with that token. It changes labels with the workflow's own token, because a label changed with that token starts no new run.
+The gate acts on a PR as `code-review-penguin`, a GitHub App the user owns. Each gate job runs in the `agent-verdict` environment, which holds the app's key and admits only the default branch. The job trades the key for a token for that one repo, which expires within an hour. The gate writes its comment with that token. It changes labels with the workflow's own token, because a label changed with that token starts no new run. The review's first and last job can also change `awaiting-owner` and the gate's comment (see "When the gate asks for a sign-off" below).
 
 With the app's token the gate also writes a second check, the verdict check: `risk-gate verdict (dev)` for a PR into `dev`, and `risk-gate verdict (<default branch>)` for a PR into the default branch. The rulesets require it from the app, so a check of the same name from a workflow run doesn't count. The job check, `risk-gate (<base>)`, comes from GitHub Actions, and any workflow run in the repo can report one.
 
@@ -244,14 +245,14 @@ The gate's comment on the PR is for the reader. The gate keeps no data in it and
 
 The gate starts the verdict check, in progress, before it reads the PR. A run that then fails ends with a failed verdict check on that head, so an older pass doesn't stand there.
 
-After its verdict is written, the gate compares it with the review's. The review learns of a sign-off from the gate's state, so the two can disagree in two ways: the gate shows a sign-off and the `review verdict` check is red, or that check is green because of a sign-off the gate has since dropped. It also reruns a green review that still lists findings as waiting for the owner right after a sign-off, so the summary stops saying so. The gate then reruns the review's run for the PR's head (`review-rerun`). It reruns nothing when a rerun could not change the verdict: for a draft's review, for a review that already counts the sign-off and found something after it (a sign-off given on this head that the record does not hold yet is still rerun), and when the run its record names started for another commit, where its log says to push or reopen the PR. Nor does it rerun a run that GitHub's answer names no commit for, and its log says to rerun the review by hand. It uses the workflow's own token for that, which is why the gate's job has `actions: write`; the app has no permission on Actions. The two can disagree only when a sign-off is in play: the gate shows one, the gate dropped one on this run, or the review's last record passed because of one. In that case the step waits up to 3 minutes for a review that is still running, then compares. With no sign-off in play it reruns nothing and doesn't wait. It can't fail the gate's job: when GitHub refuses the rerun, the step prints GitHub's message, the review stays as it is, and the author reruns it. The step finds nothing to rerun until the default branch's `review.yml` writes a `review verdict` check, and it is skipped for a PR into the default branch.
+After its verdict is written, the gate compares it with the review's. The review learns of a sign-off from the gate's state, so the two can disagree in two ways: the gate shows a sign-off and the `review verdict` check is red, or that check is green because of a sign-off the gate has since dropped. It also reruns a green review that still lists findings as waiting for the owner right after a sign-off, so the summary stops saying so. The gate then reruns the review's run for the PR's head (`review-rerun`). It reruns nothing when a rerun could not change the verdict: for a draft's review, for a review that already counts the sign-off and found something after it (a sign-off given on this head that the record does not hold yet is still rerun), and when the run its record names started for another commit, where its log says to push or reopen the PR. Nor does it rerun a run that GitHub's answer names no commit for, and its log says to rerun the review by hand. It uses the workflow's own token for that, which is why the gate's job has `actions: write`; the app has no permission on Actions. The two can disagree only when a sign-off is in play: the gate shows one, the gate dropped one on this run, or the review's last record passed because of one. In that case the step waits up to 3 minutes for a review that is still running, then compares. With no sign-off in play it reruns nothing and doesn't wait. It can't fail the gate's job: when GitHub refuses the rerun, the step prints GitHub's message, the review stays as it is, and the author reruns it. The step finds nothing to rerun until the default branch's `review.yml` writes a `review verdict` check, and it is skipped for a PR into the default branch, unless that branch is `dev`.
 
 The gate gives each PR one of three tiers:
 
 | Tier      | What it means                                                                                     |
 | --------- | ------------------------------------------------------------------------------------------------- |
 | `auto`    | Nothing flagged the PR. It merges once CI and the review pass.                                    |
-| `owner`   | Something flagged the PR. It carries the `awaiting-owner` label and waits for the user's sign-off. |
+| `owner`   | Something flagged the PR. It needs the user's sign-off, and the gate asks once the review is over. |
 | `blocked` | The PR body has no proof, the PR targets a branch other than `dev` or the default branch, or another open PR has the same head commit. The author agent fixes it. A sign-off doesn't clear this tier. |
 
 The gate checks the three blocking rules first, then its fixed rules in `gate.jq`. It asks the classifier only when neither flagged the PR.
@@ -261,14 +262,43 @@ flowchart TD
     pr["PR"] --> block{"Blocking rules pass: proof, base branch, no shared head?"}
     block -->|no| blocked["blocked: no-proof, other-base or shared-head"]
     block -->|yes| fixed{"Fixed rules in gate.jq flag it?"}
-    fixed -->|yes| owner["owner: awaiting-owner label"]
+    fixed -->|yes| owner["owner: needs the user's sign-off"]
     fixed -->|no| classifier[("classifier: is the change sensitive? does it make a lasting decision?")]
     classifier -->|no to both| auto["auto"]
     classifier -->|a yes, an unsure or no answer| owner
-    owner --> signoff["/signoff-agent-pr or the approved label"]
+    owner --> over{"Review of the head over, with nothing left for the author?"}
+    over -->|not yet| later["no label: the comment says a sign-off comes later"]
+    later -->|the review runs again| over
+    over -->|yes| ask["awaiting-owner label: the comment asks"]
+    ask --> signoff["/signoff-agent-pr or the approved label"]
     signoff --> merge["merges after CI and review"]
     auto --> merge
 ```
+
+#### When the gate asks for a sign-off
+
+A sign-off turns the review green, so one given too early merges a PR with its findings open. The gate therefore asks once the review of the head commit is over and nothing is left for the author to do. Asking means two things: the PR gets the `awaiting-owner` label, and the gate's comment says how to sign off.
+
+| The review of the head                                                                | Does the gate ask?                      |
+| ------------------------------------------------------------------------------------- | --------------------------------------- |
+| Still running, or skipped because the PR is a draft                                   | Not yet                                 |
+| Passed                                                                                | Yes                                     |
+| Red, with a finding the author can still fix or answer                                | Not yet                                 |
+| Red, and every open finding waits for the user, or it is still red after three rounds | Yes                                     |
+| Failed or was killed, so it gave no verdict on the code                               | Only when the PR carries `needs-review` |
+| Not run, because the PR comes from a fork                                             | Yes                                     |
+| Failed or was killed, on a PR from a fork                                             | Yes                                     |
+| Red, failed or killed, on a PR that a bot such as Dependabot opened                   | Yes                                     |
+
+A PR into the default branch gets no review, so the gate asks there at once. When the default branch is `dev`, its PRs are reviewed and the table applies. A PR that is moved from the default branch to `dev` gets its first review after the next push, or when it is closed and reopened, and the gate asks after that.
+
+Until it asks, the comment lists what flagged the PR and says that a sign-off will be needed later. The verdict check is red from the start and stays red until the sign-off. A sign-off the user gives before the gate asks still counts.
+
+The gate and the review run at the same time, and the one that ends last asks. The review calls `apply --ask` for this, which changes only the label and the comment. Its last job calls it when the review is over. Its first job calls it too, so a question about this commit is taken back while a new review reads it. If a call fails, the job's log says "the gate could not be told", and the label can be missing after a passed review or left on during a new one. A review that is killed, or whose last job never starts, makes no call and leaves no such line, so a PR that the table says is asked about can wait without the label. In both cases, rerun the risk gate.
+
+A PR the user wrote by hand follows the same table. The user is its author, so while a finding is open for the author, the gate doesn't ask.
+
+When the gate drops a sign-off that the review's pass rests on, it reruns the review, and the question comes after that rerun. If GitHub refuses the rerun, the gate asks at once.
 
 #### What flags a PR
 
@@ -302,7 +332,7 @@ A PR into any branch except the default branch needs two sections in its body, b
 
 #### The three labels
 
-- `awaiting-owner`: the gate adds it to a flagged PR that waits for the user and removes it from every other PR.
+- `awaiting-owner`: it is on a flagged PR while the gate asks for the user's sign-off (see "When the gate asks for a sign-off" above), and off otherwise.
 - `needs-review`: the author agent or the review adds it, and only the user removes it. The label holds the PR until the user takes it off. The gate reads who did what from GitHub's list of the PR's events, which names the account behind each label change. If the last `needs-review` event is anything but a removal by the repo's owner, the PR stays flagged, even when the label is gone. So a workflow or an agent that removes the label releases nothing. To release a PR held that way, the user adds the label again and removes it.
   - The author agent adds it for what the gate can't see: a lasting decision the user hasn't made, a test it weakened or a budget it lowered, a review finding it couldn't settle in three rounds, and anything it isn't sure is safe to merge unseen.
   - The review (`review.yml`, see "The review" above) adds it as the app in four cases: a serious finding still disputed after three rounds, a finding nobody answered in three rounds, a PR whose review is still red after three rounds, and, in `observe` mode, a finding that was withdrawn, closed on the author's reason, or marked fixed in a run that only settled replies. A `Decided with the owner:` line in the PR body tells the reviewer what the user chose, so it doesn't argue the choice again. The gate's classifier, not the review, flags a lasting decision.
@@ -393,7 +423,7 @@ Commits and PRs carry the user's name only. Add an AI trailer (`Co-Authored-By:`
 
 ### What enforces the rules
 
-- `review/git-guard.sh`, linked at `~/.claude/hooks/git-guard.sh`, a PreToolUse hook that runs in every permission mode. It denies commits on `main`, `master` and `dev` (a new repo's first commit is allowed), pushes to them, merging a PR without `--auto` or with `--admin`, merges through `gh api`, adding `approved`, removing `needs-review`, running the sign-off script or its Touch ID helper, a `claude` command that names the sign-off, `agent-automerge resume`, setting or deleting the `AGENT_AUTOMERGE`, `AGENT_GATE_MODEL`, `AGENT_REVIEW_MODE` and `AGENT_APP_CLIENT_ID` variables, asking the Keychain for the value of `claude-review-oauth` or `agent-forge-app-key` or dumping the Keychain, writing a repo's environments or their secrets, repo edits, ruleset and branch-protection writes, and skipping hooks (`--no-verify`, `commit -n`, `core.hooksPath`). It scans the command text, so a command that only mentions a blocked pattern is denied too: a heredoc, or a read-only `gh` call that names both `needs-review` and the `delete_branch_on_merge` setting. Put such text in a file first.
+- `review/git-guard.sh`, linked at `~/.claude/hooks/git-guard.sh`, a PreToolUse hook that runs in every permission mode. It denies commits on `main`, `master` and `dev` (a new repo's first commit is allowed), pushes to them, merging a PR without `--auto` or with `--admin`, merges through `gh api`, adding `approved`, removing `needs-review`, running the sign-off script or its Touch ID helper, a `claude` command that names the sign-off, `agent-automerge resume`, setting or deleting the `AGENT_AUTOMERGE`, `AGENT_GATE_MODEL`, `AGENT_REVIEW_MODE` and `AGENT_APP_CLIENT_ID` variables, asking the Keychain for the value of `claude-review-oauth` or `agent-forge-app-key` or dumping the Keychain, writing a repo's environments or their secrets, repo edits, ruleset and branch-protection writes, skipping hooks (`--no-verify`, `commit -n`, `core.hooksPath`), and `env -S`, whose string it can't read. It scans the command text, so a command that only mentions a blocked pattern is denied too: a heredoc, or a read-only `gh` call that names both `needs-review` and the `delete_branch_on_merge` setting. Put such text in a file first. Commits, pushes and `curl` calls that change a ruleset, branch protection or a repo's settings are the exception: for them, a heredoc or the words of an `echo` count only when something in the command could run that text.
 - The Touch ID prompt in `review/signoff-agent-pr`. Claude Code doesn't run PreToolUse hooks for a skill's inline shell line, so the guard never sees the command that `/signoff-agent-pr` runs. The fingerprint is the check that holds there, whoever started the command.
 - `"onFailure": "block"` on the guard's hook entry in `settings/claude.json`. Claude Code lets the command through when a hook fails to start, so without this key a broken link would turn the guard off silently. With it, a missing guard blocks every Bash command and shows the error.
 - `review/tests/run.sh`, which pipes each case in `review/tests/cases.tsv` into the guard and compares the decision. CI runs it, and a change to the guard adds or updates a case.

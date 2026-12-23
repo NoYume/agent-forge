@@ -69,6 +69,27 @@ def verdict_name($base; $default):
 def other_verdict_name($base; $default):
   if $base == $default then "risk-gate verdict (dev)" else "risk-gate verdict (\($default))" end;
 
+# Whether the gate asks the owner now for the sign-off a flagged PR needs. A sign-off given while the
+# review still runs, or while its author has findings to fix, is dropped by the next push, or lets the
+# PR merge without the fixes. So the gate asks once the review of the head has passed, or when what the
+# review left open is the owner's to decide: a fork, which gets no review, findings held after three
+# rounds, a review that failed on a PR held by needs-review, and any red review that nobody answers
+# ($unanswered): the one of a PR that a bot such as Dependabot opened, or that comes from a fork.
+# The input is what checks latest prints for the review's check. $pr is the PR its record must name,
+# because two PRs can share a commit. A pass that rests on a sign-off doesn't count: the gate asks only
+# when no sign-off covers the PR, and then review-rerun runs that review again. $no_rerun says that it
+# could not, so that pass is all there will be.
+def asks($pr; $needs_review; $no_rerun; $unanswered):
+  (.text | (try fromjson catch null) | if type == "object" and .pr == $pr then . else null end) as $record
+  | if .done != true then false
+    elif .passed == true then $record != null and ($no_rerun or ($record.cause | IN("signed-off", "signed-off-no-review") | not))
+    elif $record.cause == "fork" then true
+    elif $record.cause | IN("draft", "head-moved") then false
+    elif $unanswered then true
+    elif $record.cause == "open-findings" then
+      $record.held == true or ([$record.findings[]? | select(.state == "open") | .held == true] | length > 0 and all)
+    else $needs_review end;
+
 # The classifier's answer, as the gate accepts it: an object whose "answer" (is the change sensitive?)
 # and "lasting" (does it make a lasting decision?) are each yes, no or unsure, and whose "reason" is a
 # string. It gives {answer, lasting, reason}, or nothing for anything else. classify (for the local
@@ -165,7 +186,7 @@ def core_sentences($code; $text):
   elif $code == "default-branch" and ($text | startswith("targets ")) then
     ["It targets the default branch, \($text | ltrimstr("targets ") | span)."]
   elif $code == "paused" then ["Auto-merge is paused."]
-  elif $code == "gate-error" then ["The gate could not trust what it read: \($text | span)."]
+  elif $code == "gate-error" then ["The gate could not trust what it read" + (if $text == "" then "." else ": \($text | span)." end)]
   elif $code == "no-proof" then
     [$text | split("; ")[] | select(length > 0) | proof_sentence] | if length > 0 then . else [generic_sentence($code; $text)] end
   elif $code == "other-base" and ($text | startswith("targets ")) then

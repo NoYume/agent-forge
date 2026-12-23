@@ -6,9 +6,12 @@
 #       Starts the "review verdict" check on the PR's head, reads the PR's facts and decides what the
 #       run needs. It writes five step outputs to $GITHUB_OUTPUT: head and check_id (the commit and the
 #       check it started), slug (the app's), plan and level (what review-rules plan said).
+#       Once the check is started, it has the gate take back a sign-off it asked for on this head
+#       (apply --ask), because the owner should see what this review finds first.
 #   review-run finish <owner/repo> <pr>
 #       Reads the facts again, takes the reading job's result, and hands both to review-apply, which
-#       posts and writes the verdict.
+#       posts and writes the verdict. Then it has the gate ask the owner for a sign-off, or take the
+#       question back (apply --ask), because the gate asks only once the review is over.
 #
 # start reads the PR's head from the API, never from the run's event: a rerun carries the event of the
 # first attempt. It starts the check before it reads the facts. The check is a new one, in progress, so
@@ -32,13 +35,15 @@
 #
 # Exit: start exits 0 when the outputs are written, 1 for a PR that isn't open and 2 for an error.
 # finish exits with review-apply's status (0 the review passes, 1 it doesn't, 2 an error), and 2 when it
-# can't get that far. A half that fails after the check was started completes it as a failure with no
+# can't get that far. A gate that can't be told is only a line in the log: the verdict stands. A half that fails after the check was started completes it as a failure with no
 # text, under the title "The review could not finish", so the check never hangs and never passes.
 # review-apply does the same for its own errors and keeps the record so far.
 #
 # Env, both halves: GH_TOKEN (the app's token); GATE_APP_SLUG, the app's slug; and what review-gather
 # reads (AGENT_REVIEW_MODE, AGENT_REVIEW_LEVEL, AGENT_AUTOMERGE, GITHUB_RUN_ID).
-# start also needs GITHUB_OUTPUT. finish also takes:
+# start also needs GITHUB_OUTPUT. Both take REVIEW_THREAD_TOKEN, the workflow's own token: the gate's
+# label goes out with it, so it starts no new run of the gate.
+# finish also takes:
 #   REVIEW_START_HEAD, REVIEW_CHECK_ID   start's head and check_id outputs, both or neither
 #   REVIEW_START_ATTEMPT                 the attempt of the run that start ran in. When it is not this
 #                                        attempt (GITHUB_RUN_ATTEMPT), only the last job was rerun: the
@@ -68,7 +73,16 @@ fail_closed() {
 die() {
   printf 'review-run: %s\n' "$*" >&2
   fail_closed
+  (( ! ending )) || tell_gate 'the review is over'
   exit 2
+}
+# tell_gate <what happened>: the gate asks the owner for a sign-off, or takes the question back, by what
+# the two checks on the head say now. An error is only a line in the log.
+ending=0   # 1 while a failure of finish still has to be told
+tell_gate() {
+  ending=0
+  GATE_LABEL_TOKEN=${REVIEW_THREAD_TOKEN:-} "$dir/apply" --ask "$repo" "$pr" >&2 \
+    || echo "review-run: the gate could not be told that $1. Rerun the risk gate." >&2
 }
 # Anything set -e catches that I didn't plan for is an error too, not a bare jq or gh status.
 trap 'die "unexpected failure near line $LINENO"' ERR
@@ -119,6 +133,7 @@ case $half in
     put head "$head"
     put check_id "$id"
     put slug "$slug"
+    tell_gate 'a review has started'
 
     gather_facts
     [[ $(jq -r '.head' "$tmp/facts.json") == "$head" ]] || die "PR #$pr's head moved while the run started"
@@ -139,7 +154,7 @@ case $half in
     [[ -z $id || -n $start_head ]] || die "REVIEW_CHECK_ID came without REVIEW_START_HEAD"
     start_attempt=${REVIEW_START_ATTEMPT:-}
     [[ -z $start_attempt || $start_attempt =~ ^[0-9]+$ ]] || die "REVIEW_START_ATTEMPT is not a number"
-    head_sha=$start_head check_id=$id
+    head_sha=$start_head check_id=$id ending=1
     # review-apply checks the model's text with perl and stops without it, before it takes the check.
     command -v perl >/dev/null || die "perl is not installed, so the review's text can't be checked"
 
@@ -186,5 +201,6 @@ case $half in
     trap - ERR
     rc=0
     "$dir/review-apply" "$repo" "$pr" "$tmp/facts.json" "$tmp/result.json" --check-id "$id" || rc=$?
+    tell_gate 'the review is over'
     exit "$rc" ;;
 esac

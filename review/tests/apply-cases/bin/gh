@@ -16,8 +16,11 @@
 # PR into dev whose head is "cd", the number as five hex digits, then zeros.
 # The check runs: a POST to check-runs keeps its body in check.<id>.json and answers with the id (41,
 # then 42, and so on), and a PATCH to check-runs/<id> replaces that file. Reading check-runs/<id>
-# answers the kept body's output, with its text cut to $STUB_CUT characters when that is set. The
-# check runs on a commit come from checks/<sha>.json (none when the file is missing), PR 7's commits
+# answers the kept body's output, with its text cut to $STUB_CUT characters when that is set. The first
+# $STUB_STALE reads answer no text, as GitHub does when it reads a copy older than the write. The
+# check runs on a commit come from checks/<sha>.json (none when the file is missing). When review.json
+# exists, a question for the "review verdict" checks answers from it instead, and from review.second.json,
+# when that exists, from the second time on. PR 7's commits come
 # from pr-commits.json (or []), and a GraphQL query that names HeadRefForcePushedEvent from
 # force-pushes.json (or no force-push). The tree of any commit comes from tree.json. Without that file
 # it is built from files.json: every file that is not removed, as a plain file (100644).
@@ -91,11 +94,18 @@ case "$method $endpoint" in
   "PATCH repos/o/r/check-runs/"*)
     cp "$input" "$STUB_DIR/check.${endpoint##*/}.json"; echo "{\"id\": ${endpoint##*/}}" ;;
   "GET repos/o/r/check-runs/"*)
+    reads=$(grep -c '^GET repos/o/r/check-runs/' "$STUB_DIR/log")
+    (( reads > ${STUB_STALE:-0} )) || { echo '{"output": {"text": null}}'; exit 0; }
     jq --arg cut "${STUB_CUT:-}" '{output: (.output // {} | if $cut != "" and .text != null then .text |= .[0:($cut | tonumber)] else . end)}' \
       "$STUB_DIR/check.${endpoint##*/}.json" ;;
   "GET repos/o/r/commits/"*"/check-runs"*)
     sha=${endpoint#repos/o/r/commits/}; sha=${sha%%/*}
-    if [[ -f $STUB_DIR/checks/$sha.json ]]; then cat "$STUB_DIR/checks/$sha.json"; else echo '{"total_count": 0, "check_runs": []}'; fi ;;
+    list=$STUB_DIR/checks/$sha.json
+    if [[ $endpoint == *'check_name=review%20verdict&'* && -f $STUB_DIR/review.json ]]; then
+      list=$STUB_DIR/review.json
+      if [[ -f $STUB_DIR/review.second.json && $(grep -c 'check_name=review%20verdict&' "$STUB_DIR/log") -ge 2 ]]; then list=$STUB_DIR/review.second.json; fi
+    fi
+    if [[ -f $list ]]; then cat "$list"; else echo '{"total_count": 0, "check_runs": []}'; fi ;;
   "GET repos/o/r/pulls/7/commits"*)
     if [[ -f $STUB_DIR/pr-commits.json ]]; then cat "$STUB_DIR/pr-commits.json"; else echo '[]'; fi ;;
   "GET repos/o/r/pulls/"*)
@@ -103,6 +113,8 @@ case "$method $endpoint" in
     [[ $n =~ ^[0-9]+$ ]] || { echo "stub gh: unexpected call: $method $endpoint" >&2; exit 98; }
     if [[ -f $STUB_DIR/dpull.$n.json ]]; then cat "$STUB_DIR/dpull.$n.json"
     else jq -n --argjson n "$n" --arg h "$(printf 'cd%05x%033d' "$n" 0)" '{number: $n, head: {sha: $h}, base: {ref: "dev"}}'; fi ;;
+  "GET repos/o/r/actions/workflows/review.yml/runs?branch="*)   # the review's runs for a branch: one, still going
+    if [[ -f $STUB_DIR/review-runs.json ]]; then cat "$STUB_DIR/review-runs.json"; else echo '{"workflow_runs": [{"status": "in_progress"}]}'; fi ;;
   "GET graphql")
     [[ $query == *HeadRefForcePushedEvent* ]] || { echo "stub gh: unexpected GraphQL query: $query" >&2; exit 98; }
     if [[ -f $STUB_DIR/force-pushes.json ]]; then cat "$STUB_DIR/force-pushes.json"

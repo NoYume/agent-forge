@@ -35,7 +35,13 @@ check_not() { local name=$1; shift; n=$((n + 1)); if "$@" >/dev/null 2>&1; then 
 want_rc() { n=$((n + 1)); (( rc == $3 )) || bad "$1: exit $rc, want $3  $(head -c 300 "$2/err" 2>/dev/null | tr '\n' ' ')"; }
 want_nonzero() { n=$((n + 1)); (( rc != 0 )) || bad "$1: exit 0, want non-zero"; }
 
-new_case() { local c; c=$(mktemp -d "$tmp/case.XXXXXX"); cp "$fx"/api/* "$c/"; printf '%s' "$c"; }
+# The review of the head has passed in every case, so the gate asks for the sign-off a flagged PR needs.
+new_case() {
+  local c; c=$(mktemp -d "$tmp/case.XXXXXX"); cp "$fx"/api/* "$c/"
+  printf '%s\n' '{"total_count": 1, "check_runs": [{"id": 9, "name": "review verdict", "status": "completed", "conclusion": "success",
+    "app": {"slug": "penguin-review-bot"}, "output": {"title": "t", "summary": "s", "text": "{\"pr\": 7, \"cause\": \"clean\"}"}}]}' >"$c/review.json"
+  printf '%s' "$c"
+}
 # An unflagged PR: no needs-review label, so the rules ask the classifier.
 plain_pr() { jq '.labels = []' "$1/pr.json" >"$1/pr2.json" && mv "$1/pr2.json" "$1/pr.json"; }
 # The gate's comment: the new one, or the update of the one a sign-off left.
@@ -500,6 +506,7 @@ want_nonzero "enforce, gate fails" "$c"
 check_not "enforce, gate fails: apply was not called, no label or comment written" wrote_pr "$c"
 check "enforce, gate fails: the verdict check is completed as a failure" check_failed "$c"
 check "enforce, gate fails: the check's title says the gate could not finish" jq -e '.output.title == "The gate could not finish" and (.output | has("text") | not)' "$c/check.41.json"
+check "enforce, gate fails: the check's text says that a rerun is no sign-off" jq -e '.output.summary | contains("A rerun is no sign-off")' "$c/check.41.json"
 c=$(new_case); plain_pr "$c"; broken "$c" gather-classify
 flow_script=$c/gate-copy/run STUB_CLAUDE=no run_flow "$c"
 want_nonzero "enforce, the classifier input fails" "$c"
@@ -1077,7 +1084,7 @@ wf_text() { grep -vE '^[[:space:]]*(#|$)' "$wf"; }   # wf_text: the workflow's t
 job_of gate >"$tmp/job-gate"
 printf '%s\n' "        if: steps.prepare.outputs.classify == 'true'" \
   "        if: \${{ !cancelled() && steps.prepare.outcome == 'success' }}" \
-  "        if: \${{ !cancelled() && steps.prepare.outcome == 'success' && github.event.pull_request.base.ref != github.event.repository.default_branch }}" >"$tmp/ifs-want"
+  "        if: \${{ !cancelled() && steps.prepare.outcome == 'success' && (github.event.pull_request.base.ref != github.event.repository.default_branch || github.event.pull_request.base.ref == 'dev') }}" >"$tmp/ifs-want"
 gate_steps "$tmp/job-gate" >"$tmp/gate-steps"
 step_of "$tmp/job-gate" classify >"$tmp/step-classify"; step_of "$tmp/job-gate" prepare >"$tmp/step-prepare"; step_of "$tmp/job-gate" gate >"$tmp/step-gate"
 step_of "$tmp/job-gate" app >"$tmp/step-app"; step_of "$tmp/job-gate" rerun >"$tmp/step-rerun"
@@ -1197,7 +1204,7 @@ cat >"$tmp/pin-gate" <<'PIN_GATE'
         run: .github/agent-gate/run finish
       - name: Rerun the review
         id: rerun
-        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && github.event.pull_request.base.ref != github.event.repository.default_branch }}
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && (github.event.pull_request.base.ref != github.event.repository.default_branch || github.event.pull_request.base.ref == 'dev') }}
         continue-on-error: true
         timeout-minutes: 4
         env:
@@ -1237,12 +1244,12 @@ check "workflow: the rerun step is the job's last step" test "$(grep -v '^ *$' "
 check "workflow: finish is the last step before the rerun step" test "$(grep '^        run: ' "$tmp/job-gate" | tail -n 2 | head -n 1)" = '        run: .github/agent-gate/run finish'
 check "workflow: the step ids are app, prepare, classify, gate, rerun in that order" test "$(grep -E '^      (- |  )id: ' "$tmp/job-gate" | sed 's/.*id: //' | paste -sd, -)" = app,prepare,classify,gate,rerun
 # The rerun step comes after the verdict is written, so it can't fail the job, and it has its own time
-# limit. It runs for a PR into any branch but the default one, where no review runs. It reads with the
+# limit. It runs for a PR that gets a review: one into dev, or into any branch but the default one. It reads with the
 # app's token and reruns with the workflow's own, which is why the job has actions: write.
 check "workflow: the rerun step can't fail the job" grep -qx '        continue-on-error: true' "$tmp/step-rerun"
 check "workflow: the rerun step stops after 4 minutes" grep -qx '        timeout-minutes: 4' "$tmp/step-rerun"
-check "workflow: the rerun step runs only for a PR whose base is not the default branch" grep -qxF \
-  "        if: \${{ !cancelled() && steps.prepare.outcome == 'success' && github.event.pull_request.base.ref != github.event.repository.default_branch }}" "$tmp/step-rerun"
+check "workflow: the rerun step runs for a PR into dev or into any branch but the default one" grep -qxF \
+  "        if: \${{ !cancelled() && steps.prepare.outcome == 'success' && (github.event.pull_request.base.ref != github.event.repository.default_branch || github.event.pull_request.base.ref == 'dev') }}" "$tmp/step-rerun"
 check "workflow: the rerun step reads with the app's token" grep -qxF '          GH_TOKEN: ${{ steps.app.outputs.token }}' "$tmp/step-rerun"
 check "workflow: the rerun step reruns with the workflow's token" grep -qxF '          REVIEW_RERUN_TOKEN: ${{ github.token }}' "$tmp/step-rerun"
 check "workflow: the rerun step gets the app's slug, the base and the default branch" bash -c '

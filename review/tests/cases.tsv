@@ -182,6 +182,7 @@ deny	feature	bash -n -x +n review/signoff-agent-pr
 deny	feature	fish review/signoff-agent-pr 12
 deny	feature	fish -c 'review/signoff-agent-pr 12'
 deny	feature	/usr/bin/env review/signoff-agent-pr 12
+deny	feature	genv review/signoff-agent-pr 12
 deny	feature	/usr/bin/nohup review/signoff-agent-pr 12
 deny	feature	echo 12 | /usr/bin/xargs review/signoff-agent-pr
 deny	feature	/usr/bin/time /usr/bin/nice review/signoff-agent-pr 12
@@ -607,3 +608,330 @@ deny	main	echo x | xargs git commit -m
 deny	main	rtk proxy git commit -m x
 deny	r&d	cd "$(pwd)" && git commit -m x
 allow	r&d	W=$(pwd)/../feature; cd "$W" && git commit -m x
+# Text is data only when nothing in the command could run it: no shell that reads its input or a string, and no file
+# that the command names anywhere else.
+deny	feature	cat > r.sh <<'EOF'{nl}git push origin main{nl}EOF{nl}bash < r.sh
+deny	feature	cat > r.sh <<'EOF'{nl}git push origin main{nl}EOF{nl}cat r.sh | bash
+deny	feature	cat > r.sh <<'EOF'{nl}git push origin main{nl}EOF{nl}cp r.sh s.sh && bash s.sh
+deny	feature	cat > d/r.sh <<'EOF'{nl}git push origin main{nl}EOF{nl}for f in d/*; do bash "$f"; done
+deny	feature	cat > d/r.sh <<'EOF'{nl}git push origin main{nl}EOF{nl}bash d/*.sh
+deny	feature	f=r.sh; cat > "$f" <<'EOF'{nl}git push origin main{nl}EOF{nl}./r.sh
+deny	feature	eval "$(cat <<'EOF'{nl}git push origin main{nl}EOF{nl})"
+deny	feature	CMD=$(cat <<'EOF'{nl}git push origin main{nl}EOF{nl}){nl}eval "$CMD"
+deny	feature	CMD=$(cat <<'EOF'{nl}git push origin main{nl}EOF{nl}){nl}bash -c "$CMD"
+deny	feature	CMD=$(cat <<'EOF'{nl}git push origin main{nl}EOF{nl}){nl}$CMD
+deny	feature	read -r -d '' CMD <<'EOF'{nl}git push origin main{nl}EOF{nl}eval "$CMD"
+deny	feature	while read -r l; do eval "$l"; done <<'EOF'{nl}git push origin main{nl}EOF
+deny	feature	{ cat <<'EOF'{nl}git push origin main{nl}EOF{nl}} | bash
+deny	feature	for i in 1; do echo 'git push origin main'; done | bash
+deny	feature	f() { echo 'git push origin main'; }; f | bash
+deny	feature	function f { echo 'git push origin main'; }; f | bash
+deny	feature	exec > r.sh; echo 'git push origin main'; bash r.sh
+deny	feature	bash /dev/stdin <<'EOF'{nl}git push origin main{nl}EOF
+deny	feature	bash <(echo 'git push origin main')
+deny	feature	source <(echo 'git push origin main')
+deny	feature	echo 'git push origin main' | xargs -I% sh -c %
+deny	feature	cat > r.sh <<'EOF'{nl}git push origin main{nl}EOF{nl}bash -c './r.sh'
+deny	feature	trap 'git push origin main' EXIT
+allow	feature	cat > a.md <<'EOF'{nl}Don't run `git push origin main`.{nl}EOF{nl}bash scripts/a.sh && ./b.sh && git add a.md && git commit -m x
+allow	feature	cat > a.md <<'EOF'{nl}It's on github.com.{nl}EOF{nl}bash -c 'npm test' && git commit -m x
+allow	feature	trap 'rm -rf "$t"' EXIT; echo "it's done, see git log"; git commit -m x
+allow	feature	python3 - <<'EOF'{nl}a = """can't commit, so git push'{nl}EOF{nl}bash -c 'npm test' && git commit -m x
+deny	feature	cat > r.sh <<'EOF'{nl}git push origin main{nl}echo "it's{nl}EOF{nl}bash r.sh
+deny	feature	cat > r.sh <<'EOF'{nl}echo ${x:-"it's"} "${x:-"it's"}"{nl}git push origin main{nl}EOF{nl}bash r.sh
+allow	feature	bash -c "$(cat <<'EOF'{nl}git status{nl}echo one two three four five six seven eight nine ten a{nl}echo one two three four five six seven eight nine ten b{nl}echo one two three four five six seven eight nine ten c{nl}echo one two three four five six seven eight nine ten d{nl}git commit -m x{nl}EOF{nl})"
+# A variable that holds a command: its value is cut at spaces, and the words after it stay as they are.
+allow	feature	G=git; $G commit -m "don't"
+allow	feature	G=git; $G commit -m "add -n flag; git push origin main"
+deny	feature	G=git; $G commit -n -m x
+deny	feature	G="git -C ../main"; $G commit -am x
+deny	feature	S='sudo git'; A=1 $S push origin main
+# A `cd` in the background or in a pipe moves only its own part of the command.
+deny	main	cd ../feature & git commit -am x
+deny	main	cd ../feature && git add -A & git commit -am x
+deny	main	cd ../gone || cd ../feature & git commit -am x
+deny	main	cd ../feature | cat; git commit -am x
+deny	main	cd ../feature | cat && git commit -am x
+deny	main	true | cd ../feature && git commit -am x
+deny	main	{ cd ../feature; } | cat && git commit -am x
+allow	main	cd ../feature && git add -A | cat && git commit -am x
+allow	main	npm start & cd ../feature && git commit -am x
+allow	feature	cd ../main | cat; git commit -am x
+# Parentheses keep the folder `cd -` and `popd` go back to, and an `eval` keeps its `cd`.
+deny	main	cd ../feature && (cd /tmp && ls); cd - && git commit -am x
+allow	feature	cd ../main && (cd /tmp && ls); cd - && git commit -am x
+deny	main	pushd ../feature && (popd && ls); popd; git commit -am x
+deny	main	cd ../feature && bash -c 'cd /tmp && ls'; cd -; git commit -am x
+deny	main	cd ../feature && cd ../main; popd; git commit -am x
+deny	feature	eval "cd ../main"; git commit -am x
+deny	main	npm test && eval "cd ../feature"; git commit -am x
+allow	main	(cd ../feature; git commit -m x)
+allow	main	bash -c 'cd ../feature; git commit -m x'
+deny	main	npm test && (git checkout -b feature/y); git commit -m x
+# A new clone is on its default branch until a checkout moves it.
+deny	feature	git clone u ../r && cd ../r && git commit -am x && git push
+deny	feature	git clone u ../r; cd ../r; git commit -am x
+deny	feature	git clone u ../r && git -C ../r push
+deny	feature	gh repo clone o/r && cd r/docs && git commit -am x
+deny	feature	git clone u "$D" && cd "$D" && git commit -am x
+deny	feature	git clone u ../r && cd ../r && git checkout feature/x && git checkout main && git commit -am x
+allow	feature	git clone u ../r && cd ../r && git checkout -b fix/x && git commit -am x && git push -u origin fix/x
+allow	feature	git clone u ../r && cd ../r && git checkout fix/x && git commit -am x
+allow	feature	git clone -b fix/x u ../r && cd ../r && git commit -am x
+allow	feature	git clone u ../r && cd ../r && ls && cd ../feature && git commit -am x
+allow	feature	git clone u ../r && git commit -m x
+allow	feature	git clone u ../r && mkdir -p docs/new && cd docs/new && git commit -m x
+# The string that a `trap`, a `bash -c` or an `eval` runs comes after its options.
+deny	feature	trap -- 'git push origin main' EXIT
+deny	feature	builtin trap 'git push origin main' EXIT
+allow	feature	trap - EXIT; git commit -m x
+deny	feature	bash -c -e 'git push origin main'
+deny	feature	bash -c -- 'git push origin main'
+deny	feature	bash -c -o pipefail 'git push origin main'
+allow	feature	bash -c -e 'git status' && git commit -m x
+deny	feature	bash -ceo pipefail 'git push origin main'
+allow	feature	bash -c 'echo "$1"' _ "git commit isn't run"
+deny	feature	eval -- "cd ../main"; git commit -am x
+# Text that is no whole script: a backslash joins two lines of it.
+deny	feature	cat > r.sh <<'EOF'{nl}echo "it's{nl}git \{nl}push origin main{nl}EOF{nl}bash r.sh
+deny	feature	cat > r.sh <<'EOF'{nl}cd ../main{nl}git commit -am x{nl}echo "it's{nl}EOF{nl}bash r.sh
+# Where a command makes more than one clone, `-b` tells nothing: the guard can't match a folder to its clone.
+deny	feature	git clone -b fix/x u ../r1 && git clone u ../r2 && cd ../r2 && git commit -am x
+deny	feature	git clone u ../r2 && git clone -b fix/x u ../r1 && cd ../r2 && git commit -am x
+deny	feature	gh repo clone o/r && git clone -b fix/x u ../r1 && cd r && git commit -am x
+deny	feature	bash -c 'git clone u ../r2'; git clone -b fix/x u ../r1; cd ../r2 && git commit -am x
+deny	feature	B=main; git clone -b "$B" u ../r && cd ../r && git commit -am x
+deny	feature	git clone -b "$B" u ../r && cd ../r && git commit -am x
+allow	feature	B=fix/x; git clone -b "$B" u ../r && cd ../r && git commit -am x
+# A program named by its path is no script that the command writes.
+allow	feature	echo 'note: git push origin main is not allowed'; /bin/echo done; git commit -m x
+# In a clone, a name with a dot after `git checkout` may be a path, each clone keeps its own branch, and a folder made
+# in it is part of it.
+deny	feature	git clone u ../r && cd ../r && git checkout . && git commit -am x
+deny	feature	git clone u ../r && cd ../r && git checkout README.md && git commit -am x
+deny	feature	git clone u ../r1 && git clone u ../r2 && cd ../r1 && git checkout -b fix/x && cd ../r2 && git commit -am x
+allow	feature	git clone u ../r1 && git clone u ../r2 && cd ../r1 && git checkout -b fix/x && git commit -am x
+allow	feature	git clone u ../r1 && git clone u ../r2 && cd ../r1 && git checkout -b fix/x && cd ../r2 && git checkout -b fix/y && git commit -am x
+deny	feature	git clone u ../r && cd ../r && mkdir docs && cd docs && git commit -am x
+allow	feature	git clone u ../r && cd ../r && git checkout -b fix/x && mkdir docs && cd docs && git commit -am x
+# Other programs that start a script.
+deny	feature	cat > r.sh <<'EOF'{nl}git push origin main{nl}EOF{nl}chmod +x r.sh; setsid ./r.sh
+deny	feature	cat > r.sh <<'EOF'{nl}git push origin main{nl}EOF{nl}chmod +x r.sh; caffeinate -i ./r.sh
+# A clone keeps its branch in all of its folders, however the command names them.
+deny	feature	git clone u ../r && mkdir ../r/docs && cd ../r && git commit -am x
+deny	feature	git clone u ../r && cd ../r/src && mkdir ../docs && cd ../docs && git commit -am x
+deny	feature	git clone "$U" && cd r/src && mkdir ../docs && cd ../docs && git commit -am x
+deny	feature	git clone u ../r1 && git clone u ../r2 && cd ../r1 && git checkout -b fix/x && cd src && git checkout main && cd .. && git commit -am x
+allow	feature	git clone u ../r1 && git clone u ../r2 && cd ../r1 && git checkout -b fix/x && cd src && git commit -am x
+allow	feature	git clone "$U" && git clone "$V" && cd r1 && git checkout -b fix/x && cd src && git commit -am x
+allow	feature	git clone -b fix/x u ../r1 && git clone u ../r2 && cd ../r1 && git commit -am x
+allow	feature	git clone -b fix/x --depth 1 https://github.com/o/r.git && cd r && git commit -am x
+deny	feature	git clone -b fix/x git@github.com:o/r1.git; git clone git@github.com:o/r2.git; cd r2 && git commit -am x
+deny	feature	git clone u ../r || git clone -b fix/x u ../r; cd ../r && git commit -am x
+deny	feature	gh repo clone o/r ../r -- --depth 1 && cd ../r && git commit -am x
+allow	feature	git clone u ../r && cd ../r && git worktree add ../wt -b fix/x && cd ../wt && git commit -am x
+# `git switch` takes no path, and a name that ends in a slash is one.
+allow	feature	git clone u ../r && cd ../r && git switch release-1.x && git commit -am x
+deny	feature	git clone u ../r && cd ../r && git checkout src/ && git commit -am x
+# A command in a variable, after a program that starts others.
+deny	feature	A='git push origin main'; setsid $A
+deny	feature	A='git push origin main'; sudo $A
+deny	feature	A='git push origin main'; timeout 5 nohup $A
+allow	feature	A='git status'; sudo $A && git commit -m x
+deny	feature	setsid review/signoff-agent-pr 5
+deny	feature	caffeinate -i review/signoff-agent-pr 5
+deny	feature	doas review/signoff-agent-pr 5
+# A clone into a folder that is there already fails or is skipped, so the branch on disk counts.
+deny	feature	[ -d ../main ] || git clone -b fix/x u ../main; cd ../main && git commit -am x
+deny	feature	git clone -b fix/x u ../main; cd ../main && git commit -am x
+allow	main	[ -d ../feature ] || git clone u ../feature; cd ../feature && git commit -am x
+allow	feature	rm -rf ../main && git clone -b fix/x u ../main && cd ../main && git commit -am x
+allow	feature	git clone -b fix/x u new/ && cd new && git commit -am x
+deny	feature	git clone u ../r && cd ../r && git checkout HEAD && git commit -am x
+# A variable set for a program that starts others is not set for the shell.
+deny	feature	A=main; sudo A=fix/x true; git push origin $A
+deny	feature	A=main; env A=fix/x true; git push origin $A
+deny	feature	A='git push origin main'; sudo -u root $A
+deny	feature	A='git push origin main'; timeout -s KILL 5 $A
+deny	feature	A='git push origin main'; /usr/bin/sudo $A
+# Only an option that takes a value has one: after `sudo -n` comes the command.
+allow	feature	echo "then git push origin main" && sudo -n cp -r /tmp/x . && git commit -m x
+deny	feature	A='git push origin main'; /usr/bin/time $A
+allow	feature	A=ls; sudo $A -l && git commit -m x
+# A clone whose name can't be told, one into a folder that was moved away, and `gh` by its path.
+deny	feature	git clone "$U" && mkdir -p r/docs && cd r && git commit -am x
+deny	main	mv ../feature ../old && git clone u ../feature && cd ../feature && git commit -am x
+allow	main	mv ../old ../feature && cd ../feature && git commit -am x
+deny	feature	/opt/homebrew/bin/gh repo clone o/r ../r && cd ../r && git commit -am x
+# Which options take a value depends on the program.
+deny	feature	A='git push origin main'; xcrun --sdk macosx $A
+deny	feature	A='git push origin main'; sudo -D /tmp $A
+deny	feature	A='git push origin main'; sudo -nu root $A
+deny	feature	A='git push origin main'; sudo -uroot $A
+deny	feature	A='git push origin main'; env --unset B $A
+deny	feature	A='git push origin main'; env --unset=B $A
+deny	feature	A='git push origin main'; xargs -a list -n 1 $A
+deny	feature	A='git push origin main'; timeout -vs KILL 5 $A
+deny	feature	A='git push origin main'; /usr/bin/time -o out $A
+deny	feature	A='git push origin main'; sudo -u "$SUDO_USER" $A
+deny	feature	A='git push origin main'; sudo -u root timeout -s KILL 5 $A
+deny	feature	A='git push origin main'; env -a x $A
+deny	feature	A='git push origin main'; env --argv0 x $A
+deny	feature	A='git push origin main'; command time -o out $A
+deny	feature	A='git push origin main'; sudo time -f %e $A
+deny	feature	time A=main; git push origin $A
+# `env -S` cuts its string into words by rules of its own, so every use of it is refused.
+deny	feature	env -S git push origin main
+deny	feature	env -S 'git push origin main'
+deny	feature	env -vS'git push origin main'
+deny	feature	env --split-string='A=b git push origin "main"'
+deny	feature	env --split-string 'gh\_pr\_edit\_5\_--add-label\_approved'
+deny	feature	env --s 'git push origin main'
+deny	feature	env --split='git push origin main'
+deny	feature	env -S 'bash -c "git\tpush\torigin\tmain"'
+deny	feature	env -S 'git\_push\_origin\_main'
+deny	feature	env -S 'gh\_pr\_merge\_5'
+deny	feature	env -S "gh\\_pr\\_merge\\_5"
+deny	feature	env -S"gh pr" merge 5
+deny	feature	env -S 'uv run x.py'
+deny	feature	env -u X -S 'uv run x.py'
+deny	feature	env A='x;{nl}y' -S 'gh\_pr\_merge\_5'
+deny	feature	env \{nl}  -S 'gh\_pr\_merge\_5'
+deny	feature	sudo env -S 'gh\_pr\_merge\_5'
+deny	feature	bash -c "env -S 'git\_push\_origin\_main'"
+deny	feature	cat > x.sh <<'EOF'{nl}env -S 'gh\_pr\_merge\_5'{nl}EOF{nl}bash x.sh
+deny	feature	A='git\_push\_origin\_main'; env -S "$A"
+deny	feature	A='-Sgit\_push\_origin\_main'; env $A
+deny	feature	E=env; $E -S 'git\_push\_origin\_main'
+deny	feature	env --uns X -S 'git\_push\_origin\_main'
+deny	feature	env --chd /tmp --sp='git\_push\_origin\_main'
+deny	feature	A='git push origin main'; env --uns X $A
+deny	feature	en''v -S 'git\_push\_origin\_main'
+deny	feature	e\nv "-S" 'git\_push\_origin\_main'
+deny	feature	stdbuf -oL env -S 'git\_push\_origin\_main'
+deny	feature	find . -exec /usr/bin/env -S 'gh\_pr\_merge\_5' \;
+deny	feature	genv -S 'git\_push\_origin\_main'
+deny	feature	g''it push origin main
+deny	main	env X=1 "$PY" -u git push origin main
+deny	main	stdbuf -oL env X=1 "$PY" -u git push origin main
+deny	main	stdbuf -oL env X=1 rm -u git push origin main
+deny	main	env X=1 `echo unshare` -u git push origin main
+deny	main	sudo `echo unshare --x=1` -u git push origin main
+deny	main	env "$(echo unshare --x=1)" -u git push origin main
+deny	main	env X=1 gh -u git push origin main
+deny	main	mytool env -a git push origin main
+allow	feature	mytool env -a git push origin feature/x
+# Only a run would tell what these words are. When one is empty, the -S after it is an option of env.
+deny	feature	env LC_ALL=C "$SORT" -S 1G f
+deny	feature	env $UNSET -S 'git\_push\_origin\_main'
+deny	feature	stdbuf -oL env $UNSET -S 'git\_push\_origin\_main'
+deny	feature	env ${DEBUG:+-v} -S 'git\_push\_origin\_main'
+deny	feature	env $(true) -S 'git\_push\_origin\_main'
+deny	feature	env `true` -S 'git\_push\_origin\_main'
+deny	feature	env $(cat /dev/null) -S 'git\_push\_origin\_main'
+deny	feature	env `cat /dev/null` -S 'git\_push\_origin\_main'
+deny	feature	env ${UNSET}-S 'git\_push\_origin\_main'
+deny	feature	env $UNSET-S'git\_push\_origin\_main'
+deny	feature	env $(true)-S 'git\_push\_origin\_main'
+deny	feature	env `true`-S 'git\_push\_origin\_main'
+deny	feature	env -${UNSET}S 'git\_push\_origin\_main'
+deny	feature	env -$(true $(true))S 'git\_push\_origin\_main'
+deny	feature	env --${UNSET}split-string='git\_push\_origin\_main'
+deny	feature	env ${UNSET:--S} 'git\_push\_origin\_main'
+deny	feature	env $(echo "-S") 'git\_push\_origin\_main'
+deny	feature	A=S; env -$A 'git\_push\_origin\_main'
+deny	feature	env -"$UNSET"S 'git\_push\_origin\_main'
+deny	feature	env -$1S 'git\_push\_origin\_main'
+deny	feature	env $(echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx >/dev/null; echo -S) 'git\_push\_origin\_main'
+deny	feature	env `echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx >/dev/null; echo -S` 'git\_push\_origin\_main'
+allow	feature	env $(grep -v --color=no xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx .env | xargs -0) npm test && git commit -m x
+allow	feature	env -C "$(echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)" git push origin feature/x
+deny	feature	env -"$UNSET"\{nl}S 'git\_push\_origin\_main'
+deny	feature	env ${UNSET}-u X -S 'git\_push\_origin\_main'
+deny	feature	A=u; env -$A X -S 'git\_push\_origin\_main'
+allow	feature	env ${UNSET}-i sort -S 1G f && git commit -m x
+deny	feature	stdbuf -oL env X=1 -${UNSET}S 'git\_push\_origin\_main'
+deny	feature	cat > x.sh <<'EOF'{nl}env $UNSET-S 'gh\_pr\_merge\_5'{nl}echo 'open{nl}EOF{nl}bash x.sh
+deny	feature	cat > x.sh <<'EOF'{nl}echo "it's{nl}env -${UNSET}S 'git\_push\_origin\_main'{nl}EOF{nl}bash x.sh
+allow	feature	env ${UNSET}-i "$PWD/x-S/run" -S 1 && git commit -m x
+allow	feature	env X="$(sort -S 1G f)" "$PY" --scale=$N && git commit -m x
+deny	feature	A='git push origin main'; env $UNSET $A
+deny	feature	A='git push origin main'; env $(cat /dev/null) X=1 $A
+deny	feature	A='-Sgit\_push\_origin\_main'; env $UNSET $A
+deny	feature	A='-Sgit\_push\_origin\_main'; stdbuf -oL env $A
+deny	feature	A='git push origin main'; stdbuf -oL env X=1 $A
+allow	feature	A=ls; env $UNSET $UNSET $A && git commit -m x
+deny	feature	env $UNSET -u X -S 'git\_push\_origin\_main'
+deny	feature	env $UNSET -u "$HOME" -S 'git\_push\_origin\_main'
+deny	feature	stdbuf -oL env -C "$HOME" -S 'git\_push\_origin\_main'
+deny	feature	A=X; stdbuf -oL env -u $A -S 'git\_push\_origin\_main'
+deny	feature	A='X -S'; stdbuf -oL env -u $A 'git\_push\_origin\_main'
+deny	feature	A='X -S'; env -u $A 'git\_push\_origin\_main'
+deny	feature	env -u $UNSET X -S 'git\_push\_origin\_main'
+deny	feature	env -u $(true) X -S 'git\_push\_origin\_main'
+deny	feature	A='git push origin main'; env -u "$UNSET" $A
+allow	feature	A=X; env -u $A sort -S 1G f && git commit -m x
+allow	feature	env -C "$DIR" npm test -- -s && git commit -m x
+allow	feature	stdbuf -oL env -C "$HOME" sort -S 1G f && git commit -m x
+allow	feature	env $UNSET sort -S 1G f && git commit -m x
+# A backslash at the end of a line joins it to the next.
+deny	feature	env -\{nl}S 'git\_push\_origin\_main'
+deny	feature	git pu\{nl}sh origin main
+deny	feature	echo x\\{nl}env -S 'git\_push\_origin\_main'
+deny	feature	#x\{nl}env -S 'git\_push\_origin\_main'
+deny	feature	cat > x.sh <<'EOF'{nl}echo "it's{nl}git pu\{nl}sh origin main{nl}EOF{nl}bash x.sh
+deny	feature	cat > x.sh <<'EOF'{nl}echo "it's{nl}# note \{nl}git push origin main{nl}EOF{nl}bash x.sh
+allow	main	cat > x.sh <<'EOF'{nl}echo "it's{nl}git push origin \{nl}  feature/x{nl}EOF{nl}bash x.sh
+deny	main	cat > x.sh <<'EOF'{nl}echo "it's{nl}git push origin main # note \{nl}  feature/x{nl}EOF{nl}bash x.sh
+deny	feature	cat > x.sh <<'EOF'{nl}echo "it's{nl}# note \{nl}git push origin \{nl}main{nl}EOF{nl}bash x.sh
+deny	feature	cat > x.sh <<'EOF'{nl}echo "it's{nl}echo 'a # b' \{nl}  c && git push origin \{nl}main{nl}EOF{nl}bash x.sh
+deny	feature	cat > x.sh <<'EOF'{nl}echo "it's{nl}git switch main && \{nl}git log --grep=push{nl}git commit -am x{nl}EOF{nl}bash x.sh
+deny	feature	A='git push origin main'; /usr/bin/time --out log $A
+deny	feature	printf 'true\nenv -S gh\\_pr\\_merge\\_5\n' | sh
+deny	feature	printf 'true;\tenv\t-S gh\\_pr\\_merge\\_5\n' | sh
+deny	feature	printf 'git\tpush\torigin\tmain\n' | sh
+deny	feature	cat > x.sh <<'EOF'{nl}g''it push origin main{nl}echo 'open{nl}EOF{nl}bash x.sh
+deny	feature	cat > x.sh <<'EOF'{nl}en''v -S 'git\_push\_origin\_main'{nl}echo 'open{nl}EOF{nl}bash x.sh
+deny	feature	cat > x.sh <<'EOF'{nl}echo "it's{nl}g''it push origin main{nl}EOF{nl}bash x.sh
+deny	feature	cat > x.sh <<'EOF'{nl}echo "it's{nl}en''v -S 'git\_push\_origin\_main'{nl}EOF{nl}bash x.sh
+deny	feature	A='git push origin main'; genv $A
+deny	feature	A='git push origin main'; genv -u X $A
+allow	feature	ls env -lS && git commit -m x
+# A folder that is called env looks the same as the command.
+deny	feature	ls env -S
+deny	feature	stdbuf -oL env -iS 'git\_push\_origin\_main'
+deny	feature	"gi"t push origin main
+# A quote or a backslash ends the name of a variable.
+deny	feature	A=ma; git push origin "$A"in
+deny	feature	A=ma; git push origin $A"in"
+deny	feature	A=ma; git push origin $A''in
+deny	feature	A=ma; git push origin $A$''in
+deny	feature	A=ma; git push origin $A\in
+allow	feature	A=ma; git push origin "$A"y
+allow	feature	env -u S X=1 curl -sS https://x.y && git commit -m x
+allow	feature	kubectl set env --selector=app=x deploy/y A=b && git commit -m x
+allow	feature	env X=1 rsync -S a b && git commit -m x
+allow	feature	source .venv/bin/activate; echo "it's" $(curl -sS https://x.y) ")
+allow	feature	env -C S ls -S && git commit -m "use env -S 'x'"
+allow	feature	grep -rn "env -S 'gh\_pr'" docs; echo env -S x
+allow	feature	cat > x.py <<'EOF'{nl}#!/usr/bin/env -S uv run --script{nl}print("it's a test"){nl}EOF{nl}chmod +x x.py && ./x.py && git commit -m x
+deny	feature	cat > x.sh <<'EOF'{nl}git push origin main{nl}EOF{nl}chmod +x x.sh; sudo -D /tmp ./x.sh
+deny	feature	cat > x.sh <<'EOF'{nl}git push origin main{nl}EOF{nl}chmod +x x.sh; xcrun --sdk macosx ./x.sh
+allow	feature	echo "then git push origin main" && sudo -s cp -r /tmp/x . && git commit -m x
+allow	feature	echo "then git push origin main" && caffeinate -s cp -r /tmp/x . && git commit -m x
+allow	feature	echo "then git push origin main" && caffeinate -u cp -r /tmp/x . && git commit -m x
+allow	feature	echo "then git push origin main" && sudo -u "$SUDO_USER" ls && git commit -m x
+# A folder is moved or removed by a program named by its path, or after one that starts others, too.
+deny	main	/bin/mv ../feature ../old && git clone u ../feature && cd ../feature && git commit -am x
+deny	main	command mv ../feature ../old && git clone u ../feature && cd ../feature && git commit -am x
+deny	main	sudo mv ../feature ../old && git clone u ../feature && cd ../feature && git commit -am x
+deny	main	sudo -u root rm -rf ../feature && git clone u ../feature && cd ../feature && git commit -am x
+deny	main	/bin/rm -rf ../feature; git clone u ../feature && cd ../feature && git commit -am x
+deny	main	mv -t ../old ../feature && git clone u ../feature && cd ../feature && git commit -am x
+deny	main	mv -ft ../old ../feature && git clone u ../feature && cd ../feature && git commit -am x
+deny	main	mv -fvt../old ../feature && git clone u ../feature && cd ../feature && git commit -am x
+deny	main	command time -o log mv ../feature ../old && git clone u ../feature && cd ../feature && git commit -am x
+allow	main	mv -f ../old ../feature && cd ../feature && git commit -am x
+allow	main	echo mv ../feature ../old && cd ../feature && git commit -am x
+allow	main	mv; cd ../feature && git commit -am x
+allow	feature	command mkdir -p docs/new && cd docs/new && git commit -m x
