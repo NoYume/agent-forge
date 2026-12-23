@@ -590,7 +590,6 @@ want_rc "start with nowhere to write its outputs stops" "$c" "$start_rc" 2
 check "start with nowhere to write its outputs starts no check" test "$(posts "$c" 'POST repos/o/r/check-runs')" = 0
 c=$(fcase); start_job "$c" GATE_APP_SLUG='bad slug'
 want_rc "start with an unusable slug stops" "$c" "$start_rc" 2
-# Each of these stops finish before it reads anything: the log is as long as start left it.
 # --- the gate asks the owner for a sign-off once the review is over, so the last job calls apply --ask
 # after the verdict is written. The stub doesn't list the check a run writes, so review.json says what
 # GitHub lists by then.
@@ -651,6 +650,7 @@ c=$(fcase); start_job "$c"; read_job "$c"; finish_job "$c"
 want_rc "the gate has no verdict yet" "$c" "$rc" 0
 check_not "the gate has no verdict yet: the review writes no label" grep -qE '^(POST|DELETE) .*/labels' "$c/log"
 
+# Each of these stops finish before it reads anything: the log is as long as start left it.
 lines() { wc -l <"$1/log" | tr -d ' '; }
 c=$(fcase); start_job "$c"; read_result=skipped; before=$(lines "$c"); finish_job "$c" REVIEW_CHECK_ID='41; rm -rf x'
 want_rc "finish with a check id that is no number stops" "$c" "$rc" 2
