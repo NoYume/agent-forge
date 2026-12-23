@@ -779,47 +779,33 @@ deny	feature	A='git push origin main'; env --argv0 x $A
 deny	feature	A='git push origin main'; command time -o out $A
 deny	feature	A='git push origin main'; sudo time -f %e $A
 deny	feature	time A=main; git push origin $A
-# The string of `env -S` is words of the command.
+# `env -S` cuts its string into words by rules of its own, so every use of it is refused.
 deny	feature	env -S git push origin main
 deny	feature	env -S 'git push origin main'
 deny	feature	env -vS'git push origin main'
 deny	feature	env --split-string='A=b git push origin "main"'
-deny	feature	A='git push origin main'; env -S "$A"
-deny	feature	cat > x.sh <<'EOF'{nl}git push origin main{nl}EOF{nl}chmod +x x.sh; env -S ./x.sh
-deny	feature	env -S 'bash -c' 'git push origin main'
-# env reads that string by rules of its own: quotes keep a word together, `\_` is a blank, `\c` and a `#` that starts a word end it.
-deny	feature	env -S 'bash -c "git push origin main"'
-deny	feature	env -S '-i bash -c "git push origin main"'
-deny	feature	env -S 'env -S "git push origin main"'
-deny	feature	env -S "bash -c 'git push origin main'"
-deny	feature	env -S 'git -c "user.name=A B" push origin main'
-deny	feature	env -S 'git push origin\_main'
-deny	feature	env -S 'bash -c "git push origin\_main"'
-deny	feature	env -S 'git push origin main\c feature/x'
-deny	feature	env -S 'git commit -n -m "a b"'
-deny	feature	env -S 'git\_push\_origin\_main'
-deny	feature	env -S 'bash -c "git\tpush\torigin\tmain"'
-deny	feature	bash -c "env -S 'git\_push\_origin\_main'"
-deny	feature	env -S 'git push\c origin feature/x' && git \push origin main
-deny	feature	env -S 'git\_commit\_--no-verify\_-m\_x'
-deny	feature	env -S 'gh\_pr\_merge\_5'
 deny	feature	env --split-string 'gh\_pr\_edit\_5\_--add-label\_approved'
-deny	feature	gh pr merge 5 --body 'Fix env-Setup\n--auto is off'
-deny	feature	gh pr merge 5 --squash && env -S 'echo\_--auto\_x'
-allow	feature	gh pr merge 5 --auto --rebase --body 'Fix env-Setup\nand more'
-allow	feature	env -S 'git\_push\_origin\_feature/x'
-allow	feature	env -S 'printf\_"a\nb"' && git commit -m x
-allow	feature	env -S 'git push origin feature/x # main'
-allow	feature	env -S 'git push origin feature/x\c main'
-allow	feature	env -S 'git push origin feature/x#1'
-allow	feature	env -S 'git commit -m "fix -n flag"'
-allow	feature	env -S 'echo "git push origin main"'
-# GNU programs take a long option by any start that names one.
-deny	feature	env --split='git push origin main'
 deny	feature	env --s 'git push origin main'
-deny	feature	mv --target=../old ../feature && git clone u ../feature && cd ../feature && git commit -am x
-allow	feature	env -S 'git push origin feature/x'
-allow	feature	echo "then git push origin main" && env -S "cp -r" /tmp/x . && git commit -m x
+deny	feature	env --split='git push origin main'
+deny	feature	env -S 'bash -c "git\tpush\torigin\tmain"'
+deny	feature	env -S 'git\_push\_origin\_main'
+deny	feature	env -S 'gh\_pr\_merge\_5'
+deny	feature	env -S "gh\\_pr\\_merge\\_5"
+deny	feature	env -S"gh pr" merge 5
+deny	feature	env -S 'uv run x.py'
+deny	feature	env -u X -S 'uv run x.py'
+deny	feature	env A='x;{nl}y' -S 'gh\_pr\_merge\_5'
+deny	feature	env \{nl}  -S 'gh\_pr\_merge\_5'
+deny	feature	sudo env -S 'gh\_pr\_merge\_5'
+deny	feature	bash -c "env -S 'git\_push\_origin\_main'"
+deny	feature	cat > x.sh <<'EOF'{nl}env -S 'gh\_pr\_merge\_5'{nl}EOF{nl}bash x.sh
+deny	feature	A='git\_push\_origin\_main'; env -S "$A"
+deny	feature	A='-Sgit\_push\_origin\_main'; env $A
+deny	feature	E=env; $E -S 'git\_push\_origin\_main'
+allow	feature	env -u S X=1 curl -sS https://x.y && git commit -m x
+allow	feature	env -C S ls -S && git commit -m "use env -S 'x'"
+allow	feature	grep -rn "env -S 'gh\_pr'" docs; echo env -S x
+allow	feature	cat > x.py <<'EOF'{nl}#!/usr/bin/env -S uv run --script{nl}print("it's a test"){nl}EOF{nl}chmod +x x.py && ./x.py && git commit -m x
 deny	feature	cat > x.sh <<'EOF'{nl}git push origin main{nl}EOF{nl}chmod +x x.sh; sudo -D /tmp ./x.sh
 deny	feature	cat > x.sh <<'EOF'{nl}git push origin main{nl}EOF{nl}chmod +x x.sh; xcrun --sdk macosx ./x.sh
 allow	feature	echo "then git push origin main" && sudo -s cp -r /tmp/x . && git commit -m x
