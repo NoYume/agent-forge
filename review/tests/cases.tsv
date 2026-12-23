@@ -814,7 +814,8 @@ deny	feature	genv -S 'git\_push\_origin\_main'
 deny	feature	g''it push origin main
 deny	main	env X=1 "$PY" -u git push origin main
 deny	main	stdbuf -oL env X=1 "$PY" -u git push origin main
-deny	main	stdbuf -oL env X=1 rm -u git push origin main
+deny	main	mytool -oL env X=1 rm -u git push origin main
+allow	main	stdbuf -oL env X=1 rm -u git push origin main
 deny	main	env X=1 `echo unshare` -u git push origin main
 deny	main	sudo `echo unshare --x=1` -u git push origin main
 deny	main	env "$(echo unshare --x=1)" -u git push origin main
@@ -957,7 +958,118 @@ deny	feature	K=core.hooksPath; git config $K /dev/null
 deny	feature	K=core.hooksPath; git -c $K=/dev/null commit -m x
 allow	feature	grep -rn core.hooksPath docs; git status
 allow	feature	K=user.name; git config $K x
+# The option of `env -S` after a value that is empty, after a program that starts another one, and as a variable.
+deny	feature	E=; env -u $E X -S 'git push origin main'
+deny	feature	stdbuf -oL env -u $UNSET X -S 'git push origin main'
+deny	feature	env -$(echo S) 'git push origin main'
+deny	feature	env -$X 'git push origin main'
+deny	feature	env -i$X 'git push origin main'
+deny	feature	env --$X 'git push origin main'
+allow	feature	env -u"$X" ls && git commit -m x
+allow	feature	env "$VENV/bin/python" -S x.py && git commit -m x
+allow	feature	env X=1 "$W/script" -S && git commit -m x
+deny	feature	env $X -S 'git push origin main'
+deny	feature	V=-S; env $V 'git push origin main'
+# A dollar before a quote belongs to the quote, not to the name before it.
+deny	feature	A=ma; git push origin $A$'in'
+deny	feature	A=ma; git push origin $A$"in"
+allow	feature	A=ma; git push origin $A$'ke'
+allow	feature	A=ma; git push origin $A$"ke"
 # In a script with a quote that never closes, a command starts at each line that may be its first.
 deny	feature	bash <<'X'{nl}say it's{nl}# note \{nl}git push 'origin' \{nl}main{nl}X
 deny	feature	bash <<'X'{nl}say it's{nl}echo 'a' \{nl}# b \{nl}git push 'origin' \{nl}main{nl}X
 allow	feature	bash <<'X'{nl}say it's{nl}# note \{nl}git push 'origin' \{nl}feature/x{nl}X
+# A program or a branch that a simple substitution prints.
+deny	feature	$(which git) push origin main
+deny	feature	"$(command -v git)" push origin main
+deny	feature	"$(command -v git 2>/dev/null)" push origin main
+deny	feature	`which git` push origin main
+deny	feature	$(type -P git) push origin main
+deny	feature	$(which env) -S 'git push origin main'
+deny	feature	G=$(which git); $G push origin main
+deny	main	$(which git) commit -m x
+deny	feature	git push origin $(echo main)
+deny	feature	git push origin "$(printf main)"
+deny	feature	git push origin $(echo "main")
+deny	feature	git push $(echo origin main)
+allow	feature	$(which git) push origin feature/x
+allow	feature	$(which git) status && git commit -m x
+allow	feature	git push origin $(echo feature/x)
+allow	feature	git push origin "$(git branch --show-current)"
+# stdbuf starts another program too.
+deny	feature	A='git push origin main'; stdbuf -oL $A
+deny	feature	A='git push origin main'; stdbuf -o L $A
+allow	feature	A='git push origin feature/x'; stdbuf -oL $A
+# A variable with an operator.
+deny	feature	A='git push origin main'; ${A:0}
+deny	feature	B=main; git push origin ${B:0}
+deny	feature	B=xmain; git push origin ${B:1:4}
+deny	feature	B=xmain; git push origin ${B: -4}
+deny	feature	B=mainx; git push origin ${B:0:-1}
+deny	feature	git push origin ${B:-main}
+deny	feature	git push origin ${B-main}
+deny	feature	C=main; git push origin ${B:-$C}
+deny	feature	B=x; git push origin ${B:+main}
+deny	feature	B=main.x; git push origin ${B%.x}
+deny	feature	B=x/main; git push origin ${B##*/}
+deny	feature	B=mXin; git push origin ${B/X/a}
+deny	feature	B=MAIN; git push origin ${B,,}
+deny	feature	B='main x'; git push origin ${B%% *}
+deny	feature	B=x/main; git push origin ${B:t}
+allow	feature	B=feature/x; git push origin ${B:0}
+allow	feature	B=feature/main; git push origin ${B%/}
+allow	feature	B=feature/x; git push origin ${B:-main}
+allow	feature	git push origin ${B:-feature/x}
+allow	feature	B=x; git push origin ${B:08}feature/y
+deny	feature	cd "${D:-../main}" && git commit -m x
+# Escapes that `printf` and $'' turn into letters.
+deny	feature	printf 'git push origin ma\151n' | bash
+deny	feature	printf 'git push origin \x6dain' | bash
+deny	feature	printf "git push origin ma\\x69n" | bash
+deny	feature	printf '\x67\x69\x74 push origin main' | bash
+deny	feature	echo -e 'git push origin \0155ain' | bash
+deny	feature	git push origin $'\x6dain'
+deny	feature	git push origin $'\155ain'
+deny	feature	printf 'env -\\S "git push origin main"' | bash
+allow	feature	printf 'git push origin featu\x72e/x' | bash
+allow	feature	printf '\033[31mred\033[0m\n' && git commit -m x
+allow	feature	printf '\033[31mit is red'
+# A loop's variable is each of its words, and a word can hold two names.
+deny	feature	for b in dev main; do git push origin "$b"; done
+deny	feature	for b in feature/x main; do git push origin HEAD:$b; done
+deny	feature	for c in "git status" "git push origin main"; do $c; done
+allow	feature	for b in feature/x feature/y; do git push origin "$b"; done
+allow	feature	for d in main dev; do echo $d; done; git push origin feature/x
+deny	feature	A='origin main'; git push $A
+allow	feature	A='origin feature/x'; git push $A
+deny	feature	git push origin {dev,main}
+deny	feature	git push origin HEAD:{x,main}
+allow	feature	git push origin feature/{main,dev}
+# tmux and watch run a string.
+deny	feature	tmux new-session -d 'git push origin main'
+deny	feature	tmux send-keys -t w 'git push origin main' Enter
+deny	feature	watch -n 5 'git push origin main'
+allow	feature	tmux new-session -d 'git push origin feature/x'
+allow	feature	tmux send-keys -t w 'echo git push origin main' Enter
+# A program that the guard does not know can start env too.
+deny	feature	mytool -oL env -S 'git\_push\_origin\_main'
+deny	main	mytool -oL env X=1 "$PY" -u git push origin main
+deny	feature	mytool -oL env $UNSET -S 'git\_push\_origin\_main'
+deny	feature	mytool -oL env X=1 -${UNSET}S 'git\_push\_origin\_main'
+deny	feature	A='-Sgit\_push\_origin\_main'; mytool -oL env $A
+deny	feature	A='git push origin main'; mytool -oL env X=1 $A
+deny	feature	mytool -oL env -C "$HOME" -S 'git\_push\_origin\_main'
+deny	feature	A=X; mytool -oL env -u $A -S 'git\_push\_origin\_main'
+deny	feature	A='X -S'; mytool -oL env -u $A 'git\_push\_origin\_main'
+allow	feature	mytool -oL env -C "$HOME" sort -S 1G f && git commit -m x
+deny	feature	mytool -oL env -iS 'git\_push\_origin\_main'
+# A blank that stands in the command itself does not end a word.
+allow	feature	git push -o "title=update main" origin feature/x
+allow	feature	git push --push-option="merge main later" origin feature/x
+deny	feature	git push -o "title=update main" origin main
+# What a variable gets when it has no value of its own.
+allow	feature	B=${BRANCH:-feature/x}; git push origin "$B"
+deny	feature	B=${BRANCH:-main}; git push origin "$B"
+allow	feature	b=agent/fix/main; git push -u origin "${b#agent/}"
+allow	feature	for b in main dev; do git push origin --delete agent/$b-x; done
+allow	feature	for b in main dev; do git log -1 $b; done; git push origin feature/x
