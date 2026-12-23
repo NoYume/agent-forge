@@ -147,6 +147,13 @@ $(times 'git push origin feature/x
 ' 2000)
 EOF
 bash r.py"
+quick "a script of 150 commands that moves to main" deny "cat > r.sh <<'EOF'
+cd $tmp/main
+$(times 'git status
+' 150)
+git commit -am x
+EOF
+bash r.sh"
 quick "a variable that runs itself" deny "A='$(times 'eval "$A";' 90) git status'; eval \"\$A\"; git commit -m x"
 quick "a 200KB word that names a file" allow "cat > \"$(fill / 200000)\"; git commit -m x"
 r=$(reason_of 'git commit -m "x')
