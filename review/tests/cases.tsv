@@ -1073,3 +1073,110 @@ deny	feature	B=${BRANCH:-main}; git push origin "$B"
 allow	feature	b=agent/fix/main; git push -u origin "${b#agent/}"
 allow	feature	for b in main dev; do git push origin --delete agent/$b-x; done
 allow	feature	for b in main dev; do git log -1 $b; done; git push origin feature/x
+# What a variable that is empty, or that holds a blank, makes of the words around it. Inside double quotes it stays one word.
+deny	main	git push origin ${FORCE:+--force}
+deny	main	git push origin ${X:-}
+deny	main	git push origin "${X:-}"
+allow	feature	git push origin ${FORCE:+--force}
+deny	feature	git commit ${X:- -n} -m x
+deny	feature	N=-n; git commit "$N" -m x
+deny	feature	M='fix -n'; git commit -m $M
+allow	feature	M='fix -n'; git commit -m "$M"
+allow	feature	M='Merge into main'; git push -o "title=$M" origin feature/x
+allow	feature	M='Merge into main'; git push -o title="$M" origin feature/x
+deny	feature	M='x main'; git push origin $M
+deny	feature	M='x main'; echo "$M"; git push origin $M
+# A `${` with no name after it holds a command, or nothing at all.
+deny	feature	echo $${; git push origin main; echo }
+deny	feature	${ git push origin main; }
+deny	feature	x=${ git push origin main; }
+allow	feature	echo ${X:-a; git push origin main; echo }
+allow	feature	echo "$$(git push origin main)"
+deny	feature	A='main|x'; git push origin ${A%%|*}
+allow	feature	echo $${; git push origin feature/x; echo }
+# A `for` without `in` goes through the arguments of the script.
+deny	feature	set -- a; for x do git push origin main; done
+deny	main	for x do git commit -m x; done
+deny	feature	for x; do git push origin main; done
+allow	feature	for x do git push origin feature/x; done
+deny	feature	for a in 1 2; do for b in dev main; do git push origin $b; done; done
+# A quoted text with a blank in it is one word, so it is no command.
+allow	feature	grep -rn "gh pr merge" review/
+allow	feature	grep -rn 'gh pr merge' review/
+allow	feature	gh api repos/o/r/environments | cut -d' ' -f1
+allow	feature	gh api repos/o/r/environments --jq '.environments[].name' | cut -d' ' -f1
+allow	feature	gh api repos/o/r/environments | tr ';' ' '
+deny	feature	gh "pr" "merge" '5'
+deny	feature	g\h pr merge 5
+# An option of the program that starts the sign-off, with its value in the next word.
+deny	feature	stdbuf -o L signoff-agent-pr 5
+deny	feature	stdbuf --output L signoff-agent-pr 5
+deny	feature	timeout -s KILL 5 signoff-agent-pr 5
+deny	feature	sudo -u root signoff-agent-pr 5
+deny	feature	/usr/bin/env -u X signoff-agent-pr 5
+allow	feature	stdbuf -o L cat review/signoff-agent-pr
+# The short and the long form of an escape.
+deny	feature	git push origin $'ma\u69n'
+deny	feature	git push origin $'ma\U69n'
+deny	feature	git push origin $'ma\U00000069n'
+deny	feature	printf 'git push origin ma\u69n' | bash
+deny	feature	printf '\u67it push origin main' | bash
+allow	feature	printf 'caf\u00e9 \u2014 \U0001F600\n'; git push origin feature/x
+deny	feature	for b in x main; do git push origin "HEAD:$b"; done
+allow	feature	for b in x main y; do git push origin feature/$b; done
+allow	feature	for b in x main y; do git push origin "HEAD:refs/heads/agent/$b-x"; done
+# The words after `git` with a variable among them: the subcommand, its options, or both.
+deny	feature	S=push; git $S origin main
+deny	feature	S='push origin main'; git $S
+deny	feature	A='commit -n'; git $A -m x
+deny	feature	git ${X:-push} origin main
+deny	feature	git ${X:+-c a=b} push origin main
+deny	feature	git $OPTS push origin main
+deny	main	git $OPTS commit -m x
+allow	feature	S=push; git $S origin feature/x
+deny	feature	OPTS='-a --no-verify'; git commit $OPTS -m x
+allow	feature	OPTS='-a --signoff'; git commit $OPTS -m x
+deny	feature	git commit -m ${X:-} -n
+deny	feature	git commit -m "" -n
+allow	feature	V=1.2; git commit -m "release $V -n flag"
+allow	feature	git commit -m "fix {a,-n}"
+allow	feature	V=1.2; git commit -m "$V {a,-n}"
+allow	feature	git push origin "{a,main}"
+deny	feature	git push origin {a,main}
+deny	feature	git push origin {main,$B}
+# bash 5.3 runs `${ command; }` inside double quotes and in a heredoc too, and `$$` is a number.
+deny	feature	x="${ git push origin main; }"
+deny	feature	echo "${ git push origin main; }"
+deny	feature	${| git push origin main; }
+allow	feature	x="${ git push origin feature/x; }"
+deny	feature	echo $$(git push origin main)
+deny	feature	echo "$${X}"; git push origin main
+deny	feature	for x do B=main; git push origin $B; done
+deny	feature	for x do cd /tmp && git push origin main; done
+deny	feature	for x do eval "git push origin main"; done
+allow	feature	gh api repos/o/r/environments | awk -F'=' '{print $1}'
+allow	feature	gh api repos/o/r/rulesets | awk -F'=' '{print $1}'
+allow	feature	gh api repos/o/r/rulesets | cut -d',' -f1
+deny	feature	bash -c "gh \"pr\" merge 5"
+deny	feature	gh pr edit 5 --add-label "bug,appr"oved
+deny	feature	gh pr merge'' 5
+deny	feature	gh api -X P"OS"T repos/o/r/rulesets
+deny	feature	xargs -I {} signoff-agent-pr {}
+deny	feature	exec -a x signoff-agent-pr 5
+# A loop's variable is one value at a time, in an option, a checkout and an operator too.
+deny	feature	for d in main dev; do git -C $d commit -n -m x; done
+deny	feature	for d in main dev; do git -C "$d" push origin main; done
+deny	feature	for b in main feature/y; do git checkout $b && git commit -m x; done
+deny	feature	for b in origin/main origin/dev; do git push origin ${b#origin/}; done
+allow	feature	for b in agent/main agent/dev; do git push origin $b; done
+allow	feature	for b in main dev; do git checkout $b && git pull --ff-only; done; git push origin feature/x
+deny	feature	B='x main'; for b in $B; do git push origin "$b"; done
+deny	feature	${G:=git} push origin main
+deny	feature	${G:-git} commit --no-verify -m x
+deny	main	git push $FLAGS origin
+deny	main	git push $FLAGS
+allow	main	git push $URL/repo.git feature/x
+allow	feature	git push $FLAGS origin
+allow	main	git push origin feature/HEAD
+allow	main	git push "$REMOTE" feature/x
+deny	feature	for b in a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 a23 a24 a25 a26 a27 a28 a29 a30 a31 a32 a33 a34 a35 a36 a37 a38 a39 a40 a41 a42 a43 a44 a45 a46 a47 a48 a49 a50 a51 a52 a53 a54 main; do git push origin $b; done

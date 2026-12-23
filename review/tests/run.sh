@@ -188,6 +188,8 @@ bash r.sh"
 quick "a variable that names itself after an option" deny "A='-a \$A'; \$A; git push origin main"
 quick "a long variable that names itself after an option" deny "A='-b \$A $(times '-a ' 600)'; \$A; git push origin main"
 quick "a variable that runs itself" deny "A='$(times 'eval "$A";' 90) git status'; eval \"\$A\"; git commit -m x"
+quick "a loop over 50 folders with 90 pushes in it" deny "for d in main $(times '/tmp ' 49); do $(times 'git -C $d push origin feature/x; ' 90) done"
+quick "a commit with a 200KB message from variables" allow "X=a; git commit -m \"$(times 'word $X ' 25000)\""
 quick "a 200KB word that names a file" allow "cat > \"$(fill / 200000)\"; git commit -m x"
 r=$(reason_of 'git commit -m "x')
 has_text "an open quote: the reason says it could not read the command" "$r" "could not read" yes
