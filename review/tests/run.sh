@@ -39,12 +39,15 @@ while IFS=$'\t' read -r want state cmd; do
   cmd=${cmd//\{main\}/$tmp/main}
   cmd=${cmd//\{nl\}/$'\n'}
   out=$(jq -n --arg c "$cmd" --arg d "$tmp/$state" '{tool_input: {command: $c}, cwd: $d}' |
-    GIT_GUARD_OVERRIDES="$tmp/overrides" "$guard")
+    GIT_GUARD_OVERRIDES="$tmp/overrides" "$guard" 2>"$tmp/errors")
   got=allow
   [[ $(jq -r '.hookSpecificOutput.permissionDecision // empty' <<<"$out" 2>/dev/null) == deny ]] && got=deny
   if [[ $got != "$want" ]]; then
     fail=$((fail + 1))
     printf 'FAIL  want %s, got %s  [%s]  %s\n' "$want" "$got" "$state" "$cmd"
+  elif [[ -s $tmp/errors ]]; then   # an error of bash or awk: the verdict was luck
+    fail=$((fail + 1))
+    printf 'FAIL  the guard printed "%s"  [%s]  %s\n' "$(head -1 "$tmp/errors")" "$state" "$cmd"
   fi
 done < "$here/cases.tsv"
 

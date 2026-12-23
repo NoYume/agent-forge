@@ -774,6 +774,21 @@ deny	feature	A='git push origin main'; timeout -vs KILL 5 $A
 deny	feature	A='git push origin main'; /usr/bin/time -o out $A
 deny	feature	A='git push origin main'; sudo -u "$SUDO_USER" $A
 deny	feature	A='git push origin main'; sudo -u root timeout -s KILL 5 $A
+deny	feature	A='git push origin main'; env -a x $A
+deny	feature	A='git push origin main'; env --argv0 x $A
+deny	feature	A='git push origin main'; command time -o out $A
+deny	feature	A='git push origin main'; sudo time -f %e $A
+deny	feature	time A=main; git push origin $A
+# The string of `env -S` is words of the command.
+deny	feature	env -S git push origin main
+deny	feature	env -S 'git push origin main'
+deny	feature	env -vS'git push origin main'
+deny	feature	env --split-string='A=b git push origin "main"'
+deny	feature	A='git push origin main'; env -S "$A"
+deny	feature	cat > x.sh <<'EOF'{nl}git push origin main{nl}EOF{nl}chmod +x x.sh; env -S ./x.sh
+deny	feature	env -S 'bash -c' 'git push origin main'
+allow	feature	env -S 'git push origin feature/x'
+allow	feature	echo "then git push origin main" && env -S "cp -r" /tmp/x . && git commit -m x
 deny	feature	cat > x.sh <<'EOF'{nl}git push origin main{nl}EOF{nl}chmod +x x.sh; sudo -D /tmp ./x.sh
 deny	feature	cat > x.sh <<'EOF'{nl}git push origin main{nl}EOF{nl}chmod +x x.sh; xcrun --sdk macosx ./x.sh
 allow	feature	echo "then git push origin main" && sudo -s cp -r /tmp/x . && git commit -m x
@@ -787,6 +802,10 @@ deny	main	sudo mv ../feature ../old && git clone u ../feature && cd ../feature &
 deny	main	sudo -u root rm -rf ../feature && git clone u ../feature && cd ../feature && git commit -am x
 deny	main	/bin/rm -rf ../feature; git clone u ../feature && cd ../feature && git commit -am x
 deny	main	mv -t ../old ../feature && git clone u ../feature && cd ../feature && git commit -am x
+deny	main	mv -ft ../old ../feature && git clone u ../feature && cd ../feature && git commit -am x
+deny	main	mv -fvt../old ../feature && git clone u ../feature && cd ../feature && git commit -am x
+deny	main	command time -o log mv ../feature ../old && git clone u ../feature && cd ../feature && git commit -am x
+allow	main	mv -f ../old ../feature && cd ../feature && git commit -am x
 allow	main	echo mv ../feature ../old && cd ../feature && git commit -am x
 allow	main	mv; cd ../feature && git commit -am x
 allow	feature	command mkdir -p docs/new && cd docs/new && git commit -m x

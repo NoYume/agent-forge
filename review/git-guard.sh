@@ -261,7 +261,7 @@ names_one "$cmd" || exit 0
 # Words come without their quotes, and with \036 for a newline. A `git` inside a string is text, not a command.
 # takes_value: a program that starts another one, and an option of it whose value is the next word.
 takes_value='^(sudo -([^CDRTUghprtu-]*[CDRTUghprtu]|-(user|other-user|group|host|prompt|chdir|chroot|close-from|command-timeout|role|type))'
-takes_value+='|doas -[^aCu-]*[aCu]|env -([^CPSu-]*[CPSu]|-(unset|chdir|split-string))|nice -([^n-]*n|-adjustment)|timeout -([^ks-]*[ks]|-(kill-after|signal))'
+takes_value+='|doas -[^aCu-]*[aCu]|env -([^aCPSu-]*[aCPu]|-(argv0|unset|chdir))|nice -([^n-]*n|-adjustment)|timeout -([^ks-]*[ks]|-(kill-after|signal))'
 takes_value+='|xargs -([^EIJLPRSadns-]*[EIJLPRSadns]|-(arg-file|delimiter|max-args|max-procs|max-chars|process-slot-var))'
 takes_value+='|caffeinate -[^tw-]*[tw]|xcrun --?(sdk|toolchain)|time -([^fo-]*[fo]|-(format|output))|exec -[^a-]*a)$'
 # Exits 3 when a quote or a parenthesis never closes (then the text was not read the way the shell reads it), and
@@ -276,6 +276,7 @@ read_commands() {
     if (redirect == "<<") { heredoc[++waiting] = word; expands[waiting] = !quoted }
     else if (redirect == "<<<") text(word)
     else if (redirect) named[base(word)]
+    else if (at && runner == "env" && (last ~ /^(-[^aCPSu-]*S|--split-string)$/ || word ~ /^(-[^aCPSu-]*S|--split-string=)./)) split_string()
     else {
       value = at && (runner " " last) ~ takes_value; front = at && !value   # `sudo -u <name> <command>`: only the command is in front
       if (word ~ /^([^=]*\/)?(git|cd|pushd|popd|eval|curl|ssh)$/ || (front && word ~ /^(trap|([^=]*\/)?(rm|mv|mkdir)|\$(\{[A-Za-z0-9_]+\}|[A-Za-z0-9_]+))$/)) keep = 1
@@ -303,6 +304,12 @@ read_commands() {
       last = word; line = line "\037" word; count++
     }
     word = part = redirect = ""; has = joins = quoted = 0
+  }
+  # The string of `env -S`, after it or in the same word: env cuts it into words of the command.
+  function split_string(   parts, k, pieces) {
+    if (last !~ /^(-[^aCPSu-]*S|--split-string)$/) sub(/^(-[^aCPSu-]*S|--split-string=)/, "", word)
+    gsub(/["\047\\]/, "", word); pieces = split(word, parts, /[ \t\036]+/); last = ""
+    for (k = 1; k <= pieces; k++) if (parts[k] != "") { word = parts[k]; part = ""; has = 1; end_word() }
   }
   # Keeps a string that the command may run. Whether it could is clear at the end.
   function text(s) { out[++m] = "text\037" outer chain "\037" s; from[m] = 0; free++ }
@@ -608,9 +615,10 @@ touch_folders() {
   shift
   while (( $# )); do
     case $1 in
-      -t | --target-directory) [[ $kind == mv ]] && { to_last=0; shift; } ;;
-      --target-directory=*) to_last=0 ;;
-      -*) ;;
+      -*)
+        if [[ $kind == mv && $1 =~ ^(-[^St-]*t|--target-directory)(.*)$ ]]; then   # `-ft <folder>` and `-t<folder>` too
+          to_last=0; [[ -n ${BASH_REMATCH[2]} ]] || shift
+        fi ;;
       *) given+=("$1") ;;
     esac
     (( $# )) && shift
@@ -896,10 +904,11 @@ judge() {
     esac
     sets=1 runner=''
     for (( k = 0; k < ${#words[@]}; k++ )); do
-      (( k && sets == 2 )) && [[ "$runner ${words[k-1]}" =~ $takes_value ]] && continue
+      (( k && sets )) && [[ -n $runner && "$runner ${words[k-1]}" =~ $takes_value ]] && continue
       case ${words[k]} in
         [A-Za-z_]*=*) (( sets == 1 )) && [[ ${words[k]%%=*} =~ ^[A-Za-z0-9_]+$ ]] && set_variable "${words[k]}" ;;
-        *=* | -* | [0-9]* | export | local | declare | readonly | typeset | builtin | command | time) ;;
+        *=* | -* | [0-9]* | export | local | declare | readonly | typeset | builtin | command) ;;
+        time) (( sets )) && runner='time' ;;   # as a word of the shell, it leaves the variables after it to the shell
         # These start the command that follows, and a variable set after them is not the shell's.
         env | exec | sudo | doas | nohup | setsid | caffeinate | nice | timeout | xargs | xcrun | */time | */env | */sudo | */doas | */nohup | */setsid | */caffeinate | */nice | */timeout | */xargs | */xcrun) (( sets )) && sets=2 runner=${words[k]##*/} ;;
         rm | mv | mkdir | */rm | */mv | */mkdir) (( sets )) && { touch_folders "${words[k]##*/}" "${words[@]:k+1}"; break; } ;;
