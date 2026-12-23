@@ -27,6 +27,7 @@ repo feature feature/x commit
 repo override main commit
 repo "main two" main commit
 repo "override two" main commit
+repo "r&d" main commit
 g -C "$tmp/main" branch other
 g -C "$tmp/main" branch docs/readme
 printf '%s  push-main\n' "$tmp/override" "$tmp/override two" > "$tmp/overrides"
@@ -139,6 +140,7 @@ $(times 'cd /tmp
 ' 120)
 EOF
 bash r.sh && git commit -m x"
+quick "variables that run each other" deny "A='$(times '$A;' 90) git status'; \$A; git commit -m x"
 r=$(reason_of 'git commit -m "x')
 has_text "an open quote: the reason says it could not read the command" "$r" "could not read" yes
 
