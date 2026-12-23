@@ -19,7 +19,8 @@ name: Review
 #                  is a review, or a settle run for a new reply. A sign-off, a draft, a fork, a shared
 #                  head and a PR nothing changed in never enter agent-model.
 #   review         runs in agent-verdict. It checks the model's text, posts as the app, stores the
-#                  record in the verdict check and resolves settled threads (review-run finish). It
+#                  record in the verdict check and resolves settled threads (review-run finish). Then
+#                  it has the gate ask the owner for a sign-off if the PR needs one (apply --ask). It
 #                  calls no model.
 # The reading job hands the last job one file, result.json, as an artifact. The last job treats it as
 # data: it lands outside the checkout, and review-apply checks every string in it before anything is
@@ -239,8 +240,9 @@ jobs:
 
       # Judges, posts and writes the verdict. The job ends with its exit status, so the job check is
       # green exactly when the verdict is. The app's token writes the label, the threads, the summary
-      # and the check. The workflow's own token resolves threads. The model token is here only to be
-      # compared: a finding that holds it is never posted.
+      # and the check. The workflow's own token resolves threads and sets the gate's awaiting-owner
+      # label, so that label starts no new run. The model token is here only to be compared: a finding
+      # that holds it is never posted.
       - name: Finish the review
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}

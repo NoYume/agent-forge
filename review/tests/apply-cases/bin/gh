@@ -17,7 +17,9 @@
 # The check runs: a POST to check-runs keeps its body in check.<id>.json and answers with the id (41,
 # then 42, and so on), and a PATCH to check-runs/<id> replaces that file. Reading check-runs/<id>
 # answers the kept body's output, with its text cut to $STUB_CUT characters when that is set. The
-# check runs on a commit come from checks/<sha>.json (none when the file is missing), PR 7's commits
+# check runs on a commit come from checks/<sha>.json (none when the file is missing). When review.json
+# exists, a question for the "review verdict" checks answers from it instead, and from review.second.json,
+# when that exists, from the second time on. PR 7's commits come
 # from pr-commits.json (or []), and a GraphQL query that names HeadRefForcePushedEvent from
 # force-pushes.json (or no force-push). The tree of any commit comes from tree.json. Without that file
 # it is built from files.json: every file that is not removed, as a plain file (100644).
@@ -95,7 +97,12 @@ case "$method $endpoint" in
       "$STUB_DIR/check.${endpoint##*/}.json" ;;
   "GET repos/o/r/commits/"*"/check-runs"*)
     sha=${endpoint#repos/o/r/commits/}; sha=${sha%%/*}
-    if [[ -f $STUB_DIR/checks/$sha.json ]]; then cat "$STUB_DIR/checks/$sha.json"; else echo '{"total_count": 0, "check_runs": []}'; fi ;;
+    list=$STUB_DIR/checks/$sha.json
+    if [[ $endpoint == *'check_name=review%20verdict&'* && -f $STUB_DIR/review.json ]]; then
+      list=$STUB_DIR/review.json
+      if [[ -f $STUB_DIR/review.second.json && $(grep -c 'check_name=review%20verdict&' "$STUB_DIR/log") -ge 2 ]]; then list=$STUB_DIR/review.second.json; fi
+    fi
+    if [[ -f $list ]]; then cat "$list"; else echo '{"total_count": 0, "check_runs": []}'; fi ;;
   "GET repos/o/r/pulls/7/commits"*)
     if [[ -f $STUB_DIR/pr-commits.json ]]; then cat "$STUB_DIR/pr-commits.json"; else echo '[]'; fi ;;
   "GET repos/o/r/pulls/"*)

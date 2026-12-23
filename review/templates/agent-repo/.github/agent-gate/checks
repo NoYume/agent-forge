@@ -22,6 +22,9 @@
 #   checks stands <owner/repo> <sha> <name> <app slug>
 #       Exit 0 when the app's newest check of that name on the commit is completed with a conclusion
 #       GitHub counts as passed: success, neutral or skipped. Exit 3 when it is not, 2 for an error.
+#   checks latest <owner/repo> <sha> <name> <app slug>
+#       Prints {"done": <bool>, "passed": <bool>, "text": <string or null>} for the app's newest check of
+#       that name on the commit. passed is what stands looks for. Exit 0 found, 3 none, 2 error.
 #   checks running <owner/repo> <sha> <name> <app slug>
 #       Exit 0 when the app's newest check of that name on the commit is not completed yet. Exit 3 when
 #       it is completed or the commit has none, 2 for an error.
@@ -234,6 +237,17 @@ case $cmd in
       *) die "can't tell whether a pass stands under $3 on $2" ;;
     esac ;;
 
+  latest)
+    (( $# == 4 )) || die "usage: checks latest <owner/repo> <sha> <name> <app slug>"
+    need_repo "$1"; need_sha "$2"
+    runs "$1" "$2" "$3"
+    jq -c --arg slug "$4" '[.[] | select(.app.slug == $slug)] | max_by(.id) | select(. != null)
+      | (.status == "completed") as $done
+      | {done: $done, passed: ($done and (.conclusion | IN("success", "neutral", "skipped"))), text: .output.text}' "$tmp/runs.json" >"$tmp/latest.json" 2>/dev/null ||
+      die "can't read the newest check of $3 on $2"
+    [[ -s $tmp/latest.json ]] || exit 3
+    cat "$tmp/latest.json" ;;
+
   running)
     (( $# == 4 )) || die "usage: checks running <owner/repo> <sha> <name> <app slug>"
     need_repo "$1"; need_sha "$2"
@@ -247,5 +261,5 @@ case $cmd in
       *) die "can't tell whether a check of $3 is still running on $2" ;;
     esac ;;
 
-  *) die "usage: checks start|write|read|texts|last|stands|running ..." ;;
+  *) die "usage: checks start|write|read|texts|last|stands|latest|running ..." ;;
 esac

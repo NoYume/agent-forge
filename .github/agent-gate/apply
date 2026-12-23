@@ -3,10 +3,23 @@
 # exit status.
 #
 #   apply <owner/repo> <pr> <outcome.json> --base <ref> --default <ref> [--head <sha>] [--check-id <id>]
+#   apply --ask <owner/repo> <pr> --head <sha> --base <ref> --default <ref>
 #   apply --render <outcome.json> <pr>
 #
 # Exits 0 when the outcome passes and 1 when it doesn't. Any error exits 2.
 # --render prints the comment body and calls nothing.
+#
+# A flagged PR needs the owner's sign-off, but the gate asks for it only once the review of the head is
+# over and what is left is the owner's to decide (asks, in common.jq). Asking is the awaiting-owner label
+# and the comment that says how to sign off. Before that the label comes off, and the comment says what
+# flagged the PR and that nothing is asked yet. The gate and the review run at the same time, and the one
+# that ends last asks: apply reads the review again after its own verdict is written, and the review's
+# last job calls --ask after the review's verdict is.
+# --ask works from the state in the gate's verdict check on the head. It sets the label and the comment
+# and writes no check. It leaves the PR as it is when that check still runs, has passed or doesn't wait
+# for the owner, and when the PR was closed or has another head or base by now. It exits 0 whether it
+# asked or not.
+# A PR into the default branch gets no review, so the gate asks there at once.
 # --base is the PR's base and --default the repo's default branch. They name the two verdict checks
 # (verdict_name, in common.jq): this PR's verdict goes under its base's name. When the head carries a
 # pass under the other name, from before the PR's base changed or from an earlier PR, that name gets a
@@ -63,10 +76,11 @@ die() {
 # Anything set -e catches that I didn't plan for is an error too, not a bare jq or gh status.
 trap 'die "unexpected failure near line $LINENO"' ERR
 
-render_only=0 head_arg='' base='' default='' n_pos=0 pos1='' pos2='' pos3=''
+render_only=0 ask_only=0 head_arg='' base='' default='' n_pos=0 pos1='' pos2='' pos3=''
 while (( $# )); do
   case $1 in
     --render) render_only=1 ;;
+    --ask) ask_only=1 ;;
     --head) [[ $# -ge 2 && $2 =~ ^[0-9a-f]+$ ]] || die "--head needs a commit sha"; head_arg=$2; shift ;;
     --base) [[ $# -ge 2 && -n $2 ]] || die "--base needs a branch"; base=$2; shift ;;
     --default) [[ $# -ge 2 && -n $2 ]] || die "--default needs a branch"; default=$2; shift ;;
@@ -81,12 +95,16 @@ done
 if (( render_only )); then
   (( n_pos == 2 )) || die "usage: apply --render <outcome.json> <pr>"
   outcome_file=$pos1 pr=$pos2
+elif (( ask_only )); then
+  (( n_pos == 2 )) && [[ -n $head_arg && -n $base && -n $default && -z $check_id ]] \
+    || die "usage: apply --ask <owner/repo> <pr> --head <sha> --base <ref> --default <ref>"
+  repo=$pos1 pr=$pos2
 else
   (( n_pos == 3 )) && [[ -n $base && -n $default ]] \
     || die "usage: apply <owner/repo> <pr> <outcome.json> --base <ref> --default <ref> [--head <sha>] [--check-id <id>]"
   repo=$pos1 pr=$pos2 outcome_file=$pos3
-  [[ $repo =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "the repo must look like owner/name"
 fi
+(( render_only )) || [[ $repo =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "the repo must look like owner/name"
 [[ $pr =~ ^[1-9][0-9]*$ ]] || die "the PR must be a number"
 command -v jq >/dev/null || die "jq is not installed"
 
@@ -104,10 +122,39 @@ if (( ! render_only )); then
     head_sha=''
     die "the head is not a commit sha: ${head_arg:-${PR_HEAD_SHA:-}}"
   fi
-  # From here on, an error completes the verdict check as a failure.
-  armed=1
+  # From here on, an error completes the verdict check as a failure. --ask leaves that check alone.
+  (( ask_only )) || armed=1
   [[ -n ${GATE_APP_SLUG:-} ]] || die "GATE_APP_SLUG is not set, so I can't tell which comment is the gate's"
   [[ -n ${GATE_LABEL_TOKEN:-} ]] || die "GATE_LABEL_TOKEN is not set, so I can't change a label without starting a new run"
+fi
+
+# latest <file> <name>: the app's newest check of that name on the head, as checks latest prints it.
+# Returns 3 when the head has none, and 2 for an error, with the message in $tmp/err.
+latest() {
+  local rc=0
+  "$dir/checks" latest "$repo" "$head_sha" "$2" "$GATE_APP_SLUG" >"$1" 2>"$tmp/err" || rc=$?
+  return "$rc"
+}
+why() { head -n 1 "$tmp/err" | sed 's/^checks: //'; }
+
+# --ask: the outcome comes from the state in the gate's check instead of a file.
+worded=1   # 0 when the state was stored without the details the comment needs
+if (( ask_only )); then
+  leave() { printf 'apply: %s, so nothing is asked here\n' "$1"; exit 0; }
+  rc=0
+  latest "$tmp/gate.json" "$verdict_name" || rc=$?
+  (( rc != 3 )) || leave "the gate has not judged $head_sha"
+  (( rc == 0 )) || die "can't read the gate's verdict: $(why)"
+  jq -c --argjson pr "$pr" --arg b "$base" --arg h "$head_sha" 'select(.done and (.passed | not)) | .text | (try fromjson catch null)
+    | select(type == "object" and .v == 2 and .pr == $pr and .base == $b and .head == $h and .tier == "owner")
+    | {tier, pass: false, signoff, reasons, record: null, needs_review, labels: {add: ["awaiting-owner"], remove: []}}' "$tmp/gate.json" >"$tmp/said.json"
+  [[ -s $tmp/said.json ]] || leave "the gate's verdict on $head_sha is not written yet or waits for no sign-off"
+  gh api "repos/$repo/pulls/$pr" >"$tmp/pr.json" 2>"$tmp/err" || die "can't read PR #$pr: $(why)"
+  [[ $(jq --arg b "$base" --arg h "$head_sha" '.state == "open" and .head.sha == $h and .base.ref == $b' "$tmp/pr.json") == true ]] \
+    || leave "PR #$pr is closed, or has another head or base by now"
+  if [[ $(jq '[.reasons[] | has("detail")] | all' "$tmp/said.json") != true ]]; then worded=0; fi
+  outcome_file=$tmp/from-state.json
+  jq -c '.reasons |= map(.detail //= "")' "$tmp/said.json" >"$outcome_file"
 fi
 
 # The outcome must be exactly what gate prints. Anything else is an error, never a pass.
@@ -133,7 +180,6 @@ IFS= read -r -d '' render_jq <<'JQ' || true
 include "common";
 def marker: "<!-- agent-gate -->";
 def bullets($rs): ($rs | reason_bullets | map("- " + .));
-def sign_off($line): ["", $line];
 # A blocked PR: missing proof, a base the gate doesn't pass, or another open PR with the same head.
 def blocked:
   [.reasons[] | select(.code | IN("no-proof", "other-base", "shared-head"))] as $block
@@ -160,21 +206,23 @@ def enforce_lines:
   elif .pass and .signoff == "fresh" then ["You signed off on this PR, so it can merge. Here is what flagged it:", ""] + bullets(.reasons)
   elif .pass and .signoff == "stands" then ["Your earlier sign-off still covers this PR, so it can merge. Here is what flagged it:", ""] + bullets(.reasons)
   elif .pass then ["This PR can merge. Here is what flagged it:", ""] + bullets(.reasons)
-  elif .signoff == "dropped" then
-    ["This PR waits for a new sign-off, because your earlier one no longer covers it. Here is what flagged it:", ""] + bullets(.reasons)
-    + sign_off("To sign off again, type `/signoff-agent-pr \($n)` in Claude Code, or add the `approved` label on GitHub.")
   else
-    ["This PR waits for your sign-off. Here is what flagged it:", ""] + bullets(.reasons)
-    + sign_off("To sign off, type `/signoff-agent-pr \($n)` in Claude Code, or add the `approved` label on GitHub.")
+    (.signoff == "dropped") as $again
+    | (if $again then "a new sign-off" else "your sign-off" end) as $it
+    | [{now: "This PR waits for \($it)", later: "This PR will need \($it) once the review has passed", check: "This PR needs \($it)"}[$when]
+       + (if $again then ", because your earlier one no longer covers it" else "" end) + ". Here is what flagged it:", ""] + bullets(.reasons)
+    + {now: ["", "To sign off\(if $again then " again" else "" end), type `/signoff-agent-pr \($n)` in Claude Code, or add the `approved` label on GitHub."],
+       later: ["", "You don\u0027t need to do anything yet. The gate asks here when the review has passed, or when what is still open is yours to decide."],
+       check: []}[$when]
   end;
 ([marker, ""] + enforce_lines) | join("\n")
 JQ
-render() { # render: the comment on stdout
-  jq -r -L "$dir" --argjson n "$pr" "$render_jq" "$tmp/outcome.json"
-}
+# render <when>: the comment on stdout. For a PR that waits for the owner, when is now (the gate asks),
+# later (it says that it will) or check (the verdict check's text, which holds in both cases).
+render() { jq -r -L "$dir" --argjson n "$pr" --arg when "$1" "$render_jq" "$tmp/outcome.json"; }
 
 if (( render_only )); then
-  render
+  render now
   exit 0
 fi
 
@@ -200,7 +248,27 @@ if [[ -z $head_sha ]]; then
   head_sha=$(jq -e -r '.head.sha | select(type == "string" and test("^[0-9a-f]+$"))' "$tmp/pr.json") \
     || die "PR #$pr has no head sha"
 fi
-render >"$tmp/body.md"
+
+# is_time: whether the gate asks the owner now.
+is_time() {
+  local rc=0 now
+  [[ $base != "$default" ]] || return 0
+  latest "$tmp/review.json" 'review verdict' || rc=$?
+  (( rc != 3 )) || return 1
+  (( rc == 0 )) || die "can't read the review's verdict: $(why)"
+  now=$(jq -L "$dir" --argjson pr "$pr" --slurpfile o "$tmp/outcome.json" 'include "common"; asks($pr; $o[0].needs_review)' "$tmp/review.json") \
+    || die "can't tell whether the review is over"
+  [[ $now == true ]]
+}
+waits=$(jq '.tier == "owner" and (.pass | not)' "$tmp/outcome.json")
+when=now
+if [[ $waits == true ]] && ! is_time; then
+  when=later
+  jq -c '.labels.add -= ["awaiting-owner"] | .labels.remove += ["awaiting-owner"]' "$tmp/outcome.json" >"$tmp/later.json"
+  mv "$tmp/later.json" "$tmp/outcome.json"
+fi
+
+render "$when" >"$tmp/body.md"
 # A comment holds 65,536 characters, and many long reasons can need more. Say so before anything changes.
 chars=$(jq -R -s 'length' "$tmp/body.md")
 (( chars <= max_comment )) \
@@ -228,42 +296,50 @@ if (( bytes > max_state )); then
 fi
 
 # Labels first: the comment and the verdict must not run ahead of them.
-# The counts are read first, so a failing jq is an error and not a skipped step.
-n_remove=$(jq '.labels.remove | length' "$tmp/outcome.json") || die "can't count the labels to remove"
-n_add=$(jq '.labels.add | length' "$tmp/outcome.json") || die "can't count the labels to add"
-[[ $n_remove =~ ^[0-9]+$ && $n_add =~ ^[0-9]+$ ]] || die "the label counts are not numbers"
-if (( n_remove > 0 )); then
-  as_label pages "$tmp/current.json" "read the labels of PR #$pr" "repos/$repo/issues/$pr/labels"
-  jq -r --slurpfile cur "$tmp/current.json" \
-    '.labels.remove[] | . as $l | select($cur[0] | any(.name == $l))' "$tmp/outcome.json" >"$tmp/to-remove.txt"
-  while IFS= read -r label; do
-    enc=$(jq -rn --arg l "$label" '$l | @uri')
-    if ! as_label gh api -X DELETE "repos/$repo/issues/$pr/labels/$enc" >"$tmp/out" 2>"$tmp/err"; then
-      # A label that left the PR since the list was read is fine; any other failure is not.
-      grep -q 'Label does not exist' "$tmp/err" || die "can't remove the $label label: $(head -n 1 "$tmp/err")"
-    fi
-  done <"$tmp/to-remove.txt"
-fi
-if (( n_add > 0 )); then
-  jq -c '{labels: .labels.add}' "$tmp/outcome.json" >"$tmp/add.json"
-  as_label api "$tmp/out" "add labels to PR #$pr" -X POST "repos/$repo/issues/$pr/labels" --input "$tmp/add.json"
-fi
+write_labels() {
+  # The counts are read first, so a failing jq is an error and not a skipped step.
+  n_remove=$(jq '.labels.remove | length' "$tmp/outcome.json") || die "can't count the labels to remove"
+  n_add=$(jq '.labels.add | length' "$tmp/outcome.json") || die "can't count the labels to add"
+  [[ $n_remove =~ ^[0-9]+$ && $n_add =~ ^[0-9]+$ ]] || die "the label counts are not numbers"
+  if (( n_remove > 0 )); then
+    as_label pages "$tmp/current.json" "read the labels of PR #$pr" "repos/$repo/issues/$pr/labels"
+    jq -r --slurpfile cur "$tmp/current.json" \
+      '.labels.remove[] | . as $l | select($cur[0] | any(.name == $l))' "$tmp/outcome.json" >"$tmp/to-remove.txt"
+    while IFS= read -r label; do
+      enc=$(jq -rn --arg l "$label" '$l | @uri')
+      if ! as_label gh api -X DELETE "repos/$repo/issues/$pr/labels/$enc" >"$tmp/out" 2>"$tmp/err"; then
+        # A label that left the PR since the list was read is fine; any other failure is not.
+        grep -q 'Label does not exist' "$tmp/err" || die "can't remove the $label label: $(head -n 1 "$tmp/err")"
+      fi
+    done <"$tmp/to-remove.txt"
+  fi
+  if (( n_add > 0 )); then
+    jq -c '{labels: .labels.add}' "$tmp/outcome.json" >"$tmp/add.json"
+    as_label api "$tmp/out" "add labels to PR #$pr" -X POST "repos/$repo/issues/$pr/labels" --input "$tmp/add.json"
+  fi
+}
 
-# Then the comment: the app's newest gate comment is updated, or a new one is made.
-pages "$tmp/comments.json" "read the comments of PR #$pr" "repos/$repo/issues/$pr/comments"
-id=$(jq -r -L "$dir" --arg s "$GATE_APP_SLUG" 'include "common"; gate_comments($s) | map(.id) | max // empty' "$tmp/comments.json")
-jq -n --rawfile body "$tmp/body.md" '{body: $body}' >"$tmp/comment.json"
-if [[ -z $id ]]; then
-  api "$tmp/out" "write the gate comment on PR #$pr" -X POST "repos/$repo/issues/$pr/comments" --input "$tmp/comment.json"
-else
-  [[ $id =~ ^[0-9]+$ ]] || die "the gate comment has an odd id: $id"
-  api "$tmp/out" "update the gate comment on PR #$pr" -X PATCH "repos/$repo/issues/comments/$id" --input "$tmp/comment.json"
-fi
+# Then the comment, from $tmp/body.md: the app's newest gate comment is updated, or a new one is made.
+write_comment() {
+  pages "$tmp/comments.json" "read the comments of PR #$pr" "repos/$repo/issues/$pr/comments"
+  id=$(jq -r -L "$dir" --arg s "$GATE_APP_SLUG" 'include "common"; gate_comments($s) | map(.id) | max // empty' "$tmp/comments.json")
+  jq -n --rawfile body "$tmp/body.md" '{body: $body}' >"$tmp/comment.json"
+  if [[ -z $id ]]; then
+    api "$tmp/out" "write the gate comment on PR #$pr" -X POST "repos/$repo/issues/$pr/comments" --input "$tmp/comment.json"
+  else
+    [[ $id =~ ^[0-9]+$ ]] || die "the gate comment has an odd id: $id"
+    api "$tmp/out" "update the gate comment on PR #$pr" -X PATCH "repos/$repo/issues/comments/$id" --input "$tmp/comment.json"
+  fi
+}
+write_labels
+if (( worded )); then write_comment; fi
+(( ! ask_only )) || exit 0
 
 # The checks come last, and the other base's name before the verdict, so at no moment does a pass stand
 # under a name it was not judged for. The other name is written only over a pass (checks stands): an
-# ordinary PR has no check under it, and so gets none. The verdict's summary is the comment's text, and
-# its text the state. checks write reads each text back.
+# ordinary PR has no check under it, and so gets none. The verdict's summary is the comment's text, or
+# for a PR that waits for the owner the part that holds before and after the gate asks. Its text is the
+# state. checks write reads each text back.
 write_check() { # write_check <name> <pass|fail> <title> <summary file> <state file> [--id <id>]
   "$dir/checks" write "$repo" "$head_sha" "$@" 2>"$tmp/err" \
     || die "can't write the check $1: $(head -n 1 "$tmp/err" | sed 's/^checks: //')"
@@ -285,13 +361,13 @@ if (( covers )); then
   : >"$tmp/no-state"
   write_check "$other_name" fail "$other_title" "$tmp/other-summary.md" "$tmp/no-state"
 fi
-sed -n '3,$p' "$tmp/body.md" >"$tmp/summary.md"
+render check | sed -n '3,$p' >"$tmp/summary.md"
 title=$(jq -r '
   if .pass and .tier == "auto" then "This PR can merge without your sign-off"
   elif .pass then "This PR can merge"
   elif .tier == "blocked" then "This PR can\u0027t merge yet"
-  elif .signoff == "dropped" then "This PR waits for a new sign-off"
-  else "This PR waits for your sign-off" end' "$tmp/outcome.json")
+  elif .signoff == "dropped" then "This PR needs a new sign-off"
+  else "This PR needs your sign-off" end' "$tmp/outcome.json")
 verdict=fail
 if jq -e '.pass == true' "$tmp/outcome.json" >/dev/null; then verdict=pass; fi
 if [[ -n $check_id ]]; then
@@ -299,5 +375,21 @@ if [[ -n $check_id ]]; then
 else
   write_check "$verdict_name" "$verdict" "$title" "$tmp/summary.md" "$tmp/state.json"
 fi
+armed=0   # the verdict is in place, and nothing after it may overwrite it
 
+# The review may have ended while this run was at work. Its last job then found the gate's check still
+# running and left the question to this run. Only awaiting-owner changes here: approved may be back on,
+# from a sign-off given since.
+if [[ $waits == true ]]; then
+  was=$when when=later
+  if is_time; then when=now; fi
+  if [[ $when != "$was" ]]; then
+    jq -c --arg w "$when" '.labels = (if $w == "now" then {add: ["awaiting-owner"], remove: []} else {add: [], remove: ["awaiting-owner"]} end)' \
+      "$tmp/outcome.json" >"$tmp/again.json"
+    mv "$tmp/again.json" "$tmp/outcome.json"
+    render "$when" >"$tmp/body.md"
+    write_labels
+    write_comment
+  fi
+fi
 [[ $verdict == pass ]] || exit 1
