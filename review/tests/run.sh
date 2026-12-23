@@ -45,7 +45,7 @@ while IFS=$'\t' read -r want state cmd; do
   if [[ $got != "$want" ]]; then
     fail=$((fail + 1))
     printf 'FAIL  want %s, got %s  [%s]  %s\n' "$want" "$got" "$state" "$cmd"
-  elif [[ -s $tmp/errors ]]; then   # an error of bash or awk: the verdict was luck
+  elif [[ -s $tmp/errors ]]; then   # an error of bash: the verdict was luck
     fail=$((fail + 1))
     printf 'FAIL  the guard printed "%s"  [%s]  %s\n' "$(head -1 "$tmp/errors")" "$state" "$cmd"
   fi
@@ -55,7 +55,7 @@ done < "$here/cases.tsv"
 verdict() {
   local out
   out=$(printf '%s' "$1" | jq -Rs --arg d "$tmp/feature" '{tool_input: {command: .}, cwd: $d}' |
-    PATH=${2:-$PATH} GIT_GUARD_OVERRIDES="$tmp/overrides" "$guard")
+    PATH=${2:-$PATH} GIT_GUARD_OVERRIDES="$tmp/overrides" "$guard" 2>>"$tmp/later_errors")
   if [[ $(jq -r '.hookSpecificOutput.permissionDecision // empty' <<<"$out" 2>/dev/null) == deny ]]; then echo deny; else echo allow; fi
 }
 expect() { # expect <name> <want> <got>
@@ -86,7 +86,7 @@ expect "no awk: a commit can't be read, so it is denied" deny "$(verdict 'git co
 # The reason text. A command the rule could not check is told so, and a sign-off run keeps its own message.
 reason_of() { # reason_of <command> [PATH]: the guard's denial reason
   printf '%s' "$1" | jq -Rs --arg d "$tmp/feature" '{tool_input: {command: .}, cwd: $d}' |
-    PATH=${2:-$PATH} GIT_GUARD_OVERRIDES="$tmp/overrides" "$guard" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty'
+    PATH=${2:-$PATH} GIT_GUARD_OVERRIDES="$tmp/overrides" "$guard" 2>>"$tmp/later_errors" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty'
 }
 has_text() { # has_text <name> <reason> <text> <yes|no>
   local got=no; [[ $2 == *"$3"* ]] && got=yes
@@ -186,6 +186,8 @@ got=$(verdict "$slow")
 elapsed=$(( $(date +%s) - start ))
 expect "a backslash-heavy command at the limit is denied" deny "$got"
 n=$((n + 1)); (( elapsed <= 8 )) || { fail=$((fail + 1)); printf 'FAIL  a backslash-heavy command at the limit took %ss\n' "$elapsed"; }
+
+expect "the guard printed no error in the checks after cases.tsv" "" "$(head -1 "$tmp/later_errors")"
 
 echo "$((n - fail)) of $n guard cases pass"
 finished=1

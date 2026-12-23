@@ -276,7 +276,7 @@ read_commands() {
     if (redirect == "<<") { heredoc[++waiting] = word; expands[waiting] = !quoted }
     else if (redirect == "<<<") text(word)
     else if (redirect) named[base(word)]
-    else if (at && runner == "env" && (last ~ /^(-[^aCPSu-]*S|--split-string)$/ || word ~ /^(-[^aCPSu-]*S|--split-string=)./)) split_string()
+    else if (at && runner == "env" && (last ~ /^(-[^aCPSu-]*S|--s[a-z-]*)$/ || word ~ /^(-[^aCPSu-]*S|--s[a-z-]*=)./)) split_string()
     else {
       value = at && (runner " " last) ~ takes_value; front = at && !value   # `sudo -u <name> <command>`: only the command is in front
       if (word ~ /^([^=]*\/)?(git|cd|pushd|popd|eval|curl|ssh)$/ || (front && word ~ /^(trap|([^=]*\/)?(rm|mv|mkdir)|\$(\{[A-Za-z0-9_]+\}|[A-Za-z0-9_]+))$/)) keep = 1
@@ -305,11 +305,25 @@ read_commands() {
     }
     word = part = redirect = ""; has = joins = quoted = 0
   }
-  # The string of `env -S`, after it or in the same word: env cuts it into words of the command.
-  function split_string(   parts, k, pieces) {
-    if (last !~ /^(-[^aCPSu-]*S|--split-string)$/) sub(/^(-[^aCPSu-]*S|--split-string=)/, "", word)
-    gsub(/["\047\\]/, "", word); pieces = split(word, parts, /[ \t\036]+/); last = ""
-    for (k = 1; k <= pieces; k++) if (parts[k] != "") { word = parts[k]; part = ""; has = 1; end_word() }
+  # The string of `env -S`, after it or in the same word. env cuts it into words of the command by rules of its own:
+  # a quote keeps its text in one word, `\_` is a blank, and `\c` or a `#` that starts a word ends the string.
+  function split_string(   chars, size, k, c, in_q) {
+    if (last !~ /^(-[^aCPSu-]*S|--s[a-z-]*)$/) sub(/^(-[^aCPSu-]*S|--s[a-z-]*=)/, "", word)
+    size = split(word, chars, ""); word = part = last = in_q = ""; has = 0
+    for (k = 1; k <= size; k++) {
+      c = chars[k]
+      if (c == "\\" && (in_q != "\047" || chars[k + 1] ~ /^[\\\047]$/)) {
+        c = chars[++k]
+        if (c == "c") break
+        if (c == "_" && in_q == "") { end_word(); continue }
+        add(c == "n" ? "\036" : c == "_" ? " " : c ~ /^[tfrv]$/ ? "\t" : c)
+      } else if (in_q != "") { if (c == in_q) in_q = ""; else add(c) }
+      else if (c ~ /^["\047]$/) { in_q = c; has = 1 }
+      else if (c ~ /^[ \t\r\f\v\036]$/) end_word()
+      else if (c == "#" && !has) break
+      else add(c)
+    }
+    end_word()
   }
   # Keeps a string that the command may run. Whether it could is clear at the end.
   function text(s) { out[++m] = "text\037" outer chain "\037" s; from[m] = 0; free++ }
@@ -616,7 +630,7 @@ touch_folders() {
   while (( $# )); do
     case $1 in
       -*)
-        if [[ $kind == mv && $1 =~ ^(-[^St-]*t|--target-directory)(.*)$ ]]; then   # `-ft <folder>` and `-t<folder>` too
+        if [[ $kind == mv && $1 =~ ^(-[^St-]*t|--t[a-z-]*)(.*)$ ]]; then   # `-ft <folder>` and `-t<folder>` too
           to_last=0; [[ -n ${BASH_REMATCH[2]} ]] || shift
         fi ;;
       *) given+=("$1") ;;
