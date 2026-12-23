@@ -285,7 +285,7 @@ read_commands() {
       if (at && word ~ /^(echo|printf)$/) { says = length(line word) + 3; printf_ = word == "printf" }
       if (at) {   # no word yet but variables, options and commands that run another one
         if (word ~ /^[A-Za-z_][A-Za-z0-9_]*=/) sets = 1
-        at = last == "function" || word ~ /^([A-Za-z_][A-Za-z0-9_]*=.*|-.*|[0-9.]+[smhd]?|sudo|env|time|nohup|nice|timeout|exec|command|builtin|xargs|export|local|declare|readonly|typeset|function|if|while|until|then|do|else|elif|!|\{)$/
+        at = last == "function" || word ~ /^([A-Za-z_][A-Za-z0-9_]*=.*|-.*|[0-9.]+[smhd]?|sudo|doas|env|time|nohup|setsid|caffeinate|nice|timeout|exec|command|builtin|xargs|export|local|declare|readonly|typeset|function|if|while|until|then|do|else|elif|!|\{)$/
       }
       if (leads) {   # still among the words a command can start with
         if (word ~ /^(if|for|while|until|case|select|\{)$/) block++
@@ -586,6 +586,7 @@ look() {
     looked=$1 spot=$1 absent='' tree='' on_disk='' protected='main|master|dev'
     if is_clone "$1"; then
       spot=/ tree=clone on_disk=main absent=$in_clone
+      (( clones == 1 )) || tree="clone $1"   # so a checkout in one moves no other
       (( clones == 1 )) && [[ -n $clone_branch && $clone_branch != *[\$\`]* ]] && on_disk=$clone_branch
     elif ! is_made "$1"; then
       if [[ $1 == \?* ]]; then
@@ -597,7 +598,7 @@ look() {
       fi
       tree=$(git -C "$spot" rev-parse --absolute-git-dir 2>/dev/null)
     fi
-    if [[ -n $tree && $tree != clone ]]; then
+    if [[ -n $tree && $tree != clone* ]]; then
       on_disk=$(git -C "$spot" branch --show-current 2>/dev/null)
       common=$(git -C "$spot" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
       repo=$(cd "${common%/.git}" 2>/dev/null && pwd -P)
@@ -652,8 +653,8 @@ judge_checkout() {
     [[ -n $previous ]] || previous=$(git -C "$spot" rev-parse --abbrev-ref '@{-1}' 2>/dev/null)
     if [[ $name == - ]]; then new=$previous
     elif (( track )); then new=${name#*/}
-    # A name that is no branch is a path to restore. In a clone the guard can't tell the two apart.
-    elif [[ $name =~ ^(main|master|dev)$ || $name == "$previous" || $tree == clone ]] || is_branch "$name" ||
+    # A name that is no branch is a path to restore. In a clone, one with a dot in it is taken for a path.
+    elif [[ $name =~ ^(main|master|dev)$ || $name == "$previous" || ( $tree == clone* && $name != *.* ) ]] || is_branch "$name" ||
          git -C "$spot" for-each-ref --format='%(refname:lstrip=3)' "refs/remotes/*/$name" 2>/dev/null | grep -Fxq -- "$name"; then new=$name
     fi
   fi
@@ -678,7 +679,7 @@ can_make() {
   while [[ $name == */* ]]; do name=${name%/*}; is_branch "$name" && return 1; done
   return 0
 }
-is_branch() { git -C "$spot" show-ref --verify --quiet "refs/heads/$1"; }
+is_branch() { git -C "$spot" show-ref --verify --quiet "refs/heads/$1" 2>/dev/null; }
 
 judge_commit() { # judge_commit <subcommand> <words>
   local sub=$1
@@ -700,7 +701,7 @@ judge_commit() { # judge_commit <subcommand> <words>
     done
   fi
   # The first commit of a brand-new repo has nowhere else to go.
-  if [[ $branch =~ ^($protected)$ ]] && { [[ $tree == clone ]] || git -C "$spot" rev-parse -q --verify HEAD >/dev/null 2>&1; }; then
+  if [[ $branch =~ ^($protected)$ ]] && { [[ $tree == clone* ]] || git -C "$spot" rev-parse -q --verify HEAD >/dev/null 2>&1; }; then
     deny "Commit on your own branch, not on $branch: <type>/<description> when the user is directing you, agent/<type>/<description> in a worktree when you're autonomous. See 'Agent PR workflow' in ~/agent-forge/global/AGENTS.md.$not_counted$cd_note$absent"
   fi
 }
@@ -821,7 +822,8 @@ judge() {
         for line in "${words[@]:1:10}"; do
           [[ $line == -* ]] && continue
           folder "$here" "$line"
-          if [[ ${words[0]} == rm ]]; then removed+=("$reached"); else dirs+=("$reached"); fi
+          if [[ ${words[0]} == rm ]]; then removed+=("$reached")
+          elif ! is_clone "$here" || [[ $reached != "$here"/* ]]; then dirs+=("$reached"); fi   # one in a clone is part of it
         done
         continue ;;
     esac
@@ -838,6 +840,7 @@ judge() {
         \$*)
           # A command in a variable: a shell cuts the value at spaces and reads no quotes in it.
           (( sets )) || continue
+          (( ++judged <= 200 )) || deny "$could_not_read"
           known "${words[k]}"
           read -ra split <<<"${filled//$'\036'/ }"
           words=("${split[@]}" "${words[@]:k+1}") k=-1
@@ -856,7 +859,7 @@ judge() {
   done <<<"$commands"
   return "$status"
 }
-judged=0   # texts read: variables that run each other have no end
+judged=0   # texts and variables read: those that name each other have no end
 # judge_text <text> [lines]: one that can't be read to its end is denied. With `lines`, one with a quote or a
 # parenthesis that never closes is judged line by line instead: it may be no shell script at all, such as Python in a
 # heredoc.
