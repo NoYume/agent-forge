@@ -841,6 +841,8 @@ deny	feature	env ${UNSET:--S} 'git\_push\_origin\_main'
 deny	feature	env $(echo "-S") 'git\_push\_origin\_main'
 deny	feature	A=S; env -$A 'git\_push\_origin\_main'
 deny	feature	env -"$UNSET"S 'git\_push\_origin\_main'
+deny	feature	env -$1S 'git\_push\_origin\_main'
+deny	feature	env $(echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx >/dev/null; echo -S) 'git\_push\_origin\_main'
 deny	feature	env -"$UNSET"\{nl}S 'git\_push\_origin\_main'
 deny	feature	env ${UNSET}-u X -S 'git\_push\_origin\_main'
 deny	feature	A=u; env -$A X -S 'git\_push\_origin\_main'
@@ -861,6 +863,12 @@ deny	feature	env $UNSET -u "$HOME" -S 'git\_push\_origin\_main'
 deny	feature	stdbuf -oL env -C "$HOME" -S 'git\_push\_origin\_main'
 deny	feature	A=X; stdbuf -oL env -u $A -S 'git\_push\_origin\_main'
 deny	feature	A='X -S'; stdbuf -oL env -u $A 'git\_push\_origin\_main'
+deny	feature	A='X -S'; env -u $A 'git\_push\_origin\_main'
+deny	feature	env -u $UNSET X -S 'git\_push\_origin\_main'
+deny	feature	env -u $(true) X -S 'git\_push\_origin\_main'
+deny	feature	A='git push origin main'; env -u "$UNSET" $A
+allow	feature	A=X; env -u $A sort -S 1G f && git commit -m x
+allow	feature	env -C "$DIR" npm test -- -s && git commit -m x
 allow	feature	stdbuf -oL env -C "$HOME" sort -S 1G f && git commit -m x
 allow	feature	env $UNSET sort -S 1G f && git commit -m x
 # A backslash at the end of a line joins it to the next.

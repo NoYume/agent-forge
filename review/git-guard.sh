@@ -26,7 +26,8 @@
 #   - Not seen: a git alias, a script that was already in a file, a string handed to
 #     another program (tmux, watch), to a function or to an array, a program whose name another
 #     command prints (`$(which git)`), a command in a variable after a program or a variable
-#     that isn't known here (`stdbuf -oL $A`), and escapes of `printf` other than \n and \t.
+#     that isn't known here (`stdbuf -oL $A`), a variable with an operator (`${A:0}`), and
+#     escapes of `printf` other than \n and \t.
 #   - After `||`, a `cd` or a checkout is taken to have run, although the shell may skip it.
 #   - In ~/.claude/git-repo-overrides (one absolute path per line, # for comments), a path
 #     followed by `push-main` lets Claude commit on and push main or master in that repo.
@@ -887,15 +888,22 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
   esac
 }
 
-# Whether env may read the word $1 as its option -S. A part that only a run would tell may be empty, or hold the option.
-# Sets bare to the word without those parts.
+# may_be_split <word> [option]: whether env may read the word as its option -S, or find an -S in it when it is the value
+# of the option before it. A part that only a run would tell may be empty, or hold the option. Sets bare to the word
+# without those parts, or to the option when its value may be empty: then the next word is the value.
 may_be_split() {
-  local count=0 holds split='(-[0iv]*S|--s(p[a-z-]*)?([=[:space:])}]|$))' part='\$(\{[^{}]*\}|\([^()]*\)|[A-Za-z0-9_]+|[@*!])|`[^`]*`'
+  local count=0 holds split='(-[0iv]*S|--s(p[a-z-]*)?([=[:space:])}]|$))'
+  local part='\$(\{[^{}]*\}|\([^()]*\)|[A-Za-z_][A-Za-z0-9_]*|[0-9@*!?#$-])|`[^`]*`'
   bare=$1
   if [[ $bare == *[\$\`]* ]]; then
     known "$bare"; bare=$filled
-    holds="[\$][{(].*[-+='\"[:space:]]$split|\`.*['\"[:space:]]$split"
+    holds="[\$][{(].*[-+='\"[:space:]]$split|\`.*['\"[:space:]]$split|[\$]\(\)|\`\`"   # the last two stand for a long one
     [[ ! $bare =~ $holds ]] || return 0
+    if [[ -n ${2:-} ]]; then
+      [[ ! $bare =~ [[:space:]$'\036']$split ]] || return 0
+      if [[ $bare == *[\$\`]* ]]; then bare=$2; else bare=''; fi
+      return 1
+    fi
     while [[ $bare =~ $part ]]; do   # the innermost first
       (( count++ < 20 )) || deny "$could_not_read"
       bare=${bare/"${BASH_REMATCH[0]}"/}
@@ -942,7 +950,11 @@ judge() {
     esac
     sets=1 runner='' in_env='' bare=''
     for (( k = 0; k < ${#words[@]}; k++ )); do
-      (( k )) && [[ -n $runner && "$runner ${words[k-1]}" =~ $takes_value ]] && { bare=''; continue; }
+      if (( k )) && [[ -n $runner && "$runner ${words[k-1]}" =~ $takes_value ]]; then
+        bare=''
+        if [[ $runner == env && ${words[k]} == *[\$\`]* ]] && may_be_split "${words[k]}" "${words[k-1]}"; then deny "$env_string"; fi
+        continue
+      fi
       # Any other word ends the options of the runner before it. A variable is filled in first. One that can't be, or
       # a substitution, may be empty, so an -S after it may still be an option of env.
       case ${words[k]} in
