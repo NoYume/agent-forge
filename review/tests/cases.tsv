@@ -813,6 +813,9 @@ deny	feature	genv -S 'git\_push\_origin\_main'
 deny	feature	g''it push origin main
 deny	main	env X=1 "$PY" -u git push origin main
 allow	feature	env LC_ALL=C "$SORT" -S 1G f && git commit -m x
+deny	main	stdbuf -oL env X=1 "$PY" -u git push origin main
+allow	feature	stdbuf -oL env X=1 "$SORT" -S 1G f && git commit -m x
+deny	main	stdbuf -oL env X=1 rm -u git push origin main
 deny	feature	printf 'true\nenv -S gh\\_pr\\_merge\\_5\n' | sh
 deny	feature	printf 'true;\tenv\t-S gh\\_pr\\_merge\\_5\n' | sh
 deny	feature	printf 'git\tpush\torigin\tmain\n' | sh
@@ -823,6 +826,8 @@ deny	feature	cat > x.sh <<'EOF'{nl}echo "it's{nl}en''v -S 'git\_push\_origin\_ma
 deny	feature	A='git push origin main'; genv $A
 deny	feature	A='git push origin main'; genv -u X $A
 allow	feature	ls env -lS && git commit -m x
+# A folder that is called env looks the same as the command.
+deny	feature	ls env -S
 deny	feature	stdbuf -oL env -iS 'git\_push\_origin\_main'
 deny	feature	"gi"t push origin main
 allow	feature	env -u S X=1 curl -sS https://x.y && git commit -m x
