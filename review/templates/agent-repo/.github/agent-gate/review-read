@@ -483,9 +483,9 @@ case $cmd in
     #      above, it is null.
     #   2. A file that last/ doesn't have is changed: true.
     #   3. A line in a changed range of diff's from last/'s file to pr/tree's is true, any other
-    #      false. The range of an addition is the new lines. An edit can remove lines as well, so its
-    #      range takes one more line on each side, and a deletion's is the lines on both sides of it.
-    #      When diff fails, it is null.
+    #      false. The range of an addition or an edit takes one more line on each side, since either
+    #      can break the line beside it, and a deletion's is the lines on both sides of it. When diff
+    #      fails, it is null.
     #   4. With two readings whose counts of shared words are less than 2 apart, and only one of
     #      them changed, it is null.
     #   5. When the number the report gave is a removed line of the finding's own file in the diff
@@ -590,7 +590,7 @@ case $cmd in
             /^[0-9]/ {
               split($0, side, /[acd]/); n = split(side[2], r, ",")
               from = r[1] + 0; to = r[n] + 0
-              if ($0 ~ /c/) { from--; to++ }
+              if ($0 ~ /[ac]/) { from--; to++ }
               if ($0 ~ /d/) to = from + 1
               if (a > 0 && a >= from && a <= to) x = 1
               if (b > 0 && b >= from && b <= to) y = 1
