@@ -872,6 +872,9 @@ deny	feature	cat > x.sh <<'EOF'{nl}echo "it's{nl}git pu\{nl}sh origin main{nl}EO
 deny	feature	cat > x.sh <<'EOF'{nl}echo "it's{nl}# note \{nl}git push origin main{nl}EOF{nl}bash x.sh
 allow	main	cat > x.sh <<'EOF'{nl}echo "it's{nl}git push origin \{nl}  feature/x{nl}EOF{nl}bash x.sh
 deny	main	cat > x.sh <<'EOF'{nl}echo "it's{nl}git push origin main # note \{nl}  feature/x{nl}EOF{nl}bash x.sh
+deny	feature	cat > x.sh <<'EOF'{nl}echo "it's{nl}# note \{nl}git push origin \{nl}main{nl}EOF{nl}bash x.sh
+deny	feature	cat > x.sh <<'EOF'{nl}echo "it's{nl}echo 'a # b' \{nl}  c && git push origin \{nl}main{nl}EOF{nl}bash x.sh
+deny	feature	cat > x.sh <<'EOF'{nl}echo "it's{nl}git switch main && \{nl}git log --grep=push{nl}git commit -am x{nl}EOF{nl}bash x.sh
 deny	feature	A='git push origin main'; /usr/bin/time --out log $A
 deny	feature	printf 'true\nenv -S gh\\_pr\\_merge\\_5\n' | sh
 deny	feature	printf 'true;\tenv\t-S gh\\_pr\\_merge\\_5\n' | sh
