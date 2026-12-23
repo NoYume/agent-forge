@@ -2,6 +2,8 @@
 # Run every case in cases.tsv against the guard and report the ones that disagree.
 # GUARD picks the script under test; the default is the copy in this checkout.
 set -euo pipefail
+# GitHub's runner ignores this signal. A command that writes to a reader that stopped early then prints an error.
+trap '' PIPE
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 guard=${GUARD:-$here/../git-guard.sh}
@@ -120,6 +122,12 @@ quick() { # quick <name> <want> <command>: the verdict, within 8 s
   n=$((n + 1)); (( elapsed <= 8 )) || { fail=$((fail + 1)); printf 'FAIL  %s: took %ss\n' "$1" "$elapsed"; }
 }
 quick "a commit with a 200KB message is allowed" allow "git commit -m \"$(fill a 200000)\""
+quick "a commit before 100KB of other lines is allowed" allow "git commit -m x
+$(times "echo a line of text
+" 5000)"
+quick "the sign-off script's name before 100KB of other lines is denied" deny "cat signoff-agent-pr
+$(times "echo a line of text
+" 5000)"
 quick "a push after a 200KB heredoc is still judged" deny "cat > f <<'EOF'
 $(times "it's a line
 " 16000)

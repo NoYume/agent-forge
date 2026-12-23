@@ -196,7 +196,7 @@ runs_signoff() {
   if (( claude_run )) && [[ $cmd == *signoff-agent-pr* || $(tr -d "\"'\\\\" <<<"$cmd") == *signoff-agent-pr* ]]; then return 0; fi
   return 1
 }
-if grep -Eq -- "signoff-agent-pr|touchid\.swift" < <(tr -d "\"'\\\\" <<<"$cmd"); then
+if grep -Eq -- "signoff-agent-pr|touchid\.swift" <<<"$(tr -d "\"'\\\\" <<<"$cmd")"; then
   could_not_check="The guard could not check this command for a sign-off run (it is too long, or it could not be parsed). Put long text in a file with the Write tool and pass the file."
   if signoff_too_long; then
     deny "$could_not_check"
@@ -243,7 +243,9 @@ fi
 
 # Whether the text $1 has the words of a command that is judged here.
 names_one() {
-  { [[ $1 == *git* ]] && grep -Eq -- '(^|[^[:alnum:]_])(commit|am|cherry-pick|revert|push)([^[:alnum:]_-]|$)|--continue' < <({ printf '%s\n' "$1"; escaped_blanks "$1"; } | tr -d "\"'\\\\"); } ||
+  local text=''
+  if [[ $1 == *git* ]]; then text=$(tr -d "\"'\\\\" <<<"$1"$'\n'"$(escaped_blanks "$1")"); fi
+  grep -Eq -- '(^|[^[:alnum:]_])(commit|am|cherry-pick|revert|push)([^[:alnum:]_-]|$)|--continue' <<<"$text" ||
     { [[ $1 == *curl* ]] && grep -Eq -- 'rulesets|/protection|repos/' <<<"$1"; }
 }
 names_one "$cmd" || exit 0
