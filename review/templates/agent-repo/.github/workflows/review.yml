@@ -87,7 +87,7 @@ jobs:
           persist-credentials: false
 
       # Trades the app's key for a token that lasts one hour. This job writes the check, and the
-      # gate's comment when the gate had asked the owner for a sign-off already.
+      # gate's label and comment when the gate's verdict on the head waits for a sign-off.
       - id: app
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
