@@ -1,8 +1,10 @@
 # Cases for review/git-guard.sh, run by review/tests/run.sh.
 # Columns, tab-separated: expected decision, repo state, command.
 # Repo states: none (not a repo), empty (new repo, no commit), main, dev, feature
-# (branch feature/x), override (on main, listed push-main in the overrides file).
-# {main} in a command is replaced by the path of the `main` repo.
+# (branch feature/x), override (on main, listed push-main in the overrides file), override two (the same,
+# with a space in its path). `main two` is a second repo on main, and `main` also has the branches `other` and `docs/readme`.
+# {main} in a command is replaced by the path of the `main` repo, and {nl} by a newline. The repos lie side by
+# side in the home folder.
 deny	main	git commit -m "x"
 allow	empty	git commit -m "first"
 allow	feature	git commit -m "x"
@@ -259,3 +261,271 @@ deny	none	security find-generic-password -s claude-review-oauth -w; echo done
 deny	none	security find-generic-password -s claude-review-oauth -w>/tmp/t
 deny	none	gh api -X PUT "repos/{owner}/{repo}/environments/agent-verdict"
 allow	none	curl -X PUT https://api.cloudflare.com/client/v4/accounts/a/workers/services/s/environments/production/settings -d @s.json
+# Every push in a command is checked, not only the first, whatever stands around the branch name.
+deny	feature	git push origin feature/x; git push origin main
+deny	feature	git push origin feature/x && git push origin main
+deny	feature	git push origin feature/x && git push origin HEAD:main
+deny	feature	git push origin feature/x{nl}git push origin +dev
+deny	feature	git push origin "main"
+deny	feature	git push origin main>/dev/null
+deny	feature	git push origin main 2>&1 | tail -3
+deny	feature	(git push origin main)
+deny	feature	echo "$(git push origin main)"
+deny	feature	git push origin feature/x:refs/heads/main
+deny	feature	git push origin --delete dev
+deny	none	git push origin main
+deny	feature	bash -c 'git push origin main'
+deny	feature	bash -lc "cd {main} && git push"
+deny	feature	eval "git push origin main"
+deny	feature	git push --all origin
+deny	feature	git push --mirror
+allow	feature	git push -u origin feature/x 2>&1 | tail -3
+allow	feature	git push origin main:feature/x
+allow	feature	git push --force-with-lease origin feature/x
+allow	feature	git push origin feature/main
+allow	feature	git push origin feature/x # not main
+allow	feature	git push
+# From main, a push that names no other branch pushes main.
+deny	main	git push 2>/dev/null
+deny	main	git push -u origin HEAD
+deny	main	git push https://github.com/o/r
+deny	main	git push origin "$(git branch --show-current)"
+deny	main	git push{nl}ls a/b
+allow	main	git push origin feature/x
+allow	main	git push origin HEAD:feature/x
+allow	override	git push
+deny	override	git push origin dev
+# Options between `git` and the subcommand don't hide it.
+deny	feature	git --no-pager push origin main
+deny	main	git --no-pager commit -m x
+deny	main	git -P commit -m x
+deny	main	git -c a.b="x y" commit -m x
+deny	none	git --git-dir={main}/.git commit -m x
+deny	none	git --git-dir {main}/.git --work-tree {main} commit -m x
+deny	none	git --git-dir=/x/.git push origin main
+deny	none	/usr/bin/git -C "{main}" commit -m x
+deny	none	git -C "{main} two" commit -m x
+allow	main	git -C "{main} two/../feature" commit -m x
+# Skipping hooks: -n inside joined short options, a shortened or differently cased long form, and an option after a
+# message of several lines. A message, or an option that only contains an n, is not a skip.
+deny	feature	git commit -nm msg
+deny	feature	git commit -anm msg
+deny	feature	git commit -n -m msg
+deny	feature	git commit -m "one; two" -n
+deny	feature	git commit -m "one{nl}two" -n
+deny	feature	git commit -m "one{nl}two" --no-verify
+deny	feature	git am -n x.patch
+deny	feature	git commit --no-veri -m x
+deny	feature	git -c core.hookspath=/dev/null commit -m x
+deny	feature	git \{nl}  -c core.hooksPath=/dev/null commit -m x
+deny	feature	git commit \{nl}  --no-verify -m x
+allow	feature	git commit -am "x"
+allow	feature	git commit -mn
+allow	feature	git commit -uno -m x
+allow	feature	git commit -m "add the -n flag"
+allow	feature	git commit -m "read -anm as options"
+allow	feature	git commit -m -n
+allow	feature	git commit --amend --no-edit
+allow	feature	git commit -m x -- -n
+allow	feature	git commit -m x; head -n 3 f
+allow	feature	git log -n 3
+# The branch and the folder are the ones the command has reached when it commits or pushes.
+deny	feature	git checkout main && git commit -am x
+deny	feature	git switch main && git commit -am x
+deny	feature	git checkout -q dev; git commit -am x
+deny	feature	git checkout -B main && git commit -am x
+deny	feature	git switch -c dev origin/dev && git commit -am x
+deny	feature	git checkout main && git push
+deny	feature	git checkout main && git pull && git checkout -b y && git checkout - && git commit -m x
+deny	main	git checkout feature/none && git commit -m x
+deny	main	git checkout -- README.md && git commit -m x
+deny	main	git status && git commit -m x
+deny	feature	git status && cd {main} && git commit -m x
+deny	feature	cd "{main}" && git commit -m x
+deny	feature	W={main}; cd "$W" && git commit -m x
+deny	feature	W="{main}" && git -C $W commit -m x
+deny	main	(cd ../feature && git status); git commit -m x
+deny	main	cd "$(git rev-parse --show-toplevel)" && git commit -m x
+deny	main	cd $(git rev-parse --show-toplevel) && git commit -m x
+deny	main	cat > notes <<'EOF'{nl}don't{nl}cd ../feature{nl}EOF{nl}git commit -m x
+deny	main	git merge --continue
+allow	main	git checkout -b feature/y && git commit -m x
+allow	main	git switch -c feature/y && git add . && git commit -m x && git push -u origin HEAD
+allow	main	git checkout -qb feature/y origin/main && git commit -m x
+allow	main	git switch other && git commit -m x
+allow	main	cd ../feature && git commit -m x && git push
+allow	main	git status && cd ../feature && git commit -m x
+allow	main	W=../feature; git -C "$W" commit -m x
+allow	main	d=$(mktemp -d) && cd "$d" && git init -q && git commit --allow-empty -m x
+allow	main	git worktree add ../new -b feature/new && cd ../new && git commit -m x
+allow	feature	git checkout main -- README.md && git commit -m x
+allow	feature	git checkout main && git pull && git checkout - && git commit -m x
+allow	feature	(cd {main} && git status); git commit -m x
+allow	feature	cat > notes <<'EOF'{nl}git checkout main{nl}EOF{nl}git commit -m x
+allow	feature	echo "then git checkout main or so"; git commit -m x
+deny	feature	git checkout --track origin/dev && git commit -m x
+allow	main	git checkout -bfeature/y main && git commit -m x
+# A message or a search that mentions a push or a commit doesn't run one.
+allow	feature	git commit -m "docs: never run git push origin main by hand"
+allow	feature	grep -rn "git push origin main" docs
+allow	feature	git commit -F - <<'EOF'{nl}don't push{nl}EOF{nl}git push -u origin feature/x
+deny	feature	git commit -F - <<'EOF'{nl}don't push{nl}EOF{nl}git push origin main
+deny	feature	git commit -m "$(cat <<'EOF'{nl}fix: a 5" gap{nl}EOF{nl})" && git push origin main
+deny	feature	# it doesn't matter{nl}git push origin main
+# An overrides path with a space in it.
+allow	override two	git commit -m x
+deny	override two	git push origin dev
+# The method matches in any case, and curl reaches the same settings as gh api.
+deny	feature	gh api -X delete repos/o/r/branches/main/protection
+deny	feature	gh api --method=put repos/o/r/rulesets/1
+deny	feature	gh api -X patch repos/o/r -f private=false
+deny	feature	curl --request DELETE https://api.github.com/repos/o/r/branches/main/protection
+deny	feature	curl -X PUT -d @r.json https://api.github.com/repos/o/r/rulesets/1
+deny	feature	curl -X PATCH -d '{"private":false}' "https://api.github.com/repos/o/r"
+allow	feature	gh api repos/o/r/rulesets/1
+allow	feature	gh api repos/o/r/branches/main/protection
+allow	feature	curl https://api.github.com/repos/o/r/rulesets
+allow	feature	curl -X PUT -d @r.json https://api.cloudflare.com/client/v4/zones/z/rulesets/1
+allow	feature	gh api repos/o/r --jq .id; gh pr view 5 --json title
+allow	feature	curl -s https://api.github.com/repos/o/r | cut -d " " -f 2
+deny	feature	curl -s \{nl}  -X PUT \{nl}  https://api.github.com/repos/o/r/rulesets/1
+# A folder that is missing, or that only a run would tell, leaves the command where it was, unless it makes one.
+# What `&&` joins to a `cd` that fails does not run.
+deny	main	npm test{nl}cd web{nl}git commit -am x
+deny	main	cd web && npm test{nl}git commit -am x
+deny	main	(cd ../feature; cd web && npm test); git commit -am x
+deny	main	cd web && (npm test); git commit -am x
+allow	main	cd ../gone && git add -A && git commit -m x
+allow	main	cd ../gone && (git add -A; git commit -m x)
+deny	main	ROOT=$(git rev-parse --show-toplevel){nl}cd "$ROOT" && git commit -am x
+deny	main	ROOT=$(git rev-parse --show-toplevel){nl}git -C "$ROOT" commit -am x
+deny	main	cd ../feature && ls && cd - && git add -A && git commit -m x
+deny	main	git clone u ../nowhere && cd ../nowhere && git commit -am x
+deny	feature	R=~/main; cd "$R" && git commit -am x
+deny	feature	R="$HOME/main"; cd "$R" && git commit -am x
+deny	feature	pushd ../main && git commit -m x
+allow	feature	pushd ../main && popd && git commit -m x
+# A checkout that leaves main counts for as long as `&&` guarantees it worked. One that makes a new branch from
+# here can't fail, so it always counts.
+deny	main	git checkout -b other && git add -A{nl}git commit -m "feat: x"
+deny	main	git checkout other{nl}git commit -m x
+deny	main	git checkout other 2>&1 | tail -1 && git commit -m x
+deny	main	git checkout -b feature/y origin/dev; git commit -m x
+allow	main	git checkout -b feature/y{nl}git commit -m x
+allow	main	git checkout -b feature/y && git add -A{nl}git commit -m "feat: x"
+allow	main	git checkout other &&{nl}  git add -A &&{nl}  git commit -m x
+allow	main	git checkout other && (git add .; git commit -m x)
+allow	main	git checkout other && git add . 2>&1 | tail -1 && git commit -m x
+allow	feature	git checkout main{nl}git pull{nl}git checkout -b feature/z{nl}git commit -m x
+# A script written to a file moves neither the branch nor the folder.
+deny	main	cat > t.sh <<'EOF'{nl}git checkout -b feature/y && git commit -m x{nl}EOF{nl}bash -n t.sh && git commit -am x
+allow	feature	cat > r.sh <<'EOF'{nl}git checkout main{nl}EOF{nl}bash -n r.sh && git add r.sh && git commit -m "feat: x"
+deny	main	cat > f <<- EOF{nl}cd ../feature{nl}EOF{nl}git commit -m x
+allow	feature	cat > f <<- EOF{nl}it's{nl}EOF{nl}git commit -m x
+# `git checkout docs` restores the folder when only docs/readme is a branch.
+deny	main	git checkout docs && git commit -am x
+# The git or the shell that runs is found behind another command's words.
+deny	feature	git submodule foreach git push origin main
+deny	feature	SHELL=/bin/bash git push origin main
+deny	feature	sudo -u git git push origin main
+deny	feature	bash -ce 'git push origin main'
+deny	feature	B=main; git push origin $B
+deny	feature	B=main && git push origin "HEAD:${B}"
+allow	main	for w in b d; do git push -q origin --delete chore/loop-$w; done
+allow	main	git push origin "chore/loop-$w"
+# curl: its own flags, one call at a time, and only GitHub's paths.
+deny	feature	curl -sX DELETE https://api.github.com/repos/o/r/rulesets/1
+deny	feature	curl -d @r.json https://api.github.com/repos/o/r/rulesets
+deny	feature	curl -XPUT --data @r.json "$API/repos/o/r/branches/main/protection"
+deny	feature	curl -s --json '{"private":false}' -X patch https://api.github.com/repos/o/r
+deny	feature	gh api --method "DELETE" repos/o/r/rulesets/1
+allow	feature	cd ~/repos/acme/web && curl -X POST http://localhost:3000/api/items -d '{"a":1}'
+allow	feature	curl -s -f https://api.github.com/repos/o/r
+allow	feature	curl -s https://api.github.com/repos/o/r > /tmp/r.json && rm -f /tmp/old.json
+allow	feature	curl -sG -d per_page=5 https://api.github.com/repos/o/r/rulesets
+# A `cd` or a checkout that may not have run (after `&&` or `||`, or in an `if`) counts only for what `&&` joins to it.
+deny	main	npm test && git checkout -b feature/y; git commit -m x
+deny	main	git fetch || git checkout -b feature/y; git commit -m x
+deny	main	if [ -f x ]; then git checkout -b feature/y; fi; git commit -m x
+deny	main	[ -f x ] && cd ../feature; git commit -m x
+deny	main	if [ -f x ]; then cd ../feature; fi{nl}git commit -m x
+deny	feature	[ -f x ] && cd ../main; git commit -m x
+deny	main	git worktree add ../new -b feature/new; cd ../new; git commit -m x
+deny	main	git checkout -b other && cd ../feature && ls{nl}cd ../main && git commit -m x
+deny	main	git checkout -b "$B"{nl}git commit -m x
+deny	main	git checkout -b docs{nl}git commit -m x
+deny	main	git checkout -b other/y{nl}git commit -m x
+deny	main	git checkout -b "bad name"{nl}git commit -m x
+allow	main	git checkout -b "$B" && git commit -m x
+allow	main	git checkout -B other{nl}git commit -m x
+allow	main	npm test && git checkout -b feature/y && git commit -m x
+allow	main	npm test && cd ../feature && git commit -m x
+allow	main	cd ../feature{nl}npm test{nl}git commit -m x
+allow	main	d=$(mktemp -d); cd "$d"; git init -q; git commit --allow-empty -m x
+allow	main	for f in a b; do echo $f; done; git checkout -b feature/y; git commit -m x
+allow	feature	npm test && cd ../feature; git commit -m x
+allow	feature	git checkout --detach main && git commit -m x
+# Text in a heredoc counts when a shell reads it, or when the command runs the file it goes to.
+deny	feature	bash <<'EOF'{nl}git push origin main{nl}EOF
+deny	feature	cat <<'EOF' | bash{nl}git push origin main{nl}EOF
+deny	feature	bash <<< "git push origin main"
+deny	feature	cat > x.sh <<'EOF'{nl}git push origin main{nl}EOF{nl}bash x.sh
+deny	feature	cat > /tmp/x.sh <<'EOF' && chmod +x /tmp/x.sh && /tmp/x.sh{nl}git push origin main{nl}EOF
+deny	feature	tee x.sh <<'EOF'{nl}git push origin main{nl}EOF{nl}./x.sh
+allow	feature	cat > README.md <<'EOF'{nl}Release: `git push origin main` is for the owner.{nl}EOF{nl}bash scripts/lint.sh && git add README.md && git commit -m "docs: x"
+allow	feature	python3 - <<'EOF'{nl}git push origin main{nl}EOF{nl}bash scripts/lint.sh
+deny	main	git -C "$(pwd)" commit -am x
+deny	feature	API=https://api.github.com/repos/o/r; curl -s -X DELETE "$API/rulesets/1"
+# A script that is only written, checked or made a program is not run, and neither is a file given to another script.
+allow	feature	cat > r.sh <<'EOF'{nl}git checkout main{nl}git push{nl}EOF{nl}chmod +x r.sh
+allow	feature	cat > r.sh <<'EOF'{nl}git push origin main{nl}EOF{nl}bash -n r.sh && git commit -m x
+allow	feature	cat > r.sh <<'EOF'{nl}git push origin main{nl}EOF{nl}/opt/homebrew/bin/shellcheck -s bash r.sh
+allow	feature	cat > docs/r.md <<'EOF'{nl}Run `git push origin main`.{nl}EOF{nl}bash scripts/check.sh docs/r.md && git commit -m x
+allow	feature	cat > docs/r.md <<'EOF'{nl}Run `git push origin main`.{nl}EOF{nl}./node_modules/.bin/prettier --write docs/r.md && git commit -m x
+deny	feature	cat > r.sh <<'EOF'{nl}git push origin main{nl}EOF{nl}bash -n r.sh && bash -eu r.sh now
+deny	feature	cat > r.sh <<'EOF'{nl}git push origin main{nl}EOF{nl}bash -o pipefail r.sh
+deny	feature	cat > r.sh <<'EOF'{nl}git push origin main{nl}EOF{nl}A=1 timeout 60 ./r.sh
+deny	feature	cat > r.sh <<'EOF'{nl}git push origin main{nl}EOF{nl}source ./r.sh
+deny	feature	ssh box <<'EOF'{nl}cd app && git push origin main{nl}EOF
+deny	feature	ssh box 'cd app && git push origin main'
+# A variable holds what the command gave it last, and `$(pwd)` is the folder at that point.
+deny	main	ROOT=$(pwd){nl}cd /tmp && ls{nl}cd "$ROOT" && git commit -am x
+deny	main	ROOT=$PWD; cd /tmp; ls; cd "$ROOT"; git commit -am x
+deny	main	ROOT=$(git rev-parse --show-toplevel){nl}cd /tmp && ls{nl}cd "$ROOT" && git commit -am x
+deny	main	ROOT="$(git rev-parse --show-toplevel 2>/dev/null)"; T=$(mktemp -d); cd "$T" && ls; cd "$ROOT" && git commit -m x
+deny	main	ROOT=$(git rev-parse --show-toplevel); cd /tmp; git -C "$ROOT" commit -am x
+deny	main	ROOT=$(pwd){nl}cd ../feature && git commit -m a{nl}cd "$ROOT" && git commit -m b
+deny	main	D=$(pwd)/docs; cd /tmp; cd "$D/.." && git commit -am x
+allow	feature	W={main}; git -C "$W" status; W={main}/../feature; git -C "$W" commit -am x
+deny	feature	W={main}/../feature; git -C "$W" status; W={main}; git -C "$W" commit -am x
+deny	feature	export W={main}; git -C "$W" commit -am x
+deny	feature	B=main; git push origin "$B"
+deny	feature	B=feature/x; git push origin "$B"; B=main; git push origin "$B"
+# A folder that only a run would tell is judged like the one before it, unless the command makes a folder.
+deny	main	M=$(mktemp); npm test > "$M"; cd "$(dirname "$PKG")" && git commit -am x
+deny	main	npm test; cd "$(dirname "$X")" && git commit -am "feat: add init script"
+deny	main	cd "$(dirname "$X")" && git commit -m init
+deny	main	git -C "$X" commit -am x
+allow	main	T=$(mktemp -d /tmp/x.XXXX) && mkdir "$T/a" && cd "$T/a" && git init -q && git commit -m x
+allow	main	git worktree add -q "$W" -b feature/y origin/dev && cd "$W" && git commit -am x
+# A folder that the command removes and makes a new repo in.
+allow	feature	rm -rf {main} && mkdir -p {main} && cd {main} && git init -q -b main && git add -A && git commit -m init
+allow	feature	D={main}; rm -rf "$D"; git init -q -b main "$D"; git -C "$D" commit --allow-empty -m init
+allow	main	rm -rf .git && git init -q -b main && git add -A && git commit -m init
+allow	main	git push origin feature/x; D={main}/../dev; rm -rf "$D"; git init -q "$D"; git -C "$D" commit -m init
+deny	feature	rm -rf {main}/docs && cd {main} && git init -q && git commit -m x
+deny	main	rm -rf docs && git init -q docs && cd docs && ls && cd .. && git commit -m x
+deny	main	rm -rf /tmp/a && git init -q && git commit -m x
+# A checkout in a submodule moves no branch outside it.
+allow	feature	git submodule foreach 'git checkout main && git pull' && git add -A && git commit -m x
+allow	feature	git submodule foreach git checkout main{nl}git commit -am x
+deny	feature	git submodule foreach 'git checkout main && git commit -am x'
+# A start point can stand anywhere among the options.
+deny	main	git switch -c feature/y --no-track origin/dev{nl}git commit -am x
+deny	main	git checkout -b feature/y --track origin/dev; git commit -m x
+deny	main	git checkout origin/dev -b feature/y; git commit -m x
+allow	main	git switch -c feature/y --no-track origin/dev && git commit -am x
+allow	main	git switch -c feature/y --no-track{nl}git commit -am x
+deny	main	git push origin +HEAD
+deny	main	pushd ../feature && pushd /tmp && popd && popd && git commit -am x
+allow	feature	pushd ../main && pushd /tmp && popd && popd && git commit -am x
