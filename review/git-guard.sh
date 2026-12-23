@@ -24,6 +24,7 @@
 #     command, unless nothing in the command could run it.
 #   - Not seen: a git alias, a script that was already in a file, and a string handed to
 #     another program (tmux, watch), to a function or to an array.
+#   - After `||`, a `cd` or a checkout is taken to have run, although the shell may skip it.
 #   - In ~/.claude/git-repo-overrides (one absolute path per line, # for comments), a path
 #     followed by `push-main` lets Claude commit on and push main or master in that repo.
 # When Claude may commit (after the user's approval, or on its own when autonomous) is
@@ -271,7 +272,7 @@ read_commands() {
     else if (redirect == "<<<") text(word)
     else if (redirect) named[base(word)]
     else {
-      if (word ~ /^([^=]*\/)?(git|cd|pushd|popd|eval|curl|ssh)$/ || (at && word ~ /^(trap|rm|mkdir|\$(\{[A-Za-z0-9_]+\}|[A-Za-z0-9_]+))$/)) keep = 1
+      if (word ~ /^([^=]*\/)?(git|cd|pushd|popd|eval|curl|ssh)$/ || (at && word ~ /^(trap|rm|mv|mkdir|\$(\{[A-Za-z0-9_]+\}|[A-Za-z0-9_]+))$/)) keep = 1
       if (script && word !~ /^[-+]/ && script != 2) { runs_file(word); script = 0 }   # the first word after a shell that is no option
       else if (script == 2) script = 1
       else if (script && word ~ /^-[a-zA-Z]*n/) script = 0     # it only checks
@@ -286,7 +287,7 @@ read_commands() {
       if (at) {   # no word yet but variables, options and commands that run another one
         if (word ~ /^[A-Za-z_][A-Za-z0-9_]*=/) sets = 1
         at = last == "function" || word ~ /^([A-Za-z_][A-Za-z0-9_]*=.*|-.*|[0-9.]+[smhd]?|([^=]*\/)?(sudo|doas|env|time|nohup|setsid|caffeinate|nice|timeout|xargs|xcrun)|exec|command|builtin|export|local|declare|readonly|typeset|function|if|while|until|then|do|else|elif|!|\{)$/ ||
-          (last ~ /^-/ && line ~ /\037([^\037]*\/)?(sudo|doas|env|nice|timeout|xargs|caffeinate|xcrun)\037/)   # sudo -u <name> <command>
+          (last ~ /^(-[a-zA-Z]*[ugI]|-[sC]|--(user|group|signal|chdir))$/ && line ~ /\037([^\037]*\/)?(sudo|doas|env|nice|timeout|xargs|caffeinate|xcrun)\037/)   # sudo -u <name> <command>
       }
       if (leads) {   # still among the words a command can start with
         if (word ~ /^(if|for|while|until|case|select|\{)$/) block++
@@ -306,7 +307,7 @@ read_commands() {
   function end_command(after,   moves, piped) {
     end_word(); redirect = ""
     if (script) runs_text = 1   # a shell with no file reads its input
-    if (line ~ /\037(gh\037repo|([^\037]*\/)?git(\037-[cC]\037[^\037]*|\037-[^\037]*)*)\037clone\037/) clones = keep = 1
+    if (line ~ /\037(([^\037]*\/)?gh\037repo|([^\037]*\/)?git(\037-[cC]\037[^\037]*|\037-[^\037]*)*)\037clone\037/) clones = keep = 1
     if (sets && !keep) { if (length(line) > 2000 || ++setters > 300) sets = 0; else free++ }
     if (keep || sets) {
       # A `cd` before a pipe moves nothing after it. In the last part of a pipe it does in zsh and not in bash, so
@@ -517,8 +518,8 @@ folder() {
 
 # What the command does to folders: made is the new repos and worktrees, dirs the folders that are there after a
 # `mkdir` or a `git init`, and removed those it removes. clones is 1 when it clones a repo, cloned holds the folders
-# of its clones, and cloned_on the branch that each is on.
-made=('?new') dirs=() removed=() clones=0 cloned=() cloned_on=()
+# of its clones, cloned_on the branch that each is on, and unsure is 1 when only a run would tell one of those folders.
+made=('?new') dirs=() removed=() clones=0 cloned=() cloned_on=() unsure=0
 is_made() {
   local path
   for path in "${made[@]}"; do [[ $1/ == "$path"/* ]] && return; done
@@ -530,6 +531,8 @@ is_dir() { # a folder that is there, or that the command makes with nothing in i
   for path in "${dirs[@]}"; do [[ $path/ == "$1"/* ]] && return; done
   return 1
 }
+# As is_dir, but a `mkdir` may have made a folder in a clone whose name can't be told.
+is_there() { if (( unsure )); then [[ -d $1 ]]; else is_dir "$1"; fi; }
 new_clone() { # new_clone <folder> <the words after clone>
   local to=$1 on=main given=() k gone
   shift
@@ -557,6 +560,7 @@ new_clone() { # new_clone <folder> <the words after clone>
     (( gone )) || return
   fi
   for k in "${!cloned[@]}"; do [[ ${cloned[k]} != "$reached" || ${cloned_on[k]} == "$on" ]] || on=main; done
+  [[ $reached == \?* && $reached != '?new'* ]] && unsure=1
   cloned+=("$reached") cloned_on+=("$on") looked=$'\001'
 }
 # Whether the folder $1 is in a clone that the command makes. Sets clone_root, and clone_on to the branch it is on. A
@@ -570,9 +574,9 @@ in_a_clone() {
     if [[ $1/ == "${cloned[k]}"/* && ${#cloned[k]} -ge ${#clone_root} ]]; then clone_root=${cloned[k]} clone_on=${cloned_on[k]}; fi
   done
   [[ -z $clone_root ]] || return 0
-  is_dir "$1" && return 1
+  is_there "$1" && return 1
   clone_root=$1 up=${1%/*}
-  while [[ -n $up && $up != "$clone_root" ]] && ! is_dir "$up"; do clone_root=$up up=${up%/*}; done
+  while [[ -n $up && $up != "$clone_root" ]] && ! is_there "$up"; do clone_root=$up up=${up%/*}; done
 }
 new_repo() { # new_repo <init|add> <folder> <the words after it>
   local kind=$1 to=$2 path new=0
@@ -860,11 +864,12 @@ judge() {
         [[ -n $pushed ]] || continue
         left=${pushed##*$'\035'} pushed=${pushed%$'\035'*}
         change_folder "$joined" "$sure" -; continue ;;
-      rm | mkdir)
+      rm | mv | mkdir)
+        [[ ${words[0]} == mv ]] && unset "words[${#words[@]}-1]"   # where it goes
         for line in "${words[@]:1:10}"; do
           [[ $line == -* ]] && continue
           folder "$here" "$line"
-          if [[ ${words[0]} == rm ]]; then removed+=("$reached")
+          if [[ ${words[0]} != mkdir ]]; then removed+=("$reached")
           elif ! in_a_clone "$here" || [[ $reached != "$clone_root"/* ]]; then dirs+=("$reached"); fi   # one in a clone is part of it
         done
         continue ;;
@@ -875,7 +880,7 @@ judge() {
         [A-Za-z_]*=*) (( sets == 1 )) && [[ ${words[k]%%=*} =~ ^[A-Za-z0-9_]+$ ]] && set_variable "${words[k]}" ;;
         *=* | -* | [0-9]* | export | local | declare | readonly | typeset | builtin | command | time) ;;
         # These start the command that follows, and a variable set after them is not the shell's.
-        env | exec | sudo | doas | nohup | setsid | caffeinate | nice | timeout | xargs | xcrun | */env | */sudo | */doas | */nohup | */setsid | */caffeinate | */nice | */timeout | */xargs | */xcrun) (( sets )) && sets=2 ;;
+        env | exec | sudo | doas | nohup | setsid | caffeinate | nice | timeout | xargs | xcrun | */time | */env | */sudo | */doas | */nohup | */setsid | */caffeinate | */nice | */timeout | */xargs | */xcrun) (( sets )) && sets=2 ;;
         git | */git) judge_git "$joined" "$sure" "${words[@]:k+1}"; break ;;
         gh | */gh) [[ "${words[*]:k+1:2}" == 'repo clone' ]] && new_clone "$here" "${words[@]:k+3}"; sets=0 ;;
         curl | */curl) judge_curl "${words[@]:k+1}"; break ;;
@@ -899,7 +904,7 @@ judge() {
             elif (( sets )) && [[ ${words[k]} != [-+]* && ${words[k-1]} != [-+]*[oO] ]]; then judge_inside "${words[k]}"; break; fi
           done
           break ;;
-        *) (( sets == 2 )) && [[ ${words[k-1]} == -* ]] || sets=0 ;;   # after `sudo -u`, a name and then the command
+        *) (( sets == 2 && k )) && [[ ${words[k-1]} =~ ^(-[a-zA-Z]*[ugI]|-[sC]|--(user|group|signal|chdir))$ ]] || sets=0 ;;   # after `sudo -u`, a name and then the command
       esac
     done
   done <<<"$commands"

@@ -753,3 +753,12 @@ deny	feature	A=main; env A=fix/x true; git push origin $A
 deny	feature	A='git push origin main'; sudo -u root $A
 deny	feature	A='git push origin main'; timeout -s KILL 5 $A
 deny	feature	A='git push origin main'; /usr/bin/sudo $A
+# Only an option that takes a value has one: after `sudo -n` comes the command.
+allow	feature	echo "then git push origin main" && sudo -n cp -r /tmp/x . && git commit -m x
+deny	feature	A='git push origin main'; /usr/bin/time $A
+allow	feature	A=ls; sudo $A -l && git commit -m x
+# A clone whose name can't be told, one into a folder that was moved away, and `gh` by its path.
+deny	feature	git clone "$U" && mkdir -p r/docs && cd r && git commit -am x
+deny	main	mv ../feature ../old && git clone u ../feature && cd ../feature && git commit -am x
+allow	main	mv ../old ../feature && cd ../feature && git commit -am x
+deny	feature	/opt/homebrew/bin/gh repo clone o/r ../r && cd ../r && git commit -am x
