@@ -372,15 +372,16 @@ read_commands() {
     out[++m] = "("
     if (m - free > 100) exit 3
   }
-  function close_it(   k, s) {
+  function close_it(   k, s, option) {
     end_command()
     if (out[m] == "(") m--; else out[++m] = ")"
     q = quotes[d]; word = words[d]; part = ""; has = haves[d]; line = lines[d]; keep = keeps[d]; has_env = has_envs[d]; redirect = redirects[d]
     outer = outers[d]; chain = inner[d]; script = scripts[d]; block = blocks[d]; fresh = freshes[d]; leads = leadses[d]
     at = ats[d]; sets = setses[d]; last = lasts[d]; runner = runners[d]; says = sayses[d]; printf_ = printfs[d]; first = firsts[d]; from_pipe = from_pipes[d]
-    if (kinds[d] != "(" || redirect != "") {   # a long one is left out: what it runs is printed already
+    if (kinds[d] != "(" || redirect != "") {   # a long one is left out, but for an -S in it: what it runs is printed already
       if (i - starts[d] < 200) for (k = starts[d]; k <= i; k++) s = s (C[k] == "\n" ? "\036" : C[k])
-      add(s ? s : kinds[d] == "`" ? "``" : "$()")
+      else if (has_env && substr($0, starts[d], i - starts[d] + 1) ~ /[ \t\n"\047]-([0iv]*S|-s(p[a-z-]*)?[= \t\n)`"\047])/) option = " -S"
+      add(s ? s : kinds[d] == "`" ? "`" option "`" : "$(" option ")")
     }
     d--
   }
@@ -897,7 +898,7 @@ may_be_split() {
   bare=$1
   if [[ $bare == *[\$\`]* ]]; then
     known "$bare"; bare=$filled
-    holds="[\$][{(].*[-+='\"[:space:]]$split|\`.*['\"[:space:]]$split|[\$]\(\)|\`\`"   # the last two stand for a long one
+    holds="[\$][{(].*[-+='\"[:space:]]$split|\`.*['\"[:space:]]$split"
     [[ ! $bare =~ $holds ]] || return 0
     if [[ -n ${2:-} ]]; then
       [[ ! $bare =~ [[:space:]$'\036']$split ]] || return 0
