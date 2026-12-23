@@ -39,6 +39,11 @@ deny() {
   jq -n --arg r "$1" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
   exit 0
 }
+# `env -S` reads `\_` in its string as a blank, and a shell that it starts can read the other escapes here as one. So
+# the rules that search the text of the command get it a second time, with blanks there.
+escaped_blanks() { LC_ALL=C sed 's/\\[_tnfrvc]/ /g' <<<"$1"; }
+typed=$cmd
+if [[ $cmd == *\\[_tnfrvc]* && ( $cmd == *env*-*S* || $cmd == *env*--s* ) ]]; then cmd+=$'\n'$(escaped_blanks "$cmd"); fi
 has() { grep -Eq -- "$1" <<<"$cmd"; }
 
 w='(^|[^[:alnum:]_-])'                                   # start of a word
@@ -238,7 +243,7 @@ fi
 
 # Whether the text $1 has the words of a command that is judged here.
 names_one() {
-  { [[ $1 == *git* ]] && grep -Eq -- '(^|[^[:alnum:]_])(commit|am|cherry-pick|revert|push)([^[:alnum:]_-]|$)|--continue' < <(tr -d "\"'\\\\" <<<"$1"); } ||
+  { [[ $1 == *git* ]] && grep -Eq -- '(^|[^[:alnum:]_])(commit|am|cherry-pick|revert|push)([^[:alnum:]_-]|$)|--continue' < <({ printf '%s\n' "$1"; escaped_blanks "$1"; } | tr -d "\"'\\\\"); } ||
     { [[ $1 == *curl* ]] && grep -Eq -- 'rulesets|/protection|repos/' <<<"$1"; }
 }
 names_one "$cmd" || exit 0
@@ -988,6 +993,6 @@ not_there=" isn't there yet, so the guard judged the one around or before it. Ma
 in_clone=" The command clones a repo, so the guard took this folder for the clone, on its default branch. Make your own branch in it first."
 unknown_folder=" The guard can't tell which folder this command means, so it judged the one before it. Write out the folder's path."
 could_not_read="The guard could not read this command to its end, so it can't tell what it commits, pushes or changes on GitHub. Run that part on its own, and put long text in a file with the Write tool."
-judge "$cmd" || deny "$could_not_read"
+judge "$typed" || deny "$could_not_read"
 
 exit 0
