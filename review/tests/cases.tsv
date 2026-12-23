@@ -529,3 +529,19 @@ allow	main	git switch -c feature/y --no-track{nl}git commit -am x
 deny	main	git push origin +HEAD
 deny	main	pushd ../feature && pushd /tmp && popd && popd && git commit -am x
 allow	feature	pushd ../main && pushd /tmp && popd && popd && git commit -am x
+# A folder that is not there yet is in the repo around it, unless the command makes a repo.
+deny	main	mkdir -p docs/new && cd docs/new && git commit -m x
+deny	main	mkdir -p docs/new/a && git -C docs/new/a commit -m x
+deny	main	mkdir docs && cd docs && git push
+allow	feature	mkdir -p docs/new && cd docs/new && git commit -m x
+allow	main	mkdir -p ../new/a && cd ../new/a && git commit -m x
+allow	main	mkdir -p docs/new && cd docs/new && git init -q && git commit -m x
+allow	main	mkdir -p docs/new && cd docs/new && git checkout -b feature/y && git commit -m x
+# An option with its value attached, and a word with quotes inside it.
+deny	main	git checkout -bfix/sync origin/dev; git commit -m x
+allow	main	git checkout -bfix/sync origin/dev && git commit -m x
+allow	main	git checkout -bfix/sync{nl}git commit -m x
+deny	feature	curl -dGroup=1 https://api.github.com/repos/o/r/rulesets
+allow	feature	curl -sG -d a=1 https://api.github.com/repos/o/r/rulesets
+deny	main	git com""mit -am x
+deny	feature	git pu''sh origin main
