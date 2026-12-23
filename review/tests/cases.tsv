@@ -704,3 +704,15 @@ deny	feature	git clone -b "$B" u ../r && cd ../r && git commit -am x
 allow	feature	B=fix/x; git clone -b "$B" u ../r && cd ../r && git commit -am x
 # A program named by its path is no script that the command writes.
 allow	feature	echo 'note: git push origin main is not allowed'; /bin/echo done; git commit -m x
+# In a clone, a name with a dot after `git checkout` may be a path, each clone keeps its own branch, and a folder made
+# in it is part of it.
+deny	feature	git clone u ../r && cd ../r && git checkout . && git commit -am x
+deny	feature	git clone u ../r && cd ../r && git checkout README.md && git commit -am x
+deny	feature	git clone u ../r1 && git clone u ../r2 && cd ../r1 && git checkout -b fix/x && cd ../r2 && git commit -am x
+allow	feature	git clone u ../r1 && git clone u ../r2 && cd ../r1 && git checkout -b fix/x && git commit -am x
+allow	feature	git clone u ../r1 && git clone u ../r2 && cd ../r1 && git checkout -b fix/x && cd ../r2 && git checkout -b fix/y && git commit -am x
+deny	feature	git clone u ../r && cd ../r && mkdir docs && cd docs && git commit -am x
+allow	feature	git clone u ../r && cd ../r && git checkout -b fix/x && mkdir docs && cd docs && git commit -am x
+# Other programs that start a script.
+deny	feature	cat > r.sh <<'EOF'{nl}git push origin main{nl}EOF{nl}chmod +x r.sh; setsid ./r.sh
+deny	feature	cat > r.sh <<'EOF'{nl}git push origin main{nl}EOF{nl}chmod +x r.sh; caffeinate -i ./r.sh
