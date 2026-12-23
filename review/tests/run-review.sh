@@ -1673,6 +1673,7 @@ c=$(acase "$one_finding"); arun "$c" STUB_FAIL='POST repos/o/r/issues/7/comments
 arc "a failed call is an error" "$c" 2
 aok "an error completes the check as failed" jq -e '.conclusion == "failure" and .output.title == "The review could not finish"' <(check_of "$c")
 aok "an error keeps the thread it posted in the record" jq -e '(.output.text | fromjson | .findings[0].comment) == 9001' <(check_of "$c")
+aok "an error is the record's cause, so the open finding is not taken for a verdict" jq -e '(.output.text | fromjson | .cause) == "stopped"' <(check_of "$c")
 c=$(acase "$one_finding"); arun "$c" STUB_FAIL='POST repos/o/r/pulls/7/comments' STUB_FAIL_SAYS="Bad credentials for $app_token"
 arc "a finding GitHub refuses for another reason than its line is an error" "$c" 2
 aok "only HTTP 422 moves a finding to its file" test "$(posts "$c" 'POST repos/o/r/pulls/7/comments')" = 1

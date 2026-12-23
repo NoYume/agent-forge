@@ -57,7 +57,8 @@ scrub() {
   printf '%s' "$s"
 }
 
-# fail_closed: complete the check as a failure, with the record as far as it got. It does nothing until
+# fail_closed: complete the check as a failure, with the record as far as it got. A record that says findings
+# are open gets the cause "stopped", so the gate doesn't take it for a verdict. It does nothing until
 # the arguments are read (armed) and runs once. Its own failure changes nothing: the run exits 2 either way.
 armed=0 tmp='' repo='' head_sha='' check_id='' record_file=''
 fail_closed() {
@@ -68,7 +69,7 @@ fail_closed() {
   echo 'The review stopped before it could write its verdict. The log of the run says why. Rerun the review.' >"$tmp/fail-summary" || return 0
   : >"$tmp/fail-state" || return 0
   if [[ -n $record_file && -s $record_file ]]; then
-    jq -cj 'select(type == "object")' "$record_file" >"$tmp/fail-state" 2>/dev/null || : >"$tmp/fail-state"
+    jq -cj 'select(type == "object") | if .cause == "open-findings" then .cause = "stopped" else . end' "$record_file" >"$tmp/fail-state" 2>/dev/null || : >"$tmp/fail-state"
   fi
   if [[ -n $check_id ]]; then
     "$dir/checks" write "$repo" "$head_sha" "$check_name" fail 'The review could not finish' "$tmp/fail-summary" "$tmp/fail-state" --id "$check_id" >/dev/null 2>&1 || true
