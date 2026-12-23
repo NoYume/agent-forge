@@ -1,0 +1,268 @@
+#!/usr/bin/env bash
+# review-replay: runs the review's second model call over saved inputs and prints a Markdown table,
+# so the owner can check the call's answers against his own.
+#
+#   review-replay [--model <model>] [--table <file>] [--rows <dir>]
+#   review-replay --capture <owner/repo> <pr> <name> --about <text> [--settle] [--level medium|high|xhigh]
+#                 [--model <model>] [--rows <dir>]
+#
+#   --model <model>  the model for the call (default claude-sonnet-5-5)
+#   --table <file>   the saved table. The owner's column is carried over by row name, and the script
+#                    writes the file itself. An answer of his on a row whose answer has changed is
+#                    kept and marked "answer changed; was: ...". A failed call keeps the last answer
+#                    beside its error. A saved table the script can't carry over in full is refused.
+#                    Without the option the table goes to stdout.
+#   --rows <dir>     where the rows are (default evals/reviewer/replay, beside review/)
+#   --capture        makes the row <name> from an open PR: it reads the PR and runs /code-review on
+#                    it on this machine, as the reading job does, and keeps what the second call
+#                    would be given. Run it from a clone of the PR's repo, because the review takes
+#                    REVIEW.md from that clone's origin/HEAD.
+#   --about <text>   one line on what the row tests
+#   --settle         a row that tests replies alone: /code-review does not run, and there is no report
+#   --level          the level /code-review runs at (default medium)
+#
+# A row is a folder. It always holds input.json, raw.diff, plan (review or settle) and about. It holds
+# report.txt unless its plan is settle. It holds push.diff when an earlier review read another commit
+# of the PR. The second call reads the input, the diffs and the report. The call itself is the live
+# one, agent-gate/review-read shape, with your Claude Code login.
+# A row's files are text a model and a PR's author wrote. The script reads them as data and runs
+# nothing from a row's folder.
+# Never redirect the output onto the saved table. The shell would empty it before it is read.
+# The "new" column counts the new findings by severity. One that the call says the last push caused,
+# or that a fixed finding's problem returned in, gets an entry of its own after the counts.
+# Leave the "yours" column for the owner: "agree", or what he would have answered.
+
+set -euo pipefail
+
+die() { printf 'review-replay: %s\n' "$*" >&2; exit 1; }
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+READ=$here/templates/agent-repo/.github/agent-gate/review-read
+APP_SLUG=code-review-penguin
+
+mode=replay model=claude-sonnet-5-5 table='' rows=$here/../evals/reviewer/replay
+about='' plan=review level=medium repo='' pr='' name='' have_about=0
+rest=()
+while (( $# )); do
+  case $1 in
+    --capture) mode=capture ;;
+    --model) [[ $# -ge 2 ]] || die "--model needs a model"; model=$2; shift ;;
+    --table) [[ $# -ge 2 ]] || die "--table needs a file"; table=$2; shift ;;
+    --rows) [[ $# -ge 2 ]] || die "--rows needs a folder"; rows=$2; shift ;;
+    --about) [[ $# -ge 2 ]] || die "--about needs a text"; about=$2; have_about=1; shift ;;
+    --settle) plan=settle ;;
+    --level) [[ $# -ge 2 ]] || die "--level needs a level"; level=$2; shift ;;
+    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
+    -*) die "unknown option: $1" ;;
+    *) rest+=("$1") ;;
+  esac
+  shift
+done
+[[ $model =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "the model name is not usable"
+for tool in jq; do command -v "$tool" >/dev/null || die "$tool is not installed"; done
+exe=${REVIEW_CLAUDE:-$(command -v claude || true)}
+[[ -n $exe && -x $exe ]] || die "the claude CLI is not installed"
+
+# One line of text for a table cell: no pipes, no line breaks, nothing that opens a code span or a tag.
+cell() { tr '\r\n\t|`' '   /'"'" | sed -e 's/</\&lt;/g' -e 's/  */ /g' -e 's/^ //' -e 's/ $//'; }
+name_ok() { [[ $1 =~ ^[a-z0-9][a-z0-9-]*$ ]]; }
+
+tmp=$(mktemp -d)
+work='' stage=''
+cleanup() {
+  rm -rf "$tmp"
+  [[ -z $work ]] || rm -rf "$work"
+  [[ -z $stage ]] || rm -rf "$stage"
+}
+trap cleanup EXIT
+
+if [[ $mode == capture ]]; then
+  (( ${#rest[@]} == 3 )) || die "usage: review-replay --capture <owner/repo> <pr> <name> --about <text> [--settle] [--level medium|high|xhigh]"
+  repo=${rest[0]} pr=${rest[1]} name=${rest[2]}
+  [[ $repo =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "the repo must look like owner/name"
+  [[ $pr =~ ^[1-9][0-9]*$ ]] || die "the PR must be a number"
+  name_ok "$name" || die "a row's name is lowercase letters, digits and dashes: $name"
+  about=$(printf '%s' "$about" | cell)
+  (( have_about )) && [[ -n $about ]] || die "--about needs one line on what the row tests"
+  case $level in medium | high | xhigh) ;; *) die "the level must be medium, high or xhigh" ;; esac
+  [[ -z $table ]] || die "--table does not go with --capture"
+  [[ -d $rows ]] || die "no rows folder at $rows"
+  [[ ! -e $rows/$name && ! -L $rows/$name ]] || die "the row $name already exists"
+  command -v gh >/dev/null || die "gh is not installed"
+  # The review takes REVIEW.md from this folder's origin/HEAD, so the folder has to be a clone of
+  # the PR's repo. In any other clone the row would hold a review under another repo's rules.
+  origin=$(git remote get-url origin 2>/dev/null) || die "run --capture from a clone of $repo: this folder has no origin"
+  origin=${origin%/}; origin=${origin%.git}
+  origin=$(printf '%s' "$origin" | sed -E 's#^.*[:/]([^/:]+/[^/]+)$#\1#' | tr '[:upper:]' '[:lower:]')
+  [[ $origin == "$(printf '%s' "$repo" | tr '[:upper:]' '[:lower:]')" ]] \
+    || die "run --capture from a clone of $repo: this folder is a clone of $origin"
+
+  gh api "repos/$repo/pulls/$pr" >"$tmp/pr.json" 2>"$tmp/err" || die "can't read PR #$pr of $repo: $(head -n 1 "$tmp/err")"
+  head=$(jq -r '.head.sha // empty' "$tmp/pr.json" 2>/dev/null) || head=''
+  [[ $head =~ ^[0-9a-f]+$ ]] || die "PR #$pr of $repo has no head commit"
+  token=${GH_TOKEN:-}
+  [[ -n $token ]] || token=$(gh auth token 2>/dev/null) || die "gh is not logged in"
+
+  # review-read wants a folder whose path has plain characters, and makes it itself.
+  work=$(mktemp -d /tmp/review-replay.XXXXXX)
+  R=$work/review
+  GH_TOKEN=$token REVIEW_DIR=$R REVIEW_MODEL=$model REVIEW_CLAUDE=$exe "$READ" prepare "$repo" "$pr" "$head" "$APP_SLUG" >&2 \
+    || die "can't read PR #$pr of $repo"
+  if [[ $plan == review ]]; then
+    # The model's run gets no GitHub token: review-read drops it too, and here it never has one.
+    env -u GH_TOKEN -u GITHUB_TOKEN REVIEW_DIR="$R" REVIEW_MODEL="$model" REVIEW_CLAUDE="$exe" "$READ" review "$level" >&2 \
+      || die "the review of PR #$pr did not finish"
+    [[ -s $R/report.txt ]] || die "the review of PR #$pr left no report"
+  fi
+  # The row is built beside its place and moved there whole, so a failure leaves no half a row.
+  stage=$(mktemp -d "$rows/.capture.XXXXXX")
+  cp "$R/input.json" "$stage/input.json"
+  cp "$R/raw.diff" "$stage/raw.diff"
+  [[ $plan != review ]] || cp "$R/report.txt" "$stage/report.txt"
+  [[ ! -f $R/push.diff ]] || cp "$R/push.diff" "$stage/push.diff"
+  printf '%s' "$plan" >"$stage/plan"
+  printf '%s\n' "$about" >"$stage/about"
+  mv "$stage" "$rows/$name"
+  stage=''
+  printf 'review-replay: captured %s from %s#%s at %s\n' "$name" "$repo" "$pr" "${head:0:7}"
+  exit 0
+fi
+
+(( ${#rest[@]} == 0 )) || die "usage: review-replay [--model <model>] [--table <file>] [--rows <dir>]"
+[[ -d $rows ]] || die "no rows folder at $rows"
+[[ -z $table || -d $(dirname "$table") ]] || die "the folder of $table does not exist"
+[[ -z $table || ! -e $table || -f $table ]] || die "$table is not a file"
+
+# Every row is checked before any is read or any call is made.
+names=()
+for path in "$rows"/*; do
+  [[ -e $path || -L $path ]] || continue
+  n=${path##*/}
+  name_ok "$n" || die "a row's name is lowercase letters, digits and dashes: $n"
+  [[ ! -L $path && -d $path ]] || die "the row $n is not a folder of its own"
+  [[ -z $(find "$path" -type l | head -n 1) ]] || die "the row $n holds a symlink"
+  for f in input.json raw.diff plan about; do
+    [[ -f $path/$f ]] || die "the row $n has no $f"
+  done
+  case $(cat "$path/plan") in
+    review) [[ -s $path/report.txt ]] || die "the row $n is a review and has no report.txt" ;;
+    settle) ;;
+    *) die "the row $n has a plan that is neither review nor settle" ;;
+  esac
+  jq -e '(.head | type) == "string" and (.head | test("^[0-9a-f]+$"))' "$path/input.json" >/dev/null 2>&1 \
+    || die "the row $n has an input.json with no head commit"
+  names+=("$n")
+done
+(( ${#names[@]} > 0 )) || die "no rows in $rows"
+
+# A saved table is written again from the rows folder, so anything else in it would be lost, his
+# answers included. Every line must be the first line, the table's head or a row of the folder, once.
+if [[ -n $table && -f $table ]]; then
+  problem=$(printf '%s\n' "${names[@]}" | awk '
+    function trim(x) { gsub(/^[ \t]+|[ \t]+$/, "", x); return x }
+    NR == FNR { folder[$0] = 1; next }
+    { line = $0; sub(/[ \t\r]+$/, "", line) }
+    line == "" || (FNR == 1 && line ~ /^Replay of the review/) || line ~ /^\|[ |-]+$/ { next }
+    {
+      n = split(line, c, "|"); if (line ~ /\|$/) n--
+      name = trim(c[2])
+      if (name == "row" && trim(c[3]) == "plan") next
+      if (line !~ /^\|/ || n < 7) { print "line " FNR " is not a row I can read"; exit }
+      if (!(name in folder)) { print "it has a row " name ", and the rows folder does not"; exit }
+      if (seen[name]++) { print "it lists the row " name " twice"; exit }
+    }' - "$table") || die "can't read $table"
+  [[ -z $problem ]] || die "$table is left as it was: $problem"
+fi
+
+version=$("$exe" --version </dev/null 2>/dev/null | head -n 1 | cell | cut -c1-40) || version=unknown
+
+# saved_of <row>: two lines about a saved row, its three answer cells joined by tabs and the owner's
+# column, which is everything after the sixth cell. A row may end with or without its closing pipe.
+saved_of() {
+  [[ -n $table && -f $table ]] || return 0
+  awk -v want="$1" '
+    function trim(x) { gsub(/^[ \t]+|[ \t]+$/, "", x); return x }
+    {
+      line = $0; sub(/[ \t\r]+$/, "", line); sub(/\|$/, "", line)
+      n = split(line, c, "|")
+    }
+    n >= 7 && trim(c[2]) == want {
+      y = ""
+      for (i = 8; i <= n; i++) y = y (i > 8 ? "|" : "") c[i]
+      print trim(c[5]) "\t" trim(c[6]) "\t" trim(c[7]); print trim(y); exit
+    }' "$table"
+}
+
+: >"$tmp/rows.md"
+failed=0
+for n in "${names[@]}"; do
+  path=$rows/$n
+  plan=$(cat "$path/plan")
+  note=$(head -n 1 "$path/about" | cell)
+  work=$(mktemp -d /tmp/review-replay.XXXXXX)
+  R=$work/review
+  mkdir "$R" "$R/empty"
+  cp "$path/input.json" "$R/input.json"
+  cp "$path/raw.diff" "$R/raw.diff"
+  [[ $plan != review ]] || cp "$path/report.txt" "$R/report.txt"
+  [[ ! -f $path/push.diff ]] || cp "$path/push.diff" "$R/push.diff"
+  jq -r '.head' "$path/input.json" >"$R/head"
+  saved=$(saved_of "$n")
+  was=${saved%%$'\n'*}
+  yours=''; [[ $saved != *$'\n'* ]] || yours=${saved#*$'\n'}
+  # After a failed call the saved row holds the error, then the last answer when there was one.
+  case $was in
+    error:*'; last answer: '*) was=${was##*; last answer: } ;;
+    error:*) was='' ;;
+  esac
+  answered=1
+  if env -u GH_TOKEN -u GITHUB_TOKEN REVIEW_DIR="$R" REVIEW_MODEL="$model" REVIEW_CLAUDE="$exe" "$READ" shape "$plan" >"$tmp/shape.out" 2>"$tmp/shape.err" \
+     && jq -e 'type == "object" and (.findings | type) == "array"' "$R/list.json" >/dev/null 2>&1; then
+    settled=$(jq -r '[.findings[] | objects | select(.ref != "new") | "\(.ref) \(.state)"] | if length == 0 then "-" else join(", ") end' "$R/list.json" | cell)
+    new=$(jq -r '[.findings[] | objects | select(.ref == "new" and (.severity | IN("important", "nit", "pre-existing")))
+          | {s: .severity, m: ([(select(.from_push == true) | "from push"),
+              (.returns | strings | select(. != "") | "returns \(.)")] | join(", "))}] as $f
+      | [("important", "nit", "pre-existing") as $k | ($f | map(select(.s == $k and .m == "")) | length) as $c | select($c > 0) | "\($c) \($k)"]
+        + [$f[] | select(.m != "") | "1 \(.s) (\(.m))"]
+      | if length == 0 then "-" else join(", ") end' "$R/list.json" | cell)
+    followed=$(jq -r 'if (.rules_followed | type) == "boolean" then .rules_followed else "-" end' "$R/list.json" | cell)
+  else
+    failed=$((failed + 1)) answered=0
+    settled="error: $(tail -n 1 "$tmp/shape.err" | cell | cut -c1-100)"
+    new=- followed=-
+    if [[ -n $was ]]; then
+      IFS=$'\t' read -r last new followed <<<"$was"
+      settled="$settled; last answer: $last"
+    fi
+  fi
+  # His answer was about the answer the table showed. When the call now answers differently, the
+  # cell is kept and marked, so an old "agree" is not read as agreeing with the new answer. A failed
+  # call is no answer, so it marks nothing.
+  if (( answered )) && [[ -n $yours && $yours != 'answer changed; was: '* && -n $was \
+        && $was != "$settled"$'\t'"$new"$'\t'"$followed" ]]; then
+    yours="answer changed; was: $yours"
+  fi
+  printf '| %s | %s | %s | %s | %s | %s | %s |\n' "$n" "$plan" "$note" "$settled" "$new" "$followed" "$yours" >>"$tmp/rows.md"
+  rm -rf "$work"; work=''
+done
+
+{
+  printf 'Replay of the review'\''s second call: %s rows, model %s, CLI %s.\n\n' "${#names[@]}" "$model" "${version:-unknown}"
+  printf '| row | plan | about | settled | new | rules followed | yours |\n'
+  printf '| --- | --- | --- | --- | --- | --- | --- |\n'
+  cat "$tmp/rows.md"
+} >"$tmp/out.md"
+
+if [[ -z $table ]]; then
+  cat "$tmp/out.md"
+elif (( failed == ${#names[@]} )); then
+  die "every call failed, so $table is left as it was: $(tail -n 1 "$tmp/shape.err")"
+else
+  # Staged beside the file, so the move is a rename on one filesystem and never leaves half a table.
+  stage=$(mktemp "$table.XXXXXX")
+  cat "$tmp/out.md" >"$stage"
+  mv "$stage" "$table"
+  stage=''
+  printf 'review-replay: wrote %s rows to %s\n' "${#names[@]}" "$table"
+fi
+(( failed == 0 )) || die "$failed of ${#names[@]} calls failed"

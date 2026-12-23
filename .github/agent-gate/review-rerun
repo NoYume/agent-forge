@@ -23,7 +23,7 @@
 # It reruns the run the record names, and only a record on the head counts. A rerun reports its job
 # checks on the commit the run first ran for, so only that run can turn the head's required check
 # green. With no record of this PR on the head there is nothing to rerun: the next push starts a review.
-# A run that first ran for another commit is not rerun either.
+# A run that first ran for another commit is not rerun either, and neither is one GitHub names no commit for.
 #
 # A rerun that can't change the verdict is not made. A draft's review stays red under any sign-off.
 # A red review whose record already holds a sign-off found something after it, and only a new
@@ -217,7 +217,11 @@ while true; do
   [[ $(jq -r '.status | strings' "$tmp/run.json") != completed ]] || break
   still_waiting || exit 0
 done
-if [[ $(jq -r '.head_sha | strings' "$tmp/run.json") != "$head_sha" ]]; then
+run_sha=$(jq -r '.head_sha | strings' "$tmp/run.json")
+if [[ -z $run_sha ]]; then
+  echo "review-rerun: GitHub's answer for run $run names no commit, so nothing is rerun. Rerun the review by hand." >&2
+  exit 0
+elif [[ $run_sha != "$head_sha" ]]; then
   echo "review-rerun: $why, but run $run started for another commit, so nothing is rerun. Push, or reopen the PR, to start a review for this one." >&2
   exit 0
 fi

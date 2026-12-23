@@ -311,3 +311,23 @@ def valid_pattern: . as $p | try ("" | test($p) | true) catch false;
 def fingerprint:
   "\(.sha) \(.status)\(.mode | if type == "string" and . != "100644" then ":" + . else "" end) "
   + (.previous_path | if type == "string" and length > 0 then . else "-" end);
+
+# The second call's list, for review-read and review.jq. Whether an item with a listed finding's id
+# says the report made that finding again.
+def repeats: .state == "open" and (.repeated == true or (.line | type) == "number" or .from_push == true);
+# Whether an item of the list is a new finding though it carries an id, so that it isn't lost. It is
+# open, and one of these holds: its id is a fixed finding's or no finding's; or its file is not the
+# finding's, and the finding is closed or listed, or open with another item under its id in a file
+# other than this item's. A listed one needs no repeat: an item with no line in another file would
+# otherwise be lost. $findings are the record's, each with its id, state and path. $items is the list's
+# findings as they came.
+def new_despite_id($findings; $items):
+  def place: .path | if type == "string" then tidy else . end;
+  . as $item
+  | place as $here
+  | [$findings[] | select(.id == $item.ref)][0] as $old
+  | .ref != "new" and .state == "open"
+    and ($old == null or $old.state == "fixed"
+         or ($here != $old.path
+             and if $old.state == "open" then any($items | arrays | .[] | objects; .ref == $item.ref and place != $here)
+                 else true end));

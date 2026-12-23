@@ -11,7 +11,10 @@
 #   review-read result <the review step's outcome> <the shape step's outcome>
 #       Writes result.json, the object review.jq reads. The outcomes are GitHub's words for a step:
 #       success, failure, cancelled or skipped. Env: REVIEW_TOKEN_CHECK, the model token, to compare
-#       only. A list that holds it is left out, and the result's status is "refused".
+#       only. A list that holds it is left out, and the result's status is "refused". Each finding in
+#       the list says in "changed" whether the push changed its line: true, false, or null when that
+#       can't be told. "repeated" is true for a listed finding that the report gave a line for again.
+#       "compared" names the commit it was compared with, or is null.
 #
 # What is in $REVIEW_DIR:
 #   pr/             the one folder the model is given: tree/ (the head's files), base/ (the base
@@ -24,6 +27,14 @@
 #                   the review's settings, its hook and the CLI. They sit outside pr/, so nothing
 #                   the model can read or the PR can ship replaces them.
 #   input.json      the description, the record's findings and the replies in their threads
+#   last/, last.sha, push.diff
+#                   the files of the commit the last review read, that commit, and the diff from last/
+#                   to pr/tree/, where a binary file is named and not shown. It compares the files the
+#                   push changed: those the PR changes now or changed at that commit, without the ones
+#                   the two lists show alike. A renamed file counts under both its names. All three or
+#                   none: there are none on a first review, when the head is that commit, when it can't
+#                   be read, when the record doesn't list that commit's files, or when a file the push
+#                   changed can't be compared, because an archive leaves it out or its path is unsafe.
 #   head, rules.json, raw.diff, plan
 #                   the head that was read, the commit the rules come from, the diff alone, and the
 #                   plan the second call ran for
@@ -32,11 +43,12 @@
 #   review.timeout, shape.timeout          written when a step outlives its limit
 #   result.json
 #
-# prepare fetches both commits as archives through the API, so pr/ has no git objects, credentials or
-# submodules. It deletes every symlink and every folder named .claude: Claude Code loads skills and
-# settings from a folder it is given, and a skill in a PR once replaced the review. It runs from the
-# default branch's checkout, where origin/HEAD names the commit REVIEW.md is read from.
-# No text the PR controls is put on a command line. Its description and replies travel in files.
+# prepare fetches the commits as archives through the API, so no folder has git objects, credentials
+# or submodules. From each it deletes every symlink and every folder named .claude: Claude Code loads
+# skills and settings from a folder it is given, and a skill in a PR once replaced the review. It runs
+# from the default branch's checkout, where origin/HEAD names the commit REVIEW.md is read from.
+# No text the PR controls is put on a command line, except its files' paths, each with a folder in
+# front. Its description and replies travel in files.
 #
 # review runs from that checkout, with the tools Read, Grep, Glob and Bash, no allow rule, and the
 # hook that admits one Bash command. shape runs in an empty folder with the flags classify --args
@@ -186,18 +198,105 @@ case $cmd in
     base_sha=$(jq -er '.base.sha | select(type == "string" and test("^[0-9a-f]+$"))' "$R/pr.json") || die "PR #$pr has no base commit"
     base=$(jq -er '.base.ref | select(type == "string" and test("^[A-Za-z0-9._/-]+$"))' "$R/pr.json") || die "PR #$pr's base branch has a name I can't use"
 
-    # Each commit as an archive, unpacked with no owners and no modes taken from it.
-    fetch() { # fetch <folder> <sha>
-      api "$R/$1.tgz" "the archive of $2" "repos/$repo/tarball/$2"
-      tar -xzf "$R/$1.tgz" -C "$R/pr/$1" --strip-components 1 --no-same-owner --no-same-permissions 2>"$R/api.err" \
-        || die "can't unpack the archive of $2: $(head -n 1 "$R/api.err")"
-      rm -f "$R/$1.tgz"
-      find "$R/pr/$1" -type l -exec rm -f {} +
-      find "$R/pr/$1" -depth -type d -name .claude -exec rm -rf {} +
-      [[ -z $(find "$R/pr/$1" -type l -o -name .claude | head -n 1) ]] || die "a symlink or a .claude folder is left in $1/"
+    # Each commit as an archive, unpacked with no owners and no modes taken from it. get and
+    # last_commit are called before "||", where set -e and the ERR trap are off, so they check each
+    # command and return 1 with the reason in $why.
+    get() { # get <folder> <sha>
+      local into=$1 sha=$2 tgz left
+      tgz=$R/${into##*/}.tgz # outside pr/, the folder the model is given
+      gh api "repos/$repo/tarball/$sha" >"$tgz" 2>"$R/api.err" \
+        || { why="can't read the archive of $sha: $(head -n 1 "$R/api.err")"; return 1; }
+      tar -xzf "$tgz" -C "$into" --strip-components 1 --no-same-owner --no-same-permissions 2>"$R/api.err" \
+        || { why="can't unpack the archive of $sha: $(head -n 1 "$R/api.err")"; return 1; }
+      rm -f "$tgz" || { why="can't remove the archive of $sha"; return 1; }
+      why="a symlink or a .claude folder is left in ${into##*/}/"
+      find "$into" -type l -exec rm -f {} + || return 1
+      find "$into" -depth -type d -name .claude -exec rm -rf {} + || return 1
+      left=$(find "$into" -type l -o -name .claude) || return 1
+      [[ -z $left ]] || return 1
     }
+    fetch() { get "$R/pr/$1" "$2" || die "$why"; } # fetch <tree|base> <sha>: one the run can't do without
     fetch tree "$head_sha"
     fetch base "$base_sha"
+
+    # The commit the last review read, so that a later step can tell what the author's last push
+    # changed. push.diff comes from diff, not git diff, which a .gitattributes from the PR can change.
+    # An archive leaves out a file that .gitattributes marks export-ignore, and get deletes symlinks
+    # and .claude folders. A push.diff without such a file would call it unchanged, or deleted, so a
+    # changed file that is not where its list says ends the comparison. So does a path that could leave
+    # the folder or holds a control character.
+    last_commit() { # last_commit <sha>
+      local line p a b la lb rc nul
+      mkdir "$R/last" || { why="can't make the folder last/"; return 1; }
+      get "$R/last" "$1" || return 1
+      # One line for each path the push changed: x when the two commits can't be compared, else whether
+      # last/ must have the file, whether pr/tree/ must, and the path. A fingerprint is "<sha> <status>
+      # <old name>". Each list says which files a commit has that the base doesn't, or lacks:
+      #   - A renamed file's old name counts as removed, unless the list already has that path.
+      #   - In a list: that commit has the file, unless the status is removed.
+      #   - In the record's list only: the head has the base's content, so it has the file unless the PR
+      #     had added, renamed or copied it.
+      #   - In the PR's list only: a removed file was in the last commit. Of any other, last/ need not
+      #     have it, and one it lacks is shown as added.
+      # A record with no list of files says nothing about that commit, so it can't be compared.
+      jq -r 'def status: split(" ")[1] | split(":")[0];
+             def with_old_names: . as $list
+               | ([$list[] | select(status == "renamed") | {key: (split(" ")[2:] | join(" ")), value: "- removed -"}] | from_entries) + $list;
+             if (.record.reviewed.files | type) != "object" then "x" else
+               (.record.reviewed.files | with_old_names) as $old | (.files | with_old_names) as $new
+               | ($old + $new) | keys[] | . as $p | select($old[$p] != $new[$p])
+               | if test("[\u0000-\u001f\u007f]") or (split("/") | length == 0 or any(. == "" or . == "." or . == "..")) then "x"
+                 else (if $old[$p] != null then ($old[$p] | status) != "removed"
+                       else ($new[$p] | status) == "removed" end) as $in_last
+                      | (if $new[$p] != null then ($new[$p] | status) != "removed"
+                         else $old[$p] | status | IN("added", "renamed", "copied") | not end) as $in_head
+                      | "\(if $in_last then 1 else 0 end)\(if $in_head then 1 else 0 end)\($p)" end
+             end' \
+        "$R/facts.json" >"$R/last.paths" || { why="can't read the PR's paths"; return 1; }
+      why="can't write push.diff"
+      : >"$R/push.diff" || return 1
+      while IFS= read -r line; do
+        p=${line:2} a=$R/last/${line:2} b=$R/pr/tree/${line:2} la=a/${line:2} lb=b/${line:2}
+        if [[ $line == x ]] || [[ $line == 1* && ! -f $a ]] || [[ $line == ?1* && ! -f $b ]]; then
+          why="a file the push changed can't be compared"
+          return 1
+        fi
+        [[ -f $a || -f $b ]] || continue
+        [[ -f $a ]] || { a=/dev/null la=/dev/null; }
+        [[ -f $b ]] || { b=/dev/null lb=/dev/null; }
+        rc=0
+        LC_ALL=C diff -a -u -L "$la" -L "$lb" "$a" "$b" >"$R/one.diff" 2>"$R/api.err" || rc=$?
+        (( rc < 2 )) || { why="can't compare a file with the head's: $(head -n 1 "$R/api.err")"; return 1; }
+        # The lists show the path differently, so it is written even when no line differs: a script that
+        # lost its executable bit is a change no other line shows, and an archive can rewrite line ends
+        # as .gitattributes says.
+        if (( rc == 0 )) && [[ $a != /dev/null && $b != /dev/null ]]; then
+          printf "No line differs. The file's line ends, mode or status changed.\n" >"$R/one.diff" || return 1
+        fi
+        # A diff that holds a NUL byte is a binary file's: one line stands for it, as in GitHub's diff,
+        # so that a changed image does not fill the second call's input.
+        LC_ALL=C tr -d '\000' <"$R/one.diff" >"$R/one.text" || return 1
+        nul=0
+        cmp -s "$R/one.text" "$R/one.diff" || nul=$?
+        (( nul < 2 )) || return 1
+        { printf 'diff --git a/%s b/%s\n' "$p" "$p" &&
+          if (( nul )); then printf 'Binary files %s and %s differ\n' "$la" "$lb"; else cat "$R/one.diff"; fi
+        } >>"$R/push.diff" || return 1
+      done <"$R/last.paths"
+      printf '%s' "$1" >"$R/last.sha" || { why="can't write last.sha"; return 1; }
+    }
+    # As JSON, so that a value that isn't a plain commit id can't pass for one.
+    last=$(jq -c '.record.reviewed.head?' "$R/facts.json")
+    if [[ $last =~ ^\"([0-9a-f]+)\"$ ]]; then
+      last=${BASH_REMATCH[1]}
+      if [[ $last != "$head_sha" ]] && ! last_commit "$last"; then
+        rm -rf "$R/last" "$R/last.sha" "$R/push.diff" "$R/last.tgz"
+        echo "review-read: can't read the last reviewed commit $last: $why" >&2
+      fi
+    elif [[ $last != null ]]; then
+      echo "review-read: can't read the last reviewed commit: the record's reviewed.head is not a commit id" >&2
+    fi
+    rm -f "$R/last.paths" "$R/one.diff" "$R/one.text"
 
     # The diff file: the folder line, the description, then the diff as GitHub gives it.
     api "$R/raw.diff" "the diff of PR #$pr" "repos/$repo/pulls/$pr" -H 'Accept: application/vnd.github.diff'
@@ -298,10 +397,12 @@ case $cmd in
     else
       report=/dev/null
     fi
+    push=/dev/null compared=no
+    [[ ! -f $R/push.diff ]] || push=$R/push.diff compared=yes
     { cat "$dir/review-shape-prompt.md"
       echo
       jq -r -n -L "$dir" --slurpfile input "$R/input.json" --rawfile report "$report" --rawfile diff "$R/raw.diff" \
-        --arg plan "$plan" -f "$dir/review-shape-input.jq"; } >"$R/prompt.txt" || die "can't build the second call's prompt"
+        --rawfile push "$push" --arg compared "$compared" --arg plan "$plan" -f "$dir/review-shape-input.jq"; } >"$R/prompt.txt" || die "can't build the second call's prompt"
     # The flags are the ones classify --args prints, so the gate's classifier and this call ask the
     # same way: one tool that carries the answer, no MCP tools, project settings only.
     line=$("$dir/classify" --args "$model" "$dir/review-shape-schema.json") || die "can't build the second call's flags"
@@ -359,20 +460,54 @@ case $cmd in
       echo "review-read: the list held the model token, so the result leaves the list out" >&2
     fi
 
-    # A new finding's line must be a line of its file as the PR leaves it. The reviewer sometimes
-    # gives the line of the diff file it read (pr/pr.diff) instead. Such a line becomes the source
-    # line it shows, when it is an added or unchanged line in the diff of the finding's own file.
-    # Any other line the file does not have becomes null, and the finding is then posted on its
-    # file. A path is looked up inside pr/tree only: one that is absolute, has an empty, "." or ".."
-    # part or a control character, or meets a symlink on the way, gets no line. An open finding
-    # keeps the record's line, so the list's is left alone.
+    # The last reviewed commit, or null. Only a prepare that read all of it writes last.sha.
+    compared=null
+    [[ ! -s $R/last.sha ]] || compared=$(jq -Rs '.' "$R/last.sha")
+
+    # The line of a new finding, also one that carries an id, or of a listed one the report repeats,
+    # must be a line of its file as the PR leaves it. The reviewer sometimes gives the line of the diff
+    # file it read (pr/pr.diff) instead. So a line has up to two readings: the number as given, when
+    # the file has it, and the source line the diff file shows at that number, when it is an added or
+    # unchanged line in the diff of the finding's own file. With two that differ, the line that shares
+    # more words with the finding's text wins, and a tie takes the diff file's. With no reading the
+    # line becomes null, and the finding is then posted on its file. A path is looked up inside pr/tree
+    # only: one that is absolute, has an empty, "." or ".." part or a control character, or meets a
+    # symlink on the way, gets no line. An open finding keeps the record's line, so the list's is left
+    # alone.
+    #
+    # Every item of the list then gets two facts of the script's own, whatever it held. "repeated" is
+    # true when its ref is a listed finding's and its line was a number before the choice above.
+    # "changed" says whether the push changed its line. It is null for an item that is not judged
+    # above, or has no line. For the others:
+    #   1. When no last reviewed commit was read (there is no last.sha), or the path fails the checks
+    #      above, it is null.
+    #   2. A file that last/ doesn't have is changed: true.
+    #   3. A line in a changed range of diff's from last/'s file to pr/tree's is true, any other
+    #      false. The range of an addition or an edit takes one more line on each side, since either
+    #      can break the line beside it, and a deletion's is the lines on both sides of it. When diff
+    #      fails, it is null.
+    #   4. With two readings whose counts of shared words are less than 2 apart, and only one of
+    #      them changed, it is null.
+    #   5. When the number the report gave is a removed line of the finding's own file in the diff
+    #      file, it is null, whatever the other rules say. The finding is then likely about the removed
+    #      line, and the number is only by chance a line of the file. The line is chosen as above.
+    #   6. When git writes the path in quotes in a diff, for a byte outside printable ASCII, a double
+    #      quote or a backslash, it is null. The diff file's lines of that file are not read, so rule 5
+    #      can't be judged.
+
     if [[ $status == ok ]]; then
+      # The items whose lines are judged are the new ones, those with a listed finding's id, and those
+      # that are new findings to the rules though they carry an id.
+      judged='include "common";
+        def listed_id: .ref as $r | any($input[0].findings[]; .state == "listed" and .id == $r);
+        def judged: .ref == "new" or listed_id or new_despite_id($input[0].findings; $list[0].findings);'
       # The index and path of each finding to check, one per line.
-      jq -r '.findings | arrays | to_entries[] | select(.value | type == "object" and .ref == "new" and (.line | type) == "number")
+      jq -r -L "$dir" --slurpfile input "$R/input.json" --slurpfile list "$R/list.json" "$judged"'
+             .findings | arrays | to_entries[] | select(.value | type == "object" and judged and (.line | type) == "number")
              | select(.value.path | type == "string" and (test("[\u0000-\u001f\u007f]") | not)
                       and (split("/") | length > 0 and all(. != "" and . != "." and . != "..")))
              | "\(.key)\t\(.value.path)"' "$R/list.json" >"$R/paths.tsv" || die "can't read the findings' paths"
-      # The index and the number of lines its file has, for each path that is a regular file.
+      # The index, the number of lines and the file, for each path that is a regular file.
       : >"$R/counts.tsv"
       while IFS=$'\t' read -r i p; do
         f=$R/pr/tree
@@ -382,11 +517,11 @@ case $cmd in
           [[ ! -L $f ]] || continue 2
         done
         [[ -f $f ]] || continue
-        printf '%s\t%s\n' "$i" "$(LC_ALL=C awk 'END { print NR }' <"$f")" >>"$R/counts.tsv"
+        printf '%s\t%s\t%s\n' "$i" "$(LC_ALL=C awk 'END { print NR }' <"$f")" "$f" >>"$R/counts.tsv"
       done <"$R/paths.tsv"
-      # The diff file's added and unchanged lines: the line of the diff file, the source line it
-      # shows and the file. A hunk's header says how many lines it has, so a line inside one is
-      # never read as a header, whatever it looks like. A path git put in quotes is left out.
+      # The diff file's lines of each file: the line of the diff file, the source line it shows, or 0
+      # for a removed line, and the file. A hunk's header says how many lines it has, so a line inside
+      # one is never read as a header, whatever it looks like. A path git put in quotes is left out.
       : >"$R/diff-lines.tsv"
       if [[ -s $R/counts.tsv && -f $R/pr/pr.diff ]]; then
         LC_ALL=C awk '
@@ -394,7 +529,7 @@ case $cmd in
           old > 0 || new > 0 {
             c = substr($0, 1, 1)
             if (c == "+") { if (path != "") print NR, line, path; line++; new--; next }
-            if (c == "-") { old--; next }
+            if (c == "-") { if (path != "") print NR, 0, path; old--; next }
             if (c == "\\") next
             if (c == " " || $0 == "") { if (path != "") print NR, line, path; line++; new--; old--; next }
             old = 0; new = 0
@@ -411,51 +546,167 @@ case $cmd in
             new = 1; k = split(substr(f[3], 2), t, ","); line = t[1] + 0; if (k == 2) new = t[2] + 0
           }' <"$R/pr/pr.diff" >"$R/diff-lines.tsv" || die "can't read the diff file's lines"
       fi
-      jq --rawfile counts "$R/counts.tsv" --rawfile shown "$R/diff-lines.tsv" '
+      # Each judged finding's index, its two readings (0 for one it lacks) and its file.
+      jq -r -L "$dir" --rawfile counts "$R/counts.tsv" --rawfile shown "$R/diff-lines.tsv" --slurpfile input "$R/input.json" --slurpfile list "$R/list.json" "$judged"'
         def rows: split("\n") | map(select(length > 0) | split("\t"));
-        ($counts | rows | map({key: .[0], value: (.[1] | tonumber)}) | from_entries) as $count
+        ($counts | rows | map({key: .[0], value: {n: (.[1] | tonumber), file: .[2]}}) | from_entries) as $count
         | ($shown | rows | map({key: .[0], value: {line: (.[1] | tonumber), path: .[2]}}) | from_entries) as $at
+        | .findings | arrays | to_entries[] | (.key | tostring) as $i | .value
+        | select(type == "object" and judged and (.line | type) == "number")
+        | (.line | floor) as $l | ($count[$i].n // 0) as $n | .path as $p | $at[$l | tostring] as $d
+        | (if $l >= 1 and $l <= $n then $l else 0 end) as $given
+        | (if $d != null and $d.path == $p and $d.line <= $n then $d.line else 0 end) as $diff
+        | [$i, $given, $diff, ($count[$i].file // "-")] | join("\t")' \
+        "$R/list.json" >"$R/readings.tsv" || die "can't read the findings' lines"
+      # Where the two readings differ: three lines of line-texts, the index, then the text of the line
+      # as given and of the diff file's. A line's text holds no line break. Each is cut to 4,000
+      # bytes, and every byte outside printable ASCII becomes a space: jq can read a broken character
+      # together with the line break after it. No word holds such a byte, so no count changes.
+      : >"$R/line-texts"
+      while IFS=$'\t' read -r i a b f; do
+        (( a && b && a != b )) || continue
+        LC_ALL=C awk -v i="$i" -v a="$a" -v b="$b" '
+          NR == a { x = substr($0, 1, 4000) }
+          NR == b { y = substr($0, 1, 4000) }
+          END { gsub(/[^ -~]/, " ", x); gsub(/[^ -~]/, " ", y); print i; print x; print y }' <"$f" >>"$R/line-texts" || die "can't read a finding's lines"
+      done <"$R/readings.tsv"
+      # Whether the push changed each reading's line: the index, then true or false for the line as
+      # given and for the diff file's. A finding with no row can't be told. diff's command lines, such
+      # as 3,5c3,6, 7a8,9 and 4d3, are the only ones that start with a digit. A reading of 0 is none,
+      # though a range at line 1 can start at 0.
+      : >"$R/changed.tsv"
+      if [[ $compared != null ]]; then
+        while IFS=$'\t' read -r i a b f; do
+          (( a || b )) || continue
+          old=$R/last/${f#"$R/pr/tree/"}
+          if [[ ! -f $old ]]; then
+            printf '%s\ttrue\ttrue\n' "$i" >>"$R/changed.tsv"
+            continue
+          fi
+          rc=0
+          LC_ALL=C diff -a "$old" "$f" >"$R/one.diff" || rc=$?
+          (( rc < 2 )) || continue
+          LC_ALL=C awk -v i="$i" -v a="$a" -v b="$b" '
+            /^[0-9]/ {
+              split($0, side, /[acd]/); n = split(side[2], r, ",")
+              from = r[1] + 0; to = r[n] + 0
+              if ($0 ~ /[ac]/) { from--; to++ }
+              if ($0 ~ /d/) to = from + 1
+              if (a > 0 && a >= from && a <= to) x = 1
+              if (b > 0 && b >= from && b <= to) y = 1
+            }
+            END { print i "\t" (x ? "true" : "false") "\t" (y ? "true" : "false") }' <"$R/one.diff" >>"$R/changed.tsv" || die "can't read a finding's changes"
+        done <"$R/readings.tsv"
+      fi
+      jq -L "$dir" --rawfile readings "$R/readings.tsv" --rawfile texts "$R/line-texts" --rawfile changed "$R/changed.tsv" \
+        --rawfile shown "$R/diff-lines.tsv" \
+        --slurpfile input "$R/input.json" --slurpfile list "$R/list.json" "$judged"'
+        def words: ascii_downcase | [scan("[a-z0-9_./-]+") | gsub("^[._/-]+|[._/-]+$"; "") | select(length >= 4)] | unique;
+        def shared($a; $b): ($a - ($a - $b)) | length;
+        ($readings | split("\n") | map(select(length > 0) | split("\t")
+           | {key: .[0], value: {given: (.[1] | tonumber), diff: (.[2] | tonumber)}}) | from_entries) as $read
+        | ($texts | split("\n")) as $t
+        | ([range(0; ($t | length) - 2; 3) | {key: $t[.], value: {given: $t[. + 1], diff: $t[. + 2]}}] | from_entries) as $text
+        | ($changed | split("\n") | map(select(length > 0) | split("\t")
+           | {key: .[0], value: {given: (.[1] | fromjson), diff: (.[2] | fromjson)}}) | from_entries) as $pushed
+        # The removed lines: the file of each, by its line in the diff file.
+        | ($shown | split("\n") | map(select(length > 0) | split("\t") | select(.[1] == "0")
+           | {key: .[0], value: .[2]}) | from_entries) as $removed
         | if (.findings | type) == "array" then
-            .findings |= (to_entries | map(.key as $i | .value
-              | if type == "object" and .ref == "new" and (.line | type) == "number" then
-                  (.line | floor) as $l | ($count[$i | tostring] // 0) as $n | .path as $p | $at[$l | tostring] as $d
-                  | .line = (if $l >= 1 and $l <= $n then $l
-                             elif $d != null and $d.path == $p and $d.line <= $n then $d.line
+            .findings |= (to_entries | map((.key | tostring) as $i | .value
+              | if type != "object" then . else
+                .repeated = ((.line | type) == "number" and listed_id)
+                | if judged and (.line | type) == "number" then
+                  $read[$i] as $r | $text[$i] as $line | $pushed[$i] as $p
+                  # Whether the number as given is a removed line of the file of the finding.
+                  | ($removed[.line | floor | tostring] as $file | $file != null and $file == .path) as $cut
+                  # Whether git writes the path in quotes in a diff.
+                  | (.path | type == "string" and test("[^ -~]|[\"\\\\]")) as $quoted
+                  # The words the finding shares with each of two readings.
+                  | (if $line == null then null else
+                       (((.text | strings) // "") | words) as $said
+                       | {given: shared($said; $line.given | words), diff: shared($said; $line.diff | words)}
+                     end) as $shared
+                  | .line = (if $shared != null then (if $shared.given > $shared.diff then $r.given else $r.diff end)
+                             elif $r.given > 0 then $r.given
+                             elif $r.diff > 0 then $r.diff
                              else null end)
-                else . end))
+                  | .changed = (if $cut or $quoted or .line == null or $p == null then null
+                                elif $shared != null and $p.given != $p.diff and (($shared.given - $shared.diff) | fabs) < 2 then null
+                                elif .line == $r.given then $p.given
+                                else $p.diff end)
+                else .changed = null end
+                end))
           else . end' "$R/list.json" >"$R/list.lines.json" || die "can't check the findings' lines"
       mv "$R/list.lines.json" "$R/list.json"
-      rm -f "$R/paths.tsv" "$R/counts.tsv" "$R/diff-lines.tsv"
+      rm -f "$R/paths.tsv" "$R/counts.tsv" "$R/diff-lines.tsv" "$R/readings.tsv" "$R/line-texts" "$R/changed.tsv" "$R/one.diff"
     fi
 
-    # The review followed REVIEW.md when four things hold: the commit has one, the last session's log
+    # The review followed REVIEW.md when five things hold: the commit has one, the last session's log
     # shows the read of it at that commit with a result that is not an error, the report names the
-    # file beside the commit on one line, and the second call's list says the report followed it
-    # (rules_followed is true). The second call judges the report's wording, because a pattern can't:
-    # /code-review words the sentence itself, and it also writes sentences such as "Folder REVIEW.md
-    # files were not read", which are not about the default branch's file. A list with no
-    # rules_followed, or with anything but true, does not pass.
+    # file beside the commit on one line, the second call's list says the report followed it
+    # (rules_followed is true), and no part of the report names the file and the commit and says no
+    # without opening by saying the rules were followed. The second call judges the report's
+    # wording, because a pattern can't: /code-review words the sentence itself. A list with no
+    # rules_followed, or with anything but true, does not pass. That answer is a model's and can be
+    # wrong, so the fifth check catches the plain cases. It takes the lines that name both and cuts
+    # them where a sentence ends and before a mention of folder files. A part that opens by saying
+    # the rules were followed is taken at its word: what its "no" is about is often something else,
+    # such as a file that was not read, and patterns that tried to tell failed good reports. The
+    # opening counts only when it is about the file at that commit, so one that affirms the PR's
+    # copy or other rules does not. "Followed REVIEW.md ...", a passive opening ("REVIEW.md at
+    # <commit> was followed" or "REVIEW.md was followed at <commit>") and one after a short label
+    # ("Rules: followed ...") all count. So "Followed ..., except that it was not followed for the
+    # docs" is left to the second call. The check must print false, so a jq that fails does not
+    # pass. When one fails on a commit that has a REVIEW.md, this step's log names the first that
+    # did, and quotes nothing.
     report_ok=false
-    if [[ $status == ok && $plan == review && -f $R/rules.json && -f $R/review.log ]]; then
+    if [[ $status == ok && $plan == review && -f $R/rules.json ]]; then
       sha=$(jq -r '.sha' "$R/rules.json")
-      if [[ $(jq -r '.has_rules' "$R/rules.json") == true && $sha =~ ^[0-9a-f]{12,}$ ]] \
-         && jq -e -s --arg c "git show $sha:REVIEW.md" "$last_session"'
+      if [[ $(jq -r '.has_rules' "$R/rules.json") == true && $sha =~ ^[0-9a-f]{12,}$ ]]; then
+        why=
+        if ! jq -e -s --arg c "git show $sha:REVIEW.md" "$last_session"'
               | [.[] | select(.type == "assistant") | .message.content | arrays | .[]
                  | select(.type == "tool_use" and .name == "Bash" and .input.command == $c) | .id] as $ids
               | any(.[] | select(.type == "user") | .message.content | arrays | .[];
                     .type == "tool_result" and (.tool_use_id as $t | any($ids[]; . == $t)) and .is_error != true)' \
-              "$R/review.log" >/dev/null 2>&1 \
-         && jq -e -n --rawfile r "$R/report.txt" --arg s "${sha:0:12}" \
-              'any($r | split("\n")[]; contains("REVIEW.md") and contains($s))' >/dev/null 2>&1 \
-         && jq -e '.rules_followed == true' "$R/list.json" >/dev/null 2>&1; then
-        report_ok=true
+              "$R/review.log" >/dev/null 2>&1; then
+          why='the log shows no successful read of REVIEW.md at its commit'
+        elif ! jq -e -n --rawfile r "$R/report.txt" --arg s "${sha:0:12}" \
+              'any($r | split("\n")[]; contains("REVIEW.md") and contains($s))' >/dev/null 2>&1; then
+          why='the report does not name REVIEW.md beside its commit'
+        elif ! jq -e '.rules_followed == true' "$R/list.json" >/dev/null 2>&1; then
+          why='the second call did not say that the rules were followed'
+        else
+          # A jq that fails is caught inside the substitution, where the script's error trap would fire.
+          said=$(jq -n --rawfile r "$R/report.txt" --arg s "${sha:0:12}" \
+              '# What may stand between the file and the commit or the verb: no "no", and no change of subject.
+              def gap: "(?: \\([^()]*\\))?(?:(?!\\b(?:not|never|cannot|because|since|as (?!of )|so|instead|rather|one|but|working|PR)\\b|n[\u0027\u2019]t)(?:[^,;\u2014]|,(?= (?:commit )?`?\($s))))*";
+              # A sentence that opens by saying the rules were followed is taken at its word.
+              def affirms:
+                test("^[^a-z]*(?:[a-z]+: )?(?:(?:i|we|it|this review|the review) )?(?:read and )?(?:followed|applied) (?:only )?(?:the )?(?:rules in )?`?REVIEW\\.md`?\(gap)\($s)|^[^a-z]*(?:the )?(?:rules in )?`?REVIEW\\.md`?\(gap)(?:\($s)\(gap) (?:was|were) (?:read and )?(?:followed|applied)\\b| (?:was|were) (?:read and )?(?:followed|applied) \\(?(?:(?:at|as of|commit) ){0,2}`?\($s))"; "i");
+              # "not read", "never followed", "could not be applied", "unread", "unable to open", "without following" and the like.
+              def says_no:
+                test("(?:\\b(?:not|never|cannot)|n[\u0027\u2019]t)(?: (?!the |an? )[a-z]+){0,2} (?:read|follow(?:ed)?|load(?:ed)?|open(?:ed)?|appl(?:y|ied)|used?|found|available)\\b|(?:\\b(?:not|never|cannot)|n[\u0027\u2019]t) find (?:the |an? )?(?:[a-z]+ ){0,2}`?REVIEW\\.md|\\bunread\\b|\\b(?:ignored|skipped) (?:the )?(?:rules in )?`?REVIEW\\.md|REVIEW\\.md[^,;]* (?:was|were) (?:ignored|skipped)\\b|\\b(?:unable|failed) to (?:read|follow|load|open|apply|use|find)\\b|\\bwithout (?:reading|following)\\b"; "i");
+              any($r | split("\n")[] | select(contains("REVIEW.md") and contains($s))
+                  | gsub("[*_]+"; "") | gsub("[ \t]{2,}|\t"; " ")
+                  # Cut at the end of a sentence, and before a mention of folder files.
+                  | splits("[.!?](?: |$)|(?:[,;:]| ?[(\u2013\u2014-]) ?(?=(?:[a-z]+ ){0,2}folder)"; "i");
+                  contains("REVIEW.md") and contains($s) and (affirms | not) and says_no)' 2>/dev/null || echo failed)
+          case $said in
+            false) report_ok=true ;;
+            true) why='a sentence of the report says that REVIEW.md was not read or followed' ;;
+            *) why="the check on the report's sentences could not run" ;;
+          esac
+        fi
+        [[ -z $why ]] || echo "review-read: the rules check failed: $why" >&2
       fi
     fi
 
     list=$R/list.json
     [[ $status == ok ]] || { echo null >"$R/no-list.json"; list=$R/no-list.json; }
-    jq -n --arg status "$status" --argjson head "$head_json" --argjson report_ok "$report_ok" --slurpfile list "$list" \
-      '{status: $status, read_head: $head, report_ok: $report_ok, list: $list[0]}' >"$R/result.json" || die "can't write the result"
+    jq -n --arg status "$status" --argjson head "$head_json" --argjson compared "$compared" --argjson report_ok "$report_ok" --slurpfile list "$list" \
+      '{status: $status, read_head: $head, compared: $compared, report_ok: $report_ok, list: $list[0]}' >"$R/result.json" || die "can't write the result"
     rm -f "$R/no-list.json" ;;
 
   *) die "usage: review-read prepare|review|shape|result ..." ;;

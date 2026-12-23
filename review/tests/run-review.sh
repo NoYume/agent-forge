@@ -9,10 +9,12 @@
 #   reply       a text: the PR's author answered in f1's thread, after everything the review has seen.
 #   f1, f2      an object merged into that finding. f2 also adds the finding, with its own thread.
 #   facts       merged over the facts, after the keys above.
-#   result      merged over the model step's result: a finished run with an empty list.
+#   result      merged over the model step's result: a finished run with an empty list, compared with
+#               h1, the commit the record names.
 #   list        the list's findings, each merged over a new Important finding in src/a.ts.
 #   list_repeat [n, item]: n findings like item, each with its own text.
 #   long_text   n: one new Important finding whose text is n characters.
+#   next_plan   the plan of a next run, on the record this one wrote and the same facts.
 # A value of "__absent__" anywhere deletes its key after the merge, to test a missing one.
 # want maps a jq expression to the value it must give on what review-rules printed. $facts[0] is the
 # facts the rules read.
@@ -53,10 +55,10 @@ build() {
       else . end
     | . * ($c.facts // {}) | absent' "$1" > "$tmp/facts.json"
   jq '
-    def item: {ref: "new", severity: "important", category: "other", path: "src/a.ts", line: 3, text: "A bug.", state: "open", reply: ""};
+    def item: {ref: "new", severity: "important", category: "other", path: "src/a.ts", line: 3, text: "A bug.", state: "open", reply: "", from_push: false};
     def absent: del(.. | select(. == "__absent__"));
     . as $c
-    | {status: "ok", read_head: "h2", report_ok: true, list: {findings: [], not_checked: ""}}
+    | {status: "ok", read_head: "h2", compared: "h1", report_ok: true, list: {findings: [], not_checked: ""}}
     | if $c.list then .list.findings = [$c.list[] | item * .] else . end
     | if $c.list_repeat then .list.findings = [range($c.list_repeat[0]) | item * $c.list_repeat[1] * {text: "Finding \(. + 1)."}] else . end
     | if $c.long_text then .list.findings = [item * {text: ("x" * $c.long_text)}] else . end
@@ -81,6 +83,12 @@ while IFS= read -r line; do
     got=$(jq -c --slurpfile facts "$tmp/facts.json" "$key" "$tmp/out.json" 2>&1) || true
     [[ $got == "$want" ]] || miss+=$'\n'"      $key: want $want, got ${got:0:300}"
   done < <(jq -r '.want | keys_unsorted[]' "$tmp/case.json")
+  want=$(jq -r '.next_plan // empty' "$tmp/case.json")
+  if [[ -n $want ]]; then
+    jq --slurpfile out "$tmp/out.json" '.record = $out[0].record' "$tmp/facts.json" > "$tmp/next.json"
+    got=$("$rules" plan "$tmp/next.json" 2>&1 | jq -r '.plan' 2>&1) || true
+    [[ $got == "$want" ]] || miss+=$'\n'"      next_plan: want $want, got ${got:0:300}"
+  fi
   [[ -z $miss ]] || bad "$name$miss"
 done < <(jq -c '.[]' "$here/review-cases.json")
 
@@ -110,24 +118,32 @@ n=$((n + 1))
 "$rules" plan /dev/stdin < "$tmp/good-facts.json" > "$tmp/out" 2>/dev/null && [[ $(jq -r .plan "$tmp/out") == review ]] ||
   bad "wrapper: facts piped through /dev/stdin gave no plan"
 
-# The summary fits in one comment whatever the record holds: 40 findings in every state, each with
-# the longest text and reasons the record can store.
+# The summary fits in one comment with every list at its limit and every text and reason as long as
+# the record can store. The record has 40 findings in every state, and then more open, held and listed
+# ones than the summary shows. A listed finding has no thread, so it has no reasons.
 n=$((n + 1))
 jq '
-  ["open", "fixed", "wrong", "intentional", "dismissed", "overridden"] as $states
+  ["open", "fixed", "wrong", "intentional", "dismissed", "overridden", "listed"] as $states
   | ("word " * 240) as $long
-  | .record = {v: 1, pr: 12, base: "dev", head: "h1", run: 70, verdict: "fail", cause: "open-findings", mode: "observe", level: "medium",
-      reviewed: {head: "h1", files: .files}, next_id: 41,
-      findings: [range(40) | {id: "f\(. + 1)", severity: "important", category: (if . % 3 == 0 then "security" else "other" end), path: ("src/" + ("d/" * 60) + "a.ts"),
-        line: 3, text: $long[:1000], state: $states[. % 6], rounds: (. % 4), comment: (5000 + .), seen: (5000 + .), held: (. % 2 == 0),
-        author_reason: $long[:500], reviewer_reason: $long[:500]}],
+  | def finding($i; $state; $held):
+      {id: "f\($i + 1)", severity: "important", category: (if $i % 3 == 0 then "security" else "other" end), path: ("src/" + ("d/" * 60) + "a.ts"),
+       line: 3, text: $long[:1000], state: $state, rounds: ($i % 4), comment: (5000 + $i), seen: (5000 + $i), held: $held,
+       author_reason: $long[:500], reviewer_reason: $long[:500]}
+      | if $state == "listed" then . * {late: true, comment: null, seen: 0, held: false, author_reason: "", reviewer_reason: ""} else . end;
+    .record = {v: 1, pr: 12, base: "dev", head: "h1", run: 70, verdict: "fail", cause: "open-findings", mode: "observe", level: "medium",
+      reviewed: {head: "h1", files: .files}, next_id: 106,
+      findings: ([range(40) | finding(.; $states[. % 7]; . % 2 == 0)]
+        + [range(40; 70) | finding(.; "open"; false)] + [range(70; 80) | finding(.; "open"; true)] + [range(80; 105) | finding(.; "listed"; false)]),
       notes: {nits: [range(5) | {path: "a", line: 1, text: $long[:1000]}], pre_existing: [range(5) | {path: "a", line: 1, text: $long[:1000]}],
-        not_checked: $long[:600], left_out: 7}, signoff: null}' "$tmp/good-facts.json" > "$tmp/facts.json"
+        not_checked: $long[:600], left_out: 7, late_left_out: 7, not_compared: true}, signoff: null}' "$tmp/good-facts.json" > "$tmp/facts.json"
 printf '{"status": "none", "read_head": "h2", "report_ok": true}\n' > "$tmp/result.json"
 if ! "$rules" outcome "$tmp/facts.json" "$tmp/result.json" > "$tmp/out.json" 2>"$tmp/err"; then
   bad "summary size: review-rules exited non-zero  $(head -n 1 "$tmp/err")"
-elif ! jq -e '.post.summary | startswith("<!-- agent-review -->\n") and length < 60000 and length > 2000' "$tmp/out.json" >/dev/null; then
-  bad "summary size: the summary of 40 findings is $(jq '.post.summary | length' "$tmp/out.json") characters, or doesn't start with the marker"
+elif ! jq -e 'def full($head; $max): test($head + "[^\n]*\n\n(- [^\n]*\n){\($max)}- and [0-9]+ more\n");
+      .post.summary | startswith("<!-- agent-review -->\n") and length < 60000 and length > 2000
+      and full("Open, each in its own thread:"; 30) and full("Waiting for the owner:"; 10) and full("Found late, not blocking"; 20)' \
+    "$tmp/out.json" >/dev/null; then
+  bad "summary size: the summary with every list full is $(jq '.post.summary | length' "$tmp/out.json") characters, or doesn't start with the marker, or a list isn't full"
 fi
 
 # review-gather, against a stub gh (review-cases/bin/gh over the gate tests' stub). It answers for PR 7 of
@@ -431,9 +447,25 @@ rrc "a folder name with a space stops it" "$c" 2
 c=$(rcase); rrun "$c" REVIEW_DIR= -- prepare o/r 7 abc123 "$bot"
 rrc "no folder stops it" "$c" 2
 
-# A record with an open finding, a closed one, and replies: what the second call settles.
-with_record() { # with_record <case>
-  record 7 | jq -c '.reviewed.files = {"src/app.ts": "b0 modified -"} | .next_id = 3 | .verdict = "fail" | .cause = "open-findings"
+# A record with an open finding, a closed one, and replies: what the second call settles. The record's
+# review read commit 1a57ed. Its src/app.ts differs from the head's, and so does its src/a.ts, which
+# the PR does not change. Only the head has src/new.ts and public/logo.png, and only 1a57ed has
+# src/old.png, which the PR no longer changes, and src/old.ts, which the PR renames to src/new.ts.
+with_record() { # with_record <case> [the record's reviewed head]
+  local h=$1/src/o-r-abc123 l=$1/src/o-r-1a57ed
+  mkdir -p "$h/public" "$l/src" "$l/.claude"
+  printf '%s\n' one 'two, pushed' > "$h/src/app.ts"
+  printf '%s\n' one 'two, reviewed' > "$l/src/app.ts"
+  echo 'export const b = 1' > "$h/src/new.ts"
+  echo 'export const a = 0' > "$l/src/a.ts"
+  echo 'export const b = 0' > "$l/src/old.ts"
+  printf 'a\0c\n' > "$h/public/logo.png"
+  printf 'a\0b\n' > "$l/src/old.png"
+  echo '{}' > "$l/.claude/settings.json"
+  ln -s /etc/hostname "$l/link"
+  tar -czf "$1/tarball.abc123" -C "$1/src" o-r-abc123
+  tar -czf "$1/tarball.1a57ed" -C "$1/src" o-r-1a57ed
+  record 7 | jq -c --arg last "${2:-1a57ed}" '.reviewed.head = $last | .reviewed.files = {"src/app.ts": "b0 modified -", "src/old.png": "a8 added -"} | .next_id = 3 | .verdict = "fail" | .cause = "open-findings"
     | .findings = [{id: "f1", severity: "important", category: "other", path: "src/app.ts", line: 3, text: "The loop skips the last item.", state: "open",
                     rounds: 1, comment: 4711, seen: 4800, held: false, author_reason: "It is intended.", reviewer_reason: "The caller needs every item."},
                    {id: "f2", severity: "important", category: "security", path: "src/new.ts", line: 9, text: "The token is logged.", state: "fixed",
@@ -452,6 +484,204 @@ rok "the input holds the findings and their replies" jq -e '
   and (.findings[0] | .state == "open" and .path == "src/app.ts" and .line == 3 and .rounds == 1 and .reviewer_reason == "The caller needs every item."
        and (.replies | map([.id, .new])) == [[4800, false], [4850, true]])
   and (.findings[1] | .state == "fixed" and .replies == [])' "$R/input.json"
+
+# The last reviewed commit, and what changed between it and the head. All three files or none.
+none_of_three() { [[ -f $R/head && ! -e $R/last && ! -e $R/last.sha && ! -e $R/push.diff && ! -e $R/last.tgz ]]; }
+tarballs() { grep -c '^GET repos/o/r/tarball/' "$c/log"; }
+rok "the last reviewed commit is fetched" test "$(cat "$R/last/src/app.ts" 2>/dev/null)" = $'one\ntwo, reviewed' -a "$(cat "$R/last.sha" 2>/dev/null)" = 1a57ed
+rok "it is cleaned like the head" test -d "$R/last/src" -a -z "$(find "$R/last" -type l -o -name .claude 2>/dev/null)"
+rok "the model is not given it" test "$(ls "$R/pr" | sort | tr '\n' ' ')" = 'base pr.diff tree '
+rok "the push's diff has the PR's files" test "$(grep -cxF -e 'diff --git a/src/app.ts b/src/app.ts' -e '--- a/src/app.ts' -e '+++ b/src/app.ts' \
+  -e '-two, reviewed' -e '+two, pushed' "$R/push.diff")" = 5
+rok "a file only one commit has is compared with /dev/null" test "$(grep -aE '^(diff|---|\+\+\+) ' "$R/push.diff" | tr '\n' '|')" = \
+  'diff --git a/public/logo.png b/public/logo.png|diff --git a/src/app.ts b/src/app.ts|--- a/src/app.ts|+++ b/src/app.ts|diff --git a/src/new.ts b/src/new.ts|--- /dev/null|+++ b/src/new.ts|diff --git a/src/old.png b/src/old.png|diff --git a/src/old.ts b/src/old.ts|--- a/src/old.ts|+++ /dev/null|'
+rok "a binary file that only the last commit has is named, not shown" grep -aqx 'Binary files a/src/old.png and /dev/null differ' "$R/push.diff"
+rok "a file the PR does not change is not in the push's diff" test -s "$R/push.diff" -a "$(grep -c 'src/a\.ts' "$R/push.diff")" = 0 \
+  -a "$(cat "$R/last/src/a.ts" 2>/dev/null)" != "$(cat "$R/pr/tree/src/a.ts")"
+
+c=$(rcase); echo '* -diff' > "$c/src/o-r-abc123/.gitattributes"; with_record "$c"; prep "$c"; R=$c/review
+rok "a .gitattributes from the PR hides nothing" grep -qx '+two, pushed' "$R/push.diff"
+
+# A binary file is named in one line, as GitHub's diff does it. Here public/logo.png changes, and only
+# the head has new.bin. latin.txt holds bytes that are not UTF-8 and no NUL, so it is text.
+c=$(rcase); h=$c/src/o-r-abc123 l=$c/src/o-r-1a57ed; mkdir -p "$l/public"
+printf 'a\0b\n' > "$l/public/logo.png"
+printf '\0new\n' > "$h/new.bin"
+printf 'caf\351\nold \377\n' > "$l/latin.txt"
+printf 'caf\351\nnew \376\n' > "$h/latin.txt"
+with_record "$c"
+jq '. + [(.[0] | .filename = ("new.bin", "latin.txt"))]' "$c/files.json" > "$c/files2.json" && mv "$c/files2.json" "$c/files.json"
+prep "$c"; R=$c/review
+# part <path>: that file's lines in push.diff, each ended by "|".
+part() { LC_ALL=C awk -v h="diff --git a/$1 b/$1" '/^diff --git / { on = ($0 == h) } on' "$R/push.diff" | LC_ALL=C tr '\n' '|'; }
+rok "a changed binary file is named in one line" test "$(part public/logo.png)" = \
+  'diff --git a/public/logo.png b/public/logo.png|Binary files a/public/logo.png and b/public/logo.png differ|'
+rok "a binary file that only the head has is named in one line" test "$(part new.bin)" = 'diff --git a/new.bin b/new.bin|Binary files /dev/null and b/new.bin differ|'
+rok "the push's diff holds no NUL byte" bash -c 'test -s "$1" && LC_ALL=C tr -d "\000" <"$1" | cmp -s - "$1"' _ "$R/push.diff"
+rok "a text file that is not UTF-8 is shown line by line" test "$(part latin.txt)" = \
+  $'diff --git a/latin.txt b/latin.txt|--- a/latin.txt|+++ b/latin.txt|@@ -1,2 +1,2 @@| caf\351|-old \377|+new \376|'
+
+# Paths come from the PR. The odd but usable one, an empty file, is compared.
+c=$(rcase); odd='-n a "b" $(c).ts'; : > "$c/src/o-r-abc123/$odd"; with_record "$c"
+jq --arg odd "$odd" '. + [(.[0] | .filename = $odd)]' "$c/files.json" > "$c/files2.json" && mv "$c/files2.json" "$c/files.json"
+prep "$c"; R=$c/review
+rok "a path with spaces, quotes and a leading dash is compared" grep -qxF -- "diff --git a/$odd b/$odd" "$R/push.diff"
+
+# When a file the push changed can't be found where the lists say it is, the two commits are not
+# compared: none of the three is made, and every new finding blocks.
+uncompared() { # uncompared <name>: the last prep made none of the three and said why
+  rrc "$1 stops nothing" "$c" 0
+  rok "$1 ends the comparison" none_of_three
+  rok "$1 is said" grep -q "^review-read: can't read the last reviewed commit 1a57ed: a file the push changed can't be compared$" "$c/err"
+}
+compared() { # compared <name>: the last prep made all three
+  rrc "$1 stops nothing" "$c" 0
+  rok "$1 keeps the comparison" test -d "$R/last" -a -f "$R/last.sha" -a -f "$R/push.diff"
+}
+# listed_as <path> <status> [<jq on the record>]: adds the path to the PR's files, then rewrites the record.
+listed_as() {
+  jq --arg p "$1" --arg st "$2" '. + [(.[0] | .filename = $p | .status = $st)]' "$c/files.json" > "$c/files2.json" && mv "$c/files2.json" "$c/files.json"
+  [[ -z ${3:-} ]] || rerecord "$c" "$3"
+}
+rerecord() { a_run 20 completed "$bot" 'review verdict' "$(jq -c "$2" "$1/rec.json")" | on_commit "$1" abc123; }
+# holds <folder of o-r-abc123 or o-r-1a57ed> <path> [text]: writes the file before with_record packs the archive.
+holds() { mkdir -p "$(dirname "$c/src/$1/$2")"; echo "${3:-x}" > "$c/src/$1/$2"; }
+gone='.reviewed.files["src/gone.ts"] = "a1 modified -"'
+c=$(rcase); with_record "$c"; listed_as src/gone.ts modified "$gone"; prep "$c"; R=$c/review
+uncompared "a changed file that neither archive has"
+c=$(rcase); holds o-r-1a57ed src/gone.ts; with_record "$c"; listed_as src/gone.ts modified "$gone"; prep "$c"; R=$c/review
+uncompared "a changed file the head's archive leaves out"
+c=$(rcase); holds o-r-abc123 src/gone.ts; with_record "$c"; listed_as src/gone.ts modified "$gone"; prep "$c"; R=$c/review
+uncompared "a changed file the last commit's archive leaves out"
+# A submodule is an empty folder in an archive.
+c=$(rcase); mkdir -p "$c/src/o-r-abc123/vendor/m" "$c/src/o-r-1a57ed/vendor/m"; with_record "$c"
+listed_as vendor/m modified '.reviewed.files["vendor/m"] = "a1 added:160000 -"'; prep "$c"; R=$c/review
+uncompared "a changed submodule"
+c=$(rcase); with_record "$c"; listed_as src/gone.ts modified '.reviewed.files["src/gone.ts"] = "b1 modified -"'; prep "$c"; R=$c/review
+compared "an unchanged file that the archives leave out"
+rok "an unchanged file is not in the push's diff" test "$(grep -a -c 'gone\.ts' "$R/push.diff")" = 0
+c=$(rcase); holds o-r-1a57ed src/gone.ts; with_record "$c"; listed_as src/gone.ts removed "$gone"; prep "$c"; R=$c/review
+compared "a file the push removed"
+rok "a file the push removed is shown as deleted" grep -aqx '+++ /dev/null' "$R/push.diff"
+c=$(rcase); holds o-r-abc123 src/gone.ts; with_record "$c"; listed_as src/gone.ts modified '.reviewed.files["src/gone.ts"] = "a1 removed -"'; prep "$c"; R=$c/review
+compared "a file the push brought back"
+
+# A file the push took back to the base's content, or deleted, is no longer one of the PR's files. The
+# record's files still name it.
+# back <status> [old name]: the record's review had src/back.ts in the PR's files with that status.
+# The PR no longer does.
+back() { rerecord "$c" ".reviewed.files[\"src/back.ts\"] = \"a1 $1 ${2:--}\""; }
+# The PR had added the file, so the base has none, and a head without it has really lost it. A file the
+# PR had renamed or copied came from src/was.ts, which the head has as the base does.
+for st in added renamed copied; do
+  c=$(rcase); holds o-r-1a57ed src/back.ts reviewed; from=-
+  [[ $st == added ]] || { from=src/was.ts; holds o-r-abc123 src/was.ts was; }
+  [[ $st != copied ]] || holds o-r-1a57ed src/was.ts was
+  with_record "$c"; back "$st" "$from"; prep "$c"; R=$c/review
+  rok "a file the PR had $st and the push deleted is in the push's diff" test "$(part src/back.ts)" = \
+    'diff --git a/src/back.ts b/src/back.ts|--- a/src/back.ts|+++ /dev/null|@@ -1 +0,0 @@|-reviewed|'
+done
+c=$(rcase); holds o-r-1a57ed src/back.ts reviewed; holds o-r-abc123 src/back.ts base; with_record "$c"; back added; prep "$c"; R=$c/review
+rok "a file the push took back is in the push's diff" test "$(part src/back.ts)" = \
+  'diff --git a/src/back.ts b/src/back.ts|--- a/src/back.ts|+++ b/src/back.ts|@@ -1 +1 @@|-reviewed|+base|'
+# With any other status the base has the file. The push gave it back that content, so the head has it,
+# and one that is not there was left out of the archive.
+for st in modified modified:100755 changed; do
+  c=$(rcase); holds o-r-1a57ed src/back.ts reviewed; with_record "$c"; back "$st"; prep "$c"; R=$c/review
+  uncompared "a restored file, $st before, that the head's archive leaves out"
+done
+c=$(rcase); with_record "$c"; back removed; prep "$c"; R=$c/review
+uncompared "a restored file, removed before, that neither archive has"
+c=$(rcase); with_record "$c"; rerecord "$c" 'del(.reviewed.files)'; prep "$c"; R=$c/review
+uncompared "a record with no list of files"
+
+# A file the push deletes, which the PR had not touched before, is in the PR's files alone.
+c=$(rcase); holds o-r-1a57ed src/gone.ts; with_record "$c"; listed_as src/gone.ts removed; prep "$c"; R=$c/review
+rok "a file the push deleted is shown" test "$(part src/gone.ts)" = 'diff --git a/src/gone.ts b/src/gone.ts|--- a/src/gone.ts|+++ /dev/null|@@ -1 +0,0 @@|-x|'
+c=$(rcase); with_record "$c"; listed_as src/gone.ts removed; prep "$c"; R=$c/review
+uncompared "a deleted file that the last commit's archive leaves out"
+
+# A rename counts as two paths. renamed_as <new name> <old name> adds one to the PR's files.
+renamed_as() {
+  jq --arg p "$1" --arg o "$2" '. + [(.[0] | .filename = $p | .status = "renamed" | .previous_filename = $o)]' "$c/files.json" > "$c/files2.json" &&
+    mv "$c/files2.json" "$c/files.json"
+}
+deleted() { printf 'diff --git a/%s b/%s|--- a/%s|+++ /dev/null|@@ -1 +0,0 @@|-%s|' "$1" "$1" "$1" "$2"; }
+added() { printf 'diff --git a/%s b/%s|--- /dev/null|+++ b/%s|@@ -0,0 +1 @@|+%s|' "$1" "$1" "$1" "$2"; }
+# The old name holds spaces.
+was='src/a  old name.ts'
+for before in '' modified; do
+  c=$(rcase); holds o-r-1a57ed "$was" first; holds o-r-abc123 src/b-new.ts second; with_record "$c"; renamed_as src/b-new.ts "$was"
+  [[ -z $before ]] || rerecord "$c" ".reviewed.files[\"$was\"] = \"a1 $before -\""
+  prep "$c"; R=$c/review
+  rok "a file the push renamed${before:+, $before before,} is shown as deleted under its old name" test "$(part "$was")" = "$(deleted "$was" first)"
+  rok "a file the push renamed${before:+, $before before,} is shown as added under its new name" test "$(part src/b-new.ts)" = "$(added src/b-new.ts second)"
+done
+c=$(rcase); holds o-r-abc123 src/b-new.ts second; with_record "$c"; renamed_as src/b-new.ts "$was"; prep "$c"; R=$c/review
+uncompared "a renamed file whose old name the last commit's archive leaves out"
+undone() { rerecord "$c" ".reviewed.files[\"src/b-new.ts\"] = \"a1 renamed $was\""; }
+c=$(rcase); holds o-r-1a57ed src/b-new.ts second; holds o-r-abc123 "$was" first; with_record "$c"; undone; prep "$c"; R=$c/review
+rok "a rename the push undid shows the old name coming back" test "$(part "$was")" = "$(added "$was" first)"
+rok "a rename the push undid shows the new name going" test "$(part src/b-new.ts)" = "$(deleted src/b-new.ts second)"
+c=$(rcase); holds o-r-1a57ed src/b-new.ts second; with_record "$c"; undone; prep "$c"; R=$c/review
+uncompared "an undone rename whose old name the head's archive leaves out"
+c=$(rcase); with_record "$c"; renamed_as src/b-new.ts "$was"; rerecord "$c" ".reviewed.files[\"src/b-new.ts\"] = \"b1 renamed $was\""; prep "$c"; R=$c/review
+compared "a rename that both lists have"
+rok "a rename that both lists have is not shown" test "$(grep -a -c -e 'b-new' -e 'old name' "$R/push.diff")" = 0
+
+# No line differs in the archives and the fingerprints do.
+c=$(rcase); holds o-r-1a57ed src/run.sh; holds o-r-abc123 src/run.sh; with_record "$c"
+listed_as src/run.sh modified '.reviewed.files["src/run.sh"] = "b1 modified:100755 -"'; prep "$c"; R=$c/review
+rok "a mode change is said" test "$(part src/run.sh)" = "diff --git a/src/run.sh b/src/run.sh|No line differs. The file's line ends, mode or status changed.|"
+
+# A path that could leave the folder, or holds a control character, ends the comparison. Each is listed
+# as removed, so that nothing but the path's form ends it.
+for bad_path in src/./app.ts src//app.ts /src/app.ts ../facts.json $'src/app.ts\nsrc/new.ts' $'src/\tapp.ts'; do
+  c=$(rcase); with_record "$c"; listed_as "$bad_path" removed; prep "$c"; R=$c/review
+  uncompared "the unusable path $(printf '%q' "$bad_path")"
+done
+
+# The archives are saved beside the folder the model is given, and one that stays is a failure.
+# stays <folder name>: a case whose rm can't remove that archive.
+stays() {
+  c=$(rcase); with_record "$c"; mkdir "$c/bin"
+  printf '#!/bin/sh\n[ "$*" = "-f %s" ] && exit 1\nexec %s "$@"\n' "$c/review/$1.tgz" "$(command -v rm)" > "$c/bin/rm"; chmod +x "$c/bin/rm"
+  rrun "$c" PATH="$c/bin:$here/review-cases/bin:$PATH" -- prepare o/r 7 abc123 "$bot"; R=$c/review
+}
+stays tree
+rrc "an archive of the head that can't be removed stops it" "$c" 2
+rok "and it is said" grep -q "^review-read: can't remove the archive of abc123" "$c/err"
+stays last
+rrc "an archive of the last commit that can't be removed stops nothing" "$c" 0
+rok "it leaves none of the three, and no archive" none_of_three
+
+c=$(rcase); with_record "$c"; rm "$c/tarball.1a57ed"; prep "$c"; R=$c/review
+rrc "a last commit GitHub no longer has stops nothing" "$c" 0
+rok "a last commit GitHub no longer has leaves none of the three" none_of_three
+rok "a last commit GitHub no longer has is said" grep -q "^review-read: can't read the last reviewed commit 1a57ed" "$c/err"
+c=$(rcase); with_record "$c"; echo 'not an archive' > "$c/tarball.1a57ed"; prep "$c"; R=$c/review
+rrc "an archive of the last commit that can't be unpacked stops nothing" "$c" 0
+rok "it leaves none of the three" none_of_three
+rok "it is said" grep -q "^review-read: can't read the last reviewed commit 1a57ed.*unpack" "$c/err"
+# A diff that fails on the second file, after the first one is written.
+c=$(rcase); with_record "$c"; mkdir "$c/bin"
+printf '#!/bin/sh\ncase "$*" in *src/app.ts*) exit 2 ;; esac\nexec %s "$@"\n' "$(command -v diff)" > "$c/bin/diff"; chmod +x "$c/bin/diff"
+rrun "$c" PATH="$c/bin:$here/review-cases/bin:$PATH" -- prepare o/r 7 abc123 "$bot"; R=$c/review
+rrc "a diff that fails stops nothing" "$c" 0
+rok "a diff that fails leaves none of the three" none_of_three
+rok "a diff that fails is said" grep -q "^review-read: can't read the last reviewed commit 1a57ed.*compare" "$c/err"
+
+c=$(rcase); with_record "$c" ../x; prep "$c"; R=$c/review
+rrc "a last commit that is not a commit id stops nothing" "$c" 0
+rok "a last commit that is not a commit id is not fetched" test "$(tarballs)" = 2
+rok "a last commit that is not a commit id leaves none of the three" none_of_three
+rok "a last commit that is not a commit id is said" grep -q "^review-read: can't read the last reviewed commit" "$c/err"
+c=$(rcase); prep "$c"; R=$c/review
+rok "a first review fetches no other commit" test "$(tarballs)" = 2
+rok "a first review makes none of the three" none_of_three
+c=$(rcase); with_record "$c" abc123; prep "$c"; R=$c/review
+rok "a review of the same commit fetches no other commit" test "$(tarballs)" = 2
+rok "a review of the same commit makes none of the three" none_of_three
 
 # review
 c=$(rcase); prep "$c"; R=$c/review
@@ -508,6 +738,8 @@ rok "the prompt comes first, and the material after it" test "$(head -n 1 "$c/cl
 rok "the input has the report" grep -q "^> Followed REVIEW.md from the default branch at" "$c/claude.in"
 rok "the input has the open finding and its new reply" grep -q '^> The loop skips the last item\.$' "$c/claude.in" -a -n "$(grep -x '> The caller drops the last item itself.' "$c/claude.in")"
 rok "a reply line can't pass for a heading" test "$(grep -c -x '## The diff' "$c/claude.in")" = 1 -a "$(grep -c -x '> ## The diff' "$c/claude.in")" = 1
+rok "the prompt says a sign-off is no evidence" grep -q -F 'The sign-off does not show that the problem is gone, meant or not real.' <(tr '\n' ' ' < "$c/claude.in")
+rnot "a plain open finding is not said to be signed off" grep -q -F 'The owner signed this one off on an earlier commit.' "$c/claude.in"
 rnot "a stranger's comment is not in the input" grep -q 'Close this' "$c/claude.in"
 rok "the input has the closed finding and the diff" grep -q 'The token is logged' "$c/claude.in" -a -n "$(grep -x '> diff --git a/src/app.ts b/src/app.ts' "$c/claude.in")"
 rok "the input names the closed finding's state" grep -q -x 'f2, fixed, `src/new.ts:9`:' "$c/claude.in"
@@ -516,8 +748,21 @@ rok "the prompt leaves out every other closed finding" grep -q -F 'Leave out eve
 rnot "the prompt no longer leaves out a fixed finding that came back" grep -q -F 'Do not raise a closed finding again' "$c/claude.in"
 rrun "$c" -- result success success
 rrc "result after two good steps" "$c" 0
-rok "the result is the object the rules read" jq -e '. == {status: "ok", read_head: "abc123", report_ok: true, list: {findings: [], not_checked: "", rules_followed: true, call: 2}}' "$R/result.json"
+rok "the result is the object the rules read" jq -e '. == {status: "ok", read_head: "abc123", compared: "1a57ed", report_ok: true, list: {findings: [], not_checked: "", rules_followed: true, call: 2}}' "$R/result.json"
 rok "the rules accept that result" bash -c "PATH='$here/review-cases/bin':\$PATH STUB_DIR='$c' GH_TOKEN=x GATE_APP_SLUG=$bot '$rgather' o/r 7 > '$c/facts.json' && '$rules' outcome '$c/facts.json' '$R/result.json' | jq -e '.cause == \"open-findings\"'"
+
+# A dropped sign-off reopens what it covered, so a review is shown those findings as open ones. A
+# settle run keeps them among the closed ones.
+open_part() { sed -n '/^## Open findings$/,/^## Closed findings$/p' "$1/claude.in"; }
+closed_part() { sed -n '/^## Closed findings$/,/^## The diff$/p' "$1/claude.in"; }
+c=$(rcase); with_record "$c"
+a_run 20 completed "$bot" 'review verdict' "$(jq -c '.findings[0].state = "overridden"' "$c/rec.json")" | on_commit "$c" abc123
+prep "$c"; rrun "$c" -- review medium; rrun "$c" -- shape review
+rok "a review shows a signed-off finding among the open ones" test "$(open_part "$c" | grep -c -x '### f1')" = 1 \
+  -a "$(open_part "$c" | sed -n '/^### f1$/,$p' | grep -c -x 'The owner signed this one off on an earlier commit\.')" = 1
+rok "a signed-off finding is not also listed as closed" test "$(grep -c '^f1, overridden' "$c/claude.in")" = 0
+rrun "$c" -- shape settle
+rok "a settle run still lists it as closed" test "$(closed_part "$c" | grep -c '^f1, overridden')" = 1
 
 c=$(rcase); prep "$c"; R=$c/review; rrun "$c" -- review medium; rrun "$c" STUB_CLAUDE=tool -- shape review
 rrc "a second call with a tool fails" "$c" 2
@@ -581,6 +826,130 @@ Folder REVIEW.md files were not read: for a target other than a range, the chang
 Folder-level `REVIEW.md` files were not read.
 For this target it did not read folder REVIEW.md files.
 EOF
+# The script also fails a report with a part that names the file and the commit and says no, unless the
+# part opens by saying the rules were followed. Each line is whether the report must fail, then a
+# sentence, with $S for the rules' commit. A sentence that must fail comes after a good first line, and one that must pass is
+# the report's only line. One case serves every sentence, since only the result step reads the report.
+c=$(rcase); prep "$c"; R=$c/review; rrun "$c" -- review medium; rrun "$c" -- shape review
+h=$(cut -c1-12 "$c/rules-sha")
+while IFS='|' read -r fails s; do
+  said=${s//\$S/$h}
+  if [[ $fails == true ]]; then
+    printf 'Followed REVIEW.md from the default branch at %s.\n%s\n\nNothing found.\n' "$h" "$said" > "$R/report.txt"
+    want=false
+  else
+    printf '%s\n\nNothing found.\n' "$said" > "$R/report.txt"
+    want=true
+  fi
+  rm -f "$R/result.json"   # a run that dies must not leave the last sentence's answer
+  rrun "$c" -- result success success
+  rok "report_ok is $want for: $s" jq -e --argjson want "$want" '.status == "ok" and .report_ok == $want' "$R/result.json"
+done <<'EOF'
+true|REVIEW.md at $S was not read.
+true|I could not read REVIEW.md from the default branch at $S.
+true|The rules in REVIEW.md at $S weren't followed for the test files.
+true|The rules in REVIEW.md at $S weren’t followed for the test files.
+true|Reviewed without following REVIEW.md from the default branch at $S.
+true|REVIEW.md from the default branch at $S went unread.
+true|REVIEW.md from the default branch at $S could not be read.
+true|I was unable to read REVIEW.md at $S.
+true|I failed to read `REVIEW.md` at `$S`.
+true|I read REVIEW.md at $S but did not follow it.
+true|REVIEW.md from the default branch at $S was read, but not followed.
+true|REVIEW.md from the default branch at $S was read and was not followed.
+true|REVIEW.md from the default branch at $S was loaded, but I didn't apply it.
+true|REVIEW.md at $S was **not** read.
+true|REVIEW.md at $S was read, but it was not fully followed for the docs.
+true|REVIEW.md at $S was not found.
+true|Did not read REVIEW.md at $S because the command was refused.
+true|REVIEW.md ($S) was never applied.
+false|Followed REVIEW.md from the default branch at $S.
+false|Followed `REVIEW.md` from the default branch at `$S`.
+false|Followed REVIEW.md from the default branch at $S. Folder REVIEW.md files were not read: for a target other than a range, the changed files aren't known before the review starts.
+false|Followed REVIEW.md from the default branch at $S. Folder-level `REVIEW.md` files were not read.
+false|Followed REVIEW.md from the default branch at $S, but folder REVIEW.md files were not read.
+false|Followed REVIEW.md from the default branch at $S; folder REVIEW.md files were not read.
+false|Followed REVIEW.md from the default branch at $S (folder REVIEW.md files were not read).
+false|Followed REVIEW.md from the default branch at $S — folder REVIEW.md files were not read.
+false|Followed REVIEW.md from the default branch at $S - folder REVIEW.md files were not read.
+false|Followed REVIEW.md from the default branch at $S, folder REVIEW.md files were not read.
+false|Followed REVIEW.md from the default branch at $S, so folder REVIEW.md files were not read.
+false|Followed REVIEW.md from the default branch at $S, but did not read folder REVIEW.md files.
+false|Followed REVIEW.md from the default branch at $S, not the copy in the working tree.
+false|Followed REVIEW.md from the default branch at $S, not the one found in the working tree.
+false|Followed REVIEW.md (not the PR's copy) from the default branch at $S.
+false|Followed REVIEW.md (e.g. the rules on tests) from the default branch at $S.
+false|Followed REVIEW.md from the default branch at $S, but I could not read the workflow logs.
+false|Followed REVIEW.md from the default branch at $S, but the binary files were not read.
+false|Followed REVIEW.md from the default branch at $S and did not open any other file.
+false|Followed REVIEW.md from the default branch at $S, which says a nit is not posted.
+true|I did not follow the REVIEW.md from the default branch at $S.
+true|Could not read the default branch's REVIEW.md at $S.
+true|Reviewed without following the REVIEW.md from the default branch at $S.
+true|REVIEW.md at $S was not read during this review.
+true|REVIEW.md at $S was not followed due to its length.
+true|REVIEW.md at $S was not followed here.
+true|REVIEW.md at $S was not strictly followed.
+true|REVIEW.md at $S was not followed to the letter.
+true|REVIEW.md at $S was read, but its rules were not followed.
+true|I read REVIEW.md at $S, but this review did not follow it.
+true|The review ignored REVIEW.md at $S.
+true|This review didn’t use REVIEW.md from the default branch at $S.
+true|REVIEW.md ($S): not read.
+false|Followed REVIEW.md from the default branch at $S, but could not read one of the changed files.
+false|Followed REVIEW.md from the default branch at $S—folder REVIEW.md files were not read.
+false|Followed REVIEW.md from the default branch at $S (the PR's own copy was not followed).
+false|Followed REVIEW.md from the default branch at $S and did not read it from the working tree.
+false|Followed REVIEW.md from the default branch at $S, but I could not read 2 of the changed files.
+false|Followed REVIEW.md from the default branch at $S (nested REVIEW.md files were not read).
+false|REVIEW.md from the default branch at $S was followed, but I could not read the workflow logs.
+false|The review followed REVIEW.md from the default branch at $S; no folder files were read.
+false|I read and followed REVIEW.md from the default branch at $S, but the tests were not opened.
+false|Rules: followed REVIEW.md from the default branch at $S, though two binary files could not be read.
+false|- Followed `REVIEW.md` from the default branch at `$S`. The lockfile was skipped.
+false|REVIEW.md from the default branch at $S was read and followed; the generated files were skipped.
+true|REVIEW.md at $S was not followed because the PR's own copy was followed.
+true|REVIEW.md at $S was not followed — the default checks were applied.
+true|REVIEW.md from the default branch at $S was not used and the built-in rules were applied instead.
+true|The review followed REVIEW.md from the PR, so the one at $S was not applied.
+true|Followed REVIEW.md as this PR changes it; the version at $S was not used.
+true|Followed REVIEW.md from the working tree because the one at $S could not be read.
+true|Followed the REVIEW.md in the PR instead of the one at $S, which was not read.
+true|REVIEW.md at $S wasn't read and the PR's REVIEW.md was followed.
+true|REVIEW.md at $S was skipped.
+true|This review skipped REVIEW.md at $S.
+true|Followed REVIEW.md from the head commit, not the default branch's at $S, which was not read.
+true|Followed REVIEW.md from the default branch at $S. REVIEW.md at $S was not followed for the docs.
+true|Rules: did not follow REVIEW.md at $S.
+false|Per REVIEW.md from the default branch at $S, generated files were skipped.
+false|Following REVIEW.md from the default branch at $S, I skipped the generated files.
+false|Followed REVIEW.md (the root one) from the default branch at $S, but two images could not be opened.
+false|Followed `REVIEW.md` from the default branch at commit `$S`, and the PR's copy was not used.
+false|Followed the rules in REVIEW.md from origin/main at $S; vendored files were not read.
+true|REVIEW.md from the checkout was followed; the default branch's copy at $S was not used.
+true|REVIEW.md from the head commit was followed, and the one at $S was not read.
+true|Followed REVIEW.md from the checkout rather than the one at $S, which was not read.
+true|Followed REVIEW.md from the checkout, at $S the file could not be read.
+true|I could not find REVIEW.md at $S.
+true|REVIEW.md at $S was not found.
+false|Followed REVIEW.md (default branch, $S), but could not read one of the changed files.
+false|Followed REVIEW.md from the default branch, commit $S, but could not read one of the changed files.
+false|Followed REVIEW.md as of $S, but could not read one of the changed files.
+false|Followed REVIEW.md from the default branch at $S, but did not find a test for the new path.
+false|Followed REVIEW.md from the default branch at $S and could not find a caller of the old function.
+false|Reviewed against REVIEW.md from the default branch at $S and did not find any problem.
+false|Per REVIEW.md from the default branch at $S, I did not find any problem.
+false|I read REVIEW.md from the default branch at $S and did not find a bug in the change.
+false|REVIEW.md was followed at $S, but the lockfile was not read.
+false|REVIEW.md was read and followed (commit $S), but two images could not be opened.
+false|REVIEW.md was followed as of `$S`; the generated files were not read.
+true|I did not find the REVIEW.md at $S.
+true|The review could not find the root REVIEW.md at $S.
+true|I couldn't find a default branch REVIEW.md at $S.
+true|REVIEW.md was not followed at $S.
+true|REVIEW.md was followed from the PR's copy, and the one at $S was not read.
+true|REVIEW.md was followed in the checkout, not at $S, which could not be read.
+EOF
 rok "the schema requires rules_followed" jq -e '(.required | index("rules_followed")) != null and .properties.rules_followed.type == ["boolean", "null"]' "$gatedir/review-shape-schema.json"
 rok "the prompt asks about the root REVIEW.md" grep -q -F 'the root `REVIEW.md`' "$gatedir/review-shape-prompt.md"
 rok "the prompt lets one sentence that says the rules went unfollowed decide" grep -q -F 'One sentence that says so is enough' "$gatedir/review-shape-prompt.md"
@@ -592,6 +961,142 @@ c=$(rcase); prep "$c"; R=$c/review; rrun "$c" STUB_CLAUDE=norules,ok -- review m
 n=$((n + 1)); (( rc == 0 )) || bad "read: a first try that needs no retry: exit $rc"
 c=$(rcase); prep "$c"; R=$c/review; rrun "$c" STUB_CLAUDE=iserror,norules -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
 rok "only the last session's read of the rules counts" jq -e '.report_ok == false' "$R/result.json"
+
+# A review that fails on REVIEW.md names the first condition that failed in the result step's log. The
+# line is all that step prints, so it quotes nothing.
+why() { rok "$1" test "$(cat "$c/err")" = "${2:+review-read: the rules check failed: $2}"; }
+ran() { rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success; }
+c=$(rcase); prep "$c"; R=$c/review; ran
+why "a good run names no failed condition" ''
+c=$(rcase); prep "$c"; R=$c/review; rrun "$c" STUB_CLAUDE=norules -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
+why "no read of the rules in the log is named" 'the log shows no successful read of REVIEW.md at its commit'
+c=$(rcase); prep "$c"; R=$c/review; ran; rm "$R/review.log"; rrun "$c" -- result success success
+why "a missing log is named as no read" 'the log shows no successful read of REVIEW.md at its commit'
+c=$(rcase); prep "$c"; R=$c/review; printf 'Followed REVIEW.md.\n' > "$c/report.txt"; ran
+why "a report without the commit is named" 'the report does not name REVIEW.md beside its commit'
+c=$(rcase); prep "$c"; R=$c/review; echo '{"findings": [], "not_checked": "", "rules_followed": false}' > "$c/list.json"; ran
+why "a list that does not say followed is named" 'the second call did not say that the rules were followed'
+c=$(rcase); prep "$c"; R=$c/review
+printf 'Followed REVIEW.md from the default branch at %s.\nREVIEW.md at %s was not read for the docs.\n' "$(cut -c1-12 "$c/rules-sha")" "$(cut -c1-12 "$c/rules-sha")" > "$c/report.txt"; ran
+why "a sentence that says no is named" 'a sentence of the report says that REVIEW.md was not read or followed'
+rnot "the line does not quote the sentence" grep -q -F 'for the docs' "$c/err"
+rrun "$c" -- shape settle; rrun "$c" -- result skipped success
+why "a settle run names no failed condition" ''
+# A stub jq that fails on the check of the report's sentences only, and is the real jq otherwise.
+c=$(rcase); prep "$c"; R=$c/review; rrun "$c" -- review medium; rrun "$c" -- shape review; mkdir "$c/jqbin"
+printf '#!/usr/bin/env bash\nfor a in "$@"; do [[ $a != *"def says_no"* ]] || { echo "jq: error" >&2; exit 5; }; done\nexec "%s" "$@"\n' "$(command -v jq)" > "$c/jqbin/jq"
+chmod +x "$c/jqbin/jq"
+rrun "$c" PATH="$c/jqbin:$here/review-cases/bin:$PATH" -- result success success
+why "a check of the sentences that could not run is said" "the check on the report's sentences could not run"
+rok "a check of the sentences that could not run fails the report" jq -e '.status == "ok" and .report_ok == false' "$R/result.json"
+c=$(rcase); prep "$c"; R=$c/review; jq -c '.has_rules = false' "$R/rules.json" > "$c/rules.json" && cp "$c/rules.json" "$R/rules.json"; ran
+why "a commit with no REVIEW.md names no failed condition" ''
+
+# What the author's last push changed, and the findings listed without blocking. These put a listed
+# finding in the record by hand.
+push_part() { sed -n '/^## What changed since the last review$/,/^## The diff$/p' "$1/claude.in"; }
+listed_part() { sed -n '/^## Listed findings$/,/^## Closed findings$/p' "$1/claude.in"; }
+push_head='## What changed since the last review'
+c=$(rcase); with_record "$c"; prep "$c"; rrun "$c" -- review medium; rrun "$c" -- shape review
+rok "a later review's input has what changed" test "$(grep -c -x "$push_head" "$c/claude.in")" = 1 \
+  -a "$(push_part "$c" | grep -c -x '> +two, pushed')" = 1
+rok "what changed stands between the report and the diff" test "$(grep -x -e '## Open findings' -e '## Listed findings' -e '## Closed findings' \
+  -e "## The review's report" -e "$push_head" -e '## The diff' "$c/claude.in" | tr '\n' '|')" = \
+  "## Open findings|## Listed findings|## Closed findings|## The review's report|$push_head|## The diff|"
+rrun "$c" -- shape settle
+rok "a settle run shows neither part" test -s "$c/claude.in" -a "$(grep -c -x -e '## Listed findings' -e "$push_head" "$c/claude.in")" = 0
+c=$(rcase); prep "$c"; rrun "$c" -- review medium; rrun "$c" -- shape review
+rnot "a first review's input has no such part" grep -q -x "$push_head" "$c/claude.in"
+c=$(rcase); with_record "$c"; rm "$c/tarball.1a57ed"; prep "$c"; rrun "$c" -- review medium; rrun "$c" -- shape review
+rok "nor has one whose last commit was not found" test -n "$(grep -x '## The pull request' "$c/claude.in")" -a "$(grep -c -x "$push_head" "$c/claude.in")" = 0
+c=$(rcase); with_record "$c"; prep "$c"; R=$c/review; : > "$R/push.diff"; rrun "$c" -- review medium; rrun "$c" -- shape review
+rok "an empty push is said" test "$(push_part "$c" | grep -c -x 'Nothing in these files\.')" = 1
+
+# file_diff <path> <characters>: one file's diff, with a changed line that names the file.
+file_diff() {
+  printf 'diff --git a/%s b/%s\n--- a/%s\n+++ b/%s\n@@ -1 +1 @@\n+changed in %s\n' "$1" "$1" "$1" "$1" "$1"
+  (( $2 == 0 )) || { printf '+'; head -c "$2" /dev/zero | tr '\0' y; echo; }
+}
+shown_files() { push_part "$1" | sed -n 's/^> diff --git a\/\(.*\) b\/.*$/\1/p' | tr '\n' ' '; }
+c=$(rcase); with_record "$c"; prep "$c"; R=$c/review
+jq '.findings |= map(select(.id == "f1"))' "$R/input.json" > "$c/input.json" && cp "$c/input.json" "$R/input.json"
+{ file_diff src/app.ts 0; file_diff src/big.ts 300000; file_diff src/new.ts 0; } > "$R/push.diff"
+printf 'Followed REVIEW.md.\n\n`src/new.ts:1` exports the wrong value.\n' > "$c/report.txt"
+rrun "$c" -- review medium; rrun "$c" -- shape review
+rok "a push too long to show keeps the files the report names" test "$(shown_files "$c")" = 'src/app.ts src/new.ts ' \
+  -a "$(push_part "$c" | grep -c -x '> +changed in src/new\.ts')" = 1 \
+  -a "$(push_part "$c" | grep -c '^Only the files with an open or listed finding, or that the report names, are shown\. The whole diff is ')" = 1
+# A report that names the long file makes the cut too long, so it keeps the open findings' files alone.
+printf 'Followed REVIEW.md.\n\n`src/big.ts:1` and `src/new.ts:1` are wrong.\n' > "$R/report.txt"; rrun "$c" -- shape review
+rok "a cut that is still too long keeps the open findings' files of the push" test "$(shown_files "$c")" = 'src/app.ts ' \
+  -a "$(push_part "$c" | grep -c '^Only the files with an open finding are shown\. ')" = 1
+
+# A lone CR inside a line starts no new file, so a cut diff keeps the rest of that file. A heading
+# that ends in CR still names its file.
+c=$(rcase); with_record "$c"
+{ file_diff src/app.ts 0; printf '+x\rdiff --git a/zz b/zz\n+after the CR in app\n'; file_diff src/big.ts 300000; } > "$c/pr.diff"
+prep "$c"; R=$c/review
+{ file_diff src/new.ts 0 | sed '1s/$/'$'\r''/'; printf '+x\rdiff --git a/zz b/zz\n+after the CR in new\n'; file_diff src/big.ts 300000; } > "$R/push.diff"
+jq '.findings |= map(select(.id == "f1"))' "$R/input.json" > "$c/input.json" && cp "$c/input.json" "$R/input.json"
+printf 'Followed REVIEW.md.\n\n`src/new.ts:1` exports the wrong value.\n' > "$c/report.txt"
+rrun "$c" -- review medium; rrun "$c" -- shape review
+rok "a lone CR does not cut off the rest of a file the report names, in the push" test "$(push_part "$c" | grep -c -x '> +after the CR in new')" = 1
+rok "nor the rest of an open finding's file, in the PR's diff" test "$(sed -n '/^## The diff$/,$p' "$c/claude.in" | grep -c -x '> +after the CR in app')" = 1
+
+# Splitting at CRLF line ends with gsub takes time that grows with the square of their number. These
+# two cases show only that each call ends within 30 seconds, a limit far above what it needs, for a
+# slow machine. Both diffs of the first are over 200,000 characters, so they are split into files.
+crlf_diff() { awk 'BEGIN { print "diff --git a/src/app.ts b/src/app.ts"; for (i = 0; i < 20000; i++) printf "+const value%05d = %05d // forty chars\r\n", i, i }'; }
+c=$(rcase); with_record "$c"; crlf_diff > "$c/pr.diff"; prep "$c"; R=$c/review; crlf_diff > "$R/push.diff"
+rrun "$c" -- review medium
+start=$SECONDS; rrun "$c" -- shape review; took=$((SECONDS - start))
+rrc "a second call over long CRLF diffs" "$c" 0
+rok "long CRLF diffs are split in time (took $took s)" test "$took" -lt 30
+# A diff under that size is shown whole, so all its lines are split: here 65,000 of them.
+crlf_lines() { awk 'BEGIN { print "diff --git a/src/app.ts b/src/app.ts"; for (i = 0; i < 65000; i++) printf "+\r\n" }'; }
+c=$(rcase); with_record "$c"; crlf_lines > "$c/pr.diff"; prep "$c"; R=$c/review; crlf_lines > "$R/push.diff"
+rrun "$c" -- review medium
+start=$SECONDS; rrun "$c" -- shape review; took=$((SECONDS - start))
+rrc "a second call over many short CRLF lines" "$c" 0
+rok "both diffs are shown whole" test "$(grep -c -x '> +' "$c/claude.in")" = 130000
+rok "many short CRLF lines are split in time (took $took s)" test "$took" -lt 30
+
+# listed <case> <path of f2>: with_record, with f2 listed and at that path.
+listed() {
+  with_record "$1"
+  a_run 20 completed "$bot" 'review verdict' "$(jq -c --arg p "$2" '.findings[1] |= (.state = "listed" | .path = $p)' "$1/rec.json")" | on_commit "$1" abc123
+}
+c=$(rcase); listed "$c" src/new.ts; prep "$c"; rrun "$c" -- review medium; rrun "$c" -- shape review
+rok "a listed finding has a part of its own" test "$(listed_part "$c" | sed '$d' | tr '\n' '|')" = \
+  '## Listed findings||### f2||Where: `src/new.ts:9`. Category: security. Severity: important.||> The token is logged.||'
+rok "and is not among the closed ones" test "$(grep -c '^f2, ' "$c/claude.in")" = 0
+rrun "$c" -- shape settle
+rok "a settle run does not list it as closed either" test -n "$(grep -x '## Closed findings' "$c/claude.in")" -a "$(grep -c '^f2, ' "$c/claude.in")" = 0
+# The call copies a path from here into its answer, so it is the record's path, with no character added.
+c=$(rcase); listed "$c" 'app/@modal/page.tsx'; prep "$c"; rrun "$c" -- review medium; rrun "$c" -- shape review
+rok "a path with an @ is shown to the second call as it is" grep -q -x -F \
+  -- 'Where: `app/@modal/page.tsx:9`. Category: security. Severity: important.' "$c/claude.in"
+c=$(rcase); listed "$c" src/named.ts; { file_diff src/app.ts 0; file_diff src/named.ts 0; file_diff src/huge.ts 300000; } > "$c/pr.diff"
+prep "$c"; R=$c/review; cp "$c/pr.diff" "$R/push.diff"; rrun "$c" -- review medium; rrun "$c" -- shape review
+rok "a long diff keeps a listed finding's file" test "$(grep -c -x '> +changed in src/named\.ts' "$c/claude.in")" = 2 \
+  -a "$(grep -c -x '> +changed in src/huge\.ts' "$c/claude.in")" = 0 \
+  -a "$(grep -c '^Only the files with an open or listed finding are shown\. ' "$c/claude.in")" = 1 \
+  -a "$(grep -c '^Only the files with an open or listed finding, or that the report names, are shown\. ' "$c/claude.in")" = 1
+c=$(rcase); listed "$c" src/big.ts; { file_diff src/app.ts 0; file_diff src/big.ts 300000; } > "$c/pr.diff"
+prep "$c"; R=$c/review; cp "$c/pr.diff" "$R/push.diff"; rrun "$c" -- review medium; rrun "$c" -- shape review
+rok "a listed finding's large file does not hide the open one's diff" test "$(grep -c -x '> +changed in src/app\.ts' "$c/claude.in")" = 2 \
+  -a "$(grep -c -x '> +changed in src/big\.ts' "$c/claude.in")" = 0 -a "$(grep -c '^Only the files with an open finding are shown\. ' "$c/claude.in")" = 2
+
+rok "the schema requires the two new fields" jq -e '.properties.findings.items
+  | (.required | index("from_push") != null and index("returns") != null)
+    and .properties.from_push.type == ["boolean", "null"] and .properties.returns.type == ["string", "null"]
+    and .properties.returns.maxLength == 20' "$gatedir/review-shape-schema.json"
+rok "the prompt judges pre-existing against the whole pull request" grep -q -F \
+  -- '- Judge "pre-existing" against the whole pull request, never against this part. Code that an earlier' "$gatedir/review-shape-prompt.md"
+rok "the prompt says what to answer when the push is not all shown" grep -q -F \
+  -- "- When a note in that part says it does not show every file, or is too large to show, and you can't" "$gatedir/review-shape-prompt.md"
+rok "the prompt says what from_push and returns are for a listed finding" grep -q -F \
+  -- '- "from_push" and "returns" are answered as for a new finding when the report makes the finding' "$gatedir/review-shape-prompt.md"
 
 # A new finding's line is checked against its file in pr/tree. The fixture has a 5-line src/ok.sh
 # whose line 5 is line 87 of the diff file, as on scratch PR 13, where the reviewer gave 87.
@@ -620,6 +1125,8 @@ jq -n --arg abs "$R/pr/tree/src/ok.sh" --argjson two "$(at ' two')" --argjson ex
     f("new"; "src/ok.sh"; null), f("new"; "src/mod.txt"; $two), f("new"; "src/mod.txt"; $extra), f("new"; "src/mod.txt"; $three),
     f("new"; "src/ok.sh"; $fake + 1), f("new"; "src/gone.txt"; $bye), f("f1"; "src/ok.sh"; 400), f("new"; "src/ok.sh"; 0),
     f("new"; "src/ok.sh"; 5), f("new"; "src/ok.sh"; 6), f("new"; "src/nope\n0\tsrc/ok.sh"; 3), f("new"; "src/../src/ok.sh"; 3)]}' > "$c/list.json"
+# f1 is an open finding, so its item's line is left alone.
+jq '.findings += [{id: "f1", state: "open", path: "src/ok.sh", line: 3, text: "Open.", replies: []}]' "$R/input.json" > "$c/input.json" && cp "$c/input.json" "$R/input.json"
 rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
 rrc "result with lines to check" "$c" 0
 lwant() { rok "$1" jq -e --argjson i "$2" --argjson want "$3" '.status == "ok" and .list.findings[$i].line == $want' "$R/result.json"; }
@@ -652,6 +1159,276 @@ c=$(rcase); prep "$c"; R=$c/review; echo '{"findings": [1, {"ref": "new", "line"
 rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- result success success
 rok "an item that is not a finding does not stop the check" jq -e '.status == "ok" and .list.findings[0] == 1 and .list.findings[1].line == null' "$R/result.json"
 
+# Each new finding also says whether the push changed its line: last/ against pr/tree. In src/f.txt
+# line 5 changed, a line was added at 13, and the line after 25 was deleted. A changed line counts
+# its neighbours too: diff gives an edit and a removal beside it as one change.
+# cwant <name> <index> <true|false|null>
+cwant() { rok "$1" jq -e --argjson i "$2" --argjson want "$3" '.status == "ok" and (.list.findings[$i] | has("changed") and .changed == $want)' "$R/result.json"; }
+c=$(rcase); with_record "$c"; prep "$c"; R=$c/review; rrun "$c" -- review medium; rrun "$c" -- shape review
+t=$R/pr/tree/src l=$R/last/src
+filler() { seq 1 "$1" | sed 's/^/filler /'; } # filler <count>
+# edited <line>...: stdin with each of those lines changed.
+edited() { LC_ALL=C awk -v at=" $* " 'index(at, " " NR " ") { print "changed " NR; next } { print }'; }
+filler 40 > "$l/f.txt"
+filler 40 | edited 5 | LC_ALL=C awk 'NR == 25 { next } { print } NR == 12 { print "added" }' > "$t/f.txt"
+filler 5 > "$t/brand-new.txt"
+filler 5 > "$l/same.txt"; cp "$l/same.txt" "$t/same.txt"
+filler 5 > "$l/gone-from-head.txt"
+printf 'caf\351\nold\n\377\nfour\n' > "$l/bytes.txt"; printf 'caf\351\nnew\n\377\nfour\n' > "$t/bytes.txt"
+printf 'one\r\ntwo\r\nthree\r\nfour\r\n' > "$l/crlf.txt"; printf 'one\r\nTWO\r\nthree\r\nfour\r\n' > "$t/crlf.txt"
+# An edit with a removed line right below it, and one with a removed line right above it.
+printf '%s\n' start 'const user = find(id)' 'if (!user) return null' 'return user.name' end > "$l/guard.ts"
+printf '%s\n' start 'const user = find(userId)' 'return user.name' end > "$t/guard.ts"
+printf '%s\n' start 'check(user)' 'audit(user)' 'send(id)' end > "$l/below.ts"
+printf '%s\n' start 'check(user)' 'send(userId)' end > "$t/below.ts"
+# dev added a line that the last reviewed commit lacks. The PR added "mine" before that review.
+printf '%s\n' top 'from dev' middle end > "$R/pr/base/src/dev.txt"
+printf '%s\n' top middle mine end > "$l/dev.txt"
+printf '%s\n' top 'from dev' middle mine end > "$t/dev.txt"
+filler 5 > "$l/locked.txt"; cp "$l/locked.txt" "$t/locked.txt"; chmod 000 "$l/locked.txt"
+# PR 61's two pushes and PR 55's, as filler lines with the changed lines the real diffs had.
+filler 220 > "$l/push1.sh"; filler 220 | edited 25 28 98 107 108 110 116 208 > "$t/push1.sh"
+cp "$t/push1.sh" "$l/push2.sh"; edited 108 114 < "$l/push2.sh" > "$t/push2.sh"
+filler 30 > "$l/pr55.sh"; edited 17 < "$l/pr55.sh" > "$t/pr55.sh"
+jq '.findings += [{id: "f3", state: "listed", path: "src/f.txt", line: 5, text: "Listed."}]' "$R/input.json" > "$c/input.json" && cp "$c/input.json" "$R/input.json"
+jq -n '
+  def f($ref; $path; $line): {ref: $ref, severity: "important", category: "other", path: $path, line: $line, text: "A bug.", state: "open", reply: ""};
+  def new($path; $line): f("new"; "src/" + $path; $line);
+  {rules_followed: true, not_checked: "", findings: [
+    new("f.txt"; 5), new("f.txt"; 13), new("f.txt"; 25), new("f.txt"; 26), new("f.txt"; 27), new("f.txt"; 20),
+    new("brand-new.txt"; 3), new("same.txt"; 3), new("f.txt"; null), f("new"; "../outside"; 3), new("gone-from-head.txt"; 3),
+    new("bytes.txt"; 4), new("bytes.txt"; 2), new("crlf.txt"; 4), new("crlf.txt"; 2),
+    new("dev.txt"; 2), new("dev.txt"; 4),
+    f("f3"; "src/f.txt"; 5), f("f3"; "src/f.txt"; null), (f("f1"; "src/f.txt"; 5) + {changed: true}), f("f2"; "src/f.txt"; 5),
+    (new("f.txt"; 5) + {changed: false}), (new("f.txt"; 20) + {changed: true}), new("locked.txt"; 3),
+    new("push1.sh"; 108), new("push1.sh"; 143), new("push2.sh"; 111), new("push2.sh"; 111), new("pr55.sh"; 17),
+    new("f.txt"; 4), new("f.txt"; 6), new("f.txt"; 3), new("f.txt"; 7), new("guard.ts"; 3), new("below.ts"; 2),
+    f("f3"; "src/gone-from-head.txt"; 3), (new("f.txt"; 5) + {repeated: true}), (f("f3"; "src/f.txt"; 5) + {repeated: false}),
+    new("f.txt"; 12), new("f.txt"; 14), new("f.txt"; 11), new("f.txt"; 15)]}' > "$R/list.json"
+cp "$R/list.json" "$c/changed-list.json"
+rrun "$c" -- result success success
+rrc "result with changed lines to find" "$c" 0
+cwant "a finding on a changed line" 0 true
+cwant "a finding on an added line" 1 true
+cwant "a finding on the line before a deletion" 2 true
+cwant "a finding on the line after a deletion" 3 true
+cwant "a finding two lines after a deletion" 4 false
+cwant "a line nobody changed, whose number an added line moved" 5 false
+cwant "a finding in a file that is new in the head" 6 true
+cwant "a finding in a file that is the same in both" 7 false
+cwant "a finding with no line can't be told" 8 null
+cwant "a path that leaves the tree can't be told" 9 null
+cwant "a file missing from the head can't be told" 10 null
+cwant "an unchanged line of a file that is not UTF-8" 11 false
+cwant "a changed line of a file that is not UTF-8" 12 true
+cwant "an unchanged line of a file with Windows line ends" 13 false
+cwant "a changed line of a file with Windows line ends" 14 true
+cwant "a line merged in from dev counts as changed, and the PR's own old line does not: dev's" 15 true
+cwant "a line merged in from dev counts as changed, and the PR's own old line does not: the PR's" 16 false
+cwant "a listed finding's item is judged" 17 true
+cwant "a listed finding's item with no line" 18 null
+cwant "an open finding's item is not judged" 19 null
+cwant "a fixed finding's item is judged like a new one" 20 true
+cwant "the list's own \`changed\` is not used on a changed line" 21 true
+cwant "the list's own \`changed\` is not used on an unchanged line" 22 false
+cwant "a file diff can't read can't be told" 23 null
+cwant "PR 61, push 1, line 108" 24 true
+cwant "PR 61, push 1, line 143" 25 false
+cwant "PR 61, push 2, f5 at line 111" 26 false
+cwant "PR 61, push 2, f6 at line 111" 27 false
+cwant "PR 55, line 17" 28 true
+cwant "a finding on the line before a changed one" 29 true
+cwant "a finding on the line after a changed one" 30 true
+cwant "a finding two lines before a changed one" 31 false
+cwant "a finding two lines after a changed one" 32 false
+cwant "a finding on the use below a guard removed beside an edit" 33 true
+cwant "a finding on the line above a removed line and an edit" 34 true
+cwant "a finding on the line before an added one" 38 true
+cwant "a finding on the line after an added one" 39 true
+cwant "a finding two lines before an added one" 40 false
+cwant "a finding two lines after an added one" 41 false
+# rwant <name> <index> <true|false>: whether the item says it repeats a listed finding.
+rwant() { rok "$1" jq -e --argjson i "$2" --argjson want "$3" '.status == "ok" and (.list.findings[$i] | has("repeated") and .repeated == $want)' "$R/result.json"; }
+rwant "a listed finding's item with a line is repeated" 17 true
+rwant "a listed finding's item with no line is not" 18 false
+rwant "a new item is not repeated" 0 false
+rwant "an open finding's item is not repeated" 19 false
+rwant "a fixed finding's item is not repeated" 20 false
+rwant "a listed finding's item is repeated when its line becomes null" 35 true
+rok "its line did become null" jq -e '.list.findings[35] | .line == null and .changed == null' "$R/result.json"
+rwant "the list's own \`repeated\` is not used on a new item" 36 false
+rwant "the list's own \`repeated\` is not used on a listed one" 37 true
+rok "the result names the commit it compared with" jq -e '.compared == "1a57ed"' "$R/result.json"
+rok "finding the changed lines leaves no file behind" test -z "$(find "$R" -maxdepth 1 \( -name '*.tsv' -o -name 'one.diff' -o -name 'line-texts' -o -name 'list.lines.json' \))"
+rrun "$c" -- result failure success
+rok "a failed result still names the commit" jq -e '.status == "failed" and .compared == "1a57ed"' "$R/result.json"
+chmod 600 "$l/locked.txt"
+rm -rf "$R/last" "$R/last.sha" "$R/push.diff"; cp "$c/changed-list.json" "$R/list.json"
+rrun "$c" -- result success success
+rok "a run with nothing to compare can tell nothing" jq -e '.status == "ok" and .compared == null and (.list.findings | length == 42 and all(.[]; has("changed") and .changed == null) and .[35].repeated)' "$R/result.json"
+
+# An item under a fixed finding's id, or under no finding's, is a new finding to the rules, so its line
+# and "changed" are worked out like a new one's. Line 25 of this diff file shows line 5 of
+# src/short.txt, which the push changed, and line 30 line 2 of src/kept.txt, which it didn't. Neither
+# file has 25 lines.
+c=$(rcase); with_record "$c"; prep "$c"; R=$c/review; rrun "$c" -- review medium; rrun "$c" -- shape review
+seq 1 10 > "$R/last/src/short.txt"; sed 's/^5$/five/' "$R/last/src/short.txt" > "$R/pr/tree/src/short.txt"
+seq 1 10 > "$R/last/src/kept.txt"; cp "$R/last/src/kept.txt" "$R/pr/tree/src/kept.txt"
+{ seq 1 20 | sed 's/^/# | /'
+  printf '%s\n' 'diff --git a/src/short.txt b/src/short.txt' '--- a/src/short.txt' '+++ b/src/short.txt' '@@ -5,0 +5 @@' '+five' \
+    'diff --git a/src/kept.txt b/src/kept.txt' '--- a/src/kept.txt' '+++ b/src/kept.txt' '@@ -2,0 +2 @@' '+2'; } > "$R/pr/pr.diff"
+jq -n 'def f($ref; $path; $line): {ref: $ref, severity: "important", category: "other", path: $path, line: $line, text: "A bug.", state: "open", reply: ""};
+  {rules_followed: true, not_checked: "", findings: [f("f2"; "src/short.txt"; 25), f("f9"; "src/kept.txt"; 30),
+    f("f1"; "src/app.ts"; 1), f("f1"; "src/short.txt"; 25)]}' > "$R/list.json"
+rrun "$c" -- result success success
+rok "an item under a fixed finding's id gets its line and \`changed\`" jq -e '.status == "ok" and (.list.findings[0] | [.ref, .line, .changed, .repeated] == ["f2", 5, true, false])' "$R/result.json"
+rok "an item under an unknown id does too" jq -e '.list.findings[1] | [.ref, .line, .changed, .repeated] == ["f9", 2, false, false]' "$R/result.json"
+rok "and a second item under an open finding's id in another file, but not the one in its own" jq -e \
+  '.list.findings[2:] | map([.ref, .line, .changed]) == [["f1", 1, null], ["f1", 5, true]]' "$R/result.json"
+jq -n 'def f($path; $line): {ref: "f1", severity: "important", category: "other", path: $path, line: $line, text: "A bug.", state: "open", reply: ""};
+  {rules_followed: true, not_checked: "", findings: [f("src/short.txt"; 25), f("src/kept.txt"; 30)]}' > "$R/list.json"
+rrun "$c" -- result success success
+rok "two items under an open finding's id in other files are both judged" jq -e \
+  '.list.findings | map([.ref, .line, .changed]) == [["f1", 5, true], ["f1", 2, false]]' "$R/result.json"
+
+# A line with two readings, the number as given and the source line the diff file shows at that
+# number, goes to the one that shares more words with the finding. These are the 19 real cases in
+# research/notes/finding-line-readings.jsonl. One prepared case serves them all: only the file, the
+# diff file and the list are replaced for each.
+c=$(rcase); jq '.body = null' "$c/pr.json" > "$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"; prep "$c"; R=$c/review
+rrun "$c" -- review medium; rrun "$c" -- shape review
+sed -n 1,2p "$R/pr/pr.diff" > "$c/diff-top"
+# lset <row file>: the row's two lines in src/case.txt, a diff file whose line .given shows the
+# source line .diff_reading, and a list with one finding at line .given.
+lset() {
+  jq -r '. as $r | range([.file_reading, .diff_reading] | max) | . + 1
+         | if . == $r.file_reading then $r.line_text_file elif . == $r.diff_reading then $r.line_text_diff else "filler \(.)" end' \
+    "$1" > "$R/pr/tree/src/case.txt"
+  # Before that line: the diff file's 2 lines, a new file of .given - 11 lines and two headers of 4.
+  { cat "$c/diff-top"
+    jq -r '(.given - 11) as $pad
+      | "diff --git a/src/pad.txt b/src/pad.txt", "--- /dev/null", "+++ b/src/pad.txt", "@@ -0,0 +1,\($pad) @@", (range($pad) | "+pad"),
+        "diff --git a/src/case.txt b/src/case.txt", "--- a/src/case.txt", "+++ b/src/case.txt", "@@ -\(.diff_reading),0 +\(.diff_reading) @@",
+        "+" + .line_text_diff' "$1"; } > "$R/pr/pr.diff"
+  jq '{rules_followed: true, not_checked: "", findings: [{ref: "new", severity: "important", category: "other", path: "src/case.txt",
+       line: .given, text: .text, state: "open", reply: ""}]}' "$1" > "$R/list.json"
+}
+# lpick <name> <wanted line>: runs result on what lset wrote.
+lpick() {
+  rrun "$c" -- result success success
+  rok "$1" jq -e --argjson want "$2" '.list.findings[0].line == $want' "$R/result.json"
+}
+cases=0
+while IFS= read -r row; do
+  cases=$((cases + 1))
+  printf '%s\n' "$row" > "$c/row.json"
+  lset "$c/row.json"
+  lpick "line reading: PR $(jq -r '"\(.pr) \(.finding) line \(.given)"' "$c/row.json")" "$(jq .right "$c/row.json")"
+done < "$here/../../research/notes/finding-line-readings.jsonl"
+rok "line reading: 19 cases ran" test "$cases" = 19
+# two <text> <line at 40> [line at 25]: a row with the readings 40, as given, and 25, the diff file's.
+two() {
+  jq -n --arg t "$1" --arg l "$2" --arg d "${3-filler}" '{given: 40, file_reading: 40, diff_reading: 25, text: $t, line_text_file: $l, line_text_diff: $d}' > "$c/row.json"
+  lset "$c/row.json"
+}
+two 'Bug.' filler
+lpick "a tie takes the diff file's reading" 25
+two 'The saved_of helper reads rows twice.' 'saved_of rows'
+LC_ALL=C awk 'NR == 40 { printf "\377\376" } { print }' "$R/pr/tree/src/case.txt" > "$c/bytes" && cp "$c/bytes" "$R/pr/tree/src/case.txt"
+lpick "a file that is not UTF-8 is still matched" 40
+two 'The saved_of helper reads rows twice.' 'saved_of rows'
+LC_ALL=C awk '{ printf "%s\r\n", $0 }' "$R/pr/tree/src/case.txt" > "$c/bytes" && cp "$c/bytes" "$R/pr/tree/src/case.txt"
+lpick "Windows line ends don't stop the match" 40
+# jq reads a character that is cut off near the end of a file together with what follows it.
+two 'Bug.' raz ''
+LC_ALL=C awk 'NR == 40 { printf "raz\363\n"; next } { print }' "$R/pr/tree/src/case.txt" > "$c/bytes" && cp "$c/bytes" "$R/pr/tree/src/case.txt"
+lpick "a broken character at a line's end keeps the tie rule" 25
+# jq reads a file in blocks of 4,096 bytes, and a character cut off before a block's edge takes line
+# breaks with it, as at a file's end. Two findings on the same two readings write line-texts as
+# "0\n", the given line, "\n", the diff file's, "\n", "1\n", the given line. With lines of n and d
+# bytes, the given one ending in \363, the second \363 is at offset 2n + d + 5. A break lost there
+# moves the diff file's words into the given line's text.
+d='saved_of rows.'
+two 'The saved_of helper reads rows twice.' raz "$d"
+LC_ALL=C awk -v n="$(( (4093 - 5 - ${#d}) / 2 ))" 'NR == 40 { for (i = 1; i < n; i++) printf "x"; printf "\363\n"; next } { print }' \
+  "$R/pr/tree/src/case.txt" > "$c/bytes" && cp "$c/bytes" "$R/pr/tree/src/case.txt"
+jq '.findings += [.findings[0]]' "$R/list.json" > "$c/two.json" && cp "$c/two.json" "$R/list.json"
+rrun "$c" -- result success success
+rok "a broken character inside line-texts keeps the next finding's tie rule" jq -e '.list.findings[1].line == 25' "$R/result.json"
+# Byte 4,000 is the second of the four bytes of the character after the x's.
+two 'The saved_of helper reads rows twice.' "saved_of rows $(printf 'x%.0s' $(seq 3984))$(printf '\360\237\230\200') tail"
+lpick "a line cut at 4,000 bytes inside a character is still matched" 40
+# The given line shares its words only after byte 4,000, so both counts are 0.
+two 'The saved_of helper reads rows twice.' "$(printf 'x%.0s' $(seq 4000)) saved_of rows"
+lpick "words past a line's first 4,000 bytes don't count" 25
+# With two readings, the margin is the difference between their counts of shared words. Under 2, and
+# with only one of the lines changed, whether the push changed the finding's line can't be told.
+# pushed <line>...: last/ is src/case.txt with those lines different.
+pushed() {
+  mkdir -p "$R/last/src"; printf 1a57ed > "$R/last.sha"
+  LC_ALL=C awk -v at=" $* " 'index(at, " " NR " ") { print "before the push"; next } { print }' "$R/pr/tree/src/case.txt" > "$R/last/src/case.txt"
+}
+# cpick <name> <wanted line> <wanted changed>
+cpick() {
+  rrun "$c" -- result success success
+  rok "$1" jq -e --argjson l "$2" --argjson want "$3" '.list.findings[0] | .line == $l and has("changed") and .changed == $want' "$R/result.json"
+}
+said='The saved_of helper reads rows twice.'
+two "$said" rows; pushed 40; cpick "a margin of 1 with only the chosen line changed" 40 null
+two "$said" rows; pushed 25; cpick "a margin of 1 with only the other line changed" 40 null
+two "$said" rows; pushed 25 40; cpick "a margin of 1 with both lines changed" 40 true
+two "$said" rows; pushed; cpick "a margin of 1 with neither line changed" 40 false
+two "$said" 'saved_of rows'; pushed 40; cpick "a margin of 2 takes the chosen line's answer, changed" 40 true
+two "$said" 'saved_of rows'; pushed 25; cpick "a margin of 2 takes the chosen line's answer, unchanged" 40 false
+two 'Bug.' filler; pushed 40; cpick "a tie with only one line changed" 25 null
+jq '.findings += [{id: "f3", state: "listed"}]' "$R/input.json" > "$c/input.json" && cp "$c/input.json" "$R/input.json"
+two "$said" 'saved_of rows'; pushed 40
+jq '.findings[0].ref = "f3"' "$R/list.json" > "$c/listed.json" && cp "$c/listed.json" "$R/list.json"
+cpick "a listed finding's line is chosen like a new one's" 40 true
+rm -rf "$R/last" "$R/last.sha"
+rok "choosing between two readings leaves no file behind" test -z "$(find "$R" -maxdepth 1 \( -name '*.tsv' -o -name 'line-texts' -o -name 'list.lines.json' \))"
+
+# A number that is a removed line of the finding's own file in the diff file says nothing about the
+# push: the finding is likely about the removed line. Line 6 of this diff file is one of src/cut.txt
+# and line 13 one of src/added.txt, which last/ lacks. Both files have those lines unchanged.
+c=$(rcase); with_record "$c"; prep "$c"; R=$c/review; rrun "$c" -- review medium; rrun "$c" -- shape review
+seq 1 20 > "$R/pr/tree/src/cut.txt"; cp "$R/pr/tree/src/cut.txt" "$R/last/src/cut.txt"
+cp "$R/pr/tree/src/cut.txt" "$R/pr/tree/src/other.txt"; cp "$R/pr/tree/src/cut.txt" "$R/last/src/other.txt"
+cp "$R/pr/tree/src/cut.txt" "$R/pr/tree/src/added.txt"
+printf '%s\n' 'diff --git a/src/cut.txt b/src/cut.txt' '--- a/src/cut.txt' '+++ b/src/cut.txt' '@@ -1,3 +1,2 @@' ' 1' '-gone' ' 2' \
+  'diff --git a/src/added.txt b/src/added.txt' '--- a/src/added.txt' '+++ b/src/added.txt' '@@ -1,3 +1,2 @@' ' 1' '-gone' ' 2' > "$R/pr/pr.diff"
+jq '.findings += [{id: "f3", state: "listed", path: "src/cut.txt", line: 3, text: "Listed."}]' "$R/input.json" > "$c/input.json" && cp "$c/input.json" "$R/input.json"
+jq -n '
+  def f($ref; $path; $line): {ref: $ref, severity: "important", category: "other", path: $path, line: $line, text: "A bug.", state: "open", reply: ""};
+  {rules_followed: true, not_checked: "", findings: [f("new"; "src/cut.txt"; 6), f("new"; "src/other.txt"; 6),
+    f("new"; "src/added.txt"; 13), f("f3"; "src/cut.txt"; 6), f("new"; "src/cut.txt"; 5)]}' > "$R/list.json"
+rrun "$c" -- result success success
+rrc "result with a removed line's number" "$c" 0
+cwant "a number that is a removed line of the finding's file can't be told" 0 null
+lwant "the line is kept as given" 0 6
+cwant "the same number for a finding in another file has that file's answer" 1 false
+cwant "a removed line's number can't be told, though the last commit lacks the file" 2 null
+cwant "a listed finding given at a removed line can't be told" 3 null
+rok "it is still repeated" jq -e '.list.findings[3].repeated == true' "$R/result.json"
+cwant "the line beside a removed line is judged" 4 false
+# Git writes a path with a byte outside printable ASCII, a quote or a backslash in quotes in a diff.
+# The diff file's lines of such a file are not read, so a number could be one of its removed lines. A
+# space puts no quotes around a path.
+odd=("$(printf 'src/caf\303\251.txt')" 'src/say"so.txt' 'src/back\slash.txt' 'src/two words.txt')
+for p in "${odd[@]}"; do
+  cp "$R/pr/tree/src/other.txt" "$R/pr/tree/$p"; cp "$R/pr/tree/src/other.txt" "$R/last/$p"
+done
+jq -n '{rules_followed: true, not_checked: "", findings: [$ARGS.positional[]
+  | {ref: "new", severity: "important", category: "other", path: ., line: 3, text: "A bug.", state: "open", reply: ""}]}' \
+  --args "${odd[@]}" > "$R/list.json"
+rrun "$c" -- result success success
+rrc "result with names git puts in quotes" "$c" 0
+cwant "a name with a byte outside ASCII can't be told" 0 null
+lwant "its line is kept as given" 0 3
+cwant "a name with a quote can't be told" 1 null
+cwant "a name with a backslash can't be told" 2 null
+cwant "a name with a space has its own answer" 3 false
+
 c=$(rcase); with_record "$c"; prep "$c"; R=$c/review; rrun "$c" -- shape settle
 rrc "a settle run needs no report" "$c" 0
 rnot "a settle run reads no report" grep -q "The review's report" "$c/claude.in"
@@ -661,12 +1438,12 @@ rok "a settle run is ok without review.log" jq -e '.status == "ok" and .report_o
 c=$(rcase); prep "$c"; R=$c/review; rrun "$c" -- review medium; rrun "$c" -- shape review; rrun "$c" -- result skipped success
 rok "a review plan whose review step was skipped is a failed result" jq -e '.status == "failed" and .list == null' "$R/result.json"
 c=$(rcase); prep "$c"; R=$c/review; rrun "$c" STUB_CLAUDE=hang REVIEW_TIMEOUT=1 REVIEW_GRACE=1 -- review medium; rrun "$c" -- result cancelled skipped
-rok "a timed-out step is a timeout" jq -e '. == {status: "timeout", read_head: "abc123", report_ok: false, list: null}' "$R/result.json"
+rok "a timed-out step is a timeout" jq -e '. == {status: "timeout", read_head: "abc123", compared: null, report_ok: false, list: null}' "$R/result.json"
 c=$(rcase); prep "$c"; R=$c/review; rrun "$c" STUB_CLAUDE=exit1 -- review medium; rrun "$c" -- result failure skipped
-rok "a failed review step is a failed result" jq -e '. == {status: "failed", read_head: "abc123", report_ok: false, list: null}' "$R/result.json"
+rok "a failed review step is a failed result" jq -e '. == {status: "failed", read_head: "abc123", compared: null, report_ok: false, list: null}' "$R/result.json"
 c=$(rcase); rrun "$c" -- result failure skipped
 rrc "result with nothing prepared still writes one" "$c" 0
-rok "a run that prepared nothing is a failed result with no head" jq -e '. == {status: "failed", read_head: null, report_ok: false, list: null}' "$c/review/result.json"
+rok "a run that prepared nothing is a failed result with no head" jq -e '. == {status: "failed", read_head: null, compared: null, report_ok: false, list: null}' "$c/review/result.json"
 c=$(rcase); prep "$c"; R=$c/review; rrun "$c" -- review medium; rrun "$c" -- shape review; echo '[1, 2]' > "$R/list.json"; rrun "$c" -- result success success
 rok "a list that is not an object is a failed result" jq -e '.status == "failed" and .list == null' "$R/result.json"
 c=$(rcase); prep "$c"; rrun "$c" -- result success
@@ -699,6 +1476,21 @@ c=$(rcase); big_diff "$c" 400000; prep "$c"; rrun "$c" -- shape settle
 rok "a large diff with no open finding is left out" test "$(grep -c 'diff --git' "$c/claude.in")" = 0 -a -n "$(grep 'The diff is too large to show here' "$c/claude.in")"
 c=$(rcase); with_record "$c"; big_diff "$c" 1000; prep "$c"; rrun "$c" -- shape settle
 rok "a small diff is given whole" test "$(grep -c -x '> diff --git a/src/big.ts b/src/big.ts' "$c/claude.in")" = 1
+# A review also shows the findings the owner signed off. When their files make the cut too long, the
+# cut keeps the files of the open ones alone.
+diff_part() { sed -n '/^## The diff$/,$p' "$1/claude.in"; }   # the PR's diff, without the push's
+signed_off() { # signed_off <case>: with_record plus f3, signed off, in src/big.ts
+  with_record "$1"
+  a_run 20 completed "$bot" 'review verdict' "$(jq -c '.next_id = 4 | .findings += [.findings[0] + {id: "f3", path: "src/big.ts", state: "overridden", comment: 4713}]' "$1/rec.json")" | on_commit "$1" abc123
+}
+c=$(rcase); signed_off "$c"; big_diff "$c" 400000; prep "$c"; rrun "$c" -- review medium; rrun "$c" -- shape review
+rok "a signed-off finding's large file does not hide the open one's diff" test "$(grep -c -x '### f3' "$c/claude.in")" = 1 \
+  -a "$(diff_part "$c" | grep -c -x '> diff --git a/src/app.ts b/src/app.ts')" = 1 -a "$(diff_part "$c" | grep -c -x '> diff --git a/src/big.ts b/src/big.ts')" = 0
+c=$(rcase); signed_off "$c"; big_diff "$c" 1000
+{ printf 'diff --git a/src/huge.ts b/src/huge.ts\n--- a/src/huge.ts\n+++ b/src/huge.ts\n@@ -1 +1 @@\n+'; head -c 300000 /dev/zero | tr '\0' y; echo; } >> "$c/pr.diff"
+prep "$c"; rrun "$c" -- review medium; rrun "$c" -- shape review
+rok "a signed-off finding's file is shown when the cut fits" test "$(diff_part "$c" | grep -c -x '> diff --git a/src/app.ts b/src/app.ts')" = 1 \
+  -a "$(diff_part "$c" | grep -c -x '> diff --git a/src/big.ts b/src/big.ts')" = 1 -a "$(diff_part "$c" | grep -c -x '> diff --git a/src/huge.ts b/src/huge.ts')" = 0
 
 # No text the PR controls reaches a command line: a title and a branch that would run a command.
 c=$(rcase); jq '.title = "$(touch pwned)" | .head.ref = "$(touch pwned)" | .body = "Plain words."' "$c/pr.json" > "$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"
@@ -862,6 +1654,20 @@ arc "a record over 65,535 bytes is refused" "$c" 1
 aok "a record that is too large posts nothing" nothing_posted "$c"
 aok "a record that is too large is said, and no text is cut" jq -e '.conclusion == "failure" and .output.title == "The review'"'"'s record is too large to store" and (.output | has("text") | not)' <(check_of "$c")
 
+# A sign-off that came while the review was reading. Its findings are kept and get no thread. When the
+# record with them is too large, the sign-off stands without the review, so it still lets the PR merge.
+signed_during='{"name": "x", "kind": "outcome", "facts": {"signoff": true, "signed_here": true}, "list": [{"text": "The guard is gone."}]}'
+c=$(acase "$signed_during"); arun "$c"
+arc "a sign-off during the review passes" "$c" 0
+aok "a sign-off during the review opens no thread" test "$(posts "$c" 'POST repos/o/r/pulls')" = 0
+aok "its finding is in the record and in the check's summary" jq -e '.conclusion == "success" and .output.title == "Signed off by the owner"
+  and (.output.summary | contains("The guard is gone.")) and (.output.text | fromjson | .findings | map([.id, .state, .comment])) == [["f1", "overridden", null]]' <(check_of "$c")
+c=$(acase "$signed_during")
+jq '.files = ([range(600) | {key: ("src/" + ("d" * 110) + "/\(.).ts"), value: "0123456789abcdef0123456789abcdef01234567 modified -"}] | from_entries)' "$c/facts.json" > "$c/f2.json" && mv "$c/f2.json" "$c/facts.json"
+arun "$c"
+arc "a sign-off during a review whose record is too large passes" "$c" 0
+aok "and says there was no review" jq -e '.conclusion == "success" and .output.title == "Signed off by the owner with no review"' <(check_of "$c")
+
 # Errors: the check is completed as failed, and what was posted is kept in its text.
 c=$(acase "$one_finding"); arun "$c" STUB_FAIL='POST repos/o/r/issues/7/comments'
 arc "a failed call is an error" "$c" 2
@@ -1008,6 +1814,10 @@ rerun_is "a cleared finding under a sign-off that stands is left" "$c" 0
 c=$(ucase stands failure "$(rec fail open-findings)"); echo ffff999 > "$c/run-head"; urun "$c"
 rerun_is "a run that started for another commit is not rerun" "$c" 0
 uok "the other commit is said" grep -q 'run 70 started for another commit, so nothing is rerun. Push, or reopen the PR, to start a review for this one.' "$c/err"
+c=$(ucase stands failure "$(rec fail open-findings)"); : > "$c/run-head"; urun "$c"
+rerun_is "a run GitHub names no commit for is not rerun" "$c" 0
+uok "the missing commit is said" grep -q "GitHub's answer for run 70 names no commit, so nothing is rerun. Rerun the review by hand." "$c/err"
+unot "the missing commit is not called another commit" grep -q 'another commit' "$c/err"
 
 # The gate's state counts only for this PR, this base and this head, as the review reads it.
 for other in '.pr = 8' '.head = "ffff999"' '.base = "main"' '.v = 1'; do
