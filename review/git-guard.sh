@@ -416,9 +416,9 @@ read_commands() {
     q = in_q
     for (i = start; i <= stop; i++) {
       c = C[i]
-      if (q == "\047") { if (c == q) q = ""; else add(c == "\n" ? "\036" : c); continue }
+      if (q == "\047") { if (c == q) { q = ""; end_name() } else add(c == "\n" ? "\036" : c); continue }
       if (q == "$") {   # $\047 \047, where a backslash escapes
-        if (c == "\\") { c = C[++i]; add(c == "n" ? "\036" : c) } else if (c == "\047") q = ""; else add(c == "\n" ? "\036" : c)
+        if (c == "\\") { c = C[++i]; add(c == "n" ? "\036" : c) } else if (c == "\047") { q = ""; end_name() } else add(c == "\n" ? "\036" : c)
         continue
       }
       if (c == "\\") {
