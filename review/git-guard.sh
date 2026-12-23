@@ -974,12 +974,12 @@ judge_text() {
   judge "$text"; status=$?
   (( status )) && names_one "$text" || return
   [[ ${2:-} == lines && $status == 4 ]] || deny "$could_not_read"
-  [[ $text != *\\$'\n'* ]] || text+=$'\n'$(joined "$text")   # both, as in names_one
   while IFS= read -r line; do
     (( ++judged <= 200 )) || deny "$could_not_read"
     judge "$line"
-  done < <(LC_ALL=C awk '{ bare = $0; gsub(/["\047\\]/, "", bare) }
-    bare ~ /git.*(commit|am|cherry-pick|revert|push|--continue)|curl|env.*-([A-Za-z0-9]*S|-s)/' <<<"$text")
+  done < <(LC_ALL=C awk 'NR == FNR { seen[$0] } NR > FNR && $0 in seen { next }   # then the lines that joining changed
+    { bare = $0; gsub(/["\047\\]/, "", bare) }
+    bare ~ /git.*(commit|am|cherry-pick|revert|push|--continue)|curl|env.*-(.*[S$`]|-.*s)/' - <(joined "$text") <<<"$text")
 }
 # For text that a shell of its own runs: a `cd` in it ends with it.
 judge_inside() {

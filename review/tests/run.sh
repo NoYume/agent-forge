@@ -147,6 +147,14 @@ $(times 'run this \
 git push origin main
 EOF
 bash x.sh"
+quick "110 pushes of a feature branch and one joined line, in a script whose quote stays open" allow "cat > x.sh <<'EOF'
+echo \"it's
+$(times 'git push origin feature/x
+' 110)
+run this \\
+now
+EOF
+bash x.sh"
 quick "200000 open parentheses" deny "git commit -m x $(fill '(' 200000)"
 quick "2000 checkouts" deny "$(times 'git checkout -b feature/y && ' 2000) git commit -m x"
 quick "50000 branches in one push" deny "git push origin $(times 'x ' 50000)"
