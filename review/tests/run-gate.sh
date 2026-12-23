@@ -2037,6 +2037,8 @@ ask_is "the review could not finish on a PR that a bot opened" true false true f
 ask_is "the review still runs on a PR that a bot opened" false false false false . false true
 ask_is "a draft that a bot opened" false false true false '.cause = "draft"' false true
 ask_is "the review could not finish, on a PR labelled needs-review" true true true false null
+ask_is "the review stopped with findings in its record, on a PR labelled needs-review" true true true false "$open | .cause = \"stopped\""
+ask_is "the review stopped with findings in its record" false false true false "$open | .cause = \"stopped\""
 
 reasons_of() { "$apply" --render "$1" 7 | grep '^- '; }   # the bullets of an outcome's comment
 not_yet="Your sign-off isn't needed yet. Until it is, open findings and a failed review are for the PR's author to deal with. The gate asks here when the review has passed, or when what is still open is yours to decide."
