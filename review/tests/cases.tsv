@@ -857,6 +857,11 @@ deny	feature	A='-Sgit\_push\_origin\_main'; stdbuf -oL env $A
 deny	feature	A='git push origin main'; stdbuf -oL env X=1 $A
 allow	feature	A=ls; env $UNSET $UNSET $A && git commit -m x
 deny	feature	env $UNSET -u X -S 'git\_push\_origin\_main'
+deny	feature	env $UNSET -u "$HOME" -S 'git\_push\_origin\_main'
+deny	feature	stdbuf -oL env -C "$HOME" -S 'git\_push\_origin\_main'
+deny	feature	A=X; stdbuf -oL env -u $A -S 'git\_push\_origin\_main'
+deny	feature	A='X -S'; stdbuf -oL env -u $A 'git\_push\_origin\_main'
+allow	feature	stdbuf -oL env -C "$HOME" sort -S 1G f && git commit -m x
 allow	feature	env $UNSET sort -S 1G f && git commit -m x
 # A backslash at the end of a line joins it to the next.
 deny	feature	env -\{nl}S 'git\_push\_origin\_main'

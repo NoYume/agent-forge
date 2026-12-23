@@ -898,7 +898,7 @@ may_be_split() {
 # Every command in the text $1, and in the text it hands to a shell. pushed holds the folders that `popd` goes back
 # to, each after a \035.
 judge() {
-  local commands status line words split joined sure sets runner in_env bare k within=$chain chain=$chain outer=()
+  local commands status line words split joined sure sets runner in_env bare was k within=$chain chain=$chain outer=()
   commands=$(read_commands "$1"); status=$?
   while IFS= read -r line; do
     IFS=$'\037' read -ra words <<<"$line"
@@ -942,7 +942,7 @@ judge() {
         \$*) (( sets )) || runner='' ;;
         *) runner=''; [[ -n $in_env && "env $bare" =~ $takes_value ]] || in_env='' ;;
       esac
-      bare=''
+      was=$bare bare=''
       if [[ -n $in_env && ${words[k]} == [-\$\`]* ]] && may_be_split "${words[k]}"; then deny "$env_string"; fi
       case ${words[k]} in
         [A-Za-z_]*=*) (( sets == 1 )) && [[ ${words[k]%%=*} =~ ^[A-Za-z0-9_]+$ ]] && set_variable "${words[k]}" ;;
@@ -965,7 +965,7 @@ judge() {
           known "${words[k]}"
           [[ $filled != "${words[k]}" ]] || { sets=0 runner=''; continue; }   # only a run would tell
           read -ra split <<<"${filled//$'\036'/ }"
-          words=("${split[@]}" "${words[@]:k+1}") k=-1
+          words=("${split[@]}" "${words[@]:k+1}") k=-1 bare=$was   # it may be the value of the option before it
           (( ${#words[@]} <= 5000 )) || deny "$could_not_read"
           [[ ${words[0]:-} == \$* ]] && sets=0 ;;
         ssh | */ssh) judge_apart "${words[*]:k+1}"; break ;;
