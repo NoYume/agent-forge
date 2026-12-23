@@ -247,13 +247,13 @@ joined() {
 # Whether the text $1 has the words of a command that is judged here. `env -S` is one, whatever it runs: its string can
 # spell a command in a way that no rule here sees.
 names_one() {
-  local text=$1
+  local text=$1 option='(^|[^[:alnum:]_]|\$[[:alnum:]_]+)-([[:alnum:]]*[S$`]|-[a-z-]*[$`]|-s(p[a-z-]*)?([^[:alnum:]-]|$))'
   [[ $text != *\\$'\n'* ]] || text+=$'\n'$(joined "$1")   # both, because a backslash in a comment joins nothing
   [[ $text != *\\[nt]* ]] || text+=$'\n'$(sed 's/\\[nt]/ /g' <<<"$text")   # `printf` makes them a newline and a tab
   text=$(tr -d "\"'\\\\" <<<"$text")
   { [[ $text == *git* ]] && grep -Eq -- '(^|[^[:alnum:]_])(commit|am|cherry-pick|revert|push)([^[:alnum:]_-]|$)|--continue' <<<"$text"; } ||
     { [[ $text == *curl* ]] && grep -Eq -- 'rulesets|/protection|repos/' <<<"$text"; } ||
-    { grep -Eq -- '(^|[^[:alnum:]_.-])g?env([^[:alnum:]_.-]|$)' <<<"$text" && grep -Eq -- '(^|[^[:alnum:]_])-([[:alnum:]]*S|-s(p[a-z-]*)?([^[:alnum:]-]|$))' <<<"$text"; }
+    { grep -Eq -- '(^|[^[:alnum:]_.-])g?env([^[:alnum:]_.-]|$)' <<<"$text" && grep -Eq -- "$option" <<<"$text"; }   # an -S, or a variable that may spell it
 }
 names_one "$cmd" || exit 0
 
@@ -291,7 +291,7 @@ read_commands() {
     else if (redirect == "<<<") text(word)
     else if (redirect) named[base(word)]
     else {
-      if (word ~ /^(-[^aCPSu-]*S|--s|\$)/ && line ~ /\037([^\037]*\/)?g?env(\037|$)/) keep = 1
+      if (word ~ /^(-[^aCPSu-]*S|--s|[$`]|-.*[$`])/ && line ~ /\037([^\037]*\/)?g?env(\037|$)/) keep = 1
       value = at && (runner " " last) ~ takes_value; front = at && !value   # `sudo -u <name> <command>`: only the command is in front
       if (word ~ /^([^=]*\/)?(git|cd|pushd|popd|eval|curl|ssh)$/ || (front && word ~ /^(trap|([^=]*\/)?(rm|mv|mkdir)|\$(\{[A-Za-z0-9_]+\}|[A-Za-z0-9_]+))$/)) keep = 1
       if (script && word !~ /^[-+]/ && script != 2) { runs_file(word); script = 0 }   # the first word after a shell that is no option
@@ -878,10 +878,27 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
   esac
 }
 
+# Whether env may read the word $1 as its option -S. A part that only a run would tell may be empty, or hold the option.
+# Sets bare to the word without those parts.
+may_be_split() {
+  local count=0 holds split='(-[0iv]*S|--s(p[a-z-]*)?([=[:space:])}]|$))' part='\$(\{[^{}]*\}|\([^()]*\)|[A-Za-z0-9_]+|[@*!])|`[^`]*`'
+  bare=$1
+  if [[ $bare == *[\$\`]* ]]; then
+    known "$bare"; bare=$filled
+    holds="[\$][{(].*[-+='\"[:space:]]$split|\`.*['\"[:space:]]$split"
+    [[ ! $bare =~ $holds ]] || return 0
+    while [[ $bare =~ $part ]]; do   # the innermost first
+      (( count++ < 20 )) || deny "$could_not_read"
+      bare=${bare/"${BASH_REMATCH[0]}"/}
+    done
+  fi
+  [[ $bare =~ ^$split ]]
+}
+
 # Every command in the text $1, and in the text it hands to a shell. pushed holds the folders that `popd` goes back
 # to, each after a \035.
 judge() {
-  local commands status line words split joined sure sets runner in_env k within=$chain chain=$chain outer=()
+  local commands status line words split joined sure sets runner in_env bare k within=$chain chain=$chain outer=()
   commands=$(read_commands "$1"); status=$?
   while IFS= read -r line; do
     IFS=$'\037' read -ra words <<<"$line"
@@ -914,23 +931,25 @@ judge() {
         left=${pushed##*$'\035'} pushed=${pushed%$'\035'*}
         change_folder "$joined" "$sure" -; continue ;;
     esac
-    sets=1 runner='' in_env=''
+    sets=1 runner='' in_env='' bare=''
     for (( k = 0; k < ${#words[@]}; k++ )); do
-      (( k )) && [[ -n $runner && "$runner ${words[k-1]}" =~ $takes_value ]] && continue
+      (( k )) && [[ -n $runner && "$runner ${words[k-1]}" =~ $takes_value ]] && { bare=''; continue; }
       # Any other word ends the options of the runner before it. A variable is filled in first. One that can't be, or
       # a substitution, may be empty, so an -S after it may still be an option of env.
       case ${words[k]} in
+        \$*=* | \`*) runner='' ;;
         -* | *=*) ;;
-        \$* | \`*) (( sets )) || runner='' ;;
-        *) runner=''; (( k )) && [[ -n $in_env && "env ${words[k-1]}" =~ $takes_value ]] || in_env='' ;;
+        \$*) (( sets )) || runner='' ;;
+        *) runner=''; [[ -n $in_env && "env $bare" =~ $takes_value ]] || in_env='' ;;
       esac
+      bare=''
+      if [[ -n $in_env && ${words[k]} == [-\$\`]* ]] && may_be_split "${words[k]}"; then deny "$env_string"; fi
       case ${words[k]} in
-        -*S* | --s*) [[ -n $in_env && ${words[k]} =~ ^(-[0iv]*S|--s(p[a-z-]*)?(=|$)) ]] && deny "$env_string" ;;
         [A-Za-z_]*=*) (( sets == 1 )) && [[ ${words[k]%%=*} =~ ^[A-Za-z0-9_]+$ ]] && set_variable "${words[k]}" ;;
         *=* | -* | [0-9]* | export | local | declare | readonly | typeset | builtin | command) ;;
         time) (( sets )) && runner='time' ;;   # as a word of the shell, it leaves the variables after it to the shell
         # These start the command that follows, and a variable set after them is not the shell's.
-        env | genv | */env | */genv) runner=env in_env=1; (( sets )) && sets=2 ;;   # after a word that isn't known here, too
+        env | genv | */env | */genv) in_env=1; (( sets )) && sets=2 runner=env ;;   # in_env after a word that isn't known here, too
         exec | sudo | doas | nohup | setsid | caffeinate | nice | timeout | xargs | xcrun | */time | */sudo | */doas | */nohup | */setsid | */caffeinate | */nice | */timeout | */xargs | */xcrun) (( sets )) && sets=2 runner=${words[k]##*/} ;;
         rm | mv | mkdir | */rm | */mv | */mkdir) (( sets )) && { touch_folders "${words[k]##*/}" "${words[@]:k+1}"; break; } ;;
         git | */git) judge_git "$joined" "$sure" "${words[@]:k+1}"; break ;;

@@ -815,6 +815,12 @@ deny	feature	g''it push origin main
 deny	main	env X=1 "$PY" -u git push origin main
 deny	main	stdbuf -oL env X=1 "$PY" -u git push origin main
 deny	main	stdbuf -oL env X=1 rm -u git push origin main
+deny	main	env X=1 `echo unshare` -u git push origin main
+deny	main	sudo `echo unshare --x=1` -u git push origin main
+deny	main	env "$(echo unshare --x=1)" -u git push origin main
+deny	main	env X=1 gh -u git push origin main
+deny	main	mytool env -a git push origin main
+allow	feature	mytool env -a git push origin feature/x
 # Only a run would tell what these words are. When one is empty, the -S after it is an option of env.
 deny	feature	env LC_ALL=C "$SORT" -S 1G f
 deny	feature	env $UNSET -S 'git\_push\_origin\_main'
@@ -824,6 +830,26 @@ deny	feature	env $(true) -S 'git\_push\_origin\_main'
 deny	feature	env `true` -S 'git\_push\_origin\_main'
 deny	feature	env $(cat /dev/null) -S 'git\_push\_origin\_main'
 deny	feature	env `cat /dev/null` -S 'git\_push\_origin\_main'
+deny	feature	env ${UNSET}-S 'git\_push\_origin\_main'
+deny	feature	env $UNSET-S'git\_push\_origin\_main'
+deny	feature	env $(true)-S 'git\_push\_origin\_main'
+deny	feature	env `true`-S 'git\_push\_origin\_main'
+deny	feature	env -${UNSET}S 'git\_push\_origin\_main'
+deny	feature	env -$(true $(true))S 'git\_push\_origin\_main'
+deny	feature	env --${UNSET}split-string='git\_push\_origin\_main'
+deny	feature	env ${UNSET:--S} 'git\_push\_origin\_main'
+deny	feature	env $(echo "-S") 'git\_push\_origin\_main'
+deny	feature	A=S; env -$A 'git\_push\_origin\_main'
+deny	feature	env -"$UNSET"S 'git\_push\_origin\_main'
+deny	feature	env -"$UNSET"\{nl}S 'git\_push\_origin\_main'
+deny	feature	env ${UNSET}-u X -S 'git\_push\_origin\_main'
+deny	feature	A=u; env -$A X -S 'git\_push\_origin\_main'
+allow	feature	env ${UNSET}-i sort -S 1G f && git commit -m x
+deny	feature	stdbuf -oL env X=1 -${UNSET}S 'git\_push\_origin\_main'
+deny	feature	cat > x.sh <<'EOF'{nl}env $UNSET-S 'gh\_pr\_merge\_5'{nl}echo 'open{nl}EOF{nl}bash x.sh
+deny	feature	cat > x.sh <<'EOF'{nl}echo "it's{nl}env -${UNSET}S 'git\_push\_origin\_main'{nl}EOF{nl}bash x.sh
+allow	feature	env ${UNSET}-i "$PWD/x-S/run" -S 1 && git commit -m x
+allow	feature	env X="$(sort -S 1G f)" "$PY" --scale=$N && git commit -m x
 deny	feature	A='git push origin main'; env $UNSET $A
 deny	feature	A='git push origin main'; env $(cat /dev/null) X=1 $A
 deny	feature	A='-Sgit\_push\_origin\_main'; env $UNSET $A
