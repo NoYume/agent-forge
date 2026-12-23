@@ -299,7 +299,7 @@ read_commands() {
     else if (redirect == "<<<") text(word)
     else if (redirect) named[base(word)]
     else {
-      if (word ~ /^(-[^aCPSu-]*S|--s|[$`]|-.*[$`])/ && line ~ /\037([^\037]*\/)?g?env(\037|$)/) keep = 1
+      if (word ~ /^(-[^aCPSu-]*S|--s|[$`]|-.*[$`])/ && has_env) keep = 1
       value = at && (runner " " last) ~ takes_value; front = at && !value   # `sudo -u <name> <command>`: only the command is in front
       if (word ~ /^([^=]*\/)?(git|cd|pushd|popd|eval|curl|ssh)$/ || (front && word ~ /^(trap|([^=]*\/)?(rm|mv|mkdir)|\$(\{[A-Za-z0-9_]+\}|[A-Za-z0-9_]+))$/)) keep = 1
       if (script && word !~ /^[-+]/ && script != 2) { runs_file(word); script = 0 }   # the first word after a shell that is no option
@@ -324,6 +324,7 @@ read_commands() {
         leads = last == "function" || word ~ /^(function|if|while|until|then|do|else|elif|!|\{)$/
       }
       last = word; line = line "\037" word; count++
+      if (word ~ /^(.*\/)?g?env$/) has_env = 1
     }
     word = part = redirect = ""; has = joins = quoted = 0
   }
@@ -354,26 +355,26 @@ read_commands() {
       line = substr(line, says); gsub(/\\n/, "\036", line); gsub(/\\t/, " ", line); if (printf_) gsub(/\037/, "\036", line); else gsub(/\037/, " ", line)
       text(line)
     }
-    line = last = runner = ""; keep = sets = script = count = fresh = says = 0; leads = at = 1
+    line = last = runner = ""; keep = has_env = sets = script = count = fresh = says = 0; leads = at = 1
   }
   function end_chain() { end_command(); chain = ++chains; fresh = 1; from_pipe = 0 }
   # kind is "(" for a subshell, and "$" or "`" for a substitution, which is part of the word around it.
   function open(kind) {
     if (kind == "(" && redirect == "") end_command()
     d++; kinds[d] = kind; starts[d] = i; quotes[d] = q; words[d] = word part; haves[d] = has
-    lines[d] = line; keeps[d] = keep; redirects[d] = redirect; outers[d] = outer; inner[d] = chain
+    lines[d] = line; keeps[d] = keep; has_envs[d] = has_env; redirects[d] = redirect; outers[d] = outer; inner[d] = chain
     scripts[d] = script; blocks[d] = block; freshes[d] = fresh; leadses[d] = leads; ats[d] = at; setses[d] = sets; lasts[d] = last; runners[d] = runner
     sayses[d] = says; printfs[d] = printf_; firsts[d] = first; from_pipes[d] = from_pipe
     script = block = sets = says = from_pipe = 0; leads = at = fresh = 1; last = runner = ""
     outer = outer chain "."; chain = ++chains; first = m + 2
-    q = word = part = line = redirect = ""; has = keep = 0
+    q = word = part = line = redirect = ""; has = keep = has_env = 0
     out[++m] = "("
     if (m - free > 100) exit 3
   }
   function close_it(   k, s) {
     end_command()
     if (out[m] == "(") m--; else out[++m] = ")"
-    q = quotes[d]; word = words[d]; part = ""; has = haves[d]; line = lines[d]; keep = keeps[d]; redirect = redirects[d]
+    q = quotes[d]; word = words[d]; part = ""; has = haves[d]; line = lines[d]; keep = keeps[d]; has_env = has_envs[d]; redirect = redirects[d]
     outer = outers[d]; chain = inner[d]; script = scripts[d]; block = blocks[d]; fresh = freshes[d]; leads = leadses[d]
     at = ats[d]; sets = setses[d]; last = lasts[d]; runner = runners[d]; says = sayses[d]; printf_ = printfs[d]; first = firsts[d]; from_pipe = from_pipes[d]
     if (kinds[d] != "(" || redirect != "") {   # a long one is left out: what it runs is printed already
