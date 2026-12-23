@@ -1920,6 +1920,12 @@ uok "the record names no run, after a dropped sign-off: the gate asks" asked_aga
 c=$(dropped_case); echo fee1dead >"$c/run-head"; urun "$c" STUB_FAIL='POST repos/o/r/issues/7/labels'
 urc "the gate can't ask after a dropped sign-off" "$c" 0
 uok "the gate can't ask after a dropped sign-off: the log says so" grep -q 'could not ask for a new sign-off' "$c/err"
+c=$(dropped_case); echo '{"check_runs": 1}' >"$c/checks/abc123.1.json"; urun "$c"
+urc "a failed read after a dropped sign-off is an error" "$c" 2
+uok "a failed read after a dropped sign-off: the gate asks" asked_again "$c"
+uok "a failed read after a dropped sign-off: nothing is rerun" test "$(reruns "$c")" = 0
+c=$(ucase stands failure "$(rec fail open-findings)"); echo '{"check_runs": 1}' >"$c/checks/abc123.1.json"; urun "$c"
+unot "a failed read under a sign-off that stands: nothing is asked" asked_again "$c"
 
 # Nothing to rerun.
 c=$(ucase stands -); urun "$c"

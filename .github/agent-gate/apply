@@ -217,7 +217,7 @@ def enforce_lines:
     | [{now: "This PR waits for \($it)", later: "This PR will need \($it) once the review has passed", check: "This PR needs \($it)"}[$when]
        + (if $again then ", because your earlier one no longer covers it" else "" end) + ". Here is what flagged it:", ""] + bullets(.reasons)
     + {now: ["", "To sign off\(if $again then " again" else "" end), type `/signoff-agent-pr \($n)` in Claude Code, or add the `approved` label on GitHub."],
-       later: ["", "You don\u0027t need to do anything yet. The gate asks here when the review has passed, or when what is still open is yours to decide."],
+       later: ["", "Your sign-off isn\u0027t needed yet. Until it is, open findings and a failed review are for the PR\u0027s author to deal with. The gate asks here when the review has passed, or when what is still open is yours to decide."],
        check: []}[$when]
   end;
 ([marker, ""] + enforce_lines) | join("\n")
