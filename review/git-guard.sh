@@ -259,10 +259,15 @@ names_one "$cmd" || exit 0
 # Commands joined by `&&` share a chain: each runs only if the ones before it worked. A chain inside parentheses
 # has the outer chain's number in front (2.5 is inside 2).
 # Words come without their quotes, and with \036 for a newline. A `git` inside a string is text, not a command.
+# takes_value: a program that starts another one, and an option of it whose value is the next word.
+takes_value='^(sudo -([^CDRTUghprtu-]*[CDRTUghprtu]|-(user|other-user|group|host|prompt|chdir|chroot|close-from|command-timeout|role|type))'
+takes_value+='|doas -[^aCu-]*[aCu]|env -([^CPSu-]*[CPSu]|-(unset|chdir|split-string))|nice -([^n-]*n|-adjustment)|timeout -([^ks-]*[ks]|-(kill-after|signal))'
+takes_value+='|xargs -([^EIJLPRSadns-]*[EIJLPRSadns]|-(arg-file|delimiter|max-args|max-procs|max-chars|process-slot-var))'
+takes_value+='|caffeinate -[^tw-]*[tw]|xcrun --?(sdk|toolchain)|time -([^fo-]*[fo]|-(format|output))|exec -[^a-]*a)$'
 # Exits 3 when a quote or a parenthesis never closes (then the text was not read the way the shell reads it), and
 # when there is more to judge than the hook's time allows: 100 lines, or 5000 words in one command.
 read_commands() {
-  printf '%s' "$1" | LC_ALL=C awk '
+  printf '%s' "$1" | LC_ALL=C awk -v takes_value="$takes_value" '
   # A word grows in parts, so that a long one is not copied once per character.
   function add(s) { part = part s; has = 1; if (length(part) > 250) { word = word part; part = "" } }
   function end_word() {
@@ -272,22 +277,23 @@ read_commands() {
     else if (redirect == "<<<") text(word)
     else if (redirect) named[base(word)]
     else {
-      if (word ~ /^([^=]*\/)?(git|cd|pushd|popd|eval|curl|ssh)$/ || (at && word ~ /^(trap|rm|mv|mkdir|\$(\{[A-Za-z0-9_]+\}|[A-Za-z0-9_]+))$/)) keep = 1
+      value = at && (runner " " last) ~ takes_value; front = at && !value   # `sudo -u <name> <command>`: only the command is in front
+      if (word ~ /^([^=]*\/)?(git|cd|pushd|popd|eval|curl|ssh)$/ || (front && word ~ /^(trap|([^=]*\/)?(rm|mv|mkdir)|\$(\{[A-Za-z0-9_]+\}|[A-Za-z0-9_]+))$/)) keep = 1
       if (script && word !~ /^[-+]/ && script != 2) { runs_file(word); script = 0 }   # the first word after a shell that is no option
       else if (script == 2) script = 1
       else if (script && word ~ /^-[a-zA-Z]*n/) script = 0     # it only checks
       else if (script && word ~ /^-[a-zA-Z]*[cs]/) { runs_text = 1; script = 0 }
       else if (script && word ~ /[oO]$/) script = 2
-      else if (at && word ~ /[$`\/]/ && word !~ /^([A-Za-z_][A-Za-z0-9_]*=.*|.*\/(ba|z|da|k|fi)?sh)$/) runs_file(word)
-      else if (!at || word ~ /=/) named[base(word)]
-      if (word ~ /^([^=]*\/)?(ba|z|da|k|fi)?sh$/ || (at && word ~ /^(source|\.)$/)) {
+      else if (front && word ~ /[$`\/]/ && word !~ /^([A-Za-z_][A-Za-z0-9_]*=.*|.*\/(ba|z|da|k|fi)?sh)$/) runs_file(word)
+      else if (!front || word ~ /=/) named[base(word)]
+      if (word ~ /^([^=]*\/)?(ba|z|da|k|fi)?sh$/ || (front && word ~ /^(source|\.)$/)) {
         if (last !~ /^(-s|--shell)$/) keep = script = 1   # not in `shellcheck -s bash x.sh`
-      } else if (word ~ /^([^=]*\/)?(ssh|eval)$/ || (at && word == "trap")) runs_text = 1
-      if (at && word ~ /^(echo|printf)$/) { says = length(line word) + 3; printf_ = word == "printf" }
+      } else if (word ~ /^([^=]*\/)?(ssh|eval)$/ || (front && word == "trap")) runs_text = 1
+      if (front && word ~ /^(echo|printf)$/) { says = length(line word) + 3; printf_ = word == "printf" }
       if (at) {   # no word yet but variables, options and commands that run another one
-        if (word ~ /^[A-Za-z_][A-Za-z0-9_]*=/) sets = 1
-        at = last == "function" || word ~ /^([A-Za-z_][A-Za-z0-9_]*=.*|-.*|[0-9.]+[smhd]?|([^=]*\/)?(sudo|doas|env|time|nohup|setsid|caffeinate|nice|timeout|xargs|xcrun)|exec|command|builtin|export|local|declare|readonly|typeset|function|if|while|until|then|do|else|elif|!|\{)$/ ||
-          (last ~ /^(-[a-zA-Z]*[ugI]|-[sC]|--(user|group|signal|chdir))$/ && line ~ /\037([^\037]*\/)?(sudo|doas|env|nice|timeout|xargs|caffeinate|xcrun)\037/)   # sudo -u <name> <command>
+        if (front && word ~ /^[A-Za-z_][A-Za-z0-9_]*=/) sets = 1
+        if (front && word ~ /^(exec|([^=]*\/)?(sudo|doas|env|time|nice|timeout|xargs|caffeinate|xcrun))$/) runner = base(word)
+        at = value || last == "function" || word ~ /^([A-Za-z_][A-Za-z0-9_]*=.*|-.*|[0-9.]+[smhd]?|([^=]*\/)?(sudo|doas|env|time|nohup|setsid|caffeinate|nice|timeout|xargs|xcrun)|exec|command|builtin|export|local|declare|readonly|typeset|function|if|while|until|then|do|else|elif|!|\{)$/
       }
       if (leads) {   # still among the words a command can start with
         if (word ~ /^(if|for|while|until|case|select|\{)$/) block++
@@ -325,7 +331,7 @@ read_commands() {
       line = substr(line, says); gsub(/\\n/, "\036", line); if (printf_) gsub(/\037/, "\036", line); else gsub(/\037/, " ", line)
       text(line)
     }
-    line = last = ""; keep = sets = script = count = fresh = says = 0; leads = at = 1
+    line = last = runner = ""; keep = sets = script = count = fresh = says = 0; leads = at = 1
   }
   function end_chain() { end_command(); chain = ++chains; fresh = 1; from_pipe = 0 }
   # kind is "(" for a subshell, and "$" or "`" for a substitution, which is part of the word around it.
@@ -333,9 +339,9 @@ read_commands() {
     if (kind == "(" && redirect == "") end_command()
     d++; kinds[d] = kind; starts[d] = i; quotes[d] = q; words[d] = word part; haves[d] = has
     lines[d] = line; keeps[d] = keep; redirects[d] = redirect; outers[d] = outer; inner[d] = chain
-    scripts[d] = script; blocks[d] = block; freshes[d] = fresh; leadses[d] = leads; ats[d] = at; setses[d] = sets; lasts[d] = last
+    scripts[d] = script; blocks[d] = block; freshes[d] = fresh; leadses[d] = leads; ats[d] = at; setses[d] = sets; lasts[d] = last; runners[d] = runner
     sayses[d] = says; printfs[d] = printf_; firsts[d] = first; from_pipes[d] = from_pipe
-    script = block = sets = says = from_pipe = 0; leads = at = fresh = 1; last = ""
+    script = block = sets = says = from_pipe = 0; leads = at = fresh = 1; last = runner = ""
     outer = outer chain "."; chain = ++chains; first = m + 2
     q = word = part = line = redirect = ""; has = keep = 0
     out[++m] = "("
@@ -346,7 +352,7 @@ read_commands() {
     if (out[m] == "(") m--; else out[++m] = ")"
     q = quotes[d]; word = words[d]; part = ""; has = haves[d]; line = lines[d]; keep = keeps[d]; redirect = redirects[d]
     outer = outers[d]; chain = inner[d]; script = scripts[d]; block = blocks[d]; fresh = freshes[d]; leads = leadses[d]
-    at = ats[d]; sets = setses[d]; last = lasts[d]; says = sayses[d]; printf_ = printfs[d]; first = firsts[d]; from_pipe = from_pipes[d]
+    at = ats[d]; sets = setses[d]; last = lasts[d]; runner = runners[d]; says = sayses[d]; printf_ = printfs[d]; first = firsts[d]; from_pipe = from_pipes[d]
     if (kinds[d] != "(" || redirect != "") {   # a long one is left out: what it runs is printed already
       if (i - starts[d] < 200) for (k = starts[d]; k <= i; k++) s = s (C[k] == "\n" ? "\036" : C[k])
       add(s ? s : kinds[d] == "`" ? "``" : "$()")
@@ -596,6 +602,29 @@ new_repo() { # new_repo <init|add> <folder> <the words after it>
   (( new )) && made+=("$to") looked=$'\001'
 }
 
+# What an `rm`, `mv` or `mkdir` does to the first ten folders it names: touch_folders <rm|mv|mkdir> <words>.
+touch_folders() {
+  local kind=$1 given=() count path to_last=1
+  shift
+  while (( $# )); do
+    case $1 in
+      -t | --target-directory) [[ $kind == mv ]] && { to_last=0; shift; } ;;
+      --target-directory=*) to_last=0 ;;
+      -*) ;;
+      *) given+=("$1") ;;
+    esac
+    (( $# )) && shift
+  done
+  count=${#given[@]}
+  [[ $kind == mv ]] && count=$(( count - to_last ))   # the last one is where they go
+  (( count > 0 )) || return
+  for path in "${given[@]:0:count > 10 ? 10 : count}"; do
+    folder "$here" "$path"
+    if [[ $kind != mkdir ]]; then removed+=("$reached")
+    elif ! in_a_clone "$here" || [[ $reached != "$clone_root"/* ]]; then dirs+=("$reached"); fi   # one in a clone is part of it
+  done
+}
+
 # A `cd`: change_folder <1 when && follows> <0 when it may not run> <path>. One that may fail or not run counts in
 # its own chain (cd_in). After it the command can still be in the old folder (cd_from), which is then the one
 # judged when the folder in the `cd` is missing (cd_gone) or when the old one is on main. solid is the last folder
@@ -832,7 +861,7 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
 # Every command in the text $1, and in the text it hands to a shell. pushed holds the folders that `popd` goes back
 # to, each after a \035.
 judge() {
-  local commands status line words split joined sure sets k within=$chain chain=$chain outer=()
+  local commands status line words split joined sure sets runner k within=$chain chain=$chain outer=()
   commands=$(read_commands "$1"); status=$?
   while IFS= read -r line; do
     IFS=$'\037' read -ra words <<<"$line"
@@ -864,23 +893,16 @@ judge() {
         [[ -n $pushed ]] || continue
         left=${pushed##*$'\035'} pushed=${pushed%$'\035'*}
         change_folder "$joined" "$sure" -; continue ;;
-      rm | mv | mkdir)
-        [[ ${words[0]} == mv ]] && unset "words[${#words[@]}-1]"   # where it goes
-        for line in "${words[@]:1:10}"; do
-          [[ $line == -* ]] && continue
-          folder "$here" "$line"
-          if [[ ${words[0]} != mkdir ]]; then removed+=("$reached")
-          elif ! in_a_clone "$here" || [[ $reached != "$clone_root"/* ]]; then dirs+=("$reached"); fi   # one in a clone is part of it
-        done
-        continue ;;
     esac
-    sets=1
+    sets=1 runner=''
     for (( k = 0; k < ${#words[@]}; k++ )); do
+      (( k && sets == 2 )) && [[ "$runner ${words[k-1]}" =~ $takes_value ]] && continue
       case ${words[k]} in
         [A-Za-z_]*=*) (( sets == 1 )) && [[ ${words[k]%%=*} =~ ^[A-Za-z0-9_]+$ ]] && set_variable "${words[k]}" ;;
         *=* | -* | [0-9]* | export | local | declare | readonly | typeset | builtin | command | time) ;;
         # These start the command that follows, and a variable set after them is not the shell's.
-        env | exec | sudo | doas | nohup | setsid | caffeinate | nice | timeout | xargs | xcrun | */time | */env | */sudo | */doas | */nohup | */setsid | */caffeinate | */nice | */timeout | */xargs | */xcrun) (( sets )) && sets=2 ;;
+        env | exec | sudo | doas | nohup | setsid | caffeinate | nice | timeout | xargs | xcrun | */time | */env | */sudo | */doas | */nohup | */setsid | */caffeinate | */nice | */timeout | */xargs | */xcrun) (( sets )) && sets=2 runner=${words[k]##*/} ;;
+        rm | mv | mkdir | */rm | */mv | */mkdir) (( sets )) && { touch_folders "${words[k]##*/}" "${words[@]:k+1}"; break; } ;;
         git | */git) judge_git "$joined" "$sure" "${words[@]:k+1}"; break ;;
         gh | */gh) [[ "${words[*]:k+1:2}" == 'repo clone' ]] && new_clone "$here" "${words[@]:k+3}"; sets=0 ;;
         curl | */curl) judge_curl "${words[@]:k+1}"; break ;;
@@ -904,7 +926,7 @@ judge() {
             elif (( sets )) && [[ ${words[k]} != [-+]* && ${words[k-1]} != [-+]*[oO] ]]; then judge_inside "${words[k]}"; break; fi
           done
           break ;;
-        *) (( sets == 2 && k )) && [[ ${words[k-1]} =~ ^(-[a-zA-Z]*[ugI]|-[sC]|--(user|group|signal|chdir))$ ]] || sets=0 ;;   # after `sudo -u`, a name and then the command
+        *) sets=0 ;;
       esac
     done
   done <<<"$commands"
