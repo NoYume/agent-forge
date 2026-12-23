@@ -239,8 +239,9 @@ fi
 # Whether the text $1 has the words of a command that is judged here. `env -S` is one, whatever it runs: its string can
 # spell a command in a way that no rule here sees.
 names_one() {
-  local text
-  text=$(tr -d "\"'\\\\" <<<"$1")
+  local text=$1
+  [[ $1 != *\\[nt]* ]] || text+=$'\n'$(sed 's/\\[nt]/ /g' <<<"$1")   # `printf` makes them a newline and a tab
+  text=$(tr -d "\"'\\\\" <<<"$text")
   { [[ $text == *git* ]] && grep -Eq -- '(^|[^[:alnum:]_])(commit|am|cherry-pick|revert|push)([^[:alnum:]_-]|$)|--continue' <<<"$text"; } ||
     { [[ $text == *curl* ]] && grep -Eq -- 'rulesets|/protection|repos/' <<<"$text"; } ||
     { grep -Eq -- '(^|[^[:alnum:]_.-])g?env([^[:alnum:]_.-]|$)' <<<"$text" && grep -Eq -- '(^|[^[:alnum:]_])-([[:alnum:]]*S|-s(p[a-z-]*)?([^[:alnum:]-]|$))' <<<"$text"; }
@@ -297,8 +298,8 @@ read_commands() {
       if (front && word ~ /^(echo|printf)$/) { says = length(line word) + 3; printf_ = word == "printf" }
       if (at) {   # no word yet but variables, options and commands that run another one
         if (front && word ~ /^[A-Za-z_][A-Za-z0-9_]*=/) sets = 1
-        if (front && word ~ /^(exec|([^=]*\/)?(sudo|doas|env|time|nice|timeout|xargs|caffeinate|xcrun))$/) runner = base(word)
-        at = value || last == "function" || word ~ /^([A-Za-z_][A-Za-z0-9_]*=.*|-.*|[0-9.]+[smhd]?|([^=]*\/)?(sudo|doas|env|time|nohup|setsid|caffeinate|nice|timeout|xargs|xcrun)|exec|command|builtin|export|local|declare|readonly|typeset|function|if|while|until|then|do|else|elif|!|\{)$/
+        if (front && word ~ /^(exec|([^=]*\/)?(sudo|doas|g?env|time|nice|timeout|xargs|caffeinate|xcrun))$/) { runner = base(word); sub(/^genv/, "env", runner) }
+        at = value || last == "function" || word ~ /^([A-Za-z_][A-Za-z0-9_]*=.*|-.*|[0-9.]+[smhd]?|([^=]*\/)?(sudo|doas|g?env|time|nohup|setsid|caffeinate|nice|timeout|xargs|xcrun)|exec|command|builtin|export|local|declare|readonly|typeset|function|if|while|until|then|do|else|elif|!|\{)$/
       }
       if (leads) {   # still among the words a command can start with
         if (word ~ /^(if|for|while|until|case|select|\{)$/) block++
@@ -333,7 +334,7 @@ read_commands() {
     }
     if (line) from_pipe = 0
     if (says) {   # `printf` may put each word on a line of its own
-      line = substr(line, says); gsub(/\\n/, "\036", line); if (printf_) gsub(/\037/, "\036", line); else gsub(/\037/, " ", line)
+      line = substr(line, says); gsub(/\\n/, "\036", line); gsub(/\\t/, " ", line); if (printf_) gsub(/\037/, "\036", line); else gsub(/\037/, " ", line)
       text(line)
     }
     line = last = runner = ""; keep = sets = script = count = fresh = says = 0; leads = at = 1
@@ -904,7 +905,7 @@ judge() {
     for (( k = 0; k < ${#words[@]}; k++ )); do
       (( k )) && [[ -n $runner && "$runner ${words[k-1]}" =~ $takes_value ]] && continue
       case ${words[k]} in
-        -*S* | --s*) [[ $runner == env && ${words[k]} =~ ^(-[^aCPSu-]*S|--s(p[a-z-]*)?(=|$)) ]] && deny "$env_string" ;;
+        -*S* | --s*) [[ $runner == env && ${words[k]} =~ ^(-[0iv]*S|--s(p[a-z-]*)?(=|$)) ]] && deny "$env_string" ;;
         [A-Za-z_]*=*) (( sets == 1 )) && [[ ${words[k]%%=*} =~ ^[A-Za-z0-9_]+$ ]] && set_variable "${words[k]}" ;;
         *=* | -* | [0-9]* | export | local | declare | readonly | typeset | builtin | command) ;;
         time) (( sets )) && runner='time' ;;   # as a word of the shell, it leaves the variables after it to the shell
@@ -926,7 +927,7 @@ judge() {
           read -ra split <<<"${filled//$'\036'/ }"
           words=("${split[@]}" "${words[@]:k+1}") k=-1
           (( ${#words[@]} <= 5000 )) || deny "$could_not_read"
-          [[ ${words[0]:-} == \$* ]] && sets=0 ;;
+          [[ ${words[0]:-} == \$* ]] && sets=0 runner='' ;;
         ssh | */ssh) judge_apart "${words[*]:k+1}"; break ;;
         sh | bash | zsh | dash | ksh | fish | */sh | */bash | */zsh | */dash | */ksh | */fish)
           sets=0   # 1 after `-c`: the string is the first word that is no option and no value of `-o`
@@ -955,7 +956,8 @@ judge_text() {
   while IFS= read -r line; do
     (( ++judged <= 200 )) || deny "$could_not_read"
     judge "$line"
-  done < <(grep -E 'git.*(commit|am|cherry-pick|revert|push|--continue)|curl|env.*-([[:alnum:]]*S|-s)' <<<"${text//\\$'\n'/}")
+  done < <(LC_ALL=C awk '{ bare = $0; gsub(/["\047\\]/, "", bare) }
+    bare ~ /git.*(commit|am|cherry-pick|revert|push|--continue)|curl|env.*-([A-Za-z0-9]*S|-s)/' <<<"${text//\\$'\n'/}")
 }
 # For text that a shell of its own runs: a `cd` in it ends with it.
 judge_inside() {
