@@ -3,7 +3,7 @@
 # exit status.
 #
 #   apply <owner/repo> <pr> <outcome.json> --base <ref> --default <ref> [--head <sha>] [--check-id <id>]
-#   apply --ask <owner/repo> <pr> --head <sha> --base <ref> --default <ref>
+#   apply --ask <owner/repo> <pr> [--no-rerun]
 #   apply --render <outcome.json> <pr>
 #
 # Exits 0 when the outcome passes and 1 when it doesn't. Any error exits 2.
@@ -14,12 +14,15 @@
 # and the comment that says how to sign off. Before that the label comes off, and the comment says what
 # flagged the PR and that nothing is asked yet. The gate and the review run at the same time, and the one
 # that ends last asks: apply reads the review again after its own verdict is written, and the review's
-# last job calls --ask after the review's verdict is.
-# --ask works from the state in the gate's verdict check on the head. It sets the label and the comment
-# and writes no check. It leaves the PR as it is when that check still runs, has passed or doesn't wait
-# for the owner, and when the PR was closed or has another head or base by now. It exits 0 whether it
+# last job calls --ask after the review's verdict is. The review's first job calls it too, which takes
+# an earlier question back while the review runs again.
+# --ask reads the PR for its head and base, and works from the state in the gate's verdict check on that
+# head. It sets the label and the comment and writes no check. It leaves the PR as it is when that check
+# still runs, has passed or doesn't wait for the owner, and when the PR is closed. It exits 0 whether it
 # asked or not.
-# A PR into the default branch gets no review, so the gate asks there at once.
+# --no-rerun says that a review which passed on a sign-off the gate has dropped won't run again.
+# review-rerun passes it when it could not rerun that review. Without it --ask waits for the rerun.
+# A PR into the default branch gets no review, unless that branch is dev, so the gate asks there at once.
 # --base is the PR's base and --default the repo's default branch. They name the two verdict checks
 # (verdict_name, in common.jq): this PR's verdict goes under its base's name. When the head carries a
 # pass under the other name, from before the PR's base changed or from an earlier PR, that name gets a
@@ -76,11 +79,12 @@ die() {
 # Anything set -e catches that I didn't plan for is an error too, not a bare jq or gh status.
 trap 'die "unexpected failure near line $LINENO"' ERR
 
-render_only=0 ask_only=0 head_arg='' base='' default='' n_pos=0 pos1='' pos2='' pos3=''
+render_only=0 ask_only=0 no_rerun=false head_arg='' base='' default='' n_pos=0 pos1='' pos2='' pos3=''
 while (( $# )); do
   case $1 in
     --render) render_only=1 ;;
     --ask) ask_only=1 ;;
+    --no-rerun) no_rerun=true ;;
     --head) [[ $# -ge 2 && $2 =~ ^[0-9a-f]+$ ]] || die "--head needs a commit sha"; head_arg=$2; shift ;;
     --base) [[ $# -ge 2 && -n $2 ]] || die "--base needs a branch"; base=$2; shift ;;
     --default) [[ $# -ge 2 && -n $2 ]] || die "--default needs a branch"; default=$2; shift ;;
@@ -96,11 +100,10 @@ if (( render_only )); then
   (( n_pos == 2 )) || die "usage: apply --render <outcome.json> <pr>"
   outcome_file=$pos1 pr=$pos2
 elif (( ask_only )); then
-  (( n_pos == 2 )) && [[ -n $head_arg && -n $base && -n $default && -z $check_id ]] \
-    || die "usage: apply --ask <owner/repo> <pr> --head <sha> --base <ref> --default <ref>"
+  (( n_pos == 2 )) && [[ -z $head_arg$base$default$check_id ]] || die "usage: apply --ask <owner/repo> <pr> [--no-rerun]"
   repo=$pos1 pr=$pos2
 else
-  (( n_pos == 3 )) && [[ -n $base && -n $default ]] \
+  (( n_pos == 3 )) && [[ -n $base && -n $default && $no_rerun == false ]] \
     || die "usage: apply <owner/repo> <pr> <outcome.json> --base <ref> --default <ref> [--head <sha>] [--check-id <id>]"
   repo=$pos1 pr=$pos2 outcome_file=$pos3
 fi
@@ -113,6 +116,11 @@ trap 'rm -rf "$tmp"' EXIT
 
 if (( ! render_only )); then
   command -v gh >/dev/null || die "gh is not installed"
+  if (( ask_only )); then
+    gh api "repos/$repo/pulls/$pr" >"$tmp/pr.json" 2>"$tmp/err" || die "can't read PR #$pr: $(head -n 1 "$tmp/err")"
+    read -r state head_arg base default < <(jq -r '[.state, .head.sha, .base.ref, .base.repo.default_branch] | map(strings) | select(length == 4) | join(" ")' "$tmp/pr.json") \
+      || die "PR #$pr has an unexpected shape"
+  fi
   verdict_name=$(jq -rn -L "$dir" --arg b "$base" --arg d "$default" 'include "common"; verdict_name($b; $d)')
   other_name=$(jq -rn -L "$dir" --arg b "$base" --arg d "$default" 'include "common"; other_verdict_name($b; $d)')
   # The head is known here unless the PR has to be read for it. A head that is not a commit sha names no
@@ -137,10 +145,11 @@ latest() {
 }
 why() { head -n 1 "$tmp/err" | sed 's/^checks: //'; }
 
-# --ask: the outcome comes from the state in the gate's check instead of a file.
-worded=1   # 0 when the state was stored without the details the comment needs
+# --ask: the outcome comes from the state in the gate's check instead of a file. A state that was too
+# long is stored without the reasons' details, and the comment then words each reason in general.
 if (( ask_only )); then
   leave() { printf 'apply: %s, so nothing is asked here\n' "$1"; exit 0; }
+  [[ $state == open ]] || leave "PR #$pr is $state"
   rc=0
   latest "$tmp/gate.json" "$verdict_name" || rc=$?
   (( rc != 3 )) || leave "the gate has not judged $head_sha"
@@ -149,10 +158,6 @@ if (( ask_only )); then
     | select(type == "object" and .v == 2 and .pr == $pr and .base == $b and .head == $h and .tier == "owner")
     | {tier, pass: false, signoff, reasons, record: null, needs_review, labels: {add: ["awaiting-owner"], remove: []}}' "$tmp/gate.json" >"$tmp/said.json"
   [[ -s $tmp/said.json ]] || leave "the gate's verdict on $head_sha is not written yet or waits for no sign-off"
-  gh api "repos/$repo/pulls/$pr" >"$tmp/pr.json" 2>"$tmp/err" || die "can't read PR #$pr: $(why)"
-  [[ $(jq --arg b "$base" --arg h "$head_sha" '.state == "open" and .head.sha == $h and .base.ref == $b' "$tmp/pr.json") == true ]] \
-    || leave "PR #$pr is closed, or has another head or base by now"
-  if [[ $(jq '[.reasons[] | has("detail")] | all' "$tmp/said.json") != true ]]; then worded=0; fi
   outcome_file=$tmp/from-state.json
   jq -c '.reasons |= map(.detail //= "")' "$tmp/said.json" >"$outcome_file"
 fi
@@ -252,11 +257,21 @@ fi
 # is_time: whether the gate asks the owner now.
 is_time() {
   local rc=0 now
-  [[ $base != "$default" ]] || return 0
+  [[ $base != "$default" || $base == dev ]] || return 0
   latest "$tmp/review.json" 'review verdict' || rc=$?
   (( rc != 3 )) || return 1
   (( rc == 0 )) || die "can't read the review's verdict: $(why)"
-  now=$(jq -L "$dir" --argjson pr "$pr" --slurpfile o "$tmp/outcome.json" 'include "common"; asks($pr; $o[0].needs_review)' "$tmp/review.json") \
+  # A job that was killed leaves the check running for good. Only a PR labelled needs-review is the
+  # owner's then, so only there the review's runs are read. Runs that can't be read may still go on.
+  if [[ $(jq --slurpfile o "$tmp/outcome.json" '(.done | not) and $o[0].needs_review' "$tmp/review.json") == true ]]; then
+    if ! as_label gh api "repos/$repo/actions/workflows/review.yml/runs?head_sha=$head_sha&per_page=100" >"$tmp/runs.json" 2>"$tmp/err"; then
+      echo "apply: can't read the review's runs, so nothing is asked while its check is in progress: $(head -n 1 "$tmp/err")" >&2
+      return 1
+    fi
+    [[ $(jq '.workflow_runs | type == "array" and all(.[]; .status == "completed")' "$tmp/runs.json") == true ]] || return 1
+    return 0
+  fi
+  now=$(jq -L "$dir" --argjson pr "$pr" --argjson r "$no_rerun" --slurpfile o "$tmp/outcome.json" 'include "common"; asks($pr; $o[0].needs_review; $r)' "$tmp/review.json") \
     || die "can't tell whether the review is over"
   [[ $now == true ]]
 }
@@ -332,7 +347,7 @@ write_comment() {
   fi
 }
 write_labels
-if (( worded )); then write_comment; fi
+write_comment
 (( ! ask_only )) || exit 0
 
 # The checks come last, and the other base's name before the verdict, so at no moment does a pass stand

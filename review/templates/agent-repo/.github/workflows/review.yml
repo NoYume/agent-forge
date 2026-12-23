@@ -67,8 +67,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: agent-verdict
+    # The workflow's own token takes the gate's label off. It reads the review's runs for that, too.
     permissions:
+      actions: read
       contents: read
+      pull-requests: write
     outputs:
       plan: ${{ steps.start.outputs.plan }}
       level: ${{ steps.start.outputs.level }}
@@ -83,16 +86,16 @@ jobs:
           sparse-checkout: .github/agent-gate
           persist-credentials: false
 
-      # Trades the app's key for a token that lasts one hour. This job writes one thing, the check,
-      # so the token can read the PR and write checks.
+      # Trades the app's key for a token that lasts one hour. This job writes the check, and the
+      # gate's comment when the gate had asked the owner for a sign-off already.
       - id: app
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.AGENT_APP_CLIENT_ID }}
           private-key: ${{ secrets.AGENT_APP_KEY }}
           permission-checks: write
-          permission-pull-requests: read
-          permission-issues: read
+          permission-pull-requests: write
+          permission-issues: write
           permission-contents: read
 
       # Starts the check, reads the PR and writes the outputs the next two jobs get. None of them is
@@ -101,6 +104,7 @@ jobs:
         id: start
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          REVIEW_THREAD_TOKEN: ${{ github.token }}
           GATE_APP_SLUG: ${{ steps.app.outputs.app-slug }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
