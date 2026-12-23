@@ -400,6 +400,25 @@ The second run is the first on GitHub of a sign-off that arrives while the model
 
 `review-rerun` now leaves a run alone when it started for another commit, and it reads that from the run's `head_sha`. For a `pull_request_target` run that is the PR's head, not the base branch's: scratch run 50726385161 has the event `pull_request_target` and the `head_sha` `746aa5b`, the head of PR 13 at the time.
 
+### The later rounds in the scratch repo
+
+On 2026-12-23 (UTC) the scratch repo's `main` got the scripts of plan 4b (commit `053f881`), the same ones agent-forge's `main` has since PR 68. Every review below ran at level `medium` unless the row says otherwise. Each PR adds `count.sh`, a script with a function `total` and a function `report_total` that calls it.
+
+| Case | Run | Result |
+| --- | --- | --- |
+| A finding in code the push did not touch: the first review of PR 14 was green, then the description was changed so that `report_total` no longer did what it said, and a push added a line to the README | 51227176606 | Passed. The verdict is green, and the summary lists one finding under "Found late, not blocking". The record holds it as `listed`, with `late: true` and no comment. The reading job answered `changed: false` and `from_push: false`. |
+| A push that breaks a caller: on PR 15, `total` was changed to print nothing for an empty file | 51227182128 | Passed, with a limit. The verdict is red and the new finding has a thread. It names the changed line, not the caller, so the script's rule blocked it (`changed: true`) and the second call's answer (`from_push: true`) was not needed. No run has yet blocked on that answer alone. |
+| A fix for the listed finding, pushed to PR 14 | 51227558665 | Passed. The record holds the finding as `fixed`, the list is gone, and the summary says "Closed: 1 fixed". |
+| A force-push: PR 14's last commit was amended | 51228027116 | Passed. GitHub still served the replaced commit, and the review compared the new head with it (`compared` is `2bb651f`). |
+| A fix after a sign-off: PR 16 adds the script under `.github/`, a protected path, with a planted bug. The owner signed the red review off, and a push fixed the bug | 51227305580, then 51229478117 | Passed, at level `high`. The sign-off turned the first run green (`signed-off`, `covers: ["f1"]`). After the push the gate dropped it, and the review closed the finding as `fixed`, resolved its thread and ended green with the cause `clean`. The gate asks for a new sign-off, because the push changed a protected file. |
+| A sign-off while the review reads: PRs 17 and 18 | 51229284864, 51232598633, 51233746458 | Not shown (PR 18 ran at level `high`). No sign-off stood while a review was reading, so all three ended as ordinary red reviews. The tests cover the case. |
+
+The first review of PR 15 was red for a reason nobody planted (run 51226751860): some versions of awk print a large total in exponent form. PR 14's first review read the same script at the same level and called the same problem a Nit. One reading can block a PR on what another lets pass.
+
+On PR 17 the owner added the `approved` label 11 seconds after marking the PR ready. The gate run that the PR's change had started read the label, found no sign-off recorded for it, and removed it. A label added while an earlier gate run is still reading the PR has to be added again. The gate's comment says that the label did not count, but not why. On PR 18 the label came before the push that started the review, so that push dropped the sign-off.
+
+PR 18 carried a copy of `git-guard.sh`, and its reviews found commands that get past the guard. Run through the guard's own test harness, 12 of 20 cases gave the wrong answer. They include a global option other than `-c` or `-C` before the subcommand, a second push in one command, `-n` joined to other short options, a branch switch before a commit, and `--request` in place of `-X`. The copy is the same as the script on `dev`, and the fix is a change of its own.
+
 ## Not tested
 
 - The review's helpers. The `Task` tool was offered in one run and never called, and the passing tool list has none.
@@ -414,4 +433,6 @@ The second run is the first on GitHub of a sign-off that arrives while the model
 - A second, narrower diff for later reviews of the same PR.
 - `/code-review` at `high` on the runner on a large diff. The runner's `high` run was on 92 lines.
 - The app resolving a thread with write access to Contents, which it does not get.
+- A sign-off that arrives while the review is reading, since the finish step keeps what the review found.
+- A push that blocks on the second call's answer alone, with no changed line.
 - The second baseline run of the eval.
