@@ -2109,6 +2109,13 @@ check "findings are open on a PR by Dependabot: the gate asks" asked "$c"
 c=$(new_case); review_was "$c" running; jq '.user = {login: "dependabot[bot]", type: "Bot"}' "$c/pr.json" >"$c/bot.json"; mv "$c/bot.json" "$c/pr.json"
 run_apply "$c" o/r 7 "$fx/outcome-flagged.json"
 check_not "a review that runs on a PR by Dependabot: the gate does not ask" asked "$c"
+# Nor does anybody answer on a PR from a fork, whose review can fail before it says so in its record.
+c=$(new_case); review_was "$c" red '.cause = "model-failed"'; jq '.head.repo.full_name = "other/r"' "$c/pr.json" >"$c/fork.json"; mv "$c/fork.json" "$c/pr.json"
+run_apply "$c" o/r 7 "$fx/outcome-flagged.json"
+check "the review failed on a PR from a fork: the gate asks" asked "$c"
+c=$(new_case); review_was "$c" red '.cause = "model-failed"'; jq '.head.repo = null' "$c/pr.json" >"$c/fork.json"; mv "$c/fork.json" "$c/pr.json"
+run_apply "$c" o/r 7 "$fx/outcome-flagged.json"
+check "the review failed on a PR whose fork is gone: the gate asks" asked "$c"
 # A PR into the default branch gets no review, so the gate asks at once and doesn't look for one.
 c=$(new_case)
 run_apply_on "$c" main main o/r 7 "$fx/outcome-flagged.json"
@@ -2119,9 +2126,10 @@ c=$(new_case); review_was "$c" running
 run_apply_on "$c" dev dev o/r 7 "$fx/outcome-flagged.json"
 check_not "the default branch is dev, and the review runs: the gate does not ask" asked "$c"
 # A job that was killed leaves the review's check running for good. The owner decides a PR labelled
-# needs-review then, and the review's runs on the head tell the two apart.
+# needs-review then, and the review's runs for the PR's branch tell the two apart: a rerun of an older
+# commit's run reads the newest commit too.
 over='{"workflow_runs": [{"status": "completed"}, {"status": "completed"}]}'
-runs_url='GET repos/o/r/actions/workflows/review.yml/runs?head_sha=abc123&per_page=100'
+runs_url='GET repos/o/r/actions/workflows/review.yml/runs?branch=feature%2Fx%26y&per_page=100'
 c=$(new_case); review_was "$c" running; echo "$over" >"$c/review-runs.json"; jq '.needs_review = true' "$fx/outcome-flagged.json" >"$c/held.json"
 run_apply "$c" o/r 7 "$c/held.json"
 check "a killed review on a PR labelled needs-review: the gate asks" asked "$c"
@@ -2129,6 +2137,9 @@ check "a killed review: the runs are read with the label token" grep -qx "$runs_
 c=$(new_case); review_was "$c" running; jq '.needs_review = true' "$fx/outcome-flagged.json" >"$c/held.json"
 run_apply "$c" o/r 7 "$c/held.json"
 check_not "a review that runs on a PR labelled needs-review: the gate does not ask" asked "$c"
+c=$(new_case); review_was "$c" running; echo '{"workflow_runs": []}' >"$c/review-runs.json"; jq '.needs_review = true' "$fx/outcome-flagged.json" >"$c/held.json"
+run_apply "$c" o/r 7 "$c/held.json"
+check_not "GitHub lists no run of a review whose check is running: the gate does not ask" asked "$c"
 c=$(new_case); review_was "$c" running; echo "$over" >"$c/review-runs.json"
 run_apply "$c" o/r 7 "$fx/outcome-flagged.json"
 check_not "a killed review on another PR, which the author reruns: the gate does not ask" asked "$c"

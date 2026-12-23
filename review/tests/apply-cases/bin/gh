@@ -110,7 +110,7 @@ case "$method $endpoint" in
     [[ $n =~ ^[0-9]+$ ]] || { echo "stub gh: unexpected call: $method $endpoint" >&2; exit 98; }
     if [[ -f $STUB_DIR/dpull.$n.json ]]; then cat "$STUB_DIR/dpull.$n.json"
     else jq -n --argjson n "$n" --arg h "$(printf 'cd%05x%033d' "$n" 0)" '{number: $n, head: {sha: $h}, base: {ref: "dev"}}'; fi ;;
-  "GET repos/o/r/actions/workflows/review.yml/runs?head_sha="*)   # the review's runs on a head: one, still going
+  "GET repos/o/r/actions/workflows/review.yml/runs?branch="*)   # the review's runs for a branch: one, still going
     if [[ -f $STUB_DIR/review-runs.json ]]; then cat "$STUB_DIR/review-runs.json"; else echo '{"workflow_runs": [{"status": "in_progress"}]}'; fi ;;
   "GET graphql")
     [[ $query == *HeadRefForcePushedEvent* ]] || { echo "stub gh: unexpected GraphQL query: $query" >&2; exit 98; }
