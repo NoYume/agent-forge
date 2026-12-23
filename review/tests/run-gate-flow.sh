@@ -352,7 +352,7 @@ check "happy path: nothing is written under the other base's name" test -z "$(ch
 check "happy path: the state is for this PR, base and head" jq -e '.v == 2 and .pr == 7 and .base == "dev" and .head == "abc123" and .tier == "auto" and .record == null' <(state_of "$c")
 check "happy path: the comment is the last write before the checks" bash -c '
   p=$(grep -n "^POST repos/o/r/issues/7/comments$" "$1/log" | cut -d: -f1); v=$(grep -n "^PATCH repos/o/r/check-runs/41$" "$1/log" | cut -d: -f1)
-  [[ $(tail -n 1 "$1/log") == "GET repos/o/r/check-runs/41" ]] && (( p < v ))' _ "$c"
+  [[ $(tail -n 2 "$1/log" | sed "s/?.*//" | paste -sd, -) == "GET repos/o/r/check-runs/41,GET repos/o/r/commits/abc123/check-runs" ]] && (( p < v ))' _ "$c"
 check "happy path: every call but a label's carries the run's token" bash -c '
   [[ $(grep -v " repos/o/r/issues/7/labels" "$1/tokens" | awk "{print \$NF}" | sort -u) == "$2" ]]' _ "$c" "$(printf '%s' "$ghtok" | cksum | cut -d' ' -f1)"
 check "happy path: the model was asked once" test "$(claude_calls "$c")" -eq 1
