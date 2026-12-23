@@ -13,6 +13,7 @@
 #   - The review token and the app's key in the Keychain are never read, and the environments
 #     and their secrets are never written: only `agent-repo-setup` does either.
 #   - Running `signoff-agent-pr` or its Touch ID helper `touchid.swift` is the user's.
+#   - No `env -S`: env cuts its string into words by rules of its own, so the guard can't tell what it runs.
 # Commits and pushes, in every repo (linked worktrees count as their main repo):
 #   - Claude commits on its own branches, never on main, master or dev. The first commit of
 #     a brand-new repo is the exception.
@@ -22,8 +23,10 @@
 #     allowed, and a push that names one of those branches is not.
 #   - Text in a command (a heredoc, a here-string, the words of an `echo`) is judged like a
 #     command, unless nothing in the command could run it.
-#   - Not seen: a git alias, a script that was already in a file, and a string handed to
-#     another program (tmux, watch), to a function or to an array.
+#   - Not seen: a git alias, a script that was already in a file, a string handed to
+#     another program (tmux, watch), to a function or to an array, a program whose name another
+#     command prints (`$(which git)`), and a command in a variable after a program that isn't
+#     known here (`stdbuf -oL $A`).
 #   - After `||`, a `cd` or a checkout is taken to have run, although the shell may skip it.
 #   - In ~/.claude/git-repo-overrides (one absolute path per line, # for comments), a path
 #     followed by `push-main` lets Claude commit on and push main or master in that repo.
@@ -904,6 +907,8 @@ judge() {
     sets=1 runner=''
     for (( k = 0; k < ${#words[@]}; k++ )); do
       (( k )) && [[ -n $runner && "$runner ${words[k-1]}" =~ $takes_value ]] && continue
+      # Any other word ends the options of the runner before it. A variable is filled in first.
+      [[ ${words[k]} == -* || ${words[k]} == *=* ]] || { (( sets )) && [[ ${words[k]} == \$* ]]; } || runner=''
       case ${words[k]} in
         -*S* | --s*) [[ $runner == env && ${words[k]} =~ ^(-[0iv]*S|--s(p[a-z-]*)?(=|$)) ]] && deny "$env_string" ;;
         [A-Za-z_]*=*) (( sets == 1 )) && [[ ${words[k]%%=*} =~ ^[A-Za-z0-9_]+$ ]] && set_variable "${words[k]}" ;;
@@ -914,7 +919,7 @@ judge() {
         exec | sudo | doas | nohup | setsid | caffeinate | nice | timeout | xargs | xcrun | */time | */sudo | */doas | */nohup | */setsid | */caffeinate | */nice | */timeout | */xargs | */xcrun) (( sets )) && sets=2 runner=${words[k]##*/} ;;
         rm | mv | mkdir | */rm | */mv | */mkdir) (( sets )) && { touch_folders "${words[k]##*/}" "${words[@]:k+1}"; break; } ;;
         git | */git) judge_git "$joined" "$sure" "${words[@]:k+1}"; break ;;
-        gh | */gh) [[ "${words[*]:k+1:2}" == 'repo clone' ]] && new_clone "$here" "${words[@]:k+3}"; sets=0 runner='' ;;
+        gh | */gh) [[ "${words[*]:k+1:2}" == 'repo clone' ]] && new_clone "$here" "${words[@]:k+3}"; sets=0 ;;
         curl | */curl) judge_curl "${words[@]:k+1}"; break ;;
         eval) [[ ${words[k+1]:-} == -- ]] && (( k++ )); inside=0 judge_text "${words[*]:k+1}"; break ;;   # its `cd` stays
         trap) (( sets )) && { [[ ${words[k+1]:-} == -- ]] && (( k++ )); judge_inside "${words[k+1]:-}"; break; } ;;
@@ -927,7 +932,7 @@ judge() {
           read -ra split <<<"${filled//$'\036'/ }"
           words=("${split[@]}" "${words[@]:k+1}") k=-1
           (( ${#words[@]} <= 5000 )) || deny "$could_not_read"
-          [[ ${words[0]:-} == \$* ]] && sets=0 runner='' ;;
+          [[ ${words[0]:-} == \$* ]] && sets=0 ;;
         ssh | */ssh) judge_apart "${words[*]:k+1}"; break ;;
         sh | bash | zsh | dash | ksh | fish | */sh | */bash | */zsh | */dash | */ksh | */fish)
           sets=0   # 1 after `-c`: the string is the first word that is no option and no value of `-o`
@@ -936,7 +941,7 @@ judge() {
             elif (( sets )) && [[ ${words[k]} != [-+]* && ${words[k-1]} != [-+]*[oO] ]]; then judge_inside "${words[k]}"; break; fi
           done
           break ;;
-        *) sets=0 runner='' ;;
+        *) sets=0 ;;
       esac
     done
   done <<<"$commands"
