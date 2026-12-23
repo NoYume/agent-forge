@@ -822,6 +822,14 @@ deny	feature	stdbuf -oL env $UNSET -S 'git\_push\_origin\_main'
 deny	feature	env ${DEBUG:+-v} -S 'git\_push\_origin\_main'
 deny	feature	env $(true) -S 'git\_push\_origin\_main'
 deny	feature	env `true` -S 'git\_push\_origin\_main'
+deny	feature	env $(cat /dev/null) -S 'git\_push\_origin\_main'
+deny	feature	env `cat /dev/null` -S 'git\_push\_origin\_main'
+deny	feature	A='git push origin main'; env $UNSET $A
+deny	feature	A='git push origin main'; env $(cat /dev/null) X=1 $A
+deny	feature	A='-Sgit\_push\_origin\_main'; env $UNSET $A
+deny	feature	A='-Sgit\_push\_origin\_main'; stdbuf -oL env $A
+deny	feature	A='git push origin main'; stdbuf -oL env X=1 $A
+allow	feature	A=ls; env $UNSET $UNSET $A && git commit -m x
 deny	feature	env $UNSET -u X -S 'git\_push\_origin\_main'
 allow	feature	env $UNSET sort -S 1G f && git commit -m x
 # A backslash at the end of a line joins it to the next.
@@ -830,6 +838,7 @@ deny	feature	git pu\{nl}sh origin main
 deny	feature	echo x\\{nl}env -S 'git\_push\_origin\_main'
 deny	feature	#x\{nl}env -S 'git\_push\_origin\_main'
 deny	feature	cat > x.sh <<'EOF'{nl}echo "it's{nl}git pu\{nl}sh origin main{nl}EOF{nl}bash x.sh
+deny	feature	cat > x.sh <<'EOF'{nl}echo "it's{nl}# note \{nl}git push origin main{nl}EOF{nl}bash x.sh
 deny	feature	A='git push origin main'; /usr/bin/time --out log $A
 deny	feature	printf 'true\nenv -S gh\\_pr\\_merge\\_5\n' | sh
 deny	feature	printf 'true;\tenv\t-S gh\\_pr\\_merge\\_5\n' | sh

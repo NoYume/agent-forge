@@ -25,8 +25,8 @@
 #     command, unless nothing in the command could run it.
 #   - Not seen: a git alias, a script that was already in a file, a string handed to
 #     another program (tmux, watch), to a function or to an array, a program whose name another
-#     command prints (`$(which git)`), a command in a variable after a program that isn't
-#     known here (`stdbuf -oL $A`), and escapes of `printf` other than \n and \t.
+#     command prints (`$(which git)`), a command in a variable after a program or a variable
+#     that isn't known here (`stdbuf -oL $A`), and escapes of `printf` other than \n and \t.
 #   - After `||`, a `cd` or a checkout is taken to have run, although the shell may skip it.
 #   - In ~/.claude/git-repo-overrides (one absolute path per line, # for comments), a path
 #     followed by `push-main` lets Claude commit on and push main or master in that repo.
@@ -291,7 +291,7 @@ read_commands() {
     else if (redirect == "<<<") text(word)
     else if (redirect) named[base(word)]
     else {
-      if (word ~ /^(-[^aCPSu-]*S|--s)/ && line ~ /\037([^\037]*\/)?g?env(\037|$)/) keep = 1
+      if (word ~ /^(-[^aCPSu-]*S|--s|\$)/ && line ~ /\037([^\037]*\/)?g?env(\037|$)/) keep = 1
       value = at && (runner " " last) ~ takes_value; front = at && !value   # `sudo -u <name> <command>`: only the command is in front
       if (word ~ /^([^=]*\/)?(git|cd|pushd|popd|eval|curl|ssh)$/ || (front && word ~ /^(trap|([^=]*\/)?(rm|mv|mkdir)|\$(\{[A-Za-z0-9_]+\}|[A-Za-z0-9_]+))$/)) keep = 1
       if (script && word !~ /^[-+]/ && script != 2) { runs_file(word); script = 0 }   # the first word after a shell that is no option
@@ -937,9 +937,10 @@ judge() {
         echo | printf | man | grep | rg | which | type) (( sets )) && break ;;   # a `git` after these is text
         \$*)
           # A command in a variable: a shell cuts the value at spaces and reads no quotes in it.
-          (( sets )) || continue
+          (( sets )) || [[ -n $in_env ]] || continue
           (( ++judged <= 200 )) || deny "$could_not_read"
           known "${words[k]}"
+          [[ $filled != "${words[k]}" ]] || { sets=0 runner=''; continue; }   # only a run would tell
           read -ra split <<<"${filled//$'\036'/ }"
           words=("${split[@]}" "${words[@]:k+1}") k=-1
           (( ${#words[@]} <= 5000 )) || deny "$could_not_read"
@@ -969,11 +970,12 @@ judge_text() {
   judge "$text"; status=$?
   (( status )) && names_one "$text" || return
   [[ ${2:-} == lines && $status == 4 ]] || deny "$could_not_read"
+  [[ $text != *\\$'\n'* ]] || text+=$'\n'$(joined "$text")   # both, as in names_one
   while IFS= read -r line; do
     (( ++judged <= 200 )) || deny "$could_not_read"
     judge "$line"
   done < <(LC_ALL=C awk '{ bare = $0; gsub(/["\047\\]/, "", bare) }
-    bare ~ /git.*(commit|am|cherry-pick|revert|push|--continue)|curl|env.*-([A-Za-z0-9]*S|-s)/' <<<"$(joined "$text")")
+    bare ~ /git.*(commit|am|cherry-pick|revert|push|--continue)|curl|env.*-([A-Za-z0-9]*S|-s)/' <<<"$text")
 }
 # For text that a shell of its own runs: a `cd` in it ends with it.
 judge_inside() {
