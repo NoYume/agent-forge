@@ -1297,10 +1297,15 @@ deny	feature	time { git push origin main; }
 allow	feature	time for b in x y; do git push origin $b; done
 deny	feature	for b{nl}in x main{nl}do git push origin $b; done
 deny	feature	echo for b{nl}git push origin main
-# After a `break`, the variable of the loop may have any of the values.
+# After a `break`, the variable of the loop may have any of the values, and so may one that the loop set.
 deny	main	for b in main feature/x; do [ $b = main ] && break; done; git push origin $b
 deny	main	for b in main feature/x; do if [ $b = main ]; then break; fi; done; git push origin $b
-allow	feature	for b in feature/x main; do git rev-parse $b && break; done; git push origin $b
+deny	feature	for b in main feature/x; do git rev-parse $b && break; done; git push origin $b
+deny	feature	for b in main feature/x; do git rev-parse $b && B=$b && break; done; git push origin $B
+deny	main	for b in main feature/x; do git rev-parse $b && B=$b && break; done; git push origin $B
+deny	main	for b in x feature/x; do git rev-parse $b && B=$b && break; done; git push origin $B
+deny	feature	for b in main feature/x; do git rev-parse $b && eval "B=$b" && break; done; git push origin $B
+allow	feature	for b in feature/x feature/y; do git rev-parse $b && B=$b && break; done; git push origin $B
 deny	feature	for b in feature/x main; do while :; do break; done; done; git push origin $b
 deny	feature	for b in feature/x main; do git push origin $b && break; done
 # `+=` adds to a variable.
@@ -1332,3 +1337,100 @@ allow	main	CDPATH= cd ../feature && git commit -m x
 deny	main	env cd ../feature; git commit -m x
 deny	main	CDPATH= cd ../feature | cat; git commit -m x
 deny	feature	CDPATH= pushd ../main && git commit -m x
+# `cd` alone goes home.
+deny	feature	cd && cd main && git commit -m x
+allow	main	cd && cd feature && git commit -m x
+allow	main	cd; cd feature && git commit -m x
+# A pattern that names no folder yet, or several, leaves the folder unknown: the one before it is judged.
+deny	main	for d in ../zz*; do git -C "$d" commit -am x; done
+allow	main	for d in ../fea*; do git -C "$d" commit -am x; done
+deny	main	for d in ../*/; do (cd "$d" && git commit -am x); done
+deny	main	git -C ../zz* commit -am x
+allow	main	git -C ../fea* commit -am x
+deny	main	cd ../zz? && git commit -am x
+allow	main	cd ../fea?ure && git commit -am x
+deny	main	for b in m[a]in; do git push origin $b; done
+allow	feature	for f in *.md; do git add "$f"; done; git commit -m x
+# A program whose path has a variable in it.
+deny	feature	/opt/$V/bin/bash -c 'git push origin main'
+deny	feature	/opt/$V/bin/ssh host 'git push origin main'
+deny	feature	/opt/$V/bin/tmux send-keys 'git push origin main'
+deny	feature	$V/bin/bash -c 'git push origin main'
+allow	feature	$V/bin/bash -c 'git push origin feature/x'
+# A loop in a text that a shell runs, after a `cd` that this text waits for.
+allow	main	git fetch && cd ../feature && bash -c 'for f in a b; do git add $f; done; git commit -m x'
+# A default in a default, and one for an argument of the script.
+deny	feature	git push origin ${A:-${B:-main}}
+deny	feature	git push origin "${A:-"${B:-main}"}"
+deny	feature	B=${A:-${C:-main}}; git push origin $B
+deny	feature	git push ${X:-origin ${Y:-main}}
+deny	main	git push ${X:-origin ${X:-main}}
+deny	feature	B=${1:-main}; git push origin $B
+deny	feature	D=${1:-${E:-../main}}; cd "$D" && git commit -m x
+deny	feature	C=main; git push origin ${A:-${B:-$C}}
+allow	feature	git push origin ${A:-${B:-feature/x}}
+allow	main	B=${1:-${C:-feature/x}}; git push origin $B
+allow	feature	B=x; git push origin ${B:-${C:-main}}
+# A script for `ssh`, after the name of the host.
+deny	feature	ssh host 'for b in x main; do git push origin $b; done'
+deny	feature	ssh -p 22 host 'B=main; git push origin $B'
+deny	feature	ssh host 'cd repo && for b in main; do git push origin $b; done'
+deny	feature	ssh host git push origin main
+allow	feature	ssh host 'for b in x y; do git push origin $b; done'
+# A clone that a `git` in a variable makes.
+deny	feature	G=git; $G clone u ../r && cd ../r && git commit -am x
+deny	feature	$(which git) clone u ../r; cd ../r; git commit -am x
+# A `$` in single quotes or after a backslash means something only to the shell that reads the string.
+deny	feature	B=x; C='B=main; git push origin $B'; eval "$C"
+deny	feature	B=x; C="B=main; git push origin \$B"; bash -c "$C"
+deny	feature	B=x; for c in 'B=main; git push origin $B'; do eval "$c"; done
+deny	feature	for c in 'for i in 1 2; do git push origin ${i:+main}; done'; do eval "$c"; done
+deny	feature	C='for i in 1 2; do git push origin ${i:+main}; done'; echo "$C" | bash
+deny	feature	B=x; echo 'B=main; git push origin $B' | sh
+deny	feature	export C='git push origin main'; bash -c '$C'
+deny	feature	bash -c 'bash -c "B=main; git push origin \$B"'
+allow	feature	B=main; C='B=x; git push origin $B'; eval "$C"
+allow	feature	B=main; echo 'costs $B'; git commit -m 'costs $B'
+# The words of `ssh`, `watch` and `tmux` make one command, with each variable filled in first.
+deny	feature	W=git; ssh host $W push origin main
+deny	feature	W=gi; W+=t; ssh host ${W:0} push origin main
+deny	feature	W=git; watch -n 5 $W push origin main
+deny	feature	W=git; tmux new-window $W push origin main
+deny	feature	tmux new-window ls \; new-window git push origin main
+allow	feature	W=git; ssh host $W push origin feature/x
+allow	feature	W=main; ssh host 'W=x; git push origin $W'
+allow	feature	tmux send-keys -t w 'git add x' Enter 'git status' Enter
+deny	feature	tmux new-window -n 'my window' git push origin main
+# `..` leads back out of a folder that a pattern names, to one that the guard knows.
+deny	feature	cd ../fea* && cd ../main && git commit -m x
+deny	feature	cd ../f*/docs && cd ../../main && git commit -m x
+deny	feature	git -C ../fea*/../main commit -m x
+allow	main	cd ../fea* && git commit -m x
+allow	main	cd ../fea* && cd ../feature && git commit -m x
+allow	feature	cd ../fea* && git commit -m x
+# A pattern names the folders that a shell would find: one on main counts, and else the only one.
+deny	feature	cd ../ma* && git commit -m x
+deny	feature	git -C ../m[a]in commit -m x
+deny	feature	git -C ~/ma?n commit -m x
+deny	feature	for d in ../*; do git -C "$d" commit -am x; done
+deny	feature	for d in ../*/; do (cd "$d" && git commit -am x); done
+deny	feature	for f in ~/*/.git; do git -C "${f%/.git}" commit -am x; done
+deny	feature	D='../ma*'; cd $D && git commit -m x
+deny	feature	cd .. && for d in *; do git -C "$d" commit -am x; done
+deny	main	cd ../o* && git commit -m x
+allow	feature	for d in ../over*; do git -C "$d" commit -am x; done
+allow	feature	for d in ../f*/; do (cd "$d" && git commit -am x); done
+allow	feature	for f in *.py; do git add "$f"; done; git commit -m x
+# The command of `git submodule foreach` is read like any other, whatever names its program.
+deny	feature	git submodule foreach '"$(command -v git)" push origin main'
+deny	feature	G=git; git submodule --quiet foreach --recursive '$G push origin main'
+allow	feature	git submodule foreach 'git status'
+allow	feature	git submodule update --init --recursive
+# A refspec can name every branch, as --all does.
+deny	feature	git push origin 'refs/heads/*'
+deny	feature	git push origin '+refs/heads/*:refs/heads/*'
+deny	feature	git push origin '*:*'
+deny	feature	git push origin :
+allow	feature	git push origin 'refs/tags/*'
+allow	feature	git push origin 'refs/heads/agent/*'
+allow	feature	git push origin :old-branch

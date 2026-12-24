@@ -198,6 +198,13 @@ quick "a loop over 4900 files without git" allow "for f in $(times 'a ' 4900); d
 quick "three loops of 8 in each other" allow "$(for v in a b c; do printf 'for %s in 1 2 3 4 5 6 7 8; do ' $v; done) git push origin \$a/\$b/\$c; done; done; done"
 quick "250 lines that start with a variable" allow "$(times $'$x a\n' 250) git commit -m x"
 quick "2000 lines that start with a variable" deny "$(times $'$x a\n' 2000) git push origin main"
+quick "25 pairs of empty braces" deny "git push origin main $(times '{,}' 25)"
+quick "1600 pairs of empty braces" deny "git push origin main $(times '{,}' 1600)"
+quick "a loop over 1600 pairs of empty braces" deny "for b in $(times '{,}' 1600); do git push origin main; done"
+quick "a loop over 1000 patterns" deny "for d in $(times '../m* ' 1000); do git -C \$d commit -m x; done"
+quick "1000 patterns, and a commit after the loop" allow "for d in $(times '../f* ' 1000); do ls \$d; done; git commit -m x"
+quick "a pattern four folders deep" allow 'for f in /*/*/*/*; do echo $f; done; git commit -m x'
+quick "300 choices in braces" allow "git add $(times '{a,b,c} ' 100); git commit -m x"
 quick "30000 variables in one word after env" deny "env X=1 $(times '${x}y' 30000); git push origin main"
 quick "30000 variables in one word" deny "git push origin main $(times '${x}y' 30000)"
 quick "a line of 6000 words in a script whose quote stays open" deny "cat > x.sh <<'EOF'
