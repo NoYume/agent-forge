@@ -69,7 +69,7 @@ Claude Code still reads from `~/.claude`. `scripts/link.sh` links `~/.claude/CLA
 
 ## CI
 
-Each repo defines its own pipeline in `.github/workflows/`. In the user's repos, CI runs on every push and every pull request and runs the same commands a developer runs locally. Three examples:
+Each repo defines its own pipeline in `.github/workflows/`. In the user's repos, CI runs on every push and every pull request and runs the same commands a developer runs locally. In agent-forge it runs only on pull requests into `dev` and `main`, and not again after a merge, to save Actions minutes. Three examples:
 
 
 | Kind of repo                      | CI steps                                                                                                                                                        |
