@@ -29,35 +29,47 @@ jobs:
       - name: JSON
         run: jq empty settings/claude.json vendor/lock.json
 
+      # Two suites at a time, one for each of the runner's processors. With more, the checks on time limits can fail.
+      # `wait` fails the job when the suite it waits for failed.
+      - name: Review tests
+        id: review
+        background: true
+        run: review/tests/run-review.sh
+
       - name: Guard tests
         run: review/tests/run.sh
-
-      - name: Gate tests
-        run: review/tests/run-gate.sh
-
-      - name: Gate flow tests
-        run: review/tests/run-gate-flow.sh
-
-      - name: Pause switch tests
-        run: review/tests/run-automerge.sh
 
       - name: Setup and update tests
         run: review/tests/run-setup.sh
 
-      - name: Sign-off tests
-        run: review/tests/run-signoff.sh
+      - wait: review
 
-      - name: Review tests
-        run: review/tests/run-review.sh
+      - name: Gate flow tests
+        id: gate-flow
+        background: true
+        run: review/tests/run-gate-flow.sh
 
       - name: Review flow tests
         run: review/tests/run-review-flow.sh
 
-      - name: Tally tests
-        run: review/tests/run-tally.sh
-
       - name: Replay tests
         run: review/tests/run-replay.sh
+
+      - wait: gate-flow
+
+      - name: Gate tests
+        id: gate
+        background: true
+        run: review/tests/run-gate.sh
+
+      - name: Pause switch tests
+        run: review/tests/run-automerge.sh
+
+      - name: Sign-off tests
+        run: review/tests/run-signoff.sh
+
+      - name: Tally tests
+        run: review/tests/run-tally.sh
 
       - name: Workflows match their templates
         run: |
@@ -77,3 +89,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: pipx run zizmor==1.33.1 --config .github/zizmor.yml .github/workflows
+
+      - wait: gate
