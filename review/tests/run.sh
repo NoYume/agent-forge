@@ -193,6 +193,7 @@ quick "a commit of 4900 files, each in a variable" allow "git commit -m x $(time
 quick "a commit of 6000 files, each from a command" deny "git commit -m x $(times '$(x) ' 6000)"
 quick "a loop over 4900 files" deny "for f in $(times 'a ' 4900); do git add \$f; git commit -m x; done"
 quick "a loop over 50 values with 3000 words in it" deny "for b in $(times 'a ' 50); do git add $(times '\${b%x} ' 3000); done; git commit -m x"
+quick "a loop over 4900 values with a blank" deny "A='x y'; for f in $(times '$A ' 4900); do :; done; git push origin main"
 quick "a loop over 400 files" allow "for f in $(times 'a ' 400); do git add \$f; done; git commit -m x"
 quick "a loop over 4900 files without git" allow "for f in $(times 'a ' 4900); do x=\$f; y=\$x; done"
 quick "three loops of 8 in each other" allow "$(for v in a b c; do printf 'for %s in 1 2 3 4 5 6 7 8; do ' $v; done) git push origin \$a/\$b/\$c; done; done; done"
@@ -204,6 +205,7 @@ quick "a loop over 1600 pairs of empty braces" deny "for b in $(times '{,}' 1600
 quick "a loop over 1000 patterns" deny "for d in $(times '../m* ' 1000); do git -C \$d commit -m x; done"
 quick "1000 patterns, and a commit after the loop" allow "for d in $(times '../f* ' 1000); do ls \$d; done; git commit -m x"
 quick "a pattern four folders deep" allow 'for f in /*/*/*/*; do echo $f; done; git commit -m x'
+quick "25 pairs of empty braces after a push spelled with one" deny "git pu{s,}h origin main $(times '{,}' 25)"
 quick "300 choices in braces" allow "git add $(times '{a,b,c} ' 100); git commit -m x"
 quick "30000 variables in one word after env" deny "env X=1 $(times '${x}y' 30000); git push origin main"
 quick "30000 variables in one word" deny "git push origin main $(times '${x}y' 30000)"
@@ -214,6 +216,13 @@ EOF
 bash x.sh"
 quick "a commit with a 200KB message from variables" allow "X=a; git commit -m \"$(times 'word $X ' 25000)\""
 quick "a 200KB word that names a file" allow "cat > \"$(fill / 200000)\"; git commit -m x"
+# The guard reads a command and runs nothing of it, not even where bash would take a word for a number.
+for word in "a[\`touch $tmp/ran\`]" "a[\$(touch $tmp/ran)]"; do
+  for command in "tmux '$word' 'p q' git -C ../main checkout other && git status" "ssh h '$word' 'p q' && git push" \
+    "for $word in 1; do git push; done" "export '$word=1'; git push" "'$word=1'; git push" "for i in 1; do break '$word'; done; git push" \
+    "A='$word'; git push origin \"\${A:\$A}\"" "A=x; git push origin \"\${A:$word}\""; do verdict "$command" >/dev/null; done
+done
+expect "the guard runs no part of a command" no "$([[ -e $tmp/ran ]] && echo yes || echo no)"
 r=$(reason_of 'git commit -m "x')
 has_text "an open quote: the reason says it could not read the command" "$r" "could not read" yes
 

@@ -1434,3 +1434,30 @@ deny	feature	git push origin :
 allow	feature	git push origin 'refs/tags/*'
 allow	feature	git push origin 'refs/heads/agent/*'
 allow	feature	git push origin :old-branch
+# `cd` as the name that another command looks up or declares: nothing moves.
+deny	main	command -v cd && git commit -am x
+deny	main	command -V cd; git commit -am x
+deny	main	export cd && git commit -am x
+deny	main	declare cd; git commit -am x
+deny	main	readonly A=1 cd; git commit -am x
+allow	feature	command -v cd ../main && git commit -am x
+deny	feature	command -p git push origin main
+deny	feature	mytool export A=1 git push origin main
+# `break 2` ends the loop around its own one too.
+deny	main	for b in main feature/x; do for i in 1; do [ $b = main ] && break 2; done; done; git push origin $b
+deny	feature	for b in main feature/y; do for i in 1; do for j in 1; do [ $b = main ] && break 3; done; done; done; git push origin $b
+allow	feature	for b in main feature/y; do for i in 1; do break 1; done; done; git push origin $b
+allow	feature	for b in main feature/y; do for i in 1; do echo break 2; done; done; git push origin $b
+# A pattern that names no file stays as it is.
+deny	feature	for r in 'refs/heads/*'; do git push origin "$r"; done
+allow	feature	for r in 'refs/tags/*'; do git push origin "$r"; done
+# `${B:?}` is the value or the end of the shell, and `${B:=main}` sets the variable.
+deny	feature	B=main; git push origin "${B:?}"
+deny	feature	B=main; git push origin "${B?no branch}"
+allow	feature	B=feature/y; git push origin "${B:?}"
+deny	feature	: "${B:=main}"; git push origin "$B"
+deny	feature	: ${B=main}; git push origin $B
+allow	feature	B=feature/y; : "${B:=main}"; git push origin "$B"
+# A word with a blank after `tmux` goes nowhere but into the text that is judged.
+allow	feature	tmux new-window -n 'my window' git status && git commit -m x
+allow	main	tmux new-window -n 'my window' git checkout other && git push origin other
