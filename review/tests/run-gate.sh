@@ -650,7 +650,6 @@ seed_state() {
 }
 checks_url='GET repos/o/r/commits/abc123/check-runs?check_name=risk-gate%20verdict%20%28dev%29&filter=all&per_page=100'
 other_url='GET repos/o/r/commits/abc123/check-runs?check_name=risk-gate%20verdict%20%28main%29&filter=all&per_page=100'
-own_url='GET repos/o/r/commits/abc123/check-runs?check_name=risk-gate%20verdict%20%28dev%29&filter=all&per_page=100'
 # seed_verdict <case> <name> <conclusion> [<app slug> [<id>]]: the stub's head carries one completed check of that name.
 seed_verdict() {
   mkdir -p "$1/checks"
@@ -1657,7 +1656,7 @@ run_apply "$c" o/r 7 "$fx/outcome-dropped.json"
 want_rc "apply: a flagged outcome" "$c" 1
 printf '%s\n' "$review_url" 'GET repos/o/r/issues/7/labels' 'DELETE repos/o/r/issues/7/labels/approved' 'POST repos/o/r/issues/7/labels' \
   'GET repos/o/r/issues/7/comments' 'POST repos/o/r/issues/7/comments' \
-  "$other_url" 'POST repos/o/r/check-runs' 'GET repos/o/r/check-runs/41' "$own_url" "$review_url" >"$c/want-log"
+  "$other_url" 'POST repos/o/r/check-runs' 'GET repos/o/r/check-runs/41' "$checks_url" "$review_url" >"$c/want-log"
 check "apply writes the verdict last, then looks at the review again" diff "$c/want-log" "$c/log"
 check "apply writes one check when nothing stands under the other base's name" test "$(ls "$c"/check.*.json | wc -l | tr -d ' ')" -eq 1
 check "apply: that check holds the verdict under this base's name" \
@@ -1695,7 +1694,7 @@ c=$(new_case); seed_verdict "$c" 'risk-gate verdict (main)' success
 run_apply "$c" o/r 7 "$fx/outcome-auto.json"
 want_rc "apply: a pass stands under the other name" "$c" 0
 printf '%s\n' 'GET repos/o/r/issues/7/labels' 'GET repos/o/r/issues/7/comments' 'POST repos/o/r/issues/7/comments' \
-  "$other_url" 'POST repos/o/r/check-runs' 'GET repos/o/r/check-runs/41' "$other_url" 'POST repos/o/r/check-runs' 'GET repos/o/r/check-runs/42' "$own_url" >"$c/want-log"
+  "$other_url" 'POST repos/o/r/check-runs' 'GET repos/o/r/check-runs/41' "$other_url" 'POST repos/o/r/check-runs' 'GET repos/o/r/check-runs/42' "$checks_url" >"$c/want-log"
 check "a pass under the other name: it is failed before the verdict is written" diff "$c/want-log" "$c/log"
 check "a pass under the other name: the failed check says why and holds no state" \
   jq -e '.name == "risk-gate verdict (main)" and .status == "completed" and .conclusion == "failure" and .head_sha == "abc123"
@@ -1768,7 +1767,7 @@ check "another base: the default branch's name is failed" jq -e '.output.title =
 c=$(new_case); seed_verdict "$c" "$vname" success
 run_apply_on "$c" dev dev o/r 7 "$fx/outcome-auto.json"
 want_rc "apply: the default branch is dev" "$c" 0
-check "the default branch is dev: no other name is looked up" test "$(grep '/check-runs?check_name=' "$c/log" | sort -u)" = "$own_url"
+check "the default branch is dev: no other name is looked up" test "$(grep '/check-runs?check_name=' "$c/log" | sort -u)" = "$checks_url"
 check "the default branch is dev: one check is written" test "$(grep -cx 'POST repos/o/r/check-runs' "$c/log")" -eq 1
 check "the default branch is dev: it holds the verdict" verdict_is "$c" success
 
@@ -2425,6 +2424,17 @@ c=$(xcase); state 7 one >"$c/state"
 STUB_LIST_OLD=2 xrun "$c" write o/r "$H" "$vname" pass t "$c/summary" "$c/state"
 xrc "write waits for the list" "$c" 0
 xcheck "write waits for the list: until it shows the text" test "$(listed "$c")" = 3
+# before <case> <jq program>: check 41 as it stood before the write.
+before() { jq -n --arg n "$vname" --rawfile t "$1/state" "$2" >"$1/check.41.json"; }
+c=$(xcase); state 7 one >"$c/state"; before "$c" '{name: $n, status: "in_progress"}'
+STUB_LIST_OLD=2 xrun "$c" write o/r "$H" "$vname" pass t "$c/summary" "$c/state" --id 41
+xcheck "write waits for the list: a check still in progress there is an old copy" test "$(listed "$c")" = 3
+c=$(xcase); state 7 one >"$c/state"; before "$c" '{name: $n, status: "completed", conclusion: "success", output: {text: "an earlier text"}}'
+STUB_LIST_OLD=2 xrun "$c" write o/r "$H" "$vname" pass t "$c/summary" "$c/state" --id 41
+xcheck "write waits for the list: a check with another text there is an old copy" test "$(listed "$c")" = 3
+c=$(xcase); state 7 one >"$c/state"; before "$c" '{name: $n, status: "completed", conclusion: "success", output: {text: $t}}'
+STUB_LIST_OLD=2 xrun "$c" write o/r "$H" "$vname" fail t "$c/summary" "$c/state" --id 41
+xcheck "write waits for the list: a check with another conclusion there is an old copy" test "$(listed "$c")" = 3
 c=$(xcase); state 7 one >"$c/state"
 STUB_LIST_OLD=99 xrun "$c" write o/r "$H" "$vname" pass t "$c/summary" "$c/state"
 xrc "a list that stays old is no error" "$c" 0
@@ -2491,11 +2501,22 @@ xrun "$c" start o/r "$H" "$vname" "$bot"
 xrc "start reuses an in-progress check" "$c" 0
 xcheck "start reuses an in-progress check: the app's, not another's of that name" test "$(cat "$c/out")" = 20
 xcheck_not "start reuses an in-progress check: no POST" grep -q '^POST' "$c/log"
+xcheck "start reuses an in-progress check: the list shows it already, so it is read once" test "$(listed "$c")" = 1
 c=$(xcase); a_run 19 completed "$bot" done | on_commit "$c" "$H"
 xrun "$c" start o/r "$H" "$vname" "$bot"
 xrc "start creates a check when none is in progress" "$c" 0
 xcheck "start creates a check when none is in progress: its id" test "$(cat "$c/out")" = 41
 xcheck "start creates a check when none is in progress: the body" jq -e --arg sha "$H" --arg n "$vname" '. == {name: $n, head_sha: $sha, status: "in_progress"}' "$c/check.41.json"
+c=$(xcase); STUB_LIST_OLD=3 xrun "$c" start o/r "$H" "$vname" "$bot"
+xrc "start waits for the list" "$c" 0
+xcheck "start waits for the list: until it shows the new check" test "$(listed "$c")" = 4
+c=$(xcase); STUB_LIST_OLD=99 xrun "$c" start o/r "$H" "$vname" "$bot"
+xrc "start: a list that stays old is no error" "$c" 0
+xcheck "start: a list that stays old is no error: it is read five times after the check is made" test "$(listed "$c")" = 6
+xcheck "start: a list that stays old is no error: its id" test "$(cat "$c/out")" = 41
+c=$(xcase); CHECKS_READ_PAUSE=x xrun "$c" start o/r "$H" "$vname" "$bot"
+xrc "start: a pause that is no whole number is refused" "$c" 2
+xcheck_not "start: a pause that is no whole number is refused: nothing is sent" test -s "$c/log"
 
 # latest: the app's newest check of that name on the commit, finished or not, with its text.
 latest_is() { jq -e --argjson d "$2" --argjson p "$3" --argjson t "$4" '. == {done: $d, passed: $p, text: $t}' "$1/out"; }
