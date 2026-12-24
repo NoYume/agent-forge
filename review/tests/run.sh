@@ -189,8 +189,16 @@ quick "a variable that names itself after an option" deny "A='-a \$A'; \$A; git 
 quick "a long variable that names itself after an option" deny "A='-b \$A $(times '-a ' 600)'; \$A; git push origin main"
 quick "a variable that runs itself" deny "A='$(times 'eval "$A";' 90) git status'; eval \"\$A\"; git commit -m x"
 quick "a loop over 50 folders with 90 pushes in it" deny "for d in main $(for (( i = 1; i < 50; i++ )); do printf '/tmp/%s ' "$i"; done); do $(times 'git -C $d push origin feature/x; ' 90) done"
-quick "a commit of 2000 files, each in a variable" deny "git commit -m x $(times '$x ' 2000)"
-quick "a commit of 2000 files, each from a command" deny "git commit -m x $(times '$(x) ' 2000)"
+quick "a commit of 4900 files, each in a variable" allow "git commit -m x $(times '$x ' 4900)"
+quick "a commit of 6000 files, each from a command" deny "git commit -m x $(times '$(x) ' 6000)"
+quick "a loop over 4900 files" deny "for f in $(times 'a ' 4900); do git add \$f; git commit -m x; done"
+quick "a loop over 50 values with 3000 words in it" deny "for b in $(times 'a ' 50); do git add $(times '\${b%x} ' 3000); done; git commit -m x"
+quick "a loop over 400 files" allow "for f in $(times 'a ' 400); do git add \$f; done; git commit -m x"
+quick "a loop over 4900 files without git" allow "for f in $(times 'a ' 4900); do x=\$f; y=\$x; done"
+quick "three loops of 8 in each other" allow "$(for v in a b c; do printf 'for %s in 1 2 3 4 5 6 7 8; do ' $v; done) git push origin \$a/\$b/\$c; done; done; done"
+quick "250 lines that start with a variable" allow "$(times $'$x a\n' 250) git commit -m x"
+quick "2000 lines that start with a variable" deny "$(times $'$x a\n' 2000) git push origin main"
+quick "30000 variables in one word after env" deny "env X=1 $(times '${x}y' 30000); git push origin main"
 quick "30000 variables in one word" deny "git push origin main $(times '${x}y' 30000)"
 quick "a line of 6000 words in a script whose quote stays open" deny "cat > x.sh <<'EOF'
 echo \"it's
