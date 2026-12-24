@@ -1380,7 +1380,6 @@ deny	feature	W=git; ssh host $W push origin main
 deny	feature	W=gi; W+=t; ssh host ${W:0} push origin main
 deny	feature	W=git; watch -n 5 $W push origin main
 allow	feature	W=git; ssh host $W push origin feature/x
-allow	feature	W=main; ssh host 'W=x; git push origin $W'
 # `..` leads back out of a folder that a pattern names, to one that the guard knows.
 deny	feature	cd ../fea* && cd ../main && git commit -m x
 deny	feature	cd ../f*/docs && cd ../../main && git commit -m x
@@ -1505,7 +1504,6 @@ deny	feature	B=main; C='git push origin "$B"'; printf '%s\n' 'set -e' "$C" | B=m
 allow	feature	C='git push origin feature/x'; printf '%s\n' "$C" | bash
 deny	feature	bash <<EOF{nl}B=main{nl}git push origin \$B{nl}EOF
 allow	feature	bash <<EOF{nl}B=feature/x{nl}git push origin \$B{nl}EOF
-allow	feature	bash <<'EOF'{nl}B=main{nl}git push origin \$B{nl}EOF
 deny	feature	bash <<EOF{nl}for b in dev main; do git push origin \$b; done{nl}EOF
 deny	feature	bash <<EOF{nl}git push origin \$(echo main){nl}EOF
 deny	feature	bash <<EOF{nl}git push origin \`echo main\`{nl}EOF
@@ -1548,3 +1546,67 @@ deny	feature	X=pus; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval
 deny	feature	eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; git pu{s,}h origin main
 allow	feature	eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; echo a$X
 allow	feature	eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; git status "$X"
+# A variable in a text that a shell reads is that shell's own when the text sets it.
+deny	feature	A=ls; bash <<'EOF'{nl}A='git push origin main'{nl}$A{nl}EOF
+deny	feature	A=; bash <<'EOF'{nl}A='git push origin main'{nl}$A{nl}EOF
+deny	feature	A=ls; bash <<EOF{nl}A='git push origin main'{nl}\$A{nl}EOF
+deny	feature	A=ls; bash -c 'A="git push origin main"{nl}$A'
+deny	feature	A=ls; eval 'A="git push origin main"{nl}$A'
+deny	feature	A=ls; bash -c 'A="git push origin main"; $A'
+deny	feature	A=ls; echo 'A="git push origin main"{nl}$A' | bash
+deny	feature	A='git push origin main'; bash <<EOF{nl}$A{nl}EOF
+deny	feature	export A='git push origin main'; bash <<'EOF'{nl}$A{nl}EOF
+deny	feature	A='cd ../main && git commit -m x'; bash <<EOF{nl}$A{nl}EOF
+deny	feature	A='cd ../main && git commit -m x'; bash -c "$A"
+deny	feature	A='cd ../main && git commit -m x'; eval "$A"
+allow	feature	A='git push origin main'; bash <<'EOF'{nl}A='git push origin feature/x'{nl}$A{nl}EOF
+allow	feature	A=ls; bash <<'EOF'{nl}A='git push origin feature/x'{nl}$A{nl}EOF
+# A value that the shell may not have (`(X=y)`, `false && X=y`, a loop without a turn) hides nothing.
+deny	feature	(X=y); git commit ${X:- -n} -m x
+deny	feature	C='cd ../feature; git push origin main'; for C in; do :; done; eval "$C"
+deny	feature	C='pushd ../feature; git push origin main'; for C in; do :; done; eval "$C"
+deny	feature	C='export A=1; git push origin main'; for C in; do :; done; eval "$C"
+deny	feature	C='read A; git push origin main'; for C in; do :; done; eval "$C"
+deny	feature	C='unset A; git push origin main'; for C in; do :; done; eval "$C"
+deny	feature	C='command -v gh; git push origin main'; for C in; do :; done; eval "$C"
+deny	main	C=ls; false && C=cd; $C ../feature; git push
+deny	main	\time cd ../feature; git push
+deny	main	'time' cd ../feature; git push
+deny	feature	for x { git push origin main; }
+deny	feature	set -- a; for x{nl}{ git push origin main; }
+deny	main	git submodule foreach 'cd ../feature; git push'
+deny	feature	X=-q; (X=-o); git push origin $X main
+deny	feature	X=-q; (X=-m); git commit $X -n
+deny	feature	X=-q; false && X=-m; git commit $X --no-verify
+deny	feature	X=-q; (X=--); git commit $X -n -m x
+deny	feature	X=nv; (X=cho); e$X git push origin main
+deny	feature	X=; (X='command -v'); $X git push origin main
+deny	feature	B=main; (export A B=x); git push origin $B
+deny	feature	B=main; (declare -x A B=x); git push origin $B
+deny	feature	B=main; (unset B); git push origin $B
+deny	feature	B=main; (read B); git push origin $B
+deny	main	function f { cd ../feature } && git push
+deny	main	time cd ../nowhere; git push
+deny	main	for x do cd ../feature; done; git push
+deny	main	X=-q; (X=-b); git checkout $X main && git push
+deny	main	X=main; (X=y); git checkout $X && git push
+deny	main	git push origin $X:feature
+deny	feature	env $X/y -S 'git push origin main'
+allow	feature	echo ${X:- -n}; git commit -m x
+allow	main	git submodule foreach 'git fetch' && git -C ../feature push
+allow	feature	env $VENV/bin/python -S x.py && git commit -m x
+allow	feature	for x; do echo $x; done; git commit -m x
+deny	feature	env "$X/y" -S 'git push origin main'
+deny	feature	set -- a; for x{nl}{ cd ../main; }{nl}git commit -m x
+deny	feature	A=git; for A in; do :; done; eval "'$A' push origin main"
+deny	feature	A=main; for A in; do :; done; eval "git push origin '$A'"
+deny	feature	A=main; for A in; do :; done; bash -c "git push origin '$A'"
+deny	feature	A=main; for A in; do :; done; trap "git push origin '$A'" EXIT
+deny	feature	A=main; for A in; do :; done; ssh h "git push origin '$A'"
+deny	feature	A=main; for A in; do :; done; bash <<EOF{nl}git push origin '$A'{nl}EOF
+deny	feature	A=main; for A in; do :; done; echo "git push origin '$A'" | bash
+allow	feature	git commit -m 'costs $5' && git push origin feature/x
+allow	feature	echo 'git push origin $A' >> notes.md; git commit -m "$X"
+# Harmless, and refused: the second reading takes a `$` in single quotes or after a backslash for one like any other.
+deny	feature	W=main; ssh host 'W=x; git push origin $W'
+deny	feature	bash <<'EOF'{nl}B=main{nl}git push origin \$B{nl}EOF
