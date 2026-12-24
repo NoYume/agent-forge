@@ -2,7 +2,13 @@
 # review.yml sets queue: max in its concurrency block, so a waiting run is never dropped. GitHub added
 # the key in May 2026, and actionlint 1.7.12, the newest release, does not know it yet. Drop the
 # exception once a release does.
+# ci.yml runs steps in the background and waits for them. GitHub added both keys in June 2026, and
+# actionlint 1.7.12 does not know them either. Drop these exceptions once a release does.
 paths:
+  .github/workflows/ci.yml:
+    ignore:
+      - 'unexpected key "background" for step to run shell command'
+      - 'step must run script with "run" section or run action with "uses" section'
   .github/workflows/risk-gate.yml:
     ignore:
       - 'SC2016'
