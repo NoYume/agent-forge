@@ -29,14 +29,16 @@
 #     `ma?n`, `${!X}`, `pu${X}sh` when nothing in the command sets X), words cut by another `IFS`, zsh's short loops
 #     (`for b (main dev) git push origin $b`), a commit in a worktree that the command itself adds on `main`, what is set
 #     for one program alone (`GIT_DIR=../x git commit`, `env B=main bash -c ...`, `X=1 git ${X:-push}`), and, for the rules
-#     that aren't about commits, pushes or hooks, a word in a variable or in `$'...'` (`gh pr $M 5`). Where a repo has its
-#     rulesets, GitHub still refuses the push or holds the PR.
+#     that aren't about commits, pushes or hooks, a word in a variable or in `$'...'` (`gh pr $M 5`), and a `--auto` that is
+#     only part of a text (`gh pr merge 5 --body "no --auto"`). Where a repo has its rulesets, GitHub still refuses the push
+#     or holds the PR.
 #   - The guard reads a command twice: once working out its loops, patterns, operators and folders, and once taking each
 #     of those for a word that only a run would tell. A command that takes both to see through gets by, such as a `break`
 #     that skips a checkout, and then `git $(echo commit)`.
 #   - A pattern (`cd ../a*`, `for d in ../*/`) names the folders that are there before the command runs. The guard looks
 #     at the first 100 or so, and at none for a pattern with more than two levels of `*`.
-#   - After `||` and in an `if`, a `cd`, a checkout or an `A=x` is taken to have run, although the shell may skip it.
+#   - After `||` and in an `if`, a `cd`, a checkout or an `A=x` is taken to have run, although the shell may skip it. So is
+#     an `A=x` that only counts in a shell of its own: in `( )`, in a pipe, in `bash -c` or in a function.
 #     A `for` is gone through once for each value, also one that a test in the loop would skip, and a `while` once.
 #     After a loop that a `break` may have ended, a folder in its variable is not known, so a `cd` to it counts for nothing.
 #   - In ~/.claude/git-repo-overrides (one absolute path per line, # for comments), a path
@@ -682,9 +684,12 @@ operate() {
     *) return 1 ;;
   esac
 }
+# In the second reading a `+=` counts for nothing, because the shell may skip it or run it in a shell of its own, and a `$`
+# in single quotes is one like any other: `C='git push origin $B'; eval "true; $C"` reads it.
 set_variable() { # set_variable NAME=value, or NAME+=value
-  local name=set_${1%%=*}
-  known "${1#*=}"
+  local name=set_${1%%=*} text=${1#*=}
+  if (( cautious )); then [[ $name != *+ ]] || return 0; text=${text//$'\033'/\$}; fi
+  known "$text"
   if [[ $name == *+ ]]; then name=${name%+} filled=${!name}$filled; fi
   (( ${#filled} < 2000 )) || filled='$'
   printf -v "$name" %s "$filled"
@@ -1237,6 +1242,9 @@ fill_text() {
   done
 }
 
+# fill_outer <text>: puts in filled the text with the variables that the outer shell fills in, before a shell reads the text.
+fill_outer() { if [[ $1 == *\$* ]] && (( ${#1} <= 2000 )); then known "$1"; else filled=$1; fi; }
+
 # Every command in the text $1, and in the text it hands to a shell. The commands of a loop are judged once for each value
 # of its variable. pushed holds the folders that `popd` goes back to, each after a \035.
 judge() {
@@ -1342,8 +1350,8 @@ judge() {
         git | */git) judge_git "$joined" "$sure" "${raw[@]:k+1}"; break ;;
         gh | */gh) [[ "${words[*]:k+1:2}" == 'repo clone' ]] && new_clone "$here" "${words[@]:k+3}"; sets=0 ;;
         curl | */curl) judge_curl "${words[@]:k+1}"; break ;;
-        eval) [[ ${words[k+1]:-} == -- ]] && (( k++ )); fill_text "${words[@]:k+1}"; inside=0 judge_text "${given[*]}"; break ;;   # its `cd` stays
-        trap) (( sets )) && { [[ ${words[k+1]:-} == -- ]] && (( k++ )); judge_inside "${words[k+1]:-}"; break; } ;;
+        eval) [[ ${words[k+1]:-} == -- ]] && (( k++ )); fill_outer "${words[*]:k+1}"; inside=0 judge_text "$filled"; break ;;   # its `cd` stays
+        trap) (( sets )) && { [[ ${words[k+1]:-} == -- ]] && (( k++ )); fill_outer "${words[k+1]:-}"; judge_inside "$filled"; break; } ;;
         echo | printf | man | grep | rg | which | type) (( sets )) && break ;;   # a `git` after these is text
         watch | ssh | */watch | */ssh)   # a command can be one of their words, or all of them together
           given=()
@@ -1355,7 +1363,7 @@ judge() {
           sets=0   # 1 after `-c`: the string is the first word that is no option and no value of `-o`
           for (( k++; k < ${#words[@]}; k++ )); do
             if [[ ${words[k]} =~ ^-[a-zA-Z]*c[a-zA-Z]*$ ]]; then sets=1
-            elif (( sets )) && [[ ${words[k]} != [-+]* && ${words[k-1]} != [-+]*[oO] ]]; then judge_inside "${words[k]}"; break; fi
+            elif (( sets )) && [[ ${words[k]} != [-+]* && ${words[k-1]} != [-+]*[oO] ]]; then fill_outer "${words[k]}"; judge_inside "$filled"; break; fi
           done
           break ;;
         *[\$\`]*)

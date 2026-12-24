@@ -1374,7 +1374,6 @@ deny	feature	C='for i in 1 2; do git push origin ${i:+main}; done'; echo "$C" | 
 deny	feature	B=x; echo 'B=main; git push origin $B' | sh
 deny	feature	export C='git push origin main'; bash -c '$C'
 deny	feature	bash -c 'bash -c "B=main; git push origin \$B"'
-allow	feature	B=main; C='B=x; git push origin $B'; eval "$C"
 allow	feature	B=main; echo 'costs $B'; git commit -m 'costs $B'
 # The words of `ssh` and `watch` make one command, with each variable filled in first.
 deny	feature	W=git; ssh host $W push origin main
@@ -1524,3 +1523,22 @@ deny	feature	bash <<EOF{nl}B=main{nl}git push origin \$B
 deny	feature	bash <<'EOF'{nl}bash <<X{nl}B=main{nl}git push origin \$B{nl}EOF
 allow	feature	bash <<EOF{nl}B=feature/x{nl}git push origin \$B
 allow	feature	bash x.sh; echo $((1 << X)){nl}B=main{nl}git push origin feature/x
+deny	feature	B=main; C='git push origin $B'; eval "true; $C"
+deny	feature	export B=main; C='git push origin $B'; bash -c "cd . && $C"
+deny	feature	C='git push origin $B'; B=main; eval "true; $C"
+deny	feature	B=main; C='git push origin $B'; trap "true; $C" EXIT
+deny	feature	B=main; C='git push origin $B'; echo "true; $C" | bash
+deny	feature	export B=main; C='git push origin $B'; bash <<EOF{nl}true; $C{nl}EOF
+deny	feature	export B=main; C='git push origin $B'; bash <<<"true; $C"
+deny	feature	export B=main; C="git push origin \$B"; bash -c "true; $C"
+deny	feature	D=../main; C='cd $D && git commit -m x'; eval "true; $C"
+deny	feature	B=main; (B+=-old; echo "$B"); git push origin "$B"
+deny	feature	B=main; false && B+=x; git push origin $B
+deny	feature	B=main; if false; then B+=x; fi; git push origin $B
+deny	feature	B=main; B+=x true; git push origin $B
+deny	feature	B=main; bash -c 'B+=x'; git push origin $B
+deny	feature	B=main; false && export B+=x; git push origin $B
+deny	feature	D=../main; (D+=x); cd $D && git commit -m x
+allow	feature	B=feature; B+=/x; git push origin $B
+allow	feature	B=feature/x; C='git push origin $B'; eval "true; $C"
+allow	feature	B=main; eval 'B=feature/x; git push origin $B'
