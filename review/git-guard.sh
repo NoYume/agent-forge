@@ -29,8 +29,8 @@
 #     `ma?n`, `${!X}`, `pu${X}sh` when nothing in the command sets X), words cut by another `IFS`, zsh's short loops
 #     (`for b (main dev) git push origin $b`), a commit in a worktree that the command itself adds on `main`, what is set
 #     for one program alone (`GIT_DIR=../x git commit`, `env B=main bash -c ...`, `X=1 git ${X:-push}`), and, for the rules
-#     that aren't about commits, pushes or hooks, a word in a variable (`gh pr $M 5`). Where a repo has its rulesets,
-#     GitHub still refuses the push or holds the PR.
+#     that aren't about commits, pushes or hooks, a word in a variable or in `$'...'` (`gh pr $M 5`). Where a repo has its
+#     rulesets, GitHub still refuses the push or holds the PR.
 #   - The guard reads a command twice: once working out its loops, patterns, operators and folders, and once taking each
 #     of those for a word that only a run would tell. A command that takes both to see through gets by, such as a `break`
 #     that skips a checkout, and then `git $(echo commit)`.
@@ -38,6 +38,7 @@
 #     at the first 100 or so, and at none for a pattern with more than two levels of `*`.
 #   - After `||` and in an `if`, a `cd`, a checkout or an `A=x` is taken to have run, although the shell may skip it.
 #     A `for` is gone through once for each value, also one that a test in the loop would skip, and a `while` once.
+#     After a loop that a `break` may have ended, a folder in its variable is not known, so a `cd` to it counts for nothing.
 #   - In ~/.claude/git-repo-overrides (one absolute path per line, # for comments), a path
 #     followed by `push-main` lets Claude commit on and push main or master in that repo.
 # When Claude may commit (after the user's approval, or on its own when autonomous) is
@@ -378,11 +379,12 @@ read_commands() {
   }
   # Keeps a string that the command may run. Whether it could is clear at the end.
   function text(s) { out[++m] = "text\037" outer chain "\037" s; from[m] = 0; free++ }
+  function say(s) { gsub(/\037/, printf_ ? "\036" : " ", s); text(s) }   # `printf` may put each word on a line of its own
   function base(path,   parts) { return parts[split(path, parts, /[\/=]/)] }
   # A file that the command runs. One that only a run would tell, or that is its input, may be any text in it.
   function runs_file(path) { if (path ~ /^(\/(dev|proc)\/|\$\{[^{}]*\}$)/ || base(path) ~ /[$`*?[{%]/) runs_text = 1; else ran[base(path)] }
   # after is "&", "|" or empty: the `&&` or the pipe that follows.
-  function end_command(after,   moves, piped) {
+  function end_command(after,   moves, piped, bare) {
     end_word(); redirect = ""
     if (script) runs_text = 1   # a shell with no file reads its input
     if (line ~ /\037(([^\037]*\/)?gh\037repo|([^\037]*\/)?git(\037-[cC]\037[^\037]*|\037-[^\037]*)*)\037clone\037/) clones = keep = 1
@@ -400,9 +402,14 @@ read_commands() {
       if (count > 5000) exit 3
     }
     if (line) from_pipe = 0
-    if (says) {   # `printf` may put each word on a line of its own
-      line = substr(line, says); gsub(/\034/, "", line); if (index(line, "\\")) line = unescape(line, !printf_); if (printf_) gsub(/\037/, "\036", line); else gsub(/\037/, " ", line)
-      text(line)
+    if (says) {
+      line = substr(line, says); gsub(/\034/, "", line)
+      if (index(line, "\\")) {   # `echo` in bash and `%s` print a backslash as it is, so then the words are two texts
+        bare = line; gsub(/["\047\\]/, "", bare)
+        if (bare ~ /git|curl|env|[$`]/) say(line)
+        line = unescape(line, !printf_)
+      }
+      say(line)
     }
     line = last = runner = ""; keep = has_env = sets = script = count = fresh = says = 0; leads = at = 1
   }
@@ -438,7 +445,8 @@ read_commands() {
     }
     d--
   }
-  # The heredocs that wait for this newline. One whose last line never comes was no heredoc (1 << 2).
+  # The heredocs that wait for this newline. One whose last line never comes may be none (1 << 2),
+  # so its lines are read as commands too.
   function read_heredocs(   h, k, s, bodies, first, last_of, end, was, depth) {
     for (h = 1; h <= waiting; h++) {
       if (heredoc[h] in absent) continue
@@ -446,12 +454,13 @@ read_commands() {
       for (k = i + 1; k <= n + 1; k++) {
         if (k <= n && C[k] != "\n") { if (length(s) < 256) s = s C[k]; continue }
         sub(/^\t+/, "", s)
-        if (s == heredoc[h]) { delete absent[s]; out[++m] = "text\037" outer chain; from[m] = i + 1; to[m] = k - length(s) - 1
+        if (s == heredoc[h]) { delete absent[s]; out[++m] = "text\037" outer chain; from[m] = i + 1; to[m] = k - length(s) - 1; strips[m] = expands[h]
           if (expands[h]) { first[++bodies] = from[m]; last_of[bodies] = to[m] - 1 }
           i = k; break
         }
         s = ""
       }
+      if (k > n + 1 && expands[h]) { out[++m] = "text\037" outer chain; from[m] = i + 1; to[m] = n + 1; strips[m] = 1 }   # bash runs it with a warning
     }
     waiting = 0; end = i; was = joins; depth = d
     for (h = 1; h <= bodies; h++) {   # a shell runs the substitutions in a body whose last line was named without quotes
@@ -575,7 +584,10 @@ read_commands() {
       else if (!from[k]) print out[k]
       else {
         printf "%s\037", out[k]
-        for (i = from[k]; i < to[k]; i++) printf "%s", (C[i] == "\n" ? "\036" : C[i])
+        for (i = from[k]; i < to[k]; i++) {
+          if (escaped = strips[k] && C[i] == "\\" && C[i + 1] ~ /[$`\\]/) i++   # the shell that reads the text gets no backslash here
+          printf "%s", (C[i] == "\n" ? "\036" : C[i] == "$" && escaped ? "\033" : C[i])
+        }
         print ""
       }
     }

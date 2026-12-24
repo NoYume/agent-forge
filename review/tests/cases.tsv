@@ -1504,3 +1504,23 @@ deny	main	for i in 1; do break; git checkout -b feature/z; done; git commit -am 
 deny	main	C='git push origin $X'; printf '%s\n' "$C" | bash
 deny	feature	B=main; C='git push origin "$B"'; printf '%s\n' 'set -e' "$C" | B=main bash
 allow	feature	C='git push origin feature/x'; printf '%s\n' "$C" | bash
+deny	feature	bash <<EOF{nl}B=main{nl}git push origin \$B{nl}EOF
+allow	feature	bash <<EOF{nl}B=feature/x{nl}git push origin \$B{nl}EOF
+allow	feature	bash <<'EOF'{nl}B=main{nl}git push origin \$B{nl}EOF
+deny	feature	bash <<EOF{nl}for b in dev main; do git push origin \$b; done{nl}EOF
+deny	feature	bash <<EOF{nl}git push origin \$(echo main){nl}EOF
+deny	feature	bash <<EOF{nl}git push origin \`echo main\`{nl}EOF
+deny	feature	bash <<EOF{nl}cd ../main{nl}X=commit{nl}git \$X -m x{nl}EOF
+deny	main	bash <<EOF{nl}git commit -m "a \\"{nl}EOF
+deny	feature	git pu{s,}h origin main {,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}
+deny	feature	X=s; git status {,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}; git pu${X}h origin main
+deny	feature	echo 'echo x\\{nl}git push origin main' | bash
+deny	feature	printf '%s' 'echo x\\{nl}git push origin main' | bash
+deny	feature	echo 'git push origin ma\n' | sed s/n/in/; echo 'git push origin mai\n' | bash
+allow	feature	echo 'echo x\\{nl}git push origin feature/x' | bash
+allow	feature	bash x.sh; printf 'line 0 of git\n'; printf 'line 1 of git\n'; printf 'line 2 of git\n'; printf 'line 3 of git\n'; printf 'line 4 of git\n'; printf 'line 5 of git\n'; printf 'line 6 of git\n'; printf 'line 7 of git\n'; printf 'line 8 of git\n'; printf 'line 9 of git\n'; printf 'line 10 of git\n'; printf 'line 11 of git\n'; printf 'line 12 of git\n'; printf 'line 13 of git\n'; printf 'line 14 of git\n'; printf 'line 15 of git\n'; printf 'line 16 of git\n'; printf 'line 17 of git\n'; printf 'line 18 of git\n'; printf 'line 19 of git\n'; printf 'line 20 of git\n'; printf 'line 21 of git\n'; printf 'line 22 of git\n'; printf 'line 23 of git\n'; printf 'line 24 of git\n'; printf 'line 25 of git\n'; printf 'line 26 of git\n'; printf 'line 27 of git\n'; printf 'line 28 of git\n'; printf 'line 29 of git\n'; printf 'line 30 of git\n'; printf 'line 31 of git\n'; printf 'line 32 of git\n'; printf 'line 33 of git\n'; printf 'line 34 of git\n'; printf 'line 35 of git\n'; printf 'line 36 of git\n'; printf 'line 37 of git\n'; printf 'line 38 of git\n'; printf 'line 39 of git\n'
+deny	feature	X=git; echo "echo x\\\\{nl}$X push origin main" | bash
+deny	feature	bash <<EOF{nl}B=main{nl}git push origin \$B
+deny	feature	bash <<'EOF'{nl}bash <<X{nl}B=main{nl}git push origin \$B{nl}EOF
+allow	feature	bash <<EOF{nl}B=feature/x{nl}git push origin \$B
+allow	feature	bash x.sh; echo $((1 << X)){nl}B=main{nl}git push origin feature/x
