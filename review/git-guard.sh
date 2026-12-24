@@ -302,11 +302,11 @@ names_one() {
 }
 escapes='\\([xuU][0-9A-Fa-f]|[0-7][0-7])'   # they can spell any of those words
 spelled='[a-z]\{[a-z]*(,[a-z]*)+\}|\{[a-z]*(,[a-z]*)+\}[a-z]'   # so can pu{s,}h
+spelled+='|[a-z]["'\'']*\$[{A-Za-z_]|\$\{[^{}]*\}["'\'']*[a-z$]|\$[A-Za-z_][A-Za-z0-9_]*["'\'']*(["'\''][a-z]|\$)'   # and pu${X}h, $X"h", $A$B
+# Whether the text $1 has those words, or may spell them.
+may_name() { names_one "$1" || [[ $1 =~ $escapes || ( $1 == *git* && $1 =~ $spelled ) ]]; }
 # For a command with more to judge than the hook's time allows.
-give_up() {
-  if names_one "$cmd" || [[ $cmd =~ $escapes || ( $cmd == *git* && $cmd =~ $spelled ) ]]; then deny "$could_not_read"; fi
-  exit 0
-}
+give_up() { ! may_name "$cmd" || deny "$could_not_read"; exit 0; }
 choice='\{[^{}]*,'   # so can a variable or {a,b} inside one: pu${X}h, pu{s,}h
 names_one "$cmd" || [[ $cmd =~ $escapes || $cmd =~ $choice || $cmd == *[\$\`]* ]] || exit 0
 
@@ -1396,7 +1396,7 @@ judge_text() {
   # When the time is up, a `tr` that is still at work would print that nobody reads its text.
   fill_text "$(tr '\033' '$' <<<"$1" 2>/dev/null)"; text=$(tr '\033\036' '$\n' <<<"${given[0]}" 2>/dev/null)
   judge "$text"; status=$?
-  (( status )) && names_one "$text" || return
+  case $status in 0) return ;; 3) may_name "$text" || return 0 ;; *) names_one "$text" || return 0 ;; esac   # 3: too long
   [[ ${2:-} == lines && $status == 4 ]] || give_up
   while IFS= read -r line; do
     (( ++judged <= 200 )) || give_up
@@ -1430,7 +1430,7 @@ for cautious in 0 1; do
   answer=''
   if ! IFS= read -r -t $(( SECONDS < 7 ? 7 - SECONDS : 1 )) -d $'\001' answer < <(
     trap '[[ $? != 0 ]] || (printf "\001")' EXIT
-    judge "$cmd" || ! names_one "$cmd" || deny "$could_not_read"
+    judge "$cmd" || { [[ $? != 3 ]] || give_up; ! names_one "$cmd" || deny "$could_not_read"; }   # 3: too long
     exit 0
   ); then kill -9 $! 2>/dev/null; give_up; fi
   [[ -z $answer ]] || { cat <<<"$answer"; break; }
