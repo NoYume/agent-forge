@@ -1180,3 +1180,55 @@ allow	feature	git push $FLAGS origin
 allow	main	git push origin feature/HEAD
 allow	main	git push "$REMOTE" feature/x
 deny	feature	for b in a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 a23 a24 a25 a26 a27 a28 a29 a30 a31 a32 a33 a34 a35 a36 a37 a38 a39 a40 a41 a42 a43 a44 a45 a46 a47 a48 a49 a50 a51 a52 a53 a54 main; do git push origin $b; done
+# Each use of a loop's variable has the same value in one turn, and two loops are combined.
+deny	feature	for b in main dev; do git push origin refs/remotes/upstream/$b:refs/heads/$b; done
+deny	feature	for b in main dev; do git push origin "origin/$b:$b"; done
+allow	feature	for b in main dev; do git push origin "$b:agent/$b"; done
+deny	feature	for s in feature main; do for b in x main; do git push origin $s:$b; done; done
+allow	feature	for s in x main; do for b in y main; do git push origin $s:agent/$b; done; done
+deny	feature	for b in main dev; do r=up/$b; git push origin ${r#up/}; done
+deny	feature	for a in main dev; do for b in up/$a; do git push origin ${b#up/}; done; done
+deny	feature	for b in x y; do r=$b; for b in y z main; do git push origin $r:$b; done; done
+allow	feature	for b in x y; do r=$b; for b in y z main; do git push origin $r:agent/$b; done; done
+# A value with a blank in it is cut within its turn, and only outside quotes.
+deny	feature	for r in "origin main"; do git push $r; done
+deny	feature	for r in "push origin main" status; do git $r; done
+allow	feature	for r in "push origin feature/main" "log main"; do git $r; done
+allow	feature	for m in "merge main" "drop main -n"; do git commit -m "$m"; done
+deny	feature	B='x main'; for b in $B; do git push origin $b; done
+deny	feature	B=main; for B in $B; do git push origin $B; done
+# What a substitution in the list prints is known only when it runs.
+allow	feature	for b in $(git branch --merged main --format='%(refname:short)' | grep '^agent/'); do git push origin --delete "$b"; done
+allow	feature	for b in $(git branch --merged main) feature/y; do git push origin --delete "$b"; done
+deny	feature	for b in $(git branch --merged x) main; do git push origin --delete "$b"; done
+deny	main	for b in HEAD feature/main; do git push origin $b; done
+allow	main	for b in agent/fix/main agent/x; do git push -u origin "${b#agent/}"; done
+allow	feature	for b in main dev; do git log --oneline $b; git fetch origin $b; done
+# A variable is the remote, unless the name of a remote follows it.
+allow	main	git push "$REMOTE" --delete old-branch
+allow	main	git push "$REMOTE" v1.2.0
+allow	main	git push $REMOTE v1.2.0
+deny	main	git push "$REMOTE"
+deny	main	git push "$REMOTE" HEAD
+# Braces in braces, two in a word, and one with an empty choice.
+deny	feature	git push origin {x,}main
+deny	feature	git push origin {,x}main
+deny	feature	git push origin {x,{y,main}}
+deny	feature	git push origin {feature,x}:{main,y}
+allow	feature	git push origin {feature,x}/{main,y}
+deny	feature	git push origin {main,${B}}
+deny	feature	P='x main'; git push origin {y,$P}
+deny	feature	P='x '; git push origin $P{main,y}
+# A loop without the name of a protected branch: its variable has a value all the same.
+deny	feature	for b in x y; do git push origin ${b:+main}; done
+deny	feature	for b in x y; do git push origin ${b/x/main}; done
+deny	feature	for a in -a -n; do git commit $a -m x; done
+deny	feature	for i in 1 2 3 4 5 6 7; do git push origin ${i:+main}; done
+allow	feature	for i in 1 2 3 4 5 6 7; do git push origin feature/$i; done
+allow	main	for b in x y; do git push origin $b; done
+deny	main	for i in 1 2 3 4 5 6 7; do git push origin $i; done
+deny	feature	for o in -i -v; do env $o -S 'git push origin main'; done
+deny	feature	for c in time nice; do $c git push origin main; done
+deny	feature	for b in x ""; do git push origin "${b:-main}"; done
+deny	main	for b in "" -q; do git push origin $b; done
+deny	feature	for b in push push push push push push; do git $b origin main; done
