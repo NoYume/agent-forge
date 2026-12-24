@@ -1399,6 +1399,22 @@ check "rules on dev only: check names the merge into main" grep -q 'the gate upd
 su --update; want_rc "rules on dev only: update" 0
 check "rules on dev only: update finds nothing to do" grep -qi 'up to date' "$c/out"
 
+# --- Without Ruby, which reads the repo's workflows, a repo's own checks would be left out of the required ones.
+no_ruby() { mkdir -p "$c/noruby"; printf '#!/bin/sh\nexit 127\n' >"$c/noruby/ruby"; chmod 755 "$c/noruby/ruby"; }
+without_ruby() { PATH="$c/noruby:$PATH" su "$@"; }
+new_repo current; no_ruby; ci_wf; : >"$c/no_rulesets"
+without_ruby; want_rc "no Ruby: setup" 2
+check "no Ruby: setup says what is missing" grep -q 'Ruby' "$c/out"
+check "no Ruby: setup changes nothing" test "$(writes)" -eq 0
+without_ruby --check; want_rc "no Ruby: check" 2
+check "no Ruby: check says what is missing" grep -q 'Ruby' "$c/out"
+without_ruby --session; want_rc "no Ruby: session" 0
+check_not "no Ruby: session doesn't mention it" grep -q 'Ruby' "$c/out"
+without_ruby --update; want_rc "no Ruby: update, which reads no workflow" 0
+new_repo current; no_ruby; git -C "$w" remote remove origin
+without_ruby --create private; want_rc "no Ruby: create" 2
+check_not "no Ruby: create makes no repo" logged "repo create"
+
 echo "$((n - fail)) of $n setup checks pass"
 finished=1
 (( fail == 0 ))

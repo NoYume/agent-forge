@@ -382,6 +382,12 @@ if [[ $mode == update ]]; then
   exit 0
 fi
 
+# Ruby reads the repo's workflows. Without it, the repo's own CI jobs would be left out of the required checks.
+ruby -ryaml -e '' 2>/dev/null || {
+  say "agent-repo-setup reads the repo's workflows with Ruby, which is missing here or can't read YAML. Install Ruby, then run this again."
+  exit 2
+}
+
 # --- New project: create the GitHub repo -------------------------------------------------
 if [[ $mode == create ]]; then
   [[ $visibility == public || $visibility == private ]] || { say "--create takes public or private."; exit 2; }
