@@ -153,7 +153,7 @@ signoff_too_long() { local LC_ALL=C; (( ${#cmd} > signoff_max )); }
 # One simple command per line, and a line of \001PIPE where a | was. Each is written as soon as it
 # is cut, so a long word costs a pass over it, not a copy per character.
 simple_commands() {
-  printf '%s' "$cmd" | LC_ALL=C awk 'BEGIN { RS = "\001" } {
+  printf '%s' "$cmd" 2>/dev/null | LC_ALL=C awk 'BEGIN { RS = "\001" } {
     s = $0; n = length(s); q = ""; st = 1
     for (i = 1; i <= n; i++) {
       c = substr(s, i, 1)
@@ -332,7 +332,7 @@ names_one "$cmd" || [[ $cmd =~ $escapes || $cmd =~ $choice || $cmd == *[\$\`]* ]
 # Exits 4 when a quote or a parenthesis never closes (then the text was not read the way the shell reads it), and 3
 # when there is more to judge than the hook's time allows: 100 lines, or 5000 words in one command.
 read_commands() {
-  printf '%s' "$1" | LC_ALL=C awk -v cautious="$cautious" -v takes_value="$takes_value" '
+  printf '%s' "$1" 2>/dev/null | LC_ALL=C awk -v cautious="$cautious" -v takes_value="$takes_value" '
   # A word grows in parts, so that a long one is not copied once per character. loose is 1 when it has a variable, a
   # substitution or a brace outside quotes: a shell may cut it into several words, so it is printed after a \034.
   function add(s) { part = part s; has = 1; if (length(part) > 250) { word = word part; part = "" } }
