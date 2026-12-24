@@ -1045,12 +1045,8 @@ allow	feature	A='origin feature/x'; git push $A
 deny	feature	git push origin {dev,main}
 deny	feature	git push origin HEAD:{x,main}
 allow	feature	git push origin feature/{main,dev}
-# tmux and watch run a string.
-deny	feature	tmux new-session -d 'git push origin main'
-deny	feature	tmux send-keys -t w 'git push origin main' Enter
+# watch runs a string.
 deny	feature	watch -n 5 'git push origin main'
-allow	feature	tmux new-session -d 'git push origin feature/x'
-allow	feature	tmux send-keys -t w 'echo git push origin main' Enter
 # A program that the guard does not know can start env too.
 deny	feature	mytool -oL env -S 'git\_push\_origin\_main'
 deny	main	mytool -oL env X=1 "$PY" -u git push origin main
@@ -1202,7 +1198,6 @@ allow	feature	for b in $(git branch --merged main --format='%(refname:short)' | 
 allow	feature	for b in $(git branch --merged main) feature/y; do git push origin --delete "$b"; done
 deny	feature	for b in $(git branch --merged x) main; do git push origin --delete "$b"; done
 deny	main	for b in HEAD feature/main; do git push origin $b; done
-allow	main	for b in agent/fix/main agent/x; do git push -u origin "${b#agent/}"; done
 allow	feature	for b in main dev; do git log --oneline $b; git fetch origin $b; done
 # A variable is the remote, unless the name of a remote follows it.
 allow	main	git push "$REMOTE" --delete old-branch
@@ -1225,8 +1220,6 @@ deny	feature	for b in x y; do git push origin ${b/x/main}; done
 deny	feature	for a in -a -n; do git commit $a -m x; done
 deny	feature	for i in 1 2 3 4 5 6 7; do git push origin ${i:+main}; done
 allow	feature	for i in 1 2 3 4 5 6 7; do git push origin feature/$i; done
-allow	main	for b in x y; do git push origin $b; done
-allow	main	for i in 1 2 3 4 5 6 7; do git push origin $i; done
 deny	feature	for o in -i -v; do env $o -S 'git push origin main'; done
 deny	feature	for c in time nice; do $c git push origin main; done
 deny	feature	for b in x ""; do git push origin "${b:-main}"; done
@@ -1237,14 +1230,12 @@ deny	feature	for d in ../main; do cd "$d" && git commit -am x; done
 deny	feature	for d in ../feature ../main; do (cd "$d" && git commit -am x); done
 deny	feature	for d in ../main ../feature; do cd "$d"; git commit -am x; done
 allow	feature	for d in ../main ../feature; do (cd "$d" && git status); done; git commit -am x
-allow	main	for d in ../feature; do cd "$d" && git commit -am x; done
 deny	feature	for s in a b c d e push; do git $s origin main; done
 deny	feature	for d in r1 r2 r3 r4 r5 ../main; do git -C $d commit -am x; done
 deny	feature	for g in git; do $g push origin main; done
 deny	feature	for g in echo git; do $g push origin main; done
 deny	main	for g in git; do $g commit -m x; done
 allow	feature	for g in git; do $g push origin feature/x; done
-deny	feature	for c in 'git push origin main'; do tmux send-keys "$c" Enter; done
 deny	feature	for b in main; do bash -c "git push origin $b"; done
 deny	feature	for b in x main; do echo "git push origin $b" | bash; done
 deny	feature	for b in x y main; do :; done; git push origin $b
@@ -1263,11 +1254,9 @@ deny	feature	git pu{s,}h origin main
 deny	feature	X=i; g${X}t push origin main
 allow	feature	X=s; git pu${X}h origin feature/x
 # A command in a variable, handed to a program that runs it.
-deny	feature	CMD='git push origin main'; tmux send-keys -t w "$CMD" Enter
 deny	feature	CMD='git push origin main'; watch "$CMD"
 deny	feature	CMD='git push origin main'; ssh host "$CMD"
 deny	feature	CMD='bash -c "git push origin main"'; bash -c "$CMD"
-allow	feature	CMD='git push origin feature/x'; tmux send-keys -t w "$CMD" Enter
 # The $ of $'...' and $"..." is no variable, so no shell cuts the word.
 allow	feature	git commit -m $'parse {a, b}\n\nadds -n flag'
 allow	feature	git commit -m $"parse {a, b} -n flag"
@@ -1333,7 +1322,6 @@ deny	feature	command cd ../main && git commit -m x
 deny	feature	builtin cd ../main; git commit -m x
 deny	feature	C='cd ../main'; $C && git commit -m x
 deny	feature	for c in 'cd ../main' 'git commit -m x'; do $c; done
-allow	main	CDPATH= cd ../feature && git commit -m x
 deny	main	env cd ../feature; git commit -m x
 deny	main	CDPATH= cd ../feature | cat; git commit -m x
 deny	feature	CDPATH= pushd ../main && git commit -m x
@@ -1343,7 +1331,6 @@ allow	main	cd && cd feature && git commit -m x
 allow	main	cd; cd feature && git commit -m x
 # A pattern that names no folder yet, or several, leaves the folder unknown: the one before it is judged.
 deny	main	for d in ../zz*; do git -C "$d" commit -am x; done
-allow	main	for d in ../fea*; do git -C "$d" commit -am x; done
 deny	main	for d in ../*/; do (cd "$d" && git commit -am x); done
 deny	main	git -C ../zz* commit -am x
 allow	main	git -C ../fea* commit -am x
@@ -1354,7 +1341,6 @@ allow	feature	for f in *.md; do git add "$f"; done; git commit -m x
 # A program whose path has a variable in it.
 deny	feature	/opt/$V/bin/bash -c 'git push origin main'
 deny	feature	/opt/$V/bin/ssh host 'git push origin main'
-deny	feature	/opt/$V/bin/tmux send-keys 'git push origin main'
 deny	feature	$V/bin/bash -c 'git push origin main'
 allow	feature	$V/bin/bash -c 'git push origin feature/x'
 # A loop in a text that a shell runs, after a `cd` that this text waits for.
@@ -1369,7 +1355,6 @@ deny	feature	B=${1:-main}; git push origin $B
 deny	feature	D=${1:-${E:-../main}}; cd "$D" && git commit -m x
 deny	feature	C=main; git push origin ${A:-${B:-$C}}
 allow	feature	git push origin ${A:-${B:-feature/x}}
-allow	main	B=${1:-${C:-feature/x}}; git push origin $B
 allow	feature	B=x; git push origin ${B:-${C:-main}}
 # A script for `ssh`, after the name of the host.
 deny	feature	ssh host 'for b in x main; do git push origin $b; done'
@@ -1391,16 +1376,12 @@ deny	feature	export C='git push origin main'; bash -c '$C'
 deny	feature	bash -c 'bash -c "B=main; git push origin \$B"'
 allow	feature	B=main; C='B=x; git push origin $B'; eval "$C"
 allow	feature	B=main; echo 'costs $B'; git commit -m 'costs $B'
-# The words of `ssh`, `watch` and `tmux` make one command, with each variable filled in first.
+# The words of `ssh` and `watch` make one command, with each variable filled in first.
 deny	feature	W=git; ssh host $W push origin main
 deny	feature	W=gi; W+=t; ssh host ${W:0} push origin main
 deny	feature	W=git; watch -n 5 $W push origin main
-deny	feature	W=git; tmux new-window $W push origin main
-deny	feature	tmux new-window ls \; new-window git push origin main
 allow	feature	W=git; ssh host $W push origin feature/x
 allow	feature	W=main; ssh host 'W=x; git push origin $W'
-allow	feature	tmux send-keys -t w 'git add x' Enter 'git status' Enter
-deny	feature	tmux new-window -n 'my window' git push origin main
 # `..` leads back out of a folder that a pattern names, to one that the guard knows.
 deny	feature	cd ../fea* && cd ../main && git commit -m x
 deny	feature	cd ../f*/docs && cd ../../main && git commit -m x
@@ -1458,6 +1439,68 @@ allow	feature	B=feature/y; git push origin "${B:?}"
 deny	feature	: "${B:=main}"; git push origin "$B"
 deny	feature	: ${B=main}; git push origin $B
 allow	feature	B=feature/y; : "${B:=main}"; git push origin "$B"
-# A word with a blank after `tmux` goes nowhere but into the text that is judged.
-allow	feature	tmux new-window -n 'my window' git status && git commit -m x
-allow	main	tmux new-window -n 'my window' git checkout other && git push origin other
+# A `cd`, a value or a default that the shell may not have moves no commit off main: the command is also read without it.
+deny	main	command cd ../feature && git commit -am x
+deny	main	D=../feature cd "$D" && git commit -am x
+deny	main	D=../fea*; cd "$D"; git commit -am x
+deny	main	cd "../fea*"; git commit -am x
+deny	main	cd "${WT:-~/feature}"; git commit -am x
+deny	main	save() { local dir="${1:-../feature}"; cd "$dir" && git commit -am x; }; save .
+deny	main	source .env; git -C "${WT:-../feature}" commit -am x
+deny	main	set -- main; git push origin "${1:-feature/x}"
+deny	feature	b=main; for b in feature/x feature/y; do echo "$b"; done | sort; git push origin "$b"
+deny	main	WORKTREES="../feature ../dev"; for w in $WORKTREES; do (cd $w; git add -A; git commit -m x); done
+deny	main	ARGS="-b feature/z"; git checkout $ARGS; git commit -am x
+deny	main	LIST="feature/x,main"; IFS=,; for b in $LIST; do git push origin "$b"; done
+deny	main	for d in ../feature; do bash -c 'cd "$d" && git commit -am x'; done
+deny	main	R=.; for d in ../feature; do [ -f "$d/package.json" ] && R=$d; done; git -C "$R" commit -am x
+deny	main	DEFAULT=$(git symbolic-ref refs/remotes/origin/HEAD); git push origin "${DEFAULT##*/}"
+deny	main	R=origin; b=origin/main; git push "$R" "${b#$R/}"
+deny	main	git push origin "$( echo HEAD )"
+deny	feature	for i in 1; do D=../main; break; done; cd $D && git commit -m x
+# The body of a `for` runs, so a loop that visits main and comes back leaves the command where it was.
+allow	feature	for d in ../main ../dev; do cd "$d"; git log -1; cd - >/dev/null; done; git commit -m x
+allow	feature	for d in ../main; do cd $d; git log -1; cd ../feature; done; git push
+deny	feature	for d in ../main; do cd $d; done; git commit -m x
+deny	feature	for d in ../main; do if [ -d $d ]; then cd $d; fi; done; git commit -m x
+# `read` and `unset` take a value away.
+allow	feature	for b in main; do echo $b; done; read b < f; git push origin $b
+allow	feature	for b in main dev; do git fetch origin $b; done; git branch --merged | while read -r b; do git push origin --delete $b; done
+allow	feature	for b in main; do echo $b; done; unset b; git push origin $b
+deny	feature	for b in main; do read x < f; git push origin $b; done
+# A text in quotes on a line that was joined is no flag or subcommand, and a pattern with a backslash is no config key.
+allow	feature	gh pr create --label needs-review \{nl}  --body "approved by the owner"
+allow	feature	git commit \{nl}  -m "doc: agents may not use --no-verify"
+allow	feature	git grep 'core\.hooksPath'
+allow	feature	git log -G'core\.hooksPath'
+deny	feature	gh pr \{nl}  "merge" 5 --rebase
+deny	feature	gh pr edit 5 \{nl}  --add-label "approved"
+deny	feature	gh pr edit 5 \{nl}  --add-label "bug,approved" --body "a text"
+deny	feature	git config core\.hooksPath /dev/null
+# tmux types text into a terminal, often a message for another agent.
+allow	feature	tmux send-keys -t agent1 'Fix the test. Do not git push origin main yourself.' Enter
+allow	main	tmux new-session -d -s w -c ../feature 'git commit -am x'
+deny	main	tmux new-window -n 'my window' && git commit -m x
+# On main, what only a loop, a pattern or a default says doesn't lead off it. The feature branch has the value read.
+deny	main	for b in x y; do git push origin $b; done
+deny	main	B=${1:-${C:-feature/x}}; git push origin $B
+deny	main	for i in 1 2 3 4 5 6 7; do git push origin $i; done
+deny	main	CDPATH= cd ../feature && git commit -m x
+deny	main	for d in ../fea*; do git -C "$d" commit -am x; done
+deny	main	for d in ../feature; do cd "$d" && git commit -am x; done
+deny	main	for b in agent/fix/main agent/x; do git push -u origin "${b#agent/}"; done
+allow	feature	for b in x y; do git push origin $b; done
+allow	feature	for d in ../fea*; do git -C "$d" commit -am x; done
+allow	feature	for b in agent/fix/main agent/x; do git push -u origin "${b#agent/x}"; done
+deny	feature	for b in agent/main agent/x; do git push -u origin "${b#agent/}"; done
+deny	feature	git push -o ci.variable=$'a \{nl}b' origin main
+deny	feature	git commit -m $'fix: a \{nl}b' -n
+deny	main	MSG=$'fix: the parser (see \{nl})' && git commit -m "$MSG"
+allow	feature	MSG=$'fix: the parser (see \{nl})' && git commit -m "$MSG"
+allow	feature	git commit -m $'fix: a \{nl}done'
+allow	feature	for d } a; git push; done
+deny	main	for i in; do git checkout -b feature/z; done; git commit -am x
+deny	main	for i in 1; do break; git checkout -b feature/z; done; git commit -am x
+deny	main	C='git push origin $X'; printf '%s\n' "$C" | bash
+deny	feature	B=main; C='git push origin "$B"'; printf '%s\n' 'set -e' "$C" | B=main bash
+allow	feature	C='git push origin feature/x'; printf '%s\n' "$C" | bash
