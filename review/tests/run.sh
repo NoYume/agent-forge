@@ -216,11 +216,25 @@ EOF
 bash x.sh"
 quick "a commit with a 200KB message from variables" allow "X=a; git commit -m \"$(times 'word $X ' 25000)\""
 quick "a 200KB word that names a file" allow "cat > \"$(fill / 200000)\"; git commit -m x"
+# Judging has 7 s in all, whatever the command holds: a hook that is stopped after its 10 s blocks nothing.
+quick "a folder in a word of 200KB" deny "cd \"$(times 'mktemp ' 30000)\$x\"; git push origin main"
+quick "3000 times eval" deny "$(times 'eval ' 3000)git push origin main"
+quick "3000 times eval, with no commit or push" allow "$(times 'eval ' 3000)git status"
+# In a loop the guard asks git only so often. What it asked before the loop doesn't count.
+quick "a script with 96 commits and a loop that runs it" allow "cat > t.sh <<'EOF'
+$(times 'git -C "$work" checkout -q -b y
+git -C "$work" commit -qam x
+' 48)EOF
+for t in t*.sh; do bash \"\$t\"; done; git push origin feature/x"
 # The guard reads a command and runs nothing of it, not even where bash would take a word for a number.
 for word in "a[\`touch $tmp/ran\`]" "a[\$(touch $tmp/ran)]"; do
-  for command in "tmux '$word' 'p q' git -C ../main checkout other && git status" "ssh h '$word' 'p q' && git push" \
+  for command in "tmux '$word' 'p q' git -C ../main checkout other && git push" "ssh h '$word' 'p q' git -C ../main checkout other && git push" \
     "for $word in 1; do git push; done" "export '$word=1'; git push" "'$word=1'; git push" "for i in 1; do break '$word'; done; git push" \
     "A='$word'; git push origin \"\${A:\$A}\"" "A=x; git push origin \"\${A:$word}\""; do verdict "$command" >/dev/null; done
+done
+# Nor where text in it looks like a line that the guard's own reader prints, whose fields are split by a \037.
+for command in "X=\$'\\@run|1|a[\$(touch $tmp/ran)]|2|cd|nowhere'; git commit -m x" "echo 'x|1|a[\$(touch $tmp/ran)]|2|cd|nowhere' | bash; git push"; do
+  command=${command//@/$'\n'}; verdict "${command//|/$'\037'}" >/dev/null
 done
 expect "the guard runs no part of a command" no "$([[ -e $tmp/ran ]] && echo yes || echo no)"
 r=$(reason_of 'git commit -m "x')
