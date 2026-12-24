@@ -1,9 +1,8 @@
 name: CI
 
+# Not after a merge: a PR's run tests the PR merged into its base, and the PR from dev to main tests dev again.
 on:
   pull_request:
-    branches: [dev, main]
-  push:
     branches: [dev, main]
 
 permissions:
