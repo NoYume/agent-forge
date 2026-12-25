@@ -34,7 +34,7 @@ Run                   Recall  Test  Noise  Important  Comments  Cost    Changed
 2026-12-23T02-46-31Z  3 of 5  -     5.0    2.0        7.4       $14.28  reviewer, judge
 ```
 
-The first run was at `medium` and the other two at `high`. The first two used `claude-sonnet-5-5` and the last `claude-sonnet-5-6`. After the last run the owner moved the live review to `claude-sonnet-5-6`. The bugs it caught are the one in PR 5, the third one in PR 6 and the one in PR 48.
+The first run was at `medium` and the other two at `high`. The first two used `claude-sonnet-5-5` and the last `claude-sonnet-5-6`, for the reviews and for the judge, the call that matches comments to bugs. So part of the change in the last row may come from the judge. After the last run the owner moved the live review to `claude-sonnet-5-6`. The bugs it caught are the one in PR 5, the third one in PR 6 and the one in PR 48.
 
 How far to trust these numbers:
 
@@ -44,7 +44,7 @@ How far to trust these numbers:
 - The eval calls a bug caught when at least two of the three reviews rate it Important. The live review reads a push once, so it misses more than the score suggests.
 - The eval scores the report of `/code-review`. The second model call, which decides what is posted, has the replay table below.
 
-Run it again when the model, the Claude Code version, the level or the cases change. Each of those starts the baseline again. `/eval-builder` shows the cost and asks first. The results are not in git: they stay in the `results/` folder of the checkout that ran the eval.
+Run it again when the model, the Claude Code version, the level or the cases change. Each of those starts the baseline again. Name the live review's model with `--model`, because a run without it takes the model your own Claude Code is set to. `/eval-builder` shows the cost and asks first. The results are not in git: they stay in the `results/` folder of the checkout that ran the eval.
 
 ## The replay table
 
@@ -80,20 +80,22 @@ Things to know:
 - When a row's answer differs from the saved one, your cell is kept and reads `answer changed; was: agree`. Read the new answer and write your cell again.
 - Never redirect the output onto the saved table (`> replay.md`). The shell empties the file before the script reads it.
 - A call that fails puts `error: ...` in its row, and the script exits 1. When every call fails, the file is left as it was.
+- The table's first line names the Claude Code version that made it, which is the one installed on the machine that ran it. The live call uses the version pinned in `review-read`, so an answer can differ for that reason too.
 - A row with a `push.diff` stands for a PR that was reviewed before. The file holds what the last push changed.
 - A row's files are text a model and a PR's author wrote. The script reads them as data and refuses a row whose folder holds a symlink.
 
 ### Adding a row from a live PR
 
-When you disagree with how the review settled a finding, capture the PR while the finding is still open and answered:
+When you disagree with how the review settled a finding, capture the PR while the finding is still open and answered. Run the script of an agent-forge worktree, because it saves the row beside itself:
 
 ```bash
 cd <a clone of the PR's repo>
-~/agent-forge/review/review-replay --capture <owner/repo> <pr> <name> --about "<what the row tests>"
+<an agent-forge worktree>/review/review-replay --capture <owner/repo> <pr> <name> --about "<what the row tests>"
 ```
 
 - It reads the PR and runs `/code-review` on this machine, which costs one review of usage. `--settle` makes a row for the replies alone and runs no review. `--level` sets the review's level (`medium` by default).
 - It must run from a clone of the PR's repo, because the review takes `REVIEW.md` from that clone's `origin/HEAD`. It stops in any other folder.
+- Don't run the copy in `~/agent-forge`. The new row would sit there uncommitted, and `sync.sh` doesn't update a checkout with uncommitted files.
 - The captured report is a second review of the PR. It is not word for word the report the live call read.
 - `<name>` is lowercase letters, digits and dashes. A name that exists is refused.
 

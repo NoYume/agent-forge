@@ -226,7 +226,7 @@ Three checks show how far the review can be trusted. `evals/reviewer/README.md` 
 - **The eval** reviews past PRs again, some with a known bug and some healthy, and scores what `/code-review` reports. The cases live in `.claude/code-review/eval/`. Build and run it with `/eval-builder`, which asks before each run:
 
   ```bash
-  claude code-review eval run
+  claude code-review eval run --model claude-sonnet-5-6
   ```
 
 - **The replay table** shows what the review's second model call answers on saved inputs. Run it again when the call's prompt or model changes:
