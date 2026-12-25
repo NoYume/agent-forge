@@ -33,7 +33,7 @@ The model job holds the Claude token and never executes anything from the pull r
 
 Anthropic recommends the same split for its own action: "run their tests in a separate `pull_request` workflow that needs no secrets, and let Claude read the outcome. The pull request's code then runs outside the job that holds Claude's tokens" ([claude-code-action security doc](https://github.com/anthropics/claude-code-action/blob/main/docs/security.md), commit a1c1ca95, 2026-12-24) [P]. GitHub states that hosted runners "execute code within ephemeral and clean isolated virtual machines" ([secure use](https://docs.github.com/en/actions/reference/security/secure-use)) [P], so the separation between the jobs is a VM boundary.
 
-A full container escape finds neither the model token nor the app's key. Design C has that property too, but it needs a new vendor. It leaves these points open:
+A full container escape finds neither the model token nor the app's key. Design C has that property too, but it needs a new vendor. Design A leaves these points open:
 
 - The model can't react to what it sees. A fixed number of plan and run rounds would help, at the cost of one fresh job per round.
 - Installing dependencies needs network and runs scripts the pull request controls. The install can happen in the same secretless job before the network is cut. In a private repository, that step could still leak source code.
