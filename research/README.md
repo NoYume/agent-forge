@@ -1,6 +1,6 @@
 # Research
 
-Notes behind the design of this setup, gathered by research agents and saved as they returned them. The first nine date from 2026-12-15. The last seven date from 2026-12-18 and check the design of the reviewer, its eval and trusted checks (`docs/superpowers/specs/2026-12-18-reviewer-trust-design.md`). One dates from 2026-12-19. Five date from 2026-12-20 and check the review workflow's plan (`docs/superpowers/plans/2026-12-20-review-workflow.md`). Two date from 2026-12-25, for the design of the verifier. `sources/links.md` lists every link they cite.
+Notes behind the design of this setup, gathered by research agents and saved as they returned them. The first nine date from 2026-12-15. The next seven date from 2026-12-18 and check the design of the reviewer, its eval and trusted checks (`docs/superpowers/specs/2026-12-18-reviewer-trust-design.md`). One dates from 2026-12-19. Five date from 2026-12-20 and check the review workflow's plan (`docs/superpowers/plans/2026-12-20-review-workflow.md`). Two date from 2026-12-25, for the design of the verifier. `sources/links.md` lists every link they cite.
 
 | Note | Covers |
 | --- | --- |

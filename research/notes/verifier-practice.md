@@ -1,6 +1,6 @@
 # Independent verification of agent-written pull requests: what teams do today
 
-Research agent report, 2026-12-25, saved as returned. It is the background for project 3, a verifier that runs a PR's change and is separate from the agent that wrote it.
+Research agent report, 2026-12-25, saved as returned apart from two corrections in "Corrections to the existing notes". It is the background for project 3, a verifier that runs a PR's change and is separate from the agent that wrote it.
 
 Researched to 25 December 2026. This covers only what the notes in `research/` lack, plus corrections to them.
 
@@ -232,8 +232,7 @@ On Stripe, I found nothing beyond what `company-review-pipelines.md` already say
 ## Corrections to the existing notes
 
 - `company-review-pipelines.md`, line 95, says "Running code in the reviewer is rare: only Ultrareview, Greptile TREX and, loosely, OpenAI." CodeRabbit Verify and Factory's `/qa` now do it too.
-- `company-review-pipelines.md`, line 125, lists Factory and Ramp among companies with nothing concrete. Both now have primary sources, cited above.
-- `buy-vs-build-reviewers.md` has one line on TREX. It has since become generally available (16 October 2026) at $3 a run.
+- `company-review-pipelines.md`, line 125, lists Factory and Ramp among companies with nothing concrete. Factory now has primary sources, and Ramp has a post that I read only through a converter. Both are cited above.
 
 ## What I could not answer
 
