@@ -2135,11 +2135,12 @@ for t in 'a \u0000 b' 'a \u001B b' 'a \\u0000 b' 'a \u0008 \u000c \u001f \u0080 
   kok "the text $t is stored" test "$rc" = 0
   kok "the text $t keeps its value" jq -e --slurpfile was "$st" '.output.text | fromjson == $was[0]' "$c/check.41.json"
 done
-# A real control character becomes U+FFFD, also in a key.
+# A real control character becomes U+FFFD, also in a key. gh leaves three of them alone as jq writes them:
+# backspace and form feed, which jq writes as \b and \f, and 000b.
 jq -cn '{"k\u001b": "a\u001bb\u0085c\u0000d\be\ff\u000bg\u009f", t: "x\\\u0007"}' > "$st"; wstate "$st"
 kok "real control characters are stored" test "$rc" = 0
 kok "each is U+FFFD and nothing else changes" jq -e '.output.text | fromjson
-  == {"k\ufffd": "a\ufffdb\ufffdc\ufffdd\ufffde\ufffdf\ufffdg\ufffd", t: "x\\\ufffd"}' "$c/check.41.json"
+  == {"k\ufffd": "a\ufffdb\ufffdc\ufffdd\be\ff\u000bg\ufffd", t: "x\\\ufffd"}' "$c/check.41.json"
 # What gh leaves alone, and a state that is not JSON, go out byte for byte.
 jq -cn --arg t $'a tab\there\nand a line' '{t: $t, del: "a\u007fb"}' > "$st.tab"
 printf '{ "raw del": "a\177b",\n  "n": 1.50 }\n' > "$st.del"

@@ -42,7 +42,7 @@
 # gh api rewrites control characters in GitHub's answers, and also an escape for one that is only text,
 # such as a backslash and u0000 in a finding. Such a state would never read back as written. So before
 # write sends a state that is JSON, it writes the u of that escape as \u0075, which is the same value, and
-# turns a real control character in a string into U+FFFD.
+# turns a real control character that gh would rewrite into U+FFFD.
 # Every other subcommand finds a check through GitHub's list of a commit's checks, which can stay old for
 # longer than the check itself. So start and write then read the list too, up to five times, until it shows
 # the check as they left it. A list that stays old is no error, because the check itself is right.

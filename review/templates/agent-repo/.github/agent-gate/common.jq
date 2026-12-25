@@ -84,13 +84,13 @@ def sections:
 # storable takes the text of a check's state and gives it as checks write sends it, so a caller measures
 # that against the limit. The note on gh in checks says why the two differ. A run of backslashes before
 # an escape says what it is: with an odd count the last one starts a real escape, and with an even count
-# the letters after it are text. A text that is not JSON stays as it is.
+# the letters after it are text. gh leaves backspace, form feed and 000b as jq writes them, so they stay.
+# A text that is not JSON stays as it is.
 def storable:
   def safe:
-    gsub("(?<b>\\\\+)(?<e>u00(?:0[0-8bBcCeEfF]|1[0-9a-fA-F]|[89][0-9a-fA-F])|[bf])";
+    gsub("(?<b>\\\\+)(?<e>u00(?:0[0-8cCeEfF]|1[0-9a-fA-F]|[89][0-9a-fA-F]))";
       if (.b | length) % 2 == 1 then .b[:-1] + "\uFFFD"
-      elif (.e | length) > 1 and (.e | ascii_downcase) != "u000b" then .b + "\\u0075" + .e[1:]
-      else .b + .e end)
+      else .b + "\\u0075" + .e[1:] end)
     | gsub("[\u0080-\u009f]"; "\uFFFD");
   if try (fromjson | true) catch false then safe else . end;
 
