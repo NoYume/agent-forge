@@ -413,13 +413,20 @@ To take an update back, open a PR that does three things:
 
 When Dependabot later moves the action to another release, its PR fails until the `going_back` entry is taken out. Another repo that got the withdrawn release through `agent-repo-setup --update` keeps it until `--update` runs there again and that repo's `dev` is merged into its `main`.
 
-An update can break the gate or the review itself, and that shows only once it is on `main`. Then the PR that takes it back can't get their checks either, and the rulesets let nobody merge without them. The user does this:
+An update can break the gate or the review itself, and that shows only once it is on `main`. Then the PR that takes it back can't get their checks either, and the rulesets let nobody merge without them. The user swaps those checks for one named `recovery`, and gives that one only to the repair. Every other PR stays blocked meanwhile:
 
-1. Pause auto-merge with `agent-automerge pause`, so no other PR merges in the meantime.
-2. In the repo's settings, take the checks that can't pass off the rulesets "agent-pr: dev" and "agent-pr: default branch".
-3. Merge the PR into `dev`, and `dev` into `main`.
-4. Run `agent-repo-setup`, which puts the checks back, and then `agent-automerge resume`.
+1. Give the PR that takes the update back the new check:
+
+   ```bash
+   gh api repos/NoYume/agent-forge/statuses/<the PR's last commit> -f state=success -f context=recovery
+   ```
+
+2. In the repo's settings, open the rulesets "agent-pr: dev" and "agent-pr: default branch". In each, add `recovery` to the required checks first, and then take off the checks that can't pass.
+3. Merge the PR into `dev`. Open the PR from `dev` to `main`, give its last commit the check in the same way, and merge it.
+4. Run `agent-repo-setup`. It writes both lists of required checks again, with the gate's and the review's checks and without `recovery`.
 5. Have an agent push to each PR that was opened or pushed to while `main` was broken, for example by rebasing it on `dev`. That starts a new gate run and a new review. Rerunning the old ones doesn't help, because a rerun uses the workflow files from when the run first started.
+
+Another repo that got the broken update through `agent-repo-setup --update` needs the same steps, with the PR that `--update` opens there as the repair.
 
 #### Repo variables
 
