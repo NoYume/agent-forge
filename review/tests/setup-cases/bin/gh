@@ -36,7 +36,8 @@
 #                      folder exists.
 #   ruleset_refusal.json  when present, GitHub refuses every write to a ruleset with this body: gh
 #                      prints the body, which --silent drops, and its own line with the body's
-#                      message and status
+#                      message and status. GitHub ends a body without a line break and gh adds none,
+#                      so on one stream the two are one line.
 # Reading risk-gate.yml raw answers workflows/risk-gate.yml, or the template's risk-gate.yml when absent.
 # `gh api repos/<repo>` answers with a repo the script finds in order (default branch main, admin,
 # merge settings as it wants them). The repo-level secret is set and both rulesets exist. A body sent
@@ -82,7 +83,7 @@ out() {
 not_found() { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
 ruleset_refused() {
   [[ -f $STUB_DIR/ruleset_refusal.json ]] || return 0
-  out <"$STUB_DIR/ruleset_refusal.json"
+  printf '%s' "$(out <"$STUB_DIR/ruleset_refusal.json")"
   echo "gh: $(jq -r '"\(.message) (HTTP \(.status))"' "$STUB_DIR/ruleset_refusal.json")" >&2; exit 1
 }
 d=$STUB_DIR
