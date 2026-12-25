@@ -223,7 +223,8 @@ case $cmd in
     rm -f "$R/last.paths" "$R/one.diff" "$R/one.text"
 
     # The diff file: the folder line, the description, then the diff as GitHub gives it.
-    api "$R/raw.diff" "the diff of PR #$pr" "repos/$repo/pulls/$pr" -H 'Accept: application/vnd.github.diff'
+    # gh refuses a diff that holds a terminal escape without the flag. It goes to a file, not a terminal.
+    api "$R/raw.diff" "the diff of PR #$pr" "repos/$repo/pulls/$pr" -H 'Accept: application/vnd.github.diff' --allow-escape-sequences
     jq -r --arg tree "$R/pr/tree" --arg basedir "$R/pr/base" --arg base "$base" --argjson max "$max_description" '
       def commas: tostring | [match("[0-9]{1,3}(?=(?:[0-9]{3})*$)"; "g").string] | join(",");
       # One line of the description per line of the file: every character that can end a line is taken out.

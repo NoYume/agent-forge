@@ -3,12 +3,27 @@
 # notation, and so do their escapes, also one that is text and not an escape. Found with gh 2.108.0
 # against a local server. It leaves 0009, 000a, 000b, 000d and 007f alone. The stubs pipe their JSON
 # answers through this. Not copied: what exactly gh writes for 0080 to 009f, only that it differs.
+#
+#   gh-answers <the gh arguments>   the answer on stdin, what gh prints on stdout
+#
+# An answer that is not JSON, asked for as a raw file or a diff, is not rewritten. gh refuses it instead,
+# with nothing on stdout, when it holds ESC or a C1 character, unless --allow-escape-sequences is given.
+# With --silent gh prints no body.
 use strict;
 use warnings;
 binmode STDIN;
 binmode STDOUT;
 local $/;
 my $answer = <STDIN> // '';
+exit 0 if grep { $_ eq '--silent' } @ARGV;
+if (grep { /application\/vnd\.github\.(raw|diff)/ } @ARGV) {
+  if ($answer =~ /\x1b|\xc2[\x80-\x9f]/ && !grep { $_ eq '--allow-escape-sequences' } @ARGV) {
+    print STDERR "the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway\n";
+    exit 1;
+  }
+  print $answer;
+  exit 0;
+}
 sub caret { return '^' . chr($_[0] % 32 + 64) }
 $answer =~ s/(\\*)\\u00(0[0-8cCeEfF]|1[0-9a-fA-F]|[89][0-9a-fA-F])/$1 . (length($1) % 2 ? '\\' : '') . caret(hex $2)/ge;
 $answer =~ s/([\x00-\x08\x0c\x0e-\x1f])|\xc2([\x80-\x9f])/caret(ord(defined $1 ? $1 : $2))/ge;

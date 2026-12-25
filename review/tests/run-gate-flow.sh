@@ -1375,14 +1375,16 @@ cat >"$rp/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 case "$*" in
   "api repos/o/r --jq .default_branch") echo main ;;
-  "api repos/o/r/contents/.github/risk-paths?ref=main -H Accept: application/vnd.github.raw") echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
+  "api repos/o/r/contents/.github/risk-paths?ref=main -H Accept: application/vnd.github.raw"*)
+    [[ -f $REPLAY_DIR/risk-paths.txt ]] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+    "$ANSWERS" "$@" <"$REPLAY_DIR/risk-paths.txt" ;;
   "pr list "*) cat "$REPLAY_DIR/prs.json" ;;
   "api repos/o/r/pulls/7/files --paginate") cat "$REPLAY_DIR/files.json" ;;
   *) echo "stub gh: unexpected call: $*" >&2; exit 98 ;;
 esac
 EOF
 chmod +x "$rp/bin/gh"
-rp_run() { rc=0; env PATH="$rp/bin:$PATH" REPLAY_DIR="$rp" STUB_DIR="$rp" STUB_TOKEN="$tok" GATE_CLAUDE="$stub" "$@" "$replay" o/r --classify test-model >"$rp/out" 2>"$rp/err" || rc=$?; }
+rp_run() { rc=0; env PATH="$rp/bin:$PATH" REPLAY_DIR="$rp" ANSWERS="$fx/bin/gh-answers" STUB_DIR="$rp" STUB_TOKEN="$tok" GATE_CLAUDE="$stub" "$@" "$replay" o/r --classify test-model >"$rp/out" 2>"$rp/err" || rc=$?; }
 rp_run CLAUDE_CODE_OAUTH_TOKEN="$tok" STUB_CLAUDE=no
 want_rc "replay with the classifier" "$rp" 0
 check "replay: the usage text says it does not see file modes" bash -c '"$1" --help | grep -q "does not see file modes"' _ "$replay"
@@ -1398,6 +1400,12 @@ rp_run CLAUDE_CODE_OAUTH_TOKEN= STUB_TOKEN= STUB_CLAUDE=no
 want_rc "replay with the classifier and no token" "$rp" 0
 check "replay with no token: the row shows the model's answer" grep -qF 'no, lasting no: stub says no' "$rp/out"
 check "replay with no token: the model was called" test "$(claude_calls "$rp")" -eq 1
+# gh refuses a raw file that holds a terminal escape unless it is told not to.
+printf '# colour \033[31m\n^src/\n' >"$rp/risk-paths.txt"
+rp_run CLAUDE_CODE_OAUTH_TOKEN="$tok" STUB_CLAUDE=no
+want_rc "replay with risk paths that hold a terminal escape" "$rp" 0
+check "replay: those risk paths flag their files" grep -q '^| #7 | a change | passed | owner | ' "$rp/out"
+rm "$rp/risk-paths.txt"
 
 echo "$((n - fail)) of $n flow checks pass"
 
