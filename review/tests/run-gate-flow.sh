@@ -1300,7 +1300,8 @@ check "workflows: an action has the same commit in every workflow, ci.yml includ
 # compare with are those of the base branch. In CI the commit is GitHub's merge of the PR into its base, so its first
 # parent is the base. zizmor, which CI runs, checks that a commit belongs to the version beside it.
 # To take an update back, write the action and the version it returns to here in the same PR, as in
-# "actions/checkout@7.0.1". The owner signs that PR off. The next update takes the entry out again.
+# "actions/checkout@7.0.1". The owner signs that PR off. The entry has to go once the action moves on, so an old one
+# allows nothing, and Dependabot's next PR fails until someone has decided that the withdrawn version may return.
 going_back=""
 actions_in() { sed -nE 's/^[[:space:]]*(- )?uses:[[:space:]]*//p' | sort -u; }
 older_actions() { # <the base's actions> <actions> <going back>: those older than the base's, or not named by commit and version
@@ -1310,15 +1311,21 @@ older_actions() { # <the base's actions> <actions> <going back>: those older tha
     !/^[^@ ]+@[0-9a-f]+ # v[0-9]+\.[0-9]+\.[0-9]+$/ || length(at[2]) != 40 {print; next}
     version < base[at[1]] && !index(back, " " at[1] "@" substr($3, 2) " ")' "$1" "$2"
 }
+unused_entries() { # <actions> <going back>: the entries that name a version no workflow uses
+  local entry
+  for entry in $2; do sed -E 's/@[0-9a-f]+ # v/@/' "$1" | grep -xF "$entry" >/dev/null || echo "$entry"; done
+}
 root=$here/../..
 if [[ -n ${GITHUB_BASE_REF:-} ]]; then base='HEAD^1'; else base=$(git -C "$root" merge-base origin/dev HEAD || true); fi
 { git -C "$root" grep -h uses: "$base" -- .github/workflows || true; } | actions_in >"$tmp/base-actions"
 cat "$GATE"/../workflows/*.yml "$root"/.github/workflows/*.yml | actions_in >"$tmp/actions"
 check "workflows: the base branch's actions can be read (without them: git fetch origin dev)" grep -q '^actions/checkout@' "$tmp/base-actions"
 check "workflows: no action is older than on the base branch" test -z "$(older_actions "$tmp/base-actions" "$tmp/actions" "$going_back")"
-printf 'actions/checkout@%040d # v6.9.9\n' 0 >"$tmp/older-action"
-check "workflows: an action older than on the base branch is refused" test -n "$(older_actions "$tmp/base-actions" "$tmp/older-action" "actions/checkout@6.9.8")"
-check "workflows: an update can be taken back to the version named" test -z "$(older_actions "$tmp/base-actions" "$tmp/older-action" "actions/checkout@6.9.9")"
+check "workflows: each entry for going back is a version in use" test -z "$(unused_entries "$tmp/actions" "$going_back")"
+printf 'actions/checkout@%040d # v7.0.10\n' 0 >"$tmp/newer-action"; printf 'actions/checkout@%040d # v7.0.9\n' 0 >"$tmp/older-action"
+check "workflows: an action older than on the base branch is refused" test -n "$(older_actions "$tmp/newer-action" "$tmp/older-action" "actions/checkout@7.0.8")"
+check "workflows: an update can be taken back to the version named" test -z "$(older_actions "$tmp/newer-action" "$tmp/older-action" "actions/checkout@7.0.9")"
+check "workflows: an entry for going back is refused once the action moved on" test "$(unused_entries "$tmp/newer-action" "actions/checkout@7.0.10 actions/checkout@7.0.9")" = actions/checkout@7.0.9
 check "workflow: the classifier is the base action, pinned to a 40 character commit" grep -Eq '^        uses: anthropics/claude-code-action/base-action@[0-9a-f]{40}( #.*)?$' "$tmp/step-classify"
 check "workflow: the classifier step can't fail the job" grep -qx '        continue-on-error: true' "$tmp/step-classify"
 check "workflow: the classifier step has a timeout" grep -Eq '^        timeout-minutes: [1-9][0-9]*$' "$tmp/step-classify"
