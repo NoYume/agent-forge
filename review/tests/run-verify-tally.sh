@@ -12,7 +12,7 @@ tmp=$(mktemp -d)
 # while an EXIT trap is set, so the trap checks that the end was reached.
 finished=0
 trap 'rm -rf "$tmp"; (( finished )) || { echo "${0##*/}: stopped before its end" >&2; exit 1; }' EXIT
-unset STUB_FAIL STUB_HALF STUB_NO_COMMIT STUB_NO_COMMIT_SAYS STUB_NO_CHECKS_OF
+unset STUB_FAIL STUB_HALF STUB_NO_COMMIT STUB_NO_COMMIT_SAYS STUB_NO_CHECKS_OF STUB_EDITS
 
 fail=0; n=0
 bad() { fail=$((fail + 1)); printf 'FAIL  %s\n' "$1"; }
@@ -50,7 +50,8 @@ pr() { add prs.json "{\"number\": $1, \"state\": \"$2\", \"headRefOid\": \"$(pri
 # comment <pr> <id> <first line> <days old> [app id]
 comment() {
   add "comments-$1.json" "$(jq -nc --argjson id "$2" --arg line "$3" --arg day "$(ago "$4")" --arg app "${5:-$APP}" \
-    '{id: $id, body: ($line + "\n**Verifier: 9 of 9 claims confirmed.**"), created_at: ($day + "T12:00:00Z"),
+    '{id: $id, node_id: "IC_\($id)", body: ($line + "\n**Verifier: 9 of 9 claims confirmed.**"),
+      created_at: ($day + "T12:00:00Z"), updated_at: ($day + "T12:00:00Z"),
       user: {login: "code-review-penguin[bot]"}, performed_via_github_app: (if $app == "none" then null else {id: ($app | tonumber)} end),
       reactions: {"+1": 0, "-1": 0}}')"
 }
@@ -84,6 +85,25 @@ react() {
   add "reactions-$2.json" "{\"user\": {\"login\": \"$3\"}, \"content\": \"$4\"}"
   jq -c --argjson id "$2" --arg c "$4" 'map(if .id == $id then .reactions[$c] += 1 else . end)' "$d/comments-$1.json" >"$d/new" &&
     mv "$d/new" "$d/comments-$1.json"
+}
+# touched <pr> <comment id>: GitHub gives the comment a later updated_at.
+touched() {
+  jq -c --argjson id "$2" 'map(if .id == $id then .updated_at = .created_at[:10] + "T13:00:00Z" else . end)' "$d/comments-$1.json" >"$d/new" &&
+    mv "$d/new" "$d/comments-$1.json"
+}
+# edit <pr> <comment id> <login>...: each of them edits the comment, in that order. - is an edit with no editor.
+# With the first edit, GitHub lists the first version too.
+edit() {
+  local pr=$1 id=$2 who; shift 2
+  touched "$pr" "$id"
+  [[ -f $d/edits-$id.json ]] || add "edits-$id.json" '"code-review-penguin"'
+  for who; do
+    if [[ $who == - ]]; then add "edits-$id.json" null; else add "edits-$id.json" "\"$who\""; fi
+  done
+}
+# gone <pr> <comment id>: somebody deletes the comment.
+gone() {
+  jq -c --argjson id "$2" 'map(select(.id != $id))' "$d/comments-$1.json" >"$d/new" && mv "$d/new" "$d/comments-$1.json"
 }
 forget() { rm -f "$d"/checks-*.json; }
 run() { rc=0; PATH="$stub:$PATH" STUB_DIR=$d "$script" NoYume/x "$@" >"$d/out" 2>"$d/err" || rc=$?; }
@@ -637,8 +657,9 @@ has "so the 👍 makes it nothing" "$d/out" "Right: 0. Wrong: 0. Not marked yet:
 setup crlf; pr 52 MERGED
 report 52 520 aaaaa52 3 1 0 0 0 0 0
 jq -c 'map(.body |= gsub("\n"; "\r\n"))' "$d/comments-52.json" >"$d/new" && mv "$d/new" "$d/comments-52.json"
+edit 52 520 NoYume
 run
-row "it is read all the same" "$d/out" 52 "| #52 | aaaaa52 | $(ago 3) | 1 | 0 | 0 | - | yes |  |  |"
+row "it is read all the same" "$d/out" 52 "| #52 | aaaaa52 | $(ago 3) | 1 | 0 | 0 | - | yes | report changed |  |"
 
 # --- An open PR counts for nothing yet, whatever its row holds.
 setup openfilled; pr 53 OPEN; pr 54 OPEN
@@ -732,6 +753,174 @@ table "$(saved 15 bbbbb15 5 0 0 1 - no 'report missing' '  ')"
 run --table "$d/table.md"
 want_rc "a saved mark when a check is gone" 0
 check "it stays" grep -q '^| #15 |.*| report missing |  |$' "$d/table.md"
+
+# --- A report that anybody but the app has edited. The owner may have marked a text the verifier didn't write.
+edit_calls() { grep -c 'nodes(ids:' "$d/log" || true; }
+# changed <name>: the table is written, the PR's row says so and counts as wrong, and stderr has a line for it.
+changed() {
+  before=$(edit_calls)
+  run --table "$d/table.md"
+  want_rc "$1" 0
+  check "$1: the row says so" grep -q '^| #15 |.*| report changed |  |$' "$d/table.md"
+  has "$1: it counts as wrong" "$d/table.md" "Right: 0. Wrong: 1. Not marked yet: 0. That makes 1 of the 20 reports that decide about the second stage."
+  has "$1: stderr says so, and no more" "$d/err" "verify-tally: PR #15: a report was edited by somebody other than the app. Its row counts as wrong, and there is nothing to do."
+  check "$1: in one line" test "$(wc -l <"$d/err" | tr -d ' ')" = 1
+}
+# right <name>: the 👍 stands.
+right() {
+  before=$(edit_calls)
+  run --table "$d/table.md"
+  want_rc "$1" 0
+  check "$1: the 👍 stands" grep -q '^| #15 |.*| 👍 |  |$' "$d/table.md"
+  has "$1: it counts as right" "$d/table.md" "Right: 1. Wrong: 0. Not marked yet: 0. That makes 1 of the 20 reports that decide about the second stage."
+  check_not "$1: nothing on stderr" test -s "$d/err"
+}
+# asked <name> <how often>: the calls for the edits of comments in the last run.
+asked() { n=$((n + 1)); local got=$(( $(edit_calls) - before )); [[ $got == "$2" ]] || bad "$1: $got calls for the edits, want $2"; }
+# marked15 <name>: PR 15, with one report that confirmed a claim and has a 👍.
+marked15() { setup "$1"; pr 15 MERGED; report 15 150 aaaaa15 7 1 0 0 0 0 0; react 15 150 NoYume +1; }
+
+marked15 unedited
+right "a report nobody edited"
+asked "a report nobody edited" 0
+edit 15 150 code-review-penguin
+right "an edit by the app alone"
+asked "an edit by the app alone" 1
+marked15 minimized; touched 15 150
+right "a report that was hidden, which is no edit"
+asked "a report that was hidden" 1
+
+marked15 refolded; edit 15 150 NoYume code-review-penguin
+changed "an edit by the owner, and the app folded the comment after it"
+asked "an edit by the owner" 1
+react 15 150 NoYume -1
+changed "with a 👎"
+jq -c 'map(.state = "OPEN")' "$d/prs.json" >"$d/new" && mv "$d/new" "$d/prs.json"
+run --table "$d/table.md"
+has "on an open PR it counts for nothing yet" "$d/table.md" "Right: 0. Wrong: 0. Not marked yet: 0. That makes 0 of the 20 reports that decide about the second stage. Not in these: 1 PR that is open or has no confirmed or contradicted claim."
+marked15 lastedit; edit 15 150 code-review-penguin NoYume
+changed "an edit by the owner after the app's"
+marked15 noeditor; edit 15 150 - code-review-penguin
+changed "an edit with no editor"
+
+# The app's login is the author's, whatever it is.
+for each in new-name code-review-penguin; do
+  marked15 "renamed-$each"
+  jq -c 'map(.user.login = "new-name[bot]")' "$d/comments-15.json" >"$d/new" && mv "$d/new" "$d/comments-15.json"
+  touched 15 150; echo "[\"new-name\", \"$each\"]" >"$d/edits-150.json"
+  if [[ $each == new-name ]]; then right "an app with another name"; else changed "somebody with the app's old name"; fi
+done
+
+for many in 100 101; do
+  marked15 "edits$many"; touched 15 150
+  jq -nc --argjson n "$many" '[range($n) | "code-review-penguin"]' >"$d/edits-150.json"
+  if [[ $many == 100 ]]; then right "$many edits by the app"; else changed "$many edits by the app, of which GitHub gives 100"; fi
+done
+
+# Every finished report on the PR counts, not only the last one, and one call asks about them all.
+setup firstchanged; pr 15 MERGED
+report 15 150 aaaaa15 9 1 0 0 0 0 0
+report 15 151 bbbbb15 7 2 0 0 0 0 0; react 15 151 NoYume +1
+edit 15 150 NoYume
+changed "a changed first report and an untouched last one"
+row "the row is the last report's" "$d/table.md" 15 "| #15 | bbbbb15 | $(ago 7) | 2 | 0 | 0 | - | yes | report changed |  |"
+check_not "only the edited one is asked about" grep -q IC_151 "$d/log"
+edit 15 151 code-review-penguin
+changed "with the last one folded"
+asked "two edited reports" 1
+check "both are asked about" grep -q 'nodes(ids: \["IC_150","IC_151"\])' "$d/log"
+
+# The app's report on a run that was not verified, and what others wrote, are no finished reports.
+marked15 others
+comment 15 151 "<!-- agent-verify $(sha ccccc15) -->" 5; edit 15 151 NoYume
+comment 15 152 "<!-- agent-verify $(sha ddddd15) $PLAN -->" 5 none; edit 15 152 NoYume
+right "edits of other comments"
+asked "edits of other comments" 0
+
+# A failed call, or an answer of another shape, stops the run.
+setup editsfail; pr 15 MERGED; pr 16 MERGED
+report 15 150 aaaaa15 7 1 0 0 0 0 0; react 15 150 NoYume +1
+report 16 160 aaaaa16 7 1 0 0 0 0 0
+table "$(saved 15 aaaaa15 7 1 0 0 - yes '👍' '  ')"
+cp "$d/table.md" "$d/before.md"
+edit 15 150 code-review-penguin
+# stops <name>: exit 1, the PR's number on stderr, and the file as it was.
+stops() {
+  want_rc "$1" 1
+  check "$1: it names the PR" grep -q '^verify-tally: .*edits of the reports on PR #15' "$d/err"
+  check "$1: the file is as it was" cmp -s "$d/table.md" "$d/before.md"
+}
+STUB_FAIL='nodes(ids:' run --table "$d/table.md"
+stops "the edits can't be read"
+one='"totalCount": 1, "nodes": [{"editor": {"login": "a"}}]'
+for answer in '' '{}' '{"data": null}' '{"data": {"nodes": null}}' '{"data": {"nodes": []}}' '{"data": {"nodes": [null]}}' '{"data": {"nodes": [{}]}}' \
+  '{"data": {"nodes": [{"author": {"login": "a"}, "userContentEdits": null}]}}' \
+  '{"data": {"nodes": [{"author": {"login": "a"}, "userContentEdits": {"totalCount": 0, "nodes": null}}]}}' \
+  '{"data": {"nodes": [{"author": {"login": "a"}, "userContentEdits": {"nodes": [{"editor": {"login": "a"}}]}}]}}' \
+  '{"data": {"nodes": [{"author": {"login": "a"}, "userContentEdits": {"totalCount": 1, "nodes": [null]}}]}}' \
+  '{"data": {"nodes": [{"author": {"login": "a"}, "userContentEdits": {"totalCount": 1, "nodes": [{}]}}]}}' \
+  '{"data": {"nodes": [{"author": {"login": "a"}, "userContentEdits": {"totalCount": 1, "nodes": [{"editor": {}}]}}]}}' \
+  "{\"data\": {\"nodes\": [{\"author\": null, \"userContentEdits\": {$one}}]}}" \
+  "{\"data\": {\"nodes\": [{\"author\": {\"login\": \"a\"}, \"userContentEdits\": {$one}}, {\"author\": {\"login\": \"a\"}, \"userContentEdits\": {$one}}]}}"; do
+  STUB_EDITS=$answer run --table "$d/table.md"
+  stops "the answer [$answer]"
+done
+STUB_EDITS="{\"data\": {\"nodes\": [{\"author\": {\"login\": \"a\"}, \"userContentEdits\": {$one}}]}}" run --table "$d/table.md"
+want_rc "the shape those miss" 0
+for field in node_id updated_at; do
+  setup "no-$field"; pr 15 MERGED; report 15 150 aaaaa15 7 1 0 0 0 0 0
+  jq -c --arg f "$field" 'map(del(.[$f]))' "$d/comments-15.json" >"$d/new" && mv "$d/new" "$d/comments-15.json"
+  run
+  want_rc "a report with no $field" 1
+  check "a report with no $field: it says what" grep -q 'the comments of PR #15 are not in the shape' "$d/err"
+done
+
+# A saved "report changed" stays, whatever becomes of the comment. Here nothing else would tell of it.
+setup changedgone; pr 15 MERGED
+report 15 150 aaaaa15 9 1 0 0 0 0 0
+report 15 151 bbbbb15 7 2 0 0 0 0 0; react 15 151 NoYume +1
+edit 15 150 NoYume
+table
+changed "a changed report before its comment is deleted"
+line=$(grep '^| #15 ' "$d/table.md")
+gone 15 150
+changed "the changed report's comment is deleted"
+row "the row stays as it was" "$d/table.md" 15 "$line"
+verified 15 152 aaaaa15 1
+changed "the report is posted again"
+marked15 lastgone; edit 15 150 NoYume
+table
+changed "a changed last report before its comment is deleted"
+line=$(grep '^| #15 ' "$d/table.md")
+gone 15 150
+changed "the changed last report's comment is deleted"
+row "the last one's row stays as it was" "$d/table.md" 15 "$line"
+report 15 151 bbbbb15 2 1 0 0 0 0 0; react 15 151 NoYume +1
+changed "a new report after it"
+row "that row stays too" "$d/table.md" 15 "$line"
+verified 15 152 aaaaa15 1; react 15 152 NoYume +1
+changed "the last report is posted again"
+
+# A missing report wins, because its line says what to do. The changed one is still told of after it.
+setup changedmissing; pr 15 MERGED
+report 15 150 aaaaa15 9 1 0 0 0 0 0; edit 15 150 NoYume
+chk bbbbb15 151 15 7 2 0 0 0 0 0
+table
+missing "a changed report and a missing one"
+table "$(saved 15 aaaaa15 9 1 0 0 - yes 'report changed' '  ')"
+missing "a missing report after a saved changed one"
+verified 15 151 bbbbb15 7; react 15 151 NoYume +1
+changed "the missing one is back"
+
+# Saved rows that aren't read again, and the cell the owner fills.
+setup changedkept; pr 41 MERGED; pr 42 MERGED
+kept=$(saved 40 eeeee40 200 5 0 0 - yes 'report changed' ' #44 ')
+table "$kept"
+run --table "$d/table.md" --limit 2
+want_rc "a saved changed row outside the limit" 0
+has "a saved changed row outside the limit stays" "$d/table.md" "$kept"
+check "a saved changed row outside the limit counts as wrong" grep -q '^Right: 0\. Wrong: 1\. ' "$d/table.md"
+check "a saved changed row outside the limit is said" grep -q '^verify-tally: PR #40: a report was edited' "$d/err"
 
 # --- Nothing is written, and the arguments.
 cat "$tmp"/*/log >"$tmp/calls"

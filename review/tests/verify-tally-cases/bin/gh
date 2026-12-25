@@ -7,6 +7,8 @@
 #   late-<pr>.json         the PR's comments from the second time they are listed
 #   comments-<pr>.json     the comments of a PR or issue. No file, no comments.
 #   reactions-<id>.json    the reactions on a comment
+#   edits-<id>.json        the login of everybody who wrote a version of a comment, the first one included, and null
+#                          for an edit with no editor. No file, no edits.
 #   checks-<sha>.json      the check runs on a commit
 # As GitHub does, a list gives only its first page without --paginate, 30 entries unless per_page says
 # otherwise. A call whose arguments contain $STUB_FAIL is refused: the body on stdout with no final line
@@ -17,7 +19,10 @@
 # after a force-push: it is in no list, its force-push names no commit, and its checks are refused, with
 # $STUB_NO_COMMIT_SAYS as gh's line when that is set. $STUB_NO_CHECKS_OF names a commit whose list of
 # checks comes back empty while GraphQL still has them: two answers that don't agree. Of GraphQL it answers
-# the two queries of checks last: the force-pushes, and the checks of the commits it is asked about.
+# the two queries of checks last: the force-pushes, and the checks of the commits it is asked about. It also
+# answers the one for the edits of comments, by their node ids: the first 100 of each, how many there are and
+# the comment's author, whose login has no [bot] there. A comment that is gone makes it null, with an error
+# and exit 1. $STUB_EDITS is what it answers instead, when that is set.
 # Anything that is not a read ends with status 98.
 set -uo pipefail
 
@@ -86,6 +91,22 @@ case "$1 ${2:-}" in
       esac
       shift 2
     done
+    if [[ $query == *'nodes(ids: ['* ]]; then
+      [[ $query == *'author { login }'* && $query == *'userContentEdits(first: 100) { totalCount nodes { editor { login } } }'* ]] || unexpected
+      if [[ -n ${STUB_EDITS+set} ]]; then printf '%s' "$STUB_EDITS"; exit 0; fi
+      ids=${query#*nodes(ids: } nodes='[]'
+      for id in $(jq -r '.[]' <<<"${ids%%]*}]"); do
+        list=$d/edits-${id#IC_}.json
+        [[ -f $list ]] || list=/dev/null
+        nodes=$(cat "$d"/comments-*.json | jq -c -s --argjson nodes "$nodes" --arg id "$id" --slurpfile edits "$list" '
+          (add | map(select(.node_id == $id)) | first) as $c | ($edits[0] // []) as $all
+          | $nodes + [if $c == null then null else {author: {login: ($c.user.login | rtrimstr("[bot]"))}, userContentEdits: {
+              totalCount: ($all | length), nodes: ($all[:100] | map({editor: (if . then {login: .} else null end)}))}} end]')
+      done
+      jq -c '{data: {nodes: .}} + if any(.[]; . == null) then {errors: [{type: "NOT_FOUND"}]} else {} end' <<<"$nodes"
+      [[ $nodes != *null,* && $nodes != *,null* && $nodes != '[null]' ]] || { echo "gh: Could not resolve to a node" >&2; exit 1; }
+      exit 0
+    fi
     [[ $query == query\(* ]] || unexpected
     if [[ $query == *timelineItems* ]]; then
       list=$d/pushes-$pr.json

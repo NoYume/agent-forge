@@ -30,6 +30,15 @@
 # The owner can take it out once the report is back.
 # This doesn't see a PR whose comments are all gone and that has no saved row, a missing report in the
 # middle in which nothing failed, or one that no run saw before its checks expired.
+#
+# A report is changed when anybody but the app has edited its comment: the owner may then have marked a
+# text the verifier didn't write. The app edits its own comments too, to fold older ones away. So the
+# editor of every edit is compared with the comment's author. An edit with no editor counts as somebody
+# else's. A comment with more than 100 edits counts as changed, because GitHub lists no more of them here.
+# "marked" then reads "report changed", the row counts as wrong, and there is nothing to do. When a report
+# is missing too, the cell says that. A saved "report changed" stays when the changed comment is gone,
+# because then nothing else may tell of it.
+#
 # A run takes 3 to 17 seconds for each PR that has a report's comment or a saved row, and longer after
 # many force-pushes: each replaced commit costs one more call.
 #
@@ -132,8 +141,8 @@ check_of() {
 }
 
 # Each line of found.jsonl is a PR: its finished reports, oldest first, each with the owner's reactions
-# and the check that holds its counts. With them, the state in the newest check of its reports, and the
-# day of its newest report comment, finished or not.
+# and the check that holds its counts. With them, the state in the newest check of its reports, the day of
+# its newest report comment, finished or not, and whether anybody but the app has edited a finished one.
 : >"$tmp/found.jsonl"
 # read_reports <pr>: the PR's finished reports, one a line in $tmp/read.jsonl, from its comments in
 # $tmp/comments.json.
@@ -144,8 +153,9 @@ read_reports() {
     [.[] | select(.performed_via_github_app.id == $app) | . as $c
      | (.body // "" | split("\n")[0] // "" | rtrimstr("\r")
         | capture("^<!-- agent-verify (?<commit>[0-9a-f]{40}) (?<plan>[0-9a-f]{64}) -->$")) as $m
-     | $m + {id: $c.id, day: $c.created_at[:10], reacted: ($c.reactions["+1"] + $c.reactions["-1"])}]
-    | if all(.[]; (.id | type) == "number" and (.reacted | type) == "number") then sort_by(.id)[] else error("shape") end' \
+     | $m + {id: $c.id, day: $c.created_at[:10], reacted: ($c.reactions["+1"] + $c.reactions["-1"]), node: $c.node_id,
+             created: $c.created_at, updated: $c.updated_at}]
+    | if all(.[]; (.id | type) == "number" and (.reacted | type) == "number" and all(.node, .updated; type == "string")) then sort_by(.id)[] else error("shape") end' \
     "$tmp/comments.json" >"$tmp/reports.jsonl" 2>/dev/null || die "the comments of PR #$n are not in the shape GitHub lists them"
 
   : >"$tmp/read.jsonl"
@@ -166,6 +176,27 @@ unshown() {
   jq -rs --slurpfile state "$tmp/state.json" '
     . as $read | $state[0] | select(. != null and .status == "done")
     | select(. as $s | any($read[]; .commit == $s.new and .plan == $s.plan) | not) | "\(.new) \(.plan)"' "$tmp/read.jsonl"
+}
+
+# read_edits <pr>: whether anybody but the app has edited one of the reports in $tmp/read.jsonl, as true or
+# false in $tmp/changed.json. Hiding a comment gives it a new updated_at too, and no edit.
+read_edits() {
+  local n=$1 nodes
+  echo false >"$tmp/changed.json"
+  nodes=$(jq -s -c 'map(select(.updated != .created) | .node)' "$tmp/read.jsonl")
+  [[ $nodes != '[]' ]] || return 0
+  gh api graphql -f query="query { nodes(ids: $nodes) { ... on IssueComment { author { login } userContentEdits(first: 100) { totalCount nodes { editor { login } } } } } }" \
+    >"$tmp/edits.json" 2>"$tmp/err" || die "can't read the edits of the reports on PR #$n: $(head -n 1 "$tmp/err")"
+  jq -s --argjson asked "$nodes" '
+    def login: type == "object" and (.login | type) == "string";
+    if length == 1 then .[0].data.nodes else error("no answer") end
+    | if type == "array" and length == ($asked | length)
+        and all(.[]; (.author | login) and (.userContentEdits | (.totalCount | type) == "number" and (.nodes | type) == "array"
+              and all(.nodes[]; type == "object" and has("editor") and (.editor | . == null or login)))) then .
+      else error("shape") end
+    # More edits than the answer lists: the ones it leaves out can be anybody.
+    | any(.[]; .author.login as $app | .userContentEdits | .totalCount > (.nodes | length) or any(.nodes[]; .editor.login != $app))' \
+    "$tmp/edits.json" >"$tmp/changed.json" 2>/dev/null || die "the edits of the reports on PR #$n are not in the shape GitHub lists them"
 }
 
 for n in $(jq -r '.[].number' "$tmp/prs.json"); do
@@ -205,8 +236,9 @@ for n in $(jq -r '.[].number' "$tmp/prs.json"); do
     jq -c --arg commit "$commit" 'if . == null then error("gone") else {$commit, check: ., marks: []} end' "$tmp/check.json" >"$tmp/newest.json" 2>/dev/null ||
       die "can't find the newest check of PR #$n's reports on its commit"
   fi
-  jq -s -c --argjson n "$n" --slurpfile prs "$tmp/prs.json" --slurpfile state "$tmp/state.json" --slurpfile newest "$tmp/newest.json" --arg commented "$commented" \
-    '{pr: $n, open: any($prs[0][]; .number == $n and .state == "OPEN"), reports: ., state: $state[0], newest: $newest[0], $commented}' \
+  read_edits "$n"
+  jq -s -c --argjson n "$n" --slurpfile prs "$tmp/prs.json" --slurpfile state "$tmp/state.json" --slurpfile newest "$tmp/newest.json" --arg commented "$commented" --slurpfile changed "$tmp/changed.json" \
+    '{pr: $n, open: any($prs[0][]; .number == $n and .state == "OPEN"), reports: ., state: $state[0], newest: $newest[0], $commented, changed: $changed[0]}' \
     "$tmp/read.jsonl" >>"$tmp/found.jsonl"
 done
 
@@ -244,13 +276,16 @@ jq -s -r --slurpfile saved "$tmp/saved.json" --arg today "$(date -u +%Y-%m-%d)" 
   def row($pr; $s):
     .reports as $all
     | unseen($s) as $missing
+    | .changed as $changed
+    # The words for a report whose comment is gone. A saved row whose changed comment is gone keeps its own.
+    | (if ($changed | not) and ($s.marked // "" | trimmed) == "report changed" then "report changed" else "report missing" end) as $gone_words
     # When the report of the saved row has no comment left, the row stays and only its "marked" cell changes.
     # A row with the commit 0000000 was made of no report. It stays while every report is newer than it.
     | if $s != null and (if $s.commit == "0000000" then all($all[]; (.check.day // .day) > $s.reported)
           else all($all[]; .commit[:7] != $s.commit) end) then
         .open as $open | $s
-        | {pr: $pr, open: $open, any, marked: "report missing", fixed,
-           line: (.line | sub("[|][^|]*[|](?<fixed>[^|]*)[|](?<end>[ \t]*)$"; "| report missing |\(.fixed)|\(.end)"))}
+        | {pr: $pr, open: $open, any, marked: $gone_words, fixed,
+           line: (.line | sub("[|][^|]*[|](?<fixed>[^|]*)[|](?<end>[ \t]*)$"; "| \($gone_words) |\(.fixed)|\(.end)"))}
       elif ($all | length) == 0 and .newest == null then
         if $missing | not then empty else
           {pr: $pr, open, any: "?", marked: "report missing", fixed: "  ",
@@ -279,7 +314,8 @@ jq -s -r --slurpfile saved "$tmp/saved.json" --arg today "$(date -u +%Y-%m-%d)" 
        elif any($gone[]; $read == null or .id > $read) then "?"
        elif $gone != [] then $s.any
        else "no" end) as $any
-    | (if $missing then "report missing" elif any($all[]; .marks | index("-1")) then "👎" elif any($all[]; .marks | index("+1")) then "👍" else "" end) as $marked
+    | (if $missing or $gone_words == "report changed" then $gone_words elif $changed then "report changed"
+       elif any($all[]; .marks | index("-1")) then "👎" elif any($all[]; .marks | index("+1")) then "👍" else "" end) as $marked
     | ($s.fixed // "  ") as $fixed
     | {pr: $pr, open, $any, $marked, $fixed,
        line: "| #\($pr) | \($last.commit[:7]) | \($cells.reported) | \($cells.confirmed) | \($cells.contradicted) | \($cells.unchecked) | \($cells.edge) | \($any) | \($marked) |\($fixed)|"}
@@ -288,7 +324,7 @@ jq -s -r --slurpfile saved "$tmp/saved.json" --arg today "$(date -u +%Y-%m-%d)" 
   # The first rule that fits decides.
   def verdict:
     if .open then "other"
-    elif .marked == "👎" or .marked == "report missing" or (.fixed | trimmed) != "" then "wrong"
+    elif (.marked | IN("👎", "report missing", "report changed")) or (.fixed | trimmed) != "" then "wrong"
     elif .marked != "👍" then "unmarked"
     elif .any != "yes" then "other"
     else "right" end;
@@ -325,6 +361,9 @@ unread=$(jq -r --slurpfile prs "$tmp/prs.json" \
   '[keys[] | tonumber | select(. as $n | any($prs[0][]; .number == $n) | not)] | sort | reverse | map("#\(.)") | join(" ")' "$tmp/saved.json")
 [[ -z $unread ]] ||
   printf 'verify-tally: saved rows of PRs that are not among the %s newest stay as they are: %s. A larger --limit reads them again.\n' "$limit" "$unread" >&2
+for n in $(sed -n 's/^| #\([0-9]*\) .*| report changed |[^|]*|[[:blank:]]*$/\1/p' "$tmp/out.md"); do
+  printf 'verify-tally: PR #%s: a report was edited by somebody other than the app. Its row counts as wrong, and there is nothing to do.\n' "$n" >&2
+done
 for n in $(sed -n 's/^| #\([0-9]*\) .*| report missing |[^|]*|[[:blank:]]*$/\1/p' "$tmp/out.md"); do
   printf 'verify-tally: PR #%s: a report is missing. If its comment was never posted, run the report job again. If it was deleted or edited, the row counts as wrong.\n' "$n" >&2
 done
