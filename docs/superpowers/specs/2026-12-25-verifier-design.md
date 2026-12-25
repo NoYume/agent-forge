@@ -12,7 +12,7 @@ On 2026-12-25 Daniel chose the order. First the verifier only informs him. Once 
 
 Of the 67 PRs merged into `dev` before 2026-12-25, 56 waited for his sign-off, so agent-forge gives the first stage plenty of PRs to report on. The second stage would save almost nothing here. A pass must never be enough for the gate, the guard, the setup and sign-off scripts or the workflows, because those decide what a pass is worth. Of the 67 PRs, 49 change a path on today's protected list, and 42 of those touch the files just named. In 5 of the 7 left, the only protected file is `AGENTS.md` or `global/AGENTS.md`, whose text nothing can run.
 
-The second stage saves sign-offs in project repos. No project's code PR has gone through the current gate yet, so how many is unknown.
+The second stage saves sign-offs in project repos, and Daniel wants it for Python and backend code first. None of his Python repos uses the PR workflow yet, so how many sign-offs it would save is unknown.
 
 ## Goals
 
@@ -26,7 +26,8 @@ The second stage saves sign-offs in project repos. No project's code PR has gone
 - The second stage. It gets its own design, and [what this one leaves ready for it](#the-second-stage) is below.
 - Blocking a merge. A report never turns a check red.
 - Any repo but agent-forge. The files stay out of the template that `agent-repo-setup` copies until the first stage has a record.
-- Web pages and other screens, and packages installed from a PR's own lock file.
+- Web pages and other screens.
+- Packages installed from a PR's own lock file. agent-forge has none, and [a Python project](#the-second-stage) will need them.
 - Behaviour that exists only on GitHub's servers. Of 22 PRs that fixed something already merged, 12 fixed a fault that only the real GitHub or a real model's answer showed. Those trials stay by hand on the scratch repo.
 
 ## What would make it a failure
@@ -74,7 +75,7 @@ A workflow of its own, `verify.yml`, starts when a run of the review or of the r
 | plan | the model token | Two model calls write the claims and the probes. |
 | run | nothing | Gets both versions of the code and the probes from the plan job. Runs each probe on both and records what happened. |
 | judge | the model token | A model call with no tools reads the record. It can only lower a result, or doubt a failure. |
-| report | the app's key | Checks every string, as the review does, and posts the comment. It calls no model. |
+| report | the app's key | Checks every string, as the review does, and posts the comment and a check with the counts. It calls no model. |
 
 The environments that hold the two keys accept only `main`, so a copy of the workflow started from another branch gets neither.
 
@@ -135,6 +136,21 @@ The app posts a comment for each commit it verified, and folds away the one befo
 
 The full record stays with the run for 90 days. The gate's comment that asks for a sign-off is unchanged. The report arrives some minutes after it.
 
+### The line in the sign-off
+
+Daniel signs off with `/signoff-agent-pr`, which reads no comments, so he could sign without seeing that a claim failed. The command therefore gets a line about the verifier, in what it prints and in the fingerprint prompt, ahead of the PR's title:
+
+| What it finds | The line |
+| --- | --- |
+| a report for this commit | Verifier: 3 of 5 confirmed, 1 contradicted, 1 not checked |
+| a run that failed | Verifier: not verified |
+| nothing, because the report isn't there yet or the PR changes only Markdown | Verifier: no report for this commit |
+| an answer it can't read | Verifier: the report could not be read |
+
+None of these stops him from signing. In a repo without the verifier the line is left out.
+
+The line comes from the check that the report job posts on the commit. Only the app can write that check, and the command finds it by the app's id, as it does the gate's verdict. The check holds the PR's number, the commit and the counts. The command builds the line from those numbers, so no text from the PR or a model reaches the prompt. The check is always neutral, which GitHub shows in grey: never red, because a report blocks nothing, and never green, because green would look like a pass.
+
 When a job fails, the comment says that the PR was not verified and why. A push doesn't change an older report. It names its commit, and the push shows below it on the PR's page.
 
 ## Before Daniel sees a report
@@ -160,20 +176,28 @@ After 20 reports he decides about the second stage. If none of the 20 is wrong, 
 
 ## The second stage
 
-It needs a check from the app that the gate can read, a file of paths Daniel picks, and a fixed list in the gate's script that no such file can override: the gate, the guard, the setup and sign-off scripts, the workflows and the verifier. A pass would mean that every claim is confirmed, at least one edge case held, and nothing was contradicted or left unchecked. The record of one repo says little about another, so each repo needs its own 20.
+The gate would read the check that the first stage already posts. It also needs a file of paths Daniel picks, and a fixed list in the gate's script that no such file can override: the gate, the guard, the setup and sign-off scripts, the workflows and the verifier. A pass would mean that every claim is confirmed, at least one edge case held, and nothing was contradicted or left unchecked. The record of one repo says little about another, so each repo needs its own 20.
+
+Daniel wants it for Python and backend code first, so the first repo after agent-forge is a Python project. It can join as soon as the verifier has shown in agent-forge that it works, and it collects its own 20 reports there. It needs two things that this plan leaves out:
+
+- **The PR's packages.** They would be installed from each version's own lock file in a container that has a network and no key, before the probes run without a network. Only packages that come ready built would be allowed, because building one runs its code. uv has the options for this (`--frozen`, `--no-build` and `--no-install-project`). A PR that needs any other package ends as "could not check".
+- **A place in the template.** `agent-repo-setup` copies the verifier's files only to the repos Daniel names.
+
+Both get their own short design once he picks the repo.
 
 ## Order of the work
 
 1. **Build the scripts on a branch:** the one that runs probes in containers, the results table, the two model calls, the judge and the report.
 2. **The trial,** from that branch. Then PR 1 brings the scripts and the trial's table into `dev`.
-3. **PR 2: `verify.yml`, the record's script and the docs.** Daniel merges `dev` into `main`, and the first 20 reports begin.
+3. **PR 2: `verify.yml`, the line in the sign-off, the record's script and the docs.** Daniel merges `dev` into `main`, and the first 20 reports begin.
 
-Both PRs touch `.github/` and wait for his sign-off.
+Both PRs touch protected files and wait for his sign-off.
 
 ## How it is checked
 
 - **Rules:** a test for each row of the results table, for every way of "everything else", and for a judge that tries to raise a result or lower a failure.
 - **Isolation:** CI runs hostile probes in the real container. They try to reach the network, read the host, fill the memory, run forever, print a credential and print a fake record. Each must end as "could not check" or as plain output.
+- **The sign-off:** a test for each line in its table, for a check of the same name from another app, for a record that names another PR or commit, and for counts that aren't numbers. In each of them the sign-off itself still works.
 - **Text:** a description, a probe or an output that carries markup or a credential never reaches the comment as it is. An output with instructions for the judge can't raise a result or hide a failure.
 - **To try first, because the docs leave it open:** whether a review that the gate reran starts the verifier. GitHub's general rule suggests it doesn't, and then an agent starts it by hand. Also whether the lint tools accept the setting that keeps a job away from the shared cache, and whether the app may fold away its own comment.
 
@@ -196,13 +220,20 @@ Both PRs touch `.github/` and wait for his sign-off.
 - The author, the reviewer and the verifier are all Claude models, so they can share a blind spot.
 - Each report uses Daniel's plan. How much is not known until the trial.
 
+## Decided by Daniel on 2026-12-25
+
+- The verifier informs him first. A pass replaces sign-offs later, on paths he picks.
+- The result shows in the PR's comment and in the sign-off.
+- Only PRs that wait for him get a report.
+- He marks each report with 👍 or 👎 on GitHub. One he didn't mark doesn't count.
+- The second stage is for Python and backend projects first.
+
 ## My calls, for Daniel to check
 
-- Only PRs that wait for him get a report.
-- The verifier stays in agent-forge for now, although the second stage will pay off elsewhere, because this is where PRs are being written.
+- The verifier starts in agent-forge, although the second stage will pay off elsewhere, because this is where PRs are being written.
+- Python support waits until he picks the repo, because nothing in agent-forge could test it.
 - The trial on merged PRs, on his Mac, and the two limits for going live after it.
 - The judge can doubt a failure but not hide it.
-- He marks a report with a reaction, not in a table.
 - All three calls use Claude Sonnet 5.6 and the same pinned CLI as the review.
 - A probe that only searches a changed file for text doesn't count.
 
