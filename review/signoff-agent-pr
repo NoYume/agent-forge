@@ -13,8 +13,9 @@
 # No comment is read.
 # Under the gate's lines and in the prompt it says what the verifier found: `Verifier: ...`. That comes
 # from the checks named "verifier report", which only the gate's app can write. A repo without
-# .github/workflows/verify.yml and without such a check gets no line. The line decides nothing: when it
-# can't be read, it says so, one line on stderr gives the reason, and the sign-off goes on.
+# .github/workflows/verify.yml and without such a check gets no line, and neither does a PR whose base isn't
+# dev: the verifier takes none of those. The line decides nothing: when it can't be read, it says so, one
+# line on stderr gives the reason, and the sign-off goes on.
 # A PR that isn't open is refused before the prompt.
 # The fingerprint comes from `/usr/bin/swift <this folder>/touchid.swift`, always, run with a cleaned
 # environment (only PATH=/usr/bin:/bin and HOME): /usr/bin/swift is a shim that reads DEVELOPER_DIR,
@@ -80,8 +81,10 @@ rules() {
   printf '%s' "$said"
 }
 
-# The line, without "Verifier: ". It prints nothing for a repo without the verifier.
+# The line, without "Verifier: ". It prints nothing for a repo without the verifier, and for a PR whose base
+# isn't dev, which verify-pick never takes.
 verifier_line() {
+  [[ $(jq -r .baseRefName "$tmp/pr.json") == dev ]] || return 0
   # record(commit): a check's text as the verifier writes it, about the commit the check is on.
   local record='def whole($most): type == "number" and . == floor and . >= 0 and . <= $most;
     def record($sha): type == "object" and .v == 1 and .new == $sha and (.status == "done" or .status == "failed")
