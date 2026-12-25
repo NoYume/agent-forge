@@ -95,7 +95,7 @@ A release PR from `dev` to `main` waits for Daniel too, and gets no report. Its 
 
 ### Claims come first
 
-The first call gets the PR's title and description, without `## Verification` and `## How to undo`, and no code. It lists at most eight claims, each with the result someone should see. The second call reads the old code, the new code and the diff, and writes the probes. It refers to a claim by its number and can't change the claim or its expected result. So the expectation is fixed before any model reads the code. In one study a tester that was given the spec found 27 of 30 bugs, and 2 of 30 without it.
+The first call gets the PR's title and description, without `## Verification`, `## How to undo` and any text that GitHub doesn't show, such as an HTML comment, and no code. It lists at most eight claims, each with the result someone should see. The second call reads the old code, the new code and the diff, and writes the probes. It refers to a claim by its number and can't change the claim or its expected result. So the expectation is fixed before any model reads the code. In one study a tester that was given the spec found 27 of 30 bugs, and 2 of 30 without it.
 
 A claim has one of three kinds:
 
@@ -258,10 +258,11 @@ All three PRs touch protected files and wait for his sign-off.
 - Only PRs that wait for him get a report.
 - He marks each report with 👍 or 👎 on GitHub. One he didn't mark doesn't count.
 - The second stage is for Python and backend projects first.
-- The plan's proposals, among them three PRs and the guard's rule on reactions.
+- The plan's proposals, among them three PRs and the guard's rule on reactions. The protected record was added to them later, so it is under the next heading.
 
 ## My calls, for Daniel to check
 
+- The record in `evals/verifier/` is a protected path, so a PR that changes it waits for him.
 - The verifier starts in agent-forge, although the second stage will pay off elsewhere, because this is where PRs are being written.
 - Python support waits until he picks the repo, because nothing in agent-forge could test it.
 - The trial on merged PRs, on his Mac, and the four limits for going live after it.
@@ -276,4 +277,4 @@ All three PRs touch protected files and wait for his sign-off.
 - Names of files, fields and steps that this design does not name.
 - The limits on time, memory and output, as long as a whole run stays under 30 minutes.
 - What the Dockerfile installs, as long as the repo's own tests could run in it.
-- How the comment is cut when it would be too long, as long as failures are never what is cut.
+- How the comment is cut when it would be too long, as long as every claim and result stays, and a failure's probe and output go last.
