@@ -18,6 +18,7 @@
 # One-time machine setup it relies on: the review token and the app's key in the macOS Keychain
 #   security add-generic-password -a "$USER" -s claude-review-oauth -w
 #   security add-generic-password -a "$USER" -s agent-forge-app-key -w "$(base64 -i <key.pem> | tr -d '\n')"
+# Ruby 2.6 or newer, which reads the repo's workflows,
 # the code-review-penguin GitHub App installed on the repo,
 # and the Claude GitHub App installed on your account (https://github.com/apps/claude).
 
@@ -60,7 +61,7 @@ while (( $# )); do
     --update) mode=update ;;
     --dry-run) dry=1 ;;
     --create) mode=create; visibility=${2:-}; shift ;;
-    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,23p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
   shift
@@ -383,7 +384,8 @@ if [[ $mode == update ]]; then
 fi
 
 # Ruby reads the repo's workflows. Without it, the repo's own CI jobs would be left out of the required checks.
-ruby -ryaml -e '' 2>/dev/null || {
+need_ruby() {
+  ruby -ryaml -e '' 2>/dev/null && return
   say "agent-repo-setup reads the repo's workflows with Ruby, which is missing here or can't read YAML. Install Ruby, then run this again."
   exit 2
 }
@@ -394,6 +396,7 @@ if [[ $mode == create ]]; then
   [[ -z $url ]] || { say "This repo already has an origin remote. Run without --create."; exit 2; }
   [[ $(git branch --show-current) == main ]] || { say "Switch to main first."; exit 2; }
   git rev-parse -q --verify HEAD >/dev/null || { say "Make the first commit on main, then run this again."; exit 2; }
+  need_ruby
   if ! git cat-file -e HEAD:.github/workflows/risk-gate.yml 2>/dev/null; then
     say "Adding the review and risk-gate workflows on main."
     run install_templates "$root"
@@ -418,6 +421,7 @@ if [[ $admin != true ]]; then
   say "$repo isn't yours to configure. Agents still use their own branches here; PRs follow that repo's rules."
   exit 0
 fi
+need_ruby
 fix() { [[ $mode == setup ]]; }  # true when this run may change things
 
 # Forks: PRs go to your fork by default, and Actions are on.
