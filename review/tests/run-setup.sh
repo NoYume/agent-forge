@@ -1421,6 +1421,97 @@ git -C "$w" remote remove origin
 without_ruby; want_rc "no Ruby, no origin: setup" 2
 check "no Ruby, no origin: setup says how to go on" grep -q 'No origin remote' "$c/out"
 
+# --- The repo's own CI jobs. One that can't be read or whose check name isn't known is never dropped without a word.
+ci_file() { mkdir -p "$c/workflows"; cat >"$c/workflows/$1"; }   # ci_file <name>: a workflow on the default branch, from stdin
+base='review,risk-gate (dev),risk-gate verdict (dev)'
+# YAML that safe_load refuses unless told otherwise, and a file that is no workflow.
+new_repo current
+ci_file ci.yml <<'WF'
+name: CI
+on: [pull_request]
+env:
+  SINCE: 2026-12-24
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps: &steps
+      - run: 'true'
+  unit:
+    runs-on: ubuntu-latest
+    steps: *steps
+WF
+ci_file README.md <<<'notes: [about the workflows'
+su; want_rc "anchors and a date: run" 0
+check "anchors and a date: both jobs are required" test "$(contexts 'agent-pr: dev')" = "$base,lint,unit"
+# A file that is no YAML, one that GitHub doesn't send, and a listing that fails.
+unknown_ci() { # unknown_ci <case> <what the message names> <text a failing call has>
+  STUB_FAIL=$3 su; want_rc "$1: run" 1
+  check "$1: the rulesets stay as they are" test "$(ruleset_writes)" -eq 0
+  check "$1: the run says why" grep -qF "Couldn't read $2 on main, so the rulesets are left as they are." "$c/out"
+  check_not "$1: the run doesn't say that there is no CI" grep -q 'no CI workflow' "$c/out"
+  cp "$c/out" "$c/run.out"
+  STUB_FAIL=$3 su --check; want_rc "$1: check" 1
+  check "$1: check lists it" grep -qF "$2 on main not read" "$c/out"
+}
+new_repo current; ci_wf; ci_file broken.yml <<<'jobs: [unclosed'
+unknown_ci "broken workflow" broken.yml ''
+check "broken workflow: the run names the cause" grep -q "isn't valid YAML" "$c/run.out"
+new_repo current; ci_wf
+unknown_ci "a workflow that isn't sent" ci.yml 'contents/.github/workflows/ci.yml'
+unknown_ci "a listing that fails" 'the workflows' 'contents/.github/workflows?ref='
+# GitHub adds a matrix value or the called job to the name, and fills in an expression.
+varying() { # varying <the last job's extra lines>
+  ci_file ci.yml <<WF
+on:
+  pull_request:
+jobs:
+  plain:
+    strategy: {matrix: {v: [1, 2]}}
+    runs-on: ubuntu-latest
+  named:
+    name: Named
+    strategy: {matrix: {v: [1, 2]}}
+    runs-on: ubuntu-latest
+  filled:
+    name: filled \${{ github.ref }}
+    runs-on: ubuntu-latest
+  called:
+    uses: ./.github/workflows/other.yml
+  all:
+    needs: [plain, named, filled, called]
+    runs-on: ubuntu-latest
+$1
+WF
+}
+note='name on GitHub varies'
+new_repo current; varying ''
+su; want_rc "names that vary: run" 0
+check "names that vary: only the fixed name is required" test "$(contexts 'agent-pr: dev')" = "$base,all"
+check "names that vary: the run lists the jobs" grep -qF "$note: plain, named, filled, called (ci.yml)" "$c/out"
+new_repo current; varying '    if: always()'
+su; want_rc "names that vary, one job for all: run" 0
+check "names that vary, one job for all: it is required" test "$(contexts 'agent-pr: dev')" = "$base,all"
+check_not "names that vary, one job for all: nothing to say" grep -qF "$note" "$c/out"
+new_repo current; ci_file ci.yml <<<'{on: pull_request, jobs: {test: {strategy: {matrix: {v: [1]}}}}}'
+su; want_rc "only names that vary: run" 0
+check "only names that vary: the run lists the job" grep -qF "$note: test (ci.yml)" "$c/out"
+check_not "only names that vary: the run doesn't say that there is no CI" grep -q 'no CI workflow' "$c/out"
+
+# A workflow with a filter doesn't run on every PR, and a required check that never reports blocks a PR.
+some='run on every PR'
+filtered() { new_repo current; ci_file ci.yml <<<"{on: {pull_request: $1}, jobs: {web: {}}}"; su; want_rc "$1: run" 0; }   # filtered <the event's value>
+for filter in '{branches: [main]}' "{branches: ['**', '!dev']}" '{branches-ignore: [de*]}' '{paths: [web/**]}' '{paths-ignore: [docs/**]}' '{types: [labeled]}'; do
+  filtered "$filter"
+  check "$filter: the job is not required" test "$(contexts 'agent-pr: dev')" = "$base"
+  check "$filter: the run lists the job" grep -q "$some.*: web (ci.yml)" "$c/out"
+  check_not "$filter: the run doesn't say that there is no CI" grep -q 'no CI workflow' "$c/out"
+done
+for filter in '{branches: [dev, main]}' "{branches: ['!dev', '**']}" '{branches-ignore: [release/*]}' '{types: [opened, synchronize, labeled]}'; do
+  filtered "$filter"
+  check "$filter: the job is required" test "$(contexts 'agent-pr: dev')" = "$base,web"
+  check_not "$filter: nothing to say" grep -q "$some" "$c/out"
+done
+
 echo "$((n - fail)) of $n setup checks pass"
 finished=1
 (( fail == 0 ))
