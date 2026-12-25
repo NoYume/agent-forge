@@ -7,6 +7,9 @@
 #   verify-rules line <counts.json> [--earlier <contradicted> <look>]
 #       Prints the line of the sign-off for the counts object, without "Verifier: ". The two numbers,
 #       from 0 to 999, count the failures that an earlier report on the PR named.
+#   verify-rules earlier <contradicted> <look>
+#       Prints how a line of the sign-off ends for those two numbers: "; earlier: ...", or an empty
+#       line when both are 0. It is for the lines that have no counts.
 #   verify-rules report <results.json> <plan.json> <record.json> [--earlier <contradicted> <look>]
 #       Prints the comment for the PR, at most 65,000 characters. Its first line is
 #       <!-- agent-verify <new commit> <sha256 of plan.json> -->. The plan's status must be ok.
@@ -28,6 +31,7 @@ common=${dir%/*}/agent-gate
 usage() {
   echo "usage: verify-rules results <plan.json> <record.json> <judge.json|->" \
     "| verify-rules line <counts.json> [--earlier <contradicted> <look>]" \
+    "| verify-rules earlier <contradicted> <look>" \
     "| verify-rules report <results.json> <plan.json> <record.json> [--earlier <contradicted> <look>]" \
     "| verify-rules report --cause <plan|run|text|none> <pr> <new commit> [--earlier <contradicted> <look>]" >&2
   exit 1
@@ -37,6 +41,7 @@ what=${1:-} cause=no past=no
 case "$what $# $cause" in
   'results 4 no' | 'line 2 no' | 'report 4 no' | 'report 5 yes') ;;
   'line 5 no' | 'report 7 no' | 'report 8 yes') [[ ${*: -3:1} == --earlier ]] || usage; past=yes ;;
+  'earlier 3 no') past=yes ;;
   *) usage ;;
 esac
 command -v jq >/dev/null || { echo "verify-rules: jq isn't installed" >&2; exit 2; }
@@ -84,7 +89,9 @@ if [[ $what == results ]]; then
   cat "$tmp/out"
   exit
 fi
-if [[ $what == line ]]; then
+if [[ $what == earlier ]]; then
+  what=ending
+elif [[ $what == line ]]; then
   load counts "$2"
 elif [[ $cause == yes ]]; then
   about=$(list "$3" "$4" "$5")
@@ -97,7 +104,7 @@ else
 fi
 if [[ $past == yes ]]; then
   earlier=$(list "${@: -2}")
-  holds earlier || { echo "verify-rules: --earlier takes two whole numbers from 0 to 999" >&2; exit 2; }
+  holds earlier || { echo "verify-rules: earlier takes two whole numbers from 0 to 999" >&2; exit 2; }
 fi
 rules "$what" > "$tmp/out"
 jq -r . "$tmp/out"

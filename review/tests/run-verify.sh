@@ -445,6 +445,29 @@ for value in 1000 -1 1.5 SECRET '' ' 1' 1e2 40.0 1.00000000000000000001 -0 $'1\n
     n=$((n + 1)); ! grep -q SECRET "$tmp/err" || bad "--earlier with '$value' $pair: the message quotes it"
   done
 done
+
+# The end of a line on its own, for the lines that have no counts.
+# ending <want> <contradicted> <look>
+ending() {
+  local rc=0
+  "$rules" earlier "$2" "$3" > "$tmp/out" 2>"$tmp/err" || rc=$?
+  is "earlier $2 $3" "0 $(printf '%s\n' "$1" | od -c)" "$rc $(od -c < "$tmp/out")"
+}
+ending "; earlier: 1 contradicted, 1 worth a look" 1 1
+ending "; earlier: 2 contradicted" 2 0
+ending "; earlier: 999 worth a look" 0 999
+ending "" 0 0
+for value in 1000 -1 1.5 SECRET '' -0; do
+  rc=0; "$rules" earlier "$value" 0 >"$tmp/out" 2>"$tmp/err" || rc=$?
+  is "earlier with '$value' first" "2 " "$rc $(cat "$tmp/out")"
+  rc=0; "$rules" earlier 0 "$value" >"$tmp/out" 2>"$tmp/err" || rc=$?
+  is "earlier with '$value' second" "2 " "$rc $(cat "$tmp/out")"
+  n=$((n + 1)); ! grep -q SECRET "$tmp/err" || bad "earlier with '$value': the message quotes it"
+done
+for args in '1' '1 2 3'; do
+  rc=0; "$rules" earlier $args >"$tmp/out" 2>"$tmp/err" || rc=$?
+  is "earlier with the arguments $args" "1 " "$rc $(cat "$tmp/out")"
+done
 for filter in 'del(.claims)' '.confirmed = 9' '.contradicted = -1' '.unchecked = 1.5' '.edge_held = "SECRET"' \
   '.edge_look = null' '.more = 1' '[.]' '"SECRET"' \
   '.confirmed = 8' '.confirmed = 0' '.contradicted = 1' '.unchecked = 1' '.edge_held = 8' \

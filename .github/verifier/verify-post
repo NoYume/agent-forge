@@ -1,0 +1,260 @@
+#!/usr/bin/env bash
+# The verifier's report job: it posts the report on a PR and writes the check "verifier report".
+#
+#   verify-post <owner/repo> <pr> <new sha> <folder> <plan sha> <judge shas> <plan result> <run result> <judge result>
+#
+# <folder> holds plan.json, record.json and judge.json, as far as the jobs before made them. <new sha> is
+# the commit they are about. <plan sha> is the plan's sha256 as the plan job passed it on, and <judge shas>
+# "<record sha>:<answers sha>" as the judge job did. Each is empty when its job passed none. The results
+# are GitHub's words for a job: success, failure, cancelled or skipped.
+#
+# The results are worked out again from the files. A file that is not the one its sha names, is over
+# 5 MB or is no plain file gives a report that says the PR was not verified, as does a job that failed.
+# An output that holds what looks like a credential is replaced. Text from the PR or a model reaches the
+# comment through verify-rules only, and nothing of it is printed.
+#
+# The check is written first and never changed: later runs, the sign-off and the next report read it. So a
+# commit with a finished report gets no other. The same job run again adds the comment that is missing.
+# Then the comment is posted, and the app's older reports on the PR are folded away. A report on a commit
+# that is not the PR's head, whether the PR is open or not, is posted folded and folds no other.
+#
+# Exit: 0 the report is posted, or one is there already. 2 anything else: nothing was posted, or the
+# check stands and the comment is missing or an older one isn't folded.
+# Env: GH_TOKEN, the app's token; REVIEW_TOKEN_CHECK, the model token, to compare only;
+#      CHECKS_READ_PAUSE, which goes to checks.
+
+set -Eeuo pipefail
+
+die() { printf 'verify-post: %s\n' "$*" >&2; exit 2; }
+# Anything set -e catches that I didn't plan for is an error too, not a bare jq or gh status.
+trap 'die "unexpected failure near line $LINENO"' ERR
+say() { printf 'verify-post: %s\n' "$*"; }
+
+dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+gate=$dir/../agent-gate
+. "$dir/reports.sh"
+. "$dir/withhold.sh"
+SIZE=5000000   # bytes of a file from another job
+
+(( $# == 9 )) || die "usage: verify-post <owner/repo> <pr> <new sha> <folder> <plan sha> <judge shas> <plan result> <run result> <judge result>"
+repo=$1 pr=$2 new=$3 folder=$4 plan_sha=$5 judge_shas=$6 plan_job=$7 run_job=$8 judge_job=$9
+[[ $repo =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "the repo must look like owner/name"
+[[ $pr =~ ^[1-9][0-9]{0,8}$ ]] || die "the PR must be a number"
+[[ $new =~ ^[0-9a-f]{40}$ ]] || die "the new commit must be a full id"
+[[ $plan_sha =~ ^([0-9a-f]{64})?$ ]] || die "the plan's sha must be a sha256 or empty"
+[[ $judge_shas =~ ^([0-9a-f]{64})?(:([0-9a-f]{64})?)?$ ]] || die "the judge's shas must be <record sha>:<answers sha> or empty"
+for result in "$plan_job" "$run_job" "$judge_job"; do
+  [[ $result =~ ^(success|failure|cancelled|skipped)$ ]] || die "a job's result must be success, failure, cancelled or skipped"
+done
+record_sha=${judge_shas%%:*} answers_sha=''
+[[ $judge_shas != *:* ]] || answers_sha=${judge_shas#*:}
+command -v jq >/dev/null || die "jq is not installed"
+command -v gh >/dev/null || die "gh is not installed"
+command -v curl >/dev/null || die "curl is not installed"
+# The token goes into a line of curl's config, which these characters can't leave.
+[[ ${GH_TOKEN:-} =~ ^[A-Za-z0-9._-]+$ ]] || die "GH_TOKEN is not set, or is no token"
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+sha() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi < "$1" | cut -d' ' -f1; }
+# take <name>: copies the folder's file to $tmp, where it can't change any more. Fails for anything but a
+# plain file of at most $SIZE bytes: code that broke out of its container could have made these files.
+take() {
+  [[ -f $folder/$1 && ! -L $folder/$1 ]] || return 1
+  head -c $((SIZE + 1)) "$folder/$1" >"$tmp/$1" 2>/dev/null || return 1
+  (( $(wc -c <"$tmp/$1") <= SIZE ))
+}
+# clean <file>: text-check on it. 0 clean, 3 a string holds a credential, with its path on stdout.
+clean() { "$gate/text-check" "$1" 2>"$tmp/text-check.err"; }
+# broken <what> <its stderr>: one of the verifier's own checks failed on a file that was as it should be.
+# That is a bug in the tools and says nothing about the PR, so nothing is posted.
+broken() {
+  [[ ! -s $2 ]] || head -n 1 "$2" >&2
+  die "$1 failed, which says nothing about the PR"
+}
+# hit <file>: whether text-check found a credential in it.
+hit() {
+  local rc=0
+  clean "$1" >/dev/null || rc=$?
+  case $rc in
+    0) return 1 ;;
+    3) return 0 ;;
+    *) broken text-check "$tmp/text-check.err" ;;
+  esac
+}
+rules() { "$dir/verify-rules" "$@" 2>"$tmp/rules.err" || broken verify-rules "$tmp/rules.err"; }
+
+# verdict: sets cause to why the PR was not verified, or leaves it empty and writes $tmp/results.json.
+# old is the plan's old commit once the plan is known to be the plan job's.
+cause='' old=''
+verdict() {
+  local status rc
+  if [[ $plan_job != success ]]; then cause=plan; return; fi
+  if ! take plan.json || [[ $(sha "$tmp/plan.json") != "$plan_sha" ]]; then cause=run; return; fi
+  if hit "$tmp/plan.json"; then cause=text; return; fi
+  # A plan that is not about this run, or has another shape, is a bug of the plan job.
+  jq -e -s --arg repo "$repo" --arg pr "$pr" --arg new "$new" 'length == 1 and (.[0] | type == "object"
+      and .repo == $repo and (.pr | tostring) == $pr and .new == $new and (.old | type == "string" and test("^[0-9a-f]{40}$")))' \
+    "$tmp/plan.json" >/dev/null 2>&1 || die "the plan is not about this PR and commit"
+  old=$(jq -r .old "$tmp/plan.json")
+  status=$(jq -r '.status | strings' "$tmp/plan.json")
+  case $status in
+    ok) ;;
+    failed|timeout) cause=plan; return ;;
+    refused) cause=text; return ;;
+    no-claims) cause=none; return ;;
+    *) die "the plan has no status that is known" ;;
+  esac
+  # With no runs, verify-rules can only refuse the plan. So a refusal of the record below is the record's.
+  printf '{"v": 1, "plan_sha": "%s", "image": "", "runs": []}\n' "$plan_sha" >"$tmp/empty.json"
+  rules results "$tmp/plan.json" "$tmp/empty.json" - >/dev/null
+
+  if [[ $run_job != success ]] || ! take record.json; then cause=run; return; fi
+  # A judge that ended well names the record it read and the answers it gave.
+  if [[ $judge_job == success && -z $record_sha ]] || [[ -n $record_sha && $(sha "$tmp/record.json") != "$record_sha" ]]; then
+    cause=run; return
+  fi
+  echo '{"v": 1, "status": "failed", "answers": []}' >"$tmp/answers.json"
+  if [[ $judge_job == success && -n $answers_sha ]]; then
+    if ! take judge.json || [[ $(sha "$tmp/judge.json") != "$answers_sha" ]]; then cause=run; return; fi
+    cp "$tmp/judge.json" "$tmp/answers.json"
+  fi
+  "$dir/verify-rules" results "$tmp/plan.json" "$tmp/record.json" - >/dev/null 2>&1 || { cause=run; return; }
+  rc=0
+  withhold "$tmp/record.json" || rc=$?
+  case $rc in
+    0) ;;
+    3) cause=text; return ;;
+    *) broken text-check "$tmp/text-check.err" ;;
+  esac
+  if hit "$tmp/answers.json"; then cause=text; return; fi
+  rules results "$tmp/plan.json" "$tmp/record.json" "$tmp/answers.json" >"$tmp/results.json"
+}
+
+# comments: the PR's comments, in $tmp/comments.json. Not with gh, which rewrites control characters and
+# their escapes in what it prints: an older report has to go back as it is.
+comments() {
+  local page=1 code
+  : >"$tmp/pages"
+  while :; do
+    # The token goes in on stdin: a command line can be read by others.
+    code=$(printf 'header = "Authorization: Bearer %s"\n' "$GH_TOKEN" |
+      curl -q -sS --max-time 30 --config - -H 'Accept: application/vnd.github+json' -o "$tmp/page" -w '%{http_code}' \
+        "https://api.github.com/repos/$repo/issues/$pr/comments?per_page=100&page=$page" 2>"$tmp/err") ||
+      die "can't read the comments of PR #$pr: $(head -n 1 "$tmp/err")"
+    [[ $code == 200 ]] || die "can't read the comments of PR #$pr: HTTP $code"
+    jq -e 'type == "array"' "$tmp/page" >/dev/null 2>&1 || die "the comments of PR #$pr are not a list"
+    cat "$tmp/page" >>"$tmp/pages"
+    (( $(jq length "$tmp/page") == 100 )) || break
+    (( ++page <= 30 )) || die "PR #$pr has more than 3,000 comments"
+  done
+  jq -s 'add' "$tmp/pages" >"$tmp/comments.json"
+}
+# folded: a report closed up under a summary that names its commit. Its first line stays first.
+folded='def folded($commit): split("\n") as $l
+  | $l[0] + "\n<details>\n<summary>Earlier report, for commit `\($commit[:7])`</summary>\n\n" + ($l[1:] | join("\n")) + "\n\n</details>";'
+
+# --- The PR, and what it has already.
+gh api "repos/$repo/pulls/$pr" >"$tmp/pr.json" 2>"$tmp/err" || die "can't read PR #$pr: $(head -n 1 "$tmp/err")"
+jq -e '(.head.sha | type) == "string"' "$tmp/pr.json" >/dev/null 2>&1 || die "PR #$pr has an unexpected shape"
+# A report is late when the PR's head is another commit: mostly a push came while the verifier ran. It is
+# still posted, folded: a failure that was seen must not be got rid of by pushing before the report.
+late=$(jq -r --arg new "$new" '.head.sha != $new' "$tmp/pr.json")
+reports "$repo" "$new" "$pr" "$tmp/reports.json"
+finished=$(jq -c 'map(select(.status == "done")) | .[0] // empty' "$tmp/reports.json")
+if [[ -n $finished ]] && ! jq -e --arg plan "$plan_sha" '.plan == $plan' <<<"$finished" >/dev/null; then
+  say "PR #$pr has a finished report on ${new:0:7}, so nothing is posted"
+  exit 0
+fi
+
+verdict
+results_sha=''
+[[ -n $cause ]] || results_sha=$(sha "$tmp/results.json")
+
+# --- The failures that earlier reports named. They must not be lost.
+# own is the id of this report's comment, when the PR has it already.
+own=''
+if [[ -n $finished ]]; then
+  # The check of this very plan is there: this job ran before. The check stands, and a comment with other
+  # results than its check would mislead.
+  jq -e --arg results "$results_sha" '.results == $results' <<<"$finished" >/dev/null ||
+    die "the finished report on ${new:0:7} has other results than this run, so nothing is posted and its check stands"
+  comments
+  line="<!-- agent-verify $new $plan_sha -->"
+  own=$(jq -r --argjson app "$APP_ID" --arg line "$line" \
+    '[.[] | select(.performed_via_github_app.id == $app and (.body // "" | split("\n")[0] // "" | rtrimstr("\r")) == $line) | .id] | max // empty' "$tmp/comments.json")
+  [[ -z $own ]] || say "PR #$pr has the report on ${new:0:7} already, so no second one is posted"
+  # The newest check is now this run's own, so its numbers are taken, not looked up again.
+  earlier=$(jq -r '.earlier | "\(.contradicted) \(.look)"' <<<"$finished")
+else
+  rc=0
+  "$gate/checks" last --all --app-id "$APP_ID" "$repo" "$pr" "$CHECK_NAME" "$new" >"$tmp/last.json" || rc=$?
+  case $rc in
+    0) earlier=$(jq -r '.state | "\(.earlier.contradicted + .counts.contradicted) \(.earlier.look + .counts.edge_look)"' "$tmp/last.json") ;;
+    3) earlier='0 0' ;;
+    *) die "can't read the PR's earlier reports, so nothing is posted" ;;
+  esac
+fi
+[[ $earlier =~ ^[0-9]+\ [0-9]+$ ]] || die "an earlier report's counts can't be read, so nothing is posted"
+read -r contradicted look <<<"$earlier"
+# verify-rules takes up to 999.
+(( contradicted <= 999 )) || contradicted=999
+(( look <= 999 )) || look=999
+
+# --- The check, before the comment.
+if [[ -z $finished ]]; then
+  if [[ -z $cause ]]; then
+    jq -c .counts "$tmp/results.json" >"$tmp/counts.json"
+    title=$(rules line "$tmp/counts.json")
+    status='done'
+  else
+    echo '{"claims": 0, "confirmed": 0, "contradicted": 0, "unchecked": 0, "edge_held": 0, "edge_look": 0, "edge_unchecked": 0}' >"$tmp/counts.json"
+    title='Not verified'
+    status=failed
+  fi
+  jq -cnj --argjson pr "$pr" --arg old "$old" --arg new "$new" --arg plan "$plan_sha" --arg results "$results_sha" --arg status "$status" \
+    --slurpfile counts "$tmp/counts.json" --argjson c "$contradicted" --argjson l "$look" \
+    '{v: 1, pr: $pr, old: $old, new: $new, plan: $plan, results: $results, status: $status, counts: $counts[0], earlier: {contradicted: $c, look: $l}}' >"$tmp/state.json"
+  echo "The report is the PR's comment for this commit." >"$tmp/summary.md"
+  "$gate/checks" write "$repo" "$new" "$CHECK_NAME" neutral "$title" "$tmp/summary.md" "$tmp/state.json" || die "can't write the check"
+  comments
+fi
+
+# --- The comment. A run that comes back to it goes on to fold what a first run may have left open.
+if [[ -z $own ]]; then
+  if [[ -z $cause ]]; then
+    rules report "$tmp/results.json" "$tmp/plan.json" "$tmp/record.json" --earlier "$contradicted" "$look" >"$tmp/report.md"
+  else
+    rules report --cause "$cause" "$pr" "$new" --earlier "$contradicted" "$look" >"$tmp/report.md"
+  fi
+  jq -n --rawfile report "$tmp/report.md" --arg new "$new" --argjson late "$late" \
+    "$folded"'{body: ($report | rtrimstr("\n") | if $late then folded($new) else . end)}' >"$tmp/comment.json"
+  gh api -X POST "repos/$repo/issues/$pr/comments" --input "$tmp/comment.json" >"$tmp/out" 2>"$tmp/err" ||
+    die "can't post the report on PR #$pr: $(head -n 1 "$tmp/err")"
+  say "posted the report on PR #$pr for ${new:0:7}${cause:+, which was not verified ($cause)}"
+fi
+
+# --- The older reports, folded away once. A late report is older than what may be there.
+[[ $late == false ]] || exit 0
+# Each line is an older report of the app that is not folded yet, as the body to send. A run that comes back
+# may find later reports, and those stay open. A report posted just now is newer than every one listed.
+jq -c --argjson app "$APP_ID" --argjson own "${own:-null}" "$folded"'
+  .[] | select(.performed_via_github_app.id == $app and (.body | type) == "string")
+  | select($own == null or .id < $own)
+  | (.body | split("\n")) as $l
+  | ($l[0] // "" | capture("^<!-- agent-verify (?<commit>[0-9a-f]{40})( [0-9a-f]{64})? -->\r?$")) as $m
+  | select(($l[1] // "" | startswith("<details>")) and ($l[2] // "" | startswith("<summary>Earlier report, for commit ")) | not)
+  | {id, body: (.body | folded($m.commit))}' "$tmp/comments.json" >"$tmp/older.jsonl" 2>/dev/null || die "can't read the older reports"
+# Each one is tried: a comment that GitHub always refuses must not keep the others open.
+unfolded=0
+while IFS= read -r older; do
+  id=$(jq -r '.id | select(type == "number")' <<<"$older")
+  [[ $id =~ ^[0-9]+$ ]] || die "an older report has no id"
+  jq -c '{body}' <<<"$older" >"$tmp/older.json"
+  if ! gh api -X PATCH "repos/$repo/issues/comments/$id" --input "$tmp/older.json" >"$tmp/out" 2>"$tmp/err"; then
+    printf "verify-post: can't fold an older report on PR #%s: %s\n" "$pr" "$(head -n 1 "$tmp/err")" >&2
+    unfolded=$((unfolded + 1))
+  fi
+done <"$tmp/older.jsonl"
+(( unfolded == 0 )) || die "$unfolded of the older reports on PR #$pr stay open"

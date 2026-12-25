@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Decide whether the verifier runs, and on which PR.
+#
+#   verify-pick <owner/repo> --sha <commit>
+#       For the commit a run of the review or the gate was about. It takes a PR of that commit that is
+#       open, goes into dev, has that head in the repo itself, is labelled awaiting-owner, changes a file
+#       that is not Markdown and has no report on the commit. Of several, the one with the lowest number.
+#   verify-pick <owner/repo> --pr <number>
+#       For a start by hand, also of a merged PR. It refuses a PR from a fork, one that doesn't go into
+#       dev and a head with a finished report.
+#
+# Writes go (true or false), pr and head to $GITHUB_OUTPUT, pr and head empty when go is false, and says
+# why on stdout. Exit 0, or 2 for an error, with nothing written.
+# Env: GH_TOKEN, which only reads; GITHUB_OUTPUT.
+
+set -Eeuo pipefail
+
+die() { printf 'verify-pick: %s\n' "$*" >&2; exit 2; }
+# Anything set -e catches that I didn't plan for is an error too, not a bare jq or gh status.
+trap 'die "unexpected failure near line $LINENO"' ERR
+
+dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+. "$dir/reports.sh"
+usage="usage: verify-pick <owner/repo> --sha <commit> | verify-pick <owner/repo> --pr <number>"
+(( $# == 3 )) || die "$usage"
+repo=$1 how=$2 what=$3
+[[ $repo =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "the repo must look like owner/name"
+case $how in
+  --sha) [[ $what =~ ^[0-9a-f]{40}$ ]] || die "--sha takes a commit's full id" ;;
+  --pr) [[ $what =~ ^[1-9][0-9]{0,8}$ ]] || die "the PR must be a number" ;;
+  *) die "$usage" ;;
+esac
+command -v jq >/dev/null || die "jq is not installed"
+command -v gh >/dev/null || die "gh is not installed"
+[[ -n ${GITHUB_OUTPUT:-} ]] || die "GITHUB_OUTPUT is not set"
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+# api <out file> <what> <gh api args>: a failed call ends the run.
+api() {
+  local out=$1 doing=$2; shift 2
+  gh api "$@" >"$out" 2>"$tmp/err" || die "can't $doing: $(head -n 1 "$tmp/err")"
+}
+# answer <true|false> <pr> <head> <why>
+answer() {
+  printf 'go=%s\npr=%s\nhead=%s\n' "$1" "$2" "$3" >>"$GITHUB_OUTPUT"
+  printf 'verify-pick: %s\n' "$4"
+  exit 0
+}
+no() { answer false '' '' "$1"; }
+
+if [[ $how == --pr ]]; then
+  api "$tmp/pr.json" "read PR #$what" "repos/$repo/pulls/$what"
+  head=$(jq -r '.head.sha | select(type == "string" and test("^[0-9a-f]{40}$"))' "$tmp/pr.json")
+  [[ -n $head ]] || die "GitHub names no head commit for PR #$what"
+  jq -e --arg repo "$repo" '.head.repo.full_name == $repo' "$tmp/pr.json" >/dev/null || no "PR #$what comes from a fork, which is never run"
+  jq -e '.base.ref == "dev"' "$tmp/pr.json" >/dev/null || no "PR #$what does not go into dev"
+  reports "$repo" "$head" "$what" "$tmp/reports.json"
+  jq -e 'all(.[]; .status != "done")' "$tmp/reports.json" >/dev/null || no "PR #$what has a finished report on ${head:0:7}"
+  answer true "$what" "$head" "PR #$what at ${head:0:7}, started by hand"
+fi
+
+api "$tmp/pages" "list the PRs of ${what:0:7}" --paginate "repos/$repo/commits/$what/pulls?per_page=100"
+jq -s -c 'add // [] | sort_by(.number) | .[]' "$tmp/pages" >"$tmp/pulls.jsonl" 2>/dev/null || die "the PRs of ${what:0:7} are not a list"
+while IFS= read -r pull; do
+  n=$(jq -r '.number | select(type == "number" and . > 0 and . == floor)' <<<"$pull")
+  [[ -n $n ]] || die "a PR of ${what:0:7} has no number"
+  skip=$(jq -r --arg repo "$repo" --arg sha "$what" '
+    if .state != "open" then "it is not open"
+    elif .base.ref != "dev" then "it does not go into dev"
+    elif .head.sha != $sha then "its head is another commit"
+    elif .head.repo.full_name != $repo then "it comes from a fork"
+    elif any(.labels[]; .name == "awaiting-owner") | not then "it is not labelled awaiting-owner"
+    else "" end' <<<"$pull")
+  if [[ -z $skip ]]; then
+    api "$tmp/files" "list the files of PR #$n" --paginate "repos/$repo/pulls/$n/files?per_page=100"
+    rc=0
+    jq -s -e 'add // [] | any(.[]; (.filename, .previous_filename // empty) | endswith(".md") | not)' "$tmp/files" >/dev/null 2>&1 || rc=$?
+    (( rc <= 1 )) || die "the files of PR #$n are not a list"
+    (( rc == 0 )) || skip="it changes Markdown only"
+  fi
+  if [[ -z $skip ]]; then
+    reports "$repo" "$what" "$n" "$tmp/reports.json"
+    jq -e '. == []' "$tmp/reports.json" >/dev/null || skip="it has a report on this commit"
+  fi
+  [[ -n $skip ]] || answer true "$n" "$what" "PR #$n at ${what:0:7} waits for the owner"
+  printf 'verify-pick: not PR #%s: %s\n' "$n" "$skip"
+done <"$tmp/pulls.jsonl"
+no "no PR of ${what:0:7} waits for a report"
