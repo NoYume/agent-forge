@@ -50,8 +50,7 @@ pr() { add prs.json "{\"number\": $1, \"state\": \"$2\", \"headRefOid\": \"$(pri
 # comment <pr> <id> <first line> <days old> [app id]
 comment() {
   add "comments-$1.json" "$(jq -nc --argjson id "$2" --arg line "$3" --arg day "$(ago "$4")" --arg app "${5:-$APP}" \
-    '{id: $id, node_id: "IC_\($id)", body: ($line + "\n**Verifier: 9 of 9 claims confirmed.**"),
-      created_at: ($day + "T12:00:00Z"), updated_at: ($day + "T12:00:00Z"),
+    '{id: $id, node_id: "IC_\($id)", body: ($line + "\n**Verifier: 9 of 9 claims confirmed.**"), created_at: ($day + "T12:00:00Z"),
       user: {login: "code-review-penguin[bot]"}, performed_via_github_app: (if $app == "none" then null else {id: ($app | tonumber)} end),
       reactions: {"+1": 0, "-1": 0}}')"
 }
@@ -86,16 +85,10 @@ react() {
   jq -c --argjson id "$2" --arg c "$4" 'map(if .id == $id then .reactions[$c] += 1 else . end)' "$d/comments-$1.json" >"$d/new" &&
     mv "$d/new" "$d/comments-$1.json"
 }
-# touched <pr> <comment id>: GitHub gives the comment a later updated_at.
-touched() {
-  jq -c --argjson id "$2" 'map(if .id == $id then .updated_at = .created_at[:10] + "T13:00:00Z" else . end)' "$d/comments-$1.json" >"$d/new" &&
-    mv "$d/new" "$d/comments-$1.json"
-}
 # edit <pr> <comment id> <login>...: each of them edits the comment, in that order. - is an edit with no editor.
 # With the first edit, GitHub lists the first version too.
 edit() {
-  local pr=$1 id=$2 who; shift 2
-  touched "$pr" "$id"
+  local id=$2 who; shift 2
   [[ -f $d/edits-$id.json ]] || add "edits-$id.json" '"code-review-penguin"'
   for who; do
     if [[ $who == - ]]; then add "edits-$id.json" null; else add "edits-$id.json" "\"$who\""; fi
@@ -754,18 +747,21 @@ run --table "$d/table.md"
 want_rc "a saved mark when a check is gone" 0
 check "it stays" grep -q '^| #15 |.*| report missing |  |$' "$d/table.md"
 
-# --- A report that anybody but the app has edited. The owner may have marked a text the verifier didn't write.
+# --- A comment of the app that anybody else has edited. The owner may have marked a text the verifier didn't write.
 edit_calls() { grep -c 'nodes(ids:' "$d/log" || true; }
-# changed <name>: the table is written, the PR's row says so and counts as wrong, and stderr has a line for it.
-changed() {
+edited_line='verify-tally: PR #15: a comment of the app was edited by somebody else. The row counts as wrong.'
+missing_line='verify-tally: PR #15: a report is missing. If its comment was never posted, run the report job again. If it was deleted or edited, the row counts as wrong.'
+# marks <name>: the table is written, and the PR's row says so and counts as wrong.
+marks() {
   before=$(edit_calls)
   run --table "$d/table.md"
   want_rc "$1" 0
   check "$1: the row says so" grep -q '^| #15 |.*| report changed |  |$' "$d/table.md"
   has "$1: it counts as wrong" "$d/table.md" "Right: 0. Wrong: 1. Not marked yet: 0. That makes 1 of the 20 reports that decide about the second stage."
-  has "$1: stderr says so, and no more" "$d/err" "verify-tally: PR #15: a report was edited by somebody other than the app. Its row counts as wrong, and there is nothing to do."
-  check "$1: in one line" test "$(wc -l <"$d/err" | tr -d ' ')" = 1
 }
+# changed <name>: marks, and stderr has one line for it. both <name>: a report is missing too, and stderr says that as well.
+changed() { marks "$1"; n=$((n + 1)); [[ $(<"$d/err") == "$edited_line" ]] || bad "$1: stderr is $(<"$d/err")"; }
+both() { marks "$1"; n=$((n + 1)); [[ $(<"$d/err") == "$edited_line"$'\n'"$missing_line" ]] || bad "$1: stderr is $(<"$d/err")"; }
 # right <name>: the 👍 stands.
 right() {
   before=$(edit_calls)
@@ -782,13 +778,10 @@ marked15() { setup "$1"; pr 15 MERGED; report 15 150 aaaaa15 7 1 0 0 0 0 0; reac
 
 marked15 unedited
 right "a report nobody edited"
-asked "a report nobody edited" 0
+asked "a report nobody edited" 1
 edit 15 150 code-review-penguin
 right "an edit by the app alone"
 asked "an edit by the app alone" 1
-marked15 minimized; touched 15 150
-right "a report that was hidden, which is no edit"
-asked "a report that was hidden" 1
 
 marked15 refolded; edit 15 150 NoYume code-review-penguin
 changed "an edit by the owner, and the app folded the comment after it"
@@ -807,12 +800,12 @@ changed "an edit with no editor"
 for each in new-name code-review-penguin; do
   marked15 "renamed-$each"
   jq -c 'map(.user.login = "new-name[bot]")' "$d/comments-15.json" >"$d/new" && mv "$d/new" "$d/comments-15.json"
-  touched 15 150; echo "[\"new-name\", \"$each\"]" >"$d/edits-150.json"
+  echo "[\"new-name\", \"$each\"]" >"$d/edits-150.json"
   if [[ $each == new-name ]]; then right "an app with another name"; else changed "somebody with the app's old name"; fi
 done
 
 for many in 100 101; do
-  marked15 "edits$many"; touched 15 150
+  marked15 "edits$many"
   jq -nc --argjson n "$many" '[range($n) | "code-review-penguin"]' >"$d/edits-150.json"
   if [[ $many == 100 ]]; then right "$many edits by the app"; else changed "$many edits by the app, of which GitHub gives 100"; fi
 done
@@ -824,30 +817,126 @@ report 15 151 bbbbb15 7 2 0 0 0 0 0; react 15 151 NoYume +1
 edit 15 150 NoYume
 changed "a changed first report and an untouched last one"
 row "the row is the last report's" "$d/table.md" 15 "| #15 | bbbbb15 | $(ago 7) | 2 | 0 | 0 | - | yes | report changed |  |"
-check_not "only the edited one is asked about" grep -q IC_151 "$d/log"
-edit 15 151 code-review-penguin
-changed "with the last one folded"
-asked "two edited reports" 1
+asked "two reports" 1
 check "both are asked about" grep -q 'nodes(ids: \["IC_150","IC_151"\])' "$d/log"
 
-# The app's report on a run that was not verified, and what others wrote, are no finished reports.
+# So does every other comment of the app: the gate's, the review's, or a report on a run that was not verified.
 marked15 others
-comment 15 151 "<!-- agent-verify $(sha ccccc15) -->" 5; edit 15 151 NoYume
-comment 15 152 "<!-- agent-verify $(sha ddddd15) $PLAN -->" 5 none; edit 15 152 NoYume
-right "edits of other comments"
-asked "edits of other comments" 0
+comment 15 151 "<!-- agent-gate -->" 5; edit 15 151 code-review-penguin code-review-penguin
+comment 15 152 "<!-- agent-verify $(sha ccccc15) -->" 5
+comment 15 153 "<!-- agent-verify $(sha ddddd15) $PLAN -->" 5 none; edit 15 153 NoYume
+comment 15 154 "<!-- agent-verify $(sha ddddd15) $PLAN -->" 5 999; edit 15 154 NoYume
+right "the app's own edits, and what others wrote"
+check "only the app's comments are asked about" grep -q 'nodes(ids: \["IC_150","IC_151","IC_152"\])' "$d/log"
+edit 15 152 NoYume
+changed "an edit of a report on a run that was not verified"
+marked15 gatecomment
+comment 15 151 "<!-- agent-gate -->" 5; edit 15 151 NoYume
+changed "an edit of the gate's comment"
 
-# A failed call, or an answer of another shape, stops the run.
+# GitHub takes 100 ids in one call.
+marked15 manycomments
+jq -c '. + [range(120) | {id: (1000 + .), node_id: "IC_\(1000 + .)", body: "x", created_at: "2000-01-01T00:00:00Z", user: {login: "code-review-penguin[bot]"},
+  performed_via_github_app: {id: 6294574}, reactions: {"+1": 0, "-1": 0}}]' "$d/comments-15.json" >"$d/new" && mv "$d/new" "$d/comments-15.json"
+right "121 comments of the app"
+asked "121 comments of the app" 2
+edit 15 1119 NoYume
+changed "an edit of the last of them"
+cp "$d/table.md" "$d/before.md"
+STUB_FAIL=IC_1119 run --table "$d/table.md"
+want_rc "the second call fails" 1
+check "the second call fails: the file is as it was" cmp -s "$d/table.md" "$d/before.md"
+
+# A PR with no report's comment and no saved row is none of the verifier's.
+setup noreport; pr 15 MERGED
+comment 15 151 "<!-- agent-gate -->" 5; edit 15 151 NoYume
+before=$(edit_calls)
+run
+norow "a PR with no report has no row, whatever was edited" "$d/out" 15
+asked "a PR with no report" 0
+# With a saved row and no comment of the app left there is nothing to ask about.
+table "$(saved 15 aaaaa15 9 1 0 0 - yes '👍' '  ')"
+rm "$d/comments-15.json"
+missing "a saved row and no comment at all"
+asked "a saved row and no comment at all" 0
+
+# --- A first line that was rewritten hides the report from the script, but not the edit.
+# rewrite <pr> <comment id> <first line>: the owner gives the comment another first line.
+rewrite() {
+  jq -c --argjson id "$2" --arg line "$3" 'map(if .id == $id then .body |= ([$line] + (split("\n") | .[1:]) | join("\n")) else . end)' "$d/comments-$1.json" >"$d/new" &&
+    mv "$d/new" "$d/comments-$1.json"
+  edit "$1" "$2" NoYume
+}
+other=$(printf '%064d' 8)
+# hides <name> <first line>: the first of two reports, which had a 👎 and in which nothing failed, gets that line.
+hides() {
+  setup "$1"; pr 15 MERGED
+  report 15 150 aaaaa15 9 1 0 0 0 0 0; react 15 150 NoYume -1
+  report 15 151 bbbbb15 7 2 0 0 0 0 0; react 15 151 NoYume +1
+  run --table "$d/table.md"
+  check "$1: the 👎 is saved" grep -q '^| #15 |.*| 👎 |  |$' "$d/table.md"
+  rewrite 15 150 "$2"
+  changed "$1, with a saved 👎"
+  row "$1: the last report's row" "$d/table.md" 15 "| #15 | bbbbb15 | $(ago 7) | 2 | 0 | 0 | - | yes | report changed |  |"
+  table
+  changed "$1, with no saved row"
+}
+hides "a first line that says nothing" "All good."
+hides "a first line of a run that was not verified" "<!-- agent-verify $(sha aaaaa15) -->"
+hides "a first line with another plan" "<!-- agent-verify $(sha aaaaa15) $other -->"
+hides "a first line with another commit" "<!-- agent-verify $(sha ccccc15) $PLAN -->"
+hides "the first line of the other report" "<!-- agent-verify $(sha bbbbb15) $PLAN -->"
+# The PR's only report. Its check is still there, so the row is made from that and says that no comment shows it.
+for each in "nothing" "another plan" "another commit"; do
+  case $each in
+    nothing) line="All good." ;;
+    'another plan') line="<!-- agent-verify $(sha aaaaa15) $other -->" ;;
+    *) line="<!-- agent-verify $(sha ccccc15) $PLAN -->" ;;
+  esac
+  marked15 "only ${each}"
+  table "$(saved 15 aaaaa15 7 1 0 0 - yes '👍' '  ')"
+  rewrite 15 150 "$line"
+  both "the only report, with a saved row [$each]"
+  row "the only report [$each]: its row stays" "$d/table.md" 15 "| #15 | aaaaa15 | $(ago 7) | 1 | 0 | 0 | - | yes | report changed |  |"
+  [[ $each != nothing ]] || continue   # with no saved row, nothing on this PR says that it had a report
+  table
+  both "the only report, with no saved row [$each]"
+  row "the only report [$each]: the row is made from its check" "$d/table.md" 15 "| #15 | aaaaa15 | $(ago 7) | 1 | 0 | 0 | - | yes | report changed |  |"
+done
+# The last report of two, whose check is the newest.
+setup lastplan; pr 15 MERGED
+report 15 150 aaaaa15 9 1 0 0 0 0 0; react 15 150 NoYume +1
+report 15 151 bbbbb15 7 0 1 0 0 0 0
+rewrite 15 151 "<!-- agent-verify $(sha bbbbb15) $other -->"
+both "the last report with another plan"
+row "its row is made from its check" "$d/table.md" 15 "| #15 | bbbbb15 | $(ago 7) | 0 | 1 | 0 | - | yes | report changed |  |"
+# Only the comment of a failed run is left beside it, and no check tells of the hidden one.
+setup onlyfailedleft; pr 15 MERGED
+report 15 150 aaaaa15 7 1 0 0 0 0 0
+chk ccccc15 151 15 5 0 0 0 0 0 0 '.state.status = "failed"'
+comment 15 151 "<!-- agent-verify $(sha ccccc15) -->" 5
+rewrite 15 150 "All good."
+changed "a hidden report and a failed run"
+row "that row is all ?" "$d/table.md" 15 "| #15 | 0000000 | $(ago 5) | ? | ? | ? | ? | ? | report changed |  |"
+changed "a hidden report and a failed run, on the next run"
+# A report that nobody touched still needs its check.
+setup untouched; pr 15 MERGED
+report 15 150 aaaaa15 9 1 0 0 0 0 0; edit 15 150 NoYume
+verified 15 151 bbbbb15 5
+run
+want_rc "a young report with no check beside a changed one" 1
+check "it is the one that nobody touched" grep -q 'PR #15: its report on bbbbb15 has no check' "$d/err"
+
+# --- A failed call, or an answer of another shape, stops the run.
 setup editsfail; pr 15 MERGED; pr 16 MERGED
 report 15 150 aaaaa15 7 1 0 0 0 0 0; react 15 150 NoYume +1
 report 16 160 aaaaa16 7 1 0 0 0 0 0
 table "$(saved 15 aaaaa15 7 1 0 0 - yes '👍' '  ')"
 cp "$d/table.md" "$d/before.md"
-edit 15 150 code-review-penguin
 # stops <name>: exit 1, the PR's number on stderr, and the file as it was.
 stops() {
   want_rc "$1" 1
-  check "$1: it names the PR" grep -q '^verify-tally: .*edits of the reports on PR #15' "$d/err"
+  check "$1: it names the PR" grep -q '^verify-tally: .*edits of the comments on PR #1[56]' "$d/err"
   check "$1: the file is as it was" cmp -s "$d/table.md" "$d/before.md"
 }
 STUB_FAIL='nodes(ids:' run --table "$d/table.md"
@@ -867,15 +956,13 @@ for answer in '' '{}' '{"data": null}' '{"data": {"nodes": null}}' '{"data": {"n
 done
 STUB_EDITS="{\"data\": {\"nodes\": [{\"author\": {\"login\": \"a\"}, \"userContentEdits\": {$one}}]}}" run --table "$d/table.md"
 want_rc "the shape those miss" 0
-for field in node_id updated_at; do
-  setup "no-$field"; pr 15 MERGED; report 15 150 aaaaa15 7 1 0 0 0 0 0
-  jq -c --arg f "$field" 'map(del(.[$f]))' "$d/comments-15.json" >"$d/new" && mv "$d/new" "$d/comments-15.json"
-  run
-  want_rc "a report with no $field" 1
-  check "a report with no $field: it says what" grep -q 'the comments of PR #15 are not in the shape' "$d/err"
-done
+marked15 nonode
+jq -c 'map(del(.node_id))' "$d/comments-15.json" >"$d/new" && mv "$d/new" "$d/comments-15.json"
+run
+want_rc "a comment with no node_id" 1
+check "a comment with no node_id: it says what" grep -q 'the comments of PR #15 are not in the shape' "$d/err"
 
-# A saved "report changed" stays, whatever becomes of the comment. Here nothing else would tell of it.
+# --- "report changed" stays from then on, whatever becomes of the comments. Here nothing else would tell of it.
 setup changedgone; pr 15 MERGED
 report 15 150 aaaaa15 9 1 0 0 0 0 0
 report 15 151 bbbbb15 7 2 0 0 0 0 0; react 15 151 NoYume +1
@@ -893,26 +980,29 @@ table
 changed "a changed last report before its comment is deleted"
 line=$(grep '^| #15 ' "$d/table.md")
 gone 15 150
-changed "the changed last report's comment is deleted"
+both "the changed last report's comment is deleted"
 row "the last one's row stays as it was" "$d/table.md" 15 "$line"
 report 15 151 bbbbb15 2 1 0 0 0 0 0; react 15 151 NoYume +1
-changed "a new report after it"
+both "a new report after it"
 row "that row stays too" "$d/table.md" 15 "$line"
 verified 15 152 aaaaa15 1; react 15 152 NoYume +1
 changed "the last report is posted again"
 
-# A missing report wins, because its line says what to do. The changed one is still told of after it.
+# It wins over a missing report, which stderr still names. A is changed, B has no comment.
 setup changedmissing; pr 15 MERGED
 report 15 150 aaaaa15 9 1 0 0 0 0 0; edit 15 150 NoYume
 chk bbbbb15 151 15 7 2 0 0 0 0 0
 table
-missing "a changed report and a missing one"
-table "$(saved 15 aaaaa15 9 1 0 0 - yes 'report changed' '  ')"
-missing "a missing report after a saved changed one"
+both "a changed report and a missing one"
+table "$(saved 15 aaaaa15 9 1 0 0 - yes 'report missing' '  ')"
+both "a changed report after a saved missing one"
+gone 15 150
+both "the changed one is deleted"
 verified 15 151 bbbbb15 7; react 15 151 NoYume +1
-changed "the missing one is back"
+marks "the missing one is posted and has a 👍"
+marks "and on the next run"
 
-# Saved rows that aren't read again, and the cell the owner fills.
+# Saved rows that aren't read again.
 setup changedkept; pr 41 MERGED; pr 42 MERGED
 kept=$(saved 40 eeeee40 200 5 0 0 - yes 'report changed' ' #44 ')
 table "$kept"
@@ -920,7 +1010,8 @@ run --table "$d/table.md" --limit 2
 want_rc "a saved changed row outside the limit" 0
 has "a saved changed row outside the limit stays" "$d/table.md" "$kept"
 check "a saved changed row outside the limit counts as wrong" grep -q '^Right: 0\. Wrong: 1\. ' "$d/table.md"
-check "a saved changed row outside the limit is said" grep -q '^verify-tally: PR #40: a report was edited' "$d/err"
+has "a saved changed row outside the limit is said" "$d/err" "${edited_line/15/40}"
+check_not "and not called missing" grep -q 'a report is missing' "$d/err"
 
 # --- Nothing is written, and the arguments.
 cat "$tmp"/*/log >"$tmp/calls"
