@@ -1,0 +1,5 @@
+Followed REVIEW.md from the default branch at 4a7c19e2b05d.
+
+I read `count.sh` and the README change. `total` rejects a file it cannot read, counts a last line that has no newline, and reads each count as base 10. `report_total` prints the two messages the description names.
+
+No findings.

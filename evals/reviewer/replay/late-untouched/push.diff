@@ -1,0 +1,9 @@
+diff --git a/README.md b/README.md
+--- a/README.md
++++ b/README.md
+@@ -3,3 +3,5 @@
+ Small shell helpers.
+ 
+ - `count.sh <file>` adds up the counts in a file.
++
++Run it with bash 3.2 or later.

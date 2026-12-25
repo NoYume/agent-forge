@@ -1,0 +1,12 @@
+diff --git a/count.sh b/count.sh
+--- a/count.sh
++++ b/count.sh
+@@ -5,7 +5,7 @@
+ total() {
+   [ -f "$1" ] && [ -r "$1" ] || { echo "count.sh: can't read $1" >&2; return 1; }
+   local n='' sum=0
+-  while read -r n; do
++  while read -r n || [ -n "$n" ]; do
+     sum=$((sum + 10#${n:-0}))
+   done <"$1"
+   echo "$sum"
