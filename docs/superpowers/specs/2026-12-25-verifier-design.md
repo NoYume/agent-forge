@@ -81,7 +81,7 @@ The environments that hold the two keys accept only `main`, so a copy of the wor
 
 **One report per commit.** Runs for the same commit wait for each other, and the pick job looks for a report only after that wait. So when the review and the gate both end, the second run finds the first one's report and stops. A start by hand names a PR and no commit, so it can overlap with an automatic one. For that case the report jobs of one PR also take turns, and the second finds the first one's report and posts nothing. A report on a commit that is no longer the PR's head isn't posted.
 
-A commit with a finished report never gets another, however the workflow is started. Otherwise an agent could start it again until the result looks better. Only a run that ended as "not verified" can be repeated, and the repeat posts a comment of its own. The app changes an older comment only to fold it away, so a reaction always belongs to the text that Daniel read.
+A commit with a finished report never gets another, however the workflow is started. Otherwise an agent could start it again until the result looks better. A push still brings a new report, so an agent could push a small commit to get one. The report and the sign-off line therefore also say what earlier reports on the PR found: how many claims were contradicted and how many edge cases were worth a look. Only a run that ended as "not verified" can be repeated, and the repeat posts a comment of its own. The app changes an older comment only to fold it away, so a reaction always belongs to the text that Daniel read.
 
 **Files between the jobs.** The jobs hand each other files through the run's artifact store. I assume that code which broke out of its container could replace any file there. So the plan job also passes on the plan's fingerprint, a SHA-256 hash, as a job output, which a later job can't change. The run, judge and report jobs compare the plan with it. The judge job passes on the fingerprints of its answers and of the record it read, and the report job compares those. When one differs, the PR is reported as not verified.
 
@@ -91,7 +91,7 @@ A commit with a finished report never gets another, however the workflow is star
 
 The old commit is worked out from the base commit that GitHub keeps with the PR. Comparing with `dev` as it is now would fail for some merged PRs, whose head is already part of it. On eight merged PRs (9, 31, 65, 77, 86, 88, 91 and 92) the kept commit gave as many changed files as the PR's page. `dev` as it is now gave none for 9, 31 and 92.
 
-A release PR from `dev` to `main` waits for Daniel too, and gets no report. Its changes came in through PRs that had their own.
+A release PR from `dev` to `main` waits for Daniel too, and gets no report. Its changes came in through PRs of their own. Some of those had no report either, because they merged without waiting for him or changed only Markdown.
 
 ### Claims come first
 
@@ -126,13 +126,14 @@ A script works out each claim's result from the exit statuses. Here "holds" is 4
 | new | any | fails | contradicted |
 | new | any | absent | could not check: the probe didn't find what the claim is about |
 | kept | holds | holds | confirmed |
-| kept | holds | fails or absent | contradicted |
+| kept | holds | fails | contradicted |
+| kept | holds | absent | could not check: the probe found it in the old code only, so it may have moved or gone |
 | kept | fails or absent | any | could not check: it did not hold before either |
 | edge | any | holds | held |
 | edge | any | fails | worth a look |
 | edge | any | absent | could not check: the probe didn't find what the claim is about |
 
-"Any" means that the script doesn't look at that run. A probe that looks for the PR's new script in the wrong folder ends as "absent" on the new code, so it can't accuse a change that works. Everything else is "could not check": any other status, a timeout, two runs that differ, or a missing record.
+"Any" means that the script doesn't look at that run. "Absent" on the new code never counts as a failure, because a probe that looks in the wrong folder would then accuse a change that works. Everything else is "could not check": any other status, a timeout, two runs that differ, or a missing record.
 
 Then the judge reads each probe and its output. It lowers "confirmed" or "held" to "could not check" when the probe doesn't test the claim, when the old code failed for a reason that has nothing to do with the claim, when the probe only looks for text in a changed file, or when it loads the PR's code into its own shell.
 
@@ -166,9 +167,9 @@ Daniel signs off with `/signoff-agent-pr`, which reads no comments, so he could 
 | nothing, because the report isn't there yet, the PR changes only Markdown, or the report job itself failed | Verifier: no report for this commit |
 | an answer it can't read | Verifier: the report could not be read |
 
-A count of zero is left out, except the number confirmed. An edge case that could not be checked is counted as such. None of these stops him from signing. A repo has the verifier when `verify.yml` is on its default branch. In a repo without it the line is left out.
+When an earlier report on the PR held a failure, the line ends with it: "; earlier: 1 contradicted, 1 worth a look". A count of zero is left out, except the number confirmed. An edge case that could not be checked is counted as such. None of these stops him from signing. A repo has the verifier when `verify.yml` is on its default branch. In a repo without it the line is left out.
 
-The line comes from the check that the report job posts on the commit. Only the app can write that check, and the command finds it by the app's id, as it does the gate's verdict. The check holds the PR's number, the commit and each count, with the three for edge cases on their own. The command builds the line from those numbers, so no text from the PR or a model reaches the prompt. The check is always neutral, which GitHub shows in grey: never red, because a report blocks nothing, and never green, because green would look like a pass.
+The line comes from the check that the report job posts on the commit. Only the app can write that check, and the command finds it by the app's id, as it does the gate's verdict. The check holds the PR's number, the commit and each count, with the three for edge cases on their own. It also holds the failures of the PR's earlier reports, which the report job takes from the app's earlier checks. The command builds the line from those numbers, so no text from the PR or a model reaches the prompt. The check is always neutral, which GitHub shows in grey: never red, because a report blocks nothing, and never green, because green would look like a pass.
 
 The report job runs even when a job before it failed or ran out of time. The comment then says that the PR was not verified and why, and the check says it too, so the sign-off shows it. A push doesn't change an older report. It names its commit, and the push shows below it on the PR's page.
 
@@ -194,9 +195,9 @@ The last two keep out a verifier that is never wrong because it checks nothing. 
 
 ## The record
 
-The unit is a PR. A script lists each reported PR in `evals/verifier/README.md`, with the counts of its last report and Daniel's reactions to all of its reports. A last column names a later PR that fixed something the verifier had confirmed. The agent that makes such a fix fills it in, because no script can tell.
+The unit is a PR. A script lists each reported PR in `evals/verifier/README.md`, with the counts of its last report and Daniel's reactions to all of its reports. A last column names a later PR that fixed something the verifier had confirmed. The agent that makes such a fix fills it in, because no script can tell. The script reads everything else again from GitHub each time, so a row that was dropped or changed comes back. `evals/verifier/` is a protected path, so a PR that changes the record waits for Daniel. The record is updated every ten reports, which keeps that to a few sign-offs.
 
-A PR counts as wrong when Daniel reacted with 👎 to any of its reports or when that last column is filled, whether or not he reacted. So a wrong report still counts after a push brought a better one. A PR with no reaction and an empty last column doesn't count towards the 20. The reaction is Daniel's alone. Agents use the same GitHub account, so the script can't tell their reactions from his. `global/AGENTS.md` therefore gets a sentence that says whose it is, and the git guard refuses an agent's command that adds or removes a reaction.
+A PR counts as wrong when Daniel reacted with 👎 to any of its reports or when that last column is filled, whether or not he reacted. So a wrong report still counts after a push brought a better one. A PR with no reaction and an empty last column doesn't count towards the 20. Neither does one whose reports confirmed and contradicted nothing, because it shows nothing about the verifier. The reaction is Daniel's alone. Agents use the same GitHub account, so the script can't tell their reactions from his. `global/AGENTS.md` therefore gets a sentence that says whose it is, and the git guard refuses an agent's command that adds or removes a reaction.
 
 After 20 reports he decides about the second stage. If none of the 20 is wrong, the true error rate can still be as high as about 14% (at 95% confidence), so 20 is enough to find a bad verifier and too few to prove a good one.
 
