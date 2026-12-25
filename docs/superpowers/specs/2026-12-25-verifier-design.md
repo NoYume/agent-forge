@@ -71,7 +71,7 @@ A workflow of its own, `verify.yml`, starts when a run of the review or of the r
 
 | Job | Holds | Does |
 | --- | --- | --- |
-| pick | a token that can read | Finds the PR for the commit that run was about. It stops unless the PR is open, goes into `dev`, has the label `awaiting-owner`, changes something other than Markdown and has no report for this commit yet. A start by hand skips these conditions and also takes a merged PR. A PR from a fork is never run, however the workflow starts. |
+| pick | a token that can read | Finds the PR for the commit that run was about. It stops unless the PR is open, goes into `dev`, has the label `awaiting-owner`, changes something other than Markdown and has no report for this commit yet. A start by hand also takes a PR that isn't waiting or is merged, and stops only when the commit has a finished report. A PR from a fork is never run, however the workflow starts. |
 | plan | the model token | Two model calls write the claims and the probes. |
 | run | nothing | Gets both versions of the code and the probes from the plan job. Runs each probe on both and records what happened. |
 | judge | the model token | A model call with no tools reads the record. It can only lower a result, or doubt a failure. |
@@ -79,7 +79,9 @@ A workflow of its own, `verify.yml`, starts when a run of the review or of the r
 
 The environments that hold the two keys accept only `main`, so a copy of the workflow started from another branch gets neither.
 
-**One report per commit.** Runs for the same commit wait for each other, and the pick job looks for a report only after that wait. So when the review and the gate both end, the second run finds the first one's report and stops. A start by hand names a PR and no commit, so it can overlap with an automatic one. For that case the report jobs of one PR also take turns, and the second updates the comment that the first posted for the commit. A report on a commit that is no longer the PR's head isn't posted.
+**One report per commit.** Runs for the same commit wait for each other, and the pick job looks for a report only after that wait. So when the review and the gate both end, the second run finds the first one's report and stops. A start by hand names a PR and no commit, so it can overlap with an automatic one. For that case the report jobs of one PR also take turns, and the second finds the first one's report and posts nothing. A report on a commit that is no longer the PR's head isn't posted.
+
+A commit with a finished report never gets another, however the workflow is started. Otherwise an agent could start it again until the result looks better. Only a run that ended as "not verified" can be repeated, and the repeat posts a comment of its own. The app changes an older comment only to fold it away, so a reaction always belongs to the text that Daniel read.
 
 **Files between the jobs.** The jobs hand each other files through the run's artifact store. I assume that code which broke out of its container could replace any file there. So the plan job also passes on the plan's fingerprint, a SHA-256 hash, as a job output, which a later job can't change. The run, judge and report jobs compare the plan with it. The judge job passes on the fingerprints of its answers and of the record it read, and the report job compares those. When one differs, the PR is reported as not verified.
 
@@ -105,7 +107,7 @@ A claim that needs GitHub, macOS, a real model or hardware gets no probe. The re
 
 ### Probes
 
-A probe is a short shell script. It exits with status 40 when the claim holds and 41 when it saw that the claim doesn't hold. When the claimed thing isn't there at all, such as a script the PR adds, the claim doesn't hold. Any other status means that it could not tell. A shell script that stops early ends with whatever status the last command left, mostly 0 or 1, so neither of those is a verdict. Otherwise a probe that loads a changed file which ends in `exit 0` would confirm a claim it never tested.
+A probe is a short shell script. It exits with status 40 when the claim holds, 41 when it saw that the claim doesn't hold, and 42 when it can't find what the claim is about, such as a script that the PR adds. Any other status means that it could not tell. A shell script that stops early ends with whatever status the last command left, mostly 0 or 1, so neither of those counts. Otherwise a probe that loads a changed file which ends in `exit 0` would confirm a claim it never tested.
 
 A probe starts the PR's code as a separate process and looks at what comes out: its output, its exit status and the files it leaves. It never loads that code into its own shell.
 
@@ -115,20 +117,22 @@ The container has no network, no key and limits on memory, processes and time. I
 
 ### Results
 
-A script works out each claim's result from the exit statuses. Here "holds" is 40 and "fails" is 41:
+A script works out each claim's result from the exit statuses. Here "holds" is 40, "fails" is 41 and "absent" is 42:
 
 | Kind | Old code | New code | Result |
 | --- | --- | --- | --- |
-| new | fails | holds | confirmed |
+| new | fails or absent | holds | confirmed |
 | new | holds | holds | could not check: the probe passes on the old code too |
 | new | any | fails | contradicted |
+| new | any | absent | could not check: the probe didn't find what the claim is about |
 | kept | holds | holds | confirmed |
-| kept | holds | fails | contradicted |
-| kept | fails | any | could not check: it did not hold before either |
+| kept | holds | fails or absent | contradicted |
+| kept | fails or absent | any | could not check: it did not hold before either |
 | edge | any | holds | held |
 | edge | any | fails | worth a look |
+| edge | any | absent | could not check: the probe didn't find what the claim is about |
 
-"Any" means that the script doesn't look at that run. Everything else is "could not check": a status other than 40 or 41, a timeout, two runs that differ, or a missing record.
+"Any" means that the script doesn't look at that run. A probe that looks for the PR's new script in the wrong folder ends as "absent" on the new code, so it can't accuse a change that works. Everything else is "could not check": any other status, a timeout, two runs that differ, or a missing record.
 
 Then the judge reads each probe and its output. It lowers "confirmed" or "held" to "could not check" when the probe doesn't test the claim, when the old code failed for a reason that has nothing to do with the claim, when the probe only looks for text in a changed file, or when it loads the PR's code into its own shell.
 
@@ -179,13 +183,20 @@ Half of each group is for tuning the prompts. The other half is run once, after 
 
 The trial counts the faults found, the healthy PRs with a wrong "contradicted", the wrong "confirmed", the claims that could not be checked, the minutes and the cost at API prices. A fault that shows up as "worth a look" counts as found, in a column of its own. After the first two PRs I tell Daniel what the rest will use, and he says whether to go on.
 
-I would go live when no "confirmed" was wrong and at most one report in five holds a wrong "contradicted" that the judge didn't doubt. If it misses that after tuning, it doesn't go live. I bring him the numbers, and he decides whether another try is worth it.
+I would go live when the counted half meets four limits:
+
+- no "confirmed" was wrong;
+- at most one report in five holds a wrong "contradicted" that the judge didn't doubt;
+- at least half of the faults were found;
+- at most half of the claims could not be checked.
+
+The last two keep out a verifier that is never wrong because it checks nothing. If it misses one after tuning, it doesn't go live. I bring him the numbers, and he decides whether another try is worth it.
 
 ## The record
 
-The unit is a PR, judged by its last report. A script lists each reported PR with its counts and Daniel's reaction in `evals/verifier/README.md`. A last column names a later PR that fixed something the verifier had confirmed. The agent that makes such a fix fills it in, because no script can tell.
+The unit is a PR. A script lists each reported PR in `evals/verifier/README.md`, with the counts of its last report and Daniel's reactions to all of its reports. A last column names a later PR that fixed something the verifier had confirmed. The agent that makes such a fix fills it in, because no script can tell.
 
-A report counts as wrong when Daniel reacts with 👎 or when that last column is filled, whether or not he reacted. A PR with neither doesn't count towards the 20. The reaction is Daniel's alone. Agents use the same GitHub account, so the script can't tell their reactions from his. `global/AGENTS.md` therefore gets a sentence that says whose it is, and the git guard refuses an agent's command that adds or removes a reaction.
+A PR counts as wrong when Daniel reacted with 👎 to any of its reports or when that last column is filled, whether or not he reacted. So a wrong report still counts after a push brought a better one. A PR with no reaction and an empty last column doesn't count towards the 20. The reaction is Daniel's alone. Agents use the same GitHub account, so the script can't tell their reactions from his. `global/AGENTS.md` therefore gets a sentence that says whose it is, and the git guard refuses an agent's command that adds or removes a reaction.
 
 After 20 reports he decides about the second stage. If none of the 20 is wrong, the true error rate can still be as high as about 14% (at 95% confidence), so 20 is enough to find a bad verifier and too few to prove a good one.
 
@@ -202,11 +213,12 @@ Both get their own short design once he picks the repo.
 
 ## Order of the work
 
-1. **Build the scripts on a branch:** the one that runs probes in containers, the results table, the two model calls, the judge and the report.
-2. **The trial,** from that branch. Then PR 1 brings the scripts and the trial's table into `dev`.
-3. **PR 2: `verify.yml`, the line in the sign-off, the record's script and the docs.** Daniel merges `dev` into `main`, and the first 20 reports begin.
+1. **PR A** moves the pieces of the review and the gate that the verifier shares into files of their own.
+2. **The scripts, on a branch:** the one that runs probes in containers, the results table, the two model calls, the judge and the report.
+3. **The trial,** from that branch. Then PR B brings the scripts and the trial's table into `dev`.
+4. **PR C** adds `verify.yml`, the line in the sign-off, the record's script, the guard's rule on reactions with its cases in `review/tests/cases.tsv`, and the docs, with the sentence in `global/AGENTS.md`. Daniel merges `dev` into `main`, and the first 20 reports begin.
 
-Both PRs touch protected files and wait for his sign-off.
+All three PRs touch protected files and wait for his sign-off.
 
 ## How it is checked
 
@@ -226,13 +238,13 @@ Both PRs touch protected files and wait for his sign-off.
 - **No keys on the machine that runs the code: supported.** Anthropic's own action recommends the split.
 - **Fixing the expectation before a model sees the code: partly.** The study shows that a tester needs the spec. That the code must stay hidden in the first call is my inference.
 - **Shell scripts and gate files: an assumption.** I found nobody who verifies a repo like this one. The trial is there to find out.
-- **The trial's limits and the 20 reports: my choice.** The one large published count, Meta's, had four false alarms in five and was still found useful.
+- **The trial's four limits and the 20 reports: my choice.** The one large published count, Meta's, had four false alarms in five and was still found useful.
 
 ## Known costs
 
 - The claims come from the author's description. A wrong goal, well described, is confirmed.
 - Probes run on Linux. The guard and the setup scripts run on Daniel's Mac, with an older shell, so a fault that shows only there is missed.
-- The model can't react to what a probe shows. A probe with a mistake in it ends as "could not check".
+- The model can't react to what a probe shows. A probe with a mistake in it often ends as "could not check". One that finds the right thing and tests it wrongly can still call a working claim contradicted. The judge can put a doubt beside that, and the trial counts how often it happens.
 - A probe and the PR's code share a container. Code written to fool its probe can do it, by acting differently when it is tested or by forging the verdict. The verifier finds mistakes, and it is no defence against a PR that means harm.
 - Code that broke out of the container could forge its own record. It would find no key and nothing private.
 - The author, the reviewer and the verifier are all Claude models, so they can share a blind spot.
@@ -245,17 +257,18 @@ Both PRs touch protected files and wait for his sign-off.
 - Only PRs that wait for him get a report.
 - He marks each report with 👍 or 👎 on GitHub. One he didn't mark doesn't count.
 - The second stage is for Python and backend projects first.
+- The plan's proposals, among them three PRs and the guard's rule on reactions.
 
 ## My calls, for Daniel to check
 
 - The verifier starts in agent-forge, although the second stage will pay off elsewhere, because this is where PRs are being written.
 - Python support waits until he picks the repo, because nothing in agent-forge could test it.
-- The trial on merged PRs, on his Mac, and the two limits for going live after it.
+- The trial on merged PRs, on his Mac, and the four limits for going live after it.
+- A PR that changes only Markdown gets no report, even when it waits for him and the file is a prompt or a rules file. A run without a model can't show how a model reads it.
 - The judge can doubt a failure but not hide it.
 - All three calls use Claude Sonnet 5.6 and the same pinned CLI as the review.
 - A probe that only searches a changed file for text doesn't count.
-- The guard refuses every reaction an agent would add or remove, on any repo.
-- The exit statuses 40 and 41 for a probe's verdict. The scripts here use 0 to 4, 64, 127 and 130.
+- The exit statuses 40, 41 and 42 for a probe's verdict. The scripts here use 0 to 4, 64, 127 and 130.
 
 ## Left to the builder
 
