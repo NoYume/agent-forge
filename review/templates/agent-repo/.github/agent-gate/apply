@@ -305,7 +305,7 @@ build_state() { # build_state <jq filter for the reasons>: the state in $tmp/sta
     "{v: 2, pr: \$pr, base: \$base, head: \$head, tier, signoff, reasons: (.reasons | $1), record, needs_review}" \
     "$tmp/outcome.json" >"$tmp/state.json"
   # --rawfile, not -R -s: jq 1.8.1 reading raw input splits a character that crosses its 4 KB buffer.
-  bytes=$(jq -n --rawfile s "$tmp/state.json" '$s | utf8bytelength')
+  bytes=$(jq -n -L "$dir" --rawfile s "$tmp/state.json" 'include "common"; $s | storable | utf8bytelength')
   [[ $bytes =~ ^[0-9]+$ ]] || die "can't measure the state"
 }
 build_state '.'
