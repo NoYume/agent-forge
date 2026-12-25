@@ -2041,6 +2041,15 @@ awk 'BEGIN { s = "k"; while (length(s) < 3000000) s = s s; printf "%s", s }' > "
 jq --rawfile k "$c/key" --arg t "$model_token" '.list[$k] = $t' "$c/result.json" > "$c/result2.json" && mv "$c/result2.json" "$c/result.json"
 arun "$c"
 refused "a token under a key of 3 MB" "$c"
+# The list is taken out of the result by one jq call. The stand-in fails that call and no other.
+c=$(acase "$(with_secret "$model_token")"); mkdir "$c/bin"
+printf '#!/bin/sh\nfor a; do [ "$a" != %s ] || exit 1; done\nexec %s "$@"\n' "'.status = \"refused\" | .list = null'" "$(command -v jq)" > "$c/bin/jq"; chmod 755 "$c/bin/jq"
+rc=0
+env PATH="$c/bin:$here/review-cases/bin:$PATH" STUB_DIR="$c" GH_TOKEN=$app_token REVIEW_THREAD_TOKEN=$thread_token REVIEW_TOKEN_CHECK=$model_token GATE_APP_SLUG=$bot \
+  "$rapply" o/r 7 "$c/facts.json" "$c/result.json" > "$c/out" 2>"$c/err" || rc=$?
+arc "a refused list that can't be taken out is an error" "$c" 2
+aok "and says so" grep -qx "review-apply: can't refuse the list" "$c/err"
+aok "and posts nothing" nothing_posted "$c"
 
 # --- checks write neutral: a check that neither passes nor fails.
 checks=$gatedir/checks

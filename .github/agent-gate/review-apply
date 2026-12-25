@@ -158,7 +158,7 @@ if (( rc == 3 )); then
       elif . == ["not_checked"] then "the note on what was not checked"
       else "a field outside the findings" end' "$tmp/hit" 2>/dev/null || true)
   where=${where:-a field outside the findings}
-  jq '.status = "refused" | .list = null' "$tmp/result.json" >"$tmp/result2.json" && mv "$tmp/result2.json" "$tmp/result.json"
+  jq '.status = "refused" | .list = null' "$tmp/result.json" >"$tmp/result2.json" && mv "$tmp/result2.json" "$tmp/result.json" || die "can't refuse the list"
   echo "review-apply: the list held what looks like a credential, in $where" >&2
 fi
 
