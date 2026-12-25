@@ -71,7 +71,7 @@ A workflow of its own, `verify.yml`, starts when a run of the review or of the r
 
 | Job | Holds | Does |
 | --- | --- | --- |
-| pick | a token that can read | Finds the PR for the commit that run was about. It stops unless the PR is open, has the label `awaiting-owner`, changes something other than Markdown and has no report for this commit yet. A start by hand skips these conditions and also takes a merged PR. A PR from a fork is never run, however the workflow starts. |
+| pick | a token that can read | Finds the PR for the commit that run was about. It stops unless the PR is open, goes into `dev`, has the label `awaiting-owner`, changes something other than Markdown and has no report for this commit yet. A start by hand skips these conditions and also takes a merged PR. A PR from a fork is never run, however the workflow starts. |
 | plan | the model token | Two model calls write the claims and the probes. |
 | run | nothing | Gets both versions of the code and the probes from the plan job. Runs each probe on both and records what happened. |
 | judge | the model token | A model call with no tools reads the record. It can only lower a result, or doubt a failure. |
@@ -85,7 +85,11 @@ The environments that hold the two keys accept only `main`, so a copy of the wor
 
 **What the models can reach.** The first plan call and the judge have no tools. The second plan call can read and search the two copies of the code and the diff. It can't run a command, reach the network or read anything else on the machine. The plan and judge jobs check everything a model wrote before they upload it, for the model token itself and for anything shaped like a credential, as the review does. When the check finds one, none of that model's text is uploaded. Neither job prints a model's text to its log.
 
-**The old code** is the commit where the PR's branch left `dev`, and **the new code** is the PR's head. The diff is taken between the same two. A PR that is behind `dev` is judged on its own change, and CI already tests it merged into `dev`.
+**The old code** is the commit where the PR's branch left its base branch, and **the new code** is the PR's head. The diff is taken between the same two. A PR that is behind `dev` is judged on its own change, and CI already tests it merged into `dev`.
+
+The old commit is worked out from the base commit that GitHub keeps with the PR. Comparing with `dev` as it is now would fail for some merged PRs, whose head is already part of it. On eight merged PRs (9, 31, 65, 77, 86, 88, 91 and 92) the kept commit gave as many changed files as the PR's page. `dev` as it is now gave none for 9, 31 and 92.
+
+A release PR from `dev` to `main` waits for Daniel too, and gets no report. Its changes came in through PRs that had their own.
 
 ### Claims come first
 
@@ -158,7 +162,7 @@ Daniel signs off with `/signoff-agent-pr`, which reads no comments, so he could 
 | nothing, because the report isn't there yet, the PR changes only Markdown, or the report job itself failed | Verifier: no report for this commit |
 | an answer it can't read | Verifier: the report could not be read |
 
-A count of zero is left out, except the number confirmed. An edge case that could not be checked is counted as such. None of these stops him from signing. In a repo without the verifier the line is left out.
+A count of zero is left out, except the number confirmed. An edge case that could not be checked is counted as such. None of these stops him from signing. A repo has the verifier when `verify.yml` is on its default branch. In a repo without it the line is left out.
 
 The line comes from the check that the report job posts on the commit. Only the app can write that check, and the command finds it by the app's id, as it does the gate's verdict. The check holds the PR's number, the commit and each count, with the three for edge cases on their own. The command builds the line from those numbers, so no text from the PR or a model reaches the prompt. The check is always neutral, which GitHub shows in grey: never red, because a report blocks nothing, and never green, because green would look like a pass.
 
@@ -181,7 +185,7 @@ I would go live when no "confirmed" was wrong and at most one report in five hol
 
 The unit is a PR, judged by its last report. A script lists each reported PR with its counts and Daniel's reaction in `evals/verifier/README.md`. A last column names a later PR that fixed something the verifier had confirmed. The agent that makes such a fix fills it in, because no script can tell.
 
-A report counts as wrong when Daniel reacts with 👎 or when that last column is filled. A PR with no reaction doesn't count towards the 20. The reaction is Daniel's alone, and `global/AGENTS.md` gets a sentence that says so, because agents use the same GitHub account.
+A report counts as wrong when Daniel reacts with 👎 or when that last column is filled, whether or not he reacted. A PR with neither doesn't count towards the 20. The reaction is Daniel's alone. Agents use the same GitHub account, so the script can't tell their reactions from his. `global/AGENTS.md` therefore gets a sentence that says whose it is, and the git guard refuses an agent's command that adds or removes a reaction.
 
 After 20 reports he decides about the second stage. If none of the 20 is wrong, the true error rate can still be as high as about 14% (at 95% confidence), so 20 is enough to find a bad verifier and too few to prove a good one.
 
@@ -209,6 +213,7 @@ Both PRs touch protected files and wait for his sign-off.
 - **Rules:** a test for each row of the results table, for every way of "everything else", with the statuses 0 and 1 among them, and for a judge that tries to raise a result or lower a failure.
 - **Isolation:** CI runs hostile probes in the real container. They try to reach the network, read the host, fill the memory, run forever, print a credential, print a fake record and load a changed file that ends in `exit 0`. Each must end as "could not check" or as plain output.
 - **Files between the jobs:** a plan or a judge's answer that was swapped after its job ended gives "not verified", and nothing from it is shown. So does a record that was swapped after the judge read it.
+- **The old commit:** a test for an open PR behind `dev`, a merged PR whose head is part of `dev`, and a release PR, which the automatic start skips.
 - **The sign-off:** a test for each line in its table, for a check of the same name from another app, for a record that names another PR or commit, and for counts that aren't numbers. In each of them the sign-off itself still works.
 - **Text:** a description, a probe or an output that carries markup or a credential never reaches the comment as it is. An output with instructions for the judge can't raise a result or hide a failure. The model token in a claim, a probe or a judge's reason is in no uploaded file and no log.
 - **To try first, because the docs leave it open:** whether a review that the gate reran starts the verifier. GitHub's general rule suggests it doesn't, and then an agent starts it by hand. Also whether the lint tools accept the setting that keeps a job away from the shared cache, and whether the app may fold away its own comment.
@@ -217,7 +222,7 @@ Both PRs touch protected files and wait for his sign-off.
 
 - **Running old and new code: supported.** OpenClaw's Mantis and pstack both demand it, and a paper scores each patch against its own reverted tree.
 - **A script that records and decides: supported.** Agents misreport what they ran. Greptile's tester claimed tests it had not done.
-- **Informing before blocking: supported.** CodeRabbit's and OpenClaw's verifiers never block a merge.
+- **Informing before blocking: supported.** CodeRabbit's Verify and OpenClaw's Mantis never block a merge.
 - **No keys on the machine that runs the code: supported.** Anthropic's own action recommends the split.
 - **Fixing the expectation before a model sees the code: partly.** The study shows that a tester needs the spec. That the code must stay hidden in the first call is my inference.
 - **Shell scripts and gate files: an assumption.** I found nobody who verifies a repo like this one. The trial is there to find out.
@@ -249,6 +254,7 @@ Both PRs touch protected files and wait for his sign-off.
 - The judge can doubt a failure but not hide it.
 - All three calls use Claude Sonnet 5.6 and the same pinned CLI as the review.
 - A probe that only searches a changed file for text doesn't count.
+- The guard refuses every reaction an agent would add or remove, on any repo.
 - The exit statuses 40 and 41 for a probe's verdict. The scripts here use 0 to 4, 64, 127 and 130.
 
 ## Left to the builder
