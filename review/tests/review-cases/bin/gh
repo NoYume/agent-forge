@@ -23,6 +23,12 @@
 # A call named in $STUB_FAIL fails with HTTP 500, and its message is $STUB_FAIL_SAYS when that is set.
 # These calls also log the checksum of the token they came with to $STUB_DIR/tokens, as the other stub does.
 set -euo pipefail
+# The real gh rewrites control characters in a JSON answer, and so does this stub (gh-answers). An
+# archive and a diff are not JSON.
+if [[ -z ${STUB_ANSWERING:-} && $* != *tarball* && $* != *vnd.github.diff* ]]; then
+  STUB_ANSWERING=1 "$0" "$@" | "$(dirname "$0")/../../apply-cases/bin/gh-answers"
+  exit
+fi
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 other=$here/../../apply-cases/bin/gh
 args=("$@")

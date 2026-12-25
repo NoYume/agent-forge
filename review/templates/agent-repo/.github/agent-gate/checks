@@ -39,6 +39,10 @@
 # GitHub can answer a read right after a write from an older copy. If the text still differs, or can't be
 # read, write sets the check to failed, so a check never stays green over a state the run did not write.
 # A neutral check stays neutral then, with no text, because nothing it writes may turn a PR red.
+# gh api rewrites control characters in GitHub's answers, and also an escape for one that is only text,
+# such as a backslash and u0000 in a finding. Such a state would never read back as written. So before
+# write sends a state that is JSON, it writes the u of that escape as \u0075, which is the same value, and
+# turns a real control character in a string into U+FFFD.
 # Every other subcommand finds a check through GitHub's list of a commit's checks, which can stay old for
 # longer than the check itself. So start and write then read the list too, up to five times, until it shows
 # the check as they left it. A list that stays old is no error, because the check itself is right.
@@ -151,6 +155,18 @@ case $cmd in
     [[ -f $summary_file ]] || die "no summary file at $summary_file"
     [[ -f $state_file ]] || die "no state file at $state_file"
     need_pause
+    # The state as it goes out, which is what is measured, sent and compared. See the note on gh above.
+    # A run of backslashes before an escape says what it is: with an odd count the last one starts a real
+    # escape, and with an even count the letters after it are text. A state that is not JSON stays as it is.
+    jq -nj --rawfile s "$state_file" '
+      def safe:
+        gsub("(?<b>\\\\+)(?<e>u00(?:0[0-8bBcCeEfF]|1[0-9a-fA-F]|[89][0-9a-fA-F])|[bf])";
+          if (.b | length) % 2 == 1 then .b[:-1] + "\uFFFD"
+          elif (.e | length) > 1 and (.e | ascii_downcase) != "u000b" then .b + "\\u0075" + .e[1:]
+          else .b + .e end)
+        | gsub("[\u0080-\u009f]"; "\uFFFD");
+      $s | if try (fromjson | true) catch false then safe else . end' >"$tmp/state" || die "can't prepare the state"
+    state_file=$tmp/state
     # --rawfile, not -Rs: jq 1.8.1 reading raw input splits a character that crosses its 4 KB buffer.
     bytes=$(jq -n --rawfile s "$state_file" '$s | utf8bytelength')
     (( bytes <= LIMIT )) || die "the state is $(commas "$bytes") bytes, over the $(commas "$LIMIT") a check holds"
