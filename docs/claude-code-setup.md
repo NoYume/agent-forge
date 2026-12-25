@@ -490,16 +490,18 @@ React to every report with 👍 if it matches what you see, or 👎 if it doesn'
 
 #### The line in the sign-off
 
-`/signoff-agent-pr` reads the counts from the app's check, never from the comment. None of these lines stops a sign-off:
+`/signoff-agent-pr` reads the counts from the app's check, never from the comment. None of these lines stops a sign-off. A PR that doesn't go into `dev`, such as a release, gets no line, because the verifier doesn't report on it:
 
 | Line | When |
 | --- | --- |
-| `Verifier: 3 of 5 confirmed, 1 contradicted, 1 not checked; edge cases: 1 worth a look` | The head commit has a report. |
+| `Verifier: 3 of 5 confirmed, 1 contradicted, 1 not checked; edge cases: 1 worth a look` | The head commit has a report. If the PR has no comment for that commit, posting it failed. Open the verifier's run on GitHub and choose "Re-run failed jobs". |
 | `Verifier: not verified` | The report on the head commit says that the PR was not verified. |
 | `Verifier: no report for this commit` | The report isn't there yet, the PR changes only Markdown, or the report job failed. |
 | `Verifier: the report could not be read` | The next line gives the reason. |
 
 A line can end in `; earlier: 1 contradicted`. That counts the failures that reports on the PR's earlier commits found, so a new push doesn't hide them. `; other reports could not be read` means that this count is missing.
+
+After a force-push back to an earlier commit, the PR shows the wrong report open: that commit's report stays folded, and the later commit's stays open. The line in the sign-off is about the right commit.
 
 #### Starting it by hand
 
@@ -507,7 +509,7 @@ A line can end in `; earlier: 1 contradicted`. That counts the failures that rep
 gh workflow run verify.yml -f pr=<n>
 ```
 
-This also works for a merged PR and for one that isn't waiting. A commit with a finished report gets no second one, so nobody can repeat a run until the result looks better. Only a run that ended as "not verified" can be repeated.
+This also works for a merged PR and for one that isn't waiting, but not for a PR from a fork or one that doesn't go into `dev`. A commit with a finished report gets no second one, so nobody can repeat a run until the result looks better. Only a run that ended as "not verified" can be repeated, and only by hand: the verifier doesn't try such a commit again by itself.
 
 To try the verifier on a PR and post nothing, run it on your machine. It needs Docker and makes up to three model calls on your plan:
 
@@ -560,7 +562,7 @@ Commits and PRs carry the user's name only. Add an AI trailer (`Co-Authored-By:`
 
 ### What enforces the rules
 
-- `review/git-guard.sh`, linked at `~/.claude/hooks/git-guard.sh`, a PreToolUse hook that runs in every permission mode. It denies commits on `main`, `master` and `dev` (a new repo's first commit is allowed), pushes to them, merging a PR without `--auto` or with `--admin`, merges through `gh api`, adding `approved`, removing `needs-review`, running the sign-off script or its Touch ID helper, a `claude` command that names the sign-off, `agent-automerge resume`, setting or deleting the `AGENT_AUTOMERGE`, `AGENT_GATE_MODEL`, `AGENT_REVIEW_MODE` and `AGENT_APP_CLIENT_ID` variables, asking the Keychain for the value of `claude-review-oauth` or `agent-forge-app-key` or dumping the Keychain, writing a repo's environments or their secrets, adding or removing a reaction on GitHub, repo edits, ruleset and branch-protection writes, skipping hooks (`--no-verify`, `commit -n`, `core.hooksPath`), and `env -S`, whose string it can't read. It scans the command text, so a command that only mentions a blocked pattern is denied too: a heredoc, or a read-only `gh` call that names both `needs-review` and the `delete_branch_on_merge` setting. Put such text in a file first. Commits, pushes and `curl` calls that change a ruleset, branch protection or a repo's settings are the exception: for them, a heredoc or the words of an `echo` count only when something in the command could run that text.
+- `review/git-guard.sh`, linked at `~/.claude/hooks/git-guard.sh`, a PreToolUse hook that runs in every permission mode. It denies commits on `main`, `master` and `dev` (a new repo's first commit is allowed), pushes to them, merging a PR without `--auto` or with `--admin`, merges through `gh api`, adding `approved`, removing `needs-review`, running the sign-off script or its Touch ID helper, a `claude` command that names the sign-off, `agent-automerge resume`, setting or deleting the `AGENT_AUTOMERGE`, `AGENT_GATE_MODEL`, `AGENT_REVIEW_MODE` and `AGENT_APP_CLIENT_ID` variables, asking the Keychain for the value of `claude-review-oauth` or `agent-forge-app-key` or dumping the Keychain, writing a repo's environments or their secrets, adding or removing a reaction on GitHub, deleting a workflow run or an artifact, repo edits, ruleset and branch-protection writes, skipping hooks (`--no-verify`, `commit -n`, `core.hooksPath`), and `env -S`, whose string it can't read. It scans the command text, so a command that only mentions a blocked pattern is denied too: a heredoc, or a read-only `gh` call that names both `needs-review` and the `delete_branch_on_merge` setting. Put such text in a file first. Commits, pushes and `curl` calls that change a ruleset, branch protection or a repo's settings are the exception: for them, a heredoc or the words of an `echo` count only when something in the command could run that text.
 - The Touch ID prompt in `review/signoff-agent-pr`. Claude Code doesn't run PreToolUse hooks for a skill's inline shell line, so the guard never sees the command that `/signoff-agent-pr` runs. The fingerprint is the check that holds there, whoever started the command.
 - `"onFailure": "block"` on the guard's hook entry in `settings/claude.json`. Claude Code lets the command through when a hook fails to start, so without this key a broken link would turn the guard off silently. With it, a missing guard blocks every Bash command and shows the error.
 - `review/tests/run.sh`, which pipes each case in `review/tests/cases.tsv` into the guard and compares the decision. CI runs it, and a change to the guard adds or updates a case.

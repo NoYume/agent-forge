@@ -27,13 +27,13 @@ review/verify-tally NoYume/agent-forge --table evals/verifier/agent-forge-tally.
 | `commit`, `reported` | the commit of the PR's last finished report, and its day |
 | `confirmed`, `contradicted`, `not checked`, `edge cases` | the counts of that report |
 | `any result` | `yes` when a report on the PR confirmed or contradicted a claim |
-| `marked` | the owner's 👍 or 👎. One 👎 on any of the PR's reports counts for the PR. `report missing` means that a report's comment is gone or was never posted |
+| `marked` | the owner's 👍 or 👎. One 👎 on any of the PR's reports counts for the PR. `report missing` means that a report's comment is gone or was never posted, and `report changed` that somebody other than the app edited it |
 | `fixed later by` | a later PR that fixed something a report had confirmed. The agent that makes the fix fills it in, because no script can tell |
 
 The line under the table counts the reports towards the 20 that decide about the next stage. The first rule that fits decides:
 
 1. An open PR doesn't count yet.
-2. A 👎, `report missing` or a filled `fixed later by` makes the PR wrong.
+2. A 👎, `report missing`, `report changed` or a filled `fixed later by` makes the PR wrong.
 3. A PR with no 👍 is not marked yet and doesn't count.
 4. A PR without `yes` under `any result` doesn't count.
 5. Any other PR is right.
