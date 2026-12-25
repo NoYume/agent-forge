@@ -1,0 +1,7 @@
+{
+  "pr": 51,
+  "base": "dev",
+  "head": "5362b27c2fc36c63a5297e3506692b6bf205842c",
+  "description": "This PR adds section 8 to the proofs file: what happened when the three-job review was rolled out in agent-forge on 2026-12-20. It changes one file under `docs/`.\n\nIt is also the docs-only PR the plan's rollout asks for (Task 11, step 4), and the first PR in this repo that the new review runs on. Expected: `review`, `review verdict`, `risk-gate (dev)` and `risk-gate verdict (dev)` turn green and the PR merges with no sign-off, once auto-merge is resumed. While auto-merge is paused the gate flags every PR, this one included.\n\n## What the section records\n\n- PR 49 got no review run and could not get the required `review` check, as the second reviewer predicted.\n- The first run of `agent-automerge pause` against GitHub, and the sign-off that covered the pause.\n- The ruleset on `dev` before and after `agent-repo-setup`, and what `--check` listed each time.\n- Two rollout steps that were written too loosely: the command's path, and where the list of required checks is on the ruleset's page.\n\n## Verification\n\nEvery run number, check name and time in the section comes from `gh` output read during the rollout: `gh run list`, `gh pr view`, `gh api repos/NoYume/agent-forge/rulesets/29906533`, `gh secret list` and `agent-repo-setup --check`. No script or test changes, so I ran no test runner.\n\nLevel: manual\n\n## How to undo\n\nRevert the commit. Nothing reads this file.\n",
+  "findings": []
+}

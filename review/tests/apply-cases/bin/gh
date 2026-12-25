@@ -17,8 +17,11 @@
 # The check runs: a POST to check-runs keeps its body in check.<id>.json and answers with the id (41,
 # then 42, and so on), and a PATCH to check-runs/<id> replaces that file. Reading check-runs/<id>
 # answers the kept body's output, with its text cut to $STUB_CUT characters when that is set. The first
-# $STUB_STALE reads answer no text, as GitHub does when it reads a copy older than the write. The
-# check runs on a commit come from checks/<sha>.json (none when the file is missing). When review.json
+# $STUB_STALE reads answer no text, as GitHub does when it reads a copy older than the write, and the first
+# $STUB_BAD_READS fail with HTTP 502. The
+# check runs on a commit come from checks/<sha>.json (none when the file is missing), with the kept ones
+# after them, which name no app. The first $STUB_LIST_OLD lists are older than the last write: a check that
+# was updated since is there as it was before, from old.<id>.json, and a new one is missing. When review.json
 # exists, a question for the "review verdict" checks answers from it instead, and from review.second.json,
 # when that exists, from the second time on. PR 7's commits come
 # from pr-commits.json (or []), and a GraphQL query that names HeadRefForcePushedEvent from
@@ -92,9 +95,12 @@ case "$method $endpoint" in
     id=$(( $(cat "$STUB_DIR/check-id" 2>/dev/null || echo 40) + 1 )); echo "$id" >"$STUB_DIR/check-id"
     cp "$input" "$STUB_DIR/check.$id.json"; echo "{\"id\": $id}" ;;
   "PATCH repos/o/r/check-runs/"*)
-    cp "$input" "$STUB_DIR/check.${endpoint##*/}.json"; echo "{\"id\": ${endpoint##*/}}" ;;
+    id=${endpoint##*/}
+    [[ ! -f $STUB_DIR/check.$id.json ]] || cp "$STUB_DIR/check.$id.json" "$STUB_DIR/old.$id.json"
+    cp "$input" "$STUB_DIR/check.$id.json"; echo "{\"id\": $id}" ;;
   "GET repos/o/r/check-runs/"*)
     reads=$(grep -c '^GET repos/o/r/check-runs/' "$STUB_DIR/log")
+    (( reads > ${STUB_BAD_READS:-0} )) || { echo "gh: Bad Gateway (HTTP 502)" >&2; exit 1; }
     (( reads > ${STUB_STALE:-0} )) || { echo '{"output": {"text": null}}'; exit 0; }
     jq --arg cut "${STUB_CUT:-}" '{output: (.output // {} | if $cut != "" and .text != null then .text |= .[0:($cut | tonumber)] else . end)}' \
       "$STUB_DIR/check.${endpoint##*/}.json" ;;
@@ -105,7 +111,12 @@ case "$method $endpoint" in
       list=$STUB_DIR/review.json
       if [[ -f $STUB_DIR/review.second.json && $(grep -c 'check_name=review%20verdict&' "$STUB_DIR/log") -ge 2 ]]; then list=$STUB_DIR/review.second.json; fi
     fi
-    if [[ -f $list ]]; then cat "$list"; else echo '{"total_count": 0, "check_runs": []}'; fi ;;
+    if [[ -f $list ]]; then cat "$list"; else echo '{"total_count": 0, "check_runs": []}'; fi
+    kept=check
+    (( $(grep -c '/check-runs?check_name=' "$STUB_DIR/log") > ${STUB_LIST_OLD:-0} )) || kept=old
+    for f in "$STUB_DIR/$kept".[0-9]*.json; do   # each on a page of its own
+      [[ ! -f $f ]] || { id=${f##*/"$kept".}; jq --argjson id "${id%.json}" '{check_runs: [{id: $id, name, status, conclusion, output}]}' "$f"; }
+    done ;;
   "GET repos/o/r/pulls/7/commits"*)
     if [[ -f $STUB_DIR/pr-commits.json ]]; then cat "$STUB_DIR/pr-commits.json"; else echo '[]'; fi ;;
   "GET repos/o/r/pulls/"*)

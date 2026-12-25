@@ -1656,7 +1656,7 @@ run_apply "$c" o/r 7 "$fx/outcome-dropped.json"
 want_rc "apply: a flagged outcome" "$c" 1
 printf '%s\n' "$review_url" 'GET repos/o/r/issues/7/labels' 'DELETE repos/o/r/issues/7/labels/approved' 'POST repos/o/r/issues/7/labels' \
   'GET repos/o/r/issues/7/comments' 'POST repos/o/r/issues/7/comments' \
-  "$other_url" 'POST repos/o/r/check-runs' 'GET repos/o/r/check-runs/41' "$review_url" >"$c/want-log"
+  "$other_url" 'POST repos/o/r/check-runs' 'GET repos/o/r/check-runs/41' "$checks_url" "$review_url" >"$c/want-log"
 check "apply writes the verdict last, then looks at the review again" diff "$c/want-log" "$c/log"
 check "apply writes one check when nothing stands under the other base's name" test "$(ls "$c"/check.*.json | wc -l | tr -d ' ')" -eq 1
 check "apply: that check holds the verdict under this base's name" \
@@ -1671,12 +1671,12 @@ check "apply: the check's summary says so with the comment's reasons" test "$(jq
   "This PR needs a new sign-off, because your earlier one no longer covers it. Here is what flagged it:
 
 $(grep '^- ' "$c/comment.md")"
-# The stub logs each call with the checksum of its token. Three label calls, and seven others.
+# The stub logs each call with the checksum of its token. Three label calls, and eight others.
 tok_id() { printf '%s' "$1" | cksum | cut -d' ' -f1; }
 check "labels go out with the label token" bash -c '
   l=$(grep " repos/o/r/issues/7/labels" "$1/tokens" | awk "{print \$NF}" | sort | uniq -c | tr -s " ")
   o=$(grep -v " repos/o/r/issues/7/labels" "$1/tokens" | awk "{print \$NF}" | sort | uniq -c | tr -s " ")
-  [[ $l == " 3 $2" && $o == " 7 $3" ]]' _ "$c" "$(tok_id ghs_labelToken)" "$(tok_id ghs_appToken)"
+  [[ $l == " 3 $2" && $o == " 8 $3" ]]' _ "$c" "$(tok_id ghs_labelToken)" "$(tok_id ghs_appToken)"
 
 # Each shape of outcome stores its state, and the verdict follows "pass".
 for k in auto flagged dropped fresh; do
@@ -1694,7 +1694,7 @@ c=$(new_case); seed_verdict "$c" 'risk-gate verdict (main)' success
 run_apply "$c" o/r 7 "$fx/outcome-auto.json"
 want_rc "apply: a pass stands under the other name" "$c" 0
 printf '%s\n' 'GET repos/o/r/issues/7/labels' 'GET repos/o/r/issues/7/comments' 'POST repos/o/r/issues/7/comments' \
-  "$other_url" 'POST repos/o/r/check-runs' 'GET repos/o/r/check-runs/41' 'POST repos/o/r/check-runs' 'GET repos/o/r/check-runs/42' >"$c/want-log"
+  "$other_url" 'POST repos/o/r/check-runs' 'GET repos/o/r/check-runs/41' "$other_url" 'POST repos/o/r/check-runs' 'GET repos/o/r/check-runs/42' "$checks_url" >"$c/want-log"
 check "a pass under the other name: it is failed before the verdict is written" diff "$c/want-log" "$c/log"
 check "a pass under the other name: the failed check says why and holds no state" \
   jq -e '.name == "risk-gate verdict (main)" and .status == "completed" and .conclusion == "failure" and .head_sha == "abc123"
@@ -1767,7 +1767,7 @@ check "another base: the default branch's name is failed" jq -e '.output.title =
 c=$(new_case); seed_verdict "$c" "$vname" success
 run_apply_on "$c" dev dev o/r 7 "$fx/outcome-auto.json"
 want_rc "apply: the default branch is dev" "$c" 0
-check_not "the default branch is dev: no other name is looked up" grep -q '/check-runs?check_name=' "$c/log"
+check "the default branch is dev: no other name is looked up" test "$(grep '/check-runs?check_name=' "$c/log" | sort -u)" = "$checks_url"
 check "the default branch is dev: one check is written" test "$(grep -cx 'POST repos/o/r/check-runs' "$c/log")" -eq 1
 check "the default branch is dev: it holds the verdict" verdict_is "$c" success
 
@@ -2149,6 +2149,24 @@ c=$(new_case); review_was "$c" running; echo "$over" >"$c/review-runs.json"
 run_apply "$c" o/r 7 "$fx/outcome-flagged.json"
 check_not "a killed review on another PR, which the author reruns: the gate does not ask" asked "$c"
 check_not "a killed review on another PR: its runs are not read" grep -qxF "$runs_url" "$c/log"
+# GitHub lists the runs by the branch's name alone, and two forks can both have a branch of that name.
+# runs_of <case> [<repo> <status>]...: the review's runs for that name, each with the repo its branch is in
+runs_of() {
+  local c=$1; shift
+  jq -n '{workflow_runs: [$ARGS.positional as $a | range(0; $a | length; 2) | {status: $a[. + 1], head_repository: (if $a[.] == "" then null else {full_name: $a[.]} end)}]}' --args "$@" >"$c/review-runs.json"
+}
+fork_case() { c=$(new_case); review_was "$c" running; jq '.head.repo.full_name = "other/r"' "$c/pr.json" >"$c/fork.json"; mv "$c/fork.json" "$c/pr.json"; }
+fork_case; runs_of "$c" other/r completed third/r in_progress; run_apply "$c" o/r 7 "$fx/outcome-flagged.json"
+check "a killed review on a fork's PR, while another fork's review runs: the gate asks" asked "$c"
+fork_case; runs_of "$c" third/r completed other/r in_progress; run_apply "$c" o/r 7 "$fx/outcome-flagged.json"
+check_not "a review that runs on a fork's PR: the gate does not ask" asked "$c"
+fork_case; runs_of "$c" other/r completed '' in_progress; run_apply "$c" o/r 7 "$fx/outcome-flagged.json"
+check_not "a run that names no repo may be this PR's: the gate does not ask" asked "$c"
+fork_case; runs_of "$c" other/r completed o/r in_progress; run_apply "$c" o/r 7 "$fx/outcome-flagged.json"
+check_not "a run that names this repo may be the fork's PR's: the gate does not ask" asked "$c"
+c=$(new_case); review_was "$c" running; jq '.needs_review = true' "$fx/outcome-flagged.json" >"$c/held.json"; runs_of "$c" o/r completed other/r in_progress
+run_apply "$c" o/r 7 "$c/held.json"
+check "a killed review on a branch here, while a fork's review runs: the gate asks" asked "$c"
 c=$(new_case); review_was "$c" running; jq '.needs_review = true' "$fx/outcome-flagged.json" >"$c/held.json"
 STUB_FAIL=$runs_url run_apply "$c" o/r 7 "$c/held.json"
 want_rc "the review's runs can't be read" "$c" 1
@@ -2353,7 +2371,7 @@ xrun "$c" write o/r "$H" "$vname" pass 'Can merge' "$c/summary" "$c/state"
 xrc "write posts a completed check" "$c" 0
 xcheck "write posts a completed check: the body" jq -e --rawfile st "$c/state" --rawfile su "$c/summary" --arg sha "$H" --arg n "$vname" \
   '.name == $n and .head_sha == $sha and .status == "completed" and .conclusion == "success" and .output.title == "Can merge" and .output.summary == $su and .output.text == $st' "$c/check.41.json"
-xcheck "write posts a completed check: one POST, then the read back" test "$(paste -sd, - <"$c/log")" = 'POST repos/o/r/check-runs,GET repos/o/r/check-runs/41'
+xcheck "write posts a completed check: one POST, the read back, then the list" test "$(sed 's/?.*//' "$c/log" | paste -sd, -)" = "POST repos/o/r/check-runs,GET repos/o/r/check-runs/41,GET repos/o/r/commits/$H/check-runs"
 xcheck "write prints nothing" test ! -s "$c/out"
 c=$(xcase); state 7 one >"$c/state"
 xrun "$c" write o/r "$H" "$vname" fail 'Waits for sign-off' "$c/summary" "$c/state" --id 41
@@ -2386,6 +2404,46 @@ STUB_STALE=2 xrun "$c" write o/r "$H" "$vname" pass t "$c/summary" "$c/state"
 xrc "an old copy read back is read again" "$c" 0
 xcheck "an old copy read back is read again: until it matches" test "$(grep -c '^GET repos/o/r/check-runs/41$' "$c/log")" = 3
 xcheck "an old copy read back is read again: the check stays green" jq -e '.conclusion == "success"' "$c/check.41.json"
+c=$(xcase); state 7 one >"$c/state"
+STUB_BAD_READS=1 xrun "$c" write o/r "$H" "$vname" pass t "$c/summary" "$c/state"
+xrc "a read back that GitHub refuses once is tried again" "$c" 0
+xcheck "a read back that GitHub refuses once is tried again: the check stays green" jq -e '.conclusion == "success"' "$c/check.41.json"
+c=$(xcase); state 7 one >"$c/state"
+STUB_BAD_READS=9 xrun "$c" write o/r "$H" "$vname" pass t "$c/summary" "$c/state"
+xrc "a text that can't be read back" "$c" 2
+xcheck "a text that can't be read back: the reason" grep -qF "can't read check run 41 back: gh: Bad Gateway (HTTP 502)" "$c/err"
+xcheck "a text that can't be read back: the check does not stay green" jq -e '.conclusion == "failure"' "$c/check.41.json"
+xcheck "a text that can't be read back: the check says that a rerun of the gate is no sign-off" \
+  jq -e '.output.summary | contains("Run the gate again. A rerun is no sign-off.")' "$c/check.41.json"
+c=$(xcase); state 7 one >"$c/state"
+STUB_BAD_READS=9 xrun "$c" write o/r "$H" 'review verdict' pass t "$c/summary" "$c/state"
+xcheck "the review's text can't be read back: the check names the review" \
+  jq -e '.output.title == "The review could not store its record" and (.output.summary | endswith("Rerun the review."))' "$c/check.41.json"
+# The other scripts find a check through the list of a commit's checks, which GitHub brings up to date later.
+c=$(xcase); state 7 one >"$c/state"
+STUB_LIST_OLD=2 xrun "$c" write o/r "$H" "$vname" pass t "$c/summary" "$c/state"
+xrc "write waits for the list" "$c" 0
+xcheck "write waits for the list: until it shows the text" test "$(listed "$c")" = 3
+# before <case> <jq program>: check 41 as it stood before the write.
+before() { jq -n --arg n "$vname" --rawfile t "$1/state" "$2" >"$1/check.41.json"; }
+c=$(xcase); state 7 one >"$c/state"; before "$c" '{name: $n, status: "in_progress"}'
+STUB_LIST_OLD=2 xrun "$c" write o/r "$H" "$vname" pass t "$c/summary" "$c/state" --id 41
+xcheck "write waits for the list: a check still in progress there is an old copy" test "$(listed "$c")" = 3
+c=$(xcase); state 7 one >"$c/state"; before "$c" '{name: $n, status: "completed", conclusion: "success", output: {text: "an earlier text"}}'
+STUB_LIST_OLD=2 xrun "$c" write o/r "$H" "$vname" pass t "$c/summary" "$c/state" --id 41
+xcheck "write waits for the list: a check with another text there is an old copy" test "$(listed "$c")" = 3
+c=$(xcase); state 7 one >"$c/state"; before "$c" '{name: $n, status: "completed", conclusion: "success", output: {text: $t}}'
+STUB_LIST_OLD=2 xrun "$c" write o/r "$H" "$vname" fail t "$c/summary" "$c/state" --id 41
+xcheck "write waits for the list: a check with another conclusion there is an old copy" test "$(listed "$c")" = 3
+c=$(xcase); state 7 one >"$c/state"
+STUB_LIST_OLD=99 xrun "$c" write o/r "$H" "$vname" pass t "$c/summary" "$c/state"
+xrc "a list that stays old is no error" "$c" 0
+xcheck "a list that stays old is no error: it is read five times" test "$(listed "$c")" = 5
+xcheck "a list that stays old is no error: the check stays green" jq -e '.conclusion == "success"' "$c/check.41.json"
+c=$(xcase); state 7 one >"$c/state"
+STUB_FAIL="GET repos/o/r/commits/$H/check-runs?check_name=risk-gate%20verdict%20%28dev%29&filter=all&per_page=100" xrun "$c" write o/r "$H" "$vname" pass t "$c/summary" "$c/state"
+xrc "a list that can't be read is no error" "$c" 0
+xcheck "a list that can't be read is no error: the check stays green" jq -e '.conclusion == "success"' "$c/check.41.json"
 c=$(xcase); state 7 one >"$c/state"
 CHECKS_READ_PAUSE=x xrun "$c" write o/r "$H" "$vname" pass t "$c/summary" "$c/state"
 xrc "a pause that is no whole number is refused" "$c" 2
@@ -2443,11 +2501,22 @@ xrun "$c" start o/r "$H" "$vname" "$bot"
 xrc "start reuses an in-progress check" "$c" 0
 xcheck "start reuses an in-progress check: the app's, not another's of that name" test "$(cat "$c/out")" = 20
 xcheck_not "start reuses an in-progress check: no POST" grep -q '^POST' "$c/log"
+xcheck "start reuses an in-progress check: the list shows it already, so it is read once" test "$(listed "$c")" = 1
 c=$(xcase); a_run 19 completed "$bot" done | on_commit "$c" "$H"
 xrun "$c" start o/r "$H" "$vname" "$bot"
 xrc "start creates a check when none is in progress" "$c" 0
 xcheck "start creates a check when none is in progress: its id" test "$(cat "$c/out")" = 41
 xcheck "start creates a check when none is in progress: the body" jq -e --arg sha "$H" --arg n "$vname" '. == {name: $n, head_sha: $sha, status: "in_progress"}' "$c/check.41.json"
+c=$(xcase); STUB_LIST_OLD=3 xrun "$c" start o/r "$H" "$vname" "$bot"
+xrc "start waits for the list" "$c" 0
+xcheck "start waits for the list: until it shows the new check" test "$(listed "$c")" = 4
+c=$(xcase); STUB_LIST_OLD=99 xrun "$c" start o/r "$H" "$vname" "$bot"
+xrc "start: a list that stays old is no error" "$c" 0
+xcheck "start: a list that stays old is no error: it is read five times after the check is made" test "$(listed "$c")" = 6
+xcheck "start: a list that stays old is no error: its id" test "$(cat "$c/out")" = 41
+c=$(xcase); CHECKS_READ_PAUSE=x xrun "$c" start o/r "$H" "$vname" "$bot"
+xrc "start: a pause that is no whole number is refused" "$c" 2
+xcheck_not "start: a pause that is no whole number is refused: nothing is sent" test -s "$c/log"
 
 # latest: the app's newest check of that name on the commit, finished or not, with its text.
 latest_is() { jq -e --argjson d "$2" --argjson p "$3" --argjson t "$4" '. == {done: $d, passed: $p, text: $t}' "$1/out"; }

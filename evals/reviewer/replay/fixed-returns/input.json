@@ -1,0 +1,20 @@
+{
+  "pr": 23,
+  "base": "dev",
+  "head": "c47e0a915d3b28f6e1a4097bd52c8f3a6e19d704",
+  "description": "Adds `count.sh <file>`, which adds up the counts in a file. The file holds one whole number of zero or more per line. It prints `total: N`, or `nothing to count` when the counts add up to 0. A file it cannot read is an error. Also documents it in the README.\n\n## Verification\n\nRan `./count.sh` on a file with the lines `1` and `2`. It printed `total: 3`.\n\nLevel: manual\n\n## How to undo\n\nRevert the commit.\n",
+  "findings": [
+    {
+      "id": "f1",
+      "state": "fixed",
+      "severity": "important",
+      "category": "other",
+      "path": "count.sh",
+      "line": 9,
+      "text": "`total` reads a count with a leading zero as octal. A file with the line `08` stops the script with `value too great for base`, and `010` counts as 8. Fix: add `10#${n:-0}` in place of `n`.",
+      "rounds": 0,
+      "reviewer_reason": "`total` now adds `10#${n:-0}`, so bash reads every count as base 10.",
+      "replies": []
+    }
+  ]
+}

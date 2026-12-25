@@ -14,6 +14,7 @@
 #   no_rulesets        when present, the repo has no rulesets yet and no rule covers dev
 #                      (`pr list` is answered only for --head of one of those two and --state open)
 #   default_branch.txt the repo's default branch; main when absent
+#   not_admin          when present, the user can't configure the repo
 #   visibility.txt     the repo's visibility; private when absent
 #   environments/<name>/  an environment. `branches` lists the branches it admits and `secrets` the
 #                      names of its secrets, one per line. With `all_branches` in it, the environment
@@ -86,7 +87,7 @@ ruleset_refused() {
 }
 d=$STUB_DIR
 
-repo_json='{"default_branch": "'$(cat "$d/default_branch.txt" 2>/dev/null || echo main)'", "fork": false, "permissions": {"admin": true}, "visibility": "'$(cat "$d/visibility.txt" 2>/dev/null || echo private)'",
+repo_json='{"default_branch": "'$(cat "$d/default_branch.txt" 2>/dev/null || echo main)'", "fork": false, "permissions": {"admin": '$([[ -e $d/not_admin ]] && echo false || echo true)'}, "visibility": "'$(cat "$d/visibility.txt" 2>/dev/null || echo private)'",
   "allow_auto_merge": '$(cat "$d/auto_merge.txt" 2>/dev/null || echo true)', "delete_branch_on_merge": '$(cat "$d/delete_on_merge.txt" 2>/dev/null || echo true)', "allow_squash_merge": false,
   "allow_rebase_merge": true, "allow_merge_commit": true}'
 
@@ -97,11 +98,16 @@ case "$1 ${2:-}" in
       cat "$d/workflows/risk-gate.yml" 2>/dev/null || cat "$(dirname "$0")/../../../templates/agent-repo/.github/workflows/risk-gate.yml"
     else echo '{"name": "risk-gate.yml"}' | out; fi ;;
   "api repos/"*"/contents/.github/workflows?ref="*)
-    if [[ -d $d/workflows ]]; then ls "$d/workflows" | jq -R '{name: .}' | jq -s . | out; else echo '[]' | out; fi ;;
+    # workflows_2 holds a file whose name differs from another one only in case, which a Mac can't keep in one folder.
+    if [[ -d $d/workflows ]]; then for dir in "$d"/workflows "$d"/workflows_2; do ls "$dir" 2>/dev/null || true; done | jq -R '{name: .}' | jq -s . | out; else echo '[]' | out; fi ;;
   "api repos/"*"/contents/.github/workflows/"*"?ref="*)
-    f=${2##*/workflows/}; f=${f%%\?*}
-    [[ -f $d/workflows/$f ]] || not_found
-    out <"$d/workflows/$f" ;;
+    # GitHub finds a name only when it is encoded for a URL: a plain # would end the path.
+    f=${2##*/workflows/}; f=${f%%\?*}; plain=$(printf %b "${f//%/\\x}")
+    [[ $(jq -rn --arg f "$plain" '$f | @uri') == "$f" ]] || not_found
+    for dir in workflows workflows_2; do
+      ! ls "$d/$dir" 2>/dev/null | grep -qxF -- "$plain" || { out <"$d/$dir/$plain"; exit 0; }
+    done
+    not_found ;;
   "api repos/"*"/rules/branches/dev")
     if [[ -e $d/rate_limited ]]; then echo "gh: API rate limit exceeded (HTTP 403)" >&2; exit 1; fi
     if [[ -e $d/no_dev_rule ]]; then echo "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)" >&2; exit 1; fi

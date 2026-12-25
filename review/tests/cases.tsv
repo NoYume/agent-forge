@@ -814,7 +814,8 @@ deny	feature	genv -S 'git\_push\_origin\_main'
 deny	feature	g''it push origin main
 deny	main	env X=1 "$PY" -u git push origin main
 deny	main	stdbuf -oL env X=1 "$PY" -u git push origin main
-deny	main	stdbuf -oL env X=1 rm -u git push origin main
+deny	main	mytool -oL env X=1 rm -u git push origin main
+allow	main	stdbuf -oL env X=1 rm -u git push origin main
 deny	main	env X=1 `echo unshare` -u git push origin main
 deny	main	sudo `echo unshare --x=1` -u git push origin main
 deny	main	env "$(echo unshare --x=1)" -u git push origin main
@@ -935,3 +936,725 @@ allow	main	mv -f ../old ../feature && cd ../feature && git commit -am x
 allow	main	echo mv ../feature ../old && cd ../feature && git commit -am x
 allow	main	mv; cd ../feature && git commit -am x
 allow	feature	command mkdir -p docs/new && cd docs/new && git commit -m x
+# What GitHub runs is judged by the words as a shell reads them: without quotes, and with the lines joined that end in a backslash.
+deny	feature	gh "pr" merge 5
+deny	feature	g'h' pr merge 5 --squash
+deny	feature	gh pr \{nl}  merge 5
+deny	feature	gh pr merge 5 --auto "--adm"in
+deny	feature	gh pr merge 5 --body "with --auto"
+allow	feature	gh "pr" merge 5 --auto --rebase
+allow	feature	gh pr merge 5 \{nl}  --auto --rebase
+allow	feature	gh "pr" view 5
+deny	feature	gh pr edit 5 --add-label "appr"oved
+deny	feature	gh pr edit 5 "--remove-label" needs-rev"iew"
+deny	feature	gh rule"set" delete 5
+deny	feature	gh api -X "DEL"ETE repos/o/r/rulesets/5
+deny	feature	gh "variable" set AGENT_AUTO"MERGE" --body on
+deny	feature	g''it config core.hooksPath /dev/null
+deny	feature	git config core.'hooksPath' /dev/null
+deny	feature	git config \{nl}  core.hooksPath /dev/null
+deny	feature	git commit --no-ver"ify" -m x
+deny	feature	K=core.hooksPath; git config $K /dev/null
+deny	feature	K=core.hooksPath; git -c $K=/dev/null commit -m x
+allow	feature	grep -rn core.hooksPath docs; git status
+allow	feature	K=user.name; git config $K x
+# The option of `env -S` after a value that is empty, after a program that starts another one, and as a variable.
+deny	feature	E=; env -u $E X -S 'git push origin main'
+deny	feature	stdbuf -oL env -u $UNSET X -S 'git push origin main'
+deny	feature	env -$(echo S) 'git push origin main'
+deny	feature	env -$X 'git push origin main'
+deny	feature	env -i$X 'git push origin main'
+deny	feature	env --$X 'git push origin main'
+allow	feature	env -u"$X" ls && git commit -m x
+allow	feature	env "$VENV/bin/python" -S x.py && git commit -m x
+allow	feature	env X=1 "$W/script" -S && git commit -m x
+deny	feature	env $X -S 'git push origin main'
+deny	feature	V=-S; env $V 'git push origin main'
+# A dollar before a quote belongs to the quote, not to the name before it.
+deny	feature	A=ma; git push origin $A$'in'
+deny	feature	A=ma; git push origin $A$"in"
+allow	feature	A=ma; git push origin $A$'ke'
+allow	feature	A=ma; git push origin $A$"ke"
+# In a script with a quote that never closes, a command starts at each line that may be its first.
+deny	feature	bash <<'X'{nl}say it's{nl}# note \{nl}git push 'origin' \{nl}main{nl}X
+deny	feature	bash <<'X'{nl}say it's{nl}echo 'a' \{nl}# b \{nl}git push 'origin' \{nl}main{nl}X
+allow	feature	bash <<'X'{nl}say it's{nl}# note \{nl}git push 'origin' \{nl}feature/x{nl}X
+# A program or a branch that a simple substitution prints.
+deny	feature	$(which git) push origin main
+deny	feature	"$(command -v git)" push origin main
+deny	feature	"$(command -v git 2>/dev/null)" push origin main
+deny	feature	`which git` push origin main
+deny	feature	$(type -P git) push origin main
+deny	feature	$(which env) -S 'git push origin main'
+deny	feature	G=$(which git); $G push origin main
+deny	main	$(which git) commit -m x
+deny	feature	git push origin $(echo main)
+deny	feature	git push origin "$(printf main)"
+deny	feature	git push origin $(echo "main")
+deny	feature	git push $(echo origin main)
+allow	feature	$(which git) push origin feature/x
+allow	feature	$(which git) status && git commit -m x
+allow	feature	git push origin $(echo feature/x)
+allow	feature	git push origin "$(git branch --show-current)"
+# stdbuf starts another program too.
+deny	feature	A='git push origin main'; stdbuf -oL $A
+deny	feature	A='git push origin main'; stdbuf -o L $A
+allow	feature	A='git push origin feature/x'; stdbuf -oL $A
+# A variable with an operator.
+deny	feature	A='git push origin main'; ${A:0}
+deny	feature	B=main; git push origin ${B:0}
+deny	feature	B=xmain; git push origin ${B:1:4}
+deny	feature	B=xmain; git push origin ${B: -4}
+deny	feature	B=mainx; git push origin ${B:0:-1}
+deny	feature	git push origin ${B:-main}
+deny	feature	git push origin ${B-main}
+deny	feature	C=main; git push origin ${B:-$C}
+deny	feature	B=x; git push origin ${B:+main}
+deny	feature	B=main.x; git push origin ${B%.x}
+deny	feature	B=x/main; git push origin ${B##*/}
+deny	feature	B=mXin; git push origin ${B/X/a}
+deny	feature	B=MAIN; git push origin ${B,,}
+deny	feature	B='main x'; git push origin ${B%% *}
+deny	feature	B=x/main; git push origin ${B:t}
+allow	feature	B=feature/x; git push origin ${B:0}
+allow	feature	B=feature/main; git push origin ${B%/}
+allow	feature	B=feature/x; git push origin ${B:-main}
+allow	feature	git push origin ${B:-feature/x}
+allow	feature	B=x; git push origin ${B:08}feature/y
+deny	feature	cd "${D:-../main}" && git commit -m x
+# Escapes that `printf` and $'' turn into letters.
+deny	feature	printf 'git push origin ma\151n' | bash
+deny	feature	printf 'git push origin \x6dain' | bash
+deny	feature	printf "git push origin ma\\x69n" | bash
+deny	feature	printf '\x67\x69\x74 push origin main' | bash
+deny	feature	echo -e 'git push origin \0155ain' | bash
+deny	feature	git push origin $'\x6dain'
+deny	feature	git push origin $'\155ain'
+deny	feature	printf 'env -\\S "git push origin main"' | bash
+allow	feature	printf 'git push origin featu\x72e/x' | bash
+allow	feature	printf '\033[31mred\033[0m\n' && git commit -m x
+allow	feature	printf '\033[31mit is red'
+# A loop's variable is each of its words, and a word can hold two names.
+deny	feature	for b in dev main; do git push origin "$b"; done
+deny	feature	for b in feature/x main; do git push origin HEAD:$b; done
+deny	feature	for c in "git status" "git push origin main"; do $c; done
+allow	feature	for b in feature/x feature/y; do git push origin "$b"; done
+allow	feature	for d in main dev; do echo $d; done; git push origin feature/x
+deny	feature	A='origin main'; git push $A
+allow	feature	A='origin feature/x'; git push $A
+deny	feature	git push origin {dev,main}
+deny	feature	git push origin HEAD:{x,main}
+allow	feature	git push origin feature/{main,dev}
+# watch runs a string.
+deny	feature	watch -n 5 'git push origin main'
+# A program that the guard does not know can start env too.
+deny	feature	mytool -oL env -S 'git\_push\_origin\_main'
+deny	main	mytool -oL env X=1 "$PY" -u git push origin main
+deny	feature	mytool -oL env $UNSET -S 'git\_push\_origin\_main'
+deny	feature	mytool -oL env X=1 -${UNSET}S 'git\_push\_origin\_main'
+deny	feature	A='-Sgit\_push\_origin\_main'; mytool -oL env $A
+deny	feature	A='git push origin main'; mytool -oL env X=1 $A
+deny	feature	mytool -oL env -C "$HOME" -S 'git\_push\_origin\_main'
+deny	feature	A=X; mytool -oL env -u $A -S 'git\_push\_origin\_main'
+deny	feature	A='X -S'; mytool -oL env -u $A 'git\_push\_origin\_main'
+allow	feature	mytool -oL env -C "$HOME" sort -S 1G f && git commit -m x
+deny	feature	mytool -oL env -iS 'git\_push\_origin\_main'
+# A blank that stands in the command itself does not end a word.
+allow	feature	git push -o "title=update main" origin feature/x
+allow	feature	git push --push-option="merge main later" origin feature/x
+deny	feature	git push -o "title=update main" origin main
+# What a variable gets when it has no value of its own.
+allow	feature	B=${BRANCH:-feature/x}; git push origin "$B"
+deny	feature	B=${BRANCH:-main}; git push origin "$B"
+allow	feature	b=agent/fix/main; git push -u origin "${b#agent/}"
+allow	feature	for b in main dev; do git push origin --delete agent/$b-x; done
+allow	feature	for b in main dev; do git log -1 $b; done; git push origin feature/x
+# What a variable that is empty, or that holds a blank, makes of the words around it. Inside double quotes it stays one word.
+deny	main	git push origin ${FORCE:+--force}
+deny	main	git push origin ${X:-}
+deny	main	git push origin "${X:-}"
+allow	feature	git push origin ${FORCE:+--force}
+deny	feature	git commit ${X:- -n} -m x
+deny	feature	N=-n; git commit "$N" -m x
+deny	feature	M='fix -n'; git commit -m $M
+allow	feature	M='fix -n'; git commit -m "$M"
+allow	feature	M='Merge into main'; git push -o "title=$M" origin feature/x
+allow	feature	M='Merge into main'; git push -o title="$M" origin feature/x
+deny	feature	M='x main'; git push origin $M
+deny	feature	M='x main'; echo "$M"; git push origin $M
+# A `${` with no name after it holds a command, or nothing at all.
+deny	feature	echo $${; git push origin main; echo }
+deny	feature	${ git push origin main; }
+deny	feature	x=${ git push origin main; }
+allow	feature	echo ${X:-a; git push origin main; echo }
+allow	feature	echo "$$(git push origin main)"
+deny	feature	A='main|x'; git push origin ${A%%|*}
+allow	feature	echo $${; git push origin feature/x; echo }
+# A `for` without `in` goes through the arguments of the script.
+deny	feature	set -- a; for x do git push origin main; done
+deny	main	for x do git commit -m x; done
+deny	feature	for x; do git push origin main; done
+allow	feature	for x do git push origin feature/x; done
+deny	feature	for a in 1 2; do for b in dev main; do git push origin $b; done; done
+# A quoted text with a blank in it is one word, so it is no command.
+allow	feature	grep -rn "gh pr merge" review/
+allow	feature	grep -rn 'gh pr merge' review/
+allow	feature	gh api repos/o/r/environments | cut -d' ' -f1
+allow	feature	gh api repos/o/r/environments --jq '.environments[].name' | cut -d' ' -f1
+allow	feature	gh api repos/o/r/environments | tr ';' ' '
+deny	feature	gh "pr" "merge" '5'
+deny	feature	g\h pr merge 5
+# An option of the program that starts the sign-off, with its value in the next word.
+deny	feature	stdbuf -o L signoff-agent-pr 5
+deny	feature	stdbuf --output L signoff-agent-pr 5
+deny	feature	timeout -s KILL 5 signoff-agent-pr 5
+deny	feature	sudo -u root signoff-agent-pr 5
+deny	feature	/usr/bin/env -u X signoff-agent-pr 5
+allow	feature	stdbuf -o L cat review/signoff-agent-pr
+# The short and the long form of an escape.
+deny	feature	git push origin $'ma\u69n'
+deny	feature	git push origin $'ma\U69n'
+deny	feature	git push origin $'ma\U00000069n'
+deny	feature	printf 'git push origin ma\u69n' | bash
+deny	feature	printf '\u67it push origin main' | bash
+allow	feature	printf 'caf\u00e9 \u2014 \U0001F600\n'; git push origin feature/x
+deny	feature	for b in x main; do git push origin "HEAD:$b"; done
+allow	feature	for b in x main y; do git push origin feature/$b; done
+allow	feature	for b in x main y; do git push origin "HEAD:refs/heads/agent/$b-x"; done
+# The words after `git` with a variable among them: the subcommand, its options, or both.
+deny	feature	S=push; git $S origin main
+deny	feature	S='push origin main'; git $S
+deny	feature	A='commit -n'; git $A -m x
+deny	feature	git ${X:-push} origin main
+deny	feature	git ${X:+-c a=b} push origin main
+deny	feature	git $OPTS push origin main
+deny	main	git $OPTS commit -m x
+allow	feature	S=push; git $S origin feature/x
+deny	feature	OPTS='-a --no-verify'; git commit $OPTS -m x
+allow	feature	OPTS='-a --signoff'; git commit $OPTS -m x
+deny	feature	git commit -m ${X:-} -n
+deny	feature	git commit -m "" -n
+allow	feature	V=1.2; git commit -m "release $V -n flag"
+allow	feature	git commit -m "fix {a,-n}"
+allow	feature	V=1.2; git commit -m "$V {a,-n}"
+allow	feature	git push origin "{a,main}"
+deny	feature	git push origin {a,main}
+deny	feature	git push origin {main,$B}
+# bash 5.3 runs `${ command; }` inside double quotes and in a heredoc too, and `$$` is a number.
+deny	feature	x="${ git push origin main; }"
+deny	feature	echo "${ git push origin main; }"
+deny	feature	${| git push origin main; }
+allow	feature	x="${ git push origin feature/x; }"
+deny	feature	echo $$(git push origin main)
+deny	feature	echo "$${X}"; git push origin main
+deny	feature	for x do B=main; git push origin $B; done
+deny	feature	for x do cd /tmp && git push origin main; done
+deny	feature	for x do eval "git push origin main"; done
+allow	feature	gh api repos/o/r/environments | awk -F'=' '{print $1}'
+allow	feature	gh api repos/o/r/rulesets | awk -F'=' '{print $1}'
+allow	feature	gh api repos/o/r/rulesets | cut -d',' -f1
+deny	feature	bash -c "gh \"pr\" merge 5"
+deny	feature	gh pr edit 5 --add-label "bug,appr"oved
+deny	feature	gh pr merge'' 5
+deny	feature	gh api -X P"OS"T repos/o/r/rulesets
+deny	feature	xargs -I {} signoff-agent-pr {}
+deny	feature	exec -a x signoff-agent-pr 5
+# A loop's variable is one value at a time, in an option, a checkout and an operator too.
+deny	feature	for d in main dev; do git -C $d commit -n -m x; done
+deny	feature	for d in main dev; do git -C "$d" push origin main; done
+deny	feature	for b in main feature/y; do git checkout $b && git commit -m x; done
+deny	feature	for b in origin/main origin/dev; do git push origin ${b#origin/}; done
+allow	feature	for b in agent/main agent/dev; do git push origin $b; done
+allow	feature	for b in main dev; do git checkout $b && git pull --ff-only; done; git push origin feature/x
+deny	feature	B='x main'; for b in $B; do git push origin "$b"; done
+deny	feature	${G:=git} push origin main
+deny	feature	${G:-git} commit --no-verify -m x
+deny	main	git push $FLAGS origin
+deny	main	git push $FLAGS
+allow	main	git push $URL/repo.git feature/x
+allow	feature	git push $FLAGS origin
+allow	main	git push origin feature/HEAD
+allow	main	git push "$REMOTE" feature/x
+deny	feature	for b in a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 a23 a24 a25 a26 a27 a28 a29 a30 a31 a32 a33 a34 a35 a36 a37 a38 a39 a40 a41 a42 a43 a44 a45 a46 a47 a48 a49 a50 a51 a52 a53 a54 main; do git push origin $b; done
+# Each use of a loop's variable has the same value in one turn, and two loops are combined.
+deny	feature	for b in main dev; do git push origin refs/remotes/upstream/$b:refs/heads/$b; done
+deny	feature	for b in main dev; do git push origin "origin/$b:$b"; done
+allow	feature	for b in main dev; do git push origin "$b:agent/$b"; done
+deny	feature	for s in feature main; do for b in x main; do git push origin $s:$b; done; done
+allow	feature	for s in x main; do for b in y main; do git push origin $s:agent/$b; done; done
+deny	feature	for b in main dev; do r=up/$b; git push origin ${r#up/}; done
+deny	feature	for a in main dev; do for b in up/$a; do git push origin ${b#up/}; done; done
+deny	feature	for b in x y; do r=$b; for b in y z main; do git push origin $r:$b; done; done
+allow	feature	for b in x y; do r=$b; for b in y z main; do git push origin $r:agent/$b; done; done
+# A value with a blank in it is cut within its turn, and only outside quotes.
+deny	feature	for r in "origin main"; do git push $r; done
+deny	feature	for r in "push origin main" status; do git $r; done
+allow	feature	for r in "push origin feature/main" "log main"; do git $r; done
+allow	feature	for m in "merge main" "drop main -n"; do git commit -m "$m"; done
+deny	feature	B='x main'; for b in $B; do git push origin $b; done
+deny	feature	B=main; for B in $B; do git push origin $B; done
+# What a substitution in the list prints is known only when it runs.
+allow	feature	for b in $(git branch --merged main --format='%(refname:short)' | grep '^agent/'); do git push origin --delete "$b"; done
+allow	feature	for b in $(git branch --merged main) feature/y; do git push origin --delete "$b"; done
+deny	feature	for b in $(git branch --merged x) main; do git push origin --delete "$b"; done
+deny	main	for b in HEAD feature/main; do git push origin $b; done
+allow	feature	for b in main dev; do git log --oneline $b; git fetch origin $b; done
+# A variable is the remote, unless the name of a remote follows it.
+allow	main	git push "$REMOTE" --delete old-branch
+allow	main	git push "$REMOTE" v1.2.0
+allow	main	git push $REMOTE v1.2.0
+deny	main	git push "$REMOTE"
+deny	main	git push "$REMOTE" HEAD
+# Braces in braces, two in a word, and one with an empty choice.
+deny	feature	git push origin {x,}main
+deny	feature	git push origin {,x}main
+deny	feature	git push origin {x,{y,main}}
+deny	feature	git push origin {feature,x}:{main,y}
+allow	feature	git push origin {feature,x}/{main,y}
+deny	feature	git push origin {main,${B}}
+deny	feature	P='x main'; git push origin {y,$P}
+deny	feature	P='x '; git push origin $P{main,y}
+# A loop without the name of a protected branch: its variable has a value all the same.
+deny	feature	for b in x y; do git push origin ${b:+main}; done
+deny	feature	for b in x y; do git push origin ${b/x/main}; done
+deny	feature	for a in -a -n; do git commit $a -m x; done
+deny	feature	for i in 1 2 3 4 5 6 7; do git push origin ${i:+main}; done
+allow	feature	for i in 1 2 3 4 5 6 7; do git push origin feature/$i; done
+deny	feature	for o in -i -v; do env $o -S 'git push origin main'; done
+deny	feature	for c in time nice; do $c git push origin main; done
+deny	feature	for b in x ""; do git push origin "${b:-main}"; done
+deny	main	for b in "" -q; do git push origin $b; done
+deny	feature	for b in push push push push push push; do git $b origin main; done
+# A loop is gone through turn by turn, so its variable is read wherever a plain one is.
+deny	feature	for d in ../main; do cd "$d" && git commit -am x; done
+deny	feature	for d in ../feature ../main; do (cd "$d" && git commit -am x); done
+deny	feature	for d in ../main ../feature; do cd "$d"; git commit -am x; done
+allow	feature	for d in ../main ../feature; do (cd "$d" && git status); done; git commit -am x
+deny	feature	for s in a b c d e push; do git $s origin main; done
+deny	feature	for d in r1 r2 r3 r4 r5 ../main; do git -C $d commit -am x; done
+deny	feature	for g in git; do $g push origin main; done
+deny	feature	for g in echo git; do $g push origin main; done
+deny	main	for g in git; do $g commit -m x; done
+allow	feature	for g in git; do $g push origin feature/x; done
+deny	feature	for b in main; do bash -c "git push origin $b"; done
+deny	feature	for b in x main; do echo "git push origin $b" | bash; done
+deny	feature	for b in x y main; do :; done; git push origin $b
+allow	feature	for b in main x; do git log $b; done; git push origin $b
+deny	feature	for i in 1 2; do git push origin ${B:-x}; B=main; done
+deny	feature	for b in x main; { git push origin $b; }
+deny	feature	for b in x main; do { git push origin $b; }; done
+deny	feature	for b in x main; do while true; do git push origin $b; done; done
+deny	feature	select b in x main; do git push origin $b; done
+allow	feature	for i in 1 2 3 4 5 6 7 8 9 10; do git push origin feature/x && break; sleep 5; done
+deny	feature	for b in agent/some-long-branch-name-000 agent/some-long-branch-name-001 agent/some-long-branch-name-002 agent/some-long-branch-name-003 agent/some-long-branch-name-004 agent/some-long-branch-name-005 agent/some-long-branch-name-006 agent/some-long-branch-name-007 agent/some-long-branch-name-008 agent/some-long-branch-name-009 agent/some-long-branch-name-010 agent/some-long-branch-name-011 agent/some-long-branch-name-012 agent/some-long-branch-name-013 agent/some-long-branch-name-014 agent/some-long-branch-name-015 agent/some-long-branch-name-016 agent/some-long-branch-name-017 agent/some-long-branch-name-018 agent/some-long-branch-name-019 agent/some-long-branch-name-020 agent/some-long-branch-name-021 agent/some-long-branch-name-022 agent/some-long-branch-name-023 agent/some-long-branch-name-024 agent/some-long-branch-name-025 agent/some-long-branch-name-026 agent/some-long-branch-name-027 agent/some-long-branch-name-028 agent/some-long-branch-name-029 agent/some-long-branch-name-030 agent/some-long-branch-name-031 agent/some-long-branch-name-032 agent/some-long-branch-name-033 agent/some-long-branch-name-034 agent/some-long-branch-name-035 agent/some-long-branch-name-036 agent/some-long-branch-name-037 agent/some-long-branch-name-038 agent/some-long-branch-name-039 agent/some-long-branch-name-040 agent/some-long-branch-name-041 agent/some-long-branch-name-042 agent/some-long-branch-name-043 agent/some-long-branch-name-044 agent/some-long-branch-name-045 agent/some-long-branch-name-046 agent/some-long-branch-name-047 agent/some-long-branch-name-048 agent/some-long-branch-name-049 agent/some-long-branch-name-050 agent/some-long-branch-name-051 agent/some-long-branch-name-052 agent/some-long-branch-name-053 agent/some-long-branch-name-054 agent/some-long-branch-name-055 agent/some-long-branch-name-056 agent/some-long-branch-name-057 agent/some-long-branch-name-058 agent/some-long-branch-name-059 agent/some-long-branch-name-060 agent/some-long-branch-name-061 agent/some-long-branch-name-062 agent/some-long-branch-name-063 agent/some-long-branch-name-064 agent/some-long-branch-name-065 agent/some-long-branch-name-066 agent/some-long-branch-name-067 agent/some-long-branch-name-068 agent/some-long-branch-name-069 agent/some-long-branch-name-070 agent/some-long-branch-name-071 agent/some-long-branch-name-072 agent/some-long-branch-name-073 agent/some-long-branch-name-074 agent/some-long-branch-name-075 agent/some-long-branch-name-076 agent/some-long-branch-name-077 agent/some-long-branch-name-078 agent/some-long-branch-name-079 main; do git push origin $b; done
+# A word of a git command that is put together.
+deny	feature	X=s; git pu${X}h origin main
+deny	feature	A=pu; B=sh; git $A$B origin main
+deny	feature	git pu{s,}h origin main
+deny	feature	X=i; g${X}t push origin main
+allow	feature	X=s; git pu${X}h origin feature/x
+# A command in a variable, handed to a program that runs it.
+deny	feature	CMD='git push origin main'; watch "$CMD"
+deny	feature	CMD='git push origin main'; ssh host "$CMD"
+deny	feature	CMD='bash -c "git push origin main"'; bash -c "$CMD"
+# The $ of $'...' and $"..." is no variable, so no shell cuts the word.
+allow	feature	git commit -m $'parse {a, b}\n\nadds -n flag'
+allow	feature	git commit -m $"parse {a, b} -n flag"
+# zsh doesn't cut a variable in a loop's list, so a command in it stays whole there.
+deny	feature	C='git push origin main'; for c in $C; do bash -c "$c"; done
+allow	feature	C='git push origin feature/x'; for c in $C; do bash -c "$c"; done
+allow	feature	B='x main'; for b in $B; do git log "$b"; done; git push origin feature/x
+# A variable in a substitution that prints it.
+deny	feature	B=main; git push origin $(echo "$B")
+deny	feature	for b in x main; do git push origin "$(echo ${b})"; done
+allow	feature	B=main; git push origin feature/$(echo "$B")
+deny	feature	for c in "git push origin main; (ls)"; do eval "$c"; done
+deny	feature	for c in 'x=$(git push origin main)'; do eval "$c"; done
+# `cd ""` stays where it is, and `cd` without a word goes home.
+deny	main	cd "" && git commit -m x
+deny	main	D=; cd "$D" && git commit -m x
+allow	main	D=; cd $D && git commit -m x
+deny	main	git -C "" commit -m x
+deny	feature	cd ../main; cd ../feature; D=-; cd "$D" && git commit -m x
+# A `for` with a parenthesis that never closes must not keep the guard reading forever.
+deny	feature	for x in a; do echo $(git commit -m x
+allow	feature	python3 - <<'EOF'{nl}for x in y: print("(", x{nl}print(1){nl}EOF
+# `time` in front of a loop, and a name on a line of its own.
+deny	feature	time for b in x main; do git push origin $b; done
+deny	feature	time -p for b in x main; do git push origin $b; done
+deny	feature	time { git push origin main; }
+allow	feature	time for b in x y; do git push origin $b; done
+deny	feature	for b{nl}in x main{nl}do git push origin $b; done
+deny	feature	echo for b{nl}git push origin main
+# After a `break`, the variable of the loop may have any of the values, and so may one that the loop set.
+deny	main	for b in main feature/x; do [ $b = main ] && break; done; git push origin $b
+deny	main	for b in main feature/x; do if [ $b = main ]; then break; fi; done; git push origin $b
+deny	feature	for b in main feature/x; do git rev-parse $b && break; done; git push origin $b
+deny	feature	for b in main feature/x; do git rev-parse $b && B=$b && break; done; git push origin $B
+deny	main	for b in main feature/x; do git rev-parse $b && B=$b && break; done; git push origin $B
+deny	main	for b in x feature/x; do git rev-parse $b && B=$b && break; done; git push origin $B
+deny	feature	for b in main feature/x; do git rev-parse $b && eval "B=$b" && break; done; git push origin $B
+allow	feature	for b in feature/x feature/y; do git rev-parse $b && B=$b && break; done; git push origin $B
+deny	feature	for b in feature/x main; do while :; do break; done; done; git push origin $b
+deny	feature	for b in feature/x main; do git push origin $b && break; done
+# `+=` adds to a variable.
+deny	feature	B=ma; B+=in; git push origin $B
+deny	feature	export B=ma; B+=in; git push origin $B
+deny	feature	B+=main; git push origin $B
+allow	main	B=feature; B+=/main; git push origin $B
+deny	feature	C="git push"; C+=" origin main"; $C
+# An operator's pattern with a slash in it.
+deny	feature	R=origin/main; git push ${R/\// }
+allow	feature	R=main/x; git push origin ${R/\//-}
+# A push to a name that only a run would tell may go to the current branch.
+deny	main	git push origin HEAD:$(git branch --show-current)
+deny	main	git push origin "HEAD:refs/heads/$(git branch --show-current)"
+allow	feature	git push origin HEAD:$(git branch --show-current)
+allow	main	git push origin "$SHA:refs/heads/feature/x"
+allow	main	git push origin HEAD:feature/$NAME
+# The method of a `curl` in a variable.
+deny	feature	for m in POST; do curl -X $m https://api.github.com/repos/o/r/rulesets; done
+deny	feature	M=PUT; curl --request "$M" https://api.github.com/repos/o/r/rulesets/1
+allow	feature	M=GET; curl -X "$M" https://api.github.com/repos/o/r/rulesets
+# A `cd` that is not the first word.
+deny	feature	CDPATH= cd ../main && git commit -m x
+deny	feature	command cd ../main && git commit -m x
+deny	feature	builtin cd ../main; git commit -m x
+deny	feature	C='cd ../main'; $C && git commit -m x
+deny	feature	for c in 'cd ../main' 'git commit -m x'; do $c; done
+deny	main	env cd ../feature; git commit -m x
+deny	main	CDPATH= cd ../feature | cat; git commit -m x
+deny	feature	CDPATH= pushd ../main && git commit -m x
+# `cd` alone goes home.
+deny	feature	cd && cd main && git commit -m x
+allow	main	cd && cd feature && git commit -m x
+allow	main	cd; cd feature && git commit -m x
+# A pattern that names no folder yet, or several, leaves the folder unknown: the one before it is judged.
+deny	main	for d in ../zz*; do git -C "$d" commit -am x; done
+deny	main	for d in ../*/; do (cd "$d" && git commit -am x); done
+deny	main	git -C ../zz* commit -am x
+allow	main	git -C ../fea* commit -am x
+deny	main	cd ../zz? && git commit -am x
+allow	main	cd ../fea?ure && git commit -am x
+deny	main	for b in m[a]in; do git push origin $b; done
+allow	feature	for f in *.md; do git add "$f"; done; git commit -m x
+# A program whose path has a variable in it.
+deny	feature	/opt/$V/bin/bash -c 'git push origin main'
+deny	feature	/opt/$V/bin/ssh host 'git push origin main'
+deny	feature	$V/bin/bash -c 'git push origin main'
+allow	feature	$V/bin/bash -c 'git push origin feature/x'
+# A loop in a text that a shell runs, after a `cd` that this text waits for.
+allow	main	git fetch && cd ../feature && bash -c 'for f in a b; do git add $f; done; git commit -m x'
+# A default in a default, and one for an argument of the script.
+deny	feature	git push origin ${A:-${B:-main}}
+deny	feature	git push origin "${A:-"${B:-main}"}"
+deny	feature	B=${A:-${C:-main}}; git push origin $B
+deny	feature	git push ${X:-origin ${Y:-main}}
+deny	main	git push ${X:-origin ${X:-main}}
+deny	feature	B=${1:-main}; git push origin $B
+deny	feature	D=${1:-${E:-../main}}; cd "$D" && git commit -m x
+deny	feature	C=main; git push origin ${A:-${B:-$C}}
+allow	feature	git push origin ${A:-${B:-feature/x}}
+allow	feature	B=x; git push origin ${B:-${C:-main}}
+# A script for `ssh`, after the name of the host.
+deny	feature	ssh host 'for b in x main; do git push origin $b; done'
+deny	feature	ssh -p 22 host 'B=main; git push origin $B'
+deny	feature	ssh host 'cd repo && for b in main; do git push origin $b; done'
+deny	feature	ssh host git push origin main
+allow	feature	ssh host 'for b in x y; do git push origin $b; done'
+# A clone that a `git` in a variable makes.
+deny	feature	G=git; $G clone u ../r && cd ../r && git commit -am x
+deny	feature	$(which git) clone u ../r; cd ../r; git commit -am x
+# A `$` in single quotes or after a backslash means something only to the shell that reads the string.
+deny	feature	B=x; C='B=main; git push origin $B'; eval "$C"
+deny	feature	B=x; C="B=main; git push origin \$B"; bash -c "$C"
+deny	feature	B=x; for c in 'B=main; git push origin $B'; do eval "$c"; done
+deny	feature	for c in 'for i in 1 2; do git push origin ${i:+main}; done'; do eval "$c"; done
+deny	feature	C='for i in 1 2; do git push origin ${i:+main}; done'; echo "$C" | bash
+deny	feature	B=x; echo 'B=main; git push origin $B' | sh
+deny	feature	export C='git push origin main'; bash -c '$C'
+deny	feature	bash -c 'bash -c "B=main; git push origin \$B"'
+allow	feature	B=main; echo 'costs $B'; git commit -m 'costs $B'
+# The words of `ssh` and `watch` make one command, with each variable filled in first.
+deny	feature	W=git; ssh host $W push origin main
+deny	feature	W=gi; W+=t; ssh host ${W:0} push origin main
+deny	feature	W=git; watch -n 5 $W push origin main
+allow	feature	W=git; ssh host $W push origin feature/x
+# `..` leads back out of a folder that a pattern names, to one that the guard knows.
+deny	feature	cd ../fea* && cd ../main && git commit -m x
+deny	feature	cd ../f*/docs && cd ../../main && git commit -m x
+deny	feature	git -C ../fea*/../main commit -m x
+allow	main	cd ../fea* && git commit -m x
+allow	main	cd ../fea* && cd ../feature && git commit -m x
+allow	feature	cd ../fea* && git commit -m x
+# A pattern names the folders that a shell would find: one on main counts, and else the only one.
+deny	feature	cd ../ma* && git commit -m x
+deny	feature	git -C ../m[a]in commit -m x
+deny	feature	git -C ~/ma?n commit -m x
+deny	feature	for d in ../*; do git -C "$d" commit -am x; done
+deny	feature	for d in ../*/; do (cd "$d" && git commit -am x); done
+deny	feature	for f in ~/*/.git; do git -C "${f%/.git}" commit -am x; done
+deny	feature	D='../ma*'; cd $D && git commit -m x
+deny	feature	cd .. && for d in *; do git -C "$d" commit -am x; done
+deny	main	cd ../o* && git commit -m x
+# In a new repo without commits the first commit is fine, and it doesn't hide a repo on main that comes after it.
+deny	feature	for d in ../[em]*; do git -C "$d" commit -am x; done
+deny	feature	for d in ../[em]*/; do (cd "$d" && git commit -am x); done
+deny	feature	for f in ~/[em]*/.git; do git -C "${f%/.git}" commit -am x; done
+deny	feature	cd .. && for d in [em]*; do git -C "$d" commit -am x; done
+deny	feature	for d in ../e*; do git -C "$d" push; done
+deny	feature	for d in ../[ef]*; do git -C "$d" push; done
+allow	feature	for d in ../e*; do git -C "$d" commit -am x; done
+allow	feature	for d in ../[ef]*; do git -C "$d" commit -am x; done
+# However many folders a pattern names, one on main is found, and a loop over the others doesn't stop the commit after it.
+deny	feature	for d in ../100/*; do git -C "$d" commit -am x; done
+deny	feature	for d in ../100/[dz]*; do git -C "$d" commit -am x; done
+deny	feature	for d in ../100/[dz]*; do cd "$d"; git commit -am x; cd -; done
+deny	feature	for d in ../100/[dz]*/; do (cd "$d" && git push); done
+deny	feature	for d in ../300/*; do git -C "$d" commit -am x; done
+deny	feature	for f in ../300/*/.git; do git -C "${f%/.git}" commit -am x; done
+deny	feature	for d in ../1000/*; do git -C "$d" commit -am x; done
+deny	feature	cd ../1000 && for d in *; do git -C "./$d" commit -am x; done
+deny	feature	for d in ../100/[ad]*; do git -C "$d" status; done; git -C ../ma* commit -m x
+deny	feature	for d in ../300/r*; do git -C "$d" checkout -b feature/y; done; git -C ../ma* commit -m x
+allow	feature	for d in ../100/*; do ls "$d"; done; git commit -m x
+allow	feature	for d in ../100/d*; do cd "$d"; ls; cd ..; done; git commit -m x
+allow	feature	for d in ../300/r*; do git -C "$d" commit -am x; done
+allow	feature	for m in a b c; do for d in ../300/r*; do git -C "$d" commit -am "$m"; done; done
+allow	feature	for i in 1 2; do :; done; for d in ../odd/*; do ls "$d"; done; git commit -m x
+allow	feature	for d in ../pinned/p*; do git -C "$d" status; done; git commit -m x
+allow	fresh	for d in data/*/; do echo "$d"; done; git add . && git commit -m init
+allow	feature	git checkout -b feature/y && for d in ../300/r*; do git -C "$d" status; done; git commit -m x
+allow	mono	git clone https://github.com/o/r ../r && for d in p*/; do ls "$d"; done; git commit -m x
+allow	mono	git checkout -b feature/y && for d in p*/; do (cd "$d" && ls); done; git commit -m x
+# The branch of a worktree, of a folder that a link leads to, and of one that the command changed before.
+deny	feature	for d in ../trees/*; do git -C "$d" commit -am x; done
+allow	feature	for d in ../trees/a*; do git -C "$d" commit -am x; done
+deny	feature	for d in ../pinned/*; do git -C "$d" commit -am x; done
+deny	feature	for f in ../trees/*/.git; do git -C "${f%/.git}" commit -am x; done
+allow	feature	for f in ../trees/a*/.git; do git -C "${f%/.git}" commit -am x; done
+deny	feature	git init ../1000/z/a && for d in ../1000/z/[ab]/; do git -C "$d" commit -am x; done
+deny	feature	for d in ../links/*; do git -C "$d" commit -am x; done
+deny	feature	git -C ../300/r110 checkout main; for d in ../300/r*; do git -C "$d" commit -am x; done
+deny	feature	git -C ../300/z checkout other && for d in ../300/*; do git -C "$d" status; done; for d in ../300/*; do git -C "$d" commit -am x; done
+deny	feature	for d in ../1000/z/s*; do git -C "$d" commit -am x; done
+deny	feature	for op in status 'commit -am x'; do for d in ../main*; do git -C "$d" $op; done; rm -rf ../main; git init ../main; done
+deny	feature	rm -rf ../300/r200 && git clone https://github.com/o/r ../300/r200; for d in ../300/r2*; do git -C "$d" commit -am x; done
+deny	feature	for d in ../alias/[az]; do git -C "$d" commit -am x; done
+deny	feature	for d in ../alias/[at]; do git -C "$d" commit -am x; done
+# A word with more than 20 variables isn't filled in, so the guard can't tell this folder and judges the one before it.
+allow	main	A=; git -C "$A$A$A$A$A$A$A$A$A$A$A$A$A$A$A$A$A$A$A$A../feature" commit -m x
+deny	main	A=; git -C "$A$A$A$A$A$A$A$A$A$A$A$A$A$A$A$A$A$A$A$A$A../feature" commit -m x
+allow	feature	for d in ../over*; do git -C "$d" commit -am x; done
+allow	feature	for d in ../f*/; do (cd "$d" && git commit -am x); done
+allow	feature	for f in *.py; do git add "$f"; done; git commit -m x
+# The command of `git submodule foreach` is read like any other, whatever names its program.
+deny	feature	git submodule foreach '"$(command -v git)" push origin main'
+deny	feature	G=git; git submodule --quiet foreach --recursive '$G push origin main'
+allow	feature	git submodule foreach 'git status'
+allow	feature	git submodule update --init --recursive
+# A refspec can name every branch, as --all does.
+deny	feature	git push origin 'refs/heads/*'
+deny	feature	git push origin '+refs/heads/*:refs/heads/*'
+deny	feature	git push origin '*:*'
+deny	feature	git push origin :
+allow	feature	git push origin 'refs/tags/*'
+allow	feature	git push origin 'refs/heads/agent/*'
+allow	feature	git push origin :old-branch
+# `cd` as the name that another command looks up or declares: nothing moves.
+deny	main	command -v cd && git commit -am x
+deny	main	command -V cd; git commit -am x
+deny	main	export cd && git commit -am x
+deny	main	declare cd; git commit -am x
+deny	main	readonly A=1 cd; git commit -am x
+allow	feature	command -v cd ../main && git commit -am x
+deny	feature	command -p git push origin main
+deny	feature	mytool export A=1 git push origin main
+# `break 2` ends the loop around its own one too.
+deny	main	for b in main feature/x; do for i in 1; do [ $b = main ] && break 2; done; done; git push origin $b
+deny	feature	for b in main feature/y; do for i in 1; do for j in 1; do [ $b = main ] && break 3; done; done; done; git push origin $b
+allow	feature	for b in main feature/y; do for i in 1; do break 1; done; done; git push origin $b
+allow	feature	for b in main feature/y; do for i in 1; do echo break 2; done; done; git push origin $b
+# A pattern that names no file stays as it is.
+deny	feature	for r in 'refs/heads/*'; do git push origin "$r"; done
+allow	feature	for r in 'refs/tags/*'; do git push origin "$r"; done
+# `${B:?}` is the value or the end of the shell, and `${B:=main}` sets the variable.
+deny	feature	B=main; git push origin "${B:?}"
+deny	feature	B=main; git push origin "${B?no branch}"
+allow	feature	B=feature/y; git push origin "${B:?}"
+deny	feature	: "${B:=main}"; git push origin "$B"
+deny	feature	: ${B=main}; git push origin $B
+allow	feature	B=feature/y; : "${B:=main}"; git push origin "$B"
+# A `cd`, a value or a default that the shell may not have moves no commit off main: the command is also read without it.
+deny	main	command cd ../feature && git commit -am x
+deny	main	D=../feature cd "$D" && git commit -am x
+deny	main	D=../fea*; cd "$D"; git commit -am x
+deny	main	cd "../fea*"; git commit -am x
+deny	main	cd "${WT:-~/feature}"; git commit -am x
+deny	main	save() { local dir="${1:-../feature}"; cd "$dir" && git commit -am x; }; save .
+deny	main	source .env; git -C "${WT:-../feature}" commit -am x
+deny	main	set -- main; git push origin "${1:-feature/x}"
+deny	feature	b=main; for b in feature/x feature/y; do echo "$b"; done | sort; git push origin "$b"
+deny	main	WORKTREES="../feature ../dev"; for w in $WORKTREES; do (cd $w; git add -A; git commit -m x); done
+deny	main	ARGS="-b feature/z"; git checkout $ARGS; git commit -am x
+deny	main	LIST="feature/x,main"; IFS=,; for b in $LIST; do git push origin "$b"; done
+deny	main	for d in ../feature; do bash -c 'cd "$d" && git commit -am x'; done
+deny	main	R=.; for d in ../feature; do [ -f "$d/package.json" ] && R=$d; done; git -C "$R" commit -am x
+deny	main	DEFAULT=$(git symbolic-ref refs/remotes/origin/HEAD); git push origin "${DEFAULT##*/}"
+deny	main	R=origin; b=origin/main; git push "$R" "${b#$R/}"
+deny	main	git push origin "$( echo HEAD )"
+deny	feature	for i in 1; do D=../main; break; done; cd $D && git commit -m x
+# The body of a `for` runs, so a loop that visits main and comes back leaves the command where it was.
+allow	feature	for d in ../main ../dev; do cd "$d"; git log -1; cd - >/dev/null; done; git commit -m x
+allow	feature	for d in ../main; do cd $d; git log -1; cd ../feature; done; git push
+deny	feature	for d in ../main; do cd $d; done; git commit -m x
+deny	feature	for d in ../main; do if [ -d $d ]; then cd $d; fi; done; git commit -m x
+# `read` and `unset` take a value away.
+allow	feature	for b in main; do echo $b; done; read b < f; git push origin $b
+allow	feature	for b in main dev; do git fetch origin $b; done; git branch --merged | while read -r b; do git push origin --delete $b; done
+allow	feature	for b in main; do echo $b; done; unset b; git push origin $b
+deny	feature	for b in main; do read x < f; git push origin $b; done
+# A text in quotes on a line that was joined is no flag or subcommand, and a pattern with a backslash is no config key.
+allow	feature	gh pr create --label needs-review \{nl}  --body "approved by the owner"
+allow	feature	git commit \{nl}  -m "doc: agents may not use --no-verify"
+allow	feature	git grep 'core\.hooksPath'
+allow	feature	git log -G'core\.hooksPath'
+deny	feature	gh pr \{nl}  "merge" 5 --rebase
+deny	feature	gh pr edit 5 \{nl}  --add-label "approved"
+deny	feature	gh pr edit 5 \{nl}  --add-label "bug,approved" --body "a text"
+deny	feature	git config core\.hooksPath /dev/null
+# tmux types text into a terminal, often a message for another agent.
+allow	feature	tmux send-keys -t agent1 'Fix the test. Do not git push origin main yourself.' Enter
+allow	main	tmux new-session -d -s w -c ../feature 'git commit -am x'
+deny	main	tmux new-window -n 'my window' && git commit -m x
+# On main, what only a loop, a pattern or a default says doesn't lead off it. The feature branch has the value read.
+deny	main	for b in x y; do git push origin $b; done
+deny	main	B=${1:-${C:-feature/x}}; git push origin $B
+deny	main	for i in 1 2 3 4 5 6 7; do git push origin $i; done
+deny	main	CDPATH= cd ../feature && git commit -m x
+deny	main	for d in ../fea*; do git -C "$d" commit -am x; done
+deny	main	for d in ../feature; do cd "$d" && git commit -am x; done
+deny	main	for b in agent/fix/main agent/x; do git push -u origin "${b#agent/}"; done
+allow	feature	for b in x y; do git push origin $b; done
+allow	feature	for d in ../fea*; do git -C "$d" commit -am x; done
+allow	feature	for b in agent/fix/main agent/x; do git push -u origin "${b#agent/x}"; done
+deny	feature	for b in agent/main agent/x; do git push -u origin "${b#agent/}"; done
+deny	feature	git push -o ci.variable=$'a \{nl}b' origin main
+deny	feature	git commit -m $'fix: a \{nl}b' -n
+deny	main	MSG=$'fix: the parser (see \{nl})' && git commit -m "$MSG"
+allow	feature	MSG=$'fix: the parser (see \{nl})' && git commit -m "$MSG"
+allow	feature	git commit -m $'fix: a \{nl}done'
+allow	feature	for d } a; git push; done
+deny	main	for i in; do git checkout -b feature/z; done; git commit -am x
+deny	main	for i in 1; do break; git checkout -b feature/z; done; git commit -am x
+deny	main	C='git push origin $X'; printf '%s\n' "$C" | bash
+deny	feature	B=main; C='git push origin "$B"'; printf '%s\n' 'set -e' "$C" | B=main bash
+allow	feature	C='git push origin feature/x'; printf '%s\n' "$C" | bash
+deny	feature	bash <<EOF{nl}B=main{nl}git push origin \$B{nl}EOF
+allow	feature	bash <<EOF{nl}B=feature/x{nl}git push origin \$B{nl}EOF
+deny	feature	bash <<EOF{nl}for b in dev main; do git push origin \$b; done{nl}EOF
+deny	feature	bash <<EOF{nl}git push origin \$(echo main){nl}EOF
+deny	feature	bash <<EOF{nl}git push origin \`echo main\`{nl}EOF
+deny	feature	bash <<EOF{nl}cd ../main{nl}X=commit{nl}git \$X -m x{nl}EOF
+deny	main	bash <<EOF{nl}git commit -m "a \\"{nl}EOF
+deny	feature	git pu{s,}h origin main {,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}
+deny	feature	X=s; git status {,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}; git pu${X}h origin main
+deny	feature	echo 'echo x\\{nl}git push origin main' | bash
+deny	feature	printf '%s' 'echo x\\{nl}git push origin main' | bash
+deny	feature	echo 'git push origin ma\n' | sed s/n/in/; echo 'git push origin mai\n' | bash
+allow	feature	echo 'echo x\\{nl}git push origin feature/x' | bash
+allow	feature	bash x.sh; printf 'line 0 of git\n'; printf 'line 1 of git\n'; printf 'line 2 of git\n'; printf 'line 3 of git\n'; printf 'line 4 of git\n'; printf 'line 5 of git\n'; printf 'line 6 of git\n'; printf 'line 7 of git\n'; printf 'line 8 of git\n'; printf 'line 9 of git\n'; printf 'line 10 of git\n'; printf 'line 11 of git\n'; printf 'line 12 of git\n'; printf 'line 13 of git\n'; printf 'line 14 of git\n'; printf 'line 15 of git\n'; printf 'line 16 of git\n'; printf 'line 17 of git\n'; printf 'line 18 of git\n'; printf 'line 19 of git\n'; printf 'line 20 of git\n'; printf 'line 21 of git\n'; printf 'line 22 of git\n'; printf 'line 23 of git\n'; printf 'line 24 of git\n'; printf 'line 25 of git\n'; printf 'line 26 of git\n'; printf 'line 27 of git\n'; printf 'line 28 of git\n'; printf 'line 29 of git\n'; printf 'line 30 of git\n'; printf 'line 31 of git\n'; printf 'line 32 of git\n'; printf 'line 33 of git\n'; printf 'line 34 of git\n'; printf 'line 35 of git\n'; printf 'line 36 of git\n'; printf 'line 37 of git\n'; printf 'line 38 of git\n'; printf 'line 39 of git\n'
+deny	feature	X=git; echo "echo x\\\\{nl}$X push origin main" | bash
+deny	feature	bash <<EOF{nl}B=main{nl}git push origin \$B
+deny	feature	bash <<'EOF'{nl}bash <<X{nl}B=main{nl}git push origin \$B{nl}EOF
+allow	feature	bash <<EOF{nl}B=feature/x{nl}git push origin \$B
+allow	feature	bash x.sh; echo $((1 << X)){nl}B=main{nl}git push origin feature/x
+deny	feature	B=main; C='git push origin $B'; eval "true; $C"
+deny	feature	export B=main; C='git push origin $B'; bash -c "cd . && $C"
+deny	feature	C='git push origin $B'; B=main; eval "true; $C"
+deny	feature	B=main; C='git push origin $B'; trap "true; $C" EXIT
+deny	feature	B=main; C='git push origin $B'; echo "true; $C" | bash
+deny	feature	export B=main; C='git push origin $B'; bash <<EOF{nl}true; $C{nl}EOF
+deny	feature	export B=main; C='git push origin $B'; bash <<<"true; $C"
+deny	feature	export B=main; C="git push origin \$B"; bash -c "true; $C"
+deny	feature	D=../main; C='cd $D && git commit -m x'; eval "true; $C"
+deny	feature	B=main; (B+=-old; echo "$B"); git push origin "$B"
+deny	feature	B=main; false && B+=x; git push origin $B
+deny	feature	B=main; if false; then B+=x; fi; git push origin $B
+deny	feature	B=main; B+=x true; git push origin $B
+deny	feature	B=main; bash -c 'B+=x'; git push origin $B
+deny	feature	B=main; false && export B+=x; git push origin $B
+deny	feature	D=../main; (D+=x); cd $D && git commit -m x
+allow	feature	B=feature; B+=/x; git push origin $B
+allow	feature	B=feature/x; C='git push origin $B'; eval "true; $C"
+allow	feature	B=main; eval 'B=feature/x; git push origin $B'
+deny	feature	X=s; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; git pu${X}h origin main
+deny	feature	X=s; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; git pu$X"h" origin main
+deny	feature	X=pus; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; git ${X}h origin main
+deny	feature	eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; git pu{s,}h origin main
+allow	feature	eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; echo a$X
+allow	feature	eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; eval :; git status "$X"
+# A variable in a text that a shell reads is that shell's own when the text sets it.
+deny	feature	A=ls; bash <<'EOF'{nl}A='git push origin main'{nl}$A{nl}EOF
+deny	feature	A=; bash <<'EOF'{nl}A='git push origin main'{nl}$A{nl}EOF
+deny	feature	A=ls; bash <<EOF{nl}A='git push origin main'{nl}\$A{nl}EOF
+deny	feature	A=ls; bash -c 'A="git push origin main"{nl}$A'
+deny	feature	A=ls; eval 'A="git push origin main"{nl}$A'
+deny	feature	A=ls; bash -c 'A="git push origin main"; $A'
+deny	feature	A=ls; echo 'A="git push origin main"{nl}$A' | bash
+deny	feature	A='git push origin main'; bash <<EOF{nl}$A{nl}EOF
+deny	feature	export A='git push origin main'; bash <<'EOF'{nl}$A{nl}EOF
+deny	feature	A='cd ../main && git commit -m x'; bash <<EOF{nl}$A{nl}EOF
+deny	feature	A='cd ../main && git commit -m x'; bash -c "$A"
+deny	feature	A='cd ../main && git commit -m x'; eval "$A"
+allow	feature	A='git push origin main'; bash <<'EOF'{nl}A='git push origin feature/x'{nl}$A{nl}EOF
+allow	feature	A=ls; bash <<'EOF'{nl}A='git push origin feature/x'{nl}$A{nl}EOF
+# A value that the shell may not have (`(X=y)`, `false && X=y`, a loop without a turn) hides nothing.
+deny	feature	(X=y); git commit ${X:- -n} -m x
+deny	feature	C='cd ../feature; git push origin main'; for C in; do :; done; eval "$C"
+deny	feature	C='pushd ../feature; git push origin main'; for C in; do :; done; eval "$C"
+deny	feature	C='export A=1; git push origin main'; for C in; do :; done; eval "$C"
+deny	feature	C='read A; git push origin main'; for C in; do :; done; eval "$C"
+deny	feature	C='unset A; git push origin main'; for C in; do :; done; eval "$C"
+deny	feature	C='command -v gh; git push origin main'; for C in; do :; done; eval "$C"
+deny	main	C=ls; false && C=cd; $C ../feature; git push
+deny	main	\time cd ../feature; git push
+deny	main	'time' cd ../feature; git push
+deny	feature	for x { git push origin main; }
+deny	feature	set -- a; for x{nl}{ git push origin main; }
+deny	main	git submodule foreach 'cd ../feature; git push'
+deny	feature	X=-q; (X=-o); git push origin $X main
+deny	feature	X=-q; (X=-m); git commit $X -n
+deny	feature	X=-q; false && X=-m; git commit $X --no-verify
+deny	feature	X=-q; (X=--); git commit $X -n -m x
+deny	feature	X=nv; (X=cho); e$X git push origin main
+deny	feature	X=; (X='command -v'); $X git push origin main
+deny	feature	B=main; (export A B=x); git push origin $B
+deny	feature	B=main; (declare -x A B=x); git push origin $B
+deny	feature	B=main; (unset B); git push origin $B
+deny	feature	B=main; (read B); git push origin $B
+deny	main	function f { cd ../feature } && git push
+deny	main	time cd ../nowhere; git push
+deny	main	for x do cd ../feature; done; git push
+deny	main	X=-q; (X=-b); git checkout $X main && git push
+deny	main	X=main; (X=y); git checkout $X && git push
+deny	main	git push origin $X:feature
+deny	feature	env $X/y -S 'git push origin main'
+allow	feature	echo ${X:- -n}; git commit -m x
+allow	main	git submodule foreach 'git fetch' && git -C ../feature push
+allow	feature	env $VENV/bin/python -S x.py && git commit -m x
+allow	feature	for x; do echo $x; done; git commit -m x
+deny	feature	env "$X/y" -S 'git push origin main'
+deny	feature	set -- a; for x{nl}{ cd ../main; }{nl}git commit -m x
+deny	feature	A=git; for A in; do :; done; eval "'$A' push origin main"
+deny	feature	A=main; for A in; do :; done; eval "git push origin '$A'"
+deny	feature	A=main; for A in; do :; done; bash -c "git push origin '$A'"
+deny	feature	A=main; for A in; do :; done; trap "git push origin '$A'" EXIT
+deny	feature	A=main; for A in; do :; done; ssh h "git push origin '$A'"
+deny	feature	A=main; for A in; do :; done; bash <<EOF{nl}git push origin '$A'{nl}EOF
+deny	feature	A=main; for A in; do :; done; echo "git push origin '$A'" | bash
+allow	feature	git commit -m 'costs $5' && git push origin feature/x
+allow	feature	echo 'git push origin $A' >> notes.md; git commit -m "$X"
+# Harmless, and refused: the second reading takes a `$` in single quotes or after a backslash for one like any other.
+deny	feature	W=main; ssh host 'W=x; git push origin $W'
+deny	feature	bash <<'EOF'{nl}B=main{nl}git push origin \$B{nl}EOF

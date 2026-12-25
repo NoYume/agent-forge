@@ -4,7 +4,7 @@
 #
 #   checks start <owner/repo> <sha> <name> <app slug>
 #       Prints the id of the app's newest check of that name on the commit that is not completed.
-#       When there is none, it creates one in progress and prints that id.
+#       When there is none, it creates one in progress and prints that id, once the list shows the check.
 #   checks write <owner/repo> <sha> <name> pass|fail <title> <summary file> <state file> [--id <id>]
 #       Completes the check: with --id it updates that check run, without it it creates one. The
 #       state file's text becomes the check's output text, and write reads it back afterwards. An
@@ -36,8 +36,11 @@
 #
 # A check's output text holds 65,535 bytes, and nothing shows what GitHub does with a longer one. write
 # refuses a longer state before it sends anything. It reads the text back, up to five times, because
-# GitHub can answer a read right after a write from an older copy. If the text still differs, write sets
-# the check to failed, so a check never stays green over a state the run did not write.
+# GitHub can answer a read right after a write from an older copy. If the text still differs, or can't be
+# read, write sets the check to failed, so a check never stays green over a state the run did not write.
+# Every other subcommand finds a check through GitHub's list of a commit's checks, which can stay old for
+# longer than the check itself. So start and write then read the list too, up to five times, until it shows
+# the check as they left it. A list that stays old is no error, because the check itself is right.
 #
 # last reads the head, the before sha when it is hex and not all zeros, the commits the PR's last 20
 # force-pushes replaced, and then up to 30 more of the PR's commits, newest first. Among all of them it
@@ -52,7 +55,7 @@ set -Eeuo pipefail
 LIMIT=65535       # bytes in a check's output text, and in its summary
 MORE=30           # commits of the PR last reads besides the head, the before sha and the replaced ones
 FORCE_PUSHES=20   # force-pushes whose replaced commit last looks at
-READS=5           # times write reads its text back before it takes the text to differ
+READS=5           # times write reads its text back, and start and write read the list, before they give up
 
 die() {
   printf 'checks: %s\n' "$*" >&2
@@ -82,6 +85,20 @@ runs() {
   jq -s --arg n "$3" '[.[].check_runs[] | select(.name == $n)]' "$tmp/pages" >"$tmp/runs.json" 2>/dev/null ||
     die "the check runs on $2 are not in the shape GitHub lists them"
 }
+# need_pause: the seconds between two reads, in $pause.
+need_pause() {
+  pause=${CHECKS_READ_PAUSE:-2}
+  [[ $pause =~ ^[0-9]+$ ]] || die "CHECKS_READ_PAUSE must be whole seconds"
+}
+# wait_list <repo> <sha> <name> <jq args and filter>: reads the list until the filter holds for one of its checks.
+wait_list() {
+  local repo=$1 sha=$2 name=$3 i; shift 3
+  for (( i = 1; i <= READS; i++ )); do
+    (( i == 1 )) || sleep "$pause"
+    # In a subshell, because runs ends the script when a read fails.
+    if ( runs "$repo" "$sha" "$name" ) 2>/dev/null && jq -e "$@" "$tmp/runs.json" >/dev/null 2>&1; then return; fi
+  done
+}
 # newest <repo> <sha> <name> <slug>: the app's newest completed check of that name that has a text,
 # as {id, text} in $tmp/newest.json. Returns 3 when the commit has none.
 newest() {
@@ -96,7 +113,7 @@ case $cmd in
   start)
     (( $# == 4 )) || die "usage: checks start <owner/repo> <sha> <name> <app slug>"
     repo=$1 sha=$2 name=$3 slug=$4
-    need_repo "$repo"; need_sha "$sha"
+    need_repo "$repo"; need_sha "$sha"; need_pause
     runs "$repo" "$sha" "$name"
     id=$(jq -r --arg slug "$slug" '[.[] | select(.app.slug == $slug and .status != "completed") | .id] | max // empty' "$tmp/runs.json")
     if [[ -z $id ]]; then
@@ -104,6 +121,7 @@ case $cmd in
       api "$tmp/made.json" "create the check run" -X POST "repos/$repo/check-runs" --input "$tmp/body.json"
       id=$(jq -r '.id // empty' "$tmp/made.json")
       [[ $id =~ ^[0-9]+$ ]] || die "GitHub sent no id for the new check run"
+      wait_list "$repo" "$sha" "$name" --argjson id "$id" 'any(.[]; .id == $id)'
     fi
     printf '%s\n' "$id" ;;
 
@@ -130,8 +148,7 @@ case $cmd in
     esac
     [[ -f $summary_file ]] || die "no summary file at $summary_file"
     [[ -f $state_file ]] || die "no state file at $state_file"
-    pause=${CHECKS_READ_PAUSE:-2}
-    [[ $pause =~ ^[0-9]+$ ]] || die "CHECKS_READ_PAUSE must be whole seconds"
+    need_pause
     # --rawfile, not -Rs: jq 1.8.1 reading raw input splits a character that crosses its 4 KB buffer.
     bytes=$(jq -n --rawfile s "$state_file" '$s | utf8bytelength')
     (( bytes <= LIMIT )) || die "the state is $(commas "$bytes") bytes, over the $(commas "$LIMIT") a check holds"
@@ -150,19 +167,25 @@ case $cmd in
       id=$(jq -r '.id // empty' "$tmp/sent.json")
       [[ $id =~ ^[0-9]+$ ]] || die "GitHub sent no id for the new check run"
     fi
-    same=0
+    problem=''
     for (( i = 1; i <= READS; i++ )); do
       (( i == 1 )) || sleep "$pause"
-      api "$tmp/back.json" "read check run $id back" "repos/$repo/check-runs/$id"
-      if jq -e --rawfile state "$state_file" '(.output.text // "") == $state' "$tmp/back.json" >/dev/null 2>&1; then same=1; break; fi
+      if ! gh api "repos/$repo/check-runs/$id" >"$tmp/back.json" 2>"$tmp/err"; then problem="can't read check run $id back: $(head -n 1 "$tmp/err")"
+      elif jq -e --rawfile state "$state_file" '(.output.text // "") == $state' "$tmp/back.json" >/dev/null 2>&1; then problem=''; break
+      else problem="check run $id: the text read back differs from the text written"; fi
     done
-    if (( ! same )); then
-      jq -n '{status: "completed", conclusion: "failure",
-              output: {title: "The gate could not store its state", text: "",
-                       summary: "GitHub holds another text for this check than the one the gate wrote. Run the gate again."}}' >"$tmp/body.json"
+    if [[ -n $problem ]]; then
+      jq -n --arg n "$name" '
+        (if $n == "review verdict" then {who: "review", what: "record", next: "Rerun the review."}
+         else {who: "gate", what: "state", next: "Run the gate again. A rerun is no sign-off. If you had just signed off, it takes the `approved` label off, and you sign off again after it."} end) as $m
+        | {status: "completed", conclusion: "failure",
+           output: {title: "The \($m.who) could not store its \($m.what)", text: "",
+                    summary: "The \($m.who) could not confirm that GitHub holds the text it wrote for this check. \($m.next)"}}' >"$tmp/body.json"
       gh api -X PATCH "repos/$repo/check-runs/$id" --input "$tmp/body.json" >/dev/null 2>&1 || true
-      die "check run $id: the text read back differs from the text written"
-    fi ;;
+      die "$problem"
+    fi
+    wait_list "$repo" "$sha" "$name" --argjson id "$id" --arg c "$conclusion" --rawfile state "$state_file" \
+      'any(.[]; .id == $id and .conclusion == $c and (.output.text // "") == $state)' ;;
 
   read)
     (( $# == 4 )) || die "usage: checks read <owner/repo> <sha> <name> <app slug>"

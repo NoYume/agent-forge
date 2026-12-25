@@ -1,23 +1,32 @@
 name: CI
 
+# Not after a merge: a PR's run tests the PR merged into its base, and the PR from dev to main tests dev again.
 on:
   pull_request:
-    branches: [dev, main]
-  push:
     branches: [dev, main]
 
 permissions:
   contents: read
 
 jobs:
-  check:
-    runs-on: ubuntu-latest
+  # Three machines with one processor each cost about half of one with two, and finish sooner. GitHub stops a job on
+  # ubuntu-slim after 15 minutes. A new step goes to the part that takes the least time.
+  tests:
+    name: tests (${{ matrix.part }})
+    runs-on: ubuntu-slim
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [review, flows, guard]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2   # the base branch too: a test compares the actions' versions with it
 
       - name: Shell syntax
+        if: matrix.part == 'guard'
         run: |
           for f in scripts/*.sh review/git-guard.sh review/agent-repo-setup review/tests/run.sh review/tests/run-gate.sh review/tests/run-gate-flow.sh review/tests/run-automerge.sh review/tests/run-setup.sh review/tests/run-signoff.sh review/tests/run-review.sh review/tests/run-review-flow.sh review/tests/run-tally.sh review/tests/run-replay.sh review/agent-automerge review/signoff-agent-pr review/gate-replay review/review-tally review/review-replay review/templates/agent-repo/.github/agent-gate/gate review/templates/agent-repo/.github/agent-gate/gather review/templates/agent-repo/.github/agent-gate/digest review/templates/agent-repo/.github/agent-gate/apply review/templates/agent-repo/.github/agent-gate/checks review/templates/agent-repo/.github/agent-gate/run review/templates/agent-repo/.github/agent-gate/classify review/templates/agent-repo/.github/agent-gate/review-rules review/templates/agent-repo/.github/agent-gate/review-gather review/templates/agent-repo/.github/agent-gate/review-read review/templates/agent-repo/.github/agent-gate/review-apply review/templates/agent-repo/.github/agent-gate/review-rerun review/templates/agent-repo/.github/agent-gate/review-run review/templates/agent-repo/.github/agent-gate/review-only-rules.sh review/tests/review-cases/bin/gh review/tests/review-cases/bin/curl review/tests/review-cases/claude review/tests/apply-cases/bin/gh review/tests/automerge-cases/bin/gh review/tests/setup-cases/bin/gh review/tests/setup-cases/bin/security review/tests/signoff-cases/bin/gh review/tests/signoff-cases/touchid review/tests/flow-cases/claude review/tests/tally-cases/bin/gh settings/statusline-command.sh; do
             bash -n "$f"
@@ -25,42 +34,59 @@ jobs:
 
       # Errors only until the older scripts have been cleaned up against shellcheck's warnings.
       - name: shellcheck
+        if: matrix.part == 'review'
         run: shellcheck -S error scripts/*.sh review/git-guard.sh review/agent-repo-setup review/tests/run.sh review/tests/run-gate.sh review/tests/run-gate-flow.sh review/tests/run-automerge.sh review/tests/run-setup.sh review/tests/run-signoff.sh review/tests/run-review.sh review/tests/run-review-flow.sh review/tests/run-tally.sh review/tests/run-replay.sh review/agent-automerge review/signoff-agent-pr review/gate-replay review/review-tally review/review-replay review/templates/agent-repo/.github/agent-gate/gate review/templates/agent-repo/.github/agent-gate/gather review/templates/agent-repo/.github/agent-gate/digest review/templates/agent-repo/.github/agent-gate/apply review/templates/agent-repo/.github/agent-gate/checks review/templates/agent-repo/.github/agent-gate/run review/templates/agent-repo/.github/agent-gate/classify review/templates/agent-repo/.github/agent-gate/review-rules review/templates/agent-repo/.github/agent-gate/review-gather review/templates/agent-repo/.github/agent-gate/review-read review/templates/agent-repo/.github/agent-gate/review-apply review/templates/agent-repo/.github/agent-gate/review-rerun review/templates/agent-repo/.github/agent-gate/review-run review/templates/agent-repo/.github/agent-gate/review-only-rules.sh review/tests/review-cases/bin/gh review/tests/review-cases/bin/curl review/tests/review-cases/claude review/tests/apply-cases/bin/gh review/tests/automerge-cases/bin/gh review/tests/setup-cases/bin/gh review/tests/setup-cases/bin/security review/tests/signoff-cases/bin/gh review/tests/signoff-cases/touchid review/tests/flow-cases/claude review/tests/tally-cases/bin/gh
 
       - name: JSON
+        if: matrix.part == 'guard'
         run: jq empty settings/claude.json vendor/lock.json
 
-      - name: Guard tests
-        run: review/tests/run.sh
-
-      - name: Gate tests
-        run: review/tests/run-gate.sh
-
-      - name: Gate flow tests
-        run: review/tests/run-gate-flow.sh
-
-      - name: Pause switch tests
-        run: review/tests/run-automerge.sh
-
-      - name: Setup and update tests
-        run: review/tests/run-setup.sh
-
-      - name: Sign-off tests
-        run: review/tests/run-signoff.sh
-
       - name: Review tests
+        if: matrix.part == 'review'
         run: review/tests/run-review.sh
 
+      - name: Guard tests
+        if: matrix.part == 'guard'
+        run: review/tests/run.sh
+
+      - name: Ruby, which agent-repo-setup needs
+        if: matrix.part == 'guard'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ruby
+
+      - name: Setup and update tests
+        if: matrix.part == 'guard'
+        run: review/tests/run-setup.sh
+
+      - name: Gate flow tests
+        if: matrix.part == 'flows'
+        run: review/tests/run-gate-flow.sh
+
       - name: Review flow tests
+        if: matrix.part == 'flows'
         run: review/tests/run-review-flow.sh
 
-      - name: Tally tests
-        run: review/tests/run-tally.sh
-
       - name: Replay tests
+        if: matrix.part == 'guard'
         run: review/tests/run-replay.sh
 
+      - name: Gate tests
+        if: matrix.part == 'flows'
+        run: review/tests/run-gate.sh
+
+      - name: Pause switch tests
+        if: matrix.part == 'guard'
+        run: review/tests/run-automerge.sh
+
+      - name: Sign-off tests
+        if: matrix.part == 'guard'
+        run: review/tests/run-signoff.sh
+
+      - name: Tally tests
+        if: matrix.part == 'guard'
+        run: review/tests/run-tally.sh
+
       - name: Workflows match their templates
+        if: matrix.part == 'guard'
         run: |
           diff .github/workflows/review.yml review/templates/agent-repo/.github/workflows/review.yml
           diff .github/workflows/risk-gate.yml review/templates/agent-repo/.github/workflows/risk-gate.yml
@@ -68,6 +94,7 @@ jobs:
           diff -r .github/agent-gate review/templates/agent-repo/.github/agent-gate
 
       - name: Workflow lint (actionlint)
+        if: matrix.part == 'guard'
         run: |
           curl -fsSL -o "$RUNNER_TEMP/actionlint.tgz" https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
           echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $RUNNER_TEMP/actionlint.tgz" | sha256sum -c -
@@ -75,6 +102,19 @@ jobs:
           "$RUNNER_TEMP/actionlint" -config-file .github/actionlint.yaml .github/workflows/*.yml
 
       - name: Workflow lint (zizmor)
+        if: matrix.part == 'guard'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: pipx run zizmor==1.33.1 --config .github/zizmor.yml .github/workflows
+        run: pipx run zizmor==1.33.1 --config .github/zizmor.yml .github/workflows .github/dependabot.yml
+
+  # The one check that the rulesets require. It runs after a failure too: GitHub lets a PR merge when a required job is skipped.
+  check:
+    needs: tests
+    if: always()
+    runs-on: ubuntu-slim
+    timeout-minutes: 2
+    steps:
+      - name: Every part passed
+        env:
+          RESULT: ${{ needs.tests.result }}
+        run: '[[ $RESULT == success ]]'

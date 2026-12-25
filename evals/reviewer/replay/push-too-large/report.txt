@@ -1,0 +1,9 @@
+Followed REVIEW.md from the default branch at 4a7c19e2b05d.
+
+I read `src/report.sh` and the function it calls.
+
+1 finding:
+
+1. Bug `src/report.sh:6`: an empty file makes the script print `total: ` with no number. The sum comes back empty, so `[ "" -eq 0 ]` fails with `integer expression expected` and the `else` branch runs. Fix: treat an empty sum as 0.
+
+   Failure scenario: `src/report.sh empty.txt` on an empty file writes an error to stderr, prints `total: ` and exits 0. The description says it prints `nothing to count`.

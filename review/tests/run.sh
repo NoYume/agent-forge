@@ -30,6 +30,35 @@ repo override main commit
 repo "main two" main commit
 repo "override two" main commit
 repo "r&d" main commit
+# Folders for patterns that name many. In 100 a new repo, 300 plain folders and a repo on main after them; in 300 as many
+# repos on a branch and one on main; in 1000 as many files and a repo on main; in mono 300 folders of one repo.
+repo 100/a main; repo 100/z main commit; repo 300/z main commit; repo 1000/z main commit
+repo mono feature/x commit; repo 300/r110 feature/x commit
+for (( i = 100; i < 400; i++ )); do printf '%s\n' "$tmp/100/d$i" "$tmp/mono/p$i" "$tmp/300/r$i/.git/objects" "$tmp/300/r$i/.git/refs"; done | xargs mkdir -p
+for (( i = 100; i < 400; i++ )); do echo 'ref: refs/heads/feature/x' >"$tmp/300/r$i/.git/HEAD"; done
+for (( i = 1000; i < 2000; i++ )); do : >"$tmp/1000/f$i"; done
+# In fresh, a repo without commits, 2000 folders; in odd 120 with a file HEAD, for which the guard has to ask git; in pinned
+# 300 repos that are on no branch and one on main, whose HEAD is a link.
+repo fresh main; repo pinned/z main commit
+for (( i = 1000; i < 3000; i++ )); do echo "$tmp/fresh/data/$i"; done | xargs mkdir -p
+for (( i = 100; i < 400; i++ )); do printf '%s\n' "$tmp/odd/o$i" "$tmp/pinned/p$i/.git/objects" "$tmp/pinned/p$i/.git/refs"; done | xargs mkdir -p
+for (( i = 100; i < 400; i++ )); do echo 1234567890123456789012345678901234567890 >"$tmp/pinned/p$i/.git/HEAD"; done
+for (( i = 100; i < 220; i++ )); do : >"$tmp/odd/o$i/HEAD"; done
+ln -sf refs/heads/main "$tmp/pinned/z/.git/HEAD"
+# Two worktrees, the one on main with a relative path to its repo, and a link to a folder in a repo on main.
+repo tree feature/x commit
+mkdir "$tmp/trees" "$tmp/links" "$tmp/1000/z/in"
+g -C "$tmp/tree" worktree add -q -b feature/a "$tmp/trees/a"
+g -C "$tmp/tree" worktree add -q -b main "$tmp/trees/z"
+echo 'gitdir: ../../tree/.git/worktrees/z' >"$tmp/trees/z/.git"
+ln -s ../1000/z/in "$tmp/links/in"
+# In alias a repo and a worktree on trunk, which is another name for main, and next to them one repo on a real branch.
+repo alias/a feature/x commit; repo alias/z main commit; repo alias-of main commit
+for each in alias/z alias-of; do g -C "$tmp/$each" symbolic-ref refs/heads/trunk refs/heads/main; done
+g -C "$tmp/alias/z" checkout -q trunk; g -C "$tmp/alias-of" checkout -q -b feature/x; g -C "$tmp/alias-of" worktree add -q "$tmp/alias/t" trunk
+g -C "$tmp/300/z" branch other
+mkdir -p "$tmp/1000/z/a" "$tmp/1000/z/b" "$tmp/1000/z/s1/objects" "$tmp/1000/z/s2/objects"
+for each in in s1 s2; do echo 'ref: refs/heads/feature/x' >"$tmp/1000/z/$each/HEAD"; done   # these make no repo
 g -C "$tmp/main" branch other
 g -C "$tmp/main" branch docs/readme
 printf '%s  push-main\n' "$tmp/override" "$tmp/override two" > "$tmp/overrides"
@@ -160,7 +189,10 @@ quick "2000 checkouts" deny "$(times 'git checkout -b feature/y && ' 2000) git c
 quick "60000 variables after a push" deny "git push origin main $(times '$x ' 60000)"
 quick "50000 branches in one push" deny "git push origin $(times 'x ' 50000)"
 quick "a variable that doubles 24 times" allow "A=ab; $(times 'A=$A$A; ' 24) git push origin \$A"
-quick "300 variables of 900 variables each" allow "A=; $(times "A=$(times '$A' 900); " 300) git push origin \$A"
+quick "100 variables of 900 variables each" allow "A=; $(times "A=$(times '$A' 900); " 100) git push origin \$A"
+# The guard keeps the first 300 values that a command sets. It judges a folder in a later one as the current folder.
+quick "a folder in the 300th variable" allow "cd ../main; $(times 'A=; ' 299) B=../feature; git -C \$B commit -m x"
+quick "a folder in the 301st variable" deny "cd ../main; $(times 'A=; ' 300) B=../feature; git -C \$B commit -m x"
 r=$(reason_of "cd $tmp/main/gone && git commit -m x")
 has_text "a folder that is not there: the reason says so" "$r" "isn't there yet" yes
 r=$(reason_of "cd ../main; cd $tmp/gone; git commit -m x")
@@ -188,7 +220,55 @@ bash r.sh"
 quick "a variable that names itself after an option" deny "A='-a \$A'; \$A; git push origin main"
 quick "a long variable that names itself after an option" deny "A='-b \$A $(times '-a ' 600)'; \$A; git push origin main"
 quick "a variable that runs itself" deny "A='$(times 'eval "$A";' 90) git status'; eval \"\$A\"; git commit -m x"
+quick "a loop over 50 folders with 90 pushes in it" deny "for d in main $(for (( i = 1; i < 50; i++ )); do printf '/tmp/%s ' "$i"; done); do $(times 'git -C $d push origin feature/x; ' 90) done"
+quick "a commit of 4900 files, each in a variable" allow "git commit -m x $(times '$x ' 4900)"
+quick "a commit of 6000 files, each from a command" deny "git commit -m x $(times '$(x) ' 6000)"
+quick "a loop over 4900 files" deny "for f in $(times 'a ' 4900); do git add \$f; git commit -m x; done"
+quick "a loop over 50 values with 3000 words in it" deny "for b in $(times 'a ' 50); do git add $(times '\${b%x} ' 3000); done; git commit -m x"
+quick "a loop over 4900 values with a blank" deny "A='x y'; for f in $(times '$A ' 4900); do :; done; git push origin main"
+quick "a loop over 400 files" allow "for f in $(times 'a ' 400); do git add \$f; done; git commit -m x"
+quick "a loop over 4900 files without git" allow "for f in $(times 'a ' 4900); do x=\$f; y=\$x; done"
+quick "three loops of 8 in each other" allow "$(for v in a b c; do printf 'for %s in 1 2 3 4 5 6 7 8; do ' $v; done) git push origin \$a/\$b/\$c; done; done; done"
+quick "250 lines that start with a variable" allow "$(times $'$x a\n' 250) git commit -m x"
+quick "2000 lines that start with a variable" deny "$(times $'$x a\n' 2000) git push origin main"
+quick "25 pairs of empty braces" deny "git push origin main $(times '{,}' 25)"
+quick "1600 pairs of empty braces" deny "git push origin main $(times '{,}' 1600)"
+quick "a loop over 1600 pairs of empty braces" deny "for b in $(times '{,}' 1600); do git push origin main; done"
+quick "a loop over 1000 patterns" deny "for d in $(times '../m* ' 1000); do git -C \$d commit -m x; done"
+quick "1000 patterns, and a commit after the loop" allow "for d in $(times '../f* ' 1000); do ls \$d; done; git commit -m x"
+quick "a pattern four folders deep" allow 'for f in /*/*/*/*; do echo $f; done; git commit -m x'
+quick "25 pairs of empty braces after a push spelled with one" deny "git pu{s,}h origin main $(times '{,}' 25)"
+quick "300 choices in braces" allow "git add $(times '{a,b,c} ' 100); git commit -m x"
+quick "30000 variables in one word after env" deny "env X=1 $(times '${x}y' 30000); git push origin main"
+quick "30000 variables in one word" deny "git push origin main $(times '${x}y' 30000)"
+quick "a line of 6000 words in a script whose quote stays open" deny "cat > x.sh <<'EOF'
+echo \"it's
+git push origin main $(times 'x ' 6000)
+EOF
+bash x.sh"
+quick "a commit with a 200KB message from variables" allow "X=a; git commit -m \"$(times 'word $X ' 25000)\""
 quick "a 200KB word that names a file" allow "cat > \"$(fill / 200000)\"; git commit -m x"
+# Judging has 7 s in all, whatever the command holds: a hook that is stopped after its 10 s blocks nothing.
+quick "a folder in a word of 200KB" deny "cd \"$(times 'mktemp ' 30000)\$x\"; git push origin main"
+quick "3000 times eval" deny "$(times 'eval ' 3000)git push origin main"
+quick "3000 times eval, with no commit or push" allow "$(times 'eval ' 3000)git status"
+# In a loop the guard asks git only so often. What it asked before the loop doesn't count.
+quick "a script with 96 commits and a loop that runs it" allow "cat > t.sh <<'EOF'
+$(times 'git -C "$work" checkout -q -b y
+git -C "$work" commit -qam x
+' 48)EOF
+for t in t*.sh; do bash \"\$t\"; done; git push origin feature/x"
+# The guard reads a command and runs nothing of it, not even where bash would take a word for a number.
+for word in "a[\`touch $tmp/ran\`]" "a[\$(touch $tmp/ran)]"; do
+  for command in "tmux '$word' 'p q' git -C ../main checkout other && git push" "ssh h '$word' 'p q' git -C ../main checkout other && git push" \
+    "for $word in 1; do git push; done" "export '$word=1'; git push" "'$word=1'; git push" "for i in 1; do break '$word'; done; git push" \
+    "A='$word'; git push origin \"\${A:\$A}\"" "A=x; git push origin \"\${A:$word}\""; do verdict "$command" >/dev/null; done
+done
+# Nor where text in it looks like a line that the guard's own reader prints, whose fields are split by a \037.
+for command in "X=\$'\\@run|1|a[\$(touch $tmp/ran)]|2|cd|nowhere'; git commit -m x" "echo 'x|1|a[\$(touch $tmp/ran)]|2|cd|nowhere' | bash; git push"; do
+  command=${command//@/$'\n'}; verdict "${command//|/$'\037'}" >/dev/null
+done
+expect "the guard runs no part of a command" no "$([[ -e $tmp/ran ]] && echo yes || echo no)"
 r=$(reason_of 'git commit -m "x')
 has_text "an open quote: the reason says it could not read the command" "$r" "could not read" yes
 

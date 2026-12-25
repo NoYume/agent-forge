@@ -69,14 +69,14 @@ Claude Code still reads from `~/.claude`. `scripts/link.sh` links `~/.claude/CLA
 
 ## CI
 
-Each repo defines its own pipeline in `.github/workflows/`. In the user's repos, CI runs on every push and every pull request and runs the same commands a developer runs locally. Three examples:
+Each repo defines its own pipeline in `.github/workflows/`. In the user's repos, CI runs on every push and every pull request and runs the same commands a developer runs locally. In agent-forge it runs only on pull requests into `dev` and `main`, and not again after a merge, to save Actions minutes. Three examples:
 
 
 | Kind of repo                      | CI steps                                                                                                                                                        |
 | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Python with uv                    | `uv sync --locked`, `uv run ruff check`, `uv run ruff format --check`, `uv run pytest`                                                                          |
 | Bun website (Astro on Cloudflare) | `bun install --frozen-lockfile`, `bun run check`, `bun run test`, Playwright e2e on Chromium and WebKit, then `bunx lhci autorun` for phone performance budgets |
-| agent-forge (shell and JSON)      | `bash -n` on every script, `shellcheck -S error`, `jq empty settings/claude.json vendor/lock.json`, the ten test runners in `review/tests/` (`run.sh`, `run-gate.sh`, `run-gate-flow.sh`, `run-automerge.sh`, `run-setup.sh`, `run-signoff.sh`, `run-review.sh`, `run-review-flow.sh`, `run-tally.sh`, `run-replay.sh`), a diff of the repo's own workflows and `.github/agent-gate/` against the templates, and `actionlint` and `zizmor` on `.github/workflows/` |
+| agent-forge (shell and JSON)      | `bash -n` on every script, `shellcheck -S error`, `jq empty settings/claude.json vendor/lock.json`, the ten test runners in `review/tests/` (`run.sh`, `run-gate.sh`, `run-gate-flow.sh`, `run-automerge.sh`, `run-setup.sh`, `run-signoff.sh`, `run-review.sh`, `run-review-flow.sh`, `run-tally.sh`, `run-replay.sh`), a diff of the repo's own workflows and `.github/agent-gate/` against the templates, `actionlint` on `.github/workflows/`, and `zizmor` on that folder and `.github/dependabot.yml` |
 
 
 What to do about CI:
@@ -218,6 +218,30 @@ When the user signs while a review is reading, the PR still passes on that commi
 After a push, the gate may keep the sign-off (see "Signing off" below). The review still reviews the new code. Findings the user signed stay covered, and a new Important finding blocks until it is settled or the user signs again. When the gate drops the sign-off, the findings it covered block again, and the gate reruns the review so the verdict shows it. A review that reads new code also shows the second call the signed findings among the open ones, so a push that fixes one closes it when that review finds the sign-off dropped. While the sign-off stands, that answer counts only for the findings it doesn't cover.
 
 A sign-off also clears the findings that waited for the user, such as one held in `observe`: the summary stops listing them as waiting. They are listed again once the gate drops the sign-off.
+
+#### Checking the reviewer
+
+Three checks show how far the review can be trusted. `evals/reviewer/README.md` has the scores and describes the tables.
+
+- **The eval** reviews past PRs again, some with a known bug and some healthy, and scores what `/code-review` reports. The cases live in `.claude/code-review/eval/`. Build and run it with `/eval-builder`, which asks before each run:
+
+  ```bash
+  claude code-review eval run --model claude-sonnet-5-6
+  ```
+
+- **The replay table** shows what the review's second model call answers on saved inputs. Run it again when the call's prompt or model changes:
+
+  ```bash
+  review/review-replay --table evals/reviewer/replay.md
+  ```
+
+- **The tally** lists what happened to each finding the review posted or listed on a merged PR. Run it at least every 60 days, because GitHub deletes a PR's record after 90:
+
+  ```bash
+  review/review-tally <owner/repo> --cases <the repo's cases.yaml> --table evals/reviewer/<repo>-tally.md
+  ```
+
+The user fills the `yours` column of the replay table and the tallies with `agree` or a correction.
 
 ### The risk gate and sign-off
 
@@ -363,6 +387,47 @@ The gate then checks each later run against the record:
 
 When the gate drops a sign-off, it removes `approved`, says why in its comment, and the user signs off again.
 
+#### Dependabot's PRs in agent-forge
+
+agent-forge's workflows name each action by its commit, so a new release doesn't reach them by itself. Once a month Dependabot opens one PR into `dev` that moves all actions to newer releases, in the workflows and in their templates. It leaves out releases younger than seven days. Its settings are in `.github/dependabot.yml`, which GitHub reads from `main`. The user's other repos get the new commits through `agent-repo-setup --update`.
+
+Dependabot writes no proof, so the gate blocks its PR until an agent has checked the update:
+
+1. For each action, read the release notes and the code that changed between the two commits. Look for anything new that it can read, send or run.
+2. Add `## Verification`, with a `Level:` line, and `## How to undo` to the PR's text. The gate then runs again. Turn on auto-merge with `gh pr merge <n> --auto --rebase`, because Dependabot doesn't.
+3. The user signs off, because the workflows are protected. The gate asks for it even when the review is red, since nobody answers findings on a bot's PR.
+
+Green checks on that PR don't show that the gate, the review and the digest work with the new versions. Those three run from `main`, so they use the older versions until `dev` is merged into `main`. Before that only CI runs a new version, and the one action CI uses is `actions/checkout`.
+
+To take an update back, open a PR that does three things:
+
+1. It puts the older commit and version in the workflows and the templates.
+2. It names the action and that version in `going_back` in `review/tests/run-gate-flow.sh`, for example `actions/checkout@7.0.1`. Without it the tests refuse an older version.
+3. It names the withdrawn release under `ignore` in `.github/dependabot.yml`. Dependabot reads its settings from `main`. Once the entry is there, it leaves that release out and can still move the other actions:
+
+   ```yaml
+       ignore:
+         - dependency-name: actions/checkout
+           versions: ["7.0.2"]
+   ```
+
+When Dependabot later moves the action to another release, its PR fails until the `going_back` entry is taken out. Another repo that got the withdrawn release through `agent-repo-setup --update` keeps it until `--update` runs there again and that repo's `dev` is merged into its `main`.
+
+An update can break the gate or the review itself, and that shows only once it is on `main`. Then the PR that takes it back can't get their checks either, and the rulesets let nobody merge without them. The user swaps those checks for one named `recovery`, and gives that one only to the repair. A PR without it stays blocked, also when an agent turns on auto-merge. But anyone with write access can set such a check, and so can a workflow, so no agent should be at work in the repo until step 4 is done:
+
+1. Stop every agent session that works in this repo, scheduled ones too. Then give the PR that takes the update back the new check:
+
+   ```bash
+   gh api repos/NoYume/agent-forge/statuses/<the PR's last commit> -f state=success -f context=recovery
+   ```
+
+2. In the repo's settings, open the rulesets "agent-pr: dev" and "agent-pr: default branch". In each, add `recovery` to the required checks first, and then take off the checks that can't pass.
+3. Merge the PR into `dev`. Open the PR from `dev` to `main` and look at its commits: nothing but the repair may have reached `dev` since step 1. Give its last commit the check in the same way, and merge it.
+4. Run `agent-repo-setup`. It writes both lists of required checks again, with the gate's and the review's checks and without `recovery`.
+5. Have an agent push to each PR that was opened or pushed to while `main` was broken, for example by rebasing it on `dev`. When there is nothing to push, close the PR and open it again. Both start a new gate run and a new review. Rerunning the old ones doesn't help, because a rerun uses the workflow files from when the run first started.
+
+Another repo that got the broken update through `agent-repo-setup --update` needs the same steps, with the PR that `--update` opens there as the repair.
+
 #### Repo variables
 
 The gate reads three repo variables. `AGENT_AUTOMERGE` is the pause switch described below. `AGENT_GATE_MODEL` names the model that answers the classifier's questions and writes the digest's summary. It is `claude-sonnet-5-5` when the variable is unset. `AGENT_APP_CLIENT_ID` is the client ID of `code-review-penguin`, which the gate, the review and the digest use to ask for the app's token. `agent-repo-setup` sets it. The review reads two more, `AGENT_REVIEW_MODE` and `AGENT_REVIEW_LEVEL`, described under "The review".
@@ -444,7 +509,7 @@ The "Mine alone" list in `global/AGENTS.md` covers what only the user does: push
 - on public repos, adds an Actions policy that allows `pull_request_target` for `risk-gate.yml`, since GitHub blocks that event in public repos by default from 2026-12-02. `digest.yml` joins the policy once the default branch's copy runs on that event, and `review.yml` once the default branch's copy runs in `agent-verdict`. A policy lists the only events its workflows may run on, so a digest or a review that still runs on `pull_request` stays out;
 - sets the `CLAUDE_CODE_OAUTH_TOKEN` secret from the macOS Keychain (service `claude-review-oauth`) without printing it: once in each environment, and once for the repo while the default branch has the older review, which reads the repo-level secret. Once the default branch's `review.yml` runs in `agent-verdict`, setup deletes the repo-level secret, because a workflow on any branch can read it. It deletes it only after both environments hold the token;
 - sets the `AGENT_APP_KEY` secret in `agent-verdict` only, from the Keychain (service `agent-forge-app-key`), and the `AGENT_APP_CLIENT_ID` variable. The job that calls the review's model reads `agent-model`, so it never holds the key;
-- finds the CI job names and creates or updates both rulesets. The rulesets require the gate check name that the default branch's `risk-gate.yml` reports: `risk-gate (<base>)`, or plain `risk-gate` while the default branch has an older workflow. They also require `risk-gate verdict (<base>)` from the app once that workflow runs in `agent-verdict`, and the `dev` ruleset requires `review verdict` from the app once the default branch's `review.yml` does. When setup can't read that `review.yml`, it changes no ruleset, policy or repo-level token on that run and says so.
+- finds the CI job names and creates or updates both rulesets. Each ruleset requires the CI jobs that report a check with a fixed name on every PR into its branch. Setup lists the jobs in `pull_request` workflows that it leaves out, because a PR can merge while one of them fails, and says what to do about them: jobs whose check name varies (a matrix, a called workflow or an expression in the name) and jobs that a filter under `pull_request` keeps from some PRs. When setup can't read a CI file, it names the file, takes no CI check out of the rulesets and exits with status 1. The rulesets also require the gate check name that the default branch's `risk-gate.yml` reports: `risk-gate (<base>)`, or plain `risk-gate` while the default branch has an older workflow. They require `risk-gate verdict (<base>)` from the app once that workflow runs in `agent-verdict`, and the `dev` ruleset requires `review verdict` from the app once the default branch's `review.yml` does. When setup can't read that `review.yml`, it changes no ruleset, policy or repo-level token on that run and says so.
 
 It needs three things from the user once. The first two are per machine, and the third is per repo:
 
@@ -456,6 +521,8 @@ security add-generic-password -U -a "$USER" -s agent-forge-app-key -w "$(base64 
 ```
 
 The third is installing `code-review-penguin` on the repo. Without it the gate can't get a token, and every PR's gate fails. GitHub also refuses the app as a check source in that repo, so setup can't update the rulesets. It prints GitHub's reason, says the app isn't installed and lists the install as the step to do, and the rulesets keep the checks they had. A missing or locked Keychain item stops only the secret it feeds: the script says which, and the next run sets it.
+
+The machine also needs Ruby 2.6 or newer, which setup reads the repo's CI workflows with. Without it, setup stops before it changes anything and says so. `--session` and `--update` don't need it.
 
 Modes: no flag sets up the repo you're in; `--create public|private` creates the GitHub repo for a new local project; `--check` reports what's missing and changes nothing. That includes gate files that differ from the templates, a `dev` with no `REVIEW.md`, an environment that admits another branch than the default one, a ruleset that requires another gate check name than the default branch reports or other check sources than setup sets, a newest PR into `dev` with no check from the app, which means the app may not be installed, a newest PR into `dev` with no `review verdict` from the app once the default branch has the trusted review, and a repo-level token that setup has yet to delete; `--session` is the SessionStart hook; `--update` opens a PR that brings the repo's gate files up to date; `--dry-run` prints the commands without running them and names a ruleset that requires another gate check name, and with `--update` it prints the PR it would open.
 

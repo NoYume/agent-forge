@@ -1,0 +1,1 @@
+Input written by hand: the push changes `total`, and the report finds the failure on an unchanged line of `report_total`

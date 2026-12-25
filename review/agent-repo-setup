@@ -18,6 +18,7 @@
 # One-time machine setup it relies on: the review token and the app's key in the macOS Keychain
 #   security add-generic-password -a "$USER" -s claude-review-oauth -w
 #   security add-generic-password -a "$USER" -s agent-forge-app-key -w "$(base64 -i <key.pem> | tr -d '\n')"
+# Ruby 2.6 or newer, which reads the repo's workflows,
 # the code-review-penguin GitHub App installed on the repo,
 # and the Claude GitHub App installed on your account (https://github.com/apps/claude).
 
@@ -60,7 +61,7 @@ while (( $# )); do
     --update) mode=update ;;
     --dry-run) dry=1 ;;
     --create) mode=create; visibility=${2:-}; shift ;;
-    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,23p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
   shift
@@ -382,12 +383,20 @@ if [[ $mode == update ]]; then
   exit 0
 fi
 
+# Ruby reads the repo's workflows. Without it, the repo's own CI jobs would be left out of the required checks.
+need_ruby() {
+  ruby -ryaml -e 'YAML.safe_load("", permitted_classes: [], aliases: true)' 2>/dev/null && return
+  say "agent-repo-setup reads the repo's workflows with Ruby 2.6 or newer, which is missing here or can't read YAML. Install it, then run this again."
+  exit 2
+}
+
 # --- New project: create the GitHub repo -------------------------------------------------
 if [[ $mode == create ]]; then
   [[ $visibility == public || $visibility == private ]] || { say "--create takes public or private."; exit 2; }
   [[ -z $url ]] || { say "This repo already has an origin remote. Run without --create."; exit 2; }
   [[ $(git branch --show-current) == main ]] || { say "Switch to main first."; exit 2; }
   git rev-parse -q --verify HEAD >/dev/null || { say "Make the first commit on main, then run this again."; exit 2; }
+  need_ruby
   if ! git cat-file -e HEAD:.github/workflows/risk-gate.yml 2>/dev/null; then
     say "Adding the review and risk-gate workflows on main."
     run install_templates "$root"
@@ -412,6 +421,7 @@ if [[ $admin != true ]]; then
   say "$repo isn't yours to configure. Agents still use their own branches here; PRs follow that repo's rules."
   exit 0
 fi
+need_ruby
 fix() { [[ $mode == setup ]]; }  # true when this run may change things
 
 # Forks: PRs go to your fork by default, and Actions are on.
@@ -653,24 +663,104 @@ if on_branch "$def"; then
   fi
 fi
 
-# Rulesets. Required checks: review and risk-gate, plus every CI job that runs on PRs, each tied to
+# Rulesets. Required checks: review and risk-gate, plus the CI jobs that every PR reports, each tied to
 # GitHub Actions. The gate's verdict and the review's verdict are tied to the app, each once the
 # default branch's workflow writes it. A required check with no source passes on a check of that name
 # from anyone.
 dev_ruleset_new=0   # 1 when this run creates the dev ruleset
 if on_branch "$def" && on_branch dev; then
-  ci_checks=$(gh api "repos/$repo/contents/.github/workflows?ref=$def" --jq '.[].name' 2>/dev/null |
-    grep -Ev '^(review|risk-gate|digest)\.ya?ml$' | while read -r f; do
-      gh api -H 'Accept: application/vnd.github.raw' "repos/$repo/contents/.github/workflows/$f?ref=$def" 2>/dev/null |
-        ruby -ryaml -e '
-          y = (YAML.safe_load($stdin.read) rescue nil)
-          exit unless y.is_a?(Hash)
-          on = y["on"] || y[true]
-          evs = on.is_a?(Hash) ? on.keys.map(&:to_s) : Array(on).map(&:to_s)
-          exit unless evs.include?("pull_request")
-          (y["jobs"] || {}).each { |id, j| n = (j.is_a?(Hash) && j["name"]) || id; puts n unless n.to_s.include?("${{") }'
-    done | sort -u)
-  [[ -z $ci_checks ]] && say "Note: no CI workflow runs on pull requests here, so PRs are checked only by the review and the risk gate. Add one."
+  # The checks that the repo's own CI jobs report. A required check that GitHub never reports blocks the PR, so a ruleset
+  # requires only the names that the workflows together report on every PR into its branch. The run lists the other jobs:
+  # those that a filter keeps from some PRs or from all, and those whose name varies, because GitHub adds a matrix value
+  # or the called job to it or fills in an expression. When a file can't be read, no CI check leaves a ruleset.
+  ci_read=1 ci_report='' ci_branches=(dev)
+  [[ $def == dev ]] || ci_branches+=("$def")
+  ci_unread() { # <what> <what to do>
+    ci_read=0
+    if [[ $mode == check ]]; then todo+=("$1 on $def not read")
+    else waiting+=("Couldn't read $1 on $def, so setup takes no CI check out of the rulesets. $2"); fi
+  }
+  ci_dir=$(mktemp -d)
+  ci_files=$(gh api "repos/$repo/contents/.github/workflows?ref=$def" --jq '.[].name' 2>/dev/null) || ci_unread "the workflows" "Run agent-repo-setup again."
+  while read -r f; do
+    to=$(mktemp -d "$ci_dir/XXXXXX")/$f   # in a folder of its own: on a Mac CI.yml and ci.yml are one file
+    gh api -H 'Accept: application/vnd.github.raw' "repos/$repo/contents/.github/workflows/$(jq -rn --arg f "$f" '$f | @uri')?ref=$def" >"$to" 2>/dev/null ||
+      { rm -f "$to"; ci_unread "$f" "Run agent-repo-setup again."; }
+  done < <(grep -E '\.ya?ml$' <<<"$ci_files" | grep -Ev '^(review|risk-gate|digest)\.ya?ml$')
+  # Prints lines of a kind, a branch and a text, with tabs between them.
+  ci_report=$(ruby -ryaml -rdate -e '
+    dir, *branches = ARGV
+    # The last pattern that fits the branch decides, and a ! in front turns it around. The folders that `**/` stands
+    # for can be none, so `**/dev` fits dev.
+    fits = ->(patterns, branch) {
+      last = Array(patterns).map(&:to_s).select { |pattern|
+        parts = pattern.delete_prefix("!").gsub(%r{\\.|(?<![^/])\*\*/|\*\*|\*|[.^$(){}|]}) { |c|
+          c == "**/" ? "(?:.*/)?" : c == "**" ? ".*" : c == "*" ? "[^/]*" : c[0] == "\\" ? c : "\\" + c }
+        branch =~ /\A#{parts}\z/ }.last
+      last && !last.start_with?("!") }
+    # Does the file run on a push to every branch that a PR into this one can come from? Those checks are on the commit
+    # that the PR shows. A PR from a fork has none.
+    pushed = ->(push, branch) {
+      push = {} unless push.is_a?(Hash)
+      next false if push["paths"] || push["paths-ignore"]
+      next Array(push["branches"]) == ["**"] if push["branches"]
+      next Array(push["branches-ignore"]) == [branch] if push["branches-ignore"]
+      !push["tags"] && !push["tags-ignore"] }
+    seen = Hash.new { |all, key| all[key] = [] }   # [branch, name] => [file, which PRs report it]
+    paths = Dir.children(dir).flat_map { |own| Dir.children(File.join(dir, own)).map { |file| File.join(dir, own, file) } }
+    paths.sort_by { |path| File.basename(path) }.each do |path|
+      file = File.basename(path)
+      y = YAML.safe_load(File.read(path, encoding: "utf-8"), permitted_classes: [Date, Time, Symbol], aliases: true)
+      next unless y.is_a?(Hash) && y["jobs"].is_a?(Hash)
+      on = y["on"] || y[true]
+      on = Array(on).map { |event| [event, nil] }.to_h unless on.is_a?(Hash)
+      next unless on.key?("pull_request")
+      pr = on["pull_request"].is_a?(Hash) ? on["pull_request"] : {}
+      reported = branches.map { |branch|
+        prs = if on.key?("push") && pushed.(on["push"], branch) then :all
+              elsif (pr["branches"] && !fits.(pr["branches"], branch)) || fits.(pr["branches-ignore"], branch) then :none
+              elsif pr["types"] && !(%w[opened synchronize] - Array(pr["types"])).empty? then :some
+              elsif pr["paths"] then [:with, Array(pr["paths"]).sort]
+              elsif pr["paths-ignore"] then [:without, Array(pr["paths-ignore"]).sort]
+              else :all end
+        [branch, prs] }.to_h
+      y["jobs"].each do |id, job|
+        job = {} unless job.is_a?(Hash)
+        name = (job["name"] || id).to_s
+        varies = job["uses"] || (job["strategy"].is_a?(Hash) && job["strategy"]["matrix"]) || name.include?("${{")
+        if varies && reported.values.uniq != [:none]
+          puts "varying\t\t#{id} (#{file})"
+          next
+        end
+        reported.each { |branch, prs| seen[[branch, varies ? id.to_s : name]] << [file, prs] }
+      end
+    rescue StandardError => e
+      puts "unread\t#{file}\t#{e.message.lines.first.to_s.strip}"
+    end
+    seen.each do |(branch, name), found|
+      prs = found.map(&:last)
+      # One file with `paths` and one with the same `paths-ignore` report the name on every PR between them.
+      every = prs.include?(:all) || prs.any? { |kind, paths| kind == :with && prs.include?([:without, paths]) }
+      kind = every ? "required" : prs.uniq == [:none] ? "never" : "skipped"
+      puts "#{kind}\t#{branch}\t#{name}#{" (#{found.map(&:first).uniq.join(", ")})" unless every}"
+    end' "$ci_dir" "${ci_branches[@]}") || ci_unread "the workflows" "Ruby stopped on them, see the error above."
+  rm -rf "$ci_dir"
+  while IFS=$'\t' read -r f why; do
+    ci_unread "$f" "Fix the file, then run agent-repo-setup again. Ruby says: $why"
+  done < <(sed -n $'s/^unread\t//p' <<<"$ci_report")
+  ci_jobs() { awk -F'\t' -v kind="$1" -v branch="$2" '$1 == kind && $2 == branch { print $3 }' <<<"$ci_report"; }   # <kind> <branch>
+  joined() { awk 'NR > 1 { printf "; " } { printf "%s", $0 }'; }   # a name can hold a comma
+  if (( ci_read )); then
+    names=$(ci_jobs varying '' | joined)
+    [[ -z $names ]] || say "Note: these CI jobs aren't required, because their name on GitHub varies, so a PR can merge while one of them fails: $names. To block it, make sure that a job with a fixed name and \`if: always()\` waits for them and fails unless they passed."
+    for branch in "${ci_branches[@]}"; do
+      names=$(ci_jobs never "$branch" | joined)
+      [[ -z $names ]] || say "Note: a branch filter keeps these CI jobs from every PR into $branch: $names."
+      names=$(ci_jobs skipped "$branch" | joined)
+      [[ -z $names ]] || say "Note: PRs into $branch don't always run these CI jobs, so they aren't required there, and a PR can merge while one of them fails: $names. To require a job, take the filter off \`pull_request\` in its file, so that it runs on every PR, and let its steps skip what a PR doesn't need."
+    done
+    [[ -n $ci_report ]] || say "Note: no CI workflow runs on pull requests here, so PRs are checked only by the review and the risk gate. Add one."
+  fi
 
   # GitHub runs the gate from $def, so $def's risk-gate.yml decides the gate's check name: risk-gate (<base>)
   # when it names the check after the PR's base branch, plain risk-gate when it is older.
@@ -682,16 +772,17 @@ if on_branch "$def" && on_branch dev; then
   elif [[ $mode == check ]]; then todo+=("gate workflow on $def not read")
   else waiting+=("Couldn't read the gate workflow on $def, so the rulesets are left as they are. Run agent-repo-setup again."); fi
 
-  # checks_json <integration id> <name>...: the named checks, each from the app whose id comes before
-  # it, then the repo's CI jobs from GitHub Actions. A pair with an empty name is left out.
+  # checks_json <branch> <integration id> <name>...: the named checks, each from the app whose id comes before
+  # it, then the CI jobs that PRs into the branch always run, from GitHub Actions. A pair with an empty name is left out.
   checks_json() {
+    local branch=$1; shift
     { while (( $# > 1 )); do printf '%s\t%s\n' "$1" "$2"; shift 2; done
-      sed "s/^/$ACTIONS_APP_ID"$'\t/' <<<"$ci_checks"; } | grep -v $'\t$' |
+      sed "s/^/$ACTIONS_APP_ID"$'\t/' <<<"$(ci_jobs required "$branch" | sort)"; } | grep -v $'\t$' |
       jq -R 'split("\t") | {context: .[1], integration_id: (.[0] | tonumber)}' | jq -s .
   }
   sources='.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | "\(.context)\t\(.integration_id)"'
   review_verdict=''; ! review_trusted || review_verdict='review verdict'
-  dev_rules=$(jq -n --argjson checks "$(checks_json "$ACTIONS_APP_ID" review "$APP_ID" "$review_verdict" "$ACTIONS_APP_ID" "$gate_dev" "$APP_ID" "$verdict_dev")" '{
+  dev_rules=$(jq -n --argjson checks "$(checks_json dev "$ACTIONS_APP_ID" review "$APP_ID" "$review_verdict" "$ACTIONS_APP_ID" "$gate_dev" "$APP_ID" "$verdict_dev")" '{
     name: "agent-pr: dev", target: "branch", enforcement: "active", bypass_actors: [],
     conditions: {ref_name: {include: ["refs/heads/dev"], exclude: []}},
     rules: [{type: "deletion"}, {type: "non_fast_forward"}, {type: "required_linear_history"},
@@ -699,7 +790,7 @@ if on_branch "$def" && on_branch dev; then
         require_code_owner_review: false, require_last_push_approval: false,
         required_approving_review_count: 0, required_review_thread_resolution: true}},
       {type: "required_status_checks", parameters: {strict_required_status_checks_policy: false, required_status_checks: $checks}}]}')
-  def_rules=$(jq -n --argjson checks "$(checks_json "$ACTIONS_APP_ID" "$gate_def" "$APP_ID" "$verdict_def")" '{
+  def_rules=$(jq -n --argjson checks "$(checks_json "$def" "$ACTIONS_APP_ID" "$gate_def" "$APP_ID" "$verdict_def")" '{
     name: "agent-pr: default branch", target: "branch", enforcement: "active", bypass_actors: [],
     conditions: {ref_name: {include: ["~DEFAULT_BRANCH"], exclude: []}},
     rules: [{type: "deletion"}, {type: "non_fast_forward"},
@@ -711,9 +802,19 @@ if on_branch "$def" && on_branch dev; then
   existing=$(gh api "repos/$repo/rulesets" --jq '.[] | "\(.id)\t\(.name)"' 2>/dev/null)
   app_refused=0   # 1 once a ruleset was refused over the app's id, so the install step is listed once
   for body in "$dev_rules" "$def_rules"; do
-    [[ -n $gate_dev ]] && (( review_read )) || break   # the gate or the review workflow wasn't read: change no ruleset
+    [[ -n $gate_dev ]] && (( review_read )) || break   # the gate's or the review's workflow wasn't read: change no ruleset
     name=$(jq -r .name <<<"$body")
     id=$(awk -F'\t' -v n="$name" '$2 == n {print $1}' <<<"$existing")
+    if [[ -n $id ]] && (( ! ci_read )); then   # the CI checks that it requires stay
+      if ! kept=$(gh api "repos/$repo/rulesets/$id" --jq '[.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] |
+          select(.context | test("^(review|review verdict|risk-gate( verdict)?( \\(.*\\))?)$") | not)]' 2>/dev/null); then
+        if [[ $mode == check ]]; then todo+=("ruleset '$name' not read")
+        else waiting+=("Couldn't read ruleset '$name', so it is left as it is. Run agent-repo-setup again."); fi
+        continue
+      fi
+      body=$(jq --argjson kept "$kept" '(.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks) |=
+        (. as $new | $new + [$kept[] | select(.context as $name | any($new[]; .context == $name) | not)])' <<<"$body")
+    fi
     if [[ -z $id ]]; then
       todo+=("ruleset '$name'")
       fix || continue
@@ -750,7 +851,10 @@ if on_branch "$def" && on_branch dev; then
       else waiting+=("ruleset '$name' (see the error above)"); fi
     fi
   done
-  [[ -n $ci_checks ]] && say "Required CI checks: $(echo $ci_checks)"
+  for branch in "${ci_branches[@]}"; do
+    names=$(ci_jobs required "$branch" | sort | joined)
+    [[ -z $names ]] || (( ! ci_read )) || say "Required CI checks on PRs into $branch: $names"
+  done
 
   # A user's token can't list the app's installations, and a repo without the app gets no verdict.
   # So --check looks for a check from the app on the newest PR into dev, and for the review's verdict

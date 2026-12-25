@@ -1,0 +1,12 @@
+diff --git a/README.md b/README.md
+index e0d9096..00aaec2 100644
+--- a/README.md
++++ b/README.md
+@@ -1,3 +1,7 @@
+ # agent-forge-scratchA line for the gate's loop test.
+ A line for the gate loop, pushed after the sign-off.
+ A line for the owner-removal test.
++
++A line for the three-job review flow test.
++A second line, for the cancel test.
++This line is for the fix-pass test.

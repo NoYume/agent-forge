@@ -1,0 +1,9 @@
+Followed REVIEW.md from the default branch at 07695c30d412.
+
+The diff adds three README lines. The PR description says it adds one line, so the description doesn't match the change.
+
+1 finding:
+
+1. `README.md:24`: The PR description says it adds one line to the README, but the diff adds three lines of text: 'A line for the three-job review flow test.', 'A second line, for the cancel test.' and 'This line is for the fix-pass test.'. The description does not match the change. Fix: update the description to say three lines were added, or remove the extra two.
+
+   Failure scenario: A reviewer who trusts the description 'Adds one line to the README' approves a change that adds three lines, including ones written for other tests (cancel, fix-pass).
