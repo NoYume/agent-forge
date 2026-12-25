@@ -11,6 +11,10 @@
 # The tier and the reasons come from the verdict check the gate's app wrote on the head commit. Only
 # that app can write or change its checks, so nothing an agent posts on the PR can alter what is shown.
 # No comment is read.
+# Under the gate's lines and in the prompt it says what the verifier found: `Verifier: ...`. That comes
+# from the checks named "verifier report", which only the gate's app can write. A repo without
+# .github/workflows/verify.yml and without such a check gets no line. The line decides nothing: when it
+# can't be read, it says so, one line on stderr gives the reason, and the sign-off goes on.
 # A PR that isn't open is refused before the prompt.
 # The fingerprint comes from `/usr/bin/swift <this folder>/touchid.swift`, always, run with a cleaned
 # environment (only PATH=/usr/bin:/bin and HOME): /usr/bin/swift is a shim that reads DEVELOPER_DIR,
@@ -18,12 +22,16 @@
 # is in privileged mode (bash -p), which keeps BASH_ENV and exported functions out; `bash signoff-agent-pr`
 # gets no such protection. The script still trusts the tools on PATH (`gh`, `jq` and the usual shell
 # tools) and the account it runs as, so someone who controls the owner's shell can act as him anyway.
-# It also trusts the files in its own folder (the script and touchid.swift), so anything that can write
-# to the checkout can change what the prompt guards.
+# It also trusts the files in its own folder (the script, touchid.swift and the gate's common.jq and
+# checks under templates/), and for the verifier's line the folder .github/verifier/ of its checkout and
+# the .github/agent-gate/common.jq that verify-rules uses, so anything that can write to the checkout can
+# change what the prompt guards. It runs checks and verify-rules as `/bin/bash -p` too: they would
+# otherwise take the BASH_ENV and the exported functions that this shell keeps out but passes on.
 # The helper exits 0 when the user approved, 2 when there is no Touch ID, anything else is a refusal.
 # The logic is in functions and runs only when the file is executed, not when it is sourced, so the
 # tests can swap ask_fingerprint for a fake.
-# Exit status: 0 signed off, 1 refused or failed, 2 no Touch ID. Any failed call is exit 1.
+# Exit status: 0 signed off, 1 refused or failed, 2 no Touch ID. Any failed call is exit 1, but for the
+# calls made for the verifier's line, which only change that line.
 
 set -uo pipefail
 
@@ -50,6 +58,111 @@ ask_fingerprint() {
   [[ -x /usr/bin/swift ]] || { echo "signoff-agent-pr: /usr/bin/swift is not installed" >&2; return 127; }
   [[ -f $dir/touchid.swift ]] || { echo "signoff-agent-pr: can't find $dir/touchid.swift" >&2; return 127; }
   /usr/bin/env -i PATH=/usr/bin:/bin HOME="${HOME:-/}" /usr/bin/swift "$dir/touchid.swift" "$1"
+}
+
+# A line about the verifier is built from the numbers in its checks, so no text from the PR or a model
+# reaches the screen or the prompt. The functions below use main's variables. None of them calls die:
+# they return 1, and the line then says that the report could not be read. When the head's own report
+# was read and only the others can't be, the line is the head's and says that.
+
+# cannot <reason>: the reason goes to stderr, from where main shows the first line.
+cannot() { printf '%s\n' "$1" >&2; return 1; }
+
+# rules <argument>...: one line from verify-rules, tidied as the title is and cut at 200 characters.
+# Only the ending that `earlier` prints may be empty.
+rules() {
+  local said
+  /bin/bash -p "${dir%/*}/.github/verifier/verify-rules" "$@" >"$tmp/said" || return 1
+  said=$(jq -n -j -e -L "$gate_dir" --rawfile said "$tmp/said" 'include "common";
+    $said | split("\n") | if length == 2 and .[1] == "" then .[0] | tidy | .[:200] else error("not one line") end' \
+    2>/dev/null) || { cannot "verify-rules printed something else than one line"; return; }
+  [[ $1 == earlier || -n $said ]] || { cannot "verify-rules printed an empty line"; return; }
+  printf '%s' "$said"
+}
+
+# The line, without "Verifier: ". It prints nothing for a repo without the verifier.
+verifier_line() {
+  # record(commit): a check's text as the verifier writes it, about the commit the check is on.
+  local record='def whole($most): type == "number" and . == floor and . >= 0 and . <= $most;
+    def record($sha): type == "object" and .v == 1 and .new == $sha and (.status == "done" or .status == "failed")
+      and (.counts | type == "object"
+           and all(.claims, .confirmed, .contradicted, .unchecked, .edge_held, .edge_look, .edge_unchecked; whole(8)))
+      and (.earlier | type == "object" and all(.contradicted, .look; whole(999)));'
+  local on rc=0 newest=null unseen='' contradicted look ending status said
+
+  # The head's newest report that names this PR, or "none". A text that is no JSON object can't be told
+  # from one, so a newer one of those can't be passed over.
+  gh api --paginate "repos/$repo/commits/$head/check-runs?check_name=verifier%20report&filter=all&per_page=100" \
+    >"$tmp/reports" || return 1
+  on=$(jq -s -c --arg head "$head" --argjson app "$APP_ID" --argjson pr "$n" "$record"'
+    [.[].check_runs[]
+     | select(.name == "verifier report" and .app.id == $app and .status == "completed" and (.output.text // "") != "")
+     | {id, state: (.output.text | try fromjson catch null)}
+     | select((.state | type) != "object" or .state.pr == $pr)]
+    | max_by(.id)
+    | if . == null then "none" elif .state | record($head) then .state else error("not a report") end' "$tmp/reports" 2>/dev/null) ||
+    { cannot "a check on the head is not a report the script can read"; return; }
+
+  if [[ $on == '"none"' ]]; then
+    # No check for this commit: only a repo that has the verifier gets a line. 404 is a repo without.
+    if ! gh api "repos/$repo/contents/.github/workflows/verify.yml" >/dev/null 2>"$tmp/no-workflow"; then
+      grep -qF '(HTTP 404)' "$tmp/no-workflow" && return
+      cat "$tmp/no-workflow" >&2
+      return 1
+    fi
+  fi
+
+  # The PR's newest report can be on another commit, and its check holds what all reports before it found.
+  /bin/bash -p "$gate_dir/checks" last --all --app-id "$APP_ID" "$repo" "$n" 'verifier report' "$head" >"$tmp/last" || rc=$?
+  if (( rc == 0 )); then
+    newest=$(jq -n -c --rawfile last "$tmp/last" --argjson pr "$n" "$record"'
+      $last | split("\n") | if length == 2 and .[1] == "" then .[0] | fromjson else error("not one line") end
+      | if (.sha | type) == "string" and (.sha as $sha | .state | record($sha) and .pr == $pr) then .
+        else error("not a report") end' 2>/dev/null) || { rc=2; echo "the newest report on the PR can't be read" >&2; }
+  fi
+  if (( rc == 0 )); then
+    # A newest one on the head is one that the list above does not have yet: it landed after that call,
+    # or the list is old. A finished report there stays, because a commit gets only one. A failed run that
+    # gives way leaves each earlier number at the larger of the two, because either list can be the older.
+    on=$(jq -c --argjson on "$on" --arg head "$head" \
+      'if .sha != $head then $on elif $on == "none" then .state elif $on.status == "done" then $on
+       else .state | .earlier.contradicted = ([.earlier.contradicted, $on.earlier.contradicted] | max)
+         | .earlier.look = ([.earlier.look, $on.earlier.look] | max)
+       end' <<<"$newest") || return 1
+  elif (( rc != 3 )); then
+    # One failed call, or a PR with more commits than checks reads, must not hide the head's own report.
+    [[ $on != '"none"' ]] || return 1
+    newest=null unseen='; other reports could not be read'
+  fi
+  # The earlier failures: what the newest report found and had from before, without the head's own.
+  # When the newest one is the head's, or GitHub's list does not show it yet, the head's `earlier` counts.
+  # A list that is late can also give an older report as the newest, so no number goes below the head's.
+  read -r contradicted look < <(jq -n -r --argjson on "$on" --argjson newest "$newest" --arg head "$head" '
+    def capped: [., 999] | min;
+    (if $on != "none" and ($newest == null or $newest.sha == $head) then $on.earlier
+       elif $newest == null then {contradicted: 0, look: 0}
+       else $newest.state
+         | {contradicted: (.earlier.contradicted + .counts.contradicted), look: (.earlier.look + .counts.edge_look)}
+         | if $on == "none" then .
+           else .contradicted = ([.contradicted - $on.counts.contradicted, $on.earlier.contradicted] | max)
+             | .look = ([.look - $on.counts.edge_look, $on.earlier.look] | max)
+           end
+       end)
+    | "\(.contradicted | capped) \(.look | capped)"') || return 1
+
+  ending=$(rules earlier "$contradicted" "$look") || return 1
+  if [[ $on == '"none"' ]]; then
+    printf 'no report for this commit%s' "$ending"
+    return
+  fi
+  status=$(jq -r .status <<<"$on") || return 1
+  if [[ $status == failed ]]; then
+    printf 'not verified%s%s' "$ending" "$unseen"
+    return
+  fi
+  jq -c .counts <<<"$on" >"$tmp/counts" || return 1
+  said=$(rules line "$tmp/counts" --earlier "$contradicted" "$look") || return 1
+  printf '%s%s' "$said" "$unseen"
 }
 
 main() {
@@ -113,9 +226,17 @@ main() {
       end' "$tmp/runs.json") || die "can't read the gate's verdict"
 
   printf 'Repo:   %s\nPR:     #%s\nTitle:  %s\nHead:   %s\n%s\n' "$repo" "$n" "$title" "$head" "$gate"
+  verifier=$(verifier_line 2>"$tmp/why") || verifier='the report could not be read'
+  [[ -z $verifier ]] || printf 'Verifier: %s\n' "$verifier"
+  # Why, so that a passing fault can be told from a lasting one. The message can hold what GitHub sent.
+  if [[ $verifier == *'could not be read'* ]]; then
+    why=$(jq -n -r -L "$gate_dir" --rawfile why "$tmp/why" 'include "common";
+      [$why | split("\n")[] | select(. != "")] | .[0] // "no message" | tidy | .[:200]') &&
+      printf 'signoff-agent-pr: the verifier: %s\n' "$why" >&2
+  fi
 
   hrc=0
-  ask_fingerprint "Sign off PR #$n in $repo at ${head:0:7}: $dialog_title" || hrc=$?
+  ask_fingerprint "Sign off PR #$n in $repo at ${head:0:7}${verifier:+ (Verifier: $verifier)}: $dialog_title" || hrc=$?
   case $hrc in
     0) ;;
     2) echo "signoff-agent-pr: Touch ID is not available. Add the 'approved' label to PR #$n on GitHub instead." >&2; exit 2 ;;

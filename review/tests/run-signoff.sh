@@ -42,7 +42,7 @@ so() {
   while [[ $1 != -- ]]; do envs+=("$1"); shift; done
   shift; rc=0
   env PATH="$stub:$PATH" STUB_DIR="$c" FAKE_HELPER="$fake" ${envs[@]+"${envs[@]}"} \
-    bash -c 'source "$1" || exit 70; shift; ask_fingerprint() { "$FAKE_HELPER" "$1"; }; main "$@"' _ "$script" "$@" >"$c/out" 2>"$c/err" || rc=$?
+    bash -c 'source "$1" || exit 70; shift; ask_fingerprint() { "$FAKE_HELPER" "$1"; }; main "$@"' _ "${RUN:-$script}" "$@" >"$c/out" 2>"$c/err" || rc=$?
 }
 logged() { grep -Fxq -- "$2" "$1/log"; }
 labelled() { grep -q -- '--add-label' "$1/log"; }
@@ -480,6 +480,443 @@ check_not "the script reads no SIGNOFF_ variable" grep -q 'SIGNOFF_' "$script"
 n=$((n + 1)); out=$( ( check_not "x" grep -q '[' /dev/null ) 2>/dev/null ); [[ $out == FAIL* ]] || bad "check_not passed on a grep error"
 # A control-character class works in this grep (the control-character test below relies on it).
 check "grep takes the control-character range" bash -c 'printf "a\033b" | grep -q "$(printf "[\001-\010\013-\037]")"'
+
+# --- the line about the verifier. Its check is named "verifier report", and the text of the check is one
+# line of JSON with the PR, the commit, the counts and what earlier reports on the PR found.
+older=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+other=cccccccccccccccccccccccccccccccccccccccc
+# counts <claims> <confirmed> <contradicted> <unchecked> <edge_held> <edge_look> <edge_unchecked>
+counts() {
+  printf '{"claims":%s,"confirmed":%s,"contradicted":%s,"unchecked":%s,"edge_held":%s,"edge_look":%s,"edge_unchecked":%s}' "$@"
+}
+clean=$(counts 3 3 0 0 0 0 0) none=$(counts 0 0 0 0 0 0 0)
+failure=$(counts 3 2 1 0 0 0 0)   # one claim contradicted
+# rec <commit> <done|failed> <counts> <earlier contradicted> <earlier look> [<pr>]
+rec() {
+  printf '{"v":1,"pr":%s,"old":"%s","new":"%s","plan":"p","results":"r","status":"%s","counts":%s,"earlier":{"contradicted":%s,"look":%s}}' \
+    "${6:-12}" "$other" "$1" "$2" "$3" "$4" "$5"
+}
+# report <case> <commit> <text> [<app slug> [<status> [<name>]]]: a check on that commit, newer than every
+# one written before it. The app's id is as for verdict. A commit other than the head is one of the
+# PR's, before the head.
+report() {
+  local c=$1 slug=${4:-$bot} id f=$1/checks.json
+  if [[ $2 != "$head1" ]]; then
+    f=$c/checks-$2.json
+    grep -qsx "$2" "$c/commits" || echo "$2" >>"$c/commits"
+  fi
+  [[ -s $f ]] || echo '{"total_count": 0, "check_runs": []}' >"$f"
+  id=$(( $(cat "$c/ids" 2>/dev/null || echo 100) + 1 )); echo "$id" >"$c/ids"
+  local app_id=15368; [[ $slug != "$bot" ]] || app_id=6294574
+  jq --arg slug "$slug" --arg st "${5:-completed}" --arg text "$3" --arg name "${6:-verifier report}" \
+    --argjson app "${VERDICT_APP_ID:-$app_id}" --argjson id "$id" \
+    '.check_runs += [{id: $id, name: $name, status: $st, app: {slug: $slug, id: $app}, output: {text: $text}}]
+     | .total_count = (.check_runs | length)' "$f" >"$f.tmp" && mv "$f.tmp" "$f"
+}
+# A world of a repo that has verify.yml.
+verified_world() { local c; c=$(new_world); : >"$c/workflow"; printf '%s' "$c"; }
+prompt() { # prompt <line or nothing>: the whole reason on the fingerprint dialog
+  printf 'Sign off PR #12 in o/r at aaaaaaa%s: Add the thing' "${1:+ (Verifier: $1)}"
+}
+# shows <name> <case> <line> [VAR=value ...]: the sign-off goes through, with the line on stdout under
+# the gate's and in the prompt. With an empty line, neither names the verifier.
+shows() {
+  local name=$1 c=$2 line=$3 want; shift 3
+  so "$c" "$@" -- 12; want_rc "$name" "$c" 0
+  check "$name: the label is added" logged "$c" 'pr edit 12 --add-label approved'
+  want="Repo:   o/r
+PR:     #12
+Title:  Add the thing
+Head:   $head1
+$no_verdict${line:+
+Verifier: $line}
+Signed off PR #12 in o/r: the 'approved' label is on."
+  n=$((n + 1)); [[ $(cat "$c/out") == "$want" ]] || bad "$name: stdout is $(tr '\n' '|' <"$c/out" | cut -c1-600)"
+  n=$((n + 1)); [[ $(cat "$c/touchid.log") == "$(prompt "$line")" ]] || bad "$name: the prompt is $(head -c 400 "$c/touchid.log")"
+  if [[ $line == *'could not be read'* ]]; then
+    n=$((n + 1)); [[ $(wc -l <"$c/err" | tr -d ' ') == 1 && $(cat "$c/err") == "$said"* ]] || bad "$name: stderr is $(head -c 300 "$c/err")"
+    check_not "$name: the reason quotes nothing from a report" grep -q SECRET "$c/err"
+  else
+    check "$name: nothing on stderr" test ! -s "$c/err"
+  fi
+}
+said='signoff-agent-pr: the verifier: '   # starts the line on stderr that says why
+unread='the report could not be read'
+alone='; other reports could not be read'   # ends the line of the head's own report
+missing='no report for this commit'
+
+c=$(new_world)
+shows "no verify.yml and no check" "$c" ''
+check_not "no verify.yml and no check: no older report is looked for" grep -q 'api graphql\|pulls/12' "$c/log"
+check "no verify.yml and no check: verify.yml is asked for on the default branch" \
+  grep -Fxq 'api repos/o/r/contents/.github/workflows/verify.yml' "$c/log"
+
+c=$(new_world)
+report "$c" "$head1" "$(rec "$head1" done "$(counts 5 3 1 1 1 1 1)" 0 0)"
+shows "a report" "$c" '3 of 5 confirmed, 1 contradicted, 1 not checked; edge cases: 1 worth a look, 1 not checked, 1 held'
+check_not "a report: verify.yml is not asked for" grep -q 'contents/' "$c/log"
+c=$(verified_world)
+report "$c" "$head1" "$(rec "$head1" done "$failure" 2 1)"
+shows "a report with earlier failures" "$c" '2 of 3 confirmed, 1 contradicted; earlier: 2 contradicted, 1 worth a look'
+
+# A newer report on a commit that a force-push replaced, or on an older commit of the PR.
+c=$(new_world)
+report "$c" "$head1" "$(rec "$head1" done "$clean" 0 0)"
+report "$c" "$older" "$(rec "$older" done "$failure" 0 0)"
+mv "$c/commits" "$c/pushed"
+shows "a newer failure on a replaced commit" "$c" '3 of 3 confirmed; earlier: 1 contradicted'
+c=$(new_world)
+report "$c" "$head1" "$(rec "$head1" done "$failure" 0 0)"
+report "$c" "$older" "$(rec "$older" done "$(counts 3 1 2 0 0 1 0)" 1 0)"
+shows "the head's own failure is not counted as earlier" "$c" '2 of 3 confirmed, 1 contradicted; earlier: 2 contradicted, 1 worth a look'
+c=$(new_world)
+report "$c" "$head1" "$(rec "$head1" done "$(counts 3 2 1 0 0 1 0)" 0 0)"
+report "$c" "$older" "$(rec "$older" done "$clean" 0 0)"
+shows "a sum below 0" "$c" '2 of 3 confirmed, 1 contradicted; edge cases: 1 worth a look'
+c=$(new_world)
+report "$c" "$head1" "$(rec "$head1" done "$clean" 0 0)"
+report "$c" "$older" "$(rec "$older" done "$(counts 3 2 1 0 0 1 0)" 999 999)"
+shows "a sum over 999" "$c" '3 of 3 confirmed; earlier: 999 contradicted, 999 worth a look'
+c=$(new_world)
+report "$c" "$head1" "$(rec "$head1" done "$failure" 2 0)"
+: >"$c/late"
+shows "GitHub's list is late" "$c" '2 of 3 confirmed, 1 contradicted; earlier: 2 contradicted'
+# A late list that still shows an older report, which has fewer: each number keeps the head's own.
+c=$(new_world)
+report "$c" "$older" "$(rec "$older" done "$(counts 3 2 1 0 0 1 0)" 0 1)"
+report "$c" "$head1" "$(rec "$head1" done "$clean" 2 0)"
+: >"$c/late"
+shows "GitHub's list is late and has an older report" "$c" '3 of 3 confirmed; earlier: 2 contradicted, 2 worth a look'
+
+# --- a run that was not verified.
+c=$(verified_world)
+report "$c" "$head1" "$(rec "$head1" failed "$none" 0 0)"
+shows "not verified" "$c" 'not verified'
+c=$(new_world)
+report "$c" "$head1" "$(rec "$head1" failed "$none" 0 2)"
+shows "not verified, with earlier failures" "$c" 'not verified; earlier: 2 worth a look'
+c=$(new_world)
+report "$c" "$head1" "$(rec "$head1" failed "$none" 0 0)"
+report "$c" "$older" "$(rec "$older" done "$failure" 0 0)"
+shows "a failed run and a later report on an older commit" "$c" 'not verified; earlier: 1 contradicted'
+
+# --- no report for this commit.
+c=$(verified_world)
+shows "no report" "$c" "$missing"
+c=$(verified_world)
+report "$c" "$older" "$(rec "$older" done "$clean" 0 0)"
+shows "no report, a clean one before" "$c" "$missing"
+c=$(verified_world)
+report "$c" "$older" "$(rec "$older" done "$(counts 3 2 1 0 0 1 0)" 1 0)"
+shows "no report, with earlier failures" "$c" "$missing; earlier: 2 contradicted, 1 worth a look"
+
+# --- which check counts: the app's, completed, the newest one that names this PR.
+c=$(new_world)
+report "$c" "$head1" "$(rec "$head1" done "$failure" 0 0)"
+report "$c" "$head1" "$(rec "$head1" done "$clean" 0 0)"
+report "$c" "$head1" "$(rec "$head1" done "$failure" 0 0)" "$bot" in_progress
+report "$c" "$head1" "$(rec "$head1" done "$failure" 0 0 13)"
+report "$c" "$head1" "$(rec "$head1" done "$failure" 0 0)" github-actions
+VERDICT_APP_ID=999 report "$c" "$head1" "$(rec "$head1" done "$failure" 0 0)"
+report "$c" "$head1" "$(rec "$head1" done "$failure" 0 0)" "$bot" completed 'review verdict'
+report "$c" "$head1" ''
+shows "which check" "$c" '3 of 3 confirmed'
+for app in 'github-actions 15368' "$bot 999" 'github-actions 999'; do
+  for world in new_world verified_world; do
+    c=$($world)
+    VERDICT_APP_ID=${app#* } report "$c" "$head1" "$(rec "$head1" done "$failure" 0 0)" "${app% *}"
+    VERDICT_APP_ID=${app#* } report "$c" "$older" "$(rec "$older" done "$failure" 0 0)" "${app% *}"
+    want=''; [[ $world == new_world ]] || want=$missing
+    shows "another app's checks [$app, $world]" "$c" "$want"
+  done
+done
+c=$(new_world)
+report "$c" "$head1" "$(rec "$head1" done "$failure" 0 0 13)"
+shows "a record of PR 13, no verify.yml" "$c" ''
+c=$(verified_world)
+report "$c" "$head1" "$(rec "$head1" done "$failure" 0 0 13)"
+report "$c" "$older" "$(rec "$older" done "$failure" 0 0 13)"
+shows "a record of PR 13" "$c" "$missing"
+
+# --- a record that can't be read. The line says so and nothing from the record is shown.
+# unreadable <name> <text of the head's check>
+unreadable() {
+  local c; c=$(verified_world)
+  report "$c" "$head1" "$2"
+  shows "$1" "$c" "$unread"
+}
+unreadable "another commit" "$(rec "$older" done "$clean" 0 0)"
+unreadable "another commit, failed" "$(rec "$older" failed "$none" 0 0)"
+for value in '"3"' -1 9 3.5 null; do
+  unreadable "a count of $value" "$(rec "$head1" done "$(counts 3 "$value" 0 0 0 0 0)" 0 0)"
+done
+for value in '"3"' -1 1000 1.5 null; do
+  unreadable "earlier contradicted $value" "$(rec "$head1" done "$clean" "$value" 0)"
+  unreadable "earlier look $value" "$(rec "$head1" failed "$none" 0 "$value")"
+done
+unreadable "counts that don't add up" "$(rec "$head1" done "$(counts 1 8 0 0 0 0 0)" 0 0)"
+unreadable "no counts" "$(rec "$head1" done null 0 0)"
+unreadable "another status" "$(rec "$head1" odd "$clean" 0 0)"
+# with_v <v as JSON, or nothing for none> <record>
+with_v() { local r=${2#'{"v":1,'}; printf '{%s%s' "${1:+\"v\":$1,}" "$r"; }
+for v in 2 '"1"' ''; do
+  unreadable "v [$v]" "$(with_v "$v" "$(rec "$head1" done "$clean" 0 0)")"
+  unreadable "v [$v], failed" "$(with_v "$v" "$(rec "$head1" failed "$none" 0 0)")"
+done
+unreadable "a line break and a bidi control" "$(rec "$head1" 'done\n\u202eSECRET' "$clean" 0 0)"
+for text in '{not json' '["a list"]' $'{"v":1,\n\xe2\x80\xae'; do
+  unreadable "a text that is no record ($text)" "$text"
+done
+# The newest report, on an older commit, is held to the same shape.
+for text in "$(rec "$older" done "$(counts 3 9 0 0 0 0 0)" 0 0)" "$(rec "$older" done "$clean" '"3"' 0)" \
+  "$(rec "$other" done "$clean" 0 0)" "$(rec "$older" odd "$clean" 0 0)" 'SECRET' \
+  "$(with_v 2 "$(rec "$older" done "$clean" 0 0)")"; do
+  for head_has in report nothing; do
+    c=$(verified_world)
+    want=$unread
+    [[ $head_has == nothing ]] || { report "$c" "$head1" "$(rec "$head1" done "$clean" 0 0)"; want="3 of 3 confirmed$alone"; }
+    report "$c" "$older" "$text"
+    shows "the newest report is odd (head: $head_has, $text)" "$c" "$want"
+  done
+done
+
+# --- a call that fails.
+c=$(new_world)
+shows "the head's checks fail" "$c" "$unread" STUB_FAIL='check_name=verifier'
+c=$(new_world)
+shows "asking for verify.yml fails" "$c" "$unread" STUB_FAIL='contents/'
+for call in graphql 'pulls/12'; do
+  c=$(new_world)
+  report "$c" "$head1" "$(rec "$head1" done "$clean" 0 0)"
+  shows "the older reports can't be read [$call]" "$c" "3 of 3 confirmed$alone" STUB_FAIL="$call"
+  c=$(verified_world)
+  shows "the older reports can't be read, no check on the head [$call]" "$c" "$unread" STUB_FAIL="$call"
+done
+
+# --- the scripts the line comes from. A copy of the checkout in $tree, with stand-ins for them.
+# new_tree: the script, the gate's folder with common.jq and checks, and the verifier's folder.
+new_tree() {
+  local t gate; t=$(mktemp -d "$tmp/tree.XXXXXX")
+  gate=$t/review/templates/agent-repo/.github/agent-gate
+  mkdir -p "$gate" "$t/.github/agent-gate" "$t/.github/verifier"
+  cp "$script" "$t/review/signoff-agent-pr"
+  cp "$here/../templates/agent-repo/.github/agent-gate/common.jq" "$here/../templates/agent-repo/.github/agent-gate/checks" "$gate/"
+  cp "$here/../../.github/agent-gate/common.jq" "$t/.github/agent-gate/"
+  cp "$here/../../.github/verifier/verify-rules" "$here/../../.github/verifier/verify.jq" "$t/.github/verifier/"
+  printf '%s' "$t"
+}
+# stand_in <file> <bash line>...
+stand_in() { local f=$1; shift; printf '%s\n' '#!/usr/bin/env bash' "$@" >"$f"; }
+# world <head|no-check|no-verifier>
+world() {
+  local c
+  if [[ $1 == no-verifier ]]; then c=$(new_world); else c=$(verified_world); fi
+  [[ $1 != head ]] || report "$c" "$head1" "$(rec "$head1" done "$clean" 0 0)"
+  printf '%s' "$c"
+}
+# from <tree> <name> <head|no-check|no-verifier> <line>
+from() { local c; c=$(world "$3"); RUN=$1/review/signoff-agent-pr shows "$2" "$c" "$4"; }
+
+tree=$(new_tree)
+from "$tree" "the copy works" head '3 of 3 confirmed'
+rm -r "$tree/.github/verifier"
+from "$tree" "no verifier folder, no verify.yml" no-verifier ''
+from "$tree" "no verifier folder, a check" head "$unread"
+from "$tree" "no verifier folder, verify.yml" no-check "$unread"
+tree=$(new_tree); rm "$tree/.github/agent-gate/common.jq"
+from "$tree" "no common.jq for verify-rules" head "$unread"
+tree=$(new_tree); rm "$tree/review/templates/agent-repo/.github/agent-gate/checks"
+from "$tree" "no checks script, a check" head "3 of 3 confirmed$alone"
+from "$tree" "no checks script, verify.yml" no-check "$unread"
+from "$tree" "no checks script, no verify.yml" no-verifier ''
+
+checks_in=review/templates/agent-repo/.github/agent-gate/checks
+for body in 'exit 1' 'exit 2' 'echo SECRET' 'echo "{}"; echo "{}"' ':' "printf '%s\\n' '{\"sha\":1}'"; do
+  tree=$(new_tree); stand_in "$tree/$checks_in" "$body"
+  from "$tree" "checks that does: $body" head "3 of 3 confirmed$alone"
+  from "$tree" "checks that does: $body, no check on the head" no-check "$unread"
+done
+for body in 'exit 1' 'echo SECRET; exit 2' ':' 'echo one; echo two' 'printf "one\n\n"' 'printf one'; do
+  tree=$(new_tree); stand_in "$tree/.github/verifier/verify-rules" "$body"
+  from "$tree" "verify-rules that does: $body" head "$unread"
+  from "$tree" "verify-rules that does: $body, no check on the head" no-check "$unread"
+done
+# What verify-rules prints is tidied like the title and cut at 200 characters.
+tree=$(new_tree)
+stand_in "$tree/.github/verifier/verify-rules" '[[ $1 == earlier ]] && { echo; exit; }' "printf 'a\\033b\\342\\200\\256c\\td\\n'"
+from "$tree" "controls in what verify-rules prints" head 'a b c d'
+tree=$(new_tree); long=$(printf 'y%.0s' $(seq 1 300))
+stand_in "$tree/.github/verifier/verify-rules" '[[ $1 == earlier ]] && { echo; exit; }' "echo $long"
+from "$tree" "a long line from verify-rules" head "${long:0:200}"
+# Exported functions don't reach the two scripts, which run as /bin/bash -p. The probe shows that the
+# function would reach a script that runs without -p.
+spy='jq() { case $0 in */checks|*/verify-rules) echo "$0" >>"$STUB_DIR/func.log" ;; esac; command jq "$@"; }; export -f jq'
+c=$(world head)
+mkdir "$c/probe"; stand_in "$c/probe/checks" 'jq -n 1'
+env STUB_DIR="$c" /bin/bash -c "$spy; /bin/bash \"\$STUB_DIR/probe/checks\"" >/dev/null
+check "exported function: a script without -p gets it" test -s "$c/func.log"
+rm "$c/func.log"
+rc=0
+env PATH="$stub:$PATH" STUB_DIR="$c" FAKE_HELPER="$fake" /bin/bash -c "$spy"'
+  source "$1" || exit 70; ask_fingerprint() { "$FAKE_HELPER" "$1"; }; main 12' _ "$script" >"$c/out" 2>"$c/err" || rc=$?
+want_rc "exported function" "$c" 0
+check "exported function: the line is there" grep -Fxq 'Verifier: 3 of 3 confirmed' "$c/out"
+check "exported function: neither script got it" test ! -e "$c/func.log"
+
+# --- a report that lands between the head's list and the call that reads the other reports, or that the
+# first list does not show yet. rest.json is what the first one gets.
+both=$(counts 3 2 1 0 0 1 0)   # one claim contradicted and one edge case worth a look
+found='2 of 3 confirmed, 1 contradicted; edge cases: 1 worth a look'
+nothing_listed() { echo '{"total_count": 0, "check_runs": []}' >"$1/rest.json"; }
+c=$(new_world)
+report "$c" "$head1" "$(rec "$head1" failed "$none" 0 0)"
+cp "$c/checks.json" "$c/rest.json"
+report "$c" "$head1" "$(rec "$head1" done "$both" 0 0)"
+shows "a report that lands after a failed run was listed" "$c" "$found"
+c=$(verified_world)
+report "$c" "$head1" "$(rec "$head1" done "$both" 0 0)"
+nothing_listed "$c"
+shows "a report that the first list does not have" "$c" "$found"
+c=$(verified_world)
+report "$c" "$head1" "$(rec "$head1" done "$clean" 0 0)"
+nothing_listed "$c"
+shows "a clean report that the first list does not have" "$c" '3 of 3 confirmed'
+c=$(new_world)
+report "$c" "$head1" "$(rec "$head1" done "$both" 0 0)"
+nothing_listed "$c"
+shows "a report that the first list does not have, no verify.yml" "$c" ''
+# The other way round: a finished report stays, whatever older run the second call still shows.
+c=$(new_world)
+report "$c" "$head1" "$(rec "$head1" done "$failure" 0 0)"
+cp "$c/checks.json" "$c/rest.json"; rm "$c/checks.json"
+report "$c" "$head1" "$(rec "$head1" failed "$none" 0 0)"
+shows "the second call shows only an older failed run" "$c" '2 of 3 confirmed, 1 contradicted'
+
+# --- what each number keeps of the head's own, with edge cases worth a look as well as contradicted claims.
+look=$(counts 3 3 0 0 0 1 0)   # one edge case worth a look
+c=$(new_world)
+report "$c" "$head1" "$(rec "$head1" done "$look" 0 0)"
+report "$c" "$older" "$(rec "$older" done "$look" 0 1)"
+shows "the head's own edge case is not counted as earlier" "$c" '3 of 3 confirmed; edge cases: 1 worth a look; earlier: 1 worth a look'
+c=$(new_world)
+report "$c" "$older" "$(rec "$older" done "$clean" 0 0)"
+report "$c" "$head1" "$(rec "$head1" done "$clean" 1 2)"
+: >"$c/late"
+shows "a late list keeps both of the head's numbers" "$c" '3 of 3 confirmed; earlier: 1 contradicted, 2 worth a look'
+# --- a text on the head that is no record can't be told from this PR's report.
+c=$(new_world)
+report "$c" "$head1" "$(rec "$head1" done "$clean" 0 0)"
+report "$c" "$head1" 'SECRET'
+cp "$c/checks.json" "$c/rest.json"; : >"$c/late"   # so that only the head's list shows the two
+shows "an unreadable text newer than the report" "$c" "$unread"
+c=$(new_world)
+report "$c" "$head1" 'SECRET'
+report "$c" "$head1" "$(rec "$head1" done "$clean" 0 0)"
+shows "an unreadable text older than the report" "$c" '3 of 3 confirmed'
+# --- the head's checks come in pages, and the report can be on any of them.
+c=$(new_world)
+report "$c" "$head1" "$(rec "$head1" done "$clean" 0 0)"
+mv "$c/checks.json" "$c/page1.json"
+report "$c" "$head1" "$(rec "$head1" done "$failure" 0 0)"
+cat "$c/page1.json" "$c/checks.json" >"$c/pages" && mv "$c/pages" "$c/checks.json"
+cp "$c/checks.json" "$c/rest.json"; : >"$c/late"
+shows "the report is on the second page" "$c" '2 of 3 confirmed, 1 contradicted'
+# --- the newest report that checks prints has to name this PR.
+tree=$(new_tree)
+stand_in "$tree/review/templates/agent-repo/.github/agent-gate/checks" \
+  "printf '%s\\n' '{\"sha\":\"$older\",\"state\":$(rec "$older" done "$failure" 0 0 13)}'"
+from "$tree" "checks prints another PR's report" no-check "$unread"
+
+# --- an empty line from verify-rules is no line: only the ending may be empty.
+tree=$(new_tree)
+stand_in "$tree/.github/verifier/verify-rules" 'echo'
+from "$tree" "verify-rules prints an empty line for line" head "$unread"
+
+# --- the other reports can't be read: the head's own is shown with its own numbers, and says so.
+c=$(new_world)
+report "$c" "$head1" "$(rec "$head1" done "$(counts 3 2 1 0 0 1 0)" 2 1)"
+shows "the head's own numbers when the other reports can't be read" "$c" \
+  "2 of 3 confirmed, 1 contradicted; edge cases: 1 worth a look; earlier: 2 contradicted, 1 worth a look$alone" STUB_FAIL=graphql
+c=$(new_world)
+report "$c" "$head1" "$(rec "$head1" failed "$none" 1 0)"
+shows "not verified when the other reports can't be read" "$c" "not verified; earlier: 1 contradicted$alone" STUB_FAIL=graphql
+
+# --- why the report could not be read: one line on stderr, the first of the message.
+# why <name> <reason>: the last run's stderr.
+why() { n=$((n + 1)); [[ $(cat "$c/err") == "$said$2" ]] || bad "$1: stderr is $(head -c 400 "$c/err")"; }
+c=$(new_world)
+shows "why: the head's checks" "$c" "$unread" STUB_FAIL='check_name=verifier'
+why "why: the head's checks" 'gh: Server Error (HTTP 500)'
+c=$(new_world)
+shows "why: verify.yml" "$c" "$unread" STUB_FAIL='contents/'
+why "why: verify.yml" 'gh: Server Error (HTTP 500)'
+c=$(world head)
+shows "why: the force-pushes" "$c" "3 of 3 confirmed$alone" STUB_FAIL=graphql
+why "why: the force-pushes" "checks: can't read PR #12's force-pushes: gh: Server Error (HTTP 500)"
+c=$(world no-check)
+shows "why: the PR" "$c" "$unread" STUB_FAIL='pulls/12'
+why "why: the PR" "checks: can't read PR #12: gh: Server Error (HTTP 500)"
+c=$(new_world)
+report "$c" "$head1" 'SECRET'
+: >"$c/late"
+shows "why: a head record" "$c" "$unread"
+why "why: a head record" 'a check on the head is not a report the script can read'
+c=$(world no-check)
+report "$c" "$older" 'SECRET'
+rm "$c/checks-$older.json"; report "$c" "$older" "$(rec "$other" done "$clean" 0 0)"
+shows "why: the newest report" "$c" "$unread"
+why "why: the newest report" "the newest report on the PR can't be read"
+# reason <name> <checks body> <reason>: what a stand-in for checks says, as the line on stderr has it.
+reason() {
+  tree=$(new_tree); stand_in "$tree/review/templates/agent-repo/.github/agent-gate/checks" "$2"
+  c=$(world head)
+  RUN=$tree/review/signoff-agent-pr shows "$1" "$c" "3 of 3 confirmed$alone"
+  why "$1" "$3"
+}
+zs=$(printf 'z%.0s' $(seq 1 300))
+reason "why: tidied and cut" "printf 'x\\033y\\342\\200\\256w$zs\\nsecond line\\n' >&2; exit 2" "x y w${zs:0:195}"
+reason "why: no message" 'exit 2' 'no message'
+# said_by <name> <verify-rules body> <reason>
+said_by() {
+  tree=$(new_tree); stand_in "$tree/.github/verifier/verify-rules" "$2"
+  c=$(world head)
+  RUN=$tree/review/signoff-agent-pr shows "$1" "$c" "$unread"
+  why "$1" "$3"
+}
+said_by "why: two lines from verify-rules" 'echo one; echo two' 'verify-rules printed something else than one line'
+said_by "why: an empty line from verify-rules" 'echo' 'verify-rules printed an empty line'
+said_by "why: verify-rules fails" 'echo "verify-rules: jq is not installed" >&2; exit 2' 'verify-rules: jq is not installed'
+
+# --- through the shebang: a whole copy with no touchid.swift, so the run ends at the fingerprint as a
+# refusal. The line is on the screen by then.
+tree=$(new_tree); c=$(world head)
+mkdir "$c/fakebin"; ln -s "$stub/gh" "$c/fakebin/gh"
+printf '#!/bin/sh\nexit 0\n' >"$c/fakebin/swift"; chmod +x "$c/fakebin/swift"
+rc=0
+env PATH="$c/fakebin:$PATH" STUB_DIR="$c" "$tree/review/signoff-agent-pr" 12 >"$c/out" 2>"$c/err" || rc=$?
+want_rc "real entry, the verifier's line" "$c" 1
+check "real entry, the verifier's line: the copy has no touchid.swift" test ! -e "$tree/review/touchid.swift"
+check "real entry, the verifier's line: it is shown" grep -Fxq 'Verifier: 3 of 3 confirmed' "$c/out"
+check_not "real entry, the verifier's line: no label" labelled "$c"
+
+# --- two failed runs on the head, and checks shows only the first: each number is the larger of the two.
+# first_only <case>: rest.json gets the head's checks as they are, and GraphQL only the first of them.
+first_only() {
+  cp "$1/checks.json" "$1/rest.json"
+  jq '.check_runs |= .[:1]' "$1/rest.json" >"$1/checks.json"
+  rm -f "$1"/checks-*.json "$1/commits"
+}
+c=$(new_world)
+report "$c" "$head1" "$(rec "$head1" failed "$none" 0 0)"
+report "$c" "$older" "$(rec "$older" done "$failure" 0 0)"
+report "$c" "$head1" "$(rec "$head1" failed "$none" 1 0)"
+first_only "$c"
+shows "the second failed run is missing from the second call" "$c" 'not verified; earlier: 1 contradicted'
+c=$(new_world)
+report "$c" "$head1" "$(rec "$head1" failed "$none" 0 2)"
+report "$c" "$head1" "$(rec "$head1" failed "$none" 1 0)"
+first_only "$c"
+shows "each of two failed runs has the larger of one number" "$c" 'not verified; earlier: 1 contradicted, 2 worth a look'
 
 echo "$((n - fail)) of $n signoff checks pass"
 finished=1
