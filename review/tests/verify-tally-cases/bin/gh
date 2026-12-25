@@ -1,0 +1,179 @@
+#!/usr/bin/env bash
+# A stand-in for gh in the verify-tally tests. It logs every call, one line of arguments, to
+# $STUB_DIR/log, and answers from files in $STUB_DIR, each a JSON array with everything GitHub has:
+#   prs.json               the PRs into dev
+#   commits-<pr>.json      a PR's commits, the head last. No file, one commit: its head in prs.json.
+#   pushes-<pr>.json       the commits force-pushes replaced, oldest first
+#   late-<pr>.json         the PR's comments from the second time they are listed
+#   comments-<pr>.json     the comments of a PR or issue. No file, no comments.
+#   reactions-<id>.json    the reactions on a comment
+#   checks-<sha>.json      the check runs on a commit
+# As GitHub does, a list gives only its first page without --paginate, 30 entries unless per_page says
+# otherwise. A call whose arguments contain $STUB_FAIL is refused: the body on stdout with no final line
+# break, gh's own line on stderr. With $STUB_HALF, a list that contains it gives its first page and is
+# then refused.
+#
+# Every answer about a PR comes from that one history. $STUB_NO_COMMIT names a commit GitHub no longer has,
+# after a force-push: it is in no list, its force-push names no commit, and its checks are refused, with
+# $STUB_NO_COMMIT_SAYS as gh's line when that is set. $STUB_NO_CHECKS_OF names a commit whose list of
+# checks comes back empty while GraphQL still has them: two answers that don't agree. Of GraphQL it answers
+# the two queries of checks last: the force-pushes, and the checks of the commits it is asked about.
+# Anything that is not a read ends with status 98.
+set -uo pipefail
+
+orig=$*
+printf '%s\n' "${orig//$'\n'/ }" >>"$STUB_DIR/log"
+refuse() {
+  printf '{"message":"Server Error","status":"500"}'
+  echo "gh: Server Error (HTTP 500)" >&2
+  exit 1
+}
+[[ -z ${STUB_FAIL:-} || " $orig " != *"$STUB_FAIL"* ]] || refuse
+d=$STUB_DIR
+if [[ -n ${STUB_NO_COMMIT:-} && $orig == *"/commits/$STUB_NO_COMMIT/check-runs"* ]]; then
+  says=${STUB_NO_COMMIT_SAYS:-"No commit found for SHA: $STUB_NO_COMMIT (HTTP 422)"}
+  printf '{"message":"%s","status":"422"}' "${says% (*}"
+  echo "gh: $says" >&2
+  exit 1
+fi
+unexpected() { echo "stub gh: unexpected call: $orig" >&2; exit 98; }
+gone=${STUB_NO_COMMIT:-}
+# commits_of <pr>: the PR's commits as GitHub lists them.
+commits_of() {
+  local list=$d/commits-$1.json
+  [[ -f $list ]] || list=/dev/null
+  jq -c -s --arg gone "$gone" --argjson pr "$1" --slurpfile prs "$d/prs.json" '
+    (add // []) | map(select(.sha != $gone))
+    | if . == [] then [$prs[0][] | select(.number == $pr) | {sha: .headRefOid}] else . end' "$list"
+}
+
+case "$1 ${2:-}" in
+  "pr list")
+    shift 2
+    repo='' state=open base='' limit=30 fields=''
+    while (( $# )); do
+      case $1 in
+        -R) repo=$2 ;;
+        --state) state=$2 ;;
+        --base) base=$2 ;;
+        --limit) limit=$2 ;;
+        --json) fields=$2 ;;
+        *) unexpected ;;
+      esac
+      shift 2
+    done
+    [[ $repo == */* && $state == all && $base == dev && $fields == number,state,headRefOid ]] || unexpected
+    # A PR's head is its last commit.
+    shopt -s nullglob
+    lists=("$d"/commits-*.json)
+    jq -c -n --argjson n "$limit" --arg gone "$gone" --slurpfile prs "$d/prs.json" '
+      (reduce inputs as $l ({}; (input_filename | capture("commits-(?<pr>[0-9]+)[.]json$").pr) as $pr
+         | ([$l[].sha | select(. != $gone)] | last) as $head | if $head then .[$pr] = $head else . end)) as $heads
+      | $prs[0] | sort_by(-.number) | .[:$n] | map(.headRefOid = ($heads[.number | tostring] // .headRefOid))' \
+      ${lists[@]+"${lists[@]}"} </dev/null ;;
+  "api graphql")
+    shift 2
+    query='' check='' app=0 pr=''
+    while (( $# )); do
+      [[ $1 == -f || $1 == -F ]] || unexpected
+      case $2 in
+        query=*) query=${2#query=} ;;
+        check=*) check=${2#check=} ;;
+        app=*) app=${2#app=} ;;
+        pr=*) pr=${2#pr=} ;;
+        owner=*|name=*|n=*) ;;
+        *) unexpected ;;
+      esac
+      shift 2
+    done
+    [[ $query == query\(* ]] || unexpected
+    if [[ $query == *timelineItems* ]]; then
+      list=$d/pushes-$pr.json
+      [[ -f $list ]] || list=/dev/null
+      # A force-push that replaced a commit GitHub no longer has names none.
+      lost=0
+      [[ -z $gone ]] || ! grep -qF "$gone" "$d/commits-$pr.json" 2>/dev/null || lost=1
+      jq -c -s --arg gone "$gone" --argjson lost "$lost" '
+        [(add // [])[] | {beforeCommit: (if .sha == $gone then null else {oid: .sha} end)}]
+        + if $lost == 1 then [{beforeCommit: null}] else [] end
+        | {data: {repository: {pullRequest: {timelineItems: {pageInfo: {hasPreviousPage: false}, nodes: .}}}}}' "$list"
+      exit 0
+    fi
+    answer='{}'
+    while read -r key sha; do
+      if [[ $sha == "$gone" ]]; then answer=$(jq -c --arg key "$key" '. + {($key): null}' <<<"$answer"); continue; fi
+      list=$d/checks-$sha.json
+      [[ -f $list ]] || list=/dev/null
+      answer=$(jq -c -s --argjson a "$answer" --arg key "$key" --arg name "$check" --argjson app "$app" '
+        [(add // [])[] | select(.name == $name and .app.id == $app)] as $runs
+        | $a + {($key): {checkSuites: {pageInfo: {hasNextPage: false}, nodes: [{checkRuns: {
+            pageInfo: {hasNextPage: (($runs | length) > 100)},
+            nodes: [$runs[:100][] | {databaseId: .id, status: (.status | ascii_upcase), text: .output.text}]}}]}}}' "$list")
+    done < <(grep -oE 'c[0-9]+: object\(oid: "[0-9a-f]+"\)' <<<"$query" | sed -E 's/^(c[0-9]+): object\(oid: "([0-9a-f]+)"\)$/\1 \2/')
+    jq -c '{data: {repository: .}}' <<<"$answer" ;;
+  api\ *)
+    shift
+    all=0 path=''
+    for a in "$@"; do
+      case $a in
+        --paginate) all=1 ;;
+        repos/*) path=$a ;;
+        *) unexpected ;;
+      esac
+    done
+    query=''
+    [[ $path != *\?* ]] || query=${path#*\?}
+    path=${path%%\?*}
+    size=30
+    [[ $query != *per_page=* ]] || { size=${query#*per_page=}; size=${size%%&*}; }
+    wrap='.'
+    case $path in
+      repos/*/*/pulls/*/commits) n=${path%/commits}; list=$d/pr-commits; commits_of "${n##*/}" >"$list" ;;
+      repos/*/*/pulls/*)
+        commits_of "${path##*/}" | jq -c '{base: {sha: ("0" * 40)}, commits: length}'
+        exit 0 ;;
+      repos/*/*/compare/*)
+        # What a commit's line has that the base doesn't: every commit up to it.
+        range=${path##*/compare/}
+        [[ $range == 0000000000000000000000000000000000000000...* ]] || unexpected
+        sha=${range#*...}
+        shopt -s nullglob
+        for list in "$d"/pushes-*.json "$d"/commits-*.json; do
+          if [[ $sha != "$gone" ]] && answer=$(jq -e -c --arg sha "$sha" --arg gone "$gone" '
+              map(select(.sha != $gone)) | (map(.sha) | index($sha)) as $i | select($i != null)
+              | {total_commits: ($i + 1), commits: .[:$i + 1]}' "$list"); then
+            printf '%s\n' "$answer"; exit 0
+          fi
+        done
+        printf '{"message":"Not Found","status":"404"}'
+        echo "gh: Not Found (HTTP 404)" >&2
+        exit 1 ;;
+      repos/*/*/issues/comments/*/reactions) id=${path%/reactions}; list=$d/reactions-${id##*/}.json ;;
+      repos/*/*/issues/*/comments) n=${path%/comments}; list=$d/comments-${n##*/}.json ;;
+      repos/*/*/commits/*/check-runs)
+        sha=${path%/check-runs}; list=$d/checks-${sha##*/}.json
+        wrap='{total_count: length, check_runs: .}' ;;
+      *) unexpected ;;
+    esac
+    [[ -f $list ]] || list=/dev/null
+    [[ -z ${STUB_NO_CHECKS_OF:-} || $path != *"/commits/$STUB_NO_CHECKS_OF/check-runs" ]] || list=/dev/null
+    # GitHub filters checks by name, and without filter=all it gives the newest only.
+    pick='.'
+    if [[ $path == */check-runs ]]; then
+      if [[ $query == *check_name=* ]]; then
+        name=${query#*check_name=}; name=${name%%&*}; name=${name//%20/ }
+        pick="map(select(.name == \"$name\"))"
+      fi
+      [[ $query == *filter=all* ]] || pick="$pick | sort_by(.id) | .[-1:]"
+    fi
+    half=0
+    [[ -z ${STUB_HALF:-} || $path != *"$STUB_HALF"* ]] || half=1
+    # One jq for all the pages, so the runner stays fast.
+    jq -c -s --argjson s "$size" --argjson all "$(( all && !half ))" "(add // []) | $pick
+      | . as \$a | (if \$all == 1 then [(\$a | length) / \$s | ceil, 1] | max else 1 end) as \$pages
+      | range(\$pages) as \$p | \$a[\$p * \$s : (\$p + 1) * \$s] | $wrap" "$list"
+    (( !half )) || refuse
+    # A comment posted after the first read.
+    if [[ $path == */issues/*/comments && -f $d/late-${n##*/}.json ]]; then mv "$d/late-${n##*/}.json" "$list"; fi ;;
+  *) unexpected ;;
+esac

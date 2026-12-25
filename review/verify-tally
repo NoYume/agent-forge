@@ -1,0 +1,330 @@
+#!/usr/bin/env bash
+# verify-tally: lists the verifier's reports on a repo's PRs into dev and how the owner marked them, as
+# one Markdown table, one row per PR that has a finished report.
+#
+#   verify-tally <owner/repo> [--table <file>] [--limit N]
+#
+#   --table <file>  the saved table. The script writes the whole file itself. Only the column "fixed
+#                   later by" is filled by hand, and text added elsewhere is lost. Without the option
+#                   the table goes to stdout.
+#   --limit N       how many PRs to look at, newest first (default 100). A saved row of a PR that is
+#                   not among them stays as it is, and counts as a PR that is no longer open.
+#
+# A report is finished when the app's comment names a commit and a plan. The counts are those of the
+# PR's last one, and they come from the check the app wrote on its commit, never from the comment's
+# text: anyone who can write to the repo can edit a comment, and only the app can change its check.
+# "any result" and "marked" look at all of the PR's finished reports. "marked" counts the reactions of
+# the <owner> in <owner>/<repo> only. That works for a repo a person owns, not an organisation's.
+#
+# A report is missing when the app wrote a check for it and no comment shows it: the newest check of the
+# PR's reports says done and belongs to no comment, or a check holds more failures than the one before it
+# says in all. A report is also missing when the one a saved row was written from has no comment left.
+# "marked" then reads "report missing", the row counts as wrong, and stderr says what to do. If a comment
+# is gone for good, nothing needs doing: the row counts as wrong. The owner can take the row out of the
+# table and have it built again from what is there, but only once GitHub has deleted the check that shows
+# the report, up to 90 days later. Until then the next run marks it again. A saved mark stays while a
+# check of the PR is gone: clear the cell by hand if the comment is back by then. When the newest check
+# says done and belongs to no comment, the row is made from that check, and stays until that comment is
+# back. A PR with a missing report, no finished one, no such check and no saved row gets a row of "?".
+# That row, under the commit 0000000, stays while every report on the PR is newer than the row's day.
+# The owner can take it out once the report is back.
+# This doesn't see a PR whose comments are all gone and that has no saved row, a missing report in the
+# middle in which nothing failed, or one that no run saw before its checks expired.
+# A run takes 3 to 17 seconds for each PR that has a report's comment or a saved row, and longer after
+# many force-pushes: each replaced commit costs one more call.
+#
+# GitHub deletes a check after 90 days, so run this after every ten reports and at least every 60 days.
+# Every run builds the rows again from GitHub. A row whose report is more than 80 days old keeps its
+# saved counts when the check is gone. With no saved row, its counts read "?".
+# Reads from GitHub only, and calls no model. Never redirect the output onto the saved table. The shell
+# would empty it before it is read.
+
+set -euo pipefail
+
+die() { printf 'verify-tally: %s\n' "$*" >&2; exit 1; }
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+# APP_ID and CHECK_NAME.
+. "$here/../.github/verifier/reports.sh"
+CHECKS=$here/templates/agent-repo/.github/agent-gate/checks
+
+repo='' limit=100 table=''
+while (( $# )); do
+  case $1 in
+    --limit) [[ $# -ge 2 ]] || die "--limit needs a number"; limit=$2; shift ;;
+    --table) [[ $# -ge 2 ]] || die "--table needs a file"; table=$2; shift ;;
+    -h|--help) awk 'NR == 1 { next } !/^#/ { exit } 1' "$0"; exit 0 ;;
+    -*) die "unknown option: $1" ;;
+    *) [[ -z $repo ]] || die "one repo only"; repo=$1 ;;
+  esac
+  shift
+done
+[[ $repo =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "usage: verify-tally <owner/repo> [--table <file>] [--limit N]"
+[[ $limit =~ ^[1-9][0-9]*$ ]] || die "--limit must be a positive number"
+[[ -z $table || -d $(dirname "$table") ]] || die "the folder of $table does not exist"
+[[ -z $table || ! -e $table || -f $table ]] || die "$table is not a file"
+for tool in gh jq; do command -v "$tool" >/dev/null || die "$tool is not installed"; done
+
+tmp=$(mktemp -d)
+stage=''
+trap 'rm -rf "$tmp"; [[ -z $stage ]] || rm -f "$stage"' EXIT
+
+HEAD='| PR | commit | reported | confirmed | contradicted | not checked | edge cases | any result | marked | fixed later by |'
+RULE='| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |'
+
+# --- The saved table, as {"<pr>": row}. A file with a table line the script can't read is refused:
+# writing it again would drop that line. An empty file is a fresh table.
+echo '{}' >"$tmp/saved.json"
+if [[ -n $table && -s $table ]]; then
+  jq -n --rawfile file "$table" --arg head "$HEAD" --arg rule "$RULE" '
+    def bare: sub("[ \t]+$"; "");
+    ($file | split("\n")) as $lines
+    | if any($lines[]; bare == $head) | not then {error: "it has no line that reads \"\($head)\""}
+      # A line that starts with | anywhere, and every line from the head to the next blank one.
+      else (first($lines | to_entries[] | select(.value | bare == $head) | .key)) as $from
+      | (first($lines | to_entries[] | select(.key > $from and (.value | test("^[ \t]*$"))) | .key) // ($lines | length)) as $to
+      | reduce ($lines | to_entries[] | select((.value | test("^[ \t]*[|]")) or (.key > $from and .key < $to))) as $l ({rows: {}};
+        if .error or ($l.value | bare | . == $head or . == $rule) then .
+        else ([$l.value | capture("^[|] #(?<pr>[1-9][0-9]*) [|] (?<commit>[0-9a-f]{7}) [|] (?<reported>[0-9]{4}-[0-9]{2}-[0-9]{2}) [|] (?<confirmed>[^|]*) [|] (?<contradicted>[^|]*) [|] (?<unchecked>[^|]*) [|] (?<edge>[^|]*) [|] (?<any>yes|no|[?]) [|](?<marked>[^|]*)[|](?<fixed>[^|]*)[|][ \t]*$")] | first) as $row
+          | if $row == null then {error: "line \($l.key + 1) is a table row the script can\u0027t place"}
+            elif .rows[$row.pr] then {error: "line \($l.key + 1) is a second row for PR #\($row.pr)"}
+            else .rows[$row.pr] = $row + {line: $l.value} end
+        end)
+      end' >"$tmp/parsed.json" 2>"$tmp/err" || die "can't read $table: $(head -n 1 "$tmp/err")"
+  why=$(jq -r '.error // empty' "$tmp/parsed.json")
+  [[ -z $why ]] || die "$table is left as it was: $why. Fix the file, or move it away to start a new table"
+  jq .rows "$tmp/parsed.json" >"$tmp/saved.json"
+fi
+
+# --- What GitHub has.
+# list <out file> <what> <path>: every page of a list, as one array.
+list() {
+  gh api --paginate "$3" >"$1.pages" 2>"$tmp/err" || die "can't list $2: $(head -n 1 "$tmp/err")"
+  jq -s 'if length > 0 and all(.[]; type == "array") then add else error("no list") end' "$1.pages" >"$1" 2>/dev/null ||
+    die "$2 are not in the shape GitHub lists them"
+}
+
+gh pr list -R "$repo" --state all --base dev --limit "$limit" --json number,state,headRefOid >"$tmp/prs.json" 2>"$tmp/err" ||
+  die "can't list the PRs of $repo: $(head -n 1 "$tmp/err")"
+jq -e 'type == "array" and all(.[]; (.number | type) == "number" and (.state | IN("OPEN", "CLOSED", "MERGED"))
+    and (.headRefOid | type == "string" and test("^[0-9a-f]{40}$")))' \
+  "$tmp/prs.json" >/dev/null 2>&1 || die "the PRs of $repo are not in the shape gh lists them"
+
+# check_of <pr> <commit> <plan>: the newest check on the commit that holds the counts of that report, in
+# $tmp/check.json, or null.
+check_of() {
+  gh api --paginate "repos/$repo/commits/$2/check-runs?check_name=$(jq -rn --arg c "$CHECK_NAME" '$c | @uri')&filter=all&per_page=100" \
+    >"$tmp/checks.pages" 2>"$tmp/err" || {
+    # A commit GitHub no longer has holds no check. Only its own words for that count.
+    grep -qxF "gh: No commit found for SHA: $2 (HTTP 422)" "$tmp/err" || die "can't list the checks of PR #$1: $(head -n 1 "$tmp/err")"
+    : >"$tmp/checks.pages"
+  }
+  jq -s -c --argjson app "$APP_ID" --arg name "$CHECK_NAME" --argjson pr "$1" --arg commit "$2" --arg plan "$3" '
+    [.[].check_runs[] | select(.name == $name and .app.id == $app and .status == "completed")
+     | (.output.text // "" | try fromjson catch null) as $s
+     | select(($s | type) == "object" and $s.pr == $pr and $s.new == $commit and $s.plan == $plan and $s.status == "done")
+     | {id, day: ([.completed_at, .started_at | strings | select(. != "")][0] // "")[:10], counts: $s.counts, earlier: $s.earlier}]
+    | max_by(.id) as $check
+    | if $check != null and ([($check.counts | .confirmed, .contradicted, .unchecked, .edge_held, .edge_look, .edge_unchecked),
+          ($check.earlier | .contradicted, .look)] | all(.[]; type == "number") | not) then error("counts") else . end
+    | if $check != null and ($check.day | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$") | not) then error("no day") else . end
+    | $check' "$tmp/checks.pages" >"$tmp/check.json" 2>/dev/null || die "can't read the checks of PR #$1"
+}
+
+# Each line of found.jsonl is a PR: its finished reports, oldest first, each with the owner's reactions
+# and the check that holds its counts. With them, the state in the newest check of its reports, and the
+# day of its newest report comment, finished or not.
+: >"$tmp/found.jsonl"
+# read_reports <pr>: the PR's finished reports, one a line in $tmp/read.jsonl, from its comments in
+# $tmp/comments.json.
+read_reports() {
+  local n=$1 report id commit plan reacted
+  list "$tmp/comments.json" "the comments of PR #$n" "repos/$repo/issues/$n/comments?per_page=100"
+  jq -c --argjson app "$APP_ID" '
+    [.[] | select(.performed_via_github_app.id == $app) | . as $c
+     | (.body // "" | split("\n")[0] // "" | rtrimstr("\r")
+        | capture("^<!-- agent-verify (?<commit>[0-9a-f]{40}) (?<plan>[0-9a-f]{64}) -->$")) as $m
+     | $m + {id: $c.id, day: $c.created_at[:10], reacted: ($c.reactions["+1"] + $c.reactions["-1"])}]
+    | if all(.[]; (.id | type) == "number" and (.reacted | type) == "number") then sort_by(.id)[] else error("shape") end' \
+    "$tmp/comments.json" >"$tmp/reports.jsonl" 2>/dev/null || die "the comments of PR #$n are not in the shape GitHub lists them"
+
+  : >"$tmp/read.jsonl"
+  while IFS= read -r report; do
+    read -r id commit plan reacted <<<"$(jq -r '"\(.id) \(.commit) \(.plan) \(.reacted)"' <<<"$report")"
+    echo '[]' >"$tmp/reactions.json"
+    if [[ $reacted != 0 ]]; then
+      list "$tmp/reactions.json" "the reactions on PR #$n" "repos/$repo/issues/comments/$id/reactions?per_page=100"
+    fi
+    check_of "$n" "$commit" "$plan"
+    jq -c --slurpfile check "$tmp/check.json" --slurpfile reactions "$tmp/reactions.json" --arg owner "${repo%%/*}" '
+      . + {check: $check[0], marks: [$reactions[0][] | select(.user.login // "" | ascii_downcase == ($owner | ascii_downcase)) | .content]}' \
+      <<<"$report" >>"$tmp/read.jsonl" 2>/dev/null || die "the reactions on PR #$n are not in the shape GitHub lists them"
+  done <"$tmp/reports.jsonl"
+}
+# unshown: the commit and plan of the newest state when it is done and no comment shows it, else nothing.
+unshown() {
+  jq -rs --slurpfile state "$tmp/state.json" '
+    . as $read | $state[0] | select(. != null and .status == "done")
+    | select(. as $s | any($read[]; .commit == $s.new and .plan == $s.plan) | not) | "\(.new) \(.plan)"' "$tmp/read.jsonl"
+}
+
+for n in $(jq -r '.[].number' "$tmp/prs.json"); do
+  read_reports "$n"
+
+  commented=$(jq -r --argjson app "$APP_ID" '
+    [.[] | select(.performed_via_github_app.id == $app)
+     | select(.body // "" | split("\n")[0] // "" | rtrimstr("\r") | test("^<!-- agent-verify [0-9a-f]{40}( [0-9a-f]{64})? -->$"))]
+    | max_by(.id) | .created_at[:10] // empty' "$tmp/comments.json")
+  echo null >"$tmp/state.json"
+  if [[ -n $commented ]] || jq -e --arg n "$n" 'has($n)' "$tmp/saved.json" >/dev/null; then
+    head=$(jq -r --argjson n "$n" '.[] | select(.number == $n) | .headRefOid' "$tmp/prs.json")
+    rc=0
+    "$CHECKS" last --all --app-id "$APP_ID" "$repo" "$n" "$CHECK_NAME" "$head" >"$tmp/last.json" 2>"$tmp/err" || rc=$?
+    case $rc in
+      0)
+        jq '.state
+          | if (.status | type) == "string" and (.status != "done" or ([.new, .plan] | all(.[]; type == "string" and test("^[0-9a-f]+$"))))
+              and ([.counts.contradicted, .counts.edge_look, .earlier.contradicted, .earlier.look] | all(.[]; type == "number"))
+            then . else error("shape") end' "$tmp/last.json" >"$tmp/state.json" 2>/dev/null ||
+          die "the newest check of PR #$n's reports is not in the shape the verifier writes" ;;
+      3) ;;
+      *) die "can't read the reports of PR #$n: $(head -n 1 "$tmp/err" | sed 's/^checks: //')" ;;
+    esac
+  fi
+  # A newest state that is done and that no comment shows is a report too, known by its check only.
+  echo null >"$tmp/newest.json"
+  missed=$(unshown)
+  # A report posted since the comments were read has its check already, so they are read once more.
+  if [[ -n $missed ]]; then
+    read_reports "$n"
+    missed=$(unshown)
+  fi
+  if [[ -n $missed ]]; then
+    read -r commit plan <<<"$missed"
+    check_of "$n" "$commit" "$plan"
+    jq -c --arg commit "$commit" 'if . == null then error("gone") else {$commit, check: ., marks: []} end' "$tmp/check.json" >"$tmp/newest.json" 2>/dev/null ||
+      die "can't find the newest check of PR #$n's reports on its commit"
+  fi
+  jq -s -c --argjson n "$n" --slurpfile prs "$tmp/prs.json" --slurpfile state "$tmp/state.json" --slurpfile newest "$tmp/newest.json" --arg commented "$commented" \
+    '{pr: $n, open: any($prs[0][]; .number == $n and .state == "OPEN"), reports: ., state: $state[0], newest: $newest[0], $commented}' \
+    "$tmp/read.jsonl" >>"$tmp/found.jsonl"
+done
+
+# --- The rows and the line under them.
+jq -s -r --slurpfile saved "$tmp/saved.json" --arg today "$(date -u +%Y-%m-%d)" --arg head "$HEAD" --arg rule "$RULE" --arg repo "$repo" '
+  def epoch: . + "T00:00:00Z" | fromdateiso8601;
+  # More than 80 days old, so GitHub may have deleted the check.
+  def old: ($today | epoch) - epoch > 80 * 86400;
+  def trimmed: sub("^[ \t]+"; "") | sub("[ \t]+$"; "");
+
+  # Whether a report is missing that the checks still tell of.
+  def unseen($s):
+    .reports as $all | .state as $state
+    | [$all[] | select(.check == null) | .id] as $gone
+    | ($state != null and $state.status == "done"
+       and any($all[]; .commit == $state.new and .plan == $state.plan)) as $known
+    # The checks of the finished reports in the order they were written, with the newest one behind them.
+    | ([$all[] | select(.check)] | sort_by(.check.id) | map({id, earlier: .check.earlier, counts: .check.counts})) as $found
+    | ($found + if $state != null and ($known | not) then [$state + {id: infinite}] else [] end) as $chain
+    # A finished report with no comment.
+    | ($state != null and $state.status == "done" and ($known | not))
+      # A check may hold no more than the one before it says in all. A lower number is in order: GitHub
+      # can list a force-push late, and the sum stops at 999. Where a check is gone, there is no sum.
+      or any(range($chain | length); . as $i | $chain[$i] as $c
+        | if $i == 0 then $gone == [] and ($c.earlier.contradicted > 0 or $c.earlier.look > 0)
+          else $chain[$i - 1] as $p
+            | ([$p.id, $c.id] | min) as $low | ([$p.id, $c.id] | max) as $high
+            | all($gone[]; . < $low or . > $high)
+              and ($c.earlier.contradicted > $p.earlier.contradicted + $p.counts.contradicted
+                   or $c.earlier.look > $p.earlier.look + $p.counts.edge_look)
+          end)
+      # With a check gone, a saved mark may have nothing left to show it.
+      or ($gone != [] and ($s.marked // "" | trimmed) == "report missing");
+
+  def row($pr; $s):
+    .reports as $all
+    | unseen($s) as $missing
+    # When the report of the saved row has no comment left, the row stays and only its "marked" cell changes.
+    # A row with the commit 0000000 was made of no report. It stays while every report is newer than it.
+    | if $s != null and (if $s.commit == "0000000" then all($all[]; (.check.day // .day) > $s.reported)
+          else all($all[]; .commit[:7] != $s.commit) end) then
+        .open as $open | $s
+        | {pr: $pr, open: $open, any, marked: "report missing", fixed,
+           line: (.line | sub("[|][^|]*[|](?<fixed>[^|]*)[|](?<end>[ \t]*)$"; "| report missing |\(.fixed)|\(.end)"))}
+      elif ($all | length) == 0 and .newest == null then
+        if $missing | not then empty else
+          {pr: $pr, open, any: "?", marked: "report missing", fixed: "  ",
+           line: "| #\($pr) | 0000000 | \(.commented) | ? | ? | ? | ? | ? | report missing |  |"} end
+      else
+    # A report known by its check only is the last one, and the row is made from it.
+    ($all + [.newest | values | . + {id: infinite}]) as $all
+    # A report with no check is in order when it is old: by the saved row of its commit, else by its comment.
+    | [$all[] | select(.check == null) | . + {kept: ($s != null and $s.commit == .commit[:7])}] as $gone
+    | [$gone[] | select((if .kept then $s.reported else .day end) | old | not)] as $young
+    | if $young != [] then
+        error("PR #\($pr): its report on \($young[0].commit[:7]) has no check, though it is not more than 80 days old")
+      else . end
+    | ($all | last) as $last
+    | (if $last.check then $last.check.counts as $c
+         | {reported: $last.check.day, confirmed: $c.confirmed, contradicted: $c.contradicted, unchecked: $c.unchecked,
+            edge: (if $c.edge_held + $c.edge_look + $c.edge_unchecked == 0 then "-"
+                   else "\($c.edge_held) held, \($c.edge_look) worth a look, \($c.edge_unchecked) not checked" end)}
+       elif $s != null and $s.commit == $last.commit[:7] then $s | {reported, confirmed, contradicted, unchecked, edge}
+       else {reported: $last.day, confirmed: "?", contradicted: "?", unchecked: "?", edge: "?"} end) as $cells
+    # A saved yes stays when the report it came from may be gone. A saved row had read every report up to
+    # its own, so their checks may be gone since.
+    | (first($all[] | select($s != null and .commit[:7] == $s.commit) | .id) // null) as $read
+    | (if any($all[]; .check != null and .check.counts.confirmed + .check.counts.contradicted > 0) then "yes"
+       elif $s != null and $s.any == "yes" and ($gone != [] or ($s.reported | old)) then "yes"
+       elif any($gone[]; $read == null or .id > $read) then "?"
+       elif $gone != [] then $s.any
+       else "no" end) as $any
+    | (if $missing then "report missing" elif any($all[]; .marks | index("-1")) then "👎" elif any($all[]; .marks | index("+1")) then "👍" else "" end) as $marked
+    | ($s.fixed // "  ") as $fixed
+    | {pr: $pr, open, $any, $marked, $fixed,
+       line: "| #\($pr) | \($last.commit[:7]) | \($cells.reported) | \($cells.confirmed) | \($cells.contradicted) | \($cells.unchecked) | \($cells.edge) | \($any) | \($marked) |\($fixed)|"}
+      end;
+
+  # The first rule that fits decides.
+  def verdict:
+    if .open then "other"
+    elif .marked == "👎" or .marked == "report missing" or (.fixed | trimmed) != "" then "wrong"
+    elif .marked != "👍" then "unmarked"
+    elif .any != "yes" then "other"
+    else "right" end;
+
+  $saved[0] as $saved
+  | [.[] | .pr as $pr | row($pr; $saved[$pr | tostring])] as $built
+  | [$saved | to_entries[] | (.key | tonumber) as $pr | select(any($built[]; .pr == $pr) | not) | .value
+     | {pr: $pr, open: false, any, marked: (.marked | trimmed), fixed, line}] as $kept
+  | ($built + $kept | sort_by(-.pr)) as $rows
+  | (reduce $rows[] as $r ({right: 0, wrong: 0, unmarked: 0, other: 0}; .[$r | verdict] += 1)) as $t
+  | "The verifier\u0027s reports on the PRs into dev of \($repo): the counts of each PR\u0027s last report, and the owner\u0027s 👍 or 👎.",
+    "",
+    $head,
+    $rule,
+    $rows[].line,
+    "",
+    "Right: \($t.right). Wrong: \($t.wrong). Not marked yet: \($t.unmarked). That makes \($t.right + $t.wrong) of the 20 reports that decide about the second stage."
+      + (if $t.other == 0 then ""
+         else " Not in these: \($t.other) \(if $t.other == 1 then "PR that is" else "PRs that are" end) open or \(if $t.other == 1 then "has" else "have" end) no confirmed or contradicted claim." end)
+' "$tmp/found.jsonl" >"$tmp/out.md" 2>"$tmp/err" || die "$(head -n 1 "$tmp/err" | sed -E 's/^jq: error( \(at [^)]*\))?: //')"
+
+if [[ -z $table ]]; then
+  cat "$tmp/out.md"
+else
+  # Staged beside the file, so the move is a rename on one filesystem and never leaves half a table.
+  stage=$(mktemp "$table.XXXXXX")
+  cat "$tmp/out.md" >"$stage"
+  mv "$stage" "$table"
+  stage=''
+  listed=$(grep -c '^| #' "$table" || true)
+  printf 'verify-tally: %s %s listed in %s\n' "$listed" "$( (( listed == 1 )) && echo PR || echo PRs)" "$table"
+fi
+unread=$(jq -r --slurpfile prs "$tmp/prs.json" \
+  '[keys[] | tonumber | select(. as $n | any($prs[0][]; .number == $n) | not)] | sort | reverse | map("#\(.)") | join(" ")' "$tmp/saved.json")
+[[ -z $unread ]] ||
+  printf 'verify-tally: saved rows of PRs that are not among the %s newest stay as they are: %s. A larger --limit reads them again.\n' "$limit" "$unread" >&2
+for n in $(sed -n 's/^| #\([0-9]*\) .*| report missing |[^|]*|[[:blank:]]*$/\1/p' "$tmp/out.md"); do
+  printf 'verify-tally: PR #%s: a report is missing. If its comment was never posted, run the report job again. If it was deleted or edited, the row counts as wrong.\n' "$n" >&2
+done
