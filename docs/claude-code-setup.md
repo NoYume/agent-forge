@@ -394,7 +394,7 @@ agent-forge's workflows name each action by its commit, so a new release doesn't
 Dependabot writes no proof, so the gate blocks its PR until an agent has checked the update:
 
 1. For each action, read the release notes and the code that changed between the two commits. Look for anything new that it can read, send or run.
-2. Add `## Verification`, with a `Level:` line, and `## How to undo` to the PR's text. The gate then runs again.
+2. Add `## Verification`, with a `Level:` line, and `## How to undo` to the PR's text. The gate then runs again. Turn on auto-merge with `gh pr merge <n> --auto --rebase`, because Dependabot doesn't.
 3. The user signs off, because the workflows are protected. The gate asks for it even when the review is red, since nobody answers findings on a bot's PR.
 
 Green checks on that PR don't show that the gate, the review and the digest work with the new versions. Those three run from `main`, so they use the older versions until `dev` is merged into `main`. Before that only CI runs a new version, and the one action CI uses is `actions/checkout`.
@@ -413,18 +413,18 @@ To take an update back, open a PR that does three things:
 
 When Dependabot later moves the action to another release, its PR fails until the `going_back` entry is taken out. Another repo that got the withdrawn release through `agent-repo-setup --update` keeps it until `--update` runs there again and that repo's `dev` is merged into its `main`.
 
-An update can break the gate or the review itself, and that shows only once it is on `main`. Then the PR that takes it back can't get their checks either, and the rulesets let nobody merge without them. The user swaps those checks for one named `recovery`, and gives that one only to the repair. Every other PR stays blocked meanwhile:
+An update can break the gate or the review itself, and that shows only once it is on `main`. Then the PR that takes it back can't get their checks either, and the rulesets let nobody merge without them. The user swaps those checks for one named `recovery`, and gives that one only to the repair. A PR without it stays blocked, also when an agent turns on auto-merge. But anyone with write access can set such a check, and so can a workflow, so no agent should be at work in the repo until step 4 is done:
 
-1. Give the PR that takes the update back the new check:
+1. Stop every agent session that works in this repo, scheduled ones too. Then give the PR that takes the update back the new check:
 
    ```bash
    gh api repos/NoYume/agent-forge/statuses/<the PR's last commit> -f state=success -f context=recovery
    ```
 
 2. In the repo's settings, open the rulesets "agent-pr: dev" and "agent-pr: default branch". In each, add `recovery` to the required checks first, and then take off the checks that can't pass.
-3. Merge the PR into `dev`. Open the PR from `dev` to `main`, give its last commit the check in the same way, and merge it.
+3. Merge the PR into `dev`. Open the PR from `dev` to `main` and look at its commits: nothing but the repair may have reached `dev` since step 1. Give its last commit the check in the same way, and merge it.
 4. Run `agent-repo-setup`. It writes both lists of required checks again, with the gate's and the review's checks and without `recovery`.
-5. Have an agent push to each PR that was opened or pushed to while `main` was broken, for example by rebasing it on `dev`. That starts a new gate run and a new review. Rerunning the old ones doesn't help, because a rerun uses the workflow files from when the run first started.
+5. Have an agent push to each PR that was opened or pushed to while `main` was broken, for example by rebasing it on `dev`. When there is nothing to push, close the PR and open it again. Both start a new gate run and a new review. Rerunning the old ones doesn't help, because a rerun uses the workflow files from when the run first started.
 
 Another repo that got the broken update through `agent-repo-setup --update` needs the same steps, with the PR that `--update` opens there as the repair.
 
