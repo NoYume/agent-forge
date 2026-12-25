@@ -384,7 +384,7 @@ def decide($f; $r):
       # or whose record would not fit in a check, is left out, so it can't stop the sign-off.
       | if plan($f | .signoff = false) == "review" and $r.status == "ok" and ($f.rules_sha == null or $r.report_ok == true) and ($r.list | list_ok) then
           ($rec | sign_off_during($f; $r) | signed($f)) as $kept
-          | if ($kept.record | tojson | utf8bytelength) <= 65535 then $kept else $signed end
+          | if ($kept.record | tojson | storable | utf8bytelength) <= 65535 then $kept else $signed end
         else $signed end
     elif $r.status == "refused" then $rec | outcome("fail"; "text-refused"; $f; false)
     # An attempt that reran the last job alone has the first job's plan and no result of its own.

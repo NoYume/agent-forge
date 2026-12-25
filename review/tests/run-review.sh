@@ -1693,6 +1693,27 @@ arun "$c"
 arc "a sign-off during a review whose record is too large passes" "$c" 0
 aok "and says there was no review" jq -e '.conclusion == "success" and .output.title == "Signed off by the owner with no review"' <(check_of "$c")
 
+# A record is measured as it is stored. Each written-out escape in it is 5 bytes longer there.
+ten=$(printf '\\u0000%.0s' $(seq 10))
+# pad <case> <n>: one more changed file, whose path is n characters longer than "src/.ts".
+pad() { jq --argjson n "$2" '.files["src/" + ("d" * $n) + ".ts"] = "a1 modified -"' "$1/facts.json" > "$1/f2.json" && mv "$1/f2.json" "$1/facts.json"; }
+# unescaped <case>: the bytes of the record the check holds, as it was before it was made storable.
+unescaped() { jq '.output.text | fromjson | tojson | utf8bytelength' <(check_of "$1"); }
+# The threads' 40 bytes each and these ten escapes' 50 put a record of 65,470 bytes over the limit.
+# Before it is posted a finding has no comment id: 3 bytes less than the stored record here.
+one=$(jq -cn --arg t "The guard drops $ten" '{name: "x", kind: "outcome", list: [{text: $t}]}')
+c=$(acase "$one"); pad "$c" 1000; arun "$c"; k=$((1000 + 65470 + 3 - $(unescaped "$c")))
+c=$(acase "$one"); pad "$c" "$k"; arun "$c"
+arc "a record that is too large only as stored is refused" "$c" 1
+aok "a record that is too large only as stored posts nothing" nothing_posted "$c"
+aok "and is said to be too large" jq -e '.output.title == "The review'"'"'s record is too large to store"' <(check_of "$c")
+# The same for a sign-off during the review: 5 bytes under the limit as it is, over it as stored.
+during=$(jq -cn --arg t "The guard is gone. $ten" --argjson s "$signed_during" '$s | .list = [{text: $t}]')
+c=$(acase "$during"); pad "$c" 1000; arun "$c"; k=$((1000 + 65530 - $(unescaped "$c")))
+c=$(acase "$during"); pad "$c" "$k"; arun "$c"
+arc "a sign-off during a review whose record is too large only as stored passes" "$c" 0
+aok "and it says there was no review" jq -e '.conclusion == "success" and .output.title == "Signed off by the owner with no review"' <(check_of "$c")
+
 # Errors: the check is completed as failed, and what was posted is kept in its text.
 c=$(acase "$one_finding"); arun "$c" STUB_FAIL='POST repos/o/r/issues/7/comments'
 arc "a failed call is an error" "$c" 2

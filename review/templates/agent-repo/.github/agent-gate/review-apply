@@ -186,7 +186,7 @@ title=$(jq -r '.title' "$tmp/outcome.json")
 # The record so far. A null record (a shared head with none) is an empty text.
 jq -cj '.record // empty' "$tmp/outcome.json" >"$tmp/record.json"
 n_threads=$(jq '.post.threads | length' "$tmp/outcome.json")
-bytes=$(jq -n --rawfile s "$tmp/record.json" '$s | utf8bytelength')
+bytes=$(jq -n -L "$dir" --rawfile s "$tmp/record.json" 'include "common"; $s | storable | utf8bytelength')
 [[ $bytes =~ ^[0-9]+$ && $n_threads =~ ^[0-9]+$ ]] || die "can't measure the record"
 # Each new thread adds its comment id to the record twice, at most 20 digits each.
 if (( bytes + 40 * n_threads > limit )); then

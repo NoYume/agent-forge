@@ -1906,6 +1906,28 @@ jq -n --argjson k "$((room / 2))" --argjson pad "$((room % 2))" \
 run_apply "$c" o/r 7 "$c/fit.json"
 check "a state of exactly 65,535 bytes of two-byte text is stored whole" \
   jq -e --argjson n "$((room / 2 + room % 2))" '.output.text | (utf8bytelength == 65535) and (fromjson | .reasons[0].detail | length == $n)' "$(check_file "$c" "$vname")"
+# The size is the one the state has as it is stored, where a written-out escape is 5 bytes longer.
+efit() { jq -n --argjson k "$1" '{tier: "owner", pass: false, signoff: "none", record: null, classify_paths: null,
+           reasons: [{code: "path", detail: ("\\u0000" + (("x" * $k) // ""))}], needs_review: false, labels: {add: [], remove: []}}'; }
+efit 0 >"$tmp/fit0.json"
+room=$((65535 - $(want_state "$tmp/fit0.json" | tr -d '\n' | wc -c)))
+c=$(new_case); efit "$((room - 5))" >"$c/fit.json"
+run_apply "$c" o/r 7 "$c/fit.json"
+check "a state of exactly 65,535 bytes as stored is stored whole" \
+  jq -e --argjson k "$((room - 5))" '.output.text | (utf8bytelength == 65535) and (fromjson | .reasons[0].detail | length == $k + 6)' "$(check_file "$c" "$vname")"
+c=$(new_case); efit "$((room - 4))" >"$c/fit.json"
+run_apply "$c" o/r 7 "$c/fit.json"
+check "a state one byte over as stored drops the details" jq -e '.reasons == [{code: "path"}]' <(state_of "$c")
+c=$(new_case); lbl >"$c/labels.json"
+jq -n '{tier: "owner", pass: true, signoff: "fresh", reasons: [], classify_paths: null,
+        record: {files: ([range(0; 1500) | {key: ("src/\\u0000/file-\(.)"), value: "sha1 modified -"}] | from_entries), reasons: ["path"]},
+        needs_review: false, labels: {add: [], remove: ["awaiting-owner"]}}' >"$c/big.json"
+want_state "$c/big.json" >"$c/big-state"
+check "the record of escapes is under the limit as it is" jq -e -Rs 'utf8bytelength <= 65535' "$c/big-state"
+run_apply "$c" o/r 7 "$c/big.json"
+want_rc "a record that is too large only as stored fails closed" "$c" 2
+check "a record too large as stored: says so" grep -q '^apply: the sign-off record is too large to store' "$c/err"
+check_not "a record too large as stored: no label or comment is written" wrote_pr "$c"
 # A record too large even then: the PR's labels and comment stay as they were, and the check says why.
 # These paths have accents, so the state is under 65,535 characters and over 65,535 bytes.
 c=$(new_case); lbl >"$c/labels.json"

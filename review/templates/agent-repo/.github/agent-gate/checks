@@ -70,6 +70,7 @@ die() {
 trap 'die "unexpected failure near line $LINENO"' ERR
 
 command -v jq >/dev/null || die "jq is not installed"
+dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
@@ -155,17 +156,8 @@ case $cmd in
     [[ -f $summary_file ]] || die "no summary file at $summary_file"
     [[ -f $state_file ]] || die "no state file at $state_file"
     need_pause
-    # The state as it goes out, which is what is measured, sent and compared. See the note on gh above.
-    # A run of backslashes before an escape says what it is: with an odd count the last one starts a real
-    # escape, and with an even count the letters after it are text. A state that is not JSON stays as it is.
-    jq -nj --rawfile s "$state_file" '
-      def safe:
-        gsub("(?<b>\\\\+)(?<e>u00(?:0[0-8bBcCeEfF]|1[0-9a-fA-F]|[89][0-9a-fA-F])|[bf])";
-          if (.b | length) % 2 == 1 then .b[:-1] + "\uFFFD"
-          elif (.e | length) > 1 and (.e | ascii_downcase) != "u000b" then .b + "\\u0075" + .e[1:]
-          else .b + .e end)
-        | gsub("[\u0080-\u009f]"; "\uFFFD");
-      $s | if try (fromjson | true) catch false then safe else . end' >"$tmp/state" || die "can't prepare the state"
+    # The state as it goes out, which is what is measured, sent and compared (storable, in common.jq).
+    jq -nj -L "$dir" --rawfile s "$state_file" 'include "common"; $s | storable' >"$tmp/state" || die "can't prepare the state"
     state_file=$tmp/state
     # --rawfile, not -Rs: jq 1.8.1 reading raw input splits a character that crosses its 4 KB buffer.
     bytes=$(jq -n --rawfile s "$state_file" '$s | utf8bytelength')
