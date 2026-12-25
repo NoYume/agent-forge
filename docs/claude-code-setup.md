@@ -397,13 +397,13 @@ Dependabot writes no proof, so the gate blocks its PR until an agent has checked
 2. Add `## Verification`, with a `Level:` line, and `## How to undo` to the PR's text. The gate then runs again.
 3. The user signs off, because the workflows are protected. The gate asks for it even when the review is red, since nobody answers findings on a bot's PR.
 
-Green checks on that PR don't show that the gate, the review and the digest work with the new versions. Those three run from `main`, so they use the older versions until `dev` is merged into `main`. Only CI runs the new ones before that.
+Green checks on that PR don't show that the gate, the review and the digest work with the new versions. Those three run from `main`, so they use the older versions until `dev` is merged into `main`. Before that only CI runs a new version, and the one action CI uses is `actions/checkout`.
 
 To take an update back, open a PR that does three things:
 
 1. It puts the older commit and version in the workflows and the templates.
 2. It names the action and that version in `going_back` in `review/tests/run-gate-flow.sh`, for example `actions/checkout@7.0.1`. Without it the tests refuse an older version.
-3. It names the withdrawn release under `ignore` in `.github/dependabot.yml`. Dependabot then leaves that release out and can still move the other actions:
+3. It names the withdrawn release under `ignore` in `.github/dependabot.yml`. Dependabot reads its settings from `main`. Once the entry is there, it leaves that release out and can still move the other actions:
 
    ```yaml
        ignore:
@@ -419,6 +419,7 @@ An update can break the gate or the review itself, and that shows only once it i
 2. In the repo's settings, take the checks that can't pass off the rulesets "agent-pr: dev" and "agent-pr: default branch".
 3. Merge the PR into `dev`, and `dev` into `main`.
 4. Run `agent-repo-setup`, which puts the checks back, and then `agent-automerge resume`.
+5. Have an agent push to each PR that was opened or pushed to while `main` was broken, for example by rebasing it on `dev`. That starts a new gate run and a new review. Rerunning the old ones doesn't help, because a rerun uses the workflow files from when the run first started.
 
 #### Repo variables
 
