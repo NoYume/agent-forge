@@ -1,5 +1,5 @@
 {
-  "note": "Where each third-party skill and plugin came from, and the version in use. To update a skill, replace its folder and its entry here in one PR, and copy its repo's licence and notice files into licenses/ again if they changed. The licence of mattpocock/skills covers the fork below too. impeccable bundles the library modern-screenshot, whose licence is in licenses/qq15725-modern-screenshot. The skills installer leaves out each skill's agents/openai.yaml, so vendored folders lack that file.",
+  "note": "Where each third-party skill and plugin came from, and the version in use. To update a skill, replace its folder and its entry here in one PR, and copy its repo's licence and notice files into licenses/ again if they changed. The licence of mattpocock/skills covers the fork below too. impeccable bundles the library modern-screenshot, whose licence is in licenses/qq15725-modern-screenshot. The skills installer leaves out each skill's agents/openai.yaml, so most vendored folders lack that file.",
   "skills": {
     "codebase-design": {
       "repo": "mattpocock/skills",
