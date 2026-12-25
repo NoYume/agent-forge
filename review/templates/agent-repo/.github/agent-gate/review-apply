@@ -10,13 +10,11 @@
 # --check-id <id> is the "review verdict" check the run started (checks start). The script completes
 # that one. Without it the script creates the check on the facts' head.
 #
-# Before anything is decided, the script checks every string of the model's list. It refuses the
-# whole list when a string holds a token this job has (GH_TOKEN, REVIEW_THREAD_TOKEN or
+# Before anything is decided, text-check reads every string of the model's list. The list is refused
+# whole when a string holds a token this job has (GH_TOKEN, REVIEW_THREAD_TOKEN or
 # REVIEW_TOKEN_CHECK) or text shaped like a credential. The verdict is then red with the cause
 # text-refused, nothing from the list is posted, and the check names the item by its number and
-# quotes nothing from it. The text is compared after its invisible and control characters are taken
-# out and it is normalised to NFKC, so a token split by a zero-width space or written in wide
-# letters is still found. perl does that step, and the script stops when perl is missing.
+# quotes nothing from it. text-check needs perl, and the script stops when perl is missing.
 #
 # Then it reads the PR's head again. When the head is no longer the facts' head, it posts nothing and
 # writes a red verdict with the cause head-moved: the run for the new head decides.
@@ -138,31 +136,24 @@ write_check() {
   fi
 }
 
-# The text check. Every string of the list goes on a line of its own, cleaned, and the first line that
-# holds a token or a credential's shape refuses the list. $where says which string it was.
-jq -c '.list as $l | [$l | paths(type == "string")] | map({p: ., s: (. as $p | $l | getpath($p))})' "$tmp/result.json" >"$tmp/strings.json" \
-  || die "can't read the list's text"
-jq -r '.[].s | gsub("[\n\r\t]"; " ")' "$tmp/strings.json" |
-  perl -CSD -MUnicode::Normalize -ne '
-    sub clean { $_[0] =~ s/[\x{00AD}\x{034F}\x{061C}\x{115F}\x{1160}\x{17B4}\x{17B5}\x{180B}-\x{180F}\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2060}-\x{206F}\x{FE00}-\x{FE0F}\x{FEFF}]//g;
-                $_[0] =~ s/[\x00-\x09\x0B-\x1F\x7F-\x{9F}]//g; }
-    clean($_); $_ = NFKC($_); clean($_); print' >"$tmp/clean.txt" || die "can't clean the list's text"
-[[ $(wc -l <"$tmp/clean.txt") -eq $(jq 'length' "$tmp/strings.json") ]] || die "the cleaned text has another number of lines than the list has strings"
-hit=$(jq -R -n '
-  [env.GH_TOKEN, env.REVIEW_THREAD_TOKEN, env.REVIEW_TOKEN_CHECK | strings | select(length >= 8)] as $tokens
-  | ("gh[pousr]_[A-Za-z0-9]{36,}|ghs_[A-Za-z0-9._-]{36,}|github_pat_[A-Za-z0-9_]{22,}|sk-ant-[A-Za-z0-9_-]{20,}"
-     + "|(AKIA|ASIA)[A-Z0-9]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----"
-     + "|eyJ[A-Za-z0-9_-]{8,}\\.eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}|xox[abprs]-[A-Za-z0-9-]{10,}") as $shapes
-  | [inputs] | to_entries
-  | map(select(.value as $v | ($v | test($shapes)) or any($tokens[]; . as $t | $v | contains($t))) | .key) | .[0] // empty' "$tmp/clean.txt") \
-  || die "can't check the list's text"
+# The text check. text-check reads every string of the list and prints where the first one is that holds
+# a token or a credential's shape, which refuses the list. $where says which string it was.
+jq -c '.list' "$tmp/result.json" >"$tmp/list.json" || die "can't read the list's text"
+rc=0
+TEXT_CHECK_NAME='the list' "$dir/text-check" "$tmp/list.json" >"$tmp/hit" 2>"$tmp/err" || rc=$?
+hit=''
+case $rc in
+  0) ;;
+  3) hit=$(cat "$tmp/hit") ;;
+  *) die "$(tail -n 1 "$tmp/err" | sed 's/^text-check: //')" ;;
+esac
 where=''
 if [[ -n $hit ]]; then
-  where=$(jq -r --argjson i "$hit" '.[$i].p
+  where=$(jq -rn --argjson p "$hit" '$p
     | if .[0] == "findings" and (.[1] | type) == "number"
       then "item \(.[1] + 1) of the list" + (.[2] as $k | if any("text", "reply", "path", "ref"; . == $k) then " (its \($k))" else "" end)
       elif . == ["not_checked"] then "the note on what was not checked"
-      else "a field outside the findings" end' "$tmp/strings.json") || die "can't name the refused text"
+      else "a field outside the findings" end') || die "can't name the refused text"
   jq '.status = "refused" | .list = null' "$tmp/result.json" >"$tmp/result2.json" && mv "$tmp/result2.json" "$tmp/result.json"
   echo "review-apply: the list held what looks like a credential, in $where" >&2
 fi

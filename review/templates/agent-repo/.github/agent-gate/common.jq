@@ -1,5 +1,6 @@
-# What the gate, apply, gather, digest and the review share. A program that needs it starts with
-# include "common"; and runs jq with -L pointing at this folder.
+# What the gate, apply, gather, digest and the review share, and sections, which splits a PR's
+# description. A program that needs it starts with include "common"; and runs jq with -L pointing at
+# this folder.
 
 # Text from a PR is untrusted. tidy puts it on one line, and span puts it in a code span that can't
 # be closed from inside: backticks become quotes, and a zero-width space after "@" stops a mention.
@@ -48,6 +49,37 @@ def prose($max):
     elif test("^[!-%'-/:-@\\[-_{-~]") then "\\" + .
     else . end;
 def prose: prose(300);
+
+# sections takes a description's lines and gives the lines under each "## " heading, by the heading in
+# lower case. Headings inside a code fence (``` or ~~~) don't count, and a section runs to the next
+# "## " heading. Nothing inside an HTML comment counts. A comment that opens at the start of a line hides
+# every line up to its "-->". One opened mid-line also ends at a heading or a fence line, as it does on
+# GitHub.
+def fence_mark: (capture("^(?<m>`{3,}|~{3,})") | .m) // null;
+
+def sections:
+  reduce (.[] | sub("\r$"; "")) as $l ({fence: null, comment: null, cur: null, sec: {}};
+    ($l | fence_mark) as $m
+    | if .comment == "inline" and ($m != null or ($l | test("^## "))) then .comment = null else . end
+    | if .comment != null then
+        if $l | test("-->") then .comment = null else . end
+      elif .fence != null then
+        # A fence closes on a line of the same character, at least as long, and nothing else.
+        if $m != null and $m[:1] == .fence[:1] and ($m | length) >= (.fence | length) and ($l | test("^[`~]+\\s*$"))
+        then .fence = null
+        elif .cur != null then .sec[.cur] += [{text: $l, fenced: true}]
+        else . end
+      elif $m != null then
+        .fence = $m
+      elif $l | test("^## ") then
+        .cur = ($l | sub("^## +"; "") | sub("\\s+$"; "") | ascii_downcase)
+        | .sec[.cur] //= []
+      else
+        ($l | gsub("<!--.*?-->"; "")) as $t
+        | (if $t | test("<!--") then .comment = (if $t | test("^\\s{0,3}<!--") then "block" else "inline" end) else . end)
+        | if .cur != null then .sec[.cur] += [{text: ($t | sub("<!--.*"; "")), fenced: false}] else . end
+      end)
+  | .sec;
 
 # These work on a PR comment. Only the comments the app wrote count, newest last. $slug is the app's
 # slug, and its login is "<slug>[bot]". The gate's comment starts with the line "<!-- agent-gate -->",

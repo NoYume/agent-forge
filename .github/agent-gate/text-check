@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Check every string of a JSON file for this job's tokens and for text shaped like a credential.
+#
+#   text-check <file.json>
+#
+# Exit 0 when no string holds one. Exit 3 for the first string that does, with its path in the file
+# on stdout, as one line of JSON such as ["a",0]. Nothing from the string is printed. Exit 2 for any
+# error. The file holds one JSON value. Object keys are not checked.
+# A string is compared after its invisible and control characters are taken out and it is normalised
+# to NFKC, so a token split by a zero-width space or written in wide letters is still found. perl
+# does that step, and the script stops when perl is missing.
+# Env: GH_TOKEN, REVIEW_THREAD_TOKEN and REVIEW_TOKEN_CHECK, the tokens to look for. One that is unset
+# or under 8 characters is skipped. TEXT_CHECK_NAME is what the error messages call the file's
+# content ("the file" when unset).
+
+set -Eeuo pipefail
+
+die() { printf 'text-check: %s\n' "$*" >&2; exit 2; }
+# Anything set -e catches that I didn't plan for is an error too, not a bare jq status.
+trap 'die "unexpected failure near line $LINENO"' ERR
+
+(( $# == 1 )) || die "usage: text-check <file.json>"
+file=$1
+what=${TEXT_CHECK_NAME:-the file}
+command -v jq >/dev/null || die "jq is not installed"
+command -v perl >/dev/null || die "perl is not installed, so the text can't be checked"
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+# Every string goes on a line of its own, cleaned, and the first line that holds a token or a
+# credential's shape is the one reported.
+jq -e -s 'length == 1' "$file" >/dev/null || die "can't read $what's text"
+jq -c '. as $l | [(select(type == "string") | []), ($l | paths(type == "string"))] | map({p: ., s: (. as $p | $l | getpath($p))})' "$file" >"$tmp/strings.json" \
+  || die "can't read $what's text"
+jq -r '.[].s | gsub("[\n\r\t]"; " ")' "$tmp/strings.json" |
+  perl -CSD -MUnicode::Normalize -ne '
+    sub clean { $_[0] =~ s/[\x{00AD}\x{034F}\x{061C}\x{115F}\x{1160}\x{17B4}\x{17B5}\x{180B}-\x{180F}\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2060}-\x{206F}\x{FE00}-\x{FE0F}\x{FEFF}]//g;
+                $_[0] =~ s/[\x00-\x09\x0B-\x1F\x7F-\x{9F}]//g; }
+    clean($_); $_ = NFKC($_); clean($_); print' >"$tmp/clean.txt" || die "can't clean $what's text"
+[[ $(wc -l <"$tmp/clean.txt") -eq $(jq 'length' "$tmp/strings.json") ]] || die "the cleaned text has another number of lines than $what has strings"
+hit=$(jq -R -n '
+  [env.GH_TOKEN, env.REVIEW_THREAD_TOKEN, env.REVIEW_TOKEN_CHECK | strings | select(length >= 8)] as $tokens
+  | ("gh[pousr]_[A-Za-z0-9]{36,}|ghs_[A-Za-z0-9._-]{36,}|github_pat_[A-Za-z0-9_]{22,}|sk-ant-[A-Za-z0-9_-]{20,}"
+     + "|(AKIA|ASIA)[A-Z0-9]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----"
+     + "|eyJ[A-Za-z0-9_-]{8,}\\.eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}|xox[abprs]-[A-Za-z0-9-]{10,}") as $shapes
+  | [inputs] | to_entries
+  | map(select(.value as $v | ($v | test($shapes)) or any($tokens[]; . as $t | $v | contains($t))) | .key) | .[0] // empty' "$tmp/clean.txt") \
+  || die "can't check $what's text"
+[[ -n $hit ]] || exit 0
+jq -c --argjson i "$hit" '.[$i].p' "$tmp/strings.json" || die "can't name the refused text"
+exit 3
