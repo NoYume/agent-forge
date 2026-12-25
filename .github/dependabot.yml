@@ -1,0 +1,20 @@
+# One PR a month that moves the workflows' actions to newer versions. GitHub reads this file from main.
+# Dependabot writes no proof, so the gate blocks its PR until someone has checked the update and added
+# `## Verification` and `## How to undo` to the PR's text. The files are protected, so the owner signs it off.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    # CI fails when a workflow differs from its template, so one PR has to change both.
+    directories:
+      - /
+      - /review/templates/agent-repo/.github/workflows
+    groups:
+      actions:
+        patterns: ["*"]
+    target-branch: dev
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7   # time for others to notice a hijacked release
+    commit-message:
+      prefix: chore(ci)
