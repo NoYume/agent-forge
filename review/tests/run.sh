@@ -37,6 +37,14 @@ repo mono feature/x commit; repo 300/r110 feature/x commit
 for (( i = 100; i < 400; i++ )); do printf '%s\n' "$tmp/100/d$i" "$tmp/mono/p$i" "$tmp/300/r$i/.git/objects" "$tmp/300/r$i/.git/refs"; done | xargs mkdir -p
 for (( i = 100; i < 400; i++ )); do echo 'ref: refs/heads/feature/x' >"$tmp/300/r$i/.git/HEAD"; done
 for (( i = 1000; i < 2000; i++ )); do : >"$tmp/1000/f$i"; done
+# In fresh, a repo without commits, 2000 folders; in odd 120 with a file HEAD, for which the guard has to ask git; in pinned
+# 300 repos that are on no branch and one on main, whose HEAD is a link.
+repo fresh main; repo pinned/z main commit
+for (( i = 1000; i < 3000; i++ )); do echo "$tmp/fresh/data/$i"; done | xargs mkdir -p
+for (( i = 100; i < 400; i++ )); do printf '%s\n' "$tmp/odd/o$i" "$tmp/pinned/p$i/.git/objects" "$tmp/pinned/p$i/.git/refs"; done | xargs mkdir -p
+for (( i = 100; i < 400; i++ )); do echo 1234567890123456789012345678901234567890 >"$tmp/pinned/p$i/.git/HEAD"; done
+for (( i = 100; i < 220; i++ )); do : >"$tmp/odd/o$i/HEAD"; done
+ln -sf refs/heads/main "$tmp/pinned/z/.git/HEAD"
 # Two worktrees, the one on main with a relative path to its repo, and a link to a folder in a repo on main.
 repo tree feature/x commit
 mkdir "$tmp/trees" "$tmp/links" "$tmp/1000/z/in"
