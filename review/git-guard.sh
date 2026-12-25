@@ -778,24 +778,26 @@ next_turn() { # the next value for the variable of the innermost loop. Returns 1
   [[ ! ${loop_name[top]} =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || { printf -v "set_${loop_name[top]}" %s "$value"; turns+=("set_${loop_name[top]}=$value"); }
 }
 
-# Puts in `named` what the pattern $2 names from the folder $1: a folder where Claude may not commit if there is one, and
-# else the only name. It is empty when there are more, or when finding out could take long. Returns 1 when there is none.
+# Puts in `named` what the pattern $2 names from the folder $1: a folder where Claude may not commit if there is one, else
+# a new repo on a protected branch, and else the only name. It is empty when there are more, or when finding out could
+# take long. Returns 1 when there is none.
 patterns=0   # patterns and folders gone through
 name_of() {
   local each path hits=() deep='[]*?[].*/.*[]*?[].*/.*[]*?[]'
   local filled reached looked='' spot absent tree on_disk protected branch previous not_counted   # what `look` sets
   named=''
   [[ $1 != \?* && $2 != *[\$\`]* && ! $2 =~ $deep ]] && (( ++patterns <= 100 )) || return 0
-  while IFS= read -r each; do hits+=("$each"); done < <(cd "$1" 2>/dev/null && compgen -G "${2/#\~\//$HOME/}" | head -n 1000)
+  while IFS= read -r each; do hits+=("$each"); done < <(cd "$1" 2>/dev/null && compgen -G "${2/#\~\//$HOME/}" | LC_ALL=C sort | head -n 1000)
   (( ${#hits[@]} )) || return
   for each in "${hits[@]}"; do
     path=$each; [[ $each == /* ]] || path=$1/$each
     [[ -d $path ]] || continue
     (( ++patterns <= 100 )) || return 0
     look "$path"
-    if [[ $branch =~ ^($protected)$ ]]; then named=$each; return; fi
+    ! off_limits || { named=$each; return; }
+    [[ -n $named || ! $branch =~ ^($protected)$ ]] || named=$each   # a new repo, where a push is refused
   done
-  (( ${#hits[@]} != 1 )) || named=${hits[0]}
+  [[ -n $named ]] || (( ${#hits[@]} != 1 )) || named=${hits[0]}
 }
 
 # Puts in `reached` the folder that $2, a path in the command, means from the folder $1. One that only a run would
@@ -1075,6 +1077,9 @@ can_make() {
 }
 is_branch() { git -C "$spot" show-ref --verify --quiet "refs/heads/$1" 2>/dev/null; }
 
+# Is what `look` found a protected branch with a commit? The first commit of a brand-new repo has nowhere else to go.
+off_limits() { [[ $branch =~ ^($protected)$ ]] && { [[ $tree == clone* ]] || git -C "$spot" rev-parse -q --verify HEAD >/dev/null 2>&1; }; }
+
 judge_commit() { # judge_commit <subcommand> <words>
   local sub=$1
   shift
@@ -1094,8 +1099,7 @@ judge_commit() { # judge_commit <subcommand> <words>
       (( $# )) && shift
     done
   fi
-  # The first commit of a brand-new repo has nowhere else to go.
-  if [[ $branch =~ ^($protected)$ ]] && { [[ $tree == clone* ]] || git -C "$spot" rev-parse -q --verify HEAD >/dev/null 2>&1; }; then
+  if off_limits; then
     deny "Commit on your own branch, not on $branch: <type>/<description> when the user is directing you, agent/<type>/<description> in a worktree when you're autonomous. See 'Agent PR workflow' in ~/agent-forge/global/AGENTS.md.$not_counted$cd_note$absent"
   fi
 }
