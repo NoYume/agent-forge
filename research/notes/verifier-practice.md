@@ -1,6 +1,6 @@
 # Independent verification of agent-written pull requests: what teams do today
 
-Research agent report, 2026-12-25, saved as returned apart from two corrections in "Corrections to the existing notes". It is the background for project 3, a verifier that runs a PR's change and is separate from the agent that wrote it.
+Research agent report, 2026-12-25, saved as returned apart from point 8 below and two corrections in "Corrections to the existing notes". It is the background for project 3, a verifier that runs a PR's change and is separate from the agent that wrote it.
 
 Researched to 25 December 2026. This covers only what the notes in `research/` lack, plus corrections to them.
 
@@ -21,7 +21,7 @@ How sources are marked:
 5. The strongest cheap evidence is a check that fails on the old code and passes on the new code.
 6. Agents misreport what they ran, so the harness has to record commands, exit codes and output itself.
 7. An untuned AI tester is lenient and noisy. Teams that publish their experience tuned it against past cases or started it without blocking power.
-8. I found no product aimed at repos made of shell scripts, config and prompts. The hosted tools skip most of those changes by default.
+8. I found no product aimed at repos made of shell scripts, config and prompts. CodeRabbit Verify leaves such files out by default, Greptile skips changes with no effect on behavior, and Factory's `/qa` can drive a command-line tool.
 
 ## 1. Who runs a separate verifier, what it runs, and what it leaves behind
 
