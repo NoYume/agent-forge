@@ -1296,26 +1296,29 @@ check_not "workflows: no template names any action by tag" bash -c 'cat "$1"/*.y
 check "workflows: an action has the same commit in every workflow, ci.yml included" bash -c '
   [[ -z $(cat "$1"/*.yml "$2"/*.yml | grep -oE "uses: [^@ ]+@[0-9a-f]{40}" | sort -u | cut -d@ -f1 | uniq -d) ]]' _ \
   "$GATE/../workflows" "$here/../../.github/workflows"
-# An action may move to a newer version, never back past the one listed here: an older release can have a known
-# hole. A new action needs a line. zizmor, which CI runs, checks that the commit belongs to the version beside it.
-cat >"$tmp/oldest" <<'OLDEST'
-actions/checkout 7.0.1
-actions/create-github-app-token 3.5.0
-actions/download-artifact 8.0.2
-actions/upload-artifact 7.0.2
-anthropics/claude-code-action/base-action 1.0.298
-OLDEST
-wrong_actions() { # <workflow>...: the actions that are older than the list allows, not on it, or not named by commit and version
-  cat "$@" | sed -nE 's/^[[:space:]]*(- )?uses:[[:space:]]*//p' | sort -u | awk '
-    function number(v,  part) {split(v, part, "."); return part[1] * 1e12 + part[2] * 1e6 + part[3]}
-    NR == FNR {oldest[$1] = number($2); next}
-    {split($1, at, "@")}
-    !/^[^@ ]+@[0-9a-f]+ # v[0-9]+\.[0-9]+\.[0-9]+$/ || length(at[2]) != 40 || !(at[1] in oldest) ||
-      number(substr($3, 2)) < oldest[at[1]]' "$tmp/oldest" -
+# An action may move to a newer version and never back to an older one, which can have a known hole. The versions to
+# compare with are those of the base branch. In CI the commit is GitHub's merge of the PR into its base, so its first
+# parent is the base. zizmor, which CI runs, checks that a commit belongs to the version beside it.
+# To take an update back, write the action and the version it returns to here in the same PR, as in
+# "actions/checkout@7.0.1". The owner signs that PR off. The next update takes the entry out again.
+going_back=""
+actions_in() { sed -nE 's/^[[:space:]]*(- )?uses:[[:space:]]*//p' | sort -u; }
+older_actions() { # <the base's actions> <actions> <going back>: those older than the base's, or not named by commit and version
+  awk -v back=" $3 " '
+    {split($1, at, "@"); split(substr($3, 2), v, "."); version = v[1] * 1e12 + v[2] * 1e6 + v[3]}
+    NR == FNR {if (version > base[at[1]]) base[at[1]] = version; next}
+    !/^[^@ ]+@[0-9a-f]+ # v[0-9]+\.[0-9]+\.[0-9]+$/ || length(at[2]) != 40 {print; next}
+    version < base[at[1]] && !index(back, " " at[1] "@" substr($3, 2) " ")' "$1" "$2"
 }
-printf '      - uses: actions/checkout@%040d # v6.9.9\n' 0 >"$tmp/older.yml"
-check "workflows: an action older than the list says is refused" test -n "$(wrong_actions "$tmp/older.yml")"
-check "workflows: every action is on the list and no older than it says" test -z "$(wrong_actions "$GATE"/../workflows/*.yml "$here"/../../.github/workflows/*.yml)"
+root=$here/../..
+if [[ -n ${GITHUB_BASE_REF:-} ]]; then base='HEAD^1'; else base=$(git -C "$root" merge-base origin/dev HEAD || true); fi
+{ git -C "$root" grep -h uses: "$base" -- .github/workflows || true; } | actions_in >"$tmp/base-actions"
+cat "$GATE"/../workflows/*.yml "$root"/.github/workflows/*.yml | actions_in >"$tmp/actions"
+check "workflows: the base branch's actions can be read (without them: git fetch origin dev)" grep -q '^actions/checkout@' "$tmp/base-actions"
+check "workflows: no action is older than on the base branch" test -z "$(older_actions "$tmp/base-actions" "$tmp/actions" "$going_back")"
+printf 'actions/checkout@%040d # v6.9.9\n' 0 >"$tmp/older-action"
+check "workflows: an action older than on the base branch is refused" test -n "$(older_actions "$tmp/base-actions" "$tmp/older-action" "actions/checkout@6.9.8")"
+check "workflows: an update can be taken back to the version named" test -z "$(older_actions "$tmp/base-actions" "$tmp/older-action" "actions/checkout@6.9.9")"
 check "workflow: the classifier is the base action, pinned to a 40 character commit" grep -Eq '^        uses: anthropics/claude-code-action/base-action@[0-9a-f]{40}( #.*)?$' "$tmp/step-classify"
 check "workflow: the classifier step can't fail the job" grep -qx '        continue-on-error: true' "$tmp/step-classify"
 check "workflow: the classifier step has a timeout" grep -Eq '^        timeout-minutes: [1-9][0-9]*$' "$tmp/step-classify"
