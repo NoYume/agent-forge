@@ -1440,6 +1440,8 @@ deny	feature	git -C ../300/z checkout other && for d in ../300/*; do git -C "$d"
 deny	feature	for d in ../1000/z/s*; do git -C "$d" commit -am x; done
 deny	feature	for op in status 'commit -am x'; do for d in ../main*; do git -C "$d" $op; done; rm -rf ../main; git init ../main; done
 deny	feature	rm -rf ../300/r200 && git clone https://github.com/o/r ../300/r200; for d in ../300/r2*; do git -C "$d" commit -am x; done
+deny	feature	for d in ../alias/[az]; do git -C "$d" commit -am x; done
+deny	feature	for d in ../alias/[at]; do git -C "$d" commit -am x; done
 # A word with more than 20 variables isn't filled in, so the guard can't tell this folder and judges the one before it.
 allow	main	A=; git -C "$A$A$A$A$A$A$A$A$A$A$A$A$A$A$A$A$A$A$A$A../feature" commit -m x
 deny	main	A=; git -C "$A$A$A$A$A$A$A$A$A$A$A$A$A$A$A$A$A$A$A$A$A../feature" commit -m x
