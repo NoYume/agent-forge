@@ -30,10 +30,22 @@ repo override main commit
 repo "main two" main commit
 repo "override two" main commit
 repo "r&d" main commit
-# More folders than the guard looks at: a new repo, 101 plain folders and a repo on main after them. And 1000 files before one.
-mkdir "$tmp/100" "$tmp/1000"; repo 100/a main; repo 100/z main commit; repo 1000/z main commit
-for (( i = 100; i <= 200; i++ )); do mkdir "$tmp/100/d$i"; done
+# Folders for patterns that name many. In 100 a new repo, 300 plain folders and a repo on main after them; in 300 as many
+# repos on a branch and one on main; in 1000 as many files and a repo on main; in mono 300 folders of one repo.
+repo 100/a main; repo 100/z main commit; repo 300/z main commit; repo 1000/z main commit
+repo mono feature/x commit; repo 300/r110 feature/x commit
+for (( i = 100; i < 400; i++ )); do printf '%s\n' "$tmp/100/d$i" "$tmp/mono/p$i" "$tmp/300/r$i/.git/objects" "$tmp/300/r$i/.git/refs"; done | xargs mkdir -p
+for (( i = 100; i < 400; i++ )); do echo 'ref: refs/heads/feature/x' >"$tmp/300/r$i/.git/HEAD"; done
 for (( i = 1000; i < 2000; i++ )); do : >"$tmp/1000/f$i"; done
+# Two worktrees, the one on main with a relative path to its repo, and a link to a folder in a repo on main.
+repo tree feature/x commit
+mkdir "$tmp/trees" "$tmp/links" "$tmp/1000/z/in"
+g -C "$tmp/tree" worktree add -q -b feature/a "$tmp/trees/a"
+g -C "$tmp/tree" worktree add -q -b main "$tmp/trees/z"
+echo 'gitdir: ../../tree/.git/worktrees/z' >"$tmp/trees/z/.git"
+ln -s ../1000/z/in "$tmp/links/in"
+g -C "$tmp/300/z" branch other
+mkdir "$tmp/1000/z/file"; echo 'ref: refs/heads/feature/x' >"$tmp/1000/z/file/HEAD"; echo 'ref: refs/heads/feature/x' >"$tmp/1000/z/in/HEAD"   # these make no repo
 g -C "$tmp/main" branch other
 g -C "$tmp/main" branch docs/readme
 printf '%s  push-main\n' "$tmp/override" "$tmp/override two" > "$tmp/overrides"
