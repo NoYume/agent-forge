@@ -1,0 +1,432 @@
+name: Verify
+
+# Runs a PR's change on the old and the new code when the PR starts to wait for the owner, and posts a
+# report that says which of the PR's claims held. The report blocks nothing: its check is always neutral.
+#
+# A run starts when one of the review or the gate ends, because either can be the one that puts
+# awaiting-owner on a PR, or by hand with a PR's number. GitHub starts it after another workflow only when
+# this file is on the default branch, and then runs the default branch's version. So the scripts in
+# .github/verifier/ are the ones on main too, and a PR can't edit its own verifier.
+#
+# Five jobs, so the PR's code, the model and the app's key never meet:
+#   pick    finds the PR and says whether it gets a report (verify-pick).
+#   plan    runs in agent-model, which holds the model token. Two model calls write the claims and the
+#           probes (verify-read). Neither gets a GitHub token.
+#   run     runs the PR's code, in containers (verify-run). It has no secret, no cache and a token of its
+#           own with no rights.
+#   judge   runs in agent-model. A model call with no tools reads what the probes did (verify-judge).
+#   report  runs in agent-verdict, which holds the app's key. It posts the comment and writes the check
+#           (verify-post). It calls no model.
+# Both environments admit the default branch only, so a run started by hand from another branch gets
+# neither key.
+#
+# The jobs hand each other files as artifacts. Code that broke out of its container in run could replace
+# any artifact, add others under names of its choice, and make up what run itself hands on, but it can't
+# change the outputs of another job. So the sha256 of the plan goes along as an output of plan, and each
+# later job compares the plan with it. judge does the same for the record that it read and for its answers.
+# An artifact is fetched by its id, which is an output too. "Re-run failed jobs" keeps the outputs of the
+# jobs that ended well in an earlier attempt, so the id still leads to the right file. The attempt is in
+# an artifact's name only so that two attempts can both upload.
+# download-artifact fetches every artifact when the id is empty or blank, and several when it holds commas.
+# Each of several goes to a folder named after the artifact, and such a name can lead into the checkout,
+# where the scripts are. Two things prevent that, each by itself. merge-multiple puts all that is fetched
+# into the one path. And the id that comes from run has to be greater than 0. For that comparison GitHub
+# reads the text as a number: an empty one is 0, and one that is no number, such as blanks or a list, is
+# never greater. Without a record, the report says that the PR was not verified.
+#
+# To repeat a run whose report says "not verified", start the workflow by hand with the PR's number. "Re-run
+# all jobs" does nothing for a run that started by itself: pick stops, because the commit has a report.
+# "Re-run failed jobs" works too when one of the jobs failed. After plan has succeeded, it works for one day
+# only, because the artifact with the code is then gone.
+
+on:
+  workflow_run:
+    workflows: [Review, Risk gate]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: The number of the PR to verify, open or merged
+        type: string
+        required: true
+
+# The workflow's own token gets its permissions in each job.
+permissions: {}
+
+# Named, because GitHub gives a step's shell pipefail only then.
+defaults:
+  run:
+    shell: bash
+
+# Runs for one commit take turns, so the second one's pick sees the first one's report. A run that waits
+# may be replaced by a newer one, which does the same work.
+concurrency:
+  group: verify-${{ inputs.pr || github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  pick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      checks: read
+      contents: read
+      pull-requests: read
+    outputs:
+      go: ${{ steps.pick.outputs.go }}
+      pr: ${{ steps.pick.outputs.pr }}
+      head: ${{ steps.pick.outputs.head }}
+    steps:
+      # The commit that this file comes from, and only the scripts, here and in each job below. Nothing
+      # from the PR.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            .github/verifier
+            .github/agent-gate
+          persist-credentials: false
+
+      # The head_sha of a run of the review or the gate is the PR's head, although both run on the default
+      # branch's code. The event names no PR, so verify-pick looks it up by that commit.
+      - name: Pick the PR
+        id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HOW: ${{ inputs.pr && '--pr' || '--sha' }}
+          WHAT: ${{ inputs.pr || github.event.workflow_run.head_sha }}
+        run: .github/verifier/verify-pick "$REPO" "$HOW" "$WHAT"
+
+  plan:
+    needs: pick
+    if: needs.pick.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 11
+    environment: agent-model
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      status: ${{ steps.facts.outputs.status }}
+      sha: ${{ steps.facts.outputs.sha }}
+      code_id: ${{ steps.code.outputs.artifact-id }}
+      plan_id: ${{ steps.keep.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            .github/verifier
+            .github/agent-gate
+          persist-credentials: false
+
+      # Fetches both versions of the code as archives and downloads the model CLI by its checksum. This
+      # step has the job's read-only token and no model token. When it fails, there is nothing to plan and
+      # the job ends.
+      - name: Read the PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFY_DIR: ${{ runner.temp }}/verify
+          REPO: ${{ github.repository }}
+          PR: ${{ needs.pick.outputs.pr }}
+          HEAD: ${{ needs.pick.outputs.head }}
+        run: .github/verifier/verify-read prepare "$REPO" "$PR" "$HEAD"
+
+      # The two model steps get the model token and no GitHub token. Neither can fail the job, because the
+      # step after them writes a plan that says how they ended. The script's own limits (120 and 420
+      # seconds) end a call before the step's limit does.
+      - name: Write the claims
+        id: claims
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          VERIFY_DIR: ${{ runner.temp }}/verify
+        run: .github/verifier/verify-read claims
+
+      - name: Write the probes
+        id: probes
+        if: steps.claims.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 8
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          VERIFY_DIR: ${{ runner.temp }}/verify
+        run: .github/verifier/verify-read probes
+
+      # The model token is here only to be compared: a plan that holds it is not written, because anyone
+      # can download the artifact.
+      - name: Write the plan
+        env:
+          VERIFY_TOKEN_CHECK: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          VERIFY_DIR: ${{ runner.temp }}/verify
+          CLAIMS: ${{ steps.claims.outcome }}
+          PROBES: ${{ steps.probes.outcome }}
+        run: .github/verifier/verify-read plan "${CLAIMS:-skipped}" "${PROBES:-skipped}"
+
+      # In variables first: a command that fails inside printf's arguments would not end the step.
+      - name: Hand on the plan's status and sha256
+        id: facts
+        env:
+          PLAN: ${{ runner.temp }}/verify/out/plan.json
+        run: |
+          status=$(jq -r .status "$PLAN")
+          sha=$(sha256sum <"$PLAN" | cut -d' ' -f1)
+          printf 'status=%s\nsha=%s\n' "$status" "$sha" >>"$GITHUB_OUTPUT"
+
+      - name: Keep the plan and the code for the run job
+        id: code
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verify-code-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/verify/out
+          if-no-files-found: error
+          retention-days: 1
+
+      # By itself too, because the plan, the record and the answers are the report's evidence and stay for
+      # 90 days.
+      - name: Keep the plan
+        id: keep
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verify-plan-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/verify/out/plan.json
+          if-no-files-found: error
+          retention-days: 90
+
+  # Whatever this job holds, the PR's code could get at if it broke out of its container. So there is no
+  # secret here and no step with a token in its env. The default branch's caches would be within reach too,
+  # for this run is one of that branch.
+  run:
+    needs: plan
+    if: needs.plan.outputs.status == 'ok'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: {}
+    cache-mode: none
+    outputs:
+      record_id: ${{ steps.keep.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            .github/verifier
+            .github/agent-gate
+          persist-credentials: false
+
+      # Before the PR's code is on the machine, because a build has the network.
+      - name: Build the image
+        id: image
+        run: |
+          id=$(.github/verifier/verify-run image)
+          echo "id=$id" >>"$GITHUB_OUTPUT"
+
+      - name: Fetch the plan and the code
+        if: needs.plan.outputs.code_id != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.plan.outputs.code_id }}
+          path: ${{ runner.temp }}/in
+          merge-multiple: true
+
+      - name: Compare the plan
+        env:
+          PLAN: ${{ runner.temp }}/in/plan.json
+          PLAN_SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          sha=$(sha256sum <"$PLAN" | cut -d' ' -f1)
+          if [[ -L $PLAN || $sha != "$PLAN_SHA" ]]; then
+            echo "::error::This plan is not the one that the plan job wrote."
+            exit 1
+          fi
+
+      - name: Run the probes
+        env:
+          IN: ${{ runner.temp }}/in
+          OUT: ${{ runner.temp }}/out
+          IMAGE: ${{ steps.image.outputs.id }}
+        run: .github/verifier/verify-run probes "$IN" "$OUT" "$IMAGE"
+
+      - name: Keep the record
+        id: keep
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verify-record-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/out/record.json
+          if-no-files-found: error
+          retention-days: 90
+
+  # Without an if, GitHub skips this job unless plan and run both succeeded.
+  judge:
+    needs: [plan, run]
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    environment: agent-model
+    permissions: {}
+    outputs:
+      shas: ${{ steps.facts.outputs.shas }}
+      answers_id: ${{ steps.keep.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            .github/verifier
+            .github/agent-gate
+          persist-credentials: false
+
+      # Each artifact gets a folder of its own outside the checkout. The record's id and its files come from
+      # the job that ran the PR's code, so the id could name any artifact, and the files could be named like
+      # a script or like the plan.
+      - name: Fetch the plan
+        if: needs.plan.outputs.plan_id != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.plan.outputs.plan_id }}
+          path: ${{ runner.temp }}/plan
+          merge-multiple: true
+
+      - name: Fetch the record
+        if: needs.run.outputs.record_id > 0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.run.outputs.record_id }}
+          path: ${{ runner.temp }}/record
+          merge-multiple: true
+
+      - name: Compare the plan
+        env:
+          PLAN: ${{ runner.temp }}/plan/plan.json
+          PLAN_SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          sha=$(sha256sum <"$PLAN" | cut -d' ' -f1)
+          if [[ -L $PLAN || $sha != "$PLAN_SHA" ]]; then
+            echo "::error::This plan is not the one that the plan job wrote."
+            exit 1
+          fi
+
+      # The model token is here twice: for the call, and to be compared with the answers.
+      - name: Judge the probes
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          VERIFY_TOKEN_CHECK: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          PLAN: ${{ runner.temp }}/plan/plan.json
+          RECORD: ${{ runner.temp }}/record/record.json
+          OUT: ${{ runner.temp }}/judge
+        run: .github/verifier/verify-judge "$PLAN" "$RECORD" "$OUT"
+
+      - name: Hand on the sha256 of the record and of the answers
+        id: facts
+        env:
+          RECORD: ${{ runner.temp }}/record/record.json
+          ANSWERS: ${{ runner.temp }}/judge/judge.json
+        run: |
+          record=$(sha256sum <"$RECORD" | cut -d' ' -f1)
+          answers=$(sha256sum <"$ANSWERS" | cut -d' ' -f1)
+          echo "shas=$record:$answers" >>"$GITHUB_OUTPUT"
+
+      - name: Keep the answers
+        id: keep
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verify-answers-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/judge/judge.json
+          if-no-files-found: error
+          retention-days: 90
+
+  report:
+    needs: [pick, plan, run, judge]
+    # Also after a job that failed, so that the PR says it was not verified.
+    if: ${{ always() && needs.pick.outputs.go == 'true' }}
+    runs-on: ubuntu-latest
+    # always() also ignores a cancel, so only this limit stops a hung job.
+    timeout-minutes: 3
+    environment: agent-verdict
+    permissions:
+      contents: read
+    # A run started by hand is in another group than one that started by itself, so the two can overlap.
+    # Their reports on one PR still take turns, because verify-post looks for an earlier report first. With
+    # queue: max none that waits is dropped.
+    concurrency:
+      group: verifier-report-${{ needs.pick.outputs.pr }}
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            .github/verifier
+            .github/agent-gate
+          persist-credentials: false
+
+      # Trades the app's key for a token that lasts one hour and can do only what is listed here. contents:
+      # read is for the search for the PR's earlier reports, which compares commits and reads the checks on
+      # them (checks last --all).
+      - id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.AGENT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AGENT_APP_KEY }}
+          permission-checks: write
+          permission-issues: write
+          permission-pull-requests: write
+          permission-contents: read
+
+      # The files of the three jobs before, as far as they made any. A download that fails doesn't end the
+      # job, because verify-post names the cause of a missing file. Each has one minute, so a huge file
+      # can't take all of the job's time.
+      - name: Fetch the plan
+        if: needs.plan.outputs.plan_id != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.plan.outputs.plan_id }}
+          path: ${{ runner.temp }}/plan
+          merge-multiple: true
+
+      - name: Fetch the record
+        if: needs.run.outputs.record_id > 0
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.run.outputs.record_id }}
+          path: ${{ runner.temp }}/record
+          merge-multiple: true
+
+      - name: Fetch the answers
+        if: needs.judge.outputs.answers_id != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.judge.outputs.answers_id }}
+          path: ${{ runner.temp }}/judge
+          merge-multiple: true
+
+      # verify-post takes one folder. Only the expected file leaves each artifact's folder, and mv moves a
+      # symlink as it is, where cp would read the file it names. verify-post then refuses the symlink.
+      - name: Put the three files into one folder
+        env:
+          FROM: ${{ runner.temp }}
+          FILES: ${{ runner.temp }}/files
+        run: |
+          mkdir "$FILES"
+          for name in plan record judge; do
+            if [[ -e $FROM/$name/$name.json ]]; then mv "$FROM/$name/$name.json" "$FILES/$name.json"; fi
+          done
+
+      # The model token is here only to be compared: nothing that holds it is posted.
+      - name: Post the report
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          REVIEW_TOKEN_CHECK: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          REPO: ${{ github.repository }}
+          PR: ${{ needs.pick.outputs.pr }}
+          HEAD: ${{ needs.pick.outputs.head }}
+          FILES: ${{ runner.temp }}/files
+          PLAN_SHA: ${{ needs.plan.outputs.sha }}
+          JUDGE_SHAS: ${{ needs.judge.outputs.shas }}
+          PLAN_RESULT: ${{ needs.plan.result }}
+          RUN_RESULT: ${{ needs.run.result }}
+          JUDGE_RESULT: ${{ needs.judge.result }}
+        run: .github/verifier/verify-post "$REPO" "$PR" "$HEAD" "$FILES" "$PLAN_SHA" "$JUDGE_SHAS" "$PLAN_RESULT" "$RUN_RESULT" "$JUDGE_RESULT"

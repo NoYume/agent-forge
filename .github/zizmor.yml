@@ -11,3 +11,7 @@ rules:
       # the PR: the reading job fetches the PR's files as an archive into a second folder and reads
       # them as data.
       - review.yml
+      # The verifier starts when a run of the review or the gate ends, and also runs from the default branch
+      # so a PR can't edit it. It never checks out the PR. The code runs in containers without a network, in
+      # a job with no secret, no cache and a token that has no rights. What that job hands on is read as data.
+      - verify.yml
