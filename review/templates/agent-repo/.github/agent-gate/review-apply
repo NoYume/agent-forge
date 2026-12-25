@@ -136,24 +136,28 @@ write_check() {
   fi
 }
 
-# The text check. text-check reads every string of the list and prints where the first one is that holds
-# a token or a credential's shape, which refuses the list. $where says which string it was.
+# The text check. text-check reads every string of the list and exits 3 when one holds a token or a
+# credential's shape, which refuses the list. That status alone decides. The path it prints only says in
+# $where which string it was, and a path that can't be read names no item. The path holds the list's
+# own keys, so it is read from its file and never logged.
 jq -c '.list' "$tmp/result.json" >"$tmp/list.json" || die "can't read the list's text"
 rc=0
 TEXT_CHECK_NAME='the list' "$dir/text-check" "$tmp/list.json" >"$tmp/hit" 2>"$tmp/err" || rc=$?
-hit=''
 case $rc in
-  0) ;;
-  3) hit=$(cat "$tmp/hit") ;;
-  *) die "$(tail -n 1 "$tmp/err" | sed 's/^text-check: //')" ;;
+  0 | 3) ;;
+  *)
+    [[ ! -s $tmp/err ]] || printf '%s\n' "$(scrub "$(cat "$tmp/err")")" >&2
+    said=$(tail -n 1 "$tmp/err" | sed 's/^text-check: //')
+    die "${said:-the text check ended with status $rc}" ;;
 esac
 where=''
-if [[ -n $hit ]]; then
-  where=$(jq -rn --argjson p "$hit" '$p
-    | if .[0] == "findings" and (.[1] | type) == "number"
+if (( rc == 3 )); then
+  # "|| true" inside the substitution, where the script's error trap would fire on a jq that fails.
+  where=$(jq -r 'if .[0] == "findings" and (.[1] | type) == "number"
       then "item \(.[1] + 1) of the list" + (.[2] as $k | if any("text", "reply", "path", "ref"; . == $k) then " (its \($k))" else "" end)
       elif . == ["not_checked"] then "the note on what was not checked"
-      else "a field outside the findings" end') || die "can't name the refused text"
+      else "a field outside the findings" end' "$tmp/hit" 2>/dev/null || true)
+  where=${where:-a field outside the findings}
   jq '.status = "refused" | .list = null' "$tmp/result.json" >"$tmp/result2.json" && mv "$tmp/result2.json" "$tmp/result.json"
   echo "review-apply: the list held what looks like a credential, in $where" >&2
 fi
