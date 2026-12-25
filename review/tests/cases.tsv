@@ -1418,6 +1418,9 @@ allow	feature	for d in ../100/*; do ls "$d"; done; git commit -m x
 allow	feature	for d in ../100/*; do (cd "$d" && ls); done; git commit -m x
 allow	feature	for d in ../100/*; do git -C "$d" push origin feature/x; done
 allow	feature	for d in ../100/*; do git -C "$d" checkout -b feature/y && git -C "$d" commit -am x; done
+# A word with more than 20 variables isn't filled in, so the guard can't tell this folder and judges the one before it.
+allow	main	A=; git -C "$A$A$A$A$A$A$A$A$A$A$A$A$A$A$A$A$A$A$A$A../feature" commit -m x
+deny	main	A=; git -C "$A$A$A$A$A$A$A$A$A$A$A$A$A$A$A$A$A$A$A$A$A../feature" commit -m x
 allow	feature	for d in ../over*; do git -C "$d" commit -am x; done
 allow	feature	for d in ../f*/; do (cd "$d" && git commit -am x); done
 allow	feature	for f in *.py; do git add "$f"; done; git commit -m x
