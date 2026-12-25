@@ -1522,6 +1522,9 @@ dev main|{branches: ['!dev', '**']}
 dev main|{branches: [dev, main]}
 dev|{branches: ['de?v']}
 |{branches: ['release/*']}
+dev main|{branches: ['**/*']}
+main|{branches: ['**/main', '*/dev']}
+main|{branches-ignore: ['**/dev']}
 main|{branches-ignore: [de*]}
 dev main|{branches-ignore: ['release/*']}
 |{paths: [web/**]}
@@ -1537,6 +1540,14 @@ new_repo current; job '{paths: [web/**, x]}' | ci_file ci.yml; job '{paths-ignor
 required_on "two files that share the paths" "dev main"
 new_repo current; job '{paths: [web/**]}' | ci_file ci.yml; job '{paths-ignore: [docs/**]}' | ci_file ci-skip.yml
 required_on "two files with other paths" ""
+# A repo whose default branch is dev has one branch to report on.
+on_dev() { echo dev | tee "$c/default_branch.txt" "$c/environments/agent-model/branches" >"$c/environments/agent-verdict/branches"; }
+new_repo current; on_dev; job '{branches: [main]}' | ci_file ci.yml
+su; want_rc "the default branch is dev: run" 0
+check "the default branch is dev: the run lists the job once" test "$(grep -c "into dev don't always run" "$c/out")" = 1
+new_repo current; on_dev; job '{}' | ci_file ci.yml
+su; want_rc "the default branch is dev: run" 0
+check "the default branch is dev: the run names the required jobs once" test "$(grep -c 'Required CI checks on PRs into dev' "$c/out")" = 1
 # A name with a character outside ASCII, on a machine without a UTF-8 locale.
 new_repo current; ci_file ci.yml <<<'{on: pull_request, jobs: {build: {name: Bau für 🚀}}}'
 LC_ALL=C LANG='' su; want_rc "no UTF-8 locale: run" 0

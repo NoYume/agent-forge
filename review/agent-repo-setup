@@ -663,7 +663,7 @@ if on_branch "$def"; then
   fi
 fi
 
-# Rulesets. Required checks: review and risk-gate, plus every CI job that runs on PRs, each tied to
+# Rulesets. Required checks: review and risk-gate, plus the CI jobs that every PR reports, each tied to
 # GitHub Actions. The gate's verdict and the review's verdict are tied to the app, each once the
 # default branch's workflow writes it. A required check with no source passes on a check of that name
 # from anyone.
@@ -673,7 +673,8 @@ if on_branch "$def" && on_branch dev; then
   # requires only the names that the workflows together report on every PR into its branch. The run lists the other jobs:
   # those that a filter keeps from some PRs, and those whose name varies, because GitHub adds a matrix value or the
   # called job to it or fills in an expression.
-  ci_read=1 ci_report=''
+  ci_read=1 ci_report='' ci_branches=(dev)
+  [[ $def == dev ]] || ci_branches+=("$def")
   ci_unread() { # <what> <what to do>
     ci_read=0
     if [[ $mode == check ]]; then todo+=("$1 on $def not read")
@@ -688,11 +689,12 @@ if on_branch "$def" && on_branch dev; then
   # Prints lines of a kind, a branch and a text, with tabs between them.
   ci_report=$(ruby -ryaml -rdate -e '
     dir, *branches = ARGV
-    # The last pattern that fits the branch decides, and a ! in front turns it around.
+    # The last pattern that fits the branch decides, and a ! in front turns it around. The folders that `**/` stands
+    # for can be none, so `**/dev` fits dev.
     fits = ->(patterns, branch) {
       last = Array(patterns).map(&:to_s).select { |pattern|
-        parts = pattern.delete_prefix("!").gsub(/\\.|\*\*|\*|[.^$(){}|]/) { |c|
-          c == "**" ? ".*" : c == "*" ? "[^/]*" : c[0] == "\\" ? c : "\\" + c }
+        parts = pattern.delete_prefix("!").gsub(%r{\\.|(?<![^/])\*\*/|\*\*|\*|[.^$(){}|]}) { |c|
+          c == "**/" ? "(?:.*/)?" : c == "**" ? ".*" : c == "*" ? "[^/]*" : c[0] == "\\" ? c : "\\" + c }
         branch =~ /\A#{parts}\z/ }.last
       last && !last.start_with?("!") }
     seen = Hash.new { |all, key| all[key] = [] }   # [branch, name] => [file, which PRs report it]
@@ -727,7 +729,7 @@ if on_branch "$def" && on_branch dev; then
       # One file with `paths` and one with the same `paths-ignore` report the name on every PR between them.
       every = prs.include?(:all) || prs.any? { |kind, paths| kind == :with && prs.include?([:without, paths]) }
       puts every ? "required\t#{branch}\t#{name}" : "skipped\t#{branch}\t#{name} (#{found.map(&:first).uniq.join(", ")})"
-    end' "$ci_dir" dev "$def") || ci_unread "the workflows" "Ruby stopped on them, see the error above."
+    end' "$ci_dir" "${ci_branches[@]}") || ci_unread "the workflows" "Ruby stopped on them, see the error above."
   rm -rf "$ci_dir"
   while IFS=$'\t' read -r f why; do
     ci_unread "$f" "Fix the file, then run agent-repo-setup again. Ruby says: $why"
@@ -736,8 +738,8 @@ if on_branch "$def" && on_branch dev; then
   joined() { paste -sd, - | sed 's/,/, /g'; }
   if (( ci_read )); then
     names=$(ci_jobs varying '' | joined)
-    [[ -z $names ]] || say "Note: these CI jobs aren't required, because their name on GitHub varies: $names. Each needs a job with a fixed name and \`if: always()\` that fails unless they passed."
-    for branch in dev "$def"; do
+    [[ -z $names ]] || say "Note: these CI jobs aren't required, because their name on GitHub varies: $names. Make sure that a job with a fixed name and \`if: always()\` waits for them and fails unless they passed."
+    for branch in "${ci_branches[@]}"; do
       names=$(ci_jobs skipped "$branch" | joined)
       [[ -z $names ]] || say "Note: PRs into $branch don't always run these CI jobs, so they aren't required there: $names. The filter under \`pull_request\` in the file decides that."
     done
@@ -823,7 +825,7 @@ if on_branch "$def" && on_branch dev; then
       else waiting+=("ruleset '$name' (see the error above)"); fi
     fi
   done
-  for branch in dev "$def"; do
+  for branch in "${ci_branches[@]}"; do
     names=$(ci_jobs required "$branch" | sort | joined)
     [[ -z $names ]] || (( ! ci_read )) || say "Required CI checks on PRs into $branch: $names"
   done
