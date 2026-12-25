@@ -1,6 +1,6 @@
-# The reviewer's replay table and tallies
+# The reviewer's eval, replay table and tallies
 
-Two checks on the review live here. The replay table shows what the review's second model call answers on saved inputs. The tallies list what happened to every finding the review posted on a merged PR. In both, the last column, `yours`, is for the owner.
+Three checks on the review are described here. The eval scores what `/code-review` reports on past PRs. The replay table shows what the review's second model call answers on saved inputs. The tallies list what happened to every finding the review posted or listed on a merged PR. In the replay table and the tallies, the last column, `yours`, is for the owner.
 
 | File | Made by | What it holds |
 | --- | --- | --- |
@@ -8,6 +8,43 @@ Two checks on the review live here. The replay table shows what the review's sec
 | `replay/<row>/` | `review/review-replay --capture` | a row's saved input |
 | `agent-forge-tally.md` | `review/review-tally` | the findings and PRs of NoYume/agent-forge |
 | `daniellam-tally.md` | `review/review-tally` | the findings and PRs of NoYume/daniellam |
+
+The eval's own files are in `.claude/code-review/eval/`: `cases.yaml` holds the PRs and their known bugs, and `config.yaml` the level and the number of reviews.
+
+## The eval
+
+The set has three PRs that shipped a bug, with five known bugs between them, and three healthy PRs, which have no known bug. A run reviews each PR three times, and a second model call matches the comments to the known bugs. This is the latest run, as `claude code-review eval show` prints it:
+
+```
+Run 2026-12-23T02-46-31Z: 6 of 6 cases scored
+Recall      3 of 5 findings caught
+Noise       5.0 comments per review of a healthy PR, 2.0 of them important (18 important not labelled yet: see "show --extras", then "label")
+            Each PR is reviewed 3 times, so the same unlabelled comment can count 3 times. Treat the scores as a baseline to improve on.
+Comments    7.4 per review
+Margin      recall could be 23% to 88% with 5 findings. About 20 bug PRs is a good size to tune on
+Cost        $14.28 for 18 reviews on claude-sonnet-5-6
+```
+
+It ran at level `high`. The live review uses `high` for a PR the gate flags, and all three bug PRs touch protected files.
+
+```
+Run                   Recall  Test  Noise  Important  Comments  Cost    Changed
+2026-12-22T02-15-48Z  0 of 5  -     4.9    0.7        5.7       $8.20
+2026-12-23T02-20-00Z  0 of 5  -     5.6    0.8        6.1       $15.81  Claude Code version, level
+2026-12-23T02-46-31Z  3 of 5  -     5.0    2.0        7.4       $14.28  reviewer, judge
+```
+
+The first run was at `medium` and the other two at `high`. The first two used `claude-sonnet-5-5` and the last `claude-sonnet-5-6`. After the last run the owner moved the live review to `claude-sonnet-5-6`. The bugs it caught are the one in PR 5, the third one in PR 6 and the one in PR 48.
+
+How far to trust these numbers:
+
+- A set this small shows only large gaps, as the `Margin` line says.
+- No two runs had the same setup, so the part chance plays in a score is not measured.
+- Nobody has labelled the comments on the healthy PRs. Some of the important ones may be real bugs, and until the owner labels them they all count as noise.
+- The eval calls a bug caught when at least two of the three reviews rate it Important. The live review reads a push once, so it misses more than the score suggests.
+- The eval scores the report of `/code-review`. The second model call, which decides what is posted, has the replay table below.
+
+Run it again when the model, the Claude Code version, the level or the cases change. Each of those starts the baseline again. `/eval-builder` shows the cost and asks first. The results are not in git: they stay in the `results/` folder of the checkout that ran the eval.
 
 ## The replay table
 
@@ -27,14 +64,14 @@ It makes one model call per row, with your Claude Code login.
 | `plan` | `review` for a report with the open findings, `settle` for the replies alone |
 | `about` | what the row tests |
 | `settled` | the state the call gave each finding that was open |
-| `new` | how many findings it took from the report, by severity |
+| `new` | how many findings it took from the report, by severity. A finding the last push caused reads `1 important (from push)`, and one that brings back a fixed finding `1 important (returns f1)` |
 | `rules followed` | whether it says the report followed `REVIEW.md` |
 | `yours` | `agree`, or what you would have answered |
 
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `--table <file>` | none, the table goes to stdout | the saved table to rewrite |
-| `--model <model>` | `claude-sonnet-5-5` | the model for the call |
+| `--model <model>` | `claude-sonnet-5-6` | the model for the call |
 | `--rows <dir>` | `evals/reviewer/replay` | where the rows are |
 
 Things to know:
@@ -43,6 +80,7 @@ Things to know:
 - When a row's answer differs from the saved one, your cell is kept and reads `answer changed; was: agree`. Read the new answer and write your cell again.
 - Never redirect the output onto the saved table (`> replay.md`). The shell empties the file before the script reads it.
 - A call that fails puts `error: ...` in its row, and the script exits 1. When every call fails, the file is left as it was.
+- A row with a `push.diff` stands for a PR that was reviewed before. The file holds what the last push changed.
 - A row's files are text a model and a PR's author wrote. The script reads them as data and refuses a row whose folder holds a symlink.
 
 ### Adding a row from a live PR
@@ -61,7 +99,7 @@ cd <a clone of the PR's repo>
 
 ## The tallies
 
-A tally reads the review's record of each merged PR into `dev` and writes two tables: one row per finding that got a thread, and one row per PR. It calls no model.
+A tally reads the review's record of each merged PR into `dev` and writes two tables: one row per finding that got a thread or was listed as found late, and one row per PR. It calls no model.
 
 ```bash
 review/review-tally NoYume/agent-forge --cases .claude/code-review/eval/cases.yaml --table evals/reviewer/agent-forge-tally.md
@@ -77,9 +115,9 @@ The findings table:
 | --- | --- |
 | `PR`, `finding` | the PR and the finding's id in its record. A PR with no posted finding has one row: `clean`, `signed off, no review` or `no review` |
 | `severity`, `where`, `text` | as the review posted it, cut to 120 characters |
-| `outcome` | `fixed`, `fixed, by reply`, `wrong`, `intentional`, `dismissed by the author`, or `didn't matter` for a finding still open at merge. Empty when the finding was open at your sign-off: fill it in |
+| `outcome` | `fixed`, `fixed, by reply`, `wrong`, `intentional`, `dismissed by the author`, or `didn't matter` for a finding still open at merge. `listed` is a finding found too late to block, and `listed, fixed` one that a later push of the PR fixed. Empty when the finding was open at your sign-off: fill it in |
 | `rounds` | how many rounds the finding stayed disputed |
-| `yours` | `agree`, or your correction |
+| `yours` | `agree`, or your correction. For a listed finding, say whether it should have blocked |
 
 The PRs table:
 
@@ -90,6 +128,7 @@ The PRs table:
 | `never posted` | findings the review recorded and never posted |
 | `notes` | Nits and Pre-existing notes in the summary |
 | `no review` | `signed off` when you signed a PR no review had read, `unsigned` when no review read it and nobody signed, otherwise `no` |
+| `reviews` | how many reviews of the PR finished. It is `?` when the record can't say |
 
 The totals line counts every outcome, the PRs by `most rounds`, the PRs held, the findings withdrawn on a reply or dismissed by the author and how many of each you marked `agree`, the PRs with no review, and the notes. All of these come from the tables' rows, so a PR whose record is gone still counts. Two totals come from elsewhere:
 

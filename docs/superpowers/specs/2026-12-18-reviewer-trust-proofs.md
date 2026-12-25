@@ -435,4 +435,4 @@ PR 18 carried a copy of `git-guard.sh`, and its reviews found commands that get 
 - The app resolving a thread with write access to Contents, which it does not get.
 - A sign-off that arrives while the review is reading. In the scratch runs that tried it, no sign-off stood during the reading.
 - A push that blocks on the second call's answer alone, with no changed line.
-- The second baseline run of the eval.
+- Two runs of the eval with nothing changed between them. The three runs so far differ in level or model, and [their scores](../../../evals/reviewer/README.md) are in the eval's README.
