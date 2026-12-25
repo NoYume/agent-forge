@@ -683,7 +683,7 @@ if on_branch "$def" && on_branch dev; then
   ci_dir=$(mktemp -d)
   ci_files=$(gh api "repos/$repo/contents/.github/workflows?ref=$def" --jq '.[].name' 2>/dev/null) || ci_unread "the workflows" "Run agent-repo-setup again."
   while read -r f; do
-    gh api -H 'Accept: application/vnd.github.raw' "repos/$repo/contents/.github/workflows/$f?ref=$def" >"$ci_dir/$f" 2>/dev/null ||
+    gh api -H 'Accept: application/vnd.github.raw' "repos/$repo/contents/.github/workflows/$(jq -rn --arg f "$f" '$f | @uri')?ref=$def" >"$ci_dir/$f" 2>/dev/null ||
       { rm -f "$ci_dir/$f"; ci_unread "$f" "Run agent-repo-setup again."; }
   done < <(grep -E '\.ya?ml$' <<<"$ci_files" | grep -Ev '^(review|risk-gate|digest)\.ya?ml$')
   # Prints lines of a kind, a branch and a text, with tabs between them.
@@ -735,13 +735,13 @@ if on_branch "$def" && on_branch dev; then
     ci_unread "$f" "Fix the file, then run agent-repo-setup again. Ruby says: $why"
   done < <(sed -n $'s/^unread\t//p' <<<"$ci_report")
   ci_jobs() { awk -F'\t' -v kind="$1" -v branch="$2" '$1 == kind && $2 == branch { print $3 }' <<<"$ci_report"; }   # <kind> <branch>
-  joined() { paste -sd, - | sed 's/,/, /g'; }
+  joined() { awk 'NR > 1 { printf "; " } { printf "%s", $0 }'; }   # a name can hold a comma
   if (( ci_read )); then
     names=$(ci_jobs varying '' | joined)
-    [[ -z $names ]] || say "Note: these CI jobs aren't required, because their name on GitHub varies: $names. Make sure that a job with a fixed name and \`if: always()\` waits for them and fails unless they passed."
+    [[ -z $names ]] || say "Note: these CI jobs aren't required, because their name on GitHub varies, so a PR can merge while one of them fails: $names. To block it, make sure that a job with a fixed name and \`if: always()\` waits for them and fails unless they passed."
     for branch in "${ci_branches[@]}"; do
       names=$(ci_jobs skipped "$branch" | joined)
-      [[ -z $names ]] || say "Note: PRs into $branch don't always run these CI jobs, so they aren't required there: $names. The filter under \`pull_request\` in the file decides that."
+      [[ -z $names ]] || say "Note: PRs into $branch don't always run these CI jobs, so they aren't required there, and a PR can merge while one of them fails: $names. To require a job, take the filter off \`pull_request\` in its file, so that it runs on every PR, and let its steps skip what a PR doesn't need."
     done
     [[ -n $ci_report ]] || say "Note: no CI workflow runs on pull requests here, so PRs are checked only by the review and the risk gate. Add one."
   fi
