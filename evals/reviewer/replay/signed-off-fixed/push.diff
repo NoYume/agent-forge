@@ -1,0 +1,12 @@
+diff --git a/count.sh b/count.sh
+--- a/count.sh
++++ b/count.sh
+@@ -13,7 +13,7 @@
+ 
+ report_total() {
+   local sum
+-  sum=$(total $1)
++  sum=$(total "$1")
+   if [ "$sum" -eq 0 ]; then
+     echo "nothing to count"
+   else

@@ -1,0 +1,40 @@
+diff --git a/README.md b/README.md
+index 60cf706..9423e1a 100644
+--- a/README.md
++++ b/README.md
+@@ -1,3 +1,5 @@
+ # tools
+ 
+ Small shell helpers.
++
++- `count.sh <file>` adds up the counts in a file.
+diff --git a/count.sh b/count.sh
+new file mode 100755
+index 0000000..7069fca
+--- /dev/null
++++ b/count.sh
+@@ -0,0 +1,24 @@
++#!/usr/bin/env bash
++# count.sh <file>: adds up the counts in a file, one whole number of zero or more per line.
++set -euo pipefail
++
++total() {
++  [ -f "$1" ] && [ -r "$1" ] || { echo "count.sh: can't read $1" >&2; return 1; }
++  local n='' sum=0
++  while read -r n || [ -n "$n" ]; do
++    sum=$((sum + 10#${n:-0}))
++  done <"$1"
++  echo "$sum"
++}
++
++report_total() {
++  local sum
++  sum=$(total "$1")
++  if [ "$sum" -eq 0 ]; then
++    echo "nothing to count"
++  else
++    echo "total: $sum"
++  fi
++}
++
++report_total "${1:?usage: count.sh <file>}"

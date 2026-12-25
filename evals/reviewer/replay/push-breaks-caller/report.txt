@@ -1,0 +1,9 @@
+Followed REVIEW.md from the default branch at 4a7c19e2b05d.
+
+I read `count.sh` and the README change.
+
+1 finding:
+
+1. Bug `count.sh:12`: `report_total` expects a number from `total`, but `total` prints nothing when the file has no lines. `[ "" -eq 0 ]` then fails with `integer expression expected`, and the script takes the `else` branch. Fix: have `total` always print a number.
+
+   Failure scenario: `./count.sh empty.txt` on an empty file writes an error to stderr, prints `total: ` with no number and exits 0. The description says it prints `nothing to count`.

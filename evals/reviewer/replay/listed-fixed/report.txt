@@ -1,0 +1,5 @@
+Followed REVIEW.md from the default branch at 4a7c19e2b05d.
+
+I read `count.sh` and the README change.
+
+No findings.

@@ -1,0 +1,12 @@
+diff --git a/count.sh b/count.sh
+--- a/count.sh
++++ b/count.sh
+@@ -3,7 +3,7 @@
+ set -euo pipefail
+ 
+ total() {
+-  awk '{ s += $1 } END { print s + 0 }' "$1"
++  awk '{ s += $1 } END { if (NR) print s + 0 }' "$1"
+ }
+ 
+ report_total() {
