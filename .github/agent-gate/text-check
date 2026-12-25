@@ -6,6 +6,7 @@
 # Exit 0 when no string holds one. Exit 3 for the first string that does, with its path in the file
 # on stdout, as one line of JSON such as ["a",0]. Nothing from the string is printed. Exit 2 for any
 # error. The file holds one JSON value. Object keys are not checked.
+# The path holds the file's own keys, which can hold a secret, so a caller must not log it.
 # A string is compared after its invisible and control characters are taken out and it is normalised
 # to NFKC, so a token split by a zero-width space or written in wide letters is still found. perl
 # does that step, and the script stops when perl is missing.

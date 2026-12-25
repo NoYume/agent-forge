@@ -419,6 +419,17 @@ rok "a download with another checksum leaves no CLI" test ! -e "$c/review/bin/cl
 c=$(rcase); rrun "$c" REVIEW_CLAUDE= -- prepare o/r 7 abc123 "$bot"
 rrc "a failed download stops it" "$c" 2
 
+# An unplanned failure is named by its line, and by its file when that isn't review-read. The stand-in
+# for mkdir fails for a folder whose name is $FAIL_DIR.
+for dir_and_file in 'bin of model-call.sh' 'empty'; do
+  read -r fail_dir in_file <<<"$dir_and_file"
+  c=$(rcase); mkdir "$c/bin"
+  printf '#!/bin/sh\nfor a; do case $a in */"$FAIL_DIR") exit 1 ;; esac; done\nexec /bin/mkdir "$@"\n' > "$c/bin/mkdir"; chmod 755 "$c/bin/mkdir"
+  rrun "$c" REVIEW_CLAUDE= FAIL_DIR="$fail_dir" PATH="$c/bin:$here/review-cases/bin:$PATH" -- prepare o/r 7 abc123 "$bot"
+  rrc "a failed mkdir of $fail_dir/ is an error" "$c" 2
+  rok "a failed mkdir of $fail_dir/ names where it was" grep -qx "review-read: unexpected failure near line [0-9]*${in_file:+ $in_file}" "$c/err"
+done
+
 hook=$gatedir/review-only-rules.sh
 asks() { jq -cn --arg c "$1" '{tool_name: "Bash", tool_input: {command: $c}}'; }
 rok "the hook admits one command" bash -c "bash '$hook' abc123 < <(printf '%s' '$(asks 'git show abc123:REVIEW.md')')"
@@ -1998,6 +2009,38 @@ env PATH="$c/bin:$here/review-cases/bin:$PATH" STUB_DIR="$c" GH_TOKEN=$app_token
 arc "a text check that fails is an error" "$c" 2
 aok "and says which step of it failed" grep -qx "review-apply: can't clean the list's text" "$c/err"
 aok "and posts nothing" nothing_posted "$c"
+# What review-apply makes of text-check's exit status, with a stand-in for it beside a copy of the scripts.
+cp -R "$gatedir" "$tmp/stubgate"
+real_apply=$rapply rapply=$tmp/stubgate/review-apply
+# stubbed <shell commands>: a plain case run with those commands as text-check. The case is left in $c.
+stubbed() {
+  printf '#!/bin/sh\n%s\n' "$1" > "$tmp/stubgate/text-check"; chmod 755 "$tmp/stubgate/text-check"
+  c=$(acase "$one_finding"); arun "$c"
+}
+for out in '' 'echo not json' 'echo 5'; do
+  stubbed "$out
+exit 3"
+  refused "status 3 with no readable path ($out)" "$c"
+  aok "status 3 with no readable path ($out) names no item" jq -e '.output.summary | contains("in a field outside the findings")' <(check_of "$c")
+done
+for status in 1 126; do
+  stubbed "exit $status"
+  arc "a text check that ends with $status is an error" "$c" 2
+  aok "status $status with no stderr is named" grep -qx "review-apply: the text check ended with status $status" "$c/err"
+  aok "status $status posts nothing" nothing_posted "$c"
+done
+stubbed "echo 'jq: the cause, with $app_token' >&2; echo \"text-check: can't check the list's text\" >&2; exit 2"
+arc "a text check that says why is an error" "$c" 2
+aok "all of its stderr is logged, without the token" grep -qx 'jq: the cause, with \[a token\]' "$c/err"
+aok "and the message is its last line" grep -qx "review-apply: can't check the list's text" "$c/err"
+anot "no token is logged" grep -q -e "$app_token" "$c/err"
+rapply=$real_apply
+# A path too long for a command line. The list's own key is that long.
+c=$(acase "$one_finding")
+awk 'BEGIN { s = "k"; while (length(s) < 3000000) s = s s; printf "%s", s }' > "$c/key"
+jq --rawfile k "$c/key" --arg t "$model_token" '.list[$k] = $t' "$c/result.json" > "$c/result2.json" && mv "$c/result2.json" "$c/result.json"
+arun "$c"
+refused "a token under a key of 3 MB" "$c"
 
 # --- checks write neutral: a check that neither passes nor fails.
 checks=$gatedir/checks

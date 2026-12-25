@@ -67,7 +67,8 @@ set -Eeuo pipefail
 
 die() { printf 'review-read: %s\n' "$*" >&2; exit 2; }
 # Anything set -e catches that I didn't plan for is an error too, not a bare jq or gh status.
-trap 'die "unexpected failure near line $LINENO"' ERR
+# The line can be one of model-call.sh, so its file is named when it isn't this script.
+trap 'in_file=; [[ ${BASH_SOURCE[0]} == "$0" ]] || in_file=" of ${BASH_SOURCE[0]##*/}"; die "unexpected failure near line $LINENO$in_file"' ERR
 
 dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 . "$dir/model-call.sh"
