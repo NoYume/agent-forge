@@ -779,11 +779,11 @@ next_turn() { # the next value for the variable of the innermost loop. Returns 1
   [[ ! ${loop_name[top]} =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || { printf -v "set_${loop_name[top]}" %s "$value"; turns+=("set_${loop_name[top]}=$value"); }
 }
 
-# Is the folder $1 a repo, a worktree or a `.git` on a branch where Claude may commit, or on none? Reads that from its
-# files, because asking git takes a hundred times as long and a pattern can name hundreds of folders. Anything else is
-# left to `look`.
+# Is the folder $1 a repo, a worktree or a `.git` on a branch where Claude may commit, or on none? Reads that from the two
+# files that git reads for it, HEAD and the branch's own, because asking git takes a hundred times as long and a pattern
+# can name hundreds of folders. Anything else is left to `look`.
 on_own_branch() {
-  local at=$1/.git line=''
+  local at=$1/.git line='' common='' ref=''
   [[ -e $at ]] || at=$1
   if [[ -f $at ]]; then   # a worktree's names the folder that its HEAD is in
     { read -r line <"$at"; } 2>/dev/null
@@ -791,8 +791,15 @@ on_own_branch() {
   fi
   [[ ( ( -d $at/objects && -d $at/refs ) || -f $at/commondir ) && ! -L $at/HEAD ]] || return   # else it is no repo, or its HEAD is a link to a branch
   { read -r line <"$at/HEAD"; } 2>/dev/null
+  [[ ! $line =~ ^[0-9a-f]{40,}$ ]] || return 0
   # git writes .invalid when it keeps the branch elsewhere.
-  [[ $line =~ ^[0-9a-f]{40,}$ || ( $line == 'ref: refs/heads/'* && ! ${line#ref: refs/heads/} =~ ^(main|master|dev|\.invalid)$ ) ]]
+  [[ $line == 'ref: refs/heads/'* && ! ${line#ref: refs/heads/} =~ ^(main|master|dev|\.invalid)$ ]] || return
+  # The branch can be another name for main (`git symbolic-ref`). Its file then names a branch too, or is a link.
+  [[ ! -f $at/commondir ]] || { read -r common <"$at/commondir"; } 2>/dev/null   # a worktree's branches are in its repo
+  [[ $common == /* ]] || common=$at/$common
+  common+=/${line#ref: }
+  [[ ! -e $common ]] || { read -r ref <"$common"; } 2>/dev/null   # there is none when git has packed it
+  [[ ! -L $common && $ref != ref:* ]]
 }
 # Puts in `named` what the pattern $2 names from the folder $1: a folder where Claude may not commit if there is one, else
 # a new repo on a protected branch, and else the only name. It is empty when there are more, or when the pattern goes too

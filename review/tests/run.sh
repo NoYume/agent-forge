@@ -52,6 +52,10 @@ g -C "$tmp/tree" worktree add -q -b feature/a "$tmp/trees/a"
 g -C "$tmp/tree" worktree add -q -b main "$tmp/trees/z"
 echo 'gitdir: ../../tree/.git/worktrees/z' >"$tmp/trees/z/.git"
 ln -s ../1000/z/in "$tmp/links/in"
+# In alias a repo and a worktree on trunk, which is another name for main, and next to them one repo on a real branch.
+repo alias/a feature/x commit; repo alias/z main commit; repo alias-of main commit
+for each in alias/z alias-of; do g -C "$tmp/$each" symbolic-ref refs/heads/trunk refs/heads/main; done
+g -C "$tmp/alias/z" checkout -q trunk; g -C "$tmp/alias-of" checkout -q -b feature/x; g -C "$tmp/alias-of" worktree add -q "$tmp/alias/t" trunk
 g -C "$tmp/300/z" branch other
 mkdir -p "$tmp/1000/z/a" "$tmp/1000/z/b" "$tmp/1000/z/s1/objects" "$tmp/1000/z/s2/objects"
 for each in in s1 s2; do echo 'ref: refs/heads/feature/x' >"$tmp/1000/z/$each/HEAD"; done   # these make no repo
