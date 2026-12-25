@@ -30,6 +30,10 @@ repo override main commit
 repo "main two" main commit
 repo "override two" main commit
 repo "r&d" main commit
+# More folders than the guard looks at: a new repo, 101 plain folders and a repo on main after them. And 1000 files before one.
+mkdir "$tmp/100" "$tmp/1000"; repo 100/a main; repo 100/z main commit; repo 1000/z main commit
+for (( i = 100; i <= 200; i++ )); do mkdir "$tmp/100/d$i"; done
+for (( i = 1000; i < 2000; i++ )); do : >"$tmp/1000/f$i"; done
 g -C "$tmp/main" branch other
 g -C "$tmp/main" branch docs/readme
 printf '%s  push-main\n' "$tmp/override" "$tmp/override two" > "$tmp/overrides"

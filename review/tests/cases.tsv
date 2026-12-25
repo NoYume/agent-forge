@@ -1406,6 +1406,18 @@ deny	feature	for d in ../e*; do git -C "$d" push; done
 deny	feature	for d in ../[ef]*; do git -C "$d" push; done
 allow	feature	for d in ../e*; do git -C "$d" commit -am x; done
 allow	feature	for d in ../[ef]*; do git -C "$d" commit -am x; done
+deny	feature	for d in ../[ef]*; do git -C "$d" checkout main; git -C "$d" commit -am x; done
+# Past 100 folders or 1000 names the guard looks no further, and takes what a pattern names for a repo on main.
+deny	feature	for d in ../100/*; do git -C "$d" commit -am x; done
+deny	feature	for d in ../100/[dz]*; do git -C "$d" commit -am x; done
+deny	feature	for d in ../100/[dz]*; do cd "$d"; git commit -am x; cd -; done
+deny	feature	for d in ../100/[dz]*/; do (cd "$d" && git push); done
+deny	feature	for d in ../1000/*; do git -C "$d" commit -am x; done
+deny	feature	for d in ../100/[ad]*; do git -C "$d" status; done; git -C ../ma* commit -m x
+allow	feature	for d in ../100/*; do ls "$d"; done; git commit -m x
+allow	feature	for d in ../100/*; do (cd "$d" && ls); done; git commit -m x
+allow	feature	for d in ../100/*; do git -C "$d" push origin feature/x; done
+allow	feature	for d in ../100/*; do git -C "$d" checkout -b feature/y && git -C "$d" commit -am x; done
 allow	feature	for d in ../over*; do git -C "$d" commit -am x; done
 allow	feature	for d in ../f*/; do (cd "$d" && git commit -am x); done
 allow	feature	for f in *.py; do git add "$f"; done; git commit -m x
