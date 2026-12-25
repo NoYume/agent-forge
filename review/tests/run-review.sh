@@ -2119,7 +2119,7 @@ for asked in ".labels.add | length > 0=can't read the labels to add" '.post.summ
   aok "$said: the verdict does not pass" jq -e '.conclusion == "failure"' <(check_of "$c")
 done
 
-# --- checks write neutral: a check that neither passes nor fails.
+# --- checks write neutral: a check that never fails a PR.
 checks=$gatedir/checks
 # nwrite <case> [VAR=value ...]: writes a neutral check with the text "the report" on abc123.
 nwrite() {
