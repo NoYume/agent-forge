@@ -2084,6 +2084,61 @@ kok "which leaves the check neutral with no text" jq -e '. == {status: "complete
   output: {title: "The verifier could not store its report", text: "",
            summary: "The verifier could not confirm that GitHub holds the text it wrote for this check. Start the verifier again."}}' "$c/check.41.json"
 
+# --- checks write and gh, which rewrites control characters and their escapes in every JSON answer.
+# wstate <file with the state>: writes a passing check with that text. The case is left in $c and the
+# status in rc. sent is the body of the first write.
+wstate() {
+  c=$(gcase); echo 'A summary.' > "$c/summary"; cat "$1" > "$c/state"; rc=0
+  env PATH="$here/review-cases/bin:$PATH" STUB_DIR="$c" GH_TOKEN=$app_token CHECKS_READ_PAUSE=0 \
+    "$checks" write o/r abc123 verify pass 'A title' "$c/summary" "$c/state" > "$c/out" 2>"$c/err" || rc=$?
+}
+sent() { jq -j '.output.text' "$c/body.POST.repos_o_r_check-runs"; }
+st=$tmp/state-case
+# A written-out escape is text: it is stored, and it reads back as the same value.
+for t in 'a \u0000 b' 'a \u001B b' 'a \\u0000 b' 'a \u0008 \u000c \u001f \u0080 \u009F b' 'a "\\\u000e" b'; do
+  jq -cn --arg t "$t" '{t: $t, ($t): 1}' > "$st"; wstate "$st"
+  kok "the text $t is stored" test "$rc" = 0
+  kok "the text $t keeps its value" jq -e --slurpfile was "$st" '.output.text | fromjson == $was[0]' "$c/check.41.json"
+done
+# A real control character becomes U+FFFD, also in a key.
+jq -cn '{"k\u001b": "a\u001bb\u0085c\u0000d\be\ff\u000bg\u009f", t: "x\\\u0007"}' > "$st"; wstate "$st"
+kok "real control characters are stored" test "$rc" = 0
+kok "each is U+FFFD and nothing else changes" jq -e '.output.text | fromjson
+  == {"k\ufffd": "a\ufffdb\ufffdc\ufffdd\ufffde\ufffdf\ufffdg\ufffd", t: "x\\\ufffd"}' "$c/check.41.json"
+# What gh leaves alone, and a state that is not JSON, go out byte for byte.
+jq -cn --arg t $'a tab\there\nand a line' '{t: $t, del: "a\u007fb"}' > "$st.tab"
+printf '{ "raw del": "a\177b",\n  "n": 1.50 }\n' > "$st.del"
+jq -cn --arg t 'text \u007f \u000B \u000a \u0041 \b \f \\n' '{t: $t}' > "$st.text"
+printf '%s' 'not JSON: \u0000 and \u001b' > "$st.plain"
+for f in tab del text; do
+  wstate "$st.$f"
+  kok "nothing to change ($f): stored" test "$rc" = 0
+  kok "nothing to change ($f): byte for byte" cmp <(sent) "$st.$f"
+done
+wstate "$st.plain"
+kok "a state that is not JSON goes out byte for byte" cmp <(sent) "$st.plain"
+# The limit counts what is sent: these 65,532 bytes grow by 5.
+jq -cjn '{t: ("\\u0000" + ("x" * 65517))}' > "$st"; wstate "$st"
+kok "the state of this case is under the limit as it is" test "$(wc -c < "$st")" -le 65535
+kok "a state that is over the limit as sent is refused" grep -q 'the state is 65,5[0-9][0-9] bytes' "$c/err"
+kok "and nothing is sent" test ! -e "$c/body.POST.repos_o_r_check-runs"
+
+# A whole review whose finding names an escape, and the next run on its record.
+c=$(acase "$(jq -cn --arg t 'The guard drops \u0000 and \u001b from the name.' '{name: "x", kind: "outcome", list: [{text: $t}]}')"); arun "$c"
+arc "a finding that names an escape is posted and blocks" "$c" 1
+aok "its record is stored" jq -e '.output.title == "1 Important finding is open"
+  and (.output.text | fromjson | .findings[0].text | contains("\\u0000") and contains("\\u001b"))' <(check_of "$c")
+text=$(jq -j '.output.text' <(check_of "$c"))
+next=$(acase '{"name": "x", "kind": "outcome", "record": true, "list": [{"ref": "f1", "state": "fixed", "reply": "The name keeps it now."}]}')
+a_run 20 completed "$bot" 'review verdict' "$text" | on_commit "$next" abc123; grun "$next"
+gwant "the next run reads that record" "$next" '.record.findings[0] | (.text | contains("\\u0000")) and .comment == 9001' .record
+jq --slurpfile got "$next/out" '.record = $got[0].record' "$next/facts.json" > "$next/f2.json" && mv "$next/f2.json" "$next/facts.json"
+c=$next; arun "$c"
+arc "the next run answers it" "$c" 0
+aok "and records the finding as fixed, its text whole" jq -e '.conclusion == "success" and (.output.text | fromjson | .findings[0]
+  | .state == "fixed" and (.text | contains("\\u0000")))' <(check_of "$c")
+aok "and replies in its thread" test -f "$c/reply.9001.json"
+
 echo "$((n - fail)) of $n review checks pass"
 finished=1
 (( fail == 0 ))
