@@ -36,7 +36,7 @@
 #     of those for a word that only a run would tell. A command that takes both to see through gets by, such as a `break`
 #     that skips a checkout, and then `git $(echo commit)`.
 #   - A pattern (`cd ../a*`, `for d in ../*/`) names the folders that are there before the command runs. The guard looks
-#     at the first 100 or so, and at none for a pattern with more than two levels of `*`.
+#     at none for a pattern with more than two levels of `*`.
 #   - After `||` and in an `if`, a `cd`, a checkout or an `A=x` is taken to have run, although the shell may skip it. So is
 #     an `A=x` that only counts in a shell of its own: in `( )`, in a pipe, in `bash -c` or in a function.
 #     A `for` is gone through once for each value, also one that a test in the loop would skip, and a `while` once.
@@ -778,32 +778,48 @@ next_turn() { # the next value for the variable of the innermost loop. Returns 1
   [[ ! ${loop_name[top]} =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || { printf -v "set_${loop_name[top]}" %s "$value"; turns+=("set_${loop_name[top]}=$value"); }
 }
 
+# Is the folder $1 a repo, a worktree or a `.git` on a branch where Claude may commit? Reads that from its files, because
+# asking git takes a hundred times as long and a pattern can name hundreds of folders. Anything else is left to `look`.
+on_own_branch() {
+  local at=$1/.git line=''
+  [[ -e $at ]] || at=$1
+  if [[ -f $at ]]; then   # a worktree's names the folder that its HEAD is in
+    { read -r line <"$at"; } 2>/dev/null
+    at=${line#gitdir: }; [[ $at == /* ]] || at=$1/$at
+  fi
+  [[ -d $at/objects || -f $at/commondir ]] || return   # git takes nothing else for a repo
+  { read -r line <"$at/HEAD"; } 2>/dev/null
+  [[ $line == 'ref: refs/heads/'* && ! ${line#ref: refs/heads/} =~ ^(main|master|dev|\.invalid)$ ]]   # git writes .invalid when the branch is kept elsewhere
+}
 # Puts in `named` what the pattern $2 names from the folder $1: a folder where Claude may not commit if there is one, else
-# a new repo on a protected branch, and else the only name. It is empty when there are more or when the pattern goes too
-# deep to look it up, and `?many` when there are more than the guard looks at. Returns 1 when there is none.
-patterns=0   # patterns and folders gone through
+# a new repo on a protected branch, and else the only name. It is empty when there are more, or when the pattern goes too
+# deep to look it up. Returns 1 when there is none.
+named_by='' names_none=0   # the last pattern looked up, for one that comes again in the same place, and what that returned
 name_of() {
-  local each path hits=() deep='[]*?[].*/.*[]*?[].*/.*[]*?[]'
+  local each path hits=() deep='[]*?[].*/.*[]*?[].*/.*[]*?[]' key="$1"$'\001'"$2"$'\001'"$chain ${#moved_trees[@]} $clones ${#cloned[@]}"
   local filled reached looked='' spot absent tree on_disk protected branch previous not_counted   # what `look` sets
-  named=''
+  [[ $key != "$named_by" ]] || return "$names_none"
+  named='' named_by=$key names_none=0
   [[ $1 != \?* && $2 != *[\$\`]* && ! $2 =~ $deep ]] || return 0
-  (( ++patterns <= 100 )) || { named='?many'; return; }
-  while IFS= read -r each; do hits+=("$each"); done < <(cd "$1" 2>/dev/null && compgen -G "${2/#\~\//$HOME/}" | LC_ALL=C sort | head -n 1000)
-  (( ${#hits[@]} )) || return
+  while IFS= read -r each; do hits+=("$each"); done < <(cd "$1" 2>/dev/null && compgen -G "${2/#\~\//$HOME/}" | LC_ALL=C sort)
+  (( ${#hits[@]} )) || { names_none=1; return 1; }
   for each in "${hits[@]}"; do
-    path=$each; [[ $each == /* ]] || path=$1/$each
+    path=${each%/}; [[ $each == /* ]] || path=$1/$path
     [[ -d $path ]] || continue
-    (( ++patterns <= 100 )) || { named='?many'; return; }
-    look "$path"
+    if (( ! clones )); then   # a clone can stand where the files here still show something else
+      [[ " ${moved_to[*]} " =~ \ (main|master|dev)\  ]] || ! on_own_branch "$path" || continue
+      # A plain folder is in the repo around it, like the ones next to it: `look` asks git about that one once.
+      while [[ $path == */* && $path != */.. && ! -L $path && ! -e $path/.git && ! -e $path/HEAD ]]; do path=${path%/*}; done
+    fi
+    look "${path:-/}"
     ! off_limits || { named=$each; return; }
     [[ -n $named || ! $branch =~ ^($protected)$ ]] || named=$each   # a new repo, where a push is refused
   done
-  (( ${#hits[@]} < 1000 )) || named='?many'
   [[ -n $named ]] || (( ${#hits[@]} != 1 )) || named=${hits[0]}
 }
 
 # Puts in `reached` the folder that $2, a path in the command, means from the folder $1. One that only a run would
-# tell is its text after a `?`, one that `mktemp -d` makes is `?new`, and one of more than the guard looks at is `?many`.
+# tell is its text after a `?`, and one that `mktemp -d` makes is `?new`.
 folder() {
   local part parts base=$1 unknown='' pattern='[]*?[]'
   known "$2"
@@ -850,7 +866,7 @@ is_made() {
 }
 is_dir() { # a folder that is there, or that the command makes with nothing in it
   local path
-  [[ -d $1 || $1/ == '?many'/* ]] && return
+  [[ -d $1 ]] && return
   for path in "${dirs[@]}"; do [[ $path/ == "$1"/* ]] && return; done
   return 1
 }
@@ -984,8 +1000,6 @@ look() {
     ask; looked=$key spot=$1 absent='' tree='' on_disk='' protected='main|master|dev'
     if in_a_clone "$1"; then
       spot=/ tree="clone $clone_root" on_disk=$clone_on absent=$in_clone
-    elif [[ $1/ == '?many'/* ]]; then
-      spot=/ tree='clone ?many' on_disk=main absent=$too_many
     elif ! is_made "$1"; then
       if [[ $1 == \?* ]]; then
         spot=$solid absent=$unknown_folder
@@ -1438,7 +1452,6 @@ judge_apart() {
 here=$cwd left=$cwd pushed='' inside=1 chain='' cd_in='' cd_from='' cd_gone=0 cd_note='' solid=$cwd
 not_there=" isn't there yet, so the guard judged the one around or before it. Make it in a command of its own first."
 in_clone=" The command clones a repo, so the guard took this folder for the clone, on its default branch. Make your own branch in it first."
-too_many=" The command goes through more folders than the guard looks at, so it took this one for a repo on main. Go through fewer at a time."
 unknown_folder=" The guard can't tell which folder this command means, so it judged the one before it. Write out the folder's path."
 could_not_read="The guard could not read this command to its end, so it can't tell what it commits, pushes or changes on GitHub. Run that part on its own, and put long text in a file with the Write tool."
 env_string="The guard doesn't read the string of 'env -S', which env cuts into words by rules of its own. Write the command out without -S."
