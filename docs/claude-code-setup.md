@@ -490,11 +490,11 @@ React to every report with 👍 if it matches what you see, or 👎 if it doesn'
 
 #### The line in the sign-off
 
-`/signoff-agent-pr` reads the counts from the app's check, never from the comment. None of these lines stops a sign-off. A PR that doesn't go into `dev`, such as a release, gets no line, because the verifier doesn't report on it:
+`/signoff-agent-pr` reads the counts from the app's check, never from the comment. A PR that doesn't go into `dev`, such as a release, gets no line, because the verifier doesn't report on it. None of these lines stops a sign-off:
 
 | Line | When |
 | --- | --- |
-| `Verifier: 3 of 5 confirmed, 1 contradicted, 1 not checked; edge cases: 1 worth a look` | The head commit has a report. If the PR has no comment for that commit, posting it failed. Open the verifier's run on GitHub and choose "Re-run failed jobs". |
+| `Verifier: 3 of 5 confirmed, 1 contradicted, 1 not checked; edge cases: 1 worth a look` | The head commit has a report. If the PR has no comment for that commit, either posting it failed or somebody deleted it. When the verifier's run on GitHub has a failed `report` job, choose "Re-run failed jobs" there. |
 | `Verifier: not verified` | The report on the head commit says that the PR was not verified. |
 | `Verifier: no report for this commit` | The report isn't there yet, the PR changes only Markdown, or the report job failed. |
 | `Verifier: the report could not be read` | The next line gives the reason. |
