@@ -1446,22 +1446,33 @@ WF
 ci_file README.md <<<'notes: [about the workflows'
 su; want_rc "anchors and a date: run" 0
 check "anchors and a date: both jobs are required" test "$(contexts 'agent-pr: dev')" = "$base,lint,unit"
-# A file that is no YAML, one that GitHub doesn't send, and a listing that fails.
-unknown_ci() { # unknown_ci <case> <what the message names> <text a failing call has>
+# A file that is no YAML, one that GitHub doesn't send, and a listing that fails. The CI checks that a ruleset requires
+# stay, the jobs in the other files are required, and so are the review and the gate.
+unknown_ci() { # unknown_ci <case> <what the message names> <text a failing call has> [the jobs in the other files]
+  put_ruleset 1 'agent-pr: dev' 'risk-gate (dev),old test,build@'
   STUB_FAIL=$3 su; want_rc "$1: run" 1
-  check "$1: the rulesets stay as they are" test "$(ruleset_writes)" -eq 0
-  check "$1: the run says why" grep -qF "Couldn't read $2 on main, so the rulesets are left as they are." "$c/out"
+  check "$1: the ruleset gets the known checks and keeps its CI checks" test "$(sources 'agent-pr: dev')" = "review=15368,risk-gate (dev)=15368,risk-gate verdict (dev)=6294574${4:+,$4=15368},old test=15368,build=null"
+  check "$1: the other ruleset gets the known checks" test "$(contexts 'agent-pr: default branch')" = "risk-gate (main),risk-gate verdict (main)${4:+,$4}"
+  check "$1: the run says why" grep -qF "Couldn't read $2 on main, so setup takes no CI check out of the rulesets." "$c/out"
   check_not "$1: the run doesn't say that there is no CI" grep -q 'no CI workflow' "$c/out"
   cp "$c/out" "$c/run.out"
   STUB_FAIL=$3 su --check; want_rc "$1: check" 1
   check "$1: check lists it" grep -qF "$2 on main not read" "$c/out"
 }
 new_repo current; ci_wf; ci_file broken.yml <<<'jobs: [unclosed'
-unknown_ci "broken workflow" broken.yml ''
+unknown_ci "broken workflow" broken.yml '' check
 check "broken workflow: the run gives Ruby's error" grep -q "Couldn't read broken.yml.* at line " "$c/run.out"
 new_repo current; ci_wf
 unknown_ci "a workflow that isn't sent" ci.yml 'contents/.github/workflows/ci.yml'
 unknown_ci "a listing that fails" 'the workflows' 'contents/.github/workflows?ref='
+new_repo current; touch "$c/no_rulesets"; ci_file broken.yml <<<'jobs: [unclosed'
+su --check; want_rc "broken workflow, new repo: check" 1
+check "broken workflow, new repo: check lists the rulesets" test "$(grep -oE "ruleset 'agent-pr: (dev|default branch)'" "$c/out" | sort -u | wc -l)" -eq 2
+su; want_rc "broken workflow, new repo: run" 1
+check "broken workflow, new repo: both rulesets are made" test "$(contexts 'agent-pr: dev') $(contexts 'agent-pr: default branch')" = "$base risk-gate (main),risk-gate verdict (main)"
+new_repo current; ci_file broken.yml <<<'jobs: [unclosed'
+STUB_FAIL='rulesets/1' su; want_rc "broken workflow, ruleset unread: run" 1
+check "broken workflow, ruleset unread: that ruleset is left alone" test -z "$(ruleset_body 'agent-pr: dev')"
 # GitHub adds a matrix value or the called job to the name, and fills in an expression.
 # The run lists such a job even when another one waits for it: whether that one fails with it, setup can't tell.
 note='name on GitHub varies, so a PR can merge while one of them fails'
@@ -1494,6 +1505,10 @@ new_repo current; ci_file ci.yml <<<'{on: pull_request, jobs: {test: {strategy: 
 su; want_rc "only names that vary: run" 0
 check "only names that vary: the run lists the job" grep -qF "$note: test (ci.yml)" "$c/out"
 check_not "only names that vary: the run doesn't say that there is no CI" grep -q 'no CI workflow' "$c/out"
+new_repo current; ci_file release.yml <<<'{on: {pull_request: {branches: ["release/*"]}}, jobs: {test: {strategy: {matrix: {v: [1]}}}}}'
+su; want_rc "a name that varies, for other branches: run" 0
+check_not "a name that varies, for other branches: no advice about it" grep -q "$note" "$c/out"
+check "a name that varies, for other branches: the run says that it never runs" grep -q "every PR into dev: test (release.yml)" "$c/out"
 
 # A workflow with a filter doesn't run on every PR, and a required check that never reports blocks a PR. So a job is
 # required on a branch when the workflows together report it on every PR into that branch.
@@ -1509,8 +1524,13 @@ required_on() { # required_on <name> <branches where web is required>: runs setu
       check_not "$1: nothing to say about $on" grep -q "into $on don't always run" "$c/out"
     else
       check "$1: the job is not required on $on" test "$(contexts "$ctx")" = "$start"
-      check "$1: the run lists the job for $on" grep -q "into $on don't always run.*: web (.*ci.*\.yml)" "$c/out"
-      check "$1: the run says what that means for $on and what to do" grep -q "into $on .*a PR can merge while one of them fails.*To require a job, take the filter off" "$c/out"
+      # A job that a branch filter keeps from every PR into the branch needs no advice: that is what the filter is for.
+      if [[ $1 == *'pull_request: {branches'* || $1 == '{branches'* ]]; then
+        check "$1: the run says that the job never runs for $on" grep -q "a branch filter keeps these CI jobs from every PR into $on: web (ci.yml)" "$c/out"
+      else
+        check "$1: the run lists the job for $on" grep -q "into $on don't always run.*: web (.*ci.*\.yml)" "$c/out"
+        check "$1: the run says what that means for $on and what to do" grep -q "into $on .*a PR can merge while one of them fails.*To require a job, take the filter off" "$c/out"
+      fi
     fi
   done
   check_not "$1: the run doesn't say that there is no CI" grep -q 'no CI workflow' "$c/out"
@@ -1534,6 +1554,18 @@ dev main|{branches-ignore: ['release/*']}
 |{types: [labeled]}
 dev main|{types: [opened, synchronize, labeled]}
 CASES
+# A job that also runs on every push reports on the commit that a PR would merge.
+while IFS='|' read -r branches on; do
+  new_repo current; printf '{on: %s, jobs: {web: {}}}\n' "$on" | ci_file ci.yml; required_on "$on" "$branches"
+done <<'CASES'
+dev main|{push: , pull_request: {branches: [main]}}
+dev main|{push: {branches: ['**']}, pull_request: {paths: [web/**]}}
+main|{push: {branches: [main]}, pull_request: {branches: [main]}}
+dev main|{push: {branches-ignore: [dev]}, pull_request: {branches: [main]}}
+main|{push: {branches-ignore: [main]}, pull_request: {branches: [main]}}
+main|{push: {tags: [v*]}, pull_request: {branches: [main]}}
+main|{push: {paths: [web/**]}, pull_request: {branches: [main]}}
+CASES
 new_repo current; job '{branches: [dev]}' | ci_file ci-dev.yml; job '{branches: [main]}' | ci_file ci-main.yml
 required_on "one file per branch" "dev main"
 new_repo current; job '{branches-ignore: [main]}' | ci_file ci-dev.yml; job '{branches: [main]}' | ci_file ci-main.yml
@@ -1546,7 +1578,7 @@ required_on "two files with other paths" ""
 on_dev() { echo dev | tee "$c/default_branch.txt" "$c/environments/agent-model/branches" >"$c/environments/agent-verdict/branches"; }
 new_repo current; on_dev; job '{branches: [main]}' | ci_file ci.yml
 su; want_rc "the default branch is dev: run" 0
-check "the default branch is dev: the run lists the job once" test "$(grep -c "into dev don't always run" "$c/out")" = 1
+check "the default branch is dev: the run lists the job once" test "$(grep -c "every PR into dev: web" "$c/out")" = 1
 new_repo current; on_dev; job '{}' | ci_file ci.yml
 su; want_rc "the default branch is dev: run" 0
 check "the default branch is dev: the run names the required jobs once" test "$(grep -c 'Required CI checks on PRs into dev' "$c/out")" = 1
@@ -1555,6 +1587,10 @@ new_repo current; ci_file 'c#.yml' <<<'{on: pull_request, jobs: {a: {name: "Lint
 su; want_rc "a comma, a # and a %: run" 0
 check "a comma, a # and a %: both jobs are required" test "$(contexts 'agent-pr: dev')" = "$base,Lint, format,Unit"
 check "a comma, a # and a %: the run lists two names" grep -qx "Required CI checks on PRs into dev: Lint, format; Unit" "$c/out"
+# Two names that differ only in case, which are one file on a Mac.
+new_repo current; job '{}' | ci_file ci.yml; mkdir "$c/workflows_2"; echo '{on: pull_request, jobs: {lint: {}}}' >"$c/workflows_2/CI.yml"
+su; want_rc "names that differ in case: run" 0
+check "names that differ in case: both jobs are required" test "$(contexts 'agent-pr: dev')" = "$base,lint,web"
 # A name with a character outside ASCII, on a machine without a UTF-8 locale.
 new_repo current; ci_file ci.yml <<<'{on: pull_request, jobs: {build: {name: Bau für 🚀}}}'
 LC_ALL=C LANG='' su; want_rc "no UTF-8 locale: run" 0
