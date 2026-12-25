@@ -1293,8 +1293,29 @@ check_not "workflows: no template names the checkout action by tag" bash -c 'cat
 # The same holds for every other action a template uses, the review action included.
 check_not "workflows: no template names any action by tag" bash -c 'cat "$1"/*.yml | grep -E "^[[:space:]]*(- )?uses:" | grep -qvE "uses: [^@ ]+@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$"' _ "$GATE/../workflows"
 # An update that reaches only some of the workflows leaves an old version running in the others.
-check "workflows: an action has the same commit in every template" bash -c '
-  [[ -z $(cat "$1"/*.yml | grep -oE "uses: [^@ ]+@[0-9a-f]{40}" | sort -u | cut -d@ -f1 | uniq -d) ]]' _ "$GATE/../workflows"
+check "workflows: an action has the same commit in every workflow, ci.yml included" bash -c '
+  [[ -z $(cat "$1"/*.yml "$2"/*.yml | grep -oE "uses: [^@ ]+@[0-9a-f]{40}" | sort -u | cut -d@ -f1 | uniq -d) ]]' _ \
+  "$GATE/../workflows" "$here/../../.github/workflows"
+# An action may move to a newer version, never back past the one listed here: an older release can have a known
+# hole. A new action needs a line. zizmor, which CI runs, checks that the commit belongs to the version beside it.
+cat >"$tmp/oldest" <<'OLDEST'
+actions/checkout 7.0.1
+actions/create-github-app-token 3.5.0
+actions/download-artifact 8.0.2
+actions/upload-artifact 7.0.2
+anthropics/claude-code-action/base-action 1.0.298
+OLDEST
+wrong_actions() { # <workflow>...: the actions that are older than the list allows, not on it, or not named by commit and version
+  cat "$@" | sed -nE 's/^[[:space:]]*(- )?uses:[[:space:]]*//p' | sort -u | awk '
+    function number(v,  part) {split(v, part, "."); return part[1] * 1e12 + part[2] * 1e6 + part[3]}
+    NR == FNR {oldest[$1] = number($2); next}
+    {split($1, at, "@")}
+    !/^[^@ ]+@[0-9a-f]+ # v[0-9]+\.[0-9]+\.[0-9]+$/ || length(at[2]) != 40 || !(at[1] in oldest) ||
+      number(substr($3, 2)) < oldest[at[1]]' "$tmp/oldest" -
+}
+printf '      - uses: actions/checkout@%040d # v6.9.9\n' 0 >"$tmp/older.yml"
+check "workflows: an action older than the list says is refused" test -n "$(wrong_actions "$tmp/older.yml")"
+check "workflows: every action is on the list and no older than it says" test -z "$(wrong_actions "$GATE"/../workflows/*.yml "$here"/../../.github/workflows/*.yml)"
 check "workflow: the classifier is the base action, pinned to a 40 character commit" grep -Eq '^        uses: anthropics/claude-code-action/base-action@[0-9a-f]{40}( #.*)?$' "$tmp/step-classify"
 check "workflow: the classifier step can't fail the job" grep -qx '        continue-on-error: true' "$tmp/step-classify"
 check "workflow: the classifier step has a timeout" grep -Eq '^        timeout-minutes: [1-9][0-9]*$' "$tmp/step-classify"
