@@ -79,6 +79,12 @@ A workflow of its own, `verify.yml`, starts when a run of the review or of the r
 
 The environments that hold the two keys accept only `main`, so a copy of the workflow started from another branch gets neither.
 
+**One report per commit.** Runs for the same commit wait for each other, and the pick job looks for a report only after that wait. So when the review and the gate both end, the second run finds the first one's report and stops. A start by hand names a PR and no commit, so it can overlap with an automatic one. For that case the report jobs of one PR also take turns, and the second updates the comment that the first posted for the commit. A report on a commit that is no longer the PR's head isn't posted.
+
+**Files between the jobs.** The jobs hand each other files through the run's artifact store. I assume that code which broke out of its container could replace any file there. So the plan job also passes on the plan's fingerprint, a SHA-256 hash, as a job output, which a later job can't change. The run, judge and report jobs compare the plan with it. The judge job passes on the fingerprints of its answers and of the record it read, and the report job compares those. When one differs, the PR is reported as not verified.
+
+**What the models can reach.** The first plan call and the judge have no tools. The second plan call can read and search the two copies of the code and the diff. It can't run a command, reach the network or read anything else on the machine. The plan and judge jobs check everything a model wrote before they upload it, for the model token itself and for anything shaped like a credential, as the review does. When the check finds one, none of that model's text is uploaded. Neither job prints a model's text to its log.
+
 **The old code** is the commit where the PR's branch left `dev`, and **the new code** is the PR's head. The diff is taken between the same two. A PR that is behind `dev` is judged on its own change, and CI already tests it merged into `dev`.
 
 ### Claims come first
@@ -95,42 +101,47 @@ A claim that needs GitHub, macOS, a real model or hardware gets no probe. The re
 
 ### Probes
 
-A probe is a short shell script. It exits 0 when the claim holds, 1 when it saw that the claim doesn't hold, and anything else when it could not tell. When the claimed thing isn't there at all, such as a script the PR adds, the claim doesn't hold and the status is 1. It gets a copy of one version of the repo and doesn't know which. A script outside the container runs each probe twice on both versions, each time in a new container, and writes down the exit status, the time and the output.
+A probe is a short shell script. It exits with status 40 when the claim holds and 41 when it saw that the claim doesn't hold. When the claimed thing isn't there at all, such as a script the PR adds, the claim doesn't hold. Any other status means that it could not tell. A shell script that stops early ends with whatever status the last command left, mostly 0 or 1, so neither of those is a verdict. Otherwise a probe that loads a changed file which ends in `exit 0` would confirm a claim it never tested.
+
+A probe starts the PR's code as a separate process and looks at what comes out: its output, its exit status and the files it leaves. It never loads that code into its own shell.
+
+A probe gets a copy of one version of the repo and doesn't know which. A script outside the container runs each probe twice on both versions, each time in a new container, and writes down the exit status, the time and the output.
 
 The container has no network, no key and limits on memory, processes and time. Its image is built from a Dockerfile in agent-forge's `main`, before any code of the PR is on the machine.
 
 ### Results
 
-A script works out each claim's result from the exit statuses:
+A script works out each claim's result from the exit statuses. Here "holds" is 40 and "fails" is 41:
 
 | Kind | Old code | New code | Result |
 | --- | --- | --- | --- |
-| new | 1 | 0 | confirmed |
-| new | 0 | 0 | could not check: the probe passes on the old code too |
-| new | any | 1 | contradicted |
-| kept | 0 | 0 | confirmed |
-| kept | 0 | 1 | contradicted |
-| kept | 1 | any | could not check: it did not hold before either |
-| edge | any | 0 | held |
-| edge | any | 1 | worth a look |
+| new | fails | holds | confirmed |
+| new | holds | holds | could not check: the probe passes on the old code too |
+| new | any | fails | contradicted |
+| kept | holds | holds | confirmed |
+| kept | holds | fails | contradicted |
+| kept | fails | any | could not check: it did not hold before either |
+| edge | any | holds | held |
+| edge | any | fails | worth a look |
 
-"Any" means that the script doesn't look at that run. Everything else is "could not check": a status other than 0 or 1, a timeout, two runs that differ, or a missing record.
+"Any" means that the script doesn't look at that run. Everything else is "could not check": a status other than 40 or 41, a timeout, two runs that differ, or a missing record.
 
-Then the judge reads each probe and its output. It lowers "confirmed" or "held" to "could not check" when the probe doesn't test the claim, when the old code failed for a reason that has nothing to do with the claim, or when the probe only looks for text in a changed file.
+Then the judge reads each probe and its output. It lowers "confirmed" or "held" to "could not check" when the probe doesn't test the claim, when the old code failed for a reason that has nothing to do with the claim, when the probe only looks for text in a changed file, or when it loads the PR's code into its own shell.
 
 It can't lower a failure. The PR's code writes the output that the judge reads, so an output could otherwise talk it into hiding one. When it thinks the probe itself is wrong, the report shows the failure with that doubt beside it.
 
 ### The report
 
-The app posts a comment for each commit it verified, and folds away the one before it. The comment names the commit, starts with the count, and shows failures first:
+The app posts a comment for each commit it verified, and folds away the one before it. The comment names the commit, starts with the counts, and shows failures first. Edge cases are counted apart from the claims, because the PR didn't promise them:
 
-> **Verifier: 3 of 5 claims confirmed, 1 contradicted, 1 not checked.** Ran commit `abc1234` against `def5678`, where its branch left `dev`.
+> **Verifier: 3 of 5 claims confirmed, 1 contradicted, 1 not checked. Edge cases: 1 worth a look, 1 held.** Ran commit `abc1234` against `def5678`, where its branch left `dev`.
 >
 > - **Contradicted:** "`review-tally` refuses a file with two tables." It exited 0 and wrote the first table.
+> - **Edge case worth a look:** A tally file that can't be read gives an error. It exited 0 and wrote an empty table.
 > - **Not checked:** "The digest lists the PR the next morning." This needs GitHub's schedule.
 > - **Edge case held:** An empty tally file gives an error that names the file.
 >
-> The confirmed claims, every probe and its output are below.
+> The confirmed claims, every probe and its output are below. Each probe ran beside the PR's code, so code written to fool a probe could have done it.
 >
 > React with 👍 if this matches what you see, and 👎 if it doesn't.
 
@@ -142,16 +153,16 @@ Daniel signs off with `/signoff-agent-pr`, which reads no comments, so he could 
 
 | What it finds | The line |
 | --- | --- |
-| a report for this commit | Verifier: 3 of 5 confirmed, 1 contradicted, 1 not checked |
-| a run that failed | Verifier: not verified |
-| nothing, because the report isn't there yet or the PR changes only Markdown | Verifier: no report for this commit |
+| a report for this commit | Verifier: 3 of 5 confirmed, 1 contradicted, 1 not checked; edge cases: 1 worth a look, 1 held |
+| a run in which an earlier job failed | Verifier: not verified |
+| nothing, because the report isn't there yet, the PR changes only Markdown, or the report job itself failed | Verifier: no report for this commit |
 | an answer it can't read | Verifier: the report could not be read |
 
-None of these stops him from signing. In a repo without the verifier the line is left out.
+A count of zero is left out, except the number confirmed. An edge case that could not be checked is counted as such. None of these stops him from signing. In a repo without the verifier the line is left out.
 
-The line comes from the check that the report job posts on the commit. Only the app can write that check, and the command finds it by the app's id, as it does the gate's verdict. The check holds the PR's number, the commit and the counts. The command builds the line from those numbers, so no text from the PR or a model reaches the prompt. The check is always neutral, which GitHub shows in grey: never red, because a report blocks nothing, and never green, because green would look like a pass.
+The line comes from the check that the report job posts on the commit. Only the app can write that check, and the command finds it by the app's id, as it does the gate's verdict. The check holds the PR's number, the commit and each count, with the three for edge cases on their own. The command builds the line from those numbers, so no text from the PR or a model reaches the prompt. The check is always neutral, which GitHub shows in grey: never red, because a report blocks nothing, and never green, because green would look like a pass.
 
-When a job fails, the comment says that the PR was not verified and why. A push doesn't change an older report. It names its commit, and the push shows below it on the PR's page.
+The report job runs even when a job before it failed or ran out of time. The comment then says that the PR was not verified and why, and the check says it too, so the sign-off shows it. A push doesn't change an older report. It names its commit, and the push shows below it on the PR's page.
 
 ## Before Daniel sees a report
 
@@ -176,7 +187,7 @@ After 20 reports he decides about the second stage. If none of the 20 is wrong, 
 
 ## The second stage
 
-The gate would read the check that the first stage already posts. It also needs a file of paths Daniel picks, and a fixed list in the gate's script that no such file can override: the gate, the guard, the setup and sign-off scripts, the workflows and the verifier. A pass would mean that every claim is confirmed, at least one edge case held, and nothing was contradicted or left unchecked. The record of one repo says little about another, so each repo needs its own 20.
+The gate would read the check that the first stage already posts. It also needs a file of paths Daniel picks, and a fixed list in the gate's script that no such file can override: the gate, the guard, the setup and sign-off scripts, the workflows and the verifier. A pass would mean that every claim is confirmed, at least one edge case held, and nothing was contradicted, worth a look or left unchecked. The record of one repo says little about another, so each repo needs its own 20.
 
 Daniel wants it for Python and backend code first, so the first repo after agent-forge is a Python project. It can join as soon as the verifier has shown in agent-forge that it works, and it collects its own 20 reports there. It needs two things that this plan leaves out:
 
@@ -195,10 +206,11 @@ Both PRs touch protected files and wait for his sign-off.
 
 ## How it is checked
 
-- **Rules:** a test for each row of the results table, for every way of "everything else", and for a judge that tries to raise a result or lower a failure.
-- **Isolation:** CI runs hostile probes in the real container. They try to reach the network, read the host, fill the memory, run forever, print a credential and print a fake record. Each must end as "could not check" or as plain output.
+- **Rules:** a test for each row of the results table, for every way of "everything else", with the statuses 0 and 1 among them, and for a judge that tries to raise a result or lower a failure.
+- **Isolation:** CI runs hostile probes in the real container. They try to reach the network, read the host, fill the memory, run forever, print a credential, print a fake record and load a changed file that ends in `exit 0`. Each must end as "could not check" or as plain output.
+- **Files between the jobs:** a plan or a judge's answer that was swapped after its job ended gives "not verified", and nothing from it is shown. So does a record that was swapped after the judge read it.
 - **The sign-off:** a test for each line in its table, for a check of the same name from another app, for a record that names another PR or commit, and for counts that aren't numbers. In each of them the sign-off itself still works.
-- **Text:** a description, a probe or an output that carries markup or a credential never reaches the comment as it is. An output with instructions for the judge can't raise a result or hide a failure.
+- **Text:** a description, a probe or an output that carries markup or a credential never reaches the comment as it is. An output with instructions for the judge can't raise a result or hide a failure. The model token in a claim, a probe or a judge's reason is in no uploaded file and no log.
 - **To try first, because the docs leave it open:** whether a review that the gate reran starts the verifier. GitHub's general rule suggests it doesn't, and then an agent starts it by hand. Also whether the lint tools accept the setting that keeps a job away from the shared cache, and whether the app may fold away its own comment.
 
 ## What the research supports
@@ -216,6 +228,7 @@ Both PRs touch protected files and wait for his sign-off.
 - The claims come from the author's description. A wrong goal, well described, is confirmed.
 - Probes run on Linux. The guard and the setup scripts run on Daniel's Mac, with an older shell, so a fault that shows only there is missed.
 - The model can't react to what a probe shows. A probe with a mistake in it ends as "could not check".
+- A probe and the PR's code share a container. Code written to fool its probe can do it, by acting differently when it is tested or by forging the verdict. The verifier finds mistakes, and it is no defence against a PR that means harm.
 - Code that broke out of the container could forge its own record. It would find no key and nothing private.
 - The author, the reviewer and the verifier are all Claude models, so they can share a blind spot.
 - Each report uses Daniel's plan. How much is not known until the trial.
@@ -236,6 +249,7 @@ Both PRs touch protected files and wait for his sign-off.
 - The judge can doubt a failure but not hide it.
 - All three calls use Claude Sonnet 5.6 and the same pinned CLI as the review.
 - A probe that only searches a changed file for text doesn't count.
+- The exit statuses 40 and 41 for a probe's verdict. The scripts here use 0 to 4, 64, 127 and 130.
 
 ## Left to the builder
 
