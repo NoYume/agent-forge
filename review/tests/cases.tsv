@@ -1397,6 +1397,15 @@ deny	feature	for f in ~/*/.git; do git -C "${f%/.git}" commit -am x; done
 deny	feature	D='../ma*'; cd $D && git commit -m x
 deny	feature	cd .. && for d in *; do git -C "$d" commit -am x; done
 deny	main	cd ../o* && git commit -m x
+# In a new repo without commits the first commit is fine, and it doesn't hide a repo on main that comes after it.
+deny	feature	for d in ../[em]*; do git -C "$d" commit -am x; done
+deny	feature	for d in ../[em]*/; do (cd "$d" && git commit -am x); done
+deny	feature	for f in ~/[em]*/.git; do git -C "${f%/.git}" commit -am x; done
+deny	feature	cd .. && for d in [em]*; do git -C "$d" commit -am x; done
+deny	feature	for d in ../e*; do git -C "$d" push; done
+deny	feature	for d in ../[ef]*; do git -C "$d" push; done
+allow	feature	for d in ../e*; do git -C "$d" commit -am x; done
+allow	feature	for d in ../[ef]*; do git -C "$d" commit -am x; done
 allow	feature	for d in ../over*; do git -C "$d" commit -am x; done
 allow	feature	for d in ../f*/; do (cd "$d" && git commit -am x); done
 allow	feature	for f in *.py; do git add "$f"; done; git commit -m x
