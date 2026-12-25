@@ -122,6 +122,8 @@ report() { head_is "$1"; files "$@"; post "$1"; }
 state() { jq -r --arg sha "$(id "$1")" '[.[] | select(.head_sha == $sha)] | max_by(.id) | .output.text // ""' "$c/checks.json" 2>/dev/null || true; }
 # of <commit number> <jq filter>: a value of that text.
 of() { state "$1" | jq -c "$2" 2>&1 || true; }
+# title <commit number>: the title of that check.
+title() { jq -r --arg sha "$(id "$1")" '[.[] | select(.head_sha == $sha)] | max_by(.id) | .output.title' "$c/checks.json" 2>&1 || true; }
 checks() { jq 'length' "$c/checks.json" 2>/dev/null || echo 0; }
 comments() { jq 'length' "$c/comments.json" 2>/dev/null || echo 0; }
 # body [index]: a comment's text, the last by default.
@@ -403,6 +405,30 @@ ptest_chain() {
   neutral "a chain of reports"
 }
 
+# The PR's list of checks shows the title, so it names the earlier failures as the sign-off's line does.
+ptest_title() {
+  local none='[0,0,0,0,0,0,0]'
+  # fail_run <commit number>: a run on that commit whose plan job failed.
+  fail_run() { head_is "$1"; files "$1"; plan_job=failure; psha='' jshas=''; send "$1"; plan_job=success; }
+
+  newcase title; report 1
+  is "title: a first report with a failure" "1 of 2 confirmed, 1 contradicted; edge cases: 1 worth a look" "$(title 1)"
+  report 2 40 40 40
+  is "title: a clean report after a failure" "2 of 2 confirmed; edge cases: 1 held; earlier: 1 contradicted, 1 worth a look" "$(title 2)"
+  of 2 .counts > "$c/counts.json"
+  is "title: it is the sign-off's line" "$("$vdir/verify-rules" line "$c/counts.json" --earlier 1 1)" "$(title 2)"
+  fail_run 3
+  is "title: a failed run after a failure" "Not verified; earlier: 1 contradicted, 1 worth a look" "$(title 3)"
+  report 4 40 41 40
+  is "title: a failure of its own and an earlier one" "1 of 2 confirmed, 1 contradicted; edge cases: 1 held; earlier: 1 contradicted, 1 worth a look" "$(title 4)"
+
+  newcase title-clean; report 1 40 40 40; report 2 40 40 40
+  is "title: two clean reports" "2 of 2 confirmed; edge cases: 1 held" "$(title 2)"
+  fail_run 3
+  is "title: a failed run with no earlier failure" "Not verified" "$(title 3)"
+  is "title: that run has no counts" "$none" "$(of 3 '[.counts[]]')"
+}
+
 ptest_replaced() {
   # The report is on the first of two commits that one force-push replaced, and GitHub names the second.
   newcase replaced; report 1
@@ -573,6 +599,7 @@ ptest_guards() {
   report 2
   ran "over 999 earlier failures"
   is "over 999 earlier failures: 999" '{"contradicted":999,"look":999}' "$(of 2 .earlier)"
+  is "over 999 earlier failures: the title" "1 of 2 confirmed, 1 contradicted; edge cases: 1 worth a look; earlier: 999 contradicted, 999 worth a look" "$(title 2)"
 
   newcase open-check; report 1
   jq -c 'map(.status = "in_progress")' "$c/checks.json" > "$c/edited"; mv "$c/edited" "$c/checks.json"
@@ -689,7 +716,7 @@ EOF
 }
 
 # The groups run beside each other, so that the runner stays short.
-ptests="ptest_whole ptest_plan ptest_record ptest_judge ptest_text ptest_late ptest_chain ptest_replaced ptest_failures ptest_fold ptest_refold ptest_guards ptest_args ptest_pick"
+ptests="ptest_whole ptest_plan ptest_record ptest_judge ptest_text ptest_late ptest_chain ptest_title ptest_replaced ptest_failures ptest_fold ptest_refold ptest_guards ptest_args ptest_pick"
 for ptest in $ptests; do
   ( trap - EXIT; n=0 fail=0; $ptest; echo "$n $fail" > "$tmp/$ptest.counts" ) > "$tmp/$ptest.out" 2>&1 &
 done
