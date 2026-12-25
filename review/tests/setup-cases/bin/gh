@@ -14,6 +14,7 @@
 #   no_rulesets        when present, the repo has no rulesets yet and no rule covers dev
 #                      (`pr list` is answered only for --head of one of those two and --state open)
 #   default_branch.txt the repo's default branch; main when absent
+#   not_admin          when present, the user can't configure the repo
 #   visibility.txt     the repo's visibility; private when absent
 #   environments/<name>/  an environment. `branches` lists the branches it admits and `secrets` the
 #                      names of its secrets, one per line. With `all_branches` in it, the environment
@@ -86,7 +87,7 @@ ruleset_refused() {
 }
 d=$STUB_DIR
 
-repo_json='{"default_branch": "'$(cat "$d/default_branch.txt" 2>/dev/null || echo main)'", "fork": false, "permissions": {"admin": true}, "visibility": "'$(cat "$d/visibility.txt" 2>/dev/null || echo private)'",
+repo_json='{"default_branch": "'$(cat "$d/default_branch.txt" 2>/dev/null || echo main)'", "fork": false, "permissions": {"admin": '$([[ -e $d/not_admin ]] && echo false || echo true)'}, "visibility": "'$(cat "$d/visibility.txt" 2>/dev/null || echo private)'",
   "allow_auto_merge": '$(cat "$d/auto_merge.txt" 2>/dev/null || echo true)', "delete_branch_on_merge": '$(cat "$d/delete_on_merge.txt" 2>/dev/null || echo true)', "allow_squash_merge": false,
   "allow_rebase_merge": true, "allow_merge_commit": true}'
 

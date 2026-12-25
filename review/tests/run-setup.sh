@@ -1414,6 +1414,12 @@ without_ruby --update; want_rc "no Ruby: update, which reads no workflow" 0
 new_repo current; no_ruby; git -C "$w" remote remove origin
 without_ruby --create private; want_rc "no Ruby: create" 2
 check_not "no Ruby: create makes no repo" logged "repo create"
+new_repo current; no_ruby; : >"$c/not_admin"
+without_ruby; want_rc "no Ruby, someone else's repo: setup" 0
+check "no Ruby, someone else's repo: setup says so" grep -q "isn't yours to configure" "$c/out"
+git -C "$w" remote remove origin
+without_ruby; want_rc "no Ruby, no origin: setup" 2
+check "no Ruby, no origin: setup says how to go on" grep -q 'No origin remote' "$c/out"
 
 echo "$((n - fail)) of $n setup checks pass"
 finished=1
