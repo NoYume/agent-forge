@@ -221,7 +221,7 @@ A sign-off also clears the findings that waited for the user, such as one held i
 
 #### Checking the reviewer
 
-Three checks show how far the review can be trusted. `evals/reviewer/README.md` describes their tables and columns.
+Three checks show how far the review can be trusted. `evals/reviewer/README.md` has the scores and describes the tables.
 
 - **The eval** reviews past PRs again, some with a known bug and some healthy, and scores what `/code-review` reports. The cases live in `.claude/code-review/eval/`. Build and run it with `/eval-builder`, which asks before each run:
 
@@ -235,7 +235,7 @@ Three checks show how far the review can be trusted. `evals/reviewer/README.md` 
   review/review-replay --table evals/reviewer/replay.md
   ```
 
-- **The tally** lists what happened to each finding the review posted on a merged PR. Run it at least every 60 days, because GitHub deletes a PR's record after 90:
+- **The tally** lists what happened to each finding the review posted or listed on a merged PR. Run it at least every 60 days, because GitHub deletes a PR's record after 90:
 
   ```bash
   review/review-tally <owner/repo> --cases <the repo's cases.yaml> --table evals/reviewer/<repo>-tally.md
