@@ -186,6 +186,9 @@ quick "60000 variables after a push" deny "git push origin main $(times '$x ' 60
 quick "50000 branches in one push" deny "git push origin $(times 'x ' 50000)"
 quick "a variable that doubles 24 times" allow "A=ab; $(times 'A=$A$A; ' 24) git push origin \$A"
 quick "100 variables of 900 variables each" allow "A=; $(times "A=$(times '$A' 900); " 100) git push origin \$A"
+# The guard keeps the first 300 values that a command sets. It judges a folder in a later one as the current folder.
+quick "a folder in the 300th variable" allow "cd ../main; $(times 'A=; ' 299) B=../feature; git -C \$B commit -m x"
+quick "a folder in the 301st variable" deny "cd ../main; $(times 'A=; ' 300) B=../feature; git -C \$B commit -m x"
 r=$(reason_of "cd $tmp/main/gone && git commit -m x")
 has_text "a folder that is not there: the reason says so" "$r" "isn't there yet" yes
 r=$(reason_of "cd ../main; cd $tmp/gone; git commit -m x")
