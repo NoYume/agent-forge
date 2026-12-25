@@ -28,10 +28,10 @@
 # force-pushes.json (or no force-push). The tree of any commit comes from tree.json. Without that file
 # it is built from files.json: every file that is not removed, as a plain file (100644).
 set -euo pipefail
-# The real gh rewrites control characters in a JSON answer, and so does this stub (gh-answers). An
-# archive and a diff are not JSON.
-if [[ -z ${STUB_ANSWERING:-} && $* != *tarball* && $* != *vnd.github.diff* ]]; then
-  STUB_ANSWERING=1 "$0" "$@" | "$(dirname "$0")/gh-answers"
+# The real gh rewrites control characters in a JSON answer and refuses some other answers, and so does
+# this stub (gh-answers). An archive is binary, which gh passes on as it is.
+if [[ -z ${STUB_ANSWERING:-} && $* != *tarball* ]]; then
+  STUB_ANSWERING=1 "$0" "$@" | "$(dirname "$0")/gh-answers" "$@"
   exit
 fi
 [[ ${1:-} == api ]] || { echo "stub gh: only api calls are stubbed" >&2; exit 99; }

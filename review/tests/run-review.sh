@@ -311,6 +311,12 @@ gwant "high is read" "$c" '.default_level == "high"' .default_level
 
 c=$(gcase); : > "$c/no-review-md"; grun "$c"
 gwant "no REVIEW.md gives null" "$c" '.rules_sha == null' .rules_sha
+# gh refuses a raw file that holds a terminal escape unless it is told not to. Neither rules file is
+# unreadable for that.
+c=$(gcase); printf 'Mind the \033[31m in the logs, and \302\237.\n' > "$c/review-md"; grun "$c"
+gwant "a REVIEW.md that holds a terminal escape counts" "$c" '.rules_sha == "d0d0d0"' .rules_sha
+c=$(gcase); printf '# colour \033[31m \302\237\n^src/\n' > "$c/risk-paths.txt"; grun "$c"
+gwant "risk paths that hold a terminal escape are read" "$c" '(.gate_reasons | index("gate-unread") | not) and (.flagged | index("src/app.ts") != null)' '[.gate_reasons, .flagged]'
 c=$(gcase); : > "$c/no-review-md"; grun "$c" STUB_FAIL='GET repos/o/r/contents?ref=d0d0d0'
 n=$((n + 1)); (( rc == 2 )) && [[ ! -s $c/out ]] || bad "gather: a missing REVIEW.md on a branch that can't be read: exit $rc, want 2 and nothing printed"
 
@@ -412,6 +418,14 @@ rok "a long description is cut" test "$(line 3 "$R/pr/pr.diff")" = "# | $(printf
   -a "$(line 4 "$R/pr/pr.diff")" = '# The description is 30,000 characters long. Only its first 10,000 are shown.' -a "$(line 5 "$R/pr/pr.diff")" = 'diff --git a/src/app.ts b/src/app.ts'
 c=$(rcase); jq '.body = null' "$c/pr.json" > "$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"; prep "$c"; R=$c/review
 rok "an empty description is said" test "$(line 2 "$R/pr/pr.diff")" = '# The author gave no description.' -a "$(line 3 "$R/pr/pr.diff")" = 'diff --git a/src/app.ts b/src/app.ts'
+
+# A diff can hold a terminal escape, such as a terminal snapshot's. It is read byte for byte.
+for esc in '\033[31m' '\302\237'; do
+  c=$(rcase); printf "diff --git a/snap.txt b/snap.txt\n--- a/snap.txt\n+++ b/snap.txt\n@@ -1 +1 @@\n-old\n+${esc}new\n" > "$c/pr.diff"
+  prep "$c"; R=$c/review
+  rrc "prepare a diff that holds $esc" "$c" 0
+  rok "the diff file holds $esc unchanged" cmp "$c/pr.diff" <(tail -c "$(wc -c < "$c/pr.diff")" "$R/pr/pr.diff")
+done
 
 c=$(rcase); echo 'not the release' > "$c/download"; rrun "$c" REVIEW_CLAUDE= -- prepare o/r 7 abc123 "$bot"
 rrc "the CLI is checked before use" "$c" 2
