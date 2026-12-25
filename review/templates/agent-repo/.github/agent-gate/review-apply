@@ -198,8 +198,11 @@ if (( bytes + 40 * n_threads > limit )); then
 fi
 record_file=$tmp/record.json
 
-# The label first.
-if jq -e '.labels.add | length > 0' "$tmp/outcome.json" >/dev/null; then
+# The label first. needs-review holds the PR for the owner, so only jq's status 1 means there is none to add.
+rc=0
+jq -e '.labels.add | length > 0' "$tmp/outcome.json" >/dev/null || rc=$?
+(( rc <= 1 )) || die "can't read the labels to add"
+if (( rc == 0 )); then
   jq -c '{labels: .labels.add}' "$tmp/outcome.json" >"$tmp/add.json"
   api "$tmp/out" "add labels to PR #$pr" -X POST "repos/$repo/issues/$pr/labels" --input "$tmp/add.json"
 fi
@@ -268,7 +271,10 @@ threads reopen unresolveReviewThread reopen
 
 # The summary comment: the app's newest one is updated, or a new one is made. An outcome with no
 # summary (a draft, a fork, a moved head, a refused text) leaves the comment as it is.
-if jq -e '.post.summary | type == "string"' "$tmp/outcome.json" >/dev/null; then
+rc=0
+jq -e '.post.summary | type == "string"' "$tmp/outcome.json" >/dev/null || rc=$?
+(( rc <= 1 )) || die "can't read the summary to post"
+if (( rc == 0 )); then
   { jq -j '.post.summary' "$tmp/outcome.json"
     if [[ -s $tmp/notes.txt ]]; then echo; cat "$tmp/notes.txt"; fi; } >"$tmp/body.md"
   api "$tmp/pages" "read the comments of PR #$pr" --paginate "repos/$repo/issues/$pr/comments"
