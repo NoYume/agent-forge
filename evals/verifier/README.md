@@ -1,0 +1,46 @@
+# The verifier's trial and record
+
+The verifier runs a PR's change and reports which claims in the PR's description held. These files show how often it is right. "The verifier" in `docs/claude-code-setup.md` says how it works and how to read a report.
+
+| File | Made by | What it holds |
+| --- | --- | --- |
+| `trial.md` | by hand | the trial on merged PRs that decided whether the verifier goes live |
+| `agent-forge-tally.md` | `review/verify-tally` | one row for each PR of NoYume/agent-forge that has a report. The first run of the script creates it |
+
+A PR that changes a file in this folder waits for the owner, because the record decides what the verifier may do later.
+
+## The record
+
+Run this after every ten reports and at least every 60 days. It only reads from GitHub and calls no model:
+
+```bash
+review/verify-tally NoYume/agent-forge --table evals/verifier/agent-forge-tally.md
+```
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--table <file>` | none, the table goes to stdout | the saved table to rewrite |
+| `--limit N` | 100 | how many PRs to read, newest first. The saved rows of older ones stay as they are |
+
+| Column | Meaning |
+| --- | --- |
+| `commit`, `reported` | the commit of the PR's last finished report, and its day |
+| `confirmed`, `contradicted`, `not checked`, `edge cases` | the counts of that report |
+| `any result` | `yes` when a report on the PR confirmed or contradicted a claim |
+| `marked` | the owner's 👍 or 👎. One 👎 on any of the PR's reports counts for the PR. `report missing` means that a report's comment is gone or was never posted |
+| `fixed later by` | a later PR that fixed something a report had confirmed. The agent that makes the fix fills it in, because no script can tell |
+
+The line under the table counts the reports towards the 20 that decide about the next stage. The first rule that fits decides:
+
+1. An open PR doesn't count yet.
+2. A 👎, `report missing` or a filled `fixed later by` makes the PR wrong.
+3. A PR with no 👍 is not marked yet and doesn't count.
+4. A PR without `yes` under `any result` doesn't count.
+5. Any other PR is right.
+
+Things to know:
+
+- GitHub deletes a report's counts after 90 days. A row that was never saved by then reads `?`.
+- `--table` rewrites the whole file. It keeps `fixed later by` and loses any other text you added.
+- Don't redirect the output onto the saved table. The shell empties the file before the script reads it.
+- If none of the 20 is wrong, the true error rate can still be as high as about 14%, at 95% confidence.
