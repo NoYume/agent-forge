@@ -779,29 +779,31 @@ next_turn() { # the next value for the variable of the innermost loop. Returns 1
 }
 
 # Puts in `named` what the pattern $2 names from the folder $1: a folder where Claude may not commit if there is one, else
-# a new repo on a protected branch, and else the only name. It is empty when there are more, or when finding out could
-# take long. Returns 1 when there is none.
+# a new repo on a protected branch, and else the only name. It is empty when there are more or when the pattern goes too
+# deep to look it up, and `?many` when there are more than the guard looks at. Returns 1 when there is none.
 patterns=0   # patterns and folders gone through
 name_of() {
   local each path hits=() deep='[]*?[].*/.*[]*?[].*/.*[]*?[]'
   local filled reached looked='' spot absent tree on_disk protected branch previous not_counted   # what `look` sets
   named=''
-  [[ $1 != \?* && $2 != *[\$\`]* && ! $2 =~ $deep ]] && (( ++patterns <= 100 )) || return 0
+  [[ $1 != \?* && $2 != *[\$\`]* && ! $2 =~ $deep ]] || return 0
+  (( ++patterns <= 100 )) || { named='?many'; return; }
   while IFS= read -r each; do hits+=("$each"); done < <(cd "$1" 2>/dev/null && compgen -G "${2/#\~\//$HOME/}" | LC_ALL=C sort | head -n 1000)
   (( ${#hits[@]} )) || return
   for each in "${hits[@]}"; do
     path=$each; [[ $each == /* ]] || path=$1/$each
     [[ -d $path ]] || continue
-    (( ++patterns <= 100 )) || return 0
+    (( ++patterns <= 100 )) || { named='?many'; return; }
     look "$path"
     ! off_limits || { named=$each; return; }
     [[ -n $named || ! $branch =~ ^($protected)$ ]] || named=$each   # a new repo, where a push is refused
   done
+  (( ${#hits[@]} < 1000 )) || named='?many'
   [[ -n $named ]] || (( ${#hits[@]} != 1 )) || named=${hits[0]}
 }
 
 # Puts in `reached` the folder that $2, a path in the command, means from the folder $1. One that only a run would
-# tell is its text after a `?`, and one that `mktemp -d` makes is `?new`.
+# tell is its text after a `?`, one that `mktemp -d` makes is `?new`, and one of more than the guard looks at is `?many`.
 folder() {
   local part parts base=$1 unknown='' pattern='[]*?[]'
   known "$2"
@@ -848,7 +850,7 @@ is_made() {
 }
 is_dir() { # a folder that is there, or that the command makes with nothing in it
   local path
-  [[ -d $1 ]] && return
+  [[ -d $1 || $1/ == '?many'/* ]] && return
   for path in "${dirs[@]}"; do [[ $path/ == "$1"/* ]] && return; done
   return 1
 }
@@ -982,6 +984,8 @@ look() {
     ask; looked=$key spot=$1 absent='' tree='' on_disk='' protected='main|master|dev'
     if in_a_clone "$1"; then
       spot=/ tree="clone $clone_root" on_disk=$clone_on absent=$in_clone
+    elif [[ $1/ == '?many'/* ]]; then
+      spot=/ tree='clone ?many' on_disk=main absent=$too_many
     elif ! is_made "$1"; then
       if [[ $1 == \?* ]]; then
         spot=$solid absent=$unknown_folder
@@ -1434,6 +1438,7 @@ judge_apart() {
 here=$cwd left=$cwd pushed='' inside=1 chain='' cd_in='' cd_from='' cd_gone=0 cd_note='' solid=$cwd
 not_there=" isn't there yet, so the guard judged the one around or before it. Make it in a command of its own first."
 in_clone=" The command clones a repo, so the guard took this folder for the clone, on its default branch. Make your own branch in it first."
+too_many=" The command goes through more folders than the guard looks at, so it took this one for a repo on main. Go through fewer at a time."
 unknown_folder=" The guard can't tell which folder this command means, so it judged the one before it. Write out the folder's path."
 could_not_read="The guard could not read this command to its end, so it can't tell what it commits, pushes or changes on GitHub. Run that part on its own, and put long text in a file with the Write tool."
 env_string="The guard doesn't read the string of 'env -S', which env cuts into words by rules of its own. Write the command out without -S."
