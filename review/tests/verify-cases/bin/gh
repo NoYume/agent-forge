@@ -7,10 +7,24 @@
 # Each call is a line in $STUB_DIR/log: the method, the endpoint, and json, full or diff. A call whose endpoint
 # is $STUB_FAIL fails with HTTP 500. Like the real gh, it refuses a diff that holds ESC or one of the
 # characters U+0080 to U+009F, unless it is called with --allow-escape-sequences.
+#
+# For verify-pick and verify-post it also answers for check runs, comments, a PR's commits and files, the
+# PRs of a commit and GraphQL's force-pushes and check suites, from files in $STUB_DIR, as GitHub shapes
+# them. A JSON answer of these goes through gh-answers, which rewrites what the real gh rewrites.
+#   checks.json        the check runs, each with head_sha. A POST adds one of the app, a PATCH changes it.
+#   comments.json      the PR's comments. A POST adds one of the app, a PATCH changes its body.
+#   commits, pushed    PR 7's commits and the commits its force-pushes replaced, one a line
+#   compare/<commit>   the commits of a comparison with that commit, one a line. With no folder compare,
+#                      a comparison comes from the git repository.
+#   pr.<n>.json, files.<n>.json, pulls.<commit>.json
+# Each call's arguments go to argv and each body sent to sent. A call whose "METHOD endpoint" matches the
+# pattern $STUB_FAIL_CALL fails with HTTP 500. A failed call prints the body on stdout without a line
+# break and gh's own line on stderr.
 set -euo pipefail
 [[ ${1:-} == api ]] || { echo "stub gh: only gh api is known" >&2; exit 97; }
 shift
-method=GET endpoint='' form=json escapes=refused
+printf '%s\n' "$*" >>"$STUB_DIR/argv"
+method=GET endpoint='' form=json escapes=refused input='' query='' check='' app='' every=no
 while (( $# )); do
   case $1 in
     -X|--method) method=$2; shift ;;
@@ -18,14 +32,82 @@ while (( $# )); do
       case $2 in "Accept: application/vnd.github.diff") form=diff ;; "Accept: application/vnd.github.full+json") form=full ;; esac
       shift ;;
     --allow-escape-sequences) escapes=allowed ;;
+    --paginate) every=yes ;;
+    --input) input=$2; shift ;;
+    -f|-F) case $2 in query=*) query=${2#query=} ;; check=*) check=${2#check=} ;; app=*) app=${2#app=} ;; esac; shift ;;
     -*) echo "stub gh: unknown flag $1" >&2; exit 97 ;;
     *) endpoint=$1 ;;
   esac
   shift
 done
 printf '%s %s %s\n' "$method" "$endpoint" "$form" >>"$STUB_DIR/log"
-if [[ $endpoint == "${STUB_FAIL:-}" ]]; then echo "gh: Server Error (HTTP 500)" >&2; exit 1; fi
+[[ -z $input ]] || { cat "$input"; echo; } >>"$STUB_DIR/sent"
+# refuse <status> <message>
+refuse() { printf '{"message":"%s","status":"%s"}' "$2" "$1"; echo "gh: $2 (HTTP $1)" >&2; exit 1; }
+if [[ $endpoint == "${STUB_FAIL:-}" || "$method $endpoint" == ${STUB_FAIL_CALL:-none} ]]; then refuse 500 "Server Error"; fi
 from=${endpoint##*/}
+answers=$(dirname "$0")/../../apply-cases/bin/gh-answers
+# held <file>: the file, or an empty list when there is none.
+held() { if [[ -f $STUB_DIR/$1 ]]; then cat "$STUB_DIR/$1"; else echo '[]'; fi; }
+# change <file> <jq args and filter>: rewrites a list.
+change() {
+  local file=$1; shift
+  held "$file" | jq -c "$@" >"$STUB_DIR/$file.new"
+  mv "$STUB_DIR/$file.new" "$STUB_DIR/$file"
+}
+# shas <file>: its lines as a JSON list.
+shas() { if [[ -f $STUB_DIR/$1 ]]; then jq -nc --rawfile t "$STUB_DIR/$1" '$t | split("\n") | map(select(. != ""))'; else echo '[]'; fi; }
+out() { "$answers"; }
+# paged <jq program>: cuts the list on stdin into pages of the endpoint's per_page, or 30, and runs the
+# program on each. As the real gh, it answers the first page only, unless it got --paginate.
+paged() {
+  local per=30
+  [[ $endpoint != *per_page=* ]] || { per=${endpoint##*per_page=}; per=${per%%&*}; }
+  jq -c --argjson per "$per" --arg every "$every" \
+    '. as $list | [range(0; [length, 1] | max; $per) | $list[.:. + $per]] | (if $every == "yes" then .[] else .[0] end) | '"${1:-.}" | out
+}
+case "$method $endpoint" in
+  "GET repos/o/r/commits/"*"/check-runs?"*)
+    sha=${endpoint#repos/o/r/commits/}; sha=${sha%%/*}
+    name=${endpoint#*check_name=}; name=${name%%&*}; name=${name//%20/ }
+    held checks.json | jq -c --arg sha "$sha" --arg name "$name" 'map(select(.head_sha == $sha and .name == $name))' | paged '{total_count: ($list | length), check_runs: .}'; exit ;;
+  "POST repos/o/r/check-runs")
+    id=$(held checks.json | jq 'map(.id) | max // 40 | . + 1')
+    change checks.json --argjson id "$id" --slurpfile b "$input" '. + [$b[0] + {id: $id, app: {id: 6294574, slug: "code-review-penguin"}}]'
+    jq -nc --argjson id "$id" '{id: $id}' | out; exit ;;
+  "PATCH repos/o/r/check-runs/"*)
+    change checks.json --argjson id "$from" --slurpfile b "$input" 'map(if .id == $id then . + $b[0] else . end)'
+    echo '{}' | out; exit ;;
+  "GET repos/o/r/check-runs/"*) held checks.json | jq -c --argjson id "$from" '.[] | select(.id == $id)' | out; exit ;;
+  "GET repos/o/r/issues/7/comments"*) held comments.json | paged; exit ;;
+  "POST repos/o/r/issues/"*"/comments")
+    id=$(held comments.json | jq 'map(.id) | max // 900 | . + 1')
+    change comments.json --argjson id "$id" --slurpfile b "$input" '. + [{id: $id, body: $b[0].body, performed_via_github_app: {id: 6294574}}]'
+    jq -nc --argjson id "$id" '{id: $id}' | out; exit ;;
+  "PATCH repos/o/r/issues/comments/"*)
+    change comments.json --argjson id "$from" --slurpfile b "$input" 'map(if .id == $id then .body = $b[0].body else . end)'
+    echo '{}' | out; exit ;;
+  "GET repos/o/r/pulls/7/commits?"*) shas commits | jq -c 'map({sha: .})' | paged; exit ;;
+  "GET repos/o/r/commits/"*"/pulls?"*) sha=${endpoint#repos/o/r/commits/}; held "pulls.${sha%%/*}.json" | paged; exit ;;
+  "GET repos/o/r/pulls/"*"/files?"*) n=${endpoint#repos/o/r/pulls/}; held "files.${n%%/*}.json" | paged; exit ;;
+  "GET repos/o/r/pulls/"[0-9]*) if [[ -f $STUB_DIR/pr.$from.json ]]; then out <"$STUB_DIR/pr.$from.json"; exit; fi ;;
+  "GET repos/o/r/compare/"*...*)
+    if [[ -d $STUB_DIR/compare ]]; then
+      [[ -f $STUB_DIR/compare/${endpoint##*...} ]] || refuse 404 "Not Found"
+      shas "compare/${endpoint##*...}" | jq -c '{total_commits: length, commits: map({sha: .})}' | out; exit
+    fi ;;
+esac
+if [[ $endpoint == graphql ]]; then
+  if [[ $query == *HeadRefForcePushedEvent* ]]; then
+    shas pushed | jq -c '{data: {repository: {pullRequest: {timelineItems: {pageInfo: {hasPreviousPage: false}, nodes: map({beforeCommit: {oid: .}})}}}}}' | out; exit
+  fi
+  asked=$(grep -oE 'c[0-9]+: object\(oid: "[0-9a-f]+"\)' <<<"$query" | sed -E 's/^(c[0-9]+): object\(oid: "([0-9a-f]+)"\)$/\1 \2/')
+  held checks.json | jq -c --arg asked "$asked" --arg name "$check" --arg app "$app" '. as $all
+    | {data: {repository: ([$asked | split("\n")[] | split(" ") as [$key, $sha]
+        | {($key): {checkSuites: {pageInfo: {hasNextPage: false}, nodes: [{checkRuns: {pageInfo: {hasNextPage: false}, nodes:
+            [$all[] | select(.head_sha == $sha and .name == $name and (.app.id | tostring) == $app)
+             | {databaseId: .id, status: (.status | ascii_upcase), text: .output.text}]}}]}}}] | add)}}' | out; exit
+fi
 case "$method $endpoint" in
   "GET repos/o/r/pulls/7") if [[ $form == full ]]; then cat "$STUB_DIR/pr.json"; else jq 'del(.body_html)' "$STUB_DIR/pr.json"; fi ;;
   "GET repos/o/r/compare/"*...*)

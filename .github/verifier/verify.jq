@@ -159,9 +159,10 @@ def edge_parts: part(.edge_look; "worth a look"), part(.edge_unchecked; "not che
 # [contradicted, worth a look].
 def earlier_parts:
   if $earlier then ($earlier | map(tonumber)) as [$c, $l] | part($c; "contradicted"), part($l; "worth a look") else empty end;
+# How every line of the sign-off ends, whether or not it has counts.
+def ending: phrase("; earlier: "; earlier_parts; "");
 def line:
-  phrase(""; "\(.confirmed) of \(.claims) held", claim_parts; "") + phrase("; edge cases: "; edge_parts; "")
-  + phrase("; earlier: "; earlier_parts; "");
+  phrase(""; "\(.confirmed) of \(.claims) held", claim_parts; "") + phrase("; edge cases: "; edge_parts; "") + ending;
 
 # --- The report: a comment that the app posts on the PR
 #
@@ -363,6 +364,7 @@ elif $what == "results shape" then $results | one_object and (.[0] | results_sha
 elif $what == "results" then results($plan[0]; $record[0].runs)
 elif $what == "earlier" then $earlier | all(.[]; digits(0; 999))
 elif $what == "line" then $counts[0] | line
+elif $what == "ending" then ending
 elif $what == "fits" then $results[0] | fits($plan[0]; $record[0].runs)
 elif $what == "report" then $results[0] | report($plan[0]; $record[0])
 elif $what == "about" then $about | about_ok
