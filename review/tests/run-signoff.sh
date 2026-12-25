@@ -610,6 +610,29 @@ c=$(verified_world)
 report "$c" "$older" "$(rec "$older" done "$(counts 3 2 1 0 0 1 0)" 1 0)"
 shows "no report, with earlier failures" "$c" "$missing; earlier: 2 contradicted, 1 worth a look"
 
+# --- a PR whose base isn't dev. verify-pick takes none, so there is no line, whatever its commits carry, and
+# the screen and the prompt are those of a repo without the verifier.
+# into <base> <case>: the case with its PR into that branch.
+into() { jq --arg b "$1" '.baseRefName = $b' "$2/pr.json" >"$2/pr.tmp" && mv "$2/pr.tmp" "$2/pr.json"; }
+for base in main dev/x; do
+  without=$(new_world); into "$base" "$without"
+  shows "into $base, a repo without the verifier" "$without" ''
+  check_not "into $base: none of the verifier's calls" grep -q 'verifier\|contents/\|graphql\|pulls/' "$without/log"
+  for has in nothing 'a report' 'an older report' 'an unreadable report' 'too many commits'; do
+    c=$(verified_world); into "$base" "$c"; fails=
+    case $has in
+      'a report') report "$c" "$head1" "$(rec "$head1" done "$failure" 2 1)" ;;
+      'an older report') report "$c" "$older" "$(rec "$older" done "$failure" 0 0)" ;;
+      'an unreadable report') report "$c" "$head1" SECRET ;;
+      'too many commits') fails=pulls/12 ;;   # checks gives up at the PR's own call
+    esac
+    shows "into $base, $has" "$c" '' STUB_FAIL="$fails"
+    for each in out err touchid.log log; do
+      check "into $base, $has: $each is that of a repo without the verifier" cmp "$c/$each" "$without/$each"
+    done
+  done
+done
+
 # --- which check counts: the app's, completed, the newest one that names this PR.
 c=$(new_world)
 report "$c" "$head1" "$(rec "$head1" done "$failure" 0 0)"
