@@ -669,18 +669,52 @@ fi
 # from anyone.
 dev_ruleset_new=0   # 1 when this run creates the dev ruleset
 if on_branch "$def" && on_branch dev; then
-  ci_checks=$(gh api "repos/$repo/contents/.github/workflows?ref=$def" --jq '.[].name' 2>/dev/null |
-    grep -Ev '^(review|risk-gate|digest)\.ya?ml$' | while read -r f; do
-      gh api -H 'Accept: application/vnd.github.raw' "repos/$repo/contents/.github/workflows/$f?ref=$def" 2>/dev/null |
-        ruby -ryaml -e '
-          y = (YAML.safe_load($stdin.read) rescue nil)
-          exit unless y.is_a?(Hash)
-          on = y["on"] || y[true]
-          evs = on.is_a?(Hash) ? on.keys.map(&:to_s) : Array(on).map(&:to_s)
-          exit unless evs.include?("pull_request")
-          (y["jobs"] || {}).each { |id, j| n = (j.is_a?(Hash) && j["name"]) || id; puts n unless n.to_s.include?("${{") }'
-    done | sort -u)
-  [[ -z $ci_checks ]] && say "Note: no CI workflow runs on pull requests here, so PRs are checked only by the review and the risk gate. Add one."
+  # The checks that the repo's own CI jobs report on every PR. A required check that GitHub never reports blocks the PR,
+  # so two kinds of jobs are left out, and the run lists them:
+  # - some_prs: the workflow has a filter that skips some PRs into dev or the default branch
+  # - varying: GitHub adds a matrix value or the called job to the name, or fills in an expression. Such a job isn't
+  #   listed when a job that always runs waits for it.
+  ci_read=1 ci_checks='' varying='' some_prs=''
+  ci_unread() { # <what> <what to do>
+    ci_read=0
+    if [[ $mode == check ]]; then todo+=("$1 on $def not read")
+    else waiting+=("Couldn't read $1 on $def, so the rulesets are left as they are. $2"); fi
+  }
+  of_kind() { sed -n "s/^$1 //p" <<<"$jobs"; }
+  ci_files=$(gh api "repos/$repo/contents/.github/workflows?ref=$def" --jq '.[].name' 2>/dev/null) || ci_unread "the workflows" "Run agent-repo-setup again."
+  while read -r f; do
+    if ! wf=$(gh api -H 'Accept: application/vnd.github.raw' "repos/$repo/contents/.github/workflows/$f?ref=$def" 2>/dev/null); then
+      ci_unread "$f" "Run agent-repo-setup again."; continue
+    fi
+    # Prints "<kind> <job>" for each job. The arguments are the branches that PRs go into.
+    jobs=$(ruby -ryaml -rdate -e '
+      y = YAML.safe_load($stdin.read, permitted_classes: [Date, Time, Symbol], aliases: true)
+      exit unless y.is_a?(Hash) && y["jobs"].is_a?(Hash)
+      on = y["on"] || y[true]
+      on = Array(on).to_h { |event| [event, nil] } unless on.is_a?(Hash)
+      exit unless on.key?("pull_request")
+      pr = on["pull_request"].is_a?(Hash) ? on["pull_request"] : {}
+      # The last pattern that fits a branch decides, and a ! turns it around.
+      fits = ->(key, branch) { Array(pr[key]).map(&:to_s).select { |p| File.fnmatch?(p.delete_prefix("!"), branch) }.last.to_s =~ /\A[^!]/ }
+      every = !pr["paths"] && !pr["paths-ignore"] &&
+        (!pr["types"] || (%w[opened synchronize] - Array(pr["types"])).empty?) &&
+        ARGV.all? { |branch| (!pr["branches"] || fits.("branches", branch)) && !fits.("branches-ignore", branch) }
+      jobs = y["jobs"].map { |id, job| [id, job.is_a?(Hash) ? job : {}] }
+      (jobs.each { |id, _| puts "some_prs #{id}" }; exit) unless every
+      varying, fixed = jobs.partition { |_, job| job["uses"] || (job["strategy"].is_a?(Hash) && job["strategy"]["matrix"]) || job["name"].to_s.include?("${{") }
+      fixed.each { |id, job| puts "required #{job["name"] || id}" }
+      waited_for = fixed.select { |_, job| job["if"].to_s =~ /always\(\)|!\s*cancelled\(\)/ }.flat_map { |_, job| Array(job["needs"]) }
+      varying.each { |id, _| puts "varying #{id}" unless waited_for.include?(id) }' dev "$def" <<<"$wf" 2>/dev/null) || {
+      ci_unread "$f" "It isn't valid YAML: fix it, then run agent-repo-setup again."; continue
+    }
+    ci_checks+=$(of_kind required)$'\n'
+    names=$(of_kind varying | paste -sd, - | sed 's/,/, /g'); varying+=${names:+${varying:+; }$names ($f)}
+    names=$(of_kind some_prs | paste -sd, - | sed 's/,/, /g'); some_prs+=${names:+${some_prs:+; }$names ($f)}
+  done < <(grep -E '\.ya?ml$' <<<"$ci_files" | grep -Ev '^(review|risk-gate|digest)\.ya?ml$')
+  ci_checks=$(grep . <<<"$ci_checks" | sort -u)
+  [[ -z $varying ]] || say "Note: these CI jobs aren't required, because their name on GitHub varies: $varying. Add a job with a fixed name and \`if: always()\` that needs them and fails unless all of them passed."
+  [[ -z $some_prs ]] || say "Note: these CI jobs aren't required, because their workflow doesn't run on every PR into dev and $def: $some_prs. Remove the filter under \`pull_request\` to have them required."
+  (( ! ci_read )) || [[ -n $ci_checks$varying$some_prs ]] || say "Note: no CI workflow runs on pull requests here, so PRs are checked only by the review and the risk gate. Add one."
 
   # GitHub runs the gate from $def, so $def's risk-gate.yml decides the gate's check name: risk-gate (<base>)
   # when it names the check after the PR's base branch, plain risk-gate when it is older.
@@ -721,7 +755,7 @@ if on_branch "$def" && on_branch dev; then
   existing=$(gh api "repos/$repo/rulesets" --jq '.[] | "\(.id)\t\(.name)"' 2>/dev/null)
   app_refused=0   # 1 once a ruleset was refused over the app's id, so the install step is listed once
   for body in "$dev_rules" "$def_rules"; do
-    [[ -n $gate_dev ]] && (( review_read )) || break   # the gate or the review workflow wasn't read: change no ruleset
+    [[ -n $gate_dev ]] && (( review_read && ci_read )) || break   # a workflow wasn't read: change no ruleset
     name=$(jq -r .name <<<"$body")
     id=$(awk -F'\t' -v n="$name" '$2 == n {print $1}' <<<"$existing")
     if [[ -z $id ]]; then
@@ -760,7 +794,7 @@ if on_branch "$def" && on_branch dev; then
       else waiting+=("ruleset '$name' (see the error above)"); fi
     fi
   done
-  [[ -n $ci_checks ]] && say "Required CI checks: $(echo $ci_checks)"
+  [[ -n $ci_checks ]] && (( ci_read )) && say "Required CI checks: $(echo $ci_checks)"
 
   # A user's token can't list the app's installations, and a repo without the app gets no verdict.
   # So --check looks for a check from the app on the newest PR into dev, and for the review's verdict
