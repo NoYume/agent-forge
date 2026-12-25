@@ -21,8 +21,8 @@
 # checks comes back empty while GraphQL still has them: two answers that don't agree. Of GraphQL it answers
 # the two queries of checks last: the force-pushes, and the checks of the commits it is asked about. It also
 # answers the one for the edits of comments, by their node ids: the first 100 of each, how many there are and
-# the comment's author, whose login has no [bot] there. A comment that is gone makes it null, with an error
-# and exit 1. $STUB_EDITS is what it answers instead, when that is set.
+# the comment's author, whose login has no [bot] there. It takes 100 ids at most. A comment that is gone makes
+# it null, with an error and exit 1. $STUB_EDITS is what it answers instead, when that is set.
 # Anything that is not a read ends with status 98.
 set -uo pipefail
 
@@ -94,17 +94,22 @@ case "$1 ${2:-}" in
     if [[ $query == *'nodes(ids: ['* ]]; then
       [[ $query == *'author { login }'* && $query == *'userContentEdits(first: 100) { totalCount nodes { editor { login } } }'* ]] || unexpected
       if [[ -n ${STUB_EDITS+set} ]]; then printf '%s' "$STUB_EDITS"; exit 0; fi
-      ids=${query#*nodes(ids: } nodes='[]'
-      for id in $(jq -r '.[]' <<<"${ids%%]*}]"); do
-        list=$d/edits-${id#IC_}.json
-        [[ -f $list ]] || list=/dev/null
-        nodes=$(cat "$d"/comments-*.json | jq -c -s --argjson nodes "$nodes" --arg id "$id" --slurpfile edits "$list" '
-          (add | map(select(.node_id == $id)) | first) as $c | ($edits[0] // []) as $all
-          | $nodes + [if $c == null then null else {author: {login: ($c.user.login | rtrimstr("[bot]"))}, userContentEdits: {
-              totalCount: ($all | length), nodes: ($all[:100] | map({editor: (if . then {login: .} else null end)}))}} end]')
-      done
-      jq -c '{data: {nodes: .}} + if any(.[]; . == null) then {errors: [{type: "NOT_FOUND"}]} else {} end' <<<"$nodes"
-      [[ $nodes != *null,* && $nodes != *,null* && $nodes != '[null]' ]] || { echo "gh: Could not resolve to a node" >&2; exit 1; }
+      ids=${query#*nodes(ids: }
+      shopt -s nullglob
+      jq -c -n --argjson ids "${ids%%]*}]" '
+        if ($ids | length) > 100 then error("GitHub takes 100 ids") else . end
+        | reduce inputs as $list ({comments: {}, edits: {}};
+            (input_filename | capture("(?<what>comments|edits)-(?<id>[0-9]+)[.]json$")) as $f
+            | if $f.what == "edits" then .edits["IC_" + $f.id] = $list
+              else reduce $list[] as $c (.; if $c.node_id then .comments[$c.node_id] = $c else . end) end)
+        | . as $all
+        | {data: {nodes: [$ids[] | . as $id | $all.comments[$id] as $c | ($all.edits[$id] // []) as $edits
+            | if $c == null then null else {author: {login: ($c.user.login | rtrimstr("[bot]"))}, userContentEdits: {
+                totalCount: ($edits | length), nodes: ($edits[:100] | map({editor: (if . then {login: .} else null end)}))}} end]}}
+        | if any(.data.nodes[]; . == null) then .errors = [{type: "NOT_FOUND"}] else . end' \
+        "$d"/comments-*.json "$d"/edits-*.json </dev/null >"$d/nodes" || unexpected
+      cat "$d/nodes"
+      if grep -q NOT_FOUND "$d/nodes"; then echo "gh: Could not resolve to a node" >&2; exit 1; fi
       exit 0
     fi
     [[ $query == query\(* ]] || unexpected
