@@ -100,9 +100,10 @@ case "$1 ${2:-}" in
   "api repos/"*"/contents/.github/workflows?ref="*)
     if [[ -d $d/workflows ]]; then ls "$d/workflows" | jq -R '{name: .}' | jq -s . | out; else echo '[]' | out; fi ;;
   "api repos/"*"/contents/.github/workflows/"*"?ref="*)
-    f=${2##*/workflows/}; f=${f%%\?*}
-    [[ -f $d/workflows/$f ]] || not_found
-    out <"$d/workflows/$f" ;;
+    # GitHub finds a name only when it is encoded for a URL: a plain # would end the path.
+    f=${2##*/workflows/}; f=${f%%\?*}; plain=$(printf %b "${f//%/\\x}")
+    [[ $(jq -rn --arg f "$plain" '$f | @uri') == "$f" && -f $d/workflows/$plain ]] || not_found
+    out <"$d/workflows/$plain" ;;
   "api repos/"*"/rules/branches/dev")
     if [[ -e $d/rate_limited ]]; then echo "gh: API rate limit exceeded (HTTP 403)" >&2; exit 1; fi
     if [[ -e $d/no_dev_rule ]]; then echo "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)" >&2; exit 1; fi

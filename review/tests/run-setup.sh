@@ -1464,7 +1464,7 @@ unknown_ci "a workflow that isn't sent" ci.yml 'contents/.github/workflows/ci.ym
 unknown_ci "a listing that fails" 'the workflows' 'contents/.github/workflows?ref='
 # GitHub adds a matrix value or the called job to the name, and fills in an expression.
 # The run lists such a job even when another one waits for it: whether that one fails with it, setup can't tell.
-note='name on GitHub varies'
+note='name on GitHub varies, so a PR can merge while one of them fails'
 new_repo current; ci_file ci.yml <<'WF'
 on:
   pull_request:
@@ -1488,7 +1488,8 @@ jobs:
 WF
 su; want_rc "names that vary: run" 0
 check "names that vary: only the fixed name is required" test "$(contexts 'agent-pr: dev')" = "$base,notify"
-check "names that vary: the run lists the jobs" grep -qF "$note: plain (ci.yml), named (ci.yml), filled (ci.yml), called (ci.yml)" "$c/out"
+check "names that vary: the run lists the jobs" grep -qF "$note: plain (ci.yml); named (ci.yml); filled (ci.yml); called (ci.yml)" "$c/out"
+check "names that vary: the run says what to do" grep -q "$note.*To block it, make sure that a job with a fixed name" "$c/out"
 new_repo current; ci_file ci.yml <<<'{on: pull_request, jobs: {test: {strategy: {matrix: {v: [1]}}}}}'
 su; want_rc "only names that vary: run" 0
 check "only names that vary: the run lists the job" grep -qF "$note: test (ci.yml)" "$c/out"
@@ -1509,6 +1510,7 @@ required_on() { # required_on <name> <branches where web is required>: runs setu
     else
       check "$1: the job is not required on $on" test "$(contexts "$ctx")" = "$start"
       check "$1: the run lists the job for $on" grep -q "into $on don't always run.*: web (.*ci.*\.yml)" "$c/out"
+      check "$1: the run says what that means for $on and what to do" grep -q "into $on .*a PR can merge while one of them fails.*To require a job, take the filter off" "$c/out"
     fi
   done
   check_not "$1: the run doesn't say that there is no CI" grep -q 'no CI workflow' "$c/out"
@@ -1548,6 +1550,11 @@ check "the default branch is dev: the run lists the job once" test "$(grep -c "i
 new_repo current; on_dev; job '{}' | ci_file ci.yml
 su; want_rc "the default branch is dev: run" 0
 check "the default branch is dev: the run names the required jobs once" test "$(grep -c 'Required CI checks on PRs into dev' "$c/out")" = 1
+# Names with a comma, and files whose names mean something else in a URL.
+new_repo current; ci_file 'c#.yml' <<<'{on: pull_request, jobs: {a: {name: "Lint, format"}}}'; ci_file '50%25.yml' <<<'{on: pull_request, jobs: {b: {name: Unit}}}'
+su; want_rc "a comma, a # and a %: run" 0
+check "a comma, a # and a %: both jobs are required" test "$(contexts 'agent-pr: dev')" = "$base,Lint, format,Unit"
+check "a comma, a # and a %: the run lists two names" grep -qx "Required CI checks on PRs into dev: Lint, format; Unit" "$c/out"
 # A name with a character outside ASCII, on a machine without a UTF-8 locale.
 new_repo current; ci_file ci.yml <<<'{on: pull_request, jobs: {build: {name: Bau für 🚀}}}'
 LC_ALL=C LANG='' su; want_rc "no UTF-8 locale: run" 0
