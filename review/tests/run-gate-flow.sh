@@ -1317,7 +1317,7 @@ unused_entries() { # <actions> <going back>: the entries that name a version no 
 }
 root=$here/../..
 if [[ -n ${GITHUB_BASE_REF:-} ]]; then base='HEAD^1'; else base=$(git -C "$root" merge-base origin/dev HEAD || true); fi
-{ git -C "$root" grep -h uses: "$base" -- .github/workflows || true; } | actions_in >"$tmp/base-actions"
+{ git -C "$root" grep -h --no-line-number --no-column --color=never uses: "$base" -- .github/workflows || true; } | actions_in >"$tmp/base-actions"
 cat "$GATE"/../workflows/*.yml "$root"/.github/workflows/*.yml | actions_in >"$tmp/actions"
 check "workflows: the base branch's actions can be read (without them: git fetch origin dev)" grep -q '^actions/checkout@' "$tmp/base-actions"
 check "workflows: no action is older than on the base branch" test -z "$(older_actions "$tmp/base-actions" "$tmp/actions" "$going_back")"
