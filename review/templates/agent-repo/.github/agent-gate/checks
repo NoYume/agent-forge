@@ -5,10 +5,10 @@
 #   checks start <owner/repo> <sha> <name> <app slug>
 #       Prints the id of the app's newest check of that name on the commit that is not completed.
 #       When there is none, it creates one in progress and prints that id, once the list shows the check.
-#   checks write <owner/repo> <sha> <name> pass|fail <title> <summary file> <state file> [--id <id>]
+#   checks write <owner/repo> <sha> <name> pass|fail|neutral <title> <summary file> <state file> [--id <id>]
 #       Completes the check: with --id it updates that check run, without it it creates one. The
 #       state file's text becomes the check's output text, and write reads it back afterwards. An
-#       empty state file gives a check with no text.
+#       empty state file gives a check with no text. neutral neither passes nor fails a PR.
 #       Exit 0 when GitHub holds the text as written, 2 for anything else.
 #   checks read <owner/repo> <sha> <name> <app slug>
 #       Prints the output text of the app's newest completed check of that name on the commit.
@@ -38,6 +38,7 @@
 # refuses a longer state before it sends anything. It reads the text back, up to five times, because
 # GitHub can answer a read right after a write from an older copy. If the text still differs, or can't be
 # read, write sets the check to failed, so a check never stays green over a state the run did not write.
+# A neutral check stays neutral then, with no text, because nothing it writes may turn a PR red.
 # Every other subcommand finds a check through GitHub's list of a commit's checks, which can stay old for
 # longer than the check itself. So start and write then read the list too, up to five times, until it shows
 # the check as they left it. A list that stays old is no error, because the check itself is right.
@@ -139,12 +140,13 @@ case $cmd in
       esac
       shift
     done
-    (( n_pos == 7 )) || die "usage: checks write <owner/repo> <sha> <name> pass|fail <title> <summary file> <state file> [--id <id>]"
+    (( n_pos == 7 )) || die "usage: checks write <owner/repo> <sha> <name> pass|fail|neutral <title> <summary file> <state file> [--id <id>]"
     need_repo "$repo"; need_sha "$sha"
     case $verdict in
       pass) conclusion=success ;;
       fail) conclusion=failure ;;
-      *) die "the verdict must be pass or fail" ;;
+      neutral) conclusion=neutral ;;
+      *) die "the verdict must be pass, fail or neutral" ;;
     esac
     [[ -f $summary_file ]] || die "no summary file at $summary_file"
     [[ -f $state_file ]] || die "no state file at $state_file"
@@ -175,10 +177,11 @@ case $cmd in
       else problem="check run $id: the text read back differs from the text written"; fi
     done
     if [[ -n $problem ]]; then
-      jq -n --arg n "$name" '
-        (if $n == "review verdict" then {who: "review", what: "record", next: "Rerun the review."}
+      jq -n --arg n "$name" --arg c "$conclusion" '
+        (if $c == "neutral" then {who: "verifier", what: "report", next: "Start the verifier again."}
+         elif $n == "review verdict" then {who: "review", what: "record", next: "Rerun the review."}
          else {who: "gate", what: "state", next: "Run the gate again. A rerun is no sign-off. If you had just signed off, it takes the `approved` label off, and you sign off again after it."} end) as $m
-        | {status: "completed", conclusion: "failure",
+        | {status: "completed", conclusion: (if $c == "neutral" then "neutral" else "failure" end),
            output: {title: "The \($m.who) could not store its \($m.what)", text: "",
                     summary: "The \($m.who) could not confirm that GitHub holds the text it wrote for this check. \($m.next)"}}' >"$tmp/body.json"
       gh api -X PATCH "repos/$repo/check-runs/$id" --input "$tmp/body.json" >/dev/null 2>&1 || true

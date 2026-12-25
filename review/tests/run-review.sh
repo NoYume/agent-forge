@@ -1962,6 +1962,63 @@ env PATH="$here/review-cases/bin:$PATH" STUB_DIR="$c" GH_TOKEN=$app_token REVIEW
   "$rrerun" o/r 7 > "$c/out" 2>"$c/err" || rc=$?
 urc "a missing head is an error" "$c" 2
 
+# --- text-check: every string of a JSON file against this job's tokens and the credential shapes.
+tc=$gatedir/text-check
+# tcheck <file text>: runs text-check on a file that holds it. stdout and stderr go to $tmp/tc.out and $tmp/tc.err, the status to rc.
+tcheck() {
+  printf '%s' "$1" > "$tmp/tc.json"; rc=0
+  env GH_TOKEN=$app_token REVIEW_THREAD_TOKEN=$thread_token REVIEW_TOKEN_CHECK=$model_token \
+    "$tc" "$tmp/tc.json" > "$tmp/tc.out" 2>"$tmp/tc.err" || rc=$?
+}
+# tfound <name> <file text> <secret>: exit 3, the path of the second file's string, and no part of the secret.
+tfound() {
+  tcheck "$2"
+  n=$((n + 1))
+  if (( rc != 3 )); then bad "text-check: $1: exit $rc, want 3  $(head -n 1 "$tmp/tc.err")"
+  elif [[ $(cat "$tmp/tc.out") != '["a",0]' ]]; then bad "text-check: $1: stdout is not the string's path: $(head -c 200 "$tmp/tc.out")"
+  elif grep -qF -e "$3" -e "${3:0:8}" -e "${3: -8}" "$tmp/tc.out" "$tmp/tc.err"; then bad "text-check: $1: a part of the secret is in the output"; fi
+}
+in_a() { jq -cn --arg t "$1" '{a: ["The key is " + $t + " in the log."]}'; }
+tcheck '{"a": ["fine"]}'
+n=$((n + 1)); (( rc == 0 )) && [[ ! -s $tmp/tc.out ]] || bad "text-check: a clean file: exit $rc  $(head -n 1 "$tmp/tc.err")"
+tfound "the model token" "$(in_a "$model_token")" "$model_token"
+tfound "a token split by U+200B" "$(in_a "${model_token:0:10}$(printf '\xe2\x80\x8b')${model_token:10}")" "$model_token"
+tfound "a credential shape" "$(in_a "sk-ant-abcdefghijklmnopqrst")" "sk-ant-abcdefghijklmnopqrst"
+tcheck "$(jq -cn --arg t "$model_token" '$t')"
+n=$((n + 1)); (( rc == 3 )) && [[ $(cat "$tmp/tc.out") == '[]' ]] || bad "text-check: a file that is one string: exit $rc"
+for f in '{' '' '{}{}'; do
+  tcheck "$f"
+  n=$((n + 1)); (( rc == 2 )) && [[ ! -s $tmp/tc.out ]] || bad "text-check: a file that holds '$f': exit $rc, want 2"
+done
+# A step of the check that fails ends review-apply, under review-apply's own name.
+c=$(acase "$one_finding"); mkdir "$c/bin"; printf '#!/bin/sh\nexit 1\n' > "$c/bin/perl"; chmod 755 "$c/bin/perl"
+rc=0
+env PATH="$c/bin:$here/review-cases/bin:$PATH" STUB_DIR="$c" GH_TOKEN=$app_token REVIEW_THREAD_TOKEN=$thread_token GATE_APP_SLUG=$bot \
+  "$rapply" o/r 7 "$c/facts.json" "$c/result.json" > "$c/out" 2>"$c/err" || rc=$?
+arc "a text check that fails is an error" "$c" 2
+aok "and says which step of it failed" grep -qx "review-apply: can't clean the list's text" "$c/err"
+aok "and posts nothing" nothing_posted "$c"
+
+# --- checks write neutral: a check that neither passes nor fails.
+checks=$gatedir/checks
+# nwrite <case> [VAR=value ...]: writes a neutral check with the text "the report" on abc123.
+nwrite() {
+  local c=$1; shift; rc=0
+  echo 'A summary.' > "$c/summary"; printf 'the report' > "$c/state"
+  env PATH="$here/review-cases/bin:$PATH" STUB_DIR="$c" GH_TOKEN=$app_token CHECKS_READ_PAUSE=0 "$@" \
+    "$checks" write o/r abc123 verify neutral 'A title' "$c/summary" "$c/state" > "$c/out" 2>"$c/err" || rc=$?
+}
+kok() { local name=$1; shift; n=$((n + 1)); "$@" >/dev/null 2>&1 || bad "checks: $name"; }
+c=$(gcase); nwrite "$c"
+kok "a neutral check is written" test "$rc" = 0
+kok "its conclusion is neutral" jq -e '.conclusion == "neutral" and .status == "completed" and .output.text == "the report"' "$c/check.41.json"
+c=$(gcase); nwrite "$c" STUB_CUT=3
+kok "a text that reads back differently is an error" test "$rc" = 2
+kok "and a second update follows" grep -qx 'PATCH repos/o/r/check-runs/41' "$c/log"
+kok "which leaves the check neutral with no text" jq -e '. == {status: "completed", conclusion: "neutral",
+  output: {title: "The verifier could not store its report", text: "",
+           summary: "The verifier could not confirm that GitHub holds the text it wrote for this check. Start the verifier again."}}' "$c/check.41.json"
+
 echo "$((n - fail)) of $n review checks pass"
 finished=1
 (( fail == 0 ))

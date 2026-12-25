@@ -1,6 +1,6 @@
 # The gate's rules. Facts in, outcome out. No I/O.
-# The path and fingerprint rules are in common.jq, which the review uses too. Run jq with -L pointing
-# at this folder.
+# The path and fingerprint rules are in common.jq, which the review uses too, and so is sections, which
+# splits a PR's description. Run jq with -L pointing at this folder.
 include "common";
 # Each rule below returns a list of reasons: {code, detail}.
 
@@ -92,34 +92,7 @@ def paused_reasons:
   if .automerge != "on" then [reason("paused"; "auto-merge is not on")] else [] end;
 
 # Proof: a non-empty "## Verification" with a valid "Level:" line, and a non-empty "## How to undo".
-# Headings inside a code fence (``` or ~~~) don't count, and a section runs to the next "## " heading.
-# Nothing inside an HTML comment counts. A comment that opens at the start of a line hides every line
-# up to its "-->". One opened mid-line also ends at a heading or a fence line, as it does on GitHub.
-def fence_mark: (capture("^(?<m>`{3,}|~{3,})") | .m) // null;
-
-def sections:
-  reduce (.[] | sub("\r$"; "")) as $l ({fence: null, comment: null, cur: null, sec: {}};
-    ($l | fence_mark) as $m
-    | if .comment == "inline" and ($m != null or ($l | test("^## "))) then .comment = null else . end
-    | if .comment != null then
-        if $l | test("-->") then .comment = null else . end
-      elif .fence != null then
-        # A fence closes on a line of the same character, at least as long, and nothing else.
-        if $m != null and $m[:1] == .fence[:1] and ($m | length) >= (.fence | length) and ($l | test("^[`~]+\\s*$"))
-        then .fence = null
-        elif .cur != null then .sec[.cur] += [{text: $l, fenced: true}]
-        else . end
-      elif $m != null then
-        .fence = $m
-      elif $l | test("^## ") then
-        .cur = ($l | sub("^## +"; "") | sub("\\s+$"; "") | ascii_downcase)
-        | .sec[.cur] //= []
-      else
-        ($l | gsub("<!--.*?-->"; "")) as $t
-        | (if $t | test("<!--") then .comment = (if $t | test("^\\s{0,3}<!--") then "block" else "inline" end) else . end)
-        | if .cur != null then .sec[.cur] += [{text: ($t | sub("<!--.*"; "")), fenced: false}] else . end
-      end)
-  | .sec;
+# sections (common.jq) splits the description.
 
 # The level is the first word after "Level:", in a plain, list or bold line; trailing punctuation is dropped.
 def level_line: test("^\\s*([-*+]\\s+)?(\\*\\*)?level:"; "i");
