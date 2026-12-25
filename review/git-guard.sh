@@ -789,7 +789,7 @@ on_own_branch() {
     { read -r line <"$at"; } 2>/dev/null
     at=${line#gitdir: }; [[ $at == /* ]] || at=$1/$at
   fi
-  [[ ( -d $at/objects || -f $at/commondir ) && ! -L $at/HEAD ]] || return   # else it is no repo, or its HEAD is a link to a branch
+  [[ ( ( -d $at/objects && -d $at/refs ) || -f $at/commondir ) && ! -L $at/HEAD ]] || return   # else it is no repo, or its HEAD is a link to a branch
   { read -r line <"$at/HEAD"; } 2>/dev/null
   # git writes .invalid when it keeps the branch elsewhere.
   [[ $line =~ ^[0-9a-f]{40,}$ || ( $line == 'ref: refs/heads/'* && ! ${line#ref: refs/heads/} =~ ^(main|master|dev|\.invalid)$ ) ]]
@@ -812,8 +812,9 @@ name_of() {
       while [[ $plain == ../* ]]; do base=${base%/*} plain=${plain#../}; done
       [[ ! $base/$plain -ef $path ]] || path=$base/$plain   # as `folder` writes it, and so what the command makes is known by
     fi
-    [[ -d $path ]] || continue
-    if (( ! clones )); then   # a clone can stand where the files here still show something else
+    [[ ! -f $path || $path != */.git ]] || path=${path%/*}   # a worktree's
+    [[ -d $path ]] && ! is_made "$path" || continue
+    if ! in_a_clone "$path"; then   # there the files still show what was there before
       [[ " ${moved_to[*]} " =~ \ (main|master|dev)\  ]] || ! on_own_branch "$path" || continue
       # A plain folder is in the repo around it, like the ones next to it, so git is asked about that one once.
       while [[ $path == */* && $path != */.. && ! -L $path && ! -e $path/.git && ! -e $path/HEAD ]]; do path=${path%/*}; done

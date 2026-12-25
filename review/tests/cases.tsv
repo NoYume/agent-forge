@@ -1425,15 +1425,19 @@ allow	feature	for i in 1 2; do :; done; for d in ../odd/*; do ls "$d"; done; git
 allow	feature	for d in ../pinned/p*; do git -C "$d" status; done; git commit -m x
 allow	fresh	for d in data/*/; do echo "$d"; done; git add . && git commit -m init
 allow	feature	git checkout -b feature/y && for d in ../300/r*; do git -C "$d" status; done; git commit -m x
+allow	mono	git clone https://github.com/o/r ../r && for d in p*/; do ls "$d"; done; git commit -m x
 allow	mono	git checkout -b feature/y && for d in p*/; do (cd "$d" && ls); done; git commit -m x
 # The branch of a worktree, of a folder that a link leads to, and of one that the command changed before.
 deny	feature	for d in ../trees/*; do git -C "$d" commit -am x; done
 allow	feature	for d in ../trees/a*; do git -C "$d" commit -am x; done
 deny	feature	for d in ../pinned/*; do git -C "$d" commit -am x; done
+deny	feature	for f in ../trees/*/.git; do git -C "${f%/.git}" commit -am x; done
+allow	feature	for f in ../trees/a*/.git; do git -C "${f%/.git}" commit -am x; done
+deny	feature	git init ../1000/z/a && for d in ../1000/z/[ab]/; do git -C "$d" commit -am x; done
 deny	feature	for d in ../links/*; do git -C "$d" commit -am x; done
 deny	feature	git -C ../300/r110 checkout main; for d in ../300/r*; do git -C "$d" commit -am x; done
 deny	feature	git -C ../300/z checkout other && for d in ../300/*; do git -C "$d" status; done; for d in ../300/*; do git -C "$d" commit -am x; done
-deny	feature	for d in ../1000/z/*; do git -C "$d" commit -am x; done
+deny	feature	for d in ../1000/z/s*; do git -C "$d" commit -am x; done
 deny	feature	for op in status 'commit -am x'; do for d in ../main*; do git -C "$d" $op; done; rm -rf ../main; git init ../main; done
 deny	feature	rm -rf ../300/r200 && git clone https://github.com/o/r ../300/r200; for d in ../300/r2*; do git -C "$d" commit -am x; done
 # A word with more than 20 variables isn't filled in, so the guard can't tell this folder and judges the one before it.

@@ -53,7 +53,8 @@ g -C "$tmp/tree" worktree add -q -b main "$tmp/trees/z"
 echo 'gitdir: ../../tree/.git/worktrees/z' >"$tmp/trees/z/.git"
 ln -s ../1000/z/in "$tmp/links/in"
 g -C "$tmp/300/z" branch other
-mkdir "$tmp/1000/z/file"; echo 'ref: refs/heads/feature/x' >"$tmp/1000/z/file/HEAD"; echo 'ref: refs/heads/feature/x' >"$tmp/1000/z/in/HEAD"   # these make no repo
+mkdir -p "$tmp/1000/z/a" "$tmp/1000/z/b" "$tmp/1000/z/s1/objects" "$tmp/1000/z/s2/objects"
+for each in in s1 s2; do echo 'ref: refs/heads/feature/x' >"$tmp/1000/z/$each/HEAD"; done   # these make no repo
 g -C "$tmp/main" branch other
 g -C "$tmp/main" branch docs/readme
 printf '%s  push-main\n' "$tmp/override" "$tmp/override two" > "$tmp/overrides"
