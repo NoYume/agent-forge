@@ -17,6 +17,7 @@
 # commit with a finished report gets no other. The same job run again adds the comment that is missing.
 # Then the comment is posted, and the app's older reports on the PR are folded away. A report on a commit
 # that is not the PR's head, whether the PR is open or not, is posted folded and folds no other.
+# The check's title, which the PR's list of checks shows, also counts the failures of earlier reports.
 #
 # Exit: 0 the report is posted, or one is there already. 2 anything else: nothing was posted, or the
 # check stands and the comment is missing or an older one isn't folded.
@@ -206,11 +207,11 @@ read -r contradicted look <<<"$earlier"
 if [[ -z $finished ]]; then
   if [[ -z $cause ]]; then
     jq -c .counts "$tmp/results.json" >"$tmp/counts.json"
-    title=$(rules line "$tmp/counts.json")
+    title=$(rules line "$tmp/counts.json" --earlier "$contradicted" "$look")
     status='done'
   else
     echo '{"claims": 0, "confirmed": 0, "contradicted": 0, "unchecked": 0, "edge_held": 0, "edge_look": 0, "edge_unchecked": 0}' >"$tmp/counts.json"
-    title='Not verified'
+    title="Not verified$(rules earlier "$contradicted" "$look")"
     status=failed
   fi
   jq -cnj --argjson pr "$pr" --arg old "$old" --arg new "$new" --arg plan "$plan_sha" --arg results "$results_sha" --arg status "$status" \
