@@ -76,7 +76,7 @@ Each repo defines its own pipeline in `.github/workflows/`. In the user's repos,
 | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Python with uv                    | `uv sync --locked`, `uv run ruff check`, `uv run ruff format --check`, `uv run pytest`                                                                          |
 | Bun website (Astro on Cloudflare) | `bun install --frozen-lockfile`, `bun run check`, `bun run test`, Playwright e2e on Chromium and WebKit, then `bunx lhci autorun` for phone performance budgets |
-| agent-forge (shell and JSON)      | `bash -n` on every script, `shellcheck -S error`, `jq empty settings/claude.json vendor/lock.json`, the ten test runners in `review/tests/` (`run.sh`, `run-gate.sh`, `run-gate-flow.sh`, `run-automerge.sh`, `run-setup.sh`, `run-signoff.sh`, `run-review.sh`, `run-review-flow.sh`, `run-tally.sh`, `run-replay.sh`), a diff of the repo's own workflows and `.github/agent-gate/` against the templates, and `actionlint` and `zizmor` on `.github/workflows/` |
+| agent-forge (shell and JSON)      | `bash -n` on every script, `shellcheck -S error`, `jq empty settings/claude.json vendor/lock.json`, the ten test runners in `review/tests/` (`run.sh`, `run-gate.sh`, `run-gate-flow.sh`, `run-automerge.sh`, `run-setup.sh`, `run-signoff.sh`, `run-review.sh`, `run-review-flow.sh`, `run-tally.sh`, `run-replay.sh`), a diff of the repo's own workflows and `.github/agent-gate/` against the templates, `actionlint` on `.github/workflows/`, and `zizmor` on that folder and `.github/dependabot.yml` |
 
 
 What to do about CI:
@@ -386,6 +386,18 @@ The gate then checks each later run against the record:
 - While the PR carries `needs-review`, targets the default branch, or auto-merge is paused, any content change drops the sign-off.
 
 When the gate drops a sign-off, it removes `approved`, says why in its comment, and the user signs off again.
+
+#### Dependabot's PRs in agent-forge
+
+agent-forge's workflows name each action by its commit, so a new release doesn't reach them by itself. Once a month Dependabot opens one PR into `dev` that moves all actions to newer releases, in the workflows and in their templates. It leaves out releases younger than seven days. Its settings are in `.github/dependabot.yml`, which GitHub reads from `main`. The user's other repos get the new commits through `agent-repo-setup --update`.
+
+Dependabot writes no proof, so the gate blocks its PR until an agent has checked the update:
+
+1. For each action, read the release notes and the code that changed between the two commits. Look for anything new that it can read, send or run.
+2. Add `## Verification`, with a `Level:` line, and `## How to undo` to the PR's text. The gate then runs again.
+3. The user signs off, because the workflows are protected. The gate asks for it even when the review is red, since nobody answers findings on a bot's PR.
+
+To take an update back, open a PR that puts the older commit and version in the workflows and the templates. The tests refuse an older version, so the PR also names the action and that version in `going_back` in `review/tests/run-gate-flow.sh`, for example `actions/checkout@7.0.1`. Dependabot's next PR fails until the entry is taken out. Do that only when the newer release is safe to use.
 
 #### Repo variables
 
