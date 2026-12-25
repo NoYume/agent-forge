@@ -1100,8 +1100,9 @@ check_not "workflow: no job-level if, so the job is never skipped" grep -qE '^  
 # comment at the end of a value line stays in the line. The text is compared with the literals below, in
 # three groups, so a line added, removed, changed or moved anywhere in the file fails one of them: a key
 # in any spelling, a continuation line, an anchor or merge key, another step, a changed value. The checks
-# after this block say why a line matters. This pin catches whatever they do not name.
-wf_text >"$tmp/wf-text"
+# after this block say why a line matters. This pin catches whatever they do not name. An action's
+# commit may change: Dependabot moves it, and the owner signs that PR off.
+wf_text | sed -E 's/@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$/@COMMIT/' >"$tmp/wf-text"
 # Group 1, the top: the trigger and its event types (the gate reruns when a label or the PR body changes),
 # no permission for the workflow as a whole, and one concurrency group per PR that never cancels a started run.
 cat >"$tmp/pin-top" <<'PIN_TOP'
@@ -1132,12 +1133,12 @@ PIN_HEAD
 # Group 3, the gate steps: the checkout, the step that gets the app's token, the values the event hands
 # to prepare and finish, the conditions, the classifier and the run lines.
 cat >"$tmp/pin-gate" <<'PIN_GATE'
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@COMMIT
         with:
           sparse-checkout: .github/agent-gate
           persist-credentials: false
       - id: app
-        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        uses: actions/create-github-app-token@COMMIT
         with:
           client-id: ${{ vars.AGENT_APP_CLIENT_ID }}
           private-key: ${{ secrets.AGENT_APP_KEY }}
@@ -1171,7 +1172,7 @@ cat >"$tmp/pin-gate" <<'PIN_GATE'
         if: steps.prepare.outputs.classify == 'true'
         continue-on-error: true
         timeout-minutes: 5
-        uses: anthropics/claude-code-action/base-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
+        uses: anthropics/claude-code-action/base-action@COMMIT
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           prompt_file: ${{ runner.temp }}/agent-gate/prompt.txt
@@ -1233,7 +1234,7 @@ check "workflow text: the three groups together are the workflow's whole text" c
 # step after the gate reruns the review. A condition on a gate step could skip the gate and leave the job
 # green, so the steps' conditions are pinned exactly, in order. An if key counts in any spelling: after "- ", in quotes, with a
 # space before the colon. A folded or literal block fails on its own.
-check "workflow: the first step is the checkout" test "$(grep -m 1 '^      - ' "$tmp/gate-steps")" = '      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1'
+check "workflow: the first step is the checkout" bash -c '[[ $(grep -m 1 "^      - " "$1") == "      - uses: actions/checkout@"* ]]' _ "$tmp/gate-steps"
 check_not "workflow: no gate step runs after a failed step except finish" grep -qE 'always\(\)|failure\(\)' "$tmp/gate-steps"
 grep -E "^ *(- +)?[\"']?if[\"']? *:" "$tmp/gate-steps" >"$tmp/ifs" || true
 check "workflow: the gate steps' conditions are exactly the expected ones" cmp -s "$tmp/ifs" "$tmp/ifs-want"
@@ -1287,13 +1288,14 @@ check "workflow: the job runs on ubuntu-latest" grep -qxF '    runs-on: ubuntu-l
 check "workflow: one runs-on line" test "$(grep -c '^ *runs-on:' "$wf")" -eq 1
 check "workflow: the gate steps are there" test -s "$tmp/gate-steps"
 # A tag can be moved to other code. Every template names the checkout action by commit, with the version beside it.
-check "workflow: the checkout is the version the owner chose" grep -qxF '      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1' "$tmp/gate-steps"
 check "workflows: every template uses the checkout action" bash -c 'for f in "$1"/*.yml; do grep -q "uses: actions/checkout@" "$f" || exit 1; done' _ "$GATE/../workflows"
 check_not "workflows: no template names the checkout action by tag" bash -c 'cat "$1"/*.yml | grep "uses: actions/checkout@" | grep -qvE "^      - uses: actions/checkout@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$"' _ "$GATE/../workflows"
 # The same holds for every other action a template uses, the review action included.
 check_not "workflows: no template names any action by tag" bash -c 'cat "$1"/*.yml | grep -E "^[[:space:]]*(- )?uses:" | grep -qvE "uses: [^@ ]+@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$"' _ "$GATE/../workflows"
+# An update that reaches only some of the workflows leaves an old version running in the others.
+check "workflows: an action has the same commit in every template" bash -c '
+  [[ -z $(cat "$1"/*.yml | grep -oE "uses: [^@ ]+@[0-9a-f]{40}" | sort -u | cut -d@ -f1 | uniq -d) ]]' _ "$GATE/../workflows"
 check "workflow: the classifier is the base action, pinned to a 40 character commit" grep -Eq '^        uses: anthropics/claude-code-action/base-action@[0-9a-f]{40}( #.*)?$' "$tmp/step-classify"
-check "workflow: the pin is the one the owner chose" grep -qxF '        uses: anthropics/claude-code-action/base-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298' "$tmp/step-classify"
 check "workflow: the classifier step can't fail the job" grep -qx '        continue-on-error: true' "$tmp/step-classify"
 check "workflow: the classifier step has a timeout" grep -Eq '^        timeout-minutes: [1-9][0-9]*$' "$tmp/step-classify"
 check "workflow: the classifier step runs only when prepare asked for it" grep -qxF "        if: steps.prepare.outputs.classify == 'true'" "$tmp/step-classify"
@@ -1951,12 +1953,11 @@ dcheck "workflow: the workflow has no workflow-level permission" test "$(grep -c
 dcheck "workflow: the job's own token may read the contents and nothing else" test \
   "$(dwf_text | awk '/^    permissions:$/ {p = 1; next} p && /^      [^ ]/ {print; next} {p = 0}' | paste -sd'|' -)" = '      contents: read'
 dcheck_not "workflow: the checkout has no ref" grep -qE '^[[:space:]]*ref:' "$wf"
-dcheck "workflow: the checkout is the pinned one" grep -qxF '      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1' "$wf"
 dcheck "workflow: the checkout takes the gate's folder and keeps no credentials" bash -c '
   grep -qxF "          sparse-checkout: .github/agent-gate" "$1" && grep -qxF "          persist-credentials: false" "$1"' _ "$wf"
 dcheck "workflow: the job names the agent-verdict environment" test "$(grep -cxF '    environment: agent-verdict' "$wf")" -eq 1
 dcheck "workflow: a PR from a fork gets no digest" grep -qxF '    if: github.event.pull_request.head.repo.full_name == github.repository' "$wf"
-dcheck "workflow: the app step is the pinned token action" grep -qxF '        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0' "$tmp/dstep-app"
+dcheck "workflow: the app step is the token action" grep -qE '^        uses: actions/create-github-app-token@' "$tmp/dstep-app"
 dcheck "workflow: the app step asks for checks read, pull-requests write, issues write and contents read" test \
   "$(grep -E '^          permission-' "$tmp/dstep-app" | sed 's/^ *//' | paste -sd, -)" = 'permission-checks: read,permission-pull-requests: write,permission-issues: write,permission-contents: read'
 dcheck "workflow: the app step takes the client id and the key" bash -c '
@@ -1975,7 +1976,7 @@ for s in prepare post; do
     dcheck "workflow: $s has $v" grep -qxF "          $v" "$tmp/dstep-$s"
   done
 done
-dcheck "workflow: the summary step is the pinned base action" grep -qxF '        uses: anthropics/claude-code-action/base-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298' "$tmp/dstep-summary"
+dcheck "workflow: the summary step is the base action" grep -qE '^        uses: anthropics/claude-code-action/base-action@' "$tmp/dstep-summary"
 dcheck "workflow: the summary step can't fail the job" grep -qxF '        continue-on-error: true' "$tmp/dstep-summary"
 dcheck "workflow: the summary step stops after 5 minutes" grep -qxF '        timeout-minutes: 5' "$tmp/dstep-summary"
 dcheck "workflow: the job's timeout leaves at least 10 minutes beside the summary step's" bash -c '

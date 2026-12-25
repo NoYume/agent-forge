@@ -55,7 +55,7 @@ step_of "$tmp/job-read" shape >"$tmp/step-shape"; step_of "$tmp/job-read" result
 
 # The whole text is pinned, so a line added, removed, changed or moved anywhere in the file fails: a
 # key in any spelling, another step, another trigger, a changed value. The checks after the pin say why
-# a line matters.
+# a line matters. An action's commit may change: Dependabot moves it, and the owner signs that PR off.
 cat >"$tmp/pin" <<'PIN'
 name: Review
 on:
@@ -85,12 +85,12 @@ jobs:
       slug: ${{ steps.start.outputs.slug }}
       attempt: ${{ github.run_attempt }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@COMMIT
         with:
           sparse-checkout: .github/agent-gate
           persist-credentials: false
       - id: app
-        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        uses: actions/create-github-app-token@COMMIT
         with:
           client-id: ${{ vars.AGENT_APP_CLIENT_ID }}
           private-key: ${{ secrets.AGENT_APP_KEY }}
@@ -122,7 +122,7 @@ jobs:
       contents: read
       pull-requests: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@COMMIT
         with:
           persist-credentials: false
       - name: Name the default branch
@@ -173,7 +173,7 @@ jobs:
         run: .github/agent-gate/review-read result "${REVIEW_OUTCOME:-skipped}" "${SHAPE_OUTCOME:-skipped}"
       - name: Keep the result
         if: ${{ !cancelled() && steps.result.outcome == 'success' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@COMMIT
         with:
           name: review-result-${{ github.run_attempt }}
           path: ${{ runner.temp }}/review/result.json
@@ -191,12 +191,12 @@ jobs:
       contents: write
       pull-requests: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@COMMIT
         with:
           sparse-checkout: .github/agent-gate
           persist-credentials: false
       - id: app
-        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        uses: actions/create-github-app-token@COMMIT
         with:
           client-id: ${{ vars.AGENT_APP_CLIENT_ID }}
           private-key: ${{ secrets.AGENT_APP_KEY }}
@@ -207,7 +207,7 @@ jobs:
       - name: Fetch the result
         if: needs.read.result == 'success' || needs.read.result == 'failure'
         continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        uses: actions/download-artifact@COMMIT
         with:
           name: review-result-${{ github.run_attempt }}
           path: ${{ runner.temp }}/review-result
@@ -229,7 +229,8 @@ jobs:
           AGENT_AUTOMERGE: ${{ vars.AGENT_AUTOMERGE }}
         run: .github/agent-gate/review-run finish "$REPO" "$PR"
 PIN
-check "workflow: it is the pinned text" diff "$tmp/pin" "$tmp/wf-text"
+sed -E 's/@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$/@COMMIT/' "$tmp/wf-text" >"$tmp/wf-any-commit"
+check "workflow: it is the pinned text" diff "$tmp/pin" "$tmp/wf-any-commit"
 # CI compares the two files as well. Here the comparison runs with every other check of the workflow.
 check "workflow: the copy in .github is the template" cmp "$here/../templates/agent-repo/.github/workflows/review.yml" "$here/../../.github/workflows/review.yml"
 check "workflow: there are three jobs, in order" test "$(awk '/^jobs:/ {j = 1; next} j && /^  [^ #]/' "$wf" 2>/dev/null | paste -sd, -)" = '  start:,  read:,  review:'
