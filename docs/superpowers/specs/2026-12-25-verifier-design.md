@@ -85,7 +85,7 @@ A commit with a finished report never gets another, however the workflow is star
 
 **Files between the jobs.** The jobs hand each other files through the run's artifact store. I assume that code which broke out of its container could replace any file there. So the plan job also passes on the plan's fingerprint, a SHA-256 hash, as a job output, which a later job can't change. The run, judge and report jobs compare the plan with it. The judge job passes on the fingerprints of its answers and of the record it read, and the report job compares those. When one differs, the PR is reported as not verified.
 
-**What the models can reach.** The first plan call and the judge have no tools. The second plan call can read and search the two copies of the code and the diff. It can't run a command, reach the network or read anything else on the machine. The plan and judge jobs check everything a model wrote before they upload it, for the model token itself and for anything shaped like a credential, as the review does. When the check finds one, none of that model's text is uploaded. Neither job prints a model's text to its log.
+**What the models can reach.** The first plan call and the judge have no tools. The second plan call can read and search the two copies of the code and the diff. It can't run a command, reach the network or read anything else on the machine. The plan and judge jobs check everything a model wrote before they upload it, for the model token itself and for anything shaped like a credential, as the review does. When the check finds one, none of that model's text is uploaded. Neither job prints a model's text to its log. The PR's code writes the outputs, so a hit there costs only that output: the report leaves it out, says so, and keeps every result. Otherwise a PR could get rid of its failures by printing something shaped like a key.
 
 **The old code** is the commit where the PR's branch left its base branch, and **the new code** is the PR's head. The diff is taken between the same two. A PR that is behind `dev` is judged on its own change, and CI already tests it merged into `dev`.
 
@@ -229,7 +229,7 @@ All three PRs touch protected files and wait for his sign-off.
 - **The old commit:** a test for an open PR behind `dev`, a merged PR whose head is part of `dev`, and a release PR, which the automatic start skips.
 - **The sign-off:** a test for each line in its table, for a check of the same name from another app, for a record that names another PR or commit, and for counts that aren't numbers. In each of them the sign-off itself still works.
 - **Text:** a description, a probe or an output that carries markup or a credential never reaches the comment as it is. An output with instructions for the judge can't raise a result or hide a failure. The model token in a claim, a probe or a judge's reason is in no uploaded file and no log.
-- **To try first, because the docs leave it open:** whether a review that the gate reran starts the verifier. GitHub's general rule suggests it doesn't, and then an agent starts it by hand. Also whether the lint tools accept the setting that keeps a job away from the shared cache, and whether the app may fold away its own comment.
+- **To try first, because the docs leave it open:** whether a review that the gate reran starts the verifier. GitHub's general rule suggests it doesn't, and then an agent starts it by hand.
 
 ## What the research supports
 
