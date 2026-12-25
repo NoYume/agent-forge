@@ -1,6 +1,6 @@
 # Research
 
-Notes behind the design of this setup, gathered by research agents and saved as they returned them. The first nine date from 2026-12-15. The last seven date from 2026-12-18 and check the design of the reviewer, its eval and trusted checks (`docs/superpowers/specs/2026-12-18-reviewer-trust-design.md`). One dates from 2026-12-19. Five date from 2026-12-20 and check the review workflow's plan (`docs/superpowers/plans/2026-12-20-review-workflow.md`). `sources/links.md` lists every link they cite.
+Notes behind the design of this setup, gathered by research agents and saved as they returned them. The first nine date from 2026-12-15. The last seven date from 2026-12-18 and check the design of the reviewer, its eval and trusted checks (`docs/superpowers/specs/2026-12-18-reviewer-trust-design.md`). One dates from 2026-12-19. Five date from 2026-12-20 and check the review workflow's plan (`docs/superpowers/plans/2026-12-20-review-workflow.md`). Two date from 2026-12-25, for the design of the verifier. `sources/links.md` lists every link they cite.
 
 | Note | Covers |
 | --- | --- |
@@ -26,6 +26,8 @@ Notes behind the design of this setup, gathered by research agents and saved as 
 | `notes/review-workflow-replies-and-reruns.md` | What shipped reviewers do with a reply, a sign-off, an unanswered finding, bot PRs and a run in progress |
 | `notes/review-workflow-company-practice.md` | 39 company write-ups read for nine points: stages around the model, failure, re-review, volume, override, rule files, bot PRs, rollout and results |
 | `notes/x-posts-review-workflow-2026-12-20.md` | X posts since June 2026 from Tan, Cherny, Thariq, Steinberger and Lopopolo, ClawSweeper's files and pstack as installed |
+| `notes/verifier-practice.md` | Who runs a verifier that is separate from the author, whether it blocks a merge, what has been measured, and what fits a repo of scripts, config and prompts |
+| `notes/verifier-isolation.md` | How to run a PR's code in CI without giving it a credential, what GitHub's and Claude Code's docs allow, published attacks, and how to trust the recorded result |
 
 ## How far to trust them
 
@@ -39,4 +41,5 @@ Notes behind the design of this setup, gathered by research agents and saved as 
 - X keyword search was broken on 2026-12-18, so `notes/x-posts-review-practice-retry.md` rests on each person's latest 40 posts. Most of the earlier six months stay unread for Thariq, Steinberger and Tan.
 - The four `review-workflow-*` notes of 2026-12-20 read their sources raw, with `curl` or `gh api`, and say so per item. GitHub's docs disagree with themselves on Dependabot runs, and document nothing about what a rerun or a cancelled run shows in the merge box. The plan's first task tests those.
 - On 2026-12-20 the X reading tool failed with a sign-in error on every call. `notes/x-posts-review-workflow-2026-12-20.md` read timelines through a mirror and confirmed each post through X's embed endpoint, which cuts a long post at about 280 characters. Keyword search ran for no one, and Steinberger's replies and Tan's replies from June to September stay unread.
+- The two `verifier-*` notes of 2026-12-25 are the background for project 3, the verifier. None of the setups they describe was run. `notes/verifier-practice.md` corrects two earlier notes: CodeRabbit and Factory now run a PR's code too, and Factory and Ramp have published how they check changes.
 - Each note ends with its own list of what it could not confirm.
