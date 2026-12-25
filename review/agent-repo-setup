@@ -836,9 +836,10 @@ if on_branch "$def" && on_branch dev; then
     fi
     if (( dry )); then say "  would run: gh api -X $method $path (ruleset '$name')"; continue; fi
     # No --silent: gh's own line holds only GitHub's message, and the reasons are in the body's errors.
-    if ! err=$(gh api -X "$method" "$path" --input - <<<"$body" 2>&1); then
-      why=$(grep '^{' <<<"$err" | jq -rs '.[0].errors // [] | map(if type == "object" then .message // tojson else tostring end) | join("; ")' 2>/dev/null)
-      err=$(grep -v '^{' <<<"$err")
+    # The body goes to a file of its own, because gh prints its line right behind it, with no line break.
+    answer=$(mktemp)
+    if ! err=$(gh api -X "$method" "$path" --input - <<<"$body" 2>&1 >"$answer"); then
+      why=$(jq -r '.errors // [] | map(if type == "object" then .message // tojson else tostring end) | join("; ")' "$answer" 2>/dev/null)
       say "GitHub refused ruleset '$name': $err${why:+: $why}"
       [[ $err == *Upgrade* || $err == *403* ]] && say "Private repos need GitHub Pro for rulesets. The local hook still blocks pushes to main and dev, but GitHub enforces no checks here."
       # GitHub takes an app as a check source only in a repo the app is installed on.
@@ -850,6 +851,7 @@ if on_branch "$def" && on_branch dev; then
         app_refused=1
       else waiting+=("ruleset '$name' (see the error above)"); fi
     fi
+    rm -f "$answer"
   done
   for branch in "${ci_branches[@]}"; do
     names=$(ci_jobs required "$branch" | sort | joined)
