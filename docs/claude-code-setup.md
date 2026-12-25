@@ -131,7 +131,7 @@ Report each PR as a link plus its state: merged, waiting on checks or the review
 
 Every PR into `dev` is reviewed by Claude Code's built-in `/code-review`. The result is a check named `review verdict`, which the `code-review-penguin` app writes. It is green only when a usable review of the PR's head exists with no Important finding open, or the user signed the PR off. The "agent-pr: dev" ruleset requires it from the app.
 
-`review.yml` runs through `pull_request_target`, like the gate. GitHub takes the workflow and its scripts (`.github/agent-gate/review-*`) from the default branch, so a PR can't edit its own review, and a change to them takes effect once `dev` is merged into `main`. A run starts when a PR into `dev` is opened, pushed to, reopened or marked ready. One run at a time works on a PR, and a second one waits for the first.
+`review.yml` runs through `pull_request_target`, like the gate. GitHub takes the workflow and its scripts (in `.github/agent-gate/`) from the default branch, so a PR can't edit its own review, and a change to them takes effect once `dev` is merged into `main`. A run starts when a PR into `dev` is opened, pushed to, reopened or marked ready. One run at a time works on a PR, and a second one waits for the first.
 
 #### The three jobs
 
