@@ -746,7 +746,7 @@ cut_braces() { # the innermost braces first
 # that names nothing is also itself. Without words that can be read here the loop has one turn, with a `$`: a value that
 # only a run would tell.
 start_loop() {
-  local word given=() name=${1:-} all=()
+  local word given=() name=${1:-} all=() last='' missing=0
   [[ ${2:-} != in ]] || all=("${@:3}")
   if (( ${#all[@]} )); then
     set --   # with thousands of arguments here, each call below takes bash 3.2 a millisecond
@@ -761,7 +761,8 @@ start_loop() {
   loop_at+=("$at") loop_name+=("$name") loop_next+=("${#values[@]}") loop_from+=("${#turns[@]}")
   for word in "${given[@]}"; do
     if [[ $word == *[*?[]* && ! $word =~ $blank ]]; then
-      name_of "$here" "$word" || values+=("$word")   # one that names nothing stays as it is
+      [[ $word == "$last" ]] || { name_of "$here" "$word"; missing=$? last=$word; }
+      (( ! missing )) || values+=("$word")   # one that names nothing stays as it is
       word=${named:-\$}
     fi
     values+=("$word")
@@ -778,8 +779,9 @@ next_turn() { # the next value for the variable of the innermost loop. Returns 1
   [[ ! ${loop_name[top]} =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || { printf -v "set_${loop_name[top]}" %s "$value"; turns+=("set_${loop_name[top]}=$value"); }
 }
 
-# Is the folder $1 a repo, a worktree or a `.git` on a branch where Claude may commit? Reads that from its files, because
-# asking git takes a hundred times as long and a pattern can name hundreds of folders. Anything else is left to `look`.
+# Is the folder $1 a repo, a worktree or a `.git` on a branch where Claude may commit, or on none? Reads that from its
+# files, because asking git takes a hundred times as long and a pattern can name hundreds of folders. Anything else is
+# left to `look`.
 on_own_branch() {
   local at=$1/.git line=''
   [[ -e $at ]] || at=$1
@@ -787,31 +789,37 @@ on_own_branch() {
     { read -r line <"$at"; } 2>/dev/null
     at=${line#gitdir: }; [[ $at == /* ]] || at=$1/$at
   fi
-  [[ -d $at/objects || -f $at/commondir ]] || return   # git takes nothing else for a repo
+  [[ ( -d $at/objects || -f $at/commondir ) && ! -L $at/HEAD ]] || return   # else it is no repo, or its HEAD is a link to a branch
   { read -r line <"$at/HEAD"; } 2>/dev/null
-  [[ $line == 'ref: refs/heads/'* && ! ${line#ref: refs/heads/} =~ ^(main|master|dev|\.invalid)$ ]]   # git writes .invalid when the branch is kept elsewhere
+  # git writes .invalid when it keeps the branch elsewhere.
+  [[ $line =~ ^[0-9a-f]{40,}$ || ( $line == 'ref: refs/heads/'* && ! ${line#ref: refs/heads/} =~ ^(main|master|dev|\.invalid)$ ) ]]
 }
 # Puts in `named` what the pattern $2 names from the folder $1: a folder where Claude may not commit if there is one, else
 # a new repo on a protected branch, and else the only name. It is empty when there are more, or when the pattern goes too
 # deep to look it up. Returns 1 when there is none.
-named_by='' names_none=0   # the last pattern looked up, for one that comes again in the same place, and what that returned
 name_of() {
-  local each path hits=() deep='[]*?[].*/.*[]*?[].*/.*[]*?[]' key="$1"$'\001'"$2"$'\001'"$chain ${#moved_trees[@]} $clones ${#cloned[@]}"
+  local each path base plain hits=() deep='[]*?[].*/.*[]*?[].*/.*[]*?[]'
   local filled reached looked='' spot absent tree on_disk protected branch previous not_counted   # what `look` sets
-  [[ $key != "$named_by" ]] || return "$names_none"
-  named='' named_by=$key names_none=0
+  local last='' again=0   # what is asked here doesn't count as asked by a loop
+  named=''
   [[ $1 != \?* && $2 != *[\$\`]* && ! $2 =~ $deep ]] || return 0
   while IFS= read -r each; do hits+=("$each"); done < <(cd "$1" 2>/dev/null && compgen -G "${2/#\~\//$HOME/}" | LC_ALL=C sort)
-  (( ${#hits[@]} )) || { names_none=1; return 1; }
+  (( ${#hits[@]} )) || return
   for each in "${hits[@]}"; do
-    path=${each%/}; [[ $each == /* ]] || path=$1/$path
+    path=${each%/}
+    if [[ $each != /* ]]; then
+      base=$1 plain=$path path=$1/$path
+      while [[ $plain == ../* ]]; do base=${base%/*} plain=${plain#../}; done
+      [[ ! $base/$plain -ef $path ]] || path=$base/$plain   # as `folder` writes it, and so what the command makes is known by
+    fi
     [[ -d $path ]] || continue
     if (( ! clones )); then   # a clone can stand where the files here still show something else
       [[ " ${moved_to[*]} " =~ \ (main|master|dev)\  ]] || ! on_own_branch "$path" || continue
-      # A plain folder is in the repo around it, like the ones next to it: `look` asks git about that one once.
+      # A plain folder is in the repo around it, like the ones next to it, so git is asked about that one once.
       while [[ $path == */* && $path != */.. && ! -L $path && ! -e $path/.git && ! -e $path/HEAD ]]; do path=${path%/*}; done
     fi
-    look "${path:-/}"
+    [[ ${path:-/} != "$last" ]] || continue
+    last=${path:-/}; look "$last"
     ! off_limits || { named=$each; return; }
     [[ -n $named || ! $branch =~ ^($protected)$ ]] || named=$each   # a new repo, where a push is refused
   done
