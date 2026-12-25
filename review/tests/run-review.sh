@@ -2050,6 +2050,19 @@ env PATH="$c/bin:$here/review-cases/bin:$PATH" STUB_DIR="$c" GH_TOKEN=$app_token
 arc "a refused list that can't be taken out is an error" "$c" 2
 aok "and says so" grep -qx "review-apply: can't refuse the list" "$c/err"
 aok "and posts nothing" nothing_posted "$c"
+# A jq that fails on a yes-or-no question is not a "no". The stand-in fails that one filter with jq's status
+# for a runtime error. The run would pass without it.
+for asked in ".labels.add | length > 0=can't read the labels to add" '.post.summary | type == "string"=can'"'"'t read the summary to post'; do
+  filter=${asked%=can*} said=can${asked##*=can}
+  c=$(acase '{"name": "x", "kind": "outcome"}'); mkdir "$c/bin"
+  printf '#!/bin/sh\nfor a; do [ "$a" != %s ] || exit 5; done\nexec %s "$@"\n' "'$filter'" "$(command -v jq)" > "$c/bin/jq"; chmod 755 "$c/bin/jq"
+  rc=0
+  env PATH="$c/bin:$here/review-cases/bin:$PATH" STUB_DIR="$c" GH_TOKEN=$app_token REVIEW_THREAD_TOKEN=$thread_token REVIEW_TOKEN_CHECK=$model_token GATE_APP_SLUG=$bot \
+    "$rapply" o/r 7 "$c/facts.json" "$c/result.json" > "$c/out" 2>"$c/err" || rc=$?
+  arc "$said: an error" "$c" 2
+  aok "$said: said" grep -qx "review-apply: $said" "$c/err"
+  aok "$said: the verdict does not pass" jq -e '.conclusion == "failure"' <(check_of "$c")
+done
 
 # --- checks write neutral: a check that neither passes nor fails.
 checks=$gatedir/checks
