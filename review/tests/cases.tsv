@@ -1658,3 +1658,17 @@ allow	feature	echo 'git push origin $A' >> notes.md; git commit -m "$X"
 # Harmless, and refused: the second reading takes a `$` in single quotes or after a backslash for one like any other.
 deny	feature	W=main; ssh host 'W=x; git push origin $W'
 deny	feature	bash <<'EOF'{nl}B=main{nl}git push origin \$B{nl}EOF
+# gh's second names: `new` for `create`, `remove` for `delete`, `rs` for `ruleset`.
+deny	feature	gh pr new --title x --label approved
+deny	feature	gh issue new -t x -l approved
+deny	feature	gh variable remove AGENT_AUTOMERGE
+deny	feature	gh variable remove "AGENT_GATE_MODEL" -R o/r
+deny	feature	gh secret remove AGENT_APP_KEY --env agent-verdict
+deny	feature	gh rs delete 1
+deny	feature	gh rs edit 1 -R o/r
+allow	feature	gh pr new --title x --label needs-review
+allow	feature	gh issue new -t "not approved yet" -b x
+allow	feature	gh variable remove OTHER_THING -R o/r
+allow	feature	gh secret remove OTHER_THING
+allow	feature	gh rs list
+allow	feature	gh rs view 1 -R o/r
