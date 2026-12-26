@@ -2741,7 +2741,11 @@ ttest_hanging() {
 
 ttest_deaf() {
   # A step that ignores TERM is killed. The wait for it follows VERIFY_RUN_SECONDS, and bash says nothing.
+  # On a busy machine the step can be gone before the script waits for it, and bash can then print its line at a
+  # later command. Here the step is always gone by then, because this copy's kill comes back a while later.
   tcase; tcopy
+  awk '{ print } /^set -Eeuo pipefail$/ { print "kill() { builtin kill \"$@\" || return; [[ $1 != -KILL ]] || for (( gone = SECONDS + 2; SECONDS < gone; )); do :; done; }" }' \
+    "$trial" > "$c/tree/review/verify-trial"
   printf '#!/usr/bin/env bash\ntrap "" TERM\n: > %q\nsleep 60\n' "$c/deaf" > "$c/tree/.github/verifier/verify-run"
   trial=$c/tree/review/verify-trial tstopped "a step that ignores TERM" TERM 143 '[[ -e $c/deaf ]]' VERIFY_RUN_SECONDS=2
   is "trial: a step that ignores TERM: the wait follows the time for a run" "" "$( (( took < 22 )) || echo "after $took s")"
