@@ -1493,6 +1493,8 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
       judge_merge "$@"; (( cautious )) || judge_merge "$1" "${whole[@]}" ;;
     push) look "$aim"; judge_push "${@:2}" ;;
     config) only_reads "${@:2}" || no_hooks_path "${@:2}" ;;
+    # git has no such command: the `)` of a `case` pattern cut a substitution short, and this is what it prints.
+    echo | printf) set -- "${@:2}"; no_hooks_path "${@#-c }" ;;
     checkout | switch) look "$aim"; judge_checkout "$joined" "$sure" "$@" ;;
     init) new_repo init "$aim" "${@:2}" ;;
     clone) clones=1; new_clone "$aim" "${@:2}" ;;

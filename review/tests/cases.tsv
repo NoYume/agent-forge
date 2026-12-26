@@ -2508,3 +2508,9 @@ deny	feature	git config $(true && echo CORE.HOOKSPATH /x)
 deny	feature	O="-C . -c CORE.HOOKSPATH=/x"; git $O commit -m x
 deny	feature	git $(true &&{nl}  echo -c Core.Hookspath=/x{nl}) push origin feature/x
 allow	feature	git -C $(dirname CORE.HOOKSPATH) status
+# The `)` of a `case` pattern ends the substitution for the reader, so what it prints stands behind it.
+deny	feature	git $(case x in x) echo -c core.hooksPath=/x;; esac) commit -m x
+deny	feature	git $(case x in x) printf %s "-c CORE.HOOKSPATH=/x";; esac) push origin feature/x
+deny	feature	git $(case /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f in *f) echo -c core.hooksPath=/x;; esac) commit -m x
+allow	feature	git $(case x in x) echo -c user.name=a;; esac) commit -m x
+allow	feature	git $(case x in x) echo -C .;; esac) commit -m "leave core.hooksPath alone"
