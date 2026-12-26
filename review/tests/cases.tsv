@@ -2918,3 +2918,6 @@ allow	feature	gh api repos/o/r/actions/runs --jq .total_count; for id in $(gh ap
 allow	feature	gh api "repos/$OWNER/$NAME/actions/runs" --jq .total_count; gh api -X DELETE "repos/$OWNER/$NAME/releases/$ID"
 deny	feature	gh api "repos/$REPO/actions/runs" --jq '.workflow_runs[].id' | while read -r id; do gh api -X DELETE "repos/$REPO/$KIND/$id"; done
 deny	feature	gh api "repos/$OWNER/my-repo/actions/runs" --jq .total_count; gh api -X DELETE "repos/$OWNER/my-repo/actions/$KIND/$ID"
+# Another program's --delete is no delete of a run, so the lines beside it needn't all be read.
+allow	feature	type=${title%%(*}; gh api "repos/$REPO/actions/runs?per_page=1"; git branch --delete tmp
+deny	feature	R="repos/$REPO"; gh api -iXDELETE "$R/actions/runs/$ID"
