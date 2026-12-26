@@ -2206,3 +2206,28 @@ allow	feature	curl -s -o T.json https://api.github.com/repos/o/r/environments/ag
 allow	feature	curl -sD headers.txt https://api.github.com/repos/o/r/environments
 allow	feature	curl -s https://api.github.com/repos/o/r/environments | cut -d, -f1
 allow	feature	curl -fsS https://api.github.com/repos/o/r/actions/runs -o out.json
+deny	feature	gh api -X PATCH "repos/$REPO" -f visibility=public
+deny	feature	gh api "repos/$REPO" -X PATCH -f visibility=public
+deny	feature	gh api repos/$REPO --method=PATCH
+deny	feature	gh api "repos/$REPO" --method PATCH
+deny	feature	gh api -Fhas_wiki=false "repos/$REPO"
+deny	feature	gh api "repos/$REPO" -Fhas_wiki=false
+deny	feature	gh api "repos/$REPO" --input body.json
+deny	feature	gh api --input "my body.json" "repos/$REPO"
+deny	feature	cd x && gh api -X PATCH "repos/$REPO"
+deny	feature	for r in o/a o/b; do gh api -X PATCH "repos/$r" -f has_wiki=false; done
+deny	feature	gh api -X PATCH "repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)" -f visibility=public
+deny	feature	gh api "repos/$(cat repo)" -X DELETE
+deny	feature	gh api -X "PATCH" "repos/${REPO}/" -f description="a; b"
+deny	feature	gh api "/repos/$REPO" -q .id -f name=x
+deny	feature	gh -X PATCH api "repos/$REPO"
+deny	feature	gh -fname=x api repos/$REPO
+deny	feature	bash -c "gh api repos/$REPO -f name=x"
+allow	feature	gh api "repos/$repo" --jq .visibility; [ -f x ] && echo y
+allow	feature	gh api "repos/$repo" --jq .visibility && gh api "repos/$repo/issues/5/comments" -f body=x
+allow	feature	gh api "repos/$repo" --jq .visibility; gh api graphql -f query='query { viewer { login } }'
+allow	feature	for R in o/a o/b; do gh api repos/$R --jq .visibility; done; for n in 4 5; do gh api graphql -f query='query($n:Int!){viewer{login}}' -F n=$n; done
+allow	feature	v=$(gh api "repos/$repo" --jq .visibility) | grep -f patterns
+allow	feature	gh api "repos/$repo" --jq .visibility | cut -f 1
+allow	feature	gh api "repos/$repo" -X GET --jq .visibility
+allow	feature	curl -s "https://api.github.com/repos/$REPO" && curl -d x=1 https://example.com/hook

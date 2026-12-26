@@ -178,10 +178,18 @@ if has "${gh}repo${gap}(edit|delete|rename|archive)|${gh}(ruleset|rs)${gap}(crea
   deny "Repo settings and rulesets are the user's. Give the user the command instead."
 fi
 # Without the slash, an operator behind the name is taken for part of it. `<` is left to a <placeholder>.
-# The owner and the name can come from one variable or a substitution.
-repo_url='repos/(\$(\([^)]*\)|[^(/[:space:]]+)|[^/[:space:]]+/[^/[:space:]]+)(/?([[:space:]\"'"'"']|$)|/[;&|)>])'
+repo_url='repos/[^/[:space:]]+/[^/[:space:]]+(/?([[:space:]\"'"'"']|$)|/[;&|)>])'
 settings="Repo settings, rulesets and branch protection are the user's. Give the user the command instead."
 if has "${gh}api" && has "$write_method" && has "rulesets|/protection|$repo_url"; then deny "$settings"; fi   # curl: judge_curl, below
+# The owner and the name can come from one variable or a substitution (`repos/$REPO`). A script that reads such a path
+# often writes elsewhere, so here the flag that writes has to stand in the same command of gh, before the path or behind it.
+var_path="[\"']?[^[:space:];&|\"']*repos/(\\\$\([^)]*\)|\\\$[^(/[:space:]\"';&|)>]+)/?"   # the path, with the quote before it
+writes="[[:space:]]+((-[[:alpha:]]*X|--method|--request)[[:space:]=\"']*([Pp][Oo][Ss][Tt]|[Pp][Uu][Tt]|[Pp][Aa][Tt][Cc][Hh]|[Dd][Ee][Ll][Ee][Tt][Ee])[\"']?|-i*[fF]|(--field|--raw-field|--input)[[:space:]=]+)"
+words="([[:space:]]+$part+)*"
+if has "${w}gh$words$writes$part*${words}[[:space:]]+$var_path([[:space:]\"';&|)>]|$)" ||
+   has "${w}gh${words}[[:space:]]+${var_path}[\"']?$words$writes"; then
+  deny "$settings"
+fi
 
 # agent-automerge: an agent may pause auto-merge, only the user resumes it. This denies running
 # `resume` (after the script's name and any flags, in one simple command), not naming the file.
