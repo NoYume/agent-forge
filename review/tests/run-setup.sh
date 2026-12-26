@@ -495,13 +495,26 @@ new_repo old
 git -C "$bare" branch -q -D dev
 git -C "$w" update-ref -d refs/remotes/origin/dev
 su --update; want_rc "no dev: update" 1
-check "no dev: tells you to run plain setup" grep -qF 'agent-repo-setup' "$c/out"
+check "no dev: tells you to run plain setup" grep -Fxq 'NoYume/stub has no dev branch yet. Run ~/agent-forge/review/agent-repo-setup first, then --update.' "$c/out"
 check "no dev: no write" test "$(writes)" -eq 0
 # The session hook prints one line: when setup is incomplete (no dev) that line alone, even with old gate files.
 su --session; want_rc "no dev: session" 0
 check "no dev: session prints one line" test "$(wc -l <"$c/out" | tr -d ' ')" -eq 1
 check "no dev: session says setup is incomplete" grep -q 'setup is incomplete' "$c/out"
 check "no dev: session leaves the gate files line out" bash -c '! grep -qi "gate files" "$1"' _ "$c/out"
+
+# A fetch that fails for another reason: git says why, and the missing branch gets no blame.
+new_repo old; mv "$c/remote" "$c/remote.gone"
+su --update; want_rc "origin gone: update" 1
+check "origin gone: update prints git's error" grep -q '^fatal: ' "$c/err"
+check "origin gone: update says that the fetch failed" grep -Fxq "Can't fetch origin/dev (see the error above)." "$c/out"
+check_not "origin gone: update doesn't guess that dev is missing" grep -qF 'no dev branch' "$c/out"
+new_repo old
+git -C "$bare" update-ref refs/heads/dev "$(git -C "$bare" commit-tree -p dev -m next 'dev^{tree}')"
+touch "$w/.git/refs/remotes/origin/dev.lock"
+su --update; want_rc "dev can't be stored: update" 1
+check "dev can't be stored: update prints git's error" grep -q '^error: .*refs/remotes/origin/dev' "$c/err"
+check_not "dev can't be stored: update doesn't guess that dev is missing" grep -qF 'no dev branch' "$c/out"
 
 # --- A repo that isn't the owner's is left alone.
 new_repo old
