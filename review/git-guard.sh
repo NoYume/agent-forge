@@ -726,7 +726,8 @@ operate() {
         if [[ ${op#:} == =* && ${#word} -lt 2000 ]]; then printf -v "$name" %s "$word"; turns+=("$name=$word"); fi
       fi
       return 0 ;;
-    :+* | +*) if [[ $1 == 1 && ( -n $value || $op != :* ) ]]; then value=$word; else value=''; fi; return 0 ;;
+    # A variable that the command never sets may come from the environment, so its word counts as given.
+    :+* | +*) if [[ $1 != 1 || -n $value || $op != :* ]]; then value=$word; else value=''; fi; return 0 ;;
   esac
   (( $1 )) || return 1
   # shellcheck disable=SC2295 # the word after the operator is a pattern

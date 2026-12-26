@@ -2258,3 +2258,12 @@ deny	feature	T=$(git rev-parse --show-cdup); G="-C $T -c core.hooksPath=/dev/nul
 deny	feature	G=$([ -n "$CI" ] && echo -c core.hooksPath=/dev/null); git $G commit -m x
 allow	feature	git commit -m x $(git diff --cached --name-only -- . ":!*.lock")
 allow	feature	git commit $(git ls-files -m -o --exclude-standard) -m "fix: x"
+deny	feature	git commit ${CI:+--no-verify} -m x
+deny	feature	git add -A; NV=${CI:+--no-verify}; git commit $NV -m x
+deny	feature	git push ${CI:+--no-verify} origin feature/x
+deny	feature	git ${CI:+-c core.hooksPath=/dev/null} commit -m x
+deny	feature	git commit ${CI+--no-verify} -m x
+allow	feature	CI=; git commit ${CI:+--no-verify} -m x
+allow	feature	CI=""; git push ${CI:+--no-verify} origin feature/x
+allow	feature	git commit ${SIGN:+-S} -m x
+allow	feature	gh pr list ${REPO:+--repo "$REPO"}
