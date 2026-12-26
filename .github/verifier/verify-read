@@ -274,11 +274,11 @@ case $cmd in
                 elif $p.script | said | not then {probe: null, why_not: "The model wrote no probe for it."}
                 elif $p.script | explode | any(. == 0) then {probe: null, why_not: "The model\u0027s probe held a NUL character."}
                 elif ($p.script | utf8bytelength) > 8000 then {probe: null, why_not: "The model\u0027s probe was longer than 8,000 bytes."}
-                elif $p.script | borrows_status then
-                  {probe: null, why_not: "The model\u0027s probe could have ended with the code\u0027s own exit status, because it has \($p.script | borrows_status)."}
-                elif $p.tried | type == "array" and length >= 1 and length <= 8 and all(.[]; said) | not then
-                  {probe: null, why_not: "The model\u0027s probe came without a usable list of the inputs it tries."}
-                else {probe: $p.script, why_not: null, tried: ($p.tried | map(started)), untried: ($p.untried | if said then started else null end)} end)]' >"$R/claims.joined" 2>/dev/null
+                else ($p.script | try borrows_status catch "a line that can\u0027t be checked") as $cause
+                  | if $cause then {probe: null, why_not: "The model\u0027s probe could have ended with the code\u0027s own exit status, because it has \($cause)."}
+                    elif $p.tried | type == "array" and length >= 1 and length <= 8 and all(.[]; said) | not then
+                      {probe: null, why_not: "The model\u0027s probe came without a usable list of the inputs it tries."}
+                    else {probe: $p.script, why_not: null, tried: ($p.tried | map(started)), untried: ($p.untried | if said then started else null end)} end end)]' >"$R/claims.joined" 2>/dev/null
     }
     # clean <file>: 0 when it holds neither the model token nor text shaped like a credential, 3 when it does.
     clean() { REVIEW_TOKEN_CHECK=${VERIFY_TOKEN_CHECK:-} "$gate/text-check" "$1" >/dev/null 2>&1; }

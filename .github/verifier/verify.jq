@@ -232,24 +232,26 @@ def runs_on($runs; $side): .id as $id | [(1, 2) as $try | [$runs[] | select(.cla
 def said_by_run($thing):
   if . == null then "not recorded."
   else (if .timed_out then "the probe ran out of time."
-        elif .status == 40 then "the probe answered that the \($thing) holds."
-        elif .status == 41 then "the probe answered that the \($thing) does not hold."
+        elif .status == 40 then "the probe answered that every input it tried gave the expected result."
+        elif .status == 41 then "the probe answered that an input gave another result."
         elif .status == 42 then "the probe answered that what the \($thing) is about isn't there."
         else "the probe ended with status \(.status), which is no answer." end)
     + (if .cut then " The record has only the start of the output." else "" end) end;
 
-# The two lines on what the probe tried and what it left out, from the claim in the plan. An edge case or
-# a failure often names its input, and then the first line would say it again.
-def tried($asked):
+# What the probe of a claim tried and what it left out, as two pieces like those below. $asked is the claim
+# in the plan. The list of a failure is dropped when the claim's text names every input on it. An input of
+# one or two characters can be in a text by chance, so it doesn't count as named.
+def tried($asked; $place):
   def plain: " \(.[:300] | ascii_downcase) " | gsub("[`\"',.;:\\s]+"; " ");
-  (.text | plain) as $said
-  | (if .result != "confirmed" and all($asked.tried[]; plain as $input | $said | contains($input)) then empty
-     else "\n  Tried: " + ($asked.tried | map(words(false)) | join("; ") | stopped) end),
-    ($asked.untried // empty | "\n  Not tried: " + sentence);
+  (.text | plain) as $said | "\n  Tried (\($asked.tried | length)): " as $label
+  | (if (.result | failed) and all($asked.tried[]; plain as $input | ($input | length > 4) and ($said | contains($input))) then empty
+     else {text: ($label + ($asked.tried | map(words(false)) | join("; ") | stopped)), instead: ($label + "The list was left out."), what: "input list", order: [7, -$place]} end),
+    ($asked.untried // empty
+     | {text: "\n  Not tried: \(sentence)", instead: "\n  Not tried: The text was left out.", what: "\"Not tried\" text", order: [8, -$place]});
 
 # A claim in the list at the top, in pieces as below. The lines after the first are indented, so they stay
 # in the item. One with no probe isn't shown again below, so its expected result is here, for a check by
-# hand. $asked is the claim in the plan. What was tried can be left out too, after everything else.
+# hand. What was tried and what wasn't can be left out too, after everything else.
 def item($runs; $asked; $place):
   (if .result == "unchecked" then headed + "\n" + reason + (if $asked.probe then "" else "\n" + expected end)
   elif .result | failed then
@@ -270,8 +272,7 @@ def item($runs; $asked; $place):
        (.doubt // empty | "The judge doubts this probe: " + sentence)] | join("\n")
   else headed end
   | {top: true, text: ((if $place == 0 then "" else "\n" end) + "- " + gsub("\n(?=[^\n])"; "\n  "))}),
-  (select(.result != "unchecked") | [tried($asked)] | add // empty
-   | {top: true, text: ., instead: "\n  Tried: The input list was left out.", what: "input list", order: [7, -$place]});
+  (select(.result != "unchecked") | tried($asked; $place) | .top = true);
 
 # A claim with its probe and outputs, in pieces. A piece with an order can be left out, the lowest order
 # first, and then instead stands for it. Claims that held go first, then what was not checked and the
@@ -330,10 +331,11 @@ def report($plan; $record):
           (if . == [] then empty else
              (if $gone == [] then "Every probe and its output are below." else "The probes and outputs that fit are below." end)
                + (if $record.runs == [] then "" else " Each probe ran beside the PR's code, so code written to fool a probe could have done it." end)
-               + (if $counts.confirmed + $counts.edge_held == 0 then "" else " \"Held\" speaks only for the inputs that were tried, and another one can still fail." end),
+               + (if $counts.confirmed + $counts.edge_held == 0 then "" else " \"Held\" speaks only for the inputs that were tried, and another one can still fail." end)
+               + (if any($pieces[]; .what == "input list") then " The lists of inputs are in the words of the model that wrote the probes." else "" end),
              (if $gone == [] then empty else
                 "Left out to keep this comment under GitHub's size limit: "
-                + ([("output", "probe", "input list") as $what | ([$gone[] | select(. == $what)] | length) as $n | select($n > 0) | many($n; $what)]
+                + ([("output", "probe", "input list", "\"Not tried\" text") as $what | ([$gone[] | select(. == $what)] | length) as $n | select($n > 0) | many($n; $what)]
                    | (.[:-1] | join(", ")) + (if length > 1 then " and " else "" end) + .[-1])
                 + ". The run's record has \(if $gone | length == 1 then "it" else "them" end)." end),
              "<details>\n<summary>Probes and outputs</summary>\n\n\(map(.text) | add)</details>" end),

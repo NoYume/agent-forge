@@ -107,15 +107,17 @@ A claim that needs GitHub, macOS, a real model or hardware gets no probe. The re
 
 ### Probes
 
-A probe is a short shell script. It exits with status 40 when the claim holds, 41 when it saw that the claim doesn't hold, and 42 when it can't find what the claim is about, such as a script that the PR adds. Any other status means that it could not tell. A shell script that stops early ends with whatever status the last command left, mostly 0 or 1, so neither of those counts. Otherwise a probe that loads a changed file which ends in `exit 0` would pass for one that tested its claim.
+A probe is a short shell script. It exits with status 40 when every input it tried gave the expected result, 41 when one gave another result, and 42 when it can't find what the claim is about, such as a script that the PR adds. Any other status means that it could not tell. A shell script that stops early ends with whatever status the last command left, mostly 0 or 1, so neither of those counts. Otherwise a probe that loads a changed file which ends in `exit 0` would pass for one that tested its claim.
 
-A probe starts the PR's code as a separate process and looks at what comes out: its output, its exit status and the files it leaves. It never loads that code into its own shell. It must not end with that code's exit status either, because a script of the project can end with 40 too. The plan job leaves out a probe that has `set -e`, `exec` with a command or an `exit` without a plain number, and its claim is not checked.
+A probe starts the PR's code as a separate process and looks at what comes out: its output, its exit status and the files it leaves. It must not load that code into its own shell, where an `exit` in the code would end the probe. It must not end with that code's exit status either, because a script of the project can end with 40 too.
+
+The plan job looks for both and leaves out a probe that has one of these, so its claim is not checked: a file loaded with `source` or `.`, `set -e`, `exec` with a command, or an `exit` without a plain number. An `exit` with a variable is fine when the probe sets that variable to plain numbers alone, or compares it with 40 and 41 first, as after a Python part that gives the verdict. The check reads lines and doesn't parse bash. What it doesn't look at, such as `eval` and traps, is left to the judge.
 
 A probe gets a copy of one version of the repo and doesn't know which. A script outside the container runs each probe twice on both versions, each time in a new container, and writes down the exit status, the time and the output. The probe runs in a copy of bash that the PR's code can't read or change while it runs, so the code can't simply rewrite the exit status.
 
 The container has no network, no key and limits on memory, processes and time. It sets what a login shell sets, such as `USER`. Its image is built from a Dockerfile in agent-forge's `main`, before any code of the PR is on the machine.
 
-When a claim is a rule about many inputs, its probe tries the author's example and three to six others, picked from the code to show the rule wrong. It holds only when every input gave the expected result. With each probe the second call lists the inputs it tries, eight at most. It also names the ordinary inputs that the claim covers and the probe leaves out, with the reason, such as one that the project's docs call a known limit. The report shows both. A probe that comes without the list isn't run, because "held" would then say nothing.
+When a claim is a rule about many inputs, its probe tries the author's example and three to six others, picked from the code to show the rule wrong. It holds only when every input gave the expected result. With each probe the second call lists the inputs it tries, eight at most. It also names the ordinary inputs that the claim covers and the probe leaves out, with the reason, such as one that the project's docs call a known limit. The report shows both under each claim and edge case that held. Under a failure it drops the list when the claim's text names every input on it. When the comment would be longer than GitHub allows, the lists go after the probes and outputs, and what was left out goes last. A probe that comes without the list isn't run, because "held" would then say nothing.
 
 A few inputs can't prove a rule. In the second run of the trial's tuning half, 10 of the 31 claims reported as confirmed were false. Nearly all of the ten were broad rules: the inputs that the probe tried did hold, and another ordinary input broke the rule. So the report no longer says "confirmed". It says "held for every input tried" and lists those inputs.
 
@@ -147,14 +149,14 @@ It can't lower a failure. The PR's code writes the output that the judge reads, 
 
 ### The report
 
-The app posts a comment for each commit it verified, and folds away the one before it. The comment names the commit and starts with the counts. The failures come first, then what was not checked, and then what held. A failure or a claim that held comes with the inputs that were tried and those that were left out. Edge cases are counted apart from the claims, because the PR didn't promise them:
+The app posts a comment for each commit it verified, and folds away the one before it. The comment names the commit and starts with the counts. The failures come first, then what was not checked, and then what held. What held and what failed comes with the inputs that were tried, their number and what was left out. The lists are the model's own account, and the report says so. Edge cases are counted apart from the claims, because the PR didn't promise them:
 
 > **Verifier: 3 of 5 claims held for every input tried, 1 contradicted, 1 not checked. Edge cases: 1 worth a look, 1 held.** Ran commit `abc1234` against `def5678`, where its branch left `dev`.
 >
 > - **Contradicted:** "`review-tally` refuses a file with two tables."
 >   Expected: It exits 2 and leaves the file as it was.
 >   The output on the new code: `exit status 0`
->   Tried: `two.md`, with a blank line between the tables.
+>   Tried (1): `two.md`, with a blank line between the tables.
 >   Not tried: tables in a code block, which the help names as a limit.
 > - **Edge case worth a look:** "A tally file that can't be read gives an error."
 >   Expected: It exits 2 and writes nothing.
@@ -162,16 +164,16 @@ The app posts a comment for each commit it verified, and folds away the one befo
 > - **Not checked:** "The digest lists the PR the next morning."
 >   Reason: This needs GitHub's schedule.
 > - **Held for every input tried:** "`review-tally` counts a PR once when it is listed twice."
->   Tried: PR 101 twice in a row; PR 101 twice with another PR between.
+>   Tried (2): PR 101 twice in a row; PR 101 twice with another PR between.
 >   Not tried: a PR that is listed three times.
 > - **Held for every input tried:** "A file with one table is still updated in place."
->   Tried: a table with a line before it and one after it; a table at the end of the file.
+>   Tried (2): a table with a line before it and one after it; a table at the end of the file.
 > - **Held for every input tried:** "`--help` names the option `--into`."
->   Tried: `--help`.
+>   Tried (1): `--help`.
 > - **Edge case held for every input tried:** "An empty tally file gives an error that names the file."
->   Tried: a file of 0 bytes; a file with one line break.
+>   Tried (2): a file of 0 bytes; a file with one line break.
 >
-> Every probe and its output are below. Each probe ran beside the PR's code, so code written to fool a probe could have done it. "Held" speaks only for the inputs that were tried, and another one can still fail.
+> Every probe and its output are below. Each probe ran beside the PR's code, so code written to fool a probe could have done it. "Held" speaks only for the inputs that were tried, and another one can still fail. The lists of inputs are in the words of the model that wrote the probes.
 >
 > React with 👍 if this matches what you see, and 👎 if it doesn't.
 

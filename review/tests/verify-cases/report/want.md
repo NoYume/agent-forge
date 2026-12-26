@@ -13,7 +13,7 @@ Earlier reports on this PR: 1 contradicted, 1 worth a look.
 
   | b |
   ```
-  Tried: `two.md`, with a blank line between the tables.
+  Tried (1): `two.md`, with a blank line between the tables.
   Not tried: tables in a code block, which the help names as a limit.
 - **Edge case worth a look:** "A tally file that can't be read gives an error."
   Expected: It exits 2 and writes nothing.
@@ -25,16 +25,16 @@ Earlier reports on this PR: 1 contradicted, 1 worth a look.
 - **Edge case not checked:** "A tally file of 50,000 rows is read to its end."
   Reason: The probe ran out of time.
 - **Held for every input tried:** "`review-tally` counts a PR once when it is listed twice."
-  Tried: a list with PR 101 in it twice.
+  Tried (1): a list with PR 101 in it twice.
   Not tried: a PR that is listed three times.
 - **Held for every input tried:** "A file with one table is still updated in place."
-  Tried: a table with a line before it and one after it.
+  Tried (1): a table with a line before it and one after it.
 - **Held for every input tried:** "`--help` names the option `--into`."
-  Tried: `--help`.
+  Tried (1): `--help`.
 - **Edge case held for every input tried:** "An empty tally file gives an error that names the file."
-  Tried: `empty.md`, a file of 0 bytes.
+  Tried (1): `empty.md`, a file of 0 bytes.
 
-Every probe and its output are below. Each probe ran beside the PR's code, so code written to fool a probe could have done it. "Held" speaks only for the inputs that were tried, and another one can still fail.
+Every probe and its output are below. Each probe ran beside the PR's code, so code written to fool a probe could have done it. "Held" speaks only for the inputs that were tried, and another one can still fail. The lists of inputs are in the words of the model that wrote the probes.
 
 <details>
 <summary>Probes and outputs</summary>
@@ -52,13 +52,13 @@ cat two.md
 exit 41
 ```
 
-Old code, both runs: the probe answered that the claim does not hold.
+Old code, both runs: the probe answered that an input gave another result.
 ```
 exit status 0
 | PR |
 ```
 
-New code, both runs: the probe answered that the claim does not hold.
+New code, both runs: the probe answered that an input gave another result.
 ```
 exit status 0
 | PR |
@@ -77,9 +77,9 @@ review/review-tally --into locked.md
 exit 41
 ```
 
-Old code, both runs: the probe answered that the edge case does not hold. The probe printed nothing.
+Old code, both runs: the probe answered that an input gave another result. The probe printed nothing.
 
-New code, both runs: the probe answered that the edge case does not hold. The probe printed nothing.
+New code, both runs: the probe answered that an input gave another result. The probe printed nothing.
 
 **Edge case not checked:** "A tally file of 50,000 rows is read to its end."
 Reason: The probe ran out of time.
@@ -99,7 +99,7 @@ no such option
 
 Old code, run 2: not recorded.
 
-New code, run 1: the probe answered that the edge case holds. The record has only the start of the output.
+New code, run 1: the probe answered that every input it tried gave the expected result. The record has only the start of the output.
 ```
 49999
 50000
@@ -123,12 +123,12 @@ echo "rows: $rows"
 exit 41
 ```
 
-Old code, both runs: the probe answered that the claim does not hold.
+Old code, both runs: the probe answered that an input gave another result.
 ```
 rows: 2
 ```
 
-New code, both runs: the probe answered that the claim holds.
+New code, both runs: the probe answered that every input it tried gave the expected result.
 ```
 rows: 1
 ```
@@ -145,9 +145,9 @@ grep -q before one.md && grep -q after one.md && exit 40
 exit 41
 ```
 
-Old code, both runs: the probe answered that the claim holds. The probe printed nothing.
+Old code, both runs: the probe answered that every input it tried gave the expected result. The probe printed nothing.
 
-New code, both runs: the probe answered that the claim holds. The probe printed nothing.
+New code, both runs: the probe answered that every input it tried gave the expected result. The probe printed nothing.
 
 **Held for every input tried:** "`--help` names the option `--into`."
 Expected: The help has a line that starts with `--into`.
@@ -160,12 +160,12 @@ grep -q '^ *--into' help.txt && exit 40
 exit 41
 ```
 
-Old code, both runs: the probe answered that the claim does not hold.
+Old code, both runs: the probe answered that an input gave another result.
 ```
 usage: review-tally <prs.json>
 ```
 
-New code, both runs: the probe answered that the claim holds.
+New code, both runs: the probe answered that every input it tried gave the expected result.
 ```
 usage: review-tally <prs.json>
   --into <file>  update the table in the file
@@ -186,7 +186,7 @@ exit 41
 
 Old code, both runs: the probe answered that what the edge case is about isn't there. The probe printed nothing.
 
-New code, both runs: the probe answered that the edge case holds.
+New code, both runs: the probe answered that every input it tried gave the expected result.
 ```
 2 empty.md: no table in it
 ```

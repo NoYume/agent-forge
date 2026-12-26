@@ -929,7 +929,7 @@ vtest_probes() {
 # A probe that can end with the code's own exit status is not run, because that status could pass for a
 # verdict. What a probe writes into a file or gives to another program through a heredoc is not its own.
 vtest_status() {
-  # vborrows <want: set, exec, exit or none> <probe, for printf %b>
+  # vborrows <want: set, exec, source, exit or none> <probe, for printf %b>
   vborrows() {
     printf '%b' "$2" > "$tmp/vborrows"
     is "read: the status of '${2:0:90}'" "$1" "$(jq -rn -L "$vdir" --rawfile p "$tmp/vborrows" 'include "probe-status"; $p | borrows_status // "none" | ltrimstr("`") | split("[` ]"; null)[0]' 2>&1)"
@@ -937,19 +937,36 @@ vtest_status() {
   local x
   for x in 'set -e' 'set -euo pipefail' '  set -u -e' 'set -o pipefail -e' 'set -o errexit' 'set -uo errexit' 'cd a && set -ue' 'set -u; set -e # stop' \
     'if true; then set -e; fi' 'f() { set -e; }'; do vborrows set "#!/bin/bash\n$x\nexit 40\n"; done
-  vborrows set '#!/bin/bash -e\nexit 40\n'
-  vborrows set '#!/usr/bin/env -S bash -ue\nexit 40\n'
+  # Nothing reads the options on the first line: probe-entry starts bash itself.
+  vborrows none '#!/bin/bash -e\nexit 40\n'
   for x in 'exec ./tool' '[[ -x t ]] && exec bash ./tool' 'exec -a name ./tool' 'if true; then exec ./tool; fi' 'exec env A=1 ./tool >log' 'exec >log ./tool' \
-    'command exec ./tool' 'f() { exec "$tool"; }' 'exec "$tool" 2>&1'; do vborrows exec "#!/bin/bash\n$x\nexit 40\n"; done
+    'command exec ./tool' 'f() { exec "$tool"; }' 'exec "$tool" 2>&1' 'exec "my tool"'; do vborrows exec "#!/bin/bash\n$x\nexit 40\n"; done
   for x in 'exit "$status"' 'exit $?' './tool || exit $?' './tool || exit' 'exit' 'exit $((40 + bad))' 'exit ${rc:-1}' 'exit 4$x' \
-    'case $rc in 40|41) exit $rc;; *) exit 1;; esac' '[[ $rc == 40 ]] && exit $rc' 'cat <<<EOF; exit $rc' 'y=$((1<<n))\nexit $rc' '{ ./tool; exit; }'; do
+    '[[ $rc == 40 ]] && exit $rc' 'cat <<<EOF; exit $rc' 'y=$((1<<n))\nexit $rc' '{ ./tool; exit; }' 'end() { echo "$2"; exit "$1"; }' \
+    "python3 -c '\nprint(1)\n' 'a' || exit \$?; echo 'b c'"; do
     vborrows exit "#!/bin/bash\n$x\nexit 40\n"
   done
+  # exit with a variable is fine when the probe compared it with 40 and with 41 since it was last set, or
+  # sets it to plain numbers alone.
+  local decides='case $rc in 40|41) exit $rc ;; *) exit 1 ;; esac'
+  for x in "python3 a.py; rc=\$?\n$decides" 'rc=0\npython3 a.py || rc=$?\ncase "$rc" in\n  0) exit 1 ;;\n  (41 | 40) exit "${rc}" ;;\nesac' '[[ $rc == 40 || $rc == 41 ]] && exit $rc' \
+    '[ "$rc" = 40 ] || [ "${rc}" = "41" ] && exit "$rc" # decided' '[[ $rc -ne 40 && $rc -ne 41 ]] && exit 1; exit $rc' '(( rc == 40 || rc == 41 )) && exit $rc' \
+    'verdict=41; exit $verdict' 'v=40\n[[ -z $bad ]] || v="41"\nexit "${v}"' 'end() { exit $v; }\nv=41\nend'; do vborrows none "#!/bin/bash\n$x\n"; done
+  # One of them doesn't cover another exit, another value or another name.
+  for x in "$decides; exit \$?" "./tool; rc=\$?\n[[ \$rc == 0 ]] || exit \$rc\npython3 a.py; rc=\$?\n$decides" "./tool; rc=\$?; [[ \$rc == 0 ]] || exit \$rc; python3 a.py; rc=\$?; $decides" \
+    "python3 a.py; rc=\$?\n[[ \$rc == 40 || \$rc == 41 ]] && exit \$rc\n./tool; rc=\$?\nexit \$rc" 'rc=40\n./tool || rc=$?\nexit $rc' 'end() { exit $v; }\nv=41\n./tool; v=$?\nend' 'v=40; (( v = $? )); exit $v' \
+    'v=40; read -r v <out; exit $v' 'v=40; printf -v v %s "$?"; exit $v' 'v=40; ./tool; v2=$?; exit "${v2}"' 'v2=40; ./tool; v=$?; exit "${v}"' 'my_v=40; exit $v' '[[ $v2 == 40 || $v2 == 41 ]]; exit $v' \
+    '[[ $x == 40 || $x == 41 ]]; exit $v' '# $v == 40 or $v == 41, and v=40\nexit $v' "cat >a <<'A'\nv=40\nA\nexit \$v" 'echo "$v == 40 or $v == 41"; exit $v'; do vborrows exit "#!/bin/bash\n$x\n"; done
+  # A file that the probe loads into its own shell can end it.
+  for x in 'source ./ends.sh' 'source lib.sh' 'source "my lib.sh"' 'source <(sed 1d lib.sh)' '. ./lib.sh' '. ../lib.sh' '. /work/lib.sh' '. "$lib"' ". './lib.sh'" '. lib.sh' '. <(sed 1d lib.sh)' \
+    '[[ -e lib.sh ]] && . ./lib.sh' 'if true; then source ./lib.sh; fi' 'f() { . "${dir}/lib.sh"; }' 'builtin source ./lib.sh'; do vborrows source "#!/bin/bash\n$x\nexit 40\n"; done
   for x in 'set -u' 'set +e' 'set -uo pipefail' 'set -o pipefail' 'set -- "${args[@]}"' 'set -- -e' 'set -- a -e' "echo 'set -e'" '# set -e is not used, and neither is exit $rc' \
     "bash -c 'set -e; . ./lib.sh'" 'out=$(set -e; ./tool)' 'reset -e' \
     'exec 2>&1' 'exec 3>&1 4>&2; ./tool' 'exec > "$T/a b" 2>&1' 'exec {fd}<file' 'exec 3>&-' 'docker exec box ./tool' 'find . -name a -exec rm {} +' 'out=$(exec ./tool)' 'exec_all=1' \
     'exit 41' '[[ -z $wrong ]] && exit 40 || exit 41' '{ echo no; exit 1; }' 'exit 42 # not there' '(exit "$x")' 'echo "it gave: exit $rc"' \
-    "awk '{ print; exit }' file" "awk '/a/ { f = 1 } END { exit !f }' file" "python3 -c 'import sys; exit(3)'" 'exits=$rc'; do vborrows none "#!/bin/bash\n$x\nexit 40\n"; done
+    "awk '{ print; exit }' file" "awk '/a/ { f = 1 } END { exit !f }' file" "awk '/a/ { ok = 1 } END { exit ok ? 0 : 1 }' file" "python3 -c 'import sys; exit(3)'" 'exits=$rc' \
+    "trap 'rc=\$?; rm -rf x; exit \$rc' EXIT" '(. ./lib.sh; f)' 'out=$(source ./lib.sh; f)' 'echo "first; source f.sh"' '# . ./lib.sh' 'source=./lib.sh' './tool . ./lib.sh' \
+    "python3 -c '\nsource = 1\n'" "jq '\n  . as \$x\n  | . / 2\n' file"; do vborrows none "#!/bin/bash\n$x\nexit 40\n"; done
   # Each way to write a heredoc, with all three in it.
   local all='set -e\nexec ./real "$@"\nexit "$x"\n'
   for x in "cat > stub <<'EOF'\n${all}EOF" "cat > stub <<EOF\n${all}EOF" 'cat > stub <<\\EOF'"\n${all}EOF" "cat > stub <<\"THE END\"\n${all}THE END" "cat <<-  EOF >stub\n${all}\t\tEOF" \
@@ -963,6 +980,10 @@ vtest_status() {
   vborrowed="The model's probe could have ended with the code's own exit status, because it has"
   vanswers "a probe with set -e" "[[1,\"WORDS new\",null,\"$vborrowed \`set -e\`.\"],[2,\"WORDS edge\",\"b\",null]]" "$(vprobe 1 '"set -eu\nexit 40"' null)" "$(vprobe 2 '"b"' null)"
   vanswers "a probe with exec" "[[1,\"WORDS new\",null,\"$vborrowed \`exec\` with a command.\"],[2,\"WORDS edge\",\"b\",null]]" "$(vprobe 1 '"exec ./a"' null)" "$(vprobe 2 '"b"' null)"
+  vanswers "a probe that loads a file" "[[1,\"WORDS new\",null,\"$vborrowed \`source\` or \`.\` with a file.\"],[2,\"WORDS edge\",\"b\",null]]" "$(vprobe 1 '". ./lib.sh\nexit 40"' null)" "$(vprobe 2 '"b"' null)"
+  # A line that makes the search give up costs its own claim too.
+  vanswers "a probe with a line that can't be checked" "[[1,\"WORDS new\",null,\"$vborrowed a line that can't be checked.\"],[2,\"WORDS edge\",\"b\",null]]" \
+    "$(vprobe 1 "\"exec $(printf '>%.0s' $(seq 3000))x y\"" null)" "$(vprobe 2 '"b"' null)"
   vanswers "a probe with exit and no number" "[[1,\"WORDS new\",null,\"$vborrowed \`exit\` without a plain number.\"],[2,\"WORDS edge\",\"b\",null]]" "$(vprobe 1 '"./a\nexit $?"' null)" "$(vprobe 2 '"b"' null)"
 }
 
@@ -1356,9 +1377,10 @@ report_head "1 of 1 claim held for every input tried. Edge cases: 2 held." new 4
 report_head "1 of 2 claims held for every input tried, 1 not checked. Edge cases: 1 not checked." new 40 new 1 edge 1
 report_head "0 of 1 claim held for every input tried, 1 contradicted. Edge cases: 1 worth a look." new 41 edge 41
 report_lacks "nothing held: nothing says what held means" '"Held" speaks'
+report_has "nothing held: whose words the lists are in" "could have done it. The lists of inputs are in the words of the model that wrote the probes."
 report_has "nothing held: the sentence on the probes" "Every probe and its output are below. Each probe ran beside the PR's code"
 report_head "0 of 0 claims held for every input tried. Edge cases: 1 held." edge 40
-report_has "an edge case held: what held means" '"Held" speaks only for the inputs that were tried, and another one can still fail.'
+report_has "an edge case held: what held means" '"Held" speaks only for the inputs that were tried, and another one can still fail. The lists of inputs are in the words of the model that wrote the probes.'
 report_plan "$(claim 1 new no-probe)"; record ""; report_files; report
 report_lacks "no probe at all: nothing to unfold" "<details>"
 report_lacks "no probe at all: nothing says that one ran" "Each probe ran"
@@ -1369,7 +1391,8 @@ is "no probe at all: the headline" "**Verifier: 0 of 1 claim held for every inpu
 report_plan "$(claim 1 new)" "$(claim 2 edge)"; record ""; report_files; report
 is "no run recorded: the headline" "**Verifier: 0 of 1 claim held for every input tried, 1 not checked. Edge cases: 1 not checked.** No run was recorded on commit \`9fceb02\`." "$(sed -n 3p "$tmp/out.md")"
 report_lacks "no run recorded: nothing says that a probe ran" "Each probe ran"
-report_lacks "no run recorded: nor what it tried" "ried: "
+report_lacks "no run recorded: nor what it tried" "Tried ("
+report_lacks "no run recorded: nor whose words that would be" "lists of inputs"
 report_has "no run recorded: the probe is there" "Every probe and its output are below."
 
 # Below the list, a run is worded as what its probe answered, and a claim that was not checked has its
@@ -1384,26 +1407,30 @@ report_says "a lowered claim in the list" "  Reason: It tests something else."
 report_says "a lowered claim below" "Reason: It tests something else."
 report_says "an edge case that was lowered, in the list" "  Reason: It reads nothing."
 report_says "an edge case that was lowered, below" "Reason: It reads nothing."
-report_says "a claim that the probe found to hold" "New code, both runs: the probe answered that the claim holds."
-report_says "an edge case that the probe found to hold" "New code, both runs: the probe answered that the edge case holds."
-report_says "an edge case that the probe found to fail" "Old code, both runs: the probe answered that the edge case does not hold."
+is "a claim and an edge case that the probe found to hold" 2 "$(grep -cxF "New code, both runs: the probe answered that every input it tried gave the expected result." "$tmp/out.md")"
+report_says "an edge case that the probe found to fail" "Old code, both runs: the probe answered that an input gave another result."
 is "a claim whose subject isn't there" 2 "$(grep -cE "^(Old|New) code, both runs: the probe answered that what the claim is about isn't there\.$" "$tmp/out.md")"
 
 # What a probe tried stands under a claim that held and under a failure, in the list alone.
-# report_tried <name> <want> <kind> <new statuses> <text> <tried> <untried>: the item's lines after its first.
+# report_tried <name> <want> <kind> <new statuses> <text> <tried> <untried>: the item's lines on it.
 report_tried() {
   report_plan "$(claim 1 "$3" | jq -c --arg t "$5" --argjson i "$6" --argjson u "$7" '. + {text: $t, tried: $i, untried: $u}')"
   record "$(side 1 old "41 41"; side 1 new "$4")"; report_files; report
-  is "$1" "$2" "$(sed -n '/^- /,/^$/p' "$tmp/out.md" | sed '1d' | grep -E '^  (Not )?[Tt]ried: ' | tr '\n' '|')"
-  is "$1: in the list alone" 0 "$(grep -cE '^(Not )?[Tt]ried: ' "$tmp/out.md")"
+  is "$1" "$2" "$(sed -n '/^- /,/^$/p' "$tmp/out.md" | sed '1d' | grep -E '^  (Not tried|Tried)' | tr '\n' '|')"
+  is "$1: in the list alone" 0 "$(grep -cE '^(Not tried|Tried)' "$tmp/out.md")"
 }
-report_tried "one input" '  Tried: one.|' new "40 40" "The text." '["one"]' null
-report_tried "three inputs and one left out" '  Tried: one; `a; b`, twice; "three"?|  Not tried: four, a known limit.|' new "40 40" "The text." '["one", "`a; b`, twice", "\"three\"?"]' '"four, a known limit"'
-report_tried "a claim that held and names its input" '  Tried: an empty name.|' new "40 40" "An empty name gives an error." '["an empty name"]' null
-report_tried "an edge case that names its input" '' edge "40 40" "An empty name gives an error." '["an empty name"]' null
+report_tried "one input" '  Tried (1): one.|' new "40 40" "The text." '["one"]' null
+report_tried "three inputs and one left out" '  Tried (3): one; `a; b`, twice; "three"?|  Not tried: four, a known limit.|' new "40 40" "The text." '["one", "`a; b`, twice", "\"three\"?"]' '"four, a known limit"'
+report_tried "a claim that held and names its input" '  Tried (1): an empty name.|' new "40 40" "An empty name gives an error." '["an empty name"]' null
+report_tried "an edge case that held and names its input" '  Tried (1): an empty name.|' edge "40 40" "An empty name gives an error." '["an empty name"]' null
+report_tried "an edge case that held and names an input that wasn't tried" '  Tried (2): an empty file; a folder.|' edge "40 40" "An empty file, a folder or a missing file gives an error." '["an empty file", "a folder"]' null
+# A failure whose text names every input doesn't say them again.
 report_tried "a failure that names its input" '  Not tried: a blank one.|' new "41 41" "\`run ''\` prints 'An empty name'." '["`An empty name`"]' '"a blank one"'
-report_tried "an edge case that names one of its two inputs" '  Tried: an empty name; a blank one.|' edge "41 41" "An empty name gives an error." '["an empty name", "a blank one"]' null
-report_tried "an input that is a part of a word" '  Tried: 1.|' edge "40 40" "It reads 10 files." '["1"]' null
+report_tried "an edge case that failed and names its input" '' edge "41 41" "An empty name gives an error." '["an empty name"]' null
+report_tried "a failure that names one of its two inputs" '  Tried (2): an empty name; a blank one.|' edge "41 41" "An empty name gives an error." '["an empty name", "a blank one"]' null
+report_tried "a failure on an input that is a part of a word" '  Tried (1): run.|' edge "41 41" "It counts what it trunks." '["run"]' null
+report_tried "a failure on an input of one letter" '  Tried (1): a.|' edge "41 41" "A name of one letter gives a page." '["a"]' null
+report_tried "a failure on an input of signs alone" '  Tried (1): "".|' edge "41 41" "An empty name gives an error." '["\"\""]' null
 report_tried "a claim that was not checked" '' new "1 1" "The text." '["one"]' '"two"'
 
 # A failure shows the last 300 characters of the new code's output, because the line that decides tends
@@ -1441,16 +1468,16 @@ report_failed $' \n\t\n'; report_has "an output of blanks" "  The probe printed 
 # The probe of a cut record printed more than was recorded.
 report_cut $' \n\t\n'; report_says "a cut output of blanks, in the list" "  What was recorded of the output on the new code is blank."
 report_says "a cut output of blanks, below" \
-  "New code, both runs: the probe answered that the claim does not hold. The record has only the start of the output. What was recorded of the output is blank."
+  "New code, both runs: the probe answered that an input gave another result. The record has only the start of the output. What was recorded of the output is blank."
 report_lacks "a cut output of blanks: nothing says that the new code printed nothing" "printed nothing on the new code"
 report_failed "one"; edit record.json '(.runs[] | select(.side == "new" and .try == 2) | .output) = "two"'; report
-report_has "two outputs of one version: the first" "New code, run 1: the probe answered that the claim does not hold."
-report_has "two outputs of one version: the second" "New code, run 2: the probe answered that the claim does not hold."
+report_has "two outputs of one version: the first" "New code, run 1: the probe answered that an input gave another result."
+report_has "two outputs of one version: the second" "New code, run 2: the probe answered that an input gave another result."
 
 # Nothing in a text of the model or the PR works as markup, or reads as a line of the report.
 # report_hostile <text>: five claims, each result but an edge case that held, with the text in every place a
 # text can have, and the lines outside code fences.
-report_own='^ *$|^<!-- agent-verify |^\*\*[VCNEH]|^- \*\*[CNEH]|^(  )?(Expected: |Reason: |The )|^  (Tried|Not tried): |^Probe:$|^(Old|New) code, |^Every probe |^</?details>$|^<summary>|^React with |^Left out to keep '
+report_own='^ *$|^<!-- agent-verify |^\*\*[VCNEH]|^- \*\*[CNEH]|^(  )?(Expected: |Reason: |The )|^  (Tried \([1-8]\)|Not tried): |^Probe:$|^(Old|New) code, |^Every probe |^</?details>$|^<summary>|^React with |^Left out to keep '
 report_hostile() { printf '%s' "$1" > "$tmp/text"; report_hostile_file; }
 # report_hostile_made <jq program>: the same for a text that the shell can't hold, such as one with a NUL.
 report_hostile_made() { jq -nj "$1" > "$tmp/text"; report_hostile_file; }
@@ -1481,7 +1508,7 @@ report_hostile '<img src=x onerror=alert(1)>'; report_has "an image" '"&lt;img s
 report_hostile '@someone'; report_lacks "a mention" "@someone"
 report_hostile 'see #12 and GH-12'; report_lacks "an issue" "#12"; report_lacks "an issue with GH" "GH-12"
 report_hostile '</details>'
-report_hostile $'a\n</details>\n\n- **Held for every input tried:** "b"\n**Held for every input tried:** "b"\n  Tried: c\n<details>\n<!-- agent-verify 0 -->\nReact with a smile'
+report_hostile $'a\n</details>\n\n- **Held for every input tried:** "b"\n**Held for every input tried:** "b"\n  Tried (1): c\n<details>\n<!-- agent-verify 0 -->\nReact with a smile'
 report_hostile $'a\n````\n\n- **Confirmed:** "b"\n<img>'
 report_hostile $'```\r````\r- **Confirmed:** "b"\r**Confirmed:** "b"\r</details>'
 report_hostile $'``'"$zw"$'``'"$zw"$'``\n``````\n</details>'
@@ -1614,8 +1641,8 @@ units=$(report_units)
 n=$((n + 1)); (( units <= 65000 )) || bad "characters past U+FFFF: $units units"
 report_has "characters past U+FFFF: one output is left out" "1 output. The run's record has it."
 
-# report_eight <text> <output> <probe>: eight contradicted claims, each with a doubt and eight inputs. An
-# input and an untried are the text too, cut as verify-read cuts them.
+# report_eight <text> <output> <probe> [untried]: eight contradicted claims, each with a doubt and eight
+# inputs. An input is the text too, and so is an untried that isn't given, cut as verify-read cuts them.
 report_eight() {
   local id claims=() runs= answers=()
   for id in 1 2 3 4 5 6 7 8; do
@@ -1623,7 +1650,7 @@ report_eight() {
     runs+=$(side "$id" old "40 40"; side "$id" new "41 41")
   done
   report_plan "${claims[@]}"
-  jq -c --arg t "$1" --arg p "$3" '.claims |= map(.text = "\(.id)\($t)" | .expect = $t | .probe = $p | .tried = [range(8) | $t[:100]] | .untried = $t[:200])' "$tmp/plan.json" > "$tmp/edited"
+  jq -c --arg t "$1" --arg p "$3" --arg u "${4:-$1}" '.claims |= map(.text = "\(.id)\($t)" | .expect = $t | .probe = $p | .tried = [range(8) | $t[:100]] | .untried = $u[:200])' "$tmp/plan.json" > "$tmp/edited"
   mv "$tmp/edited" "$tmp/plan.json"
   record "$runs"
   jq -c --arg o "$2" '.runs |= map(.output = "\(.side) \(.try) \($o)")' "$tmp/record.json" > "$tmp/edited"; mv "$tmp/edited" "$tmp/record.json"
@@ -1632,35 +1659,45 @@ report_eight() {
   report_files "$tmp/judge.json"
   SECONDS=0; report
 }
-# report_all_eight <name> <input lists left out, "Tried" lines and "Not tried" lines>
+# report_all_eight <name> <input lists left out, "Tried" lines, "Not tried" texts left out, "Not tried" lines>
 report_all_eight() {
   units=$(report_units)
   n=$((n + 1)); (( rc == 0 && units <= 65000 )) || bad "$1: exit $rc, $units characters"
   report_text
   is "$1: the failures with their claims" "1 2 3 4 5 6 7 8" "$(sed -n 's/^- \*\*Contradicted:\*\* "\([1-8]\).*/\1/p' "$tmp/out.md" | tr '\n' ' ' | sed 's/ $//')"
   is "$1: their doubts" 8 "$(grep -c '^  The judge doubts this probe: ' "$tmp/out.md")"
-  is "$1: what was tried" "$2" "$(grep -c '^  Tried: The input list was left out\.$' "$tmp/out.md") $(grep -c '^  Tried: ' "$tmp/out.md") $(grep -c '^  Not tried: ' "$tmp/out.md")"
+  is "$1: what was tried" "$2" "$(grep -c '^  Tried (8): The list was left out\.$' "$tmp/out.md") $(grep -c '^  Tried (8): ' "$tmp/out.md")\
+ $(grep -c '^  Not tried: The text was left out\.$' "$tmp/out.md") $(grep -c '^  Not tried: ' "$tmp/out.md")"
 }
 report_eight " A claim." "$(jq -nr '"0123456 9\n" * 1999')" "$(jq -nr '"echo 789\n" * 888')"
 n=$((n + 1)); (( SECONDS < 30 )) || bad "eight failures with long texts took $SECONDS seconds"
 report_has "eight failures with long texts: some probes fit" "echo 789"
-report_all_eight "eight failures with long texts" "0 0 8"
+report_all_eight "eight failures with long texts" "0 0 0 8"
 # Ordinary texts at their limits: the probes and outputs go, and every input list stays.
 words=$(jq -nr '"an input " * 34 | .[:300]')
 report_eight "$words" "$(jq -nr '"0123456 9\n" * 1999')" "$(jq -nr '"echo 789\n" * 888')"
-report_all_eight "eight failures with every text at its limit" "0 8 8"
+report_all_eight "eight failures with every text at its limit" "0 8 0 8"
 report_eight "$(jq -nr '"&" * 300')" "$(jq -nr '"\n" * 19990')" "$(jq -nr '"`" * 8000')"
-report_has "eight failures whose texts grow the most: the lists left out are counted" "limit: 8 probes and 6 input lists. The run's record has them."
-report_all_eight "eight failures whose texts grow the most" "6 8 2"
+report_has "eight failures whose texts grow the most: the lists left out are counted" "limit: 8 probes and 8 input lists. The run's record has them."
+report_all_eight "eight failures whose texts grow the most" "8 8 0 8"
 # The same for eight that held, with outputs.
 jq -c '.runs |= map(.status = (if .side == "old" then 41 else 40 end) | .output = "0123456789" * 20)' "$tmp/record.json" > "$tmp/edited"; mv "$tmp/edited" "$tmp/record.json"
 judge ok $(for id in 1 2 3 4 5 6 7 8; do answer "$id" true; done)
 report_files "$tmp/judge.json"; report
 units=$(report_units)
 n=$((n + 1)); (( rc == 0 && units <= 65000 )) || bad "eight held claims whose texts grow the most: exit $rc, $units characters"
-report_has "eight held claims: all that was left out" "limit: 16 outputs, 8 probes and 3 input lists. The run's record has them."
+report_has "eight held claims: all that was left out" "limit: 16 outputs, 8 probes and 4 input lists. The run's record has them."
 report_text
-is "eight held claims: each is in the list, with what was tried or a word on it" "8 8" "$(grep -c '^- \*\*Held for every input tried:\*\* ' "$tmp/out.md") $(grep -c '^  Tried: ' "$tmp/out.md")"
+is "eight held claims: each is in the list, with what was tried or a word on it" "8 8" "$(grep -c '^- \*\*Held for every input tried:\*\* ' "$tmp/out.md") $(grep -c '^  Tried (8): ' "$tmp/out.md")"
+# A short known limit stays when a list is left out.
+report_eight "$(jq -nr '"&" * 300')" "$(jq -nr '"\n" * 19990')" "$(jq -nr '"`" * 8000')" "A name in Arabic, a known limit."
+report_all_eight "eight failures with a short known limit" "6 8 0 8"
+is "eight failures with a short known limit: each limit" 8 "$(grep -c '^  Not tried: A name in Arabic, a known limit\.$' "$tmp/out.md")"
+# What wasn't tried goes last, when each run is on a line of its own too.
+report_eight "$(jq -nr '"&" * 300')" "$(jq -nr '[128512] | implode * 5000')" "$(jq -nr '"`" * 8000')"
+jq -c '.runs |= map(.cut = true)' "$tmp/record.json" > "$tmp/edited"; mv "$tmp/edited" "$tmp/record.json"; report
+report_has "eight failures at their longest: all that was left out" "limit: 32 outputs, 8 probes, 8 input lists and 4 \"Not tried\" texts. The run's record has them."
+report_all_eight "eight failures at their longest" "8 8 4 8"
 # The same for eight that the judge lowered. Each reason stands in the list, and below only if it fits.
 report_eight "$(jq -nr '"&" * 300')" "$(jq -nr '"\n" * 19990')" "$(jq -nr '"`" * 8000')"
 jq -c '.runs |= map(.status = (if .side == "old" then 41 else 40 end) | .cut = true)' "$tmp/record.json" > "$tmp/edited"; mv "$tmp/edited" "$tmp/record.json"
