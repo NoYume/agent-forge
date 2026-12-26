@@ -91,12 +91,14 @@ def side:
     .[0].status as $s | if $s == 40 then "holds" elif $s == 41 then "fails" elif $s == 42 then "absent" else "unknown" end
   else "unknown" end;
 
-# Why the versions a row needed give no result: the first cause that fits.
-def cause:
+# Why the versions a row needed give no result: the first cause that fits. $no_tell is for runs that
+# agree and give no verdict.
+def cause($no_tell):
   if any(.[]; length < 2) then "A run of the probe wasn't recorded."
   elif any(.[][]; .timed_out) then "The probe ran out of time."
   elif any(.[]; .[0].status != .[1].status) then "Two runs of the probe gave different results."
-  else "The probe couldn't tell whether the claim holds." end;
+  else $no_tell end;
+def cause: cause("The probe couldn't tell whether the claim holds.");
 
 def result($r): {result: $r, why: null};
 def unchecked($why): {result: "unchecked", why: $why};
@@ -117,6 +119,7 @@ def decide($kind; $old; $new):
       elif $o == "holds" and $n == "holds" then result("confirmed")
       elif $o == "holds" and $n == "fails" then result("contradicted")
       elif $o == "holds" and $n == "absent" then unchecked("The probe found it in the old code only, so it may have moved or gone.")
+      elif $o == "holds" then unchecked([$old, $new] | cause("The probe held on the old code, but couldn't tell on the new one."))
       else unchecked([$old, $new] | cause) end
     elif $n == "holds" then result("held")
     elif $n == "fails" then result("look")
