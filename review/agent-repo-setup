@@ -855,11 +855,12 @@ if (( def_gate == 0 && dev_gate == 0 )); then
   # others: the required checks that neither the review nor the gate reports.
   others='[.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] |
     select(.context | test("^(review|review verdict|risk-gate( verdict)?( \\(.*\\))?)$") | not)]'
-  # as_made: true when a ruleset on GitHub has everything that $want sets. The checks are compared through `sources`. Fields
-  # that GitHub adds don't count, and neither does a rule that the owner put on top.
+  # as_made: true when a ruleset on GitHub has everything that $want sets. The checks are compared through `sources`, which
+  # also shows a missing rule for them. Fields that GitHub adds don't count, and neither does a rule that the owner put on top.
   as_made='. as $have | .bypass_actors == [] and
     ([$want, $have] | map([.target, .enforcement, (.conditions.ref_name | .include, .exclude)]) | .[0] == .[1]) and
-    all($want.rules[]; . as $rule | (.parameters // {} | del(.required_status_checks)) as $set |
+    all($want.rules[] | select(.type != "required_status_checks" or any($have.rules[]; .type == "required_status_checks"));
+      . as $rule | (.parameters // {} | del(.required_status_checks)) as $set |
       any($have.rules[]; .type == $rule.type and (.parameters // {} | with_entries(select(.key as $key | $set | has($key)))) == $set))'
   review_verdict=''; ! review_trusted || review_verdict='review verdict'
   dev_rules=$(jq -n --argjson checks "$(checks_json dev "$ACTIONS_APP_ID" review "$APP_ID" "$review_verdict" "$ACTIONS_APP_ID" "$gate_dev" "$APP_ID" "$verdict_dev")" '{
@@ -908,7 +909,9 @@ if (( def_gate == 0 && dev_gate == 0 )); then
       want=$gate_def; [[ $name == 'agent-pr: dev' ]] && want=$gate_dev
       off=''   # how the ruleset on GitHub is off
       if ! record=$(gh api "repos/$repo/rulesets/$id" 2>/dev/null); then ruleset_unread; continue; fi
-      if have=$(jq -r "$sources" <<<"$record"); ! grep -qxF "$want" <<<"$(cut -f1 <<<"$have")"; then
+      have=$(jq -r "$sources" <<<"$record")
+      if [[ -z $have ]]; then off="requires no checks"
+      elif ! grep -qxF "$want" <<<"$(cut -f1 <<<"$have")"; then
         off="requires another risk-gate check name than $def reports"
       elif [[ $(sort <<<"$have") != "$(jq -r "$sources" <<<"$body" | sort)" ]]; then
         off="requires other checks or check sources than agent-repo-setup sets"

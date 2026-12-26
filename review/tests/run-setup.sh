@@ -1105,6 +1105,20 @@ both="$(source_gap 'agent-pr: dev'), and its other settings differ too"
 su --check; check "other checks and another branch: check names both" grep -qF "$both" "$c/out"
 su; check "other checks and another branch: run names both" grep -Fxq "  $both" "$c/out"
 su; check_not "other checks and another branch: the next run names nothing" grep -qE 'differ|requires other' "$c/out"
+# A ruleset that requires no checks at all, with or without its rule for them.
+while IFS='|' read -r what more edit; do
+  new_repo current; put_ruleset 1 'agent-pr: dev' "$dev_ok"; put_ruleset 2 'agent-pr: default branch' "$def_ok"
+  edit_ruleset 1 "$edit"; line="ruleset 'agent-pr: dev' requires no checks$more"
+  su --check; want_rc "no checks, $what: check" 1
+  check "no checks, $what: check says so" grep -Fxq "NoYume/stub is missing: $line" "$c/out"
+  su --dry-run; check "no checks, $what: dry run says so" grep -Fxq "  $line" "$c/out"
+  su; check "no checks, $what: run says so" grep -Fxq "  $line" "$c/out"
+  su --check; want_rc "no checks, $what: check after the run" 0
+done <<'CASES'
+no rule for them||.rules |= map(select(.type != "required_status_checks"))
+an empty list||(.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks) = []
+no rule for them and another branch|, and its other settings differ too|(.rules |= map(select(.type != "required_status_checks"))) | .conditions.ref_name.include += ["refs/heads/release"]
+CASES
 # A rule that the owner put on top is theirs, and so is a setting that setup doesn't write.
 while IFS='|' read -r what edit; do
   new_repo current; put_ruleset 1 'agent-pr: dev' "$dev_ok"; put_ruleset 2 'agent-pr: default branch' "$def_ok"
