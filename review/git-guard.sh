@@ -527,13 +527,14 @@ read_commands() {
   # pieces end at each `)` and backtick: a pattern from each echo to the flag takes minutes on a long text.
   function printed(t,   u, seg, n, k, r, low, at, x, key, short) {
     if (t !~ /echo|printf/ || t !~ /--no-v|-[aeiopqsvz]*n|\.[Hh][Oo][Oo][Kk]/) return ""
+    # Also a flag that a variable collects first: `F=--no-...; echo $F`.
+    if (t ~ /(^|[ \t\n"\047(`;&|{=])--no-(v|ve|ver|veri|verif|verify)([^a-z-]|$)/) return " : && echo --no-verify"
     u = t; gsub(/;;|;[ \t\n]*fi/, ")", u); n = split(u, seg, /[)`]/)
     for (k = 1; k <= n; k++) {
       if (k < n && says_n(seg[k])) short = " : && echo -n"
       if (!match(seg[k], /echo|printf/)) continue
       r = substr(seg[k], RSTART)
-      if (r ~ /--no-(v|ve|ver|veri|verif|verify)([^a-z-]|$)/) return " : && echo --no-verify"
-      low = tolower(r)
+            low = tolower(r)
       if (key == "" && (at = index(low, "core.hookspath"))) {
         x = substr(r, at)
         match(x, /^[^ \t\n)"\047`;|&]*([ \t]+[^ \t\n)"\047`;|&-][^ \t\n)"\047`;|&]*)?/)
@@ -542,16 +543,20 @@ read_commands() {
     }
     return key != "" ? key : short
   }
-  function close_it(   k, s, option) {
+  function close_it(   k, s, option, t, whole) {
     end_command(); while (nested > nests[d]) end_loop()
     if (out[m] == "(") m--; else out[++m] = ")"
     q = quotes[d]; word = words[d]; part = ""; has = haves[d]; line = lines[d]; keep = keeps[d]; has_env = has_envs[d]; redirect = redirects[d]
     outer = outers[d]; chain = inner[d]; script = scripts[d]; block = blocks[d]; fresh = freshes[d]; leads = leadses[d]
     at = ats[d]; sets = setses[d]; last = lasts[d]; runner = runners[d]; says = sayses[d]; printf_ = printfs[d]; first = firsts[d]; from_pipe = from_pipes[d]; count = counts[d]; loose = looses[d]
     if (kinds[d] != "(" || redirect != "") {   # a long one is left out, but for an -S in it: what it runs is printed already
-      if (i - starts[d] < 200) for (k = starts[d]; k <= i; k++) s = s (C[k] == "\n" ? "\036" : C[k])
-      else if (has_env && substr($0, starts[d], i - starts[d] + 1) ~ /[ \t\n"\047]-([0iv]*S|-s(p[a-z-]*)?[= \t\n)`"\047])/) option = " -S"
-      else option = printed(substr($0, starts[d], i - starts[d] + 1))
+      # One that holds a flag that skips hooks, or the hooks key, is kept whole, up to 2000 characters, so that it gets
+      # the answer of a short one. Not beside an --auto, which a merge has to have as its own word.
+      t = substr($0, starts[d], i - starts[d] + 1)
+      whole = i - starts[d] < 2000 && t !~ /--auto/ && tolower(t) ~ /--no-v|core\.hookspath|[ \t\n"\047=(]-[aeiopqsvz]*n[aeiopqsvz]*[ \t\n"\047)`;|&}]/
+      if (i - starts[d] < 200 || whole) for (k = starts[d]; k <= i; k++) s = s (C[k] == "\n" ? "\036" : C[k])
+      else if (has_env && t ~ /[ \t\n"\047]-([0iv]*S|-s(p[a-z-]*)?[= \t\n)`"\047])/) option = " -S"
+      else option = printed(t)
       add(s ? s : kinds[d] == "`" ? "`" option "`" : "$(" option ")")
     }
     d--
