@@ -44,7 +44,8 @@
 # A PR that can't be read stops no other PR. One with more than 250 commits or 100 force-pushes stays like
 # that for good. The PR keeps its saved row. Without one it gets a row of "?" with no commit, which counts
 # for nothing unless "fixed later by" is filled, until a run can read the PR. stderr and a line under the
-# table name the PR and the reason. When not one PR can be read, the run ends with an error and writes nothing.
+# table name the PR and the reason. When not one of the PRs that have a report, or may have one, can be read,
+# the run ends with an error and writes nothing.
 #
 # A run takes 3 to 17 seconds for each PR that has a report's comment or a saved row, and longer after
 # many force-pushes: each replaced commit costs one more call.
@@ -376,7 +377,7 @@ jq -s -c --slurpfile saved "$tmp/saved.json" --arg today "$(date -u +%Y-%m-%d)" 
     else "right" end;
 
   $saved[0] as $saved
-  | length as $prs
+  # A PR that was read and has no report gives no row here.
   | [.[] | . as $in | .pr as $pr | $saved[$pr | tostring] as $s
      | if .unread then unread($s; .unread)
        else try row($pr; (if $s.commit then $s else null end); ($s.fixed // "  ")) catch (. as $why | $in | unread($s; $why)) end] as $built
@@ -387,7 +388,7 @@ jq -s -c --slurpfile saved "$tmp/saved.json" --arg today "$(date -u +%Y-%m-%d)" 
   | (reduce $rows[] as $r ({right: 0, wrong: 0, unmarked: 0, other: 0}; .[$r | verdict] += 1)) as $t
   | [$rows[] | select(.why)] as $unread
   | [$unread[] | "PR #\(.pr) could not be read: \(.why). \(if .blank then "Its row has only ? until a run can read it." else "Its row is the saved one." end)"] as $gaps
-  | {none: (if $prs > 0 and ($unread | length) == $prs then $unread[0] | "PR #\(.pr): \(.why)" else null end), gaps: $gaps,
+  | {none: (if $built != [] and all($built[]; .why) then $unread[0] | "PR #\(.pr): \(.why)" else null end), gaps: $gaps,
      changed: [$rows[] | select(.marked == "report changed") | .pr], missing: [$rows[] | select(.missing) | .pr], lines: [
     "The verifier\u0027s reports on the PRs into dev of \($repo): the counts of each PR\u0027s last report, and the owner\u0027s 👍 or 👎.",
     "",
@@ -401,7 +402,7 @@ jq -s -c --slurpfile saved "$tmp/saved.json" --arg today "$(date -u +%Y-%m-%d)" 
     (if $gaps == [] then empty else "", "- " + $gaps[] end)]}
 ' "$tmp/found.jsonl" >"$tmp/out.json" 2>"$tmp/err" || die "$(head -n 1 "$tmp/err" | sed -E 's/^jq: error( \(at [^)]*\))?: //')"
 none=$(jq -r '.none // empty' "$tmp/out.json")
-[[ -z $none ]] || die "not one PR could be read, so nothing is written. $none"
+[[ -z $none ]] || die "not one PR with a report could be read, so nothing is written. $none"
 jq -r '.lines[]' "$tmp/out.json" >"$tmp/out.md"
 
 if [[ -z $table ]]; then
