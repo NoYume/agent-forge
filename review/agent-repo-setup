@@ -829,6 +829,9 @@ if (( def_gate == 0 && dev_gate == 0 )); then
       jq -R 'split("\t") | {context: .[1], integration_id: (.[0] | tonumber)}' | jq -s .
   }
   sources='.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | "\(.context)\t\(.integration_id)"'
+  # others: the required checks that neither the review nor the gate reports. Setup renames those itself.
+  others='[.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] |
+    select(.context | test("^(review|review verdict|risk-gate( verdict)?( \\(.*\\))?)$") | not)]'
   # as_made: true when a ruleset on GitHub has everything that $want sets. The checks are compared through `sources`. Fields
   # that GitHub adds don't count, and neither does a rule that the owner put on top.
   as_made='. as $have | .bypass_actors == [] and
@@ -868,10 +871,7 @@ if (( def_gate == 0 && dev_gate == 0 )); then
     name=$(jq -r .name <<<"$body")
     id=$(awk -F'\t' -v n="$name" '$2 == n {print $1}' <<<"$existing")
     if [[ -n $id ]] && (( ! ci_read )); then   # the CI checks that it requires stay
-      if ! kept=$(gh api "repos/$repo/rulesets/$id" --jq '[.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] |
-          select(.context | test("^(review|review verdict|risk-gate( verdict)?( \\(.*\\))?)$") | not)]' 2>/dev/null); then
-        ruleset_unread; continue
-      fi
+      if ! kept=$(gh api "repos/$repo/rulesets/$id" --jq "$others" 2>/dev/null); then ruleset_unread; continue; fi
       body=$(jq --argjson kept "$kept" '(.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks) |=
         (. as $new | $new + [$kept[] | select(.context as $name | any($new[]; .context == $name) | not)])' <<<"$body")
     fi
@@ -892,6 +892,8 @@ if (( def_gate == 0 && dev_gate == 0 )); then
       [[ -z $off ]] || { todo+=("ruleset '$name' $off"); (( ! dry )) || say "  ruleset '$name' $off"; }
       fix || continue   # exists; setup runs re-sync the required checks
       loses "ruleset '$name'" "$record" "$body"
+      gone=$(jq -r --argjson want "$body" "($others | map(.context)) - (\$want | $others | map(.context)) | unique | join(\", \")" <<<"$record")
+      [[ -z $gone ]] || say "  ruleset '$name' no longer requires these checks: $gone"
       method=PUT path="repos/$repo/rulesets/$id"
     fi
     if (( dry )); then say "  would run: gh api -X $method $path (ruleset '$name')"; continue; fi
