@@ -460,6 +460,8 @@ send() {
   return 1
 }
 refused() { say "GitHub refused $1: $err"; failed "$1"; }   # <what>, right after a send that failed
+# A private repo without GitHub Pro can't have rulesets. GitHub's answer then names the plan to upgrade to.
+needs_plan() { [[ $1 == *'Upgrade to GitHub '* ]]; }   # <GitHub's answer>
 
 # Forks: PRs go to your fork by default, and Actions are on.
 if [[ $fork == true ]]; then
@@ -840,10 +842,9 @@ if (( def_gate == 0 && dev_gate == 0 )); then
         required_approving_review_count: 0, required_review_thread_resolution: false}},
       {type: "required_status_checks", parameters: {strict_required_status_checks_policy: false, required_status_checks: $checks}}]}')
 
-  # A private repo without GitHub Pro can't have rulesets, and there GitHub's answer to the write says so.
   rulesets_read=1
   if ! existing=$(gh api "repos/$repo/rulesets" --jq '.[] | "\(.id)\t\(.name)"' 2>&1); then
-    [[ $existing == *"Upgrade to GitHub Pro"* ]] || { rulesets_read=0; unread "the rulesets"; }
+    needs_plan "$existing" || { rulesets_read=0; unread "the rulesets"; }
     existing=''
   fi
   app_refused=0   # 1 once a ruleset was refused over the app's id, so the install step is listed once
@@ -882,7 +883,7 @@ if (( def_gate == 0 && dev_gate == 0 )); then
     if (( dry )); then say "  would run: gh api -X $method $path (ruleset '$name')"; continue; fi
     if ! send -X "$method" "$path" --input - <<<"$body"; then
       say "GitHub refused ruleset '$name': $err"
-      [[ $err == *Upgrade* || $err == *403* ]] && say "Private repos need GitHub Pro for rulesets. The local hook still blocks pushes to main and dev, but GitHub enforces no checks here."
+      needs_plan "$err" && say "Private repos need GitHub Pro for rulesets. The local hook still blocks pushes to main and dev, but GitHub enforces no checks here."
       # GitHub takes an app as a check source only in a repo the app is installed on.
       if [[ -n $verdict_dev && $err == *'Invalid integration ids'* ]]; then
         if (( ! app_refused )); then
@@ -934,7 +935,7 @@ if dev_rules=$(gh api "repos/$repo/rules/branches/dev" --jq 'any(.[]; .type == "
   [[ $dev_rules == true ]] && keep_dev=true
   # A dry run creates no ruleset, but the real run creates the dev ruleset before this lookup.
   (( dry && dev_ruleset_new )) && keep_dev=true
-elif [[ $dev_rules != *"Upgrade to GitHub Pro"* ]]; then
+elif ! needs_plan "$dev_rules"; then
   keep_dev=$(awk '{print $2}' <<<"$settings")
   if [[ $mode == check ]]; then todo+=("rules on dev not read")
   else waiting+=("Couldn't read the rules on dev, so the automatic deletion of merged branches is left as it is. Run agent-repo-setup again."); fi
