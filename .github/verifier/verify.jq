@@ -340,10 +340,11 @@ def report($plan; $record):
   | ($whole | units) as $size
   | if $size <= 65000 then $whole else $pieces | leave_out($size - 64700) | comment end;
 
-# The report on a PR that was not verified. $about is [the cause, the PR's number, the new commit].
+# The report on a PR that was not verified. $about is [the cause, the PR's number, the new commit], and
+# behind them the plan's sha when there is one.
 def not_verified:
-  $about as [$cause, $pr, $new]
-  | [ "<!-- agent-verify \($new) -->",
+  $about as [$cause, $pr, $new, $plan_sha]
+  | [ "<!-- agent-verify \($new)\(if $plan_sha then " failed \($plan_sha)" else "" end) -->",
       "**Verifier: commit `\($new[:7])` was not verified.** "
         + { none: "The PR's description claims nothing that a test could show.",
             plan: "The claims or the probes could not be written.",
@@ -352,7 +353,8 @@ def not_verified:
         + " Start the verifier again with `gh workflow run verify.yml -f pr=\($pr)`.",
       earlier_line ] | join("\n\n");
 def about_ok:
-  (.[0] | IN("none", "plan", "run", "text")) and (.[1] | digits(1; 999999999) and (startswith("0") | not)) and (.[2] | commit);
+  (.[0] | IN("none", "plan", "run", "text")) and (.[1] | digits(1; 999999999) and (startswith("0") | not)) and (.[2] | commit)
+  and (length == 3 or (.[3] | length == 64 and (test("[^0-9a-f]") | not)));
 
 # --- One run of the program
 
