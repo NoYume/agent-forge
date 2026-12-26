@@ -586,7 +586,7 @@ read_commands() {
   }
   # What a long substitution prints of a flag that skips hooks or of the hooks key, as a command that stands for it. The
   # pieces end at each `)` and backtick: a pattern from each echo to the flag takes minutes on a long text.
-  function printed(t,   u, seg, n, k, r, low, at, x, key, short, flag) {
+  function printed(t,   u, seg, n, k, r, low, at, x, key, short, flag, kept) {
     if (t !~ /echo|printf/ || t !~ /--no-v|-[aeiopqsvz]*n|\.[Hh][Oo][Oo][Kk]/) return ""
     # Also a flag that a variable collects first: `F=--no-...; echo $F`.
     if (t ~ /(^|[ \t\n"\047(`;&|{=])--no-(v|ve|ver|veri|verif|verify)([^a-z-]|$)/) flag = " : && echo --no-verify"
@@ -594,7 +594,7 @@ read_commands() {
     if (t ~ /\.[Hh][Oo][Oo][Kk]/ && match(tolower(t), /=["\047]?(-c[ \t]+["\047]?)?core\.hookspath/)) {
       x = substr(t, RSTART + 1); sub(/^["\047]/, "", x)
       match(x, /^(-c[ \t]+["\047]?)?[^ \t\n)"\047`;|&]*([ \t]+[^ \t\n)"\047`;|&-][^ \t\n)"\047`;|&]*)?/)
-      key = " : && echo " substr(x, 1, RLENGTH)
+      kept = " : && echo " substr(x, 1, RLENGTH)
     }
     u = t; gsub(/;;|;[ \t\n]*fi/, ")", u); n = split(u, seg, /[)`]/)
     for (k = 1; k <= n; k++) {
@@ -608,6 +608,7 @@ read_commands() {
         key = " : && echo " (substr(r, at > 6 ? at - 6 : 1, at > 6 ? 6 : at - 1) ~ /-c[ \t]*["\047]?$/ ? "-c " : "") substr(x, 1, RLENGTH)
       }
     }
+    if (key == "") key = kept   # one behind an echo says more
     if (flag != "") short = flag   # it skips the hooks, as `-n` does: no need to say both
     return key (key != "" && short != "" ? ";" : "") short   # the key may be written where the flag is nothing: `git config`
   }
