@@ -24,7 +24,7 @@ Earlier reports on this PR: 1 contradicted, 1 worth a look.
   Reason: The probe ran out of time.
 - **Edge case held:** "An empty tally file gives an error that names the file."
 
-The confirmed claims, every probe and its output are below. Each probe ran beside the PR's code, so code written to fool a probe could have done it.
+The confirmed claims, every probe and its output are below. Each probe ran beside the PR's code, so code written to fool a probe could have done it. A claim can cover more inputs than its probe tried. The result speaks for the ones it tried.
 
 <details>
 <summary>Confirmed claims, probes and outputs</summary>
@@ -120,7 +120,7 @@ New code, both runs: the probe answered that the edge case holds.
 2 empty.md: no table in it
 ```
 
-"Confirmed" means that the probe saw the claim hold on the new code. On the old code the claim did not hold, or what it is about wasn't there yet. Only a claim that something still works held there too.
+"Confirmed" means that the probe saw the claim hold on the new code for each input it tried. On the old code the claim did not hold, or what it is about wasn't there yet. Only a claim that something still works held there too.
 
 **Confirmed:** "`review-tally` counts a PR once when it is listed twice."
 Expected: The table has one row for PR 101.

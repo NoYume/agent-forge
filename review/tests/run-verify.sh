@@ -885,21 +885,46 @@ vtest_probes() {
 
 # The model's token never leaves the job.
 vtest_plan() {
-  vheld() { # vheld <name> <the claims' text> <the script> [the reason why there is none]
+  # vkept_in <name>: neither the token nor a marked text got out.
+  vkept_in() { is "read: $1 is in no file under out/, and nowhere in what was printed" "" "$(grep -rlF -e "$vtoken" -e SECRET "$V/out" "$c/printed" || true)"; }
+  # One in a claim refuses the plan, also when its probe holds one too.
+  vheld() { # vheld <name> <the claims' text> <the script>
     vready; vlist new edge | jq -c --arg t "$2" '.claims[1].text = $t' > "$c/claims.json"
-    jq -nc --arg s "$3" --arg why "${4:-}" '{probes: [{claim: 1, script: $s, why_not: (if $why == "" then null else $why end)}]}' > "$c/probes.json"; vsteps
-    is "read: $1 is refused" '["refused",[]]' "$(vgot '[.status, .claims]')"
-    is "read: $1 is in no file under out/, and nowhere in what was printed" "" "$(grep -rlF -e "$vtoken" -e WORDS -e "exit 40" "$V/out" "$c/printed" || true)"
+    jq -nc --arg s "$3" '{probes: [{claim: 1, script: $s, why_not: null}]}' > "$c/probes.json"; vsteps
+    is "read: $1 is refused" '["refused",[]]' "$(vgot '[.status, .claims]')"; vkept_in "$1"
   }
-  vheld "the token in a claim" "It prints $vtoken here." "exit 40"
-  vheld "the token in a probe" "WORDS" "echo $vtoken; exit 40"
-  vheld "the token with an invisible character in it" "WORDS" "echo ${vtoken:0:6}$(printf '\342\200\213')${vtoken:6}; exit 40"
-  vheld "the token where a long reason is cut" "WORDS" "exit 40" "$(printf 'x%.0s' $(seq 290))$vtoken"
+  vkey="AKIA$(printf 'A%.0s' $(seq 16))"
+  vheld "the token in a claim" "SECRET It prints $vtoken here." "exit 40 # SECRET"
+  vheld "text shaped like a credential in a claim" "SECRET $vkey" "exit 40 # SECRET"
+  vheld "the token in a claim and in a probe" "SECRET $vtoken" "echo SECRET $vtoken; exit 40"
+  # One in a probe, or in the reason why there is none, costs that claim's probe and no other.
+  vcosts() { # vcosts <name> <the script> [the reason why there is none]
+    vready; vlist new kept edge > "$c/claims.json"
+    jq -nc --arg s "$2" --arg why "${3:-}" '{probes: [{claim: 1, script: "a", why_not: null}, {claim: 2, script: $s, why_not: (if $why == "" then null else $why end)},
+      {claim: 3, script: null, why_not: "No."}]}' > "$c/probes.json"; vsteps
+    is "read: $1 costs only its claim's probe" "[\"ok\",[[1,\"WORDS new\",\"a\",null],[2,\"WORDS kept\",null,\"$vwithheld\"],[3,\"WORDS edge\",null,\"No.\"]]]" \
+      "$(vgot '[.status, [.claims[] | [.id, .text, .probe, .why_not]]]')"; vkept_in "$1"
+  }
+  vwithheld="The model's answer for it held what looks like a credential."
+  vcosts "the token in a probe" "echo SECRET $vtoken; exit 40"
+  vcosts "the token with an invisible character in it" "echo SECRET ${vtoken:0:6}$(printf '\342\200\213')${vtoken:6}; exit 40"
+  vcosts "text shaped like a credential in a probe" "echo SECRET $vkey; exit 40"
+  vcosts "the token in a reason" "" "SECRET $vtoken"
+  vcosts "the token where a long reason is cut" "" "SECRET $(printf 'x%.0s' $(seq 283))$vtoken"
   vno "no part of the token is printed or in the plan" grep -rqF -e "${vtoken:0:9}" "$V/out/plan.json" "$c/printed"
-  vheld "text shaped like a credential" "WORDS AKIA$(printf 'A%.0s' $(seq 16))" "exit 40"
+  # A jq that fails on the list of the claims must not pass for a list with none to check.
+  mkdir "$c/bin"; printf '#!/bin/sh\n[ "$1" != ".[].id" ] || exit 5\nexec "%s" "$@"\n' "$(command -v jq)" > "$c/bin/jq"; chmod +x "$c/bin/jq"
+  vplan success success PATH="$c/bin:$vcases/bin:$PATH"; vfailed "a list of claims that can't be read"
+  vno "nor does a part of the token get out then" grep -rqF -e "${vtoken:0:9}" "$V/out/plan.json" "$c/printed"
+  vready; vlist new edge > "$c/claims.json"
+  jq -nc --arg s "SECRET $vtoken" '{probes: [range(1; 3) | {claim: ., script: $s, why_not: null}]}' > "$c/probes.json"; vsteps
+  is "read: the token in every probe leaves a plan without one" "[\"ok\",[[null,\"$vwithheld\"],[null,\"$vwithheld\"]]]" "$(vgot '[.status, [.claims[] | [.probe, .why_not]]]')"
+  vkept_in "the token in every probe"
   vready; vsteps VERIFY_TOKEN_CHECK=; is "read: without a token to look for" '"ok"' "$(vgot .status)"
   mkdir "$c/bin"; printf '#!/bin/sh\nexit 1\n' > "$c/bin/perl"; chmod +x "$c/bin/perl"
   vplan success success PATH="$c/bin:$vcases/bin:$PATH"; vfailed "a text check that can't run"
+  printf '#!/bin/sh\n[ -e "%s" ] || { : > "%s"; exit 1; }\nexec "%s" "$@"\n' "$c/once" "$c/once" "$(command -v perl)" > "$c/bin/perl"
+  vplan success success PATH="$c/bin:$vcases/bin:$PATH"; vfailed "a text check that can't run on one probe"
 
   # plan after steps that were killed, or that left a broken file.
   for file in claims.json probes.json; do
@@ -940,11 +965,14 @@ vtest_example() {
     ( cd "$into" && bash "$tmp/example" ) >/dev/null 2>&1 || rc=$?
     is "read: the example probe, $1" "$2" "$rc"
   }
-  vexample "when the claim holds" 40 'def slugify(t):\n    return t.replace("è", "e").replace("û", "u").replace("é", "e").lower().replace(" ", "-")\n'
+  vplain='import unicodedata\ndef slugify(t):\n    return "".join(c for c in unicodedata.normalize("NFKD", t) if not unicodedata.combining(c)).lower().replace(" ", "-")\n'
+  vexample "when the claim holds" 40 "$vplain"
   vexample "when it doesn't" 41 'def slugify(t):\n    return t.lower().replace(" ", "-")\n'
+  vexample "when it holds for the claim's own example alone" 41 'def slugify(t):\n    return t.replace("è", "e").replace("û", "u").replace("é", "e").lower().replace(" ", "-")\n'
   vexample "when the function isn't there" 42 'def other(t):\n    return t\n'
   vexample "when the file isn't there" 42 -
   vexample "when the code can't run" 1 'import no_such_package\ndef slugify(t):\n    return "creme-brulee"\n'
+  vexample "when it holds, but the code ends with an error" 41 "import atexit, os, sys\natexit.register(lambda: (sys.stdout.flush(), os._exit(3 if sys.argv[1] != 'two words' else 0)))\n$vplain"
 }
 
 vtests="vtest_prepare vtest_description vtest_claims vtest_sessions vtest_probes vtest_plan vtest_example"
@@ -1233,6 +1261,7 @@ report_has "no confirmed claim: the sentence on the probes" "Every probe and its
 report_plan "$(claim 1 new no-probe)"; record ""; report_files; report
 report_lacks "no probe at all: nothing to unfold" "<details>"
 report_lacks "no probe at all: nothing says that one ran" "Each probe ran"
+report_lacks "no probe at all: nor what it tried" "its probe tried"
 report_has "no probe at all: the claim" '- **Not checked:** "The text."'
 report_has "no probe at all: the reason" "  Reason: It needs a network."
 report_has "no probe at all: what to look for by hand" "  Expected: The expected."
@@ -1423,7 +1452,7 @@ report_keeps() {
 report_sized 8000 9000 8000 9000
 report_keeps "all of it fits" "P1 O1old O1new P2 O2old O2new" ""
 report_has "all of it fits: the sentence" "every probe and its output are below."
-report_sized 8000 9000 8000 19000
+report_sized 8000 9000 8000 18800
 report_keeps "one output too many" "P1 O1new P2 O2old O2new" "1 output. The run's record has it."
 report_lacks "one output too many: the sentence" "every probe"
 report_sized 8000 19990 8000 19990

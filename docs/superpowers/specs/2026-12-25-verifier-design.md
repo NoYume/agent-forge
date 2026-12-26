@@ -85,7 +85,7 @@ A commit with a finished report never gets another, however the workflow is star
 
 **Files between the jobs.** The jobs hand each other files through the run's artifact store. I assume that code which broke out of its container could replace any file there. So the plan job also passes on the plan's fingerprint, a SHA-256 hash, as a job output, which a later job can't change. The run, judge and report jobs compare the plan with it. The judge job passes on the fingerprints of its answers and of the record it read, and the report job compares those. When one differs, the PR is reported as not verified.
 
-**What the models can reach.** The first plan call and the judge have no tools. The second plan call can read and search the two copies of the code and the diff. It can't run a command, reach the network or read anything else on the machine. The plan and judge jobs check everything a model wrote before they upload it, for the model token itself and for anything shaped like a credential, as the review does. When the check finds one, none of that model's text is uploaded. Neither job prints a model's text to its log. The PR's code writes the outputs, so a hit there costs only that output: the report leaves it out, says so, and keeps every result. Otherwise a PR could get rid of its failures by printing something shaped like a key.
+**What the models can reach.** The first plan call and the judge have no tools. The second plan call can read and search the two copies of the code and the diff. It can't run a command, reach the network or read anything else on the machine. The plan and judge jobs check everything a model wrote before they upload it, for the model token itself and for anything shaped like a credential, as the review does. When the check finds one, none of that model's text is uploaded. A probe is the exception: one that holds such a text is left out and its claim is not checked, because a stand-in can need a made-up key. Neither job prints a model's text to its log. The PR's code writes the outputs, so a hit there costs only that output: the report leaves it out, says so, and keeps every result. Otherwise a PR could get rid of its failures by printing something shaped like a key.
 
 **The old code** is the commit where the PR's branch left its base branch, and **the new code** is the PR's head. The diff is taken between the same two. A PR that is behind `dev` is judged on its own change, and CI already tests it merged into `dev`.
 
@@ -101,7 +101,7 @@ A claim has one of three kinds:
 
 - **new**: the PR says this works now and did not before.
 - **kept**: the PR says this still works as it did.
-- **edge**: a case the description implies but does not name, such as an empty file. The first call must give at least one, so every report holds an attempt to break the change.
+- **edge**: a case the description implies but does not name, such as an empty file. The first call must give at least one and is asked for two to four, so every report holds an attempt to break the change. An edge case can name a kind of input and leave the exact input to the second call, which sees what the code looks for.
 
 A claim that needs GitHub, macOS, a real model or hardware gets no probe. The report lists it as not checked, with the reason.
 
@@ -114,6 +114,8 @@ A probe starts the PR's code as a separate process and looks at what comes out: 
 A probe gets a copy of one version of the repo and doesn't know which. A script outside the container runs each probe twice on both versions, each time in a new container, and writes down the exit status, the time and the output. The probe runs in a copy of bash that the PR's code can't read or change while it runs, so the code can't simply rewrite the exit status.
 
 The container has no network, no key and limits on memory, processes and time. Its image is built from a Dockerfile in agent-forge's `main`, before any code of the PR is on the machine.
+
+When a claim is a rule about many inputs, its probe tries the author's example and three to six others, picked from the code to show the rule wrong. It holds only when every input gave the expected result. In the trial's first ten reports two rules were confirmed after little more than their example was tried, and neither was true.
 
 ### Results
 
@@ -135,7 +137,7 @@ A script works out each claim's result from the exit statuses. Here "holds" is 4
 
 "Any" means that the script doesn't look at that run. "Absent" on the new code never counts as a failure, because a probe that looks in the wrong folder would then accuse a change that works. Everything else is "could not check": any other status, a timeout, two runs that differ, or a missing record.
 
-Then the judge reads each probe and its output. It lowers "confirmed" or "held" to "could not check" when the probe doesn't test the claim, when the old code failed for a reason that has nothing to do with the claim, when the probe only looks for text in a changed file, or when it loads the PR's code into its own shell.
+Then the judge reads each probe and its output. It lowers "confirmed" or "held" to "could not check" when the probe doesn't test the claim, when it tried a rule on its own example alone, when the old code failed for a reason that has nothing to do with the claim, when the probe only looks for text in a changed file, or when it loads the PR's code into its own shell.
 
 It can't lower a failure. The PR's code writes the output that the judge reads, so an output could otherwise talk it into hiding one. When it thinks the probe itself is wrong, the report shows the failure with that doubt beside it.
 
@@ -155,7 +157,7 @@ The app posts a comment for each commit it verified, and folds away the one befo
 >   Reason: This needs GitHub's schedule.
 > - **Edge case held:** "An empty tally file gives an error that names the file."
 >
-> The confirmed claims, every probe and its output are below. Each probe ran beside the PR's code, so code written to fool a probe could have done it.
+> The confirmed claims, every probe and its output are below. Each probe ran beside the PR's code, so code written to fool a probe could have done it. A claim can cover more inputs than its probe tried. The result speaks for the ones it tried.
 >
 > React with 👍 if this matches what you see, and 👎 if it doesn't.
 
