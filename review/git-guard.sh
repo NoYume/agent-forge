@@ -787,7 +787,11 @@ cut_braces() { # the innermost braces first
     from=${BASH_REMATCH[1]} to=${BASH_REMATCH[3]}
     IFS=, read -ra choices <<<"${BASH_REMATCH[2]},"
     for choice in "${choices[@]}"; do cut_braces "$from$choice$to"; done
-  elif [[ $1 == *[\$\`]* || ( -n $1 && ! $1 =~ $blank ) ]]; then given+=("$1")
+  elif [[ $1 == *[\$\`]* ]]; then
+    given+=("$1")
+    # The shell cuts a variable that is only partly known too, so a flag written out in it reaches git.
+    [[ ! $1 =~ $blank(--no-v[a-z-]*) ]] || given+=("${BASH_REMATCH[1]}")
+  elif [[ -n $1 && ! $1 =~ $blank ]]; then given+=("$1")
   else
     read -ra choices <<<"${1//$'\036'/ }"
     given+=("${choices[@]}")

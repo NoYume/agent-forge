@@ -2040,3 +2040,9 @@ deny	feature	git clone -6ccore.hooksPath=/dev/null u d
 deny	feature	git clone --conf core.hooksPath=/dev/null u d
 deny	feature	git clone --conf=core.hooksPath=/dev/null u d
 allow	feature	git clone -vc core.autocrlf=false u d
+deny	feature	cd r && git add -A && FLAGS="--author=$ME --no-verify" && git commit $FLAGS -m x
+deny	feature	git add -A; D=$(date +%F); O="--date=$D --no-verify"; git commit $O -m x
+deny	feature	git fetch; if [ "$CI" = true ]; then FLAGS="$FLAGS --no-verify"; fi; git push $FLAGS origin feature/x
+deny	feature	O="$O --no-verify"; git merge $O feature/y
+allow	feature	git add -A; M="$M --no-verify"; git commit -m "$M"
+allow	feature	O="$O --no-verify-signatures"; git merge $O feature/y
