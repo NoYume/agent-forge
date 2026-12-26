@@ -416,8 +416,8 @@ if [[ -z $url ]]; then
   exit 2
 fi
 repo=${url#*github.com[:/]}; repo=${repo%.git}
-read -r def fork admin < <(gh api "repos/$repo" --jq '"\(.default_branch) \(.fork) \(.permissions.admin)"' 2>/dev/null)
-if [[ -z ${def:-} ]]; then say "Can't read $repo on GitHub (gh auth status?)."; exit 2; fi
+if ! about=$(gh api "repos/$repo" --jq '"\(.default_branch) \(.fork) \(.permissions.admin) \(.visibility)"' 2>/dev/null); then say "Can't read $repo on GitHub (gh auth status?)."; exit 2; fi
+read -r def fork admin visibility <<<"$about"
 if [[ $admin != true ]]; then
   say "$repo isn't yours to configure. Agents still use their own branches here; PRs follow that repo's rules."
   exit 0
@@ -428,37 +428,19 @@ tmpdir=$(mktemp -d) || { say "agent-repo-setup can't make a temporary folder (se
 trap 'rm -rf "$tmpdir"' EXIT
 fix() { [[ $mode == setup ]]; }  # true when this run may change things
 missing() { todo+=("$1"); ! fix || run "${@:2}" || failed "$1"; }   # <what> <the command that makes it>
-
-# Forks: PRs go to your fork by default, and Actions are on.
-if [[ $fork == true ]]; then
-  if [[ $(gh repo set-default --view 2>/dev/null) != "$repo" ]]; then
-    missing "gh default repo for this fork" gh repo set-default "$repo"
-  fi
-  if [[ $(gh api "repos/$repo/actions/permissions" --jq .enabled 2>/dev/null) != true ]]; then
-    missing "Actions enabled on the fork" gh api -X PUT "repos/$repo/actions/permissions" -F enabled=true -f allowed_actions=all
-  fi
-fi
-
-# Labels.
-have_labels=$(gh label list -R "$repo" --limit 200 --json name --jq '.[].name' 2>/dev/null)
-if ! grep -qx needs-review <<<"$have_labels"; then
-  missing "needs-review label" gh label create needs-review -R "$repo" --color D93F0B --description "Owner reviews before merge" --force
-fi
-if ! grep -qx approved <<<"$have_labels"; then
-  missing "approved label" gh label create approved -R "$repo" --color 0E8A16 --description "Owner signed off on this push" --force
-fi
-if ! grep -qx awaiting-owner <<<"$have_labels"; then
-  missing "awaiting-owner label" gh label create awaiting-owner -R "$repo" --color FBCA04 --description "Flagged by the gate, waiting for the owner's sign-off" --force
-fi
-
-# Environments. agent-model holds the model's token and agent-verdict holds the app's key. Each admits
-# the default branch only, so a workflow on any other branch can't read its secrets. A branch someone
-# else admitted is reported and left: only the owner knows why it is there. `sealed` lists the
-# environments this run saw limited to the default branch alone, and secrets go into no other, so a
-# lookup or a write that fails never leaves the key where another branch could read it.
-unread() { # <what>: a lookup failed for another reason than "not there"
+not_read=''
+unread() { # <what>: a lookup failed for another reason than "not there". Each is listed once.
+  [[ $not_read != *"<$1>"* ]] || return 0
+  not_read+="<$1>"
   if [[ $mode == check ]]; then todo+=("$1 not read")
-  else waiting+=("Couldn't read $1, so setup left it alone. Run agent-repo-setup again."); fi
+  else waiting+=("Couldn't read $1, so setup left that alone. Run agent-repo-setup again."); fi
+}
+# look <what> <gh arguments>: puts what gh prints into `got`. It returns 1 when GitHub answers 404, so <what> isn't there.
+# When the call fails for another reason, <what> is listed as not read, and look returns 2.
+look() {
+  got=$(gh "${@:2}" 2>&1) && return
+  if [[ $got == *'HTTP 404'* ]]; then got=''; return 1; fi
+  got=''; unread "$1"; return 2
 }
 # send <gh api arguments>: a write to GitHub's API. When it fails, `err` is gh's line with GitHub's reasons behind it.
 # No call passes --silent: gh's own line holds only GitHub's message, and the reasons are in the body's errors. The body
@@ -472,6 +454,31 @@ send() {
   return 1
 }
 refused() { say "GitHub refused $1: $err"; failed "$1"; }   # <what>, right after a send that failed
+
+# Forks: PRs go to your fork by default, and Actions are on.
+if [[ $fork == true ]]; then
+  if [[ $(gh repo set-default --view 2>/dev/null) != "$repo" ]]; then
+    missing "gh default repo for this fork" gh repo set-default "$repo"
+  fi
+  if ! actions_on=$(gh api "repos/$repo/actions/permissions" --jq .enabled 2>/dev/null); then unread "whether Actions are enabled on the fork"
+  elif [[ $actions_on != true ]]; then
+    missing "Actions enabled on the fork" gh api -X PUT "repos/$repo/actions/permissions" -F enabled=true -f allowed_actions=all
+  fi
+fi
+
+# Labels.
+label() { grep -qx "$1" <<<"$have_labels" || missing "$1 label" gh label create "$1" -R "$repo" --color "$2" --description "$3" --force; }
+if have_labels=$(gh label list -R "$repo" --limit 200 --json name --jq '.[].name' 2>/dev/null); then
+  label needs-review D93F0B "Owner reviews before merge"
+  label approved 0E8A16 "Owner signed off on this push"
+  label awaiting-owner FBCA04 "Flagged by the gate, waiting for the owner's sign-off"
+else unread "the labels"; fi
+
+# Environments. agent-model holds the model's token and agent-verdict holds the app's key. Each admits
+# the default branch only, so a workflow on any other branch can't read its secrets. A branch someone
+# else admitted is reported and left: only the owner knows why it is there. `sealed` lists the
+# environments this run saw limited to the default branch alone, and secrets go into no other, so a
+# lookup or a write that fails never leaves the key where another branch could read it.
 sealed=' '
 for e in agent-model agent-verdict; do
   if ! limited=$(gh api "repos/$repo/environments/$e" --jq '.deployment_branch_policy | "\(.protected_branches) \(.custom_branch_policies)"' 2>&1); then
@@ -527,10 +534,10 @@ review_trusted() { grep -qF 'environment: agent-verdict' <<<"$review_wf"; }
 # runs on pull_request stays out of it. A policy of this name that covers other files is replaced, so
 # there is never a second one.
 POLICY_NAME="agent-pr: allow risk-gate pull_request_target"
-if (( review_read )) && [[ $(gh api "repos/$repo" --jq .visibility) == public ]]; then
+digest_read() { look "the digest workflow on $def" api -H 'Accept: application/vnd.github.raw' "repos/$repo/contents/.github/workflows/digest.yml?ref=$def"; (( $? < 2 )); }
+if (( review_read )) && [[ $visibility == public ]] && digest_read; then
   policy_paths=(.github/workflows/risk-gate.yml) policy_names=('the risk gate')
-  if gh api -H 'Accept: application/vnd.github.raw' "repos/$repo/contents/.github/workflows/digest.yml?ref=$def" 2>/dev/null |
-      grep -cE '^[[:space:]]*pull_request_target:' >/dev/null; then
+  if grep -qE '^[[:space:]]*pull_request_target:' <<<"$got"; then
     policy_paths+=(.github/workflows/digest.yml); policy_names+=('the digest')
   fi
   if review_trusted; then policy_paths+=(.github/workflows/review.yml); policy_names+=('the review'); fi
@@ -581,9 +588,10 @@ set_token() { # <what> [--env <environment>]: the token from the Keychain into a
   elif ! hands_over "$KEYCHAIN_SERVICE"; then token_locked=1
   elif ! security find-generic-password -a "$USER" -s "$KEYCHAIN_SERVICE" -w | gh secret set "$SECRET" "$@" -R "$repo"; then failed "$what"; fi
 }
-repo_token=0   # 1 when the repo-level secret is there
-gh secret list -R "$repo" --json name --jq '.[].name' 2>/dev/null | grep -qx "$SECRET" && repo_token=1
-if (( ! repo_token && review_read )) && ! review_trusted; then
+repo_token=''   # 1 when the repo-level secret is there, 0 when it isn't, empty when that wasn't read
+if repo_secrets=$(gh secret list -R "$repo" --json name --jq '.[].name' 2>/dev/null); then repo_token=$(grep -cx "$SECRET" <<<"$repo_secrets")
+else unread "the repo's secrets"; fi
+if [[ $repo_token == 0 ]] && (( review_read )) && ! review_trusted; then
   todo+=("$SECRET secret")
   fix && set_token "$SECRET secret"
 fi
@@ -591,15 +599,17 @@ fi
 # The same token in both environments, and the app's key in agent-verdict only: the job that calls the
 # model never holds the key. Each is piped from the Keychain so it never prints, and only into a sealed
 # environment.
-env_lacks() { ! grep -qxF "$2" <<<"$(gh secret list --env "$1" -R "$repo" --json name --jq '.[].name' 2>/dev/null)"; }   # <environment> <secret>
+# env_has <environment> <secret>: returns 1 when the secret isn't there, and 2 when the lookup failed.
+env_has() { look "the secrets in environment $1" secret list --env "$1" -R "$repo" --json name --jq '.[].name' && grep -qxF "$2" <<<"$got"; }
 for e in agent-model agent-verdict; do
-  env_lacks "$e" "$SECRET" || continue
+  env_has "$e" "$SECRET"; (( $? == 1 )) || continue
   todo+=("$SECRET secret in $e")
   fix && [[ $sealed == *" $e "* ]] && set_token "$SECRET secret in $e" --env "$e"
 done
 (( need_token )) && waiting+=("Store the review token once: run 'claude setup-token', then: security add-generic-password -a \"\$USER\" -s $KEYCHAIN_SERVICE -w   (paste it when asked)")
 (( token_locked )) && locked "$KEYCHAIN_SERVICE"
-if env_lacks agent-verdict "$APP_SECRET"; then
+env_has agent-verdict "$APP_SECRET"
+if (( $? == 1 )); then
   todo+=("$APP_SECRET secret in agent-verdict")
   if fix && [[ $sealed == *' agent-verdict '* ]]; then
     store_key="Store the app's key once, base64-encoded on one line: security add-generic-password -U -a \"\$USER\" -s $APP_KEYCHAIN_SERVICE -w \"\$(base64 -i <the app's .pem file> | tr -d '\\n')\""
@@ -616,24 +626,26 @@ if env_lacks agent-verdict "$APP_SECRET"; then
 fi
 # The trusted review reads the token from its environment, so the repo-level one goes: a workflow on
 # any branch can read a repo-level secret. It goes only once both environments hold the token.
-if review_trusted && (( repo_token )); then
+if review_trusted && [[ $repo_token == 1 ]]; then
   todo+=("removal of the repo-level $SECRET secret")
-  if fix && ! env_lacks agent-model "$SECRET" && ! env_lacks agent-verdict "$SECRET"; then
+  if fix && env_has agent-model "$SECRET" && env_has agent-verdict "$SECRET"; then
     run gh secret delete "$SECRET" -R "$repo" || waiting+=("Couldn't delete the repo-level $SECRET secret (see the error above). Run agent-repo-setup again.")
   fi
 fi
 # The app's client id is public, so it is a variable. The gate's job hands it to the token action.
-if ! grep -qxF "$APP_VARIABLE=$APP_CLIENT_ID" <<<"$(gh variable list -R "$repo" --json name,value --jq '.[] | "\(.name)=\(.value)"' 2>/dev/null)"; then
+if ! variables=$(gh variable list -R "$repo" --json name,value --jq '.[] | "\(.name)=\(.value)"' 2>/dev/null); then unread "the repo's variables"
+elif ! grep -qxF "$APP_VARIABLE=$APP_CLIENT_ID" <<<"$variables"; then
   missing "$APP_VARIABLE variable" gh variable set "$APP_VARIABLE" -R "$repo" --body "$APP_CLIENT_ID"
 fi
 
-on_branch() { gh api "repos/$repo/contents/.github/workflows/risk-gate.yml?ref=$1" --silent 2>/dev/null; }
+gate_on() { look "the gate workflow on $1" api "repos/$repo/contents/.github/workflows/risk-gate.yml?ref=$1" --silent; }   # <branch>
 
 # Workflows on the default branch, through a PR the user merges.
-if ! on_branch "$def"; then
+gate_on "$def"; def_gate=$?   # 0 when the branch has the workflow, 1 when it doesn't, 2 when that wasn't read
+if (( def_gate == 1 )); then
   todo+=("workflows on $def")
-  open_pr=$(gh pr list -R "$repo" --head "$SETUP_BRANCH" --state open --json url --jq '.[0].url' 2>/dev/null)
-  if [[ -n $open_pr ]]; then
+  if ! open_pr=$(gh pr list -R "$repo" --head "$SETUP_BRANCH" --state open --json url --jq '.[0].url' 2>/dev/null); then unread "the list of open PRs"
+  elif [[ -n $open_pr ]]; then
     waiting+=("Merge the setup PR into $def: $open_pr, then run agent-repo-setup again.")
   elif fix; then
     say "Opening a PR into $def with the review and risk-gate workflows."
@@ -658,17 +670,22 @@ if ! on_branch "$def"; then
 fi
 
 # dev, created from the default branch once the workflows are there.
-if on_branch "$def"; then
-  if ! gh api "repos/$repo/branches/dev" --silent 2>/dev/null; then
-    todo+=("dev branch")
-    if fix; then
-      sha=$(gh api "repos/$repo/git/ref/heads/$def" --jq .object.sha) &&
-        run gh api "repos/$repo/git/refs" -f ref=refs/heads/dev -f sha="$sha" --silent || failed "dev branch, and with it the rulesets"
-    fi
-  elif ! on_branch dev; then
-    todo+=("workflows on dev")
-    waiting+=("dev predates the workflows. Bring $def into dev yourself (git push origin origin/$def:dev if dev is behind $def), then run agent-repo-setup again.")
-  fi
+dev_gate=1
+if (( def_gate == 0 )); then
+  look "the branch dev" api "repos/$repo/branches/dev" --silent
+  case $? in
+    0) gate_on dev; dev_gate=$?
+       if (( dev_gate == 1 )); then
+         todo+=("workflows on dev")
+         waiting+=("dev predates the workflows. Bring $def into dev yourself (git push origin origin/$def:dev if dev is behind $def), then run agent-repo-setup again.")
+       fi ;;
+    1) todo+=("dev branch")
+       if fix; then
+         if sha=$(gh api "repos/$repo/git/ref/heads/$def" --jq .object.sha) &&
+           run gh api "repos/$repo/git/refs" -f ref=refs/heads/dev -f sha="$sha" --silent; then dev_gate=$dry   # a new dev has $def's workflow, and a dry run made none
+         else failed "dev branch, and with it the rulesets"; fi
+       fi ;;
+  esac
 fi
 
 # Rulesets. Required checks: review and risk-gate, plus the CI jobs that every PR reports, each tied to
@@ -676,7 +693,7 @@ fi
 # default branch's workflow writes it. A required check with no source passes on a check of that name
 # from anyone.
 dev_ruleset_new=0   # 1 when this run creates the dev ruleset
-if on_branch "$def" && on_branch dev; then
+if (( def_gate == 0 && dev_gate == 0 )); then
   # The checks that the repo's own CI jobs report. A required check that GitHub never reports blocks the PR, so a ruleset
   # requires only the names that the workflows together report on every PR into its branch. The run lists the other jobs:
   # those that a filter keeps from some PRs or from all, and those whose name varies, because GitHub adds a matrix value
@@ -806,10 +823,15 @@ if on_branch "$def" && on_branch dev; then
         required_approving_review_count: 0, required_review_thread_resolution: false}},
       {type: "required_status_checks", parameters: {strict_required_status_checks_policy: false, required_status_checks: $checks}}]}')
 
-  existing=$(gh api "repos/$repo/rulesets" --jq '.[] | "\(.id)\t\(.name)"' 2>/dev/null)
+  # A private repo without GitHub Pro can't have rulesets, and there GitHub's answer to the write says so.
+  rulesets_read=1
+  if ! existing=$(gh api "repos/$repo/rulesets" --jq '.[] | "\(.id)\t\(.name)"' 2>&1); then
+    [[ $existing == *"Upgrade to GitHub Pro"* ]] || { rulesets_read=0; unread "the rulesets"; }
+    existing=''
+  fi
   app_refused=0   # 1 once a ruleset was refused over the app's id, so the install step is listed once
   for body in "$dev_rules" "$def_rules"; do
-    [[ -n $gate_dev ]] && (( review_read )) || break   # the gate's or the review's workflow wasn't read: change no ruleset
+    [[ -n $gate_dev ]] && (( review_read && rulesets_read )) || break   # a workflow or the rulesets weren't read: change no ruleset
     name=$(jq -r .name <<<"$body")
     id=$(awk -F'\t' -v n="$name" '$2 == n {print $1}' <<<"$existing")
     if [[ -n $id ]] && (( ! ci_read )); then   # the CI checks that it requires stay
@@ -908,7 +930,10 @@ fi
 
 # Gate files against the templates, on origin/dev (or the default branch). Setup doesn't open
 # the update PR; it says to run --update and counts as not finished.
-git fetch -q origin 2>/dev/null || say "Couldn't fetch origin; comparing the gate files with the last fetch."
+if ! git fetch -q origin 2>/dev/null; then
+  if [[ $mode == check ]]; then todo+=("origin not fetched, so the gate files were compared with the last fetch")
+  else waiting+=("Couldn't fetch origin, so the gate files were compared with the last fetch. Run agent-repo-setup again."); fi
+fi
 gate_ref=origin/dev; git rev-parse -q --verify refs/remotes/origin/dev >/dev/null || gate_ref=origin/$def
 gate_diff "$gate_ref"
 case $? in

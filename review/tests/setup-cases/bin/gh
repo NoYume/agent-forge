@@ -8,6 +8,8 @@
 #                      when the folder is absent
 #   no_dev_rule        when present, no rule covers dev: the rules lookup answers 403, as GitHub
 #                      does for a private repo without Pro
+#   no_pro             when present, the repo is private and without Pro: listing its rulesets and making
+#                      one answer 403
 #   rate_limited       when present, the rules lookup answers 403 "API rate limit exceeded"
 #   delete_on_merge.txt  the repo's delete_branch_on_merge setting; true when absent
 #   auto_merge.txt     the repo's allow_auto_merge setting; true when absent
@@ -130,6 +132,7 @@ case "$1 ${2:-}" in
     if [[ " $orig " == *' --view '* ]]; then cat "$d/set_default.txt" 2>/dev/null || true; else echo "$3" >"$d/set_default.txt"; fi ;;
   "repo edit") ;;
   "api repos/"*"/rulesets")
+    [[ ! -e $d/no_pro ]] || needs_pro
     [[ $method != POST ]] || refused ruleset
     if [[ -e $d/no_rulesets ]]; then echo '[]' | out; exit 0; fi
     echo '[{"id": 1, "name": "agent-pr: dev"}, {"id": 2, "name": "agent-pr: default branch"}]' | out ;;

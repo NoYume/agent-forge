@@ -1341,6 +1341,69 @@ check_not "review workflow unread: no policy is written" grep -qE '^api -X (PUT|
 STUB_FAIL=$review_read su --check; want_rc "review workflow unread: check" 1
 check "review workflow unread: check says so" grep -qF 'the review workflow on main not read' "$c/out"
 
+# The other lookups. One that fails is "not read" too, and never leads to a write.
+read_fails() { # read_fails <what isn't read> <text the failing call has> <the write it must not lead to>
+  STUB_FAIL=$2 su; want_rc "$1 unread: run" 1
+  check "$1 unread: run says so" grep -qF "Couldn't read $1, so setup left that alone." "$c/out"
+  check "$1 unread: run says it once" test "$(grep -cF "Couldn't read $1," "$c/out")" -eq 1
+  check_not "$1 unread: not called set up" grep -q 'is set up' "$c/out"
+  check_not "$1 unread: nothing is written over it" grep -qE "$3" "$c/log"
+  STUB_FAIL=$2 su --check; want_rc "$1 unread: check" 1
+  check "$1 unread: check says so" grep -qF "$1 not read" "$c/out"
+}
+new_repo current
+read_fails 'the labels' 'label list' '^label create'
+check_not "the labels unread: check calls none missing" grep -qF 'needs-review label' "$c/out"
+new_repo current; touch "$c/fork"; echo NoYume/stub >"$c/set_default.txt"
+read_fails 'whether Actions are enabled on the fork' 'actions/permissions --jq' 'PUT repos/NoYume/stub/actions/permissions'
+new_repo current; review_wf
+read_fails "the repo's secrets" 'secret list -R' '^secret (set|delete)'
+new_repo current; review_wf
+read_fails 'the secrets in environment agent-model' 'secret list --env agent-model' '^secret (set|delete)'
+new_repo current
+read_fails 'the secrets in environment agent-verdict' 'secret list --env agent-verdict' '^secret (set|delete)'
+new_repo current
+read_fails "the repo's variables" 'variable list' '^variable set'
+new_repo current; echo public >"$c/visibility.txt"; digest_on pull_request_target; put_policy "$both_files"
+read_fails 'the digest workflow on main' 'workflows/digest.yml?ref=main' 'actions/policies.* --input'
+new_repo current
+read_fails 'the gate workflow on main' 'risk-gate.yml?ref=main --silent' '^pr (list|create)'
+new_repo current
+read_fails 'the gate workflow on dev' 'risk-gate.yml?ref=dev --silent' '^api -X PUT repos/NoYume/stub/rulesets'
+check_not "the gate workflow on dev unread: dev isn't called older" grep -qF 'workflows on dev' "$c/out"
+new_repo current
+read_fails 'the branch dev' ' repos/NoYume/stub/branches/dev' 'git/refs'
+new_repo none
+read_fails 'the list of open PRs' 'pr list' '^pr create'
+new_repo current; touch "$c/no_dev_rule"
+read_fails 'the rulesets' 'repos/NoYume/stub/rulesets --jq' '^api -X (PUT|POST) repos/NoYume/stub/rulesets'
+check_not "the rulesets unread: check calls none missing" grep -qF "ruleset 'agent-pr" "$c/out"
+# A private repo without Pro answers the list with 403, and there that means that it has none.
+new_repo current; touch "$c/no_pro" "$c/no_dev_rule"
+su; want_rc "no Pro: run" 1
+check "no Pro: run says so" grep -qF 'Private repos need GitHub Pro for rulesets.' "$c/out"
+check_not "no Pro: the rulesets don't count as unread" grep -qF "Couldn't read the rulesets" "$c/out"
+su --check; want_rc "no Pro: check" 1
+check "no Pro: check lists the rulesets" grep -qF "ruleset 'agent-pr: dev'; ruleset 'agent-pr: default branch'" "$c/out"
+# The repo itself. gh prints GitHub's error where the answer would be, and that is no answer.
+new_repo current
+STUB_FAIL='api repos/NoYume/stub --jq "' su; want_rc "the repo unread: run" 2
+check "the repo unread: run says so" grep -qF "Can't read NoYume/stub on GitHub" "$c/out"
+check_not "the repo unread: it isn't called someone else's" grep -qF "isn't yours" "$c/out"
+new_repo current; echo public >"$c/visibility.txt"
+STUB_FAIL='--jq .visibility' su --check; want_rc "public, no policy, visibility read with the rest: check" 1
+check "public, no policy, visibility read with the rest: check lists the policy" grep -qF "$gate_gap" "$c/out"
+# With origin out of reach the gate files are compared with an older state, so the run can't end as set up.
+new_repo current; mv "$c/remote" "$c/remote.gone"
+su; want_rc "origin not fetched: run" 1
+check "origin not fetched: run says so" grep -qF "Couldn't fetch origin" "$c/out"
+su --check; want_rc "origin not fetched: check" 1
+check "origin not fetched: check says so" grep -qF 'origin not fetched' "$c/out"
+no_dev; : >"$c/log"
+su --dry-run; want_rc "no dev: dry run" 0
+check "no dev: dry run shows the branch it would make" grep -qF 'would run: gh api repos/NoYume/stub/git/refs -f ref=refs/heads/dev' "$c/out"
+check "no dev: dry run makes none" test -e "$c/dev_missing"
+
 # A public repo's policy.
 review_files='[".github/workflows/risk-gate.yml",".github/workflows/review.yml"]'
 all_files='[".github/workflows/risk-gate.yml",".github/workflows/digest.yml",".github/workflows/review.yml"]'
