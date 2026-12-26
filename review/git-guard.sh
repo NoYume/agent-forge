@@ -945,6 +945,7 @@ new_clone() { # new_clone <folder> <the words after clone>
       -c?*) no_hooks_path "${1#-c}" ;;
       --config=*) no_hooks_path "${1#*=}" ;;
       --branch=*) known "${1#*=}"; on=$filled ;;
+      -b?*) known "${1#-b}"; on=$filled ;;
       -o | --origin | --depth | --reference | --reference-if-able | --filter | -j | --jobs | --separate-git-dir | --template | -u | --upload-pack | --upstream-remote-name | --shallow-since | --shallow-exclude | --server-option | --bundle-uri | --ref-format | --revision) shift ;;
       -*) ;;
       *) given+=("$1") ;;
