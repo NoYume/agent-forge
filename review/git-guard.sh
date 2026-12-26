@@ -164,10 +164,11 @@ if has "$label_cmd"; then
   if has "${gh}api|${w}curl[[:space:]]" && has 'deleteLabel'; then
     deny "Deleting a label through GraphQL could remove 'needs-review'. Leave labels alone and tell the user."
   fi
-  # The method matches in any case. PATCH on an issue with a labels field replaces every label too.
+  # The method matches in any case, the flag only as written: `bug-fix deletes` is no -X. PATCH on an issue with a labels field replaces every label too.
   if has "${gh}api|${w}curl[[:space:]]" && has 'labels' \
-    && { grep -Eqi -- '(-[[:alpha:]]*X|--method|--request)[[:space:]=]*(PUT|DELETE)|removeLabels|clearLabels' <<<"$typed" \
-         || { grep -Eqi -- '(-[[:alpha:]]*X|--method|--request)[[:space:]=]*PATCH' <<<"$typed" && has 'issues/[0-9]+'; }; }; then
+    && { has '(-[[:alpha:]]*X|--method|--request)[[:space:]=]*([Pp][Uu][Tt]|[Dd][Ee][Ll][Ee][Tt][Ee])' \
+         || grep -Eqi -- 'removeLabels|clearLabels' <<<"$typed" \
+         || { has '(-[[:alpha:]]*X|--method|--request)[[:space:]=]*[Pp][Aa][Tt][Cc][Hh]' && has 'issues/[0-9]+'; }; }; then
     deny "Replacing or deleting PR labels through the API could drop 'needs-review'. Add labels with 'gh pr edit <n> --add-label <name>'."
   fi
 fi
