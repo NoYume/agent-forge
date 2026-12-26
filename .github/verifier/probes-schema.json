@@ -1,0 +1,8 @@
+{"type": "object", "additionalProperties": false, "required": ["probes"],
+ "properties": {
+   "probes": {"type": "array", "maxItems": 8, "items": {"type": "object", "additionalProperties": false,
+     "required": ["claim", "script", "why_not"],
+     "properties": {
+       "claim": {"type": "integer", "minimum": 1},
+       "script": {"type": ["string", "null"]},
+       "why_not": {"type": ["string", "null"]}}}}}}

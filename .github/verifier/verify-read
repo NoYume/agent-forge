@@ -1,0 +1,308 @@
+#!/usr/bin/env bash
+# Read a PR and have the model write its claims and then a probe for each. Four steps, each in the
+# folder $VERIFY_DIR, which prepare makes.
+#
+#   verify-read prepare <owner/repo> <pr> <new sha>
+#       Reads the PR and lays out both versions of its code. Refuses a PR from a fork, and one whose
+#       head isn't <new sha>. Env: GH_TOKEN (read-only).
+#   verify-read claims
+#       The first model call. It gets the PR's title and description, and nothing about the code. Env:
+#       the model token. With an empty description it calls no model. Neither call is given a GitHub token.
+#   verify-read probes
+#       The second model call. It gets the claims and can read both versions and the diff. Env: the
+#       model token. With no claims it calls no model.
+#   verify-read plan <the claims step's outcome> <the probes step's outcome>
+#       Writes out/plan.json. The outcomes are GitHub's words for a step, and any but success means that
+#       the step gave nothing. Env: VERIFY_TOKEN_CHECK, the model token, to compare only. When a claim or
+#       a probe holds it, or text shaped like a credential, the plan has no claims and the status
+#       "refused".
+#
+# What is in $VERIFY_DIR:
+#   out/            what the run job gets: plan.json, and old.tgz and new.tgz, the two archives as GitHub
+#                   packed them. Nothing else in the folder may leave the job.
+#   pr/             the one folder the second call can read: old/, new/ and pr.diff. The old commit is
+#                   where the PR's branch left its base branch, and the diff is taken from it to the head.
+#   facts.json      the repo, the PR and the two commits. The old one is "" until prepare knows it.
+#   ready           there once prepare has finished
+#   claims-input.md what the first call reads after its prompt, from claims-input.jq. Empty when the
+#                   description says nothing.
+#   settings.json   the second call's settings, outside pr/ so that no file of the PR replaces them
+#   claims.json     the first answer: [{id, kind, text, expect}]. The script gives the ids.
+#   probes.json     the second answer: [{claim, script, why_not}]
+#   claims.log, claims.err, claims.timeout     the first call's sessions, the CLI's stderr, and a mark
+#                   that the call outlived its limit. The same for probes.
+#
+# The model must not take a file of the PR for its instructions. Both calls run in an empty folder with
+# CLAUDE.md files and MCP servers off, and prepare deletes every folder named .claude from pr/, because
+# Claude Code loads skills from a folder it is given. It deletes the symlinks too. The CLI's git status
+# is off as well: with $VERIFY_DIR inside a git repo, it would show the first call commits and files.
+#
+# Nothing a model or the PR's author wrote is printed, file names included: the log of a run can be
+# public. What fails is named by its cause. No text from the PR or a model is put on a command line. The
+# call itself, its limit and its second try are in model-call.sh, in the folder agent-gate beside this one.
+#
+# A caller stops when prepare fails. In a folder that was there before, plan would take the facts of the
+# earlier run.
+#
+# plan writes a plan that verify-rules accepts, or none. Whatever the two model steps left behind, it exits
+# 0 with a plan, which says failed or timeout when there is nothing to run. When the folder can't be
+# written, or facts.json can't be used, it exits 2 and there is no plan.
+#
+# Exit: 0 done, 1 the model call failed or timed out, 2 anything else.
+# Env: VERIFY_DIR, an absolute path with plain characters. It has no default.
+#      VERIFY_MODEL (default claude-sonnet-5-6).
+#      VERIFY_CLAUDE, the full path of the CLI to run, for tests and on a Mac. With it set, prepare
+#      downloads none.
+#      VERIFY_CLAIMS_TIMEOUT and VERIFY_PROBES_TIMEOUT, the two limits in seconds (120 and 420), and
+#      VERIFY_GRACE, the seconds between TERM and KILL (5).
+
+set -Eeuo pipefail
+
+die() { printf 'verify-read: %s\n' "$*" >&2; exit 2; }
+# Anything set -e catches that I didn't plan for is an error too, not a bare jq or gh status.
+trap 'die "unexpected failure near line $LINENO"' ERR
+
+dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+gate=$dir/../agent-gate
+R=${VERIFY_DIR:-}
+REVIEW_CLAUDE=${VERIFY_CLAUDE:-}
+. "$gate/model-call.sh"
+model=${VERIFY_MODEL:-claude-sonnet-5-6}
+max_description=10000
+
+command -v jq >/dev/null || die "jq is not installed"
+[[ $R =~ ^/[A-Za-z0-9._/-]+$ ]] || die "VERIFY_DIR must be an absolute path of letters, digits, dots, dashes and slashes"
+[[ $model =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "the model name is not usable"
+grace=$(seconds "${VERIFY_GRACE:-}" 5)
+
+# answered <claims|probes> <the tools the session may have, as a JSON list>: reads the session in
+# $R/<name>.try. Its answer goes to $R/<name>.answer. Returns 1 when it gave none, and 2 when it isn't the
+# session that was asked for: one first message, no other tool and no MCP server.
+answered() {
+  jq -e -s --argjson may "$2" '[.[] | objects | select(.type == "system" and .subtype == "init")]
+      | length == 1 and (.[0].tools | type == "array" and all(.[]; IN($may[]))) and (.[0].mcp_servers // [] | length == 0)' \
+    "$R/$1.try" >/dev/null 2>&1 || return 2
+  jq -e -s '[.[] | objects | select(.type == "result")] | select(length == 1) | .[0] | select(.is_error != true) | .structured_output | objects' \
+    "$R/$1.try" >"$R/$1.answer" 2>/dev/null || { echo "verify-read: the session ended in an error or without an answer" >&2; return 1; }
+}
+# usable <claims|probes> <jq program>: the program gives null for an answer that can be used, else what is wrong with it.
+usable() {
+  local wrong
+  wrong=$(jq -r "$2 // empty" "$R/$1.answer" 2>/dev/null || echo "the answer can't be read")
+  [[ -z $wrong ]] || { echo "verify-read: $wrong" >&2; return 1; }
+}
+# ask <claims|probes> <default limit> <the user's limit> <check function> <run function>: the call. Without a
+# usable answer the script ends with 1.
+ask() {
+  exe=$(cli)
+  [[ -x $exe ]] || die "no CLI at $exe"
+  tries "$1" "$(seconds "$3" "$2")" "$4" "$5" || { rm -f "$R/$1.try" "$R/$1.answer"; exit 1; }
+  rm -f "$R/$1.try"
+}
+
+cmd=${1:-}
+(( $# == 0 )) || shift
+case $cmd in
+  prepare)
+    (( $# == 3 )) || die "usage: verify-read prepare <owner/repo> <pr> <new sha>"
+    repo=$1 pr=$2 new=$3
+    [[ $repo =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "the repo must look like owner/name"
+    [[ $pr =~ ^[1-9][0-9]{0,8}$ ]] || die "the PR must be a number"
+    [[ $new =~ ^[0-9a-f]+$ ]] || die "not a commit sha: $new"
+    command -v gh >/dev/null || die "gh is not installed"
+    [[ ! -e $R && ! -L $R ]] || die "the folder $R already exists"
+    mkdir -m 700 "$R" || die "can't make the folder $R"
+    # Written whole or not at all, because plan takes the PR's number from it.
+    facts() { # facts <old sha>
+      jq -n --arg repo "$repo" --argjson pr "$pr" --arg old "$1" --arg new "$new" '{repo: $repo, pr: $pr, old: $old, new: $new}' >"$R/facts.part"
+      mv "$R/facts.part" "$R/facts.json"
+    }
+    facts ""
+    mkdir "$R/out" "$R/pr" "$R/pr/old" "$R/pr/new" "$R/empty"
+
+    api() { # api <out file> <what> <gh api args>
+      local out=$1 what=$2; shift 2
+      gh api "$@" >"$out" 2>"$R/api.err" || die "can't read $what: $(head -n 1 "$R/api.err")"
+    }
+    # The commit at a path of a file, or nothing.
+    sha_at() { jq -r "$1"' | select(type == "string" and test("^[0-9a-f]+$"))' "$2" 2>/dev/null || true; } # sha_at <jq path> <file>
+
+    # In this form the answer also has body_html, the description as GitHub shows it.
+    api "$R/pr.json" "PR #$pr" "repos/$repo/pulls/$pr" -H 'Accept: application/vnd.github.full+json'
+    # A head whose repo is gone can only have been a fork.
+    jq -e '(.base.repo.full_name | type) == "string" and .head.repo.full_name == .base.repo.full_name' "$R/pr.json" >/dev/null 2>&1 \
+      || die "PR #$pr comes from a fork, and the verifier never runs a fork's code"
+    [[ $(sha_at .head.sha "$R/pr.json") == "$new" ]] || die "the PR's head is not the $new this run started for"
+    jq -e '(.body // "" | test("\\S") | not) or (.body_html | type == "string")' "$R/pr.json" >/dev/null 2>&1 \
+      || die "GitHub gave no rendering of the description of PR #$pr"
+    base=$(sha_at .base.sha "$R/pr.json")
+    [[ -n $base ]] || die "PR #$pr has no base commit"
+    # GitHub keeps the base commit with the PR. The base branch as it is now would not do: the head of a
+    # merged PR can be part of it, and the two would then meet at the head.
+    api "$R/compare.json" "where PR #$pr left its base branch" "repos/$repo/compare/$base...$new"
+    old=$(sha_at .merge_base_commit.sha "$R/compare.json")
+    [[ -n $old ]] || die "GitHub names no commit where PR #$pr left its base branch"
+    [[ $old != "$new" ]] || die "PR #$pr has no commit of its own"
+    facts "$old"
+
+    # An archive goes to out/ once it has been unpacked. The model's copy takes no owners and no modes
+    # from it. -iname, because a Mac finds .Claude under the name .claude.
+    unpack() { # unpack <old|new> <sha>
+      local into=$R/pr/$1 left
+      api "$R/$1.tgz" "the archive of $2" "repos/$repo/tarball/$2"
+      # tar's own message is not shown, because it holds the names of the PR's files.
+      tar -xzf "$R/$1.tgz" -C "$into" --strip-components 1 --no-same-owner --no-same-permissions 2>/dev/null \
+        || die "can't unpack the archive of $2"
+      # BSD tar takes an empty file for an archive with nothing in it.
+      [[ -s $R/$1.tgz ]] || die "the archive of $2 is empty"
+      find "$into" -type l -exec rm -f {} + 2>/dev/null
+      find "$into" -depth -iname .claude -exec rm -rf {} + 2>/dev/null
+      left=$(find "$into" -type l -o -iname .claude 2>/dev/null)
+      [[ -z $left ]] || die "a symlink or a .claude folder is left in pr/$1/"
+      mv "$R/$1.tgz" "$R/out/$1.tgz"
+    }
+    unpack old "$old"
+    unpack new "$new"
+    # Without the flag gh refuses a diff that holds a control character, such as a colour code in a script.
+    api "$R/pr/pr.diff" "the diff of PR #$pr" "repos/$repo/compare/$old...$new" -H 'Accept: application/vnd.github.diff' --allow-escape-sequences
+
+    jq -r -L "$gate" --argjson max "$max_description" -f "$dir/claims-input.jq" "$R/pr.json" >"$R/claims-input.md" 2>/dev/null \
+      || case $? in 3) die "jq can't compile claims-input.jq" ;; *) die "can't read the PR's title and description" ;; esac
+
+    # No allow rule: with one, a read tool once left the folders it was given.
+    jq -n '{permissions: {blockReadsOutsideWorkingDirectories: true}}' >"$R/settings.json"
+    get_cli
+    rm -f "$R/pr.json" "$R/compare.json" "$R/api.err"
+    : >"$R/ready" ;;
+
+  claims)
+    (( $# == 0 )) || die "usage: verify-read claims"
+    [[ -f $R/ready ]] || die "nothing is prepared in $R"
+    rm -f "$R/claims.json" "$R/probes.json" "$R/probes.timeout"
+    # The script knows when there is nothing to claim. Asked, the model could still list something.
+    if [[ ! -s $R/claims-input.md ]]; then echo '[]' >"$R/claims.json"; exit 0; fi
+    cat "$dir/claims-prompt.md" "$R/claims-input.md" >"$R/prompt.txt" || die "can't build the first call's prompt"
+    # The flags classify --args prints: one tool that carries the answer, no MCP tools, project settings
+    # only. The review's second call has the same.
+    line=$("$gate/classify" --args "$model" "$dir/claims-schema.json" || true)
+    [[ -n $line ]] || die "can't build the first call's flags"
+    flags=()
+    while IFS= read -r -d '' f; do flags+=("$f"); done < <(printf '%s\n' "$line" | xargs printf '%s\0')
+    (( ${#flags[@]} > 0 )) || die "can't read the first call's flags"
+    run_claims() {
+      unset GH_TOKEN GITHUB_TOKEN CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD
+      cd "$R/empty"
+      CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1 DISABLE_AUTOUPDATER=1 exec "$exe" -p "${flags[@]}" --output-format stream-json --verbose <"$R/prompt.txt"
+    }
+    check_claims() {
+      answered claims '["StructuredOutput"]' || return
+      usable claims 'def text: type == "string" and test("\\S") and length <= 300;
+        if (keys == ["claims"] and (.claims | type) == "array" and (.claims | length) <= 8
+            and all(.claims[]; type == "object" and keys == ["expect", "kind", "text"] and (.kind | IN("new", "kept", "edge")) and all(.text, .expect; text))) | not
+        then "the list of claims has another shape than was asked for"
+        elif .claims != [] and ([.claims[].kind == "edge"] | all or (any | not)) then "the list of claims has no edge case, or nothing else"
+        else null end'
+    }
+    ask claims 120 "${VERIFY_CLAIMS_TIMEOUT:-}" check_claims run_claims
+    jq '[.claims | to_entries[] | {id: (.key + 1)} + .value]' "$R/claims.answer" >"$R/claims.part"
+    mv "$R/claims.part" "$R/claims.json"
+    rm -f "$R/claims.answer" ;;
+
+  probes)
+    (( $# == 0 )) || die "usage: verify-read probes"
+    [[ -f $R/ready && -f $R/claims.json ]] || die "there are no claims in $R"
+    rm -f "$R/probes.json"
+    count=$(jq 'length' "$R/claims.json")
+    if (( count > 0 )); then
+      { cat "$dir/probes-prompt.md" &&
+        jq -r -L "$gate" --arg pr "$R/pr" 'include "common";
+          def quoted: split("\n") | map("> " + tidy | sub(" +$"; "")) | join("\n");
+          "", "## Where to read", "", "The code before the change: \($pr)/old", "The code after the change: \($pr)/new", "The diff between the two: \($pr)/pr.diff",
+          (.[] | "", "## Claim \(.id), \(.kind)", "", "The claim:", "", (.text | quoted), "", "What someone sees when it holds:", "", (.expect | quoted))' "$R/claims.json" 2>/dev/null
+      } >"$R/prompt.txt" || die "can't build the second call's prompt"
+      schema=$(jq -c . "$dir/probes-schema.json")
+      run_probes() {
+        unset GH_TOKEN GITHUB_TOKEN CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD
+        cd "$R/empty"
+        CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1 DISABLE_AUTOUPDATER=1 exec "$exe" -p --model "$model" \
+          --tools Read,Grep,Glob,StructuredOutput --disallowedTools 'mcp__*' --strict-mcp-config --setting-sources project \
+          --disable-slash-commands --no-session-persistence --permission-prompts none --settings "$R/settings.json" --add-dir "$R/pr" \
+          --json-schema "$schema" --output-format stream-json --verbose <"$R/prompt.txt"
+      }
+      check_probes() {
+        answered probes '["Read", "Grep", "Glob", "StructuredOutput"]' || return
+        usable probes 'if (keys == ["probes"] and (.probes | type) == "array" and (.probes | length) <= 8
+            and all(.probes[]; type == "object" and keys == ["claim", "script", "why_not"] and (.claim | type == "number" and . >= 1 and . == floor)
+              and (.script | . == null or type == "string") and (.why_not | . == null or type == "string"))) | not
+          then "the list of probes has another shape than was asked for" else null end'
+      }
+      ask probes 420 "${VERIFY_PROBES_TIMEOUT:-}" check_probes run_probes
+      jq '.probes' "$R/probes.answer" >"$R/probes.part"
+      mv "$R/probes.part" "$R/probes.json"
+      rm -f "$R/probes.answer"
+    fi ;;
+
+  plan)
+    (( $# == 2 )) || die "usage: verify-read plan <claims outcome> <probes outcome>"
+    [[ -f $R/facts.json ]] || die "nothing is prepared in $R"
+    mkdir -p "$R/out"
+    rm -f "$R/out/plan.json"
+    # write <status> [<file with the claims>]: makes $R/plan.try. It moves to out/ once it is checked.
+    write() {
+      jq -c -n --arg status "$1" --slurpfile facts "$R/facts.json" --slurpfile claims "${2:-/dev/null}" \
+        '$facts[0] | {v: 1, repo, pr, old, new, status: $status, claims: ($claims[0] // [] | map(.why_not |= if . == null then null else .[:300] end))}' >"$R/plan.try"
+    }
+    # The claims with their probes, from the two answers. The text of a claim comes from the first alone.
+    # A probe that comes with a reason why there is none is left out: not checked is the safe reading.
+    # verify-run refuses a whole plan for one probe over 8,000 bytes, and bash can't run a script with a NUL
+    # in it. So such a probe costs its claim here and no other. The schema has no limits for the same reason.
+    join_answers() {
+      jq -n --slurpfile claims "$R/claims.json" --slurpfile probes "$R/probes.json" '
+        def said: type == "string" and test("\\S");
+        if ($claims | length) != 1 or ($probes | length) != 1 or ($claims[0] | type) != "array" or ($probes[0] | type) != "array" then error("not one list") else . end
+        | [$claims[0][] | . as $c | ([$probes[0][] | select(.claim == $c.id)][0] // {}) as $p
+           | {id, kind, text, expect}
+             + (if $p.why_not | said then {probe: null, why_not: $p.why_not}
+                elif $p.script | said | not then {probe: null, why_not: "The model wrote no probe for it."}
+                elif $p.script | explode | any(. == 0) then {probe: null, why_not: "The model\u0027s probe held a NUL character."}
+                elif ($p.script | utf8bytelength) > 8000 then {probe: null, why_not: "The model\u0027s probe was longer than 8,000 bytes."}
+                else {probe: $p.script, why_not: null} end)]' >"$R/claims.joined" 2>/dev/null
+    }
+    # Whether verify-rules takes the plan in $R/plan.try. It reads a plan together with a record, so it
+    # gets one without a run.
+    accepted() {
+      local sum
+      sum=$(if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi <"$R/plan.try")
+      jq -n --arg sum "${sum%% *}" '{v: 1, plan_sha: $sum, image: "", runs: []}' >"$R/no-runs.json" || return 1
+      "$dir/verify-rules" results "$R/plan.try" "$R/no-runs.json" - >/dev/null 2>&1
+    }
+
+    status=failed
+    if [[ -e $R/claims.timeout || -e $R/probes.timeout ]]; then
+      status='timeout'
+    elif [[ -f $R/ready && $1 == success ]]; then
+      if jq -e -s '. == [[]]' "$R/claims.json" >/dev/null 2>&1; then status=no-claims
+      elif [[ $2 == success ]] && join_answers; then status=ok; fi
+    fi
+    if [[ $status == ok ]]; then
+      # The plan leaves this job as an artifact, and anyone who can read the repo can download one. The
+      # claims are also checked as they were before write cut a long reason, which can cut through a token.
+      rc=0
+      write ok "$R/claims.joined" && accepted || rc=1
+      for file in plan.try claims.joined; do
+        (( rc != 0 )) || REVIEW_TOKEN_CHECK=${VERIFY_TOKEN_CHECK:-} "$gate/text-check" "$R/$file" >/dev/null 2>&1 || rc=$?
+      done
+      case $rc in
+        0) ;;
+        3) status=refused; echo "verify-read: a claim or a probe holds the model token or text shaped like a credential, so the plan leaves them out" >&2 ;;
+        *) status=failed; echo "verify-read: the claims and probes could not be checked, so the plan leaves them out" >&2 ;;
+      esac
+    fi
+    if [[ $status != ok ]]; then
+      write "$status"
+      accepted || die "can't write a plan that verify-rules accepts"
+    fi
+    mv "$R/plan.try" "$R/out/plan.json" ;;
+
+  *) die "usage: verify-read prepare|claims|probes|plan ..." ;;
+esac

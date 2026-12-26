@@ -1,0 +1,8 @@
+{"type": "object", "additionalProperties": false, "required": ["claims"],
+ "properties": {
+   "claims": {"type": "array", "maxItems": 8, "items": {"type": "object", "additionalProperties": false,
+     "required": ["kind", "text", "expect"],
+     "properties": {
+       "kind": {"type": "string", "enum": ["new", "kept", "edge"]},
+       "text": {"type": "string", "minLength": 1, "maxLength": 300},
+       "expect": {"type": "string", "minLength": 1, "maxLength": 300}}}}}}

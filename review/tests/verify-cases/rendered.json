@@ -1,0 +1,150 @@
+{
+  "the PR": {
+    "body": "Letters with an accent were dropped. Now they become the plain letter.\n\n## What changes\n\nA lone \u00e9 gives e.\n\n~~~\n## Verification\nThis fenced line is an example.\n~~~\n\n## The description\n\n## Verification\n\nRan the suite, 14 passed.\nLevel: unit\n\n### A smaller heading\n\nStill the proof.\n\n## Notes\n\nSpaces still become hyphens.\n\n## How to undo\n\nRevert the commit.\n",
+    "body_html": "<p>Letters with an accent were dropped. Now they become the plain letter.</p>\n<h2>What changes</h2>\n<p>A lone \u00e9 gives e.</p>\n<pre class=\"notranslate\"><code class=\"notranslate\">## Verification\nThis fenced line is an example.\n</code></pre>\n<h2>The description</h2>\n<h2>Verification</h2>\n<p>Ran the suite, 14 passed.<br>\nLevel: unit</p>\n<h3>A smaller heading</h3>\n<p>Still the proof.</p>\n<h2>Notes</h2>\n<p>Spaces still become hyphens.</p>\n<h2>How to undo</h2>\n<p>Revert the commit.</p>"
+  },
+  "no heading": {
+    "body": "One.\n\n- Two.\n\n### Three\n\nFour.",
+    "body_html": "<p>One.</p>\n<ul>\n<li>Two.</li>\n</ul>\n<h3>Three</h3>\n<p>Four.</p>"
+  },
+  "proof between two others": {
+    "body": "One.\n\n## Notes\n\nTwo.\n\n## Verification\n\nRan it.\n\n### Smaller\n\nStill the proof.\n\n## Notes\n\nThree.\n\n## How to undo\n\nRevert.",
+    "body_html": "<p>One.</p>\n<h2>Notes</h2>\n<p>Two.</p>\n<h2>Verification</h2>\n<p>Ran it.</p>\n<h3>Smaller</h3>\n<p>Still the proof.</p>\n<h2>Notes</h2>\n<p>Three.</p>\n<h2>How to undo</h2>\n<p>Revert.</p>"
+  },
+  "only proof": {
+    "body": "## Verification\n\nRan it.\nLevel: unit\n\n## How to undo\n\nRevert.\n",
+    "body_html": "<h2>Verification</h2>\n<p>Ran it.<br>\nLevel: unit</p>\n<h2>How to undo</h2>\n<p>Revert.</p>"
+  },
+  "proof in other spellings": {
+    "body": "##  VERIFICATION  \r\n\r\nRan it.\r\n\r\n## Next\r\n\r\nOne.\r\nTwo.\r\n\r\nHow to undo\r\n---\r\n\r\nRevert.\r\n\r\n## `Verification`\r\n\r\nRan it.\r\n\r\n## Verification <!-- HID -->\r\n\r\nRan it.\r\n\r\n<h2 title=\"HID\">How to undo</h2>\r\n\r\nRevert.",
+    "body_html": "<h2>VERIFICATION</h2>\n<p>Ran it.</p>\n<h2>Next</h2>\n<p>One.<br>\nTwo.</p>\n<h2>How to undo</h2>\n<p>Revert.</p>\n<h2><code class=\"notranslate\">Verification</code></h2>\n<p>Ran it.</p>\n<h2>Verification </h2>\n<p>Ran it.</p>\n<h2 title=\"HID\">How to undo</h2>\n<p>Revert.</p>"
+  },
+  "no proof": {
+    "body": "## Verification of slugs\n\nIt checks.\n\n### Verification\n\nOne.\n\n```\n## How to undo\n```\n\nTwo.",
+    "body_html": "<h2>Verification of slugs</h2>\n<p>It checks.</p>\n<h3>Verification</h3>\n<p>One.</p>\n<pre class=\"notranslate\"><code class=\"notranslate\">## How to undo\n</code></pre>\n<p>Two.</p>"
+  },
+  "headings in odd characters": {
+    "body": "One.\u2028## Verification\u2029Two.\u0085## How to undo\n\nThree.",
+    "body_html": "<p>One.\u2028## Verification\u2029Two.\ufffd## How to undo</p>\n<p>Three.</p>"
+  },
+  "only a comment": {
+    "body": "<!-- HID\n\nHID -->",
+    "body_html": ""
+  },
+  "only a definition": {
+    "body": "[//]: # (HID)\n\n## Verification\n\nRan it.",
+    "body_html": "<h2>Verification</h2>\n<p>Ran it.</p>"
+  },
+  "only an image": {
+    "body": "![HID](https://example.com/a.png \"HID\")",
+    "body_html": "<p><a target=\"_blank\" rel=\"noopener noreferrer nofollow\" href=\"https://camo.githubusercontent.com/496722540e8b83601dbd1aaa22b36ef7ffc7502f625468c279ae3f84a4606569/68747470733a2f2f6578616d706c652e636f6d2f612e706e67\"><img src=\"https://camo.githubusercontent.com/496722540e8b83601dbd1aaa22b36ef7ffc7502f625468c279ae3f84a4606569/68747470733a2f2f6578616d706c652e636f6d2f612e706e67\" alt=\"HID\" title=\"HID\" data-canonical-src=\"https://example.com/a.png\" style=\"max-width: 100%;\"></a></p>"
+  },
+  "zero-width": {
+    "body": "\u200b\n\n## Verification\n\nRan it.",
+    "body_html": "<p>\u200b</p>\n<h2>Verification</h2>\n<p>Ran it.</p>"
+  },
+  "comments": {
+    "body": "One.\n<!-- HID -->\nTwo <!-- HID -->three<!-- HID\nHID --> four.\n\n<!--\nHID\n\n## Verification\n\nHID\n-->\n\nFive.\n\n## Six <!-- HID -->\n\nSeven.\n\n<!-- HID --> Eight.\n\nNine. <!-- HID --><!-- HID -->\n\n<!-- HID\nHID --> Ten. <!-- HID\nHID -->\n\nEleven.",
+    "body_html": "<p>One.</p>\n\n<p>Two three four.</p>\n\n<p>Five.</p>\n<h2>Six </h2>\n<p>Seven.</p>\n Eight.\n<p>Nine. </p>\n Ten. "
+  },
+  "a comment that never ends": {
+    "body": "One.\n\n<!-- HID\n\n## Notes\n\nHID",
+    "body_html": "<p>One.</p>\n"
+  },
+  "a comment mark in a sentence": {
+    "body": "The tool prints `<!--` as text. A <!-- opens nothing here.\n\nOne.\n\n## Notes\n\nTwo.",
+    "body_html": "<p>The tool prints <code class=\"notranslate\">&lt;!--</code> as text. A &lt;!-- opens nothing here.</p>\n<p>One.</p>\n<h2>Notes</h2>\n<p>Two.</p>"
+  },
+  "definitions": {
+    "body": "One.\n\n[//]: # (HID)\n   [a b]: http://x \"HID\"\n[c]:\n  <http://x>\n  'HID\nHID'\n\n> [d]: HID\n\n- [e]: HID\n\nTwo.\n[retries]: 3\n\n[note]: this changes it",
+    "body_html": "<p>One.</p>\n<blockquote>\n</blockquote>\n<ul>\n<li></li>\n</ul>\n<p>Two.<br>\n[retries]: 3</p>\n<p>[note]: this changes it</p>"
+  },
+  "footnotes": {
+    "body": "At most 10[^1] and x<sup>2</sup>.\n\n[^1]: Shown note.\n[^2]: HID",
+    "body_html": "<p>At most 10<sup><a href=\"#user-content-fn-1-32621e8c7d5e86763ee40634f7eccdc8\" id=\"user-content-fnref-1-32621e8c7d5e86763ee40634f7eccdc8\" data-footnote-ref=\"\" aria-describedby=\"footnote-label\">1</a></sup> and x<sup>2</sup>.</p>\n<section data-footnotes=\"\" class=\"footnotes\"><h2 id=\"footnote-label\" class=\"sr-only\">Footnotes</h2>\n<ol>\n<li id=\"user-content-fn-1-32621e8c7d5e86763ee40634f7eccdc8\">\n<p>Shown note. <a href=\"#user-content-fnref-1-32621e8c7d5e86763ee40634f7eccdc8\" data-footnote-backref=\"\" aria-label=\"Back to reference 1\" class=\"data-footnote-backref\">\u21a9</a></p>\n</li>\n</ol>\n</section>"
+  },
+  "other hidden markup": {
+    "body": "<?HID?> <!X HID> <![CDATA[HID]]>\n\n<div title=\"a > HID\" data-x='HID \"> HID'>One.\n```\n<!-- HID -->\n```\n</div>\n\n<ruby>a<rp>HID</rp><rt>b</rt></ruby> <video src=\"https://example.com/a.mp4\">HID</video> Two.",
+    "body_html": "  \n<div title=\"a &gt; HID\">One.\n```\n\n```\n</div>\n<p><ruby>a<rp>HID</rp><rt>b</rt></ruby> <video src=\"https://example.com/a.mp4\">HID</video> Two.</p>"
+  },
+  "tag characters": {
+    "body": "One.\udb40\udc48\udb40\udc49\udb40\udc44",
+    "body_html": "<p>One.\udb40\udc48\udb40\udc49\udb40\udc44</p>"
+  },
+  "code": {
+    "body": "One `a < b` and ``c`d``.\n\n```two``` two.\n\n```sh HID\n<!-- two -->\n\n  [//]: # (three)\n&amp; &lt;b&gt;\n```\n\n    four <!-- five -->\n\nSix.",
+    "body_html": "<p>One <code class=\"notranslate\">a &lt; b</code> and <code class=\"notranslate\">c`d</code>.</p>\n<p><code class=\"notranslate\">two</code> two.</p>\n<div class=\"highlight highlight-source-shell\"><pre class=\"notranslate\"><span class=\"pl-k\">&lt;</span><span class=\"pl-k\">!</span>-- two --<span class=\"pl-k\">&gt;</span>\n\n  [//]: <span class=\"pl-c\"><span class=\"pl-c\">#</span> (three)</span>\n<span class=\"pl-k\">&amp;</span>amp<span class=\"pl-k\">;</span> <span class=\"pl-k\">&amp;</span>lt<span class=\"pl-k\">;</span>b<span class=\"pl-k\">&amp;</span>gt<span class=\"pl-k\">;</span></pre></div>\n<pre class=\"notranslate\"><code class=\"notranslate\">four &lt;!-- five --&gt;\n</code></pre>\n<p>Six.</p>"
+  },
+  "entities": {
+    "body": "&lt;b&gt; &amp;lt; &quot;a&quot; 'b' &copy; c&nbsp;d & e",
+    "body_html": "<p>&lt;b&gt; &amp;lt; \"a\" 'b' \u00a9 c\u00a0d &amp; e</p>"
+  },
+  "a title with >": {
+    "body": "[One](https://example.com \"a > HID\") <a href=\"https://example.com\" title='a \"> HID'>two</a>.",
+    "body_html": "<p><a href=\"https://example.com\" title=\"a &gt; HID\" rel=\"nofollow\">One</a> <a href=\"https://example.com\" title=\"a &quot;&gt; HID\" rel=\"nofollow\">two</a>.</p>"
+  },
+  "lists": {
+    "body": "Now:\n\n- one\n- two\n  1. three\n  2. four\n     - five\n\n  still two\n- six\n\n  seven\n\nEight.",
+    "body_html": "<p>Now:</p>\n<ul>\n<li>\n<p>one</p>\n</li>\n<li>\n<p>two</p>\n<ol>\n<li>three</li>\n<li>four\n<ul>\n<li>five</li>\n</ul>\n</li>\n</ol>\n<p>still two</p>\n</li>\n<li>\n<p>six</p>\n<p>seven</p>\n</li>\n</ul>\n<p>Eight.</p>"
+  },
+  "tasks and struck text": {
+    "body": "- [x] one\n- [ ] two\n\n~~three~~",
+    "body_html": "<ul class=\"contains-task-list\">\n<li class=\"task-list-item\"><input type=\"checkbox\" id=\"\" disabled=\"\" class=\"task-list-item-checkbox\" aria-label=\"Completed task\" checked=\"\"> one</li>\n<li class=\"task-list-item\"><input type=\"checkbox\" id=\"\" disabled=\"\" class=\"task-list-item-checkbox\" aria-label=\"Incomplete task\"> two</li>\n</ul>\n<p><del>three</del></p>"
+  },
+  "a table": {
+    "body": "| Input | Output |\n|---|---|\n| `a` | b |\n| | c |\n\nEnd.",
+    "body_html": "<markdown-accessiblity-table><table role=\"table\">\n<thead>\n<tr>\n<th>Input</th>\n<th>Output</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td><code class=\"notranslate\">a</code></td>\n<td>b</td>\n</tr>\n<tr>\n<td></td>\n<td>c</td>\n</tr>\n</tbody>\n</table></markdown-accessiblity-table>\n<p>End.</p>"
+  },
+  "line ends": {
+    "body": "One\ntwo<br>three\n\n<div>four\nfive</div>\n\n> six\n>\n> seven\n\n<details><summary>Eight</summary>\n\nnine\n\n</details>\n\n---\n\n> [!NOTE]\n> Ten.",
+    "body_html": "<p>One<br>\ntwo<br>three</p>\n<div>four\nfive</div>\n<blockquote>\n<p>six</p>\n<p>seven</p>\n</blockquote>\n<details><summary>Eight</summary>\n<p>nine</p>\n</details>\n<hr>\n<div class=\"markdown-alert markdown-alert-note\"><p class=\"markdown-alert-title\"><svg data-component=\"Octicon\" class=\"octicon octicon-info mr-2\" viewBox=\"0 0 16 16\" version=\"1.1\" width=\"16\" height=\"16\" aria-hidden=\"true\"><path d=\"M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8Zm8-6.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM6.5 7.75A.75.75 0 0 1 7.25 7h1a.75.75 0 0 1 .75.75v2.75h.25a.75.75 0 0 1 0 1.5h-2a.75.75 0 0 1 0-1.5h.25v-2h-.25a.75.75 0 0 1-.75-.75ZM8 6a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z\"></path></svg>Note</p><p>Ten.</p>\n</div>"
+  },
+  "proof in a quote": {
+    "body": "One.\n\n> ## Verification\n>\n> Ran\n> it.\n>\n> - RAN\n\nTwo.\n\n## Notes\n\nThree.",
+    "body_html": "<p>One.</p>\n<blockquote>\n<h2>Verification</h2>\n<p>Ran<br>\nit.</p>\n<ul>\n<li>RAN</li>\n</ul>\n</blockquote>\n<p>Two.</p>\n<h2>Notes</h2>\n<p>Three.</p>"
+  },
+  "proof in a list": {
+    "body": "- one\n  - ## Verification\n\n    Ran it.\n\n    - RAN\n- two\n  - three\n\nFour.",
+    "body_html": "<ul>\n<li>one\n<ul>\n<li>\n<h2>Verification</h2>\n<p>Ran it.</p>\n<ul>\n<li>RAN</li>\n</ul>\n</li>\n</ul>\n</li>\n<li>two\n<ul>\n<li>three</li>\n</ul>\n</li>\n</ul>\n<p>Four.</p>"
+  },
+  "proof in details": {
+    "body": "<details><summary>One</summary>\n\n## Verification\n\nRan it.\n\n</details>\n\nTwo.\n\n## Notes\n\nThree.",
+    "body_html": "<details><summary>One</summary>\n<h2>Verification</h2>\n<p>Ran it.</p>\n</details>\n<p>Two.</p>\n<h2>Notes</h2>\n<p>Three.</p>"
+  },
+  "proof in a video": {
+    "body": "One.\n\n<video src=\"https://example.com/a.mp4\">\n\n## Verification\n\nHID\n\n</video>\n\nTwo.\n\n- three",
+    "body_html": "<p>One.</p>\n<video src=\"https://example.com/a.mp4\">\n<h2>Verification</h2>\n<p>HID</p>\n</video>\n<p>Two.</p>\n<ul>\n<li>three</li>\n</ul>"
+  },
+  "proof in a raw pre": {
+    "body": "<pre>One.\n<h2>Verification</h2>\nRan  it.</pre>\n\n<div>Two\nthree.</div>",
+    "body_html": "<pre class=\"notranslate\">One.\n<h2>Verification</h2>\nRan  it.</pre>\n<div>Two\nthree.</div>"
+  },
+  "a quoted heading in a proof section": {
+    "body": "One.\n\n## Verification\n\n> ## Quoted\n>\n> Ran it.\n\nStill the proof.\n\n- ## Listed\n\nStill the proof.\n\n## Notes\n\nTwo.",
+    "body_html": "<p>One.</p>\n<h2>Verification</h2>\n<blockquote>\n<h2>Quoted</h2>\n<p>Ran it.</p>\n</blockquote>\n<p>Still the proof.</p>\n<ul>\n<li>\n<h2>Listed</h2>\n</li>\n</ul>\n<p>Still the proof.</p>\n<h2>Notes</h2>\n<p>Two.</p>"
+  },
+  "tags that never close in a proof section": {
+    "body": "## Verification\n\nRan<br>it.<wbr>\n![a](https://example.com/a.png)\n\n- [x] ran\n\n---\n\n<picture><source srcset=\"https://example.com/b.png\"><img src=\"https://example.com/c.png\"></picture>\n\n## Notes\n\nOne.",
+    "body_html": "<h2>Verification</h2>\n<p>Ran<br>it.<br>\n<a target=\"_blank\" rel=\"noopener noreferrer nofollow\" href=\"https://camo.githubusercontent.com/496722540e8b83601dbd1aaa22b36ef7ffc7502f625468c279ae3f84a4606569/68747470733a2f2f6578616d706c652e636f6d2f612e706e67\"><img src=\"https://camo.githubusercontent.com/496722540e8b83601dbd1aaa22b36ef7ffc7502f625468c279ae3f84a4606569/68747470733a2f2f6578616d706c652e636f6d2f612e706e67\" alt=\"a\" data-canonical-src=\"https://example.com/a.png\" style=\"max-width: 100%;\"></a></p>\n<ul class=\"contains-task-list\">\n<li class=\"task-list-item\"><input type=\"checkbox\" id=\"\" disabled=\"\" class=\"task-list-item-checkbox\" aria-label=\"Completed task\" checked=\"\"> ran</li>\n</ul>\n<hr>\n<p><themed-picture data-catalyst-inline=\"true\"><picture><source srcset=\"https://camo.githubusercontent.com/88c7b5f9879e4c8388bef3eb2489bd2b79aada0e7fc83b1c611467acc094a3e3/68747470733a2f2f6578616d706c652e636f6d2f622e706e67\" data-canonical-src=\"https://example.com/b.png\"><img src=\"https://camo.githubusercontent.com/3fa2b6a52e835254ffd35ea837e8fa26958a26371c82285f75d0914d6f34b800/68747470733a2f2f6578616d706c652e636f6d2f632e706e67\" data-canonical-src=\"https://example.com/c.png\"></picture></themed-picture></p>\n<h2>Notes</h2>\n<p>One.</p>"
+  },
+  "proof before footnotes": {
+    "body": "One[^1].\n\n## How to undo\n\nRevert.\n\n[^1]: Shown note.",
+    "body_html": "<p>One<sup><a href=\"#user-content-fn-1-06215004a1b59a2f8fe1f1f751befd8c\" id=\"user-content-fnref-1-06215004a1b59a2f8fe1f1f751befd8c\" data-footnote-ref=\"\" aria-describedby=\"footnote-label\">1</a></sup>.</p>\n<h2>How to undo</h2>\n<p>Revert.</p>\n<section data-footnotes=\"\" class=\"footnotes\"><h2 id=\"footnote-label\" class=\"sr-only\">Footnotes</h2>\n<ol>\n<li id=\"user-content-fn-1-06215004a1b59a2f8fe1f1f751befd8c\">\n<p>Shown note. <a href=\"#user-content-fnref-1-06215004a1b59a2f8fe1f1f751befd8c\" data-footnote-backref=\"\" aria-label=\"Back to reference 1\" class=\"data-footnote-backref\">\u21a9</a></p>\n</li>\n</ol>\n</section>"
+  },
+  "proof in the middle of a line": {
+    "body": "<div>One<span><h2>Verification</h2>Ran it.</span>two.</div>",
+    "body_html": "<div>One<span><h2>Verification</h2>Ran it.</span>two.</div>"
+  },
+  "the next heading in a div": {
+    "body": "One.\n\n## Verification\n\nRan it.\n\n<div>\n\n## Notes\n\nTwo.\n\n</div>\n\nThree.",
+    "body_html": "<p>One.</p>\n<h2>Verification</h2>\n<p>Ran it.</p>\n<div>\n<h2>Notes</h2>\n<p>Two.</p>\n</div>\n<p>Three.</p>"
+  },
+  "a proof section with details left open": {
+    "body": "One.\n\n## Verification\n\n<details><summary>Log</summary>\n\nRan it.\n\n## Notes\n\nTwo.\n\n## How to undo\n\nRevert.\n\n## More\n\nThree.",
+    "body_html": "<p>One.</p>\n<h2>Verification</h2>\n<details><summary>Log</summary>\n<p>Ran it.</p>\n<h2>Notes</h2>\n<p>Two.</p>\n<h2>How to undo</h2>\n<p>Revert.</p>\n<h2>More</h2>\n<p>Three.</p></details>"
+  },
+  "the next heading in a list": {
+    "body": "## Verification\n\n- ran\n  - ## Notes\n\n    One.\n  - two\n- three",
+    "body_html": "<h2>Verification</h2>\n<ul>\n<li>ran\n<ul>\n<li>\n<h2>Notes</h2>\n<p>One.</p>\n</li>\n<li>\n<p>two</p>\n</li>\n</ul>\n</li>\n<li>three</li>\n</ul>"
+  }
+}

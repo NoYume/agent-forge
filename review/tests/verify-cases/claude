@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# A stand-in for the claude CLI in the tests of verify-read. A call that may use the Read tool is the
+# second one, which writes the probes. Any other is the first one, which writes the claims.
+# Each call adds the line "claims" or "probes" to $STUB_DIR/claude.calls. The nth call keeps its
+# arguments, each ended by a NUL, in claude.<n>.argv, its stdin in claude.<n>.in, and the folder it ran
+# in and the switches and tokens that reached it in claude.<n>.env.
+# It then behaves as $STUB_CLAUDE says. That is a list with commas: the first call takes the first
+# word, the second the second, and the last word serves every later call.
+#   ok        answers with claims.<k>.json or probes.<k>.json for the kth call of that kind, else with
+#             claims.json or probes.json, each a whole answer. Without such a file, the first call
+#             gets one claim of each kind, and the second a probe for each claim that its prompt has a
+#             heading for.
+#   bash      the same answer, from a session that lists the Bash tool
+#   mcp       the same, from a session with an MCP server
+#   noinit    the same, from a session that doesn't say which tools it has
+#   exit1     fails after it printed an answer, with a message on stderr
+#   iserror   a session that ends in an error result
+#   nostruct  a session that ends in a text and no structured_output
+#   hang      no answer for 30 seconds
+set -euo pipefail
+kind=claims previous=''
+for a in "$@"; do
+  if [[ $previous == --tools && $a == *Read* ]]; then kind=probes; fi
+  previous=$a
+done
+# The call is counted first, so a test with a short limit sees it however slow the machine is.
+echo "$kind" >>"$STUB_DIR/claude.calls"
+n=$(wc -l <"$STUB_DIR/claude.calls" | tr -d ' ')
+k=$(grep -c "^$kind$" "$STUB_DIR/claude.calls")
+printf '%s\0' "$@" >"$STUB_DIR/claude.$n.argv"
+{
+  printf 'cwd %s\n' "$PWD"
+  printf 'cwd-empty %s\n' "$([[ -z $(ls -A) ]] && echo yes || echo no)"
+  printf 'disable-mds %s\n' "${CLAUDE_CODE_DISABLE_CLAUDE_MDS:-}"
+  printf 'added-mds %s\n' "${CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD:-}"
+  printf 'git-off %s\n' "${CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS:-}"
+  printf 'updater-off %s\n' "${DISABLE_AUTOUPDATER:-}"
+  printf 'gh-token %s\n' "${GH_TOKEN+set}"
+  printf 'github-token %s\n' "${GITHUB_TOKEN+set}"
+} >"$STUB_DIR/claude.$n.env"
+cat >"$STUB_DIR/claude.$n.in"
+IFS=, read -r -a modes <<<"${STUB_CLAUDE:-ok}"
+i=$n
+(( i <= ${#modes[@]} )) || i=${#modes[@]}
+mode=${modes[i - 1]}
+
+if [[ $kind == claims ]]; then tools='["StructuredOutput"]'; else tools='["Glob", "Grep", "Read", "StructuredOutput"]'; fi
+init() { jq -cn --argjson tools "$1" --argjson mcp "$2" '{type: "system", subtype: "init", tools: $tools, mcp_servers: $mcp, model: "claude-sonnet-5-6"}'; }
+answer() {
+  local file=$STUB_DIR/$kind.$k.json
+  [[ -f $file ]] || file=$STUB_DIR/$kind.json
+  if [[ -f $file ]]; then cat "$file"
+  elif [[ $kind == probes ]]; then
+    { grep -oE '^## Claim [0-9]+' "$STUB_DIR/claude.$n.in" || true; } | jq -Rn '{probes: [inputs | ltrimstr("## Claim ") | tonumber
+      | {claim: ., script: "#!/bin/bash\n# The probe of claim \(.).\nexit 40\n", why_not: null}]}'
+  else jq -n '{claims: [["new", "one"], ["kept", "two"], ["edge", "three"] | {kind: .[0], text: "Claim \(.[1]).", expect: "Result \(.[1])."}]}'; fi |
+    jq -c '{type: "result", subtype: "success", is_error: false, result: "done", structured_output: .}'
+}
+case $mode in
+  ok) init "$tools" '[]'; answer ;;
+  bash) init "$(jq -c '. + ["Bash"]' <<<"$tools")" '[]'; answer ;;
+  mcp) init "$tools" '[{"name": "docs", "status": "connected"}]'; answer ;;
+  noinit) answer ;;
+  exit1) init "$tools" '[]'; answer; echo "stub claude: boom" >&2; exit 1 ;;
+  iserror) init "$tools" '[]'; echo '{"type": "result", "subtype": "error_during_execution", "is_error": true, "result": "broken"}' ;;
+  nostruct) init "$tools" '[]'; echo '{"type": "result", "subtype": "success", "is_error": false, "result": "hello"}' ;;
+  hang) sleep 30 ;;
+  *) echo "stub claude: unknown STUB_CLAUDE word: $mode" >&2; exit 98 ;;
+esac
