@@ -30,9 +30,9 @@
 #     `Makefile`); a script that it writes and starts behind a program the guard doesn't know (`rtk ./x.sh`); a string or
 #     a heredoc handed to another program (`python3 -c`, `python3 -`, `screen`, `tmux send-keys`); a string handed to a
 #     function or to an array; the arguments of a shell (`set -- ...; git commit "$@"`); a command in a variable after a
-#     program that isn't known here (`mytool $A`); a word that only a run would tell (`$(cat name.txt)`, `$(... && echo
-#     main)`, `read b`, `xargs`, `ma?n`, `${!X}`, `pu${X}sh` when nothing in the command sets X); words cut by another
-#     `IFS`; zsh's short loops (`for b (main dev) git push origin $b`); a commit in a worktree that the command itself
+#     program that isn't known here (`mytool $A`); a word that only a run would tell (`$(cat name.txt)`, a branch that a
+#     substitution of 200 characters or more prints, `read b`, `xargs`, `ma?n`, `${!X}`, `pu${X}sh` when nothing in the command sets X); words cut
+#     by another `IFS`; zsh's short loops (`for b (main dev) git push origin $b`); a commit in a worktree that the command itself
 #     adds on `main`; what `git bisect run` runs; what is set for one program alone or exported for git (`GIT_DIR=../x git
 #     commit`, `env B=main bash -c ...`, `X=1 git ${X:-push}`, `export GIT_CONFIG_COUNT=...`).
 #   - Also not seen, for the rules that aren't about commits, pushes or hooks: a word in a variable (`gh pr $M 5`); and,
