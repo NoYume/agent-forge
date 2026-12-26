@@ -1340,7 +1340,7 @@ judge_gh() {
   (( found == 2 )) || return 0
   while (( $# )); do
     case $1 in
-      --auto | --auto=true | --disable-auto | --help) return 0 ;;
+      --auto | --auto=true | --disable-auto | --help | -h) return 0 ;;
       -b | --body | -t | --subject | -F | --body-file | -A | --author-email | --match-head-commit | -R | --repo) shift ;;
     esac
     (( $# )) && shift
