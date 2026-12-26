@@ -349,7 +349,7 @@ names_one() {
   [[ $text != *\\$'\n'* ]] || text+=$'\n'$(joined "$1")   # both, because a backslash in a comment joins nothing
   [[ $text != *\\[nt]* ]] || text+=$'\n'$(sed 's/\\[nt]/ /g' <<<"$text")   # `printf` makes them a newline and a tab
   text=$(tr -d "\"'\\\\" <<<"$text")
-  { [[ $text == *git* ]] && grep -Eq -- '(^|[^[:alnum:]_])(commit|am|cherry-pick|revert|push)([^[:alnum:]_-]|$)|--continue' <<<"$text"; } ||
+  { [[ $text == *git* ]] && grep -Eq -- '(^|[^[:alnum:]_])(commit|am|cherry-pick|revert|push)([^[:alnum:]_-]|$)|--con(t(i(n(ue?)?)?)?)?([^[:alnum:]_-]|$)' <<<"$text"; } ||   # --continue, also cut short
     { [[ $text == *curl* ]] && grep -Eq -- 'rulesets|/protection|repos/' <<<"$text"; } ||
     { [[ $text == *merge* ]] && grep -Eq -- '(^|[^[:alnum:]_-])merge([^[:alnum:]_-]|$)' <<<"$text" &&   # not mergedAt
       grep -Eq -- '(^|[^[:alnum:]_.-])gh([^[:alnum:]_.-]|$)' <<<"$text"; } ||
@@ -1397,7 +1397,7 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
   case ${1:-} in
     commit | am | cherry-pick | revert) look "$aim"; judge_commit "$@"; (( cautious )) || judge_commit "$1" "${whole[@]}" ;;   # zsh cuts no variable
     merge | rebase | pull)
-      [[ $1 == pull || " $* " != *' --continue '* ]] || { look "$aim"; judge_commit "$1"; }
+      [[ $1 == pull || ! " $* " =~ \ --con(t(i(n(ue?)?)?)?)?\  ]] || { look "$aim"; judge_commit "$1"; }
       judge_merge "$@"; (( cautious )) || judge_merge "$1" "${whole[@]}" ;;
     push) look "$aim"; judge_push "${@:2}" ;;
     config) only_reads "${@:2}" || no_hooks_path "${@:2}" ;;
@@ -1628,7 +1628,7 @@ judge_text() {
     (( ++judged <= 200 )) || give_up
     judge "$line" || [[ $? == 4 ]] || ! names_one "$line" || give_up
   done < <(joined "$text" | LC_ALL=C awk '{ bare = $0; gsub(/["\047\\]/, "", bare) }
-    bare ~ /git.*(commit|am|cherry-pick|revert|push|--continue|--no-v|core\.[Hh]ooks[Pp]ath)|curl|env.*-(.*[S$`]|-.*s)/')
+    bare ~ /git.*(commit|am|cherry-pick|revert|push|--con|--no-v|core\.[Hh]ooks[Pp]ath)|curl|env.*-(.*[S$`]|-.*s)/')
 }
 # For text that a shell of its own runs: a `cd` in it ends with it.
 judge_inside() {
