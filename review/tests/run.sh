@@ -137,6 +137,9 @@ has_text "a sign-off run: not the could-not-check message" "$r" "could not check
 r=$(reason_of 'review/signoff-agent-pr é')
 has_text "non-ASCII sign-off run: the sign-off message" "$r" "Signing off a PR is the user" yes
 has_text "non-ASCII sign-off run: not the could-not-check message" "$r" "could not check" no
+# A read of a run beside another DELETE is refused too, so the reason says what to do with the other one.
+r=$(reason_of 'gh api repos/o/r/actions/runs/5; gh api -X DELETE repos/o/r/git/refs/heads/feature/x')
+has_text "a run beside another DELETE: the reason says to run that by itself" "$r" "deletes something else, run that by itself" yes
 
 # Commits and pushes in a long command. One that would take longer to judge than the hook's 10 s is denied, and
 # so is one whose quotes or parentheses never close.

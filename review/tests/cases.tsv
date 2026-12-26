@@ -2857,3 +2857,6 @@ deny	feature	gh -R o/r run delete 5
 deny	feature	gh run delete;ls
 deny	feature	curl -siXDELETE https://api.github.com/repos/o/r/actions/runs/5
 deny	feature	cat > a.sh <<'EOF'{nl}# don't{nl}curl -X DELETE https://api.github.com/repos/o/r/actions/runs/5{nl}EOF{nl}bash a.sh
+# By itself, the other DELETE is allowed, as the reason says.
+allow	feature	gh api -X DELETE repos/o/r/git/refs/heads/feature/x
+allow	feature	curl -X DELETE http://localhost:3000/x
