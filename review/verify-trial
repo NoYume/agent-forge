@@ -6,7 +6,8 @@
 #
 # It runs the scripts of .github/verifier/ and .github/agent-gate/ in the order of the workflow's jobs.
 # Docker must be running. gh takes GH_TOKEN or GITHUB_TOKEN, or without one its own login, and only
-# reads. The model steps and Docker get neither token.
+# reads. The model steps and Docker get neither token. text-check gets it, to look for it in what it
+# checks.
 #
 # It writes these files to <folder>/<pr>/, and refuses when that folder is there already:
 #   plan.json record.json judge.json results.json   as the verifier's scripts write them
@@ -21,21 +22,59 @@
 #
 # Several PRs can run at once with the same --out folder.
 #
-# Cost: up to three model calls, each tried twice at most, with your Claude Code login. They use your
-# plan and make no API bill, unless ANTHROPIC_API_KEY is set. The cost in usage.json is what the calls
-# would cost at API prices.
+# Cost: up to three model calls, each tried twice at most, with your Claude Code login or
+# CLAUDE_CODE_OAUTH_TOKEN, so on your plan. ANTHROPIC_API_KEY is not passed on, so they make no API bill.
+# The cost in usage.json is what the calls would cost at API prices.
 #
-# Exit: 0 report.md is written, also when it says that the PR was not verified. 2 there is no report.
+# Exit: 0 report.md is written, also when it says that the PR was not verified. 2 there is no report, also
+# when one of the script's own checks fails, which is a bug and says nothing about the PR.
 # When the PR's head can't be read, <folder>/<pr>/ is not left behind. Stopped by INT or TERM, it exits
 # 130 or 143, ends what it started and keeps <folder>/<pr>/.
-# Env: VERIFY_CLAUDE, the full path of the CLI to run (the claude in PATH without it). VERIFY_MODEL, the
-#      time limits and VERIFY_GRACE go on to the verifier's scripts, which say what they mean.
+# Env: what the script starts gets a clean environment, so that no setting of yours changes what is
+#      measured. The list at the top of the script says which variables stay. Among them:
+#      VERIFY_CLAUDE, the full path of the CLI to run (the claude in PATH without it). VERIFY_MODEL goes
+#      to verify-read only, because verify-judge has its model fixed. VERIFY_CLAIMS_TIMEOUT,
+#      VERIFY_PROBES_TIMEOUT, VERIFY_JUDGE_TIMEOUT, VERIFY_RUN_SECONDS, VERIFY_ALL_SECONDS,
+#      VERIFY_BUILD_SECONDS and VERIFY_GRACE go on to the verifier's scripts, which say what they mean.
 
 set -Eeuo pipefail
 
 die() { printf 'verify-trial: %s\n' "$*" >&2; exit 2; }
 # Anything set -e catches that I didn't plan for is an error too, not a bare jq status.
 trap 'die "unexpected failure near line $LINENO"' ERR
+
+# On GitHub a job has none of this machine's settings. Here a variable such as CLAUDE_CODE_EFFORT_LEVEL or
+# ANTHROPIC_BASE_URL would change what is measured, and other programs' tokens would reach the model
+# calls. So the script starts itself again with only the variables in this list. perl removes the others,
+# among them names that are no shell identifiers and exported functions, which unset can't reach. It
+# doesn't put a value on a command line, where anyone on the machine could read a token. The two GitHub
+# tokens pass this step, and the script takes them out of the environment right after it. The switches that
+# verify-read and verify-judge set themselves come later.
+# VERIFY_TRIAL_CLEAN tells the second start from the first. It holds the process id, which exec keeps.
+if [[ ${VERIFY_TRIAL_CLEAN:-} != "$$" ]]; then
+  command -v perl >/dev/null || die "perl is not installed"
+  exec perl -e '
+    for my $name (keys %ENV) {
+      delete $ENV{$name} unless $name =~ /\A(?:
+        HOME | PATH | USER | LOGNAME | SHELL | TERM | TMPDIR | LANG | LC_.* |
+        (?:http|https|no|all)_proxy | (?:HTTP|HTTPS|NO|ALL)_PROXY |
+        SSL_CERT_FILE | SSL_CERT_DIR | NODE_EXTRA_CA_CERTS | XDG_CONFIG_HOME | GH_CONFIG_DIR |
+        DOCKER_HOST | DOCKER_CONTEXT | DOCKER_CONFIG | CLAUDE_CONFIG_DIR | CLAUDE_CODE_OAUTH_TOKEN |
+        VERIFY_CLAUDE | VERIFY_MODEL | VERIFY_GRACE | VERIFY_CLAIMS_TIMEOUT | VERIFY_PROBES_TIMEOUT |
+        VERIFY_JUDGE_TIMEOUT | VERIFY_RUN_SECONDS | VERIFY_ALL_SECONDS | VERIFY_BUILD_SECONDS |
+        GH_TOKEN | GITHUB_TOKEN
+      )\z/xs;
+    }
+    $ENV{VERIFY_TRIAL_CLEAN} = $$;
+    exec { $ARGV[0] } @ARGV;
+    die "verify-trial: cannot start again: $!\n";
+  ' "$BASH" "${BASH_SOURCE[0]}" "$@"
+fi
+# The GitHub token is kept aside, for the two steps that read GitHub and for text-check, which compares.
+unset VERIFY_TRIAL_CLEAN github_token model_token
+github_token=${GH_TOKEN:-${GITHUB_TOKEN:-}}
+model_token=${CLAUDE_CODE_OAUTH_TOKEN:-}
+unset GH_TOKEN GITHUB_TOKEN
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 verifier=$here/../.github/verifier
@@ -62,13 +101,7 @@ repo=${args[0]} pr=${args[1]}
 for tool in gh docker jq perl; do command -v "$tool" >/dev/null || die "$tool is not installed"; done
 claude=${VERIFY_CLAUDE:-$(command -v claude || true)}
 [[ -n $claude && -x $claude ]] || die "there is no claude to run"
-[[ $claude == /* ]] || claude=$PWD/$claude
-
-# The GitHub token is kept from the environment and given only to the two steps that read GitHub. The
-# model's token, when the environment has one, is only compared with what the model wrote.
-github_token=${GH_TOKEN:-${GITHUB_TOKEN:-}}
-model_token=${VERIFY_TOKEN_CHECK:-${CLAUDE_CODE_OAUTH_TOKEN:-${ANTHROPIC_API_KEY:-}}}
-unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN VERIFY_TOKEN_CHECK REVIEW_TOKEN_CHECK REVIEW_THREAD_TOKEN
+[[ $claude == /* ]] || claude=$(pwd)/$claude
 
 start=$SECONDS
 mkdir -p -- "$out" || die "can't make the folder $out"
@@ -80,9 +113,14 @@ mkdir -- "$dest" 2>/dev/null || die "$dest is there already, or can't be made"
 tmp='' new='' finished=0
 # end_step: ends the step under way and all that runs under it. A step's script may have no trap of its
 # own, and the CLI and each run of a probe are in process groups of their own. So the groups are listed
-# while their parents are still there. Each gets TERM, and KILL when it is still there 30 seconds later.
+# while their parents are still there. Each gets TERM, and KILL when it is still there after patience
+# seconds. verify-run takes that long to clean up when Docker doesn't answer: it gives each question
+# VERIFY_RUN_SECONDS, and then names the containers that may be left.
+run_seconds=${VERIFY_RUN_SECONDS:-}
+[[ $run_seconds =~ ^[1-9][0-9]*$ ]] || run_seconds=60
+patience=$((run_seconds + run_seconds / 4 + 8))
 end_step() {
-  local roots groups group i=0 left
+  local roots groups group deadline left
   roots=$(jobs -p)
   [[ -n $roots ]] || return 0
   groups=$(ps -A -o pid= -o ppid= -o pgid= | awk -v roots="$(echo $roots)" '
@@ -90,16 +128,24 @@ end_step() {
     END { n = split(roots, r, " "); for (i = 1; i <= n; i++) under[r[i]] = 1
           do { more = 0; for (p in parent) if (!(p in under) && (parent[p] in under)) { under[p] = 1; more = 1 } } while (more)
           for (p in under) if (p in group) print group[p] }' | sort -u)
-  groups="$roots $groups"
+  # Each group once: on bash 3.2 a second TERM can end verify-run in the middle of its cleanup.
+  # shellcheck disable=SC2086
+  groups=$(printf '%s\n' $roots $groups | sort -u)
   for group in $groups; do kill -TERM -- "-$group" 2>/dev/null || true; done
-  while (( i++ < 150 )); do
+  deadline=$((SECONDS + patience))
+  while (( SECONDS < deadline )); do
     left=0
     for group in $groups; do ! kill -0 -- "-$group" 2>/dev/null || left=1; done
     (( left )) || return 0
     sleep 0.2
   done
   for group in $groups; do kill -KILL -- "-$group" 2>/dev/null || true; done
+  # Here, so that bash's own line about a killed job goes where the caller sends this function's stderr.
+  wait
 }
+# shown <a step's stderr>: the lines of the verifier's scripts in it, on the terminal. They put nothing of
+# a model or a PR into them.
+shown() { grep -E '^(verify-[a-z]+|text-check): ' "$1" >&2 || true; }
 # leave: runs on every way out. Without a head there is nothing in the folder worth keeping.
 leave() {
   local rc=$?
@@ -112,7 +158,14 @@ leave() {
   elif (( ! finished )); then echo "verify-trial: there is no report. Delete $dest to run PR $pr again." >&2; fi
   exit "$rc"
 }
-stop() { trap '' INT TERM HUP; end_step; exit "$1"; }
+stop() {
+  local under
+  trap '' INT TERM HUP
+  under=$(jobs -p)
+  end_step 2>/dev/null
+  [[ -z $under ]] || shown "$dest/logs/$(cat "$tmp/step").err"
+  exit "$1"
+}
 trap leave EXIT
 trap 'stop 130' INT
 trap 'stop 143' TERM
@@ -128,8 +181,10 @@ tmp=$(cd "$tmp" && pwd -P)
 mkdir "$tmp/t" "$dest/logs"
 export TMPDIR=$tmp/t
 
-# The CLI that the scripts run is this wrapper, which keeps a copy of each session. The CLI and tee stay
-# in the wrapper's process group, so a call that is stopped at its limit takes both with it.
+# The CLI that the scripts run is this wrapper, which keeps each session. The CLI writes to the log file,
+# which is printed when the CLI has ended. With a pipe, the wrapper would also wait for whatever the CLI
+# leaves behind. The CLI stays in the wrapper's process group, so a call that is stopped at its limit ends
+# with it, and its log stays.
 {
   echo '#!/usr/bin/env bash'
   printf 'logs=%q step_file=%q cli=%q\n' "$dest/logs" "$tmp/step" "$claude"
@@ -137,21 +192,25 @@ export TMPDIR=$tmp/t
 read -r step <"$step_file"
 n=1
 for f in "$logs"/*.jsonl; do [[ ! -e $f ]] || n=$((n + 1)); done
-"$cli" "$@" | tee "$logs/$n-$step.jsonl"
-exit "${PIPESTATUS[0]}"
+log=$logs/$n-$step.jsonl
+rc=0
+"$cli" "$@" >"$log" || rc=$?
+cat "$log"
+exit "$rc"
 WRAPPER
 } >"$tmp/claude"
 chmod 700 "$tmp/claude"
 export VERIFY_DIR=$tmp/verify VERIFY_CLAUDE=$tmp/claude
 
-# github and with_model_token run a command with a token that no other step gets. A token on a command
-# line could be read by anyone on the machine, so it goes through the environment.
+# github and with_model_token run a command with a token: the GitHub token for the two steps that read
+# GitHub, and the model's for plan and judge, which compare what the model wrote with it. clean gives
+# both to text-check. A token on a command line could be read by anyone on the machine, so it goes through
+# the environment.
 github() { [[ -z $github_token ]] || export GH_TOKEN=$github_token; exec "$@"; }
 with_model_token() { [[ -z $model_token ]] || export VERIFY_TOKEN_CHECK=$model_token; exec "$@"; }
 
 # step <name> <file for stdout> <command...>: runs the command in a process group of its own, so that a
-# signal reaches this script alone and end_step can end the rest. Gives the command's status. What the
-# verifier's scripts say on stderr is shown, and they put nothing of a model or a PR into it.
+# signal reaches this script alone and end_step can end the rest. Gives the command's status.
 step() {
   local name=$1 to=$2 rc=0 since=$SECONDS
   shift 2
@@ -160,7 +219,7 @@ step() {
   "$@" >"$to" 2>"$dest/logs/$name.err" </dev/null &
   set +m
   wait $! 2>/dev/null || rc=$?
-  grep -E '^(verify-[a-z]+|text-check): ' "$dest/logs/$name.err" >&2 || true
+  shown "$dest/logs/$name.err"
   if (( rc == 0 )); then echo "PR $pr: $name, $((SECONDS - since)) s"
   else echo "PR $pr: $name failed after $((SECONDS - since)) s"; fi
   return "$rc"
@@ -170,6 +229,13 @@ step head "$tmp/head.json" github gh api "repos/$repo/pulls/$pr" || die "can't r
 head=$(jq -r '.head.sha | select(type == "string" and test("^[0-9a-f]{40}$"))' "$tmp/head.json")
 [[ -n $head ]] || die "GitHub names no head commit for PR #$pr"
 new=$head
+
+# broken <a check's stderr>: one of the script's own checks failed. That is a bug in the tools and says
+# nothing about the PR, so there is no report, which would count it as the verifier's answer.
+broken() {
+  shown "$1"
+  die "this is an error of the script and says nothing about the PR"
+}
 
 # verify: the steps of the plan, run and judge jobs. It returns at the first that ends the run, with cause
 # set to what the report job would name. judge is the judge's file, or "" when it left none.
@@ -210,7 +276,7 @@ clean() {
     [[ -z $github_token ]] || export GH_TOKEN=$github_token
     [[ -z $model_token ]] || export REVIEW_TOKEN_CHECK=$model_token
     exec "$gate/text-check" "$1"
-  ) 2>>"$dest/logs/text-check.err" || rc=$?
+  ) 2>"$dest/logs/text-check.err" || rc=$?
   return "$rc"
 }
 # check: what the report job does before it words a report. An output of the record that holds what looks
@@ -229,7 +295,8 @@ check() {
         jq -c --argjson path "$path" --arg text "$withheld" 'setpath($path; $text)' "$tmp/record.json" >"$tmp/record.next"
         mv "$tmp/record.next" "$tmp/record.json"
       else
-        if (( rc == 3 )); then cause=text; else cause=run; fi
+        (( rc == 3 )) || broken "$dest/logs/text-check.err"
+        cause=text
         return 0
       fi
     done
@@ -242,7 +309,7 @@ check() {
     case $rc in
       0) judge=$dest/judge.json ;;
       3) cause=text ;;
-      *) judge='' ;;
+      *) broken "$dest/logs/text-check.err" ;;
     esac
   fi
   if [[ -f $dest/plan.json ]]; then
@@ -251,12 +318,12 @@ check() {
     case $rc in
       0) ;;
       3) cause=text ;;
-      *) cause=plan ;;
+      *) broken "$dest/logs/text-check.err" ;;
     esac
   fi
 }
 
-# report: results.json and report.md, or the report that says why there are none.
+# report: results.json and report.md, or the report that says why the PR was not verified.
 report() {
   local files=("$dest/plan.json" "$dest/record.json")
   if [[ -z $cause ]]; then
@@ -266,14 +333,15 @@ report() {
       judge=$tmp/no-judge.json
       echo '{"v": 1, "status": "failed", "answers": []}' >"$judge"
     fi
-    if "$verifier/verify-rules" results "${files[@]}" "$judge" >"$tmp/results.json" 2>>"$dest/logs/rules.err" &&
-      "$verifier/verify-rules" report "$tmp/results.json" "${files[@]}" >"$tmp/report.md" 2>>"$dest/logs/rules.err"; then
-      mv "$tmp/results.json" "$dest/results.json"
-    else
-      cause=run
-    fi
+    "$verifier/verify-rules" results "${files[@]}" "$judge" >"$tmp/results.json" 2>"$dest/logs/rules.err" ||
+      broken "$dest/logs/rules.err"
+    "$verifier/verify-rules" report "$tmp/results.json" "${files[@]}" >"$tmp/report.md" 2>"$dest/logs/rules.err" ||
+      broken "$dest/logs/rules.err"
+    mv "$tmp/results.json" "$dest/results.json"
+  else
+    "$verifier/verify-rules" report --cause "$cause" "$pr" "$new" >"$tmp/report.md" 2>"$tmp/rules.err" ||
+      broken "$tmp/rules.err"
   fi
-  [[ -z $cause ]] || "$verifier/verify-rules" report --cause "$cause" "$pr" "$new" >"$tmp/report.md" || die "can't word the report"
   mv "$tmp/report.md" "$dest/report.md"
 }
 
