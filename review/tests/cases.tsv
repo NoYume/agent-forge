@@ -1815,3 +1815,7 @@ deny	feature	gh pr create --fill -dl approved
 deny	feature	gh pr create --fill -dl=approved
 deny	feature	gh pr create --fill -dlbug,approved
 allow	feature	gh pr create --fill -dl needs-review
+# Only the short flags of `gh pr create` and `gh issue create` that take no value can stand in front of its -l.
+allow	feature	gh api repos/o/r/pulls/5/reviews | grep -il approved
+allow	feature	gh pr create --fill && grep -rl approved docs
+allow	feature	gh pr create --fill; ls -al approved
