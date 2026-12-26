@@ -1810,3 +1810,8 @@ deny	feature	gh pr -t 'a"b' merge;ls
 deny	feature	gh pr -t "it's" merge;echo 'a b'
 allow	feature	echo 'a\'; echo '(gh pr merge)'
 allow	feature	echo "it's"; echo 'see (gh pr merge) there'
+# A label behind an -l that stands with other short flags.
+deny	feature	gh pr create --fill -dl approved
+deny	feature	gh pr create --fill -dl=approved
+deny	feature	gh pr create --fill -dlbug,approved
+allow	feature	gh pr create --fill -dl needs-review

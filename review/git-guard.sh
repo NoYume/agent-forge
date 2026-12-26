@@ -146,7 +146,7 @@ fi
 
 label_cmd="${gh}(pr|issue)${gap}(create|new|edit)|${gh}(api|label)|${w}curl[[:space:]]"
 if has "$label_cmd"; then
-  if has "(--add-label|--label|${w}-l|labels|${gh}label)[^;&|]*${w}approved([^[:alnum:]_-]|$)|${w}-[[:alpha:]]*l[\"']?approved([^[:alnum:]_-]|$)"; then
+  if has "(--add-label|--label|${w}-[[:alpha:]]*l|labels|${gh}label)[^;&|]*${w}approved([^[:alnum:]_-]|$)|${w}-[[:alpha:]]*l[\"']?approved([^[:alnum:]_-]|$)"; then
     deny "The 'approved' label is the user's sign-off on a flagged PR. Leave it for the user."
   fi
   # DELETE counts as an HTTP method or in `gh label delete`, not as a word inside a --jq filter.
