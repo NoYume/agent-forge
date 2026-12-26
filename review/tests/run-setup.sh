@@ -1326,6 +1326,13 @@ new_repo current; touch "$c/fork" "$c/actions_off"
 write_fails 'Actions enabled on the fork' '-X PUT repos/NoYume/stub/actions/permissions'
 su; want_rc "a fork, next run: run" 0
 su --check; want_rc "a fork, next run: check" 0
+# With Actions turned off nothing of the setup runs. In a repo that is no fork the owner turned them off, so setup leaves that.
+new_repo current; touch "$c/actions_off"
+su; want_rc "Actions off: run" 1
+check "Actions off: run says what it means" grep -qF 'Actions are turned off in NoYume/stub, so nothing of the setup runs.' "$c/out"
+check "Actions off: run doesn't turn them on" test -e "$c/actions_off"
+su --check; want_rc "Actions off: check" 1
+check "Actions off: check lists it" grep -qF 'is missing: Actions, which are turned off' "$c/out"
 no_dev() { new_repo current; touch "$c/dev_missing" "$c/no_rulesets"; echo main >"$c/gate_branches.txt"; }
 no_dev
 write_fails 'dev branch, and with it the rulesets' 'git/refs'
@@ -1471,7 +1478,7 @@ new_repo current
 read_fails 'the labels' 'label list' '^label create'
 check_not "the labels unread: check calls none missing" grep -qF 'needs-review label' "$c/out"
 new_repo current; touch "$c/fork"; echo NoYume/stub >"$c/set_default.txt"
-read_fails 'whether Actions are enabled on the fork' 'actions/permissions --jq' 'PUT repos/NoYume/stub/actions/permissions'
+read_fails 'whether Actions are enabled' 'actions/permissions --jq' 'PUT repos/NoYume/stub/actions/permissions'
 new_repo current; review_wf
 read_fails "the repo's secrets" 'secret list -R' '^secret (set|delete)'
 new_repo current   # main has no trusted review here, so an empty list would have led to a repo-level token

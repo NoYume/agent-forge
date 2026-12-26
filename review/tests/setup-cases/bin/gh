@@ -18,8 +18,8 @@
 #   default_branch.txt the repo's default branch; main when absent
 #   dev_missing        when present, the repo has no branch dev; making the branch removes the file and adds
 #                      dev to gate_branches.txt
-#   fork               when present, the repo is a fork. set_default.txt holds gh's default repo for it, and
-#                      actions_off, when present, says that Actions are off there.
+#   fork               when present, the repo is a fork. set_default.txt holds gh's default repo for it.
+#   actions_off        when present, Actions are turned off in the repo
 #   not_admin          when present, the user can't configure the repo
 #   visibility.txt     the repo's visibility; private when absent
 #   environments/<name>/  an environment. `branches` lists the branches it admits, a tag as `tag <name>`,

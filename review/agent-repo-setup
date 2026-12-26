@@ -463,15 +463,16 @@ refused() { say "GitHub refused $1: $err"; failed "$1"; }   # <what>, right afte
 # A private repo without GitHub Pro can't have rulesets. GitHub's answer then names the plan to upgrade to.
 needs_plan() { [[ $1 == *'Upgrade to GitHub '* ]]; }   # <GitHub's answer>
 
-# Forks: PRs go to your fork by default, and Actions are on.
-if [[ $fork == true ]]; then
-  if [[ $(gh repo set-default --view 2>/dev/null) != "$repo" ]]; then
-    missing "gh default repo for this fork" gh repo set-default "$repo"
-  fi
-  if ! actions_on=$(gh api "repos/$repo/actions/permissions" --jq .enabled 2>/dev/null); then unread "whether Actions are enabled on the fork"
-  elif [[ $actions_on != true ]]; then
-    missing "Actions enabled on the fork" gh api -X PUT "repos/$repo/actions/permissions" -F enabled=true -f allowed_actions=all
-  fi
+# Forks: PRs go to your fork by default, and Actions are on. In another repo only the owner turns them back on.
+if [[ $fork == true && $(gh repo set-default --view 2>/dev/null) != "$repo" ]]; then
+  missing "gh default repo for this fork" gh repo set-default "$repo"
+fi
+if ! actions_on=$(gh api "repos/$repo/actions/permissions" --jq .enabled 2>/dev/null); then unread "whether Actions are enabled"
+elif [[ $actions_on != true && $fork == true ]]; then
+  missing "Actions enabled on the fork" gh api -X PUT "repos/$repo/actions/permissions" -F enabled=true -f allowed_actions=all
+elif [[ $actions_on != true ]]; then
+  todo+=("Actions, which are turned off")
+  waiting+=("Actions are turned off in $repo, so nothing of the setup runs. Turn them on under Settings > Actions > General, then run agent-repo-setup again.")
 fi
 
 # Labels.
