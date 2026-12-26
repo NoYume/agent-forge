@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# A stand-in for gh in the tests of verify-read. It answers for the repo o/r from the git repository in
+# $STUB_REPO, so a comparison, a diff and an archive are what git says they are.
+#   repos/o/r/pulls/7             $STUB_DIR/pr.json, with body_html only when the full form is asked for
+#   repos/o/r/compare/<a>...<b>   the merge base and the changed files, or the diff when that is asked for
+#   repos/o/r/tarball/<commit>    the commit's files in one folder. The file tarball.<commit> replaces it.
+# Each call is a line in $STUB_DIR/log: the method, the endpoint, and json, full or diff. A call whose endpoint
+# is $STUB_FAIL fails with HTTP 500. Like the real gh, it refuses a diff that holds ESC or one of the
+# characters U+0080 to U+009F, unless it is called with --allow-escape-sequences.
+set -euo pipefail
+[[ ${1:-} == api ]] || { echo "stub gh: only gh api is known" >&2; exit 97; }
+shift
+method=GET endpoint='' form=json escapes=refused
+while (( $# )); do
+  case $1 in
+    -X|--method) method=$2; shift ;;
+    -H|--header)
+      case $2 in "Accept: application/vnd.github.diff") form=diff ;; "Accept: application/vnd.github.full+json") form=full ;; esac
+      shift ;;
+    --allow-escape-sequences) escapes=allowed ;;
+    -*) echo "stub gh: unknown flag $1" >&2; exit 97 ;;
+    *) endpoint=$1 ;;
+  esac
+  shift
+done
+printf '%s %s %s\n' "$method" "$endpoint" "$form" >>"$STUB_DIR/log"
+if [[ $endpoint == "${STUB_FAIL:-}" ]]; then echo "gh: Server Error (HTTP 500)" >&2; exit 1; fi
+from=${endpoint##*/}
+case "$method $endpoint" in
+  "GET repos/o/r/pulls/7") if [[ $form == full ]]; then cat "$STUB_DIR/pr.json"; else jq 'del(.body_html)' "$STUB_DIR/pr.json"; fi ;;
+  "GET repos/o/r/compare/"*...*)
+    if [[ $form == diff ]]; then
+      if [[ $escapes == refused ]] && git -C "$STUB_REPO" diff "$from" | perl -0777 -ne 'exit !/\x1b|\xc2[\x80-\x9f]/'; then
+        echo "the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway" >&2; exit 1
+      fi
+      git -C "$STUB_REPO" diff "$from"
+    else
+      jq -n --arg base "$(git -C "$STUB_REPO" merge-base "${from%%...*}" "${from##*...}")" \
+        --arg names "$(git -C "$STUB_REPO" diff --name-only "$from")" \
+        '{merge_base_commit: {sha: $base}, files: [$names | splits("\n") | {filename: .}]}'
+    fi ;;
+  "GET repos/o/r/tarball/"*)
+    if [[ -f $STUB_DIR/tarball.$from ]]; then cat "$STUB_DIR/tarball.$from"
+    else git -C "$STUB_REPO" archive --format=tar.gz --prefix="o-r-${from:0:7}/" "$from"; fi ;;
+  *) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
+esac
