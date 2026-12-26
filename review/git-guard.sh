@@ -1540,6 +1540,8 @@ judge_curl() { # judge_curl <words>: the methods and paths of GitHub's settings,
   local method='' body=0 path=0 marks=0 runs=0 short github='(github[^/]*|\$[^/]*|/api/v3)/'
   local repo_path="$github"'((repos|repositories|orgs)/.*/(rulesets|branches/.*/protection)|repos/(\$[^/?]+|[^/]+/[^/?]+)/?(\?|$))'
   local below="$github"'repos/\$[^/?]+/('"$lists"')/?(\?|$)'   # a list behind a repo that one word names, as in $flat
+  # A path below a repo that is written out, and not in a substitution in front: that one may be what names the repo.
+  local named='^[^(`?]*/repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/[^?]'
   while (( $# )); do
     case $1 in
       --request) method=${2:-}; shift ;;
@@ -1558,8 +1560,9 @@ judge_curl() { # judge_curl <words>: the methods and paths of GitHub's settings,
         short=$1
         while [[ $short == *repos/* ]] && (( ${#short} <= 500 )) && [[ $short =~ \$\([^()]*\)|\`[^\`]*\` ]]; do short=${short/"${BASH_REMATCH[0]}"/\$_}; done
         known "$1"
-        # The shortened word adds nothing when it is the filled one, or when nothing was replaced and every variable is filled.
-        [[ $short != "$filled" && ( $short != "$1" || $filled == *[\$\`]* ) ]] || short=''
+        # The shortened word adds nothing when it is the filled one, when nothing was replaced and every variable is filled,
+        # or when the filled one names the repo and goes on: `R=o/r; curl .../repos/$R/$KIND`.
+        [[ $short != "$filled" && ( $short != "$1" || $filled == *[\$\`]* ) && ! $filled =~ $named ]] || short=''
         for short in "$filled" ${short:+"$short"}; do [[ ! $short =~ $repo_path || $short =~ $below ]] || path=1; done
         [[ $filled =~ $github(repos|repositories|orgs|teams)/ ]] && is_reactions "$filled" && marks=1
         [[ $filled =~ $github$runs_path ]] && runs=1 ;;

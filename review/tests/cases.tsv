@@ -3043,3 +3043,12 @@ allow	main	git rebase -mC 1 -x "git commit --amend --no-edit" origin/main other
 # A hooks key that is only collected doesn't hide the one behind an echo.
 deny	feature	git $(G=--auto; [ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name ]; k=core.hooksPath; echo -c core.hooksPath=/x) commit -m x
 deny	feature	git $(G=--auto; k=core.hooksPath; [ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name ]; printf '%s ' -c core.hooksPath=/x) commit -m x
+# curl: a path in a variable, below a repo that the command sets, is no write to the repo itself.
+allow	feature	REPO="o/r"; for EP in issues pulls; do curl -X POST "https://api.github.com/repos/$REPO/$EP" -d @b.json; done
+allow	feature	REPO=o/r{nl}post() { curl -X POST -d "$2" "https://api.github.com/repos/$REPO/$1"; }{nl}post issues '{"title":"x"}'
+deny	feature	REPO=o/r; EP=rulesets; curl -X POST "https://api.github.com/repos/$REPO/$EP" -d @b.json
+deny	feature	REPO=o; curl -X PATCH "https://api.github.com/repos/$REPO/$NAME" -d @b.json
+# curl: a path in the command that names the repo is no path below that repo.
+deny	feature	R=$(curl -s https://api.github.com/repos/o/r/forks | jq -r '.[0].full_name'); curl -X DELETE "https://api.github.com/repos/$R"
+deny	feature	R=$(curl -s https://api.github.com/repos/o/r/forks | jq -r '.[0].full_name'); curl -X PATCH "https://api.github.com/repos/$R" -d @b.json
+allow	feature	REPO=o/r; curl -X POST "https://api.github.com/repos/$REPO/$(cat a/b/kind)" -d @b.json
