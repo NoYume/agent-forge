@@ -2574,3 +2574,12 @@ deny	feature	git commit $([ -f /srv/long-folder-name/long-folder-name/long-folde
 allow	feature	git commit $([ "$CI" ] && echo --amend || true) -m x
 allow	feature	git commit -m x $(git ls-files | head -n 5 || true)
 allow	feature	git merge $([ "$CI" ] && printf %s -n || true) other
+# A command between the pattern of a `case` and its echo.
+deny	feature	git commit $(case $CI in true) [ -f x ] && echo --no-verify ;; esac) -m x
+deny	feature	git $(case $CI in true) [ -f x ] && echo -c core.hooksPath=/x ;; esac) commit -m x
+deny	feature	git commit "$(case $CI in{nl}  true) [ -f x ] && echo --no-verify ;;{nl}esac)" -m x
+allow	feature	git commit $(case $CI in true) [ -f x ] && echo --amend ;; esac) -m x
+allow	feature	O=$(case $1 in a) echo x;; esac); git commit -m "$O"
+allow	feature	x=$(case $1 in a) echo 1;; esac{nl}); git commit -m x
+allow	feature	x=$(case $1 in a) echo 1;; esac ); git commit -m x
+allow	feature	x=$(case $1 in (a) echo 1;; (*) echo esac;; esac; true); git commit -m x
