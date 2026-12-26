@@ -2148,3 +2148,11 @@ allow	alias	rm -rf a/dist/ && git -C a commit -m x
 allow	alias	rm -rf a/ && git init -q a/ && cd a && git commit -m x
 allow	main	git init -q n/ && cd n && git commit -m x
 allow	main	git worktree add -q ../w/ -b feature/w && cd ../w && git commit -m x
+deny	feature	git rebase -kx "git commit --amend --no-verify" dev
+deny	feature	git rebase --exe "git push origin main" dev
+deny	feature	git rebase --ex "git commit --no-verify" dev
+deny	feature	git rebase --ex="git push origin main" dev
+deny	feature	git rebase --exe="git commit --no-verify" dev
+allow	feature	git rebase -kx "make test" dev
+allow	feature	git rebase --exe "bun test" dev
+allow	feature	git rebase --empty=drop dev
