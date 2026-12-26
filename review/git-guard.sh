@@ -160,9 +160,9 @@ if has "$label_cmd"; then
   if has 'needs-review' && has "--remove-label|(-[[:alpha:]]*X|--method|--request)[[:space:]=]*[Dd][Ee][Ll][Ee][Tt][Ee]|${gh}label${gap}(delete|edit)|removeLabels|clearLabels"; then
     deny "Only the user clears 'needs-review'. Leave the label on and tell the user the PR is waiting for them."
   fi
-  # The GraphQL mutation takes a label's id, so the command can't be checked for which label it is.
-  if has "${gh}api|${w}curl[[:space:]]" && has 'deleteLabel'; then
-    deny "Deleting a label through GraphQL could remove 'needs-review'. Leave labels alone and tell the user."
+  # These GraphQL mutations take ids, so the command can't be checked for which label it is.
+  if has "${gh}api|${w}curl[[:space:]]" && has 'deleteLabel|removeLabelsFrom|clearLabelsFrom'; then
+    deny "Deleting or removing labels through GraphQL could drop 'needs-review'. Leave labels alone and tell the user."
   fi
   # The method matches in any case, the flag only as written: `bug-fix deletes` is no -X. PATCH on an issue with a labels field replaces every label too.
   if has "${gh}api|${w}curl[[:space:]]" && has 'labels' \
