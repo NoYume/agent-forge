@@ -86,49 +86,57 @@ fi
 has() { grep -Eq -- "$1" <<<"$typed"; }
 
 w='(^|[^[:alnum:]_-])'                                   # start of a word
+# gh takes the flags of a command between its words too: `gh pr -R o/r merge`, `gh secret --env prod set`. It reads a
+# long flag without `=`, and a short one of one letter, together with the next word, its value. A joined value
+# (`-Ro/r`, `--repo=o/r`) takes none. gap is the blank between two words of a gh command, with any such flags in it.
+part="([^[:space:];&|\"']|\"[^\"]*\"|'[^']*')"                 # one character of a word, or a quoted text in it
+name="[^=[:space:];&|\"']"
+flag="(--$name+=$part*|-[^-[:space:];&|\"']$part+|(--$name+|-[^-=[:space:];&|\"'])[[:space:]]+$part+)"
+gap="[[:space:]]+(${flag}[[:space:]]+)*"
+gh="${w}gh$gap"                                          # `gh`, up to its first word
 # gh takes a method in any case, and --request is curl's name for the flag.
 write_method='(-X|--method|--request)[[:space:]="'\'']*([Pp][Oo][Ss][Tt]|[Pp][Uu][Tt]|[Pp][Aa][Tt][Cc][Hh]|[Dd][Ee][Ll][Ee][Tt][Ee])|(^|[[:space:]])(-f|-F|--field|--raw-field|--input)([[:space:]=])'
 api_write="$write_method|(^|[[:space:]])(-d|--data[a-z-]*|--json)([[:space:]=]|$)"
 
 # --- Rules that hold in every repo ---------------------------------------------------
 
-if has "${w}gh[[:space:]]+pr[[:space:]]+merge([[:space:]]|$)"; then
+if has "${gh}pr${gap}merge([[:space:]]|$)"; then
   if has '--admin' || ! grep -Eq -- '(^|[[:space:]])--auto([[:space:]]|$)' <<<"$cmd"; then   # as typed: a quoted text can name it
     deny "Only 'gh pr merge <n> --auto --rebase' is allowed: GitHub merges once the required checks pass. Merging now, or with --admin, is the user's call."
   fi
 fi
 
-if has "${w}gh[[:space:]]+api" && has 'pulls/[^[:space:]]+/merge([^[:alnum:]_]|$)|mergePullRequest|enablePullRequestAutoMerge'; then
+if has "${gh}api" && has 'pulls/[^[:space:]]+/merge([^[:alnum:]_]|$)|mergePullRequest|enablePullRequestAutoMerge'; then
   deny "Merge PRs only with 'gh pr merge <n> --auto --rebase'."
 fi
 
-label_cmd="${w}gh[[:space:]]+(pr|issue)[[:space:]]+(create|new|edit)|${w}gh[[:space:]]+(api|label)|${w}curl[[:space:]]"
+label_cmd="${gh}(pr|issue)${gap}(create|new|edit)|${gh}(api|label)|${w}curl[[:space:]]"
 if has "$label_cmd"; then
-  if has "(--add-label|--label|${w}-l|labels|${w}gh[[:space:]]+label)[^;&|]*${w}approved([^[:alnum:]_-]|$)"; then
+  if has "(--add-label|--label|${w}-l|labels|${gh}label)[^;&|]*${w}approved([^[:alnum:]_-]|$)"; then
     deny "The 'approved' label is the user's sign-off on a flagged PR. Leave it for the user."
   fi
   # DELETE counts as an HTTP method or in `gh label delete`, not as a word inside a --jq filter.
-  if has 'needs-review' && has "--remove-label|(-X|--method|--request)[[:space:]=]*[Dd][Ee][Ll][Ee][Tt][Ee]|${w}gh[[:space:]]+label[[:space:]]+(delete|edit)|removeLabels|clearLabels"; then
+  if has 'needs-review' && has "--remove-label|(-X|--method|--request)[[:space:]=]*[Dd][Ee][Ll][Ee][Tt][Ee]|${gh}label${gap}(delete|edit)|removeLabels|clearLabels"; then
     deny "Only the user clears 'needs-review'. Leave the label on and tell the user the PR is waiting for them."
   fi
   # The GraphQL mutation takes a label's id, so the command can't be checked for which label it is.
-  if has "${w}gh[[:space:]]+api|${w}curl[[:space:]]" && has 'deleteLabel'; then
+  if has "${gh}api|${w}curl[[:space:]]" && has 'deleteLabel'; then
     deny "Deleting a label through GraphQL could remove 'needs-review'. Leave labels alone and tell the user."
   fi
   # The method matches in any case. PATCH on an issue with a labels field replaces every label too.
-  if has "${w}gh[[:space:]]+api|${w}curl[[:space:]]" && has 'labels' \
+  if has "${gh}api|${w}curl[[:space:]]" && has 'labels' \
     && { grep -Eqi -- '(-X|--method|--request)[[:space:]=]*(PUT|DELETE)|removeLabels|clearLabels' <<<"$typed" \
          || { grep -Eqi -- '(-X|--method|--request)[[:space:]=]*PATCH' <<<"$typed" && has 'issues/[0-9]+'; }; }; then
     deny "Replacing or deleting PR labels through the API could drop 'needs-review'. Add labels with 'gh pr edit <n> --add-label <name>'."
   fi
 fi
 
-if has "${w}gh[[:space:]]+repo[[:space:]]+(edit|delete|rename|archive)|${w}gh[[:space:]]+(ruleset|rs)[[:space:]]+(create|edit|delete)"; then
+if has "${gh}repo${gap}(edit|delete|rename|archive)|${gh}(ruleset|rs)${gap}(create|edit|delete)"; then
   deny "Repo settings and rulesets are the user's. Give the user the command instead."
 fi
 repo_url='repos/[^/[:space:]]+/[^/[:space:]]+/?([[:space:]\"'"'"']|$)'
 settings="Repo settings, rulesets and branch protection are the user's. Give the user the command instead."
-if has "${w}gh[[:space:]]+api" && has "$write_method" && has "rulesets|/protection|$repo_url"; then deny "$settings"; fi   # curl: judge_curl, below
+if has "${gh}api" && has "$write_method" && has "rulesets|/protection|$repo_url"; then deny "$settings"; fi   # curl: judge_curl, below
 
 # agent-automerge: an agent may pause auto-merge, only the user resumes it. This denies running
 # `resume` (after the script's name and any flags, in one simple command), not naming the file.
@@ -259,10 +267,10 @@ fi
 # variable's name is not case-sensitive, so neither is this match.
 gate_var='AGENT_(AUTOMERGE|GATE_MODEL|REVIEW_MODE|APP_CLIENT_ID)'
 gate_var_reason="AGENT_AUTOMERGE, AGENT_GATE_MODEL, AGENT_REVIEW_MODE and AGENT_APP_CLIENT_ID are the user's to change. Pause with 'agent-automerge pause'; the user resumes."
-if grep -Eqi -- "${w}gh[[:space:]]+variable[[:space:]]+(set|delete|remove)([[:space:]][^;&|]*)?[[:space:]][\"']?${gate_var}[\"']?([^[:alnum:]_]|\$)" <<<"$typed"; then
+if grep -Eqi -- "${gh}variable${gap}(set|delete|remove)([[:space:]][^;&|]*)?[[:space:]][\"']?${gate_var}[\"']?([^[:alnum:]_]|\$)" <<<"$typed"; then
   deny "$gate_var_reason"
 fi
-if has "${w}gh[[:space:]]+api|${w}curl[[:space:]]" && has "$api_write" && grep -Eqi -- "$gate_var" <<<"$typed"; then
+if has "${gh}api|${w}curl[[:space:]]" && has "$api_write" && grep -Eqi -- "$gate_var" <<<"$typed"; then
   deny "$gate_var_reason"
 fi
 
@@ -275,8 +283,11 @@ if has "${w}security[[:space:]]+dump-keychain" ||
 fi
 
 # The environments hold those two secrets and say which branch may read them. Listing them is fine.
-if has "${w}gh[[:space:]]+secret[[:space:]]+(set|delete|remove)([[:space:]][^;&|]*)?[[:space:]](--env([[:space:]=]|$)|-e)" ||
-   { has "${w}gh[[:space:]]+api|${w}curl[[:space:]]" && has "$api_write" && has '(repos|repositories)/[^[:space:]]*/environments'; }; then
+# --env stands behind the last word, or before it, where it takes the next word or a joined one.
+env_before="(--env(=|[[:space:]]+)|-e[[:space:]]*)$part+$gap"
+if has "${gh}secret${gap}(set|delete|remove)([[:space:]][^;&|]*)?[[:space:]](--env([[:space:]=]|$)|-e)" ||
+   has "${gh}(secret${gap})?${env_before}(secret${gap})?(set|delete|remove)([^[:alnum:]_-]|$)" ||
+   { has "${gh}api|${w}curl[[:space:]]" && has "$api_write" && has '(repos|repositories)/[^[:space:]]*/environments'; }; then
   deny "Environments and their secrets are set by agent-repo-setup."
 fi
 
