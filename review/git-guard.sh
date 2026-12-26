@@ -1649,7 +1649,7 @@ judge() {
             continue
           fi
           (( ++judged <= 200 )) || give_up
-          read -ra split <<<"${filled//$'\036'/ }"
+          given=(); cut_word "$loose$filled"; split=("${given[@]}")   # not at a blank inside a $( )
           words=("${split[@]}" "${words[@]:k+1}") raw=("${split[@]}" "${raw[@]:k+1}") k=-1 first=0 bare=$was   # it may be the value of the option before it
           (( ${#words[@]} <= 5000 )) || give_up
           [[ ${words[0]:-} == \$* ]] && sets=0 ;;

@@ -2364,3 +2364,23 @@ allow	feature	gh issue comment 5 -F repos/$r
 allow	feature	gh gist create -f a.md repos/$name
 allow	feature	gh run download 5 -D repos/$r -n api-docs
 allow	feature	gh pr comment 5 -F "$D/repos/$api"
+deny	feature	G="git -C $(dirname "$0")/.."; $G commit --no-verify -m x
+deny	feature	G="git --git-dir=$(cat d)/.git"; $G commit --no-verify -m x
+deny	feature	R=$(cat d); G="git -C $R"; $G push origin main
+deny	feature	G='git -C $(dirname a b)'; $G push origin main
+deny	feature	G="git -C $(dirname "$0")"; $G commit -m x --no-verify
+deny	feature	G="git -c a=$(echo x y)"; $G push origin HEAD:main
+deny	feature	G="git -C `dirname a b`"; $G push origin main
+deny	feature	G="git -C $(dirname "$0")/.."{nl}$G \{nl}  commit --no-verify -m x
+deny	feature	export G="git -C $(cd x && pwd)"; $G push origin main
+deny	feature	G="sudo git -C $(dirname a b)"; $G push origin main
+allow	feature	G="git -C $(dirname "$0")/.."; $G status
+allow	feature	G="git -C $(dirname "$0")/.."; $G log --oneline -5
+allow	feature	G="git -C $(dirname "$0")/.."; $G push origin feature/x
+allow	feature	G="git -C $(cat d)"; $G diff --stat
+allow	feature	G="git -C $(cat d)"; $G fetch origin main
+allow	feature	R=$(cat d); G="git -C $R"; $G push -u origin feature/x
+allow	feature	G="git --no-pager"; $G log main
+allow	feature	G="git -C $(dirname a b)"; $G show main:x
+allow	feature	N="$(git log -1 --format=%s)"; echo $N
+allow	feature	G="git -C $(dirname a b)"; $G branch --list main
