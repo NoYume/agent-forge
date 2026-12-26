@@ -637,11 +637,11 @@ ptest_args() {
 pick() {
   local how=$1 what=$2; shift 2
   : > "$c/out"; rc=0
-  env PATH="$curl_stub:$stub:$PATH" STUB_DIR="$c" GH_TOKEN="$app_token" GITHUB_OUTPUT="$c/out" "$@" \
+  env PATH="$curl_stub:$stub:$PATH" STUB_DIR="$c" GH_TOKEN="$app_token" GITHUB_OUTPUT="$c/out" CHECKS_READ_PAUSE=0 "$@" \
     "$vdir/verify-pick" o/r "$how" "$what" > "$c/stdout" 2> "$c/err" || rc=$?
   out=$(tr '\n' ' ' < "$c/out")
 }
-# waiting <number> [jq filter]...: writes the PRs of commit 1 and their files.
+# waiting <number> [jq filter]...: writes the PRs of commit 1 and their files. PR 7 itself is newcase's.
 waiting() {
   local n filter
   : > "$c/pulls"
@@ -649,6 +649,7 @@ waiting() {
     n=$1 filter=${2:-.}; shift; (( $# == 0 )) || shift
     pr_json "$n" "$(id 1)" "$filter" >> "$c/pulls"
     echo '[{"filename": "a.sh", "status": "modified"}]' > "$c/files.$n.json"
+    if [[ $n != 7 ]]; then tail -n 1 "$c/pulls" > "$c/pr.$n.json"; id 1 > "$c/commits.$n"; fi
   done
   jq -sc . "$c/pulls" > "$c/pulls.$(id 1).json"
 }
@@ -706,6 +707,25 @@ EOF
   pr_json 7 "$(id 1)" '.base.ref = "main"' > "$c/pr.json"; pick --pr 7; gone "by hand, a release PR from dev to main"
   has "pick: by hand, a release PR: the log says why" "$(cat "$c/stdout")" "does not go into dev"
   pr_json 7 "$(id 1)" > "$c/pr.json"
+
+  # Earlier reports that can't be read: verify-post would post nothing, so nothing is spent on the PR.
+  waiting 7; pick --sha "$(id 1)" STUB_FAIL_CALL="GET graphql"; gone "earlier reports that can't be read"
+  has "pick: earlier reports that can't be read: the log says why" "$(cat "$c/stdout")" "not PR #7: its earlier reports can't be read: can't read PR #7's force-pushes"
+  pick --pr 7 STUB_FAIL_CALL="GET graphql"; gone "by hand, earlier reports that can't be read"
+  has "pick: by hand, earlier reports that can't be read: the log says why" "$(cat "$c/stdout")" "not PR #7: its earlier reports can't be read: can't read PR #7's force-pushes"
+  waiting 7 . 9 .; pick --sha "$(id 1)" STUB_FAIL_CALL="GET repos/o/r/pulls/7/commits*"
+  goes "of two that wait the one whose earlier reports can be read" 9
+  waiting 7; pr_json 7 "$(id 1)" '.commits = 251' > "$c/pr.json"
+  for row in "--sha $(id 1)" "--pr 7"; do
+    pick $row; gone "more commits than GitHub lists, ${row%% *}"
+    has "pick: more commits than GitHub lists, ${row%% *}: the log says why" "$(cat "$c/stdout")" "PR #7 has 251 commits, over the 250 GitHub lists"
+  done
+  pr_json 7 "$(id 1)" > "$c/pr.json"
+  # A report on a commit that a force-push replaced doesn't stop a new one.
+  jq -nc --arg sha "$(id 2)" '[{id: 41, name: "verifier report", head_sha: $sha, status: "completed", app: {id: 6294574}, output: {text: "{\"pr\": 7, \"status\": \"done\"}"}}]' > "$c/checks.json"
+  mkdir "$c/compare"; id 2 > "$c/compare/$(id 2)"; id 2 > "$c/pushed"
+  pick --sha "$(id 1)"; goes "a report on a commit before" 7
+  rm -r "$c/checks.json" "$c/compare" "$c/pushed"
 
   # Errors.
   waiting 7; pick --sha "$(id 1)" STUB_FAIL_CALL="GET repos/o/r/commits/*/check-runs*"

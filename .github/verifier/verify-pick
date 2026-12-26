@@ -9,6 +9,9 @@
 #       For a start by hand, also of a merged PR. It refuses a PR from a fork, one that doesn't go into
 #       dev and a head with a finished report.
 #
+# Either way it takes no PR whose earlier reports can't be read, because verify-post would then post
+# nothing. A PR with more than 250 commits stays like that for good.
+#
 # Writes go (true or false), pr and head to $GITHUB_OUTPUT, pr and head empty when go is false, and says
 # why on stdout. Exit 0, or 2 for an error, with nothing written.
 # Env: GH_TOKEN, which only reads; GITHUB_OUTPUT.
@@ -48,6 +51,13 @@ answer() {
   exit 0
 }
 no() { answer false '' '' "$1"; }
+# unread <pr> <head>: prints why the PR's earlier reports can't be read, and nothing when they can. The
+# call is verify-post's.
+unread() {
+  local rc=0
+  "$dir/../agent-gate/checks" last --all --app-id "$APP_ID" "$repo" "$1" "$CHECK_NAME" "$2" >/dev/null 2>"$tmp/err" || rc=$?
+  (( rc == 0 || rc == 3 )) || printf "its earlier reports can't be read: %s\n" "$(head -n 1 "$tmp/err" | sed 's/^checks: //')"
+}
 
 if [[ $how == --pr ]]; then
   api "$tmp/pr.json" "read PR #$what" "repos/$repo/pulls/$what"
@@ -57,6 +67,8 @@ if [[ $how == --pr ]]; then
   jq -e '.base.ref == "dev"' "$tmp/pr.json" >/dev/null || no "PR #$what does not go into dev"
   reports "$repo" "$head" "$what" "$tmp/reports.json"
   jq -e 'all(.[]; .status != "done")' "$tmp/reports.json" >/dev/null || no "PR #$what has a finished report on ${head:0:7}"
+  why=$(unread "$what" "$head")
+  [[ -z $why ]] || no "not PR #$what: $why"
   answer true "$what" "$head" "PR #$what at ${head:0:7}, started by hand"
 fi
 
@@ -83,6 +95,7 @@ while IFS= read -r pull; do
     reports "$repo" "$what" "$n" "$tmp/reports.json"
     jq -e '. == []' "$tmp/reports.json" >/dev/null || skip="it has a report on this commit"
   fi
+  [[ -n $skip ]] || skip=$(unread "$n" "$what")
   [[ -n $skip ]] || answer true "$n" "$what" "PR #$n at ${what:0:7} waits for the owner"
   printf 'verify-pick: not PR #%s: %s\n' "$n" "$skip"
 done <"$tmp/pulls.jsonl"

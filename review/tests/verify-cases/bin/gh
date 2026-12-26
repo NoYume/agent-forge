@@ -13,7 +13,8 @@
 # them. A JSON answer of these goes through gh-answers, which rewrites what the real gh rewrites.
 #   checks.json        the check runs, each with head_sha. A POST adds one of the app, a PATCH changes it.
 #   comments.json      the PR's comments. A POST adds one of the app, a PATCH changes its body.
-#   commits, pushed    PR 7's commits and the commits its force-pushes replaced, one a line
+#   commits, pushed    PR 7's commits and the commits its force-pushes replaced, one a line. Another PR's
+#                      commits are in commits.<n>, and it has the same force-pushes.
 #   compare/<commit>   the commits of a comparison with that commit, one a line. With no folder compare,
 #                      a comparison comes from the git repository.
 #   pr.<n>.json, files.<n>.json, pulls.<commit>.json
@@ -87,7 +88,9 @@ case "$method $endpoint" in
   "PATCH repos/o/r/issues/comments/"*)
     change comments.json --argjson id "$from" --slurpfile b "$input" 'map(if .id == $id then .body = $b[0].body else . end)'
     echo '{}' | out; exit ;;
-  "GET repos/o/r/pulls/7/commits?"*) shas commits | jq -c 'map({sha: .})' | paged; exit ;;
+  "GET repos/o/r/pulls/"*"/commits?"*)
+    n=${endpoint#repos/o/r/pulls/}; n=${n%%/*}
+    if [[ $n == 7 ]]; then shas commits; else shas "commits.$n"; fi | jq -c 'map({sha: .})' | paged; exit ;;
   "GET repos/o/r/commits/"*"/pulls?"*) sha=${endpoint#repos/o/r/commits/}; held "pulls.${sha%%/*}.json" | paged; exit ;;
   "GET repos/o/r/pulls/"*"/files?"*) n=${endpoint#repos/o/r/pulls/}; held "files.${n%%/*}.json" | paged; exit ;;
   "GET repos/o/r/pulls/"[0-9]*) if [[ -f $STUB_DIR/pr.$from.json ]]; then out <"$STUB_DIR/pr.$from.json"; exit; fi ;;

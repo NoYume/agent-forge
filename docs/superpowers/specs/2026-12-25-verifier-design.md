@@ -71,7 +71,7 @@ A workflow of its own, `verify.yml`, starts when a run of the review or of the r
 
 | Job | Holds | Does |
 | --- | --- | --- |
-| pick | a token that can read | Finds the PR for the commit that run was about. It stops unless the PR is open, goes into `dev`, has the label `awaiting-owner`, changes something other than Markdown and has no report for this commit yet. A start by hand also takes a PR that isn't waiting or is merged, and stops only when the commit has a finished report. A PR from a fork is never run, however the workflow starts. |
+| pick | a token that can read | Finds the PR for the commit that run was about. It stops unless the PR is open, goes into `dev`, has the label `awaiting-owner`, changes something other than Markdown and has no report for this commit yet. A start by hand also takes a PR that isn't waiting or is merged, and stops only when the commit has a finished report. A PR from a fork is never run, however the workflow starts. Neither is one whose earlier reports can't be read, such as a PR with more than 250 commits, because the report job would then post nothing. |
 | plan | the model token | Two model calls write the claims and the probes. |
 | run | nothing | Gets both versions of the code and the probes from the plan job. Runs each probe on both and records what happened. |
 | judge | the model token | A model call with no tools reads the record. It can only lower a result, or doubt a failure. |
