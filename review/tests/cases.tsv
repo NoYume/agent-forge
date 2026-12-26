@@ -2317,7 +2317,6 @@ deny	feature	git commit "${CI:+--no-verify}" -m x
 deny	feature	git commit -m x \{nl}  ${CI+--no-verify}
 deny	feature	git ${CI:+-c Core.HooksPath=/x} commit -m x
 allow	feature	git push ${F:+--force-with-lease} origin feature/x
-allow	feature	git commit ${CI:+-n} -m x
 allow	feature	git push ${UP:+-u} origin feature/x
 allow	feature	git ${D:+-C "$D"} commit -m x
 allow	feature	gh pr merge 5 --auto --rebase ${SHA:+--match-head-commit "$SHA"}
@@ -2475,3 +2474,30 @@ allow	feature	git commit -m "$(cat <<'EOF'{nl}fix: say when to echo --no-verify 
 allow	feature	git commit $([ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] && echo --no-verify-signatures) -m x
 allow	feature	git commit $([ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] && echo --amend) -m x
 allow	feature	gh pr merge 5 --auto $([ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] && echo --rebase)
+# `-n` skips the hooks of commit and am when a substitution or `:+` gives it. A `-n` for another command stays.
+deny	feature	git commit ${CI:+-n} -m x
+deny	feature	git commit -m x ${CI:+-an}
+deny	feature	git commit ${CI:+-q -n} -m x
+deny	feature	git am ${CI:+-n} x.patch
+deny	feature	git commit $(true && echo -n) -m x
+deny	feature	git commit $([ -n "$CI" ] && printf %s -n) -m x
+deny	feature	git commit $(true && printf '%s ' -an) -m x
+deny	feature	git commit $(true && echo "-an") -m x
+deny	feature	git commit `true && echo -n` -m x
+deny	feature	git commit $(true &&{nl}  echo -an{nl}) -m x
+deny	feature	git commit "$(true && echo -an)" -m x
+deny	feature	git am "$(true && printf %s -n)" x.patch
+deny	feature	V=$(true && echo -n); git commit $V -m x
+deny	feature	git commit $([ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] && echo -n) -m x
+deny	feature	git commit $([ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] && printf %s -an) -m x
+allow	feature	git merge ${CI:+-n} other
+allow	feature	git rebase $(true && echo -n) other
+allow	feature	git pull $(true && printf %s -n) origin feature/x
+allow	feature	git push ${CI:+-n} origin feature/x
+allow	feature	git commit -m x $(git diff --name-only | head -n 5)
+allow	feature	git commit -m "$(git log -n 1 --format=%s)"
+allow	feature	git commit -m "$(echo -n fix)"
+allow	feature	git commit -m "$(printf %s -n)"
+allow	feature	git commit -m x $(echo -n "$FILE")
+allow	feature	git commit -F "$(echo -n msg.txt)"
+allow	feature	git commit $(true && echo -s) -m x
