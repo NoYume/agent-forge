@@ -1698,6 +1698,11 @@ check_not "no temp folder: session doesn't mention it" grep -q 'temporary folder
 rm "$c/no_mktemp"
 su; want_rc "a temp folder: setup" 0
 check "a temp folder: none is left" test -z "$(ls -A "$c/tmp")"
+new_repo none; git -C "$w" remote remove origin; touch "$c/no_mktemp"; head=$(git -C "$w" rev-parse HEAD)
+su --create private; want_rc "no temp folder: create" 2
+check "no temp folder: create says what failed" grep -q "can't make a temporary folder" "$c/out"
+check_not "no temp folder: create makes no repo" logged 'repo create'
+check "no temp folder: create commits nothing" test "$(git -C "$w" rev-parse HEAD)" = "$head"
 
 # --- The repo's own CI jobs. One that can't be read or whose check name isn't known is never dropped without a word.
 ci_file() { mkdir -p "$c/workflows"; cat >"$c/workflows/$1"; }   # ci_file <name>: a workflow on the default branch, from stdin

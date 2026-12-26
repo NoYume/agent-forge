@@ -391,6 +391,13 @@ need_ruby() {
   say "agent-repo-setup reads the repo's workflows with Ruby 2.6 or newer, which is missing here or can't read YAML. Install it, then run this again."
   exit 2
 }
+# Every temporary file of this run goes into one folder. Without it the run stops before it changes anything on GitHub.
+tmpdir=''
+need_tmp() {
+  [[ -z $tmpdir ]] || return 0
+  tmpdir=$(mktemp -d) || { say "agent-repo-setup can't make a temporary folder (see the error above), so it stops here. Fix that, then run it again."; exit 2; }
+  trap 'rm -rf "$tmpdir"' EXIT
+}
 
 # --- New project: create the GitHub repo -------------------------------------------------
 if [[ $mode == create ]]; then
@@ -399,6 +406,7 @@ if [[ $mode == create ]]; then
   [[ $(git branch --show-current) == main ]] || { say "Switch to main first."; exit 2; }
   git rev-parse -q --verify HEAD >/dev/null || { say "Make the first commit on main, then run this again."; exit 2; }
   need_ruby
+  need_tmp
   if ! git cat-file -e HEAD:.github/workflows/risk-gate.yml 2>/dev/null; then
     say "Adding the review and risk-gate workflows on main."
     run install_templates "$root" && run git add $(setup_files) &&
@@ -423,9 +431,7 @@ if [[ $admin != true ]]; then
   exit 0
 fi
 need_ruby
-# Every temporary file of this run goes into one folder. Without it the run stops here, before it changes a setting on GitHub.
-tmpdir=$(mktemp -d) || { say "agent-repo-setup can't make a temporary folder (see the error above), so it stops here. Fix that, then run it again."; exit 2; }
-trap 'rm -rf "$tmpdir"' EXIT
+need_tmp
 fix() { [[ $mode == setup ]]; }  # true when this run may change things
 missing() { todo+=("$1"); ! fix || run "${@:2}" || failed "$1"; }   # <what> <the command that makes it>
 not_read=''
