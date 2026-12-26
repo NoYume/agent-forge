@@ -1914,3 +1914,11 @@ allow	feature	git clone -bfix/x https://example.com/o/r.git d && cd d && git com
 allow	feature	git clone --branch=fix/x https://example.com/o/r.git d && cd d && git commit -m x
 allow	feature	git clone -b fix/x https://example.com/o/r.git d && cd d && git commit -m x
 deny	feature	git clone -bmain https://example.com/o/r.git d && cd d && git commit -m x
+# The rules added here read past an escaped quote in a quoted value too.
+deny	feature	gh api repos/o/r/rulesets -q ".a|\"b\" | .c" -fname=x
+deny	feature	gh secret set K --body "say \"a|b\" twice" --env prod
+deny	feature	gh secret set K --body "$(cat \"my key\" | base64)" --env prod
+deny	feature	git merge -m "say \"x\" now" --no-verify feature/y
+allow	feature	gh api repos/o/r/rulesets -q ".a|\"b\"" | awk -F= x
+allow	feature	gh secret set K --body "say \"--env prod\""
+allow	feature	git commit -m "say \"git commit --no-verify\" never"
