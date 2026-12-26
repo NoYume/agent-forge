@@ -1844,3 +1844,55 @@ allow	feature	gh pr -R $(cat repo | head -1) merge 5 --auto --rebase
 deny	feature	gh pr merge</dev/null
 deny	feature	gh pr merge 2>&1</dev/null
 allow	feature	cat > a.html <<'EOF'{nl}<b>gh pr merge</b>{nl}EOF
+# A text that mentions a flag or a setting that skips git's hooks skips none.
+allow	feature	git commit -m "docs: never run git commit --no-verify"
+allow	feature	gh pr create --base dev --title x --body "The guard refuses git commit --no-verify now."
+allow	feature	rg -n 'git commit --no-verify' docs
+allow	feature	git log --grep="git commit --no-verify"
+allow	feature	cat > n.md <<'EOF'{nl}Never run git commit --no-verify here.{nl}EOF
+allow	feature	git commit -F - <<'EOF'{nl}doc: never run git merge --no-verify{nl}EOF
+allow	feature	git commit -m "$(cat <<'EOF'{nl}doc: never run git commit --no-verify{nl}EOF{nl})"
+allow	feature	gh pr create --base dev --title x --body "$(cat <<'EOF'{nl}Never `git -c core.hooksPath=x commit`.{nl}EOF{nl})"
+allow	feature	git merge -m "--no-verify is not for agents" feature/y
+# Reading the hooks setting changes nothing.
+allow	feature	git config core.hooksPath
+allow	feature	git config --get core.hooksPath
+allow	feature	git config --global --get core.hooksPath
+allow	feature	git config get core.hooksPath
+allow	feature	git config --show-origin --get-all core.hooksPath
+allow	feature	git config --file .git/config core.hooksPath 2>/dev/null || echo unset
+allow	feature	git -C ../dev config --type=path core.hooksPath
+# Here -n means a dry run or no stat, and --no-verify-signatures skips no hook.
+allow	feature	git push -n origin feature/x
+allow	feature	git merge -n feature/y
+allow	feature	git rebase -n dev
+allow	feature	git merge --no-verify-signatures feature/y
+# Git gets the flag: merge, rebase and pull, in each way that hands it over.
+deny	feature	git merge --no-verify feature/y
+deny	feature	git rebase --no-verify dev
+deny	feature	git pull --no-verify origin dev
+deny	feature	git merge "--no-verify" feature/y
+deny	feature	git merge --no-ver"ify" feature/y
+deny	feature	git -C "../my dir" rebase --no-verify dev
+deny	feature	git rebase -m --no-verify dev
+deny	feature	git merge -m "a b" --no-verify feature/y
+deny	feature	F=--no-verify; git merge $F feature/y
+deny	feature	bash -c 'git merge --no-verify feature/y'
+deny	feature	echo "git rebase --no-verify dev" | bash
+deny	feature	ssh host 'cd r && git merge --no-verify x'
+deny	feature	cat > c.sh <<'EOF'{nl}git merge --no-verify x{nl}EOF{nl}bash c.sh
+deny	feature	git merge \{nl}  --no-verify feature/y
+deny	feature	git rebase -x "git commit --amend --no-verify" dev
+deny	feature	git rebase --exec='git commit --no-verify -m x' dev
+# Git gets the setting, or the config is written.
+deny	feature	git --config-env core.hooksPath=H commit -m x
+deny	feature	git --config-env=core.hooksPath=H commit -m x
+deny	feature	git clone -c core.hooksPath=/dev/null u d
+deny	feature	git clone --config=core.hooksPath=/x u
+deny	feature	git -c "core.hooksPath=/my dir/x" commit -m x
+deny	feature	git config --unset core.hooksPath
+deny	feature	git config set core.hooksPath /dev/null
+deny	feature	git config core.hooksPath ""
+deny	feature	git config --global --add core.hooksPath /x
+deny	feature	git config --replace-all core.hooksPath /x
+deny	feature	git rebase -ix "git commit --amend --no-verify" dev

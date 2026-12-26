@@ -27,8 +27,9 @@
 #     program (`python3 -c`, `screen`, `tmux send-keys`), to a function or to an array, a command in a variable after a
 #     program that isn't known here (`mytool $A`), a word that only a run would tell (`$(cat name.txt)`, `read b`, `xargs`,
 #     `ma?n`, `${!X}`, `pu${X}sh` when nothing in the command sets X), words cut by another `IFS`, zsh's short loops
-#     (`for b (main dev) git push origin $b`), a commit in a worktree that the command itself adds on `main`, what is set
-#     for one program alone (`GIT_DIR=../x git commit`, `env B=main bash -c ...`, `X=1 git ${X:-push}`), and, for the rules
+#     (`for b (main dev) git push origin $b`), a commit in a worktree that the command itself adds on `main`, what
+#     `git bisect run` runs, what is set for one program alone (`GIT_DIR=../x git commit`, `env B=main bash -c ...`,
+#     `X=1 git ${X:-push}`), and, for the rules
 #     that aren't about commits, pushes or hooks, a word in a variable or in `$'...'` (`gh pr $M 5`), and a `--auto` that is
 #     only part of a text (`gh pr merge 5 --body "no --auto"`). On `gh` it also misses a `gh pr merge` that reads from a
 #     file outside `/dev` (`gh pr merge<x`), one that ends at the quote of a text that a shell runs
@@ -329,10 +330,6 @@ if has "${gh}secret${gap}(set|delete|remove)([[:space:]][^;&|]*)?[[:space:]](--e
 fi
 
 skipped_hooks="Git hooks always run. Fix whatever the hook reports instead of skipping it."
-# Git takes a long option by any unambiguous start (--no-veri, and --no-v for `git am`), and a config key in any case.
-if grep -Eqi -- "${w}git[[:space:]]+.*(--no-v(er?)?([^[:alnum:]-]|$)|--no-veri|core\.hooksPath)" <<<"$typed"; then
-  deny "$skipped_hooks"
-fi
 
 # --- Commits, pushes and curl calls that change settings ------------------------------
 
@@ -345,7 +342,7 @@ names_one() {
   text=$(tr -d "\"'\\\\" <<<"$text")
   { [[ $text == *git* ]] && grep -Eq -- '(^|[^[:alnum:]_])(commit|am|cherry-pick|revert|push)([^[:alnum:]_-]|$)|--continue' <<<"$text"; } ||
     { [[ $text == *curl* ]] && grep -Eq -- 'rulesets|/protection|repos/' <<<"$text"; } ||
-    { [[ $text == *git* ]] && grep -Eqi -- 'core\.hookspath' <<<"$text"; } ||
+    { [[ $text == *git* ]] && { [[ $text == *--no-v* ]] || grep -Eqi -- 'core\.hookspath' <<<"$text"; }; } ||
     { grep -Eq -- '(^|[^[:alnum:]_.-])g?env([^[:alnum:]_.-]|$)' <<<"$text" && grep -Eq -- "$option" <<<"$text"; }   # an -S, or a variable that may spell it
 }
 escapes='\\([xuU][0-9A-Fa-f]|[0-7][0-7])'   # they can spell any of those words
@@ -942,8 +939,11 @@ new_clone() { # new_clone <folder> <the words after clone>
   while (( $# )); do
     case $1 in
       -b | --branch) known "${2:-}"; on=$filled; shift ;;
+      -c | --config) no_hooks_path "${2:-}"; shift ;;
+      -c?*) no_hooks_path "${1#-c}" ;;
+      --config=*) no_hooks_path "${1#*=}" ;;
       --branch=*) known "${1#*=}"; on=$filled ;;
-      -o | --origin | -c | --config | --depth | --reference | --reference-if-able | --filter | -j | --jobs | --separate-git-dir | --template | -u | --upload-pack | --upstream-remote-name | --shallow-since | --shallow-exclude | --server-option | --bundle-uri | --ref-format | --revision) shift ;;
+      -o | --origin | --depth | --reference | --reference-if-able | --filter | -j | --jobs | --separate-git-dir | --template | -u | --upload-pack | --upstream-remote-name | --shallow-since | --shallow-exclude | --server-option | --bundle-uri | --ref-format | --revision) shift ;;
       -*) ;;
       *) given+=("$1") ;;
     esac
@@ -1249,6 +1249,44 @@ judge_curl() { # judge_curl <words>: the methods and paths of GitHub's settings;
 
 no_hooks_path() { local word; for word; do known "$word"; ! grep -qi '^core\.hooksPath' <<<"$filled" || deny "$skipped_hooks"; done; }
 
+# Whether `git config <words>` only reads: it asks with get, or names a key and no value. A flag that isn't listed here
+# may write.
+only_reads() {
+  local get=0 names=0
+  while (( $# )); do
+    case $1 in
+      --get | --get-all | --get-regexp | --get-urlmatch) get=1 ;;
+      -f | --file | --blob | --type | --default) shift ;;
+      --global | --system | --local | --worktree | --includes | --no-includes | --show-origin | --show-scope | --name-only) ;;
+      -z | --null | --bool | --int | --path | --file=* | --type=* | --default=*) ;;
+      -*) return 1 ;;
+      get) (( names )) && names=$((names + 1)) || get=1 ;;
+      *) names=$((names + 1)) ;;
+    esac
+    (( $# )) && shift
+  done
+  (( get || names < 2 ))
+}
+
+# A merge, a rebase or a pull, where -n is no --no-verify: judge_merge <merge|rebase|pull> <words>. rebase runs the
+# command of -x.
+judge_merge() {
+  local sub=$1
+  shift
+  while (( $# )); do
+    case $1 in
+      --) break ;;
+      -m | -F | --message | --file) [[ $sub != merge ]] || shift ;;   # for rebase, -m takes no value
+      -s | --strategy | -X | --strategy-option) shift ;;
+      --no-verify-s*) ;;
+      --no-v | --no-ve | --no-ver | --no-veri*) deny "$skipped_hooks" ;;
+      -x | -[!-]*x | --exec) [[ $sub != rebase ]] || judge_apart "${2:-}"; shift ;;   # `-ix <command>` too
+      --exec=*) judge_apart "${1#*=}" ;;
+    esac
+    (( $# )) && shift
+  done
+}
+
 judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words after git, as read_commands prints them>
   local joined=$1 sure=$2 aim=$here word cut=0 whole=() given=() all=("${@:3}")
   set --   # as in start_loop
@@ -1264,8 +1302,9 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
     case $1 in
       -C | --git-dir) folder "$aim" "${2:-}"; aim=$reached; shift ;;
       --git-dir=*) folder "$aim" "${1#*=}"; aim=$reached ;;
-      -c) no_hooks_path "${2:-}"; shift ;;
-      --work-tree | --namespace | --config-env | --attr-source | --super-prefix) shift ;;
+      -c | --config-env) no_hooks_path "${2:-}"; shift ;;
+      --config-env=*) no_hooks_path "${1#*=}" ;;
+      --work-tree | --namespace | --attr-source | --super-prefix) shift ;;
       -* | [\$\`]* | '') ;;   # a variable may hold options, or nothing
       *) break ;;
     esac
@@ -1274,9 +1313,11 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
   [[ $here == \?* ]] || solid=$here
   case ${1:-} in
     commit | am | cherry-pick | revert) look "$aim"; judge_commit "$@"; (( cautious )) || judge_commit "$1" "${whole[@]}" ;;   # zsh cuts no variable
-    merge | rebase) [[ " $* " == *' --continue '* ]] && { look "$aim"; judge_commit "$1"; } ;;
+    merge | rebase | pull)
+      [[ $1 == pull || " $* " != *' --continue '* ]] || { look "$aim"; judge_commit "$1"; }
+      judge_merge "$@"; (( cautious )) || judge_merge "$1" "${whole[@]}" ;;
     push) look "$aim"; judge_push "${@:2}" ;;
-    config) no_hooks_path "${@:2}" ;;
+    config) only_reads "${@:2}" || no_hooks_path "${@:2}" ;;
     checkout | switch) look "$aim"; judge_checkout "$joined" "$sure" "$@" ;;
     init) new_repo init "$aim" "${@:2}" ;;
     clone) clones=1; new_clone "$aim" "${@:2}" ;;
@@ -1499,7 +1540,7 @@ judge_text() {
     (( ++judged <= 200 )) || give_up
     judge "$line" || [[ $? == 4 ]] || ! names_one "$line" || give_up
   done < <(joined "$text" | LC_ALL=C awk '{ bare = $0; gsub(/["\047\\]/, "", bare) }
-    bare ~ /git.*(commit|am|cherry-pick|revert|push|--continue)|curl|env.*-(.*[S$`]|-.*s)/')
+    bare ~ /git.*(commit|am|cherry-pick|revert|push|--continue|--no-v|core\.[Hh]ooks[Pp]ath)|curl|env.*-(.*[S$`]|-.*s)/')
 }
 # For text that a shell of its own runs: a `cd` in it ends with it.
 judge_inside() {
