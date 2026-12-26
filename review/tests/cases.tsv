@@ -1965,3 +1965,10 @@ allow	feature	gh pr merge 5 --auto --rebase 2>&1 | tee merge.log
 # Before `merge`, gh reads a long flag with the next word, so this one merges nothing.
 allow	feature	gh pr merge 5 --auto --rebase; gh pr --auto merge
 allow	feature	gh pr merge 5 --auto --rebase; gh pr --draft merge 6
+# Short flags can stand together: -qc for clone, -if for gh api.
+deny	feature	git clone -qc core.hooksPath=/x u d
+deny	feature	git clone -qccore.hooksPath=/x u d
+allow	feature	git clone -qc core.autocrlf=false u d
+deny	feature	gh api -if name=AGENT_AUTOMERGE repos/o/r/actions/variables
+deny	feature	gh api repos/o/r -iF description=y
+deny	feature	gh api repos/o/r/rulesets -if 'q=a|b'
