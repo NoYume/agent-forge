@@ -1,0 +1,7 @@
+{"v": 1, "status": "ok", "answers": [
+ {"claim": 1, "tests_claim": true, "reason": "It counts the rows."},
+ {"claim": 2, "tests_claim": true, "reason": "It reads the message."},
+ {"claim": 5, "tests_claim": true, "reason": "It gives two tables."},
+ {"claim": 6, "tests_claim": true, "reason": "It looks at the text around the table."},
+ {"claim": 7, "tests_claim": false, "reason": "A folder is not a file that can't be read."},
+ {"claim": 8, "tests_claim": true, "reason": "It reads the help."}]}
