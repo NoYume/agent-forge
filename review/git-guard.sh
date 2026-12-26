@@ -1408,7 +1408,7 @@ judge_curl() { # judge_curl <words>: the methods and paths of GitHub's settings;
       *)
         # Also with each substitution made one word: a path in it, as in `$(basename "$PWD")`, is no part of this one.
         short=$1
-        while (( ${#short} <= 2000 )) && [[ $short =~ \$\([^()]*\)|\`[^\`]*\` ]]; do short=${short/"${BASH_REMATCH[0]}"/\$_}; done
+        while [[ $short == *repos/* ]] && (( ${#short} <= 500 )) && [[ $short =~ \$\([^()]*\)|\`[^\`]*\` ]]; do short=${short/"${BASH_REMATCH[0]}"/\$_}; done
         known "$1"; [[ ! $filled =~ $repo_path && ! $short =~ $repo_path ]] || path=1 ;;
     esac
     (( $# )) && shift
