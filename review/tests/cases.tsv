@@ -2782,3 +2782,78 @@ deny	feature	curl -sF content=+1 https://api.github.com/repos/o/r/issues/1/react
 deny	feature	python3 - <<'EOF'{nl}it's (a{nl}EOF{nl}cat > a.sh <<'EOF'{nl}# don't{nl}gh api -X DELETE repos/o/r/issues/1/reactions/2{nl}EOF{nl}bash a.sh
 allow	feature	gh api "repos/$REPO/issues/1/reactions"
 allow	feature	gh api -iXGET repos/o/r/issues/1/reactions -f per_page=100
+# A workflow run and its artifacts show what a check did, so an agent never deletes one.
+deny	feature	gh run delete
+deny	feature	gh run delete 5
+deny	feature	gh run delete 5 -R o/r
+deny	feature	gh run delete "$id" && echo gone
+deny	feature	gh "run" del'et'e 5
+deny	feature	gh run \{nl}  delete 5
+deny	feature	/opt/homebrew/bin/gh run delete 5
+deny	feature	for id in 1 2; do gh run delete $id; done
+deny	feature	gh run list --json databaseId --jq ".[].databaseId" | xargs -n1 gh run delete
+deny	feature	bash -c 'gh run delete 5'
+deny	feature	gh api -X DELETE repos/o/r/actions/runs/5
+deny	feature	gh api -X DELETE repos/o/r/actions/runs/5/logs
+deny	feature	gh api -X DELETE repos/o/r/actions/artifacts/9
+deny	feature	gh api --method DELETE repos/o/r/actions/runs/5
+deny	feature	gh api --method=delete repos/o/r/actions/runs/5
+deny	feature	gh api -XDELETE repos/o/r/actions/artifacts/9
+deny	feature	gh api -X=DELETE repos/o/r/actions/runs/5
+deny	feature	gh api -X "DELETE" "repos/o/r/actions/runs/5"
+deny	feature	gh api --method='DELETE' 'repos/o/r/actions/runs/5/logs'
+deny	feature	gh api repos/o/r/actions/runs/5/ -X DELETE
+deny	feature	gh api "repos/o/r/actions/runs/5?x=1" -X DELETE
+deny	feature	gh api /repos/o/r/actions/runs/5 -X DELETE
+deny	feature	gh api https://api.github.com/repos/o/r/actions/runs/5 -X DELETE
+deny	feature	gh api -X DELETE "repos/{owner}/{repo}/actions/runs/$ID/logs"
+deny	feature	gh api -X DELETE repositories/7/actions/runs/5
+deny	feature	gh api \{nl}  -X DELETE \{nl}  repos/o/r/actions/runs/5
+deny	feature	u=repos/o/r/actions/runs/5; gh api -X DELETE "$u"
+deny	feature	gh api repos/o/r/actions/runs --jq ".workflow_runs[].id" | xargs -I{} gh api -X DELETE repos/o/r/actions/runs/{}
+deny	feature	curl -X DELETE https://api.github.com/repos/o/r/actions/runs/5
+deny	feature	curl --request DELETE https://api.github.com/repos/o/r/actions/runs/5/logs
+deny	feature	curl -X "delete" "https://api.github.com/repos/o/r/actions/artifacts/9?x=1"
+deny	feature	curl -sXDELETE https://api.github.com/repos/o/r/actions/runs/5/
+deny	feature	curl -fsSL -X DELETE -H "Authorization: Bearer $T" https://api.github.com/repositories/7/actions/runs/5
+deny	feature	API=https://api.github.com/repos/o/r; curl -X DELETE "$API/actions/runs/5"
+deny	feature	M=DELETE; curl -X $M https://api.github.com/repos/o/r/actions/runs/5
+deny	feature	F="-X DELETE"; curl $F https://api.github.com/repos/o/r/actions/runs/5
+deny	feature	curl -X DELETE "$API/repos/o/r/actions/runs/5"
+deny	feature	curl -X DELETE https://git.x.y/api/v3/repos/o/r/actions/runs/5
+# Reading a run, starting it again and stopping it are fine, and so is a text that names one.
+allow	feature	gh run list --workflow verify.yml --limit 5
+allow	feature	gh run view 5 --log-failed
+allow	feature	gh run watch 5
+allow	feature	gh run rerun 5
+allow	feature	gh run cancel 5
+allow	feature	gh run download 5 -n delete
+allow	feature	gh api repos/o/r/actions/runs/5
+allow	feature	gh api "repos/o/r/actions/runs?per_page=5" --jq ".workflow_runs[].id"
+allow	feature	gh api -X GET repos/o/r/actions/runs/5/logs
+allow	feature	gh api repos/o/r/actions/artifacts/9/zip > a.zip
+allow	feature	gh api -X POST repos/o/r/actions/runs/5/rerun
+allow	feature	gh api -X POST repos/o/r/actions/runs/5/rerun -F enable_debug_logging=true
+allow	feature	gh api --method POST repos/o/r/actions/runs/5/cancel
+allow	feature	gh api -X POST repos/o/r/actions/runs/5/force-cancel
+allow	feature	curl -fsSL https://api.github.com/repos/o/r/actions/runs/5
+allow	feature	curl -X POST https://api.github.com/repos/o/r/actions/runs/5/rerun
+allow	feature	curl -X POST https://api.github.com/repos/o/r/actions/runs/5/cancel -d ''
+allow	feature	gh api -X DELETE repos/o/r/actions/caches/3
+allow	feature	gh api -X DELETE repos/o/runs/issues/comments/1
+allow	feature	curl -X DELETE https://git.x.y/api/v1/repos/o/r/actions/runs/5
+allow	feature	git commit -m "fix: delete the run that https://github.com/o/r/actions/runs/5 left open"
+allow	feature	gh pr create --title "Delete old runs" --body "See https://github.com/o/r/actions/runs/5: nobody can delete a run."
+allow	feature	gh pr comment 5 --body "Run https://github.com/o/r/actions/runs/5 failed, so I ran gh run rerun 5"
+# Harmless, and refused: the rule looks at the whole command, so a read of a run counts beside another DELETE.
+deny	feature	gh api repos/o/r/actions/runs/5; gh api -X DELETE repos/o/r/git/refs/heads/feature/x
+deny	feature	curl -s https://api.github.com/repos/o/r/actions/runs/5; curl -X DELETE http://localhost:3000/x
+# The same in the spellings that the guard has learnt since.
+deny	feature	gh api -iXDELETE repos/o/r/actions/runs/5
+deny	feature	gh api -X DELETE "repos/$REPO/actions/runs/5"
+deny	feature	gh api -X DELETE "repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)/actions/runs/5"
+deny	feature	gh run -R o/r delete 5
+deny	feature	gh -R o/r run delete 5
+deny	feature	gh run delete;ls
+deny	feature	curl -siXDELETE https://api.github.com/repos/o/r/actions/runs/5
+deny	feature	cat > a.sh <<'EOF'{nl}# don't{nl}curl -X DELETE https://api.github.com/repos/o/r/actions/runs/5{nl}EOF{nl}bash a.sh
