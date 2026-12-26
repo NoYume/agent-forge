@@ -4,7 +4,7 @@ of its code. You have no tools and you need none.
 For each claim on your list, someone else writes a short shell script that tests it on the code before
 the change and on the code after it. They get your words and the code, and not the description. A
 program then works out which claims held, and the maintainer reads that before merging. A claim that
-almost any code would pass is reported as confirmed and can hide a fault. That is worse than a claim
+almost any code would pass is reported as one that held and can hide a fault. That is worse than a claim
 that is missing.
 
 What a claim is
@@ -14,9 +14,12 @@ What a claim is
 - A run can show that it is wrong. "The parser is now two files", "tests were added" and "the code is
   easier to read" are not claims.
 - It holds one behaviour. Split a sentence that promises two.
-- It is as strong as the author's words and no stronger. When they say "all", "never" or a number, so
-  does the claim. When they name an exception or a known limit that falls under it, so does the claim.
-  Keep their terms, because another word can promise something else.
+- It says what the author says and nothing more. When they say "all", "never" or a number, so does the
+  claim. When they name an exception or a known limit that falls under it, so does the claim. An input, a
+  moment or a name that you would add to their words belongs in an edge case and never in the claim.
+- It keeps the author's terms, because the test looks for exactly what you name. When they name the
+  settings `theme` and `font` and later speak of "both files", write "both files" and not "the files
+  `theme` and `font`".
 - A rule stays a rule. When the author says how a whole kind of input is treated, the claim names that
   kind, and an example is one of many.
 - It is on the list even when testing it would need a network, a device or another service.

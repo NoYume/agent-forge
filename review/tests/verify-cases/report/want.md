@@ -1,6 +1,6 @@
-<!-- agent-verify 9fceb02d0ae598e95dc970b74767f19372d61af8 b3bbc2bc9a991a2f2ba9ea997af6d4d206a3d386202b152a646afba209870c9f -->
+<!-- agent-verify 9fceb02d0ae598e95dc970b74767f19372d61af8 d1cfd71fdf1d2ca1a5dc5b44bcb2bb17e1a2e266364595f048f96c47c604c38b -->
 
-**Verifier: 3 of 5 claims confirmed, 1 contradicted, 1 not checked. Edge cases: 1 worth a look, 1 not checked, 1 held.** Ran commit `9fceb02` against `83baae6`, where its branch left `dev`.
+**Verifier: 3 of 5 claims held for every input tried, 1 contradicted, 1 not checked. Edge cases: 1 worth a look, 1 not checked, 1 held.** Ran commit `9fceb02` against `83baae6`, where its branch left `dev`.
 
 Earlier reports on this PR: 1 contradicted, 1 worth a look.
 
@@ -13,6 +13,8 @@ Earlier reports on this PR: 1 contradicted, 1 worth a look.
 
   | b |
   ```
+  Tried: `two.md`, with a blank line between the tables.
+  Not tried: tables in a code block, which the help names as a limit.
 - **Edge case worth a look:** "A tally file that can't be read gives an error."
   Expected: It exits 2 and writes nothing.
   The probe printed nothing on the new code.
@@ -22,12 +24,20 @@ Earlier reports on this PR: 1 contradicted, 1 worth a look.
   Expected: The digest has a line for the PR.
 - **Edge case not checked:** "A tally file of 50,000 rows is read to its end."
   Reason: The probe ran out of time.
-- **Edge case held:** "An empty tally file gives an error that names the file."
+- **Held for every input tried:** "`review-tally` counts a PR once when it is listed twice."
+  Tried: a list with PR 101 in it twice.
+  Not tried: a PR that is listed three times.
+- **Held for every input tried:** "A file with one table is still updated in place."
+  Tried: a table with a line before it and one after it.
+- **Held for every input tried:** "`--help` names the option `--into`."
+  Tried: `--help`.
+- **Edge case held for every input tried:** "An empty tally file gives an error that names the file."
+  Tried: `empty.md`, a file of 0 bytes.
 
-The confirmed claims, every probe and its output are below. Each probe ran beside the PR's code, so code written to fool a probe could have done it. A claim can cover more inputs than its probe tried. The result speaks for the ones it tried.
+Every probe and its output are below. Each probe ran beside the PR's code, so code written to fool a probe could have done it. "Held" speaks only for the inputs that were tried, and another one can still fail.
 
 <details>
-<summary>Confirmed claims, probes and outputs</summary>
+<summary>Probes and outputs</summary>
 
 **Contradicted:** "`review-tally` refuses a file with two tables."
 
@@ -100,29 +110,7 @@ New code, run 2: the probe ran out of time.
 31
 ```
 
-**Edge case held:** "An empty tally file gives an error that names the file."
-Expected: It exits 2 and prints `empty.md`.
-
-Probe:
-```bash
-#!/bin/bash
-: > empty.md
-out=$(review/review-tally --into empty.md 2>&1); rc=$?
-echo "$rc $out"
-[[ $rc == 2 && $out == *empty.md* ]] && exit 40
-exit 41
-```
-
-Old code, both runs: the probe answered that what the edge case is about isn't there. The probe printed nothing.
-
-New code, both runs: the probe answered that the edge case holds.
-```
-2 empty.md: no table in it
-```
-
-"Confirmed" means that the probe saw the claim hold on the new code for each input it tried. On the old code the claim did not hold, or what it is about wasn't there yet. Only a claim that something still works held there too.
-
-**Confirmed:** "`review-tally` counts a PR once when it is listed twice."
+**Held for every input tried:** "`review-tally` counts a PR once when it is listed twice."
 Expected: The table has one row for PR 101.
 
 Probe:
@@ -145,7 +133,7 @@ New code, both runs: the probe answered that the claim holds.
 rows: 1
 ```
 
-**Confirmed:** "A file with one table is still updated in place."
+**Held for every input tried:** "A file with one table is still updated in place."
 Expected: The text around the table stays.
 
 Probe:
@@ -161,7 +149,7 @@ Old code, both runs: the probe answered that the claim holds. The probe printed 
 
 New code, both runs: the probe answered that the claim holds. The probe printed nothing.
 
-**Confirmed:** "`--help` names the option `--into`."
+**Held for every input tried:** "`--help` names the option `--into`."
 Expected: The help has a line that starts with `--into`.
 
 Probe:
@@ -181,6 +169,26 @@ New code, both runs: the probe answered that the claim holds.
 ```
 usage: review-tally <prs.json>
   --into <file>  update the table in the file
+```
+
+**Edge case held for every input tried:** "An empty tally file gives an error that names the file."
+Expected: It exits 2 and prints `empty.md`.
+
+Probe:
+```bash
+#!/bin/bash
+: > empty.md
+out=$(review/review-tally --into empty.md 2>&1); rc=$?
+echo "$rc $out"
+[[ $rc == 2 && $out == *empty.md* ]] && exit 40
+exit 41
+```
+
+Old code, both runs: the probe answered that what the edge case is about isn't there. The probe printed nothing.
+
+New code, both runs: the probe answered that the edge case holds.
+```
+2 empty.md: no table in it
 ```
 
 </details>

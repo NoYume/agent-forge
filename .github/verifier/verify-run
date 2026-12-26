@@ -189,7 +189,7 @@ jq -n -e -L "$dir/../agent-gate" --arg what "plan shape" --argjson earlier null 
   --slurpfile results /dev/null -f "$dir/verify.jq" >/dev/null 2>&1 || rc=$?
 (( rc != 3 )) || die "verify.jq doesn't compile"
 (( rc == 0 )) || die "plan.json is not the shape of a plan"
-jq -e 'all(.claims[]; keys - ["id", "kind", "text", "expect", "probe", "why_not"] == [])' "$tmp/plan" >/dev/null \
+jq -e 'all(.claims[]; keys - ["id", "kind", "text", "expect", "probe", "why_not", "tried", "untried"] == [])' "$tmp/plan" >/dev/null \
   || die "plan.json has a claim with an unknown field"
 jq -e 'all(.claims[].probe // ""; utf8bytelength <= 8000)' "$tmp/plan" >/dev/null || die "plan.json has a probe over 8,000 bytes"
 plan_sha=$(if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi <"$tmp/plan")

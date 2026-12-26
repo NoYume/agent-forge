@@ -52,7 +52,8 @@ answer() {
   if [[ -f $file ]]; then cat "$file"
   elif [[ $kind == probes ]]; then
     { grep -oE '^## Claim [0-9]+' "$STUB_DIR/claude.$n.in" || true; } | jq -Rn '{probes: [inputs | ltrimstr("## Claim ") | tonumber
-      | {claim: ., script: "#!/bin/bash\n# The probe of claim \(.).\nexit 40\n", why_not: null}]}'
+      | {claim: ., script: "#!/bin/bash\n# The probe of claim \(.).\nexit 40\n", why_not: null,
+         tried: ["Input one of claim \(.).", "Input two."], untried: null}]}'
   else jq -n '{claims: [["new", "one"], ["kept", "two"], ["edge", "three"] | {kind: .[0], text: "Claim \(.[1]).", expect: "Result \(.[1])."}]}'; fi |
     jq -c '{type: "result", subtype: "success", is_error: false, result: "done", structured_output: .}'
 }

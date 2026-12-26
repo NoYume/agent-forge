@@ -29,8 +29,10 @@ fi
 exec 2>&1
 echo 'agent-verify: the container is up'
 
-# /work and /tmp are the only folders that can be written.
-export HOME=/work
+# /work and /tmp are the only folders that can be written. A login shell sets the other three and Docker
+# doesn't, so a script that takes them for granted would work everywhere but here.
+USER=$(id -un)
+export USER HOME=/work LOGNAME=$USER SHELL=/bin/bash
 cp -R --no-dereference --preserve=mode,links /src /work/repo
 cd /work/repo
 git init -q -b main

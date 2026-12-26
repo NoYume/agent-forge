@@ -1,8 +1,10 @@
 {"type": "object", "additionalProperties": false, "required": ["probes"],
  "properties": {
    "probes": {"type": "array", "maxItems": 8, "items": {"type": "object", "additionalProperties": false,
-     "required": ["claim", "script", "why_not"],
+     "required": ["claim", "script", "why_not", "tried", "untried"],
      "properties": {
        "claim": {"type": "integer", "minimum": 1},
        "script": {"type": ["string", "null"]},
-       "why_not": {"type": ["string", "null"]}}}}}}
+       "why_not": {"type": ["string", "null"]},
+       "tried": {"type": ["array", "null"], "items": {"type": "string"}},
+       "untried": {"type": ["string", "null"]}}}}}}

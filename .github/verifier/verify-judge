@@ -111,6 +111,8 @@ fi
       "The claim:", ($c.text | data),
       "The expected result:", ($c.expect | data),
       "The probe:", ($p.probe | data),
+      "What the probe says it tries:", ($p.tried[] | "- " + . | data),
+      (if $p.untried then "What it says it leaves out:", ($p.untried | data) else "It names nothing that it leaves out." end),
       (("old", "new") as $side | (1, 2) as $try
        | ([$record[0].runs[] | select(.claim == $c.id and .side == $side and .try == $try)][0]) as $run
        | "\(if $side == "old" then "Old" else "New" end) code, run \($try): " as $name

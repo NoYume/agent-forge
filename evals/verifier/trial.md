@@ -66,16 +66,20 @@ Two PRs of the tuning half, #65 and #75, name faults of the counted half in thei
 
 ## When it goes live
 
-The report calls a claim confirmed, contradicted or not checked. It also tries edge cases that the PR implies but doesn't name, and calls one that fails "worth a look". A last model call, the judge, can doubt a failure. An agent that did not build the verifier checks every result against the code and the faults above.
+The report says that a claim held for every input tried, was contradicted or was not checked. Beside a claim that held it lists the inputs. It also tries edge cases that the PR implies but doesn't name, and calls one that fails "worth a look". A last model call, the judge, can doubt a failure. Agents that did not build the verifier check every result against the code and the faults above.
 
 The verifier goes live when the counted half meets four limits:
 
-- No "confirmed" was wrong.
+- No report says that something held when it didn't. The report is wrong when a listed input wasn't tried, or didn't give the expected result.
 - At most one report in five holds a wrong "contradicted" that the judge didn't doubt.
 - At least half of the faults were found. A fault counts as found when a probe showed it, as "contradicted" or as "worth a look". Each has a column of its own.
 - At most half of the claims could not be checked.
 
-The last two keep out a verifier that is never wrong because it checks nothing. If the counted half misses a limit, the verifier doesn't go live, and the owner decides whether another try is worth it.
+The last two limits keep out a verifier that is never wrong because it checks nothing. If the counted half misses a limit, the verifier doesn't go live, and the owner decides whether another try is worth it.
+
+The check also counts how often a claim that held is false for an ordinary input that the report doesn't list. That number has no limit. It says how far a report without failures can be trusted.
+
+The first limit used to be "no "confirmed" was wrong", and the report used to call a claim confirmed. In the second run of the tuning half, 10 of the 31 confirmed claims were false. Most were broad rules that held for the inputs tried and failed for another one. A few inputs can't prove such a rule, so the owner changed the wording and this limit before the counted half ran.
 
 ## Results
 

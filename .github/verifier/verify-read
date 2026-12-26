@@ -13,9 +13,9 @@
 #       model token. With no claims it calls no model.
 #   verify-read plan <the claims step's outcome> <the probes step's outcome>
 #       Writes out/plan.json. The outcomes are GitHub's words for a step, and any but success means that
-#       the step gave nothing. Env: VERIFY_TOKEN_CHECK, the model token, to compare only. A probe that
-#       holds it, or text shaped like a credential, is left out, and so is a reason. When a claim holds
-#       one, the plan has no claims and the status "refused".
+#       the step gave nothing. Env: VERIFY_TOKEN_CHECK, the model token, to compare only. When a probe, its
+#       reason or its list of inputs holds it, or text shaped like a credential, all three are left out.
+#       When a claim holds one, the plan has no claims and the status "refused".
 #
 # What is in $VERIFY_DIR:
 #   out/            what the run job gets: plan.json, and old.tgz and new.tgz, the two archives as GitHub
@@ -28,7 +28,8 @@
 #                   description says nothing.
 #   settings.json   the second call's settings, outside pr/ so that no file of the PR replaces them
 #   claims.json     the first answer: [{id, kind, text, expect}]. The script gives the ids.
-#   probes.json     the second answer: [{claim, script, why_not}]
+#   probes.json     the second answer: [{claim, script, why_not, tried, untried}]. tried lists the inputs
+#                   that the script tries, and untried names ordinary ones that it leaves out.
 #   claims.log, claims.err, claims.timeout     the first call's sessions, the CLI's stderr, and a mark
 #                   that the call outlived its limit. The same for probes.
 #
@@ -232,8 +233,8 @@ case $cmd in
       check_probes() {
         answered probes '["Read", "Grep", "Glob", "StructuredOutput"]' || return
         usable probes 'if (keys == ["probes"] and (.probes | type) == "array" and (.probes | length) <= 8
-            and all(.probes[]; type == "object" and keys == ["claim", "script", "why_not"] and (.claim | type == "number" and . >= 1 and . == floor)
-              and (.script | . == null or type == "string") and (.why_not | . == null or type == "string"))) | not
+            and all(.probes[]; type == "object" and keys == ["claim", "script", "tried", "untried", "why_not"] and (.claim | type == "number" and . >= 1 and . == floor)
+              and all(.script, .why_not, .untried; . == null or type == "string") and (.tried | . == null or type == "array"))) | not
           then "the list of probes has another shape than was asked for" else null end'
       }
       ask probes 420 "${VERIFY_PROBES_TIMEOUT:-}" check_probes run_probes
@@ -250,40 +251,51 @@ case $cmd in
     # write <status> [<file with the claims>]: makes $R/plan.try. It moves to out/ once it is checked.
     write() {
       jq -c -n --arg status "$1" --slurpfile facts "$R/facts.json" --slurpfile claims "${2:-/dev/null}" \
-        '$facts[0] | {v: 1, repo, pr, old, new, status: $status, claims: ($claims[0] // [] | map(.why_not |= if . == null then null else .[:300] end))}' >"$R/plan.try"
+        'def cut($to): if . == null then null else .[:$to] end;
+         $facts[0] | {v: 1, repo, pr, old, new, status: $status,
+           claims: ($claims[0] // [] | map(.why_not |= cut(300) | .untried |= cut(200) | .tried |= if . == null then null else map(cut(100)) end))}' >"$R/plan.try"
     }
     # The claims with their probes, from the two answers. The text of a claim comes from the first alone.
     # A probe that comes with a reason why there is none is left out: not checked is the safe reading.
     # verify-run refuses a whole plan for one probe over 8,000 bytes, and bash can't run a script with a NUL
-    # in it. So such a probe costs its claim here and no other. The schema has no limits for the same reason.
+    # in it. probe-status.jq finds a probe that could pass on the code's exit status as its verdict. The
+    # report lists what a probe tried, so a probe has to come with that list. A probe that fails one of these
+    # costs its claim here and no other. The schema has no limits for the same reason. An input loses the
+    # blanks at its start, so that it isn't blank once write has cut it.
     join_answers() {
-      jq -n --slurpfile claims "$R/claims.json" --slurpfile probes "$R/probes.json" '
+      jq -n -L "$dir" --slurpfile claims "$R/claims.json" --slurpfile probes "$R/probes.json" '
+        include "probe-status";
         def said: type == "string" and test("\\S");
+        def started: sub("^\\s+"; "");
         if ($claims | length) != 1 or ($probes | length) != 1 or ($claims[0] | type) != "array" or ($probes[0] | type) != "array" then error("not one list") else . end
         | [$claims[0][] | . as $c | ([$probes[0][] | select(.claim == $c.id)][0] // {}) as $p
-           | {id, kind, text, expect}
+           | {id, kind, text, expect, probe: null, why_not: null, tried: null, untried: null}
              + (if $p.why_not | said then {probe: null, why_not: $p.why_not}
                 elif $p.script | said | not then {probe: null, why_not: "The model wrote no probe for it."}
                 elif $p.script | explode | any(. == 0) then {probe: null, why_not: "The model\u0027s probe held a NUL character."}
                 elif ($p.script | utf8bytelength) > 8000 then {probe: null, why_not: "The model\u0027s probe was longer than 8,000 bytes."}
-                else {probe: $p.script, why_not: null} end)]' >"$R/claims.joined" 2>/dev/null
+                elif $p.script | borrows_status then
+                  {probe: null, why_not: "The model\u0027s probe could have ended with the code\u0027s own exit status, because it has \($p.script | borrows_status)."}
+                elif $p.tried | type == "array" and length >= 1 and length <= 8 and all(.[]; said) | not then
+                  {probe: null, why_not: "The model\u0027s probe came without a usable list of the inputs it tries."}
+                else {probe: $p.script, why_not: null, tried: ($p.tried | map(started)), untried: ($p.untried | if said then started else null end)} end)]' >"$R/claims.joined" 2>/dev/null
     }
     # clean <file>: 0 when it holds neither the model token nor text shaped like a credential, 3 when it does.
     clean() { REVIEW_TOKEN_CHECK=${VERIFY_TOKEN_CHECK:-} "$gate/text-check" "$1" >/dev/null 2>&1; }
-    # Takes out each probe that isn't clean, and each reason. A probe can need a made-up key, and that
-    # must not cost the other claims. This comes before write cuts a long reason, which can cut through a
-    # token.
+    # Takes out each probe that isn't clean, with its lists, and each reason. A probe can need a made-up
+    # key, and that must not cost the other claims. This comes before write cuts the long texts, which can
+    # cut through a token.
     withhold() {
       local id ids rc
       # On a line of its own, because a for loop takes a jq that fails for a list with nothing in it.
       ids=$(jq '.[].id' "$R/claims.joined") || return
       for id in $ids; do
         rc=0
-        jq --argjson id "$id" '.[] | select(.id == $id) | [.probe, .why_not]' "$R/claims.joined" >"$R/answer.try" || return
+        jq --argjson id "$id" '.[] | select(.id == $id) | [.probe, .why_not, .tried, .untried]' "$R/claims.joined" >"$R/answer.try" || return
         clean "$R/answer.try" || rc=$?
         case $rc in
           0) ;;
-          3) jq --argjson id "$id" 'map(if .id == $id then . + {probe: null, why_not: "The model\u0027s answer for it held what looks like a credential."} else . end)' \
+          3) jq --argjson id "$id" 'map(if .id == $id then . + {probe: null, why_not: "The model\u0027s answer for it held what looks like a credential.", tried: null, untried: null} else . end)' \
                "$R/claims.joined" >"$R/claims.part" && mv "$R/claims.part" "$R/claims.joined" || return ;;
           *) return "$rc" ;;
         esac
