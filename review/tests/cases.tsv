@@ -1731,3 +1731,30 @@ allow	feature	gh secret -R o/r set OTHER_THING --body x
 allow	feature	gh secret set OTHER_THING; gh variable list -e prod
 allow	feature	gh run -R o/r view 5
 allow	feature	git commit -m "docs: say that gh pr -R o/r view takes a flag there"
+# A shell ends a word at an operator too: each of these merges the branch's PR at once.
+deny	feature	gh pr merge;ls
+deny	feature	(gh pr merge)
+deny	feature	gh pr merge&
+deny	feature	gh pr merge|cat
+deny	feature	gh pr merge>merge.log
+deny	feature	x=$(gh pr merge)
+deny	feature	gh pr -R o/r merge;ls
+deny	feature	gh pr "merge";ls
+deny	feature	gh pr \{nl}  merge;ls
+deny	feature	git commit -m "a b"; (gh pr merge); echo "c d"
+# The same for the repo itself, behind a slash.
+deny	feature	gh api -X PATCH repos/o/r/;ls
+deny	feature	(gh api -X DELETE repos/o/r/)
+# In a quoted text, or in a name, it is no command.
+allow	feature	gh pr merge 5 --auto --rebase;ls
+allow	feature	git commit -m "doc: say when to run gh pr merge"
+allow	feature	git commit -m "doc: run gh pr merge; then clean up"
+allow	feature	git commit -m "doc: the guard refuses (gh pr merge)"
+allow	feature	git commit -m 'doc: explain `gh pr merge`'
+allow	feature	git commit -m "doc: type \"gh pr merge;\" never"
+allow	feature	rg 'gh pr merge' docs
+allow	feature	rg "gh pr merge|gh pr create" docs
+allow	feature	cat docs/gh-pr-merge.md
+allow	feature	gh api repos/o/r/;ls
+allow	feature	gh api --method POST repos/<owner>/<repo>/issues/<parent>/sub_issues -F sub_issue_id=1
+allow	feature	gh api -X PATCH "repos/$R/check-runs/<id from step 2>" -f conclusion=failure; echo "rc=$?"
