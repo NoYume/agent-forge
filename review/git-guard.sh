@@ -8,6 +8,7 @@
 #     removes `needs-review` (risk-gate workflows read both).
 #   - No ruleset, branch protection or repo settings changes; no skipping git hooks.
 #   - Reactions on GitHub are the user's marks: Claude reads them, and never adds or removes one.
+#   - Claude never deletes a workflow run, its logs or an artifact: they show what a check did, also one that was stopped.
 #   - `agent-automerge resume` and changes to the gate's and the review's variables
 #     (AGENT_AUTOMERGE, AGENT_GATE_MODEL, AGENT_REVIEW_MODE, AGENT_APP_CLIENT_ID) are the
 #     user's; Claude may pause with `agent-automerge pause`.
@@ -231,6 +232,17 @@ known_end='/[A-Za-z_-]+(/[0-9]+)?/?([?#].*)?$'
 reacts=0
 ! has 'reactions' || reacts=1
 
+# A run that was stopped may have left no other trace, and a report is made from artifacts. Reading, starting and
+# stopping a run are fine. judge_curl, below, has the rule for the forms of `curl` that this one doesn't see.
+runs_reason="Workflow runs, their logs and their artifacts show what a check did. Leave them: only the user deletes one."
+runs_path='(repos|repositories)/(\$\([^)]*\)|[^[:space:]])*/actions/(runs|artifacts)/[^[:space:]]'
+delete_method='(-[[:alpha:]]*X|--method|--request)[[:space:]="'\'']*[Dd][Ee][Ll][Ee][Tt][Ee]'
+if has "${gh}run${gap}delete([^[:alnum:]_-]|$)"; then deny "$runs_reason"; fi
+if has "$delete_method" &&
+   { { has "${gh}api" && has "$runs_path"; } || { has "${w}curl[[:space:]]" && has "github[^/[:space:]]*/$runs_path"; }; }; then
+  deny "$runs_reason"
+fi
+
 # agent-automerge: an agent may pause auto-merge, only the user resumes it. This denies running
 # `resume` (after the script's name and any flags, in one simple command), not naming the file.
 if has "${w}agent-automerge[\"']?([[:space:]]+-[^[:space:];&|]*)*[[:space:]]+[\"']?resume([^[:alnum:]_-]|$)"; then
@@ -388,7 +400,7 @@ fi
 
 skipped_hooks="Git hooks always run. Fix whatever the hook reports instead of skipping it."
 
-# --- Commits, pushes, and calls that change settings or reactions ---------------------
+# --- Commits, pushes, and calls that change settings, reactions or runs ---------------
 
 # Whether the text $1 has the words of a command that is judged here. `env -S` is one, whatever it runs: its string can
 # spell a command in a way that no rule here sees.
@@ -398,7 +410,7 @@ names_one() {
   [[ $text != *\\[nt]* ]] || text+=$'\n'$(sed 's/\\[nt]/ /g' <<<"$text")   # `printf` makes them a newline and a tab
   text=$(tr -d "\"'\\\\" <<<"$text")
   { [[ $text == *git* ]] && grep -Eq -- '(^|[^[:alnum:]_])(commit|am|cherry-pick|revert|push)([^[:alnum:]_-]|$)|--con(t(i(n(ue?)?)?)?)?([^[:alnum:]_-]|$)' <<<"$text"; } ||   # --continue, also cut short
-    { [[ $text == *curl* ]] && grep -Eq -- 'rulesets|/protection|repos/' <<<"$text"; } ||
+    { [[ $text == *curl* ]] && grep -Eq -- 'rulesets|/protection|repos/|/actions/(runs|artifacts)/' <<<"$text"; } ||
     { [[ $text == *reactions* ]] && grep -Eq -- 'curl|(^|[^[:alnum:]_.-])gh([^[:alnum:]_.-]|$)' <<<"$text"; } ||
     { [[ $text == *merge* ]] && grep -Eq -- '(^|[^[:alnum:]_-])merge([^[:alnum:]_-]|$)' <<<"$text" &&   # not mergedAt
       grep -Eq -- '(^|[^[:alnum:]_.-])gh([^[:alnum:]_.-]|$)' <<<"$text"; } ||
@@ -1463,8 +1475,8 @@ judge_api() { # judge_api <the words after gh, as read_commands prints them>: a 
   if has "$names_reactions" && has "$write_method"; then deny "$reactions_reason"; fi
 }
 
-judge_curl() { # judge_curl <words>: the methods and paths of GitHub's settings and reactions; curl reaches other services too
-  local method='' body=0 path=0 marks=0 short github='(github[^/]*|\$[^/]*|/api/v3)/'
+judge_curl() { # judge_curl <words>: the methods and paths of GitHub's settings, reactions and runs; curl reaches other services too
+  local method='' body=0 path=0 marks=0 runs=0 short github='(github[^/]*|\$[^/]*|/api/v3)/'
   local repo_path="$github"'((repos|repositories|orgs)/.*/(rulesets|branches/.*/protection)|repos/(\$[^/?]+|[^/]+/[^/?]+)/?(\?|$))'
   while (( $# )); do
     case $1 in
@@ -1484,7 +1496,8 @@ judge_curl() { # judge_curl <words>: the methods and paths of GitHub's settings 
         short=$1
         while [[ $short == *repos/* ]] && (( ${#short} <= 500 )) && [[ $short =~ \$\([^()]*\)|\`[^\`]*\` ]]; do short=${short/"${BASH_REMATCH[0]}"/\$_}; done
         known "$1"; [[ ! $filled =~ $repo_path && ! $short =~ $repo_path ]] || path=1
-        [[ $filled =~ $github(repos|repositories|orgs|teams)/ ]] && is_reactions "$filled" && marks=1 ;;
+        [[ $filled =~ $github(repos|repositories|orgs|teams)/ ]] && is_reactions "$filled" && marks=1
+        [[ $filled =~ $github$runs_path ]] && runs=1 ;;
     esac
     (( $# )) && shift
   done
@@ -1492,6 +1505,7 @@ judge_curl() { # judge_curl <words>: the methods and paths of GitHub's settings 
   [[ $method =~ ^(POST|PUT|PATCH|DELETE)$ || ( -z $method && $body == 1 ) ]] || return 0
   (( ! path )) || deny "$settings"
   (( ! marks )) || deny "$reactions_reason"
+  [[ $runs == 0 || $method != DELETE ]] || deny "$runs_reason"
 }
 
 # Also a key that a substitution of several commands prints: what it prints is not read.
