@@ -42,8 +42,8 @@
 #     quotes. Where a repo has its rulesets, GitHub still refuses the push or holds the PR.
 #   - Not seen for reactions and runs: a flag in quotes that a function gets (`gh api "$1" "$2"`) or behind `:+`; a
 #     method that only a run would tell, in a call with no field or with `curl`; `api` in a variable (`gh $C`); a `curl`
-#     with its flags in a variable, or to an address in a variable where nothing names api.github or GITHUB_; a GraphQL
-#     query from a file; the names spelled in pieces (`rea{ctions,x}`, `$'\x72uns'`); and other programs (`wget`).
+#     with its flags or its whole address in a variable; a GraphQL query from a file; the names spelled in pieces
+#     (`rea{ctions,x}`, `$'\x72uns'`) or read by `jq` in another way than `.reactions.url`; and other programs (`wget`).
 #   - The guard reads a command twice: once working out its loops, patterns, operators and folders, and once taking each
 #     of those for a word that only a run would tell. A command that takes both to see through gets by, such as a `break`
 #     that skips a checkout, and then `git $(echo commit)`.
@@ -240,7 +240,7 @@ fi
 
 # A run that was stopped may have left no other trace, and a report is made from artifacts. Reading, starting and
 # stopping a run are fine. judge_api and judge_curl, below, have the rule for the words that a variable holds.
-runs_reason="Workflow runs, their logs and their artifacts show what a check did. Leave them: only the user deletes one. When the command deletes something else, run that by itself. When it only names one, put the text in a file first."
+runs_reason="Workflow runs, their logs and their artifacts show what a check did. Leave them: only the user deletes one. When the command deletes something else, run that by itself. When it only names one, put the text in a file with the Write tool."
 runs_path='(repos|repositories)/(\$\([^)]*\)|[^[:space:]])*/actions/(runs|artifacts)/[^[:space:]]'
 delete_method='(-[[:alpha:]]*X|--method|--request)[[:space:]="'\'']*[Dd][Ee][Ll][Ee][Tt][Ee]'
 if has "${gh}run${gap}delete([^[:alnum:]_-]|$)"; then deny "$runs_reason"; fi
@@ -249,9 +249,11 @@ if has "$delete_method" &&
   deny "$runs_reason"
 fi
 any_run='(^|/)actions/(runs|artifacts)/[^/?#]'
+# A path in a repo that names something else, such as a comment or a cache, is no run, whatever its id holds.
+no_run='^[^$`]*repos/([^/]+/)?[^/]+/(issues|pulls|comments|releases|labels|git|contents|deployments|environments|hooks|keys|actions/(caches|secrets|variables))/'
 # As for reactions: may a call whose path or method only a run would tell delete one?
 may_delete=0
-if has "${w}[Dd][Ee][Ll][Ee][Tt][Ee]([^[:alnum:]_-]|$)" && has "/(runs|artifacts)([^[:alnum:]_-]|$)|${w}run([^[:alnum:]_-]|$)"; then
+if has "[Dd][Ee][Ll][Ee][Tt][Ee]([^[:alnum:]_-]|$)" && has "/(runs|artifacts)([^[:alnum:]_-]|$)|${w}run([^[:alnum:]_-]|$)"; then
   reacts=1
   ! { has '/actions/([^[:space:]]*/)?(runs|artifacts)([^[:alnum:]_-]|$)' && has "$delete_method"; } || may_delete=1
 fi
@@ -425,7 +427,7 @@ names_one() {
   { [[ $text == *git* ]] && grep -Eq -- '(^|[^[:alnum:]_])(commit|am|cherry-pick|revert|push)([^[:alnum:]_-]|$)|--con(t(i(n(ue?)?)?)?)?([^[:alnum:]_-]|$)' <<<"$text"; } ||   # --continue, also cut short
     { [[ $text == *curl* ]] && grep -Eq -- 'rulesets|/protection|repos/|/actions/(runs|artifacts)/' <<<"$text"; } ||
     { [[ $text == *actions/* ]] && grep -Eq -- '/(runs|artifacts)([^[:alnum:]_-]|$)' <<<"$text" &&
-      grep -Eqi -- '(^|[^[:alnum:]_-])delete([^[:alnum:]_-]|$)' <<<"$text"; } ||
+      grep -Eqi -- 'delete([^[:alnum:]_-]|$)' <<<"$text"; } ||
     { [[ $text == *reactions* ]] && grep -Eq -- 'curl|(^|[^[:alnum:]_.-])gh([^[:alnum:]_.-]|$)' <<<"$text"; } ||
     { [[ $text == *merge* ]] && grep -Eq -- '(^|[^[:alnum:]_-])merge([^[:alnum:]_-]|$)' <<<"$text" &&   # not mergedAt
       grep -Eq -- '(^|[^[:alnum:]_.-])gh([^[:alnum:]_.-]|$)' <<<"$text"; } ||
@@ -1444,7 +1446,7 @@ judge_push() { # judge_push <words>
 # judge_api <the words after gh, as read_commands prints them>: a `gh api` call that writes to reactions or deletes a
 # run, and `gh run delete`.
 judge_api() {
-  local method='' body=0 path=0 marks=0 runs=0 unknown=0 flags=0 api=0 word given=() all=("$@")
+  local method='' body=0 path=0 marks=0 runs=0 no_runs=0 unknown=0 flags=0 api=0 word given=() all=("$@")
   set --   # as in start_loop
   for word in "${all[@]}"; do
     fill "$word"
@@ -1479,6 +1481,7 @@ judge_api() {
         else
           path=1
           [[ ! $1 =~ $any_run ]] || runs=1
+          [[ ! $1 =~ $no_run ]] || no_runs=1
           if is_reactions "$1"; then marks=1
           elif [[ ( $1 == *[\$\`]* || $1 != *[[:alnum:]]* ) && ! $1 =~ $no_reaction && ! $1 =~ $known_end ]]; then unknown=1; fi
         fi ;;
@@ -1496,11 +1499,11 @@ judge_api() {
   [[ -n $method ]] || (( body || flags || ! path )) || return 0   # a read. Without a path, xargs may add the method.
   [[ ! $method =~ ^(GET|PATCH|PUT)$ ]] || return 0   # only POST adds one, and only DELETE removes one
   (( ! may_react )) || deny "$reactions_reason"
-  [[ $may_delete == 0 || ( $method != DELETE && $method != *[\$\`]* ) ]] || deny "$runs_reason"
+  [[ $may_delete == 0 || $no_runs == 1 || ( $method != DELETE && $method != *[\$\`]* ) ]] || deny "$runs_reason"
 }
 
 judge_curl() { # judge_curl <words>: the methods and paths of GitHub's settings, reactions and runs; curl reaches other services too
-  local method='' body=0 path=0 marks=0 runs=0 unknown=1 short github='(github[^/]*|\$[^/]*|/api/v3)/'
+  local method='' body=0 path=0 marks=0 runs=0 short github='(github[^/]*|\$[^/]*|/api/v3)/'
   local repo_path="$github"'((repos|repositories|orgs)/.*/(rulesets|branches/.*/protection)|repos/(\$[^/?]+|[^/]+/[^/?]+)/?(\?|$))'
   while (( $# )); do
     case $1 in
@@ -1520,7 +1523,6 @@ judge_curl() { # judge_curl <words>: the methods and paths of GitHub's settings,
         short=$1
         while [[ $short == *repos/* ]] && (( ${#short} <= 500 )) && [[ $short =~ \$\([^()]*\)|\`[^\`]*\` ]]; do short=${short/"${BASH_REMATCH[0]}"/\$_}; done
         known "$1"; [[ ! $filled =~ $repo_path && ! $short =~ $repo_path ]] || path=1
-        [[ $filled == [\$\`]* ]] || unknown=0
         [[ $filled =~ $github(repos|repositories|orgs|teams)/ ]] && is_reactions "$filled" && marks=1
         [[ $filled =~ $github$runs_path ]] && runs=1 ;;
     esac
@@ -1531,10 +1533,6 @@ judge_curl() { # judge_curl <words>: the methods and paths of GitHub's settings,
   (( ! path )) || deny "$settings"
   (( ! marks )) || deny "$reactions_reason"
   [[ $runs == 0 || $method != DELETE ]] || deny "$runs_reason"
-  # An address that is all in a variable, or none, as before the words of an xargs: the whole command decides.
-  (( unknown )) && has 'api[.]github|GITHUB_' || return 0
-  ! has "$names_reactions" || deny "$reactions_reason"
-  [[ $method != DELETE || $may_delete == 0 ]] || deny "$runs_reason"
 }
 
 # Also a key that a substitution of several commands prints: what it prints is not read.
