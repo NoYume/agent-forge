@@ -1909,3 +1909,8 @@ deny	feature	sudo -s bash -c 'git push origin main'
 deny	feature	sudo -u x -s sh -c 'git push origin main'
 allow	feature	security find-generic-password -sagent-forge-app-key
 allow	feature	sudo -s ls -la . && echo "git push origin main" >> n.md
+# The branch of a clone can be joined to -b.
+allow	feature	git clone -bfix/x https://example.com/o/r.git d && cd d && git commit -m x
+allow	feature	git clone --branch=fix/x https://example.com/o/r.git d && cd d && git commit -m x
+allow	feature	git clone -b fix/x https://example.com/o/r.git d && cd d && git commit -m x
+deny	feature	git clone -bmain https://example.com/o/r.git d && cd d && git commit -m x
