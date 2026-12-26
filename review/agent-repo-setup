@@ -809,6 +809,11 @@ if (( def_gate == 0 && dev_gate == 0 )); then
       jq -R 'split("\t") | {context: .[1], integration_id: (.[0] | tonumber)}' | jq -s .
   }
   sources='.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | "\(.context)\t\(.integration_id)"'
+  # as_made: true when a ruleset on GitHub has everything that $want sets. The checks are compared through `sources`. Fields
+  # that GitHub adds don't count, and neither does a rule that the owner put on top.
+  as_made='. as $have | .bypass_actors == [] and ($want | {target, enforcement, conditions}) == {target, enforcement, conditions} and
+    all($want.rules[]; . as $rule | (.parameters // {} | del(.required_status_checks)) as $set |
+      any($have.rules[]; .type == $rule.type and (.parameters // {} | with_entries(select(.key as $key | $set | has($key)))) == $set))'
   review_verdict=''; ! review_trusted || review_verdict='review verdict'
   dev_rules=$(jq -n --argjson checks "$(checks_json dev "$ACTIONS_APP_ID" review "$APP_ID" "$review_verdict" "$ACTIONS_APP_ID" "$gate_dev" "$APP_ID" "$verdict_dev")" '{
     name: "agent-pr: dev", target: "branch", enforcement: "active", bypass_actors: [],
@@ -855,15 +860,14 @@ if (( def_gate == 0 && dev_gate == 0 )); then
       method=POST path="repos/$repo/rulesets"
     else
       want=$gate_def; [[ $name == 'agent-pr: dev' ]] && want=$gate_dev
-      if ! have=$(gh api "repos/$repo/rulesets/$id" --jq "$sources" 2>/dev/null); then
-        todo+=("ruleset '$name' not read")
-      elif ! grep -qxF "$want" <<<"$(cut -f1 <<<"$have")"; then
-        todo+=("ruleset '$name' requires another risk-gate check name than $def reports")
-        (( dry )) && say "  ruleset '$name' requires another risk-gate check name than $def reports"
+      off=''   # how the ruleset on GitHub is off
+      if ! record=$(gh api "repos/$repo/rulesets/$id" 2>/dev/null); then off="not read"
+      elif have=$(jq -r "$sources" <<<"$record"); ! grep -qxF "$want" <<<"$(cut -f1 <<<"$have")"; then
+        off="requires another risk-gate check name than $def reports"
       elif [[ $(sort <<<"$have") != "$(jq -r "$sources" <<<"$body" | sort)" ]]; then
-        todo+=("ruleset '$name' requires other checks or check sources than agent-repo-setup sets")
-        (( dry )) && say "  ruleset '$name' requires other checks or check sources than agent-repo-setup sets"
-      fi
+        off="requires other checks or check sources than agent-repo-setup sets"
+      elif [[ $(jq --argjson want "$body" "$as_made" <<<"$record") != true ]]; then off="differs from what agent-repo-setup sets"; fi
+      [[ -z $off ]] || { todo+=("ruleset '$name' $off"); (( ! dry )) || say "  ruleset '$name' $off"; }
       fix || continue   # exists; setup runs re-sync the required checks
       method=PUT path="repos/$repo/rulesets/$id"
     fi
