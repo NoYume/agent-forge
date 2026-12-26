@@ -1844,3 +1844,754 @@ allow	feature	gh pr -R $(cat repo | head -1) merge 5 --auto --rebase
 deny	feature	gh pr merge</dev/null
 deny	feature	gh pr merge 2>&1</dev/null
 allow	feature	cat > a.html <<'EOF'{nl}<b>gh pr merge</b>{nl}EOF
+# A text that mentions a flag or a setting that skips git's hooks skips none.
+allow	feature	git commit -m "docs: never run git commit --no-verify"
+allow	feature	gh pr create --base dev --title x --body "The guard refuses git commit --no-verify now."
+allow	feature	rg -n 'git commit --no-verify' docs
+allow	feature	git log --grep="git commit --no-verify"
+allow	feature	cat > n.md <<'EOF'{nl}Never run git commit --no-verify here.{nl}EOF
+allow	feature	git commit -F - <<'EOF'{nl}doc: never run git merge --no-verify{nl}EOF
+allow	feature	git commit -m "$(cat <<'EOF'{nl}doc: never run git commit --no-verify{nl}EOF{nl})"
+allow	feature	gh pr create --base dev --title x --body "$(cat <<'EOF'{nl}Never `git -c core.hooksPath=x commit`.{nl}EOF{nl})"
+allow	feature	git merge -m "--no-verify is not for agents" feature/y
+# Reading the hooks setting changes nothing.
+allow	feature	git config core.hooksPath
+allow	feature	git config --get core.hooksPath
+allow	feature	git config --global --get core.hooksPath
+allow	feature	git config get core.hooksPath
+allow	feature	git config --show-origin --get-all core.hooksPath
+allow	feature	git config --file .git/config core.hooksPath 2>/dev/null || echo unset
+allow	feature	git -C ../dev config --type=path core.hooksPath
+# Here -n means a dry run or no stat, and --no-verify-signatures skips no hook.
+allow	feature	git push -n origin feature/x
+allow	feature	git merge -n feature/y
+allow	feature	git rebase -n dev
+allow	feature	git merge --no-verify-signatures feature/y
+# Git gets the flag: merge, rebase and pull, in each way that hands it over.
+deny	feature	git merge --no-verify feature/y
+deny	feature	git rebase --no-verify dev
+deny	feature	git pull --no-verify origin dev
+deny	feature	git merge "--no-verify" feature/y
+deny	feature	git merge --no-ver"ify" feature/y
+deny	feature	git -C "../my dir" rebase --no-verify dev
+deny	feature	git rebase -m --no-verify dev
+deny	feature	git merge -m "a b" --no-verify feature/y
+deny	feature	F=--no-verify; git merge $F feature/y
+deny	feature	bash -c 'git merge --no-verify feature/y'
+deny	feature	echo "git rebase --no-verify dev" | bash
+deny	feature	ssh host 'cd r && git merge --no-verify x'
+deny	feature	cat > c.sh <<'EOF'{nl}git merge --no-verify x{nl}EOF{nl}bash c.sh
+deny	feature	git merge \{nl}  --no-verify feature/y
+deny	feature	git rebase -x "git commit --amend --no-verify" dev
+deny	feature	git rebase --exec='git commit --no-verify -m x' dev
+# Git gets the setting, or the config is written.
+deny	feature	git --config-env core.hooksPath=H commit -m x
+deny	feature	git --config-env=core.hooksPath=H commit -m x
+deny	feature	git clone -c core.hooksPath=/dev/null u d
+deny	feature	git clone --config=core.hooksPath=/x u
+deny	feature	git -c "core.hooksPath=/my dir/x" commit -m x
+deny	feature	git config --unset core.hooksPath
+deny	feature	git config set core.hooksPath /dev/null
+deny	feature	git config core.hooksPath ""
+deny	feature	git config --global --add core.hooksPath /x
+deny	feature	git config --replace-all core.hooksPath /x
+deny	feature	git rebase -ix "git commit --amend --no-verify" dev
+# An operator in a quoted value doesn't hide the environment behind it.
+deny	feature	gh secret set AGENT_APP_KEY --body "$(cat key.pem | base64)" --env agent-verdict
+deny	feature	gh secret set K --body 'a&b' --env prod
+deny	feature	gh secret set K -b "$(cat "$f" | base64)" -e prod
+allow	feature	gh secret set K --body "$(cat key.pem | base64)"
+allow	feature	gh secret set K --body 'a|b' && env -i true
+# The item's name joined to the flag, and a shell behind `sudo -s`.
+deny	feature	security find-generic-password -wsagent-forge-app-key
+deny	feature	security find-generic-password -gsclaude-review-oauth
+deny	feature	sudo -s bash -c 'git push origin main'
+deny	feature	sudo -u x -s sh -c 'git push origin main'
+allow	feature	security find-generic-password -sagent-forge-app-key
+allow	feature	sudo -s ls -la . && echo "git push origin main" >> n.md
+# The branch of a clone can be joined to -b.
+allow	feature	git clone -bfix/x https://example.com/o/r.git d && cd d && git commit -m x
+allow	feature	git clone --branch=fix/x https://example.com/o/r.git d && cd d && git commit -m x
+allow	feature	git clone -b fix/x https://example.com/o/r.git d && cd d && git commit -m x
+deny	feature	git clone -bmain https://example.com/o/r.git d && cd d && git commit -m x
+# The rules added here read past an escaped quote in a quoted value too.
+deny	feature	gh api repos/o/r/rulesets -q ".a|\"b\" | .c" -fname=x
+deny	feature	gh secret set K --body "say \"a|b\" twice" --env prod
+deny	feature	gh secret set K --body "$(cat \"my key\" | base64)" --env prod
+deny	feature	git merge -m "say \"x\" now" --no-verify feature/y
+allow	feature	gh api repos/o/r/rulesets -q ".a|\"b\"" | awk -F= x
+allow	feature	gh secret set K --body "say \"--env prod\""
+allow	feature	git commit -m "say \"git commit --no-verify\" never"
+# A method flag can stand with other short flags (`-iXPUT`).
+deny	feature	gh api -iXPUT repos/o/r/rulesets/1
+deny	feature	gh api -iX delete repos/o/r/branches/main/protection
+deny	feature	curl -sXPOST https://api.github.com/graphql -d AGENT_AUTOMERGE
+deny	feature	gh api -iXDELETE repos/o/r/issues/5/labels/needs-review
+deny	feature	gh api -iXPUT repos/o/r/issues/5/labels -f labels=x
+deny	feature	gh api -iXPATCH repos/o/r/issues/5 -f labels=x
+deny	feature	gh api -iXPUT repos/o/r/environments/agent-review
+allow	feature	gh api -iXGET repos/o/r/rulesets
+allow	feature	gh api -i repos/o/r/issues/5/labels
+allow	feature	gh api repos/o/r/rulesets | grep -Ex delete
+# Each merge in a command needs its own --auto.
+deny	feature	gh pr merge 5 --auto --rebase; gh pr merge 6 --rebase
+deny	feature	gh pr merge 5 --auto --rebase && gh pr merge 6 --squash
+deny	feature	gh pr merge 6 --rebase; gh pr merge 5 --auto --rebase
+deny	feature	gh pr merge 6 --rebase # --auto
+deny	feature	echo --auto; gh pr merge 6 --rebase
+deny	feature	gh pr merge 5 --auto --rebase\{nl}; gh pr -R o/r merge 6
+deny	feature	gh pr merge 5 --auto --rebase{nl}gh pr merge 6 --rebase
+deny	feature	gh pr merge 5 --auto --rebase; gh pr merge 6;ls
+deny	feature	(gh pr merge 5 --auto --rebase); x=$(gh pr merge 6 --rebase)
+deny	feature	gh pr merge 5 --auto --rebase; bash -c "gh pr merge 6 --rebase"
+deny	feature	gh pr merge 5 --auto --rebase; "gh" pr 'merge' 6
+deny	feature	gh pr merge 6 --body "x" --rebase; gh pr merge 5 --auto
+deny	feature	gh pr merge 6 -t --auto; gh pr merge 5 --auto
+deny	feature	gh pr merge 5 --auto --rebase; command gh pr merge 6
+deny	feature	gh pr merge 5 --auto --rebase; for n in 6 7; do gh pr merge $n --rebase; done
+deny	feature	gh pr merge 5 --auto --rebase; G=gh; $G pr merge 6 --rebase
+deny	feature	gh pr merge 5 --auto --rebase; bash <<EOF{nl}gh pr merge 6 --rebase{nl}EOF
+allow	feature	gh pr merge 5 --auto --rebase && gh pr merge 6 --auto --rebase
+allow	feature	gh pr merge 5 --rebase --auto; gh pr merge --auto 6 --rebase
+allow	feature	for n in 5 6; do gh pr merge $n --auto --rebase; done
+allow	feature	gh pr merge 5 --auto --rebase; gh pr merge 6 --disable-auto
+allow	feature	args="5 --auto --rebase"; gh pr merge $args
+allow	feature	gh pr merge 5 --auto --rebase; git commit -m "doc: gh pr merge 6 is for the owner"
+allow	feature	gh pr merge 5 --auto --rebase; gh pr comment 6 --body "run gh pr merge 6 --rebase yourself"
+allow	feature	gh pr merge 5 --auto --rebase; cat > n.md <<'EOF'{nl}The owner runs gh pr merge 6 --rebase.{nl}EOF
+allow	feature	gh pr merge 5 --auto --rebase; echo 'then gh pr merge 6 --rebase'
+allow	feature	gh pr merge 5 --auto --rebase # then gh pr merge 6
+allow	feature	gh pr merge 5 --auto --rebase 2>&1 | tee merge.log
+# Before `merge`, gh reads a long flag with the next word, so this one merges nothing.
+allow	feature	gh pr merge 5 --auto --rebase; gh pr --auto merge
+allow	feature	gh pr merge 5 --auto --rebase; gh pr --draft merge 6
+# Short flags can stand together: -qc for clone, -if for gh api.
+deny	feature	git clone -qc core.hooksPath=/x u d
+deny	feature	git clone -qccore.hooksPath=/x u d
+allow	feature	git clone -qc core.autocrlf=false u d
+deny	feature	gh api -if name=AGENT_AUTOMERGE repos/o/r/actions/variables
+deny	feature	gh api repos/o/r -iF description=y
+deny	feature	gh api repos/o/r/rulesets -if 'q=a|b'
+# -F=name=value is a field wherever it stands, also behind a quoted text over two lines. awk's -F= is none.
+deny	feature	gh api -q "a{nl}b" repos/o/r/rulesets -F=name=x
+allow	feature	gh api repos/o/r/rulesets -q "a{nl}b" | awk -F= '{print $1}'
+# A field can stand in front of `api` too.
+deny	feature	gh -fname=AGENT_AUTOMERGE -fvalue=on api repos/o/r/actions/variables
+deny	feature	gh -Fname=x api repos/o/r/rulesets
+deny	feature	gh -iFname=x api repos/o/r/rulesets
+deny	feature	gh -R o/r -fname=x api repos/o/r/rulesets
+allow	feature	gh -R o/r api repos/o/r/rulesets
+allow	feature	gh -i api repos/o/r/rulesets
+# curl takes -d's value joined to it, and -d can stand with other short flags.
+deny	feature	curl -sd '{"name":"AGENT_AUTOMERGE","value":"on"}' https://api.github.com/repos/o/r/actions/variables
+deny	feature	curl -sd@body.json https://api.github.com/repos/o/r/actions/variables/AGENT_AUTOMERGE
+deny	feature	curl -s -H "a: b" -d'{"value":"on"}' https://api.github.com/repos/o/r/actions/variables/AGENT_AUTOMERGE
+deny	feature	curl -sSLd x https://api.github.com/repos/o/r/environments/agent-review
+allow	feature	curl -s https://api.github.com/repos/o/r/actions/variables | grep AGENT_AUTOMERGE | cut -d, -f1
+allow	feature	sort -du names.txt; curl -s https://api.github.com/repos/o/r/actions/variables/AGENT_AUTOMERGE
+allow	feature	curl -s https://api.github.com/repos/o/r/actions/variables/AGENT_AUTOMERGE && date -dyesterday
+allow	feature	curl -sD headers.txt https://api.github.com/repos/o/r/actions/variables/AGENT_AUTOMERGE
+# An operator right behind --auto ends the word. Each merge still needs its own.
+allow	feature	gh pr merge 5 --rebase --auto;ls
+allow	feature	x=$(gh pr merge 5 --rebase --auto)
+allow	feature	gh pr merge 5 --rebase --auto>/dev/null
+allow	feature	(gh pr merge 5 --rebase --auto)
+allow	feature	gh pr merge 5 --rebase --auto&& ls
+allow	feature	gh pr merge 5 --rebase --auto|cat
+deny	feature	gh pr merge 5 --rebase --auto;gh pr merge 6 --rebase
+deny	feature	gh pr merge 6 --rebase; ls --auto;ls
+deny	feature	x=$(gh pr merge 5 --auto); gh pr merge 6 --rebase
+deny	feature	gh pr merge 6 --rebase --body "see --auto)"
+deny	feature	gh pr merge 5 --rebase --auto-off;ls
+# Behind the key, git reads each of these as the new value.
+deny	feature	git config core.hooksPath --get
+deny	feature	git config core.hooksPath --show-origin
+deny	feature	git config core.hooksPath --global
+deny	feature	git config --global core.hooksPath --get 2>/dev/null
+deny	feature	git config core.hooksPath /dev/null --get
+allow	feature	git config get --all core.hooksPath
+allow	feature	git config --get core.hooksPath --show-origin
+allow	feature	git config core.hooksPath 2>/dev/null
+# A value joined to its flag can end in x. The word after it is still a flag.
+deny	feature	git merge --no-ff -m"Merge the ci fix" --no-verify feature/ci
+deny	feature	git merge -m"Merge feature/ux" --no-verify feature/ux
+deny	feature	git merge -m"$MSG fix" --no-verify feature/y
+deny	feature	git merge -F"notes/ux" --no-verify feature/y
+deny	feature	git rebase -x'make fix' --no-verify dev
+deny	feature	git pull -s"x" --no-verify
+allow	feature	git merge -m"Merge the ci fix" feature/ci
+# The command for -x can be joined to it, also behind other short flags.
+allow	feature	git rebase -ix "make test" HEAD~3
+deny	feature	git rebase -x"git commit --amend --no-edit --no-verify" dev
+deny	feature	git rebase -x'git commit --amend --no-edit --no-verify' HEAD~3
+deny	feature	git rebase -ix"git commit --amend --no-edit --no-verify" HEAD~3
+deny	feature	git rebase -x"git push origin main" dev
+allow	feature	git rebase -x"make test" dev
+allow	feature	git rebase -ix"bun test" HEAD~3
+# For `git am`, -c and -m take no value.
+deny	feature	git am -c --no-verify x.patch
+deny	feature	git am -3 -c --no-verify < x.patch
+deny	feature	git am -3c --no-verify x.patch
+deny	feature	git am -m --no-verify x.patch
+deny	feature	git am -cn x.patch
+deny	feature	git am --message-id -m --no-verify x.patch
+allow	feature	git am -3 -p2 x.patch
+allow	feature	git am -C1 -c x.patch
+deny	feature	git am -C 1 --no-verify x.patch
+# clone's -c can stand behind other short flags, and --config can be cut short.
+deny	feature	git clone -vc core.hooksPath=/dev/null u d
+deny	feature	git clone -4c core.hooksPath=/dev/null u d
+deny	feature	git clone -6ccore.hooksPath=/dev/null u d
+deny	feature	git clone --conf core.hooksPath=/dev/null u d
+deny	feature	git clone --conf=core.hooksPath=/dev/null u d
+allow	feature	git clone -vc core.autocrlf=false u d
+# The shell cuts a variable that is only partly known into words too.
+deny	feature	cd r && git add -A && FLAGS="--author=$ME --no-verify" && git commit $FLAGS -m x
+deny	feature	git add -A; D=$(date +%F); O="--date=$D --no-verify"; git commit $O -m x
+deny	feature	git fetch; if [ "$CI" = true ]; then FLAGS="$FLAGS --no-verify"; fi; git push $FLAGS origin feature/x
+deny	feature	O="$O --no-verify"; git merge $O feature/y
+allow	feature	git add -A; M="$M --no-verify"; git commit -m "$M"
+allow	feature	O="$O --no-verify-signatures"; git merge $O feature/y
+# Only a method flag changes labels, not the same word in a text or a filter.
+allow	feature	gh pr edit 5 --body "$(cat <<'EOF'{nl}The gate reads labels with `gh api`. This bug-fix deletes the old cache.{nl}EOF{nl})"
+allow	feature	gh api repos/o/r/issues/12/labels --jq '.[].name' | grep -qx patch
+allow	feature	gh api repos/o/r/labels --jq '.[].name' | grep -Fx delete
+allow	feature	gh api repos/o/r/issues/5/comments -f body="The hot-fix puts the labels back."
+allow	feature	gh api repos/o/r/issues/12 --jq '.labels[].name'; git apply --index patch.diff
+allow	feature	curl -s https://prom.example.com/api/v1/labels | jq -r '.data[]' | grep -Fx delete
+deny	feature	gh api -iXput repos/o/r/issues/5/labels -f labels[]=x
+deny	feature	gh api -Xpatch repos/o/r/issues/5 -f labels[]=x
+# `mergeStateStatus` and `mergedAt` are no `merge`.
+allow	feature	title=$(gh pr view 5 --json title,mergeStateStatus -q .title); type=${title%%[(:]*}; echo "$type"
+allow	feature	for n in 5 6 7; do title=$(gh pr view "$n" --json title,mergedAt --jq .title); type=${title%%(*}; echo "$n $type"; done
+allow	feature	gh pr list --state merged --limit 30 --json title --jq '.[].title' | while read -r t; do echo ${t%%[(:]*}; done | sort | uniq -c
+allow	feature	s=$(gh pr view 5 --json mergeStateStatus); echo "${s//'"'/}"
+# `<n>` in a text stands for a number. In a command it is a redirection.
+allow	feature	PY=.venv/bin/python; cat > docs/x.md <<'EOF'{nl}Queue it with `gh pr merge <n> --auto --rebase`.{nl}EOF{nl}$PY scripts/check_docs.py docs/x.md
+allow	feature	eval "$(fnm env)"; cat > docs/x.md <<'EOF'{nl}Queue it with gh pr merge <n> --auto --rebase.{nl}EOF{nl}bun run lint
+allow	feature	cat > docs/x.md <<'EOF'{nl}Queue it with `gh pr merge <n> --auto --rebase`.{nl}EOF{nl}bash -c 'bun run lint docs/x.md'
+allow	feature	cat > "$D/body.md" <<'EOF'{nl}Queue it with `gh pr merge <n> --auto --rebase`.{nl}EOF{nl}gh pr create --title t --body-file "$D/body.md"; ssh host uptime
+deny	feature	bash <<'EOF'{nl}gh pr merge <n> --rebase{nl}EOF
+deny	feature	gh pr merge <n> --auto --rebase
+deny	feature	bash -c 'gh pr merge <n> --auto --rebase'
+# Asking for help merges nothing.
+allow	feature	gh pr merge -h | grep -- --auto
+allow	feature	gh pr merge 5 --auto --rebase; gh pr merge -h
+# `$X` may be a shell.
+deny	feature	cat > n.md <<'EOF'{nl}it's a note{nl}git merge --no-verify x{nl}EOF{nl}$X c.txt
+deny	feature	cat > n.md <<'EOF'{nl}it's a note{nl}git config core.hooksPath /dev/null{nl}EOF{nl}$X c.txt
+# git takes a long flag cut short.
+deny	feature	git merge --no-veri feature/y
+deny	feature	git clone --config core.hooksPath=/x u d
+deny	feature	git config core.hooksPath get
+# Each merge needs its own --auto, however the second one is written.
+deny	feature	gh pr merge 5 --auto --rebase; /opt/homebrew/bin/gh pr merge 6 --rebase
+deny	feature	gh pr merge 5 --auto --rebase; gh pr --repo=o/r merge 6 --rebase
+deny	feature	gh pr merge 5 --auto --rebase; gh pr -Ro/r merge 6 --rebase
+deny	feature	gh secret set K --body 'a&b' -e prod
+allow	feature	gh pr merge 5 --auto --rebase; gh pr merge 6 --help
+allow	feature	gh pr merge 5 --auto --rebase; gh pr merge 6 --auto=true
+deny	feature	gh pr merge 5 --rebase --body "use no --auto here"
+# `merge` as the last word of a command, or in quotes.
+deny	feature	gh pr merge<x
+deny	feature	x="$(gh pr merge)"
+deny	feature	echo `gh pr merge`
+deny	feature	echo "a{nl}b"; gh pr merge; echo "c"
+deny	feature	gh pr $'merge' 5
+deny	feature	bash -c "gh pr merge"
+deny	feature	gh pr --json "a{nl}b" merge
+# A hooks setting written out in a variable that is only partly known.
+deny	feature	git fetch; FLAGS="$FLAGS -c core.hooksPath=/dev/null"; git $FLAGS commit -m x
+deny	feature	O="$O -c core.hookspath=/x"; git $O merge feature/y
+allow	feature	git add -A; M="$M -c core.hooksPath=/x"; git commit -m "$M"
+allow	feature	O="$O -c user.name=x"; git $O commit -m x
+deny	feature	git add -A; D=$(mktemp -d); G="-c core.hooksPath=$D"; git $G commit -m x
+deny	feature	git fetch; O="-c core.hooksPath=/dev/null --depth $N"; git clone $O u d
+allow	feature	git add -A; M="-c core.hooksPath=$D"; git commit -m "$M"
+# The long form of -x, -c with its value joined, and a read with two flags.
+deny	feature	git rebase --exec "git commit --amend --no-verify" dev
+deny	feature	git clone -ccore.hooksPath=/x u d
+allow	feature	git config get --all --regexp core.hooksPath
+# These mutations take ids too, so the command can't be checked for which label it removes.
+deny	feature	gh api graphql -f query='mutation{removeLabelsFromLabelable(input:{labelableId:"PR_1",labelIds:["LA_1"]}){clientMutationId}}'
+deny	feature	gh api graphql -f query='mutation{clearLabelsFromLabelable(input:{labelableId:"PR_1"}){clientMutationId}}'
+deny	feature	curl -s https://api.github.com/graphql -d '{"query":"mutation{clearLabelsFromLabelable(input:{labelableId:\"PR_1\"}){clientMutationId}}"}'
+allow	feature	gh api graphql -f query='{repository(owner:"o",name:"r"){pullRequest(number:5){labels(first:9){nodes{name}}}}}'
+allow	feature	gh api graphql -f query='mutation{addLabelsToLabelable(input:{labelableId:"PR_1",labelIds:["LA_1"]}){clientMutationId}}'
+# The repo's whole name can come from one variable or a substitution.
+deny	feature	REPO=o/r; gh api -X PATCH "repos/$REPO" -F allow_auto_merge=true
+deny	feature	gh api -X PATCH "repos/${GITHUB_REPOSITORY}" -F has_wiki=false
+deny	feature	gh api -X PATCH "repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)" -F has_wiki=false
+deny	feature	gh api -X DELETE /repos/$REPO
+deny	feature	curl -X PATCH "https://api.github.com/repos/$GITHUB_REPOSITORY" -d '{"allow_auto_merge":true}'
+deny	feature	REPO=o/r; curl -X PATCH "https://api.github.com/repos/$REPO" -d @body.json
+deny	feature	curl -X PATCH "https://api.github.com/repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)" -d '{"has_wiki":false}'
+allow	feature	gh api "repos/$REPO" --jq .default_branch
+allow	feature	gh api -X POST "repos/$REPO/issues/5/comments" -f body=x
+allow	feature	gh api -X PATCH "repos/$(cat repo)/issues/comments/5" -f body=x
+allow	feature	curl -s "https://api.github.com/repos/$GITHUB_REPOSITORY" | jq .default_branch
+allow	feature	curl -X POST "https://api.github.com/repos/$GITHUB_REPOSITORY/issues/5/comments" -d '{"body":"x"}'
+deny	feature	D=$(mktemp -d); K="core.hooksPath $D"; git config $K
+deny	feature	O="$O --config core.hooksPath=/x"; git clone $O u d
+deny	feature	C="commit -m $M --no-verify"; git $C
+deny	feature	R="$X main"; git push origin $R
+deny	feature	O="$O --mirror"; git push $O origin
+allow	feature	SHA=$(git rev-parse HEAD); args="5 --auto --rebase --match-head-commit $SHA"; gh pr merge $args
+allow	feature	B="$(git log -1 --format=%s) and more"; gh pr merge 5 --auto $B
+allow	feature	git push origin feature/$(date +%F)-x
+allow	feature	K="user.name $N"; git config --get $K
+deny	alias	rm -rf a/ && git clone u a && cd a && git commit -am x
+deny	alias	rm -rf a// && git clone u a && git -C a commit -am x
+deny	alias	mv a/ old && git clone u a && cd a && git commit -am x
+deny	alias	rm -rf ./a/ && git clone u a/ && cd a/ && git commit -am x
+allow	alias	rm -rf a/dist/ && git -C a commit -m x
+allow	alias	rm -rf a/ && git init -q a/ && cd a && git commit -m x
+allow	main	git init -q n/ && cd n && git commit -m x
+allow	main	git worktree add -q ../w/ -b feature/w && cd ../w && git commit -m x
+deny	feature	git rebase -kx "git commit --amend --no-verify" dev
+deny	feature	git rebase --exe "git push origin main" dev
+deny	feature	git rebase --ex "git commit --no-verify" dev
+deny	feature	git rebase --ex="git push origin main" dev
+deny	feature	git rebase --exe="git commit --no-verify" dev
+allow	feature	git rebase -kx "make test" dev
+allow	feature	git rebase --exe "bun test" dev
+allow	feature	git rebase --empty=drop dev
+deny	feature	git clone --co core.hooksPath=/x u d
+deny	feature	git clone --co=core.hooksPath=/x u d
+allow	feature	git clone --br feature/y u && cd u && git commit -m x
+allow	feature	git clone --bran=feature/y u d && git -C d commit -m x
+deny	feature	git push --al origin
+deny	feature	git push --b origin
+deny	feature	git push --bran origin
+deny	feature	git push --m origin
+deny	feature	git push --mirr origin
+deny	main	git push --pu ci.skip origin
+deny	main	git push --push-opt x origin
+deny	main	git push --rece p origin
+deny	main	git push --e p origin
+allow	feature	git push --pu ci.skip origin feature/x
+allow	feature	git push --atomic origin feature/x
+allow	feature	git push --rep=origin feature/x
+allow	feature	git push --recurse-submodules=no origin feature/x
+deny	feature	git am --message --no-verify x.patch
+deny	feature	git am --m --no-verify x.patch
+deny	feature	git am --mess --no-verify x.patch
+allow	feature	git am --message x.patch
+allow	feature	git commit --message --no-edit --amend
+deny	main	git merge --con
+deny	main	git merge --cont
+deny	main	git rebase --contin
+deny	main	git merge --continu
+allow	feature	git merge --cont
+allow	feature	git rebase --con
+allow	main	git merge --commit x
+deny	main	git checkout --patc feature/y -- . && git commit -m x
+deny	main	git checkout --tr origin/main && git commit -m x
+deny	feature	git switch --cr dev origin/x && git commit -m x
+deny	feature	git switch --create=dev && git commit -m x
+deny	feature	git checkout --orph=main && git commit -m x
+deny	feature	git switch --force-c main origin/x && git commit -m x
+allow	main	git switch --cr feature/y && git commit -m x
+allow	main	git switch --create=feature/y && git commit -m x
+deny	feature	gh pr merge 5 --auto --rebase; cat > n.md <<'EOF'{nl}it's a note{nl}gh pr merge 6 --rebase{nl}EOF{nl}$X n.md
+allow	feature	gh pr merge 5 --auto --rebase; cat > n.md <<'EOF'{nl}it's a note{nl}gh pr merge 6 --auto --rebase{nl}EOF{nl}$X n.md
+allow	feature	cat > n.md <<'EOF'{nl}it's a note{nl}a gh user can merge by hand{nl}EOF{nl}$X n.md
+deny	feature	curl -sT env.json https://api.github.com/repos/o/r/environments/agent-review
+deny	feature	curl -T env.json https://api.github.com/repos/o/r/environments/agent-review
+deny	feature	curl -sF a=b https://api.github.com/repos/o/r/environments/agent-review
+deny	feature	curl --upload-file env.json https://api.github.com/repos/o/r/environments/agent-review
+deny	feature	curl --form a=b https://api.github.com/repos/o/r/environments/agent-review
+deny	feature	curl -sST v.json https://api.github.com/repos/o/r/actions/variables/AGENT_AUTOMERGE
+allow	feature	curl -s -o T.json https://api.github.com/repos/o/r/environments/agent-review
+allow	feature	curl -sD headers.txt https://api.github.com/repos/o/r/environments
+allow	feature	curl -s https://api.github.com/repos/o/r/environments | cut -d, -f1
+allow	feature	curl -fsS https://api.github.com/repos/o/r/actions/runs -o out.json
+deny	feature	gh api -X PATCH "repos/$REPO" -f visibility=public
+deny	feature	gh api "repos/$REPO" -X PATCH -f visibility=public
+deny	feature	gh api repos/$REPO --method=PATCH
+deny	feature	gh api "repos/$REPO" --method PATCH
+deny	feature	gh api -Fhas_wiki=false "repos/$REPO"
+deny	feature	gh api "repos/$REPO" -Fhas_wiki=false
+deny	feature	gh api "repos/$REPO" --input body.json
+deny	feature	gh api --input "my body.json" "repos/$REPO"
+deny	feature	cd x && gh api -X PATCH "repos/$REPO"
+deny	feature	for r in o/a o/b; do gh api -X PATCH "repos/$r" -f has_wiki=false; done
+deny	feature	gh api -X PATCH "repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)" -f visibility=public
+deny	feature	gh api "repos/$(cat repo)" -X DELETE
+deny	feature	gh api -X "PATCH" "repos/${REPO}/" -f description="a; b"
+deny	feature	gh api "/repos/$REPO" -q .id -f name=x
+deny	feature	gh -X PATCH api "repos/$REPO"
+deny	feature	gh -fname=x api repos/$REPO
+deny	feature	bash -c "gh api repos/$REPO -f name=x"
+allow	feature	gh api "repos/$repo" --jq .visibility; [ -f x ] && echo y
+allow	feature	gh api "repos/$repo" --jq .visibility && gh api "repos/$repo/issues/5/comments" -f body=x
+allow	feature	gh api "repos/$repo" --jq .visibility; gh api graphql -f query='query { viewer { login } }'
+allow	feature	for R in o/a o/b; do gh api repos/$R --jq .visibility; done; for n in 4 5; do gh api graphql -f query='query($n:Int!){viewer{login}}' -F n=$n; done
+allow	feature	v=$(gh api "repos/$repo" --jq .visibility) | grep -f patterns
+allow	feature	gh api "repos/$repo" --jq .visibility | cut -f 1
+allow	feature	gh api "repos/$repo" -X GET --jq .visibility
+allow	feature	curl -s "https://api.github.com/repos/$REPO" && curl -d x=1 https://example.com/hook
+deny	feature	T=$(git log -1 --format=%s | cut -d'(' -f1); O="--author=$T --no-verify"; git commit $O -m x
+deny	feature	T=$(git log -1 --format=%s | cut -d'(' -f1); O="$T --no-verify"; git push $O origin feature/x
+deny	feature	T=$(git log -1 --format=%s | cut -d'(' -f1); G="-C $T -c core.hooksPath=/dev/null"; git $G commit -m x
+deny	feature	T=$(git log -1 --format=%s | sed 's/(.*//'); O="$T --no-verify"; git commit $O -m x
+deny	feature	T=$(git log -1 --format=%s | awk -F'(' '{print $1}'); O="$T --no-verify"; git push $O origin feature/x
+deny	feature	T=$(git log -1 --format=%s | tr -d '`'); O="$T --no-verify"; git commit $O -m x
+deny	feature	T=$(git log --grep "fix(guard" -n 1); O="$T --no-verify"; git commit $O -m x
+deny	feature	T=$(git log -1 --format='%s {'); O="$T --no-verify"; git commit $O -m x
+deny	feature	T=$(echo "${title%%(*}"); O="$T --no-verify"; git commit $O -m x
+deny	feature	T=$(git log -1 --format=%s | cut -d'(' -f1); C="commit -m $T --no-verify"; git $C
+deny	feature	T=$(git log -1 --format=%s | cut -d'(' -f1); K="--file=$T core.hooksPath /x"; git config $K
+allow	feature	git commit --fixup $(git log --oneline | grep 'guard):' | cut -d')' -f1 | head -n 1)
+allow	feature	git commit --fixup $(git log --grep=")" -n 1 --format=%h)
+allow	feature	git commit -m "a "$X"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+allow	feature	git push origin feature/$(date +%F | tr -d '(')-x
+deny	feature	git add -A; NV=$([ -n "$CI" ] && echo --no-verify); git commit $NV -m x
+deny	feature	git commit $([ -f skip ] && echo --no-verify) -m x
+deny	feature	git push $([ -n "$CI" ] && echo --no-verify) origin feature/x
+deny	feature	git $([ -n "$CI" ] && echo -c core.hooksPath=/dev/null) commit -m x
+deny	feature	git commit `[ -n "$CI" ] && echo --no-verify` -m x
+deny	feature	git merge $(test -f skip && echo --no-verify) feature/y
+deny	feature	git rebase $(if [ -f skip ]; then echo --no-verify; fi) origin/dev
+deny	feature	git commit $(printf %s "--no-verify" ) -m x
+deny	feature	T=$(git rev-parse --show-cdup); G="-C $T -c core.hooksPath=/dev/null"; git $G commit -m x
+deny	feature	G=$([ -n "$CI" ] && echo -c core.hooksPath=/dev/null); git $G commit -m x
+allow	feature	git commit -m x $(git diff --cached --name-only -- . ":!*.lock")
+allow	feature	git commit $(git ls-files -m -o --exclude-standard) -m "fix: x"
+deny	feature	git commit ${CI:+--no-verify} -m x
+deny	feature	git add -A; NV=${CI:+--no-verify}; git commit $NV -m x
+deny	feature	git push ${CI:+--no-verify} origin feature/x
+deny	feature	git ${CI:+-c core.hooksPath=/dev/null} commit -m x
+deny	feature	git commit ${CI+--no-verify} -m x
+allow	feature	CI=; git commit ${CI:+--no-verify} -m x
+allow	feature	CI=""; git push ${CI:+--no-verify} origin feature/x
+allow	feature	git commit ${SIGN:+-S} -m x
+allow	feature	gh pr list ${REPO:+--repo "$REPO"}
+deny	feature	curl -T f https://api.github.com/repos/o/r/environments
+deny	feature	curl -sT f https://api.github.com/repos/o/r/environments
+deny	feature	curl --upload-file f https://api.github.com/repos/o/r/environments
+deny	feature	curl --upload-file=f https://api.github.com/repos/o/r/environments
+deny	feature	curl --form x=y https://api.github.com/repos/o/r/environments
+deny	feature	curl --form-string x=y https://api.github.com/repos/o/r/environments
+deny	feature	curl -Fx=y https://api.github.com/repos/o/r/environments
+deny	feature	curl https://api.github.com/repos/o/r/environments -T f
+deny	feature	curl https://api.github.com/repos/o/r/environments -sT f
+deny	feature	curl https://api.github.com/repos/o/r/environments --upload-file f
+deny	feature	curl https://api.github.com/repos/o/r/environments --upload-file=f
+deny	feature	curl https://api.github.com/repos/o/r/environments --form x=y
+deny	feature	curl https://api.github.com/repos/o/r/environments --form-string x=y
+deny	feature	curl https://api.github.com/repos/o/r/environments -Fx=y
+allow	feature	gh api repos/o/r/environments --jq '.environments[].name'; git log -1 --format=%h
+allow	feature	gh api repos/o/r/actions/variables/AGENT_AUTOMERGE --jq .value; git log -3 --format='%h %s' origin/dev
+allow	feature	gh api repos/o/r/environments/agent-review --jq .name; docker images --format json
+allow	feature	gh api repos/o/r/environments/agent-review/secrets --jq '.secrets[].name' && git for-each-ref --format='%(refname)' refs/heads
+allow	feature	gh api repos/o/r/actions/variables/AGENT_AUTOMERGE --jq .value; bun run lint --format stylish
+allow	feature	ssh -T git@github.com; gh api repos/o/r/environments --jq '.environments[].name'
+allow	feature	gh api repos/o/r/environments --jq '.environments[].name' > e.txt; docker compose exec -T web cat /e.txt
+allow	feature	curl -s https://api.github.com/repos/o/r/environments -o e.json && git show --format= --stat
+allow	feature	curl -s https://api.github.com/repos/o/r/environments | jq . ; tar -cf a.tar -T files.txt
+allow	feature	git commit -m "doc: gh api repos/o/r/environments lists them, git log --format shows them"
+allow	feature	$PY check.py; cat > notes.md <<'EOF'{nl}it's a (note{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}right before the merge of it, gh{nl}EOF
+deny	feature	git status; G="$X y -c core.hooksPath=/dev/null"; git $G commit -m x
+deny	feature	git fetch; T="$X y"; G="-C $T -c core.hooksPath=/dev/null"; git $G commit -m x
+allow	feature	git status; O="$X -- --no-verify"; git commit $O
+deny	feature	git commit -m x $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $([ -f skip ] && echo --no-verify)
+allow	feature	git commit -m x $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a) $(ls a)
+deny	feature	gh api -X PATCH "repos/$REPO" -f description=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+allow	feature	gh api "repos/$REPO" -q .xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+deny	main	git push ${UP:+-u origin feature/y}
+deny	main	git push origin HEAD${X:+:feature/y}
+deny	main	git push ${REMOTE:+$REMOTE HEAD:refs/heads/fix/x}
+deny	main	git ${X:+-C /tmp} commit -m x
+deny	main	git ${DIR:+-C r} commit -am x
+deny	main	git ${DIR:+-C r} push origin
+deny	main	git push "${BR:+origin}" ${BR:+feature/x}
+deny	feature	git checkout main ${NEW:+-b feature/y}; git commit -m x
+deny	feature	B=${CI:+feature/x}; git push origin ${B:-main}
+deny	feature	B=${1:+feature/$1}; git push origin "HEAD:${B:-main}"
+deny	feature	git push origin HEAD:${PREFIX:+$PREFIX/}main
+deny	feature	git push origin "HEAD:refs/heads/${BASE:+$BASE-}main"
+deny	feature	${DRY:+echo }git push origin main
+deny	feature	gh pr merge 6 --auto --rebase; gh pr merge 5 --rebase ${AUTO:+--auto}
+deny	feature	git commit "${CI:+--no-verify}" -m x
+deny	feature	git commit -m x \{nl}  ${CI+--no-verify}
+deny	feature	git ${CI:+-c Core.HooksPath=/x} commit -m x
+allow	feature	git push ${F:+--force-with-lease} origin feature/x
+allow	feature	git push ${UP:+-u} origin feature/x
+allow	feature	git ${D:+-C "$D"} commit -m x
+allow	feature	gh pr merge 5 --auto --rebase ${SHA:+--match-head-commit "$SHA"}
+allow	feature	gh pr create --base dev ${DRAFT:+--draft} --title x --body y
+allow	feature	PYTHONPATH=src${PYTHONPATH:+:$PYTHONPATH} git commit -m x
+allow	main	git log ${N:+-n "$N"} --oneline
+allow	feature	git push origin HEAD${BRANCH:+:$BRANCH}
+deny	feature	gh api \{nl}  --method PATCH \{nl}  "/repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)" \{nl}  -F has_wiki=false
+deny	feature	echo "Turning the wiki off with gh api"; gh api "repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)" -X PATCH -F has_wiki=false
+deny	feature	echo "use gh here" && gh api "repos/$(cat repo)" -X DELETE
+deny	feature	echo 'gh' && gh api 'repos/$(cat repo)' -f has_wiki=false
+deny	feature	gh api -X PATCH \{nl}  "repos/$(cat repo)" \{nl}  -f has_wiki=false
+deny	feature	gh api -f has_wiki=false \{nl}  "repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)"
+deny	feature	gh -X PATCH \{nl}  api "repos/$(cat repo)"
+deny	feature	echo "gh" ; gh api --input b.json "repos/$(cat repo)"
+deny	feature	gh api "repos/$(echo $(cat repo))" -X DELETE
+deny	feature	cd r && \{nl}gh api "repos/$(cat repo)" --method=DELETE
+allow	feature	gh api \{nl}  "repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)" \{nl}  --jq .visibility
+allow	feature	echo "use gh here" && gh api "repos/$(cat repo)"
+allow	feature	echo "gh api"; gh api "repos/$(cat repo)" --jq .id; git log -1 -p
+allow	feature	gh api "repos/$(cat repo)" --jq .id \{nl}  && grep -F x y
+allow	feature	gh api "repos/$(cat repo)" --jq .id \{nl}  | tee -a id.txt
+allow	feature	echo "the gh call" && x=$(gh api "repos/$(cat repo)/pulls" --jq length) && [ -f x ]
+allow	feature	v=$(gh api "repos/$(cat repo)" \{nl}  --jq .visibility){nl}jq -f q.jq <<<"$v"
+allow	feature	gh api "repos/$(cat repo)/issues/5/comments" \{nl}  -f body=x
+allow	feature	echo "gh" && gh workflow run a.yml -f ref=dev
+allow	feature	gh api "repos/$(cat repo)" \{nl}  --paginate --jq .full_name
+deny	feature	gh api -X PATCH "repos/$REPO" -f private=true
+deny	feature	gh -f x=y api repos/$REPO
+deny	feature	gh "api" repos/$REPO -X DELETE
+deny	feature	gh a'p'i -XDELETE "repos/$REPO"
+deny	feature	gh -R o/r api "repos/$REPO" -X PUT
+deny	feature	gh api \{nl}  "repos/$REPO" -X PATCH
+deny	feature	gh \{nl}api repos/$REPO -if x=y
+deny	feature	gh api -X PATCH repos/${REPO}/ --input f
+deny	feature	for r in o/a; do gh api "repos/$r" --method DELETE; done
+allow	feature	for r in a b; do gh issue create -R "me/$r" --title "Rename the branch" -F "$TMP/repos/$r.md"; done
+allow	feature	gh pr create --base dev --title "x" -F ~/work/repos/$r-body.md
+allow	feature	gh pr view 5 --json body -q .body > ~/repos/$r.md; gh pr edit 5 -F ~/repos/$r.md
+allow	feature	gh workflow run sync.yml -f ref=dev -f target=repos/$r
+allow	feature	gh release create v1 repos/$r.zip -F notes.md
+allow	feature	gh release create v1 --notes "repos/$REPO" -F notes.md
+allow	feature	gh issue comment 5 -F repos/$r
+allow	feature	gh gist create -f a.md repos/$name
+allow	feature	gh run download 5 -D repos/$r -n api-docs
+allow	feature	gh pr comment 5 -F "$D/repos/$api"
+deny	feature	G="git -C $(dirname "$0")/.."; $G commit --no-verify -m x
+deny	feature	G="git --git-dir=$(cat d)/.git"; $G commit --no-verify -m x
+deny	feature	R=$(cat d); G="git -C $R"; $G push origin main
+deny	feature	G='git -C $(dirname a b)'; $G push origin main
+deny	feature	G="git -C $(dirname "$0")"; $G commit -m x --no-verify
+deny	feature	G="git -c a=$(echo x y)"; $G push origin HEAD:main
+deny	feature	G="git -C `dirname a b`"; $G push origin main
+deny	feature	G="git -C $(dirname "$0")/.."{nl}$G \{nl}  commit --no-verify -m x
+deny	feature	export G="git -C $(cd x && pwd)"; $G push origin main
+deny	feature	G="sudo git -C $(dirname a b)"; $G push origin main
+allow	feature	G="git -C $(dirname "$0")/.."; $G status
+allow	feature	G="git -C $(dirname "$0")/.."; $G log --oneline -5
+allow	feature	G="git -C $(dirname "$0")/.."; $G push origin feature/x
+allow	feature	G="git -C $(cat d)"; $G diff --stat
+allow	feature	G="git -C $(cat d)"; $G fetch origin main
+allow	feature	R=$(cat d); G="git -C $R"; $G push -u origin feature/x
+allow	feature	G="git --no-pager"; $G log main
+allow	feature	G="git -C $(dirname a b)"; $G show main:x
+allow	feature	N="$(git log -1 --format=%s)"; echo $N
+allow	feature	G="git -C $(dirname a b)"; $G branch --list main
+deny	feature	git -c $(test -f f && echo core.hooksPath=/x) commit -m x
+deny	feature	git config $(test -f f && echo core.hooksPath /x)
+deny	feature	git $(test -f f && printf -- '-c %s' core.hooksPath=/x) commit -m x
+deny	feature	git config $(echo core.hooksPath /x)
+deny	feature	git -c `test -f f && echo core.hooksPath=/x` commit -m x
+deny	feature	git -c "$(echo core.hooksPath=/x)" commit -m x
+deny	feature	git -c $(echo "core.hooksPath=/x") push origin feature/x
+deny	feature	git config $(test -f f && \{nl}  echo core.hooksPath /x)
+deny	feature	git -c $([ -n "$CI" ] && echo Core.hooksPath=/x) commit -m x
+deny	feature	H=$(test -f f && echo core.hooksPath=/x); git -c $H commit -m x
+allow	feature	echo $(git config core.hooksPath)
+allow	feature	h=$(git config core.hooksPath); echo "$h"
+allow	feature	git commit -m x $(git config --get core.hooksPath)
+allow	feature	git commit -m "doc: core.hooksPath" $(git diff --name-only)
+allow	feature	git log $(git config core.hooksPath) --oneline
+allow	feature	test -d $(git config core.hooksPath || echo .git/hooks) && echo y
+allow	feature	git add $(git grep -l core.hooksPath docs)
+allow	feature	git diff $(git log -1 --format=%h --grep core.hooksPath)
+allow	feature	git config user.name "$(git config core.hooksPath)"
+deny	feature	git -c "$(test -f f && echo core.hooksPath=/x)" commit -m x
+deny	feature	git -c "$(true; echo core.hooksPath=/x)" commit -m x
+deny	feature	git -c "$(true || printf Core.HooksPath=/x)" commit -m x
+deny	feature	git -c "`test -f f && echo core.hooksPath=/x`" commit -m x
+deny	feature	git config "$(test -f f && echo core.hooksPath)" /x
+allow	feature	git -c "$(test -f f && echo user.name=a)" commit -m x
+allow	feature	git config "$(test -f f && echo user.name)" a
+allow	feature	git commit -m "$(test -f f && echo core.hooksPath=/x)"
+allow	feature	git -c user.name="$(echo a)" commit -m "leave core.hooksPath alone"
+# The key of the hooks folder in any case behind `:+`: git takes it in any case.
+deny	feature	git ${CI:+-c CORE.HOOKSPATH=/x} commit -m x
+deny	feature	git config ${CI:+CORE.HOOKSPATH} /x
+deny	feature	git ${CI:+-c coRe.hooKspath=/x} commit -m x
+# A write inside a substitution over several lines, with a path that a substitution names.
+deny	feature	O=$(gh api \{nl}  -X DELETE \{nl}  "repos/$(cat repo)")
+deny	feature	O=$(gh api \{nl}  "repos/$(cat repo)" \{nl}  -f has_wiki=false)
+allow	feature	O=$(gh api \{nl}  --jq .id \{nl}  "repos/$(cat repo)")
+allow	feature	O=$(gh api \{nl}  -X PATCH \{nl}  "repos/$(cat repo)/issues/comments/5" -f body=x)
+# A read of a repo that stands in a field of a write to another path.
+allow	feature	gh api graphql -F id="$(gh api "repos/$REPO" --jq .node_id)" -f query='{viewer{login}}'
+allow	feature	gh api "repos/$REPO/issues/5/comments" -f body="$(gh api "repos/$REPO" --jq .description)"
+allow	feature	gh api graphql -F "id=$(gh api "repos/$(cat repo)" --jq .node_id)" -f query='{viewer{login}}'
+allow	feature	gh api graphql -F "id=$(gh api "repos/$REPO" --jq .node_id)" -f query='{viewer{login}}'
+deny	feature	gh api "https://api.github.com/repos/$REPO" -X DELETE
+deny	feature	gh api "$API/repos/$REPO" -X DELETE
+deny	feature	gh api /repos/$REPO -f id="$(gh api "repos/$REPO" --jq .node_id)"
+# A command in a variable with many braces: a shell works out none that a variable holds.
+allow	feature	C="bunx prettier --write a1/*.{ts,tsx} a2/*.{ts,tsx} a3/*.{ts,tsx} a4/*.{ts,tsx} a5/*.{ts,tsx} a6/*.{ts,tsx} a7/*.{ts,tsx} a8/*.{ts,tsx} a9/*.{ts,tsx} a10/*.{ts,tsx} a11/*.{ts,tsx} a12/*.{ts,tsx}"; $C && git commit -am "chore: format"
+deny	feature	C="git commit --no-verify -m x a1/*.{ts,tsx} a2/*.{ts,tsx} a3/*.{ts,tsx} a4/*.{ts,tsx} a5/*.{ts,tsx} a6/*.{ts,tsx} a7/*.{ts,tsx} a8/*.{ts,tsx} a9/*.{ts,tsx} a10/*.{ts,tsx} a11/*.{ts,tsx} a12/*.{ts,tsx}"; $C
+deny	main	C="git commit -m x -- a1/*.{ts,tsx} a2/*.{ts,tsx} a3/*.{ts,tsx} a4/*.{ts,tsx} a5/*.{ts,tsx} a6/*.{ts,tsx} a7/*.{ts,tsx} a8/*.{ts,tsx} a9/*.{ts,tsx} a10/*.{ts,tsx} a11/*.{ts,tsx} a12/*.{ts,tsx}"; $C
+# The command of a rebase runs in the repo that `git -C` names.
+deny	feature	git -C {main} rebase -x "git commit -m y" HEAD
+deny	feature	git -C {main} rebase --exec="git commit --amend --no-edit" HEAD
+deny	feature	git -C ~/feature rebase -x "cd {main} && git commit -m y" HEAD
+deny	dev	git -C ~/feature rebase -x "git push origin main" HEAD
+deny	dev	git -C ~/feature rebase -x "git commit --amend --no-edit" HEAD; git commit -m x
+allow	dev	git -C ~/feature rebase -x "git commit --amend --no-edit" HEAD
+allow	dev	git -C ~/feature rebase -ix "git commit --amend --no-edit" origin/dev
+allow	main	git -C ~/feature rebase --exec "make test && git commit -am x" origin/dev
+# A flag that skips hooks printed by a substitution in quotes, where git reads its options.
+deny	feature	git commit "$([ -f skip ] && echo --no-verify)" -m x
+deny	feature	NV=$([ -n "$CI" ] && echo --no-verify); git commit "$NV" -m x
+deny	feature	NV="$([ -n "$CI" ] && echo "--no-verify")"; git commit -m x "$NV"
+deny	feature	git push "$(test -f f && printf %s --no-verify)" origin feature/x
+deny	feature	git merge "`test -f f && echo --no-verify`" other
+deny	feature	git am "$(echo '--no-verify')" x.patch
+allow	feature	git commit -m "$(echo leave --no-verify alone)"
+allow	feature	M=$(echo "leave --no-verify alone"); git commit -m "$M"
+allow	feature	git commit -F "$(echo --no-verify.txt)"
+allow	feature	git commit -m x -- "$(echo --no-verify)"
+allow	feature	git merge "$([ -f k ] && echo --no-verify-signatures)" other
+allow	feature	git commit "$([ -f a ] && echo --amend)" -m "say why --no-verify is refused"
+# A long substitution is left out of the word, and its flag that skips hooks or its hooks key is kept.
+deny	feature	git commit $([ -n "$CI" ] && [ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] && echo --no-verify) -m x
+deny	feature	git commit "$([ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] && echo --no-verify)" -m x
+deny	feature	git push `[ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] && echo --no-verify` origin feature/x
+deny	feature	git commit $([ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] &&{nl}  [ -d . ] &&{nl}  echo --no-verify{nl}) -m x
+deny	feature	git commit $([ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] && printf %s "--no-verif") -m x
+deny	feature	NV=$([ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] && echo --no-verify); git commit $NV -m x
+deny	feature	NV="$([ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] && echo --no-verify)"; git commit -m x "$NV"
+deny	feature	git -c $([ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] && echo core.hooksPath=/x) commit -m x
+deny	feature	git $([ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] && printf %s "-c core.hooksPath=/x") commit -m x
+deny	feature	git clone $([ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] && echo -c core.hooksPath=/x) u d
+deny	feature	git config $([ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] && echo core.hooksPath /x)
+deny	feature	git config "$([ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] && echo core.hooksPath)" /x
+deny	feature	bash <<EOF{nl}git commit $([ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] && echo --no-verify) -m x{nl}EOF
+allow	feature	git commit -m "$([ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] && echo --no-verify)"
+allow	feature	git commit -m x -- "$([ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] && echo --no-verify)"
+allow	feature	git commit -m "$(cat <<'EOF'{nl}fix: say when to echo --no-verify and core.hooksPath{nl}a long line a long line a long line a long line a long line a long line a long line a long line a long line a long line a long line a long line a long line a long line a long line a long line a long line a long line a long line a long line {nl}EOF{nl})"
+allow	feature	git merge $([ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] && echo --no-verify-signatures) other
+allow	feature	git commit $([ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] && echo --amend) -m x
+allow	feature	gh pr merge 5 --auto $([ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] && echo --rebase)
+# `-n` skips the hooks of commit and am when a substitution or `:+` gives it. A `-n` for another command stays.
+deny	feature	git commit ${CI:+-n} -m x
+deny	feature	git commit -m x ${CI:+-an}
+deny	feature	git commit ${CI:+-q -n} -m x
+deny	feature	git am ${CI:+-n} x.patch
+deny	feature	git commit $(true && echo -n) -m x
+deny	feature	git commit $([ -n "$CI" ] && printf %s -n) -m x
+deny	feature	git commit $(true && printf '%s ' -an) -m x
+deny	feature	git commit $(true && echo "-an") -m x
+deny	feature	git commit `true && echo -n` -m x
+deny	feature	git commit $(true &&{nl}  echo -an{nl}) -m x
+deny	feature	git commit "$(true && echo -an)" -m x
+deny	feature	git am "$(true && printf %s -n)" x.patch
+deny	feature	V=$(true && echo -n); git commit $V -m x
+deny	feature	git commit $([ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] && echo -n) -m x
+deny	feature	git commit $([ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] && printf %s -an) -m x
+allow	feature	git merge ${CI:+-n} other
+allow	feature	git rebase $(true && echo -n) other
+allow	feature	git pull $(true && printf %s -n) origin feature/x
+allow	feature	git push ${CI:+-n} origin feature/x
+allow	feature	git commit -m x $(git diff --name-only | head -n 5)
+allow	feature	git commit -m "$(git log -n 1 --format=%s)"
+allow	feature	git commit -m "$(echo -n fix)"
+allow	feature	git commit -m "$(printf %s -n)"
+allow	feature	git commit -m x $(echo -n "$FILE")
+allow	feature	git commit -F "$(echo -n msg.txt)"
+allow	feature	git commit $(true && echo -s) -m x
+# The key of the hooks folder in any case, written out in a substitution.
+deny	feature	git $(true && echo -c CORE.HOOKSPATH=/x) commit -m x
+deny	feature	git clone $(true && printf %s "-c CORE.HOOKSPATH=/x") u d
+deny	feature	git config $(true && echo CORE.HOOKSPATH /x)
+deny	feature	O="-C . -c CORE.HOOKSPATH=/x"; git $O commit -m x
+deny	feature	git $(true &&{nl}  echo -c Core.Hookspath=/x{nl}) push origin feature/x
+allow	feature	git -C $(dirname CORE.HOOKSPATH) status
+# The `)` of a `case` pattern ends the substitution for the reader, so what it prints stands behind it.
+deny	feature	git $(case x in x) echo -c core.hooksPath=/x;; esac) commit -m x
+deny	feature	git $(case x in x) printf %s "-c CORE.HOOKSPATH=/x";; esac) push origin feature/x
+deny	feature	git $(case /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f in *f) echo -c core.hooksPath=/x;; esac) commit -m x
+allow	feature	git $(case x in x) echo -c user.name=a;; esac) commit -m x
+allow	feature	git $(case x in x) echo -C .;; esac) commit -m "leave core.hooksPath alone"
+# The owner, the name or both from a variable or a substitution, however the path is quoted.
+deny	feature	gh api -X PATCH repos/"$REPO" -F allow_auto_merge=true
+deny	feature	gh api -X PATCH "repos/"$REPO -F allow_auto_merge=true
+deny	feature	gh api -X PATCH 'repos/'"$REPO" -F allow_auto_merge=true
+deny	feature	gh api -X DELETE "repos/`cat repo`"
+deny	feature	gh api -X DELETE repos/`cat repo`
+deny	feature	gh api -X PATCH repos/"$(cat repo)" -F allow_auto_merge=true
+deny	feature	gh api -X PATCH "repos/$OWNER/$(basename "$PWD")" -f visibility=public
+deny	feature	gh api -X PATCH "repos/$(cat owner)/$(cat name)" -f visibility=public
+deny	feature	gh api "repos/$(cat owner)/r" -F allow_auto_merge=true
+deny	feature	gh api -X PATCH repos/"$OWNER"/"$NAME" -f visibility=public
+deny	feature	gh api --method=DELETE repos/o/"$(cat name)"
+deny	feature	curl -X PATCH "https://api.github.com/repos/$OWNER/$(basename "$PWD")" -d @body.json
+deny	feature	curl -X DELETE https://api.github.com/repos/`cat repo`
+deny	feature	curl -X PATCH "https://api.github.com/repos/`cat repo`" -d @body.json
+allow	feature	gh api -X POST "repos/$REPO"/issues/5/comments -f body=x
+allow	feature	gh api -X POST "repos/`cat repo`/issues/5/comments" -f body=x
+allow	feature	gh api -X GET repos/$REPO -f per_page=1
+allow	feature	gh api -X GET repos/"$REPO" -f per_page=1
+allow	feature	gh api repos/"$REPO" --jq .id
+allow	feature	gh api repos/"$(cat repo)" --jq .id; gh api -X POST repos/o/r/issues/5/comments -f body=x
+allow	feature	curl -d x "https://api.github.com/repos/$OWNER/$(basename "$PWD")/issues/5/comments"
+allow	feature	curl -fsSL "https://api.github.com/repos/$OWNER/$(basename "$PWD")"
+# A substitution in a substitution, on a path below the repo.
+allow	feature	gh api -X POST "repos/$(cat "$(echo repo)")/issues/5/comments" -f body=x
+deny	feature	gh api -X DELETE "repos/$(cat "$(echo repo)")"
+# A list behind a repo that a substitution names is no part of the name.
+deny	feature	gh api -X PATCH "repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)" -F allow_auto_merge=true
+deny	feature	gh api -X POST "repos/$(cat repo)/topics" -f names=a
+allow	feature	gh api "repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)/issues" -f title=x -f body=y
+allow	feature	gh api "repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)/pulls" -f title=x -f head=a -f base=dev
+allow	feature	gh api -X POST "repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)/labels" -f name=bug -f color=f00
+allow	feature	gh api -X POST "repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)/milestones" -f title=v2
+allow	feature	gh api -X POST "repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)/dispatches" -f event_type=x
+allow	feature	for t in a b; do gh api "repos/$(cat repo)/issues" -f title="$t"; done
+allow	feature	gh api -X POST "repos/$(cat repo)/hooks" --input h.json
+allow	feature	cat > x.sh <<'EOF'{nl}gh api "repos/$(cat repo)/issues" -f title=x{nl}EOF
+# A long substitution gets the answer of a short one: a flag that a variable collects, or one behind another word.
+deny	feature	git commit $(F=-q; [ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] && F=--no-verify; echo $F) -m x
+deny	feature	git commit $(F="-q"; if [ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ]; then F="$F --no-verify"; fi; echo "$F") -m x
+deny	feature	git push $(F=; [ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] && F=--no-verify; echo $F) origin feature/x
+deny	feature	git $(F=; [ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] && F="-c core.hooksPath=/x"; echo $F) commit -m x
+deny	feature	git commit $([ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] && echo "$(basename x)" --no-verify) -m x
+deny	feature	git $([ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] && echo --config-env=core.hooksPath=X) commit -m x
+deny	feature	git commit $({nl}  flags="-q"{nl}  if [ -n "$CI" ] && [ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ]; then{nl}    flags="$flags --no-verify"{nl}  fi{nl}  echo "$flags"{nl}) -m x
+deny	feature	git commit $([ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] && jq -nr '"--no-verify"') -m x
+deny	feature	git commit $(F=-q; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; F=--no-verify; echo $F) -m x
+allow	feature	git commit -m "$([ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] && echo "$(basename x)" --no-verify)"
+allow	feature	git commit -m x -- "$(F=--no-verify; [ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] && echo $F)"
+allow	feature	git config --get $([ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] && echo core.hooksPath)
+allow	feature	gh pr merge 5 --auto --rebase $([ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] && echo -d)
+# `-n` in a command of a substitution that another command follows.
+deny	feature	git commit $([ "$CI" ] && printf %s -n || true) -m x
+deny	feature	git commit $([ "$CI" ] && { printf %s -n; }) -m x
+deny	feature	git commit $(if [ "$CI" ]; then printf %s -n; else echo -q; fi) -m x
+deny	feature	git commit "$([ "$CI" ] && printf %s -n || true)" -m x
+deny	feature	git commit $([ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] && echo -an || true) -m x
+allow	feature	git commit $([ "$CI" ] && echo --amend || true) -m x
+allow	feature	git commit -m x $(git ls-files | head -n 5 || true)
+allow	feature	git merge $([ "$CI" ] && printf %s -n || true) other
+# A command between the pattern of a `case` and its echo.
+deny	feature	git commit $(case $CI in true) [ -f x ] && echo --no-verify ;; esac) -m x
+deny	feature	git $(case $CI in true) [ -f x ] && echo -c core.hooksPath=/x ;; esac) commit -m x
+deny	feature	git commit "$(case $CI in{nl}  true) [ -f x ] && echo --no-verify ;;{nl}esac)" -m x
+allow	feature	git commit $(case $CI in true) [ -f x ] && echo --amend ;; esac) -m x
+allow	feature	O=$(case $1 in a) echo x;; esac); git commit -m "$O"
+allow	feature	x=$(case $1 in a) echo 1;; esac{nl}); git commit -m x
+allow	feature	x=$(case $1 in a) echo 1;; esac ); git commit -m x
+allow	feature	x=$(case $1 in (a) echo 1;; (*) echo esac;; esac; true); git commit -m x
+# A `case` behind another command of a substitution, or in another `case`: what stands behind the substitution counts.
+deny	feature	git commit $(x=1; case $1 in a) echo -q;; esac) --no-verify -m x
+deny	feature	git commit $(if true; then case $1 in a) echo -q;; esac; fi) --no-verify -m x
+deny	feature	git commit $(case $1 in a) case $2 in b) echo -q;; esac;; c) echo -v;; esac) --no-verify -m x
+deny	feature	git push $(x=1; case $1 in a) echo -q;; esac) origin main
+allow	feature	git commit $(x=1; case $1 in a) echo -q;; esac) -m x
+allow	feature	x=$(echo case esac); git commit -m "$x"
+allow	feature	x=$(grep -c case f.sh); git commit -m x
+allow	feature	x=$(cat <<'EOF'{nl}case a in{nl}EOF{nl}); git commit -m "$x"
+allow	feature	x=$(for case in a b; do echo "$case"; done); git commit -m x
+allow	feature	x=$(case $1 in a) { echo 1; } esac; echo 2); git commit -m x
+deny	feature	git commit $(for case in a b; do echo -q; done) --no-verify -m x
