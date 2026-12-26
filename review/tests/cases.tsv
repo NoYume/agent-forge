@@ -1789,3 +1789,16 @@ deny	feature	gh pr create --fill -lbug,approved
 allow	feature	gh pr create --fill -lneeds-review
 allow	feature	gh pr create --fill -lunapproved
 allow	feature	gh pr create --fill -lapproved-later
+# gh takes the value of -f and -F joined to the flag too.
+deny	feature	gh api repos/o/r/actions/variables -fname=AGENT_AUTOMERGE -fvalue=off
+deny	feature	gh api repos/o/r/actions/variables -Fname=AGENT_AUTOMERGE
+deny	feature	gh api repos/o/r/actions/variables -F=name=AGENT_AUTOMERGE -F=value=off
+deny	feature	gh api -iFname=AGENT_AUTOMERGE repos/o/r/actions/variables
+deny	feature	gh api repos/o/r/actions/variables -f'name=AGENT_AUTOMERGE'
+deny	feature	gh api repos/o/r/rulesets --jq '.a|.b' -fname=x
+deny	feature	gh api repos/o/r/environments/agent-review -Fwait_timer=0
+# The flag belongs to gh api only up to the next operator.
+allow	feature	gh api repos/o/r/rulesets | awk -F= '{print $1}'
+allow	feature	gh api repos/o/r/rulesets | grep -Fxq x
+allow	feature	gh api repos/o/r/rulesets; curl -fsSL https://example.com/x
+allow	feature	gh api repos/o/r/rulesets && sort -fu names.txt

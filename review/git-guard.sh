@@ -106,7 +106,10 @@ flag="(--$name+=$part*|-[^-[:space:];&|\"']$part+|(--$name+|-[^-=[:space:];&|\"'
 gap="[[:space:]]+(${flag}[[:space:]]+)*"
 gh="${w}gh$gap"                                          # `gh`, up to its first word
 # gh takes a method in any case, and --request is curl's name for the flag.
-write_method='(-X|--method|--request)[[:space:]="'\'']*([Pp][Oo][Ss][Tt]|[Pp][Uu][Tt]|[Pp][Aa][Tt][Cc][Hh]|[Dd][Ee][Ll][Ee][Tt][Ee])|(^|[[:space:]])(-f|-F|--field|--raw-field|--input)([[:space:]=])'
+write_method='(-X|--method|--request)[[:space:]="'\'']*([Pp][Oo][Ss][Tt]|[Pp][Uu][Tt]|[Pp][Aa][Tt][Cc][Hh]|[Dd][Ee][Ll][Ee][Tt][Ee])|(^|[[:space:]])((-f|-F)[[:space:]]|(--field|--raw-field|--input)[[:space:]=])'
+# gh api takes the value of -f and -F joined to the flag too (`-fname=x`). The flag is its own only up to the next
+# operator outside quotes, so `awk -F=` behind a pipe is none of it.
+write_method+="|${gh}api([[:space:]]+$part+)*[[:space:]]+-i*[fF][^[:space:]]"
 api_write="$write_method|(^|[[:space:]])(-d|--data[a-z-]*|--json)([[:space:]=]|$)"
 
 # --- Rules that hold in every repo ---------------------------------------------------
