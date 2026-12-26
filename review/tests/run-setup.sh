@@ -1070,6 +1070,7 @@ while IFS='|' read -r id what edit; do
   check "$rs, $what: check names it" grep -qF "$(changed "$rs")" "$c/out"
   check_not "$rs, $what: check doesn't name the other one" grep -qF "$(changed "$other")" "$c/out"
   su; want_rc "$rs, $what: run" 0
+  check "$rs, $what: run names it" grep -Fxq "  $(changed "$rs")" "$c/out"
   su --check; want_rc "$rs, $what: check after the run" 0
 done <<'CASES'
 1|turned off|.enforcement = "disabled"
@@ -1077,6 +1078,8 @@ done <<'CASES'
 1|only tried out|.enforcement = "evaluate"
 2|aimed at another branch|.conditions.ref_name.include = ["refs/heads/other"]
 1|aimed at a branch whose name starts the same|.conditions.ref_name.include = ["refs/heads/develop"]
+1|another branch protected too|.conditions.ref_name.include += ["refs/heads/release"]
+1|two approvals required|(.rules[] | select(.type == "pull_request") | .parameters.required_approving_review_count) = 2
 1|dev left out|.conditions.ref_name.exclude = ["refs/heads/dev"]
 2|someone may bypass it|.bypass_actors = [{actor_id: 5, actor_type: "RepositoryRole", bypass_mode: "always"}]
 2|the rule against deletion removed|.rules |= map(select(.type != "deletion"))
@@ -1090,6 +1093,13 @@ check_not "a ruleset put back: dry run names no difference" grep -qF 'differs fr
 edit_ruleset 1 '.enforcement = "disabled"'
 su --dry-run; want_rc "a ruleset turned off: dry run" 0
 check "a ruleset turned off: dry run names it" grep -Fxq "  $(changed 'agent-pr: dev')" "$c/out"
+# Other checks don't hide another change.
+new_repo current; put_ruleset 1 'agent-pr: dev' "$dev_ok,e2e@77"; put_ruleset 2 'agent-pr: default branch' "$def_ok"
+edit_ruleset 1 '.conditions.ref_name.include += ["refs/heads/release"]'
+both="$(source_gap 'agent-pr: dev'), and its other settings differ too"
+su --check; check "other checks and another branch: check names both" grep -qF "$both" "$c/out"
+su; check "other checks and another branch: run names both" grep -Fxq "  $both" "$c/out"
+su; check_not "other checks and another branch: the next run names nothing" grep -qE 'differ|requires other' "$c/out"
 # A rule that the owner put on top is theirs, and so is a setting that setup doesn't write.
 while IFS='|' read -r what edit; do
   new_repo current; put_ruleset 1 'agent-pr: dev' "$dev_ok"; put_ruleset 2 'agent-pr: default branch' "$def_ok"
