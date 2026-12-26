@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Tests for the verifier's scripts: verify-rules, which decides each claim's result and words the report,
 # verify-read, which has the model write the claims and the probes, verify-judge, which has it doubt a
-# probe, and verify-run, which runs the probes. No model is called and no container starts here:
-# run-verify-container.sh tests those.
-# VERIFY_RULES, VERIFY_READ, VERIFY_JUDGE and VERIFY_RUN pick the scripts under test; the default is the
-# copy in this checkout.
+# probe, verify-run, which runs the probes, and review/verify-trial, which runs all of them on a merged PR.
+# No model is called and no container starts here: run-verify-container.sh has the tests with real
+# containers.
+# VERIFY_RULES, VERIFY_READ, VERIFY_JUDGE, VERIFY_RUN and VERIFY_TRIAL pick the scripts under test; the
+# default is the copy in this checkout.
 #
 # A side of a claim is written as the exit statuses of its runs, the first try first: "40 40" is two
 # runs, "40" is one, "-" is none, and T before a status marks a run that ran out of time.
@@ -1988,6 +1989,249 @@ is "it has the same message" "verify-run: the image can't be built" "$(tail -n 1
 is "and ends at its time limit" "" "$( (( SECONDS < 20 )) || echo "$SECONDS")"
 builds "an image that Docker doesn't have after the build" "2 1 " STUB_IMAGE=missing
 builds "a Docker that hangs after the build" "2 1 " STUB_IMAGE=hang VERIFY_RUN_SECONDS=1
+
+# === The trial: review/verify-trial, which runs the scripts above on a merged PR and posts nothing. The PR
+#     is the one of the verify-read tests, and docker and the two claude stubs are the ones used above. In
+#     front of gh, docker and the CLI stands a few lines of their own, made here.
+#     VERIFY_TRIAL picks the script under test; the default is the copy in this checkout.
+trial=${VERIFY_TRIAL:-$here/../verify-trial}
+troot=$tmp/trial
+tbin=$troot/bin
+mkdir -p "$tbin"
+# The two claude stubs behind one name. Each call's result gets a cost, so the sum tells the calls apart.
+cat > "$tbin/claude" <<'SH'
+#!/usr/bin/env bash
+set -o pipefail
+stub=claude cost=0.1
+case "$*" in *tests_claim*) stub=claude-judge cost=0.4 ;; *Read,Grep,Glob*) cost=0.2 ;; esac
+"$VCASES/$stub" "$@" | jq -c --unbuffered --argjson cost "$cost" 'if .type == "result" then .total_cost_usd = $cost else . end'
+SH
+# docker notes the GitHub tokens it got. A probe with the line "leak" also prints a credential's shape.
+cat > "$tbin/docker" <<'SH'
+#!/usr/bin/env bash
+echo "${GH_TOKEN-unset} ${GITHUB_TOKEN-unset}" >> "$STUB_DIR/docker.tokens"
+leak=
+for a in "$@"; do
+  case $a in type=bind,src=*,dst=/probe.sh,*) src=${a#type=bind,src=}; ! grep -qx leak "${src%%,dst=*}" || leak=1 ;; esac
+done
+rc=0; "$VCASES/bin/docker" "$@" || rc=$?
+[[ -z $leak ]] || printf 'ghp_%036d\n' 0
+exit "$rc"
+SH
+# gh notes its token too, and answers for PR 8 as for PR 7.
+cat > "$tbin/gh" <<'SH'
+#!/usr/bin/env bash
+echo "${GH_TOKEN-unset} ${GITHUB_TOKEN-unset}" >> "$STUB_DIR/gh.tokens"
+exec "$VCASES/bin/gh" "${@//pulls\/8/pulls/7}"
+SH
+chmod +x "$tbin/claude" "$tbin/docker" "$tbin/gh"
+
+tyes='{"answers": [{"claim": 2, "tests_claim": true, "reason": "It does."}, {"claim": 3, "tests_claim": true, "reason": "It does."}]}'
+# tprobes <line for the docker stub>...: an answer to the second call, with these lines in every probe.
+tprobes() {
+  jq -nc --arg p "$(printf '%s\n' "$@")" '{probes: [range(1; 4) | {claim: ., script: $p, why_not: null}]}' > "$c/probes.json"
+}
+# tcase: a new case. The claims are a new one, a kept one and an edge case. Each probe ends with 40 on both
+# versions, so the judge is asked about the last two and says yes.
+tcase() { vcase; mkdir "$c/tmp"; tprobes 'status 40'; echo "$tyes" > "$c/answer.json"; }
+# trun [NAME=value]...: runs the trial on PR 7 of the case. tpr is another number, tout another --out.
+trun() {
+  rc=0
+  env PATH="$tbin:$PATH" STUB_DIR="$c" STUB_REPO="$vrepo" VCASES="$vcases" TMPDIR="$c/tmp" VERIFY_CLAUDE= VERIFY_TOKEN_CHECK= \
+    CLAUDE_CODE_OAUTH_TOKEN= ANTHROPIC_API_KEY= GH_TOKEN=read-only-token GITHUB_TOKEN= "$@" \
+    "$trial" o/r "${tpr:-7}" --out "${tout:-$c/out}" > "$c/stdout" 2>"$c/err" || rc=$?
+}
+tfiles() { ls "$c/out/7" 2>/dev/null | tr '\n' ' '; }
+thead() { sed -n 3p "$c/out/7/report.md" 2>/dev/null | sed -E 's/ Ran commit .*//'; }
+tusage() { jq -c '[.cost, .unknown]' "$c/out/7/usage.json" 2>&1 || true; }
+tleft() { is "trial: $1: no temporary folder is left" "" "$(ls -A "$c/tmp")"; }
+all="claims-input.md judge.json logs plan.json record.json report.md results.json usage.json "
+good="**Verifier: 1 of 2 claims confirmed, 1 not checked. Edge cases: 1 held.**"
+
+# tcopy: a copy of the script and of what it runs, in $c/tree.
+tcopy() { mkdir -p "$c/tree/review" "$c/tree/.github"; cp "$trial" "$c/tree/review/verify-trial"; cp -R "$vdir" "$vgate" "$c/tree/.github/"; }
+# tspy <script>: the copy's script notes its first word and its tokens, then runs.
+tspy() {
+  mv "$c/tree/.github/verifier/$1" "$c/tree/.github/verifier/$1.real"
+  printf '#!/usr/bin/env bash\necho "%s $1 ${GH_TOKEN-unset} ${GITHUB_TOKEN-unset}" >> "$STUB_DIR/steps"\nexec "$0.real" "$@"\n' "$1" > "$c/tree/.github/verifier/$1"
+  chmod +x "$c/tree/.github/verifier/$1"
+}
+# --- A run that stops: each cause, with what is left in the folder.
+# tcause <name> <cause's words> <files>
+tcause() {
+  is "trial: $1: exit 0 with a report that says why" "0 1" "$rc $(grep -c "was not verified.\*\* $2" "$c/out/7/report.md" 2>/dev/null)"
+  is "trial: $1: its files" "$3" "$(tfiles)"
+  tleft "$1"
+}
+plan_words="The claims or the probes could not be written."
+run_words="The probes could not be run."
+text_words="The report held what looks like a credential"
+# --- Stopped from outside: at a model call, whose script has no trap of its own, and at the containers.
+# tstopped <name> <signal> <exit status> <command that succeeds when the run is halfway> [NAME=value]...
+tstopped() {
+  local name=$1 sig=$2 want=$3 halfway=$4 i=0 pid
+  shift 4
+  mkfifo "$c/held"; cat "$c/held" & reader=$!
+  set -m
+  env PATH="$tbin:$PATH" STUB_DIR="$c" STUB_REPO="$vrepo" VCASES="$vcases" TMPDIR="$c/tmp" VERIFY_CLAUDE= GH_TOKEN=t "$@" \
+    "$trial" o/r 7 --out "$c/out" > "$c/stdout" 2>"$c/err" 9>"$c/held" &
+  pid=$!
+  set +m
+  until eval "$halfway" 2>/dev/null || (( ++i > 300 )); do sleep 0.1; done
+  is "trial: stopped $name: it was halfway" yes "$(eval "$halfway" 2>/dev/null && echo yes || echo no)"
+  kill -s "$sig" "$pid" 2>/dev/null || true
+  rc=0; wait "$pid" 2>/dev/null || rc=$?
+  is "trial: stopped $name: its exit status" "$want" "$rc"
+  ended "trial: stopped $name"
+  tleft "stopped $name"
+}
+
+# The cases stand in groups, which run beside each other like those of verify-read above.
+ttest_whole() {
+  # --- A whole run.
+  tcase; trun
+  is "trial: a whole run" "0 " "$rc $(head -c 300 "$c/err")"
+  is "trial: its files" "$all" "$(tfiles)"
+  is "trial: its report" "$good" "$(thead)"
+  is "trial: the report is about the PR's head" "<!-- agent-verify $vnew $(sha "$c/out/7/plan.json") -->" "$(head -n 1 "$c/out/7/report.md")"
+  is "trial: usage adds up the three calls" "[0.7,0]" "$(tusage)"
+  is "trial: the minutes have one decimal" 1 "$(grep -cE '"minutes": [0-9]+\.[0-9],' "$c/out/7/usage.json")"
+  is "trial: a session's file for each call, in order" "1-claims.jsonl 2-probes.jsonl 3-judge.jsonl " "$(cd "$c/out/7/logs" && ls ./*.jsonl | sed 's|^\./||' | tr '\n' ' ')"
+  is "trial: a session's file is the CLI's stdout" 0.2 "$(jq -r 'select(.type == "result") | .total_cost_usd' "$c/out/7/logs/2-probes.jsonl")"
+  is "trial: no call to gh but a GET" "" "$(grep -v '^GET ' "$c/log" || true)"
+  is "trial: gh gets the token for the head and for prepare" "read-only-token unset" "$(sort -u "$c/gh.tokens")"
+  is "trial: docker gets no GitHub token" "unset unset" "$(sort -u "$c/docker.tokens")"
+  is "trial: no model call gets a GitHub token" "gh-token |github-token |" "$(grep -h '^g[a-z]*-token' "$c"/claude*.env | sort -u | tr '\n' '|')"
+  is "trial: the end shows the headline and where the files are" "1 1" "$(grep -cF "$good" "$c/stdout") $(grep -cF "$c/out/7" "$c/stdout")"
+  is "trial: a progress line for each step" "head prepare claims probes plan image run judge " "$(sed -nE 's/^PR 7: ([a-z]+), [0-9]+ s$/\1/p' "$c/stdout" | tr '\n' ' ')"
+  is "trial: nothing of a claim is printed" 0 "$(cat "$c/stdout" "$c/err" | grep -cE 'Claim (one|two|three)|It does' || true)"
+  tleft "a whole run"
+  cp "$c/out/7/results.json" "$troot/results.json"
+
+  # --- A credential in an output costs that output and no result.
+  tcase; tprobes 'status 40' leak; trun
+  is "trial: a credential in the outputs: the report" "0 $all$good" "$rc $(tfiles)$(thead)"
+  is "trial: a credential in the outputs: the results are those of a clean run" "$(cat "$troot/results.json")" "$(cat "$c/out/7/results.json")"
+  is "trial: a credential in the outputs: it is in neither file" "0 0" "$(grep -c ghp_ "$c/out/7/report.md" || true) $(grep -c ghp_ "$c/out/7/record.json" || true)"
+  is "trial: a credential in the outputs: each is replaced" "[12,\"This output held what looks like a credential, so it isn't shown.\"]" \
+    "$(jq -c '[(.runs | length), ([.runs[].output] | unique | if length == 1 then .[0] else . end)]' "$c/out/7/record.json" 2>&1)"
+}
+
+ttest_tokens() {
+  # A second try's cost counts, and a user without a token gives gh none.
+  tcase; trun STUB_CLAUDE=nostruct,ok GH_TOKEN=
+  is "trial: a second try's cost counts" "0 [0.8,0]" "$rc $(tusage)"
+  is "trial: with no token in the environment, gh gets none" "unset unset" "$(sort -u "$c/gh.tokens")"
+
+  # The GitHub token doesn't reach the steps that call a model or Docker, whatever they would do with it.
+  tcase; tcopy; tspy verify-read; tspy verify-run; tspy verify-judge
+  trial=$c/tree/review/verify-trial trun GH_TOKEN= GITHUB_TOKEN=read-only-token
+  is "trial: only prepare gets the token" "verify-read prepare read-only-token unset|verify-read claims unset unset|verify-read probes unset unset|verify-read plan unset unset|verify-run image unset unset|verify-run probes unset unset|verify-judge unset unset|" \
+    "$(sed -E 's|^(verify-judge) [^ ]+|\1|' "$c/steps" | tr '\n' '|')"
+}
+
+ttest_stops() {
+  tcase; vpr '.head.repo.full_name = "x/r"'; trun
+  tcause "prepare fails" "$plan_words" "logs report.md usage.json "
+  is "trial: prepare fails: no step follows" "head.err prepare.err " "$(ls "$c/out/7/logs" | tr '\n' ' ')"
+  is "trial: prepare fails: no model and no docker" "no" "$([[ -e $c/claude.calls || -e $c/calls ]] && echo yes || echo no)"
+  is "trial: a halfway stop costs nothing" "[0,0]" "$(tusage)"
+
+  tcase; mkfifo "$c/held"; cat "$c/held" & reader=$!
+  trun STUB_CLAUDE=hang VERIFY_CLAIMS_TIMEOUT=2 VERIFY_GRACE=1 9>"$c/held"
+  ended "trial: a call that ran out of time"
+  tcause "a call that ran out of time" "$plan_words" "claims-input.md logs plan.json report.md usage.json "
+  is "trial: a session without a cost counts as unknown" "[0,1]" "$(tusage)"
+
+  tcase; jq -nc --arg k "ghp_$(printf '%036d' 0)" '{claims: [{kind: "new", text: $k, expect: "E"}, {kind: "edge", text: "T", expect: "E"}]}' > "$c/claims.json"
+  trun
+  tcause "a plan that was refused" "$text_words" "claims-input.md logs plan.json report.md usage.json "
+}
+
+ttest_texts() {
+  # The user's own token in a claim or in the judge's reason: verify-read and verify-judge don't know it,
+  # so only the trial's own check finds it.
+  tcase; jq -nc '{claims: [{kind: "new", text: "It is plain-user-token.", expect: "E"}, {kind: "kept", text: "T", expect: "E"}, {kind: "edge", text: "T", expect: "E"}]}' > "$c/claims.json"
+  trun GH_TOKEN=plain-user-token
+  is "trial: a token in the plan" "0 1" "$rc $(grep -c "was not verified.\*\* $text_words" "$c/out/7/report.md")"
+  is "trial: a token in the plan is not in the report" 0 "$(grep -c plain-user-token "$c/out/7/report.md" || true)"
+  tcase; echo "${tyes/It does./It is plain-user-token.}" > "$c/answer.json"; trun GH_TOKEN=plain-user-token
+  is "trial: a token in the judge's answers" "0 1" "$rc $(grep -c "was not verified.\*\* $text_words" "$c/out/7/report.md")"
+
+  tcase; echo '{"claims": []}' > "$c/claims.json"; trun
+  tcause "a PR that claims nothing" "The PR's description claims nothing" "claims-input.md logs plan.json report.md usage.json "
+}
+
+ttest_runs() {
+  tcase; trun STUB_BUILD=fail
+  tcause "an image that can't be built" "$run_words" "claims-input.md logs plan.json report.md usage.json "
+  tcase; trun STUB_INFO=fail
+  tcause "probes that can't be run" "$run_words" "claims-input.md logs plan.json report.md usage.json "
+  tcase; tcopy; printf '#!/usr/bin/env bash\n[[ $1 != image ]] || echo sha256:%064d\n' 7 > "$c/tree/.github/verifier/verify-run"
+  trial=$c/tree/review/verify-trial trun
+  tcause "no record" "$run_words" "claims-input.md logs plan.json report.md usage.json "
+}
+
+ttest_judge() {
+  # --- The judge. A call that fails or gives nothing still ends in a full report.
+  unjudged="**Verifier: 0 of 2 claims confirmed, 2 not checked. Edge cases: 1 not checked.**"
+  tcase; trun STUB_JUDGE=exit1
+  is "trial: a judge that fails" "0 $all$unjudged" "$rc $(tfiles)$(thead)"
+  tcase; trun STUB_JUDGE=hang VERIFY_JUDGE_TIMEOUT=2 VERIFY_GRACE=1
+  is "trial: a judge that takes too long" "0 $unjudged [0.3,1]" "$rc $(thead) $(tusage)"
+  tcase; tcopy; printf '#!/usr/bin/env bash\nexit 2\n' > "$c/tree/.github/verifier/verify-judge"
+  trial=$c/tree/review/verify-trial trun
+  is "trial: a judge that leaves no file" "0 ${all/judge.json /}$unjudged" "$rc $(tfiles)$(thead)"
+}
+
+ttest_refused() {
+  # --- Refused: nothing is called, and nothing changes.
+  tcase; mkdir -p "$c/out/7"; echo keep > "$c/out/7/report.md"; trun
+  is "trial: a folder that is there already" "2 1 report.md keep no" \
+    "$rc $(grep -cF "$c/out/7" "$c/err") $(tfiles)$(cat "$c/out/7/report.md") $([[ -e $c/log ]] && echo yes || echo no)"
+  for args in 'o 7' 'o/r;x 7' 'o/r/x 7' 'o/r 0' 'o/r 7x' 'o/r 1000000000' 'o/r ../7'; do
+    tcase; read -r trepo tnum <<<"$args"; rc=0
+    env PATH="$tbin:$PATH" STUB_DIR="$c" VCASES="$vcases" "$trial" "$trepo" "$tnum" --out "$c/out" > "$c/stdout" 2>"$c/err" || rc=$?
+    is "trial: the arguments '$args' are refused before any call" "2 no no" "$rc $([[ -e $c/gh.tokens ]] && echo yes || echo no) $([[ -e $c/out ]] && echo yes || echo no)"
+  done
+  tcase; trun STUB_FAIL=repos/o/r/pulls/7
+  is "trial: a head that can't be read: no report and no folder" "2 no" "$rc $([[ -e $c/out/7 ]] && echo yes || echo no)"
+  tleft "a head that can't be read"
+  trun
+  is "trial: the same command runs afterwards" 0 "$rc"
+}
+
+ttest_twice() {
+  # --- Two at once, with one --out.
+  tcase; tfirst=$c; tcase; tsecond=$c
+  c=$tfirst; ( tout=$troot/both; trun; echo "$rc" > "$c/rc" ) &
+  c=$tsecond; ( tpr=8 tout=$troot/both; trun; echo "$rc" > "$c/rc" ) &
+  wait
+  is "trial: two at once both end" "0 0" "$(cat "$tfirst/rc" "$tsecond/rc" | tr '\n' ' ' | sed 's/ $//')"
+  for tnum in 7 8; do
+    is "trial: two at once: PR $tnum has its own files" "$tnum 3 [0.7,0]" \
+      "$(jq .pr "$troot/both/$tnum/results.json") $(ls "$troot/both/$tnum/logs"/*.jsonl | wc -l | tr -d ' ') $(jq -c '[.cost, .unknown]' "$troot/both/$tnum/usage.json")"
+  done
+}
+
+ttest_stopped() {
+  tcase; tstopped "with TERM at a model call" TERM 143 'grep -qx probes "$c/claude.calls"' STUB_CLAUDE=ok,hang
+  tcase; tprobes hang; tstopped "with INT at the containers" INT 130 '[[ $(ls "$c/up" | wc -l) -eq 4 ]]'
+  is "trial: stopped at the containers: none is left" "" "$(ls "$c/up")"
+}
+
+ttests="ttest_whole ttest_tokens ttest_stops ttest_texts ttest_runs ttest_judge ttest_refused ttest_twice ttest_stopped"
+for ttest in $ttests; do
+  # In a process group of its own, because INT stays ignored in any other background job.
+  set -m
+  ( trap - EXIT; set +m; n=0 fail=0; $ttest; echo "$n $fail" > "$tmp/$ttest.counts" ) > "$tmp/$ttest.out" 2>&1 &
+  set +m
+done
+wait
+for ttest in $ttests; do
+  cat "$tmp/$ttest.out"
+  if read -r tn tfail 2>/dev/null < "$tmp/$ttest.counts"; then n=$((n + tn)); fail=$((fail + tfail)); else bad "trial: $ttest stopped before its end"; fi
+done
 
 finished=1
 if (( fail )); then printf '%s of %s verify checks failed\n' "$fail" "$n"; exit 1; fi

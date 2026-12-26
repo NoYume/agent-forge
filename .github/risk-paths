@@ -1,6 +1,6 @@
 # Paths the risk gate holds for the owner's `approved` label, on top of the common list in
 # .github/agent-gate/gate.jq. One extended regex per line, matched against each changed path.
-# Everything here changes how agents behave in every session.
+# All but the last changes how agents behave in every session.
 ^global/
 ^review/
 ^scripts/
@@ -8,3 +8,5 @@
 ^skills/
 ^vendor/
 ^(AGENTS|CLAUDE|REVIEW)\.md$
+# The verifier's record, which decides how far its reports are trusted.
+^evals/verifier/
