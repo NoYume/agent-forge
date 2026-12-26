@@ -178,7 +178,8 @@ if has "${gh}repo${gap}(edit|delete|rename|archive)|${gh}(ruleset|rs)${gap}(crea
   deny "Repo settings and rulesets are the user's. Give the user the command instead."
 fi
 # Without the slash, an operator behind the name is taken for part of it. `<` is left to a <placeholder>.
-repo_url='repos/[^/[:space:]]+/[^/[:space:]]+(/?([[:space:]\"'"'"']|$)|/[;&|)>])'
+# The owner and the name can come from one variable or a substitution.
+repo_url='repos/(\$(\([^)]*\)|[^(/[:space:]]+)|[^/[:space:]]+/[^/[:space:]]+)(/?([[:space:]\"'"'"']|$)|/[;&|)>])'
 settings="Repo settings, rulesets and branch protection are the user's. Give the user the command instead."
 if has "${gh}api" && has "$write_method" && has "rulesets|/protection|$repo_url"; then deny "$settings"; fi   # curl: judge_curl, below
 
@@ -1264,7 +1265,7 @@ judge_curl() { # judge_curl <words>: the methods and paths of GitHub's settings;
           if [[ ${BASH_REMATCH[1]} == X ]]; then method=${BASH_REMATCH[2]:-${2:-}}; else body=1; fi
           [[ -n ${BASH_REMATCH[2]} ]] || shift
         fi ;;
-      *) known "$1"; [[ $filled =~ (github[^/]*|\$[^/]*|/api/v3)/((repos|repositories|orgs)/.*/(rulesets|branches/.*/protection)|repos/[^/]+/[^/?]+/?(\?|$)) ]] && path=1 ;;
+      *) known "$1"; [[ $filled =~ (github[^/]*|\$[^/]*|/api/v3)/((repos|repositories|orgs)/.*/(rulesets|branches/.*/protection)|repos/(\$[^/?]+|[^/]+/[^/?]+)/?(\?|$)) ]] && path=1 ;;
     esac
     (( $# )) && shift
   done
