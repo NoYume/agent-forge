@@ -1619,6 +1619,20 @@ check "a clone of dev, main has the older gate: check names main" grep -qF 'the 
 new_repo current; dev_commit "older rules" bash -c 'echo older >.github/agent-gate/gate.jq'; only_branch main dev
 su; want_rc "a clone of main, dev has the older gate: run" 1
 check "a clone of main, dev has the older gate: run names dev" grep -qF 'Gate files out of date on origin/dev' "$c/out"
+# When a lookup on GitHub fails, dev is fetched all the same, so the comparison goes by what dev holds now.
+for lookup in ' repos/NoYume/stub/branches/dev' 'risk-gate.yml?ref=dev --silent' 'risk-gate.yml?ref=main --silent'; do
+  new_repo current; seen=$(git -C "$w" rev-parse dev)
+  dev_commit "older rules" bash -c 'echo older >.github/agent-gate/gate.jq'; git -C "$w" update-ref refs/remotes/origin/dev "$seen"
+  STUB_FAIL=$lookup su --check; want_rc "dev moved, ${lookup# } unread: check" 1
+  check "dev moved, ${lookup# } unread: check compares dev as it is now" grep -qF 'gate files out of date' "$c/out"
+  git -C "$w" update-ref refs/remotes/origin/dev "$seen"
+  STUB_FAIL=$lookup su; want_rc "dev moved, ${lookup# } unread: run" 1
+  check "dev moved, ${lookup# } unread: run compares dev as it is now" grep -qF 'Gate files out of date on origin/dev' "$c/out"
+done
+new_repo none; git -C "$bare" update-ref -d refs/heads/dev; git -C "$w" update-ref -d refs/remotes/origin/dev
+su; want_rc "a first run, no dev on GitHub yet: run" 1
+check_not "a first run, no dev on GitHub yet: dev isn't asked for" grep -qF "Couldn't fetch origin" "$c/out"
+check "a first run, no dev on GitHub yet: git has nothing to complain about" test ! -s "$c/err"
 no_dev; : >"$c/log"; git -C "$bare" update-ref -d refs/heads/dev
 su --dry-run; want_rc "no dev: dry run" 0
 check "no dev: dry run shows the branch it would make" grep -qF 'would run: gh api repos/NoYume/stub/git/refs -f ref=refs/heads/dev' "$c/out"
