@@ -632,8 +632,10 @@ fi
 # any branch can read a repo-level secret. It goes only once both environments hold the token.
 if review_trusted && [[ $repo_token == 1 ]]; then
   todo+=("removal of the repo-level $SECRET secret")
-  if fix && env_has agent-model "$SECRET" && env_has agent-verdict "$SECRET"; then
-    run gh secret delete "$SECRET" -R "$repo" || waiting+=("Couldn't delete the repo-level $SECRET secret (see the error above). Run agent-repo-setup again.")
+  if fix; then
+    if env_has agent-model "$SECRET" && env_has agent-verdict "$SECRET"; then
+      run gh secret delete "$SECRET" -R "$repo" || waiting+=("Couldn't delete the repo-level $SECRET secret (see the error above). Run agent-repo-setup again.")
+    elif (( ! dry )); then waiting+=("The repo-level $SECRET secret stays until both environments list theirs. Run agent-repo-setup again."); fi
   fi
 fi
 # The app's client id is public, so it is a variable. The gate's job hands it to the token action.
