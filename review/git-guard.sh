@@ -192,9 +192,9 @@ words="([[:space:]]+$part+)*"
 var_end="([[:space:]\"';&|)>]|$)"
 # One more copy is searched, with continued lines joined and each $(...) made one word: the bare copy has no quoted
 # text with a blank, so a path such as "repos/$(cat repo)" is gone from it, and in the others a quoted `gh` starts a match
-# that its closing quote ends.
+# that its closing quote ends. It holds the text twice, the first time with a $(...) around another one left as it is.
 flat=$typed
-[[ $typed != *repos/* ]] || flat+=$'\n'$(joined "$cmd" | LC_ALL=C sed -E 's/\$\([^()]*\)/$_/g; s/\$\([^()]*\)/$_/g' | words)
+[[ $typed != *repos/* ]] || flat+=$'\n'$(joined "$cmd" | LC_ALL=C sed -E 's/\$\([^()]*\)/$_/g; p; s/\$\([^()]*\)/$_/g' | words)
 found=$(grep -Eo -- "${w}gh$words" <<<"$flat" | grep -E '[[:space:]]api([[:space:]]|$)' | grep -E -- "[[:space:]]$var_path$var_end" | grep -E -- "$writes")
 if [[ -n $found ]] && { ! LC_ALL=C awk 'length($0) > 2000 { exit 1 }' <<<"$found" ||
      grep -Eq -e "${w}gh$words$writes$part*${words}[[:space:]]+$var_path$var_end" -e "${w}gh${words}[[:space:]]+${var_path}[\"']?$words$writes" <<<"$found"; }; then

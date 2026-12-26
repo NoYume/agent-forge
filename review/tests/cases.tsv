@@ -2416,3 +2416,8 @@ allow	feature	git -c user.name="$(echo a)" commit -m "leave core.hooksPath alone
 deny	feature	git ${CI:+-c CORE.HOOKSPATH=/x} commit -m x
 deny	feature	git config ${CI:+CORE.HOOKSPATH} /x
 deny	feature	git ${CI:+-c coRe.hooKspath=/x} commit -m x
+# A write inside a substitution over several lines, with a path that a substitution names.
+deny	feature	O=$(gh api \{nl}  -X DELETE \{nl}  "repos/$(cat repo)")
+deny	feature	O=$(gh api \{nl}  "repos/$(cat repo)" \{nl}  -f has_wiki=false)
+allow	feature	O=$(gh api \{nl}  --jq .id \{nl}  "repos/$(cat repo)")
+allow	feature	O=$(gh api \{nl}  -X PATCH \{nl}  "repos/$(cat repo)/issues/comments/5" -f body=x)
