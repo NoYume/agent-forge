@@ -237,6 +237,9 @@ ask image inspect "$image" >/dev/null 2>&1 || die "Docker doesn't have the image
 # those that are older than all runs together can take are removed, with ten minutes more for a run that is
 # slow to end. A younger one can belong to a run that is under way. Only a line of the expected form counts,
 # and whatever goes wrong here, this run goes on.
+# Docker's clock says when a container was made, and this machine's says what time it is now. On a Mac these are
+# two clocks. If Docker's were a quarter of an hour behind, a container in use would look old and be removed. Its
+# run would end with 137, which is no verdict. That can cost a claim its result, but never give it one.
 if TZ=UTC ask ps --all --filter 'name=^agent-verify-[0-9a-f]{16}-' --format '{{.ID}} {{.CreatedAt}}' >"$tmp/there" 2>/dev/null; then
   perl -MTime::Local=timegm -ne '
     BEGIN { $limit = shift }
