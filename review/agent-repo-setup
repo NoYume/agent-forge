@@ -422,6 +422,9 @@ if [[ $admin != true ]]; then
   exit 0
 fi
 need_ruby
+# Every temporary file of this run goes into one folder. Without it the run stops here, before it changes a setting on GitHub.
+tmpdir=$(mktemp -d) || { say "agent-repo-setup can't make a temporary folder (see the error above), so it stops here. Fix that, then run it again."; exit 2; }
+trap 'rm -rf "$tmpdir"' EXIT
 fix() { [[ $mode == setup ]]; }  # true when this run may change things
 
 # Forks: PRs go to your fork by default, and Actions are on.
@@ -641,20 +644,18 @@ if ! on_branch "$def"; then
     say "Opening a PR into $def with the review and risk-gate workflows."
     if (( dry )); then say "  would run: worktree from origin/$def on $SETUP_BRANCH, copy templates, commit, push, gh pr create"
     else
-      setup_tmp=$(mktemp -d)
-      wt=$setup_tmp/agent-pr-setup
+      wt=$tmpdir/agent-pr-setup
       git fetch -q origin "$def" &&
       git worktree add -q -B "$SETUP_BRANCH" "$wt" "origin/$def" &&
       install_templates "$wt" &&
       git -C "$wt" add $(setup_files) &&
       git -C "$wt" commit -q -m "chore(ci): add agent pr review and risk gate workflows" &&
       git -C "$wt" push -q -u origin "$SETUP_BRANCH" --force-with-lease &&
-      { echo "Adds the Claude review and risk-gate workflows and the gate scripts for the Agent PR workflow. Once this is in $def, agent-repo-setup creates dev and the rulesets."; proof_sections; } >"$setup_tmp/pr-body.md" &&
+      { echo "Adds the Claude review and risk-gate workflows and the gate scripts for the Agent PR workflow. Once this is in $def, agent-repo-setup creates dev and the rulesets."; proof_sections; } >"$tmpdir/pr-body.md" &&
       open_pr=$(gh pr create -R "$repo" --base "$def" --head "$SETUP_BRANCH" \
         --title "chore(ci): add agent pr review and risk gate workflows" \
-        --body-file "$setup_tmp/pr-body.md")
+        --body-file "$tmpdir/pr-body.md")
       git worktree remove --force "$wt" >/dev/null 2>&1
-      rm -rf "$setup_tmp"
       waiting+=("Merge the setup PR into $def: ${open_pr:-see gh pr list}, then run agent-repo-setup again.")
     fi
   fi
@@ -691,7 +692,7 @@ if on_branch "$def" && on_branch dev; then
     if [[ $mode == check ]]; then todo+=("$1 on $def not read")
     else waiting+=("Couldn't read $1 on $def, so setup takes no CI check out of the rulesets. $2"); fi
   }
-  ci_dir=$(mktemp -d)
+  ci_dir=$tmpdir/ci; mkdir "$ci_dir"
   ci_files=$(gh api "repos/$repo/contents/.github/workflows?ref=$def" --jq '.[].name' 2>/dev/null) || ci_unread "the workflows" "Run agent-repo-setup again."
   while read -r f; do
     to=$(mktemp -d "$ci_dir/XXXXXX")/$f   # in a folder of its own: on a Mac CI.yml and ci.yml are one file
@@ -755,7 +756,6 @@ if on_branch "$def" && on_branch dev; then
       kind = every ? "required" : prs.uniq == [:none] ? "never" : "skipped"
       puts "#{kind}\t#{branch}\t#{name}#{" (#{found.map(&:first).uniq.join(", ")})" unless every}"
     end' "$ci_dir" "${ci_branches[@]}") || ci_unread "the workflows" "Ruby stopped on them, see the error above."
-  rm -rf "$ci_dir"
   while IFS=$'\t' read -r f why; do
     ci_unread "$f" "Fix the file, then run agent-repo-setup again. Ruby says: $why"
   done < <(sed -n $'s/^unread\t//p' <<<"$ci_report")

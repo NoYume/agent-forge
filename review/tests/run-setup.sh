@@ -1440,6 +1440,22 @@ git -C "$w" remote remove origin
 without_ruby; want_rc "no Ruby, no origin: setup" 2
 check "no Ruby, no origin: setup says how to go on" grep -q 'No origin remote' "$c/out"
 
+# --- With no room for temporary files, setup and --check stop before they change anything, and blame no one else for it.
+new_repo current; ci_wf; touch "$c/no_rulesets" "$c/no_mktemp"
+su; want_rc "no temp folder: setup" 2
+check "no temp folder: setup says what failed" grep -q "can't make a temporary folder" "$c/out"
+check "no temp folder: mktemp's own error is there" grep -q 'No space left on device' "$c/err"
+check_not "no temp folder: GitHub isn't blamed" grep -q 'GitHub refused' "$c/out"
+check_not "no temp folder: the workflows aren't blamed" grep -q "Couldn't read" "$c/out"
+check "no temp folder: setup changes nothing" test "$(writes)" -eq 0
+su --check; want_rc "no temp folder: check" 2
+check "no temp folder: check says what failed" grep -q "can't make a temporary folder" "$c/out"
+su --session; want_rc "no temp folder: session" 0
+check_not "no temp folder: session doesn't mention it" grep -q 'temporary folder' "$c/out"
+rm "$c/no_mktemp"
+su; want_rc "a temp folder: setup" 0
+check "a temp folder: none is left" test -z "$(ls -A "$c/tmp")"
+
 # --- The repo's own CI jobs. One that can't be read or whose check name isn't known is never dropped without a word.
 ci_file() { mkdir -p "$c/workflows"; cat >"$c/workflows/$1"; }   # ci_file <name>: a workflow on the default branch, from stdin
 base='review,risk-gate (dev),risk-gate verdict (dev)'
