@@ -75,7 +75,7 @@ Every repo I own or fork gets the same setup from `~/agent-forge/review/agent-re
 
 - **New project:** ask me for the GitHub repo name and public or private. Make the first commit on `main` (the one commit allowed there), then run `agent-repo-setup --create <public|private>`.
 - **Clone or fork:** run `agent-repo-setup` right after cloning or forking.
-- **Session start:** when the session-start note says a repo's setup is incomplete, run `agent-repo-setup` before opening a PR. When it reports the gate files out of date, run `agent-repo-setup --update` and give me the PR link before opening any other PR in that repo. When it says `main` still has the older gate files, run `git fetch origin` and `agent-repo-setup --check` first, because the note goes by the clone's last fetch. If the check says so too, tell me: GitHub runs the gate from `main`, so an update takes effect once I merge `dev` into `main`.
+- **Session start:** when the session-start note says a repo's setup is incomplete, run `agent-repo-setup` before opening a PR. When it reports the gate files out of date, run `agent-repo-setup --update` and give me the PR link before opening any other PR in that repo. When it says `main` still has the older gate files, run `git fetch origin` and `agent-repo-setup --check` first, because the note goes by the clone's last fetch. If the check still names the gate update on `main`, or if it can't run, tell me: GitHub runs the gate from `main`, so an update takes effect once I merge `dev` into `main`.
 
 ## Branch names
 

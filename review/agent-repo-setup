@@ -161,7 +161,7 @@ if [[ $mode == session ]]; then
   gate_diff "$gate_ref"
   case $? in
     0) if not_released "${def:-main}"; then   # as far as this clone knows: the merge may be on GitHub and not fetched
-         say "Agent PR setup: GitHub runs this repo's gate from ${def:-main}, and at this clone's last fetch ${def:-main} still has the older gate files. They decide until the user merges dev into ${def:-main}, which may have happened since. Run git fetch origin, then ~/agent-forge/review/agent-repo-setup --check, and tell the user only if it still names the gate update on ${def:-main}."
+         say "Agent PR setup: GitHub runs this repo's gate from ${def:-main}, and at this clone's last fetch ${def:-main} still has the older gate files. They decide until the user merges dev into ${def:-main}, which may have happened since. Run git fetch origin, then ~/agent-forge/review/agent-repo-setup --check, and tell the user if it still names the gate update on ${def:-main} or if the check can't run."
        fi ;;
     1) say "Agent PR setup: gate files out of date in this repo. Before opening a PR, run $UPDATE_CMD" ;;
     3) # can't compare: say so when the branch has a gate, stay quiet when it has none
