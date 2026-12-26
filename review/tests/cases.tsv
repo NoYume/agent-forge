@@ -2090,3 +2090,6 @@ deny	feature	git fetch; FLAGS="$FLAGS -c core.hooksPath=/dev/null"; git $FLAGS c
 deny	feature	O="$O -c core.hookspath=/x"; git $O merge feature/y
 allow	feature	git add -A; M="$M -c core.hooksPath=/x"; git commit -m "$M"
 allow	feature	O="$O -c user.name=x"; git $O commit -m x
+deny	feature	git add -A; D=$(mktemp -d); G="-c core.hooksPath=$D"; git $G commit -m x
+deny	feature	git fetch; O="-c core.hooksPath=/dev/null --depth $N"; git clone $O u d
+allow	feature	git add -A; M="-c core.hooksPath=$D"; git commit -m "$M"
