@@ -136,6 +136,13 @@ gate_diff() {
   fi
   [[ -z $gate_changes ]]
 }
+# fetch_branches <branch>...: brings origin/<branch> up to date, also in a clone that doesn't track it. A plain
+# `git fetch origin <branch>` leaves origin/<branch> as it was there.
+fetch_branches() {
+  local b refs=()
+  for b; do refs+=("+refs/heads/$b:refs/remotes/origin/$b"); done
+  git fetch -q origin "${refs[@]}"
+}
 # not_released <default branch>: true when dev's gate files match the templates and the default
 # branch's don't. GitHub runs pull_request_target workflows from the default branch whatever branch
 # the PR targets, so an update merged into dev decides nothing until dev is merged into the default
@@ -204,7 +211,7 @@ if [[ $mode == update ]]; then
   step_failed() { say "agent-repo-setup --update: $1 failed." >&2; [[ -z ${2:-} ]] || say "$2" >&2; exit 1; }
   [[ $url =~ github\.com[:/]$OWNER/ ]] || { say "--update works on $OWNER's repos only, and this one isn't."; exit 1; }
   repo=${url#*github.com[:/]}; repo=${repo%.git}
-  git fetch -q origin dev 2>/dev/null || { say "Can't fetch origin/dev. If $repo has no dev branch yet, run ~/agent-forge/review/agent-repo-setup first."; exit 1; }
+  fetch_branches dev 2>/dev/null || { say "Can't fetch origin/dev. If $repo has no dev branch yet, run ~/agent-forge/review/agent-repo-setup first."; exit 1; }
   gate_diff origin/dev
   case $? in
     0) say "The gate files in $repo are up to date with the templates."; exit 0 ;;
@@ -680,7 +687,7 @@ if (( def_gate == 1 )); then
     else
       setup_sha=${setup_sha%%[[:space:]]*}
       wt=$tmpdir/agent-pr-setup
-      git fetch -q origin "$def" &&
+      fetch_branches "$def" &&
       git worktree add -q -B "$SETUP_BRANCH" "$wt" "origin/$def" &&
       install_templates "$wt" &&
       git -C "$wt" add $(setup_files) &&
@@ -969,12 +976,12 @@ fi
 # Gate files against the templates, on origin/dev (or the default branch). Setup doesn't open
 # the update PR; it says to run --update and counts as not finished. It fetches those two branches and no other: a clone of
 # one branch gets both, and a branch of someone else's that git can't store changes nothing here.
-refs=("+refs/heads/$def:refs/remotes/origin/$def")
+branches=("$def")
 if [[ $def != dev ]]; then   # git refuses to fetch a branch that isn't there, and for one of those ls-remote ends with 2
   git ls-remote --exit-code origin refs/heads/dev >/dev/null 2>&1
-  (( $? == 2 )) || refs+=("+refs/heads/dev:refs/remotes/origin/dev")
+  (( $? == 2 )) || branches+=(dev)
 fi
-if ! git fetch -q origin "${refs[@]}"; then
+if ! fetch_branches "${branches[@]}"; then
   if [[ $mode == check ]]; then todo+=("origin not fetched, so the gate files were compared with the last fetch")
   else waiting+=("Couldn't fetch origin (see the error above), so the gate files were compared with the last fetch. Run agent-repo-setup again."); fi
 fi

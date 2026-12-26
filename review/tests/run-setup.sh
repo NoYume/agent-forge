@@ -1641,6 +1641,19 @@ check "a clone of dev, main has the older gate: check names main" grep -qF 'the 
 new_repo current; dev_commit "older rules" bash -c 'echo older >.github/agent-gate/gate.jq'; only_branch main dev
 su; want_rc "a clone of main, dev has the older gate: run" 1
 check "a clone of main, dev has the older gate: run names dev" grep -qF 'Gate files out of date on origin/dev' "$c/out"
+# --update and the setup PR read the branch as it is on GitHub too, in a clone that doesn't track it.
+for seen in old no; do
+  new_repo old; at=$(git -C "$w" rev-parse dev); dev_commit "the update PR" cp -R "$tpl/." .; only_branch main dev
+  [[ $seen == no ]] || git -C "$w" update-ref refs/remotes/origin/dev "$at"
+  su --update; want_rc "a clone of main with $seen origin/dev, the update is merged: update" 0
+  check "a clone of main with $seen origin/dev, the update is merged: update says so" grep -qF 'up to date with the templates' "$c/out"
+  check_not "a clone of main with $seen origin/dev, the update is merged: no branch pushed" branch_exists
+  new_repo none; at=$(git -C "$w" rev-parse main); only_branch dev main
+  git -C "$bare" update-ref refs/heads/main "$(git -C "$bare" commit-tree -p main -m next 'main^{tree}')"
+  [[ $seen == no ]] || git -C "$w" update-ref refs/remotes/origin/main "$at"
+  su; check "a clone of dev with $seen origin/main: the run opens the setup PR" grep -qF 'Merge the setup PR into main: https://github.com/NoYume/stub/pull/1' "$c/out"
+  check "a clone of dev with $seen origin/main: the setup PR starts at main" git -C "$bare" merge-base --is-ancestor main "$sbranch"
+done
 # When a lookup on GitHub fails, dev is fetched all the same, so the comparison goes by what dev holds now.
 for lookup in ' repos/NoYume/stub/branches/dev' 'risk-gate.yml?ref=dev --silent' 'risk-gate.yml?ref=main --silent'; do
   new_repo current; seen=$(git -C "$w" rev-parse dev)
