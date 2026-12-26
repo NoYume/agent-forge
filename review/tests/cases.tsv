@@ -1922,3 +1922,14 @@ deny	feature	git merge -m "say \"x\" now" --no-verify feature/y
 allow	feature	gh api repos/o/r/rulesets -q ".a|\"b\"" | awk -F= x
 allow	feature	gh secret set K --body "say \"--env prod\""
 allow	feature	git commit -m "say \"git commit --no-verify\" never"
+# A method flag can stand with other short flags (`-iXPUT`).
+deny	feature	gh api -iXPUT repos/o/r/rulesets/1
+deny	feature	gh api -iX delete repos/o/r/branches/main/protection
+deny	feature	curl -sXPOST https://api.github.com/graphql -d AGENT_AUTOMERGE
+deny	feature	gh api -iXDELETE repos/o/r/issues/5/labels/needs-review
+deny	feature	gh api -iXPUT repos/o/r/issues/5/labels -f labels=x
+deny	feature	gh api -iXPATCH repos/o/r/issues/5 -f labels=x
+deny	feature	gh api -iXPUT repos/o/r/environments/agent-review
+allow	feature	gh api -iXGET repos/o/r/rulesets
+allow	feature	gh api -i repos/o/r/issues/5/labels
+allow	feature	gh api repos/o/r/rulesets | grep -Ex delete

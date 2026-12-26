@@ -127,7 +127,7 @@ flag="(--$name+=$part*|-[^-[:space:];&|\"']$part+|(--$name+|-[^-=[:space:];&|\"'
 gap="[[:space:]]+(${flag}[[:space:]]+)*"
 gh="${w}gh$gap"                                          # `gh`, up to its first word
 # gh takes a method in any case, and --request is curl's name for the flag.
-write_method='(-X|--method|--request)[[:space:]="'\'']*([Pp][Oo][Ss][Tt]|[Pp][Uu][Tt]|[Pp][Aa][Tt][Cc][Hh]|[Dd][Ee][Ll][Ee][Tt][Ee])|(^|[[:space:]])((-f|-F)([[:space:]]|=[^[:space:]])|(--field|--raw-field|--input)[[:space:]=])'
+write_method='(-[[:alpha:]]*X|--method|--request)[[:space:]="'\'']*([Pp][Oo][Ss][Tt]|[Pp][Uu][Tt]|[Pp][Aa][Tt][Cc][Hh]|[Dd][Ee][Ll][Ee][Tt][Ee])|(^|[[:space:]])((-f|-F)([[:space:]]|=[^[:space:]])|(--field|--raw-field|--input)[[:space:]=])'
 # gh api takes the value of -f and -F joined to the flag too (`-fname=x`). The flag is its own only up to the next
 # operator outside quotes, so `awk -F=` behind a pipe is none of it.
 write_method+="|${gh}api([[:space:]]+$part+)*[[:space:]]+-i*[fF][^[:space:]]"
@@ -153,7 +153,7 @@ if has "$label_cmd"; then
     deny "The 'approved' label is the user's sign-off on a flagged PR. Leave it for the user."
   fi
   # DELETE counts as an HTTP method or in `gh label delete`, not as a word inside a --jq filter.
-  if has 'needs-review' && has "--remove-label|(-X|--method|--request)[[:space:]=]*[Dd][Ee][Ll][Ee][Tt][Ee]|${gh}label${gap}(delete|edit)|removeLabels|clearLabels"; then
+  if has 'needs-review' && has "--remove-label|(-[[:alpha:]]*X|--method|--request)[[:space:]=]*[Dd][Ee][Ll][Ee][Tt][Ee]|${gh}label${gap}(delete|edit)|removeLabels|clearLabels"; then
     deny "Only the user clears 'needs-review'. Leave the label on and tell the user the PR is waiting for them."
   fi
   # The GraphQL mutation takes a label's id, so the command can't be checked for which label it is.
@@ -162,8 +162,8 @@ if has "$label_cmd"; then
   fi
   # The method matches in any case. PATCH on an issue with a labels field replaces every label too.
   if has "${gh}api|${w}curl[[:space:]]" && has 'labels' \
-    && { grep -Eqi -- '(-X|--method|--request)[[:space:]=]*(PUT|DELETE)|removeLabels|clearLabels' <<<"$typed" \
-         || { grep -Eqi -- '(-X|--method|--request)[[:space:]=]*PATCH' <<<"$typed" && has 'issues/[0-9]+'; }; }; then
+    && { grep -Eqi -- '(-[[:alpha:]]*X|--method|--request)[[:space:]=]*(PUT|DELETE)|removeLabels|clearLabels' <<<"$typed" \
+         || { grep -Eqi -- '(-[[:alpha:]]*X|--method|--request)[[:space:]=]*PATCH' <<<"$typed" && has 'issues/[0-9]+'; }; }; then
     deny "Replacing or deleting PR labels through the API could drop 'needs-review'. Add labels with 'gh pr edit <n> --add-label <name>'."
   fi
 fi
