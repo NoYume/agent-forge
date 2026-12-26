@@ -182,22 +182,28 @@ fi
 repo_url='repos/[^/[:space:]]+/[^/[:space:]]+(/?([[:space:]\"'"'"']|$)|/[;&|)>])'
 settings="Repo settings, rulesets and branch protection are the user's. Give the user the command instead."
 if has "${gh}api" && has "$write_method" && has "rulesets|/protection|$repo_url"; then deny "$settings"; fi   # curl: judge_curl, below
-# The owner and the name can come from one variable or a substitution (`repos/$REPO`). A script that reads such a path
-# often writes elsewhere, so here the flag that writes has to stand in the same command of gh, before the path or behind it.
-# Only a host and slashes may stand in front of `repos/`: `-F id="$(gh api "repos/$REPO" --jq .node_id)"` reads a repo
-# for a field.
-var_path="[\"']?([^[:space:];&|\"'=]*/)?repos/(\\\$\([^)]*\)|\\\$[^(/[:space:]\"';&|)>]+)/?"   # the path, with the quote before it
+# The owner, the name or both can come from a variable or a substitution (`repos/$REPO`, `repos/"$(cat repo)"`). A script
+# that reads such a path often writes elsewhere, so here the flag that writes has to stand in the same command of gh,
+# before the path or behind it. Only a host and slashes may stand in front of `repos/`: `-F
+# id="$(gh api "repos/$REPO" --jq .node_id)"` reads a repo for a field.
+seg="(\\\$\([^()]*\)|\\\$[^(/[:space:]\"';&|)>]+)"   # a part of the path that only a run would tell
+name="[^/\$[:space:]\"';&|)>]+"
+var_path="[\"']?([^[:space:];&|\"'=]*/)?repos/($seg(/($seg|$name))?|$name/$seg)/?"   # the path, with the quote before it
 writes="[[:space:]]+((-[[:alpha:]]*X|--method|--request)[[:space:]=\"']*([Pp][Oo][Ss][Tt]|[Pp][Uu][Tt]|[Pp][Aa][Tt][Cc][Hh]|[Dd][Ee][Ll][Ee][Tt][Ee])[\"']?|-i*[fF]|(--field|--raw-field|--input)[[:space:]=]+)"
 words="([[:space:]]+$part+)*"
 # The gh commands that hold such a path and a flag that writes are cut out first: the patterns for where the two stand
 # take Linux most of a minute on one text of 100 KB. A command longer than 2000 characters counts without them.
-var_end="([[:space:]\"';&|)>]|$)"
-# One more copy is searched, with continued lines joined and each $(...) made one word: the bare copy has no quoted
-# text with a blank, so a path such as "repos/$(cat repo)" is gone from it, and in the others a quoted `gh` starts a match
-# that its closing quote ends. It holds the text twice, the first time with a $(...) around another one left as it is.
+var_end="([[:space:];&|)>]|[\"']([^/]|$)|$)"   # behind a quote, a slash goes on to a path below the repo
+# One more copy is searched, with continued lines joined, each $(...) and backticks made one word, and no quotes around a
+# path: the bare copy has no quoted text with a blank, so a path such as "repos/$(cat repo)" is gone from it, and in the
+# others a quoted `gh` starts a match that its closing quote ends. It holds the text twice, the first time with a $(...)
+# around another one left as it is. A list behind the repo gets a part in front, so that it is not taken for a name.
+lists='issues|pulls|releases|labels|comments|hooks|keys|dispatches|merges|forks|milestones|deployments|actions|git|contents'
 flat=$typed
-[[ $typed != *repos/* ]] || flat+=$'\n'$(joined "$cmd" | LC_ALL=C sed -E 's/\$\([^()]*\)/$_/g; p; s/\$\([^()]*\)/$_/g' | words)
+[[ $typed != *repos/* ]] || flat+=$'\n'$(joined "$cmd" | LC_ALL=C sed -E 's/`[^`]*`/$_/g; s/\$\([^()]*\)/$_/g; p; s/\$\([^()]*\)/$_/g' | words |
+  LC_ALL=C sed -E "/repos\//{ s/\"([^\"[:space:]]*)\"/\1/g; s#(repos/[^/[:space:]]+)/($lists)([[:space:];&|)>]|\$)#\1/_/\2\3#g; }")
 found=$(grep -Eo -- "${w}gh$words" <<<"$flat" | grep -E '[[:space:]]api([[:space:]]|$)' | grep -E -- "[[:space:]]$var_path$var_end" | grep -E -- "$writes")
+[[ -z $found ]] || found=$(LC_ALL=C awk '/[[:space:]](-X|--method)[[:space:]=]*["\047]?[Gg][Ee][Tt]["\047]?([[:space:]]|$)/ && !/(-X|--method)[[:space:]=]*["\047]?([Pp][OoUuAa]|[Dd][Ee])/ { next } 1' <<<"$found")
 if [[ -n $found ]] && { ! LC_ALL=C awk 'length($0) > 2000 { exit 1 }' <<<"$found" ||
      grep -Eq -e "${w}gh$words$writes$part*${words}[[:space:]]+$var_path$var_end" -e "${w}gh${words}[[:space:]]+${var_path}[\"']?$words$writes" <<<"$found"; }; then
   deny "$settings"
@@ -1354,7 +1360,7 @@ judge_push() { # judge_push <words>
 }
 
 judge_curl() { # judge_curl <words>: the methods and paths of GitHub's settings; curl reaches other services too
-  local method='' body=0 path=0
+  local method='' body=0 path=0 short repo_path='(github[^/]*|\$[^/]*|/api/v3)/((repos|repositories|orgs)/.*/(rulesets|branches/.*/protection)|repos/(\$[^/?]+|[^/]+/[^/?]+)/?(\?|$))'
   while (( $# )); do
     case $1 in
       --request) method=${2:-}; shift ;;
@@ -1368,7 +1374,11 @@ judge_curl() { # judge_curl <words>: the methods and paths of GitHub's settings;
           if [[ ${BASH_REMATCH[1]} == X ]]; then method=${BASH_REMATCH[2]:-${2:-}}; else body=1; fi
           [[ -n ${BASH_REMATCH[2]} ]] || shift
         fi ;;
-      *) known "$1"; [[ $filled =~ (github[^/]*|\$[^/]*|/api/v3)/((repos|repositories|orgs)/.*/(rulesets|branches/.*/protection)|repos/(\$[^/?]+|[^/]+/[^/?]+)/?(\?|$)) ]] && path=1 ;;
+      *)
+        # Also with each substitution made one word: a path in it, as in `$(basename "$PWD")`, is no part of this one.
+        short=$1
+        while [[ $short =~ \$\([^()]*\)|\`[^\`]*\` ]]; do short=${short/"${BASH_REMATCH[0]}"/\$_}; done
+        known "$1"; [[ ! $filled =~ $repo_path && ! $short =~ $repo_path ]] || path=1 ;;
     esac
     (( $# )) && shift
   done

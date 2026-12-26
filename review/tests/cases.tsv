@@ -2514,3 +2514,29 @@ deny	feature	git $(case x in x) printf %s "-c CORE.HOOKSPATH=/x";; esac) push or
 deny	feature	git $(case /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f in *f) echo -c core.hooksPath=/x;; esac) commit -m x
 allow	feature	git $(case x in x) echo -c user.name=a;; esac) commit -m x
 allow	feature	git $(case x in x) echo -C .;; esac) commit -m "leave core.hooksPath alone"
+# The owner, the name or both from a variable or a substitution, however the path is quoted.
+deny	feature	gh api -X PATCH repos/"$REPO" -F allow_auto_merge=true
+deny	feature	gh api -X PATCH "repos/"$REPO -F allow_auto_merge=true
+deny	feature	gh api -X PATCH 'repos/'"$REPO" -F allow_auto_merge=true
+deny	feature	gh api -X DELETE "repos/`cat repo`"
+deny	feature	gh api -X DELETE repos/`cat repo`
+deny	feature	gh api -X PATCH repos/"$(cat repo)" -F allow_auto_merge=true
+deny	feature	gh api -X PATCH "repos/$OWNER/$(basename "$PWD")" -f visibility=public
+deny	feature	gh api -X PATCH "repos/$(cat owner)/$(cat name)" -f visibility=public
+deny	feature	gh api "repos/$(cat owner)/r" -F allow_auto_merge=true
+deny	feature	gh api -X PATCH repos/"$OWNER"/"$NAME" -f visibility=public
+deny	feature	gh api --method=DELETE repos/o/"$(cat name)"
+deny	feature	curl -X PATCH "https://api.github.com/repos/$OWNER/$(basename "$PWD")" -d @body.json
+deny	feature	curl -X DELETE https://api.github.com/repos/`cat repo`
+deny	feature	curl -X PATCH "https://api.github.com/repos/`cat repo`" -d @body.json
+allow	feature	gh api -X POST "repos/$REPO"/issues/5/comments -f body=x
+allow	feature	gh api -X POST "repos/`cat repo`/issues/5/comments" -f body=x
+allow	feature	gh api -X GET repos/$REPO -f per_page=1
+allow	feature	gh api -X GET repos/"$REPO" -f per_page=1
+allow	feature	gh api repos/"$REPO" --jq .id
+allow	feature	gh api repos/"$(cat repo)" --jq .id; gh api -X POST repos/o/r/issues/5/comments -f body=x
+allow	feature	curl -d x "https://api.github.com/repos/$OWNER/$(basename "$PWD")/issues/5/comments"
+allow	feature	curl -fsSL "https://api.github.com/repos/$OWNER/$(basename "$PWD")"
+# A substitution in a substitution, on a path below the repo.
+allow	feature	gh api -X POST "repos/$(cat "$(echo repo)")/issues/5/comments" -f body=x
+deny	feature	gh api -X DELETE "repos/$(cat "$(echo repo)")"
