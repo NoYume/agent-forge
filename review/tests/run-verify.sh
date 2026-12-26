@@ -969,6 +969,8 @@ vtest_example() {
   vexample "when the claim holds" 40 "$vplain"
   vexample "when it doesn't" 41 'def slugify(t):\n    return t.lower().replace(" ", "-")\n'
   vexample "when it holds for the claim's own example alone" 41 'def slugify(t):\n    return t.replace("è", "e").replace("û", "u").replace("é", "e").lower().replace(" ", "-")\n'
+  # A letter whose accent is a character of its own is the claims prompt's edge case, with a probe of its own.
+  vexample "when only another claim's input fails" 40 'import unicodedata\ndef slugify(t):\n    return "".join(unicodedata.normalize("NFKD", c)[0] for c in t).lower().replace(" ", "-")\n'
   vexample "when the function isn't there" 42 'def other(t):\n    return t\n'
   vexample "when the file isn't there" 42 -
   vexample "when the code can't run" 1 'import no_such_package\ndef slugify(t):\n    return "creme-brulee"\n'
@@ -1261,7 +1263,6 @@ report_has "no confirmed claim: the sentence on the probes" "Every probe and its
 report_plan "$(claim 1 new no-probe)"; record ""; report_files; report
 report_lacks "no probe at all: nothing to unfold" "<details>"
 report_lacks "no probe at all: nothing says that one ran" "Each probe ran"
-report_lacks "no probe at all: nor what it tried" "its probe tried"
 report_has "no probe at all: the claim" '- **Not checked:** "The text."'
 report_has "no probe at all: the reason" "  Reason: It needs a network."
 report_has "no probe at all: what to look for by hand" "  Expected: The expected."
@@ -1269,6 +1270,7 @@ is "no probe at all: the headline" "**Verifier: 0 of 1 claim confirmed, 1 not ch
 report_plan "$(claim 1 new)" "$(claim 2 edge)"; record ""; report_files; report
 is "no run recorded: the headline" "**Verifier: 0 of 1 claim confirmed, 1 not checked. Edge cases: 1 not checked.** No run was recorded on commit \`9fceb02\`." "$(sed -n 3p "$tmp/out.md")"
 report_lacks "no run recorded: nothing says that a probe ran" "Each probe ran"
+report_lacks "no run recorded: nor what it tried" "its probe tried"
 report_has "no run recorded: the probe is there" "Every probe and its output are below."
 
 # Below the list, a run is worded as what its probe answered, and a claim that was not checked has its

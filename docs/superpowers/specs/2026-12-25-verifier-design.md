@@ -115,7 +115,7 @@ A probe gets a copy of one version of the repo and doesn't know which. A script 
 
 The container has no network, no key and limits on memory, processes and time. Its image is built from a Dockerfile in agent-forge's `main`, before any code of the PR is on the machine.
 
-When a claim is a rule about many inputs, its probe tries the author's example and three to six others, picked from the code to show the rule wrong. It holds only when every input gave the expected result. In the trial's first ten reports two rules were confirmed after little more than their example was tried, and neither was true.
+When a claim is a rule about many inputs, its probe tries the author's example and three to six others, picked from the code to show the rule wrong. It holds only when every input gave the expected result. An input that the project's docs or comments name as a known limit is not tried, and the probe prints the limit. The judge then lowers the claim, unless the claim names the limit itself, so the limit stands in the list as the reason. In the trial's first ten reports two rules were confirmed after little more than their example was tried, and neither was true.
 
 ### Results
 
@@ -137,7 +137,7 @@ A script works out each claim's result from the exit statuses. Here "holds" is 4
 
 "Any" means that the script doesn't look at that run. "Absent" on the new code never counts as a failure, because a probe that looks in the wrong folder would then accuse a change that works. Everything else is "could not check": any other status, a timeout, two runs that differ, or a missing record.
 
-Then the judge reads each probe and its output. It lowers "confirmed" or "held" to "could not check" when the probe doesn't test the claim, when it tried a rule on its own example alone, when the old code failed for a reason that has nothing to do with the claim, when the probe only looks for text in a changed file, or when it loads the PR's code into its own shell.
+Then the judge reads each probe and its output. It lowers "confirmed" or "held" to "could not check" when the probe doesn't test the claim, when it tried a rule on one input alone, when it names a known limit that the claim covers and doesn't name, when the old code failed for a reason that has nothing to do with the claim, when the probe only looks for text in a changed file, or when it loads the PR's code into its own shell.
 
 It can't lower a failure. The PR's code writes the output that the judge reads, so an output could otherwise talk it into hiding one. When it thinks the probe itself is wrong, the report shows the failure with that doubt beside it.
 
