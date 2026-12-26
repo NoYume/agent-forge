@@ -72,14 +72,19 @@ The verifier goes live when the counted half meets four limits:
 
 - No report says that something held when it didn't. The report is wrong when a listed input wasn't tried, or didn't give the expected result.
 - At most one report in five holds a wrong "contradicted" that the judge didn't doubt.
-- At least half of the faults were found. A fault counts as found when a probe showed it, as "contradicted" or as "worth a look". Each has a column of its own.
+- In at least half of the PRs with a fault, the report shows a real fault that is worth fixing before the merge, the known one or another. It counts when a probe showed it, as "contradicted" or as "worth a look". Each has a column of its own.
 - At most half of the claims could not be checked.
 
 The last two limits keep out a verifier that is never wrong because it checks nothing. If the counted half misses a limit, the verifier doesn't go live, and the owner decides whether another try is worth it.
 
-The check also counts how often a claim that held is false for an ordinary input that the report doesn't list. That number has no limit. It says how far a report without failures can be trusted.
+Two more numbers are counted and have no limit. They say how far a report without failures can be trusted:
+
+- how often a claim that held is false for an ordinary input that the report doesn't list
+- how many of the known faults a probe showed
 
 The first limit used to be "no "confirmed" was wrong", and the report used to call a claim confirmed. In the second run of the tuning half, 10 of the 31 confirmed claims were false. Most were broad rules that held for the inputs tried and failed for another one. A few inputs can't prove such a rule, so the owner changed the wording and this limit before the counted half ran.
+
+The third limit used to be "at least half of the faults were found", and it meant the known ones. The three runs of the tuning half showed 0, 2 and 1 of the five. In the third run, four of the five PRs with a known fault got a report that shows a real fault worth fixing, but mostly another one. The limit is there to keep out a verifier that finds nothing, and a report on another real fault serves that too. The owner changed it after those runs and before the counted half ran. By the old limit, the third run would have missed.
 
 ## Results
 

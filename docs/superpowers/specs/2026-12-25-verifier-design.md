@@ -213,10 +213,10 @@ I would go live when the counted half meets four limits:
 
 - no report says that something held when it didn't;
 - at most one report in five holds a wrong "contradicted" that the judge didn't doubt;
-- at least half of the faults were found;
+- in at least half of the PRs with a fault, the report shows a real fault that is worth fixing before the merge, the known one or another;
 - at most half of the claims could not be checked.
 
-The first limit is about the inputs that a report lists. The check also counts how often a claim that held turns out false for an ordinary input which the probe didn't try. That number has no limit. It says how far a report without failures can be trusted.
+The first limit is about the inputs that a report lists. The check also counts how often a claim that held turns out false for an ordinary input which the probe didn't try, and how many of the known faults a probe showed. Those two numbers have no limit. They say how far a report without failures can be trusted.
 
 The last two limits keep out a verifier that is never wrong because it checks nothing. If it misses one after tuning, it doesn't go live. I bring him the numbers, and he decides whether another try is worth it.
 
