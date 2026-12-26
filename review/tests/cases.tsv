@@ -2880,3 +2880,26 @@ allow	feature	gh pr comment 5 --body "The rule refuses addReaction and removeRea
 allow	feature	rg -n 'addReaction|removeReaction' review/git-guard.sh; gh api graphql -f query='{viewer{login}}'
 deny	feature	gh api graphql -f query='mutation($s:ID!){addReaction(input:{subjectId:$s,content:THUMBS_UP}){clientMutationId}}' -f s=x
 deny	feature	gh api graphql -f query='mutation { removeReaction(input: {subjectId: "x", content: THUMBS_DOWN}) { clientMutationId } }'
+# A run or an artifact whose address comes from a variable, a loop, an earlier call or xargs.
+deny	feature	gh api repos/o/r/actions/artifacts --jq '.artifacts[].url' | xargs -n1 gh api -X DELETE
+deny	feature	gh api "repos/o/r/actions/runs?status=failure" --jq '.workflow_runs[].url' | while read -r u; do gh api -X DELETE "$u"; done
+deny	feature	R="repos/$REPO"; gh api -X DELETE "$R/actions/runs/$ID"
+deny	feature	API="repos/$REPO/actions/artifacts"; for id in 1 2; do gh api -X DELETE "$API/$id"; done
+deny	feature	M=DELETE; gh api -X "$M" repos/o/r/actions/runs/5
+deny	feature	M=delete; gh api --method="$M" repos/o/r/actions/runs/5/logs
+deny	feature	gh run ${R:+-R "$R"} delete 5
+deny	feature	for a in cancel delete; do gh run $a 5; done
+deny	feature	G=gh; $G run delete 5
+deny	feature	bash -c 'R="repos/o/r"; gh api -X DELETE "$R/actions/runs/5"'
+deny	feature	for u in $(curl -s https://api.github.com/repos/o/r/actions/artifacts | jq -r '.artifacts[].url'); do curl -X DELETE "$u"; done
+deny	feature	curl -s https://api.github.com/repos/o/r/issues/1/reactions | jq -r '.[].url' | xargs -n1 curl -X DELETE
+deny	feature	URL=$(curl -s https://api.github.com/repos/o/r/issues/comments/1 | jq -r .reactions.url); curl -X POST "$URL" -d '{"content":"+1"}'
+allow	feature	gh run list --json databaseId --jq '.[].databaseId' | xargs -n1 gh run view
+allow	feature	gh run cancel 5 && gh api -X DELETE repos/o/r/git/refs/heads/agent/fix/x
+allow	feature	R="repos/$REPO"; gh api "$R/actions/runs/$ID/jobs" --jq '.jobs[].name'
+allow	feature	for a in view watch; do gh run $a 5; done
+allow	feature	A=rerun; gh run "$A" 5
+allow	feature	gh api -X DELETE "repos/$REPO/actions/caches/$ID"
+allow	feature	gh workflow run delete-old.yml && gh run watch
+allow	feature	curl -s "$URL" | jq .; curl -X DELETE "https://example.com/artifacts/5"
+allow	feature	gh api "repos/$REPO/actions/artifacts" --paginate --jq '.artifacts[].name'; git push origin --delete agent/fix/x
