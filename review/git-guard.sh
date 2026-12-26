@@ -805,7 +805,7 @@ forget() {
   done
 }
 loose=$'\034' blank=$'[[:space:]\036]'
-hooked=$'(^|[^A-Za-z0-9_-])(-c|--config|--config-env)([[:space:]\036=]*)["\']?[Cc]ore\\.[Hh]ooks[Pp]ath'
+hooked=$'(^|[^A-Za-z0-9_-])(-c|--config|--config-env)([[:space:]\036=]*)["\']?[Cc][Oo][Rr][Ee]\\.[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh]'
 fill() { # known, for a word as read_commands prints it: a \034 in front stays there
   if [[ $1 == "$loose"* ]]; then known "${1:1}"; filled=$loose$filled; else known "$1"; fi
 }
@@ -878,7 +878,7 @@ cut_blanks() {
           keys = ""; dash = ""
           for (k = first; k <= i; k++) {
             x = piece[k]; sub(/^["\047(`]+/, "", x); sub(/[)`"\047;]+$/, "", x)
-            if (x ~ /^[Cc]ore\.[Hh]ooks[Pp]ath/) keys = keys x "\n"; else if (x == "-c") dash = "-c\n"
+            if (tolower(x) ~ /^core\.hookspath/) keys = keys x "\n"; else if (x == "-c") dash = "-c\n"
           }
           if (keys != "") printf "%s%s", dash, keys
         }

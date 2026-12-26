@@ -2501,3 +2501,10 @@ allow	feature	git commit -m "$(printf %s -n)"
 allow	feature	git commit -m x $(echo -n "$FILE")
 allow	feature	git commit -F "$(echo -n msg.txt)"
 allow	feature	git commit $(true && echo -s) -m x
+# The key of the hooks folder in any case, written out in a substitution.
+deny	feature	git $(true && echo -c CORE.HOOKSPATH=/x) commit -m x
+deny	feature	git clone $(true && printf %s "-c CORE.HOOKSPATH=/x") u d
+deny	feature	git config $(true && echo CORE.HOOKSPATH /x)
+deny	feature	O="-C . -c CORE.HOOKSPATH=/x"; git $O commit -m x
+deny	feature	git $(true &&{nl}  echo -c Core.Hookspath=/x{nl}) push origin feature/x
+allow	feature	git -C $(dirname CORE.HOOKSPATH) status
