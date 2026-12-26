@@ -499,7 +499,7 @@ React to every report with 👍 if it matches what you see, or 👎 if it doesn'
 | --- | --- |
 | `Verifier: 3 of 5 held, 1 contradicted, 1 not checked; edge cases: 1 worth a look` | The head commit has a report. "3 of 5 held" means that 3 of the 5 claims held for every input tried. If the PR has no comment for that commit, either posting it failed or somebody deleted it. When the verifier's run on GitHub has a failed `report` job, choose "Re-run failed jobs" there. |
 | `Verifier: not verified` | The report on the head commit says that the PR was not verified. |
-| `Verifier: no report for this commit` | The report isn't there yet, the PR changes only Markdown or has more than 250 commits, or the report job failed. |
+| `Verifier: no report for this commit` | The report isn't there yet, the PR changes only Markdown or has more than 250 commits, or the run's `pick` or `report` job failed. |
 | `Verifier: the report could not be read` | The next line gives the reason. |
 
 A line can end in `; earlier: 1 contradicted`. That counts the failures that reports on the PR's earlier commits found, so a new push doesn't hide them. `; other reports could not be read` means that this count is missing.

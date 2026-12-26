@@ -679,6 +679,8 @@ reported() {
 }
 gone() { is "pick: $1: no" "0 go=false pr= head= " "$rc $out"; }
 goes() { is "pick: $1: yes" "0 go=true pr=$2 head=$(id 1) " "$rc $out"; }
+# red <name> <why>: an error, with nothing written.
+red() { is "pick: $1: an error and no output" "2 " "$rc $out"; has "pick: $1: it says why" "$(cat "$c/err")" "$2"; }
 
 ptest_pick() {
   local row
@@ -726,17 +728,20 @@ EOF
   has "pick: by hand, a release PR: the log says why" "$(cat "$c/stdout")" "does not go into dev"
   pr_json 7 "$(id 1)" > "$c/pr.json"
 
-  # Earlier reports that can't be read: verify-post would post nothing, so nothing is spent on the PR.
-  waiting 7; pick --sha "$(id 1)" STUB_FAIL_CALL="GET graphql"; gone "earlier reports that can't be read"
-  has "pick: earlier reports that can't be read: the log says why" "$(cat "$c/stdout")" "not PR #7: its earlier reports can't be read: can't read PR #7's force-pushes"
-  pick --pr 7 STUB_FAIL_CALL="GET graphql"; gone "by hand, earlier reports that can't be read"
-  has "pick: by hand, earlier reports that can't be read: the log says why" "$(cat "$c/stdout")" "not PR #7: its earlier reports can't be read: can't read PR #7's force-pushes"
+  # Earlier reports that can't be read: verify-post would post nothing, so nothing is spent on the PR. With no
+  # other PR to take, the run is red, so that it can be repeated.
+  waiting 7; pick --sha "$(id 1)" STUB_FAIL_CALL="GET graphql"; red "earlier reports that can't be read" "not PR #7: its earlier reports can't be read: can't read PR #7's force-pushes"
+  pick --pr 7 STUB_FAIL_CALL="GET graphql"; red "by hand, earlier reports that can't be read" "not PR #7: its earlier reports can't be read: can't read PR #7's force-pushes"
   waiting 7 . 9 .; pick --sha "$(id 1)" STUB_FAIL_CALL="GET repos/o/r/pulls/7/commits*"
   goes "of two that wait the one whose earlier reports can be read" 9
+  pick --sha "$(id 1)" STUB_FAIL_CALL="GET graphql"; red "of two that wait none can be read" "not PR #7: its earlier reports can't be read"
+  has "pick: of two that wait none can be read: the log names the other too" "$(cat "$c/stdout")" "not PR #9: its earlier reports can't be read"
+  waiting 7 . 9 '.labels = []'; pick --sha "$(id 1)" STUB_FAIL_CALL="GET graphql"
+  red "one can't be read and the next doesn't wait" "not PR #7: its earlier reports can't be read"
+  waiting 7 '.labels = []'; pick --sha "$(id 1)" STUB_FAIL_CALL="GET graphql"; gone "a PR that doesn't wait is not read"
   waiting 7; pr_json 7 "$(id 1)" '.commits = 251' > "$c/pr.json"
   for row in "--sha $(id 1)" "--pr 7"; do
-    pick $row; gone "more commits than GitHub lists, ${row%% *}"
-    has "pick: more commits than GitHub lists, ${row%% *}: the log says why" "$(cat "$c/stdout")" "PR #7 has 251 commits, over the 250 GitHub lists"
+    pick $row; red "more commits than GitHub lists, ${row%% *}" "PR #7 has 251 commits, over the 250 GitHub lists"
   done
   pr_json 7 "$(id 1)" > "$c/pr.json"
   # A report on a commit that a force-push replaced doesn't stop a new one.

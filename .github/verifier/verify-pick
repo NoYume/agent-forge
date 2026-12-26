@@ -10,7 +10,8 @@
 #       dev and a head with a finished report.
 #
 # Either way it takes no PR whose earlier reports can't be read, because verify-post would then post
-# nothing. A PR with more than 250 commits stays like that for good.
+# nothing. When that leaves no PR to take, it is an error: GitHub may only have failed for a moment, and
+# a red run can be repeated. A PR with more than 250 commits ends like that every time.
 #
 # Writes go (true or false), pr and head to $GITHUB_OUTPUT, pr and head empty when go is false, and says
 # why on stdout. Exit 0, or 2 for an error, with nothing written.
@@ -68,12 +69,13 @@ if [[ $how == --pr ]]; then
   reports "$repo" "$head" "$what" "$tmp/reports.json"
   jq -e 'all(.[]; .status != "done")' "$tmp/reports.json" >/dev/null || no "PR #$what has a finished report on ${head:0:7}"
   why=$(unread "$what" "$head")
-  [[ -z $why ]] || no "not PR #$what: $why"
+  [[ -z $why ]] || die "not PR #$what: $why"
   answer true "$what" "$head" "PR #$what at ${head:0:7}, started by hand"
 fi
 
 api "$tmp/pages" "list the PRs of ${what:0:7}" --paginate "repos/$repo/commits/$what/pulls?per_page=100"
 jq -s -c 'add // [] | sort_by(.number) | .[]' "$tmp/pages" >"$tmp/pulls.jsonl" 2>/dev/null || die "the PRs of ${what:0:7} are not a list"
+failed=''
 while IFS= read -r pull; do
   n=$(jq -r '.number | select(type == "number" and . > 0 and . == floor)' <<<"$pull")
   [[ -n $n ]] || die "a PR of ${what:0:7} has no number"
@@ -95,8 +97,12 @@ while IFS= read -r pull; do
     reports "$repo" "$what" "$n" "$tmp/reports.json"
     jq -e '. == []' "$tmp/reports.json" >/dev/null || skip="it has a report on this commit"
   fi
-  [[ -n $skip ]] || skip=$(unread "$n" "$what")
+  if [[ -z $skip ]]; then
+    skip=$(unread "$n" "$what")
+    [[ -z $skip ]] || failed=${failed:-"not PR #$n: $skip"}
+  fi
   [[ -n $skip ]] || answer true "$n" "$what" "PR #$n at ${what:0:7} waits for the owner"
   printf 'verify-pick: not PR #%s: %s\n' "$n" "$skip"
 done <"$tmp/pulls.jsonl"
+[[ -z $failed ]] || die "$failed"
 no "no PR of ${what:0:7} waits for a report"
