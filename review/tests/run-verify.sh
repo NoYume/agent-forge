@@ -87,6 +87,7 @@ no_record="A run of the probe wasn't recorded."
 timed_out="The probe ran out of time."
 differ="Two runs of the probe gave different results."
 no_tell="The probe couldn't tell whether the claim holds."
+no_tell_now="The probe held on the old code, but couldn't tell on the new one."
 no_answer="The judge gave no answer about the probe."
 
 # --- The table, a row at a time.
@@ -128,9 +129,11 @@ one "both runs out of time with status 40" edge - "T40 T40" unchecked "$timed_ou
 one "an old side out of time" kept "40 T40" "40 40" unchecked "$timed_out"
 one "two runs that differ" edge - "40 41" unchecked "$differ"
 for status in 0 1 2 126 137; do
+  one "new: status $status on the new side" new "40 40" "$status $status" unchecked "$no_tell"
+  one "kept: status $status on the new side" kept "40 40" "$status $status" unchecked "$no_tell_now"
   for kind in new kept; do
-    one "$kind: status $status on the new side" "$kind" "40 40" "$status $status" unchecked "$no_tell"
     one "$kind: status $status on the old side" "$kind" "$status $status" "40 40" unchecked "$no_tell"
+    one "$kind: status $status on both sides" "$kind" "$status $status" "$status $status" unchecked "$no_tell"
   done
   one "edge: status $status" edge - "$status $status" unchecked "$no_tell"
   one "new: one 40 and one $status" new "41 41" "40 $status" unchecked "$differ"
@@ -141,6 +144,16 @@ one "no record comes before time" new "T40 T40" "40" unchecked "$no_record"
 one "time comes before runs that differ" new "40 41" "T40 40" unchecked "$timed_out"
 one "runs that differ come before no verdict" new "0 0" "40 41" unchecked "$differ"
 one "an edge case's old runs don't count" edge - "0 0" unchecked "$no_tell"
+one "an edge case that held on the old code" edge "40 40" "1 1" unchecked "$no_tell"
+one "a new claim that failed on the old code" new "41 41" "1 1" unchecked "$no_tell"
+# A kept claim whose probe held on the old code: only two runs that agree and give no verdict have a
+# reason of their own.
+one "kept, held before: no record" kept "40 40" "1" unchecked "$no_record"
+one "kept, held before: out of time" kept "40 40" "T137 T137" unchecked "$timed_out"
+one "kept, held before: one run out of time" kept "40 40" "1 T1" unchecked "$timed_out"
+one "kept, held before: two runs that differ" kept "40 40" "1 2" unchecked "$differ"
+one "kept, held before in one run of two" kept "40 1" "1 1" unchecked "$differ"
+one "kept, held before in time once" kept "40 T40" "1 1" unchecked "$timed_out"
 
 # --- The judge. It can lower confirmed and held, and put a doubt beside the other two.
 # judged <name> <kind> <old> <new> <judge status> <want [result, why, doubt]> <answer>...
