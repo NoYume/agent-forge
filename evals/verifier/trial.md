@@ -161,6 +161,7 @@ A result is disputed when only a far-fetched input breaks the claim, or when the
 
 - **#48, claim 6; #74, claim 1 and edge case 8; #76, edge case 5 and claim 8; #31, claims 4 and 8; #67, claim 8:** all held, and only a far-fetched input breaks them.
 - **#70, claim 2 and edge case 6, both failures:** the guard refuses a commit message that names `--no-verify`. That is true, but the description says that it still does. Neither has a doubt beside it. If you call them wrong, one report in ten holds a wrong "contradicted", and the limit is still met.
+- **#67, claims 1 and 2 and edge case 5, all held:** they are about findings that a review posts while the owner signs off. The table counts them as true, because the PR's description treats late findings, which never block, as a group of their own. If you read them to cover late findings too, all three are false, and 11 of the 54 results that held are false in place of 8.
 - **#76, claim 1, a failure:** `env -a name $A` gets past the guard. The description promises only the options in the Mac's manuals, and the Mac's `env` has no `-a`.
 
 ### The runs of the tuning half
