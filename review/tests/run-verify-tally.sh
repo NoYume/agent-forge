@@ -316,7 +316,7 @@ cp "$t" "$d/good.md"; cp "$d/new" "$t"
 run --table "$t"
 check "both are built again from GitHub" cmp -s "$t" "$d/good.md"
 
-# --- With no list of PRs, or when no PR can be read, the run ends and the file is as it was.
+# --- With no list of PRs, or when no PR with a report can be read, the run ends and the file is as it was.
 cp "$t" "$d/before.md"
 for call in "pr list" graphql; do
   STUB_FAIL=$call run --table "$t"
@@ -325,7 +325,7 @@ for call in "pr list" graphql; do
   check "$call refused: one line on stderr" test "$(wc -l <"$d/err")" -eq 1
 done
 has "graphql refused: it says that no PR was read, and why the first was not" "$d/err" \
-  "verify-tally: not one PR could be read, so nothing is written. PR #28: can't read the reports of PR #28: can't read PR #28's force-pushes: gh: Server Error (HTTP 500)"
+  "verify-tally: not one PR with a report could be read, so nothing is written. PR #28: can't read the reports of PR #28: can't read PR #28's force-pushes: gh: Server Error (HTTP 500)"
 
 # --- A call that fails or is half read for one PR leaves the row of that PR as it was, and the others are read.
 # skips <name> <pr> <reason>: every row and count is as in before.md, and stderr and a line under the table name the
@@ -1097,6 +1097,28 @@ rm -f "$d/table.md"; STUB_FAIL=issues/67/comments run --table "$d/table.md"
 gone 67 670
 run --table "$d/table.md"
 row "a report deleted while its PR had a row of ?" "$d/table.md" 67 "| #67 | aaaaa67 | $(ago 5) | 1 | 0 | 0 | - | yes | report missing |  |"
+
+# A PR with no report is nearly always readable. It doesn't hide that no PR with one could be read.
+setup unreadall; pr 65 MERGED; pr 66 MERGED; pr 67 MERGED
+report 66 660 aaaaa66 5 1 0 0 0 0 0; react 66 660 NoYume -1
+table "$(saved 66 aaaaa66 5 1 0 0 - yes 👍 '  ')"; cp "$d/table.md" "$d/before.md"
+STUB_FAIL=graphql run --table "$d/table.md"
+want_rc "no PR with a report can be read, and others can" 1
+check "no PR with a report can be read, and others can: the file is as it was" cmp -s "$d/table.md" "$d/before.md"
+has "no PR with a report can be read, and others can: it says so" "$d/err" "verify-tally: not one PR with a report could be read, so nothing is written. PR #66: can't read the reports of PR #66: can't read PR #66's force-pushes: gh: Server Error (HTTP 500)"
+# PR 67 fails before the script knows whether it has a report. It may be the only one that has.
+rm "$d/comments-66.json" "$d/table.md"
+STUB_FAIL=issues/67/comments run --table "$d/table.md"
+want_rc "the one PR that may have a report can't be read" 1
+check_not "the one PR that may have a report can't be read: no file" test -e "$d/table.md"
+has "the one PR that may have a report can't be read: it says so" "$d/err" "verify-tally: not one PR with a report could be read, so nothing is written. PR #67: can't list the comments of PR #67: gh: Server Error (HTTP 500)"
+run --table "$d/table.md"
+want_rc "no PR has a report, and all can be read" 0
+# A saved row that the run doesn't look at is no PR that was read.
+table "$(saved 60 aaaaa60 5 1 0 0 - yes 👍 '  ')"; cp "$d/table.md" "$d/before.md"
+STUB_FAIL=issues/67/comments run --table "$d/table.md"
+want_rc "a saved row outside the list is no PR that was read" 1
+check "a saved row outside the list is no PR that was read: the file is as it was" cmp -s "$d/table.md" "$d/before.md"
 
 # An open PR counts for nothing yet, whatever its saved row says.
 setup unreadopen; pr 65 MERGED; pr 68 OPEN
