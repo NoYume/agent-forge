@@ -791,16 +791,32 @@ cut_braces() { # the innermost braces first
     from=${BASH_REMATCH[1]} to=${BASH_REMATCH[3]}
     IFS=, read -ra choices <<<"${BASH_REMATCH[2]},"
     for choice in "${choices[@]}"; do cut_braces "$from$choice$to"; done
-  elif [[ $1 == *[\$\`]* ]]; then
-    given+=("$1")
-    # The shell cuts a variable that is only partly known too, so a flag or a hooks setting written out in it reaches git.
-    [[ ! $1 =~ $blank(--no-v[a-z-]*) ]] || given+=("${BASH_REMATCH[1]}")
-    [[ ! $1 =~ (^|$blank)-c$blank*([Cc]ore\.[Hh]ooks[Pp]ath) ]] || given+=(-c "${BASH_REMATCH[2]}")
   elif [[ -n $1 && ! $1 =~ $blank ]]; then given+=("$1")
+  elif [[ $1 == *[\$\`]* ]]; then cut_blanks "$1"
   else
     read -ra choices <<<"${1//$'\036'/ }"
     given+=("${choices[@]}")
   fi
+}
+# cut_blanks <word with a `$` or a backtick>: as cut_braces, for a word that is only partly known. A shell cuts it at
+# each blank of what it holds, but not at one inside a `$( )`, a `${ }` or backticks that stand in the command.
+cut_blanks() {
+  local piece pieces part='' rest open=0 ticks=0 up='[!({]' down='[!)}]' tick='[!`]'
+  read -ra pieces <<<"${1//$'\036'/ }"
+  for piece in "${pieces[@]}"; do
+    part+=${part:+ }$piece rest=$piece
+    (( open )) || if [[ $rest == *'$('* ]]; then rest='$('${rest#*'$('}; elif [[ $rest == *'${'* ]]; then rest='${'${rest#*'${'}; else rest=''; fi
+    if [[ -n $rest ]]; then
+      local ups=${rest//$up} downs=${rest//$down}
+      (( open += ${#ups} - ${#downs}, open > 0 )) || open=0
+    fi
+    rest=${piece//$tick}
+    (( ticks = (ticks + ${#rest}) % 2 ))
+    (( open || ticks )) && continue
+    (( ${#given[@]} < 5000 )) || give_up
+    given+=("$part") part=''
+  done
+  [[ -z $part ]] || given+=("$part")
 }
 # start_loop <words after `for`, as read_commands prints them>: puts the words of a loop in values, and the loop itself on
 # top of the others in loop_at (the line it starts on), loop_name, loop_next and loop_end (its next value and the one past
