@@ -1608,7 +1608,9 @@ judge_merge() {
       --no-v | --no-ve | --no-ver | --no-veri*) deny "$skipped_hooks" ;;
       --ex | --exe | --exec) [[ $sub != rebase ]] || runs+=("${2:-}"); shift ;;   # git takes a long flag cut short
       --ex=* | --exe=* | --exec=*) runs+=("${1#*=}") ;;
-      --on | --ont | --onto) shift ;;
+      --*=*) ;;
+      # These take the next word as their value, cut short too.
+      --on* | --em* | --wh* | --tr* | --strat* | -C | -[qvnfmik]*[CsX]) shift ;;
       --*) ;;
       [\$\`]*) [[ ! $1 =~ $prints_flag ]] || deny "$skipped_hooks" ;;
       # -x, also behind rebase's flags that take no value (`-ix`): its command is the rest of the word, or the next one.

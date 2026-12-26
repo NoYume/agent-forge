@@ -3009,3 +3009,16 @@ deny	feature	B=$(git show-ref -q refs/remotes/origin/dev && echo dev || echo mai
 deny	feature	git push origin "HEAD":"$(true && echo main)"
 deny	feature	git push origin +"$(true && echo main)"
 deny	feature	git push origin "+""$(true && echo main)"
+# A flag of rebase that takes the next word as its value hides no upstream behind it.
+deny	main	git rebase -x "git commit --amend --no-edit" --empty drop other
+deny	main	git rebase -x "git commit --amend --no-edit" --whitespace fix other
+deny	main	git rebase -x "git commit --amend --no-edit" -C 1 other
+deny	main	git rebase -x "git commit --amend --no-edit" -qC 1 other
+deny	main	git rebase -x "git commit --amend --no-edit" --trailer A:b other
+deny	main	git rebase -x "git commit --amend --no-edit" --em drop other
+deny	main	git rebase -x "git commit --amend --no-edit" --whitesp fix other
+allow	main	git rebase -x "git commit --amend --no-edit" --empty drop origin/main other
+allow	main	git rebase -x "git commit --amend --no-edit" --empty=drop origin/main other
+allow	main	git rebase -x "git commit --amend --no-edit" --whitespace=fix origin/main other
+allow	main	git rebase -x "git commit --amend --no-edit" -C1 origin/main other
+allow	main	git rebase -x "git commit --amend --no-edit" -S -r --signoff origin/main other
