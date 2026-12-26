@@ -1962,3 +1962,6 @@ allow	feature	gh pr merge 5 --auto --rebase; cat > n.md <<'EOF'{nl}The owner run
 allow	feature	gh pr merge 5 --auto --rebase; echo 'then gh pr merge 6 --rebase'
 allow	feature	gh pr merge 5 --auto --rebase # then gh pr merge 6
 allow	feature	gh pr merge 5 --auto --rebase 2>&1 | tee merge.log
+# Before `merge`, gh reads a long flag with the next word, so this one merges nothing.
+allow	feature	gh pr merge 5 --auto --rebase; gh pr --auto merge
+allow	feature	gh pr merge 5 --auto --rebase; gh pr --draft merge 6
