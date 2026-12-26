@@ -469,18 +469,40 @@ send() {
 refused() { say "GitHub refused $1: $err"; failed "$1"; }   # <what>, right after a send that failed
 # A private repo without GitHub Pro can't have rulesets. GitHub's answer then names the plan to upgrade to.
 needs_plan() { [[ $1 == *'Upgrade to GitHub '* ]]; }   # <GitHub's answer>
-# changes <what> <its record on GitHub> <what setup sends>: names the rules that go, and the required checks that go and
-# come. The write replaces all rules, so one that the owner put on top goes, and so does a second one of a type that setup
-# sets once. A dry run says what would change. A run calls this once GitHub has taken the write.
+# changes <what> <its record on GitHub> <what setup sends>: names what the write changes. The write replaces all rules, so one
+# that the owner put on top goes, and so does a second one of a type that setup sets once. The rest is compared field by
+# field, and each setting that differs is named with its old and its new value. The required checks that go and come have a
+# line of their own. A field at the top of the record that setup doesn't send is GitHub's own (an id, a date, a link). One
+# inside a rule or a condition goes back to GitHub's default, which is empty for all but the field that `preset` names.
+# No control character of a name or a value gets to the terminal. A dry run says what would change. A run calls this once
+# GitHub has taken the write.
 changes() {
   jq -r --arg what "$1" --argjson want "$3" --argjson dry "$dry" '
     def does($verb): if $dry == 1 then "would \($verb)" else "\($verb)s" end;
     def checks: [.rules[]? | select(.type == "required_status_checks") | .parameters.required_status_checks[].context] | unique;
-    (reduce $want.rules[].type as $type ([.rules[]?.type]; index($type) as $i | if $i then del(.[$i]) else . end)) as $rules |
+    def types: [.rules[]?.type];
+    def preset($field): if $field == "pull_request.require_extra_approval_for_unattributed_changes" then . == true
+      else IN(null, false, 0, "", [], {}) end;
+    def sorted: if type == "array" then map(sorted) | sort elif type == "object" then map_values(sorted) else . end;
+    def value($none): if . == null then $none else tojson | if length > 200 then "\(.[:200])..." else . end end;
+    # The settings of a body as {"conditions.ref_name.include": [...]}, with those of a rule under its type.
+    def settings($types):
+      (with_entries(select(.key as $key | $want | del(.rules) | has($key))) +
+        ([.rules[]? | select(.type | IN($types[]))] | reverse | map({(.type): (.parameters // {} | del(.required_status_checks))}) | add // {})) as $all |
+      reduce ($all | paths(type != "object") | select(all(.[]; type == "string"))) as $path ({}; .[$path | join(".")] = ($all | getpath($path)));
+    (reduce ($want | types[]) as $type (types; index($type) as $i | if $i then del(.[$i]) else . end)) as $rules |
     (checks - ($want | checks)) as $go | (($want | checks) - checks) as $come |
+    (($want | types) - types) as $lacks | (($want | types) - $lacks) as $stay |
+    settings($stay) as $old | ($want | settings($stay)) as $new |
+    [$old + $new | keys[] as $field | $old[$field] as $from | $new[$field] as $to |
+      select([$from, $to | values | sorted] | if length == 2 then .[0] != .[1] else any(.[]; preset($field) | not) end) |
+      "\($field) from \($from | value("nothing")) to \($to | value("GitHub\u0027s default"))"] as $set |
     (select($rules != []) | "  \($what) \(does("lose")) the rules that agent-repo-setup doesn\u0027t set: \($rules | join(", "))"),
+    ($lacks - ["required_status_checks"] | select(. != []) | "  \($what) \(does("get")) the rules that it lacks: \(join(", "))."),
+    (select($set != []) | "  \($what) \(does("change")) \($set | join(", "))."),
     ([(select($go != []) | "\(does("stop")) requiring: \($go | join(", "))"), (select($come != []) | "\(does("start")) requiring: \($come | join(", "))")] |
-      select(. != []) | "  \($what) \(join(". It ")).")' <<<"$2"
+      select(. != []) | "  \($what) \(join(". It ")).") |
+    gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"; "?")' <<<"$2"
 }
 
 # Forks: PRs go to your fork by default, and Actions are on. In another repo only the owner turns them back on.
