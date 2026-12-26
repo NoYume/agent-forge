@@ -2429,3 +2429,7 @@ allow	feature	gh api graphql -F "id=$(gh api "repos/$REPO" --jq .node_id)" -f qu
 deny	feature	gh api "https://api.github.com/repos/$REPO" -X DELETE
 deny	feature	gh api "$API/repos/$REPO" -X DELETE
 deny	feature	gh api /repos/$REPO -f id="$(gh api "repos/$REPO" --jq .node_id)"
+# A command in a variable with many braces: a shell works out none that a variable holds.
+allow	feature	C="bunx prettier --write a1/*.{ts,tsx} a2/*.{ts,tsx} a3/*.{ts,tsx} a4/*.{ts,tsx} a5/*.{ts,tsx} a6/*.{ts,tsx} a7/*.{ts,tsx} a8/*.{ts,tsx} a9/*.{ts,tsx} a10/*.{ts,tsx} a11/*.{ts,tsx} a12/*.{ts,tsx}"; $C && git commit -am "chore: format"
+deny	feature	C="git commit --no-verify -m x a1/*.{ts,tsx} a2/*.{ts,tsx} a3/*.{ts,tsx} a4/*.{ts,tsx} a5/*.{ts,tsx} a6/*.{ts,tsx} a7/*.{ts,tsx} a8/*.{ts,tsx} a9/*.{ts,tsx} a10/*.{ts,tsx} a11/*.{ts,tsx} a12/*.{ts,tsx}"; $C
+deny	main	C="git commit -m x -- a1/*.{ts,tsx} a2/*.{ts,tsx} a3/*.{ts,tsx} a4/*.{ts,tsx} a5/*.{ts,tsx} a6/*.{ts,tsx} a7/*.{ts,tsx} a8/*.{ts,tsx} a9/*.{ts,tsx} a10/*.{ts,tsx} a11/*.{ts,tsx} a12/*.{ts,tsx}"; $C
