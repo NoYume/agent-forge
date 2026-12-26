@@ -1408,6 +1408,14 @@ check "it stays while an environment lacks it" test "$(deletes)" -eq 0
 new_repo current; review_wf; echo AGENT_APP_KEY >"$c/environments/agent-verdict/secrets"; rm "$c/keychain/claude-review-oauth"
 su; want_rc "trusted review, agent-verdict without the token: run" 1
 check "it stays while agent-verdict lacks it" test "$(deletes)" -eq 0
+# GitHub may list a secret a moment after it was stored. The repo-level one stays that long, and the run says so.
+new_repo current; review_wf; : >"$c/environments/agent-model/secrets"; touch "$c/late_secrets"
+su; want_rc "the new secret listed late: run" 1
+check "the new secret listed late: nothing is deleted" test "$(deletes)" -eq 0
+check "the new secret listed late: run says why the repo-level one stays" grep -qF 'The repo-level CLAUDE_CODE_OAUTH_TOKEN secret stays until both environments list theirs.' "$c/out"
+rm "$c/late_secrets"; echo CLAUDE_CODE_OAUTH_TOKEN >"$c/environments/agent-model/secrets"
+su; want_rc "the new secret listed late, next run: run" 0
+check "the new secret listed late, next run: the repo-level one goes" test "$(deletes)" -eq 1
 new_repo current; review_wf; : >"$c/environments/agent-model/secrets"
 su; want_rc "trusted review, the token goes into the environment first: run" 0
 check "the token goes into the environment, then the repo-level one is deleted" bash -c '

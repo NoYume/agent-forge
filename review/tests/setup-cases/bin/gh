@@ -28,6 +28,7 @@
 #                      deployment-branch-policies adds the branch in `-f name=`, and `secret set
 #                      --env` adds the name and saves what it read from stdin to
 #                      secret.<environment>.<NAME>. Without the folder, each of these answers 404.
+#   late_secrets       when present, `secret set --env` stores the secret, and the environment's list doesn't show it yet
 #   repo_secret_gone   when present, the repo has no repo-level secret. `secret delete` with no --env
 #                      makes it, and `secret set` with no --env removes it and saves what it read to
 #                      secret.<NAME>. Without it the repo-level secret CLAUDE_CODE_OAUTH_TOKEN is set.
@@ -190,7 +191,7 @@ case "$1 ${2:-}" in
     if [[ -z $envn ]]; then cat >"$d/secret.$3"; rm -f "$d/repo_secret_gone"; exit 0; fi
     [[ -d $d/environments/$envn ]] || { cat >/dev/null; not_found; }
     cat >"$d/secret.$envn.$3"
-    printf '%s\n' "$3" >>"$d/environments/$envn/secrets" ;;
+    [[ -e $d/late_secrets ]] || printf '%s\n' "$3" >>"$d/environments/$envn/secrets" ;;
   "secret delete")
     [[ -z $envn && $3 == CLAUDE_CODE_OAUTH_TOKEN && ! -e $d/repo_secret_gone ]] || not_found
     touch "$d/repo_secret_gone" ;;
