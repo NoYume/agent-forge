@@ -1191,20 +1191,34 @@ done <<'CASES'
 another event|.rules[0].parameters.allowed_events = ["pull_request"]
 no event|.rules[0].parameters.allowed_events = []
 no rules|.rules = []
-a second rule|.rules += [{type: "restrict_actors", parameters: {}}]
+a second rule of the same type|.rules += [{type: "restrict_action_events", parameters: {allowed_events: ["pull_request"]}}]
+another event beside a rule of the owner's|.rules = [{type: "restrict_actors"}, {type: "restrict_action_events", parameters: {allowed_events: ["pull_request"]}}]
+only a rule of the owner's|.rules = [{type: "restrict_actors"}]
 the gate left out|.conditions.workflow_path.exclude = [".github/workflows/risk-gate.yml"]
 turned off|.enforcement = "disabled"
 CASES
-# What GitHub adds to the record, and the order it lists things in, are no difference.
+# What GitHub adds to the record, the order it lists things in, and a rule that the owner put on top are no difference.
 while IFS='|' read -r what edit; do
   new_repo current; echo public >"$c/visibility.txt"; digest_on pull_request_target; put_policy "$both_files"
   jq -c "$edit" "$c/policy.7.json" >"$c/edited" && mv "$c/edited" "$c/policy.7.json"
   su --check; want_rc "policy, $what: check" 0
+  su; want_rc "policy, $what: run" 0
+  check_not "policy, $what: left alone" grep -qE '^api -X (PUT|POST) repos/NoYume/stub/actions/policies' "$c/log"
 done <<'CASES'
 fields that GitHub adds|.created_at = "2026-12-02" | .rules[0].id = 5 | .rules[0].parameters.note = null | .conditions.actor = null
 files in another order|.conditions.workflow_path.include |= reverse
 no empty list|del(.conditions.workflow_path.exclude)
+a rule of the owner's|.rules = [{type: "restrict_actors", parameters: {actors: ["NoYume"]}}] + .rules
 CASES
+# A run that replaces the policy for another reason takes the owner's rule out. The run says so, and so does a dry run.
+loses="  the Actions policy '$policy_name' loses the rules that agent-repo-setup doesn't set:"
+new_repo current; echo public >"$c/visibility.txt"; digest_on pull_request_target; put_policy "$gate_file"
+jq -c '.rules += [{type: "restrict_actors"}, {type: "restrict_action_events", parameters: {allowed_events: ["push"]}}]' "$c/policy.7.json" >"$c/edited" && mv "$c/edited" "$c/policy.7.json"
+su --check; check_not "policy, the owner's rule goes: check changes nothing, so it names no loss" grep -qF 'loses the rules' "$c/out"
+su --dry-run; check "policy, the owner's rule goes: dry run says so" grep -Fxq "$loses restrict_actors, restrict_action_events" "$c/out"
+su; check "policy, the owner's rule goes: run says so" grep -Fxq "$loses restrict_actors, restrict_action_events" "$c/out"
+new_repo current; echo public >"$c/visibility.txt"; digest_on pull_request_target; put_policy "$gate_file"
+su; check_not "policy, no rule of the owner's: none is named" grep -qF 'loses the rules' "$c/out"
 
 # A user's token can't list the app's installations. So --check looks for a check from the app on
 # the newest PR into dev, once the default branch's gate writes one.
