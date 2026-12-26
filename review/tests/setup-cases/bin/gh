@@ -22,8 +22,8 @@
 #                      actions_off, when present, says that Actions are off there.
 #   not_admin          when present, the user can't configure the repo
 #   visibility.txt     the repo's visibility; private when absent
-#   environments/<name>/  an environment. `branches` lists the branches it admits and `secrets` the
-#                      names of its secrets, one per line. With `all_branches` in it, the environment
+#   environments/<name>/  an environment. `branches` lists the branches it admits, a tag as `tag <name>`,
+#                      and `secrets` the names of its secrets, one per line. With `all_branches` in it, the environment
 #                      admits every branch. A PUT to the environment makes the folder, a POST to its
 #                      deployment-branch-policies adds the branch in `-f name=`, and `secret set
 #                      --env` adds the name and saves what it read from stdin to
@@ -150,7 +150,7 @@ case "$1 ${2:-}" in
     e=${2%/deployment-branch-policies}; e=${e##*/}
     [[ -d $d/environments/$e ]] || not_found
     if [[ $method == POST ]]; then refused environment; printf '%s\n' "$fname" >>"$d/environments/$e/branches"; exit 0; fi
-    { cat "$d/environments/$e/branches" 2>/dev/null || true; } | jq -R '{name: ., type: "branch"}' |
+    { cat "$d/environments/$e/branches" 2>/dev/null || true; } | jq -R 'if startswith("tag ") then {name: .[4:], type: "tag"} else {name: ., type: "branch"} end' |
       jq -s '{total_count: length, branch_policies: .}' | out ;;
   "api repos/"*"/environments/"*)
     e=${2##*/}

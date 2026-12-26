@@ -1189,6 +1189,18 @@ new_repo current; env_branches agent-model
 echo '{"message":"Validation Failed","errors":["Name is reserved"],"status":"422"}' >"$c/environment_refusal.json"
 su; want_rc "admitted branch refused: run" 1
 check "admitted branch refused: run prints GitHub's reason" grep -qFx 'GitHub refused main admitted to environment agent-model: gh: Validation Failed (HTTP 422): Name is reserved' "$c/out"
+# A rule for a tag named main doesn't admit the branch main, and a workflow on that tag could read the secrets.
+new_repo current; no_secrets; env_branches agent-verdict 'tag main'
+su --check; want_rc "a tag named main: check" 1
+check "a tag named main: check says that the branch isn't admitted" grep -qF 'main admitted to environment agent-verdict' "$c/out"
+su; want_rc "a tag named main: run" 1
+check "a tag named main: run admits the branch" grep -qx main "$c/environments/agent-verdict/branches"
+check "a tag named main: run names the tag" grep -qF 'Environment agent-verdict admits branches other than main (tag main)' "$c/out"
+check_not "a tag named main: no secret goes in" set_in agent-verdict
+check "a tag named main: the other environment gets its token" set_in agent-model
+new_repo current; env_branches agent-verdict main 'tag main'
+su --check; want_rc "a tag named main beside the branch: check" 1
+check "a tag named main beside the branch: check lists it" grep -qF 'agent-verdict admits branches other than main' "$c/out"
 
 # A lookup that fails is "not read", never "missing" or "none".
 new_repo current; env_branches agent-verdict main dev
