@@ -703,7 +703,7 @@ check "older workflow, new rulesets: dev requires review and risk-gate" test "$(
 check "older workflow, new rulesets: the default branch requires risk-gate" test "$(contexts 'agent-pr: default branch')" = 'risk-gate'
 check_not "older workflow, new rulesets: no per-base name" grep -qF 'risk-gate (' "$c/input.log"
 # 3. A default branch that isn't main.
-new_repo current; touch "$c/no_rulesets"; echo trunk >"$c/default_branch.txt"; printf 'trunk\ndev\n' >"$c/gate_branches.txt"
+new_repo current; touch "$c/no_rulesets"; echo trunk >"$c/default_branch.txt"; printf 'trunk\ndev\n' >"$c/gate_branches.txt"; git -C "$bare" branch trunk main
 env_branches agent-model trunk; env_branches agent-verdict trunk
 su; want_rc "trunk: run" 0
 check "trunk: trunk's workflow was read" logged 'workflows/risk-gate.yml?ref=trunk'
@@ -716,7 +716,7 @@ put_ruleset 1 'agent-pr: dev' 'review,risk-gate'; put_ruleset 2 'agent-pr: defau
 su --check; want_rc "renamed check: check" 1
 check "renamed check: check names the dev ruleset" grep -qF "$(not_named 'agent-pr: dev' main)" "$c/out"
 check "renamed check: check names the default ruleset" grep -qF "$(not_named 'agent-pr: default branch' main)" "$c/out"
-check "renamed check: check read each ruleset" bash -c 'grep -q "^api repos/NoYume/stub/rulesets/1 " "$1" && grep -q "^api repos/NoYume/stub/rulesets/2 " "$1"' _ "$c/log"
+check "renamed check: check read each ruleset" bash -c 'grep -qx "api repos/NoYume/stub/rulesets/1" "$1" && grep -qx "api repos/NoYume/stub/rulesets/2" "$1"' _ "$c/log"
 check "renamed check: check changes nothing" test "$(writes)" -eq 0
 su --dry-run; want_rc "renamed check: dry run" 0
 check "renamed check: dry run would replace the dev ruleset" grep -qF "would run: gh api -X PUT repos/NoYume/stub/rulesets/1 (ruleset 'agent-pr: dev')" "$c/out"
@@ -985,7 +985,7 @@ new_repo current; touch "$c/no_rulesets"; two_job_wf
 su; want_rc "no verdict yet: run" 0
 check "no verdict yet: the rulesets were sent" test -n "$(ruleset_body 'agent-pr: dev')"
 check_not "no verdict is required before that" grep -qF 'risk-gate verdict' "$c/input.log"
-new_repo current; touch "$c/no_rulesets"; echo trunk >"$c/default_branch.txt"; printf 'trunk\ndev\n' >"$c/gate_branches.txt"
+new_repo current; touch "$c/no_rulesets"; echo trunk >"$c/default_branch.txt"; printf 'trunk\ndev\n' >"$c/gate_branches.txt"; git -C "$bare" branch trunk main
 env_branches agent-model trunk; env_branches agent-verdict trunk; verdict_wf
 su; want_rc "verdict, trunk: run" 0
 check "verdict, trunk: named after the default branch" test "$(sources 'agent-pr: default branch')" = 'risk-gate (trunk)=15368,risk-gate verdict (trunk)=6294574'

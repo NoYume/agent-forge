@@ -950,7 +950,7 @@ fi
 # the update PR; it says to run --update and counts as not finished. It fetches those two branches and no other: a clone of
 # one branch gets both, and a branch of someone else's that git can't store changes nothing here.
 refs=("+refs/heads/$def:refs/remotes/origin/$def")
-[[ $def == dev ]] || (( dev_gate )) || refs+=("+refs/heads/dev:refs/remotes/origin/dev")
+[[ $def == dev ]] || (( dev_gate )) || refs+=("+refs/heads/dev:refs/remotes/origin/dev")   # git refuses a branch that isn't there
 if ! git fetch -q origin "${refs[@]}"; then
   if [[ $mode == check ]]; then todo+=("origin not fetched, so the gate files were compared with the last fetch")
   else waiting+=("Couldn't fetch origin (see the error above), so the gate files were compared with the last fetch. Run agent-repo-setup again."); fi
