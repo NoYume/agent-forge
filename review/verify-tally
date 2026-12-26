@@ -41,6 +41,11 @@
 # A comment that somebody else edited counts as no report when its first line fits no check and it is not
 # more than 80 days old. When nothing else is left to make a row from, the PR gets a row of "?" as above.
 #
+# A PR that can't be read stops no other PR. One with more than 250 commits or 100 force-pushes stays like
+# that for good. The PR keeps its saved row. Without one it gets a row of "?" with no commit, which counts
+# for nothing unless "fixed later by" is filled, until a run can read the PR. stderr and a line under the
+# table name the PR and the reason. When not one PR can be read, the run ends with an error and writes nothing.
+#
 # A run takes 3 to 17 seconds for each PR that has a report's comment or a saved row, and longer after
 # many force-pushes: each replaced commit costs one more call.
 #
@@ -84,7 +89,8 @@ HEAD='| PR | commit | reported | held | contradicted | not checked | edge cases 
 RULE='| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |'
 
 # --- The saved table, as {"<pr>": row}. A file with a table line the script can't read is refused:
-# writing it again would drop that line. An empty file is a fresh table.
+# writing it again would drop that line. An empty file is a fresh table. A row of a PR that no run could
+# read has no commit.
 echo '{}' >"$tmp/saved.json"
 if [[ -n $table && -s $table ]]; then
   jq -n --rawfile file "$table" --arg head "$HEAD" --arg rule "$RULE" '
@@ -96,7 +102,7 @@ if [[ -n $table && -s $table ]]; then
       | (first($lines | to_entries[] | select(.key > $from and (.value | test("^[ \t]*$"))) | .key) // ($lines | length)) as $to
       | reduce ($lines | to_entries[] | select((.value | test("^[ \t]*[|]")) or (.key > $from and .key < $to))) as $l ({rows: {}};
         if .error or ($l.value | bare | . == $head or . == $rule) then .
-        else ([$l.value | capture("^[|] #(?<pr>[1-9][0-9]*) [|] (?<commit>[0-9a-f]{7}) [|] (?<reported>[0-9]{4}-[0-9]{2}-[0-9]{2}) [|] (?<confirmed>[^|]*) [|] (?<contradicted>[^|]*) [|] (?<unchecked>[^|]*) [|] (?<edge>[^|]*) [|] (?<any>yes|no|[?]) [|](?<marked>[^|]*)[|](?<fixed>[^|]*)[|][ \t]*$")] | first) as $row
+        else ([$l.value | capture("^[|] #(?<pr>[1-9][0-9]*) [|] (?:(?<commit>[0-9a-f]{7}) [|] (?<reported>[0-9]{4}-[0-9]{2}-[0-9]{2})|[?] [|] [?]) [|] (?<confirmed>[^|]*) [|] (?<contradicted>[^|]*) [|] (?<unchecked>[^|]*) [|] (?<edge>[^|]*) [|] (?<any>yes|no|[?]) [|](?<marked>[^|]*)[|](?<fixed>[^|]*)[|][ \t]*$")] | first) as $row
           | if $row == null then {error: "line \($l.key + 1) is a table row the script can\u0027t place"}
             elif .rows[$row.pr] then {error: "line \($l.key + 1) is a second row for PR #\($row.pr)"}
             else .rows[$row.pr] = $row + {line: $l.value} end
@@ -208,7 +214,9 @@ read_edits() {
   jq -s -c . "$tmp/changed.jsonl" >"$tmp/changed.json"
 }
 
-for n in $(jq -r '.[].number' "$tmp/prs.json"); do
+# read_pr <pr>: all that a row is made from, as one object in $tmp/pr.json.
+read_pr() {
+  local n=$1 commented ours head rc missed commit plan
   read_reports "$n"
 
   commented=$(jq -r --argjson app "$APP_ID" '
@@ -251,7 +259,22 @@ for n in $(jq -r '.[].number' "$tmp/prs.json"); do
   [[ $ours == no ]] || read_edits "$n"
   jq -s -c --argjson n "$n" --slurpfile prs "$tmp/prs.json" --slurpfile state "$tmp/state.json" --slurpfile newest "$tmp/newest.json" --arg commented "$commented" --slurpfile changed "$tmp/changed.json" \
     '{pr: $n, open: any($prs[0][]; .number == $n and .state == "OPEN"), reports: ., state: $state[0], newest: $newest[0], $commented, changed: $changed[0]}' \
-    "$tmp/read.jsonl" >>"$tmp/found.jsonl"
+    "$tmp/read.jsonl" >"$tmp/pr.json"
+}
+
+for n in $(jq -r '.[].number' "$tmp/prs.json"); do
+  # In a shell of its own, so that die ends the reading of this PR only. It is no condition, because set -e
+  # does nothing inside one.
+  set +e
+  (set -e; read_pr "$n") 2>"$tmp/why"
+  rc=$?
+  set -e
+  if (( rc )); then
+    why=$(head -n 1 "$tmp/why")
+    jq -c --argjson n "$n" --arg why "${why#verify-tally: }" \
+      '{pr: $n, open: any(.[]; .number == $n and .state == "OPEN"), unread: (if $why == "" then "no reason was given" else $why end)}' "$tmp/prs.json" >"$tmp/pr.json"
+  fi
+  cat "$tmp/pr.json" >>"$tmp/found.jsonl"
 done
 
 # --- The rows and the line under them.
@@ -288,7 +311,8 @@ jq -s -c --slurpfile saved "$tmp/saved.json" --arg today "$(date -u +%Y-%m-%d)" 
   # Whether GitHub may have deleted the check of a report: by the saved row of its commit, else by its comment.
   def aged($s): (if $s != null and $s.commit == .commit[:7] then $s.reported else .day end) | old;
 
-  def row($pr; $s):
+  # $fixed is the last cell of the saved row, which a row of "?" can have too.
+  def row($pr; $s; $fixed):
     .changed as $edited
     | ($edited != [] or ($s.marked // "" | trimmed) == "report changed") as $changed
     # A comment that somebody else edited names no report when it is young and its first line fits no check.
@@ -305,8 +329,8 @@ jq -s -c --slurpfile saved "$tmp/saved.json" --arg today "$(date -u +%Y-%m-%d)" 
            line: (.line | sub("[|][^|]*[|](?<fixed>[^|]*)[|](?<end>[ \t]*)$"; "| \($words) |\(.fixed)|\(.end)"))}
       elif ($all | length) == 0 and .newest == null then
         if $missing or $changed | not then empty else
-          {pr: $pr, open, any: "?", marked: $words, $missing, fixed: "  ",
-           line: "| #\($pr) | 0000000 | \(.commented) | ? | ? | ? | ? | ? | \($words) |  |"} end
+          {pr: $pr, open, any: "?", marked: $words, $missing, $fixed,
+           line: "| #\($pr) | 0000000 | \(.commented) | ? | ? | ? | ? | ? | \($words) |\($fixed)|"} end
       else
     # A report known by its check only is the last one, and the row is made from it.
     ($all + [.newest | values | . + {id: infinite}]) as $all
@@ -314,7 +338,7 @@ jq -s -c --slurpfile saved "$tmp/saved.json" --arg today "$(date -u +%Y-%m-%d)" 
     | [$all[] | select(.check == null)] as $gone
     | [$gone[] | select(aged($s) | not)] as $young
     | if $young != [] then
-        error("PR #\($pr): its report on \($young[0].commit[:7]) has no check, though it is not more than 80 days old")
+        error("its report on \($young[0].commit[:7]) has no check, though it is not more than 80 days old")
       else . end
     | ($all | last) as $last
     | (if $last.check then $last.check.counts as $c
@@ -332,27 +356,39 @@ jq -s -c --slurpfile saved "$tmp/saved.json" --arg today "$(date -u +%Y-%m-%d)" 
        elif $gone != [] then $s.any
        else "no" end) as $any
     | (if $changed or $missing then $words elif any($all[]; .marks | index("-1")) then "👎" elif any($all[]; .marks | index("+1")) then "👍" else "" end) as $marked
-    | ($s.fixed // "  ") as $fixed
     | {pr: $pr, open, $any, $marked, $missing, $fixed,
        line: "| #\($pr) | \($last.commit[:7]) | \($cells.reported) | \($cells.confirmed) | \($cells.contradicted) | \($cells.unchecked) | \($cells.edge) | \($any) | \($marked) |\($fixed)|"}
       end;
+
+  # A saved row as it is.
+  def kept: (.marked | trimmed) as $marked | {any, $marked, missing: ($marked == "report missing"), fixed, line, blank: (.commit == null)};
+  # A PR that could not be read.
+  def unread($s; $why):
+    {pr, open, $why} + ($s // {any: "?", marked: "", fixed: "  ", line: "| #\(.pr) | ? | ? | ? | ? | ? | ? | ? |  |  |"} | kept);
 
   # The first rule that fits decides.
   def verdict:
     if .open then "other"
     elif (.marked | IN("👎", "report missing", "report changed")) or (.fixed | trimmed) != "" then "wrong"
+    elif .blank then "unread"
     elif .marked != "👍" then "unmarked"
     elif .any != "yes" then "other"
     else "right" end;
 
   $saved[0] as $saved
-  | [.[] | .pr as $pr | row($pr; $saved[$pr | tostring])] as $built
-  | [$saved | to_entries[] | (.key | tonumber) as $pr | select(any($built[]; .pr == $pr) | not) | .value
-     | (.marked | trimmed) as $marked
-     | {pr: $pr, open: false, any, $marked, missing: ($marked == "report missing"), fixed, line}] as $kept
+  | length as $prs
+  | [.[] | . as $in | .pr as $pr | $saved[$pr | tostring] as $s
+     | if .unread then unread($s; .unread)
+       else try row($pr; (if $s.commit then $s else null end); ($s.fixed // "  ")) catch (. as $why | $in | unread($s; $why)) end] as $built
+  | [.[].pr] as $read
+  | [$saved | to_entries[] | (.key | tonumber) as $pr | select(IN($pr; $built[].pr) | not) | select(.value.commit or (IN($pr; $read[]) | not))
+     | {pr: $pr, open: false} + (.value | kept)] as $kept
   | ($built + $kept | sort_by(-.pr)) as $rows
   | (reduce $rows[] as $r ({right: 0, wrong: 0, unmarked: 0, other: 0}; .[$r | verdict] += 1)) as $t
-  | {changed: [$rows[] | select(.marked == "report changed") | .pr], missing: [$rows[] | select(.missing) | .pr], lines: [
+  | [$rows[] | select(.why)] as $unread
+  | [$unread[] | "PR #\(.pr) could not be read: \(.why). \(if .blank then "Its row has only ? until a run can read it." else "Its row is the saved one." end)"] as $gaps
+  | {none: (if $prs > 0 and ($unread | length) == $prs then $unread[0] | "PR #\(.pr): \(.why)" else null end), gaps: $gaps,
+     changed: [$rows[] | select(.marked == "report changed") | .pr], missing: [$rows[] | select(.missing) | .pr], lines: [
     "The verifier\u0027s reports on the PRs into dev of \($repo): the counts of each PR\u0027s last report, and the owner\u0027s 👍 or 👎.",
     "",
     $head,
@@ -361,8 +397,11 @@ jq -s -c --slurpfile saved "$tmp/saved.json" --arg today "$(date -u +%Y-%m-%d)" 
     "",
     "Right: \($t.right). Wrong: \($t.wrong). Not marked yet: \($t.unmarked). That makes \($t.right + $t.wrong) of the 20 reports that decide about the second stage."
       + (if $t.other == 0 then ""
-         else " Not in these: \($t.other) \(if $t.other == 1 then "PR that is" else "PRs that are" end) open or \(if $t.other == 1 then "has" else "have" end) no claim that held or was contradicted." end)]}
+         else " Not in these: \($t.other) \(if $t.other == 1 then "PR that is" else "PRs that are" end) open or \(if $t.other == 1 then "has" else "have" end) no claim that held or was contradicted." end),
+    (if $gaps == [] then empty else "", "- " + $gaps[] end)]}
 ' "$tmp/found.jsonl" >"$tmp/out.json" 2>"$tmp/err" || die "$(head -n 1 "$tmp/err" | sed -E 's/^jq: error( \(at [^)]*\))?: //')"
+none=$(jq -r '.none // empty' "$tmp/out.json")
+[[ -z $none ]] || die "not one PR could be read, so nothing is written. $none"
 jq -r '.lines[]' "$tmp/out.json" >"$tmp/out.md"
 
 if [[ -z $table ]]; then
@@ -380,6 +419,7 @@ unread=$(jq -r --slurpfile prs "$tmp/prs.json" \
   '[keys[] | tonumber | select(. as $n | any($prs[0][]; .number == $n) | not)] | sort | reverse | map("#\(.)") | join(" ")' "$tmp/saved.json")
 [[ -z $unread ]] ||
   printf 'verify-tally: saved rows of PRs that are not among the %s newest stay as they are: %s. A larger --limit reads them again.\n' "$limit" "$unread" >&2
+jq -r '.gaps[] | "verify-tally: " + .' "$tmp/out.json" >&2
 for n in $(jq '.changed[]' "$tmp/out.json"); do
   printf 'verify-tally: PR #%s: a comment of the app was edited by somebody else. The row counts as wrong.\n' "$n" >&2
 done

@@ -316,18 +316,43 @@ cp "$t" "$d/good.md"; cp "$d/new" "$t"
 run --table "$t"
 check "both are built again from GitHub" cmp -s "$t" "$d/good.md"
 
-# --- A failed or half-read call leaves the file as it was.
+# --- With no list of PRs, or when no PR can be read, the run ends and the file is as it was.
 cp "$t" "$d/before.md"
-for call in "pr list" issues/24/comments comments/230/reactions "$(sha aaaaa25)/check-runs" pulls/24 graphql; do
+for call in "pr list" graphql; do
   STUB_FAIL=$call run --table "$t"
   want_rc "$call refused" 1
   check "$call refused: the file is as it was" cmp -s "$t" "$d/before.md"
+  check "$call refused: one line on stderr" test "$(wc -l <"$d/err")" -eq 1
 done
-for call in issues/24/comments comments/230/reactions "$(sha aaaaa25)/check-runs"; do
-  STUB_HALF=$call run --table "$t"
-  want_rc "$call half read" 1
-  check "$call half read: the file is as it was" cmp -s "$t" "$d/before.md"
-done
+has "graphql refused: it says that no PR was read, and why the first was not" "$d/err" \
+  "verify-tally: not one PR could be read, so nothing is written. PR #28: can't read the reports of PR #28: can't read PR #28's force-pushes: gh: Server Error (HTTP 500)"
+
+# --- A call that fails or is half read for one PR leaves the row of that PR as it was, and the others are read.
+# skips <name> <pr> <reason>: every row and count is as in before.md, and stderr and a line under the table name the
+# PR and the reason.
+skips() {
+  want_rc "$1" 0
+  check "$1: the rows and the counts are as they were" test "$(head -n "$(($(wc -l <"$d/before.md")))" "$t")" = "$(<"$d/before.md")"
+  has "$1: stderr says so" "$d/err" "verify-tally: PR #$2 could not be read: $3. Its row is the saved one."
+  has "$1: a line under the table says so" "$t" "- PR #$2 could not be read: $3. Its row is the saved one."
+}
+refusal="gh: Server Error (HTTP 500)"
+while IFS='|' read -r call pr reason; do
+  for how in STUB_FAIL STUB_HALF; do
+    # Only a list can be half read.
+    [[ $how == STUB_FAIL || $call != pulls/24 ]] || continue
+    cp "$d/before.md" "$t"
+    if [[ $how == STUB_FAIL ]]; then STUB_FAIL=$call run --table "$t"; else STUB_HALF=$call run --table "$t"; fi
+    skips "$how $call" "$pr" "$reason: $refusal"
+  done
+done <<EOF
+issues/24/comments|24|can't list the comments of PR #24
+comments/230/reactions|23|can't list the reactions on PR #23
+$(sha aaaaa25)/check-runs|25|can't list the checks of PR #25
+pulls/24|24|can't read the reports of PR #24: can't read PR #24
+EOF
+run --table "$t"
+check "the next run reads them all again" cmp -s "$t" "$d/before.md"
 check "no temp file is left beside it" test "$(find "$d" -name 'table.md*' | wc -l | tr -d ' ')" = 1
 
 # --- A saved table with a line the script can't place is refused.
@@ -604,7 +629,7 @@ for days in 10 80; do
   verified 34 340 aaaaa34 "$days"
   run
   want_rc "a report of $days days with no check" 1
-  check "$days days: it names the PR" grep -q '^verify-tally: PR #34: its report on aaaaa34 has no check' "$d/err"
+  check "$days days: it names the PR" grep -q 'PR #34: its report on aaaaa34 has no check' "$d/err"
   check_not "$days days: nothing on stdout" test -s "$d/out"
   table "$(saved 34 aaaaa34 "$days" 1 0 0 - yes '' '  ')"
   cp "$d/table.md" "$d/before.md"
@@ -927,7 +952,7 @@ run
 want_rc "a young report with no check beside a changed one" 1
 check "it is the one that nobody touched" grep -q 'PR #15: its report on bbbbb15 has no check' "$d/err"
 
-# --- A failed call, or an answer of another shape, stops the run.
+# --- A failed call for the edits, or an answer of another shape. Here every PR has a report, so none can be read.
 setup editsfail; pr 15 MERGED; pr 16 MERGED
 report 15 150 aaaaa15 7 1 0 0 0 0 0; react 15 150 NoYume +1
 report 16 160 aaaaa16 7 1 0 0 0 0 0
@@ -1012,6 +1037,89 @@ has "a saved changed row outside the limit stays" "$d/table.md" "$kept"
 check "a saved changed row outside the limit counts as wrong" grep -q '^Right: 0\. Wrong: 1\. ' "$d/table.md"
 has "a saved changed row outside the limit is said" "$d/err" "${edited_line/15/40}"
 check_not "and not called missing" grep -q 'a report is missing' "$d/err"
+
+# --- A PR that can't be read for good, here because it has more commits than GitHub lists.
+unreadable() { jq -nc --arg head "$(sha "$2")" '[range(250) | {sha: (("d" * 36) + (. + 1000 | tostring))}] + [{sha: $head}]' >"$d/commits-$1.json"; }
+readable() { echo "[{\"sha\": \"$(sha "$2")\"}]" >"$d/commits-$1.json"; }
+many() { printf "PR #%s could not be read: can't read the reports of PR #%s: PR #%s has 251 commits, over the 250 GitHub lists. %s" "$1" "$1" "$1" "$2"; }
+stays="Its row is the saved one." blank="Its row has only ? until a run can read it."
+# rows_of <file>: the PRs that have a row.
+rows_of() { sed -n 's/^| #\([0-9]*\) .*/\1/p' "$1" | tr '\n' ' '; }
+setup unread
+for i in 61 62 63 64; do pr "$i" MERGED; done
+report 61 610 aaaaa61 5 1 0 0 0 0 0; react 61 610 NoYume +1
+report 62 620 aaaaa62 5 2 0 0 0 0 0; react 62 620 NoYume -1; unreadable 62 aaaaa62
+report 63 630 aaaaa63 5 3 0 0 0 0 0; react 63 630 NoYume +1; unreadable 63 aaaaa63
+kept=$(saved 62 bbbbb62 9 7 0 0 - yes 👍 ' ')
+table "$kept"
+for each in "a run" "the next one"; do
+  run --table "$d/table.md"
+  want_rc "unreadable PRs, $each" 0
+  row "unreadable PRs, $each: the others are read" "$d/table.md" 61 "| #61 | aaaaa61 | $(ago 5) | 1 | 0 | 0 | - | yes | 👍 |  |"
+  has "unreadable PRs, $each: a saved row stays byte for byte" "$d/table.md" "$kept"
+  row "unreadable PRs, $each: with no saved row it is a row of ?" "$d/table.md" 63 "| #63 | ? | ? | ? | ? | ? | ? | ? |  |  |"
+  check "unreadable PRs, $each: no other row" test "$(rows_of "$d/table.md")" = "63 62 61 "
+  has "unreadable PRs, $each: the row of ? counts for nothing" "$d/table.md" "Right: 2. Wrong: 0. Not marked yet: 0. That makes 2 of the 20 reports that decide about the second stage."
+  check "unreadable PRs, $each: the lines under the table" test "$(tail -n 3 "$d/table.md")" = $'\n'"- $(many 63 "$blank")"$'\n'"- $(many 62 "$stays")"
+  check "unreadable PRs, $each: stderr" test "$(<"$d/err")" = "verify-tally: $(many 63 "$blank")"$'\n'"verify-tally: $(many 62 "$stays")"
+done
+# Without a table the line is on stdout too.
+run
+want_rc "unreadable PRs, with no table" 0
+has "unreadable PRs, with no table: the line" "$d/out" "- $(many 62 "$blank")"
+# Outside --limit nobody asks, and the row of ? stays and counts for nothing.
+run --table "$d/table.md" --limit 1
+row "a row of ? outside the limit" "$d/table.md" 63 "| #63 | ? | ? | ? | ? | ? | ? | ? |  |  |"
+has "a row of ? outside the limit counts for nothing" "$d/table.md" "Right: 2. Wrong: 0. Not marked yet: 0. That makes 2 of the 20 reports that decide about the second stage."
+# The last column can be filled while nobody can read the PR. It counts, and it is kept.
+sed 's/^\(| #63 .*\)|  |$/\1| #70 |/' "$d/table.md" >"$d/new" && mv "$d/new" "$d/table.md"
+run --table "$d/table.md"
+row "a row of ? with a later fix" "$d/table.md" 63 "| #63 | ? | ? | ? | ? | ? | ? | ? |  | #70 |"
+check "a row of ? with a later fix counts as wrong" grep -q '^Right: 2\. Wrong: 1\. ' "$d/table.md"
+readable 62 aaaaa62; readable 63 aaaaa63
+run --table "$d/table.md"
+want_rc "readable again" 0
+row "readable again: a real row, with the later fix" "$d/table.md" 63 "| #63 | aaaaa63 | $(ago 5) | 3 | 0 | 0 | - | yes | 👍 | #70 |"
+row "readable again: the saved row is built again too" "$d/table.md" 62 "| #62 | bbbbb62 | $(ago 9) | 7 | 0 | 0 | - | yes | report missing | |"
+check_not "readable again: no line under the table" grep -q 'could not be read' "$d/table.md"
+check_not "readable again: none on stderr" grep -q 'could not be read' "$d/err"
+
+# A row of ? for a PR that turns out to have no report goes. One whose comment is gone by then is a missing report.
+setup unreadnone; pr 65 MERGED; pr 66 MERGED; pr 67 MERGED
+report 65 650 aaaaa65 5 1 0 0 0 0 0; react 65 650 NoYume +1
+report 67 670 aaaaa67 5 1 0 0 0 0 0
+STUB_FAIL=issues/66/comments run --table "$d/table.md"
+row "comments that can't be read: a row of ?" "$d/table.md" 66 "| #66 | ? | ? | ? | ? | ? | ? | ? |  |  |"
+STUB_FAIL=issues/67/comments run --table "$d/table.md"
+norow "a PR with no report has no row once it is read" "$d/table.md" 66
+row "a PR with a saved row keeps it" "$d/table.md" 67 "| #67 | aaaaa67 | $(ago 5) | 1 | 0 | 0 | - | yes |  |  |"
+rm -f "$d/table.md"; STUB_FAIL=issues/67/comments run --table "$d/table.md"
+gone 67 670
+run --table "$d/table.md"
+row "a report deleted while its PR had a row of ?" "$d/table.md" 67 "| #67 | aaaaa67 | $(ago 5) | 1 | 0 | 0 | - | yes | report missing |  |"
+
+# An open PR counts for nothing yet, whatever its saved row says.
+setup unreadopen; pr 65 MERGED; pr 68 OPEN
+report 65 650 aaaaa65 5 1 0 0 0 0 0
+report 68 680 aaaaa68 5 1 0 0 0 0 0; unreadable 68 aaaaa68
+table "$(saved 68 aaaaa68 5 1 0 0 - yes 👎 '  ')"
+run --table "$d/table.md"
+has "an open PR that can't be read counts for nothing" "$d/table.md" \
+  "Right: 0. Wrong: 0. Not marked yet: 1. That makes 0 of the 20 reports that decide about the second stage. Not in these: 1 PR that is open or has no claim that held or was contradicted."
+
+# Data of one PR that has another shape, and a young report with no check, stop no other PR either.
+setup unreadshape; for i in 65 71 72 73; do pr "$i" MERGED; done
+report 65 650 aaaaa65 5 1 0 0 0 0 0
+verified 71 710 aaaaa71 5; chk aaaaa71 710 71 5 1 0 0 0 0 0 '.state.counts.confirmed = "1"'
+verified 72 720 aaaaa72 5
+verified 73 730 aaaaa73 5; jq -c 'map(.created_at = null)' "$d/comments-73.json" >"$d/new" && mv "$d/new" "$d/comments-73.json"
+run --table "$d/table.md"
+want_rc "PRs with odd data" 0
+check "PRs with odd data: a row each" test "$(rows_of "$d/table.md")" = "73 72 71 65 "
+check "PRs with odd data: three rows of ?" test "$(grep -c '| ? | ? | ? | ? | ? | ? | ? |  |  |$' "$d/table.md")" = 3
+has "a young report with no check: the reason" "$d/err" "verify-tally: PR #72 could not be read: its report on aaaaa72 has no check, though it is not more than 80 days old. $blank"
+has "a count that is no number: the reason" "$d/err" "verify-tally: PR #71 could not be read: can't read the checks of PR #71. $blank"
+check "a comment with no day: a reason" grep -q '^verify-tally: PR #73 could not be read: [^ ].*\. Its row has only ?' "$d/err"
 
 # --- Nothing is written, and the arguments.
 cat "$tmp"/*/log >"$tmp/calls"
