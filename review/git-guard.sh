@@ -1418,7 +1418,7 @@ judge_commit() { # judge_commit <subcommand> <words>
 is_remote() { [[ $1 == origin ]] || { ask; git -C "$spot" config --get "remote.$1.url" >/dev/null 2>&1; }; }
 every_branch="This pushes every branch, main and dev too. Name your own branch: git push -u origin <branch>."
 judge_push() { # judge_push <words>
-  local names=0 name each first='' current=0 deletes=0 to_re="^\+?([^:]*:)?(refs/heads/|heads/)?($protected)$" all="$*"
+  local names=0 name each first='' current=0 deletes=0 to_re="^\+?([^:]*:)?(refs/heads/|heads/)?($protected)$" said="$*"
   # What `echo` or `printf` prints in a substitution without quotes are words of the push too: `$(true && echo main)`.
   # The reader cuts such a substitution apart where a `case` pattern ends in it, so all words are read as one text.
   local end=$'[:space:]\036' printed_to
@@ -1454,7 +1454,7 @@ judge_push() { # judge_push <words>
     esac
     (( $# )) && shift
   done
-  if (( ${#all} <= 2000 )) && [[ $all =~ $printed_to ]]; then
+  if (( ${#said} <= 2000 )) && [[ $said =~ $printed_to ]]; then
     deny "Claude pushes only its own branches. Changes reach ${BASH_REMATCH[6]} through a PR: gh pr create --base dev."
   fi
   if [[ $branch =~ ^($protected)$ ]] && (( names < 2 || (current && ! deletes) )); then
