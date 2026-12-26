@@ -84,6 +84,13 @@ if [[ $cmd == *[\"\'\\]* ]]; then
   [[ $cmd != *\\$'\n'* ]] || typed+=$'\n'$(joined "$cmd" | LC_ALL=C sed -E "$unquote; $no_texts; ${no_texts//\"/$quote}")
 fi
 has() { grep -Eq -- "$1" <<<"$typed"; }
+# The command with no quoted text that holds a blank: there an operator ends no word of a command.
+bare=$cmd
+if [[ $cmd == *[\"\'\\]* ]]; then
+  outside="s/\\\\[\"']//g; $no_texts; ${no_texts//\"/$quote}; $unquote"
+  bare=$(LC_ALL=C sed -E "$outside" <<<"$cmd")
+  [[ $cmd != *\\$'\n'* ]] || bare+=$'\n'$(joined "$cmd" | LC_ALL=C sed -E "$outside")
+fi
 
 w='(^|[^[:alnum:]_-])'                                   # start of a word
 # gh takes the flags of a command between its words too: `gh pr -R o/r merge`, `gh secret --env prod set`. It reads a
@@ -100,7 +107,8 @@ api_write="$write_method|(^|[[:space:]])(-d|--data[a-z-]*|--json)([[:space:]=]|$
 
 # --- Rules that hold in every repo ---------------------------------------------------
 
-if has "${gh}pr${gap}merge([[:space:]]|$)"; then
+# A shell ends a word at an operator too (`gh pr merge;ls`). A quote, a comma or a backtick after it is left to a text.
+if has "${gh}pr${gap}merge([[:space:]]|$)" || grep -Eq -- "${gh}pr${gap}merge[;&|()<>]" <<<"$bare"; then
   if has '--admin' || ! grep -Eq -- '(^|[[:space:]])--auto([[:space:]]|$)' <<<"$cmd"; then   # as typed: a quoted text can name it
     deny "Only 'gh pr merge <n> --auto --rebase' is allowed: GitHub merges once the required checks pass. Merging now, or with --admin, is the user's call."
   fi
@@ -134,7 +142,8 @@ fi
 if has "${gh}repo${gap}(edit|delete|rename|archive)|${gh}(ruleset|rs)${gap}(create|edit|delete)"; then
   deny "Repo settings and rulesets are the user's. Give the user the command instead."
 fi
-repo_url='repos/[^/[:space:]]+/[^/[:space:]]+/?([[:space:]\"'"'"']|$)'
+# Without the slash, an operator behind the name is taken for part of it. `<` is left to a <placeholder>.
+repo_url='repos/[^/[:space:]]+/[^/[:space:]]+(/?([[:space:]\"'"'"']|$)|/[;&|)>])'
 settings="Repo settings, rulesets and branch protection are the user's. Give the user the command instead."
 if has "${gh}api" && has "$write_method" && has "rulesets|/protection|$repo_url"; then deny "$settings"; fi   # curl: judge_curl, below
 
