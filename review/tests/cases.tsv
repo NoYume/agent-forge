@@ -2160,3 +2160,16 @@ deny	feature	git clone --co core.hooksPath=/x u d
 deny	feature	git clone --co=core.hooksPath=/x u d
 allow	feature	git clone --br feature/y u && cd u && git commit -m x
 allow	feature	git clone --bran=feature/y u d && git -C d commit -m x
+deny	feature	git push --al origin
+deny	feature	git push --b origin
+deny	feature	git push --bran origin
+deny	feature	git push --m origin
+deny	feature	git push --mirr origin
+deny	main	git push --pu ci.skip origin
+deny	main	git push --push-opt x origin
+deny	main	git push --rece p origin
+deny	main	git push --e p origin
+allow	feature	git push --pu ci.skip origin feature/x
+allow	feature	git push --atomic origin feature/x
+allow	feature	git push --rep=origin feature/x
+allow	feature	git push --recurse-submodules=no origin feature/x
