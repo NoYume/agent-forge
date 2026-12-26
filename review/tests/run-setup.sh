@@ -1055,6 +1055,15 @@ a rule of the owner's|.rules += [{type: "required_signatures"}]
 a setting that setup doesn't write|(.rules[] | select(.type == "required_status_checks") | .parameters.do_not_enforce_on_create) = true
 a condition that GitHub adds|.conditions.added = {} | .conditions.ref_name.added = true
 CASES
+# A run writes the whole ruleset, so the owner's rule goes. The run says so, and so does a dry run.
+loses="  ruleset 'agent-pr: dev' loses the rules that agent-repo-setup doesn't set: required_signatures, creation"
+new_repo current; put_ruleset 1 'agent-pr: dev' "$dev_ok"; put_ruleset 2 'agent-pr: default branch' "$def_ok"
+edit_ruleset 1 '.rules += [{type: "required_signatures"}, {type: "creation"}]'
+su --check; check_not "a rule of the owner's: check changes nothing, so it names no loss" grep -qF 'loses the rules' "$c/out"
+su --dry-run; check "a rule of the owner's: dry run says what goes" grep -Fxq "$loses" "$c/out"
+su; check "a rule of the owner's: run says what goes" grep -Fxq "$loses" "$c/out"
+check "a rule of the owner's: the other ruleset loses none" test "$(grep -cF 'loses the rules' "$c/out")" -eq 1
+su; check_not "a rule of the owner's: the next run has none to name" grep -qF 'loses the rules' "$c/out"
 
 # A ruleset GitHub refuses is reported with GitHub's reason. gh's own line holds only the message,
 # and the reason is in the errors of the body. A repo without the app refuses the app as a check
