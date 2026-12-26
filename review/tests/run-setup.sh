@@ -723,7 +723,9 @@ check "renamed check: dry run would replace the dev ruleset" grep -qF "would run
 check "renamed check: dry run would replace the default ruleset" grep -qF "would run: gh api -X PUT repos/NoYume/stub/rulesets/2 (ruleset 'agent-pr: default branch')" "$c/out"
 check "renamed check: dry run names the dev ruleset" grep -Fxq "  $(not_named 'agent-pr: dev' main)" "$c/out"
 check "renamed check: dry run names the default ruleset" grep -Fxq "  $(not_named 'agent-pr: default branch' main)" "$c/out"
-check "renamed check: dry run names it before the would-run line" bash -c 'awk -v a="$2" -v b="$3" "\$0 == a {x = NR} index(\$0, b) {y = NR} END {exit !(x && y && y == x + 1)}" "$1"' _ "$c/out" "  $(not_named 'agent-pr: dev' main)" "would run: gh api -X PUT repos/NoYume/stub/rulesets/1 "
+check "renamed check: dry run names it, then what would change, then the would-run line" test "$(grep -A2 -Fx "  $(not_named 'agent-pr: dev' main)" "$c/out")" = "  $(not_named 'agent-pr: dev' main)
+  ruleset 'agent-pr: dev' would stop requiring: risk-gate. It would start requiring: risk-gate (dev), risk-gate verdict (dev).
+  would run: gh api -X PUT repos/NoYume/stub/rulesets/1 (ruleset 'agent-pr: dev')"
 check "renamed check: dry run changes nothing" test "$(writes)" -eq 0
 su; want_rc "renamed check: run" 0
 check "renamed check: the dev ruleset was replaced" test "$(sent_to 'agent-pr: dev')" = 'api repos/NoYume/stub/rulesets/1'
