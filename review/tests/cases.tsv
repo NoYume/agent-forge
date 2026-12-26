@@ -2173,3 +2173,8 @@ allow	feature	git push --pu ci.skip origin feature/x
 allow	feature	git push --atomic origin feature/x
 allow	feature	git push --rep=origin feature/x
 allow	feature	git push --recurse-submodules=no origin feature/x
+deny	feature	git am --message --no-verify x.patch
+deny	feature	git am --m --no-verify x.patch
+deny	feature	git am --mess --no-verify x.patch
+allow	feature	git am --message x.patch
+allow	feature	git commit --message --no-edit --amend

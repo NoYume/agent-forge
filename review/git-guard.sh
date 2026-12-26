@@ -1213,7 +1213,8 @@ judge_commit() { # judge_commit <subcommand> <words>
       case $1 in
         --) break ;;
         --no-v | --no-ve | --no-ver | --no-veri*) deny "$skipped_hooks" ;;
-        --message | --file | --author | --date | --template | --reuse-message | --reedit-message | --fixup | --squash | --trailer | --cleanup | --pathspec-from-file) shift ;;
+        # am has none of these: its --message is --message-id, which takes no value.
+        --message | --file | --author | --date | --template | --reuse-message | --reedit-message | --fixup | --squash | --trailer | --cleanup | --pathspec-from-file) [[ $sub == am ]] || shift ;;
         --*) ;;
         # In joined short options, a flag of $valued takes the rest of the word as its value, so an n after it is
         # no option. One of $next takes the next word when nothing is left of this one.
