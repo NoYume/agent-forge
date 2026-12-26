@@ -517,17 +517,29 @@ read_commands() {
     out[++m] = "("
     if (m - free > 100) exit 3
   }
-  # What a long substitution prints of a flag that skips hooks or of the hooks key, as a command that stands for it.
-  function printed(t,   low, at, x, key) {
-    if (t !~ /echo|printf/) return ""
-    if (t ~ /(echo|printf)[^)`]*--no-(v|ve|ver|veri|verif|verify)([^a-z-]|$)/) return " : && echo --no-verify"
-    if (t ~ /(echo|printf)([ \t\n]+[^ \t\n)`;|&]+)*[ \t\n]+["\047]?-[aeiopqsvz]*n[aeiopqsvz]*["\047]?[ \t\n]*([)`]|;;|;[ \t\n]*fi)/) return " : && echo -n"
-    low = tolower(t)
-    if (!match(low, /(echo|printf)[^)`]*core\.hookspath/)) return ""
-    at = RSTART + RLENGTH - 14; x = substr(t, at)
-    match(x, /^[^ \t\n)"\047`;|&]*([ \t]+[^ \t\n)"\047`;|&-][^ \t\n)"\047`;|&]*)?/)
-    key = substr(x, 1, RLENGTH)
-    return " : && echo " (substr(t, at - 6, 6) ~ /-c[ \t]*["\047]?$/ ? "-c " : "") key
+  # Whether a piece of a substitution ends in `-n`, alone or in a group, behind an echo or a printf of its own.
+  function says_n(piece,   part, m) {
+    m = split(piece, part, /[;|&]/); piece = part[m]
+    return piece ~ /(echo|printf)[ \t\n]/ && piece ~ /[ \t\n]["\047]?-[aeiopqsvz]*n[aeiopqsvz]*["\047]?[ \t\n]*$/
+  }
+  # What a long substitution prints of a flag that skips hooks or of the hooks key, as a command that stands for it. The
+  # pieces end at each `)` and backtick: a pattern from each echo to the flag takes minutes on a long text.
+  function printed(t,   u, seg, n, k, r, low, at, x, key, short) {
+    if (t !~ /echo|printf/ || t !~ /--no-v|-[aeiopqsvz]*n|\.[Hh][Oo][Oo][Kk]/) return ""
+    u = t; gsub(/;;|;[ \t\n]*fi/, ")", u); n = split(u, seg, /[)`]/)
+    for (k = 1; k <= n; k++) {
+      if (k < n && says_n(seg[k])) short = " : && echo -n"
+      if (!match(seg[k], /echo|printf/)) continue
+      r = substr(seg[k], RSTART)
+      if (r ~ /--no-(v|ve|ver|veri|verif|verify)([^a-z-]|$)/) return " : && echo --no-verify"
+      low = tolower(r)
+      if (key == "" && (at = index(low, "core.hookspath"))) {
+        x = substr(r, at)
+        match(x, /^[^ \t\n)"\047`;|&]*([ \t]+[^ \t\n)"\047`;|&-][^ \t\n)"\047`;|&]*)?/)
+        key = " : && echo " (substr(r, at > 6 ? at - 6 : 1, at > 6 ? 6 : at - 1) ~ /-c[ \t]*["\047]?$/ ? "-c " : "") substr(x, 1, RLENGTH)
+      }
+    }
+    return key != "" ? key : short
   }
   function close_it(   k, s, option) {
     end_command(); while (nested > nests[d]) end_loop()
@@ -894,7 +906,11 @@ cut_blanks() {
       }
       for (; first <= n; first++) if (piece[first] != "") print piece[first]
       # `-n` skips the hooks of a commit, so it counts where echo or printf has nothing to print behind it.
-      if ($0 ~ /(echo|printf)([ \t\n]+[^ \t\n)`;|&]+)*[ \t\n]+["\047]?-[aeiopqsvz]*n[aeiopqsvz]*["\047]?[ \t\n]*([)`]|;;|;[ \t\n]*fi)/) flags = flags "-n\n"
+      t = $0; gsub(/;;|;[ \t\n]*fi/, ")", t); m = split(t, seg, /[)`]/)
+      for (i = 1; i < m; i++) {
+        k = split(seg[i], part, /[;|&]/); x = part[k]
+        if (x ~ /(echo|printf)[ \t\n]/ && x ~ /[ \t\n]["\047]?-[aeiopqsvz]*n[aeiopqsvz]*["\047]?[ \t\n]*$/) { flags = flags "-n\n"; break }
+      }
       printf "%s", flags
     }') || give_up
   [[ -z $words ]] || while IFS= read -r each; do given+=("$each"); done <<<"$words"
@@ -1288,7 +1304,7 @@ is_branch() { git -C "$spot" show-ref --verify --quiet "refs/heads/$1" 2>/dev/nu
 off_limits() { [[ $branch =~ ^($protected)$ ]] && { [[ $tree == clone* ]] || git -C "$spot" rev-parse -q --verify HEAD >/dev/null 2>&1; }; }
 
 # `-n` alone or in a group, as the word that echo or printf ends with: a flag that skips the hooks of commit and am.
-prints_n='^(\$\(|`).*(echo|printf)([[:space:]]+[^[:space:])`;|&]+)*[[:space:]]+["'"'"']?-[aeiopqsvz]*n[aeiopqsvz]*["'"'"']?[[:space:]]*([)`]|;;|;[[:space:]]*fi)'
+prints_n='^(\$\(|`).*(echo|printf)[^)`;|&]*[[:space:]]["'"'"']?-[aeiopqsvz]*n[aeiopqsvz]*["'"'"']?[[:space:]]*([)`]|;;|;[[:space:]]*fi)'
 # A word in quotes that is a substitution which prints a flag that skips hooks: git gets it as an option where it reads one.
 prints_flag='^(\$\(|`).*(echo|printf)[^)`]*[[:space:]"'"'"']--no-ve?r?i?f?y?([^[:alnum:]-]|$)'
 judge_commit() { # judge_commit <subcommand> <words>
@@ -1309,7 +1325,7 @@ judge_commit() { # judge_commit <subcommand> <words>
         -*)
           [[ $1 =~ ^-[^${valued}[:space:]]*n ]] && deny "$skipped_hooks"
           [[ $1 =~ ^-[^${valued}[:space:]]*[${next}]$ ]] && shift ;;
-        [\$\`]*) [[ ! $1 =~ $prints_flag && ! $1 =~ $prints_n ]] || deny "$skipped_hooks" ;;
+        [\$\`]*) [[ ! $1 =~ $prints_flag ]] && { (( ${#1} > 2000 )) || [[ ! $1 =~ $prints_n ]]; } || deny "$skipped_hooks" ;;
       esac
       (( $# )) && shift
     done
@@ -1377,7 +1393,7 @@ judge_curl() { # judge_curl <words>: the methods and paths of GitHub's settings;
       *)
         # Also with each substitution made one word: a path in it, as in `$(basename "$PWD")`, is no part of this one.
         short=$1
-        while [[ $short =~ \$\([^()]*\)|\`[^\`]*\` ]]; do short=${short/"${BASH_REMATCH[0]}"/\$_}; done
+        while (( ${#short} <= 2000 )) && [[ $short =~ \$\([^()]*\)|\`[^\`]*\` ]]; do short=${short/"${BASH_REMATCH[0]}"/\$_}; done
         known "$1"; [[ ! $filled =~ $repo_path && ! $short =~ $repo_path ]] || path=1 ;;
     esac
     (( $# )) && shift
