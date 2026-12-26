@@ -584,10 +584,10 @@ read_commands() {
   }
   # What a long substitution prints of a flag that skips hooks or of the hooks key, as a command that stands for it. The
   # pieces end at each `)` and backtick: a pattern from each echo to the flag takes minutes on a long text.
-  function printed(t,   u, seg, n, k, r, low, at, x, key, short) {
+  function printed(t,   u, seg, n, k, r, low, at, x, key, short, flag) {
     if (t !~ /echo|printf/ || t !~ /--no-v|-[aeiopqsvz]*n|\.[Hh][Oo][Oo][Kk]/) return ""
     # Also a flag that a variable collects first: `F=--no-...; echo $F`.
-    if (t ~ /(^|[ \t\n"\047(`;&|{=])--no-(v|ve|ver|veri|verif|verify)([^a-z-]|$)/) return " : && echo --no-verify"
+    if (t ~ /(^|[ \t\n"\047(`;&|{=])--no-(v|ve|ver|veri|verif|verify)([^a-z-]|$)/) flag = " : && echo --no-verify"
     u = t; gsub(/;;|;[ \t\n]*fi/, ")", u); n = split(u, seg, /[)`]/)
     for (k = 1; k <= n; k++) {
       if (k < n && says_n(seg[k])) short = " : && echo -n"
@@ -600,7 +600,8 @@ read_commands() {
         key = " : && echo " (substr(r, at > 6 ? at - 6 : 1, at > 6 ? 6 : at - 1) ~ /-c[ \t]*["\047]?$/ ? "-c " : "") substr(x, 1, RLENGTH)
       }
     }
-    return key != "" ? key : short
+    if (flag != "") short = flag   # it skips the hooks, as `-n` does: no need to say both
+    return key (key != "" && short != "" ? ";" : "") short   # the key may be written where the flag is nothing: `git config`
   }
   function close_it(   k, s, option, t, whole) {
     end_command(); while (nested > nests[d]) end_loop()
