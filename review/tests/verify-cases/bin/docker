@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# A stand-in for docker in the tests of verify-run. It starts nothing and never runs a probe. It keeps
+# these files in $STUB_DIR:
+#   calls      every call, its arguments on one line
+#   up/<name>  a container that is there: made by `run`, gone when the run ends or is removed
+#   most       how many containers were there at once, one number for each `run`
+#   env        the environment of the last `run`
+#   tag        the name of the image that was built
+#   tree       a copy of the folder that the first `run` with the line "tree" would mount at /src
+# `run` reads the file it would mount at /probe.sh and follows its lines. Before the first of them it prints
+# the line that probe-entry prints when the container is up.
+#   out <text>               prints the text and a line break
+#   docker <text>            the same on stderr, where only Docker itself writes
+#   silent                   as the first line: the container never says that it is up
+#   bytes <n>                prints n bytes, and "last" at the end
+#   status <n>               ends with that status. Without this line, 0
+#   from-src                 ends with the number in the file "status" of the folder for /src
+#   nap <seconds>            waits
+#   crowd <n>                waits until n containers are there, for 20 seconds at most
+#   refuse <n>               the first n runs of this probe end as Docker's own error, 125
+#   hang                     waits until the container is removed, then ends with 137
+#   stuck                    never ends, whatever happens to the container
+# STUB_INFO, STUB_IMAGE, STUB_BUILD and STUB_PS are what `info`, `image inspect`, `build` and `ps` do: fail,
+# hang, or, with a number, fail that many times. STUB_IMAGE=missing is an image that isn't there.
+set -uo pipefail
+
+d=$STUB_DIR
+printf '%s\n' "$*" >>"$d/calls"
+mkdir -p "$d/up"
+# first <file>: makes the file and fails when it is there. Four runs can come at once, and with the mkdir
+# of Ubuntu 26.04 two of them can both make the same folder.
+first() { ( set -C; : >"$d/$1" ) 2>/dev/null; }
+# acts <name> <what to do>
+acts() {
+  local i
+  case $2 in
+    fail) echo "failed to connect to the docker API" >&2; exit 1 ;;
+    hang) sleep 60 ;;
+    [1-9]) for (( i = 0; i < $2; i++ )); do ! first "$1-failed-$i" || exit 1; done ;;
+  esac
+}
+
+case "$1 ${2:-}" in
+  "info "*) acts info "${STUB_INFO:-}" ;;
+  "context inspect") echo "unix:///stub.sock" ;;
+  "image inspect")
+    acts image "${STUB_IMAGE:-}"
+    name=${!#}
+    if [[ ${STUB_IMAGE:-} == missing || ( $name != sha256:* && $name != "$(cat "$d/tag" 2>/dev/null)" ) ]]; then
+      echo "Error response from daemon: No such image" >&2; exit 1
+    fi
+    printf 'sha256:%064d\n' 7 ;;
+  "build "*)
+    echo "a line of the build on stdout"
+    acts build "${STUB_BUILD:-}"
+    while (( $# )); do
+      [[ $1 != --tag ]] || echo "$2" >"$d/tag"
+      shift
+    done ;;
+  "ps "*)
+    acts ps "${STUB_PS:-}"
+    ls "$d/up" ;;
+  "rm "*)
+    shift
+    for name in "$@"; do rm -f "$d/up/$name"; done ;;
+  "run "*)
+    env >"$d/env"
+    name='' src='' probe=''
+    while (( $# )); do
+      case $1 in
+        --name) name=$2 ;;
+        type=bind,src=*,dst=/src,*) src=${1#type=bind,src=}; src=${src%%,dst=*} ;;
+        type=bind,src=*,dst=/probe.sh,*) probe=${1#type=bind,src=}; probe=${probe%%,dst=*} ;;
+      esac
+      shift
+    done
+    : >"$d/up/$name"
+    ls "$d/up" | wc -l | tr -d ' ' >>"$d/most"
+    status=0 said=0
+    while read -r word rest || [[ -n $word ]]; do
+      case $word in
+        silent) said=1 ;;
+        refuse | docker) ;;
+        *) (( said )) || echo 'agent-verify: the container is up'; said=1 ;;
+      esac
+      case $word in
+        out) printf '%s\n' "$rest" ;;
+        docker) printf '%s\n' "$rest" >&2 ;;
+        bytes) printf '%*s' "$rest" '' | tr ' ' a; printf last ;;
+        status) status=$rest ;;
+        from-src) status=$(cat "$src/status") ;;
+        nap) sleep "$rest" ;;
+        crowd) for (( i = 0; i < 200; i++ )); do (( $(ls "$d/up" | wc -l) < rest )) || break; sleep 0.1; done ;;
+        tree) ! first copied || cp -RPp "$src" "$d/tree" ;;
+        refuse)
+          for (( i = 0; i < rest; i++ )); do
+            if first "refused-${probe##*/}-$i"; then
+              echo "docker: Error response from daemon: ::error::words" >&2
+              rm -f "$d/up/$name"
+              exit 125
+            fi
+          done ;;
+        hang)
+          while [[ -e $d/up/$name ]]; do sleep 0.1; done
+          exit 137 ;;
+        stuck) while :; do sleep 1; done ;;
+      esac
+    done <"$probe"
+    rm -f "$d/up/$name"
+    exit "$status" ;;
+  *) echo "stub docker: unexpected call: $*" >&2; exit 98 ;;
+esac

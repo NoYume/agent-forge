@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
-# Tests for the verifier's scripts. So far: verify-rules, which decides each claim's result.
-# VERIFY_RULES picks the script under test; the default is the copy in this checkout.
+# Tests for the verifier's scripts: verify-rules, which decides each claim's result and words the report,
+# verify-read, which has the model write the claims and the probes, verify-judge, which has it doubt a
+# probe, and verify-run, which runs the probes. No model is called and no container starts here:
+# run-verify-container.sh tests those.
+# VERIFY_RULES, VERIFY_READ, VERIFY_JUDGE and VERIFY_RUN pick the scripts under test; the default is the
+# copy in this checkout.
 #
 # A side of a claim is written as the exit statuses of its runs, the first try first: "40 40" is two
 # runs, "40" is one, "-" is none, and T before a status marks a run that ran out of time.
@@ -1559,6 +1563,431 @@ report_exit "report --cause with no commit" 1 --cause run 86
 report_exit "report --earlier with one number" 1 "$tmp/results.json" "$tmp/plan.json" "$tmp/record.json" --earlier 1
 cp "$rules" "$(dirname "$rules")/verify.jq" "$tmp/alone/"
 blamed "no common.jq" "/agent-gate/common.jq" "$tmp/alone/verify-rules" report --cause run 86 "$report_new"
+
+# === verify-run, with the stand-in for docker in verify-cases/bin. It starts no container and runs no
+#     probe: a probe here is a list of words for the stand-in. run-verify-container.sh has the real ones.
+runner=${VERIFY_RUN:-$here/../../.github/verifier/verify-run}
+stub=$here/verify-cases/bin
+image=sha256:$(printf '%064d' 7)
+
+# tarball <file.tgz>: packs the entries on stdin, one on each line: type|name|link|mode|size|text. The
+# types are tar's: 0 file, 1 hard link, 2 symlink, 3 and 4 devices, 5 folder, 6 fifo, x and g pax. No
+# size means the text's own. A pax text is a list of key=value with ; between them.
+tarball() {
+  perl -e '
+    while (my $line = <STDIN>) {
+      chomp $line;
+      my ($type, $name, $link, $mode, $size, $text) = split /\|/, $line, 6;
+      $text = "" unless defined $text;
+      if ($type eq "x" or $type eq "g") {
+        my $all = "";
+        for my $pair (split /;/, $text) {
+          $pair =~ s/\\0/\0/g;
+          my $n = length($pair) + 2;
+          $n++ while length($n) + length($pair) + 2 > $n;
+          $all .= "$n $pair\n";
+        }
+        $text = $all;
+      }
+      $size = length $text if $size eq "";
+      my $head = pack "a100a8a8a8a12a12a8a1a100a6a2a32a32a8a8a155x12", $name, sprintf("%07o", oct($mode || "644")), "0000000", "0000000",
+        sprintf("%011o", $size), "00000000000", "        ", $type, $link, "ustar", "00", "root", "wheel", "", "", "";
+      substr($head, 148, 8) = sprintf("%06o\0 ", unpack("%32C*", $head));
+      print $head, $text, "\0" x (-length($text) % 512);
+    }
+    print "\0" x 1024;
+  ' | gzip -nc > "$1"
+}
+# version <file.tgz> <status>: a version of the code, one folder with a file that holds a status.
+version() { printf '%s\n' '5|top/||755||' "0|top/status||644||$2" | tarball "$1"; }
+version "$tmp/old.tgz" 41
+version "$tmp/new.tgz" 40
+
+# probe <id> <kind> <line for the stand-in>...: a claim with that probe.
+probe() {
+  local id=$1 kind=$2; shift 2
+  claim "$id" "$kind" | jq -c --arg p "$(printf '%s\n' "$@")" '.probe = $p'
+}
+# new <case> <claim>...: a folder of its own for one run of the script, in $c.
+new() {
+  c=$tmp/runs/$1; shift
+  mkdir -p "$c/in"
+  cp "$tmp/old.tgz" "$tmp/new.tgz" "$c/in/"
+  plan "$@"
+  mv "$tmp/plan.json" "$c/in/plan.json"
+  : > "$c/calls"
+}
+# go [NAME=value]...: runs the script on the case, beside the others. `wait` ends them all.
+go() {
+  ( rc=0 SECONDS=0
+    env PATH="$stub:$PATH" STUB_DIR="$c" "$@" "$runner" probes "$c/in" "$c/out" "$image" > "$c/stdout" 2>"$c/err" || rc=$?
+    echo "$rc" > "$c/rc"; echo "$SECONDS" > "$c/took" ) &
+}
+# at <case>: makes it the one the checks read.
+at() { c=$tmp/runs/$1; rc=$(cat "$c/rc"); }
+# rec <name> <jq filter> <want>: the filter's value on the case's record.
+rec() {
+  if (( rc == 0 )); then is "$1" "$3" "$(jq -c "$2" "$c/out/record.json" 2>&1 || true)"
+  else is "$1" "$3" "exit $rc: $(head -n 1 "$c/err")"; fi
+}
+# calls <word>: how often docker was called with it first.
+calls() { grep -cE "^$1( |$)" "$c/calls" || true; }
+# clean <name>: no container and no temporary folder of the case is left.
+clean() {
+  is "$1: no container is left" "" "$(ls "$c/up" 2>&1)"
+  is "$1: its temporary folder is gone" 0 "$(sources | while read -r p; do ls -d "$p" 2>/dev/null || true; done | wc -l | tr -d ' ')"
+}
+# sources: the folders that were to be mounted at /src.
+sources() { sed -nE 's|^run .*type=bind,src=([^,]*),dst=/src,.*|\1|p' "$c/calls" | sort -u; }
+# none <case> <word>: exit 2, no record, a message with that word that quotes nothing, no container left.
+none() {
+  at "$1"
+  n=$((n + 1))
+  if (( rc != 2 )); then bad "$1: exit $rc, want 2"
+  elif [[ -e $c/out/record.json ]]; then bad "$1: there is a record"
+  elif [[ -s $c/stdout ]]; then bad "$1: something was printed"
+  elif ! grep -q -- "$2" "$c/err"; then bad "$1: no \"$2\" in the message: $(head -c 300 "$c/err")"
+  elif grep -q 'SECRET\|::' "$c/err"; then bad "$1: the message quotes its input"
+  elif [[ -n $(ls "$c/up" 2>/dev/null) ]]; then bad "$1: a container is left"
+  fi
+}
+
+# --- What docker is told, and what the record says.
+new whole "$(probe 1 new 'docker WARNING: words of its own' tree 'out to stdout' 'crowd 4' 'nap 0.4' from-src)" "$(claim 2 kept no-probe)" \
+  "$(probe 3 edge '# SECRET' 'status 40')"
+mkdir "$c/out"; echo stale > "$c/out/record.json"
+go DOCKER_CONFIG="$tmp/their-config" SOME_TOKEN=SECRET
+new no-claims; edit "runs/no-claims/in/plan.json" '.status = "no-claims"'; go
+new output "$(probe 1 edge 'bytes 19996')" "$(probe 2 edge 'bytes 19997')" "$(probe 3 edge 'bytes 19994' 'out €')" "$(probe 4 edge 'out ü€')" \
+  "$(probe 5 edge 'out agent-verify: the container is up')"; go
+new longest "$(probe 1 edge 'status 40' | jq -c '.probe += "\n" + "#" * (7999 - (.probe | length))')"; go
+
+# --- Runs that end badly.
+new hangs "$(probe 1 edge 'out before' hang)" "$(probe 2 edge 'status 40')"; go VERIFY_RUN_SECONDS=5
+new stuck "$(probe 1 edge stuck)"; go VERIFY_RUN_SECONDS=2
+new refused-once "$(probe 1 edge 'refuse 1' 'status 40')"; go
+new refused-always "$(probe 1 edge 'refuse 99')" "$(probe 2 edge 'status 40')"; go
+new nothing-started "$(probe 1 edge 'refuse 99')"; go
+new ends-in-125 "$(probe 1 edge 'out ::error::SECRET' 'docker WARNING: SECRET' 'status 125')"; go
+new never-up "$(probe 1 edge silent 'out SECRET' 'out agent-verify: the container is up' 'docker ::error::words' 'status 40')" "$(probe 2 edge 'status 40')"; go
+new nothing-up "$(probe 1 edge silent 'status 0')"; go
+new never-up-in-time "$(probe 1 edge silent hang)"; go VERIFY_RUN_SECONDS=2
+new all-time "$(probe 1 edge 'status 40')" "$(for i in 2 3 4 5 6 7 8; do probe "$i" edge hang; done)"; go VERIFY_ALL_SECONDS=4
+new all-time-stuck "$(probe 1 edge 'status 41')" "$(probe 2 edge stuck)"; go VERIFY_ALL_SECONDS=4
+new both-limits "$(probe 1 edge hang)" "$(probe 2 edge hang)"; go VERIFY_RUN_SECONDS=5 VERIFY_ALL_SECONDS=9
+
+# --- A clock that steps. No result depends on ms, so a wrong time must not cost the record.
+mkdir -p "$tmp/clock/Time"
+cat > "$tmp/clock/Time/HiRes.pm" <<'PM'
+package Time::HiRes;
+# Each call adds a byte to $FAKE_CALLS. "back" goes 5 seconds back at each call, "ahead" leaps after the fifth.
+sub clock_gettime {
+  open my $h, ">>", $ENV{FAKE_CALLS} or die; print $h "x"; close $h;
+  my $n = -s $ENV{FAKE_CALLS};
+  $ENV{FAKE_CLOCK} eq "back" ? 1000000 - 5 * $n : $n <= 5 ? 100 : 9000000000;
+}
+sub import { my $to = caller; *{"${to}::clock_gettime"} = \&clock_gettime; *{"${to}::CLOCK_MONOTONIC"} = sub () { 1 } }
+1;
+PM
+new clock-back "$(probe 1 edge 'nap 0.4' 'status 40')"; go PERL5LIB="$tmp/clock" FAKE_CLOCK=back FAKE_CALLS="$c/clock"
+new clock-ahead "$(probe 1 edge 'nap 3' 'status 40')"; go PERL5LIB="$tmp/clock" FAKE_CLOCK=ahead FAKE_CALLS="$c/clock" VERIFY_ALL_SECONDS=99999999999
+
+# --- Docker doesn't answer, or the image is missing.
+new docker-down "$(probe 1 edge 'status 40')"; mkdir "$c/out"; echo stale > "$c/out/record.json"; go STUB_INFO=fail
+new docker-hangs "$(probe 1 edge 'status 40')"; go STUB_INFO=hang VERIFY_RUN_SECONDS=2
+new docker-leaves "$(probe 1 edge 'status 40')"; go STUB_PS=fail
+new docker-hangs-at-the-end "$(probe 1 edge 'status 40')"; go STUB_PS=hang VERIFY_RUN_SECONDS=2
+new docker-comes-back "$(probe 1 edge 'status 40')"; go STUB_PS=4
+new no-image "$(probe 1 edge 'status 40')"; go STUB_IMAGE=missing
+wait
+
+at whole
+rec "the whole record but the runs" 'del(.runs)' "{\"v\":1,\"plan_sha\":\"$(sha "$c/in/plan.json")\",\"image\":\"$image\"}"
+rec "two claims with a probe give eight runs, one without gives none" '[.runs[] | [.claim, .side, .try, .status]]' \
+  '[[1,"old",1,41],[1,"old",2,41],[1,"new",1,40],[1,"new",2,40],[3,"old",1,40],[3,"old",2,40],[3,"new",1,40],[3,"new",2,40]]'
+rec "a run's fields" '.runs[0] | (.ms |= (. >= 400 and . < 60000)) | [keys_unsorted, .ms, .timed_out, .cut]' \
+  '[["claim","side","try","status","timed_out","ms","output","cut"],true,false,false]'
+rec "the output is the container's, without its first line and Docker's own words" '[.runs[] | select(.claim == 1) | .output] | unique' '["to stdout\n"]'
+is "the rules take the record" '["confirmed","unchecked","held"]' \
+  "$("$rules" results "$c/in/plan.json" "$c/out/record.json" - 2>&1 | jq -c '[.claims[].result]' 2>&1 || true)"
+is "docker ran eight times" 8 "$(calls run)"
+# The two folders, the probe's file and the container's name differ from run to run.
+given=$(sed -nE '/^run /{ s|src=/[^,]*/[A-Za-z0-9]+,dst=/src,|src=SRC,dst=/src,|; s|src=/[^,]*/probe-[13],|src=PROBE,|; s|--name agent-verify-[0-9a-f]{16}-[0-9]+-1 |--name NAME |; p; }' "$c/calls" | sort -u)
+is "the arguments of a run" "run --rm --pull never --network none --ipc none --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /work:rw,exec,nosuid,nodev,size=1g,mode=1777 --tmpfs /tmp:rw,exec,nosuid,nodev,size=512m,mode=1777 --memory 2g --memory-swap 2g --cpus 1 --pids-limit 512 --log-driver none --user 1000:1000 --mount type=bind,src=SRC,dst=/src,readonly --mount type=bind,src=PROBE,dst=/probe.sh,readonly --name NAME $image" "$given"
+is "every container has a name of its own" 8 "$(sed -nE 's/.*--name ([^ ]*).*/\1/p' "$c/calls" | sort -u | wc -l | tr -d ' ')"
+is "each version has one folder" 2 "$(sources | wc -l | tr -d ' ')"
+is "a folder's name doesn't say which version it holds" 0 "$(sources | grep -ciE '/(old|new|1|2)$' || true)"
+is "four at a time" 4 "$(sort -n "$c/most" 2>/dev/null | tail -n 1)"
+is "no text of the plan is on a command line" 0 "$(grep -c 'SECRET\|to stdout' "$c/calls" || true)"
+is "docker is asked with an empty config of its own" "" "$(grep -F "DOCKER_CONFIG=$tmp/their-config" "$c/env" 2>&1 || true)"
+is "and still finds the same docker" "DOCKER_HOST=unix:///stub.sock" "$(grep '^DOCKER_HOST=' "$c/env" 2>&1 || true)"
+clean "a run that went well"
+
+at no-claims; rec "a plan with no claims" .runs '[]'; is "a plan with no claims starts nothing" 0 "$(calls run)"
+at output
+of() { echo "[.runs[] | select(.claim == $1) | $2] | unique"; }
+rec "20,000 bytes are kept whole" "$(of 1 '[(.output | utf8bytelength), .output[-5:], .cut]')" '[[20000,"alast",false]]'
+rec "one byte more is cut" "$(of 2 '[(.output | utf8bytelength), .output[-5:], .cut]')" '[[20000,"aalas",true]]'
+rec "a character that the cut splits is replaced" "$(of 3 '[.output[-5:], .cut]')" '[["last�",true]]'
+rec "a character that isn't cut stays" "$(of 4 .output)" '["ü€\n"]'
+rec "only the first line is the container's" "$(of 5 .output)" '["agent-verify: the container is up\n"]'
+at longest; rec "a probe of 8,000 bytes" '[.runs[].status]' '[40,40,40,40]'
+
+at hangs
+rec "a run that hangs is ended" "$(of 1 '[.timed_out, .status, .output, (.ms >= 5000)]')" '[[true,137,"before\n",true]]'
+rec "and the claim after it still runs" "$(of 2 '[.timed_out, .status]')" '[[false,40]]'
+clean "a run that hangs"
+at stuck; rec "a docker that never comes back is ended too" "$(of 1 '[.timed_out, .status]')" '[[true,137]]'; clean "a docker that never comes back"
+at refused-once
+rec "a container that didn't start is tried once more" '[.runs[].status]' '[40,40,40,40]'
+is "and only that one" 5 "$(calls run)"
+at refused-always
+rec "a container that never starts isn't recorded" '[.runs[].claim]' '[2,2,2,2]'
+is "it was tried twice" 12 "$(calls run)"
+is "Docker's words reach the log without a workflow command" 0 "$(grep -c '::' "$c/err" || true)"
+none nothing-started "no container could be started"
+at ends-in-125
+rec "a run that ends in 125 is a run" '[.runs[] | [.status, .timed_out, .output]] | unique' '[[125,false,"::error::SECRET\n"]]'
+is "it isn't repeated" 4 "$(calls run)"
+is "and nothing of it reaches the log" "" "$(cat "$c/err")"
+at never-up
+rec "a container that never said it was up gave no run, whatever its status" '[.runs[].claim]' '[2,2,2,2]'
+is "it was tried twice too" 12 "$(calls run)"
+is "the log has Docker's words and not the container's" "8 0" "$(grep -c 'errorwords' "$c/err" || true) $(grep -c 'SECRET\|::' "$c/err" || true)"
+none nothing-up "no container could be started"
+at never-up-in-time; rec "unless its time was over" '[.runs[] | [.timed_out, .status]] | unique' '[[true,137]]'
+at all-time
+rec "what ended before the time for all runs was over is in the record" '[.runs[] | [.claim, .status, .timed_out]]' \
+  '[[1,40,false],[1,40,false],[1,40,false],[1,40,false]]'
+is "a run that the end cut short isn't, and none starts after it" 8 "$(calls run)"
+is "nothing waited for its own 60 seconds" "" "$([[ $(cat "$c/took") -lt 30 ]] || cat "$c/took")"
+clean "the end of all time"
+at all-time-stuck
+rec "a docker that never comes back doesn't cost the record at the end" '[.runs[] | [.claim, .status]] | unique' '[[1,41]]'
+is "nor does anything wait for it" "" "$([[ $(cat "$c/took") -lt 30 ]] || cat "$c/took")"
+clean "a docker that never comes back at the end"
+at both-limits
+rec "a run that reached its own limit first is in the record" '[.runs[] | [.claim, .timed_out]] | unique' '[[1,true]]'
+clean "both limits"
+
+at clock-back; rec "a clock that steps back" '[.runs[] | [.status, .ms]] | unique' '[[40,0]]'
+at clock-ahead; rec "a clock that leaps ahead" '[.runs[] | [.timed_out, .ms]] | unique' '[[true,999999999]]'
+is "the rules take that record" '"unchecked"' "$("$rules" results "$c/in/plan.json" "$c/out/record.json" - 2>&1 | jq -c '.claims[0].result' 2>&1 || true)"
+
+none docker-down "Docker doesn't answer"
+none docker-hangs "Docker doesn't answer"
+none docker-leaves "Docker stopped answering"
+none docker-hangs-at-the-end "Docker stopped answering"
+is "nothing waits for it five times" "" "$([[ $(cat "$c/took") -lt 15 ]] || cat "$c/took")"
+at docker-comes-back; rec "a docker that fails four times at the end doesn't cost the record" '[.runs[].status]' '[40,40,40,40]'
+clean "a docker that comes back"
+none no-image "image"
+
+# --- Stopped from outside: no container, no record and no process stays. A shell starts a background job
+#     with INT ignored, unless it has a group of its own.
+# ended <name>: every process that was started with the pipe $c/held as its fd 9 has ended.
+ended() {
+  local since=$SECONDS
+  wait "$reader"
+  is "$1: nothing that it started is left" "" "$( (( SECONDS - since < 5 )) || echo "after $((SECONDS - since)) s")"
+}
+# stopped <signal> <exit status>
+stopped() {
+  local i=0 pid
+  new "stopped by $1" "$(probe 1 edge hang)"
+  mkfifo "$c/held"; cat "$c/held" & reader=$!
+  set -m
+  env PATH="$stub:$PATH" STUB_DIR="$c" "$runner" probes "$c/in" "$c/out" "$image" > "$c/stdout" 2>"$c/err" 9>"$c/held" &
+  pid=$!
+  set +m
+  until [[ $(ls "$c/up" 2>/dev/null | wc -l) -eq 4 ]] || (( ++i > 150 )); do sleep 0.1; done
+  is "stopped by $1: four containers were up" 4 "$(ls "$c/up" 2>/dev/null | wc -l | tr -d ' ')"
+  kill -s "$1" "$pid" 2>/dev/null || true
+  rc=0; wait "$pid" 2>/dev/null || rc=$?
+  is "stopped by $1: its exit status" "$2" "$rc"
+  is "stopped by $1: no record" no "$([[ -e $c/out/record.json ]] && echo yes || echo no)"
+  clean "stopped by $1"
+  ended "stopped by $1"
+}
+stopped TERM 143
+stopped INT 130
+# asked <word> <NAME=value> <verify-run's arguments>...: stopped while Docker doesn't answer that question.
+asked() {
+  local i=0 pid word=$1 stub_does=$2 since
+  shift 2
+  new "stopped at $word" "$(probe 1 edge 'status 40')"
+  mkfifo "$c/held"; cat "$c/held" & reader=$!
+  env PATH="$stub:$PATH" STUB_DIR="$c" VERIFY_RUN_SECONDS=15 VERIFY_BUILD_SECONDS=15 "$stub_does" "$runner" "${@//CASE/$c}" > "$c/stdout" 2>"$c/err" 9>"$c/held" &
+  pid=$!
+  until (( $(calls "$word") )) || (( ++i > 150 )); do sleep 0.1; done
+  since=$SECONDS
+  kill -s TERM "$pid" 2>/dev/null || true
+  rc=0; wait "$pid" 2>/dev/null || rc=$?
+  is "stopped at $word: its exit status" 143 "$rc"
+  is "stopped at $word: it ends at once" "" "$( (( SECONDS - since < 5 )) || echo "after $((SECONDS - since)) s")"
+  ended "stopped at $word"
+}
+asked info STUB_INFO=hang probes CASE/in CASE/out "$image"
+asked build STUB_BUILD=hang image
+
+# --- A plan that isn't usable starts nothing.
+# unusable <name> <jq filter>
+unusable() { new "$1" "$(probe 1 new 'status 40')" "$(probe 2 edge 'status 40')"; edit "runs/$1/in/plan.json" "$2"; go; }
+unusable "nine claims" '.claims = [range(9) as $i | .claims[0] | .id = $i + 1]'
+unusable "a probe of 8,001 bytes" '.claims[1].probe = "#" * 8001'
+unusable "a probe of 2,700 characters in 8,100 bytes" '.claims[1].probe = "€" * 2700'
+unusable "an unknown field in a claim" '.claims[0].SECRET = 1'
+unusable "two claims with one id" '.claims[1].id = 1'
+unusable "a claim with an id that is a path" '.claims[1].id = "../SECRET"'
+new "a plan that is no JSON"; printf '{SECRET' > "$c/in/plan.json"; go
+new "a plan that is missing"; rm "$c/in/plan.json"; go
+new "an image id that isn't one" "$(probe 1 edge 'status 40')"
+image="--privileged" go
+wait
+for name in "nine claims" "a probe of 8,001 bytes" "a probe of 2,700 characters in 8,100 bytes" "an unknown field in a claim" \
+  "two claims with one id" "a claim with an id that is a path" "a plan that is no JSON" "a plan that is missing"; do
+  none "$name" "plan.json"
+  is "$name: docker isn't called" "" "$(cat "$c/calls" 2>/dev/null || true)"
+done
+none "an image id that isn't one" "image"
+
+# --- The archives. A real one, as GitHub makes them, comes out as it went in, links included.
+real=$tmp/real
+long=$(printf 'a-folder-with-a-long-name/%.0s' 1 2 3 4 5 6 7 8 9 10 11 12)
+mkdir -p "$real/$long"
+( cd "$real"
+  umask 022
+  git init -q -b main .
+  echo plain > plain; printf '#!/bin/sh\n' > script; chmod 755 script; echo deep > "$long/deep"; : > empty; echo x > "a name with spaces, ü and	a tab"
+  ln -s /etc/passwd passwd; ln -s ../../nowhere up; ln -s "$long" folder; ln -s "/$long$long$long" far
+  git add -A && git -c user.name=t -c user.email=t@example.com commit -q -m one
+  git archive --format=tar.gz --prefix=o-r-0123abc/ HEAD > "$tmp/real.tgz" )
+rm -rf "$real/.git"
+# listed <folder>: each path with its kind and mode, and its text or its target.
+listed() {
+  ( cd "$1" || exit; find . -mindepth 1 -print0 | LC_ALL=C sort -z | while IFS= read -r -d '' p; do
+    if [[ -L $p ]]; then echo "$p -> $(readlink "$p")"
+    elif [[ -d $p ]]; then echo "$p/"
+    else echo "$p $(ls -ld "$p" | cut -c1-10) $(cksum < "$p")"; fi
+  done )
+}
+new real "$(probe 1 edge tree 'status 40')"; cp "$tmp/real.tgz" "$c/in/old.tgz"; cp "$tmp/real.tgz" "$c/in/new.tgz"; go
+# An archive's modes: only "may the owner run it" counts.
+new modes "$(probe 1 edge tree 'status 40')"
+printf '%s\n' '5|top/||777||' '0|top/set-uid||4755||x' '0|top/shared||666||x' '0|top/closed||0||x' '0|top/theirs||700||x' '5|top/shut/||0||' '0|top/shut/in||644||x' \
+  | tarball "$c/in/old.tgz"
+cp "$c/in/old.tgz" "$c/in/new.tgz"; go
+
+# A hostile one ends the script. Nothing is written outside its folder and nothing there is changed.
+outside=$tmp/outside; mkdir "$outside"; echo canary > "$outside/canary"
+hostile_names=() hostile_words=()
+# hostile <words of the message> <name> <entry>...
+hostile() {
+  local name=$2
+  hostile_names+=("$name") hostile_words+=("$1")
+  shift 2
+  new "$name" "$(probe 1 edge 'status 40')"
+  printf '%s\n' "$@" | tarball "$c/in/new.tgz"
+  go
+}
+hostile "path that leads elsewhere" "a path with .." "5|top/||755||" "0|top/../../../SECRET||644||x"
+hostile "path that leads elsewhere" "a first part that is .." "0|../SECRET||644||x"
+hostile "path that leads elsewhere" "an absolute path" "0|$outside/SECRET||644||x"
+hostile "path that leads elsewhere" "an absolute path under the first folder" "0|top/$outside/SECRET||644||x"
+hostile "path that leads elsewhere" "a . in a path" "0|top/./SECRET||644||x"
+hostile "outside its one folder" "a file outside the first folder" "0|SECRET||644||x"
+hostile "link that can't be made" "a link, then a file through it" "2|top/out|$outside|777||" "0|top/out/SECRET||644||x"
+hostile "link that can't be made" "a link to a file, then the file" "2|top/out|$outside/canary|777||" "0|top/out||644||SECRET"
+hostile "link that can't be made" "a file, then a link in its place" "0|top/out||644||SECRET" "2|top/out|$outside/canary|777||"
+hostile "link that can't be made" "a link, then a link through it" "2|top/out|$outside|777||" "2|top/out/SECRET|/etc/passwd|777||"
+hostile "link that can't be made" "a folder, then a link in its place" "5|top/out/||755||" "2|top/out|$outside|777||" "0|top/out/SECRET||644||x"
+hostile "something else" "a hard link to a file outside" "1|top/out|$outside/canary|644||"
+hostile "something else" "a hard link to a link" "2|top/a|$outside/canary|777||" "1|top/b|top/a|644||"
+hostile "something else" "a character device" "3|top/SECRET||666||"
+hostile "something else" "a block device" "4|top/SECRET||666||"
+hostile "something else" "a fifo" "6|top/SECRET||666||"
+hostile "something else" "a type that tar doesn't know" "Z|top/SECRET||666||"
+hostile "file that can't be made" "two files with one name" "0|top/SECRET||644||x" "0|top/SECRET||644||y"
+hostile "path that leads elsewhere" "a long path with .." "x|pax||644||path=top/../../../SECRET" "0|top/fine||644||x"
+hostile "long header" "a long path with a zero byte" "x|pax||644||path=top/fine\\0SECRET" "0|top/fine||644||x"
+hostile "sparse" "a sparse file" "x|pax||644||GNU.sparse.major=1;GNU.sparse.realsize=99999999999" "0|top/SECRET||644||x"
+hostile "500 MB" "a file of 600 MB" "0|top/SECRET||644|629145600|"
+hostile "500 MB" "a file of 600 MB, said in the long form" "x|pax||644||size=629145600" "0|top/SECRET||644||x"
+hostile "500 MB" "files that are too large together" "0|top/a||644||x" "0|top/SECRET||644|499999000|"
+hostile "too early" "a file that is cut off" "0|top/SECRET||644|100000|"
+# The reader itself, with a limit that only a few folders reach. A path makes folders that no entry names.
+deep=$(printf '/a%.0s' $(seq 1 200))
+printf '%s\n' "x|pax||644||path=top$deep" "5|top/a||755||" | tarball "$tmp/deep.tgz"
+# folders <limit>: the exit status, and how many folders there are.
+folders() {
+  local rc=0
+  rm -rf "$tmp/deep"; mkdir "$tmp/deep"
+  gzip -dc "$tmp/deep.tgz" | perl "$(dirname "$runner")/unpack.pl" "$tmp/deep" "$1" 2>"$tmp/deep.err" || rc=$?
+  echo "$rc $(find "$tmp/deep" -mindepth 1 -type d | wc -l | tr -d ' ')"
+}
+is "each folder counts as an entry does" "1 97" "$(folders $((4096 * 100)))"
+is "and is made within the limit" "0 200" "$(folders $((4096 * 204)))"
+new "too many entries" "$(probe 1 edge 'status 40')"
+perl -e 'for (1 .. 130000) { print "5|top/d/||755||\n" }' | tarball "$c/in/new.tgz"; go
+new "a header that was changed" "$(probe 1 edge 'status 40')"
+gzip -dc "$tmp/new.tgz" | perl -pe 's/top/tip/' | gzip -nc > "$c/in/new.tgz"; go
+new "no gzip" "$(probe 1 edge 'status 40')"; echo SECRET > "$c/in/new.tgz"; go
+new "a gzip with a wrong sum" "$(probe 1 edge 'status 40')"
+perl -0777 -pe 'substr($_, -8, 1) ^= "\1"' "$tmp/new.tgz" > "$c/in/new.tgz"; go
+new "half a gzip" "$(probe 1 edge 'status 40')"; head -c 60 "$tmp/new.tgz" > "$c/in/new.tgz"; go
+new "an empty archive" "$(probe 1 edge 'status 40')"; : > "$c/in/new.tgz"; go
+new "no archive" "$(probe 1 edge 'status 40')"; rm "$c/in/new.tgz"; go
+new "a hostile old version" "$(probe 1 edge 'status 40')"; printf '%s\n' "0|top/../../SECRET||644||x" | tarball "$c/in/old.tgz"; go
+# With two bad archives, the message names the one that is unpacked first.
+bad_ones=()
+for i in {1..24}; do
+  new "both bad $i"; echo x > "$c/in/old.tgz"; echo x > "$c/in/new.tgz"; go
+  bad_ones+=("$c/err")
+done
+# Two names that a Mac takes for one. Either end is fine, as long as nothing lands outside.
+new either-way "$(probe 1 edge 'status 40')"
+printf '%s\n' "2|top/Out|$outside|777||" "0|top/out/SECRET||644||x" "2|top/É|$outside|777||" "0|top/É/SECRET||644||x" | tarball "$c/in/new.tgz"; go
+wait
+at real; rec "a real archive" '[.runs[].status]' '[40,40,40,40]'
+is "a real archive comes out as it went in" "$(listed "$real")" "$(listed "$c/tree" 2>&1)"
+at modes; rec "strange modes" '[.runs[].status]' '[40,40,40,40]'
+is "a file may be run or not, and nothing else is taken" "-rw-r--r-- closed
+-rwxr-xr-x set-uid
+-rw-r--r-- shared
+drwxr-xr-x shut
+-rwxr-xr-x theirs" "$(cd "$c/tree" 2>/dev/null && for p in *; do echo "$(ls -ld "$p" | cut -c1-10) $p"; done)"
+for (( i = 0; i < ${#hostile_names[@]}; i++ )); do none "${hostile_names[i]}" "the archive .*${hostile_words[i]}"; done
+none "too many entries" "500 MB"
+for name in "a header that was changed" "no gzip" "a gzip with a wrong sum" "half a gzip" "an empty archive" "no archive"; do none "$name" "new.tgz"; done
+none "a hostile old version" "old.tgz"
+is "either version can be the first to be unpacked, which a container could tell" "new.tgz old.tgz" \
+  "$(sed -nE "s/.*(new\.tgz|old\.tgz) can't.*/\1/p" "${bad_ones[@]}" | sort -u | tr '\n' ' ' | sed 's/ $//')"
+is "nothing was written outside, and nothing there was changed" "canary canary" "$(ls -A "$outside" | tr '\n' ' ')$(cat "$outside/canary")"
+
+# --- The image.
+c=$tmp/runs/image; mkdir -p "$c"
+build() { rc=0; env PATH="$stub:$PATH" STUB_DIR="$c" "$@" "$runner" image > "$c/stdout" 2>"$c/err" || rc=$?; }
+build STUB_BUILD=
+is "image prints the id and nothing else" "0 $image" "$rc $(cat "$c/stdout")"
+is "the build's own output goes to stderr" 1 "$(grep -c 'a line of the build' "$c/err" || true)"
+is "the build gets the verifier's folder and nothing else" "$(cd "$(dirname "$runner")" && pwd -P)" "$(sed -n 's/^build .* //p' "$c/calls")"
+# builds <name> <want> [NAME=value]...: the exit status, how often it was built, and what was printed.
+builds() {
+  local name=$1 want=$2
+  shift 2
+  : > "$c/calls"
+  build "$@"
+  is "$name" "$want" "$rc $(calls build) $(cat "$c/stdout")"
+}
+builds "an image that can't be built" "2 2 " STUB_BUILD=fail
+is "its message is always the same" "verify-run: the image can't be built" "$(tail -n 1 "$c/err")"
+builds "a build that fails once" "0 2 $image" STUB_BUILD=1
+SECONDS=0
+builds "a build that never ends" "2 2 " STUB_BUILD=hang VERIFY_BUILD_SECONDS=1
+is "it has the same message" "verify-run: the image can't be built" "$(tail -n 1 "$c/err")"
+is "and ends at its time limit" "" "$( (( SECONDS < 20 )) || echo "$SECONDS")"
+builds "an image that Docker doesn't have after the build" "2 1 " STUB_IMAGE=missing
+builds "a Docker that hangs after the build" "2 1 " STUB_IMAGE=hang VERIFY_RUN_SECONDS=1
 
 finished=1
 if (( fail )); then printf '%s of %s verify checks failed\n' "$fail" "$n"; exit 1; fi

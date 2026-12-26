@@ -28,14 +28,15 @@ jobs:
       - name: Shell syntax
         if: matrix.part == 'guard'
         run: |
-          for f in scripts/*.sh review/git-guard.sh review/agent-repo-setup review/tests/run.sh review/tests/run-gate.sh review/tests/run-gate-flow.sh review/tests/run-automerge.sh review/tests/run-setup.sh review/tests/run-signoff.sh review/tests/run-review.sh review/tests/run-review-flow.sh review/tests/run-tally.sh review/tests/run-replay.sh review/tests/run-verify.sh .github/verifier/verify-rules review/agent-automerge review/signoff-agent-pr review/gate-replay review/review-tally review/review-replay review/templates/agent-repo/.github/agent-gate/gate review/templates/agent-repo/.github/agent-gate/gather review/templates/agent-repo/.github/agent-gate/digest review/templates/agent-repo/.github/agent-gate/apply review/templates/agent-repo/.github/agent-gate/checks review/templates/agent-repo/.github/agent-gate/run review/templates/agent-repo/.github/agent-gate/classify review/templates/agent-repo/.github/agent-gate/review-rules review/templates/agent-repo/.github/agent-gate/review-gather review/templates/agent-repo/.github/agent-gate/model-call.sh review/templates/agent-repo/.github/agent-gate/text-check review/templates/agent-repo/.github/agent-gate/review-read review/templates/agent-repo/.github/agent-gate/review-apply review/templates/agent-repo/.github/agent-gate/review-rerun review/templates/agent-repo/.github/agent-gate/review-run review/templates/agent-repo/.github/agent-gate/review-only-rules.sh review/tests/review-cases/bin/gh review/tests/review-cases/bin/curl review/tests/review-cases/claude review/tests/apply-cases/bin/gh review/tests/automerge-cases/bin/gh review/tests/setup-cases/bin/gh review/tests/setup-cases/bin/security review/tests/signoff-cases/bin/gh review/tests/signoff-cases/touchid review/tests/flow-cases/claude review/tests/tally-cases/bin/gh settings/statusline-command.sh; do
+          for f in scripts/*.sh review/git-guard.sh review/agent-repo-setup review/tests/run.sh review/tests/run-gate.sh review/tests/run-gate-flow.sh review/tests/run-automerge.sh review/tests/run-setup.sh review/tests/run-signoff.sh review/tests/run-review.sh review/tests/run-review-flow.sh review/tests/run-tally.sh review/tests/run-replay.sh review/tests/run-verify.sh review/tests/run-verify-container.sh review/tests/verify-cases/bin/docker .github/verifier/verify-rules .github/verifier/verify-run .github/verifier/probe-entry review/agent-automerge review/signoff-agent-pr review/gate-replay review/review-tally review/review-replay review/templates/agent-repo/.github/agent-gate/gate review/templates/agent-repo/.github/agent-gate/gather review/templates/agent-repo/.github/agent-gate/digest review/templates/agent-repo/.github/agent-gate/apply review/templates/agent-repo/.github/agent-gate/checks review/templates/agent-repo/.github/agent-gate/run review/templates/agent-repo/.github/agent-gate/classify review/templates/agent-repo/.github/agent-gate/review-rules review/templates/agent-repo/.github/agent-gate/review-gather review/templates/agent-repo/.github/agent-gate/model-call.sh review/templates/agent-repo/.github/agent-gate/text-check review/templates/agent-repo/.github/agent-gate/review-read review/templates/agent-repo/.github/agent-gate/review-apply review/templates/agent-repo/.github/agent-gate/review-rerun review/templates/agent-repo/.github/agent-gate/review-run review/templates/agent-repo/.github/agent-gate/review-only-rules.sh review/tests/review-cases/bin/gh review/tests/review-cases/bin/curl review/tests/review-cases/claude review/tests/apply-cases/bin/gh review/tests/automerge-cases/bin/gh review/tests/setup-cases/bin/gh review/tests/setup-cases/bin/security review/tests/signoff-cases/bin/gh review/tests/signoff-cases/touchid review/tests/flow-cases/claude review/tests/tally-cases/bin/gh settings/statusline-command.sh; do
             bash -n "$f"
           done
+          perl -c .github/verifier/unpack.pl
 
       # Errors only until the older scripts have been cleaned up against shellcheck's warnings.
       - name: shellcheck
         if: matrix.part == 'review'
-        run: shellcheck -S error scripts/*.sh review/git-guard.sh review/agent-repo-setup review/tests/run.sh review/tests/run-gate.sh review/tests/run-gate-flow.sh review/tests/run-automerge.sh review/tests/run-setup.sh review/tests/run-signoff.sh review/tests/run-review.sh review/tests/run-review-flow.sh review/tests/run-tally.sh review/tests/run-replay.sh review/tests/run-verify.sh .github/verifier/verify-rules review/agent-automerge review/signoff-agent-pr review/gate-replay review/review-tally review/review-replay review/templates/agent-repo/.github/agent-gate/gate review/templates/agent-repo/.github/agent-gate/gather review/templates/agent-repo/.github/agent-gate/digest review/templates/agent-repo/.github/agent-gate/apply review/templates/agent-repo/.github/agent-gate/checks review/templates/agent-repo/.github/agent-gate/run review/templates/agent-repo/.github/agent-gate/classify review/templates/agent-repo/.github/agent-gate/review-rules review/templates/agent-repo/.github/agent-gate/review-gather review/templates/agent-repo/.github/agent-gate/model-call.sh review/templates/agent-repo/.github/agent-gate/text-check review/templates/agent-repo/.github/agent-gate/review-read review/templates/agent-repo/.github/agent-gate/review-apply review/templates/agent-repo/.github/agent-gate/review-rerun review/templates/agent-repo/.github/agent-gate/review-run review/templates/agent-repo/.github/agent-gate/review-only-rules.sh review/tests/review-cases/bin/gh review/tests/review-cases/bin/curl review/tests/review-cases/claude review/tests/apply-cases/bin/gh review/tests/automerge-cases/bin/gh review/tests/setup-cases/bin/gh review/tests/setup-cases/bin/security review/tests/signoff-cases/bin/gh review/tests/signoff-cases/touchid review/tests/flow-cases/claude review/tests/tally-cases/bin/gh
+        run: shellcheck -S error scripts/*.sh review/git-guard.sh review/agent-repo-setup review/tests/run.sh review/tests/run-gate.sh review/tests/run-gate-flow.sh review/tests/run-automerge.sh review/tests/run-setup.sh review/tests/run-signoff.sh review/tests/run-review.sh review/tests/run-review-flow.sh review/tests/run-tally.sh review/tests/run-replay.sh review/tests/run-verify.sh review/tests/run-verify-container.sh review/tests/verify-cases/bin/docker .github/verifier/verify-rules .github/verifier/verify-run .github/verifier/probe-entry review/agent-automerge review/signoff-agent-pr review/gate-replay review/review-tally review/review-replay review/templates/agent-repo/.github/agent-gate/gate review/templates/agent-repo/.github/agent-gate/gather review/templates/agent-repo/.github/agent-gate/digest review/templates/agent-repo/.github/agent-gate/apply review/templates/agent-repo/.github/agent-gate/checks review/templates/agent-repo/.github/agent-gate/run review/templates/agent-repo/.github/agent-gate/classify review/templates/agent-repo/.github/agent-gate/review-rules review/templates/agent-repo/.github/agent-gate/review-gather review/templates/agent-repo/.github/agent-gate/model-call.sh review/templates/agent-repo/.github/agent-gate/text-check review/templates/agent-repo/.github/agent-gate/review-read review/templates/agent-repo/.github/agent-gate/review-apply review/templates/agent-repo/.github/agent-gate/review-rerun review/templates/agent-repo/.github/agent-gate/review-run review/templates/agent-repo/.github/agent-gate/review-only-rules.sh review/tests/review-cases/bin/gh review/tests/review-cases/bin/curl review/tests/review-cases/claude review/tests/apply-cases/bin/gh review/tests/automerge-cases/bin/gh review/tests/setup-cases/bin/gh review/tests/setup-cases/bin/security review/tests/signoff-cases/bin/gh review/tests/signoff-cases/touchid review/tests/flow-cases/claude review/tests/tally-cases/bin/gh
 
       - name: JSON
         if: matrix.part == 'guard'
@@ -111,14 +112,30 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: pipx run zizmor==1.33.1 --config .github/zizmor.yml .github/workflows .github/dependabot.yml
 
+  # Docker doesn't work on ubuntu-slim, so the tests with real containers have a machine of their own.
+  containers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verifier's image
+        run: .github/verifier/verify-run image
+
+      - name: Verifier container tests
+        run: review/tests/run-verify-container.sh
+
   # The one check that the rulesets require. It runs after a failure too: GitHub lets a PR merge when a required job is skipped.
   check:
-    needs: tests
+    needs: [tests, containers]
     if: always()
     runs-on: ubuntu-slim
     timeout-minutes: 2
     steps:
       - name: Every part passed
         env:
-          RESULT: ${{ needs.tests.result }}
-        run: '[[ $RESULT == success ]]'
+          TESTS: ${{ needs.tests.result }}
+          CONTAINERS: ${{ needs.containers.result }}
+        run: '[[ $TESTS == success && $CONTAINERS == success ]]'
