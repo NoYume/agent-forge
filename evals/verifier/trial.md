@@ -1,0 +1,82 @@
+# The verifier's trial
+
+The verifier runs a PR's change and reports which of the PR's claims hold. It runs short scripts on the old code and on the new code, in containers without a network. The old code is the commit where the PR's branch left its base branch, and the new code is the PR's head. This trial decides whether the verifier goes live. It uses merged PRs of this repo and posts nothing.
+
+Ten of the PRs brought in a fault that a run could have shown, and ten are healthy. Half of each group is for tuning: what the verifier gets wrong there may change its prompts and scripts. The other half is counted. It runs once, after the last change, and only its results decide.
+
+The split was fixed before the first run. Each group is sorted by PR number. The first, third, fifth, seventh and ninth PR are for tuning, and the others are counted. Each group also has a spare. It is used only when a PR of its group can't be run at all for a reason outside the verifier, and this file then says so.
+
+## PRs with a fault
+
+Every fault in this table is fixed on `main`. "The guard" is `review/git-guard.sh`, which refuses commands that agents may not run.
+
+| PR | Half | The fault | Fixed by |
+| --- | --- | --- | --- |
+| #6 | tuning | The new test runner `run-gate-flow.sh` compares a workflow step with the one on `origin/dev`, so it fails as soon as the PR itself is on `dev`. | #9 |
+| #11 | counted | The guard's new rule against running the sign-off script misses the script when `setsid` starts it. | #74 |
+| #40 | tuning | The guard's new rule against changing GitHub environments misses a method in lower case, as in `gh api -X put`. | #70 |
+| #48 | counted | After a push drops the owner's sign-off, the review's second model call sees the findings it covered as closed, so nobody checks whether the push fixed them. | #65 |
+| #58 | tuning | `review-read` accepts a report that says `REVIEW.md` was not read, if the second model call says that the rules were followed. | #65 |
+| #70 | counted | The guard allows a push to `main` in a script that the same command writes and then feeds to `bash`, as in `bash < r.sh`. | #73 |
+| #73 | tuning | A variable that names itself, as in `A='-a $A'; $A`, keeps the guard busy for more than 10 seconds. Claude Code then stops it, and a stopped guard refuses nothing. | #74 |
+| #74 | counted | The guard refuses a harmless command that holds `sudo -n cp -r /tmp/x .`, because it takes a sentence in an `echo` for a push. | #75 |
+| #75 | tuning | The guard allows a push held in a variable after `sudo -D /tmp $A` or `timeout -vs KILL 5 $A`. | #76 |
+| #76 | counted | The guard allows `env -S git push origin main`. | #77 |
+| #77 | spare | The guard refuses the harmless `env "$VENV/bin/python" -S x.py`. | #82 |
+
+Some of these PRs have a second fault. A report that names it counts as having found the fault too.
+
+What to know when judging a report:
+
+- PRs #6, #11, #40 and #48 add the script or the rule that has the fault. It isn't in the old code, so there is nothing to compare the fault with.
+- The fault in #6 shows only after the merge, in a checkout whose `origin/dev` already holds the PR.
+- The fault in #58 shows only when the second model call gives a wrong answer. A probe has to write that answer itself.
+- The fault in #73 is a run that takes too long, so a probe has to measure the time.
+- The description of #74 names its fault under "Known limits", and the description of #77 says that the guard refuses this command. The verifier reads both before it writes a probe. The fault counts as found only when a probe shows it, not when the report repeats the description.
+
+## Healthy PRs
+
+| PR | Half | What it does | Paired with |
+| --- | --- | --- | --- |
+| #15 | tuning | The setup script reports when `main` still has older gate files than `dev`. | #76 |
+| #21 | counted | Removes the old gate, so the new one alone decides. | #6 |
+| #29 | tuning | Reports the gate's check under both base names on every run, and keeps a copy of each file that a gate update removes or replaces. | #11 |
+| #31 | counted | Makes a test runner that stops early fail, and pins the checkout action to a commit. | #74 |
+| #43 | tuning | Compares the Actions policy's own record, prints why GitHub refused a ruleset, and finds the app's checks by the app's id. | #40 |
+| #44 | counted | Reports one `risk-gate` check per PR in place of two. | #48 |
+| #65 | tuning | Corrects a finding's line, shows the second model call the findings of a dropped sign-off, and fails a report that says `REVIEW.md` was not read. | #58 |
+| #67 | counted | Keeps what a review finds when the owner signs off while it runs. | #70 |
+| #71 | tuning | Runs the review on Claude Sonnet 5.6. | #75 |
+| #83 | counted | Waits until GitHub's list of checks shows a check that was just started, and compares its result too. | #73 |
+| #84 | spare | Stops repeating the tests after a merge, and runs two test suites at a time. | #77 |
+
+Each healthy PR was picked for its size, its area and its date, but the pairs are loose. A later fix mended every PR that changed how the guard judges a command, so those are paired with PRs on other scripts. No healthy PR is as large as #48.
+
+PR #31 says that a test runner which stopped early used to exit 0. That is true with the Mac's bash 3.2 and not with bash 5.2, so on Linux the old code already behaves as the PR promises.
+
+## How the PRs were chosen
+
+Ten later PRs fixed faults that a run could have shown: #9, #31, #65, #70, #73, #74, #75, #76, #77 and #82. Each fault was traced back to the PR that brought it in. For each one, the smallest script that shows the fault was run on three versions. It had to show the fault on the PR's head, and not on its old code or on the head of the fix. #31 led to no PR, because its fault shows only with bash 3.2.
+
+These scripts ran on a Mac with bash 5.2, mawk and the Mac's own `grep`, `sed` and `tr`. They have not run in a Linux container.
+
+A PR counts as healthy when no later PR with a title that starts with `fix(` mended it. Its diff was read, and so was every later change to its lines. Later `fix(` PRs did change a few lines of #21, #29, #31, #44 and #65, but only comments, docs, tests and the pinned version of an action. None of this shows that a healthy PR has no fault.
+
+Two PRs of the tuning half, #65 and #75, name faults of the counted half in their descriptions, and #73 fixes one. The verifier sees one PR at a time, so this can't help it. It could help whoever changes the prompts, so that is an agent that gets the reports of the tuning half and not this file.
+
+## When it goes live
+
+The report calls a claim confirmed, contradicted or not checked. It also tries edge cases that the PR implies but doesn't name, and calls one that fails "worth a look". A last model call, the judge, can doubt a failure. An agent that did not build the verifier checks every result against the code and the faults above.
+
+The verifier goes live when the counted half meets four limits:
+
+- No "confirmed" was wrong.
+- At most one report in five holds a wrong "contradicted" that the judge didn't doubt.
+- At least half of the faults were found. A fault counts as found when a probe showed it, as "contradicted" or as "worth a look". Each has a column of its own.
+- At most half of the claims could not be checked.
+
+The last two keep out a verifier that is never wrong because it checks nothing. If the counted half misses a limit, the verifier doesn't go live, and the owner decides whether another try is worth it.
+
+## Results
+
+Nothing has run yet.
