@@ -1556,8 +1556,9 @@ judge_curl() { # judge_curl <words>: the methods and paths of GitHub's settings,
         # Also with each substitution made one word: a path in it, as in `$(basename "$PWD")`, is no part of this one.
         short=$1
         while [[ $short == *repos/* ]] && (( ${#short} <= 500 )) && [[ $short =~ \$\([^()]*\)|\`[^\`]*\` ]]; do short=${short/"${BASH_REMATCH[0]}"/\$_}; done
-        [[ $short != "$1" || $filled == *[\$\`]* ]] || short=''   # nothing was replaced, and every variable is filled
         known "$1"
+        # The shortened word adds nothing when it is the filled one, or when nothing was replaced and every variable is filled.
+        [[ $short != "$filled" && ( $short != "$1" || $filled == *[\$\`]* ) ]] || short=''
         for short in "$filled" ${short:+"$short"}; do [[ ! $short =~ $repo_path || $short =~ $below ]] || path=1; done
         [[ $filled =~ $github(repos|repositories|orgs|teams)/ ]] && is_reactions "$filled" && marks=1
         [[ $filled =~ $github$runs_path ]] && runs=1 ;;
