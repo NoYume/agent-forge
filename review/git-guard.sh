@@ -31,10 +31,10 @@
 #     for one program alone (`GIT_DIR=../x git commit`, `env B=main bash -c ...`, `X=1 git ${X:-push}`), and, for the rules
 #     that aren't about commits, pushes or hooks, a word in a variable or in `$'...'` (`gh pr $M 5`), and a `--auto` that is
 #     only part of a text (`gh pr merge 5 --body "no --auto"`). On `gh` it also misses a `gh pr merge` with a `<` right
-#     behind it, or one that ends at another operator inside a quoted substitution (`x="$(gh pr merge)"`), in backticks, or
-#     after a quote mark earlier on the line that pairs with a later one. It misses too the last word of a command behind a
-#     flag value that is a `$(...)` with a blank in it or a quoted text over two lines. Where a repo has its rulesets,
-#     GitHub still refuses the push or holds the PR.
+#     behind it, or one that ends at the quote of a text that a shell runs (`bash -c "gh pr merge"`), at another operator
+#     inside a quoted substitution (`x="$(gh pr merge)"`), in backticks, or after a quote mark earlier on the line that
+#     pairs with a later one. It misses too the last word of a command behind a flag value that is a `$(...)` with a blank
+#     in it or a quoted text over two lines. Where a repo has its rulesets, GitHub still refuses the push or holds the PR.
 #   - The guard reads a command twice: once working out its loops, patterns, operators and folders, and once taking each
 #     of those for a word that only a run would tell. A command that takes both to see through gets by, such as a `break`
 #     that skips a checkout, and then `git $(echo commit)`.
@@ -81,16 +81,17 @@ joined() {
 typed=$cmd
 if [[ $cmd == *[\"\'\\]* ]]; then
   plain='([^[:space:]"'\''\\;&|<>()$`=][^[:space:]"'\''\\;&|<>()$`]*)?' quote="'"
-  unquote="s/\\\\([[:alnum:]\"'])/\\1/g; s/\"$plain\"/\\1/g; s/'$plain'/\\1/g"
+  escaped="s/\\\\\\\\//g; s/\\\\[\"']//g"   # behind a backslash a quote ends no text, but behind two it does
+  unquote="s/\\\\([[:alnum:]])/\\1/g; s/\\\\\"$plain\\\\\"/\\1/g; s/\\\\'$plain\\\\'/\\1/g; s/\"$plain\"/\\1/g; s/'$plain'/\\1/g"
   no_texts=$'s/"([^"]*)"/\002\\1\003/g; s/\002[^\003]*[[:space:]][^\003]*\003/""/g; s/[\002\003]/"/g'
   typed+=$'\n'$(LC_ALL=C sed -E "$unquote" <<<"$cmd")
-  [[ $cmd != *\\$'\n'* ]] || typed+=$'\n'$(joined "$cmd" | LC_ALL=C sed -E "$unquote; $no_texts; ${no_texts//\"/$quote}")
+  [[ $cmd != *\\$'\n'* ]] || typed+=$'\n'$(joined "$cmd" | LC_ALL=C sed -E "$unquote; $escaped; $no_texts; ${no_texts//\"/$quote}")
 fi
 has() { grep -Eq -- "$1" <<<"$typed"; }
 # The command with no quoted text that holds a blank: there an operator ends no word of a command.
 bare=$cmd
 if [[ $cmd == *[\"\'\\]* ]]; then
-  outside="s/\\\\[\"']//g; $no_texts; ${no_texts//\"/$quote}; $unquote"
+  outside="$escaped; $no_texts; ${no_texts//\"/$quote}; $unquote"
   bare=$(LC_ALL=C sed -E "$outside" <<<"$cmd")
   [[ $cmd != *\\$'\n'* ]] || bare+=$'\n'$(joined "$cmd" | LC_ALL=C sed -E "$outside")
 fi
@@ -99,7 +100,7 @@ w='(^|[^[:alnum:]_-])'                                   # start of a word
 # gh takes the flags of a command between its words too: `gh pr -R o/r merge`, `gh secret --env prod set`. It reads a
 # long flag without `=`, and a short one of one letter, together with the next word, its value. A joined value
 # (`-Ro/r`, `--repo=o/r`) takes none. gap is the blank between two words of a gh command, with any such flags in it.
-part="([^[:space:];&|\"']|\\\\.|\"[^\"]*\"|'[^']*')"           # a character of a word, also behind a `\`, or a quoted text
+part="([^[:space:];&|\"']|\\\\.|\"([^\"\\\\]|\\\\.)*\"|'[^']*')"   # a character of a word, also behind a `\`, or a quoted text
 name="[^=[:space:];&|\"']"
 flag="(--$name+=$part*|-[^-[:space:];&|\"']$part+|(--$name+|-[^-=[:space:];&|\"'])[[:space:]]+$part+)"
 gap="[[:space:]]+(${flag}[[:space:]]+)*"
