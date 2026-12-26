@@ -71,6 +71,8 @@ say() { printf '%s\n' "$*"; }
 run() { if (( dry )); then say "  would run: $*"; else "$@"; fi; }
 todo=()      # what is still missing
 waiting=()   # what only the user can do
+failed() { waiting+=("$1 (see the error above)"); }   # <what>: a write that failed
+ask_user() { say "Waiting on the user:"; printf '  - %s\n' "${waiting[@]}"; exit 1; }
 
 common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || {
   [[ $mode == session ]] && exit 0
@@ -399,12 +401,11 @@ if [[ $mode == create ]]; then
   need_ruby
   if ! git cat-file -e HEAD:.github/workflows/risk-gate.yml 2>/dev/null; then
     say "Adding the review and risk-gate workflows on main."
-    run install_templates "$root"
-    run git add $(setup_files)
-    run git commit -q -m "chore(ci): add agent pr review and risk gate workflows"
+    run install_templates "$root" && run git add $(setup_files) &&
+      run git commit -q -m "chore(ci): add agent pr review and risk gate workflows" || { failed "workflows on main"; ask_user; }
   fi
   say "Creating $OWNER/$(basename "$root") ($visibility) and pushing main."
-  run gh repo create "$OWNER/$(basename "$root")" "--$visibility" --source . --remote origin --push || exit 1
+  run gh repo create "$OWNER/$(basename "$root")" "--$visibility" --source . --remote origin --push || { failed "GitHub repo $OWNER/$(basename "$root")"; ask_user; }
   url=$(git remote get-url origin 2>/dev/null || echo "github.com/$OWNER/$(basename "$root")")
   mode=setup
 fi
@@ -426,27 +427,28 @@ need_ruby
 tmpdir=$(mktemp -d) || { say "agent-repo-setup can't make a temporary folder (see the error above), so it stops here. Fix that, then run it again."; exit 2; }
 trap 'rm -rf "$tmpdir"' EXIT
 fix() { [[ $mode == setup ]]; }  # true when this run may change things
+missing() { todo+=("$1"); ! fix || run "${@:2}" || failed "$1"; }   # <what> <the command that makes it>
 
 # Forks: PRs go to your fork by default, and Actions are on.
 if [[ $fork == true ]]; then
   if [[ $(gh repo set-default --view 2>/dev/null) != "$repo" ]]; then
-    todo+=("gh default repo for this fork"); fix && run gh repo set-default "$repo"
+    missing "gh default repo for this fork" gh repo set-default "$repo"
   fi
   if [[ $(gh api "repos/$repo/actions/permissions" --jq .enabled 2>/dev/null) != true ]]; then
-    todo+=("Actions enabled on the fork"); fix && run gh api -X PUT "repos/$repo/actions/permissions" -F enabled=true -f allowed_actions=all
+    missing "Actions enabled on the fork" gh api -X PUT "repos/$repo/actions/permissions" -F enabled=true -f allowed_actions=all
   fi
 fi
 
 # Labels.
 have_labels=$(gh label list -R "$repo" --limit 200 --json name --jq '.[].name' 2>/dev/null)
 if ! grep -qx needs-review <<<"$have_labels"; then
-  todo+=("needs-review label"); fix && run gh label create needs-review -R "$repo" --color D93F0B --description "Owner reviews before merge" --force
+  missing "needs-review label" gh label create needs-review -R "$repo" --color D93F0B --description "Owner reviews before merge" --force
 fi
 if ! grep -qx approved <<<"$have_labels"; then
-  todo+=("approved label"); fix && run gh label create approved -R "$repo" --color 0E8A16 --description "Owner signed off on this push" --force
+  missing "approved label" gh label create approved -R "$repo" --color 0E8A16 --description "Owner signed off on this push" --force
 fi
 if ! grep -qx awaiting-owner <<<"$have_labels"; then
-  todo+=("awaiting-owner label"); fix && run gh label create awaiting-owner -R "$repo" --color FBCA04 --description "Flagged by the gate, waiting for the owner's sign-off" --force
+  missing "awaiting-owner label" gh label create awaiting-owner -R "$repo" --color FBCA04 --description "Flagged by the gate, waiting for the owner's sign-off" --force
 fi
 
 # Environments. agent-model holds the model's token and agent-verdict holds the app's key. Each admits
@@ -469,7 +471,7 @@ send() {
   err=${err//$'\n'/: }
   return 1
 }
-refused() { say "GitHub refused $1: $err"; waiting+=("$1 (see the error above)"); }   # <what>, right after a send that failed
+refused() { say "GitHub refused $1: $err"; failed "$1"; }   # <what>, right after a send that failed
 sealed=' '
 for e in agent-model agent-verdict; do
   if ! limited=$(gh api "repos/$repo/environments/$e" --jq '.deployment_branch_policy | "\(.protected_branches) \(.custom_branch_policies)"' 2>&1); then
@@ -566,38 +568,34 @@ fi
 # Reviewer token, piped from the Keychain so it never prints. The older review reads it as a
 # repo-level secret, so a repo gets one until its default branch has the trusted review.
 need_token=0   # 1 when a secret needs the token and the Keychain doesn't have it
+token_locked=0
+in_keychain() { security find-generic-password -a "$USER" -s "$1" >/dev/null 2>&1; }
+# hands_over <service>: a locked Keychain knows an item and refuses its value. gh would then store
+# the empty value it was piped, and a later run would see the secret's name and leave it.
+hands_over() { security find-generic-password -a "$USER" -s "$1" -w >/dev/null 2>&1; }
+locked() { waiting+=("The Keychain has $1 and won't hand it over (it is locked, or has no window to ask in). Unlock it, then run agent-repo-setup again."); }
+set_token() { # <what> [--env <environment>]: the token from the Keychain into a secret
+  local what=$1; shift
+  if ! in_keychain "$KEYCHAIN_SERVICE"; then need_token=1
+  elif (( dry )); then say "  would run: security find-generic-password ... | gh secret set $SECRET ${*:+$* }-R $repo"
+  elif ! hands_over "$KEYCHAIN_SERVICE"; then token_locked=1
+  elif ! security find-generic-password -a "$USER" -s "$KEYCHAIN_SERVICE" -w | gh secret set "$SECRET" "$@" -R "$repo"; then failed "$what"; fi
+}
 repo_token=0   # 1 when the repo-level secret is there
 gh secret list -R "$repo" --json name --jq '.[].name' 2>/dev/null | grep -qx "$SECRET" && repo_token=1
 if (( ! repo_token && review_read )) && ! review_trusted; then
   todo+=("$SECRET secret")
-  if fix; then
-    if security find-generic-password -a "$USER" -s "$KEYCHAIN_SERVICE" >/dev/null 2>&1; then
-      if (( dry )); then say "  would run: security find-generic-password ... | gh secret set $SECRET -R $repo"
-      else security find-generic-password -a "$USER" -s "$KEYCHAIN_SERVICE" -w | gh secret set "$SECRET" -R "$repo"; fi
-    else need_token=1; fi
-  fi
+  fix && set_token "$SECRET secret"
 fi
 
 # The same token in both environments, and the app's key in agent-verdict only: the job that calls the
 # model never holds the key. Each is piped from the Keychain so it never prints, and only into a sealed
 # environment.
 env_lacks() { ! grep -qxF "$2" <<<"$(gh secret list --env "$1" -R "$repo" --json name --jq '.[].name' 2>/dev/null)"; }   # <environment> <secret>
-in_keychain() { security find-generic-password -a "$USER" -s "$1" >/dev/null 2>&1; }
-# hands_over <service>: a locked Keychain knows an item and refuses its value. gh would then store
-# the empty value it was piped, and a later run would see the secret's name and leave it.
-hands_over() { security find-generic-password -a "$USER" -s "$1" -w >/dev/null 2>&1; }
-locked() { waiting+=("The Keychain has $1 and won't hand it over (it is locked, or has no window to ask in). Unlock it, then run agent-repo-setup again."); }
-token_locked=0
 for e in agent-model agent-verdict; do
   env_lacks "$e" "$SECRET" || continue
   todo+=("$SECRET secret in $e")
-  fix && [[ $sealed == *" $e "* ]] || continue
-  if ! in_keychain "$KEYCHAIN_SERVICE"; then need_token=1
-  elif (( dry )); then say "  would run: security find-generic-password ... | gh secret set $SECRET --env $e -R $repo"
-  elif ! hands_over "$KEYCHAIN_SERVICE"; then token_locked=1
-  elif ! security find-generic-password -a "$USER" -s "$KEYCHAIN_SERVICE" -w | gh secret set "$SECRET" --env "$e" -R "$repo"; then
-    waiting+=("$SECRET secret in $e (see the error above)")
-  fi
+  fix && [[ $sealed == *" $e "* ]] && set_token "$SECRET secret in $e" --env "$e"
 done
 (( need_token )) && waiting+=("Store the review token once: run 'claude setup-token', then: security add-generic-password -a \"\$USER\" -s $KEYCHAIN_SERVICE -w   (paste it when asked)")
 (( token_locked )) && locked "$KEYCHAIN_SERVICE"
@@ -612,7 +610,7 @@ if env_lacks agent-verdict "$APP_SECRET"; then
     elif [[ $(security find-generic-password -a "$USER" -s "$APP_KEYCHAIN_SERVICE" -w | base64 -d 2>/dev/null | head -c 10 | tr -d '\0') != '-----BEGIN' ]]; then
       waiting+=("The Keychain item $APP_KEYCHAIN_SERVICE doesn't decode to a PEM key. $store_key")
     elif ! security find-generic-password -a "$USER" -s "$APP_KEYCHAIN_SERVICE" -w | base64 -d | gh secret set "$APP_SECRET" --env agent-verdict -R "$repo"; then
-      waiting+=("$APP_SECRET secret in agent-verdict (see the error above)")
+      failed "$APP_SECRET secret in agent-verdict"
     fi
   fi
 fi
@@ -626,10 +624,7 @@ if review_trusted && (( repo_token )); then
 fi
 # The app's client id is public, so it is a variable. The gate's job hands it to the token action.
 if ! grep -qxF "$APP_VARIABLE=$APP_CLIENT_ID" <<<"$(gh variable list -R "$repo" --json name,value --jq '.[] | "\(.name)=\(.value)"' 2>/dev/null)"; then
-  todo+=("$APP_VARIABLE variable")
-  if fix && ! run gh variable set "$APP_VARIABLE" -R "$repo" --body "$APP_CLIENT_ID"; then
-    waiting+=("$APP_VARIABLE variable (see the error above)")
-  fi
+  missing "$APP_VARIABLE variable" gh variable set "$APP_VARIABLE" -R "$repo" --body "$APP_CLIENT_ID"
 fi
 
 on_branch() { gh api "repos/$repo/contents/.github/workflows/risk-gate.yml?ref=$1" --silent 2>/dev/null; }
@@ -656,7 +651,8 @@ if ! on_branch "$def"; then
         --title "chore(ci): add agent pr review and risk gate workflows" \
         --body-file "$tmpdir/pr-body.md")
       git worktree remove --force "$wt" >/dev/null 2>&1
-      waiting+=("Merge the setup PR into $def: ${open_pr:-see gh pr list}, then run agent-repo-setup again.")
+      if [[ -n $open_pr ]]; then waiting+=("Merge the setup PR into $def: $open_pr, then run agent-repo-setup again.")
+      else failed "setup PR into $def"; fi
     fi
   fi
 fi
@@ -666,8 +662,8 @@ if on_branch "$def"; then
   if ! gh api "repos/$repo/branches/dev" --silent 2>/dev/null; then
     todo+=("dev branch")
     if fix; then
-      sha=$(gh api "repos/$repo/git/ref/heads/$def" --jq .object.sha)
-      run gh api "repos/$repo/git/refs" -f ref=refs/heads/dev -f sha="$sha" --silent
+      sha=$(gh api "repos/$repo/git/ref/heads/$def" --jq .object.sha) &&
+        run gh api "repos/$repo/git/refs" -f ref=refs/heads/dev -f sha="$sha" --silent || failed "dev branch, and with it the rulesets"
     fi
   elif ! on_branch dev; then
     todo+=("workflows on dev")
@@ -856,7 +852,7 @@ if on_branch "$def" && on_branch dev; then
           waiting+=("Install $APP_SLUG on $repo (https://github.com/settings/installations), then run agent-repo-setup again.")
         fi
         app_refused=1
-      else waiting+=("ruleset '$name' (see the error above)"); fi
+      else failed "ruleset '$name'"; fi
     fi
   done
   for branch in "${ci_branches[@]}"; do
@@ -906,11 +902,8 @@ elif [[ $dev_rules != *"Upgrade to GitHub Pro"* ]]; then
   else waiting+=("Couldn't read the rules on dev, so the automatic deletion of merged branches is left as it is. Run agent-repo-setup again."); fi
 fi
 if (( settings_read )) && [[ $settings != "true $keep_dev false true true" ]]; then
-  todo+=("merge settings")
-  if fix; then
-    [[ $keep_dev == false && $(awk '{print $2}' <<<"$settings") == true ]] && say "No rule forbids deleting dev here, so GitHub would delete dev after each merge into $def. Turning off the automatic deletion of merged branches. A merged PR's branch now stays until someone deletes it."
-    run gh repo edit "$repo" --enable-auto-merge "--delete-branch-on-merge=$keep_dev" --enable-squash-merge=false --enable-rebase-merge --enable-merge-commit
-  fi
+  fix && [[ $keep_dev == false && $(awk '{print $2}' <<<"$settings") == true ]] && say "No rule forbids deleting dev here, so GitHub would delete dev after each merge into $def. Turning off the automatic deletion of merged branches. A merged PR's branch now stays until someone deletes it."
+  missing "merge settings" gh repo edit "$repo" --enable-auto-merge "--delete-branch-on-merge=$keep_dev" --enable-squash-merge=false --enable-rebase-merge --enable-merge-commit
 fi
 
 # Gate files against the templates, on origin/dev (or the default branch). Setup doesn't open
@@ -933,8 +926,6 @@ if [[ $mode == check ]]; then
   if (( ${#todo[@]} )); then say "$repo is missing: $(IFS=';'; echo "${todo[*]}" | sed 's/;/; /g')"; exit 1; fi
   say "$repo is fully set up."; exit 0
 fi
-if (( ${#waiting[@]} )); then
-  say "Waiting on the user:"; printf '  - %s\n' "${waiting[@]}"; exit 1
-fi
+(( ${#waiting[@]} )) && ask_user
 (( dry )) && { say "Dry run: nothing changed."; exit 0; }
 say "$repo is set up for the Agent PR workflow."

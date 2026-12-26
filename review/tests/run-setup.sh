@@ -1190,6 +1190,53 @@ new_repo current; no_app_setup; touch "$c/keychain_locked"
 su; want_rc "Keychain locked: run" 1
 check "Keychain locked: run says so, once for each item" test "$(grep -c "won't hand it over" "$c/out")" -eq 2
 check_not "Keychain locked: no secret is set" logged 'secret set'
+# The same for the other writes.
+write_fails() { # write_fails <what the run names> <text the failing call has> [option]...
+  local what=$1 call=$2; shift 2
+  STUB_FAIL=$call su "$@"; want_rc "a write that fails, $what: run" 1
+  check "a write that fails, $what: the run names it" grep -qFx "  - $what (see the error above)" "$c/out"
+  check_not "a write that fails, $what: not called set up" grep -q 'is set up' "$c/out"
+}
+for l in needs-review approved awaiting-owner; do
+  new_repo current; : >"$c/labels.txt"
+  write_fails "$l label" "label create $l"
+  check "a write that fails, $l label: the other two are made" test "$(grep -c '^label create' "$c/log")" -eq 3
+done
+new_repo current; echo false >"$c/auto_merge.txt"
+write_fails 'merge settings' 'repo edit'
+new_repo current; touch "$c/repo_secret_gone"
+write_fails 'CLAUDE_CODE_OAUTH_TOKEN secret' 'secret set CLAUDE_CODE_OAUTH_TOKEN -R'
+su; want_rc "the repo-level token, next run: run" 0
+check "the repo-level token, next run: it is stored" test "$(cat "$c/secret.CLAUDE_CODE_OAUTH_TOKEN")" = FAKE-TOKEN
+new_repo current; touch "$c/repo_secret_gone" "$c/keychain_locked"
+su; want_rc "Keychain locked, repo-level token: run" 1
+check "Keychain locked, repo-level token: run says so" grep -q "won't hand it over" "$c/out"
+check_not "Keychain locked, repo-level token: no secret is set" logged 'secret set'
+new_repo current; touch "$c/fork"
+write_fails 'gh default repo for this fork' 'repo set-default NoYume/stub'
+new_repo current; touch "$c/fork" "$c/actions_off"
+write_fails 'Actions enabled on the fork' '-X PUT repos/NoYume/stub/actions/permissions'
+su; want_rc "a fork, next run: run" 0
+su --check; want_rc "a fork, next run: check" 0
+no_dev() { new_repo current; touch "$c/dev_missing" "$c/no_rulesets"; echo main >"$c/gate_branches.txt"; }
+no_dev
+write_fails 'dev branch, and with it the rulesets' 'git/refs'
+su; want_rc "no dev, next run: run" 0
+check "no dev, next run: dev starts at main's commit" logged 'git/refs -f ref=refs/heads/dev -f sha=0123456789abcdef0123456789abcdef01234567'
+check "no dev, next run: both rulesets are made" test "$(ruleset_writes)" -eq 2
+no_dev
+write_fails 'dev branch, and with it the rulesets' 'git/ref/heads/main'
+check_not "main's commit unread: no dev is made from something else" logged 'git/refs '
+new_repo none
+write_fails 'setup PR into main' 'pr create'
+check_not "a write that fails, setup PR: the user isn't sent to a PR that isn't there" grep -q 'Merge the setup PR' "$c/out"
+# --create stops at the first step that fails.
+new_repo none; git -C "$w" remote remove origin
+printf '#!/bin/sh\necho "refused by the test" >&2\nexit 1\n' >"$w/.git/hooks/pre-commit"; chmod +x "$w/.git/hooks/pre-commit"
+write_fails 'workflows on main' '' --create private
+check_not "a write that fails, workflows on main: no repo is made without them" logged 'repo create'
+rm "$w/.git/hooks/pre-commit"
+write_fails 'GitHub repo NoYume/work' 'repo create' --create private
 
 # --- --update into a gate that writes the verdict: the same rollout section, with its own first lines.
 verdict_para() { printf '%s' 'This PR has the gate write its verdict as a check from the code-review-penguin app as well: `risk-gate verdict (dev)`, `risk-gate verdict ('"$1"')`. Install that app on this repo first: without it the gate can'"'"'t get a token, and every PR'"'"'s gate fails. The gate also needs the environments and secrets agent-repo-setup makes, and the rulesets don'"'"'t require the new check until it runs again.'; }
