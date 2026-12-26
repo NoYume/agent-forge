@@ -11,7 +11,7 @@
 # NFKD and its combining marks are taken out, so a token split by a zero-width space, written in wide
 # letters or carrying accents is still found. NFKC would join a mark to the token's letter before it.
 # perl does that step, and the script stops when perl is missing.
-# The invisible ones include all that the verifier's report takes out (visible in verify.jq), and more:
+# The invisible ones include all that the verifier's report takes out (visible in visible.jq), and more:
 # Unicode 13 lacks U+180F, so the list stays beside the property.
 # Env: GH_TOKEN, REVIEW_THREAD_TOKEN and REVIEW_TOKEN_CHECK, the tokens to look for. One that is unset
 # or under 8 characters is skipped. TEXT_CHECK_NAME is what the error messages call the file's
