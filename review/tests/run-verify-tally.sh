@@ -127,10 +127,12 @@ comment 8 81 "<!-- agent-verify $(sha cccccc2) -->" 5
 comment 8 82 "<!-- agent-verify $(sha cccccc3) $PLAN -->" 5 none
 comment 8 83 "<!-- agent-verify $(sha cccccc4) $PLAN -->" 5 999
 comment 8 84 "Quoting: <!-- agent-verify $(sha cccccc5) $PLAN -->" 5
+comment 8 85 "<!-- agent-verify $(sha cccccc6) failed $PLAN -->" 5
 react 8 81 NoYume -1
 react 8 82 NoYume -1
 react 8 83 NoYume -1
 react 8 84 NoYume -1
+react 8 85 NoYume -1
 react 8 80 someone -1
 react 8 80 someone-else +1
 pr 7 OPEN
@@ -455,6 +457,15 @@ missing "and on the next run"
 comment 15 149 "<!-- agent-verify $(sha aaaaa15) $PLAN -->" 1
 run --table "$d/table.md"
 row "the comment that is back builds the row" "$d/table.md" 15 "| #15 | aaaaa15 | $(ago 7) | 0 | 1 | 0 | - | yes |  |  |"
+
+# The first line of the failed run names its plan. The plan may be the hidden report's too.
+setup onlyfailedplan; pr 15 MERGED
+unseen 15 150 aaaaa15 7 1 0 0 0
+chk ccccc15 151 15 5 0 0 0 0 0 0 '.state.status = "failed" | .state.earlier = {contradicted: 1, look: 0}'
+comment 15 151 "<!-- agent-verify $(sha ccccc15) failed $PLAN -->" 5
+table
+missing "no finished comment, and a failed run's that names its plan"
+row "that row is all ? too" "$d/table.md" 15 "| #15 | 0000000 | $(ago 5) | ? | ? | ? | ? | ? | report missing |  |"
 
 setup between; pr 15 MERGED
 found 15 150 aaaaa15 7 0 0 0 0
@@ -908,6 +919,7 @@ hides() {
 }
 hides "a first line that says nothing" "All good."
 hides "a first line of a run that was not verified" "<!-- agent-verify $(sha aaaaa15) -->"
+hides "a first line of such a run with its plan" "<!-- agent-verify $(sha aaaaa15) failed $PLAN -->"
 hides "a first line with another plan" "<!-- agent-verify $(sha aaaaa15) $other -->"
 hides "a first line with another commit" "<!-- agent-verify $(sha ccccc15) $PLAN -->"
 hides "the first line of the other report" "<!-- agent-verify $(sha bbbbb15) $PLAN -->"

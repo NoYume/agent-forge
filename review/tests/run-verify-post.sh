@@ -487,6 +487,7 @@ ptest_failures() {
   post 2 STUB_FAIL_CALL="POST repos/o/r/issues/7/comments"; post 2
   ran "a failed run's report job again"
   is "a failed run's report job again: the comment and no new check" "2 2" "$(comments) $(checks)"
+  is "a failed run's report job again: the first line names the commit and the plan" "<!-- agent-verify $(id 2) failed $psha -->" "$(body | head -n 1)"
   has "a failed run's report job again: the comment says why" "$(body)" "was not verified.** $run_words"
   has "a failed run's report job again: it names the earlier failures" "$(body)" "Earlier reports on this PR: 1 contradicted, 1 worth a look."
   : > "$c/log"; post 2
@@ -494,11 +495,23 @@ ptest_failures() {
   is "a failed run's report job a third time: no comment and no check" "0 2 2" "$(writes) $(comments) $(checks)"
   run_job=success judge_job=success; post 2
   is "the same plan, run well: a report and a check of its own" '3 3 "done"' "$(comments) $(checks) $(of 2 .status)"
+  is "the same plan, run well: the failed run's comment is folded" "<details>" "$(body 1 | sed -n 2p)"
+  # The second of two failed runs couldn't post its comment, and its report job runs again.
+  newcase failed-lost; files 1; run_job=failure judge_job=skipped; post 1
+  edit plan.json '.status = "no-claims" | .claims = []'; run_job=skipped
+  post 1 STUB_FAIL_CALL="POST repos/o/r/issues/7/comments"; post 1
+  ran "a lost comment beside another failed run's"
+  is "a lost comment beside another failed run's: it is posted, and no new check" "2 2" "$(comments) $(checks)"
+  has "a lost comment beside another failed run's: it gives its own reason" "$(body)" "was not verified.** $none_words"
+  is "a lost comment beside another failed run's: the other one is folded" "<details>" "$(body 0 | sed -n 2p)"
+  : > "$c/log"; post 1
+  is "a lost comment beside another failed run's: it is posted once" "0 0" "$rc $(writes)"
   newcase failed-twice; files 1; run_job=failure judge_job=skipped; post 1; replan '.claims[0].expect = "Other."'; post 1
   is "a second failed run with another plan: a comment and a check of its own" "0 2 2" "$rc $(comments) $(checks)"
   run_job=success judge_job=success plan_job=failure psha='' jshas=''
   newcase no-plan-twice; files 1; send 1; send 1; plan_job=success
   is "a second run with no plan: a comment and a check of its own" "0 2 2" "$rc $(comments) $(checks)"
+  is "a run with no plan: the first line names the commit alone" "<!-- agent-verify $(id 1) -->" "$(body | head -n 1)"
 
   newcase shared; report 1
   jq -c 'map(.output.text = (.output.text | sub("\"pr\":7,"; "\"pr\":8,")))' "$c/checks.json" > "$c/edited"; mv "$c/edited" "$c/checks.json"

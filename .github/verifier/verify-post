@@ -188,7 +188,7 @@ if [[ -n $finished ]]; then
     die "the finished report on ${new:0:7} has other results than this run, so nothing is posted and its check stands"
   comments
   line="<!-- agent-verify $new $plan_sha -->"
-  [[ -z $cause ]] || line="<!-- agent-verify $new -->"
+  [[ -z $cause ]] || line="<!-- agent-verify $new failed $plan_sha -->"
   own=$(jq -r --argjson app "$APP_ID" --arg line "$line" \
     '[.[] | select(.performed_via_github_app.id == $app and (.body // "" | split("\n")[0] // "" | rtrimstr("\r")) == $line) | .id] | max // empty' "$tmp/comments.json")
   [[ -z $own ]] || say "PR #$pr has the report on ${new:0:7} already, so no second one is posted"
@@ -233,7 +233,7 @@ if [[ -z $own ]]; then
   if [[ -z $cause ]]; then
     rules report "$tmp/results.json" "$tmp/plan.json" "$tmp/record.json" --earlier "$contradicted" "$look" >"$tmp/report.md"
   else
-    rules report --cause "$cause" "$pr" "$new" --earlier "$contradicted" "$look" >"$tmp/report.md"
+    rules report --cause "$cause" "$pr" "$new" ${plan_sha:+"$plan_sha"} --earlier "$contradicted" "$look" >"$tmp/report.md"
   fi
   jq -n --rawfile report "$tmp/report.md" --arg new "$new" --argjson late "$late" \
     "$folded"'{body: ($report | rtrimstr("\n") | if $late then folded($new) else . end)}' >"$tmp/comment.json"
@@ -250,7 +250,7 @@ jq -c --argjson app "$APP_ID" --argjson own "${own:-null}" "$folded"'
   .[] | select(.performed_via_github_app.id == $app and (.body | type) == "string")
   | select($own == null or .id < $own)
   | (.body | split("\n")) as $l
-  | ($l[0] // "" | capture("^<!-- agent-verify (?<commit>[0-9a-f]{40})( [0-9a-f]{64})? -->\r?$")) as $m
+  | ($l[0] // "" | capture("^<!-- agent-verify (?<commit>[0-9a-f]{40})( (failed )?[0-9a-f]{64})? -->\r?$")) as $m
   | select(($l[1] // "" | startswith("<details>")) and ($l[2] // "" | startswith("<summary>Earlier report, for commit ")) | not)
   | {id, body: (.body | folded($m.commit))}' "$tmp/comments.json" >"$tmp/older.jsonl" 2>/dev/null || die "can't read the older reports"
 # Each one is tried: a comment that GitHub always refuses must not keep the others open.

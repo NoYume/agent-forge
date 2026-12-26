@@ -223,7 +223,7 @@ read_pr() {
 
   commented=$(jq -r --argjson app "$APP_ID" '
     [.[] | select(.performed_via_github_app.id == $app)
-     | select(.body // "" | split("\n")[0] // "" | rtrimstr("\r") | test("^<!-- agent-verify [0-9a-f]{40}( [0-9a-f]{64})? -->$"))]
+     | select(.body // "" | split("\n")[0] // "" | rtrimstr("\r") | test("^<!-- agent-verify [0-9a-f]{40}( (failed )?[0-9a-f]{64})? -->$"))]
     | max_by(.id) | .created_at[:10] // empty' "$tmp/comments.json")
   echo null >"$tmp/state.json"
   echo '[]' >"$tmp/changed.json"

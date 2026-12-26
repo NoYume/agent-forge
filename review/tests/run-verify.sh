@@ -1769,10 +1769,11 @@ is "eight lowered claims: each with its reason in the list" 8 "$(grep -c "^  Rea
 report_has "eight lowered claims: a reason that doesn't fit below" "Reason: It is in the list above."
 
 # A PR that was not verified: no files, and the caller names the PR and the commit.
-# report_none <want after the first line> <argument>...
+# report_none <want after the first line> <argument>...: the first line is $report_first.
+report_first="<!-- agent-verify $report_new -->"
 report_none() {
   local want=$1; shift
-  printf '<!-- agent-verify %s -->\n\n%s\n' "$report_new" "$want" > "$tmp/want.md"
+  printf '%s\n\n%s\n' "$report_first" "$want" > "$tmp/want.md"
   rc=0; "$rules" report "$@" > "$tmp/out.md" 2>"$tmp/err" || rc=$?
   report_same "report $*" "$tmp/want.md"
 }
@@ -1786,6 +1787,13 @@ report_none "$report_start The probes could not be run. $report_again
 
 Earlier reports on this PR: 1 contradicted, 2 worth a look." --cause run 86 "$report_new" --earlier 1 2
 report_none "$report_start The probes could not be run. $report_again" --cause run 86 "$report_new" --earlier 0 0
+# With the plan's sha the first line names it, and it is not a finished report's.
+report_sha=$(printf '%064d' 7)
+report_first="<!-- agent-verify $report_new failed $report_sha -->"
+report_none "$report_start The probes could not be run. $report_again" --cause run 86 "$report_new" "$report_sha"
+report_none "$report_start The PR's description claims nothing that a test could show. $report_again
+
+Earlier reports on this PR: 1 contradicted." --cause none 86 "$report_new" "$report_sha" --earlier 1 0
 
 # report_exit <name> <want> <argument>...: the exit status, and nothing printed.
 report_exit() {
@@ -1797,6 +1805,9 @@ report_exit() {
 for value in 0 -1 1.5 1e2 086 ' 86' $'86\n' 1000000000 '' SECRET null '86 -f x=1'; do report_exit "the PR '$value'" 2 --cause run "$value" "$report_new"; done
 for value in "${report_new%?}" "${report_new}0" "${report_new%?}g" "${report_new%?}F" "$report_new"$'\n' '' SECRET null; do
   report_exit "the commit '$value'" 2 --cause run 86 "$value"
+done
+for value in "${report_sha%?}" "${report_sha}0" "${report_sha%?}g" "${report_sha%?}F" "$report_sha"$'\n' '' SECRET null; do
+  report_exit "the plan's sha '$value'" 2 --cause run 86 "$report_new" "$value"
 done
 for value in '' SECRET no-claims ok null; do report_exit "the cause '$value'" 2 --cause "$value" 86 "$report_new"; done
 for value in 1000 -1 '' SECRET; do report_exit "report --cause --earlier '$value'" 2 --cause run 86 "$report_new" --earlier 0 "$value"; done
@@ -1855,6 +1866,7 @@ done
 report_exit "report with two files" 1 "$tmp/results.json" "$tmp/plan.json"
 report_exit "report with a cause after its files" 1 "$tmp/results.json" "$tmp/plan.json" "$tmp/record.json" run
 report_exit "report --cause with no commit" 1 --cause run 86
+report_exit "report --cause with one argument too many" 1 --cause run 86 "$report_new" "$report_sha" 1
 report_exit "report --earlier with one number" 1 "$tmp/results.json" "$tmp/plan.json" "$tmp/record.json" --earlier 1
 cp "$rules" "$(dirname "$rules")/verify.jq" "$tmp/alone/"
 blamed "no common.jq" "/agent-gate/common.jq" "$tmp/alone/verify-rules" report --cause run 86 "$report_new"
