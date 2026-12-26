@@ -2092,6 +2092,7 @@ clean "the end of all time"
 at all-time-stuck
 rec "a docker that never comes back doesn't cost the record at the end" '[.runs[] | [.claim, .status]] | unique' '[[1,41]]'
 is "nor does anything wait for it" "" "$([[ $(cat "$c/took") -lt 100 ]] || cat "$c/took")"
+is "its containers are removed together, and not each with a wait of its own" 1 "$(calls rm)"
 clean "a docker that never comes back at the end"
 at both-limits
 rec "a run that reached its own limit first is in the record" '[.runs[] | [.claim, .timed_out]] | unique' '[[1,true]]'
@@ -2748,6 +2749,7 @@ ttest_deaf() {
   tcase; tcopy
   awk '{ print } /^set -Eeuo pipefail$/ { print "kill() { builtin kill \"$@\" || return; [[ $1 != -KILL ]] || for (( gone = SECONDS + 2; SECONDS < gone; )); do :; done; }" }' \
     "$trial" > "$c/tree/review/verify-trial"
+  is "trial: a step that ignores TERM: the copy has its own kill" 1 "$(grep -c '^kill() {' "$c/tree/review/verify-trial" || true)"
   printf '#!/usr/bin/env bash\ntrap "" TERM\n: > %q\nsleep 60\n' "$c/deaf" > "$c/tree/.github/verifier/verify-run"
   trial=$c/tree/review/verify-trial tstopped "a step that ignores TERM" TERM 143 '[[ -e $c/deaf ]]' VERIFY_RUN_SECONDS=2
   is "trial: a step that ignores TERM: the wait follows the time for a run" "" "$( (( took < 22 )) || echo "after $took s")"
