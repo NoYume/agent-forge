@@ -88,7 +88,7 @@ What to do about CI:
 
 ## Git, commits and pushing
 
-Every repo the user owns or forks follows the Agent PR workflow from the Git section of `global/AGENTS.md`. Agents commit on their own branches and get changes into `dev` through pull requests. Commits and PRs go out as the user's own GitHub account (NoYume), from the user's git config. The one exception is pdf2md-noyume (see Repo overrides below).
+Every repo the user owns or forks follows the Agent PR workflow from the Git section of `global/AGENTS.md`. Agents commit on their own branches and get changes into `dev` through pull requests. Commits and PRs go out as the user's own GitHub account (NoYume), from the user's git config.
 
 ### Branches
 
@@ -566,4 +566,4 @@ For repo-specific risky paths, add regex lines to `.github/risk-paths` through a
 
 A repo listed in `~/.claude/git-repo-overrides` follows the Git section of its own `CLAUDE.md` where the two differ, and `agent-repo-setup` skips it. Branch names, commit messages and attribution still apply. One entry exists today:
 
-- `~/Downloads/pdf2md-noyume` (`push-main`): a graded course repo where Claude commits and pushes to `main`, with course-specific limits on tags, hooks and the `transcripts/` folder. Read the Git section of its `CLAUDE.md` before any git command there.
+- `~/agent-forge-scratch` (`push-main`): a private scratch repo for trying the review and the gate. It has no `CLAUDE.md`, so the Agent PR workflow applies there, except that Claude may commit on and push to `main`.
