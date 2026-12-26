@@ -9,7 +9,7 @@
 #   no_dev_rule        when present, no rule covers dev: the rules lookup answers 403, as GitHub
 #                      does for a private repo without Pro
 #   no_pro             when present, the repo is private and without Pro: listing its rulesets and making
-#                      one answer 403
+#                      one answer 403. GitHub's answer names the plan in the file, or Pro when it is empty.
 #   rate_limited       when present, the rules lookup answers 403 "API rate limit exceeded"
 #   delete_on_merge.txt  the repo's delete_branch_on_merge setting; true when absent
 #   auto_merge.txt     the repo's allow_auto_merge setting; true when absent
@@ -97,7 +97,7 @@ not_found() { refuse '{"message":"Not Found","status":"404"}'; }
 # ruleset <id> <checks> <body or null>: the record that ruleset.jq makes of them
 ruleset() { jq -cn --argjson id "$1" --arg checks "$2" --argjson sent "$3" -f "$(dirname "$0")/../ruleset.jq"; }
 refused() { [[ ! -f $STUB_DIR/$1_refusal.json ]] || refuse "$(cat "$STUB_DIR/$1_refusal.json")"; }   # refused <ruleset|policy|environment>
-needs_pro() { refuse '{"message":"Upgrade to GitHub Pro or make this repository public to enable this feature.","status":"403"}'; }
+needs_pro() { refuse '{"message":"Upgrade to GitHub '"$(grep . "$STUB_DIR/no_pro" 2>/dev/null || echo Pro)"' or make this repository public to enable this feature.","status":"403"}'; }
 d=$STUB_DIR
 
 repo_json='{"default_branch": "'$(cat "$d/default_branch.txt" 2>/dev/null || echo main)'", "fork": '$([[ -e $d/fork ]] && echo true || echo false)', "permissions": {"admin": '$([[ -e $d/not_admin ]] && echo false || echo true)'}, "visibility": "'$(cat "$d/visibility.txt" 2>/dev/null || echo private)'",

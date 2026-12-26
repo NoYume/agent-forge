@@ -1086,6 +1086,10 @@ su; want_rc "rulesets need Pro: run" 1
 check "rulesets need Pro: run prints gh's line as it is" grep -qFx "GitHub refused ruleset 'agent-pr: dev': gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)" "$c/out"
 check "rulesets need Pro: run says so" grep -qF 'Private repos need GitHub Pro for rulesets.' "$c/out"
 check "rulesets need Pro: the ruleset waits on the user" grep -qFx "  - ruleset 'agent-pr: dev' (see the error above)" "$c/out"
+new_repo current; verdict_wf; refusal '{"message":"Resource not accessible by personal access token","status":"403"}'
+su; want_rc "a 403 that names no plan: run" 1
+check "a 403 that names no plan: run prints gh's line as it is" grep -qFx "GitHub refused ruleset 'agent-pr: dev': gh: Resource not accessible by personal access token (HTTP 403)" "$c/out"
+check_not "a 403 that names no plan: not blamed on the plan" grep -qF 'GitHub Pro' "$c/out"
 new_repo current; verdict_wf
 STUB_FAIL='-X PUT repos/NoYume/stub/rulesets/1' su; want_rc "a refusal with no reasons: run" 1
 check "a refusal with no reasons: run prints gh's line as it is" grep -qFx "GitHub refused ruleset 'agent-pr: dev': gh: Server Error (HTTP 500)" "$c/out"
@@ -1497,6 +1501,13 @@ check "no Pro: run says so" grep -qF 'Private repos need GitHub Pro for rulesets
 check_not "no Pro: the rulesets don't count as unread" grep -qF "Couldn't read the rulesets" "$c/out"
 su --check; want_rc "no Pro: check" 1
 check "no Pro: check lists the rulesets" grep -qF "ruleset 'agent-pr: dev'; ruleset 'agent-pr: default branch'" "$c/out"
+# GitHub may name another plan than Pro.
+new_repo current; echo Team >"$c/no_pro"; touch "$c/no_dev_rule"
+su; want_rc "another plan: run" 1
+check "another plan: run says that the plan is the reason" grep -qF 'Private repos need GitHub Pro for rulesets.' "$c/out"
+check_not "another plan: nothing counts as unread" grep -qF "Couldn't read" "$c/out"
+su --check; want_rc "another plan: check" 1
+check_not "another plan: check lists nothing as unread" grep -qF 'not read' "$c/out"
 # The repo itself. gh prints GitHub's error where the answer would be, and that is no answer.
 new_repo current
 STUB_FAIL='api repos/NoYume/stub --jq "' su; want_rc "the repo unread: run" 2
