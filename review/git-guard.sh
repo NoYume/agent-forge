@@ -422,6 +422,7 @@ read_commands() {
   function end_word(   k) {
     if (!has) return
     word = word part
+    if (d && word == "esac") cased[d] = 0
     if (redirect == "<<") { heredoc[++waiting] = word; expands[waiting] = !quoted }
     else if (redirect == "<<<") text(word)
     else if (redirect) named[base(word)]
@@ -513,6 +514,7 @@ read_commands() {
     scripts[d] = script; blocks[d] = block; freshes[d] = fresh; leadses[d] = leads; ats[d] = at; setses[d] = sets; lasts[d] = last; runners[d] = runner
     sayses[d] = says; printfs[d] = printf_; firsts[d] = first; from_pipes[d] = from_pipe; counts[d] = count; nests[d] = nested; looses[d] = loose || q == ""
     script = block = sets = says = from_pipe = count = loose = 0; leads = at = fresh = 1; last = runner = ""
+    cased[d] = kind == "$" && substr($0, i, 40) ~ /^\$\([ \t\n]*case[ \t\n]/
     outer = outer chain "."; chain = ++chains; first = m + 2
     q = word = part = line = redirect = ""; has = keep = has_env = 0
     out[++m] = "("
@@ -663,7 +665,11 @@ read_commands() {
         i--; continue
       }
       if (c == "(") { open("("); continue }
-      if (c == ")") { if (d) close_it(); else end_chain(); continue }
+      if (c == ")") {
+        if (d && cased[d] && word part != "esac") end_command()   # the `)` of a pattern in `$(case ...`
+        else if (d) close_it(); else end_chain()
+        continue
+      }
       if (c == " " || c == "\t") { end_word(); continue }
       if (c == "\n" && !cautious && leads && (line (has ? "\037" word part : "")) ~ /\037for\037[^\037]+$/) { end_word(); continue }   # `in` may follow
       if (c == "\n") {   # it ends the chain, except right after `&&` or `|`
