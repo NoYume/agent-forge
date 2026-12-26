@@ -26,15 +26,15 @@ The answer about a claim is no (tests_claim false) when one of these is true, wh
    that this claim's words cover too and that breaks this claim's expected result. For a "kept" claim,
    that input has to hold on the old code. The reason names that input.
 8. The new code exited with 41, and the claim isn't at fault: a mistake in the probe, something that
-   the container lacks, or an input that the claim's words don't cover caused that. The report still
-   shows the failure, with your reason as a doubt beside it.
+   the container lacks, or an input that the claim's words don't cover caused that. Or an "edge" case
+   expects too much: the probe or its output shows that the project wants the result that came, or that
+   it serves a user as well. The report still shows the failure, with your reason as a doubt beside it.
 
 The claim's kind, given after its number, says what else to ask.
 
 - "new" says that this works now and did not before. When the new code exited with 40, ask whether the
   old code's failure belongs to the claim. A 41 or 42 because the change isn't there yet does. When the
-  old code failed for an unrelated reason, such as a mistake in the probe or a tool that the container
-  lacks, the answer is no.
+  old code failed for an unrelated reason, such as a mistake in the probe, the answer is no.
 - "kept" says that this still works as it did, so the old code is expected to hold.
 - "edge" is a case that the description implies. What the old code did doesn't matter.
 
