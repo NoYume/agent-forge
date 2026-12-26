@@ -1,6 +1,6 @@
 <!-- agent-verify 9fceb02d0ae598e95dc970b74767f19372d61af8 d1cfd71fdf1d2ca1a5dc5b44bcb2bb17e1a2e266364595f048f96c47c604c38b -->
 
-**Verifier: 3 of 5 claims held for every input tried, 1 contradicted, 1 not checked. Edge cases: 1 worth a look, 1 not checked, 1 held.** Ran commit `9fceb02` against `83baae6`, where its branch left `dev`.
+**Verifier: 3 of 5 claims held for every input tried, 1 contradicted, 1 not checked. Edge cases: 1 worth a look, 1 not checked, 1 held.** Ran commit `9fceb02` against `83baae6`, the last commit that it shares with its base branch.
 
 Earlier reports on this PR: 1 contradicted, 1 worth a look.
 

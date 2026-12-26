@@ -151,7 +151,7 @@ It can't lower a failure. The PR's code writes the output that the judge reads, 
 
 The app posts a comment for each commit it verified, and folds away the one before it. The comment names the commit and starts with the counts. The failures come first, then what was not checked, and then what held. What held and what failed comes with the inputs that were tried, their number and what was left out. The lists are the model's own account, and the report says so. Edge cases are counted apart from the claims, because the PR didn't promise them:
 
-> **Verifier: 3 of 5 claims held for every input tried, 1 contradicted, 1 not checked. Edge cases: 1 worth a look, 1 held.** Ran commit `abc1234` against `def5678`, where its branch left `dev`.
+> **Verifier: 3 of 5 claims held for every input tried, 1 contradicted, 1 not checked. Edge cases: 1 worth a look, 1 held.** Ran commit `abc1234` against `def5678`, the last commit that it shares with its base branch.
 >
 > - **Contradicted:** "`review-tally` refuses a file with two tables."
 >   Expected: It exits 2 and leaves the file as it was.
