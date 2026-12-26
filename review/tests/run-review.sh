@@ -2030,12 +2030,32 @@ n=$((n + 1)); (( rc == 0 )) && [[ ! -s $tmp/tc.out ]] || bad "text-check: a clea
 tfound "the model token" "$(in_a "$model_token")" "$model_token"
 tfound "a token split by U+200B" "$(in_a "${model_token:0:10}$(printf '\xe2\x80\x8b')${model_token:10}")" "$model_token"
 tfound "a credential shape" "$(in_a "sk-ant-abcdefghijklmnopqrst")" "sk-ant-abcdefghijklmnopqrst"
+# An accent is a mark that NFKC joins to the letter before it, which is then no longer the token's letter.
+mark=$(printf '\xcc\x81') blank=$(printf '\xe2\xa0\x80')
+ghp=ghp_$(printf '%035d' 0)z
+tfound "a mark after the token" "$(in_a "$model_token$mark")" "$model_token"
+tfound "U+2800 and a mark after the token" "$(in_a "$model_token$blank$mark")" "$model_token"
+tfound "a mark after a credential shape" "$(in_a "$ghp$mark")" "$ghp"
+tfound "U+2800 and a mark after a credential shape" "$(in_a "$ghp$blank$mark")" "$ghp"
+tfound "a mark inside the token" "$(in_a "${model_token:0:11}$mark${model_token:11}")" "$model_token"
+tfound "a letter of the token with its accent" "$(in_a "${model_token/e/$(printf '\xc3\xa9')}")" "$model_token"
+tfound "the token in wide letters" "$(jq -cn --arg t "$model_token" '{a: ["The key is " + ($t | explode | map(. + 65248) | implode) + " in the log."]}')" "$model_token"
+tcheck "$(jq -cn '{a: ["Le modèle a été créé à côté. Đặng Thị Ngọc Ánh, Zürich, piñata, 한국어."]}')"
+n=$((n + 1)); (( rc == 0 )) || bad "text-check: accented prose: exit $rc  $(head -n 1 "$tmp/tc.err")"
 tcheck "$(jq -cn --arg t "$model_token" '$t')"
 n=$((n + 1)); (( rc == 3 )) && [[ $(cat "$tmp/tc.out") == '[]' ]] || bad "text-check: a file that is one string: exit $rc"
 for f in '{' '' '{}{}'; do
   tcheck "$f"
   n=$((n + 1)); (( rc == 2 )) && [[ ! -s $tmp/tc.out ]] || bad "text-check: a file that holds '$f': exit $rc, want 2"
 done
+# review-apply takes "text-check: " off the message, and its own trap words it the same way, so the
+# message names the file whose line it means.
+mkdir "$tmp/nomktemp"; printf '#!/bin/sh\nexit 1\n' > "$tmp/nomktemp/mktemp"; chmod 755 "$tmp/nomktemp/mktemp"
+printf '{}' > "$tmp/tc.json"
+rc=0
+PATH="$tmp/nomktemp:$PATH" "$tc" "$tmp/tc.json" > "$tmp/tc.out" 2>"$tmp/tc.err" || rc=$?
+n=$((n + 1)); (( rc == 2 )) && grep -qx 'text-check: unexpected failure near line [0-9]* of text-check' "$tmp/tc.err" ||
+  bad "text-check: an unplanned failure names its file: exit $rc  $(head -n 1 "$tmp/tc.err")"
 # A step of the check that fails ends review-apply, under review-apply's own name.
 c=$(acase "$one_finding"); mkdir "$c/bin"; printf '#!/bin/sh\nexit 1\n' > "$c/bin/perl"; chmod 755 "$c/bin/perl"
 rc=0

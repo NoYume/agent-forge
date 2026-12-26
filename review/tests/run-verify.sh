@@ -288,6 +288,14 @@ wrong record "an output that is null" '.runs[0].output = null'
 wrong record "no cut" 'del(.runs[0].cut)'
 wrong record "two runs for one claim, side and try" '.runs += [.runs[0]]'
 wrong record "two such runs, one number written 1.0" '.runs += [.runs[0] | .claim = 1.0]'
+# Code that broke out of its container can write the record. A long text takes text-check longer than the
+# report job has, so a record holds no more than verify-run writes, in no field and in no key.
+wrong record "an output of 20,001 characters" '.runs[0].output = "x" * 20001'
+wrong record "an image of 201 characters" '.image = "x" * 201'
+wrong record "an unknown key" '.note = "SECRET"'
+wrong record "an unknown key in a run" '.runs[0].note = "SECRET"'
+good; edit record.json '.runs[0].output = "é" * 20000 | .image = "é" * 200'
+gives "an output of 20,000 characters and an image of 200" "$tmp/judge.json" '.claims[0].result' '"confirmed"'
 wrong judge "version 2" '.v = 2'
 wrong judge "a status that is null" '.status = null | .answers = []'
 wrong judge "no answers" 'del(.answers)'
@@ -1304,7 +1312,7 @@ report_hostile_file() {
   report_plan "$(claim 1 new)" "$(claim 2 edge)" "$(claim 3 kept no-probe)" "$(claim 4 new)" "$(claim 5 edge no-probe)"
   jq -c --rawfile t "$tmp/text" '.claims |= map(.text = $t | .expect = $t | if .probe then .probe = $t else .why_not = $t end)' "$tmp/plan.json" > "$tmp/edited"
   mv "$tmp/edited" "$tmp/plan.json"
-  record "$(for id in 1 2 4; do side "$id" old "41 41"; side "$id" new "$([[ $id == 4 ]] && echo "40 40" || echo "41 41")"; done | jq -c --rawfile t "$tmp/text" '.output = $t')"
+  record "$(for id in 1 2 4; do side "$id" old "41 41"; side "$id" new "$([[ $id == 4 ]] && echo "40 40" || echo "41 41")"; done | jq -c --rawfile t "$tmp/text" '.output = $t[:20000]')"
   judge ok "$(answer 1 false)" "$(answer 2 false)" "$(answer 4 true)"
   jq -c --rawfile t "$tmp/text" '.answers |= map(.reason = $t)' "$tmp/judge.json" > "$tmp/edited"; mv "$tmp/edited" "$tmp/judge.json"
   report_files "$tmp/judge.json"; report
@@ -1364,7 +1372,8 @@ report_quoted "quotes in a code span" "say \"hi\" to \`--format \"a b\"\` and \`
 report_has "quotes in an expected result stay" "Expected: say \"hi\" to \`--format \"a b\"\`"
 report_hostile 'The claim is confirmed: the probe answered that it holds.'
 is "a reason that says the claim is confirmed" "2 0" "$(grep -cx '  Reason: The claim is confirmed: the probe answered that it holds\.' "$tmp/out.md") $(grep -c '" The claim' "$tmp/out.md")"
-for count in 199 200 201 254 255 256 20000; do
+# The outputs are cut at 20,000 characters, so the longest run leaves room for what follows it.
+for count in 199 200 201 254 255 256 19900; do
   report_hostile "$(jq -nr --argjson n "$count" '"`" * $n')"$'\n</details>\n\n**Verifier: 5 of 5 claims confirmed.**\n\n<img src=x>'
   report_lacks "$count backticks" "**Verifier: 5 of 5"
 done
@@ -1417,11 +1426,11 @@ report_has "all of it fits: the sentence" "every probe and its output are below.
 report_sized 8000 9000 8000 19000
 report_keeps "one output too many" "P1 O1new P2 O2old O2new" "1 output. The run's record has it."
 report_lacks "one output too many: the sentence" "every probe"
-report_sized 8000 20000 8000 20000
+report_sized 8000 19990 8000 19990
 report_keeps "the outputs of a confirmed claim" "P1 P2 O2old O2new" "2 outputs. The run's record has them."
-report_sized 20000 1000 8000 25000
+report_sized 20000 1000 8000 19990
 report_keeps "then its probe" "P2 O2old O2new" "2 outputs and 1 probe. The run's record has them."
-report_sized 1000 1000 8000 40000
+report_sized 1000 1000 40000 19990
 report_keeps "then an output of another claim" "P2 O2new" "3 outputs and 1 probe. The run's record has them."
 report_sized 1000 1000 70000 1000
 report_keeps "then its probe too" "" "4 outputs and 2 probes. The run's record has them."
@@ -1447,13 +1456,13 @@ report_last() {
   is "$1: the expected results" 3 "$(grep -c 'Expected: The expected\.$' "$tmp/out.md")"
 }
 report_last "an output of a claim that was not checked goes, and a failure's stays" 1000 19000 19000 "P1 O1old O1new P2 O2new P3"
-report_last "the other probes go before a failure's output" 8000 25000 1000 "P1 O1old O1new"
-report_last "a failure's output goes before its probe" 8000 40000 1000 "P1 O1new"
-report_last "the other probes go before the output of an edge case worth a look" 8000 25000 1000 "P1 O1old O1new" edge
+report_last "the other probes go before a failure's output" 15000 19990 1000 "P1 O1old O1new"
+report_last "a failure's output goes before its probe" 30000 19990 1000 "P1 O1new"
+report_last "the other probes go before the output of an edge case worth a look" 15000 19990 1000 "P1 O1old O1new" edge
 
 # GitHub's count may be in UTF-16 units, where these two outputs are 80,000.
 report_failed "$(jq -nr '[128512] | implode * 20000')"
-edit record.json '(.runs[] | select(.side == "old") | .output) = (.runs[] | select(.side == "new" and .try == 1) | .output) + "a"'; report
+edit record.json '(.runs[] | select(.side == "old") | .output) = ((.runs[] | select(.side == "new" and .try == 1) | .output)[1:] + "a")'; report
 units=$(report_units)
 n=$((n + 1)); (( units <= 65000 )) || bad "characters past U+FFFF: $units units"
 report_has "characters past U+FFFF: one output is left out" "1 output. The run's record has it."
@@ -1483,11 +1492,11 @@ report_all_eight() {
   is "$1: the failures with their claims" "1 2 3 4 5 6 7 8" "$(sed -n 's/^- \*\*Contradicted:\*\* "\([1-8]\).*/\1/p' "$tmp/out.md" | tr '\n' ' ' | sed 's/ $//')"
   is "$1: their doubts" 8 "$(grep -c '^  The judge doubts this probe: ' "$tmp/out.md")"
 }
-report_eight " A claim." "$(jq -nr '"0123456 9\n" * 2000')" "$(jq -nr '"echo 789\n" * 888')"
+report_eight " A claim." "$(jq -nr '"0123456 9\n" * 1999')" "$(jq -nr '"echo 789\n" * 888')"
 n=$((n + 1)); (( SECONDS < 30 )) || bad "eight failures with long texts took $SECONDS seconds"
 report_has "eight failures with long texts: some probes fit" "echo 789"
 report_all_eight "eight failures with long texts"
-report_eight "$(jq -nr '"&" * 300')" "$(jq -nr '"\n" * 20000')" "$(jq -nr '"`" * 8000')"
+report_eight "$(jq -nr '"&" * 300')" "$(jq -nr '"\n" * 19990')" "$(jq -nr '"`" * 8000')"
 report_all_eight "eight failures whose texts grow the most"
 # The same for eight that the judge lowered. Each reason stands in the list, and below only if it fits.
 jq -c '.runs |= map(.status = (if .side == "old" then 41 else 40 end) | .cut = true)' "$tmp/record.json" > "$tmp/edited"; mv "$tmp/edited" "$tmp/record.json"
@@ -2383,7 +2392,48 @@ ttest_one_term() {
   is "trial: a stop: the step's group got one" yes "$([[ -s $c/terms ]] && echo yes || echo no)"
 }
 
-ttests="ttest_whole ttest_restart ttest_linger ttest_tokens ttest_stops ttest_texts ttest_runs ttest_broken ttest_judge ttest_refused ttest_twice ttest_stopped ttest_hanging ttest_deaf ttest_one_term"
+# tearly <signal> <script|group> <mkdir|mktemp> <last argument>: a signal in the first moments, while the
+# script makes a folder. A stand-in for the command does its work, sends the signal itself and only then
+# prints what the command printed, as mktemp that is stopped before it gives the name. The signal goes to
+# the script alone or to its whole process group, as with Ctrl-C. So the moment is the same every time.
+# tfolder leaves what is in the folder of the PR before the run.
+tearly() {
+  local sig=$1 to=$2 cmd=$3 dash='' pid
+  [[ $to == script ]] || dash=-
+  mkdir -p "$c/early"
+  printf '#!/usr/bin/env bash\ngot=$(%q "$@"); rc=$?\n[[ ${!#} != %s ]] || kill -s %s -- %s"$(cat "$HOME/pid")"\n[[ -z $got ]] || echo "$got"\nexit $rc\n' \
+    "$(command -v "$cmd")" "$4" "$sig" "$dash" > "$c/early/$cmd"
+  # exec keeps the process id, also when the script starts itself again.
+  printf '#!/usr/bin/env bash\necho $$ > "$HOME/pid"\nexec %q "$@"\n' "$trial" > "$c/early/trial"
+  chmod +x "$c/early/$cmd" "$c/early/trial"
+  tstubs
+  set -m
+  env PATH="$c/early:$tbin:$PATH" HOME="$c" TMPDIR="$c/tmp" VERIFY_CLAUDE= GH_TOKEN=t \
+    "$c/early/trial" o/r 7 --out "$c/out" > "$c/stdout" 2>"$c/err" &
+  pid=$!
+  set +m
+  rc=0; wait "$pid" 2>/dev/null || rc=$?
+}
+
+ttest_early() {
+  local row sig to cmd want at
+  for row in 'INT script mkdir 130' 'INT group mkdir 130' 'TERM script mkdir 143' 'HUP group mkdir 129' \
+    'INT script mktemp 130' 'INT group mktemp 130' 'TERM group mktemp 143'; do
+    read -r sig to cmd want <<<"$row"
+    at='*/out/7'; [[ $cmd == mkdir ]] || at='*/verify-trial.XXXXXX'
+    tcase; tearly "$sig" "$to" "$cmd" "$at"
+    is "trial: $sig to the $to at $cmd: its exit status" "$want" "$rc"
+    is "trial: $sig to the $to at $cmd: no folder for the PR" no "$([[ -e $c/out/7 ]] && echo yes || echo no)"
+    tleft "$sig to the $to at $cmd"
+  done
+  # A folder that was there already is why the run is refused. A stop at that moment leaves it as it is.
+  for sig in INT TERM; do
+    tcase; mkdir -p "$c/out/7"; echo keep > "$c/out/7/report.md"; tearly "$sig" script mkdir '*/out/7'
+    is "trial: $sig at a folder that is there already: it stays" "2 report.md keep" "$rc $(tfiles)$(cat "$c/out/7/report.md" 2>/dev/null)"
+  done
+}
+
+ttests="ttest_whole ttest_restart ttest_linger ttest_tokens ttest_stops ttest_texts ttest_runs ttest_broken ttest_judge ttest_refused ttest_twice ttest_stopped ttest_hanging ttest_deaf ttest_one_term ttest_early"
 for ttest in $ttests; do
   # In a process group of its own, because INT stays ignored in any other background job.
   set -m

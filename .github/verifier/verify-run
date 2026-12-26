@@ -137,6 +137,7 @@ unpack() { gzip -dc <"$1" 2>/dev/null | perl "$dir/unpack.pl" "$2" 500000000; }
 # keep <folder>: takes the line that says the container is up off stdin and makes the file up there when it
 # was the first. Of the rest it writes the first 20,000 bytes to the file output, as valid UTF-8, and says in
 # the file cut whether there was more. It reads on to the end, so a probe never meets a closed pipe.
+# record_shape in verify.jq refuses a longer output, so the 20,000 here and there go together.
 keep() {
   perl -MEncode=decode,encode -e '
     my ($to, $max, $line) = @ARGV;
