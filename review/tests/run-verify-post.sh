@@ -88,7 +88,7 @@ run3() {
 files() {
   jq -nc --arg old "$old" --arg new "$(id "$1")" '{v: 1, repo: "o/r", pr: 7, old: $old, new: $new, status: "ok",
     claims: [["new", "one"], ["kept", "two"], ["edge", "three"]] | to_entries | map({id: (.key + 1), kind: .value[0],
-      text: "CLAIMMARK \(.value[1]).", expect: "The expected.", probe: "#!/bin/bash\nexit 40\n", why_not: null})}' > "$c/in/plan.json"
+      text: "CLAIMMARK \(.value[1]).", expect: "The expected.", probe: "#!/bin/bash\nexit 40\n", why_not: null, tried: ["TRIEDMARK \(.value[1])."], untried: null})}' > "$c/in/plan.json"
   { run3 1 41 "${2:-40}"; run3 2 40 "${3:-41}"; run3 3 40 "${4:-41}"; } |
     jq -sc --arg sha "$(sha "$c/in/plan.json")" '{v: 1, plan_sha: $sha, image: "sha256:0", runs: .}' > "$c/in/record.json"
   jq -nc '{v: 1, status: "ok", answers: [range(1; 4) | {claim: ., tests_claim: true, reason: "REASONMARK."}]}' > "$c/in/judge.json"
@@ -134,7 +134,7 @@ ran() { is "$1: it ends well" "0 " "$rc $(head -c 300 "$c/err")"; }
 neutral() { is "$1: every check is grey" '["neutral"]' "$(jq -c '[.[].conclusion] | unique' "$c/checks.json" 2>&1)"; }
 # quiet <name>: nothing of the PR or a model is printed, and nothing secret goes to GitHub.
 quiet() {
-  is "$1: nothing of the PR in the log" 0 "$(cat "$c/stdout" "$c/err" | grep -cE 'CLAIMMARK|OUTPUTMARK|REASONMARK|ghp_|made-up' || true)"
+  is "$1: nothing of the PR in the log" 0 "$(cat "$c/stdout" "$c/err" | grep -cE 'CLAIMMARK|TRIEDMARK|OUTPUTMARK|REASONMARK|ghp_|made-up' || true)"
   is "$1: no token in an argument or a body" 0 "$(cat "$c/argv" "$c/sent" | grep -cE "ghp_|$app_token|$model_token" || true)"
 }
 # unverified <name> <cause's words> <commit number>: a report that says the PR was not verified, with its
@@ -172,6 +172,7 @@ ptest_whole() {
   is "a whole run: the comment names the commit and the plan" "<!-- agent-verify $(id 1) $psha -->" "$(body | head -n 1)"
   has "a whole run: the comment's counts" "$(body)" "$headline"
   has "a whole run: the comment has the outputs" "$(body)" "OUTPUTMARK 2 new"
+  has "a whole run: the comment lists the inputs" "$(body)" "Tried (1): TRIEDMARK two."
   quiet "a whole run"
 
   # The same files again: the report is there.
@@ -255,7 +256,7 @@ ptest_record() {
 
   # 32 runs that each print 20,000 NUL bytes, which JSON writes as six characters each.
   newcase record-nul; files 1
-  replan '.claims += [range(4; 9) | {id: ., kind: "new", text: "T", expect: "E", probe: "exit 40\n", why_not: null}]'
+  replan '.claims += [range(4; 9) | {id: ., kind: "new", text: "T", expect: "E", probe: "exit 40\n", why_not: null, tried: ["I"], untried: null}]'
   edit record.json '([range(0; 20000) | 0] | implode) as $nul
     | .runs = [range(1; 9) as $claim | ("old", "new") as $side | (1, 2) as $try
         | {claim: $claim, $side, $try, status: 41, timed_out: false, ms: 1, output: $nul, cut: false}]'
@@ -266,7 +267,7 @@ ptest_record() {
 
   # 32 outputs of nothing but line breaks, which once took text-check minutes.
   newcase record-lines; files 1
-  replan '.claims += [range(4; 9) | {id: ., kind: "new", text: "T", expect: "E", probe: "exit 40\n", why_not: null}]'
+  replan '.claims += [range(4; 9) | {id: ., kind: "new", text: "T", expect: "E", probe: "exit 40\n", why_not: null, tried: ["I"], untried: null}]'
   edit record.json "(\"x\\n\" * 9970 + \"$key\") as \$o
     | .runs = [range(1; 9) as \$claim | (\"old\", \"new\") as \$side | (1, 2) as \$try
         | {claim: \$claim, side: \$side, try: \$try, status: 41, timed_out: false, ms: 1, output: \$o, cut: false}]"
@@ -304,7 +305,7 @@ ptest_text() {
   for name in every-clean every-output; do
     if [[ $name == every-clean ]]; then output=OUTPUTMARK; else output=$key; fi
     newcase "$name"; files 1
-    replan '.claims += [range(4; 9) | {id: ., kind: "new", text: "T", expect: "E", probe: "exit 40\n", why_not: null}]'
+    replan '.claims += [range(4; 9) | {id: ., kind: "new", text: "T", expect: "E", probe: "exit 40\n", why_not: null, tried: ["I"], untried: null}]'
     edit record.json "[.runs[0]] as [\$run] | .runs = [range(1; 9) as \$claim | (\"old\", \"new\") as \$side | (1, 2) as \$try
         | \$run + {claim: \$claim, side: \$side, try: \$try, status: (if (\$side == \"old\") == (\$claim != 2) then 41 else 40 end), output: \"$output\"}]"
     edit judge.json '.answers = [range(1; 9) | {claim: ., tests_claim: true, reason: "R"}]'
@@ -324,9 +325,9 @@ ptest_text() {
   quiet "the model token in an output"
 
   # A key split by characters that the report takes out would reach the comment whole. The walk goes over
-  # every character that visible in verify.jq takes out, so the two lists stay in step.
+  # every character that visible.jq takes out, so the two lists stay in step.
   local def
-  def=$(sed -n '/^def visible:/,/| implode;$/p' "$vdir/verify.jq")
+  def=$(sed -n '/^def visible:/,/| implode;$/p' "$vdir/visible.jq")
   # In blocks of 256, because taking one long list from another takes too long.
   jq -n --arg key "$key" "$def"'
     [range(4352) as $block | [range($block * 256; $block * 256 + 256) | select(. < 55296 or . > 57343)] as $all
@@ -344,6 +345,9 @@ ptest_text() {
   newcase key-plan; files 1; replan ".claims[0].text = \"CLAIMMARK $key\""; post 1
   unverified "a credential in the plan" "$text_words" 1
   quiet "a credential in the plan"
+  newcase key-tried; files 1; replan ".claims[0].tried = [\"TRIEDMARK $key\"]"; post 1
+  unverified "a credential in the list of inputs" "$text_words" 1
+  quiet "a credential in the list of inputs"
   newcase key-reason; files 1; edit judge.json ".answers[0].reason = \"REASONMARK $key\""; post 1
   unverified "a credential in the answers" "$text_words" 1
   quiet "a credential in the answers"
