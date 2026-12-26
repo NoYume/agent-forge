@@ -668,21 +668,25 @@ gate_on() { look "the gate workflow on $1" api "repos/$repo/contents/.github/wor
 gate_on "$def"; def_gate=$?   # 0 when the branch has the workflow, 1 when it doesn't, 2 when that wasn't read
 if (( def_gate == 1 )); then
   todo+=("workflows on $def")
-  if ! open_pr=$(gh pr list -R "$repo" --head "$SETUP_BRANCH" --state open --json url --jq '.[0].url' 2>/dev/null); then unread "the list of open PRs"
+  # The push may only replace the setup branch as it is on GitHub right now, before the lookup of its PR (empty: no such branch).
+  setup_sha=''
+  if fix && ! setup_sha=$(git ls-remote --heads origin "refs/heads/$SETUP_BRANCH"); then unread "the branch $SETUP_BRANCH"
+  elif ! open_pr=$(gh pr list -R "$repo" --head "$SETUP_BRANCH" --state open --json url --jq '.[0].url' 2>/dev/null); then unread "the list of open PRs"
   elif [[ -n $open_pr ]]; then
     waiting+=("Merge the setup PR into $def: $open_pr, then run agent-repo-setup again.")
   elif fix; then
     say "Opening a PR into $def with the review and risk-gate workflows."
     if (( dry )); then say "  would run: worktree from origin/$def on $SETUP_BRANCH, copy templates, commit, push, gh pr create"
     else
+      setup_sha=${setup_sha%%[[:space:]]*}
       wt=$tmpdir/agent-pr-setup
       git fetch -q origin "$def" &&
       git worktree add -q -B "$SETUP_BRANCH" "$wt" "origin/$def" &&
       install_templates "$wt" &&
       git -C "$wt" add $(setup_files) &&
       git -C "$wt" commit -q -m "chore(ci): add agent pr review and risk gate workflows" &&
-      # The lease names what GitHub has now, or nothing. What this clone last saw of the branch can be old or missing.
-      git -C "$wt" push -q -u origin "$SETUP_BRANCH" --force-with-lease="$SETUP_BRANCH:$(git ls-remote origin "refs/heads/$SETUP_BRANCH" | cut -f1)" &&
+      git -C "$wt" push -q -u origin "$SETUP_BRANCH" --force-with-lease="$SETUP_BRANCH:$setup_sha" &&
+      { [[ -z $setup_sha ]] || say "  The push replaced what was on $SETUP_BRANCH. Its last commit was $setup_sha."; } &&
       { echo "Adds the Claude review and risk-gate workflows and the gate scripts for the Agent PR workflow. Once this is in $def, agent-repo-setup creates dev and the rulesets."; proof_sections; } >"$tmpdir/pr-body.md" &&
       open_pr=$(gh pr create -R "$repo" --base "$def" --head "$SETUP_BRANCH" \
         --title "chore(ci): add agent pr review and risk gate workflows" \
