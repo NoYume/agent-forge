@@ -1819,3 +1819,28 @@ allow	feature	gh pr create --fill -dl needs-review
 allow	feature	gh api repos/o/r/pulls/5/reviews | grep -il approved
 allow	feature	gh pr create --fill && grep -rl approved docs
 allow	feature	gh pr create --fill; ls -al approved
+# A redirection may stand between any two words.
+deny	feature	gh pr 2>/dev/null merge 5
+deny	feature	gh 2>&1 pr >merge.log merge 5
+deny	feature	gh pr &>/dev/null merge
+deny	feature	gh pr </dev/null merge 5
+deny	feature	gh pr -R o/r 2> err.log merge 5
+deny	feature	gh api repos/o/r/actions/variables 2>&1 -F=name=AGENT_AUTOMERGE -F=value=on
+deny	feature	gh api repos/o/r/actions/variables 2>&1 -fname=AGENT_AUTOMERGE -fvalue=on
+deny	feature	gh api repos/o/r/rulesets >/dev/null 2>&1 -fname=x
+deny	feature	gh secret 2>/dev/null set AGENT_APP_KEY --env agent-verdict
+allow	feature	gh pr 2>/dev/null view 5
+allow	feature	gh pr 2>&1 merge 5 --auto --rebase
+allow	feature	gh api repos/o/r/rulesets 2>&1 | awk -F= '{print $1}'
+allow	feature	gh api repos/o/r/rulesets 2>/dev/null | awk -F'=' '{print $1}'
+allow	feature	cat > a.html <<'EOF'{nl}<p>Run <b>gh pr merge</b> yourself, or <code> gh pr merge</code>.</p>{nl}EOF
+# An unquoted substitution is one word, with the blanks and the pipes in it.
+deny	feature	gh pr -R $(cat repo) merge 5
+deny	feature	gh pr --repo=$(git remote get-url origin | sed 's|.*:||') merge 5
+deny	feature	gh api repos/$(cat repo | head -1)/actions/variables -F=name=AGENT_AUTOMERGE -F=value=on
+deny	feature	gh api repos/$(cat repo | head -1)/actions/variables -fname=AGENT_AUTOMERGE
+allow	feature	gh pr -R $(cat repo) view 5
+allow	feature	gh pr -R $(cat repo | head -1) merge 5 --auto --rebase
+deny	feature	gh pr merge</dev/null
+deny	feature	gh pr merge 2>&1</dev/null
+allow	feature	cat > a.html <<'EOF'{nl}<b>gh pr merge</b>{nl}EOF
