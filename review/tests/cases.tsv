@@ -1902,3 +1902,10 @@ deny	feature	gh secret set K --body 'a&b' --env prod
 deny	feature	gh secret set K -b "$(cat "$f" | base64)" -e prod
 allow	feature	gh secret set K --body "$(cat key.pem | base64)"
 allow	feature	gh secret set K --body 'a|b' && env -i true
+# The item's name joined to the flag, and a shell behind `sudo -s`.
+deny	feature	security find-generic-password -wsagent-forge-app-key
+deny	feature	security find-generic-password -gsclaude-review-oauth
+deny	feature	sudo -s bash -c 'git push origin main'
+deny	feature	sudo -u x -s sh -c 'git push origin main'
+allow	feature	security find-generic-password -sagent-forge-app-key
+allow	feature	sudo -s ls -la . && echo "git push origin main" >> n.md
