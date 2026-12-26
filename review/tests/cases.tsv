@@ -1991,3 +1991,15 @@ allow	feature	curl -s https://api.github.com/repos/o/r/actions/variables | grep 
 allow	feature	sort -du names.txt; curl -s https://api.github.com/repos/o/r/actions/variables/AGENT_AUTOMERGE
 allow	feature	curl -s https://api.github.com/repos/o/r/actions/variables/AGENT_AUTOMERGE && date -dyesterday
 allow	feature	curl -sD headers.txt https://api.github.com/repos/o/r/actions/variables/AGENT_AUTOMERGE
+# An operator right behind --auto ends the word. Each merge still needs its own.
+allow	feature	gh pr merge 5 --rebase --auto;ls
+allow	feature	x=$(gh pr merge 5 --rebase --auto)
+allow	feature	gh pr merge 5 --rebase --auto>/dev/null
+allow	feature	(gh pr merge 5 --rebase --auto)
+allow	feature	gh pr merge 5 --rebase --auto&& ls
+allow	feature	gh pr merge 5 --rebase --auto|cat
+deny	feature	gh pr merge 5 --rebase --auto;gh pr merge 6 --rebase
+deny	feature	gh pr merge 6 --rebase; ls --auto;ls
+deny	feature	x=$(gh pr merge 5 --auto); gh pr merge 6 --rebase
+deny	feature	gh pr merge 6 --rebase --body "see --auto)"
+deny	feature	gh pr merge 5 --rebase --auto-off;ls

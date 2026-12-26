@@ -142,7 +142,7 @@ merge_only_auto="Only 'gh pr merge <n> --auto --rebase' is allowed: GitHub merge
 # A shell ends a word at an operator too (`gh pr merge;ls`). A quote, a comma, a backtick, a `(` or a `<` after
 # it is left to a text. This rule takes an --auto anywhere for one; judge_gh, below, wants one for each merge.
 if has "${gh}pr${gap}merge([[:space:]]|$)" || grep -Eq -- "${gh}pr${gap}merge[;&|)>]" <<<"$bare"; then
-  if has '--admin' || ! grep -Eq -- '(^|[[:space:]])--auto([[:space:]]|$)' <<<"$cmd"; then   # as typed: a quoted text can name it
+  if has '--admin' || ! grep -Eq -- '(^|[[:space:]])--auto([[:space:];&|()<>]|$)' <<<"$cmd"; then   # as typed: a quoted text can name it
     deny "$merge_only_auto"
   fi
 fi
