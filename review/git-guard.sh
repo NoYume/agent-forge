@@ -321,9 +321,11 @@ if has "${w}security[[:space:]]+dump-keychain" ||
 fi
 
 # The environments hold those two secrets and say which branch may read them. Listing them is fine.
-# --env stands behind the last word, or before it, where it takes the next word or a joined one.
+# --env stands behind the last word, or before it, where it takes the next word or a joined one. Behind it, a quoted
+# value may hold an operator (`--body "$(cat key.pem | base64)"`).
 env_before="(--env(=|[[:space:]]+)|-e[[:space:]]*)$part+$gap"
 if has "${gh}secret${gap}(set|delete|remove)([[:space:]][^;&|]*)?[[:space:]](--env([[:space:]=]|$)|-e)" ||
+   has "${gh}secret${gap}(set|delete|remove)([[:space:]]+$part+)*[[:space:]]+(--env([[:space:]=]|$)|-e)" ||
    has "${gh}(secret${gap})?${env_before}(secret${gap})?(set|delete|remove)([^[:alnum:]_-]|$)" ||
    { has "${gh}api|${w}curl[[:space:]]" && has "$api_write" && has '(repos|repositories)/[^[:space:]]*/environments'; }; then
   deny "Environments and their secrets are set by agent-repo-setup."
