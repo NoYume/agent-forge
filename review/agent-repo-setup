@@ -531,7 +531,7 @@ review_trusted() { grep -qF 'environment: agent-verdict' <<<"$review_wf"; }
 # 2026-12-02). Allow it for the risk gate, for the digest once the default branch's digest.yml runs on
 # that event, and for the review once it is the trusted one: they read PR metadata and never run PR
 # code. A policy lists the only events its workflows may run on, so a digest or a review that still
-# runs on pull_request stays out of it. A policy of this name that covers other files is replaced, so
+# runs on pull_request stays out of it. A policy of this name that says something else is replaced, so
 # there is never a second one.
 POLICY_NAME="agent-pr: allow risk-gate pull_request_target"
 digest_read() { look "the digest workflow on $def" api -H 'Accept: application/vnd.github.raw' "repos/$repo/contents/.github/workflows/digest.yml?ref=$def"; (( $? < 2 )); }
@@ -550,14 +550,16 @@ if (( review_read )) && [[ $visibility == public ]] && digest_read; then
   policy=$(jq -n --arg n "$POLICY_NAME" --argjson files "$policy_files" '{name: $n, enforcement: "active",
     conditions: {workflow_path: {include: $files, exclude: []}},
     rules: [{type: "restrict_action_events", parameters: {allowed_events: ["pull_request_target"]}}]}')
-  covers='"\(.enforcement) \(.conditions.workflow_path.include | sort | join(" "))"'
+  # What setup sets in a policy. GitHub adds fields of its own to the record, and those don't count.
+  sets='{enforcement, files: (.conditions.workflow_path.include // [] | sort), without: (.conditions.workflow_path.exclude // [] | sort),
+    rules: [.rules[]? | {type, events: (.parameters.allowed_events // [] | sort)}]}'
   if ! policies=$(gh api "repos/$repo/actions/policies" 2>/dev/null); then unread "the Actions policies"
   else
     # The list holds each policy's id and name. Its files and rules are only in its own record.
     mine='' policy_id=$(jq -r --arg n "$POLICY_NAME" '[.policies[] | select(.name == $n)][0].id // empty' <<<"$policies")
     if [[ -n $policy_id ]] && ! mine=$(gh api "repos/$repo/actions/policies/$policy_id" 2>/dev/null); then
       unread "the Actions policy '$POLICY_NAME'"
-    elif [[ -z $policy_id || $(jq -r "$covers" <<<"$mine" 2>/dev/null) != "$(jq -r "$covers" <<<"$policy")" ]]; then
+    elif [[ -z $policy_id || $(jq -c "$sets" <<<"$mine" 2>/dev/null) != "$(jq -c "$sets" <<<"$policy")" ]]; then
       todo+=("Actions policy allowing pull_request_target for $policy_for")
       method=POST path="repos/$repo/actions/policies"
       [[ -z $policy_id ]] || method=PUT path="repos/$repo/actions/policies/$policy_id"
