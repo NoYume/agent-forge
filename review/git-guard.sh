@@ -1668,7 +1668,9 @@ judge() {
             continue
           fi
           (( ++judged <= 200 )) || give_up
-          given=(); cut_word "$loose$filled"; split=("${given[@]}")   # not at a blank inside a $( )
+          # Not at a blank inside a $( ). Any other value is only cut: a shell works out no {a,b} that a variable holds.
+          if [[ $filled == *'$('* || $filled == *'${'* || $filled == *\`* ]]; then given=(); cut_word "$loose$filled"; split=("${given[@]}")
+          else read -ra split <<<"${filled//$'\036'/ }"; fi
           words=("${split[@]}" "${words[@]:k+1}") raw=("${split[@]}" "${raw[@]:k+1}") k=-1 first=0 bare=$was   # it may be the value of the option before it
           (( ${#words[@]} <= 5000 )) || give_up
           [[ ${words[0]:-} == \$* ]] && sets=0 ;;
