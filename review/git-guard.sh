@@ -234,7 +234,7 @@ reacts=0
 
 # A run that was stopped may have left no other trace, and a report is made from artifacts. Reading, starting and
 # stopping a run are fine. judge_curl, below, has the rule for the forms of `curl` that this one doesn't see.
-runs_reason="Workflow runs, their logs and their artifacts show what a check did. Leave them: only the user deletes one."
+runs_reason="Workflow runs, their logs and their artifacts show what a check did. Leave them: only the user deletes one. When the command deletes something else, run that by itself."
 runs_path='(repos|repositories)/(\$\([^)]*\)|[^[:space:]])*/actions/(runs|artifacts)/[^[:space:]]'
 delete_method='(-[[:alpha:]]*X|--method|--request)[[:space:]="'\'']*[Dd][Ee][Ll][Ee][Tt][Ee]'
 if has "${gh}run${gap}delete([^[:alnum:]_-]|$)"; then deny "$runs_reason"; fi
