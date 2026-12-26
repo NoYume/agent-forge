@@ -11,9 +11,13 @@ The answer about a claim is no (tests_claim false) when one of these is true, wh
 2. The probe only searches the repo's files for text and never runs anything.
 3. The probe loads the pull request's code into its own shell, for example with `source` or `.`,
    instead of running it as a separate process.
-4. The new code exited with 41, and a mistake in the probe or something that the container lacks
-   caused that, so the claim isn't at fault. A no hides no failure: the report still shows it, with
-   your reason beside it as a doubt about the probe.
+4. The new code exited with 40, the claim is about a whole kind of input, and the probe tried only the
+   claim's own example, or repeated it with changes that don't matter to the claim. One more input
+   that differs in what the claim is about is enough. That others could have been tried too is no
+   reason for a no, and a claim about one exact input needs only that one.
+5. The new code exited with 41, and the claim isn't at fault: a mistake in the probe, something that
+   the container lacks, or an input that the claim's words don't cover caused that. A no hides no
+   failure: the report still shows it, with your reason beside it as a doubt about the probe.
 
 The claim's kind, given after its number, says what else to ask.
 
@@ -23,8 +27,8 @@ The claim's kind, given after its number, says what else to ask.
   reason, such as a mistake in the probe or a tool that the container lacks, the answer is no.
 - "kept" says that this still works as it did. The old code is expected to hold, so there is no
   failure to explain.
-- "edge" is a case that the description implies, and the claim states that case. What the old code
-  did doesn't matter.
+- "edge" is a case, or a kind of case, that the description implies, and the claim states it. What the
+  old code did doesn't matter.
 
 Otherwise the answer is yes.
 

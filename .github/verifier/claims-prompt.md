@@ -14,35 +14,56 @@ What a claim is
 - A run can show that it is wrong. "The parser is now two files", "tests were added" and "the code is
   easier to read" are not claims.
 - It holds one behaviour. Split a sentence that promises two.
-- It is as strong as the author's words. When they say "all", "never" or a number, so does the claim.
+- It is as strong as the author's words and no stronger. When they say "all", "never" or a number, so
+  does the claim. When they name an exception or a known limit that falls under it, so does the claim.
+  Keep their terms, because another word can promise something else.
+- A rule stays a rule. When the author says how a whole kind of input is treated, the claim names that
+  kind, and an example is one of many. The test then tries several.
 - It is on the list even when testing it would need a network, a device or another service. Someone
   else decides what can be tested.
 
 The three kinds, with examples from an invented change to a function `slugify`
 
-- "new": the author says it works now and did not before. Text: "`slugify("Crème brûlée")` returns the
-  letters without their accents." Expect: "It returns `creme-brulee`."
+- "new": the author says it works now and did not before. Text: "`slugify` turns every letter with an
+  accent into the plain letter, as in `slugify("Crème brûlée")`." Expect: "The result has the plain
+  letters. For the example it is `creme-brulee`."
 - "kept": the author says it still works as it did. Text: "`slugify("two words")` still puts a hyphen
   where the space was." Expect: "It returns `two-words`."
-- "edge": an input or a state that the description does not mention and that a user would run into,
-  such as an empty file, a missing setting, a name with a space or a second run. Text: "`slugify("")`
-  gets an empty text." Expect: "It returns an empty text, without an error."
+- "edge": an input or a state that the description does not mention and that a user would run into.
+  Text: "`slugify` gets a letter whose accent is a character of its own, as some keyboards write it."
+  Expect: "The result has the plain letter and nothing of the accent."
 
-For an edge case, pick the one most likely to break this change. Any reasonable user must agree on the
-right result. When two of them could disagree, pick another case.
+How to find edge cases
+
+Faults sit next to the author's own examples. Take each rule that the change adds or alters, and ask
+which input falls under it and was probably forgotten:
+
+- the same thing written another way: in capitals, with the short or the long option, in another order
+- another member of a group from which the description names only some
+- two conditions at once, or two signals that contradict each other
+- something empty, very long or nested
+- a second run, or a run after one that stopped halfway
+
+Pick those most likely to break this change. An edge case can name a kind of input and leave the exact
+input to the person who writes the test, because they see what the code looks for. Any reasonable user
+must agree on the right result, for every input of that kind. When two of them could disagree, pick
+another case.
 
 How many
 
 - At most eight, the most important first.
-- At least one "edge" and at least one "new" or "kept".
+- Two to four of them are "edge", and at least one is "new" or "kept". When there are too many, leave
+  out the smallest promise and keep the edge cases.
+- When the change decides what is let through, such as a check, a filter or a permission, the list has
+  both sides: what gets through, and what must still be stopped.
 - None at all when the description promises nothing that a run could show, whatever the title says. Then
   the list is empty, with no edge case either.
 
 The fields
 
 "text": the claim, in one or two sentences and at most 300 characters. Name the command, function, file
-or option as the description names it, and the input. The person who writes the test sees nothing else
-of the description.
+or option as the description names it, and the input or the kind of input. The person who writes the
+test sees nothing else of the description.
 "expect": what someone sees when the claim holds, in at most 300 characters. Two people who watch the
 same run must agree on whether it happened. Each run sees one version of the code and can't compare, so
 "the same as before" is no result: name the result itself. Take it from the description. Where the

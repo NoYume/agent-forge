@@ -300,7 +300,7 @@ def report($plan; $record):
   [range($claims | length) as $i | $claims[$i]
      | probe as $probe | select($probe)
      | (if .result == "confirmed" and ($i == 0 or $claims[$i - 1].result != "confirmed") then
-          {text: "\"Confirmed\" means that the probe saw the claim hold on the new code. On the old code the claim did not hold, or what it is about wasn't there yet. Only a claim that something still works held there too.\n\n"}
+          {text: "\"Confirmed\" means that the probe saw the claim hold on the new code for each input it tried. On the old code the claim did not hold, or what it is about wasn't there yet. Only a claim that something still works held there too.\n\n"}
         else empty end),
        pieces($i; $probe; $record.runs)] as $pieces
   | def comment:
@@ -313,7 +313,7 @@ def report($plan; $record):
           (if . == [] then empty else
              (if $gone == [] then (if $confirmed then "The confirmed claims, every probe and its output are below." else "Every probe and its output are below." end)
               else (if $confirmed then "The confirmed claims, and the probes and outputs that fit, are below." else "The probes and outputs that fit are below." end) end)
-               + (if $record.runs == [] then "" else " Each probe ran beside the PR's code, so code written to fool a probe could have done it." end),
+               + (if $record.runs == [] then "" else " Each probe ran beside the PR's code, so code written to fool a probe could have done it. A claim can cover more inputs than its probe tried. The result speaks for the ones it tried." end),
              (if $gone == [] then empty else
                 "Left out to keep this comment under GitHub's size limit: "
                 + ([("output", "probe") as $what | ([$gone[] | select(. == $what)] | length) as $n | select($n > 0) | many($n; $what)] | join(" and "))
