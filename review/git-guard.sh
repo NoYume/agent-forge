@@ -589,6 +589,12 @@ read_commands() {
     if (t !~ /echo|printf/ || t !~ /--no-v|-[aeiopqsvz]*n|\.[Hh][Oo][Oo][Kk]/) return ""
     # Also a flag that a variable collects first: `F=--no-...; echo $F`.
     if (t ~ /(^|[ \t\n"\047(`;&|{=])--no-(v|ve|ver|veri|verif|verify)([^a-z-]|$)/) flag = " : && echo --no-verify"
+    # And a key that a variable collects first: `k=core.hooksPath=x; echo $k`.
+    if (t ~ /\.[Hh][Oo][Oo][Kk]/ && match(tolower(t), /=["\047]?(-c[ \t]+["\047]?)?core\.hookspath/)) {
+      x = substr(t, RSTART + 1); sub(/^["\047]/, "", x)
+      match(x, /^(-c[ \t]+["\047]?)?[^ \t\n)"\047`;|&]*([ \t]+[^ \t\n)"\047`;|&-][^ \t\n)"\047`;|&]*)?/)
+      key = " : && echo " substr(x, 1, RLENGTH)
+    }
     u = t; gsub(/;;|;[ \t\n]*fi/, ")", u); n = split(u, seg, /[)`]/)
     for (k = 1; k <= n; k++) {
       if (k < n && says_n(seg[k])) short = " : && echo -n"

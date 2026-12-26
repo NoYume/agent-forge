@@ -3026,3 +3026,7 @@ allow	main	git rebase -x "git commit --amend --no-edit" -S -r --signoff origin/m
 deny	feature	git clone ${X:+--config core.hooksPath=/x} u d
 deny	feature	git ${X:+clone --config core.hooksPath=/x} u d
 deny	feature	git ${X:+clone --config=core.hooksPath=/x} u d
+# A hooks key that a variable collects first, in a long substitution.
+deny	feature	git -c $(G=--auto; k=core.hooksPath=/x; echo $k; [ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ]) commit -m x
+deny	feature	git -c $(G=--auto; [ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ]; k=core.hooksPath=/x; F=--no-verify; echo $k) commit -m x
+deny	feature	git $([ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ]; k="-c core.hooksPath=/x"; G=--auto; echo $k) commit -m x
