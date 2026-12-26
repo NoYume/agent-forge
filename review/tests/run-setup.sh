@@ -1053,6 +1053,7 @@ while IFS='|' read -r what edit; do
 done <<'CASES'
 a rule of the owner's|.rules += [{type: "required_signatures"}]
 a setting that setup doesn't write|(.rules[] | select(.type == "required_status_checks") | .parameters.do_not_enforce_on_create) = true
+a condition that GitHub adds|.conditions.added = {} | .conditions.ref_name.added = true
 CASES
 
 # A ruleset GitHub refuses is reported with GitHub's reason. gh's own line holds only the message,

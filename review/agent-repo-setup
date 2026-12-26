@@ -822,7 +822,8 @@ if (( def_gate == 0 && dev_gate == 0 )); then
   sources='.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | "\(.context)\t\(.integration_id)"'
   # as_made: true when a ruleset on GitHub has everything that $want sets. The checks are compared through `sources`. Fields
   # that GitHub adds don't count, and neither does a rule that the owner put on top.
-  as_made='. as $have | .bypass_actors == [] and ($want | {target, enforcement, conditions}) == {target, enforcement, conditions} and
+  as_made='. as $have | .bypass_actors == [] and
+    ([$want, $have] | map([.target, .enforcement, (.conditions.ref_name | .include, .exclude)]) | .[0] == .[1]) and
     all($want.rules[]; . as $rule | (.parameters // {} | del(.required_status_checks)) as $set |
       any($have.rules[]; .type == $rule.type and (.parameters // {} | with_entries(select(.key as $key | $set | has($key)))) == $set))'
   review_verdict=''; ! review_trusted || review_verdict='review verdict'
