@@ -30,11 +30,12 @@
 #     (`for b (main dev) git push origin $b`), a commit in a worktree that the command itself adds on `main`, what is set
 #     for one program alone (`GIT_DIR=../x git commit`, `env B=main bash -c ...`, `X=1 git ${X:-push}`), and, for the rules
 #     that aren't about commits, pushes or hooks, a word in a variable or in `$'...'` (`gh pr $M 5`), and a `--auto` that is
-#     only part of a text (`gh pr merge 5 --body "no --auto"`). On `gh` it also misses a `gh pr merge` with a `<` right
-#     behind it, or one that ends at the quote of a text that a shell runs (`bash -c "gh pr merge"`), at another operator
-#     inside a quoted substitution (`x="$(gh pr merge)"`), in backticks, or behind the end of a text over several lines
-#     when another quote follows. It misses too the last word of a command behind a flag value that is a `$(...)` with a blank
-#     in it or a quoted text over two lines. Where a repo has its rulesets, GitHub still refuses the push or holds the PR.
+#     only part of a text (`gh pr merge 5 --body "no --auto"`). On `gh` it also misses a `gh pr merge` that reads from a
+#     file outside `/dev` (`gh pr merge<x`), one that ends at the quote of a text that a shell runs
+#     (`bash -c "gh pr merge"`), at another operator inside a quoted substitution (`x="$(gh pr merge)"`), in backticks, or
+#     behind the end of a text over several lines when another quote follows. It misses too the last word of a command
+#     behind a flag value that is a `$(...)` with brackets in it or a quoted text over two lines. Where a repo has its
+#     rulesets, GitHub still refuses the push or holds the PR.
 #   - The guard reads a command twice: once working out its loops, patterns, operators and folders, and once taking each
 #     of those for a word that only a run would tell. A command that takes both to see through gets by, such as a `break`
 #     that skips a checkout, and then `git $(echo commit)`.
@@ -104,12 +105,13 @@ words() {
 # (`gh "pr" m'erg'e`), and once more as bare: its words as a shell reads them, also from the lines joined that a backslash
 # splits. In the first two, quotes around a blank or an operator stay: "gh pr merge" is a text, and `-d' '` one word. In
 # bare such a text is left out, because its words would look like part of the command, and an operator ends a word there.
+# A redirection is left out too, but for one from a file outside /dev: `</code>` in a text looks the same.
 typed=$cmd bare=$cmd
-if [[ $cmd == *[\"\'\\]* ]]; then
+if [[ $cmd == *[\"\'\\\<\>]* ]]; then
   plain='([^[:space:]"'\''\\;&|<>()$`=][^[:space:]"'\''\\;&|<>()$`]*)?'
   unquote="s/\\\\([[:alnum:]\"'])/\\1/g; s/\"$plain\"/\\1/g; s/'$plain'/\\1/g"
-  bare=$(words <<<"$cmd")
-  [[ $cmd != *\\$'\n'* ]] || bare+=$'\n'$(joined "$cmd" | words)
+  redirected='[0-9]*((&>>?|>[>&|]?)[[:space:]]*|<&|<[[:space:]]*\/dev\/)[^[:space:];&|()<>]+'
+  bare=$({ printf '%s\n' "$cmd"; [[ $cmd != *\\$'\n'* ]] || joined "$cmd"; } | words | LC_ALL=C sed -E "s/$redirected/ /g")
   typed+=$'\n'$(LC_ALL=C sed -E "$unquote" <<<"$cmd")$'\n'$bare
 fi
 has() { grep -Eq -- "$1" <<<"$typed"; }
@@ -118,13 +120,13 @@ w='(^|[^[:alnum:]_-])'                                   # start of a word
 # gh takes the flags of a command between its words too: `gh pr -R o/r merge`, `gh secret --env prod set`. It reads a
 # long flag without `=`, and a short one of one letter, together with the next word, its value. A joined value
 # (`-Ro/r`, `--repo=o/r`) takes none. gap is the blank between two words of a gh command, with any such flags in it.
-part="([^[:space:];&|\"']|\\\\.|\"([^\"\\\\]|\\\\.)*\"|'[^']*')"   # a character of a word, also behind a `\`, or a quoted text
+part="([^[:space:];&|\"']|\\\\.|\"([^\"\\\\]|\\\\.)*\"|'[^']*'|[\$]\\([^()]*\\))"   # a character of a word, also behind a `\`, a quoted text or a $(...)
 name="[^=[:space:];&|\"']"
 flag="(--$name+=$part*|-[^-[:space:];&|\"']$part+|(--$name+|-[^-=[:space:];&|\"'])[[:space:]]+$part+)"
 gap="[[:space:]]+(${flag}[[:space:]]+)*"
 gh="${w}gh$gap"                                          # `gh`, up to its first word
 # gh takes a method in any case, and --request is curl's name for the flag.
-write_method='(-X|--method|--request)[[:space:]="'\'']*([Pp][Oo][Ss][Tt]|[Pp][Uu][Tt]|[Pp][Aa][Tt][Cc][Hh]|[Dd][Ee][Ll][Ee][Tt][Ee])|(^|[[:space:]])((-f|-F)[[:space:]]|(--field|--raw-field|--input)[[:space:]=])'
+write_method='(-X|--method|--request)[[:space:]="'\'']*([Pp][Oo][Ss][Tt]|[Pp][Uu][Tt]|[Pp][Aa][Tt][Cc][Hh]|[Dd][Ee][Ll][Ee][Tt][Ee])|(^|[[:space:]])((-f|-F)([[:space:]]|=[^[:space:]])|(--field|--raw-field|--input)[[:space:]=])'
 # gh api takes the value of -f and -F joined to the flag too (`-fname=x`). The flag is its own only up to the next
 # operator outside quotes, so `awk -F=` behind a pipe is none of it.
 write_method+="|${gh}api([[:space:]]+$part+)*[[:space:]]+-i*[fF][^[:space:]]"
