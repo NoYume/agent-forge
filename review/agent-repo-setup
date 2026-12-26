@@ -879,6 +879,9 @@ if (( def_gate == 0 && dev_gate == 0 )); then
         off="requires other checks or check sources than agent-repo-setup sets"
       elif [[ $(jq --argjson want "$body" "$as_made" <<<"$record") != true ]]; then off="differs from what agent-repo-setup sets"; fi
       [[ -z $off ]] || { todo+=("ruleset '$name' $off"); (( ! dry )) || say "  ruleset '$name' $off"; }
+      # The write replaces all rules, so one that the owner put on top goes.
+      extra=''; [[ $off == "not read" ]] || extra=$(jq -r --argjson want "$body" '[.rules[].type] - [$want.rules[].type] | join(", ")' <<<"$record")
+      ! fix || [[ -z $extra ]] || say "  ruleset '$name' loses the rules that agent-repo-setup doesn't set: $extra"
       fix || continue   # exists; setup runs re-sync the required checks
       method=PUT path="repos/$repo/rulesets/$id"
     fi
