@@ -1175,6 +1175,8 @@ off_limits() { [[ $branch =~ ^($protected)$ ]] && { [[ $tree == clone* ]] || git
 judge_commit() { # judge_commit <subcommand> <words>
   local sub=$1
   shift
+  local valued=mFCctSu next=mFCct   # commit's short flags that take a value, and those that take the next word for it
+  [[ $sub != am ]] || valued=CpS next=Cp   # am's -c and -m take none
   if [[ $sub == commit || $sub == am ]]; then
     while (( $# )); do
       case $1 in
@@ -1182,11 +1184,11 @@ judge_commit() { # judge_commit <subcommand> <words>
         --no-v | --no-ve | --no-ver | --no-veri*) deny "$skipped_hooks" ;;
         --message | --file | --author | --date | --template | --reuse-message | --reedit-message | --fixup | --squash | --trailer | --cleanup | --pathspec-from-file) shift ;;
         --*) ;;
-        # In joined short options, m, F, C, c, t, S and u take the rest of the word as their value, so an n
-        # after one is no option. The first five take the next word when nothing is left of this one.
+        # In joined short options, a flag of $valued takes the rest of the word as its value, so an n after it is
+        # no option. One of $next takes the next word when nothing is left of this one.
         -*)
-          [[ $1 =~ ^-[^mFCctSu[:space:]]*n ]] && deny "$skipped_hooks"
-          [[ $1 =~ ^-[^mFCctSu[:space:]]*[mFCct]$ ]] && shift ;;
+          [[ $1 =~ ^-[^${valued}[:space:]]*n ]] && deny "$skipped_hooks"
+          [[ $1 =~ ^-[^${valued}[:space:]]*[${next}]$ ]] && shift ;;
       esac
       (( $# )) && shift
     done
