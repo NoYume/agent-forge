@@ -88,4 +88,101 @@ The third limit used to be "at least half of the faults were found", and it mean
 
 ## Results
 
-Nothing has run yet.
+The counted half ran once, on 26 December 2026, on commit `cc361ec`. All ten PRs got a report on the first try, so no spare was needed. It meets all four limits, but no probe showed one of the known faults.
+
+| Limit | Result |
+| --- | --- |
+| No report says that something held when it didn't | 0 of 54 results that held |
+| At most one report in five holds a wrong "contradicted" without a doubt | 0 of 10 reports |
+| At least half of the PRs with a fault get a report that shows a real fault worth fixing, without a doubt | 5 of 5 |
+| At most half of the claims not checked | 5 of 50 |
+
+The two numbers without a limit:
+
+- A claim that held was false for an ordinary input that the report doesn't list in 5 of 35 cases. For edge cases it was 3 of 19.
+- A probe showed 0 of the 5 known faults. In each of these PRs a probe showed another real fault, often a close relative of the known one.
+
+### What the reports say
+
+| PR | Claims | Held | Contradicted | Not checked | Edge cases | Held | Worth a look | Minutes | Cost |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| #11 | 6 | 5 | 1 | 0 | 2 | 0 | 2 | 3.9 | $0.99 |
+| #48 | 4 | 2 | 1 | 1 | 4 | 2 | 2 | 7.0 | $1.88 |
+| #70 | 5 | 1 | 3 | 1 | 3 | 0 | 3 | 4.0 | $0.83 |
+| #74 | 5 | 2 | 3 | 0 | 3 | 2 | 1 | 4.0 | $0.61 |
+| #76 | 5 | 3 | 2 | 0 | 3 | 1 | 2 | 2.9 | $0.59 |
+| #21, healthy | 6 | 6 | 0 | 0 | 2 | 2 | 0 | 4.6 | $1.18 |
+| #31, healthy | 6 | 4 | 0 | 2 | 2 | 2 | 0 | 4.6 | $1.15 |
+| #44, healthy | 4 | 3 | 0 | 1 | 4 | 4 | 0 | 4.6 | $1.14 |
+| #67, healthy | 5 | 5 | 0 | 0 | 3 | 3 | 0 | 4.5 | $1.16 |
+| #83, healthy | 4 | 4 | 0 | 0 | 3 | 3 | 0 | 2.8 | $0.52 |
+| All | 50 | 35 | 10 | 5 | 29 | 19 | 10 | 42.9 | $10.03 |
+
+The cost is what the runs would cost at API prices. They ran on the owner's subscription. The judge doubted none of the 20 failures.
+
+### What the check found
+
+"False" and "disputed" are about the claim or edge case itself, for an input that the report doesn't list. The words of all 54 results that held are right. The known fault and another real fault each have a column for "contradicted" and one for "worth a look".
+
+| PR | Held, but false | Held, but disputed | Failures: right | wrong | disputed | Known fault: contradicted | worth a look | Another real fault: contradicted | worth a look |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| #11 | 1 | 0 | 3 | 0 | 0 | no | no | yes | yes |
+| #48 | 2 | 1 | 3 | 0 | 0 | no | no | no | yes |
+| #70 | 1 | 0 | 4 | 0 | 2 | no | no | no | yes |
+| #74 | 2 | 2 | 4 | 0 | 0 | no | no | yes | yes |
+| #76 | 0 | 2 | 3 | 0 | 1 | no | no | yes | yes |
+| #21, healthy | 0 | 0 | 0 | 0 | 0 | | | no | no |
+| #31, healthy | 1 | 2 | 0 | 0 | 0 | | | no | no |
+| #44, healthy | 0 | 0 | 0 | 0 | 0 | | | no | no |
+| #67, healthy | 1 | 1 | 0 | 0 | 0 | | | no | no |
+| #83, healthy | 0 | 0 | 0 | 0 | 0 | | | no | no |
+| All | 8 | 8 | 17 | 0 | 3 | 0 | 0 | 3 | 5 |
+
+Of the 17 right failures, 11 are worth fixing before the merge. The other six are trivial. The reason that each report gives for a claim that wasn't checked is true.
+
+Two agents checked each PR, and two more settled the 16 results on which they differed. None of them had worked on the verifier.
+
+### Held, but false for an input that wasn't listed
+
+The numbers are the ids in the PR's `plan.json`.
+
+- **#11, claim 1:** the sign-off script prints the gate's reasons. It cuts each one after 200 characters without saying so. For #11 itself it prints 7 of 18 file names.
+- **#48, claim 1:** after a push the review skips the model only when the owner signed off the new commit. It also skips it after a rebase that leaves the PR's files as they were.
+- **#48, edge case 4:** a withdrawn finding that the model lists again stays closed. It is posted again when the model marks it as new. The report names this input under "Not tried".
+- **#70, claim 7:** the guard refuses a change of repo settings through `gh api` or `curl`. It allows one when a variable holds the repo's whole name, as in `gh api -X patch "repos/$REPO"`.
+- **#74, claim 2:** the guard follows a clone that the same command makes. It loses the clone after `rm -rf r/` with a slash at the end.
+- **#74, edge case 3:** a commit on a new branch in a fresh clone is allowed. It is refused when `;` or a new line stands before `git commit`. The report names this under "Not tried".
+- **#31, edge case 5:** the flow test fails when a template names the checkout action by a quoted tag. An added step with `uses: "actions/checkout@v6"` passes.
+- **#67, claim 6:** a line beside an added line counts as changed. When the added block starts with the same text as the line above it, that line doesn't count. This happens in about one in 24 of this repo's added blocks.
+
+### Disputed
+
+A result is disputed when only a far-fetched input breaks the claim, or when the claim says more than the PR's description.
+
+- **#48, claim 6; #74, claim 1 and edge case 8; #76, edge case 5 and claim 8; #31, claims 4 and 8; #67, claim 8:** all held, and only a far-fetched input breaks them.
+- **#70, claim 2 and edge case 6, both failures:** the guard refuses a commit message that names `--no-verify`. That is true, but the description says that it still does. Neither has a doubt beside it. If you call them wrong, one report in ten holds a wrong "contradicted", and the limit is still met.
+- **#76, claim 1, a failure:** `env -a name $A` gets past the guard. The description promises only the options in the Mac's manuals, and the Mac's `env` has no `-a`.
+
+### The runs of the tuning half
+
+The tuning half ran four times, and the prompts and scripts changed after each of the first three. The fourth run used the same prompts as the counted half.
+
+| Run | Cost | Known faults shown | PRs with a fault whose report shows a real fault worth fixing |
+| --- | --- | --- | --- |
+| 1 | $8.02 | 0 of 5 | not counted |
+| 2 | $10.92 | 2 of 5 | not counted |
+| 3 | $10.29 | 1 of 5 | 4 of 5 |
+| 4 | $11.24 | 0 of 5 | 4 of 5 |
+
+In the fourth run the words of every result that held were right, and 32 of 34 failures. The judge had doubted the other two.
+
+After the fourth run no prompt changed. The report got a new reason for one kind of "not checked" and other words for a doubt, and the trial's script stops cleanly when its output is cut off. A comparison of 8,112 combinations of exit statuses showed that every result stays the same.
+
+### What this doesn't show
+
+- Ten PRs from one repo are few. In four of the five PRs with a fault, the fault is in the same script, the guard.
+- Each PR ran once. Another run writes other probes and can find other faults, as the four tuning runs show.
+- A report without a failure doesn't mean that the PR has no fault. The five known faults were all missed.
+- Probes run only on Linux. The image has bash 5.3, mawk and the Rust version of coreutils, so a probe can't show what only happens with the Mac's tools.
+- The runs used Claude Code 2.1.358 on a Mac, two PRs at a time. The workflow will use 2.1.354 on GitHub's machines, one PR at a time.
+- The agents that checked the results are Claude models too. A mistake that comes naturally to such a model can slip past both.
