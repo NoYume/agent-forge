@@ -2046,3 +2046,11 @@ deny	feature	git fetch; if [ "$CI" = true ]; then FLAGS="$FLAGS --no-verify"; fi
 deny	feature	O="$O --no-verify"; git merge $O feature/y
 allow	feature	git add -A; M="$M --no-verify"; git commit -m "$M"
 allow	feature	O="$O --no-verify-signatures"; git merge $O feature/y
+allow	feature	gh pr edit 5 --body "$(cat <<'EOF'{nl}The gate reads labels with `gh api`. This bug-fix deletes the old cache.{nl}EOF{nl})"
+allow	feature	gh api repos/o/r/issues/12/labels --jq '.[].name' | grep -qx patch
+allow	feature	gh api repos/o/r/labels --jq '.[].name' | grep -Fx delete
+allow	feature	gh api repos/o/r/issues/5/comments -f body="The hot-fix puts the labels back."
+allow	feature	gh api repos/o/r/issues/12 --jq '.labels[].name'; git apply --index patch.diff
+allow	feature	curl -s https://prom.example.com/api/v1/labels | jq -r '.data[]' | grep -Fx delete
+deny	feature	gh api -iXput repos/o/r/issues/5/labels -f labels[]=x
+deny	feature	gh api -Xpatch repos/o/r/issues/5 -f labels[]=x
