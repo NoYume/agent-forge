@@ -1566,7 +1566,7 @@ check "a clone of dev, main has the older gate: check names main" grep -qF 'the 
 new_repo current; dev_commit "older rules" bash -c 'echo older >.github/agent-gate/gate.jq'; only_branch main dev
 su; want_rc "a clone of main, dev has the older gate: run" 1
 check "a clone of main, dev has the older gate: run names dev" grep -qF 'Gate files out of date on origin/dev' "$c/out"
-no_dev; : >"$c/log"
+no_dev; : >"$c/log"; git -C "$bare" update-ref -d refs/heads/dev
 su --dry-run; want_rc "no dev: dry run" 0
 check "no dev: dry run shows the branch it would make" grep -qF 'would run: gh api repos/NoYume/stub/git/refs -f ref=refs/heads/dev' "$c/out"
 check "no dev: dry run makes none" test -e "$c/dev_missing"
