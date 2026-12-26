@@ -39,9 +39,11 @@
 #     except for a merge, a word in `$'...'` or the last word of a `gh` command behind a flag value that is a `$(...)`
 #     with brackets in it or a quoted text over two lines; inside a string for `bash -c` or a quoted `$( )`, a `gh`
 #     command with a redirection or a continued line between its words; and such a string pieced together from several
-#     quotes. Where a repo has its rulesets, GitHub still refuses the push or holds the PR. For reactions also: a `curl` with its flags in a variable or to a base that the command never
-#     sets, a method only a run would tell in a call with no field, a GraphQL query from a file, or sent with `curl`
-#     where nothing names api.github or GITHUB_, and `reactions` spelled with braces, a pattern or `$'...'`.
+#     quotes. Where a repo has its rulesets, GitHub still refuses the push or holds the PR.
+#   - Not seen for reactions: a flag in quotes that a function gets (`gh api "$1" "$2"`); a `curl` with its flags in a
+#     variable, or to a base in a variable with no `repos/` after it; a method in a variable in a call with no field; a
+#     GraphQL query from a file, or sent with `curl` where nothing names api.github or GITHUB_; and `reactions` spelled
+#     in pieces (`rea{ctions,x}`, `react?ons`, `$'\x72eactions'`).
 #   - The guard reads a command twice: once working out its loops, patterns, operators and folders, and once taking each
 #     of those for a word that only a run would tell. A command that takes both to see through gets by, such as a `break`
 #     that skips a checkout, and then `git $(echo commit)`.
@@ -215,8 +217,8 @@ if [[ -n $found ]] && { ! LC_ALL=C awk 'length($0) > 2000 { exit 1 }' <<<"$found
 fi
 
 # The mutations name no path. judge_api and judge_curl, below, have the rule for the REST calls.
-reactions_reason="Reactions on GitHub are the user's marks. Leave them to the user: don't add or remove one."
-if has 'addReaction|removeReaction' &&
+reactions_reason="Reactions on GitHub are the user's marks. Leave them to the user: don't add or remove one. If this command only reads them, run the read on its own and the other call after it."
+if has 'addReaction|removeReaction' && has '[Mm]utation' &&
    { { has "${gh}api" && has 'graphql'; } || { has "${w}curl[[:space:]]" && has 'api[.]github|GITHUB_' && has 'graphql|GRAPHQL'; }; }; then
   deny "$reactions_reason"
 fi
@@ -234,7 +236,7 @@ reacts=0
 
 # A run that was stopped may have left no other trace, and a report is made from artifacts. Reading, starting and
 # stopping a run are fine. judge_curl, below, has the rule for the forms of `curl` that this one doesn't see.
-runs_reason="Workflow runs, their logs and their artifacts show what a check did. Leave them: only the user deletes one. When the command deletes something else, run that by itself."
+runs_reason="Workflow runs, their logs and their artifacts show what a check did. Leave them: only the user deletes one. When the command deletes something else, run that by itself. When it only names one, put the text in a file first."
 runs_path='(repos|repositories)/(\$\([^)]*\)|[^[:space:]])*/actions/(runs|artifacts)/[^[:space:]]'
 delete_method='(-[[:alpha:]]*X|--method|--request)[[:space:]="'\'']*[Dd][Ee][Ll][Ee][Tt][Ee]'
 if has "${gh}run${gap}delete([^[:alnum:]_-]|$)"; then deny "$runs_reason"; fi
@@ -1431,6 +1433,8 @@ judge_api() { # judge_api <the words after gh, as read_commands prints them>: a 
   set --   # as in start_loop
   for word in "${all[@]}"; do
     fill "$word"
+    # A variable without quotes may hold flags, and so may "$@" and an array. Any other word in quotes is one word.
+    [[ $filled != "$loose"[\$\`]* && $filled != \$@* && $filled != \$\{*@* ]] || flags=1
     if (( cautious )); then given+=("${filled#"$loose"}"); else cut_word "$filled"; fi
   done
   set -- "${given[@]}"
@@ -1456,7 +1460,6 @@ judge_api() { # judge_api <the words after gh, as read_commands prints them>: a 
         if (( ! api )); then [[ $1 == api ]] || return 0; api=1
         else
           path=1
-          [[ $1 != [\$\`]* ]] || flags=1   # the whole word may be a variable that holds flags
           if is_reactions "$1"; then marks=1
           elif [[ ( $1 == *[\$\`]* || $1 != *[[:alnum:]]* ) && ! $1 =~ $no_reaction && ! $1 =~ $known_end ]]; then unknown=1; fi
         fi ;;
@@ -1471,7 +1474,7 @@ judge_api() { # judge_api <the words after gh, as read_commands prints them>: a 
   (( ! cautious )) || return 0
   (( unknown || ! path )) || [[ $method == *[\$\`]* ]] || return 0
   [[ -n $method ]] || (( body || flags || ! path )) || return 0   # a read. Without a path, xargs may add the method.
-  [[ $method != GET ]] || return 0
+  [[ ! $method =~ ^(GET|PATCH|PUT)$ ]] || return 0   # only POST adds one, and only DELETE removes one
   if has "$names_reactions" && has "$write_method"; then deny "$reactions_reason"; fi
 }
 

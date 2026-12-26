@@ -2748,7 +2748,7 @@ allow	feature	gh api "repos/$REPO/pulls/$PR/comments" -f body=x -f path=src/reac
 allow	feature	bun test src/reactions && gh api "repos/$REPO/issues/$N/comments" -f body="Tests pass"
 allow	feature	gh api "repos/$REPO/issues/comments/$id"; rm -f /tmp/x; gh api repos/o/r/issues/1/reactions
 # Refused: a path that is all in a variable may bring flags, and so may the words that xargs adds.
-deny	feature	gh api "$url"; rm -f /tmp/x; gh api repos/o/r/issues/1/reactions
+deny	feature	gh api $url; rm -f /tmp/x; gh api repos/o/r/issues/1/reactions
 deny	feature	echo "-X DELETE repos/o/r/issues/1/reactions/5" | xargs gh api
 # An owner in a variable hides no id, and github may be named apart from the address of its GraphQL.
 deny	feature	gh api -X DELETE "repos/$P/reactions/$ID"
@@ -2860,3 +2860,23 @@ deny	feature	cat > a.sh <<'EOF'{nl}# don't{nl}curl -X DELETE https://api.github.
 # By itself, the other DELETE is allowed, as the reason says.
 allow	feature	gh api -X DELETE repos/o/r/git/refs/heads/feature/x
 allow	feature	curl -X DELETE http://localhost:3000/x
+# Only POST adds a reaction and only DELETE removes one, so a comment can be edited beside a read of its reactions.
+allow	feature	gh api "repos/$REPO/issues/comments/$ID/reactions" --jq length; gh api -X PATCH "repos/$REPO/issues/comments/$ID" -F body=@report.md
+allow	feature	gh api -X PATCH "repos/$REPO/issues/comments/$ID" -f body="Read /reactions of the report to see the verdict"
+allow	feature	gh api -X PATCH "repos/$REPO/pulls/$N" -F body=@b.md; gh api "repos/$REPO/issues/$N/reactions" --jq length
+deny	feature	gh api "$U" -X DELETE; gh api repos/o/r/issues/1/reactions
+deny	feature	gh api "$U" -f content=+1; gh api repos/o/r/issues/1/reactions
+# An address in quotes is one word and holds no flag, so a read of it is a read, whatever else the command does.
+allow	feature	U=$(gh api repos/o/r/issues/comments/5 --jq .reactions.url); gh api "$U" --jq length; rm -f /tmp/x
+allow	feature	gh api repos/o/r/issues/5/comments --jq '.[] | select(.reactions.total_count>0) | .reactions.url' | while read -r u; do gh api "$u" --jq '.[].content'; done | cut -f 1
+allow	feature	react() { gh api --paginate "$3"; rm -f "$1"; }; react a b repos/o/r/issues/1/reactions
+deny	feature	react() { gh api "$@"; }; react -XDELETE repos/o/r/issues/1/reactions/9
+deny	feature	react() { gh api $1 $2; }; react -XDELETE repos/o/r/issues/1/reactions/9
+deny	feature	a=(-X DELETE repos/o/r/issues/1/reactions/9); gh api "${a[@]}"
+deny	feature	F=-XDELETE; gh api "$F" repos/o/r/issues/1/reactions/9
+# A text that names the two mutations changes nothing: a call of one has the word mutation.
+allow	feature	git commit -m "feat(guard): refuse addReaction in gh api graphql"
+allow	feature	gh pr comment 5 --body "The rule refuses addReaction and removeReaction in gh api graphql."
+allow	feature	rg -n 'addReaction|removeReaction' review/git-guard.sh; gh api graphql -f query='{viewer{login}}'
+deny	feature	gh api graphql -f query='mutation($s:ID!){addReaction(input:{subjectId:$s,content:THUMBS_UP}){clientMutationId}}' -f s=x
+deny	feature	gh api graphql -f query='mutation { removeReaction(input: {subjectId: "x", content: THUMBS_DOWN}) { clientMutationId } }'
