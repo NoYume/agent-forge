@@ -1145,6 +1145,421 @@ for how in another-checksum no-answer; do
   is "judge: the pinned CLI is fetched ($how)" 'https://downloads.claude.ai/claude-code-releases/2.1.354/linux-x64/claude' "$(cat "$jd/curl.log" 2>/dev/null || true)"
 done
 
+# --- The report: the comment on the PR. verify-cases/report holds a mixed list and its whole comment.
+report_cases=$here/verify-cases/report
+report_old=83baae61804e65cc73a7201a7252750c76066a30
+report_new=9fceb02d0ae598e95dc970b74767f19372d61af8
+# report_files [judge file]: results.json from the plan and the record as they stand.
+report_files() { results "${1:--}"; cp "$tmp/out.json" "$tmp/results.json"; }
+# report [--earlier <contradicted> <look>]: leaves rc, out.md and err.
+report() {
+  rc=0
+  "$rules" report "$tmp/results.json" "$tmp/plan.json" "$tmp/record.json" "$@" > "$tmp/out.md" 2>"$tmp/err" || rc=$?
+}
+# report_plan <claim>...: writes the plan with two real commits.
+report_plan() { plan "$@"; edit plan.json ".old = \"$report_old\" | .new = \"$report_new\""; }
+# report_same <name> <file>: the comment is that file, byte for byte.
+report_same() {
+  n=$((n + 1))
+  if (( rc != 0 )); then bad "$1: exit $rc: $(head -n 1 "$tmp/err")"
+  elif ! cmp -s "$2" "$tmp/out.md"; then bad "$1: $(diff "$2" "$tmp/out.md" | head -n 8)"
+  fi
+}
+# report_has and report_lacks <name> <text>: on what report_text or report left in out.md.
+report_has() { n=$((n + 1)); grep -qF -- "$2" "$tmp/out.md" || bad "$1: no \"$2\""; }
+report_lacks() { n=$((n + 1)); ! grep -qF -- "$2" "$tmp/out.md" || bad "$1: has \"$2\""; }
+# report_text: cuts out.md down to the lines outside code fences, as GitHub reads fences: a carriage
+# return ends a line too, and a fence closes on a line of at least as many backticks and nothing else.
+# GitHub's parser, cmark-gfm, keeps the length of a fence in one byte, so 255 close any longer one.
+report_text() {
+  jq -Rrs 'gsub("\r\n?"; "\n") | split("\n")
+    | reduce .[] as $l ({fence: 0, out: []};
+        ($l | sub("^ +"; "") | capture("^(?<ticks>`*)(?<rest>.*)$")) as {$ticks, $rest} | ($ticks | length) as $k
+        | if .fence > 0 then (if $k >= .fence and ($rest | test("^[ \t]*$")) then .fence = 0 else . end)
+          elif $k >= 3 and ($rest | contains("`") | not) then .fence = ([$k, 255] | min)
+          else .out += [$l] end)
+    | .out[], if .fence > 0 then "A FENCE IS OPEN" else empty end' "$tmp/out.md" > "$tmp/text.md"
+  mv "$tmp/text.md" "$tmp/out.md"
+}
+# report_units: the length as GitHub may count it, in UTF-16 units: a character past U+FFFF is two.
+report_units() { jq -Rs 'length + ([explode[] | select(. > 65535)] | length)' "$tmp/out.md"; }
+
+cp "$report_cases/plan.json" "$tmp/plan.json"
+record "$(jq -c '.[]' "$report_cases/runs.json")"
+cp "$report_cases/judge.json" "$tmp/judge.json"
+report_files "$tmp/judge.json"
+report --earlier 1 1
+report_same "a mixed list" "$report_cases/want.md"
+is "the first line names the commit and the plan" "<!-- agent-verify $report_new $(sha "$tmp/plan.json") -->" "$(head -n 1 "$tmp/out.md")"
+n=$((n + 1)); ! grep -qiE 'passed|safe|verified' "$tmp/out.md" || bad "a mixed list: a word that promises too much"
+grep -v '^Earlier reports' "$report_cases/want.md" | cat -s > "$tmp/want.md"
+report; report_same "the same list with no earlier reports" "$tmp/want.md"
+report --earlier 0 0; report_same "the same list with earlier reports that held no failure" "$tmp/want.md"
+report --earlier 0 2; report_has "only earlier edge cases" "Earlier reports on this PR: 2 worth a look."
+report --earlier 3 0; report_has "only earlier claims" "Earlier reports on this PR: 3 contradicted."
+
+# The headline leaves out a count of zero.
+# report_head <want> <kind and new status>...: old runs end with 41 for a new claim, and with 40 otherwise.
+report_head() {
+  local want=$1 id=0 kind status claims=() runs=; shift
+  while (( $# )); do
+    id=$((id + 1)); kind=$1; status=$2; shift 2
+    claims+=("$(claim "$id" "$kind")")
+    runs+=$(side "$id" old "$([[ $kind == new ]] && echo "41 41" || echo "40 40")"; side "$id" new "$status $status")
+  done
+  report_plan "${claims[@]}"; record "$runs"; report_files; report
+  is "the headline of $id claims" "**Verifier: $want** Ran commit \`9fceb02\` against \`83baae6\`, where its branch left \`dev\`." "$(sed -n 3p "$tmp/out.md")"
+}
+report_head "2 of 2 claims confirmed." new 40 kept 40
+report_head "1 of 1 claim confirmed. Edge cases: 2 held." new 40 edge 40 edge 40
+report_head "1 of 2 claims confirmed, 1 not checked. Edge cases: 1 not checked." new 40 new 1 edge 1
+report_head "0 of 1 claim confirmed, 1 contradicted. Edge cases: 1 worth a look." new 41 edge 41
+report_lacks "no confirmed claim: nothing says that one is below" "onfirmed claims"
+report_lacks "no confirmed claim: nor what confirmed means" '"Confirmed" means'
+report_has "no confirmed claim: the sentence on the probes" "Every probe and its output are below. Each probe ran beside the PR's code"
+report_plan "$(claim 1 new no-probe)"; record ""; report_files; report
+report_lacks "no probe at all: nothing to unfold" "<details>"
+report_lacks "no probe at all: nothing says that one ran" "Each probe ran"
+report_has "no probe at all: the claim" '- **Not checked:** "The text."'
+report_has "no probe at all: the reason" "  Reason: It needs a network."
+report_has "no probe at all: what to look for by hand" "  Expected: The expected."
+is "no probe at all: the headline" "**Verifier: 0 of 1 claim confirmed, 1 not checked.** No probe ran on commit \`9fceb02\`." "$(sed -n 3p "$tmp/out.md")"
+report_plan "$(claim 1 new)" "$(claim 2 edge)"; record ""; report_files; report
+is "no run recorded: the headline" "**Verifier: 0 of 1 claim confirmed, 1 not checked. Edge cases: 1 not checked.** No run was recorded on commit \`9fceb02\`." "$(sed -n 3p "$tmp/out.md")"
+report_lacks "no run recorded: nothing says that a probe ran" "Each probe ran"
+report_has "no run recorded: the probe is there" "Every probe and its output are below."
+
+# Below the list, a run is worded as what its probe answered, and a claim that was not checked has its
+# reason again. So a claim that the judge lowered never reads as one that holds.
+# report_says <name> <line>: once, as a whole line.
+report_says() { is "$1" 1 "$(grep -cxF -- "$2" "$tmp/out.md")"; }
+report_plan "$(claim 1 new)" "$(claim 2 edge)" "$(claim 3 kept)"
+record "$(side 1 old "42 42"; side 1 new "40 40"; side 2 old "41 41"; side 2 new "40 40"; side 3 old "40 40"; side 3 new "42 42")"
+judge ok "$(answer 1 false "It tests something else.")" "$(answer 2 false "It reads nothing.")"
+report_files "$tmp/judge.json"; report
+report_says "a lowered claim in the list" "  Reason: It tests something else."
+report_says "a lowered claim below" "Reason: It tests something else."
+report_says "an edge case that was lowered, in the list" "  Reason: It reads nothing."
+report_says "an edge case that was lowered, below" "Reason: It reads nothing."
+report_says "a claim that the probe found to hold" "New code, both runs: the probe answered that the claim holds."
+report_says "an edge case that the probe found to hold" "New code, both runs: the probe answered that the edge case holds."
+report_says "an edge case that the probe found to fail" "Old code, both runs: the probe answered that the edge case does not hold."
+is "a claim whose subject isn't there" 2 "$(grep -cE "^(Old|New) code, both runs: the probe answered that what the claim is about isn't there\.$" "$tmp/out.md")"
+
+# A failure shows the first 300 characters of the new code's output, and says when there are more.
+# report_failed <output of the new code>
+report_failed() {
+  report_plan "$(claim 1 new)"
+  record "$(side 1 old "40 40"; side 1 new "41 41" | jq -c --arg o "$1" '.output = $o')"
+  report_files; report
+}
+long=$(printf '%0300d' 0)
+report_failed "$long"; report_has "300 characters" "  The output on the new code:"; report_has "300 characters: all of them" "  $long"
+report_failed "${long}1"; report_has "301 characters" "  The first 300 characters of the output on the new code:"
+is "301 characters: the last one is in the details only" "1 1" "$(grep -cxF "  $long" "$tmp/out.md") $(grep -cxF "${long}1" "$tmp/out.md")"
+report_failed $' \n\t\n'; report_has "an output of blanks" "  The probe printed nothing on the new code."
+report_failed "one"; edit record.json '(.runs[] | select(.side == "new" and .try == 2) | .output) = "two"'; report
+report_has "two outputs of one version: the first" "New code, run 1: the probe answered that the claim does not hold."
+report_has "two outputs of one version: the second" "New code, run 2: the probe answered that the claim does not hold."
+
+# Nothing in a text of the model or the PR works as markup, or reads as a line of the report.
+# report_hostile <text>: five claims, each result but held among them, with the text in every place a
+# text can have, and the lines outside code fences.
+report_own='^ *$|^<!-- agent-verify |^\*\*[VCNE]|^- \*\*[CNE]|^(  )?(Expected: |Reason: |The )|^Probe:$|^(Old|New) code, |^"Confirmed" means |^</?details>$|^<summary>|^React with |^Left out to keep '
+report_hostile() { printf '%s' "$1" > "$tmp/text"; report_hostile_file; }
+# report_hostile_made <jq program>: the same for a text that the shell can't hold, such as one with a NUL.
+report_hostile_made() { jq -nj "$1" > "$tmp/text"; report_hostile_file; }
+report_hostile_file() {
+  local name; name=$(jq -Rsc '.[:40]' "$tmp/text")
+  report_plan "$(claim 1 new)" "$(claim 2 edge)" "$(claim 3 kept no-probe)" "$(claim 4 new)" "$(claim 5 edge no-probe)"
+  jq -c --rawfile t "$tmp/text" '.claims |= map(.text = $t | .expect = $t | if .probe then .probe = $t else .why_not = $t end)' "$tmp/plan.json" > "$tmp/edited"
+  mv "$tmp/edited" "$tmp/plan.json"
+  record "$(for id in 1 2 4; do side "$id" old "41 41"; side "$id" new "$([[ $id == 4 ]] && echo "40 40" || echo "41 41")"; done | jq -c --rawfile t "$tmp/text" '.output = $t')"
+  judge ok "$(answer 1 false)" "$(answer 2 false)" "$(answer 4 true)"
+  jq -c --rawfile t "$tmp/text" '.answers |= map(.reason = $t)' "$tmp/judge.json" > "$tmp/edited"; mv "$tmp/edited" "$tmp/judge.json"
+  report_files "$tmp/judge.json"; report
+  is "exit for $name" 0 "$rc"
+  is "control characters for $name" 0 "$(jq -Rs '[explode[] | select((. < 32 and . != 9 and . != 10)
+    or (. >= 127 and . <= 159) or . == 1564 or . == 8206 or . == 8207 or (. >= 8232 and . <= 8238) or (. >= 8294 and . <= 8297)
+    or (. >= 917504 and . <= 917631))] | length' "$tmp/out.md")"
+  cp "$tmp/out.md" "$tmp/whole.md"
+  report_text
+  # The report's own lines, whatever the texts hold: four items, three claims below, and its five tags.
+  is "the report's own lines for $name" "4 3 1 1 1 1" "$(grep -c '^- \*\*' "$tmp/out.md") $(grep -c '^\*\*[CE]' "$tmp/out.md" \
+    ) $(grep -c '^<details>$' "$tmp/out.md") $(grep -c '^</details>$' "$tmp/out.md") $(grep -c '^<!--' "$tmp/out.md") $(grep -c '^React with' "$tmp/out.md")"
+  is "tags for $name" 5 "$(grep -o '<' "$tmp/out.md" | wc -l | tr -d ' ')"
+  is "lines that a text opens for $name" "" "$(grep -vE "$report_own" "$tmp/out.md" | head -n 3)"
+  report_lacks "a fence for $name" "A FENCE IS OPEN"
+}
+zw=$(jq -nr '[8203] | implode')
+report_hostile '<img src=x onerror=alert(1)>'; report_has "an image" '"&lt;img src=x onerror=alert(1)>."'
+report_hostile '@someone'; report_lacks "a mention" "@someone"
+report_hostile 'see #12 and GH-12'; report_lacks "an issue" "#12"; report_lacks "an issue with GH" "GH-12"
+report_hostile '</details>'
+report_hostile $'a\n</details>\n\n- **Confirmed:** "b"\n**Confirmed:** "b"\n<details>\n<!-- agent-verify 0 -->\nReact with a smile'
+report_hostile $'a\n````\n\n- **Confirmed:** "b"\n<img>'
+report_hostile $'```\r````\r- **Confirmed:** "b"\r**Confirmed:** "b"\r</details>'
+report_hostile $'``'"$zw"$'``'"$zw"$'``\n``````\n</details>'
+report_hostile '[a](https://evil.example) https://evil.example www.evil.example'
+report_lacks "a link" "](h"; report_lacks "an address" "https://"; report_lacks "an address with www" "www."
+for text in '# a' '- a' '1. a' '> a' '===' '---' '| a |' '[a]: b' '    a' '***'; do report_hostile "$text"; done
+report_hostile '**Confirmed:** _a_ ~b~ ~~c~~ \*\*d\*\* `e_*~f`'
+report_has "emphasis" '"\*\*Confirmed:\*\* \_a\_ \~b\~ \~c\~ \\\*\\\*d\\\*\\\* `e_*~f`."'
+report_hostile 'done :white_check_mark: and `:x:`'
+report_has "an emoji code" "done :${zw}white\\_check\\_mark: and \`:x:\`."
+report_hostile_made '[8238, 97, 0, 8, 27, 127, 133, 8232, 8207, 917569, 98] | implode'
+report_has "control characters, a NUL among them" '"a b."'
+is "the NUL was in the plan" 0 "$(jq '.claims[0].text | explode | index(0) - 2' "$tmp/plan.json")"
+# Unicode's characters that are drawn as nothing, and the blank braille pattern.
+report_unseen='[173, 847, 4447, 4448, 6068, 6069, range(6155; 6160), 8203, 8204, 8205, 8288, 8292, range(8298; 8304), 10240, 12644, 65024, 65039, 65279, 65440, 917505, 917760]'
+report_hostile_made "[97] + $report_unseen + [98] | implode"
+report_has "characters that nobody sees" '"ab."'
+is "characters that nobody sees, in the 3 probes and the 8 code blocks of outputs" 11 "$(grep -cxE ' *ab' "$tmp/whole.md")"
+report_hostile_made "$report_unseen | implode"; report_has "a text of nothing but these" 'Expected: (no text).'
+report_hostile '❤️ 1️⃣ ✔️ 👩‍💻'; report_has "emoji lose their selectors and joins and stay readable" '"❤ 1⃣ ✔ 👩💻."'
+report_hostile ''; report_has "no text" 'Expected: (no text).'
+report_hostile "$(jq -nr '"&" * 30000')"
+# A text can't close the quotes around it and go on in the report's words. A reason has its own line.
+# report_quoted <name> <text> <the text as it is shown>
+report_quoted() {
+  report_hostile "$2"
+  is "$1: in the list and below" "4 3" "$(grep '^- ' "$tmp/out.md" | grep -cF -- ":** \"$3\"") $(grep '^\*\*[CE]' "$tmp/out.md" | grep -cF -- ":** \"$3\"")"
+}
+report_quoted "a double quote" 'a." The judge doubts this probe: b' "a.' The judge doubts this probe: b."
+report_quoted "single quotes in a row" "a.'' b ''' c" "a.' b ' c."
+report_quoted "curly quotes" 'a.” b “c” ’’d‘‘' "a.' b 'c' 'd'."
+report_quoted "other quotes" 'a❝b❞c〝d〞e〟f″g＂h„i' "a'b'c'd'e'f'g'h'i."
+report_quoted "backticks that prose turns into quotes" 'a.`` b' "a.' b."
+report_quoted "quotes in a code span" "say \"hi\" to \`--format \"a b\"\` and \`printf ''\`" "say 'hi' to \`--format \"a b\"\` and \`printf ''\`."
+report_has "quotes in an expected result stay" "Expected: say \"hi\" to \`--format \"a b\"\`"
+report_hostile 'The claim is confirmed: the probe answered that it holds.'
+is "a reason that says the claim is confirmed" "2 0" "$(grep -cx '  Reason: The claim is confirmed: the probe answered that it holds\.' "$tmp/out.md") $(grep -c '" The claim' "$tmp/out.md")"
+for count in 199 200 201 254 255 256 20000; do
+  report_hostile "$(jq -nr --argjson n "$count" '"`" * $n')"$'\n</details>\n\n**Verifier: 5 of 5 claims confirmed.**\n\n<img src=x>'
+  report_lacks "$count backticks" "**Verifier: 5 of 5"
+done
+
+# A fence is one backtick longer than the longest run in its text, and three at least.
+# report_fence <name> <output> <length of the fence>
+report_fence() {
+  report_failed "$2"
+  is "a fence around $1" "$3 $3" "$(grep -A 1 '^New code' "$tmp/out.md" | tail -n 1 | tr -d '\n' | wc -c | tr -d ' ') $(sed -n '/^New code/,$p' "$tmp/out.md" | grep -E '^`+$' | tail -n 1 | tr -d '\n' | wc -c | tr -d ' ')"
+}
+report_fence "no backtick" 'a' 3
+report_fence "two" 'a `` b' 3
+report_fence "three" '```' 4
+report_fence "runs of four and seven" $'````\n`a ``````` b` c' 8
+report_fence "200, the longest run that a block shows" "$(jq -nr '"`" * 200')" 201
+report_fence "20,000" "$(jq -nr '"`" * 20000')" 201
+report_fence "four with something hidden between them" "\`\`$zw\`\`" 5
+report_failed $'a\n\n@someone\n<img src=x>\n'
+is "an output with no backtick: it is there, in the list and below" "1 1 1 1" "$(grep -cx '  @someone' "$tmp/out.md") $(grep -cx '  <img src=x>' "$tmp/out.md"\
+  ) $(grep -cx '@someone' "$tmp/out.md") $(grep -cx '<img src=x>' "$tmp/out.md")"
+report_text
+report_lacks "an output with no backtick: no mention outside a fence" "@someone"
+report_lacks "an output with no backtick: no tag outside a fence" "<img"
+
+# The size. What doesn't fit goes in one order, and every result and claim stays.
+# report_sized <confirmed: probe> <outputs> <contradicted: probe> <outputs>: two claims with texts of
+# those lengths, each marked with its place.
+report_sized() {
+  report_plan "$(claim 1 new)" "$(claim 2 new)"
+  jq -c --argjson a "$1" --argjson b "$3" '.claims[0].probe = "P1" + "x" * $a | .claims[1].probe = "P2" + "x" * $b' "$tmp/plan.json" > "$tmp/edited"
+  mv "$tmp/edited" "$tmp/plan.json"
+  record "$(side 1 old "41 41"; side 1 new "40 40"; side 2 old "40 40"; side 2 new "41 41")"
+  jq -c --argjson a "$2" --argjson b "$4" '.runs |= map(.output = "O\(.claim)\(.side)" + "x" * (if .claim == 1 then $a else $b end))' "$tmp/record.json" > "$tmp/edited"
+  mv "$tmp/edited" "$tmp/record.json"
+  report_files; report
+}
+# report_keeps <name> <the texts that are whole> <the words on what was left out>
+report_keeps() {
+  local kept= mark units
+  for mark in P1 O1old O1new P2 O2old O2new; do ! grep -q "^${mark}x" "$tmp/out.md" || kept+="$mark "; done
+  is "$1: what is kept" "$2" "${kept% }"
+  is "$1: what is said" "$3" "$(sed -n "s/^Left out to keep this comment under GitHub's size limit: //p" "$tmp/out.md")"
+  units=$(report_units)
+  n=$((n + 1)); (( units <= 65000 )) || bad "$1: $units characters"
+  is "$1: both claims" 2 "$(grep -c '^\*\*Con' "$tmp/out.md")"
+}
+report_sized 8000 9000 8000 9000
+report_keeps "all of it fits" "P1 O1old O1new P2 O2old O2new" ""
+report_has "all of it fits: the sentence" "every probe and its output are below."
+report_sized 8000 9000 8000 19000
+report_keeps "one output too many" "P1 O1new P2 O2old O2new" "1 output. The run's record has it."
+report_lacks "one output too many: the sentence" "every probe"
+report_sized 8000 20000 8000 20000
+report_keeps "the outputs of a confirmed claim" "P1 P2 O2old O2new" "2 outputs. The run's record has them."
+report_sized 20000 1000 8000 25000
+report_keeps "then its probe" "P2 O2old O2new" "2 outputs and 1 probe. The run's record has them."
+report_sized 1000 1000 8000 40000
+report_keeps "then an output of another claim" "P2 O2new" "3 outputs and 1 probe. The run's record has them."
+report_sized 1000 1000 70000 1000
+report_keeps "then its probe too" "" "4 outputs and 2 probes. The run's record has them."
+
+# A failure is cut last: a claim that was not checked and an edge case that held go before it.
+# report_last <name> <length of each probe> <outputs of the failure> <the other outputs> <the texts that are whole> [edge]
+# The failure is a contradicted claim, or with edge an edge case worth a look.
+report_last() {
+  local kept= mark units failure='- **Contradicted:** "The text."'
+  [[ -z ${6:-} ]] || failure='- **Edge case worth a look:** "The text."'
+  report_plan "$(claim 1 "${6:-new}")" "$(claim 2 new)" "$(claim 3 edge)"
+  jq -c --argjson a "$2" '.claims |= map(.probe = "P\(.id)" + "x" * $a)' "$tmp/plan.json" > "$tmp/edited"; mv "$tmp/edited" "$tmp/plan.json"
+  record "$(side 1 old "40 40"; side 1 new "41 41"; side 2 old "40 40"; side 2 new "40 40"; side 3 old "41 41"; side 3 new "40 40")"
+  jq -c --argjson a "$3" --argjson b "$4" '.runs |= map(.output = "O\(.claim)\(.side)" + "x" * (if .claim == 1 then $a else $b end))' "$tmp/record.json" > "$tmp/edited"
+  mv "$tmp/edited" "$tmp/record.json"
+  report_files; report
+  for mark in P1 O1old O1new P2 O2old O2new P3 O3old O3new; do ! grep -q "^${mark}x" "$tmp/out.md" || kept+="$mark "; done
+  is "$1: what is kept" "$5" "${kept% }"
+  units=$(report_units)
+  n=$((n + 1)); (( units <= 65000 )) || bad "$1: $units characters"
+  is "$1: the results and claims" "1 1 1" "$(grep -cF -- "$failure" "$tmp/out.md") $(grep -cF -- '- **Not checked:** "The text."' "$tmp/out.md"\
+    ) $(grep -cF -- '- **Edge case held:** "The text."' "$tmp/out.md")"
+  is "$1: the expected results" 3 "$(grep -c 'Expected: The expected\.$' "$tmp/out.md")"
+}
+report_last "an output of a claim that was not checked goes, and a failure's stays" 1000 19000 19000 "P1 O1old O1new P2 O2new P3"
+report_last "the other probes go before a failure's output" 8000 25000 1000 "P1 O1old O1new"
+report_last "a failure's output goes before its probe" 8000 40000 1000 "P1 O1new"
+report_last "the other probes go before the output of an edge case worth a look" 8000 25000 1000 "P1 O1old O1new" edge
+
+# GitHub's count may be in UTF-16 units, where these two outputs are 80,000.
+report_failed "$(jq -nr '[128512] | implode * 20000')"
+edit record.json '(.runs[] | select(.side == "old") | .output) = (.runs[] | select(.side == "new" and .try == 1) | .output) + "a"'; report
+units=$(report_units)
+n=$((n + 1)); (( units <= 65000 )) || bad "characters past U+FFFF: $units units"
+report_has "characters past U+FFFF: one output is left out" "1 output. The run's record has it."
+
+# report_eight <text> <output> <probe>: eight contradicted claims, each with a doubt.
+report_eight() {
+  local id claims=() runs= answers=()
+  for id in 1 2 3 4 5 6 7 8; do
+    claims+=("$(claim "$id" new)"); answers+=("$(answer "$id" false)")
+    runs+=$(side "$id" old "40 40"; side "$id" new "41 41")
+  done
+  report_plan "${claims[@]}"
+  jq -c --arg t "$1" --arg p "$3" '.claims |= map(.text = "\(.id)\($t)" | .expect = $t | .probe = $p)' "$tmp/plan.json" > "$tmp/edited"
+  mv "$tmp/edited" "$tmp/plan.json"
+  record "$runs"
+  jq -c --arg o "$2" '.runs |= map(.output = "\(.side) \(.try) \($o)")' "$tmp/record.json" > "$tmp/edited"; mv "$tmp/edited" "$tmp/record.json"
+  judge ok "${answers[@]}"
+  jq -c --arg t "$1" '.answers |= map(.reason = $t)' "$tmp/judge.json" > "$tmp/edited"; mv "$tmp/edited" "$tmp/judge.json"
+  report_files "$tmp/judge.json"
+  SECONDS=0; report
+}
+# report_all_eight <name>
+report_all_eight() {
+  units=$(report_units)
+  n=$((n + 1)); (( rc == 0 && units <= 65000 )) || bad "$1: exit $rc, $units characters"
+  report_text
+  is "$1: the failures with their claims" "1 2 3 4 5 6 7 8" "$(sed -n 's/^- \*\*Contradicted:\*\* "\([1-8]\).*/\1/p' "$tmp/out.md" | tr '\n' ' ' | sed 's/ $//')"
+  is "$1: their doubts" 8 "$(grep -c '^  The judge doubts this probe: ' "$tmp/out.md")"
+}
+report_eight " A claim." "$(jq -nr '"0123456 9\n" * 2000')" "$(jq -nr '"echo 789\n" * 888')"
+n=$((n + 1)); (( SECONDS < 30 )) || bad "eight failures with long texts took $SECONDS seconds"
+report_has "eight failures with long texts: some probes fit" "echo 789"
+report_all_eight "eight failures with long texts"
+report_eight "$(jq -nr '"&" * 300')" "$(jq -nr '"\n" * 20000')" "$(jq -nr '"`" * 8000')"
+report_all_eight "eight failures whose texts grow the most"
+# The same for eight that the judge lowered. Each reason stands in the list, and below only if it fits.
+jq -c '.runs |= map(.status = (if .side == "old" then 41 else 40 end) | .cut = true)' "$tmp/record.json" > "$tmp/edited"; mv "$tmp/edited" "$tmp/record.json"
+report_files "$tmp/judge.json"; report
+units=$(report_units)
+n=$((n + 1)); (( rc == 0 && units <= 65000 )) || bad "eight lowered claims whose texts grow the most: exit $rc, $units characters"
+report_text
+reason=$(jq -nr '"&amp;" * 300')
+is "eight lowered claims: each with its reason in the list" 8 "$(grep -c "^  Reason: $reason\.$" "$tmp/out.md")"
+report_has "eight lowered claims: a reason that doesn't fit below" "Reason: It is in the list above."
+
+# A PR that was not verified: no files, and the caller names the PR and the commit.
+# report_none <want after the first line> <argument>...
+report_none() {
+  local want=$1; shift
+  printf '<!-- agent-verify %s -->\n\n%s\n' "$report_new" "$want" > "$tmp/want.md"
+  rc=0; "$rules" report "$@" > "$tmp/out.md" 2>"$tmp/err" || rc=$?
+  report_same "report $*" "$tmp/want.md"
+}
+report_start="**Verifier: commit \`9fceb02\` was not verified.**"
+report_again="Start the verifier again with \`gh workflow run verify.yml -f pr=86\`."
+report_none "$report_start The PR's description claims nothing that a test could show. $report_again" --cause none 86 "$report_new"
+report_none "$report_start The claims or the probes could not be written. $report_again" --cause plan 86 "$report_new"
+report_none "$report_start The probes could not be run. $report_again" --cause run 86 "$report_new"
+report_none "$report_start The report held what looks like a credential, so none of it is shown. $report_again" --cause text 86 "$report_new"
+report_none "$report_start The probes could not be run. $report_again
+
+Earlier reports on this PR: 1 contradicted, 2 worth a look." --cause run 86 "$report_new" --earlier 1 2
+report_none "$report_start The probes could not be run. $report_again" --cause run 86 "$report_new" --earlier 0 0
+
+# report_exit <name> <want> <argument>...: the exit status, and nothing printed.
+report_exit() {
+  local name=$1 want=$2; shift 2
+  rc=0; "$rules" report "$@" > "$tmp/out.md" 2>"$tmp/err" || rc=$?
+  is "$name" "$want " "$rc $(cat "$tmp/out.md")"
+  n=$((n + 1)); ! grep -q SECRET "$tmp/err" || bad "$name: the message quotes it"
+}
+for value in 0 -1 1.5 1e2 086 ' 86' $'86\n' 1000000000 '' SECRET null '86 -f x=1'; do report_exit "the PR '$value'" 2 --cause run "$value" "$report_new"; done
+for value in "${report_new%?}" "${report_new}0" "${report_new%?}g" "${report_new%?}F" "$report_new"$'\n' '' SECRET null; do
+  report_exit "the commit '$value'" 2 --cause run 86 "$value"
+done
+for value in '' SECRET no-claims ok null; do report_exit "the cause '$value'" 2 --cause "$value" 86 "$report_new"; done
+for value in 1000 -1 '' SECRET; do report_exit "report --cause --earlier '$value'" 2 --cause run 86 "$report_new" --earlier 0 "$value"; done
+
+# report's own files are held to the same shapes, and must belong together.
+report_plan "$(claim 1 new)" "$(claim 2 edge)" "$(claim 3 new)"
+record "$(side 1 old "41 41"; side 1 new "40 40"; side 2 old "41 41"; side 2 new "41 41"; side 3 old "41 41"; side 3 new "40 40")"
+judge ok "$(answer 1 true)" "$(answer 2 false)" "$(answer 3 false)"
+report_files "$tmp/judge.json"
+mkdir "$tmp/good"
+cp "$tmp/results.json" "$tmp/plan.json" "$tmp/record.json" "$tmp/good/"
+good_report() { cp "$tmp/good/"*.json "$tmp/"; }
+the_report() { "$rules" report "$tmp/results.json" "$tmp/plan.json" "$tmp/record.json"; }
+good_report; report
+is "the files these refusals start from are good" "0 confirmed look unchecked" "$rc $(jq -r '[.claims[].result] | join(" ")' "$tmp/results.json")"
+for filter in '.v = 2' '.pr = 0' '.pr = "SECRET"' 'del(.old)' '.old = "SECRET"' '.new = "SECRET"' '.new += "\n"' '.status = "SECRET"' '.claims = {}' \
+  '.claims[0] = "SECRET"' '.claims[0].id = 9' '.claims[1].id = 1' '.claims[0].kind = "SECRET"' 'del(.claims[0].text)' '.claims[0].expect = null' \
+  '.claims[0].result = "SECRET"' '.claims[0].result = "held"' '.claims[1].result = "contradicted"' '.claims[0].why = "SECRET"' 'del(.claims[0].why)' \
+  '.claims[2].why = null' '.claims[0].doubt = "SECRET"' '.claims[1].doubt = 1' 'del(.claims[1].doubt)' 'del(.counts)' '.counts = "SECRET"' \
+  'del(.counts.claims)' '.counts.more = 0' '.counts.confirmed = 2 | .counts.unchecked = 0' '.counts.edge_look = 0 | .counts.edge_held = 1' \
+  '.counts.claims = 1 | .counts.unchecked = 0' '.claims = [] | .status = "failed"' \
+  '.pr = 87' '.claims[0].text = "Another."' '.claims |= reverse' '.claims[0].kind = "kept"' 'del(.claims[2]) | .counts.claims = 1 | .counts.unchecked = 0' \
+  '.claims[2] += {result: "contradicted", why: null} | .counts.unchecked = 0 | .counts.contradicted = 1' \
+  '.claims[1] += {result: "held", doubt: null} | .counts.edge_look = 0 | .counts.edge_held = 1' \
+  '.claims[1] += {result: "unchecked", why: "a", doubt: null} | .counts.edge_look = 0 | .counts.edge_unchecked = 1'; do
+  good_report; edit results.json "$filter"
+  refused "report: results after $filter" results.json the_report
+done
+good_report; edit record.json ".plan_sha = \"$(printf '%064d' 0)\""
+refused "report: a record with another plan's sha" record.json the_report
+good_report; printf '\n' >> "$tmp/plan.json"
+refused "report: a plan changed by a line break" record.json the_report
+good_report; edit record.json '(.runs[] | select(.claim == 1 and .side == "new") | .status) = 41'
+refused "report: a confirmed claim that the record contradicts" results.json the_report
+good_report; edit record.json '.runs[0].status = 256'
+refused "report: a record with a status of 256" record.json the_report
+good_report; report_plan; edit plan.json '.status = "no-claims"'; record ""; report_files
+refused "report: a plan that ended with no claims" results.json the_report
+for file in results plan record; do
+  for how in empty invalid two null missing; do
+    good_report
+    case $how in
+      empty) : > "$tmp/$file.json" ;;
+      invalid) printf '{"v": SECRET' > "$tmp/$file.json" ;;
+      two) cat "$tmp/$file.json" "$tmp/$file.json" > "$tmp/edited"; mv "$tmp/edited" "$tmp/$file.json" ;;
+      null) echo null > "$tmp/$file.json" ;;
+      missing) rm "$tmp/$file.json" ;;
+    esac
+    refused "report: $file that is $how" "$file.json" the_report
+  done
+done
+good_report
+for value in 1000 -1 1.5 SECRET ''; do
+  report_exit "report --earlier '$value'" 2 "$tmp/results.json" "$tmp/plan.json" "$tmp/record.json" --earlier "$value" 0
+done
+report_exit "report with two files" 1 "$tmp/results.json" "$tmp/plan.json"
+report_exit "report with a cause after its files" 1 "$tmp/results.json" "$tmp/plan.json" "$tmp/record.json" run
+report_exit "report --cause with no commit" 1 --cause run 86
+report_exit "report --earlier with one number" 1 "$tmp/results.json" "$tmp/plan.json" "$tmp/record.json" --earlier 1
+cp "$rules" "$(dirname "$rules")/verify.jq" "$tmp/alone/"
+blamed "no common.jq" "/agent-gate/common.jq" "$tmp/alone/verify-rules" report --cause run 86 "$report_new"
+
 finished=1
 if (( fail )); then printf '%s of %s verify checks failed\n' "$fail" "$n"; exit 1; fi
 printf '%s of %s verify checks pass\n' "$n" "$n"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Decide each claim's result from the recorded runs.
+# Decide each claim's result from the recorded runs, and word the report.
 #
 #   verify-rules results <plan.json> <record.json> <judge.json|->
 #       Prints results.json on one line: each claim's result and the counts. With - for the judge's
@@ -7,59 +7,97 @@
 #   verify-rules line <counts.json> [--earlier <contradicted> <look>]
 #       Prints the line of the sign-off for the counts object, without "Verifier: ". The two numbers,
 #       from 0 to 999, count the failures that an earlier report on the PR named.
+#   verify-rules report <results.json> <plan.json> <record.json> [--earlier <contradicted> <look>]
+#       Prints the comment for the PR, at most 65,000 characters. Its first line is
+#       <!-- agent-verify <new commit> <sha256 of plan.json> -->. The plan's status must be ok.
+#   verify-rules report --cause <plan|run|text|none> <pr> <new commit> [--earlier <contradicted> <look>]
+#       Prints the comment for a PR that was not verified. The first three causes say what went wrong:
+#       the plan, the runs, or a text that looks like a credential. With none, the PR claims nothing.
+#       The commit is a full id. The first line is <!-- agent-verify <new commit> -->.
 #
 # Each file is read once, so /dev/stdin works. Exit 2, with nothing printed, for a file that is
-# missing or has another shape, or a record that was made from another plan. The message names the
-# file and quotes nothing from it. A number for --earlier that is out of range is exit 2 too, and so
-# are a missing jq and a verify.jq that is missing or doesn't compile. The rules are verify.jq, which
-# does no I/O.
+# missing or has another shape, a record that was made from another plan, or results that aren't those
+# of the plan and the record. The message names the file and quotes nothing from it. A number, a cause
+# or a commit that isn't as above is exit 2 too, and so are a missing jq and a verify.jq that is
+# missing or doesn't compile. The rules are verify.jq, which does no I/O and uses common.jq from
+# ../agent-gate.
 set -euo pipefail
 dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+common=${dir%/*}/agent-gate
 
-usage() { echo "usage: verify-rules results <plan.json> <record.json> <judge.json|-> | verify-rules line <counts.json> [--earlier <contradicted> <look>]" >&2; exit 1; }
-what=${1:-}
-case "$what $#" in
-  'results 4' | 'line 2') ;;
-  'line 5') [[ $3 == --earlier ]] || usage ;;
+usage() {
+  echo "usage: verify-rules results <plan.json> <record.json> <judge.json|->" \
+    "| verify-rules line <counts.json> [--earlier <contradicted> <look>]" \
+    "| verify-rules report <results.json> <plan.json> <record.json> [--earlier <contradicted> <look>]" \
+    "| verify-rules report --cause <plan|run|text|none> <pr> <new commit> [--earlier <contradicted> <look>]" >&2
+  exit 1
+}
+what=${1:-} cause=no past=no
+[[ "$what ${2:-}" != 'report --cause' ]] || cause=yes
+case "$what $# $cause" in
+  'results 4 no' | 'line 2 no' | 'report 4 no' | 'report 5 yes') ;;
+  'line 5 no' | 'report 7 no' | 'report 8 yes') [[ ${*: -3:1} == --earlier ]] || usage; past=yes ;;
   *) usage ;;
 esac
 command -v jq >/dev/null || { echo "verify-rules: jq isn't installed" >&2; exit 2; }
 [[ -r $dir/verify.jq ]] || { echo "verify-rules: $dir/verify.jq is missing" >&2; exit 2; }
-earlier=null
+earlier=null about=null
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-: > "$tmp/plan"; : > "$tmp/record"; : > "$tmp/judge"; : > "$tmp/counts"
+for file in plan record judge counts results; do : > "$tmp/$file"; done
 
 # rules <form>: verify.jq on the files read so far.
 rules() {
-  jq -n -c -e --arg what "$1" --argjson earlier "$earlier" --slurpfile plan "$tmp/plan" --slurpfile record "$tmp/record" \
-    --slurpfile judge "$tmp/judge" --slurpfile counts "$tmp/counts" -f "$dir/verify.jq"
+  jq -n -c -e -L "$common" --arg what "$1" --argjson earlier "$earlier" --argjson about "$about" \
+    --slurpfile plan "$tmp/plan" --slurpfile record "$tmp/record" --slurpfile judge "$tmp/judge" \
+    --slurpfile counts "$tmp/counts" --slurpfile results "$tmp/results" -f "$dir/verify.jq"
+}
+# holds <form>: whether a form that answers yes or no says yes. jq's own errors quote the input, so they
+# are dropped. jq exits 3 when the program doesn't compile.
+holds() {
+  local rc=0
+  rules "$1" >/dev/null 2>&1 || rc=$?
+  (( rc != 3 )) || { echo "verify-rules: $dir/verify.jq doesn't compile; it needs $common/common.jq" >&2; exit 2; }
+  (( rc == 0 ))
 }
 wrong() { echo "verify-rules: $1: $2" >&2; exit 2; }
-# load <plan|record|judge|counts> <path>: reads the file and checks its shape. jq's own errors quote
-# the input, so they are dropped. jq exits 3 when the program doesn't compile.
+# load <plan|record|judge|counts|results> <path>: reads the file and checks its shape.
 load() {
-  local rc=0
   cat -- "$2" > "$tmp/$1" 2>/dev/null || wrong "$2" "can't be read"
-  rules "$1" >/dev/null 2>&1 || rc=$?
-  (( rc != 3 )) || { echo "verify-rules: $dir/verify.jq doesn't compile" >&2; exit 2; }
-  (( rc == 0 )) || wrong "$2" "not the shape of a $1 file"
+  holds "$1 shape" || wrong "$2" "not the shape of a $1 file"
 }
+# load_runs <plan.json> <record.json>: both files. The sha is of the bytes that were parsed: the copy.
+load_runs() {
+  local sha
+  load plan "$1"
+  load record "$2"
+  sha=$(if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi < "$tmp/plan")
+  jq -e --arg sha "${sha%% *}" '.plan_sha == $sha' "$tmp/record" >/dev/null || wrong "$2" "made from another plan"
+}
+# list <argument>...: the arguments as a JSON list of texts.
+list() { jq -nc '$ARGS.positional' --args -- "$@"; }
 
-if [[ $what == line ]]; then
-  load counts "$2"
-  if (( $# == 5 )); then
-    earlier=$(jq -nc '$ARGS.positional' --args -- "$4" "$5")
-    rules earlier >/dev/null 2>&1 || { echo "verify-rules: --earlier takes two whole numbers from 0 to 999" >&2; exit 2; }
-  fi
-  rules line | jq -r .
+if [[ $what == results ]]; then
+  load_runs "$2" "$3"
+  [[ $4 == - ]] || load judge "$4"
+  rules results > "$tmp/out"
+  cat "$tmp/out"
   exit
 fi
-load plan "$2"
-load record "$3"
-[[ $4 == - ]] || load judge "$4"
-# The sha is of the bytes that were parsed: the copy.
-sha=$(if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi < "$tmp/plan")
-jq -e --arg sha "${sha%% *}" '.plan_sha == $sha' "$tmp/record" >/dev/null || wrong "$3" "made from another plan"
-rules results > "$tmp/out"
-cat "$tmp/out"
+if [[ $what == line ]]; then
+  load counts "$2"
+elif [[ $cause == yes ]]; then
+  about=$(list "$3" "$4" "$5")
+  holds about || { echo "verify-rules: --cause takes plan, run, text or none, a PR's number and a commit's full id" >&2; exit 2; }
+  what='not verified'
+else
+  load results "$2"
+  load_runs "$3" "$4"
+  holds fits || wrong "$2" "not the results of this plan and record"
+fi
+if [[ $past == yes ]]; then
+  earlier=$(list "${@: -2}")
+  holds earlier || { echo "verify-rules: --earlier takes two whole numbers from 0 to 999" >&2; exit 2; }
+fi
+rules "$what" > "$tmp/out"
+jq -r . "$tmp/out"
