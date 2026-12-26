@@ -90,7 +90,7 @@ new_repo() {
   printf 'CLAUDE_CODE_OAUTH_TOKEN\nAGENT_APP_KEY\n' >"$c/environments/agent-verdict/secrets"
   echo 'AGENT_APP_CLIENT_ID=Iv23liV6BOjqJkKPtmda' >"$c/variables"
 }
-pem='-----BEGIN FAKE-PEM-----'   # stands in for the app's key, which the Keychain holds base64-encoded
+pem=$'-----BEGIN RSA PRIVATE KEY-----\nFAKE-PEM'   # stands in for the app's key, which the Keychain holds base64-encoded
 env_branches() { local e=$1; shift; printf '%s\n' "$@" >"$c/environments/$e/branches"; }   # env_branches <environment> <branch>...
 # dev_commit <message> <command...>: run the command on dev, commit and push it.
 dev_commit() {
@@ -958,6 +958,17 @@ su; want_rc "a key in another form waits on the owner" 1
 check "key in another form: names the Keychain item" grep -qF -- '-s agent-forge-app-key' "$c/out"
 check_not "key in another form: no secret is set for it" logged 'secret set AGENT_APP_KEY'
 check "key in another form: none of it is printed" bash -c '! grep -qF "$(cat "$1/keychain/agent-forge-app-key")" "$1/out" "$1/err"' _ "$c"
+# A certificate and a public key are PEM files too, and neither is the app's key.
+for what in CERTIFICATE 'PUBLIC KEY'; do
+  new_repo current; no_app_setup; printf '%s\n' "-----BEGIN $what-----" FAKE-PEM | base64 >"$c/keychain/agent-forge-app-key"
+  su; want_rc "a $what as the key: run" 1
+  check "a $what as the key: names the Keychain item" grep -qF "The Keychain item agent-forge-app-key doesn't decode to a private key" "$c/out"
+  check_not "a $what as the key: no secret is set for it" logged 'secret set AGENT_APP_KEY'
+  check "a $what as the key: none of it is printed" quiet
+done
+new_repo current; no_app_setup; printf '%s\n' '-----BEGIN PRIVATE KEY-----' FAKE-PEM | base64 >"$c/keychain/agent-forge-app-key"
+su; want_rc "a key in the newer PEM form: run" 0
+check "a key in the newer PEM form: it is stored" grep -qx FAKE-PEM "$c/secret.agent-verdict.AGENT_APP_KEY"
 new_repo current; no_app_setup; rm "$c/keychain/claude-review-oauth"
 su; want_rc "a missing token waits on the owner" 1
 check "missing token: asked for once" test "$(grep -c 'claude setup-token' "$c/out")" -eq 1

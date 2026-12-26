@@ -619,9 +619,10 @@ if (( $? == 1 )); then
     if ! in_keychain "$APP_KEYCHAIN_SERVICE"; then waiting+=("$store_key")
     elif (( dry )); then say "  would run: security find-generic-password ... | base64 -d | gh secret set $APP_SECRET --env agent-verdict -R $repo"
     elif ! hands_over "$APP_KEYCHAIN_SERVICE"; then locked "$APP_KEYCHAIN_SERVICE"
-    # A key stored as plain text comes back from security as hex, which decodes to bytes that are no key.
-    elif [[ $(security find-generic-password -a "$USER" -s "$APP_KEYCHAIN_SERVICE" -w | base64 -d 2>/dev/null | head -c 10 | tr -d '\0') != '-----BEGIN' ]]; then
-      waiting+=("The Keychain item $APP_KEYCHAIN_SERVICE doesn't decode to a PEM key. $store_key")
+    # A key stored as plain text comes back from security as hex, which decodes to bytes that are no key. A certificate or
+    # a public key is a PEM file too.
+    elif [[ $(security find-generic-password -a "$USER" -s "$APP_KEYCHAIN_SERVICE" -w | base64 -d 2>/dev/null | head -c 40 | tr -d '\0') != '-----BEGIN '*'PRIVATE KEY-----'* ]]; then
+      waiting+=("The Keychain item $APP_KEYCHAIN_SERVICE doesn't decode to a private key in a PEM file. $store_key")
     elif ! security find-generic-password -a "$USER" -s "$APP_KEYCHAIN_SERVICE" -w | base64 -d | gh secret set "$APP_SECRET" --env agent-verdict -R "$repo"; then
       failed "$APP_SECRET secret in agent-verdict"
     fi
