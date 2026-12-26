@@ -1204,6 +1204,8 @@ empty ones that setup doesn't send||(.rules[] | select(.type == "pull_request") 
 an empty one that isn't there||del(.conditions.ref_name.exclude)
 only the checks||(.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks) |= (.[1:] + [{context: "e2e", integration_id: 77}])
 no rule for the checks||.rules |= map(select(.type != "required_status_checks"))
+two approvals beside a checks rule with nothing in it|changes pull_request.required_approving_review_count from 2 to 0.|del(.rules[] | select(.type == "required_status_checks") | .parameters) | (.rules[] | select(.type == "pull_request") | .parameters.required_approving_review_count) = 2
+two approvals beside a checks rule with no list|changes pull_request.required_approving_review_count from 2 to 0.|(.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks) = null | (.rules[] | select(.type == "pull_request") | .parameters.required_approving_review_count) = 2
 only a rule of the owner's||.rules += [{type: "required_signatures", parameters: {strict: true}}]
 nothing||.
 CASES
