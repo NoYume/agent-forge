@@ -2891,9 +2891,6 @@ deny	feature	gh run ${R:+-R "$R"} delete 5
 deny	feature	for a in cancel delete; do gh run $a 5; done
 deny	feature	G=gh; $G run delete 5
 deny	feature	bash -c 'R="repos/o/r"; gh api -X DELETE "$R/actions/runs/5"'
-deny	feature	for u in $(curl -s https://api.github.com/repos/o/r/actions/artifacts | jq -r '.artifacts[].url'); do curl -X DELETE "$u"; done
-deny	feature	curl -s https://api.github.com/repos/o/r/issues/1/reactions | jq -r '.[].url' | xargs -n1 curl -X DELETE
-deny	feature	URL=$(curl -s https://api.github.com/repos/o/r/issues/comments/1 | jq -r .reactions.url); curl -X POST "$URL" -d '{"content":"+1"}'
 allow	feature	gh run list --json databaseId --jq '.[].databaseId' | xargs -n1 gh run view
 allow	feature	gh run cancel 5 && gh api -X DELETE repos/o/r/git/refs/heads/agent/fix/x
 allow	feature	R="repos/$REPO"; gh api "$R/actions/runs/$ID/jobs" --jq '.jobs[].name'
@@ -2903,3 +2900,21 @@ allow	feature	gh api -X DELETE "repos/$REPO/actions/caches/$ID"
 allow	feature	gh workflow run delete-old.yml && gh run watch
 allow	feature	curl -s "$URL" | jq .; curl -X DELETE "https://example.com/artifacts/5"
 allow	feature	gh api "repos/$REPO/actions/artifacts" --paginate --jq '.artifacts[].name'; git push origin --delete agent/fix/x
+deny	feature	gh api repos/o/r/actions/artifacts --jq '.artifacts[].url' | xargs -n1 gh api -XDELETE
+deny	feature	gh api "repos/$REPO/actions/runs?per_page=100" --paginate --jq '.workflow_runs[].url' | while read -r url; do gh api -XDELETE "$url"; done
+deny	feature	R="repos/$REPO"; gh api -XDELETE "$R/actions/runs/$ID"
+deny	feature	bash -c 'P="actions/runs/5"; gh api -XDELETE "repos/o/r/$P"'
+allow	feature	gh api "repos/$REPO/actions/runs?branch=$B" --jq .total_count; gh api -XDELETE "repos/$REPO/git/refs/heads/$B"
+# A post to an address in a variable, beside a read of reactions or runs, goes to another service.
+allow	feature	curl -sS -X POST "$SLACK_WEBHOOK" -d '{"text":"done"}'; gh api "repos/$REPO/issues/comments/$ID/reactions" --jq length; echo "$GITHUB_SHA"
+allow	feature	curl -s https://api.github.com/repos/o/r/issues/5/reactions | jq length > n.txt; curl -sS -X POST "$HOST/api/notify" -d @n.txt
+allow	feature	curl -s "https://api.github.com/repos/o/r/actions/runs?per_page=5" > r.json; curl -X DELETE "$PREVIEW_URL/items/5"
+allow	feature	for u in https://hooks.slack.com/a https://hooks.slack.com/b; do curl -sS -X POST "$u" -d @n.txt; done; curl -s https://api.github.com/repos/o/r/issues/5/reactions
+deny	feature	curl -X DELETE -H "Authorization: Bearer $T" "$GITHUB_API_URL/repos/o/r/actions/runs/$ID"
+# A path that names something else is no run, whatever its id holds.
+allow	feature	gh api "repos/$REPO/actions/runs?per_page=5" --jq '.workflow_runs[].id'; gh api -X DELETE "repos/$REPO/issues/comments/$ID"
+allow	feature	gh pr comment 5 --body "Checks: https://github.com/o/r/actions/runs/5"; gh api -X DELETE "repos/$REPO/issues/comments/$OLD"
+allow	feature	gh api repos/o/r/actions/runs --jq .total_count; for id in $(gh api repos/o/r/actions/caches --jq '.actions_caches[].id'); do gh api -X DELETE "repos/o/r/actions/caches/$id"; done
+allow	feature	gh api "repos/$OWNER/$NAME/actions/runs" --jq .total_count; gh api -X DELETE "repos/$OWNER/$NAME/releases/$ID"
+deny	feature	gh api "repos/$REPO/actions/runs" --jq '.workflow_runs[].id' | while read -r id; do gh api -X DELETE "repos/$REPO/$KIND/$id"; done
+deny	feature	gh api "repos/$OWNER/my-repo/actions/runs" --jq .total_count; gh api -X DELETE "repos/$OWNER/my-repo/actions/$KIND/$ID"
