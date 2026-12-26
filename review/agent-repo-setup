@@ -469,12 +469,17 @@ send() {
 refused() { say "GitHub refused $1: $err"; failed "$1"; }   # <what>, right after a send that failed
 # A private repo without GitHub Pro can't have rulesets. GitHub's answer then names the plan to upgrade to.
 needs_plan() { [[ $1 == *'Upgrade to GitHub '* ]]; }   # <GitHub's answer>
-# loses <what> <its record on GitHub> <what setup sends>: names the rules that go. The write replaces all of them, so one
-# that the owner put on top goes, and so does a second one of a type that setup sets once.
-loses() {
-  local gone
-  gone=$(jq -r --argjson want "$3" 'reduce $want.rules[].type as $type ([.rules[]?.type]; index($type) as $i | if $i then del(.[$i]) else . end) | join(", ")' <<<"$2")
-  [[ -z $gone ]] || say "  $1 loses the rules that agent-repo-setup doesn't set: $gone"
+# changes <what> <its record on GitHub> <what setup sends>: names the rules that go, and the required checks that go and
+# come. The write replaces all rules, so one that the owner put on top goes, and so does a second one of a type that setup
+# sets once.
+changes() {
+  jq -r --arg what "$1" --argjson want "$3" '
+    def checks: [.rules[]? | select(.type == "required_status_checks") | .parameters.required_status_checks[].context] | unique;
+    (reduce $want.rules[].type as $type ([.rules[]?.type]; index($type) as $i | if $i then del(.[$i]) else . end)) as $rules |
+    (checks - ($want | checks)) as $go | (($want | checks) - checks) as $come |
+    (select($rules != []) | "  \($what) loses the rules that agent-repo-setup doesn\u0027t set: \($rules | join(", "))"),
+    ([(select($go != []) | "stops requiring: \($go | join(", "))"), (select($come != []) | "starts requiring: \($come | join(", "))")] |
+      select(. != []) | "  \($what) \(join(". It ")).")' <<<"$2"
 }
 
 # Forks: PRs go to your fork by default, and Actions are on. In another repo only the owner turns them back on.
@@ -589,7 +594,7 @@ if (( review_read )) && [[ $visibility == public ]] && digest_read; then
       method=POST path="repos/$repo/actions/policies"
       [[ -z $policy_id ]] || method=PUT path="repos/$repo/actions/policies/$policy_id"
       if fix; then
-        loses "the Actions policy '$POLICY_NAME'" "$mine" "$policy"
+        changes "the Actions policy '$POLICY_NAME'" "$mine" "$policy"
         if (( dry )); then say "  would run: gh api -X $method $path (policy '$POLICY_NAME')"
         elif ! send -X "$method" "$path" --input - <<<"$policy"; then
           say "GitHub refused the Actions policy: $err"
@@ -841,7 +846,7 @@ if (( def_gate == 0 && dev_gate == 0 )); then
       jq -R 'split("\t") | {context: .[1], integration_id: (.[0] | tonumber)}' | jq -s .
   }
   sources='.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | "\(.context)\t\(.integration_id)"'
-  # others: the required checks that neither the review nor the gate reports. Setup renames those itself.
+  # others: the required checks that neither the review nor the gate reports.
   others='[.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] |
     select(.context | test("^(review|review verdict|risk-gate( verdict)?( \\(.*\\))?)$") | not)]'
   # as_made: true when a ruleset on GitHub has everything that $want sets. The checks are compared through `sources`. Fields
@@ -906,9 +911,7 @@ if (( def_gate == 0 && dev_gate == 0 )); then
       fi
       [[ -z $off ]] || { todo+=("ruleset '$name' $off"); ! fix || say "  ruleset '$name' $off"; }
       fix || continue   # exists; setup runs re-sync the required checks
-      loses "ruleset '$name'" "$record" "$body"
-      gone=$(jq -r --argjson want "$body" "($others | map(.context)) - (\$want | $others | map(.context)) | unique | join(\", \")" <<<"$record")
-      [[ -z $gone ]] || say "  ruleset '$name' no longer requires these checks: $gone"
+      changes "ruleset '$name'" "$record" "$body"
       method=PUT path="repos/$repo/rulesets/$id"
     fi
     if (( dry )); then say "  would run: gh api -X $method $path (ruleset '$name')"; continue; fi
