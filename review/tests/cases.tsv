@@ -1672,3 +1672,62 @@ allow	feature	gh variable remove OTHER_THING -R o/r
 allow	feature	gh secret remove OTHER_THING
 allow	feature	gh rs list
 allow	feature	gh rs view 1 -R o/r
+# gh takes flags between its words, and a flag without `=` or a joined value takes the next word as its value.
+deny	feature	gh pr -R o/r merge 5
+deny	feature	gh -R o/r pr merge 5
+deny	feature	gh pr --repo o/r merge 5 --rebase
+deny	feature	gh pr --repo=o/r merge 5
+deny	feature	gh pr -Ro/r merge 5
+deny	feature	gh pr -R "o/r" merge 5
+deny	feature	gh pr -R "$REPO" merge 5
+deny	feature	gh pr -R o/r merge 5 --auto --admin
+deny	feature	gh pr --admin=true merge 5 --auto
+deny	feature	gh pr -b "two words" -R o/r merge 5
+deny	feature	gh pr \{nl}  -R o/r \{nl}  merge 5
+deny	feature	gh -X PUT api repos/o/r/pulls/5/merge
+deny	feature	gh pr -R o/r edit 5 --add-label approved
+deny	feature	gh pr --add-label approved edit 5
+deny	feature	gh -R o/r issue new -l approved
+deny	feature	gh label -R o/r create approved
+deny	feature	gh pr -R o/r edit 5 --remove-label needs-review
+deny	feature	gh label -R o/r delete needs-review
+deny	feature	gh --hostname github.com api graphql -f query="mutation { deleteLabel(input: {id: 1}) { clientMutationId } }"
+deny	feature	gh -X DELETE api repos/o/r/issues/5/labels
+deny	feature	gh repo -R o/r rename x
+deny	feature	gh -R o/r repo edit --visibility public
+deny	feature	gh ruleset -R o/r delete 1
+deny	feature	gh rs --repo=o/r delete 1
+deny	feature	gh -X PUT api repos/o/r/rulesets/1
+deny	feature	gh variable -R o/r delete AGENT_AUTOMERGE
+deny	feature	gh variable --repo o/r remove AGENT_AUTOMERGE
+deny	feature	gh variable --body on set AGENT_AUTOMERGE
+deny	feature	gh -R o/r variable set AGENT_GATE_MODEL --body x
+deny	feature	gh -X PATCH api repos/o/r/actions/variables/AGENT_GATE_MODEL
+deny	feature	gh secret -R o/r set AGENT_APP_KEY --env agent-verdict
+deny	feature	gh secret --env agent-verdict set AGENT_APP_KEY
+deny	feature	gh secret -e agent-verdict remove AGENT_APP_KEY
+deny	feature	gh secret --env=agent-verdict delete AGENT_APP_KEY
+deny	feature	gh -e agent-verdict secret set AGENT_APP_KEY
+deny	feature	gh -X PUT api repos/o/r/environments/agent-verdict
+# Close to each of them, and fine.
+allow	feature	gh pr -R o/r view 5
+allow	feature	gh pr -R o/r merge 5 --auto --rebase
+allow	feature	gh -R o/r pr merge 5 --auto --rebase
+allow	feature	gh pr -R o/r list --search merge
+allow	feature	gh pr -R merge view 5
+allow	feature	gh pr -R o/r checks 5 && git merge-base HEAD origin/dev
+allow	feature	gh --hostname github.com api repos/o/r/pulls/5
+allow	feature	gh pr -R o/r edit 5 --add-label needs-review
+allow	feature	gh label -R o/r list | grep approved
+allow	feature	gh repo -R o/r view
+allow	feature	gh rs -R o/r view 1
+allow	feature	gh variable list -R o/r
+allow	feature	gh variable -R o/r get AGENT_AUTOMERGE
+allow	feature	gh variable -R o/r set OTHER_THING --body x
+allow	feature	gh secret list
+allow	feature	gh secret -R o/r list --env agent-verdict
+allow	feature	gh secret --env agent-verdict list
+allow	feature	gh secret -R o/r set OTHER_THING --body x
+allow	feature	gh secret set OTHER_THING; gh variable list -e prod
+allow	feature	gh run -R o/r view 5
+allow	feature	git commit -m "docs: say that gh pr -R o/r view takes a flag there"
