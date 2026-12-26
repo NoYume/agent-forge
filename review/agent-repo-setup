@@ -471,14 +471,15 @@ refused() { say "GitHub refused $1: $err"; failed "$1"; }   # <what>, right afte
 needs_plan() { [[ $1 == *'Upgrade to GitHub '* ]]; }   # <GitHub's answer>
 # changes <what> <its record on GitHub> <what setup sends>: names the rules that go, and the required checks that go and
 # come. The write replaces all rules, so one that the owner put on top goes, and so does a second one of a type that setup
-# sets once.
+# sets once. A dry run says what would change. A run calls this once GitHub has taken the write.
 changes() {
-  jq -r --arg what "$1" --argjson want "$3" '
+  jq -r --arg what "$1" --argjson want "$3" --argjson dry "$dry" '
+    def does($verb): if $dry == 1 then "would \($verb)" else "\($verb)s" end;
     def checks: [.rules[]? | select(.type == "required_status_checks") | .parameters.required_status_checks[].context] | unique;
     (reduce $want.rules[].type as $type ([.rules[]?.type]; index($type) as $i | if $i then del(.[$i]) else . end)) as $rules |
     (checks - ($want | checks)) as $go | (($want | checks) - checks) as $come |
-    (select($rules != []) | "  \($what) loses the rules that agent-repo-setup doesn\u0027t set: \($rules | join(", "))"),
-    ([(select($go != []) | "stops requiring: \($go | join(", "))"), (select($come != []) | "starts requiring: \($come | join(", "))")] |
+    (select($rules != []) | "  \($what) \(does("lose")) the rules that agent-repo-setup doesn\u0027t set: \($rules | join(", "))"),
+    ([(select($go != []) | "\(does("stop")) requiring: \($go | join(", "))"), (select($come != []) | "\(does("start")) requiring: \($come | join(", "))")] |
       select(. != []) | "  \($what) \(join(". It ")).")' <<<"$2"
 }
 
@@ -594,9 +595,11 @@ if (( review_read )) && [[ $visibility == public ]] && digest_read; then
       method=POST path="repos/$repo/actions/policies"
       [[ -z $policy_id ]] || method=PUT path="repos/$repo/actions/policies/$policy_id"
       if fix; then
-        changes "the Actions policy '$POLICY_NAME'" "$mine" "$policy"
-        if (( dry )); then say "  would run: gh api -X $method $path (policy '$POLICY_NAME')"
-        elif ! send -X "$method" "$path" --input - <<<"$policy"; then
+        if (( dry )); then
+          changes "the Actions policy '$POLICY_NAME'" "$mine" "$policy"
+          say "  would run: gh api -X $method $path (policy '$POLICY_NAME')"
+        elif send -X "$method" "$path" --input - <<<"$policy"; then changes "the Actions policy '$POLICY_NAME'" "$mine" "$policy"
+        else
           say "GitHub refused the Actions policy: $err"
           waiting+=("Allow pull_request_target for $policy_for: Settings > Actions > Policies")
         fi
@@ -896,6 +899,7 @@ if (( def_gate == 0 && dev_gate == 0 )); then
       todo+=("ruleset '$name'")
       fix || continue
       [[ $name == 'agent-pr: dev' ]] && dev_ruleset_new=1
+      record=''
       method=POST path="repos/$repo/rulesets"
     else
       want=$gate_def; [[ $name == 'agent-pr: dev' ]] && want=$gate_dev
@@ -911,11 +915,11 @@ if (( def_gate == 0 && dev_gate == 0 )); then
       fi
       [[ -z $off ]] || { todo+=("ruleset '$name' $off"); ! fix || say "  ruleset '$name' $off"; }
       fix || continue   # exists; setup runs re-sync the required checks
-      changes "ruleset '$name'" "$record" "$body"
       method=PUT path="repos/$repo/rulesets/$id"
     fi
-    if (( dry )); then say "  would run: gh api -X $method $path (ruleset '$name')"; continue; fi
-    if ! send -X "$method" "$path" --input - <<<"$body"; then
+    if (( dry )); then changes "ruleset '$name'" "$record" "$body"; say "  would run: gh api -X $method $path (ruleset '$name')"; continue; fi
+    if send -X "$method" "$path" --input - <<<"$body"; then changes "ruleset '$name'" "$record" "$body"
+    else
       say "GitHub refused ruleset '$name': $err"
       needs_plan "$err" && say "Private repos need GitHub Pro for rulesets. The local hook still blocks pushes to main and dev, but GitHub enforces no checks here."
       # GitHub takes an app as a check source only in a repo the app is installed on.
