@@ -475,6 +475,11 @@ ptest_failures() {
   has "the same job again: the earlier failures of the first try" "$(body)" "Earlier reports on this PR: 1 contradicted, 1 worth a look."
   is "the same job again: the older reports are folded" "2" "$(jq '[.[] | select(.body | split("\n")[1] == "<details>")] | length' "$c/comments.json")"
 
+  # A judge job that failed leaves a finished report, and a second try of it changes the results.
+  newcase judge-again; files 1 40 40; judge_job=failure; post 1; judge_job=success; : > "$c/log"; post 1
+  is "the judge job again, now well: it fails and the first report stays" '2 0 "done"' "$rc $(writes) $(of 1 .status)"
+  has "the judge job again, now well: it says why" "$(cat "$c/err")" "has other results than this run. A commit gets only one finished report, so nothing is posted"
+
   newcase after-failed; files 1; plan_job=failure; psha='' jshas=''; send 1; plan_job=success; post 1
   ran "a run after a failed one"
   is "a run after a failed one: a second comment and a second check" "2 2" "$(comments) $(checks)"
