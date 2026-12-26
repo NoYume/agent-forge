@@ -2003,6 +2003,7 @@ deny	feature	gh pr merge 6 --rebase; ls --auto;ls
 deny	feature	x=$(gh pr merge 5 --auto); gh pr merge 6 --rebase
 deny	feature	gh pr merge 6 --rebase --body "see --auto)"
 deny	feature	gh pr merge 5 --rebase --auto-off;ls
+# Behind the key, git reads each of these as the new value.
 deny	feature	git config core.hooksPath --get
 deny	feature	git config core.hooksPath --show-origin
 deny	feature	git config core.hooksPath --global
@@ -2011,6 +2012,7 @@ deny	feature	git config core.hooksPath /dev/null --get
 allow	feature	git config get --all core.hooksPath
 allow	feature	git config --get core.hooksPath --show-origin
 allow	feature	git config core.hooksPath 2>/dev/null
+# A value joined to its flag can end in x. The word after it is still a flag.
 deny	feature	git merge --no-ff -m"Merge the ci fix" --no-verify feature/ci
 deny	feature	git merge -m"Merge feature/ux" --no-verify feature/ux
 deny	feature	git merge -m"$MSG fix" --no-verify feature/y
@@ -2018,6 +2020,7 @@ deny	feature	git merge -F"notes/ux" --no-verify feature/y
 deny	feature	git rebase -x'make fix' --no-verify dev
 deny	feature	git pull -s"x" --no-verify
 allow	feature	git merge -m"Merge the ci fix" feature/ci
+# The command for -x can be joined to it, also behind other short flags.
 allow	feature	git rebase -ix "make test" HEAD~3
 deny	feature	git rebase -x"git commit --amend --no-edit --no-verify" dev
 deny	feature	git rebase -x'git commit --amend --no-edit --no-verify' HEAD~3
@@ -2025,6 +2028,7 @@ deny	feature	git rebase -ix"git commit --amend --no-edit --no-verify" HEAD~3
 deny	feature	git rebase -x"git push origin main" dev
 allow	feature	git rebase -x"make test" dev
 allow	feature	git rebase -ix"bun test" HEAD~3
+# For `git am`, -c and -m take no value.
 deny	feature	git am -c --no-verify x.patch
 deny	feature	git am -3 -c --no-verify < x.patch
 deny	feature	git am -3c --no-verify x.patch
@@ -2034,18 +2038,21 @@ deny	feature	git am --message-id -m --no-verify x.patch
 allow	feature	git am -3 -p2 x.patch
 allow	feature	git am -C1 -c x.patch
 deny	feature	git am -C 1 --no-verify x.patch
+# clone's -c can stand behind other short flags, and --config can be cut short.
 deny	feature	git clone -vc core.hooksPath=/dev/null u d
 deny	feature	git clone -4c core.hooksPath=/dev/null u d
 deny	feature	git clone -6ccore.hooksPath=/dev/null u d
 deny	feature	git clone --conf core.hooksPath=/dev/null u d
 deny	feature	git clone --conf=core.hooksPath=/dev/null u d
 allow	feature	git clone -vc core.autocrlf=false u d
+# The shell cuts a variable that is only partly known into words too.
 deny	feature	cd r && git add -A && FLAGS="--author=$ME --no-verify" && git commit $FLAGS -m x
 deny	feature	git add -A; D=$(date +%F); O="--date=$D --no-verify"; git commit $O -m x
 deny	feature	git fetch; if [ "$CI" = true ]; then FLAGS="$FLAGS --no-verify"; fi; git push $FLAGS origin feature/x
 deny	feature	O="$O --no-verify"; git merge $O feature/y
 allow	feature	git add -A; M="$M --no-verify"; git commit -m "$M"
 allow	feature	O="$O --no-verify-signatures"; git merge $O feature/y
+# Only a method flag changes labels, not the same word in a text or a filter.
 allow	feature	gh pr edit 5 --body "$(cat <<'EOF'{nl}The gate reads labels with `gh api`. This bug-fix deletes the old cache.{nl}EOF{nl})"
 allow	feature	gh api repos/o/r/issues/12/labels --jq '.[].name' | grep -qx patch
 allow	feature	gh api repos/o/r/labels --jq '.[].name' | grep -Fx delete
@@ -2054,10 +2061,12 @@ allow	feature	gh api repos/o/r/issues/12 --jq '.labels[].name'; git apply --inde
 allow	feature	curl -s https://prom.example.com/api/v1/labels | jq -r '.data[]' | grep -Fx delete
 deny	feature	gh api -iXput repos/o/r/issues/5/labels -f labels[]=x
 deny	feature	gh api -Xpatch repos/o/r/issues/5 -f labels[]=x
+# `mergeStateStatus` and `mergedAt` are no `merge`.
 allow	feature	title=$(gh pr view 5 --json title,mergeStateStatus -q .title); type=${title%%[(:]*}; echo "$type"
 allow	feature	for n in 5 6 7; do title=$(gh pr view "$n" --json title,mergedAt --jq .title); type=${title%%(*}; echo "$n $type"; done
 allow	feature	gh pr list --state merged --limit 30 --json title --jq '.[].title' | while read -r t; do echo ${t%%[(:]*}; done | sort | uniq -c
 allow	feature	s=$(gh pr view 5 --json mergeStateStatus); echo "${s//'"'/}"
+# `<n>` in a text stands for a number. In a command it is a redirection.
 allow	feature	PY=.venv/bin/python; cat > docs/x.md <<'EOF'{nl}Queue it with `gh pr merge <n> --auto --rebase`.{nl}EOF{nl}$PY scripts/check_docs.py docs/x.md
 allow	feature	eval "$(fnm env)"; cat > docs/x.md <<'EOF'{nl}Queue it with gh pr merge <n> --auto --rebase.{nl}EOF{nl}bun run lint
 allow	feature	cat > docs/x.md <<'EOF'{nl}Queue it with `gh pr merge <n> --auto --rebase`.{nl}EOF{nl}bash -c 'bun run lint docs/x.md'
@@ -2065,13 +2074,17 @@ allow	feature	cat > "$D/body.md" <<'EOF'{nl}Queue it with `gh pr merge <n> --aut
 deny	feature	bash <<'EOF'{nl}gh pr merge <n> --rebase{nl}EOF
 deny	feature	gh pr merge <n> --auto --rebase
 deny	feature	bash -c 'gh pr merge <n> --auto --rebase'
+# Asking for help merges nothing.
 allow	feature	gh pr merge -h | grep -- --auto
 allow	feature	gh pr merge 5 --auto --rebase; gh pr merge -h
+# `$X` may be a shell.
 deny	feature	cat > n.md <<'EOF'{nl}it's a note{nl}git merge --no-verify x{nl}EOF{nl}$X c.txt
 deny	feature	cat > n.md <<'EOF'{nl}it's a note{nl}git config core.hooksPath /dev/null{nl}EOF{nl}$X c.txt
+# git takes a long flag cut short.
 deny	feature	git merge --no-veri feature/y
 deny	feature	git clone --config core.hooksPath=/x u d
 deny	feature	git config core.hooksPath get
+# Each merge needs its own --auto, however the second one is written.
 deny	feature	gh pr merge 5 --auto --rebase; /opt/homebrew/bin/gh pr merge 6 --rebase
 deny	feature	gh pr merge 5 --auto --rebase; gh pr --repo=o/r merge 6 --rebase
 deny	feature	gh pr merge 5 --auto --rebase; gh pr -Ro/r merge 6 --rebase
@@ -2079,6 +2092,7 @@ deny	feature	gh secret set K --body 'a&b' -e prod
 allow	feature	gh pr merge 5 --auto --rebase; gh pr merge 6 --help
 allow	feature	gh pr merge 5 --auto --rebase; gh pr merge 6 --auto=true
 deny	feature	gh pr merge 5 --rebase --body "use no --auto here"
+# `merge` as the last word of a command, or in quotes.
 deny	feature	gh pr merge<x
 deny	feature	x="$(gh pr merge)"
 deny	feature	echo `gh pr merge`
@@ -2086,6 +2100,7 @@ deny	feature	echo "a{nl}b"; gh pr merge; echo "c"
 deny	feature	gh pr $'merge' 5
 deny	feature	bash -c "gh pr merge"
 deny	feature	gh pr --json "a{nl}b" merge
+# A hooks setting written out in a variable that is only partly known.
 deny	feature	git fetch; FLAGS="$FLAGS -c core.hooksPath=/dev/null"; git $FLAGS commit -m x
 deny	feature	O="$O -c core.hookspath=/x"; git $O merge feature/y
 allow	feature	git add -A; M="$M -c core.hooksPath=/x"; git commit -m "$M"
@@ -2093,6 +2108,10 @@ allow	feature	O="$O -c user.name=x"; git $O commit -m x
 deny	feature	git add -A; D=$(mktemp -d); G="-c core.hooksPath=$D"; git $G commit -m x
 deny	feature	git fetch; O="-c core.hooksPath=/dev/null --depth $N"; git clone $O u d
 allow	feature	git add -A; M="-c core.hooksPath=$D"; git commit -m "$M"
+# The long form of -x, -c with its value joined, and a read with two flags.
+deny	feature	git rebase --exec "git commit --amend --no-verify" dev
+deny	feature	git clone -ccore.hooksPath=/x u d
+allow	feature	git config get --all --regexp core.hooksPath
 # These mutations take ids too, so the command can't be checked for which label it removes.
 deny	feature	gh api graphql -f query='mutation{removeLabelsFromLabelable(input:{labelableId:"PR_1",labelIds:["LA_1"]}){clientMutationId}}'
 deny	feature	gh api graphql -f query='mutation{clearLabelsFromLabelable(input:{labelableId:"PR_1"}){clientMutationId}}'
