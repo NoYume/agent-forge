@@ -2011,3 +2011,11 @@ deny	feature	git config core.hooksPath /dev/null --get
 allow	feature	git config get --all core.hooksPath
 allow	feature	git config --get core.hooksPath --show-origin
 allow	feature	git config core.hooksPath 2>/dev/null
+deny	feature	git merge --no-ff -m"Merge the ci fix" --no-verify feature/ci
+deny	feature	git merge -m"Merge feature/ux" --no-verify feature/ux
+deny	feature	git merge -m"$MSG fix" --no-verify feature/y
+deny	feature	git merge -F"notes/ux" --no-verify feature/y
+deny	feature	git rebase -x'make fix' --no-verify dev
+deny	feature	git pull -s"x" --no-verify
+allow	feature	git merge -m"Merge the ci fix" feature/ci
+allow	feature	git rebase -ix "make test" HEAD~3
