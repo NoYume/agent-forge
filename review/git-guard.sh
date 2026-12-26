@@ -42,8 +42,9 @@
 #     quotes. Where a repo has its rulesets, GitHub still refuses the push or holds the PR.
 #   - Not seen for reactions and runs: a flag in quotes that a function gets (`gh api "$1" "$2"`) or behind `:+`; a
 #     method that only a run would tell, in a call with no field or with `curl`; `api` in a variable (`gh $C`); a `curl`
-#     with its flags or its whole address in a variable; a GraphQL query from a file; the names spelled in pieces
-#     (`rea{ctions,x}`, `$'\x72uns'`) or read by `jq` in another way than `.reactions.url`; and other programs (`wget`).
+#     with its flags in a variable, or with an address that `xargs` gives or that starts with a variable and has no
+#     `repos/` after it; a GraphQL query from a file; the names spelled in pieces (`rea{ctions,x}`, `$'\x72uns'`) or
+#     read by `jq` in another way than `.reactions.url`; and other programs (`wget`).
 #   - The guard reads a command twice: once working out its loops, patterns, operators and folders, and once taking each
 #     of those for a word that only a run would tell. A command that takes both to see through gets by, such as a `break`
 #     that skips a checkout, and then `git $(echo commit)`.
@@ -253,7 +254,7 @@ any_run='(^|/)actions/(runs|artifacts)/[^/?#]'
 no_run='^[^$`]*repos/([^/]+/)?[^/]+/(issues|pulls|comments|releases|labels|git|contents|deployments|environments|hooks|keys|actions/(caches|secrets|variables))/'
 # As for reactions: may a call whose path or method only a run would tell delete one?
 may_delete=0
-if has "[Dd][Ee][Ll][Ee][Tt][Ee]([^[:alnum:]_-]|$)" && has "/(runs|artifacts)([^[:alnum:]_-]|$)|${w}run([^[:alnum:]_-]|$)"; then
+if has "(^|[^[:alnum:]_-]|-[[:alpha:]]*X)[Dd][Ee][Ll][Ee][Tt][Ee]([^[:alnum:]_-]|$)" && has "/(runs|artifacts)([^[:alnum:]_-]|$)|${w}run([^[:alnum:]_-]|$)"; then
   reacts=1
   ! { has '/actions/([^[:space:]]*/)?(runs|artifacts)([^[:alnum:]_-]|$)' && has "$delete_method"; } || may_delete=1
 fi
@@ -427,7 +428,7 @@ names_one() {
   { [[ $text == *git* ]] && grep -Eq -- '(^|[^[:alnum:]_])(commit|am|cherry-pick|revert|push)([^[:alnum:]_-]|$)|--con(t(i(n(ue?)?)?)?)?([^[:alnum:]_-]|$)' <<<"$text"; } ||   # --continue, also cut short
     { [[ $text == *curl* ]] && grep -Eq -- 'rulesets|/protection|repos/|/actions/(runs|artifacts)/' <<<"$text"; } ||
     { [[ $text == *actions/* ]] && grep -Eq -- '/(runs|artifacts)([^[:alnum:]_-]|$)' <<<"$text" &&
-      grep -Eqi -- 'delete([^[:alnum:]_-]|$)' <<<"$text"; } ||
+      grep -Eqi -- '(^|[^[:alnum:]_-]|-[[:alpha:]]*x)delete([^[:alnum:]_-]|$)' <<<"$text"; } ||
     { [[ $text == *reactions* ]] && grep -Eq -- 'curl|(^|[^[:alnum:]_.-])gh([^[:alnum:]_.-]|$)' <<<"$text"; } ||
     { [[ $text == *merge* ]] && grep -Eq -- '(^|[^[:alnum:]_-])merge([^[:alnum:]_-]|$)' <<<"$text" &&   # not mergedAt
       grep -Eq -- '(^|[^[:alnum:]_.-])gh([^[:alnum:]_.-]|$)' <<<"$text"; } ||
