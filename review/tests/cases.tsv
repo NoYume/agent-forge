@@ -2384,3 +2384,22 @@ allow	feature	G="git --no-pager"; $G log main
 allow	feature	G="git -C $(dirname a b)"; $G show main:x
 allow	feature	N="$(git log -1 --format=%s)"; echo $N
 allow	feature	G="git -C $(dirname a b)"; $G branch --list main
+deny	feature	git -c $(test -f f && echo core.hooksPath=/x) commit -m x
+deny	feature	git config $(test -f f && echo core.hooksPath /x)
+deny	feature	git $(test -f f && printf -- '-c %s' core.hooksPath=/x) commit -m x
+deny	feature	git config $(echo core.hooksPath /x)
+deny	feature	git -c `test -f f && echo core.hooksPath=/x` commit -m x
+deny	feature	git -c "$(echo core.hooksPath=/x)" commit -m x
+deny	feature	git -c $(echo "core.hooksPath=/x") push origin feature/x
+deny	feature	git config $(test -f f && \{nl}  echo core.hooksPath /x)
+deny	feature	git -c $([ -n "$CI" ] && echo Core.hooksPath=/x) commit -m x
+deny	feature	H=$(test -f f && echo core.hooksPath=/x); git -c $H commit -m x
+allow	feature	echo $(git config core.hooksPath)
+allow	feature	h=$(git config core.hooksPath); echo "$h"
+allow	feature	git commit -m x $(git config --get core.hooksPath)
+allow	feature	git commit -m "doc: core.hooksPath" $(git diff --name-only)
+allow	feature	git log $(git config core.hooksPath) --oneline
+allow	feature	test -d $(git config core.hooksPath || echo .git/hooks) && echo y
+allow	feature	git add $(git grep -l core.hooksPath docs)
+allow	feature	git diff $(git log -1 --format=%h --grep core.hooksPath)
+allow	feature	git config user.name "$(git config core.hooksPath)"

@@ -857,6 +857,15 @@ cut_blanks() {
           else if (depth && (x == ")" || x == "}")) depth--
         }
         if (depth || ticks) continue
+        # A setting of the hooks written out inside may be what the substitution gives, so it stands in front as a word.
+        if (first < i) {
+          keys = ""; dash = ""
+          for (k = first; k <= i; k++) {
+            x = piece[k]; sub(/^["\047(`]+/, "", x); sub(/[)`"\047;]+$/, "", x)
+            if (x ~ /^[Cc]ore\.[Hh]ooks[Pp]ath/) keys = keys x "\n"; else if (x == "-c") dash = "-c\n"
+          }
+          if (keys != "") printf "%s%s", dash, keys
+        }
         for (; first < i; first++) if (piece[first] != "") printf "%s ", piece[first]
         if (piece[i] != "") print piece[i]
         first = i + 1
