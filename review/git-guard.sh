@@ -23,20 +23,20 @@
 #     allowed, and a push that names one of those branches is not.
 #   - Text in a command (a heredoc, a here-string, the words of an `echo`) is judged like a
 #     command, unless nothing in the command could run it.
-#   - Not seen: an alias of git or of the shell, a script that was already in a file, a Python file that the command
-#     writes and runs, a string handed to another program (`python3 -c`, `screen`, `tmux send-keys`), to a function or to
-#     an array, a command in a variable after a program that isn't known here (`mytool $A`), a word that only a run would
-#     tell (`$(cat name.txt)`, `read b`, `xargs`, `ma?n`, `${!X}`, `pu${X}sh` when nothing in the command sets X), words
-#     cut by another `IFS`, zsh's short loops (`for b (main dev) git push origin $b`), a commit in a worktree that the
-#     command itself adds on `main`, what `git bisect run` runs, what is set for one program alone
-#     (`GIT_DIR=../x git commit`, `env B=main bash -c ...`, `X=1 git ${X:-push}`), and, for the rules
-#     that aren't about commits, pushes or hooks, a word in a variable or in `$'...'` (`gh pr $M 5`), and a `--auto` that is
-#     only part of a text (`gh pr merge 5 --body "no --auto"`). On `gh` it also misses a `gh pr merge` that reads from a
-#     file outside `/dev` (`gh pr merge<x`), one that ends at the quote of a text that a shell runs
-#     (`bash -c "gh pr merge"`), at another operator inside a quoted substitution (`x="$(gh pr merge)"`), in backticks, or
-#     behind the end of a text over several lines when another quote follows. It misses too the last word of a command
-#     behind a flag value that is a `$(...)` with brackets in it or a quoted text over two lines. Where a repo has its
-#     rulesets, GitHub still refuses the push or holds the PR.
+#   - Not seen: an alias of git or of the shell, or a subcommand from another package (`git cz`); a script that was
+#     already in a file; a file that the command writes for another program than a shell and runs (`x.py`, `x.mjs`, a
+#     `Makefile`); a script that it writes and starts behind a program the guard doesn't know (`rtk ./x.sh`); a string or
+#     a heredoc handed to another program (`python3 -c`, `python3 -`, `screen`, `tmux send-keys`); a string handed to a
+#     function or to an array; the arguments of a shell (`set -- ...; git commit "$@"`); a command in a variable after a
+#     program that isn't known here (`mytool $A`); a word that only a run would tell (`$(cat name.txt)`, `read b`,
+#     `xargs`, `ma?n`, `${!X}`, `pu${X}sh` when nothing in the command sets X); words cut by another `IFS`; zsh's short
+#     loops (`for b (main dev) git push origin $b`); a commit in a worktree that the command itself adds on `main`; what
+#     `git bisect run` runs; what is set for one program alone or exported for git (`GIT_DIR=../x git commit`,
+#     `env B=main bash -c ...`, `X=1 git ${X:-push}`, `export GIT_CONFIG_COUNT=...`).
+#   - Also not seen, for the rules that aren't about commits, pushes or hooks: a word in a variable (`gh pr $M 5`) or
+#     (except for a merge) in `$'...'`; and the last word of a `gh` command behind a flag value that is a `$(...)` with
+#     brackets in it or a quoted text over two lines. Where a repo has its rulesets, GitHub still refuses the push or
+#     holds the PR.
 #   - The guard reads a command twice: once working out its loops, patterns, operators and folders, and once taking each
 #     of those for a word that only a run would tell. A command that takes both to see through gets by, such as a `break`
 #     that skips a checkout, and then `git $(echo commit)`.
