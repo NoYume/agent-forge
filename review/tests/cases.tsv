@@ -2086,3 +2086,7 @@ deny	feature	echo "a{nl}b"; gh pr merge; echo "c"
 deny	feature	gh pr $'merge' 5
 deny	feature	bash -c "gh pr merge"
 deny	feature	gh pr --json "a{nl}b" merge
+deny	feature	git fetch; FLAGS="$FLAGS -c core.hooksPath=/dev/null"; git $FLAGS commit -m x
+deny	feature	O="$O -c core.hookspath=/x"; git $O merge feature/y
+allow	feature	git add -A; M="$M -c core.hooksPath=/x"; git commit -m "$M"
+allow	feature	O="$O -c user.name=x"; git $O commit -m x
