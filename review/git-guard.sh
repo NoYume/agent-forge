@@ -820,9 +820,10 @@ cut_braces() { # the innermost braces first
 # A hook flag written out in the word may be what it gives (`$([ -n "$CI" ] && echo --no-...)`), so git gets it as a
 # word of its own too, behind the others (`-c core.hooksPath`: cut_braces, above).
 cut_blanks() {
-  local each
+  local each words
   (( (cuts += ${#1} + 500) <= 200000 )) || give_up
-  while IFS= read -r each; do given+=("$each"); done < <(printf '%s' "${1//$'\036'/ }" | LC_ALL=C awk '
+  # Not `< <( )`: bash 3.2 holds each one open until the function that runs the loop returns, and a Mac has 256.
+  words=$(printf '%s' "${1//$'\036'/ }" | LC_ALL=C awk '
     BEGIN { RS = "\001" }
     {
       n = split($0, piece, /[ \t\n]+/); first = 1; depth = ticks = 0; quote = ""; flags = ""
@@ -849,7 +850,8 @@ cut_blanks() {
       }
       for (; first <= n; first++) if (piece[first] != "") print piece[first]
       printf "%s", flags
-    }')
+    }') || give_up
+  [[ -z $words ]] || while IFS= read -r each; do given+=("$each"); done <<<"$words"
   (( ${#given[@]} < 5000 )) || give_up
 }
 # start_loop <words after `for`, as read_commands prints them>: puts the words of a loop in values, and the loop itself on
