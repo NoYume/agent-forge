@@ -2065,3 +2065,5 @@ allow	feature	cat > "$D/body.md" <<'EOF'{nl}Queue it with `gh pr merge <n> --aut
 deny	feature	bash <<'EOF'{nl}gh pr merge <n> --rebase{nl}EOF
 deny	feature	gh pr merge <n> --auto --rebase
 deny	feature	bash -c 'gh pr merge <n> --auto --rebase'
+allow	feature	gh pr merge -h | grep -- --auto
+allow	feature	gh pr merge 5 --auto --rebase; gh pr merge -h
