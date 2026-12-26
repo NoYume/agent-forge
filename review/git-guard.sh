@@ -520,8 +520,9 @@ read_commands() {
   }
   # Whether a piece of a substitution ends in `-n`, alone or in a group, behind an echo or a printf of its own.
   function says_n(piece,   part, m) {
-    m = split(piece, part, /[;|&]/); piece = part[m]
-    return piece ~ /(echo|printf)[ \t\n]/ && piece ~ /[ \t\n]["\047]?-[aeiopqsvz]*n[aeiopqsvz]*["\047]?[ \t\n]*$/
+    for (m = split(piece, part, /[;|&}]/); m > 0; m--)
+      if (part[m] ~ /(echo|printf)[ \t\n]/ && part[m] ~ /[ \t\n]["\047]?-[aeiopqsvz]*n[aeiopqsvz]*["\047]?[ \t\n]*$/) return 1
+    return 0
   }
   # What a long substitution prints of a flag that skips hooks or of the hooks key, as a command that stands for it. The
   # pieces end at each `)` and backtick: a pattern from each echo to the flag takes minutes on a long text.
@@ -914,8 +915,10 @@ cut_blanks() {
       # `-n` skips the hooks of a commit, so it counts where echo or printf has nothing to print behind it.
       t = $0; gsub(/;;|;[ \t\n]*fi/, ")", t); m = split(t, seg, /[)`]/)
       for (i = 1; i < m; i++) {
-        k = split(seg[i], part, /[;|&]/); x = part[k]
-        if (x ~ /(echo|printf)[ \t\n]/ && x ~ /[ \t\n]["\047]?-[aeiopqsvz]*n[aeiopqsvz]*["\047]?[ \t\n]*$/) { flags = flags "-n\n"; break }
+        for (k = split(seg[i], part, /[;|&}]/); k > 0; k--) {
+          x = part[k]
+          if (x ~ /(echo|printf)[ \t\n]/ && x ~ /[ \t\n]["\047]?-[aeiopqsvz]*n[aeiopqsvz]*["\047]?[ \t\n]*$/) { flags = flags "-n\n"; break }
+        }
       }
       printf "%s", flags
     }') || give_up
@@ -1310,7 +1313,7 @@ is_branch() { git -C "$spot" show-ref --verify --quiet "refs/heads/$1" 2>/dev/nu
 off_limits() { [[ $branch =~ ^($protected)$ ]] && { [[ $tree == clone* ]] || git -C "$spot" rev-parse -q --verify HEAD >/dev/null 2>&1; }; }
 
 # `-n` alone or in a group, as the word that echo or printf ends with: a flag that skips the hooks of commit and am.
-prints_n='^(\$\(|`).*(echo|printf)[^)`;|&]*[[:space:]]["'"'"']?-[aeiopqsvz]*n[aeiopqsvz]*["'"'"']?[[:space:]]*([)`]|;;|;[[:space:]]*fi)'
+prints_n='^(\$\(|`).*(echo|printf)[^)`;|&]*[[:space:]]["'"'"']?-[aeiopqsvz]*n[aeiopqsvz]*["'"'"']?[[:space:]]*[)`;|&}]'
 # A word in quotes that is a substitution which prints a flag that skips hooks: git gets it as an option where it reads one.
 prints_flag='^(\$\(|`).*(echo|printf)[^)`]*[[:space:]"'"'"']--no-ve?r?i?f?y?([^[:alnum:]-]|$)'
 judge_commit() { # judge_commit <subcommand> <words>

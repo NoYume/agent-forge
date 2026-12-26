@@ -2565,3 +2565,12 @@ allow	feature	git commit -m "$([ -f /srv/long-folder-name/long-folder-name/long-
 allow	feature	git commit -m x -- "$(F=--no-verify; [ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] && echo $F)"
 allow	feature	git config --get $([ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] && echo core.hooksPath)
 allow	feature	gh pr merge 5 --auto --rebase $([ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] && echo -d)
+# `-n` in a command of a substitution that another command follows.
+deny	feature	git commit $([ "$CI" ] && printf %s -n || true) -m x
+deny	feature	git commit $([ "$CI" ] && { printf %s -n; }) -m x
+deny	feature	git commit $(if [ "$CI" ]; then printf %s -n; else echo -q; fi) -m x
+deny	feature	git commit "$([ "$CI" ] && printf %s -n || true)" -m x
+deny	feature	git commit $([ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] && echo -an || true) -m x
+allow	feature	git commit $([ "$CI" ] && echo --amend || true) -m x
+allow	feature	git commit -m x $(git ls-files | head -n 5 || true)
+allow	feature	git merge $([ "$CI" ] && printf %s -n || true) other
