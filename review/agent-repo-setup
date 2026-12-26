@@ -692,9 +692,11 @@ if (( def_gate == 1 )); then
     waiting+=("Merge the setup PR into $def: $open_pr, then run agent-repo-setup again.")
   elif fix; then
     say "Opening a PR into $def with the review and risk-gate workflows."
-    if (( dry )); then say "  would run: worktree from origin/$def on $SETUP_BRANCH, copy templates, commit, push, gh pr create"
+    setup_sha=${setup_sha%%[[:space:]]*}
+    if (( dry )); then
+      say "  would run: worktree from origin/$def on $SETUP_BRANCH, copy templates, commit, push, gh pr create"
+      [[ -z $setup_sha ]] || say "  The push would replace what is on $SETUP_BRANCH. Its last commit is $setup_sha."
     else
-      setup_sha=${setup_sha%%[[:space:]]*}
       wt=$tmpdir/agent-pr-setup
       fetch_branches "$def" &&
       git worktree add -q -B "$SETUP_BRANCH" "$wt" "origin/$def" &&

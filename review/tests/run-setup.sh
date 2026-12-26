@@ -895,6 +895,9 @@ for state in 'no trace' 'a branch that this clone never fetched' 'a branch that 
     *'main only') leftover one; git -C "$w" config remote.origin.fetch '+refs/heads/main:refs/remotes/origin/main' ;;
   esac
   old=$(git -C "$bare" rev-parse -q --verify "refs/heads/$sbranch" || true)
+  su --dry-run
+  if [[ -n $old ]]; then check "setup branch, $state: dry run names the commit it would replace" grep -qFx "  The push would replace what is on $sbranch. Its last commit is $old." "$c/out"
+  else check_not "setup branch, $state: dry run names no commit" grep -qF 'The push would replace' "$c/out"; fi
   su; check "setup branch, $state: the run opens a PR" grep -qF 'Merge the setup PR into main: https://github.com/NoYume/stub/pull/1' "$c/out"
   check "setup branch, $state: the branch has the gate" test "$(smode .github/workflows/risk-gate.yml)" = 100644
   check "setup branch, $state: git has nothing to complain about" test ! -s "$c/err"
