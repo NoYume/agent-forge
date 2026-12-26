@@ -95,13 +95,13 @@ A release PR from `dev` to `main` waits for Daniel too, and gets no report. Its 
 
 ### Claims come first
 
-The first call gets the PR's title and description, without `## Verification`, `## How to undo` and any text that GitHub doesn't show, such as an HTML comment, and no code. It reads GitHub's own rendering of the description, because any other reading of the Markdown finds the hidden text in slightly different places. With an empty description no model is called. It lists at most eight claims, each with the result someone should see. The second call reads the old code, the new code and the diff, and writes the probes. It refers to a claim by its number and can't change the claim or its expected result. So the expectation is fixed before any model reads the code. In one study a tester that was given the spec found 27 of 30 bugs, and 2 of 30 without it.
+The first call gets the PR's title and description, without `## Verification`, `## How to undo` and any text that GitHub doesn't show, such as an HTML comment, and no code. It reads GitHub's own rendering of the description, because any other reading of the Markdown finds the hidden text in slightly different places. With an empty description no model is called. It lists at most eight claims, each with the result someone should see, and touches each part of the change before it gives one part a third. The second call reads the old code, the new code and the diff, and writes the probes. It refers to a claim by its number and can't change the claim or its expected result. So the expectation is fixed before any model reads the code. In one study a tester that was given the spec found 27 of 30 bugs, and 2 of 30 without it.
 
 A claim has one of three kinds:
 
 - **new**: the PR says this works now and did not before.
 - **kept**: the PR says this still works as it did.
-- **edge**: a case the description implies but does not name, such as an empty file. The first call must give at least one and is asked for two to four, so every report holds an attempt to break the change. An edge case can name a kind of input and leave the exact input to the second call, which sees what the code looks for.
+- **edge**: a case the description implies but does not name, such as an empty file. The first call must give at least one and is asked for two to four, so every report holds an attempt to break the change. The call hasn't seen the code, so where the description is silent it expects only what every good version would show. An edge case can name a kind of input and leave the exact input to the second call, which sees what the code looks for.
 
 A claim that needs GitHub, macOS, a real model or hardware gets no probe. The report lists it as not checked, with the reason.
 
@@ -117,7 +117,7 @@ A probe gets a copy of one version of the repo and doesn't know which. A script 
 
 The container has no network, no key and limits on memory, processes and time. It sets what a login shell sets, such as `USER`. Its image is built from a Dockerfile in agent-forge's `main`, before any code of the PR is on the machine.
 
-When a claim is a rule about many inputs, its probe tries the author's example and three to six others, picked from the code to show the rule wrong. It holds only when every input gave the expected result. With each probe the second call lists the inputs it tries, eight at most. It also names the ordinary inputs that the claim covers and the probe leaves out, with the reason, such as one that the project's docs call a known limit. The report shows both under each claim and edge case that held. Under a failure it drops the list when the claim's text names every input on it. When the comment would be longer than GitHub allows, the lists go after the probes and outputs, and what was left out goes last. A probe that comes without the list isn't run, because "held" would then say nothing.
+When a claim is a rule about many inputs, its probe tries the author's example and three to six others, picked from the code to show the rule wrong, first from the lines that the change adds or takes out. When the second call sees that the code gets an input wrong, it tries that input under every claim that covers it. It holds only when every input gave the expected result. With each probe the second call lists the inputs it tries, eight at most. It also names the ordinary inputs that the claim covers and the probe leaves out, with the reason, such as one that the project's docs call a known limit. The report shows both under each claim and edge case that held. Under a failure it drops the list when the claim's text names every input on it. When the comment would be longer than GitHub allows, the lists go after the probes and outputs, and what was left out goes last. A probe that comes without the list isn't run, because "held" would then say nothing.
 
 A few inputs can't prove a rule. In the second run of the trial's tuning half, 10 of the 31 claims reported as confirmed were false. Nearly all of the ten were broad rules: the inputs that the probe tried did hold, and another ordinary input broke the rule. So the report no longer says "confirmed". It says "held for every input tried" and lists those inputs.
 
@@ -145,7 +145,7 @@ The files keep these names. The report shows "confirmed" as "held for every inpu
 
 Then the judge reads each probe and its output. It lowers "confirmed" or "held" to "could not check" when the probe doesn't test the claim, when it tried a rule on one input alone, when its list names an input that it doesn't run or check, when it leaves out an ordinary input on purpose and doesn't name it, when another claim's probe shows an input that breaks this claim too, when the old code failed for a reason that has nothing to do with the claim, when the probe only looks for text in a changed file, when it loads the PR's code into its own shell, or when it can end with that code's exit status.
 
-It can't lower a failure. The PR's code writes the output that the judge reads, so an output could otherwise talk it into hiding one. When it thinks the probe itself is wrong, the report shows the failure with that doubt beside it.
+It can't lower a failure. The PR's code writes the output that the judge reads, so an output could otherwise talk it into hiding one. When it thinks the probe itself is wrong, or sees that an edge case expects something else than the project does, the report shows the failure with that doubt beside it.
 
 ### The report
 
@@ -207,7 +207,7 @@ The verifier is first tried on merged PRs, on Daniel's Mac, from the branch that
 
 Half of each group is for tuning the prompts. The other half is run once, after the last change, and only its numbers count. An agent that did not build the verifier checks every result against the code and the known faults. Daniel gets the table with each wrong result and each disputed one.
 
-The trial counts the faults found, the healthy PRs with a wrong "contradicted", the reports that say something held when it didn't, the claims that could not be checked, the minutes and the cost at API prices. A fault counts as found when a probe showed it. One that shows up as "worth a look" counts too, in a column of its own. The descriptions of some PRs of the tuning half name faults of the counted half. So the agent that changes the prompts gets the reports and not the list. After the first two PRs I tell Daniel what the rest will use, and he says whether to go on.
+The trial counts the faults found, the healthy PRs with a wrong "contradicted", the reports that say something held when it didn't, the claims that could not be checked, the minutes and the cost at API prices. A fault counts as found when a probe showed it. One that shows up as "worth a look" counts too, in a column of its own. The table also says where a probe showed another real fault that is worth fixing before the merge. A failure that the judge doubted doesn't count for the third limit below, because the report tells its reader not to rely on it. The table lists those apart. The descriptions of some PRs of the tuning half name faults of the counted half. So the agent that changes the prompts gets the reports and not the list. After the first two PRs I tell Daniel what the rest will use, and he says whether to go on.
 
 I would go live when the counted half meets four limits:
 
@@ -267,12 +267,13 @@ All three PRs touch protected files and wait for his sign-off.
 - **No keys on the machine that runs the code: supported.** Anthropic's own action recommends the split.
 - **Fixing the expectation before a model sees the code: partly.** The study shows that a tester needs the spec. That the code must stay hidden in the first call is my inference.
 - **Shell scripts and gate files: an assumption.** I found nobody who verifies a repo like this one. The trial is there to find out.
-- **The trial's four limits and the 20 reports: a choice.** Daniel decided the first limit, and the rest is mine. The one large published count, Meta's, had four false alarms in five and was still found useful.
+- **The trial's four limits and the 20 reports: a choice.** Daniel decided the first limit and the third, and the other two are mine. The one large published count, Meta's, had four false alarms in five and was still found useful.
 
 ## Known costs
 
 - The claims come from the author's description. A wrong goal, well described, is reported as one that held.
 - A claim that held can be false for an input that wasn't tried. The report lists what was tried, and the reader has to judge what is missing.
+- A probe sees one commit and no other branch. So it misses a fault that starts only when the PR is merged, such as a test that compares a file with the one on `dev`.
 - Probes run on Linux. The guard and the setup scripts run on Daniel's Mac, with an older shell, so a fault that shows only there is missed.
 - The model can't react to what a probe shows. A probe with a mistake in it often ends as "could not check". One that finds the right thing and tests it wrongly can still call a working claim contradicted. The judge can put a doubt beside that, and the trial counts how often it happens.
 - A probe and the PR's code share a container. Code written to fool its probe can do it, by acting differently when it is tested or by forging the verdict. The verifier finds mistakes, and it is no defence against a PR that means harm.
@@ -288,6 +289,7 @@ All three PRs touch protected files and wait for his sign-off.
 - He marks each report with 👍 or 👎 on GitHub. One he didn't mark doesn't count.
 - The second stage is for Python and backend projects first.
 - The first limit for going live: no report says that something held when it didn't. How often an untried input breaks a claim that held is counted and has no limit.
+- The third limit: in at least half of the PRs with a fault, the report shows a real fault that is worth fixing before the merge, the known one or another.
 - The plan's proposals, among them three PRs and the guard's rule on reactions. The protected record was added to them later, so it is under the next heading.
 
 ## My calls, for Daniel to check
@@ -295,7 +297,7 @@ All three PRs touch protected files and wait for his sign-off.
 - The record in `evals/verifier/` is a protected path, so a PR that changes it waits for him.
 - The verifier starts in agent-forge, although the second stage will pay off elsewhere, because this is where PRs are being written.
 - Python support waits until he picks the repo, because nothing in agent-forge could test it.
-- The trial on merged PRs, on his Mac, and the other three limits for going live after it.
+- The trial on merged PRs, on his Mac, and the other two limits for going live after it.
 - A PR that changes only Markdown gets no report, even when it waits for him and the file is a prompt or a rules file. A run without a model can't show how a model reads it.
 - The judge can doubt a failure but not hide it.
 - All three calls use Claude Sonnet 5.6 and the same pinned CLI as the review.

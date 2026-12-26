@@ -66,13 +66,13 @@ Two PRs of the tuning half, #65 and #75, name faults of the counted half in thei
 
 ## When it goes live
 
-The report says that a claim held for every input tried, was contradicted or was not checked. Beside a claim that held it lists the inputs. It also tries edge cases that the PR implies but doesn't name, and calls one that fails "worth a look". A last model call, the judge, can doubt a failure. Agents that did not build the verifier check every result against the code and the faults above.
+The report says that a claim held for every input tried, was contradicted or was not checked. Beside a claim that held it lists the inputs. It also tries edge cases that the PR implies but doesn't name, and calls one that fails "worth a look". A last model call, the judge, can doubt a failure. Agents that did not build the verifier check every result against the code and the faults above. In the counted half two of them check each PR without seeing each other's report, and a third settles each result where they differ.
 
 The verifier goes live when the counted half meets four limits:
 
 - No report says that something held when it didn't. The report is wrong when a listed input wasn't tried, or didn't give the expected result.
 - At most one report in five holds a wrong "contradicted" that the judge didn't doubt.
-- In at least half of the PRs with a fault, the report shows a real fault that is worth fixing before the merge, the known one or another. It counts when a probe showed it, as "contradicted" or as "worth a look". Each has a column of its own.
+- In at least half of the PRs with a fault, the report shows a real fault that is worth fixing before the merge, the known one or another. It counts when a probe showed it, as "contradicted" or as "worth a look". Each has a column of its own. A failure that the judge doubted doesn't count, because the report tells its reader not to rely on it.
 - At most half of the claims could not be checked.
 
 The last two limits keep out a verifier that is never wrong because it checks nothing. If the counted half misses a limit, the verifier doesn't go live, and the owner decides whether another try is worth it.
