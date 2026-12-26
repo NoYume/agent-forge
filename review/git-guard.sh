@@ -185,10 +185,15 @@ fi
 if has "${gh}repo${gap}(edit|delete|rename|archive)|${gh}(ruleset|rs)${gap}(create|edit|delete)"; then
   deny "Repo settings and rulesets are the user's. Give the user the command instead."
 fi
+# A list behind a repo that one variable or substitution names (`repos/$REPO/issues`) gets a part in front, so that it
+# is not taken for a name.
+lists='issues|pulls|releases|labels|comments|hooks|keys|dispatches|merges|forks|milestones|deployments|actions|git|contents'
+flat=$typed
+[[ $typed != *repos/* || $typed != *\$* ]] || flat=$(LC_ALL=C sed -E "s#(repos/[\"']?(\\\$\([^()]*\)|\\\$\{?[A-Za-z_][A-Za-z0-9_]*\}?)[\"']?)/($lists)([[:space:]\"';&|)>]|\$)#\1/_/\3\4#g" <<<"$typed")
 # Without the slash, an operator behind the name is taken for part of it. `<` is left to a <placeholder>.
 repo_url='repos/[^/[:space:]]+/[^/[:space:]]+(/?([[:space:]\"'"'"']|$)|/[;&|)>])'
 settings="Repo settings, rulesets and branch protection are the user's. Give the user the command instead."
-if has "${gh}api" && has "$write_method" && has "rulesets|/protection|$repo_url"; then deny "$settings"; fi   # curl: judge_curl, below
+if has "${gh}api" && has "$write_method" && grep -Eq -- "rulesets|/protection|$repo_url" <<<"$flat"; then deny "$settings"; fi   # curl: judge_curl, below
 # The owner, the name or both can come from a variable or a substitution (`repos/$REPO`, `repos/"$(cat repo)"`). A script
 # that reads such a path often writes elsewhere, so here the flag that writes has to stand in the same command of gh,
 # before the path or behind it. Only a host and slashes may stand in front of `repos/`: `-F
@@ -204,10 +209,7 @@ var_end="([[:space:];&|)>]|[\"']([^/]|$)|$)"   # behind a quote, a slash goes on
 # One more copy is searched, with continued lines joined, each $(...) and backticks made one word, and no quotes around a
 # path: the bare copy has no quoted text with a blank, so a path such as "repos/$(cat repo)" is gone from it, and in the
 # others a quoted `gh` starts a match that its closing quote ends. It holds the text twice, the first time with a $(...)
-# around another one left as it is. A list behind the repo gets a part in front, so that it is not taken for a name.
-lists='issues|pulls|releases|labels|comments|hooks|keys|dispatches|merges|forks|milestones|deployments|actions|git|contents'
-flat=$typed
-[[ $typed != *repos/* || $typed != *'$('* ]] || flat=$(LC_ALL=C sed -E "s#(repos/\\\$\([^()]*\))/($lists)([[:space:]\"';&|)>]|\$)#\1/_/\2\3#g" <<<"$typed")
+# around another one left as it is.
 [[ $typed != *repos/* ]] || flat+=$'\n'$(joined "$cmd" | LC_ALL=C sed -E 's/`[^`]*`/$_/g; s/\$\([^()]*\)/$_/g; p; s/\$\([^()]*\)/$_/g' | words |
   LC_ALL=C sed -E "/repos\//{ s/\"([^\"[:space:]]*)\"/\1/g; s#(repos/[^/[:space:]]+)/($lists)([[:space:];&|)>]|\$)#\1/_/\2\3#g; }")
 found=$(grep -Eo -- "${w}gh$words" <<<"$flat" | grep -E '[[:space:]]api([[:space:]]|$)' | grep -E -- "[[:space:]]$var_path$var_end" | grep -E -- "$writes")
@@ -1506,6 +1508,7 @@ judge_api() {
 judge_curl() { # judge_curl <words>: the methods and paths of GitHub's settings, reactions and runs; curl reaches other services too
   local method='' body=0 path=0 marks=0 runs=0 short github='(github[^/]*|\$[^/]*|/api/v3)/'
   local repo_path="$github"'((repos|repositories|orgs)/.*/(rulesets|branches/.*/protection)|repos/(\$[^/?]+|[^/]+/[^/?]+)/?(\?|$))'
+  local below="$github"'repos/\$[^/?]+/('"$lists"')/?(\?|$)'   # a list behind a repo that one word names, as in $flat
   while (( $# )); do
     case $1 in
       --request) method=${2:-}; shift ;;
@@ -1523,7 +1526,9 @@ judge_curl() { # judge_curl <words>: the methods and paths of GitHub's settings,
         # Also with each substitution made one word: a path in it, as in `$(basename "$PWD")`, is no part of this one.
         short=$1
         while [[ $short == *repos/* ]] && (( ${#short} <= 500 )) && [[ $short =~ \$\([^()]*\)|\`[^\`]*\` ]]; do short=${short/"${BASH_REMATCH[0]}"/\$_}; done
-        known "$1"; [[ ! $filled =~ $repo_path && ! $short =~ $repo_path ]] || path=1
+        [[ $short != "$1" ]] || short=''   # nothing was replaced, and its variables aren't filled
+        known "$1"
+        for short in "$filled" ${short:+"$short"}; do [[ ! $short =~ $repo_path || $short =~ $below ]] || path=1; done
         [[ $filled =~ $github(repos|repositories|orgs|teams)/ ]] && is_reactions "$filled" && marks=1
         [[ $filled =~ $github$runs_path ]] && runs=1 ;;
     esac

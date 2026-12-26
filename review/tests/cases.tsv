@@ -2921,3 +2921,22 @@ deny	feature	gh api "repos/$OWNER/my-repo/actions/runs" --jq .total_count; gh ap
 # Another program's --delete is no delete of a run, so the lines beside it needn't all be read.
 allow	feature	type=${title%%(*}; gh api "repos/$REPO/actions/runs?per_page=1"; git branch --delete tmp
 deny	feature	R="repos/$REPO"; gh api -iXDELETE "$R/actions/runs/$ID"
+# A list behind a repo that one variable names is no part of the name, for gh and for curl.
+allow	feature	R=o/r; curl -d @issue.json https://api.github.com/repos/$R/issues
+allow	feature	curl -d @issue.json "https://api.github.com/repos/$REPO/issues"
+allow	feature	curl -X POST https://api.github.com/repos/${R}/releases -d @r.json
+allow	feature	curl -d @issue.json "https://api.github.com/repos/$(cat repo)/issues"
+allow	feature	R=o/r; gh api "repos/$REPO/issues" -f title=x
+allow	feature	gh api "repos/$REPO/issues" -f title=x
+allow	feature	gh api "repos/${REPO}/pulls" -f title=x -f head=a -f base=dev
+allow	feature	gh api -X POST repos/"$REPO"/labels -f name=bug -f color=f00
+allow	feature	R=o/r; gh api -X POST "repos/$R/dispatches" -f event_type=x
+deny	feature	curl -X PATCH "https://api.github.com/repos/$OWNER/$NAME" -d x=1
+deny	feature	curl -X DELETE https://api.github.com/repos/$REPO
+deny	feature	R=o/r; curl -d @r.json https://api.github.com/repos/$R/rulesets
+deny	feature	curl -X PATCH "https://api.github.com/repos/$(cat repo)" -d x=1
+deny	feature	gh api -X PATCH "repos/$OWNER/$NAME" -F allow_auto_merge=true
+deny	feature	gh api -X DELETE "repos/$OWNER/$NAME"
+deny	feature	gh api -X POST "repos/$REPO/rulesets" --input r.json
+deny	feature	gh api -X PUT "repos/$REPO/branches/main/protection" --input p.json
+deny	feature	gh api -X POST "repos/$REPO/topics" -f names=a
