@@ -3031,3 +3031,12 @@ deny	feature	git ${X:+clone --config=core.hooksPath=/x} u d
 deny	feature	git -c $(G=--auto; k=core.hooksPath=/x; echo $k; [ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ]) commit -m x
 deny	feature	git -c $(G=--auto; [ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ]; k=core.hooksPath=/x; F=--no-verify; echo $k) commit -m x
 deny	feature	git $([ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ]; k="-c core.hooksPath=/x"; G=--auto; echo $k) commit -m x
+# A message or a command of -x that ends in `s` takes no word behind it, a group that ends in -s, -X or -C does.
+deny	feature	git merge -m"fix tests" --no-verify other
+deny	feature	git pull -m"docs" --no-verify origin feature/x
+deny	feature	git merge -qXours --no-verify other
+deny	feature	git rebase -ix'git commit --no-verify -m fixes' origin/dev
+deny	main	git rebase -ix'git push origin main && make tests' origin/dev
+deny	main	git rebase -ix'git commit --amend -m fixes' other
+allow	main	git rebase -qX ours -x "git commit --amend --no-edit" origin/main other
+allow	main	git rebase -mC 1 -x "git commit --amend --no-edit" origin/main other
