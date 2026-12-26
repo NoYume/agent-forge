@@ -54,6 +54,8 @@ trap 'die "unexpected failure near line $LINENO"' ERR
 # doesn't put a value on a command line, where anyone on the machine could read a token. The two GitHub
 # tokens pass this step, and the script takes them out of the environment right after it. The switches that
 # verify-read and verify-judge set themselves come later.
+# PIPE goes back to what it does by default: some programs start others with it ignored, GitHub's runner among
+# them, and a trap in bash can't undo that.
 # VERIFY_TRIAL_CLEAN tells the second start from the first. It holds the process id, which exec keeps.
 if [[ ${VERIFY_TRIAL_CLEAN:-} != "$$" ]]; then
   command -v perl >/dev/null || die "perl is not installed"
@@ -70,6 +72,7 @@ if [[ ${VERIFY_TRIAL_CLEAN:-} != "$$" ]]; then
       )\z/xs;
     }
     $ENV{VERIFY_TRIAL_CLEAN} = $$;
+    $SIG{PIPE} = "DEFAULT";
     exec { $ARGV[0] } @ARGV;
     die "verify-trial: cannot start again: $!\n";
   ' "$BASH" "${BASH_SOURCE[0]}" "$@"

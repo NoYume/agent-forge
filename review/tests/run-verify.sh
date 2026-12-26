@@ -2664,6 +2664,10 @@ ttest_stopped_more() {
   tcase; tprobes hang; tstopped "with QUIT at the containers" QUIT 131 '[[ $(ls "$c/up" | wc -l) -eq 4 ]]'
   is "trial: stopped with QUIT at the containers: none is left" "" "$(ls "$c/up")"
   tcase; tstopped "with PIPE at a model call" PIPE 141 'grep -qx probes "$c/claude.calls"' STUB_CLAUDE=ok,hang
+  # GitHub starts the steps of a job with PIPE ignored, and a trap in bash can't undo that.
+  trap '' PIPE
+  tcase; tstopped "with PIPE, which its starter ignores" PIPE 141 'grep -qx probes "$c/claude.calls"' STUB_CLAUDE=ok,hang
+  trap - PIPE
 }
 
 ttest_unread() {
