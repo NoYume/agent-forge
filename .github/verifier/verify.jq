@@ -319,7 +319,7 @@ def report($plan; $record):
       | map(select(.top | not))
       | [ "<!-- agent-verify \($new) \($record.plan_sha) -->",
           "**Verifier: \($counts.confirmed) of \(many($counts.claims; "claim")) held for every input tried" + ($counts | phrase(", "; claim_parts; "") + "." + phrase(" Edge cases: "; edge_parts; "."))
-            + "** " + (if $record.runs == [] then "No \(if . == [] then "probe ran" else "run was recorded" end) on commit `\($new[:7])`." else "Ran commit `\($new[:7])` against `\($old[:7])`, where its branch left `dev`." end),
+            + "** " + (if $record.runs == [] then "No \(if . == [] then "probe ran" else "run was recorded" end) on commit `\($new[:7])`." else "Ran commit `\($new[:7])` against `\($old[:7])`, the last commit that it shares with its base branch." end),
           earlier_line,
           ($list // empty),
           (if . == [] then empty else
@@ -331,7 +331,7 @@ def report($plan; $record):
                 "Left out to keep this comment under GitHub's size limit: "
                 + ([("output", "probe", "input list", "\"Not tried\" text") as $what | ([$gone[] | select(. == $what)] | length) as $n | select($n > 0) | many($n; $what)]
                    | (.[:-1] | join(", ")) + (if length > 1 then " and " else "" end) + .[-1])
-                + ". The run's record has \(if $gone | length == 1 then "it" else "them" end)." end),
+                + ". The run's artifacts have \(if $gone | length == 1 then "it" else "them" end)." end),
              "<details>\n<summary>Probes and outputs</summary>\n\n\(map(.text) | add)</details>" end),
           "React with 👍 if this matches what you see, and 👎 if it doesn't." ]
       | join("\n\n");

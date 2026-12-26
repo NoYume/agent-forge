@@ -1429,7 +1429,7 @@ report_head() {
     runs+=$(side "$id" old "$([[ $kind == new ]] && echo "41 41" || echo "40 40")"; side "$id" new "$status $status")
   done
   report_plan "${claims[@]}"; record "$runs"; report_files; report
-  is "the headline of $id claims" "**Verifier: $want** Ran commit \`9fceb02\` against \`83baae6\`, where its branch left \`dev\`." "$(sed -n 3p "$tmp/out.md")"
+  is "the headline of $id claims" "**Verifier: $want** Ran commit \`9fceb02\` against \`83baae6\`, the last commit that it shares with its base branch." "$(sed -n 3p "$tmp/out.md")"
 }
 report_head "2 of 2 claims held for every input tried." new 40 kept 40
 report_head "1 of 1 claim held for every input tried. Edge cases: 2 held." new 40 edge 40 edge 40
@@ -1657,16 +1657,16 @@ report_sized 8000 9000 8000 9000
 report_keeps "all of it fits" "P1 O1old O1new P2 O2old O2new" ""
 report_has "all of it fits: the sentence" "Every probe and its output are below."
 report_sized 8000 9000 8000 18800
-report_keeps "one output too many" "P1 O1new P2 O2old O2new" "1 output. The run's record has it."
+report_keeps "one output too many" "P1 O1new P2 O2old O2new" "1 output. The run's artifacts have it."
 report_lacks "one output too many: the sentence" "very probe"
 report_sized 8000 19990 8000 19990
-report_keeps "the outputs of a confirmed claim" "P1 P2 O2old O2new" "2 outputs. The run's record has them."
+report_keeps "the outputs of a confirmed claim" "P1 P2 O2old O2new" "2 outputs. The run's artifacts have them."
 report_sized 20000 1000 8000 19990
-report_keeps "then its probe" "P2 O2old O2new" "2 outputs and 1 probe. The run's record has them."
+report_keeps "then its probe" "P2 O2old O2new" "2 outputs and 1 probe. The run's artifacts have them."
 report_sized 1000 1000 40000 19990
-report_keeps "then an output of another claim" "P2 O2new" "3 outputs and 1 probe. The run's record has them."
+report_keeps "then an output of another claim" "P2 O2new" "3 outputs and 1 probe. The run's artifacts have them."
 report_sized 1000 1000 70000 1000
-report_keeps "then its probe too" "" "4 outputs and 2 probes. The run's record has them."
+report_keeps "then its probe too" "" "4 outputs and 2 probes. The run's artifacts have them."
 
 # A failure is cut last: a claim that was not checked and an edge case that held go before it.
 # report_last <name> <length of each probe> <outputs of the failure> <the other outputs> <the texts that are whole> [edge]
@@ -1698,7 +1698,7 @@ report_failed "$(jq -nr '[128512] | implode * 20000')"
 edit record.json '(.runs[] | select(.side == "old") | .output) = ((.runs[] | select(.side == "new" and .try == 1) | .output)[1:] + "a")'; report
 units=$(report_units)
 n=$((n + 1)); (( units <= 65000 )) || bad "characters past U+FFFF: $units units"
-report_has "characters past U+FFFF: one output is left out" "1 output. The run's record has it."
+report_has "characters past U+FFFF: one output is left out" "1 output. The run's artifacts have it."
 
 # report_eight <text> <output> <probe> [untried]: eight contradicted claims, each with a doubt and eight
 # inputs. An input is the text too, and so is an untried that isn't given, cut as verify-read cuts them.
@@ -1737,7 +1737,7 @@ words=$(jq -nr '"an input " * 34 | .[:300]')
 report_eight "$words" "$(jq -nr '"0123456 9\n" * 1999')" "$(jq -nr '"echo 789\n" * 888')"
 report_all_eight "eight failures with every text at its limit" "0 8 0 8"
 report_eight "$(jq -nr '"&" * 300')" "$(jq -nr '"\n" * 19990')" "$(jq -nr '"`" * 8000')"
-report_has "eight failures whose texts grow the most: the lists left out are counted" "limit: 8 probes and 8 input lists. The run's record has them."
+report_has "eight failures whose texts grow the most: the lists left out are counted" "limit: 8 probes and 8 input lists. The run's artifacts have them."
 report_all_eight "eight failures whose texts grow the most" "8 8 0 8"
 # The same for eight that held, with outputs.
 jq -c '.runs |= map(.status = (if .side == "old" then 41 else 40 end) | .output = "0123456789" * 20)' "$tmp/record.json" > "$tmp/edited"; mv "$tmp/edited" "$tmp/record.json"
@@ -1745,7 +1745,7 @@ judge ok $(for id in 1 2 3 4 5 6 7 8; do answer "$id" true; done)
 report_files "$tmp/judge.json"; report
 units=$(report_units)
 n=$((n + 1)); (( rc == 0 && units <= 65000 )) || bad "eight held claims whose texts grow the most: exit $rc, $units characters"
-report_has "eight held claims: all that was left out" "limit: 16 outputs, 8 probes and 4 input lists. The run's record has them."
+report_has "eight held claims: all that was left out" "limit: 16 outputs, 8 probes and 4 input lists. The run's artifacts have them."
 report_text
 is "eight held claims: each is in the list, with what was tried or a word on it" "8 8" "$(grep -c '^- \*\*Held for every input tried:\*\* ' "$tmp/out.md") $(grep -c '^  Tried (8): ' "$tmp/out.md")"
 # A short known limit stays when a list is left out.
@@ -1755,7 +1755,7 @@ is "eight failures with a short known limit: each limit" 8 "$(grep -c '^  Not tr
 # What wasn't tried goes last, when each run is on a line of its own too.
 report_eight "$(jq -nr '"&" * 300')" "$(jq -nr '[128512] | implode * 5000')" "$(jq -nr '"`" * 8000')"
 jq -c '.runs |= map(.cut = true)' "$tmp/record.json" > "$tmp/edited"; mv "$tmp/edited" "$tmp/record.json"; report
-report_has "eight failures at their longest: all that was left out" "limit: 32 outputs, 8 probes, 8 input lists and 4 \"Not tried\" texts. The run's record has them."
+report_has "eight failures at their longest: all that was left out" "limit: 32 outputs, 8 probes, 8 input lists and 4 \"Not tried\" texts. The run's artifacts have them."
 report_all_eight "eight failures at their longest" "8 8 4 8"
 # The same for eight that the judge lowered. Each reason stands in the list, and below only if it fits.
 report_eight "$(jq -nr '"&" * 300')" "$(jq -nr '"\n" * 19990')" "$(jq -nr '"`" * 8000')"
