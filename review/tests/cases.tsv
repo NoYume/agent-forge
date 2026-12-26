@@ -2067,3 +2067,22 @@ deny	feature	gh pr merge <n> --auto --rebase
 deny	feature	bash -c 'gh pr merge <n> --auto --rebase'
 allow	feature	gh pr merge -h | grep -- --auto
 allow	feature	gh pr merge 5 --auto --rebase; gh pr merge -h
+deny	feature	cat > n.md <<'EOF'{nl}it's a note{nl}git merge --no-verify x{nl}EOF{nl}$X c.txt
+deny	feature	cat > n.md <<'EOF'{nl}it's a note{nl}git config core.hooksPath /dev/null{nl}EOF{nl}$X c.txt
+deny	feature	git merge --no-veri feature/y
+deny	feature	git clone --config core.hooksPath=/x u d
+deny	feature	git config core.hooksPath get
+deny	feature	gh pr merge 5 --auto --rebase; /opt/homebrew/bin/gh pr merge 6 --rebase
+deny	feature	gh pr merge 5 --auto --rebase; gh pr --repo=o/r merge 6 --rebase
+deny	feature	gh pr merge 5 --auto --rebase; gh pr -Ro/r merge 6 --rebase
+deny	feature	gh secret set K --body 'a&b' -e prod
+allow	feature	gh pr merge 5 --auto --rebase; gh pr merge 6 --help
+allow	feature	gh pr merge 5 --auto --rebase; gh pr merge 6 --auto=true
+deny	feature	gh pr merge 5 --rebase --body "use no --auto here"
+deny	feature	gh pr merge<x
+deny	feature	x="$(gh pr merge)"
+deny	feature	echo `gh pr merge`
+deny	feature	echo "a{nl}b"; gh pr merge; echo "c"
+deny	feature	gh pr $'merge' 5
+deny	feature	bash -c "gh pr merge"
+deny	feature	gh pr --json "a{nl}b" merge
