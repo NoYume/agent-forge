@@ -2193,3 +2193,6 @@ deny	feature	git checkout --orph=main && git commit -m x
 deny	feature	git switch --force-c main origin/x && git commit -m x
 allow	main	git switch --cr feature/y && git commit -m x
 allow	main	git switch --create=feature/y && git commit -m x
+deny	feature	gh pr merge 5 --auto --rebase; cat > n.md <<'EOF'{nl}it's a note{nl}gh pr merge 6 --rebase{nl}EOF{nl}$X n.md
+allow	feature	gh pr merge 5 --auto --rebase; cat > n.md <<'EOF'{nl}it's a note{nl}gh pr merge 6 --auto --rebase{nl}EOF{nl}$X n.md
+allow	feature	cat > n.md <<'EOF'{nl}it's a note{nl}a gh user can merge by hand{nl}EOF{nl}$X n.md
