@@ -1074,6 +1074,21 @@ su --dry-run; check "a rule of the owner's: dry run says what goes" grep -Fxq "$
 su; check "a rule of the owner's: run says what goes" grep -Fxq "$loses" "$c/out"
 check "a rule of the owner's: the other ruleset loses none" test "$(grep -cF 'loses the rules' "$c/out")" -eq 1
 su; check_not "a rule of the owner's: the next run has none to name" grep -qF 'loses the rules' "$c/out"
+# A required check that the new list doesn't have goes with the write, and the run names it. A check that only gets another
+# source stays, and a gate check that setup renames isn't one that goes.
+gone="  ruleset 'agent-pr: dev' no longer requires these checks: e2e, old test"
+new_repo current; ci_wf; put_ruleset 1 'agent-pr: dev' "$dev_ok,check@,old test,e2e@77"; put_ruleset 2 'agent-pr: default branch' "$def_ok,check"
+su --check; check_not "a required check of the owner's: check changes nothing, so it names none" grep -qF 'no longer requires' "$c/out"
+su --dry-run; check "a required check of the owner's: dry run says what goes" grep -Fxq "$gone" "$c/out"
+su; check "a required check of the owner's: run says what goes" grep -Fxq "$gone" "$c/out"
+check "a required check of the owner's: the other ruleset loses none" test "$(grep -cF 'no longer requires' "$c/out")" -eq 1
+su; check_not "a required check of the owner's: the next run has none to name" grep -qF 'no longer requires' "$c/out"
+new_repo current; put_ruleset 1 'agent-pr: dev' 'review,review verdict@6294574,risk-gate,risk-gate (main),risk-gate verdict'; put_ruleset 2 'agent-pr: default branch' 'risk-gate'
+su; check "renamed gate checks: the run replaces them" test "$(contexts 'agent-pr: dev')" = 'review,risk-gate (dev),risk-gate verdict (dev)'
+check_not "renamed gate checks: none is named as gone" grep -qF 'no longer requires' "$c/out"
+new_repo current; ci_wf; put_ruleset 1 'agent-pr: dev' "$dev_ok,e2e@77"
+STUB_FAIL='contents/.github/workflows?ref=main' su; check "a CI listing that fails: the owner's check stays" grep -q 'e2e' <<<"$(contexts 'agent-pr: dev')"
+check_not "a CI listing that fails: none is named as gone" grep -qF 'no longer requires' "$c/out"
 
 # A ruleset GitHub refuses is reported with GitHub's reason. gh's own line holds only the message,
 # and the reason is in the errors of the body. A repo without the app refuses the app as a check
