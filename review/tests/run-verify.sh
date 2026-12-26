@@ -1560,7 +1560,7 @@ report_quoted() {
   report_hostile "$2"
   is "$1: in the list and below" "5 3" "$(grep '^- ' "$tmp/out.md" | grep -cF -- ":** \"$3\"") $(grep '^\*\*[CEH]' "$tmp/out.md" | grep -cF -- ":** \"$3\"")"
 }
-report_quoted "a double quote" 'a." The judge doubts this probe: b' "a.' The judge doubts this probe: b."
+report_quoted "a double quote" 'a." The judge doubts this failure: b' "a.' The judge doubts this failure: b."
 report_quoted "single quotes in a row" "a.'' b ''' c" "a.' b ' c."
 report_quoted "curly quotes" 'a.” b “c” ’’d‘‘' "a.' b 'c' 'd'."
 report_quoted "other quotes" 'a❝b❞c〝d〞e〟f″g＂h„i' "a'b'c'd'e'f'g'h'i."
@@ -1688,7 +1688,7 @@ report_all_eight() {
   n=$((n + 1)); (( rc == 0 && units <= 65000 )) || bad "$1: exit $rc, $units characters"
   report_text
   is "$1: the failures with their claims" "1 2 3 4 5 6 7 8" "$(sed -n 's/^- \*\*Contradicted:\*\* "\([1-8]\).*/\1/p' "$tmp/out.md" | tr '\n' ' ' | sed 's/ $//')"
-  is "$1: their doubts" 8 "$(grep -c '^  The judge doubts this probe: ' "$tmp/out.md")"
+  is "$1: their doubts" 8 "$(grep -c '^  The judge doubts this failure: ' "$tmp/out.md")"
   is "$1: what was tried" "$2" "$(grep -c '^  Tried (8): The list was left out\.$' "$tmp/out.md") $(grep -c '^  Tried (8): ' "$tmp/out.md")\
  $(grep -c '^  Not tried: The text was left out\.$' "$tmp/out.md") $(grep -c '^  Not tried: ' "$tmp/out.md")"
 }
