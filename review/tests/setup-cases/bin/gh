@@ -34,23 +34,27 @@
 #                      is agent-pr: default branch and requires risk-gate (main) and the app's
 #                      risk-gate verdict (main). A PUT to ruleset <id> stores its body there when the
 #                      folder exists.
-#   ruleset_refusal.json  when present, GitHub refuses every write to a ruleset with this body: gh
-#                      prints the body, which --silent drops, and its own line with the body's
-#                      message and status. GitHub ends a body without a line break and gh adds none,
-#                      so on one stream the two are one line.
+#   ruleset_refusal.json, policy_refusal.json, environment_refusal.json
+#                      when present, GitHub refuses every write to a ruleset, to an Actions policy or
+#                      to an environment with this body
 # Reading risk-gate.yml raw answers workflows/risk-gate.yml, or the template's risk-gate.yml when absent.
 # `gh api repos/<repo>` answers with a repo the script finds in order (default branch main, admin,
 # merge settings as it wants them). The repo-level secret is set and both rulesets exist. A body sent
 # with `--input -` is logged to input.log as the call, a tab and the JSON on one line. A call whose arguments contain $STUB_FAIL fails with HTTP 500. `pr create` and
 # `pr edit` copy the file given with --body-file to body.create and body.edit, because the script
 # deletes it afterwards, and `pr create` prints a PR link.
+# When GitHub answers `gh api` with an error, gh prints the body on stdout, whatever --jq asks for, and
+# --silent drops it. Then it prints a line of its own on stderr, with the body's message and status.
+# GitHub ends a body without a line break and gh adds none, so on one stream the two are one line.
 set -uo pipefail
 
 orig=$*
 printf '%s\n' "$orig" >>"$STUB_DIR/log"
-if [[ -n ${STUB_FAIL:-} && " $orig " == *"$STUB_FAIL"* ]]; then
-  echo "gh: Server Error (HTTP 500)" >&2; exit 1
-fi
+refuse() { # <the body GitHub answers with>
+  [[ $orig != 'api '* || " $orig " == *' --silent '* ]] || printf '%s' "$1"
+  echo "gh: $(jq -r '"\(.message) (HTTP \(.status))"' <<<"$1")" >&2; exit 1
+}
+if [[ -n ${STUB_FAIL:-} && " $orig " == *"$STUB_FAIL"* ]]; then refuse '{"message":"Server Error","status":"500"}'; fi
 
 jqp='' bodyfile='' silent='' head='' state='' inp='' method='' accept='' envn='' bodyv='' fname='' args=()
 while (( $# )); do
@@ -80,12 +84,9 @@ out() {
   [[ -z $silent ]] || { cat >/dev/null; return 0; }
   if [[ -n $jqp ]]; then jq -r "$jqp" | sed 's/^null$//'; else cat; fi
 }
-not_found() { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
-ruleset_refused() {
-  [[ -f $STUB_DIR/ruleset_refusal.json ]] || return 0
-  printf '%s' "$(out <"$STUB_DIR/ruleset_refusal.json")"
-  echo "gh: $(jq -r '"\(.message) (HTTP \(.status))"' "$STUB_DIR/ruleset_refusal.json")" >&2; exit 1
-}
+not_found() { refuse '{"message":"Not Found","status":"404"}'; }
+refused() { [[ ! -f $STUB_DIR/$1_refusal.json ]] || refuse "$(cat "$STUB_DIR/$1_refusal.json")"; }   # refused <ruleset|policy|environment>
+needs_pro() { refuse '{"message":"Upgrade to GitHub Pro or make this repository public to enable this feature.","status":"403"}'; }
 d=$STUB_DIR
 
 repo_json='{"default_branch": "'$(cat "$d/default_branch.txt" 2>/dev/null || echo main)'", "fork": false, "permissions": {"admin": '$([[ -e $d/not_admin ]] && echo false || echo true)'}, "visibility": "'$(cat "$d/visibility.txt" 2>/dev/null || echo private)'",
@@ -110,19 +111,19 @@ case "$1 ${2:-}" in
     done
     not_found ;;
   "api repos/"*"/rules/branches/dev")
-    if [[ -e $d/rate_limited ]]; then echo "gh: API rate limit exceeded (HTTP 403)" >&2; exit 1; fi
-    if [[ -e $d/no_dev_rule ]]; then echo "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)" >&2; exit 1; fi
+    [[ ! -e $d/rate_limited ]] || refuse '{"message":"API rate limit exceeded","status":"403"}'
+    [[ ! -e $d/no_dev_rule ]] || needs_pro
     if [[ -e $d/no_rulesets ]]; then echo '[]' | out; exit 0; fi
     echo '[{"type": "deletion"}, {"type": "non_fast_forward"}]' | out ;;
   "api repos/"*"/branches/dev") echo '{}' | out ;;
   "repo edit") ;;
   "api repos/"*"/rulesets")
-    [[ $method != POST ]] || ruleset_refused
+    [[ $method != POST ]] || refused ruleset
     if [[ -e $d/no_rulesets ]]; then echo '[]' | out; exit 0; fi
     echo '[{"id": 1, "name": "agent-pr: dev"}, {"id": 2, "name": "agent-pr: default branch"}]' | out ;;
   "api repos/"*"/rulesets/"*)
     id=${2##*/}
-    if [[ $method == PUT ]]; then ruleset_refused; [[ ! -d $d/rulesets ]] || printf '%s\n' "$input" >"$d/rulesets/$id.json"; exit 0; fi
+    if [[ $method == PUT ]]; then refused ruleset; [[ ! -d $d/rulesets ]] || printf '%s\n' "$input" >"$d/rulesets/$id.json"; exit 0; fi
     if [[ -f $d/rulesets/$id.json ]]; then out <"$d/rulesets/$id.json"; exit 0; fi
     case $id in
       1) echo '{"id": 1, "name": "agent-pr: dev", "rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "review", "integration_id": 15368}, {"context": "risk-gate (dev)", "integration_id": 15368}, {"context": "risk-gate verdict (dev)", "integration_id": 6294574}]}}]}' | out ;;
@@ -132,21 +133,21 @@ case "$1 ${2:-}" in
   "api repos/"*"/environments/"*"/deployment-branch-policies")
     e=${2%/deployment-branch-policies}; e=${e##*/}
     [[ -d $d/environments/$e ]] || not_found
-    if [[ $method == POST ]]; then printf '%s\n' "$fname" >>"$d/environments/$e/branches"; exit 0; fi
+    if [[ $method == POST ]]; then refused environment; printf '%s\n' "$fname" >>"$d/environments/$e/branches"; exit 0; fi
     { cat "$d/environments/$e/branches" 2>/dev/null || true; } | jq -R '{name: ., type: "branch"}' |
       jq -s '{total_count: length, branch_policies: .}' | out ;;
   "api repos/"*"/environments/"*)
     e=${2##*/}
-    if [[ $method == PUT ]]; then mkdir -p "$d/environments/$e"; rm -f "$d/environments/$e/all_branches"; exit 0; fi
+    if [[ $method == PUT ]]; then refused environment; mkdir -p "$d/environments/$e"; rm -f "$d/environments/$e/all_branches"; exit 0; fi
     [[ -d $d/environments/$e ]] || not_found
     if [[ -e $d/environments/$e/all_branches ]]; then policy=null
     else policy='{"protected_branches": false, "custom_branch_policies": true}'; fi
     echo '{"name": "'"$e"'", "deployment_branch_policy": '"$policy"'}' | out ;;
   "api repos/"*"/actions/policies")
-    [[ $method != POST ]] || exit 0
+    if [[ $method == POST ]]; then refused policy; exit 0; fi
     { cat "$d/policies.json" 2>/dev/null || echo '{"total_count": 0, "policies": []}'; } | out ;;
   "api repos/"*"/actions/policies/"*)
-    [[ $method != PUT ]] || exit 0
+    if [[ $method == PUT ]]; then refused policy; exit 0; fi
     [[ -f $d/policy.${2##*/}.json ]] || not_found
     out <"$d/policy.${2##*/}.json" ;;
   "api repos/"*"/pulls?base=dev&state=all&per_page=1")

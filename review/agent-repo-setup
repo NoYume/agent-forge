@@ -455,7 +455,18 @@ unread() { # <what>: a lookup failed for another reason than "not there"
   if [[ $mode == check ]]; then todo+=("$1 not read")
   else waiting+=("Couldn't read $1, so setup left it alone. Run agent-repo-setup again."); fi
 }
-refused() { say "GitHub refused $1: $2"; waiting+=("$1 (see the error above)"); }   # <what> <gh's error>
+# send <gh api arguments>: a write to GitHub's API. When it fails, `err` is gh's line with GitHub's reasons behind it.
+# No call passes --silent: gh's own line holds only GitHub's message, and the reasons are in the body's errors. The body
+# is read on its own, because gh prints its line right behind it, with no line break.
+send() {
+  err=$(exec 2>&1
+    answer=$(gh api "$@") && exit
+    jq -r '.errors // [] | map(if type == "object" then .message // tojson else tostring end) | join("; ")' <<<"$answer" 2>/dev/null
+    exit 1) && return
+  err=${err//$'\n'/: }
+  return 1
+}
+refused() { say "GitHub refused $1: $err"; waiting+=("$1 (see the error above)"); }   # <what>, right after a send that failed
 sealed=' '
 for e in agent-model agent-verdict; do
   if ! limited=$(gh api "repos/$repo/environments/$e" --jq '.deployment_branch_policy | "\(.protected_branches) \(.custom_branch_policies)"' 2>&1); then
@@ -466,8 +477,8 @@ for e in agent-model agent-verdict; do
     todo+=("environment $e, limited to chosen branches")
     fix || continue
     if (( dry )); then say "  would run: gh api -X PUT repos/$repo/environments/$e (limited to chosen branches)"
-    elif ! err=$(gh api -X PUT "repos/$repo/environments/$e" --input - --silent <<<'{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}' 2>&1); then
-      refused "environment $e" "$err"; continue
+    elif ! send -X PUT "repos/$repo/environments/$e" --input - <<<'{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}'; then
+      refused "environment $e"; continue
     fi
   fi
   admitted=
@@ -479,8 +490,8 @@ for e in agent-model agent-verdict; do
     [[ $limited != 'false true' ]] || todo+=("$def admitted to environment $e")
     fix || continue
     if (( dry )); then say "  would run: gh api -X POST repos/$repo/environments/$e/deployment-branch-policies -f name=$def -f type=branch"
-    elif ! err=$(gh api -X POST "repos/$repo/environments/$e/deployment-branch-policies" -f name="$def" -f type=branch --silent 2>&1); then
-      refused "$def admitted to environment $e" "$err"; continue
+    elif ! send -X POST "repos/$repo/environments/$e/deployment-branch-policies" -f name="$def" -f type=branch; then
+      refused "$def admitted to environment $e"; continue
     fi
   fi
   others=$(grep -vxF "$def" <<<"$admitted" | grep -v '^$' | paste -sd, -)
@@ -540,7 +551,7 @@ if (( review_read )) && [[ $(gh api "repos/$repo" --jq .visibility) == public ]]
       [[ -z $policy_id ]] || method=PUT path="repos/$repo/actions/policies/$policy_id"
       if fix; then
         if (( dry )); then say "  would run: gh api -X $method $path (policy '$POLICY_NAME')"
-        elif ! err=$(gh api -X "$method" "$path" --input - --silent <<<"$policy" 2>&1); then
+        elif ! send -X "$method" "$path" --input - <<<"$policy"; then
           say "GitHub refused the Actions policy: $err"
           waiting+=("Allow pull_request_target for $policy_for: Settings > Actions > Policies")
         fi
@@ -835,15 +846,11 @@ if on_branch "$def" && on_branch dev; then
       method=PUT path="repos/$repo/rulesets/$id"
     fi
     if (( dry )); then say "  would run: gh api -X $method $path (ruleset '$name')"; continue; fi
-    # No --silent: gh's own line holds only GitHub's message, and the reasons are in the body's errors.
-    # The body goes to a file of its own, because gh prints its line right behind it, with no line break.
-    answer=$(mktemp)
-    if ! err=$(gh api -X "$method" "$path" --input - <<<"$body" 2>&1 >"$answer"); then
-      why=$(jq -r '.errors // [] | map(if type == "object" then .message // tojson else tostring end) | join("; ")' "$answer" 2>/dev/null)
-      say "GitHub refused ruleset '$name': $err${why:+: $why}"
+    if ! send -X "$method" "$path" --input - <<<"$body"; then
+      say "GitHub refused ruleset '$name': $err"
       [[ $err == *Upgrade* || $err == *403* ]] && say "Private repos need GitHub Pro for rulesets. The local hook still blocks pushes to main and dev, but GitHub enforces no checks here."
       # GitHub takes an app as a check source only in a repo the app is installed on.
-      if [[ -n $verdict_dev && $why == *'Invalid integration ids'* ]]; then
+      if [[ -n $verdict_dev && $err == *'Invalid integration ids'* ]]; then
         if (( ! app_refused )); then
           say "GitHub doesn't accept $APP_SLUG as a check source in $repo, so the app isn't installed on it."
           waiting+=("Install $APP_SLUG on $repo (https://github.com/settings/installations), then run agent-repo-setup again.")
@@ -851,7 +858,6 @@ if on_branch "$def" && on_branch dev; then
         app_refused=1
       else waiting+=("ruleset '$name' (see the error above)"); fi
     fi
-    rm -f "$answer"
   done
   for branch in "${ci_branches[@]}"; do
     names=$(ci_jobs required "$branch" | sort | joined)

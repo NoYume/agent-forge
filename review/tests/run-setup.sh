@@ -1022,9 +1022,9 @@ check "rulesets need Pro: run prints gh's line as it is" grep -qFx "GitHub refus
 check "rulesets need Pro: run says so" grep -qF 'Private repos need GitHub Pro for rulesets.' "$c/out"
 check "rulesets need Pro: the ruleset waits on the user" grep -qFx "  - ruleset 'agent-pr: dev' (see the error above)" "$c/out"
 new_repo current; verdict_wf
-STUB_FAIL='-X PUT repos/NoYume/stub/rulesets/1' su; want_rc "a refusal with no body: run" 1
-check "a refusal with no body: run prints gh's line as it is" grep -qFx "GitHub refused ruleset 'agent-pr: dev': gh: Server Error (HTTP 500)" "$c/out"
-check_not "a refusal with no body: the other ruleset is fine" grep -qF "ruleset 'agent-pr: default branch'" "$c/out"
+STUB_FAIL='-X PUT repos/NoYume/stub/rulesets/1' su; want_rc "a refusal with no reasons: run" 1
+check "a refusal with no reasons: run prints gh's line as it is" grep -qFx "GitHub refused ruleset 'agent-pr: dev': gh: Server Error (HTTP 500)" "$c/out"
+check_not "a refusal with no reasons: the other ruleset is fine" grep -qF "ruleset 'agent-pr: default branch'" "$c/out"
 
 # A public repo's Actions policy lets the gate run on pull_request_target, and the digest too once
 # the default branch's digest.yml runs on that event. A policy lists the only events its workflows
@@ -1083,6 +1083,12 @@ check_not "public, policy unread: no policy is sent" grep -qE '^api -X (PUT|POST
 STUB_FAIL='actions/policies/7' su --check; want_rc "public, policy unread: check" 1
 check "public, policy unread: check says so" grep -qF "the Actions policy '$policy_name' not read" "$c/out"
 check_not "public, policy unread: not called a missing policy" grep -qF "$gate_gap" "$c/out"
+# A refused policy is reported with GitHub's reason, as a refused ruleset is.
+new_repo current; echo public >"$c/visibility.txt"
+echo '{"message":"Validation Failed","errors":["Workflow path is invalid",{"message":"Event is unknown"}],"status":"422"}' >"$c/policy_refusal.json"
+su; want_rc "policy refused: run" 1
+check "policy refused: run prints GitHub's reasons" grep -qFx 'GitHub refused the Actions policy: gh: Validation Failed (HTTP 422): Workflow path is invalid; Event is unknown' "$c/out"
+check "policy refused: it waits on the user" grep -qFx '  - Allow pull_request_target for the risk gate: Settings > Actions > Policies' "$c/out"
 
 # A user's token can't list the app's installations. So --check looks for a check from the app on
 # the newest PR into dev, once the default branch's gate writes one.
@@ -1137,6 +1143,16 @@ STUB_FAIL='-X POST repos/NoYume/stub/environments/agent-model/deployment-branch-
 check "branch not admitted: run says so" grep -qF 'GitHub refused main admitted to environment agent-model' "$c/out"
 check_not "branch not admitted: no secret goes in" set_in agent-model
 check "branch not admitted: the other environment is finished" set_in agent-verdict
+# A refused environment is reported with GitHub's reason, whether it is the environment or the branch it admits.
+new_repo current; no_app_setup
+echo '{"message":"Validation Failed","errors":[{"message":"Too many environments"}],"status":"422"}' >"$c/environment_refusal.json"
+su; want_rc "environment refused: run" 1
+check "environment refused: run prints GitHub's reason" grep -qFx 'GitHub refused environment agent-model: gh: Validation Failed (HTTP 422): Too many environments' "$c/out"
+check "environment refused: it waits on the user" grep -qFx '  - environment agent-model (see the error above)' "$c/out"
+new_repo current; env_branches agent-model
+echo '{"message":"Validation Failed","errors":["Name is reserved"],"status":"422"}' >"$c/environment_refusal.json"
+su; want_rc "admitted branch refused: run" 1
+check "admitted branch refused: run prints GitHub's reason" grep -qFx 'GitHub refused main admitted to environment agent-model: gh: Validation Failed (HTTP 422): Name is reserved' "$c/out"
 
 # A lookup that fails is "not read", never "missing" or "none".
 new_repo current; env_branches agent-verdict main dev
