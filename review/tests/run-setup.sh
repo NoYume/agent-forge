@@ -882,6 +882,20 @@ check "setup PR: the body has a How to undo section" body_has '## How to undo' "
 check "setup PR: the label is made" logged 'label create awaiting-owner'
 check "setup PR: no temp folder left" test -z "$(ls -A "$c/tmp")"
 check "setup PR: no worktree left" test "$(worktrees)" -eq 1
+# A setup branch that an earlier run left on GitHub with no open PR, or a trace of one in this clone, doesn't stop the next PR.
+leftover() { git -C "$bare" update-ref "refs/heads/$sbranch" "$(git -C "$bare" commit-tree -p main -m "$1" 'main^{tree}')"; }   # leftover <message>: the branch on GitHub
+for state in 'no trace' 'a branch that this clone never fetched' 'a branch that moved since the last fetch' 'a branch that GitHub no longer has' 'a branch in a clone of main only'; do
+  new_repo none
+  case $state in
+    *'never fetched') leftover one ;;
+    *'last fetch') leftover one; git -C "$w" fetch -q origin; leftover two ;;
+    *'no longer has') leftover one; git -C "$w" fetch -q origin; git -C "$bare" update-ref -d "refs/heads/$sbranch" ;;
+    *'main only') leftover one; git -C "$w" config remote.origin.fetch '+refs/heads/main:refs/remotes/origin/main' ;;
+  esac
+  su; check "setup branch, $state: the run opens a PR" grep -qF 'Merge the setup PR into main: https://github.com/NoYume/stub/pull/1' "$c/out"
+  check "setup branch, $state: the branch has the gate" test "$(smode .github/workflows/risk-gate.yml)" = 100644
+  check "setup branch, $state: git has nothing to complain about" test ! -s "$c/err"
+done
 
 # --- The app's identity. Setup makes two environments that admit the default branch only, puts the
 # token in both and the app's key in agent-verdict, stores the client id as a variable, and ties each

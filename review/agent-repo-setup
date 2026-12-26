@@ -681,7 +681,8 @@ if (( def_gate == 1 )); then
       install_templates "$wt" &&
       git -C "$wt" add $(setup_files) &&
       git -C "$wt" commit -q -m "chore(ci): add agent pr review and risk gate workflows" &&
-      git -C "$wt" push -q -u origin "$SETUP_BRANCH" --force-with-lease &&
+      # The lease names what GitHub has now, or nothing. What this clone last saw of the branch can be old or missing.
+      git -C "$wt" push -q -u origin "$SETUP_BRANCH" --force-with-lease="$SETUP_BRANCH:$(git ls-remote origin "refs/heads/$SETUP_BRANCH" | cut -f1)" &&
       { echo "Adds the Claude review and risk-gate workflows and the gate scripts for the Agent PR workflow. Once this is in $def, agent-repo-setup creates dev and the rulesets."; proof_sections; } >"$tmpdir/pr-body.md" &&
       open_pr=$(gh pr create -R "$repo" --base "$def" --head "$SETUP_BRANCH" \
         --title "chore(ci): add agent pr review and risk gate workflows" \
