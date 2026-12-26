@@ -80,7 +80,7 @@ tmp=$(mktemp -d)
 stage=''
 trap 'rm -rf "$tmp"; [[ -z $stage ]] || rm -f "$stage"' EXIT
 
-HEAD='| PR | commit | reported | confirmed | contradicted | not checked | edge cases | any result | marked | fixed later by |'
+HEAD='| PR | commit | reported | held | contradicted | not checked | edge cases | any result | marked | fixed later by |'
 RULE='| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |'
 
 # --- The saved table, as {"<pr>": row}. A file with a table line the script can't read is refused:
@@ -361,7 +361,7 @@ jq -s -c --slurpfile saved "$tmp/saved.json" --arg today "$(date -u +%Y-%m-%d)" 
     "",
     "Right: \($t.right). Wrong: \($t.wrong). Not marked yet: \($t.unmarked). That makes \($t.right + $t.wrong) of the 20 reports that decide about the second stage."
       + (if $t.other == 0 then ""
-         else " Not in these: \($t.other) \(if $t.other == 1 then "PR that is" else "PRs that are" end) open or \(if $t.other == 1 then "has" else "have" end) no confirmed or contradicted claim." end)]}
+         else " Not in these: \($t.other) \(if $t.other == 1 then "PR that is" else "PRs that are" end) open or \(if $t.other == 1 then "has" else "have" end) no claim that held or was contradicted." end)]}
 ' "$tmp/found.jsonl" >"$tmp/out.json" 2>"$tmp/err" || die "$(head -n 1 "$tmp/err" | sed -E 's/^jq: error( \(at [^)]*\))?: //')"
 jq -r '.lines[]' "$tmp/out.json" >"$tmp/out.md"
 

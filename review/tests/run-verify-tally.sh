@@ -100,12 +100,12 @@ gone() {
 }
 forget() { rm -f "$d"/checks-*.json; }
 run() { rc=0; PATH="$stub:$PATH" STUB_DIR=$d "$script" NoYume/x "$@" >"$d/out" 2>"$d/err" || rc=$?; }
-# saved <pr> <commit> <days old> <confirmed> <contradicted> <not checked> <edge cases> <any> <marked> <last cell, with its spaces>
+# saved <pr> <commit> <days old> <held> <contradicted> <not checked> <edge cases> <any> <marked> <last cell, with its spaces>
 saved() { printf '| #%s | %s | %s | %s | %s | %s | %s | %s | %s |%s|\n' "$1" "$2" "$(ago "$3")" "$4" "$5" "$6" "$7" "$8" "$9" "${10}"; }
 # table <row>...: writes a saved table with those rows.
 table() {
   { echo 'The record.'; echo
-    echo '| PR | commit | reported | confirmed | contradicted | not checked | edge cases | any result | marked | fixed later by |'
+    echo '| PR | commit | reported | held | contradicted | not checked | edge cases | any result | marked | fixed later by |'
     echo '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |'
     printf '%s\n' "$@"; } >"$d/table.md"
 }
@@ -139,7 +139,7 @@ pr 6 MERGED
 run
 want_rc "a first run" 0
 o=$d/out
-has "the head" "$o" "| PR | commit | reported | confirmed | contradicted | not checked | edge cases | any result | marked | fixed later by |"
+has "the head" "$o" "| PR | commit | reported | held | contradicted | not checked | edge cases | any result | marked | fixed later by |"
 row "the last report's counts, and a 👎 on the first beats a 👍 on the last" "$o" 10 \
   "| #10 | aaaaaa2 | $(ago 8) | 3 | 0 | 2 | 1 held, 1 worth a look, 0 not checked | yes | 👎 |  |"
 row "both on one report give 👎, and no edge case is a -" "$o" 9 "| #9 | bbbbbb1 | $(ago 7) | 2 | 0 | 0 | - | yes | 👎 |  |"
@@ -213,7 +213,7 @@ run
 check "without --table stderr says it too" grep -q '^verify-tally: PR #15: a report is missing' "$d/err"
 jq -c 'map(.state = "OPEN")' "$d/prs.json" >"$d/new" && mv "$d/new" "$d/prs.json"
 missing "on an open PR"
-has "an open PR counts for nothing yet" "$d/table.md" "Right: 0. Wrong: 0. Not marked yet: 0. That makes 0 of the 20 reports that decide about the second stage. Not in these: 1 PR that is open or has no confirmed or contradicted claim."
+has "an open PR counts for nothing yet" "$d/table.md" "Right: 0. Wrong: 0. Not marked yet: 0. That makes 0 of the 20 reports that decide about the second stage. Not in these: 1 PR that is open or has no claim that held or was contradicted."
 # The comment is back.
 jq -c 'map(.state = "MERGED")' "$d/prs.json" >"$d/new" && mv "$d/new" "$d/prs.json"
 verified 15 150 aaaaa15 6
@@ -292,7 +292,7 @@ report 21 210 aaaaa21 5 2 0 0 0 0 0; react 21 210 NoYume +1     # right
 report 22 220 aaaaa22 5 2 0 0 0 0 0                             # filled below, no mark: wrong
 report 23 230 aaaaa23 5 2 0 0 0 0 0; react 23 230 NoYume +1     # filled below, 👍: wrong
 report 24 240 aaaaa24 5 2 0 0 0 0 0                             # no mark: unmarked
-report 25 250 aaaaa25 5 0 0 2 1 0 0; react 25 250 NoYume +1     # nothing confirmed or contradicted
+report 25 250 aaaaa25 5 0 0 2 1 0 0; react 25 250 NoYume +1     # no claim held or was contradicted
 report 26 260 aaaaa26 5 0 0 0 0 2 0; react 26 260 NoYume -1     # two edge cases to look at, 👎: wrong
 report 27 270 aaaaa27 5 2 0 0 0 0 0; react 27 270 NoYume -1     # open
 report 28 280 aaaaa28 5 0 1 0 0 0 0; react 28 280 NoYume +1     # right, closed
@@ -307,7 +307,7 @@ run --table "$t"
 want_rc "a second run" 0
 has "a hand-filled cell is kept byte for byte" "$t" "$filled22"
 has "one with no spaces too" "$t" "$filled23"
-has "the counts" "$t" "Right: 2. Wrong: 3. Not marked yet: 1. That makes 5 of the 20 reports that decide about the second stage. Not in these: 2 PRs that are open or have no confirmed or contradicted claim."
+has "the counts" "$t" "Right: 2. Wrong: 3. Not marked yet: 1. That makes 5 of the 20 reports that decide about the second stage. Not in these: 2 PRs that are open or have no claim that held or was contradicted."
 
 # --- A dropped row and a changed count come back.
 grep -v '^| #21 ' "$t" | sed 's/^\(| #24 | aaaaa24 | [0-9-]* | \)2 |/\199 |/' >"$d/new"
@@ -365,7 +365,7 @@ run --table "$t"
 want_rc "reports that were edited away" 0
 has "only the marked cell of the row changes" "$t" "$(sed 's/|  | #50 |/| report missing | #50 |/' <<<"$old24")"
 row "a 👍 gives way to it" "$t" 21 "$(grep '^| #21 ' "$d/good.md" | sed 's/| 👍 |/| report missing |/')"
-has "both count as wrong" "$t" "Right: 1. Wrong: 5. Not marked yet: 0. That makes 6 of the 20 reports that decide about the second stage. Not in these: 2 PRs that are open or have no confirmed or contradicted claim."
+has "both count as wrong" "$t" "Right: 1. Wrong: 5. Not marked yet: 0. That makes 6 of the 20 reports that decide about the second stage. Not in these: 2 PRs that are open or have no claim that held or was contradicted."
 check "one line on stderr for each" test "$(grep -c '^verify-tally: PR #2[14]: a report is missing' "$d/err")" = 2
 cp "$d/comments-24.kept" "$d/comments-24.json"
 run --table "$t"
@@ -382,7 +382,7 @@ keeps() {
   check "$1: stderr says so" grep -q "^verify-tally: PR #$2: a report is missing" "$d/err"
   has "$1: it counts as wrong" "$d/table.md" "Right: 0. Wrong: 1. Not marked yet: 0. That makes 1 of the 20 reports that decide about the second stage."
 }
-# A confirmed two claims and got a 👎. Its comment was deleted, and a new report B has a 👍.
+# In A two claims held, and it got a 👎. Its comment was deleted, and a new report B has a 👍.
 setup deleted; pr 16 MERGED
 chk aaaaa16 160 16 9 2 0 0 0 0 0
 report 16 161 bbbbb16 2 1 0 0 0 0 0; react 16 161 NoYume +1
@@ -454,7 +454,7 @@ want_rc "a newest check with no earlier numbers" 1
 check "it names that PR too" grep -q '#15' "$d/err"
 
 # --- The missing report is the newest: the row is made from its check, and stays when another arrives.
-# Z has a 👍. A confirmed two claims and no comment shows it.
+# Z has a 👍. In A two claims held, and no comment shows it.
 setup newestgone; pr 15 MERGED
 report 15 150 aaaaa15 9 1 0 0 0 0 0; react 15 150 NoYume +1
 chk bbbbb15 151 15 7 2 0 0 0 0 0
@@ -469,7 +469,7 @@ verified 15 151 bbbbb15 7
 run --table "$d/table.md"
 row "the comment that is back clears the mark" "$d/table.md" 15 "| #15 | ccccc15 | $(ago 2) | 1 | 0 | 0 | - | yes | 👍 |  |"
 
-# With no other report, and a newest check that confirmed nothing.
+# With no other report, and a newest check in which no claim held.
 setup newestonly; pr 15 MERGED
 chk aaaaa15 150 15 7 0 0 1 0 0 0
 chk ccccc15 151 15 5 0 0 0 0 0 0 '.state.status = "failed"'
@@ -570,7 +570,7 @@ row "it is not dropped" "$d/out" 32 "| #32 | bbbbb32 | $(ago 100) | ? | ? | ? | 
 row "81 days is old enough" "$d/out" 33 "| #33 | bbbbb33 | $(ago 81) | ? | ? | ? | ? | ? |  |  |"
 react 32 321 NoYume +1
 run
-has "a ? under any result counts like no" "$d/out" "Right: 0. Wrong: 0. Not marked yet: 1. That makes 0 of the 20 reports that decide about the second stage. Not in these: 2 PRs that are open or have no confirmed or contradicted claim."
+has "a ? under any result counts like no" "$d/out" "Right: 0. Wrong: 0. Not marked yet: 1. That makes 0 of the 20 reports that decide about the second stage. Not in these: 2 PRs that are open or have no claim that held or was contradicted."
 
 # --- A saved yes stays beside a ?, and a new report on the PR brings its own counts.
 report 32 322 ccccc32 2 0 0 1 0 0 0
@@ -639,12 +639,12 @@ for other in "Validation Failed (HTTP 422)" "No commit found for SHA: x (HTTP 50
   check "$other: it is a failed call" grep -q "can't list the checks of PR #37" "$d/err"
 done
 
-# --- An edge case worth a look is no claim that was confirmed or contradicted.
+# --- An edge case worth a look is no claim that held or was contradicted.
 setup edgeonly; pr 51 MERGED
 report 51 510 aaaaa51 3 0 0 1 0 1 0; react 51 510 NoYume +1
 run
 row "only a look: any result is no" "$d/out" 51 "| #51 | aaaaa51 | $(ago 3) | 0 | 0 | 1 | 0 held, 1 worth a look, 0 not checked | no | 👍 |  |"
-has "so the 👍 makes it nothing" "$d/out" "Right: 0. Wrong: 0. Not marked yet: 0. That makes 0 of the 20 reports that decide about the second stage. Not in these: 1 PR that is open or has no confirmed or contradicted claim."
+has "so the 👍 makes it nothing" "$d/out" "Right: 0. Wrong: 0. Not marked yet: 0. That makes 0 of the 20 reports that decide about the second stage. Not in these: 1 PR that is open or has no claim that held or was contradicted."
 
 # --- A comment that was edited on GitHub's page ends its lines with \r\n.
 setup crlf; pr 52 MERGED
@@ -659,7 +659,7 @@ setup openfilled; pr 53 OPEN; pr 54 OPEN
 report 53 530 aaaaa53 3 1 0 0 0 0 0
 table "$(saved 53 aaaaa53 3 1 0 0 - yes '' ' #60 ')" "$(saved 54 aaaaa54 3 1 0 0 - yes '👍' '  ')"
 run --table "$d/table.md"
-has "neither a filled last column nor a missing report" "$d/table.md" "Right: 0. Wrong: 0. Not marked yet: 0. That makes 0 of the 20 reports that decide about the second stage. Not in these: 2 PRs that are open or have no confirmed or contradicted claim."
+has "neither a filled last column nor a missing report" "$d/table.md" "Right: 0. Wrong: 0. Not marked yet: 0. That makes 0 of the 20 reports that decide about the second stage. Not in these: 2 PRs that are open or have no claim that held or was contradicted."
 check "the second has its mark all the same" grep -q '^| #54 |.*| report missing |' "$d/table.md"
 
 # --- The age of a saved row is its own, not the comment's.
@@ -773,7 +773,7 @@ right() {
 }
 # asked <name> <how often>: the calls for the edits of comments in the last run.
 asked() { n=$((n + 1)); local got=$(( $(edit_calls) - before )); [[ $got == "$2" ]] || bad "$1: $got calls for the edits, want $2"; }
-# marked15 <name>: PR 15, with one report that confirmed a claim and has a 👍.
+# marked15 <name>: PR 15, with one report in which a claim held and that has a 👍.
 marked15() { setup "$1"; pr 15 MERGED; report 15 150 aaaaa15 7 1 0 0 0 0 0; react 15 150 NoYume +1; }
 
 marked15 unedited
@@ -790,7 +790,7 @@ react 15 150 NoYume -1
 changed "with a 👎"
 jq -c 'map(.state = "OPEN")' "$d/prs.json" >"$d/new" && mv "$d/new" "$d/prs.json"
 run --table "$d/table.md"
-has "on an open PR it counts for nothing yet" "$d/table.md" "Right: 0. Wrong: 0. Not marked yet: 0. That makes 0 of the 20 reports that decide about the second stage. Not in these: 1 PR that is open or has no confirmed or contradicted claim."
+has "on an open PR it counts for nothing yet" "$d/table.md" "Right: 0. Wrong: 0. Not marked yet: 0. That makes 0 of the 20 reports that decide about the second stage. Not in these: 1 PR that is open or has no claim that held or was contradicted."
 marked15 lastedit; edit 15 150 code-review-penguin NoYume
 changed "an edit by the owner after the app's"
 marked15 noeditor; edit 15 150 - code-review-penguin
