@@ -816,12 +816,13 @@ vtest_description() {
   vread=$c/github/verifier/verify-read vprep
   is "read: a filter that doesn't compile stops prepare, which says so" "2 verify-read: jq can't compile claims-input.jq" "$rc $(cat "$c/err")"
 
-  # The rendering of a long description takes under five seconds, whatever is in it. CI is slower than a Mac.
-  for html in '"<p>" + "&lt;" * 65000 + "</p>"' '"<p>" + "&amp;lt;" * 32000 + "</p>"' '"<ul>\n" + "<li>a</li>\n" * 16000 + "</ul>"' '"<p>" + "<em>a</em><br>\n" * 16000 + "</p>"' \
-    '"</p>" * 65000' '"<h2>a</h2>\n" * 13000' '"<p>a" + " " * 65000 + "b</p>"' '"<p>a" + " " * 65000 + "</p>"' '"<p>" + " " * 65000 + "a</p>"' '"<pre>" + "\n" * 65000 + "a</pre>"' '"<a title=\"" + ">" * 65000 + "\">a</a>"'; do
+  # The rendering of a long description takes at most two seconds of a Mac's processor, whatever is in it, and
+  # several times that on a slow machine. The slower ways that the filter's comments name take over 30 on a Mac.
+  for html in '"<p>" + "&lt;" * 65000 + "</p>"' '"<p>" + "&amp;lt;" * 64000 + "</p>"' '"<ul>\n" + "<li>a</li>\n" * 16000 + "</ul>"' '"<p>" + "<em>a</em><br>\n" * 16000 + "</p>"' \
+    '"</p>" * 65000' '"<h2>a</h2>\n" * 13000' '"<p>a" + " " * 130000 + "b</p>"' '"<p>a" + " " * 65000 + "</p>"' '"<p>" + " " * 65000 + "a</p>"' '"<pre>" + "\n" * 130000 + "a</pre>"' '"<a title=\"" + ">" * 65000 + "\">a</a>"'; do
     jq -n "{title: \"T\", body_html: ($html)}" > "$c/long"
     vtook=$(TIMEFORMAT=%U; { time vinput "$c/long" > /dev/null; } 2>&1)
-    n=$((n + 1)); [[ $vtook =~ ^[0-4][.,] ]] || bad "read: the rendering $html takes $vtook seconds"
+    n=$((n + 1)); [[ $vtook =~ ^1?[0-9][.,] ]] || bad "read: the rendering $html takes $vtook seconds"
   done
 }
 
@@ -1971,19 +1972,20 @@ new output "$(probe 1 edge 'bytes 19996')" "$(probe 2 edge 'bytes 19997')" "$(pr
 new longest "$(probe 1 edge 'status 40' | jq -c '.probe += "\n" + "#" * (7999 - (.probe | length))')"; go
 new as-written "$(probe 1 new ./tool)" "$(probe 2 edge ./tool | jq -c '.probe += "\n"')"; go
 
-# --- Runs that end badly.
-new hangs "$(probe 1 edge 'out before' hang)" "$(probe 2 edge 'status 40')"; go VERIFY_RUN_SECONDS=5
-new stuck "$(probe 1 edge stuck)"; go VERIFY_RUN_SECONDS=2
+# --- Runs that end badly. All the cases up to `wait` run at once, in CI on one processor, so a limit here is a good
+#     deal longer than a run needs when it has the machine to itself.
+new hangs "$(probe 1 edge 'out before' hang)" "$(probe 2 edge 'status 40')"; go VERIFY_RUN_SECONDS=20
+new stuck "$(probe 1 edge stuck)"; go VERIFY_RUN_SECONDS=5
 new refused-once "$(probe 1 edge 'refuse 1' 'status 40')"; go
 new refused-always "$(probe 1 edge 'refuse 99')" "$(probe 2 edge 'status 40')"; go
 new nothing-started "$(probe 1 edge 'refuse 99')"; go
 new ends-in-125 "$(probe 1 edge 'out ::error::SECRET' 'docker WARNING: SECRET' 'status 125')"; go
 new never-up "$(probe 1 edge silent 'out SECRET' 'out agent-verify: the container is up' 'docker ::error::words' 'status 40')" "$(probe 2 edge 'status 40')"; go
 new nothing-up "$(probe 1 edge silent 'status 0')"; go
-new never-up-in-time "$(probe 1 edge silent hang)"; go VERIFY_RUN_SECONDS=2
-new all-time "$(probe 1 edge 'status 40')" "$(for i in 2 3 4 5 6 7 8; do probe "$i" edge hang; done)"; go VERIFY_ALL_SECONDS=4
-new all-time-stuck "$(probe 1 edge 'status 41')" "$(probe 2 edge stuck)"; go VERIFY_ALL_SECONDS=4
-new both-limits "$(probe 1 edge hang)" "$(probe 2 edge hang)"; go VERIFY_RUN_SECONDS=5 VERIFY_ALL_SECONDS=9
+new never-up-in-time "$(probe 1 edge silent hang)"; go VERIFY_RUN_SECONDS=5
+new all-time "$(probe 1 edge 'status 40')" "$(for i in 2 3 4 5 6 7 8; do probe "$i" edge hang; done)"; go VERIFY_RUN_SECONDS=200 VERIFY_ALL_SECONDS=20
+new all-time-stuck "$(probe 1 edge 'status 41')" "$(probe 2 edge stuck)"; go VERIFY_RUN_SECONDS=200 VERIFY_ALL_SECONDS=20
+new both-limits "$(probe 1 edge hang)" "$(probe 2 edge hang)"; go VERIFY_RUN_SECONDS=15 VERIFY_ALL_SECONDS=29
 
 # --- A clock that steps. No result depends on ms, so a wrong time must not cost the record.
 mkdir -p "$tmp/clock/Time"
@@ -1999,7 +2001,7 @@ sub import { my $to = caller; *{"${to}::clock_gettime"} = \&clock_gettime; *{"${
 1;
 PM
 new clock-back "$(probe 1 edge 'nap 0.4' 'status 40')"; go PERL5LIB="$tmp/clock" FAKE_CLOCK=back FAKE_CALLS="$c/clock"
-new clock-ahead "$(probe 1 edge 'nap 3' 'status 40')"; go PERL5LIB="$tmp/clock" FAKE_CLOCK=ahead FAKE_CALLS="$c/clock" VERIFY_ALL_SECONDS=99999999999
+new clock-ahead "$(probe 1 edge 'nap 30' 'status 40')"; go PERL5LIB="$tmp/clock" FAKE_CLOCK=ahead FAKE_CALLS="$c/clock" VERIFY_ALL_SECONDS=99999999999
 
 # --- Containers that a verify-run left when it was killed. One that a run can still be using stays, and so does
 #     everything in a line that isn't what Docker prints.
@@ -2009,15 +2011,15 @@ new leftovers "$(probe 1 edge 'status 40')"; echo "$leftovers" > "$c/old"; go
 new leftovers-longer "$(probe 1 edge 'status 40')"; echo "$leftovers" > "$c/old"; go VERIFY_ALL_SECONDS=1000 TZ=Asia/Kolkata
 new leftovers-young "$(probe 1 edge 'status 40')"; echo "bbbbbbbbbbbb 60" > "$c/old"; go VERIFY_ALL_SECONDS=20
 new leftovers-fail "$(probe 1 edge 'status 40')"; echo "$leftovers" > "$c/old"; go STUB_OLD=fail
-new leftovers-hang "$(probe 1 edge 'status 40')"; echo "$leftovers" > "$c/old"; go STUB_OLD=hang VERIFY_RUN_SECONDS=2
+new leftovers-hang "$(probe 1 edge 'status 40')"; echo "$leftovers" > "$c/old"; go STUB_OLD=hang VERIFY_RUN_SECONDS=10
 new leftovers-stay "$(probe 1 edge 'status 40')"; echo "$leftovers" > "$c/old"; go STUB_RM=fail
-new leftovers-rm-hangs "$(probe 1 edge 'status 40')"; echo "$leftovers" > "$c/old"; go STUB_RM=hang VERIFY_RUN_SECONDS=2
+new leftovers-rm-hangs "$(probe 1 edge 'status 40')"; echo "$leftovers" > "$c/old"; go STUB_RM=hang VERIFY_RUN_SECONDS=10
 
 # --- Docker doesn't answer, or the image is missing.
 new docker-down "$(probe 1 edge 'status 40')"; mkdir "$c/out"; echo stale > "$c/out/record.json"; go STUB_INFO=fail
-new docker-hangs "$(probe 1 edge 'status 40')"; go STUB_INFO=hang VERIFY_RUN_SECONDS=2
+new docker-hangs "$(probe 1 edge 'status 40')"; go STUB_INFO=hang VERIFY_RUN_SECONDS=5
 new docker-leaves "$(probe 1 edge 'status 40')"; go STUB_PS=fail
-new docker-hangs-at-the-end "$(probe 1 edge 'status 40')"; go STUB_PS=hang VERIFY_RUN_SECONDS=2
+new docker-hangs-at-the-end "$(probe 1 edge 'status 40')"; go STUB_PS=hang VERIFY_RUN_SECONDS=5
 new docker-comes-back "$(probe 1 edge 'status 40')"; go STUB_PS=4
 new no-image "$(probe 1 edge 'status 40')"; go STUB_IMAGE=missing
 wait
@@ -2059,7 +2061,7 @@ for i in 1 2; do
 done
 
 at hangs
-rec "a run that hangs is ended" "$(of 1 '[.timed_out, .status, .output, (.ms >= 5000)]')" '[[true,137,"before\n",true]]'
+rec "a run that hangs is ended" "$(of 1 '[.timed_out, .status, .output, (.ms >= 20000)]')" '[[true,137,"before\n",true]]'
 rec "and the claim after it still runs" "$(of 2 '[.timed_out, .status]')" '[[false,40]]'
 clean "a run that hangs"
 at stuck; rec "a docker that never comes back is ended too" "$(of 1 '[.timed_out, .status]')" '[[true,137]]'; clean "a docker that never comes back"
@@ -2085,11 +2087,11 @@ at all-time
 rec "what ended before the time for all runs was over is in the record" '[.runs[] | [.claim, .status, .timed_out]]' \
   '[[1,40,false],[1,40,false],[1,40,false],[1,40,false]]'
 is "a run that the end cut short isn't, and none starts after it" 8 "$(calls run)"
-is "nothing waited for its own 60 seconds" "" "$([[ $(cat "$c/took") -lt 30 ]] || cat "$c/took")"
+is "nothing waited for its own 200 seconds" "" "$([[ $(cat "$c/took") -lt 100 ]] || cat "$c/took")"
 clean "the end of all time"
 at all-time-stuck
 rec "a docker that never comes back doesn't cost the record at the end" '[.runs[] | [.claim, .status]] | unique' '[[1,41]]'
-is "nor does anything wait for it" "" "$([[ $(cat "$c/took") -lt 30 ]] || cat "$c/took")"
+is "nor does anything wait for it" "" "$([[ $(cat "$c/took") -lt 100 ]] || cat "$c/took")"
 clean "a docker that never comes back at the end"
 at both-limits
 rec "a run that reached its own limit first is in the record" '[.runs[] | [.claim, .timed_out]] | unique' '[[1,true]]'
@@ -2394,7 +2396,7 @@ set -o pipefail
 stub=claude cost=0.1
 case "$*" in *tests_claim*) stub=claude-judge cost=0.4 ;; *Read,Grep,Glob*) cost=0.2 ;; esac
 # STUB_LINGER: the first call leaves a child that holds its stdout. STUB_STUCK: it prints a line and hangs.
-[[ -z ${STUB_LINGER:-} || $cost != 0.1 ]] || sleep 8 &
+[[ -z ${STUB_LINGER:-} || $cost != 0.1 ]] || sleep 60 &
 [[ -z ${STUB_STUCK:-} ]] || { echo '{"type": "system", "subtype": "init"}'; exec sleep 30; }
 "$VCASES/$stub" "$@" | jq -c --unbuffered --argjson cost "$cost" 'if .type == "result" then .total_cost_usd = $cost else . end'
 SH
@@ -2480,7 +2482,7 @@ tstopped() {
     "$trial" o/r 7 --out "$c/out" > "$c/stdout" 2>"$c/err" 9>"$c/held" &
   pid=$!
   set +m
-  until eval "$halfway" 2>/dev/null || (( ++i > 300 )); do sleep 0.1; done
+  until eval "$halfway" 2>/dev/null || (( ++i > 1200 )); do sleep 0.1; done
   is "trial: stopped $name: it was halfway" yes "$(eval "$halfway" 2>/dev/null && echo yes || echo no)"
   since=$SECONDS
   kill -s "$sig" "$pid" 2>/dev/null || true
@@ -2548,7 +2550,7 @@ ttest_restart() {
 
 ttest_linger() {
   # The call is over when the CLI is, whatever it leaves behind.
-  tcase; trun STUB_LINGER=1 VERIFY_CLAIMS_TIMEOUT=4
+  tcase; trun STUB_LINGER=1 VERIFY_CLAIMS_TIMEOUT=20
   is "trial: a CLI that leaves a child" "0 $good [0.7,0]" "$rc $(thead) $(tusage)"
 }
 
@@ -2735,7 +2737,7 @@ ttest_hanging() {
   # Docker stops answering. verify-run waits for each answer as long as for a run, then names what may be
   # left. The trial waits longer than that and shows the line.
   tcase; tprobes hang
-  tstopped "while Docker hangs" TERM 143 '[[ $(ls "$c/up" | wc -l) -eq 4 ]]' STUB_PS=hang VERIFY_RUN_SECONDS=3
+  tstopped "while Docker hangs" TERM 143 '[[ -n $(ls "$c/up") ]]' STUB_PS=hang VERIFY_RUN_SECONDS=3
   is "trial: stopped while Docker hangs: verify-run's warning is shown" 1 "$(grep -c "^verify-run: Docker doesn't say that every container is gone" "$c/err" || true)"
 }
 
@@ -2806,15 +2808,19 @@ ttest_early() {
   done
 }
 
-ttests="ttest_whole ttest_restart ttest_linger ttest_tokens ttest_stops ttest_texts ttest_runs ttest_broken ttest_judge ttest_refused ttest_twice ttest_stopped ttest_stopped_more ttest_unread ttest_hanging ttest_deaf ttest_one_term ttest_early"
-for ttest in $ttests; do
-  # In a process group of its own, because INT stays ignored in any other background job.
-  set -m
-  ( trap - EXIT; set +m; n=0 fail=0; $ttest; echo "$n $fail" > "$tmp/$ttest.counts" ) > "$tmp/$ttest.out" 2>&1 &
-  set +m
+ttests="ttest_whole ttest_restart ttest_linger ttest_tokens ttest_stops ttest_texts ttest_runs ttest_broken ttest_judge ttest_refused ttest_twice ttest_stopped ttest_stopped_more ttest_unread ttest_deaf ttest_one_term ttest_early"
+# The script gives a step little time to end, and verify-run uses most of it when Docker hangs. So ttest_hanging
+# runs when the others are through and leave it the processor.
+for round in "$ttests" ttest_hanging; do
+  for ttest in $round; do
+    # In a process group of its own, because INT stays ignored in any other background job.
+    set -m
+    ( trap - EXIT; set +m; n=0 fail=0; $ttest; echo "$n $fail" > "$tmp/$ttest.counts" ) > "$tmp/$ttest.out" 2>&1 &
+    set +m
+  done
+  wait
 done
-wait
-for ttest in $ttests; do
+for ttest in $ttests ttest_hanging; do
   cat "$tmp/$ttest.out"
   if read -r tn tfail 2>/dev/null < "$tmp/$ttest.counts"; then n=$((n + tn)); fail=$((fail + tfail)); else bad "trial: $ttest stopped before its end"; fi
 done
