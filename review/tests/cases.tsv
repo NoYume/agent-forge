@@ -2433,3 +2433,12 @@ deny	feature	gh api /repos/$REPO -f id="$(gh api "repos/$REPO" --jq .node_id)"
 allow	feature	C="bunx prettier --write a1/*.{ts,tsx} a2/*.{ts,tsx} a3/*.{ts,tsx} a4/*.{ts,tsx} a5/*.{ts,tsx} a6/*.{ts,tsx} a7/*.{ts,tsx} a8/*.{ts,tsx} a9/*.{ts,tsx} a10/*.{ts,tsx} a11/*.{ts,tsx} a12/*.{ts,tsx}"; $C && git commit -am "chore: format"
 deny	feature	C="git commit --no-verify -m x a1/*.{ts,tsx} a2/*.{ts,tsx} a3/*.{ts,tsx} a4/*.{ts,tsx} a5/*.{ts,tsx} a6/*.{ts,tsx} a7/*.{ts,tsx} a8/*.{ts,tsx} a9/*.{ts,tsx} a10/*.{ts,tsx} a11/*.{ts,tsx} a12/*.{ts,tsx}"; $C
 deny	main	C="git commit -m x -- a1/*.{ts,tsx} a2/*.{ts,tsx} a3/*.{ts,tsx} a4/*.{ts,tsx} a5/*.{ts,tsx} a6/*.{ts,tsx} a7/*.{ts,tsx} a8/*.{ts,tsx} a9/*.{ts,tsx} a10/*.{ts,tsx} a11/*.{ts,tsx} a12/*.{ts,tsx}"; $C
+# The command of a rebase runs in the repo that `git -C` names.
+deny	feature	git -C {main} rebase -x "git commit -m y" HEAD
+deny	feature	git -C {main} rebase --exec="git commit --amend --no-edit" HEAD
+deny	feature	git -C ~/feature rebase -x "cd {main} && git commit -m y" HEAD
+deny	dev	git -C ~/feature rebase -x "git push origin main" HEAD
+deny	dev	git -C ~/feature rebase -x "git commit --amend --no-edit" HEAD; git commit -m x
+allow	dev	git -C ~/feature rebase -x "git commit --amend --no-edit" HEAD
+allow	dev	git -C ~/feature rebase -ix "git commit --amend --no-edit" origin/dev
+allow	main	git -C ~/feature rebase --exec "make test && git commit -am x" origin/dev
