@@ -18,6 +18,7 @@ printf '%s\0' "$@" >"$STUB_DIR/claude.argv"
 {
   printf 'cwd-empty %s\n' "$([[ -z $(ls -A) ]] && echo yes || echo no)"
   printf 'disable-mds %s\n' "${CLAUDE_CODE_DISABLE_CLAUDE_MDS:-}"
+  printf 'git-off %s\n' "${CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS:-}"
   printf 'updater-off %s\n' "${DISABLE_AUTOUPDATER:-}"
   printf 'gh-token %s\n' "${GH_TOKEN+set}"
   printf 'github-token %s\n' "${GITHUB_TOKEN+set}"
