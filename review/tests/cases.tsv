@@ -1972,3 +1972,6 @@ allow	feature	git clone -qc core.autocrlf=false u d
 deny	feature	gh api -if name=AGENT_AUTOMERGE repos/o/r/actions/variables
 deny	feature	gh api repos/o/r -iF description=y
 deny	feature	gh api repos/o/r/rulesets -if 'q=a|b'
+# -F=name=value is a field wherever it stands, also behind a quoted text over two lines. awk's -F= is none.
+deny	feature	gh api -q "a{nl}b" repos/o/r/rulesets -F=name=x
+allow	feature	gh api repos/o/r/rulesets -q "a{nl}b" | awk -F= '{print $1}'
