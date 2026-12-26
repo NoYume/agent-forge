@@ -1474,6 +1474,8 @@ new_repo current; touch "$c/fork"; echo NoYume/stub >"$c/set_default.txt"
 read_fails 'whether Actions are enabled on the fork' 'actions/permissions --jq' 'PUT repos/NoYume/stub/actions/permissions'
 new_repo current; review_wf
 read_fails "the repo's secrets" 'secret list -R' '^secret (set|delete)'
+new_repo current   # main has no trusted review here, so an empty list would have led to a repo-level token
+read_fails "the repo's secrets" 'secret list -R' '^secret (set|delete)'
 new_repo current; review_wf
 read_fails 'the secrets in environment agent-model' 'secret list --env agent-model' '^secret (set|delete)'
 new_repo current
@@ -1551,6 +1553,7 @@ no_dev; : >"$c/log"
 su --dry-run; want_rc "no dev: dry run" 0
 check "no dev: dry run shows the branch it would make" grep -qF 'would run: gh api repos/NoYume/stub/git/refs -f ref=refs/heads/dev' "$c/out"
 check "no dev: dry run makes none" test -e "$c/dev_missing"
+check_not "no dev: dry run doesn't go on as if dev were there" grep -qF 'rulesets' "$c/out"
 
 # A public repo's policy.
 review_files='[".github/workflows/risk-gate.yml",".github/workflows/review.yml"]'
