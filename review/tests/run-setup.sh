@@ -1160,6 +1160,45 @@ CASES
 new_repo current; ci_wf; put_ruleset 1 'agent-pr: dev' "$dev_ok,e2e@77"
 STUB_FAIL='contents/.github/workflows?ref=main' su; check "a CI listing that fails: the owner's check stays" grep -q 'e2e' <<<"$(contexts 'agent-pr: dev')"
 check_not "a CI listing that fails: none is named as gone" grep -qF 'stops requiring' "$c/out"
+# The write puts back every other setting that differs, a stricter one of the owner's too, so the run names each with its old
+# and its new value. A setting inside a rule or a condition that setup doesn't send goes back to GitHub's default.
+settings() { grep -E "' (would change|changes|would get|gets) " "$c/out"; }   # the lines on settings and on missing rules
+long=$(printf 'refs/heads/%0200d' 0); long_list='["refs/heads/dev","'$long'"]'
+while IFS='|' read -r what line edit; do
+  new_repo current; put_ruleset 1 'agent-pr: dev' "$dev_ok"; put_ruleset 2 'agent-pr: default branch' "$def_ok"
+  edit_ruleset 1 "$edit"
+  su --check; check "settings, $what: check changes nothing, so it names none" test -z "$(settings)"
+  would=${line/#changes/would change}; would=${would/#gets/would get}
+  su --dry-run; check "settings, $what: dry run says what would change" test "$(settings)" = "${would:+  ruleset 'agent-pr: dev' $would}"
+  su; want_rc "settings, $what: run" 0
+  check "settings, $what: run says what changes" test "$(settings)" = "${line:+  ruleset 'agent-pr: dev' $line}"
+  su; check "settings, $what: the next run has none to name" test -z "$(settings)"
+done <<CASES
+a branch and two approvals|changes conditions.ref_name.include from ["refs/heads/dev","refs/heads/release"] to ["refs/heads/dev"], pull_request.required_approving_review_count from 2 to 0.|.conditions.ref_name.include += ["refs/heads/release"] | (.rules[] | select(.type == "pull_request") | .parameters.required_approving_review_count) = 2
+turned off|changes enforcement from "disabled" to "active".|.enforcement = "disabled"
+another target|changes target from "tag" to "branch".|.target = "tag"
+someone may bypass it|changes bypass_actors from [{"actor_id":5,"actor_type":"RepositoryRole","bypass_mode":"always"}] to [].|.bypass_actors = [{actor_id: 5, actor_type: "RepositoryRole", bypass_mode: "always"}]
+a setting that is false|changes pull_request.required_review_thread_resolution from false to true.|(.rules[] | select(.type == "pull_request") | .parameters.required_review_thread_resolution) = false
+a setting that isn't there|changes pull_request.allowed_merge_methods from nothing to ["rebase"].|del(.rules[] | select(.type == "pull_request") | .parameters.allowed_merge_methods)
+the owner's reviewers|changes pull_request.required_reviewers from [{"file_patterns":["*.sh"],"minimum_approvals":1,"reviewer":{"id":9,"type":"Team"}}] to GitHub's default.|(.rules[] | select(.type == "pull_request") | .parameters.required_reviewers) = [{file_patterns: ["*.sh"], minimum_approvals: 1, reviewer: {id: 9, type: "Team"}}]
+a setting of the checks' rule|changes required_status_checks.do_not_enforce_on_create from true to GitHub's default.|(.rules[] | select(.type == "required_status_checks") | .parameters.do_not_enforce_on_create) = true
+GitHub's own default turned off|changes pull_request.require_extra_approval_for_unattributed_changes from false to GitHub's default.|(.rules[] | select(.type == "pull_request") | .parameters.require_extra_approval_for_unattributed_changes) = false
+a condition that setup doesn't send|changes conditions.repository_name.include from ["x"] to GitHub's default.|.conditions.repository_name = {include: ["x"], exclude: [], protected: false}
+a long value|changes conditions.ref_name.include from ${long_list:0:200}... to ["refs/heads/dev"].|.conditions.ref_name.include += ["$long"]
+strange characters|changes conditions.ref_name.include from ["refs/heads/dev","a\u001b[31m\n???é"] to ["refs/heads/dev"].|.conditions.ref_name.include += ["a\u001b[31m\n\u009b\u202e\u2028é"]
+rules that are missing|gets the rules that it lacks: deletion, pull_request.|.rules |= map(select(.type != "deletion" and .type != "pull_request"))
+empty ones that setup doesn't send||(.rules[] | select(.type == "pull_request") | .parameters) += {a: null, b: false, c: [], d: {}, e: 0, f: ""} | .conditions.added = {} | .added = 1
+an empty one that isn't there||del(.conditions.ref_name.exclude)
+only the checks||(.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks) |= (.[1:] + [{context: "e2e", integration_id: 77}])
+no rule for the checks||.rules |= map(select(.type != "required_status_checks"))
+only a rule of the owner's||.rules += [{type: "required_signatures", parameters: {strict: true}}]
+nothing||.
+CASES
+# A name from GitHub reaches the terminal without its control characters too.
+new_repo current; put_ruleset 1 'agent-pr: dev' "$dev_ok,e2e"$'\e[2J@77'; put_ruleset 2 'agent-pr: default branch' "$def_ok"
+edit_ruleset 1 '.rules += [{type: "a\u001b[2J"}] | .conditions.ref_name["b\u001b[2J"] = true'
+su; check "strange names: run names the rule, the setting and the check" test "$(grep -cE '(loses .*: a|changes .*\.b|requiring: e2e)\?\[2J' "$c/out")" -eq 3
+check_not "strange names: no control character is printed" grep -q $'\e' "$c/out"
 
 # A ruleset GitHub refuses is reported with GitHub's reason. gh's own line holds only the message,
 # and the reason is in the errors of the body. A repo without the app refuses the app as a check
@@ -1198,10 +1237,10 @@ check "a 403 that names no plan: run prints gh's line as it is" grep -qFx "GitHu
 check_not "a 403 that names no plan: not blamed on the plan" grep -qF 'GitHub Pro' "$c/out"
 # After a refused write the ruleset is as it was. The run says how it differs, and not that anything went or came.
 new_repo current; put_ruleset 1 'agent-pr: dev' 'review,risk-gate'; put_ruleset 2 'agent-pr: default branch' "$def_ok"
-edit_ruleset 1 '.rules += [{type: "required_signatures"}]'; refusal '{"message":"Resource not accessible by personal access token","status":"403"}'
+edit_ruleset 1 '.rules += [{type: "required_signatures"}] | .rules |= map(select(.type != "deletion")) | .enforcement = "evaluate"'; refusal '{"message":"Resource not accessible by personal access token","status":"403"}'
 su; want_rc "a refused ruleset: run" 1
-check "a refused ruleset: run says how it differs" grep -Fxq "  $(not_named 'agent-pr: dev' main)" "$c/out"
-check_not "a refused ruleset: run says nothing of what would have changed" grep -qE 'loses? the rules|(stops?|starts?) requiring' "$c/out"
+check "a refused ruleset: run says how it differs" grep -Fxq "  $(not_named 'agent-pr: dev' main), and its other settings differ too" "$c/out"
+check_not "a refused ruleset: run says nothing of what would have changed" grep -qE "loses? the rules|(stops?|starts?) requiring|' (would )?(changes?|gets?) " "$c/out"
 new_repo current; verdict_wf
 STUB_FAIL='-X PUT repos/NoYume/stub/rulesets/1' su; want_rc "a refusal with no reasons: run" 1
 check "a refusal with no reasons: run prints gh's line as it is" grep -qFx "GitHub refused ruleset 'agent-pr: dev': gh: Server Error (HTTP 500)" "$c/out"
@@ -1317,11 +1356,27 @@ su --dry-run; check "policy, the owner's rule goes: dry run says that it would" 
 echo '{"message":"Resource not accessible by personal access token","status":"403"}' >"$c/policy_refusal.json"
 su; want_rc "policy, the write is refused: run" 1
 check "policy, the write is refused: run says that it differs" grep -Fxq "$policy_off" "$c/out"
-check_not "policy, the write is refused: run doesn't say that the owner's rule went" grep -qE 'loses? the rules' "$c/out"
+check_not "policy, the write is refused: run doesn't say that anything went or changed" grep -qE "loses? the rules|' (would )?changes? " "$c/out"
 rm "$c/policy_refusal.json"
 su; check "policy, the owner's rule goes: run says so" grep -Fxq "$loses restrict_actors, restrict_action_events" "$c/out"
 new_repo current; echo public >"$c/visibility.txt"; digest_on pull_request_target; put_policy "$gate_file"
 su; check_not "policy, no rule of the owner's: none is named" grep -qF 'loses the rules' "$c/out"
+# It names each setting of the policy that the write changes, as it does for a ruleset.
+while IFS='|' read -r what line edit; do
+  new_repo current; echo public >"$c/visibility.txt"; digest_on pull_request_target; put_policy "$both_files"
+  jq -c "$edit" "$c/policy.7.json" >"$c/edited" && mv "$c/edited" "$c/policy.7.json"
+  su --check; check "policy settings, $what: check changes nothing, so it names none" test -z "$(settings)"
+  would=${line/#changes/would change}; would=${would/#gets/would get}
+  su --dry-run; check "policy settings, $what: dry run says what would change" test "$(settings)" = "  the Actions policy '$policy_name' $would"
+  su; check "policy settings, $what: run says what changes" test "$(settings)" = "  the Actions policy '$policy_name' $line"
+  su; check "policy settings, $what: the next run has none to name" test -z "$(settings)"
+done <<CASES
+an event that the owner added|changes restrict_action_events.allowed_events from ["pull_request_target","workflow_dispatch"] to ["pull_request_target"].|.rules[0].parameters.allowed_events += ["workflow_dispatch"]
+the gate left out|changes conditions.workflow_path.exclude from $gate_file to [].|.conditions.workflow_path.exclude = $gate_file
+fewer files|changes conditions.workflow_path.include from $gate_file to $both_files.|.conditions.workflow_path.include = $gate_file
+turned off, with the files in another order|changes enforcement from "disabled" to "active".|.enforcement = "disabled" | .conditions.workflow_path.include |= reverse | .created_at = "2026-12-02"
+no rules|gets the rules that it lacks: restrict_action_events.|.rules = []
+CASES
 new_repo current; echo public >"$c/visibility.txt"
 for run in --dry-run ''; do
   su $run; check_not "no policy yet, ${run:-run}: nothing differs" grep -qF 'differs from what' "$c/out"
