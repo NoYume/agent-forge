@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# A stand-in for the claude CLI in the tests of verify-judge. In $STUB_DIR it writes: claude.argv,
+# the last call's arguments, each ended by a NUL; claude.env, the folder it ran in and which of the
+# variables it must or must not get reached it; claude.in, the last call's stdin; claude.calls, one
+# line per call; claude.pid, the process of the last call.
+# It then does what $STUB_JUDGE says:
+#   ok        a session with StructuredOutput alone that answers $STUB_DIR/answer.json, or no answers
+#   exit1     a failed call with a message on stderr
+#   iserror   a session that ends in an error result
+#   nostruct  a result with no structured_output
+#   tool      a session with Bash in its tool list
+#   hang      no answer for 30 seconds
+#   deaf      the same, and it ignores TERM. It writes claude.deaf once it does.
+set -euo pipefail
+echo called >>"$STUB_DIR/claude.calls"
+echo $$ >"$STUB_DIR/claude.pid"
+printf '%s\0' "$@" >"$STUB_DIR/claude.argv"
+{
+  printf 'cwd-empty %s\n' "$([[ -z $(ls -A) ]] && echo yes || echo no)"
+  printf 'disable-mds %s\n' "${CLAUDE_CODE_DISABLE_CLAUDE_MDS:-}"
+  printf 'updater-off %s\n' "${DISABLE_AUTOUPDATER:-}"
+  printf 'gh-token %s\n' "${GH_TOKEN+set}"
+  printf 'github-token %s\n' "${GITHUB_TOKEN+set}"
+  printf 'token-check %s\n' "${VERIFY_TOKEN_CHECK+set}${REVIEW_TOKEN_CHECK+set}"
+} >"$STUB_DIR/claude.env"
+cat >"$STUB_DIR/claude.in"
+
+init() { jq -cn --argjson tools "$1" '{type: "system", subtype: "init", tools: $tools, mcp_servers: []}'; }
+answer() {
+  if [[ -f $STUB_DIR/answer.json ]]; then jq -c '{type: "result", is_error: false, structured_output: .}' "$STUB_DIR/answer.json"
+  else echo '{"type": "result", "is_error": false, "structured_output": {"answers": []}}'; fi
+}
+case ${STUB_JUDGE:-ok} in
+  ok) init '["StructuredOutput"]'; answer ;;
+  exit1) echo "stub claude: boom" >&2; exit 1 ;;
+  iserror) init '["StructuredOutput"]'; echo '{"type": "result", "is_error": true, "result": "broken"}' ;;
+  nostruct) init '["StructuredOutput"]'; echo '{"type": "result", "is_error": false, "result": "hello"}' ;;
+  tool) init '["StructuredOutput", "Bash"]'; answer ;;
+  hang) exec sleep 30 ;;
+  deaf) trap '' TERM; : >"$STUB_DIR/claude.deaf"; exec sleep 30 ;;
+  *) echo "stub claude: unknown STUB_JUDGE word" >&2; exit 98 ;;
+esac
