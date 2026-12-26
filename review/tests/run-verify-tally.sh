@@ -1098,6 +1098,22 @@ gone 67 670
 run --table "$d/table.md"
 row "a report deleted while its PR had a row of ?" "$d/table.md" 67 "| #67 | aaaaa67 | $(ago 5) | 1 | 0 | 0 | - | yes | report missing |  |"
 
+# A row of ? with a later fix stays when the PR can be read and has no report. An open PR counts for nothing yet.
+setup unreadfixed; pr 65 MERGED; pr 66 MERGED; pr 67 OPEN
+kept="| #66 | ? | ? | ? | ? | ? | ? | ? |  |#70 |"
+table "| #67 | ? | ? | ? | ? | ? | ? | ? |  | #71 |" "$kept" "| #65 | ? | ? | ? | ? | ? | ? | ? |  |   |"
+for each in "a run" "the next one"; do
+  run --table "$d/table.md"
+  want_rc "a later fix and no report, $each" 0
+  check "a later fix and no report, $each: the row stays and the one with no fix goes" test "$(rows_of "$d/table.md")" = "67 66 "
+  has "a later fix and no report, $each: byte for byte" "$d/table.md" "$kept"
+  has "a later fix and no report, $each: it counts as wrong, the open one doesn't" "$d/table.md" \
+    "Right: 0. Wrong: 1. Not marked yet: 0. That makes 1 of the 20 reports that decide about the second stage. Not in these: 1 PR that is open or has no claim that held or was contradicted."
+done
+report 66 660 aaaaa66 5 1 0 0 0 0 0
+run --table "$d/table.md"
+row "a later fix, and then a report: a real row with the fix" "$d/table.md" 66 "| #66 | aaaaa66 | $(ago 5) | 1 | 0 | 0 | - | yes |  |#70 |"
+
 # A PR with no report is nearly always readable. It doesn't hide that no PR with one could be read.
 setup unreadall; pr 65 MERGED; pr 66 MERGED; pr 67 MERGED
 report 66 660 aaaaa66 5 1 0 0 0 0 0; react 66 660 NoYume -1

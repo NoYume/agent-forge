@@ -41,7 +41,7 @@ The line under the table counts the reports towards the 20 that decide about the
 Things to know:
 
 - GitHub deletes a report's counts after 90 days. A row that was never saved by then reads `?`.
-- A PR that can't be read, for example because it has more than 250 commits, keeps its saved row. Without one it gets a row of `?`, which doesn't count until a run can read the PR. A line under the table gives the reason.
+- A PR that can't be read, for example because it has more than 250 commits, keeps its saved row. Without one it gets a row of `?`, which doesn't count until a run can read the PR. A line under the table gives the reason. A row of `?` whose `fixed later by` is filled counts as wrong, and stays even if the PR turns out to have no report.
 - `--table` rewrites the whole file. It keeps `fixed later by` and loses any other text you added.
 - Don't redirect the output onto the saved table. The shell empties the file before the script reads it.
 - If none of the 20 is wrong, the true error rate can still be as high as about 14%, at 95% confidence.
