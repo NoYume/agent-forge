@@ -2034,3 +2034,9 @@ deny	feature	git am --message-id -m --no-verify x.patch
 allow	feature	git am -3 -p2 x.patch
 allow	feature	git am -C1 -c x.patch
 deny	feature	git am -C 1 --no-verify x.patch
+deny	feature	git clone -vc core.hooksPath=/dev/null u d
+deny	feature	git clone -4c core.hooksPath=/dev/null u d
+deny	feature	git clone -6ccore.hooksPath=/dev/null u d
+deny	feature	git clone --conf core.hooksPath=/dev/null u d
+deny	feature	git clone --conf=core.hooksPath=/dev/null u d
+allow	feature	git clone -vc core.autocrlf=false u d
