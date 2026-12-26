@@ -23,13 +23,13 @@
 #     allowed, and a push that names one of those branches is not.
 #   - Text in a command (a heredoc, a here-string, the words of an `echo`) is judged like a
 #     command, unless nothing in the command could run it.
-#   - Not seen: an alias of git or of the shell, a script that was already in a file, a string handed to another
-#     program (`python3 -c`, `screen`, `tmux send-keys`), to a function or to an array, a command in a variable after a
-#     program that isn't known here (`mytool $A`), a word that only a run would tell (`$(cat name.txt)`, `read b`, `xargs`,
-#     `ma?n`, `${!X}`, `pu${X}sh` when nothing in the command sets X), words cut by another `IFS`, zsh's short loops
-#     (`for b (main dev) git push origin $b`), a commit in a worktree that the command itself adds on `main`, what
-#     `git bisect run` runs, what is set for one program alone (`GIT_DIR=../x git commit`, `env B=main bash -c ...`,
-#     `X=1 git ${X:-push}`), and, for the rules
+#   - Not seen: an alias of git or of the shell, a script that was already in a file, a Python file that the command
+#     writes and runs, a string handed to another program (`python3 -c`, `screen`, `tmux send-keys`), to a function or to
+#     an array, a command in a variable after a program that isn't known here (`mytool $A`), a word that only a run would
+#     tell (`$(cat name.txt)`, `read b`, `xargs`, `ma?n`, `${!X}`, `pu${X}sh` when nothing in the command sets X), words
+#     cut by another `IFS`, zsh's short loops (`for b (main dev) git push origin $b`), a commit in a worktree that the
+#     command itself adds on `main`, what `git bisect run` runs, what is set for one program alone
+#     (`GIT_DIR=../x git commit`, `env B=main bash -c ...`, `X=1 git ${X:-push}`), and, for the rules
 #     that aren't about commits, pushes or hooks, a word in a variable or in `$'...'` (`gh pr $M 5`), and a `--auto` that is
 #     only part of a text (`gh pr merge 5 --body "no --auto"`). On `gh` it also misses a `gh pr merge` that reads from a
 #     file outside `/dev` (`gh pr merge<x`), one that ends at the quote of a text that a shell runs
