@@ -2345,3 +2345,22 @@ allow	feature	v=$(gh api "repos/$(cat repo)" \{nl}  --jq .visibility){nl}jq -f q
 allow	feature	gh api "repos/$(cat repo)/issues/5/comments" \{nl}  -f body=x
 allow	feature	echo "gh" && gh workflow run a.yml -f ref=dev
 allow	feature	gh api "repos/$(cat repo)" \{nl}  --paginate --jq .full_name
+deny	feature	gh api -X PATCH "repos/$REPO" -f private=true
+deny	feature	gh -f x=y api repos/$REPO
+deny	feature	gh "api" repos/$REPO -X DELETE
+deny	feature	gh a'p'i -XDELETE "repos/$REPO"
+deny	feature	gh -R o/r api "repos/$REPO" -X PUT
+deny	feature	gh api \{nl}  "repos/$REPO" -X PATCH
+deny	feature	gh \{nl}api repos/$REPO -if x=y
+deny	feature	gh api -X PATCH repos/${REPO}/ --input f
+deny	feature	for r in o/a; do gh api "repos/$r" --method DELETE; done
+allow	feature	for r in a b; do gh issue create -R "me/$r" --title "Rename the branch" -F "$TMP/repos/$r.md"; done
+allow	feature	gh pr create --base dev --title "x" -F ~/work/repos/$r-body.md
+allow	feature	gh pr view 5 --json body -q .body > ~/repos/$r.md; gh pr edit 5 -F ~/repos/$r.md
+allow	feature	gh workflow run sync.yml -f ref=dev -f target=repos/$r
+allow	feature	gh release create v1 repos/$r.zip -F notes.md
+allow	feature	gh release create v1 --notes "repos/$REPO" -F notes.md
+allow	feature	gh issue comment 5 -F repos/$r
+allow	feature	gh gist create -f a.md repos/$name
+allow	feature	gh run download 5 -D repos/$r -n api-docs
+allow	feature	gh pr comment 5 -F "$D/repos/$api"
