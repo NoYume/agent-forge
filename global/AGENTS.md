@@ -39,7 +39,7 @@ In an existing project, check what it already uses (`bun.lock`/`bun.lockb`, `pac
 
 - **Read-only git is fine:** run `git status`, `git diff`, `git log`, `git show`, `git blame`, `git branch` (listing), etc. freely to gather information.
 - **Your own branches are yours to work on:** the Agent PR workflow below covers adding, committing, branching, worktrees, fetching, and rebasing and pushing your own branches. Any other git command that changes the repo or working tree (`reset`, `restore` or `clean` on my changes, `stash`, deleting branches you didn't make, tags, rewriting pushed history on a branch you share with me, `pull` or `merge` into `main` or `dev`) needs my explicit request; otherwise give me the commands in a fenced code block to copy and paste.
-- **Repo overrides:** a repo listed in `~/.claude/git-repo-overrides` follows the Git section of its own `CLAUDE.md` where the two differ, and `push-main` behind its path lets you commit on and push to `main` there. Branch names, commit messages and attribution apply in every repo.
+- **Repo overrides:** a repo listed in `~/.claude/git-repo-overrides` follows the Git section of its own `CLAUDE.md` where the two differ, and `push-main` behind its path lets you commit on and push to `main` or `master` there, except in auto mode, whose rules still refuse it. Branch names, commit messages and attribution apply in every repo.
 - **agent-forge:** `~/agent-forge` holds these rules and is live in every session. It stays checked out on `dev`, and `scripts/sync.sh` fast-forwards it at session start. Don't edit, commit or switch branches there; change it from a worktree, through a PR.
 
 ## Agent PR workflow
