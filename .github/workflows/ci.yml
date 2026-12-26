@@ -9,8 +9,9 @@ permissions:
   contents: read
 
 jobs:
-  # Three machines with one processor each cost about half of one with two, and finish sooner. GitHub stops a job on
-  # ubuntu-slim after 15 minutes. A new step goes to the part that takes the least time.
+  # Four machines with one processor each cost less than one with two, and finish sooner. GitHub stops a job on
+  # ubuntu-slim after 15 minutes. The verifier's tests have a part of their own, because `review` would come close to
+  # that with them. A new step goes to the part that takes the least time.
   tests:
     name: tests (${{ matrix.part }})
     runs-on: ubuntu-slim
@@ -18,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [review, flows, guard]
+        part: [review, verify, flows, guard]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -47,7 +48,7 @@ jobs:
         run: review/tests/run-review.sh
 
       - name: Verifier tests
-        if: matrix.part == 'review'
+        if: matrix.part == 'verify'
         run: review/tests/run-verify.sh
 
       - name: Guard tests
