@@ -185,7 +185,7 @@ if [[ -n $finished ]]; then
   # The check of this very plan is there: this job ran before. The check stands, and a comment with other
   # results than its check would mislead.
   jq -e --arg results "$results_sha" '.results == $results' <<<"$finished" >/dev/null ||
-    die "the finished report on ${new:0:7} has other results than this run, so nothing is posted and its check stands"
+    die "the finished report on ${new:0:7} has other results than this run. A commit gets only one finished report, so nothing is posted and its check stands"
   comments
   line="<!-- agent-verify $new $plan_sha -->"
   [[ -z $cause ]] || line="<!-- agent-verify $new failed $plan_sha -->"
