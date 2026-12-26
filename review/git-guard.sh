@@ -25,7 +25,7 @@
 #     allowed, and a push that names one of those branches is not.
 #   - Text in a command (a heredoc, a here-string, the words of an `echo`) is judged like a
 #     command, unless nothing in the command could run it.
-#   - Not seen: an alias of git or of the shell, or a subcommand from another package (`git cz`); a script that was
+#   - Not seen: an alias of git, of gh or of the shell, or a subcommand from another package (`git cz`); a script that was
 #     already in a file; a file that the command writes for another program than a shell and runs (`x.py`, `x.mjs`, a
 #     `Makefile`); a script that it writes and starts behind a program the guard doesn't know (`rtk ./x.sh`); a string or
 #     a heredoc handed to another program (`python3 -c`, `python3 -`, `screen`, `tmux send-keys`); a string handed to a
