@@ -972,8 +972,8 @@ new_clone() { # new_clone <folder> <the words after clone>
   shift
   while (( $# )); do
     case $1 in
-      -b | --branch) known "${2:-}"; on=$filled; shift ;;
-      --con | --conf | --confi | --config) no_hooks_path "${2:-}"; shift ;;   # git takes a long flag cut short
+      -b | --br | --bra | --bran | --branc | --branch) known "${2:-}"; on=$filled; shift ;;
+      --co | --con | --conf | --confi | --config) no_hooks_path "${2:-}"; shift ;;   # git takes a long flag cut short
       -c) no_hooks_path "${2:-}"; shift ;;
       -c?*) no_hooks_path "${1#-c}" ;;
       # `-qc <setting>` too, behind flags that take no value.
@@ -981,8 +981,8 @@ new_clone() { # new_clone <folder> <the words after clone>
         if [[ $1 =~ ^-[qnlsv46]+c(.*)$ ]]; then
           if [[ -n ${BASH_REMATCH[1]} ]]; then no_hooks_path "${BASH_REMATCH[1]}"; else no_hooks_path "${2:-}"; shift; fi
         fi ;;
-      --con=* | --conf=* | --confi=* | --config=*) no_hooks_path "${1#*=}" ;;
-      --branch=*) known "${1#*=}"; on=$filled ;;
+      --co=* | --con=* | --conf=* | --confi=* | --config=*) no_hooks_path "${1#*=}" ;;
+      --br=* | --bra=* | --bran=* | --branc=* | --branch=*) known "${1#*=}"; on=$filled ;;
       -b?*) known "${1#-b}"; on=$filled ;;
       -o | --origin | --depth | --reference | --reference-if-able | --filter | -j | --jobs | --separate-git-dir | --template | -u | --upload-pack | --upstream-remote-name | --shallow-since | --shallow-exclude | --server-option | --bundle-uri | --ref-format | --revision) shift ;;
       -*) ;;

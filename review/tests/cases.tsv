@@ -2156,3 +2156,7 @@ deny	feature	git rebase --exe="git commit --no-verify" dev
 allow	feature	git rebase -kx "make test" dev
 allow	feature	git rebase --exe "bun test" dev
 allow	feature	git rebase --empty=drop dev
+deny	feature	git clone --co core.hooksPath=/x u d
+deny	feature	git clone --co=core.hooksPath=/x u d
+allow	feature	git clone --br feature/y u && cd u && git commit -m x
+allow	feature	git clone --bran=feature/y u d && git -C d commit -m x
