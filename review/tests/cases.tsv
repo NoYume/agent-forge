@@ -2989,6 +2989,7 @@ deny	feature	curl -X POST "https://api.github.com/repos/$REPO/merges" -d @b.json
 # curl: a repo from a command with a slash in it is still a repo.
 deny	feature	R=$(git remote get-url origin | sed 's#https://github.com/##; s#.git##'); curl -X PATCH "https://api.github.com/repos/$R" -d @b.json
 deny	feature	R=$(jq -r .repo ./a/b/c.json); curl -X DELETE https://api.github.com/repos/$R
+deny	feature	R=$(jq -r .repo ./a/b/c.json); curl -X DELETE -o /tmp/out "https://api.github.com/repos/$R"
 deny	feature	R=${GITHUB_REPOSITORY:-$(cat a/b/repo)}; curl -X PATCH "https://api.github.com/repos/$R" -d @b.json
 allow	feature	R=o/r; curl -d @i.json https://api.github.com/repos/$R/topics
 allow	feature	R=$(cat a/b/repo); curl -d @i.json https://api.github.com/repos/$R/issues
