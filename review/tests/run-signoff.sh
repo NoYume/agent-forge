@@ -725,7 +725,7 @@ new_tree() {
   cp "$script" "$t/review/signoff-agent-pr"
   cp "$here/../templates/agent-repo/.github/agent-gate/common.jq" "$here/../templates/agent-repo/.github/agent-gate/checks" "$gate/"
   cp "$here/../../.github/agent-gate/common.jq" "$t/.github/agent-gate/"
-  cp "$here/../../.github/verifier/verify-rules" "$here/../../.github/verifier/verify.jq" "$t/.github/verifier/"
+  cp "$here/../../.github/verifier/"{verify-rules,verify.jq,visible.jq} "$t/.github/verifier/"
   printf '%s' "$t"
 }
 # stand_in <file> <bash line>...
