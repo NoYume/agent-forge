@@ -50,7 +50,7 @@ pr() { add prs.json "{\"number\": $1, \"state\": \"$2\", \"headRefOid\": \"$(pri
 # comment <pr> <id> <first line> <days old> [app id]
 comment() {
   add "comments-$1.json" "$(jq -nc --argjson id "$2" --arg line "$3" --arg day "$(ago "$4")" --arg app "${5:-$APP}" \
-    '{id: $id, node_id: "IC_\($id)", body: ($line + "\n**Verifier: 9 of 9 claims confirmed.**"), created_at: ($day + "T12:00:00Z"),
+    '{id: $id, node_id: "IC_\($id)", body: ($line + "\n**Verifier: 9 of 9 claims held for every input tried.**"), created_at: ($day + "T12:00:00Z"),
       user: {login: "code-review-penguin[bot]"}, performed_via_github_app: (if $app == "none" then null else {id: ($app | tonumber)} end),
       reactions: {"+1": 0, "-1": 0}}')"
 }

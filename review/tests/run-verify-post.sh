@@ -151,7 +151,7 @@ plan_words="The claims or the probes could not be written."
 run_words="The probes could not be run."
 text_words="The report held what looks like a credential"
 none_words="The PR's description claims nothing"
-headline="**Verifier: 1 of 2 claims confirmed, 1 contradicted. Edge cases: 1 worth a look.**"
+headline="**Verifier: 1 of 2 claims held for every input tried, 1 contradicted. Edge cases: 1 worth a look.**"
 
 # === verify-post
 
@@ -167,7 +167,7 @@ ptest_whole() {
       counts: {claims: 2, confirmed: 1, contradicted: 1, unchecked: 0, edge_held: 0, edge_look: 1, edge_unchecked: 0},
       earlier: {contradicted: 0, look: 0}}')" "$(state 1)"
   is "a whole run: the check's name, commit, title and summary" \
-    "[\"verifier report\",\"$(id 1)\",\"1 of 2 confirmed, 1 contradicted; edge cases: 1 worth a look\",\"The report is the PR's comment for this commit.\\n\"]" \
+    "[\"verifier report\",\"$(id 1)\",\"1 of 2 held, 1 contradicted; edge cases: 1 worth a look\",\"The report is the PR's comment for this commit.\\n\"]" \
     "$(jq -c '.[0] | [.name, .head_sha, .output.title, .output.summary]' "$c/checks.json")"
   is "a whole run: the comment names the commit and the plan" "<!-- agent-verify $(id 1) $psha -->" "$(body | head -n 1)"
   has "a whole run: the comment's counts" "$(body)" "$headline"
@@ -416,18 +416,18 @@ ptest_title() {
   fail_run() { head_is "$1"; files "$1"; plan_job=failure; psha='' jshas=''; send "$1"; plan_job=success; }
 
   newcase title; report 1
-  is "title: a first report with a failure" "1 of 2 confirmed, 1 contradicted; edge cases: 1 worth a look" "$(title 1)"
+  is "title: a first report with a failure" "1 of 2 held, 1 contradicted; edge cases: 1 worth a look" "$(title 1)"
   report 2 40 40 40
-  is "title: a clean report after a failure" "2 of 2 confirmed; edge cases: 1 held; earlier: 1 contradicted, 1 worth a look" "$(title 2)"
+  is "title: a clean report after a failure" "2 of 2 held; edge cases: 1 held; earlier: 1 contradicted, 1 worth a look" "$(title 2)"
   of 2 .counts > "$c/counts.json"
   is "title: it is the sign-off's line" "$("$vdir/verify-rules" line "$c/counts.json" --earlier 1 1)" "$(title 2)"
   fail_run 3
   is "title: a failed run after a failure" "Not verified; earlier: 1 contradicted, 1 worth a look" "$(title 3)"
   report 4 40 41 40
-  is "title: a failure of its own and an earlier one" "1 of 2 confirmed, 1 contradicted; edge cases: 1 held; earlier: 1 contradicted, 1 worth a look" "$(title 4)"
+  is "title: a failure of its own and an earlier one" "1 of 2 held, 1 contradicted; edge cases: 1 held; earlier: 1 contradicted, 1 worth a look" "$(title 4)"
 
   newcase title-clean; report 1 40 40 40; report 2 40 40 40
-  is "title: two clean reports" "2 of 2 confirmed; edge cases: 1 held" "$(title 2)"
+  is "title: two clean reports" "2 of 2 held; edge cases: 1 held" "$(title 2)"
   fail_run 3
   is "title: a failed run with no earlier failure" "Not verified" "$(title 3)"
   is "title: that run has no counts" "$none" "$(of 3 '[.counts[]]')"
@@ -603,7 +603,7 @@ ptest_guards() {
   report 2
   ran "over 999 earlier failures"
   is "over 999 earlier failures: 999" '{"contradicted":999,"look":999}' "$(of 2 .earlier)"
-  is "over 999 earlier failures: the title" "1 of 2 confirmed, 1 contradicted; edge cases: 1 worth a look; earlier: 999 contradicted, 999 worth a look" "$(title 2)"
+  is "over 999 earlier failures: the title" "1 of 2 held, 1 contradicted; edge cases: 1 worth a look; earlier: 999 contradicted, 999 worth a look" "$(title 2)"
 
   newcase open-check; report 1
   jq -c 'map(.status = "in_progress")' "$c/checks.json" > "$c/edited"; mv "$c/edited" "$c/checks.json"

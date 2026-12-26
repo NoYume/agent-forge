@@ -553,40 +553,40 @@ check "no verify.yml and no check: verify.yml is asked for on the default branch
 
 c=$(new_world)
 report "$c" "$head1" "$(rec "$head1" done "$(counts 5 3 1 1 1 1 1)" 0 0)"
-shows "a report" "$c" '3 of 5 confirmed, 1 contradicted, 1 not checked; edge cases: 1 worth a look, 1 not checked, 1 held'
+shows "a report" "$c" '3 of 5 held, 1 contradicted, 1 not checked; edge cases: 1 worth a look, 1 not checked, 1 held'
 check_not "a report: verify.yml is not asked for" grep -q 'contents/' "$c/log"
 c=$(verified_world)
 report "$c" "$head1" "$(rec "$head1" done "$failure" 2 1)"
-shows "a report with earlier failures" "$c" '2 of 3 confirmed, 1 contradicted; earlier: 2 contradicted, 1 worth a look'
+shows "a report with earlier failures" "$c" '2 of 3 held, 1 contradicted; earlier: 2 contradicted, 1 worth a look'
 
 # A newer report on a commit that a force-push replaced, or on an older commit of the PR.
 c=$(new_world)
 report "$c" "$head1" "$(rec "$head1" done "$clean" 0 0)"
 report "$c" "$older" "$(rec "$older" done "$failure" 0 0)"
 mv "$c/commits" "$c/pushed"
-shows "a newer failure on a replaced commit" "$c" '3 of 3 confirmed; earlier: 1 contradicted'
+shows "a newer failure on a replaced commit" "$c" '3 of 3 held; earlier: 1 contradicted'
 c=$(new_world)
 report "$c" "$head1" "$(rec "$head1" done "$failure" 0 0)"
 report "$c" "$older" "$(rec "$older" done "$(counts 3 1 2 0 0 1 0)" 1 0)"
-shows "the head's own failure is not counted as earlier" "$c" '2 of 3 confirmed, 1 contradicted; earlier: 2 contradicted, 1 worth a look'
+shows "the head's own failure is not counted as earlier" "$c" '2 of 3 held, 1 contradicted; earlier: 2 contradicted, 1 worth a look'
 c=$(new_world)
 report "$c" "$head1" "$(rec "$head1" done "$(counts 3 2 1 0 0 1 0)" 0 0)"
 report "$c" "$older" "$(rec "$older" done "$clean" 0 0)"
-shows "a sum below 0" "$c" '2 of 3 confirmed, 1 contradicted; edge cases: 1 worth a look'
+shows "a sum below 0" "$c" '2 of 3 held, 1 contradicted; edge cases: 1 worth a look'
 c=$(new_world)
 report "$c" "$head1" "$(rec "$head1" done "$clean" 0 0)"
 report "$c" "$older" "$(rec "$older" done "$(counts 3 2 1 0 0 1 0)" 999 999)"
-shows "a sum over 999" "$c" '3 of 3 confirmed; earlier: 999 contradicted, 999 worth a look'
+shows "a sum over 999" "$c" '3 of 3 held; earlier: 999 contradicted, 999 worth a look'
 c=$(new_world)
 report "$c" "$head1" "$(rec "$head1" done "$failure" 2 0)"
 : >"$c/late"
-shows "GitHub's list is late" "$c" '2 of 3 confirmed, 1 contradicted; earlier: 2 contradicted'
+shows "GitHub's list is late" "$c" '2 of 3 held, 1 contradicted; earlier: 2 contradicted'
 # A late list that still shows an older report, which has fewer: each number keeps the head's own.
 c=$(new_world)
 report "$c" "$older" "$(rec "$older" done "$(counts 3 2 1 0 0 1 0)" 0 1)"
 report "$c" "$head1" "$(rec "$head1" done "$clean" 2 0)"
 : >"$c/late"
-shows "GitHub's list is late and has an older report" "$c" '3 of 3 confirmed; earlier: 2 contradicted, 2 worth a look'
+shows "GitHub's list is late and has an older report" "$c" '3 of 3 held; earlier: 2 contradicted, 2 worth a look'
 
 # --- a run that was not verified.
 c=$(verified_world)
@@ -643,7 +643,7 @@ report "$c" "$head1" "$(rec "$head1" done "$failure" 0 0)" github-actions
 VERDICT_APP_ID=999 report "$c" "$head1" "$(rec "$head1" done "$failure" 0 0)"
 report "$c" "$head1" "$(rec "$head1" done "$failure" 0 0)" "$bot" completed 'review verdict'
 report "$c" "$head1" ''
-shows "which check" "$c" '3 of 3 confirmed'
+shows "which check" "$c" '3 of 3 held'
 for app in 'github-actions 15368' "$bot 999" 'github-actions 999'; do
   for world in new_world verified_world; do
     c=$($world)
@@ -697,7 +697,7 @@ for text in "$(rec "$older" done "$(counts 3 9 0 0 0 0 0)" 0 0)" "$(rec "$older"
   for head_has in report nothing; do
     c=$(verified_world)
     want=$unread
-    [[ $head_has == nothing ]] || { report "$c" "$head1" "$(rec "$head1" done "$clean" 0 0)"; want="3 of 3 confirmed$alone"; }
+    [[ $head_has == nothing ]] || { report "$c" "$head1" "$(rec "$head1" done "$clean" 0 0)"; want="3 of 3 held$alone"; }
     report "$c" "$older" "$text"
     shows "the newest report is odd (head: $head_has, $text)" "$c" "$want"
   done
@@ -711,7 +711,7 @@ shows "asking for verify.yml fails" "$c" "$unread" STUB_FAIL='contents/'
 for call in graphql 'pulls/12'; do
   c=$(new_world)
   report "$c" "$head1" "$(rec "$head1" done "$clean" 0 0)"
-  shows "the older reports can't be read [$call]" "$c" "3 of 3 confirmed$alone" STUB_FAIL="$call"
+  shows "the older reports can't be read [$call]" "$c" "3 of 3 held$alone" STUB_FAIL="$call"
   c=$(verified_world)
   shows "the older reports can't be read, no check on the head [$call]" "$c" "$unread" STUB_FAIL="$call"
 done
@@ -741,7 +741,7 @@ world() {
 from() { local c; c=$(world "$3"); RUN=$1/review/signoff-agent-pr shows "$2" "$c" "$4"; }
 
 tree=$(new_tree)
-from "$tree" "the copy works" head '3 of 3 confirmed'
+from "$tree" "the copy works" head '3 of 3 held'
 rm -r "$tree/.github/verifier"
 from "$tree" "no verifier folder, no verify.yml" no-verifier ''
 from "$tree" "no verifier folder, a check" head "$unread"
@@ -749,14 +749,14 @@ from "$tree" "no verifier folder, verify.yml" no-check "$unread"
 tree=$(new_tree); rm "$tree/.github/agent-gate/common.jq"
 from "$tree" "no common.jq for verify-rules" head "$unread"
 tree=$(new_tree); rm "$tree/review/templates/agent-repo/.github/agent-gate/checks"
-from "$tree" "no checks script, a check" head "3 of 3 confirmed$alone"
+from "$tree" "no checks script, a check" head "3 of 3 held$alone"
 from "$tree" "no checks script, verify.yml" no-check "$unread"
 from "$tree" "no checks script, no verify.yml" no-verifier ''
 
 checks_in=review/templates/agent-repo/.github/agent-gate/checks
 for body in 'exit 1' 'exit 2' 'echo SECRET' 'echo "{}"; echo "{}"' ':' "printf '%s\\n' '{\"sha\":1}'"; do
   tree=$(new_tree); stand_in "$tree/$checks_in" "$body"
-  from "$tree" "checks that does: $body" head "3 of 3 confirmed$alone"
+  from "$tree" "checks that does: $body" head "3 of 3 held$alone"
   from "$tree" "checks that does: $body, no check on the head" no-check "$unread"
 done
 for body in 'exit 1' 'echo SECRET; exit 2' ':' 'echo one; echo two' 'printf "one\n\n"' 'printf one'; do
@@ -783,13 +783,13 @@ rc=0
 env PATH="$stub:$PATH" STUB_DIR="$c" FAKE_HELPER="$fake" /bin/bash -c "$spy"'
   source "$1" || exit 70; ask_fingerprint() { "$FAKE_HELPER" "$1"; }; main 12' _ "$script" >"$c/out" 2>"$c/err" || rc=$?
 want_rc "exported function" "$c" 0
-check "exported function: the line is there" grep -Fxq 'Verifier: 3 of 3 confirmed' "$c/out"
+check "exported function: the line is there" grep -Fxq 'Verifier: 3 of 3 held' "$c/out"
 check "exported function: neither script got it" test ! -e "$c/func.log"
 
 # --- a report that lands between the head's list and the call that reads the other reports, or that the
 # first list does not show yet. rest.json is what the first one gets.
 both=$(counts 3 2 1 0 0 1 0)   # one claim contradicted and one edge case worth a look
-found='2 of 3 confirmed, 1 contradicted; edge cases: 1 worth a look'
+found='2 of 3 held, 1 contradicted; edge cases: 1 worth a look'
 nothing_listed() { echo '{"total_count": 0, "check_runs": []}' >"$1/rest.json"; }
 c=$(new_world)
 report "$c" "$head1" "$(rec "$head1" failed "$none" 0 0)"
@@ -803,7 +803,7 @@ shows "a report that the first list does not have" "$c" "$found"
 c=$(verified_world)
 report "$c" "$head1" "$(rec "$head1" done "$clean" 0 0)"
 nothing_listed "$c"
-shows "a clean report that the first list does not have" "$c" '3 of 3 confirmed'
+shows "a clean report that the first list does not have" "$c" '3 of 3 held'
 c=$(new_world)
 report "$c" "$head1" "$(rec "$head1" done "$both" 0 0)"
 nothing_listed "$c"
@@ -813,19 +813,19 @@ c=$(new_world)
 report "$c" "$head1" "$(rec "$head1" done "$failure" 0 0)"
 cp "$c/checks.json" "$c/rest.json"; rm "$c/checks.json"
 report "$c" "$head1" "$(rec "$head1" failed "$none" 0 0)"
-shows "the second call shows only an older failed run" "$c" '2 of 3 confirmed, 1 contradicted'
+shows "the second call shows only an older failed run" "$c" '2 of 3 held, 1 contradicted'
 
 # --- what each number keeps of the head's own, with edge cases worth a look as well as contradicted claims.
 look=$(counts 3 3 0 0 0 1 0)   # one edge case worth a look
 c=$(new_world)
 report "$c" "$head1" "$(rec "$head1" done "$look" 0 0)"
 report "$c" "$older" "$(rec "$older" done "$look" 0 1)"
-shows "the head's own edge case is not counted as earlier" "$c" '3 of 3 confirmed; edge cases: 1 worth a look; earlier: 1 worth a look'
+shows "the head's own edge case is not counted as earlier" "$c" '3 of 3 held; edge cases: 1 worth a look; earlier: 1 worth a look'
 c=$(new_world)
 report "$c" "$older" "$(rec "$older" done "$clean" 0 0)"
 report "$c" "$head1" "$(rec "$head1" done "$clean" 1 2)"
 : >"$c/late"
-shows "a late list keeps both of the head's numbers" "$c" '3 of 3 confirmed; earlier: 1 contradicted, 2 worth a look'
+shows "a late list keeps both of the head's numbers" "$c" '3 of 3 held; earlier: 1 contradicted, 2 worth a look'
 # --- a text on the head that is no record can't be told from this PR's report.
 c=$(new_world)
 report "$c" "$head1" "$(rec "$head1" done "$clean" 0 0)"
@@ -835,7 +835,7 @@ shows "an unreadable text newer than the report" "$c" "$unread"
 c=$(new_world)
 report "$c" "$head1" 'SECRET'
 report "$c" "$head1" "$(rec "$head1" done "$clean" 0 0)"
-shows "an unreadable text older than the report" "$c" '3 of 3 confirmed'
+shows "an unreadable text older than the report" "$c" '3 of 3 held'
 # --- the head's checks come in pages, and the report can be on any of them.
 c=$(new_world)
 report "$c" "$head1" "$(rec "$head1" done "$clean" 0 0)"
@@ -843,7 +843,7 @@ mv "$c/checks.json" "$c/page1.json"
 report "$c" "$head1" "$(rec "$head1" done "$failure" 0 0)"
 cat "$c/page1.json" "$c/checks.json" >"$c/pages" && mv "$c/pages" "$c/checks.json"
 cp "$c/checks.json" "$c/rest.json"; : >"$c/late"
-shows "the report is on the second page" "$c" '2 of 3 confirmed, 1 contradicted'
+shows "the report is on the second page" "$c" '2 of 3 held, 1 contradicted'
 # --- the newest report that checks prints has to name this PR.
 tree=$(new_tree)
 stand_in "$tree/review/templates/agent-repo/.github/agent-gate/checks" \
@@ -859,7 +859,7 @@ from "$tree" "verify-rules prints an empty line for line" head "$unread"
 c=$(new_world)
 report "$c" "$head1" "$(rec "$head1" done "$(counts 3 2 1 0 0 1 0)" 2 1)"
 shows "the head's own numbers when the other reports can't be read" "$c" \
-  "2 of 3 confirmed, 1 contradicted; edge cases: 1 worth a look; earlier: 2 contradicted, 1 worth a look$alone" STUB_FAIL=graphql
+  "2 of 3 held, 1 contradicted; edge cases: 1 worth a look; earlier: 2 contradicted, 1 worth a look$alone" STUB_FAIL=graphql
 c=$(new_world)
 report "$c" "$head1" "$(rec "$head1" failed "$none" 1 0)"
 shows "not verified when the other reports can't be read" "$c" "not verified; earlier: 1 contradicted$alone" STUB_FAIL=graphql
@@ -874,7 +874,7 @@ c=$(new_world)
 shows "why: verify.yml" "$c" "$unread" STUB_FAIL='contents/'
 why "why: verify.yml" 'gh: Server Error (HTTP 500)'
 c=$(world head)
-shows "why: the force-pushes" "$c" "3 of 3 confirmed$alone" STUB_FAIL=graphql
+shows "why: the force-pushes" "$c" "3 of 3 held$alone" STUB_FAIL=graphql
 why "why: the force-pushes" "checks: can't read PR #12's force-pushes: gh: Server Error (HTTP 500)"
 c=$(world no-check)
 shows "why: the PR" "$c" "$unread" STUB_FAIL='pulls/12'
@@ -893,7 +893,7 @@ why "why: the newest report" "the newest report on the PR can't be read"
 reason() {
   tree=$(new_tree); stand_in "$tree/review/templates/agent-repo/.github/agent-gate/checks" "$2"
   c=$(world head)
-  RUN=$tree/review/signoff-agent-pr shows "$1" "$c" "3 of 3 confirmed$alone"
+  RUN=$tree/review/signoff-agent-pr shows "$1" "$c" "3 of 3 held$alone"
   why "$1" "$3"
 }
 zs=$(printf 'z%.0s' $(seq 1 300))
@@ -919,7 +919,7 @@ rc=0
 env PATH="$c/fakebin:$PATH" STUB_DIR="$c" "$tree/review/signoff-agent-pr" 12 >"$c/out" 2>"$c/err" || rc=$?
 want_rc "real entry, the verifier's line" "$c" 1
 check "real entry, the verifier's line: the copy has no touchid.swift" test ! -e "$tree/review/touchid.swift"
-check "real entry, the verifier's line: it is shown" grep -Fxq 'Verifier: 3 of 3 confirmed' "$c/out"
+check "real entry, the verifier's line: it is shown" grep -Fxq 'Verifier: 3 of 3 held' "$c/out"
 check_not "real entry, the verifier's line: no label" labelled "$c"
 
 # --- two failed runs on the head, and checks shows only the first: each number is the larger of the two.
