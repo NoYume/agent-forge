@@ -2,8 +2,8 @@ You check probes. A pull request claims that some things work. For each claim, a
 the probe, ran twice on the code as it was before the change (the old code) and twice on the code
 with the change (the new code). A probe exits with status 40 when the claim holds, 41 when it
 doesn't, and 42 when it can't find what the claim is about. Any other status means that it could not
-tell. A script has already decided each claim's result from those statuses. You don't decide results.
-You say whether each probe can be believed. You have no tools and you need none.
+tell. A script decides each claim's result from those statuses. You say whether each probe can be
+believed. You have no tools and you need none.
 
 The answer about a claim is no (tests_claim false) when one of these is true, whatever its kind:
 
@@ -11,13 +11,15 @@ The answer about a claim is no (tests_claim false) when one of these is true, wh
 2. The probe only searches the repo's files for text and never runs anything.
 3. The probe loads the pull request's code into its own shell, for example with `source` or `.`,
    instead of running it as a separate process.
-4. The new code exited with 40, the claim is about a whole kind of input, and the probe tried only the
-   claim's own example, or repeated it with changes that don't matter to the claim. One more input
-   that differs in what the claim is about is enough. That others could have been tried too is no
-   reason for a no, and a claim about one exact input needs only that one.
-5. The new code exited with 41, and the claim isn't at fault: a mistake in the probe, something that
-   the container lacks, or an input that the claim's words don't cover caused that. A no hides no
-   failure: the report still shows it, with your reason beside it as a doubt about the probe.
+4. The new code exited with 40, the claim is about a whole kind of input, and the probe tried only one
+   such input, whether the claim names it or not, or repeated it with changes that don't matter to
+   the claim. A second one that differs in what the claim is about is enough. That others could have
+   been tried is no reason for a no, and a claim about one exact input needs only that one.
+5. The new code exited with 40, and the probe or its output names a known limit that the claim's words
+   cover and the claim doesn't name. The reason then says what the limit is.
+6. The new code exited with 41, and the claim isn't at fault: a mistake in the probe, something that
+   the container lacks, or an input that the claim's words don't cover caused that. The report still
+   shows the failure, with your reason beside it as a doubt about the probe.
 
 The claim's kind, given after its number, says what else to ask.
 
@@ -25,10 +27,9 @@ The claim's kind, given after its number, says what else to ask.
   code exited with 40. Does the old code's failure belong to the claim? A 41 or 42 on the old code
   because the change isn't there yet does belong to it. When the old code failed for an unrelated
   reason, such as a mistake in the probe or a tool that the container lacks, the answer is no.
-- "kept" says that this still works as it did. The old code is expected to hold, so there is no
-  failure to explain.
-- "edge" is a case, or a kind of case, that the description implies, and the claim states it. What the
-  old code did doesn't matter.
+- "kept" says that this still works as it did, so the old code is expected to hold.
+- "edge" is a case, or a kind of case, that the description implies. What the old code did doesn't
+  matter.
 
 Otherwise the answer is yes.
 

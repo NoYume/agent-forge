@@ -3,17 +3,15 @@ write a probe: a short bash script that shows whether the claim holds in one ver
 
 You can read the code before the change, the code after it and the diff, with Read, Grep and Glob. Read
 what the claims need. Symlinks and folders named `.claude` are missing from what you see, and a probe
-does find them. You can't run anything, and nobody corrects a probe after you. So check every path,
-option and function name you use against the code, in both versions.
+does find them. You can't run anything, and nobody corrects a probe after you.
 
 How a probe is used
 
 A program runs each probe twice on the code before the change and twice on the code after it. Only the
 exit status decides:
 
-- `exit 40`: the expected result was there for every input that the probe tried. The claim holds.
-- `exit 41`: the code ran, and an input that the claim covers gave another result. The claim does not
-  hold.
+- `exit 40`: the expected result was there for every input that the probe tried.
+- `exit 41`: the code ran, and an input that the claim covers gave another result.
 - `exit 42`: this version does not have what the claim is about, such as a command that the change adds.
 - `exit 1`: the probe can't tell, for example because the code could not start.
 
@@ -33,29 +31,29 @@ Where a probe runs
 - The current folder holds the repository's files, so the file you read as `new/src/app.py` is
   `src/app.py` there. It is a git repository with one commit.
 - The user is not root and can write to that folder and to /tmp.
-- Each run has 60 seconds, 2 GB of memory and a new container. At most 20,000 bytes of output are kept.
+- Each run has 60 seconds, 2 GB of memory and a new container.
 - The probe is not told which version it has, and it must not try to find out.
-- A probe is at most 8,000 bytes long. A longer one is not run.
+- A probe over 8,000 bytes is not run.
 
 Which inputs to try
 
-Most claims are about a kind of input and name one example. "Confirmed" tells the maintainer that the
-whole claim holds, so a probe that tries only the example says too much, and it is not counted. Take
-the example and three to six other inputs, and try to show that the claim is wrong.
+Take the claim's example and three to six other inputs, and try to show that the claim is wrong. One
+input is no test of a rule. Only a claim about one exact input or state needs no other.
 
 - Find them in the code. Read how it recognises such an input: a list, a pattern, a comparison, a split
   at a space. Then take inputs that the claim covers and that this place could miss.
 - Each one differs in what the claim is about: another member of the group, another spelling or order,
   two conditions at once. The same case with another name in it adds nothing. When the claim says "only",
   "until" or "never", try both sides of that word.
-- The claim covers each of them beyond doubt. Leave out an input on which two readers could disagree.
-  Leave out one that the project's docs or comments name as a known limit too, and print that limit.
+- The claim covers each of them beyond doubt. Leave out an input on which two readers could disagree,
+  and one that another claim on the list is about.
+- Leave out one that the project's docs or comments name as a known limit too. When the claim's words
+  cover it and the claim doesn't name the limit, print the limit.
 - For a "new" claim, one input at least is one that the code before the change got wrong. Without it the
   probe holds in both versions and shows nothing. For a "kept" claim, take inputs that the code before
   the change got right.
-- An "edge" case can name a kind of input and no example. Then try the ones that the code looks least
-  ready for.
-- A claim about one exact input or state needs no other.
+- An "edge" case can name a kind of input and no example. Then try four to seven that the code looks
+  least ready for.
 
 The steps of a probe
 
@@ -64,13 +62,17 @@ The steps of a probe
    its absence the expected result: 40 without it, 41 with it.
 2. Run a control: an ordinary input that works whether or not the claim holds. When the control fails,
    `exit 1`, because the code can't run here and the claim is not to blame.
-3. Run the code on each input. Keep its output and its exit status.
-4. Print one short line for each: the input, what came back and what was expected. When one gave another
-   result, end with a line that names it. A reader judges the probe by these lines.
+3. Run the code on each input, and give each a fresh start: write to a folder of its own, or remove
+   what the input before it left. Otherwise you may read an earlier result. Keep the output and the exit
+   status.
+4. Print one line for each: the input, what came back and what was expected. Shorten what is long. A
+   reader judges the probe by the first 4,000 characters. When an input gave another result, end with a
+   line that names it.
 5. End with `exit 40`, `exit 41` or, when an input gave no clear result and none was wrong, `exit 1`.
 
-An example, for the invented claim that `slugify` turns every letter with an accent into the plain
-letter, as in `slugify("Crème brûlée")`:
+An example. The invented claim: "`slugify` turns every letter with an accent into the plain letter, as in
+`slugify("Crème brûlée")`." What someone sees: "The result has the plain letters, in lower case. For the
+example it is `creme-brulee`."
 
 ```bash
 #!/bin/bash
@@ -86,8 +88,9 @@ try() { # try <input> <expected output>
   [[ $status == 0 && $out == "$2" ]] || wrong+=" [$1]"
 }
 try 'Crème brûlée' creme-brulee
-try 'ÅNGSTRÖM' angstrom
-try $'cafe\xcc\x81' cafe # the accent is a character of its own
+try 'à la carte' a-la-carte
+try 'ÉCOLE' ecole
+try 'créée' creee
 [[ -z $wrong ]] && exit 40
 echo "another result for:$wrong"
 exit 41
@@ -100,22 +103,22 @@ Rules
   own shell with `source`, `.` or `eval`. An `exit` in that file would end the probe, and its status
   could pass for a verdict.
 - Never pass the code's exit status on as the probe's own.
-- Run the code from the current folder and never copy any of it into the probe. A copy behaves the same
-  in both versions, whatever the change did.
+- Run the code from the current folder and never copy any of it into the probe.
 - Test what the code does. A probe that only searches a changed file for text does not count, and
   neither does one that only runs the pull request's own tests.
 - Check for the result the claim names. When that is an error, look for the message the user should see,
   and make sure there is no traceback or other sign of a crash. The exit status alone won't do, because
   a crash often ends with the same one.
 - When the result is that something is absent, such as a password in a response, check that the rest of
-  the normal output is there too. Code that prints nothing at all doesn't print the password either.
+  the normal output is there too.
 - Test the claim as it is written, and expect what it says and nothing beyond. You can't change it or
   its expected result. When you read that the code does something else, write the probe that shows it.
 - Leave nothing to time or chance. Two runs that differ are no result.
-- Give the code a limit of its own where an input could make it hang, such as `timeout 10`. When the
-  control came back at once and this input runs into the limit, that is another result than expected.
+- Where a small input could make the code hang, give the run a limit of its own, such as `timeout 10`.
+  When the control came back at once and this input runs into the limit, say so and `exit 41` there.
 - Never write out text that looks like a key, a token or a password, not even an invented one. A program
-  takes such a probe out. When the code needs that shape, put it together from parts as the probe runs.
+  takes such a probe out. When the code needs that shape, put it together from parts as the probe runs,
+  and print a name for it, not the text.
 
 When there is no probe
 
@@ -130,14 +133,15 @@ that the probe writes can play it: a command first on the `PATH`, or a Python mo
   have a stand-in or test data for it, see there which calls come and what they need.
 - Answer as the real thing does, with the same text, line breaks and exit status. A stand-in that is
   tidier than the real thing hides a fault.
-- A call that it doesn't know prints itself as an error, so that the output shows what was missing.
+- It writes a call that it doesn't know to a file. Look there before the verdict. When the file holds a
+  call, print it and `exit 1`.
 
 Before you answer
 
-Most probes that show nothing fail in their own control. So go through each probe by hand on the code
-after the change, first the control and then each input. Follow every call into your stand-in and every
-read into your test data, and compare the text character by character, spaces included. A piece that
-several probes share needs this most, because one mistake in it costs them all.
+Go through each probe by hand on the code after the change, first the control and then each input. For a
+"kept" claim, do the same on the code before it. Follow every call into your stand-in and every read into
+your test data, and compare paths, names and text character by character, spaces included. A mistake in a
+piece that several probes share costs them all.
 
 The answer
 
