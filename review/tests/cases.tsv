@@ -2442,3 +2442,16 @@ deny	dev	git -C ~/feature rebase -x "git commit --amend --no-edit" HEAD; git com
 allow	dev	git -C ~/feature rebase -x "git commit --amend --no-edit" HEAD
 allow	dev	git -C ~/feature rebase -ix "git commit --amend --no-edit" origin/dev
 allow	main	git -C ~/feature rebase --exec "make test && git commit -am x" origin/dev
+# A flag that skips hooks printed by a substitution in quotes, where git reads its options.
+deny	feature	git commit "$([ -f skip ] && echo --no-verify)" -m x
+deny	feature	NV=$([ -n "$CI" ] && echo --no-verify); git commit "$NV" -m x
+deny	feature	NV="$([ -n "$CI" ] && echo "--no-verify")"; git commit -m x "$NV"
+deny	feature	git push "$(test -f f && printf %s --no-verify)" origin feature/x
+deny	feature	git merge "`test -f f && echo --no-verify`" other
+deny	feature	git am "$(echo '--no-verify')" x.patch
+allow	feature	git commit -m "$(echo leave --no-verify alone)"
+allow	feature	M=$(echo "leave --no-verify alone"); git commit -m "$M"
+allow	feature	git commit -F "$(echo --no-verify.txt)"
+allow	feature	git commit -m x -- "$(echo --no-verify)"
+allow	feature	git merge "$([ -f k ] && echo --no-verify-signatures)" other
+allow	feature	git commit "$([ -f a ] && echo --amend)" -m "say why --no-verify is refused"
