@@ -776,6 +776,7 @@ forget() {
   done
 }
 loose=$'\034' blank=$'[[:space:]\036]'
+hooked=$'(^|[^A-Za-z0-9_-])(-c|--config|--config-env)([[:space:]\036=]*)["\']?[Cc]ore\\.[Hh]ooks[Pp]ath'
 fill() { # known, for a word as read_commands prints it: a \034 in front stays there
   if [[ $1 == "$loose"* ]]; then known "${1:1}"; filled=$loose$filled; else known "$1"; fi
 }
@@ -801,10 +802,15 @@ cut_braces() { # the innermost braces first
     IFS=, read -ra choices <<<"${BASH_REMATCH[2]},"
     for choice in "${choices[@]}"; do cut_braces "$from$choice$to"; done
   elif [[ -n $1 && ! $1 =~ $blank ]]; then given+=("$1")
-  elif [[ $1 == *'$('* || $1 == *'${'* || $1 == *\`* ]]; then cut_blanks "$1"
   else
-    read -ra choices <<<"${1//$'\036'/ }"
-    given+=("${choices[@]}")
+    # A `-c core.hooksPath` written out in a partly known word goes in front, where git's own flags stand: the words
+    # ahead of it may be unknown ones (`G="-C $T -c core.hooksPath=x"; git $G commit`).
+    [[ $1 != *[\$\`]* || ! $1 =~ $hooked ]] || given+=(-c core.hooksPath=)
+    if [[ $1 == *'$('* || $1 == *'${'* || $1 == *\`* ]]; then cut_blanks "$1"
+    else
+      read -ra choices <<<"${1//$'\036'/ }"
+      given+=("${choices[@]}")
+    fi
   fi
 }
 # cut_blanks <word with a substitution>: as cut_braces, for a word that is only partly known. A shell cuts it at each
@@ -812,7 +818,7 @@ cut_braces() { # the innermost braces first
 # quotes inside one of those counts for nothing. One that never closes was text, so the rest is cut at every blank.
 # What the command had in quotes is not in the word, so `"a "$B" -n c"` is cut at its own blanks too.
 # A hook flag written out in the word may be what it gives (`$([ -n "$CI" ] && echo --no-...)`), so git gets it as a
-# word of its own too: `-c core.hooksPath` in front, where git's own flags stand, and the others behind.
+# word of its own too, behind the others (`-c core.hooksPath`: cut_braces, above).
 cut_blanks() {
   local each
   (( (cuts += ${#1} + 500) <= 200000 )) || give_up
@@ -820,7 +826,6 @@ cut_blanks() {
     BEGIN { RS = "\001" }
     {
       n = split($0, piece, /[ \t\n]+/); first = 1; depth = ticks = 0; quote = ""; flags = ""
-      if ($0 ~ /(^|[^A-Za-z0-9_-])(-c|--config|--config-env)[ \t\n=]*["\047]?[Cc]ore\.[Hh]ooks[Pp]ath/) print "-c\ncore.hooksPath="
       for (i = 1; i <= n; i++) {
         if (match(piece[i], /(^|["\047(`;&|{])--no-v[a-z-]*/)) {
           x = substr(piece[i], RSTART, RLENGTH); sub(/^[^-]*/, "", x); flags = flags x "\n"
