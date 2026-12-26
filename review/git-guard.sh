@@ -829,7 +829,7 @@ known() {
 # operate <1 when the command has set the variable> <operator and its words>: puts in value, which holds the variable's
 # value, what `${NAME<operator>}` gives, and sets the variable for `=`. Returns 1 when only a run would tell. `:t`, `:h`,
 # `:l` and `:u` are zsh's.
-hook_setting='((-c|--config-env)[[:space:]]+)?[^[:space:]]*[Cc][Oo][Rr][Ee]\.[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh](=[^[:space:]]*|[[:space:]]+[^-[:space:]][^[:space:]]*)?'
+hook_setting='((-c|--config|--config-env)[[:space:]]+)?[^[:space:]]*[Cc][Oo][Rr][Ee]\.[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh](=[^[:space:]]*|[[:space:]]+[^-[:space:]][^[:space:]]*)?'
 operate() {
   local op=$2 from length size=${#value} word=${2#:} to='' skips
   word=${word:1}
@@ -852,7 +852,7 @@ operate() {
           [[ ! $word =~ (^|[[:space:]])(-[aeiopqsvz]*n[aeiopqsvz]*)($|[[:space:]]) ]] || skips=${BASH_REMATCH[2]}
           [[ ! $word =~ --no-v[a-z-]* ]] || skips+=" ${BASH_REMATCH[0]}"
           [[ ! $word =~ $hook_setting ]] || skips+=" ${BASH_REMATCH[0]}"
-          [[ -z $skips || $word =~ (^|[[:space:]])(commit|am|cherry-pick|revert|merge|rebase|pull|push|config)($|[[:space:]]) ]] || word=${skips# }
+          [[ -z $skips || $word =~ (^|[[:space:]])(commit|am|cherry-pick|revert|merge|rebase|pull|push|config|clone)($|[[:space:]]) ]] || word=${skips# }
           [[ -n $skips ]] || word=''
         else
           [[ $word =~ (^|[[:space:]])-[aeiopqsvz]*n[aeiopqsvz]*($|[[:space:]])|--no-v|[Cc][Oo][Rr][Ee]\.[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh] ]] || word=''

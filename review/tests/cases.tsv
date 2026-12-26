@@ -3022,3 +3022,7 @@ allow	main	git rebase -x "git commit --amend --no-edit" --empty=drop origin/main
 allow	main	git rebase -x "git commit --amend --no-edit" --whitespace=fix origin/main other
 allow	main	git rebase -x "git commit --amend --no-edit" -C1 origin/main other
 allow	main	git rebase -x "git commit --amend --no-edit" -S -r --signoff origin/main other
+# `--config` sets the hooks key for a clone, behind a `:+` too.
+deny	feature	git clone ${X:+--config core.hooksPath=/x} u d
+deny	feature	git ${X:+clone --config core.hooksPath=/x} u d
+deny	feature	git ${X:+clone --config=core.hooksPath=/x} u d
