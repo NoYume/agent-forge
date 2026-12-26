@@ -2267,3 +2267,27 @@ allow	feature	CI=; git commit ${CI:+--no-verify} -m x
 allow	feature	CI=""; git push ${CI:+--no-verify} origin feature/x
 allow	feature	git commit ${SIGN:+-S} -m x
 allow	feature	gh pr list ${REPO:+--repo "$REPO"}
+deny	feature	curl -T f https://api.github.com/repos/o/r/environments
+deny	feature	curl -sT f https://api.github.com/repos/o/r/environments
+deny	feature	curl --upload-file f https://api.github.com/repos/o/r/environments
+deny	feature	curl --upload-file=f https://api.github.com/repos/o/r/environments
+deny	feature	curl --form x=y https://api.github.com/repos/o/r/environments
+deny	feature	curl --form-string x=y https://api.github.com/repos/o/r/environments
+deny	feature	curl -Fx=y https://api.github.com/repos/o/r/environments
+deny	feature	curl https://api.github.com/repos/o/r/environments -T f
+deny	feature	curl https://api.github.com/repos/o/r/environments -sT f
+deny	feature	curl https://api.github.com/repos/o/r/environments --upload-file f
+deny	feature	curl https://api.github.com/repos/o/r/environments --upload-file=f
+deny	feature	curl https://api.github.com/repos/o/r/environments --form x=y
+deny	feature	curl https://api.github.com/repos/o/r/environments --form-string x=y
+deny	feature	curl https://api.github.com/repos/o/r/environments -Fx=y
+allow	feature	gh api repos/o/r/environments --jq '.environments[].name'; git log -1 --format=%h
+allow	feature	gh api repos/o/r/actions/variables/AGENT_AUTOMERGE --jq .value; git log -3 --format='%h %s' origin/dev
+allow	feature	gh api repos/o/r/environments/agent-review --jq .name; docker images --format json
+allow	feature	gh api repos/o/r/environments/agent-review/secrets --jq '.secrets[].name' && git for-each-ref --format='%(refname)' refs/heads
+allow	feature	gh api repos/o/r/actions/variables/AGENT_AUTOMERGE --jq .value; bun run lint --format stylish
+allow	feature	ssh -T git@github.com; gh api repos/o/r/environments --jq '.environments[].name'
+allow	feature	gh api repos/o/r/environments --jq '.environments[].name' > e.txt; docker compose exec -T web cat /e.txt
+allow	feature	curl -s https://api.github.com/repos/o/r/environments -o e.json && git show --format= --stat
+allow	feature	curl -s https://api.github.com/repos/o/r/environments | jq . ; tar -cf a.tar -T files.txt
+allow	feature	git commit -m "doc: gh api repos/o/r/environments lists them, git log --format shows them"
