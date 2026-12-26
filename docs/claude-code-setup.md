@@ -635,7 +635,7 @@ When to run it:
 - Clone or fork: right after cloning or forking.
 - Session start: the SessionStart hook prints a note when a repo's setup is incomplete. Run the script before opening a PR there.
 - Gate files out of date: when the session-start note or `--check` says so, run `agent-repo-setup --update` and give the user the PR link before opening any other PR in that repo.
-- Older gate files on `main`: when the session-start note or `--check` says so, tell the user. Merging `dev` into `main` is theirs to do.
+- Older gate files on `main`: when `--check` says so, tell the user. Merging `dev` into `main` is theirs to do. The session-start note goes by the clone's last fetch, so run `git fetch origin` and `--check` before passing it on.
 
 For repo-specific risky paths, add regex lines to `.github/risk-paths` through a PR, for example `^worker/` or `^firmware/`. The gate reads that file from the base branch. Rulesets and auto-merge are free on public repos, but private repos need GitHub Pro. Without Pro, GitHub answers a ruleset request with HTTP 403 and "Upgrade to GitHub Pro or make this repository public". The script reports that and finishes the other steps. Until the rulesets exist, only the local guard protects `main` and `dev` in that repo, so run the script again once Pro is active. agent-forge itself is in this state until the user's Pro benefit starts, which GitHub's notice puts at about 2026-12-18.
 

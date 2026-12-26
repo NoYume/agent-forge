@@ -455,6 +455,9 @@ check "not released: session says main still has the older gate" grep -q 'main s
 check "not released: session says what fixes it" grep -q 'merges dev into main' "$c/out"
 check_not "not released: session does not ask for an update" grep -qF -- '--update' "$c/out"
 check "not released: session makes no gh call" test ! -s "$c/log"
+# The note goes by the clone's last fetch, and dev may be in main on GitHub since then. The hook doesn't fetch, so it says so.
+check "not released: session says how old its answer is" grep -qF "at this clone's last fetch" "$c/out"
+check "not released: session says to fetch and check before telling the user" grep -qF 'Run git fetch origin, then ~/agent-forge/review/agent-repo-setup --check, and tell the user only if it still names the gate update on main.' "$c/out"
 su --check; want_rc "not released: check" 1
 check "not released: check names the gate update on main" grep -q 'the gate update on main (merge dev into main)' "$c/out"
 check_not "not released: check does not call dev out of date" grep -q 'gate files out of date' "$c/out"
@@ -464,6 +467,12 @@ check "not released: setup hands the merge to the user" grep -q 'merge dev into 
 su --update; want_rc "not released: update" 0
 check "not released: update finds nothing to do" grep -qi 'up to date' "$c/out"
 check_not "not released: no branch pushed" branch_exists
+git -C "$bare" update-ref refs/heads/main refs/heads/dev
+su --session; want_rc "released, not fetched: session" 0
+check "released, not fetched: session still has the note, with its limit" grep -qF "at this clone's last fetch" "$c/out"
+git -C "$w" fetch -q origin
+su --session; want_rc "released and fetched: session" 0
+check "released and fetched: session is silent" test ! -s "$c/out"
 
 # --- Both branches are old: only the update is named, since it comes first.
 new_repo old
