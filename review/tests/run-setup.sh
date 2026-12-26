@@ -1089,6 +1089,33 @@ echo '{"message":"Validation Failed","errors":["Workflow path is invalid",{"mess
 su; want_rc "policy refused: run" 1
 check "policy refused: run prints GitHub's reasons" grep -qFx 'GitHub refused the Actions policy: gh: Validation Failed (HTTP 422): Workflow path is invalid; Event is unknown' "$c/out"
 check "policy refused: it waits on the user" grep -qFx '  - Allow pull_request_target for the risk gate: Settings > Actions > Policies' "$c/out"
+# A policy that someone changed on GitHub can cover the right files and still keep the gate from running.
+while IFS='|' read -r what edit; do
+  new_repo current; echo public >"$c/visibility.txt"; digest_on pull_request_target; put_policy "$both_files"
+  jq -c "$edit" "$c/policy.7.json" >"$c/edited" && mv "$c/edited" "$c/policy.7.json"
+  su --check; want_rc "policy, $what: check" 1
+  check "policy, $what: check lists it" grep -qF "$gate_gap and the digest" "$c/out"
+  su; want_rc "policy, $what: run" 0
+  check "policy, $what: it is replaced" logged 'api -X PUT repos/NoYume/stub/actions/policies/7'
+  su --check; want_rc "policy, $what: check after the run" 0
+done <<'CASES'
+another event|.rules[0].parameters.allowed_events = ["pull_request"]
+no event|.rules[0].parameters.allowed_events = []
+no rules|.rules = []
+a second rule|.rules += [{type: "restrict_actors", parameters: {}}]
+the gate left out|.conditions.workflow_path.exclude = [".github/workflows/risk-gate.yml"]
+turned off|.enforcement = "disabled"
+CASES
+# What GitHub adds to the record, and the order it lists things in, are no difference.
+while IFS='|' read -r what edit; do
+  new_repo current; echo public >"$c/visibility.txt"; digest_on pull_request_target; put_policy "$both_files"
+  jq -c "$edit" "$c/policy.7.json" >"$c/edited" && mv "$c/edited" "$c/policy.7.json"
+  su --check; want_rc "policy, $what: check" 0
+done <<'CASES'
+fields that GitHub adds|.created_at = "2026-12-02" | .rules[0].id = 5 | .rules[0].parameters.note = null | .conditions.actor = null
+files in another order|.conditions.workflow_path.include |= reverse
+no empty list|del(.conditions.workflow_path.exclude)
+CASES
 
 # A user's token can't list the app's installations. So --check looks for a check from the app on
 # the newest PR into dev, once the default branch's gate writes one.
