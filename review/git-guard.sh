@@ -827,8 +827,9 @@ known() {
 # operate <1 when the command has set the variable> <operator and its words>: puts in value, which holds the variable's
 # value, what `${NAME<operator>}` gives, and sets the variable for `=`. Returns 1 when only a run would tell. `:t`, `:h`,
 # `:l` and `:u` are zsh's.
+hook_setting='((-c|--config-env)[[:space:]]+)?[^[:space:]]*[Cc][Oo][Rr][Ee]\.[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh](=[^[:space:]]*|[[:space:]]+[^-[:space:]][^[:space:]]*)?'
 operate() {
-  local op=$2 from length size=${#value} word=${2#:} to=''
+  local op=$2 from length size=${#value} word=${2#:} to='' skips
   word=${word:1}
   case $op in
     '' | :\?* | \?*) (( $1 )); return ;;
@@ -839,9 +840,16 @@ operate() {
       fi
       return 0 ;;
     # A variable that the command never sets may be unset or not. Its word counts only when it makes the command
-    # stricter, with a flag that skips hooks, so it never hides what the command does without it.
+    # stricter, with a flag that skips hooks, so it never hides what the command does without it: only the flag is kept,
+    # and a key with its value. A word that names a git command may be the command itself, so it stays whole.
     :+* | +*)
-      if [[ $1 != 1 ]]; then [[ $word =~ (^|[[:space:]])-[aeiopqsvz]*n[aeiopqsvz]*($|[[:space:]])|--no-v|[Cc][Oo][Rr][Ee]\.[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh] ]] || word=''
+      if [[ $1 != 1 ]]; then
+        skips=''
+        [[ ! $word =~ (^|[[:space:]])(-[aeiopqsvz]*n[aeiopqsvz]*)($|[[:space:]]) ]] || skips=${BASH_REMATCH[2]}
+        [[ ! $word =~ --no-v[a-z-]* ]] || skips+=" ${BASH_REMATCH[0]}"
+        [[ ! $word =~ $hook_setting ]] || skips+=" ${BASH_REMATCH[0]}"
+        [[ -z $skips || $word =~ (^|[[:space:]])(commit|am|cherry-pick|revert|merge|rebase|pull|push|config)($|[[:space:]]) ]] || word=${skips# }
+        [[ -n $skips ]] || word=''
       elif [[ -z $value && $op == :* ]]; then word=''; fi
       value=$word; return 0 ;;
   esac
