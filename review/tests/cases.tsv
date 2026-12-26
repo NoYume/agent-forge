@@ -2140,3 +2140,11 @@ allow	feature	SHA=$(git rev-parse HEAD); args="5 --auto --rebase --match-head-co
 allow	feature	B="$(git log -1 --format=%s) and more"; gh pr merge 5 --auto $B
 allow	feature	git push origin feature/$(date +%F)-x
 allow	feature	K="user.name $N"; git config --get $K
+deny	alias	rm -rf a/ && git clone u a && cd a && git commit -am x
+deny	alias	rm -rf a// && git clone u a && git -C a commit -am x
+deny	alias	mv a/ old && git clone u a && cd a && git commit -am x
+deny	alias	rm -rf ./a/ && git clone u a/ && cd a/ && git commit -am x
+allow	alias	rm -rf a/dist/ && git -C a commit -m x
+allow	alias	rm -rf a/ && git init -q a/ && cd a && git commit -m x
+allow	main	git init -q n/ && cd n && git commit -m x
+allow	main	git worktree add -q ../w/ -b feature/w && cd ../w && git commit -m x

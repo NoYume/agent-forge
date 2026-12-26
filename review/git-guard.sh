@@ -946,6 +946,7 @@ folder() {
     done
     reached=${reached:-/}
   fi
+  while [[ $reached == ?*/ ]]; do reached=${reached%/}; done   # one name for a folder, with or without the slash
   [[ -z $unknown || $reached == \?* || ! $reached =~ $pattern ]] || reached=\?$reached
 }
 
