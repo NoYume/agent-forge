@@ -1,0 +1,8 @@
+{"type": "object", "additionalProperties": false, "required": ["answers"],
+ "properties": {
+   "answers": {"type": "array", "maxItems": 8, "items": {"type": "object", "additionalProperties": false,
+     "required": ["claim", "tests_claim", "reason"],
+     "properties": {
+       "claim": {"type": "integer", "minimum": 1},
+       "tests_claim": {"type": "boolean"},
+       "reason": {"type": "string", "maxLength": 300}}}}}}

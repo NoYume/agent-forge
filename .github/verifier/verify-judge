@@ -1,0 +1,180 @@
+#!/usr/bin/env bash
+# Ask a model that has no tools whether each probe tests its claim.
+#
+#   verify-judge <plan.json> <record.json> <out folder>
+#       Writes <out folder>/judge.json: {"v": 1, "status": ..., "answers": [...]}, which
+#       verify-rules results reads. It asks only about the claims whose result the answer can change,
+#       all in one call. With none, it calls no model.
+#
+# The status is "ok", "failed", "timeout", or "refused" for answers that hold the model token or text
+# shaped like a credential. Only "ok" has answers. Nothing a model wrote is printed. A CLI that can't
+# be downloaded and a session with another tool list than the expected one are "failed" too.
+#
+# The call runs in an empty folder with the flags classify --args prints. It runs once more when it
+# ends with an error, and both tries share the one limit. A session with another tool list is not
+# tried again.
+#
+# Exit: 0 judge.json is written, also when the call failed. 2 the plan or the record can't be used,
+# or anything else went wrong, and there is no judge.json.
+# Env: VERIFY_CLAUDE names the CLI to run. Unset, the pinned one is downloaded. VERIFY_TOKEN_CHECK,
+#      the model token, to compare only. VERIFY_JUDGE_TIMEOUT, the limit in seconds (180), and
+#      VERIFY_GRACE, the seconds between TERM and KILL (5).
+
+set -Eeuo pipefail
+
+# die ends the step with 2. tries calls it for a session with another tool list, which is a call that
+# failed: check_judge sets wrong_tools first, and die then writes that status and ends with 0.
+wrong_tools=
+die() {
+  printf 'verify-judge: %s\n' "$*" >&2
+  [[ -z $wrong_tools ]] || { wrong_tools=; write failed; give; exit 0; }
+  exit 2
+}
+# Anything set -e catches that I didn't plan for is an error too, not a bare jq status.
+trap 'die "unexpected failure near line $LINENO"' ERR
+
+dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+gate=$dir/../agent-gate
+model=claude-sonnet-5-6
+
+(( $# == 3 )) || die "usage: verify-judge <plan.json> <record.json> <out folder>"
+plan=$1 record=$2 out=$3
+command -v jq >/dev/null || die "jq is not installed"
+mkdir -p "$out" || die "can't make the out folder"
+rm -f "$out/judge.json"
+
+# The CLI runs in a process group of its own, so a signal to this script doesn't reach it. stop ends
+# each such group, with KILL for one that outlives TERM by $grace seconds, and the EXIT trap then
+# removes the folder.
+stop() {
+  local p pids i=0
+  pids=$(jobs -p)
+  for p in $pids; do kill -TERM -- "-$p" 2>/dev/null || true; done
+  for p in $pids; do
+    while (( i < grace * 5 )) && kill -0 -- "-$p" 2>/dev/null; do sleep 0.2; i=$((i + 1)); done
+    kill -KILL -- "-$p" 2>/dev/null || true
+  done
+  exit "$1"
+}
+R=$(mktemp -d "${TMPDIR:-/tmp}/verify-judge.XXXXXX") || die "can't make a temporary folder"
+trap 'rm -rf "$R"' EXIT
+trap 'stop 129' HUP
+trap 'stop 130' INT
+trap 'stop 143' TERM
+# model-call.sh reads R, grace and REVIEW_CLAUDE.
+REVIEW_CLAUDE=${VERIFY_CLAUDE:-}
+. "$gate/model-call.sh"
+grace=$(seconds "${VERIFY_GRACE:-}" 5)
+
+# Each file is read once, so the results and the prompt are about the same bytes.
+cat -- "$plan" >"$R/plan.json" || die "can't read the plan"
+cat -- "$record" >"$R/record.json" || die "can't read the record"
+# The results before the judge. verify-rules checks both files and says what is wrong with one.
+# Its message names the copies, so the paths the caller gave are put back.
+if ! "$dir/verify-rules" results "$R/plan.json" "$R/record.json" - >"$R/results.json" 2>"$R/rules.err"; then
+  msg=$(cat "$R/rules.err")
+  for name in plan record; do
+    copy=$R/$name.json given=${!name}
+    [[ $msg != *"$copy"* ]] || msg=${msg%%"$copy"*}$given${msg#*"$copy"}
+  done
+  printf '%s\n' "$msg" >&2
+  exit 2
+fi
+jq -c '[.claims[] | select(.result | IN("confirmed", "held", "contradicted", "look")) | .id]' \
+  "$R/results.json" >"$R/asked.json"
+
+# write <status> [<file with the answers>]: judge.json as this script builds it.
+write() {
+  jq -n -c --arg s "$1" --slurpfile a "${2:-/dev/null}" '{v: 1, status: $s, answers: ($a[0] // [])}' >"$R/judge.json"
+}
+# give: puts judge.json in the out folder.
+give() { mv "$R/judge.json" "$out/judge.json" || die "can't write judge.json"; }
+
+if jq -e '. == []' "$R/asked.json" >/dev/null; then
+  write ok
+  give
+  exit 0
+fi
+
+# The prompt. Every line of a claim, a probe or an output starts with "| ", so none can pass for a
+# line of this script. A line ends at every character a terminal or a model could take as a break,
+# and the other control characters become spaces.
+{ cat "$dir/judge-prompt.md" &&
+  jq -r -n --slurpfile plan "$R/plan.json" --slurpfile record "$R/record.json" \
+    --slurpfile results "$R/results.json" --slurpfile asked "$R/asked.json" '
+    def data: splits("\r\n|[\n\r\u000b\u000c\u001c-\u001e\u0085\u2028\u2029]")
+      | "| " + gsub("[\u0000-\u0008\u000e-\u001b\u001f\u007f-\u009f]"; " ");
+    4000 as $max
+    | $results[0].claims[] | select(.id | IN($asked[0][])) | . as $c
+    | ($plan[0].claims[] | select(.id == $c.id)) as $p
+    | "", "Claim \($c.id) (\($c.kind))",
+      "The claim:", ($c.text | data),
+      "The expected result:", ($c.expect | data),
+      "The probe:", ($p.probe | data),
+      (("old", "new") as $side | (1, 2) as $try
+       | ([$record[0].runs[] | select(.claim == $c.id and .side == $side and .try == $try)][0]) as $run
+       | "\(if $side == "old" then "Old" else "New" end) code, run \($try): " as $name
+       | if $run == null then $name + "not recorded"
+         else
+           $name + (if $run.timed_out then "ran out of time" else "exit status \($run.status)" end) + ", output:",
+           ($run.output[:$max] | data),
+           (if $run.cut or ($run.output | length) > $max then "This output was cut, so part of it is not shown." else empty end)
+         end)'
+} >"$R/prompt.txt" || die "can't build the prompt"
+
+# get_cli ends its shell when it fails, so it runs in one of its own.
+exe=$(cli)
+if ! (get_cli) || [[ ! -x $exe ]]; then
+  echo "verify-judge: there is no CLI to run" >&2
+  write failed
+  give
+  exit 0
+fi
+mkdir "$R/empty"
+line=$("$gate/classify" --args "$model" "$dir/judge-schema.json") || die "can't build the call's flags"
+flags=()
+while IFS= read -r -d '' f; do flags+=("$f"); done < <(printf '%s\n' "$line" | xargs printf '%s\0')
+(( ${#flags[@]} > 0 )) || die "can't read the call's flags"
+
+run_judge() {
+  unset GH_TOKEN GITHUB_TOKEN VERIFY_TOKEN_CHECK REVIEW_TOKEN_CHECK
+  cd "$R/empty"
+  CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 DISABLE_AUTOUPDATER=1 exec "$exe" -p "${flags[@]}" --output-format stream-json --verbose <"$R/prompt.txt"
+}
+# The answer's whole shape is checked here too, because a CLI may not hold to the schema. A claim
+# number is plain digits, as verify-rules reads it.
+check_judge() {
+  jq -e -s -L "$gate" 'include "common"; [.] | ran_without_tools' "$R/judge.try" >/dev/null 2>&1 || { wrong_tools=1; return 2; }
+  jq -e -s '
+    def answer: type == "object" and keys == ["claim", "reason", "tests_claim"]
+      and (.claim | type == "number" and (tojson | test("^[1-9][0-9]*$")))
+      and (.tests_claim | type) == "boolean" and (.reason | type == "string" and length <= 300);
+    [.[] | objects | select(.type == "result")]
+    | length == 1 and .[0].is_error != true
+      and (.[0].structured_output | type == "object" and keys == ["answers"]
+           and (.answers | type == "array" and length <= 8 and all(.[]; answer)))' \
+    "$R/judge.try" >/dev/null 2>&1 || return 1
+}
+
+if tries judge "$(seconds "${VERIFY_JUDGE_TIMEOUT:-}" 180)" check_judge run_judge; then
+  # An answer about a claim that wasn't asked about is dropped.
+  jq -c -s --slurpfile asked "$R/asked.json" '
+    [.[] | objects | select(.type == "result")][0].structured_output.answers
+    | map(select(.claim | IN($asked[0][])))' "$R/judge.try" >"$R/answers.json" 2>/dev/null || die "can't read the answers"
+  write ok "$R/answers.json"
+  # judge.json leaves the job, so a token in it must not.
+  rc=0
+  REVIEW_TOKEN_CHECK=${VERIFY_TOKEN_CHECK:-} TEXT_CHECK_NAME="the answer list" \
+    "$gate/text-check" "$R/judge.json" >/dev/null || rc=$?
+  case $rc in
+    0) ;;
+    3) write refused
+       echo "verify-judge: an answer held a token or a credential's shape, so none is written" >&2 ;;
+    *) die "can't check the answers" ;;
+  esac
+elif [[ -e $R/judge.timeout ]]; then
+  write timeout
+else
+  write failed
+fi
+give
