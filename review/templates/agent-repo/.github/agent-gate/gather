@@ -192,8 +192,9 @@ fi
 # So a 404 counts as "no file" only if listing the base branch's root with the same token works.
 # Any other failure ends the run.
 ref=$(jq -rn --arg r "$base" '$r | @uri')
+# gh refuses a file that holds a terminal escape without the flag. It goes to a file, not a terminal.
 if gh api "repos/$repo/contents/.github/risk-paths?ref=$ref" -H 'Accept: application/vnd.github.raw' \
-     >"$tmp/risk-paths.txt" 2>"$tmp/err"; then
+     --allow-escape-sequences >"$tmp/risk-paths.txt" 2>"$tmp/err"; then
   jq -R -s 'split("\n")' "$tmp/risk-paths.txt" >"$tmp/risk-paths.json"
 elif grep -q 'HTTP 404' "$tmp/err"; then
   gh api "repos/$repo/contents?ref=$ref" >/dev/null 2>"$tmp/err" \

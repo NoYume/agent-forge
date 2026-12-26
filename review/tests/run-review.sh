@@ -311,6 +311,12 @@ gwant "high is read" "$c" '.default_level == "high"' .default_level
 
 c=$(gcase); : > "$c/no-review-md"; grun "$c"
 gwant "no REVIEW.md gives null" "$c" '.rules_sha == null' .rules_sha
+# gh refuses a raw file that holds a terminal escape unless it is told not to. Neither rules file is
+# unreadable for that.
+c=$(gcase); printf 'Mind the \033[31m in the logs, and \302\237.\n' > "$c/review-md"; grun "$c"
+gwant "a REVIEW.md that holds a terminal escape counts" "$c" '.rules_sha == "d0d0d0"' .rules_sha
+c=$(gcase); printf '# colour \033[31m \302\237\n^src/\n' > "$c/risk-paths.txt"; grun "$c"
+gwant "risk paths that hold a terminal escape are read" "$c" '(.gate_reasons | index("gate-unread") | not) and (.flagged | index("src/app.ts") != null)' '[.gate_reasons, .flagged]'
 c=$(gcase); : > "$c/no-review-md"; grun "$c" STUB_FAIL='GET repos/o/r/contents?ref=d0d0d0'
 n=$((n + 1)); (( rc == 2 )) && [[ ! -s $c/out ]] || bad "gather: a missing REVIEW.md on a branch that can't be read: exit $rc, want 2 and nothing printed"
 
@@ -413,11 +419,30 @@ rok "a long description is cut" test "$(line 3 "$R/pr/pr.diff")" = "# | $(printf
 c=$(rcase); jq '.body = null' "$c/pr.json" > "$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"; prep "$c"; R=$c/review
 rok "an empty description is said" test "$(line 2 "$R/pr/pr.diff")" = '# The author gave no description.' -a "$(line 3 "$R/pr/pr.diff")" = 'diff --git a/src/app.ts b/src/app.ts'
 
+# A diff can hold a terminal escape, such as a terminal snapshot's. It is read byte for byte.
+for esc in '\033[31m' '\302\237'; do
+  c=$(rcase); printf "diff --git a/snap.txt b/snap.txt\n--- a/snap.txt\n+++ b/snap.txt\n@@ -1 +1 @@\n-old\n+${esc}new\n" > "$c/pr.diff"
+  prep "$c"; R=$c/review
+  rrc "prepare a diff that holds $esc" "$c" 0
+  rok "the diff file holds $esc unchanged" cmp "$c/pr.diff" <(tail -c "$(wc -c < "$c/pr.diff")" "$R/pr/pr.diff")
+done
+
 c=$(rcase); echo 'not the release' > "$c/download"; rrun "$c" REVIEW_CLAUDE= -- prepare o/r 7 abc123 "$bot"
 rrc "the CLI is checked before use" "$c" 2
 rok "a download with another checksum leaves no CLI" test ! -e "$c/review/bin/claude" -a "$(cat "$c/curl.log")" = 'https://downloads.claude.ai/claude-code-releases/2.1.354/linux-x64/claude'
 c=$(rcase); rrun "$c" REVIEW_CLAUDE= -- prepare o/r 7 abc123 "$bot"
 rrc "a failed download stops it" "$c" 2
+
+# An unplanned failure is named by its line, and by its file when that isn't review-read. The stand-in
+# for mkdir fails for a folder whose name is $FAIL_DIR.
+for dir_and_file in 'bin of model-call.sh' 'empty'; do
+  read -r fail_dir in_file <<<"$dir_and_file"
+  c=$(rcase); mkdir "$c/bin"
+  printf '#!/bin/sh\nfor a; do case $a in */"$FAIL_DIR") exit 1 ;; esac; done\nexec /bin/mkdir "$@"\n' > "$c/bin/mkdir"; chmod 755 "$c/bin/mkdir"
+  rrun "$c" REVIEW_CLAUDE= FAIL_DIR="$fail_dir" PATH="$c/bin:$here/review-cases/bin:$PATH" -- prepare o/r 7 abc123 "$bot"
+  rrc "a failed mkdir of $fail_dir/ is an error" "$c" 2
+  rok "a failed mkdir of $fail_dir/ names where it was" grep -qx "review-read: unexpected failure near line [0-9]*${in_file:+ $in_file}" "$c/err"
+done
 
 hook=$gatedir/review-only-rules.sh
 asks() { jq -cn --arg c "$1" '{tool_name: "Bash", tool_input: {command: $c}}'; }
@@ -1668,6 +1693,27 @@ arun "$c"
 arc "a sign-off during a review whose record is too large passes" "$c" 0
 aok "and says there was no review" jq -e '.conclusion == "success" and .output.title == "Signed off by the owner with no review"' <(check_of "$c")
 
+# A record is measured as it is stored. Each written-out escape in it is 5 bytes longer there.
+ten=$(printf '\\u0000%.0s' $(seq 10))
+# pad <case> <n>: one more changed file, whose path is n characters longer than "src/.ts".
+pad() { jq --argjson n "$2" '.files["src/" + ("d" * $n) + ".ts"] = "a1 modified -"' "$1/facts.json" > "$1/f2.json" && mv "$1/f2.json" "$1/facts.json"; }
+# unescaped <case>: the bytes of the record the check holds, as it was before it was made storable.
+unescaped() { jq '.output.text | fromjson | tojson | utf8bytelength' <(check_of "$1"); }
+# The threads' 40 bytes each and these ten escapes' 50 put a record of 65,470 bytes over the limit.
+# Before it is posted a finding has no comment id: 3 bytes less than the stored record here.
+one=$(jq -cn --arg t "The guard drops $ten" '{name: "x", kind: "outcome", list: [{text: $t}]}')
+c=$(acase "$one"); pad "$c" 1000; arun "$c"; k=$((1000 + 65470 + 3 - $(unescaped "$c")))
+c=$(acase "$one"); pad "$c" "$k"; arun "$c"
+arc "a record that is too large only as stored is refused" "$c" 1
+aok "a record that is too large only as stored posts nothing" nothing_posted "$c"
+aok "and is said to be too large" jq -e '.output.title == "The review'"'"'s record is too large to store"' <(check_of "$c")
+# The same for a sign-off during the review: 5 bytes under the limit as it is, over it as stored.
+during=$(jq -cn --arg t "The guard is gone. $ten" --argjson s "$signed_during" '$s | .list = [{text: $t}]')
+c=$(acase "$during"); pad "$c" 1000; arun "$c"; k=$((1000 + 65530 - $(unescaped "$c")))
+c=$(acase "$during"); pad "$c" "$k"; arun "$c"
+arc "a sign-off during a review whose record is too large only as stored passes" "$c" 0
+aok "and it says there was no review" jq -e '.conclusion == "success" and .output.title == "Signed off by the owner with no review"' <(check_of "$c")
+
 # Errors: the check is completed as failed, and what was posted is kept in its text.
 c=$(acase "$one_finding"); arun "$c" STUB_FAIL='POST repos/o/r/issues/7/comments'
 arc "a failed call is an error" "$c" 2
@@ -1961,6 +2007,173 @@ c=$(ucase stands failure "$(rec fail open-findings)"); rc=0
 env PATH="$here/review-cases/bin:$PATH" STUB_DIR="$c" GH_TOKEN=$app_token REVIEW_RERUN_TOKEN=$rerun_token GATE_APP_SLUG=$bot GATE_EVENT_BASE=dev GATE_DEFAULT_BRANCH=main \
   "$rrerun" o/r 7 > "$c/out" 2>"$c/err" || rc=$?
 urc "a missing head is an error" "$c" 2
+
+# --- text-check: every string of a JSON file against this job's tokens and the credential shapes.
+tc=$gatedir/text-check
+# tcheck <file text>: runs text-check on a file that holds it. stdout and stderr go to $tmp/tc.out and $tmp/tc.err, the status to rc.
+tcheck() {
+  printf '%s' "$1" > "$tmp/tc.json"; rc=0
+  env GH_TOKEN=$app_token REVIEW_THREAD_TOKEN=$thread_token REVIEW_TOKEN_CHECK=$model_token \
+    "$tc" "$tmp/tc.json" > "$tmp/tc.out" 2>"$tmp/tc.err" || rc=$?
+}
+# tfound <name> <file text> <secret>: exit 3, the path of the second file's string, and no part of the secret.
+tfound() {
+  tcheck "$2"
+  n=$((n + 1))
+  if (( rc != 3 )); then bad "text-check: $1: exit $rc, want 3  $(head -n 1 "$tmp/tc.err")"
+  elif [[ $(cat "$tmp/tc.out") != '["a",0]' ]]; then bad "text-check: $1: stdout is not the string's path: $(head -c 200 "$tmp/tc.out")"
+  elif grep -qF -e "$3" -e "${3:0:8}" -e "${3: -8}" "$tmp/tc.out" "$tmp/tc.err"; then bad "text-check: $1: a part of the secret is in the output"; fi
+}
+in_a() { jq -cn --arg t "$1" '{a: ["The key is " + $t + " in the log."]}'; }
+tcheck '{"a": ["fine"]}'
+n=$((n + 1)); (( rc == 0 )) && [[ ! -s $tmp/tc.out ]] || bad "text-check: a clean file: exit $rc  $(head -n 1 "$tmp/tc.err")"
+tfound "the model token" "$(in_a "$model_token")" "$model_token"
+tfound "a token split by U+200B" "$(in_a "${model_token:0:10}$(printf '\xe2\x80\x8b')${model_token:10}")" "$model_token"
+tfound "a credential shape" "$(in_a "sk-ant-abcdefghijklmnopqrst")" "sk-ant-abcdefghijklmnopqrst"
+tcheck "$(jq -cn --arg t "$model_token" '$t')"
+n=$((n + 1)); (( rc == 3 )) && [[ $(cat "$tmp/tc.out") == '[]' ]] || bad "text-check: a file that is one string: exit $rc"
+for f in '{' '' '{}{}'; do
+  tcheck "$f"
+  n=$((n + 1)); (( rc == 2 )) && [[ ! -s $tmp/tc.out ]] || bad "text-check: a file that holds '$f': exit $rc, want 2"
+done
+# A step of the check that fails ends review-apply, under review-apply's own name.
+c=$(acase "$one_finding"); mkdir "$c/bin"; printf '#!/bin/sh\nexit 1\n' > "$c/bin/perl"; chmod 755 "$c/bin/perl"
+rc=0
+env PATH="$c/bin:$here/review-cases/bin:$PATH" STUB_DIR="$c" GH_TOKEN=$app_token REVIEW_THREAD_TOKEN=$thread_token GATE_APP_SLUG=$bot \
+  "$rapply" o/r 7 "$c/facts.json" "$c/result.json" > "$c/out" 2>"$c/err" || rc=$?
+arc "a text check that fails is an error" "$c" 2
+aok "and says which step of it failed" grep -qx "review-apply: can't clean the list's text" "$c/err"
+aok "and posts nothing" nothing_posted "$c"
+# What review-apply makes of text-check's exit status, with a stand-in for it beside a copy of the scripts.
+cp -R "$gatedir" "$tmp/stubgate"
+real_apply=$rapply rapply=$tmp/stubgate/review-apply
+# stubbed <shell commands>: a plain case run with those commands as text-check. The case is left in $c.
+stubbed() {
+  printf '#!/bin/sh\n%s\n' "$1" > "$tmp/stubgate/text-check"; chmod 755 "$tmp/stubgate/text-check"
+  c=$(acase "$one_finding"); arun "$c"
+}
+for out in '' 'echo not json' 'echo 5'; do
+  stubbed "$out
+exit 3"
+  refused "status 3 with no readable path ($out)" "$c"
+  aok "status 3 with no readable path ($out) names no item" jq -e '.output.summary | contains("in a field outside the findings")' <(check_of "$c")
+done
+for status in 1 126; do
+  stubbed "exit $status"
+  arc "a text check that ends with $status is an error" "$c" 2
+  aok "status $status with no stderr is named" grep -qx "review-apply: the text check ended with status $status" "$c/err"
+  aok "status $status posts nothing" nothing_posted "$c"
+done
+stubbed "echo 'jq: the cause, with $app_token' >&2; echo \"text-check: can't check the list's text\" >&2; exit 2"
+arc "a text check that says why is an error" "$c" 2
+aok "all of its stderr is logged, without the token" grep -qx 'jq: the cause, with \[a token\]' "$c/err"
+aok "and the message is its last line" grep -qx "review-apply: can't check the list's text" "$c/err"
+anot "no token is logged" grep -q -e "$app_token" "$c/err"
+rapply=$real_apply
+# A path too long for a command line. The list's own key is that long.
+c=$(acase "$one_finding")
+awk 'BEGIN { s = "k"; while (length(s) < 3000000) s = s s; printf "%s", s }' > "$c/key"
+jq --rawfile k "$c/key" --arg t "$model_token" '.list[$k] = $t' "$c/result.json" > "$c/result2.json" && mv "$c/result2.json" "$c/result.json"
+arun "$c"
+refused "a token under a key of 3 MB" "$c"
+# The list is taken out of the result by one jq call. The stand-in fails that call and no other.
+c=$(acase "$(with_secret "$model_token")"); mkdir "$c/bin"
+printf '#!/bin/sh\nfor a; do [ "$a" != %s ] || exit 1; done\nexec %s "$@"\n' "'.status = \"refused\" | .list = null'" "$(command -v jq)" > "$c/bin/jq"; chmod 755 "$c/bin/jq"
+rc=0
+env PATH="$c/bin:$here/review-cases/bin:$PATH" STUB_DIR="$c" GH_TOKEN=$app_token REVIEW_THREAD_TOKEN=$thread_token REVIEW_TOKEN_CHECK=$model_token GATE_APP_SLUG=$bot \
+  "$rapply" o/r 7 "$c/facts.json" "$c/result.json" > "$c/out" 2>"$c/err" || rc=$?
+arc "a refused list that can't be taken out is an error" "$c" 2
+aok "and says so" grep -qx "review-apply: can't refuse the list" "$c/err"
+aok "and posts nothing" nothing_posted "$c"
+# A jq that fails on a yes-or-no question is not a "no". The stand-in fails that one filter with jq's status
+# for a runtime error. The run would pass without it.
+for asked in ".labels.add | length > 0=can't read the labels to add" '.post.summary | type == "string"=can'"'"'t read the summary to post'; do
+  filter=${asked%=can*} said=can${asked##*=can}
+  c=$(acase '{"name": "x", "kind": "outcome"}'); mkdir "$c/bin"
+  printf '#!/bin/sh\nfor a; do [ "$a" != %s ] || exit 5; done\nexec %s "$@"\n' "'$filter'" "$(command -v jq)" > "$c/bin/jq"; chmod 755 "$c/bin/jq"
+  rc=0
+  env PATH="$c/bin:$here/review-cases/bin:$PATH" STUB_DIR="$c" GH_TOKEN=$app_token REVIEW_THREAD_TOKEN=$thread_token REVIEW_TOKEN_CHECK=$model_token GATE_APP_SLUG=$bot \
+    "$rapply" o/r 7 "$c/facts.json" "$c/result.json" > "$c/out" 2>"$c/err" || rc=$?
+  arc "$said: an error" "$c" 2
+  aok "$said: said" grep -qx "review-apply: $said" "$c/err"
+  aok "$said: the verdict does not pass" jq -e '.conclusion == "failure"' <(check_of "$c")
+done
+
+# --- checks write neutral: a check that neither passes nor fails.
+checks=$gatedir/checks
+# nwrite <case> [VAR=value ...]: writes a neutral check with the text "the report" on abc123.
+nwrite() {
+  local c=$1; shift; rc=0
+  echo 'A summary.' > "$c/summary"; printf 'the report' > "$c/state"
+  env PATH="$here/review-cases/bin:$PATH" STUB_DIR="$c" GH_TOKEN=$app_token CHECKS_READ_PAUSE=0 "$@" \
+    "$checks" write o/r abc123 verify neutral 'A title' "$c/summary" "$c/state" > "$c/out" 2>"$c/err" || rc=$?
+}
+kok() { local name=$1; shift; n=$((n + 1)); "$@" >/dev/null 2>&1 || bad "checks: $name"; }
+c=$(gcase); nwrite "$c"
+kok "a neutral check is written" test "$rc" = 0
+kok "its conclusion is neutral" jq -e '.conclusion == "neutral" and .status == "completed" and .output.text == "the report"' "$c/check.41.json"
+c=$(gcase); nwrite "$c" STUB_CUT=3
+kok "a text that reads back differently is an error" test "$rc" = 2
+kok "and a second update follows" grep -qx 'PATCH repos/o/r/check-runs/41' "$c/log"
+kok "which leaves the check neutral with no text" jq -e '. == {status: "completed", conclusion: "neutral",
+  output: {title: "The verifier could not store its report", text: "",
+           summary: "The verifier could not confirm that GitHub holds the text it wrote for this check. Start the verifier again."}}' "$c/check.41.json"
+
+# --- checks write and gh, which rewrites control characters and their escapes in every JSON answer.
+# wstate <file with the state>: writes a passing check with that text. The case is left in $c and the
+# status in rc. sent is the body of the first write.
+wstate() {
+  c=$(gcase); echo 'A summary.' > "$c/summary"; cat "$1" > "$c/state"; rc=0
+  env PATH="$here/review-cases/bin:$PATH" STUB_DIR="$c" GH_TOKEN=$app_token CHECKS_READ_PAUSE=0 \
+    "$checks" write o/r abc123 verify pass 'A title' "$c/summary" "$c/state" > "$c/out" 2>"$c/err" || rc=$?
+}
+sent() { jq -j '.output.text' "$c/body.POST.repos_o_r_check-runs"; }
+st=$tmp/state-case
+# A written-out escape is text: it is stored, and it reads back as the same value.
+for t in 'a \u0000 b' 'a \u001B b' 'a \\u0000 b' 'a \u0008 \u000c \u001f \u0080 \u009F b' 'a "\\\u000e" b'; do
+  jq -cn --arg t "$t" '{t: $t, ($t): 1}' > "$st"; wstate "$st"
+  kok "the text $t is stored" test "$rc" = 0
+  kok "the text $t keeps its value" jq -e --slurpfile was "$st" '.output.text | fromjson == $was[0]' "$c/check.41.json"
+done
+# A real control character becomes U+FFFD, also in a key. gh leaves three of them alone as jq writes them:
+# backspace and form feed, which jq writes as \b and \f, and 000b.
+jq -cn '{"k\u001b": "a\u001bb\u0085c\u0000d\be\ff\u000bg\u009f", t: "x\\\u0007"}' > "$st"; wstate "$st"
+kok "real control characters are stored" test "$rc" = 0
+kok "each is U+FFFD and nothing else changes" jq -e '.output.text | fromjson
+  == {"k\ufffd": "a\ufffdb\ufffdc\ufffdd\be\ff\u000bg\ufffd", t: "x\\\ufffd"}' "$c/check.41.json"
+# What gh leaves alone, and a state that is not JSON, go out byte for byte.
+jq -cn --arg t $'a tab\there\nand a line' '{t: $t, del: "a\u007fb"}' > "$st.tab"
+printf '{ "raw del": "a\177b",\n  "n": 1.50 }\n' > "$st.del"
+jq -cn --arg t 'text \u007f \u000B \u000a \u0041 \b \f \\n' '{t: $t}' > "$st.text"
+printf '%s' 'not JSON: \u0000 and \u001b' > "$st.plain"
+for f in tab del text; do
+  wstate "$st.$f"
+  kok "nothing to change ($f): stored" test "$rc" = 0
+  kok "nothing to change ($f): byte for byte" cmp <(sent) "$st.$f"
+done
+wstate "$st.plain"
+kok "a state that is not JSON goes out byte for byte" cmp <(sent) "$st.plain"
+# The limit counts what is sent: these 65,532 bytes grow by 5.
+jq -cjn '{t: ("\\u0000" + ("x" * 65517))}' > "$st"; wstate "$st"
+kok "the state of this case is under the limit as it is" test "$(wc -c < "$st")" -le 65535
+kok "a state that is over the limit as sent is refused" grep -q 'the state is 65,5[0-9][0-9] bytes' "$c/err"
+kok "and nothing is sent" test ! -e "$c/body.POST.repos_o_r_check-runs"
+
+# A whole review whose finding names an escape, and the next run on its record.
+c=$(acase "$(jq -cn --arg t 'The guard drops \u0000 and \u001b from the name.' '{name: "x", kind: "outcome", list: [{text: $t}]}')"); arun "$c"
+arc "a finding that names an escape is posted and blocks" "$c" 1
+aok "its record is stored" jq -e '.output.title == "1 Important finding is open"
+  and (.output.text | fromjson | .findings[0].text | contains("\\u0000") and contains("\\u001b"))' <(check_of "$c")
+text=$(jq -j '.output.text' <(check_of "$c"))
+next=$(acase '{"name": "x", "kind": "outcome", "record": true, "list": [{"ref": "f1", "state": "fixed", "reply": "The name keeps it now."}]}')
+a_run 20 completed "$bot" 'review verdict' "$text" | on_commit "$next" abc123; grun "$next"
+gwant "the next run reads that record" "$next" '.record.findings[0] | (.text | contains("\\u0000")) and .comment == 9001' .record
+jq --slurpfile got "$next/out" '.record = $got[0].record' "$next/facts.json" > "$next/f2.json" && mv "$next/f2.json" "$next/facts.json"
+c=$next; arun "$c"
+arc "the next run answers it" "$c" 0
+aok "and records the finding as fixed, its text whole" jq -e '.conclusion == "success" and (.output.text | fromjson | .findings[0]
+  | .state == "fixed" and (.text | contains("\\u0000")))' <(check_of "$c")
+aok "and replies in its thread" test -f "$c/reply.9001.json"
 
 echo "$((n - fail)) of $n review checks pass"
 finished=1

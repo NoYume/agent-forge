@@ -178,7 +178,8 @@ jq -s -e '[.[].data.repository.pullRequest.reviewThreads.nodes[]
 api "$tmp/ref.json" "the default branch $default" "repos/$repo/git/ref/heads/$default"
 rules_commit=$(jq -er '.object.sha | select(type == "string" and test("^[0-9a-f]+$"))' "$tmp/ref.json") \
   || die "the default branch $default has an unexpected shape"
-if gh api "repos/$repo/contents/REVIEW.md?ref=$rules_commit" -H 'Accept: application/vnd.github.raw' >/dev/null 2>"$tmp/err"; then
+# --silent: only whether the file is there counts, and gh refuses to print one that holds a terminal escape.
+if gh api "repos/$repo/contents/REVIEW.md?ref=$rules_commit" -H 'Accept: application/vnd.github.raw' --silent >/dev/null 2>"$tmp/err"; then
   rules_sha=$(jq -n --arg s "$rules_commit" '$s')
 elif grep -q 'HTTP 404' "$tmp/err"; then
   gh api "repos/$repo/contents?ref=$rules_commit" >/dev/null 2>"$tmp/err" \

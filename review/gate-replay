@@ -48,7 +48,7 @@ default_branch=$(gh api "repos/$repo" --jq .default_branch) || die "can't read $
 
 # The risk paths come from the default branch as it is now. A missing file means none.
 if gh api "repos/$repo/contents/.github/risk-paths?ref=$default_branch" \
-     -H 'Accept: application/vnd.github.raw' >"$tmp/risk-paths.txt" 2>"$tmp/err"; then
+     -H 'Accept: application/vnd.github.raw' --allow-escape-sequences >"$tmp/risk-paths.txt" 2>"$tmp/err"; then
   :
 elif grep -q 'HTTP 404' "$tmp/err"; then
   : >"$tmp/risk-paths.txt"

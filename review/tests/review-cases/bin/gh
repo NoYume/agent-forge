@@ -5,7 +5,8 @@
 #   the PR's review comments          review-comments.json (or [])
 #   a GraphQL query for reviewThreads threads.json (or no thread)
 #   the default branch's ref          {"object": {"sha": "d0d0d0"}}, or ref.json
-#   REVIEW.md on any commit           the text "rules", or HTTP 404 when no-review-md exists
+#   REVIEW.md on any commit           the text "rules" or the file review-md, or HTTP 404 when
+#                                     no-review-md exists
 #   the PR read as a diff             pr.diff (or a one-file diff), logged as "GET repos/o/r/pulls/7.diff"
 #   the archive of a commit           tarball.<sha>
 #   a new review comment              answers {"id": 9001}, then 9002 and so on, and keeps each body in
@@ -23,6 +24,12 @@
 # A call named in $STUB_FAIL fails with HTTP 500, and its message is $STUB_FAIL_SAYS when that is set.
 # These calls also log the checksum of the token they came with to $STUB_DIR/tokens, as the other stub does.
 set -euo pipefail
+# The real gh rewrites control characters in a JSON answer and refuses some other answers, and so does
+# this stub (gh-answers). An archive is binary, which gh passes on as it is.
+if [[ -z ${STUB_ANSWERING:-} && $* != *tarball* ]]; then
+  STUB_ANSWERING=1 "$0" "$@" | "$(dirname "$0")/../../apply-cases/bin/gh-answers" "$@"
+  exit
+fi
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 other=$here/../../apply-cases/bin/gh
 args=("$@")
@@ -79,7 +86,7 @@ case "$method $endpoint" in
     if [[ -f $STUB_DIR/ref.json ]]; then cat "$STUB_DIR/ref.json"; else echo '{"object": {"sha": "d0d0d0"}}'; fi ;;
   "GET repos/o/r/contents/REVIEW.md?ref="*)
     if [[ -e $STUB_DIR/no-review-md ]]; then echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi
-    echo rules ;;
+    if [[ -f $STUB_DIR/review-md ]]; then cat "$STUB_DIR/review-md"; else echo rules; fi ;;
   "GET repos/o/r/pulls/7.diff")
     if [[ -f $STUB_DIR/pr.diff ]]; then cat "$STUB_DIR/pr.diff"
     else printf 'diff --git a/src/app.ts b/src/app.ts\n--- a/src/app.ts\n+++ b/src/app.ts\n@@ -1 +1 @@\n-old\n+new\n'; fi ;;
