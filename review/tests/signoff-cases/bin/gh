@@ -15,11 +15,12 @@
 #   commits           the PR's commits before the head, oldest first, one a line
 #   pushed            the commits force-pushes replaced, one a line
 #   late              when there, GraphQL does not list the head's checks yet
+#   verifier          when there, the default branch has .github/verifier/verify-post
 #   workflow          when there, the default branch has .github/workflows/verify.yml
 # A call for the head's check runs without --paginate gets the first page only, as the real gh does.
 # The other calls are those of `checks last --all`: the PR, its commits, its force-pushes, a
 # comparison and the checks of a list of commits, picked by the app's id and the check's name.
-# A missing verify.yml is answered as the real gh does it: the body on stdout without a final line
+# A missing file is answered as the real gh does it: the body on stdout without a final line
 # break, `gh: Not Found (HTTP 404)` on stderr and exit 1.
 # A call whose arguments contain $STUB_FAIL fails with HTTP 500. `gh pr view <n>` fails with a 404
 # when n is not the number in pr.json. `gh pr edit` only logs.
@@ -65,8 +66,9 @@ case "$1 ${2:-}" in
     f=$d/checks.json; [[ $2 != *verifier* || ! -f $d/rest.json ]] || f=$d/rest.json
     if [[ -f $f && " $orig " != *" --paginate "* ]]; then jq -n -c input "$f" | out
     elif [[ -f $f ]]; then out <"$f"; else echo '{"total_count": 0, "check_runs": []}' | out; fi ;;
-  "api repos/"*"/contents/.github/workflows/verify.yml")
-    if [[ -f $d/workflow ]]; then echo '{"name": "verify.yml"}' | out; else
+  "api repos/"*"/contents/.github/verifier/verify-post" | "api repos/"*"/contents/.github/workflows/verify.yml")
+    f=$d/verifier; [[ $2 != */verify.yml ]] || f=$d/workflow
+    if [[ -f $f ]]; then jq -n --arg n "${2##*/}" '{name: $n}' | out; else
       printf '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1
     fi ;;
   "api repos/"*"/pulls/"*"/commits?"*)

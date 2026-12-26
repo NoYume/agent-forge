@@ -13,7 +13,7 @@
 # No comment is read.
 # Under the gate's lines and in the prompt it says what the verifier found: `Verifier: ...`. That comes
 # from the checks named "verifier report", which only the gate's app can write. A repo without
-# .github/workflows/verify.yml and without such a check gets no line, and neither does a PR whose base isn't
+# .github/verifier/verify-post and without such a check gets no line, and neither does a PR whose base isn't
 # dev: the verifier takes none of those. The line decides nothing: when it can't be read, it says so, one
 # line on stderr gives the reason, and the sign-off goes on.
 # A PR that isn't open is refused before the prompt.
@@ -107,10 +107,11 @@ verifier_line() {
     { cannot "a check on the head is not a report the script can read"; return; }
 
   if [[ $on == '"none"' ]]; then
-    # No check for this commit: only a repo that has the verifier gets a line. 404 is a repo without.
-    if ! gh api "repos/$repo/contents/.github/workflows/verify.yml" >/dev/null 2>"$tmp/no-workflow"; then
-      grep -qF '(HTTP 404)' "$tmp/no-workflow" && return
-      cat "$tmp/no-workflow" >&2
+    # No check for this commit: only a repo that has the verifier gets a line. 404 is a repo without. The
+    # workflow is no sign of it, because any repo can have a verify.yml.
+    if ! gh api "repos/$repo/contents/.github/verifier/verify-post" >/dev/null 2>"$tmp/no-verifier"; then
+      grep -qF '(HTTP 404)' "$tmp/no-verifier" && return
+      cat "$tmp/no-verifier" >&2
       return 1
     fi
   fi
