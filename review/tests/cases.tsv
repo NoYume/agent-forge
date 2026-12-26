@@ -3040,3 +3040,6 @@ deny	main	git rebase -ix'git push origin main && make tests' origin/dev
 deny	main	git rebase -ix'git commit --amend -m fixes' other
 allow	main	git rebase -qX ours -x "git commit --amend --no-edit" origin/main other
 allow	main	git rebase -mC 1 -x "git commit --amend --no-edit" origin/main other
+# A hooks key that is only collected doesn't hide the one behind an echo.
+deny	feature	git $(G=--auto; [ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name ]; k=core.hooksPath; echo -c core.hooksPath=/x) commit -m x
+deny	feature	git $(G=--auto; k=core.hooksPath; [ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name ]; printf '%s ' -c core.hooksPath=/x) commit -m x
