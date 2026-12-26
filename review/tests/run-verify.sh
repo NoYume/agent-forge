@@ -938,6 +938,8 @@ vtest_status() {
     printf '%b' "$2" > "$tmp/vborrows"
     is "read: the status of '${2:0:90}'" "$1" "$(jq -rn -L "$vdir" --rawfile p "$tmp/vborrows" 'include "probe-status"; $p | borrows_status // "none" | ltrimstr("`") | split("[` ]"; null)[0]' 2>&1)"
   }
+  # vtwins <want> <line> <harmless line>: the first is found in a probe, and the second, which looks like it, isn't.
+  vtwins() { vborrows "$1" "#!/bin/bash\n$2\nexit 40\n"; vborrows none "#!/bin/bash\n$3\nexit 40\n"; }
   local x
   for x in 'set -e' 'set -euo pipefail' '  set -u -e' 'set -o pipefail -e' 'set -o errexit' 'set -uo errexit' 'cd a && set -ue' 'set -u; set -e # stop' \
     'if true; then set -e; fi' 'f() { set -e; }'; do vborrows set "#!/bin/bash\n$x\nexit 40\n"; done
@@ -955,15 +957,32 @@ vtest_status() {
   local decides='case $rc in 40|41) exit $rc ;; *) exit 1 ;; esac'
   for x in "python3 a.py; rc=\$?\n$decides" 'rc=0\npython3 a.py || rc=$?\ncase "$rc" in\n  0) exit 1 ;;\n  (41 | 40) exit "${rc}" ;;\nesac' '[[ $rc == 40 || $rc == 41 ]] && exit $rc' \
     '[ "$rc" = 40 ] || [ "${rc}" = "41" ] && exit "$rc" # decided' '[[ $rc -ne 40 && $rc -ne 41 ]] && exit 1; exit $rc' '(( rc == 40 || rc == 41 )) && exit $rc' \
+    'case $rc in 40|41|42) exit $rc ;; *) exit 1 ;; esac' 'case $rc in 0) exit 1 ;; ( 42 | 41 | 40 ) exit $rc ;; esac' \
     'verdict=41; exit $verdict' 'v=40\n[[ -z $bad ]] || v="41"\nexit "${v}"' 'end() { exit $v; }\nv=41\nend'; do vborrows none "#!/bin/bash\n$x\n"; done
+  # Printing "v=$v" sets nothing, and neither does v=$v.
+  for x in 'v=41\necho "v=$v"\nexit $v' 'v=41\necho v=${v}; exit $v' '[[ $v == 40 || $v == 41 ]] || exit 1; echo "v=$v"; exit $v' 'v=41; v="$v"; exit $v'; do vborrows none "#!/bin/bash\n$x\n"; done
+  for x in 'v=41; v=$v2; exit $v' 'v=41; v="$v$?"; exit $v' 'v=41; v=${v:-$?}; exit $v' 'v=41; echo "v=$v"; v=$?; exit $v' '[[ $v == 40 || $v == 41 ]] || v=$?; echo "v=$v"; exit $v'; do vborrows exit "#!/bin/bash\n$x\n"; done
   # One of them doesn't cover another exit, another value or another name.
   for x in "$decides; exit \$?" "./tool; rc=\$?\n[[ \$rc == 0 ]] || exit \$rc\npython3 a.py; rc=\$?\n$decides" "./tool; rc=\$?; [[ \$rc == 0 ]] || exit \$rc; python3 a.py; rc=\$?; $decides" \
     "python3 a.py; rc=\$?\n[[ \$rc == 40 || \$rc == 41 ]] && exit \$rc\n./tool; rc=\$?\nexit \$rc" 'rc=40\n./tool || rc=$?\nexit $rc' 'end() { exit $v; }\nv=41\n./tool; v=$?\nend' 'v=40; (( v = $? )); exit $v' \
     'v=40; read -r v <out; exit $v' 'v=40; printf -v v %s "$?"; exit $v' 'v=40; ./tool; v2=$?; exit "${v2}"' 'v2=40; ./tool; v=$?; exit "${v}"' 'my_v=40; exit $v' '[[ $v2 == 40 || $v2 == 41 ]]; exit $v' \
     '[[ $x == 40 || $x == 41 ]]; exit $v' '# $v == 40 or $v == 41, and v=40\nexit $v' "cat >a <<'A'\nv=40\nA\nexit \$v" 'echo "$v == 40 or $v == 41"; exit $v'; do vborrows exit "#!/bin/bash\n$x\n"; done
+  # Other plain numbers can stand beside 40 and 41 in a case, but both have to be there and nothing else.
+  for x in '40|42' '41|42' '140|41|42' '40|41|42|$x' '40|41|42|*' '40|41*'; do vborrows exit "#!/bin/bash\ncase \$rc in $x) exit \$rc ;; *) exit 1 ;; esac\n"; done
   # A file that the probe loads into its own shell can end it.
   for x in 'source ./ends.sh' 'source lib.sh' 'source "my lib.sh"' 'source <(sed 1d lib.sh)' '. ./lib.sh' '. ../lib.sh' '. /work/lib.sh' '. "$lib"' ". './lib.sh'" '. lib.sh' '. <(sed 1d lib.sh)' \
     '[[ -e lib.sh ]] && . ./lib.sh' 'if true; then source ./lib.sh; fi' 'f() { . "${dir}/lib.sh"; }' 'builtin source ./lib.sh'; do vborrows source "#!/bin/bash\n$x\nexit 40\n"; done
+  # A path with a folder or a blank in it, and a variable set in front of the command.
+  vtwins source '. scripts/lib.sh' '(. scripts/lib.sh; f)'
+  vtwins source '. "scripts/lib.sh"' "bash -c '. \"scripts/lib.sh\"; f'"
+  vtwins source '. scripts/common' 'out=$(. scripts/common; f)'
+  vtwins source '. "$(git rev-parse --show-toplevel)/lib.sh"' 'echo ". $(git rev-parse --show-toplevel)/lib.sh"'
+  vtwins source '. "./my lib.sh"' 'echo ". ./my lib.sh"'
+  vtwins source 'LIB_ONLY=1 . ./lib.sh' 'LIB_ONLY=1 ./lib.sh'
+  vtwins source 'LIB_ONLY=1 source ./lib.sh' "LIB_ONLY=1 bash -c 'source ./lib.sh; f'"
+  vtwins source 'A=1 B="x y" . scripts/lib.sh' 'A=1 B="x y"'
+  vtwins exec 'PATH=$PWD:$PATH exec ./tool' 'PATH=$PWD:$PATH ./tool exec'
+  vborrows none "#!/bin/bash\njq '\n  .a\n  | . // \"none\"\n' file\nexit 40\n"
   for x in 'set -u' 'set +e' 'set -uo pipefail' 'set -o pipefail' 'set -- "${args[@]}"' 'set -- -e' 'set -- a -e' "echo 'set -e'" '# set -e is not used, and neither is exit $rc' \
     "bash -c 'set -e; . ./lib.sh'" 'out=$(set -e; ./tool)' 'reset -e' \
     'exec 2>&1' 'exec 3>&1 4>&2; ./tool' 'exec > "$T/a b" 2>&1' 'exec {fd}<file' 'exec 3>&-' 'docker exec box ./tool' 'find . -name a -exec rm {} +' 'out=$(exec ./tool)' 'exec_all=1' \
