@@ -1150,9 +1150,11 @@ judge_checkout() {
   while (( $# )); do
     case $1 in
       --) (( $# > 1 )) && names=2; break ;;
-      --orphan | --create | --force-create) makes=$1 new=${2:-}; shift; break ;;
-      -p | --patch | -d | --detach) return ;;
-      -t | --track | --track=*) track=1 ;;
+      # git takes a long flag cut short.
+      --or*=* | --cr*=* | --force-c*=*) makes=${1%%=*} new=${1#*=}; break ;;
+      --or* | --cr* | --force-c*) makes=$1 new=${2:-}; shift; break ;;
+      -p | --patc | --patch | -d | --detach) return ;;
+      -t | --tr | --tra | --trac | --track | --tr*=*) track=1 ;;
       --*) ;;
       -[bBcC]?*) makes=${1:0:2} new=${1:2}; break ;;
       -*[bBcC]) makes=$1 new=${2:-}; shift; break ;;

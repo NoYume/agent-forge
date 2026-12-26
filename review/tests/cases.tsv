@@ -2185,3 +2185,11 @@ deny	main	git merge --continu
 allow	feature	git merge --cont
 allow	feature	git rebase --con
 allow	main	git merge --commit x
+deny	main	git checkout --patc feature/y -- . && git commit -m x
+deny	main	git checkout --tr origin/main && git commit -m x
+deny	feature	git switch --cr dev origin/x && git commit -m x
+deny	feature	git switch --create=dev && git commit -m x
+deny	feature	git checkout --orph=main && git commit -m x
+deny	feature	git switch --force-c main origin/x && git commit -m x
+allow	main	git switch --cr feature/y && git commit -m x
+allow	main	git switch --create=feature/y && git commit -m x
