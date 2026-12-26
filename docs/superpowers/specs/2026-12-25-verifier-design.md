@@ -81,7 +81,7 @@ The environments that hold the two keys accept only `main`, so a copy of the wor
 
 **One report per commit.** Runs for the same commit wait for each other, and the pick job looks for a report only after that wait. So when the review and the gate both end, the second run finds the first one's report and stops. A start by hand names a PR and no commit, so it can overlap with an automatic one. For that case the report jobs of one PR also take turns, and the second finds the first one's report and posts nothing. When a push came while the verifier ran, the report is still posted, but folded, and its failures count as earlier ones in the next report.
 
-A commit with a finished report never gets another, however the workflow is started. Otherwise an agent could start it again until the result looks better. A push still brings a new report, so an agent could push a small commit to get one. The report and the sign-off line therefore also say what earlier reports on the PR found: how many claims were contradicted and how many edge cases were worth a look. The line says it too when the newest commit has no report or was not verified. Only a run that ended as "not verified" can be repeated, and the repeat posts a comment of its own. The report job writes the check with the counts before it posts the comment, so a report that was seen always has its check. One way around this is left: closing the PR and opening another from the same branch starts afresh. The old PR keeps its report and its place in the record. The app changes an older comment only to fold it away, so a reaction always belongs to the text that Daniel read.
+A commit with a finished report never gets another, however the workflow is started. Otherwise an agent could start it again until the result looks better. A push still brings a new report, so an agent could push a small commit to get one. The report and the sign-off line therefore also say what earlier reports on the PR found: how many claims were contradicted and how many edge cases were worth a look. The line says it too when the newest commit has no report or was not verified. Only a run that ended as "not verified" can be repeated, and the repeat posts a comment of its own. The report job writes the check with the counts before it posts the comment, so a report that was seen always has its check. Two ways around this are left. Closing the PR and opening another from the same branch starts afresh. The old PR keeps its report and its place in the record. And a run that somebody cancels by force ends before its report job, so it leaves no check. Only GitHub's list of runs shows it. The app changes an older comment only to fold it away, so a reaction always belongs to the text that Daniel read.
 
 **Files between the jobs.** The jobs hand each other files through the run's artifact store. I assume that code which broke out of its container could replace any file there. So the plan job also passes on the plan's fingerprint, a SHA-256 hash, as a job output, which a later job can't change. The run, judge and report jobs compare the plan with it. The judge job passes on the fingerprints of its answers and of the record it read, and the report job compares those. When one differs, the PR is reported as not verified.
 
@@ -95,7 +95,7 @@ A release PR from `dev` to `main` waits for Daniel too, and gets no report. Its 
 
 ### Claims come first
 
-The first call gets the PR's title and description, without `## Verification`, `## How to undo` and any text that GitHub doesn't show, such as an HTML comment, and no code. It lists at most eight claims, each with the result someone should see. The second call reads the old code, the new code and the diff, and writes the probes. It refers to a claim by its number and can't change the claim or its expected result. So the expectation is fixed before any model reads the code. In one study a tester that was given the spec found 27 of 30 bugs, and 2 of 30 without it.
+The first call gets the PR's title and description, without `## Verification`, `## How to undo` and any text that GitHub doesn't show, such as an HTML comment, and no code. It reads GitHub's own rendering of the description, because any other reading of the Markdown finds the hidden text in slightly different places. With an empty description no model is called. It lists at most eight claims, each with the result someone should see. The second call reads the old code, the new code and the diff, and writes the probes. It refers to a claim by its number and can't change the claim or its expected result. So the expectation is fixed before any model reads the code. In one study a tester that was given the spec found 27 of 30 bugs, and 2 of 30 without it.
 
 A claim has one of three kinds:
 
@@ -111,7 +111,7 @@ A probe is a short shell script. It exits with status 40 when the claim holds, 4
 
 A probe starts the PR's code as a separate process and looks at what comes out: its output, its exit status and the files it leaves. It never loads that code into its own shell.
 
-A probe gets a copy of one version of the repo and doesn't know which. A script outside the container runs each probe twice on both versions, each time in a new container, and writes down the exit status, the time and the output.
+A probe gets a copy of one version of the repo and doesn't know which. A script outside the container runs each probe twice on both versions, each time in a new container, and writes down the exit status, the time and the output. The probe runs in a copy of bash that the PR's code can't read or change while it runs, so the code can't simply rewrite the exit status.
 
 The container has no network, no key and limits on memory, processes and time. Its image is built from a Dockerfile in agent-forge's `main`, before any code of the PR is on the machine.
 
@@ -145,10 +145,15 @@ The app posts a comment for each commit it verified, and folds away the one befo
 
 > **Verifier: 3 of 5 claims confirmed, 1 contradicted, 1 not checked. Edge cases: 1 worth a look, 1 held.** Ran commit `abc1234` against `def5678`, where its branch left `dev`.
 >
-> - **Contradicted:** "`review-tally` refuses a file with two tables." It exited 0 and wrote the first table.
-> - **Edge case worth a look:** A tally file that can't be read gives an error. It exited 0 and wrote an empty table.
-> - **Not checked:** "The digest lists the PR the next morning." This needs GitHub's schedule.
-> - **Edge case held:** An empty tally file gives an error that names the file.
+> - **Contradicted:** "`review-tally` refuses a file with two tables."
+>   Expected: It exits 2 and leaves the file as it was.
+>   The output on the new code: `exit status 0`
+> - **Edge case worth a look:** "A tally file that can't be read gives an error."
+>   Expected: It exits 2 and writes nothing.
+>   The probe printed nothing on the new code.
+> - **Not checked:** "The digest lists the PR the next morning."
+>   Reason: This needs GitHub's schedule.
+> - **Edge case held:** "An empty tally file gives an error that names the file."
 >
 > The confirmed claims, every probe and its output are below. Each probe ran beside the PR's code, so code written to fool a probe could have done it.
 >
@@ -164,12 +169,14 @@ Daniel signs off with `/signoff-agent-pr`, which reads no comments, so he could 
 | --- | --- |
 | a report for this commit | Verifier: 3 of 5 confirmed, 1 contradicted, 1 not checked; edge cases: 1 worth a look, 1 held |
 | a run in which an earlier job failed | Verifier: not verified |
-| nothing, because the report isn't there yet, the PR changes only Markdown, or the report job itself failed | Verifier: no report for this commit |
+| nothing, because the report isn't there yet, the PR changes only Markdown, or the report job failed before it wrote its check | Verifier: no report for this commit |
 | an answer it can't read | Verifier: the report could not be read |
 
 When an earlier report on the PR held a failure, each of the first three lines ends with it: "; earlier: 1 contradicted, 1 worth a look". A count of zero is left out, except the number confirmed. An edge case that could not be checked is counted as such. None of these stops him from signing. A repo has the verifier when `verify.yml` is on its default branch. In a repo without it the line is left out.
 
 The line comes from the check that the report job posts on the commit. Only the app can write that check, and the command finds it by the app's id, as it does the gate's verdict. The check holds the PR's number, the commit and each count, with the three for edge cases on their own. It also holds the failures of the PR's earlier reports, which the report job takes from the app's earlier checks. The command builds the line from those numbers, so no text from the PR or a model reaches the prompt. The check is always neutral, which GitHub shows in grey: never red, because a report blocks nothing, and never green, because green would look like a pass.
+
+When the report job wrote its check and could then not post the comment, the line shows the counts of a report that isn't on the PR. Running the failed job again posts it.
 
 The report job runs even when a job before it failed or ran out of time. The comment then says that the PR was not verified and why, and the check says it too, so the sign-off shows it. A push doesn't change an older report. It names its commit, and the push shows below it on the PR's page.
 
@@ -182,7 +189,7 @@ The verifier is first tried on merged PRs, on Daniel's Mac, from the branch that
 
 Half of each group is for tuning the prompts. The other half is run once, after the last change, and only its numbers count. An agent that did not build the verifier checks every result against the code and the known faults. Daniel gets the table with each wrong result and each disputed one.
 
-The trial counts the faults found, the healthy PRs with a wrong "contradicted", the wrong "confirmed", the claims that could not be checked, the minutes and the cost at API prices. A fault that shows up as "worth a look" counts as found, in a column of its own. After the first two PRs I tell Daniel what the rest will use, and he says whether to go on.
+The trial counts the faults found, the healthy PRs with a wrong "contradicted", the wrong "confirmed", the claims that could not be checked, the minutes and the cost at API prices. A fault counts as found when a probe showed it. One that shows up as "worth a look" counts too, in a column of its own. The descriptions of some PRs of the tuning half name faults of the counted half. So the agent that changes the prompts gets the reports and not the list. After the first two PRs I tell Daniel what the rest will use, and he says whether to go on.
 
 I would go live when the counted half meets four limits:
 
@@ -224,7 +231,7 @@ All three PRs touch protected files and wait for his sign-off.
 ## How it is checked
 
 - **Rules:** a test for each row of the results table, for every way of "everything else", with the statuses 0 and 1 among them, and for a judge that tries to raise a result or lower a failure.
-- **Isolation:** CI runs hostile probes in the real container. They try to reach the network, read the host, fill the memory, run forever, print a credential, print a fake record and load a changed file that ends in `exit 0`. Each must end as "could not check" or as plain output.
+- **Isolation:** CI runs hostile probes in the real container. They try to reach the network, read the host, fill the memory, run forever, print a credential, print a fake record, rewrite the probe's exit status while it runs and load a changed file that ends in `exit 0`. Each must end as "could not check" or as plain output.
 - **Files between the jobs:** a plan or a judge's answer that was swapped after its job ended gives "not verified", and nothing from it is shown. So does a record that was swapped after the judge read it.
 - **The old commit:** a test for an open PR behind `dev`, a merged PR whose head is part of `dev`, and a release PR, which the automatic start skips.
 - **The sign-off:** a test for each line in its table, for a check of the same name from another app, for a record that names another PR or commit, and for counts that aren't numbers. In each of them the sign-off itself still works.
