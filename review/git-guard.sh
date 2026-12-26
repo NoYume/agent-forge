@@ -186,8 +186,9 @@ if has "${gh}repo${gap}(edit|delete|rename|archive)|${gh}(ruleset|rs)${gap}(crea
   deny "Repo settings and rulesets are the user's. Give the user the command instead."
 fi
 # A list behind a repo that one variable or substitution names (`repos/$REPO/issues`) gets a part in front, so that it
-# is not taken for a name.
-lists='issues|pulls|releases|labels|comments|hooks|keys|dispatches|merges|forks|milestones|deployments|actions|git|contents'
+# is not taken for a name. `merges`, `hooks` and `keys` are left out: a write to them reaches main or adds a way into the
+# repo, so a path that ends in one counts as the repo's and is refused.
+lists='issues|pulls|releases|labels|comments|dispatches|forks|milestones|deployments|actions|git|contents'
 flat=$typed
 [[ $typed != *repos/* || $typed != *\$* ]] || flat=$(LC_ALL=C sed -E "s#(repos/[\"']?(\\\$\([^()]*\)|\\\$\{?[A-Za-z_][A-Za-z0-9_]*\}?)[\"']?)/($lists)([[:space:]\"';&|)>]|\$)#\1/_/\3\4#g" <<<"$typed")
 # Without the slash, an operator behind the name is taken for part of it. `<` is left to a <placeholder>.

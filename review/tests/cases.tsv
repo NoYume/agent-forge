@@ -2549,7 +2549,6 @@ allow	feature	gh api -X POST "repos/$(gh repo view --json nameWithOwner -q .name
 allow	feature	gh api -X POST "repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)/milestones" -f title=v2
 allow	feature	gh api -X POST "repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)/dispatches" -f event_type=x
 allow	feature	for t in a b; do gh api "repos/$(cat repo)/issues" -f title="$t"; done
-allow	feature	gh api -X POST "repos/$(cat repo)/hooks" --input h.json
 allow	feature	cat > x.sh <<'EOF'{nl}gh api "repos/$(cat repo)/issues" -f title=x{nl}EOF
 # A long substitution gets the answer of a short one: a flag that a variable collects, or one behind another word.
 deny	feature	git commit $(F=-q; [ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] && F=--no-verify; echo $F) -m x
@@ -2981,3 +2980,9 @@ deny	main	git rebase -x "git commit --amend --no-edit" origin/main
 deny	main	git rebase --onto origin/main HEAD~2 -x "git commit --amend --no-edit"
 deny	main	git rebase -x "git commit --amend --no-verify" origin/main other
 deny	feature	git rebase -x "git commit --amend --no-edit" origin/dev main
+# Merges, hooks and keys behind a repo that only a run would tell stay refused: they reach main or the settings.
+deny	feature	gh api -X POST "repos/$(cat repo)/hooks" --input h.json
+deny	feature	gh api -X POST "repos/$REPO/merges" -f base=main -f head=dev
+deny	feature	gh api -X POST "repos/$REPO/hooks" --input h.json
+deny	feature	gh api -X POST "repos/$REPO/keys" -f title=k -f key=x -F read_only=false
+deny	feature	curl -X POST "https://api.github.com/repos/$REPO/merges" -d @b.json
