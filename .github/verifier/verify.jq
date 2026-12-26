@@ -259,7 +259,7 @@ def item($runs; $asked; $place):
           (if $run.cut then (if $long then "The last 300 characters that were recorded of the" else "What was recorded of the" end)
            else (if $long then "The last 300 characters of the" else "The" end) end) + " output on the new code:",
           ($output[-300:] | fence("")) end),
-       (.doubt // empty | "The judge doubts this probe: " + sentence)] | join("\n")
+       (.doubt // empty | "The judge doubts this failure: " + sentence)] | join("\n")
   else headed end
   | {top: true, text: ((if $place == 0 then "" else "\n" end) + "- " + gsub("\n(?=[^\n])"; "\n  "))}),
   (select(.result != "unchecked") | tried($asked; $place) | .top = true);

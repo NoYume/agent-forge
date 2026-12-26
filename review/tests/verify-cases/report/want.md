@@ -18,7 +18,7 @@ Earlier reports on this PR: 1 contradicted, 1 worth a look.
 - **Edge case worth a look:** "A tally file that can't be read gives an error."
   Expected: It exits 2 and writes nothing.
   The probe printed nothing on the new code.
-  The judge doubts this probe: A folder is not a file that can't be read.
+  The judge doubts this failure: A folder is not a file that can't be read.
 - **Not checked:** "The digest lists the PR the next morning."
   Reason: This needs GitHub's schedule.
   Expected: The digest has a line for the PR.
