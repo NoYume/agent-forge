@@ -1802,3 +1802,11 @@ allow	feature	gh api repos/o/r/rulesets | awk -F= '{print $1}'
 allow	feature	gh api repos/o/r/rulesets | grep -Fxq x
 allow	feature	gh api repos/o/r/rulesets; curl -fsSL https://example.com/x
 allow	feature	gh api repos/o/r/rulesets && sort -fu names.txt
+# In single quotes a backslash quotes nothing, so the text ends at the next quote.
+deny	feature	echo 'a\'; (gh pr merge); echo 'b c'
+deny	feature	tr '\' /; gh pr \{nl}  merge 5; echo 'a b'
+deny	feature	tr '\' /; gh variable \{nl}  set AGENT_AUTOMERGE; echo 'a b'
+deny	feature	gh pr -t 'a"b' merge;ls
+deny	feature	gh pr -t "it's" merge;echo 'a b'
+allow	feature	echo 'a\'; echo '(gh pr merge)'
+allow	feature	echo "it's"; echo 'see (gh pr merge) there'

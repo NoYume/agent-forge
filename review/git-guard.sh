@@ -32,8 +32,8 @@
 #     that aren't about commits, pushes or hooks, a word in a variable or in `$'...'` (`gh pr $M 5`), and a `--auto` that is
 #     only part of a text (`gh pr merge 5 --body "no --auto"`). On `gh` it also misses a `gh pr merge` with a `<` right
 #     behind it, or one that ends at the quote of a text that a shell runs (`bash -c "gh pr merge"`), at another operator
-#     inside a quoted substitution (`x="$(gh pr merge)"`), in backticks, or after a quote mark earlier on the line that
-#     pairs with a later one. It misses too the last word of a command behind a flag value that is a `$(...)` with a blank
+#     inside a quoted substitution (`x="$(gh pr merge)"`), in backticks, or behind the end of a text over several lines
+#     when another quote follows. It misses too the last word of a command behind a flag value that is a `$(...)` with a blank
 #     in it or a quoted text over two lines. Where a repo has its rulesets, GitHub still refuses the push or holds the PR.
 #   - The guard reads a command twice: once working out its loops, patterns, operators and folders, and once taking each
 #     of those for a word that only a run would tell. A command that takes both to see through gets by, such as a `break`
@@ -74,27 +74,45 @@ joined() {
     { both() }
     END { if (n > end[ends]) { put(end[ends] + 1, n); ends++ } both() }' <<<"$1"
 }
+# words: its input with the quotes taken out, line by line and from left to right as a shell does it. In single quotes a
+# backslash is a character like any other. A quoted text with a blank, a quote or a backslash in it becomes a `_`, and so
+# does a word that is empty, so that a flag keeps its value. One with an operator or a `$` stays, in double quotes.
+words() {
+  LC_ALL=C awk '{
+    n = split($0, c, ""); no_single = no_double = 0   # 1 when no quote like it closes in the rest of the line
+    some = empty = 0                                  # what the word has so far
+    for (i = 1; i <= n + 1; i++) {
+      open = c[i]
+      if (i > n || open ~ /[ \t;&|()<>]/) { if (empty && !some) printf "_"; some = empty = 0; if (i <= n) printf "%s", open; continue }
+      if (open == "\\" && i < n) { i++; printf "%s", c[i] ~ /[[:alnum:]_.\/:,=@%+-]/ ? c[i] : "_"; some = 1; continue }
+      if (open == "\"" ? no_double : open == "\047" ? no_single : 1) { printf "%s", open; some = 1; continue }
+      text = operator = 0
+      for (k = i + 1; k <= n && c[k] != open; k++) {
+        if (c[k] ~ /[ \t"\047\\]/) text = 1
+        if (c[k] ~ /[;&|()<>$`]/) operator = 1
+        if (open == "\"" && c[k] == "\\") k++
+      }
+      if (k > n) { if (open == "\"") no_double = 1; else no_single = 1; printf "%s", open; some = 1; continue }
+      if (text) printf "_"
+      else { if (operator) printf "\""; for (j = i + 1; j < k; j++) printf "%s", c[j]; if (operator) printf "\"" }
+      if (k > i + 1) some = 1; else empty = 1
+      i = k
+    }
+    print "" }'
+}
 # The rules up to "Commits, pushes" search the command as typed, once more without the quotes that a word can do without
-# (`gh "pr" m'erg'e`), and once more with the lines joined that a backslash splits. Quotes around a blank or an operator
-# stay: "gh pr merge" is a text, and `-d' '` one word. From joined lines such a text is left out, because its words would
-# look like part of the command.
-typed=$cmd
+# (`gh "pr" m'erg'e`), and once more as bare: its words as a shell reads them, also from the lines joined that a backslash
+# splits. In the first two, quotes around a blank or an operator stay: "gh pr merge" is a text, and `-d' '` one word. In
+# bare such a text is left out, because its words would look like part of the command, and an operator ends a word there.
+typed=$cmd bare=$cmd
 if [[ $cmd == *[\"\'\\]* ]]; then
-  plain='([^[:space:]"'\''\\;&|<>()$`=][^[:space:]"'\''\\;&|<>()$`]*)?' quote="'"
-  escaped="s/\\\\\\\\//g; s/\\\\[\"']//g"   # behind a backslash a quote ends no text, but behind two it does
-  unquote="s/\\\\([[:alnum:]])/\\1/g; s/\\\\\"$plain\\\\\"/\\1/g; s/\\\\'$plain\\\\'/\\1/g; s/\"$plain\"/\\1/g; s/'$plain'/\\1/g"
-  no_texts=$'s/"([^"]*)"/\002\\1\003/g; s/\002[^\003]*[[:space:]][^\003]*\003/""/g; s/[\002\003]/"/g'
-  typed+=$'\n'$(LC_ALL=C sed -E "$unquote" <<<"$cmd")
-  [[ $cmd != *\\$'\n'* ]] || typed+=$'\n'$(joined "$cmd" | LC_ALL=C sed -E "$unquote; $escaped; $no_texts; ${no_texts//\"/$quote}")
+  plain='([^[:space:]"'\''\\;&|<>()$`=][^[:space:]"'\''\\;&|<>()$`]*)?'
+  unquote="s/\\\\([[:alnum:]\"'])/\\1/g; s/\"$plain\"/\\1/g; s/'$plain'/\\1/g"
+  bare=$(words <<<"$cmd")
+  [[ $cmd != *\\$'\n'* ]] || bare+=$'\n'$(joined "$cmd" | words)
+  typed+=$'\n'$(LC_ALL=C sed -E "$unquote" <<<"$cmd")$'\n'$bare
 fi
 has() { grep -Eq -- "$1" <<<"$typed"; }
-# The command with no quoted text that holds a blank: there an operator ends no word of a command.
-bare=$cmd
-if [[ $cmd == *[\"\'\\]* ]]; then
-  outside="$escaped; $no_texts; ${no_texts//\"/$quote}; $unquote"
-  bare=$(LC_ALL=C sed -E "$outside" <<<"$cmd")
-  [[ $cmd != *\\$'\n'* ]] || bare+=$'\n'$(joined "$cmd" | LC_ALL=C sed -E "$outside")
-fi
 
 w='(^|[^[:alnum:]_-])'                                   # start of a word
 # gh takes the flags of a command between its words too: `gh pr -R o/r merge`, `gh secret --env prod set`. It reads a
