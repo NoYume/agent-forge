@@ -1618,7 +1618,7 @@ judge_merge() {
       --ex=* | --exe=* | --exec=*) runs+=("${1#*=}") ;;
       --*=*) ;;
       # These take the next word as their value, cut short too.
-      --on* | --em* | --wh* | --tr* | --strat* | -C | -[qvnfmik]*[CsX]) shift ;;
+      --on* | --em* | --wh* | --tr* | --strat* | -C) shift ;;
       --*) ;;
       [\$\`]*) [[ ! $1 =~ $prints_flag ]] || deny "$skipped_hooks" ;;
       # -x, also behind rebase's flags that take no value (`-ix`): its command is the rest of the word, or the next one.
@@ -1626,7 +1626,8 @@ judge_merge() {
         if [[ $sub == rebase && $1 =~ ^-[qvnfmik]*x(.*)$ ]]; then
           if [[ -n ${BASH_REMATCH[1]} ]]; then runs+=("${BASH_REMATCH[1]}"); else runs+=("${2:-}"); shift; fi
         fi ;;
-      -*) ;;
+      # -s, -X and -C at the end of a group of flags that take no value. A merge's -m takes the rest as its message.
+      -*) [[ ! $1 =~ ^-[qvnfmik]+[CsX]$ || ( $sub != rebase && $1 == *m* ) ]] || shift ;;
       "$sub") names=() ;;   # zsh's reading has git's own words in front, up to this one
       *) names+=("$1") ;;
     esac
