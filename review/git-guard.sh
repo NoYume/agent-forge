@@ -184,7 +184,9 @@ settings="Repo settings, rulesets and branch protection are the user's. Give the
 if has "${gh}api" && has "$write_method" && has "rulesets|/protection|$repo_url"; then deny "$settings"; fi   # curl: judge_curl, below
 # The owner and the name can come from one variable or a substitution (`repos/$REPO`). A script that reads such a path
 # often writes elsewhere, so here the flag that writes has to stand in the same command of gh, before the path or behind it.
-var_path="[\"']?[^[:space:];&|\"']*repos/(\\\$\([^)]*\)|\\\$[^(/[:space:]\"';&|)>]+)/?"   # the path, with the quote before it
+# Only a host and slashes may stand in front of `repos/`: `-F id="$(gh api "repos/$REPO" --jq .node_id)"` reads a repo
+# for a field.
+var_path="[\"']?([^[:space:];&|\"'=]*/)?repos/(\\\$\([^)]*\)|\\\$[^(/[:space:]\"';&|)>]+)/?"   # the path, with the quote before it
 writes="[[:space:]]+((-[[:alpha:]]*X|--method|--request)[[:space:]=\"']*([Pp][Oo][Ss][Tt]|[Pp][Uu][Tt]|[Pp][Aa][Tt][Cc][Hh]|[Dd][Ee][Ll][Ee][Tt][Ee])[\"']?|-i*[fF]|(--field|--raw-field|--input)[[:space:]=]+)"
 words="([[:space:]]+$part+)*"
 # The gh commands that hold such a path and a flag that writes are cut out first: the patterns for where the two stand

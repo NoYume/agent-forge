@@ -2421,3 +2421,11 @@ deny	feature	O=$(gh api \{nl}  -X DELETE \{nl}  "repos/$(cat repo)")
 deny	feature	O=$(gh api \{nl}  "repos/$(cat repo)" \{nl}  -f has_wiki=false)
 allow	feature	O=$(gh api \{nl}  --jq .id \{nl}  "repos/$(cat repo)")
 allow	feature	O=$(gh api \{nl}  -X PATCH \{nl}  "repos/$(cat repo)/issues/comments/5" -f body=x)
+# A read of a repo that stands in a field of a write to another path.
+allow	feature	gh api graphql -F id="$(gh api "repos/$REPO" --jq .node_id)" -f query='{viewer{login}}'
+allow	feature	gh api "repos/$REPO/issues/5/comments" -f body="$(gh api "repos/$REPO" --jq .description)"
+allow	feature	gh api graphql -F "id=$(gh api "repos/$(cat repo)" --jq .node_id)" -f query='{viewer{login}}'
+allow	feature	gh api graphql -F "id=$(gh api "repos/$REPO" --jq .node_id)" -f query='{viewer{login}}'
+deny	feature	gh api "https://api.github.com/repos/$REPO" -X DELETE
+deny	feature	gh api "$API/repos/$REPO" -X DELETE
+deny	feature	gh api /repos/$REPO -f id="$(gh api "repos/$REPO" --jq .node_id)"
