@@ -102,7 +102,7 @@ if has "${w}gh[[:space:]]+api" && has 'pulls/[^[:space:]]+/merge([^[:alnum:]_]|$
   deny "Merge PRs only with 'gh pr merge <n> --auto --rebase'."
 fi
 
-label_cmd="${w}gh[[:space:]]+(pr|issue)[[:space:]]+(create|edit)|${w}gh[[:space:]]+(api|label)|${w}curl[[:space:]]"
+label_cmd="${w}gh[[:space:]]+(pr|issue)[[:space:]]+(create|new|edit)|${w}gh[[:space:]]+(api|label)|${w}curl[[:space:]]"
 if has "$label_cmd"; then
   if has "(--add-label|--label|${w}-l|labels|${w}gh[[:space:]]+label)[^;&|]*${w}approved([^[:alnum:]_-]|$)"; then
     deny "The 'approved' label is the user's sign-off on a flagged PR. Leave it for the user."
@@ -123,7 +123,7 @@ if has "$label_cmd"; then
   fi
 fi
 
-if has "${w}gh[[:space:]]+repo[[:space:]]+(edit|delete|rename|archive)|${w}gh[[:space:]]+ruleset[[:space:]]+(create|edit|delete)"; then
+if has "${w}gh[[:space:]]+repo[[:space:]]+(edit|delete|rename|archive)|${w}gh[[:space:]]+(ruleset|rs)[[:space:]]+(create|edit|delete)"; then
   deny "Repo settings and rulesets are the user's. Give the user the command instead."
 fi
 repo_url='repos/[^/[:space:]]+/[^/[:space:]]+/?([[:space:]\"'"'"']|$)'
@@ -259,7 +259,7 @@ fi
 # variable's name is not case-sensitive, so neither is this match.
 gate_var='AGENT_(AUTOMERGE|GATE_MODEL|REVIEW_MODE|APP_CLIENT_ID)'
 gate_var_reason="AGENT_AUTOMERGE, AGENT_GATE_MODEL, AGENT_REVIEW_MODE and AGENT_APP_CLIENT_ID are the user's to change. Pause with 'agent-automerge pause'; the user resumes."
-if grep -Eqi -- "${w}gh[[:space:]]+variable[[:space:]]+(set|delete)([[:space:]][^;&|]*)?[[:space:]][\"']?${gate_var}[\"']?([^[:alnum:]_]|\$)" <<<"$typed"; then
+if grep -Eqi -- "${w}gh[[:space:]]+variable[[:space:]]+(set|delete|remove)([[:space:]][^;&|]*)?[[:space:]][\"']?${gate_var}[\"']?([^[:alnum:]_]|\$)" <<<"$typed"; then
   deny "$gate_var_reason"
 fi
 if has "${w}gh[[:space:]]+api|${w}curl[[:space:]]" && has "$api_write" && grep -Eqi -- "$gate_var" <<<"$typed"; then
