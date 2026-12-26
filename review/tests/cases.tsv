@@ -1758,3 +1758,13 @@ allow	feature	cat docs/gh-pr-merge.md
 allow	feature	gh api repos/o/r/;ls
 allow	feature	gh api --method POST repos/<owner>/<repo>/issues/<parent>/sub_issues -F sub_issue_id=1
 allow	feature	gh api -X PATCH "repos/$R/check-runs/<id from step 2>" -f conclusion=failure; echo "rc=$?"
+# A backslash keeps a blank or a quote in a flag's value: the word after it is still the command.
+deny	feature	gh pr -t a\ b merge 5
+deny	feature	gh pr -t it\'s merge 5
+deny	feature	gh pr --title a\;b merge 5
+deny	feature	gh secret --env a\ b set X
+allow	feature	gh pr -t a\ b view 5
+allow	feature	gh pr -t a\ b merge 5 --auto --rebase
+# A `(` or a `<` behind the words is text, such as a plural or the end of an HTML tag.
+allow	feature	cat > a.html <<'EOF'{nl}<p>Run <code>gh pr merge</code> yourself.</p>{nl}EOF
+allow	feature	cat > a.md <<'EOF'{nl}An agent may not run gh pr merge(s) itself.{nl}EOF

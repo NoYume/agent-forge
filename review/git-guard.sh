@@ -30,8 +30,11 @@
 #     (`for b (main dev) git push origin $b`), a commit in a worktree that the command itself adds on `main`, what is set
 #     for one program alone (`GIT_DIR=../x git commit`, `env B=main bash -c ...`, `X=1 git ${X:-push}`), and, for the rules
 #     that aren't about commits, pushes or hooks, a word in a variable or in `$'...'` (`gh pr $M 5`), and a `--auto` that is
-#     only part of a text (`gh pr merge 5 --body "no --auto"`). Where a repo has its rulesets, GitHub still refuses the push
-#     or holds the PR.
+#     only part of a text (`gh pr merge 5 --body "no --auto"`). On `gh` it also misses a `gh pr merge` with a `<` right
+#     behind it, or one that ends at another operator inside a quoted substitution (`x="$(gh pr merge)"`), in backticks, or
+#     after a quote mark earlier on the line that pairs with a later one. It misses too the last word of a command behind a
+#     flag value that is a `$(...)` with a blank in it or a quoted text over two lines. Where a repo has its rulesets,
+#     GitHub still refuses the push or holds the PR.
 #   - The guard reads a command twice: once working out its loops, patterns, operators and folders, and once taking each
 #     of those for a word that only a run would tell. A command that takes both to see through gets by, such as a `break`
 #     that skips a checkout, and then `git $(echo commit)`.
@@ -96,7 +99,7 @@ w='(^|[^[:alnum:]_-])'                                   # start of a word
 # gh takes the flags of a command between its words too: `gh pr -R o/r merge`, `gh secret --env prod set`. It reads a
 # long flag without `=`, and a short one of one letter, together with the next word, its value. A joined value
 # (`-Ro/r`, `--repo=o/r`) takes none. gap is the blank between two words of a gh command, with any such flags in it.
-part="([^[:space:];&|\"']|\"[^\"]*\"|'[^']*')"                 # one character of a word, or a quoted text in it
+part="([^[:space:];&|\"']|\\\\.|\"[^\"]*\"|'[^']*')"           # a character of a word, also behind a `\`, or a quoted text
 name="[^=[:space:];&|\"']"
 flag="(--$name+=$part*|-[^-[:space:];&|\"']$part+|(--$name+|-[^-=[:space:];&|\"'])[[:space:]]+$part+)"
 gap="[[:space:]]+(${flag}[[:space:]]+)*"
@@ -107,8 +110,9 @@ api_write="$write_method|(^|[[:space:]])(-d|--data[a-z-]*|--json)([[:space:]=]|$
 
 # --- Rules that hold in every repo ---------------------------------------------------
 
-# A shell ends a word at an operator too (`gh pr merge;ls`). A quote, a comma or a backtick after it is left to a text.
-if has "${gh}pr${gap}merge([[:space:]]|$)" || grep -Eq -- "${gh}pr${gap}merge[;&|()<>]" <<<"$bare"; then
+# A shell ends a word at an operator too (`gh pr merge;ls`). A quote, a comma, a backtick, a `(` or a `<` after
+# it is left to a text.
+if has "${gh}pr${gap}merge([[:space:]]|$)" || grep -Eq -- "${gh}pr${gap}merge[;&|)>]" <<<"$bare"; then
   if has '--admin' || ! grep -Eq -- '(^|[[:space:]])--auto([[:space:]]|$)' <<<"$cmd"; then   # as typed: a quoted text can name it
     deny "Only 'gh pr merge <n> --auto --rebase' is allowed: GitHub merges once the required checks pass. Merging now, or with --admin, is the user's call."
   fi
