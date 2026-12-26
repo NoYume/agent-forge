@@ -50,10 +50,6 @@ jobs:
         if: matrix.part == 'verify'
         run: review/tests/run-verify.sh
 
-      - name: Verifier report tests
-        if: matrix.part == 'review'
-        run: review/tests/run-verify-post.sh
-
       - name: Verifier record tests
         if: matrix.part == 'review'
         run: review/tests/run-verify-tally.sh
@@ -62,7 +58,7 @@ jobs:
         if: matrix.part == 'guard'
         run: review/tests/run.sh
 
-      - name: Ruby, which agent-repo-setup needs
+      - name: Ruby, which agent-repo-setup and the verifier's workflow tests need
         if: matrix.part == 'setup'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ruby
 
@@ -70,10 +66,13 @@ jobs:
         if: matrix.part == 'setup'
         run: review/tests/run-setup.sh
 
-      # Beside the setup tests, because it needs Ruby too.
       - name: Verifier workflow tests
-        if: matrix.part == 'guard'
+        if: matrix.part == 'setup'
         run: review/tests/run-verify-flow.sh
+
+      - name: Verifier report tests
+        if: matrix.part == 'setup'
+        run: review/tests/run-verify-post.sh
 
       - name: Gate flow tests
         if: matrix.part == 'flows'
