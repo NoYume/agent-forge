@@ -846,11 +846,16 @@ operate() {
     :+* | +*)
       if [[ $1 != 1 ]]; then
         skips=''
-        [[ ! $word =~ (^|[[:space:]])(-[aeiopqsvz]*n[aeiopqsvz]*)($|[[:space:]]) ]] || skips=${BASH_REMATCH[2]}
-        [[ ! $word =~ --no-v[a-z-]* ]] || skips+=" ${BASH_REMATCH[0]}"
-        [[ ! $word =~ $hook_setting ]] || skips+=" ${BASH_REMATCH[0]}"
-        [[ -z $skips || $word =~ (^|[[:space:]])(commit|am|cherry-pick|revert|merge|rebase|pull|push|config)($|[[:space:]]) ]] || word=${skips# }
-        [[ -n $skips ]] || word=''
+        # Not on a long word, which takes Linux seconds: it stays whole, when it holds one.
+        if (( ${#word} <= 2000 )); then
+          [[ ! $word =~ (^|[[:space:]])(-[aeiopqsvz]*n[aeiopqsvz]*)($|[[:space:]]) ]] || skips=${BASH_REMATCH[2]}
+          [[ ! $word =~ --no-v[a-z-]* ]] || skips+=" ${BASH_REMATCH[0]}"
+          [[ ! $word =~ $hook_setting ]] || skips+=" ${BASH_REMATCH[0]}"
+          [[ -z $skips || $word =~ (^|[[:space:]])(commit|am|cherry-pick|revert|merge|rebase|pull|push|config)($|[[:space:]]) ]] || word=${skips# }
+          [[ -n $skips ]] || word=''
+        else
+          [[ $word =~ (^|[[:space:]])-[aeiopqsvz]*n[aeiopqsvz]*($|[[:space:]])|--no-v|[Cc][Oo][Rr][Ee]\.[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh] ]] || word=''
+        fi
       elif [[ -z $value && $op == :* ]]; then word=''; fi
       value=$word; return 0 ;;
   esac
