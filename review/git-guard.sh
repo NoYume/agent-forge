@@ -1597,6 +1597,8 @@ judge_text() {
   if (( cautious )); then given=("$1"); else fill_text "$1"; fi
   # When the time is up, a `tr` that is still at work would print that nobody reads its text.
   text=$(tr '\033\036' '$\n' <<<"${given[0]}" 2>/dev/null)
+  # In a text, `gh pr merge <n>` has a placeholder, which a shell would take for a file to read and one to write.
+  [[ ${2:-} != lines || $text != *'merge <'* ]] || text=$(sed -E 's/(merge )<[[:alnum:]_#-]+>/\1N/g' <<<"$text")
   judge "$text"; status=$?
   case $status in 0) return ;; 3) may_name "$text" || return 0 ;; *) names_one "$text" || return 0 ;; esac   # 3: too long
   [[ ${2:-} == lines && $status == 4 ]] || give_up

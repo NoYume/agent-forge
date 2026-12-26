@@ -2058,3 +2058,10 @@ allow	feature	title=$(gh pr view 5 --json title,mergeStateStatus -q .title); typ
 allow	feature	for n in 5 6 7; do title=$(gh pr view "$n" --json title,mergedAt --jq .title); type=${title%%(*}; echo "$n $type"; done
 allow	feature	gh pr list --state merged --limit 30 --json title --jq '.[].title' | while read -r t; do echo ${t%%[(:]*}; done | sort | uniq -c
 allow	feature	s=$(gh pr view 5 --json mergeStateStatus); echo "${s//'"'/}"
+allow	feature	PY=.venv/bin/python; cat > docs/x.md <<'EOF'{nl}Queue it with `gh pr merge <n> --auto --rebase`.{nl}EOF{nl}$PY scripts/check_docs.py docs/x.md
+allow	feature	eval "$(fnm env)"; cat > docs/x.md <<'EOF'{nl}Queue it with gh pr merge <n> --auto --rebase.{nl}EOF{nl}bun run lint
+allow	feature	cat > docs/x.md <<'EOF'{nl}Queue it with `gh pr merge <n> --auto --rebase`.{nl}EOF{nl}bash -c 'bun run lint docs/x.md'
+allow	feature	cat > "$D/body.md" <<'EOF'{nl}Queue it with `gh pr merge <n> --auto --rebase`.{nl}EOF{nl}gh pr create --title t --body-file "$D/body.md"; ssh host uptime
+deny	feature	bash <<'EOF'{nl}gh pr merge <n> --rebase{nl}EOF
+deny	feature	gh pr merge <n> --auto --rebase
+deny	feature	bash -c 'gh pr merge <n> --auto --rebase'
