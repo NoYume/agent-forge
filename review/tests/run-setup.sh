@@ -760,6 +760,16 @@ new_repo current
 STUB_FAIL='rulesets/2' su --check; want_rc "ruleset unread: check" 1
 check "ruleset unread: check lists it" grep -qF "ruleset 'agent-pr: default branch' not read" "$c/out"
 check_not "ruleset unread: the dev ruleset is fine" grep -qF "ruleset 'agent-pr: dev'" "$c/out"
+# A run would replace it, and with it a rule of the owner's that nobody has seen. So the run leaves that ruleset alone.
+left="Couldn't read ruleset 'agent-pr: default branch', so it is left as it is. Run agent-repo-setup again."
+for run in --dry-run ''; do
+  : >"$c/log"; : >"$c/input.log"
+  STUB_FAIL='api repos/NoYume/stub/rulesets/2' su $run; what="ruleset unread: ${run:-run}"
+  check "$what says that it stays" grep -qF "$left" "$c/out"
+  check_not "$what sends nothing for it" grep -qF 'PUT repos/NoYume/stub/rulesets/2' "$c/log" "$c/out"
+done
+want_rc "ruleset unread: run" 1
+check "ruleset unread: run sends the other ruleset" test -n "$(ruleset_body 'agent-pr: dev')"
 # 8. The four shapes of main's workflow: one job whose name is the default branch's for a PR into it and
 # dev's for any other, which is the template's; one job named after the base as it is; a job for dev and
 # one for the default branch; or the older plain name. Each gives its names in setup, --check and --dry-run.

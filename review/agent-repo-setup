@@ -849,6 +849,10 @@ if (( def_gate == 0 && dev_gate == 0 )); then
     needs_plan "$existing" || { rulesets_read=0; unread "the rulesets"; }
     existing=''
   fi
+  ruleset_unread() {   # the write replaces the whole ruleset, so one that wasn't read stays as it is
+    if [[ $mode == check ]]; then todo+=("ruleset '$name' not read")
+    else waiting+=("Couldn't read ruleset '$name', so it is left as it is. Run agent-repo-setup again."); fi
+  }
   app_refused=0   # 1 once a ruleset was refused over the app's id, so the install step is listed once
   for body in "$dev_rules" "$def_rules"; do
     [[ -n $gate_dev ]] && (( review_read && rulesets_read )) || break   # a workflow or the rulesets weren't read: change no ruleset
@@ -857,9 +861,7 @@ if (( def_gate == 0 && dev_gate == 0 )); then
     if [[ -n $id ]] && (( ! ci_read )); then   # the CI checks that it requires stay
       if ! kept=$(gh api "repos/$repo/rulesets/$id" --jq '[.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] |
           select(.context | test("^(review|review verdict|risk-gate( verdict)?( \\(.*\\))?)$") | not)]' 2>/dev/null); then
-        if [[ $mode == check ]]; then todo+=("ruleset '$name' not read")
-        else waiting+=("Couldn't read ruleset '$name', so it is left as it is. Run agent-repo-setup again."); fi
-        continue
+        ruleset_unread; continue
       fi
       body=$(jq --argjson kept "$kept" '(.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks) |=
         (. as $new | $new + [$kept[] | select(.context as $name | any($new[]; .context == $name) | not)])' <<<"$body")
@@ -872,15 +874,15 @@ if (( def_gate == 0 && dev_gate == 0 )); then
     else
       want=$gate_def; [[ $name == 'agent-pr: dev' ]] && want=$gate_dev
       off=''   # how the ruleset on GitHub is off
-      if ! record=$(gh api "repos/$repo/rulesets/$id" 2>/dev/null); then off="not read"
-      elif have=$(jq -r "$sources" <<<"$record"); ! grep -qxF "$want" <<<"$(cut -f1 <<<"$have")"; then
+      if ! record=$(gh api "repos/$repo/rulesets/$id" 2>/dev/null); then ruleset_unread; continue; fi
+      if have=$(jq -r "$sources" <<<"$record"); ! grep -qxF "$want" <<<"$(cut -f1 <<<"$have")"; then
         off="requires another risk-gate check name than $def reports"
       elif [[ $(sort <<<"$have") != "$(jq -r "$sources" <<<"$body" | sort)" ]]; then
         off="requires other checks or check sources than agent-repo-setup sets"
       elif [[ $(jq --argjson want "$body" "$as_made" <<<"$record") != true ]]; then off="differs from what agent-repo-setup sets"; fi
       [[ -z $off ]] || { todo+=("ruleset '$name' $off"); (( ! dry )) || say "  ruleset '$name' $off"; }
       # The write replaces all rules, so one that the owner put on top goes.
-      extra=''; [[ $off == "not read" ]] || extra=$(jq -r --argjson want "$body" '[.rules[].type] - [$want.rules[].type] | join(", ")' <<<"$record")
+      extra=$(jq -r --argjson want "$body" '[.rules[].type] - [$want.rules[].type] | join(", ")' <<<"$record")
       ! fix || [[ -z $extra ]] || say "  ruleset '$name' loses the rules that agent-repo-setup doesn't set: $extra"
       fix || continue   # exists; setup runs re-sync the required checks
       method=PUT path="repos/$repo/rulesets/$id"
