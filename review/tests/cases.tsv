@@ -2178,3 +2178,10 @@ deny	feature	git am --m --no-verify x.patch
 deny	feature	git am --mess --no-verify x.patch
 allow	feature	git am --message x.patch
 allow	feature	git commit --message --no-edit --amend
+deny	main	git merge --con
+deny	main	git merge --cont
+deny	main	git rebase --contin
+deny	main	git merge --continu
+allow	feature	git merge --cont
+allow	feature	git rebase --con
+allow	main	git merge --commit x
