@@ -1659,7 +1659,7 @@ judge_text() {
     (( ++judged <= 200 )) || give_up
     judge "$line" || [[ $? == 4 ]] || ! names_one "$line" || give_up
   done < <(joined "$text" | LC_ALL=C awk '{ bare = $0; gsub(/["\047\\]/, "", bare) }
-    bare ~ /git.*(commit|am|cherry-pick|revert|push|--con|--no-v|core\.[Hh]ooks[Pp]ath)|gh.*merge|curl|env.*-(.*[S$`]|-.*s)/')
+    bare ~ /git.*(commit|am|cherry-pick|revert|push|--con|--no-v|core\.[Hh]ooks[Pp]ath)|(^|[^[:alnum:]_.-])gh([^[:alnum:]_.-].*)?[^[:alnum:]_-]merge|curl|env.*-(.*[S$`]|-.*s)/')
 }
 # For text that a shell of its own runs: a `cd` in it ends with it.
 judge_inside() {
