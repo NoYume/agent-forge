@@ -1302,7 +1302,9 @@ judge_gh() {
   set -- "${given[@]}"
   while (( $# && found < 2 )); do
     case $1 in
-      --*=* | -??*) ;;
+      --*=*) ;;
+      --*) shift ;;   # a long flag without `=` takes the next word, `--auto` too
+      -??*) ;;
       -?*) shift ;;
       pr) (( found == 0 )) || return 0; found=1 ;;
       merge) (( found == 1 )) || return 0; found=2 ;;
