@@ -186,8 +186,12 @@ if has "${gh}api" && has "$write_method" && has "rulesets|/protection|$repo_url"
 var_path="[\"']?[^[:space:];&|\"']*repos/(\\\$\([^)]*\)|\\\$[^(/[:space:]\"';&|)>]+)/?"   # the path, with the quote before it
 writes="[[:space:]]+((-[[:alpha:]]*X|--method|--request)[[:space:]=\"']*([Pp][Oo][Ss][Tt]|[Pp][Uu][Tt]|[Pp][Aa][Tt][Cc][Hh]|[Dd][Ee][Ll][Ee][Tt][Ee])[\"']?|-i*[fF]|(--field|--raw-field|--input)[[:space:]=]+)"
 words="([[:space:]]+$part+)*"
-if has "${w}gh$words$writes$part*${words}[[:space:]]+$var_path([[:space:]\"';&|)>]|$)" ||
-   has "${w}gh${words}[[:space:]]+${var_path}[\"']?$words$writes"; then
+# The gh commands that hold such a path and a flag that writes are cut out first: the patterns for where the two stand
+# take Linux most of a minute on one text of 100 KB. A command longer than 2000 characters counts without them.
+var_end="([[:space:]\"';&|)>]|$)"
+found=$(grep -Eo -- "${w}gh$words" <<<"$typed" | grep -E -- "[[:space:]]$var_path$var_end" | grep -E -- "$writes")
+if [[ -n $found ]] && { ! LC_ALL=C awk 'length($0) > 2000 { exit 1 }' <<<"$found" ||
+     grep -Eq -e "${w}gh$words$writes$part*${words}[[:space:]]+$var_path$var_end" -e "${w}gh${words}[[:space:]]+${var_path}[\"']?$words$writes" <<<"$found"; }; then
   deny "$settings"
 fi
 
