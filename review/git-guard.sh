@@ -133,6 +133,8 @@ write_method='(-[[:alpha:]]*X|--method|--request)[[:space:]="'\'']*([Pp][Oo][Ss]
 write_method+="|${gh}api([[:space:]]+$part+)*[[:space:]]+-i*[fF]"
 write_method+="|${gh}-i*[fF][^[:space:]]"   # and in front of `api` (`gh -fname=x api`)
 api_write="$write_method|(^|[[:space:]])(-d|--data[a-z-]*|--json)([[:space:]=]|$)"
+# curl takes -d's value joined to it too, and -d can stand with other short flags (`-sd@f`). Only curl's: `cut -d,` is none.
+api_write+="|${w}curl([[:space:]]+$part+)*[[:space:]]+-[sSfLkgiIvNnjqRZOJ0-9#]*d"
 
 # --- Rules that hold in every repo ---------------------------------------------------
 
