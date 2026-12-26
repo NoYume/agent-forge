@@ -135,11 +135,12 @@ api_write="$write_method|(^|[[:space:]])(-d|--data[a-z-]*|--json)([[:space:]=]|$
 
 # --- Rules that hold in every repo ---------------------------------------------------
 
+merge_only_auto="Only 'gh pr merge <n> --auto --rebase' is allowed: GitHub merges once the required checks pass. Merging now, or with --admin, is the user's call."
 # A shell ends a word at an operator too (`gh pr merge;ls`). A quote, a comma, a backtick, a `(` or a `<` after
-# it is left to a text.
+# it is left to a text. This rule takes an --auto anywhere for one; judge_gh, below, wants one for each merge.
 if has "${gh}pr${gap}merge([[:space:]]|$)" || grep -Eq -- "${gh}pr${gap}merge[;&|)>]" <<<"$bare"; then
   if has '--admin' || ! grep -Eq -- '(^|[[:space:]])--auto([[:space:]]|$)' <<<"$cmd"; then   # as typed: a quoted text can name it
-    deny "Only 'gh pr merge <n> --auto --rebase' is allowed: GitHub merges once the required checks pass. Merging now, or with --admin, is the user's call."
+    deny "$merge_only_auto"
   fi
 fi
 
@@ -344,6 +345,7 @@ names_one() {
   text=$(tr -d "\"'\\\\" <<<"$text")
   { [[ $text == *git* ]] && grep -Eq -- '(^|[^[:alnum:]_])(commit|am|cherry-pick|revert|push)([^[:alnum:]_-]|$)|--continue' <<<"$text"; } ||
     { [[ $text == *curl* ]] && grep -Eq -- 'rulesets|/protection|repos/' <<<"$text"; } ||
+    { [[ $text == *merge* ]] && grep -Eq -- '(^|[^[:alnum:]_.-])gh([^[:alnum:]_.-]|$)' <<<"$text"; } ||
     { [[ $text == *git* ]] && { [[ $text == *--no-v* ]] || grep -Eqi -- 'core\.hookspath' <<<"$text"; }; } ||
     { grep -Eq -- '(^|[^[:alnum:]_.-])g?env([^[:alnum:]_.-]|$)' <<<"$text" && grep -Eq -- "$option" <<<"$text"; }   # an -S, or a variable that may spell it
 }
@@ -437,6 +439,7 @@ read_commands() {
     end_word(); redirect = ""
     if (script) runs_text = 1   # a shell with no file reads its input
     if (line ~ /\037(([^\037]*\/)?gh\037repo|([^\037]*\/)?git(\037-[cC]\037[^\037]*|\037-[^\037]*)*)\037clone\037/) clones = keep = 1
+    if (line ~ /\037\034?([^\037]*\/)?gh\037(.*\037)?merge(\037|$)/) keep = 1
     if (sets && !keep) { if (length(line) > 2000 || ++setters > 300) sets = 0; else free++ }
     if (keep && line ~ /^\037\034?[^\037=]*[$`]/ && ++varied <= 300) free++   # a cheap one: most are no command that is judged here
     if (keep || sets) {
@@ -1290,6 +1293,34 @@ judge_merge() {
   done
 }
 
+# judge_gh <the words after gh, as read_commands prints them>: a merge needs an --auto of its own. Before `merge`, flags
+# take their values as `gap` has it. One that merges nothing passes.
+judge_gh() {
+  local word given=() all=("$@") found=0
+  set --   # as in start_loop
+  for word in "${all[@]}"; do fill "$word"; cut_word "$filled"; done
+  set -- "${given[@]}"
+  while (( $# && found < 2 )); do
+    case $1 in
+      --*=* | -??*) ;;
+      -?*) shift ;;
+      pr) (( found == 0 )) || return 0; found=1 ;;
+      merge) (( found == 1 )) || return 0; found=2 ;;
+      *) return 0 ;;
+    esac
+    (( $# )) && shift
+  done
+  (( found == 2 )) || return 0
+  while (( $# )); do
+    case $1 in
+      --auto | --auto=true | --disable-auto | --help) return 0 ;;
+      -b | --body | -t | --subject | -F | --body-file | -A | --author-email | --match-head-commit | -R | --repo) shift ;;
+    esac
+    (( $# )) && shift
+  done
+  deny "$merge_only_auto"
+}
+
 judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words after git, as read_commands prints them>
   local joined=$1 sure=$2 aim=$here word cut=0 whole=() given=() all=("${@:3}")
   set --   # as in start_loop
@@ -1485,7 +1516,10 @@ judge() {
           left=${pushed##*$'\035'} pushed=${pushed%$'\035'*}
           change_folder "$joined" "$sure" -; break ;;
         git | */git) judge_git "$joined" "$sure" "${raw[@]:k+1}"; break ;;
-        gh | */gh) [[ "${words[*]:k+1:2}" == 'repo clone' ]] && new_clone "$here" "${words[@]:k+3}"; sets=0 ;;
+        gh | */gh)
+          [[ "${words[*]:k+1:2}" == 'repo clone' ]] && new_clone "$here" "${words[@]:k+3}"
+          (( cautious )) || judge_gh "${raw[@]:k+1}"   # the second reading fills in too little to see an --auto
+          sets=0 ;;
         curl | */curl) judge_curl "${words[@]:k+1}"; break ;;
         eval) [[ ${words[k+1]:-} == -- ]] && (( k++ )); fill_outer "${words[*]:k+1}"; inside=0 judge_text "$filled"; break ;;   # its `cd` stays
         trap) (( sets )) && { [[ ${words[k+1]:-} == -- ]] && (( k++ )); fill_outer "${words[k+1]:-}"; judge_inside "$filled"; break; } ;;

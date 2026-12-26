@@ -1933,3 +1933,32 @@ deny	feature	gh api -iXPUT repos/o/r/environments/agent-review
 allow	feature	gh api -iXGET repos/o/r/rulesets
 allow	feature	gh api -i repos/o/r/issues/5/labels
 allow	feature	gh api repos/o/r/rulesets | grep -Ex delete
+# Each merge in a command needs its own --auto.
+deny	feature	gh pr merge 5 --auto --rebase; gh pr merge 6 --rebase
+deny	feature	gh pr merge 5 --auto --rebase && gh pr merge 6 --squash
+deny	feature	gh pr merge 6 --rebase; gh pr merge 5 --auto --rebase
+deny	feature	gh pr merge 6 --rebase # --auto
+deny	feature	echo --auto; gh pr merge 6 --rebase
+deny	feature	gh pr merge 5 --auto --rebase\{nl}; gh pr -R o/r merge 6
+deny	feature	gh pr merge 5 --auto --rebase{nl}gh pr merge 6 --rebase
+deny	feature	gh pr merge 5 --auto --rebase; gh pr merge 6;ls
+deny	feature	(gh pr merge 5 --auto --rebase); x=$(gh pr merge 6 --rebase)
+deny	feature	gh pr merge 5 --auto --rebase; bash -c "gh pr merge 6 --rebase"
+deny	feature	gh pr merge 5 --auto --rebase; "gh" pr 'merge' 6
+deny	feature	gh pr merge 6 --body "x" --rebase; gh pr merge 5 --auto
+deny	feature	gh pr merge 6 -t --auto; gh pr merge 5 --auto
+deny	feature	gh pr merge 5 --auto --rebase; command gh pr merge 6
+deny	feature	gh pr merge 5 --auto --rebase; for n in 6 7; do gh pr merge $n --rebase; done
+deny	feature	gh pr merge 5 --auto --rebase; G=gh; $G pr merge 6 --rebase
+deny	feature	gh pr merge 5 --auto --rebase; bash <<EOF{nl}gh pr merge 6 --rebase{nl}EOF
+allow	feature	gh pr merge 5 --auto --rebase && gh pr merge 6 --auto --rebase
+allow	feature	gh pr merge 5 --rebase --auto; gh pr merge --auto 6 --rebase
+allow	feature	for n in 5 6; do gh pr merge $n --auto --rebase; done
+allow	feature	gh pr merge 5 --auto --rebase; gh pr merge 6 --disable-auto
+allow	feature	args="5 --auto --rebase"; gh pr merge $args
+allow	feature	gh pr merge 5 --auto --rebase; git commit -m "doc: gh pr merge 6 is for the owner"
+allow	feature	gh pr merge 5 --auto --rebase; gh pr comment 6 --body "run gh pr merge 6 --rebase yourself"
+allow	feature	gh pr merge 5 --auto --rebase; cat > n.md <<'EOF'{nl}The owner runs gh pr merge 6 --rebase.{nl}EOF
+allow	feature	gh pr merge 5 --auto --rebase; echo 'then gh pr merge 6 --rebase'
+allow	feature	gh pr merge 5 --auto --rebase # then gh pr merge 6
+allow	feature	gh pr merge 5 --auto --rebase 2>&1 | tee merge.log
