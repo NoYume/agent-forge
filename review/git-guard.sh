@@ -1353,7 +1353,14 @@ judge_curl() { # judge_curl <words>: the methods and paths of GitHub's settings;
   if (( path )) && [[ $method =~ ^(POST|PUT|PATCH|DELETE)$ || ( -z $method && $body == 1 ) ]]; then deny "$settings"; fi
 }
 
-no_hooks_path() { local word; for word; do known "$word"; ! grep -qi '^core\.hooksPath' <<<"$filled" || deny "$skipped_hooks"; done; }
+# Also a key that a substitution of several commands prints: what it prints is not read.
+no_hooks_path() {
+  local word printed='(\$\(|`).*(echo|printf)[^)`]*core\.hookspath'
+  shopt -s nocasematch
+  for word; do [[ ! $word =~ $printed ]] || deny "$skipped_hooks"; done
+  shopt -u nocasematch
+  for word; do known "$word"; ! grep -qi '^core\.hooksPath' <<<"$filled" || deny "$skipped_hooks"; done
+}
 
 # Whether `git config <words>` only reads: it asks with get, or names a key and no value. A flag that isn't listed here
 # may write.
