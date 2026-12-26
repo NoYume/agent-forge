@@ -892,10 +892,32 @@ for state in 'no trace' 'a branch that this clone never fetched' 'a branch that 
     *'no longer has') leftover one; git -C "$w" fetch -q origin; git -C "$bare" update-ref -d "refs/heads/$sbranch" ;;
     *'main only') leftover one; git -C "$w" config remote.origin.fetch '+refs/heads/main:refs/remotes/origin/main' ;;
   esac
+  old=$(git -C "$bare" rev-parse -q --verify "refs/heads/$sbranch" || true)
   su; check "setup branch, $state: the run opens a PR" grep -qF 'Merge the setup PR into main: https://github.com/NoYume/stub/pull/1' "$c/out"
   check "setup branch, $state: the branch has the gate" test "$(smode .github/workflows/risk-gate.yml)" = 100644
   check "setup branch, $state: git has nothing to complain about" test ! -s "$c/err"
+  # A commit that the push takes off the branch is named in full, so that someone can find it again.
+  if [[ -n $old ]]; then check "setup branch, $state: the run names the commit it replaced" grep -qFx "  The push replaced what was on $sbranch. Its last commit was $old." "$c/out"
+  else check_not "setup branch, $state: the run names no replaced commit" grep -qF 'The push replaced' "$c/out"; fi
 done
+# Someone pushes to the branch while the run builds its commit. The push is refused, and their commit stays.
+for state in 'no branch before' 'a leftover before'; do
+  new_repo none; [[ $state == no* ]] || leftover one
+  theirs=$(git -C "$bare" commit-tree -p main -m theirs 'main^{tree}')
+  printf '#!/bin/sh\nunset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE\ngit -C "%s" update-ref "refs/heads/%s" %s\n' "$bare" "$sbranch" "$theirs" >"$w/.git/hooks/pre-commit"; chmod +x "$w/.git/hooks/pre-commit"
+  su; want_rc "a push meanwhile, $state: run" 1
+  check "a push meanwhile, $state: their commit stays" test "$(git -C "$bare" rev-parse "refs/heads/$sbranch")" = "$theirs"
+  check "a push meanwhile, $state: the run names the PR as not made" grep -qFx '  - setup PR into main (see the error above)' "$c/out"
+  check "a push meanwhile, $state: git says why" grep -q 'stale info' "$c/err"
+  check_not "a push meanwhile, $state: no PR is opened" logged 'pr create'
+  check_not "a push meanwhile, $state: the run doesn't say that it replaced anything" grep -qF 'The push replaced' "$c/out"
+done
+# With the branch unread the run can't know what a push would replace, so it builds nothing.
+new_repo none; mv "$c/remote" "$c/remote.gone"
+su; want_rc "the setup branch unread: run" 1
+check "the setup branch unread: run says so" grep -qF "Couldn't read the branch $sbranch, so setup left that alone." "$c/out"
+check_not "the setup branch unread: no PR is announced" grep -qF 'Opening a PR' "$c/out"
+su --check; check_not "the setup branch unread: check doesn't need it" grep -qF "the branch $sbranch" "$c/out"
 
 # --- The app's identity. Setup makes two environments that admit the default branch only, puts the
 # token in both and the app's key in agent-verdict, stores the client id as a variable, and ties each
