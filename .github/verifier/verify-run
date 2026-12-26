@@ -1,0 +1,329 @@
+#!/usr/bin/env bash
+# Run a plan's probes on both versions of the code, each time in a new container.
+#
+#   verify-run image
+#       Builds the image from the Dockerfile in this folder and prints its id. The build's own output
+#       goes to stderr. A build that fails or takes too long is tried once more.
+#   verify-run probes <in folder> <out folder> <image id>
+#       Reads plan.json, old.tgz and new.tgz from the in folder, runs each probe twice on both versions
+#       and writes record.json to the out folder. verify-rules reads the two files.
+#
+# Exit 0, or 2 with a message when Docker doesn't answer, the image is missing or can't be built, the
+# plan has another shape, an archive can't be unpacked safely, or no container could be started. Then
+# there is no record.json, and an older one in the out folder is gone. Stopped by TERM or INT, it exits
+# 143 or 130 the same way. No container outlives it.
+#
+# The PR's code may be hostile, and on the owner's Mac the container is the only wall around it. So:
+#   - A container has no network, no variable of this machine and no mount but the code and the probe,
+#     both read-only. begin has the whole list.
+#   - The code can't get into the process of the probe that judges it, or into the one that passes the
+#     probe's exit status on. probe-entry says what prevents it, and what it doesn't cover.
+#   - Nothing from the plan, the archives or a probe's output is ever part of a command line. A probe
+#     goes into a file, and a container's name is a random part and two numbers.
+#   - The archives are unpacked here by a reader that refuses all but plain files, folders and symlinks.
+#     Nothing in them is read or run here. unpack.pl says how it keeps to its folder.
+#   - A probe's output goes to the record and never to this script's own output, where GitHub would
+#     follow a line such as ::add-mask::.
+#
+# A run that outlives its time is ended and marked timed_out. When the time for all runs together is over,
+# what still runs is ended at once. It isn't in the record, because it had less time than the others, and
+# neither is a run that hadn't started. The record then holds what was finished before.
+#
+# A container's first line says that it is up, and probe-entry prints it before it touches the PR's code. A
+# container that ended without it gave no run, whatever its exit status. It is started once more, and after
+# that it is left out of the record. One that has printed the line is a run, also when it ends with the
+# status that Docker uses for its own errors.
+#
+# Env, for the tests: VERIFY_RUN_SECONDS, the time for one run and for each answer from Docker (60),
+# VERIFY_ALL_SECONDS, the time for all runs together (420), and VERIFY_BUILD_SECONDS, the time for one build
+# of the image (90).
+
+set -Eeuo pipefail
+
+dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+die() { printf 'verify-run: %s\n' "$*" >&2; exit 2; }
+# Anything set -e catches that I didn't plan for is an error too, not a bare jq or docker status.
+trap 'die "unexpected failure near line $LINENO"' ERR
+
+case "${1:-} $#" in
+  'image 1' | 'probes 4') ;;
+  *) echo "usage: verify-run image | verify-run probes <in folder> <out folder> <image id>" >&2; exit 1 ;;
+esac
+for tool in docker gzip jq perl; do command -v "$tool" >/dev/null || die "$tool isn't installed"; done
+# For seconds and limited, which reads grace.
+# shellcheck disable=SC2034
+grace=2
+# shellcheck source=../agent-gate/model-call.sh
+. "$dir/../agent-gate/model-call.sh"
+# The container's user is another one than this script's, and it has to read what is unpacked here.
+umask 022
+run_seconds=$(seconds "${VERIFY_RUN_SECONDS:-}" 60)
+all_seconds=$(seconds "${VERIFY_ALL_SECONDS:-}" 420)
+build_seconds=$(seconds "${VERIFY_BUILD_SECONDS:-}" 90)
+
+tmp=$(mktemp -d)
+out=''               # the out folder, once this script may write to it
+prefix=''            # of the containers' names, once there may be some
+pid=() stopper=()    # the process groups of the runs under way, one for each slot
+finished=0
+# leave: runs on every way out. It ends what is still running and removes the containers and the files.
+# bash 3.2 exits 0 when an unset variable kills it, so a run that didn't reach its end is an error.
+leave() {
+  local rc=$?
+  trap '' INT TERM HUP
+  trap - ERR
+  set +e
+  (( rc || finished )) || rc=2
+  end_all || echo "verify-run: Docker doesn't say that every container is gone. Look for names that start with $prefix" >&2
+  (( finished )) || [[ -z $out ]] || rm -f -- "$out/record.json"
+  rm -rf "$tmp"
+  exit "$rc"
+}
+trap leave EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+
+# ask <docker's arguments>: one question to Docker, with a limit on the time for its answer.
+ask() {
+  rm -f "$tmp/no-answer"
+  limited "$run_seconds" "$tmp/no-answer" docker "$@"
+}
+# sweep: removes the containers of this run that are still there. It fails when that doesn't work five
+# times, or when Docker once lets the time for an answer go by.
+sweep() {
+  local try
+  for try in 1 2 3 4 5; do
+    if ask ps --all --quiet --filter "name=$prefix" >"$tmp/left" 2>/dev/null; then
+      [[ -s $tmp/left ]] || return 0
+      # The ids that Docker printed, one word each.
+      # shellcheck disable=SC2046
+      ! ask rm --force $(cat "$tmp/left") >/dev/null 2>&1 || continue
+    fi
+    [[ ! -e $tmp/no-answer ]] || return 1
+    sleep 1
+  done
+  return 1
+}
+# end_all: ends everything that this script has started and that is still under way, without waiting for
+# Docker's clients, and removes the containers. It fails as sweep does.
+end_all() {
+  local group killed=0
+  # jobs has the run that was started an instant ago and isn't in pid yet, and a question to Docker that is
+  # under way. The process that watches the time of a question ends by itself when the question is gone.
+  for group in ${pid[@]+"${pid[@]}"} ${stopper[@]+"${stopper[@]}"} $(jobs -p); do
+    [[ -n $group ]] || continue
+    kill -KILL -- "-$group" 2>/dev/null || true
+    killed=1
+  done
+  pid=() stopper=()
+  [[ -n $prefix ]] || return 0
+  # Docker may still be making a container for a client that is gone.
+  (( ! killed )) || sleep 1
+  sweep
+}
+# now: milliseconds on a clock that only runs forward.
+now() { perl -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC -e 'printf "%d", 1000 * clock_gettime(CLOCK_MONOTONIC)'; }
+
+# unpack <file.tgz> <folder>: unpacks the archive into the new, empty folder. The limit is 500 MB.
+unpack() { gzip -dc <"$1" 2>/dev/null | perl "$dir/unpack.pl" "$2" 500000000; }
+
+# keep <folder>: takes the line that says the container is up off stdin and makes the file up there when it
+# was the first. Of the rest it writes the first 20,000 bytes to the file output, as valid UTF-8, and says in
+# the file cut whether there was more. It reads on to the end, so a probe never meets a closed pipe.
+keep() {
+  perl -MEncode=decode,encode -e '
+    my ($to, $max, $line) = @ARGV;
+    my ($kept, $all, $most) = ("", 0, $max + length $line);
+    binmode STDIN;
+    while (my $got = read STDIN, my $part, 65536) {
+      $kept .= substr $part, 0, $most - length $kept if length $kept < $most;
+      $all += $got;
+    }
+    if (index($kept, $line) == 0) {
+      substr($kept, 0, length $line) = "";
+      $all -= length $line;
+      open my $up, ">", "$to/up" or die;
+    }
+    $kept = substr $kept, 0, $max;
+    open my $output, ">:raw", "$to/output" or die;
+    print $output encode("UTF-8", decode("UTF-8", $kept));
+    close $output or die;
+    open my $cut, ">", "$to/cut" or die;
+    print $cut $all > $max ? "true" : "false";
+    close $cut or die;
+  ' "$1" 20000 "agent-verify: the container is up"$'\n'
+}
+
+if [[ $1 == image ]]; then
+  # Without the provenance record, the same files give the same id again. The id comes from Docker and not
+  # from the build (--iidfile), because some versions of the build name one that `docker run` doesn't know.
+  build() {
+    rm -f "$tmp/no-answer"
+    limited "$build_seconds" "$tmp/no-answer" docker build --provenance=false --tag agent-forge-verifier "$dir" >&2
+  }
+  build || build || die "the image can't be built"
+  ask image inspect --format '{{.Id}}' agent-forge-verifier || die "Docker doesn't have the image it built"
+  finished=1
+  exit
+fi
+
+in=$2 image=$4
+mkdir -p -- "$3" || die "can't make the out folder"
+out=$3
+rm -f -- "$out/record.json" || die "can't write to the out folder"
+[[ $image =~ ^sha256:[0-9a-f]{64}$ ]] || die "the image id must be sha256: and 64 digits"
+
+# --- The plan: read once, and checked by the rules that will read the record.
+cat -- "$in/plan.json" >"$tmp/plan" 2>/dev/null || die "plan.json can't be read"
+rc=0
+jq -n -e -L "$dir/../agent-gate" --arg what "plan shape" --argjson earlier null --argjson about null \
+  --slurpfile plan "$tmp/plan" --slurpfile record /dev/null --slurpfile judge /dev/null --slurpfile counts /dev/null \
+  --slurpfile results /dev/null -f "$dir/verify.jq" >/dev/null 2>&1 || rc=$?
+(( rc != 3 )) || die "verify.jq doesn't compile"
+(( rc == 0 )) || die "plan.json is not the shape of a plan"
+jq -e 'all(.claims[]; keys - ["id", "kind", "text", "expect", "probe", "why_not"] == [])' "$tmp/plan" >/dev/null \
+  || die "plan.json has a claim with an unknown field"
+jq -e 'all(.claims[].probe // ""; utf8bytelength <= 8000)' "$tmp/plan" >/dev/null || die "plan.json has a probe over 8,000 bytes"
+plan_sha=$(if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi <"$tmp/plan")
+
+# The runs, in the order they start: a claim's four are together, so when the time is over, the claims
+# that were reached are whole. A claim's id is a digit from 1 to 8 by now.
+claim=() side=() try=()
+for id in $(jq -r '.claims[] | select(.probe != null) | .id' "$tmp/plan"); do
+  jq -j --argjson id "$id" '.claims[] | select(.id == $id) | .probe' "$tmp/plan" >"$tmp/probe-$id"
+  for version in old new; do
+    for t in 1 2; do claim+=("$id") side+=("$version") try+=("$t"); done
+  done
+done
+
+# --- The two versions. A container can see the name of the folder behind /src and its number on the disk,
+#     which counts up. So the name says nothing, and chance decides which version comes first.
+order='old new'
+(( $(od -An -N1 -tu1 /dev/urandom) % 2 )) || order='new old'
+for version in $order; do
+  code=$(mktemp -d "$tmp/XXXXXXXXXXXX")
+  chmod 755 "$code"
+  [[ -f $in/$version.tgz ]] || die "$version.tgz is missing"
+  unpack "$in/$version.tgz" "$code" || die "$version.tgz can't be unpacked"
+  if [[ $version == old ]]; then src_old=$code; else src_new=$code; fi
+done
+
+# --- Docker. Its client copies the proxy settings of its own config into every container, and a proxy's
+#     address can hold a password. So it gets an empty config, and the address of the Docker it would use.
+host=$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null) || die "Docker doesn't answer"
+mkdir "$tmp/client"
+export DOCKER_HOST=$host DOCKER_CONFIG=$tmp/client
+ask info >/dev/null 2>&1 || die "Docker doesn't answer"
+ask image inspect "$image" >/dev/null 2>&1 || die "Docker doesn't have the image"
+
+prefix=agent-verify-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
+slots='0 1 2 3'
+# What runs in each slot: its number, its container's name, its start and whether a limit ended it.
+run=() names=() began=() late=()
+starts=()    # how often each run was started
+refused=0    # how many runs are missing because their containers never came up
+
+# begin <slot> <number>: starts that run in the slot. probe-entry relies on --cap-drop ALL and on there
+# being no --init.
+begin() {
+  local s=$1 n=$2 code
+  starts[n]=$((${starts[n]:-0} + 1))
+  names[s]=$prefix-$n-${starts[n]}
+  run[s]=$n began[s]=$clock late[s]=false stopper[s]=''
+  if [[ ${side[n]} == old ]]; then code=$src_old; else code=$src_new; fi
+  rm -rf "$tmp/run-$n"
+  mkdir "$tmp/run-$n"
+  # In a process group of its own, so that leave can end all of it. bash 3.2 sometimes prints that it
+  # couldn't make the group a second time, and it would report a group that was killed. Neither is news.
+  set -m
+  { { { rc=0
+        docker run --rm --pull never --network none --ipc none --cap-drop ALL --security-opt no-new-privileges \
+          --read-only --tmpfs /work:rw,exec,nosuid,nodev,size=1g,mode=1777 --tmpfs /tmp:rw,exec,nosuid,nodev,size=512m,mode=1777 \
+          --memory 2g --memory-swap 2g --cpus 1 --pids-limit 512 --log-driver none --user 1000:1000 \
+          --mount "type=bind,src=$code,dst=/src,readonly" --mount "type=bind,src=$tmp/probe-${claim[n]},dst=/probe.sh,readonly" \
+          --name "${names[s]}" "$image" 2>"$tmp/run-$n/docker" || rc=$?
+        echo "$rc" >"$tmp/run-$n/status"
+      } </dev/null | keep "$tmp/run-$n"; } & } 2>/dev/null
+  pid[s]=$!
+  set +m
+  disown "${pid[s]}"
+}
+
+# stop <slot>: ends the run's container. It asks again each second, because the container may not have been
+# there yet. When Docker's client still hasn't come back after ten, it is killed.
+stop() {
+  local s=$1
+  late[s]=true
+  set -m
+  { ( for _ in 1 2 3 4 5 6 7 8 9 10; do
+        docker rm --force "${names[s]}" >/dev/null &
+        sleep 1
+        kill -0 "${pid[s]}" || exit 0
+      done
+      kill -KILL -- "-${pid[s]}" ) & } 2>/dev/null
+  stopper[s]=$!
+  set +m
+  disown "${stopper[s]}"
+}
+
+# finish <slot>: the slot's run is over. Writes its line for the record and empties the slot. A container
+# that never came up gets a second start in the same slot.
+finish() {
+  local s=$1 n status ms
+  n=${run[s]}
+  [[ -z ${stopper[s]} ]] || kill -KILL -- "-${stopper[s]}" 2>/dev/null || true
+  pid[s]='' stopper[s]='' run[s]=''
+  status=$(cat "$tmp/run-$n/status" 2>/dev/null) || status=137
+  if [[ ! -e $tmp/run-$n/up && ${late[s]} == false ]]; then
+    # Docker's own words, without the signs that a workflow command needs, and nothing of what the container printed.
+    echo "verify-run: a container didn't come up (status $status): $(head -c 300 "$tmp/run-$n/docker" | LC_ALL=C tr -cd 'A-Za-z0-9 ./_-')" >&2
+    if (( starts[n] > 1 )); then refused=$((refused + 1))
+    elif (( clock < end )); then begin "$s" "$n"; fi
+    return
+  fi
+  # verify-rules refuses the whole record for a time outside these limits.
+  ms=$((clock - began[s]))
+  (( ms >= 0 )) || ms=0
+  (( ms <= 999999999 )) || ms=999999999
+  # A client that was killed left no output.
+  [[ -e $tmp/run-$n/cut ]] || { : >"$tmp/run-$n/output"; echo false >"$tmp/run-$n/cut"; }
+  jq -n -c --argjson claim "${claim[n]}" --arg side "${side[n]}" --argjson try "${try[n]}" --argjson status "$status" \
+    --argjson timed_out "${late[s]}" --argjson ms "$ms" --rawfile output "$tmp/run-$n/output" --slurpfile cut "$tmp/run-$n/cut" \
+    '{claim: $claim, side: $side, try: $try, status: $status, timed_out: $timed_out, ms: $ms, output: $output, cut: $cut[0]}' >"$tmp/run-$n/line"
+}
+
+next=0
+clock=$(now)
+end=$((clock + all_seconds * 1000))
+while :; do
+  clock=$(now)
+  busy=0
+  for s in $slots; do
+    if [[ -n ${run[s]:-} ]]; then
+      if ! kill -0 "${pid[s]}" 2>/dev/null; then finish "$s"
+      elif [[ ${late[s]} == false ]] && (( clock - began[s] >= run_seconds * 1000 )); then stop "$s"; fi
+    fi
+    if [[ -z ${run[s]:-} ]] && (( next < ${#claim[@]} && clock < end )); then
+      begin "$s" "$next"
+      next=$((next + 1))
+    fi
+    [[ -z ${run[s]:-} ]] || busy=1
+  done
+  (( busy && clock < end )) || break
+  sleep 0.1
+done
+
+end_all || die "Docker stopped answering, or a container can't be removed"
+prefix=''
+
+# --- The record, made by jq from files.
+: >"$tmp/lines"
+for (( n = 0; n < ${#claim[@]}; n++ )); do
+  [[ ! -e $tmp/run-$n/line ]] || cat "$tmp/run-$n/line" >>"$tmp/lines"
+done
+# Then it is Docker that failed, and not one probe after the other.
+[[ -s $tmp/lines ]] || (( ! refused )) || die "no container could be started"
+jq -s -c --arg plan_sha "${plan_sha%% *}" --arg image "$image" '{v: 1, plan_sha: $plan_sha, image: $image, runs: .}' "$tmp/lines" >"$tmp/record.json"
+cp "$tmp/record.json" "$out/record.json" || die "can't write record.json"
+finished=1

@@ -1,0 +1,44 @@
+#!/usr/local/bin/sealed-bash
+# shellcheck shell=bash
+# The first thing that runs in a probe's container. verify-run mounts one version of the code at /src and
+# the probe at /probe.sh, both read-only. This copies the code to /work/repo, makes it a git repo with
+# one commit, because many scripts need one, and runs the probe there.
+#
+# The first line it prints says that the container is up. verify-run waits for exactly this line and takes it
+# out of the output. No exit status can say the same, because the probe and Docker can both end with any.
+# The line comes before anything of the PR is touched, and everything after it goes to stdout, so it is
+# always first. On stderr verify-run only gets what Docker itself has to say, or the message below.
+#
+# The exit status is the probe's. When the copy can't be made, it is 1 and the probe doesn't run.
+#
+# The code under test runs as the same user as this script and the probe, and it must not choose their exit
+# status. So both run in a copy of bash that this user can run but not read. Linux lets no other process of
+# the user write to the memory of such a program, trace it or open its files, and the same goes for its
+# subshells. Two of verify-run's settings are part of this. There is no --init, because Docker's own init
+# would be process 1 and open to the code. And with --cap-drop ALL, Docker can't read the program either when
+# it starts process 1, or that process would stay open. The check below stops a container where this fails.
+# The tools that a probe starts, such as grep, are not covered: code that is still running can change them.
+# No wall in here stops code that is written to fool a probe. It can also read /probe.sh and act its part.
+set -euo pipefail
+trap 'exit 1' ERR
+
+if (( $$ != 1 )) || cat /proc/1/environ >/dev/null 2>&1; then
+  echo "probe-entry isn't out of the code's reach, so the probe doesn't run" >&2
+  exit 1
+fi
+exec 2>&1
+echo 'agent-verify: the container is up'
+
+# /work and /tmp are the only folders that can be written.
+export HOME=/work
+cp -R --no-dereference --preserve=mode,links /src /work/repo
+cd /work/repo
+git init -q -b main
+# With --force, so that a file which is tracked although it is ignored stays tracked.
+git add --all --force
+git -c user.name=verifier -c user.email=verifier@localhost commit -q --allow-empty -m "The code under test"
+
+# Named here, so the probe's own first line doesn't choose the program.
+status=0
+/usr/local/bin/sealed-bash /probe.sh || status=$?
+exit "$status"
