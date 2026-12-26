@@ -1235,10 +1235,11 @@ judge_push() { # judge_push <words>
   local names=0 name each first='' current=0 deletes=0 to_re="^\+?([^:]*:)?(refs/heads/|heads/)?($protected)$"
   while (( $# )); do
     case $1 in
-      --all | --branches | --mirror | : | +:) deny "$every_branch" ;;
+      --al | --all | --b* | --m* | : | +:) deny "$every_branch" ;;   # git takes a long flag cut short
       --no-v | --no-ve | --no-ver | --no-veri*) deny "$skipped_hooks" ;;
       -d | --delete) deletes=1 ;;
-      -o | --push-option | --receive-pack | --exec | --repo) shift ;;
+      --*=*) ;;
+      -o | --pu* | --rece* | --e | --ex | --exe | --exec | --rep | --repo) shift ;;
       -* | '') ;;
       *)
         name=$1
