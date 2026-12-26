@@ -2054,3 +2054,7 @@ allow	feature	gh api repos/o/r/issues/12 --jq '.labels[].name'; git apply --inde
 allow	feature	curl -s https://prom.example.com/api/v1/labels | jq -r '.data[]' | grep -Fx delete
 deny	feature	gh api -iXput repos/o/r/issues/5/labels -f labels[]=x
 deny	feature	gh api -Xpatch repos/o/r/issues/5 -f labels[]=x
+allow	feature	title=$(gh pr view 5 --json title,mergeStateStatus -q .title); type=${title%%[(:]*}; echo "$type"
+allow	feature	for n in 5 6 7; do title=$(gh pr view "$n" --json title,mergedAt --jq .title); type=${title%%(*}; echo "$n $type"; done
+allow	feature	gh pr list --state merged --limit 30 --json title --jq '.[].title' | while read -r t; do echo ${t%%[(:]*}; done | sort | uniq -c
+allow	feature	s=$(gh pr view 5 --json mergeStateStatus); echo "${s//'"'/}"
