@@ -1111,12 +1111,12 @@ a rule of the owner's|.rules += [{type: "required_signatures"}]
 a setting that setup doesn't write|(.rules[] | select(.type == "required_status_checks") | .parameters.do_not_enforce_on_create) = true
 a condition that GitHub adds|.conditions.added = {} | .conditions.ref_name.added = true
 CASES
-# A run writes the whole ruleset, so the owner's rule goes. The run says so, and so does a dry run.
+# A run writes the whole ruleset, so the owner's rule goes. The run says so once it is gone, and a dry run says that it would.
 loses="  ruleset 'agent-pr: dev' loses the rules that agent-repo-setup doesn't set: required_signatures, creation"
 new_repo current; put_ruleset 1 'agent-pr: dev' "$dev_ok"; put_ruleset 2 'agent-pr: default branch' "$def_ok"
 edit_ruleset 1 '.rules += [{type: "required_signatures"}, {type: "creation"}]'
 su --check; check_not "a rule of the owner's: check changes nothing, so it names no loss" grep -qF 'loses the rules' "$c/out"
-su --dry-run; check "a rule of the owner's: dry run says what goes" grep -Fxq "$loses" "$c/out"
+su --dry-run; check "a rule of the owner's: dry run says what would go" grep -Fxq "${loses/loses/would lose}" "$c/out"
 su; check "a rule of the owner's: run says what goes" grep -Fxq "$loses" "$c/out"
 check "a rule of the owner's: the other ruleset loses none" test "$(grep -cF 'loses the rules' "$c/out")" -eq 1
 su; check_not "a rule of the owner's: the next run has none to name" grep -qF 'loses the rules' "$c/out"
@@ -1125,6 +1125,8 @@ su; check_not "a rule of the owner's: the next run has none to name" grep -qF 'l
 while IFS='|' read -r what checks line; do
   new_repo current; ci_wf; put_ruleset 1 'agent-pr: dev' "$checks"; put_ruleset 2 'agent-pr: default branch' "$def_ok,check"
   su --check; check_not "required checks, $what: check changes nothing, so it names none" grep -qE '(stops|starts) requiring: ' "$c/out"
+  would=${line/stops/would stop}; would=${would/starts/would start}
+  su --dry-run; check "required checks, $what: dry run says what would change" test "$(grep -E '(stops?|starts?) requiring: ' "$c/out")" = "${would:+  ruleset 'agent-pr: dev' $would}"
   su; want_rc "required checks, $what: run" 0
   check "required checks, $what: run says so" test "$(grep -E '(stops|starts) requiring: ' "$c/out")" = "${line:+  ruleset 'agent-pr: dev' $line}"
   su; check_not "required checks, $what: the next run has none to name" grep -qE '(stops|starts) requiring: ' "$c/out"
@@ -1175,6 +1177,12 @@ new_repo current; verdict_wf; refusal '{"message":"Resource not accessible by pe
 su; want_rc "a 403 that names no plan: run" 1
 check "a 403 that names no plan: run prints gh's line as it is" grep -qFx "GitHub refused ruleset 'agent-pr: dev': gh: Resource not accessible by personal access token (HTTP 403)" "$c/out"
 check_not "a 403 that names no plan: not blamed on the plan" grep -qF 'GitHub Pro' "$c/out"
+# After a refused write the ruleset is as it was. The run says how it differs, and not that anything went or came.
+new_repo current; put_ruleset 1 'agent-pr: dev' 'review,risk-gate'; put_ruleset 2 'agent-pr: default branch' "$def_ok"
+edit_ruleset 1 '.rules += [{type: "required_signatures"}]'; refusal '{"message":"Resource not accessible by personal access token","status":"403"}'
+su; want_rc "a refused ruleset: run" 1
+check "a refused ruleset: run says how it differs" grep -Fxq "  $(not_named 'agent-pr: dev' main)" "$c/out"
+check_not "a refused ruleset: run says nothing of what would have changed" grep -qE 'loses? the rules|(stops?|starts?) requiring' "$c/out"
 new_repo current; verdict_wf
 STUB_FAIL='-X PUT repos/NoYume/stub/rulesets/1' su; want_rc "a refusal with no reasons: run" 1
 check "a refusal with no reasons: run prints gh's line as it is" grep -qFx "GitHub refused ruleset 'agent-pr: dev': gh: Server Error (HTTP 500)" "$c/out"
@@ -1280,7 +1288,11 @@ loses="  the Actions policy '$policy_name' loses the rules that agent-repo-setup
 new_repo current; echo public >"$c/visibility.txt"; digest_on pull_request_target; put_policy "$gate_file"
 jq -c '.rules += [{type: "restrict_actors"}, {type: "restrict_action_events", parameters: {allowed_events: ["push"]}}]' "$c/policy.7.json" >"$c/edited" && mv "$c/edited" "$c/policy.7.json"
 su --check; check_not "policy, the owner's rule goes: check changes nothing, so it names no loss" grep -qF 'loses the rules' "$c/out"
-su --dry-run; check "policy, the owner's rule goes: dry run says so" grep -Fxq "$loses restrict_actors, restrict_action_events" "$c/out"
+su --dry-run; check "policy, the owner's rule goes: dry run says that it would" grep -Fxq "${loses/loses/would lose} restrict_actors, restrict_action_events" "$c/out"
+echo '{"message":"Resource not accessible by personal access token","status":"403"}' >"$c/policy_refusal.json"
+su; want_rc "policy, the write is refused: run" 1
+check_not "policy, the write is refused: run doesn't say that the owner's rule went" grep -qE 'loses? the rules' "$c/out"
+rm "$c/policy_refusal.json"
 su; check "policy, the owner's rule goes: run says so" grep -Fxq "$loses restrict_actors, restrict_action_events" "$c/out"
 new_repo current; echo public >"$c/visibility.txt"; digest_on pull_request_target; put_policy "$gate_file"
 su; check_not "policy, no rule of the owner's: none is named" grep -qF 'loses the rules' "$c/out"
