@@ -683,11 +683,9 @@ sent_to() { ruleset_body "$1" | tail -n 1 | cut -f1; }   # the call that sent th
 contexts() { ruleset_body "$1" | tail -n 1 | cut -f2- | jq -r '.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context' | paste -sd, -; }
 old_gate_wf() { mkdir -p "$c/workflows"; printf 'name: Risk gate\njobs:\n  risk-gate:\n    runs-on: ubuntu-latest\n' >"$c/workflows/risk-gate.yml"; }
 ci_wf() { mkdir -p "$c/workflows"; printf 'name: CI\non:\n  pull_request:\njobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n' >"$c/workflows/ci.yml"; }
-# put_ruleset <id> <name> <checks>: the checks are comma-separated. Each is tied to GitHub Actions,
-# or to the app id after an @. A check that ends in @ is tied to nothing.
-put_ruleset() { mkdir -p "$c/rulesets"; jq -cn --argjson id "$1" --arg n "$2" --arg cs "$3" \
-  '{id: $id, name: $n, rules: [{type: "deletion"}, {type: "required_status_checks", parameters: {required_status_checks: ($cs | split(",") | map(split("@") |
-    if length == 1 then {context: .[0], integration_id: 15368} elif .[1] == "" then {context: .[0]} else {context: .[0], integration_id: (.[1] | tonumber)} end))}}]}' >"$c/rulesets/$1.json"; }
+# put_ruleset <id> <name> <checks>: ruleset 1 is agent-pr: dev and 2 agent-pr: default branch. ruleset.jq says how to write
+# the checks.
+put_ruleset() { mkdir -p "$c/rulesets"; jq -cn --argjson id "$1" --arg checks "$3" --argjson sent null -f "$here/setup-cases/ruleset.jq" >"$c/rulesets/$1.json"; }
 not_named() { printf "ruleset '%s' requires another risk-gate check name than %s reports" "$1" "$2"; }
 # 1. Per-base workflow on main, no rulesets yet.
 new_repo current; touch "$c/no_rulesets"; ci_wf
@@ -1009,6 +1007,49 @@ su --dry-run; want_rc "verdict not required: dry run" 0
 check "verdict not required: dry run names the ruleset" grep -Fxq "  $(source_gap 'agent-pr: dev')" "$c/out"
 su; want_rc "verdict not required: run" 0
 su --check; want_rc "verdict not required: check after the run" 0
+
+# --- A ruleset that someone changed on GitHub can require the right checks and still guard nothing. --check compares all that
+# setup sets, and a run puts it back.
+changed() { printf "ruleset '%s' differs from what agent-repo-setup sets" "$1"; }
+edit_ruleset() { jq -c "$2" "$c/rulesets/$1.json" >"$c/edited" && mv "$c/edited" "$c/rulesets/$1.json"; }   # edit_ruleset <id> <jq filter>
+while IFS='|' read -r id what edit; do
+  rs='agent-pr: dev' other='agent-pr: default branch'; [[ $id == 1 ]] || { rs=$other; other='agent-pr: dev'; }
+  new_repo current; put_ruleset 1 'agent-pr: dev' "$dev_ok"; put_ruleset 2 'agent-pr: default branch' "$def_ok"
+  edit_ruleset "$id" "$edit"
+  su --check; want_rc "$rs, $what: check" 1
+  check "$rs, $what: check names it" grep -qF "$(changed "$rs")" "$c/out"
+  check_not "$rs, $what: check doesn't name the other one" grep -qF "$(changed "$other")" "$c/out"
+  su; want_rc "$rs, $what: run" 0
+  su --check; want_rc "$rs, $what: check after the run" 0
+done <<'CASES'
+1|turned off|.enforcement = "disabled"
+2|turned off|.enforcement = "disabled"
+1|only tried out|.enforcement = "evaluate"
+2|aimed at another branch|.conditions.ref_name.include = ["refs/heads/other"]
+1|aimed at a branch whose name starts the same|.conditions.ref_name.include = ["refs/heads/develop"]
+1|dev left out|.conditions.ref_name.exclude = ["refs/heads/dev"]
+2|someone may bypass it|.bypass_actors = [{actor_id: 5, actor_type: "RepositoryRole", bypass_mode: "always"}]
+2|the rule against deletion removed|.rules |= map(select(.type != "deletion"))
+1|the linear history removed|.rules |= map(select(.type != "required_linear_history"))
+1|the pull request rule removed|.rules |= map(select(.type != "pull_request"))
+1|review threads can stay open|(.rules[] | select(.type == "pull_request") | .parameters.required_review_thread_resolution) = false
+2|another merge method|(.rules[] | select(.type == "pull_request") | .parameters.allowed_merge_methods) += ["squash"]
+CASES
+su --dry-run
+check_not "a ruleset put back: dry run names no difference" grep -qF 'differs from what' "$c/out"
+edit_ruleset 1 '.enforcement = "disabled"'
+su --dry-run; want_rc "a ruleset turned off: dry run" 0
+check "a ruleset turned off: dry run names it" grep -Fxq "  $(changed 'agent-pr: dev')" "$c/out"
+# A rule that the owner put on top is theirs, and so is a setting that setup doesn't write.
+while IFS='|' read -r what edit; do
+  new_repo current; put_ruleset 1 'agent-pr: dev' "$dev_ok"; put_ruleset 2 'agent-pr: default branch' "$def_ok"
+  edit_ruleset 1 "$edit"; edit_ruleset 2 "$edit"
+  su --check; want_rc "rulesets, $what: check" 0
+  su; want_rc "rulesets, $what: run" 0
+done <<'CASES'
+a rule of the owner's|.rules += [{type: "required_signatures"}]
+a setting that setup doesn't write|(.rules[] | select(.type == "required_status_checks") | .parameters.do_not_enforce_on_create) = true
+CASES
 
 # A ruleset GitHub refuses is reported with GitHub's reason. gh's own line holds only the message,
 # and the reason is in the errors of the body. A repo without the app refuses the app as a check

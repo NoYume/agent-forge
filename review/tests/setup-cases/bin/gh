@@ -41,7 +41,7 @@
 #                      requires review, risk-gate (dev) and the app's risk-gate verdict (dev), ruleset 2
 #                      is agent-pr: default branch and requires risk-gate (main) and the app's
 #                      risk-gate verdict (main). A PUT to ruleset <id> stores its body there when the
-#                      folder exists.
+#                      folder exists. ruleset.jq makes the records, with the fields that GitHub adds.
 #   ruleset_refusal.json, policy_refusal.json, environment_refusal.json
 #                      when present, GitHub refuses every write to a ruleset, to an Actions policy or
 #                      to an environment with this body
@@ -93,6 +93,8 @@ out() {
   if [[ -n $jqp ]]; then jq -r "$jqp" | sed 's/^null$//'; else cat; fi
 }
 not_found() { refuse '{"message":"Not Found","status":"404"}'; }
+# ruleset <id> <checks> <body or null>: the record that ruleset.jq makes of them
+ruleset() { jq -cn --argjson id "$1" --arg checks "$2" --argjson sent "$3" -f "$(dirname "$0")/../ruleset.jq"; }
 refused() { [[ ! -f $STUB_DIR/$1_refusal.json ]] || refuse "$(cat "$STUB_DIR/$1_refusal.json")"; }   # refused <ruleset|policy|environment>
 needs_pro() { refuse '{"message":"Upgrade to GitHub Pro or make this repository public to enable this feature.","status":"403"}'; }
 d=$STUB_DIR
@@ -139,11 +141,15 @@ case "$1 ${2:-}" in
     echo '[{"id": 1, "name": "agent-pr: dev"}, {"id": 2, "name": "agent-pr: default branch"}]' | out ;;
   "api repos/"*"/rulesets/"*)
     id=${2##*/}
-    if [[ $method == PUT ]]; then refused ruleset; [[ ! -d $d/rulesets ]] || printf '%s\n' "$input" >"$d/rulesets/$id.json"; exit 0; fi
+    if [[ $method == PUT ]]; then
+      refused ruleset
+      [[ ! -d $d/rulesets ]] || ruleset "$id" '' "$input" >"$d/rulesets/$id.json"
+      exit 0
+    fi
     if [[ -f $d/rulesets/$id.json ]]; then out <"$d/rulesets/$id.json"; exit 0; fi
     case $id in
-      1) echo '{"id": 1, "name": "agent-pr: dev", "rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "review", "integration_id": 15368}, {"context": "risk-gate (dev)", "integration_id": 15368}, {"context": "risk-gate verdict (dev)", "integration_id": 6294574}]}}]}' | out ;;
-      2) echo '{"id": 2, "name": "agent-pr: default branch", "rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "risk-gate (main)", "integration_id": 15368}, {"context": "risk-gate verdict (main)", "integration_id": 6294574}]}}]}' | out ;;
+      1) ruleset 1 'review,risk-gate (dev),risk-gate verdict (dev)@6294574' null | out ;;
+      2) ruleset 2 'risk-gate (main),risk-gate verdict (main)@6294574' null | out ;;
       *) not_found ;;
     esac ;;
   "api repos/"*"/environments/"*"/deployment-branch-policies")
