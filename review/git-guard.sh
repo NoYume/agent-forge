@@ -1266,6 +1266,8 @@ is_branch() { git -C "$spot" show-ref --verify --quiet "refs/heads/$1" 2>/dev/nu
 # Is what `look` found a protected branch with a commit? The first commit of a brand-new repo has nowhere else to go.
 off_limits() { [[ $branch =~ ^($protected)$ ]] && { [[ $tree == clone* ]] || git -C "$spot" rev-parse -q --verify HEAD >/dev/null 2>&1; }; }
 
+# A word in quotes that is a substitution which prints a flag that skips hooks: git gets it as an option where it reads one.
+prints_flag='^(\$\(|`).*(echo|printf)[^)`]*[[:space:]"'"'"']--no-ve?r?i?f?y?([^[:alnum:]-]|$)'
 judge_commit() { # judge_commit <subcommand> <words>
   local sub=$1
   shift
@@ -1284,6 +1286,7 @@ judge_commit() { # judge_commit <subcommand> <words>
         -*)
           [[ $1 =~ ^-[^${valued}[:space:]]*n ]] && deny "$skipped_hooks"
           [[ $1 =~ ^-[^${valued}[:space:]]*[${next}]$ ]] && shift ;;
+        [\$\`]*) [[ ! $1 =~ $prints_flag ]] || deny "$skipped_hooks" ;;
       esac
       (( $# )) && shift
     done
@@ -1307,6 +1310,7 @@ judge_push() { # judge_push <words>
       -* | '') ;;
       *)
         name=$1
+        [[ ! $name =~ $prints_flag ]] || deny "$skipped_hooks"
         if (( cautious )); then known "$name"; name=$filled; fi
         for each in ${protected//|/ }; do
           # shellcheck disable=SC2053 # a refspec such as refs/heads/* is a pattern
@@ -1400,6 +1404,7 @@ judge_merge() {
       --ex | --exe | --exec) [[ $sub != rebase ]] || judge_apart "${2:-}"; shift ;;   # git takes a long flag cut short
       --ex=* | --exe=* | --exec=*) judge_apart "${1#*=}" ;;
       --*) ;;
+      [\$\`]*) [[ ! $1 =~ $prints_flag ]] || deny "$skipped_hooks" ;;
       # -x, also behind rebase's flags that take no value (`-ix`): its command is the rest of the word, or the next one.
       -*x*)
         if [[ $sub == rebase && $1 =~ ^-[qvnfmik]*x(.*)$ ]]; then
