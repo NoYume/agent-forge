@@ -1,0 +1,305 @@
+#!/usr/bin/env bash
+# verify-trial: runs the whole verifier on a PR on this machine and posts nothing, so that the owner can
+# try it on merged PRs, tune it and count how often it is right.
+#
+#   verify-trial <owner/repo> <pr> --out <folder>
+#
+# It runs the scripts of .github/verifier/ and .github/agent-gate/ in the order of the workflow's jobs.
+# Docker must be running. gh takes GH_TOKEN or GITHUB_TOKEN, or without one its own login, and only
+# reads. The model steps and Docker get neither token.
+#
+# It writes these files to <folder>/<pr>/, and refuses when that folder is there already:
+#   plan.json record.json judge.json results.json   as the verifier's scripts write them
+#   report.md         the comment that the PR would get
+#   usage.json        {"minutes", "cost", "unknown"}: the time from start to finish, the sum of the
+#                     sessions' total_cost_usd, and how many sessions ended without one
+#   claims-input.md   what the first model call read after its prompt
+#   logs/             each model session as the CLI printed it, numbered in order and named after the
+#                     step, and what each step wrote to stderr
+# A run that stops has no file for what it didn't reach, and its report.md says why. In record.json, an
+# output that looks like a credential is replaced. The logs are not checked.
+#
+# Several PRs can run at once with the same --out folder.
+#
+# Cost: up to three model calls, each tried twice at most, with your Claude Code login. They use your
+# plan and make no API bill, unless ANTHROPIC_API_KEY is set. The cost in usage.json is what the calls
+# would cost at API prices.
+#
+# Exit: 0 report.md is written, also when it says that the PR was not verified. 2 there is no report.
+# When the PR's head can't be read, <folder>/<pr>/ is not left behind. Stopped by INT or TERM, it exits
+# 130 or 143, ends what it started and keeps <folder>/<pr>/.
+# Env: VERIFY_CLAUDE, the full path of the CLI to run (the claude in PATH without it). VERIFY_MODEL, the
+#      time limits and VERIFY_GRACE go on to the verifier's scripts, which say what they mean.
+
+set -Eeuo pipefail
+
+die() { printf 'verify-trial: %s\n' "$*" >&2; exit 2; }
+# Anything set -e catches that I didn't plan for is an error too, not a bare jq status.
+trap 'die "unexpected failure near line $LINENO"' ERR
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+verifier=$here/../.github/verifier
+gate=$here/../.github/agent-gate
+synopsis="usage: verify-trial <owner/repo> <pr> --out <folder>"
+# The text that the report job puts in place of an output.
+withheld="This output held what looks like a credential, so it isn't shown."
+
+out=''
+args=()
+while (( $# )); do
+  case $1 in
+    --out) [[ $# -ge 2 ]] || die "$synopsis"; out=$2; shift ;;
+    -h|--help) sed -n '2,/^$/p' "$0"; exit 0 ;;
+    -*) die "unknown option: $1" ;;
+    *) args+=("$1") ;;
+  esac
+  shift
+done
+[[ ${#args[@]} -eq 2 && -n $out ]] || die "$synopsis"
+repo=${args[0]} pr=${args[1]}
+[[ $repo =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "the repo must look like owner/name"
+[[ $pr =~ ^[1-9][0-9]{0,8}$ ]] || die "the PR must be a number"
+for tool in gh docker jq perl; do command -v "$tool" >/dev/null || die "$tool is not installed"; done
+claude=${VERIFY_CLAUDE:-$(command -v claude || true)}
+[[ -n $claude && -x $claude ]] || die "there is no claude to run"
+[[ $claude == /* ]] || claude=$PWD/$claude
+
+# The GitHub token is kept from the environment and given only to the two steps that read GitHub. The
+# model's token, when the environment has one, is only compared with what the model wrote.
+github_token=${GH_TOKEN:-${GITHUB_TOKEN:-}}
+model_token=${VERIFY_TOKEN_CHECK:-${CLAUDE_CODE_OAUTH_TOKEN:-${ANTHROPIC_API_KEY:-}}}
+unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN VERIFY_TOKEN_CHECK REVIEW_TOKEN_CHECK REVIEW_THREAD_TOKEN
+
+start=$SECONDS
+mkdir -p -- "$out" || die "can't make the folder $out"
+out=$(cd -- "$out" && pwd -P)
+dest=$out/$pr
+# mkdir without -p, so of two runs for one PR only one gets the folder.
+mkdir -- "$dest" 2>/dev/null || die "$dest is there already, or can't be made"
+
+tmp='' new='' finished=0
+# end_step: ends the step under way and all that runs under it. A step's script may have no trap of its
+# own, and the CLI and each run of a probe are in process groups of their own. So the groups are listed
+# while their parents are still there. Each gets TERM, and KILL when it is still there 30 seconds later.
+end_step() {
+  local roots groups group i=0 left
+  roots=$(jobs -p)
+  [[ -n $roots ]] || return 0
+  groups=$(ps -A -o pid= -o ppid= -o pgid= | awk -v roots="$(echo $roots)" '
+    { parent[$1] = $2; group[$1] = $3 }
+    END { n = split(roots, r, " "); for (i = 1; i <= n; i++) under[r[i]] = 1
+          do { more = 0; for (p in parent) if (!(p in under) && (parent[p] in under)) { under[p] = 1; more = 1 } } while (more)
+          for (p in under) if (p in group) print group[p] }' | sort -u)
+  groups="$roots $groups"
+  for group in $groups; do kill -TERM -- "-$group" 2>/dev/null || true; done
+  while (( i++ < 150 )); do
+    left=0
+    for group in $groups; do ! kill -0 -- "-$group" 2>/dev/null || left=1; done
+    (( left )) || return 0
+    sleep 0.2
+  done
+  for group in $groups; do kill -KILL -- "-$group" 2>/dev/null || true; done
+}
+# leave: runs on every way out. Without a head there is nothing in the folder worth keeping.
+leave() {
+  local rc=$?
+  trap '' INT TERM HUP
+  trap - ERR
+  set +e
+  (( rc || finished )) || rc=2
+  [[ -z $tmp ]] || rm -rf -- "$tmp"
+  if [[ -z $new ]]; then rm -rf -- "$dest"
+  elif (( ! finished )); then echo "verify-trial: there is no report. Delete $dest to run PR $pr again." >&2; fi
+  exit "$rc"
+}
+stop() { trap '' INT TERM HUP; end_step; exit "$1"; }
+trap leave EXIT
+trap 'stop 130' INT
+trap 'stop 143' TERM
+trap 'stop 129' HUP
+
+# Everything that is only there while the run lasts, also what the steps put in TMPDIR. verify-read takes
+# a folder of plain characters only, and the CLI compares paths as they are on the disk.
+base=${TMPDIR:-/tmp}
+base=${base%/}
+[[ $base =~ ^/[A-Za-z0-9._/-]+$ ]] || base=/tmp
+tmp=$(mktemp -d "$base/verify-trial.XXXXXX")
+tmp=$(cd "$tmp" && pwd -P)
+mkdir "$tmp/t" "$dest/logs"
+export TMPDIR=$tmp/t
+
+# The CLI that the scripts run is this wrapper, which keeps a copy of each session. The CLI and tee stay
+# in the wrapper's process group, so a call that is stopped at its limit takes both with it.
+{
+  echo '#!/usr/bin/env bash'
+  printf 'logs=%q step_file=%q cli=%q\n' "$dest/logs" "$tmp/step" "$claude"
+  cat <<'WRAPPER'
+read -r step <"$step_file"
+n=1
+for f in "$logs"/*.jsonl; do [[ ! -e $f ]] || n=$((n + 1)); done
+"$cli" "$@" | tee "$logs/$n-$step.jsonl"
+exit "${PIPESTATUS[0]}"
+WRAPPER
+} >"$tmp/claude"
+chmod 700 "$tmp/claude"
+export VERIFY_DIR=$tmp/verify VERIFY_CLAUDE=$tmp/claude
+
+# github and with_model_token run a command with a token that no other step gets. A token on a command
+# line could be read by anyone on the machine, so it goes through the environment.
+github() { [[ -z $github_token ]] || export GH_TOKEN=$github_token; exec "$@"; }
+with_model_token() { [[ -z $model_token ]] || export VERIFY_TOKEN_CHECK=$model_token; exec "$@"; }
+
+# step <name> <file for stdout> <command...>: runs the command in a process group of its own, so that a
+# signal reaches this script alone and end_step can end the rest. Gives the command's status. What the
+# verifier's scripts say on stderr is shown, and they put nothing of a model or a PR into it.
+step() {
+  local name=$1 to=$2 rc=0 since=$SECONDS
+  shift 2
+  echo "$name" >"$tmp/step"
+  set -m
+  "$@" >"$to" 2>"$dest/logs/$name.err" </dev/null &
+  set +m
+  wait $! 2>/dev/null || rc=$?
+  grep -E '^(verify-[a-z]+|text-check): ' "$dest/logs/$name.err" >&2 || true
+  if (( rc == 0 )); then echo "PR $pr: $name, $((SECONDS - since)) s"
+  else echo "PR $pr: $name failed after $((SECONDS - since)) s"; fi
+  return "$rc"
+}
+
+step head "$tmp/head.json" github gh api "repos/$repo/pulls/$pr" || die "can't read PR #$pr: $(head -n 1 "$dest/logs/head.err")"
+head=$(jq -r '.head.sha | select(type == "string" and test("^[0-9a-f]{40}$"))' "$tmp/head.json")
+[[ -n $head ]] || die "GitHub names no head commit for PR #$pr"
+new=$head
+
+# verify: the steps of the plan, run and judge jobs. It returns at the first that ends the run, with cause
+# set to what the report job would name. judge is the judge's file, or "" when it left none.
+cause='' judge=''
+verify() {
+  local claims=failure probes=skipped status image
+  # A caller of verify-read stops when prepare fails. verify-read says why.
+  step prepare /dev/null github "$verifier/verify-read" prepare "$repo" "$pr" "$new" || { cause=plan; return 0; }
+  cp "$VERIFY_DIR/claims-input.md" "$dest/claims-input.md"
+  if step claims /dev/null "$verifier/verify-read" claims; then
+    claims=success probes=failure
+    ! step probes /dev/null "$verifier/verify-read" probes || probes=success
+  fi
+  step plan /dev/null with_model_token "$verifier/verify-read" plan "$claims" "$probes" || { cause=plan; return 0; }
+  cp "$VERIFY_DIR/out/plan.json" "$dest/plan.json"
+  status=$(jq -r .status "$dest/plan.json")
+  case $status in
+    ok) ;;
+    refused) cause=text; return 0 ;;
+    no-claims) cause=none; return 0 ;;
+    *) cause=plan; return 0 ;;
+  esac
+  step image "$tmp/image" "$verifier/verify-run" image || { cause=run; return 0; }
+  image=$(cat "$tmp/image")
+  step run /dev/null "$verifier/verify-run" probes "$VERIFY_DIR/out" "$tmp/run" "$image" || { cause=run; return 0; }
+  [[ -f $tmp/run/record.json ]] || { cause=run; return 0; }
+  if step judge /dev/null with_model_token "$verifier/verify-judge" "$dest/plan.json" "$tmp/run/record.json" "$tmp/judge" &&
+    [[ -f $tmp/judge/judge.json ]]; then
+    judge=$tmp/judge/judge.json
+  fi
+}
+
+# clean <file>: text-check on it, with the two tokens to look for. 0 clean, 3 found, with the path of the
+# string on stdout. Not for $( ): bash 3.2 runs the ERR trap in there, also before ||.
+clean() {
+  local rc=0
+  (
+    [[ -z $github_token ]] || export GH_TOKEN=$github_token
+    [[ -z $model_token ]] || export REVIEW_TOKEN_CHECK=$model_token
+    exec "$gate/text-check" "$1"
+  ) 2>>"$dest/logs/text-check.err" || rc=$?
+  return "$rc"
+}
+# check: what the report job does before it words a report. An output of the record that holds what looks
+# like a credential is replaced. One in the plan or in the judge's answers ends the report.
+check() {
+  local rc path tries=0
+  if [[ -f $tmp/run/record.json ]]; then
+    cp "$tmp/run/record.json" "$tmp/record.json"
+    while :; do
+      rc=0
+      clean "$tmp/record.json" >"$tmp/found" || rc=$?
+      (( rc != 0 )) || break
+      # A record has 32 outputs at most, so more finds than that are an error.
+      if (( rc == 3 && ++tries <= 32 )) &&
+        path=$(cat "$tmp/found") && jq -e -n --argjson path "$path" '$path | length == 3 and .[0] == "runs" and .[2] == "output"' >/dev/null; then
+        jq -c --argjson path "$path" --arg text "$withheld" 'setpath($path; $text)' "$tmp/record.json" >"$tmp/record.next"
+        mv "$tmp/record.next" "$tmp/record.json"
+      else
+        if (( rc == 3 )); then cause=text; else cause=run; fi
+        return 0
+      fi
+    done
+    cp "$tmp/record.json" "$dest/record.json"
+  fi
+  if [[ -n $judge ]]; then
+    cp "$judge" "$dest/judge.json"
+    rc=0
+    clean "$dest/judge.json" >/dev/null || rc=$?
+    case $rc in
+      0) judge=$dest/judge.json ;;
+      3) cause=text ;;
+      *) judge='' ;;
+    esac
+  fi
+  if [[ -f $dest/plan.json ]]; then
+    rc=0
+    clean "$dest/plan.json" >/dev/null || rc=$?
+    case $rc in
+      0) ;;
+      3) cause=text ;;
+      *) cause=plan ;;
+    esac
+  fi
+}
+
+# report: results.json and report.md, or the report that says why there are none.
+report() {
+  local files=("$dest/plan.json" "$dest/record.json")
+  if [[ -z $cause ]]; then
+    # A judge without a file gave no answers. verify-rules takes - for "not asked yet", which would leave
+    # a claim "confirmed" that nobody judged, so it gets a failed judge's file.
+    if [[ -z $judge ]]; then
+      judge=$tmp/no-judge.json
+      echo '{"v": 1, "status": "failed", "answers": []}' >"$judge"
+    fi
+    if "$verifier/verify-rules" results "${files[@]}" "$judge" >"$tmp/results.json" 2>>"$dest/logs/rules.err" &&
+      "$verifier/verify-rules" report "$tmp/results.json" "${files[@]}" >"$tmp/report.md" 2>>"$dest/logs/rules.err"; then
+      mv "$tmp/results.json" "$dest/results.json"
+    else
+      cause=run
+    fi
+  fi
+  [[ -z $cause ]] || "$verifier/verify-rules" report --cause "$cause" "$pr" "$new" >"$tmp/report.md" || die "can't word the report"
+  mv "$tmp/report.md" "$dest/report.md"
+}
+
+# write_usage: usage.json. A session that was stopped at its limit has no result, so no cost.
+write_usage() {
+  local f tenths
+  : >"$tmp/costs"
+  for f in "$dest"/logs/*.jsonl; do
+    [[ -e $f ]] || continue
+    # The last line of a stopped session can be cut off.
+    jq -n --rawfile log "$f" '[$log | split("\n")[] | fromjson? | objects | select(.type == "result") | .total_cost_usd | numbers] | last' >>"$tmp/costs"
+  done
+  tenths=$(((SECONDS - start + 3) / 6))
+  jq -r -s --arg minutes "$((tenths / 10)).$((tenths % 10))" \
+    '"{\"minutes\": \($minutes), \"cost\": \((map(numbers) | add // 0) * 1000000 | round / 1000000), \"unknown\": \(map(select(. == null)) | length)}"' \
+    "$tmp/costs" >"$dest/usage.json"
+}
+
+verify
+check
+report
+write_usage
+finished=1
+
+# The first three lines of a report are the script's own words.
+echo
+head -n 3 "$dest/report.md"
+echo
+echo "The files are in $dest"
