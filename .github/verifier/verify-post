@@ -14,7 +14,8 @@
 # comment through verify-rules only, and nothing of it is printed.
 #
 # The check is written first and never changed: later runs, the sign-off and the next report read it. So a
-# commit with a finished report gets no other. The same job run again adds the comment that is missing.
+# commit with a finished report gets no other. The same job run again adds the comment that is missing,
+# also for a PR that was not verified, unless the run had no plan to know it by.
 # Then the comment is posted, and the app's older reports on the PR are folded away. A report on a commit
 # that is not the PR's head, whether the PR is open or not, is posted folded and folds no other.
 # The check's title, which the PR's list of checks shows, also counts the failures of earlier reports.
@@ -172,6 +173,10 @@ fi
 verdict
 results_sha=''
 [[ -n $cause ]] || results_sha=$(sha "$tmp/results.json")
+# Not verified again, with the plan of a check that says so already: that check is this run's.
+if [[ -n $cause && -z $finished && -n $plan_sha ]]; then
+  finished=$(jq -c --arg plan "$plan_sha" 'map(select(.plan == $plan)) | .[0] // empty' "$tmp/reports.json")
+fi
 
 # --- The failures that earlier reports named. They must not be lost.
 # own is the id of this report's comment, when the PR has it already.
@@ -183,6 +188,7 @@ if [[ -n $finished ]]; then
     die "the finished report on ${new:0:7} has other results than this run, so nothing is posted and its check stands"
   comments
   line="<!-- agent-verify $new $plan_sha -->"
+  [[ -z $cause ]] || line="<!-- agent-verify $new -->"
   own=$(jq -r --argjson app "$APP_ID" --arg line "$line" \
     '[.[] | select(.performed_via_github_app.id == $app and (.body // "" | split("\n")[0] // "" | rtrimstr("\r")) == $line) | .id] | max // empty' "$tmp/comments.json")
   [[ -z $own ]] || say "PR #$pr has the report on ${new:0:7} already, so no second one is posted"

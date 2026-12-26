@@ -482,6 +482,24 @@ ptest_failures() {
     "$(printf '<!-- agent-verify %s -->\n<details>\n<summary>Earlier report, for commit `%s`</summary>' "$(id 1)" "$(id 1 | cut -c1-7)")" "$(body 0 | head -n 3)"
   neutral "a run after a failed one"
 
+  # The report job runs again and the PR is still not verified. The first try couldn't post the comment.
+  newcase failed-again; report 1; head_is 2; files 2; run_job=failure judge_job=skipped
+  post 2 STUB_FAIL_CALL="POST repos/o/r/issues/7/comments"; post 2
+  ran "a failed run's report job again"
+  is "a failed run's report job again: the comment and no new check" "2 2" "$(comments) $(checks)"
+  has "a failed run's report job again: the comment says why" "$(body)" "was not verified.** $run_words"
+  has "a failed run's report job again: it names the earlier failures" "$(body)" "Earlier reports on this PR: 1 contradicted, 1 worth a look."
+  : > "$c/log"; post 2
+  ran "a failed run's report job a third time"
+  is "a failed run's report job a third time: no comment and no check" "0 2 2" "$(writes) $(comments) $(checks)"
+  run_job=success judge_job=success; post 2
+  is "the same plan, run well: a report and a check of its own" '3 3 "done"' "$(comments) $(checks) $(of 2 .status)"
+  newcase failed-twice; files 1; run_job=failure judge_job=skipped; post 1; replan '.claims[0].expect = "Other."'; post 1
+  is "a second failed run with another plan: a comment and a check of its own" "0 2 2" "$rc $(comments) $(checks)"
+  run_job=success judge_job=success plan_job=failure psha='' jshas=''
+  newcase no-plan-twice; files 1; send 1; send 1; plan_job=success
+  is "a second run with no plan: a comment and a check of its own" "0 2 2" "$rc $(comments) $(checks)"
+
   newcase shared; report 1
   jq -c 'map(.output.text = (.output.text | sub("\"pr\":7,"; "\"pr\":8,")))' "$c/checks.json" > "$c/edited"; mv "$c/edited" "$c/checks.json"
   echo '[]' > "$c/comments.json"; post 1
