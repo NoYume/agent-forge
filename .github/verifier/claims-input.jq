@@ -18,6 +18,7 @@
 #
 # It runs on jq 1.7, which has no trim, ltrim and rtrim.
 include "common";
+include "visible" {search: "./"};
 
 def swap($from; $to): split($from) | join($to);
 def flip: explode | reverse | implode;
@@ -25,8 +26,6 @@ def trim_start: sub("\\A\\s+"; "");
 # Flipped, because sub("\\s+$"; "") takes many seconds on a long run of spaces.
 def trim_end: flip | trim_start | flip;
 def quoted: split("\n") | map(tidy | trim_end | if . == "" then ">" else "> " + . end) | join("\n");
-# Without Unicode's tag characters, which spell text that no screen shows.
-def visible: explode | map(select(. < 917504 or . > 917631)) | implode;
 def entities: swap("&lt;"; "<") | swap("&gt;"; ">") | swap("&quot;"; "\"") | swap("&#39;"; "'") | swap("&nbsp;"; " ") | swap("&amp;"; "&");
 
 # Each tag with the text after it: {tag, attributes, text, proof}. The end of an element is a tag such as
@@ -88,8 +87,7 @@ def shown:
 
 (.title // "" | visible | tidy | quoted) as $title
 | .body_html // "" | shown | entities | visible | trim_start | trim_end
-# Zero-width characters alone say nothing.
-| select(test("[^\\s\u200b\u200c\u200d\u2060\ufeff]"))
+| select(. != "")
 | length as $length
 | "", "## The title", "", $title, "", "## The description", "", (.[:$max] | quoted),
   (if $length > $max then "[cut: \($length - $max) more characters]" else empty end)

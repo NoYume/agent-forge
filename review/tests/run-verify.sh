@@ -754,6 +754,9 @@ vtest_description() {
   vdescribed "footnotes" '> At most 10^(1) and x^(2).|> ## Footnotes|> - Shown note. ↩|'
   vdescribed "other hidden markup" '> One. ```  ```|> ab  Two.|'
   vdescribed "tag characters" '> One.|'
+  # Text can also be spelled in characters that are drawn as nothing, a letter or a bit in each.
+  vdescribed "$(jq -nac '"<p>One" + ([range(917760; 917798)] | implode) + " two.</p>"')" '> One two.|'
+  vdescribed "$(jq -nac '"<p>One" + ([range(40) | if . % 3 == 0 then 8203 else 8204 end] | implode) + " two.</p>"')" '> One two.|'
   vdescribed "code" '> One `a < b` and `c`d`.|> `two` two.|> ```|> <!-- two -->|>|>   [//]: # (three)|> &amp; &lt;b&gt;|> ```|> ```|> four <!-- five -->|> ```|> Six.|'
   vdescribed "entities" "> <b> &lt; \"a\" 'b' © c$(printf '\302\240')d & e|"
   vdescribed "a title with >" '> One two.|'
@@ -766,6 +769,7 @@ vtest_description() {
   vdescribed "$(jq -nc '"<p>" + "x" * 10003 + "</p>"')" "> $(printf 'x%.0s' $(seq 10000))|[cut: 3 more characters]|"
   vdescribed "$(jq -nc '"<p><a title=\"" + "HID " * 3000 + "\">" + "&lt;" * 9999 + "</a></p>"')" "> $(printf '<%.0s' $(seq 9999))|"
   is "read: a line of the title can't pass for a heading" '> One ## The description' "$(jq -n '{title: "One\n## The description", body_html: "Two."}' | vinput | sed -n 4p)"
+  is "read: nor does a line of it hold unseen characters" '> One two' "$(jq -n '{title: ("One" + ([917760, 8203, 917569, 173] | implode) + " two"), body_html: "Two."}' | vinput | sed -n 4p)"
   is "read: body is not read where body_html is missing" "" "$(jq -n '{title: "One", body: "Two."}' | vinput)"
   vcase; vpr '.body_html = "<p>WORDS</p><a title=\"WORDS"'; vprep
   is "read: a tag without an end stops prepare" "2 no" "$rc $([[ -e $V/ready ]] && echo yes || echo no)"
@@ -1799,6 +1803,7 @@ report_exit "report --cause with no commit" 1 --cause run 86
 report_exit "report --earlier with one number" 1 "$tmp/results.json" "$tmp/plan.json" "$tmp/record.json" --earlier 1
 cp "$rules" "$(dirname "$rules")/verify.jq" "$tmp/alone/"
 blamed "no common.jq" "/agent-gate/common.jq" "$tmp/alone/verify-rules" report --cause run 86 "$report_new"
+blamed "no visible.jq" "/alone/visible.jq" "$tmp/alone/verify-rules" report --cause run 86 "$report_new"
 
 # === verify-run, with the stand-in for docker in verify-cases/bin. It starts no container and runs no
 #     probe: a probe here is a list of words for the stand-in. run-verify-container.sh has the real ones.
@@ -1897,6 +1902,7 @@ new no-claims; edit "runs/no-claims/in/plan.json" '.status = "no-claims"'; go
 new output "$(probe 1 edge 'bytes 19996')" "$(probe 2 edge 'bytes 19997')" "$(probe 3 edge 'bytes 19994' 'out €')" "$(probe 4 edge 'out ü€')" \
   "$(probe 5 edge 'out agent-verify: the container is up')"; go
 new longest "$(probe 1 edge 'status 40' | jq -c '.probe += "\n" + "#" * (7999 - (.probe | length))')"; go
+new as-written "$(probe 1 new ./tool)" "$(probe 2 edge ./tool | jq -c '.probe += "\n"')"; go
 
 # --- Runs that end badly.
 new hangs "$(probe 1 edge 'out before' hang)" "$(probe 2 edge 'status 40')"; go VERIFY_RUN_SECONDS=5
@@ -1927,6 +1933,18 @@ sub import { my $to = caller; *{"${to}::clock_gettime"} = \&clock_gettime; *{"${
 PM
 new clock-back "$(probe 1 edge 'nap 0.4' 'status 40')"; go PERL5LIB="$tmp/clock" FAKE_CLOCK=back FAKE_CALLS="$c/clock"
 new clock-ahead "$(probe 1 edge 'nap 3' 'status 40')"; go PERL5LIB="$tmp/clock" FAKE_CLOCK=ahead FAKE_CALLS="$c/clock" VERIFY_ALL_SECONDS=99999999999
+
+# --- Containers that a verify-run left when it was killed. One that a run can still be using stays, and so does
+#     everything in a line that isn't what Docker prints.
+leftovers=$'aaaaaaaaaaaa 172800\nbbbbbbbbbbbb 60\ncccccccccccc 900\ndddddddddddd 1100\neeeeeeeeeeee yesterday
+--volumes 2001-01-01 00:00:00 +0000 UTC\nffffffffffff 2001-13-45 00:00:00 +0000 UTC\nffffffffffff 2001-01-01 00:00:00\n\nSECRET'
+new leftovers "$(probe 1 edge 'status 40')"; echo "$leftovers" > "$c/old"; go
+new leftovers-longer "$(probe 1 edge 'status 40')"; echo "$leftovers" > "$c/old"; go VERIFY_ALL_SECONDS=1000 TZ=Asia/Kolkata
+new leftovers-young "$(probe 1 edge 'status 40')"; echo "bbbbbbbbbbbb 60" > "$c/old"; go VERIFY_ALL_SECONDS=20
+new leftovers-fail "$(probe 1 edge 'status 40')"; echo "$leftovers" > "$c/old"; go STUB_OLD=fail
+new leftovers-hang "$(probe 1 edge 'status 40')"; echo "$leftovers" > "$c/old"; go STUB_OLD=hang VERIFY_RUN_SECONDS=2
+new leftovers-stay "$(probe 1 edge 'status 40')"; echo "$leftovers" > "$c/old"; go STUB_RM=fail
+new leftovers-rm-hangs "$(probe 1 edge 'status 40')"; echo "$leftovers" > "$c/old"; go STUB_RM=hang VERIFY_RUN_SECONDS=2
 
 # --- Docker doesn't answer, or the image is missing.
 new docker-down "$(probe 1 edge 'status 40')"; mkdir "$c/out"; echo stale > "$c/out/record.json"; go STUB_INFO=fail
@@ -1968,6 +1986,10 @@ rec "a character that the cut splits is replaced" "$(of 3 '[.output[-5:], .cut]'
 rec "a character that isn't cut stays" "$(of 4 .output)" '["ü€\n"]'
 rec "only the first line is the container's" "$(of 5 .output)" '["agent-verify: the container is up\n"]'
 at longest; rec "a probe of 8,000 bytes" '[.runs[].status]' '[40,40,40,40]'
+at as-written
+for i in 1 2; do
+  is "probe $i is mounted as the plan has it" same "$(jq -j --argjson i "$i" '.claims[] | select(.id == $i) | .probe' "$c/in/plan.json" | cmp - "$c/probe-$i" 2>&1 && echo same)"
+done
 
 at hangs
 rec "a run that hangs is ended" "$(of 1 '[.timed_out, .status, .output, (.ms >= 5000)]')" '[[true,137,"before\n",true]]'
@@ -2010,6 +2032,20 @@ at clock-back; rec "a clock that steps back" '[.runs[] | [.status, .ms]] | uniqu
 at clock-ahead; rec "a clock that leaps ahead" '[.runs[] | [.timed_out, .ms]] | unique' '[[true,999999999]]'
 is "the rules take that record" '"unchecked"' "$("$rules" results "$c/in/plan.json" "$c/out/record.json" - 2>&1 | jq -c '.claims[0].result' 2>&1 || true)"
 
+# removed <case> <want>: what `rm` was called with, and the statuses of the runs after it.
+removed() {
+  at "$1"
+  is "$1: what is removed" "$2" "$(sed -n 's/^rm //p' "$c/calls" | tr '\n' '|')"
+  rec "$1: the runs go on" '[.runs[].status]' '[40,40,40,40]'
+  is "$1: nothing of Docker's list is printed" "" "$(cat "$c/stdout" "$c/err")"
+}
+removed leftovers '--force aaaaaaaaaaaa dddddddddddd|'
+removed leftovers-longer '--force aaaaaaaaaaaa|'
+removed leftovers-young ''
+removed leftovers-fail ''
+removed leftovers-hang ''
+removed leftovers-stay '--force aaaaaaaaaaaa dddddddddddd|'
+removed leftovers-rm-hangs '--force aaaaaaaaaaaa dddddddddddd|'
 none docker-down "Docker doesn't answer"
 none docker-hangs "Docker doesn't answer"
 none docker-leaves "Docker stopped answering"
@@ -2073,7 +2109,7 @@ new "stopped at ps" "$(probe 1 edge 'status 40')"
 mkfifo "$c/held"; cat "$c/held" > "$c/err" & reader=$!
 env PATH="$stub:$PATH" STUB_DIR="$c" STUB_PS=hang VERIFY_RUN_SECONDS=3 "$runner" probes "$c/in" "$c/out" "$image" > "$c/stdout" 2>"$c/held" 3>&- &
 pid=$! i=0
-until (( $(calls ps) )) || (( ++i > 150 )); do sleep 0.1; done
+until (( $(calls 'ps --all --quiet') )) || (( ++i > 150 )); do sleep 0.1; done
 kill -s TERM "$pid" 2>/dev/null || true
 rc=0; wait "$pid" 2>/dev/null || rc=$?
 ended "stopped at ps"
@@ -2255,6 +2291,25 @@ is "and ends at its time limit" "" "$( (( SECONDS < 20 )) || echo "$SECONDS")"
 builds "an image that Docker doesn't have after the build" "2 1 " STUB_IMAGE=missing
 builds "a Docker that hangs after the build" "2 1 " STUB_IMAGE=hang VERIFY_RUN_SECONDS=1
 
+# Another checkout, whose probe-entry is another one, builds its image right after this build and before
+# Docker is asked for the id. `probes` and the trial go by that id alone.
+other=$c/other
+mkdir -p "$other/bin"
+cp -R "$(dirname "$runner")" "$other/verifier"; cp -R "$here/../../.github/agent-gate" "$other/agent-gate"
+echo '# another one' >> "$other/verifier/probe-entry"; echo 8 > "$other/verifier/stub-id"
+cat > "$other/bin/docker" <<'SH'
+#!/usr/bin/env bash
+"$REAL_STUB/docker" "$@" || exit
+[[ $1 != build ]] || PATH=$REAL_STUB:$PATH "$OTHER" image > "$STUB_DIR/other-id" 2>/dev/null
+SH
+chmod +x "$other/bin/docker"
+rm "$c/tags"
+rc=0; env PATH="$other/bin:$PATH" REAL_STUB="$stub" OTHER="$other/verifier/verify-run" STUB_DIR="$c" "$runner" image > "$c/stdout" 2>"$c/err" || rc=$?
+is "another checkout's build doesn't swap the image" "0 $image sha256:$(printf '%064d' 8)" "$rc $(cat "$c/stdout") $(cat "$c/other-id")"
+build STUB_BUILD=
+is "the same files keep their tag" "3 2" "$(wc -l < "$c/tags" | tr -d ' ') $(cut -d' ' -f1 "$c/tags" | sort -u | wc -l | tr -d ' ')"
+is "the tag's two files are all that the image is made of" "probe-entry" "$(sed -nE 's/^(COPY|ADD) ([^ ]+) .*/\2/p' "$(dirname "$runner")/Dockerfile")"
+
 # === The trial: review/verify-trial, which runs the scripts above on a merged PR and posts nothing. The PR
 #     is the one of the verify-read tests, and docker and the two claude stubs are the ones used above. In
 #     front of gh, docker and the CLI stands a few lines of their own, made here.
@@ -2329,10 +2384,10 @@ good="**Verifier: 1 of 2 claims held for every input tried, 1 not checked. Edge 
 
 # tcopy: a copy of the script and of what it runs, in $c/tree.
 tcopy() { mkdir -p "$c/tree/review" "$c/tree/.github"; cp "$trial" "$c/tree/review/verify-trial"; cp -R "$vdir" "$vgate" "$c/tree/.github/"; }
-# tspy <script>: the copy's script notes its first word and its tokens, then runs.
+# tspy <script>: the copy's script notes its first word, its GitHub tokens and its environment, then runs.
 tspy() {
   mv "$c/tree/.github/verifier/$1" "$c/tree/.github/verifier/$1.real"
-  printf '#!/usr/bin/env bash\necho "%s $1 ${GH_TOKEN-unset} ${GITHUB_TOKEN-unset}" >> "$HOME/steps"\nexec "$0.real" "$@"\n' "$1" > "$c/tree/.github/verifier/$1"
+  printf '#!/usr/bin/env bash\necho "%s $1 ${GH_TOKEN-unset} ${GITHUB_TOKEN-unset}" >> "$HOME/steps"\nenv >> "$HOME/env.%s"\nexec "$0.real" "$@"\n' "$1" "$1" > "$c/tree/.github/verifier/$1"
   chmod +x "$c/tree/.github/verifier/$1"
 }
 # --- A run that stops: each cause, with what is left in the folder.
@@ -2377,6 +2432,7 @@ ttest_whole() {
   is "trial: its files" "$all" "$(tfiles)"
   is "trial: its report" "$good" "$(thead)"
   is "trial: the report is about the PR's head" "<!-- agent-verify $vnew $(sha "$c/out/7/plan.json") -->" "$(head -n 1 "$c/out/7/report.md")"
+  is "trial: the report shows each probe as the model wrote it" "3 0" "$(grep -c '^status 40$' "$c/out/7/report.md") $(grep -c '^exit 1$' "$c/out/7/report.md")"
   is "trial: usage adds up the three calls" "[0.7,0]" "$(tusage)"
   is "trial: the minutes have one decimal" 1 "$(grep -cE '"minutes": [0-9]+\.[0-9],' "$c/out/7/usage.json")"
   is "trial: a session's file for each call, in order" "1-claims.jsonl 2-probes.jsonl 3-judge.jsonl " "$(cd "$c/out/7/logs" && ls ./*.jsonl | sed 's|^\./||' | tr '\n' ' ')"
@@ -2440,6 +2496,14 @@ ttest_tokens() {
   trial=$c/tree/review/verify-trial trun GH_TOKEN= GITHUB_TOKEN=read-only-token
   is "trial: only prepare gets the token" "verify-read prepare read-only-token unset|verify-read claims unset unset|verify-read probes unset unset|verify-read plan unset unset|verify-run image unset unset|verify-run probes unset unset|verify-judge unset unset|" \
     "$(sed -E 's|^(verify-judge) [^ ]+|\1|' "$c/steps" | tr '\n' '|')"
+
+  # The model's token goes to the steps that call a model, and not to the two that work with Docker.
+  tcase; tcopy; tspy verify-run
+  trial=$c/tree/review/verify-trial trun CLAUDE_CODE_OAUTH_TOKEN=made-up-model-token
+  is "trial: a run with a model token" "0 $good" "$rc $(thead)"
+  is "trial: the three model calls get the model's token" 3 "$(grep -cx 'CLAUDE_CODE_OAUTH_TOKEN=made-up-model-token' "$c/env.claude" || true)"
+  is "trial: verify-run and Docker don't" "verify-run image|verify-run probes| 0" \
+    "$(sed -E 's/ unset unset$//' "$c/steps" | tr '\n' '|') $(cat "$c/env.verify-run" "$c/env.docker" | grep -c made-up-model-token || true)"
 
   # The caller's settings for the CLI and other programs' tokens reach nothing that the script starts.
   tcase; trun CLAUDE_CODE_EFFORT_LEVEL=high MAX_THINKING_TOKENS=1 CLAUDE_CODE_MAX_OUTPUT_TOKENS=1 ANTHROPIC_BASE_URL=http://elsewhere \
@@ -2564,6 +2628,38 @@ ttest_stopped() {
   is "trial: stopped at the containers: none is left" "" "$(ls "$c/up")"
 }
 
+ttest_stopped_more() {
+  tcase; tprobes hang; tstopped "with QUIT at the containers" QUIT 131 '[[ $(ls "$c/up" | wc -l) -eq 4 ]]'
+  is "trial: stopped with QUIT at the containers: none is left" "" "$(ls "$c/up")"
+  tcase; tstopped "with PIPE at a model call" PIPE 141 'grep -qx probes "$c/claude.calls"' STUB_CLAUDE=ok,hang
+}
+
+ttest_unread() {
+  # Nobody reads the output to its end, as with `| head`. The script finds out when it prints a line, so no
+  # step is under way and there is nothing to end. bash 3.2 puts the line that it couldn't write in front of
+  # what the next command prints. When that is the list of process ids to end, the numbers in the line name
+  # other programs. The script throws the line away, and end_step takes no such line either, so the second
+  # round goes without the first of the two. This copy's kill only writes down what it is called with.
+  local round name
+  for round in both one; do
+    name="output that nobody reads, $round of the guards"
+    tcase; tcopy
+    awk '{ print } /^set -Eeuo pipefail$/ { print "kill() { echo \"$*\" >> \"$HOME/kills\"; return 1; }" }' "$trial" > "$c/whole"
+    if [[ $round == both ]]; then cat "$c/whole"; else grep -vx '  echo >/dev/null' "$c/whole"; fi > "$c/tree/review/verify-trial"
+    is "trial: $name: the copy is as it should be" "$([[ $round == both ]] && echo 0 || echo 1)" \
+      "$(($(wc -l < "$c/whole") - $(wc -l < "$c/tree/review/verify-trial")))"
+    tstubs
+    mkfifo "$c/read"; head -n 2 "$c/read" > "$c/stdout" &
+    rc=0
+    env PATH="$tbin:$PATH" HOME="$c" TMPDIR="$c/tmp" VERIFY_CLAUDE= GH_TOKEN=t "$c/tree/review/verify-trial" o/r 7 --out "$c/out" > "$c/read" 2>"$c/err" || rc=$?
+    is "trial: $name: its exit status" 141 "$rc"
+    is "trial: $name: it was stopped halfway" "head prepare no" \
+      "$(sed -nE 's/^PR 7: ([a-z]+), .*/\1/p' "$c/stdout" | tr '\n' ' ')$([[ -e $c/out/7/report.md ]] && echo yes || echo no)"
+    is "trial: $name: no process gets a signal" "" "$(cat "$c/kills" 2>/dev/null)"
+    tleft "$name"
+  done
+}
+
 ttest_hanging() {
   # Docker stops answering. verify-run waits for each answer as long as for a run, then names what may be
   # left. The trial waits longer than that and shows the line.
@@ -2619,7 +2715,8 @@ tearly() {
 ttest_early() {
   local row sig to cmd want at
   for row in 'INT script mkdir 130' 'INT group mkdir 130' 'TERM script mkdir 143' 'HUP group mkdir 129' \
-    'INT script mktemp 130' 'INT group mktemp 130' 'TERM group mktemp 143'; do
+    'INT script mktemp 130' 'INT group mktemp 130' 'TERM group mktemp 143' 'QUIT group mkdir 131' 'QUIT group mktemp 131' \
+    'PIPE group mkdir 141' 'PIPE script mktemp 141'; do
     read -r sig to cmd want <<<"$row"
     at='*/out/7'; [[ $cmd == mkdir ]] || at='*/verify-trial.XXXXXX'
     tcase; tearly "$sig" "$to" "$cmd" "$at"
@@ -2634,7 +2731,7 @@ ttest_early() {
   done
 }
 
-ttests="ttest_whole ttest_restart ttest_linger ttest_tokens ttest_stops ttest_texts ttest_runs ttest_broken ttest_judge ttest_refused ttest_twice ttest_stopped ttest_hanging ttest_deaf ttest_one_term ttest_early"
+ttests="ttest_whole ttest_restart ttest_linger ttest_tokens ttest_stops ttest_texts ttest_runs ttest_broken ttest_judge ttest_refused ttest_twice ttest_stopped ttest_stopped_more ttest_unread ttest_hanging ttest_deaf ttest_one_term ttest_early"
 for ttest in $ttests; do
   # In a process group of its own, because INT stays ignored in any other background job.
   set -m

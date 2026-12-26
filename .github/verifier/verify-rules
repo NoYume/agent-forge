@@ -19,8 +19,8 @@
 # missing or has another shape, a record that was made from another plan, or results that aren't those
 # of the plan and the record. The message names the file and quotes nothing from it. A number, a cause
 # or a commit that isn't as above is exit 2 too, and so are a missing jq and a verify.jq that is
-# missing or doesn't compile. The rules are verify.jq, which does no I/O and uses common.jq from
-# ../agent-gate.
+# missing or doesn't compile. The rules are verify.jq, which does no I/O and uses visible.jq beside it
+# and common.jq from ../agent-gate.
 set -euo pipefail
 dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 common=${dir%/*}/agent-gate
@@ -57,7 +57,7 @@ rules() {
 holds() {
   local rc=0
   rules "$1" >/dev/null 2>&1 || rc=$?
-  (( rc != 3 )) || { echo "verify-rules: $dir/verify.jq doesn't compile; it needs $common/common.jq" >&2; exit 2; }
+  (( rc != 3 )) || { echo "verify-rules: $dir/verify.jq doesn't compile; it needs $common/common.jq and $dir/visible.jq" >&2; exit 2; }
   (( rc == 0 ))
 }
 wrong() { echo "verify-rules: $1: $2" >&2; exit 2; }

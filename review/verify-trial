@@ -4,10 +4,13 @@
 #
 #   verify-trial <owner/repo> <pr> --out <folder>
 #
+# Only use it for a repo whose code you would run yourself. The PR's code runs in containers on this machine,
+# and code that broke out of one could reach your files and logins. A PR from a fork is never run.
+#
 # It runs the scripts of .github/verifier/ and .github/agent-gate/ in the order of the workflow's jobs.
 # Docker must be running. gh takes GH_TOKEN or GITHUB_TOKEN, or without one its own login, and only
 # reads. The model steps and Docker get neither token. text-check gets it, to look for it in what it
-# checks.
+# checks. The model's token doesn't go to Docker either.
 #
 # It writes these files to <folder>/<pr>/, and refuses when that folder is there already:
 #   plan.json record.json judge.json results.json   as the verifier's scripts write them
@@ -28,8 +31,9 @@
 #
 # Exit: 0 report.md is written, also when it says that the PR was not verified. 2 there is no report, also
 # when one of the script's own checks fails, which is a bug and says nothing about the PR.
-# When the PR's head can't be read, <folder>/<pr>/ is not left behind. Stopped by INT or TERM, it exits
-# 130 or 143, ends what it started and keeps <folder>/<pr>/.
+# When the PR's head can't be read, <folder>/<pr>/ is not left behind. Stopped by INT, TERM, HUP or QUIT, it
+# exits 130, 143, 129 or 131, ends what it started and keeps <folder>/<pr>/. With 141 it does the same when it
+# prints a line and nobody reads its output any more, as with `| head`.
 # Env: what the script starts gets a clean environment, so that no setting of yours changes what is
 #      measured. The list at the top of the script says which variables stay. Among them:
 #      VERIFY_CLAUDE, the full path of the CLI to run (the claude in PATH without it). VERIFY_MODEL goes
@@ -105,6 +109,13 @@ claude=${VERIFY_CLAUDE:-$(command -v claude || true)}
 
 start=$SECONDS
 tmp='' new='' mine='' finished=0
+# keep_ids <line>...: sets ids to the lines that are nothing but a number above 1. end_step signals what is in
+# it, and a stray 1 would be every process of the user.
+keep_ids() {
+  local line
+  ids=()
+  for line; do [[ ! $line =~ ^[1-9][0-9]*$ || $line == 1 ]] || ids+=("$line"); done
+}
 # end_step: ends the step under way and all that runs under it. A step's script may have no trap of its
 # own, and the CLI and each run of a probe are in process groups of their own. So the groups are listed
 # while their parents are still there. Each gets TERM, and KILL when it is still there after patience
@@ -114,26 +125,28 @@ run_seconds=${VERIFY_RUN_SECONDS:-}
 [[ $run_seconds =~ ^[1-9][0-9]*$ ]] || run_seconds=60
 patience=$((run_seconds + run_seconds / 4 + 8))
 end_step() {
-  local roots groups group deadline left
-  roots=$(jobs -p)
-  [[ -n $roots ]] || return 0
-  groups=$(ps -A -o pid= -o ppid= -o pgid= | awk -v roots="$(echo $roots)" '
+  local IFS=$'\n' ids=() group deadline left
+  # Each line is one word here.
+  # shellcheck disable=SC2046
+  keep_ids $(jobs -p)
+  (( ${#ids[@]} )) || return 0
+  # A step's own process id is its group's id too. Each group once: on bash 3.2 a second TERM can end
+  # verify-run in the middle of its cleanup.
+  # shellcheck disable=SC2046
+  keep_ids "${ids[@]}" $(ps -A -o pid= -o ppid= -o pgid= | roots="${ids[*]}" awk '
     { parent[$1] = $2; group[$1] = $3 }
-    END { n = split(roots, r, " "); for (i = 1; i <= n; i++) under[r[i]] = 1
+    END { n = split(ENVIRON["roots"], r, "\n"); for (i = 1; i <= n; i++) { under[r[i]] = 1; root[r[i]] = 1 }
           do { more = 0; for (p in parent) if (!(p in under) && (parent[p] in under)) { under[p] = 1; more = 1 } } while (more)
-          for (p in under) if (p in group) print group[p] }' | sort -u)
-  # Each group once: on bash 3.2 a second TERM can end verify-run in the middle of its cleanup.
-  # shellcheck disable=SC2086
-  groups=$(printf '%s\n' $roots $groups | sort -u)
-  for group in $groups; do kill -TERM -- "-$group" 2>/dev/null || true; done
+          for (p in under) if (p in group && !(group[p] in root)) print group[p] }' | sort -u)
+  for group in "${ids[@]}"; do kill -TERM -- "-$group" 2>/dev/null || true; done
   deadline=$((SECONDS + patience))
   while (( SECONDS < deadline )); do
     left=0
-    for group in $groups; do ! kill -0 -- "-$group" 2>/dev/null || left=1; done
+    for group in "${ids[@]}"; do ! kill -0 -- "-$group" 2>/dev/null || left=1; done
     (( left )) || return 0
     sleep 0.2
   done
-  for group in $groups; do kill -KILL -- "-$group" 2>/dev/null || true; done
+  for group in "${ids[@]}"; do kill -KILL -- "-$group" 2>/dev/null || true; done
   # Here, so that bash's own line about a killed job goes where the caller sends this function's stderr.
   wait
 }
@@ -143,7 +156,7 @@ shown() { grep -E '^(verify-[a-z]+|text-check): ' "$1" >&2 || true; }
 # leave: runs on every way out. Without a head there is nothing in the folder worth keeping.
 leave() {
   local rc=$?
-  trap '' INT TERM HUP
+  trap '' INT TERM HUP QUIT PIPE
   trap - ERR
   set +e
   (( rc || finished )) || rc=2
@@ -154,7 +167,10 @@ leave() {
 }
 stop() {
   local under
-  trap '' INT TERM HUP
+  trap '' INT TERM HUP QUIT PIPE
+  # After a PIPE, bash 3.2 still holds the line that nobody read, and puts it in front of what the next command
+  # prints. This command takes it, so that it doesn't get into the list of jobs.
+  echo >/dev/null
   under=$(jobs -p)
   end_step 2>/dev/null
   [[ -z $under ]] || shown "$dest/logs/$(cat "$tmp/step").err"
@@ -168,12 +184,14 @@ caught=''
 trap 'caught=130' INT
 trap 'caught=143' TERM
 trap 'caught=129' HUP
+trap 'caught=131' QUIT
+trap 'caught=141' PIPE
 
 mkdir -p -- "$out" || die "can't make the folder $out"
 out=$(cd -- "$out" && pwd -P)
 dest=$out/$pr
 # mkdir without -p, so of two runs for one PR only one gets the folder.
-(trap '' INT TERM HUP; exec mkdir -- "$dest") 2>/dev/null || die "$dest is there already, or can't be made"
+(trap '' INT TERM HUP QUIT PIPE; exec mkdir -- "$dest") 2>/dev/null || die "$dest is there already, or can't be made"
 mine=1
 
 # Everything that is only there while the run lasts, also what the steps put in TMPDIR. verify-read takes
@@ -181,10 +199,12 @@ mine=1
 base=${TMPDIR:-/tmp}
 base=${base%/}
 [[ $base =~ ^/[A-Za-z0-9._/-]+$ ]] || base=/tmp
-tmp=$(trap '' INT TERM HUP; made=$(mktemp -d "$base/verify-trial.XXXXXX") && cd "$made" && pwd -P)
+tmp=$(trap '' INT TERM HUP QUIT PIPE; made=$(mktemp -d "$base/verify-trial.XXXXXX") && cd "$made" && pwd -P)
 trap 'stop 130' INT
 trap 'stop 143' TERM
 trap 'stop 129' HUP
+trap 'stop 131' QUIT
+trap 'stop 141' PIPE
 [[ -z $caught ]] || exit "$caught"
 mkdir "$tmp/t" "$dest/logs"
 export TMPDIR=$tmp/t
@@ -216,6 +236,9 @@ export VERIFY_DIR=$tmp/verify VERIFY_CLAUDE=$tmp/claude
 # the environment.
 github() { [[ -z $github_token ]] || export GH_TOKEN=$github_token; exec "$@"; }
 with_model_token() { [[ -z $model_token ]] || export VERIFY_TOKEN_CHECK=$model_token; exec "$@"; }
+# without_model_token runs a command without the login that the CLI takes from the environment. The two
+# steps that work with Docker call no model.
+without_model_token() { unset CLAUDE_CODE_OAUTH_TOKEN; exec "$@"; }
 
 # step <name> <file for stdout> <command...>: runs the command in a process group of its own, so that a
 # signal reaches this script alone and end_step can end the rest. Gives the command's status.
@@ -266,9 +289,9 @@ verify() {
     no-claims) cause=none; return 0 ;;
     *) cause=plan; return 0 ;;
   esac
-  step image "$tmp/image" "$verifier/verify-run" image || { cause=run; return 0; }
+  step image "$tmp/image" without_model_token "$verifier/verify-run" image || { cause=run; return 0; }
   image=$(cat "$tmp/image")
-  step run /dev/null "$verifier/verify-run" probes "$VERIFY_DIR/out" "$tmp/run" "$image" || { cause=run; return 0; }
+  step run /dev/null without_model_token "$verifier/verify-run" probes "$VERIFY_DIR/out" "$tmp/run" "$image" || { cause=run; return 0; }
   [[ -f $tmp/run/record.json ]] || { cause=run; return 0; }
   if step judge /dev/null with_model_token "$verifier/verify-judge" "$dest/plan.json" "$tmp/run/record.json" "$tmp/judge" &&
     [[ -f $tmp/judge/judge.json ]]; then
