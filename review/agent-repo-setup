@@ -621,14 +621,14 @@ env_has agent-verdict "$APP_SECRET"
 if (( $? == 1 )); then
   todo+=("$APP_SECRET secret in agent-verdict")
   if fix && [[ $sealed == *' agent-verdict '* ]]; then
+    key_head='^-----BEGIN (RSA )?PRIVATE KEY-----[[:space:]]+MI'   # a certificate, an encrypted key and one in OpenSSH's form start otherwise
     store_key="Store the app's key once, base64-encoded on one line: security add-generic-password -U -a \"\$USER\" -s $APP_KEYCHAIN_SERVICE -w \"\$(base64 -i <the app's .pem file> | tr -d '\\n')\""
     if ! in_keychain "$APP_KEYCHAIN_SERVICE"; then waiting+=("$store_key")
     elif (( dry )); then say "  would run: security find-generic-password ... | base64 -d | gh secret set $APP_SECRET --env agent-verdict -R $repo"
     elif ! hands_over "$APP_KEYCHAIN_SERVICE"; then locked "$APP_KEYCHAIN_SERVICE"
-    # A key stored as plain text comes back from security as hex, which decodes to bytes that are no key. A certificate or
-    # a public key is a PEM file too.
-    elif [[ $(security find-generic-password -a "$USER" -s "$APP_KEYCHAIN_SERVICE" -w | base64 -d 2>/dev/null | head -c 40 | tr -d '\0') != '-----BEGIN '*'PRIVATE KEY-----'* ]]; then
-      waiting+=("The Keychain item $APP_KEYCHAIN_SERVICE doesn't decode to a private key in a PEM file. $store_key")
+    # A key stored as plain text comes back from security as hex, which decodes to bytes that are no key.
+    elif ! [[ $(security find-generic-password -a "$USER" -s "$APP_KEYCHAIN_SERVICE" -w | base64 -d 2>/dev/null | head -c 40 | tr -d '\0') =~ $key_head ]]; then
+      waiting+=("The Keychain item $APP_KEYCHAIN_SERVICE doesn't decode to a private key in the form that GitHub hands out. $store_key")
     elif ! security find-generic-password -a "$USER" -s "$APP_KEYCHAIN_SERVICE" -w | base64 -d | gh secret set "$APP_SECRET" --env agent-verdict -R "$repo"; then
       failed "$APP_SECRET secret in agent-verdict"
     fi
