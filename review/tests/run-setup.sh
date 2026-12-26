@@ -457,7 +457,7 @@ check_not "not released: session does not ask for an update" grep -qF -- '--upda
 check "not released: session makes no gh call" test ! -s "$c/log"
 # The note goes by the clone's last fetch, and dev may be in main on GitHub since then. The hook doesn't fetch, so it says so.
 check "not released: session says how old its answer is" grep -qF "at this clone's last fetch" "$c/out"
-check "not released: session says to fetch and check before telling the user" grep -qF 'Run git fetch origin, then ~/agent-forge/review/agent-repo-setup --check, and tell the user only if it still names the gate update on main.' "$c/out"
+check "not released: session says to fetch and check before telling the user" grep -qF "Run git fetch origin, then ~/agent-forge/review/agent-repo-setup --check, and tell the user if it still names the gate update on main or if the check can't run." "$c/out"
 su --check; want_rc "not released: check" 1
 check "not released: check names the gate update on main" grep -q 'the gate update on main (merge dev into main)' "$c/out"
 check_not "not released: check does not call dev out of date" grep -q 'gate files out of date' "$c/out"
