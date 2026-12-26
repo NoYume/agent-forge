@@ -900,8 +900,11 @@ if (( def_gate == 0 && dev_gate == 0 )); then
         off="requires another risk-gate check name than $def reports"
       elif [[ $(sort <<<"$have") != "$(jq -r "$sources" <<<"$body" | sort)" ]]; then
         off="requires other checks or check sources than agent-repo-setup sets"
-      elif [[ $(jq --argjson want "$body" "$as_made" <<<"$record") != true ]]; then off="differs from what agent-repo-setup sets"; fi
-      [[ -z $off ]] || { todo+=("ruleset '$name' $off"); (( ! dry )) || say "  ruleset '$name' $off"; }
+      fi
+      if [[ $(jq --argjson want "$body" "$as_made" <<<"$record") != true ]]; then
+        if [[ -n $off ]]; then off+=", and its other settings differ too"; else off="differs from what agent-repo-setup sets"; fi
+      fi
+      [[ -z $off ]] || { todo+=("ruleset '$name' $off"); ! fix || say "  ruleset '$name' $off"; }
       fix || continue   # exists; setup runs re-sync the required checks
       loses "ruleset '$name'" "$record" "$body"
       gone=$(jq -r --argjson want "$body" "($others | map(.context)) - (\$want | $others | map(.context)) | unique | join(\", \")" <<<"$record")
