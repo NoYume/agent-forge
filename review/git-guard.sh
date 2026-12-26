@@ -1386,9 +1386,9 @@ only_reads() {
 }
 
 # A merge, a rebase or a pull, where -n is no --no-verify: judge_merge <merge|rebase|pull> <words>. rebase runs the
-# command of -x.
+# command of -x, in the repo that git's own flags name.
 judge_merge() {
-  local sub=$1
+  local sub=$1 here=$aim
   shift
   while (( $# )); do
     case $1 in
