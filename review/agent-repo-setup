@@ -462,6 +462,13 @@ send() {
 refused() { say "GitHub refused $1: $err"; failed "$1"; }   # <what>, right after a send that failed
 # A private repo without GitHub Pro can't have rulesets. GitHub's answer then names the plan to upgrade to.
 needs_plan() { [[ $1 == *'Upgrade to GitHub '* ]]; }   # <GitHub's answer>
+# loses <what> <its record on GitHub> <what setup sends>: names the rules that go. The write replaces all of them, so one
+# that the owner put on top goes, and so does a second one of a type that setup sets once.
+loses() {
+  local gone
+  gone=$(jq -r --argjson want "$3" 'reduce $want.rules[].type as $type ([.rules[]?.type]; index($type) as $i | if $i then del(.[$i]) else . end) | join(", ")' <<<"$2")
+  [[ -z $gone ]] || say "  $1 loses the rules that agent-repo-setup doesn't set: $gone"
+}
 
 # Forks: PRs go to your fork by default, and Actions are on. In another repo only the owner turns them back on.
 if [[ $fork == true && $(gh repo set-default --view 2>/dev/null) != "$repo" ]]; then
@@ -560,9 +567,10 @@ if (( review_read )) && [[ $visibility == public ]] && digest_read; then
   policy=$(jq -n --arg n "$POLICY_NAME" --argjson files "$policy_files" '{name: $n, enforcement: "active",
     conditions: {workflow_path: {include: $files, exclude: []}},
     rules: [{type: "restrict_action_events", parameters: {allowed_events: ["pull_request_target"]}}]}')
-  # What setup sets in a policy. GitHub adds fields of its own to the record, and those don't count.
+  # What setup sets in a policy. Fields that GitHub adds don't count, and neither does a rule of another type, which the
+  # owner put on top.
   sets='{enforcement, files: (.conditions.workflow_path.include // [] | sort), without: (.conditions.workflow_path.exclude // [] | sort),
-    rules: [.rules[]? | {type, events: (.parameters.allowed_events // [] | sort)}]}'
+    events: [.rules[]? | select(.type == "restrict_action_events") | .parameters.allowed_events // [] | sort]}'
   if ! policies=$(gh api "repos/$repo/actions/policies" 2>/dev/null); then unread "the Actions policies"
   else
     # The list holds each policy's id and name. Its files and rules are only in its own record.
@@ -574,6 +582,7 @@ if (( review_read )) && [[ $visibility == public ]] && digest_read; then
       method=POST path="repos/$repo/actions/policies"
       [[ -z $policy_id ]] || method=PUT path="repos/$repo/actions/policies/$policy_id"
       if fix; then
+        loses "the Actions policy '$POLICY_NAME'" "$mine" "$policy"
         if (( dry )); then say "  would run: gh api -X $method $path (policy '$POLICY_NAME')"
         elif ! send -X "$method" "$path" --input - <<<"$policy"; then
           say "GitHub refused the Actions policy: $err"
@@ -881,10 +890,8 @@ if (( def_gate == 0 && dev_gate == 0 )); then
         off="requires other checks or check sources than agent-repo-setup sets"
       elif [[ $(jq --argjson want "$body" "$as_made" <<<"$record") != true ]]; then off="differs from what agent-repo-setup sets"; fi
       [[ -z $off ]] || { todo+=("ruleset '$name' $off"); (( ! dry )) || say "  ruleset '$name' $off"; }
-      # The write replaces all rules, so one that the owner put on top goes.
-      extra=$(jq -r --argjson want "$body" '[.rules[].type] - [$want.rules[].type] | join(", ")' <<<"$record")
-      ! fix || [[ -z $extra ]] || say "  ruleset '$name' loses the rules that agent-repo-setup doesn't set: $extra"
       fix || continue   # exists; setup runs re-sync the required checks
+      loses "ruleset '$name'" "$record" "$body"
       method=PUT path="repos/$repo/rulesets/$id"
     fi
     if (( dry )); then say "  would run: gh api -X $method $path (ruleset '$name')"; continue; fi
