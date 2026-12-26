@@ -455,7 +455,7 @@ The comment shows `The summary could not be written.` in place of the points whe
 
 ### The verifier
 
-The verifier runs a PR's change on the old and the new code and reports which claims in the PR's description held. A report blocks nothing: its check, `verifier report`, is always neutral, which GitHub shows in grey. After 20 reports the user decides whether a clean report can take the place of a sign-off for some PRs. Until then every flagged PR needs one, whatever the report says.
+The verifier runs a PR's change on the old and the new code and reports which claims in the PR's description held for every input it tried. An input is what it gives the code to work on, such as a file or an option. A report blocks nothing: its check, `verifier report`, is always neutral, which GitHub shows in grey. After 20 reports the user decides whether a clean report can take the place of a sign-off for some PRs. Until then every flagged PR needs one, whatever the report says.
 
 Only agent-forge has the verifier. `agent-repo-setup` doesn't copy it to other repos.
 
@@ -466,7 +466,7 @@ Only agent-forge has the verifier. `agent-repo-setup` doesn't copy it to other r
 | `pick` | none | Finds the PR and says whether it gets a report. |
 | `plan` | `agent-model` | Two model calls. The first reads the PR's title and description and lists up to eight claims and edge cases, without seeing code. The second reads the code and writes a short script, a probe, for each. |
 | `run` | none | Runs each probe twice on both versions, each time in a new container with no network. It has no secret, no cache and a token with no rights, because this is where the PR's code runs. |
-| `judge` | `agent-model` | A model call with no tools reads what the probes did. It can turn "confirmed" into "not checked" or put a doubt beside a failure. It can't raise a result or hide a failure. |
+| `judge` | `agent-model` | A model call with no tools reads what the probes did. It can turn "held" into "not checked" or put a doubt beside a failure. It can't raise a result or hide a failure. |
 | `report` | `agent-verdict` | Works the results out from the exit statuses, posts the comment as `code-review-penguin` and writes the check. It calls no model. It also runs when a job before it failed, and then says that the PR was not verified. |
 
 The old code is the commit where the PR's branch left its base, and the new code is the PR's head.
@@ -475,13 +475,16 @@ The old code is the commit where the PR's branch left its base, and the new code
 
 | Result | What it means |
 | --- | --- |
-| Confirmed | The probe saw the claim hold on the new code. On the old code it didn't hold, or what it is about wasn't there yet. A claim that something still works held on both. |
-| Contradicted | The probe saw that the claim doesn't hold on the new code. |
+| Held for every input tried | On the new code, every input that the probe tried gave the result that the claim calls for. On the old code the claim didn't hold, or what it is about wasn't there yet. A claim that something still works held on both. |
+| Contradicted | On the new code, at least one input gave another result. |
 | Not checked | The report gives the reason. For example, the claim needs GitHub's servers, the probe passes on the old code too, or the two runs on one version differed. |
-| Edge case held, worth a look or not checked | A case that the description doesn't mention and that a user would run into. "Worth a look" means that it failed. |
+| Edge case held for every input tried, worth a look or not checked | A case that the description doesn't mention and that a user would run into. "Worth a look" means that it failed. |
 
-A confirmed claim is not proof that the PR is right:
+Under each claim or edge case that held, a line such as `Tried (3): …` lists the inputs, and a line `Not tried: …` names ordinary ones that the probe says it leaves out. The model that wrote the probe wrote these lines too.
 
+A claim that held is not proof that the PR is right:
+
+- "Held" speaks only for the inputs that the report lists. Another input can still fail. `evals/verifier/trial.md` says how often that happened in the trial.
 - The claims come from the author's description. A fault that the description doesn't touch shows up only if an edge case happens to meet it.
 - The probes run on Linux with no network. The verifier misses a fault that shows only on a Mac or on GitHub.
 - A probe shares its container with the PR's code, so code written to fool a probe could do it. The verifier finds mistakes. It is no defence against a PR that means harm.
@@ -494,7 +497,7 @@ React to every report with 👍 if it matches what you see, or 👎 if it doesn'
 
 | Line | When |
 | --- | --- |
-| `Verifier: 3 of 5 confirmed, 1 contradicted, 1 not checked; edge cases: 1 worth a look` | The head commit has a report. If the PR has no comment for that commit, either posting it failed or somebody deleted it. When the verifier's run on GitHub has a failed `report` job, choose "Re-run failed jobs" there. |
+| `Verifier: 3 of 5 held, 1 contradicted, 1 not checked; edge cases: 1 worth a look` | The head commit has a report. "3 of 5 held" means that 3 of the 5 claims held for every input tried. If the PR has no comment for that commit, either posting it failed or somebody deleted it. When the verifier's run on GitHub has a failed `report` job, choose "Re-run failed jobs" there. |
 | `Verifier: not verified` | The report on the head commit says that the PR was not verified. |
 | `Verifier: no report for this commit` | The report isn't there yet, the PR changes only Markdown, or the report job failed. |
 | `Verifier: the report could not be read` | The next line gives the reason. |
