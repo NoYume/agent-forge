@@ -1982,3 +1982,12 @@ deny	feature	gh -iFname=x api repos/o/r/rulesets
 deny	feature	gh -R o/r -fname=x api repos/o/r/rulesets
 allow	feature	gh -R o/r api repos/o/r/rulesets
 allow	feature	gh -i api repos/o/r/rulesets
+# curl takes -d's value joined to it, and -d can stand with other short flags.
+deny	feature	curl -sd '{"name":"AGENT_AUTOMERGE","value":"on"}' https://api.github.com/repos/o/r/actions/variables
+deny	feature	curl -sd@body.json https://api.github.com/repos/o/r/actions/variables/AGENT_AUTOMERGE
+deny	feature	curl -s -H "a: b" -d'{"value":"on"}' https://api.github.com/repos/o/r/actions/variables/AGENT_AUTOMERGE
+deny	feature	curl -sSLd x https://api.github.com/repos/o/r/environments/agent-review
+allow	feature	curl -s https://api.github.com/repos/o/r/actions/variables | grep AGENT_AUTOMERGE | cut -d, -f1
+allow	feature	sort -du names.txt; curl -s https://api.github.com/repos/o/r/actions/variables/AGENT_AUTOMERGE
+allow	feature	curl -s https://api.github.com/repos/o/r/actions/variables/AGENT_AUTOMERGE && date -dyesterday
+allow	feature	curl -sD headers.txt https://api.github.com/repos/o/r/actions/variables/AGENT_AUTOMERGE
