@@ -739,7 +739,7 @@ operate() {
     # A variable that the command never sets may be unset or not. Its word counts only when it makes the command
     # stricter, with a flag that skips hooks, so it never hides what the command does without it.
     :+* | +*)
-      if [[ $1 != 1 ]]; then [[ $word =~ --no-v|[Cc]ore\.[Hh]ooks[Pp]ath ]] || word=''
+      if [[ $1 != 1 ]]; then [[ $word =~ --no-v|[Cc][Oo][Rr][Ee]\.[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh] ]] || word=''
       elif [[ -z $value && $op == :* ]]; then word=''; fi
       value=$word; return 0 ;;
   esac

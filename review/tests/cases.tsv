@@ -2412,3 +2412,7 @@ allow	feature	git -c "$(test -f f && echo user.name=a)" commit -m x
 allow	feature	git config "$(test -f f && echo user.name)" a
 allow	feature	git commit -m "$(test -f f && echo core.hooksPath=/x)"
 allow	feature	git -c user.name="$(echo a)" commit -m "leave core.hooksPath alone"
+# The key of the hooks folder in any case behind `:+`: git takes it in any case.
+deny	feature	git ${CI:+-c CORE.HOOKSPATH=/x} commit -m x
+deny	feature	git config ${CI:+CORE.HOOKSPATH} /x
+deny	feature	git ${CI:+-c coRe.hooKspath=/x} commit -m x
