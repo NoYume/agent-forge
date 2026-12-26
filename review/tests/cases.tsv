@@ -1768,3 +1768,15 @@ allow	feature	gh pr -t a\ b merge 5 --auto --rebase
 # A `(` or a `<` behind the words is text, such as a plural or the end of an HTML tag.
 allow	feature	cat > a.html <<'EOF'{nl}<p>Run <code>gh pr merge</code> yourself.</p>{nl}EOF
 allow	feature	cat > a.md <<'EOF'{nl}An agent may not run gh pr merge(s) itself.{nl}EOF
+# A quote behind a backslash doesn't end a quoted text, and two backslashes are one.
+deny	feature	gh pr -b "say \"a b\" c" merge 5
+deny	feature	gh pr -b "say \"a b\" c" "merge" 5
+deny	feature	gh pr -b "say \"a b\" c" \{nl}  merge 5
+deny	feature	gh pr -t "it's \"a b\" c" -R o/r merge 5
+deny	feature	gh variable -b "say \"a b\" c" set AGENT_AUTOMERGE
+deny	feature	gh secret -b "say \"a b\" c" --env agent-verdict set X
+deny	feature	gh pr -b "a path\\" merge 5
+deny	feature	echo "a\\"; (gh pr merge); echo "b c"
+allow	feature	gh pr -b "say \"a b\" c" view 5
+allow	feature	gh pr -b "say \"a b\" c" merge 5 --auto --rebase
+allow	feature	gh pr create -t x -b "say \"never gh pr merge\" here"
