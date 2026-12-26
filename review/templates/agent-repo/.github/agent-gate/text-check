@@ -7,9 +7,12 @@
 # on stdout, as one line of JSON such as ["a",0]. Nothing from the string is printed. Exit 2 for any
 # error. The file holds one JSON value. Object keys are not checked.
 # The path holds the file's own keys, which can hold a secret, so a caller must not log it.
-# A string is compared after its invisible and control characters are taken out and it is normalised
-# to NFKC, so a token split by a zero-width space or written in wide letters is still found. perl
-# does that step, and the script stops when perl is missing.
+# A string is compared after its invisible and control characters are taken out, it is normalised to
+# NFKD and its combining marks are taken out, so a token split by a zero-width space, written in wide
+# letters or carrying accents is still found. NFKC would join a mark to the token's letter before it.
+# perl does that step, and the script stops when perl is missing.
+# The invisible ones include all that the verifier's report takes out (visible in verify.jq), and more:
+# Unicode 13 lacks U+180F, so the list stays beside the property.
 # Env: GH_TOKEN, REVIEW_THREAD_TOKEN and REVIEW_TOKEN_CHECK, the tokens to look for. One that is unset
 # or under 8 characters is skipped. TEXT_CHECK_NAME is what the error messages call the file's
 # content ("the file" when unset).
@@ -18,7 +21,7 @@ set -Eeuo pipefail
 
 die() { printf 'text-check: %s\n' "$*" >&2; exit 2; }
 # Anything set -e catches that I didn't plan for is an error too, not a bare jq status.
-trap 'die "unexpected failure near line $LINENO"' ERR
+trap 'die "unexpected failure near line $LINENO of text-check"' ERR
 
 (( $# == 1 )) || die "usage: text-check <file.json>"
 file=$1
@@ -34,11 +37,11 @@ trap 'rm -rf "$tmp"' EXIT
 jq -e -s 'length == 1' "$file" >/dev/null || die "can't read $what's text"
 jq -c '. as $l | [(select(type == "string") | []), ($l | paths(type == "string"))] | map({p: ., s: (. as $p | $l | getpath($p))})' "$file" >"$tmp/strings.json" \
   || die "can't read $what's text"
-jq -r '.[].s | gsub("[\n\r\t]"; " ")' "$tmp/strings.json" |
+jq -r '.[].s | explode | map(if . == 10 or . == 13 or . == 9 then 32 else . end) | implode' "$tmp/strings.json" |
   perl -CSD -MUnicode::Normalize -ne '
-    sub clean { $_[0] =~ s/[\x{00AD}\x{034F}\x{061C}\x{115F}\x{1160}\x{17B4}\x{17B5}\x{180B}-\x{180F}\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2060}-\x{206F}\x{FE00}-\x{FE0F}\x{FEFF}]//g;
+    sub clean { $_[0] =~ s/[\p{Default_Ignorable_Code_Point}\x{2800}\x{00AD}\x{034F}\x{061C}\x{115F}\x{1160}\x{17B4}\x{17B5}\x{180B}-\x{180F}\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2060}-\x{206F}\x{FE00}-\x{FE0F}\x{FEFF}]//g;
                 $_[0] =~ s/[\x00-\x09\x0B-\x1F\x7F-\x{9F}]//g; }
-    clean($_); $_ = NFKC($_); clean($_); print' >"$tmp/clean.txt" || die "can't clean $what's text"
+    clean($_); $_ = NFKD($_); clean($_); s/\p{M}//g; print' >"$tmp/clean.txt" || die "can't clean $what's text"
 [[ $(wc -l <"$tmp/clean.txt") -eq $(jq 'length' "$tmp/strings.json") ]] || die "the cleaned text has another number of lines than $what has strings"
 hit=$(jq -R -n '
   [env.GH_TOKEN, env.REVIEW_THREAD_TOKEN, env.REVIEW_TOKEN_CHECK | strings | select(length >= 8)] as $tokens

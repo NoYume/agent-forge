@@ -28,11 +28,17 @@ def plan_shape:
     and has("probe") and has("why_not") and all(.probe, .why_not; text_or_null) and (.probe == null) != (.why_not == null))
   and ([.claims[].id] | length == (unique | length));
 
+# A record holds what verify-run writes and no more. Code that broke out of its container can write the
+# file, and a long text takes text-check longer than the report job has. So no other key is taken, and an
+# output has at most 20,000 characters: verify-run keeps the first 20,000 bytes of one, and a byte makes
+# one character at most. The two numbers go together.
 def record_shape($ids):
-  (.v | whole(1; 1)) and all(.plan_sha, .image; type == "string") and (.runs | type) == "array"
+  keys == ["image", "plan_sha", "runs", "v"]
+  and (.v | whole(1; 1)) and all(.plan_sha, .image; type == "string") and (.image | length) <= 200 and (.runs | type) == "array"
   and all(.runs[];
+    keys == ["claim", "cut", "ms", "output", "side", "status", "timed_out", "try"] and (.output | type == "string" and length <= 20000) and
     (.claim | whole(1; 8) and IN($ids[])) and (.side | IN("old", "new")) and (.try | whole(1; 2)) and (.status | whole(0; 255))
-    and all(.timed_out, .cut; type == "boolean") and (.ms | whole(0; 999999999)) and (.output | type) == "string")
+    and all(.timed_out, .cut; type == "boolean") and (.ms | whole(0; 999999999)))
   and ([.runs[] | [.claim, .side, .try]] | length == (unique | length));
 
 def judge_shape:

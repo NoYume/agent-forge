@@ -80,8 +80,8 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 verifier=$here/../.github/verifier
 gate=$here/../.github/agent-gate
 synopsis="usage: verify-trial <owner/repo> <pr> --out <folder>"
-# The text that the report job puts in place of an output.
-withheld="This output held what looks like a credential, so it isn't shown."
+# The report job's rule for a credential in an output, and the text it puts there: withhold and withheld.
+. "$verifier/withhold.sh"
 
 out=''
 args=()
@@ -104,13 +104,7 @@ claude=${VERIFY_CLAUDE:-$(command -v claude || true)}
 [[ $claude == /* ]] || claude=$(pwd)/$claude
 
 start=$SECONDS
-mkdir -p -- "$out" || die "can't make the folder $out"
-out=$(cd -- "$out" && pwd -P)
-dest=$out/$pr
-# mkdir without -p, so of two runs for one PR only one gets the folder.
-mkdir -- "$dest" 2>/dev/null || die "$dest is there already, or can't be made"
-
-tmp='' new='' finished=0
+tmp='' new='' mine='' finished=0
 # end_step: ends the step under way and all that runs under it. A step's script may have no trap of its
 # own, and the CLI and each run of a probe are in process groups of their own. So the groups are listed
 # while their parents are still there. Each gets TERM, and KILL when it is still there after patience
@@ -154,7 +148,7 @@ leave() {
   set +e
   (( rc || finished )) || rc=2
   [[ -z $tmp ]] || rm -rf -- "$tmp"
-  if [[ -z $new ]]; then rm -rf -- "$dest"
+  if [[ -z $new ]]; then [[ -z $mine ]] || rm -rf -- "$dest"
   elif (( ! finished )); then echo "verify-trial: there is no report. Delete $dest to run PR $pr again." >&2; fi
   exit "$rc"
 }
@@ -167,17 +161,31 @@ stop() {
   exit "$1"
 }
 trap leave EXIT
-trap 'stop 130' INT
-trap 'stop 143' TERM
-trap 'stop 129' HUP
+# Until both folders are made and noted, a signal is only noted. bash runs a trap when the command in
+# front has ended, which is before the next command can note what that one made. The commands that make
+# them ignore the signals, because Ctrl-C reaches them too.
+caught=''
+trap 'caught=130' INT
+trap 'caught=143' TERM
+trap 'caught=129' HUP
+
+mkdir -p -- "$out" || die "can't make the folder $out"
+out=$(cd -- "$out" && pwd -P)
+dest=$out/$pr
+# mkdir without -p, so of two runs for one PR only one gets the folder.
+(trap '' INT TERM HUP; exec mkdir -- "$dest") 2>/dev/null || die "$dest is there already, or can't be made"
+mine=1
 
 # Everything that is only there while the run lasts, also what the steps put in TMPDIR. verify-read takes
 # a folder of plain characters only, and the CLI compares paths as they are on the disk.
 base=${TMPDIR:-/tmp}
 base=${base%/}
 [[ $base =~ ^/[A-Za-z0-9._/-]+$ ]] || base=/tmp
-tmp=$(mktemp -d "$base/verify-trial.XXXXXX")
-tmp=$(cd "$tmp" && pwd -P)
+tmp=$(trap '' INT TERM HUP; made=$(mktemp -d "$base/verify-trial.XXXXXX") && cd "$made" && pwd -P)
+trap 'stop 130' INT
+trap 'stop 143' TERM
+trap 'stop 129' HUP
+[[ -z $caught ]] || exit "$caught"
 mkdir "$tmp/t" "$dest/logs"
 export TMPDIR=$tmp/t
 
@@ -282,24 +290,16 @@ clean() {
 # check: what the report job does before it words a report. An output of the record that holds what looks
 # like a credential is replaced. One in the plan or in the judge's answers ends the report.
 check() {
-  local rc path tries=0
+  local rc
   if [[ -f $tmp/run/record.json ]]; then
     cp "$tmp/run/record.json" "$tmp/record.json"
-    while :; do
-      rc=0
-      clean "$tmp/record.json" >"$tmp/found" || rc=$?
-      (( rc != 0 )) || break
-      # A record has 32 outputs at most, so more finds than that are an error.
-      if (( rc == 3 && ++tries <= 32 )) &&
-        path=$(cat "$tmp/found") && jq -e -n --argjson path "$path" '$path | length == 3 and .[0] == "runs" and .[2] == "output"' >/dev/null; then
-        jq -c --argjson path "$path" --arg text "$withheld" 'setpath($path; $text)' "$tmp/record.json" >"$tmp/record.next"
-        mv "$tmp/record.next" "$tmp/record.json"
-      else
-        (( rc == 3 )) || broken "$dest/logs/text-check.err"
-        cause=text
-        return 0
-      fi
-    done
+    rc=0
+    withhold "$tmp/record.json" || rc=$?
+    case $rc in
+      0) ;;
+      3) cause=text; return 0 ;;
+      *) broken "$dest/logs/text-check.err" ;;
+    esac
     cp "$tmp/record.json" "$dest/record.json"
   fi
   if [[ -n $judge ]]; then
