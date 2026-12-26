@@ -131,6 +131,7 @@ write_method='(-[[:alpha:]]*X|--method|--request)[[:space:]="'\'']*([Pp][Oo][Ss]
 # gh api takes the value of -f and -F joined to the flag too (`-fname=x`), and -i can stand in front (`-if name=x`).
 # The flag is its own only up to the next operator outside quotes, so `awk -F=` behind a pipe is none of it.
 write_method+="|${gh}api([[:space:]]+$part+)*[[:space:]]+-i*[fF]"
+write_method+="|${gh}-i*[fF][^[:space:]]"   # and in front of `api` (`gh -fname=x api`)
 api_write="$write_method|(^|[[:space:]])(-d|--data[a-z-]*|--json)([[:space:]=]|$)"
 
 # --- Rules that hold in every repo ---------------------------------------------------
