@@ -2131,3 +2131,12 @@ allow	feature	gh api -X POST "repos/$REPO/issues/5/comments" -f body=x
 allow	feature	gh api -X PATCH "repos/$(cat repo)/issues/comments/5" -f body=x
 allow	feature	curl -s "https://api.github.com/repos/$GITHUB_REPOSITORY" | jq .default_branch
 allow	feature	curl -X POST "https://api.github.com/repos/$GITHUB_REPOSITORY/issues/5/comments" -d '{"body":"x"}'
+deny	feature	D=$(mktemp -d); K="core.hooksPath $D"; git config $K
+deny	feature	O="$O --config core.hooksPath=/x"; git clone $O u d
+deny	feature	C="commit -m $M --no-verify"; git $C
+deny	feature	R="$X main"; git push origin $R
+deny	feature	O="$O --mirror"; git push $O origin
+allow	feature	SHA=$(git rev-parse HEAD); args="5 --auto --rebase --match-head-commit $SHA"; gh pr merge $args
+allow	feature	B="$(git log -1 --format=%s) and more"; gh pr merge 5 --auto $B
+allow	feature	git push origin feature/$(date +%F)-x
+allow	feature	K="user.name $N"; git config --get $K
