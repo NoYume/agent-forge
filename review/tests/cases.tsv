@@ -1780,3 +1780,12 @@ deny	feature	echo "a\\"; (gh pr merge); echo "b c"
 allow	feature	gh pr -b "say \"a b\" c" view 5
 allow	feature	gh pr -b "say \"a b\" c" merge 5 --auto --rebase
 allow	feature	gh pr create -t x -b "say \"never gh pr merge\" here"
+# gh takes the label joined to -l too, also behind other short flags.
+deny	feature	gh pr create --fill -lapproved
+deny	feature	gh issue new -t x -lapproved
+deny	feature	gh pr create -dlapproved
+deny	feature	gh pr create --fill -l"approved"
+deny	feature	gh pr create --fill -lbug,approved
+allow	feature	gh pr create --fill -lneeds-review
+allow	feature	gh pr create --fill -lunapproved
+allow	feature	gh pr create --fill -lapproved-later
