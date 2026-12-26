@@ -1253,17 +1253,23 @@ echo '{"message":"Validation Failed","errors":["Workflow path is invalid",{"mess
 su; want_rc "policy refused: run" 1
 check "policy refused: run prints GitHub's reasons" grep -qFx 'GitHub refused the Actions policy: gh: Validation Failed (HTTP 422): Workflow path is invalid; Event is unknown' "$c/out"
 check "policy refused: it waits on the user" grep -qFx '  - Allow pull_request_target for the risk gate: Settings > Actions > Policies' "$c/out"
-# A policy that someone changed on GitHub can cover the right files and still keep the gate from running.
+# A policy that someone changed on GitHub can cover the right files and still keep the gate from running. The write replaces
+# it, so a run says first that it differs.
+policy_off="  the Actions policy '$policy_name' differs from what agent-repo-setup sets"
 while IFS='|' read -r what edit; do
   new_repo current; echo public >"$c/visibility.txt"; digest_on pull_request_target; put_policy "$both_files"
   jq -c "$edit" "$c/policy.7.json" >"$c/edited" && mv "$c/edited" "$c/policy.7.json"
   su --check; want_rc "policy, $what: check" 1
   check "policy, $what: check lists it" grep -qF "$gate_gap and the digest" "$c/out"
+  check_not "policy, $what: check has no line of its own for it" grep -qF "$policy_off" "$c/out"
+  su --dry-run; check "policy, $what: dry run says that it differs" grep -Fxq "$policy_off" "$c/out"
   su; want_rc "policy, $what: run" 0
+  check "policy, $what: run says that it differs" grep -Fxq "$policy_off" "$c/out"
   check "policy, $what: it is replaced" logged 'api -X PUT repos/NoYume/stub/actions/policies/7'
   su --check; want_rc "policy, $what: check after the run" 0
 done <<'CASES'
 another event|.rules[0].parameters.allowed_events = ["pull_request"]
+an event that the owner added|.rules[0].parameters.allowed_events += ["workflow_dispatch"]
 no event|.rules[0].parameters.allowed_events = []
 no rules|.rules = []
 a second rule of the same type|.rules += [{type: "restrict_action_events", parameters: {allowed_events: ["pull_request"]}}]
@@ -1293,11 +1299,16 @@ su --check; check_not "policy, the owner's rule goes: check changes nothing, so 
 su --dry-run; check "policy, the owner's rule goes: dry run says that it would" grep -Fxq "${loses/loses/would lose} restrict_actors, restrict_action_events" "$c/out"
 echo '{"message":"Resource not accessible by personal access token","status":"403"}' >"$c/policy_refusal.json"
 su; want_rc "policy, the write is refused: run" 1
+check "policy, the write is refused: run says that it differs" grep -Fxq "$policy_off" "$c/out"
 check_not "policy, the write is refused: run doesn't say that the owner's rule went" grep -qE 'loses? the rules' "$c/out"
 rm "$c/policy_refusal.json"
 su; check "policy, the owner's rule goes: run says so" grep -Fxq "$loses restrict_actors, restrict_action_events" "$c/out"
 new_repo current; echo public >"$c/visibility.txt"; digest_on pull_request_target; put_policy "$gate_file"
 su; check_not "policy, no rule of the owner's: none is named" grep -qF 'loses the rules' "$c/out"
+new_repo current; echo public >"$c/visibility.txt"
+for run in --dry-run ''; do
+  su $run; check_not "no policy yet, ${run:-run}: nothing differs" grep -qF 'differs from what' "$c/out"
+done
 
 # A user's token can't list the app's installations. So --check looks for a check from the app on
 # the newest PR into dev, once the default branch's gate writes one.

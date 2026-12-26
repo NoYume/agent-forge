@@ -595,6 +595,7 @@ if (( review_read )) && [[ $visibility == public ]] && digest_read; then
       method=POST path="repos/$repo/actions/policies"
       [[ -z $policy_id ]] || method=PUT path="repos/$repo/actions/policies/$policy_id"
       if fix; then
+        [[ -z $policy_id ]] || say "  the Actions policy '$POLICY_NAME' differs from what agent-repo-setup sets"
         if (( dry )); then
           changes "the Actions policy '$POLICY_NAME'" "$mine" "$policy"
           say "  would run: gh api -X $method $path (policy '$POLICY_NAME')"
