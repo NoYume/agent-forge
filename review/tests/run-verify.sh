@@ -2117,7 +2117,7 @@ none docker-down "Docker doesn't answer"
 none docker-hangs "Docker doesn't answer"
 none docker-leaves "Docker stopped answering"
 none docker-hangs-at-the-end "Docker stopped answering"
-is "nothing waits for it five times" "" "$([[ $(cat "$c/took") -lt 15 ]] || cat "$c/took")"
+is "the end and the way out ask it once each, and not five times" 2 "$(calls 'ps --all --quiet')"
 at docker-comes-back; rec "a docker that fails four times at the end doesn't cost the record" '[.runs[].status]' '[40,40,40,40]'
 clean "a docker that comes back"
 none no-image "image"
