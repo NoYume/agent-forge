@@ -14,6 +14,10 @@
 #   no_rulesets        when present, the repo has no rulesets yet and no rule covers dev
 #                      (`pr list` is answered only for --head of one of those two and --state open)
 #   default_branch.txt the repo's default branch; main when absent
+#   dev_missing        when present, the repo has no branch dev; making the branch removes the file and adds
+#                      dev to gate_branches.txt
+#   fork               when present, the repo is a fork. set_default.txt holds gh's default repo for it, and
+#                      actions_off, when present, says that Actions are off there.
 #   not_admin          when present, the user can't configure the repo
 #   visibility.txt     the repo's visibility; private when absent
 #   environments/<name>/  an environment. `branches` lists the branches it admits and `secrets` the
@@ -23,7 +27,8 @@
 #                      --env` adds the name and saves what it read from stdin to
 #                      secret.<environment>.<NAME>. Without the folder, each of these answers 404.
 #   repo_secret_gone   when present, the repo has no repo-level secret. `secret delete` with no --env
-#                      makes it. Without it the repo-level secret CLAUDE_CODE_OAUTH_TOKEN is set.
+#                      makes it, and `secret set` with no --env removes it and saves what it read to
+#                      secret.<NAME>. Without it the repo-level secret CLAUDE_CODE_OAUTH_TOKEN is set.
 #   variables          the repo's variables, one NAME=value per line; `variable set` adds a line
 #   policies.json      what listing the Actions policies answers; no policy when absent
 #   policy.<id>.json   what reading Actions policy <id> answers; 404 when absent
@@ -89,7 +94,7 @@ refused() { [[ ! -f $STUB_DIR/$1_refusal.json ]] || refuse "$(cat "$STUB_DIR/$1_
 needs_pro() { refuse '{"message":"Upgrade to GitHub Pro or make this repository public to enable this feature.","status":"403"}'; }
 d=$STUB_DIR
 
-repo_json='{"default_branch": "'$(cat "$d/default_branch.txt" 2>/dev/null || echo main)'", "fork": false, "permissions": {"admin": '$([[ -e $d/not_admin ]] && echo false || echo true)'}, "visibility": "'$(cat "$d/visibility.txt" 2>/dev/null || echo private)'",
+repo_json='{"default_branch": "'$(cat "$d/default_branch.txt" 2>/dev/null || echo main)'", "fork": '$([[ -e $d/fork ]] && echo true || echo false)', "permissions": {"admin": '$([[ -e $d/not_admin ]] && echo false || echo true)'}, "visibility": "'$(cat "$d/visibility.txt" 2>/dev/null || echo private)'",
   "allow_auto_merge": '$(cat "$d/auto_merge.txt" 2>/dev/null || echo true)', "delete_branch_on_merge": '$(cat "$d/delete_on_merge.txt" 2>/dev/null || echo true)', "allow_squash_merge": false,
   "allow_rebase_merge": true, "allow_merge_commit": true}'
 
@@ -115,7 +120,14 @@ case "$1 ${2:-}" in
     [[ ! -e $d/no_dev_rule ]] || needs_pro
     if [[ -e $d/no_rulesets ]]; then echo '[]' | out; exit 0; fi
     echo '[{"type": "deletion"}, {"type": "non_fast_forward"}]' | out ;;
-  "api repos/"*"/branches/dev") echo '{}' | out ;;
+  "api repos/"*"/branches/dev") [[ ! -e $d/dev_missing ]] || not_found; echo '{}' | out ;;
+  "api repos/"*"/git/ref/heads/"*) echo '{"object": {"sha": "0123456789abcdef0123456789abcdef01234567"}}' | out ;;
+  "api repos/"*"/git/refs") rm "$d/dev_missing" || exit 98; echo dev >>"$d/gate_branches.txt"; echo '{}' | out ;;
+  "api repos/"*"/actions/permissions")
+    if [[ $method == PUT ]]; then rm -f "$d/actions_off"; exit 0; fi
+    echo '{"enabled": '$([[ -e $d/actions_off ]] && echo false || echo true)'}' | out ;;
+  "repo set-default")
+    if [[ " $orig " == *' --view '* ]]; then cat "$d/set_default.txt" 2>/dev/null || true; else echo "$3" >"$d/set_default.txt"; fi ;;
   "repo edit") ;;
   "api repos/"*"/rulesets")
     [[ $method != POST ]] || refused ruleset
@@ -165,7 +177,8 @@ case "$1 ${2:-}" in
     [[ -d $d/environments/$envn ]] || not_found
     { cat "$d/environments/$envn/secrets" 2>/dev/null || true; } | jq -R '{name: .}' | jq -s . | out ;;
   "secret set")
-    [[ -n $envn && -d $d/environments/$envn ]] || { cat >/dev/null; not_found; }
+    if [[ -z $envn ]]; then cat >"$d/secret.$3"; rm -f "$d/repo_secret_gone"; exit 0; fi
+    [[ -d $d/environments/$envn ]] || { cat >/dev/null; not_found; }
     cat >"$d/secret.$envn.$3"
     printf '%s\n' "$3" >>"$d/environments/$envn/secrets" ;;
   "secret delete")
