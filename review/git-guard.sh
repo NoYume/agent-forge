@@ -511,6 +511,17 @@ read_commands() {
     out[++m] = "("
     if (m - free > 100) exit 3
   }
+  # What a long substitution prints of a flag that skips hooks or of the hooks key, as a command that stands for it.
+  function printed(t,   low, at, x, key) {
+    if (t !~ /echo|printf/) return ""
+    if (t ~ /(echo|printf)[^)`]*--no-(v|ve|ver|veri|verif|verify)([^a-z-]|$)/) return " : && echo --no-verify"
+    low = tolower(t)
+    if (!match(low, /(echo|printf)[^)`]*core\.hookspath/)) return ""
+    at = RSTART + RLENGTH - 14; x = substr(t, at)
+    match(x, /^[^ \t\n)"\047`;|&]*([ \t]+[^ \t\n)"\047`;|&-][^ \t\n)"\047`;|&]*)?/)
+    key = substr(x, 1, RLENGTH)
+    return " : && echo " (substr(t, at - 6, 6) ~ /-c[ \t]*["\047]?$/ ? "-c " : "") key
+  }
   function close_it(   k, s, option) {
     end_command(); while (nested > nests[d]) end_loop()
     if (out[m] == "(") m--; else out[++m] = ")"
@@ -520,6 +531,7 @@ read_commands() {
     if (kinds[d] != "(" || redirect != "") {   # a long one is left out, but for an -S in it: what it runs is printed already
       if (i - starts[d] < 200) for (k = starts[d]; k <= i; k++) s = s (C[k] == "\n" ? "\036" : C[k])
       else if (has_env && substr($0, starts[d], i - starts[d] + 1) ~ /[ \t\n"\047]-([0iv]*S|-s(p[a-z-]*)?[= \t\n)`"\047])/) option = " -S"
+      else option = printed(substr($0, starts[d], i - starts[d] + 1))
       add(s ? s : kinds[d] == "`" ? "`" option "`" : "$(" option ")")
     }
     d--
