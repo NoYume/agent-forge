@@ -105,7 +105,7 @@ Rules
 - Never let the code's exit status become the probe's own, because the code can end with 40 too. Use no
   `set -e` and no `exec` with a command, take the code's status into a variable, and write out the number
   in every `exit`. When a Python or Ruby part of the probe decides, it starts the project's code as a
-  process of its own, and the probe ends with `case $rc in 40|41) exit $rc ;; *) exit 1 ;; esac`.
+  process of its own, and the probe ends with `case $rc in 40|41|42) exit $rc ;; *) exit 1 ;; esac`.
 - Never write out text that looks like a key, a token or a password, not even an invented one. When the
   code needs that shape, put it together from parts as the probe runs, and print a name for it, not the
   text.

@@ -6,18 +6,20 @@
 # where a command can start. It doesn't see a command that is the last line of a probe: the container puts
 # an exit behind each probe for that. It doesn't look at eval, trap and shopt either. Those are for the judge.
 
-# Where a command can start. Not after "(", because a subshell gives its status back to the probe.
-def start: "(?:^|[;&|{)!]|(?<![\\w$-])(?:then|do|else|if|elif|while|until|time|command|builtin)(?=\\s))\\s*";
+# Where a command can start, with the variables that are set in front of it. Not after "(", because a
+# subshell gives its status back to the probe.
+def start: "(?:^|[;&|{)!]|(?<![\\w$-])(?:then|do|else|if|elif|while|until|time|command|builtin)(?=\\s))\\s*(?:[A-Za-z_]\\w*=[^\\s;&|()]*\\s+)*";
 # set with an e among its options, or with -o errexit. What follows "--" is no option.
 def sets_e: test(start + "set(?:\\s+(?:\\+[A-Za-z]+|-(?![A-Za-z]*e)[A-Za-z]+|[a-z]+))*\\s+(?:-[A-Za-z]*e[A-Za-z]*|-[A-Za-z]*o\\s+errexit)(?![\\w-])");
 # exec with more behind it than redirections.
 def execs: test(start + "exec(?![\\w-])(?!(?:\\s+(?:[0-9]+|\\{\\w+\\})?[<>&][<>&|]*\\s*(?:\"[^\"]*\"|\u0027[^\u0027]*\u0027|[^\\s;&|\"\u0027])+)*\\s*(?:$|[;|&)}#]))");
 # source or . with a file, whose exit would end the probe. A line of a jq filter can start with a dot too,
-# so what follows the dot has to look like a file.
-def loads: test(start + "(?:source\\s+[^\\s;&|=]|\\.\\s+[\"\u0027]?(?:\\.{0,2}/\\S|\\$|<\\(|[\\w.-]+\\.(?:ba)?sh(?!\\w)))");
+# so what follows the dot has to look like a file: a path, a variable, a quoted text or a name with .sh.
+def loads: test(start + "(?:source\\s+[^\\s;&|=]|\\.\\s+[\"\u0027]?(?:[\\w.-]*/[^\\s/]|\\$|<\\(|\"|[\\w.-]+\\.(?:ba)?sh(?!\\w)))");
 
 # Where a probe sets the variable $v. The capture is what it gets, or null after read, for and printf -v.
-def sets($v): "(?<![\\w$])(?:(?:read|for|printf\\s+-v)\\s(?:[^;&|\\n]*[^\\w$;&|\\n])?" + $v + "(?!\\w)|" + $v + "[ \\t]*\\+?=(?!=)[ \\t]*([^\\s;&|)]*))";
+# v=$v sets nothing, and it mostly stands in a printed text.
+def sets($v): "(?<![\\w$])(?:(?:read|for|printf\\s+-v)\\s(?:[^;&|\\n]*[^\\w$;&|\\n])?" + $v + "(?!\\w)|" + $v + "[ \\t]*\\+?=(?!=)(?![\"\u0027]?\\$(?:" + $v + "|\\{" + $v + "\\})[\"\u0027]?(?:[\\s;&|)]|$))[ \\t]*([^\\s;&|)]*))";
 # Whether the probe itself decided the number in $v: $all of it sets $v to plain numbers alone, or $before,
 # the part through the exit in question, compares $v with both 40 and 41 after setting it for the last time.
 def settled($v; $all; $before):
@@ -25,7 +27,7 @@ def settled($v; $all; $before):
   or ($before[([$before | match(sets($v); "g") | .offset + .length][-1] // 0):]
       | ("(?<![\\w$])\\$?\\{?" + $v + "\\}?\"?\\s*(?:[!=]?=|-eq|-ne)\\s*\"?") as $is
       | (test($is + "40\\b") and test($is + "41\\b"))
-        or test("case\\s+\"?\\$\\{?" + $v + "\\}?\"?\\s+in\\s(?:[\\s\\S]*[\\s;])?\\(?(?:40\\s*\\|\\s*41|41\\s*\\|\\s*40)\\s*\\)"));
+        or test("case\\s+\"?\\$\\{?" + $v + "\\}?\"?\\s+in\\s(?:[\\s\\S]*[\\s;])?\\(?(?=[0-9\\s|]*\\b40\\b)(?=[0-9\\s|]*\\b41\\b)[0-9]+(?:\\s*\\|\\s*[0-9]+)*\\s*\\)"));
 # exit without a plain number or a settled variable. With "(", "!" or "}" next, or a quote right behind it,
 # it is not bash's exit but that of awk or Python.
 def exits($all; $before):

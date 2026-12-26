@@ -9,11 +9,12 @@ The answer about a claim is no (tests_claim false) when one of these is true, wh
 
 1. The probe tests something other than the claim.
 2. The probe only searches the repo's files for text and never runs anything.
-3. The probe loads the pull request's code into its own shell, for example with `source` or `eval`,
-   instead of running it as a separate process.
+3. The probe loads the pull request's code into its own shell, for example with `source`, `.` or
+   `eval`, instead of running it as a separate process.
 4. The probe's own shell can end with the exit status of the code instead of a verdict, for example
    through `exit $?`. A `set -e` or `exec` in a child process or a stand-in doesn't matter, and neither
-   does `exit $rc` after a part of the probe that decides between 40 and 41 itself.
+   does `exit $rc` after a part of the probe that decides between 40 and 41 itself, unless that part
+   imports the pull request's code.
 5. The new code exited with 40, the claim is about a whole kind of input, and the probe tried only one
    such input, or repeated it with changes that don't matter. Two that differ are enough, and a claim
    about one exact input or state needs only that one.
