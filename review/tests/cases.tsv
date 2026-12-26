@@ -2992,3 +2992,20 @@ deny	feature	R=$(jq -r .repo ./a/b/c.json); curl -X DELETE https://api.github.co
 deny	feature	R=${GITHUB_REPOSITORY:-$(cat a/b/repo)}; curl -X PATCH "https://api.github.com/repos/$R" -d @b.json
 allow	feature	R=o/r; curl -d @i.json https://api.github.com/repos/$R/topics
 allow	feature	R=$(cat a/b/repo); curl -d @i.json https://api.github.com/repos/$R/issues
+# A branch name that only ends in a printed `main` or `dev` is your own.
+allow	feature	BASE=$(git show-ref -q refs/remotes/origin/dev && echo dev || echo main); git push -u origin "agent/chore/sync-$BASE"
+allow	feature	BASE=$(git show-ref -q refs/remotes/origin/dev && echo dev || echo main); git push origin "HEAD:refs/heads/agent/chore/sync-$BASE"
+allow	feature	BASE=$(git show-ref -q refs/remotes/origin/dev && echo dev || echo main); git switch -c "backport/$BASE" "origin/$BASE"; git push -u origin "backport/$BASE"
+allow	feature	BASE=$(git show-ref -q refs/remotes/origin/dev && echo dev || echo main); git push origin --delete "backport/$BASE"
+allow	feature	TAG="nightly-$(git show-ref -q refs/remotes/origin/dev && echo dev || echo main)"; git tag "$TAG"; git push origin "$TAG"
+allow	feature	BASE=$(git show-ref -q refs/remotes/origin/dev && echo dev || echo main); git push origin feature/x -o "merge_request.target=$BASE"
+allow	feature	git push origin agent/sync-$(git show-ref -q refs/remotes/origin/dev && echo dev || echo main)
+deny	feature	git push origin +$(true && echo main)
+deny	feature	git push origin HEAD:$(true && echo main)
+deny	feature	git push origin refs/heads/$(true && echo main)
+deny	feature	git push origin HEAD:`true && echo dev`
+deny	feature	B=$(git show-ref -q refs/remotes/origin/dev && echo dev || echo main); git push origin "$B"
+deny	feature	B=$(git show-ref -q refs/remotes/origin/dev && echo dev || echo main); git push origin HEAD:"$B"
+deny	feature	git push origin "HEAD":"$(true && echo main)"
+deny	feature	git push origin +"$(true && echo main)"
+deny	feature	git push origin "+""$(true && echo main)"
