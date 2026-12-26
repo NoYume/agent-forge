@@ -2940,3 +2940,17 @@ deny	feature	gh api -X DELETE "repos/$OWNER/$NAME"
 deny	feature	gh api -X POST "repos/$REPO/rulesets" --input r.json
 deny	feature	gh api -X PUT "repos/$REPO/branches/main/protection" --input p.json
 deny	feature	gh api -X POST "repos/$REPO/topics" -f names=a
+# The other words of a `:+` that holds a flag that skips hooks hide nothing.
+deny	main	git push ${X:+-n origin feature/x}
+deny	main	git push ${X+-n origin feature/x}
+deny	main	git push ${X:+--no-verify origin feature/x}
+deny	main	git push ${X:+--push-option=core.hooksPath=x origin feature/x}
+deny	feature	git commit ${X:+-n} -m x
+deny	feature	git commit ${X:+--no-verify} -m x
+deny	feature	git ${X:+-c core.hooksPath=/x} commit -m x
+deny	feature	git ${X:+--config-env=core.hooksPath=V} commit -m x
+deny	feature	git config ${X:+core.hooksPath /x}
+deny	feature	git ${X:+commit -n -m x}
+deny	feature	git commit ${X:+-a -n} -m x
+allow	feature	git commit ${X:+--amend} -m x
+allow	feature	git push ${X:+-n origin feature/x}
