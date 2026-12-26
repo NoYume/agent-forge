@@ -2003,3 +2003,11 @@ deny	feature	gh pr merge 6 --rebase; ls --auto;ls
 deny	feature	x=$(gh pr merge 5 --auto); gh pr merge 6 --rebase
 deny	feature	gh pr merge 6 --rebase --body "see --auto)"
 deny	feature	gh pr merge 5 --rebase --auto-off;ls
+deny	feature	git config core.hooksPath --get
+deny	feature	git config core.hooksPath --show-origin
+deny	feature	git config core.hooksPath --global
+deny	feature	git config --global core.hooksPath --get 2>/dev/null
+deny	feature	git config core.hooksPath /dev/null --get
+allow	feature	git config get --all core.hooksPath
+allow	feature	git config --get core.hooksPath --show-origin
+allow	feature	git config core.hooksPath 2>/dev/null

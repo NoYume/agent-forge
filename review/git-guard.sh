@@ -1264,13 +1264,15 @@ no_hooks_path() { local word; for word; do known "$word"; ! grep -qi '^core\.hoo
 only_reads() {
   local get=0 names=0
   while (( $# )); do
+    if (( names )); then names=$((names + 1)); shift; continue; fi   # git reads no option behind the key: that is the value
     case $1 in
       --get | --get-all | --get-regexp | --get-urlmatch) get=1 ;;
+      --all | --regexp) (( get )) || return 1 ;;   # flags of `git config get`
       -f | --file | --blob | --type | --default) shift ;;
       --global | --system | --local | --worktree | --includes | --no-includes | --show-origin | --show-scope | --name-only) ;;
       -z | --null | --bool | --int | --path | --file=* | --type=* | --default=*) ;;
       -*) return 1 ;;
-      get) (( names )) && names=$((names + 1)) || get=1 ;;
+      get) get=1 ;;
       *) names=$((names + 1)) ;;
     esac
     (( $# )) && shift
