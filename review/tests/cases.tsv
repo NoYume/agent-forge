@@ -2540,3 +2540,14 @@ allow	feature	curl -fsSL "https://api.github.com/repos/$OWNER/$(basename "$PWD")
 # A substitution in a substitution, on a path below the repo.
 allow	feature	gh api -X POST "repos/$(cat "$(echo repo)")/issues/5/comments" -f body=x
 deny	feature	gh api -X DELETE "repos/$(cat "$(echo repo)")"
+# A list behind a repo that a substitution names is no part of the name.
+deny	feature	gh api -X PATCH "repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)" -F allow_auto_merge=true
+deny	feature	gh api -X POST "repos/$(cat repo)/topics" -f names=a
+allow	feature	gh api "repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)/issues" -f title=x -f body=y
+allow	feature	gh api "repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)/pulls" -f title=x -f head=a -f base=dev
+allow	feature	gh api -X POST "repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)/labels" -f name=bug -f color=f00
+allow	feature	gh api -X POST "repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)/milestones" -f title=v2
+allow	feature	gh api -X POST "repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)/dispatches" -f event_type=x
+allow	feature	for t in a b; do gh api "repos/$(cat repo)/issues" -f title="$t"; done
+allow	feature	gh api -X POST "repos/$(cat repo)/hooks" --input h.json
+allow	feature	cat > x.sh <<'EOF'{nl}gh api "repos/$(cat repo)/issues" -f title=x{nl}EOF

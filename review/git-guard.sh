@@ -187,8 +187,8 @@ if has "${gh}api" && has "$write_method" && has "rulesets|/protection|$repo_url"
 # before the path or behind it. Only a host and slashes may stand in front of `repos/`: `-F
 # id="$(gh api "repos/$REPO" --jq .node_id)"` reads a repo for a field.
 seg="(\\\$\([^()]*\)|\\\$[^(/[:space:]\"';&|)>]+)"   # a part of the path that only a run would tell
-name="[^/\$[:space:]\"';&|)>]+"
-var_path="[\"']?([^[:space:];&|\"'=]*/)?repos/($seg(/($seg|$name))?|$name/$seg)/?"   # the path, with the quote before it
+plain_seg="[^/\$[:space:]\"';&|)>]+"   # one that is written out
+var_path="[\"']?([^[:space:];&|\"'=]*/)?repos/($seg(/($seg|$plain_seg))?|$plain_seg/$seg)/?"   # the path, with the quote before it
 writes="[[:space:]]+((-[[:alpha:]]*X|--method|--request)[[:space:]=\"']*([Pp][Oo][Ss][Tt]|[Pp][Uu][Tt]|[Pp][Aa][Tt][Cc][Hh]|[Dd][Ee][Ll][Ee][Tt][Ee])[\"']?|-i*[fF]|(--field|--raw-field|--input)[[:space:]=]+)"
 words="([[:space:]]+$part+)*"
 # The gh commands that hold such a path and a flag that writes are cut out first: the patterns for where the two stand
@@ -200,6 +200,7 @@ var_end="([[:space:];&|)>]|[\"']([^/]|$)|$)"   # behind a quote, a slash goes on
 # around another one left as it is. A list behind the repo gets a part in front, so that it is not taken for a name.
 lists='issues|pulls|releases|labels|comments|hooks|keys|dispatches|merges|forks|milestones|deployments|actions|git|contents'
 flat=$typed
+[[ $typed != *repos/* || $typed != *'$('* ]] || flat=$(LC_ALL=C sed -E "s#(repos/\\\$\([^()]*\))/($lists)([[:space:]\"';&|)>]|\$)#\1/_/\2\3#g" <<<"$typed")
 [[ $typed != *repos/* ]] || flat+=$'\n'$(joined "$cmd" | LC_ALL=C sed -E 's/`[^`]*`/$_/g; s/\$\([^()]*\)/$_/g; p; s/\$\([^()]*\)/$_/g' | words |
   LC_ALL=C sed -E "/repos\//{ s/\"([^\"[:space:]]*)\"/\1/g; s#(repos/[^/[:space:]]+)/($lists)([[:space:];&|)>]|\$)#\1/_/\2\3#g; }")
 found=$(grep -Eo -- "${w}gh$words" <<<"$flat" | grep -E '[[:space:]]api([[:space:]]|$)' | grep -E -- "[[:space:]]$var_path$var_end" | grep -E -- "$writes")
