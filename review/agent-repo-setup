@@ -937,10 +937,13 @@ if (( settings_read )) && [[ $settings != "true $keep_dev false true true" ]]; t
 fi
 
 # Gate files against the templates, on origin/dev (or the default branch). Setup doesn't open
-# the update PR; it says to run --update and counts as not finished.
-if ! git fetch -q origin 2>/dev/null; then
+# the update PR; it says to run --update and counts as not finished. It fetches those two branches and no other: a clone of
+# one branch gets both, and a branch of someone else's that git can't store changes nothing here.
+refs=("+refs/heads/$def:refs/remotes/origin/$def")
+[[ $def == dev ]] || (( dev_gate )) || refs+=("+refs/heads/dev:refs/remotes/origin/dev")
+if ! git fetch -q origin "${refs[@]}"; then
   if [[ $mode == check ]]; then todo+=("origin not fetched, so the gate files were compared with the last fetch")
-  else waiting+=("Couldn't fetch origin, so the gate files were compared with the last fetch. Run agent-repo-setup again."); fi
+  else waiting+=("Couldn't fetch origin (see the error above), so the gate files were compared with the last fetch. Run agent-repo-setup again."); fi
 fi
 gate_ref=origin/dev; git rev-parse -q --verify refs/remotes/origin/dev >/dev/null || gate_ref=origin/$def
 gate_diff "$gate_ref"

@@ -1499,6 +1499,31 @@ su; want_rc "origin not fetched: run" 1
 check "origin not fetched: run says so" grep -qF "Couldn't fetch origin" "$c/out"
 su --check; want_rc "origin not fetched: check" 1
 check "origin not fetched: check says so" grep -qF 'origin not fetched' "$c/out"
+check "origin not fetched: git's own message is there" grep -q '^fatal: ' "$c/err"
+# Only the branches that get compared are fetched. Another one that git can't store keeps no repo red.
+new_repo current
+git -C "$w" push -q origin main:refs/heads/agent; git -C "$w" fetch -q origin
+git -C "$bare" update-ref -d refs/heads/agent; git -C "$bare" update-ref refs/heads/agent/fix/x main
+check_not "a branch git can't store: a plain fetch fails" git -C "$w" fetch -q origin
+su --check; want_rc "a branch git can't store: check" 0
+su; want_rc "a branch git can't store: run" 0
+new_repo old
+git -C "$bare" update-ref refs/heads/dev "$(git -C "$bare" commit-tree -p dev -m next 'dev^{tree}')"
+touch "$w/.git/refs/remotes/origin/dev.lock"
+su --check; want_rc "dev can't be stored: check" 1
+check "dev can't be stored: check says so" grep -qF 'origin not fetched' "$c/out"
+check "dev can't be stored: git says why" grep -qF 'dev.lock' "$c/err"
+# A clone of one branch gets the other one too, so an older gate there isn't missed.
+only_branch() { # only_branch <branch> <the other one>: what `git clone --single-branch -b <branch>` leaves
+  git -C "$w" config remote.origin.fetch "+refs/heads/$1:refs/remotes/origin/$1"
+  git -C "$w" symbolic-ref --delete refs/remotes/origin/HEAD; git -C "$w" update-ref -d "refs/remotes/origin/$2"
+}
+new_repo old; dev_commit "the update PR" cp -R "$tpl/." .; only_branch dev main
+su --check; want_rc "a clone of dev, main has the older gate: check" 1
+check "a clone of dev, main has the older gate: check names main" grep -qF 'the gate update on main (merge dev into main)' "$c/out"
+new_repo current; dev_commit "older rules" bash -c 'echo older >.github/agent-gate/gate.jq'; only_branch main dev
+su; want_rc "a clone of main, dev has the older gate: run" 1
+check "a clone of main, dev has the older gate: run names dev" grep -qF 'Gate files out of date on origin/dev' "$c/out"
 no_dev; : >"$c/log"
 su --dry-run; want_rc "no dev: dry run" 0
 check "no dev: dry run shows the branch it would make" grep -qF 'would run: gh api repos/NoYume/stub/git/refs -f ref=refs/heads/dev' "$c/out"
