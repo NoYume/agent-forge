@@ -1203,8 +1203,8 @@ j_holds "judge: the flags give one tool, which carries the answer" cmp "$jd/clau
   --setting-sources project --disable-slash-commands --no-session-persistence --json-schema "$j_schema" \
   --output-format stream-json --verbose)
 j_one; j_run GH_TOKEN=x GITHUB_TOKEN=y VERIFY_TOKEN_CHECK=abcdefghijkl
-is "judge: the CLI runs in an empty folder and gets no other token" \
-  $'cwd-empty yes\ndisable-mds 1\nupdater-off 1\ngh-token \ngithub-token \ntoken-check ' "$(cat "$jd/claude.env")"
+is "judge: the CLI runs in an empty folder, with no git status, and gets no other token" \
+  $'cwd-empty yes\ndisable-mds 1\ngit-off 1\nupdater-off 1\ngh-token \ngithub-token \ntoken-check ' "$(cat "$jd/claude.env")"
 j_holds "judge: the prompt starts with judge-prompt.md" \
   cmp <(head -c "$(wc -c <"$here/../../.github/verifier/judge-prompt.md")" "$jd/claude.in") "$here/../../.github/verifier/judge-prompt.md"
 is "judge: its folder is gone" "" "$(ls -A "$jt")"
