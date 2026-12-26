@@ -2583,3 +2583,15 @@ allow	feature	O=$(case $1 in a) echo x;; esac); git commit -m "$O"
 allow	feature	x=$(case $1 in a) echo 1;; esac{nl}); git commit -m x
 allow	feature	x=$(case $1 in a) echo 1;; esac ); git commit -m x
 allow	feature	x=$(case $1 in (a) echo 1;; (*) echo esac;; esac; true); git commit -m x
+# A `case` behind another command of a substitution, or in another `case`: what stands behind the substitution counts.
+deny	feature	git commit $(x=1; case $1 in a) echo -q;; esac) --no-verify -m x
+deny	feature	git commit $(if true; then case $1 in a) echo -q;; esac; fi) --no-verify -m x
+deny	feature	git commit $(case $1 in a) case $2 in b) echo -q;; esac;; c) echo -v;; esac) --no-verify -m x
+deny	feature	git push $(x=1; case $1 in a) echo -q;; esac) origin main
+allow	feature	git commit $(x=1; case $1 in a) echo -q;; esac) -m x
+allow	feature	x=$(echo case esac); git commit -m "$x"
+allow	feature	x=$(grep -c case f.sh); git commit -m x
+allow	feature	x=$(cat <<'EOF'{nl}case a in{nl}EOF{nl}); git commit -m "$x"
+allow	feature	x=$(for case in a b; do echo "$case"; done); git commit -m x
+allow	feature	x=$(case $1 in a) { echo 1; } esac; echo 2); git commit -m x
+deny	feature	git commit $(for case in a b; do echo -q; done) --no-verify -m x

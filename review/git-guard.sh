@@ -28,11 +28,11 @@
 #     `Makefile`); a script that it writes and starts behind a program the guard doesn't know (`rtk ./x.sh`); a string or
 #     a heredoc handed to another program (`python3 -c`, `python3 -`, `screen`, `tmux send-keys`); a string handed to a
 #     function or to an array; the arguments of a shell (`set -- ...; git commit "$@"`); a command in a variable after a
-#     program that isn't known here (`mytool $A`); a word that only a run would tell (`$(cat name.txt)`, `read b`,
-#     `xargs`, `ma?n`, `${!X}`, `pu${X}sh` when nothing in the command sets X); words cut by another `IFS`; zsh's short
-#     loops (`for b (main dev) git push origin $b`); a commit in a worktree that the command itself adds on `main`; what
-#     `git bisect run` runs; what is set for one program alone or exported for git (`GIT_DIR=../x git commit`,
-#     `env B=main bash -c ...`, `X=1 git ${X:-push}`, `export GIT_CONFIG_COUNT=...`).
+#     program that isn't known here (`mytool $A`); a word that only a run would tell (`$(cat name.txt)`, `$(... && echo
+#     main)`, `read b`, `xargs`, `ma?n`, `${!X}`, `pu${X}sh` when nothing in the command sets X); words cut by another
+#     `IFS`; zsh's short loops (`for b (main dev) git push origin $b`); a commit in a worktree that the command itself
+#     adds on `main`; what `git bisect run` runs; what is set for one program alone or exported for git (`GIT_DIR=../x git
+#     commit`, `env B=main bash -c ...`, `X=1 git ${X:-push}`, `export GIT_CONFIG_COUNT=...`).
 #   - Also not seen, for the rules that aren't about commits, pushes or hooks: a word in a variable (`gh pr $M 5`); and,
 #     except for a merge, a word in `$'...'` or the last word of a `gh` command behind a flag value that is a `$(...)`
 #     with brackets in it or a quoted text over two lines; inside a string for `bash -c` or a quoted `$( )`, a `gh`
@@ -422,7 +422,8 @@ read_commands() {
   function end_word(   k) {
     if (!has) return
     word = word part
-    if (d && word == "esac") cased[d] = 0
+    if (d && word == "case" && leads && !redirect && last !~ /^(for|function)$/) cased[d]++
+    if (d && word == "esac" && (leads || last ~ /^(fi|done|esac|\})$/) && cased[d]) cased[d]--
     if (redirect == "<<") { heredoc[++waiting] = word; expands[waiting] = !quoted }
     else if (redirect == "<<<") text(word)
     else if (redirect) named[base(word)]
@@ -514,7 +515,7 @@ read_commands() {
     scripts[d] = script; blocks[d] = block; freshes[d] = fresh; leadses[d] = leads; ats[d] = at; setses[d] = sets; lasts[d] = last; runners[d] = runner
     sayses[d] = says; printfs[d] = printf_; firsts[d] = first; from_pipes[d] = from_pipe; counts[d] = count; nests[d] = nested; looses[d] = loose || q == ""
     script = block = sets = says = from_pipe = count = loose = 0; leads = at = fresh = 1; last = runner = ""
-    cased[d] = kind == "$" && substr($0, i, 40) ~ /^\$\([ \t\n]*case[ \t\n]/
+    cased[d] = 0
     outer = outer chain "."; chain = ++chains; first = m + 2
     q = word = part = line = redirect = ""; has = keep = has_env = 0
     out[++m] = "("
@@ -537,7 +538,7 @@ read_commands() {
       if (k < n && says_n(seg[k])) short = " : && echo -n"
       if (!match(seg[k], /echo|printf/)) continue
       r = substr(seg[k], RSTART)
-            low = tolower(r)
+      low = tolower(r)
       if (key == "" && (at = index(low, "core.hookspath"))) {
         x = substr(r, at)
         match(x, /^[^ \t\n)"\047`;|&]*([ \t]+[^ \t\n)"\047`;|&-][^ \t\n)"\047`;|&]*)?/)
@@ -666,7 +667,7 @@ read_commands() {
       }
       if (c == "(") { open("("); continue }
       if (c == ")") {
-        if (d && cased[d] && word part != "esac") end_command()   # the `)` of a pattern in `$(case ...`
+        if (d && cased[d] > (word part == "esac")) end_command()   # the `)` of a pattern in a `case`
         else if (d) close_it(); else end_chain()
         continue
       }
