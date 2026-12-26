@@ -2954,3 +2954,17 @@ deny	feature	git ${X:+commit -n -m x}
 deny	feature	git commit ${X:+-a -n} -m x
 allow	feature	git commit ${X:+--amend} -m x
 allow	feature	git push ${X:+-n origin feature/x}
+# What `echo` or `printf` prints in an unquoted substitution are words of the push.
+deny	feature	git push origin $(case x in x) echo main;; esac)
+deny	feature	git push origin $(true && echo main)
+deny	feature	git push origin $(true; echo dev)
+deny	feature	git push origin `true && echo master`
+deny	feature	git push origin $(true && printf %s HEAD:main)
+deny	feature	git push $(true && echo origin main)
+deny	feature	git push origin $([ -f x ] || echo refs/heads/main){nl}ls
+allow	feature	git push origin $(git branch --show-current | grep -v main)
+allow	feature	git push origin $(echo feature/a)
+allow	feature	git push origin $(git branch --list | grep -v main | head -n 1)
+allow	feature	git push origin $(true && echo maintenance)
+allow	feature	git push origin $(true && echo feature/main-page)
+allow	feature	git push origin $(true && echo feature/a) && echo main
