@@ -476,7 +476,8 @@ else unread "the labels"; fi
 
 # Environments. agent-model holds the model's token and agent-verdict holds the app's key. Each admits
 # the default branch only, so a workflow on any other branch can't read its secrets. A branch someone
-# else admitted is reported and left: only the owner knows why it is there. `sealed` lists the
+# else admitted is reported and left: only the owner knows why it is there. A rule can also admit a tag,
+# and one for a tag named after the default branch doesn't admit the branch. `sealed` lists the
 # environments this run saw limited to the default branch alone, and secrets go into no other, so a
 # lookup or a write that fails never leaves the key where another branch could read it.
 sealed=' '
@@ -495,7 +496,7 @@ for e in agent-model agent-verdict; do
   fi
   admitted=
   if [[ $limited != missing ]] || (( ! dry )); then   # a dry run made no environment, so it has no list to read
-    admitted=$(gh api "repos/$repo/environments/$e/deployment-branch-policies" --jq '.branch_policies[].name' 2>&1) ||
+    admitted=$(gh api "repos/$repo/environments/$e/deployment-branch-policies" --jq '.branch_policies[] | if .type == "tag" then "tag \(.name)" else .name end' 2>&1) ||
       { unread "the branches environment $e admits"; continue; }
   fi
   if ! grep -qxF "$def" <<<"$admitted"; then
