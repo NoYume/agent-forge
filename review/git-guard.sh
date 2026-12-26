@@ -1588,9 +1588,9 @@ only_reads() {
 }
 
 # A merge, a rebase or a pull, where -n is no --no-verify: judge_merge <merge|rebase|pull> <words>. rebase runs the
-# command of -x, in the repo that git's own flags name.
+# command of -x, in the repo that git's own flags name, on the branch of its second name when it has two.
 judge_merge() {
-  local sub=$1 here=$aim
+  local sub=$1 here=$aim names=() runs=() each
   shift
   while (( $# )); do
     case $1 in
@@ -1599,17 +1599,26 @@ judge_merge() {
       -s | --strategy | -X | --strategy-option) shift ;;
       --no-verify-s*) ;;
       --no-v | --no-ve | --no-ver | --no-veri*) deny "$skipped_hooks" ;;
-      --ex | --exe | --exec) [[ $sub != rebase ]] || judge_apart "${2:-}"; shift ;;   # git takes a long flag cut short
-      --ex=* | --exe=* | --exec=*) judge_apart "${1#*=}" ;;
+      --ex | --exe | --exec) [[ $sub != rebase ]] || runs+=("${2:-}"); shift ;;   # git takes a long flag cut short
+      --ex=* | --exe=* | --exec=*) runs+=("${1#*=}") ;;
+      --on | --ont | --onto) shift ;;
       --*) ;;
       [\$\`]*) [[ ! $1 =~ $prints_flag ]] || deny "$skipped_hooks" ;;
       # -x, also behind rebase's flags that take no value (`-ix`): its command is the rest of the word, or the next one.
       -*x*)
         if [[ $sub == rebase && $1 =~ ^-[qvnfmik]*x(.*)$ ]]; then
-          if [[ -n ${BASH_REMATCH[1]} ]]; then judge_apart "${BASH_REMATCH[1]}"; else judge_apart "${2:-}"; shift; fi
+          if [[ -n ${BASH_REMATCH[1]} ]]; then runs+=("${BASH_REMATCH[1]}"); else runs+=("${2:-}"); shift; fi
         fi ;;
+      -*) ;;
+      "$sub") names=() ;;   # zsh's reading has git's own words in front, up to this one
+      *) names+=("$1") ;;
     esac
     (( $# )) && shift
+  done
+  for each in ${runs[@]+"${runs[@]}"}; do
+    # `rebase <upstream> <branch>` checks the branch out first.
+    [[ ${#names[@]} != 2 || ! ${names[1]} =~ ^[A-Za-z0-9_./-]+$ ]] || each="git checkout ${names[1]} && $each"
+    judge_apart "$each"
   done
 }
 
