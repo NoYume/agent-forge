@@ -442,7 +442,7 @@ read_commands() {
     end_word(); redirect = ""
     if (script) runs_text = 1   # a shell with no file reads its input
     if (line ~ /\037(([^\037]*\/)?gh\037repo|([^\037]*\/)?git(\037-[cC]\037[^\037]*|\037-[^\037]*)*)\037clone\037/) clones = keep = 1
-    if (line ~ /\037\034?([^\037]*\/)?gh\037(.*\037)?merge(\037|$)/) keep = 1
+    if (match(line, /\037\034?([^\037]*\/)?gh\037/) && substr(line, RSTART + RLENGTH - 1) ~ /\037merge(\037|$)/) keep = 1
     if (sets && !keep) { if (length(line) > 2000 || ++setters > 300) sets = 0; else free++ }
     if (keep && line ~ /^\037\034?[^\037=]*[$`]/ && ++varied <= 300) free++   # a cheap one: most are no command that is judged here
     if (keep || sets) {
