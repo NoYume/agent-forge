@@ -810,14 +810,20 @@ cut_braces() { # the innermost braces first
 # blank of what it holds, but not at one inside a `$( )`, a `${ }` or backticks that stand in the command. A bracket in
 # quotes inside one of those counts for nothing. One that never closes was text, so the rest is cut at every blank.
 # What the command had in quotes is not in the word, so `"a "$B" -n c"` is cut at its own blanks too.
+# A hook flag written out in the word may be what it gives (`$([ -n "$CI" ] && echo --no-...)`), so git gets it as a
+# word of its own too: `-c core.hooksPath` in front, where git's own flags stand, and the others behind.
 cut_blanks() {
   local each
   (( (cuts += ${#1} + 500) <= 200000 )) || give_up
   while IFS= read -r each; do given+=("$each"); done < <(printf '%s' "${1//$'\036'/ }" | LC_ALL=C awk '
     BEGIN { RS = "\001" }
     {
-      n = split($0, piece, /[ \t\n]+/); first = 1; depth = ticks = 0; quote = ""
+      n = split($0, piece, /[ \t\n]+/); first = 1; depth = ticks = 0; quote = ""; flags = ""
+      if ($0 ~ /(^|[^A-Za-z0-9_-])(-c|--config|--config-env)[ \t\n=]*["\047]?[Cc]ore\.[Hh]ooks[Pp]ath/) print "-c\ncore.hooksPath="
       for (i = 1; i <= n; i++) {
+        if (match(piece[i], /(^|["\047(`;&|{])--no-v[a-z-]*/)) {
+          x = substr(piece[i], RSTART, RLENGTH); sub(/^[^-]*/, "", x); flags = flags x "\n"
+        }
         m = split(piece[i], c, "")
         for (k = 1; k <= m; k++) {
           x = c[k]
@@ -836,6 +842,7 @@ cut_blanks() {
         first = i + 1
       }
       for (; first <= n; first++) if (piece[first] != "") print piece[first]
+      printf "%s", flags
     }')
   (( ${#given[@]} < 5000 )) || give_up
 }
