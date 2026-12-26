@@ -1544,7 +1544,7 @@ git -C "$bare" update-ref refs/heads/dev "$(git -C "$bare" commit-tree -p dev -m
 touch "$w/.git/refs/remotes/origin/dev.lock"
 su --check; want_rc "dev can't be stored: check" 1
 check "dev can't be stored: check says so" grep -qF 'origin not fetched' "$c/out"
-check "dev can't be stored: git says why" grep -qF 'dev.lock' "$c/err"
+check "dev can't be stored: git says why" grep -q '^error: .*refs/remotes/origin/dev' "$c/err"
 # A clone of one branch gets the other one too, so an older gate there isn't missed.
 only_branch() { # only_branch <branch> <the other one>: what `git clone --single-branch -b <branch>` leaves
   git -C "$w" config remote.origin.fetch "+refs/heads/$1:refs/remotes/origin/$1"
