@@ -133,9 +133,10 @@ write_method='(-[[:alpha:]]*X|--method|--request)[[:space:]="'\'']*([Pp][Oo][Ss]
 # The flag is its own only up to the next operator outside quotes, so `awk -F=` behind a pipe is none of it.
 write_method+="|${gh}api([[:space:]]+$part+)*[[:space:]]+-i*[fF]"
 write_method+="|${gh}-i*[fF][^[:space:]]"   # and in front of `api` (`gh -fname=x api`)
-api_write="$write_method|(^|[[:space:]])(-d|--data[a-z-]*|--json)([[:space:]=]|$)"
-# curl takes -d's value joined to it too, and -d can stand with other short flags (`-sd@f`). Only curl's: `cut -d,` is none.
-api_write+="|${w}curl([[:space:]]+$part+)*[[:space:]]+-[sSfLkgiIvNnjqRZOJ0-9#]*d"
+api_write="$write_method|(^|[[:space:]])(-d|-T|--data[a-z-]*|--json|--form[a-z-]*|--upload-file)([[:space:]=]|$)"
+# curl takes the value of -d, -F and -T joined to it too, and each can stand with other short flags (`-sd@f`, `-sT f`).
+# Only curl's: `cut -d,` is none.
+api_write+="|${w}curl([[:space:]]+$part+)*[[:space:]]+-[sSfLkgiIvNnjqRZOJ0-9#]*[dFT]"
 
 # --- Rules that hold in every repo ---------------------------------------------------
 
