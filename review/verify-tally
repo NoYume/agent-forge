@@ -43,9 +43,10 @@
 #
 # A PR that can't be read stops no other PR. One with more than 250 commits or 100 force-pushes stays like
 # that for good. The PR keeps its saved row. Without one it gets a row of "?" with no commit, which counts
-# for nothing unless "fixed later by" is filled, until a run can read the PR. stderr and a line under the
-# table name the PR and the reason. When not one of the PRs that have a report, or may have one, can be read,
-# the run ends with an error and writes nothing.
+# for nothing unless "fixed later by" is filled, until a run can read the PR. If the PR has no report then,
+# the row goes, but a filled one stays and still counts as wrong. stderr and a line under the table name the
+# PR and the reason. When not one of the PRs that have a report, or may have one, can be read, the run ends
+# with an error and writes nothing.
 #
 # A run takes 3 to 17 seconds for each PR that has a report's comment or a saved row, and longer after
 # many force-pushes: each replaced commit costs one more call.
@@ -382,8 +383,9 @@ jq -s -c --slurpfile saved "$tmp/saved.json" --arg today "$(date -u +%Y-%m-%d)" 
      | if .unread then unread($s; .unread)
        else try row($pr; (if $s.commit then $s else null end); ($s.fixed // "  ")) catch (. as $why | $in | unread($s; $why)) end] as $built
   | [.[].pr] as $read
-  | [$saved | to_entries[] | (.key | tonumber) as $pr | select(IN($pr; $built[].pr) | not) | select(.value.commit or (IN($pr; $read[]) | not))
-     | {pr: $pr, open: false} + (.value | kept)] as $kept
+  | [.[] | select(.open) | .pr] as $open
+  | [$saved | to_entries[] | (.key | tonumber) as $pr | select(IN($pr; $built[].pr) | not) | select(.value.commit or (.value.fixed | trimmed) != "" or (IN($pr; $read[]) | not))
+     | {pr: $pr, open: IN($pr; $open[])} + (.value | kept)] as $kept
   | ($built + $kept | sort_by(-.pr)) as $rows
   | (reduce $rows[] as $r ({right: 0, wrong: 0, unmarked: 0, other: 0}; .[$r | verdict] += 1)) as $t
   | [$rows[] | select(.why)] as $unread
