@@ -189,7 +189,12 @@ words="([[:space:]]+$part+)*"
 # The gh commands that hold such a path and a flag that writes are cut out first: the patterns for where the two stand
 # take Linux most of a minute on one text of 100 KB. A command longer than 2000 characters counts without them.
 var_end="([[:space:]\"';&|)>]|$)"
-found=$(grep -Eo -- "${w}gh$words" <<<"$typed" | grep -E -- "[[:space:]]$var_path$var_end" | grep -E -- "$writes")
+# One more copy is searched, with continued lines joined and each $(...) made one word: the bare copy has no quoted
+# text with a blank, so a path such as "repos/$(cat repo)" is gone from it, and in the others a quoted `gh` starts a match
+# that its closing quote ends.
+flat=$typed
+[[ $typed != *repos/* ]] || flat+=$'\n'$(joined "$cmd" | LC_ALL=C sed -E 's/\$\([^()]*\)/$_/g; s/\$\([^()]*\)/$_/g' | words)
+found=$(grep -Eo -- "${w}gh$words" <<<"$flat" | grep -E -- "[[:space:]]$var_path$var_end" | grep -E -- "$writes")
 if [[ -n $found ]] && { ! LC_ALL=C awk 'length($0) > 2000 { exit 1 }' <<<"$found" ||
      grep -Eq -e "${w}gh$words$writes$part*${words}[[:space:]]+$var_path$var_end" -e "${w}gh${words}[[:space:]]+${var_path}[\"']?$words$writes" <<<"$found"; }; then
   deny "$settings"

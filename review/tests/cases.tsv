@@ -2325,3 +2325,23 @@ allow	feature	gh pr create --base dev ${DRAFT:+--draft} --title x --body y
 allow	feature	PYTHONPATH=src${PYTHONPATH:+:$PYTHONPATH} git commit -m x
 allow	main	git log ${N:+-n "$N"} --oneline
 allow	feature	git push origin HEAD${BRANCH:+:$BRANCH}
+deny	feature	gh api \{nl}  --method PATCH \{nl}  "/repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)" \{nl}  -F has_wiki=false
+deny	feature	echo "Turning the wiki off with gh api"; gh api "repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)" -X PATCH -F has_wiki=false
+deny	feature	echo "use gh here" && gh api "repos/$(cat repo)" -X DELETE
+deny	feature	echo 'gh' && gh api 'repos/$(cat repo)' -f has_wiki=false
+deny	feature	gh api -X PATCH \{nl}  "repos/$(cat repo)" \{nl}  -f has_wiki=false
+deny	feature	gh api -f has_wiki=false \{nl}  "repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)"
+deny	feature	gh -X PATCH \{nl}  api "repos/$(cat repo)"
+deny	feature	echo "gh" ; gh api --input b.json "repos/$(cat repo)"
+deny	feature	gh api "repos/$(echo $(cat repo))" -X DELETE
+deny	feature	cd r && \{nl}gh api "repos/$(cat repo)" --method=DELETE
+allow	feature	gh api \{nl}  "repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)" \{nl}  --jq .visibility
+allow	feature	echo "use gh here" && gh api "repos/$(cat repo)"
+allow	feature	echo "gh api"; gh api "repos/$(cat repo)" --jq .id; git log -1 -p
+allow	feature	gh api "repos/$(cat repo)" --jq .id \{nl}  && grep -F x y
+allow	feature	gh api "repos/$(cat repo)" --jq .id \{nl}  | tee -a id.txt
+allow	feature	echo "the gh call" && x=$(gh api "repos/$(cat repo)/pulls" --jq length) && [ -f x ]
+allow	feature	v=$(gh api "repos/$(cat repo)" \{nl}  --jq .visibility){nl}jq -f q.jq <<<"$v"
+allow	feature	gh api "repos/$(cat repo)/issues/5/comments" \{nl}  -f body=x
+allow	feature	echo "gh" && gh workflow run a.yml -f ref=dev
+allow	feature	gh api "repos/$(cat repo)" \{nl}  --paginate --jq .full_name
