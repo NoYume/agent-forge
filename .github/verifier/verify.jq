@@ -229,10 +229,20 @@ def said_by_run($thing):
 def item($runs; $probe):
   if .result == "unchecked" then headed + "\n" + reason + (if $probe then "" else "\n" + expected end)
   elif .result | failed then
-    (runs_on($runs; "new")[0].output | shown) as $output
+    runs_on($runs; "new")[0] as $run
+    # Blanks at the end would take up the excerpt. The look-behind tries a run of blanks only from its
+    # start, which keeps a long one in the middle of an output fast.
+    | ($run.output | shown | sub("(?<!\\s)\\s+$"; "")) as $output
+    # The line that decides tends to come last. A record that was cut doesn't have the end of the output.
+    | ($output | length > 300) as $long
     | [headed, expected,
-       (if $output | blank then "The probe printed nothing on the new code."
-        else "The \(if $output | length > 300 then "first 300 characters of the " else "" end)output on the new code:", ($output[:300] | fence("")) end),
+       (if $output | blank then
+          # A probe whose record was cut printed more than the blanks that were recorded.
+          (if $run.cut then "What was recorded of the output on the new code is blank." else "The probe printed nothing on the new code." end)
+        else
+          (if $run.cut then (if $long then "The last 300 characters that were recorded of the" else "What was recorded of the" end)
+           else (if $long then "The last 300 characters of the" else "The" end) end) + " output on the new code:",
+          ($output[-300:] | fence("")) end),
        (.doubt // empty | "The judge doubts this probe: " + sentence)] | join("\n")
   else headed end
   | "- " + (gsub("\n(?=[^\n])"; "\n  "));
@@ -257,7 +267,8 @@ def pieces($place; $probe; $runs):
      | ($run.output // "" | shown) as $output
      | {text: ("\($name) code, \($which): " + ($run | said_by_run($thing)))},
        (if $run == null then {text: "\n\n"}
-        elif $output | blank then {text: " The probe printed nothing.\n\n"}
+        elif $output | blank then
+          {text: ((if $run.cut then " What was recorded of the output is blank." else " The probe printed nothing." end) + "\n\n")}
         else {text: ("\n" + ($output | fence("")) + "\n\n"), instead: " The output was left out.\n\n", what: "output",
               order: [$class, -$place, (if $side == "old" then 0 else 1 end), $try]} end));
 

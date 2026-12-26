@@ -1251,18 +1251,43 @@ report_says "an edge case that the probe found to hold" "New code, both runs: th
 report_says "an edge case that the probe found to fail" "Old code, both runs: the probe answered that the edge case does not hold."
 is "a claim whose subject isn't there" 2 "$(grep -cE "^(Old|New) code, both runs: the probe answered that what the claim is about isn't there\.$" "$tmp/out.md")"
 
-# A failure shows the first 300 characters of the new code's output, and says when there are more.
+# A failure shows the last 300 characters of the new code's output, because the line that decides tends
+# to come last, and says when there are more.
 # report_failed <output of the new code>
 report_failed() {
   report_plan "$(claim 1 new)"
   record "$(side 1 old "40 40"; side 1 new "41 41" | jq -c --arg o "$1" '.output = $o')"
   report_files; report
 }
-long=$(printf '%0300d' 0)
-report_failed "$long"; report_has "300 characters" "  The output on the new code:"; report_has "300 characters: all of them" "  $long"
-report_failed "${long}1"; report_has "301 characters" "  The first 300 characters of the output on the new code:"
-is "301 characters: the last one is in the details only" "1 1" "$(grep -cxF "  $long" "$tmp/out.md") $(grep -cxF "${long}1" "$tmp/out.md")"
+# report_cut <output of the new code>: the same, and the record holds only the start of that output.
+report_cut() {
+  report_failed "$1"
+  edit record.json '(.runs[] | select(.side == "new") | .cut) = true'; report
+}
+# 299 zeros. With one mark in front they are 300 characters, and with two the first mark is the 301st
+# character from the end.
+long=$(printf '%0299d' 0)
+report_failed "B$long"; report_has "300 characters" "  The output on the new code:"; report_has "300 characters: all of them" "  B$long"
+report_failed "AB$long"; report_has "301 characters" "  The last 300 characters of the output on the new code:"
+is "301 characters: the first one is in the details only" "1 1" "$(grep -cxF "  B$long" "$tmp/out.md") $(grep -cxF "AB$long" "$tmp/out.md")"
+report_cut "AB$long"; report_has "a cut output" "  The last 300 characters that were recorded of the output on the new code:"
+is "a cut output: its last 300 characters" 1 "$(grep -cxF "  B$long" "$tmp/out.md")"
+report_cut "B$long"; report_has "a short cut output" "  What was recorded of the output on the new code:"
+report_has "a short cut output: all of it" "  B$long"
+report_failed "AB$long"; edit record.json '(.runs[] | select(.side == "old") | .cut) = true'; report
+report_has "a cut output of the old code" "  The last 300 characters of the output on the new code:"
+# Blanks at the end are no part of what is shown, so they don't push the line that decides out of it.
+printf -v breaks '%400s' ''; breaks=${breaks// /$'\n'}
+report_failed "boom$breaks"; report_says "400 line breaks at the end: what was printed" "  boom"
+report_says "400 line breaks at the end: nothing was left out" "  The output on the new code:"
+report_failed "AB$long"$' \t '"$breaks"; report_says "301 characters and blanks: the last 300" "  B$long"
+report_says "301 characters and blanks: there are more" "  The last 300 characters of the output on the new code:"
 report_failed $' \n\t\n'; report_has "an output of blanks" "  The probe printed nothing on the new code."
+# The probe of a cut record printed more than was recorded.
+report_cut $' \n\t\n'; report_says "a cut output of blanks, in the list" "  What was recorded of the output on the new code is blank."
+report_says "a cut output of blanks, below" \
+  "New code, both runs: the probe answered that the claim does not hold. The record has only the start of the output. What was recorded of the output is blank."
+report_lacks "a cut output of blanks: nothing says that the new code printed nothing" "printed nothing on the new code"
 report_failed "one"; edit record.json '(.runs[] | select(.side == "new" and .try == 2) | .output) = "two"'; report
 report_has "two outputs of one version: the first" "New code, run 1: the probe answered that the claim does not hold."
 report_has "two outputs of one version: the second" "New code, run 2: the probe answered that the claim does not hold."
