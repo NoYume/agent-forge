@@ -1325,12 +1325,12 @@ judge_merge() {
       -s | --strategy | -X | --strategy-option) shift ;;
       --no-verify-s*) ;;
       --no-v | --no-ve | --no-ver | --no-veri*) deny "$skipped_hooks" ;;
-      --exec) [[ $sub != rebase ]] || judge_apart "${2:-}"; shift ;;
-      --exec=*) judge_apart "${1#*=}" ;;
+      --ex | --exe | --exec) [[ $sub != rebase ]] || judge_apart "${2:-}"; shift ;;   # git takes a long flag cut short
+      --ex=* | --exe=* | --exec=*) judge_apart "${1#*=}" ;;
       --*) ;;
       # -x, also behind rebase's flags that take no value (`-ix`): its command is the rest of the word, or the next one.
       -*x*)
-        if [[ $sub == rebase && $1 =~ ^-[qvnfmi]*x(.*)$ ]]; then
+        if [[ $sub == rebase && $1 =~ ^-[qvnfmik]*x(.*)$ ]]; then
           if [[ -n ${BASH_REMATCH[1]} ]]; then judge_apart "${BASH_REMATCH[1]}"; else judge_apart "${2:-}"; shift; fi
         fi ;;
     esac
