@@ -1427,7 +1427,7 @@ judge_push() { # judge_push <words>
   # What `echo` or `printf` prints in a substitution without quotes are words of the push too: `$(true && echo main)`.
   # The reader cuts such a substitution apart where a `case` pattern ends in it, so all words are read as one text.
   local end=$'[:space:]\036' printed_to
-  printed_to="(\\\$\(|\`).*(echo|printf)([$end]+[^$end();|&<>\`]+)*[$end]+[\"']?\+?([^:$end]*:)?(refs/heads/|heads/)?($protected)[\"']?([$end;|&)\`]|$)"
+  printed_to="(\\\$\(|\`).*(echo|printf)([$end]+[^$end();|&<>\`]+)*[$end]+[\"']?\+?([^:$end]*:)?(refs/heads/|heads/)?($protected)[\"']?([$end;|&)\`]|\\\\n|$)"
   while (( $# )); do
     case $1 in
       --al | --all | --b* | --m* | : | +:) deny "$every_branch" ;;   # git takes a long flag cut short

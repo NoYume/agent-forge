@@ -2961,6 +2961,8 @@ deny	feature	git push origin $(true; echo dev)
 deny	feature	git push origin `true && echo master`
 deny	feature	git push origin $(true && printf %s HEAD:main)
 deny	feature	git push $(true && echo origin main)
+deny	feature	git push origin $(true && printf "main\n")
+allow	feature	git push origin $(true && printf "maintenance\n")
 deny	feature	git push origin $([ -f x ] || echo refs/heads/main){nl}ls
 allow	feature	git push origin $(git branch --show-current | grep -v main)
 allow	feature	git push origin $(echo feature/a)
