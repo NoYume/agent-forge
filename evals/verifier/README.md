@@ -1,6 +1,6 @@
 # The verifier's trial and record
 
-The verifier runs a PR's change and reports which claims in the PR's description held. These files show how often it is right. "The verifier" in `docs/claude-code-setup.md` says how it works and how to read a report.
+The verifier runs a PR's change and reports which claims in the PR's description held for every input it tried. These files show how often it is right. "The verifier" in `docs/claude-code-setup.md` says how it works and how to read a report.
 
 | File | Made by | What it holds |
 | --- | --- | --- |
@@ -25,10 +25,10 @@ review/verify-tally NoYume/agent-forge --table evals/verifier/agent-forge-tally.
 | Column | Meaning |
 | --- | --- |
 | `commit`, `reported` | the commit of the PR's last finished report, and its day |
-| `confirmed`, `contradicted`, `not checked`, `edge cases` | the counts of that report |
-| `any result` | `yes` when a report on the PR confirmed or contradicted a claim |
+| `held`, `contradicted`, `not checked`, `edge cases` | the counts of that report. `held` counts the claims that held for every input tried |
+| `any result` | `yes` when a claim held or was contradicted in a report on the PR |
 | `marked` | the owner's 👍 or 👎. One 👎 on any of the PR's reports counts for the PR. `report missing` means that a report's comment is gone or was never posted, and `report changed` that somebody other than the app edited one of the app's comments on the PR. `report changed` stays from then on. When it is wrong, the owner changes the cell by hand |
-| `fixed later by` | a later PR that fixed something a report had confirmed. The agent that makes the fix fills it in, because no script can tell |
+| `fixed later by` | a later PR that fixed something that a report said held. The agent that makes the fix fills it in, because no script can tell |
 
 The line under the table counts the reports towards the 20 that decide about the next stage. The first rule that fits decides:
 
