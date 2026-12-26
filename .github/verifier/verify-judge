@@ -57,7 +57,9 @@ stop() {
   exit "$1"
 }
 R=$(mktemp -d "${TMPDIR:-/tmp}/verify-judge.XXXXXX") || die "can't make a temporary folder"
-trap 'rm -rf "$R"' EXIT
+# On bash 5 a subshell that is ended in its first moment can run this trap too, and the timer in limited is
+# such a subshell. Only the script itself may remove the folder.
+trap '(( BASH_SUBSHELL )) || rm -rf "$R"' EXIT
 trap 'stop 129' HUP
 trap 'stop 130' INT
 trap 'stop 143' TERM
