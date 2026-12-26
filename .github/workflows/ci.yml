@@ -9,8 +9,9 @@ permissions:
   contents: read
 
 jobs:
-  # The tests run in parts, each on a machine with one processor. CI finishes sooner that way, and no part comes near
-  # the 15 minutes after which GitHub stops a job on ubuntu-slim. A new step goes to the part that takes the least time.
+  # The tests run in parts, each on a machine with one processor. CI finishes sooner that way, and each part stays
+  # under the 15 minutes after which GitHub stops a job on ubuntu-slim. The longest is setup, with about ten. A new
+  # step goes to the part that takes the least time, or to setup when it needs Ruby, which only setup installs.
   tests:
     name: tests (${{ matrix.part }})
     runs-on: ubuntu-slim
@@ -71,7 +72,7 @@ jobs:
         run: review/tests/run-verify-flow.sh
 
       - name: Verifier report tests
-        if: matrix.part == 'setup'
+        if: matrix.part == 'guard'
         run: review/tests/run-verify-post.sh
 
       - name: Gate flow tests
