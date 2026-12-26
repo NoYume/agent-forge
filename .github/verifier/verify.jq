@@ -9,6 +9,7 @@
 # A few inputs can't prove a rule, so the report shows "confirmed" as "held for every input tried". The
 # word stays in the files, because other scripts read it there.
 include "common";
+include "visible" {search: "./"};
 
 # A whole number is plain digits. jq keeps a spelling such as 1.0, -0 or 1.00000000000000000001, and
 # two numbers that look alike once printed must never pass as two ids. (1e0 is read as 1 itself.)
@@ -172,17 +173,6 @@ def fits($plan; $runs):
   | fixed == ($before | fixed)
     and all([.claims, $before.claims] | transpose[];
       (.[0] | [.result, .why]) == (.[1] | [.result, .why]) or (.[0].result == "unchecked" and (.[1].result | IN("confirmed", "held"))));
-
-# Without the characters nobody sees, some of which can spell out hidden text: the ones that Unicode
-# lists as drawn as nothing (Default_Ignorable_Code_Point), and the blank braille pattern. An emoji
-# loses its variation selector and its joins with these, and stays an emoji.
-def visible:
-  explode
-  | map(select(. < 173 or ((. == 173 or . == 847 or . == 4447 or . == 4448 or . == 6068 or . == 6069 or (. >= 6155 and . <= 6159)
-      or (. >= 8203 and . <= 8205) or (. >= 8288 and . <= 8303) or . == 10240 or . == 12644 or (. >= 65024 and . <= 65039)
-      or . == 65279 or . == 65440 or (. >= 65520 and . <= 65528) or (. >= 113824 and . <= 113827)
-      or (. >= 119155 and . <= 119162) or (. >= 917504 and . <= 921599)) | not)))
-  | implode;
 
 # prose leaves bold, italics, strikethrough and emoji codes working. Here they could pass for a label
 # of the report, so they are escaped too, except in the code spans that prose lets stand. The "x" keeps

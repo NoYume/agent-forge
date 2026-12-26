@@ -5,8 +5,10 @@
 #   up/<name>  a container that is there: made by `run`, gone when the run ends or is removed
 #   most       how many containers were there at once, one number for each `run`
 #   env        the environment of the last `run`
-#   tag        the name of the image that was built
+#   tags       a line for each build: the image's name and its id, a number. It is the one in the file stub-id
+#              of the build's folder, or 7
 #   tree       a copy of the folder that the first `run` with the line "tree" would mount at /src
+#   probe-<n>  a copy of the file that the runs of claim n would mount at /probe.sh
 # `run` reads the file it would mount at /probe.sh and follows its lines. Before the first of them it prints
 # the line that probe-entry prints when the container is up.
 #   out <text>               prints the text and a line break
@@ -20,8 +22,11 @@
 #   refuse <n>               the first n runs of this probe end as Docker's own error, 125
 #   hang                     waits until the container is removed, then ends with 137
 #   stuck                    never ends, whatever happens to the container
-# STUB_INFO, STUB_IMAGE, STUB_BUILD and STUB_PS are what `info`, `image inspect`, `build` and `ps` do: fail,
-# hang, or, with a number, fail that many times. STUB_IMAGE=missing is an image that isn't there.
+# `ps` with --format reads the file old, which a test makes: a line <id> <seconds> is a container of that age,
+# and any other line is printed as it is.
+# STUB_INFO, STUB_IMAGE, STUB_BUILD, STUB_PS, STUB_OLD and STUB_RM are what `info`, `image inspect`, `build`,
+# `ps`, `ps` with --format and `rm` do: fail, hang, or, with a number, fail that many times.
+# STUB_IMAGE=missing is an image that isn't there.
 set -uo pipefail
 
 d=$STUB_DIR
@@ -45,22 +50,31 @@ case "$1 ${2:-}" in
   "context inspect") echo "unix:///stub.sock" ;;
   "image inspect")
     acts image "${STUB_IMAGE:-}"
-    name=${!#}
-    if [[ ${STUB_IMAGE:-} == missing || ( $name != sha256:* && $name != "$(cat "$d/tag" 2>/dev/null)" ) ]]; then
+    name=${!#} id=7
+    [[ $name == sha256:* ]] || id=$(sed -n "s/^$name //p" "$d/tags" 2>/dev/null | tail -n 1)
+    if [[ ${STUB_IMAGE:-} == missing || -z $id ]]; then
       echo "Error response from daemon: No such image" >&2; exit 1
     fi
-    printf 'sha256:%064d\n' 7 ;;
+    printf 'sha256:%064d\n' "$id" ;;
   "build "*)
     echo "a line of the build on stdout"
     acts build "${STUB_BUILD:-}"
+    id=$(cat "${!#}/stub-id" 2>/dev/null) || id=7
     while (( $# )); do
-      [[ $1 != --tag ]] || echo "$2" >"$d/tag"
+      [[ $1 != --tag ]] || echo "$2 $id" >>"$d/tags"
       shift
     done ;;
   "ps "*)
+    if [[ $* == *--format* ]]; then
+      acts old "${STUB_OLD:-}"
+      # Like Docker's client, it gives the time in the zone that TZ names.
+      [[ ! -e $d/old ]] || perl -MPOSIX=strftime -pe 's/^(\w+) (\d+)$/"$1 " . strftime("%Y-%m-%d %H:%M:%S %z %Z", localtime(time - $2))/e' "$d/old"
+      exit
+    fi
     acts ps "${STUB_PS:-}"
     ls "$d/up" ;;
   "rm "*)
+    acts rm "${STUB_RM:-}"
     shift
     for name in "$@"; do rm -f "$d/up/$name"; done ;;
   "run "*)
@@ -74,6 +88,7 @@ case "$1 ${2:-}" in
       esac
       shift
     done
+    cp "$probe" "$d/"
     : >"$d/up/$name"
     ls "$d/up" | wc -l | tr -d ' ' >>"$d/most"
     status=0 said=0

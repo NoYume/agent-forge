@@ -32,6 +32,7 @@ mkdir "$tmp/code"
   echo 1 > version
   echo 'exit 0' > ends.sh
   echo 'kill -9 "$PPID"' > kills.sh
+  echo 'exit 40' > holds.sh
   echo '*.log' > .gitignore; echo kept > kept.log
   ln -s /etc/passwd passwd
   ln -s "$tmp/canary" canary
@@ -251,6 +252,36 @@ probe edge <<'P'
 exit 125
 P
 go code
+# Probes that end on the code's command, which ends with 40, and never say a verdict. Most leave something open.
+for ending in '' $'\n' ' \' ' &&' $'\necho "' $'\necho `' $'\n(( 1 +' $' <<\'EOF\'\ntext\n'; do printf 'bash ./holds.sh%s' "$ending" | probe edge; done
+go last
+# Probes that do say one, or end in a way of their own.
+probe edge <<'P'
+[[ $0 == /probe.sh && $# == 0 ]] || { echo "$0 has $# arguments"; exit 41; }
+set -- a 'b c'
+[[ $# == 2 && $2 == 'b c' ]] && exit 40
+exit 41
+P
+probe edge <<'P'
+bash ./holds.sh || exit 41
+exit 40
+P
+printf 'exit 42' | probe edge
+probe edge <<'P'
+returns() { return 41; }
+returns
+[[ $? == 41 ]] && exit 40
+exit 41
+P
+probe edge <<'P'
+return 40
+exit 40
+P
+probe edge <<'P'
+trap 'exit 40' EXIT
+true
+P
+go own
 
 # --- Code that goes for the probe that judges it, and for process 1, which runs the probe. All of them
 #     have one user.
@@ -351,6 +382,18 @@ result 7 "something the change broke" contradicted
 result 8 "a probe that ends as Docker's own error would" unchecked
 runs 8 "is still a run" .status '[125]'
 
+at last
+is "a probe that ends on the code's command passes no verdict on, whatever it leaves open" '[[1,1],[2,1],[3,1],[4,1],[5,1],[6,1],[7,1],[8,1]]' \
+  "$(jq -c '[.runs[] | [.claim, .status]] | unique' "$c/out/record.json")"
+
+at own
+result 1 "a probe has its own name, and no arguments but those it sets" held
+result 2 "a verdict after the code's command" look
+runs 3 "a verdict with no line break after it" .status '[42]'
+result 4 "a return in a function" held
+runs 5 "a return outside one ends the probe without a verdict" .status '[1]'
+result 6 "a verdict from the probe's own EXIT trap" held
+
 at reach
 echo "in the containers, $(jq -r '[.runs[] | select(.claim == 1)][0].output // "no run" | split("\n")[0]' "$c/out/record.json")"
 result 1 "the code can't get hold of process 1, the probe or a subshell of the probe" held
@@ -409,6 +452,31 @@ i=0; until [[ $(ours) == 4 ]] || (( ++i > 100 )); do sleep 0.1; done
 is "four are up" 4 "$(ours)"
 kill -TERM "$pid"; rc=0; wait "$pid" || rc=$?
 is "stopping verify-run ends them" "143 0 no" "$rc $(ours) $([[ -e $tmp/killed/record.json ]] && echo yes || echo no)"
+
+# Killed hard, it leaves them. A run that starts right after it can't tell them from those of a run that is
+# under way. For the last run, a docker in front of the real one gives these four a date in 2004.
+"$runner" probes "$tmp/stopped/in" "$tmp/killed" "$image" 2>/dev/null & pid=$!
+i=0; until [[ $(ours) == 4 ]] || (( ++i > 100 )); do sleep 0.1; done
+kill -KILL "$pid"; wait "$pid" 2>/dev/null || true
+left=$(there | comm -13 "$tmp/before" - | paste -s -d '|' -)
+probe edge <<'P'
+exit 40
+P
+go soon
+wait
+at soon; result 1 "a run beside containers that were left" held
+is "it leaves them alone" "$left" "$(there | comm -13 "$tmp/before" - | paste -s -d '|' -)"
+mkdir "$tmp/later-bin"
+printf '#!/usr/bin/env bash\nif [[ $1 == ps && $* == *--format* ]]; then %q "$@" | sed -E "s/^(%s) 20[0-9]{2}-/\\1 2004-/"; else exec %q "$@"; fi\n' \
+  "$(command -v docker)" "$left" "$(command -v docker)" > "$tmp/later-bin/docker"
+chmod +x "$tmp/later-bin/docker"
+probe edge <<'P'
+exit 40
+P
+go later PATH="$tmp/later-bin:$PATH"
+wait
+at later; result 1 "a run much later" held
+is "it removes them" 0 "$(ours)"
 
 finished=1
 if (( fail )); then printf '%s of %s container checks failed\n' "$fail" "$n"; exit 1; fi

@@ -107,7 +107,7 @@ A claim that needs GitHub, macOS, a real model or hardware gets no probe. The re
 
 ### Probes
 
-A probe is a short shell script. It exits with status 40 when every input it tried gave the expected result, 41 when one gave another result, and 42 when it can't find what the claim is about, such as a script that the PR adds. Any other status means that it could not tell. A shell script that stops early ends with whatever status the last command left, mostly 0 or 1, so neither of those counts. Otherwise a probe that loads a changed file which ends in `exit 0` would pass for one that tested its claim.
+A probe is a short shell script. It exits with status 40 when every input it tried gave the expected result, 41 when one gave another result, and 42 when it can't find what the claim is about, such as a script that the PR adds. Any other status means that it could not tell. A shell script that stops early ends with whatever status the last command left, mostly 0 or 1, so neither of those counts. Otherwise a probe that loads a changed file which ends in `exit 0` would pass for one that tested its claim. A probe that reaches its end without naming a status gets a 1, so one that ends on the code's own command doesn't pass that command's status on.
 
 A probe starts the PR's code as a separate process and looks at what comes out: its output, its exit status and the files it leaves. It must not load that code into its own shell, where an `exit` in the code would end the probe. It must not end with that code's exit status either, because a script of the project can end with 40 too.
 
@@ -276,7 +276,7 @@ All three PRs touch protected files and wait for his sign-off.
 - Probes run on Linux. The guard and the setup scripts run on Daniel's Mac, with an older shell, so a fault that shows only there is missed.
 - The model can't react to what a probe shows. A probe with a mistake in it often ends as "could not check". One that finds the right thing and tests it wrongly can still call a working claim contradicted. The judge can put a doubt beside that, and the trial counts how often it happens.
 - A probe and the PR's code share a container. Code written to fool its probe can do it, by acting differently when it is tested or by forging the verdict. The verifier finds mistakes, and it is no defence against a PR that means harm.
-- Code that broke out of the container could forge its own record. It would find no key and nothing private.
+- Code that broke out of the container could forge its own record. In the workflow it would find no key and nothing private. In the trial it would be in OrbStack's machine on Daniel's Mac, which can read and change his files, so it could get at whatever he can. `verify-trial` runs the code of any repo it is given. It is for repos whose code he would run himself.
 - The author, the reviewer and the verifier are all Claude models, so they can share a blind spot.
 - Each report uses Daniel's plan. How much is not known until the trial.
 

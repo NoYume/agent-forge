@@ -11,7 +11,8 @@
 # Exit 0, or 2 with a message when Docker doesn't answer, the image is missing or can't be built, the
 # plan has another shape, an archive can't be unpacked safely, or no container could be started. Then
 # there is no record.json, and an older one in the out folder is gone. Stopped by TERM or INT, it exits
-# 143 or 130 the same way. No container outlives it.
+# 143 or 130 the same way. No container outlives it, unless it gets KILL. What it leaves then is removed by a
+# run that starts a while later.
 #
 # The PR's code may be hostile, and on the owner's Mac the container is the only wall around it. So:
 #   - A container has no network, no variable of this machine and no mount but the code and the probe,
@@ -74,6 +75,9 @@ exec 3>&2
 # bash 3.2 exits 0 when an unset variable kills it, so a run that didn't reach its end is an error.
 leave() {
   local rc=$?
+  # On bash 5 a subshell that is ended in its first moment runs this too, as the timer in limited is when Docker
+  # answers fast. The files and the containers are the script's, which goes on.
+  (( ! BASH_SUBSHELL )) || exit "$rc"
   trap '' INT TERM HUP
   trap - ERR
   set +e
@@ -128,6 +132,8 @@ end_all() {
   (( ! killed )) || sleep 1
   sweep
 }
+# sha256: prints the hash of stdin as its first word.
+sha256() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi; }
 # now: milliseconds on a clock that only runs forward.
 now() { perl -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC -e 'printf "%d", 1000 * clock_gettime(CLOCK_MONOTONIC)'; }
 
@@ -163,14 +169,17 @@ keep() {
 }
 
 if [[ $1 == image ]]; then
+  # The tag is only used here, to ask for the id. It holds a hash of the two files that the image is made of.
+  # With one tag for all, a build in another checkout could take it before the question.
+  tag=agent-forge-verifier:$(cat "$dir/Dockerfile" "$dir/probe-entry" | sha256 | cut -c1-16)
   # Without the provenance record, the same files give the same id again. The id comes from Docker and not
   # from the build (--iidfile), because some versions of the build name one that `docker run` doesn't know.
   build() {
     rm -f "$tmp/no-answer"
-    limited "$build_seconds" "$tmp/no-answer" client build --provenance=false --tag agent-forge-verifier "$dir" >&2
+    limited "$build_seconds" "$tmp/no-answer" client build --provenance=false --tag "$tag" "$dir" >&2
   }
   build || build || die "the image can't be built"
-  ask image inspect --format '{{.Id}}' agent-forge-verifier || die "Docker doesn't have the image it built"
+  ask image inspect --format '{{.Id}}' "$tag" || die "Docker doesn't have the image it built"
   finished=1
   exit
 fi
@@ -192,7 +201,7 @@ jq -n -e -L "$dir/../agent-gate" --arg what "plan shape" --argjson earlier null 
 jq -e 'all(.claims[]; keys - ["id", "kind", "text", "expect", "probe", "why_not", "tried", "untried"] == [])' "$tmp/plan" >/dev/null \
   || die "plan.json has a claim with an unknown field"
 jq -e 'all(.claims[].probe // ""; utf8bytelength <= 8000)' "$tmp/plan" >/dev/null || die "plan.json has a probe over 8,000 bytes"
-plan_sha=$(if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi <"$tmp/plan")
+plan_sha=$(sha256 <"$tmp/plan")
 
 # The runs, in the order they start: a claim's four are together, so when the time is over, the claims
 # that were reached are whole. A claim's id is a digit from 1 to 8 by now.
@@ -223,6 +232,22 @@ mkdir "$tmp/client"
 export DOCKER_HOST=$host DOCKER_CONFIG=$tmp/client
 ask info >/dev/null 2>&1 || die "Docker doesn't answer"
 ask image inspect "$image" >/dev/null 2>&1 || die "Docker doesn't have the image"
+
+# A verify-run that got KILL leaves its containers behind, and code that loops in one never ends by itself. So
+# those that are older than all runs together can take are removed, with ten minutes more for a run that is
+# slow to end. A younger one can belong to a run that is under way. Only a line of the expected form counts,
+# and whatever goes wrong here, this run goes on.
+if TZ=UTC ask ps --all --filter 'name=^agent-verify-[0-9a-f]{16}-' --format '{{.ID}} {{.CreatedAt}}' >"$tmp/there" 2>/dev/null; then
+  perl -MTime::Local=timegm -ne '
+    BEGIN { $limit = shift }
+    /^([0-9a-f]+) (\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d) \+0000 / or next;
+    my $made = eval { timegm($7, $6, $5, $4, $3 - 1, $2) };
+    print "$1\n" if defined $made and time - $made > $limit;
+  ' "$((all_seconds + 600))" "$tmp/there" >"$tmp/left" 2>/dev/null || : >"$tmp/left"
+  # The ids that Docker printed, one word each.
+  # shellcheck disable=SC2046
+  [[ ! -s $tmp/left ]] || ask rm --force $(cat "$tmp/left") >/dev/null 2>&1 || true
+fi
 
 prefix=agent-verify-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
 slots='0 1 2 3'

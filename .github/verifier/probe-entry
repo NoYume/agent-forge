@@ -9,7 +9,9 @@
 # The line comes before anything of the PR is touched, and everything after it goes to stdout, so it is
 # always first. On stderr verify-run only gets what Docker itself has to say, or the message below.
 #
-# The exit status is the probe's. When the copy can't be made, it is 1 and the probe doesn't run.
+# The exit status is the probe's. A probe that reaches its end without an exit gets 1, or it would pass on the
+# status of its last command, which can be the code's own. When the copy can't be made, the status is 1 too and
+# the probe doesn't run.
 #
 # The code under test runs as the same user as this script and the probe, and it must not choose their exit
 # status. So both run in a copy of bash that this user can run but not read. Linux lets no other process of
@@ -40,7 +42,8 @@ git init -q -b main
 git add --all --force
 git -c user.name=verifier -c user.email=verifier@localhost commit -q --allow-empty -m "The code under test"
 
-# Named here, so the probe's own first line doesn't choose the program.
+# Named here, so the probe's own first line doesn't choose the program. The exit 1 stands outside the probe's
+# file, so a quote or a here-document that the probe leaves open can't swallow it. The last word is the probe's $0.
 status=0
-/usr/local/bin/sealed-bash /probe.sh || status=$?
+/usr/local/bin/sealed-bash -c '. /probe.sh; exit 1' /probe.sh || status=$?
 exit "$status"
