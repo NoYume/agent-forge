@@ -16,8 +16,8 @@ The second stage saves sign-offs in project repos, and Daniel wants it for Pytho
 
 ## Goals
 
-- When a PR waits for Daniel, a report says which of its claims were seen to hold, which were seen to fail and which could not be checked.
-- He can trust "confirmed": a script decided it from two recorded runs, and no model can raise a result to it.
+- When a PR waits for Daniel, a report says which of its claims held for every input tried, which were seen to fail and which could not be checked.
+- He can trust "held": a script decided it from two recorded runs, no model can raise a result to it, and the inputs that were tried stand beside it.
 - "Could not check" is a result of its own and never counts as a pass.
 - The record shows how often the verifier is right, so he can decide on the second stage.
 
@@ -32,7 +32,7 @@ The second stage saves sign-offs in project repos, and Daniel wants it for Pytho
 
 ## What would make it a failure
 
-- A report says "confirmed" for something that did not hold.
+- A report says that something held when it didn't.
 - Code from a PR reaches the model token, the app's key or a GitHub token that can write.
 - Daniel stops reading the reports, because they are long or often wrong.
 
@@ -85,7 +85,7 @@ A commit with a finished report never gets another, however the workflow is star
 
 **Files between the jobs.** The jobs hand each other files through the run's artifact store. I assume that code which broke out of its container could replace any file there. So the plan job also passes on the plan's fingerprint, a SHA-256 hash, as a job output, which a later job can't change. The run, judge and report jobs compare the plan with it. The judge job passes on the fingerprints of its answers and of the record it read, and the report job compares those. When one differs, the PR is reported as not verified.
 
-**What the models can reach.** The first plan call and the judge have no tools. The second plan call can read and search the two copies of the code and the diff. It can't run a command, reach the network or read anything else on the machine. The plan and judge jobs check everything a model wrote before they upload it, for the model token itself and for anything shaped like a credential, as the review does. When the check finds one, none of that model's text is uploaded. A probe is the exception: one that holds such a text is left out and its claim is not checked, because a stand-in can need a made-up key. Neither job prints a model's text to its log. The PR's code writes the outputs, so a hit there costs only that output: the report leaves it out, says so, and keeps every result. Otherwise a PR could get rid of its failures by printing something shaped like a key.
+**What the models can reach.** The first plan call and the judge have no tools. The second plan call can read and search the two copies of the code and the diff. It can't run a command, reach the network or read anything else on the machine. The plan and judge jobs check everything a model wrote before they upload it, for the model token itself and for anything shaped like a credential, as the review does. When the check finds one, none of that model's text is uploaded. A probe is the exception: when it or its list of inputs holds such a text, both are left out and the claim is not checked, because a stand-in can need a made-up key. Neither job prints a model's text to its log. The PR's code writes the outputs, so a hit there costs only that output: the report leaves it out, says so, and keeps every result. Otherwise a PR could get rid of its failures by printing something shaped like a key.
 
 **The old code** is the commit where the PR's branch left its base branch, and **the new code** is the PR's head. The diff is taken between the same two. A PR that is behind `dev` is judged on its own change, and CI already tests it merged into `dev`.
 
@@ -107,15 +107,17 @@ A claim that needs GitHub, macOS, a real model or hardware gets no probe. The re
 
 ### Probes
 
-A probe is a short shell script. It exits with status 40 when the claim holds, 41 when it saw that the claim doesn't hold, and 42 when it can't find what the claim is about, such as a script that the PR adds. Any other status means that it could not tell. A shell script that stops early ends with whatever status the last command left, mostly 0 or 1, so neither of those counts. Otherwise a probe that loads a changed file which ends in `exit 0` would confirm a claim it never tested.
+A probe is a short shell script. It exits with status 40 when the claim holds, 41 when it saw that the claim doesn't hold, and 42 when it can't find what the claim is about, such as a script that the PR adds. Any other status means that it could not tell. A shell script that stops early ends with whatever status the last command left, mostly 0 or 1, so neither of those counts. Otherwise a probe that loads a changed file which ends in `exit 0` would pass for one that tested its claim.
 
-A probe starts the PR's code as a separate process and looks at what comes out: its output, its exit status and the files it leaves. It never loads that code into its own shell.
+A probe starts the PR's code as a separate process and looks at what comes out: its output, its exit status and the files it leaves. It never loads that code into its own shell. It must not end with that code's exit status either, because a script of the project can end with 40 too. The plan job leaves out a probe that has `set -e`, `exec` with a command or an `exit` without a plain number, and its claim is not checked.
 
 A probe gets a copy of one version of the repo and doesn't know which. A script outside the container runs each probe twice on both versions, each time in a new container, and writes down the exit status, the time and the output. The probe runs in a copy of bash that the PR's code can't read or change while it runs, so the code can't simply rewrite the exit status.
 
-The container has no network, no key and limits on memory, processes and time. Its image is built from a Dockerfile in agent-forge's `main`, before any code of the PR is on the machine.
+The container has no network, no key and limits on memory, processes and time. It sets what a login shell sets, such as `USER`. Its image is built from a Dockerfile in agent-forge's `main`, before any code of the PR is on the machine.
 
-When a claim is a rule about many inputs, its probe tries the author's example and three to six others, picked from the code to show the rule wrong. It holds only when every input gave the expected result. An input that the project's docs or comments name as a known limit is not tried, and the probe prints the limit. The judge then lowers the claim, unless the claim names the limit itself, so the limit stands in the list as the reason. In the trial's first ten reports two rules were confirmed after little more than their example was tried, and neither was true.
+When a claim is a rule about many inputs, its probe tries the author's example and three to six others, picked from the code to show the rule wrong. It holds only when every input gave the expected result. With each probe the second call lists the inputs it tries, eight at most. It also names the ordinary inputs that the claim covers and the probe leaves out, with the reason, such as one that the project's docs call a known limit. The report shows both. A probe that comes without the list isn't run, because "held" would then say nothing.
+
+A few inputs can't prove a rule. In the second run of the trial's tuning half, 10 of the 31 claims reported as confirmed were false. Nearly all of the ten were broad rules: the inputs that the probe tried did hold, and another ordinary input broke the rule. So the report no longer says "confirmed". It says "held for every input tried" and lists those inputs.
 
 ### Results
 
@@ -137,27 +139,39 @@ A script works out each claim's result from the exit statuses. Here "holds" is 4
 
 "Any" means that the script doesn't look at that run. "Absent" on the new code never counts as a failure, because a probe that looks in the wrong folder would then accuse a change that works. Everything else is "could not check": any other status, a timeout, two runs that differ, or a missing record.
 
-Then the judge reads each probe and its output. It lowers "confirmed" or "held" to "could not check" when the probe doesn't test the claim, when it tried a rule on one input alone, when it names a known limit that the claim covers and doesn't name, when the old code failed for a reason that has nothing to do with the claim, when the probe only looks for text in a changed file, or when it loads the PR's code into its own shell.
+The files keep these names. The report shows "confirmed" as "held for every input tried", and "held" as "edge case held for every input tried".
+
+Then the judge reads each probe and its output. It lowers "confirmed" or "held" to "could not check" when the probe doesn't test the claim, when it tried a rule on one input alone, when its list names an input that it doesn't run or check, when it leaves out an ordinary input on purpose and doesn't name it, when another claim's probe shows an input that breaks this claim too, when the old code failed for a reason that has nothing to do with the claim, when the probe only looks for text in a changed file, when it loads the PR's code into its own shell, or when it can end with that code's exit status.
 
 It can't lower a failure. The PR's code writes the output that the judge reads, so an output could otherwise talk it into hiding one. When it thinks the probe itself is wrong, the report shows the failure with that doubt beside it.
 
 ### The report
 
-The app posts a comment for each commit it verified, and folds away the one before it. The comment names the commit, starts with the counts, and shows failures first. Edge cases are counted apart from the claims, because the PR didn't promise them:
+The app posts a comment for each commit it verified, and folds away the one before it. The comment names the commit and starts with the counts. The failures come first, then what was not checked, and then what held. A failure or a claim that held comes with the inputs that were tried and those that were left out. Edge cases are counted apart from the claims, because the PR didn't promise them:
 
-> **Verifier: 3 of 5 claims confirmed, 1 contradicted, 1 not checked. Edge cases: 1 worth a look, 1 held.** Ran commit `abc1234` against `def5678`, where its branch left `dev`.
+> **Verifier: 3 of 5 claims held for every input tried, 1 contradicted, 1 not checked. Edge cases: 1 worth a look, 1 held.** Ran commit `abc1234` against `def5678`, where its branch left `dev`.
 >
 > - **Contradicted:** "`review-tally` refuses a file with two tables."
 >   Expected: It exits 2 and leaves the file as it was.
 >   The output on the new code: `exit status 0`
+>   Tried: `two.md`, with a blank line between the tables.
+>   Not tried: tables in a code block, which the help names as a limit.
 > - **Edge case worth a look:** "A tally file that can't be read gives an error."
 >   Expected: It exits 2 and writes nothing.
 >   The probe printed nothing on the new code.
 > - **Not checked:** "The digest lists the PR the next morning."
 >   Reason: This needs GitHub's schedule.
-> - **Edge case held:** "An empty tally file gives an error that names the file."
+> - **Held for every input tried:** "`review-tally` counts a PR once when it is listed twice."
+>   Tried: PR 101 twice in a row; PR 101 twice with another PR between.
+>   Not tried: a PR that is listed three times.
+> - **Held for every input tried:** "A file with one table is still updated in place."
+>   Tried: a table with a line before it and one after it; a table at the end of the file.
+> - **Held for every input tried:** "`--help` names the option `--into`."
+>   Tried: `--help`.
+> - **Edge case held for every input tried:** "An empty tally file gives an error that names the file."
+>   Tried: a file of 0 bytes; a file with one line break.
 >
-> The confirmed claims, every probe and its output are below. Each probe ran beside the PR's code, so code written to fool a probe could have done it. A claim can cover more inputs than its probe tried. The result speaks for the ones it tried.
+> Every probe and its output are below. Each probe ran beside the PR's code, so code written to fool a probe could have done it. "Held" speaks only for the inputs that were tried, and another one can still fail.
 >
 > React with 👍 if this matches what you see, and 👎 if it doesn't.
 
@@ -169,12 +183,12 @@ Daniel signs off with `/signoff-agent-pr`, which reads no comments, so he could 
 
 | What it finds | The line |
 | --- | --- |
-| a report for this commit | Verifier: 3 of 5 confirmed, 1 contradicted, 1 not checked; edge cases: 1 worth a look, 1 held |
+| a report for this commit | Verifier: 3 of 5 held, 1 contradicted, 1 not checked; edge cases: 1 worth a look, 1 held |
 | a run in which an earlier job failed | Verifier: not verified |
 | nothing, because the report isn't there yet, the PR changes only Markdown, or the report job failed before it wrote its check | Verifier: no report for this commit |
 | an answer it can't read | Verifier: the report could not be read |
 
-When an earlier report on the PR held a failure, each of the first three lines ends with it: "; earlier: 1 contradicted, 1 worth a look". A count of zero is left out, except the number confirmed. An edge case that could not be checked is counted as such. None of these stops him from signing. A repo has the verifier when `verify.yml` is on its default branch. In a repo without it the line is left out.
+When an earlier report on the PR held a failure, each of the first three lines ends with it: "; earlier: 1 contradicted, 1 worth a look". A count of zero is left out, except the number of claims that held. An edge case that could not be checked is counted as such. None of these stops him from signing. A repo has the verifier when `verify.yml` is on its default branch. In a repo without it the line is left out.
 
 The line comes from the check that the report job posts on the commit. Only the app can write that check, and the command finds it by the app's id, as it does the gate's verdict. The check holds the PR's number, the commit and each count, with the three for edge cases on their own. It also holds the failures of the PR's earlier reports, which the report job takes from the app's earlier checks. The command builds the line from those numbers, so no text from the PR or a model reaches the prompt. The check is always neutral, which GitHub shows in grey: never red, because a report blocks nothing, and never green, because green would look like a pass.
 
@@ -191,28 +205,30 @@ The verifier is first tried on merged PRs, on Daniel's Mac, from the branch that
 
 Half of each group is for tuning the prompts. The other half is run once, after the last change, and only its numbers count. An agent that did not build the verifier checks every result against the code and the known faults. Daniel gets the table with each wrong result and each disputed one.
 
-The trial counts the faults found, the healthy PRs with a wrong "contradicted", the wrong "confirmed", the claims that could not be checked, the minutes and the cost at API prices. A fault counts as found when a probe showed it. One that shows up as "worth a look" counts too, in a column of its own. The descriptions of some PRs of the tuning half name faults of the counted half. So the agent that changes the prompts gets the reports and not the list. After the first two PRs I tell Daniel what the rest will use, and he says whether to go on.
+The trial counts the faults found, the healthy PRs with a wrong "contradicted", the reports that say something held when it didn't, the claims that could not be checked, the minutes and the cost at API prices. A fault counts as found when a probe showed it. One that shows up as "worth a look" counts too, in a column of its own. The descriptions of some PRs of the tuning half name faults of the counted half. So the agent that changes the prompts gets the reports and not the list. After the first two PRs I tell Daniel what the rest will use, and he says whether to go on.
 
 I would go live when the counted half meets four limits:
 
-- no "confirmed" was wrong;
+- no report says that something held when it didn't;
 - at most one report in five holds a wrong "contradicted" that the judge didn't doubt;
 - at least half of the faults were found;
 - at most half of the claims could not be checked.
 
-The last two keep out a verifier that is never wrong because it checks nothing. If it misses one after tuning, it doesn't go live. I bring him the numbers, and he decides whether another try is worth it.
+The first limit is about the inputs that a report lists. The check also counts how often a claim that held turns out false for an ordinary input which the probe didn't try. That number has no limit. It says how far a report without failures can be trusted.
+
+The last two limits keep out a verifier that is never wrong because it checks nothing. If it misses one after tuning, it doesn't go live. I bring him the numbers, and he decides whether another try is worth it.
 
 ## The record
 
-The unit is a PR. A script lists each PR with a report in `evals/verifier/README.md`, with the counts of its last report and Daniel's reactions to all of its reports. A last column names a later PR that fixed something the verifier had confirmed. The agent that makes such a fix fills it in, because no script can tell. The script reads everything else again from GitHub each time, so a row that was dropped or changed comes back. A closed PR is listed like a merged one. An open one is listed too, so that its counts are saved in time, and it counts once it is merged or closed. GitHub deletes a check after about 90 days, and the counts with it. From then on the saved row is what counts, so the script has to run at least every 60 days. The trial's results are in a file of their own, `trial.md`, beside the record. `evals/verifier/` is a protected path, so a PR that changes the record waits for Daniel. The record is updated every ten reports, which keeps that to a few sign-offs.
+The unit is a PR. A script lists each PR with a report in `evals/verifier/README.md`, with the counts of its last report and Daniel's reactions to all of its reports. A last column names a later PR that fixed something in a claim that had held. The agent that makes such a fix fills it in, because no script can tell. The script reads everything else again from GitHub each time, so a row that was dropped or changed comes back. A closed PR is listed like a merged one. An open one is listed too, so that its counts are saved in time, and it counts once it is merged or closed. GitHub deletes a check after about 90 days, and the counts with it. From then on the saved row is what counts, so the script has to run at least every 60 days. The trial's results are in a file of their own, `trial.md`, beside the record. `evals/verifier/` is a protected path, so a PR that changes the record waits for Daniel. The record is updated every ten reports, which keeps that to a few sign-offs.
 
-A PR counts as wrong when Daniel reacted with 👎 to any of its reports or when that last column is filled, whether or not he reacted. So a wrong report still counts after a push brought a better one. A PR with no reaction and an empty last column doesn't count towards the 20. Neither does one with only 👍 whose reports confirmed and contradicted nothing, because it shows nothing about the verifier. A 👎 always counts. The reaction is Daniel's alone. Agents use the same GitHub account, so the script can't tell their reactions from his. `global/AGENTS.md` therefore gets a sentence that says whose it is, and the git guard refuses an agent's command that adds or removes a reaction.
+A PR counts as wrong when Daniel reacted with 👎 to any of its reports or when that last column is filled, whether or not he reacted. So a wrong report still counts after a push brought a better one. A PR with no reaction and an empty last column doesn't count towards the 20. Neither does one with only 👍 in whose reports no claim held and none was contradicted, because it shows nothing about the verifier. A 👎 always counts. The reaction is Daniel's alone. Agents use the same GitHub account, so the script can't tell their reactions from his. `global/AGENTS.md` therefore gets a sentence that says whose it is, and the git guard refuses an agent's command that adds or removes a reaction.
 
 After 20 reports he decides about the second stage. If none of the 20 is wrong, the true error rate can still be as high as about 14% (at 95% confidence), so 20 is enough to find a bad verifier and too few to prove a good one.
 
 ## The second stage
 
-The gate would read the check that the first stage already posts. It also needs a file of paths Daniel picks, and a fixed list in the gate's script that no such file can override: the gate, the guard, the setup and sign-off scripts, the workflows and the verifier. A pass would mean that every claim is confirmed, at least one edge case held, and nothing was contradicted, worth a look or left unchecked. The record of one repo says little about another, so each repo needs its own 20.
+The gate would read the check that the first stage already posts. It also needs a file of paths Daniel picks, and a fixed list in the gate's script that no such file can override: the gate, the guard, the setup and sign-off scripts, the workflows and the verifier. A pass would mean that every claim held for every input tried, at least one edge case did too, and nothing was contradicted, worth a look or left unchecked. The record of one repo says little about another, so each repo needs its own 20.
 
 Daniel wants it for Python and backend code first, so the first repo after agent-forge is a Python project. It can join as soon as the verifier has shown in agent-forge that it works, and it collects its own 20 reports there. It needs two things that this plan leaves out:
 
@@ -245,14 +261,16 @@ All three PRs touch protected files and wait for his sign-off.
 - **Running old and new code: supported.** OpenClaw's Mantis and pstack both demand it, and a paper scores each patch against its own reverted tree.
 - **A script that records and decides: supported.** Agents misreport what they ran. Greptile's tester claimed tests it had not done.
 - **Informing before blocking: supported.** CodeRabbit's Verify and OpenClaw's Mantis never block a merge.
+- **Reporting what was tried, and never that a claim is confirmed: supported.** Dijkstra wrote in "Notes on Structured Programming" (EWD249): "Program testing can be used to show the presence of bugs, but never to show their absence!" That about five inputs for each claim are enough to be useful is my assumption, and the trial measures it.
 - **No keys on the machine that runs the code: supported.** Anthropic's own action recommends the split.
 - **Fixing the expectation before a model sees the code: partly.** The study shows that a tester needs the spec. That the code must stay hidden in the first call is my inference.
 - **Shell scripts and gate files: an assumption.** I found nobody who verifies a repo like this one. The trial is there to find out.
-- **The trial's four limits and the 20 reports: my choice.** The one large published count, Meta's, had four false alarms in five and was still found useful.
+- **The trial's four limits and the 20 reports: a choice.** Daniel decided the first limit, and the rest is mine. The one large published count, Meta's, had four false alarms in five and was still found useful.
 
 ## Known costs
 
-- The claims come from the author's description. A wrong goal, well described, is confirmed.
+- The claims come from the author's description. A wrong goal, well described, is reported as one that held.
+- A claim that held can be false for an input that wasn't tried. The report lists what was tried, and the reader has to judge what is missing.
 - Probes run on Linux. The guard and the setup scripts run on Daniel's Mac, with an older shell, so a fault that shows only there is missed.
 - The model can't react to what a probe shows. A probe with a mistake in it often ends as "could not check". One that finds the right thing and tests it wrongly can still call a working claim contradicted. The judge can put a doubt beside that, and the trial counts how often it happens.
 - A probe and the PR's code share a container. Code written to fool its probe can do it, by acting differently when it is tested or by forging the verdict. The verifier finds mistakes, and it is no defence against a PR that means harm.
@@ -267,6 +285,7 @@ All three PRs touch protected files and wait for his sign-off.
 - Only PRs that wait for him get a report.
 - He marks each report with 👍 or 👎 on GitHub. One he didn't mark doesn't count.
 - The second stage is for Python and backend projects first.
+- The first limit for going live: no report says that something held when it didn't. How often an untried input breaks a claim that held is counted and has no limit.
 - The plan's proposals, among them three PRs and the guard's rule on reactions. The protected record was added to them later, so it is under the next heading.
 
 ## My calls, for Daniel to check
@@ -274,7 +293,7 @@ All three PRs touch protected files and wait for his sign-off.
 - The record in `evals/verifier/` is a protected path, so a PR that changes it waits for him.
 - The verifier starts in agent-forge, although the second stage will pay off elsewhere, because this is where PRs are being written.
 - Python support waits until he picks the repo, because nothing in agent-forge could test it.
-- The trial on merged PRs, on his Mac, and the four limits for going live after it.
+- The trial on merged PRs, on his Mac, and the other three limits for going live after it.
 - A PR that changes only Markdown gets no report, even when it waits for him and the file is a prompt or a rules file. A run without a model can't show how a model reads it.
 - The judge can doubt a failure but not hide it.
 - All three calls use Claude Sonnet 5.6 and the same pinned CLI as the review.
@@ -286,4 +305,4 @@ All three PRs touch protected files and wait for his sign-off.
 - Names of files, fields and steps that this design does not name.
 - The limits on time, memory and output, as long as a whole run stays under 30 minutes.
 - What the Dockerfile installs, as long as the repo's own tests could run in it.
-- How the comment is cut when it would be too long, as long as every claim and result stays, and a failure's probe and output go last.
+- How the comment is cut when it would be too long, as long as every claim and result stays, a failure's probe and output go after the others', and the lists of inputs go last.

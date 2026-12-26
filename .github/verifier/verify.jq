@@ -5,6 +5,9 @@
 #
 # Only the recorded exit statuses decide a result. The judge can lower "confirmed" or "held" to
 # "unchecked" and put a doubt beside a failure, and nothing else.
+#
+# A few inputs can't prove a rule, so the report shows "confirmed" as "held for every input tried". The
+# word stays in the files, because other scripts read it there.
 include "common";
 
 # A whole number is plain digits. jq keeps a spelling such as 1.0, -0 or 1.00000000000000000001, and
@@ -18,6 +21,8 @@ def said($instead): if test("\\S") then . else $instead end;
 
 # --- The shape of each file
 
+# What a probe tries: one to eight texts that say something. Without them "held" would mean nothing.
+def inputs: type == "array" and length >= 1 and length <= 8 and all(.[]; type == "string" and test("\\S"));
 # Unique ids from 1 to 8 also mean at most eight claims.
 def plan_shape:
   (.v | whole(1; 1)) and all(.repo, .old, .new; type == "string") and (.pr | whole(1; 999999999))
@@ -25,7 +30,9 @@ def plan_shape:
   and (.claims | type) == "array" and (.status == "ok" or .claims == [])
   and all(.claims[];
     (.id | whole(1; 8)) and (.kind | IN("new", "kept", "edge")) and all(.text, .expect; type == "string")
-    and has("probe") and has("why_not") and all(.probe, .why_not; text_or_null) and (.probe == null) != (.why_not == null))
+    and has("probe") and has("why_not") and all(.probe, .why_not; text_or_null) and (.probe == null) != (.why_not == null)
+    and has("tried") and has("untried")
+    and (if .probe == null then .tried == null and .untried == null else (.tried | inputs) and (.untried | text_or_null) end))
   and ([.claims[].id] | length == (unique | length));
 
 # A record holds what verify-run writes and no more. Code that broke out of its container can write the
@@ -149,7 +156,7 @@ def edge_parts: part(.edge_look; "worth a look"), part(.edge_unchecked; "not che
 def earlier_parts:
   if $earlier then ($earlier | map(tonumber)) as [$c, $l] | part($c; "contradicted"), part($l; "worth a look") else empty end;
 def line:
-  phrase(""; "\(.confirmed) of \(.claims) confirmed", claim_parts; "") + phrase("; edge cases: "; edge_parts; "")
+  phrase(""; "\(.confirmed) of \(.claims) held", claim_parts; "") + phrase("; edge cases: "; edge_parts; "")
   + phrase("; earlier: "; earlier_parts; "");
 
 # --- The report: a comment that the app posts on the PR
@@ -190,7 +197,8 @@ def words($quoted):
          | if $quoted then gsub("[\"\u201c-\u201f\u2033\u275d\u275e\u301d-\u301f\uff02]"; "'") | gsub("['\u2018-\u201b]{2,}"; "'") else . end
          | gsub(":(?=[A-Za-z0-9_+-]+:)"; ":" + ([8203] | implode)) | gsub("(?<c>[\\\\*_~])"; "\\\(.c)") end]
   | join("`") | if . == "" then "(no text)" else . end;
-def sentence($quoted): words($quoted) | if test("[.!?]$") then . else . + "." end;
+def stopped: if test("[.!?]$") then . else . + "." end;
+def sentence($quoted): words($quoted) | stopped;
 def sentence: sentence(false);
 
 # A probe or an output with its lines and tabs, and a space for every other control character.
@@ -210,8 +218,8 @@ def failed: IN("contradicted", "look");
 def thing: if .kind == "edge" then "edge case" else "claim" end;
 # The first line of a claim.
 def headed:
-  (if .result == "contradicted" then "Contradicted" elif .result == "confirmed" then "Confirmed"
-   elif .result == "look" then "Edge case worth a look" elif .result == "held" then "Edge case held"
+  (if .result == "contradicted" then "Contradicted" elif .result == "confirmed" then "Held for every input tried"
+   elif .result == "look" then "Edge case worth a look" elif .result == "held" then "Edge case held for every input tried"
    elif .kind == "edge" then "Edge case not checked" else "Not checked" end) as $label
   | "**\($label):** \"\(.text | sentence(true))\"";
 def expected: "Expected: " + (.expect | sentence);
@@ -230,10 +238,20 @@ def said_by_run($thing):
         else "the probe ended with status \(.status), which is no answer." end)
     + (if .cut then " The record has only the start of the output." else "" end) end;
 
-# A claim in the list at the top. The lines after the first are indented, so they stay in the item. One
-# with no $probe isn't shown again below, so its expected result is here, for a check by hand.
-def item($runs; $probe):
-  if .result == "unchecked" then headed + "\n" + reason + (if $probe then "" else "\n" + expected end)
+# The two lines on what the probe tried and what it left out, from the claim in the plan. An edge case or
+# a failure often names its input, and then the first line would say it again.
+def tried($asked):
+  def plain: " \(.[:300] | ascii_downcase) " | gsub("[`\"',.;:\\s]+"; " ");
+  (.text | plain) as $said
+  | (if .result != "confirmed" and all($asked.tried[]; plain as $input | $said | contains($input)) then empty
+     else "\n  Tried: " + ($asked.tried | map(words(false)) | join("; ") | stopped) end),
+    ($asked.untried // empty | "\n  Not tried: " + sentence);
+
+# A claim in the list at the top, in pieces as below. The lines after the first are indented, so they stay
+# in the item. One with no probe isn't shown again below, so its expected result is here, for a check by
+# hand. $asked is the claim in the plan. What was tried can be left out too, after everything else.
+def item($runs; $asked; $place):
+  (if .result == "unchecked" then headed + "\n" + reason + (if $asked.probe then "" else "\n" + expected end)
   elif .result | failed then
     runs_on($runs; "new")[0] as $run
     # Blanks at the end would take up the excerpt. The look-behind tries a run of blanks only from its
@@ -251,10 +269,12 @@ def item($runs; $probe):
           ($output[-300:] | fence("")) end),
        (.doubt // empty | "The judge doubts this probe: " + sentence)] | join("\n")
   else headed end
-  | "- " + (gsub("\n(?=[^\n])"; "\n  "));
+  | {top: true, text: ((if $place == 0 then "" else "\n" end) + "- " + gsub("\n(?=[^\n])"; "\n  "))}),
+  (select(.result != "unchecked") | [tried($asked)] | add // empty
+   | {top: true, text: ., instead: "\n  Tried: The input list was left out.", what: "input list", order: [7, -$place]});
 
 # A claim with its probe and outputs, in pieces. A piece with an order can be left out, the lowest order
-# first, and then instead stands for it. Confirmed claims go first, then what was not checked and the
+# first, and then instead stands for it. Claims that held go first, then what was not checked and the
 # edge cases that held, and the failures last. Each of these loses its outputs and then its probes. The
 # claim that is shown last goes first ($place), and the old code's outputs go before the new one's. The
 # reasons go after all of these, because the list at the top has them too.
@@ -287,38 +307,36 @@ def leave_out($over):
   (reduce ([to_entries[] | select(.value.order) | {key, order: .value.order, gain: ((.value.text | units) - (.value.instead | units))}]
            | sort_by(.order)[] | select(.gain > 0)) as $cut
      ({over: $over, gone: []}; if .over > 0 then .over -= $cut.gain | .gone += [$cut.key] else . end) | .gone) as $gone
-  | [to_entries[] | .key as $key | .value | if any($gone[]; . == $key) then {text: .instead, left_out: .what} else . end];
+  | [to_entries[] | .key as $key | .value | if any($gone[]; . == $key) then {top, text: .instead, left_out: .what} else . end];
 
 def many($n; $one): "\($n) \($one)\(if $n == 1 then "" else "s" end)";
 def earlier_line: phrase("Earlier reports on this PR: "; earlier_parts; ".") | select(. != "");
 
 def report($plan; $record):
   .new as $new | .old as $old | .counts as $counts
-  | (.claims | sort_by(.result as $r | ["contradicted", "look", "unchecked", "held", "confirmed"] | index($r))) as $claims
-  | ($counts.confirmed > 0) as $confirmed
-  | def probe: .id as $id | $plan.claims[] | select(.id == $id) | .probe;
-  [range($claims | length) as $i | $claims[$i]
-     | probe as $probe | select($probe)
-     | (if .result == "confirmed" and ($i == 0 or $claims[$i - 1].result != "confirmed") then
-          {text: "\"Confirmed\" means that the probe saw the claim hold on the new code for each input it tried. On the old code the claim did not hold, or what it is about wasn't there yet. Only a claim that something still works held there too.\n\n"}
-        else empty end),
-       pieces($i; $probe; $record.runs)] as $pieces
+  | (.claims | sort_by(.result as $r | ["contradicted", "look", "unchecked", "confirmed", "held"] | index($r))) as $claims
+  | [range($claims | length) as $i | $claims[$i]
+     | .id as $id | ($plan.claims[] | select(.id == $id)) as $asked
+     | item($record.runs; $asked; $i), ($asked.probe // empty | . as $probe | $claims[$i] | pieces($i; $probe; $record.runs))] as $pieces
   | def comment:
       map(.left_out // empty) as $gone
+      | (map(select(.top).text) | add) as $list
+      | map(select(.top | not))
       | [ "<!-- agent-verify \($new) \($record.plan_sha) -->",
-          "**Verifier: \($counts.confirmed) of \(many($counts.claims; "claim")) confirmed" + ($counts | phrase(", "; claim_parts; "") + "." + phrase(" Edge cases: "; edge_parts; "."))
+          "**Verifier: \($counts.confirmed) of \(many($counts.claims; "claim")) held for every input tried" + ($counts | phrase(", "; claim_parts; "") + "." + phrase(" Edge cases: "; edge_parts; "."))
             + "** " + (if $record.runs == [] then "No \(if . == [] then "probe ran" else "run was recorded" end) on commit `\($new[:7])`." else "Ran commit `\($new[:7])` against `\($old[:7])`, where its branch left `dev`." end),
           earlier_line,
-          ([$claims[] | select(.result != "confirmed") | item($record.runs; probe)] | if . == [] then empty else join("\n") end),
+          ($list // empty),
           (if . == [] then empty else
-             (if $gone == [] then (if $confirmed then "The confirmed claims, every probe and its output are below." else "Every probe and its output are below." end)
-              else (if $confirmed then "The confirmed claims, and the probes and outputs that fit, are below." else "The probes and outputs that fit are below." end) end)
-               + (if $record.runs == [] then "" else " Each probe ran beside the PR's code, so code written to fool a probe could have done it. A claim can cover more inputs than its probe tried. The result speaks for the ones it tried." end),
+             (if $gone == [] then "Every probe and its output are below." else "The probes and outputs that fit are below." end)
+               + (if $record.runs == [] then "" else " Each probe ran beside the PR's code, so code written to fool a probe could have done it." end)
+               + (if $counts.confirmed + $counts.edge_held == 0 then "" else " \"Held\" speaks only for the inputs that were tried, and another one can still fail." end),
              (if $gone == [] then empty else
                 "Left out to keep this comment under GitHub's size limit: "
-                + ([("output", "probe") as $what | ([$gone[] | select(. == $what)] | length) as $n | select($n > 0) | many($n; $what)] | join(" and "))
+                + ([("output", "probe", "input list") as $what | ([$gone[] | select(. == $what)] | length) as $n | select($n > 0) | many($n; $what)]
+                   | (.[:-1] | join(", ")) + (if length > 1 then " and " else "" end) + .[-1])
                 + ". The run's record has \(if $gone | length == 1 then "it" else "them" end)." end),
-             "<details>\n<summary>\(if $confirmed then "Confirmed claims, probes" else "Probes" end) and outputs</summary>\n\n\(map(.text) | add)</details>" end),
+             "<details>\n<summary>Probes and outputs</summary>\n\n\(map(.text) | add)</details>" end),
           "React with 👍 if this matches what you see, and 👎 if it doesn't." ]
       | join("\n\n");
   # 300 characters are kept for the line on what was left out.

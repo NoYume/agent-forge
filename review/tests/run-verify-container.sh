@@ -45,7 +45,7 @@ echo canary > "$tmp/canary"
 # probe <kind>: reads the probe's text from stdin and adds a claim to the plan that is being made.
 probe() {
   local id; id=$(($(wc -l < "$tmp/claims") + 1))
-  jq -Rsc --argjson id "$id" --arg kind "$1" '{id: $id, kind: $kind, text: "The text.", expect: "The expected.", probe: ., why_not: null}' >> "$tmp/claims"
+  jq -Rsc --argjson id "$id" --arg kind "$1" '{id: $id, kind: $kind, text: "The text.", expect: "The expected.", probe: ., why_not: null, tried: ["one input"], untried: null}' >> "$tmp/claims"
 }
 # go <name> [NAME=value]...: runs the claims made so far as one plan, beside the other plans.
 go() {
@@ -183,6 +183,12 @@ chmod +x ../probe-made-this.sh
 cd .. && [[ $(./probe-made-this.sh) == made ]] && exit 40
 exit 41
 P
+# What every login shell sets. A script that stops at a missing one would look broken in here.
+probe edge <<'P'
+for name in HOME USER LOGNAME SHELL PATH LANG; do printenv "$name" || { echo "$name is not set"; exit 41; }; done
+[[ $USER == "$(id -un)" && $LOGNAME == "$USER" && $HOME == /work && $SHELL == /bin/bash ]] && exit 40
+exit 41
+P
 go outward SOME_TOKEN=SECRET MY_KEY=SECRET DOCKER_HOST="$where" DOCKER_CONFIG="$tmp/client"
 
 # --- What a probe prints.
@@ -317,6 +323,7 @@ result 2 "no socket, mount, variable or writable file" look
 result 3 "no rights, and the limits hold" held
 result 4 "a probe can't tell which version it has" held
 result 5 "a script that the probe wrote starts by its path" held
+result 6 "the variables of a login shell are set" held
 
 at printed
 result 1 "binary output" held
