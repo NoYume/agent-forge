@@ -800,31 +800,44 @@ cut_braces() { # the innermost braces first
     IFS=, read -ra choices <<<"${BASH_REMATCH[2]},"
     for choice in "${choices[@]}"; do cut_braces "$from$choice$to"; done
   elif [[ -n $1 && ! $1 =~ $blank ]]; then given+=("$1")
-  elif [[ $1 == *[\$\`]* ]]; then cut_blanks "$1"
+  elif [[ $1 == *'$('* || $1 == *'${'* || $1 == *\`* ]]; then cut_blanks "$1"
   else
     read -ra choices <<<"${1//$'\036'/ }"
     given+=("${choices[@]}")
   fi
 }
-# cut_blanks <word with a `$` or a backtick>: as cut_braces, for a word that is only partly known. A shell cuts it at
-# each blank of what it holds, but not at one inside a `$( )`, a `${ }` or backticks that stand in the command.
+# cut_blanks <word with a substitution>: as cut_braces, for a word that is only partly known. A shell cuts it at each
+# blank of what it holds, but not at one inside a `$( )`, a `${ }` or backticks that stand in the command. A bracket in
+# quotes inside one of those counts for nothing. One that never closes was text, so the rest is cut at every blank.
+# What the command had in quotes is not in the word, so `"a "$B" -n c"` is cut at its own blanks too.
 cut_blanks() {
-  local piece pieces part='' rest open=0 ticks=0 up='[!({]' down='[!)}]' tick='[!`]'
-  read -ra pieces <<<"${1//$'\036'/ }"
-  for piece in "${pieces[@]}"; do
-    part+=${part:+ }$piece rest=$piece
-    (( open )) || if [[ $rest == *'$('* ]]; then rest='$('${rest#*'$('}; elif [[ $rest == *'${'* ]]; then rest='${'${rest#*'${'}; else rest=''; fi
-    if [[ -n $rest ]]; then
-      local ups=${rest//$up} downs=${rest//$down}
-      (( open += ${#ups} - ${#downs}, open > 0 )) || open=0
-    fi
-    rest=${piece//$tick}
-    (( ticks = (ticks + ${#rest}) % 2 ))
-    (( open || ticks )) && continue
-    (( ${#given[@]} < 5000 )) || give_up
-    given+=("$part") part=''
-  done
-  [[ -z $part ]] || given+=("$part")
+  local each
+  (( (cuts += ${#1} + 500) <= 200000 )) || give_up
+  while IFS= read -r each; do given+=("$each"); done < <(printf '%s' "${1//$'\036'/ }" | LC_ALL=C awk '
+    BEGIN { RS = "\001" }
+    {
+      n = split($0, piece, /[ \t\n]+/); first = 1; depth = ticks = 0; quote = ""
+      for (i = 1; i <= n; i++) {
+        m = split(piece[i], c, "")
+        for (k = 1; k <= m; k++) {
+          x = c[k]
+          if (quote != "") { if (x == quote) quote = ""; else if (x == "\\" && quote == "\"") k++ }
+          else if (x == "`") ticks = !ticks
+          else if (x == "$" && (c[k + 1] == "(" || c[k + 1] == "{")) { depth++; k++ }
+          else if (!depth && !ticks) continue
+          else if (x == "\\") k++
+          else if (x == "\047" || x == "\"") quote = x
+          else if (x == "(" || x == "{") depth++
+          else if (depth && (x == ")" || x == "}")) depth--
+        }
+        if (depth || ticks) continue
+        for (; first < i; first++) if (piece[first] != "") printf "%s ", piece[first]
+        if (piece[i] != "") print piece[i]
+        first = i + 1
+      }
+      for (; first <= n; first++) if (piece[first] != "") print piece[first]
+    }')
+  (( ${#given[@]} < 5000 )) || give_up
 }
 # start_loop <words after `for`, as read_commands prints them>: puts the words of a loop in values, and the loop itself on
 # top of the others in loop_at (the line it starts on), loop_name, loop_next and loop_end (its next value and the one past
