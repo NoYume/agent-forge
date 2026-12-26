@@ -1831,6 +1831,36 @@ asked() {
 asked info STUB_INFO=hang probes CASE/in CASE/out "$image"
 asked build STUB_BUILD=hang image
 
+# Stopped after the last run, while Docker doesn't say whether the containers are gone. The script's own
+# stderr is off for that question, and the warning from its way out still has to arrive. Nothing that
+# stays behind holds the caller's pipe.
+new "stopped at ps" "$(probe 1 edge 'status 40')"
+mkfifo "$c/held"; cat "$c/held" > "$c/err" & reader=$!
+env PATH="$stub:$PATH" STUB_DIR="$c" STUB_PS=hang VERIFY_RUN_SECONDS=3 "$runner" probes "$c/in" "$c/out" "$image" > "$c/stdout" 2>"$c/held" 3>&- &
+pid=$! i=0
+until (( $(calls ps) )) || (( ++i > 150 )); do sleep 0.1; done
+kill -s TERM "$pid" 2>/dev/null || true
+rc=0; wait "$pid" 2>/dev/null || rc=$?
+ended "stopped at ps"
+is "stopped at ps: its exit status" 143 "$rc"
+is "stopped at ps: the warning is shown" 1 "$(grep -c "^verify-run: Docker doesn't say that every container is gone" "$c/err" || true)"
+
+# The copy of stderr that the warning goes to stays with the script: no client of Docker and no run has it.
+mkdir "$tmp/fd3"
+cat > "$tmp/fd3/docker" <<'SH'
+#!/usr/bin/env bash
+! { true >&3; } 2>/dev/null || echo "$1" >> "$STUB_DIR/fd3"
+exec "$REAL_STUB/docker" "$@"
+SH
+chmod +x "$tmp/fd3/docker"
+new "descriptors" "$(probe 1 edge hang)"
+for word in image probes; do
+  if [[ $word == image ]]; then set -- image; else set -- probes "$c/in" "$c/out" "$image"; fi
+  env PATH="$tmp/fd3:$PATH" REAL_STUB="$stub" STUB_DIR="$c" VERIFY_RUN_SECONDS=2 "$runner" "$@" > "$c/stdout" 2>"$c/err" 3>&- || true
+done
+is "every kind of call was made" "build context image info ps rm run " "$(cut -d' ' -f1 "$c/calls" | sort -u | tr '\n' ' ')"
+is "no call of Docker has the copy of stderr" "" "$(sort -u "$c/fd3" 2>/dev/null | tr '\n' ' ')"
+
 # --- A plan that isn't usable starts nothing.
 # unusable <name> <jq filter>
 unusable() { new "$1" "$(probe 1 new 'status 40')" "$(probe 2 edge 'status 40')"; edit "runs/$1/in/plan.json" "$2"; go; }
@@ -1998,17 +2028,22 @@ trial=${VERIFY_TRIAL:-$here/../verify-trial}
 troot=$tmp/trial
 tbin=$troot/bin
 mkdir -p "$tbin"
+# The script clears the environment, so what a stub reads comes from the case's file: HOME is passed on.
+# Each starter first notes the environment that it got.
+tstart='env >> "$HOME/env.${0##*/}"; set -a; . "$HOME/stubs.env"; set +a'
 # The two claude stubs behind one name. Each call's result gets a cost, so the sum tells the calls apart.
-cat > "$tbin/claude" <<'SH'
-#!/usr/bin/env bash
+{ printf '#!/usr/bin/env bash\n%s\n' "$tstart"; cat <<'SH'
 set -o pipefail
 stub=claude cost=0.1
 case "$*" in *tests_claim*) stub=claude-judge cost=0.4 ;; *Read,Grep,Glob*) cost=0.2 ;; esac
+# STUB_LINGER: the first call leaves a child that holds its stdout. STUB_STUCK: it prints a line and hangs.
+[[ -z ${STUB_LINGER:-} || $cost != 0.1 ]] || sleep 8 &
+[[ -z ${STUB_STUCK:-} ]] || { echo '{"type": "system", "subtype": "init"}'; exec sleep 30; }
 "$VCASES/$stub" "$@" | jq -c --unbuffered --argjson cost "$cost" 'if .type == "result" then .total_cost_usd = $cost else . end'
 SH
+} > "$tbin/claude"
 # docker notes the GitHub tokens it got. A probe with the line "leak" also prints a credential's shape.
-cat > "$tbin/docker" <<'SH'
-#!/usr/bin/env bash
+{ printf '#!/usr/bin/env bash\n%s\n' "$tstart"; cat <<'SH'
 echo "${GH_TOKEN-unset} ${GITHUB_TOKEN-unset}" >> "$STUB_DIR/docker.tokens"
 leak=
 for a in "$@"; do
@@ -2018,12 +2053,13 @@ rc=0; "$VCASES/bin/docker" "$@" || rc=$?
 [[ -z $leak ]] || printf 'ghp_%036d\n' 0
 exit "$rc"
 SH
+} > "$tbin/docker"
 # gh notes its token too, and answers for PR 8 as for PR 7.
-cat > "$tbin/gh" <<'SH'
-#!/usr/bin/env bash
+{ printf '#!/usr/bin/env bash\n%s\n' "$tstart"; cat <<'SH'
 echo "${GH_TOKEN-unset} ${GITHUB_TOKEN-unset}" >> "$STUB_DIR/gh.tokens"
 exec "$VCASES/bin/gh" "${@//pulls\/8/pulls/7}"
 SH
+} > "$tbin/gh"
 chmod +x "$tbin/claude" "$tbin/docker" "$tbin/gh"
 
 tyes='{"answers": [{"claim": 2, "tests_claim": true, "reason": "It does."}, {"claim": 3, "tests_claim": true, "reason": "It does."}]}'
@@ -2034,12 +2070,20 @@ tprobes() {
 # tcase: a new case. The claims are a new one, a kept one and an edge case. Each probe ends with 40 on both
 # versions, so the judge is asked about the last two and says yes.
 tcase() { vcase; mkdir "$c/tmp"; tprobes 'status 40'; echo "$tyes" > "$c/answer.json"; }
-# trun [NAME=value]...: runs the trial on PR 7 of the case. tpr is another number, tout another --out.
+# tstubs [STUB_NAME=value]...: writes the case's file for the stubs.
+tstubs() {
+  local set
+  for set in STUB_DIR="$c" STUB_REPO="$vrepo" VCASES="$vcases" "$@"; do printf '%s=%q\n' "${set%%=*}" "${set#*=}"; done > "$c/stubs.env"
+}
+# trun [NAME=value]...: runs the trial on PR 7 of the case. A STUB_ name goes to the stubs, every other one
+# to the script. tpr is another number, tout another --out.
 trun() {
+  local set stubs=() envs=()
+  for set in "$@"; do if [[ $set == STUB_* ]]; then stubs+=("$set"); else envs+=("$set"); fi; done
+  tstubs ${stubs[@]+"${stubs[@]}"}
   rc=0
-  env PATH="$tbin:$PATH" STUB_DIR="$c" STUB_REPO="$vrepo" VCASES="$vcases" TMPDIR="$c/tmp" VERIFY_CLAUDE= VERIFY_TOKEN_CHECK= \
-    CLAUDE_CODE_OAUTH_TOKEN= ANTHROPIC_API_KEY= GH_TOKEN=read-only-token GITHUB_TOKEN= "$@" \
-    "$trial" o/r "${tpr:-7}" --out "${tout:-$c/out}" > "$c/stdout" 2>"$c/err" || rc=$?
+  env PATH="$tbin:$PATH" HOME="$c" TMPDIR="$c/tmp" VERIFY_CLAUDE= CLAUDE_CODE_OAUTH_TOKEN= GH_TOKEN=read-only-token GITHUB_TOKEN= \
+    ${envs[@]+"${envs[@]}"} "$trial" o/r "${tpr:-7}" --out "${tout:-$c/out}" > "$c/stdout" 2>"$c/err" || rc=$?
 }
 tfiles() { ls "$c/out/7" 2>/dev/null | tr '\n' ' '; }
 thead() { sed -n 3p "$c/out/7/report.md" 2>/dev/null | sed -E 's/ Ran commit .*//'; }
@@ -2053,7 +2097,7 @@ tcopy() { mkdir -p "$c/tree/review" "$c/tree/.github"; cp "$trial" "$c/tree/revi
 # tspy <script>: the copy's script notes its first word and its tokens, then runs.
 tspy() {
   mv "$c/tree/.github/verifier/$1" "$c/tree/.github/verifier/$1.real"
-  printf '#!/usr/bin/env bash\necho "%s $1 ${GH_TOKEN-unset} ${GITHUB_TOKEN-unset}" >> "$STUB_DIR/steps"\nexec "$0.real" "$@"\n' "$1" > "$c/tree/.github/verifier/$1"
+  printf '#!/usr/bin/env bash\necho "%s $1 ${GH_TOKEN-unset} ${GITHUB_TOKEN-unset}" >> "$HOME/steps"\nexec "$0.real" "$@"\n' "$1" > "$c/tree/.github/verifier/$1"
   chmod +x "$c/tree/.github/verifier/$1"
 }
 # --- A run that stops: each cause, with what is left in the folder.
@@ -2069,18 +2113,22 @@ text_words="The report held what looks like a credential"
 # --- Stopped from outside: at a model call, whose script has no trap of its own, and at the containers.
 # tstopped <name> <signal> <exit status> <command that succeeds when the run is halfway> [NAME=value]...
 tstopped() {
-  local name=$1 sig=$2 want=$3 halfway=$4 i=0 pid
+  local name=$1 sig=$2 want=$3 halfway=$4 i=0 pid since set stubs=() envs=()
   shift 4
+  for set in "$@"; do if [[ $set == STUB_* ]]; then stubs+=("$set"); else envs+=("$set"); fi; done
+  tstubs ${stubs[@]+"${stubs[@]}"}
   mkfifo "$c/held"; cat "$c/held" & reader=$!
   set -m
-  env PATH="$tbin:$PATH" STUB_DIR="$c" STUB_REPO="$vrepo" VCASES="$vcases" TMPDIR="$c/tmp" VERIFY_CLAUDE= GH_TOKEN=t "$@" \
+  env PATH="$tbin:$PATH" HOME="$c" TMPDIR="$c/tmp" VERIFY_CLAUDE= GH_TOKEN=t ${envs[@]+"${envs[@]}"} \
     "$trial" o/r 7 --out "$c/out" > "$c/stdout" 2>"$c/err" 9>"$c/held" &
   pid=$!
   set +m
   until eval "$halfway" 2>/dev/null || (( ++i > 300 )); do sleep 0.1; done
   is "trial: stopped $name: it was halfway" yes "$(eval "$halfway" 2>/dev/null && echo yes || echo no)"
+  since=$SECONDS
   kill -s "$sig" "$pid" 2>/dev/null || true
   rc=0; wait "$pid" 2>/dev/null || rc=$?
+  took=$((SECONDS - since))
   is "trial: stopped $name: its exit status" "$want" "$rc"
   ended "trial: stopped $name"
   tleft "stopped $name"
@@ -2117,6 +2165,35 @@ ttest_whole() {
     "$(jq -c '[(.runs | length), ([.runs[].output] | unique | if length == 1 then .[0] else . end)]' "$c/out/7/record.json" 2>&1)"
 }
 
+ttest_restart() {
+  # The script cleans the environment by starting itself again. An exported SECONDS keeps its meaning
+  # there, and a name that is no shell identifier and an exported function go as every other variable.
+  # A marker of the caller's doesn't stop the cleaning.
+  tcase; trun SECONDS=5
+  is "trial: started again: with SECONDS exported" "0 $good" "$rc $(thead)"
+  tcase
+  jq() { command jq "$@"; }
+  export -f jq
+  tout="$c/an out folder" trun 'npm_config_//host/:_authToken=made-up' VERIFY_TRIAL_CLEAN=1 ANTHROPIC_API_KEY=not-a-key
+  unset -f jq
+  is "trial: started again: a whole run" "0 " "$rc $(head -c 300 "$c/err")"
+  is "trial: started again: an --out folder with spaces in its name" "$all" "$(ls "$c/an out folder/7" | tr '\n' ' ')"
+  for stub in claude docker gh; do
+    is "trial: started again: what doesn't reach $stub" "yes 0" \
+      "$([[ -s $c/env.$stub ]] && echo yes || echo no) $(grep -cE '^(npm_config_|BASH_FUNC|__BASH_FUNC|VERIFY_TRIAL_CLEAN=|ANTHROPIC_API_KEY=)' "$c/env.$stub" || true)"
+  done
+  # Without perl there is no clean environment, and the script says what is missing.
+  tcase; mkdir "$c/empty"; rc=0
+  PATH="$c/empty" "$BASH" "$trial" o/r 7 --out "$c/out" > "$c/stdout" 2>"$c/err" || rc=$?
+  is "trial: without perl" "2 verify-trial: perl is not installed" "$rc $(cat "$c/err")"
+}
+
+ttest_linger() {
+  # The call is over when the CLI is, whatever it leaves behind.
+  tcase; trun STUB_LINGER=1 VERIFY_CLAIMS_TIMEOUT=4
+  is "trial: a CLI that leaves a child" "0 $good [0.7,0]" "$rc $(thead) $(tusage)"
+}
+
 ttest_tokens() {
   # A second try's cost counts, and a user without a token gives gh none.
   tcase; trun STUB_CLAUDE=nostruct,ok GH_TOKEN=
@@ -2128,6 +2205,16 @@ ttest_tokens() {
   trial=$c/tree/review/verify-trial trun GH_TOKEN= GITHUB_TOKEN=read-only-token
   is "trial: only prepare gets the token" "verify-read prepare read-only-token unset|verify-read claims unset unset|verify-read probes unset unset|verify-read plan unset unset|verify-run image unset unset|verify-run probes unset unset|verify-judge unset unset|" \
     "$(sed -E 's|^(verify-judge) [^ ]+|\1|' "$c/steps" | tr '\n' '|')"
+
+  # The caller's settings for the CLI and other programs' tokens reach nothing that the script starts.
+  tcase; trun CLAUDE_CODE_EFFORT_LEVEL=high MAX_THINKING_TOKENS=1 CLAUDE_CODE_MAX_OUTPUT_TOKENS=1 ANTHROPIC_BASE_URL=http://elsewhere \
+    ANTHROPIC_API_KEY=not-a-key HOMEBREW_GITHUB_API_TOKEN=made-up
+  is "trial: a run with the caller's settings" "0 $good" "$rc $(thead)"
+  for stub in claude docker gh; do
+    is "trial: the caller's environment doesn't reach $stub" "yes 0" \
+      "$([[ -s $c/env.$stub ]] && echo yes || echo no) $(grep -cE '^(CLAUDE_CODE_EFFORT_LEVEL|MAX_THINKING_TOKENS|CLAUDE_CODE_MAX_OUTPUT_TOKENS|ANTHROPIC_BASE_URL|ANTHROPIC_API_KEY|HOMEBREW_GITHUB_API_TOKEN)=' "$c/env.$stub" || true)"
+  done
+  is "trial: the switches that the verifier sets itself still arrive" "3 3" "$(grep -c '^PWD=' "$c/env.claude") $(grep -cx 'CLAUDE_CODE_DISABLE_CLAUDE_MDS=1' "$c/env.claude")"
 }
 
 ttest_stops() {
@@ -2138,10 +2225,11 @@ ttest_stops() {
   is "trial: a halfway stop costs nothing" "[0,0]" "$(tusage)"
 
   tcase; mkfifo "$c/held"; cat "$c/held" & reader=$!
-  trun STUB_CLAUDE=hang VERIFY_CLAIMS_TIMEOUT=2 VERIFY_GRACE=1 9>"$c/held"
+  trun STUB_STUCK=1 VERIFY_CLAIMS_TIMEOUT=2 VERIFY_GRACE=1 9>"$c/held"
   ended "trial: a call that ran out of time"
   tcause "a call that ran out of time" "$plan_words" "claims-input.md logs plan.json report.md usage.json "
   is "trial: a session without a cost counts as unknown" "[0,1]" "$(tusage)"
+  is "trial: a session that was stopped leaves its log" '{"type": "system", "subtype": "init"}' "$(cat "$c/out/7/logs/1-claims.jsonl")"
 
   tcase; jq -nc --arg k "ghp_$(printf '%036d' 0)" '{claims: [{kind: "new", text: $k, expect: "E"}, {kind: "edge", text: "T", expect: "E"}]}' > "$c/claims.json"
   trun
@@ -2172,6 +2260,27 @@ ttest_runs() {
   tcause "no record" "$run_words" "claims-input.md logs plan.json report.md usage.json "
 }
 
+ttest_broken() {
+  # A check of the script's own that fails is a bug in the tools. It is never counted as an answer of the
+  # verifier: no report, exit 2, and the folder stays.
+  # tbroken <name> <script under .github/> <pattern of its arguments that fails> <the line it says>
+  tbroken() {
+    local name=$1 script=$2
+    tcase; tcopy
+    mv "$c/tree/.github/$script" "$c/tree/.github/$script.real"
+    printf '#!/usr/bin/env bash\n[[ $* != %s ]] || { echo %q >&2; exit 2; }\nexec "$0.real" "$@"\n' "$3" "$4" > "$c/tree/.github/$script"
+    chmod +x "$c/tree/.github/$script"
+    trial=$c/tree/review/verify-trial trun
+    is "trial: $name: exit 2 and no report" "2 no yes" "$rc $([[ -e $c/out/7/report.md ]] && echo yes || echo no) $([[ -d $c/out/7/logs ]] && echo yes || echo no)"
+    is "trial: $name: it says what broke, and that this is no result" "1 1" \
+      "$(grep -cxF -- "$4" "$c/err" || true) $(grep -c 'an error of the script and says nothing about the PR' "$c/err" || true)"
+    tleft "$name"
+  }
+  tbroken "verify-rules can't word the report" verifier/verify-rules 'report\ /*' "verify-rules: a bug in the report"
+  tbroken "text-check fails on the record" agent-gate/text-check '*/record.json' "text-check: a bug on the record"
+  tbroken "text-check fails on the answers" agent-gate/text-check '*/out/7/judge.json' "text-check: a bug on the answers"
+}
+
 ttest_judge() {
   # --- The judge. A call that fails or gives nothing still ends in a full report.
   unjudged="**Verifier: 0 of 2 claims confirmed, 2 not checked. Edge cases: 1 not checked.**"
@@ -2191,7 +2300,7 @@ ttest_refused() {
     "$rc $(grep -cF "$c/out/7" "$c/err") $(tfiles)$(cat "$c/out/7/report.md") $([[ -e $c/log ]] && echo yes || echo no)"
   for args in 'o 7' 'o/r;x 7' 'o/r/x 7' 'o/r 0' 'o/r 7x' 'o/r 1000000000' 'o/r ../7'; do
     tcase; read -r trepo tnum <<<"$args"; rc=0
-    env PATH="$tbin:$PATH" STUB_DIR="$c" VCASES="$vcases" "$trial" "$trepo" "$tnum" --out "$c/out" > "$c/stdout" 2>"$c/err" || rc=$?
+    tstubs; env PATH="$tbin:$PATH" HOME="$c" "$trial" "$trepo" "$tnum" --out "$c/out" > "$c/stdout" 2>"$c/err" || rc=$?
     is "trial: the arguments '$args' are refused before any call" "2 no no" "$rc $([[ -e $c/gh.tokens ]] && echo yes || echo no) $([[ -e $c/out ]] && echo yes || echo no)"
   done
   tcase; trun STUB_FAIL=repos/o/r/pulls/7
@@ -2220,7 +2329,36 @@ ttest_stopped() {
   is "trial: stopped at the containers: none is left" "" "$(ls "$c/up")"
 }
 
-ttests="ttest_whole ttest_tokens ttest_stops ttest_texts ttest_runs ttest_judge ttest_refused ttest_twice ttest_stopped"
+ttest_hanging() {
+  # Docker stops answering. verify-run waits for each answer as long as for a run, then names what may be
+  # left. The trial waits longer than that and shows the line.
+  tcase; tprobes hang
+  tstopped "while Docker hangs" TERM 143 '[[ $(ls "$c/up" | wc -l) -eq 4 ]]' STUB_PS=hang VERIFY_RUN_SECONDS=3
+  is "trial: stopped while Docker hangs: verify-run's warning is shown" 1 "$(grep -c "^verify-run: Docker doesn't say that every container is gone" "$c/err" || true)"
+}
+
+ttest_deaf() {
+  # A step that ignores TERM is killed. The wait for it follows VERIFY_RUN_SECONDS, and bash says nothing.
+  tcase; tcopy
+  printf '#!/usr/bin/env bash\ntrap "" TERM\n: > %q\nsleep 60\n' "$c/deaf" > "$c/tree/.github/verifier/verify-run"
+  trial=$c/tree/review/verify-trial tstopped "a step that ignores TERM" TERM 143 '[[ -e $c/deaf ]]' VERIFY_RUN_SECONDS=2
+  is "trial: a step that ignores TERM: the wait follows the time for a run" "" "$( (( took < 22 )) || echo "after $took s")"
+  is "trial: a step that ignores TERM: bash's own line isn't shown" 0 "$(grep -cE 'Killed|Terminated' "$c/err" || true)"
+}
+
+ttest_one_term() {
+  # A stop sends each process group one TERM. A second one can end verify-run in the middle of its cleanup
+  # on bash 3.2. Two sent back to back mostly arrive as one, so the script's own calls are noted here.
+  tcase; tcopy
+  awk -v to="$c/terms" '{ print } /^set -Eeuo pipefail$/ { print "kill() { [[ $1 != -TERM ]] || echo \"$3\" >> \"" to "\"; builtin kill \"$@\"; }" }' \
+    "$trial" > "$c/tree/review/verify-trial"
+  printf '#!/usr/bin/env bash\n: > %q\nsleep 60\n' "$c/step-up" > "$c/tree/.github/verifier/verify-run"
+  trial=$c/tree/review/verify-trial tstopped "for its TERMs" TERM 143 '[[ -e $c/step-up ]]'
+  is "trial: a stop: one TERM for each process group" "" "$(sort "$c/terms" 2>/dev/null | uniq -d | tr '\n' ' ')"
+  is "trial: a stop: the step's group got one" yes "$([[ -s $c/terms ]] && echo yes || echo no)"
+}
+
+ttests="ttest_whole ttest_restart ttest_linger ttest_tokens ttest_stops ttest_texts ttest_runs ttest_broken ttest_judge ttest_refused ttest_twice ttest_stopped ttest_hanging ttest_deaf ttest_one_term"
 for ttest in $ttests; do
   # In a process group of its own, because INT stays ignored in any other background job.
   set -m

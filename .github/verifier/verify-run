@@ -66,6 +66,10 @@ out=''               # the out folder, once this script may write to it
 prefix=''            # of the containers' names, once there may be some
 pid=() stopper=()    # the process groups of the runs under way, one for each slot
 finished=0
+# The script's own stderr, for leave. A signal can arrive while stderr is off for a question to Docker,
+# and the trap then runs with it off. Docker's clients and the runs don't get this copy, so nothing that
+# stays behind can hold the caller's pipe open with it.
+exec 3>&2
 # leave: runs on every way out. It ends what is still running and removes the containers and the files.
 # bash 3.2 exits 0 when an unset variable kills it, so a run that didn't reach its end is an error.
 leave() {
@@ -74,7 +78,7 @@ leave() {
   trap - ERR
   set +e
   (( rc || finished )) || rc=2
-  end_all || echo "verify-run: Docker doesn't say that every container is gone. Look for names that start with $prefix" >&2
+  end_all || echo "verify-run: Docker doesn't say that every container is gone. Look for names that start with $prefix" >&3
   (( finished )) || [[ -z $out ]] || rm -f -- "$out/record.json"
   rm -rf "$tmp"
   exit "$rc"
@@ -84,10 +88,12 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 
+# client <docker's arguments>: becomes Docker's client. For limited, which runs it in a process of its own.
+client() { exec docker "$@" 3>&-; }
 # ask <docker's arguments>: one question to Docker, with a limit on the time for its answer.
 ask() {
   rm -f "$tmp/no-answer"
-  limited "$run_seconds" "$tmp/no-answer" docker "$@"
+  limited "$run_seconds" "$tmp/no-answer" client "$@"
 }
 # sweep: removes the containers of this run that are still there. It fails when that doesn't work five
 # times, or when Docker once lets the time for an answer go by.
@@ -160,7 +166,7 @@ if [[ $1 == image ]]; then
   # from the build (--iidfile), because some versions of the build name one that `docker run` doesn't know.
   build() {
     rm -f "$tmp/no-answer"
-    limited "$build_seconds" "$tmp/no-answer" docker build --provenance=false --tag agent-forge-verifier "$dir" >&2
+    limited "$build_seconds" "$tmp/no-answer" client build --provenance=false --tag agent-forge-verifier "$dir" >&2
   }
   build || build || die "the image can't be built"
   ask image inspect --format '{{.Id}}' agent-forge-verifier || die "Docker doesn't have the image it built"
@@ -211,7 +217,7 @@ done
 
 # --- Docker. Its client copies the proxy settings of its own config into every container, and a proxy's
 #     address can hold a password. So it gets an empty config, and the address of the Docker it would use.
-host=$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null) || die "Docker doesn't answer"
+host=$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null 3>&-) || die "Docker doesn't answer"
 mkdir "$tmp/client"
 export DOCKER_HOST=$host DOCKER_CONFIG=$tmp/client
 ask info >/dev/null 2>&1 || die "Docker doesn't answer"
@@ -244,7 +250,7 @@ begin() {
           --mount "type=bind,src=$code,dst=/src,readonly" --mount "type=bind,src=$tmp/probe-${claim[n]},dst=/probe.sh,readonly" \
           --name "${names[s]}" "$image" 2>"$tmp/run-$n/docker" || rc=$?
         echo "$rc" >"$tmp/run-$n/status"
-      } </dev/null | keep "$tmp/run-$n"; } & } 2>/dev/null
+      } </dev/null | keep "$tmp/run-$n"; } 3>&- & } 2>/dev/null
   pid[s]=$!
   set +m
   disown "${pid[s]}"
@@ -261,7 +267,7 @@ stop() {
         sleep 1
         kill -0 "${pid[s]}" || exit 0
       done
-      kill -KILL -- "-${pid[s]}" ) & } 2>/dev/null
+      kill -KILL -- "-${pid[s]}" ) 3>&- & } 2>/dev/null
   stopper[s]=$!
   set +m
   disown "${stopper[s]}"
