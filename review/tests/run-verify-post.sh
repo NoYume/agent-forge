@@ -300,7 +300,7 @@ ptest_text() {
   has "a credential in one output: the other outputs stay" "$(body)" "OUTPUTMARK 3 new"
   quiet "a credential in one output"
 
-  # 8 claims, so 32 runs: 7 claims confirmed or contradicted and one edge case.
+  # 8 claims, so 32 runs: 7 claims that held or were contradicted, and one edge case.
   local name output results_of
   for name in every-clean every-output; do
     if [[ $name == every-clean ]]; then output=OUTPUTMARK; else output=$key; fi
