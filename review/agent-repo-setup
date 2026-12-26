@@ -485,7 +485,7 @@ needs_plan() { [[ $1 == *'Upgrade to GitHub '* ]]; }   # <GitHub's answer>
 changes() {
   jq -r --arg what "$1" --argjson want "$3" --argjson dry "$dry" '
     def does($verb): if $dry == 1 then "would \($verb)" else "\($verb)s" end;
-    def checks: [.rules[]? | select(.type == "required_status_checks") | .parameters.required_status_checks[].context] | unique;
+    def checks: [.rules[]? | select(.type == "required_status_checks") | .parameters.required_status_checks[]?.context] | unique;
     def types: [.rules[]?.type];
     def preset($field): if $field == "pull_request.require_extra_approval_for_unattributed_changes" then . == true
       else IN(null, false, 0, "", [], {}) end;
