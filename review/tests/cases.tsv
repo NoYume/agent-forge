@@ -1896,3 +1896,9 @@ deny	feature	git config core.hooksPath ""
 deny	feature	git config --global --add core.hooksPath /x
 deny	feature	git config --replace-all core.hooksPath /x
 deny	feature	git rebase -ix "git commit --amend --no-verify" dev
+# An operator in a quoted value doesn't hide the environment behind it.
+deny	feature	gh secret set AGENT_APP_KEY --body "$(cat key.pem | base64)" --env agent-verdict
+deny	feature	gh secret set K --body 'a&b' --env prod
+deny	feature	gh secret set K -b "$(cat "$f" | base64)" -e prod
+allow	feature	gh secret set K --body "$(cat key.pem | base64)"
+allow	feature	gh secret set K --body 'a|b' && env -i true
