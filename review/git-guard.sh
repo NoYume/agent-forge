@@ -35,8 +35,9 @@
 #     `env B=main bash -c ...`, `X=1 git ${X:-push}`, `export GIT_CONFIG_COUNT=...`).
 #   - Also not seen, for the rules that aren't about commits, pushes or hooks: a word in a variable (`gh pr $M 5`); and,
 #     except for a merge, a word in `$'...'` or the last word of a `gh` command behind a flag value that is a `$(...)`
-#     with brackets in it or a quoted text over two lines. Where a repo has its rulesets, GitHub still refuses the push
-#     or holds the PR.
+#     with brackets in it or a quoted text over two lines; inside a string for `bash -c` or a quoted `$( )`, a `gh`
+#     command with a redirection or a continued line between its words; and such a string pieced together from several
+#     quotes. Where a repo has its rulesets, GitHub still refuses the push or holds the PR.
 #   - The guard reads a command twice: once working out its loops, patterns, operators and folders, and once taking each
 #     of those for a word that only a run would tell. A command that takes both to see through gets by, such as a `break`
 #     that skips a checkout, and then `git $(echo commit)`.
