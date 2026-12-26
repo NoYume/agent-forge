@@ -2118,3 +2118,16 @@ deny	feature	gh api graphql -f query='mutation{clearLabelsFromLabelable(input:{l
 deny	feature	curl -s https://api.github.com/graphql -d '{"query":"mutation{clearLabelsFromLabelable(input:{labelableId:\"PR_1\"}){clientMutationId}}"}'
 allow	feature	gh api graphql -f query='{repository(owner:"o",name:"r"){pullRequest(number:5){labels(first:9){nodes{name}}}}}'
 allow	feature	gh api graphql -f query='mutation{addLabelsToLabelable(input:{labelableId:"PR_1",labelIds:["LA_1"]}){clientMutationId}}'
+# The repo's whole name can come from one variable or a substitution.
+deny	feature	REPO=o/r; gh api -X PATCH "repos/$REPO" -F allow_auto_merge=true
+deny	feature	gh api -X PATCH "repos/${GITHUB_REPOSITORY}" -F has_wiki=false
+deny	feature	gh api -X PATCH "repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)" -F has_wiki=false
+deny	feature	gh api -X DELETE /repos/$REPO
+deny	feature	curl -X PATCH "https://api.github.com/repos/$GITHUB_REPOSITORY" -d '{"allow_auto_merge":true}'
+deny	feature	REPO=o/r; curl -X PATCH "https://api.github.com/repos/$REPO" -d @body.json
+deny	feature	curl -X PATCH "https://api.github.com/repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)" -d '{"has_wiki":false}'
+allow	feature	gh api "repos/$REPO" --jq .default_branch
+allow	feature	gh api -X POST "repos/$REPO/issues/5/comments" -f body=x
+allow	feature	gh api -X PATCH "repos/$(cat repo)/issues/comments/5" -f body=x
+allow	feature	curl -s "https://api.github.com/repos/$GITHUB_REPOSITORY" | jq .default_branch
+allow	feature	curl -X POST "https://api.github.com/repos/$GITHUB_REPOSITORY/issues/5/comments" -d '{"body":"x"}'
