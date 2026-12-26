@@ -515,6 +515,7 @@ read_commands() {
   function printed(t,   low, at, x, key) {
     if (t !~ /echo|printf/) return ""
     if (t ~ /(echo|printf)[^)`]*--no-(v|ve|ver|veri|verif|verify)([^a-z-]|$)/) return " : && echo --no-verify"
+    if (t ~ /(echo|printf)([ \t\n]+[^ \t\n)`;|&]+)*[ \t\n]+["\047]?-[aeiopqsvz]*n[aeiopqsvz]*["\047]?[ \t\n]*([)`]|;;|;[ \t\n]*fi)/) return " : && echo -n"
     low = tolower(t)
     if (!match(low, /(echo|printf)[^)`]*core\.hookspath/)) return ""
     at = RSTART + RLENGTH - 14; x = substr(t, at)
@@ -753,7 +754,7 @@ operate() {
     # A variable that the command never sets may be unset or not. Its word counts only when it makes the command
     # stricter, with a flag that skips hooks, so it never hides what the command does without it.
     :+* | +*)
-      if [[ $1 != 1 ]]; then [[ $word =~ --no-v|[Cc][Oo][Rr][Ee]\.[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh] ]] || word=''
+      if [[ $1 != 1 ]]; then [[ $word =~ (^|[[:space:]])-[aeiopqsvz]*n[aeiopqsvz]*($|[[:space:]])|--no-v|[Cc][Oo][Rr][Ee]\.[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh] ]] || word=''
       elif [[ -z $value && $op == :* ]]; then word=''; fi
       value=$word; return 0 ;;
   esac
@@ -886,6 +887,8 @@ cut_blanks() {
         first = i + 1
       }
       for (; first <= n; first++) if (piece[first] != "") print piece[first]
+      # `-n` skips the hooks of a commit, so it counts where echo or printf has nothing to print behind it.
+      if ($0 ~ /(echo|printf)([ \t\n]+[^ \t\n)`;|&]+)*[ \t\n]+["\047]?-[aeiopqsvz]*n[aeiopqsvz]*["\047]?[ \t\n]*([)`]|;;|;[ \t\n]*fi)/) flags = flags "-n\n"
       printf "%s", flags
     }') || give_up
   [[ -z $words ]] || while IFS= read -r each; do given+=("$each"); done <<<"$words"
@@ -1278,6 +1281,8 @@ is_branch() { git -C "$spot" show-ref --verify --quiet "refs/heads/$1" 2>/dev/nu
 # Is what `look` found a protected branch with a commit? The first commit of a brand-new repo has nowhere else to go.
 off_limits() { [[ $branch =~ ^($protected)$ ]] && { [[ $tree == clone* ]] || git -C "$spot" rev-parse -q --verify HEAD >/dev/null 2>&1; }; }
 
+# `-n` alone or in a group, as the word that echo or printf ends with: a flag that skips the hooks of commit and am.
+prints_n='^(\$\(|`).*(echo|printf)([[:space:]]+[^[:space:])`;|&]+)*[[:space:]]+["'"'"']?-[aeiopqsvz]*n[aeiopqsvz]*["'"'"']?[[:space:]]*([)`]|;;|;[[:space:]]*fi)'
 # A word in quotes that is a substitution which prints a flag that skips hooks: git gets it as an option where it reads one.
 prints_flag='^(\$\(|`).*(echo|printf)[^)`]*[[:space:]"'"'"']--no-ve?r?i?f?y?([^[:alnum:]-]|$)'
 judge_commit() { # judge_commit <subcommand> <words>
@@ -1298,7 +1303,7 @@ judge_commit() { # judge_commit <subcommand> <words>
         -*)
           [[ $1 =~ ^-[^${valued}[:space:]]*n ]] && deny "$skipped_hooks"
           [[ $1 =~ ^-[^${valued}[:space:]]*[${next}]$ ]] && shift ;;
-        [\$\`]*) [[ ! $1 =~ $prints_flag ]] || deny "$skipped_hooks" ;;
+        [\$\`]*) [[ ! $1 =~ $prints_flag && ! $1 =~ $prints_n ]] || deny "$skipped_hooks" ;;
       esac
       (( $# )) && shift
     done
