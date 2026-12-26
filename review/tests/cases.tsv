@@ -2019,3 +2019,9 @@ deny	feature	git rebase -x'make fix' --no-verify dev
 deny	feature	git pull -s"x" --no-verify
 allow	feature	git merge -m"Merge the ci fix" feature/ci
 allow	feature	git rebase -ix "make test" HEAD~3
+deny	feature	git rebase -x"git commit --amend --no-edit --no-verify" dev
+deny	feature	git rebase -x'git commit --amend --no-edit --no-verify' HEAD~3
+deny	feature	git rebase -ix"git commit --amend --no-edit --no-verify" HEAD~3
+deny	feature	git rebase -x"git push origin main" dev
+allow	feature	git rebase -x"make test" dev
+allow	feature	git rebase -ix"bun test" HEAD~3

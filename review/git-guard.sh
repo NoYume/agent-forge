@@ -1297,7 +1297,9 @@ judge_merge() {
       --*) ;;
       # -x, also behind rebase's flags that take no value (`-ix`): its command is the rest of the word, or the next one.
       -*x*)
-        if [[ $sub == rebase && $1 =~ ^-[qvnfmi]*x$ ]]; then judge_apart "${2:-}"; shift; fi ;;
+        if [[ $sub == rebase && $1 =~ ^-[qvnfmi]*x(.*)$ ]]; then
+          if [[ -n ${BASH_REMATCH[1]} ]]; then judge_apart "${BASH_REMATCH[1]}"; else judge_apart "${2:-}"; shift; fi
+        fi ;;
     esac
     (( $# )) && shift
   done
