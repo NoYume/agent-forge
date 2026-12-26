@@ -246,8 +246,9 @@ step() {
   local name=$1 to=$2 rc=0 since=$SECONDS
   shift 2
   echo "$name" >"$tmp/step"
+  # bash 3.2 sometimes prints that it couldn't make the group a second time. That is no news.
   set -m
-  "$@" >"$to" 2>"$dest/logs/$name.err" </dev/null &
+  { "$@" >"$to" 2>"$dest/logs/$name.err" </dev/null & } 2>/dev/null
   set +m
   wait $! 2>/dev/null || rc=$?
   shown "$dest/logs/$name.err"
