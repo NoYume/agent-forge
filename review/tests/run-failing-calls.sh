@@ -617,6 +617,19 @@ TERM_AT=/bin/ps
 stopped term-at-end "$tmp/term.py" <<'IN'
 sleep 60 & echo $! >>"$OUT/pids"
 IN
+# The run is over, its folder is gone, and nobody reads what the wrapper prints.
+script term-prints <<'IN'
+echo $$ >"$OUT/pids"; head -c 1000000 /dev/zero
+IN
+mkfifo "$tmp/unread"; exec 8<>"$tmp/unread"
+through term-prints; world true; report; "${cmd[@]}" >&8 2>/dev/null &
+for i in $(seq 100); do [[ ! -s $OUT/pids || $(ls "$all") != run ]] || break; sleep 0.1; done
+sleep 0.5; kill -TERM $!
+for i in $(seq 50); do kill -0 $! 2>/dev/null || break; sleep 0.1; done
+kill -KILL $! 2>/dev/null || :
+rc=0; wait $! || rc=$?
+is "a wrapper whose output nobody reads ends at TERM" 143 "$rc"
+exec 8>&-
 
 finished=1
 printf '%s of %s failed\n' "$fail" "$n"
