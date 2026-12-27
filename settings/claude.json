@@ -251,6 +251,15 @@
             "timeout": 20
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/agent-forge/scripts/lint-loop-due.sh",
+            "timeout": 10
+          }
+        ]
       }
     ]
   }

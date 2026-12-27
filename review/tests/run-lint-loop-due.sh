@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for scripts/lint-loop-due.sh and for its line in scripts/sync.sh. Nothing here talks to GitHub:
+# Tests for scripts/lint-loop-due.sh and for its hook in settings/claude.json. Nothing here talks to GitHub:
 # gh is a stub, and agent-forge is a temp repo with a table of its own and one worktree.
 # DUE picks the script under test; the default is the copy in this checkout.
 set -euo pipefail
@@ -18,13 +18,14 @@ git init -q -b work "$forge"
 git -C "$forge" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m one
 git -C "$forge" worktree add -q -b other "$tmp/tree"
 git init -q "$tmp/elsewhere"
-mkdir -p "$forge/evals/lint-loop" "$forge/scripts" "$tmp/bin" "$tmp/plain"
+mkdir -p "$forge/evals/lint-loop" "$tmp/bin" "$tmp/plain"
 table=$forge/evals/lint-loop/agent-forge.md
 
 cat >"$tmp/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 echo "$*" >>"$STUB_DIR/log"
-if [[ -f $STUB_DIR/slow ]]; then sleep 10; fi
+# gh is a Go program, and SIGALRM doesn't end it.
+if [[ -f $STUB_DIR/slow ]]; then trap '' ALRM; sleep 10; fi
 if [[ -f $STUB_DIR/fail ]]; then cat "$STUB_DIR/fail" >&2; exit 1; fi
 cat "$STUB_DIR/answer"
 EOF
@@ -96,14 +97,20 @@ fresh; line 107 2026-13-27T06:05:40Z "$(day 0)"; run "$forge"; says "a merge tim
 fresh; line 107 2026-12-27T06:05:40Z 2026-02-30; run "$forge"; says "a round on 30 February" "$bad_line"
 fresh; rm "$table"; run "$forge"; says "no table" "$unknown evals/lint-loop/agent-forge.md is missing"
 
-# The hook: sync.sh prints the line before what doctor says, and ends with doctor's status.
-cp "$scripts/sync.sh" "$script" "$forge/scripts/"
-printf '#!/usr/bin/env bash\necho doctor\nexit 2\n' >"$forge/scripts/doctor.sh"
-chmod +x "$forge/scripts/"*.sh
-fresh; prs 10; rc=0
-(cd "$forge" && PATH="$tmp/bin:$PATH" STUB_DIR=$tmp FORGE_DIR=$forge CLAUDE_DIR=$tmp/claude ./scripts/sync.sh </dev/null) >"$tmp/out" 2>"$tmp/err" || rc=$?
-check "sync.sh: doctor's status" test "$rc" -eq 2
-check "sync.sh: output" test "$(cat "$tmp/out")" = "lint loop: 10 PRs were merged into dev since #107, $rest"$'\n'doctor
+# A PATH with what the script needs before it reaches jq, and no jq.
+mkdir "$tmp/nojq"
+for tool in bash git grep; do ln -s "$(command -v "$tool")" "$tmp/nojq/$tool"; done
+fresh; rc=0
+(cd "$forge" && PATH="$tmp/nojq" FORGE_DIR=$forge "$script" </dev/null) >"$tmp/out" 2>"$tmp/err" || rc=$?
+says "no jq" "$unknown jq is missing"
+
+# The hook has an entry of its own: a session gets no output from sync.sh's entry when doctor.sh ends with 2.
+# shellcheck disable=SC2088  # the settings hold the ~ as text
+hook='~/agent-forge/scripts/lint-loop-due.sh'
+check "settings: the hook, with a timeout of 10" jq -e --arg c "$hook" \
+  '[.hooks.SessionStart[].hooks[] | select(.command == $c and .type == "command" and .timeout == 10)] | length == 1' \
+  "$here/../../settings/claude.json"
+check "settings: the hook's file can run" test -x "$here/../../${hook#*agent-forge/}"
 
 finished=1
 printf '%d of %d failed\n' "$fail" "$n"

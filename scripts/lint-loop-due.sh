@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Prints one line in a session in agent-forge when the lint loop's routine is due, or when that can't be
+# SessionStart hook. Prints one line in a session in agent-forge when the lint loop's routine is due, or when that can't be
 # found out. It is due when ten or more PRs were merged into dev after the PR in the line above the table,
-# or when the last round is more than 50 days old. sync.sh runs it at every session start, so it always
-# ends with 0 and waits at most 5 seconds for GitHub. FORGE_DIR picks the checkout.
+# or when the last round is more than 50 days old. It has a hook of its own, because a session gets no
+# output from sync.sh's hook when doctor.sh ends with 2. It runs at every session start, so it always ends
+# with 0 and waits at most 5 seconds for GitHub. FORGE_DIR picks the checkout.
 set -uo pipefail
 
 FORGE=${FORGE_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)}
@@ -16,6 +17,7 @@ unknown() { say "couldn't find out whether the routine is due: $1"; }
 bad_line() { unknown "can't read the line 'Read up to PR #...' in $table"; }
 
 [[ -f $FORGE/$table ]] || unknown "$table is missing"
+command -v jq >/dev/null || unknown "jq is missing"
 stamp='[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z'
 form="^Read up to PR #([0-9]+), merged ($stamp)\. Last round: ([0-9]{4}-[0-9]{2}-[0-9]{2})\.\$"
 [[ $(grep -m1 '^Read up to PR #' "$FORGE/$table") =~ $form ]] || bad_line
@@ -28,10 +30,12 @@ age=$(jq -n --arg since "$since" --arg round "${round}T00:00:00Z" '
 
 tmp=$(mktemp -d) || unknown "mktemp failed"
 trap 'rm -rf "$tmp"' EXIT
+# gh is a Go program, which SIGALRM doesn't end, so a parent kills it after 5 seconds and ends with 142.
 # gh writes to files, because a process that it leaves behind would hold a pipe open past the limit.
-# The braces keep bash's "Alarm clock" message out of the session.
-{ perl -e 'alarm shift; exec @ARGV' 5 gh pr list --base dev --state merged --limit 100 --json number,mergedAt \
-    </dev/null >"$tmp/prs" 2>"$tmp/err"; } 2>/dev/null
+perl -e 'my $pid = fork // exit 127; if (!$pid) { exec @ARGV; exit 127 }
+  $SIG{ALRM} = sub { kill "KILL", $pid; waitpid $pid, 0; exit 142 };
+  alarm 5; waitpid $pid, 0; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' \
+  gh pr list --base dev --state merged --limit 100 --json number,mergedAt </dev/null >"$tmp/prs" 2>"$tmp/err"
 status=$?
 (( status != 142 )) || unknown "GitHub gave no answer within 5 seconds"
 if (( status != 0 )); then
