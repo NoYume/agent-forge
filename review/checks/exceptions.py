@@ -51,15 +51,23 @@ def load(path: str, check: str) -> list[Line]:
     return [line for line in lines if line.check == check]
 
 
+def fits(line: Line, hit: Hit) -> bool:
+    return hit.script == line.script and line.text in hit.text
+
+
+def kinds_of(line: Line, hits: list[Hit]) -> list[str]:
+    """The kinds of the hits that the line fits, each once and sorted."""
+    return sorted({hit.kind for hit in hits if fits(line, hit)})
+
+
 def fit(lines: list[Line], hits: list[Hit]) -> tuple[list[Hit], list[Line], list[Line]]:
     """The hits that no line excuses, the lines that fit nothing, and the lines that fit two kinds or more. A line of the
     last sort excuses nothing."""
     excused, dead, wide = set(), [], []
     for line in lines:
-        fits = {hit for hit in hits if hit.script == line.script and line.text in hit.text}
-        kinds = {hit.kind for hit in fits}
+        kinds = kinds_of(line, hits)
         if len(kinds) == 1:
-            excused |= fits
+            excused.update(hit for hit in hits if fits(line, hit))
         else:
             (wide if kinds else dead).append(line)
     return [hit for hit in hits if hit not in excused], dead, wide

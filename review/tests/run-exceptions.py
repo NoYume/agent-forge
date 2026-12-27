@@ -9,7 +9,7 @@ from pathlib import Path
 CHECKS = Path(__file__).resolve().parents[1] / 'checks'
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(CHECKS))
-from exceptions import CHECK_NAMES, Hit, Line, Refused, fit, load
+from exceptions import CHECK_NAMES, Hit, Line, Refused, fit, kinds_of, load
 
 
 def line(text, script='a', number=1):
@@ -79,6 +79,12 @@ class Fit(unittest.TestCase):
     def test_a_line_that_fits_two_kinds_excuses_none(self):
         lines = [line('git x')]
         self.assertEqual(fit(lines, [self.one, self.other_kind]), ([self.one, self.other_kind], [], lines))
+
+    def test_the_kinds_of_a_line(self):
+        hits = [self.one, self.other_kind, self.same_kind, Hit('b', 'elsewhere', 'git x')]
+        self.assertEqual(kinds_of(line('git x'), hits), ['long', 'short'])
+        self.assertEqual(kinds_of(line('-n'), hits), ['short'])
+        self.assertEqual(kinds_of(line('-m'), hits), [])
 
     def test_two_lines_for_one_hit(self):
         self.assertEqual(fit([line('-n'), line('git x -n', number=2)], [self.one]), ([], [], []))
