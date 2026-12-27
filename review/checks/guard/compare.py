@@ -157,8 +157,11 @@ def compare(out: str, guards: dict[str, str], names: list[str], made_up_guards: 
 def refuse_elsewhere() -> None:
     if not os.path.exists('/.dockerenv'):
         raise Failed('it runs only in a container, because its commands push, commit and merge')
+    flags = {path.parent.name: int(path.read_text(), 16) for path in Path('/sys/class/net').glob('*/flags')}
+    if 'lo' not in flags:
+        raise Failed("/sys/class/net doesn't list lo, so it can't tell whether this container has a network")
     # Some kernels list a tunnel in every container, and it's down. The lowest bit of the flags says that one is up.
-    networks = {flags.parent.name for flags in Path('/sys/class/net').glob('*/flags') if int(flags.read_text(), 16) & 1} - {'lo'}
+    networks = {name for name in flags if flags[name] & 1} - {'lo'}
     if networks:
         raise Failed('this container has a network (%s), and it must have none' % ', '.join(sorted(networks)))
     for shell in SHELLS:
