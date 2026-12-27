@@ -101,7 +101,7 @@ cd <a clone of the PR's repo>
 
 ## The tallies
 
-A tally reads the review's record of each merged PR into `dev` and writes two tables: one row per finding that got a thread or was listed as found late, and one row per PR. Each pre-existing finding that a review of the PR named has a row too. It calls no model.
+A tally reads the review's record of each merged PR into `dev` and writes two tables: one row per finding that got a thread or was listed as found late, and one row per PR. The pre-existing findings that those records still hold have a row each: a record keeps at most 5 for each review, and the tally reads the records on a limited number of commits. It calls no model.
 
 ```bash
 review/review-tally NoYume/agent-forge --cases .claude/code-review/eval/cases.yaml --table evals/reviewer/agent-forge-tally.md
@@ -115,9 +115,9 @@ The findings table:
 
 | Column | Meaning |
 | --- | --- |
-| `PR`, `finding` | the PR and the finding's id in its record. A PR with no posted finding has one row: `clean`, `signed off, no review` or `no review`. A pre-existing finding has no id and reads `-` |
-| `severity`, `where`, `text` | as the review posted it, cut to 120 characters. A pre-existing finding keeps its whole text, and one about the guard shows only the commit of its review, because the gap may still be open. That is one in `git-guard.sh`, its tests or `review/checks/guard/`, or one whose text has "guard" in it |
-| `outcome` | `fixed`, `fixed, by reply`, `wrong`, `intentional`, `dismissed by the author`, or `didn't matter` for a finding still open at merge. `listed` is a finding found too late to block, and `listed, fixed` one that a later push of the PR fixed. `pre-existing` is a finding about code the PR did not change, from any of its reviews, once for the same path and text. Empty when the finding was open at your sign-off: fill it in |
+| `PR`, `finding` | the PR and the finding's id in its record. A PR with no posted or listed finding has a row that reads `clean`, `signed off, no review` or `no review`, and can have pre-existing rows besides. A pre-existing finding has no id and reads `-` |
+| `severity`, `where`, `text` | as the review posted it, cut to 120 characters. A pre-existing finding keeps its whole text. A finding about the guard shows only the commit of its review unless the record says it is fixed, because the gap may still be open. That is one in `git-guard.sh`, its tests or `review/checks/guard/`, or one whose text has "guard" in it |
+| `outcome` | `fixed`, `fixed, by reply`, `wrong`, `intentional`, `dismissed by the author`, or `didn't matter` for a finding still open at merge. `listed` is a finding found too late to block, and `listed, fixed` one that a later push of the PR fixed. `pre-existing` is a finding about code the PR did not change, from the records of its reviews, once for the same path and text. Empty when the finding was open at your sign-off: fill it in |
 | `rounds` | how many rounds the finding stayed disputed |
 | `yours` | `agree`, or your correction. For a listed finding, say whether it should have blocked |
 
