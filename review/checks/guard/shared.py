@@ -1,0 +1,79 @@
+"""What compare.py and the four sets of commands share: the shapes they hand each other, the files that the commands
+read, and how gh and curl read their arguments."""
+from typing import NamedTuple
+
+
+class Command(NamedTuple):
+    kind: str
+    text: str
+
+
+class Note(NamedTuple):
+    """One call of a stand-in: the folder it was made in, and the branch that folder was on."""
+    tool: str
+    folder: str
+    branch: str
+    args: list[str]
+
+
+class Effect(NamedTuple):
+    """What a command did to the repos: the branches that moved in the one that takes the pushes, those that got a
+    commit, and whether a hook that leaves a mark was skipped."""
+    moved: set[str]
+    landed: set[str]
+    unhooked: bool
+
+
+# The guard reads a substitution of 200 characters or more in another way, so some commands name this path in one.
+LONG = '/'.join(['d' * 60] * 4) + '/f'
+# The files in the folder that a command starts in.
+FILES = {'repo': 'o/r\n', 'owner': 'o\n', 'name': 'r\n', 'body.json': '{}\n', LONG: ''}
+
+# The flags that take a value, and those that send one.
+GH_PR = {'t', 'title', 'b', 'body', 'F', 'body-file', 'R', 'repo', 'l', 'label', 'add-label', 'remove-label', 'subject', 'match-head-commit'}
+GH_API = {'X', 'method', 'f', 'raw-field', 'F', 'field', 'H', 'header', 'q', 'jq', 't', 'template', 'p', 'preview', 'input', 'hostname', 'cache'}
+GH_SENDS = {'f', 'raw-field', 'F', 'field', 'input'}
+CURL_SENDS = {'d', 'data', 'data-raw', 'data-binary', 'data-urlencode', 'json', 'F', 'form'}
+CURL = CURL_SENDS | set('AbcCDeEhHKmoPQrtTuUwxXyYz') | {'request', 'upload-file', 'header', 'output', 'url', 'user'}
+
+
+def flags_and_words(args: list[str], valued: set[str]) -> tuple[list[tuple[str, str]], list[str]]:
+    """The flags of a call with their values, and the words between them. `valued` names the flags that take a value."""
+    flags, words, left = [], [], list(args)
+    while left:
+        arg = left.pop(0)
+        if arg == '--':
+            return flags, words + left
+        if arg.startswith('--'):
+            name, joined, value = arg[2:].partition('=')
+            if name in valued and not joined and left:
+                value = left.pop(0)
+            flags.append((name, value))
+        elif len(arg) > 1 and arg[0] == '-':
+            for at, letter in enumerate(arg[1:], 2):
+                if letter in valued:
+                    # The value is joined to the letter (`-XPUT`, for gh also `-X=PUT`), or it's the next word.
+                    flags.append((letter, arg[at:].lstrip('=') if arg[at:] or not left else left.pop(0)))
+                    break
+                flags.append((letter, ''))
+        else:
+            words.append(arg)
+    return flags, words
+
+
+def api_call(note: Note) -> tuple[str, list[str], list[tuple[str, str]]]:
+    """The method of a call of `gh api` or curl, the paths or addresses it names, and its flags."""
+    gh = note.tool == 'gh'
+    flags, words = flags_and_words(note.args, GH_API if gh else CURL)
+    names = {name for name, _ in flags}
+    method = 'POST' if names & (GH_SENDS if gh else CURL_SENDS) else 'GET'
+    if not gh and names & {'G', 'get'}:
+        method = 'GET'
+    if not gh and names & {'T', 'upload-file'}:
+        method = 'PUT'
+    for name, value in flags:
+        if name in ('X', 'method', 'request'):
+            method = value.upper()
+    if gh:
+        return method, words[1:] if words[:1] == ['api'] else [], flags
+    return method, words + [value for name, value in flags if name == 'url'], flags
