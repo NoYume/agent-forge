@@ -515,6 +515,7 @@ try:
 finally:
     hold(True)
     shutil.rmtree(BOX, ignore_errors=True)
+    hold(False)
 signal.signal(signal.SIGPIPE, signal.SIG_DFL)   # as the script itself when nobody reads its output
 sys.stdout.buffer.write(out)
 sys.stdout.flush()
