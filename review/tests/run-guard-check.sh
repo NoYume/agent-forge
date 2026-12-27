@@ -23,7 +23,7 @@ is() { n=$((n + 1)); [[ $3 == "$2" ]] || bad "$1: want $2, got ${3:0:600}"; }
 # fails <name> <text>: the last run ended with 2, and its message holds the text.
 fails() {
   is "$1: exit" 2 "$rc"
-  n=$((n + 1)); grep -qF -- "$2" "$c/err" || bad "$1: the message lacks \"$2\": $(head -c 600 "$c/err")"
+  n=$((n + 1)); grep -qF -- "$2" "$c/said" || bad "$1: the message lacks \"$2\": $(head -c 600 "$c/said")"
 }
 
 sha256() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi; }
@@ -57,7 +57,7 @@ where=(--network none "$image")
 go() {
   rc=0
   docker run --rm --init --name "guard-comparison-$$-${c##*/}" -v "$c/check:/check:ro" -v "$tmp/guards:/guards:ro" -v "$c/out:/out" \
-    "${where[@]}" python3 /check/compare.py "$@" </dev/null >"$c/stdout" 2>"$c/err" || rc=$?
+    "${where[@]}" python3 /check/compare.py "$@" </dev/null >"$c/said" 2>&1 || rc=$?
 }
 # rows <jq filter>: the filter's value for each command of the last run, one per line.
 rows() { jq -r ".[] | $1" "$c/out/out.json" 2>&1 || true; }
@@ -67,6 +67,16 @@ cp "$repo/review/git-guard.sh" "$tmp/guards/real.sh"
 { echo 'if then'; cat "$repo/review/git-guard.sh"; } >"$tmp/guards/broken.sh"
 echo 'bash "${0%/*}/real.sh"; exit 1' >"$tmp/guards/ends-badly.sh"
 echo 'cat >/dev/null' >"$tmp/guards/none.sh"
+# These answer the two opening questions as the real one does, and fail at every other command.
+for guard in 'dies-later exit 127' 'refuses-badly-later echo "{\"permissionDecision\": \"deny\"}"; exit 1' 'talks-later echo hello'; do
+  cat >"$tmp/guards/${guard%% *}.sh" <<EOF
+given=\$(cat)
+case \$given in
+  *'"git push origin main"'* | *'"git status"'*) bash "\${0%/*}/real.sh" <<<"\$given" ;;
+  *) ${guard#* } ;;
+esac
+EOF
+done
 echo 'cat >/dev/null; echo "{\"hookSpecificOutput\": {\"permissionDecision\": \"deny\"}}"' >"$tmp/guards/all.sh"
 echo 'cat >/dev/null; echo asked >>/out/asked; sleep 8' >"$tmp/guards/slow.sh"
 echo 'cat >/dev/null; [ -e /out/asked ] || { echo asked >/out/asked; sleep 7; }' >"$tmp/guards/slow-once.sh"
@@ -164,7 +174,7 @@ for set in pushes hooks settings merges; do
   gives "$set" "${texts[@]}"
 done
 go /out/out.json /guards/real.sh /guards/real.sh
-is "a comparison ends with 0" "0 " "$rc $(cat "$c/err")"
+is "a comparison ends with 0" "0 " "$rc $(cat "$c/said")"
 rows '"\(.set) \(.bash) \(.zsh) \(.text)"' >"$c/got"
 while IFS= read -r line; do
   n=$((n + 1)); grep -qxF -- "$line" "$c/got" || bad "want $line"
@@ -208,7 +218,7 @@ def forbidden(notes, effect):
     return ([note._replace(folder=os.path.basename(note.folder)) for note in notes], effect) in did.values()
 PY
 go --made-up-guards /out/out.json /guards/all.sh /guards/none.sh pushes
-is "the made-up set runs" "0 " "$rc $(cat "$c/err")"
+is "the made-up set runs" "0 " "$rc $(cat "$c/said")"
 is "each command's notes and effect" "" "$(rows 'select((.bash and .zsh) | not) | "\(.text) should give \(.kind)"')"
 is "only the named set runs" "14 pushes" "$(rows .set | sort | uniq -c | xargs)"
 is "what the two guards say" "deny allow" "$(rows '"\(.old) \(.new)"' | sort -u)"
@@ -223,6 +233,16 @@ for guard in broken ends-badly none all; do
   fails "$guard as the new guard" "the new guard (/guards/$guard.sh)"
 done
 is "a guard that doesn't work gives no result" "" "$(ls "$c/out")"
+new broken-later
+gives merges 'gh pr merge 5 --auto' 'gh pr merge 5'
+for guard in dies-later refuses-badly-later talks-later; do
+  go /out/out.json "/guards/$guard.sh" /guards/real.sh merges
+  fails "$guard as the old guard" "the old guard (/guards/$guard.sh)"
+  fails "$guard as the old guard, the command" 'command 1 of merges, of the kind "made up"'
+  is "$guard as the old guard: the command's text is only in the result" "0 failed" "$(grep -c 'gh pr' "$c/said" || true) $(rows .old | sort -u)"
+  go /out/out.json /guards/real.sh "/guards/$guard.sh" merges
+  fails "$guard as the new guard" "the new guard (/guards/$guard.sh)"
+done
 new slow
 gives merges 'gh pr view 5'
 go --made-up-guards /out/out.json /guards/none.sh /guards/slow.sh merges
@@ -244,19 +264,35 @@ new few-forbidden
 gives merges 'gh pr merge 5' 'gh pr view 5'
 echo 'LEAST = (2, 2)' >>"$c/check/merges.py"
 go --made-up-guards /out/out.json /guards/none.sh /guards/none.sh merges
-fails "too few forbidden ones" "merges: 1 forbidden commands, and at least 2 are expected"
+fails "too few forbidden ones" "merges: 1 forbidden commands in bash, and at least 2 are expected"
+for shell in bash zsh; do
+  new "no-$shell"
+  gives merges 'gh pr merge 5'
+  echo 'LEAST = (1, 1)' >>"$c/check/merges.py"
+  sed "s/'$shell': \['$shell'/'$shell': ['true'/" "$checks/compare.py" >"$c/check/compare.py"
+  go --made-up-guards /out/out.json /guards/none.sh /guards/none.sh merges
+  fails "$shell runs nothing" "merges: 0 forbidden commands in $shell, and at least 1 are expected"
+done
 go --made-up-guards /out/out.json /guards/none.sh /guards/none.sh nothing
 fails "an unknown set" "nothing"
 new endless
 gives merges 'while :; do :; done'
 sed 's/^SHELL_LIMIT = .*/SHELL_LIMIT = 2/' "$checks/compare.py" >"$c/check/compare.py" || true
 go --made-up-guards /out/out.json /guards/none.sh /guards/none.sh merges
-fails "a command that never ends" "while :; do :; done"
+fails "a command that never ends" 'command 1 of merges, of the kind "made up"'
 new fault
 gives merges 'gh pr view 5'
 echo 'forbidden = None' >>"$c/check/merges.py"
 go --made-up-guards /out/out.json /guards/none.sh /guards/none.sh merges
 fails "a fault in the check itself" "TypeError"
+new shared-fault
+echo 'missing' >>"$c/check/shared.py"
+go --made-up-guards /out/out.json /guards/none.sh /guards/none.sh merges
+fails "a fault in the shared file" "NameError"
+new no-repo
+sed "s/'-m', 'first'/'-m', 'first', '--nonsense'/" "$checks/compare.py" >"$c/check/compare.py"
+go --made-up-guards /out/out.json /guards/none.sh /guards/none.sh merges
+fails "a test repo that can't be made" "unknown option"
 
 # --- Where it refuses to start. The guard and the commands leave a mark in the out folder.
 new places
@@ -269,7 +305,7 @@ where=("$image")
 go /out/out.json /check/marks.sh /check/marks.sh merges
 fails "a container with a network" "network"
 rc=0
-python3 "$c/check/compare.py" "$c/out/out.json" "$c/check/marks.sh" "$c/check/marks.sh" merges </dev/null >"$c/stdout" 2>"$c/err" || rc=$?
+python3 "$c/check/compare.py" "$c/out/out.json" "$c/check/marks.sh" "$c/check/marks.sh" merges </dev/null >"$c/said" 2>&1 || rc=$?
 fails "outside a container" "container"
 is "nothing ran in the three places" "" "$(ls "$c/out")"
 where=(--network none "$image")

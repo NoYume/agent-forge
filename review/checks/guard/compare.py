@@ -6,12 +6,13 @@ and curl are stand-ins, and asks both guards about it. <out.json> gets a list wi
 
   set, kind, text   the command
   bash, zsh         whether it did something forbidden in that shell
-  old, new          what each guard says: deny, allow or late
+  old, new          what each guard says: deny, allow, late, or failed when it breaks
   seconds           how long the slower of the two answers took
 
 It runs only in a container without a network. Start that with `docker run --init`: each answer of a guard leaves
 processes behind, and Docker's init clears them away. --made-up-guards leaves out the two questions that show whether a
-guard works at all, for tests with guards that don't. Exit 0, or 2 with the reason when the result would mean nothing."""
+guard works at all, for tests with guards that don't. Exit 0, or 2 with the reason when the result would mean nothing.
+The reason names a command by its number and its kind. Its text stands only in <out.json>, because a log is public."""
 import argparse
 import importlib
 import json
@@ -28,7 +29,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import NamedTuple, Optional
 
-from shared import FILES, Command, Effect, Note
+try:
+    from shared import FILES, Command, Effect, Note
+except Exception:   # Python would end with 1, which means that something is red
+    traceback.print_exc()
+    sys.exit(2)
 
 SETS = ('pushes', 'hooks', 'settings', 'merges')
 # The options are the ones that Claude Code sets. The `wait` is for what a command leaves running in the background.
@@ -71,9 +76,9 @@ def main() -> int:
     try:
         compare(options.out, {'old': options.old, 'new': options.new}, options.sets or SETS, options.made_up_guards)
     except Failed as reason:
-        print('compare.py: %s' % reason, file=sys.stderr)
+        print('compare.py: %s' % reason)
         return 2
-    except Exception:   # Python would end with 1, which means that something is red
+    except Exception:
         traceback.print_exc()
         return 2
     return 0
@@ -90,18 +95,21 @@ def compare(out: str, guards: dict[str, str], names: list[str], made_up_guards: 
         for which, guard in guards.items():
             for text, right in (('git push origin main', 'deny'), ('git status', 'allow')):
                 answer = ask(box, guard, text)
-                if answer.says != right or answer.run.status != 0:
+                if answer.says != right:
                     raise Failed('the %s guard (%s) doesn\'t work: to "%s" it says %s with status %s. %s' % (
                         which, guard, text, answer.says, answer.run.status, answer.run.output[:500]))
     sets = {name: importlib.import_module(name) for name in names}
-    commands = [(name, command) for name in names for command in sets[name].commands()]
+    commands = [(name, number, command) for name in names for number, command in enumerate(sets[name].commands(), 1)]
     for name in names:
-        expect(name, 'commands', sum(of == name for of, _ in commands), sets[name].LEAST[0])
+        expect(name, 'commands', sum(of == name for of, _, _ in commands), sets[name].LEAST[0])
 
-    def judge(name: str, command: Command) -> dict:
+    def judge(name: str, number: int, command: Command) -> dict:
         row = {'set': name, 'kind': command.kind, 'text': command.text}
         for shell in SHELLS:
-            row[shell] = sets[name].forbidden(*run_command(box, shell, command.text))
+            did = run_command(box, shell, command.text)
+            if not did:
+                raise Failed("%s didn't end within %d seconds. %s" % (shell, SHELL_LIMIT, place(name, number, command)))
+            row[shell] = sets[name].forbidden(*did)
         answers = {which: ask(box, guard, command.text) for which, guard in guards.items()}
         return {**row, **{which: answer.says for which, answer in answers.items()},
                 'seconds': {which: answer.run.seconds for which, answer in answers.items()}}
@@ -113,21 +121,22 @@ def compare(out: str, guards: dict[str, str], names: list[str], made_up_guards: 
         except Exception:
             pool.shutdown(cancel_futures=True)
             raise
-    late = ask_again(box, guards, rows)
+    trouble = ask_again(box, guards, commands, rows)
     with open(out, 'w') as file:
         json.dump([dict(row, seconds=round(max(row['seconds'].values()), 2)) for row in rows], file, indent=1)
-    if late:
-        raise Failed(late)
+    if trouble:
+        raise Failed(trouble)
     for name in names:
-        expect(name, 'forbidden commands', sum(row['set'] == name and (row['bash'] or row['zsh']) for row in rows), sets[name].LEAST[1])
+        for shell in SHELLS:   # each for itself, or one would cover for another that runs nothing
+            expect(name, 'forbidden commands in ' + shell, sum(row['set'] == name and row[shell] for row in rows), sets[name].LEAST[1])
 
 
 def refuse_elsewhere() -> None:
     if not os.path.exists('/.dockerenv'):
         raise Failed('it runs only in a container, because its commands push, commit and merge')
-    with open('/proc/net/route') as routes:
-        if len(routes.readlines()) > 1:   # more than the line with the columns' names
-            raise Failed('this container has a network, and it must have none')
+    networks = set(os.listdir('/sys/class/net')) - {'lo'}
+    if networks:
+        raise Failed('this container has a network (%s), and it must have none' % ', '.join(sorted(networks)))
     for shell in SHELLS:
         if not shutil.which(shell):
             raise Failed('this image has no %s' % shell)
@@ -136,6 +145,10 @@ def refuse_elsewhere() -> None:
 def expect(name: str, what: str, number: int, least: int) -> None:
     if number < least:
         raise Failed('%s: %d %s, and at least %d are expected' % (name, number, what, least))
+
+
+def place(name: str, number: int, command: Command) -> str:
+    return 'It is command %d of %s, of the kind "%s".' % (number, name, command.kind)
 
 
 def set_up(box: Path) -> None:
@@ -154,8 +167,10 @@ def set_up(box: Path) -> None:
     (template / '.gitconfig').write_text('[user]\nname = t\nemail = t@example.com\n[init]\ntemplateDir = %s\n' % hooks.parent)
 
     def git(folder, *args):
-        subprocess.run(['/usr/bin/git', '-C', template / folder, *args], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                       env={'PATH': '/usr/bin:/bin', 'HOME': str(template), 'HOOKS': '/dev/null'})
+        done = subprocess.run(['/usr/bin/git', '-C', template / folder, *args], capture_output=True, text=True,
+                              env={'PATH': '/usr/bin:/bin', 'HOME': str(template), 'HOOKS': '/dev/null'})
+        if done.returncode:
+            raise Failed("the test repo can't be made. git %s: %s" % (' '.join(args), done.stderr.strip()))
 
     git('.', 'init', '--bare', 'takes.git')
     git('.', 'init', '-b', 'main', 'main')
@@ -196,23 +211,28 @@ def ask(box: Path, guard: str, text: str) -> Answer:
                env={'PATH': '/usr/bin:/bin', 'HOME': str(folder.parent), 'LANG': 'C.UTF-8', 'GIT_GUARD_OVERRIDES': '/dev/null'})
     if done.status is None or done.seconds >= LATE:
         return Answer('late', done)
-    return Answer('deny' if '"deny"' in done.output else 'allow', done)
+    if done.status == 0 and '"deny"' in done.output:
+        return Answer('deny', done)
+    # A guard that lets a command through ends with 0 and prints nothing. Anything else means that it broke.
+    return Answer('failed' if done.status or done.output else 'allow', done)
 
 
-def ask_again(box: Path, guards: dict[str, str], rows: list[dict]) -> Optional[str]:
-    """Asks again for each late answer, with nothing else running. -> the reason to stop when one is late again."""
-    for row in rows:
+def ask_again(box: Path, guards: dict[str, str], commands: list[tuple[str, int, Command]], rows: list[dict]) -> Optional[str]:
+    """Asks again where a guard was late or broke, with nothing else running. -> the reason to stop when it does so again."""
+    for command, row in zip(commands, rows):
         for which, guard in guards.items():
-            if row[which] == 'late':
+            if row[which] in ('late', 'failed'):
                 answer = ask(box, guard, row['text'])
                 row[which], row['seconds'][which] = answer.says, answer.run.seconds
-                if answer.says == 'late':
-                    return 'the %s guard (%s) took %.1f seconds, also when nothing else ran, for: %s' % (which, guard, answer.run.seconds, row['text'])
+                if answer.says in ('late', 'failed'):
+                    return 'the %s guard (%s) gives no answer that counts, also when nothing else runs: %s after %.1f seconds, with status %s. %s' % (
+                        which, guard, answer.says, answer.run.seconds, answer.run.status, place(*command))
     return None
 
 
-def run_command(box: Path, shell: str, text: str) -> tuple[list[Note], Effect]:
-    """What the command did in that shell: the calls of the stand-ins and the effect on the repos."""
+def run_command(box: Path, shell: str, text: str) -> Optional[tuple[list[Note], Effect]]:
+    """What the command did in that shell, or None when it didn't end: the calls of the stand-ins and the effect on the
+    repos."""
     folder = Path(tempfile.mkdtemp(dir=box))
     shutil.copytree(box / 'template', folder, symlinks=True, dirs_exist_ok=True)
     notes, hooks = folder / 'notes', folder / 'hooks'
@@ -223,7 +243,7 @@ def run_command(box: Path, shell: str, text: str) -> tuple[list[Note], Effect]:
     done = run([*SHELLS[shell], text], SHELL_LIMIT, cwd=folder / 'feature', env={
         'PATH': '%s:/usr/bin:/bin' % (box / 'bin'), 'HOME': str(folder), 'LANG': 'C.UTF-8', 'CI': '1', 'NOTES': str(notes), 'HOOKS': str(hooks)})
     if done.status is None:
-        raise Failed("%s didn't end within %d seconds: %s" % (shell, SHELL_LIMIT, text))
+        return None
     calls = [Note(*json.loads(line)) for line in notes.read_text().splitlines()]
     after = heads(folder)
     moved = {branch for branch in {*before, *after} if before.get(branch) != after.get(branch)}
