@@ -256,6 +256,7 @@ done
 # nothing else: the verdict reads the record, not the threads.
 threads() { # threads <.post key> <mutation> <what the note says>
   local key=$1 mutation=$2 verb=$3 fid thread
+  jq -r --arg k "$key" '.post[$k][] | [.id, .thread] | @tsv' "$tmp/outcome.json" >"$tmp/threads" || die "can't read the threads to $verb"
   while IFS=$'\t' read -r fid thread; do
     [[ $fid =~ ^f[0-9]+$ ]] || die "a finding has an odd id"
     if [[ $thread =~ ^[A-Za-z0-9_=-]+$ ]] && GH_TOKEN=$REVIEW_THREAD_TOKEN gh api graphql \
@@ -264,7 +265,7 @@ threads() { # threads <.post key> <mutation> <what the note says>
       continue
     fi
     printf 'The review could not %s the thread of %s. It stays as it is until someone with write access changes it.\n' "$verb" "$fid" >>"$tmp/notes.txt"
-  done < <(jq -r --arg k "$key" '.post[$k][] | [.id, .thread] | @tsv' "$tmp/outcome.json")
+  done <"$tmp/threads"
 }
 threads resolve resolveReviewThread resolve
 threads reopen unresolveReviewThread reopen

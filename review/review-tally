@@ -32,6 +32,7 @@ die() { printf 'review-tally: %s\n' "$*" >&2; exit 1; }
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 CHECKS=$here/templates/agent-repo/.github/agent-gate/checks
+. "$here/templates/agent-repo/.github/agent-gate/holds.sh"
 APP_SLUG=code-review-penguin
 CHECK='review verdict'
 
@@ -89,7 +90,8 @@ listed=$(awk -F'|' '{ v = $2; gsub(/[^0-9]/, "", v); if (v != "") print v }' "$t
 is_listed() { grep -qx -- "$1" <<<"$listed"; }
 
 added=0 norecord='' candidates=''
-for n in $(jq -r 'sort_by(-.number) | .[].number' "$tmp/prs.json"); do
+numbers=$(jq -r 'sort_by(-.number) | .[].number' "$tmp/prs.json") || die "can't read the PRs' numbers"
+for n in $numbers; do
   ! is_listed "$n" || continue
   head=$(jq -r --argjson n "$n" '.[] | select(.number == $n) | .headRefOid' "$tmp/prs.json")
   rc=0
@@ -139,7 +141,7 @@ for n in $(jq -r 'sort_by(-.number) | .[].number' "$tmp/prs.json"); do
   sed -n 's/^F//p' "$tmp/rows" >>"$tmp/findings.md"
   sed -n 's/^P//p' "$tmp/rows" >>"$tmp/prs.md"
   added=$((added + 1))
-  if jq -e --argjson n "$n" 'any(.[]; .number == $n and (.title // "" | test("^fix\\(")))' "$tmp/prs.json" >/dev/null; then
+  if holds "whether PR #$n is a fix" --argjson n "$n" 'any(.[]; .number == $n and (.title // "" | test("^fix\\(")))' "$tmp/prs.json"; then
     candidates+="${candidates:+, }#$n"
   fi
 done
