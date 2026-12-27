@@ -8,7 +8,8 @@
 #   checks write <owner/repo> <sha> <name> pass|fail|neutral <title> <summary file> <state file> [--id <id>]
 #       Completes the check: with --id it updates that check run, without it it creates one. The
 #       state file's text becomes the check's output text, and write reads it back afterwards. An
-#       empty state file gives a check with no text. neutral neither passes nor fails a PR.
+#       empty state file gives a check with no text. neutral never fails a PR, and where the check
+#       is required, GitHub counts it as passed.
 #       Exit 0 when GitHub holds the text as written, 2 for anything else.
 #   checks read <owner/repo> <sha> <name> <app slug>
 #       Prints the output text of the app's newest completed check of that name on the commit.
@@ -16,9 +17,11 @@
 #   checks texts <owner/repo> <sha> <name> <app slug>
 #       Prints a JSON array: the output text of each of the app's completed checks of that name on the
 #       commit that has one, newest first. Exit 0, also for an empty array, and 2 for an error.
-#   checks last <owner/repo> <pr> <name> <app slug> <head sha> [<before sha>]
+#   checks last [--app-id <id> [--all]] <owner/repo> <pr> <name> [<app slug>] <head sha> [<before sha>]
 #       Prints {"sha": "<commit>", "state": <the text as JSON>} for the PR's last state.
 #       Exit 0 found, 3 none, 2 error or a text that is not a JSON object.
+#       --app-id names the app by its id, and then there is no slug argument. --all needs --app-id,
+#       reads every commit the PR ever had and takes full shas. The flags may stand anywhere.
 #   checks stands <owner/repo> <sha> <name> <app slug>
 #       Exit 0 when the app's newest check of that name on the commit is completed with a conclusion
 #       GitHub counts as passed: success, neutral or skipped. Exit 3 when it is not, 2 for an error.
@@ -30,7 +33,7 @@
 #       it is completed or the commit has none, 2 for an error.
 #
 # Only the app that created a check run can change it, and every check run names its app. So read
-# and last take a text only from a check whose app has the given slug, and start never picks up a
+# and last take a text only from a check whose app has the given slug or id, and start never picks up a
 # check of the same name that something else left in progress. A completed check with no text holds
 # no state: the gate writes one over a pass that stands under the other base's name.
 #
@@ -53,6 +56,19 @@
 # the head: a head moved back to an earlier commit carries that commit's older state, and the newer one
 # is on the commit the push replaced. A state that names another PR never counts, on a commit of this
 # PR or on one two PRs share: a branch built on another PR's head has that PR's checks in its history.
+#
+# last --all reads the head, the before sha, the commits all force-pushes replaced and the PR's
+# commits. For each of the first three it also reads the commits that compare/<the PR's base>...<it>
+# lists, because GitHub names only the last commit a force-push replaced, and can list a force-push
+# late. A commit in the PR's list needs no comparison, because the list has the PR's commits before
+# it. More than GitHub lists ends with exit 2: 250 commits of the PR or of one comparison, 100
+# force-pushes. The same holds for more than 2,000 commits in all, and for a commit list that stays
+# shorter or longer than the PR's commit count. It asks GraphQL for the checks of 50 commits in one
+# call. That answer holds the texts, and a commit with more of the app's checks than a page ends with
+# exit 2. It picks the app by its id, because GraphQL sends no app for a private app. A commit GitHub
+# no longer has is null in that answer and can't be compared. It is passed over, because nobody can
+# read a check on it. Any other null ends with exit 2, and so does a null head. A force-push whose
+# beforeCommit is null replaced a commit GitHub no longer has, and is passed over too.
 # Env: GH_TOKEN; CHECKS_READ_PAUSE, the seconds between two of those reads (2 when unset).
 
 set -Eeuo pipefail
@@ -61,6 +77,12 @@ LIMIT=65535       # bytes in a check's output text, and in its summary
 MORE=30           # commits of the PR last reads besides the head, the before sha and the replaced ones
 FORCE_PUSHES=20   # force-pushes whose replaced commit last looks at
 READS=5           # times write reads its text back, and start and write read the list, before they give up
+ALL_FORCE_PUSHES=100   # the most force-pushes GitHub lists in one answer, for last --all
+ALL_LISTED=250         # the most commits GitHub lists for a PR or for a comparison
+ALL_COMMITS=2000       # different commits last --all reads at most
+BATCH=50               # commits in one question for their checks
+SUITES=10              # check suites of one app last --all reads on a commit: GitHub gives an app one
+RUNS=100               # check runs of one name it reads in a suite
 
 die() {
   printf 'checks: %s\n' "$*" >&2
@@ -212,25 +234,47 @@ case $cmd in
     cat "$tmp/texts.json" ;;
 
   last)
-    (( $# == 5 || $# == 6 )) || die "usage: checks last <owner/repo> <pr> <name> <app slug> <head sha> [<before sha>]"
+    all=0 app='' args=()
+    while (( $# )); do
+      case $1 in
+        --all) all=1 ;;
+        --app-id) [[ $# -ge 2 && $2 =~ ^[1-9][0-9]*$ ]] || die "--app-id needs an app's id"; app=$2; shift ;;
+        --*) die "unknown flag: $1" ;;
+        *) args+=("$1") ;;
+      esac
+      shift
+    done
+    set -- ${args[@]+"${args[@]}"}
+    # With --app-id there is no slug. An empty one takes its place.
+    if [[ -n $app ]] && (( $# >= 3 )); then set -- "$1" "$2" "$3" '' "${@:4}"; fi
+    (( ! all )) || [[ -n $app ]] || die "--all needs --app-id"
+    (( $# == 5 || $# == 6 )) || die "usage: checks last [--app-id <id> [--all]] <owner/repo> <pr> <name> [<app slug>] <head sha> [<before sha>]"
     repo=$1 pr=$2 name=$3 slug=$4 head=$5 before=${6:-}
     need_repo "$repo"; need_sha "$head"
     [[ $pr =~ ^[1-9][0-9]*$ ]] || die "the PR must be a number"
-    # state_on <sha>: this PR's newest state on the commit, as {sha, id, state} in $tmp/state.json. Returns 3
-    # when the commit holds none. Another PR's state on the same commit is passed over. A text that is
-    # not a JSON object can't be told from this PR's state, so one newer than this PR's newest ends the run.
+    if (( all )); then   # GraphQL takes only full shas. A before of all zeros is none.
+      [[ $head =~ ^[0-9a-f]{40}$ ]] || die "--all needs a full commit sha, not: $head"
+      [[ -z $before || $before =~ ^[0-9a-f]{40}$ ]] || die "--all needs a full commit sha, not: $before"
+    fi
+    # of_pr takes check runs of the app and gives this PR's newest state among them, as {id, sha, state},
+    # or "none". Another PR's state is passed over. A text that is not a JSON object can't be told from
+    # this PR's state, so one newer than this PR's newest gives {bad: <its sha>}. Without --all the runs
+    # are one commit's, and have no sha. With --all they are those of every commit.
+    of_pr='def of_pr($pr):
+      [.[] | select(.status == "completed" and (.output.text // "") != "")
+           | {id, sha, state: (.output.text | try fromjson catch null)}] as $all
+      | ([$all[] | select((.state | type) == "object" and .state.pr == $pr)] | max_by(.id)) as $mine
+      | ([$all[] | select((.state | type) != "object")] | max_by(.id)) as $bad
+      | if $bad != null and ($mine == null or $bad.id > $mine.id) then {bad: $bad.sha} else $mine // "none" end;'
+    # state_on <sha>: that state on the commit, as {sha, id, state} in $tmp/state.json. Returns 3 when the
+    # commit holds none, and ends the run at bad.
     state_on() {
       runs "$repo" "$1" "$name"
-      jq -c --arg slug "$slug" --arg sha "$1" --argjson pr "$pr" '
-        [.[] | select(.app.slug == $slug and .status == "completed" and (.output.text // "") != "")
-             | {id, state: (.output.text | try fromjson catch null)}] as $all
-        | ([$all[] | select((.state | type) == "object" and .state.pr == $pr)] | max_by(.id)) as $mine
-        | ([$all[] | select((.state | type) != "object") | .id] | max) as $bad
-        | if $bad != null and ($mine == null or $bad > $mine.id) then "bad"
-          elif $mine == null then "none"
-          else $mine + {sha: $sha} end' "$tmp/runs.json" >"$tmp/state.json" 2>/dev/null ||
+      jq -c --arg slug "$slug" --arg app "$app" --arg sha "$1" --argjson pr "$pr" "$of_pr"'
+        [.[] | select(if $app == "" then .app.slug == $slug else .app.id == ($app | tonumber) end)]
+        | of_pr($pr) | if type == "object" then . + {sha: $sha} else . end' "$tmp/runs.json" >"$tmp/state.json" 2>/dev/null ||
         die "the check runs on $1 are not in the shape GitHub lists them"
-      case $(jq -r 'if type == "string" then . else "found" end' "$tmp/state.json") in
+      case $(jq -r 'if type == "string" then . elif has("bad") then "bad" else "found" end' "$tmp/state.json") in
         found) return 0 ;;
         none) return 3 ;;
         *) die "the state on $1 is not a JSON object" ;;
@@ -244,6 +288,105 @@ case $cmd in
       seen+="$1 "
       if state_on "$1"; then jq -c '.' "$tmp/state.json" >>"$tmp/found.jsonl"; fi
     }
+    report() {
+      [[ -s $tmp/found.jsonl ]] || exit 3
+      jq -c -s 'max_by(.id) | {sha, state}' "$tmp/found.jsonl"
+    }
+    # find_all: what --all reads in place of the lines below it.
+    find_all() {
+      local base total more sha short n i file fields query held
+      need_pause
+      # The commits before the force-pushes: a push between the two calls is then in the second. A push
+      # between the PR and its commits makes their number differ, so both are read again.
+      : >"$tmp/tried"
+      for (( i = 1; i <= READS; i++ )); do
+        (( i == 1 )) || sleep "$pause"
+        api "$tmp/pr.json" "read PR #$pr" "repos/$repo/pulls/$pr"
+        base=$(jq -r '.base.sha' "$tmp/pr.json") total=$(jq -r '.commits' "$tmp/pr.json")
+        [[ $base =~ ^[0-9a-f]+$ && $total =~ ^[0-9]+$ ]] || die "PR #$pr is not in the shape GitHub sends it"
+        (( total <= ALL_LISTED )) || die "PR #$pr has $total commits, over the $ALL_LISTED GitHub lists"
+        api "$tmp/pages" "list PR #$pr's commits" --paginate "repos/$repo/pulls/$pr/commits?per_page=100"
+        jq -s -r '.[][] | .sha' "$tmp/pages" >"$tmp/listed" 2>/dev/null || die "PR #$pr's commits are not in the shape GitHub lists them"
+        cat "$tmp/listed" >>"$tmp/tried"   # an earlier list can name a commit that a push then replaced
+        n=$(( $(wc -l <"$tmp/listed") ))
+        (( n != total )) || break
+      done
+      (( n == total )) || die "PR #$pr says it has $total commits and GitHub lists $n"
+      query='query($owner: String!, $name: String!, $pr: Int!, $n: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $pr) {
+        timelineItems(last: $n, itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT]) { pageInfo { hasPreviousPage } nodes { ... on HeadRefForcePushedEvent { beforeCommit { oid } } } } } } }'
+      api "$tmp/pushes.json" "read PR #$pr's force-pushes" graphql -f query="$query" -f owner="${repo%%/*}" -f name="${repo#*/}" -F pr="$pr" -F n="$ALL_FORCE_PUSHES"
+      more=$(jq -r '.data.repository.pullRequest.timelineItems.pageInfo.hasPreviousPage' "$tmp/pushes.json" 2>/dev/null) || more=''
+      [[ $more != true ]] || die "PR #$pr has more than $ALL_FORCE_PUSHES force-pushes, which is all GitHub lists"
+      [[ $more == false ]] && jq -r '.data.repository.pullRequest.timelineItems.nodes[]
+        | if type == "object" and has("beforeCommit") then .beforeCommit else error("no beforeCommit") end
+        | if . == null then empty else .oid end' "$tmp/pushes.json" >"$tmp/pushed" 2>/dev/null ||
+        die "PR #$pr's force-pushes are not in the shape GitHub sends them"
+
+      : >"$tmp/compared"; : >"$tmp/uncompared"; : >"$tmp/gone"
+      # The head and before are compared like the replaced commits: GitHub can list a force-push late.
+      { cat "$tmp/pushed"
+        printf '%s\n' "$head"
+        if [[ $before =~ ^[0-9a-f]+$ && ! $before =~ ^0+$ ]]; then printf '%s\n' "$before"; fi
+      } | awk '!seen[$0]++' >"$tmp/replaced"
+      while IFS= read -r sha; do
+        need_sha "$sha"
+        ! grep -qx "$sha" "$tmp/listed" || continue   # the list has the PR's commits before it
+        if gh api "repos/$repo/compare/$base...$sha" >"$tmp/compare.json" 2>"$tmp/err"; then
+          short=$(jq -r '.total_commits - (.commits | length)' "$tmp/compare.json" 2>/dev/null) &&
+            jq -r '.commits[].sha' "$tmp/compare.json" >>"$tmp/compared" 2>/dev/null ||
+            die "the comparison of $sha is not in the shape GitHub sends it"
+          [[ $short == 0 ]] || die "the comparison of $sha has more commits than GitHub lists"
+        # GitHub has no comparison for a commit it no longer has. Whether that is so shows below.
+        elif grep -qF '(HTTP 404)' "$tmp/err"; then printf '%s\n' "$sha" >>"$tmp/uncompared"
+        else die "can't compare $sha: $(head -n 1 "$tmp/err")"; fi
+      done <"$tmp/replaced"
+
+      cat "$tmp/replaced" "$tmp/tried" "$tmp/compared" | awk '!seen[$0]++' >"$tmp/commits"
+      # The shas go into the query's text.
+      ! grep -qvE '^[0-9a-f]{40}$' "$tmp/commits" || die "not a full commit sha: $(grep -vE -m 1 '^[0-9a-f]{40}$' "$tmp/commits")"
+      n=$(( $(wc -l <"$tmp/commits") ))
+      (( n <= ALL_COMMITS )) || die "PR #$pr has had $n commits, over the $ALL_COMMITS last reads"
+
+      # The suites can't be picked by the check's name: GitHub's filter for that misses checks.
+      held="fragment held on Commit { checkSuites(first: $SUITES, filterBy: {appId: \$app}) { pageInfo { hasNextPage } nodes {
+        checkRuns(first: $RUNS, filterBy: {checkType: ALL, checkName: \$check}) { pageInfo { hasNextPage } nodes { databaseId status text } } } } }"
+      split -l "$BATCH" "$tmp/commits" "$tmp/batch."
+      : >"$tmp/read.jsonl"
+      for file in "$tmp"/batch.*; do
+        fields=$(awk '{ printf " c%d: object(oid: \"%s\") { ...held }", NR - 1, $0 }' "$file")
+        api "$tmp/batch.json" "read the checks of PR #$pr's commits" graphql \
+          -f query="query(\$owner: String!, \$name: String!, \$check: String!, \$app: Int!) { repository(owner: \$owner, name: \$name) {$fields } } $held" \
+          -f owner="${repo%%/*}" -f name="${repo#*/}" -f check="$name" -F app="$app"
+        # A line for each commit that is gone or holds more than was read, and one for each check run.
+        jq -c --rawfile shas "$file" '
+          (.data.repository | if type == "object" then . else error("no repository") end) as $r
+          | $shas | split("\n") | map(select(. != "")) | to_entries[] | .value as $sha | "c\(.key)" as $key
+          | (if $r | has($key) then $r[$key] else error("a commit is missing") end) as $c
+          | if $c == null then {$sha, gone: true}
+            else $c.checkSuites as $s
+            | [$s.nodes[].checkRuns] as $lists
+            | if $s.pageInfo.hasNextPage != false or any($lists[]; .pageInfo.hasNextPage != false) then {$sha, cut: true}
+              else $lists[].nodes[] | {$sha, id: .databaseId, status: (.status | ascii_downcase), output: {text}}
+              end
+            end' "$tmp/batch.json" >>"$tmp/read.jsonl" 2>/dev/null || die "the checks of PR #$pr's commits are not in the shape GitHub sends them"
+      done
+      sha=$(jq -r 'select(.cut) | .sha' "$tmp/read.jsonl")
+      [[ -z $sha ]] || die "more checks on ${sha%%$'\n'*} than one answer holds"
+      jq -r 'select(.gone) | .sha' "$tmp/read.jsonl" >"$tmp/gone"
+      # null is the answer for a commit that is gone, and for a sha that is wrong. Only the first is
+      # passed over: a commit GitHub could not compare either, and never the head.
+      while IFS= read -r sha; do
+        [[ $sha != "$head" ]] && grep -qx "$sha" "$tmp/uncompared" || die "GitHub has no commit $sha, so its checks can't be read"
+      done <"$tmp/gone"
+      while IFS= read -r sha; do
+        grep -qx "$sha" "$tmp/gone" || die "can't compare $sha with the PR's base, though GitHub has the commit"
+      done <"$tmp/uncompared"
+      jq -c -s --argjson pr "$pr" "$of_pr"' [.[] | select(has("output"))] | of_pr($pr)' "$tmp/read.jsonl" >"$tmp/newest-all.json"
+      sha=$(jq -r 'objects | .bad // empty' "$tmp/newest-all.json")
+      [[ -z $sha ]] || die "the state on $sha is not a JSON object"
+      jq -c 'objects' "$tmp/newest-all.json" >>"$tmp/found.jsonl"
+    }
+    if (( all )); then find_all; report; exit 0; fi
     look "$head"
     if [[ ! $before =~ ^0+$ ]]; then look "$before"; fi
     # The commits force-pushes replaced come before the PR's own: after a force-push the newest state is
@@ -263,8 +406,7 @@ case $cmd in
       more=$((more + 1))
       look "$sha"
     done <"$tmp/candidates"
-    [[ -s $tmp/found.jsonl ]] || exit 3
-    jq -c -s 'max_by(.id) | {sha, state}' "$tmp/found.jsonl" ;;
+    report ;;
 
   stands)
     (( $# == 4 )) || die "usage: checks stands <owner/repo> <sha> <name> <app slug>"

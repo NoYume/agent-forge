@@ -2,6 +2,9 @@
 # review.yml sets queue: max in its concurrency block, so a waiting run is never dropped. GitHub added
 # the key in May 2026, and actionlint 1.7.12, the newest release, does not know it yet. Drop the
 # exception once a release does.
+# verify.yml sets queue: max for the same reason in the block of its report job. Its run job sets
+# cache-mode: none, so that the PR's code can't reach the default branch's caches. actionlint 1.7.12
+# doesn't know that key either.
 paths:
   .github/workflows/risk-gate.yml:
     ignore:
@@ -9,3 +12,7 @@ paths:
   .github/workflows/review.yml:
     ignore:
       - 'unexpected key "queue" for "concurrency" section'
+  .github/workflows/verify.yml:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'
+      - 'unexpected key "cache-mode" for "job" section'

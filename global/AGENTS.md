@@ -39,7 +39,7 @@ In an existing project, check what it already uses (`bun.lock`/`bun.lockb`, `pac
 
 - **Read-only git is fine:** run `git status`, `git diff`, `git log`, `git show`, `git blame`, `git branch` (listing), etc. freely to gather information.
 - **Your own branches are yours to work on:** the Agent PR workflow below covers adding, committing, branching, worktrees, fetching, and rebasing and pushing your own branches. Any other git command that changes the repo or working tree (`reset`, `restore` or `clean` on my changes, `stash`, deleting branches you didn't make, tags, rewriting pushed history on a branch you share with me, `pull` or `merge` into `main` or `dev`) needs my explicit request; otherwise give me the commands in a fenced code block to copy and paste.
-- **Repo overrides:** a repo listed in `~/.claude/git-repo-overrides` follows the Git section of its own `CLAUDE.md` where the two differ: pdf2md-noyume (`push-main`) commits and pushes to `main`, the branch the course grades. Branch names, commit messages and attribution apply in every repo.
+- **Repo overrides:** a repo listed in `~/.claude/git-repo-overrides` follows the Git section of its own `CLAUDE.md` where the two differ, and `push-main` behind its path lets you commit on and push to `main` or `master` there, except in auto mode, whose rules still refuse it. Branch names, commit messages and attribution apply in every repo.
 - **agent-forge:** `~/agent-forge` holds these rules and is live in every session. It stays checked out on `dev`, and `scripts/sync.sh` fast-forwards it at session start. Don't edit, commit or switch branches there; change it from a worktree, through a PR.
 
 ## Agent PR workflow
@@ -67,7 +67,7 @@ Report each PR as a link plus its state: merged, waiting on checks or the review
 
 **Risky** (add `needs-review`; the gate flags paths, size, deleted tests and sensitive changes (auth, secrets, migrations, robot control code) on its own, so label what it can't see): a lasting decision I haven't made with you (choosing or switching a service, provider, framework, database or major dependency, redesigning the site or app as a whole, or deciding how a system is built or restructured); a test you weakened, or a test or performance budget you lowered; a review finding you couldn't settle in three rounds; anything you aren't sure is safe to merge unseen. The test for a lasting decision is whether undoing it later would take real rework. A lasting decision I haven't made needs the label whatever the PR text says.
 
-**Mine alone:** pushing to `main`, `master` or `dev`; merging `dev` into `main`; the `approved` label; running `/signoff-agent-pr`; removing `needs-review`; `gh pr merge` without `--auto`; `agent-automerge resume` (`pause` and `status` are fine); setting or deleting the repo variables `AGENT_AUTOMERGE`, `AGENT_GATE_MODEL`, `AGENT_REVIEW_MODE` and `AGENT_APP_CLIENT_ID` any other way; repo settings, rulesets, environments and their secrets outside `agent-repo-setup`; reading the reviewer's token or the app's key from the Keychain; creating or installing the GitHub App; skipping hooks. When one of these is needed, give me the command.
+**Mine alone:** pushing to `main`, `master` or `dev`; merging `dev` into `main`; the `approved` label; running `/signoff-agent-pr`; removing `needs-review`; `gh pr merge` without `--auto`; `agent-automerge resume` (`pause` and `status` are fine); setting or deleting the repo variables `AGENT_AUTOMERGE`, `AGENT_GATE_MODEL`, `AGENT_REVIEW_MODE` and `AGENT_APP_CLIENT_ID` any other way; repo settings, rulesets, environments and their secrets outside `agent-repo-setup`; reading the reviewer's token or the app's key from the Keychain; creating or installing the GitHub App; adding or removing a reaction on GitHub, because my 👍 or 👎 on a verifier's report is my verdict on it; skipping hooks. When one of these is needed, give me the command.
 
 ## New, cloned and forked repos
 
@@ -75,7 +75,7 @@ Every repo I own or fork gets the same setup from `~/agent-forge/review/agent-re
 
 - **New project:** ask me for the GitHub repo name and public or private. Make the first commit on `main` (the one commit allowed there), then run `agent-repo-setup --create <public|private>`.
 - **Clone or fork:** run `agent-repo-setup` right after cloning or forking.
-- **Session start:** when the session-start note says a repo's setup is incomplete, run `agent-repo-setup` before opening a PR. When it reports the gate files out of date, run `agent-repo-setup --update` and give me the PR link before opening any other PR in that repo. When it says `main` still has the older gate files, tell me: GitHub runs the gate from `main`, so an update takes effect once I merge `dev` into `main`.
+- **Session start:** when the session-start note says a repo's setup is incomplete, run `agent-repo-setup` before opening a PR. When it reports the gate files out of date, run `agent-repo-setup --update` and give me the PR link before opening any other PR in that repo. When it says `main` still has the older gate files, run `git fetch origin` and `agent-repo-setup --check` first, because the note goes by the clone's last fetch. If the check still names the gate update on `main`, or if it can't run, tell me: GitHub runs the gate from `main`, so an update takes effect once I merge `dev` into `main`.
 
 ## Branch names
 

@@ -76,7 +76,7 @@ Each repo defines its own pipeline in `.github/workflows/`. In the user's repos,
 | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Python with uv                    | `uv sync --locked`, `uv run ruff check`, `uv run ruff format --check`, `uv run pytest`                                                                          |
 | Bun website (Astro on Cloudflare) | `bun install --frozen-lockfile`, `bun run check`, `bun run test`, Playwright e2e on Chromium and WebKit, then `bunx lhci autorun` for phone performance budgets |
-| agent-forge (shell and JSON)      | `bash -n` on every script, `shellcheck -S error`, `jq empty settings/claude.json vendor/lock.json`, the ten test runners in `review/tests/` (`run.sh`, `run-gate.sh`, `run-gate-flow.sh`, `run-automerge.sh`, `run-setup.sh`, `run-signoff.sh`, `run-review.sh`, `run-review-flow.sh`, `run-tally.sh`, `run-replay.sh`), a diff of the repo's own workflows and `.github/agent-gate/` against the templates, `actionlint` on `.github/workflows/`, and `zizmor` on that folder and `.github/dependabot.yml` |
+| agent-forge (shell and JSON)      | `bash -n` on every script, `shellcheck -S error`, `jq empty settings/claude.json vendor/lock.json`, the test runners in `review/tests/` (`run.sh`, `run-gate.sh`, `run-gate-flow.sh`, `run-automerge.sh`, `run-setup.sh`, `run-signoff.sh`, `run-review.sh`, `run-review-flow.sh`, `run-tally.sh`, `run-replay.sh`, `run-verify.sh`, `run-verify-post.sh`, `run-verify-flow.sh`, `run-verify-tally.sh`), `run-verify-container.sh` in a job of its own because it needs Docker, a diff of the repo's own workflows and `.github/agent-gate/` against the templates, `actionlint` on `.github/workflows/`, and `zizmor` on that folder and `.github/dependabot.yml` |
 
 
 What to do about CI:
@@ -88,7 +88,7 @@ What to do about CI:
 
 ## Git, commits and pushing
 
-Every repo the user owns or forks follows the Agent PR workflow from the Git section of `global/AGENTS.md`. Agents commit on their own branches and get changes into `dev` through pull requests. Commits and PRs go out as the user's own GitHub account (NoYume), from the user's git config. The one exception is pdf2md-noyume (see Repo overrides below).
+Every repo the user owns or forks follows the Agent PR workflow from the Git section of `global/AGENTS.md`. Agents commit on their own branches and get changes into `dev` through pull requests. Commits and PRs go out as the user's own GitHub account (NoYume), from the user's git config. The exceptions are in Repo overrides below.
 
 ### Branches
 
@@ -328,7 +328,7 @@ When the gate drops a sign-off that the review's pass rests on, it reruns the re
 
 Fixed rules run first. No model takes part in them, so nothing written in a PR can argue past them. Each rule is a reason code in the gate's comment:
 
-- `path`: the PR touches `.github/` or `REVIEW.md` at the repo root, a pattern in the repo's `.github/risk-paths`, or one of these in any folder: `.claude/`, `.gitattributes`, `.gitmodules`, `CODEOWNERS`, a package manifest or lockfile, a pinned runtime version, Docker, Wrangler, Vercel, Netlify or Fly config, TypeScript or test-runner config, or Lighthouse config. The same code flags a PR that adds or changes a symlink, or changes a submodule pointer. A symlink can point at a file the diff doesn't show, and a submodule pointer brings in another repo's code.
+- `path`: the PR touches `.github/` or `REVIEW.md` at the repo root, a pattern in the repo's `.github/risk-paths`, or one of these in any folder: `.claude/`, `.gitattributes`, `.gitmodules`, `CODEOWNERS`, `package.json`, `pyproject.toml`, `requirements*.txt`, `environment.yml`, `environment.yaml`, a lockfile of Bun, npm, pnpm, Yarn or uv, a pinned runtime version, Docker, Wrangler, Vercel, Netlify or Fly config, TypeScript or test-runner config, or Lighthouse config. The same code flags a PR that adds or changes a symlink, or changes a submodule pointer. A symlink can point at a file the diff doesn't show, and a submodule pointer brings in another repo's code. The rule doesn't know the manifests and lockfiles of other tools, such as `poetry.lock`, `Cargo.toml`, `go.mod`, `CMakeLists.txt` or `package.xml`. A repo that uses them can add them to its `.github/risk-paths`.
 - `size`: the PR changes more than 100 files or more than 2,000 lines. A lockfile's lines are left out only when the `path` rule flags that file, which covers `bun.lock`, `bun.lockb`, `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock` and `uv.lock` in any folder.
 - `deleted-tests`: the PR removes a test file, or renames one to a path that no longer matches the test pattern.
 - `needs-review`: the PR carries that label, or carried it and the owner did not take it off (see "The three labels" below).
@@ -366,8 +366,8 @@ A PR into any branch except the default branch needs two sections in its body, b
 
 The user signs off a flagged PR by typing `/signoff-agent-pr <n>` in Claude Code, from inside the repo. `<n>` is the PR number. Without a number, the command takes the current branch's PR. The skill runs `review/signoff-agent-pr`, which does four things in order:
 
-1. It prints the repo, the PR number and title, the head commit, and the gate's tier and reasons. The tier and reasons come from the app's verdict check on the head commit. When the app has no verdict for that PR on that head, the command prints `no verdict` in their place. It refuses a PR that isn't open.
-2. It asks for a fingerprint. The Touch ID dialog names the PR number, the repo, the head commit and the title.
+1. It prints the repo, the PR number and title, the head commit, and the gate's tier and reasons. The tier and reasons come from the app's verdict check on the head commit. When the app has no verdict for that PR on that head, the command prints `no verdict` in their place. In a repo with the verifier it also prints a `Verifier:` line (see "The verifier" below). It refuses a PR that isn't open.
+2. It asks for a fingerprint. The Touch ID dialog names the PR number, the repo, the head commit, what the `Verifier:` line says and the title.
 3. It reads the PR again and adds `approved` only if the PR is still open at the commit shown. If the PR already carries `approved`, it stops and adds nothing: GitHub sends no event for a label that is on already, so the gate would record no sign-off. Wait for the `risk-gate` check to finish, then run the command again.
 4. It reads the head once more. If a commit arrived while the label was being added, it takes `approved` off again and exits with status 1.
 
@@ -453,6 +453,83 @@ The comment shows `The summary could not be written.` in place of the points whe
 - The digest's summary repeats the PR descriptions and checks nothing against the code. A description that is wrong or out of date puts a wrong sentence in the summary, and one PR's description can make a claim about another PR. The links, the tags and the three lists come from the gate's records, not from the model.
 - `agent-automerge pause` ran against GitHub twice, in the two rollouts of 2026-12-20. Each time the gate of the open PR reran, stayed red and listed the pause: PR 49 in agent-forge (run 50673924057, attempt 2) and PR 22 in daniellam (run 50695945768, attempt 2). `resume` ran twice too and set the three repos back to `on`. Whether it alone turns an open PR's gate green was not observed: the first time the open PRs had been signed off, and the second time the `approved` label started the gate run that turned green. Both rely on a re-run reading a repo variable's current value. After a pause, check that an open PR's `risk-gate` check turned red.
 
+### The verifier
+
+The verifier runs a PR's change on the old and the new code and reports which claims in the PR's description held for every input it tried. An input is what it gives the code to work on, such as a file or an option. A report blocks nothing: its check, `verifier report`, is always neutral, which GitHub shows in grey. After 20 reports the user decides whether a clean report can take the place of a sign-off for some PRs. Until then every flagged PR needs one, whatever the report says.
+
+Only agent-forge has the verifier. `agent-repo-setup` doesn't copy it to other repos.
+
+`verify.yml` starts when a run of the review or the gate ends. It takes a PR that is open, goes into `dev`, carries `awaiting-owner`, changes a file that isn't Markdown and has no report on its head yet. Like the gate, the workflow and its scripts (in `.github/verifier/`) are the copies on `main`, so a PR can't edit its own verifier.
+
+| Job | Environment | What it does |
+| --- | --- | --- |
+| `pick` | none | Finds the PR and says whether it gets a report. |
+| `plan` | `agent-model` | Two model calls. The first reads the PR's title and description and lists up to eight claims and edge cases, without seeing code. The second reads the code and writes a short script, a probe, for each. |
+| `run` | none | Runs each probe twice on both versions, each time in a new container with no network. It has no secret, no cache and a token with no rights, because this is where the PR's code runs. |
+| `judge` | `agent-model` | A model call with no tools reads what the probes did. It can turn "held" into "not checked" or put a doubt beside a failure. It can't raise a result or hide a failure. |
+| `report` | `agent-verdict` | Works the results out from the exit statuses, posts the comment as `code-review-penguin` and writes the check. It calls no model. It also runs when a job before it failed, and then says that the PR was not verified. |
+
+The old code is the commit where the PR's branch left its base, and the new code is the PR's head.
+
+#### Reading a report
+
+| Result | What it means |
+| --- | --- |
+| Held for every input tried | On the new code, every input that the probe tried gave the result that the claim calls for. On the old code the claim didn't hold, or what it is about wasn't there yet. A claim that something still works held on both. |
+| Contradicted | On the new code, at least one input gave a result other than the one the claim calls for. |
+| Not checked | The report gives the reason. For example, the claim needs GitHub's servers, the probe passes on the old code too, or the two runs on one version differed. |
+| Edge case held for every input tried, worth a look or not checked | A case that the description doesn't mention and that a user would run into. "Worth a look" means that it failed. |
+
+Under each claim or edge case that was tried, a line such as `Tried (3): …` lists the inputs, and a line `Not tried: …` names ordinary ones that the probe says it leaves out. The model that wrote the probe wrote these lines too.
+
+A claim that held is not proof that the PR is right:
+
+- "Held" speaks only for the inputs that the report lists. Another input can still fail. `evals/verifier/trial.md` says how often that happened in the trial.
+- The claims come from the author's description. A fault that the description doesn't touch shows up only if an edge case happens to meet it.
+- The probes run on Linux with no network. The verifier misses a fault that shows only on a Mac or on GitHub.
+- A probe shares its container with the PR's code, so code written to fool a probe could do it. The verifier finds mistakes. It is no defence against a PR that means harm.
+
+React to every report with 👍 if it matches what you see, or 👎 if it doesn't. Agents never add or remove a reaction, because these marks decide what the verifier may do later.
+
+#### The line in the sign-off
+
+`/signoff-agent-pr` reads the counts from the app's check, never from the comment. A PR that doesn't go into `dev`, such as a release, gets no line, because the verifier doesn't report on it. None of these lines stops a sign-off:
+
+| Line | When |
+| --- | --- |
+| `Verifier: 3 of 5 held, 1 contradicted, 1 not checked; edge cases: 1 worth a look` | The head commit has a report. "3 of 5 held" means that 3 of the 5 claims held for every input tried. If the PR has no comment for that commit, either posting it failed or somebody deleted it. When the verifier's run on GitHub has a failed `report` job, choose "Re-run failed jobs" there. |
+| `Verifier: not verified` | The report on the head commit says that the PR was not verified. |
+| `Verifier: no report for this commit` | The report isn't there yet, the PR changes only Markdown or has more than 250 commits, or the run's `pick` or `report` job failed. |
+| `Verifier: the report could not be read` | The next line gives the reason. |
+
+A line can end in `; earlier: 1 contradicted`. That counts the failures that reports on the PR's earlier commits found, so a new push doesn't hide them. `; other reports could not be read` means that this count is missing.
+
+After a force-push back to an earlier commit, the PR shows the wrong report open: that commit's report stays folded, and the later commit's stays open. The line in the sign-off is about the right commit.
+
+#### Starting it by hand
+
+```bash
+gh workflow run verify.yml -f pr=<n>
+```
+
+This also works for a merged PR and for one that isn't waiting, but not for a PR from a fork, one that doesn't go into `dev` or one with more than 250 commits. A commit with a finished report gets no second one, so nobody can repeat a run until the result looks better. Only a run that ended as "not verified" can be repeated, and only by hand: the verifier doesn't try such a commit again by itself.
+
+To try the verifier on a PR and post nothing, run it on your machine. It needs Docker and makes up to three model calls on your plan:
+
+```bash
+review/verify-trial <owner/repo> <n> --out <folder>
+```
+
+#### The record
+
+`review/verify-tally` lists every PR that has a report, with its counts and the user's mark. Run it after every ten reports and at least every 60 days, because GitHub deletes the counts after 90:
+
+```bash
+review/verify-tally NoYume/agent-forge --table evals/verifier/agent-forge-tally.md
+```
+
+`evals/verifier/README.md` describes the table, and `evals/verifier/trial.md` holds the trial on merged PRs that came before the first live report.
+
 ### Pausing auto-merge
 
 `review/agent-automerge`, linked at `~/.claude/bin/agent-automerge`, stops PRs from merging on their own in every repo the user owns whose default branch has `risk-gate.yml`.
@@ -495,7 +572,7 @@ Commits and PRs carry the user's name only. Add an AI trailer (`Co-Authored-By:`
 - `autoMode.hard_deny` in `settings/claude.json`, which repeats those limits for auto mode.
 - Two GitHub rulesets per repo. "agent-pr: dev" requires a PR, the `review`, `risk-gate (dev)` and CI checks, resolved threads and rebase merges. "agent-pr: default branch" requires a PR, the `risk-gate (<default branch>)` and CI checks, and merge commits. Neither has bypass actors, and both block deletion and force pushes. Each required check names its source. The job checks come from GitHub Actions, so any workflow run in the repo can report one. The verdict checks, `risk-gate verdict (dev)` and `risk-gate verdict (<default branch>)`, come from the `code-review-penguin` GitHub App, and only the app can report those. The rulesets require a verdict check once the default branch's `risk-gate.yml` runs in the `agent-verdict` environment. "agent-pr: dev" also requires the review's own verdict check, `review verdict`, from the app once the default branch's `review.yml` runs in that environment. Rulesets are the only enforcement that also covers Codex, Antigravity and OpenCode, because the guard is a Claude Code hook.
 
-The "Mine alone" list in `global/AGENTS.md` covers what only the user does: pushing to `main`, `master` or `dev`, merging `dev` into `main`, the `approved` label, running `/signoff-agent-pr`, removing `needs-review`, merging a PR without `--auto`, `agent-automerge resume`, setting or deleting the `AGENT_AUTOMERGE`, `AGENT_GATE_MODEL`, `AGENT_REVIEW_MODE` and `AGENT_APP_CLIENT_ID` variables any other way, repo settings, rulesets, environments and their secrets outside `agent-repo-setup`, reading the reviewer's token or the app's key from the Keychain, creating or installing the GitHub App, and skipping hooks. When one is needed, give the user the command.
+The "Mine alone" list in `global/AGENTS.md` covers what only the user does: pushing to `main`, `master` or `dev`, merging `dev` into `main`, the `approved` label, running `/signoff-agent-pr`, removing `needs-review`, merging a PR without `--auto`, `agent-automerge resume`, setting or deleting the `AGENT_AUTOMERGE`, `AGENT_GATE_MODEL`, `AGENT_REVIEW_MODE` and `AGENT_APP_CLIENT_ID` variables any other way, repo settings, rulesets, environments and their secrets outside `agent-repo-setup`, reading the reviewer's token or the app's key from the Keychain, creating or installing the GitHub App, adding or removing a reaction on GitHub, and skipping hooks. When one is needed, give the user the command.
 
 ### Setting up a repo: `agent-repo-setup`
 
@@ -558,7 +635,7 @@ When to run it:
 - Clone or fork: right after cloning or forking.
 - Session start: the SessionStart hook prints a note when a repo's setup is incomplete. Run the script before opening a PR there.
 - Gate files out of date: when the session-start note or `--check` says so, run `agent-repo-setup --update` and give the user the PR link before opening any other PR in that repo.
-- Older gate files on `main`: when the session-start note or `--check` says so, tell the user. Merging `dev` into `main` is theirs to do.
+- Older gate files on `main`: when `--check` says so, tell the user. Merging `dev` into `main` is theirs to do. The session-start note goes by the clone's last fetch, so run `git fetch origin` and `--check` first, and pass it on if the check still names the gate update on `main` or can't run.
 
 For repo-specific risky paths, add regex lines to `.github/risk-paths` through a PR, for example `^worker/` or `^firmware/`. The gate reads that file from the base branch. Rulesets and auto-merge are free on public repos, but private repos need GitHub Pro. Without Pro, GitHub answers a ruleset request with HTTP 403 and "Upgrade to GitHub Pro or make this repository public". The script reports that and finishes the other steps. Until the rulesets exist, only the local guard protects `main` and `dev` in that repo, so run the script again once Pro is active. agent-forge itself is in this state until the user's Pro benefit starts, which GitHub's notice puts at about 2026-12-18.
 
@@ -566,4 +643,4 @@ For repo-specific risky paths, add regex lines to `.github/risk-paths` through a
 
 A repo listed in `~/.claude/git-repo-overrides` follows the Git section of its own `CLAUDE.md` where the two differ, and `agent-repo-setup` skips it. Branch names, commit messages and attribution still apply. One entry exists today:
 
-- `~/Downloads/pdf2md-noyume` (`push-main`): a graded course repo where Claude commits and pushes to `main`, with course-specific limits on tags, hooks and the `transcripts/` folder. Read the Git section of its `CLAUDE.md` before any git command there.
+- `~/agent-forge-scratch` (`push-main`): a private scratch repo for trying the review and the gate. It has no `CLAUDE.md`, so the Agent PR workflow applies there, except that Claude may commit on and push to `main`. The auto mode rules in `settings/claude.json` have no exception for it, so in auto mode Claude still refuses that.

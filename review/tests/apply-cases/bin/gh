@@ -24,8 +24,16 @@
 # was updated since is there as it was before, from old.<id>.json, and a new one is missing. When review.json
 # exists, a question for the "review verdict" checks answers from it instead, and from review.second.json,
 # when that exists, from the second time on. PR 7's commits come
-# from pr-commits.json (or []), and a GraphQL query that names HeadRefForcePushedEvent from
-# force-pushes.json (or no force-push). The tree of any commit comes from tree.json. Without that file
+# from pr-commits.json (or []), the second and later reads from pr-commits.second.json when that exists, and a GraphQL query that names HeadRefForcePushedEvent from
+# force-pushes.json (or no force-push), cut to the last $n of them, with hasPreviousPage when the
+# query asks for it. A GraphQL query for the check suites of commits (c0: object(oid: ...)) is answered
+# from checks/<sha>.json as GitHub would: one suite a commit, filtered by the app's id and the check's
+# name only when the query names them, the newest check only without checkType: ALL, and cut to the
+# query's page sizes. A commit in the file gone is null, one in cut-suites has a further page of
+# suites, and there is no app in the answer, as GitHub gives none for a private app. That query fails
+# with the message in $STUB_FAIL_CHECKS, and is answered from checks-answer.json when that exists. A comparison
+# compare/<base>...<sha> comes from compare/<sha> (one commit a line, the first 250 of them listed)
+# when the folder compare exists, and is a 404 without a file there. The tree of any commit comes from tree.json. Without that file
 # it is built from files.json: every file that is not removed, as a plain file (100644).
 set -euo pipefail
 # The real gh rewrites control characters in a JSON answer and refuses some other answers, and so does
@@ -36,11 +44,13 @@ if [[ -z ${STUB_ANSWERING:-} && $* != *tarball* ]]; then
 fi
 [[ ${1:-} == api ]] || { echo "stub gh: only api calls are stubbed" >&2; exit 99; }
 shift
-method=GET endpoint='' input='' query=''
+method=GET endpoint='' input='' query='' check='' app='' n=''
 while (( $# )); do
   case $1 in
     -X|--method) method=$2; shift ;;
-    -f|-F|--field|--raw-field) [[ $2 != query=* ]] || query=${2#query=}; shift ;;
+    -f|-F|--field|--raw-field)
+      case $2 in query=*) query=${2#query=} ;; check=*) check=${2#check=} ;; app=*) app=${2#app=} ;; n=*) n=${2#n=} ;; esac
+      shift ;;
     -H|--header|--jq|-q) shift ;;
     --input) input=$2; shift ;;
     -*) ;;
@@ -80,7 +90,12 @@ case "$method $endpoint" in
     if [[ -f $STUB_DIR/events.json ]]; then cat "$STUB_DIR/events.json"; else echo '[]'; fi ;;
   "GET repos/o/r/issues/7/comments") cat "$STUB_DIR/comments.json" ;;
   "GET repos/o/r/pulls/9") cat "$STUB_DIR/dpr.json" ;;
-  "GET repos/o/r/compare/"*) cat "$STUB_DIR/compare.${endpoint##*page=}.json" ;;
+  "GET repos/o/r/compare/"*"..."*)
+    if [[ $endpoint == *'?'* || ! -d $STUB_DIR/compare ]]; then cat "$STUB_DIR/compare.${endpoint##*page=}.json"
+    elif [[ -f $STUB_DIR/compare/${endpoint##*...} ]]; then
+      jq -n --rawfile l "$STUB_DIR/compare/${endpoint##*...}" \
+        '$l | split("\n") | map(select(. != "")) | {total_commits: length, commits: (.[0:250] | map({sha: .}))}'
+    else echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi ;;
   "GET repos/o/r/commits/"*"/pulls")
     sha=${endpoint#repos/o/r/commits/}; sha=${sha%/pulls}
     if [[ -f $STUB_DIR/pulls.$sha.json ]]; then cat "$STUB_DIR/pulls.$sha.json"; else echo '[]'; fi ;;
@@ -124,7 +139,9 @@ case "$method $endpoint" in
       [[ ! -f $f ]] || { id=${f##*/"$kept".}; jq --argjson id "${id%.json}" '{check_runs: [{id: $id, name, status, conclusion, output}]}' "$f"; }
     done ;;
   "GET repos/o/r/pulls/7/commits"*)
-    if [[ -f $STUB_DIR/pr-commits.json ]]; then cat "$STUB_DIR/pr-commits.json"; else echo '[]'; fi ;;
+    list=$STUB_DIR/pr-commits.json
+    if [[ -f $STUB_DIR/pr-commits.second.json && $(grep -c '^GET repos/o/r/pulls/7/commits' "$STUB_DIR/log") -ge 2 ]]; then list=$STUB_DIR/pr-commits.second.json; fi
+    if [[ -f $list ]]; then jq '.[0:250]' "$list"; else echo '[]'; fi ;;
   "GET repos/o/r/pulls/"*)
     n=${endpoint#repos/o/r/pulls/}
     [[ $n =~ ^[0-9]+$ ]] || { echo "stub gh: unexpected call: $method $endpoint" >&2; exit 98; }
@@ -133,8 +150,34 @@ case "$method $endpoint" in
   "GET repos/o/r/actions/workflows/review.yml/runs?branch="*)   # the review's runs for a branch: one, still going
     if [[ -f $STUB_DIR/review-runs.json ]]; then cat "$STUB_DIR/review-runs.json"; else echo '{"workflow_runs": [{"status": "in_progress"}]}'; fi ;;
   "GET graphql")
-    [[ $query == *HeadRefForcePushedEvent* ]] || { echo "stub gh: unexpected GraphQL query: $query" >&2; exit 98; }
-    if [[ -f $STUB_DIR/force-pushes.json ]]; then cat "$STUB_DIR/force-pushes.json"
-    else echo '{"data": {"repository": {"pullRequest": {"timelineItems": {"nodes": []}}}}}'; fi ;;
+    if [[ $query == *checkSuites* ]]; then
+      [[ -z ${STUB_FAIL_CHECKS:-} ]] || { echo "gh: $STUB_FAIL_CHECKS" >&2; exit 1; }
+      [[ ! -f $STUB_DIR/checks-answer.json ]] || { cat "$STUB_DIR/checks-answer.json"; exit 0; }
+      suites=$(sed -nE 's/.*checkSuites\(first: ([0-9]+).*/\1/p' <<<"$query")
+      size=$(sed -nE 's/.*checkRuns\(first: ([0-9]+).*/\1/p' <<<"$query")
+      [[ $query == *'appId: $app'* ]] || app=''
+      [[ $query == *'checkName: $check'* ]] || check=''
+      all=false; [[ $query != *'checkType: ALL'* ]] || all=true
+      for pair in $(grep -oE 'c[0-9]+: object\(oid: "[0-9a-f]+"\)' <<<"$query" | sed -E 's/^(c[0-9]+): object\(oid: "([0-9a-f]+)"\)$/\1=\2/'); do
+        key=${pair%=*} sha=${pair#*=}
+        if grep -qx "$sha" "$STUB_DIR/gone" 2>/dev/null; then echo "{\"$key\": null}"; continue; fi
+        list=$STUB_DIR/checks/$sha.json; [[ -f $list ]] || list=/dev/null
+        more=false; ! grep -qx "$sha" "$STUB_DIR/cut-suites" 2>/dev/null || more=true
+        jq -s --arg key "$key" --arg app "$app" --arg check "$check" --argjson all "$all" --argjson size "$size" --argjson more "$more" --argjson suites "$suites" '
+          [.[].check_runs[] | select(($app == "" or .app.id == ($app | tonumber)) and ($check == "" or .name == $check))]
+          | (if $all or length == 0 then . else [max_by(.id)] end) as $runs
+          | {($key): {checkSuites: {pageInfo: {hasNextPage: $more},
+              nodes: (if $runs == [] or $suites == 0 then [] else
+                [{checkRuns: {pageInfo: {hasNextPage: (($runs | length) > $size)},
+                              nodes: [$runs[:$size][] | {databaseId: .id, status: (.status | ascii_upcase), text: .output.text}]}}] end)}}}' "$list"
+      done | jq -s '{data: {repository: (add // {})}}'
+    else
+      [[ $query == *HeadRefForcePushedEvent* ]] || { echo "stub gh: unexpected GraphQL query: $query" >&2; exit 98; }
+      if [[ -f $STUB_DIR/force-pushes.json ]]; then pushes=$(cat "$STUB_DIR/force-pushes.json")
+      else pushes='{"data": {"repository": {"pullRequest": {"timelineItems": {"nodes": []}}}}}'; fi
+      paged=false; [[ $query != *hasPreviousPage* ]] || paged=true
+      jq --argjson n "${n:-0}" --argjson paged "$paged" '.data.repository.pullRequest.timelineItems |=
+        ((.nodes | length) as $all | .nodes |= .[-$n:] | if $paged then .pageInfo = {hasPreviousPage: ($all > $n)} else . end)' <<<"$pushes"
+    fi ;;
   *) echo "stub gh: unexpected call: $method $endpoint" >&2; exit 98 ;;
 esac

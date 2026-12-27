@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# A stand-in for curl in the tests of verify-post, which reads a PR's comments with it. It answers that
+# call only, from $STUB_DIR/comments.json, 100 to a page, to the token $STUB_TOKEN. The arguments go to
+# $STUB_DIR/argv and the call to $STUB_DIR/log. When $STUB_CURL is set, that is the status it answers.
+set -euo pipefail
+printf '%s\n' "$*" >>"$STUB_DIR/argv"
+# The real curl reads the user's .curlrc, which can change the call, unless -q comes first.
+[[ ${1:-} == -q ]] || { echo "stub curl: -q must come first" >&2; exit 97; }
+out='' url='' config=''
+while (( $# )); do
+  case $1 in
+    -q|-sS) ;;
+    --max-time|-H|-w) shift ;;
+    --config) [[ $2 == - ]] || { echo "stub curl: the config comes on stdin" >&2; exit 97; }; config=$(cat); shift ;;
+    -o) out=$2; shift ;;
+    https://api.github.com/repos/o/r/issues/*/comments\?per_page=100\&page=*) url=$1 ;;
+    *) echo "stub curl: unknown argument" >&2; exit 97 ;;
+  esac
+  shift
+done
+[[ -n $url && -n $out ]] || { echo "stub curl: only the comments of a PR are known" >&2; exit 97; }
+printf 'GET %s curl\n' "${url#https://api.github.com/}" >>"$STUB_DIR/log"
+if [[ -n ${STUB_CURL:-} ]]; then echo '{"message": "Server Error"}' >"$out"; printf '%s' "$STUB_CURL"; exit 0; fi
+if [[ $config != "header = \"Authorization: Bearer $STUB_TOKEN\"" ]]; then echo '{"message": "Bad credentials"}' >"$out"; printf 401; exit 0; fi
+page=${url##*page=}
+if [[ -f $STUB_DIR/comments.json ]]; then jq -c --argjson page "$page" '.[($page - 1) * 100 : $page * 100]' "$STUB_DIR/comments.json" >"$out"; else echo '[]' >"$out"; fi
+printf 200

@@ -2727,6 +2727,306 @@ xcheck "last refuses a text that is not JSON: nothing printed" test ! -s "$c/out
 c=$(xcase); pr_commits "$c" "$H"
 STUB_FAIL='GET graphql' xrun "$c" last o/r 7 "$vname" "$bot" "$H"
 xrc "last: a failed call is an error, not 'none'" "$c" 2
+# last --all and --app-id. The app's checks carry its id as well as its slug.
+appid=424242
+# id_run <id> <text> [<app id>] [<status>]: a check of that name by the app of that id, under the app's slug
+id_run() { a_run "$1" "${4:-completed}" "$bot" "$2" | jq -c --argjson a "${3:-$appid}" '.app.id = $a'; }
+# nsha <n>: the n-th commit sha of a made-up history
+nsha() { printf '%040x' "$1"; }
+# all_case <number of commits, default 1>: a case for --all, with PR 7's base and commit count, the
+# one commit $H in its list and that head's comparison
+all_case() { local c; c=$(xcase); mkdir "$c/compare"; pr_info "$c" "${1:-1}"; pr_commits "$c" "$H"; compared "$c" "$H" "$H"; printf '%s' "$c"; }
+pr_info() { jq -n --arg b "$(sha 9)" --argjson n "$2" '{number: 7, base: {sha: $b}, commits: $n}' >"$1/pr.json"; }   # pr_info <case> <commit count>
+compared() { local c=$1 sha=$2; shift 2; printf '%s\n' "$@" >"$c/compare/$sha"; }   # compared <case> <replaced sha> <its commits>
+xall() { local c=$1; shift; xrun "$c" last --all --app-id "$appid" o/r 7 "$vname" "$@"; }
+calls() { wc -l <"$1/log" | tr -d ' '; }
+batches() { grep -c '^GET graphql' "$1/log"; }   # the force-push question and the batches of commits
+none_printed() { test ! -s "$1/out"; }
+
+# --app-id takes the app by its id, not by its slug.
+c=$(xcase); { id_run 10 "$(state 7 ours)"; id_run 30 "$(state 7 impostor)" 99; } | on_commit "$c" "$H"
+xrun "$c" last --app-id "$appid" o/r 7 "$vname" "$H"
+xrc "last --app-id finds the app's check" "$c" 0
+xcheck "last --app-id takes the app's id, not another app under its slug" found_on "$c" "$H" ours
+xrun "$c" last o/r 7 "$vname" "$H" --app-id "$appid"
+xcheck "last: the flags may stand anywhere" found_on "$c" "$H" ours
+c=$(xcase); pr_commits "$c" "$C3" "$H"; force_pushes "$c" "$F1"; id_run 20 "$(state 7 pushed)" | on_commit "$c" "$F1"
+xrun "$c" last o/r 7 "$vname" "$bot" "$H" "$B"
+cp "$c/log" "$c/log.slug"; cp "$c/out" "$c/out.slug"; : >"$c/log"
+xrun "$c" last --app-id "$appid" o/r 7 "$vname" "$H" "$B"
+xcheck "last --app-id makes the calls last makes by slug" cmp "$c/log" "$c/log.slug"
+xcheck "last --app-id prints what last prints by slug" cmp "$c/out" "$c/out.slug"
+for bad in "--app-id x" "--app-id 4.5" "--app-id -3" "--every"; do
+  c=$(xcase); xrun "$c" last $bad o/r 7 "$vname" "$H"
+  xrc "last $bad is a usage error" "$c" 2
+  xcheck_not "last $bad makes no call" test -s "$c/log"
+  xcheck "last $bad says why" grep -qE -- '--app-id|--every' "$c/err"
+done
+c=$(xcase); xrun "$c" last o/r 7 "$vname" "$H" --app-id
+xrc "last: --app-id with no value is a usage error" "$c" 2
+xcheck_not "last: --app-id with no value makes no call" test -s "$c/log"
+
+# --all: after a force-push.
+c=$(all_case); pr_commits "$c" "$H"; force_pushes "$c" "$F1"; compared "$c" "$F1" "$F1"
+id_run 20 "$(state 7 pushed)" | on_commit "$c" "$F1"
+xall "$c" "$H"
+xrc "last --all follows a force-push" "$c" 0
+xcheck "last --all follows a force-push: the commit and the state" found_on "$c" "$F1" pushed
+xcheck "last --all compares the replaced commit with the PR's base" grep -qxF "GET repos/o/r/compare/$(sha 9)...$F1" "$c/log"
+xcheck "last --all asks GitHub for no commit's check list" test "$(listed "$c")" -eq 0
+# --all takes the app by its id only.
+c=$(all_case); xrun "$c" last --all o/r 7 "$vname" "$bot" "$H"
+xrc "last --all without --app-id is a usage error" "$c" 2
+xcheck_not "last --all without --app-id makes no call" test -s "$c/log"
+xcheck "last --all without --app-id says why" grep -qF -- '--all needs --app-id' "$c/err"
+
+# 40 commits after the report.
+c=$(all_case 41); pr_commits "$c" $(for i in $(seq 41); do nsha "$i"; echo; done)
+compared "$c" "$(nsha 41)" $(for i in $(seq 41); do nsha "$i"; echo; done)
+id_run 20 "$(state 7 early)" | on_commit "$c" "$(nsha 1)"
+xall "$c" "$(nsha 41)"
+xrc "last --all finds a report 40 commits back" "$c" 0
+xcheck "last --all finds a report 40 commits back: the commit" found_on "$c" "$(nsha 1)" early
+xcheck "last --all asks for 41 commits in one call" test "$(batches "$c")" -eq 2
+xrun "$c" last o/r 7 "$vname" "$bot" "$(nsha 41)"
+xrc "without --all the same report is out of reach" "$c" 3
+
+# Both of two commits replaced by one force-push, with the report on the first of them.
+c=$(all_case); pr_commits "$c" "$H"; force_pushes "$c" "$C3"; compared "$c" "$C3" "$C2" "$C3"
+id_run 20 "$(state 7 first)" | on_commit "$c" "$C2"
+xall "$c" "$H"
+xrc "last --all finds a report before the replaced head" "$c" 0
+xcheck "last --all finds a report before the replaced head: the commit" found_on "$c" "$C2" first
+
+# The head and before are compared too: a force-push may be missing from the list GitHub sends.
+c=$(all_case); pr_commits "$c" "$H"; compared "$c" "$C3" "$C2" "$C3"; id_run 20 "$(state 7 first)" | on_commit "$c" "$C2"
+xall "$c" "$H" "$C3"
+xrc "last --all finds a report before before, with its force-push not listed yet" "$c" 0
+xcheck "last --all finds a report before before: the commit" found_on "$c" "$C2" first
+# The same for the head, when a push replaced it after the caller read it.
+c=$(all_case); pr_commits "$c" "$H"; compared "$c" "$C3" "$C2" "$C3"; id_run 20 "$(state 7 first)" | on_commit "$c" "$C2"
+xall "$c" "$C3"
+xrc "last --all finds a report before the head it was given" "$c" 0
+xcheck "last --all finds a report before the head it was given: the commit" found_on "$c" "$C2" first
+# A push between the two lists is in the second one, so the commits are listed first.
+xcheck "last --all lists the PR's commits before its force-pushes" test "$(grep -e '/pulls/7/commits' -e '^GET graphql' "$c/log" | head -n 1)" = 'GET repos/o/r/pulls/7/commits?per_page=100'
+
+# The newest report wins wherever it is, and only this PR's.
+c=$(all_case 2); pr_commits "$c" "$C2" "$H"; force_pushes "$c" "$F1"; compared "$c" "$F1" "$F1"
+id_run 10 "$(state 7 old)" | on_commit "$c" "$H"; id_run 30 "$(state 7 newest)" | on_commit "$c" "$F1"
+{ id_run 40 "$(state 9 theirs)"; id_run 50 "$(state 7 impostor)" 99; a_run 60 completed "$bot" "$(state 7 other-name)" 'review verdict' | jq -c --argjson a "$appid" '.app.id = $a'; id_run 70 "$(state 7 running)" "$appid" in_progress; } | on_commit "$c" "$C2"
+xall "$c" "$H"
+xrc "last --all takes the newest report of this PR" "$c" 0
+xcheck "last --all takes the newest report of this PR: not another PR's, app's, name's or one in progress" found_on "$c" "$F1" newest
+c=$(all_case); id_run 40 "$(state 9 theirs)" | on_commit "$c" "$H"
+xall "$c" "$H"
+xrc "last --all: another PR's report never counts" "$c" 3
+c=$(all_case); { id_run 10 "$(state 7 first)"; id_run 11 "$(state 7 second)"; } | on_commit "$c" "$H"
+xall "$c" "$H"
+xcheck "last --all reads every check of a commit, not only the latest" found_on "$c" "$H" second
+c=$(all_case); compared "$c" "$B" "$B"; xall "$c" "$H" "$B"
+xrc "last --all with none exits 3" "$c" 3
+xcheck "last --all with none prints nothing" none_printed "$c"
+c=$(all_case); compared "$c" "$B" "$B"; id_run 30 "$(state 7 before)" | on_commit "$c" "$B"
+xall "$c" "$H" "$B"
+xcheck "last --all reads before" found_on "$c" "$B" before
+c=$(all_case); xall "$c" "$H" 0000000000000000000000000000000000000000
+xrc "last --all ignores a zero before" "$c" 3
+xcheck_not "last --all ignores a zero before: not asked for" grep -q 0000000000000000000000000000000000000000 "$c/log"
+
+# A text that is not a JSON object.
+c=$(all_case); { id_run 31 'not json'; id_run 30 "$(state 7 ours)"; } | on_commit "$c" "$H"
+xall "$c" "$H"
+xrc "last --all: a newer text that is not JSON is an error" "$c" 2
+xcheck "last --all: a newer text that is not JSON names the commit" grep -qF "$H" "$c/err"
+xcheck "last --all: a newer text that is not JSON prints nothing" none_printed "$c"
+c=$(all_case); { id_run 20 '[1]'; id_run 30 "$(state 7 ours)"; } | on_commit "$c" "$H"
+xall "$c" "$H"
+xrc "last --all: an older text that is not JSON is passed over" "$c" 0
+
+# Over all commits: an unreadable text on an old commit hides nothing when a newer report is elsewhere.
+c=$(all_case 2); pr_commits "$c" "$C2" "$H"; id_run 10 'not json' | on_commit "$c" "$C2"; id_run 30 "$(state 7 ours)" | on_commit "$c" "$H"
+xall "$c" "$H"
+xrc "last --all passes over an unreadable text older than the newest report" "$c" 0
+xcheck "last --all passes over an unreadable text older than the newest report: the report" found_on "$c" "$H" ours
+c=$(all_case 2); pr_commits "$c" "$C2" "$H"; id_run 40 'not json' | on_commit "$c" "$C2"; id_run 30 "$(state 7 ours)" | on_commit "$c" "$H"
+xall "$c" "$H"
+xrc "last --all: an unreadable text newer than the newest report is an error" "$c" 2
+xcheck "last --all: an unreadable text newer than the newest report names its commit" grep -qF "the state on $C2" "$c/err"
+c=$(all_case 2); pr_commits "$c" "$C2" "$H"; id_run 10 'not json' | on_commit "$c" "$C2"; id_run 30 "$(state 9 theirs)" | on_commit "$c" "$H"
+xall "$c" "$H"
+xrc "last --all: an unreadable text with no report of this PR is an error" "$c" 2
+
+# A PR of 15 commits rebased 30 times: 465 commits in all, and the report on one of the first 15.
+rebased() {   # rebased <case>
+  local c=$1 g i pushed=()
+  for (( g = 0; g < 30; g++ )); do
+    for (( i = 1; i <= 15; i++ )); do nsha $((g * 100 + i)); echo; done >"$c/compare/$(nsha $((g * 100 + 15)))"
+    pushed+=("$(nsha $((g * 100 + 15)))")
+  done
+  force_pushes "$c" "${pushed[@]}"
+  pr_commits "$c" $(for (( i = 1; i <= 15; i++ )); do nsha $((3000 + i)); echo; done)
+  compared "$c" "$(nsha 3015)" $(for (( i = 1; i <= 15; i++ )); do nsha $((3000 + i)); echo; done)
+}
+c=$(all_case 15); rebased "$c"; id_run 20 "$(state 7 first)" | on_commit "$c" "$(nsha 3)"
+xall "$c" "$(nsha 3015)" "$(nsha 2915)"
+xrc "last --all on a PR rebased 30 times" "$c" 0
+xcheck "last --all on a PR rebased 30 times: the report" found_on "$c" "$(nsha 3)" first
+xcheck "last --all on a PR rebased 30 times: at most 45 calls" test "$(calls "$c")" -le 45
+xcheck "last --all on a PR rebased 30 times: 465 commits, 50 to a call" test "$(batches "$c")" -eq 11
+
+# GitHub's limits. More than it lists is an error, never "none".
+c=$(all_case 250); pr_commits "$c" $(for i in $(seq 250); do nsha "$i"; echo; done)
+compared "$c" "$(nsha 250)" $(for i in $(seq 250); do nsha "$i"; echo; done)
+xall "$c" "$(nsha 250)"
+xrc "last --all reads a PR of 250 commits" "$c" 3
+c=$(all_case 251); pr_commits "$c" $(for i in $(seq 251); do nsha "$i"; echo; done)
+xall "$c" "$(nsha 251)"
+xrc "last --all refuses a PR of 251 commits" "$c" 2
+xcheck "last --all refuses a PR of 251 commits: the reason" grep -qF '251 commits' "$c/err"
+c=$(all_case); compared "$c" "$F1" $(for i in $(seq 251); do nsha "$i"; echo; done); force_pushes "$c" "$F1"
+xall "$c" "$H"
+xrc "last --all refuses a comparison with more commits than it lists" "$c" 2
+xcheck "last --all refuses a cut comparison: the reason" grep -qF 'more commits than GitHub lists' "$c/err"
+c=$(all_case); force_pushes "$c" $(for i in $(seq 100); do echo "$F1"; done); compared "$c" "$F1" "$F1"
+xall "$c" "$H"
+xrc "last --all reads 100 force-pushes" "$c" 3
+xcheck "last --all compares a commit replaced twice once" test "$(grep -c '/compare/' "$c/log")" -eq 1
+c=$(all_case); force_pushes "$c" $(for i in $(seq 101); do echo "$F1"; done); compared "$c" "$F1" "$F1"
+xall "$c" "$H"
+xrc "last --all refuses more than 100 force-pushes" "$c" 2
+xcheck "last --all refuses more than 100 force-pushes: the reason" grep -qF 'more than 100 force-pushes' "$c/err"
+# A force-push GitHub sends without its commit is one it no longer has. Without the key it is no force-push.
+pushes_are() { jq -n --argjson n "$2" '{data: {repository: {pullRequest: {timelineItems: {nodes: [$n]}}}}}' >"$1/force-pushes.json"; }   # pushes_are <case> <node>
+c=$(all_case); pushes_are "$c" '{"beforeCommit": null}'; id_run 10 "$(state 7 ours)" | on_commit "$c" "$H"
+xall "$c" "$H"
+xrc "last --all passes over a force-push whose commit GitHub no longer has" "$c" 0
+for node in '{}' null '{"beforeCommit": {}}' '{"beforeCommit": {"oid": null}}'; do
+  c=$(all_case); pushes_are "$c" "$node"; id_run 10 "$(state 7 ours)" | on_commit "$c" "$H"
+  xall "$c" "$H"
+  xrc "last --all: a force-push sent as $node is an error" "$c" 2
+  xcheck "last --all: a force-push sent as $node: nothing printed" none_printed "$c"
+done
+# The number of commits the PR says it has and the list must agree.
+c=$(all_case 5); id_run 10 "$(state 7 ours)" | on_commit "$c" "$H"
+xall "$c" "$H"
+xrc "last --all: a list shorter than the PR's commit count is an error" "$c" 2
+xcheck "last --all: a short list: the reason" grep -qF 'says it has 5 commits and GitHub lists 1' "$c/err"
+xcheck "last --all: a short list: nothing printed" none_printed "$c"
+xcheck "last --all: a short list is read five times first" test "$(grep -c '^GET repos/o/r/pulls/7$' "$c/log")" -eq 5
+c=$(all_case 0); pr_commits "$c" "$H"
+xall "$c" "$H"
+xrc "last --all: a list longer than the PR's commit count is an error" "$c" 2
+# A push between the two calls makes them differ once. Both are read again.
+c=$(all_case 2); pr_info "$c" 1; mv "$c/pr.json" "$c/pr.second.json"; pr_info "$c" 2; id_run 10 "$(state 7 ours)" | on_commit "$c" "$H"
+xall "$c" "$H"
+xrc "last --all reads the PR and its commits again when they differ" "$c" 0
+xcheck "last --all reads both once more" test "$(grep -c -e '/pulls/7$' -e '/pulls/7/commits' "$c/log")" -eq 4
+c=$(all_case); CHECKS_READ_PAUSE=x xall "$c" "$H"
+xrc "last --all: a pause that is no whole number is refused" "$c" 2
+xcheck_not "last --all: a pause that is no whole number makes no call" test -s "$c/log"
+# A short sha is refused before any call: GraphQL takes only full ones.
+for args in "abc123" "$H abc123" "$H not-a-sha" "$H 0000"; do
+  c=$(all_case); xall "$c" $args
+  xrc "last --all $args is refused" "$c" 2
+  xcheck_not "last --all $args makes no call" test -s "$c/log"
+  xcheck "last --all $args says why" grep -qF 'full commit sha' "$c/err"
+done
+c=$(all_case); xall "$c" "$H" ''
+xrc "last --all takes an empty before" "$c" 3
+# The first list is still the one from before a push, and the second is the new one. GitHub lists no
+# force-push yet, so only the first list names the commit with the report.
+c=$(all_case); pr_commits "$c" "$H"; mv "$c/pr-commits.json" "$c/pr-commits.second.json"; pr_commits "$c" "$C2" "$C3"
+id_run 10 "$(state 7 ours)" | on_commit "$c" "$C2"
+xall "$c" "$H"
+xrc "last --all reads the commits of every list it was sent" "$c" 0
+xcheck "last --all reads the commits of every list it was sent: the report" found_on "$c" "$C2" ours
+# The list has the commits before the head, so a head in it is not compared. Its comparison could be
+# too long to read, when the PR's base is far behind the branch.
+c=$(all_case); compared "$c" "$H" $(for i in $(seq 251); do nsha "$i"; echo; done)
+xall "$c" "$H"
+xrc "last --all does not compare a head that the PR lists" "$c" 3
+xcheck_not "last --all does not compare a head that the PR lists: no call" grep -q '/compare/' "$c/log"
+# many <case> <force-pushes of 200 commits each>
+many() {
+  local c=$1 g pushed=()
+  for (( g = 1; g <= $2; g++ )); do
+    awk -v g="$g" 'BEGIN { for (i = 1; i <= 200; i++) printf "%040d\n", g * 1000 + i }' >"$c/compare/$(printf %040d $((g * 1000 + 200)))"
+    pushed+=("$(printf %040d $((g * 1000 + 200)))")
+  done
+  force_pushes "$c" "${pushed[@]}"
+}
+c=$(all_case); many "$c" 9
+xall "$c" "$H"
+xrc "last --all reads 1,801 commits" "$c" 3
+c=$(all_case); many "$c" 10
+xall "$c" "$H"
+xrc "last --all refuses 2,001 commits" "$c" 2
+xcheck "last --all refuses 2,001 commits: the reason" grep -qF '2001 commits' "$c/err"
+
+# A commit with more checks than a page.
+c=$(all_case); for i in $(seq 101); do id_run "$i" "$(state 7 "n$i")"; done | on_commit "$c" "$H"
+xall "$c" "$H"
+xrc "last --all refuses a cut list of check runs" "$c" 2
+xcheck "last --all refuses a cut list of check runs: nothing printed" none_printed "$c"
+xcheck "last --all refuses a cut list of check runs: the reason" grep -qF "more checks on $H" "$c/err"
+c=$(all_case); for i in $(seq 100); do id_run "$i" "$(state 7 "n$i")"; done | on_commit "$c" "$H"
+xall "$c" "$H"
+xcheck "last --all reads 100 check runs of a commit" found_on "$c" "$H" n100
+c=$(all_case); id_run 10 "$(state 7 ours)" | on_commit "$c" "$H"; echo "$H" >"$c/cut-suites"
+xall "$c" "$H"
+xrc "last --all refuses a cut list of check suites" "$c" 2
+
+# A commit GitHub no longer has: no answer to the comparison, and null for its checks.
+c=$(all_case); pr_commits "$c" "$H"; force_pushes "$c" "$F1"; echo "$F1" >"$c/gone"; id_run 10 "$(state 7 ours)" | on_commit "$c" "$H"
+xall "$c" "$H"
+xrc "last --all passes over a commit GitHub no longer has" "$c" 0
+xcheck "last --all passes over a commit GitHub no longer has: the report elsewhere" found_on "$c" "$H" ours
+c=$(all_case); force_pushes "$c" "$F1"
+xall "$c" "$H"
+xrc "last --all: no comparison for a commit GitHub has is an error" "$c" 2
+xcheck "last --all: no comparison for a commit GitHub has: the reason" grep -qF "can't compare $F1" "$c/err"
+c=$(all_case); force_pushes "$c" "$F1"; echo "$F1" >"$c/gone"
+STUB_FAIL="GET repos/o/r/compare/$(sha 9)...$F1" xall "$c" "$H"
+xrc "last --all: any other failure of a comparison is an error, also for a gone commit" "$c" 2
+# Only a commit that GitHub could not compare may be null, and never the head.
+c=$(all_case); echo "$H" >"$c/gone"; rm "$c/compare/$H"; id_run 10 "$(state 7 ours)" | on_commit "$c" "$H"
+xall "$c" "$H"
+xrc "last --all: a head GitHub has no commit for is an error" "$c" 2
+xcheck "last --all: a head GitHub has no commit for: the reason" grep -qF "no commit $H" "$c/err"
+c=$(all_case); echo "$H" >"$c/gone"
+xall "$c" "$H"
+xrc "last --all: a null head is an error, also with a comparison" "$c" 2
+c=$(all_case); m=$(sha 7); echo "$m" >"$c/gone"; id_run 10 "$(state 7 ours)" | on_commit "$c" "$H"
+xall "$c" "$m"
+xrc "last --all: a mistyped head is an error, not 'none'" "$c" 2
+c=$(all_case 2); pr_commits "$c" "$C2" "$H"; echo "$C2" >"$c/gone"; id_run 10 "$(state 7 ours)" | on_commit "$c" "$C2"
+xall "$c" "$H"
+xrc "last --all: a null commit that the PR lists is an error" "$c" 2
+xcheck "last --all: a null commit that the PR lists: nothing printed" none_printed "$c"
+c=$(all_case); force_pushes "$c" "$F1"; compared "$c" "$F1" "$C2" "$F1"; echo "$C2" >"$c/gone"; id_run 10 "$(state 7 ours)" | on_commit "$c" "$C2"
+xall "$c" "$H"
+xrc "last --all: a null commit that a comparison has just listed is an error" "$c" 2
+c=$(all_case); echo "$B" >"$c/gone"; id_run 10 "$(state 7 ours)" | on_commit "$c" "$H"
+xall "$c" "$H" "$B"
+xrc "last --all passes over a before that GitHub no longer has" "$c" 0
+for call in 'GET repos/o/r/pulls/7' 'GET graphql' 'GET repos/o/r/pulls/7/commits?per_page=100'; do
+  c=$(all_case); id_run 10 "$(state 7 ours)" | on_commit "$c" "$H"
+  STUB_FAIL=$call xall "$c" "$H"
+  xrc "last --all: a failed $call is an error, not 'none'" "$c" 2
+  xcheck "last --all: a failed $call prints nothing" none_printed "$c"
+done
+c=$(all_case); id_run 10 "$(state 7 ours)" | on_commit "$c" "$H"
+STUB_FAIL_CHECKS='Something went wrong' xall "$c" "$H"
+xrc "last --all: a failed question for the checks is an error, not 'none'" "$c" 2
+xcheck "last --all: a failed question for the checks: the reason" grep -qF 'Something went wrong' "$c/err"
+xcheck "last --all: a failed question for the checks prints nothing" none_printed "$c"
+# An answer in another shape is an error too.
+for odd in '{"data": {"repository": null}}' '{"data": {"repository": {}}}' '{"data": {"repository": {"c0": {}}}}'; do
+  c=$(all_case); echo "$odd" >"$c/checks-answer.json"
+  xall "$c" "$H"
+  xrc "last --all: the checks answered as $odd" "$c" 2
+done
 echo "$((xn - xfail)) of $xn checks checks pass"
 finished=1
 (( fail == 0 && wfail == 0 && cfail == 0 && kfail == 0 && dfail == 0 && sfail == 0 && afail == 0 && xfail == 0 ))
