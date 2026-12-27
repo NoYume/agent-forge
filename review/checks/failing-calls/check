@@ -261,8 +261,9 @@ def saved(folder, runners):
 
 
 def text(row):
-    """The call as the check prints it, in one line with single spaces, so that it also fits into a line of a list."""
-    return ' '.join([row['tool'], *row['call'].split()])
+    """The call as the check prints it, in one line with single spaces, so that it also fits into a line of a list. It
+    shows no hash, because that of a commit made in a test is another one in each run."""
+    return re.sub(r'\b[0-9a-f]{12,64}\b', '<hash>', ' '.join([row['tool'], *row['call'].split()]))
 
 
 def place(row):

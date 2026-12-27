@@ -1,7 +1,7 @@
 # The places that the check lists and doesn't call red, such as one where the script says that a call failed and goes on.
 # check --update writes this file. The check names a place in its first lines when it isn't here.
 # script: the script that was started. The call can also stand in a file that it loads or in another script that it starts.
-# text: the call as the check prints it.
+# text: the call as the check prints it, with <hash> for a hash.
 # places: how many places of the script are listed with this text. A place is a line together with the lines that led there.
 # script	text	places
 agent-repo-setup	gh api repos/NoYume/stub/actions/permissions --jq .enabled	1
@@ -96,8 +96,8 @@ review-read	jq -c --arg slug penguin-review-bot --arg app --arg sha abc123 --arg
 review-read	jq -e (.base.ref | type == "string" and length > 0) and (.base.repo.default_branch | type == "string" and length > 0) and (.head.sha | type == "string" and length > 0) and (.changed_files | type == "number") and (.body == null or (.body | type) == "string") and (.labels | type == "array" a	1
 review-read	jq -e --arg h abc123 --argjson n 7 if all(.[]; (.number | type) == "number" and (.head.sha | type) == "string") then [.[] | select(.head.sha == $h and .number != $n) | .number] else error("bad entry") end …/open.json	1
 review-read	jq -e -L review/templates/agent-repo/.github/agent-gate -f review/templates/agent-repo/.github/agent-gate/gate.jq	1
-review-read	jq -e -n --rawfile r …/report.txt --arg s 05094d6f9851 any($r | split("\n")[]; contains("REVIEW.md") and contains($s))	1
-review-read	jq -e -s --arg c git show 05094d6f98519b7dee12239c48a539ffb3cec30f:REVIEW.md [.[] | objects] | (map(.type == "system" and .subtype == "init") | rindex(true)) as $i | if $i == null then [] else .[$i:] end | [.[] | select(.type == "assistant") | .message.content | arrays | .[]	1
+review-read	jq -e -n --rawfile r …/report.txt --arg s <hash> any($r | split("\n")[]; contains("REVIEW.md") and contains($s))	1
+review-read	jq -e -s --arg c git show <hash>:REVIEW.md [.[] | objects] | (map(.type == "system" and .subtype == "init") | rindex(true)) as $i | if $i == null then [] else .[$i:] end | [.[] | select(.type == "assistant") | .message.content | arrays | .[]	1
 review-read	jq -e -s [.[] | objects | select(.type == "result")] | length == 1 and .[0].is_error != true and (.[0].result | type == "string" and test("\\S")) …/review.try	1
 review-read	jq -e -s [.[] | objects | select(.type == "result")] | length == 1 and .[0].is_error != true and (.[0].structured_output | type) == "object" …/shape.try	1
 review-read	jq -e -s length == 1	1
@@ -105,7 +105,7 @@ review-read	jq -e .reasons | type == "array" and all(.[]; (.code | type) == "str
 review-read	jq -e .rules_followed == true …/list.json	1
 review-read	jq -e .state | type == "string" …/pr.json	1
 review-read	jq -e all(.[]; (.id | type) == "number" and (.event | type) == "string" and (if .event == "labeled" or .event == "unlabeled" then (.label.name | type) == "string" and (.actor == null or (.actor.login | type) == "string") else true end)) …/events.json	1
-review-read	jq -n --rawfile r …/report.txt --arg s 05094d6f9851 # What may stand between the file and the commit or the verb: no "no", and no change of subject. def gap: "(?: \\([^()]*\\))?(?:(?!\\b(?:not|never|cannot|because|since|as (?!of )|so|instead|rather|one|but|working|PR)\\b|n[\u0027\u2019]t)	1
+review-read	jq -n --rawfile r …/report.txt --arg s <hash> # What may stand between the file and the commit or the verb: no "no", and no change of subject. def gap: "(?: \\([^()]*\\))?(?:(?!\\b(?:not|never|cannot|because|since|as (?!of )|so|instead|rather|one|but|working|PR)\\b|n[\u0027\u2019]t)	1
 review-read	jq -n -e --slurpfile pr …/pr.json --slurpfile files …/files.json --slurpfile rp …/risk-paths.json --slurpfile so …/signoff.json --slurpfile cl …/classifier.json --slurpfile sh …/same-head.json --slurpfile modes …/modes.json --argjson modes_ok true --arg automerge on --argjson fresh false --argjson lf {	1
 review-read	jq -r .base.ref …/pr.json	1
 review-read	jq -r .head.sha // empty …/pr-again.json	1
@@ -232,11 +232,11 @@ verify-read	jq -R -n [env.GH_TOKEN, env.REVIEW_THREAD_TOKEN, env.REVIEW_TOKEN_CH
 verify-read	jq -c --argjson i 10 .[$i].p …/strings.json	1
 verify-read	jq -c -n --arg status ok --slurpfile facts …/facts.json --slurpfile claims …/claims.joined def cut($to): if . == null then null else .[:$to] end; $facts[0] | {v: 1, repo, pr, old, new, status: $status, claims: ($claims[0] // [] | map(.why_not |= cut(300) | .untried |= cut(200) | .tr	1
 verify-read	jq -c . as $l | [(select(type == "string") | []), ($l | paths(type == "string"))] | map({p: ., s: (. as $p | $l | getpath($p))}) …/answer.try	1
-verify-read	jq -e --arg sha 455b649e64eac1138424ab59f9464f383bc93acf4127cea021dde64d11a183aa .plan_sha == $sha …/record	1
+verify-read	jq -e --arg sha <hash> .plan_sha == $sha …/record	1
 verify-read	jq -e -s [.[] | objects | select(.type == "result")] | select(length == 1) | .[0] | select(.is_error != true) | .structured_output | objects …/claims.try	1
 verify-read	jq -e -s [.[] | objects | select(.type == "result")] | select(length == 1) | .[0] | select(.is_error != true) | .structured_output | objects …/probes.try	1
 verify-read	jq -e -s length == 1 …/answer.try	1
-verify-read	jq -n --arg sum 3f2211e2a7464caf2dba9a440dbea7633b8a337ec8c51e6cdb6519ce24ffacef {v: 1, plan_sha: $sum, image: "", runs: []}	1
+verify-read	jq -n --arg sum <hash> {v: 1, plan_sha: $sum, image: "", runs: []}	1
 verify-read	jq -n -c -e -L .github/agent-gate --arg what plan shape --argjson earlier null --argjson about null --slurpfile plan …/plan --slurpfile record …/record --slurpfile judge …/judge --slurpfile counts …/counts --slurpfile results …/results -f .github/verifier/verify.jq	1
 verify-read	jq -n -c -e -L .github/agent-gate --arg what record shape --argjson earlier null --argjson about null --slurpfile plan …/plan --slurpfile record …/record --slurpfile judge …/judge --slurpfile counts …/counts --slurpfile results …/results -f .github/verifier/verify.jq	1
 verify-read	jq -n -c -e -L .github/agent-gate --arg what results --argjson earlier null --argjson about null --slurpfile plan …/plan --slurpfile record …/record --slurpfile judge …/judge --slurpfile counts …/counts --slurpfile results …/results -f .github/verifier/verify.jq	1
@@ -245,17 +245,16 @@ verify-read	jq -r def text: type == "string" and test("\\S") and length <= 300; 
 verify-read	jq -r if (keys == ["probes"] and (.probes | type) == "array" and (.probes | length) <= 8 and all(.probes[]; type == "object" and keys == ["claim", "script", "tried", "untried", "why_not"] and (.claim | type == "number" and . >= 1 and . == floor) and all(.script, .why_not, .unt	1
 verify-read	jq .[].id …/claims.joined	1
 verify-read	jq length …/strings.json	1
-verify-tally	gh api --paginate repos/NoYume/x/commits/aaaaa21000000000000000000000000000000000/check-runs?check_name=verifier%20report&filter=all&per_page=100	1
-verify-tally	gh api --paginate repos/NoYume/x/commits/aaaaaa1000000000000000000000000000000000/check-runs?check_name=verifier%20report&filter=all&per_page=100	1
+verify-tally	gh api --paginate repos/NoYume/x/commits/<hash>/check-runs?check_name=verifier%20report&filter=all&per_page=100	2
 verify-tally	gh api --paginate repos/NoYume/x/issues/10/comments?per_page=100	1
 verify-tally	gh api --paginate repos/NoYume/x/issues/21/comments?per_page=100	1
 verify-tally	gh api --paginate repos/NoYume/x/issues/comments/100/reactions?per_page=100	1
 verify-tally	gh api --paginate repos/NoYume/x/pulls/10/commits?per_page=100	1
 verify-tally	gh api graphql -f query=query { nodes(ids: ["IC_100","IC_101"]) { ... on IssueComment { author { login } userContentEdits(first: 100) { totalCount nodes { editor { login } } } } } }	1
-verify-tally	gh api graphql -f query=query($owner: String!, $name: String!, $check: String!, $app: Int!) { repository(owner: $owner, name: $name) { c0: object(oid: "aaaaaa2000000000000000000000000000000000") { ...held } c1: object(oid: "aaaaaa1000000000000000000000000000000000") { ...held } } } fragment held on Com	1
+verify-tally	gh api graphql -f query=query($owner: String!, $name: String!, $check: String!, $app: Int!) { repository(owner: $owner, name: $name) { c0: object(oid: "<hash>") { ...held } c1: object(oid: "<hash>") { ...held } } } fragment held on Com	1
 verify-tally	gh api graphql -f query=query($owner: String!, $name: String!, $pr: Int!, $n: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $pr) { timelineItems(last: $n, itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT]) { pageInfo { hasPreviousPage } nodes { ... on HeadRefForcePushedEvent { bef	1
 verify-tally	gh api repos/NoYume/x/pulls/10	1
-verify-tally	jq -c --arg commit aaaaa21000000000000000000000000000000000 if . == null then error("gone") else {$commit, check: ., marks: []} end …/check.json	1
+verify-tally	jq -c --arg commit <hash> if . == null then error("gone") else {$commit, check: ., marks: []} end …/check.json	1
 verify-tally	jq -c --argjson app 6294574 [.[] | select(.performed_via_github_app.id == $app) | . as $c | (.body // "" | split("\n")[0] // "" | rtrimstr("\r") | capture("^<!-- agent-verify (?<commit>[0-9a-f]{40}) (?<plan>[0-9a-f]{64}) -->$")) as $m | $m + {id: $c.id, node: $c.node_id, day: $c.	2
 verify-tally	jq -c --argjson app 6294574 [.[] | select(.performed_via_github_app.id == $app) | .node_id] | if all(.[]; type == "string") then . else error("shape") end …/comments.json	1
 verify-tally	jq -c --argjson i 0 .[$i:$i + 100]	1
@@ -276,8 +275,8 @@ verify-tally	jq -r select(.cut) | .sha …/read.jsonl	1
 verify-tally	jq -r select(.gone) | .sha …/read.jsonl	1
 verify-tally	jq -rn --arg c verifier report $c | @uri	2
 verify-tally	jq -rs --slurpfile state …/state.json . as $read | $state[0] | select(. != null and .status == "done") | select(. as $s | any($read[]; .commit == $s.new and .plan == $s.plan) | not) | "\(.new) \(.plan)" …/read.jsonl	2
-verify-tally	jq -s -c --argjson app 6294574 --arg name verifier report --argjson pr 10 --arg commit aaaaaa1000000000000000000000000000000000 --arg plan 0000000000000000000000000000000000000000000000000000000000000007 [.[].check_runs[] | select(.name == $name and .app.id == $app and .status == "completed")	1
-verify-tally	jq -s -c --argjson app 6294574 --arg name verifier report --argjson pr 21 --arg commit aaaaa21000000000000000000000000000000000 --arg plan 0000000000000000000000000000000000000000000000000000000000000007 [.[].check_runs[] | select(.name == $name and .app.id == $app and .status == "completed")	1
+verify-tally	jq -s -c --argjson app 6294574 --arg name verifier report --argjson pr 10 --arg commit <hash> --arg plan <hash> [.[].check_runs[] | select(.name == $name and .app.id == $app and .status == "completed")	1
+verify-tally	jq -s -c --argjson app 6294574 --arg name verifier report --argjson pr 21 --arg commit <hash> --arg plan <hash> [.[].check_runs[] | select(.name == $name and .app.id == $app and .status == "completed")	1
 verify-tally	jq -s -c --argjson asked ["IC_100","IC_101"] def login: type == "object" and (.login | type) == "string"; if length == 1 then .[0].data.nodes else error("no answer") end | if type == "array" and length == ($asked | length) and all(.[]; (.author | login) and (.userContentEdi	1
 verify-tally	jq -s -c --argjson n 10 --slurpfile prs …/prs.json --slurpfile state …/state.json --slurpfile newest …/newest.json --arg commented T --slurpfile changed …/changed.json {pr: $n, open: any($prs[0][]; .number == $n and .state == "OPEN"), reports: ., state: $state[0], newest: $newest[0], $commented, change	1
 verify-tally	jq -s -c . …/changed.jsonl	1
