@@ -2029,7 +2029,7 @@ check "no UTF-8 locale: the job is required" test "$(contexts 'agent-pr: dev')" 
 # --- A tool that fails has given no answer, so what it was about is not written. The stand-ins fail one call: the
 # FAIL_NTH-th one of FAIL_TOOL whose arguments hold FAIL_TEXT. They pass every other call on.
 mkdir "$tmp/failing"
-for tool in jq git awk sort; do
+for tool in jq git awk sort sed; do
   printf '#!/usr/bin/env bash\ntool=%s real=%q\n' "$tool" "$(command -v "$tool")" >"$tmp/failing/$tool"
   cat >>"$tmp/failing/$tool" <<'EOF'
 if [[ $tool == "$FAIL_TOOL" && $* == *"$FAIL_TEXT"* ]]; then
@@ -2040,12 +2040,12 @@ exec "$real" "$@"
 EOF
   chmod +x "$tmp/failing/$tool"
 done
-su_failing() { # <nth> <tool> <text> <argument of the script>...
+su_without() { # <nth> <tool> <text> <argument of the script>...: for a call that the script needn't make
   local nth=$1 tool=$2 text=$3; shift 3
   : >"$c/matched"; : >"$c/log"; : >"$c/input.log"
   PATH="$tmp/failing:$PATH" FAIL_NTH=$nth FAIL_TOOL=$tool FAIL_TEXT=$text su "$@"
-  check "$what: the call that fails was made" test "$(wc -l <"$c/matched")" -ge "$nth"
 }
+su_failing() { su_without "$@"; check "$what: the call that fails was made" test "$(wc -l <"$c/matched")" -ge "$1"; }   # the same, for a call that it makes
 written() { grep -E '^api -X (PUT|POST) ' "$c/log" | cut -d' ' -f4 | grep -F "repos/NoYume/stub/$1" || true; }   # written <path>: the writes to it
 # <tool>|<what fails>|<nth>|<the call>|<what isn't read>|<the ruleset that is written all the same>. CI has a new job, so a run
 # writes both. The sort of the CI jobs has no arguments, and it is the first one of a run.
@@ -2082,6 +2082,29 @@ what="a failed jq, the checks that stay"
 STUB_FAIL='contents/.github/workflows?ref=main' su_failing 1 jq '--argjson kept'; want_rc "$what: run" 1
 check "$what: run says so" grep -qF "Couldn't read ruleset 'agent-pr: dev', so it is left as it is." "$c/out"
 check "$what: run writes the other ruleset only" test "$(written rulesets)" = repos/NoYume/stub/rulesets/2
+what="a failed sed, the workflows that Ruby can't read"; new_repo current; ci_wf; verdict_wf; ci_file broken.yml <<<'jobs: [unclosed'; put_ruleset 1 'agent-pr: dev' "$dev_ok,check,e2e@77"
+su_failing 1 sed 's/^unread'; want_rc "$what: run" 1
+check "$what: run says so" grep -qF "Couldn't read the workflows on main, so setup takes no CI check out of the rulesets." "$c/out"
+check "$what: the checks stay" test "$(contexts 'agent-pr: dev')" = 'review,risk-gate (dev),risk-gate verdict (dev),check,e2e'
+su_failing 1 sed 's/^unread' --check; check "$what: check says so" grep -qF 'the workflows on main not read' "$c/out"
+# With the rules on dev unread the deletion of merged branches stays as it is, whatever else fails.
+what="a failed awk, the merge settings"; new_repo current
+STUB_FAIL='rules/branches/dev' su_without 1 awk '{print $2}'; want_rc "$what: run" 1
+check_not "$what: run leaves them alone" logged 'repo edit'
+# The files that setup installs are listed twice, to copy them and to commit them. Without the gate scripts there is no commit.
+for nth in 1 2; do
+  what="a failed sort, the files to install, list $nth"; new_repo none
+  su_failing "$nth" sort ''; want_rc "$what: run" 1
+  check "$what: run says so" grep -qFx '  - setup PR into main (see the error above)' "$c/out"
+  check_not "$what: run opens no PR" logged 'pr create'
+  new_repo none; git -C "$w" remote remove origin
+  su_failing "$nth" sort '' --create private; want_rc "$what: create" 1
+  check "$what: create says so" grep -qFx '  - workflows on main (see the error above)' "$c/out"
+  check_not "$what: create makes no repo" logged 'repo create'
+done
+new_repo none; TPL=$tmp/gone su; want_rc "no template folder: run" 1
+check "no template folder: run says so" grep -qF "Can't list the templates in $tmp/gone." "$c/err"
+check_not "no template folder: run opens no PR" logged 'pr create'
 # <what fails>|<nth>|<the call>|<what isn't read>. The repo's policy lacks the digest, so a run writes it.
 while IFS='|' read -r what nth text unread; do
   what="a failed jq, $what"; new_repo current; echo public >"$c/visibility.txt"; digest_on pull_request_target; put_policy "$gate_file"
@@ -2140,6 +2163,47 @@ the gate files on dev|ls-tree -r origin/dev|can't compare the gate files
 the review on dev|show origin/dev:.github/workflows/review.yml|reading .github/workflows/review.yml on origin/dev failed.
 the gate on dev|show origin/dev:.github/workflows/risk-gate.yml|reading .github/workflows/risk-gate.yml on origin/dev failed.
 the default branch|symbolic-ref|reading refs/remotes/origin/HEAD failed.
+CASES
+# sed, awk and sort compare the gate files with the templates. When one of them fails, the files are neither up to date nor all
+# new. dev has a REVIEW.md, so the starter is no change. A check sorts other lists first, so the sort is left to the other two.
+while IFS='|' read -r tool nth text; do
+  what="a failed $tool, the gate files"; new_repo old; dev_commit rules cp "$tpl/REVIEW.md" .
+  su_failing "$nth" "$tool" "$text" --update; want_rc "$what: update" 1
+  check "$what: update says so" grep -qF "agent-repo-setup --update: can't compare the gate files" "$c/err"
+  check_not "$what: no branch pushed" branch_exists
+  su_failing "$nth" "$tool" "$text" --session; want_rc "$what: session" 0
+  check "$what: session says so in one line" says_only "Agent PR setup: the gate files in this repo could not be compared with the templates"
+  [[ $tool != sort ]] || continue
+  su_failing "$nth" "$tool" "$text" --check; want_rc "$what: check" 1
+  check "$what: check says so" grep -qF "gate files not compared with the templates (can't read origin/dev or " "$c/out"
+  su_failing "$nth" "$tool" "$text"; want_rc "$what: run" 1
+  check "$what: run says so" grep -qF "Gate files not compared with the templates (can't read origin/dev or " "$c/out"
+done <<'CASES'
+awk|1|print "changed " p
+sort|2|
+sed|1|s/^/R /
+CASES
+# The second comparison is the one with main, once dev has the update.
+what="a failed awk, the gate files on main"; new_repo old; dev_commit rules cp "$tpl/REVIEW.md" .
+git -C "$w" push -q origin dev:main; dev_commit "the update PR" cp -R "$tpl/." .
+su_failing 2 awk 'print "changed " p' --check; want_rc "$what: check" 1
+check "$what: check says so" grep -qF "gate files not compared with the templates (can't read origin/main or " "$c/out"
+su_failing 2 awk 'print "changed " p' --session; want_rc "$what: session" 0
+check "$what: session says so in one line" says_only "Agent PR setup: couldn't read this repo"
+# What an update changes, adds and removes comes out of that comparison. Without one of the lists the PR would lack those files.
+for list in changed added removed; do
+  what="a failed awk, the $list files"; new_repo old
+  su_failing 1 awk "\$1 == \"$list\"" --update; want_rc "$what: update" 1
+  check "$what: update says so" grep -qF "agent-repo-setup --update: listing the $list files failed." "$c/err"
+  check_not "$what: no branch pushed" branch_exists
+done
+while read -r nth heading f; do
+  what="a failed sed, the PR's list under $heading"; new_repo old
+  su_without "$nth" sed 's/^/- /' --update; want_rc "$what: update" 0
+  check "$what: the list is there" section_has "$c/body.create" "$heading" "- $f"
+done <<'CASES'
+1 Changed .github/workflows/risk-gate.yml
+2 Added .github/workflows/digest.yml
 CASES
 # Outside a repo and in a repo with no origin there is nothing to say. In a repo that git refuses there is.
 mkdir "$c/empty"; w=$c/empty su --session; want_rc "no repo: session" 0

@@ -121,7 +121,7 @@ template_lines() { # "path mode blob" for each template file; fails if the templ
 }
 # gate_diff <ref>: compare the gate files on <ref> with the templates. Fills gate_changes with
 # "changed|added|removed <path>" lines. Returns 0 when they match, 1 when they differ, 2 when
-# <ref> has no gate, 3 when <ref> or the templates can't be read. Local refs only.
+# <ref> has no gate, 3 when <ref> or the templates can't be read or compared. Local refs only.
 # The starter REVIEW.md counts as "added" when <ref> has no REVIEW.md, so a repo set up before the
 # starter existed gets it from --update. A REVIEW.md the repo has is never compared or replaced.
 gate_diff() {
@@ -131,13 +131,13 @@ gate_diff() {
   theirs=$(template_lines) || return 3
   mine=$(git ls-tree -r "$ref" -- .github/workflows/review.yml .github/workflows/risk-gate.yml .github/workflows/digest.yml .github/agent-gate REVIEW.md | awk -F'[ \t]' '{print $4, $1, $3}') || return 3
   grep -q '^\.github/workflows/risk-gate\.yml ' <<<"$mine" || return 2
-  gate_changes=$({ sed 's/^/R /' <<<"$mine"; sed 's/^/T /' <<<"$theirs"; } | awk '
+  gate_changes=$({ sed 's/^/R /' <<<"$mine" && sed 's/^/T /' <<<"$theirs"; } | awk '
     $1 == "R" {r[$2] = $3 " " $4; next}
     {t[$2] = $3 " " $4}
     END {
       for (p in t) { if (!(p in r)) print "added " p; else if (r[p] != t[p]) print "changed " p }
       for (p in r) if (!(p in t) && p ~ /^\.github\/agent-gate\//) print "removed " p
-    }' | sort)
+    }' | sort) || return 3
   if [[ -f $TEMPLATES/REVIEW.md ]] && ! grep -q '^REVIEW\.md ' <<<"$mine"; then
     gate_changes+=${gate_changes:+$'\n'}'added REVIEW.md'
   fi
@@ -204,11 +204,14 @@ fi
 
 # What a setup run installs. It keeps a file the repo already has, so a repo's own risk-paths and
 # REVIEW.md are never replaced.
-setup_files() { template_files; echo .github/risk-paths; echo REVIEW.md; }
+setup_files() {
+  template_files && printf '%s\n' .github/risk-paths REVIEW.md || { echo "Can't list the templates in $TEMPLATES." >&2; return 1; }
+}
 
 install_templates() { # <dir>: copy workflow and gate templates in, keeping files that already exist
-  local d=$1 f
-  for f in $(setup_files); do
+  local d=$1 f files
+  files=$(setup_files) || return
+  for f in $files; do
     [[ -e $d/$f ]] && continue
     mkdir -p "$d/$(dirname "$f")" && cp "$TEMPLATES/$f" "$d/$f"
   done
@@ -246,9 +249,9 @@ if [[ $mode == update ]]; then
     2) say "$repo has no gate on origin/dev. Run ~/agent-forge/review/agent-repo-setup first, then --update."; exit 1 ;;
     *) say "agent-repo-setup --update: can't compare the gate files; origin/dev or the templates in $TEMPLATES can't be read." >&2; exit 1 ;;
   esac
-  changed=$(awk '$1 == "changed" {print $2}' <<<"$gate_changes")
-  added=$(awk '$1 == "added" {print $2}' <<<"$gate_changes")
-  removed=$(awk '$1 == "removed" {print $2}' <<<"$gate_changes")
+  changed=$(awk '$1 == "changed" {print $2}' <<<"$gate_changes") || step_failed "listing the changed files"
+  added=$(awk '$1 == "added" {print $2}' <<<"$gate_changes") || step_failed "listing the added files"
+  removed=$(awk '$1 == "removed" {print $2}' <<<"$gate_changes") || step_failed "listing the removed files"
 
   # A replaced file is "edited in this repo" when its content matches no version of that
   # template in the history of the repository that holds the template folder.
@@ -305,8 +308,10 @@ if [[ $mode == update ]]; then
   body=$(
     echo "This PR makes the workflow files and .github/agent-gate/ match the templates in agent-forge, and the lists below say what changes. It leaves .github/risk-paths alone."
     ! grep -qx REVIEW.md <<<"$added" || echo "It adds the starter \`REVIEW.md\`, the rules the review follows, because dev has none. Edit it to fit this repo."
-    [[ -z $changed ]] || { printf '\n## Changed\n\n'; sed 's/^/- /' <<<"$changed"; }
-    [[ -z $added ]] || { printf '\n## Added\n\n'; sed 's/^/- /' <<<"$added"; }
+    # shellcheck disable=SC2086  # paths have no spaces
+    [[ -z $changed ]] || { printf '\n## Changed\n\n'; printf -- '- %s\n' $changed; }
+    # shellcheck disable=SC2086  # paths have no spaces
+    [[ -z $added ]] || { printf '\n## Added\n\n'; printf -- '- %s\n' $added; }
     if [[ -n $removed ]]; then
       printf '\n## Removed\n\n'
       echo "The template folder no longer has these files, and this PR deletes them. A copy of each is in \`$kept/\` at the root of the main checkout on the machine that ran the update. Git ignores that folder, so it is never pushed."
@@ -449,7 +454,7 @@ if [[ $mode == create ]]; then
   need_tmp
   if ! git cat-file -e HEAD:.github/workflows/risk-gate.yml 2>/dev/null; then
     say "Adding the review and risk-gate workflows on main."
-    run install_templates "$root" && run git add $(setup_files) &&
+    run install_templates "$root" && files=$(setup_files) && run git add $files &&
       run git commit -q -m "chore(ci): add agent pr review and risk gate workflows" || { failed "workflows on main"; ask_user; }
   fi
   say "Creating $OWNER/$(basename "$root") ($visibility) and pushing main."
@@ -767,8 +772,8 @@ if (( def_gate == 1 )); then
       wt=$tmpdir/agent-pr-setup
       fetch_branches "$def" &&
       git worktree add -q -B "$SETUP_BRANCH" "$wt" "origin/$def" &&
-      install_templates "$wt" &&
-      git -C "$wt" add $(setup_files) &&
+      install_templates "$wt" && files=$(setup_files) &&
+      git -C "$wt" add $files &&
       git -C "$wt" commit -q -m "chore(ci): add agent pr review and risk gate workflows" &&
       git -C "$wt" push -q -u origin "$SETUP_BRANCH" --force-with-lease="$SETUP_BRANCH:$setup_sha" &&
       { [[ -z $setup_sha ]] || say "  The push replaced what was on $SETUP_BRANCH. Its last commit was $setup_sha."; } &&
@@ -885,9 +890,10 @@ if (( def_gate == 0 && dev_gate == 0 )); then
       kind = every ? "required" : prs.uniq == [:none] ? "never" : "skipped"
       puts "#{kind}\t#{branch}\t#{name}#{" (#{found.map(&:first).uniq.join(", ")})" unless every}"
     end' "$ci_dir" "${ci_branches[@]}") || ci_unread "the workflows" "Ruby stopped on them, see the error above."
+  ci_broken=$(sed -n $'s/^unread\t//p' <<<"$ci_report") || ci_unread "the workflows" "Run agent-repo-setup again."
   while IFS=$'\t' read -r f why; do
-    ci_unread "$f" "Fix the file, then run agent-repo-setup again. Ruby says: $why"
-  done < <(sed -n $'s/^unread\t//p' <<<"$ci_report")
+    [[ -z $f ]] || ci_unread "$f" "Fix the file, then run agent-repo-setup again. Ruby says: $why"
+  done <<<"$ci_broken"
   ci_jobs() { awk -F'\t' -v kind="$1" -v branch="$2" '$1 == kind && $2 == branch { print $3 }' <<<"$ci_report"; }   # <kind> <branch>
   joined() { awk 'NR > 1 { printf "; " } { printf "%s", $0 }'; }   # a name can hold a comma
   if (( ci_read )); then
@@ -1049,18 +1055,19 @@ settings=$(gh api "repos/$repo" --jq '[.allow_auto_merge, .delete_branch_on_merg
   if [[ $mode == check ]]; then todo+=("merge settings not read")
   else waiting+=("Couldn't read the merge settings, so they are left as they are. Run agent-repo-setup again."); fi
 }
+read -r _ deletes _ <<<"$settings"   # delete_branch_on_merge as it is now
 keep_dev=false
 if dev_rules=$(gh api "repos/$repo/rules/branches/dev" --jq 'any(.[]; .type == "deletion")' 2>&1); then
   [[ $dev_rules == true ]] && keep_dev=true
   # A dry run creates no ruleset, but the real run creates the dev ruleset before this lookup.
   (( dry && dev_ruleset_new )) && keep_dev=true
 elif ! needs_plan "$dev_rules"; then
-  keep_dev=$(awk '{print $2}' <<<"$settings")
+  keep_dev=$deletes
   if [[ $mode == check ]]; then todo+=("rules on dev not read")
   else waiting+=("Couldn't read the rules on dev, so the automatic deletion of merged branches is left as it is. Run agent-repo-setup again."); fi
 fi
 if (( settings_read )) && [[ $settings != "true $keep_dev false true true" ]]; then
-  fix && [[ $keep_dev == false && $(awk '{print $2}' <<<"$settings") == true ]] && say "No rule forbids deleting dev here, so GitHub would delete dev after each merge into $def. Turning off the automatic deletion of merged branches. A merged PR's branch now stays until someone deletes it."
+  fix && [[ $keep_dev == false && $deletes == true ]] && say "No rule forbids deleting dev here, so GitHub would delete dev after each merge into $def. Turning off the automatic deletion of merged branches. A merged PR's branch now stays until someone deletes it."
   missing "merge settings" gh repo edit "$repo" --enable-auto-merge "--delete-branch-on-merge=$keep_dev" --enable-squash-merge=false --enable-rebase-merge --enable-merge-commit
 fi
 
