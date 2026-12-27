@@ -368,6 +368,15 @@ ptest_text() {
   ) 2> "$tmp/long-key/err" || rc=$?
   is "a long name from the record: no credential in an output, and no error" "3 " "$rc $(head -c 300 "$tmp/long-key/err")"
 
+  # A path that jq can't read takes nothing more out of the report.
+  newcase path-unread; files 1; edit record.json "(.runs[] | select(.claim == 2 and .side == \"new\") | .output) = \"OUTPUTMARK $key\""
+  mkdir "$c/bin"; printf '#!/usr/bin/env bash\nfor a in "$@"; do [[ $a != *%q* ]] || exit 5; done\nexec %q "$@"\n' '$path[0]' "$(command -v jq)" > "$c/bin/jq"; chmod 755 "$c/bin/jq"
+  PATH="$c/bin:$PATH" post 1
+  ran "a credential at a path that can't be read"
+  is "a credential at a path that can't be read: every result and count" "[\"done\",$results]" "$(of 1 '[.status, .results]')"
+  has "a credential at a path that can't be read: the output is withheld" "$(body)" "$withheld"
+  quiet "a credential at a path that can't be read"
+
   # A check of the verifier's own that fails says nothing about the PR.
   newcase broken; files 1
   mkdir -p "$c/tree"; cp -R "$vdir" "$c/tree/verifier"; cp -R "$vdir/../agent-gate" "$c/tree/agent-gate"

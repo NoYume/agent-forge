@@ -20,8 +20,11 @@ withhold() {
   local file=$1 rc=0 i n
   clean "$file" >"$file.found" || rc=$?
   (( rc == 3 )) || return "$rc"
-  # The path holds names from the record, which can be longer than a command line holds.
-  jq -e -n --slurpfile path "$file.found" '$path[0] | length == 3 and .[0] == "runs" and .[2] == "output"' >/dev/null || return 3
+  # The path holds names from the record, which can be longer than a command line holds. When jq can't read
+  # it, the outputs are checked all the same, and the last look at the whole file decides.
+  rc=0
+  jq -e -n --slurpfile path "$file.found" '$path[0] | length == 3 and .[0] == "runs" and .[2] == "output"' >/dev/null || rc=$?
+  (( rc != 1 )) || return 3
   # An output on each line, as JSON.
   jq -c '.runs[].output' "$file" >"$file.outputs" || return 2
   n=$(( $(wc -l <"$file.outputs") ))
