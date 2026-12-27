@@ -33,6 +33,7 @@ Claude Code still reads from `~/.claude`. `scripts/link.sh` links `~/.claude/CLA
 - `.env`, `.env.*` and `secrets/` are deny-listed for reads.
 - `~/agent-forge` is live in every session, so its checkout stays on `dev` with a clean tree. `Edit(...)` deny rules in `settings/claude.json` cover `global/`, `review/`, `scripts/`, `settings/`, `skills/` and `vendor/` there. In Claude Code an Edit rule also applies to the Write and NotebookEdit tools, and it matches when a `~/.claude` link resolves into one of those folders. Change agent-forge from a worktree in `~/agent-forge/.claude/worktrees/`, through a PR.
 - At session start, `scripts/sync.sh` fast-forwards that checkout to `origin/dev` when `git config forge.autosync` is `true`, then runs `scripts/doctor.sh`. `doctor.sh` prints nothing when the setup is healthy and warns about a broken link, a checkout off `dev`, uncommitted changes, or settings that changed outside agent-forge.
+- A second SessionStart hook, `scripts/lint-loop-due.sh`, prints one line in a session in agent-forge when the lint loop's routine is due: ten or more PRs merged into `dev` since the last round, or a last round more than 50 days old. When it can't find that out, the line says why. It waits at most 5 seconds for GitHub.
 
 ## Writing code
 

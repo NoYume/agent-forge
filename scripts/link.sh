@@ -96,7 +96,7 @@ if [[ $action == unlink ]]; then
     cp "$FORGE/global/AGENTS.md" "$CLAUDE/AGENTS.md"
     sed -i.forge-tmp -e 's#^@~/agent-forge/global/#@#' "$CLAUDE/CLAUDE.md" && rm -f "$CLAUDE/CLAUDE.md.forge-tmp"
     echo "restored: $CLAUDE/AGENTS.md"
-    echo "Settings were left as they are. Remove the sync.sh hook from $CLAUDE/settings.json by hand."
+    echo "Settings were left as they are. Remove the sync.sh and lint-loop-due.sh hooks from $CLAUDE/settings.json by hand."
   fi
   exit 0
 fi
