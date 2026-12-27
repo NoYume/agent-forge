@@ -202,8 +202,8 @@ if (( bytes + 40 * n_threads > limit )); then
   exit 1
 fi
 : >"$tmp/notes.txt"
-# Resolving and reopening, with the workflow's token. A refusal is named in the summary and changes
-# nothing else: the verdict reads the record, not the threads.
+# Resolving and reopening, with the workflow's token. A refusal is named in the summary, and in the log for
+# a run that stops before the summary. It changes nothing else: the verdict reads the record, not the threads.
 threads() { # threads <resolve|reopen> <mutation>
   local verb=$1 mutation=$2 fid thread
   jq -r --arg k "$verb" '.post[$k][] | [.id, .thread] | @tsv' "$tmp/outcome.json" >"$tmp/threads" || die "can't read the threads to $verb"
@@ -214,7 +214,7 @@ threads() { # threads <resolve|reopen> <mutation>
          -f thread="$thread" >"$tmp/out" 2>"$tmp/err"; then
       continue
     fi
-    printf 'The review could not %s the thread of %s. It stays as it is until someone with write access changes it.\n' "$verb" "$fid" >>"$tmp/notes.txt"
+    printf 'The review could not %s the thread of %s. It stays as it is until someone with write access changes it.\n' "$verb" "$fid" | tee -a "$tmp/notes.txt" >&2
   done <"$tmp/threads"
 }
 
