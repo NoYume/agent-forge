@@ -623,7 +623,7 @@ review/verify-tally NoYume/agent-forge --table evals/verifier/agent-forge-tally.
 The lint loop turns a mistake that the reviews found in two PRs into a check that CI runs. Only agent-forge has it. `evals/lint-loop/agent-forge.md` lists each kind of mistake with the PRs where it was found, the decision about it and, once it has a check, what that check caught. `evals/lint-loop/README.md` holds the steps.
 
 - **When.** A round is due once ten PRs were merged into `dev` since the last one, or the last one is more than 50 days old. The next session in agent-forge gives it to a background agent.
-- **What a round brings.** One PR with the updated table and the reviewer's tally, which merges like any other PR. When a mistake gets a check, a second PR holds it, with the proof that it finds the old mistakes. That one waits for the user's sign-off, and there is at most one in each round. A change to the steps waits too.
+- **What a round brings.** One PR with the updated table and the reviewer's tally, which merges like any other PR. A second PR adds a check, with the proof that it finds the old mistakes, or it widens or removes one. That one waits for the user's sign-off, and there is at most one in each round. A change to the steps waits too.
 - **Corrections.** When the user corrects a mistake that another session could make too, the agent adds its cause to the table in its own PR.
 - **After five rounds,** about 50 PRs, the agent gives the user the numbers from before and after, and the user decides whether the routine stays.
 
