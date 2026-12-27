@@ -74,6 +74,23 @@ if ! jq -c -n --argjson d "$defaults" '$d' | "$gate" /dev/stdin >"$tmp/out" 2>/d
 fi
 echo "$((wn - wfail)) of $wn wrapper checks pass"
 
+# This repo's own .github/risk-paths: the steps that agents follow wait for the owner, and the table they fill doesn't.
+pfail=0; pn=0
+while read -r want path; do
+  pn=$((pn + 1))
+  got=$(jq -n --argjson d "$defaults" --rawfile r "$here/../../.github/risk-paths" --arg p "$path" \
+      '$d | .risk_paths = ($r | split("\n")) | .files[0].path = $p' | "$gate" /dev/stdin 2>&1 \
+    | jq -r '"\(.tier) \([.reasons[].detail] | join("; "))"' 2>&1) || true
+  if [[ $want == owner && $got != "owner touches $path" ]] || [[ $want == auto && $got != 'auto ' ]]; then
+    pfail=$((pfail + 1))
+    printf 'FAIL  risk paths of this repo: %s: want %s, got %s\n' "$path" "$want" "$got"
+  fi
+done <<'PATHS'
+owner evals/lint-loop/README.md
+auto evals/lint-loop/agent-forge.md
+PATHS
+echo "$((pn - pfail)) of $pn checks of this repo's risk paths pass"
+
 # The classifier's input: one block per listed path, in the order given. A file with no
 # patch key (an image, a large file) still appears, with its status, so the model can judge it.
 cfail=0; cn=0
@@ -3091,4 +3108,4 @@ for odd in '{"data": {"repository": null}}' '{"data": {"repository": {}}}' '{"da
 done
 echo "$((xn - xfail)) of $xn checks checks pass"
 finished=1
-(( fail == 0 && wfail == 0 && cfail == 0 && kfail == 0 && hfail == 0 && dfail == 0 && sfail == 0 && afail == 0 && xfail == 0 ))
+(( fail == 0 && wfail == 0 && pfail == 0 && cfail == 0 && kfail == 0 && hfail == 0 && dfail == 0 && sfail == 0 && afail == 0 && xfail == 0 ))
