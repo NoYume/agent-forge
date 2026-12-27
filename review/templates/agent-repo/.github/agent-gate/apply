@@ -52,8 +52,8 @@ set -Eeuo pipefail
 dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 
 # fail_closed: complete the verdict check as a failure, with the app's token whichever token the failing
-# call used. It does nothing until the arguments are read (armed) and runs once. Its own failure changes
-# nothing: the run is exiting 2 either way.
+# call used. It does nothing until the arguments are read (armed) and runs once. Its own failure is only a
+# line in the log: the run is exiting 2 either way.
 armed=0 tmp='' repo='' head_sha='' verdict_name='' check_id=''
 app_token=${GH_TOKEN:-}
 fail_title='The gate could not finish'
@@ -66,10 +66,11 @@ fail_closed() {
   printf '%s\n' "$fail_summary" >"$tmp/fail-summary" || return 0
   : >"$tmp/fail-state" || return 0
   if [[ -n $check_id ]]; then
-    GH_TOKEN=$app_token "$dir/checks" write "$repo" "$head_sha" "$verdict_name" fail "$fail_title" "$tmp/fail-summary" "$tmp/fail-state" --id "$check_id" >/dev/null 2>&1 || true
+    GH_TOKEN=$app_token "$dir/checks" write "$repo" "$head_sha" "$verdict_name" fail "$fail_title" "$tmp/fail-summary" "$tmp/fail-state" --id "$check_id"
   else
-    GH_TOKEN=$app_token "$dir/checks" write "$repo" "$head_sha" "$verdict_name" fail "$fail_title" "$tmp/fail-summary" "$tmp/fail-state" >/dev/null 2>&1 || true
-  fi
+    GH_TOKEN=$app_token "$dir/checks" write "$repo" "$head_sha" "$verdict_name" fail "$fail_title" "$tmp/fail-summary" "$tmp/fail-state"
+  fi >/dev/null 2>"$tmp/fail-err" \
+    || printf "apply: couldn't write the failed verdict either: %s\n" "$(head -n 1 "$tmp/fail-err" | sed 's/^checks: //')" >&2
 }
 die() {
   printf 'apply: %s\n' "$*" >&2
@@ -271,14 +272,14 @@ is_time() {
   # nobody answers, is the owner's then, so only there the review's runs are read. They are read by branch, because
   # a rerun of an older commit's run reads the newest commit too. A branch of the same name in another fork is
   # another PR's, so its runs don't count. Runs that can't be read may still go on.
-  if [[ $(jq --argjson u "$unanswered" --slurpfile o "$tmp/outcome.json" '(.done | not) and ($u or $o[0].needs_review)' "$tmp/review.json") == true ]]; then
+  if holds "whether the review still runs" --argjson u "$unanswered" --slurpfile o "$tmp/outcome.json" '(.done | not) and ($u or $o[0].needs_review)' "$tmp/review.json"; then
     branch=$(jq -r '.head.ref | strings | @uri' "$tmp/pr.json") || die "can't read the branch of PR #$pr"
     if ! as_label gh api "repos/$repo/actions/workflows/review.yml/runs?branch=$branch&per_page=100" >"$tmp/runs.json" 2>"$tmp/err"; then
       echo "apply: can't read the review's runs, so nothing is asked while its check is in progress: $(head -n 1 "$tmp/err")" >&2
       return 1
     fi
-    [[ $(jq --arg r "$repo" --slurpfile p "$tmp/pr.json" '.workflow_runs | type == "array"
-         and (map(select((.head_repository.full_name // $r) | . == $r or . == $p[0].head.repo.full_name)) | length > 0 and all(.[]; .status == "completed"))' "$tmp/runs.json") == true ]] || return 1
+    holds "whether the review's runs are over" --arg r "$repo" --slurpfile p "$tmp/pr.json" '.workflow_runs | type == "array"
+         and (map(select((.head_repository.full_name // $r) | . == $r or . == $p[0].head.repo.full_name)) | length > 0 and all(.[]; .status == "completed"))' "$tmp/runs.json" || return 1
     return 0
   fi
   now=$(jq -L "$dir" --argjson pr "$pr" --argjson r "$no_rerun" --argjson u "$unanswered" --slurpfile o "$tmp/outcome.json" 'include "common"; asks($pr; $o[0].needs_review; $r; $u)' "$tmp/review.json") \
