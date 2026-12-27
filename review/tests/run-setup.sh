@@ -1551,6 +1551,14 @@ new_repo current; touch "$c/repo_secret_gone" "$c/keychain_locked"
 su; want_rc "Keychain locked, repo-level token: run" 1
 check "Keychain locked, repo-level token: run says so" grep -q "won't hand it over" "$c/out"
 check_not "Keychain locked, repo-level token: no secret is set" logged 'secret set'
+# An item can hold nothing, as after an empty answer when the token was asked for. It counts as not stored.
+for f in '' $'\n'; do
+  new_repo current; touch "$c/repo_secret_gone"; no_app_setup; printf %s "$f" >"$c/keychain/claude-review-oauth"
+  su; want_rc "an empty token, ${#f} characters: run" 1
+  check "an empty token, ${#f} characters: run says so, and how to store it" grep -qF 'The Keychain item claude-review-oauth is empty. Store the review token once: run '"'claude setup-token'"', then: security add-generic-password -U -a "$USER" -s claude-review-oauth' "$c/out"
+  check_not "an empty token, ${#f} characters: it is not stored" logged 'secret set CLAUDE_CODE_OAUTH_TOKEN'
+  check_not "an empty token, ${#f} characters: not called set up" grep -q 'is set up' "$c/out"
+done
 new_repo current; touch "$c/fork"
 write_fails 'gh default repo for this fork' 'repo set-default NoYume/stub'
 new_repo current; touch "$c/fork" "$c/actions_off"

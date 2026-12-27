@@ -646,6 +646,7 @@ fi
 # Reviewer token, piped from the Keychain so it never prints. The older review reads it as a
 # repo-level secret, so a repo gets one until its default branch has the trusted review.
 need_token=0   # 1 when a secret needs the token and the Keychain doesn't have it
+empty_token='' # the sentence that says so when it has an empty one
 token_locked=0
 in_keychain() { security find-generic-password -a "$USER" -s "$1" >/dev/null 2>&1; }
 # hands_over <service>: a locked Keychain knows an item and refuses its value. gh would then store
@@ -657,6 +658,8 @@ set_token() { # <what> [--env <environment>]: the token from the Keychain into a
   if ! in_keychain "$KEYCHAIN_SERVICE"; then need_token=1
   elif (( dry )); then say "  would run: security find-generic-password ... | gh secret set $SECRET ${*:+$* }-R $repo"
   elif ! hands_over "$KEYCHAIN_SERVICE"; then token_locked=1
+  elif ! security find-generic-password -a "$USER" -s "$KEYCHAIN_SERVICE" -w | grep -q '[^[:space:]]'; then
+    need_token=1 empty_token="The Keychain item $KEYCHAIN_SERVICE is empty. "
   elif ! security find-generic-password -a "$USER" -s "$KEYCHAIN_SERVICE" -w | gh secret set "$SECRET" "$@" -R "$repo"; then failed "$what"; fi
 }
 repo_token=''   # 1 when the repo-level secret is there, 0 when it isn't, empty when that wasn't read
@@ -677,7 +680,7 @@ for e in agent-model agent-verdict; do
   todo+=("$SECRET secret in $e")
   fix && [[ $sealed == *" $e "* ]] && set_token "$SECRET secret in $e" --env "$e"
 done
-(( need_token )) && waiting+=("Store the review token once: run 'claude setup-token', then: security add-generic-password -a \"\$USER\" -s $KEYCHAIN_SERVICE -w   (paste it when asked)")
+(( need_token )) && waiting+=("${empty_token}Store the review token once: run 'claude setup-token', then: security add-generic-password -U -a \"\$USER\" -s $KEYCHAIN_SERVICE -w   (paste it when asked)")
 (( token_locked )) && locked "$KEYCHAIN_SERVICE"
 env_has agent-verdict "$APP_SECRET"
 if (( $? == 1 )); then
