@@ -16,24 +16,26 @@ include "visible" {search: "./"};
 def digits($lo; $hi): . != "" and (test("[^0-9]") | not) and (tonumber | . >= $lo and . <= $hi);
 def whole($lo; $hi): type == "number" and (tojson | digits($lo; $hi));
 def one_object: length == 1 and (.[0] | type) == "object";
-def text_or_null: type == "string" or . == null;
+def text($most): type == "string" and length <= $most;
+def text_or_null($most): . == null or text($most);
 # A model writes some of the texts. An empty or blank one says nothing, so $instead stands for it.
 def said($instead): if test("\\S") then . else $instead end;
 
 # --- The shape of each file
 
 # What a probe tries: one to eight texts that say something. Without them "held" would mean nothing.
-def inputs: type == "array" and length >= 1 and length <= 8 and all(.[]; type == "string" and test("\\S"));
-# Unique ids from 1 to 8 also mean at most eight claims.
+def inputs: type == "array" and length >= 1 and length <= 8 and all(.[]; text(100) and test("\\S"));
+# Unique ids from 1 to 8 also mean at most eight claims. verify-read cuts the texts to the lengths here, and
+# with them the report always fits into a comment on GitHub.
 def plan_shape:
   (.v | whole(1; 1)) and all(.repo, .old, .new; type == "string") and (.pr | whole(1; 999999999))
   and (.status | IN("ok", "no-claims", "failed", "timeout", "refused"))
   and (.claims | type) == "array" and (.status == "ok" or .claims == [])
   and all(.claims[];
-    (.id | whole(1; 8)) and (.kind | IN("new", "kept", "edge")) and all(.text, .expect; type == "string")
-    and has("probe") and has("why_not") and all(.probe, .why_not; text_or_null) and (.probe == null) != (.why_not == null)
+    (.id | whole(1; 8)) and (.kind | IN("new", "kept", "edge")) and all(.text, .expect; text(300))
+    and has("probe") and has("why_not") and (.probe | text_or_null(8000)) and (.why_not | text_or_null(300)) and (.probe == null) != (.why_not == null)
     and has("tried") and has("untried")
-    and (if .probe == null then .tried == null and .untried == null else (.tried | inputs) and (.untried | text_or_null) end))
+    and (if .probe == null then .tried == null and .untried == null else (.tried | inputs) and (.untried | text_or_null(200)) end))
   and ([.claims[].id] | length == (unique | length));
 
 # A record holds what verify-run writes and no more. Code that broke out of its container can write the
@@ -195,150 +197,80 @@ def stopped: if test("[.!?]$") then . else . + "." end;
 def sentence($quoted): words($quoted) | stopped;
 def sentence: sentence(false);
 
-# A probe or an output with its lines and tabs, and a space for every other control character.
+# An output with its lines and tabs, and a space for every other control character.
 def shown: [split("\n")[] | [split("\t")[] | tidy] | join("\t")] | join("\n") | visible | rtrimstr("\n");
 def blank: test("\\S") | not;
 # In a code block with one backtick more than the longest run in the text, and three at least. GitHub's
 # parser counts no further than 255, so there a longer run could close any block: a zero-width space
 # after each 200 backticks keeps every run short. A split stays fast on a long text, where a regular
 # expression does not: each empty piece is one more backtick of the same run.
-def fence($language):
+def fence:
   ("`" * 200) as $most
   | split($most) | join($most + ([8203] | implode))
   | ("x\(.)x" | [2, foreach split("`")[] as $piece (1; if $piece == "" then . + 1 else 1 end)] | max + 1) as $n
-  | "\("`" * $n)\($language)\n\(.)\n\("`" * $n)";
+  | "\("`" * $n)\n\(.)\n\("`" * $n)";
 
-def failed: IN("contradicted", "look");
-def thing: if .kind == "edge" then "edge case" else "claim" end;
-# The first line of a claim.
-def headed:
-  (if .result == "contradicted" then "Contradicted" elif .result == "confirmed" then "Held for every input tried"
-   elif .result == "look" then "Edge case worth a look" elif .result == "held" then "Edge case held for every input tried"
-   elif .kind == "edge" then "Edge case not checked" else "Not checked" end) as $label
-  | "**\($label):** \"\(.text | sentence(true))\"";
 def expected: "Expected: " + (.expect | sentence);
-def reason: "Reason: " + (.why | sentence);
+# The lines of a list item after its first are indented, so they stay in the item.
+def item: "- " + (join("\n") | gsub("\n(?=[^\n])"; "\n  "));
 
-# The two runs of a claim's probe on one version, with null for a run that wasn't recorded.
-def runs_on($runs; $side): .id as $id | [(1, 2) as $try | [$runs[] | select(.claim == $id and .side == $side and .try == $try)][0]];
-# What one run gave for a $thing. It is the probe's answer and not the result, which the judge may have
-# lowered.
-def said_by_run($thing):
-  if . == null then "not recorded."
-  else (if .timed_out then "the probe ran out of time."
-        elif .status == 40 then "the probe answered that every input it tried gave the expected result."
-        elif .status == 41 then "the probe answered that an input gave another result."
-        elif .status == 42 then "the probe answered that what the \($thing) is about isn't there."
-        else "the probe ended with status \(.status), which is no answer." end)
-    + (if .cut then " The record has only the start of the output." else "" end) end;
+# The end of what the new code gave for a failure, because the line that decides tends to come last: at most
+# 300 characters, from the start of a line when that leaves 100 or more. $run is the first of the two runs, which ended
+# alike. A record that was cut doesn't have the end of the output.
+def shown_output($run):
+  # Blanks at the end would take up the excerpt. The look-behind tries a run of blanks only from its start,
+  # which keeps a long one in the middle of an output fast.
+  ($run.output | shown | sub("(?<!\\s)\\s+$"; "")) as $output
+  | ($output | length > 300) as $long
+  | if $output | blank then
+      # A probe whose record was cut printed more than the blanks that were recorded.
+      if $run.cut then "What was recorded of the output on the new code is blank." else "The probe printed nothing on the new code." end
+    else
+      (if $run.cut then (if $long then "The end of what was recorded of the" else "What was recorded of the" end)
+       else (if $long then "The end of the" else "The" end) end) + " output on the new code:",
+      ($output | if $long | not then . else .[-301:] | sub("^[^\n]*\n"; "") as $lines | if $lines | length < 100 or length == 301 then .[1:] else $lines end end | fence) end;
 
-# What the probe of a claim tried and what it left out, as two pieces like those below. $asked is the claim
-# in the plan. The list of a failure is dropped when the claim's text names every input on it. An input of
-# one or two characters can be in a text by chance, so it doesn't count as named.
-def tried($asked; $place):
-  def plain: " \(.[:300] | ascii_downcase) " | gsub("[`\"',.;:\\s]+"; " ");
-  (.text | plain) as $said | "\n  Tried (\($asked.tried | length)): " as $label
-  | (if (.result | failed) and all($asked.tried[]; plain as $input | ($input | length > 4) and ($said | contains($input))) then empty
-     else {text: ($label + ($asked.tried | map(words(false)) | join("; ") | stopped)), instead: ($label + "The list was left out."), what: "input list", order: [7, -$place]} end),
-    ($asked.untried // empty
-     | {text: "\n  Not tried: \(sentence)", instead: "\n  Not tried: The text was left out.", what: "\"Not tried\" text", order: [8, -$place]});
+# A claim that failed or was not checked. One with no probe has its expected result too, for a check by hand.
+def open_item($runs; $asked):
+  .id as $id
+  | (if .result == "contradicted" then "Contradicted" elif .result == "look" then "Edge case worth a look"
+     elif .kind == "edge" then "Edge case not checked" else "Not checked" end) as $label
+  | [ "**\($label):** \"\(.text | sentence(true))\"",
+      (if .result == "unchecked" then "Reason: " + (.why | sentence), (if $asked.probe then empty else expected end)
+       else expected, shown_output([$runs[] | select(.claim == $id and .side == "new" and .try == 1)][0]) end),
+      (.doubt // empty | "The judge doubts this failure: " + sentence) ]
+  | item;
 
-# A claim in the list at the top, in pieces as below. The lines after the first are indented, so they stay
-# in the item. One with no probe isn't shown again below, so its expected result is here, for a check by
-# hand. What was tried and what wasn't can be left out too, after everything else.
-def item($runs; $asked; $place):
-  (if .result == "unchecked" then headed + "\n" + reason + (if $asked.probe then "" else "\n" + expected end)
-  elif .result | failed then
-    runs_on($runs; "new")[0] as $run
-    # Blanks at the end would take up the excerpt. The look-behind tries a run of blanks only from its
-    # start, which keeps a long one in the middle of an output fast.
-    | ($run.output | shown | sub("(?<!\\s)\\s+$"; "")) as $output
-    # The line that decides tends to come last. A record that was cut doesn't have the end of the output.
-    | ($output | length > 300) as $long
-    | [headed, expected,
-       (if $output | blank then
-          # A probe whose record was cut printed more than the blanks that were recorded.
-          (if $run.cut then "What was recorded of the output on the new code is blank." else "The probe printed nothing on the new code." end)
-        else
-          (if $run.cut then (if $long then "The last 300 characters that were recorded of the" else "What was recorded of the" end)
-           else (if $long then "The last 300 characters of the" else "The" end) end) + " output on the new code:",
-          ($output[-300:] | fence("")) end),
-       (.doubt // empty | "The judge doubts this failure: " + sentence)] | join("\n")
-  else headed end
-  | {top: true, text: ((if $place == 0 then "" else "\n" end) + "- " + gsub("\n(?=[^\n])"; "\n  "))}),
-  (select(.result != "unchecked") | tried($asked; $place) | .top = true);
-
-# A claim with its probe and outputs, in pieces. A piece with an order can be left out, the lowest order
-# first, and then instead stands for it. Claims that held go first, then what was not checked and the
-# edge cases that held, and the failures last. Each of these loses its outputs and then its probes. The
-# claim that is shown last goes first ($place), and the old code's outputs go before the new one's. The
-# reasons go after all of these, because the list at the top has them too.
-def pieces($place; $probe; $runs):
-  (if .result == "confirmed" then 0 elif .result | failed then 4 else 2 end) as $class | thing as $thing | . as $claim
-  | {text: headed},
-    (if .result == "unchecked" then
-       {text: ("\n" + reason), instead: "\nReason: It is in the list above.", order: [6, -$place]}
-     else empty end),
-    {text: ((if .result | failed then "" else "\n" + expected end) + "\n\n")},
-    {text: ("Probe:\n" + ($probe | shown | fence("bash")) + "\n\n"), instead: "The probe was left out.\n\n", what: "probe", order: [$class + 1, -$place]},
-    (["Old", "old"], ["New", "new"] | . as [$name, $side]
-     | ($claim | runs_on($runs; $side)) as [$one, $two]
-     | (if ([$one, $two] | map({status, timed_out, output, cut}) | .[0] == .[1]) then ["both runs", $one, 0] else ["run 1", $one, -1], ["run 2", $two, -2] end)
-     | . as [$which, $run, $try]
-     | ($run.output // "" | shown) as $output
-     | {text: ("\($name) code, \($which): " + ($run | said_by_run($thing)))},
-       (if $run == null then {text: "\n\n"}
-        elif $output | blank then
-          {text: ((if $run.cut then " What was recorded of the output is blank." else " The probe printed nothing." end) + "\n\n")}
-        else {text: ("\n" + ($output | fence("")) + "\n\n"), instead: " The output was left out.\n\n", what: "output",
-              order: [$class, -$place, (if $side == "old" then 0 else 1 end), $try]} end));
-
-# GitHub's limit is 65,536 characters. It doesn't say of which kind, so a character past U+FFFF counts
-# as two, as in UTF-16.
-def units: length + ([explode[] | select(. > 65535)] | length);
-
-# The pieces, with enough of them left out to save $over characters.
-def leave_out($over):
-  (reduce ([to_entries[] | select(.value.order) | {key, order: .value.order, gain: ((.value.text | units) - (.value.instead | units))}]
-           | sort_by(.order)[] | select(.gain > 0)) as $cut
-     ({over: $over, gone: []}; if .over > 0 then .over -= $cut.gain | .gone += [$cut.key] else . end) | .gone) as $gone
-  | [to_entries[] | .key as $key | .value | if any($gone[]; . == $key) then {top, text: .instead, left_out: .what} else . end];
+# A claim that held, with the inputs that its probe tried and those it says it left out.
+def held_item($asked):
+  [ (if .kind == "edge" then "**Edge case:** " else "" end) + "\"\(.text | sentence(true))\"",
+    "Tried (\($asked.tried | length)): " + ($asked.tried | map(words(false)) | join("; ") | stopped),
+    ($asked.untried // empty | "Not tried: " + sentence) ]
+  | item;
 
 def many($n; $one): "\($n) \($one)\(if $n == 1 then "" else "s" end)";
 def earlier_line: phrase("Earlier reports on this PR: "; earlier_parts; ".") | select(. != "");
 
+# The failures and what was not checked stand open, and what held is folded away. The probes and their
+# outputs are not in the comment. $about is null or [the address of the run], which keeps them. GitHub takes
+# 65,536 characters: eight claims fit with every text as long as plan_shape lets it be.
 def report($plan; $record):
   .new as $new | .old as $old | .counts as $counts
   | (.claims | sort_by(.result as $r | ["contradicted", "look", "unchecked", "confirmed", "held"] | index($r))) as $claims
-  | [range($claims | length) as $i | $claims[$i]
-     | .id as $id | ($plan.claims[] | select(.id == $id)) as $asked
-     | item($record.runs; $asked; $i), ($asked.probe // empty | . as $probe | $claims[$i] | pieces($i; $probe; $record.runs))] as $pieces
-  | def comment:
-      map(.left_out // empty) as $gone
-      | (map(select(.top).text) | add) as $list
-      | map(select(.top | not))
-      | [ "<!-- agent-verify \($new) \($record.plan_sha) -->",
-          "**Verifier: \($counts.confirmed) of \(many($counts.claims; "claim")) held for every input tried" + ($counts | phrase(", "; claim_parts; "") + "." + phrase(" Edge cases: "; edge_parts; "."))
-            + "** " + (if $record.runs == [] then "No \(if . == [] then "probe ran" else "run was recorded" end) on commit `\($new[:7])`." else "Ran commit `\($new[:7])` against `\($old[:7])`, the last commit that it shares with its base branch." end),
-          earlier_line,
-          ($list // empty),
-          (if . == [] then empty else
-             (if $gone == [] then "Every probe and its output are below." else "The probes and outputs that fit are below." end)
-               + (if $record.runs == [] then "" else " Each probe ran beside the PR's code, so code written to fool a probe could have done it." end)
-               + (if $counts.confirmed + $counts.edge_held == 0 then "" else " \"Held\" speaks only for the inputs that were tried, and another one can still fail." end)
-               + (if any($pieces[]; .what == "input list") then " The lists of inputs are in the words of the model that wrote the probes." else "" end),
-             (if $gone == [] then empty else
-                "Left out to keep this comment under GitHub's size limit: "
-                + ([("output", "probe", "input list", "\"Not tried\" text") as $what | ([$gone[] | select(. == $what)] | length) as $n | select($n > 0) | many($n; $what)]
-                   | (.[:-1] | join(", ")) + (if length > 1 then " and " else "" end) + .[-1])
-                + ". The run's artifacts have \(if $gone | length == 1 then "it" else "them" end)." end),
-             "<details>\n<summary>Probes and outputs</summary>\n\n\(map(.text) | add)</details>" end),
-          "React with 👍 if this matches what you see, and 👎 if it doesn't." ]
-      | join("\n\n");
-  # 300 characters are kept for the line on what was left out.
-  ($pieces | comment) as $whole
-  | ($whole | units) as $size
-  | if $size <= 65000 then $whole else $pieces | leave_out($size - 64700) | comment end;
+  | def asked: .id as $id | $plan.claims[] | select(.id == $id);
+    def holding: .result | IN("confirmed", "held");
+    [$claims[] | select(holding) | held_item(asked)] as $held
+  | [ "<!-- agent-verify \($new) \($record.plan_sha) -->",
+      "**Verifier: \($counts.confirmed) of \(many($counts.claims; "claim")) held for every input tried" + ($counts | phrase(", "; claim_parts; "") + "." + phrase(" Edge cases: "; edge_parts; "."))
+        + "** " + (if $record.runs != [] then "Ran commit `\($new[:7])` against `\($old[:7])`."
+                   else "No \(if any($plan.claims[]; .probe) then "run was recorded" else "probe ran" end) on commit `\($new[:7])`." end),
+      earlier_line,
+      ([$claims[] | select(holding | not) | open_item($record.runs; asked)] | select(. != []) | join("\n")),
+      (select($held != []) | "<details>\n<summary>What held (\($held | length)), with the inputs that were tried</summary>\n\n\($held | join("\n"))\n\n</details>"),
+      (select(any($plan.claims[]; .probe)) | $about // empty | "Every probe and its output are in the [run's artifacts](\(.[0])) for 90 days."),
+      "React with 👍 if this report is right about the PR, and 👎 if anything in it is wrong." ]
+  | join("\n\n");
+def run_ok: length == 1 and (.[0] | test("\\Ahttps://github\\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/actions/runs/[0-9]{1,20}\\z"));
 
 # The report on a PR that was not verified. $about is [the cause, the PR's number, the new commit], and
 # behind them the plan's sha when there is one.
@@ -370,5 +302,6 @@ elif $what == "ending" then ending
 elif $what == "fits" then $results[0] | fits($plan[0]; $record[0].runs)
 elif $what == "report" then $results[0] | report($plan[0]; $record[0])
 elif $what == "about" then $about | about_ok
+elif $what == "run" then $about | run_ok
 elif $what == "not verified" then not_verified
 else error("unknown form") end

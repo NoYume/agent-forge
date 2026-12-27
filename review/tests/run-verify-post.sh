@@ -110,7 +110,7 @@ plan_job=success run_job=success judge_job=success
 send() {
   local commit=$1; shift
   rc=0
-  env PATH="$curl_stub:$stub:$PATH" STUB_DIR="$c" GH_TOKEN="$app_token" STUB_TOKEN="$app_token" REVIEW_TOKEN_CHECK="$model_token" CHECKS_READ_PAUSE=0 "$@" \
+  env PATH="$curl_stub:$stub:$PATH" STUB_DIR="$c" GH_TOKEN="$app_token" STUB_TOKEN="$app_token" REVIEW_TOKEN_CHECK="$model_token" GITHUB_RUN_ID=86 CHECKS_READ_PAUSE=0 "$@" \
     "$vdir/verify-post" o/r 7 "$(id "$commit")" "$c/in" "$psha" "$jshas" "$plan_job" "$run_job" "$judge_job" > "$c/stdout" 2> "$c/err" || rc=$?
 }
 # post <commit number> [NAME=value]...: send, with the shas of the files.
@@ -171,8 +171,10 @@ ptest_whole() {
     "$(jq -c '.[0] | [.name, .head_sha, .output.title, .output.summary]' "$c/checks.json")"
   is "a whole run: the comment names the commit and the plan" "<!-- agent-verify $(id 1) $psha -->" "$(body | head -n 1)"
   has "a whole run: the comment's counts" "$(body)" "$headline"
-  has "a whole run: the comment has the outputs" "$(body)" "OUTPUTMARK 2 new"
-  has "a whole run: the comment lists the inputs" "$(body)" "Tried (1): TRIEDMARK two."
+  has "a whole run: the comment has the output of a failure" "$(body)" "OUTPUTMARK 2 new"
+  lacks "a whole run: the comment has no output of what held" "$(body)" "OUTPUTMARK 1"
+  has "a whole run: the comment lists the inputs of what held" "$(body)" "Tried (1): TRIEDMARK one."
+  has "a whole run: the comment links to the run" "$(body)" "[run's artifacts](https://github.com/o/r/actions/runs/86)"
   quiet "a whole run"
 
   # The same files again: the report is there.
@@ -318,7 +320,7 @@ ptest_text() {
     "$(of 1 '[.status, .results, .counts]')"
   quiet "a credential in each of 32 outputs"
 
-  newcase model-token; files 1; edit record.json ".runs[5].output = \"it is $model_token\""; post 1
+  newcase model-token; files 1; edit record.json ".runs[6].output = \"it is $model_token\""; post 1
   ran "the model token in an output"
   is "the model token in an output: a finished report" '"done"' "$(of 1 .status)"
   has "the model token in an output: it is replaced" "$(body)" "$withheld"
@@ -665,6 +667,10 @@ ptest_args() {
   is "a plan sha that is none is refused" "2 0" "$rc $(writes)"
   post 1 GH_TOKEN=
   is "no token is refused" "2 0" "$rc $(writes)"
+  for word in '' '86/x'; do
+    post 1 GITHUB_RUN_ID="$word"
+    is "the run id \"$word\" is refused" "2 0" "$rc $(writes)"
+  done
 }
 
 # === verify-pick

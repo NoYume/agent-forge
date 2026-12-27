@@ -23,7 +23,7 @@
 # Exit: 0 the report is posted, or one is there already. 2 anything else: nothing was posted, or the
 # check stands and the comment is missing or an older one isn't folded.
 # Env: GH_TOKEN, the app's token; REVIEW_TOKEN_CHECK, the model token, to compare only;
-#      CHECKS_READ_PAUSE, which goes to checks.
+#      GITHUB_RUN_ID, the run on GitHub that the report links to; CHECKS_READ_PAUSE, which goes to checks.
 
 set -Eeuo pipefail
 
@@ -55,6 +55,7 @@ command -v gh >/dev/null || die "gh is not installed"
 command -v curl >/dev/null || die "curl is not installed"
 # The token goes into a line of curl's config, which these characters can't leave.
 [[ ${GH_TOKEN:-} =~ ^[A-Za-z0-9._-]+$ ]] || die "GH_TOKEN is not set, or is no token"
+[[ ${GITHUB_RUN_ID:-} =~ ^[0-9]{1,20}$ ]] || die "GITHUB_RUN_ID is not set, or is no number"
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -231,7 +232,8 @@ fi
 # --- The comment. A run that comes back to it goes on to fold what a first run may have left open.
 if [[ -z $own ]]; then
   if [[ -z $cause ]]; then
-    rules report "$tmp/results.json" "$tmp/plan.json" "$tmp/record.json" --earlier "$contradicted" "$look" >"$tmp/report.md"
+    rules report "$tmp/results.json" "$tmp/plan.json" "$tmp/record.json" --run "https://github.com/$repo/actions/runs/$GITHUB_RUN_ID" \
+      --earlier "$contradicted" "$look" >"$tmp/report.md"
   else
     rules report --cause "$cause" "$pr" "$new" ${plan_sha:+"$plan_sha"} --earlier "$contradicted" "$look" >"$tmp/report.md"
   fi
