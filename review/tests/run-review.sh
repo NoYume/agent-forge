@@ -1656,6 +1656,12 @@ arc "a finding GitHub takes nowhere still blocks" "$c" 1
 aok "a finding with no thread goes in the summary" jq -e '(.output.text | fromjson | .findings[0] | [.state, .comment]) == ["open", null]
   and (.output.summary | contains("f1 has no thread"))' <(check_of "$c")
 aok "the summary comment says it too" grep -q 'f1 has no thread' "$c/body.POST.repos_o_r_issues_7_comments"
+# A finding on a whole file, which GitHub refused, is not posted a second time because jq failed.
+c=$(acase '{"name": "x", "kind": "outcome", "list": [{"line": null}]}'); cannot "$c" jq 'has(\"line\")'
+arun "$c" STUB_422=all PATH="$c/bin:$here/review-cases/bin:$PATH"
+arc "a comment that can't be read back is an error" "$c" 2
+aok "and the log says so" grep -qx "can't tell whether the comment for f1 was on a line" <(sed 's/^review-apply: //' "$c/err")
+aok "and it is posted once" test "$(posts "$c" 'POST repos/o/r/pulls/7/comments')" = 1
 
 # Replies, resolving and the label.
 c=$(acase '{"name": "x", "kind": "outcome", "record": true, "list": [{"ref": "f1", "state": "fixed", "reply": "The loop now runs to the end."}]}'); arun "$c"
@@ -1675,6 +1681,13 @@ c=$(acase '{"name": "x", "kind": "outcome", "record": true, "list": [{"ref": "f1
 arc "a reply that fails for another reason is an error" "$c" 2
 c=$(acase '{"name": "x", "kind": "outcome", "record": true, "same_files": true, "f1": {"state": "overridden"}}'); arun "$c"
 aok "a dropped sign-off reopens the thread with the workflow's token" grep -qx "GRAPHQL unresolveReviewThread T1 $(sum_of "$thread_token")" "$c/tokens"
+# The record of a run that stops before the reopening would tell the rerun that the finding is open already.
+c=$(acase '{"name": "x", "kind": "outcome", "record": true, "same_files": true, "f1": {"state": "overridden"}}'); mkdir "$c/bin"
+printf '#!/bin/sh\nfor a; do [ "$a" != reopen ] || exit 5; done\nexec %s "$@"\n' "$(command -v jq)" > "$c/bin/jq"; chmod 755 "$c/bin/jq"
+arun "$c" PATH="$c/bin:$here/review-cases/bin:$PATH"
+arc "threads to reopen that can't be read are an error" "$c" 2
+aok "and the log says so" grep -qx "review-apply: can't read the threads to reopen" "$c/err"
+aok "and the failed check keeps no record, so a rerun reopens the thread" jq -e '.conclusion == "failure" and (.output.text // "") == ""' <(check_of "$c")
 c=$(acase '{"name": "x", "kind": "outcome", "record": true, "reply": "It is meant.", "list": [{"ref": "f1", "state": "intentional", "reply": "The caller relies on it."}]}'); arun "$c"
 arc "a withdrawal in observe mode passes the review" "$c" 0
 aok "the label is added by the app" test "$(jq -c .labels "$c/body.POST.repos_o_r_issues_7_labels")" = '["needs-review"]' -a -n "$(grep -x "POST repos/o/r/issues/7/labels $(sum_of "$app_token")" "$c/tokens")"

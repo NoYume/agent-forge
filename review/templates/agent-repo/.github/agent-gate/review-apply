@@ -82,6 +82,7 @@ die() {
 }
 # Anything set -e catches that I didn't plan for is an error too, not a bare jq or gh status.
 trap 'die "unexpected failure near line $LINENO"' ERR
+. "$dir/holds.sh"
 
 n_pos=0 pos=()
 while (( $# )); do
@@ -196,6 +197,11 @@ if (( bytes + 40 * n_threads > limit )); then
   echo "fail record-too-large"
   exit 1
 fi
+# The threads to resolve and reopen are listed before the record counts. The record holds a reopened
+# finding as open, so with a record from a run that stopped here a rerun would not reopen its thread.
+for key in resolve reopen; do
+  jq -r --arg k "$key" '.post[$k][] | [.id, .thread] | @tsv' "$tmp/outcome.json" >"$tmp/$key.tsv" || die "can't read the threads to $key"
+done
 record_file=$tmp/record.json
 
 # The label first. needs-review holds the PR for the owner, so only jq's status 1 means there is none to add.
@@ -223,7 +229,7 @@ while (( i < n_threads )); do
   posted=1
   if ! post_comment "$tmp/thread.json"; then
     jq -c 'del(.line, .side) + {subject_type: "file"}' "$tmp/thread.json" >"$tmp/thread-file.json"
-    if jq -e 'has("line") | not' "$tmp/thread.json" >/dev/null || ! post_comment "$tmp/thread-file.json"; then
+    if ! holds "whether the comment for $fid was on a line" 'has("line")' "$tmp/thread.json" || ! post_comment "$tmp/thread-file.json"; then
       posted=0
       printf 'GitHub took no comment for %s on its line or on its file, so %s has no thread.\n' "$fid" "$fid" >>"$tmp/notes.txt"
     fi
@@ -254,9 +260,8 @@ done
 
 # Resolving and reopening, with the workflow's token. A refusal is named in the summary and changes
 # nothing else: the verdict reads the record, not the threads.
-threads() { # threads <.post key> <mutation> <what the note says>
-  local key=$1 mutation=$2 verb=$3 fid thread
-  jq -r --arg k "$key" '.post[$k][] | [.id, .thread] | @tsv' "$tmp/outcome.json" >"$tmp/threads" || die "can't read the threads to $verb"
+threads() { # threads <resolve|reopen> <mutation>
+  local verb=$1 mutation=$2 fid thread
   while IFS=$'\t' read -r fid thread; do
     [[ $fid =~ ^f[0-9]+$ ]] || die "a finding has an odd id"
     if [[ $thread =~ ^[A-Za-z0-9_=-]+$ ]] && GH_TOKEN=$REVIEW_THREAD_TOKEN gh api graphql \
@@ -265,10 +270,10 @@ threads() { # threads <.post key> <mutation> <what the note says>
       continue
     fi
     printf 'The review could not %s the thread of %s. It stays as it is until someone with write access changes it.\n' "$verb" "$fid" >>"$tmp/notes.txt"
-  done <"$tmp/threads"
+  done <"$tmp/$verb.tsv"
 }
-threads resolve resolveReviewThread resolve
-threads reopen unresolveReviewThread reopen
+threads resolve resolveReviewThread
+threads reopen unresolveReviewThread
 
 # The summary comment: the app's newest one is updated, or a new one is made. An outcome with no
 # summary (a draft, a fork, a moved head, a refused text) leaves the comment as it is.
