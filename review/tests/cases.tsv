@@ -3062,3 +3062,8 @@ allow	feature	gh api "$u/logs"
 allow	feature	gh api -X DELETE "repos/$R/git/refs/heads/agent/fix/logs"
 allow	feature	gh api -X DELETE "$BASE/git/refs/heads/agent/fix/logs"
 allow	feature	gh api -X DELETE repos/o/r/actions/variables/logs
+# A hooks key that a `:+` takes away, with the flag beside it or outside.
+deny	feature	git config ${X:+--unset core.hooksPath}
+deny	feature	git config ${X:+--unset-all core.hooksPath}
+deny	feature	git config ${X:+--unset} core.hooksPath
+deny	feature	git config ${X:+unset core.hooksPath}
