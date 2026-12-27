@@ -254,11 +254,15 @@ if has "$delete_method" &&
   deny "$runs_reason"
 fi
 any_run='(^|/)actions/(runs|artifacts)/[^/?#]'
+# Only a run's logs can be deleted, so a path that ends in them is a run's, whatever stands in front. Not one that may
+# name something `logs`, as a branch.
+run_logs='/logs/?([?#].*)?$'
+named_logs='/(git|contents|labels|environments|variables|secrets|teams)/'
 # A path in a repo that names something else, such as a comment or a cache, is no run, whatever its id holds.
 no_run='^[^$`]*repos/([^/]+/)?[^/]+/(issues|pulls|comments|releases|labels|git|contents|deployments|environments|hooks|keys|actions/(caches|secrets|variables))/'
 # As for reactions: may a call whose path or method only a run would tell delete one?
 may_delete=0
-if has "(^|[^[:alnum:]_-]|-[[:alpha:]]*X)[Dd][Ee][Ll][Ee][Tt][Ee]([^[:alnum:]_-]|$)" && has "/(runs|artifacts)([^[:alnum:]_-]|$)|${w}run([^[:alnum:]_-]|$)"; then
+if has "(^|[^[:alnum:]_-]|-[[:alpha:]]*X)[Dd][Ee][Ll][Ee][Tt][Ee]([^[:alnum:]_-]|$)" && has "/(runs|artifacts|logs)([^[:alnum:]_-]|$)|${w}run([^[:alnum:]_-]|$)"; then
   reacts=1
   ! { has '/actions/([^[:space:]]*/)?(runs|artifacts)([^[:alnum:]_-]|$)' && has "$delete_method"; } || may_delete=1
 fi
@@ -1514,7 +1518,7 @@ judge_api() {
           [[ $1 == *[\$\`]* ]] || return 0
         else
           path=1
-          [[ ! $1 =~ $any_run ]] || runs=1
+          [[ ! $1 =~ $any_run && ( ! $1 =~ $run_logs || $1 =~ $named_logs ) ]] || runs=1
           [[ ! $1 =~ $no_run ]] || no_runs=1
           if is_reactions "$1"; then marks=1
           elif [[ ( $1 == *[\$\`]* || $1 != *[[:alnum:]]* ) && ! $1 =~ $no_reaction && ! $1 =~ $known_end ]]; then unknown=1; fi

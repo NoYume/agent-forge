@@ -3052,3 +3052,13 @@ deny	feature	REPO=o; curl -X PATCH "https://api.github.com/repos/$REPO/$NAME" -d
 deny	feature	R=$(curl -s https://api.github.com/repos/o/r/forks | jq -r '.[0].full_name'); curl -X DELETE "https://api.github.com/repos/$R"
 deny	feature	R=$(curl -s https://api.github.com/repos/o/r/forks | jq -r '.[0].full_name'); curl -X PATCH "https://api.github.com/repos/$R" -d @b.json
 allow	feature	REPO=o/r; curl -X POST "https://api.github.com/repos/$REPO/$(cat a/b/kind)" -d @b.json
+# A path that ends in /logs is a run's, also when its start comes from another call.
+deny	feature	gh api repos/o/r/actions/runs --jq '.workflow_runs[].url' | while read -r u; do gh api -X DELETE "$u/logs"; done
+deny	feature	gh api repos/o/r/actions/runs --jq '.workflow_runs[].url' | xargs -I{} gh api -X DELETE {}/logs
+deny	feature	gh api repos/o/r/actions/runs --jq '.workflow_runs[].url' | xargs -I URL gh api URL/logs --method DELETE
+deny	feature	while read -r u; do gh api -X DELETE "$u/logs"; done < urls.txt
+deny	feature	gh api -X DELETE "repos/$R/$P/logs?x=1"
+allow	feature	gh api "$u/logs"
+allow	feature	gh api -X DELETE "repos/$R/git/refs/heads/agent/fix/logs"
+allow	feature	gh api -X DELETE "$BASE/git/refs/heads/agent/fix/logs"
+allow	feature	gh api -X DELETE repos/o/r/actions/variables/logs
