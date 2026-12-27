@@ -3076,3 +3076,9 @@ deny	feature	O="${X:+--unset core.hooksPath}"; git config $O
 deny	feature	A="config ${X:+--unset core.hooksPath}"; git $A
 deny	feature	git config ${X:+--unset ${K:-core.hooksPath}}
 allow	feature	git config ${X:+--unset user.name}
+# Also when the command has no variable and names no run, and beside a folder called git.
+deny	feature	cat urls.txt | xargs -I{} gh api -X DELETE {}/logs
+deny	feature	xargs -I{} sh -c 'gh api -X DELETE {}/logs' < urls.txt
+deny	feature	u=$(jq -r .url ~/git/r/run.json); gh api -X DELETE "$u/logs"
+allow	feature	gh api -X DELETE "$(cat base.txt)/git/refs/heads/x/logs"
+allow	feature	gh api repos/o/r/issues/5 --jq .title; rm -r build/logs/old   # delete the old ones
