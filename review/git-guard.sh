@@ -191,7 +191,7 @@ fi
 # repo, so a path that ends in one counts as the repo's and is refused.
 lists='issues|pulls|releases|labels|comments|dispatches|forks|milestones|deployments|actions|git|contents'
 flat=$typed
-[[ $typed != *repos/* || $typed != *\$* ]] || flat=$(LC_ALL=C sed -E "s#(repos/[\"']?(\\\$\([^()]*\)|\\\$\{?[A-Za-z_][A-Za-z0-9_]*\}?)[\"']?)/($lists)([[:space:]\"';&|)>]|\$)#\1/_/\3\4#g" <<<"$typed")
+[[ $typed != *repos/* || $typed != *\$* ]] || flat=$(LC_ALL=C sed -E "s#(repos/[\"']?(\\\$\([^()]*\)|\\\$\{?[A-Za-z_][A-Za-z0-9_]*\}?)[\"']?)/($lists)([[:space:]\"';&|)>?]|\$)#\1/_/\3\4#g" <<<"$typed")
 # Without the slash, an operator behind the name is taken for part of it. `<` is left to a <placeholder>.
 repo_url='repos/[^/[:space:]]+/[^/[:space:]]+(/?([[:space:]\"'"'"']|$)|/[;&|)>])'
 settings="Repo settings, rulesets and branch protection are the user's. Give the user the command instead."
