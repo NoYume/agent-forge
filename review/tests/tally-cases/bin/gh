@@ -4,6 +4,8 @@
 #   prs.json          the merged PRs as `gh pr list --json number,title,headRefOid` gives them
 #   record-<n>.json   the review's record of PR n, one JSON object. The stub serves it as the text of
 #                     the app's "review verdict" check on that PR's head. A PR with no file has no check.
+#   earlier-<n>.json  the record of an earlier review of PR n, served the same way on commit e<n>,
+#                     which the PR's commits then list before its head.
 # A call whose arguments contain $STUB_FAIL fails with HTTP 500.
 set -uo pipefail
 
@@ -28,13 +30,17 @@ case "$1 ${2:-}" in
     case $path in
       repos/*/pulls/*/commits*)
         n=${path#repos/*/pulls/}; n=${n%%/*}
-        jq --argjson n "$n" '[.[] | select(.number == $n) | {sha: .headRefOid}]' "$d/prs.json" ;;
+        earlier=''
+        [[ ! -f $d/earlier-$n.json ]] || earlier=e$n
+        jq --argjson n "$n" --arg e "$earlier" '[{sha: ($e | select(. != ""))}, (.[] | select(.number == $n) | {sha: .headRefOid})]' "$d/prs.json" ;;
       repos/*/commits/*/check-runs*)
         sha=${path#repos/*/commits/}; sha=${sha%%/*}
         n=$(jq -r --arg s "$sha" '.[] | select(.headRefOid == $s) | .number' "$d/prs.json")
-        if [[ -n $n && -f $d/record-$n.json ]]; then
-          jq -n --rawfile t "$d/record-$n.json" --argjson n "$n" \
-            '{total_count: 1, check_runs: [{id: (1000 + $n), name: "review verdict", status: "completed",
+        record=record base=1000
+        if [[ $sha == e* ]]; then n=${sha#e} record=earlier base=500; fi
+        if [[ -n $n && -f $d/$record-$n.json ]]; then
+          jq -n --rawfile t "$d/$record-$n.json" --argjson n "$n" --argjson base "$base" \
+            '{total_count: 1, check_runs: [{id: ($base + $n), name: "review verdict", status: "completed",
               conclusion: "success", app: {slug: "code-review-penguin"}, output: {text: ($t | rtrimstr("\n"))}}]}'
         else
           echo '{"total_count": 0, "check_runs": []}'
