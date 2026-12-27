@@ -584,7 +584,7 @@ case $cmd in
     report_ok=false
     if [[ $status == ok && $plan == review && -f $R/rules.json ]]; then
       sha=$(jq -r 'if .has_rules == true then .sha else "" end' "$R/rules.json") \
-        || echo "review-read: can't read which REVIEW.md the review had, so its report isn't used" >&2
+        || { sha=''; echo "review-read: can't read which REVIEW.md the review had, so its report isn't used" >&2; }
       if [[ $sha =~ ^[0-9a-f]{12,}$ ]]; then
         why=
         if ! jq -e -s --arg c "git show $sha:REVIEW.md" "$last_session"'

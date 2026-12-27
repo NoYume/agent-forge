@@ -109,7 +109,8 @@ if env -u GATE_EVENT_ACTION -u GATE_EVENT_LABEL -u GATE_EVENT_SENDER -u GATE_EVE
      && jq -e '.reasons | type == "array" and all(.[]; (.code | type) == "string")' "$tmp/gate-out.json" >/dev/null 2>"$tmp/err"; then
     jq '[.reasons[].code] | unique' "$tmp/gate-out.json" >"$tmp/reasons.json"
   else
-    echo "review-gather: the gate's rules could not be run on this PR: $(head -n 1 "$tmp/err")" >&2
+    why=$(head -n 1 "$tmp/err")
+    echo "review-gather: the gate's rules could not be run on this PR: ${why:-the answer has no list of reasons}" >&2
   fi
 else
   echo "review-gather: the gate's facts could not be read, so I read the files myself: $(head -n 1 "$tmp/err")" >&2
