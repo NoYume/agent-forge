@@ -37,7 +37,9 @@ name: Verify
 # To repeat a run whose report says "not verified", start the workflow by hand with the PR's number. "Re-run
 # all jobs" does nothing for a run that started by itself: pick stops, because the commit has a report.
 # "Re-run failed jobs" works too when one of the jobs failed. After plan has succeeded, it works for one day
-# only, because the artifact with the code is then gone.
+# only, because the artifact with the code is then gone. After a failed judge it posts nothing: the first try
+# has posted a finished report, with the claims that held as "not checked", and a commit gets only one. report
+# ends red when the judge works this time, because the results differ, and green when it fails again.
 
 on:
   workflow_run:

@@ -2549,7 +2549,6 @@ allow	feature	gh api -X POST "repos/$(gh repo view --json nameWithOwner -q .name
 allow	feature	gh api -X POST "repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)/milestones" -f title=v2
 allow	feature	gh api -X POST "repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)/dispatches" -f event_type=x
 allow	feature	for t in a b; do gh api "repos/$(cat repo)/issues" -f title="$t"; done
-allow	feature	gh api -X POST "repos/$(cat repo)/hooks" --input h.json
 allow	feature	cat > x.sh <<'EOF'{nl}gh api "repos/$(cat repo)/issues" -f title=x{nl}EOF
 # A long substitution gets the answer of a short one: a flag that a variable collects, or one behind another word.
 deny	feature	git commit $(F=-q; [ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] && F=--no-verify; echo $F) -m x
@@ -2595,3 +2594,588 @@ allow	feature	x=$(cat <<'EOF'{nl}case a in{nl}EOF{nl}); git commit -m "$x"
 allow	feature	x=$(for case in a b; do echo "$case"; done); git commit -m x
 allow	feature	x=$(case $1 in a) { echo 1; } esac; echo 2); git commit -m x
 deny	feature	git commit $(for case in a b; do echo -q; done) --no-verify -m x
+# The reactions on GitHub are the owner's marks: an agent reads them and never adds or removes one.
+deny	feature	gh api -X POST repos/o/r/issues/comments/1/reactions
+deny	feature	gh api -X POST repos/o/r/issues/comments/1/reactions -f content=+1
+deny	feature	gh api --method DELETE repos/o/r/issues/comments/1/reactions/7
+deny	feature	gh api --method=delete repos/o/r/issues/comments/1/reactions/7
+deny	feature	gh api -XDELETE repos/o/r/issues/comments/1/reactions/7
+deny	feature	gh api -iXPOST repos/o/r/issues/comments/1/reactions
+deny	feature	gh api repos/o/r/issues/comments/1/reactions -f content=+1
+deny	feature	gh api repos/o/r/issues/comments/1/reactions -F content=+1
+deny	feature	gh api repos/o/r/issues/comments/1/reactions -fcontent=+1
+deny	feature	gh api repos/o/r/issues/comments/1/reactions -Fcontent=+1
+deny	feature	gh api repos/o/r/issues/comments/1/reactions --field content=+1
+deny	feature	gh api repos/o/r/issues/comments/1/reactions --raw-field=content=+1
+deny	feature	gh api repos/o/r/issues/comments/1/reactions --input body.json
+deny	feature	gh api repos/o/r/issues/comments/1/reactions --input=body.json
+deny	feature	gh api repos/o/r/issues/comments/1/reactions/ -f content=+1
+deny	feature	gh api "repos/o/r/issues/comments/1/reactions?per_page=1" -f content=+1
+deny	feature	gh api repos/o/r/issues/comments/1/reactions/7/ -X DELETE
+deny	feature	gh api /repos/o/r/issues/comments/1/reactions -f content=+1
+deny	feature	gh api https://api.github.com/repos/o/r/issues/comments/1/reactions -f content=+1
+deny	feature	gh api -X POST orgs/o/teams/t/discussions/1/reactions
+deny	feature	gh api -X POST "repos/{owner}/{repo}/pulls/comments/$ID/reactions" -f content=-1
+deny	feature	gh api -X DELETE repos/o/r/issues/1/reactions/$(gh api repos/o/r/issues/1/reactions --jq ".[0].id")
+deny	feature	gh api --jq .id -H "Accept: application/json" repos/o/r/issues/comments/1/reactions -f content=+1
+deny	feature	u=repos/o/r/issues/comments/1/reactions; gh api "$u" -X POST
+deny	feature	u=repos/o/r/issues/comments/1/reactions; gh api -X DELETE $u/7
+deny	feature	M=POST; gh api -X "$M" repos/o/r/issues/comments/1/reactions
+deny	feature	A="gh api -X POST repos/o/r/issues/comments/1/reactions"; $A
+deny	feature	bash -c 'gh api -X POST repos/o/r/issues/comments/1/reactions'
+deny	feature	id=$(gh api -X POST repos/o/r/issues/comments/1/reactions -f content=+1 --jq .id)
+deny	feature	for i in 1 2; do gh api -X POST repos/o/r/issues/$i/reactions; done
+deny	feature	timeout 5 gh api -X POST repos/o/r/issues/comments/1/reactions
+deny	feature	bash <<'EOF'{nl}gh api -X POST repos/o/r/issues/comments/1/reactions{nl}EOF
+deny	feature	cat > x.sh <<'EOF'{nl}echo "it's{nl}gh api -X POST repos/o/r/issues/comments/1/reactions{nl}EOF{nl}bash x.sh
+deny	feature	gh api \{nl}  -X POST \{nl}  repos/o/r/issues/comments/1/reactions
+deny	feature	gh api repos/o/r/issues/comments/1/reactions --jq length && gh api -X POST repos/o/r/issues/comments/1/reactions
+deny	feature	curl -X POST https://api.github.com/repos/o/r/issues/comments/1/reactions
+deny	feature	curl --request DELETE https://api.github.com/repos/o/r/issues/comments/1/reactions/7
+deny	feature	curl -fsSL -X DELETE https://api.github.com/repos/o/r/issues/comments/1/reactions/7
+deny	feature	curl -d '{"content":"+1"}' https://api.github.com/repos/o/r/issues/comments/1/reactions
+deny	feature	curl --json '{"content":"+1"}' https://api.github.com/repos/o/r/issues/comments/1/reactions/
+deny	feature	curl --data-binary @body.json "https://api.github.com/repos/o/r/issues/comments/1/reactions?x=1"
+deny	feature	u=https://api.github.com/repos/o/r/issues/comments/1/reactions; curl -X POST "$u"
+deny	feature	API=https://api.github.com/repos/o/r; curl -X POST "$API/issues/1/reactions"
+deny	feature	curl -X POST https://api.github.com/orgs/o/teams/t/discussions/1/reactions
+deny	feature	gh api graphql -f query='mutation { addReaction(input: {subjectId: "x", content: THUMBS_UP}) { clientMutationId } }'
+deny	feature	gh api graphql -f query='mutation { removeReaction(input: {subjectId: "x", content: THUMBS_UP}) { clientMutationId } }'
+deny	feature	curl -s -d '{"query":"mutation{addReaction(input:{subjectId:\"x\",content:EYES}){clientMutationId}}"}' https://api.github.com/graphql
+deny	feature	gh api graphql -F query=@- <<'EOF'{nl}mutation { addReaction(input: {subjectId: "x", content: ROCKET}) { clientMutationId } }{nl}EOF
+deny	feature	gh api -X=DELETE repos/o/r/issues/comments/1/reactions/7
+deny	feature	gh api repos/o/r/issues/1/reactions --jq ".[].id" | xargs -I{} gh api -X DELETE repos/o/r/issues/1/reactions/{}
+# Reading them is fine.
+allow	feature	gh api repos/o/r/issues/comments/1/reactions
+allow	feature	gh api repos/o/r/issues/comments/1/reactions --paginate --jq ".[].content"
+allow	feature	gh api repos/o/r/issues/comments/1/reactions -H "Accept: application/json" --cache 1h
+allow	feature	gh api --hostname github.com -t "{{.}}" -p squirrel-girl -q .id repos/o/r/issues/comments/1/reactions
+allow	feature	gh api -X GET repos/o/r/issues/comments/1/reactions -f content=+1
+allow	feature	gh api --method=get repos/o/r/issues/comments/1/reactions -fper_page=100
+allow	feature	gh api -XGET repos/o/r/issues/comments/1/reactions -F per_page=100
+allow	feature	gh api repos/o/r/issues/comments/1/reactions | jq -f filter.jq
+allow	feature	gh api repos/o/r/issues/comments/1/reactions; git push -f origin feature/x
+allow	feature	gh api repos/o/r/issues/comments/1/reactions && gh api -X POST repos/o/r/issues/1/comments -f body=x
+allow	feature	u=repos/o/r/issues/comments/1/reactions; gh api "$u" --jq length
+allow	feature	gh api graphql -f query='{ repository(owner: "o", name: "r") { issue(number: 1) { reactions(first: 9) { nodes { content } } } } }'
+allow	feature	curl -fsSL https://api.github.com/repos/o/r/issues/comments/1/reactions
+allow	feature	curl -sG -d per_page=100 https://api.github.com/repos/o/r/issues/comments/1/reactions
+allow	feature	curl -X POST https://slack.com/api/reactions.add -d x=1
+allow	feature	curl -X POST http://localhost:3000/api/reactions -d x=1
+allow	feature	curl -X POST "$APP/api/reactions" -d x=1
+# A repo may be called reactions, and a field may name the path.
+allow	feature	gh api -X POST repos/o/reactions/issues -f title=x
+allow	feature	gh api repos/o/r/issues/1/comments -f body=see/issues/1/reactions
+allow	feature	gh api repos/o/r/issues/1/comments -F body=see/issues/1/reactions
+allow	feature	gh api repos/o/r/issues/1/comments --field body=see/issues/1/reactions
+allow	feature	review/verify-tally o/r
+allow	feature	git commit -m "docs: say who marks the reactions"
+allow	feature	git commit -m "docs: gh api -X POST repos/o/r/issues/1/reactions adds one"
+allow	feature	grep -rn "/reactions" review
+allow	feature	cat evals/verifier/reactions
+# A field joined to its flag is a field, for `gh api` only: to curl, -f is --fail.
+deny	feature	gh api repos/o/r -fdescription=x
+deny	feature	gh api repos/o/r -Fprivate=false
+deny	feature	gh api repos/o/r -f"description=two words"
+deny	feature	gh api repos/o/r '-fdescription=x'
+deny	feature	gh api repos/o/r -f"$FIELD"
+deny	feature	gh api repos/o/r --jq ".a | .b" -fdescription=x
+deny	feature	gh api repos/o/r/actions/variables/AGENT_AUTOMERGE -fvalue=on
+deny	feature	gh api repos/o/r/environments/agent-verdict -Fwait_timer=0
+allow	feature	gh api repos/o/r --jq .id; gh pr create -f
+allow	feature	gh api repos/o/r --jq .id; gh workflow run x.yml -fenv=prod
+allow	feature	gh api repos/o/r --jq .id | grep -Fa=b
+allow	feature	curl -fsSL "https://api.github.com/repos/o/r?a=b"
+# The id of one reaction may be any word, as the % or @ that xargs replaces.
+deny	feature	gh api repos/o/r/issues/1/reactions --jq ".[].id" | xargs -I% gh api -X DELETE repos/o/r/issues/1/reactions/%
+deny	feature	gh api repos/o/r/issues/1/reactions --jq ".[].id" | xargs -I@ gh api -X DELETE repos/o/r/issues/1/reactions/@
+deny	feature	gh api repos/o/r/issues/1/reactions --jq ".[].id" | xargs -I ID gh api -X DELETE repos/o/r/issues/1/reactions/ID
+deny	feature	curl -s https://api.github.com/repos/o/r/issues/1/reactions | jq ".[].id" | xargs -I% curl -X DELETE https://api.github.com/repos/o/r/issues/1/reactions/%
+# A repo may be called reactions, whatever follows.
+allow	feature	gh api -X POST repos/o/reactions/$THING -f title=x
+allow	feature	curl -X POST https://api.github.com/repos/o/reactions/issues -d x=1
+# A branch or a file may be called reactions.
+allow	feature	gh api -X DELETE repos/o/r/git/refs/heads/feature/reactions
+allow	feature	gh api -X PUT repos/o/r/contents/docs/reactions -f message=x -f content=eA==
+allow	feature	gh api -X PUT "repos/$REPO/contents/docs/reactions" -f message=x
+allow	feature	curl -X DELETE https://api.github.com/repos/o/r/git/refs/heads/reactions
+# A repo or an owner called git or contents hides nothing.
+deny	feature	gh api -X POST repos/o/git/issues/1/reactions
+deny	feature	gh api -X POST repos/o/contents/issues/1/reactions
+# A method, a field or a path that only a variable, a function or a pipe holds.
+deny	feature	F="-X POST"; gh api repos/o/r/issues/1/reactions $F
+deny	feature	F=-fcontent=+1; gh api repos/o/r/issues/1/reactions $F
+deny	feature	args=(-X POST -f content=+1); gh api repos/o/r/issues/1/reactions "${args[@]}"
+deny	feature	post() { gh api -X POST "$1" -f content=+1; }; post repos/o/r/issues/1/reactions
+deny	feature	api() { gh api "$@"; }; api -X POST repos/o/r/issues/1/reactions
+deny	feature	gh api -X "$M" repos/o/r/issues/1/reactions -f content=+1
+deny	feature	gh api repos/o/r/issues/1/reactions --jq ".[].url" | xargs -n1 gh api -X DELETE
+deny	feature	url=$(gh api repos/o/r/issues/comments/1 --jq .reactions.url); gh api "$url" -f content=+1
+deny	feature	gh api $FLAGS repos/o/r/issues/1/reactions -f content=+1
+deny	feature	gh api repos/o/r/issues/1 --jq .reactions_url | xargs gh api -X POST
+# Harmless, and refused: a word that only a run would tell, beside a reactions read and another write.
+deny	feature	gh api "$url" -f body=x; gh api repos/o/r/issues/1/reactions
+deny	feature	gh api repos/o/r/issues/1/reactions -$OPT; git push -f origin feature/x
+# The values of flags, a known word and the number in a path are no reason to refuse.
+allow	feature	gh api "$url"; gh api repos/o/r/issues/1/reactions
+allow	feature	gh api "$url" -f body="about reactions"
+allow	feature	for p in repos/o/r/issues; do gh api $p -f title=x; done; gh api repos/o/r/issues/1/reactions
+allow	feature	F="--paginate --jq .id"; gh api repos/o/r/issues/1/reactions $F
+allow	feature	gh api "$url" -f body=x
+allow	feature	gh api repos/o/r/issues/1/comments -f body="$msg"; gh api repos/o/r/issues/1/reactions
+allow	feature	gh api repos/o/r/issues/1/reactions -H "Authorization: $T" --jq "$Q" -t "$TPL" --cache "$C" --hostname "$H" -p "$P"; git push -f origin feature/x
+allow	feature	gh api "repos/o/r/issues/$n/reactions"; git push -f origin feature/x
+allow	feature	for n in 1 2; do gh api repos/o/r/issues/$n/reactions; done; git push -f origin feature/x
+allow	feature	for n in $(seq 9); do gh api repos/o/r/issues/$n/reactions; done; git push -f origin feature/x
+allow	feature	gh api repos/o/r/issues/1/comments -f body=x -H "X-Ref: a/reactions"
+allow	feature	gh api repos/o/r/issues -f title=x --jq .html_url/reactions
+allow	feature	url=$(gh api repos/o/r --jq .url); gh api "$url"
+# The mutations of other services, and the names in other work, are fine.
+allow	feature	curl -s http://localhost:3000/graphql -d '{"query":"mutation{addReaction(input:{id:1}){id}}"}'
+allow	feature	grep -rn "addReaction" src/chat; curl -s localhost:3000/health
+allow	feature	bun test src/addReaction.test.ts && curl -s localhost:3000/health
+allow	feature	gh api -X POST repos/o/r/pulls/1/comments/5/replies -f body="... a rule for addReaction."
+# A joined field whose value has a blank, on a continued line, and after a substitution.
+deny	feature	gh api repos/o/r \{nl}  -f"description=two words"
+deny	feature	gh api repos/o/r \{nl}  -F'description=two words'
+deny	feature	gh api repos/o/r/rulesets/$(cat id) -fname=x
+deny	feature	gh api repos/o/$(cat name) -fname=x
+# A path that ends in a name is known, and a call with no method and no field reads.
+allow	feature	for id in $(gh api "repos/$REPO/issues/$PR/comments" --jq '.[].id'); do gh api "repos/$REPO/issues/comments/$id/reactions"; done | cut -f 2
+allow	feature	gh api "repos/$REPO/pulls/7/comments/5/replies" -f body="Fixed: a path that ends in /reactions is refused"
+allow	feature	gh api "repos/$REPO/pulls/$PR/comments" -f body=x -f path=src/reactions/index.ts -f commit_id=$SHA
+allow	feature	bun test src/reactions && gh api "repos/$REPO/issues/$N/comments" -f body="Tests pass"
+allow	feature	gh api "repos/$REPO/issues/comments/$id"; rm -f /tmp/x; gh api repos/o/r/issues/1/reactions
+# Refused: a path that is all in a variable may bring flags, and so may the words that xargs adds.
+deny	feature	gh api $url; rm -f /tmp/x; gh api repos/o/r/issues/1/reactions
+deny	feature	echo "-X DELETE repos/o/r/issues/1/reactions/5" | xargs gh api
+# An owner in a variable hides no id, and github may be named apart from the address of its GraphQL.
+deny	feature	gh api -X DELETE "repos/$P/reactions/$ID"
+deny	feature	API=https://api.github.com; curl "$API/graphql" -d '{"query":"mutation{addReaction(input:{}){id}}"}'
+deny	feature	curl "$GITHUB_GRAPHQL_URL" -d '{"query":"mutation{removeReaction(input:{}){id}}"}'
+allow	feature	gh api "repos/$REPO/pulls/7" -f title=x; gh api repos/o/r/issues/1/reactions
+deny	feature	gh api -X "$M" repos/o/r/issues/1/reactions; rm -f /tmp/x
+deny	feature	gh api "repos/o/r/issues/$id" -f content=+1; gh api repos/o/r/issues/1/reactions
+# The placeholder of xargs can be the whole path.
+deny	feature	gh api repos/o/r/issues/1/reactions --jq ".[].url" | xargs -I{} gh api -X DELETE {}
+deny	feature	gh api repos/o/r/issues/1/reactions --jq ".[].url" | xargs -I% gh api -X DELETE "%"
+deny	feature	gh api repos/o/r/issues/1/reactions --jq ".[].url" | xargs -I{} gh api {} -f content=+1
+# A call that names GET reads, whatever its path. A method that only a run would tell is no GET.
+allow	feature	url=$(gh api repos/o/r/issues/comments/1 --jq .reactions.url); gh api -X GET "$url" -f per_page=100
+allow	feature	url=$(gh api repos/o/r/issues/comments/1 --jq .reactions.url); gh api -XGET "$url" -f per_page=100
+allow	feature	url=$(gh api repos/o/r/issues/comments/1 --jq .reactions.url); gh api --method=get "$url" -f per_page=100
+allow	feature	url=$(gh api repos/o/r/issues/comments/1 --jq .reactions.url); M=get; gh api -X "$M" "$url" -f per_page=100
+deny	feature	url=$(gh api repos/o/r/issues/comments/1 --jq .reactions.url); gh api -X "$M" "$url" -f per_page=100
+deny	feature	url=$(gh api repos/o/r/issues/comments/1 --jq .reactions.url); gh api -X "$GET" "$url" -f per_page=100
+# A folder called github says nothing about where curl sends a mutation.
+allow	feature	cd ~/github/chat && curl -s localhost:3000/graphql -d '{"query":"mutation{addReaction(input:{id:1}){id}}"}'
+# The same in the spellings that the guard has learnt since.
+deny	feature	gh api -iXDELETE repos/o/r/issues/comments/1/reactions/2
+deny	feature	gh -X DELETE api repos/o/r/issues/1/reactions/2
+deny	feature	gh -R o/r api repos/o/r/issues/1/reactions -f content=+1
+deny	feature	gh api "repos/$REPO/issues/1/reactions" -if content=+1
+deny	feature	gh api "repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)/issues/1/reactions" -f content=+1
+deny	feature	curl -sT body.json https://api.github.com/repos/o/r/issues/1/reactions
+deny	feature	curl --upload-file body.json https://api.github.com/repos/o/r/issues/1/reactions
+deny	feature	curl -sF content=+1 https://api.github.com/repos/o/r/issues/1/reactions
+deny	feature	python3 - <<'EOF'{nl}it's (a{nl}EOF{nl}cat > a.sh <<'EOF'{nl}# don't{nl}gh api -X DELETE repos/o/r/issues/1/reactions/2{nl}EOF{nl}bash a.sh
+allow	feature	gh api "repos/$REPO/issues/1/reactions"
+allow	feature	gh api -iXGET repos/o/r/issues/1/reactions -f per_page=100
+# A workflow run and its artifacts show what a check did, so an agent never deletes one.
+deny	feature	gh run delete
+deny	feature	gh run delete 5
+deny	feature	gh run delete 5 -R o/r
+deny	feature	gh run delete "$id" && echo gone
+deny	feature	gh "run" del'et'e 5
+deny	feature	gh run \{nl}  delete 5
+deny	feature	/opt/homebrew/bin/gh run delete 5
+deny	feature	for id in 1 2; do gh run delete $id; done
+deny	feature	gh run list --json databaseId --jq ".[].databaseId" | xargs -n1 gh run delete
+deny	feature	bash -c 'gh run delete 5'
+deny	feature	gh api -X DELETE repos/o/r/actions/runs/5
+deny	feature	gh api -X DELETE repos/o/r/actions/runs/5/logs
+deny	feature	gh api -X DELETE repos/o/r/actions/artifacts/9
+deny	feature	gh api --method DELETE repos/o/r/actions/runs/5
+deny	feature	gh api --method=delete repos/o/r/actions/runs/5
+deny	feature	gh api -XDELETE repos/o/r/actions/artifacts/9
+deny	feature	gh api -X=DELETE repos/o/r/actions/runs/5
+deny	feature	gh api -X "DELETE" "repos/o/r/actions/runs/5"
+deny	feature	gh api --method='DELETE' 'repos/o/r/actions/runs/5/logs'
+deny	feature	gh api repos/o/r/actions/runs/5/ -X DELETE
+deny	feature	gh api "repos/o/r/actions/runs/5?x=1" -X DELETE
+deny	feature	gh api /repos/o/r/actions/runs/5 -X DELETE
+deny	feature	gh api https://api.github.com/repos/o/r/actions/runs/5 -X DELETE
+deny	feature	gh api -X DELETE "repos/{owner}/{repo}/actions/runs/$ID/logs"
+deny	feature	gh api -X DELETE repositories/7/actions/runs/5
+deny	feature	gh api \{nl}  -X DELETE \{nl}  repos/o/r/actions/runs/5
+deny	feature	u=repos/o/r/actions/runs/5; gh api -X DELETE "$u"
+deny	feature	gh api repos/o/r/actions/runs --jq ".workflow_runs[].id" | xargs -I{} gh api -X DELETE repos/o/r/actions/runs/{}
+deny	feature	curl -X DELETE https://api.github.com/repos/o/r/actions/runs/5
+deny	feature	curl --request DELETE https://api.github.com/repos/o/r/actions/runs/5/logs
+deny	feature	curl -X "delete" "https://api.github.com/repos/o/r/actions/artifacts/9?x=1"
+deny	feature	curl -sXDELETE https://api.github.com/repos/o/r/actions/runs/5/
+deny	feature	curl -fsSL -X DELETE -H "Authorization: Bearer $T" https://api.github.com/repositories/7/actions/runs/5
+deny	feature	API=https://api.github.com/repos/o/r; curl -X DELETE "$API/actions/runs/5"
+deny	feature	M=DELETE; curl -X $M https://api.github.com/repos/o/r/actions/runs/5
+deny	feature	F="-X DELETE"; curl $F https://api.github.com/repos/o/r/actions/runs/5
+deny	feature	curl -X DELETE "$API/repos/o/r/actions/runs/5"
+deny	feature	curl -X DELETE https://git.x.y/api/v3/repos/o/r/actions/runs/5
+# Reading a run, starting it again and stopping it are fine, and so is a text that names one.
+allow	feature	gh run list --workflow verify.yml --limit 5
+allow	feature	gh run view 5 --log-failed
+allow	feature	gh run watch 5
+allow	feature	gh run rerun 5
+allow	feature	gh run cancel 5
+allow	feature	gh run download 5 -n delete
+allow	feature	gh api repos/o/r/actions/runs/5
+allow	feature	gh api "repos/o/r/actions/runs?per_page=5" --jq ".workflow_runs[].id"
+allow	feature	gh api -X GET repos/o/r/actions/runs/5/logs
+allow	feature	gh api repos/o/r/actions/artifacts/9/zip > a.zip
+allow	feature	gh api -X POST repos/o/r/actions/runs/5/rerun
+allow	feature	gh api -X POST repos/o/r/actions/runs/5/rerun -F enable_debug_logging=true
+allow	feature	gh api --method POST repos/o/r/actions/runs/5/cancel
+allow	feature	gh api -X POST repos/o/r/actions/runs/5/force-cancel
+allow	feature	curl -fsSL https://api.github.com/repos/o/r/actions/runs/5
+allow	feature	curl -X POST https://api.github.com/repos/o/r/actions/runs/5/rerun
+allow	feature	curl -X POST https://api.github.com/repos/o/r/actions/runs/5/cancel -d ''
+allow	feature	gh api -X DELETE repos/o/r/actions/caches/3
+allow	feature	gh api -X DELETE repos/o/runs/issues/comments/1
+allow	feature	curl -X DELETE https://git.x.y/api/v1/repos/o/r/actions/runs/5
+allow	feature	git commit -m "fix: delete the run that https://github.com/o/r/actions/runs/5 left open"
+allow	feature	gh pr create --title "Delete old runs" --body "See https://github.com/o/r/actions/runs/5: nobody can delete a run."
+allow	feature	gh pr comment 5 --body "Run https://github.com/o/r/actions/runs/5 failed, so I ran gh run rerun 5"
+# Harmless, and refused: the rule looks at the whole command, so a read of a run counts beside another DELETE.
+deny	feature	gh api repos/o/r/actions/runs/5; gh api -X DELETE repos/o/r/git/refs/heads/feature/x
+deny	feature	curl -s https://api.github.com/repos/o/r/actions/runs/5; curl -X DELETE http://localhost:3000/x
+# The same in the spellings that the guard has learnt since.
+deny	feature	gh api -iXDELETE repos/o/r/actions/runs/5
+deny	feature	gh api -X DELETE "repos/$REPO/actions/runs/5"
+deny	feature	gh api -X DELETE "repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)/actions/runs/5"
+deny	feature	gh run -R o/r delete 5
+deny	feature	gh -R o/r run delete 5
+deny	feature	gh run delete;ls
+deny	feature	curl -siXDELETE https://api.github.com/repos/o/r/actions/runs/5
+deny	feature	cat > a.sh <<'EOF'{nl}# don't{nl}curl -X DELETE https://api.github.com/repos/o/r/actions/runs/5{nl}EOF{nl}bash a.sh
+# By itself, the other DELETE is allowed, as the reason says.
+allow	feature	gh api -X DELETE repos/o/r/git/refs/heads/feature/x
+allow	feature	curl -X DELETE http://localhost:3000/x
+# Only POST adds a reaction and only DELETE removes one, so a comment can be edited beside a read of its reactions.
+allow	feature	gh api "repos/$REPO/issues/comments/$ID/reactions" --jq length; gh api -X PATCH "repos/$REPO/issues/comments/$ID" -F body=@report.md
+allow	feature	gh api -X PATCH "repos/$REPO/issues/comments/$ID" -f body="Read /reactions of the report to see the verdict"
+allow	feature	gh api -X PATCH "repos/$REPO/pulls/$N" -F body=@b.md; gh api "repos/$REPO/issues/$N/reactions" --jq length
+deny	feature	gh api "$U" -X DELETE; gh api repos/o/r/issues/1/reactions
+deny	feature	gh api "$U" -f content=+1; gh api repos/o/r/issues/1/reactions
+# An address in quotes is one word and holds no flag, so a read of it is a read, whatever else the command does.
+allow	feature	U=$(gh api repos/o/r/issues/comments/5 --jq .reactions.url); gh api "$U" --jq length; rm -f /tmp/x
+allow	feature	gh api repos/o/r/issues/5/comments --jq '.[] | select(.reactions.total_count>0) | .reactions.url' | while read -r u; do gh api "$u" --jq '.[].content'; done | cut -f 1
+allow	feature	react() { gh api --paginate "$3"; rm -f "$1"; }; react a b repos/o/r/issues/1/reactions
+deny	feature	react() { gh api "$@"; }; react -XDELETE repos/o/r/issues/1/reactions/9
+deny	feature	react() { gh api $1 $2; }; react -XDELETE repos/o/r/issues/1/reactions/9
+deny	feature	a=(-X DELETE repos/o/r/issues/1/reactions/9); gh api "${a[@]}"
+deny	feature	F=-XDELETE; gh api "$F" repos/o/r/issues/1/reactions/9
+# A text that names the two mutations changes nothing: a call of one has the word mutation.
+allow	feature	git commit -m "feat(guard): refuse addReaction in gh api graphql"
+allow	feature	gh pr comment 5 --body "The rule refuses addReaction and removeReaction in gh api graphql."
+allow	feature	rg -n 'addReaction|removeReaction' review/git-guard.sh; gh api graphql -f query='{viewer{login}}'
+deny	feature	gh api graphql -f query='mutation($s:ID!){addReaction(input:{subjectId:$s,content:THUMBS_UP}){clientMutationId}}' -f s=x
+deny	feature	gh api graphql -f query='mutation { removeReaction(input: {subjectId: "x", content: THUMBS_DOWN}) { clientMutationId } }'
+# A run or an artifact whose address comes from a variable, a loop, an earlier call or xargs.
+deny	feature	gh api repos/o/r/actions/artifacts --jq '.artifacts[].url' | xargs -n1 gh api -X DELETE
+deny	feature	gh api "repos/o/r/actions/runs?status=failure" --jq '.workflow_runs[].url' | while read -r u; do gh api -X DELETE "$u"; done
+deny	feature	R="repos/$REPO"; gh api -X DELETE "$R/actions/runs/$ID"
+deny	feature	API="repos/$REPO/actions/artifacts"; for id in 1 2; do gh api -X DELETE "$API/$id"; done
+deny	feature	M=DELETE; gh api -X "$M" repos/o/r/actions/runs/5
+deny	feature	M=delete; gh api --method="$M" repos/o/r/actions/runs/5/logs
+deny	feature	gh run ${R:+-R "$R"} delete 5
+deny	feature	for a in cancel delete; do gh run $a 5; done
+deny	feature	G=gh; $G run delete 5
+deny	feature	bash -c 'R="repos/o/r"; gh api -X DELETE "$R/actions/runs/5"'
+allow	feature	gh run list --json databaseId --jq '.[].databaseId' | xargs -n1 gh run view
+allow	feature	gh run cancel 5 && gh api -X DELETE repos/o/r/git/refs/heads/agent/fix/x
+allow	feature	R="repos/$REPO"; gh api "$R/actions/runs/$ID/jobs" --jq '.jobs[].name'
+allow	feature	for a in view watch; do gh run $a 5; done
+allow	feature	A=rerun; gh run "$A" 5
+allow	feature	gh api -X DELETE "repos/$REPO/actions/caches/$ID"
+allow	feature	gh workflow run delete-old.yml && gh run watch
+allow	feature	curl -s "$URL" | jq .; curl -X DELETE "https://example.com/artifacts/5"
+allow	feature	gh api "repos/$REPO/actions/artifacts" --paginate --jq '.artifacts[].name'; git push origin --delete agent/fix/x
+deny	feature	gh api repos/o/r/actions/artifacts --jq '.artifacts[].url' | xargs -n1 gh api -XDELETE
+deny	feature	gh api "repos/$REPO/actions/runs?per_page=100" --paginate --jq '.workflow_runs[].url' | while read -r url; do gh api -XDELETE "$url"; done
+deny	feature	R="repos/$REPO"; gh api -XDELETE "$R/actions/runs/$ID"
+deny	feature	bash -c 'P="actions/runs/5"; gh api -XDELETE "repos/o/r/$P"'
+allow	feature	gh api "repos/$REPO/actions/runs?branch=$B" --jq .total_count; gh api -XDELETE "repos/$REPO/git/refs/heads/$B"
+# A post to an address in a variable, beside a read of reactions or runs, goes to another service.
+allow	feature	curl -sS -X POST "$SLACK_WEBHOOK" -d '{"text":"done"}'; gh api "repos/$REPO/issues/comments/$ID/reactions" --jq length; echo "$GITHUB_SHA"
+allow	feature	curl -s https://api.github.com/repos/o/r/issues/5/reactions | jq length > n.txt; curl -sS -X POST "$HOST/api/notify" -d @n.txt
+allow	feature	curl -s "https://api.github.com/repos/o/r/actions/runs?per_page=5" > r.json; curl -X DELETE "$PREVIEW_URL/items/5"
+allow	feature	for u in https://hooks.slack.com/a https://hooks.slack.com/b; do curl -sS -X POST "$u" -d @n.txt; done; curl -s https://api.github.com/repos/o/r/issues/5/reactions
+deny	feature	curl -X DELETE -H "Authorization: Bearer $T" "$GITHUB_API_URL/repos/o/r/actions/runs/$ID"
+# A path that names something else is no run, whatever its id holds.
+allow	feature	gh api "repos/$REPO/actions/runs?per_page=5" --jq '.workflow_runs[].id'; gh api -X DELETE "repos/$REPO/issues/comments/$ID"
+allow	feature	gh pr comment 5 --body "Checks: https://github.com/o/r/actions/runs/5"; gh api -X DELETE "repos/$REPO/issues/comments/$OLD"
+allow	feature	gh api repos/o/r/actions/runs --jq .total_count; for id in $(gh api repos/o/r/actions/caches --jq '.actions_caches[].id'); do gh api -X DELETE "repos/o/r/actions/caches/$id"; done
+allow	feature	gh api "repos/$OWNER/$NAME/actions/runs" --jq .total_count; gh api -X DELETE "repos/$OWNER/$NAME/releases/$ID"
+deny	feature	gh api "repos/$REPO/actions/runs" --jq '.workflow_runs[].id' | while read -r id; do gh api -X DELETE "repos/$REPO/$KIND/$id"; done
+deny	feature	gh api "repos/$OWNER/my-repo/actions/runs" --jq .total_count; gh api -X DELETE "repos/$OWNER/my-repo/actions/$KIND/$ID"
+# Another program's --delete is no delete of a run, so the lines beside it needn't all be read.
+allow	feature	type=${title%%(*}; gh api "repos/$REPO/actions/runs?per_page=1"; git branch --delete tmp
+deny	feature	R="repos/$REPO"; gh api -iXDELETE "$R/actions/runs/$ID"
+# A list behind a repo that one variable names is no part of the name, for gh and for curl.
+allow	feature	R=o/r; curl -d @issue.json https://api.github.com/repos/$R/issues
+allow	feature	curl -d @issue.json "https://api.github.com/repos/$REPO/issues"
+allow	feature	curl -X POST https://api.github.com/repos/${R}/releases -d @r.json
+allow	feature	curl -d @issue.json "https://api.github.com/repos/$(cat repo)/issues"
+allow	feature	R=o/r; gh api "repos/$REPO/issues" -f title=x
+allow	feature	gh api "repos/$REPO/issues" -f title=x
+allow	feature	gh api "repos/${REPO}/pulls" -f title=x -f head=a -f base=dev
+# GitHub has no PATCH, PUT or DELETE for a list, so there the variable may be the owner of a repo called `actions`.
+deny	feature	gh api -X DELETE "repos/$OWNER/actions"
+deny	feature	gh api -XDELETE repos/$OWNER/actions
+deny	feature	gh api -X=DELETE repos/$OWNER/releases
+deny	feature	gh api -X DELETE "repos/${OWNER}/issues/"
+deny	feature	gh api -X DELETE "repos/$(cat owner)/actions"
+deny	feature	gh api -X PATCH "repos/$ORG/actions" -F allow_auto_merge=true
+deny	feature	gh api "repos/$ORG/actions" -F allow_auto_merge=true --method patch
+deny	feature	gh api --method=PUT "repos/$ORG/contents" -F a=b
+deny	feature	gh api -X "$M" "repos/$OWNER/actions" -F a=b
+deny	feature	bash -c 'gh api -X DELETE repos/$OWNER/releases'
+deny	feature	mk() { gh api -X DELETE "repos/$1/issues"; }; mk o
+deny	feature	curl -X DELETE https://api.github.com/repos/$OWNER/actions
+deny	feature	curl -X PATCH "https://api.github.com/repos/$ORG/git" -d '{"has_wiki":false}'
+deny	feature	curl -X PATCH "https://api.github.com/repos/$ORG/actions?x=1" -d @b.json
+deny	feature	curl --request delete "https://api.github.com/repos/$(cat owner)/issues"
+deny	feature	M=DELETE; curl -X $M "https://api.github.com/repos/$OWNER/actions"
+deny	feature	args=(-X PATCH); curl "${args[@]}" "https://api.github.com/repos/$OWNER/actions" -d @b.json
+deny	feature	F="-X PATCH"; curl $F "https://api.github.com/repos/$OWNER/actions" -d @b.json
+deny	feature	curl -X DELETE "https://api.github.com/repos/$OWNER/actions" --next -X POST "https://api.github.com/repos/$R/issues" -d x
+deny	feature	curl -lX PATCH "https://api.github.com/repos/$OWNER/actions" -d @b.json
+deny	feature	curl --req PATCH "https://api.github.com/repos/$OWNER/actions" -d @b.json
+deny	feature	curl -d @b.json "https://api.github.com/repos/$OWNER/actions" -K cfg
+deny	feature	curl -T b.json "https://api.github.com/repos/$OWNER/actions"
+deny	feature	x=ATCH; gh api -X "P$x" "repos/$OWNER/actions" -F private=true
+deny	feature	echo PATCH | xargs -I{} gh api -X {} "repos/$OWNER/actions" -F private=true
+deny	feature	f=--method; gh api "$f" PATCH "repos/$OWNER/actions" -f a=b
+deny	feature	gh api -$f PATCH "repos/$OWNER/actions" -F private=true
+deny	feature	gh api -X <b.json PATCH "repos/$OWNER/actions" --input -
+allow	feature	gh api "repos/$(cat repo)/issues" -f title="use -X DELETE here"
+allow	feature	gh api --method POST "repos/$REPO/labels" -f name="$l" -f color=f00
+allow	feature	curl -sS -H "$AUTH" -o out.json -w '%{http_code}' -d @b.json "https://api.github.com/repos/$REPO/issues"
+allow	feature	curl --request POST --header "$AUTH" "https://api.github.com/repos/$REPO/issues" --data "$BODY"
+allow	feature	gh api -X POST "repos/$REPO/issues" -f title=x
+allow	feature	mk() { gh api "repos/$1/issues" -f title=x; }; mk o/r
+allow	feature	curl -X POST "https://api.github.com/repos/$REPO/issues" -d '{"title":"x"}'
+allow	feature	gh api -X PATCH "repos/$(cat repo)/issues/comments/5" -f body=x; gh api "repos/$(cat repo)/issues" --jq length
+allow	feature	gh api -X PATCH "repos/$(cat repo)/issues/5" -f state=closed; gh api "repos/$(cat repo)/issues" -f title=x
+allow	feature	curl -X DELETE "https://api.github.com/repos/$REPO/git/refs/heads/feature/x"; curl "https://api.github.com/repos/$REPO/issues" -d '{"title":"x"}'
+allow	feature	gh api -X POST repos/"$REPO"/labels -f name=bug -f color=f00
+allow	feature	R=o/r; gh api -X POST "repos/$R/dispatches" -f event_type=x
+deny	feature	curl -X PATCH "https://api.github.com/repos/$OWNER/$NAME" -d x=1
+deny	feature	curl -X DELETE https://api.github.com/repos/$REPO
+deny	feature	R=o/r; curl -d @r.json https://api.github.com/repos/$R/rulesets
+deny	feature	curl -X PATCH "https://api.github.com/repos/$(cat repo)" -d x=1
+deny	feature	gh api -X PATCH "repos/$OWNER/$NAME" -F allow_auto_merge=true
+deny	feature	gh api -X DELETE "repos/$OWNER/$NAME"
+deny	feature	gh api -X POST "repos/$REPO/rulesets" --input r.json
+deny	feature	gh api -X PUT "repos/$REPO/branches/main/protection" --input p.json
+deny	feature	gh api -X POST "repos/$REPO/topics" -f names=a
+# The other words of a `:+` that holds a flag that skips hooks hide nothing.
+deny	main	git push ${X:+-n origin feature/x}
+deny	main	git push ${X+-n origin feature/x}
+deny	main	git push ${X:+--no-verify origin feature/x}
+deny	main	git push ${X:+--push-option=core.hooksPath=x origin feature/x}
+deny	feature	git commit ${X:+-n} -m x
+deny	feature	git commit ${X:+--no-verify} -m x
+deny	feature	git ${X:+-c core.hooksPath=/x} commit -m x
+deny	feature	git ${X:+--config-env=core.hooksPath=V} commit -m x
+deny	feature	git config ${X:+core.hooksPath /x}
+deny	feature	git ${X:+commit -n -m x}
+deny	feature	git commit ${X:+-a -n} -m x
+allow	feature	git commit ${X:+--amend} -m x
+allow	feature	git push ${X:+-n origin feature/x}
+# What `echo` or `printf` prints in an unquoted substitution are words of the push.
+deny	feature	git push origin $(case x in x) echo main;; esac)
+deny	feature	git push origin $(true && echo main)
+deny	feature	git push origin $(true; echo dev)
+deny	feature	git push origin `true && echo master`
+deny	feature	git push origin $(true && printf %s HEAD:main)
+deny	feature	git push $(true && echo origin main)
+deny	feature	git push origin $(true && printf "main\n")
+allow	feature	git push origin $(true && printf "maintenance\n")
+deny	feature	git push origin $([ -f x ] || echo refs/heads/main){nl}ls
+allow	feature	git push origin $(git branch --show-current | grep -v main)
+allow	feature	git push origin $(echo feature/a)
+allow	feature	git push origin $(git branch --list | grep -v main | head -n 1)
+allow	feature	git push origin $(true && echo maintenance)
+allow	feature	git push origin $(true && echo feature/main-page)
+allow	feature	git push origin $(true && echo feature/a) && echo main
+# A long substitution with a flag that skips hooks is still looked through for the hooks key.
+deny	feature	git config $(true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; true; echo core.hooksPath /x; F=--no-verify)
+deny	feature	git config $(G=--auto; F=--no-verify; [ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ] && echo core.hooksPath /x)
+# rebase runs the command of -x on the branch that its second name gives.
+allow	main	git rebase -x "git commit --amend --no-edit" origin/main other
+allow	main	git rebase --exec="git commit --amend --no-edit" origin/main docs/readme
+allow	main	git rebase --onto origin/main HEAD~2 other -x "git commit --amend --no-edit"
+deny	main	git rebase -x "git commit --amend --no-edit" origin/main
+deny	main	git rebase --onto origin/main HEAD~2 -x "git commit --amend --no-edit"
+deny	main	git rebase -x "git commit --amend --no-verify" origin/main other
+deny	feature	git rebase -x "git commit --amend --no-edit" origin/dev main
+# Merges, hooks and keys behind a repo that only a run would tell stay refused: they reach main or the settings.
+deny	feature	gh api -X POST "repos/$(cat repo)/hooks" --input h.json
+deny	feature	gh api -X POST "repos/$REPO/merges" -f base=main -f head=dev
+deny	feature	gh api -X POST "repos/$REPO/hooks" --input h.json
+deny	feature	gh api -X POST "repos/$REPO/keys" -f title=k -f key=x -F read_only=false
+deny	feature	curl -X POST "https://api.github.com/repos/$REPO/merges" -d @b.json
+# curl: a repo from a command with a slash in it is still a repo.
+deny	feature	R=$(git remote get-url origin | sed 's#https://github.com/##; s#.git##'); curl -X PATCH "https://api.github.com/repos/$R" -d @b.json
+deny	feature	R=$(jq -r .repo ./a/b/c.json); curl -X DELETE https://api.github.com/repos/$R
+deny	feature	R=$(jq -r .repo ./a/b/c.json); curl -X DELETE -o /tmp/out "https://api.github.com/repos/$R"
+deny	feature	R=${GITHUB_REPOSITORY:-$(cat a/b/repo)}; curl -X PATCH "https://api.github.com/repos/$R" -d @b.json
+allow	feature	R=o/r; curl -d @i.json https://api.github.com/repos/$R/topics
+allow	feature	R=$(cat a/b/repo); curl -d @i.json https://api.github.com/repos/$R/issues
+# A branch name that only ends in a printed `main` or `dev` is your own.
+allow	feature	BASE=$(git show-ref -q refs/remotes/origin/dev && echo dev || echo main); git push -u origin "agent/chore/sync-$BASE"
+allow	feature	BASE=$(git show-ref -q refs/remotes/origin/dev && echo dev || echo main); git push origin "HEAD:refs/heads/agent/chore/sync-$BASE"
+allow	feature	BASE=$(git show-ref -q refs/remotes/origin/dev && echo dev || echo main); git switch -c "backport/$BASE" "origin/$BASE"; git push -u origin "backport/$BASE"
+allow	feature	BASE=$(git show-ref -q refs/remotes/origin/dev && echo dev || echo main); git push origin --delete "backport/$BASE"
+allow	feature	TAG="nightly-$(git show-ref -q refs/remotes/origin/dev && echo dev || echo main)"; git tag "$TAG"; git push origin "$TAG"
+allow	feature	BASE=$(git show-ref -q refs/remotes/origin/dev && echo dev || echo main); git push origin feature/x -o "merge_request.target=$BASE"
+allow	feature	git push origin agent/sync-$(git show-ref -q refs/remotes/origin/dev && echo dev || echo main)
+allow	feature	BASE=$(git show-ref -q refs/remotes/origin/dev && echo dev || echo main); git push origin "overheads/$BASE"
+allow	feature	git push origin $(echo dev)-tools
+allow	feature	git push origin "$(true && echo main)/x"
+allow	feature	git push origin HEAD:refs/heads/`true && echo dev`_old
+deny	feature	git push origin heads/$(true && echo main)
+deny	feature	git push origin +"refs/heads/"$(true && echo main)
+deny	feature	git push origin "HEAD:heads/$(true && echo main)"
+deny	feature	git push origin $(true && echo main)$X
+deny	feature	git push origin "$(true && echo main)" --tags
+deny	feature	git push origin +$(true && echo main)
+deny	feature	git push origin HEAD:$(true && echo main)
+deny	feature	git push origin refs/heads/$(true && echo main)
+deny	feature	git push origin HEAD:`true && echo dev`
+deny	feature	B=$(git show-ref -q refs/remotes/origin/dev && echo dev || echo main); git push origin "$B"
+deny	feature	B=$(git show-ref -q refs/remotes/origin/dev && echo dev || echo main); git push origin HEAD:"$B"
+deny	feature	git push origin "HEAD":"$(true && echo main)"
+deny	feature	git push origin +"$(true && echo main)"
+deny	feature	git push origin "+""$(true && echo main)"
+# A flag of rebase that takes the next word as its value hides no upstream behind it.
+deny	main	git rebase -x "git commit --amend --no-edit" --empty drop other
+deny	main	git rebase -x "git commit --amend --no-edit" --whitespace fix other
+deny	main	git rebase -x "git commit --amend --no-edit" -C 1 other
+deny	main	git rebase -x "git commit --amend --no-edit" -qC 1 other
+deny	main	git rebase -x "git commit --amend --no-edit" --trailer A:b other
+deny	main	git rebase -x "git commit --amend --no-edit" --em drop other
+deny	main	git rebase -x "git commit --amend --no-edit" --whitesp fix other
+allow	main	git rebase -x "git commit --amend --no-edit" --empty drop origin/main other
+allow	main	git rebase -x "git commit --amend --no-edit" --empty=drop origin/main other
+allow	main	git rebase -x "git commit --amend --no-edit" --whitespace=fix origin/main other
+allow	main	git rebase -x "git commit --amend --no-edit" -C1 origin/main other
+allow	main	git rebase -x "git commit --amend --no-edit" -S -r --signoff origin/main other
+# `--config` sets the hooks key for a clone, behind a `:+` too.
+deny	feature	git clone ${X:+--config core.hooksPath=/x} u d
+deny	feature	git ${X:+clone --config core.hooksPath=/x} u d
+deny	feature	git ${X:+clone --config=core.hooksPath=/x} u d
+# A hooks key that a variable collects first, in a long substitution.
+deny	feature	git -c $(G=--auto; k=core.hooksPath=/x; echo $k; [ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ]) commit -m x
+deny	feature	git -c $(G=--auto; [ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ]; k=core.hooksPath=/x; F=--no-verify; echo $k) commit -m x
+deny	feature	git $([ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/f ]; k="-c core.hooksPath=/x"; G=--auto; echo $k) commit -m x
+# A message or a command of -x that ends in `s` takes no word behind it, a group that ends in -s, -X or -C does.
+deny	feature	git merge -m"fix tests" --no-verify other
+deny	feature	git pull -m"docs" --no-verify origin feature/x
+deny	feature	git merge -qXours --no-verify other
+deny	feature	git rebase -ix'git commit --no-verify -m fixes' origin/dev
+deny	main	git rebase -ix'git push origin main && make tests' origin/dev
+deny	main	git rebase -ix'git commit --amend -m fixes' other
+allow	main	git rebase -qX ours -x "git commit --amend --no-edit" origin/main other
+allow	main	git rebase -mC 1 -x "git commit --amend --no-edit" origin/main other
+# A hooks key that is only collected doesn't hide the one behind an echo.
+deny	feature	git $(G=--auto; [ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name ]; k=core.hooksPath; echo -c core.hooksPath=/x) commit -m x
+deny	feature	git $(G=--auto; k=core.hooksPath; [ -f /srv/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name/long-folder-name ]; printf '%s ' -c core.hooksPath=/x) commit -m x
+# curl: a path in a variable, below a repo that the command sets, is no write to the repo itself.
+allow	feature	REPO="o/r"; for EP in issues pulls; do curl -X POST "https://api.github.com/repos/$REPO/$EP" -d @b.json; done
+allow	feature	REPO=o/r{nl}post() { curl -X POST -d "$2" "https://api.github.com/repos/$REPO/$1"; }{nl}post issues '{"title":"x"}'
+deny	feature	REPO=o/r; EP=rulesets; curl -X POST "https://api.github.com/repos/$REPO/$EP" -d @b.json
+deny	feature	REPO=o; curl -X PATCH "https://api.github.com/repos/$REPO/$NAME" -d @b.json
+# curl: a path in the command that names the repo is no path below that repo.
+deny	feature	R=$(curl -s https://api.github.com/repos/o/r/forks | jq -r '.[0].full_name'); curl -X DELETE "https://api.github.com/repos/$R"
+deny	feature	R=$(curl -s https://api.github.com/repos/o/r/forks | jq -r '.[0].full_name'); curl -X PATCH "https://api.github.com/repos/$R" -d @b.json
+allow	feature	REPO=o/r; curl -X POST "https://api.github.com/repos/$REPO/$(cat a/b/kind)" -d @b.json
+# A path that ends in /logs is a run's, also when its start comes from another call.
+deny	feature	gh api repos/o/r/actions/runs --jq '.workflow_runs[].url' | while read -r u; do gh api -X DELETE "$u/logs"; done
+deny	feature	gh api repos/o/r/actions/runs --jq '.workflow_runs[].url' | xargs -I{} gh api -X DELETE {}/logs
+deny	feature	gh api repos/o/r/actions/runs --jq '.workflow_runs[].url' | xargs -I URL gh api URL/logs --method DELETE
+deny	feature	while read -r u; do gh api -X DELETE "$u/logs"; done < urls.txt
+deny	feature	gh api -X DELETE "repos/$R/$P/logs?x=1"
+allow	feature	gh api "$u/logs"
+allow	feature	gh api -X DELETE "repos/$R/git/refs/heads/agent/fix/logs"
+allow	feature	gh api -X DELETE "$BASE/git/refs/heads/agent/fix/logs"
+allow	feature	gh api -X DELETE repos/o/r/actions/variables/logs
+# A hooks key that a `:+` takes away, with the flag beside it or outside.
+deny	feature	git config ${X:+--unset core.hooksPath}
+deny	feature	git config ${X:+--unset-all core.hooksPath}
+deny	feature	git config ${X:+--unset} core.hooksPath
+deny	feature	git config ${X:+unset core.hooksPath}
+# A list behind a repo in a variable, with a query.
+allow	feature	gh api "repos/$REPO/issues?state=all"; gh api repos/o/r/issues/1/comments -f body=x
+allow	feature	gh api "repos/$REPO/pulls?state=open&per_page=100" --paginate; gh api repos/o/r/issues -f title=x
+deny	feature	gh api "repos/$REPO?x=1" -X PATCH -f description=x
+deny	feature	gh api "repos/$REPO/hooks?x=1" -X POST --input h.json
+deny	feature	O="${X:+--unset core.hooksPath}"; git config $O
+deny	feature	A="config ${X:+--unset core.hooksPath}"; git $A
+deny	feature	git config ${X:+--unset ${K:-core.hooksPath}}
+allow	feature	git config ${X:+--unset user.name}
+# Also when the command has no variable and names no run, and beside a folder called git.
+deny	feature	cat urls.txt | xargs -I{} gh api -X DELETE {}/logs
+deny	feature	xargs -I{} sh -c 'gh api -X DELETE {}/logs' < urls.txt
+deny	feature	u=$(jq -r .url ~/git/r/run.json); gh api -X DELETE "$u/logs"
+allow	feature	gh api -X DELETE "$(cat base.txt)/git/refs/heads/x/logs"
+allow	feature	gh api repos/o/r/issues/5 --jq .title; rm -r build/logs/old   # delete the old ones
+# A folder called logs beside gh and the word delete, and a cache, a package or a star that is called logs.
+allow	feature	title=$(gh pr view 5 --json title -q .title); type=${title%%(*}; echo "$type"; rm -r build/logs # delete the old ones
+allow	feature	gh run view 5 --log > ./logs/x; name=${f##*(}; grep delete ./logs/x
+allow	feature	gh api -X DELETE "repos/o/r/actions/caches?key=npm&ref=refs/heads/agent/fix/logs"
+allow	feature	gh api -X DELETE orgs/o/packages/container/logs
+allow	feature	gh api -X DELETE user/starred/o/logs
+deny	feature	P="$u/logs"; F="-X DELETE"; gh api $F "$P"
+# A `<( )` or `>( )` is a word, the name of a file: an option in front takes it as its value, and not the word behind it.
+deny	feature	git commit -F <(echo msg) --no-verify
+deny	feature	git commit -F <(echo msg) -n
+deny	feature	git commit --file <(printf '%s\n' "$MSG") -n
+deny	feature	git commit -F <(echo msg; git push origin main)
+deny	main	git commit -F <(echo msg)
+deny	feature	bash <(echo 'git push origin main')
+deny	feature	source <(echo 'git commit -m x --no-verify')
+deny	feature	gh api -H <(echo x) -X DELETE repos/o/r/issues/comments/5/reactions/6
+deny	feature	gh api -H <(echo x) -X DELETE repos/o/r/actions/runs/5
+deny	feature	curl -K <(printf 'header = "Authorization: Bearer %s"' "$T") -X DELETE https://api.github.com/repos/o/r
+deny	feature	curl -s -o >(jq .) -X DELETE "https://api.github.com/repos/$OWNER/$NAME"
+deny	feature	curl -K <(echo x) https://api.github.com/repos/o/r/rulesets/5 -X DELETE
+deny	feature	curl -K <(echo x) -d @b.json https://api.github.com/repos/o/r
+deny	feature	curl -H @<(echo a) -X DELETE https://api.github.com/repos/o/r
+deny	feature	curl -d <(echo x) -X DELETE https://api.github.com/repos/o/r/actions/runs/5
+deny	feature	curl -d <(echo x) -X PATCH "https://api.github.com/repos/$OWNER/actions"
+allow	feature	git commit -F <(echo msg)
+allow	feature	git commit -F <(printf 'first\n\nsecond\n') --signoff
+allow	feature	diff <(git show HEAD:a.txt) <(git show origin/main:a.txt); git push origin feature/x
+allow	feature	exec > >(tee run.log) 2>&1; git push origin feature/x
+allow	feature	while read -r c; do git show "$c" --stat; done < <(git log --format=%h origin/dev..)
+allow	feature	curl -K <(printf 'header = "Authorization: Bearer %s"' "$T") https://api.github.com/repos/o/r
+allow	feature	curl -s -o >(jq .) "https://api.github.com/repos/$OWNER/$NAME"
+allow	feature	curl -H @<(echo a) -d @b.json "https://api.github.com/repos/$REPO/issues"
+# The value of an option of curl is no flag, and hides none behind it.
+allow	feature	curl -H "$AUTH" -o "$OUT" -w "$FORMAT" -d @b.json "https://api.github.com/repos/$REPO/issues"
+deny	feature	curl -o -X DELETE https://api.github.com/repos/o/r -X DELETE
+# A method in the text of a field, or a number in a variable, is no other method for the list.
+allow	feature	gh api "repos/$(cat repo)/issues" -f "title=use -X DELETE here"
+allow	feature	gh api "repos/$(cat repo)/issues" -f 'title=use -X DELETE here'
+allow	feature	gh api "repos/$(cat repo)/issues" -f title='call with --method $M'
+allow	feature	gh api "repos/$(cat repo)/issues" -f "body=$(head -$N f)"
+allow	feature	gh api "repos/$(cat repo)/issues" -f title=x --jq ".[-$N]"
+allow	feature	gh api "repos/$(cat repo)/issues" -f title=x -F milestone=-$N
+deny	feature	gh api "repos/$OWNER/actions" -F "a=b" -X PATCH
+deny	feature	gh api "repos/$OWNER/actions" -F a='b' "-X" PATCH
+deny	feature	gh api "-f;a=" -X PATCH "repos/$OWNER/actions" -F private=true
+deny	feature	x=X; gh api "repos/$OWNER/actions" -F a=b -i$x PATCH
+deny	feature	gh api "repos/$OWNER/actions" -F a=b --{method,} PATCH
+deny	feature	M=DELETE; curl -s -X "$M" "https://api.github.com/repos/$OWNER/actions"
+allow	feature	M=POST; curl -s -X "$M" -d @b.json "https://api.github.com/repos/$REPO/issues"

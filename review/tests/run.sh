@@ -137,6 +137,9 @@ has_text "a sign-off run: not the could-not-check message" "$r" "could not check
 r=$(reason_of 'review/signoff-agent-pr é')
 has_text "non-ASCII sign-off run: the sign-off message" "$r" "Signing off a PR is the user" yes
 has_text "non-ASCII sign-off run: not the could-not-check message" "$r" "could not check" no
+# A read of a run beside another DELETE is refused too, so the reason says what to do with the other one.
+r=$(reason_of 'gh api repos/o/r/actions/runs/5; gh api -X DELETE repos/o/r/git/refs/heads/feature/x')
+has_text "a run beside another DELETE: the reason says to run that by itself" "$r" "deletes something else, run that by itself" yes
 
 # Commits and pushes in a long command. One that would take longer to judge than the hook's 10 s is denied, and
 # so is one whose quotes or parentheses never close.
@@ -161,6 +164,15 @@ quick "a push after a 200KB heredoc is still judged" deny "cat > f <<'EOF'
 $(times "it's a line
 " 16000)
 EOF
+git push origin main"
+# A command that doesn't name the reactions keeps no `gh api` line to judge, so many of them don't make it too long.
+quick "150 calls of gh api before a commit" allow "$(times 'gh api repos/o/r
+' 150) git commit -m x"
+# GNU grep takes many seconds for these in a locale of many bytes, and the hook is stopped after 10 s.
+quick "a long line of gh api words before a push" deny "$(times 'gh api "x" -fa ' 4300)
+git push origin main"
+quick "such a line that goes on in the next one, before a push" deny "$(times 'gh api "x" -fa ' 4300) \\
+end
 git push origin main"
 quick "a long script with few git commands is allowed" allow "$(times 'echo $(date) (x);' 2000) git commit -m x"
 quick "2000 shifts, which are no heredocs" allow "$(times 'x=$((1<<2))

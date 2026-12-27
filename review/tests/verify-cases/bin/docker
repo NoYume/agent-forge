@@ -18,7 +18,7 @@
 #   status <n>               ends with that status. Without this line, 0
 #   from-src                 ends with the number in the file "status" of the folder for /src
 #   nap <seconds>            waits
-#   crowd <n>                waits until n containers are there, for 20 seconds at most
+#   crowd <n>                waits until n containers have been there at once, for 20 seconds at most
 #   refuse <n>               the first n runs of this probe end as Docker's own error, 125
 #   hang                     waits until the container is removed, then ends with 137
 #   stuck                    never ends, whatever happens to the container
@@ -105,7 +105,7 @@ case "$1 ${2:-}" in
         status) status=$rest ;;
         from-src) status=$(cat "$src/status") ;;
         nap) sleep "$rest" ;;
-        crowd) for (( i = 0; i < 200; i++ )); do (( $(ls "$d/up" | wc -l) < rest )) || break; sleep 0.1; done ;;
+        crowd) for (( i = 0; i < 200; i++ )); do ! grep -qx "$rest" "$d/most" || break; sleep 0.1; done ;;
         tree) ! first copied || cp -RPp "$src" "$d/tree" ;;
         refuse)
           for (( i = 0; i < rest; i++ )); do

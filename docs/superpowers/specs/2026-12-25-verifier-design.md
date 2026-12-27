@@ -81,7 +81,7 @@ The environments that hold the two keys accept only `main`, so a copy of the wor
 
 **One report per commit.** Runs for the same commit wait for each other, and the pick job looks for a report only after that wait. So when the review and the gate both end, the second run finds the first one's report and stops. A start by hand names a PR and no commit, so it can overlap with an automatic one. For that case the report jobs of one PR also take turns, and the second finds the first one's report and posts nothing. When a push came while the verifier ran, the report is still posted, but folded, and its failures count as earlier ones in the next report.
 
-A commit with a finished report never gets another, however the workflow is started. Otherwise an agent could start it again until the result looks better. A push still brings a new report, so an agent could push a small commit to get one. The report and the sign-off line therefore also say what earlier reports on the PR found: how many claims were contradicted and how many edge cases were worth a look. The line says it too when the newest commit has no report or was not verified. Only a run that ended as "not verified" can be repeated, and the repeat posts a comment of its own, unless it fails again with the very same plan. The report job writes the check with the counts before it posts the comment, so a report that was seen always has its check. Two ways around this are left. Closing the PR and opening another from the same branch starts afresh. The old PR keeps its report and its place in the record. And a run that somebody cancels by force ends before its report job, so it leaves no check. Only GitHub's list of runs shows it. The app changes an older comment only to fold it away, so a reaction always belongs to the text that Daniel read.
+A commit with a finished report never gets another, however the workflow is started. Otherwise an agent could start it again until the result looks better. A push still brings a new report, so an agent could push a small commit to get one. The report and the sign-off line therefore also say what earlier reports on the PR found: how many claims were contradicted and how many edge cases were worth a look. The line says it too when the newest commit has no report or was not verified. Only a run that ended as "not verified" can be repeated, and the repeat posts a comment of its own, unless it fails again with the very same plan. The report job writes the check with the counts before it posts the comment, so a report that was seen always has its check. Two ways around this are left. Closing the PR and opening another from the same branch starts afresh. The old PR keeps its report and its place in the record. And a run that somebody cancels by force ends before its report job, so it leaves no check. Only GitHub's list of runs shows it, so the git guard refuses to delete a run. The app changes an older comment only to fold it away, so a reaction always belongs to the text that Daniel read.
 
 **Files between the jobs.** The jobs hand each other files through the run's artifact store. I assume that code which broke out of its container could replace any file there. So the plan job also passes on the plan's fingerprint, a SHA-256 hash, as a job output, which a later job can't change. The run, judge and report jobs compare the plan with it. The judge job passes on the fingerprints of its answers and of the record it read, and the report job compares those. When one differs, the PR is reported as not verified.
 
@@ -117,7 +117,7 @@ A probe gets a copy of one version of the repo and doesn't know which. A script 
 
 The container has no network, no key and limits on memory, processes and time. It sets what a login shell sets, such as `USER`. Its image is built from a Dockerfile in agent-forge's `main`, before any code of the PR is on the machine.
 
-When a claim is a rule about many inputs, its probe tries the author's example and three to six others, picked from the code to show the rule wrong, first from the lines that the change adds or takes out. When the second call sees that the code gets an input wrong, it tries that input under every claim that covers it. It holds only when every input gave the expected result. With each probe the second call lists the inputs it tries, eight at most. It also names the ordinary inputs that the claim covers and the probe leaves out, with the reason, such as one that the project's docs call a known limit. The report shows both under each claim and edge case that held. Under a failure it drops the list when the claim's text names every input on it. When the comment would be longer than GitHub allows, the lists go after the probes and outputs, and what was left out goes last. A probe that comes without the list isn't run, because "held" would then say nothing.
+When a claim is a rule about many inputs, its probe tries the author's example and three to six others, picked from the code to show the rule wrong, first from the lines that the change adds or takes out. When the second call sees that the code gets an input wrong, it tries that input under every claim that covers it. It holds only when every input gave the expected result. With each probe the second call lists the inputs it tries, eight at most. It also names the ordinary inputs that the claim covers and the probe leaves out, with the reason, such as one that the project's docs call a known limit. The report shows both under each claim and edge case that held. A probe that comes without the list isn't run, because "held" would then say nothing.
 
 A few inputs can't prove a rule. In the second run of the trial's tuning half, 10 of the 31 claims reported as confirmed were false. Nearly all of the ten were broad rules: the inputs that the probe tried did hold, and another ordinary input broke the rule. So the report no longer says "confirmed". It says "held for every input tried" and lists those inputs.
 
@@ -141,7 +141,7 @@ A script works out each claim's result from the exit statuses. Here "holds" is 4
 
 "Any" means that the script doesn't look at that run. "Absent" on the new code never counts as a failure, because a probe that looks in the wrong folder would then accuse a change that works. Everything else is "could not check": any other status, a timeout, two runs that differ, or a missing record.
 
-The files keep these names. The report shows "confirmed" as "held for every input tried", and "held" as "edge case held for every input tried".
+The files keep these names. The report shows "confirmed" as "held for every input tried", and both stand under "What held".
 
 Then the judge reads each probe and its output. It lowers "confirmed" or "held" to "could not check" when the probe doesn't test the claim, when it tried a rule on one input alone, when its list names an input that it doesn't run or check, when it leaves out an ordinary input on purpose and doesn't name it, when another claim's probe shows an input that breaks this claim too, when the old code failed for a reason that has nothing to do with the claim, when the probe only looks for text in a changed file, when it loads the PR's code into its own shell, or when it can end with that code's exit status.
 
@@ -149,35 +149,37 @@ It can't lower a failure. The PR's code writes the output that the judge reads, 
 
 ### The report
 
-The app posts a comment for each commit it verified, and folds away the one before it. The comment names the commit and starts with the counts. The failures come first, then what was not checked, and then what held. What held and what failed comes with the inputs that were tried, their number and what was left out. The lists are the model's own account, and the report says so. Edge cases are counted apart from the claims, because the PR didn't promise them:
+The app posts a comment for each commit it verified, and folds away the one before it. The comment names the commit and starts with the counts. The failures come first, each with the expected result and at most the last 300 characters of the output, then what was not checked. What held is folded away, with the inputs that were tried, their number and what was left out. The lists are the model's own account. The probes and their outputs were in the comment at first. They made up most of the first report on a PR, 38,000 characters long, so the comment now links to the run that keeps them. Edge cases are counted apart from the claims, because the PR didn't promise them:
 
-> **Verifier: 3 of 5 claims held for every input tried, 1 contradicted, 1 not checked. Edge cases: 1 worth a look, 1 held.** Ran commit `abc1234` against `def5678`, the last commit that it shares with its base branch.
+> **Verifier: 3 of 5 claims held for every input tried, 1 contradicted, 1 not checked. Edge cases: 1 worth a look, 1 held.** Ran commit `abc1234` against `def5678`.
 >
 > - **Contradicted:** "`review-tally` refuses a file with two tables."
 >   Expected: It exits 2 and leaves the file as it was.
 >   The output on the new code: `exit status 0`
->   Tried (1): `two.md`, with a blank line between the tables.
->   Not tried: tables in a code block, which the help names as a limit.
 > - **Edge case worth a look:** "A tally file that can't be read gives an error."
 >   Expected: It exits 2 and writes nothing.
 >   The probe printed nothing on the new code.
 > - **Not checked:** "The digest lists the PR the next morning."
 >   Reason: This needs GitHub's schedule.
-> - **Held for every input tried:** "`review-tally` counts a PR once when it is listed twice."
+>   Expected: The digest has a line for the PR.
+>
+> What held (4), with the inputs that were tried *(folded)*
+>
+> - "`review-tally` counts a PR once when it is listed twice."
 >   Tried (2): PR 101 twice in a row; PR 101 twice with another PR between.
 >   Not tried: a PR that is listed three times.
-> - **Held for every input tried:** "A file with one table is still updated in place."
+> - "A file with one table is still updated in place."
 >   Tried (2): a table with a line before it and one after it; a table at the end of the file.
-> - **Held for every input tried:** "`--help` names the option `--into`."
+> - "`--help` names the option `--into`."
 >   Tried (1): `--help`.
-> - **Edge case held for every input tried:** "An empty tally file gives an error that names the file."
+> - **Edge case:** "An empty tally file gives an error that names the file."
 >   Tried (2): a file of 0 bytes; a file with one line break.
 >
-> Every probe and its output are below. Each probe ran beside the PR's code, so code written to fool a probe could have done it. "Held" speaks only for the inputs that were tried, and another one can still fail. The lists of inputs are in the words of the model that wrote the probes.
+> Every probe and its output are in the run's artifacts for 90 days.
 >
-> React with 👍 if this matches what you see, and 👎 if it doesn't.
+> React with 👍 if this report is right about the PR, and 👎 if anything in it is wrong.
 
-The full record stays with the run for 90 days. The gate's comment that asks for a sign-off is unchanged. The report arrives some minutes after it.
+The gate's comment that asks for a sign-off is unchanged. The report arrives some minutes after it.
 
 ### The line in the sign-off
 
@@ -190,7 +192,7 @@ Daniel signs off with `/signoff-agent-pr`, which reads no comments, so he could 
 | nothing, because the report isn't there yet, the PR changes only Markdown, or the report job failed before it wrote its check | Verifier: no report for this commit |
 | an answer it can't read | Verifier: the report could not be read |
 
-When an earlier report on the PR held a failure, each of the first three lines ends with it: "; earlier: 1 contradicted, 1 worth a look". A count of zero is left out, except the number of claims that held. When only the earlier reports can't be read, the line for this commit's report ends in "; other reports could not be read". An edge case that could not be checked is counted as such. None of these stops him from signing. A repo has the verifier when `verify.yml` is on its default branch. In a repo without it the line is left out, and so it is for a PR that doesn't go into `dev`.
+When an earlier report on the PR held a failure, each of the first three lines ends with it: "; earlier: 1 contradicted, 1 worth a look". A count of zero is left out, except the number of claims that held. When only the earlier reports can't be read, the line for this commit's report ends in "; other reports could not be read". An edge case that could not be checked is counted as such. None of these stops him from signing. A repo has the verifier when `.github/verifier/verify-post` is on its default branch. In a repo without it the line is left out, and so it is for a PR that doesn't go into `dev`.
 
 The line comes from the check that the report job posts on the commit. Only the app can write that check, and the command finds it by the app's id, as it does the gate's verdict. The check holds the PR's number, the commit and each count, with the three for edge cases on their own. It also holds the failures of the PR's earlier reports, which the report job takes from the app's earlier checks. The command builds the line from those numbers, so no text from the PR or a model reaches the prompt. The check is always neutral, which GitHub shows in grey: never red, because a report blocks nothing, and never green, because green would look like a pass.
 
@@ -311,4 +313,4 @@ All of these PRs touch protected files and wait for his sign-off.
 - Names of files, fields and steps that this design does not name.
 - The limits on time, memory and output, as long as a whole run stays under 30 minutes.
 - What the Dockerfile installs, as long as the repo's own tests could run in it.
-- How the comment is cut when it would be too long, as long as every claim and result stays, a failure's probe and output go after the others', and the lists of inputs go last.
+- How long each text in the comment may be, as long as eight claims always fit into what GitHub allows.

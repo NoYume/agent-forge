@@ -478,9 +478,11 @@ The old code is the commit where the PR's branch left its base, and the new code
 | Held for every input tried | On the new code, every input that the probe tried gave the result that the claim calls for. On the old code the claim didn't hold, or what it is about wasn't there yet. A claim that something still works held on both. |
 | Contradicted | On the new code, at least one input gave a result other than the one the claim calls for. |
 | Not checked | The report gives the reason. For example, the claim needs GitHub's servers, the probe passes on the old code too, or the two runs on one version differed. |
-| Edge case held for every input tried, worth a look or not checked | A case that the description doesn't mention and that a user would run into. "Worth a look" means that it failed. |
+| Edge case held, worth a look or not checked | A case that the description doesn't mention and that a user would run into. "Worth a look" means that it failed. |
 
-Under each claim or edge case that was tried, a line such as `Tried (3): …` lists the inputs, and a line `Not tried: …` names ordinary ones that the probe says it leaves out. The model that wrote the probe wrote these lines too.
+The report first shows what failed, with what the claim calls for and at most the last 300 characters of the output, and then what was not checked. What held is folded under "What held". There, a line such as `Tried (3): …` lists the inputs, and a line `Not tried: …` names ordinary ones that the probe says it leaves out. The model that wrote the probe wrote these lines too.
+
+The probes and their outputs are not in the comment. It links to the run, which keeps them for 90 days as artifacts: `verify-plan-<attempt>` has the probes and `verify-record-<attempt>` the outputs.
 
 A claim that held is not proof that the PR is right:
 
@@ -489,7 +491,7 @@ A claim that held is not proof that the PR is right:
 - The probes run on Linux with no network. The verifier misses a fault that shows only on a Mac or on GitHub.
 - A probe shares its container with the PR's code, so code written to fool a probe could do it. The verifier finds mistakes. It is no defence against a PR that means harm.
 
-React to every report with 👍 if it matches what you see, or 👎 if it doesn't. Agents never add or remove a reaction, because these marks decide what the verifier may do later.
+React to every report with 👍 if it is right about the PR, or 👎 if anything in it is wrong. The git guard keeps agents from adding or removing a reaction, because these marks decide what the verifier may do later.
 
 #### The line in the sign-off
 
@@ -499,8 +501,8 @@ React to every report with 👍 if it matches what you see, or 👎 if it doesn'
 | --- | --- |
 | `Verifier: 3 of 5 held, 1 contradicted, 1 not checked; edge cases: 1 worth a look` | The head commit has a report. "3 of 5 held" means that 3 of the 5 claims held for every input tried. If the PR has no comment for that commit, either posting it failed or somebody deleted it. When the verifier's run on GitHub has a failed `report` job, choose "Re-run failed jobs" there. |
 | `Verifier: not verified` | The report on the head commit says that the PR was not verified. |
-| `Verifier: no report for this commit` | The report isn't there yet, the PR changes only Markdown or has more than 250 commits, or the run's `pick` or `report` job failed. |
-| `Verifier: the report could not be read` | The next line gives the reason. |
+| `Verifier: no report for this commit` | The report isn't there yet, the PR changes only Markdown or comes from a fork, or the run's `pick` or `report` job failed. |
+| `Verifier: the report could not be read` | The next line gives the reason, for example that the PR has more than 250 commits. |
 
 A line can end in `; earlier: 1 contradicted`. That counts the failures that reports on the PR's earlier commits found, so a new push doesn't hide them. `; other reports could not be read` means that this count is missing.
 
@@ -512,7 +514,7 @@ After a force-push back to an earlier commit, the PR shows the wrong report open
 gh workflow run verify.yml -f pr=<n>
 ```
 
-This also works for a merged PR and for one that isn't waiting, but not for a PR from a fork, one that doesn't go into `dev` or one with more than 250 commits. A commit with a finished report gets no second one, so nobody can repeat a run until the result looks better. Only a run that ended as "not verified" can be repeated, and only by hand: the verifier doesn't try such a commit again by itself.
+This also works for a merged PR and for one that isn't waiting, but not for a PR from a fork, one that doesn't go into `dev` or one with more than 250 commits. A commit with a finished report gets no second one, so nobody can repeat a run until the result looks better. A run with a failed `judge` job has posted one too, with the claims that held as "not checked", so "Re-run failed jobs" then posts nothing. `report` ends red when the judge works this time, because the results are no longer the posted ones, and green when it fails again. Only a run that ended as "not verified" can be repeated, and only by hand: the verifier doesn't try such a commit again by itself.
 
 To try the verifier on a PR and post nothing, run it on your machine. It needs Docker and makes up to three model calls on your plan:
 
@@ -565,7 +567,7 @@ Commits and PRs carry the user's name only. Add an AI trailer (`Co-Authored-By:`
 
 ### What enforces the rules
 
-- `review/git-guard.sh`, linked at `~/.claude/hooks/git-guard.sh`, a PreToolUse hook that runs in every permission mode. It denies commits on `main`, `master` and `dev` (a new repo's first commit is allowed), pushes to them, merging a PR without `--auto` or with `--admin`, merges through `gh api`, adding `approved`, removing `needs-review`, running the sign-off script or its Touch ID helper, a `claude` command that names the sign-off, `agent-automerge resume`, setting or deleting the `AGENT_AUTOMERGE`, `AGENT_GATE_MODEL`, `AGENT_REVIEW_MODE` and `AGENT_APP_CLIENT_ID` variables, asking the Keychain for the value of `claude-review-oauth` or `agent-forge-app-key` or dumping the Keychain, writing a repo's environments or their secrets, repo edits, ruleset and branch-protection writes, skipping hooks (`--no-verify`, `commit -n`, `core.hooksPath`), and `env -S`, whose string it can't read. It scans the command text, so a command that only mentions a blocked pattern is denied too: a heredoc, or a read-only `gh` call that names both `needs-review` and the `delete_branch_on_merge` setting. Put such text in a file first. Commits, pushes and `curl` calls that change a ruleset, branch protection or a repo's settings are the exception: for them, a heredoc or the words of an `echo` count only when something in the command could run that text.
+- `review/git-guard.sh`, linked at `~/.claude/hooks/git-guard.sh`, a PreToolUse hook that runs in every permission mode. It denies commits on `main`, `master` and `dev` (a new repo's first commit is allowed), pushes to them, merging a PR without `--auto` or with `--admin`, merges through `gh api`, adding `approved`, removing `needs-review`, running the sign-off script or its Touch ID helper, a `claude` command that names the sign-off, `agent-automerge resume`, setting or deleting the `AGENT_AUTOMERGE`, `AGENT_GATE_MODEL`, `AGENT_REVIEW_MODE` and `AGENT_APP_CLIENT_ID` variables, asking the Keychain for the value of `claude-review-oauth` or `agent-forge-app-key` or dumping the Keychain, writing a repo's environments or their secrets, repo edits, ruleset and branch-protection writes, adding or removing a reaction on GitHub, deleting a workflow run, its logs or an artifact, skipping hooks (`--no-verify`, `commit -n`, `core.hooksPath`), and `env -S`, whose string it can't read. It scans the command text, so a command that only mentions a blocked pattern is denied too: a heredoc, or a read-only `gh` call that names both `needs-review` and the `delete_branch_on_merge` setting. Put such text in a file first. Commits, pushes, the flags and settings that skip hooks, and `curl` calls that change a ruleset, branch protection or a repo's settings are the exception: for them, a heredoc or the words of an `echo` count only when something in the command could run that text.
 - The Touch ID prompt in `review/signoff-agent-pr`. Claude Code doesn't run PreToolUse hooks for a skill's inline shell line, so the guard never sees the command that `/signoff-agent-pr` runs. The fingerprint is the check that holds there, whoever started the command.
 - `"onFailure": "block"` on the guard's hook entry in `settings/claude.json`. Claude Code lets the command through when a hook fails to start, so without this key a broken link would turn the guard off silently. With it, a missing guard blocks every Bash command and shows the error.
 - `review/tests/run.sh`, which pipes each case in `review/tests/cases.tsv` into the guard and compares the decision. CI runs it, and a change to the guard adds or updates a case.

@@ -110,7 +110,7 @@ plan_job=success run_job=success judge_job=success
 send() {
   local commit=$1; shift
   rc=0
-  env PATH="$curl_stub:$stub:$PATH" STUB_DIR="$c" GH_TOKEN="$app_token" STUB_TOKEN="$app_token" REVIEW_TOKEN_CHECK="$model_token" CHECKS_READ_PAUSE=0 "$@" \
+  env PATH="$curl_stub:$stub:$PATH" STUB_DIR="$c" GH_TOKEN="$app_token" STUB_TOKEN="$app_token" REVIEW_TOKEN_CHECK="$model_token" GITHUB_RUN_ID=86 CHECKS_READ_PAUSE=0 "$@" \
     "$vdir/verify-post" o/r 7 "$(id "$commit")" "$c/in" "$psha" "$jshas" "$plan_job" "$run_job" "$judge_job" > "$c/stdout" 2> "$c/err" || rc=$?
 }
 # post <commit number> [NAME=value]...: send, with the shas of the files.
@@ -171,8 +171,10 @@ ptest_whole() {
     "$(jq -c '.[0] | [.name, .head_sha, .output.title, .output.summary]' "$c/checks.json")"
   is "a whole run: the comment names the commit and the plan" "<!-- agent-verify $(id 1) $psha -->" "$(body | head -n 1)"
   has "a whole run: the comment's counts" "$(body)" "$headline"
-  has "a whole run: the comment has the outputs" "$(body)" "OUTPUTMARK 2 new"
-  has "a whole run: the comment lists the inputs" "$(body)" "Tried (1): TRIEDMARK two."
+  has "a whole run: the comment has the output of a failure" "$(body)" "OUTPUTMARK 2 new"
+  lacks "a whole run: the comment has no output of what held" "$(body)" "OUTPUTMARK 1"
+  has "a whole run: the comment lists the inputs of what held" "$(body)" "Tried (1): TRIEDMARK one."
+  has "a whole run: the comment links to the run" "$(body)" "[run's artifacts](https://github.com/o/r/actions/runs/86)"
   quiet "a whole run"
 
   # The same files again: the report is there.
@@ -318,7 +320,7 @@ ptest_text() {
     "$(of 1 '[.status, .results, .counts]')"
   quiet "a credential in each of 32 outputs"
 
-  newcase model-token; files 1; edit record.json ".runs[5].output = \"it is $model_token\""; post 1
+  newcase model-token; files 1; edit record.json ".runs[6].output = \"it is $model_token\""; post 1
   ran "the model token in an output"
   is "the model token in an output: a finished report" '"done"' "$(of 1 .status)"
   has "the model token in an output: it is replaced" "$(body)" "$withheld"
@@ -475,6 +477,11 @@ ptest_failures() {
   has "the same job again: the earlier failures of the first try" "$(body)" "Earlier reports on this PR: 1 contradicted, 1 worth a look."
   is "the same job again: the older reports are folded" "2" "$(jq '[.[] | select(.body | split("\n")[1] == "<details>")] | length' "$c/comments.json")"
 
+  # A judge job that failed leaves a finished report, and a second try of it changes the results.
+  newcase judge-again; files 1 40 40; judge_job=failure; post 1; judge_job=success; : > "$c/log"; post 1
+  is "the judge job again, now well: it fails and the first report stays" '2 0 "done"' "$rc $(writes) $(of 1 .status)"
+  has "the judge job again, now well: it says why" "$(cat "$c/err")" "has other results than this run. A commit gets only one finished report, so nothing is posted"
+
   newcase after-failed; files 1; plan_job=failure; psha='' jshas=''; send 1; plan_job=success; post 1
   ran "a run after a failed one"
   is "a run after a failed one: a second comment and a second check" "2 2" "$(comments) $(checks)"
@@ -487,6 +494,7 @@ ptest_failures() {
   post 2 STUB_FAIL_CALL="POST repos/o/r/issues/7/comments"; post 2
   ran "a failed run's report job again"
   is "a failed run's report job again: the comment and no new check" "2 2" "$(comments) $(checks)"
+  is "a failed run's report job again: the first line names the commit and the plan" "<!-- agent-verify $(id 2) failed $psha -->" "$(body | head -n 1)"
   has "a failed run's report job again: the comment says why" "$(body)" "was not verified.** $run_words"
   has "a failed run's report job again: it names the earlier failures" "$(body)" "Earlier reports on this PR: 1 contradicted, 1 worth a look."
   : > "$c/log"; post 2
@@ -494,11 +502,23 @@ ptest_failures() {
   is "a failed run's report job a third time: no comment and no check" "0 2 2" "$(writes) $(comments) $(checks)"
   run_job=success judge_job=success; post 2
   is "the same plan, run well: a report and a check of its own" '3 3 "done"' "$(comments) $(checks) $(of 2 .status)"
+  is "the same plan, run well: the failed run's comment is folded" "<details>" "$(body 1 | sed -n 2p)"
+  # The second of two failed runs couldn't post its comment, and its report job runs again.
+  newcase failed-lost; files 1; run_job=failure judge_job=skipped; post 1
+  edit plan.json '.status = "no-claims" | .claims = []'; run_job=skipped
+  post 1 STUB_FAIL_CALL="POST repos/o/r/issues/7/comments"; post 1
+  ran "a lost comment beside another failed run's"
+  is "a lost comment beside another failed run's: it is posted, and no new check" "2 2" "$(comments) $(checks)"
+  has "a lost comment beside another failed run's: it gives its own reason" "$(body)" "was not verified.** $none_words"
+  is "a lost comment beside another failed run's: the other one is folded" "<details>" "$(body 0 | sed -n 2p)"
+  : > "$c/log"; post 1
+  is "a lost comment beside another failed run's: it is posted once" "0 0" "$rc $(writes)"
   newcase failed-twice; files 1; run_job=failure judge_job=skipped; post 1; replan '.claims[0].expect = "Other."'; post 1
   is "a second failed run with another plan: a comment and a check of its own" "0 2 2" "$rc $(comments) $(checks)"
   run_job=success judge_job=success plan_job=failure psha='' jshas=''
   newcase no-plan-twice; files 1; send 1; send 1; plan_job=success
   is "a second run with no plan: a comment and a check of its own" "0 2 2" "$rc $(comments) $(checks)"
+  is "a run with no plan: the first line names the commit alone" "<!-- agent-verify $(id 1) -->" "$(body | head -n 1)"
 
   newcase shared; report 1
   jq -c 'map(.output.text = (.output.text | sub("\"pr\":7,"; "\"pr\":8,")))' "$c/checks.json" > "$c/edited"; mv "$c/edited" "$c/checks.json"
@@ -647,6 +667,10 @@ ptest_args() {
   is "a plan sha that is none is refused" "2 0" "$rc $(writes)"
   post 1 GH_TOKEN=
   is "no token is refused" "2 0" "$rc $(writes)"
+  for word in '' '86/x'; do
+    post 1 GITHUB_RUN_ID="$word"
+    is "the run id \"$word\" is refused" "2 0" "$rc $(writes)"
+  done
 }
 
 # === verify-pick

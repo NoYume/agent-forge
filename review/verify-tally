@@ -10,9 +10,10 @@
 #   --limit N       how many PRs to look at, newest first (default 100). A saved row of a PR that is
 #                   not among them stays as it is, and counts as a PR that is no longer open.
 #
-# A report is finished when the app's comment names a commit and a plan. The counts are those of the
-# PR's last one, and they come from the check the app wrote on its commit, never from the comment's
-# text: anyone who can write to the repo can edit a comment, and only the app can change its check.
+# A report is finished when the app's comment names a commit and a plan without the word "failed" between
+# them. The counts are those of the PR's last one, and they come from the check the app wrote on its
+# commit, never from the comment's text: anyone who can write to the repo can edit a comment, and only
+# the app can change its check.
 # "any result" and "marked" look at all of the PR's finished reports. "marked" counts the reactions of
 # the <owner> in <owner>/<repo> only. That works for a repo a person owns, not an organisation's.
 #
@@ -223,7 +224,7 @@ read_pr() {
 
   commented=$(jq -r --argjson app "$APP_ID" '
     [.[] | select(.performed_via_github_app.id == $app)
-     | select(.body // "" | split("\n")[0] // "" | rtrimstr("\r") | test("^<!-- agent-verify [0-9a-f]{40}( [0-9a-f]{64})? -->$"))]
+     | select(.body // "" | split("\n")[0] // "" | rtrimstr("\r") | test("^<!-- agent-verify [0-9a-f]{40}( (failed )?[0-9a-f]{64})? -->$"))]
     | max_by(.id) | .created_at[:10] // empty' "$tmp/comments.json")
   echo null >"$tmp/state.json"
   echo '[]' >"$tmp/changed.json"

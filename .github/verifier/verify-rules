@@ -10,18 +10,20 @@
 #   verify-rules earlier <contradicted> <look>
 #       Prints how a line of the sign-off ends for those two numbers: "; earlier: ...", or an empty
 #       line when both are 0. It is for the lines that have no counts.
-#   verify-rules report <results.json> <plan.json> <record.json> [--earlier <contradicted> <look>]
-#       Prints the comment for the PR, at most 65,000 characters. Its first line is
-#       <!-- agent-verify <new commit> <sha256 of plan.json> -->. The plan's status must be ok.
-#   verify-rules report --cause <plan|run|text|none> <pr> <new commit> [--earlier <contradicted> <look>]
+#   verify-rules report <results.json> <plan.json> <record.json> [--run <address>] [--earlier <contradicted> <look>]
+#       Prints the comment for the PR. Its first line is
+#       <!-- agent-verify <new commit> <sha256 of plan.json> -->. The plan's status must be ok. The address
+#       is that of the run on github.com, where the probes and their outputs are. The comment links to it.
+#   verify-rules report --cause <plan|run|text|none> <pr> <new commit> [<sha256 of plan.json>] [--earlier <contradicted> <look>]
 #       Prints the comment for a PR that was not verified. The first three causes say what went wrong:
 #       the plan, the runs, or a text that looks like a credential. With none, the PR claims nothing.
-#       The commit is a full id. The first line is <!-- agent-verify <new commit> -->.
+#       The commit is a full id. The first line is <!-- agent-verify <new commit> failed <sha256> -->, or
+#       <!-- agent-verify <new commit> --> without the sha.
 #
 # Each file is read once, so /dev/stdin works. Exit 2, with nothing printed, for a file that is
 # missing or has another shape, a record that was made from another plan, or results that aren't those
-# of the plan and the record. The message names the file and quotes nothing from it. A number, a cause
-# or a commit that isn't as above is exit 2 too, and so are a missing jq and a verify.jq that is
+# of the plan and the record. The message names the file and quotes nothing from it. A number, a cause,
+# a commit or an address that isn't as above is exit 2 too, and so are a missing jq and a verify.jq that is
 # missing or doesn't compile. The rules are verify.jq, which does no I/O and uses visible.jq beside it
 # and common.jq from ../agent-gate.
 set -euo pipefail
@@ -32,15 +34,15 @@ usage() {
   echo "usage: verify-rules results <plan.json> <record.json> <judge.json|->" \
     "| verify-rules line <counts.json> [--earlier <contradicted> <look>]" \
     "| verify-rules earlier <contradicted> <look>" \
-    "| verify-rules report <results.json> <plan.json> <record.json> [--earlier <contradicted> <look>]" \
-    "| verify-rules report --cause <plan|run|text|none> <pr> <new commit> [--earlier <contradicted> <look>]" >&2
+    "| verify-rules report <results.json> <plan.json> <record.json> [--run <address>] [--earlier <contradicted> <look>]" \
+    "| verify-rules report --cause <plan|run|text|none> <pr> <new commit> [<sha256 of plan.json>] [--earlier <contradicted> <look>]" >&2
   exit 1
 }
 what=${1:-} cause=no past=no
 [[ "$what ${2:-}" != 'report --cause' ]] || cause=yes
 case "$what $# $cause" in
-  'results 4 no' | 'line 2 no' | 'report 4 no' | 'report 5 yes') ;;
-  'line 5 no' | 'report 7 no' | 'report 8 yes') [[ ${*: -3:1} == --earlier ]] || usage; past=yes ;;
+  'results 4 no' | 'line 2 no' | 'report 4 no' | 'report 6 no' | 'report 5 yes' | 'report 6 yes') ;;
+  'line 5 no' | 'report 7 no' | 'report 9 no' | 'report 8 yes' | 'report 9 yes') [[ ${*: -3:1} == --earlier ]] || usage; past=yes ;;
   'earlier 3 no') past=yes ;;
   *) usage ;;
 esac
@@ -94,13 +96,20 @@ if [[ $what == earlier ]]; then
 elif [[ $what == line ]]; then
   load counts "$2"
 elif [[ $cause == yes ]]; then
-  about=$(list "$3" "$4" "$5")
-  holds about || { echo "verify-rules: --cause takes plan, run, text or none, a PR's number and a commit's full id" >&2; exit 2; }
+  named=("${@:3:$# - 2}")
+  [[ $past == no ]] || named=("${@:3:$# - 5}")
+  about=$(list "${named[@]}")
+  holds about || { echo "verify-rules: --cause takes plan, run, text or none, a PR's number, a commit's full id and the plan's sha256" >&2; exit 2; }
   what='not verified'
 else
   load results "$2"
   load_runs "$3" "$4"
   holds fits || wrong "$2" "not the results of this plan and record"
+  if (( $# == 6 || $# == 9 )); then
+    [[ $5 == --run ]] || usage
+    about=$(list "$6")
+    holds run || { echo "verify-rules: --run takes the address of a run on github.com" >&2; exit 2; }
+  fi
 fi
 if [[ $past == yes ]]; then
   earlier=$(list "${@: -2}")

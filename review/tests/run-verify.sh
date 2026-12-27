@@ -816,12 +816,14 @@ vtest_description() {
   vread=$c/github/verifier/verify-read vprep
   is "read: a filter that doesn't compile stops prepare, which says so" "2 verify-read: jq can't compile claims-input.jq" "$rc $(cat "$c/err")"
 
-  # The rendering of a long description takes under five seconds, whatever is in it. CI is slower than a Mac.
-  for html in '"<p>" + "&lt;" * 65000 + "</p>"' '"<p>" + "&amp;lt;" * 32000 + "</p>"' '"<ul>\n" + "<li>a</li>\n" * 16000 + "</ul>"' '"<p>" + "<em>a</em><br>\n" * 16000 + "</p>"' \
-    '"</p>" * 65000' '"<h2>a</h2>\n" * 13000' '"<p>a" + " " * 65000 + "b</p>"' '"<p>a" + " " * 65000 + "</p>"' '"<p>" + " " * 65000 + "a</p>"' '"<pre>" + "\n" * 65000 + "a</pre>"' '"<a title=\"" + ">" * 65000 + "\">a</a>"'; do
+  # Each of these long descriptions takes about three seconds of a Mac's processor at most, and several times that
+  # on a slow machine. A filter that goes over the whole text again for each tag, entity, blank or ">" takes over 30
+  # on a Mac. On half the text it takes about a quarter of that, and some of those ways would stay under the limit.
+  for html in '"<p>" + "&lt;" * 130000 + "</p>"' '"<p>" + "&amp;lt;" * 64000 + "</p>"' '"<ul>\n" + "<li>a</li>\n" * 32000 + "</ul>"' '"<p>" + "<em>a</em><br>\n" * 32000 + "</p>"' \
+    '"</p>" * 130000' '"<h2>a</h2>\n" * 26000' '"<p>a" + " " * 130000 + "b</p>"' '"<p>a" + " " * 200000 + "</p>"' '"<p>" + " " * 200000 + "a</p>"' '"<pre>" + "\n" * 130000 + "a</pre>"' '"<a title=\"" + ">" * 260000 + "\">a</a>"'; do
     jq -n "{title: \"T\", body_html: ($html)}" > "$c/long"
     vtook=$(TIMEFORMAT=%U; { time vinput "$c/long" > /dev/null; } 2>&1)
-    n=$((n + 1)); [[ $vtook =~ ^[0-4][.,] ]] || bad "read: the rendering $html takes $vtook seconds"
+    n=$((n + 1)); [[ $vtook =~ ^1?[0-9][.,] ]] || bad "read: the rendering $html takes $vtook seconds"
   done
 }
 
@@ -940,6 +942,22 @@ vtest_probes() {
     is "read: $1" "[\"ok\",$2,[[\"i\"],\"u\",\"b\",null]]" "$(vgot '[.status, (.claims[] | [.tried, .untried, .probe, .why_not])]')"
   }
   vuntold="[null,null,null,\"The model's probe came without a usable list of the inputs it tries.\"]"
+  # verify-rules takes no longer text than the cuts here leave, because longer ones could make a comment that
+  # GitHub refuses.
+  vready; vlist new edge | jq '.claims[0] |= (.text = "é" * 300 | .expect = .text)' > "$c/claims.json"
+  vprobe 1 '"exit 40"' null "$(jq -nc '[range(8) | "é" * 301]')" "$(jq -nc '"é" * 301')" | jq -sc '{probes: .}' > "$c/probes.json"; vsteps
+  is "read: the longest texts of a probe" '[[100,100,100,100,100,100,100,100],200]' "$(vgot '.claims[0] | [(.tried | map(length)), (.untried | length)]')"
+  # vrules: the exit status of verify-rules for this plan, with a record that has no runs.
+  vrules() {
+    jq -nc --arg sha "$(sha "$V/out/plan.json")" '{v: 1, plan_sha: $sha, image: "i", runs: []}' > "$c/record.json"
+    rc=0; "$vdir/verify-rules" results "$V/out/plan.json" "$c/record.json" - > /dev/null 2>&1 || rc=$?; echo "$rc"
+  }
+  is "read: verify-rules takes the longest texts" 0 "$(vrules)"
+  cp "$V/out/plan.json" "$c/longest.json"
+  for vedit in '.text' '.expect' '.tried[7]' '.untried'; do
+    jq -c ".claims[0]$vedit += \"é\"" "$c/longest.json" > "$V/out/plan.json"
+    is "read: verify-rules refuses one more character in $vedit" 2 "$(vrules)"
+  done
   vtried "the inputs of a probe" '[["one","two"],"three, a known limit","a",null]' '["one", "two"]' '"three, a known limit"'
   vtried "eight inputs" "[$(jq -nc '[range(8) | "i"]'),null,\"a\",null]" "$(jq -nc '[range(8) | "i"]')" null
   vtried "a blank untried" '[["one"],null,"a",null]' '["one"]' '" \n"'
@@ -1370,12 +1388,13 @@ done
 report_cases=$here/verify-cases/report
 report_old=83baae61804e65cc73a7201a7252750c76066a30
 report_new=9fceb02d0ae598e95dc970b74767f19372d61af8
+report_run=https://github.com/o/r/actions/runs/86
 # report_files [judge file]: results.json from the plan and the record as they stand.
 report_files() { results "${1:--}"; cp "$tmp/out.json" "$tmp/results.json"; }
 # report [--earlier <contradicted> <look>]: leaves rc, out.md and err.
 report() {
   rc=0
-  "$rules" report "$tmp/results.json" "$tmp/plan.json" "$tmp/record.json" "$@" > "$tmp/out.md" 2>"$tmp/err" || rc=$?
+  "$rules" report "$tmp/results.json" "$tmp/plan.json" "$tmp/record.json" --run "$report_run" "$@" > "$tmp/out.md" 2>"$tmp/err" || rc=$?
 }
 # report_plan <claim>...: writes the plan with two real commits.
 report_plan() { plan "$@"; edit plan.json ".old = \"$report_old\" | .new = \"$report_new\""; }
@@ -1429,71 +1448,78 @@ report_head() {
     runs+=$(side "$id" old "$([[ $kind == new ]] && echo "41 41" || echo "40 40")"; side "$id" new "$status $status")
   done
   report_plan "${claims[@]}"; record "$runs"; report_files; report
-  is "the headline of $id claims" "**Verifier: $want** Ran commit \`9fceb02\` against \`83baae6\`, the last commit that it shares with its base branch." "$(sed -n 3p "$tmp/out.md")"
+  is "the headline of $id claims" "**Verifier: $want** Ran commit \`9fceb02\` against \`83baae6\`." "$(sed -n 3p "$tmp/out.md")"
 }
+report_probes="Every probe and its output are in the [run's artifacts]($report_run) for 90 days."
 report_head "2 of 2 claims held for every input tried." new 40 kept 40
+is "all held: nothing stands open" "<details>" "$(sed -n 5p "$tmp/out.md")"
 report_head "1 of 1 claim held for every input tried. Edge cases: 2 held." new 40 edge 40 edge 40
+report_has "how many held, edge cases too" "<summary>What held (3), with the inputs that were tried</summary>"
+is "an edge case that held is named as one" "1 2" "$(grep -cx -- '- "The text."' "$tmp/out.md") $(grep -cxF -- '- **Edge case:** "The text."' "$tmp/out.md")"
 report_head "1 of 2 claims held for every input tried, 1 not checked. Edge cases: 1 not checked." new 40 new 1 edge 1
 report_head "0 of 1 claim held for every input tried, 1 contradicted. Edge cases: 1 worth a look." new 41 edge 41
-report_lacks "nothing held: nothing says what held means" '"Held" speaks'
-report_has "nothing held: whose words the lists are in" "could have done it. The lists of inputs are in the words of the model that wrote the probes."
-report_has "nothing held: the sentence on the probes" "Every probe and its output are below. Each probe ran beside the PR's code"
+report_lacks "nothing held: nothing to unfold" "<details>"
+report_has "nothing held: where the probes are" "$report_probes"
 report_head "0 of 0 claims held for every input tried. Edge cases: 1 held." edge 40
-report_has "an edge case held: what held means" '"Held" speaks only for the inputs that were tried, and another one can still fail. The lists of inputs are in the words of the model that wrote the probes.'
 report_plan "$(claim 1 new no-probe)"; record ""; report_files; report
 report_lacks "no probe at all: nothing to unfold" "<details>"
-report_lacks "no probe at all: nothing says that one ran" "Each probe ran"
+report_lacks "no probe at all: nothing says that there is one" "Every probe"
 report_has "no probe at all: the claim" '- **Not checked:** "The text."'
 report_has "no probe at all: the reason" "  Reason: It needs a network."
 report_has "no probe at all: what to look for by hand" "  Expected: The expected."
 is "no probe at all: the headline" "**Verifier: 0 of 1 claim held for every input tried, 1 not checked.** No probe ran on commit \`9fceb02\`." "$(sed -n 3p "$tmp/out.md")"
 report_plan "$(claim 1 new)" "$(claim 2 edge)"; record ""; report_files; report
 is "no run recorded: the headline" "**Verifier: 0 of 1 claim held for every input tried, 1 not checked. Edge cases: 1 not checked.** No run was recorded on commit \`9fceb02\`." "$(sed -n 3p "$tmp/out.md")"
-report_lacks "no run recorded: nothing says that a probe ran" "Each probe ran"
 report_lacks "no run recorded: nor what it tried" "Tried ("
-report_lacks "no run recorded: nor whose words that would be" "lists of inputs"
-report_has "no run recorded: the probe is there" "Every probe and its output are below."
+report_lacks "no run recorded: no expected result, because there is a probe" "Expected"
+report_has "no run recorded: the probe is there" "$report_probes"
 
-# Below the list, a run is worded as what its probe answered, and a claim that was not checked has its
-# reason again. So a claim that the judge lowered never reads as one that holds.
+# The address of the run. Without one, as on the owner's machine, the report has no link.
+# report_address <name> <want> <argument>...: the exit status and how many links there are.
+report_address() {
+  local name=$1 want=$2; shift 2
+  rc=0; "$rules" report "$tmp/results.json" "$tmp/plan.json" "$tmp/record.json" "$@" > "$tmp/out.md" 2>"$tmp/err" || rc=$?
+  is "the address of the run, $name" "$want" "$rc $(grep -c 'artifacts\](' "$tmp/out.md")"
+}
+report_address "none" "0 0"
+report_address "none, with earlier reports" "0 0" --earlier 1 1
+report_address "one" "0 1" --run "$report_run"
+report_address "one, with earlier reports" "0 1" --run "$report_run" --earlier 1 1
+report_address "empty" "2 0" --run ''
+report_address "on another host" "2 0" --run https://github.com.evil.example/o/r/actions/runs/86
+report_address "with more behind it" "2 0" --run "$report_run) [x](https://evil.example"
+report_address "with a line break" "2 0" --run "$report_run"$'\n'
+report_address "with no number" "2 0" --run https://github.com/o/r/actions/runs/
+report_address "under another name" "1 0" --link "$report_run"
+
+# A claim that the judge lowered stands with those that were not checked, once, and never reads as one that holds.
 # report_says <name> <line>: once, as a whole line.
 report_says() { is "$1" 1 "$(grep -cxF -- "$2" "$tmp/out.md")"; }
 report_plan "$(claim 1 new)" "$(claim 2 edge)" "$(claim 3 kept)"
 record "$(side 1 old "42 42"; side 1 new "40 40"; side 2 old "41 41"; side 2 new "40 40"; side 3 old "40 40"; side 3 new "42 42")"
 judge ok "$(answer 1 false "It tests something else.")" "$(answer 2 false "It reads nothing.")"
 report_files "$tmp/judge.json"; report
-report_says "a lowered claim in the list" "  Reason: It tests something else."
-report_says "a lowered claim below" "Reason: It tests something else."
-report_says "an edge case that was lowered, in the list" "  Reason: It reads nothing."
-report_says "an edge case that was lowered, below" "Reason: It reads nothing."
-is "a claim and an edge case that the probe found to hold" 2 "$(grep -cxF "New code, both runs: the probe answered that every input it tried gave the expected result." "$tmp/out.md")"
-report_says "an edge case that the probe found to fail" "Old code, both runs: the probe answered that an input gave another result."
-is "a claim whose subject isn't there" 2 "$(grep -cE "^(Old|New) code, both runs: the probe answered that what the claim is about isn't there\.$" "$tmp/out.md")"
+is "lowered claims" "2 1" "$(grep -cxF -- '- **Not checked:** "The text."' "$tmp/out.md") $(grep -cxF -- '- **Edge case not checked:** "The text."' "$tmp/out.md")"
+report_says "a lowered claim" "  Reason: It tests something else."
+report_says "an edge case that was lowered" "  Reason: It reads nothing."
+report_lacks "lowered claims: nothing held" "<details>"
 
-# What a probe tried stands under a claim that held and under a failure, in the list alone.
+# What a probe tried stands under a claim that held, and under no other.
 # report_tried <name> <want> <kind> <new statuses> <text> <tried> <untried>: the item's lines on it.
 report_tried() {
   report_plan "$(claim 1 "$3" | jq -c --arg t "$5" --argjson i "$6" --argjson u "$7" '. + {text: $t, tried: $i, untried: $u}')"
   record "$(side 1 old "41 41"; side 1 new "$4")"; report_files; report
-  is "$1" "$2" "$(sed -n '/^- /,/^$/p' "$tmp/out.md" | sed '1d' | grep -E '^  (Not tried|Tried)' | tr '\n' '|')"
-  is "$1: in the list alone" 0 "$(grep -cE '^(Not tried|Tried)' "$tmp/out.md")"
+  is "$1" "$2" "$(grep -E '(Not tried|Tried)' "$tmp/out.md" | tr '\n' '|')"
 }
 report_tried "one input" '  Tried (1): one.|' new "40 40" "The text." '["one"]' null
 report_tried "three inputs and one left out" '  Tried (3): one; `a; b`, twice; "three"?|  Not tried: four, a known limit.|' new "40 40" "The text." '["one", "`a; b`, twice", "\"three\"?"]' '"four, a known limit"'
-report_tried "a claim that held and names its input" '  Tried (1): an empty name.|' new "40 40" "An empty name gives an error." '["an empty name"]' null
-report_tried "an edge case that held and names its input" '  Tried (1): an empty name.|' edge "40 40" "An empty name gives an error." '["an empty name"]' null
-report_tried "an edge case that held and names an input that wasn't tried" '  Tried (2): an empty file; a folder.|' edge "40 40" "An empty file, a folder or a missing file gives an error." '["an empty file", "a folder"]' null
-# A failure whose text names every input doesn't say them again.
-report_tried "a failure that names its input" '  Not tried: a blank one.|' new "41 41" "\`run ''\` prints 'An empty name'." '["`An empty name`"]' '"a blank one"'
-report_tried "an edge case that failed and names its input" '' edge "41 41" "An empty name gives an error." '["an empty name"]' null
-report_tried "a failure that names one of its two inputs" '  Tried (2): an empty name; a blank one.|' edge "41 41" "An empty name gives an error." '["an empty name", "a blank one"]' null
-report_tried "a failure on an input that is a part of a word" '  Tried (1): run.|' edge "41 41" "It counts what it trunks." '["run"]' null
-report_tried "a failure on an input of one letter" '  Tried (1): a.|' edge "41 41" "A name of one letter gives a page." '["a"]' null
-report_tried "a failure on an input of signs alone" '  Tried (1): "".|' edge "41 41" "An empty name gives an error." '["\"\""]' null
+report_tried "an edge case that held" '  Tried (2): an empty file; a folder.|' edge "40 40" "An empty file, a folder or a missing file gives an error." '["an empty file", "a folder"]' null
+report_tried "a claim that failed" '' new "41 41" "The text." '["one"]' '"two"'
+report_tried "an edge case that failed" '' edge "41 41" "The text." '["one"]' '"two"'
 report_tried "a claim that was not checked" '' new "1 1" "The text." '["one"]' '"two"'
 
-# A failure shows the last 300 characters of the new code's output, because the line that decides tends
-# to come last, and says when there are more.
+# A failure shows the end of the new code's output, because the line that decides tends to come last: at most
+# 300 characters, from the start of a line when 100 or more are left that way. It says when there are more.
 # report_failed <output of the new code>
 report_failed() {
   report_plan "$(claim 1 new)"
@@ -1508,42 +1534,48 @@ report_cut() {
 # 299 zeros. With one mark in front they are 300 characters, and with two the first mark is the 301st
 # character from the end.
 long=$(printf '%0299d' 0)
-report_failed "B$long"; report_has "300 characters" "  The output on the new code:"; report_has "300 characters: all of them" "  B$long"
-report_failed "AB$long"; report_has "301 characters" "  The last 300 characters of the output on the new code:"
-is "301 characters: the first one is in the details only" "1 1" "$(grep -cxF "  B$long" "$tmp/out.md") $(grep -cxF "AB$long" "$tmp/out.md")"
-report_cut "AB$long"; report_has "a cut output" "  The last 300 characters that were recorded of the output on the new code:"
-is "a cut output: its last 300 characters" 1 "$(grep -cxF "  B$long" "$tmp/out.md")"
-report_cut "B$long"; report_has "a short cut output" "  What was recorded of the output on the new code:"
-report_has "a short cut output: all of it" "  B$long"
+report_failed "B$long"; report_says "300 characters" "  The output on the new code:"; report_says "300 characters: all of them" "  B$long"
+report_failed "AB$long"; report_says "301 characters" "  The end of the output on the new code:"; report_says "301 characters: the last 300" "  B$long"
+report_cut "AB$long"; report_says "a cut output" "  The end of what was recorded of the output on the new code:"
+report_says "a cut output: its last 300 characters" "  B$long"
+report_cut "B$long"; report_says "a short cut output" "  What was recorded of the output on the new code:"
+report_says "a short cut output: all of it" "  B$long"
 report_failed "AB$long"; edit record.json '(.runs[] | select(.side == "old") | .cut) = true'; report
-report_has "a cut output of the old code" "  The last 300 characters of the output on the new code:"
+report_says "a cut output of the old code" "  The end of the output on the new code:"
+# report_end <name> <output> <want>: the lines in the code block.
+report_end() { report_failed "$2"; is "$1" "$3" "$(sed -n '/^  ```$/,/^  ```$/p' "$tmp/out.md" | sed '1d;$d' | tr '\n' '|')"; }
+report_end "a long output of short lines starts with a whole one" "$(jq -nr '[range(100) | "line \(.)"] | join("\n")')" "$(jq -nr '[range(63; 100) | "  line \(.)|"] | add')"
+report_end "a line that starts 300 characters before the end is whole" "A"$'\n'"B${long:9}"$'\n'"the end." "  B${long:9}|  the end.|"
+report_end "one that starts 301 before it is left out" "A"$'\n'"B${long:108}"$'\n'"${long:191}" "  ${long:191}|"
+report_end "a last line that is too long keeps its end" "A"$'\n'"AB$long" "  B$long|"
+# A short last line isn't always the one that decides, so what stands in front of it is shown too.
+report_end "a long line before 99 characters keeps its end" "AB${long:100}"$'\n'"${long:200}" "  B${long:100}|  ${long:200}|"
+report_end "a long line before 100 characters is left out" "AB$long"$'\n'"${long:199}" "  ${long:199}|"
 # Blanks at the end are no part of what is shown, so they don't push the line that decides out of it.
 printf -v breaks '%400s' ''; breaks=${breaks// /$'\n'}
 report_failed "boom$breaks"; report_says "400 line breaks at the end: what was printed" "  boom"
 report_says "400 line breaks at the end: nothing was left out" "  The output on the new code:"
 report_failed "AB$long"$' \t '"$breaks"; report_says "301 characters and blanks: the last 300" "  B$long"
-report_says "301 characters and blanks: there are more" "  The last 300 characters of the output on the new code:"
-report_failed $' \n\t\n'; report_has "an output of blanks" "  The probe printed nothing on the new code."
+report_says "301 characters and blanks: there are more" "  The end of the output on the new code:"
+# Two runs that ended alike can have printed something else. The first one is shown.
+report_failed one; edit record.json '(.runs[] | select(.side == "new" and .try == 2) | .output) = "two"'; report
+report_says "two outputs of one version: the first" "  one"; report_lacks "two outputs of one version: not the second" "  two"
+report_failed $' \n\t\n'; report_says "an output of blanks" "  The probe printed nothing on the new code."
 # The probe of a cut record printed more than was recorded.
-report_cut $' \n\t\n'; report_says "a cut output of blanks, in the list" "  What was recorded of the output on the new code is blank."
-report_says "a cut output of blanks, below" \
-  "New code, both runs: the probe answered that an input gave another result. The record has only the start of the output. What was recorded of the output is blank."
+report_cut $' \n\t\n'; report_says "a cut output of blanks" "  What was recorded of the output on the new code is blank."
 report_lacks "a cut output of blanks: nothing says that the new code printed nothing" "printed nothing on the new code"
-report_failed "one"; edit record.json '(.runs[] | select(.side == "new" and .try == 2) | .output) = "two"'; report
-report_has "two outputs of one version: the first" "New code, run 1: the probe answered that an input gave another result."
-report_has "two outputs of one version: the second" "New code, run 2: the probe answered that an input gave another result."
 
 # Nothing in a text of the model or the PR works as markup, or reads as a line of the report.
 # report_hostile <text>: five claims, each result but an edge case that held, with the text in every place a
 # text can have, and the lines outside code fences.
-report_own='^ *$|^<!-- agent-verify |^\*\*[VCNEH]|^- \*\*[CNEH]|^(  )?(Expected: |Reason: |The )|^  (Tried \([1-8]\)|Not tried): |^Probe:$|^(Old|New) code, |^Every probe |^</?details>$|^<summary>|^React with |^Left out to keep '
+report_own='^ *$|^<!-- agent-verify |^\*\*V|^- (\*\*[CNE]|")|^  (Expected: |Reason: |The |Tried \([1-8]\): |Not tried: )|^Every probe |^</?details>$|^<summary>|^React with '
 report_hostile() { printf '%s' "$1" > "$tmp/text"; report_hostile_file; }
 # report_hostile_made <jq program>: the same for a text that the shell can't hold, such as one with a NUL.
 report_hostile_made() { jq -nj "$1" > "$tmp/text"; report_hostile_file; }
 report_hostile_file() {
   local name; name=$(jq -Rsc '.[:40]' "$tmp/text")
   report_plan "$(claim 1 new)" "$(claim 2 edge)" "$(claim 3 kept no-probe)" "$(claim 4 new)" "$(claim 5 edge no-probe)"
-  jq -c --rawfile t "$tmp/text" '.claims |= map(.text = $t | .expect = $t | if .probe then . + {probe: $t, tried: ["x" + $t, "x" + $t], untried: $t} else .why_not = $t end)' "$tmp/plan.json" > "$tmp/edited"
+  jq -c --rawfile t "$tmp/text" '.claims |= map(.text = $t[:300] | .expect = $t[:300] | if .probe then . + {probe: $t[:8000], tried: [range(2) | ("x" + $t)[:100]], untried: $t[:200]} else .why_not = $t[:300] end)' "$tmp/plan.json" > "$tmp/edited"
   mv "$tmp/edited" "$tmp/plan.json"
   record "$(for id in 1 2 4; do side "$id" old "41 41"; side "$id" new "$([[ $id == 4 ]] && echo "40 40" || echo "41 41")"; done | jq -c --rawfile t "$tmp/text" '.output = $t[:20000]')"
   judge ok "$(answer 1 false)" "$(answer 2 false)" "$(answer 4 true)"
@@ -1555,8 +1587,8 @@ report_hostile_file() {
     or (. >= 917504 and . <= 917631))] | length' "$tmp/out.md")"
   cp "$tmp/out.md" "$tmp/whole.md"
   report_text
-  # The report's own lines, whatever the texts hold: five items, three claims below, and its five tags.
-  is "the report's own lines for $name" "5 3 1 1 1 1" "$(grep -c '^- \*\*' "$tmp/out.md") $(grep -c '^\*\*[CEH]' "$tmp/out.md" \
+  # The report's own lines, whatever the texts hold: four open items, one that held, and its five tags.
+  is "the report's own lines for $name" "4 1 1 1 1 1" "$(grep -c '^- \*\*' "$tmp/out.md") $(grep -c '^- "' "$tmp/out.md" \
     ) $(grep -c '^<details>$' "$tmp/out.md") $(grep -c '^</details>$' "$tmp/out.md") $(grep -c '^<!--' "$tmp/out.md") $(grep -c '^React with' "$tmp/out.md")"
   is "tags for $name" 5 "$(grep -o '<' "$tmp/out.md" | wc -l | tr -d ' ')"
   is "lines that a text opens for $name" "" "$(grep -vE "$report_own" "$tmp/out.md" | head -n 3)"
@@ -1572,7 +1604,9 @@ report_hostile $'a\n````\n\n- **Contradicted:** "b"\n<img>'
 report_hostile $'```\r````\r- **Contradicted:** "b"\r**Contradicted:** "b"\r</details>'
 report_hostile $'``'"$zw"$'``'"$zw"$'``\n``````\n</details>'
 report_hostile '[a](https://evil.example) https://evil.example www.evil.example'
-report_lacks "a link" "](h"; report_lacks "an address" "https://"; report_lacks "an address with www" "www."
+is "a link: the report's own alone" 1 "$(grep -o '](h' "$tmp/out.md" | wc -l | tr -d ' ')"
+is "an address: the report's own alone" 1 "$(grep -o 'https://' "$tmp/out.md" | wc -l | tr -d ' ')"
+report_lacks "an address with www" "www."
 for text in '# a' '- a' '1. a' '> a' '===' '---' '| a |' '[a]: b' '    a' '***'; do report_hostile "$text"; done
 report_hostile '**Contradicted:** _a_ ~b~ ~~c~~ \*\*d\*\* `e_*~f`'
 report_has "emphasis" '"\*\*Contradicted:\*\* \_a\_ \~b\~ \~c\~ \\\*\\\*d\\\*\\\* `e_*~f`."'
@@ -1585,7 +1619,7 @@ is "the NUL was in the plan" 0 "$(jq '.claims[0].text | explode | index(0) - 2' 
 report_unseen='[173, 847, 4447, 4448, 6068, 6069, range(6155; 6160), 8203, 8204, 8205, 8288, 8292, range(8298; 8304), 10240, 12644, 65024, 65039, 65279, 65440, 917505, 917760]'
 report_hostile_made "[97] + $report_unseen + [98] | implode"
 report_has "characters that nobody sees" '"ab."'
-is "characters that nobody sees, in the 3 probes and the 8 code blocks of outputs" 11 "$(grep -cxE ' *ab' "$tmp/whole.md")"
+is "characters that nobody sees, in the 2 outputs" 2 "$(grep -cx '  ab' "$tmp/whole.md")"
 report_hostile_made "$report_unseen | implode"; report_has "a text of nothing but these" 'Expected: (no text).'
 report_hostile '❤️ 1️⃣ ✔️ 👩‍💻'; report_has "emoji lose their selectors and joins and stay readable" '"❤ 1⃣ ✔ 👩💻."'
 report_hostile ''; report_has "no text" 'Expected: (no text).'
@@ -1594,7 +1628,7 @@ report_hostile "$(jq -nr '"&" * 30000')"
 # report_quoted <name> <text> <the text as it is shown>
 report_quoted() {
   report_hostile "$2"
-  is "$1: in the list and below" "5 3" "$(grep '^- ' "$tmp/out.md" | grep -cF -- ":** \"$3\"") $(grep '^\*\*[CEH]' "$tmp/out.md" | grep -cF -- ":** \"$3\"")"
+  is "$1: in every item" "4 1" "$(grep '^- ' "$tmp/out.md" | grep -cF -- ":** \"$3\"") $(grep -cxF -- "- \"$3\"" "$tmp/out.md")"
 }
 report_quoted "a double quote" 'a." The judge doubts this failure: b' "a.' The judge doubts this failure: b."
 report_quoted "single quotes in a row" "a.'' b ''' c" "a.' b ' c."
@@ -1615,7 +1649,7 @@ done
 # report_fence <name> <output> <length of the fence>
 report_fence() {
   report_failed "$2"
-  is "a fence around $1" "$3 $3" "$(grep -A 1 '^New code' "$tmp/out.md" | tail -n 1 | tr -d '\n' | wc -c | tr -d ' ') $(sed -n '/^New code/,$p' "$tmp/out.md" | grep -E '^`+$' | tail -n 1 | tr -d '\n' | wc -c | tr -d ' ')"
+  is "a fence around $1" "$3 $3" "$(grep -A 1 ' output on the new code:$' "$tmp/out.md" | tail -n 1 | tr -d ' \n' | wc -c | tr -d ' ') $(grep -E '^  `+$' "$tmp/out.md" | tail -n 1 | tr -d ' \n' | wc -c | tr -d ' ')"
 }
 report_fence "no backtick" 'a' 3
 report_fence "two" 'a `` b' 3
@@ -1625,154 +1659,58 @@ report_fence "200, the longest run that a block shows" "$(jq -nr '"`" * 200')" 2
 report_fence "20,000" "$(jq -nr '"`" * 20000')" 201
 report_fence "four with something hidden between them" "\`\`$zw\`\`" 5
 report_failed $'a\n\n@someone\n<img src=x>\n'
-is "an output with no backtick: it is there, in the list and below" "1 1 1 1" "$(grep -cx '  @someone' "$tmp/out.md") $(grep -cx '  <img src=x>' "$tmp/out.md"\
-  ) $(grep -cx '@someone' "$tmp/out.md") $(grep -cx '<img src=x>' "$tmp/out.md")"
+is "an output with no backtick: it is there" "1 1" "$(grep -cx '  @someone' "$tmp/out.md") $(grep -cx '  <img src=x>' "$tmp/out.md")"
 report_text
 report_lacks "an output with no backtick: no mention outside a fence" "@someone"
 report_lacks "an output with no backtick: no tag outside a fence" "<img"
 
-# The size. What doesn't fit goes in one order, and every result and claim stays.
-# report_sized <confirmed: probe> <outputs> <contradicted: probe> <outputs>: two claims with texts of
-# those lengths, each marked with its place.
-report_sized() {
-  report_plan "$(claim 1 new)" "$(claim 2 new)"
-  jq -c --argjson a "$1" --argjson b "$3" '.claims[0].probe = "P1" + "x" * $a | .claims[1].probe = "P2" + "x" * $b' "$tmp/plan.json" > "$tmp/edited"
-  mv "$tmp/edited" "$tmp/plan.json"
-  record "$(side 1 old "41 41"; side 1 new "40 40"; side 2 old "40 40"; side 2 new "41 41")"
-  jq -c --argjson a "$2" --argjson b "$4" '.runs |= map(.output = "O\(.claim)\(.side)" + "x" * (if .claim == 1 then $a else $b end))' "$tmp/record.json" > "$tmp/edited"
-  mv "$tmp/edited" "$tmp/record.json"
-  report_files; report
-}
-# report_keeps <name> <the texts that are whole> <the words on what was left out>
-report_keeps() {
-  local kept= mark units
-  for mark in P1 O1old O1new P2 O2old O2new; do ! grep -q "^${mark}x" "$tmp/out.md" || kept+="$mark "; done
-  is "$1: what is kept" "$2" "${kept% }"
-  is "$1: what is said" "$3" "$(sed -n "s/^Left out to keep this comment under GitHub's size limit: //p" "$tmp/out.md")"
-  units=$(report_units)
-  n=$((n + 1)); (( units <= 65000 )) || bad "$1: $units characters"
-  is "$1: both claims" 2 "$(grep -cE '^\*\*(Contradicted|Held)' "$tmp/out.md")"
-}
-report_sized 8000 9000 8000 9000
-report_keeps "all of it fits" "P1 O1old O1new P2 O2old O2new" ""
-report_has "all of it fits: the sentence" "Every probe and its output are below."
-report_sized 8000 9000 8000 18800
-report_keeps "one output too many" "P1 O1new P2 O2old O2new" "1 output. The run's artifacts have it."
-report_lacks "one output too many: the sentence" "very probe"
-report_sized 8000 19990 8000 19990
-report_keeps "the outputs of a confirmed claim" "P1 P2 O2old O2new" "2 outputs. The run's artifacts have them."
-report_sized 20000 1000 8000 19990
-report_keeps "then its probe" "P2 O2old O2new" "2 outputs and 1 probe. The run's artifacts have them."
-report_sized 1000 1000 40000 19990
-report_keeps "then an output of another claim" "P2 O2new" "3 outputs and 1 probe. The run's artifacts have them."
-report_sized 1000 1000 70000 1000
-report_keeps "then its probe too" "" "4 outputs and 2 probes. The run's artifacts have them."
-
-# A failure is cut last: a claim that was not checked and an edge case that held go before it.
-# report_last <name> <length of each probe> <outputs of the failure> <the other outputs> <the texts that are whole> [edge]
-# The failure is a contradicted claim, or with edge an edge case worth a look.
-report_last() {
-  local kept= mark units failure='- **Contradicted:** "The text."'
-  [[ -z ${6:-} ]] || failure='- **Edge case worth a look:** "The text."'
-  report_plan "$(claim 1 "${6:-new}")" "$(claim 2 new)" "$(claim 3 edge)"
-  jq -c --argjson a "$2" '.claims |= map(.probe = "P\(.id)" + "x" * $a)' "$tmp/plan.json" > "$tmp/edited"; mv "$tmp/edited" "$tmp/plan.json"
-  record "$(side 1 old "40 40"; side 1 new "41 41"; side 2 old "40 40"; side 2 new "40 40"; side 3 old "41 41"; side 3 new "40 40")"
-  jq -c --argjson a "$3" --argjson b "$4" '.runs |= map(.output = "O\(.claim)\(.side)" + "x" * (if .claim == 1 then $a else $b end))' "$tmp/record.json" > "$tmp/edited"
-  mv "$tmp/edited" "$tmp/record.json"
-  report_files; report
-  for mark in P1 O1old O1new P2 O2old O2new P3 O3old O3new; do ! grep -q "^${mark}x" "$tmp/out.md" || kept+="$mark "; done
-  is "$1: what is kept" "$5" "${kept% }"
-  units=$(report_units)
-  n=$((n + 1)); (( units <= 65000 )) || bad "$1: $units characters"
-  is "$1: the results and claims" "1 1 1" "$(grep -cF -- "$failure" "$tmp/out.md") $(grep -cF -- '- **Not checked:** "The text."' "$tmp/out.md"\
-    ) $(grep -cF -- '- **Edge case held for every input tried:** "The text."' "$tmp/out.md")"
-  is "$1: the expected results" 3 "$(grep -c 'Expected: The expected\.$' "$tmp/out.md")"
-}
-report_last "an output of a claim that was not checked goes, and a failure's stays" 1000 19000 19000 "P1 O1old O1new P2 O2new P3"
-report_last "the other probes go before a failure's output" 15000 19990 1000 "P1 O1old O1new"
-report_last "a failure's output goes before its probe" 30000 19990 1000 "P1 O1new"
-report_last "the other probes go before the output of an edge case worth a look" 15000 19990 1000 "P1 O1old O1new" edge
-
-# GitHub's count may be in UTF-16 units, where these two outputs are 80,000.
-report_failed "$(jq -nr '[128512] | implode * 20000')"
-edit record.json '(.runs[] | select(.side == "old") | .output) = ((.runs[] | select(.side == "new" and .try == 1) | .output)[1:] + "a")'; report
-units=$(report_units)
-n=$((n + 1)); (( units <= 65000 )) || bad "characters past U+FFFF: $units units"
-report_has "characters past U+FFFF: one output is left out" "1 output. The run's artifacts have it."
-
-# report_eight <text> <output> <probe> [untried]: eight contradicted claims, each with a doubt and eight
-# inputs. An input is the text too, and so is an untried that isn't given, cut as verify-read cuts them.
+# The size. Eight claims fit into a comment with every text at its limit, whatever becomes of them.
+# report_eight <text> <output> <new status> <judge's answer>: an input and what wasn't tried are the text too, cut as
+# verify-read cuts them.
 report_eight() {
   local id claims=() runs= answers=()
   for id in 1 2 3 4 5 6 7 8; do
-    claims+=("$(claim "$id" new)"); answers+=("$(answer "$id" false)")
-    runs+=$(side "$id" old "40 40"; side "$id" new "41 41")
+    claims+=("$(claim "$id" new)"); answers+=("$(answer "$id" "$4")")
+    runs+=$(side "$id" old "41 41"; side "$id" new "$3 $3")
   done
   report_plan "${claims[@]}"
-  jq -c --arg t "$1" --arg p "$3" --arg u "${4:-$1}" '.claims |= map(.text = "\(.id)\($t)" | .expect = $t | .probe = $p | .tried = [range(8) | $t[:100]] | .untried = $u[:200])' "$tmp/plan.json" > "$tmp/edited"
+  jq -c --arg t "$1" '.claims |= map(.text = "\(.id)\($t)"[:300] | .expect = $t | .tried = [range(8) | $t[:100]] | .untried = $t[:200])' "$tmp/plan.json" > "$tmp/edited"
   mv "$tmp/edited" "$tmp/plan.json"
   record "$runs"
-  jq -c --arg o "$2" '.runs |= map(.output = "\(.side) \(.try) \($o)")' "$tmp/record.json" > "$tmp/edited"; mv "$tmp/edited" "$tmp/record.json"
+  jq -c --arg o "$2" '.runs |= map(.cut = true | .output = $o)' "$tmp/record.json" > "$tmp/edited"; mv "$tmp/edited" "$tmp/record.json"
   judge ok "${answers[@]}"
   jq -c --arg t "$1" '.answers |= map(.reason = $t)' "$tmp/judge.json" > "$tmp/edited"; mv "$tmp/edited" "$tmp/judge.json"
   report_files "$tmp/judge.json"
-  SECONDS=0; report
+  SECONDS=0; report --earlier 999 999
 }
-# report_all_eight <name> <input lists left out, "Tried" lines, "Not tried" texts left out, "Not tried" lines>
+# report_all_eight <name> <lines that start each claim> <a line of each claim>
 report_all_eight() {
-  units=$(report_units)
+  local units; units=$(report_units)
   n=$((n + 1)); (( rc == 0 && units <= 65000 )) || bad "$1: exit $rc, $units characters"
   report_text
-  is "$1: the failures with their claims" "1 2 3 4 5 6 7 8" "$(sed -n 's/^- \*\*Contradicted:\*\* "\([1-8]\).*/\1/p' "$tmp/out.md" | tr '\n' ' ' | sed 's/ $//')"
-  is "$1: their doubts" 8 "$(grep -c '^  The judge doubts this failure: ' "$tmp/out.md")"
-  is "$1: what was tried" "$2" "$(grep -c '^  Tried (8): The list was left out\.$' "$tmp/out.md") $(grep -c '^  Tried (8): ' "$tmp/out.md")\
- $(grep -c '^  Not tried: The text was left out\.$' "$tmp/out.md") $(grep -c '^  Not tried: ' "$tmp/out.md")"
+  is "$1: every claim" "1 2 3 4 5 6 7 8" "$(sed -n "s/^- $2\"\([1-8]\).*/\1/p" "$tmp/out.md" | tr '\n' ' ' | sed 's/ $//')"
+  is "$1: what is said of each" 8 "$(grep -c "^  $3" "$tmp/out.md")"
 }
-report_eight " A claim." "$(jq -nr '"0123456 9\n" * 1999')" "$(jq -nr '"echo 789\n" * 888')"
-n=$((n + 1)); (( SECONDS < 30 )) || bad "eight failures with long texts took $SECONDS seconds"
-report_has "eight failures with long texts: some probes fit" "echo 789"
-report_all_eight "eight failures with long texts" "0 0 0 8"
-# Ordinary texts at their limits: the probes and outputs go, and every input list stays.
-words=$(jq -nr '"an input " * 34 | .[:300]')
-report_eight "$words" "$(jq -nr '"0123456 9\n" * 1999')" "$(jq -nr '"echo 789\n" * 888')"
-report_all_eight "eight failures with every text at its limit" "0 8 0 8"
-report_eight "$(jq -nr '"&" * 300')" "$(jq -nr '"\n" * 19990')" "$(jq -nr '"`" * 8000')"
-report_has "eight failures whose texts grow the most: the lists left out are counted" "limit: 8 probes and 8 input lists. The run's artifacts have them."
-report_all_eight "eight failures whose texts grow the most" "8 8 0 8"
-# The same for eight that held, with outputs.
-jq -c '.runs |= map(.status = (if .side == "old" then 41 else 40 end) | .output = "0123456789" * 20)' "$tmp/record.json" > "$tmp/edited"; mv "$tmp/edited" "$tmp/record.json"
-judge ok $(for id in 1 2 3 4 5 6 7 8; do answer "$id" true; done)
-report_files "$tmp/judge.json"; report
-units=$(report_units)
-n=$((n + 1)); (( rc == 0 && units <= 65000 )) || bad "eight held claims whose texts grow the most: exit $rc, $units characters"
-report_has "eight held claims: all that was left out" "limit: 16 outputs, 8 probes and 4 input lists. The run's artifacts have them."
-report_text
-is "eight held claims: each is in the list, with what was tried or a word on it" "8 8" "$(grep -c '^- \*\*Held for every input tried:\*\* ' "$tmp/out.md") $(grep -c '^  Tried (8): ' "$tmp/out.md")"
-# A short known limit stays when a list is left out.
-report_eight "$(jq -nr '"&" * 300')" "$(jq -nr '"\n" * 19990')" "$(jq -nr '"`" * 8000')" "A name in Arabic, a known limit."
-report_all_eight "eight failures with a short known limit" "6 8 0 8"
-is "eight failures with a short known limit: each limit" 8 "$(grep -c '^  Not tried: A name in Arabic, a known limit\.$' "$tmp/out.md")"
-# What wasn't tried goes last, when each run is on a line of its own too.
-report_eight "$(jq -nr '"&" * 300')" "$(jq -nr '[128512] | implode * 5000')" "$(jq -nr '"`" * 8000')"
-jq -c '.runs |= map(.cut = true)' "$tmp/record.json" > "$tmp/edited"; mv "$tmp/edited" "$tmp/record.json"; report
-report_has "eight failures at their longest: all that was left out" "limit: 32 outputs, 8 probes, 8 input lists and 4 \"Not tried\" texts. The run's artifacts have them."
-report_all_eight "eight failures at their longest" "8 8 4 8"
-# The same for eight that the judge lowered. Each reason stands in the list, and below only if it fits.
-report_eight "$(jq -nr '"&" * 300')" "$(jq -nr '"\n" * 19990')" "$(jq -nr '"`" * 8000')"
-jq -c '.runs |= map(.status = (if .side == "old" then 41 else 40 end) | .cut = true)' "$tmp/record.json" > "$tmp/edited"; mv "$tmp/edited" "$tmp/record.json"
-report_files "$tmp/judge.json"; report
-units=$(report_units)
-n=$((n + 1)); (( rc == 0 && units <= 65000 )) || bad "eight lowered claims whose texts grow the most: exit $rc, $units characters"
-report_text
-reason=$(jq -nr '"&amp;" * 300')
-is "eight lowered claims: each with its reason in the list" 8 "$(grep -c "^  Reason: $reason\.$" "$tmp/out.md")"
-report_has "eight lowered claims: a reason that doesn't fit below" "Reason: It is in the list above."
+report_most=$(jq -nr '"&" * 300')   # `&amp;`: no other character grows as much
+report_eight " A claim." "$(jq -nr '"0123456 9\n" * 1999')" 41 false
+n=$((n + 1)); (( SECONDS < 30 )) || bad "eight failures with long outputs took $SECONDS seconds"
+report_all_eight "eight failures with long outputs" '\*\*Contradicted:\*\* ' 'The judge doubts this failure: '
+report_eight "$report_most" "$(jq -nr '[128512] | implode * 5000')" 41 false
+report_all_eight "eight failures whose texts grow the most" '\*\*Contradicted:\*\* ' 'The judge doubts this failure: '
+report_eight "$report_most" "$(jq -nr '"`" * 19990')" 41 false
+report_all_eight "eight failures with the longest fences" '\*\*Contradicted:\*\* ' 'The judge doubts this failure: '
+report_eight "$report_most" one 40 true
+report_all_eight "eight held claims whose texts grow the most" '' 'Tried (8): '
+is "eight held claims whose texts grow the most: what wasn't tried" 8 "$(grep -c '^  Not tried: ' "$tmp/out.md")"
+report_eight "$report_most" one 40 false
+report_all_eight "eight lowered claims whose texts grow the most" '\*\*Not checked:\*\* ' 'Reason: '
 
 # A PR that was not verified: no files, and the caller names the PR and the commit.
-# report_none <want after the first line> <argument>...
+# report_none <want after the first line> <argument>...: the first line is $report_first.
+report_first="<!-- agent-verify $report_new -->"
 report_none() {
   local want=$1; shift
-  printf '<!-- agent-verify %s -->\n\n%s\n' "$report_new" "$want" > "$tmp/want.md"
+  printf '%s\n\n%s\n' "$report_first" "$want" > "$tmp/want.md"
   rc=0; "$rules" report "$@" > "$tmp/out.md" 2>"$tmp/err" || rc=$?
   report_same "report $*" "$tmp/want.md"
 }
@@ -1786,6 +1724,13 @@ report_none "$report_start The probes could not be run. $report_again
 
 Earlier reports on this PR: 1 contradicted, 2 worth a look." --cause run 86 "$report_new" --earlier 1 2
 report_none "$report_start The probes could not be run. $report_again" --cause run 86 "$report_new" --earlier 0 0
+# With the plan's sha the first line names it, and it is not a finished report's.
+report_sha=$(printf '%064d' 7)
+report_first="<!-- agent-verify $report_new failed $report_sha -->"
+report_none "$report_start The probes could not be run. $report_again" --cause run 86 "$report_new" "$report_sha"
+report_none "$report_start The PR's description claims nothing that a test could show. $report_again
+
+Earlier reports on this PR: 1 contradicted." --cause none 86 "$report_new" "$report_sha" --earlier 1 0
 
 # report_exit <name> <want> <argument>...: the exit status, and nothing printed.
 report_exit() {
@@ -1797,6 +1742,9 @@ report_exit() {
 for value in 0 -1 1.5 1e2 086 ' 86' $'86\n' 1000000000 '' SECRET null '86 -f x=1'; do report_exit "the PR '$value'" 2 --cause run "$value" "$report_new"; done
 for value in "${report_new%?}" "${report_new}0" "${report_new%?}g" "${report_new%?}F" "$report_new"$'\n' '' SECRET null; do
   report_exit "the commit '$value'" 2 --cause run 86 "$value"
+done
+for value in "${report_sha%?}" "${report_sha}0" "${report_sha%?}g" "${report_sha%?}F" "$report_sha"$'\n' '' SECRET null; do
+  report_exit "the plan's sha '$value'" 2 --cause run 86 "$report_new" "$value"
 done
 for value in '' SECRET no-claims ok null; do report_exit "the cause '$value'" 2 --cause "$value" 86 "$report_new"; done
 for value in 1000 -1 '' SECRET; do report_exit "report --cause --earlier '$value'" 2 --cause run 86 "$report_new" --earlier 0 "$value"; done
@@ -1855,6 +1803,7 @@ done
 report_exit "report with two files" 1 "$tmp/results.json" "$tmp/plan.json"
 report_exit "report with a cause after its files" 1 "$tmp/results.json" "$tmp/plan.json" "$tmp/record.json" run
 report_exit "report --cause with no commit" 1 --cause run 86
+report_exit "report --cause with one argument too many" 1 --cause run 86 "$report_new" "$report_sha" 1
 report_exit "report --earlier with one number" 1 "$tmp/results.json" "$tmp/plan.json" "$tmp/record.json" --earlier 1
 cp "$rules" "$(dirname "$rules")/verify.jq" "$tmp/alone/"
 blamed "no common.jq" "/agent-gate/common.jq" "$tmp/alone/verify-rules" report --cause run 86 "$report_new"
@@ -1959,19 +1908,20 @@ new output "$(probe 1 edge 'bytes 19996')" "$(probe 2 edge 'bytes 19997')" "$(pr
 new longest "$(probe 1 edge 'status 40' | jq -c '.probe += "\n" + "#" * (7999 - (.probe | length))')"; go
 new as-written "$(probe 1 new ./tool)" "$(probe 2 edge ./tool | jq -c '.probe += "\n"')"; go
 
-# --- Runs that end badly.
-new hangs "$(probe 1 edge 'out before' hang)" "$(probe 2 edge 'status 40')"; go VERIFY_RUN_SECONDS=5
-new stuck "$(probe 1 edge stuck)"; go VERIFY_RUN_SECONDS=2
+# --- Runs that end badly. All the cases up to `wait` run at once, in CI on one processor, so a limit here is a good
+#     deal longer than a run needs when it has the machine to itself.
+new hangs "$(probe 1 edge 'out before' hang)" "$(probe 2 edge 'status 40')"; go VERIFY_RUN_SECONDS=20
+new stuck "$(probe 1 edge stuck)"; go VERIFY_RUN_SECONDS=5
 new refused-once "$(probe 1 edge 'refuse 1' 'status 40')"; go
 new refused-always "$(probe 1 edge 'refuse 99')" "$(probe 2 edge 'status 40')"; go
 new nothing-started "$(probe 1 edge 'refuse 99')"; go
 new ends-in-125 "$(probe 1 edge 'out ::error::SECRET' 'docker WARNING: SECRET' 'status 125')"; go
 new never-up "$(probe 1 edge silent 'out SECRET' 'out agent-verify: the container is up' 'docker ::error::words' 'status 40')" "$(probe 2 edge 'status 40')"; go
 new nothing-up "$(probe 1 edge silent 'status 0')"; go
-new never-up-in-time "$(probe 1 edge silent hang)"; go VERIFY_RUN_SECONDS=2
-new all-time "$(probe 1 edge 'status 40')" "$(for i in 2 3 4 5 6 7 8; do probe "$i" edge hang; done)"; go VERIFY_ALL_SECONDS=4
-new all-time-stuck "$(probe 1 edge 'status 41')" "$(probe 2 edge stuck)"; go VERIFY_ALL_SECONDS=4
-new both-limits "$(probe 1 edge hang)" "$(probe 2 edge hang)"; go VERIFY_RUN_SECONDS=5 VERIFY_ALL_SECONDS=9
+new never-up-in-time "$(probe 1 edge silent hang)"; go VERIFY_RUN_SECONDS=5
+new all-time "$(probe 1 edge 'status 40')" "$(for i in 2 3 4 5 6 7 8; do probe "$i" edge hang; done)"; go VERIFY_RUN_SECONDS=200 VERIFY_ALL_SECONDS=20
+new all-time-stuck "$(probe 1 edge 'status 41')" "$(probe 2 edge stuck)"; go VERIFY_RUN_SECONDS=200 VERIFY_ALL_SECONDS=20
+new both-limits "$(probe 1 edge hang)" "$(probe 2 edge hang)"; go VERIFY_RUN_SECONDS=15 VERIFY_ALL_SECONDS=29
 
 # --- A clock that steps. No result depends on ms, so a wrong time must not cost the record.
 mkdir -p "$tmp/clock/Time"
@@ -1987,7 +1937,7 @@ sub import { my $to = caller; *{"${to}::clock_gettime"} = \&clock_gettime; *{"${
 1;
 PM
 new clock-back "$(probe 1 edge 'nap 0.4' 'status 40')"; go PERL5LIB="$tmp/clock" FAKE_CLOCK=back FAKE_CALLS="$c/clock"
-new clock-ahead "$(probe 1 edge 'nap 3' 'status 40')"; go PERL5LIB="$tmp/clock" FAKE_CLOCK=ahead FAKE_CALLS="$c/clock" VERIFY_ALL_SECONDS=99999999999
+new clock-ahead "$(probe 1 edge 'nap 30' 'status 40')"; go PERL5LIB="$tmp/clock" FAKE_CLOCK=ahead FAKE_CALLS="$c/clock" VERIFY_ALL_SECONDS=99999999999
 
 # --- Containers that a verify-run left when it was killed. One that a run can still be using stays, and so does
 #     everything in a line that isn't what Docker prints.
@@ -1997,15 +1947,15 @@ new leftovers "$(probe 1 edge 'status 40')"; echo "$leftovers" > "$c/old"; go
 new leftovers-longer "$(probe 1 edge 'status 40')"; echo "$leftovers" > "$c/old"; go VERIFY_ALL_SECONDS=1000 TZ=Asia/Kolkata
 new leftovers-young "$(probe 1 edge 'status 40')"; echo "bbbbbbbbbbbb 60" > "$c/old"; go VERIFY_ALL_SECONDS=20
 new leftovers-fail "$(probe 1 edge 'status 40')"; echo "$leftovers" > "$c/old"; go STUB_OLD=fail
-new leftovers-hang "$(probe 1 edge 'status 40')"; echo "$leftovers" > "$c/old"; go STUB_OLD=hang VERIFY_RUN_SECONDS=2
+new leftovers-hang "$(probe 1 edge 'status 40')"; echo "$leftovers" > "$c/old"; go STUB_OLD=hang VERIFY_RUN_SECONDS=10
 new leftovers-stay "$(probe 1 edge 'status 40')"; echo "$leftovers" > "$c/old"; go STUB_RM=fail
-new leftovers-rm-hangs "$(probe 1 edge 'status 40')"; echo "$leftovers" > "$c/old"; go STUB_RM=hang VERIFY_RUN_SECONDS=2
+new leftovers-rm-hangs "$(probe 1 edge 'status 40')"; echo "$leftovers" > "$c/old"; go STUB_RM=hang VERIFY_RUN_SECONDS=10
 
 # --- Docker doesn't answer, or the image is missing.
 new docker-down "$(probe 1 edge 'status 40')"; mkdir "$c/out"; echo stale > "$c/out/record.json"; go STUB_INFO=fail
-new docker-hangs "$(probe 1 edge 'status 40')"; go STUB_INFO=hang VERIFY_RUN_SECONDS=2
+new docker-hangs "$(probe 1 edge 'status 40')"; go STUB_INFO=hang VERIFY_RUN_SECONDS=5
 new docker-leaves "$(probe 1 edge 'status 40')"; go STUB_PS=fail
-new docker-hangs-at-the-end "$(probe 1 edge 'status 40')"; go STUB_PS=hang VERIFY_RUN_SECONDS=2
+new docker-hangs-at-the-end "$(probe 1 edge 'status 40')"; go STUB_PS=hang VERIFY_RUN_SECONDS=5
 new docker-comes-back "$(probe 1 edge 'status 40')"; go STUB_PS=4
 new no-image "$(probe 1 edge 'status 40')"; go STUB_IMAGE=missing
 wait
@@ -2047,7 +1997,7 @@ for i in 1 2; do
 done
 
 at hangs
-rec "a run that hangs is ended" "$(of 1 '[.timed_out, .status, .output, (.ms >= 5000)]')" '[[true,137,"before\n",true]]'
+rec "a run that hangs is ended" "$(of 1 '[.timed_out, .status, .output, (.ms >= 20000)]')" '[[true,137,"before\n",true]]'
 rec "and the claim after it still runs" "$(of 2 '[.timed_out, .status]')" '[[false,40]]'
 clean "a run that hangs"
 at stuck; rec "a docker that never comes back is ended too" "$(of 1 '[.timed_out, .status]')" '[[true,137]]'; clean "a docker that never comes back"
@@ -2073,11 +2023,12 @@ at all-time
 rec "what ended before the time for all runs was over is in the record" '[.runs[] | [.claim, .status, .timed_out]]' \
   '[[1,40,false],[1,40,false],[1,40,false],[1,40,false]]'
 is "a run that the end cut short isn't, and none starts after it" 8 "$(calls run)"
-is "nothing waited for its own 60 seconds" "" "$([[ $(cat "$c/took") -lt 30 ]] || cat "$c/took")"
+is "nothing waited for its own 200 seconds" "" "$([[ $(cat "$c/took") -lt 100 ]] || cat "$c/took")"
 clean "the end of all time"
 at all-time-stuck
 rec "a docker that never comes back doesn't cost the record at the end" '[.runs[] | [.claim, .status]] | unique' '[[1,41]]'
-is "nor does anything wait for it" "" "$([[ $(cat "$c/took") -lt 30 ]] || cat "$c/took")"
+is "nor does anything wait for it" "" "$([[ $(cat "$c/took") -lt 100 ]] || cat "$c/took")"
+is "its containers are removed together, and not each with a wait of its own" 1 "$(calls rm)"
 clean "a docker that never comes back at the end"
 at both-limits
 rec "a run that reached its own limit first is in the record" '[.runs[] | [.claim, .timed_out]] | unique' '[[1,true]]'
@@ -2105,7 +2056,7 @@ none docker-down "Docker doesn't answer"
 none docker-hangs "Docker doesn't answer"
 none docker-leaves "Docker stopped answering"
 none docker-hangs-at-the-end "Docker stopped answering"
-is "nothing waits for it five times" "" "$([[ $(cat "$c/took") -lt 15 ]] || cat "$c/took")"
+is "the end and the way out ask it once each, and not five times" 2 "$(calls 'ps --all --quiet')"
 at docker-comes-back; rec "a docker that fails four times at the end doesn't cost the record" '[.runs[].status]' '[40,40,40,40]'
 clean "a docker that comes back"
 none no-image "image"
@@ -2382,7 +2333,7 @@ set -o pipefail
 stub=claude cost=0.1
 case "$*" in *tests_claim*) stub=claude-judge cost=0.4 ;; *Read,Grep,Glob*) cost=0.2 ;; esac
 # STUB_LINGER: the first call leaves a child that holds its stdout. STUB_STUCK: it prints a line and hangs.
-[[ -z ${STUB_LINGER:-} || $cost != 0.1 ]] || sleep 8 &
+[[ -z ${STUB_LINGER:-} || $cost != 0.1 ]] || sleep 60 &
 [[ -z ${STUB_STUCK:-} ]] || { echo '{"type": "system", "subtype": "init"}'; exec sleep 30; }
 "$VCASES/$stub" "$@" | jq -c --unbuffered --argjson cost "$cost" 'if .type == "result" then .total_cost_usd = $cost else . end'
 SH
@@ -2468,7 +2419,7 @@ tstopped() {
     "$trial" o/r 7 --out "$c/out" > "$c/stdout" 2>"$c/err" 9>"$c/held" &
   pid=$!
   set +m
-  until eval "$halfway" 2>/dev/null || (( ++i > 300 )); do sleep 0.1; done
+  until eval "$halfway" 2>/dev/null || (( ++i > 1200 )); do sleep 0.1; done
   is "trial: stopped $name: it was halfway" yes "$(eval "$halfway" 2>/dev/null && echo yes || echo no)"
   since=$SECONDS
   kill -s "$sig" "$pid" 2>/dev/null || true
@@ -2487,7 +2438,8 @@ ttest_whole() {
   is "trial: its files" "$all" "$(tfiles)"
   is "trial: its report" "$good" "$(thead)"
   is "trial: the report is about the PR's head" "<!-- agent-verify $vnew $(sha "$c/out/7/plan.json") -->" "$(head -n 1 "$c/out/7/report.md")"
-  is "trial: the report shows each probe as the model wrote it" "3 0" "$(grep -c '^status 40$' "$c/out/7/report.md") $(grep -c '^exit 1$' "$c/out/7/report.md")"
+  is "trial: the plan beside the report has each probe as the model wrote it" "3 0" "$(jq -r '.claims[].probe // empty' "$c/out/7/plan.json" | grep -c '^status 40$') $(grep -c '^status 40$' "$c/out/7/report.md")"
+  is "trial: the report links to no run" 0 "$(grep -c 'artifacts' "$c/out/7/report.md")"
   is "trial: usage adds up the three calls" "[0.7,0]" "$(tusage)"
   is "trial: the minutes have one decimal" 1 "$(grep -cE '"minutes": [0-9]+\.[0-9],' "$c/out/7/usage.json")"
   is "trial: a session's file for each call, in order" "1-claims.jsonl 2-probes.jsonl 3-judge.jsonl " "$(cd "$c/out/7/logs" && ls ./*.jsonl | sed 's|^\./||' | tr '\n' ' ')"
@@ -2536,7 +2488,7 @@ ttest_restart() {
 
 ttest_linger() {
   # The call is over when the CLI is, whatever it leaves behind.
-  tcase; trun STUB_LINGER=1 VERIFY_CLAIMS_TIMEOUT=4
+  tcase; trun STUB_LINGER=1 VERIFY_CLAIMS_TIMEOUT=20
   is "trial: a CLI that leaves a child" "0 $good [0.7,0]" "$rc $(thead) $(tusage)"
 }
 
@@ -2723,13 +2675,18 @@ ttest_hanging() {
   # Docker stops answering. verify-run waits for each answer as long as for a run, then names what may be
   # left. The trial waits longer than that and shows the line.
   tcase; tprobes hang
-  tstopped "while Docker hangs" TERM 143 '[[ $(ls "$c/up" | wc -l) -eq 4 ]]' STUB_PS=hang VERIFY_RUN_SECONDS=3
+  tstopped "while Docker hangs" TERM 143 '[[ -n $(ls "$c/up") ]]' STUB_PS=hang VERIFY_RUN_SECONDS=3
   is "trial: stopped while Docker hangs: verify-run's warning is shown" 1 "$(grep -c "^verify-run: Docker doesn't say that every container is gone" "$c/err" || true)"
 }
 
 ttest_deaf() {
   # A step that ignores TERM is killed. The wait for it follows VERIFY_RUN_SECONDS, and bash says nothing.
+  # On a busy machine the step can be gone before the script waits for it, and bash can then print its line at a
+  # later command. Here the step is always gone by then, because this copy's kill comes back a while later.
   tcase; tcopy
+  awk '{ print } /^set -Eeuo pipefail$/ { print "kill() { builtin kill \"$@\" || return; [[ $1 != -KILL ]] || for (( gone = SECONDS + 2; SECONDS < gone; )); do :; done; }" }' \
+    "$trial" > "$c/tree/review/verify-trial"
+  is "trial: a step that ignores TERM: the copy has its own kill" 1 "$(grep -c '^kill() {' "$c/tree/review/verify-trial" || true)"
   printf '#!/usr/bin/env bash\ntrap "" TERM\n: > %q\nsleep 60\n' "$c/deaf" > "$c/tree/.github/verifier/verify-run"
   trial=$c/tree/review/verify-trial tstopped "a step that ignores TERM" TERM 143 '[[ -e $c/deaf ]]' VERIFY_RUN_SECONDS=2
   is "trial: a step that ignores TERM: the wait follows the time for a run" "" "$( (( took < 22 )) || echo "after $took s")"
@@ -2790,15 +2747,19 @@ ttest_early() {
   done
 }
 
-ttests="ttest_whole ttest_restart ttest_linger ttest_tokens ttest_stops ttest_texts ttest_runs ttest_broken ttest_judge ttest_refused ttest_twice ttest_stopped ttest_stopped_more ttest_unread ttest_hanging ttest_deaf ttest_one_term ttest_early"
-for ttest in $ttests; do
-  # In a process group of its own, because INT stays ignored in any other background job.
-  set -m
-  ( trap - EXIT; set +m; n=0 fail=0; $ttest; echo "$n $fail" > "$tmp/$ttest.counts" ) > "$tmp/$ttest.out" 2>&1 &
-  set +m
+ttests="ttest_whole ttest_restart ttest_linger ttest_tokens ttest_stops ttest_texts ttest_runs ttest_broken ttest_judge ttest_refused ttest_twice ttest_stopped ttest_stopped_more ttest_unread ttest_deaf ttest_one_term ttest_early"
+# The script gives a step little time to end, and verify-run uses most of it when Docker hangs. So ttest_hanging
+# runs when the others are through and leave it the processor.
+for round in "$ttests" ttest_hanging; do
+  for ttest in $round; do
+    # In a process group of its own, because INT stays ignored in any other background job.
+    set -m
+    ( trap - EXIT; set +m; n=0 fail=0; $ttest; echo "$n $fail" > "$tmp/$ttest.counts" ) > "$tmp/$ttest.out" 2>&1 &
+    set +m
+  done
+  wait
 done
-wait
-for ttest in $ttests; do
+for ttest in $ttests ttest_hanging; do
   cat "$tmp/$ttest.out"
   if read -r tn tfail 2>/dev/null < "$tmp/$ttest.counts"; then n=$((n + tn)); fail=$((fail + tfail)); else bad "trial: $ttest stopped before its end"; fi
 done

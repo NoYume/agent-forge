@@ -513,8 +513,8 @@ report() {
     '.check_runs += [{id: $id, name: $name, status: $st, app: {slug: $slug, id: $app}, output: {text: $text}}]
      | .total_count = (.check_runs | length)' "$f" >"$f.tmp" && mv "$f.tmp" "$f"
 }
-# A world of a repo that has verify.yml.
-verified_world() { local c; c=$(new_world); : >"$c/workflow"; printf '%s' "$c"; }
+# A world of a repo that has the verifier.
+verified_world() { local c; c=$(new_world); : >"$c/workflow"; : >"$c/verifier"; printf '%s' "$c"; }
 prompt() { # prompt <line or nothing>: the whole reason on the fingerprint dialog
   printf 'Sign off PR #12 in o/r at aaaaaaa%s: Add the thing' "${1:+ (Verifier: $1)}"
 }
@@ -546,15 +546,17 @@ alone='; other reports could not be read'   # ends the line of the head's own re
 missing='no report for this commit'
 
 c=$(new_world)
-shows "no verify.yml and no check" "$c" ''
-check_not "no verify.yml and no check: no older report is looked for" grep -q 'api graphql\|pulls/12' "$c/log"
-check "no verify.yml and no check: verify.yml is asked for on the default branch" \
-  grep -Fxq 'api repos/o/r/contents/.github/workflows/verify.yml' "$c/log"
+shows "no verifier and no check" "$c" ''
+check_not "no verifier and no check: no older report is looked for" grep -q 'api graphql\|pulls/12' "$c/log"
+check "no verifier and no check: its script is asked for on the default branch" \
+  grep -Fxq 'api repos/o/r/contents/.github/verifier/verify-post' "$c/log"
+c=$(new_world); : >"$c/workflow"
+shows "another workflow named verify.yml, and no check" "$c" ''
 
 c=$(new_world)
 report "$c" "$head1" "$(rec "$head1" done "$(counts 5 3 1 1 1 1 1)" 0 0)"
 shows "a report" "$c" '3 of 5 held, 1 contradicted, 1 not checked; edge cases: 1 worth a look, 1 not checked, 1 held'
-check_not "a report: verify.yml is not asked for" grep -q 'contents/' "$c/log"
+check_not "a report: the verifier's script is not asked for" grep -q 'contents/' "$c/log"
 c=$(verified_world)
 report "$c" "$head1" "$(rec "$head1" done "$failure" 2 1)"
 shows "a report with earlier failures" "$c" '2 of 3 held, 1 contradicted; earlier: 2 contradicted, 1 worth a look'
@@ -655,7 +657,7 @@ for app in 'github-actions 15368' "$bot 999" 'github-actions 999'; do
 done
 c=$(new_world)
 report "$c" "$head1" "$(rec "$head1" done "$failure" 0 0 13)"
-shows "a record of PR 13, no verify.yml" "$c" ''
+shows "a record of PR 13, no verifier" "$c" ''
 c=$(verified_world)
 report "$c" "$head1" "$(rec "$head1" done "$failure" 0 0 13)"
 report "$c" "$older" "$(rec "$older" done "$failure" 0 0 13)"
@@ -707,7 +709,7 @@ done
 c=$(new_world)
 shows "the head's checks fail" "$c" "$unread" STUB_FAIL='check_name=verifier'
 c=$(new_world)
-shows "asking for verify.yml fails" "$c" "$unread" STUB_FAIL='contents/'
+shows "asking for the verifier's script fails" "$c" "$unread" STUB_FAIL='contents/'
 for call in graphql 'pulls/12'; do
   c=$(new_world)
   report "$c" "$head1" "$(rec "$head1" done "$clean" 0 0)"
@@ -743,15 +745,15 @@ from() { local c; c=$(world "$3"); RUN=$1/review/signoff-agent-pr shows "$2" "$c
 tree=$(new_tree)
 from "$tree" "the copy works" head '3 of 3 held'
 rm -r "$tree/.github/verifier"
-from "$tree" "no verifier folder, no verify.yml" no-verifier ''
+from "$tree" "no verifier folder, no verifier in the repo" no-verifier ''
 from "$tree" "no verifier folder, a check" head "$unread"
-from "$tree" "no verifier folder, verify.yml" no-check "$unread"
+from "$tree" "no verifier folder, a verifier in the repo" no-check "$unread"
 tree=$(new_tree); rm "$tree/.github/agent-gate/common.jq"
 from "$tree" "no common.jq for verify-rules" head "$unread"
 tree=$(new_tree); rm "$tree/review/templates/agent-repo/.github/agent-gate/checks"
 from "$tree" "no checks script, a check" head "3 of 3 held$alone"
-from "$tree" "no checks script, verify.yml" no-check "$unread"
-from "$tree" "no checks script, no verify.yml" no-verifier ''
+from "$tree" "no checks script, a verifier in the repo" no-check "$unread"
+from "$tree" "no checks script, no verifier in the repo" no-verifier ''
 
 checks_in=review/templates/agent-repo/.github/agent-gate/checks
 for body in 'exit 1' 'exit 2' 'echo SECRET' 'echo "{}"; echo "{}"' ':' "printf '%s\\n' '{\"sha\":1}'"; do
@@ -807,7 +809,7 @@ shows "a clean report that the first list does not have" "$c" '3 of 3 held'
 c=$(new_world)
 report "$c" "$head1" "$(rec "$head1" done "$both" 0 0)"
 nothing_listed "$c"
-shows "a report that the first list does not have, no verify.yml" "$c" ''
+shows "a report that the first list does not have, no verifier" "$c" ''
 # The other way round: a finished report stays, whatever older run the second call still shows.
 c=$(new_world)
 report "$c" "$head1" "$(rec "$head1" done "$failure" 0 0)"
@@ -871,8 +873,8 @@ c=$(new_world)
 shows "why: the head's checks" "$c" "$unread" STUB_FAIL='check_name=verifier'
 why "why: the head's checks" 'gh: Server Error (HTTP 500)'
 c=$(new_world)
-shows "why: verify.yml" "$c" "$unread" STUB_FAIL='contents/'
-why "why: verify.yml" 'gh: Server Error (HTTP 500)'
+shows "why: the verifier's script" "$c" "$unread" STUB_FAIL='contents/'
+why "why: the verifier's script" 'gh: Server Error (HTTP 500)'
 c=$(world head)
 shows "why: the force-pushes" "$c" "3 of 3 held$alone" STUB_FAIL=graphql
 why "why: the force-pushes" "checks: can't read PR #12's force-pushes: gh: Server Error (HTTP 500)"

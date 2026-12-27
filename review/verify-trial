@@ -14,7 +14,7 @@
 #
 # It writes these files to <folder>/<pr>/, and refuses when that folder is there already:
 #   plan.json record.json judge.json results.json   as the verifier's scripts write them
-#   report.md         the comment that the PR would get
+#   report.md         the comment that the PR would get, without the link to a run on GitHub
 #   usage.json        {"minutes", "cost", "unknown"}: the time from start to finish, the sum of the
 #                     sessions' total_cost_usd, and how many sessions ended without one
 #   claims-input.md   what the first model call read after its prompt
@@ -150,8 +150,9 @@ end_step() {
     sleep 0.2
   done
   for group in "${ids[@]}"; do kill -KILL -- "-$group" 2>/dev/null || true; done
-  # Here, so that bash's own line about a killed job goes where the caller sends this function's stderr.
-  wait
+  # Here, so that bash's own line about a killed job goes where the caller sends this function's stderr. With
+  # their numbers, because a plain wait passes over a job that is gone already, and the line would come later.
+  wait "${ids[@]}" || true
 }
 # shown <a step's stderr>: the lines of the verifier's scripts in it, on the terminal. They put nothing of
 # a model or a PR into them.
