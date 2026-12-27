@@ -99,6 +99,14 @@ IN
 is "a row names no folder of this machine and no secret" \
   '["--arg t Bearer *** *** *** --arg r . --arg h ~/x .a …/f",["got none at ~/y with ***"],"private: can'"'"'t read …/f in ., … or ~ with ***"]' \
   "$(field '.[0] | [.call, .failed, .says]')"
+# A script may make its folder in /tmp whatever TMPDIR says, and a runner has a checkout of its own.
+mkdir -p "$tmp/copy/review/tests"; args=("$tmp/copy/review/tests/f" "/tmp/case.AbCdEf/two/f" "$(cd /tmp && pwd -P)/case.AbCdEf/two/f")
+try places true 'places:2 jq=wrong' "FAILING_CALLS_COPY=$tmp/copy" <<'IN'
+x=$(jq --arg a "$1" --arg b "$2" --arg c "$3" --arg d "${1%/review*}" .a "$STUB_DIR/f" 2>/dev/null); echo "$x"
+IN
+args=()
+is "a row shows neither /tmp nor the runner's own checkout" '["--arg a review/tests/f --arg b …/f --arg c …/f --arg d . .a …/f"]' \
+  "$(field 'map(.call)')"
 try no false 'no:2 jq=same' <<'IN'
 if jq -e .a "$STUB_DIR/f" >/dev/null; then echo yes; else echo no; fi
 IN
@@ -171,6 +179,11 @@ IN
 try loops true 'loops:2 jq=hang' FAILING_CALLS_LIMIT=2 <<'IN'
 jq .a "$STUB_DIR/f" >/dev/null 2>&1 || while :; do sleep 0.2; done
 echo done
+IN
+# A machine that is slow for a moment stops the first run in which the call fails, and not the second.
+try hangs-once true 'hangs-once:2 jq=wrong' FAILING_CALLS_LIMIT=2 <<'IN'
+x=$(jq .a "$STUB_DIR/f" 2>/dev/null) || { [[ -e $OUT/hung ]] || { : >"$OUT/hung"; sleep 60; }; }
+echo "got $x"
 IN
 try missed true 'missed:2 jq=missed' <<'IN'
 [[ -e $OUT/made ]] || jq .a "$STUB_DIR/f" >/dev/null
@@ -481,9 +494,10 @@ IN
 is "two that are red take seven" 7 "$(grep -c x "$OUT/runs")"
 args=()
 
-try slow true '' FAILING_CALLS_LIMIT=1 <<'IN'
+# A script that takes longer than the limit gets one of its own.
+try slow true 'slow:3 jq=wrong' FAILING_CALLS_LIMIT=1 <<'IN'
 sleep 1.5
-jq .a "$STUB_DIR/f"
+jq .a "$STUB_DIR/f" 2>/dev/null || :
 IN
 script broken <<'IN'
 jq .a "$STUB_DIR/f"
@@ -505,6 +519,29 @@ done
 is "and each start says so" '["error","error"]' "$(field 'map(.result)')"
 is "without a folder of this machine" "[\"RuntimeError('more than 5000 files in …/case')\"]" "$(field 'map(.says) | unique')"
 
+# dies.py starts the wrapper in $DIES_WRAP on a disk that is full when it prepares a run, or when it starts the script.
+cat >"$tmp/dies.py" <<'IN'
+import errno, os, runpy, subprocess, sys
+at, wrap = os.environ['DIES_AT'], os.environ['DIES_WRAP']
+def full(path, *_, **__):
+    raise OSError(errno.ENOSPC, 'No space left on device', path if at == 'prepare' else None)
+class Popen(subprocess.Popen):
+    __init__ = full
+if at == 'prepare':
+    os.mkdir = full
+else:
+    subprocess.Popen = Popen
+sys.path.insert(0, os.path.dirname(wrap))
+runpy.run_path(wrap, run_name='__main__')
+IN
+for at in prepare start; do
+  export DIES_AT=$at DIES_WRAP=$wrap
+  wrap=$tmp/dies.py; through broken; wrap=$DIES_WRAP; world true; report; see wrapped "${cmd[@]}"
+  is "a wrapper that dies when it has to $at says so" '[["broken","error"]]' "$(field 'map([.script, .result])')"
+  is "$at: without a folder of this machine" "" "$(field 'map(.says)' | grep "$tmp")"
+  is "$at: no folder of the wrapper is left" run "$(ls "$all")"
+done
+
 # === Which calls are the same, and how often each one fails.
 script tries <<'IN'
 x=$(gh api repos/o/r 2>/dev/null); echo "got $x"
@@ -514,7 +551,16 @@ for i in 1 2 3; do see wrapped "${cmd[@]}"; done
 is "a call fails in two starts, and in the second one GitHub's error is there as JSON" \
   '[[1,"got "],[2,"got {\"message\":\"Server Error\",\"documentation_url\":\"https://docs.github.com/rest\",\"status\":\"500\"}"]]' \
   "$(field 'map([.try, .failed[0]]) | sort')"
-is "both rows name the call as sites/ does" "[\"$(cd "$rep/sites" && basename ./*.1 .1)\"]" "$(field 'map(.site) | unique')"
+is "both rows name the call as sites/ does" "[\"$(cd "$rep/sites" && basename ./*.1 ..1)\"]" "$(field 'map(.site) | unique')"
+# Two tries for each way of starting the script. What isn't an option or a plain word is another value of the same one.
+script ways <<'IN'
+x=$(jq .a "$STUB_DIR/f" 2>/dev/null) || x=none
+[[ ${1:-} != --third ]] || echo "got $x"
+IN
+through ways FAILING_CALLS_TRIES=2; world true; report
+for arg in o/r 7 "$OUT/x" "two words" '' first first first --head=a --head=b --head=c --third; do see wrapped "${cmd[@]}" "$arg"; done
+is "each way of starting the script has its own tries" '["same","same","same","same","same","same","wrong"]' "$(field 'map(.result) | sort')"
+is "and the call is still one" 1 "$(field 'map(.site) | unique | length')"
 script kinds <<'IN'
 jq -e .a "$STUB_DIR/f" >/dev/null 2>&1
 exit "$1"

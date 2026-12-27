@@ -8,9 +8,12 @@ FAILING_CALLS_REPORT   the folder for the results: a line of JSON for each faile
 FAILING_CALLS_TMP      the folder that holds the runners' temporary folders. Nothing outside it is read or put back. A folder
                        directly in it is a runner's own. Of what is in that one, only what an argument names counts
 FAILING_CALLS_ROOT     the checkout. Only calls made by a file in it fail, and none made by its tests' stand-ins
+FAILING_CALLS_COPY     the checkout that the runner itself stands in, when that is another one. It only shortens the texts
 FAILING_CALLS_ANSWERS  the statuses besides 0 that are an answer, such as 3 or 1,3
-FAILING_CALLS_TRIES    how often each different call fails, each time in another start of the script (2)
-FAILING_CALLS_LIMIT    the seconds after which a run is stopped (25). No call fails when the normal run takes longer
+FAILING_CALLS_TRIES    how often each different call fails, each time in another start of the script (2). Each way of
+                       starting it, such as with --session, has as many of its own
+FAILING_CALLS_LIMIT    the seconds after which a run is stopped (25), or four times what the normal run took when that is
+                       more. A run that is stopped gets a second try
 FAILING_CALLS_SHARE    such as 2/3: only the calls whose hash falls into the second third fail (1/1)
 FAILING_CALLS_STDIN    1 for a script that reads stdin without the argument /dev/stdin. Every run gets the text then
 STUB_DIR               the test's own folder, which the runners give to their stand-ins
@@ -49,6 +52,8 @@ TMP = os.path.realpath(ENV['FAILING_CALLS_TMP'])
 ROOT = os.path.realpath(ENV['FAILING_CALLS_ROOT'])
 ANSWERS = {int(x) for x in ENV.get('FAILING_CALLS_ANSWERS', '').split(',') if x}
 TRIES = int(ENV.get('FAILING_CALLS_TRIES', '2'))
+WAY = ARGS[0].partition('=')[0] if ARGS else ''   # how the script is started: with which option or plain word
+WAY = WAY if re.fullmatch(r'-{0,2}[A-Za-z][\w-]*', WAY) else ''
 LIMIT = float(ENV.get('FAILING_CALLS_LIMIT', '25'))
 PART, PARTS = map(int, ENV.get('FAILING_CALLS_SHARE', '1/1').split('/'))
 READS = ENV.get('FAILING_CALLS_STDIN') == '1' or '/dev/stdin' in ARGS
@@ -333,12 +338,14 @@ def ours(file):
 
 def private():
     """What a row must not show, as pairs of a pattern and what stands there instead: the values of secrets, the
-    checkout's folder, the temporary one and the home. Each folder can also stand in a text by a path that leads through
-    a link, or as steady() leaves it."""
+    checkout's folders, the temporary ones and the home. A script can name /tmp itself, whatever FAILING_CALLS_TMP is.
+    Each folder can also stand in a text by a path that leads through a link, or as steady() leaves it."""
     # The longest one comes first in both lists, because one can be in another.
     secrets = [v for k, v in ENV.items() if re.search('TOKEN|KEY|SECRET', k) and len(v) >= 8]
     found, folders = [(re.escape(v), '***') for v in sorted(secrets, key=len, reverse=True)], {}
-    for folder, mark in (ENV.get('HOME', '/'), '~'), (ENV['FAILING_CALLS_TMP'], '…'), (ENV['FAILING_CALLS_ROOT'], '.'):
+    root = ENV['FAILING_CALLS_ROOT']
+    for folder, mark in ((ENV.get('HOME', '/'), '~'), ('/tmp', '…'), (ENV['FAILING_CALLS_TMP'], '…'), (root, '.'),
+                         (ENV.get('FAILING_CALLS_COPY', root), '.')):
         for path in os.path.realpath(folder), os.path.abspath(folder):
             folders[path] = folders[steady(f'{path}/'.encode())[:-1]] = mark
     folders.pop('/', None)
@@ -377,8 +384,8 @@ def different_calls():
 
 
 def reserve(seen, status):
-    """The call's hash, which is the same in each runner, and the number of its next try over all starts of the script.
-    None for the number when it had them all, or when the call belongs to another share."""
+    """The call's hash, which is the same in each runner, and the number of its next try over all starts of the script in
+    this way. None for the number when it had them all, or when the call belongs to another share."""
     call = seen.call
     key = '\t'.join([call.script, call.at, call.via, call.tool, seen.options, seen.answer, str(status)])
     name = hashlib.sha1(key.encode()).hexdigest()
@@ -387,7 +394,7 @@ def reserve(seen, status):
     os.makedirs(f'{REPORT}/sites', exist_ok=True)
     for n in range(1, TRIES + 1):
         try:
-            open(f'{REPORT}/sites/{name}.{n}', 'x').close()
+            open(f'{REPORT}/sites/{name}.{WAY}.{n}', 'x').close()
             return name, n
         except FileExistsError:
             pass
@@ -404,7 +411,13 @@ def report(call, answer, site, number, found):
         f.write(json.dumps(row) + '\n')
 
 
-def fail_each(before, normal):
+def broken(problem):
+    """Reports that the wrapper couldn't do its work. Without a row nobody would know that no call failed."""
+    found = dict(result='error', status=[None, None], normal=[], failed=[], says=repr(problem))
+    report(Call(NAME, '', '', '', ''), '', '', 0, found)
+
+
+def fail_each(before, normal, limit):
     """Lets the calls of the normal run fail, one in each run, and puts that run's files back at the end."""
     after = again = None
     try:
@@ -416,16 +429,18 @@ def fail_each(before, normal):
                 after = snapshot()
             # In every second try gh prints GitHub's error where the answer would be, as it does for a real one.
             body = number % 2 == 0 and seen.call.tool == 'gh' and seen.call.text.startswith('api ')
-            fail = functools.partial(run, before, LIMIT, fail=seen.id, nth=seen.nth, body=body)
+            fail = functools.partial(run, before, limit, fail=seen.id, nth=seen.nth, body=body)
             failed = fail()
             found = judge(normal, again or normal, failed, seen.call, ANSWERS)
             # A second look compares two normal runs. For a red result the second one comes after the run with the failed
-            # call, because the clock can also be what made the difference.
-            if found['result'] in RED or found['result'] not in QUIET and again is None:
-                again = run(before, 4 * LIMIT)
+            # call, because the clock can also be what made the difference. After a run that was stopped it shows whether
+            # the machine is only slow, and the call fails once more.
+            slow = failed is None
+            if slow or found['result'] in RED or found['result'] not in QUIET and again is None:
+                again = run(before, 4 * limit)
                 if again is None:
                     raise RuntimeError('the second normal run did not end')
-                found = judge(normal, again, failed, seen.call, ANSWERS)
+                found = judge(normal, again, fail() if slow else failed, seen.call, ANSWERS)
             # A red result has to come back.
             if found['result'] in RED and judge(normal, again, fail(), seen.call, ANSWERS)['result'] != found['result']:
                 found['result'] = 'unstable'
@@ -447,15 +462,14 @@ def check():
     began = time.monotonic()
     status = start(note=True)
     let_go()
-    slow, given = time.monotonic() - began > LIMIT, (status, read('out'), read('err'))
-    if not problem and not slow:
+    limit, given = max(LIMIT, 4 * (time.monotonic() - began)), (status, read('out'), read('err'))
+    if not problem:
         try:
-            fail_each(before, result(status))
+            fail_each(before, result(status), limit)
         except Exception as e:
             problem = e
     if problem:
-        found = dict(result='error', status=[status, None], normal=[], failed=[], says=repr(problem))
-        report(Call(NAME, '', '', '', ''), '', '', 0, found)
+        broken(problem)
     return given
 
 
@@ -507,11 +521,15 @@ SIGNALS = [s for s in SIGNALS if signal.getsignal(s) != signal.SIG_IGN]
 for s in SIGNALS:
     signal.signal(s, stop)
 signal.signal(signal.SIGALRM, late)
-OPEN, PLACES, PRIVATE = open_files(), test_places(), private()
-BOX = tempfile.mkdtemp(prefix='failing-calls.', dir=TMP)   # beside the runners' folders and in none of them
+PRIVATE, BOX = private(), ''
 try:
+    OPEN, PLACES = open_files(), test_places()
+    BOX = tempfile.mkdtemp(prefix='failing-calls.', dir=TMP)   # beside the runners' folders and in none of them
     prepare()
     status, out, err = check()
+except Exception as e:
+    broken(e)
+    raise
 finally:
     hold(True)
     shutil.rmtree(BOX, ignore_errors=True)
