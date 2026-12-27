@@ -78,6 +78,7 @@ die() {
 }
 # Anything set -e catches that I didn't plan for is an error too, not a bare jq or gh status.
 trap 'die "unexpected failure near line $LINENO"' ERR
+. "$dir/holds.sh"
 
 render_only=0 ask_only=0 no_rerun=false head_arg='' base='' default='' n_pos=0 pos1='' pos2='' pos3=''
 while (( $# )); do
@@ -256,12 +257,13 @@ fi
 
 # is_time: whether the gate asks the owner now.
 is_time() {
-  local rc=0 now branch unanswered=false
+  local rc=0 now branch passed unanswered=false
   [[ $base != "$default" || $base == dev ]] || return 0
   latest "$tmp/review.json" 'review verdict' || rc=$?
   (( rc != 3 )) || return 1
   (( rc == 0 )) || die "can't read the review's verdict: $(why)"
-  if [[ $(jq '.passed' "$tmp/review.json") != true ]]; then   # who answers the review matters only then
+  passed=$(jq '.passed' "$tmp/review.json") || die "can't tell whether the review has passed"
+  if [[ $passed != true ]]; then   # who answers the review matters only then
     [[ -s $tmp/pr.json ]] || api "$tmp/pr.json" "read PR #$pr" "repos/$repo/pulls/$pr"
     unanswered=$(jq --arg r "$repo" '.user.type == "Bot" or .head.repo.full_name != $r' "$tmp/pr.json")
   fi
@@ -270,7 +272,7 @@ is_time() {
   # a rerun of an older commit's run reads the newest commit too. A branch of the same name in another fork is
   # another PR's, so its runs don't count. Runs that can't be read may still go on.
   if [[ $(jq --argjson u "$unanswered" --slurpfile o "$tmp/outcome.json" '(.done | not) and ($u or $o[0].needs_review)' "$tmp/review.json") == true ]]; then
-    branch=$(jq -r '.head.ref | strings | @uri' "$tmp/pr.json")
+    branch=$(jq -r '.head.ref | strings | @uri' "$tmp/pr.json") || die "can't read the branch of PR #$pr"
     if ! as_label gh api "repos/$repo/actions/workflows/review.yml/runs?branch=$branch&per_page=100" >"$tmp/runs.json" 2>"$tmp/err"; then
       echo "apply: can't read the review's runs, so nothing is asked while its check is in progress: $(head -n 1 "$tmp/err")" >&2
       return 1
@@ -392,7 +394,7 @@ title=$(jq -r '
   elif .signoff == "dropped" then "This PR needs a new sign-off"
   else "This PR needs your sign-off" end' "$tmp/outcome.json")
 verdict=fail
-if jq -e '.pass == true' "$tmp/outcome.json" >/dev/null; then verdict=pass; fi
+if holds "whether the PR passes" '.pass == true' "$tmp/outcome.json"; then verdict=pass; fi
 if [[ -n $check_id ]]; then
   write_check "$verdict_name" "$verdict" "$title" "$tmp/summary.md" "$tmp/state.json" --id "$check_id"
 else

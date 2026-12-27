@@ -131,8 +131,9 @@ wait_list() {
 # as {id, text} in $tmp/newest.json. Returns 3 when the commit has none.
 newest() {
   runs "$1" "$2" "$3"
-  jq -e --arg slug "$4" '[.[] | select(.app.slug == $slug and .status == "completed" and (.output.text // "") != "")]
-    | max_by(.id) | select(. != null) | {id, text: .output.text}' "$tmp/runs.json" >"$tmp/newest.json" || return 3
+  jq --arg slug "$4" '[.[] | select(.app.slug == $slug and .status == "completed" and (.output.text // "") != "")]
+    | max_by(.id) | select(. != null) | {id, text: .output.text}' "$tmp/runs.json" >"$tmp/newest.json" || die "can't read the newest check of $3 on $2"
+  [[ -s $tmp/newest.json ]] || return 3
 }
 
 cmd=${1:-}
