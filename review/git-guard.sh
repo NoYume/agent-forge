@@ -855,7 +855,8 @@ operate() {
       return 0 ;;
     # A variable that the command never sets may be unset or not. Its word counts only when it makes the command
     # stricter, with a flag that skips hooks, so it never hides what the command does without it: only the flag is kept,
-    # and a key with its value. A word that names a git command may be the command itself, so it stays whole.
+    # and a key with its value. A word that names a git command may be the command itself, so it stays whole. So does one
+    # that takes a key away: with the key alone it would only read.
     :+* | +*)
       if [[ $1 != 1 ]]; then
         skips=''
@@ -864,7 +865,7 @@ operate() {
           [[ ! $word =~ (^|[[:space:]])(-[aeiopqsvz]*n[aeiopqsvz]*)($|[[:space:]]) ]] || skips=${BASH_REMATCH[2]}
           [[ ! $word =~ --no-v[a-z-]* ]] || skips+=" ${BASH_REMATCH[0]}"
           [[ ! $word =~ $hook_setting ]] || skips+=" ${BASH_REMATCH[0]}"
-          [[ -z $skips || $word =~ (^|[[:space:]])(commit|am|cherry-pick|revert|merge|rebase|pull|push|config|clone)($|[[:space:]]) ]] || word=${skips# }
+          [[ -z $skips || $word =~ (^|[[:space:]])(commit|am|cherry-pick|revert|merge|rebase|pull|push|config|clone|(--)?unset(-all)?)($|[[:space:]]) ]] || word=${skips# }
           [[ -n $skips ]] || word=''
         else
           [[ $word =~ (^|[[:space:]])-[aeiopqsvz]*n[aeiopqsvz]*($|[[:space:]])|--no-v|[Cc][Oo][Rr][Ee]\.[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh] ]] || word=''

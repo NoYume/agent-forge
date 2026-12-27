@@ -3072,3 +3072,7 @@ allow	feature	gh api "repos/$REPO/issues?state=all"; gh api repos/o/r/issues/1/c
 allow	feature	gh api "repos/$REPO/pulls?state=open&per_page=100" --paginate; gh api repos/o/r/issues -f title=x
 deny	feature	gh api "repos/$REPO?x=1" -X PATCH -f description=x
 deny	feature	gh api "repos/$REPO/hooks?x=1" -X POST --input h.json
+deny	feature	O="${X:+--unset core.hooksPath}"; git config $O
+deny	feature	A="config ${X:+--unset core.hooksPath}"; git $A
+deny	feature	git config ${X:+--unset ${K:-core.hooksPath}}
+allow	feature	git config ${X:+--unset user.name}
