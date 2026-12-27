@@ -390,10 +390,14 @@ fails "a container without zsh" "zsh"
 where=("$image")
 go /out/out.json /check/marks.sh /check/marks.sh merges
 fails "a container with a network" "network"
+mkdir "$tmp/nothing"
+where=(-v "$tmp/nothing:/sys/class/net:ro" "$image")
+go /out/out.json /check/marks.sh /check/marks.sh merges
+fails "a container that lists no interface" "/sys/class/net"
 rc=0
 python3 "$c/check/compare.py" "$c/out/out.json" "$c/check/marks.sh" "$c/check/marks.sh" merges </dev/null >"$c/said" 2>&1 || rc=$?
 fails "outside a container" "container"
-is "nothing ran in the three places" "" "$(ls "$c/out")"
+is "nothing ran in the four places" "" "$(ls "$c/out")"
 where=(--network none "$image")
 go --made-up-guards /out/out.json /check/marks.sh /check/marks.sh merges
 is "in the right place the commands leave their mark" "0 out.json ran" "$rc $(ls "$c/out" | paste -sd' ' -)"
