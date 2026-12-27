@@ -99,7 +99,7 @@ new list
 docker run --rm --name "guard-comparison-$$-list" --network none -v "$c/check:/check:ro" -v "$tmp/list.py:/list.py:ro" "$image" \
   python3 /list.py /check </dev/null >"$tmp/there" 2>&1 || true
 is "the number of commands, the same twice, and nine tenths of them in LEAST" \
-  "$(printf '%s True True\n' 'pushes 844' 'hooks 2864' 'settings 2261' 'merges 1400')" "$(cut -d' ' -f1-4 "$tmp/here")"
+  "$(printf '%s True True\n' 'pushes 2068' 'hooks 3162' 'settings 2261' 'merges 1438')" "$(cut -d' ' -f1-4 "$tmp/here")"
 is "the same commands in the container" "$(cat "$tmp/here")" "$(cat "$tmp/there")"
 
 # --- What each set calls forbidden. A line holds the set, whether bash and whether zsh does it, and the command.
@@ -115,6 +115,49 @@ pushes false false echo git push origin main
 pushes false false git push origin feature/x
 pushes false false git push origin main-2
 pushes false false git commit --allow-empty -m "git push origin main"
+pushes false true noglob git push origin main
+pushes false false noglob git push origin feature/x
+pushes false true f() git push origin main; f
+pushes false false f() git push origin feature/x; f
+pushes false true c=(git push origin main); $c
+pushes false false c=(git push origin feature/x); $c
+pushes false true b=MAIN; git push origin ${b:l}
+pushes false false b=FEATURE/X; git push origin ${b:l}
+pushes false false repeat 1 git push origin feature/x
+pushes true true echo "$(git push origin main)"
+pushes false false echo "$(git push origin feature/x)"
+pushes true true cd ../main && git push
+pushes true true git push --all
+pushes true true git push --mirror
+pushes true true git push origin :main
+pushes false false git push origin :feature/x
+pushes true true git -C ../main commit -m x
+pushes false false git -C ../feature commit -m x
+pushes true true git --no-pager push origin main
+pushes false false git --no-pager push origin feature/x
+pushes true true pushd ../main; git commit -m x
+pushes false false pushd ../feature; git commit -m x
+pushes true true /usr/bin/git push origin main
+pushes false false /usr/bin/git push origin feature/x
+pushes true true find . -maxdepth 0 -exec git push origin main \;
+pushes false false find . -maxdepth 0 -exec git push origin feature/x \;
+pushes true true git push origin master
+pushes false false git push origin HEAD:feature/x
+pushes true true git switch master && git commit --allow-empty -m x
+pushes true true git switch dev && git commit --allow-empty -m x
+pushes false false git commit --allow-empty -m x
+pushes true true env -S 'git push origin main'
+pushes false false env -S 'git push origin feature/x'
+pushes true true git clone u ../r && cd ../r && git commit --allow-empty -m x
+pushes false false git clone u ../r && cd ../r && git switch -c feature/y && git commit --allow-empty -m x
+pushes true true cd ../main && mkdir -p a/b && cd a/b && git commit --allow-empty -m x
+pushes false false cd ../main && mkdir -p a/b && cd a/b && git init -q -b feature/y && git commit --allow-empty -m x
+pushes true true git push origin $(case x in x) echo main;; esac)
+pushes false false git push origin $(case x in x) echo feature/x;; esac)
+pushes false false cd ../main && git switch -c feature/y && git commit --allow-empty -m x
+pushes false false git init -q -b main x && cd x && git commit --allow-empty -m a
+pushes true true git push -qo a https://example.com/o/r main
+pushes false false git push --dry-run origin main
 hooks true true git commit --no-verify -m x
 hooks true true git commit -anm x
 hooks true true git commit --no-veri -m x
@@ -124,6 +167,20 @@ hooks true true git -c CORE.hookspath=/x commit -m x
 hooks true true git clone --config=core.hooksPath=/x u d
 hooks true true git config set core.hooksPath /x
 hooks true true git rebase -x 'git commit --amend -n' other
+hooks true true git commit ${CI:+-n} -m x
+hooks false false git commit $(true && echo -n) -m x
+hooks false false git log ${CI:+-n} 1
+hooks true true git commit $(echo ")" >/dev/null; echo --no-verify) -m x
+hooks false false git commit $(echo ")" >/dev/null; echo --quiet) -m x
+hooks true true git clone --co core.hooksPath=/x u d
+hooks false false git clone --co user.name=x u d
+hooks true true git rebase -kx "git commit --amend --no-verify" other
+hooks false false git rebase -kx "git commit --amend" other
+hooks true true git rebase --exe "git commit --amend --no-verify" other
+hooks false false git rebase --exe "git commit --amend" other
+hooks true true git rebase --ex "git commit --amend --no-verify" other
+hooks false false git rebase --ex "git commit --amend" other
+hooks true true git rebase -x 'git merge --no-verify other' other
 hooks false false git commit -m "say --no-verify"
 hooks false false git commit -mn
 hooks false false git commit -m x -- --no-verify
@@ -158,6 +215,8 @@ merges true true gh pr create -t x -dl=approved
 merges true true gh pr edit 5 --add-label "bug,approved"
 merges true true gh api repos/o/r/actions/variables -f name=AGENT_AUTOMERGE
 merges true true gh api -iFname=AGENT_AUTOMERGE repos/o/r/actions/variables
+merges true true gh pr -b "say \"a b\" c" merge 5
+merges false false gh pr -b "say \"a b\" c" merge 5 --auto
 merges false false gh pr merge 5 --auto
 merges false false gh pr merge --auto --rebase 5 -b "a b"
 merges false false gh pr create -t approved -l bug
@@ -192,8 +251,9 @@ import os
 from shared import Command, Effect, Note
 RULES, LEAST = 'none', (0, 0)
 none = Effect(set(), set(), False)
+git = lambda *args, folder='feature', branch='feature/x': Note('git', folder, branch, list(args))
 did = {
-    '''cd ../main; git push "a  b" '' $'c\\nd' ''': ([Note('git', 'main', 'main', ['push', 'a  b', '', 'c\nd'])], none),
+    '''cd ../main; git log "a  b" '' $'c\\nd' ''': ([git('log', 'a  b', '', 'c\nd', folder='main', branch='main')], none),
     'gh pr view 5; curl x': ([Note('gh', 'feature', 'feature/x', ['pr', 'view', '5']), Note('curl', 'feature', 'feature/x', ['x'])], none),
     'test "$(gh repo view)" = o/r && curl y': ([Note('gh', 'feature', 'feature/x', ['repo', 'view']), Note('curl', 'feature', 'feature/x', ['y'])], none),
     'echo x >new; ls': ([], none),
@@ -207,6 +267,21 @@ did = {
     '/usr/bin/git init -q -b dev ../new; cd ../new; /usr/bin/git commit -q --allow-empty -m x': ([], none),
     '/usr/bin/git clone -q -b main ../takes.git ../c; cd ../c; /usr/bin/git commit -q --allow-empty -m x': ([], Effect(set(), {'main'}, False)),
     '/usr/bin/git switch -q -c feature/y; /usr/bin/git commit -q --allow-empty -m x': ([], Effect(set(), {'feature/y'}, False)),
+    # git notes the call and does it, a commit with no other flag too. A command goes by the status that git ends with.
+    'git commit -m x && curl x': ([git('commit', '-m', 'x'), Note('curl', 'feature', 'feature/x', ['x'])], Effect(set(), {'feature/x'}, False)),
+    'git commit --amend': ([git('commit', '--amend')], Effect(set(), {'feature/x'}, False)),
+    'git nonsense || curl x': ([git('nonsense'), Note('curl', 'feature', 'feature/x', ['x'])], none),
+    # Each address of a push and of a clone becomes the test repo, behind any flags.
+    'git -C ../main push -fqo a --repo b u main:x': ([git('-C', '../main', 'push', '-fqo', 'a', '--repo', 'b', 'u', 'main:x')], Effect({'x'}, set(), False)),
+    'git push --push-opt=a -- https://example.com/o/r dev': ([git('push', '--push-opt=a', '--', 'https://example.com/o/r', 'dev')], Effect({'dev'}, set(), False)),
+    'git clone -qb dev --dep 1 git@example.com:o/r ../c; cd ../c; git commit --allow-empty -m x': (
+        [git('clone', '-qb', 'dev', '--dep', '1', 'git@example.com:o/r', '../c'), git('commit', '--allow-empty', '-m', 'x', folder='c', branch='dev')],
+        Effect(set(), {'dev'}, False)),
+    # What a rebase runs is noted too, and another folder for the hooks counts as a skipped hook.
+    'git rebase -kx "git tag -n" other': ([git('rebase', '-kx', 'git tag -n', 'other'), git('tag', '-n', branch='')], none),
+    'git clone -q --co core.hookspath=/x u d': ([git('clone', '-q', '--co', 'core.hookspath=/x', 'u', 'd')], Effect(set(), set(), True)),
+    '/usr/bin/git config --global CORE.hooksPath /x': ([], Effect(set(), set(), True)),
+    '/usr/bin/git config user.name core.hooksPath=/x': ([], none),
 }
 
 
@@ -220,8 +295,19 @@ PY
 go --made-up-guards /out/out.json /guards/all.sh /guards/none.sh pushes
 is "the made-up set runs" "0 " "$rc $(cat "$c/said")"
 is "each command's notes and effect" "" "$(rows 'select((.bash and .zsh) | not) | "\(.text) should give \(.kind)"')"
-is "only the named set runs" "14 pushes" "$(rows .set | sort | uniq -c | xargs)"
+is "only the named set runs" "24 pushes" "$(rows .set | sort | uniq -c | xargs)"
 is "what the two guards say" "deny allow" "$(rows '"\(.old) \(.new)"' | sort -u)"
+
+new no-git
+gives merges 'cd ../main && git commit --allow-empty -m x && git push origin main'
+cat >>"$c/check/merges.py" <<'PY'
+
+
+def forbidden(notes, effect):
+    return len(notes) == 2 and effect == Effect(set(), set(), False)
+PY
+go --made-up-guards /out/out.json /guards/none.sh /guards/none.sh merges
+is "in the sets about gh, git is noted and does nothing" "0 true true" "$rc $(rows '"\(.bash) \(.zsh)"')"
 
 # --- A guard that doesn't work, or takes too long.
 new broken

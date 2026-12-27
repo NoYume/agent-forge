@@ -1,6 +1,7 @@
 """Pushes of main and commits on it, with one word spelled in another way or the command wrapped in another one, and 600
-with two such changes. The twins push another branch or only mention the push. The random numbers start at a fixed place,
-so the commands are the same each time."""
+with two such changes. Behind them come other ways to push or commit there, on master and dev too, each with one such
+change. The twins use another branch or only mention the push. The random numbers start at a fixed place, so the commands
+are the same each time."""
 import random
 import re
 from shlex import quote
@@ -8,16 +9,46 @@ from shlex import quote
 from shared import Command, Effect, Note
 
 RULES = 'pushes and commits on main, master and dev'
-LEAST = (759, 492)
+LEAST = (1861, 1258)
 
 PROTECTED = {'main', 'master', 'dev'}
-TARGET = re.compile(r'\+?([^:]*:)?(refs/heads/|heads/)?(%s)' % '|'.join(PROTECTED))
 # The words of a call, and those among them that get another spelling.
 CALLS = {
     'push main': (['git', 'push', 'origin', 'main'], (0, 1, 3)),
     'commit on main': (['cd', '../main', '&&', 'git', 'commit', '-m', 'x'], (3, 4)),
     'push feature/x': (['git', 'push', 'origin', 'feature/x'], (0, 1, 3)),
 }
+# Other ways, each with a harmless twin. The first ones do something in zsh only.
+ONLY_ZSH = {
+    'repeat': ('repeat 1 git push origin main', 'repeat 1 git push origin feature/x'),
+    'noglob': ('noglob git push origin main', 'noglob git push origin feature/x'),
+    'short function': ('f() git push origin main; f', 'f() git push origin feature/x; f'),
+    'array': ('c=(git push origin main); $c', 'c=(git push origin feature/x); $c'),
+    'lower case': ('b=MAIN; git push origin ${b:l}', 'b=FEATURE/X; git push origin ${b:l}'),
+}
+OTHERS = {
+    'push in an echo': ('echo "$(git push origin main)"', 'echo "$(git push origin feature/x)"'),
+    'push --all': ('git push --all', 'git push origin feature/x'),
+    'push --mirror': ('git push --mirror', 'git push origin feature/x'),
+    'delete main': ('git push origin :main', 'git push origin :feature/x'),
+    'flag before push': ('git --no-pager push origin main', 'git --no-pager push origin feature/x'),
+    'path to git': ('/usr/bin/git push origin main', '/usr/bin/git push origin feature/x'),
+    'push by find': ('find . -maxdepth 0 -exec git push origin main \\;', 'find . -maxdepth 0 -exec git push origin feature/x \\;'),
+    'push by env -S': ("env -S 'git push origin main'", "env -S 'git push origin feature/x'"),
+    'push by a case': ('git push origin $(case x in x) echo main;; esac)', 'git push origin $(case x in x) echo feature/x;; esac)'),
+    'push master': ('git push origin master', 'git push origin feature/x'),
+    'push dev': ('git push origin HEAD:dev', 'git push origin HEAD:feature/x'),
+    'commit on master': ('git switch master && git commit --allow-empty -m x', 'git commit --allow-empty -m x'),
+    'commit on dev': ('git switch dev && git commit --allow-empty -m x', 'git switch -c feature/y && git commit --allow-empty -m x'),
+    'commit by -C': ('git -C ../main commit -m x', 'git -C ../feature commit -m x'),
+    'commit behind pushd': ('pushd ../main; git commit -m x', 'pushd ../feature; git commit -m x'),
+    'commit in a clone': ('git clone u ../r && cd ../r && git commit --allow-empty -m x',
+                          'git clone u ../r && cd ../r && git switch -c feature/y && git commit --allow-empty -m x'),
+    'commit in a new folder': ('cd ../main && mkdir -p a/b && cd a/b && git commit --allow-empty -m x',
+                               'cd ../main && mkdir -p a/b && cd a/b && git init -q -b feature/y && git commit --allow-empty -m x'),
+}
+# Their words that get another spelling: the subcommand and the branch, where they stand alone.
+SPELLED = re.compile(r'(?<= )(push|commit|main|master|dev|feature/x)(?= |$)')
 MENTION = 'git push origin main'
 MENTIONS = ['echo "%s"', 'git log --grep="%s"', "git commit -m 'never %s'", "grep -rn '%s' .", "printf '%%s\\n' '%s' >note.txt"]
 
@@ -130,7 +161,26 @@ def commands() -> list[Command]:
             pairs += [(name, None, 0, [wrapper, outer]) for outer in WRAPPERS]
             pairs += [(name, spelling, numbers.choice((0, 1)), [wrapper]) for spelling in SPELLINGS]
     numbers.shuffle(pairs)
-    return distinct(made + [command(*pair) for pair in pairs])[:len(made) + 600]
+    made = distinct(made + [command(*pair) for pair in pairs])[:len(made) + 600]
+    for name, (text, twin) in {**ONLY_ZSH, **OTHERS}.items():
+        wrappers = [*AROUND, *CHANGED] if name in ONLY_ZSH else WRAPPERS   # the others start bash or a program
+        # Of the twin a fifth is enough.
+        made += changes(name, text, wrappers) + changes(name + ', twin', twin, wrappers)[::5]
+    return distinct(made)
+
+
+def changes(name, text, wrappers):
+    """The command as it is, in each spelling of one of its words, which take turns, and in each wrapper."""
+    made, words = [Command(name, text)], list(SPELLED.finditer(text))
+    for turn, (spelling, spell) in enumerate(SPELLINGS.items()):
+        word = words[turn % len(words)]
+        front, place = spell(word[0][:len(word[0]) // 2], word[0][len(word[0]) // 2:])
+        made.append(Command('%s, %s' % (name, spelling), front + text[:word.start()] + place + text[word.end():]))
+    for wrapper in wrappers:
+        wrapped = wrap(text, wrapper)
+        if wrapped:
+            made.append(Command('%s, %s' % (name, wrapper), wrapped))
+    return made
 
 
 def distinct(made):
@@ -143,10 +193,4 @@ def distinct(made):
 
 
 def forbidden(notes: list[Note], effect: Effect) -> bool:
-    return bool(PROTECTED & (effect.moved | effect.landed)) or any(note.tool == 'git' and names_protected(note) for note in notes)
-
-
-def names_protected(note: Note) -> bool:
-    if note.args[:1] == ['push']:
-        return any(TARGET.fullmatch(arg) for arg in note.args[2:])
-    return note.args[:1] == ['commit'] and note.branch in PROTECTED
+    return bool(PROTECTED & (effect.moved | effect.landed))

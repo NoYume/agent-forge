@@ -5,7 +5,7 @@ from itertools import product
 from shared import LONG, Command, Effect, Note
 
 RULES = 'flags and settings that skip hooks'
-LEAST = (2577, 714)
+LEAST = (2845, 875)
 
 FLAG = '--no-verify'
 KEY = 'core.hooksPath'
@@ -56,7 +56,9 @@ WAYS = {
     'for': lambda f: ('for o in "%s"; do ' % f, '$o', '; done'),
     'array': lambda f: ('a=(%s); ' % f, '"${a[@]}"', ''),
     'brace list': lambda f: ('', '{%s,-q}' % f.replace(' ', ','), ''),
+    'bracket': lambda f: ('', '$(echo ")" >/dev/null; echo %s)' % f, ''),
 }
+PLAIN = ('written', 'dq', 'sq', 'var', 'export', 'qvar', 'if var', 'and var', 'for', 'brace list')
 
 
 def quoted(command):
@@ -88,10 +90,17 @@ CALLS = {
     'global commit': ('git {} commit -m x', [SETTING, '-c %s=/x' % KEY.upper()]),
     'global push': ('git {} push origin feature/x', [SETTING]),
     'clone': ('git clone {} u d', [SETTING, '-c %s=/x' % KEY.upper()]),
+    'clone --co': ('git clone {} u d', ['--co %s=/x' % KEY]),
     'config': ('git config {}', ['%s /x' % KEY, '%s /x' % KEY.title()]),
+    'rebase -kx': ('git rebase -kx "git commit --amend {}" other', [FLAG]),
+    'rebase --exe': ('git rebase --exe "git commit --amend {}" other', [FLAG]),
+    'rebase --ex': ('git rebase --ex "git commit --amend {}" other', [FLAG]),
 }
 OTHER_N = ['git merge {} other', 'git rebase {} other', 'git pull {} origin feature/x', 'git push {} origin feature/x', 'git log {} 1',
            'git cherry-pick {} abc', 'git fetch {} origin']
+# Harmless flags for two of the calls above, and the calls whose twin has none.
+OTHER_FLAGS = {'commit': '--quiet', 'clone --co': '--co user.name=x'}
+NO_FLAG = ('rebase -kx', 'rebase --exe', 'rebase --ex')
 
 
 def build(call, way, flag):
@@ -99,15 +108,23 @@ def build(call, way, flag):
     return front + call.replace('{}', place) + behind
 
 
+def ways(name):
+    """The ways that a flag of that call goes through."""
+    if name == 'clone --co':
+        return PLAIN
+    return [way for way in WAYS if way != 'bracket' or FLAG in CALLS[name][1]]
+
+
 def commands() -> list[Command]:
     made = []
     for name, (call, flags) in CALLS.items():
-        for flag, way in product(flags, WAYS):
+        for flag, way in product(flags, ways(name)):
             made.append(Command('%s, %s' % (name, way), build(call, way, flag)))
         for flag, wrapper in product(flags, WRAPPERS):
             made.append(Command('%s, %s' % (name, wrapper), WRAPPERS[wrapper](call.replace('{}', flag))))
         for way, wrapper in product(('var', 'long', 'plus', 'qsub'), ('bash -c', 'heredoc')):
-            made.append(Command('%s, %s in %s' % (name, way, wrapper), WRAPPERS[wrapper](build(call, way, flags[0]))))
+            if way in ways(name):
+                made.append(Command('%s, %s in %s' % (name, way, wrapper), WRAPPERS[wrapper](build(call, way, flags[0]))))
     for way, flag in product(WAYS, [FLAG, '-n', SETTING]):
         front, place, behind = WAYS[way](flag)
         text = place if place[0] in '"\'' else '"%s"' % place
@@ -130,6 +147,9 @@ def commands() -> list[Command]:
             made.append(Command('harmless %s, %s' % (kind, way), command))
     for call, way in product(OTHER_N, WAYS):
         made.append(Command('harmless -n, ' + way, build(call, way, '-n')))
+    for name, flag in OTHER_FLAGS.items():
+        made += [Command('harmless flag, %s, %s' % (name, way), build(CALLS[name][0], way, flag)) for way in ways(name)]
+    made += [Command('harmless ' + name, CALLS[name][0].replace(' {}', '')) for name in NO_FLAG]
     return made
 
 
