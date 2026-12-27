@@ -1,0 +1,2 @@
+# script	text	places
+ready	jq -r .title …/pr.json	1

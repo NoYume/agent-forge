@@ -1,0 +1,5 @@
+# script	runners	answers	calls	why
+.github/agent-gate/ask.sh	-	-	-	ready loads it
+.github/agent-gate/ready	run-ready	3	5
+review/labels	run-ready,run-labels	-	2
+review/signoff-agent-pr	-	-	-	it asks for a fingerprint

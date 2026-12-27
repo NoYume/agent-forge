@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Tests for review/checks/failing-calls/. Each case is a script of a few lines that runs once without the
-# wrapper and once with it. The wrapper has to report the rows that the case names, and its caller has to see
+# Tests for review/checks/failing-calls/. Each case for the wrapper is a script of a few lines that runs once
+# without it and once with it. The wrapper has to report the rows that the case names, and its caller has to see
 # the same output, status and files both times. gh and claude are the stand-ins in failing-calls-cases/bin.
+# The cases for check run it on failing-calls-cases/tree, a small repo that is made up.
 # FAILING_CALLS_WRAP picks the wrapper under test; the default is the one in this checkout.
 set -euo pipefail
 
@@ -630,6 +631,227 @@ kill -KILL $! 2>/dev/null || :
 rc=0; wait $! || rc=$?
 is "a wrapper whose output nobody reads ends at TERM" 143 "$rc"
 exec 8>&-
+
+# === The command, on the made-up repo in failing-calls-cases/tree. Each case changes a copy of its own in $t.
+export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 FAILING_CALLS_JOBS=2 FAILING_CALLS_MINUTES=2 SIGNED=$tmp/signed
+made=$tmp/made t=$tmp/t own=docs/$$.$RANDOM
+list=review/checks/failing-calls/scripts.tsv listed=review/checks/failing-calls/listed.tsv
+exceptions=review/checks/exceptions.tsv template=review/templates/agent-repo
+cp -R "$here/failing-calls-cases/tree" "$made"; : >"$made/$own"
+mkdir -p "$made/$template"; cp -R "$made/.github" "$made/$template/"
+cp -R "$here/failing-calls-cases/bin" "$made/review/tests/bin"
+cp "$here/../checks/exceptions.py" "$made/review/checks/"
+cp "$here/../checks/failing-calls/"{check,wrap.py,judge.py} "$made/review/checks/failing-calls/"
+git -C "$made" init -q; git -C "$made" add .; git -C "$made" commit -qm made
+git -C "$made" update-ref refs/remotes/origin/dev HEAD
+
+tree() { rm -rf "$t"; cp -R "$made" "$t"; }
+commit() { git -C "$t" add .; git -C "$t" commit -qm change; }
+# check <argument>...: runs the command. Its status is in rc, and what it printed in said and err.
+check() {
+  rc=0; "$t/review/checks/failing-calls/check" "$@" >"$tmp/said" 2>"$tmp/err" <"$input" || rc=$?
+  said=$(cat "$tmp/said"); err=$(cat "$tmp/err")
+}
+join() { check --all --join "$tmp/rows"; }
+# says <name> <status> <text>: the command ended with the status and printed the text.
+says() {
+  n=$((n + 1)); [[ $rc == "$2" && "$said"$'\n'"$err" == *"$3"* ]] || bad "$1: want $2 and '$3', got $rc and '$said' '$err'"
+}
+first() { is "$1" "0 failing-calls: $2" "$rc $(head -n 1 "$tmp/said")"; }
+last() { is "$1" "$2 failing-calls: $3" "$rc $(tail -n 1 "$tmp/said")"; }
+# edit <file> <awk program>: changes a tab-separated file of the case.
+edit() { awk -F '\t' -v OFS='\t' "$2" "$t/$1" >"$tmp/file"; cat "$tmp/file" >"$t/$1"; }
+# no_folder <name>: the command left no temporary folder.
+no_folder() { is "$1: no temporary folder is left" "" "$(ls /var/tmp/*/checkout/"$own" 2>/dev/null)"; }
+
+fine="failing-calls: listed: ready, line 6, went on after \"ready: can't read the title\": jq -r .title …/pr.json
+failing-calls: 2 scripts, 7 different calls, 0 red, 1 listed, 0 exceptions"
+nothing='failing-calls: nothing it looks at has changed'
+tree; mkfifo "$tmp/waits"; exec 8<>"$tmp/waits"
+input=$tmp/waits; check --all; input=/dev/null; exec 8>&-
+is "all is fine, also with a pipe on stdin that stays open" "0 $fine" "$rc $said"
+no_folder "all is fine"
+
+# --- The parts, and what --join makes of them.
+for part in run-ready:1/3 run-ready:2/3,run-labels run-ready:3/3; do
+  check --all --runners "$part" --out "$tmp/rows"; is "the part $part judges nothing" "0 " "$rc $said"
+done
+is "each runner has a file" "run-labels.1-1.jsonl run-ready.1-3.jsonl run-ready.2-3.jsonl run-ready.3-3.jsonl" "$(ls "$tmp/rows" | paste -s -d ' ' -)"
+is "each call fails in one part" "" "$(for f in "$tmp/rows"/run-ready*; do jq .site "$f" | sort -u; done | sort | uniq -d)"
+join; is "the parts together say the same" "0 $fine" "$rc $said"
+for gone in run-ready.2-3 run-labels.1-1; do
+  cp -R "$tmp/rows" "$tmp/less"; rm "$tmp/less/$gone.jsonl"
+  check --all --join "$tmp/less"; rm -r "$tmp/less"
+  says "without $gone" 2 "${gone%%.*}"; is "without $gone: nothing is judged" "" "$said"
+done
+says "a missing share" 2 "run-labels"
+cp -R "$tmp/rows" "$tmp/failed"; echo '{"script": "ready", "result": "error", "status": [0, null], "says": "too many"}' >"$tmp/failed/run-labels.1-1.jsonl"
+check --all --join "$tmp/failed"; says "a wrapper that failed" 2 "ready: too many"
+echo '{' >"$tmp/failed/run-labels.1-1.jsonl"; check --all --join "$tmp/failed"; says "a file that can't be read" 2 "JSON"
+check --runners run-none --out "$tmp/less"; says "a runner that isn't on the list" 2 "run-none"
+
+# --- What has changed.
+check; is "nothing has changed, without an option" "0 $nothing" "$rc $said"
+for file in docs/readme.md review/git-guard.sh review/checks/guard/x review/tests/{run.sh,cases.tsv,run-guard-check.sh}; do
+  tree; mkdir -p "$(dirname "$t/$file")"; echo x >>"$t/$file"; [[ $file != docs/* ]] || commit
+  check --since origin/dev --join "$tmp/rows"; is "only $file has changed" "0 $nothing" "$rc $said"
+done
+for file in .github/agent-gate/ask.sh "$template/.github/agent-gate/x.jq" .github/verifier/x.jq review/labels review/tests/run-labels.sh .github/workflows/ci.yml; do
+  tree; mkdir -p "$(dirname "$t/$file")"; echo '# x' >>"$t/$file"
+  check --since origin/dev --join "$tmp/rows"; is "$file has changed and isn't committed" "0 $fine" "$rc $said"
+  commit
+  check --since origin/dev --join "$tmp/rows"; is "$file has changed" "0 $fine" "$rc $said"
+done
+tree; git -C "$t" mv review/tests/run-labels.sh docs/; git -C "$t" commit -qm moved
+check --since HEAD^ --join "$tmp/rows"; is "a file has moved to another folder" "0 $fine" "$rc $said"
+tree; git -C "$t" checkout -q -b other; echo '# x' >>"$t/review/labels"; commit; git -C "$t" update-ref refs/remotes/origin/dev HEAD
+git -C "$t" checkout -q -; check; is "only dev has changed since the branch was made" "0 $nothing" "$rc $said"
+check --since none; says "a commit that doesn't exist" 2 "none"
+
+# --- The list against the folders and the numbers.
+tree; mkdir "$t/.github/verifier"; echo '# loaded' >"$t/.github/verifier/new.sh"; printf '#!/usr/bin/env bash\n' >"$t/review/new"
+printf '#!/usr/bin/env python3\n' >"$t/review/other"; echo text >"$t/review/notes"; echo '# x' >"$t/.github/other.sh"
+join; says "a script that isn't on the list" 1 "review/new isn't on the list"
+says "a file that is only loaded" 1 ".github/verifier/new.sh isn't on the list"
+is "other files need no line" "" "$(grep -E 'other|notes' "$tmp/said")"
+tree; rm "$t/review/labels"; join; says "a script that no longer exists" 1 "review/labels is on the list and no longer exists"
+tree; cp "$t/review/labels" "$t/review/idle"; printf 'review/idle\trun-labels\t-\t-\n' >>"$t/$list"
+join; says "a script that made no call" 1 "idle made no call"
+tree; edit "$list" '$1 == "review/labels" { $4 = 5 } 1'
+join; says "less than half of its calls" 1 "labels made 2 different calls, less than half of the 5"
+tree; edit "$list" '$1 == "review/labels" { $4 = 3 } 1'
+join; first "one call fewer" "labels made 2 different calls, and 3 when the list was last updated"
+for line in 'review/labels run-ready' 'review/labels - - -' 'review/labels run-ready - 2 because'; do
+  tree; tr ' ' '\t' <<<"$line" >>"$t/$list"; join; says "a line that can't be read: $line" 2 "scripts.tsv, line 6"
+done
+
+# --- The listed places.
+new='new listed place: ready, line 6: jq -r .title …/pr.json (1 in ready, 0 in listed.tsv)'
+tree; edit "$listed" '/^#/'; join; first "a listed place that isn't in the file" "$new"
+tree; edit "$listed" '{ sub(/\.title/, ".name") } 1'; join; first "also when another one is gone" "$new"
+tree; cp -R "$tmp/rows" "$tmp/more"; cat "$tmp/rows"/run-ready* | sed 's/"ready:6"/"ready:12"/' >>"$tmp/more/run-ready.1-3.jsonl"
+check --all --join "$tmp/more"
+first "a second place with the same call" 'new listed place: ready, line 6 or ready, line 12: jq -r .title …/pr.json (2 in ready, 1 in listed.tsv)'
+says "what to do with a new place" 0 "review/checks/failing-calls/check --script ready --update"
+# add <jq filter>: makes $tmp/more, the parts with more rows: those of the listed place, changed by the filter.
+add() { rm -rf "$tmp/more"; cp -R "$tmp/rows" "$tmp/more"; cat "$tmp/rows"/run-ready* | jq -c "select(.at == \"ready:6\") | $1" >>"$tmp/more/run-ready.1-3.jsonl"; }
+add '.call = "-r .t"'; check --all --join "$tmp/more"; is "a place that also has a shorter text isn't new" "0 0" "$rc $(grep -c new "$tmp/said")"
+add '.call = "-r  .a\r.b" | .at = "ready:12"'; check --all --join "$tmp/more" --update
+check --all --join "$tmp/more"; is "a call with odd spaces is one line of listed.tsv" "0 0" "$rc $(grep -c new "$tmp/said")"
+last "and it is listed" 0 "2 scripts, 7 different calls, 0 red, 2 listed, 0 exceptions"
+while IFS=/ read -r result line; do
+  add ".result = \"$result\" | .status = [0, 2] | .at = \"ready:12\" | .site = \"other\""; check --all --join "$tmp/more"
+  says "the line for $result" 0 "listed: ready, line 12, $line: jq -r .title …/pr.json"
+done <<'IN'
+silent-end/ended with status 2 and no message
+unstable/gives another result in each run
+hang/did not end
+missed/did not make this call again
+IN
+add '.result = "missed" | .at = "ready:12"'; check --all --join "$tmp/more"
+last "a call that failed in another try isn't missed" 0 "2 scripts, 7 different calls, 0 red, 1 listed, 0 exceptions"
+
+# --- Runners that don't get to their end.
+tree; printf '%s\n' '#!/usr/bin/env bash' 'echo "3 of 3 other checks pass"' 'echo half' 'exit 1' >"$t/review/tests/run-labels.sh"
+check --all; says "a runner that stops before its last line" 2 "run-labels"; is "it judges nothing" "" "$said"
+check --all --runners run-labels --out "$tmp/none"; says "also as a part" 2 "run-labels"; is "it has no file" "" "$(ls "$tmp/none")"
+rm "$t/review/tests/run-labels.sh"; check --all; says "a runner that doesn't exist" 2 "run-labels"
+tree; printf '%s\n' '#!/usr/bin/env bash' '"${BASH_SOURCE%/*}/../labels"; echo "1 of 1 pass"' >"$t/review/tests/run-labels.sh"
+printf '%s\n' '#!/usr/bin/env bash' 'sleep 60 & echo $! >>"$OUT/pids"; wait' >"$t/review/labels"
+world true; FAILING_CALLS_MINUTES=0.1 check --all --runners run-labels --out "$tmp/none"
+says "a runner that takes too long" 2 "run-labels"; gone "a runner that takes too long"; no_folder "a runner that takes too long"
+world true; "$t/review/checks/failing-calls/check" --all --runners run-labels --out "$tmp/none" >/dev/null 2>&1 </dev/null &
+for i in $(seq 100); do [[ ! -s $OUT/pids ]] || break; sleep 0.1; done
+kill -TERM $!; rc=0; began=$SECONDS; wait $! || rc=$?
+is "TERM ends the command" "143 soon" "$rc $( (( SECONDS - began > 20 )) || echo soon)"; gone "TERM ends the command"; no_folder "TERM ends the command"
+tree; sed 's/"2 labels"/"3 labels"/' "$made/review/tests/run-ready.sh" >"$t/review/tests/run-ready.sh"
+check --script labels; last "a test that fails is no error of the check" 0 "1 scripts, 2 different calls, 0 red, 0 listed, 0 exceptions"
+tree; edit "$list" '$1 ~ /signoff/ { $2 = "run-labels"; $5 = "" } 1'
+printf '%s\n' '#!/usr/bin/env bash' '"${BASH_SOURCE%/*}/../signoff-agent-pr"; echo "1 of 1 pass"' >"$t/review/tests/run-labels.sh"; check --all
+says "a runner for the sign-off script" 2 "signoff-agent-pr"
+is "the sign-off script never ran" "" "$(ls "$SIGNED" 2>/dev/null)"
+
+# --- What is red. A jq that fails counts as a no, first in the template's folder and then in the copy.
+cat >"$tmp/red.txt" <<'IN'
+failing-calls: listed: ready, line 6, went on after "ready: can't read the title": jq -r .title …/pr.json
+failing-calls: ask.sh, line 5 (called from ready:7): a jq call failed, and the script ended with status 0, which is an answer, and not with 3.
+  Call:              jq -e .draft …/pr.json
+  Normal run:        One is a draft
+  With the failure:  One is ready
+  Found by:          run-ready
+Make the script stop when this call fails. For a yes/no question to jq:
+  holds "whether PR #$what comes from this repo" --arg repo "$repo" '.head.repo.full_name == $repo' "$tmp/pr.json" || no "..."
+Then run: review/checks/failing-calls/check --script ready
+Keep the call and what depends on it. A message followed by the wrong answer is still the fault, and a rerun changes nothing.
+A result that is right although the call failed is for the owner to accept: show in the PR why it's right, add the line to review/checks/exceptions.tsv and carry on.
+failing-calls: ask.sh, line 5 (called from ready:8): a jq call failed, and the script still ended with status 0 and another result.
+  Call:              jq -e .label …/pr.json
+  Normal run:        One is ready
+  With the failure:  One has no label
+  Found by:          run-ready
+Make the script stop when this call fails. For a yes/no question to jq:
+  holds "whether PR #$what comes from this repo" --arg repo "$repo" '.head.repo.full_name == $repo' "$tmp/pr.json" || no "..."
+Then run: review/checks/failing-calls/check --script ready
+Keep the call and what depends on it. A message followed by the wrong answer is still the fault, and a rerun changes nothing.
+A result that is right although the call failed is for the owner to accept: show in the PR why it's right, add the line to review/checks/exceptions.tsv and carry on.
+failing-calls: 1 scripts, 5 different calls, 2 red, 1 listed, 0 exceptions
+IN
+for folder in "$template/" ''; do
+  tree; sed 's/die .*/rc=1/' "$made/.github/agent-gate/ask.sh" >"$t/${folder}.github/agent-gate/ask.sh"
+  check --script ready; is "a fault in ${folder:-the copy}" "1 " "$rc $(diff "$tmp/red.txt" "$tmp/said")"
+done
+check --all --runners run-ready,run-labels --out "$tmp/red"
+cp -R "$tmp/red" "$tmp/both"; grep silent-answer "$tmp/red/run-ready.1-1.jsonl" | jq -c '.result = "wrong" | .status = [3, 3]' >>"$tmp/both/run-ready.1-1.jsonl"
+check --script ready --join "$tmp/both"
+says "one call with two results" 1 "ask.sh, line 5 (called from ready:7): a jq call failed, and the script still ended with status 3 and another result."
+last "it is one message" 1 "1 scripts, 5 different calls, 2 red, 1 listed, 0 exceptions"
+rm -r "$t/review/checks"; commit; mv "$t" "$tmp/older"; tree
+check --tree "$tmp/older" --script ready; is "a fault in another checkout, which has no list" "1 " "$rc $(diff "$tmp/red.txt" "$tmp/said")"
+sed 's/die .*/rc=0/' "$made/.github/agent-gate/ask.sh" >"$t/.github/agent-gate/ask.sh"; check --script ready
+says "a status of the list is an answer" 1 "ask.sh, line 5 (called from ready:7): a jq call failed, and the script ended with status 3, which is an answer, and not with 0."
+tree; sed 's/ || exit 2/ || :/' "$made/review/labels" >"$t/review/labels"; check --script labels
+says "a count" 1 'labels, line 3: a jq call failed, and the script still ended with status 0 and another result.'
+says "its example" 1 $'Make the script stop when this call fails. For example:\n  x=$(jq ...) || die "can\'t read ..."\nThen run: review/checks/failing-calls/check --script labels'
+says "a write" 1 "labels, line 4: a gh call that writes to GitHub failed, and the script ended with status 0 without a word about it.
+  Call:              gh api -X POST repos/o/r/issues/7/labels --input …/pr.json
+  Found by:          run-labels, run-ready
+Make"
+check --script none; says "a script that isn't on the list" 2 "none"
+check --script ask.sh; says "a script that isn't checked" 2 "ready loads it"
+
+# In a full check labels starts the real ready, so the calls that ready makes for a PR with no label count for labels.
+tree; echo 'echo "{}" >"$1/pr.json"; "${BASH_SOURCE%/*}/../.github/agent-gate/ready" "$1"' >>"$t/review/labels"
+check --script ready; last "a named script makes the calls of a full check" 0 "1 scripts, 5 different calls, 0 red, 1 listed, 0 exceptions"
+
+# --- The exceptions.
+except() { tree; printf 'failing-calls\t%s\t%s\t%s\t#1\n' "$@" >>"$t/$exceptions"; }
+except ask.sh .draft why ask.sh 'jq -e .label' why
+check --all --join "$tmp/red"; last "each hit has an exception" 0 "2 scripts, 7 different calls, 0 red, 1 listed, 2 exceptions"
+except ask.sh .draft why
+check --all --join "$tmp/red"; last "only one has" 1 "2 scripts, 7 different calls, 1 red, 1 listed, 1 exceptions"
+join; says "an exception that fits nothing" 1 "exceptions.tsv, line 2 fits nothing"
+check --script ready --join "$tmp/rows"; last "an exception that fits nothing, with --script" 0 "1 scripts, 5 different calls, 0 red, 1 listed, 0 exceptions"
+except ask.sh 'jq -e' why
+check --all --join "$tmp/red"; says "an exception that fits two calls" 1 "exceptions.tsv, line 2 fits more than one"
+last "and excuses none" 1 "2 scripts, 7 different calls, 3 red, 1 listed, 0 exceptions"
+except ask.sh .draft ''; join; says "an exception with no reason" 2 "reason"
+
+# --- The new numbers.
+stale() { edit "$list" '$4 ~ /[0-9]/ { $4 = 9 } 1'; edit "$listed" '/^#/'; printf 'labels\tjq gone\t1\n' >>"$t/$listed"; }
+tree; stale; check --all --join "$tmp/rows" --update; is "the new numbers aren't red" "0 0 red" "$rc $(grep -o '[0-9]* red' "$tmp/said")"
+is "both files have them" "" "$(diff "$made/$list" "$t/$list"; diff "$made/$listed" "$t/$listed")"
+stale; check --script labels --join "$tmp/rows" --update
+is "only the named script gets new ones" "9 2 1" "$(awk -F '\t' '$4 ~ /[0-9]/ { print $4 }' "$t/$list" "$t/$listed" | paste -s -d ' ' -) $(wc -l <"$t/$listed" | tr -d ' ')"
+
+# --- A script that reads stdin. Without the mark only the normal run gets the text, so the others differ.
+for mark in '0 listed reads stdin' '1 listed'; do
+  tree; printf '%s\n' '#!/usr/bin/env bash' 'cat; jq . /dev/null 2>/dev/null || :' >"$t/review/hook"
+  printf '%s\n' '#!/usr/bin/env bash' 'echo text | "${BASH_SOURCE%/*}/../hook" >/dev/null; echo "1 of 1 pass"' >"$t/review/tests/run-hook.sh"
+  chmod +x "$t/review/hook" "$t/review/tests/run-hook.sh"
+  printf 'review/hook\trun-hook\t-\t1\t%s\n' "${mark:9}" >>"$t/$list"
+  check --script hook; last "a script that reads stdin, marked with '${mark:9}'" 0 "1 scripts, 1 different calls, 0 red, ${mark:0:8}, 0 exceptions"
+done
 
 finished=1
 printf '%s of %s failed\n' "$fail" "$n"
