@@ -132,14 +132,14 @@ totals=$(grep '^Totals: ' "$d/out")
 long=$(printf 'p%.0s' $(seq 200))
 jq -c --arg long "$long" '.head = "e108" | .notes.pre_existing = [
     {path: "src/o.sh", line: 9, text: $long},
-    {path: "src/p.sh", line: null, text: "In both reviews | once."},
+    {path: "src/p.sh", line: 4, text: "In both reviews | once."},
     {path: "review/git-guard.sh", line: 3, text: "How to get past it."}]' "$cases/record-108.json" >"$d/earlier-108.json"
-jq -c '.notes.pre_existing = [{path: "src/p.sh", line: null, text: "In both reviews | once."}]' "$cases/record-108.json" >"$d/record-108.json"
+jq -c '.notes.pre_existing = [{path: "src/p.sh", line: 5, text: "In both reviews | once."}]' "$cases/record-108.json" >"$d/record-108.json"
 t=$d/tally.md
 run NoYume/x --table "$t"
 want_rc "a PR with pre-existing findings in two reviews" 0
 has "one that only the first review has gets a row with its whole text" "$t" "| #108 | - | pre-existing | src/o.sh:9 | pre-existing | 0 | $long |  |"
-has "one in both reviews has a row" "$t" "| #108 | - | pre-existing | src/p.sh:? | pre-existing | 0 | In both reviews / once. |  |"
+has "one in both reviews has a row" "$t" "| #108 | - | pre-existing | src/p.sh:4 | pre-existing | 0 | In both reviews / once. |  |"
 check "and only one" test "$(grep -c 'src/p.sh' "$t")" = 1
 has "one on the guard has no text" "$t" "| #108 | - | pre-existing | review/git-guard.sh:3 | pre-existing | 0 | a finding on the guard, see the review of e108 |  |"
 check_not "the guard's text is nowhere" grep -q 'get past it' "$t"
@@ -168,6 +168,27 @@ jq -c '.notes.pre_existing = "not a list"' "$cases/record-108.json" >"$d/earlier
 run NoYume/x
 check "pre-existing notes in an odd shape fail the run" test "$rc" -ne 0
 check "and name the PR" grep -q '#108' "$d/err"
+
+# --- A posted or listed finding on the guard keeps its text only when the record says it is fixed.
+setup guard 108
+jq -c '.findings = ([
+    {state: "listed", late: true, comment: null, path: "review/git-guard.sh", text: "How to get past it."},
+    {state: "open", path: "docs/x.md", text: "The guard lets one through."},
+    {state: "dismissed", path: "review/tests/cases.tsv", text: "A line that gets past."},
+    {state: "a new one", path: "review/git-guard.sh", text: "A state the tally does not know."},
+    {state: "fixed", path: "review/git-guard.sh", text: "The guard let one through."},
+    {state: "listed", late: true, comment: null, path: "src/k.sh", text: "Listed and still listed."}]
+  | to_entries | map({id: "f\(.key + 1)", severity: "important", line: 7, rounds: 0, comment: 21} + .value))' "$cases/record-108.json" >"$d/record-108.json"
+run NoYume/x
+want_rc "findings on the guard" 0
+o=$d/out
+gone="a finding on the guard, see the review of $(jq -r '.[] | select(.number == 108) | .headRefOid' "$d/prs.json")"
+has "a listed one has no text" "$o" "| #108 | f1 | important | review/git-guard.sh:7 | listed | 0 | $gone |  |"
+has "an open one that names the guard has no text" "$o" "| #108 | f2 | important | docs/x.md:7 | didn't matter | 0 | $gone |  |"
+has "a dismissed one has no text" "$o" "| #108 | f3 | important | review/tests/cases.tsv:7 | dismissed by the author | 0 | $gone |  |"
+has "one in a state the tally does not know has no text" "$o" "| #108 | f4 | important | review/git-guard.sh:7 | unknown state | 0 | $gone |  |"
+has "a fixed one keeps its text" "$o" "| #108 | f5 | important | review/git-guard.sh:7 | fixed | 0 | The guard let one through. |  |"
+has "a listed one elsewhere keeps its text" "$o" "| #108 | f6 | important | src/k.sh:7 | listed | 0 | Listed and still listed. |  |"
 
 # --- A saved table from before the column gets a ?, and keeps every word of the owner's.
 setup old 108
