@@ -605,26 +605,27 @@ if (( review_read )) && [[ $visibility == public ]] && digest_read; then
     policy_paths+=(.github/workflows/digest.yml); policy_names+=('the digest')
   fi
   if review_trusted; then policy_paths+=(.github/workflows/review.yml); policy_names+=('the review'); fi
-  policy_files=$(printf '%s\n' "${policy_paths[@]}" | jq -R . | jq -cs .)
   case ${#policy_names[@]} in
     1) policy_for=${policy_names[0]} ;;
     2) policy_for="${policy_names[0]} and ${policy_names[1]}" ;;
     *) policy_for="${policy_names[0]}, ${policy_names[1]} and ${policy_names[2]}" ;;
   esac
-  policy=$(jq -n --arg n "$POLICY_NAME" --argjson files "$policy_files" '{name: $n, enforcement: "active",
-    conditions: {workflow_path: {include: $files, exclude: []}},
-    rules: [{type: "restrict_action_events", parameters: {allowed_events: ["pull_request_target"]}}]}')
   # What setup sets in a policy. Fields that GitHub adds don't count, and neither does a rule of another type, which the
   # owner put on top.
   sets='{enforcement, files: (.conditions.workflow_path.include // [] | sort), without: (.conditions.workflow_path.exclude // [] | sort),
     events: [.rules[]? | select(.type == "restrict_action_events") | .parameters.allowed_events // [] | sort]}'
-  if ! policies=$(gh api "repos/$repo/actions/policies" 2>/dev/null); then unread "the Actions policies"
+  if ! policy=$(jq -n --arg n "$POLICY_NAME" '{name: $n, enforcement: "active",
+      conditions: {workflow_path: {include: $ARGS.positional, exclude: []}},
+      rules: [{type: "restrict_action_events", parameters: {allowed_events: ["pull_request_target"]}}]}' --args "${policy_paths[@]}") ||
+    ! policies=$(gh api "repos/$repo/actions/policies" 2>/dev/null); then unread "the Actions policies"
   else
     # The list holds each policy's id and name. Its files and rules are only in its own record.
-    mine='' policy_id=$(jq -r --arg n "$POLICY_NAME" '[.policies[] | select(.name == $n)][0].id // empty' <<<"$policies")
-    if [[ -n $policy_id ]] && ! mine=$(gh api "repos/$repo/actions/policies/$policy_id" 2>/dev/null); then
+    mine='' mine_sets=''
+    if ! policy_id=$(jq -r --arg n "$POLICY_NAME" '[.policies[] | select(.name == $n)][0].id // empty' <<<"$policies") ||
+      ! want_sets=$(jq -c "$sets" <<<"$policy"); then unread "the Actions policy '$POLICY_NAME'"
+    elif [[ -n $policy_id ]] && ! { mine=$(gh api "repos/$repo/actions/policies/$policy_id" 2>/dev/null) && mine_sets=$(jq -c "$sets" <<<"$mine"); }; then
       unread "the Actions policy '$POLICY_NAME'"
-    elif [[ -z $policy_id || $(jq -c "$sets" <<<"$mine" 2>/dev/null) != "$(jq -c "$sets" <<<"$policy")" ]]; then
+    elif [[ -z $policy_id || $mine_sets != "$want_sets" ]]; then
       todo+=("Actions policy allowing pull_request_target for $policy_for")
       method=POST path="repos/$repo/actions/policies"
       [[ -z $policy_id ]] || method=PUT path="repos/$repo/actions/policies/$policy_id"
@@ -792,8 +793,10 @@ if (( def_gate == 0 && dev_gate == 0 )); then
   ci_dir=$tmpdir/ci; mkdir "$ci_dir"
   ci_files=$(gh api "repos/$repo/contents/.github/workflows?ref=$def" --jq '.[].name' 2>/dev/null) || ci_unread "the workflows" "Run agent-repo-setup again."
   while read -r f; do
+    # Without a name GitHub answers with the list of the folder's files, and Ruby would find no job in it.
+    name=$(jq -rn --arg f "$f" '$f | @uri') || { ci_unread "$f" "Run agent-repo-setup again."; continue; }
     to=$(mktemp -d "$ci_dir/XXXXXX")/$f   # in a folder of its own: on a Mac CI.yml and ci.yml are one file
-    gh api -H 'Accept: application/vnd.github.raw' "repos/$repo/contents/.github/workflows/$(jq -rn --arg f "$f" '$f | @uri')?ref=$def" >"$to" 2>/dev/null ||
+    gh api -H 'Accept: application/vnd.github.raw' "repos/$repo/contents/.github/workflows/$name?ref=$def" >"$to" 2>/dev/null ||
       { rm -f "$to"; ci_unread "$f" "Run agent-repo-setup again."; }
   done < <(grep -E '\.ya?ml$' <<<"$ci_files" | grep -Ev '^(review|risk-gate|digest)\.ya?ml$')
   # Prints lines of a kind, a branch and a text, with tabs between them.
@@ -885,10 +888,10 @@ if (( def_gate == 0 && dev_gate == 0 )); then
   checks_json() {
     local branch=$1; shift
     { while (( $# > 1 )); do printf '%s\t%s\n' "$1" "$2"; shift 2; done
-      sed "s/^/$ACTIONS_APP_ID"$'\t/' <<<"$(ci_jobs required "$branch" | sort)"; } | grep -v $'\t$' |
-      jq -R 'split("\t") | {context: .[1], integration_id: (.[0] | tonumber)}' | jq -s .
+      sed "s/^/$ACTIONS_APP_ID"$'\t/' <<<"$(ci_jobs required "$branch" | sort)"; } |
+      jq -Rn '[inputs | split("\t") | select(.[1] != "") | {context: .[1], integration_id: (.[0] | tonumber)}]'
   }
-  sources='.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | "\(.context)\t\(.integration_id)"'
+  sources='.rules[]? | select(.type == "required_status_checks") | .parameters.required_status_checks[]? | "\(.context)\t\(.integration_id)"'
   # others: the required checks that neither the review nor the gate reports.
   others='[.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] |
     select(.context | test("^(review|review verdict|risk-gate( verdict)?( \\(.*\\))?)$") | not)]'
@@ -896,26 +899,31 @@ if (( def_gate == 0 && dev_gate == 0 )); then
   # also shows a missing rule for them. Fields that GitHub adds don't count, and neither does a rule that the owner put on top.
   as_made='. as $have | .bypass_actors == [] and
     ([$want, $have] | map([.target, .enforcement, (.conditions.ref_name | .include, .exclude)]) | .[0] == .[1]) and
-    all($want.rules[] | select(.type != "required_status_checks" or any($have.rules[]; .type == "required_status_checks"));
+    all($want.rules[] | select(.type != "required_status_checks" or any($have.rules[]?; .type == "required_status_checks"));
       . as $rule | (.parameters // {} | del(.required_status_checks)) as $set |
-      any($have.rules[]; .type == $rule.type and (.parameters // {} | with_entries(select(.key as $key | $set | has($key)))) == $set))'
+      any($have.rules[]?; .type == $rule.type and (.parameters // {} | with_entries(select(.key as $key | $set | has($key)))) == $set))'
   review_verdict=''; ! review_trusted || review_verdict='review verdict'
-  dev_rules=$(jq -n --argjson checks "$(checks_json dev "$ACTIONS_APP_ID" review "$APP_ID" "$review_verdict" "$ACTIONS_APP_ID" "$gate_dev" "$APP_ID" "$verdict_dev")" '{
+  # When jq fails on one of these, no ruleset changes. A ruleset with an empty list of checks lets every PR merge.
+  bodies_made=1
+  dev_checks=$(checks_json dev "$ACTIONS_APP_ID" review "$APP_ID" "$review_verdict" "$ACTIONS_APP_ID" "$gate_dev" "$APP_ID" "$verdict_dev") &&
+  def_checks=$(checks_json "$def" "$ACTIONS_APP_ID" "$gate_def" "$APP_ID" "$verdict_def") &&
+  dev_rules=$(jq -n --argjson checks "$dev_checks" '{
     name: "agent-pr: dev", target: "branch", enforcement: "active", bypass_actors: [],
     conditions: {ref_name: {include: ["refs/heads/dev"], exclude: []}},
     rules: [{type: "deletion"}, {type: "non_fast_forward"}, {type: "required_linear_history"},
       {type: "pull_request", parameters: {allowed_merge_methods: ["rebase"], dismiss_stale_reviews_on_push: false,
         require_code_owner_review: false, require_last_push_approval: false,
         required_approving_review_count: 0, required_review_thread_resolution: true}},
-      {type: "required_status_checks", parameters: {strict_required_status_checks_policy: false, required_status_checks: $checks}}]}')
-  def_rules=$(jq -n --argjson checks "$(checks_json "$def" "$ACTIONS_APP_ID" "$gate_def" "$APP_ID" "$verdict_def")" '{
+      {type: "required_status_checks", parameters: {strict_required_status_checks_policy: false, required_status_checks: $checks}}]}') &&
+  def_rules=$(jq -n --argjson checks "$def_checks" '{
     name: "agent-pr: default branch", target: "branch", enforcement: "active", bypass_actors: [],
     conditions: {ref_name: {include: ["~DEFAULT_BRANCH"], exclude: []}},
     rules: [{type: "deletion"}, {type: "non_fast_forward"},
       {type: "pull_request", parameters: {allowed_merge_methods: ["merge"], dismiss_stale_reviews_on_push: false,
         require_code_owner_review: false, require_last_push_approval: false,
         required_approving_review_count: 0, required_review_thread_resolution: false}},
-      {type: "required_status_checks", parameters: {strict_required_status_checks_policy: false, required_status_checks: $checks}}]}')
+      {type: "required_status_checks", parameters: {strict_required_status_checks_policy: false, required_status_checks: $checks}}]}') ||
+    { bodies_made=0; unread "the required checks"; }
 
   rulesets_read=1
   if ! existing=$(gh api "repos/$repo/rulesets" --jq '.[] | "\(.id)\t\(.name)"' 2>&1); then
@@ -927,14 +935,14 @@ if (( def_gate == 0 && dev_gate == 0 )); then
     else waiting+=("Couldn't read ruleset '$name', so it is left as it is. Run agent-repo-setup again."); fi
   }
   app_refused=0   # 1 once a ruleset was refused over the app's id, so the install step is listed once
-  for body in "$dev_rules" "$def_rules"; do
-    [[ -n $gate_dev ]] && (( review_read && rulesets_read )) || break   # a workflow or the rulesets weren't read: change no ruleset
-    name=$(jq -r .name <<<"$body")
+  for name in 'agent-pr: dev' 'agent-pr: default branch'; do   # the names in the two bodies
+    [[ -n $gate_dev ]] && (( review_read && bodies_made && rulesets_read )) || break   # not all that they are made of was read: change no ruleset
+    body=$def_rules; [[ $name == 'agent-pr: dev' ]] && body=$dev_rules
     id=$(awk -F'\t' -v n="$name" '$2 == n {print $1}' <<<"$existing")
     if [[ -n $id ]] && (( ! ci_read )); then   # the CI checks that it requires stay
-      if ! kept=$(gh api "repos/$repo/rulesets/$id" --jq "$others" 2>/dev/null); then ruleset_unread; continue; fi
-      body=$(jq --argjson kept "$kept" '(.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks) |=
-        (. as $new | $new + [$kept[] | select(.context as $name | any($new[]; .context == $name) | not)])' <<<"$body")
+      if ! kept=$(gh api "repos/$repo/rulesets/$id" --jq "$others" 2>/dev/null) ||
+        ! body=$(jq --argjson kept "$kept" '(.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks) |=
+          (. as $new | $new + [$kept[] | select(.context as $name | any($new[]; .context == $name) | not)])' <<<"$body"); then ruleset_unread; continue; fi
     fi
     if [[ -z $id ]]; then
       todo+=("ruleset '$name'")
@@ -945,15 +953,15 @@ if (( def_gate == 0 && dev_gate == 0 )); then
     else
       want=$gate_def; [[ $name == 'agent-pr: dev' ]] && want=$gate_dev
       off=''   # how the ruleset on GitHub is off
-      if ! record=$(gh api "repos/$repo/rulesets/$id" 2>/dev/null); then ruleset_unread; continue; fi
-      have=$(jq -r "$sources" <<<"$record")
+      if ! record=$(gh api "repos/$repo/rulesets/$id" 2>/dev/null) || ! have=$(jq -r "$sources" <<<"$record") ||
+        ! sent=$(jq -r "$sources" <<<"$body") || ! same=$(jq --argjson want "$body" "$as_made" <<<"$record"); then ruleset_unread; continue; fi
       if [[ -z $have ]]; then off="requires no checks"
       elif ! grep -qxF "$want" <<<"$(cut -f1 <<<"$have")"; then
         off="requires another risk-gate check name than $def reports"
-      elif [[ $(sort <<<"$have") != "$(jq -r "$sources" <<<"$body" | sort)" ]]; then
+      elif [[ $(sort <<<"$have") != "$(sort <<<"$sent")" ]]; then
         off="requires other checks or check sources than agent-repo-setup sets"
       fi
-      if [[ $(jq --argjson want "$body" "$as_made" <<<"$record") != true ]]; then
+      if [[ $same != true ]]; then
         if [[ -n $off ]]; then off+=", and its other settings differ too"; else off="differs from what agent-repo-setup sets"; fi
       fi
       [[ -z $off ]] || { todo+=("ruleset '$name' $off"); ! fix || say "  ruleset '$name' $off"; }
