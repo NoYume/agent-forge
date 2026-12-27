@@ -603,7 +603,26 @@ The third is installing `code-review-penguin` on the repo. Without it the gate c
 
 The machine also needs Ruby 2.6 or newer, which setup reads the repo's CI workflows with. Without it, setup stops before it changes anything and says so. `--session` and `--update` don't need it.
 
-Modes: no flag sets up the repo you're in; `--create public|private` creates the GitHub repo for a new local project; `--check` reports what's missing and changes nothing. That includes gate files that differ from the templates, a `dev` with no `REVIEW.md`, an environment that admits another branch than the default one, a ruleset that requires another gate check name than the default branch reports or other check sources than setup sets, a newest PR into `dev` with no check from the app, which means the app may not be installed, a newest PR into `dev` with no `review verdict` from the app once the default branch has the trusted review, and a repo-level token that setup has yet to delete; `--session` is the SessionStart hook; `--update` opens a PR that brings the repo's gate files up to date; `--dry-run` prints the commands without running them and names a ruleset that requires another gate check name, and with `--update` it prints the PR it would open.
+Modes:
+
+| Flag | What it does |
+| --- | --- |
+| none | sets up the repo you're in |
+| `--create public\|private` | creates the GitHub repo for a new local project, then sets it up |
+| `--check` | compares the repo with what setup would make of it, lists what is missing or differs, and exits with status 1 if there is anything. It writes nothing to GitHub |
+| `--dry-run` | prints each command that would change something, without running it. With `--update` it prints the PR it would open |
+| `--update` | opens a PR that brings the repo's gate files up to date |
+| `--session` | runs as the SessionStart hook |
+
+`--check` and `--dry-run` both run `git fetch`. `--check` also lists:
+
+- anything it couldn't read, as `<what> not read`;
+- a ruleset with any setting that differs from what setup sets, including its required checks and the app each has to come from;
+- an environment that admits a branch other than the default one, and a repo-level token that setup has yet to delete;
+- gate files that differ from the templates, and a `dev` with no `REVIEW.md`;
+- a newest PR into `dev` with no check from the app, which means the app may not be installed, or with no `review verdict` once the default branch has the trusted review.
+
+**A plain run replaces both rulesets, so a rule that someone added to one of them by hand is removed, and a setting that someone changed goes back.** The run names each one after the write, and `--dry-run` names them before it. `--check` doesn't list an added rule. Put an extra rule in a separate ruleset, which setup leaves alone.
 
 `--update` opens a PR from `agent/chore/agent-gate-update` into `dev`. The PR replaces the three workflow files and `.github/agent-gate/` with the current templates and leaves `.github/risk-paths` alone. When `dev` has no `REVIEW.md`, the PR adds the starter, so a repo set up before the starter existed gets one. It never replaces a `REVIEW.md` the repo has. The review reads `REVIEW.md` from the default branch, so the starter is in use once `dev` is merged there. If a file it replaces matches no version of its template in agent-forge's history, the PR body lists that file under "Edited in this repo". Before it pushes, `--update` saves each file it removes and each file on that list to `agent-gate-removed/<UTC date>/` at the root of the main checkout, and the PR body names each copy. Git ignores that folder through `.git/info/exclude`, so the copies are never pushed. If the PR moves `review.yml` from `pull_request` to `pull_request_target`, the body has a section "Rollout: merge this last, then release". GitHub takes a `pull_request_target` workflow from the default branch, so once that PR is in `dev`, no PR into `dev` gets a review until `dev` is merged into the default branch. The update PR can't get the `review` check that the ruleset on `dev` requires either: its own `review.yml` no longer runs on `pull_request`, and the default branch still has the older file. The section gives the order: merge the other open PRs, pause auto-merge, take `review` off the "agent-pr: dev" ruleset (on its page, under "Require status checks to pass", behind "Show additional settings"), sign the update off and merge it, merge `dev` into the default branch, run `agent-repo-setup`, which puts `review` back, then resume auto-merge. While auto-merge is paused every PR waits for a sign-off, so nothing merges without a review while the check is off. The ruleset change, the sign-off, the merges and the resume are the user's. The updated gate takes effect once `dev` is merged into `main`. Until then the older gate on `main` decides, and `--check`, plain setup and the session-start note say so.
 
@@ -639,7 +658,7 @@ When to run it:
 - Gate files out of date: when the session-start note or `--check` says so, run `agent-repo-setup --update` and give the user the PR link before opening any other PR in that repo.
 - Older gate files on `main`: when `--check` says so, tell the user. Merging `dev` into `main` is theirs to do. The session-start note goes by the clone's last fetch, so run `git fetch origin` and `--check` first, and pass it on if the check still names the gate update on `main` or can't run.
 
-For repo-specific risky paths, add regex lines to `.github/risk-paths` through a PR, for example `^worker/` or `^firmware/`. The gate reads that file from the base branch. Rulesets and auto-merge are free on public repos, but private repos need GitHub Pro. Without Pro, GitHub answers a ruleset request with HTTP 403 and "Upgrade to GitHub Pro or make this repository public". The script reports that and finishes the other steps. Until the rulesets exist, only the local guard protects `main` and `dev` in that repo, so run the script again once Pro is active. agent-forge itself is in this state until the user's Pro benefit starts, which GitHub's notice puts at about 2026-12-18.
+For repo-specific risky paths, add regex lines to `.github/risk-paths` through a PR, for example `^worker/` or `^firmware/`. The gate reads that file from the base branch. Rulesets and auto-merge are free on public repos, but private repos need GitHub Pro. Without Pro, GitHub answers a ruleset request with HTTP 403 and "Upgrade to GitHub Pro or make this repository public". The script reports that and finishes the other steps. Until the rulesets exist, only the local guard protects `main` and `dev` in that repo, so run the script again once Pro is active.
 
 ### Repo overrides
 
