@@ -192,6 +192,12 @@ gwant "a plain PR" "$c" '.pr == 7 and .base == "dev" and .default_branch == "mai
 gwant "the gate's reasons come from its rules: the label" "$c" '.gate_reasons == ["needs-review"]' .gate_reasons
 gwant "a path nothing protects isn't flagged" "$c" '.flagged == []' .flagged
 
+cp -R "$gatedir" "$tmp/oddgate"; printf '#!/bin/sh\necho "{}"\n' > "$tmp/oddgate/gate"
+c=$(gcase); rgather=$tmp/oddgate/review-gather grun "$c"
+gwant "an answer of the gate with no reasons counts as unread" "$c" '.gate_reasons == ["gate-unread"]' .gate_reasons
+n=$((n + 1)); grep -qx "review-gather: the gate's rules could not be run on this PR: the answer has no list of reasons" "$c/err" ||
+  bad "gather: an answer of the gate with no reasons: stderr is $(cat "$c/err")"
+
 c=$(gcase); grun "$c" PR_HEAD_SHA=ffff999
 gwant "the head comes from the API" "$c" '.head == "abc123" and (.gate_reasons | index("gate-unread") | not)' '[.head, .gate_reasons]'
 
@@ -1037,6 +1043,13 @@ rrun "$c" PATH="$c/bin:$here/review-cases/bin:$PATH" REVIEW_TOKEN_CHECK=sk-test-
 rrc "a jq that can't read the model's list stops the result step" "$c" 2
 rok "a jq that can't read the model's list is named" test "$(tail -n 1 "$c/err")" = "review-read: can't tell whether the list holds the model token"
 rok "a jq that can't read the model's list leaves no result" test ! -e "$R/result.json"
+# A jq that prints the commit and fails after it.
+c=$(rcase); prep "$c"; R=$c/review; rrun "$c" -- review medium; rrun "$c" -- shape review; mkdir "$c/jqbin"
+printf '#!/usr/bin/env bash\n"%s" "$@" || exit\nfor a in "$@"; do [[ $a != *has_rules* ]] || exit 5; done\n' "$(command -v jq)" > "$c/jqbin/jq"
+chmod +x "$c/jqbin/jq"
+rrun "$c" PATH="$c/jqbin:$here/review-cases/bin:$PATH" -- result success success
+rok "a commit that can't be read for certain is said" grep -qx "review-read: can't read which REVIEW.md the review had, so its report isn't used" "$c/err"
+rok "a commit that can't be read for certain fails the report" jq -e '.status == "ok" and .report_ok == false' "$R/result.json"
 c=$(rcase); prep "$c"; R=$c/review; jq -c '.has_rules = false' "$R/rules.json" > "$c/rules.json" && cp "$c/rules.json" "$R/rules.json"; ran
 why "a commit with no REVIEW.md names no failed condition" ''
 
