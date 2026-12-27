@@ -2089,6 +2089,56 @@ the policy's id|1|[.policies[]|the Actions policy '$policy_name'
 what the new policy sets|1|{enforcement, files:|the Actions policy '$policy_name'
 what the policy on GitHub sets|2|{enforcement, files:|the Actions policy '$policy_name'
 CASES
+# What a write changes is only told, so the write stays and a line says that the names are missing.
+for run in --dry-run ''; do
+  what="a failed jq, what a write changes: ${run:-run}"; new_repo current; ci_wf; verdict_wf
+  su_failing 1 jq 'def does' $run; want_rc "$what" 0
+  if [[ -n $run ]]; then line="couldn't tell what this would change"; else line="couldn't tell what this changed"; fi
+  check "$what says so" grep -qxF "  ruleset 'agent-pr: dev': $line" "$c/out"
+  check "$what names the changes of the other ruleset" grep -qF "ruleset 'agent-pr: default branch' " "$c/out"
+done
+check "$what: both rulesets are written" test "$(written rulesets | wc -l | tr -d ' ')" -eq 2
+# A session start ends with 0 all the same, and one line says that something wasn't read. The gate's update is on dev and not on main.
+says_only() { test "$(wc -l <"$c/out" | tr -d ' ')" -eq 1 && grep -qF "$1" "$c/out"; }
+while IFS='|' read -r what text line; do
+  what="a failed git, $what"; new_repo old; dev_commit "the update PR" cp -R "$tpl/." .
+  su_failing 1 git "$text" --session; want_rc "$what: session" 0
+  check "$what: session says so in one line" says_only "Agent PR setup: $line"
+done <<'CASES'
+where the repo is|--path-format=absolute|couldn't read this repo
+the address of origin|remote get-url origin|couldn't read this repo
+the default branch|symbolic-ref|couldn't read this repo
+the gate on main|ls-tree origin/main|couldn't read this repo
+the branch dev|verify refs/remotes/origin/dev|couldn't read this repo
+the gate files on dev|ls-tree -r origin/dev|the gate files in this repo could not be compared with the templates
+the gate files on main|ls-tree -r origin/main|couldn't read this repo
+CASES
+what="a failed git, the gate files on main"
+su_failing 1 git 'ls-tree -r origin/main'; want_rc "$what: run" 1
+check "$what: run says so" grep -qF "Gate files not compared with the templates (can't read origin/main or " "$c/out"
+su_failing 1 git 'ls-tree -r origin/main' --check; check "$what: check says so" grep -qF "gate files not compared with the templates (can't read origin/main or " "$c/out"
+what="a failed git, the branch dev"
+su_failing 1 git 'verify refs/remotes/origin/dev'; want_rc "$what: run" 1
+check "$what: run still compares the files on dev" grep -qF 'merge dev into main' "$c/out"
+what="a failed git, the gate files on dev"   # dev's own REVIEW.md is read with them, and the starter never replaces it
+new_repo old; su_failing 1 git 'ls-tree -r origin/dev' --update; want_rc "$what: update" 1
+check "$what: update says so" grep -qF "can't compare the gate files" "$c/err"
+check_not "$what: no branch pushed" branch_exists
+# Outside a repo and in a repo with no origin there is nothing to say. In a repo that git refuses there is.
+mkdir "$c/empty"; w=$c/empty su --session; want_rc "no repo: session" 0
+check "no repo: session is silent" test ! -s "$c/out"
+w=$c/empty su --check; want_rc "no repo: check" 2
+check "no repo: check says so" grep -qxF 'Not inside a git repo.' "$c/out"
+git -C "$w" remote remove origin; su --session; want_rc "no origin: session" 0
+check "no origin: session is silent" test ! -s "$c/out"
+echo '[broken' >>"$w/.git/config"; su --session; want_rc "a broken config: session" 0
+check "a broken config: session says so in one line" says_only "Agent PR setup: couldn't read this repo"
+su --check; want_rc "a broken config: check" 2
+check "a broken config: check says so" grep -qF "Can't read this repo." "$c/out"
+# An origin that git couldn't look up is not a missing one, so --create makes no second repo.
+what="a failed git, the address of origin"; new_repo none
+su_failing 1 git 'remote get-url origin' --create private; want_rc "$what: create" 2
+check_not "$what: create makes no repo" logged 'repo create'
 
 echo "$((n - fail)) of $n setup checks pass"
 finished=1

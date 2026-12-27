@@ -8,8 +8,8 @@
 #                                       add the workflows, create the GitHub repo, push, set up
 #   agent-repo-setup --check            report what's missing; only runs git fetch (exit 1 if any)
 #   agent-repo-setup --session          SessionStart hook: one line of context when a repo you
-#                                       own is missing pieces or has old gate files (local
-#                                       check only), else silent
+#                                       own is missing pieces or has old gate files, or git
+#                                       can't read the repo (local check only), else silent
 #   agent-repo-setup --update           PR into dev that brings the workflow files and the gate
 #                                       scripts up to the current templates
 #   --dry-run                           print the commands that would change things; with
@@ -74,7 +74,14 @@ waiting=()   # what only the user can do
 failed() { waiting+=("$1 (see the error above)"); }   # <what>: a write that failed
 ask_user() { say "Waiting on the user:"; printf '  - %s\n' "${waiting[@]}"; exit 1; }
 
+# unreadable: git can't read this repo, so the run stops. A session start gets one line of context and never fails.
+unreadable() {
+  if [[ $mode == session ]]; then say "Agent PR setup: couldn't read this repo. Before opening a PR, run ~/agent-forge/review/agent-repo-setup --check and tell the user what it prints."; exit 0; fi
+  say "Can't read this repo. Run git status in it to see why, then run this again."; exit 2
+}
 common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || {
+  # Only git's words tell a folder without a repo from a repo that git can't read. LC_ALL=C keeps them in English.
+  [[ $(LC_ALL=C git rev-parse --git-common-dir 2>&1) == *'not a git repository'* ]] || unreadable
   [[ $mode == session ]] && exit 0
   say "Not inside a git repo."; exit 2
 }
@@ -92,7 +99,7 @@ if [[ -f $OVERRIDES ]]; then
   done < "$OVERRIDES"
 fi
 
-url=$(git remote get-url origin 2>/dev/null || true)
+url=$(git remote get-url origin 2>/dev/null) || (( $? == 2 )) || unreadable   # 2: the repo has no origin
 
 # --- Gate files against the templates -------------------------------------------------------
 # The files --update replaces: three workflows and everything under .github/agent-gate/.
@@ -122,8 +129,8 @@ gate_diff() {
   gate_changes=
   git rev-parse -q --verify "$ref^{commit}" >/dev/null || return 3
   theirs=$(template_lines) || return 3
-  git cat-file -e "$ref:.github/workflows/risk-gate.yml" 2>/dev/null || return 2
-  mine=$(git ls-tree -r "$ref" -- .github/workflows/review.yml .github/workflows/risk-gate.yml .github/workflows/digest.yml .github/agent-gate | awk -F'[ \t]' '{print $4, $1, $3}') || return 3
+  mine=$(git ls-tree -r "$ref" -- .github/workflows/review.yml .github/workflows/risk-gate.yml .github/workflows/digest.yml .github/agent-gate REVIEW.md | awk -F'[ \t]' '{print $4, $1, $3}') || return 3
+  grep -q '^\.github/workflows/risk-gate\.yml ' <<<"$mine" || return 2
   gate_changes=$({ sed 's/^/R /' <<<"$mine"; sed 's/^/T /' <<<"$theirs"; } | awk '
     $1 == "R" {r[$2] = $3 " " $4; next}
     {t[$2] = $3 " " $4}
@@ -131,7 +138,7 @@ gate_diff() {
       for (p in t) { if (!(p in r)) print "added " p; else if (r[p] != t[p]) print "changed " p }
       for (p in r) if (!(p in t) && p ~ /^\.github\/agent-gate\//) print "removed " p
     }' | sort)
-  if [[ -f $TEMPLATES/REVIEW.md ]] && ! git cat-file -e "$ref:REVIEW.md" 2>/dev/null; then
+  if [[ -f $TEMPLATES/REVIEW.md ]] && ! grep -q '^REVIEW\.md ' <<<"$mine"; then
     gate_changes+=${gate_changes:+$'\n'}'added REVIEW.md'
   fi
   [[ -z $gate_changes ]]
@@ -146,35 +153,49 @@ fetch_branches() {
 # no_dev: true when GitHub says that the repo has no branch dev. ls-remote ends with 2 for a branch that isn't there.
 no_dev() { git ls-remote --exit-code origin refs/heads/dev >/dev/null 2>&1; (( $? == 2 )); }
 # not_released <default branch>: true when dev's gate files match the templates and the default
-# branch's don't. GitHub runs pull_request_target workflows from the default branch whatever branch
-# the PR targets, so an update merged into dev decides nothing until dev is merged into the default
-# branch. Call it right after gate_diff returned 0 for origin/dev.
+# branch's don't, and 3 when the default branch's can't be read. GitHub runs pull_request_target
+# workflows from the default branch whatever branch the PR targets, so an update merged into dev
+# decides nothing until dev is merged into the default branch. Call it right after gate_diff returned
+# 0 for origin/dev.
 not_released() {
   [[ $gate_ref == origin/dev && $1 != dev ]] || return 1
   gate_diff "origin/$1"
-  (( $? == 1 ))
+  case $? in 1) return 0 ;; 3) return 3 ;; *) return 1 ;; esac
+}
+# on_origin <branch> [<file>]: 0 when this clone has origin/<branch>, and the file on it when one is
+# named. 1 when it doesn't, and 2 when git can't tell.
+on_origin() {
+  local found
+  git rev-parse -q --verify "refs/remotes/origin/$1" >/dev/null 2>&1 || return $(( $? == 1 ? 1 : 2 ))
+  (( $# > 1 )) || return 0
+  found=$(git ls-tree "origin/$1" -- "$2" 2>/dev/null) || return 2
+  [[ -n $found ]]
 }
 
 # --- SessionStart: local refs only, no network -----------------------------------------
 if [[ $mode == session ]]; then
   [[ $url =~ github\.com[:/]$OWNER/ ]] || exit 0
-  def=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null); def=${def#origin/}
+  def=$(git symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null) || (( $? == 1 )) || unreadable   # 1: not known here
+  def=${def#origin/}
   gaps=()
-  git cat-file -e "origin/${def:-main}:.github/workflows/risk-gate.yml" 2>/dev/null || gaps+=("the review and risk-gate workflows")
-  git rev-parse -q --verify refs/remotes/origin/dev >/dev/null || gaps+=("a dev branch")
+  on_origin "${def:-main}" .github/workflows/risk-gate.yml
+  case $? in 1) gaps+=("the review and risk-gate workflows") ;; 2) unreadable ;; esac
+  on_origin dev
+  case $? in 1) gaps+=("a dev branch") ;; 2) unreadable ;; esac
   if (( ${#gaps[@]} )); then  # setup has to finish first, so this is the only line
     say "Agent PR setup is incomplete in this repo (missing $(IFS=,; echo "${gaps[*]}" | sed 's/,/ and /')). Before opening a PR, run ~/agent-forge/review/agent-repo-setup and follow what it prints."
     exit 0
   fi
-  gate_ref=origin/dev; git rev-parse -q --verify refs/remotes/origin/dev >/dev/null || gate_ref=origin/${def:-main}
+  gate_ref=origin/dev
   gate_diff "$gate_ref"
   case $? in
     0) if not_released "${def:-main}"; then   # as far as this clone knows: the merge may be on GitHub and not fetched
          say "Agent PR setup: GitHub runs this repo's gate from ${def:-main}, and at this clone's last fetch ${def:-main} still has the older gate files. They decide until the user merges dev into ${def:-main}, which may have happened since. Run git fetch origin, then ~/agent-forge/review/agent-repo-setup --check, and tell the user if it still names the gate update on ${def:-main} or if the check can't run."
-       fi ;;
+       elif (( $? == 3 )); then unreadable; fi ;;
     1) say "Agent PR setup: gate files out of date in this repo. Before opening a PR, run $UPDATE_CMD" ;;
     3) # can't compare: say so when the branch has a gate, stay quiet when it has none
-       if git cat-file -e "$gate_ref:.github/workflows/risk-gate.yml" 2>/dev/null; then
+       on_origin dev .github/workflows/risk-gate.yml
+       if (( $? != 1 )); then
          say "Agent PR setup: the gate files in this repo could not be compared with the templates. Before opening a PR, run ~/agent-forge/review/agent-repo-setup --check and tell the user what it prints."
        fi ;;
   esac
@@ -481,7 +502,8 @@ needs_plan() { [[ $1 == *'Upgrade to GitHub '* ]]; }   # <GitHub's answer>
 # too. The required checks that go and come have a line of their own. A field at the top of the record that setup doesn't
 # send is GitHub's own (an id, a date, a link). One inside a rule or a condition goes back to GitHub's default, which is empty
 # for all but the field that `preset` names. No control character of a name or a value gets to the terminal. A dry run says
-# what would change. A run calls this once GitHub has taken the write.
+# what would change. A run calls this once GitHub has taken the write, so a jq that fails here only leaves the names out,
+# and a line says so.
 changes() {
   jq -r --arg what "$1" --argjson want "$3" --argjson dry "$dry" '
     def does($verb): if $dry == 1 then "would \($verb)" else "\($verb)s" end;
@@ -514,7 +536,8 @@ changes() {
     (select($set != []) | "  \($what) \(does("change")) \($set | join(", "))."),
     ([(select($go != []) | "\(does("stop")) requiring: \($go | join(", "))"), (select($come != []) | "\(does("start")) requiring: \($come | join(", "))")] |
       select(. != []) | "  \($what) \(join(". It ")).") |
-    gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"; "?")' <<<"$2"
+    gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"; "?")' <<<"$2" && return
+  if (( dry )); then say "  $1: couldn't tell what this would change"; else say "  $1: couldn't tell what this changed"; fi
 }
 
 # Forks: PRs go to your fork by default, and Actions are on. In another repo only the owner turns them back on.
@@ -1043,16 +1066,19 @@ if ! fetch_branches "${branches[@]}"; then
   if [[ $mode == check ]]; then todo+=("origin not fetched, so the gate files were compared with the last fetch")
   else waiting+=("Couldn't fetch origin (see the error above), so the gate files were compared with the last fetch. Run agent-repo-setup again."); fi
 fi
-gate_ref=origin/dev; git rev-parse -q --verify refs/remotes/origin/dev >/dev/null || gate_ref=origin/$def
+gate_ref=origin/dev; on_origin dev; (( $? != 1 )) || gate_ref=origin/$def
+not_compared() { # <ref>
+  if [[ $mode == check ]]; then todo+=("gate files not compared with the templates (can't read $1 or $TEMPLATES)")
+  else waiting+=("Gate files not compared with the templates (can't read $1 or $TEMPLATES)."); fi
+}
 gate_diff "$gate_ref"
 case $? in
   0) if not_released "$def"; then
        if [[ $mode == check ]]; then todo+=("the gate update on $def (merge dev into $def)")
        else waiting+=("GitHub runs the gate from $def, which still has the older gate files: merge dev into $def."); fi
-     fi ;;
+     elif (( $? == 3 )); then not_compared "origin/$def"; fi ;;
   1) if [[ $mode == check ]]; then todo+=("gate files out of date"); else waiting+=("Gate files out of date on $gate_ref: run $UPDATE_CMD"); fi ;;
-  3) if [[ $mode == check ]]; then todo+=("gate files not compared with the templates (can't read $gate_ref or $TEMPLATES)")
-     else waiting+=("Gate files not compared with the templates (can't read $gate_ref or $TEMPLATES)."); fi ;;
+  3) not_compared "$gate_ref" ;;
 esac
 
 # --- Report -----------------------------------------------------------------------------

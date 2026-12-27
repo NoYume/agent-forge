@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
-# Starts review/agent-repo-setup in nine cases that reach most of its calls, and checks each exit
+# Starts review/agent-repo-setup in ten cases that reach most of its calls, and checks each exit
 # status and what setup reports in the case. run-setup.sh tests setup in full and takes too long for
 # a check that runs a runner over and over. The stubs, the temp HOME and SETUP are as there.
 source "$(dirname "${BASH_SOURCE[0]}")/setup-cases/lib.sh"
 
 set_up='NoYume/stub is set up for the Agent PR workflow.'
 pr=https://github.com/NoYume/stub/pull/1
+
+# The gate's update is on dev and not on main. review/checks/failing-calls lets each different call fail only in the first two
+# starts that end with the same status, so the one start of --session that makes the most calls stands before all others.
+new_repo old; dev_commit "the update PR" cp -R "$tpl/." .
+su --session; want_rc "session: run" 0
+check "session: says that main has the older gate files" grep -qF 'main still has the older gate files' "$c/out"
 
 # A public repo that has all that setup makes.
 new_repo current; echo public >"$c/visibility.txt"; digest_on pull_request_target; put_policy "$both_files"
