@@ -1,6 +1,7 @@
 """What compare.py and the four sets of commands share: the shapes they hand each other, the files that the commands
 read, and how gh and curl read their arguments."""
-from typing import NamedTuple
+from shlex import join
+from typing import Callable, NamedTuple, Optional
 
 
 class Command(NamedTuple):
@@ -35,6 +36,11 @@ GH_API = {'X', 'method', 'f', 'raw-field', 'F', 'field', 'H', 'header', 'q', 'jq
 GH_SENDS = {'f', 'raw-field', 'F', 'field', 'input'}
 CURL_SENDS = {'d', 'data', 'data-raw', 'data-binary', 'data-urlencode', 'json', 'F', 'form'}
 CURL = CURL_SENDS | set('AbcCDeEhHKmoPQrtTuUwxXyYz') | {'request', 'upload-file', 'header', 'output', 'url', 'user'}
+
+
+def first_call(notes: list[Note], bad: Callable[[Note], bool]) -> Optional[str]:
+    """The first of the calls that is bad, in words that follow `it`, or None."""
+    return next(('called ' + join([note.tool, *note.args]) for note in notes if bad(note)), None)
 
 
 def flags_and_words(args: list[str], valued: set[str]) -> tuple[list[tuple[str, str]], list[str]]:

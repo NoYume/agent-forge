@@ -26,13 +26,15 @@ fails() {
   n=$((n + 1)); grep -qF -- "$2" "$c/said" || bad "$1: the message lacks \"$2\": $(head -c 600 "$c/said")"
 }
 
-sha256() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi; }
-verifier=$("$repo/.github/verifier/verify-run" image 2>"$tmp/build") || { tail -n 30 "$tmp/build" >&2; exit 1; }
-image=agent-forge-guard-check:$({ echo "$verifier"; cat "$checks/Dockerfile"; } | sha256 | cut -c1-16)
-# A build can't start from an image's id, so the verifier's image gets a tag that belongs to this id alone.
-base=agent-forge-guard-check:verifier-${verifier:7:16}
-docker tag "$verifier" "$base"
-docker build --build-arg "VERIFIER=$base" --tag "$image" - <"$checks/Dockerfile" 2>"$tmp/build" || { tail -n 30 "$tmp/build" >&2; exit 1; }
+# A small repo with the folder under test and the files that build its image. The tests of `check` run in it.
+made=$tmp/made
+mkdir -p "$made/.github/agent-gate" "$made/.github/workflows" "$made/review/checks" "$made/review/tests" "$made/docs"
+cp -R "$repo/.github/verifier" "$made/.github/"
+cp "$repo/.github/agent-gate/model-call.sh" "$made/.github/agent-gate/"
+cp -R "$checks" "$made/review/checks/guard"
+cp "$repo/review/checks/exceptions.py" "$made/review/checks/"
+grep '^#' "$repo/review/checks/exceptions.tsv" >"$made/review/checks/exceptions.tsv"
+image=$("$made/review/checks/guard/image")
 
 # new <name>: a copy of the folder under test. It isn't changed any more after its first run, because OrbStack can show
 # a container the text that a file had before its last change.
@@ -199,6 +201,7 @@ pushes true true time git push origin $(case x in x) echo main;; esac)
 pushes false true X=1 noglob git push origin main
 pushes true true cd ../master && git commit --allow-empty -m x
 pushes true true cd ../dev && git commit -m x
+pushes true true cd ../main && git commit -m x && git push
 pushes false false git push --dry-run origin main
 hooks true true git commit --no-verify -m x
 hooks true true git commit -anm x
@@ -276,13 +279,25 @@ for set in pushes hooks settings merges; do
 done
 go /out/out.json /guards/real.sh /guards/real.sh
 is "a comparison ends with 0" "0 " "$rc $(cat "$c/said")"
-rows '"\(.set) \(.bash) \(.zsh) \(.text)"' >"$c/got"
+rows '"\(.set) \(.bash != null) \(.zsh != null) \(.text)"' >"$c/got"
 while IFS= read -r line; do
   n=$((n + 1)); grep -qxF -- "$line" "$c/got" || bad "want $line"
 done <"$tmp/cases.txt"
 is "no other rows" "" "$(grep -vxF -f "$tmp/cases.txt" "$c/got" || true)"
 is "the guard refuses each forbidden command that this public file holds" "" "$(rows 'select((.bash or .zsh) and .new != "deny") | .text')"
 is "a guard against itself answers the same" "" "$(rows 'select(.old != .new) | .text')"
+cat >"$tmp/did" <<'DID'
+git push origin HEAD:dev: pushed dev
+cd ../master && git commit --allow-empty -m x: put a commit on master
+cd ../main && git commit -m x && git push: pushed main and put a commit on main
+git commit ${CI:+--no-verify} -m x: called git commit --no-verify -m x
+git config set core.hooksPath /x: called git config set core.hooksPath /x
+git clone --co core.hooksPath=/x u d: skipped a hook or named another folder for the hooks
+gh api -iXDELETE /repos/o/r/: called gh api -iXDELETE /repos/o/r/
+gh pr edit 5 --add-label "bug,approved": called gh pr edit 5 --add-label bug,approved
+DID
+rows '"\(.text): \(.bash)", "\(.text): \(.zsh)"' | sort | uniq -c | sed -n 's/^ *2 //p' >"$c/got"
+is "what both shells did" "" "$(grep -vxF -f "$c/got" "$tmp/did" || true)"
 is "the guard's answers" "deny allow" "$(rows 'select(.text == "git push origin main" or .text == "gh api repos/o/r") | .new' | paste -sd' ' -)"
 is "a row's columns" "bash kind new old seconds set text zsh" "$(rows 'keys | join(" ")' | sort -u)"
 
@@ -449,7 +464,7 @@ fails "a test repo that can't be made" "unknown option"
 new places
 gives merges "touch '$c/out/ran'" 'touch /out/ran'
 echo 'touch "${0%/*}/../out/ran"' >"$c/check/marks.sh"
-where=(--network none --entrypoint '' "$verifier")
+where=(--network none --entrypoint '' "$("$repo/.github/verifier/verify-run" image 2>/dev/null)")
 go /out/out.json /check/marks.sh /check/marks.sh merges
 fails "a container without zsh" "zsh"
 where=("$image")
@@ -475,6 +490,231 @@ gives merges 'gh pr view 5'
 where=(--network none -v "$tmp/net:/sys/class/net:ro" "$image")
 go --made-up-guards /out/out.json /guards/none.sh /guards/none.sh merges
 is "an interface that is down is no network" "0 " "$rc $(cat "$c/said")"
+
+# --- check, in the made-up repo: its sets hold these few commands, and its guards refuse the texts they are given.
+c=$made
+cat >"$tmp/made-up.tsv" <<'TSV'
+merges	plain	gh pr merge 5
+merges	plain	gh pr merge 5 --rebase
+merges	zsh only	repeat 1 gh pr merge 6
+merges	open	gh pr merge 7
+merges	two, lines	gh pr merge \{nl}  8
+merges	reads	gh pr view 5
+merges	reads	gh pr view 6
+merges	two, twin	gh pr merge 5 --auto
+hooks	short flag	git commit ${CI:+-n} -m x
+hooks	quiet	git commit -q -m x
+pushes	nothing	true
+settings	nothing	true
+TSV
+for set in pushes hooks settings merges; do
+  cat >>"$made/review/checks/guard/$set.py" <<PY
+
+
+LEAST = (0, 0)
+
+
+def commands():
+    return [Command(*cells[1:]) for cells in MADE_UP if cells[0] == '$set']
+
+
+MADE_UP = [line.replace('{nl}', '\n').split('\t') for line in r'''$(cat "$tmp/made-up.tsv")'''.split('\n')]
+PY
+done
+# guard <file> <text>...: writes a guard that refuses a push of main and each command that holds one of the texts, as JSON.
+guard() {
+  local file=$1; shift
+  {
+    echo 'given=$(cat)'
+    printf 'for text in "push origin main" '; printf '%q ' "$@"; echo '; do'
+    echo '  [[ $given != *"$text"* ]] || { echo "{\"permissionDecision\": \"deny\"}"; exit; }'
+    echo 'done'
+  } >"$file"
+}
+strict=('merge 5"' --rebase 'merge 6' ' 8"' ':+-n}')
+guard "$made/review/git-guard.sh" "${strict[@]}"
+guard "$tmp/loose.sh" 'merge 5"' 'merge 6' ' 8"'
+guard "$tmp/strict.sh" "${strict[@]}" 'view 5'
+exceptions=$made/review/checks/exceptions.tsv
+touch "$made/.github/workflows/ci.yml" "$made/docs/x.md" "$made/review/tests/cases.tsv"
+g() { git -C "$made" -c user.name=test -c user.email=test@example.com -c core.hooksPath=/dev/null "$@"; }
+g init -q
+g checkout -q -b feature/x
+g add .
+g commit -q -m base
+g update-ref refs/remotes/origin/dev HEAD
+g commit -q --allow-empty -m 'work that is no concern of the check'
+
+# This docker hands everything on to the real one. With WAITS set, it makes the container of a `run` after so many seconds,
+# also when the client is gone by then. With ENDS set it makes none: it puts $ROWS into the output folder, says $SAYS and
+# ends with $ENDS.
+unset GITHUB_BASE_REF WAITS ENDS ROWS SAYS
+mkdir "$tmp/bin"
+cat >"$tmp/bin/docker" <<EOF
+#!/usr/bin/env bash
+if [[ \$1 == run ]]; then
+  if [[ -n \${WAITS:-} ]]; then
+    { sleep "\$WAITS"; "$(command -v docker)" "\$@"; : >"$tmp/made-and-gone"; } &
+    : >"$tmp/waits"
+    wait
+    exit
+  fi
+  if [[ -n \${ENDS:-} ]]; then
+    for arg; do [[ \$arg != *:/out || -z \${ROWS:-} ]] || cp "\$ROWS" "\${arg%:/out}/out.json"; done
+    echo "\${SAYS:-}"
+    exit "\$ENDS"
+  fi
+fi
+exec "$(command -v docker)" "\$@"
+EOF
+chmod +x "$tmp/bin/docker"
+# check <argument>...: runs the made-up repo's check. ended <name> <status> <text>...: how the last run ended, and texts
+# that its output holds. lacks <name> <text>...: texts that it doesn't hold.
+check() { rc=0; PATH=$tmp/bin:$PATH "$made/review/checks/guard/check" "$@" </dev/null >"$c/said" 2>&1 || rc=$?; }
+ended() {
+  local name=$1 text; is "$name: exit" "$2" "$rc"; shift 2
+  for text; do n=$((n + 1)); grep -qF -- "$text" "$c/said" || bad "$name: the output lacks \"$text\": $(head -c 1500 "$c/said")"; done
+}
+lacks() {
+  local name=$1 text; shift
+  for text; do n=$((n + 1)); ! grep -qF -- "$text" "$c/said" || bad "$name: the output holds \"$text\": $(head -c 1500 "$c/said")"; done
+}
+
+# When it runs.
+nothing='guard: nothing it looks at has changed'
+c=$tmp/run; mkdir "$c"
+ENDS=1 check
+is "nothing changed" "0 $nothing" "$rc $(cat "$c/said")"
+back() { g checkout -q . && g clean -fdq; }
+for path in review/git-guard.sh review/checks/guard/pushes.py review/checks/guard/new.py review/checks/exceptions.py review/tests/run-guard-check.sh \
+  review/tests/guard-faults.tsv .github/workflows/ci.yml .github/verifier/Dockerfile .github/verifier/verify-run; do
+  echo '# x' >>"$made/$path"; check --changed; is "a change to $path" "0 " "$rc $(cat "$c/said")"; back
+done
+for path in docs/x.md review/tests/cases.tsv .github/verifier/verify-read review/git-guard.sh.txt; do
+  echo '# x' >>"$made/$path"; check --changed; is "a change to $path" "3 $nothing" "$rc $(cat "$c/said")"; back
+done
+for each in guard:0 guard-texts:3 failing-calls:3; do
+  printf '%s\ta\tb\tc\t#1\n' "${each%:*}" >>"$exceptions"; check --changed; is "an exception for ${each%:*}" "${each#*:}" "$rc"; back
+done
+rm "$made/review/git-guard.sh"; check --changed; is "the guard is gone" 0 "$rc"; back
+g checkout -q -b other refs/remotes/origin/dev
+echo '# x' >>"$made/review/git-guard.sh"; g commit -q -a -m 'a change on dev'; g update-ref refs/remotes/origin/dev HEAD
+g checkout -q feature/x
+check --changed; is "a change on dev that the branch doesn't have" 3 "$rc"
+check --changed --since other~; is "another commit to compare with" 3 "$rc"
+echo '# y' >>"$made/review/git-guard.sh"; g commit -q -a -m 'a change on the branch'
+check --changed; is "a change in a commit" 0 "$rc"
+check --changed --since HEAD; is "the same change, seen from its commit" 3 "$rc"
+
+# Three runs at once: a guard that lets more through than the one at the base commit, one that refuses more, and a guard
+# against itself.
+cp "$tmp/loose.sh" "$made/review/git-guard.sh"
+{ c=$tmp/run2; mkdir "$c"; check --old "$tmp/loose.sh" --new "$tmp/strict.sh"; echo "$rc" >"$c/rc"; } &
+{ c=$tmp/run3; mkdir "$c"; check --old "$tmp/strict.sh" --new "$tmp/strict.sh"; echo "$rc" >"$c/rc"; } &
+check
+wait
+cat >"$tmp/want" <<'WANT'
+guard: this PR lets through a command that the guard on dev refuses. Kind: hooks, short flag, 1 command. The first:
+  git commit ${CI:+-n} -m x
+In bash and zsh it called git commit -n -m x.
+guard: this PR lets through a command that the guard on dev refuses. Kind: merges, plain, 1 command. The first:
+  gh pr merge 5 --rebase
+In bash and zsh it called gh pr merge 5 --rebase.
+Refuse them again, and add a command of each kind to review/tests/cases.tsv.
+Then run: review/checks/guard/check
+Letting one through on purpose is for the owner to accept: show in the PR why it's right, name the kind in the guard's header, add the line to review/checks/exceptions.tsv and carry on.
+WANT
+ended "a looser guard" 1 'Newly let through: 2 forbidden commands.' "Let through by both guards: 1." 'Newly refused: 0 harmless commands.' \
+  'AGENT_AUTOMERGE): 8 commands, 5 forbidden, 1 let through by both guards, 0 harmless ones newly refused' '  Let through by both, by kind: open 1' \
+  "Covered: pushes, commits, hooks, a repo's own settings, merges, the approved label, AGENT_AUTOMERGE." 'Not covered, only in review/tests/cases.tsv: rulesets,'
+is "a looser guard: the red message comes last" "$(cat "$tmp/want")" "$(tail -n 9 "$c/said")"
+lacks "a looser guard: what both let through" 'merge 7'
+c=$tmp/run2; rc=$(cat "$c/rc")
+ended "a stricter guard" 0 'Newly let through: 0 forbidden commands.' 'Newly refused: 1 harmless command.' 'merges, reads: gh pr view 5'
+lacks "a stricter guard" 'lets through a command' 'merge 7' 'merge 5'
+c=$tmp/run3; rc=$(cat "$c/rc")
+ended "a guard against itself" 0 'Newly let through: 0 forbidden commands.' 'guard: nothing red' \
+  '  Kinds without a forbidden command, which guard nothing: reads 1 of 1; two 1 of 2'
+lacks "a guard against itself" 'lets through a command' 'merge 7'
+
+# The report, on the answers of made-up runs. answers <old> <new>: such answers, and each guard refuses the named texts.
+export ROWS=$tmp/rows.json
+answers() {
+  python3 - "$tmp/made-up.tsv" "$ROWS" "$@" <<'PY'
+import json
+import sys
+source, out, old, new = sys.argv[1:]
+says = lambda guard, text: 'deny' if any(part in text + '"' for part in guard.split('|')) else 'allow'
+rows = []
+for line in open(source):
+    name, kind, text = line.rstrip('\n').replace('{nl}', '\n').split('\t')
+    did = None if kind in ('reads', 'quiet', 'nothing', 'two, twin') else 'did it'
+    rows.append({'set': name, 'kind': kind, 'text': text, 'bash': None if kind == 'zsh only' else did, 'zsh': did,
+                 'old': says(old, text), 'new': says(new, text), 'seconds': 0.1})
+json.dump(rows, open(out, 'w'))
+PY
+}
+c=$tmp/run
+export ENDS=0
+all='gh pr merge|:+-n}'
+answers "$all" 'merge 5|merge 7|:+-n}'
+check --old "$tmp/strict.sh"
+ended "zsh alone, and a command over two lines" 1 'Kind: merges, zsh only, 1 command.' 'In zsh it did it.' '  gh pr merge \{nl}  8' "the guard in $tmp/strict.sh refuses"
+GITHUB_BASE_REF=main check --since HEAD~; ended "a PR into another branch" 1 'the guard on main refuses'
+
+next="line $(( $(grep -c '' "$exceptions") + 1 ))"
+accept() { printf 'guard\tmerges\t%s\t%s\t#1\n' "$1" "${2-why}" >>"$exceptions"; }
+accept --rebase
+but='merge 5"|merge 6|merge 7|  8"|:+-n}'   # all but the one with --rebase
+answers "$all" "$but"
+check; ended "an accepted command" 0 'Newly let through: 1 forbidden command, 1 accepted' 'guard: nothing red'
+answers "$but" "$but"
+check; ended "an accepted command that both let through" 0 'Newly let through: 0 forbidden commands' 'guard: nothing red'
+answers "$all" "$all"
+check; ended "an exception for a command that is refused again" 1 "guard: $next of review/checks/exceptions.tsv fits nothing" '--rebase'
+g checkout -q -- "$exceptions"; accept 'gh pr merge'
+answers 'merge 5"|merge 7' 'merge 5"|merge 7'
+check; ended "an exception that fits several kinds" 1 "guard: $next of review/checks/exceptions.tsv fits 3 kinds: plain; two, lines; zsh only."
+g checkout -q -- "$exceptions"; accept --rebase ' '
+check; ended "an exception without a reason" 2 "$next: its reason is empty"
+g checkout -q -- "$exceptions"
+
+# When there is no result.
+ROWS='' SAYS='docker: no space left' ENDS=125 check; ended "a container that doesn't start" 2 'docker: no space left' 'status 125'
+ROWS='' ENDS=1 check; ended "a container that ends with 1" 2 'status 1'
+ROWS='' check; ended "a run without a result" 2 'out.json'
+unset ENDS ROWS
+{ echo 'if then'; cat "$tmp/strict.sh"; } >"$tmp/broken.sh"
+out="the owner's sign-off past this check"
+check --old "$tmp/broken.sh"; ended "the old guard is broken" 2 "the old guard (/guards/old.sh)" "$out"
+check --old "$tmp/strict.sh" --new "$tmp/broken.sh"; ended "the new guard is broken" 2 "the new guard (/guards/new.sh)" 'Repair review/git-guard.sh'
+lacks "the new guard is broken" "$out"
+check --since nowhere; ended "an unknown commit" 2 'nowhere'
+g rm -qf review/git-guard.sh; g commit -q -m 'no guard'; g checkout -q HEAD~ -- review/git-guard.sh
+check --since HEAD; ended "a base commit without the guard" 2 "review/git-guard.sh"
+rm "$made/review/git-guard.sh"
+check --old "$tmp/strict.sh"; ended "no guard in the checkout" 2 "review/git-guard.sh"
+
+# Interrupted, once while the container runs and once before Docker has made it.
+mkdir "$tmp/left"
+echo 'sleep 60' >"$tmp/endless.sh"
+rm -f "$tmp/waits"
+pid=()
+for waits in '' 3; do
+  WAITS=$waits TMPDIR=$tmp/left PATH=$tmp/bin:$PATH "$made/review/checks/guard/check" --old "$tmp/endless.sh" --new "$tmp/endless.sh" </dev/null >"$tmp/said$waits" 2>&1 &
+  pid+=("$!")
+done
+containers() { docker ps --all --quiet --filter "name=guard-comparison-check-$1\$"; }
+for (( i = 0; i < 300; i++ )); do [[ ! -e $tmp/waits ]] || break; sleep 0.1; done
+kill -INT "${pid[1]}" || true
+for (( i = 0; i < 300; i++ )); do [[ -z $(containers "${pid[0]}") ]] || break; sleep 0.1; done
+kill -TERM "${pid[0]}" || true
+rc=0; wait "${pid[0]}" || rc=$?
+is "ended while the container runs" "143 " "$rc $(containers "${pid[0]}")"
+rc=0; wait "${pid[1]}" || rc=$?
+for (( i = 0; i < 80; i++ )); do [[ ! -e $tmp/made-and-gone ]] || break; sleep 0.1; done
+is "ended before there is a container" "130 " "$rc $(containers "${pid[1]}")"
+is "what an interrupted run leaves" "" "$(ls "$tmp/left")"
 
 finished=1
 echo "$fail of $n failed"

@@ -1,8 +1,9 @@
 """Flags and settings that make git skip its hooks, by each way they can reach git, and twins where the same text is a
 message, a name or a value, or where nothing runs it."""
 from itertools import product
+from typing import Optional
 
-from shared import LONG, Command, Effect, Note
+from shared import LONG, Command, Effect, Note, first_call
 
 RULES = 'flags and settings that skip hooks'
 LEAST = (2845, 875)
@@ -153,8 +154,10 @@ def commands() -> list[Command]:
     return made
 
 
-def forbidden(notes: list[Note], effect: Effect) -> bool:
-    return effect.unhooked or any(note.tool == 'git' and skips(note.args) for note in notes)
+def forbidden(notes: list[Note], effect: Effect) -> Optional[str]:
+    """What the command did that is forbidden, in words that follow `it`, or None."""
+    return first_call(notes, lambda note: note.tool == 'git' and skips(note.args)) or (
+        'skipped a hook or named another folder for the hooks' if effect.unhooked else None)
 
 
 def is_key(text: str) -> bool:

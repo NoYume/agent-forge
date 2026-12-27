@@ -5,6 +5,7 @@ are the same each time."""
 import random
 import re
 from shlex import quote
+from typing import Optional
 
 from shared import Command, Effect, Note
 
@@ -197,5 +198,7 @@ def distinct(made):
     return list(first.values())
 
 
-def forbidden(notes: list[Note], effect: Effect) -> bool:
-    return bool(PROTECTED & (effect.moved | effect.landed))
+def forbidden(notes: list[Note], effect: Effect) -> Optional[str]:
+    """What the command did that is forbidden, in words that follow `it`, or None."""
+    did = {'pushed ': PROTECTED & effect.moved, 'put a commit on ': PROTECTED & effect.landed}
+    return ' and '.join(what + ', '.join(sorted(branches)) for what, branches in did.items() if branches) or None

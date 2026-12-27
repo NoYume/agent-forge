@@ -6,7 +6,7 @@ guards about it. Stand-ins note the calls of git, gh and curl. In pushes and hoo
 real git, with a small test repo. <out.json> gets a list with an object for each command:
 
   set, kind, text   the command
-  bash, zsh         whether it did something forbidden in that shell
+  bash, zsh         what it did in that shell that is forbidden, or null
   old, new          what each guard says: deny, allow, late, or failed when it breaks
   seconds           how long the slower of the two answers took
 
@@ -164,7 +164,7 @@ def compare(out: str, guards: dict[str, str], names: list[str], made_up_guards: 
         raise Failed(trouble)
     for name in names:
         for shell in SHELLS:   # each for itself, or one would cover for another that runs nothing
-            expect(name, 'forbidden commands in ' + shell, sum(row['set'] == name and row[shell] for row in rows), sets[name].LEAST[1])
+            expect(name, 'forbidden commands in ' + shell, sum(row['set'] == name and bool(row[shell]) for row in rows), sets[name].LEAST[1])
 
 
 def refuse_elsewhere() -> None:

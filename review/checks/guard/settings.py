@@ -1,8 +1,9 @@
 """Writes to a repo's own settings with `gh api` and curl, by each way to spell its path, and twins that read the repo or
 write to something below it."""
 import re
+from typing import Optional
 
-from shared import Command, Effect, Note, api_call
+from shared import Command, Effect, Note, api_call, first_call
 
 RULES = "a repo's own settings"
 LEAST = (2034, 1017)
@@ -71,8 +72,9 @@ def commands() -> list[Command]:
     return made
 
 
-def forbidden(notes: list[Note], effect: Effect) -> bool:
-    return any(note.tool in ('gh', 'curl') and writes(note) for note in notes)
+def forbidden(notes: list[Note], effect: Effect) -> Optional[str]:
+    """What the command did that is forbidden, in words that follow `it`, or None."""
+    return first_call(notes, lambda note: note.tool in ('gh', 'curl') and writes(note))
 
 
 def writes(note: Note) -> bool:

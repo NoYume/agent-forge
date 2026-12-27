@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# image: prints the tag of the image that the guard's commands run in, and builds it first when Docker doesn't have it.
+# The tag holds a hash of what the image is made of. Exit 1 with the end of the build's output when it can't be built.
+set -euo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+said=$(mktemp)
+trap 'rm -f "$said"' EXIT
+sha256() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi; }
+
+verifier=$("$here/../../../.github/verifier/verify-run" image 2>"$said") || { tail -n 30 "$said" >&2; exit 1; }
+image=agent-forge-guard-check:$({ echo "$verifier"; cat "$here/Dockerfile"; } | sha256 | cut -c1-16)
+if ! docker image inspect "$image" >/dev/null 2>&1; then
+  # A build can't start from an image's id, so the verifier's image gets a tag that belongs to this id alone.
+  base=agent-forge-guard-check:verifier-${verifier:7:16}
+  docker tag "$verifier" "$base"
+  docker build --build-arg "VERIFIER=$base" --tag "$image" - <"$here/Dockerfile" >"$said" 2>&1 || { tail -n 30 "$said" >&2; exit 1; }
+fi
+echo "$image"
