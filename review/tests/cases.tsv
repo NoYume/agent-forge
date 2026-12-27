@@ -3082,3 +3082,10 @@ deny	feature	xargs -I{} sh -c 'gh api -X DELETE {}/logs' < urls.txt
 deny	feature	u=$(jq -r .url ~/git/r/run.json); gh api -X DELETE "$u/logs"
 allow	feature	gh api -X DELETE "$(cat base.txt)/git/refs/heads/x/logs"
 allow	feature	gh api repos/o/r/issues/5 --jq .title; rm -r build/logs/old   # delete the old ones
+# A folder called logs beside gh and the word delete, and a cache, a package or a star that is called logs.
+allow	feature	title=$(gh pr view 5 --json title -q .title); type=${title%%(*}; echo "$type"; rm -r build/logs # delete the old ones
+allow	feature	gh run view 5 --log > ./logs/x; name=${f##*(}; grep delete ./logs/x
+allow	feature	gh api -X DELETE "repos/o/r/actions/caches?key=npm&ref=refs/heads/agent/fix/logs"
+allow	feature	gh api -X DELETE orgs/o/packages/container/logs
+allow	feature	gh api -X DELETE user/starred/o/logs
+deny	feature	P="$u/logs"; F="-X DELETE"; gh api $F "$P"
