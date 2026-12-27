@@ -66,6 +66,7 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # APP_ID and CHECK_NAME.
 . "$here/../.github/verifier/reports.sh"
 CHECKS=$here/templates/agent-repo/.github/agent-gate/checks
+. "$here/templates/agent-repo/.github/agent-gate/holds.sh"
 
 repo='' limit=100 table=''
 while (( $# )); do
@@ -191,13 +192,14 @@ unshown() {
 # read_edits <pr>: the node ids of the app's comments that anybody else has edited, as a list in
 # $tmp/changed.json. The comments are those in $tmp/comments.json.
 read_edits() {
-  local n=$1 nodes some i
+  local n=$1 nodes count some i
   nodes=$(jq -c --argjson app "$APP_ID" '[.[] | select(.performed_via_github_app.id == $app) | .node_id]
     | if all(.[]; type == "string") then . else error("shape") end' "$tmp/comments.json" 2>/dev/null) ||
     die "the comments of PR #$n are not in the shape GitHub lists them"
   : >"$tmp/changed.jsonl"
   # GitHub takes 100 ids in one call, and answers in their order.
-  for (( i = 0; i < $(jq length <<<"$nodes"); i += 100 )); do
+  count=$(jq length <<<"$nodes") || die "can't count the app's comments on PR #$n"
+  for (( i = 0; i < count; i += 100 )); do
     some=$(jq -c --argjson i "$i" '.[$i:$i + 100]' <<<"$nodes")
     gh api graphql -f query="query { nodes(ids: $some) { ... on IssueComment { author { login } userContentEdits(first: 100) { totalCount nodes { editor { login } } } } } }" \
       >"$tmp/edits.json" 2>"$tmp/err" || die "can't read the edits of the comments on PR #$n: $(head -n 1 "$tmp/err")"
@@ -229,7 +231,7 @@ read_pr() {
   echo null >"$tmp/state.json"
   echo '[]' >"$tmp/changed.json"
   ours=no
-  if [[ -n $commented ]] || jq -e --arg n "$n" 'has($n)' "$tmp/saved.json" >/dev/null; then
+  if [[ -n $commented ]] || holds "whether PR #$n has a saved row" --arg n "$n" 'has($n)' "$tmp/saved.json"; then
     ours=yes
     head=$(jq -r --argjson n "$n" '.[] | select(.number == $n) | .headRefOid' "$tmp/prs.json")
     rc=0
@@ -265,7 +267,8 @@ read_pr() {
     "$tmp/read.jsonl" >"$tmp/pr.json"
 }
 
-for n in $(jq -r '.[].number' "$tmp/prs.json"); do
+numbers=$(jq -r '.[].number' "$tmp/prs.json") || die "can't read the PRs' numbers"
+for n in $numbers; do
   # In a shell of its own, so that die ends the reading of this PR only. It is no condition, because set -e
   # does nothing inside one.
   set +e

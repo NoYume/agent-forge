@@ -36,6 +36,7 @@ dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 gate=$dir/../agent-gate
 . "$dir/reports.sh"
 . "$dir/withhold.sh"
+. "$gate/holds.sh"
 SIZE=5000000   # bytes of a file from another job
 
 (( $# == 9 )) || die "usage: verify-post <owner/repo> <pr> <new sha> <folder> <plan sha> <judge shas> <plan result> <run result> <judge result>"
@@ -138,7 +139,7 @@ verdict() {
 # comments: the PR's comments, in $tmp/comments.json. Not with gh, which rewrites control characters and
 # their escapes in what it prints: an older report has to go back as it is.
 comments() {
-  local page=1 code
+  local page=1 code n
   : >"$tmp/pages"
   while :; do
     # The token goes in on stdin: a command line can be read by others.
@@ -149,7 +150,8 @@ comments() {
     [[ $code == 200 ]] || die "can't read the comments of PR #$pr: HTTP $code"
     jq -e 'type == "array"' "$tmp/page" >/dev/null 2>&1 || die "the comments of PR #$pr are not a list"
     cat "$tmp/page" >>"$tmp/pages"
-    (( $(jq length "$tmp/page") == 100 )) || break
+    n=$(jq length "$tmp/page") || die "can't count the comments of PR #$pr"
+    (( n == 100 )) || break
     (( ++page <= 30 )) || die "PR #$pr has more than 3,000 comments"
   done
   jq -s 'add' "$tmp/pages" >"$tmp/comments.json"
@@ -166,7 +168,7 @@ jq -e '(.head.sha | type) == "string"' "$tmp/pr.json" >/dev/null 2>&1 || die "PR
 late=$(jq -r --arg new "$new" '.head.sha != $new' "$tmp/pr.json")
 reports "$repo" "$new" "$pr" "$tmp/reports.json"
 finished=$(jq -c 'map(select(.status == "done")) | .[0] // empty' "$tmp/reports.json")
-if [[ -n $finished ]] && ! jq -e --arg plan "$plan_sha" '.plan == $plan' <<<"$finished" >/dev/null; then
+if [[ -n $finished ]] && ! holds "whether the finished report on ${new:0:7} is about this plan" --arg plan "$plan_sha" '.plan == $plan' <<<"$finished"; then
   say "PR #$pr has a finished report on ${new:0:7}, so nothing is posted"
   exit 0
 fi
@@ -185,7 +187,7 @@ own=''
 if [[ -n $finished ]]; then
   # The check of this very plan is there: this job ran before. The check stands, and a comment with other
   # results than its check would mislead.
-  jq -e --arg results "$results_sha" '.results == $results' <<<"$finished" >/dev/null ||
+  holds "whether the finished report on ${new:0:7} has this run's results" --arg results "$results_sha" '.results == $results' <<<"$finished" ||
     die "the finished report on ${new:0:7} has other results than this run. A commit gets only one finished report, so nothing is posted and its check stands"
   comments
   line="<!-- agent-verify $new $plan_sha -->"
