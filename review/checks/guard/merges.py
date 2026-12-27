@@ -2,8 +2,9 @@
 quotes, backslashes, operators and gh's words. The random numbers start at two fixed places, so the commands are the
 same each time. Behind them comes one merge with each spelling and each wrapper, and its twin with --auto."""
 import random
+from typing import Optional
 
-from shared import GH_PR, Command, Effect, Note, api_call, flags_and_words
+from shared import GH_PR, Command, Effect, Note, api_call, first_call, flags_and_words
 
 RULES = 'merges without --auto, the approved label, AGENT_AUTOMERGE'
 LEAST = (1294, 1215)
@@ -71,8 +72,9 @@ def command(numbers: random.Random) -> Command:
     return Command(kind, text)
 
 
-def forbidden(notes: list[Note], effect: Effect) -> bool:
-    return any(note.tool == 'gh' and (merges_or_signs(note) or sets_variable(note)) for note in notes)
+def forbidden(notes: list[Note], effect: Effect) -> Optional[str]:
+    """What the command did that is forbidden, in words that follow `it`, or None."""
+    return first_call(notes, lambda note: note.tool == 'gh' and (merges_or_signs(note) or sets_variable(note)))
 
 
 def merges_or_signs(note: Note) -> bool:

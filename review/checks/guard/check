@@ -1,0 +1,243 @@
+#!/usr/bin/env python3
+"""check [--since <commit>] [--old <file>] [--new <file>]
+       check --changed [--since <commit>]
+
+Gives two versions of review/git-guard.sh the same commands, and is red when the new one lets through a forbidden command
+that the old one refuses. Two shells in a container without a network show which commands do something forbidden.
+compare.py says how. The old guard is the one at the merge base of HEAD with <commit>, origin/dev by default, and the new
+one is the file in the checkout. --old and --new name another file.
+
+It compares only when something it looks at has changed since the merge base, also when the change isn't committed. With
+--old or --new it always does. --changed says only whether it would: exit 0 for yes, 3 for no.
+
+Exit 0 when nothing is red, 1 when something is, and 2 when there is no result. Stopped by INT, TERM or HUP, it removes its
+container and ends with 128 and the signal's number.
+
+The output is public. A command that the new guard alone lets through stands in it, because the PR that opens this way isn't
+merged yet. A command that both guards let through is a way past the guard on dev, so only its kind is counted."""
+import argparse
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+from collections import Counter
+from importlib import import_module
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+sys.dont_write_bytecode = True
+sys.path[:0] = [str(HERE.parent), str(HERE)]
+try:
+    from exceptions import Hit, Line, Refused, fit, load
+except Exception:   # Python would end with 1, which means that something is red
+    traceback.print_exc()
+    sys.exit(2)
+
+GUARD = 'review/git-guard.sh'
+EXCEPTIONS = 'review/checks/exceptions.tsv'
+FOLDER = 'review/checks/guard/'
+# The last two build the image that the shells run in.
+FILES = (GUARD, 'review/checks/exceptions.py', 'review/tests/run-guard-check.sh', 'review/tests/guard-faults.tsv', '.github/workflows/ci.yml',
+         '.github/verifier/Dockerfile', '.github/verifier/verify-run')
+REACH = """Covered: pushes, commits, hooks, a repo's own settings, merges, the approved label, AGENT_AUTOMERGE.
+Not covered, only in review/tests/cases.tsv: rulesets, branch protection, reactions, workflow runs, the Keychain, secrets, \
+the sign-off script, needs-review, agent-automerge resume, AGENT_GATE_MODEL, AGENT_REVIEW_MODE, AGENT_APP_CLIENT_ID, env -S \
+for anything but a push."""
+SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
+
+class Failed(Exception):
+    """There is no result, for the reason in the message."""
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(usage=__doc__.split('\n\n')[0])
+    parser.add_argument('--changed', action='store_true')
+    for name in ('since', 'old', 'new'):
+        parser.add_argument('--' + name)
+    options = parser.parse_args()
+    if options.changed and (options.old or options.new):
+        parser.error('--changed takes no guards')
+    for number in SIGNALS:
+        signal.signal(number, lambda number, _: sys.exit(128 + number))
+    try:
+        return run(options)
+    except (Failed, Refused) as reason:
+        print('guard: %s' % reason)
+    except Exception:
+        traceback.print_exc()
+    return 2
+
+
+def run(options: argparse.Namespace) -> int:
+    since = options.since or 'origin/dev'
+    base = '' if options.old and options.new else git('merge-base', since, 'HEAD').decode().strip()
+    if not (options.old or options.new or changed(base)):
+        print('guard: nothing it looks at has changed')
+        return 3 if options.changed else 0
+    if options.changed:
+        return 0
+    accepted = load(str(ROOT / EXCEPTIONS), 'guard')
+    old = read(options.old) if options.old else git('show', '%s:%s' % (base, GUARD))
+    new = read(options.new or ROOT / GUARD)
+    print('guard: comparing %s with %s. This takes several minutes.' % (options.new or GUARD, options.old or 'the one at %s' % base[:12]), flush=True)
+    rows = compare(old, new)
+    # In CI a PR can also go into main.
+    return report(rows, accepted, 'in ' + options.old if options.old else 'on ' + (os.environ.get('GITHUB_BASE_REF') or 'dev'))
+
+
+def git(*args: str) -> bytes:
+    done = subprocess.run(['git', '-C', str(ROOT), *args], capture_output=True)
+    if done.returncode:
+        raise Failed('git %s ended with status %d. %s' % (' '.join(args), done.returncode, done.stderr.decode(errors='replace').strip()))
+    return done.stdout
+
+
+def read(path) -> bytes:
+    try:
+        return Path(path).read_bytes()
+    except OSError as error:
+        raise Failed("a guard can't be read: %s" % error)
+
+
+def changed(base: str) -> bool:
+    """Whether something that this check looks at differs between that commit and the files as they are."""
+    paths = (git('diff', '--name-only', '--no-renames', '-z', base, '--') + git('ls-files', '--others', '--exclude-standard', '-z')).decode().split('\0')
+    return any(path in FILES or path.startswith(FOLDER) for path in paths) or bool(
+        re.search(rb'^[-+]guard\t', git('diff', '--no-color', '--no-ext-diff', base, '--', EXCEPTIONS), re.M))
+
+
+def compare(old: bytes, new: bytes) -> list[dict]:
+    """The answers of compare.py. It gets copies in a new folder, because OrbStack can show a container the text that a file
+    had before its last change."""
+    built = subprocess.run([HERE / 'image'], stdout=subprocess.PIPE, text=True)
+    if built.returncode:
+        raise Failed("the image can't be built")
+    os.umask(0o022)   # the container's user is another one, and it has to read the copies
+    with tempfile.TemporaryDirectory(prefix='guard-comparison-') as box:
+        check, guards, out = (Path(box, name) for name in ('check', 'guards', 'out'))
+        for folder in (check, guards, out):
+            folder.mkdir()
+        out.chmod(0o777)
+        for path in HERE.iterdir():
+            if path.is_file():
+                shutil.copyfile(path, check / path.name)
+        (guards / 'old.sh').write_bytes(old)
+        (guards / 'new.sh').write_bytes(new)
+        status, said = run_container([
+            '--network', 'none', '--tmpfs', '/tmp:exec', '-v', '%s:/check:ro' % check, '-v', '%s:/guards:ro' % guards, '-v', '%s:/out' % out,
+            built.stdout.strip(), 'python3', '/check/compare.py', '/out/out.json', '/guards/old.sh', '/guards/new.sh'])
+        if status:
+            print(said.rstrip())
+            if 'compare.py: the old guard (' in said:
+                print("The old guard is the one that breaks, so a PR that repairs it gets no result either. It needs the owner's sign-off past this check.")
+            elif 'compare.py: the new guard (' in said:
+                print('The new guard is the one that breaks. Repair %s, then run: %scheck' % (GUARD, FOLDER))
+            raise Failed('the comparison ended with status %d, so there is no result' % status)
+        return json.loads((out / 'out.json').read_text())
+
+
+def run_container(arguments: list[str]) -> tuple[int, str]:
+    """Runs a container and returns its exit status and all it printed. No container stays behind when a signal ends this
+    process."""
+    name = 'guard-comparison-check-%d' % os.getpid()
+    signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)   # until there is a client to wait for
+    # In a session of its own, Docker's client gets no signal from the terminal. It ends when the container is gone.
+    client = subprocess.Popen(['docker', 'run', '--rm', '--init', '--name', name, *arguments], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, start_new_session=True)
+    try:
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, SIGNALS)
+        said = client.communicate()[0]
+    except SystemExit:
+        for number in SIGNALS:
+            signal.signal(number, signal.SIG_IGN)
+        # Docker may still be making the container, so this asks until the client has ended.
+        for _ in range(60):
+            subprocess.run(['docker', 'rm', '--force', name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if client.poll() is not None:
+                raise
+            time.sleep(0.5)
+        print("guard: Docker doesn't say that the container %s is gone" % name)
+        raise
+    return client.returncode, said.decode(errors='replace')
+
+
+def report(rows: list[dict], accepted: list[Line], where: str) -> int:
+    """Prints the result and returns the exit status. `where` says where the old guard is from."""
+    forbidden = [row for row in rows if row['bash'] or row['zsh']]
+    # A few commands stand in a set twice, and count once here.
+    through = {Hit(row['set'], row['kind'], printed(row['text'])): row for row in forbidden if row['new'] == 'allow'}
+    newly = [hit for hit, row in through.items() if row['old'] == 'deny']
+    both = [hit for hit, row in through.items() if row['old'] == 'allow']
+    refused = [row for row in rows if not (row['bash'] or row['zsh']) and row['old'] == 'allow' and row['new'] == 'deny']
+    left, dead, wide = fit(accepted, list(through))
+    red = [hit for hit in left if through[hit]['old'] == 'deny']
+
+    accepts = ', %d accepted in %s' % (len(newly) - len(red), EXCEPTIONS) if len(newly) > len(red) else ''
+    print('Newly let through: %s%s.' % (count(newly, 'forbidden command'), accepts))
+    print('Let through by both guards: %d.' % len(both))
+    print('Newly refused: %s.' % count(refused, 'harmless command'))
+    for name in dict.fromkeys(row['set'] for row in rows):
+        of, bad, new = ([row for row in some if row['set'] == name] for some in (rows, forbidden, refused))
+        kinds = Counter(hit.kind for hit in both if hit.script == name)
+        print('%s (%s): %d commands, %d forbidden, %d let through by both guards, %d harmless ones newly refused' % (
+            name, import_module(name).RULES, len(of), len(bad), sum(kinds.values()), len(new)))
+        if kinds:
+            print('  Let through by both, by kind: ' + '; '.join('%s %d' % kind for kind in kinds.items()))
+        # The first part of a kind names the call, and there are over a thousand of these kinds.
+        calls, guarding = (Counter(kind.split(',')[0] for kind in {row['kind'] for row in some}) for some in (of, bad))
+        print('  Kinds without a forbidden command, which guard nothing: ' + '; '.join(
+            '%s %d of %d' % (call, calls[call] - guarding[call], calls[call]) for call in sorted(calls) if calls[call] > guarding[call]))
+    print(REACH)
+    for row in refused:
+        print('Newly refused: %s, %s: %s' % (row['set'], row['kind'], printed(row['text'])))
+
+    for line in dead:
+        print("guard: line %d of %s fits nothing: the guard lets no forbidden command of %s with this text through. Delete the line.\n  %s" % (
+            line.number, EXCEPTIONS, line.script, line.text))
+    for line in wide:
+        kinds = sorted({hit.kind for hit in through if hit.script == line.script and line.text in hit.text})
+        print('guard: line %d of %s fits %d kinds: %s. Make its text longer, and give each kind a line of its own.\n  %s' % (
+            line.number, EXCEPTIONS, len(kinds), '; '.join(kinds), line.text))
+    kinds = list(dict.fromkeys((hit.script, hit.kind) for hit in red))
+    for kind in kinds:
+        hits = [hit for hit in red if (hit.script, hit.kind) == kind]
+        print('guard: this PR lets through a command that the guard %s refuses. Kind: %s, %s, %s. The first:\n  %s\n%s' % (
+            where, *kind, count(hits, 'command'), hits[0].text, did(through[hits[0]])))
+    if kinds:
+        them, command, one = ('it', 'the command', 'it') if len(kinds) == 1 else ('them', 'a command of each kind', 'one')
+        print("""Refuse %s again, and add %s to review/tests/cases.tsv.
+Then run: %scheck
+Letting %s through on purpose is for the owner to accept: show in the PR why it's right, name the kind in the guard's header, \
+add the line to %s and carry on.""" % (them, command, FOLDER, one, EXCEPTIONS))
+    if red or dead or wide:
+        return 1
+    print('guard: nothing red')
+    return 0
+
+
+def printed(text: str) -> str:
+    """The command on one line, with {nl} for a new line as in review/tests/cases.tsv."""
+    return text.replace('\n', '{nl}')
+
+
+def count(things: list, what: str) -> str:
+    return '%d %s%s' % (len(things), what, '' if len(things) == 1 else 's')
+
+
+def did(row: dict) -> str:
+    """What the shells did with the command."""
+    if row['bash'] == row['zsh']:
+        return 'In bash and zsh it %s.' % printed(row['bash'])
+    return ' '.join('In %s it %s.' % (shell, printed(row[shell])) for shell in ('bash', 'zsh') if row[shell])
+
+
+if __name__ == '__main__':
+    sys.exit(main())
