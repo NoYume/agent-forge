@@ -20,10 +20,10 @@
 # writes a red verdict with the cause head-moved: the run for the new head decides.
 #
 # The order is fixed. The needs-review label goes first, so a PR that must wait for the owner is held
-# even if a later call fails. Then each new finding gets a thread, each answer a reply, and closed
-# findings have their threads resolved. Then the one summary comment is updated or made. The check
-# comes last, so nothing passes before the rest is in place: its text is the record, one line of
-# JSON, and its summary the summary comment's text.
+# even if a later call fails. Then a finding that blocks again has its thread reopened, each new finding
+# gets a thread, each answer a reply, and closed findings have their threads resolved. Then the one
+# summary comment is updated or made. The check comes last, so nothing passes before the rest is in
+# place: its text is the record, one line of JSON, and its summary the summary comment's text.
 # A finding is posted on its line. When GitHub refuses the line (HTTP 422) it is posted on the file,
 # and when GitHub refuses that too it has no thread: the record keeps it with no comment, and the
 # summary says so. Each new thread's comment id is put in the record before the check is written.
@@ -35,7 +35,8 @@
 # verdict is red with the cause record-too-large and the check has no text.
 # Once the arguments are read, any error also completes the check as a failure under the title "The
 # review could not finish". Its text is the record as far as it got, so a thread this run posted is
-# not posted again by the next.
+# not posted again by the next. Until the label is on and the threads are reopened it has no text, so
+# the next run does both.
 # Nothing this script prints holds a token.
 # Env: GH_TOKEN (the app's token); REVIEW_THREAD_TOKEN; GATE_APP_SLUG, the app's slug, which finds
 # the app's own summary comment; REVIEW_TOKEN_CHECK, the model token when the job has it.
@@ -200,12 +201,22 @@ if (( bytes + 40 * n_threads > limit )); then
   echo "fail record-too-large"
   exit 1
 fi
-# The threads to resolve and reopen are listed before the record counts. The record holds a reopened
-# finding as open, so with a record from a run that stopped here a rerun would not reopen its thread.
-for key in resolve reopen; do
-  jq -r --arg k "$key" '.post[$k][] | [.id, .thread] | @tsv' "$tmp/outcome.json" >"$tmp/$key.tsv" || die "can't read the threads to $key"
-done
-record_file=$tmp/record.json
+: >"$tmp/notes.txt"
+# Resolving and reopening, with the workflow's token. A refusal is named in the summary and changes
+# nothing else: the verdict reads the record, not the threads.
+threads() { # threads <resolve|reopen> <mutation>
+  local verb=$1 mutation=$2 fid thread
+  jq -r --arg k "$verb" '.post[$k][] | [.id, .thread] | @tsv' "$tmp/outcome.json" >"$tmp/threads" || die "can't read the threads to $verb"
+  while IFS=$'\t' read -r fid thread; do
+    [[ $fid =~ ^f[0-9]+$ ]] || die "a finding has an odd id"
+    if [[ $thread =~ ^[A-Za-z0-9_=-]+$ ]] && GH_TOKEN=$REVIEW_THREAD_TOKEN gh api graphql \
+         -f query="mutation(\$thread: ID!) { thread: $mutation(input: {threadId: \$thread}) { thread { isResolved } } }" \
+         -f thread="$thread" >"$tmp/out" 2>"$tmp/err"; then
+      continue
+    fi
+    printf 'The review could not %s the thread of %s. It stays as it is until someone with write access changes it.\n' "$verb" "$fid" >>"$tmp/notes.txt"
+  done <"$tmp/threads"
+}
 
 # The label first. needs-review holds the PR for the owner, so only jq's status 1 means there is none to add.
 rc=0
@@ -215,9 +226,12 @@ if (( rc == 0 )); then
   jq -c '{labels: .labels.add}' "$tmp/outcome.json" >"$tmp/add.json"
   api "$tmp/out" "add labels to PR #$pr" -X POST "repos/$repo/issues/$pr/labels" --input "$tmp/add.json"
 fi
+threads reopen unresolveReviewThread
+# The record counts from here. It says that the PR has the label and that a reopened finding is open, so a
+# rerun that reads it does neither again. A run that stops before this line leaves both to the rerun.
+record_file=$tmp/record.json
 
 # The new threads. Each one's comment id goes into the record as soon as GitHub gives it.
-: >"$tmp/notes.txt"
 post_comment() { # post_comment <body file>: 0 posted (the id is in $tmp/out), 1 refused with HTTP 422
   if gh api -X POST "repos/$repo/pulls/$pr/comments" --input "$1" >"$tmp/out" 2>"$tmp/err"; then return 0; fi
   grep -q 'HTTP 422' "$tmp/err" || die "can't post a finding on PR #$pr: $(head -n 1 "$tmp/err")"
@@ -261,22 +275,7 @@ while (( i < n )); do
   i=$((i + 1))
 done
 
-# Resolving and reopening, with the workflow's token. A refusal is named in the summary and changes
-# nothing else: the verdict reads the record, not the threads.
-threads() { # threads <resolve|reopen> <mutation>
-  local verb=$1 mutation=$2 fid thread
-  while IFS=$'\t' read -r fid thread; do
-    [[ $fid =~ ^f[0-9]+$ ]] || die "a finding has an odd id"
-    if [[ $thread =~ ^[A-Za-z0-9_=-]+$ ]] && GH_TOKEN=$REVIEW_THREAD_TOKEN gh api graphql \
-         -f query="mutation(\$thread: ID!) { thread: $mutation(input: {threadId: \$thread}) { thread { isResolved } } }" \
-         -f thread="$thread" >"$tmp/out" 2>"$tmp/err"; then
-      continue
-    fi
-    printf 'The review could not %s the thread of %s. It stays as it is until someone with write access changes it.\n' "$verb" "$fid" >>"$tmp/notes.txt"
-  done <"$tmp/$verb.tsv"
-}
 threads resolve resolveReviewThread
-threads reopen unresolveReviewThread
 
 # The summary comment: the app's newest one is updated, or a new one is made. An outcome with no
 # summary (a draft, a fork, a moved head, a refused text) leaves the comment as it is.

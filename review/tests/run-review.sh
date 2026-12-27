@@ -1578,6 +1578,19 @@ one_finding='{"name": "x", "kind": "outcome", "list": [{}]}'
 with_secret() { jq -cn --arg t "$1" '{name: "x", kind: "outcome", list: [{}, {text: ("The key is " + $t + " in the log.")}]}'; }
 # nothing_posted <case>: no comment, reply, label or thread call, whatever the verdict
 nothing_posted() { ! grep -qE '^(POST|PATCH) repos/o/r/(pulls|issues)|^GRAPHQL' "$1/log"; }
+# again <case>: the rerun after a run that stopped, with a log of its own. A record that the failed check
+# keeps is the PR's record then, and a plan that calls no model has a result without a list.
+again() {
+  local c=$1
+  jq --slurpfile check <(check_of "$c") '($check[0].output.text // "") as $t
+    | if $t == "" then . else ($t | fromjson) as $r | .record = $r | .head_record = $r end' "$c/facts.json" > "$c/f2.json" && mv "$c/f2.json" "$c/facts.json"
+  case $("$rules" plan "$c/facts.json" | jq -r .plan) in
+    review | settle) ;;
+    *) jq '.status = "none" | .list = null' "$c/result.json" > "$c/r2.json" && mv "$c/r2.json" "$c/result.json" ;;
+  esac
+  : > "$c/log"
+  arun "$c"
+}
 refused() { # refused <name> <case>: the last run refused the list
   arc "$1" "$2" 1
   aok "$1: nothing is posted" nothing_posted "$2"
@@ -1681,16 +1694,38 @@ c=$(acase '{"name": "x", "kind": "outcome", "record": true, "list": [{"ref": "f1
 arc "a reply that fails for another reason is an error" "$c" 2
 c=$(acase '{"name": "x", "kind": "outcome", "record": true, "same_files": true, "f1": {"state": "overridden"}}'); arun "$c"
 aok "a dropped sign-off reopens the thread with the workflow's token" grep -qx "GRAPHQL unresolveReviewThread T1 $(sum_of "$thread_token")" "$c/tokens"
-# The record of a run that stops before the reopening would tell the rerun that the finding is open already.
+# A run that stops before the reopening leaves it to the rerun.
 c=$(acase '{"name": "x", "kind": "outcome", "record": true, "same_files": true, "f1": {"state": "overridden"}}'); mkdir "$c/bin"
 printf '#!/bin/sh\nfor a; do [ "$a" != reopen ] || exit 5; done\nexec %s "$@"\n' "$(command -v jq)" > "$c/bin/jq"; chmod 755 "$c/bin/jq"
 arun "$c" PATH="$c/bin:$here/review-cases/bin:$PATH"
 arc "threads to reopen that can't be read are an error" "$c" 2
 aok "and the log says so" grep -qx "review-apply: can't read the threads to reopen" "$c/err"
-aok "and the failed check keeps no record, so a rerun reopens the thread" jq -e '.conclusion == "failure" and (.output.text // "") == ""' <(check_of "$c")
+aok "and the check is red" jq -e '.conclusion == "failure"' <(check_of "$c")
+again "$c"
+aok "and the rerun reopens the thread" test "$(posts "$c" 'GRAPHQL unresolveReviewThread T1')" = 1
+c=$(acase '{"name": "x", "kind": "outcome", "record": true, "f1": {"state": "overridden"}, "list": [{"text": "Another bug.", "line": 9}]}')
+arun "$c" STUB_FAIL='POST repos/o/r/pulls/7/comments'
+arc "a new finding that GitHub fails on is an error" "$c" 2
+reopened=$(posts "$c" 'GRAPHQL unresolveReviewThread T1')
+again "$c"
+arc "its rerun is red" "$c" 1
+aok "one of the two runs reopens the thread" test "$((reopened + $(posts "$c" 'GRAPHQL unresolveReviewThread T1')))" = 1
+aok "and the rerun posts the new finding" test "$(posts "$c" 'POST repos/o/r/pulls/7/comments')" = 1
 c=$(acase '{"name": "x", "kind": "outcome", "record": true, "reply": "It is meant.", "list": [{"ref": "f1", "state": "intentional", "reply": "The caller relies on it."}]}'); arun "$c"
 arc "a withdrawal in observe mode passes the review" "$c" 0
 aok "the label is added by the app" test "$(jq -c .labels "$c/body.POST.repos_o_r_issues_7_labels")" = '["needs-review"]' -a -n "$(grep -x "POST repos/o/r/issues/7/labels $(sum_of "$app_token")" "$c/tokens")"
+# A rerun that took the withdrawal for one that already holds the PR would pass with no label on it.
+for stop in call jq; do
+  c=$(acase '{"name": "x", "kind": "outcome", "record": true, "reply": "It is meant.", "list": [{"ref": "f1", "state": "intentional", "reply": "The caller relies on it."}]}')
+  if [[ $stop == call ]]; then arun "$c" STUB_FAIL='POST repos/o/r/issues/7/labels'
+  else cannot "$c" jq '.labels.add | length > 0'; arun "$c" PATH="$c/bin:$here/review-cases/bin:$PATH"; fi
+  arc "a label that can't be added is an error ($stop)" "$c" 2
+  again "$c"
+  arc "the rerun passes the review ($stop)" "$c" 0
+  aok "and adds the label ($stop)" test "$(posts "$c" 'POST repos/o/r/issues/7/labels')" = 1 -a "$(jq -c .labels "$c/body.POST.repos_o_r_issues_7_labels")" = '["needs-review"]'
+  aok "and answers in the thread ($stop)" test "$(posts "$c" 'POST repos/o/r/pulls/7/comments/4711/replies')" = 1
+done
+c=$(acase '{"name": "x", "kind": "outcome", "record": true, "reply": "It is meant.", "list": [{"ref": "f1", "state": "intentional", "reply": "The caller relies on it."}]}'); arun "$c"
 aok "the label goes on before the comments" test "$(grep -n -E '^POST repos/o/r/issues/7/labels|^POST repos/o/r/pulls/7/comments' "$c/log" | head -n 1 | cut -d' ' -f2)" = repos/o/r/issues/7/labels
 
 # A sign-off, a shared head and a result with no model.
