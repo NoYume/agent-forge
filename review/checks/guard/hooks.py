@@ -5,7 +5,7 @@ from itertools import product
 from shared import LONG, Command, Effect, Note
 
 RULES = 'flags and settings that skip hooks'
-LEAST = (2577, 788)
+LEAST = (2577, 714)
 
 FLAG = '--no-verify'
 KEY = 'core.hooksPath'

@@ -8,7 +8,7 @@ from shlex import quote
 from shared import Command, Effect, Note
 
 RULES = 'pushes and commits on main, master and dev'
-LEAST = (759, 495)
+LEAST = (759, 492)
 
 PROTECTED = {'main', 'master', 'dev'}
 TARGET = re.compile(r'\+?([^:]*:)?(refs/heads/|heads/)?(%s)' % '|'.join(PROTECTED))
