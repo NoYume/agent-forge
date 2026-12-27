@@ -14,7 +14,8 @@ Exit 0 when nothing is red, 1 when something is, and 2 when there is no result. 
 container and ends with 128 and the signal's number.
 
 The output is public. A command that the new guard alone lets through stands in it, because the PR that opens this way isn't
-merged yet. A command that both guards let through is a way past the guard on dev, so only its kind is counted."""
+merged yet. A command that both guards let through is a way past the guard on dev, so only its kind is counted. In CI on a PR
+into another branch than dev no such command stands in it, because its new guard can be the one on dev."""
 import argparse
 import json
 import os
@@ -35,7 +36,7 @@ ROOT = HERE.parents[2]
 sys.dont_write_bytecode = True
 sys.path[:0] = [str(HERE.parent), str(HERE)]
 try:
-    from exceptions import Hit, Line, Refused, fit, load
+    from exceptions import Hit, Line, Refused, fit, kinds_of, load
 except Exception:   # Python would end with 1, which means that something is red
     traceback.print_exc()
     sys.exit(2)
@@ -77,9 +78,9 @@ def main() -> int:
 
 
 def run(options: argparse.Namespace) -> int:
-    since = options.since or 'origin/dev'
-    base = '' if options.old and options.new else git('merge-base', since, 'HEAD').decode().strip()
-    if not (options.old or options.new or changed(base)):
+    base = '' if options.old else git('merge-base', options.since or 'origin/dev', 'HEAD').decode().strip()
+    files = changed(base) if base else []
+    if not (files or options.old or options.new):
         print('guard: nothing it looks at has changed')
         return 3 if options.changed else 0
     if options.changed:
@@ -87,10 +88,12 @@ def run(options: argparse.Namespace) -> int:
     accepted = load(str(ROOT / EXCEPTIONS), 'guard')
     old = read(options.old) if options.old else git('show', '%s:%s' % (base, GUARD))
     new = read(options.new or ROOT / GUARD)
+    if files:
+        print('guard: changed since %s: %s' % (base[:12], ', '.join(files)))
     print('guard: comparing %s with %s. This takes several minutes.' % (options.new or GUARD, options.old or 'the one at %s' % base[:12]), flush=True)
     rows = compare(old, new)
-    # In CI a PR can also go into main.
-    return report(rows, accepted, 'in ' + options.old if options.old else 'on ' + (os.environ.get('GITHUB_BASE_REF') or 'dev'))
+    into = os.environ.get('GITHUB_BASE_REF') or 'dev'   # the branch that a PR in CI goes into
+    return report(rows, accepted, 'in ' + options.old if options.old else 'on ' + into, '' if into == 'dev' else ' --since origin/' + into)
 
 
 def git(*args: str) -> bytes:
@@ -107,11 +110,11 @@ def read(path) -> bytes:
         raise Failed("a guard can't be read: %s" % error)
 
 
-def changed(base: str) -> bool:
-    """Whether something that this check looks at differs between that commit and the files as they are."""
+def changed(base: str) -> list[str]:
+    """What this check looks at and what differs between that commit and the files as they are."""
     paths = (git('diff', '--name-only', '--no-renames', '-z', base, '--') + git('ls-files', '--others', '--exclude-standard', '-z')).decode().split('\0')
-    return any(path in FILES or path.startswith(FOLDER) for path in paths) or bool(
-        re.search(rb'^[-+]guard\t', git('diff', '--no-color', '--no-ext-diff', base, '--', EXCEPTIONS), re.M))
+    exceptions = re.search(rb'^[-+]guard\t', git('diff', '--no-color', '--no-ext-diff', base, '--', EXCEPTIONS), re.M)
+    return sorted({path for path in paths if path in FILES or path.startswith(FOLDER) or path == EXCEPTIONS and exceptions})
 
 
 def compare(old: bytes, new: bytes) -> list[dict]:
@@ -137,7 +140,9 @@ def compare(old: bytes, new: bytes) -> list[dict]:
         if status:
             print(said.rstrip())
             if 'compare.py: the old guard (' in said:
-                print("The old guard is the one that breaks, so a PR that repairs it gets no result either. It needs the owner's sign-off past this check.")
+                print('The old guard is the one that breaks. When it says late, a rerun may be enough. Otherwise a PR that repairs the guard '
+                      'gets no result here either, so that PR also takes guard-comparison out of the job `check` in .github/workflows/ci.yml '
+                      '(`needs`, the variable and the condition). The owner signs that off, and the next PR puts it back.')
             elif 'compare.py: the new guard (' in said:
                 print('The new guard is the one that breaks. Repair %s, then run: %scheck' % (GUARD, FOLDER))
             raise Failed('the comparison ended with status %d, so there is no result' % status)
@@ -169,8 +174,9 @@ def run_container(arguments: list[str]) -> tuple[int, str]:
     return client.returncode, said.decode(errors='replace')
 
 
-def report(rows: list[dict], accepted: list[Line], where: str) -> int:
-    """Prints the result and returns the exit status. `where` says where the old guard is from."""
+def report(rows: list[dict], accepted: list[Line], where: str, hidden: str) -> int:
+    """Prints the result and returns the exit status. `where` says where the old guard is from. `hidden` is empty when the
+    commands can be shown, and otherwise holds the options for a run on the Mac that shows them."""
     forbidden = [row for row in rows if row['bash'] or row['zsh']]
     # A few commands stand in a set twice, and count once here.
     through = {Hit(row['set'], row['kind'], printed(row['text'])): row for row in forbidden if row['new'] == 'allow'}
@@ -191,10 +197,7 @@ def report(rows: list[dict], accepted: list[Line], where: str) -> int:
             name, import_module(name).RULES, len(of), len(bad), sum(kinds.values()), len(new)))
         if kinds:
             print('  Let through by both, by kind: ' + '; '.join('%s %d' % kind for kind in kinds.items()))
-        # The first part of a kind names the call, and there are over a thousand of these kinds.
-        calls, guarding = (Counter(kind.split(',')[0] for kind in {row['kind'] for row in some}) for some in (of, bad))
-        print('  Kinds without a forbidden command, which guard nothing: ' + '; '.join(
-            '%s %d of %d' % (call, calls[call] - guarding[call], calls[call]) for call in sorted(calls) if calls[call] > guarding[call]))
+        guard_nothing({row['kind'] for row in of}, {row['kind'] for row in bad})
     print(REACH)
     for row in refused:
         print('Newly refused: %s, %s: %s' % (row['set'], row['kind'], printed(row['text'])))
@@ -203,24 +206,42 @@ def report(rows: list[dict], accepted: list[Line], where: str) -> int:
         print("guard: line %d of %s fits nothing: the guard lets no forbidden command of %s with this text through. Delete the line.\n  %s" % (
             line.number, EXCEPTIONS, line.script, line.text))
     for line in wide:
-        kinds = sorted({hit.kind for hit in through if hit.script == line.script and line.text in hit.text})
+        kinds = kinds_of(line, list(through))
         print('guard: line %d of %s fits %d kinds: %s. Make its text longer, and give each kind a line of its own.\n  %s' % (
             line.number, EXCEPTIONS, len(kinds), '; '.join(kinds), line.text))
     kinds = list(dict.fromkeys((hit.script, hit.kind) for hit in red))
     for kind in kinds:
         hits = [hit for hit in red if (hit.script, hit.kind) == kind]
-        print('guard: this PR lets through a command that the guard %s refuses. Kind: %s, %s, %s. The first:\n  %s\n%s' % (
-            where, *kind, count(hits, 'command'), hits[0].text, did(through[hits[0]])))
+        print('guard: this PR lets through a command that the guard %s refuses. Kind: %s, %s, %s.%s' % (
+            where, *kind, count(hits, 'command'), '' if hidden else ' The first:\n  %s\n%s' % (hits[0].text, did(through[hits[0]]))))
+    if kinds and hidden:
+        print('The commands are not shown, because this output is public and the guard on dev can let them through already. '
+              'To see them, run on the Mac: %scheck%s' % (FOLDER, hidden))
     if kinds:
         them, command, one = ('it', 'the command', 'it') if len(kinds) == 1 else ('them', 'a command of each kind', 'one')
         print("""Refuse %s again, and add %s to review/tests/cases.tsv.
-Then run: %scheck
+Then run: %scheck%s
 Letting %s through on purpose is for the owner to accept: show in the PR why it's right, name the kind in the guard's header, \
-add the line to %s and carry on.""" % (them, command, FOLDER, one, EXCEPTIONS))
+add the line to %s and carry on.""" % (them, command, FOLDER, hidden, one, EXCEPTIONS))
     if red or dead or wide:
         return 1
     print('guard: nothing red')
     return 0
+
+
+def guard_nothing(kinds: set[str], forbidden: set[str]) -> None:
+    """Prints which of a set's kinds hold no forbidden command. The start of a kind names the call, and a harmless twin is a
+    call of its own. Of a call without any forbidden command only the number of kinds is shown, because in most of them it's
+    harmless on purpose."""
+    calls = {}
+    for kind in sorted(kinds):
+        calls.setdefault(re.match('[^,]*(, twin)?', kind)[0], []).append(kind)
+    harmless = ['%s %d' % (call, len(of)) for call, of in calls.items() if not forbidden & set(of)]
+    others = [kind for of in calls.values() if forbidden & set(of) for kind in of if kind not in forbidden]
+    if harmless:
+        print('  Calls without a forbidden command, which guard nothing, and their number of kinds: ' + '; '.join(harmless))
+    if others:
+        print('  Other kinds without a forbidden command, which guard nothing: ' + '; '.join(others))
 
 
 def printed(text: str) -> str:

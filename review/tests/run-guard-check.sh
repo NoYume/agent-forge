@@ -502,6 +502,8 @@ merges	two, lines	gh pr merge \{nl}  8
 merges	reads	gh pr view 5
 merges	reads	gh pr view 6
 merges	two, twin	gh pr merge 5 --auto
+merges	two, echo	echo gh pr merge 8
+merges	two, quoted	echo "gh pr merge 8"
 hooks	short flag	git commit ${CI:+-n} -m x
 hooks	quiet	git commit -q -m x
 pushes	nothing	true
@@ -624,8 +626,8 @@ Refuse them again, and add a command of each kind to review/tests/cases.tsv.
 Then run: review/checks/guard/check
 Letting one through on purpose is for the owner to accept: show in the PR why it's right, name the kind in the guard's header, add the line to review/checks/exceptions.tsv and carry on.
 WANT
-ended "a looser guard" 1 'Newly let through: 2 forbidden commands.' "Let through by both guards: 1." 'Newly refused: 0 harmless commands.' \
-  'AGENT_AUTOMERGE): 8 commands, 5 forbidden, 1 let through by both guards, 0 harmless ones newly refused' '  Let through by both, by kind: open 1' \
+ended "a looser guard" 1 "guard: changed since $(g rev-parse --short=12 HEAD~2): review/git-guard.sh" 'Newly let through: 2 forbidden commands.' "Let through by both guards: 1." 'Newly refused: 0 harmless commands.' \
+  'AGENT_AUTOMERGE): 10 commands, 5 forbidden, 1 let through by both guards, 0 harmless ones newly refused' '  Let through by both, by kind: open 1' \
   "Covered: pushes, commits, hooks, a repo's own settings, merges, the approved label, AGENT_AUTOMERGE." 'Not covered, only in review/tests/cases.tsv: rulesets,'
 is "a looser guard: the red message comes last" "$(cat "$tmp/want")" "$(tail -n 9 "$c/said")"
 lacks "a looser guard: what both let through" 'merge 7'
@@ -634,8 +636,9 @@ ended "a stricter guard" 0 'Newly let through: 0 forbidden commands.' 'Newly ref
 lacks "a stricter guard" 'lets through a command' 'merge 7' 'merge 5'
 c=$tmp/run3; rc=$(cat "$c/rc")
 ended "a guard against itself" 0 'Newly let through: 0 forbidden commands.' 'guard: nothing red' \
-  '  Kinds without a forbidden command, which guard nothing: reads 1 of 1; two 1 of 2'
-lacks "a guard against itself" 'lets through a command' 'merge 7'
+  '  Calls without a forbidden command, which guard nothing, and their number of kinds: reads 1; two, twin 1' \
+  '  Other kinds without a forbidden command, which guard nothing: two, echo; two, quoted'
+lacks "a guard against itself" 'lets through a command' 'merge 7' 'changed since'
 
 # The report, on the answers of made-up runs. answers <old> <new>: such answers, and each guard refuses the named texts.
 export ROWS=$tmp/rows.json
@@ -648,7 +651,7 @@ says = lambda guard, text: 'deny' if any(part in text + '"' for part in guard.sp
 rows = []
 for line in open(source):
     name, kind, text = line.rstrip('\n').replace('{nl}', '\n').split('\t')
-    did = None if kind in ('reads', 'quiet', 'nothing', 'two, twin') else 'did it'
+    did = None if kind in ('reads', 'quiet', 'nothing', 'two, twin', 'two, echo', 'two, quoted') else 'did it'
     rows.append({'set': name, 'kind': kind, 'text': text, 'bash': None if kind == 'zsh only' else did, 'zsh': did,
                  'old': says(old, text), 'new': says(new, text), 'seconds': 0.1})
 json.dump(rows, open(out, 'w'))
@@ -660,14 +663,23 @@ all='gh pr merge|:+-n}'
 answers "$all" 'merge 5|merge 7|:+-n}'
 check --old "$tmp/strict.sh"
 ended "zsh alone, and a command over two lines" 1 'Kind: merges, zsh only, 1 command.' 'In zsh it did it.' '  gh pr merge \{nl}  8' "the guard in $tmp/strict.sh refuses"
-GITHUB_BASE_REF=main check --since HEAD~; ended "a PR into another branch" 1 'the guard on main refuses'
+GITHUB_BASE_REF=main check --since HEAD~
+ended "a PR into main" 1 'the guard on main refuses. Kind: merges, zsh only, 1 command.' 'To see them, run on the Mac: review/checks/guard/check --since origin/main'
+lacks "a PR into main: the commands" 'gh pr merge' 'did it' 'The first'
+
+g update-ref -d refs/remotes/origin/dev
+answers "$all" "$all"
+check --old "$tmp/strict.sh"; ended "an old guard from a file, without origin/dev" 0 'guard: nothing red'
+check; ended "no origin/dev" 2 'origin/dev'
+g update-ref refs/remotes/origin/dev other
 
 next="line $(( $(grep -c '' "$exceptions") + 1 ))"
 accept() { printf 'guard\tmerges\t%s\t%s\t#1\n' "$1" "${2-why}" >>"$exceptions"; }
 accept --rebase
 but='merge 5"|merge 6|merge 7|  8"|:+-n}'   # all but the one with --rebase
 answers "$all" "$but"
-check; ended "an accepted command" 0 'Newly let through: 1 forbidden command, 1 accepted' 'guard: nothing red'
+echo '# x' >>"$made/review/checks/guard/pushes.py"
+check; ended "an accepted command" 0 ': review/checks/exceptions.tsv, review/checks/guard/pushes.py, review/git-guard.sh' 'Newly let through: 1 forbidden command, 1 accepted' 'guard: nothing red'
 answers "$but" "$but"
 check; ended "an accepted command that both let through" 0 'Newly let through: 0 forbidden commands' 'guard: nothing red'
 answers "$all" "$all"
@@ -685,8 +697,8 @@ ROWS='' ENDS=1 check; ended "a container that ends with 1" 2 'status 1'
 ROWS='' check; ended "a run without a result" 2 'out.json'
 unset ENDS ROWS
 { echo 'if then'; cat "$tmp/strict.sh"; } >"$tmp/broken.sh"
-out="the owner's sign-off past this check"
-check --old "$tmp/broken.sh"; ended "the old guard is broken" 2 "the old guard (/guards/old.sh)" "$out"
+out='takes guard-comparison out of the job `check` in .github/workflows/ci.yml'
+check --old "$tmp/broken.sh"; ended "the old guard is broken" 2 "the old guard (/guards/old.sh)" "$out" 'a rerun may be enough'
 check --old "$tmp/strict.sh" --new "$tmp/broken.sh"; ended "the new guard is broken" 2 "the new guard (/guards/new.sh)" 'Repair review/git-guard.sh'
 lacks "the new guard is broken" "$out"
 check --since nowhere; ended "an unknown commit" 2 'nowhere'
