@@ -1385,6 +1385,14 @@ esac
 EOF
 chmod +x "$rp/bin/gh"
 rp_run() { rc=0; env PATH="$rp/bin:$PATH" REPLAY_DIR="$rp" ANSWERS="$fx/bin/gh-answers" STUB_DIR="$rp" STUB_TOKEN="$tok" GATE_CLAUDE="$stub" "$@" "$replay" o/r --classify test-model >"$rp/out" 2>"$rp/err" || rc=$?; }
+# An input over the limit comes first, because the check in review/checks/failing-calls lets a call fail only
+# in the first starts that make it, and with a short input a length that fails changes nothing.
+jq '.[0].patch = ("x" * 200001)' "$fx/api/files.json" >"$rp/files.json"
+rp_run CLAUDE_CODE_OAUTH_TOKEN="$tok" STUB_CLAUDE=no
+want_rc "replay with an input over the limit" "$rp" 0
+check "replay with an input over the limit: the row says so" grep -qF '| error: diff too large to classify |' "$rp/out"
+check "replay with an input over the limit: the model is not called" test "$(claude_calls "$rp")" -eq 0
+cp "$fx/api/files.json" "$rp/files.json"
 rp_run CLAUDE_CODE_OAUTH_TOKEN="$tok" STUB_CLAUDE=no
 want_rc "replay with the classifier" "$rp" 0
 check "replay: the usage text says it does not see file modes" bash -c '"$1" --help | grep -q "does not see file modes"' _ "$replay"

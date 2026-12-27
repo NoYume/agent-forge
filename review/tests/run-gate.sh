@@ -1156,6 +1156,16 @@ for odd_reason in 'null' '""' '5'; do
   check "reason text: a reason of $odd_reason adds no text and changes nothing" bash -c '"$1" "$2" | jq -e ".tier == \"owner\" and .reasons == [{code: \"sensitive\", detail: \"the classifier flagged the PR\"}]"' _ "$gate" "$tmp/dec-facts.json"
 done
 
+# A PR into main has its state under the check name for main. This is the first start of gather that reads a
+# state, because the check in review/checks/failing-calls lets a call fail only in the first starts that
+# make it, and on a PR into dev the default branch changes nothing.
+c=$(new_case)
+jq '.base.ref = "main"' "$c/pr.json" >"$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"
+vname='risk-gate verdict (main)' seed_state "$c" abc123 "$(a_state '{"files": {}, "reasons": ["path"]}' '.base = "main"')"
+run_gather "$c" o/r 7
+want_rc "gather, a signed-off PR into main" "$c" 0
+check "gather, a signed-off PR into main: the sign-off is found" jq -e '.signoff == {files: {}, reasons: ["path"]}' "$c/out"
+
 # A comment is never state. The marker an older gate left in its comment, record and all, is not read,
 # whoever posted it: the workflow's bot, the app or a person.
 for who in 'github-actions[bot]' "${bot}[bot]" mallory; do

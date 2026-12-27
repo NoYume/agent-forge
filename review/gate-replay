@@ -66,9 +66,10 @@ cell() { tr '\r\n|' '  /' | sed -e 's/  */ /g' -e 's/^ //' -e 's/ $//'; }
 
 # The model's answer as {"answer", "lasting", "reason"} on stdout. Anything wrong is answer "error".
 classify() {
-  local paths=$1 input
+  local paths=$1 input length
   input=$(jq -r -f "$GATE/classify-input.jq" --argjson paths "$paths" "$tmp/files.json") || { error_answer "can't build the classifier input"; return; }
-  if (( $(printf '%s' "$input" | jq -R -s 'length') > max_input )); then
+  length=$(printf '%s' "$input" | jq -R -s 'length') || { error_answer "can't measure the classifier input"; return; }
+  if (( length > max_input )); then
     error_answer "diff too large to classify"; return
   fi
   printf '%s\n' "$input" >"$tmp/input.md"
@@ -80,7 +81,8 @@ rows=$tmp/rows.md
 : >"$rows"
 total=0 held=0 auto=0 flagged=0 blocked=0 noproof=0
 
-for n in $(jq -r '.[].number' "$tmp/prs-sorted.json"); do
+numbers=$(jq -r '.[].number' "$tmp/prs-sorted.json") || die "can't read the PRs' numbers"
+for n in $numbers; do
   [[ -z $model ]] || printf 'PR #%s\n' "$n" >&2
   jq --argjson n "$n" '.[] | select(.number == $n)' "$tmp/prs-sorted.json" >"$tmp/pr.json"
   # gh adds a hint to stderr for agents; show its stderr only when the call fails.

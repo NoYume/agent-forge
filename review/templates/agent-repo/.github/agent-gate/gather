@@ -88,7 +88,8 @@ if [[ $mode == classify ]]; then
   jq -r -f "$dir/classify-input.jq" --argjson paths "$paths" "$files_file" >"$tmp/input.md" \
     || die "can't build the classifier input"
   input=$(cat "$tmp/input.md")
-  if (( $(printf '%s' "$input" | jq -R -s 'length') > max_input )); then
+  length=$(printf '%s' "$input" | jq -R -s 'length') || die "can't measure the classifier input"
+  if (( length > max_input )); then
     echo "gather: the classifier input is over $max_input characters" >&2
     exit 3
   fi
@@ -207,7 +208,8 @@ fi
 # The sign-off record: in the gate's last state, the text of the app's verdict check on the head or on an
 # earlier head. Only the app can write that check, so nothing a person or another workflow posts is read.
 # A state that can't be read ends the run. Reading it as "never signed" could turn a label into a fresh sign-off.
-verdict=$(jq -rn -L "$dir" --arg b "$base" --arg d "$(jq -r '.base.repo.default_branch' "$tmp/pr.json")" \
+default=$(jq -r '.base.repo.default_branch' "$tmp/pr.json") || die "can't read the repo's default branch"
+verdict=$(jq -rn -L "$dir" --arg b "$base" --arg d "$default" \
   'include "common"; verdict_name($b; $d)') || die "can't name the verdict check"
 rc=0
 "$dir/checks" last "$repo" "$pr" "$verdict" "$GATE_APP_SLUG" "$head_sha" "${GATE_EVENT_BEFORE:-}" >"$tmp/last.json" 2>"$tmp/err" || rc=$?
