@@ -1746,6 +1746,9 @@ dev_commit "trusted review on dev already" bash -c 'printf "%s\n" "on:" "  pull_
 TPL=$tmp/trusted su --update; want_rc "the review is on pull_request_target already: update" 0
 check "a later change to the trusted review: a PR was opened" test -s "$c/body.create"
 check_not "a later change to the trusted review has no rollout section" body_has "$review_rollout" "$c/body.create"
+new_repo current; dev_commit "no review on dev" rm .github/workflows/review.yml
+TPL=$tmp/trusted su --update; want_rc "dev has no review.yml: update" 0
+check "dev has no review.yml: the review's rollout is there" body_has "$review_rollout" "$c/body.create"
 
 # --- The starter REVIEW.md: the setup PR adds it to a repo that has none, and never replaces one.
 starter='# Review rules
@@ -2008,12 +2011,12 @@ su; want_rc "the default branch is dev: run" 0
 check "the default branch is dev: the run lists the job once" test "$(grep -c "every PR into dev: web" "$c/out")" = 1
 new_repo current; on_dev; job '{}' | ci_file ci.yml
 su; want_rc "the default branch is dev: run" 0
-check "the default branch is dev: the run names the required jobs once" test "$(grep -c 'Required CI checks on PRs into dev' "$c/out")" = 1
+check "the default branch is dev: the run names the required jobs once" test "$(grep -c 'CI checks that setup requires on PRs into dev' "$c/out")" = 1
 # Names with a comma, and files whose names mean something else in a URL.
 new_repo current; ci_file 'c#.yml' <<<'{on: pull_request, jobs: {a: {name: "Lint, format"}}}'; ci_file '50%25.yml' <<<'{on: pull_request, jobs: {b: {name: Unit}}}'
 su; want_rc "a comma, a # and a %: run" 0
 check "a comma, a # and a %: both jobs are required" test "$(contexts 'agent-pr: dev')" = "$base,Lint, format,Unit"
-check "a comma, a # and a %: the run lists two names" grep -qx "Required CI checks on PRs into dev: Lint, format; Unit" "$c/out"
+check "a comma, a # and a %: the run lists two names" grep -qx "CI checks that setup requires on PRs into dev: Lint, format; Unit" "$c/out"
 # Two names that differ only in case, which are one file on a Mac.
 new_repo current; job '{}' | ci_file ci.yml; mkdir "$c/workflows_2"; echo '{on: pull_request, jobs: {lint: {}}}' >"$c/workflows_2/CI.yml"
 su; want_rc "names that differ in case: run" 0
@@ -2023,10 +2026,10 @@ new_repo current; ci_file ci.yml <<<'{on: pull_request, jobs: {build: {name: Bau
 LC_ALL=C LANG='' su; want_rc "no UTF-8 locale: run" 0
 check "no UTF-8 locale: the job is required" test "$(contexts 'agent-pr: dev')" = "$base,Bau für 🚀"
 
-# --- A call to jq or git that fails is no answer, so what it was about is not written. The stand-ins fail one call: the
+# --- A tool that fails has given no answer, so what it was about is not written. The stand-ins fail one call: the
 # FAIL_NTH-th one of FAIL_TOOL whose arguments hold FAIL_TEXT. They pass every other call on.
 mkdir "$tmp/failing"
-for tool in jq git; do
+for tool in jq git awk sort; do
   printf '#!/usr/bin/env bash\ntool=%s real=%q\n' "$tool" "$(command -v "$tool")" >"$tmp/failing/$tool"
   cat >>"$tmp/failing/$tool" <<'EOF'
 if [[ $tool == "$FAIL_TOOL" && $* == *"$FAIL_TEXT"* ]]; then
@@ -2044,23 +2047,27 @@ su_failing() { # <nth> <tool> <text> <argument of the script>...
   check "$what: the call that fails was made" test "$(wc -l <"$c/matched")" -ge "$nth"
 }
 written() { grep -E '^api -X (PUT|POST) ' "$c/log" | cut -d' ' -f4 | grep -F "repos/NoYume/stub/$1" || true; }   # written <path>: the writes to it
-# <what fails>|<nth>|<the call>|<what isn't read>|<the ruleset that is written all the same>. CI has a new job, so a run writes both.
-while IFS='|' read -r what nth text unread still; do
-  what="a failed jq, $what"; new_repo current; ci_wf; verdict_wf
-  su_failing "$nth" jq "$text"; want_rc "$what: run" 1
+# <tool>|<what fails>|<nth>|<the call>|<what isn't read>|<the ruleset that is written all the same>. CI has a new job, so a run
+# writes both. The sort of the CI jobs has no arguments, and it is the first one of a run.
+while IFS='|' read -r tool what nth text unread still; do
+  what="a failed $tool, $what"; new_repo current; ci_wf; verdict_wf
+  su_failing "$nth" "$tool" "$text"; want_rc "$what: run" 1
   check "$what: run says so" grep -qF "Couldn't read $unread, so " "$c/out"
   check "$what: run writes ${still:-no ruleset}" test "$(written rulesets)" = "${still:+repos/NoYume/stub/$still}"
-  su_failing "$nth" jq "$text" --check; want_rc "$what: check" 1
+  su_failing "$nth" "$tool" "$text" --check; want_rc "$what: check" 1
   check "$what: check says so" grep -qF "$unread not read" "$c/out"
 done <<'CASES'
-the checks of dev|1|[inputs|the required checks|
-the checks of main|2|[inputs|the required checks|
-the body for dev|1|name: "agent-pr: dev"|the required checks|
-the body for main|1|name: "agent-pr: default branch"|the required checks|
-the checks that dev has|1|\t\(.integration_id)|ruleset 'agent-pr: dev'|rulesets/2
-the checks that dev gets|2|\t\(.integration_id)|ruleset 'agent-pr: dev'|rulesets/2
-the settings that dev has|1|. as $have|ruleset 'agent-pr: dev'|rulesets/2
-the settings that main has|2|. as $have|ruleset 'agent-pr: default branch'|rulesets/1
+jq|the checks of dev|1|[inputs|the required checks|
+jq|the checks of main|2|[inputs|the required checks|
+jq|the body for dev|1|name: "agent-pr: dev"|the required checks|
+jq|the body for main|1|name: "agent-pr: default branch"|the required checks|
+jq|the checks that dev has|1|\t\(.integration_id)|ruleset 'agent-pr: dev'|rulesets/2
+jq|the checks that dev gets|2|\t\(.integration_id)|ruleset 'agent-pr: dev'|rulesets/2
+jq|the settings that dev has|1|. as $have|ruleset 'agent-pr: dev'|rulesets/2
+jq|the settings that main has|2|. as $have|ruleset 'agent-pr: default branch'|rulesets/1
+awk|the CI jobs of dev|1|kind=required -v branch=dev|the required checks|
+sort|the CI jobs of dev|1||the required checks|
+awk|the id of dev's ruleset|1|n=agent-pr: dev|ruleset 'agent-pr: dev'|rulesets/2
 CASES
 what="a failed jq, the checks of a new ruleset"; new_repo current; ci_wf; verdict_wf; touch "$c/no_rulesets"
 su_failing 1 jq '[inputs'; want_rc "$what: run" 1
@@ -2120,10 +2127,20 @@ su_failing 1 git 'ls-tree -r origin/main' --check; check "$what: check says so" 
 what="a failed git, the branch dev"
 su_failing 1 git 'verify refs/remotes/origin/dev'; want_rc "$what: run" 1
 check "$what: run still compares the files on dev" grep -qF 'merge dev into main' "$c/out"
-what="a failed git, the gate files on dev"   # dev's own REVIEW.md is read with them, and the starter never replaces it
-new_repo old; su_failing 1 git 'ls-tree -r origin/dev' --update; want_rc "$what: update" 1
-check "$what: update says so" grep -qF "can't compare the gate files" "$c/err"
-check_not "$what: no branch pushed" branch_exists
+# An update stops. The gate files are read with dev's own REVIEW.md, which the starter never replaces, and the other three decide
+# whether the PR asks the owner to take a required check off, and on which branch.
+while IFS='|' read -r what text line; do
+  what="a failed git, $what"; new_repo old
+  su_failing 1 git "$text" --update; want_rc "$what: update" 1
+  check "$what: update says so" grep -qF "agent-repo-setup --update: $line" "$c/err"
+  check_not "$what: no branch pushed" branch_exists
+  check_not "$what: no PR" logged 'pr create'
+done <<'CASES'
+the gate files on dev|ls-tree -r origin/dev|can't compare the gate files
+the review on dev|show origin/dev:.github/workflows/review.yml|reading .github/workflows/review.yml on origin/dev failed.
+the gate on dev|show origin/dev:.github/workflows/risk-gate.yml|reading .github/workflows/risk-gate.yml on origin/dev failed.
+the default branch|symbolic-ref|reading refs/remotes/origin/HEAD failed.
+CASES
 # Outside a repo and in a repo with no origin there is nothing to say. In a repo that git refuses there is.
 mkdir "$c/empty"; w=$c/empty su --session; want_rc "no repo: session" 0
 check "no repo: session is silent" test ! -s "$c/out"
@@ -2131,6 +2148,9 @@ w=$c/empty su --check; want_rc "no repo: check" 2
 check "no repo: check says so" grep -qxF 'Not inside a git repo.' "$c/out"
 git -C "$w" remote remove origin; su --session; want_rc "no origin: session" 0
 check "no origin: session is silent" test ! -s "$c/out"
+# A clone may not know its default branch, which is then taken to be main.
+new_repo current; git -C "$w" symbolic-ref --delete refs/remotes/origin/HEAD; su --session; want_rc "no origin/HEAD: session" 0
+check "no origin/HEAD: session is silent" test ! -s "$c/out"
 echo '[broken' >>"$w/.git/config"; su --session; want_rc "a broken config: session" 0
 check "a broken config: session says so in one line" says_only "Agent PR setup: couldn't read this repo"
 su --check; want_rc "a broken config: check" 2
