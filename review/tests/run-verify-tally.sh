@@ -885,6 +885,9 @@ marked15 jqfails; edit 15 150 NoYume
 jq_fails '$c | @uri' "${none}can't encode the check's name"
 jq_fails '"\(.id) \(.commit) \(.plan) \(.reacted)"' "${none}can't read a report of PR #15"
 jq_fails length "${none}can't count the app's comments on PR #15"
+# The script says nothing about this one. The reason can go into the table, so it is no line of jq.
+jq_fails '.[] | select(.number == $n) | .headRefOid' "${none}a call failed without a reason"
+has "and stderr has jq's own line" "$d/err" "jq: error (at /a/path:0)"
 jq_fails '.changed[]' "can't read which PRs have an edited comment"
 jq_fails '.missing[]' "can't read which PRs miss a report"
 setup jqfailsrow; pr 15 MERGED

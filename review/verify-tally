@@ -279,10 +279,11 @@ for n in $numbers; do
   rc=$?
   set -e
   if (( rc )); then
-    # The script's own line. One of jq can stand before it, with a path of this machine in it.
-    why=$(grep -m 1 '^verify-tally: ' "$tmp/why" || head -n 1 "$tmp/why")
+    # Only the script's own line goes into the table, which is public. A line of jq can name a path of this
+    # machine, so it goes to stderr.
+    why=$(grep -m 1 '^verify-tally: ' "$tmp/why") || { why='a call failed without a reason'; head -n 1 "$tmp/why" >&2; }
     jq -c --argjson n "$n" --arg why "${why#verify-tally: }" \
-      '{pr: $n, open: any(.[]; .number == $n and .state == "OPEN"), unread: (if $why == "" then "no reason was given" else $why end)}' "$tmp/prs.json" >"$tmp/pr.json"
+      '{pr: $n, open: any(.[]; .number == $n and .state == "OPEN"), unread: $why}' "$tmp/prs.json" >"$tmp/pr.json"
   fi
   cat "$tmp/pr.json" >>"$tmp/found.jsonl"
 done
