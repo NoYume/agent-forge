@@ -33,7 +33,7 @@ Claude Code still reads from `~/.claude`. `scripts/link.sh` links `~/.claude/CLA
 - `.env`, `.env.*` and `secrets/` are deny-listed for reads.
 - `~/agent-forge` is live in every session, so its checkout stays on `dev` with a clean tree. `Edit(...)` deny rules in `settings/claude.json` cover `global/`, `review/`, `scripts/`, `settings/`, `skills/` and `vendor/` there. In Claude Code an Edit rule also applies to the Write and NotebookEdit tools, and it matches when a `~/.claude` link resolves into one of those folders. Change agent-forge from a worktree in `~/agent-forge/.claude/worktrees/`, through a PR.
 - At session start, `scripts/sync.sh` fast-forwards that checkout to `origin/dev` when `git config forge.autosync` is `true`, then runs `scripts/doctor.sh`. `doctor.sh` prints nothing when the setup is healthy and warns about a broken link, a checkout off `dev`, uncommitted changes, or settings that changed outside agent-forge.
-- A second SessionStart hook, `scripts/lint-loop-due.sh`, prints one line in a session in agent-forge when the lint loop's routine is due: ten or more PRs merged into `dev` since the last round, or a last round more than 50 days old. When it can't find that out, the line says why. It waits at most 5 seconds for GitHub.
+- A second SessionStart hook, `scripts/lint-loop-due.sh`, prints one line in a session in agent-forge when the lint loop's routine is due: ten or more PRs merged into `dev` since the last round, or a last round more than 50 days old. When it can't find that out, the line says why. It waits at most 5 seconds for GitHub. See "The lint loop" below.
 
 ## Writing code
 
@@ -617,6 +617,17 @@ review/verify-tally NoYume/agent-forge --table evals/verifier/agent-forge-tally.
 ```
 
 `evals/verifier/README.md` describes the table, and `evals/verifier/trial.md` holds the trial on merged PRs that came before the first live report.
+
+### The lint loop
+
+The lint loop turns a mistake that the reviews found in two PRs into a check that CI runs. Only agent-forge has it. `evals/lint-loop/agent-forge.md` lists each kind of mistake with the PRs where it was found, the decision about it and, once it has a check, what that check caught. `evals/lint-loop/README.md` holds the steps.
+
+- **When.** A round is due once ten PRs were merged into `dev` since the last one, or the last one is more than 50 days old. The next session in agent-forge gives it to a background agent.
+- **What a round brings.** One PR with the updated table and the reviewer's tally, which merges like any other PR. When a mistake gets a check, a second PR holds it, with the proof that it finds the old mistakes. That one waits for the user's sign-off, and there is at most one in each round. A change to the steps waits too.
+- **Corrections.** When the user corrects a mistake that another session could make too, the agent adds its cause to the table in its own PR.
+- **After five rounds,** about 50 PRs, the agent gives the user the numbers from before and after, and the user decides whether the routine stays.
+
+A line for `REVIEW.md` is tried before it goes in: 18 reviews of two PRs with the mistake and one without a known bug, half of them with the line. The README has the command.
 
 ### Pausing auto-merge
 
