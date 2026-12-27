@@ -155,6 +155,42 @@ got=$(jq -n -L "$kdir" -r 'include "common"; "caf\u00e9 \u65e5\u672c \u200bx \u2
   || kbad "tidy changed ordinary non-ASCII text, or missed U+009F: got '$got'"
 echo "$((kn - kfail)) of $kn classify checks pass"
 
+# holds (holds.sh) asks jq a yes/no question. When jq can't answer, it ends the script that asks, also
+# inside if, ! and ||, where set -e is off.
+hfail=0; hn=0
+cat > "$tmp/asks" <<'SH'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+die() { printf 'asks: %s\n' "$*" >&2; exit 2; }
+trap 'die "unexpected failure near line $LINENO"' ERR
+. "$1"
+where=$2; shift 2
+case $where in
+  'if') if holds "whether it is so" "$@"; then echo yes; else echo no; fi ;;
+  '!') if ! holds "whether it is so" "$@"; then echo no; else echo yes; fi ;;
+  '||') holds "whether it is so" "$@" || { echo no; exit 0; }; echo yes ;;
+esac
+SH
+# asks <name> <the wanted exit status and stdout> <jq arguments>...: the question in each of the three places.
+asks() {
+  local name=$1 want=$2 where rc out; shift 2
+  for where in 'if' '!' '||'; do
+    hn=$((hn + 1)); rc=0
+    out=$(bash "$tmp/asks" "$(dirname "$gate")/holds.sh" "$where" "$@" 2>"$tmp/err") || rc=$?
+    if [[ "$rc $out" != "$want" ]] || { (( rc != 0 )) && [[ $(tail -n 1 "$tmp/err") != "asks: can't tell whether it is so" ]]; }; then
+      hfail=$((hfail + 1))
+      printf "FAIL  holds: %s inside %s: got '%s', want '%s'  %s\n" "$name" "$where" "$rc $out" "$want" "$(tail -n 1 "$tmp/err")"
+    fi
+  done
+}
+asks "true" '0 yes' -n true
+asks "false" '0 no' -n false
+asks "null" '0 no' -n null
+asks "no output" '2 ' -n empty
+asks "a file that doesn't exist" '2 ' . "$tmp/no-such-file.json"
+asks "a filter with a syntax error" '2 ' -n 'if'
+echo "$((hn - hfail)) of $hn holds checks pass"
+
 # digest.jq: the comment on a PR into the default branch. It needs -L <agent-gate folder> for common.jq.
 # The first case is digest-case.json; the rest check one thing each with a few lines of input.
 dfail=0; dn=0
@@ -3029,4 +3065,4 @@ for odd in '{"data": {"repository": null}}' '{"data": {"repository": {}}}' '{"da
 done
 echo "$((xn - xfail)) of $xn checks checks pass"
 finished=1
-(( fail == 0 && wfail == 0 && cfail == 0 && kfail == 0 && dfail == 0 && sfail == 0 && afail == 0 && xfail == 0 ))
+(( fail == 0 && wfail == 0 && cfail == 0 && kfail == 0 && hfail == 0 && dfail == 0 && sfail == 0 && afail == 0 && xfail == 0 ))
