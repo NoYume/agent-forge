@@ -1094,6 +1094,7 @@ the same check twice||(.rules[] | select(.type == "required_status_checks") | .p
 only the checks||(.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks) |= (.[1:] + [{context: "e2e", integration_id: 77}])
 no rule for the checks||.rules |= map(select(.type != "required_status_checks"))
 two approvals beside a checks rule with nothing in it|changes pull_request.required_approving_review_count from 2 to 0.|del(.rules[] | select(.type == "required_status_checks") | .parameters) | (.rules[] | select(.type == "pull_request") | .parameters.required_approving_review_count) = 2
+no rules at all|gets the rules that it lacks: deletion, non_fast_forward, required_linear_history, pull_request.|del(.rules)
 two approvals beside a checks rule with no list|changes pull_request.required_approving_review_count from 2 to 0.|(.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks) = null | (.rules[] | select(.type == "pull_request") | .parameters.required_approving_review_count) = 2
 only a rule of the owner's||.rules += [{type: "required_signatures", parameters: {strict: true}}]
 nothing||.
@@ -2021,6 +2022,73 @@ check "names that differ in case: both jobs are required" test "$(contexts 'agen
 new_repo current; ci_file ci.yml <<<'{on: pull_request, jobs: {build: {name: Bau für 🚀}}}'
 LC_ALL=C LANG='' su; want_rc "no UTF-8 locale: run" 0
 check "no UTF-8 locale: the job is required" test "$(contexts 'agent-pr: dev')" = "$base,Bau für 🚀"
+
+# --- A call to jq or git that fails is no answer, so what it was about is not written. The stand-ins fail one call: the
+# FAIL_NTH-th one of FAIL_TOOL whose arguments hold FAIL_TEXT. They pass every other call on.
+mkdir "$tmp/failing"
+for tool in jq git; do
+  printf '#!/usr/bin/env bash\ntool=%s real=%q\n' "$tool" "$(command -v "$tool")" >"$tmp/failing/$tool"
+  cat >>"$tmp/failing/$tool" <<'EOF'
+if [[ $tool == "$FAIL_TOOL" && $* == *"$FAIL_TEXT"* ]]; then
+  echo >>"$STUB_DIR/matched"
+  (( $(wc -l <"$STUB_DIR/matched") != FAIL_NTH )) || { echo "$tool: the test made this call fail" >&2; exit 5; }
+fi
+exec "$real" "$@"
+EOF
+  chmod +x "$tmp/failing/$tool"
+done
+su_failing() { # <nth> <tool> <text> <argument of the script>...
+  local nth=$1 tool=$2 text=$3; shift 3
+  : >"$c/matched"; : >"$c/log"; : >"$c/input.log"
+  PATH="$tmp/failing:$PATH" FAIL_NTH=$nth FAIL_TOOL=$tool FAIL_TEXT=$text su "$@"
+  check "$what: the call that fails was made" test "$(wc -l <"$c/matched")" -ge "$nth"
+}
+written() { grep -E '^api -X (PUT|POST) ' "$c/log" | cut -d' ' -f4 | grep -F "repos/NoYume/stub/$1" || true; }   # written <path>: the writes to it
+# <what fails>|<nth>|<the call>|<what isn't read>|<the ruleset that is written all the same>. CI has a new job, so a run writes both.
+while IFS='|' read -r what nth text unread still; do
+  what="a failed jq, $what"; new_repo current; ci_wf; verdict_wf
+  su_failing "$nth" jq "$text"; want_rc "$what: run" 1
+  check "$what: run says so" grep -qF "Couldn't read $unread, so " "$c/out"
+  check "$what: run writes ${still:-no ruleset}" test "$(written rulesets)" = "${still:+repos/NoYume/stub/$still}"
+  su_failing "$nth" jq "$text" --check; want_rc "$what: check" 1
+  check "$what: check says so" grep -qF "$unread not read" "$c/out"
+done <<'CASES'
+the checks of dev|1|[inputs|the required checks|
+the checks of main|2|[inputs|the required checks|
+the body for dev|1|name: "agent-pr: dev"|the required checks|
+the body for main|1|name: "agent-pr: default branch"|the required checks|
+the checks that dev has|1|\t\(.integration_id)|ruleset 'agent-pr: dev'|rulesets/2
+the checks that dev gets|2|\t\(.integration_id)|ruleset 'agent-pr: dev'|rulesets/2
+the settings that dev has|1|. as $have|ruleset 'agent-pr: dev'|rulesets/2
+the settings that main has|2|. as $have|ruleset 'agent-pr: default branch'|rulesets/1
+CASES
+what="a failed jq, the checks of a new ruleset"; new_repo current; ci_wf; verdict_wf; touch "$c/no_rulesets"
+su_failing 1 jq '[inputs'; want_rc "$what: run" 1
+check "$what: run makes no ruleset" test -z "$(written rulesets)"
+# The checks that a ruleset has stay when a workflow isn't read, also when jq then can't put them back.
+what="a failed jq, a workflow's name"; new_repo current; ci_wf; verdict_wf; put_ruleset 1 'agent-pr: dev' "$dev_ok,check,e2e@77"
+su_failing 1 jq '--arg f ci.yml'; want_rc "$what: run" 1
+check "$what: run says so" grep -qF "Couldn't read ci.yml on main, so setup takes no CI check out of the rulesets." "$c/out"
+check "$what: the checks stay" test "$(contexts 'agent-pr: dev')" = 'review,risk-gate (dev),risk-gate verdict (dev),check,e2e'
+su_failing 1 jq '--arg f ci.yml' --check; check "$what: check says so" grep -qF 'ci.yml on main not read' "$c/out"
+what="a failed jq, the checks that stay"
+STUB_FAIL='contents/.github/workflows?ref=main' su_failing 1 jq '--argjson kept'; want_rc "$what: run" 1
+check "$what: run says so" grep -qF "Couldn't read ruleset 'agent-pr: dev', so it is left as it is." "$c/out"
+check "$what: run writes the other ruleset only" test "$(written rulesets)" = repos/NoYume/stub/rulesets/2
+# <what fails>|<nth>|<the call>|<what isn't read>. The repo's policy lacks the digest, so a run writes it.
+while IFS='|' read -r what nth text unread; do
+  what="a failed jq, $what"; new_repo current; echo public >"$c/visibility.txt"; digest_on pull_request_target; put_policy "$gate_file"
+  su_failing "$nth" jq "$text"; want_rc "$what: run" 1
+  check "$what: run says so" grep -qF "Couldn't read $unread, so setup left that alone." "$c/out"
+  check "$what: run writes no policy" test -z "$(written actions/policies)"
+  su_failing "$nth" jq "$text" --check; check "$what: check says so" grep -qF "$unread not read" "$c/out"
+  check_not "$what: check doesn't call it a missing policy" grep -qF "$gate_gap" "$c/out"
+done <<CASES
+the new policy|1|\$ARGS.positional|the Actions policies
+the policy's id|1|[.policies[]|the Actions policy '$policy_name'
+what the new policy sets|1|{enforcement, files:|the Actions policy '$policy_name'
+what the policy on GitHub sets|2|{enforcement, files:|the Actions policy '$policy_name'
+CASES
 
 echo "$((n - fail)) of $n setup checks pass"
 finished=1

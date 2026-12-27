@@ -5,7 +5,8 @@
 #   labels.txt         the repo's labels, one per line
 #   open_pr.txt        the URL of an open PR from the setup or update branch; none when absent
 #   workflows/         the files in the default branch's .github/workflows/; the listing is empty
-#                      when the folder is absent
+#                      when the folder is absent. Reading a file with an empty name answers the
+#                      listing too, as GitHub does.
 #   no_dev_rule        when present, no rule covers dev: the rules lookup answers 403, as GitHub
 #                      does for a private repo without Pro
 #   no_pro             when present, the repo is private and without Pro: listing its rulesets and making
@@ -110,7 +111,7 @@ case "$1 ${2:-}" in
     if [[ $accept == *raw* ]]; then
       cat "$d/workflows/risk-gate.yml" 2>/dev/null || cat "$(dirname "$0")/../../../templates/agent-repo/.github/workflows/risk-gate.yml"
     else echo '{"name": "risk-gate.yml"}' | out; fi ;;
-  "api repos/"*"/contents/.github/workflows?ref="*)
+  "api repos/"*"/contents/.github/workflows?ref="* | "api repos/"*"/contents/.github/workflows/?ref="*)
     # workflows_2 holds a file whose name differs from another one only in case, which a Mac can't keep in one folder.
     if [[ -d $d/workflows ]]; then for dir in "$d"/workflows "$d"/workflows_2; do ls "$dir" 2>/dev/null || true; done | jq -R '{name: .}' | jq -s . | out; else echo '[]' | out; fi ;;
   "api repos/"*"/contents/.github/workflows/"*"?ref="*)
