@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# SessionStart hook. Brings the live checkout up to date with origin/dev, then runs doctor.
+# SessionStart hook. Brings the live checkout up to date with origin/dev, says when the lint
+# loop's routine is due, then runs doctor.
 # It only fast-forwards: no commit, rebase or reset. Updating is off until the checkout has
 #   git config forge.autosync true
 # which is set once GitHub enforces the rulesets on dev, because whatever is on origin/dev
@@ -31,6 +32,7 @@ main() {
     fi
   fi
 
+  "$FORGE/scripts/lint-loop-due.sh"
   "$FORGE/scripts/doctor.sh"
 }
 main "$@"
