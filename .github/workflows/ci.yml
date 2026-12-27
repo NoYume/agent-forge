@@ -107,6 +107,10 @@ jobs:
         if: matrix.part == 'guard'
         run: review/tests/run-tally.sh
 
+      - name: Tests of the checks' exceptions
+        if: matrix.part == 'guard'
+        run: review/tests/run-exceptions.py
+
       - name: Workflows match their templates
         if: matrix.part == 'guard'
         run: |
