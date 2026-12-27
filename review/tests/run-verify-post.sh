@@ -786,6 +786,19 @@ EOF
   is "the app's id is the sign-off command's" "$(sed -n 's/^APP_ID=//p' "$here/../signoff-agent-pr")" "$(sed -n 's/^APP_ID=//p' "$vdir/reports.sh")"
 }
 
+# The reports stand on the second page of the comments. This group runs before the others, because the check in
+# review/checks/failing-calls lets a call fail only in the first starts that make it, and with a single page
+# a count that fails changes nothing.
+newcase pages
+jq -nc --arg b "<!-- agent-verify $(id 9) $(printf '%064d' 9) -->"$'\n**Verifier: old.**' '
+  [range(1; 101) | {id: ., body: "chat", performed_via_github_app: null}] + [{id: 101, body: $b, performed_via_github_app: {id: 6294574}}]' > "$c/comments.json"
+files 1; post 1
+ran "a second page of comments"
+is "a second page of comments: the older report on it is folded" "102 <details>" "$(comments) $(body 100 | sed -n 2p)"
+post 1
+ran "a second page of comments, the same job again"
+is "a second page of comments, the same job again: it finds its report there" "102 1" "$(comments) $(checks)"
+
 # The groups run beside each other, so that the runner stays short.
 ptests="ptest_whole ptest_plan ptest_record ptest_judge ptest_text ptest_late ptest_chain ptest_title ptest_replaced ptest_failures ptest_fold ptest_refold ptest_guards ptest_args ptest_pick"
 for ptest in $ptests; do
