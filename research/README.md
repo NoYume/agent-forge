@@ -1,6 +1,6 @@
 # Research
 
-Notes behind the design of this setup, gathered by research agents and saved as they returned them. The first nine date from 2026-12-15. The next seven date from 2026-12-18 and check the design of the reviewer, its eval and trusted checks (`docs/superpowers/specs/2026-12-18-reviewer-trust-design.md`). One dates from 2026-12-19. Five date from 2026-12-20 and check the review workflow's plan (`docs/superpowers/plans/2026-12-20-review-workflow.md`). Two date from 2026-12-21, for the design of the review's later rounds. One of them was measured in this repo and not returned by an agent. Two date from 2026-12-25, for the design of the verifier. `sources/links.md` lists every link they cite.
+Notes behind the design of this setup, gathered by research agents and saved as they returned them. Where a note was corrected or shortened afterwards, its first lines say so. The first nine date from 2026-12-15. The next seven date from 2026-12-18 and check the design of the reviewer, its eval and trusted checks (`docs/superpowers/specs/2026-12-18-reviewer-trust-design.md`). One dates from 2026-12-19. Five date from 2026-12-20 and check the review workflow's plan (`docs/superpowers/plans/2026-12-20-review-workflow.md`). Two date from 2026-12-21, for the design of the review's later rounds. One of them was measured in this repo and not returned by an agent. Two date from 2026-12-25, for the design of the verifier. Two more date from the same day, for the design of the lint loop. One of them was measured in this repo, and its last section was added on 2026-12-27. The other six `lint-loop-*` notes date from 2026-12-27 and check that design and its plan. `sources/links.md` lists every link they cite.
 
 | Note | Covers |
 | --- | --- |
@@ -30,6 +30,14 @@ Notes behind the design of this setup, gathered by research agents and saved as 
 | `notes/finding-line-readings.md` | The 19 findings whose line number could mean two lines, and which one was right. The cases are in `notes/finding-line-readings.jsonl` |
 | `notes/verifier-practice.md` | Who runs a verifier that is separate from the author, whether it blocks a merge, what has been measured, and what fits a repo of scripts, config and prompts |
 | `notes/verifier-isolation.md` | How to run a PR's code in CI without giving it a credential, what GitHub's and Claude Code's docs allow, published attacks, and how to trust the recorded result |
+| `notes/repeated-mistakes.md` | The 26 kinds of mistake that happened at least twice in this repo's first 97 PRs, which of them a check could find, and what each check found when it was tried on old and new code |
+| `notes/lint-loop-practice.md` | When other teams turn a review finding into a check, how they prove and remove one, what has been measured, and which tools work for bash, jq, workflows and Markdown |
+| `notes/lint-loop-fact-check.md` | Every outside claim in the lint loop's design, and the main numbers of the practice note, checked against the raw sources, with the corrections |
+| `notes/lint-loop-tan.md` | What Lauren Tan's lint rules are, how pstack and React's compiler lints apply them, and which of them carry over to bash |
+| `notes/lint-loop-failing-calls.md` | Tools and studies that make one call fail at a time to find bad error handling, and what they say about the lint loop's first check |
+| `notes/lint-loop-guard-comparison.md` | Who compares an old filter with a new one, how to judge a command, which forms the guard's generated commands miss, and why the judge has to be zsh too |
+| `notes/lint-loop-ci-scope.md` | What teams run on a PR and what after the merge, how long it may take, how many runs prove that a check isn't flaky, and how a check passes by looking at nothing |
+| `notes/lint-loop-agents-and-checks.md` | How agents react to a check's message, how they get round checks, what happens to exceptions, and what loops from reviews to checks have reported |
 
 ## How far to trust them
 
@@ -44,4 +52,5 @@ Notes behind the design of this setup, gathered by research agents and saved as 
 - The four `review-workflow-*` notes of 2026-12-20 read their sources raw, with `curl` or `gh api`, and say so per item. GitHub's docs disagree with themselves on Dependabot runs, and document nothing about what a rerun or a cancelled run shows in the merge box. The plan's first task tests those.
 - On 2026-12-20 the X reading tool failed with a sign-in error on every call. `notes/x-posts-review-workflow-2026-12-20.md` read timelines through a mirror and confirmed each post through X's embed endpoint, which cuts a long post at about 280 characters. Keyword search ran for no one, and Steinberger's replies and Tan's replies from June to September stay unread.
 - The two `verifier-*` notes of 2026-12-25 are the background for project 3, the verifier. None of the setups they describe was run. `notes/verifier-practice.md` corrects `notes/company-review-pipelines.md` on two points: CodeRabbit and Factory now run a PR's code too, and Factory and Ramp have published how they check changes.
+- `notes/lint-loop-practice.md` read its sources through a fetch tool that returns extracts, so check a quote against the page before relying on its wording. `notes/lint-loop-fact-check.md` has read the most important ones raw, and its corrections are in the note. The other `lint-loop-*` notes of 2026-12-27 mark each source as read raw, extracted or seen in a search result. Most of the studies they cite are preprints of 2026. The findings in `notes/repeated-mistakes.md` were sorted by hand, and the counts marked "about" could be off by a few.
 - Each note ends with its own list of what it could not confirm.
