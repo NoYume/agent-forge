@@ -740,6 +740,10 @@ add '.call = "-r .t"'; check --all --join "$tmp/more"; is "a place that also has
 add '.call = "-r  .a\r.b" | .at = "ready:12"'; check --all --join "$tmp/more" --update
 check --all --join "$tmp/more"; is "a call with odd spaces is one line of listed.tsv" "0 0" "$rc $(grep -c new "$tmp/said")"
 last "and it is listed" 0 "2 scripts, 7 different calls, 0 red, 2 listed, 0 exceptions"
+# A commit that a test makes has another hash in each run.
+add '.call = "show 0f1b0cb41770812cee0344c916fddcbcddde05bc:x 0f1b0cb41770" | .at = "ready:12"'; check --all --join "$tmp/more" --update
+add '.call = "show 262d69617d329c99cf325160c41d73a93f8c436d:x 262d69617d32" | .at = "ready:12"'; check --all --join "$tmp/more"
+is "a call with another hash isn't new" "0 0" "$rc $(grep -c new "$tmp/said")"
 while IFS=/ read -r result line; do
   add ".result = \"$result\" | .status = [0, 2] | .at = \"ready:12\" | .site = \"other\""; check --all --join "$tmp/more"
   says "the line for $result" 0 "listed: ready, line 12, $line: jq -r .title …/pr.json"
