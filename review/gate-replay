@@ -20,6 +20,7 @@ die() { printf 'gate-replay: %s\n' "$*" >&2; exit 1; }
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 GATE=$here/templates/agent-repo/.github/agent-gate
+. "$GATE/holds.sh"
 
 repo='' limit=50 model=''
 while (( $# )); do
@@ -103,7 +104,7 @@ for n in $numbers; do
   # Judge the tier with proof present; the proof column says what the real body had.
   "$GATE/gate" "$tmp/facts.json" >"$tmp/outcome.json" || die "the gate failed on PR #$n"
   proof=yes
-  if jq -e 'any(.reasons[]; .code == "no-proof")' "$tmp/outcome.json" >/dev/null; then
+  if holds "whether PR #$n lacks proof" 'any(.reasons[]; .code == "no-proof")' "$tmp/outcome.json"; then
     proof=no
     noproof=$((noproof + 1))
     jq --arg b "$stock_body" '.body = $b' "$tmp/facts.json" >"$tmp/facts2.json"
@@ -116,7 +117,7 @@ for n in $numbers; do
     jq '.classifier = {answer: "no", lasting: "no", reason: "replay without classifier"}' "$tmp/facts.json" >"$tmp/facts2.json"
     mv "$tmp/facts2.json" "$tmp/facts.json"
     "$GATE/gate" "$tmp/facts.json" >"$tmp/outcome.json" || die "the gate failed on PR #$n"
-  elif jq -e '.classify_paths == null' "$tmp/outcome.json" >/dev/null; then
+  elif holds "whether the gate asks the classifier about PR #$n" '.classify_paths == null' "$tmp/outcome.json"; then
     classifier="not asked"
   else
     answer=$(classify "$(jq -c '.classify_paths' "$tmp/outcome.json")")
@@ -129,7 +130,7 @@ for n in $numbers; do
   tier=$(jq -r '.tier' "$tmp/outcome.json")
   reasons=$(jq -r '[.reasons[].code] | unique | join(", ")' "$tmp/outcome.json")
   old=passed
-  if jq -e 'any(.labels[]; .name == "needs-review" or .name == "approved")' "$tmp/pr.json" >/dev/null; then old=held; fi
+  if holds "whether PR #$n was held" 'any(.labels[]; .name == "needs-review" or .name == "approved")' "$tmp/pr.json"; then old=held; fi
 
   total=$((total + 1))
   [[ $old != held ]] || held=$((held + 1))

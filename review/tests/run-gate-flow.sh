@@ -1414,6 +1414,17 @@ rp_run CLAUDE_CODE_OAUTH_TOKEN="$tok" STUB_CLAUDE=no
 want_rc "replay with risk paths that hold a terminal escape" "$rp" 0
 check "replay: those risk paths flag their files" grep -q '^| #7 | a change | passed | owner | ' "$rp/out"
 rm "$rp/risk-paths.txt"
+# replay_fails <text of a jq program> <what gate-replay can't tell>: the jq call that holds the text fails.
+replay_fails() {
+  printf '#!/usr/bin/env bash\nfor a in "$@"; do [[ $a != *%q* ]] || exit 5; done\nexec %q "$@"\n' "$1" "$(command -v jq)" >"$rp/bin/jq"; chmod +x "$rp/bin/jq"
+  rp_run CLAUDE_CODE_OAUTH_TOKEN="$tok" STUB_CLAUDE=no
+  want_rc "replay can't tell $2" "$rp" 1
+  check "replay can't tell $2: it says so" grep -qx "gate-replay: can't tell $2" "$rp/err"
+  rm "$rp/bin/jq"
+}
+replay_fails '== "no-proof"' "whether PR #7 lacks proof"
+replay_fails '.classify_paths == null' "whether the gate asks the classifier about PR #7"
+replay_fails '.name == "needs-review" or' "whether PR #7 was held"
 
 echo "$((n - fail)) of $n flow checks pass"
 
