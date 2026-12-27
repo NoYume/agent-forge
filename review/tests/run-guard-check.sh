@@ -666,6 +666,12 @@ ended "zsh alone, and a command over two lines" 1 'Kind: merges, zsh only, 1 com
 GITHUB_BASE_REF=main check --since HEAD~
 ended "a PR into main" 1 'the guard on main refuses. Kind: merges, zsh only, 1 command.' 'To see them, run on the Mac: review/checks/guard/check --since origin/main'
 lacks "a PR into main: the commands" 'gh pr merge' 'did it' 'The first'
+GITHUB_BASE_REF=main check --since origin/dev
+ended "a PR into main, compared with dev" 1 'the guard on dev refuses. Kind: merges, zsh only, 1 command.' 'The commands are not shown'
+g update-ref refs/remotes/origin/main HEAD~
+check --since origin/main
+ended "the guard on main, on the Mac" 1 'the guard on main refuses. Kind: merges, zsh only, 1 command. The first:' '  gh pr merge' 'Then run: review/checks/guard/check --since origin/main'
+lacks "the guard on main, on the Mac" 'The commands are not shown'
 
 g update-ref -d refs/remotes/origin/dev
 answers "$all" "$all"
@@ -697,7 +703,7 @@ ROWS='' ENDS=1 check; ended "a container that ends with 1" 2 'status 1'
 ROWS='' check; ended "a run without a result" 2 'out.json'
 unset ENDS ROWS
 { echo 'if then'; cat "$tmp/strict.sh"; } >"$tmp/broken.sh"
-out='takes guard-comparison out of the job `check` in .github/workflows/ci.yml'
+out='takes the step that runs `check --since HEAD^1` out of the job guard-comparison in .github/workflows/ci.yml, and keeps the job with its name'
 check --old "$tmp/broken.sh"; ended "the old guard is broken" 2 "the old guard (/guards/old.sh)" "$out" 'a rerun may be enough'
 check --old "$tmp/strict.sh" --new "$tmp/broken.sh"; ended "the new guard is broken" 2 "the new guard (/guards/new.sh)" 'Repair review/git-guard.sh'
 lacks "the new guard is broken" "$out"

@@ -93,7 +93,10 @@ def run(options: argparse.Namespace) -> int:
     print('guard: comparing %s with %s. This takes several minutes.' % (options.new or GUARD, options.old or 'the one at %s' % base[:12]), flush=True)
     rows = compare(old, new)
     into = os.environ.get('GITHUB_BASE_REF') or 'dev'   # the branch that a PR in CI goes into
-    return report(rows, accepted, 'in ' + options.old if options.old else 'on ' + into, '' if into == 'dev' else ' --since origin/' + into)
+    since = options.since or ''
+    branch = since[len('origin/'):] if since.startswith('origin/') else into
+    return report(rows, accepted, 'in ' + options.old if options.old else 'on ' + branch,
+                  '' if branch == 'dev' else ' --since origin/' + branch, into != 'dev')
 
 
 def git(*args: str) -> bytes:
@@ -141,8 +144,9 @@ def compare(old: bytes, new: bytes) -> list[dict]:
             print(said.rstrip())
             if 'compare.py: the old guard (' in said:
                 print('The old guard is the one that breaks. When it says late, a rerun may be enough. Otherwise a PR that repairs the guard '
-                      'gets no result here either, so that PR also takes guard-comparison out of the job `check` in .github/workflows/ci.yml '
-                      '(`needs`, the variable and the condition). The owner signs that off, and the next PR puts it back.')
+                      'gets no result here either, so that PR also takes the step that runs `check --since HEAD^1` out of the job '
+                      'guard-comparison in .github/workflows/ci.yml, and keeps the job with its name, because the rulesets can require it. '
+                      'The owner signs that off, and the next PR puts the step back.')
             elif 'compare.py: the new guard (' in said:
                 print('The new guard is the one that breaks. Repair %s, then run: %scheck' % (GUARD, FOLDER))
             raise Failed('the comparison ended with status %d, so there is no result' % status)
@@ -174,9 +178,9 @@ def run_container(arguments: list[str]) -> tuple[int, str]:
     return client.returncode, said.decode(errors='replace')
 
 
-def report(rows: list[dict], accepted: list[Line], where: str, hidden: str) -> int:
-    """Prints the result and returns the exit status. `where` says where the old guard is from. `hidden` is empty when the
-    commands can be shown, and otherwise holds the options for a run on the Mac that shows them."""
+def report(rows: list[dict], accepted: list[Line], where: str, again: str, hidden: bool) -> int:
+    """Prints the result and returns the exit status. `where` says where the old guard is from. `again` holds the option that
+    another run needs to get the same old guard. With `hidden` no command is shown that the new guard lets through."""
     forbidden = [row for row in rows if row['bash'] or row['zsh']]
     # A few commands stand in a set twice, and count once here.
     through = {Hit(row['set'], row['kind'], printed(row['text'])): row for row in forbidden if row['new'] == 'allow'}
@@ -216,13 +220,13 @@ def report(rows: list[dict], accepted: list[Line], where: str, hidden: str) -> i
             where, *kind, count(hits, 'command'), '' if hidden else ' The first:\n  %s\n%s' % (hits[0].text, did(through[hits[0]]))))
     if kinds and hidden:
         print('The commands are not shown, because this output is public and the guard on dev can let them through already. '
-              'To see them, run on the Mac: %scheck%s' % (FOLDER, hidden))
+              'To see them, run on the Mac: %scheck%s' % (FOLDER, again))
     if kinds:
         them, command, one = ('it', 'the command', 'it') if len(kinds) == 1 else ('them', 'a command of each kind', 'one')
         print("""Refuse %s again, and add %s to review/tests/cases.tsv.
 Then run: %scheck%s
 Letting %s through on purpose is for the owner to accept: show in the PR why it's right, name the kind in the guard's header, \
-add the line to %s and carry on.""" % (them, command, FOLDER, hidden, one, EXCEPTIONS))
+add the line to %s and carry on.""" % (them, command, FOLDER, again, one, EXCEPTIONS))
     if red or dead or wide:
         return 1
     print('guard: nothing red')
