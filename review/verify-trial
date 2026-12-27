@@ -14,7 +14,7 @@
 #
 # It writes these files to <folder>/<pr>/, and refuses when that folder is there already:
 #   plan.json record.json judge.json results.json   as the verifier's scripts write them
-#   report.md         the comment that the PR would get
+#   report.md         the comment that the PR would get, without the link to a run on GitHub
 #   usage.json        {"minutes", "cost", "unknown"}: the time from start to finish, the sum of the
 #                     sessions' total_cost_usd, and how many sessions ended without one
 #   claims-input.md   what the first model call read after its prompt

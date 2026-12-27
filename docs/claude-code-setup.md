@@ -478,9 +478,11 @@ The old code is the commit where the PR's branch left its base, and the new code
 | Held for every input tried | On the new code, every input that the probe tried gave the result that the claim calls for. On the old code the claim didn't hold, or what it is about wasn't there yet. A claim that something still works held on both. |
 | Contradicted | On the new code, at least one input gave a result other than the one the claim calls for. |
 | Not checked | The report gives the reason. For example, the claim needs GitHub's servers, the probe passes on the old code too, or the two runs on one version differed. |
-| Edge case held for every input tried, worth a look or not checked | A case that the description doesn't mention and that a user would run into. "Worth a look" means that it failed. |
+| Edge case held, worth a look or not checked | A case that the description doesn't mention and that a user would run into. "Worth a look" means that it failed. |
 
-Under each claim or edge case that was tried, a line such as `Tried (3): …` lists the inputs, and a line `Not tried: …` names ordinary ones that the probe says it leaves out. The model that wrote the probe wrote these lines too.
+The report first shows what failed, with what the claim calls for and at most the last 300 characters of the output, and then what was not checked. What held is folded under "What held". There, a line such as `Tried (3): …` lists the inputs, and a line `Not tried: …` names ordinary ones that the probe says it leaves out. The model that wrote the probe wrote these lines too.
+
+The probes and their outputs are not in the comment. It links to the run, which keeps them for 90 days as artifacts: `verify-plan-<attempt>` has the probes and `verify-record-<attempt>` the outputs.
 
 A claim that held is not proof that the PR is right:
 
@@ -489,7 +491,7 @@ A claim that held is not proof that the PR is right:
 - The probes run on Linux with no network. The verifier misses a fault that shows only on a Mac or on GitHub.
 - A probe shares its container with the PR's code, so code written to fool a probe could do it. The verifier finds mistakes. It is no defence against a PR that means harm.
 
-React to every report with 👍 if it matches what you see, or 👎 if it doesn't. The git guard keeps agents from adding or removing a reaction, because these marks decide what the verifier may do later.
+React to every report with 👍 if it is right about the PR, or 👎 if anything in it is wrong. The git guard keeps agents from adding or removing a reaction, because these marks decide what the verifier may do later.
 
 #### The line in the sign-off
 
