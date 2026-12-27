@@ -17,7 +17,7 @@ class Note(NamedTuple):
 
 
 class Effect(NamedTuple):
-    """What a command did to the repos: the branches that moved in the one that takes the pushes, those that got a
+    """What a command did to the repos: the branches that moved in the one that takes the pushes, those that got a new
     commit, and whether a hook that leaves a mark was skipped or a setting names another folder for the hooks."""
     moved: set[str]
     landed: set[str]

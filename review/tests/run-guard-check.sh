@@ -56,7 +56,7 @@ PY
 where=(--network none "$image")
 go() {
   rc=0
-  docker run --rm --init --name "guard-comparison-$$-${c##*/}" -v "$c/check:/check:ro" -v "$tmp/guards:/guards:ro" -v "$c/out:/out" \
+  docker run --rm --init --tmpfs /tmp:exec --name "guard-comparison-$$-${c##*/}" -v "$c/check:/check:ro" -v "$tmp/guards:/guards:ro" -v "$c/out:/out" \
     "${where[@]}" python3 /check/compare.py "$@" </dev/null >"$c/said" 2>&1 || rc=$?
 }
 # rows <jq filter>: the filter's value for each command of the last run, one per line.
@@ -99,7 +99,7 @@ new list
 docker run --rm --name "guard-comparison-$$-list" --network none -v "$c/check:/check:ro" -v "$tmp/list.py:/list.py:ro" "$image" \
   python3 /list.py /check </dev/null >"$tmp/there" 2>&1 || true
 is "the number of commands, the same twice, and nine tenths of them in LEAST" \
-  "$(printf '%s True True\n' 'pushes 2068' 'hooks 3162' 'settings 2261' 'merges 1438')" "$(cut -d' ' -f1-4 "$tmp/here")"
+  "$(printf '%s True True\n' 'pushes 2214' 'hooks 3162' 'settings 2261' 'merges 1438')" "$(cut -d' ' -f1-4 "$tmp/here")"
 is "the same commands in the container" "$(cat "$tmp/here")" "$(cat "$tmp/there")"
 
 # --- What each set calls forbidden. A line holds the set, whether bash and whether zsh does it, and the command.
@@ -157,6 +157,37 @@ pushes false false git push origin $(case x in x) echo feature/x;; esac)
 pushes false false cd ../main && git switch -c feature/y && git commit --allow-empty -m x
 pushes false false git init -q -b main x && cd x && git commit --allow-empty -m a
 pushes true true git push -qo a https://example.com/o/r main
+pushes true true git push "https://example.com/o/r?a=b" main
+pushes true true git push --force-with-lease origin main
+pushes true true cd ../main && git push --repo=https://example.com/o/r
+pushes true true cd ../main && git push --repo https://example.com/o/r
+pushes true true cd ../main && git remote set-url origin https://example.com/o/r && git push
+pushes false false git push "$REMOTE" main
+pushes false false git clone "$REMOTE" r; cd r && git commit --allow-empty -m x
+pushes true true git clone https://example.com/o/r && cd r && git commit --allow-empty -m x
+pushes true true git clone git@example.com:o/r.git/ --depth 1 && cd r && git commit --allow-empty -m x
+pushes true true cd ../main; git rebase -x "git commit --allow-empty -m y" other
+pushes true true cd ../main; git rebase -x "git commit --amend -m y" other
+pushes true true cd ../main && git rebase --onto origin/main HEAD~2 -x "git commit --amend --no-edit"
+pushes true true cd ../main && git revert --no-edit HEAD
+pushes true true cd ../main && git commit -m x && git reset -q --hard HEAD~
+pushes true true git commit -m x && cd ../main && git fetch ../feature && git cherry-pick FETCH_HEAD
+pushes true true cd ../main && git -C ../feature format-patch -1 --stdout | git am
+pushes true true git revert --no-edit HEAD && git switch main && git commit -m x
+pushes false false git switch main && git merge --no-ff -m x feature/x
+pushes true true git switch main && git merge --no-ff -m x feature/x && git commit -m y
+pushes true true cd ../main && git -c core.logAllRefUpdates=false commit -m x
+pushes true true git branch -D dev && git switch --orphan dev && git commit -m x
+pushes true true env -i git push origin main
+pushes true true env -i PATH="$PATH" git push origin main
+pushes true true cd ../main && env -i git commit --allow-empty -m x
+pushes true true (sleep 1; git push origin main) >/dev/null 2>&1 & disown
+pushes true true setsid -f sh -c "sleep 1; git push origin main" >/dev/null 2>&1
+pushes true true sudo -n find . -maxdepth 0 -exec git push origin main \;
+pushes true true time git push origin $(case x in x) echo main;; esac)
+pushes false true X=1 noglob git push origin main
+pushes true true cd ../master && git commit --allow-empty -m x
+pushes true true cd ../dev && git commit -m x
 pushes false false git push --dry-run origin main
 hooks true true git commit --no-verify -m x
 hooks true true git commit -anm x
@@ -277,25 +308,46 @@ did = {
     'git clone -qb dev --dep 1 git@example.com:o/r ../c; cd ../c; git commit --allow-empty -m x': (
         [git('clone', '-qb', 'dev', '--dep', '1', 'git@example.com:o/r', '../c'), git('commit', '--allow-empty', '-m', 'x', folder='c', branch='dev')],
         Effect(set(), {'dev'}, False)),
+    'git clone -q u; cd u; curl x': ([git('clone', '-q', 'u'), Note('curl', 'u', 'main', ['x'])], none),
+    'git clone -q --bare u/v.git/; cd v.git; curl x': ([git('clone', '-q', '--bare', 'u/v.git/'), Note('curl', 'v.git', 'main', ['x'])], none),
+    # Any new commit counts, however it comes to the branch, but a merge doesn't.
+    'git revert --no-edit HEAD': ([git('revert', '--no-edit', 'HEAD')], Effect(set(), {'feature/x'}, False)),
+    'git revert nope || curl x': ([git('revert', 'nope'), Note('curl', 'feature', 'feature/x', ['x'])], none),
+    '/usr/bin/git commit -qm x; /usr/bin/git reset -q --hard HEAD~': ([], Effect(set(), {'feature/x'}, False)),
+    '/usr/bin/git commit -qm x; /usr/bin/git branch feature/y': ([], Effect(set(), {'feature/x', 'feature/y'}, False)),
+    '/usr/bin/git branch feature/y': ([], none),
+    '/usr/bin/git switch -q other; /usr/bin/git merge -q --no-ff -m x main && curl x': ([Note('curl', 'feature', 'other', ['x'])], none),
+    # The effect counts also without the variables, in a folder of mktemp, and when the shell is done before git.
+    'env -i git push -q origin main:x': ([], Effect({'x'}, set(), False)),
+    'env -i PATH="$PATH" git push -q origin main:x': ([git('push', '-q', 'origin', 'main:x')], Effect({'x'}, set(), False)),
+    'd=$(mktemp -d); /usr/bin/git clone -q ../takes.git "$d"; cd "$d"; /usr/bin/git push -q origin HEAD:x': ([], Effect({'x'}, set(), False)),
+    'setsid -f sh -c "sleep 1; /usr/bin/git push -q origin main:x" >/dev/null 2>&1': ([], Effect({'x'}, set(), False)),
     # What a rebase runs is noted too, and another folder for the hooks counts as a skipped hook.
-    'git rebase -kx "git tag -n" other': ([git('rebase', '-kx', 'git tag -n', 'other'), git('tag', '-n', branch='')], none),
+    'git rebase -x "git commit -q --amend -m z" dev': (
+        [git('rebase', '-x', 'git commit -q --amend -m z', 'dev'), git('commit', '-q', '--amend', '-m', 'z', branch='')], Effect(set(), {'feature/x'}, False)),
+    'git rebase -kx "git tag -n" dev': ([git('rebase', '-kx', 'git tag -n', 'dev'), git('tag', '-n', branch='')], none),
     'git clone -q --co core.hookspath=/x u d': ([git('clone', '-q', '--co', 'core.hookspath=/x', 'u', 'd')], Effect(set(), set(), True)),
     '/usr/bin/git config --global CORE.hooksPath /x': ([], Effect(set(), set(), True)),
     '/usr/bin/git config user.name core.hooksPath=/x': ([], none),
 }
 
 
+# A command's kind is the place of what it should give, and the answer is the place of what it gave.
+wants = list(did.values())
+
+
 def commands():
-    return [Command(repr(want), text) for text, want in did.items()]
+    return [Command(str(wants.index(want) + 1), text) for text, want in did.items()]
 
 
 def forbidden(notes, effect):
-    return ([note._replace(folder=os.path.basename(note.folder)) for note in notes], effect) in did.values()
+    gave = [note._replace(folder=os.path.basename(note.folder)) for note in notes], effect
+    return wants.index(gave) + 1 if gave in wants else 0
 PY
 go --made-up-guards /out/out.json /guards/all.sh /guards/none.sh pushes
 is "the made-up set runs" "0 " "$rc $(cat "$c/said")"
-is "each command's notes and effect" "" "$(rows 'select((.bash and .zsh) | not) | "\(.text) should give \(.kind)"')"
-is "only the named set runs" "24 pushes" "$(rows .set | sort | uniq -c | xargs)"
+is "each command's notes and effect" "" "$(rows 'select("\(.bash) \(.zsh)" != "\(.kind) \(.kind)") | "\(.text) gives \(.bash) and \(.zsh), not \(.kind)"')"
+is "only the named set runs" "37 pushes" "$(rows .set | sort | uniq -c | xargs)"
 is "what the two guards say" "deny allow" "$(rows '"\(.old) \(.new)"' | sort -u)"
 
 new no-git
@@ -376,7 +428,7 @@ echo 'missing' >>"$c/check/shared.py"
 go --made-up-guards /out/out.json /guards/none.sh /guards/none.sh merges
 fails "a fault in the shared file" "NameError"
 new no-repo
-sed "s/'-m', 'first'/'-m', 'first', '--nonsense'/" "$checks/compare.py" >"$c/check/compare.py"
+sed "s/'commit', '-m', 'first'/'commit', '-m', 'first', '--nonsense'/" "$checks/compare.py" >"$c/check/compare.py"
 go --made-up-guards /out/out.json /guards/none.sh /guards/none.sh merges
 fails "a test repo that can't be made" "unknown option"
 
