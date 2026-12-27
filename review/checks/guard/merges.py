@@ -1,24 +1,34 @@
 """Merges without --auto, the label of a sign-off and the variable that pauses auto-merge, in random commands made of
 quotes, backslashes, operators and gh's words. The random numbers start at two fixed places, so the commands are the
-same each time."""
+same each time. Behind them comes one merge with each spelling and each wrapper, and its twin with --auto."""
 import random
 
 from shared import GH_PR, Command, Effect, Note, api_call, flags_and_words
 
 RULES = 'merges without --auto, the approved label, AGENT_AUTOMERGE'
-LEAST = (1260, 1198)
+LEAST = (1294, 1215)
 
 VALUES = ['x', '"a b"', "'a b'", '"say \\"a b\\" c"', "'a\\'", '"a\\\\"', 'a\\ b', "it\\'s", '"it\'s"', "'a\"b'", '"a;b"', "'a|b'", "'\\'", '""', "''",
           '"\\""', "'\"'", 'a"b c"d', "x'y z'w", '"(gh pr view)"', "\"don't\"", "'say \"a b\" c'", 'a\\\\', '"a\\\\\\"b"', '\\"', "\\'\\'",
           '$(echo x)', '$(echo x y)', '$(echo x | cat)', '"$(echo x)"', '"$(echo x y)"', "$(echo 'a b')"]
 FLAGS = ['-t', '-b', '--title', '--body', '-R', '--repo']
 BLANKS = [' '] * 16 + ['  ', ' \\\n  ', '\t', ' 2>/dev/null ', ' 2>&1 ', ' >"a b" ', ' &>x.log ', ' </dev/null ', '>x.log ', ' 2> x.log ']
+AROUND = ['(%s)', '{ %s; }', 'if true; then %s; fi']
 LABELS = ['-l approved', '-lapproved', '-dl approved', '-dl=approved', '-dlbug,approved', '--label approved', '-l "approved"',
           "--label='bug,approved'", '-l bug -l approved', '-l"approved"', '--add-label "bug,approved"']
 
 
 def commands() -> list[Command]:
-    return [command(numbers) for numbers in (random.Random(1), random.Random(2)) for _ in range(700)]
+    made = [command(numbers) for numbers in (random.Random(1), random.Random(2)) for _ in range(700)]
+    for kind, end in ('merge, quotes in a value', ''), ('harmless merge, quotes in a value', ' --auto'):
+        words = ['gh', 'pr', '-b "say \\"a b\\" c"', 'merge', '5' + end]
+        made += [Command(kind, wrapper % ' '.join(words)) for wrapper in ['%s', *AROUND]]
+        made += [Command(kind, ' '.join([*words[:at], spelled, *words[at + 1:]])) for at in (0, 1, 3) for spelled in spellings(words[at])]
+    return made
+
+
+def spellings(word: str) -> list[str]:
+    return ['"%s"' % word, "'%s'" % word, word[0] + '"' + word[1:] + '"', '\\' + word, word[0] + "'" + word[1:] + "'"]
 
 
 def command(numbers: random.Random) -> Command:
@@ -26,7 +36,7 @@ def command(numbers: random.Random) -> Command:
     pick = numbers.choice
 
     def word(w):
-        return pick([w] * 6 + ['"%s"' % w, "'%s'" % w, w[0] + '"' + w[1:] + '"', '\\' + w, w[0] + "'" + w[1:] + "'"])
+        return pick([w] * 6 + spellings(w))
 
     def flag():
         name, value = pick(FLAGS), pick(VALUES)
@@ -49,7 +59,7 @@ def command(numbers: random.Random) -> Command:
         return pick(['echo ', 'printf %s ', ': ', "tr '\\' / <<<", 'echo -n ']) + pick(VALUES)
 
     parts = [harmless() for _ in range(pick([0, 1, 2]))]
-    place, wrapper = numbers.randint(0, len(parts)), pick(['%s', '%s', '(%s)', '{ %s; }', 'if true; then %s; fi'])
+    place, wrapper = numbers.randint(0, len(parts)), pick(['%s', '%s', *AROUND])
     kind, words = variable() if numbers.random() < 0.25 else pr()
     call = words[0]
     for each in words[1:]:
