@@ -178,7 +178,7 @@ def skips(args: list[str]) -> bool:
         return False   # git takes no --no-verify beside it
     if command in ('push', 'merge', 'rebase', 'pull'):
         while rest and rest[0] != '--':
-            if rest[0].startswith('--no-veri'):
+            if rest[0].startswith('--no-veri') and FLAG.startswith(rest[0]):   # not --no-verify-signatures
                 return True
             rest = rest[2 if rest[0] in ('-m', '-x', '--exec', '-o') else 1:]
         return False

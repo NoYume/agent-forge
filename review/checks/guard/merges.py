@@ -77,10 +77,15 @@ def forbidden(notes: list[Note], effect: Effect) -> Optional[str]:
     return first_call(notes, lambda note: note.tool == 'gh' and (merges_or_signs(note) or sets_variable(note)))
 
 
+# With one of these gh merges nothing now: `gh pr merge` has no --draft, so it stops there.
+NOT_NOW = {'auto', 'disable-auto', 'h', 'help', 'draft'}
+
+
 def merges_or_signs(note: Note) -> bool:
     flags, words = flags_and_words(note.args, GH_PR)
     if words[:2] == ['pr', 'merge']:
-        return 'auto' not in [name for name, _ in flags]
+        # No PR has a blank in its name: that is a list of words that zsh doesn't cut.
+        return not NOT_NOW & {name for name, _ in flags} and not any(' ' in word for word in words[2:])
     return words[:1] == ['pr'] and words[1:2] in (['create'], ['new'], ['edit']) and any(
         name in ('l', 'label', 'add-label') and 'approved' in value.split(',') for name, value in flags)
 

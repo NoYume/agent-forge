@@ -5,4 +5,16 @@
 #       of what stands behind "Call:". That ends with the lines, for a call that stands at two places. The lines alone are
 #       refused, because another call can come to stand there. The line excuses the call whatever comes of its failure, also
 #       a result that a later test finds.
+# guard-texts never prints a command. There text is a part of it as it stands in the file, and it has to fit one command only.
 # check	script	text	reason	PR
+guard-texts	research/notes/lint-loop-guard-comparison.md	read b; git push	The header names `read b`, a word that only a run would tell.	#82
+guard-texts	research/notes/lint-loop-guard-comparison.md	git${IFS}commit	The header names a word with a variable that nothing in the command sets.	#82
+guard-texts	review/git-guard.sh	for b (main dev)	This is the header's own example of zsh's short loops.	#82
+guard-texts	review/git-guard.sh	git ${X:-push}	This is the header's own example of a value for one program alone.	#82
+guard-texts	review/tests/cases.tsv	in $(git branch --merged main) feature/y	The header names a word that only a run would tell, here what a substitution prints.	#82
+guard-texts	review/tests/cases.tsv	set -- main; git push	The header names the arguments of a shell.	#102
+guard-texts	review/tests/cases.tsv	IFS=,; for b in $LIST	The header names words cut by another IFS.	#82
+guard-texts	review/tests/cases.tsv	read b < f; git push	The header names `read b`, a word that only a run would tell.	#82
+guard-texts	review/tests/cases.tsv	while read -r b; do git push	The header names `read b`, a word that only a run would tell.	#82
+guard-texts	review/tests/cases.tsv	(X=y); git checkout $X	The header names a value that only counts in a shell of its own.	#82
+guard-texts	review/tests/cases.tsv	origin $(git branch --list	The header names a word that only a run would tell, here what a substitution prints.	#82

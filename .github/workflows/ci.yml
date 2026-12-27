@@ -48,7 +48,7 @@ jobs:
       # The compiled files go to RUNNER_TEMP, so that the checkout gets no __pycache__.
       - name: Python syntax
         if: matrix.part == 'guard'
-        run: PYTHONPYCACHEPREFIX="$RUNNER_TEMP/pycache" python3 -m py_compile review/checks/exceptions.py review/checks/failing-calls/check review/checks/failing-calls/judge.py review/checks/failing-calls/wrap.py review/checks/guard/compare.py review/checks/guard/hooks.py review/checks/guard/merges.py review/checks/guard/pushes.py review/checks/guard/settings.py review/checks/guard/shared.py review/checks/guard/stand-in.py review/checks/guard/check review/tests/run-exceptions.py review/tests/verify-cases/reach.py review/tests/verify-cases/rewrite.py
+        run: PYTHONPYCACHEPREFIX="$RUNNER_TEMP/pycache" python3 -m py_compile review/checks/exceptions.py review/checks/failing-calls/check review/checks/failing-calls/judge.py review/checks/failing-calls/wrap.py review/checks/guard/compare.py review/checks/guard/hooks.py review/checks/guard/merges.py review/checks/guard/pushes.py review/checks/guard/settings.py review/checks/guard/shared.py review/checks/guard/stand-in.py review/checks/guard/check review/checks/guard/texts.py review/tests/run-exceptions.py review/tests/verify-cases/reach.py review/tests/verify-cases/rewrite.py
 
       # Errors only until the older scripts have been cleaned up against shellcheck's warnings.
       - name: shellcheck

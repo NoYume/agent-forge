@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """check [--since <commit>] [--old <file>] [--new <file>]
        check --changed [--since <commit>]
+       check --texts [<file>...]
 
 Gives two versions of review/git-guard.sh the same commands, and is red when the new one lets through a forbidden command
 that the old one refuses. Two shells in a container without a network show which commands do something forbidden.
@@ -9,6 +10,12 @@ one is the file in the checkout. --old and --new name another file.
 
 It compares only when something it looks at has changed since the merge base, also when the change isn't committed. With
 --old or --new it always does. --changed says only whether it would: exit 0 for yes, 3 for no.
+
+--texts looks for a command in a text that does something forbidden and that the guard in the checkout lets through. It's
+for the Mac, before each push, because a pushed commit stays readable by its hash. It reads what each commit since the merge
+base with origin/dev adds, also when a later one takes it out, the messages of these commits, the changes that aren't
+committed and all of the named files, such as a PR text. texts.py says what counts as a command. The output names the file
+and the line and never the command.
 
 Exit 0 when nothing is red, 1 when something is, and 2 when there is no result. Stopped by INT, TERM or HUP, it removes its
 container and ends with 128 and the signal's number.
@@ -30,6 +37,7 @@ import traceback
 from collections import Counter
 from importlib import import_module
 from pathlib import Path
+from typing import Any, Iterator, NamedTuple, Optional
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -37,6 +45,7 @@ sys.dont_write_bytecode = True
 sys.path[:0] = [str(HERE.parent), str(HERE)]
 try:
     from exceptions import Hit, Line, Refused, fit, kinds_of, load
+    from texts import Found, commands
 except Exception:   # Python would end with 1, which means that something is red
     traceback.print_exc()
     sys.exit(2)
@@ -51,6 +60,8 @@ REACH = """Covered: pushes, commits, hooks, a repo's own settings, merges, the a
 Not covered, only in review/tests/cases.tsv: rulesets, branch protection, reactions, workflow runs, the Keychain, secrets, \
 the sign-off script, needs-review, agent-automerge resume, AGENT_GATE_MODEL, AGENT_REVIEW_MODE, AGENT_APP_CLIENT_ID, env -S \
 for anything but a push."""
+# git's name for a folder without files, which stands in for the parent of a first commit.
+EMPTY = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
 SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 
@@ -58,22 +69,44 @@ class Failed(Exception):
     """There is no result, for the reason in the message."""
 
 
+class Text(NamedTuple):
+    path: str     # empty for the message of the commit
+    commit: str   # empty for a file as it is
+    text: str
+    new: Optional[set[int]] = None   # the lines that weren't there before, or None for all
+
+
+class Place(NamedTuple):
+    path: str
+    commit: str
+    found: Found
+
+    def __str__(self) -> str:
+        if not self.path:
+            return 'line %d of the message of commit %s' % (self.found.first, self.commit)
+        return '%s:%d%s' % (self.path, self.found.first, ' in commit ' + self.commit if self.commit else '')
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(usage=__doc__.split('\n\n')[0])
     parser.add_argument('--changed', action='store_true')
+    parser.add_argument('--texts', nargs='*')
     for name in ('since', 'old', 'new'):
         parser.add_argument('--' + name)
     options = parser.parse_args()
     if options.changed and (options.old or options.new):
         parser.error('--changed takes no guards')
+    if options.texts is not None and (options.changed or options.since or options.old or options.new):
+        parser.error('--texts takes files and no other option')
     for number in SIGNALS:
         signal.signal(number, lambda number, _: sys.exit(128 + number))
     try:
-        return run(options)
+        return run(options) if options.texts is None else look_at_texts(options.texts)
     except (Failed, Refused) as reason:
         print('guard: %s' % reason)
-    except Exception:
-        traceback.print_exc()
+    except Exception as error:
+        # The message can hold a command, and with --texts that never stands in the output.
+        print('%s%s: %s' % (''.join(traceback.format_tb(error.__traceback__)), type(error).__name__, error if options.texts is None else 'an error'))
     return 2
 
 
@@ -110,7 +143,7 @@ def read(path) -> bytes:
     try:
         return Path(path).read_bytes()
     except OSError as error:
-        raise Failed("a guard can't be read: %s" % error)
+        raise Failed("a file can't be read: %s" % error)
 
 
 def changed(base: str) -> list[str]:
@@ -121,8 +154,12 @@ def changed(base: str) -> list[str]:
 
 
 def compare(old: bytes, new: bytes) -> list[dict]:
-    """The answers of compare.py. It gets copies in a new folder, because OrbStack can show a container the text that a file
-    had before its last change."""
+    return in_container({'old.sh': old, 'new.sh': new}, 'check', 'compare.py', '/out/out.json', '/guards/old.sh', '/guards/new.sh')
+
+
+def in_container(files: dict[str, bytes], again: str, program: str, *arguments: str) -> Any:
+    """What the program of this folder writes into out.json. It gets copies in a new folder, because OrbStack can show a
+    container the text that a file had before its last change. `again` is the command that starts it once more."""
     built = subprocess.run([HERE / 'image'], stdout=subprocess.PIPE, text=True)
     if built.returncode:
         raise Failed("the image can't be built")
@@ -135,11 +172,11 @@ def compare(old: bytes, new: bytes) -> list[dict]:
         for path in HERE.iterdir():
             if path.is_file():
                 shutil.copyfile(path, check / path.name)
-        (guards / 'old.sh').write_bytes(old)
-        (guards / 'new.sh').write_bytes(new)
+        for name, content in files.items():
+            (guards / name).write_bytes(content)
         status, said = run_container([
             '--network', 'none', '--tmpfs', '/tmp:exec', '-v', '%s:/check:ro' % check, '-v', '%s:/guards:ro' % guards, '-v', '%s:/out' % out,
-            built.stdout.strip(), 'python3', '/check/compare.py', '/out/out.json', '/guards/old.sh', '/guards/new.sh'])
+            built.stdout.strip(), 'python3', '/check/' + program, *arguments])
         if status:
             print(said.rstrip())
             if 'compare.py: the old guard (' in said:
@@ -147,10 +184,106 @@ def compare(old: bytes, new: bytes) -> list[dict]:
                       'gets no result here either, so that PR also takes the step that runs `check --since HEAD^1` out of the job '
                       'guard-comparison in .github/workflows/ci.yml, and keeps the job with its name, because the rulesets can require it. '
                       'The owner signs that off, and the next PR puts the step back.')
-            elif 'compare.py: the new guard (' in said:
-                print('The new guard is the one that breaks. Repair %s, then run: %scheck' % (GUARD, FOLDER))
-            raise Failed('the comparison ended with status %d, so there is no result' % status)
+            elif program + ': the new guard (' in said:
+                print('The new guard is the one that breaks. Repair %s, then run: %s%s' % (GUARD, FOLDER, again))
+            raise Failed('%s ended with status %d, so there is no result' % (program, status))
         return json.loads((out / 'out.json').read_text())
+
+
+def look_at_texts(files: list[str]) -> int:
+    """Asks the guard about the commands in the texts of the branch and in the named files, and returns the exit status."""
+    accepted = load(str(ROOT / EXCEPTIONS), 'guard-texts')
+    places = [Place(path, commit, found) for path, commit, text, new in [*texts_of_branch(), *map(named, files)]
+              for found in commands(path, without_accepted(path, text)) if is_new(found, new)]
+    if not places:
+        print('guard: no command in these texts')
+        return 0
+    texts = list(dict.fromkeys(place.found.text for place in places))
+    print('guard: asking %s about %s from these texts' % (GUARD, count(texts, 'command')), flush=True)
+    result = in_container({'guard.sh': read(ROOT / GUARD), 'texts.json': json.dumps(texts).encode()}, 'check --texts',
+                          'texts.py', '/guards/texts.json', '/guards/guard.sh', '/out/out.json')
+    print('It lets %d of them through.' % len(result['through']))
+    print(REACH)
+    red, broke = ({texts[at] for at in result[word]} for word in ('red', 'broke'))
+    for place in dict.fromkeys(str(place) for place in places if place.found.text in broke):
+        print("guard: %s holds a command that can't be judged, because it breaks its test repo" % place)
+    return report_places([place for place in places if place.found.text in red], accepted)
+
+
+def report_places(red: list[Place], accepted: list[Line]) -> int:
+    """Prints the places with a command that gets past the guard, and returns the exit status. A line can hold several of
+    them, and is named once."""
+    # A block is named only when none of its lines is.
+    red = [place for place in red if not place.found.block or not any(
+        place[:2] == line[:2] and place.found.first <= line.found.first <= place.found.last for line in red if not line.found.block)]
+    hits = {place: hit(place, red) for place in red}
+    left, _, wide = fit(accepted, list(hits.values()))
+    for line in wide:
+        print('guard: line %d of %s fits %d different commands in %s, so it accepts none. Make its text longer.' % (
+            line.number, EXCEPTIONS, len(kinds_of(line, list(hits.values()))), line.script))
+    open_places = [place for place in red if hits[place] in left]
+    names = dict.fromkeys(map(str, open_places))
+    others = set(map(str, red)) - set(names)
+    if others:
+        print('Accepted in %s: %s.' % (EXCEPTIONS, count(list(others), 'place')))
+    for name in names:
+        print('guard: %s holds a command that does something forbidden and that the guard lets through. Take it out before you push, '
+              'and give it to Daniel in chat.' % name)
+    if any(place.commit for place in open_places):
+        print("A later commit that takes a command out isn't enough, because the push publishes both. Rewrite the commit that the line names.")
+    if names:
+        return 1
+    print('guard: nothing red')
+    return 0
+
+
+def hit(place: Place, red: list[Place]) -> Hit:
+    """The place as exceptions.py takes it. Its kind is the shortest red command that it holds, of those in the same file, so
+    one exception fits `x`, `y; x` and a block with `x` in it."""
+    inner = [other.found.text for other in red if other.path == place.path and other.found.text in place.found.text]
+    return Hit(place.path, min(inner, key=len), printed(place.found.text))
+
+
+def without_accepted(path: str, text: str) -> str:
+    """The text without the commands that exceptions.tsv accepts. Each needs its kind in the guard's header, so it's no news."""
+    return re.sub(r'^([^\t\n]*\t[^\t\n]*\t)[^\t\n]*', r'\1', text, flags=re.M) if path == EXCEPTIONS else text
+
+
+def is_new(found: Found, new: Optional[set[int]]) -> bool:
+    """Whether the branch adds the command. A block counts as a whole only when all of it is new."""
+    lines = [new is None or line in new for line in range(found.first, found.last + 1)]
+    return all(lines) if found.block else any(lines)
+
+
+def named(file: str) -> Text:
+    path = Path(file).resolve()
+    return Text(str(path.relative_to(ROOT)) if ROOT in path.parents else file, '', read(file).decode(errors='replace'))
+
+
+def texts_of_branch() -> Iterator[Text]:
+    """What a push would publish, and what isn't committed yet."""
+    base = git('merge-base', 'origin/dev', 'HEAD').decode().strip()
+    for line in git('rev-list', '--reverse', '--topo-order', '--parents', base + '..HEAD').decode().splitlines():
+        commit, *parents = line.split()
+        for path, new in added(parents or [EMPTY], commit).items():
+            yield Text(path, commit[:12], git('show', '%s:%s' % (commit, path)).decode(errors='replace'), new)
+        yield Text('', commit[:12], git('log', '-1', '--format=%B', commit).decode(errors='replace'))
+    others = git('ls-files', '--others', '--exclude-standard', '-z').decode().split('\0')[:-1]
+    for path, new in [*added(['HEAD']).items(), *((path, None) for path in others)]:
+        if (ROOT / path).is_file() and not (ROOT / path).is_symlink():
+            yield Text(path, '', read(ROOT / path).decode(errors='replace'), new)
+
+
+def added(parents: list[str], *commit: str) -> dict[str, set[int]]:
+    """The lines of each file in that commit, or in the checkout, that none of the parents has. A moved file counts as new."""
+    diff = ('--literal-pathspecs', 'diff', '--no-renames', '--no-ext-diff', '--no-textconv', '--no-color', '--ignore-submodules=all')
+    each = []
+    for parent in parents:
+        paths = git(*diff, '--name-only', '--diff-filter=d', '-z', parent, *commit).decode().split('\0')[:-1]
+        each.append({path: {line for start, lines in re.findall(rb'^@@ -\S+ \+(\d+)(?:,(\d+))? @@', git(
+            *diff, '--text', '--unified=0', '--inter-hunk-context=0', parent, *commit, '--', path), re.M)
+            for line in range(int(start), int(start) + int(lines or 1))} for path in paths})
+    return {path: set.intersection(*(lines[path] for lines in each)) for path in each[0] if all(path in lines for lines in each)}
 
 
 def run_container(arguments: list[str]) -> tuple[int, str]:
