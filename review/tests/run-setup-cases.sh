@@ -31,7 +31,7 @@ su; want_rc "full: run" 0
 check "full: says what the policy lacks" grep -qF "the Actions policy '$policy_name' changes conditions.workflow_path.include" "$c/out"
 check "full: the policy covers all three workflows" test "$(policy_files)" = '[".github/workflows/risk-gate.yml",".github/workflows/digest.yml",".github/workflows/review.yml"]'
 check "full: says what the dev ruleset stops and starts requiring" grep -qxF "  ruleset 'agent-pr: dev' stops requiring: e2e, risk-gate. It starts requiring: check, review verdict, risk-gate (dev), risk-gate verdict (dev)." "$c/out"
-check "full: names the CI check" grep -qxF 'Required CI checks on PRs into dev: check' "$c/out"
+check "full: names the CI check" grep -qxF 'CI checks that setup requires on PRs into dev: check' "$c/out"
 check "full: the repo-level token is deleted" logged 'secret delete CLAUDE_CODE_OAUTH_TOKEN'
 check "full: says the repo is set up" grep -qxF "$set_up" "$c/out"
 
