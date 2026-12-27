@@ -188,10 +188,19 @@ if has "${gh}repo${gap}(edit|delete|rename|archive)|${gh}(ruleset|rs)${gap}(crea
 fi
 # A list behind a repo that one variable or substitution names (`repos/$REPO/issues`) gets a part in front, so that it
 # is not taken for a name. `merges`, `hooks` and `keys` are left out: a write to them reaches main or adds a way into the
-# repo, so a path that ends in one counts as the repo's and is refused.
+# repo, so a path that ends in one counts as the repo's and is refused. GitHub has no PATCH, PUT or DELETE for a list, so
+# beside a method that isn't written out as GET or POST the path stays: `$REPO` may be the owner of a repo called `actions`.
 lists='issues|pulls|releases|labels|comments|dispatches|forks|milestones|deployments|actions|git|contents'
+# This awk marks each line that has such a method, outside the quoted text of a field, with \001 in front. So does a flag
+# that a variable or a brace is part of, and a line that would take long.
+other_method='length($0) > 20000 { print "\001" $0; next }
+  { s = " " $0; gsub(/[[:space:]](-[fF]|--field|--raw-field)([[:space:]]+|=)?([][A-Za-z0-9_.-]+=)?("[^"]*"|\047[^\047]*\047)/, " ", s)
+  gsub(/(-[A-Za-z]*X|--method|--request)[[:space:]="\047]*([Gg][Ee][Tt]|[Pp][Oo][Ss][Tt])([^A-Za-z0-9_$`{]|$)/, " ", s)
+  if (s ~ /[^A-Za-z0-9_-](-[A-Za-z]*X|--method|--request)|[[:space:]"\047]--?[A-Za-z]*[$`{]/) printf "\001"; print }'
 flat=$typed
-[[ $typed != *repos/* || $typed != *\$* ]] || flat=$(LC_ALL=C sed -E "s#(repos/[\"']?(\\\$\([^()]*\)|\\\$\{?[A-Za-z_][A-Za-z0-9_]*\}?)[\"']?)/($lists)([[:space:]\"';&|)>?]|\$)#\1/_/\3\4#g" <<<"$typed")
+if [[ $typed == *repos/* && $typed == *\$* && $(LC_ALL=C awk "$other_method" <<<"$typed") != *$'\001'* ]]; then
+  flat=$(LC_ALL=C sed -E "s#(repos/[\"']?(\\\$\([^()]*\)|\\\$\{?[A-Za-z0-9_]+\}?)[\"']?)/($lists)([[:space:]\"';&|)>?]|\$)#\1/_/\3\4#g" <<<"$typed")
+fi
 # Without the slash, an operator behind the name is taken for part of it. `<` is left to a <placeholder>.
 repo_url='repos/[^/[:space:]]+/[^/[:space:]]+(/?([[:space:]\"'"'"']|$)|/[;&|)>])'
 settings="Repo settings, rulesets and branch protection are the user's. Give the user the command instead."
@@ -212,9 +221,13 @@ var_end="([[:space:];&|)>]|[\"']([^/]|$)|$)"   # behind a quote, a slash goes on
 # path: the bare copy has no quoted text with a blank, so a path such as "repos/$(cat repo)" is gone from it, and in the
 # others a quoted `gh` starts a match that its closing quote ends. It holds the text twice, the first time with a $(...)
 # around another one left as it is.
-[[ $typed != *repos/* ]] || flat+=$'\n'$(joined "$cmd" | LC_ALL=C sed -E 's/`[^`]*`/$_/g; s/\$\([^()]*\)/$_/g; p; s/\$\([^()]*\)/$_/g' | words |
-  LC_ALL=C sed -E "/repos\//{ s/\"([^\"[:space:]]*)\"/\1/g; s#(repos/[^/[:space:]]+)/($lists)([[:space:];&|)>]|\$)#\1/_/\2\3#g; }")
-found=$(grep -Eo -- "${w}gh$words" <<<"$flat" | grep -E '[[:space:]]api([[:space:]]|$)' | grep -E -- "[[:space:]]$var_path$var_end" | grep -E -- "$writes")
+found=''
+if [[ $typed == *repos/* ]]; then
+  flat+=$'\n'$(joined "$cmd" | LC_ALL=C sed -E 's/`[^`]*`/$_/g; s/\$\([^()]*\)/$_/g; p; s/\$\([^()]*\)/$_/g' | words |
+    LC_ALL=C sed -E "/repos\//s/\"([^\"[:space:]]*)\"/\1/g")
+  found=$(grep -Eo -- "${w}gh$words" <<<"$flat" | grep -E '[[:space:]]api([[:space:]]|$)' |
+    LC_ALL=C awk "$other_method" | LC_ALL=C sed -E "/^"$'\001'"/!s#(repos/(\\\$\([^()]*\)|[^/[:space:]]+))/($lists)([[:space:]\"';&|)>]|\$)#\1/_/\3\4#g" | grep -E -- "[[:space:]]$var_path$var_end" | grep -E -- "$writes")
+fi
 [[ -z $found ]] || found=$(LC_ALL=C awk '/[[:space:]](-X|--method)[[:space:]=]*["\047]?[Gg][Ee][Tt]["\047]?([[:space:]]|$)/ && !/(-X|--method)[[:space:]=]*["\047]?([Pp][OoUuAa]|[Dd][Ee])/ { next } 1' <<<"$found")
 if [[ -n $found ]] && { ! LC_ALL=C awk 'length($0) > 2000 { exit 1 }' <<<"$found" ||
      grep -Eq -e "${w}gh$words$writes$part*${words}[[:space:]]+$var_path$var_end" -e "${w}gh${words}[[:space:]]+${var_path}[\"']?$words$writes" <<<"$found"; }; then
@@ -572,7 +585,8 @@ read_commands() {
     nested--
   }
   function end_chain() { end_command(); chain = ++chains; fresh = 1; from_pipe = 0 }
-  # kind is "(" for a subshell, and "$" or "`" for a substitution, which is part of the word around it.
+  # kind is "(" for a subshell, "$" or "`" for a substitution, which is part of the word around it, and "<" for one that
+  # stands for a file.
   function open(kind) {
     if (kind == "(" && redirect == "") end_command()
     d++; kinds[d] = kind; starts[d] = i; quotes[d] = q; words[d] = word part; haves[d] = has
@@ -626,7 +640,8 @@ read_commands() {
     q = quotes[d]; word = words[d]; part = ""; has = haves[d]; line = lines[d]; keep = keeps[d]; has_env = has_envs[d]; redirect = redirects[d]
     outer = outers[d]; chain = inner[d]; script = scripts[d]; block = blocks[d]; fresh = freshes[d]; leads = leadses[d]
     at = ats[d]; sets = setses[d]; last = lasts[d]; runner = runners[d]; says = sayses[d]; printf_ = printfs[d]; first = firsts[d]; from_pipe = from_pipes[d]; count = counts[d]; loose = looses[d]
-    if (kinds[d] != "(" || redirect != "") {   # a long one is left out, but for an -S in it: what it runs is printed already
+    if (kinds[d] == "<") add("/dev/fd/63")
+    else if (kinds[d] != "(" || redirect != "") {   # a long one is left out, but for an -S in it: what it runs is printed already
       # One that holds a flag that skips hooks, or the hooks key, is kept whole, up to 2000 characters, so that it gets
       # the answer of a short one. Not beside an --auto, which a merge has to have as its own word.
       t = substr($0, starts[d], i - starts[d] + 1)
@@ -731,6 +746,7 @@ read_commands() {
         continue
       }
       if (c == "#" && !has) { while (i < n && C[i + 1] != "\n") i++; continue }
+      if (c ~ /[<>]/ && C[i + 1] == "(" && redirect == "") { open("<"); i++; continue }   # <(...) and >(...) are a word, the name of a file
       if (c ~ /[<>]/ || (c == "&" && C[i + 1] == ">")) {
         if (word part ~ /^[0-9]+$/) { word = part = ""; has = 0 }
         end_word()
@@ -1545,34 +1561,49 @@ judge_api() {
   [[ $may_delete == 0 || $no_runs == 1 || ( $method != DELETE && $method != *[\$\`]* ) ]] || deny "$runs_reason"
 }
 
+posts() { known "$1"; [[ $filled =~ ^([Gg][Ee][Tt]|[Pp][Oo][Ss][Tt])$ ]]; }   # posts <method>: no other method than GET or POST
 judge_curl() { # judge_curl <words>: the methods and paths of GitHub's settings, reactions and runs; curl reaches other services too
-  local method='' body=0 path=0 marks=0 runs=0 short github='(github[^/]*|\$[^/]*|/api/v3)/'
+  local method='' body=0 path=0 list=0 other=0 value=0 is_value marks=0 runs=0 letter short github='(github[^/]*|\$[^/]*|/api/v3)/'
   local repo_path="$github"'((repos|repositories|orgs)/.*/(rulesets|branches/.*/protection)|repos/(\$[^/?]+|[^/]+/[^/?]+)/?(\?|$))'
-  local below="$github"'repos/\$[^/?]+/('"$lists"')/?(\?|$)'   # a list behind a repo that one word names, as in $flat
+  # A list behind a repo that one word names, as in $flat. It counts as one only when no request can have another method
+  # than GET or POST: not with a -T, a file of options, or a word that may hold some.
+  local below="$github"'repos/\$[^/?]+/('"$lists"')/?(\?|$)'
   # A path below a repo that is written out, and not in a substitution in front: that one may be what names the repo.
   local named='^[^(`?]*/repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/[^?]'
   while (( $# )); do
+    is_value=$value value=0
     case $1 in
-      --request) method=${2:-}; shift ;;
-      --data* | --json | --form* | --upload-file) body=1; shift ;;
+      --request) method=${2:-}; posts "$method" || other=1; shift ;;
+      --data* | --json | --form*) body=1; shift ;;
+      --upload-file) body=1 other=1; shift ;;
+      --config) other=1 ;;
+      --header | --user | --output | --write-out | --max-time | --retry) value=1 ;;   # a variable behind it is no flag
       --get) method=GET ;;
-      --*) ;;
+      --*) [[ $1 != *[\$\`]* && --request != "$1"* ]] || other=1 ;;
       -*)
         # Joined short options, up to the first that takes a value: the rest of the word, or the next one.
-        if [[ $1 =~ ^-[sSfLkgiIvNnjqRZOJ0-9#]*G ]]; then method=GET; fi
-        if [[ $1 =~ ^-[sSfLkgiIvNnjqRZOJG0-9#]*([XdFT])(.*)$ ]]; then
-          if [[ ${BASH_REMATCH[1]} == X ]]; then method=${BASH_REMATCH[2]:-${2:-}}; else body=1; fi
-          [[ -n ${BASH_REMATCH[2]} ]] || shift
-        fi ;;
+        if [[ $1 =~ ^-[sSfLkgiIvNnjqRZOJaBlp0-9#]*G ]]; then method=GET; fi
+        if [[ $1 =~ ^-[sSfLkgiIvNnjqRZOJaBlpG0-9#]*([XdFTKHuowm])(.*)$ ]]; then
+          letter=${BASH_REMATCH[1]} short=${BASH_REMATCH[2]}
+          case $letter in
+            X) method=${short:-${2:-}}; posts "$method" || other=1 ;;
+            [dF]) body=1 ;;
+            T) body=1 other=1 ;;
+            K) other=1 ;;
+            *) [[ -n $short ]] || value=1 ;;
+          esac
+          [[ -n $short || $letter != [XdFT] ]] || shift
+        elif [[ $1 == *[\$\`]* ]]; then other=1; fi ;;
       *)
         # Also with each substitution made one word: a path in it, as in `$(basename "$PWD")`, is no part of this one.
         short=$1
         while [[ $short == *repos/* ]] && (( ${#short} <= 500 )) && [[ $short =~ \$\([^()]*\)|\`[^\`]*\` ]]; do short=${short/"${BASH_REMATCH[0]}"/\$_}; done
         known "$1"
+        (( is_value )) || [[ $1 != [\$\`]* || ( $filled == */repos/* && $filled != -* ) ]] || other=1
         # The shortened word adds nothing when it is the filled one, when nothing was replaced and every variable is filled,
         # or when the filled one names the repo and goes on: `R=o/r; curl .../repos/$R/$KIND`.
         [[ $short != "$filled" && ( $short != "$1" || $filled == *[\$\`]* ) && ! $filled =~ $named ]] || short=''
-        for short in "$filled" ${short:+"$short"}; do [[ ! $short =~ $repo_path || $short =~ $below ]] || path=1; done
+        for short in "$filled" ${short:+"$short"}; do [[ ! $short =~ $repo_path ]] || if [[ $short =~ $below ]]; then list=1; else path=1; fi; done
         [[ $filled =~ $github(repos|repositories|orgs|teams)/ ]] && is_reactions "$filled" && marks=1
         [[ $filled =~ $github$runs_path ]] && runs=1 ;;
     esac
@@ -1580,7 +1611,7 @@ judge_curl() { # judge_curl <words>: the methods and paths of GitHub's settings,
   done
   known "$method"; method=$(tr '[:lower:]' '[:upper:]' <<<"$filled")
   [[ $method =~ ^(POST|PUT|PATCH|DELETE)$ || ( -z $method && $body == 1 ) ]] || return 0
-  (( ! path )) || deny "$settings"
+  (( ! path && ! ( list && other ) )) || deny "$settings"
   (( ! marks )) || deny "$reactions_reason"
   [[ $runs == 0 || $method != DELETE ]] || deny "$runs_reason"
 }

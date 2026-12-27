@@ -2928,6 +2928,45 @@ allow	feature	curl -d @issue.json "https://api.github.com/repos/$(cat repo)/issu
 allow	feature	R=o/r; gh api "repos/$REPO/issues" -f title=x
 allow	feature	gh api "repos/$REPO/issues" -f title=x
 allow	feature	gh api "repos/${REPO}/pulls" -f title=x -f head=a -f base=dev
+# GitHub has no PATCH, PUT or DELETE for a list, so there the variable may be the owner of a repo called `actions`.
+deny	feature	gh api -X DELETE "repos/$OWNER/actions"
+deny	feature	gh api -XDELETE repos/$OWNER/actions
+deny	feature	gh api -X=DELETE repos/$OWNER/releases
+deny	feature	gh api -X DELETE "repos/${OWNER}/issues/"
+deny	feature	gh api -X DELETE "repos/$(cat owner)/actions"
+deny	feature	gh api -X PATCH "repos/$ORG/actions" -F allow_auto_merge=true
+deny	feature	gh api "repos/$ORG/actions" -F allow_auto_merge=true --method patch
+deny	feature	gh api --method=PUT "repos/$ORG/contents" -F a=b
+deny	feature	gh api -X "$M" "repos/$OWNER/actions" -F a=b
+deny	feature	bash -c 'gh api -X DELETE repos/$OWNER/releases'
+deny	feature	mk() { gh api -X DELETE "repos/$1/issues"; }; mk o
+deny	feature	curl -X DELETE https://api.github.com/repos/$OWNER/actions
+deny	feature	curl -X PATCH "https://api.github.com/repos/$ORG/git" -d '{"has_wiki":false}'
+deny	feature	curl -X PATCH "https://api.github.com/repos/$ORG/actions?x=1" -d @b.json
+deny	feature	curl --request delete "https://api.github.com/repos/$(cat owner)/issues"
+deny	feature	M=DELETE; curl -X $M "https://api.github.com/repos/$OWNER/actions"
+deny	feature	args=(-X PATCH); curl "${args[@]}" "https://api.github.com/repos/$OWNER/actions" -d @b.json
+deny	feature	F="-X PATCH"; curl $F "https://api.github.com/repos/$OWNER/actions" -d @b.json
+deny	feature	curl -X DELETE "https://api.github.com/repos/$OWNER/actions" --next -X POST "https://api.github.com/repos/$R/issues" -d x
+deny	feature	curl -lX PATCH "https://api.github.com/repos/$OWNER/actions" -d @b.json
+deny	feature	curl --req PATCH "https://api.github.com/repos/$OWNER/actions" -d @b.json
+deny	feature	curl -d @b.json "https://api.github.com/repos/$OWNER/actions" -K cfg
+deny	feature	curl -T b.json "https://api.github.com/repos/$OWNER/actions"
+deny	feature	x=ATCH; gh api -X "P$x" "repos/$OWNER/actions" -F private=true
+deny	feature	echo PATCH | xargs -I{} gh api -X {} "repos/$OWNER/actions" -F private=true
+deny	feature	f=--method; gh api "$f" PATCH "repos/$OWNER/actions" -f a=b
+deny	feature	gh api -$f PATCH "repos/$OWNER/actions" -F private=true
+deny	feature	gh api -X <b.json PATCH "repos/$OWNER/actions" --input -
+allow	feature	gh api "repos/$(cat repo)/issues" -f title="use -X DELETE here"
+allow	feature	gh api --method POST "repos/$REPO/labels" -f name="$l" -f color=f00
+allow	feature	curl -sS -H "$AUTH" -o out.json -w '%{http_code}' -d @b.json "https://api.github.com/repos/$REPO/issues"
+allow	feature	curl --request POST --header "$AUTH" "https://api.github.com/repos/$REPO/issues" --data "$BODY"
+allow	feature	gh api -X POST "repos/$REPO/issues" -f title=x
+allow	feature	mk() { gh api "repos/$1/issues" -f title=x; }; mk o/r
+allow	feature	curl -X POST "https://api.github.com/repos/$REPO/issues" -d '{"title":"x"}'
+allow	feature	gh api -X PATCH "repos/$(cat repo)/issues/comments/5" -f body=x; gh api "repos/$(cat repo)/issues" --jq length
+allow	feature	gh api -X PATCH "repos/$(cat repo)/issues/5" -f state=closed; gh api "repos/$(cat repo)/issues" -f title=x
+allow	feature	curl -X DELETE "https://api.github.com/repos/$REPO/git/refs/heads/feature/x"; curl "https://api.github.com/repos/$REPO/issues" -d '{"title":"x"}'
 allow	feature	gh api -X POST repos/"$REPO"/labels -f name=bug -f color=f00
 allow	feature	R=o/r; gh api -X POST "repos/$R/dispatches" -f event_type=x
 deny	feature	curl -X PATCH "https://api.github.com/repos/$OWNER/$NAME" -d x=1
@@ -3098,3 +3137,45 @@ allow	feature	gh api -X DELETE "repos/o/r/actions/caches?key=npm&ref=refs/heads/
 allow	feature	gh api -X DELETE orgs/o/packages/container/logs
 allow	feature	gh api -X DELETE user/starred/o/logs
 deny	feature	P="$u/logs"; F="-X DELETE"; gh api $F "$P"
+# A `<( )` or `>( )` is a word, the name of a file: an option in front takes it as its value, and not the word behind it.
+deny	feature	git commit -F <(echo msg) --no-verify
+deny	feature	git commit -F <(echo msg) -n
+deny	feature	git commit --file <(printf '%s\n' "$MSG") -n
+deny	feature	git commit -F <(echo msg; git push origin main)
+deny	main	git commit -F <(echo msg)
+deny	feature	bash <(echo 'git push origin main')
+deny	feature	source <(echo 'git commit -m x --no-verify')
+deny	feature	gh api -H <(echo x) -X DELETE repos/o/r/issues/comments/5/reactions/6
+deny	feature	gh api -H <(echo x) -X DELETE repos/o/r/actions/runs/5
+deny	feature	curl -K <(printf 'header = "Authorization: Bearer %s"' "$T") -X DELETE https://api.github.com/repos/o/r
+deny	feature	curl -s -o >(jq .) -X DELETE "https://api.github.com/repos/$OWNER/$NAME"
+deny	feature	curl -K <(echo x) https://api.github.com/repos/o/r/rulesets/5 -X DELETE
+deny	feature	curl -K <(echo x) -d @b.json https://api.github.com/repos/o/r
+deny	feature	curl -H @<(echo a) -X DELETE https://api.github.com/repos/o/r
+deny	feature	curl -d <(echo x) -X DELETE https://api.github.com/repos/o/r/actions/runs/5
+deny	feature	curl -d <(echo x) -X PATCH "https://api.github.com/repos/$OWNER/actions"
+allow	feature	git commit -F <(echo msg)
+allow	feature	git commit -F <(printf 'first\n\nsecond\n') --signoff
+allow	feature	diff <(git show HEAD:a.txt) <(git show origin/main:a.txt); git push origin feature/x
+allow	feature	exec > >(tee run.log) 2>&1; git push origin feature/x
+allow	feature	while read -r c; do git show "$c" --stat; done < <(git log --format=%h origin/dev..)
+allow	feature	curl -K <(printf 'header = "Authorization: Bearer %s"' "$T") https://api.github.com/repos/o/r
+allow	feature	curl -s -o >(jq .) "https://api.github.com/repos/$OWNER/$NAME"
+allow	feature	curl -H @<(echo a) -d @b.json "https://api.github.com/repos/$REPO/issues"
+# The value of an option of curl is no flag, and hides none behind it.
+allow	feature	curl -H "$AUTH" -o "$OUT" -w "$FORMAT" -d @b.json "https://api.github.com/repos/$REPO/issues"
+deny	feature	curl -o -X DELETE https://api.github.com/repos/o/r -X DELETE
+# A method in the text of a field, or a number in a variable, is no other method for the list.
+allow	feature	gh api "repos/$(cat repo)/issues" -f "title=use -X DELETE here"
+allow	feature	gh api "repos/$(cat repo)/issues" -f 'title=use -X DELETE here'
+allow	feature	gh api "repos/$(cat repo)/issues" -f title='call with --method $M'
+allow	feature	gh api "repos/$(cat repo)/issues" -f "body=$(head -$N f)"
+allow	feature	gh api "repos/$(cat repo)/issues" -f title=x --jq ".[-$N]"
+allow	feature	gh api "repos/$(cat repo)/issues" -f title=x -F milestone=-$N
+deny	feature	gh api "repos/$OWNER/actions" -F "a=b" -X PATCH
+deny	feature	gh api "repos/$OWNER/actions" -F a='b' "-X" PATCH
+deny	feature	gh api "-f;a=" -X PATCH "repos/$OWNER/actions" -F private=true
+deny	feature	x=X; gh api "repos/$OWNER/actions" -F a=b -i$x PATCH
+deny	feature	gh api "repos/$OWNER/actions" -F a=b --{method,} PATCH
+deny	feature	M=DELETE; curl -s -X "$M" "https://api.github.com/repos/$OWNER/actions"
+allow	feature	M=POST; curl -s -X "$M" -d @b.json "https://api.github.com/repos/$REPO/issues"
