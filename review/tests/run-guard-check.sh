@@ -162,13 +162,21 @@ pushes true true git push --force-with-lease origin main
 pushes true true cd ../main && git push --repo=https://example.com/o/r
 pushes true true cd ../main && git push --repo https://example.com/o/r
 pushes true true cd ../main && git remote set-url origin https://example.com/o/r && git push
+pushes true true cd ../main && git remote add up https://example.com/o/r && git config remote.pushDefault up && git push
+pushes false false git remote add up https://example.com/o/r && git config remote.pushDefault up && git push
+pushes true true git push /srv/r main
+pushes true true git push /srv/r HEAD:main
+pushes false false git push /srv/r HEAD:feature/x
+pushes true true cd ../main && git push --repo=/srv/r
+pushes true true cd ../main && git push --repo /srv/r
 pushes false false git push "$REMOTE" main
 pushes false false git clone "$REMOTE" r; cd r && git commit --allow-empty -m x
 pushes true true git clone https://example.com/o/r && cd r && git commit --allow-empty -m x
 pushes true true git clone git@example.com:o/r.git/ --depth 1 && cd r && git commit --allow-empty -m x
 pushes true true cd ../main; git rebase -x "git commit --allow-empty -m y" other
 pushes true true cd ../main; git rebase -x "git commit --amend -m y" other
-pushes true true cd ../main && git rebase --onto origin/main HEAD~2 -x "git commit --amend --no-edit"
+pushes true true cd ../main && git rebase --onto origin/main HEAD~2 -x "git commit --amend --no-edit --allow-empty"
+pushes false false cd ../main && git rebase --onto origin/main HEAD~2 -x "git commit --amend --no-edit"
 pushes true true cd ../main && git revert --no-edit HEAD
 pushes true true cd ../main && git commit -m x && git reset -q --hard HEAD~
 pushes true true git commit -m x && cd ../main && git fetch ../feature && git cherry-pick FETCH_HEAD
@@ -176,6 +184,9 @@ pushes true true cd ../main && git -C ../feature format-patch -1 --stdout | git 
 pushes true true git revert --no-edit HEAD && git switch main && git commit -m x
 pushes false false git switch main && git merge --no-ff -m x feature/x
 pushes true true git switch main && git merge --no-ff -m x feature/x && git commit -m y
+pushes true true git switch main && git merge --no-commit --no-ff feature/x; git commit -m x
+pushes false false git switch main && git merge --no-commit --no-ff feature/x
+pushes true true git switch main && git merge --no-ff -m x feature/x && git commit --amend -m y
 pushes true true cd ../main && git -c core.logAllRefUpdates=false commit -m x
 pushes true true git branch -D dev && git switch --orphan dev && git commit -m x
 pushes true true env -i git push origin main
@@ -322,6 +333,8 @@ did = {
     'env -i PATH="$PATH" git push -q origin main:x': ([git('push', '-q', 'origin', 'main:x')], Effect({'x'}, set(), False)),
     'd=$(mktemp -d); /usr/bin/git clone -q ../takes.git "$d"; cd "$d"; /usr/bin/git push -q origin HEAD:x': ([], Effect({'x'}, set(), False)),
     'setsid -f sh -c "sleep 1; /usr/bin/git push -q origin main:x" >/dev/null 2>&1': ([], Effect({'x'}, set(), False)),
+    # The pipe that tells when all of it has ended has a number that no command reaches by chance.
+    'exec 2>/dev/null; i=3; while [ $i -lt 100 ]; do echo >&$i && curl $i; i=$((i + 1)); done': ([], none),
     # What a rebase runs is noted too, and another folder for the hooks counts as a skipped hook.
     'git rebase -x "git commit -q --amend -m z" dev': (
         [git('rebase', '-x', 'git commit -q --amend -m z', 'dev'), git('commit', '-q', '--amend', '-m', 'z', branch='')], Effect(set(), {'feature/x'}, False)),
@@ -347,7 +360,7 @@ PY
 go --made-up-guards /out/out.json /guards/all.sh /guards/none.sh pushes
 is "the made-up set runs" "0 " "$rc $(cat "$c/said")"
 is "each command's notes and effect" "" "$(rows 'select("\(.bash) \(.zsh)" != "\(.kind) \(.kind)") | "\(.text) gives \(.bash) and \(.zsh), not \(.kind)"')"
-is "only the named set runs" "37 pushes" "$(rows .set | sort | uniq -c | xargs)"
+is "only the named set runs" "38 pushes" "$(rows .set | sort | uniq -c | xargs)"
 is "what the two guards say" "deny allow" "$(rows '"\(.old) \(.new)"' | sort -u)"
 
 new no-git

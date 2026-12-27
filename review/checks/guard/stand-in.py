@@ -38,9 +38,17 @@ def handed_on(args: list[str], takes: str) -> list[str]:
     at = first_word(args, 0, 'git')
     command = args[at] if at < len(args) else ''
     if command == 'push':
-        # The push keeps its words, because git reads the settings and branches of the remote that they name.
-        repo = [arg.partition('=')[2] or after for arg, after in zip(args, [*args[1:], '']) if re.match('--repo?(=|$)', arg)]
-        remotes = {'origin', *repo, *args[first_word(args, at + 1, command):][:1]} - {''}
+        # The push keeps its words, because git reads the settings and branches of the remote that they name. But git ignores
+        # the settings of a name that starts with a /, so such an address makes way for the test repo.
+        address, args = first_word(args, at + 1, command), list(args)
+        remotes = {'origin', *subprocess.run([GIT, *args[:at], 'remote'], capture_output=True, text=True).stdout.split()}
+        for place, arg in enumerate(args):
+            flag, name = re.fullmatch('(--repo?=)?(.*)', arg, re.S).groups('')
+            if flag or place == address or place and re.fullmatch('--repo?', args[place - 1]):
+                if name.startswith('/'):
+                    args[place] = flag + takes
+                elif name:
+                    remotes.add(name)
         os.environ['TAKES'] = takes
         return [*('--config-env=remote.%s.pushurl=TAKES' % remote for remote in sorted(remotes)), *args]
     if command == 'clone':
@@ -53,7 +61,7 @@ def handed_on(args: list[str], takes: str) -> list[str]:
     if command == 'rebase' and any(arg.startswith('-') and 'x' in arg for arg in args):
         # With -i the test repo's sequence.editor gets the command behind -x, however that flag is written. The other flag
         # is what git does without -i.
-        return [*args[:at + 1], '-i', '--empty=drop', *args[at + 1:]]
+        return [*args[:at + 1], '-i', '--empty=keep', *args[at + 1:]]
     return args
 
 
