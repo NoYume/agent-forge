@@ -378,6 +378,13 @@ rrun() {
       REVIEW_CLAUDE="$here/review-cases/claude" ${envs[@]+"${envs[@]}"} "$rread" "$@" ) > "$c/out" 2>"$c/err" || rc=$?
 }
 prep() { rrun "$1" -- prepare o/r 7 abc123 "$bot"; }
+# cannot <case> <command> <text>: a stand-in for the command, in <case>/bin, that fails when an argument
+# holds the text and is the real command otherwise.
+cannot() {
+  mkdir -p "$1/bin"
+  printf '#!/usr/bin/env bash\nfor a in "$@"; do [[ $a != *"%s"* ]] || { echo "%s: failed by the test" >&2; exit 5; }; done\nexec "%s" "$@"\n' "$3" "$2" "$(command -v "$2")" > "$1/bin/$2"
+  chmod 755 "$1/bin/$2"
+}
 # rok <name> <test command>: one check. rrc <name> <case> <wanted status>: the last run's status.
 rok() { local name=$1; shift; n=$((n + 1)); "$@" >/dev/null 2>&1 || bad "read: $name"; }
 rnot() { local name=$1; shift; n=$((n + 1)); if "$@" >/dev/null 2>&1; then bad "read: $name"; fi; }
@@ -467,6 +474,17 @@ c=$(rcase); rm "$c/tarball.ba5e00"; prep "$c"
 rrc "a missing archive stops it" "$c" 2
 c=$(rcase); git -C "$c/checkout" symbolic-ref -d refs/remotes/origin/HEAD; prep "$c"
 rrc "a checkout that doesn't know the default branch stops it" "$c" 2
+# A default branch with no REVIEW.md has no rules. A git that can't look for the file says nothing about it.
+c=$(rcase); git -C "$c/checkout" update-ref refs/remotes/origin/main \
+  "$(git -C "$c/checkout" -c user.name=t -c user.email=t@example.com commit-tree "$(git -C "$c/checkout" mktree </dev/null)" -m empty)"; prep "$c"
+rrc "a default branch with no REVIEW.md" "$c" 0
+rok "a default branch with no REVIEW.md has no rules" jq -e '.has_rules == false' "$c/review/rules.json"
+# review-replay runs prepare from any folder of a clone.
+c=$(rcase); mv "$c/checkout" "$c/clone"; mkdir "$c/clone/sub"; ln -s clone/sub "$c/checkout"; prep "$c"
+rok "REVIEW.md is found from a subfolder of the clone" jq -e '.has_rules == true' "$c/review/rules.json"
+c=$(rcase); cannot "$c" git REVIEW.md; rrun "$c" PATH="$c/bin:$here/review-cases/bin:$PATH" -- prepare o/r 7 abc123 "$bot"
+rrc "a git that can't look for REVIEW.md stops it" "$c" 2
+rok "a git that can't look for REVIEW.md is named" test "$(tail -n 1 "$c/err")" = "review-read: can't tell whether the default branch has a REVIEW.md: git: failed by the test"
 c=$(rcase); rrun "$c" REVIEW_DIR="$c/re view" -- prepare o/r 7 abc123 "$bot"
 rrc "a folder name with a space stops it" "$c" 2
 c=$(rcase); rrun "$c" REVIEW_DIR= -- prepare o/r 7 abc123 "$bot"
@@ -1014,6 +1032,11 @@ chmod +x "$c/jqbin/jq"
 rrun "$c" PATH="$c/jqbin:$here/review-cases/bin:$PATH" -- result success success
 why "a check of the sentences that could not run is said" "the check on the report's sentences could not run"
 rok "a check of the sentences that could not run fails the report" jq -e '.status == "ok" and .report_ok == false' "$R/result.json"
+c=$(rcase); prep "$c"; R=$c/review; rrun "$c" -- review medium; rrun "$c" -- shape review; cannot "$c" jq REVIEW_TOKEN_CHECK
+rrun "$c" PATH="$c/bin:$here/review-cases/bin:$PATH" REVIEW_TOKEN_CHECK=sk-test-modelToken -- result success success
+rrc "a jq that can't read the model's list stops the result step" "$c" 2
+rok "a jq that can't read the model's list is named" test "$(tail -n 1 "$c/err")" = "review-read: can't tell whether the list holds the model token"
+rok "a jq that can't read the model's list leaves no result" test ! -e "$R/result.json"
 c=$(rcase); prep "$c"; R=$c/review; jq -c '.has_rules = false' "$R/rules.json" > "$c/rules.json" && cp "$c/rules.json" "$R/rules.json"; ran
 why "a commit with no REVIEW.md names no failed condition" ''
 
