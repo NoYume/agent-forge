@@ -257,7 +257,7 @@ any_run='(^|/)actions/(runs|artifacts)/[^/?#]'
 # Only a run's logs can be deleted, so a path that ends in them is a run's, whatever stands in front. Not one that may
 # name something `logs`, as a branch.
 run_logs='/logs/?([?#].*)?$'
-named_logs='/(git|contents|labels|environments|variables|secrets|teams)/'
+named_logs='(^|[)`])[^()`]*/(git|contents|labels|environments|variables|secrets|teams)/'
 # A path in a repo that names something else, such as a comment or a cache, is no run, whatever its id holds.
 no_run='^[^$`]*repos/([^/]+/)?[^/]+/(issues|pulls|comments|releases|labels|git|contents|deployments|environments|hooks|keys|actions/(caches|secrets|variables))/'
 # As for reactions: may a call whose path or method only a run would tell delete one?
@@ -435,7 +435,7 @@ names_one() {
   text=$(tr -d "\"'\\\\" <<<"$text")
   { [[ $text == *git* ]] && grep -Eq -- '(^|[^[:alnum:]_])(commit|am|cherry-pick|revert|push)([^[:alnum:]_-]|$)|--con(t(i(n(ue?)?)?)?)?([^[:alnum:]_-]|$)' <<<"$text"; } ||   # --continue, also cut short
     { [[ $text == *curl* ]] && grep -Eq -- 'rulesets|/protection|repos/|/actions/(runs|artifacts)/' <<<"$text"; } ||
-    { [[ $text == *actions/* ]] && grep -Eq -- '/(runs|artifacts)([^[:alnum:]_-]|$)' <<<"$text" &&
+    { [[ $text == *actions/* || ( $text == *gh* && $text == */logs* ) ]] && grep -Eq -- '/(runs|artifacts|logs)([^[:alnum:]_-]|$)' <<<"$text" &&
       grep -Eqi -- '(^|[^[:alnum:]_-]|-[[:alpha:]]*x)delete([^[:alnum:]_-]|$)' <<<"$text"; } ||
     { [[ $text == *reactions* ]] && grep -Eq -- 'curl|(^|[^[:alnum:]_.-])gh([^[:alnum:]_.-]|$)' <<<"$text"; } ||
     { [[ $text == *merge* ]] && grep -Eq -- '(^|[^[:alnum:]_-])merge([^[:alnum:]_-]|$)' <<<"$text" &&   # not mergedAt
