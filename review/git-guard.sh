@@ -1444,9 +1444,9 @@ judge_push() { # judge_push <words>
   local names=0 name each first='' current=0 deletes=0 to_re="^\+?([^:]*:)?(refs/heads/|heads/)?($protected)$" said="$*"
   # What `echo` or `printf` prints in a substitution without quotes are words of the push too: `$(true && echo main)`.
   # The reader cuts such a substitution apart where a `case` pattern ends in it, so all words are read as one text. The
-  # substitution has to start the branch's name: `sync-$(... echo main)` is another branch.
+  # substitution has to be the branch's whole name: `sync-$(... echo main)` and `$(echo dev)-tools` are other branches.
   local end=$'[:space:]\036' printed_to
-  printed_to="(^|[$end:+]|heads/)[\"']*(\\\$\(|\`).*(echo|printf)([$end]+[^$end();|&<>\`]+)*[$end]+[\"']?\+?([^:$end]*:)?(refs/heads/|heads/)?($protected)[\"']?([$end;|&)\`]|\\\\n|$)"
+  printed_to="(^|[$end:+])[\"']*(refs/heads/|heads/)?[\"']*(\\\$\(|\`).*(echo|printf)([$end]+[^$end();|&<>\`]+)*[$end]+[\"']?\+?([^:$end]*:)?(refs/heads/|heads/)?($protected)[\"']?([$end;|&]|[)\`]([^A-Za-z0-9_./-]|$)|\\\\n|$)"
   while (( $# )); do
     case $1 in
       --al | --all | --b* | --m* | : | +:) deny "$every_branch" ;;   # git takes a long flag cut short
@@ -1479,7 +1479,7 @@ judge_push() { # judge_push <words>
     (( $# )) && shift
   done
   if (( ${#said} <= 2000 )) && [[ $said =~ $printed_to ]]; then
-    deny "Claude pushes only its own branches. Changes reach ${BASH_REMATCH[7]} through a PR: gh pr create --base dev."
+    deny "Claude pushes only its own branches. Changes reach ${BASH_REMATCH[8]} through a PR: gh pr create --base dev."
   fi
   if [[ $branch =~ ^($protected)$ ]] && (( names < 2 || (current && ! deletes) )); then
     deny "This would push $branch. Push your own branch instead.$not_counted$cd_note$absent"

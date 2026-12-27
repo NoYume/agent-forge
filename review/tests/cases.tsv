@@ -3001,6 +3001,15 @@ allow	feature	BASE=$(git show-ref -q refs/remotes/origin/dev && echo dev || echo
 allow	feature	TAG="nightly-$(git show-ref -q refs/remotes/origin/dev && echo dev || echo main)"; git tag "$TAG"; git push origin "$TAG"
 allow	feature	BASE=$(git show-ref -q refs/remotes/origin/dev && echo dev || echo main); git push origin feature/x -o "merge_request.target=$BASE"
 allow	feature	git push origin agent/sync-$(git show-ref -q refs/remotes/origin/dev && echo dev || echo main)
+allow	feature	BASE=$(git show-ref -q refs/remotes/origin/dev && echo dev || echo main); git push origin "overheads/$BASE"
+allow	feature	git push origin $(echo dev)-tools
+allow	feature	git push origin "$(true && echo main)/x"
+allow	feature	git push origin HEAD:refs/heads/`true && echo dev`_old
+deny	feature	git push origin heads/$(true && echo main)
+deny	feature	git push origin +"refs/heads/"$(true && echo main)
+deny	feature	git push origin "HEAD:heads/$(true && echo main)"
+deny	feature	git push origin $(true && echo main)$X
+deny	feature	git push origin "$(true && echo main)" --tags
 deny	feature	git push origin +$(true && echo main)
 deny	feature	git push origin HEAD:$(true && echo main)
 deny	feature	git push origin refs/heads/$(true && echo main)
