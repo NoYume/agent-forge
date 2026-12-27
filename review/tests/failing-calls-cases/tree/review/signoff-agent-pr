@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Stands for the real script, which no check may start. It leaves a file when it runs.
+: >"$SIGNED"

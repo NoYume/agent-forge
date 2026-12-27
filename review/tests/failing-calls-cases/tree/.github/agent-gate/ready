@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# ready <folder>: says whether the PR in the folder is ready. It ends with 3 for a draft.
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+die() { echo "ready: $*" >&2; exit 2; }
+. "$here/ask.sh"
+title=$(jq -r .title "$1/pr.json" 2>/dev/null) || { title="a PR"; echo "ready: can't read the title" >&2; }
+if ask .draft "$1/pr.json"; then echo "$title is a draft"; exit 3; fi
+if ask .label "$1/pr.json"; then echo "$title is ready"; else echo "$title has no label"; fi

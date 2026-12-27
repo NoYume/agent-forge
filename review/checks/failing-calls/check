@@ -1,0 +1,497 @@
+#!/usr/bin/env python3
+"""check [--since <commit> | --all] [--script <name>]... [--tree <folder>] [--update]
+check [--since <commit> | --all] --runners <name>[:<n>/<m>],... --out <folder>
+check [--since <commit> | --all] --join <folder>
+
+Finds the scripts that take a failed call to jq, gh, curl, git or ruby for an answer. It runs the test runners on a copy
+of the checkout in which wrap.py stands in the place of each script in scripts.tsv, lets one call at a time fail and
+prints the places where the script went on. Without an option it's --since origin/dev.
+
+--since    does nothing when no file that the check looks at has changed since the branch left that commit. It compares
+           the files as they are, also those that aren't committed
+--all      checks everything, whatever has changed. So does each other option without --since
+--script   checks only this script, given by its name without the folder
+--tree     checks another checkout. The list of scripts and the exceptions are still those beside this file
+--update   writes the number of calls into scripts.tsv and the listed places into listed.tsv
+--runners  starts only these runners and saves what they found in --out, a file for each. run-x:2/4 lets only the second
+           quarter of that runner's calls fail. It judges nothing
+--join     starts nothing and judges what --runners saved
+
+Exit: 0 nothing is red, also when some places are listed. 1 something is red. 2 the check itself failed, for example
+because a runner stopped before its last line. Then nothing is judged.
+Env: FAILING_CALLS_JOBS     how many runners run side by side (the number of processors)
+     FAILING_CALLS_MINUTES  the time after which a runner is stopped (90)
+     wrap.py also takes FAILING_CALLS_TRIES and FAILING_CALLS_LIMIT.
+"""
+import argparse
+import collections
+import json
+import os
+import re
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+from pathlib import Path
+
+sys.dont_write_bytecode = True   # no __pycache__ in the checkout
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent)]
+from exceptions import Hit, Refused, fit, load
+from judge import RED
+
+LIST, LISTED, EXCEPTIONS = HERE / 'scripts.tsv', HERE / 'listed.tsv', HERE.parent / 'exceptions.tsv'
+FOLDERS = '.github/agent-gate', '.github/verifier', 'review'   # each script right in them has a line in scripts.tsv
+GATE, TEMPLATE = '.github/agent-gate/', 'review/templates/agent-repo/'
+# A change to one of these starts the check, except to the guard's own files. ci.yml splits the runners.
+LOOKS_AT = '.github/workflows/ci.yml', '.github/agent-gate/', '.github/verifier/', 'review/'
+GUARD = ('review/git-guard.sh', 'review/checks/guard/', 'review/tests/run.sh', 'review/tests/cases.tsv',
+         'review/tests/run-guard-check.sh')
+READS_STDIN = 'reads stdin'
+# On its own it opens a real fingerprint prompt, so no list may have it started.
+NEVER = 'signoff-agent-pr'
+
+# The slowest runners, the longest first. They start before the others, so that none is left alone at the end.
+LONGEST = 'run-review', 'run-review-flow', 'run-gate-flow', 'run-gate', 'run-verify-tally', 'run-verify', 'run-setup-cases'
+JOBS = max(1, int(os.environ.get('FAILING_CALLS_JOBS') or os.cpu_count() or 1))
+MINUTES = float(os.environ.get('FAILING_CALLS_MINUTES') or 90)
+GRACE = 30   # the seconds between TERM and KILL for a runner. wrap.py gives its script 10 of them
+LAST_LINE = re.compile(r'\d+ of \d+ (.* )?(pass|failed)$')
+PYTHON = '/usr/bin/python3' if os.path.exists('/usr/bin/python3') else 'python3'
+
+QUESTION = '''Make the script stop when this call fails. For a yes/no question to jq:
+  holds "whether PR #$what comes from this repo" --arg repo "$repo" '.head.repo.full_name == $repo' "$tmp/pr.json" || no "..."'''
+READING = '''Make the script stop when this call fails. For example:
+  x=$(%s ...) || die "can't read ..."'''
+REST = '''Then run: review/checks/failing-calls/check %s
+Keep the call and what depends on it. A message followed by the wrong answer is still the fault, and a rerun changes nothing.
+A result that is right although the call failed is for the owner to accept: show in the PR why it's right, add the line to review/checks/exceptions.tsv and carry on.'''
+
+
+class Broken(Exception):
+    """The check can't say anything about the scripts. The message says what to look at."""
+
+
+Script = collections.namedtuple('Script', 'path name runners answers calls why')
+Unit = collections.namedtuple('Unit', 'runner part parts')   # a runner, or the share of its calls that fail
+
+
+# --- The list of scripts and the files of the checkout.
+
+def read_list():
+    scripts = []
+    for number, line in enumerate(LIST.read_text(encoding='utf-8').splitlines(), 1):
+        if line.startswith('#'):
+            continue
+        cells = line.split('\t')
+        path, runners, answers, calls, why = (cells + [''])[:5] if len(cells) in (4, 5) else [''] * 5
+        script = Script(path, os.path.basename(path), [] if runners == '-' else runners.split(','),
+                        answers.replace('-', ''), int(calls) if calls.isdigit() else None, why)
+        problem = None
+        if not path:
+            problem = f'it has {len(cells)} columns and needs 5: script, runners, answers, calls, why'
+        elif script.name == NEVER and script.runners:
+            problem = f'no runner may start {NEVER}'
+        elif not script.runners and not why:
+            problem = f'{script.name} has no runner and no reason for it'
+        elif script.runners and why not in ('', READS_STDIN):
+            problem = f'{script.name} has a runner, so its last column is empty or "{READS_STDIN}"'
+        if problem:
+            raise Broken(f'{LIST.name}, line {number}: {problem}')
+        scripts.append(script)
+    return scripts
+
+
+def git(tree, *args):
+    done = subprocess.run(['git', '-C', str(tree), *args], stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    if done.returncode:
+        raise Broken(f'git {args[0]} failed in {tree}: {done.stderr.strip()}')
+    return done.stdout
+
+
+def files(tree):
+    """The files of the checkout as they are, without the ignored ones."""
+    names = git(tree, 'ls-files', '-z', '--cached', '--others', '--exclude-standard').split('\0')
+    return sorted({x for x in names if x and (os.path.islink(tree / x) or os.path.isfile(tree / x))})
+
+
+def changed(tree, since):
+    """Whether a file that the check looks at differs from the commit at which the branch left since."""
+    base = git(tree, 'merge-base', since, 'HEAD').strip()
+    names = git(tree, 'diff', '--name-only', '--no-renames', '-z', base) + '\0' \
+        + git(tree, 'ls-files', '-z', '--others', '--exclude-standard')
+    return any(x.startswith(LOOKS_AT) and not x.startswith(GUARD) for x in names.split('\0'))
+
+
+def is_script(path):
+    with open(path, 'rb') as f:
+        return path.suffix == '.sh' or bool(re.match(rb'#!.*\b(ba|da|k|z)?sh\b', f.readline()))
+
+
+# --- The runners.
+
+def stand_in(script, real, unit, folder, tmp):
+    """The two lines that take the place of a script in a runner's checkout. The settings stand in the file, because
+    verify-trial cleans the environment of the scripts that it starts. Without a script they only start the real one,
+    with the real ones beside it, so that a named script is started as often as when all are checked."""
+    words = []
+    if script:
+        settings = dict(REPORT=folder / 'report', TMP=tmp, ROOT=folder.parent / 'checkout', ANSWERS=script.answers,
+                        SHARE=f'{unit.part}/{unit.parts}', STDIN='1' if script.why == READS_STDIN else '')
+        words = [f'FAILING_CALLS_{name}={shlex.quote(str(value))}' for name, value in settings.items()]
+    words += ['exec', *([PYTHON, '-B', shlex.quote(str(HERE / 'wrap.py'))] if script else []), shlex.quote(str(real))]
+    return f'#!/bin/bash\n{" ".join(words)} "$@"\n'
+
+
+class Runner:
+    """A runner under way, in a copy of the checkout of its own: its rows are its own too, and tell who found a place."""
+
+    def __init__(self, unit, box, scripts, checked, tmp):
+        self.unit, self.folder, self.began = unit, box / f'{unit.runner}.{unit.part}-{unit.parts}', time.monotonic()
+        tree = self.folder / 'checkout'
+        shutil.copytree(box / 'checkout', tree, symlinks=True)
+        (self.folder / 'report').mkdir()
+        for script in scripts:
+            for path in [script.path] + ([TEMPLATE + script.path] if script.path.startswith(GATE) else []):
+                if script.runners and (tree / path).exists():
+                    (tree / path).write_text(stand_in(script if script in checked else None, box / 'checkout' / path,
+                                                      unit, self.folder, tmp))
+        with open(self.folder / 'log', 'wb') as log:
+            self.process = subprocess.Popen([tree / 'review/tests' / f'{unit.runner}.sh'], cwd=tree, stdin=subprocess.DEVNULL,
+                                            stdout=log, stderr=log, start_new_session=True)
+
+    def signal(self, number):
+        """Sends the signal to the runner and the wrappers. Returns whether one of them is there."""
+        try:
+            os.killpg(self.process.pid, number)
+        except (ProcessLookupError, PermissionError):   # on a Mac the second one when only a zombie is left
+            return False
+        return True
+
+    def problem(self):
+        """What kept a runner that has ended from its end, or ''."""
+        lines = (self.folder / 'log').read_text(encoding='utf-8', errors='replace').rstrip().split('\n')
+        if LAST_LINE.match(lines[-1]):
+            return ''
+        return f'{self.unit.runner} stopped before its last line. It ended with:\n' + '\n'.join(f'  {x}' for x in lines[-10:])
+
+    def save(self, out):
+        rows = [path.read_text(encoding='utf-8') for path in sorted((self.folder / 'report').glob('rows.*.jsonl'))]
+        (out / f'{self.folder.name}.jsonl').write_text(''.join(rows), encoding='utf-8')
+
+
+def stop(runners):
+    """Ends the runners. TERM comes first, because the scripts run in sessions of their own and only a wrapper ends them."""
+    for runner in runners:
+        runner.signal(signal.SIGTERM)
+    until = time.monotonic() + GRACE
+    for runner in runners:
+        while runner.process.poll() is None or runner.signal(0):
+            if time.monotonic() > until:
+                runner.signal(signal.SIGKILL)
+                runner.process.wait()
+                break
+            time.sleep(0.1)
+
+
+def start(units, tree, scripts, checked, out):
+    """Runs the runners side by side and saves their rows in out."""
+    missing = sorted({x.runner for x in units if not (tree / 'review/tests' / f'{x.runner}.sh').is_file()})
+    if missing:
+        raise Broken(f'{LIST.name} names a runner that is not in review/tests/: {", ".join(missing)}')
+    waiting = sorted(units, key=lambda x: LONGEST.index(x.runner) if x.runner in LONGEST else len(LONGEST))
+    # A runner's own folder is where mktemp makes one, on a Mac whatever TMPDIR says. The copies stand somewhere else,
+    # because wrap.py compares and puts back what a script can reach in there.
+    tmp = os.path.dirname(subprocess.check_output(['mktemp', '-u'], text=True).strip())
+    box, running, problems = Path(tempfile.mkdtemp(prefix='failing-calls.', dir='/var/tmp')).resolve(), [], []
+    try:
+        for name in files(tree):
+            to = box / 'checkout' / name
+            to.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(tree / name, to, follow_symlinks=False)
+        while waiting or running:
+            while waiting and len(running) < JOBS:
+                running.append(Runner(waiting.pop(0), box, scripts, checked, tmp))
+            time.sleep(0.1)
+            for runner in list(running):
+                seconds = time.monotonic() - runner.began
+                if runner.process.poll() is not None:
+                    problem = runner.problem()
+                elif seconds > 60 * MINUTES:
+                    stop([runner])
+                    problem = f'{runner.unit.runner} did not end within {MINUTES:g} minutes'
+                else:
+                    continue
+                running.remove(runner)
+                print(f'{runner.folder.name}: {seconds:.0f} s', file=sys.stderr, flush=True)
+                if problem:
+                    problems.append(problem)
+                else:
+                    runner.save(out)
+    finally:
+        stop(running)
+        shutil.rmtree(box, ignore_errors=True)
+    if problems:
+        raise Broken('\n'.join(problems))
+
+
+# --- What the runners found.
+
+def saved(folder, runners):
+    """The rows of these runners, each with its runner's name. Each runner has to be there with all its shares."""
+    rows, shares = [], collections.defaultdict(set)
+    for path in sorted(Path(folder).glob('*.jsonl')):
+        unit = re.fullmatch(r'(.*)\.(\d+)-(\d+)\.jsonl', path.name)
+        if unit and unit[1] in runners:
+            shares[unit[1], int(unit[3])].add(int(unit[2]))
+            rows += [dict(json.loads(line), runner=unit[1]) for line in path.read_text(encoding='utf-8').splitlines()]
+    whole = {runner for (runner, parts), there in shares.items() if there == set(range(1, parts + 1))}
+    if set(runners) - whole:
+        raise Broken(f'{folder} does not hold all of: {", ".join(sorted(set(runners) - whole))}')
+    errors = sorted({f'{x["script"]}: {x["says"]}' for x in rows if x['result'] == 'error'})
+    if errors:
+        raise Broken('the wrapper could not let the calls fail in\n' + '\n'.join(f'  {x}' for x in errors))
+    # A call that was made in another try is no missed one.
+    made = {x['site'] for x in rows if x['result'] != 'missed'}
+    return [x for x in rows if x['result'] != 'missed' or x['site'] not in made]
+
+
+def text(row):
+    """The call as the check prints it, in one line with single spaces, so that it also fits into a line of a list."""
+    return ' '.join([row['tool'], *row['call'].split()])
+
+
+def place(row):
+    file, _, line = row['at'].rpartition(':')
+    return f'{file}, line {line}' + (f' (called from {row["via"]})' if row['via'] else '')
+
+
+def by_line(at, via):
+    """Sorts the places by file and line, and those on one line by the lines that led there."""
+    return [(x.rpartition(':')[0], int(x.rpartition(':')[2])) for x in [at, *via.split()]]
+
+
+def by_place(row):
+    """Sorts the rows by place. The last part settles which one of a group is shown."""
+    return by_line(row['at'], row['via']), row['tool'], row['result'] != 'wrong', row['result'], len(row['call']), row['call'], \
+        row['script'], row['runner'], row['try'], row['normal'], row['failed']
+
+
+def cause(row):
+    """What the rows have in common that one change of the script settles, whatever came of the failed call."""
+    return row['at'], row['via'], row['tool']
+
+
+def groups(rows):
+    """The rows with the same cause, in the order of the places."""
+    found = {}
+    for row in sorted(rows, key=by_place):
+        found.setdefault(cause(row), []).append(row)
+    return list(found.values())
+
+
+def listed_line(rows):
+    row = rows[0]
+    what = {'went-on': f'went on after "{row["says"]}"', 'silent-end': f'ended with status {row["status"][1]} and no message',
+            'unstable': 'gives another result in each run', 'hang': 'did not end',
+            'missed': 'did not make this call again'}[row['result']]
+    return f'listed: {place(row)}, {what}: {text(row)}'
+
+
+def named(scripts):
+    return ' '.join(f'--script {x}' for x in sorted(scripts))
+
+
+def red_message(rows):
+    row = rows[0]
+    normal, failed = row['status']
+    first = {
+        'wrong': f'a {row["tool"]} call failed, and the script still ended with status {failed} and another result.',
+        'silent-answer': f'a {row["tool"]} call failed, and the script ended with status {failed}, which is an answer, '
+                         f'and not with {normal}.',
+        'lost-write': f'a {row["tool"]} call that writes to GitHub failed, and the script ended with status {failed} '
+                      'without a word about it.'}[row['result']]
+    lines = [f'{place(row)}: {first}', f'  Call:              {text(row)}']
+    if row['normal'] or row['failed']:
+        for name, side in ('Normal run:', 'normal'), ('With the failure:', 'failed'):
+            lines.append(f'  {name:19}{(row[side] or ["(no such line)"])[0][:300]}')
+    lines.append(f'  Found by:          {", ".join(sorted({x["runner"] for x in rows}))}')
+    # -r makes jq print a value, so -e only makes it fail when there is none.
+    options = re.findall(r'(?<!\S)-[a-zA-Z]+(?!\S)', row['call'])
+    asks = row['tool'] == 'jq' and any('e' in x for x in options) and not any('r' in x for x in options)
+    lines.append(QUESTION if asks else READING % row['tool'])
+    lines.append(REST % named({x['script'] for x in rows}))
+    return '\n'.join(lines)
+
+
+def listed_places(rows, known):
+    """How often each script has a listed place with a text: the script and the text, with the places. A place that was
+    listed with another of its texts keeps that one."""
+    texts = collections.defaultdict(set)
+    for row in rows:
+        texts[(row['script'], *cause(row))].add(text(row))
+    found = collections.defaultdict(set)
+    for (script, at, via, _), there in texts.items():
+        best = min(there, key=lambda x: ((script, x) not in known, len(x), x))
+        found[script, best].add((at, via))
+    return found
+
+
+def read_listed():
+    lines = [x.split('\t') for x in LISTED.read_text(encoding='utf-8').splitlines() if not x.startswith('#')]
+    return {(script, words): int(places) for script, words, places in lines}
+
+
+def update(checked, calls, places):
+    """Writes the new numbers of the checked scripts, and leaves the lines of the others as they are."""
+    paths, names = {x.path: x.name for x in checked}, {x.name for x in checked}
+    lines = LIST.read_text(encoding='utf-8').splitlines()
+    for i, cells in enumerate(x.split('\t') for x in lines):
+        if cells[0] in paths:
+            cells[3] = str(len(calls[paths[cells[0]]]))
+            lines[i] = '\t'.join(cells)
+    LIST.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    comments = [x for x in LISTED.read_text(encoding='utf-8').splitlines() if x.startswith('#')]
+    counts = {key: n for key, n in read_listed().items() if key[0] not in names}
+    counts.update({key: len(there) for key, there in places.items()})
+    lines = [f'{script}\t{words}\t{n}' for (script, words), n in sorted(counts.items())]
+    LISTED.write_text('\n'.join(comments + lines) + '\n', encoding='utf-8')
+
+
+def judge_rows(rows, tree, scripts, checked, lines, everything, updating):
+    """Prints what the runners found. Returns the exit status."""
+    notes, new, red = [], set(), []
+    there = files(tree)
+    if everything:
+        known = {x.path for x in scripts}
+        for name in there:
+            if os.path.dirname(name) in FOLDERS and name not in known and is_script(tree / name):
+                red.append(f"{name} isn't on the list. Add a line to review/checks/failing-calls/{LIST.name}, with the runners "
+                           'that reach it, or with - and the reason why none can.')
+    calls = collections.defaultdict(set)
+    for row in rows:
+        calls[row['script']].add(row['site'])
+    for script in scripts if everything else checked:
+        n = len(calls[script.name])
+        if script.path not in there:
+            red.append(f'{script.path} is on the list and no longer exists. Take its line out of {LIST.name}.')
+        elif script.runners and not n:
+            red.append(f'{script.name} made no call that could fail. Look whether {" and ".join(script.runners)} still starts it.')
+        elif script.runners and script.calls and not updating and n < script.calls:
+            if 2 * n < script.calls:
+                red.append(f'{script.name} made {n} different calls, less than half of the {script.calls} when the list was last '
+                           'updated. Look whether its tests still reach them. If that is right, run: '
+                           f'review/checks/failing-calls/check {named([script.name])} --update')
+            else:
+                notes.append(f'{script.name} made {n} different calls, and {script.calls} when the list was last updated')
+
+    listed = [x for x in rows if x['result'] not in RED | {'same', 'told', 'stopped'}]
+    known = read_listed()
+    places = listed_places(listed, known)
+    for (script, words), found in sorted(places.items()):
+        if len(found) > known.get((script, words), 0):
+            where = ' or '.join(place(dict(at=at, via=via)) for at, via in sorted(found, key=lambda x: by_line(*x)))
+            notes.append(f'new listed place: {where}: {words} ({len(found)} in {script}, {known.get((script, words), 0)} in '
+                         f'{LISTED.name})')
+            new.add(script)
+    if new:
+        notes.append("read each new place, say in the PR's Verification why its result is safe, and then run: "
+                     f'review/checks/failing-calls/check {named(new)} --update')
+    if updating:
+        update(checked, calls, places)
+
+    hits = collections.defaultdict(list)
+    for row in rows:
+        if row['result'] in RED:
+            hits[Hit(row['at'].rpartition(':')[0], ' '.join(cause(row)), text(row))].append(row)
+    left, dead, wide = fit(lines, list(hits))
+    found = groups([row for hit in left for row in hits[hit]])
+    red += [red_message(x) for x in found]
+    for line in wide:
+        red.append(f'{EXCEPTIONS.name}, line {line.number} fits more than one call, so it excuses none: {line.script}, "{line.text}". '
+                   'Give it a longer part of the call.')
+    if everything:
+        for line in dead:
+            red.append(f'{EXCEPTIONS.name}, line {line.number} fits nothing that is red: {line.script}, "{line.text}". Take it out.')
+
+    listed = [listed_line(x) for x in groups(listed)]
+    for line in notes + listed + red:
+        print(f'failing-calls: {line}')
+    print(f'failing-calls: {len(checked)} scripts, {sum(len(calls[x.name]) for x in checked)} different calls, {len(red)} red, '
+          f'{len(listed)} listed, {len(lines) - len(dead) - len(wide)} exceptions')
+    return 1 if red else 0
+
+
+# --- The command.
+
+def units(words, runners):
+    found = []
+    for word in words.split(','):
+        share = re.fullmatch(r'([\w-]+)(?::(\d+)/(\d+))?', word)
+        if not share or share[1] not in runners:
+            raise Broken(f'{LIST.name} has no runner {word}')
+        found.append(Unit(share[1], int(share[2] or 1), int(share[3] or 1)))
+    return found
+
+
+def main():
+    parser = argparse.ArgumentParser(usage=__doc__.split('\n\n')[0], add_help=False)
+    parser.add_argument('-h', '--help', action='store_true')
+    when = parser.add_mutually_exclusive_group()
+    when.add_argument('--since', default=None if sys.argv[1:] else 'origin/dev')
+    when.add_argument('--all', action='store_true')
+    parser.add_argument('--script', action='append', default=[])
+    parser.add_argument('--tree', type=Path, default=HERE.parents[2])
+    parser.add_argument('--update', action='store_true')
+    parser.add_argument('--runners')
+    parser.add_argument('--out', type=Path)
+    parser.add_argument('--join')
+    asked = parser.parse_args()
+    if asked.help:
+        print(__doc__.strip())
+        return 0
+    if bool(asked.runners) != bool(asked.out):
+        raise Broken('--runners and --out go together')
+
+    scripts, lines = read_list(), load(str(EXCEPTIONS), 'failing-calls')
+    checked = [x for x in scripts if x.runners and (not asked.script or x.name in asked.script)]
+    for name in set(asked.script) - {x.name for x in checked}:
+        why = [x.why for x in scripts if x.name == name]
+        raise Broken(f'{name} is left out of the check: {why[0]}' if why else f'{LIST.name} has no script {name}')
+    if asked.since and not changed(asked.tree, asked.since):
+        print('failing-calls: nothing it looks at has changed')
+        return 0
+
+    runners = sorted({runner for x in checked for runner in x.runners})
+    if asked.runners:
+        asked.out.mkdir(parents=True, exist_ok=True)
+        start(units(asked.runners, runners), asked.tree, scripts, checked, asked.out)
+        return 0
+    with tempfile.TemporaryDirectory() as out:
+        if not asked.join:
+            start([Unit(x, 1, 1) for x in runners], asked.tree, scripts, checked, Path(out))
+        rows = saved(asked.join or out, runners)
+    names = {x.name for x in checked}
+    rows = [x for x in rows if x['script'] in names]
+    return judge_rows(rows, asked.tree, scripts, checked, lines, not asked.script, asked.update)
+
+
+def leave(number, _):
+    sys.exit(128 + number)   # start ends the runners on the way out
+
+
+for number in signal.SIGHUP, signal.SIGTERM:
+    signal.signal(number, leave)
+try:
+    status = main()
+except (Broken, Refused) as e:
+    print(f'failing-calls: {e}', file=sys.stderr)
+    status = 2
+except Exception:   # Python would end with 1, which says that something is red
+    traceback.print_exc()
+    status = 2
+sys.exit(status)
