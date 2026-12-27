@@ -1724,6 +1724,11 @@ again "$c"
 arc "its rerun is red" "$c" 1
 aok "one of the two runs reopens the thread" test "$((reopened + $(posts "$c" 'GRAPHQL unresolveReviewThread T1')))" = 1
 aok "and the rerun posts the new finding" test "$(posts "$c" 'POST repos/o/r/pulls/7/comments')" = 1
+# A run that stops writes no summary, so the log names a thread that stays resolved.
+c=$(acase '{"name": "x", "kind": "outcome", "record": true, "f1": {"state": "overridden"}, "list": [{"text": "Another bug.", "line": 9}]}')
+arun "$c" STUB_RESOLVE_FORBIDDEN=1 STUB_FAIL='POST repos/o/r/pulls/7/comments'
+arc "a refused reopening before a call that fails is an error" "$c" 2
+aok "and the log names the thread" grep -q 'could not reopen the thread of f1' "$c/err"
 c=$(acase '{"name": "x", "kind": "outcome", "record": true, "reply": "It is meant.", "list": [{"ref": "f1", "state": "intentional", "reply": "The caller relies on it."}]}'); arun "$c"
 arc "a withdrawal in observe mode passes the review" "$c" 0
 aok "the label is added by the app" test "$(jq -c .labels "$c/body.POST.repos_o_r_issues_7_labels")" = '["needs-review"]' -a -n "$(grep -x "POST repos/o/r/issues/7/labels $(sum_of "$app_token")" "$c/tokens")"
