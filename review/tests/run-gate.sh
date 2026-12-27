@@ -2708,6 +2708,22 @@ a_run 10 completed "$bot" "$(state 7 old)" | on_commit "$c" "$H"; a_run 30 compl
 xrun "$c" last o/r 7 "$vname" "$bot" "$H"
 xrc "last: a newer state on an earlier commit of the PR beats an older one on the head" "$c" 0
 xcheck "last: a newer state on an earlier commit of the PR beats an older one on the head: the commit" found_on "$c" "$C3" newer
+# last --each: every commit's newest state, ordered by the check run's id and not by the order they are read.
+c=$(xcase); { a_run 9 completed "$bot" "$(state 7 first)"; a_run 10 completed "$bot" "$(state 7 old)"; } | on_commit "$c" "$H"
+a_run 30 completed "$bot" "$(state 7 newer)" | on_commit "$c" "$B"
+xrun "$c" last --each o/r 7 "$vname" "$bot" "$B" "$H"
+xrc "last --each finds the states" "$c" 0
+xcheck "last --each: one state for each commit, the older first" jq -e --arg h "$H" --arg b "$B" \
+  '[.[] | [.sha, .state.tag]] == [[$h, "old"], [$b, "newer"]] and all(.[]; keys == ["sha", "state"])' "$c/out"
+c=$(xcase); a_run 30 completed "$bot" "$(state 9 theirs)" | on_commit "$c" "$H"
+xrun "$c" last --each o/r 7 "$vname" "$bot" "$H"
+xrc "last --each with no state of the PR exits 3" "$c" 3
+xcheck "last --each with no state of the PR prints nothing" test ! -s "$c/out"
+c=$(xcase)
+xrun "$c" last --each --all --app-id 5 o/r 7 "$vname" "$H"
+xrc "last --each with --all is refused" "$c" 2
+xcheck "last --each with --all is refused: the reason" grep -qF -- "--each can't go with --all" "$c/err"
+xcheck_not "last --each with --all is refused: nothing is sent" test -s "$c/log"
 # Two PRs can share a commit. Each one's newest state on it is its own.
 c=$(xcase); { a_run 30 completed "$bot" "$(state 7 ours)"; a_run 31 completed "$bot" "$(state 9 theirs)"; } | on_commit "$c" "$H"
 xrun "$c" last o/r 7 "$vname" "$bot" "$H"

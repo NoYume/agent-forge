@@ -125,6 +125,50 @@ run NoYume/x
 has "once a push fixes it, it keeps its row" "$d/out" "| #108 | f1 | important | src/n.sh:? | fixed | 0 | Found after the sign-off. |  |"
 has "and still doesn't count as never posted" "$d/out" "| #108 | 0 | no | 0 | 0 | no | 3 |"
 
+# --- Pre-existing findings come from every review of the PR, with their whole text.
+setup pre 108
+run NoYume/x
+totals=$(grep '^Totals: ' "$d/out")
+long=$(printf 'p%.0s' $(seq 200))
+jq -c --arg long "$long" '.head = "e108" | .notes.pre_existing = [
+    {path: "src/o.sh", line: 9, text: $long},
+    {path: "src/p.sh", line: null, text: "In both reviews | once."},
+    {path: "review/git-guard.sh", line: 3, text: "How to get past it."}]' "$cases/record-108.json" >"$d/earlier-108.json"
+jq -c '.notes.pre_existing = [{path: "src/p.sh", line: null, text: "In both reviews | once."}]' "$cases/record-108.json" >"$d/record-108.json"
+t=$d/tally.md
+run NoYume/x --table "$t"
+want_rc "a PR with pre-existing findings in two reviews" 0
+has "one that only the first review has gets a row with its whole text" "$t" "| #108 | - | pre-existing | src/o.sh:9 | pre-existing | 0 | $long |  |"
+has "one in both reviews has a row" "$t" "| #108 | - | pre-existing | src/p.sh:? | pre-existing | 0 | In both reviews / once. |  |"
+check "and only one" test "$(grep -c 'src/p.sh' "$t")" = 1
+has "one on the guard has no text" "$t" "| #108 | - | pre-existing | review/git-guard.sh:3 | pre-existing | 0 | a finding on the guard, see the review of e108 |  |"
+check_not "the guard's text is nowhere" grep -q 'get past it' "$t"
+has "the posted findings are the last review's" "$t" "| #108 | f1 | important | src/k.sh:4 | listed | 0 | Listed and still listed. |  |"
+has "the totals are the same, but for the notes of the last review" "$t" "${totals/Pre-existing notes: 0./Pre-existing notes: 1.}"
+grep 'pre-existing |' "$t" >"$d/rows.before" || true
+run NoYume/x --table "$t"
+want_rc "a second run on a table with pre-existing rows" 0
+grep 'pre-existing |' "$t" >"$d/rows.after" || true
+check "keeps them as they are" cmp -s "$d/rows.before" "$d/rows.after"
+# The text stays out for every file of the guard, and wherever it names the guard.
+jq -c '.head = "e108" | .notes.pre_existing = ([
+    "review/tests/cases.tsv", "review/tests/run.sh", "review/tests/run-guard-check.sh", "review/tests/guard-faults.tsv", "review/checks/guard/commands.py"
+    | {path: ., line: 1, text: "How to get past it."}]
+    + [{path: "docs/x.md", line: 2, text: "the Guard lets one command through."},
+       {path: "docs/x.md", line: 3, text: "A step is missing."}])' "$cases/record-108.json" >"$d/earlier-108.json"
+run NoYume/x
+want_rc "pre-existing findings about the guard" 0
+for p in tests/cases.tsv tests/run.sh tests/run-guard-check.sh tests/guard-faults.tsv checks/guard/commands.py; do
+  has "one in review/$p has no text" "$d/out" "| #108 | - | pre-existing | review/$p:1 | pre-existing | 0 | a finding on the guard, see the review of e108 |  |"
+done
+has "one that names the guard has no text" "$d/out" "| #108 | - | pre-existing | docs/x.md:2 | pre-existing | 0 | a finding on the guard, see the review of e108 |  |"
+has "one in the same file that does not keeps its text" "$d/out" "| #108 | - | pre-existing | docs/x.md:3 | pre-existing | 0 | A step is missing. |  |"
+# Notes the tally can't read are an error, not a PR with no finding.
+jq -c '.notes.pre_existing = "not a list"' "$cases/record-108.json" >"$d/earlier-108.json"
+run NoYume/x
+check "pre-existing notes in an odd shape fail the run" test "$rc" -ne 0
+check "and name the PR" grep -q '#108' "$d/err"
+
 # --- A saved table from before the column gets a ?, and keeps every word of the owner's.
 setup old 108
 t=$d/tally.md

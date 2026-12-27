@@ -20,6 +20,8 @@
 #   checks last [--app-id <id> [--all]] <owner/repo> <pr> <name> [<app slug>] <head sha> [<before sha>]
 #       Prints {"sha": "<commit>", "state": <the text as JSON>} for the PR's last state.
 #       Exit 0 found, 3 none, 2 error or a text that is not a JSON object.
+#       --each prints a JSON array of those objects instead: the newest state on each commit last
+#       reads, oldest first. It can't go with --all.
 #       --app-id names the app by its id, and then there is no slug argument. --all needs --app-id,
 #       reads every commit the PR ever had and takes full shas. The flags may stand anywhere.
 #   checks stands <owner/repo> <sha> <name> <app slug>
@@ -237,10 +239,11 @@ case $cmd in
     cat "$tmp/texts.json" ;;
 
   last)
-    all=0 app='' args=()
+    all=0 each=0 app='' args=()
     while (( $# )); do
       case $1 in
         --all) all=1 ;;
+        --each) each=1 ;;
         --app-id) [[ $# -ge 2 && $2 =~ ^[1-9][0-9]*$ ]] || die "--app-id needs an app's id"; app=$2; shift ;;
         --*) die "unknown flag: $1" ;;
         *) args+=("$1") ;;
@@ -250,8 +253,9 @@ case $cmd in
     set -- ${args[@]+"${args[@]}"}
     # With --app-id there is no slug. An empty one takes its place.
     if [[ -n $app ]] && (( $# >= 3 )); then set -- "$1" "$2" "$3" '' "${@:4}"; fi
+    (( ! each || ! all )) || die "--each can't go with --all"
     (( ! all )) || [[ -n $app ]] || die "--all needs --app-id"
-    (( $# == 5 || $# == 6 )) || die "usage: checks last [--app-id <id> [--all]] <owner/repo> <pr> <name> [<app slug>] <head sha> [<before sha>]"
+    (( $# == 5 || $# == 6 )) || die "usage: checks last [--each | --app-id <id> [--all]] <owner/repo> <pr> <name> [<app slug>] <head sha> [<before sha>]"
     repo=$1 pr=$2 name=$3 slug=$4 head=$5 before=${6:-}
     need_repo "$repo"; need_sha "$head"
     [[ $pr =~ ^[1-9][0-9]*$ ]] || die "the PR must be a number"
@@ -293,7 +297,7 @@ case $cmd in
     }
     report() {
       [[ -s $tmp/found.jsonl ]] || exit 3
-      jq -c -s 'max_by(.id) | {sha, state}' "$tmp/found.jsonl"
+      jq -c -s --argjson each "$each" 'if $each == 1 then sort_by(.id) | map({sha, state}) else max_by(.id) | {sha, state} end' "$tmp/found.jsonl"
     }
     # find_all: what --all reads in place of the lines below it.
     find_all() {
