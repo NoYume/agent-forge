@@ -1,16 +1,24 @@
 """wrap.py <script> <args>...: stands in for a script while a test runner runs. It runs the script normally, then once
 more for each call to jq, gh, curl, git or ruby with that one call failing, and reports what judge.py says about it.
-The caller gets the output, the status and the files of the normal run.
+The caller gets the output, the status and the files of the normal run. Only that run gets the caller's stdin and other
+open files. Start it with python3 -B: without it, the Mac's Python writes a cache into $HOME, which can be a test's own.
 
 FAILING_CALLS_REPORT   the folder for the results: a line of JSON for each failed call in rows.<pid>.jsonl, and an empty
                        file for each try in sites/
-FAILING_CALLS_TMP      the folder that holds the runners' temporary folders. Nothing outside it is read or put back
+FAILING_CALLS_TMP      the folder that holds the runners' temporary folders. Nothing outside it is read or put back. A folder
+                       directly in it is a runner's own. Of what is in that one, only what an argument names counts
 FAILING_CALLS_ROOT     the checkout. Only calls made by a file in it fail, and none made by its tests' stand-ins
 FAILING_CALLS_ANSWERS  the statuses besides 0 that are an answer, such as 3 or 1,3
 FAILING_CALLS_TRIES    how often each different call fails, each time in another start of the script (2)
 FAILING_CALLS_LIMIT    the seconds after which a run is stopped (25). No call fails when the normal run takes longer
 FAILING_CALLS_SHARE    such as 2/3: only the calls whose hash falls into the second third fail (1/1)
+FAILING_CALLS_STDIN    1 for a script that reads stdin without the argument /dev/stdin. Every run gets the text then
 STUB_DIR               the test's own folder, which the runners give to their stand-ins
+
+What it can't do:
+- Where a caller sends stderr to stdout, all of stdout comes first.
+- A call in `bash -c`, or in a file that is loaded by a relative path after `cd`, makes no row.
+- PIPESTATUS is lost in bash 3.2, because the trap runs before the command that reads it.
 """
 import collections
 import functools
@@ -28,10 +36,11 @@ import tempfile
 import time
 
 sys.dont_write_bytecode = True   # no __pycache__ in the checkout
-from judge import MADE, QUIET, RED, Call, Run, judge, steady
+from judge import MADE, QUIET, RED, Call, Run, asked, judge, steady
 
 SCRIPT, ARGS, ENV = sys.argv[1], sys.argv[2:], dict(os.environ)
 if 'FC_BOX' in ENV:   # the script that is being checked started this one, so it only has to run
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)   # Python ignores it, and the script would too
     os.execv(SCRIPT, [SCRIPT] + ARGS)
 
 NAME = os.path.basename(SCRIPT)
@@ -42,7 +51,9 @@ ANSWERS = {int(x) for x in ENV.get('FAILING_CALLS_ANSWERS', '').split(',') if x}
 TRIES = int(ENV.get('FAILING_CALLS_TRIES', '2'))
 LIMIT = float(ENV.get('FAILING_CALLS_LIMIT', '25'))
 PART, PARTS = map(int, ENV.get('FAILING_CALLS_SHARE', '1/1').split('/'))
+READS = ENV.get('FAILING_CALLS_STDIN') == '1' or '/dev/stdin' in ARGS
 MAX_FILES = 5000
+GRACE = 10   # the seconds between TERM and KILL. verify-run took up to 6 to remove its containers on a busy machine
 
 # The status with which each tool fails.
 CODES = {'jq': 5, 'gh': 1, 'curl': 22, 'git': 128, 'ruby': 1}
@@ -54,32 +65,33 @@ TRAP = r'''set -T; trap 'FC_AT="$LINENO,${BASH_LINENO[*]/%/,}@${BASH_SOURCE[*]/%
 # -p, because bash would load the trap here too, and every call would seem to come from this file.
 STAND_IN = r'''#!/bin/bash -p
 # The options are part of the id, because two jq in one pipeline stand on one line. A call's text is cut, so that each
-# line of the log is written at once and two calls don't mix theirs.
+# line of the log is written at once and two calls don't mix theirs. The box stands here, because env -i removes FC_BOX.
+box=@BOX@
 id=${FC_AT//[$'\t\n']/ }$'\t'@TOOL@
 for a in "$@"; do [[ $a != -* || $a == *[[:space:]]* ]] || id+=,${a%%=*}; done
 printf -v words ' %s' "$@"; words=${words//[$'\t\n']/ }
-printf '%s\t%s\t%s\n' "$$" "$id" "${words:1:1000}" >>"$FC_BOX/log"
+printf '%s\t%s\t%s\n' "$$" "$id" "${words:1:1000}" >>"$box/log"
 if [[ $id == "$FC_FAIL" ]]; then
   # Which one of these calls is it? Its own line in the log says so, also when two run at once.
   n=0
   while IFS= read -r line; do
     [[ ${line#*$'\t'} == "$id"$'\t'* ]] || continue
     n=$((n + 1)); [[ ${line%%$'\t'*} != "$$" ]] || break
-  done <"$FC_BOX/log"
+  done <"$box/log"
   if [[ $n == "$FC_NTH" ]]; then
-    : >"$FC_BOX/failed"
+    : >"$box/failed"
     [[ -z $FC_BODY ]] || echo '{"message":"Server Error","documentation_url":"https://docs.github.com/rest","status":"500"}'
     echo "@TOOL@: @MADE@" >&2
     exit @CODE@
   fi
 fi
-export PATH=$FC_PATH
+export PATH=${PATH/"$box/bin:"/}
 unset BASH_ENV
 [[ -n $FC_NOTE ]] || exec @REAL@ "$@"
-out=$FC_BOX/out.$$ rc=0 printed=nothing
+out=$box/out.$$ rc=0 printed=nothing
 @REAL@ "$@" >"$out" || rc=$?
 [[ ! -s $out ]] || printed=text
-printf '%s\t%s %s\n' "$$" "$rc" "$printed" >>"$FC_BOX/answers"
+printf '%s\t%s %s\n' "$$" "$rc" "$printed" >>"$box/answers"
 /bin/cat "$out"; /bin/rm -f "$out"
 exit "$rc"
 '''
@@ -92,16 +104,22 @@ Seen = collections.namedtuple('Seen', 'call id nth answer options')   # a call o
 
 # --- The files.
 
-def test_folders():
-    """The folders of this test: $STUB_DIR and those that the arguments name. One directly under FAILING_CALLS_TMP is the
-    runner's own and holds all its tests, so in that one only the files count. Returns both kinds."""
-    whole, flat = set(), set()
+def test_places():
+    """The folders and files of this test: $STUB_DIR, and for each argument the folder that it names or that its file is
+    in. A runner's own folder holds the other tests too, and they may run at the same time. There it is only the file
+    that the argument names, or what the script has to make for it."""
+    found = set()
     for path in [ENV.get('STUB_DIR', '')] + ARGS:
-        if path.startswith('/'):
-            folder = os.path.realpath(path if os.path.isdir(path) else os.path.dirname(path))
-            if folder.startswith(TMP + '/') and os.path.isdir(folder):
-                (flat if os.path.dirname(folder) == TMP else whole).add(folder)
-    return {f for f in whole if not any(f.startswith(other + '/') for other in whole)}, flat
+        if not path.startswith('/'):
+            continue
+        path = os.path.realpath(path)
+        while not os.path.exists(os.path.dirname(path)):
+            path = os.path.dirname(path)
+        if not os.path.isdir(path) and os.path.dirname(os.path.dirname(path)).startswith(TMP + '/'):
+            path = os.path.dirname(path)
+        if path.startswith(TMP + '/') and not (os.path.isdir(path) and os.path.dirname(path) == TMP):
+            found.add(path)
+    return {p for p in found if not any(p.startswith(other + '/') for other in found)}
 
 
 def look(path):
@@ -122,10 +140,10 @@ def look(path):
 
 
 def snapshot():
-    """All that stands in the test's folders, by path."""
-    whole, flat = FOLDERS
-    paths = [os.path.join(f, x) for f in flat for x in os.listdir(f) if os.path.isfile(os.path.join(f, x))]
-    for top in whole:
+    """All that stands in the test's places, by path."""
+    paths = []
+    for top in PLACES:
+        paths.append(top)
         for folder, folders, files in os.walk(top):
             paths += [os.path.join(folder, x) for x in folders + files]
             if len(paths) > MAX_FILES:
@@ -134,24 +152,31 @@ def snapshot():
     for path in paths:
         try:
             found[path] = look(path)
-        except FileNotFoundError:   # another test's, gone since the folder was listed
+        except FileNotFoundError:   # not there yet, or gone since the folder was listed
             pass
     return found
 
 
 def remove(path):
     if os.path.isdir(path) and not os.path.islink(path):
-        os.chmod(path, 0o700)
         shutil.rmtree(path)
     elif os.path.lexists(path):
         os.unlink(path)
 
 
 def restore(old):
-    """Puts the test's folders back as they were. A file that nobody may read stays as it is."""
-    now = snapshot()
+    """Puts the test's places back as they were. What nobody could read stays as it is."""
+    unread = tuple(p + '/' for p, (kind, _, mode) in old.items() if kind == 'folder' and mode & 0o500 != 0o500)
+    while True:   # opens the folders that the script closed, and then those in them
+        now = snapshot()
+        closed = [p for p, (kind, _, mode) in now.items() if kind == 'folder' and mode & 0o700 != 0o700]
+        if not closed:
+            break
+        for path in closed:
+            os.chmod(path, 0o700)
     for path in sorted(set(now) - set(old)):   # a folder comes before what is in it, and goes with it
-        remove(path)
+        if not path.startswith(unread):
+            remove(path)
     for path in sorted(old):
         kind, body, mode = old[path]
         if now.get(path) == old[path] or kind in ('unreadable', 'other'):
@@ -166,7 +191,11 @@ def restore(old):
         else:
             with open(path, 'wb') as f:
                 f.write(body)
-        os.chmod(path, mode)
+            os.chmod(path, mode)
+    for path in sorted(old, reverse=True):   # at the end, because a folder can be closed again
+        kind, _, mode = old[path]
+        if kind == 'folder' and stat.S_IMODE(os.stat(path).st_mode) != mode:
+            os.chmod(path, mode)
 
 
 # --- One run of the script.
@@ -189,38 +218,59 @@ def lines(name):
 
 
 def prepare():
-    """Fills the box: the stand-ins for the tools, the trap and what the caller sends on stdin."""
+    """Fills the box: the stand-ins for the tools, the trap and, for a script that reads it, what stands on stdin."""
     os.mkdir(in_box('bin'))
     for tool, code in CODES.items():
         real = shutil.which(tool, path=ENV.get('PATH'))
         if real:
             text = STAND_IN
-            for word, value in (('@TOOL@', tool), ('@CODE@', str(code)), ('@MADE@', MADE), ('@REAL@', shlex.quote(real))):
+            for word, value in (('@TOOL@', tool), ('@CODE@', str(code)), ('@MADE@', MADE), ('@REAL@', shlex.quote(real)),
+                                ('@BOX@', shlex.quote(BOX))):
                 text = text.replace(word, value)
             with open(in_box('bin/' + tool), 'w') as f:
                 f.write(text)
             os.chmod(in_box('bin/' + tool), 0o755)
     with open(in_box('trap'), 'w') as f:
         f.write(TRAP)
-    with open(in_box('in'), 'wb') as f:
-        if not stat.S_ISCHR(os.fstat(0).st_mode):   # neither a terminal nor /dev/null
-            shutil.copyfileobj(sys.stdin.buffer, f)
+    if READS:
+        with open(in_box('in'), 'wb') as f:
+            if not stat.S_ISCHR(os.fstat(0).st_mode):   # neither a terminal nor /dev/null
+                shutil.copyfileobj(sys.stdin.buffer, f)
+
+
+def let_go():
+    """Puts /dev/null in the place of the caller's stdin and other open files, for all runs after the normal one."""
+    null = os.open('/dev/null', os.O_RDWR)
+    for fd in [0] + OPEN:
+        os.dup2(null, fd)
+    os.close(null)
+
+
+def send(number, session):
+    """Sends the signal to all of the session, and says whether there was a process. A process group isn't enough:
+    `set -m` gives some of a script's processes one of their own."""
+    found = False
+    for pid in map(int, subprocess.check_output(['/bin/ps', '-A', '-o', 'pid=']).split()):
+        try:
+            if os.getsid(pid) == session:
+                os.kill(pid, number)
+                found = True
+        except (ProcessLookupError, PermissionError):
+            pass
+    return found
 
 
 def end(process):
-    """Ends what is left of the script. `set -m` gives some of its processes a group of their own, so its session counts."""
-    process.kill()
-    process.wait()
+    """Ends what is left of the script. One that still runs gets TERM first, so that it can remove its temporary files."""
+    if process.poll() is None:
+        send(signal.SIGTERM, process.pid)
+        try:
+            process.wait(GRACE)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
     for _ in range(5):   # one that is ended here may have started another in the meantime
-        left = []
-        for pid in map(int, subprocess.check_output(['/bin/ps', '-A', '-o', 'pid=']).split()):
-            try:
-                if os.getsid(pid) == process.pid:
-                    os.kill(pid, signal.SIGKILL)
-                    left.append(pid)
-            except (ProcessLookupError, PermissionError):
-                pass
-        if not left:
+        if not send(signal.SIGKILL, process.pid):
             break
 
 
@@ -231,25 +281,33 @@ def start(limit=None, note=False, fail='', nth=0, body=False):
     for name in ('log', 'answers', 'failed'):
         if os.path.exists(in_box(name)):
             os.unlink(in_box(name))
-    env = dict(ENV, PATH=in_box('bin') + ':' + ENV.get('PATH', ''), BASH_ENV=in_box('trap'), FC_BOX=BOX, FC_PATH=ENV.get('PATH', ''),
+    env = dict(ENV, PATH=in_box('bin') + ':' + ENV.get('PATH', ''), BASH_ENV=in_box('trap'), FC_BOX=BOX,
                FC_AT='', FC_FAIL=fail, FC_NTH=str(nth), FC_BODY='1' if body else '', FC_NOTE='1' if note else '')
-    with open(in_box('in'), 'rb') as i, open(in_box('out'), 'wb') as o, open(in_box('err'), 'wb') as e:
-        process = subprocess.Popen([SCRIPT] + ARGS, stdin=i, stdout=o, stderr=e, env=env, start_new_session=True)
+    stdin = in_box('in') if READS else os.devnull
+    with open(stdin, 'rb') as i, open(in_box('out'), 'wb') as o, open(in_box('err'), 'wb') as e:
+        hold(True)
+        process = subprocess.Popen([SCRIPT] + ARGS, stdin=i if READS else None, stdout=o, stderr=e, pass_fds=OPEN, env=env,
+                                   start_new_session=True)
         try:
+            hold(False)
             signal.setitimer(signal.ITIMER_REAL, limit or 0)   # wait(limit) polls, and that costs each run 25 ms
             status = process.wait()
+            hold(True)   # here already, because a signal just before the end below would skip it
         except TimeoutError:
             return None
         finally:
+            hold(True)
             signal.setitimer(signal.ITIMER_REAL, 0)
             end(process)
+            hold(False)
     return status if status >= 0 else 128 - status
 
 
 def result(status):
     """What the last run gave, as judge() compares it."""
     files = {p: steady(body) for p, (kind, body, _) in snapshot().items() if kind == 'file' and not NO_RESULT.search(p)}
-    return Run(status, steady(read('out')), steady(read('err')), files, os.path.exists(in_box('failed')))
+    calls = collections.Counter(asked(what.split(',')[0], words) for _, _, what, words in lines('log'))
+    return Run(status, steady(read('out')), steady(read('err')), files, os.path.exists(in_box('failed')), calls)
 
 
 def run(before, limit, **how):
@@ -273,13 +331,31 @@ def ours(file):
     return file.startswith(ROOT + '/') and not file.startswith(ROOT + '/review/tests/')
 
 
-def shown(text):
-    """A call's arguments as the results show them, the same on each machine: without the checkout's folder and with …
-    for a temporary one. Both can also stand there by a path that leads through a link."""
-    for folder in (ROOT, os.path.abspath(ENV['FAILING_CALLS_ROOT'])):
-        text = text.replace(folder + '/', '')
-    for folder in (TMP, os.path.abspath(ENV['FAILING_CALLS_TMP'])):
-        text = re.sub(re.escape(folder) + r'/(\S*/)?', '…/', text)
+def private():
+    """What a row must not show, as pairs of a pattern and what stands there instead: the values of secrets, the
+    checkout's folder, the temporary one and the home. Each folder can also stand in a text by a path that leads through
+    a link, or as steady() leaves it."""
+    # The longest one comes first in both lists, because one can be in another.
+    secrets = [v for k, v in ENV.items() if re.search('TOKEN|KEY|SECRET', k) and len(v) >= 8]
+    found, folders = [(re.escape(v), '***') for v in sorted(secrets, key=len, reverse=True)], {}
+    for folder, mark in (ENV.get('HOME', '/'), '~'), (ENV['FAILING_CALLS_TMP'], '…'), (ENV['FAILING_CALLS_ROOT'], '.'):
+        for path in os.path.realpath(folder), os.path.abspath(folder):
+            folders[path] = folders[steady(f'{path}/'.encode())[:-1]] = mark
+    folders.pop('/', None)
+    for path in sorted(folders, key=len, reverse=True):
+        mark, path = folders[path], re.escape(path)
+        if mark == '.':
+            found.append((path + '/', ''))
+        if mark == '…':   # without the names that mktemp made
+            found.append((path + r'/([^\s"\',:]*/)?', '…/'))
+        found.append((path + r'(?![\w-])', mark))
+    return [(re.compile(pattern), instead) for pattern, instead in found]
+
+
+def clean(text):
+    """The text as a row shows it: the same on each machine, and with no secret."""
+    for pattern, instead in PRIVATE:
+        text = pattern.sub(instead, text)
     return steady(text.encode())
 
 
@@ -301,26 +377,29 @@ def different_calls():
 
 
 def reserve(seen, status):
-    """The number of the next try for this call, over all starts of the script. None when it had them all, or when the
-    call belongs to another share."""
+    """The call's hash, which is the same in each runner, and the number of its next try over all starts of the script.
+    None for the number when it had them all, or when the call belongs to another share."""
     call = seen.call
     key = '\t'.join([call.script, call.at, call.via, call.tool, seen.options, seen.answer, str(status)])
     name = hashlib.sha1(key.encode()).hexdigest()
     if int(name, 16) % PARTS != PART - 1:
-        return None
+        return name, None
     os.makedirs(f'{REPORT}/sites', exist_ok=True)
     for n in range(1, TRIES + 1):
         try:
             open(f'{REPORT}/sites/{name}.{n}', 'x').close()
-            return n
+            return name, n
         except FileExistsError:
             pass
-    return None
+    return name, None
 
 
-def report(call, answer, number, found):
-    row = dict(script=call.script, at=call.at, via=call.via, tool=call.tool, call=shown(call.text)[:300], answer=answer)
-    row.update({'try': number}, **found)
+def report(call, answer, site, number, found):
+    row = dict(script=call.script, at=call.at, via=call.via, tool=call.tool, call=clean(call.text)[:300], answer=answer)
+    row.update({'site': site, 'try': number}, **found)
+    for side in 'normal', 'failed':
+        row[side] = [clean(x) for x in row[side]]
+    row['says'] = clean(row['says'])
     with open(f'{REPORT}/rows.{os.getpid()}.jsonl', 'a') as f:
         f.write(json.dumps(row) + '\n')
 
@@ -330,7 +409,7 @@ def fail_each(before, normal):
     after = again = None
     try:
         for seen in different_calls():
-            number = reserve(seen, normal.status)
+            site, number = reserve(seen, normal.status)
             if number is None:
                 continue
             if after is None:
@@ -340,7 +419,9 @@ def fail_each(before, normal):
             fail = functools.partial(run, before, LIMIT, fail=seen.id, nth=seen.nth, body=body)
             failed = fail()
             found = judge(normal, again or normal, failed, seen.call, ANSWERS)
-            if found['result'] not in QUIET and again is None:
+            # A second look compares two normal runs. For a red result the second one comes after the run with the failed
+            # call, because the clock can also be what made the difference.
+            if found['result'] in RED or found['result'] not in QUIET and again is None:
                 again = run(before, 4 * LIMIT)
                 if again is None:
                     raise RuntimeError('the second normal run did not end')
@@ -348,10 +429,12 @@ def fail_each(before, normal):
             # A red result has to come back.
             if found['result'] in RED and judge(normal, again, fail(), seen.call, ANSWERS)['result'] != found['result']:
                 found['result'] = 'unstable'
-            report(seen.call, seen.answer, number, found)
+            report(seen.call, seen.answer, site, number, found)
     finally:
+        hold(True)
         if after is not None:
             restore(after)
+        hold(False)
 
 
 def check():
@@ -363,6 +446,7 @@ def check():
         problem = e
     began = time.monotonic()
     status = start(note=True)
+    let_go()
     slow, given = time.monotonic() - began > LIMIT, (status, read('out'), read('err'))
     if not problem and not slow:
         try:
@@ -370,30 +454,66 @@ def check():
         except Exception as e:
             problem = e
     if problem:
-        report(Call(NAME, '', '', '', ''), '', 0, dict(result='error', status=[status, None], normal=[], failed=[], says=repr(problem)))
+        found = dict(result='error', status=[status, None], normal=[], failed=[], says=repr(problem))
+        report(Call(NAME, '', '', '', ''), '', '', 0, found)
     return given
 
 
-def late(*_):
-    raise TimeoutError
+# --- Signals. One that comes while a run is started or ended, or while the files are put back, waits until that is done.
+# Otherwise a process or half of the files would be left.
+
+held, came = False, 0
+
+
+def hold(on):
+    global held
+    held = on
+    if came and not on:
+        leave()
+
+
+def leave():
+    for s in SIGNALS:
+        signal.signal(s, signal.SIG_IGN)
+    sys.exit(128 + came)   # start ends the script on the way out, and fail_each puts the files back
 
 
 def stop(number, _):
-    for s in SIGNALS:
-        signal.signal(s, signal.SIG_IGN)
-    sys.exit(128 + number)   # start ends the script on the way out, and fail_each puts the files back
+    global came
+    came = number
+    if not held:
+        leave()
 
 
-SIGNALS = [s for s in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM) if signal.getsignal(s) != signal.SIG_IGN]
+def late(*_):
+    if not held:
+        raise TimeoutError
+
+
+def open_files():
+    """The files besides stdin, stdout and stderr that the caller has open for the script."""
+    found = []
+    for fd in map(int, os.listdir('/dev/fd')):
+        try:
+            if fd > 2 and os.get_inheritable(fd):
+                found.append(fd)
+        except OSError:   # the one with which the folder was listed
+            pass
+    return found
+
+
+SIGNALS = signal.SIGHUP, signal.SIGINT, signal.SIGQUIT, signal.SIGTERM
+SIGNALS = [s for s in SIGNALS if signal.getsignal(s) != signal.SIG_IGN]
 for s in SIGNALS:
     signal.signal(s, stop)
 signal.signal(signal.SIGALRM, late)
-FOLDERS = test_folders()
+OPEN, PLACES, PRIVATE = open_files(), test_places(), private()
 BOX = tempfile.mkdtemp(prefix='failing-calls.', dir=TMP)   # beside the runners' folders and in none of them
 try:
     prepare()
     status, out, err = check()
 finally:
+    hold(True)
     shutil.rmtree(BOX, ignore_errors=True)
 signal.signal(signal.SIGPIPE, signal.SIG_DFL)   # as the script itself when nobody reads its output
 sys.stdout.buffer.write(out)

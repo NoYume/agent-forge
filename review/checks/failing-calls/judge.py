@@ -2,7 +2,7 @@
 
 judge() gives one of these results:
   wrong          the same status and another result, and no message
-  lost-write     the call was a write to GitHub, nothing else differs, and no message
+  lost-write     the call was a write to GitHub, no other attempt followed, nothing else differs, and no message
   silent-answer  another status that is an answer, and no message
   went-on        as wrong or silent-answer, but with a message
   silent-end     another status that means an error, and no new text at all
@@ -12,6 +12,8 @@ judge() gives one of these results:
   stopped        a status that means an error, the normal one or another, with some new text
   told           another status that means an error, with a message
   same           the same result
+
+An answer that the script prints only on stderr isn't compared: the scripts answer on stdout, in files and with their status.
 """
 import functools
 import os
@@ -38,7 +40,7 @@ WORDS = (r"can't|cannot|couldn't|could not|wouldn't|would not|didn't|did not|not
          r"|no review|incomplete|no usable|see the error")
 MESSAGE = re.compile(WORDS, re.I)
 MESSAGE_ON_STDERR = re.compile(WORDS + r"|fail|unexpected|refuse|isn't|not a |not in the shape|unknown|stopped", re.I)
-FOREIGN = re.compile(rf': line \d+: |^({TOOLS}|fatal|parse error)\b')   # an error of bash or of a tool
+FOREIGN = re.compile(rf': line \d+: |^({TOOLS}|fatal|parse error):')   # an error of bash or of a tool
 
 
 class Call(NamedTuple):
@@ -55,13 +57,19 @@ class Run(NamedTuple):
     err: str
     files: Dict[str, str]
     reached: bool           # whether the call that should fail was made
+    calls: Dict[str, int]   # how often the script made each call, by asked()
 
 
 @functools.lru_cache(maxsize=4096)
 def steady(raw: bytes) -> str:
-    """The text without what differs in each run: times and temporary names."""
-    text = re.sub(r'\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\dZ?', 'T', raw.decode('utf8', 'replace'))
+    """The text without what differs in each run: dates, times and temporary names."""
+    text = re.sub(r'\d{4}-\d\d-\d\d([T ]\d\d:\d\d:\d\dZ?)?', 'T', raw.decode('utf8', 'replace'))
     return re.sub(r'\b[a-z-]*\.[A-Za-z0-9_]{6,10}\b(?=/)|(failing-calls|tmp)\.[A-Za-z0-9_]+', 'X', text)
+
+
+def asked(tool: str, text: str) -> str:
+    """A call as it is the same in each run."""
+    return steady(f'{tool} {text}'.encode())
 
 
 def writes(text: str) -> bool:
@@ -139,7 +147,10 @@ def judge(normal: Run, again: Run, failed: Optional[Run], call: Call, answers: S
         result, status = ('hang', None) if failed is None else ('missed', failed.status)
         return dict(result=result, status=[normal.status, status], normal=[], failed=[], says='')
 
-    write = call.tool in ('gh', 'curl') and writes(call.text)
+    write, what = call.tool in ('gh', 'curl') and writes(call.text), asked(call.tool, call.text)
+    # Another attempt delivers a write. One that the normal run makes twice too is no other attempt: each may send a
+    # text of its own.
+    repeated = failed.calls.get(what, 0) > normal.calls.get(what, 0)
     found = changes(normal, failed, write)
     firm = [p for p in found if (again.files.get(p) == normal.files.get(p) if p else again.out == normal.out)]
     printed = found[''][1] if '' in found else []
@@ -161,7 +172,7 @@ def judge(normal: Run, again: Run, failed: Optional[Run], call: Call, answers: S
             result = 'stopped'
         else:
             result = 'went-on' if says else 'wrong'
-    elif write and not says:
+    elif write and not says and not repeated:
         result = 'lost-write'
     else:
         result = 'unstable' if found else 'same'

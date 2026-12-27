@@ -36,7 +36,7 @@ world() {
 }
 # state: all files, links and folders that a script can leave, each with its mode and what it holds.
 state() {
-  (cd "$all" && find . | LC_ALL=C sort | while IFS= read -r p; do
+  (cd "$all" && { find . 2>/dev/null || :; } | LC_ALL=C sort | while IFS= read -r p; do
     printf '%s %s ' "$(ls -ld "$p" | cut -c1-10)" "$p"
     if [[ -L $p ]]; then readlink "$p"; elif [[ -f $p && -r $p ]]; then cksum <"$p"; else echo; fi
   done)
@@ -57,7 +57,7 @@ args=()
 through() {
   local s=$root/$1; shift
   cmd=(env "FAILING_CALLS_REPORT=$rep" "FAILING_CALLS_TMP=$all" "FAILING_CALLS_ROOT=$root" FAILING_CALLS_TRIES=1 "$@"
-    /usr/bin/python3 "$wrap" "$s" ${args[@]+"${args[@]}"})
+    /usr/bin/python3 -B "$wrap" "$s" ${args[@]+"${args[@]}"})
 }
 report() { rm -rf "$rep"; mkdir "$rep"; }
 # rows: what the wrapper reported, in the order of the lines: <at>[<<via>] <tool>=<result>.
@@ -88,6 +88,16 @@ ln -s . "$tmp/link"
 through yes "FAILING_CALLS_TMP=$tmp/link/all/" "FAILING_CALLS_ROOT=$tmp/link/root" "STUB_DIR=$tmp/link/all/run/case"
 world true; report; see wrapped "${cmd[@]}"
 is "folders behind a link are the same folders" '[["wrong","-e .a …/f"]]' "$(field 'map([.result, .call])')"
+# The checkout and the temporary folder can also stand in a text without a slash after them, and the home can be in the
+# temporary folder.
+try private true 'private:2 jq=went-on' MY_TOKEN=tok-secret-1 MY_KEY=tok-secret-1-and-2 MY_SECRET=my-secret-3 SHORT_KEY=e "HOME=$all/me" <<'IN'
+x=$(jq --arg t "Bearer ${MY_TOKEN:-} ${MY_KEY:-} ${MY_SECRET:-}" --arg r "${BASH_SOURCE%/*}" --arg h "$HOME/x" .a "$STUB_DIR/f" 2>/dev/null) || {
+  x="none at $HOME/y with ${MY_TOKEN:-}"; echo "private: can't read $STUB_DIR/f in ${BASH_SOURCE%/*}, $TMPDIR or $HOME with ${MY_TOKEN:-}" >&2; }
+echo "got $x"
+IN
+is "a row names no folder of this machine and no secret" \
+  '["--arg t Bearer *** *** *** --arg r . --arg h ~/x .a …/f",["got none at ~/y with ***"],"private: can'"'"'t read …/f in ., … or ~ with ***"]' \
+  "$(field '.[0] | [.call, .failed, .says]')"
 try no false 'no:2 jq=same' <<'IN'
 if jq -e .a "$STUB_DIR/f" >/dev/null; then echo yes; else echo no; fi
 IN
@@ -101,6 +111,14 @@ IN
 try write-error true 'write-error:2 gh=lost-write' <<'IN'
 gh api -X POST repos/o/r -f x=y >/dev/null 2>&1 || true
 exit 2
+IN
+# The second attempt delivers the write.
+try retries true 'retries:2 gh=same' <<'IN'
+for i in 1 2 3; do ! gh api -X POST repos/o/r -f x=y >/dev/null 2>&1 || break; done
+IN
+# Two writes with the same arguments, and each with a text of its own.
+try two-writes true 'two-writes:2 gh=lost-write' <<'IN'
+for i in 1 2; do gh api -X POST repos/o/r --input - <<<"$i" >/dev/null 2>&1 || :; done
 IN
 try answer true 'answer:2 jq=silent-answer' FAILING_CALLS_ANSWERS=3 <<'IN'
 jq -e .a "$STUB_DIR/f" >/dev/null 2>&1 || exit 3
@@ -141,6 +159,13 @@ IN
 try flickers true 'flickers:2 jq=unstable' <<'IN'
 jq .a "$STUB_DIR/f" >/dev/null 2>&1 || { [[ -e $OUT/failed ]] || echo "none"; : >"$OUT/failed"; }
 echo end
+IN
+# From the fifth run on the clock shows another hour. By then the first call had its second look.
+try clock true 'clock:3 jq=wrong clock:4 jq=unstable' <<'IN'
+echo x >>"$OUT/runs"; n=$(grep -c x "$OUT/runs")
+x=$(jq .a "$STUB_DIR/f" 2>/dev/null); echo "got $x"
+jq . "$STUB_DIR/f" >/dev/null 2>&1 || :
+if (( n < 5 )); then echo early; else echo late; fi
 IN
 try loops true 'loops:2 jq=hang' FAILING_CALLS_LIMIT=2 <<'IN'
 jq .a "$STUB_DIR/f" >/dev/null 2>&1 || while :; do sleep 0.2; done
@@ -194,6 +219,10 @@ bash "$STUB_DIR/own"
 IN
 try already true '' <<'IN'
 jq . /nowhere 2>/dev/null || echo "none"
+IN
+# env -i takes the wrapper's own variables away too.
+try bare true '' <<'IN'
+env -i PATH="$PATH" STUB_DIR="$STUB_DIR" gh api repos/o/r
 IN
 # Two calls at once: two different ones in a pipeline, and two equal ones side by side.
 for i in 1 2 3 4 5 6 7 8 9 10; do
@@ -258,7 +287,7 @@ IN
 # A time, a temporary name and a process number differ in each run.
 try noise true 'noise:4 jq=same' <<'IN'
 echo x >>"$OUT/runs"; i=$(grep -c x "$OUT/runs")
-echo "$i" >"$STUB_DIR/watch.pid"; echo "2026-01-01T00:00:0${i}Z /tmp/case.AbCdE$i/f tmp.AbCdEf$i"
+echo "$i" >"$STUB_DIR/watch.pid"; echo "2026-01-01T00:00:0${i}Z 2026-01-0$i /tmp/case.AbCdE$i/f tmp.AbCdEf$i"
 jq .a "$STUB_DIR/f" >/dev/null 2>&1 || :
 IN
 
@@ -269,6 +298,10 @@ IN
 # "cannot change to" from git and "unexpected EOF" from bash.
 try others-say true 'others-say:2 jq=wrong' <<'IN'
 x=$(jq -r .a "$STUB_DIR/f" 2>/dev/null) || { git -C /nowhere status; eval 'echo "'; }
+echo "got $x"
+IN
+try tool-named true 'tool-named:2 gh=went-on' <<'IN'
+x=$(gh api repos/o/r 2>/dev/null) || echo "gh didn't answer, so the list is incomplete" >&2
 echo "got $x"
 IN
 try numbers true 'numbers:3 jq=wrong' <<'IN'
@@ -326,20 +359,112 @@ for p in * old/*; do ls -ld "$p" | cut -c1-10; echo "$p"; [[ -d $p ]] || cat "$p
 echo more >>text; chmod 600 text; rm old/gone; chmod 755 old; ln -sf f link; mkdir -p new/er; echo x >new/er/one
 jq .a f >/dev/null 2>&1 || :
 IN
-extra() { echo secret >"$STUB_DIR/locked"; chmod 000 "$STUB_DIR/locked"; }
+extra() { mkdir "$STUB_DIR/shut"; echo kept >"$STUB_DIR/shut/f"; echo secret >"$STUB_DIR/locked"; chmod 000 "$STUB_DIR/locked" "$STUB_DIR/shut"; }
 try unreadable true 'unreadable:2 jq=wrong' <<'IN'
 x=$(jq .a "$STUB_DIR/f" 2>/dev/null); echo "got $x"
 IN
+chmod 700 "$STUB_DIR/shut"
+is "a folder that nobody may read keeps its files" kept "$(cat "$STUB_DIR/shut/f" 2>&1)"
+extra() { mkdir -p "$STUB_DIR/old"; echo two >"$STUB_DIR/old/gone"; }
+try no-write true 'no-write:4 jq=wrong' <<'IN'
+cd "$STUB_DIR" || exit 1
+mkdir -p new/er && echo x >new/er/one && rm old/gone && chmod 555 new/er new old || exit 1
+x=$(jq .a f 2>/dev/null); echo "got $x"
+IN
+
+# The runner's own folder is $all/run. In it only what an argument names belongs to the test.
+extra() { echo plan >"$all/run/plan"; }
+args=("$all/run/plan")
+try named true 'named:2 jq=wrong' <<'IN'
+cat "$1"; jq .a "$STUB_DIR/f" >"$1" 2>/dev/null || :
+IN
+extra() { mkdir "$all/run/other"; echo plan >"$all/run/other/plan"; }
+args=("$all/run/other/plan")
+try in-folder true 'in-folder:2 jq=wrong' <<'IN'
+jq .a "$STUB_DIR/f" >"${1%/*}/post" 2>/dev/null || :
+IN
+extra() { echo plan >"$all/run/plan"; }
+script beside <<'IN'
+echo x >>"$STUB_DIR/../lines"; echo x >"$STUB_DIR/../counts"
+jq .a "$STUB_DIR/f" >/dev/null 2>&1 || rm "$STUB_DIR/../counts"
+IN
+for arg in "$all/run/plan" "$all/run"; do
+  args=("$arg"); through beside; world true; report; see wrapped "${cmd[@]}"
+  is "a file of another test is neither put back nor compared, argument ${arg##*/}" "beside:3 jq=same 2 gone" \
+    "$(rows) $(grep -c x "$all/run/lines") $([[ -e $all/run/counts ]] || echo gone)"
+done
 extra() { :; }
-input=$tmp/input; echo "a line" >"$input"
-try stdin true 'stdin:3 jq=same' <<'IN'
+args=("$all/run/new")
+try makes true 'makes:3 jq=wrong' <<'IN'
+mkdir "$1" || exit 2
+jq .a "$STUB_DIR/f" >"$1/post" 2>/dev/null || :
+IN
+args=("$all/run/new/er/post")
+try makes-more true 'makes-more:3 jq=wrong' <<'IN'
+mkdir "${1%/*/*}" "${1%/*}" || exit 2
+jq .a "$STUB_DIR/f" >"$1" 2>/dev/null || :
+IN
+args=()
+
+# === What the caller has open.
+input=$tmp/input; printf '%s\n' "a line" "a second" >"$input"
+try stdin true 'stdin:3 jq=same' FAILING_CALLS_STDIN=1 <<'IN'
 cat
 jq .a "$STUB_DIR/f" >/dev/null 2>&1 || :
 IN
+args=(/dev/stdin)
+try stdin-named true 'stdin-named:3 jq=same' <<'IN'
+cat "$1"
+jq .a "$STUB_DIR/f" >/dev/null 2>&1 || :
+IN
+args=()
+# Without a word about it only the first run gets the text, so nothing that differs counts.
+try stdin-untold true 'stdin-untold:3 jq=unstable' <<'IN'
+cat
+jq .a "$STUB_DIR/f" >/dev/null 2>&1 || :
+IN
+script reads-nothing <<'IN'
+jq .a "$STUB_DIR/f" >/dev/null 2>&1 || :
+echo ran
+IN
+through reads-nothing; world true; report
+round() { while IFS= read -r line; do "${cmd[@]}" >/dev/null; echo "$line"; done | paste -s -d ' ' -; }
+is "a loop around a script that reads nothing gets each line of its file" "a line a second" "$(round <"$input")"
+is "and each line of its pipe" "one two three" "$(printf '%s\n' one two three | round)"
+script reads-one <<'IN'
+read -r x; echo "$x" >>"$OUT/read"
+jq .a "$STUB_DIR/f" >/dev/null 2>&1 || :
+IN
+through reads-one; world true; report
+is "a script that reads one line takes one" "one three" "$(printf '%s\n' one two three four | round)"
+mkfifo "$tmp/open"; exec 8<>"$tmp/open"
+through reads-nothing; report; "${cmd[@]}" >"$tmp/open.out" 2>&1 <&8 8>&- &
+for i in $(seq 100); do [[ ! -s $tmp/open.out ]] || break; sleep 0.1; done
+is "a pipe that stays open doesn't hold a script that reads nothing" "ran reads-nothing:2 jq=same" "$(cat "$tmp/open.out") $(rows)"
+kill $! 2>/dev/null || :
+wait $! || :
+exec 8>&-
+script descriptor <<'IN'
+read -r x <&7; echo "got $x"
+echo told >&9
+jq .a "$STUB_DIR/f" >/dev/null 2>&1 || :
+IN
+through descriptor; world true; report; : >"$tmp/nine"
+is "the script gets the caller's other open files" "got a line, told" "$("${cmd[@]}" 7<"$input" 9>"$tmp/nine" 2>&1), $(cat "$tmp/nine")"
 input=/dev/null
+# Python ignores SIGPIPE, and a script that is only started must not.
+script endless <<'IN'
+yes 2>/dev/null
+IN
+through endless; printf '%q ' "${cmd[@]}" | script inner-endless
+script pipes <<'IN'
+{ "${BASH_SOURCE%/*}/inner-endless"; echo "status $?" >"$STUB_DIR/post"; } | head -n 1
+IN
+through pipes; world true; report; see wrapped "${cmd[@]}"
+is "a wrapped script inside another one ends when nobody reads its output" "status 141" "$(cat "$STUB_DIR/post")"
 
-# A result that is fine costs one run for the call. A red one costs a second try, and all of them together
-# another normal run. The folder in the argument is outside FAILING_CALLS_TMP, so it is never put back.
+# A result that is fine costs one run for the call. A red one costs a normal run after it and a second try.
+# The folder in the argument is outside FAILING_CALLS_TMP, so it is never put back.
 args=("$OUT")
 try fine true 'fine:3 jq=same fine:4 jq=stopped' <<'IN'
 echo x >>"$1/runs"
@@ -352,7 +477,7 @@ echo x >>"$1/runs"
 x=$(jq .a "$STUB_DIR/f" 2>/dev/null); echo "got $x"
 x=$(jq .a "$STUB_DIR/f" 2>/dev/null); echo "got $x"
 IN
-is "two that are red take six" 6 "$(grep -c x "$OUT/runs")"
+is "two that are red take seven" 7 "$(grep -c x "$OUT/runs")"
 args=()
 
 try slow true '' FAILING_CALLS_LIMIT=1 <<'IN'
@@ -377,6 +502,7 @@ for i in 1 2; do
   is "too many files, start $i: the caller gets the result" "true 0" "$got $rc"
 done
 is "and each start says so" '["error","error"]' "$(field 'map(.result)')"
+is "without a folder of this machine" "[\"RuntimeError('more than 5000 files in …/case')\"]" "$(field 'map(.says) | unique')"
 
 # === Which calls are the same, and how often each one fails.
 script tries <<'IN'
@@ -387,6 +513,7 @@ for i in 1 2 3; do see wrapped "${cmd[@]}"; done
 is "a call fails in two starts, and in the second one GitHub's error is there as JSON" \
   '[[1,"got "],[2,"got {\"message\":\"Server Error\",\"documentation_url\":\"https://docs.github.com/rest\",\"status\":\"500\"}"]]' \
   "$(field 'map([.try, .failed[0]]) | sort')"
+is "both rows name the call as sites/ does" "[\"$(cd "$rep/sites" && basename ./*.1 .1)\"]" "$(field 'map(.site) | unique')"
 script kinds <<'IN'
 jq -e .a "$STUB_DIR/f" >/dev/null 2>&1
 exit "$1"
@@ -397,6 +524,7 @@ for start in 'true 0' 'false 0' 'true 2' 'true 2'; do
 done
 args=()
 is "another answer or another status of the script makes it another call" '[[1,0],[1,0],[1,2]]' "$(field 'map([.try, .status[0]]) | sort')"
+is "and each has a site of its own" 3 "$(field 'map(.site) | unique | length')"
 is "a row says which answer it was" 2 "$(field 'map(.answer) | unique | length')"
 script shares <<'IN'
 jq . "$STUB_DIR/f" >/dev/null 2>&1
@@ -427,15 +555,25 @@ try hangs true 'hangs:2 jq=hang' FAILING_CALLS_LIMIT=2 <<'IN'
 jq .a "$STUB_DIR/f" >/dev/null 2>&1 || { sleep 60 & echo $! >>"$OUT/pids"; set -m; sleep 60 & echo $! >>"$OUT/pids"; wait; }
 IN
 gone hangs
-# stopped <name>: starts the script on stdin and sends TERM to the wrapper once a process is noted.
+try hang-cleans true 'hang-cleans:3 jq=hang' FAILING_CALLS_LIMIT=2 <<'IN'
+d=$(mktemp -d); trap 'rm -rf "$d"' EXIT; trap 'exit 1' TERM
+jq .a "$STUB_DIR/f" >/dev/null 2>&1 || sleep 60
+IN
+is "a script that is stopped can still remove its temporary folder" run "$(ls "$all")"
+try stubborn true 'stubborn:2 jq=hang' FAILING_CALLS_LIMIT=1 <<'IN'
+jq .a "$STUB_DIR/f" >/dev/null 2>&1 || { trap '' TERM; echo $$ >>"$OUT/pids"; while :; do sleep 0.2; done; }
+IN
+gone stubborn
+# stopped <name> [<wrapper>] [<status>]: starts the script on stdin and sends TERM to the wrapper once a process is noted.
+# A wrapper that is named sends it to itself.
 stopped() {
-  local rc=0 i
+  local rc=0 i wrap=${2:-$wrap}
   script "$1"; through "$1"; world true; report
   "${cmd[@]}" >/dev/null 2>&1 </dev/null &
   for i in $(seq 100); do [[ ! -s $OUT/pids ]] || break; sleep 0.1; done
-  kill -TERM $! 2>/dev/null || :
+  [[ -n ${2:-} ]] || kill -TERM $! 2>/dev/null || :
   wait $! || rc=$?
-  is "$1: the wrapper's status" 143 "$rc"
+  is "$1: the wrapper's status" "${3:-143}" "$rc"
   gone "$1"
   is "$1: the files are back" '{"a": true}' "$(cat "$STUB_DIR/f")"
   is "$1: no folder of the wrapper is left" run "$(ls "$all")"
@@ -445,6 +583,39 @@ sleep 60 & echo $! >>"$OUT/pids"; wait
 IN
 stopped term-later <<'IN'
 jq .a "$STUB_DIR/f" >/dev/null 2>&1 || { echo broken >"$STUB_DIR/f"; sleep 60 & echo $! >>"$OUT/pids"; wait; }
+IN
+stopped term-cleans <<'IN'
+d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
+sleep 60 & echo $! >>"$OUT/pids"; wait
+IN
+# The wrapper gets TERM at the worst moments: while it starts the script, and while it looks for what the script left.
+cat >"$tmp/term.py" <<'IN'
+import os, runpy, signal, subprocess, sys, time
+at, wrap, number = os.environ['TERM_AT'], os.environ['TERM_WRAP'], signal.Signals['SIG' + os.environ['TERM_NAME']]
+class Popen(subprocess.Popen):
+    def __init__(self, what, *more, **named):
+        super().__init__(what, *more, **named)
+        if what[0].startswith(at):
+            if at != '/bin/ps':
+                time.sleep(1)   # until the script has noted its process
+            os.kill(os.getpid(), number)
+subprocess.Popen = Popen
+signal.signal(number, signal.SIG_DFL)   # bash starts a job in the background with QUIT ignored
+sys.path.insert(0, os.path.dirname(wrap))
+runpy.run_path(wrap, run_name='__main__')
+IN
+export TERM_AT=$root/ TERM_WRAP=$wrap TERM_NAME=TERM
+stopped term-at-start "$tmp/term.py" <<'IN'
+sleep 60 & echo $! >>"$OUT/pids"; wait
+IN
+TERM_NAME=QUIT
+stopped quit "$tmp/term.py" 131 <<'IN'
+sleep 60 & echo $! >>"$OUT/pids"; wait
+IN
+TERM_NAME=TERM
+TERM_AT=/bin/ps
+stopped term-at-end "$tmp/term.py" <<'IN'
+sleep 60 & echo $! >>"$OUT/pids"
 IN
 
 finished=1
