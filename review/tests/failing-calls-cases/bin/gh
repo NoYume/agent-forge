@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Stand-in for gh: notes what it was asked in $STUB_DIR/log and always gives the same answer.
+echo "$*" >>"$STUB_DIR/log"
+echo '{"name":"x"}'

@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Stand-in for the model's CLI. It calls jq itself, as those of the other runners do.
+jq -c . "$STUB_DIR/f"
