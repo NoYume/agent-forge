@@ -312,6 +312,15 @@ where=(--network none "$image")
 go --made-up-guards /out/out.json /check/marks.sh /check/marks.sh merges
 is "in the right place the commands leave their mark" "0 out.json ran" "$rc $(ls "$c/out" | paste -sd' ' -)"
 
+# Some kernels give every container a tunnel that is down, and a file beside it.
+mkdir -p "$tmp/net/lo" "$tmp/net/tunl0"
+echo 0x9 >"$tmp/net/lo/flags"; echo 0x80 >"$tmp/net/tunl0/flags"; echo >"$tmp/net/bonding_masters"
+new tunnel
+gives merges 'gh pr view 5'
+where=(--network none -v "$tmp/net:/sys/class/net:ro" "$image")
+go --made-up-guards /out/out.json /guards/none.sh /guards/none.sh merges
+is "an interface that is down is no network" "0 " "$rc $(cat "$c/said")"
+
 finished=1
 echo "$fail of $n failed"
 (( fail == 0 ))
