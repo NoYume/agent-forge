@@ -816,10 +816,11 @@ vtest_description() {
   vread=$c/github/verifier/verify-read vprep
   is "read: a filter that doesn't compile stops prepare, which says so" "2 verify-read: jq can't compile claims-input.jq" "$rc $(cat "$c/err")"
 
-  # The rendering of a long description takes at most two seconds of a Mac's processor, whatever is in it, and
-  # several times that on a slow machine. The slower ways that the filter's comments name take over 30 on a Mac.
-  for html in '"<p>" + "&lt;" * 65000 + "</p>"' '"<p>" + "&amp;lt;" * 64000 + "</p>"' '"<ul>\n" + "<li>a</li>\n" * 16000 + "</ul>"' '"<p>" + "<em>a</em><br>\n" * 16000 + "</p>"' \
-    '"</p>" * 65000' '"<h2>a</h2>\n" * 13000' '"<p>a" + " " * 130000 + "b</p>"' '"<p>a" + " " * 65000 + "</p>"' '"<p>" + " " * 65000 + "a</p>"' '"<pre>" + "\n" * 130000 + "a</pre>"' '"<a title=\"" + ">" * 65000 + "\">a</a>"'; do
+  # Each of these long descriptions takes about three seconds of a Mac's processor at most, and several times that
+  # on a slow machine. A filter that goes over the whole text again for each tag, entity, blank or ">" takes over 30
+  # on a Mac. On half the text it takes about a quarter of that, and some of those ways would stay under the limit.
+  for html in '"<p>" + "&lt;" * 130000 + "</p>"' '"<p>" + "&amp;lt;" * 64000 + "</p>"' '"<ul>\n" + "<li>a</li>\n" * 32000 + "</ul>"' '"<p>" + "<em>a</em><br>\n" * 32000 + "</p>"' \
+    '"</p>" * 130000' '"<h2>a</h2>\n" * 26000' '"<p>a" + " " * 130000 + "b</p>"' '"<p>a" + " " * 200000 + "</p>"' '"<p>" + " " * 200000 + "a</p>"' '"<pre>" + "\n" * 130000 + "a</pre>"' '"<a title=\"" + ">" * 260000 + "\">a</a>"'; do
     jq -n "{title: \"T\", body_html: ($html)}" > "$c/long"
     vtook=$(TIMEFORMAT=%U; { time vinput "$c/long" > /dev/null; } 2>&1)
     n=$((n + 1)); [[ $vtook =~ ^1?[0-9][.,] ]] || bad "read: the rendering $html takes $vtook seconds"
