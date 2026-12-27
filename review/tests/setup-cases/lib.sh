@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # The world of the tests for review/agent-repo-setup: the stubs, a fake template repository and the
-# helpers that make a case. run-setup.sh loads it and it is not a program of its own. here is
-# review/tests.
+# helpers that make a case. run-setup.sh and run-setup-cases.sh load it, and it is not a program of
+# its own. here is review/tests.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
