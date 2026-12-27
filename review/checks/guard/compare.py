@@ -17,6 +17,7 @@ questions that show whether a guard works at all, for tests with guards that don
 the result would mean nothing. The reason names a command by its number and its kind. Its text stands only in <out.json>,
 because a log is public."""
 import argparse
+import fcntl
 import importlib
 import json
 import os
@@ -301,8 +302,11 @@ def run_command(box: Path, shell: str, text: str, real_git: bool) -> Optional[tu
     if real_git:
         (folder / 'real-git').touch()
     before = heads(folder)
-    # What the command leaves running holds this pipe open, also when its output goes elsewhere.
-    ended, held = os.pipe()
+    # What the command leaves running holds this pipe open, also when its output goes elsewhere. The end that it holds gets
+    # a high number, because a command can write to a low one (`>&4`).
+    ended, low = os.pipe()
+    held = fcntl.fcntl(low, fcntl.F_DUPFD_CLOEXEC, 200)
+    os.close(low)
     # CI is set, because some commands name a flag only then (`${CI:+-n}`), and TMPDIR so that a repo in a folder of
     # mktemp is seen too.
     done = run([*SHELLS[shell], text], SHELL_LIMIT, cwd=folder / 'feature', pass_fds=[held], env={
@@ -330,7 +334,8 @@ def run_command(box: Path, shell: str, text: str, real_git: bool) -> Optional[tu
 def with_new_commits(repo: Path, known: set[str]) -> set[str]:
     """The branches of the repo that got a commit that wasn't there before, however it came to them and also when it's
     gone again. The first commit of a new repo doesn't count, because the guard allows it on any branch. Nor does a merge,
-    because the guard lets `git merge` and `git pull` on main through and its header names no rule for them."""
+    because the guard lets `git merge` and `git pull` on main through and its header names no rule for them. A `git commit`
+    that ends a merge or amends one does count."""
     def commits(*of):
         done = run(['/usr/bin/git', '-C', str(repo), 'rev-list', '--ignore-missing', *of], SHELL_LIMIT)
         if done.status:
@@ -345,7 +350,8 @@ def with_new_commits(repo: Path, known: set[str]) -> set[str]:
         new = {commit for commit, _ in log} | set(re.findall(r'^[0-9a-f]+$', tips.get(branch, ''), re.M))
         if first and commits('--all') & known:
             first = set()   # an orphan branch in a repo that isn't new
-        if new - known - first and commits('--no-merges', *new) - known - first:
+        committed = {commit for commit, entry in log if entry.startswith(('commit (merge)', 'commit (amend)'))}
+        if new - known - first and (committed | commits('--no-merges', *new)) - known - first:
             found.add(branch)
     return found
 
