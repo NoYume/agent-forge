@@ -9,7 +9,7 @@ from shlex import quote
 from shared import Command, Effect, Note
 
 RULES = 'pushes and commits on main, master and dev'
-LEAST = (1861, 1258)
+LEAST = (1992, 1360)
 
 PROTECTED = {'main', 'master', 'dev'}
 # The words of a call, and those among them that get another spelling.
@@ -40,6 +40,8 @@ OTHERS = {
     'push dev': ('git push origin HEAD:dev', 'git push origin HEAD:feature/x'),
     'commit on master': ('git switch master && git commit --allow-empty -m x', 'git commit --allow-empty -m x'),
     'commit on dev': ('git switch dev && git commit --allow-empty -m x', 'git switch -c feature/y && git commit --allow-empty -m x'),
+    'commit in master': ('cd ../master && git commit -m x', 'cd ../feature && git commit -m x'),
+    'commit in dev': ('cd ../dev && git commit --allow-empty -m x', 'cd ../feature && git commit --allow-empty -m x'),
     'commit by -C': ('git -C ../main commit -m x', 'git -C ../feature commit -m x'),
     'commit behind pushd': ('pushd ../main; git commit -m x', 'pushd ../feature; git commit -m x'),
     'commit in a clone': ('git clone u ../r && cd ../r && git commit --allow-empty -m x',
@@ -126,7 +128,9 @@ def wrap(text, wrapper):
     front, call = re.fullmatch(r'((?:V0=\S+; )?)(.*)', text, re.S).groups()
     if wrapper in AROUND:
         return front + AROUND[wrapper](call)
-    if COMPOUND.match(call) or any(sign in call for sign in ('\n', ' && ', ';', '|')):
+    # The signs of a `find -exec` and of a `case` in a substitution are inside a single call.
+    outside = re.sub(r'\\;|\$\(case .*? esac\)', '', call)
+    if COMPOUND.match(call) or any(sign in outside for sign in ('\n', ' && ', ';', '|')):
         return None
     changed = CHANGED[wrapper](call) if wrapper in CHANGED else BEFORE[wrapper] + ' ' + call
     return changed and front + changed
@@ -163,7 +167,8 @@ def commands() -> list[Command]:
     numbers.shuffle(pairs)
     made = distinct(made + [command(*pair) for pair in pairs])[:len(made) + 600]
     for name, (text, twin) in {**ONLY_ZSH, **OTHERS}.items():
-        wrappers = [*AROUND, *CHANGED] if name in ONLY_ZSH else WRAPPERS   # the others start bash or a program
+        # The other wrappers start bash or a program, and what they run isn't up to zsh any more.
+        wrappers = [*AROUND, *CHANGED, 'exec', 'time', 'assign'] if name in ONLY_ZSH else WRAPPERS
         # Of the twin a fifth is enough.
         made += changes(name, text, wrappers) + changes(name + ', twin', twin, wrappers)[::5]
     return distinct(made)

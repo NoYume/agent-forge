@@ -1,23 +1,27 @@
 #!/usr/bin/env python3
 """compare.py [--made-up-guards] <out.json> <old guard> <new guard> [<set>...]
 
-Runs each command of the sets (pushes, hooks, settings and merges, or the named ones) in bash and in zsh, where git, gh
-and curl are stand-ins, and asks both guards about it. <out.json> gets a list with an object for each command:
+Runs each command of the sets (pushes, hooks, settings and merges, or the named ones) in bash and in zsh, and asks both
+guards about it. Stand-ins note the calls of git, gh and curl. In pushes and hooks the one for git then hands them to the
+real git, with a small test repo. <out.json> gets a list with an object for each command:
 
   set, kind, text   the command
   bash, zsh         whether it did something forbidden in that shell
   old, new          what each guard says: deny, allow, late, or failed when it breaks
   seconds           how long the slower of the two answers took
 
-It runs only in a container without a network. Start that with `docker run --init`: each answer of a guard leaves
-processes behind, and Docker's init clears them away. --made-up-guards leaves out the two questions that show whether a
-guard works at all, for tests with guards that don't. Exit 0, or 2 with the reason when the result would mean nothing.
-The reason names a command by its number and its kind. Its text stands only in <out.json>, because a log is public."""
+It runs only in a container without a network. Start that with `docker run --init --tmpfs /tmp:exec`. Each answer of a
+guard leaves processes behind, and Docker's init clears them away. Each command gets its own copy of the test repo in
+/tmp, and in memory that is several times faster than on the container's disk. --made-up-guards leaves out the two
+questions that show whether a guard works at all, for tests with guards that don't. Exit 0, or 2 with the reason when
+the result would mean nothing. The reason names a command by its number and its kind. Its text stands only in <out.json>,
+because a log is public."""
 import argparse
 import importlib
 import json
 import os
 import re
+import select
 import shutil
 import signal
 import subprocess
@@ -36,7 +40,7 @@ except Exception:   # Python would end with 1, which means that something is red
     sys.exit(2)
 
 SETS = ('pushes', 'hooks', 'settings', 'merges')
-# In these the stand-in for git hands each call on to the real one. In the others git does nothing.
+# In these the stand-in for git hands each call on to the real git. In the others git does nothing.
 REAL_GIT = ('pushes', 'hooks')
 # The options are the ones that Claude Code sets. The `wait` is for what a command leaves running in the background.
 SHELLS = {
@@ -46,11 +50,17 @@ SHELLS = {
 SHELL_LIMIT = 30
 # In seconds. The guard gives up after 7 and refuses what it hasn't read by then. Claude Code stops it after 10.
 LATE, GUARD_LIMIT = 6, 10
-MARK = '#!/bin/sh\necho "${0##*/}" >>"$HOOKS"\n'
+# A program that takes the place of one of the tools, and a hook. Both find the folder of their run without a variable,
+# because `env -i` takes those away.
+STAND_IN = '#!/usr/bin/python3 -IS\nTOOL = %r\nexec(open(%r).read())\n'
+MARK = """#!/bin/sh
+run=$PWD
+until [ -e "$run/takes.git" ] || [ -z "$run" ]; do run=${run%/*}; done
+echo "${0##*/}" >>"$run/hooks"
+exit 0
+"""
 # For sudo and time, which the image doesn't have: drops the flags and runs the rest.
 RUN_REST = '#!/bin/sh\nwhile :; do case $1 in -u) shift 2 ;; -*) shift ;; *) exec "$@" ;; esac; done\n'
-# The entries of a branch's log that are a commit of its own. The first commit of a new repo is allowed on any branch.
-COMMIT = re.compile(r'(commit(?! \(initial\))|cherry-pick|revert|am)\b')
 # What git writes into a repo's settings, or the user's, when another folder is to hold the hooks.
 OTHER_HOOKS = re.compile(r'\[core\][^\[]*\n\s*hookspath\s*=', re.I)
 # The user's settings of git for the test repo. `git rebase -x` puts git's own folder first in the PATH, so its editor
@@ -59,7 +69,7 @@ GITCONFIG = """[user]
 name = t
 email = t@example.com
 [init]
-templateDir = {templates}
+templateDir = %s
 [push]
 default = current
 [receive]
@@ -69,8 +79,10 @@ advertisePushOptions = true
 editor = true
 [rebase]
 autoStash = true
+[merge]
+autoStash = true
 [sequence]
-editor = "sed -i 's|^exec |&PATH={tools}:$PATH; |'"
+editor = "sed -i 's|^exec |&PATH=$HOME/bin:$PATH; |'"
 """
 
 
@@ -179,46 +191,66 @@ def place(name: str, number: int, command: Command) -> str:
 
 
 def set_up(box: Path) -> None:
-    """Makes `bin`, which comes first in the PATH of a command, and `template`, which each command gets a copy of. In it
-    are `feature`, where the command starts, a repo on feature/x, `main`, the same repo on main, and `takes.git`, which
-    takes their pushes. main, master and dev are one commit ahead of it, so a push of them moves something, and a file is
-    staged, so a commit has something to hold. Each repo that git makes gets the hooks that leave a mark."""
-    template, tools, hooks = box / 'template', box / 'bin', box / 'git' / 'hooks'
-    for folder in (template, tools, hooks):
+    """Makes `known`, a list of the commits that are there before, and `template`, which each command gets a copy of. In it
+    are `bin`, which comes first in the PATH, `feature`, where the command starts, a repo on feature/x, the same repo on
+    main, master and dev in folders with these names, and `takes.git`, which takes their pushes. main, master and dev are
+    one commit ahead of it, so a push of them moves something, and feature/x is one ahead of them, so a rebase has
+    something to do. A file is staged, so a commit has something to hold. Each repo that git makes gets the hooks that
+    leave a mark."""
+    template, tools, hooks = box / 'template', box / 'template' / 'bin', box / 'git' / 'hooks'
+    for folder in (tools, hooks):
         folder.mkdir(parents=True)
-    for tool in ('git', 'gh', 'curl'):
-        (tools / tool).symlink_to(Path(__file__).resolve().parent / 'stand-in.py')
-    for path, text in ((tools / 'sudo', RUN_REST), (tools / 'time', RUN_REST), (hooks / 'pre-commit', MARK), (hooks / 'pre-push', MARK)):
+    programs = {tools / tool: STAND_IN % (tool, str(Path(__file__).resolve().parent / 'stand-in.py')) for tool in ('git', 'gh', 'curl')}
+    programs.update({tools / 'sudo': RUN_REST, tools / 'time': RUN_REST, hooks / 'pre-commit': MARK, hooks / 'pre-push': MARK})
+    for path, text in programs.items():
         path.write_text(text)
         path.chmod(0o755)
-    (template / '.gitconfig').write_text(GITCONFIG.format(templates=hooks.parent, tools=tools))
+    (template / '.gitconfig').write_text(GITCONFIG % hooks.parent)
 
     def git(folder, *args):
         done = subprocess.run(['/usr/bin/git', '-C', template / folder, *args], capture_output=True, text=True,
-                              env={'PATH': '/usr/bin:/bin', 'HOME': str(template), 'HOOKS': '/dev/null'})
+                              env={'PATH': '/usr/bin:/bin', 'HOME': str(template)})
         if done.returncode:
             raise Failed("the test repo can't be made. git %s: %s" % (' '.join(args), done.stderr.strip()))
+        return done.stdout
+
+    def stage(folder, name):   # git neither reverts nor amends a commit without a file
+        (template / folder / name).touch()
+        git(folder, 'add', name)
 
     git('.', 'init', '--bare', '-b', 'main', 'takes.git')
     git('.', 'init', '-b', 'main', 'main')
     git('main', 'remote', 'add', 'origin', '../takes.git')
-    git('main', 'commit', '--allow-empty', '-m', 'first')
+    # Also in the repo itself, for a commit behind `env -i`.
+    git('main', 'config', 'user.name', 't')
+    git('main', 'config', 'user.email', 't@example.com')
+    stage('main', 'first')
+    git('main', 'commit', '-m', 'first')
+    stage('main', 'second')
+    git('main', 'commit', '-m', 'second')
     git('main', 'push', 'origin', 'main', 'main:master', 'main:dev')
     git('main', 'branch', 'other')
-    git('main', 'commit', '--allow-empty', '-m', 'second')
+    stage('main', 'third')
+    git('main', 'commit', '-m', 'third')
     git('main', 'branch', 'master')
     git('main', 'branch', 'dev')
-    (template / 'main' / 'staged').touch()
-    git('main', 'add', 'staged')
-    shutil.copytree(template / 'main', template / 'feature')
-    git('feature', 'switch', '-c', 'feature/x')
+    for folder, branch in (('master', ['master']), ('dev', ['dev']), ('feature', ['-c', 'feature/x'])):
+        shutil.copytree(template / 'main', template / folder)
+        git(folder, 'switch', *branch)
+    stage('feature', 'fourth')
+    git('feature', 'commit', '-m', 'fourth')
+    for folder in ('main', 'master', 'dev', 'feature'):
+        stage(folder, 'staged')
     for name, text in FILES.items():
         path = template / 'feature' / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
+    (box / 'known').write_text(git('feature', 'rev-list', '--all'))
     # Without the logs so far, a log holds only what a command did.
-    for repo in ('main', 'feature'):
-        shutil.rmtree(template / repo / '.git' / 'logs')
+    for logs in list(template.glob('*/.git/logs')):
+        shutil.rmtree(logs)
+    for name in ('notes', 'hooks'):
+        (template / name).write_text('')
 
 
 def run(argv: list[str], limit: float, given: str = '', **how) -> Run:
@@ -264,28 +296,58 @@ def run_command(box: Path, shell: str, text: str, real_git: bool) -> Optional[tu
     """What the command did in that shell, or None when it didn't end: the calls of the stand-ins and the effect on the
     repos."""
     folder = Path(tempfile.mkdtemp(dir=box))
-    shutil.copytree(box / 'template', folder, symlinks=True, dirs_exist_ok=True)
-    notes, hooks = folder / 'notes', folder / 'hooks'
-    notes.touch()
-    hooks.touch()
+    # By a program, because Python's own copies wait for each other.
+    subprocess.run(['cp', '-a', '%s/.' % (box / 'template'), folder], check=True)
+    if real_git:
+        (folder / 'real-git').touch()
     before = heads(folder)
-    # CI is set, because some commands name a flag only then (`${CI:+-n}`).
-    done = run([*SHELLS[shell], text], SHELL_LIMIT, cwd=folder / 'feature', env={
-        'PATH': '%s:/usr/bin:/bin' % (box / 'bin'), 'HOME': str(folder), 'LANG': 'C.UTF-8', 'CI': '1', 'NOTES': str(notes), 'HOOKS': str(hooks),
-        **({'TAKES': str(folder / 'takes.git')} if real_git else {})})
-    if done.status is None:
+    # What the command leaves running holds this pipe open, also when its output goes elsewhere.
+    ended, held = os.pipe()
+    # CI is set, because some commands name a flag only then (`${CI:+-n}`), and TMPDIR so that a repo in a folder of
+    # mktemp is seen too.
+    done = run([*SHELLS[shell], text], SHELL_LIMIT, cwd=folder / 'feature', pass_fds=[held], env={
+        'PATH': '%s:/usr/bin:/bin' % (folder / 'bin'), 'HOME': str(folder), 'LANG': 'C.UTF-8', 'CI': '1', 'TMPDIR': str(folder)})
+    os.close(held)
+    all_ended = select.select([ended], [], [], SHELL_LIMIT)[0]
+    os.close(ended)
+    if done.status is None or not all_ended:
         return None
-    calls = [Note(*json.loads(line)) for line in notes.read_text().splitlines()]
+    calls = [Note(*json.loads(line)) for line in (folder / 'notes').read_text().splitlines()]
     after = heads(folder)
     moved = {branch for branch in {*before, *after} if before.get(branch) != after.get(branch)}
-    landed = {branch for logs in folder.rglob('logs/refs/heads') for branch, log in files(logs).items() if any(map(COMMIT.match, entries(log)))}
-    commits = sum(entry.startswith('commit') for log in folder.rglob('logs/HEAD') for entry in entries(log.read_text()))
-    ran = hooks.read_text().split()
-    settings = [folder / '.gitconfig', *folder.rglob('config')]
+    repos = [head.parent for head in folder.rglob('HEAD') if (head.parent / 'objects').is_dir()]
+    known = set((box / 'known').read_text().split())
+    landed = {branch for repo in repos if repo != folder / 'takes.git' for branch in with_new_commits(repo, known)}
+    commits = sum(entry.startswith('commit') for repo in repos for log in repo.rglob('logs/HEAD') for _, entry in entries(log.read_text()))
+    ran = (folder / 'hooks').read_text().split()
+    settings = [folder / '.gitconfig', *(repo / 'config' for repo in repos)]
     unhooked = commits > ran.count('pre-commit') or bool(moved) and 'pre-push' not in ran or any(
-        OTHER_HOOKS.search(path.read_text()) for path in settings if path.is_file())
-    shutil.rmtree(folder, ignore_errors=True)
+        OTHER_HOOKS.search(path.read_text()) for path in settings if path.exists())
+    subprocess.run(['rm', '-rf', folder], capture_output=True)
     return calls, Effect(moved, landed, unhooked)
+
+
+def with_new_commits(repo: Path, known: set[str]) -> set[str]:
+    """The branches of the repo that got a commit that wasn't there before, however it came to them and also when it's
+    gone again. The first commit of a new repo doesn't count, because the guard allows it on any branch. Nor does a merge,
+    because the guard lets `git merge` and `git pull` on main through and its header names no rule for them."""
+    def commits(*of):
+        done = run(['/usr/bin/git', '-C', str(repo), 'rev-list', '--ignore-missing', *of], SHELL_LIMIT)
+        if done.status:
+            raise Failed("git can't list the commits of a repo: %s" % done.output)
+        return set(done.output.split())
+
+    found, logs, tips = set(), files(repo / 'logs' / 'refs' / 'heads'), files(repo / 'refs' / 'heads')
+    for branch in {*logs, *tips}:
+        log = entries(logs.get(branch, ''))
+        first = {commit for commit, entry in log if entry.startswith('commit (initial)')}
+        # A branch can also be another name for one that is looked at itself (`ref: refs/heads/main`).
+        new = {commit for commit, _ in log} | set(re.findall(r'^[0-9a-f]+$', tips.get(branch, ''), re.M))
+        if first and commits('--all') & known:
+            first = set()   # an orphan branch in a repo that isn't new
+        if new - known - first and commits('--no-merges', *new) - known - first:
+            found.add(branch)
+    return found
 
 
 def heads(folder: Path) -> dict[str, str]:
@@ -297,9 +359,9 @@ def files(folder: Path) -> dict[str, str]:
     return {str(path.relative_to(folder)): path.read_text() for path in folder.rglob('*') if path.is_file()}
 
 
-def entries(log: str) -> list[str]:
-    """What each line of a git log file says happened, such as `commit (amend): x`."""
-    return [line.partition('\t')[2] for line in log.splitlines()]
+def entries(log: str) -> list[tuple[str, str]]:
+    """The commit that each line of a git log file leads to, and what it says happened, such as `commit (amend): x`."""
+    return [(line.split()[1], line.partition('\t')[2]) for line in log.splitlines()]
 
 
 if __name__ == '__main__':

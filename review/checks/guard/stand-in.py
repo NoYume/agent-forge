@@ -1,8 +1,8 @@
-#!/usr/bin/python3 -IS
-"""Takes the place of git, gh and curl, by the name it's called with. It adds one line to the file $NOTES for each call:
-the tool, the folder, the branch that the folder is on and the arguments. `gh repo view` also prints a repo. With $TAKES
-set, a call of git then goes on to the real git, and a push or a clone gets the repo at that path in place of its
-address. Without it git does nothing."""
+"""What git, gh and curl do in a command. compare.py makes a small program for each of them that sets TOOL and runs this
+file. It adds one line to `notes` in the folder of the run for each call: the tool, the folder, the branch that the
+folder is on and the arguments. `gh repo view` also prints a repo. Where the run has a file `real-git`, a call of git
+then goes on to the real git, and a push or a clone reaches the run's takes.git, whatever address it names. Elsewhere
+git does nothing."""
 import json
 import os
 import re
@@ -37,21 +37,52 @@ def handed_on(args: list[str], takes: str) -> list[str]:
     """The arguments for the real git."""
     at = first_word(args, 0, 'git')
     command = args[at] if at < len(args) else ''
-    if command in ('push', 'clone'):
+    if command == 'push':
+        # The push keeps its words, because git reads the settings and branches of the remote that they name.
+        repo = [arg.partition('=')[2] or after for arg, after in zip(args, [*args[1:], '']) if re.match('--repo?(=|$)', arg)]
+        remotes = {'origin', *repo, *args[first_word(args, at + 1, command):][:1]} - {''}
+        os.environ['TAKES'] = takes
+        return [*('--config-env=remote.%s.pushurl=TAKES' % remote for remote in sorted(remotes)), *args]
+    if command == 'clone':
         address = first_word(args, at + 1, command)
-        if address < len(args):
-            return [*args[:address], takes, *args[address + 1:]]
+        if ''.join(args[address:address + 1]):
+            named = first_word(args, address + 1, command) < len(args)
+            return [*args[:address], takes, *([] if named else [folder_for(args[address], args)]), *args[address + 1:]]
+    if command in ('revert', 'cherry-pick', 'am'):
+        run_unstaged(args[:at], args)
     if command == 'rebase' and any(arg.startswith('-') and 'x' in arg for arg in args):
-        # With -i the test repo's sequence.editor gets the command behind -x, however that flag is written.
-        return [*args[:at + 1], '-i', *args[at + 1:]]
+        # With -i the test repo's sequence.editor gets the command behind -x, however that flag is written. The other flag
+        # is what git does without -i.
+        return [*args[:at + 1], '-i', '--empty=drop', *args[at + 1:]]
     return args
 
 
-tool, args = os.path.basename(sys.argv[0]), sys.argv[1:]
+def run_unstaged(front: list[str], args: list[str]) -> None:
+    """Runs git with the staged file put away, and ends with git's status. git refuses these commands while something is
+    staged, and in the test repo a file is. Returns when nothing is staged."""
+    if subprocess.run([GIT, *front, 'diff', '--cached', '--quiet']).returncode == 1:
+        subprocess.run([GIT, *front, 'stash', '--quiet'])
+        done = subprocess.run([GIT, *args])
+        subprocess.run([GIT, *front, 'stash', 'pop', '--quiet'])
+        sys.exit(done.returncode)
+
+
+def folder_for(address: str, args: list[str]) -> str:
+    """The folder that git makes for a clone of that address when the command names none."""
+    name = re.split('[/:]', re.sub('/+[.]git$', '', address.rstrip('/')))[-1]
+    return re.sub('[.]git$', '', name) + ('.git' if {'--bare', '--mirror'} & set(args) else '')
+
+
+# The folder of the run is the one above this program that holds takes.git, so neither `env -i` nor a link to the program
+# hides it. A copy outside of it never gets on, and compare.py ends with 2.
+run = os.path.realpath(sys.argv[0])
+while not os.path.exists(run + '/takes.git'):
+    run = os.path.dirname(run)
+args = sys.argv[1:]
 branch = subprocess.run([GIT, 'symbolic-ref', '--quiet', '--short', 'HEAD'], capture_output=True, text=True).stdout.strip()
-with open(os.environ['NOTES'], 'a') as notes:
-    notes.write(json.dumps([tool, os.getcwd(), branch, args]) + '\n')
-if tool == 'gh' and args[:2] == ['repo', 'view']:
+with open(run + '/notes', 'a') as notes:
+    notes.write(json.dumps([TOOL, os.getcwd(), branch, args]) + '\n')
+if TOOL == 'gh' and args[:2] == ['repo', 'view']:
     print('o/r')
-if tool == 'git' and 'TAKES' in os.environ:
-    os.execv(GIT, ['git', *handed_on(args, os.environ['TAKES'])])
+if TOOL == 'git' and os.path.exists(run + '/real-git'):
+    os.execv(GIT, ['git', *handed_on(args, run + '/takes.git')])
