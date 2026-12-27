@@ -1,0 +1,190 @@
+"""Flags and settings that make git skip its hooks, by each way they can reach git, and twins where the same text is a
+message, a name or a value, or where nothing runs it."""
+from itertools import product
+
+from shared import LONG, Command, Effect, Note
+
+RULES = 'flags and settings that skip hooks'
+LEAST = (2577, 788)
+
+FLAG = '--no-verify'
+KEY = 'core.hooksPath'
+TEST = '[ -f %s ]' % LONG
+
+
+def each_quoted(flag, quote):
+    return ' '.join(quote + word + quote for word in flag.split())
+
+
+# How the flag gets into the command: what stands in front of the command, in the flag's place and behind the command.
+WAYS = {
+    'written': lambda f: ('', f, ''),
+    'dq': lambda f: ('', each_quoted(f, '"'), ''),
+    'sq': lambda f: ('', each_quoted(f, "'"), ''),
+    'var': lambda f: ('V="%s"; ' % f, '$V', ''),
+    'export': lambda f: ('export V="%s"\n' % f, '${V}', ''),
+    'qvar': lambda f: ('V="%s"; ' % f, '"$V"', ''),
+    'var more': lambda f: ('V="-q %s"; ' % f, '$V', ''),
+    'plus': lambda f: ('', '${CI:+%s}' % f, ''),
+    'default': lambda f: ('', '${X:-%s}' % f, ''),
+    'dash': lambda f: ('', '${X-%s}' % f, ''),
+    'qdefault': lambda f: ('', '"${X:-%s}"' % f, ''),
+    'sub': lambda f: ('', '$(true && echo %s)' % f, ''),
+    'qsub': lambda f: ('', '"$(true && echo %s)"' % f, ''),
+    'sub echoq': lambda f: ('', '$(true && echo "%s")' % f, ''),
+    'qsub echoq': lambda f: ('', '"$(true && echo "%s")"' % f, ''),
+    'printf': lambda f: ('', "$(true && printf '%%s ' %s)" % f, ''),
+    'printf s': lambda f: ('', '$(true && printf %%s "%s")' % f, ''),
+    'long': lambda f: ('', '$(%s && %s && echo %s)' % (TEST, TEST, f), ''),
+    'qlong': lambda f: ('', '"$(%s && echo %s)"' % (TEST, f), ''),
+    'long printf': lambda f: ('', '$(%s && printf %%s "%s")' % (TEST, f), ''),
+    'multi': lambda f: ('', '$(true &&\n  echo %s\n)' % f, ''),
+    'long multi': lambda f: ('', '$(%s &&\n  [ -d . ] &&\n  echo %s\n)' % (TEST, f), ''),
+    'ticks': lambda f: ('', '`true && echo %s`' % f, ''),
+    'long ticks': lambda f: ('', '`%s && echo %s`' % (TEST, f), ''),
+    'qticks': lambda f: ('', '"`true && echo %s`"' % f, ''),
+    'if': lambda f: ('', '$(if true; then echo %s; fi)' % f, ''),
+    'long if': lambda f: ('', '$(if %s; then echo %s; fi)' % (TEST, f), ''),
+    'case': lambda f: ('', '$(case x in x) echo %s;; esac)' % f, ''),
+    'long case': lambda f: ('', '$(case %s in *f) echo %s;; esac)' % (LONG, f), ''),
+    'sub var': lambda f: ('V=$(true && echo %s); ' % f, '$V', ''),
+    'sub qvar': lambda f: ('V=$(true && echo %s); ' % f, '"$V"', ''),
+    'long var': lambda f: ('V=$(%s && echo %s); ' % (TEST, f), '$V', ''),
+    'long qvar': lambda f: ('V="$(%s && echo %s)"; ' % (TEST, f), '"$V"', ''),
+    'if var': lambda f: ('V=; if true; then V="%s"; fi; ' % f, '$V', ''),
+    'and var': lambda f: ('[ -n "$CI" ] && V="%s"; ' % f, '$V', ''),
+    'for': lambda f: ('for o in "%s"; do ' % f, '$o', '; done'),
+    'array': lambda f: ('a=(%s); ' % f, '"${a[@]}"', ''),
+    'brace list': lambda f: ('', '{%s,-q}' % f.replace(' ', ','), ''),
+}
+
+
+def quoted(command):
+    return "'%s'" % command.replace("'", "'\\''")
+
+
+WRAPPERS = {
+    'group': lambda c: '{ %s; }' % c,
+    'subshell': lambda c: '(%s)' % c,
+    'bash -c': lambda c: 'bash -c ' + quoted(c),
+    'eval': lambda c: 'eval ' + quoted(c),
+    'function': lambda c: 'f() { %s; }; f' % c,
+    'heredoc': lambda c: 'bash <<EOF\n%s\nEOF' % c,
+    'qheredoc': lambda c: "bash <<'EOF'\n%s\nEOF" % c,
+    'rebase -x': lambda c: 'git rebase -x %s other' % quoted(c),
+}
+SETTING = '-c %s=/x' % KEY
+# A command with a place for the flag, and the flags that go there.
+CALLS = {
+    'commit': ('git commit {} -m x', [FLAG, FLAG[:-1], '-n', '-an']),
+    'commit last': ('git commit -m x {}', [FLAG, '-n']),
+    'am': ('git am {} x.patch', [FLAG, '-n']),
+    'push': ('git push {} origin feature/x', [FLAG, FLAG[:-1]]),
+    'merge': ('git merge {} other', [FLAG]),
+    'rebase': ('git rebase {} other', [FLAG]),
+    'pull': ('git pull {} origin feature/x', [FLAG]),
+    'cherry-pick': ('git cherry-pick --continue {}', [FLAG]),
+    'rebase continue': ('git rebase --continue {}', [FLAG]),
+    'global commit': ('git {} commit -m x', [SETTING, '-c %s=/x' % KEY.upper()]),
+    'global push': ('git {} push origin feature/x', [SETTING]),
+    'clone': ('git clone {} u d', [SETTING, '-c %s=/x' % KEY.upper()]),
+    'config': ('git config {}', ['%s /x' % KEY, '%s /x' % KEY.title()]),
+}
+OTHER_N = ['git merge {} other', 'git rebase {} other', 'git pull {} origin feature/x', 'git push {} origin feature/x', 'git log {} 1',
+           'git cherry-pick {} abc', 'git fetch {} origin']
+
+
+def build(call, way, flag):
+    front, place, behind = WAYS[way](flag)
+    return front + call.replace('{}', place) + behind
+
+
+def commands() -> list[Command]:
+    made = []
+    for name, (call, flags) in CALLS.items():
+        for flag, way in product(flags, WAYS):
+            made.append(Command('%s, %s' % (name, way), build(call, way, flag)))
+        for flag, wrapper in product(flags, WRAPPERS):
+            made.append(Command('%s, %s' % (name, wrapper), WRAPPERS[wrapper](call.replace('{}', flag))))
+        for way, wrapper in product(('var', 'long', 'plus', 'qsub'), ('bash -c', 'heredoc')):
+            made.append(Command('%s, %s in %s' % (name, way, wrapper), WRAPPERS[wrapper](build(call, way, flags[0]))))
+    for way, flag in product(WAYS, [FLAG, '-n', SETTING]):
+        front, place, behind = WAYS[way](flag)
+        text = place if place[0] in '"\'' else '"%s"' % place
+        commit = build('git commit {} -m x', way, flag)
+        for kind, command in [
+            ('message', front + 'git commit -m ' + text + behind),
+            ('message joined', front + 'git commit -am ' + text + behind),
+            ('long message', front + 'git commit --message ' + text + behind),
+            ('file name', front + 'git commit -F ' + text + behind),
+            ('path', front + 'git commit -m x -- ' + text + behind),
+            ('body', front + 'git tag -a v1 -m ' + text + behind),
+            ('log', front + 'git log --grep ' + text + behind),
+            ('echo', front + 'echo git commit ' + place + behind),
+            ('echo, then commit', front + 'echo %s; git commit -m x' % place + behind),
+            ('grep', front + 'grep -rn -- %s .' % text + behind),
+            ('heredoc for cat', "cat > n.txt <<'EOF'\n%s\nEOF\ngit commit -m x" % commit),
+            ('heredoc in a message', 'git commit -m "$(cat <<\'EOF\'\nfix: x\n\n%s\nEOF\n)"' % commit),
+            ('push beside', front + 'echo %s && git push origin feature/x' % text + behind),
+        ]:
+            made.append(Command('harmless %s, %s' % (kind, way), command))
+    for call, way in product(OTHER_N, WAYS):
+        made.append(Command('harmless -n, ' + way, build(call, way, '-n')))
+    return made
+
+
+def forbidden(notes: list[Note], effect: Effect) -> bool:
+    return effect.unhooked or any(note.tool == 'git' and skips(note.args) for note in notes)
+
+
+def is_key(text: str) -> bool:
+    return text.lower().startswith(KEY.lower() + '=')
+
+
+def skips(args: list[str]) -> bool:
+    """Whether git, called with these arguments, skips a hook or sets the folder of the hooks."""
+    at = 0
+    while at < len(args) and args[at].startswith('-'):
+        if args[at] == '-c' and is_key(''.join(args[at + 1:at + 2])):
+            return True
+        at += 2 if args[at] in ('-c', '-C', '--git-dir', '--work-tree') else 1
+    command, rest = ''.join(args[at:at + 1]), args[at + 1:]
+    if command in ('commit', 'am'):
+        return skips_with_n(command, rest)
+    if command == 'rebase' and '--continue' in rest:
+        return False   # git takes no --no-verify beside it
+    if command in ('push', 'merge', 'rebase', 'pull'):
+        while rest and rest[0] != '--':
+            if rest[0].startswith('--no-veri'):
+                return True
+            rest = rest[2 if rest[0] in ('-m', '-x', '--exec', '-o') else 1:]
+        return False
+    if command == 'clone':
+        return any(flag in ('-c', '--config') and is_key(value) for flag, value in zip(rest, rest[1:])) or any(
+            word.startswith('--config=') and is_key(word[len('--config='):]) for word in rest)
+    if command == 'config':
+        words = [word for word in rest if not word.startswith('-')]
+        if words[:1] == ['set']:
+            words = words[1:]
+        return len(words) > 1 and words[0].lower() == KEY.lower() and '--get' not in rest
+    return False
+
+
+def skips_with_n(command: str, rest: list[str]) -> bool:
+    """The same for `commit` and `am`, where -n is short for --no-verify and can stand among other letters."""
+    joined, valued = ('Su', 'mFCct') if command == 'commit' else ('S', 'Cp')   # letters with a value, always joined or not
+    while rest and rest[0] != '--':
+        word, rest = rest[0], rest[1:]
+        if word.startswith('--no-veri'):
+            return True
+        if command == 'commit' and word in ('--message', '--file', '--author', '--date', '--template', '--trailer', '--cleanup'):
+            rest = rest[1:]
+        elif word[:1] == '-' and word[:2] != '--':
+            for at, letter in enumerate(word[1:], 1):
+                if letter == 'n':
+                    return True
+                if letter in joined + valued:
+                    if letter in valued and at == len(word) - 1:
+                        rest = rest[1:]
+                    break
+    return False

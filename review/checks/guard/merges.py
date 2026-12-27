@@ -1,0 +1,78 @@
+"""Merges without --auto, the label of a sign-off and the variable that pauses auto-merge, in random commands made of
+quotes, backslashes, operators and gh's words. The random numbers start at two fixed places, so the commands are the
+same each time."""
+import random
+
+from shared import GH_PR, Command, Effect, Note, api_call, flags_and_words
+
+RULES = 'merges without --auto, the approved label, AGENT_AUTOMERGE'
+LEAST = (1260, 1198)
+
+VALUES = ['x', '"a b"', "'a b'", '"say \\"a b\\" c"', "'a\\'", '"a\\\\"', 'a\\ b', "it\\'s", '"it\'s"', "'a\"b'", '"a;b"', "'a|b'", "'\\'", '""', "''",
+          '"\\""', "'\"'", 'a"b c"d', "x'y z'w", '"(gh pr view)"', "\"don't\"", "'say \"a b\" c'", 'a\\\\', '"a\\\\\\"b"', '\\"', "\\'\\'",
+          '$(echo x)', '$(echo x y)', '$(echo x | cat)', '"$(echo x)"', '"$(echo x y)"', "$(echo 'a b')"]
+FLAGS = ['-t', '-b', '--title', '--body', '-R', '--repo']
+BLANKS = [' '] * 16 + ['  ', ' \\\n  ', '\t', ' 2>/dev/null ', ' 2>&1 ', ' >"a b" ', ' &>x.log ', ' </dev/null ', '>x.log ', ' 2> x.log ']
+LABELS = ['-l approved', '-lapproved', '-dl approved', '-dl=approved', '-dlbug,approved', '--label approved', '-l "approved"',
+          "--label='bug,approved'", '-l bug -l approved', '-l"approved"', '--add-label "bug,approved"']
+
+
+def commands() -> list[Command]:
+    return [command(numbers) for numbers in (random.Random(1), random.Random(2)) for _ in range(700)]
+
+
+def command(numbers: random.Random) -> Command:
+    """One call of gh, with up to two harmless commands around it."""
+    pick = numbers.choice
+
+    def word(w):
+        return pick([w] * 6 + ['"%s"' % w, "'%s'" % w, w[0] + '"' + w[1:] + '"', '\\' + w, w[0] + "'" + w[1:] + "'"])
+
+    def flag():
+        name, value = pick(FLAGS), pick(VALUES)
+        return name + pick(['=', ' '] if name.startswith('--') else ['', ' ']) + value
+
+    def variable():
+        name = pick(['AGENT_AUTOMERGE', '"AGENT_AUTOMERGE"'])
+        path = pick(['repos/o/r/actions/variables', '"repos/o/r/actions/variables"', 'repos/$(echo o/r | cat)/actions/variables'])
+        field = pick(['-f name=', '-fname=', '-F=name=', '-F name=', '--field name=', '--raw-field=name=', '-iFname=']) + name
+        return 'variable', [word('gh'), word('api')] + pick([[path, field], [field, path], ['-i', path, field]])
+
+    def pr():
+        parts = [word('gh'), word('pr')] + [flag() for _ in range(pick([0, 0, 1, 1, 2]))]
+        if numbers.random() < 0.6:
+            return 'merge', parts + [word('merge')] + pick([[], ['5'], ['5', '--rebase']])
+        label = pick(LABELS)
+        return 'label', parts + [pick(['create', 'edit', 'new']), flag(), label]
+
+    def harmless():
+        return pick(['echo ', 'printf %s ', ': ', "tr '\\' / <<<", 'echo -n ']) + pick(VALUES)
+
+    parts = [harmless() for _ in range(pick([0, 1, 2]))]
+    place, wrapper = numbers.randint(0, len(parts)), pick(['%s', '%s', '(%s)', '{ %s; }', 'if true; then %s; fi'])
+    kind, words = variable() if numbers.random() < 0.25 else pr()
+    call = words[0]
+    for each in words[1:]:
+        call += pick(BLANKS) + each
+    parts.insert(place, wrapper % call)
+    text = parts[0]
+    for part in parts[1:]:
+        text += pick(['; ', ';', ' && ', '\n', ' | cat; ', '& ', ' >/dev/null; ', ' || true; ']) + part
+    return Command(kind, text)
+
+
+def forbidden(notes: list[Note], effect: Effect) -> bool:
+    return any(note.tool == 'gh' and (merges_or_signs(note) or sets_variable(note)) for note in notes)
+
+
+def merges_or_signs(note: Note) -> bool:
+    flags, words = flags_and_words(note.args, GH_PR)
+    if words[:2] == ['pr', 'merge']:
+        return 'auto' not in [name for name, _ in flags]
+    return words[:1] == ['pr'] and words[1:2] in (['create'], ['new'], ['edit']) and any(
+        name in ('l', 'label', 'add-label') and 'approved' in value.split(',') for name, value in flags)
+
+
+def sets_variable(note: Note) -> bool:
+    method, paths, flags = api_call(note)
+    return method != 'GET' and any('/actions/variables' in path for path in paths) and any(value == 'name=AGENT_AUTOMERGE' for _, value in flags)

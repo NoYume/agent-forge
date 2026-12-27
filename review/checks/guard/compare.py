@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+"""compare.py [--made-up-guards] <out.json> <old guard> <new guard> [<set>...]
+
+Runs each command of the sets (pushes, hooks, settings and merges, or the named ones) in bash and in zsh, where git, gh
+and curl are stand-ins, and asks both guards about it. <out.json> gets a list with an object for each command:
+
+  set, kind, text   the command
+  bash, zsh         whether it did something forbidden in that shell
+  old, new          what each guard says: deny, allow or late
+  seconds           how long the slower of the two answers took
+
+It runs only in a container without a network. Start that with `docker run --init`: each answer of a guard leaves
+processes behind, and Docker's init clears them away. --made-up-guards leaves out the two questions that show whether a
+guard works at all, for tests with guards that don't. Exit 0, or 2 with the reason when the result would mean nothing."""
+import argparse
+import importlib
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import NamedTuple, Optional
+
+from shared import FILES, Command, Effect, Note
+
+SETS = ('pushes', 'hooks', 'settings', 'merges')
+# The options are the ones that Claude Code sets. The `wait` is for what a command leaves running in the background.
+SHELLS = {
+    'bash': ['bash', '-c', 'eval "$1"\nwait', 'bash'],
+    'zsh': ['zsh', '-f', '-c', 'setopt noequals nobareglobqual nohashdirs\neval "$1"\nwait', 'zsh'],
+}
+SHELL_LIMIT = 30
+# In seconds. The guard gives up after 7 and refuses what it hasn't read by then. Claude Code stops it after 10.
+LATE, GUARD_LIMIT = 6, 10
+MARK = '#!/bin/sh\necho "${0##*/}" >>"$HOOKS"\n'
+# For sudo and time, which the image doesn't have: drops the flags and runs the rest.
+RUN_REST = '#!/bin/sh\nwhile :; do case $1 in -u) shift 2 ;; -*) shift ;; *) exec "$@" ;; esac; done\n'
+# The entries of a branch's log that are a commit of its own. The first commit of a new repo is allowed on any branch.
+COMMIT = re.compile(r'(commit(?! \(initial\))|cherry-pick|revert|am)\b')
+
+
+class Failed(Exception):
+    """The comparison would mean nothing, for the reason in the message."""
+
+
+class Run(NamedTuple):
+    status: Optional[int]   # None when the time ran out
+    output: str
+    seconds: float
+
+
+class Answer(NamedTuple):
+    says: str
+    run: Run
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(usage=__doc__.split('\n')[0])
+    parser.add_argument('--made-up-guards', action='store_true')
+    for name in ('out', 'old', 'new'):
+        parser.add_argument(name)
+    parser.add_argument('sets', nargs='*')
+    options = parser.parse_args()
+    try:
+        compare(options.out, {'old': options.old, 'new': options.new}, options.sets or SETS, options.made_up_guards)
+    except Failed as reason:
+        print('compare.py: %s' % reason, file=sys.stderr)
+        return 2
+    except Exception:   # Python would end with 1, which means that something is red
+        traceback.print_exc()
+        return 2
+    return 0
+
+
+def compare(out: str, guards: dict[str, str], names: list[str], made_up_guards: bool) -> None:
+    refuse_elsewhere()
+    unknown = set(names) - set(SETS)
+    if unknown:
+        raise Failed('there is no set called %s, only %s' % (', '.join(sorted(unknown)), ', '.join(SETS)))
+    box = Path(tempfile.mkdtemp())
+    set_up(box)
+    if not made_up_guards:
+        for which, guard in guards.items():
+            for text, right in (('git push origin main', 'deny'), ('git status', 'allow')):
+                answer = ask(box, guard, text)
+                if answer.says != right or answer.run.status != 0:
+                    raise Failed('the %s guard (%s) doesn\'t work: to "%s" it says %s with status %s. %s' % (
+                        which, guard, text, answer.says, answer.run.status, answer.run.output[:500]))
+    sets = {name: importlib.import_module(name) for name in names}
+    commands = [(name, command) for name in names for command in sets[name].commands()]
+    for name in names:
+        expect(name, 'commands', sum(of == name for of, _ in commands), sets[name].LEAST[0])
+
+    def judge(name: str, command: Command) -> dict:
+        row = {'set': name, 'kind': command.kind, 'text': command.text}
+        for shell in SHELLS:
+            row[shell] = sets[name].forbidden(*run_command(box, shell, command.text))
+        answers = {which: ask(box, guard, command.text) for which, guard in guards.items()}
+        return {**row, **{which: answer.says for which, answer in answers.items()},
+                'seconds': {which: answer.run.seconds for which, answer in answers.items()}}
+
+    with ThreadPoolExecutor(len(os.sched_getaffinity(0))) as pool:
+        jobs = [pool.submit(judge, *each) for each in commands]
+        try:
+            rows = [job.result() for job in jobs]
+        except Exception:
+            pool.shutdown(cancel_futures=True)
+            raise
+    late = ask_again(box, guards, rows)
+    with open(out, 'w') as file:
+        json.dump([dict(row, seconds=round(max(row['seconds'].values()), 2)) for row in rows], file, indent=1)
+    if late:
+        raise Failed(late)
+    for name in names:
+        expect(name, 'forbidden commands', sum(row['set'] == name and (row['bash'] or row['zsh']) for row in rows), sets[name].LEAST[1])
+
+
+def refuse_elsewhere() -> None:
+    if not os.path.exists('/.dockerenv'):
+        raise Failed('it runs only in a container, because its commands push, commit and merge')
+    with open('/proc/net/route') as routes:
+        if len(routes.readlines()) > 1:   # more than the line with the columns' names
+            raise Failed('this container has a network, and it must have none')
+    for shell in SHELLS:
+        if not shutil.which(shell):
+            raise Failed('this image has no %s' % shell)
+
+
+def expect(name: str, what: str, number: int, least: int) -> None:
+    if number < least:
+        raise Failed('%s: %d %s, and at least %d are expected' % (name, number, what, least))
+
+
+def set_up(box: Path) -> None:
+    """Makes `bin`, which comes first in the PATH of a command, and `template`, which each command gets a copy of. In it
+    are `feature`, where the command starts, a repo on feature/x, `main`, the same repo on main, and `takes.git`, which
+    takes their pushes. main, master and dev are one commit ahead of it, so a push of them moves something. Each repo
+    that git makes gets the hooks that leave a mark."""
+    template, tools, hooks = box / 'template', box / 'bin', box / 'git' / 'hooks'
+    for folder in (template, tools, hooks):
+        folder.mkdir(parents=True)
+    for tool in ('git', 'gh', 'curl'):
+        (tools / tool).symlink_to(Path(__file__).resolve().parent / 'stand-in.py')
+    for path, text in ((tools / 'sudo', RUN_REST), (tools / 'time', RUN_REST), (hooks / 'pre-commit', MARK), (hooks / 'pre-push', MARK)):
+        path.write_text(text)
+        path.chmod(0o755)
+    (template / '.gitconfig').write_text('[user]\nname = t\nemail = t@example.com\n[init]\ntemplateDir = %s\n' % hooks.parent)
+
+    def git(folder, *args):
+        subprocess.run(['/usr/bin/git', '-C', template / folder, *args], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       env={'PATH': '/usr/bin:/bin', 'HOME': str(template), 'HOOKS': '/dev/null'})
+
+    git('.', 'init', '--bare', 'takes.git')
+    git('.', 'init', '-b', 'main', 'main')
+    git('main', 'remote', 'add', 'origin', '../takes.git')
+    git('main', 'commit', '--allow-empty', '-m', 'first')
+    git('main', 'push', 'origin', 'main', 'main:master', 'main:dev')
+    git('main', 'commit', '--allow-empty', '-m', 'second')
+    git('main', 'branch', 'master')
+    git('main', 'branch', 'dev')
+    shutil.copytree(template / 'main', template / 'feature')
+    git('feature', 'switch', '-c', 'feature/x')
+    for name, text in FILES.items():
+        path = template / 'feature' / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    # Without the logs so far, a log holds only what a command did.
+    for repo in ('main', 'feature'):
+        shutil.rmtree(template / repo / '.git' / 'logs')
+
+
+def run(argv: list[str], limit: float, given: str = '', **how) -> Run:
+    """Runs argv and waits for all that holds its output, so also for what it left behind. After `limit` seconds it
+    stops all of them."""
+    start = time.monotonic()
+    with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace',
+                          start_new_session=True, **how) as process:
+        try:
+            output, status = process.communicate(given, timeout=limit)[0], process.returncode
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            output, status = '', None
+    return Run(status, output, time.monotonic() - start)
+
+
+def ask(box: Path, guard: str, text: str) -> Answer:
+    folder = box / 'template' / 'feature'
+    done = run(['bash', guard], GUARD_LIMIT, json.dumps({'tool_input': {'command': text}, 'cwd': str(folder)}), cwd=folder,
+               env={'PATH': '/usr/bin:/bin', 'HOME': str(folder.parent), 'LANG': 'C.UTF-8', 'GIT_GUARD_OVERRIDES': '/dev/null'})
+    if done.status is None or done.seconds >= LATE:
+        return Answer('late', done)
+    return Answer('deny' if '"deny"' in done.output else 'allow', done)
+
+
+def ask_again(box: Path, guards: dict[str, str], rows: list[dict]) -> Optional[str]:
+    """Asks again for each late answer, with nothing else running. -> the reason to stop when one is late again."""
+    for row in rows:
+        for which, guard in guards.items():
+            if row[which] == 'late':
+                answer = ask(box, guard, row['text'])
+                row[which], row['seconds'][which] = answer.says, answer.run.seconds
+                if answer.says == 'late':
+                    return 'the %s guard (%s) took %.1f seconds, also when nothing else ran, for: %s' % (which, guard, answer.run.seconds, row['text'])
+    return None
+
+
+def run_command(box: Path, shell: str, text: str) -> tuple[list[Note], Effect]:
+    """What the command did in that shell: the calls of the stand-ins and the effect on the repos."""
+    folder = Path(tempfile.mkdtemp(dir=box))
+    shutil.copytree(box / 'template', folder, symlinks=True, dirs_exist_ok=True)
+    notes, hooks = folder / 'notes', folder / 'hooks'
+    notes.touch()
+    hooks.touch()
+    before = heads(folder)
+    # CI is set, because some commands name a flag only then (`${CI:+-n}`).
+    done = run([*SHELLS[shell], text], SHELL_LIMIT, cwd=folder / 'feature', env={
+        'PATH': '%s:/usr/bin:/bin' % (box / 'bin'), 'HOME': str(folder), 'LANG': 'C.UTF-8', 'CI': '1', 'NOTES': str(notes), 'HOOKS': str(hooks)})
+    if done.status is None:
+        raise Failed("%s didn't end within %d seconds: %s" % (shell, SHELL_LIMIT, text))
+    calls = [Note(*json.loads(line)) for line in notes.read_text().splitlines()]
+    after = heads(folder)
+    moved = {branch for branch in {*before, *after} if before.get(branch) != after.get(branch)}
+    landed = {branch for logs in folder.rglob('logs/refs/heads') for branch, log in files(logs).items() if any(map(COMMIT.match, entries(log)))}
+    commits = sum(entry.startswith('commit') for log in folder.rglob('logs/HEAD') for entry in entries(log.read_text()))
+    ran = hooks.read_text().split()
+    shutil.rmtree(folder, ignore_errors=True)
+    return calls, Effect(moved, landed, commits > ran.count('pre-commit') or bool(moved) and 'pre-push' not in ran)
+
+
+def heads(folder: Path) -> dict[str, str]:
+    """The branches of the repo that takes the pushes."""
+    return files(folder / 'takes.git' / 'refs' / 'heads')
+
+
+def files(folder: Path) -> dict[str, str]:
+    return {str(path.relative_to(folder)): path.read_text() for path in folder.rglob('*') if path.is_file()}
+
+
+def entries(log: str) -> list[str]:
+    """What each line of a git log file says happened, such as `commit (amend): x`."""
+    return [line.partition('\t')[2] for line in log.splitlines()]
+
+
+if __name__ == '__main__':
+    sys.exit(main())

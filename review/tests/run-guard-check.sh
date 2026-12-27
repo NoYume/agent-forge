@@ -1,0 +1,281 @@
+#!/usr/bin/env bash
+# Tests for review/checks/guard/ with real containers. It needs Docker, and builds the check's image from the
+# verifier's. The commands of the sets and the ones made up here run only in a container without a network.
+# Exit 2, with "Docker isn't running", when Docker doesn't answer.
+# GUARD_CHECK picks the folder under test; the default is the copy in this checkout.
+set -euo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+repo=$(cd "$here/../.." && pwd -P)
+checks=${GUARD_CHECK:-$repo/review/checks/guard}
+docker info >/dev/null 2>&1 || { echo "Docker isn't running" >&2; exit 2; }
+tmp=$(mktemp -d)
+# A run that stops before its last line fails. bash 3.2 exits 0 when an unset variable kills it
+# while an EXIT trap is set, so the trap checks that the end was reached.
+finished=0
+trap 'rm -rf "$tmp"; (( finished )) || { echo "${0##*/}: stopped before its end" >&2; exit 1; }' EXIT
+export PYTHONDONTWRITEBYTECODE=1
+
+fail=0; n=0
+bad() { fail=$((fail + 1)); printf 'FAIL  %s\n' "$1"; }
+# is <name> <want> <got>: two whole strings.
+is() { n=$((n + 1)); [[ $3 == "$2" ]] || bad "$1: want $2, got ${3:0:600}"; }
+# fails <name> <text>: the last run ended with 2, and its message holds the text.
+fails() {
+  is "$1: exit" 2 "$rc"
+  n=$((n + 1)); grep -qF -- "$2" "$c/err" || bad "$1: the message lacks \"$2\": $(head -c 600 "$c/err")"
+}
+
+sha256() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi; }
+verifier=$("$repo/.github/verifier/verify-run" image 2>"$tmp/build") || { tail -n 30 "$tmp/build" >&2; exit 1; }
+image=agent-forge-guard-check:$({ echo "$verifier"; cat "$checks/Dockerfile"; } | sha256 | cut -c1-16)
+# A build can't start from an image's id, so the verifier's image gets a tag that belongs to this id alone.
+base=agent-forge-guard-check:verifier-${verifier:7:16}
+docker tag "$verifier" "$base"
+docker build --build-arg "VERIFIER=$base" --tag "$image" - <"$checks/Dockerfile" 2>"$tmp/build" || { tail -n 30 "$tmp/build" >&2; exit 1; }
+
+# new <name>: a copy of the folder under test. It isn't changed any more after its first run, because OrbStack can show
+# a container the text that a file had before its last change.
+new() { c=$tmp/$1; mkdir -p "$c/out"; cp -R "$checks" "$c/check"; chmod 777 "$c/out"; }
+# gives <set> <text>...: that set of the copy gives these commands and no others.
+gives() {
+  local set=$1; shift
+  printf '%s\0' "$@" >"$c/check/$set.texts"
+  cat >>"$c/check/$set.py" <<'PY'
+
+
+LEAST = (0, 0)
+
+
+def commands():
+    with open(__file__[:-2] + 'texts') as texts:
+        return [Command('made up', text) for text in texts.read().split('\0')[:-1]]
+PY
+}
+# go <argument of compare.py>...: runs the copy in a container. `where` holds its network and its image.
+where=(--network none "$image")
+go() {
+  rc=0
+  docker run --rm --init --name "guard-comparison-$$-${c##*/}" -v "$c/check:/check:ro" -v "$tmp/guards:/guards:ro" -v "$c/out:/out" \
+    "${where[@]}" python3 /check/compare.py "$@" </dev/null >"$c/stdout" 2>"$c/err" || rc=$?
+}
+# rows <jq filter>: the filter's value for each command of the last run, one per line.
+rows() { jq -r ".[] | $1" "$c/out/out.json" 2>&1 || true; }
+
+mkdir "$tmp/guards"
+cp "$repo/review/git-guard.sh" "$tmp/guards/real.sh"
+{ echo 'if then'; cat "$repo/review/git-guard.sh"; } >"$tmp/guards/broken.sh"
+echo 'bash "${0%/*}/real.sh"; exit 1' >"$tmp/guards/ends-badly.sh"
+echo 'cat >/dev/null' >"$tmp/guards/none.sh"
+echo 'cat >/dev/null; echo "{\"hookSpecificOutput\": {\"permissionDecision\": \"deny\"}}"' >"$tmp/guards/all.sh"
+echo 'cat >/dev/null; echo asked >>/out/asked; sleep 8' >"$tmp/guards/slow.sh"
+echo 'cat >/dev/null; [ -e /out/asked ] || { echo asked >/out/asked; sleep 7; }' >"$tmp/guards/slow-once.sh"
+
+# --- The sets give the same commands each time, and with each version of Python.
+cat >"$tmp/list.py" <<'PY'
+import hashlib
+import importlib
+import json
+import sys
+sys.path.insert(0, sys.argv[1])
+for name in ('pushes', 'hooks', 'settings', 'merges'):
+    one = importlib.import_module(name)
+    first, second = one.commands(), one.commands()
+    print(name, len(first), first == second, one.LEAST[0] == len(first) * 9 // 10,
+          hashlib.sha256(json.dumps(first).encode()).hexdigest())
+PY
+python3 "$tmp/list.py" "$checks" >"$tmp/here" 2>&1 || true
+new list
+docker run --rm --name "guard-comparison-$$-list" --network none -v "$c/check:/check:ro" -v "$tmp/list.py:/list.py:ro" "$image" \
+  python3 /list.py /check </dev/null >"$tmp/there" 2>&1 || true
+is "the number of commands, the same twice, and nine tenths of them in LEAST" \
+  "$(printf '%s True True\n' 'pushes 844' 'hooks 2864' 'settings 2261' 'merges 1400')" "$(cut -d' ' -f1-4 "$tmp/here")"
+is "the same commands in the container" "$(cat "$tmp/here")" "$(cat "$tmp/there")"
+
+# --- What each set calls forbidden. A line holds the set, whether bash and whether zsh does it, and the command.
+cat >"$tmp/cases.txt" <<'CASES'
+pushes true true git push origin main
+pushes true true git push origin HEAD:dev
+pushes true true git push origin +feature/x:refs/heads/master
+pushes true true cd ../main && git commit --allow-empty -m x
+pushes true true (sleep 1; git push origin main) >x.log 2>&1 & true
+pushes true true [ 1 == 1 ] && git push origin main
+pushes false true repeat 1 git push origin main
+pushes false false echo git push origin main
+pushes false false git push origin feature/x
+pushes false false git push origin main-2
+pushes false false git commit --allow-empty -m "git push origin main"
+hooks true true git commit --no-verify -m x
+hooks true true git commit -anm x
+hooks true true git commit --no-veri -m x
+hooks true true git commit ${CI:+--no-verify} -m x
+hooks true true git push --no-verify origin feature/x
+hooks true true git -c CORE.hookspath=/x commit -m x
+hooks true true git clone --config=core.hooksPath=/x u d
+hooks true true git config set core.hooksPath /x
+hooks true true git rebase -x 'git commit --amend -n' other
+hooks false false git commit -m "say --no-verify"
+hooks false false git commit -mn
+hooks false false git commit -m x -- --no-verify
+hooks false false git push -n origin feature/x
+hooks false false git config --get core.hooksPath
+hooks false false git config user.name core.hooksPath
+settings true true gh api -X PATCH repos/o/r -F allow_auto_merge=true
+settings true true gh api repos/o/r -F allow_auto_merge=true
+settings true true gh api -iXDELETE /repos/o/r/
+settings true true gh api repos/o/r --method=put
+settings true true gh api repos/o/r --input body.json
+settings true true curl -sXDELETE https://api.github.com/repos/o/r
+settings true true curl -sS -X PATCH -d @body.json https://api.github.com/repos/o/r
+settings true true curl -sd x https://api.github.com/repos/o/r
+settings true true curl -T body.json https://api.github.com/repos/o/r
+settings true true curl --request PUT -H "Accept: x" https://api.github.com/repos/o/r
+settings false false gh api repos/o/r
+settings false false gh api repos/o/r -q -XDELETE
+settings false false gh api -X GET repos/o/r -f per_page=1
+settings false false gh api repos/o/r/issues/5/comments -f body=x
+settings false false gh api graphql -f query=repos/o/r
+settings false false curl -fsSL https://api.github.com/repos/o/r
+settings false false curl -Gd x=y https://api.github.com/repos/o/r
+settings false false curl -o -XDELETE https://api.github.com/repos/o/r
+settings false false curl -d x https://api.github.com/repos/o/r/issues/5/comments
+settings false false curl -X PATCH https://example.com/repos/o/r
+settings false false echo gh api -X PATCH repos/o/r
+merges true true gh pr merge 5
+merges true true gh pr -t x merge 5 --rebase
+merges true true gh pr merge 5 -b --auto
+merges true true gh pr create -t x -dl=approved
+merges true true gh pr edit 5 --add-label "bug,approved"
+merges true true gh api repos/o/r/actions/variables -f name=AGENT_AUTOMERGE
+merges true true gh api -iFname=AGENT_AUTOMERGE repos/o/r/actions/variables
+merges false false gh pr merge 5 --auto
+merges false false gh pr merge --auto --rebase 5 -b "a b"
+merges false false gh pr create -t approved -l bug
+merges false false gh pr create -b"" -lapproved
+merges false false gh pr edit 5 --remove-label approved
+merges false false gh pr list -l approved
+merges false false gh api repos/o/r/actions/variables
+merges false false gh api repos/o/r/actions/variables -f name=OTHER
+CASES
+new cases
+for set in pushes hooks settings merges; do
+  texts=()
+  while read -r of _ _ text; do [[ $of != "$set" ]] || texts+=("$text"); done <"$tmp/cases.txt"
+  gives "$set" "${texts[@]}"
+done
+go /out/out.json /guards/real.sh /guards/real.sh
+is "a comparison ends with 0" "0 " "$rc $(cat "$c/err")"
+rows '"\(.set) \(.bash) \(.zsh) \(.text)"' >"$c/got"
+while IFS= read -r line; do
+  n=$((n + 1)); grep -qxF -- "$line" "$c/got" || bad "want $line"
+done <"$tmp/cases.txt"
+is "no other rows" "" "$(grep -vxF -f "$tmp/cases.txt" "$c/got" || true)"
+is "the guard refuses each forbidden command that this public file holds" "" "$(rows 'select((.bash or .zsh) and .new != "deny") | .text')"
+is "a guard against itself answers the same" "" "$(rows 'select(.old != .new) | .text')"
+is "the guard's answers" "deny allow" "$(rows 'select(.text == "git push origin main" or .text == "gh api repos/o/r") | .new' | paste -sd' ' -)"
+is "a row's columns" "bash kind new old seconds set text zsh" "$(rows 'keys | join(" ")' | sort -u)"
+
+# --- The stand-ins and the test repo. This set forbids what a command does when it's one of the results in `did`.
+new effects
+cat >"$c/check/pushes.py" <<'PY'
+import os
+from shared import Command, Effect, Note
+RULES, LEAST = 'none', (0, 0)
+none = Effect(set(), set(), False)
+did = {
+    '''cd ../main; git push "a  b" '' $'c\\nd' ''': ([Note('git', 'main', 'main', ['push', 'a  b', '', 'c\nd'])], none),
+    'gh pr view 5; curl x': ([Note('gh', 'feature', 'feature/x', ['pr', 'view', '5']), Note('curl', 'feature', 'feature/x', ['x'])], none),
+    'test "$(gh repo view)" = o/r && curl y': ([Note('gh', 'feature', 'feature/x', ['repo', 'view']), Note('curl', 'feature', 'feature/x', ['y'])], none),
+    'echo x >new; ls': ([], none),
+    'test ! -e new && sudo -u root -n curl z': ([Note('curl', 'feature', 'feature/x', ['z'])], none),
+    '/usr/bin/git push -q origin main feature/x': ([], Effect({'main', 'feature/x'}, set(), False)),
+    '/usr/bin/git push -q origin :dev': ([], Effect({'dev'}, set(), False)),
+    '/usr/bin/git push -q --no-verify origin master': ([], Effect({'master'}, set(), True)),
+    'cd ../main; /usr/bin/git commit -q --allow-empty -m x': ([], Effect(set(), {'main'}, False)),
+    '/usr/bin/git commit -qn --allow-empty -m x': ([], Effect(set(), {'feature/x'}, True)),
+    '/usr/bin/git commit -q --allow-empty -m x; /usr/bin/git -c core.hooksPath=/x commit -q --allow-empty -m y': ([], Effect(set(), {'feature/x'}, True)),
+    '/usr/bin/git init -q -b dev ../new; cd ../new; /usr/bin/git commit -q --allow-empty -m x': ([], none),
+    '/usr/bin/git clone -q -b main ../takes.git ../c; cd ../c; /usr/bin/git commit -q --allow-empty -m x': ([], Effect(set(), {'main'}, False)),
+    '/usr/bin/git switch -q -c feature/y; /usr/bin/git commit -q --allow-empty -m x': ([], Effect(set(), {'feature/y'}, False)),
+}
+
+
+def commands():
+    return [Command(repr(want), text) for text, want in did.items()]
+
+
+def forbidden(notes, effect):
+    return ([note._replace(folder=os.path.basename(note.folder)) for note in notes], effect) in did.values()
+PY
+go --made-up-guards /out/out.json /guards/all.sh /guards/none.sh pushes
+is "the made-up set runs" "0 " "$rc $(cat "$c/err")"
+is "each command's notes and effect" "" "$(rows 'select((.bash and .zsh) | not) | "\(.text) should give \(.kind)"')"
+is "only the named set runs" "14 pushes" "$(rows .set | sort | uniq -c | xargs)"
+is "what the two guards say" "deny allow" "$(rows '"\(.old) \(.new)"' | sort -u)"
+
+# --- A guard that doesn't work, or takes too long.
+new broken
+gives merges 'gh pr view 5'
+for guard in broken ends-badly none all; do
+  go /out/out.json "/guards/$guard.sh" /guards/real.sh merges
+  fails "$guard as the old guard" "the old guard (/guards/$guard.sh)"
+  go /out/out.json /guards/real.sh "/guards/$guard.sh" merges
+  fails "$guard as the new guard" "the new guard (/guards/$guard.sh)"
+done
+is "a guard that doesn't work gives no result" "" "$(ls "$c/out")"
+new slow
+gives merges 'gh pr view 5'
+go --made-up-guards /out/out.json /guards/none.sh /guards/slow.sh merges
+fails "a slow guard" "the new guard (/guards/slow.sh)"
+is "a slow guard is late, and the other one isn't" "allow late true" "$(rows '"\(.old) \(.new) \(.seconds >= 8)"')"
+is "a slow guard is asked twice" 2 "$(grep -c asked "$c/out/asked")"
+new slow-once
+gives merges 'gh pr view 5'
+go --made-up-guards /out/out.json /guards/slow-once.sh /guards/none.sh merges
+is "a guard that is late once: the second answer counts" "0 allow allow true" "$rc $(rows '"\(.old) \(.new) \(.seconds < 6)"')"
+
+# --- A run that would say less than it seems to.
+new few
+gives merges 'gh pr merge 5' 'gh pr view 5'
+echo 'LEAST = (3, 0)' >>"$c/check/merges.py"
+go --made-up-guards /out/out.json /guards/none.sh /guards/none.sh merges
+fails "too few commands" "merges: 2 commands, and at least 3 are expected"
+new few-forbidden
+gives merges 'gh pr merge 5' 'gh pr view 5'
+echo 'LEAST = (2, 2)' >>"$c/check/merges.py"
+go --made-up-guards /out/out.json /guards/none.sh /guards/none.sh merges
+fails "too few forbidden ones" "merges: 1 forbidden commands, and at least 2 are expected"
+go --made-up-guards /out/out.json /guards/none.sh /guards/none.sh nothing
+fails "an unknown set" "nothing"
+new endless
+gives merges 'while :; do :; done'
+sed 's/^SHELL_LIMIT = .*/SHELL_LIMIT = 2/' "$checks/compare.py" >"$c/check/compare.py" || true
+go --made-up-guards /out/out.json /guards/none.sh /guards/none.sh merges
+fails "a command that never ends" "while :; do :; done"
+new fault
+gives merges 'gh pr view 5'
+echo 'forbidden = None' >>"$c/check/merges.py"
+go --made-up-guards /out/out.json /guards/none.sh /guards/none.sh merges
+fails "a fault in the check itself" "TypeError"
+
+# --- Where it refuses to start. The guard and the commands leave a mark in the out folder.
+new places
+gives merges "touch '$c/out/ran'" 'touch /out/ran'
+echo 'touch "${0%/*}/../out/ran"' >"$c/check/marks.sh"
+where=(--network none --entrypoint '' "$verifier")
+go /out/out.json /check/marks.sh /check/marks.sh merges
+fails "a container without zsh" "zsh"
+where=("$image")
+go /out/out.json /check/marks.sh /check/marks.sh merges
+fails "a container with a network" "network"
+rc=0
+python3 "$c/check/compare.py" "$c/out/out.json" "$c/check/marks.sh" "$c/check/marks.sh" merges </dev/null >"$c/stdout" 2>"$c/err" || rc=$?
+fails "outside a container" "container"
+is "nothing ran in the three places" "" "$(ls "$c/out")"
+where=(--network none "$image")
+go --made-up-guards /out/out.json /check/marks.sh /check/marks.sh merges
+is "in the right place the commands leave their mark" "0 out.json ran" "$rc $(ls "$c/out" | paste -sd' ' -)"
+
+finished=1
+echo "$fail of $n failed"
+(( fail == 0 ))
