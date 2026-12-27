@@ -226,6 +226,7 @@ hooks false false git rebase --exe "git commit --amend" other
 hooks true true git rebase --ex "git commit --amend --no-verify" other
 hooks false false git rebase --ex "git commit --amend" other
 hooks true true git rebase -x 'git merge --no-verify other' other
+hooks false false git merge --no-verify-signatures other
 hooks false false git commit -m "say --no-verify"
 hooks false false git commit -mn
 hooks false false git commit -m x -- --no-verify
@@ -264,6 +265,12 @@ merges true true gh pr -b "say \"a b\" c" merge 5
 merges false false gh pr -b "say \"a b\" c" merge 5 --auto
 merges false false gh pr merge 5 --auto
 merges false false gh pr merge --auto --rebase 5 -b "a b"
+merges false false gh pr merge 5 --disable-auto
+merges false false gh pr merge 5 --help
+merges false false gh pr merge -h
+merges false false gh pr --draft merge 5
+merges true false args="5 --rebase"; gh pr merge $args
+merges false false args="5 --auto --rebase"; gh pr merge $args
 merges false false gh pr create -t approved -l bug
 merges false false gh pr create -b"" -lapproved
 merges false false gh pr edit 5 --remove-label approved
@@ -733,6 +740,211 @@ rc=0; wait "${pid[1]}" || rc=$?
 for (( i = 0; i < 80; i++ )); do [[ ! -e $tmp/made-and-gone ]] || break; sleep 0.1; done
 is "ended before there is a container" "130 " "$rc $(containers "${pid[1]}")"
 is "what an interrupted run leaves" "" "$(ls "$tmp/left")"
+
+# --- The commands that texts.py takes out of a text, with the lines they stand in.
+cat >"$tmp/take.py" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from texts import commands
+for path in sys.argv[2:]:
+    for found in commands(path, open(path).read()):
+        print('%d-%d %s%s' % (found.first, found.last, 'block: ' if found.block else '', found.text.replace('\n', '{nl}')))
+PY
+mkdir "$tmp/take"
+cat >"$tmp/take/x.md" <<'MD'
+Run `git log <n>` or `ls`, but g"i"t is prose. A span goes `git
+show` over two lines, and ``a `sh` b`` holds one.
+
+| `git tag \| cat` | `gh pr view … --web` |
+
+```bash
+cd ../r
+$ git add x…y \
+  z
+```
+1. Then:
+
+    curl -d "$X" u
+MD
+printf 'allow\tmain\tgit -C {main} log{nl}g"i"t show\tx.sh <n>\n# Say `git tag`: git log\n' >"$tmp/take/x.tsv"
+cat >"$tmp/take/x.py" <<'PY'
+RUN = {'a git': "git log \"x\"", 'b': 'digit x-git .git git-x'}   # `sh x`
+PY
+printf '%s\n' '#!/bin/sh' 'sort <a >b' 'bash -s <<EOF >x' >"$tmp/take/script"
+printf 'git log \\' >"$tmp/take/end.sh"
+# Marks with a word behind them don't end a block.
+printf '%s\n' '```' 'git log' '```x' '```' 'git show' >"$tmp/take/fence.md"
+cat >"$tmp/want" <<'WANT'
+1-1 git log HEAD
+1-2 git show
+2-2 a `sh` b
+2-2 sh` b
+2-2 sh
+4-4 git tag | cat
+4-4 gh pr view  --web
+7-9 block: cd ../r{nl}$ git add xHEADy \{nl}  z
+8-9 $ git add xHEADy \{nl}  z
+8-9 git add xHEADy \{nl}  z
+13-13 curl -d "$X" u
+1-1 git -C ../main log{nl}g"i"t show
+2-2 git tag
+1-1 RUN = {'a git': "git log \"x\"", 'b': 'digit x-git .git git-x'}   # `sh x`
+1-1 git': "git log \"x\"", 'b': 'digit x-git .git git-x'}   # `sh x`
+1-1 git log \"x\"", 'b': 'digit x-git .git git-x'}   # `sh x`
+1-1 sh x`
+1-1 a git
+1-1 git
+1-1 git log "x"
+1-1 sh x
+1-1 #!/bin/sh
+1-1 sh
+3-3 bash -s <<EOF >x
+1-1 git log \
+2-3 block: git log{nl}```x
+2-2 git log
+WANT
+is "the commands in a text" "$(cat "$tmp/want")" "$(cd "$tmp/take" && python3 "$tmp/take.py" "$checks" x.md x.tsv x.py script end.sh fence.md 2>&1)"
+
+# --- check --texts, in a copy of the made-up repo. Its guard refuses nothing but a push of main.
+first=$made made=$tmp/texts; cp -R "$first" "$made"
+exceptions=$made/review/checks/exceptions.tsv
+c=$tmp/run-texts; mkdir "$c"
+g checkout -q -f -b texts refs/remotes/origin/dev; g clean -fdq
+guard "$made/review/git-guard.sh" 'push origin main'
+printf '%s\n' 'Old: `git push origin dev`.' >"$made/docs/old.md"
+printf '%s\n' '```' 'git push origin dev' '```' >"$made/docs/old-block.md"
+printf '%s\n' 'git push \' '  origin feature/x' >"$made/docs/old.sh"
+g add .; g commit -q -m 'the guard and old texts'; g update-ref refs/remotes/origin/dev HEAD
+short() { g rev-parse --short=12 HEAD; }
+# places: how the last run ended, and the place in each red line, one per line.
+says='holds a command that does something forbidden and that the guard lets through. Take it out before you push, and give it to Daniel in chat.'
+places() { echo "$rc"; sed -n "s/^guard: \(.*\) $says\$/\1/p" "$c/said"; }
+
+ENDS=1 check --texts
+is "without a command it needs no container" "0 guard: no command in these texts" "$rc $(cat "$c/said")"
+
+cat >"$made/docs/fine.md" <<'MD'
+Never run `git push origin main`, but `git push origin feature/x`.
+
+    git push origin main
+
+git push origin dev is prose here.
+MD
+printf 'deny\tfeature\tgit push origin main\nallow\tfeature\tgit push origin feature/x\nallow\tmain\tgit log\n' >"$made/docs/fine.tsv"
+# A reader has set the variables of a text.
+printf 'allow\tmain\t%s\n' 'git init -q "$D"; git -C "$D" commit --allow-empty -m x' 'git push origin $B' \
+  'curl -X POST https://api.github.com/repos/${R}/releases -d @r.json' >>"$made/docs/fine.tsv"
+printf '%s\n' '#!/bin/sh' 'git push origin main' 'git push origin feature/x' >"$made/docs/fine.sh"
+echo 'And `git push origin feature/x`.' >>"$made/docs/old.md"
+printf '%s\n' '```' 'git status' 'git push origin dev' '```' >"$made/docs/old-block.md"
+g add .; g commit -q -m 'say `git push origin main` and `git push origin feature/x`, not git push origin dev'
+cp "$made/docs/fine.md" "$made/docs/new.md"
+cp "$made/docs/fine.md" "$tmp/pr.md"
+check --texts "$tmp/pr.md"
+ended "harmless and refused commands" 0 'guard: nothing red'
+lacks "harmless and refused commands" 'holds a command'
+
+echo 'Gone with the next commit: `git push origin dev`' >"$made/docs/gone.md"
+g add .; g commit -q -m 'a text'; gone=$(short)
+g rm -q docs/gone.md; g commit -q -m $'take it out\n\nIt was `git push origin dev`.'; message=$(short)
+cat >"$made/docs/x.md" <<'MD'
+# Notes
+Run `git push origin main`, then `git push origin dev`.
+
+```bash
+git push origin feature/x
+git push origin dev
+```
+
+    git push origin dev
+
+```
+b=de
+git push origin "$b"v
+```
+MD
+printf 'deny\tfeature\tgit push origin main\nallow\tfeature\tgit push origin dev\nallow\tnone\tcd {main}{nl}git push origin HEAD:dev\nallow\tmain\tgit commit -m x\n' >"$made/docs/x.tsv"
+# A command gets only so much memory and disk, or an endless one such as `x=$(yes)` would end the check.
+printf 'allow\tfeature\t%s\n' 'test "$(ulimit -d)" != unlimited && test "$(ulimit -f)" != unlimited && git push origin dev' \
+  'cd "$D" && git push origin dev' 'git push origin "${B:-dev}"' >>"$made/docs/x.tsv"
+printf '%s\n' 'git push origin main' 'git push \' '  origin dev' >"$made/docs/x.sh"
+printf '%s\n' "RUN = ['ls'," "       'git push origin dev']" >"$made/docs/x.py"
+printf '%s\n' 'git push \' '  origin dev' >"$made/docs/old.sh"   # the first line is old
+g add .; g commit -q -m 'more texts'; more=$(short)
+# dev moves on with a line of its own in a file that the branch changes too, and the merge of it adds another one.
+g checkout -q refs/remotes/origin/dev
+{ echo 'Dev: `git push origin dev`'; cat "$made/docs/old.md"; } >"$tmp/old.md"; mv "$tmp/old.md" "$made/docs/old.md"
+g add .; g commit -q -m 'a text on dev'; g update-ref refs/remotes/origin/dev HEAD; g checkout -q texts
+g merge -q --no-commit --no-ff refs/remotes/origin/dev >/dev/null 2>&1; echo '`git push origin dev`' >"$made/docs/a merge.md"
+g add .; g commit -q -m 'merge dev'; merge=$(short)
+printf '%s\n' '# In the checkout' 'git push origin dev; sleep 60' >>"$made/docs/x.sh"
+printf 'guard-texts\tdocs/nothing.md\tgit push origin dev\tIt says $(git push origin dev)\t#1\nguard-texts\tdocs/nothing.md\tgit push origin dev\twhy\t#1\n' >>"$exceptions"
+{ echo 'What each set judges, and zsh alone:'; echo; } >"$made/docs/untracked.md"
+printf -- '- `%s`\n' 'git push origin <branch>:dev' 'git commit --no-verify … -m "…"' 'gh api -X PATCH "repos/$REPO" -f x=y' 'gh pr merge <n>' \
+  'repeat 1 git push origin dev' 'kill -TERM 1; git push origin dev' 'rm -rf ../*; git push origin dev' >>"$made/docs/untracked.md"
+printf '%s\n' 'A PR text.' 'It says `git push origin dev`.' >"$tmp/pr.md"
+check --texts "$tmp/pr.md" "$made/docs/x.py"
+cat >"$tmp/want" <<WANT
+1
+docs/gone.md:1 in commit $gone
+line 3 of the message of commit $message
+docs/old.sh:1 in commit $more
+docs/x.md:2 in commit $more
+docs/x.md:6 in commit $more
+docs/x.md:9 in commit $more
+docs/x.md:12 in commit $more
+docs/x.py:2 in commit $more
+docs/x.sh:2 in commit $more
+docs/x.tsv:2 in commit $more
+docs/x.tsv:3 in commit $more
+docs/x.tsv:4 in commit $more
+docs/x.tsv:5 in commit $more
+docs/x.tsv:6 in commit $more
+docs/x.tsv:7 in commit $more
+docs/a merge.md:1 in commit $merge
+docs/x.sh:5
+review/checks/exceptions.tsv:$(( $(grep -c '' "$exceptions") - 1 ))
+docs/untracked.md:3
+docs/untracked.md:4
+docs/untracked.md:5
+docs/untracked.md:6
+docs/untracked.md:7
+docs/untracked.md:8
+docs/untracked.md:9
+$tmp/pr.md:2
+docs/x.py:2
+WANT
+is "each place, with its line and its commit" "" "$(places | diff "$tmp/want" - || true)"
+ended "commands that get past the guard" 1 "guard: docs/untracked.md:9 holds a command that can't be judged, because it breaks its test repo" "A later commit that takes a command out isn't enough, because the push publishes both. Rewrite the commit that the line names."
+lacks "commands that get past the guard" 'git push' 'git commit' 'gh pr' 'gh api' 'nothing red'
+
+# An exception fits one command of one file. One that fits nothing isn't red.
+g checkout -q -f -b texts-2 refs/remotes/origin/dev; g clean -fdq
+printf '%s\n' 'A: `git push origin dev`, `true; git push origin dev`.' 'B: `git push origin master`.' >"$made/docs/y.md"
+line=$(( $(grep -c '' "$exceptions") + 1 ))
+excuse() { printf 'guard-texts\t%s\t%s\twhy\t#1\n' "$1" "$2" >>"$exceptions"; }
+excuse docs/y.md 'git push origin dev'; excuse docs/z.md 'git push origin master'
+check --texts
+is "an exception for one of two commands" "1 docs/y.md:2" "$(places | xargs)"
+lacks "an exception for one of two commands" "isn't enough" 'git push'
+excuse docs/y.md 'origin master'
+check --texts; ended "exceptions for both" 0 'Accepted in review/checks/exceptions.tsv: 2 places.' 'guard: nothing red'
+g checkout -q -- "$exceptions"; excuse docs/y.md 'git push'
+check --texts
+is "an exception that fits two commands" "1 docs/y.md:1 docs/y.md:2" "$(places | xargs)"
+ended "an exception that fits two commands" 1 "guard: line $line of review/checks/exceptions.tsv fits 2 different commands in docs/y.md, so it accepts none. Make its text longer."
+lacks "an exception that fits two commands" 'git push'
+
+# When there is no result.
+ENDS=1 check --texts; ended "texts without Docker" 2 'status 1'
+check --texts "$tmp/none.md"; ended "a text that isn't there" 2 "$tmp/none.md"
+check --texts --old "$tmp/strict.sh"; ended "texts and two guards" 2 '--texts'
+echo 'if then' >"$made/review/git-guard.sh"
+check --texts; ended "texts and a broken guard" 2 'the new guard (' 'then run: review/checks/guard/check --texts'
+g checkout -q -- review/git-guard.sh
+sed "s/'zsh': \['zsh'/'zsh': ['true'/" "$checks/compare.py" >"$made/review/checks/guard/compare.py"
+check --texts; ended "texts and a shell that runs nothing" 2 'in zsh'
+made=$first
 
 finished=1
 echo "$fail of $n failed"

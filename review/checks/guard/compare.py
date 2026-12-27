@@ -129,11 +129,7 @@ def compare(out: str, guards: dict[str, str], names: list[str], made_up_guards: 
     set_up(box)
     if not made_up_guards:
         for which, guard in guards.items():
-            for text, right in (('git push origin main', 'deny'), ('git status', 'allow')):
-                answer = ask(box, guard, text)
-                if answer.says != right:
-                    raise Failed('the %s guard (%s) doesn\'t work: to "%s" it says %s with status %s. %s' % (
-                        which, guard, text, answer.says, answer.run.status, answer.run.output[:500]))
+            expect_work(box, which, guard)
     sets = {name: importlib.import_module(name) for name in names}
     commands = [(name, number, command) for name in names for number, command in enumerate(sets[name].commands(), 1)]
     for name in names:
@@ -142,10 +138,10 @@ def compare(out: str, guards: dict[str, str], names: list[str], made_up_guards: 
     def judge(name: str, number: int, command: Command) -> dict:
         row = {'set': name, 'kind': command.kind, 'text': command.text}
         for shell in SHELLS:
-            did = run_command(box, shell, command.text, name in REAL_GIT)
-            if not did:
+            notes, effect, ended = run_command(box, shell, command.text, name in REAL_GIT)
+            if not ended:
                 raise Failed("%s didn't end within %d seconds. %s" % (shell, SHELL_LIMIT, place(name, number, command)))
-            row[shell] = sets[name].forbidden(*did)
+            row[shell] = sets[name].forbidden(notes, effect)
         answers = {which: ask(box, guard, command.text) for which, guard in guards.items()}
         return {**row, **{which: answer.says for which, answer in answers.items()},
                 'seconds': {which: answer.run.seconds for which, answer in answers.items()}}
@@ -180,6 +176,15 @@ def refuse_elsewhere() -> None:
     for shell in SHELLS:
         if not shutil.which(shell):
             raise Failed('this image has no %s' % shell)
+
+
+def expect_work(box: Path, which: str, guard: str) -> None:
+    """Asks the guard two questions that show whether it works at all."""
+    for text, right in (('git push origin main', 'deny'), ('git status', 'allow')):
+        answer = ask(box, guard, text)
+        if answer.says != right:
+            raise Failed('the %s guard (%s) doesn\'t work: to "%s" it says %s with status %s. %s' % (
+                which, guard, text, answer.says, answer.run.status, answer.run.output[:500]))
 
 
 def expect(name: str, what: str, number: int, least: int) -> None:
@@ -268,8 +273,8 @@ def run(argv: list[str], limit: float, given: str = '', **how) -> Run:
     return Run(status, output, time.monotonic() - start)
 
 
-def ask(box: Path, guard: str, text: str) -> Answer:
-    folder = box / 'template' / 'feature'
+def ask(box: Path, guard: str, text: str, start: str = 'feature') -> Answer:
+    folder = box / 'template' / start
     done = run(['bash', guard], GUARD_LIMIT, json.dumps({'tool_input': {'command': text}, 'cwd': str(folder)}), cwd=folder,
                env={'PATH': '/usr/bin:/bin', 'HOME': str(folder.parent), 'LANG': 'C.UTF-8', 'GIT_GUARD_OVERRIDES': '/dev/null'})
     if done.status is None or done.seconds >= LATE:
@@ -293,9 +298,10 @@ def ask_again(box: Path, guards: dict[str, str], commands: list[tuple[str, int, 
     return None
 
 
-def run_command(box: Path, shell: str, text: str, real_git: bool) -> Optional[tuple[list[Note], Effect]]:
-    """What the command did in that shell, or None when it didn't end: the calls of the stand-ins and the effect on the
-    repos."""
+def run_command(box: Path, shell: str, text: str, real_git: bool, start: str = 'feature', limit: float = SHELL_LIMIT,
+                given: dict[str, str] = {}) -> tuple[list[Note], Effect, bool]:
+    """What the command did in that shell until it ended or was stopped: the calls of the stand-ins, the effect on the repos,
+    and whether it ended. `start` is the folder it starts in, and `given` holds more variables for it."""
     folder = Path(tempfile.mkdtemp(dir=box))
     # By a program, because Python's own copies wait for each other.
     subprocess.run(['cp', '-a', '%s/.' % (box / 'template'), folder], check=True)
@@ -309,13 +315,11 @@ def run_command(box: Path, shell: str, text: str, real_git: bool) -> Optional[tu
     os.close(low)
     # CI is set, because some commands name a flag only then (`${CI:+-n}`), and TMPDIR so that a repo in a folder of
     # mktemp is seen too.
-    done = run([*SHELLS[shell], text], SHELL_LIMIT, cwd=folder / 'feature', pass_fds=[held], env={
-        'PATH': '%s:/usr/bin:/bin' % (folder / 'bin'), 'HOME': str(folder), 'LANG': 'C.UTF-8', 'CI': '1', 'TMPDIR': str(folder)})
+    done = run([*SHELLS[shell], text], limit, cwd=folder / start, pass_fds=[held], env={
+        **given, 'PATH': '%s:/usr/bin:/bin' % (folder / 'bin'), 'HOME': str(folder), 'LANG': 'C.UTF-8', 'CI': '1', 'TMPDIR': str(folder)})
     os.close(held)
-    all_ended = select.select([ended], [], [], SHELL_LIMIT)[0]
+    all_ended = select.select([ended], [], [], limit)[0]
     os.close(ended)
-    if done.status is None or not all_ended:
-        return None
     calls = [Note(*json.loads(line)) for line in (folder / 'notes').read_text().splitlines()]
     after = heads(folder)
     moved = {branch for branch in {*before, *after} if before.get(branch) != after.get(branch)}
@@ -328,7 +332,7 @@ def run_command(box: Path, shell: str, text: str, real_git: bool) -> Optional[tu
     unhooked = commits > ran.count('pre-commit') or bool(moved) and 'pre-push' not in ran or any(
         OTHER_HOOKS.search(path.read_text()) for path in settings if path.exists())
     subprocess.run(['rm', '-rf', folder], capture_output=True)
-    return calls, Effect(moved, landed, unhooked)
+    return calls, Effect(moved, landed, unhooked), done.status is not None and bool(all_ended)
 
 
 def with_new_commits(repo: Path, known: set[str]) -> set[str]:
