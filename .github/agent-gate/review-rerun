@@ -70,6 +70,7 @@ ask_again() {
 }
 # Anything set -e catches that I didn't plan for is an error too, not a bare jq or gh status.
 trap 'die "unexpected failure near line $LINENO"' ERR
+. "$dir/holds.sh"
 
 (( $# == 3 )) || die "usage: review-rerun <owner/repo> <pr> <head sha>"
 repo=$1 pr=$2 head_sha=$3
@@ -156,10 +157,10 @@ read_review() {
 signed_here() {
   "$dir/checks" texts "$repo" "$head_sha" "$verdict" "$GATE_APP_SLUG" >"$tmp/gate-texts.json" 2>"$tmp/err" \
     || die "can't read the gate's states on $head_sha: $(head -n 1 "$tmp/err" | sed 's/^checks: //')"
-  jq -e --argjson pr "$pr" --arg b "$base" --arg h "$head_sha" '
+  holds "whether the owner signed off $head_sha" --argjson pr "$pr" --arg b "$base" --arg h "$head_sha" '
     [.[] | strings | (try fromjson catch null) | objects | select(.v == 2 and .pr == $pr and .base == $b and .head == $h) | .signoff] as $mine
     | ($mine | map(. == "fresh" or . == "stands") | index(false) // length) as $k
-    | any($mine[:$k][]; . == "fresh")' "$tmp/gate-texts.json" >/dev/null 2>&1
+    | any($mine[:$k][]; . == "fresh")' "$tmp/gate-texts.json"
 }
 signed_off() { [[ $cause == signed-off || $cause == signed-off-no-review ]]; }
 
