@@ -278,7 +278,8 @@ case $cmd in
                   | if $cause then {probe: null, why_not: "The model\u0027s probe could have ended with the code\u0027s own exit status, because it has \($cause)."}
                     elif $p.tried | type == "array" and length >= 1 and length <= 8 and all(.[]; said) | not then
                       {probe: null, why_not: "The model\u0027s probe came without a usable list of the inputs it tries."}
-                    else {probe: $p.script, why_not: null, tried: ($p.tried | map(started)), untried: ($p.untried | if said then started else null end)} end end)]' >"$R/claims.joined" 2>/dev/null
+                    else {probe: $p.script, why_not: null, tried: ($p.tried | map(started)), untried: ($p.untried | if said then started else null end)} end end)]' >"$R/claims.joined" 2>/dev/null \
+        || { echo "verify-read: can't read claims.json or probes.json, so the plan leaves the claims out" >&2; return 1; }
     }
     # clean <file>: 0 when it holds neither the model token nor text shaped like a credential, 3 when it does.
     clean() { REVIEW_TOKEN_CHECK=${VERIFY_TOKEN_CHECK:-} "$gate/text-check" "$1" >/dev/null 2>&1; }
@@ -314,7 +315,10 @@ case $cmd in
     if [[ -e $R/claims.timeout || -e $R/probes.timeout ]]; then
       status='timeout'
     elif [[ -f $R/ready && $1 == success ]]; then
-      if jq -e -s '. == [[]]' "$R/claims.json" >/dev/null 2>&1; then status=no-claims
+      rc=0
+      jq -e -s '. == [[]]' "$R/claims.json" >/dev/null 2>&1 || rc=$?
+      if (( rc == 0 )); then status=no-claims
+      elif (( rc > 1 )); then echo "verify-read: can't read claims.json, so the plan leaves the claims out" >&2
       elif [[ $2 == success ]] && join_answers; then status=ok; fi
     fi
     if [[ $status == ok ]]; then

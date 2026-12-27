@@ -122,6 +122,7 @@ case $cmd in
     rc=0
     GATE_APP_SLUG=$slug "$dir/review-gather" "$repo" "$pr" >"$R/facts.json" 2>"$R/gather.err" || rc=$?
     (( rc == 0 )) || die "can't read PR #$pr's facts: $(tail -n 1 "$R/gather.err")"
+    cat "$R/gather.err" >&2
     [[ $(jq -r '.head' "$R/facts.json") == "$head_sha" ]] \
       || die "the PR's head is $(jq -r '.head' "$R/facts.json"), not the $head_sha this run started for"
     api "$R/pr.json" "PR #$pr" "repos/$repo/pulls/$pr"
@@ -359,13 +360,15 @@ case $cmd in
     [[ ! -s $R/head ]] || head_json=$(jq -Rs '.' "$R/head")
     plan=$(cat "$R/plan" 2>/dev/null || true)
 
+    # Each holds below has a shell of its own, so that a file that can't be read gives a failed result and
+    # a line in the log, and doesn't end the script without a result.
     status=failed
     if [[ -e $R/review.timeout || -e $R/shape.timeout ]]; then
       status='timeout'
     elif [[ $shape_outcome == success && -f $R/list.json && -f $R/shape.log ]] \
          && { [[ $plan == settle ]] || [[ $plan == review && $review_outcome == success && -s $R/report.txt ]]; } \
-         && jq -e -s -L "$dir" "include \"common\"; [$last_session] | ran_without_tools" "$R/shape.log" >/dev/null 2>&1 \
-         && jq -e -s 'length == 1 and (.[0] | type) == "object"' "$R/list.json" >/dev/null 2>&1; then
+         && (holds "whether shape.log shows a session without tools" -s -L "$dir" "include \"common\"; [$last_session] | ran_without_tools" "$R/shape.log") \
+         && (holds "whether list.json holds one object" -s 'length == 1 and (.[0] | type) == "object"' "$R/list.json"); then
       status=ok
     fi
 
@@ -580,8 +583,9 @@ case $cmd in
     # did, and quotes nothing.
     report_ok=false
     if [[ $status == ok && $plan == review && -f $R/rules.json ]]; then
-      sha=$(jq -r '.sha' "$R/rules.json")
-      if [[ $(jq -r '.has_rules' "$R/rules.json") == true && $sha =~ ^[0-9a-f]{12,}$ ]]; then
+      sha=$(jq -r 'if .has_rules == true then .sha else "" end' "$R/rules.json") \
+        || echo "review-read: can't read which REVIEW.md the review had, so its report isn't used" >&2
+      if [[ $sha =~ ^[0-9a-f]{12,}$ ]]; then
         why=
         if ! jq -e -s --arg c "git show $sha:REVIEW.md" "$last_session"'
               | [.[] | select(.type == "assistant") | .message.content | arrays | .[]

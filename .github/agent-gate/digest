@@ -248,7 +248,8 @@ if [[ $(jq 'length' "$state/records.json") != 0 ]]; then
   args=$("$dir/classify" --args "${AGENT_GATE_MODEL:-}" "$dir/summary-schema.json" 2>"$tmp/err") || rc=$?
   # One line of flags, or no call: a value that could carry a second output line never reaches GITHUB_OUTPUT.
   if (( rc != 0 )) || [[ $args != '--model '* || $args == *$'\n'* || $args == *$'\r'* ]]; then
-    printf 'digest: the summary is left out: %s\n' "$(head -n 1 "$tmp/err" | head -c 400)" >&2
+    # The last line is classify's own. One of jq can stand before it.
+    printf 'digest: the summary is left out: %s\n' "$(tail -n 1 "$tmp/err" | head -c 400)" >&2
   elif ! { cat "$dir/summary-prompt.md" && echo && jq -r -L "$dir" -f "$dir/summary-input.jq" "$state/records.json"; } \
          >"$state/prompt.txt"; then
     rm -f "$state/prompt.txt"

@@ -2112,7 +2112,7 @@ for out in '' 'echo not json' 'echo 5'; do
   stubbed "$out
 exit 3"
   refused "status 3 with no readable path ($out)" "$c"
-  aok "status 3 with no readable path ($out) names no item" jq -e '.output.summary | contains("in a field outside the findings")' <(check_of "$c")
+  aok "status 3 with no readable path ($out) names no item" jq -e '.output.summary | contains("in a place that couldn\u0027t be read")' <(check_of "$c")
 done
 for status in 1 126; do
   stubbed "exit $status"

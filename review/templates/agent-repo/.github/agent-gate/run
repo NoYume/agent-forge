@@ -96,7 +96,7 @@ start_check() {
 }
 
 # fail_check: completes the verdict check prepare started as a failure with no state. It does nothing when
-# no check was started, and its own failure changes nothing: the half is exiting 2 either way.
+# no check was started, and its own failure is only a line in the log: the half is exiting 2 either way.
 fail_check() {
   local id head name
   [[ -n $tmp && -n $state && -d $state && ! -L $state ]] || return 0
@@ -107,7 +107,8 @@ fail_check() {
   [[ -n $head && -n $name ]] || return 0
   printf '%s\n' 'The gate stopped before it had a verdict. The log of the run says why. Run the gate again. A rerun is no sign-off. If you had just signed off, it takes the `approved` label off, and you sign off again after it.' >"$tmp/fail-summary" || return 0
   : >"$tmp/fail-state" || return 0
-  "$dir/checks" write "$REPO" "$head" "$name" fail 'The gate could not finish' "$tmp/fail-summary" "$tmp/fail-state" --id "$id" >/dev/null 2>&1
+  "$dir/checks" write "$REPO" "$head" "$name" fail 'The gate could not finish' "$tmp/fail-summary" "$tmp/fail-state" --id "$id" >/dev/null 2>"$tmp/err" \
+    || printf "run: couldn't write the failed verdict either: %s\n" "$(head -n 1 "$tmp/err" | sed 's/^checks: //')" >&2
   return 0
 }
 
@@ -116,7 +117,7 @@ fail_check() {
 # (the classifier's answer is already known, an error) or "action" (the step's answer is awaited).
 ready='' claude_args=''
 prepare() {
-  local rc paths args started=0 head name
+  local rc paths args started=0 head base default name
   [[ -n $state ]] || { failure="neither GATE_STATE nor RUNNER_TEMP is set"; return 1; }
   [[ -n $tmp ]] || { failure="can't make a temporary folder"; return 1; }
   [[ -n ${GITHUB_OUTPUT:-} ]] || { failure="GITHUB_OUTPUT is not set"; return 1; }
@@ -143,8 +144,9 @@ prepare() {
     || { failure="gather failed: $(first_line "$tmp/err")"; return 1; }
   # What gather noted, such as the commit it found the gate's earlier state on, belongs in the run's log.
   cat "$tmp/err" >&2
-  head=$(jq -r '.head // empty' "$state/facts.json" 2>/dev/null)
-  name=$(name_of "$(jq -r '.base // empty' "$state/facts.json" 2>/dev/null)" "$(jq -r '.default_branch // empty' "$state/facts.json" 2>/dev/null)")
+  head=$(jq -r '.head // empty' "$state/facts.json" 2>/dev/null) && base=$(jq -r '.base // empty' "$state/facts.json" 2>/dev/null) \
+    && default=$(jq -r '.default_branch // empty' "$state/facts.json" 2>/dev/null) || { failure="can't read the gathered facts"; return 1; }
+  name=$(name_of "$base" "$default")
   if (( started )); then
     # gather stops unless the PR has the event's head and base, so this holds unless the default branch changed.
     [[ $head == "$PR_HEAD_SHA" && $name == "$(cat "$state/check-name" 2>/dev/null)" ]] \
@@ -173,7 +175,7 @@ prepare() {
         error_answer "the model name is not usable" >"$state/answer.json"; ready=stored
       elif (( rc != 0 )) || [[ $args != '--model '* || $args == *$'\n'* || $args == *$'\r'* ]]; then
         # One line of flags, or no call: a value that could carry a second output line never reaches GITHUB_OUTPUT.
-        error_answer "the classifier script failed" >"$state/answer.json"; ready=stored
+        error_answer "the classifier script couldn't build its flags" >"$state/answer.json"; ready=stored
       else
         { cat "$dir/classify-prompt.md" && cat "$state/input.md"; } >"$state/prompt.txt" \
           || { failure="can't build the classifier prompt"; return 1; }

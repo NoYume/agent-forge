@@ -57,7 +57,8 @@ scrub() {
 
 # fail_closed: complete the check as a failure, with the record as far as it got. A record that says findings
 # are open gets the cause "stopped", so the gate doesn't take it for a verdict. It does nothing until
-# the arguments are read (armed) and runs once. Its own failure changes nothing: the run exits 2 either way.
+# the arguments are read (armed) and runs once. Its own failure is only a line in the log: the run exits 2
+# either way.
 armed=0 tmp='' repo='' head_sha='' check_id='' record_file=''
 fail_closed() {
   (( armed )) || return 0
@@ -67,13 +68,15 @@ fail_closed() {
   echo 'The review stopped before it could write its verdict. The log of the run says why. Rerun the review.' >"$tmp/fail-summary" || return 0
   : >"$tmp/fail-state" || return 0
   if [[ -n $record_file && -s $record_file ]]; then
-    jq -cj 'select(type == "object") | if .cause == "open-findings" then .cause = "stopped" else . end' "$record_file" >"$tmp/fail-state" 2>/dev/null || : >"$tmp/fail-state"
+    jq -cj 'select(type == "object") | if .cause == "open-findings" then .cause = "stopped" else . end' "$record_file" >"$tmp/fail-state" 2>/dev/null \
+      || { : >"$tmp/fail-state"; echo "review-apply: couldn't keep the review's record" >&2; }
   fi
   if [[ -n $check_id ]]; then
-    "$dir/checks" write "$repo" "$head_sha" "$check_name" fail 'The review could not finish' "$tmp/fail-summary" "$tmp/fail-state" --id "$check_id" >/dev/null 2>&1 || true
+    "$dir/checks" write "$repo" "$head_sha" "$check_name" fail 'The review could not finish' "$tmp/fail-summary" "$tmp/fail-state" --id "$check_id"
   else
-    "$dir/checks" write "$repo" "$head_sha" "$check_name" fail 'The review could not finish' "$tmp/fail-summary" "$tmp/fail-state" >/dev/null 2>&1 || true
-  fi
+    "$dir/checks" write "$repo" "$head_sha" "$check_name" fail 'The review could not finish' "$tmp/fail-summary" "$tmp/fail-state"
+  fi >/dev/null 2>"$tmp/fail-err" \
+    || printf "review-apply: couldn't write the failed verdict either: %s\n" "$(scrub "$(head -n 1 "$tmp/fail-err" | sed 's/^checks: //')")" >&2
 }
 die() {
   printf 'review-apply: %s\n' "$(scrub "$*")" >&2
@@ -158,7 +161,7 @@ if (( rc == 3 )); then
       then "item \(.[1] + 1) of the list" + (.[2] as $k | if any("text", "reply", "path", "ref"; . == $k) then " (its \($k))" else "" end)
       elif . == ["not_checked"] then "the note on what was not checked"
       else "a field outside the findings" end' "$tmp/hit" 2>/dev/null || true)
-  where=${where:-a field outside the findings}
+  where=${where:-"a place that couldn't be read"}
   jq '.status = "refused" | .list = null' "$tmp/result.json" >"$tmp/result2.json" && mv "$tmp/result2.json" "$tmp/result.json" || die "can't refuse the list"
   echo "review-apply: the list held what looks like a credential, in $where" >&2
 fi
