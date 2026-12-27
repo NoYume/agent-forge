@@ -257,12 +257,15 @@ any_run='(^|/)actions/(runs|artifacts)/[^/?#]'
 # Only a run's logs can be deleted, so a path that ends in them is a run's, whatever stands in front. Not one that may
 # name something `logs`, as a branch.
 run_logs='/logs/?([?#].*)?$'
-named_logs='(^|[)`])[^()`]*/(git|contents|labels|environments|variables|secrets|teams)/'
+named_logs='(^|[)`])[^()`]*/((git|contents|labels|environments|variables|secrets|teams|packages|starred)/|caches[?])'
 # A path in a repo that names something else, such as a comment or a cache, is no run, whatever its id holds.
 no_run='^[^$`]*repos/([^/]+/)?[^/]+/(issues|pulls|comments|releases|labels|git|contents|deployments|environments|hooks|keys|actions/(caches|secrets|variables))/'
+# A folder called logs is in many commands: only a path that ends in it, beside a flag that can name the method, counts.
+ends_in_logs='/logs/?([^[:alnum:]_/-]|$)' method_flag='(^|[^[:alnum:]_-])(-[[:alpha:]]*X|--method)'
 # As for reactions: may a call whose path or method only a run would tell delete one?
 may_delete=0
-if has "(^|[^[:alnum:]_-]|-[[:alpha:]]*X)[Dd][Ee][Ll][Ee][Tt][Ee]([^[:alnum:]_-]|$)" && has "/(runs|artifacts|logs)([^[:alnum:]_-]|$)|${w}run([^[:alnum:]_-]|$)"; then
+if has "(^|[^[:alnum:]_-]|-[[:alpha:]]*X)[Dd][Ee][Ll][Ee][Tt][Ee]([^[:alnum:]_-]|$)" &&
+   { has "/(runs|artifacts)([^[:alnum:]_-]|$)|${w}run([^[:alnum:]_-]|$)" || { has "$ends_in_logs" && has "$method_flag"; }; }; then
   reacts=1
   ! { has '/actions/([^[:space:]]*/)?(runs|artifacts)([^[:alnum:]_-]|$)' && has "$delete_method"; } || may_delete=1
 fi
@@ -435,7 +438,8 @@ names_one() {
   text=$(tr -d "\"'\\\\" <<<"$text")
   { [[ $text == *git* ]] && grep -Eq -- '(^|[^[:alnum:]_])(commit|am|cherry-pick|revert|push)([^[:alnum:]_-]|$)|--con(t(i(n(ue?)?)?)?)?([^[:alnum:]_-]|$)' <<<"$text"; } ||   # --continue, also cut short
     { [[ $text == *curl* ]] && grep -Eq -- 'rulesets|/protection|repos/|/actions/(runs|artifacts)/' <<<"$text"; } ||
-    { [[ $text == *actions/* || ( $text == *gh* && $text == */logs* ) ]] && grep -Eq -- '/(runs|artifacts|logs)([^[:alnum:]_-]|$)' <<<"$text" &&
+    { { { [[ $text == *actions/* ]] && grep -Eq -- '/(runs|artifacts)([^[:alnum:]_-]|$)' <<<"$text"; } ||
+        { [[ $text == *gh* && $text == */logs* ]] && grep -Eq -- "$ends_in_logs" <<<"$text" && grep -Eq -- "$method_flag" <<<"$text"; }; } &&
       grep -Eqi -- '(^|[^[:alnum:]_-]|-[[:alpha:]]*x)delete([^[:alnum:]_-]|$)' <<<"$text"; } ||
     { [[ $text == *reactions* ]] && grep -Eq -- 'curl|(^|[^[:alnum:]_.-])gh([^[:alnum:]_.-]|$)' <<<"$text"; } ||
     { [[ $text == *merge* ]] && grep -Eq -- '(^|[^[:alnum:]_-])merge([^[:alnum:]_-]|$)' <<<"$text" &&   # not mergedAt
