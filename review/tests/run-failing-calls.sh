@@ -973,6 +973,19 @@ world true; "$t/review/checks/failing-calls/check" --all --runners run-labels --
 for i in $(seq 100); do [[ ! -s $OUT/pids ]] || break; sleep 0.1; done
 kill -TERM $!; rc=0; began=$SECONDS; wait $! || rc=$?
 is "TERM ends the command" "143 soon" "$rc $( (( SECONDS - began > 20 )) || echo soon)"; gone "TERM ends the command"; no_folder "TERM ends the command"
+# Runners that take too long are stopped together, because one that ignores TERM costs 30 seconds. Each of these two ends when
+# both got TERM.
+cp -R "$t" "$tmp/overdue"
+for name in ready labels; do
+  cat >"$tmp/overdue/review/tests/run-$name.sh" <<'IN'
+#!/usr/bin/env bash
+trap 'touch "$OUT/term.${0##*/}"; for i in $(seq 200); do [[ ! -e $OUT/term.run-ready.sh || ! -e $OUT/term.run-labels.sh ]] || { echo x >>"$OUT/both"; exit 1; }; sleep 0.1; done' TERM
+sleep 60 & wait
+IN
+done
+world true; rc=0
+FAILING_CALLS_MINUTES=0.05 "$tmp/overdue/review/checks/failing-calls/check" --all --runners run-ready,run-labels --out "$tmp/none" >"$tmp/said" 2>"$tmp/err" </dev/null || rc=$?
+is "two runners that take too long get TERM together" "2 2 2" "$rc $(grep -c 'did not end within' "$tmp/err") $(grep -c x "$OUT/both" 2>/dev/null)"
 printf '%s\n' '#!/usr/bin/env bash' 'trap "sleep 2; exit 1" TERM; sleep 60 & echo $! >>"$OUT/pids"; wait' >"$t/review/labels"
 world true; "$t/review/checks/failing-calls/check" --all --runners run-labels --out "$tmp/none" >/dev/null 2>&1 </dev/null &
 for i in $(seq 100); do [[ ! -s $OUT/pids ]] || break; sleep 0.1; done

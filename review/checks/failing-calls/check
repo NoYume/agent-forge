@@ -287,13 +287,19 @@ def start(units, tree, scripts, checked, out):
             while waiting and len(running) < JOBS:
                 running.append(Runner(waiting.pop(0), box, scripts, checked, tmp))
             time.sleep(0.1)
+            # When a runner is over its time, those that would be within GRACE are stopped with it: one that ignores TERM takes
+            # that long, and one after the other they could outlast the limit of the job.
+            ages = {x: time.monotonic() - x.began for x in running if x.process.poll() is None}
+            late = []
+            if max(ages.values(), default=0) > 60 * MINUTES:
+                late = [x for x in ages if ages[x] > 60 * MINUTES - GRACE]
+                stop(late)
             for runner in list(running):
                 seconds = time.monotonic() - runner.began
-                if runner.process.poll() is not None:
-                    problem = runner.problem()
-                elif seconds > 60 * MINUTES:
-                    stop([runner])
+                if runner in late:
                     problem = f'{runner.unit.runner} did not end within {MINUTES:g} minutes'
+                elif runner.process.poll() is not None:
+                    problem = runner.problem()
                 else:
                     continue
                 running.remove(runner)
