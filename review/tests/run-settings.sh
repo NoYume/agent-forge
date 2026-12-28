@@ -80,6 +80,12 @@ for damage in ': >"$forge/review/git-guard.sh"' 'rm "$forge/review/git-guard.sh"
   is "$damage: the guard in hooks/ stays" "" "$(diff "$c/git-guard.sh" "$hooks/git-guard.sh")"
   cp -p "$c/git-guard.sh" "$forge/review/git-guard.sh"
 done
+# home-guard and its profile are one pair: when one of them has uncommitted changes, the other one stays as well.
+cp -p "$forge/review/home-guard.sb" "$c/sb"; cp -p "$forge/review/home-guard" "$c/wrapper"
+echo '; new' >>"$forge/review/home-guard.sb"; git -C "$forge" -c user.name=t -c user.email=t@example.com commit -qam 'new profile'; echo '# new' >>"$forge/review/home-guard"
+go scripts/link.sh; is "half a pair: link.sh" 1 "$rc"; has "half a pair: the message" "uncommitted changes: $forge/review/home-guard" "$out"
+is "half a pair: both stay" "" "$(diff "$c/sb" "$hooks/home-guard.sb"; diff "$c/wrapper" "$hooks/home-guard")"
+cp -p "$c/sb" "$forge/review/home-guard.sb"; cp -p "$c/wrapper" "$forge/review/home-guard"; git -C "$forge" -c user.name=t -c user.email=t@example.com commit -qam 'old profile'
 # A full disk: cp writes a part of the file, and once it doesn't even say so.
 mkdir "$c/bin"; echo x >>"$forge/review/git-guard.sh"; git -C "$forge" -c user.name=t -c user.email=t@example.com commit -qam 2
 for status in 1 0; do
@@ -187,6 +193,7 @@ a command that it starts does nothing|#!/bin/bash\n
 it fails|#!/bin/bash\nexit 1\n
 broken|#!/bin/bash\necho broken >&2; exit 1\n
 EOF
+go scripts/settings.sh try "$prefix"; is "try with the last of these" "1 broken" "$rc $out"
 printf '#!/bin/bash\necho open\n' >"$prefix"; go scripts/settings.sh push
 is "a wrapper that lets a command write: only a Mac has another" "$([[ $OSTYPE != darwin* ]] || echo "$c/before")" "$(diff -q "$c/before" "$live" >/dev/null && echo "$c/before")"
 cp "$c/before" "$live"; rm -f "$prefix" "$c/home/.claude/.forge-settings-base.json"
@@ -341,6 +348,12 @@ commit() {
 }
 commit '.theme = "pink"'; rm "$c/home/.claude/.forge-sync-stamp"; echo x >>"$c/home/.claude/hooks/git-guard.sh"
 go scripts/sync.sh; is "an update over a changed copy" "0 agent-forge updated: 1 new commit(s) on dev are live from this session. $c/home/.claude/hooks/git-guard.sh had been changed there, and is agent-forge's file again" "$rc $out"
+# A wrapper that does nothing comes with an update. The working one stays, and the start doesn't call the update live.
+printf '#!/bin/bash\nexit 3\n' >"$c/other/review/home-guard"; commit '.theme = "pink"'; rm "$c/home/.claude/.forge-sync-stamp"
+go scripts/sync.sh; has "a faulty wrapper: the start" "agent-forge: 1 new commit(s) came in on dev, but not everything in the checkout is live: not copied, because the new home-guard doesn't work: it fails. The files in $c/home/.claude/hooks stay as they were." "$out"
+is "a faulty wrapper: the old one runs" ran "$("$c/home/.claude/hooks/home-guard" 'printf ran')"
+git -C "$c/other" checkout -q HEAD^ -- review/home-guard; commit '.theme = "pink2"'; rm "$c/home/.claude/.forge-sync-stamp"
+go scripts/sync.sh; is "a faulty wrapper is repaired" "0 agent-forge updated: 1 new commit(s) on dev are live from this session." "$rc $out"
 # Somebody else pulls. Until the next start the settings are behind, and that is no false alarm.
 commit '.permissions.deny += ["Read(new)"]'
 git -C "$forge" pull -q --ff-only origin dev

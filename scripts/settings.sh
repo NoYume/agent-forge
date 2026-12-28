@@ -8,6 +8,7 @@
 #   settings.sh push     write agent-forge's values into the live file; stops on drift
 #                        unless --force
 #   settings.sh wrapper  say in one line why a session's commands run without protection; nothing when they don't
+#   settings.sh try <wrapper>  say why this wrapper doesn't work, with status 1; nothing when it does
 # Run pull from a worktree, so the change reaches the live checkout through a PR.
 set -euo pipefail
 
@@ -56,6 +57,7 @@ works() {
 }
 same() { diff -q <(jq -S . <<<"$1") <(jq -S . <<<"$2") >/dev/null; }
 
+if [[ ${1:-} == try ]]; then works "$2" || { echo "$why"; exit 1; }; exit 0; fi
 [[ -f $live && ! -L $live ]] || { echo "settings.sh: $live must be a regular file" >&2; exit 1; }
 cmd=${1:-status}
 
@@ -142,5 +144,5 @@ case $cmd in
     mv "$tmp" "$live"; mv "$noted" "$base"
     echo "settings: pushed (previous file kept at $CLAUDE/.forge-settings-prev.json)" ;;
   *)
-    echo "usage: settings.sh status|diff|pull|push [--force]|wrapper" >&2; exit 64 ;;
+    echo "usage: settings.sh status|diff|pull|push [--force]|wrapper|try <wrapper>" >&2; exit 64 ;;
 esac
