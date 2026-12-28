@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Keep the owner's part of ~/.claude/settings.json in step with settings/claude.json.
 # Claude Code and Orca both rewrite that file, so it is merged key by key and never linked.
-#   settings.sh status   in-sync | unpushed (agent-forge is ahead) | drift (the live file changed)
+#   settings.sh status   in-sync | unpushed (agent-forge is ahead, or the base below isn't the live file) | drift (the
+#                        live file changed)
 #   settings.sh diff     show where the live file differs on the owned keys
 #   settings.sh pull     copy the live values into this checkout's settings/claude.json
 #   settings.sh push     write agent-forge's values into the live file; stops on drift
 #                        unless --force
+#   settings.sh wrapper  say in one line why a session's commands run without protection; nothing when they don't
 # Run pull from a worktree, so the change reaches the live checkout through a PR.
 set -euo pipefail
 
@@ -39,7 +41,23 @@ extract() {
         | with_entries(select(.value | length > 0)))
     | .env = ($s | our_env($claude; "$HOME/.claude")) | if .env == {} then del(.env) else . end' "$live"
 }
+# The wrapper that settings/claude.json names, as the live file has to name it. Empty when it names none.
+wrapper() { jq -r --arg ours "$ours" --arg foreign '' --arg claude "$CLAUDE" "$defs"'our_env("$HOME/.claude"; $claude).CLAUDE_CODE_SHELL_PREFIX // empty' "$mine"; }
+# works <wrapper>: asks through it whether a command can write the live file, and on a Mac the answer has to be no. Status 0
+# alone says nothing, because an empty file ends with it too. When it doesn't work, why says so.
+works() {
+  why=$("$1" "[ -w $(printf %q "$live") ] && echo open || echo shut" 2>&1) || why=${why:-it fails}
+  case $why in
+    shut) return 0 ;;
+    open) [[ -d /System/Library ]] || return 0; why="a command can still write $live" ;;
+    '') why="a command that it starts does nothing" ;;
+  esac
+  return 1
+}
 same() { diff -q <(jq -S . <<<"$1") <(jq -S . <<<"$2") >/dev/null; }
+
+# pushed: whether the live file is as the last push left it.
+pushed() { [[ -f $base ]] && same "$now" "$(cat "$base")" 2>/dev/null; }
 
 [[ -f $live && ! -L $live ]] || { echo "settings.sh: $live must be a regular file" >&2; exit 1; }
 cmd=${1:-status}
@@ -55,20 +73,30 @@ now=$(extract)
 want=$(cat "$mine")
 state=drift
 if same "$now" "$want"; then state=in-sync
-elif [[ ! -f $base ]] || same "$now" "$(cat "$base")"; then state=unpushed
+elif [[ ! -f $base ]] || pushed; then state=unpushed
 fi
 
 case $cmd in
   status)
+    # settings-guard reads the base, so one that is missing or old has to be written again.
+    if [[ $state == in-sync ]] && ! pushed; then state=unpushed; fi
     echo "$state" ;;
   diff)
     diff -u --label live --label agent-forge <(jq -S . <<<"$now") <(jq -S . <<<"$want") || true ;;
+  wrapper)
+    prefix=$(wrapper)
+    if [[ -z $prefix ]]; then exit 0; fi
+    if [[ $(jq -r '.env.CLAUDE_CODE_SHELL_PREFIX // empty' "$live") != "$prefix" ]]; then
+      echo "the commands of a session run without protection, because $live doesn't name $prefix. In your own terminal, $FORGE/scripts/link.sh repairs that or says what is in the way."
+    elif ! works "$prefix"; then
+      echo "every command of a session runs through $prefix, and it doesn't work: $why. Run $FORGE/scripts/link.sh in your own terminal."
+    fi ;;
   push)
     if [[ $(git -C "$FORGE" rev-parse --git-dir 2>/dev/null) == *"/worktrees/"* ]]; then
       echo "settings.sh: push runs from the live checkout, not a worktree" >&2; exit 1
     fi
     if [[ $state == in-sync ]]; then
-      jq -S . <<<"$now" > "$base"
+      pushed || jq -S . <<<"$now" > "$base"
       echo "settings: in sync"
       exit 0
     fi
@@ -81,9 +109,9 @@ case $cmd in
       exit 1
     fi
     # Every command of every session runs through the wrapper, so the live file never names one that doesn't work.
-    prefix=$(jq -r --arg ours "$ours" --arg foreign '' --arg claude "$CLAUDE" "$defs"'our_env("$HOME/.claude"; $claude).CLAUDE_CODE_SHELL_PREFIX // empty' "$mine")
-    if [[ -n $prefix ]] && ! "$prefix" :; then
-      echo "settings: nothing was pushed, because $prefix doesn't work" >&2
+    prefix=$(wrapper)
+    if [[ -n $prefix ]] && ! works "$prefix"; then
+      echo "settings: nothing was pushed, because $prefix doesn't work: $why" >&2
       exit 1
     fi
     tmp=$(mktemp "$CLAUDE/.settings.XXXXXX")
@@ -100,9 +128,10 @@ case $cmd in
     jq empty "$tmp"
     cp -p "$live" "$CLAUDE/.forge-settings-prev.json"
     chmod 644 "$tmp"
-    mv "$tmp" "$live"
-    extract | jq -S . > "$base"
+    # In every open session settings-guard compares the changed file with the base, so the two change together.
+    live=$tmp extract | jq -S . > "$base.new"
+    mv "$tmp" "$live"; mv "$base.new" "$base"
     echo "settings: pushed (previous file kept at $CLAUDE/.forge-settings-prev.json)" ;;
   *)
-    echo "usage: settings.sh status|diff|pull|push [--force]" >&2; exit 64 ;;
+    echo "usage: settings.sh status|diff|pull|push [--force]|wrapper" >&2; exit 64 ;;
 esac
