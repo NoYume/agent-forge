@@ -12,11 +12,12 @@ vdir=${VERIFY_DIR_UNDER_TEST:-$here/../../.github/verifier}
 stub=$here/verify-cases/bin
 # curl has a folder of its own, because the other tests of the verifier use a curl of their own.
 curl_stub=$here/verify-cases/post
+source "$here/groups.sh"
 tmp=$(mktemp -d)
 # A run that stops before its last line fails. bash 3.2 exits 0 when an unset variable kills it
 # while an EXIT trap is set, so the trap checks that the end was reached.
 finished=0
-trap 'rm -rf "$tmp"; (( finished )) || { echo "${0##*/}: stopped before its end" >&2; exit 1; }' EXIT
+trap '(( finished )) || { groups_so_far; echo "${0##*/}: stopped before its end" >&2; }; rm -rf "$tmp"; (( finished )) || exit 1' EXIT
 
 fail=0; n=0
 bad() { fail=$((fail + 1)); printf 'FAIL  %s\n' "$1"; }
@@ -809,15 +810,7 @@ ran "a second page of comments, the same job again"
 is "a second page of comments, the same job again: it finds its report there" "102 1" "$(comments) $(checks)"
 
 # The groups run beside each other, so that the runner stays short.
-ptests="ptest_whole ptest_plan ptest_record ptest_judge ptest_text ptest_late ptest_chain ptest_title ptest_replaced ptest_failures ptest_fold ptest_refold ptest_guards ptest_args ptest_pick"
-for ptest in $ptests; do
-  ( trap - EXIT; n=0 fail=0; $ptest; echo "$n $fail" > "$tmp/$ptest.counts" ) > "$tmp/$ptest.out" 2>&1 &
-done
-wait
-for ptest in $ptests; do
-  cat "$tmp/$ptest.out"
-  if read -r tn tfail 2>/dev/null < "$tmp/$ptest.counts"; then n=$((n + tn)); fail=$((fail + tfail)); else bad "$ptest stopped before its end"; fi
-done
+run_groups ptest_
 
 finished=1
 if (( fail )); then printf '%s of %s verify-post checks failed\n' "$fail" "$n"; exit 1; fi

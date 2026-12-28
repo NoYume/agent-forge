@@ -23,11 +23,12 @@ set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 rules=${REVIEW_RULES:-$here/../templates/agent-repo/.github/agent-gate/review-rules}
+source "$here/groups.sh"
 tmp=$(mktemp -d)
 # A run that stops before its last line fails. bash 3.2 exits 0 when an unset variable kills it
 # while an EXIT trap is set, so the trap checks that the end was reached.
 finished=0
-trap 'rm -rf "$tmp"; (( finished )) || { echo "${0##*/}: stopped before its end" >&2; exit 1; }' EXIT
+trap '(( finished )) || { groups_so_far; echo "${0##*/}: stopped before its end" >&2; }; rm -rf "$tmp"; (( finished )) || exit 1' EXIT
 
 fail=0; n=0
 bad() { fail=$((fail + 1)); printf 'FAIL  %s\n' "$1"; }
@@ -2300,16 +2301,7 @@ aok "and records the finding as fixed, its text whole" jq -e '.conclusion == "su
 aok "and replies in its thread" test -f "$c/reply.9001.json"
 }
 
-groups="test_gather test_prepare test_read test_after"
-for group in $groups; do
-  ( trap - EXIT; n=0 fail=0; $group; echo "$n $fail" > "$tmp/$group.counts" ) > "$tmp/$group.out" 2>&1 &
-done
-wait
-for group in $groups; do
-  cat "$tmp/$group.out"
-  # A group that stopped before its end wrote no counts.
-  if read -r gn gfail 2>/dev/null < "$tmp/$group.counts"; then n=$((n + gn)); fail=$((fail + gfail)); else bad "$group stopped before its end"; fi
-done
+run_groups test_
 
 echo "$((n - fail)) of $n review checks pass"
 finished=1
