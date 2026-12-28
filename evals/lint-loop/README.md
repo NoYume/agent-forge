@@ -248,8 +248,8 @@ The links in the row lead to the old code:
 | The link | The commit with the mistake |
 | --- | --- |
 | a thread, `#discussion_r<id>` | `gh api repos/NoYume/agent-forge/pulls/comments/<id> --jq .original_commit_id` prints it |
-| a commit that fixed the mistake | the one before it, `<commit>^` |
-| a commit whose review found the mistake | the commit itself |
+| a commit with `review` or a number in brackets: its review found the mistake | the commit itself |
+| any other commit, also one with `fix`: it repaired the mistake | the one before it, `<commit>^` |
 
 This puts it into a folder. The fetch is for a commit that a later push replaced, and it takes the linked commit without `^`:
 
@@ -323,7 +323,7 @@ Both counts go into the text of a PR in either case. A line that goes in has the
 | Column | Holds |
 | --- | --- |
 | `cause` | what goes wrong, in one sentence |
-| `PRs` | where it was found, each PR once, linked to its thread or commit, with the number of its findings in brackets. `fix` marks a commit that repairs what an earlier PR had merged |
+| `PRs` | where it was found, each PR once, linked to its thread or commit, with the number of its findings in brackets. `fix` marks a commit that repairs what an earlier PR had merged. Up to #96 there are no numbers, and `review` marks a commit whose review found the mistake |
 | `reached dev` | whether an earlier PR had already merged it: `yes`, `no`, or `yes, some` when its findings differ |
 | `decision` | the check, `REVIEW.md`, `none` with the reason, or `open` with a proposal or the number of the PR that waits |
 | `since` | the PR that added the check |
