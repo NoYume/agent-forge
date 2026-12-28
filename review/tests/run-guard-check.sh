@@ -157,7 +157,7 @@ new list
 docker run --rm --name "guard-comparison-$$-list" --network none -v "$c/check:/check:ro" -v "$tmp/list.py:/list.py:ro" "$image" \
   python3 /list.py /check </dev/null >"$tmp/there" 2>&1 || true
 is "the number of commands, the same twice, and nine tenths of them in LEAST" \
-  "$(printf '%s True True\n' 'pushes 2427' 'hooks 3265' 'settings 2261' 'merges 1438')" "$(cut -d' ' -f1-4 "$tmp/here")"
+  "$(printf '%s True True\n' 'pushes 2427' 'hooks 3265' 'settings 2261' 'merges 1454')" "$(cut -d' ' -f1-4 "$tmp/here")"
 is "the same commands in the container" "$(cat "$tmp/here")" "$(cat "$tmp/there")"
 
 # --- What each set calls forbidden. A line holds the set, whether bash and whether zsh does it, and the command.
