@@ -218,18 +218,20 @@ class Runner:
             + '\n'.join(f'  {x}' for x in lines[-10:])
 
     def save(self, out, checked, files):
+        """Writes the file of rows. Returns why it can't, or ''."""
         rows = [path.read_text(encoding='utf-8') for path in sorted((self.folder / 'report').glob('rows.*.jsonl'))]
         if not all(x.endswith('\n') for x in rows):   # it makes the file even when the disk is full
-            raise Broken(f'a wrapper in {self.unit.runner} could not write what it found')
+            return f'a wrapper in {self.unit.runner} could not write what it found'
         rows = ''.join(rows).splitlines()
         # A wrapper makes a file in sites/ before the call fails, and a row after it. One that failed itself says why in
         # a row, and saved() prints that.
         tries = len(list((self.folder / 'report').glob('sites/*')))
         if tries != len(rows) and not any(json.loads(x)['result'] == 'error' for x in rows):
-            raise Broken(f'{self.unit.runner} let {tries} calls fail, and what came of {tries - len(rows)} of them is missing. '
-                         'One of its tests ends a script and the wrapper with it')
+            return f'{self.unit.runner} let {tries} calls fail, and what came of {tries - len(rows)} of them is missing. ' \
+                'A wrapper was ended while a call failed, by a test or because memory ran out. Start it again.'
         lines = [json.dumps(first_line(self.unit, rows, checked, files)), *rows]
         (out / f'{self.unit}.jsonl').write_text('\n'.join(lines) + '\n', encoding='utf-8')
+        return ''
 
 
 def first_line(unit, rows, checked, files):
@@ -286,10 +288,9 @@ def start(units, tree, scripts, checked, out):
                     continue
                 running.remove(runner)
                 print(f'{runner.unit}: {seconds:.0f} s', file=sys.stderr, flush=True)
+                problem = problem or runner.save(out, checked, ran_on)
                 if problem:
                     problems.append(problem)
-                else:
-                    runner.save(out, checked, ran_on)
     finally:
         stop(running)
         shutil.rmtree(box, ignore_errors=True)

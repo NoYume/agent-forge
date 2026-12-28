@@ -898,7 +898,7 @@ for i in $(seq 300); do [[ ! -s $NOTE ]] || break; sleep 0.1; done
 kill -KILL $! "$(cat "$OUT/pids")"; rm -rf "$(cat "$NOTE")"
 echo "1 of 1 pass"
 IN
-world true; check --all; says "a wrapper that is killed" 2 "run-labels let 1 calls fail, and what came of 1 of them is missing."; is "it judges nothing, killed" "" "$said"
+world true; check --all; says "a wrapper that is killed" 2 "run-labels let 1 calls fail, and what came of 1 of them is missing. A wrapper was ended while a call failed, by a test or because memory ran out. Start it again."; is "it judges nothing, killed" "" "$said"
 gone "a wrapper that is killed"; tree
 # A wrapper that failed says why.
 cat >"$t/review/tests/run-labels.sh" <<'IN'
@@ -911,6 +911,17 @@ check --all; says "a wrapper that failed after it chose a call" 2 "labels: too m
 printf '%s\n' '#!/usr/bin/env bash' ': >"${BASH_SOURCE%/*}/../../../report/rows.0.jsonl"' 'echo "1 of 1 pass"' >"$t/review/tests/run-labels.sh"
 check --all; says "a wrapper that can't write" 2 "run-labels"
 rm "$t/review/tests/run-labels.sh"; check --all; says "a runner that doesn't exist" 2 "run-labels"
+# A runner whose rows can't be used stops no other one, and what went wrong before it is said too.
+for left in 'mkdir sites && : >sites/a..1' ': >rows.0.jsonl'; do
+  printf '%s\n' '#!/usr/bin/env bash' 'cd "${BASH_SOURCE%/*}/../../../report"' "$left" 'echo "1 of 1 pass"' >"$tmp/file"
+  tree; cat "$tmp/file" >"$t/review/tests/run-labels.sh"
+  printf '%s\n' '#!/usr/bin/env bash' 'sleep 2; echo "1 of 1 pass"' >"$t/review/tests/run-ready.sh"
+  rm -rf "$tmp/none"; check --all --runners run-ready,run-labels --out "$tmp/none"
+  is "'$left' in one runner: the other one's rows are saved" "2 run-ready.1-1.jsonl" "$rc $(ls "$tmp/none")"
+  sed 's/^cd /sleep 2; cd /' "$tmp/file" >"$t/review/tests/run-ready.sh"
+  printf '%s\n' '#!/usr/bin/env bash' 'exit 1' >"$t/review/tests/run-labels.sh"
+  check --all; says "'$left' after a runner that stopped" 2 "run-labels stopped before its last line"; says "'$left' is said as well" 2 "run-ready"
+done
 tree; printf '%s\n' '#!/usr/bin/env bash' '"${BASH_SOURCE%/*}/../labels"; echo "1 of 1 pass"' >"$t/review/tests/run-labels.sh"
 printf '%s\n' '#!/usr/bin/env bash' 'sleep 60 & echo $! >>"$OUT/pids"; wait' >"$t/review/labels"
 world true; FAILING_CALLS_MINUTES=0.1 check --all --runners run-labels --out "$tmp/none"
