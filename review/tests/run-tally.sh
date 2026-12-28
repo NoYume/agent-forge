@@ -200,6 +200,11 @@ check "a new record is known at the same count too" test "$(grep -c '^| #108 | f
 record 1 ccc "$newer | .[0].state = \"open\"" >"$d/earlier-108.json"
 run NoYume/x
 check "a run that read no new code starts no record" test "$(grep -c '^| #108 | f' "$d/out")" = 1
+# The review ran again on the commit that the last one read, so only the count falls.
+{ record 1 aaa "$older"; record 2 bbb "$older"; } >"$d/earlier-108.json"
+record 1 bbb "$newer" >"$d/record-108.json"
+run NoYume/x
+check "a new record on the same commit is known when the count falls" test "$(grep -c '^| #108 | f' "$d/out")" = 4
 
 # --- No row shows a finding's text, whatever its state, because a gap that was fixed once can be open again.
 setup states 108
