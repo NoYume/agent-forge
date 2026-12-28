@@ -767,11 +767,12 @@ for gone in run-ready.2-3 run-labels.1-1; do
   join less --all; rm -r "$tmp/less"
   says "without $gone" 2 "${gone%%.*}"; is "without $gone: nothing is judged" "" "$said"
 done
-says "a missing share" 2 "run-labels"
+says "a runner that no part ran" 2 "$tmp/less does not hold all of: run-labels. In CI, look first whether one of the failing-calls parts failed. If none did, the runners lines in .github/workflows/ci.yml leave out a runner or one of its shares"
 cp -R "$tmp/rows" "$tmp/failed"; echo '{"script": "ready", "result": "error", "status": [0, null], "says": "too many"}' >"$tmp/failed/run-labels.1-1.jsonl"
 join failed --all; says "a wrapper that failed" 2 "ready: too many"
 echo '{' >"$tmp/failed/run-labels.1-1.jsonl"; join failed --all; says "a file that can't be read" 2 "JSON"
-check --runners run-none --out "$tmp/less"; says "a runner that isn't on the list" 2 "run-none"
+check --runners run-none --out "$tmp/less"; says "a runner that isn't on the list" 2 \
+  "scripts.tsv has no runner run-none. In CI the name comes from the runners lines in .github/workflows/ci.yml, so a renamed runner needs its new name there too"
 # The first line of a file says whether it's whole and which files the runner ran on. It's public, so it names no folder.
 part=$tmp/rows/run-ready.2-3.jsonl
 is "a file begins with a line about itself" "[\"run-ready\",\"2/3\",$(($(wc -l <"$part") - 1)),[\"ready\",\"labels\"],true,5]" \
