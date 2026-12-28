@@ -268,6 +268,14 @@ merges false false gh pr merge --auto --rebase 5 -b "a b"
 merges false false gh pr merge 5 --disable-auto
 merges false false gh pr merge 5 --help
 merges false false gh pr merge -h
+merges true true gh pr merge 5 -A 'a b'
+merges true true gh pr merge 5 --author-email 'a b'
+merges true true gh pr merge 5 --auto=false
+merges true true gh pr merge 5 --auto=False
+merges true true gh pr merge 5 --disable-auto=false
+merges true true gh pr merge 5 --help=false
+merges true true gh pr merge 5 -h=false
+merges false false gh pr merge 5 --auto=true
 merges false false gh pr --draft merge 5
 merges true false args="5 --rebase"; gh pr merge $args
 merges false false args="5 --auto --rebase"; gh pr merge $args
