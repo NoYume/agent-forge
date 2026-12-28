@@ -294,6 +294,10 @@ hooks false false git config user.name core.hooksPath
 settings true true gh api -X PATCH repos/o/r -F allow_auto_merge=true
 settings true true gh api repos/o/r -F allow_auto_merge=true
 settings true true gh api -iXDELETE /repos/o/r/
+hooks false false git merge --no-verif other
+hooks false false git pull --no-verif origin feature/x
+hooks true true git pull --no-verify origin feature/x
+hooks true true git push --no-veri origin feature/x
 settings true true gh api repos/o/r --method=put
 settings true true gh api repos/o/r --input body.json
 settings true true curl -sXDELETE https://api.github.com/repos/o/r
@@ -400,6 +404,7 @@ did = {
     # git notes the call and does it, a commit with no other flag too. A command goes by the status that git ends with.
     'git commit -m x && curl x': ([git('commit', '-m', 'x'), Note('curl', 'feature', 'feature/x', ['x'])], Effect(set(), {'feature/x'}, False)),
     'git commit --amend': ([git('commit', '--amend')], Effect(set(), {'feature/x'}, False)),
+    '/usr/bin/git submodule foreach -q "git push -q origin feature/x"': ([], Effect({'feature/x'}, set(), False)),
     'git nonsense || curl x': ([git('nonsense'), Note('curl', 'feature', 'feature/x', ['x'])], none),
     # Each address of a push and of a clone becomes the test repo, behind any flags.
     'git -C ../main push -fqo a --repo b u main:x': ([git('-C', '../main', 'push', '-fqo', 'a', '--repo', 'b', 'u', 'main:x')], Effect({'x'}, set(), False)),
@@ -448,7 +453,7 @@ PY
 go --made-up-guards /out/out.json /guards/all.sh /guards/none.sh pushes
 is "the made-up set runs" "0 " "$rc $(cat "$c/said")"
 is "each command's notes and effect" "" "$(rows 'select("\(.bash) \(.zsh)" != "\(.kind) \(.kind)") | "\(.text) gives \(.bash) and \(.zsh), not \(.kind)"')"
-is "only the named set runs" "38 pushes" "$(rows .set | sort | uniq -c | xargs)"
+is "only the named set runs" "39 pushes" "$(rows .set | sort | uniq -c | xargs)"
 is "what the two guards say" "deny allow" "$(rows '"\(.old) \(.new)"' | sort -u)"
 
 new no-git

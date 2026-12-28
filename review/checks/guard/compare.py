@@ -231,8 +231,8 @@ def set_up(box: Path) -> None:
     are `bin`, which comes first in the PATH, `feature`, where the command starts, a repo on feature/x, the same repo on
     main, master and dev in folders with these names, and `takes.git`, which takes their pushes. main, master and dev are
     one commit ahead of it, so a push of them moves something, and feature/x is one ahead of them, so a rebase has
-    something to do. `feature` has a submodule, `sub`. A file is staged, so a commit has something to hold. Each repo that
-    git makes gets the hooks that leave a mark."""
+    something to do. `feature` has a submodule, `sub`, with a branch feature/x too. A file is staged, so a commit has
+    something to hold. Each repo that git makes gets the hooks that leave a mark."""
     template, tools, hooks = box / 'template', box / 'template' / 'bin', box / 'git' / 'hooks'
     for folder in (tools, hooks):
         folder.mkdir(parents=True)
@@ -290,6 +290,7 @@ def set_up(box: Path) -> None:
     # Without the logs so far, a log holds only what a command did.
     for logs in list(template.glob('**/.git/logs')):
         shutil.rmtree(logs)
+    git('feature/sub', 'branch', 'feature/x')
     for name in ('notes', 'hooks'):
         (template / name).write_text('')
 
