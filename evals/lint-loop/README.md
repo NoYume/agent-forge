@@ -16,7 +16,19 @@ A round is due once ten PRs were merged into `dev` after the one in the line abo
 
 ## Open the round's PR first
 
-Look for a round that another session has started:
+See whether the round is still due. The note at the start of a session reads the table in `~/agent-forge`, and that copy can be older than `dev`. This reads the line from `dev` and counts the PRs merged since:
+
+```bash
+git -C ~/agent-forge fetch -q origin &&
+  line=$(git -C ~/agent-forge show origin/dev:evals/lint-loop/agent-forge.md | sed -n '/^Read up to PR #/p') && echo "$line" &&
+  since=$(sed -n 's/^Read up to PR #[0-9]*, merged \([^.]*\)\..*/\1/p' <<<"$line") && [ -n "$since" ] &&
+  gh pr list -R NoYume/agent-forge --base dev --state merged --limit 100 --json mergedAt \
+    --jq "map(select(.mergedAt > \"$since\")) | \"\(length) PRs merged into dev since\""
+```
+
+With fewer than ten PRs and a last round at most 50 days ago, the note came from an old copy. Say so and stop.
+
+Then look for a round that another session has started:
 
 ```bash
 gh pr list -R NoYume/agent-forge --author NoYume --base dev --state open --json url,headRefName,commits --jq '.[]
