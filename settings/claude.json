@@ -21,7 +21,9 @@
     "superpowers@anthropic-plugin-directory": true,
     "agent-memory@synced": false,
     "humanizer@humanizer": true,
-    "pstack@cursor-plugins": true
+    "pstack@cursor-plugins": true,
+    "desktop-commander@synced": false,
+    "adaptive-agent@synced": false
   },
   "extraKnownMarketplaces": {
     "humanizer": {
