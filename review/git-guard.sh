@@ -16,6 +16,7 @@
 #     and their secrets are never written: only `agent-repo-setup` does either.
 #   - Running `signoff-agent-pr` or its Touch ID helper `touchid.swift` is the user's.
 #   - No `env -S`: env cuts its string into words by rules of its own, so the guard can't tell what it runs.
+#   - Nothing passes when a tool that the guard needs for its answer is missing or fails, or when it gets no command.
 # Commits and pushes, in every repo (linked worktrees count as their main repo):
 #   - Claude commits on its own branches, never on main, master or dev. The first commit of
 #     a brand-new repo is the exception.
@@ -73,9 +74,33 @@
 # When Claude may commit (after the user's approval, or on its own when autonomous) is
 # set by "Agent PR workflow" in ~/agent-forge/global/AGENTS.md; a hook can't tell those apart.
 
+# broken <what is wrong>: refuses with an exit status of 2 and the reason on stderr, which takes no other program. The signal
+# ends the guard also when this runs in a subshell of it.
+exec 3>&2   # some calls below send stderr away
+broken() {
+  echo 2>/dev/null || exit 2   # a tool also ends with an error when nobody reads what it writes, as after the time is up
+  printf 'The guard could not check this command, because %s. Run it once more first. If that ends the same way, tell the user to repair the tool in a terminal of their own, where the guard does not run. The hook that starts the guard is in ~/.claude/settings.json.\n' "$1" >&3
+  kill -s USR1 $$; exit 2
+}
+trap 'kill -9 $! 2>/dev/null; exit 2' USR1   # the judging, below, runs in a process of its own
+trap '[[ $? == [02] ]] || broken "bash stopped before its end"' EXIT
+# The guard's tools. Without one it would take a forbidden command for a harmless one, so it refuses. In grep a status of 1
+# means that nothing matches, and the scripts for awk below end with 3 or 4 when they say so.
+jq() {   # -e, for the input of the hook, ends with 4 or 5 when that holds no command
+  command jq "$@" && return
+  case $?$1 in 127*) broken "jq is missing" ;; [45]-e*) broken "the input of the hook holds no command" ;; *) broken "jq ended with an error" ;; esac
+}
+cat() { command cat "$@" || broken "cat is missing or ended with an error"; }
+tr() { command tr "$@" || broken "tr is missing or ended with an error"; }
+sed() { command sed "$@" || broken "sed is missing or ended with an error"; }
+sort() { command sort "$@" || broken "sort is missing or ended with an error"; }
+grep() { command grep "$@" || { [[ $? == 1 ]] || broken "grep is missing or ended with an error"; return 1; }; }
+awk() { command awk "$@" || { local status=$?; [[ $status == [34] ]] || broken "awk is missing or ended with an error"; return "$status"; }; }
+
 input=$(cat)
+: <<<"$input$input$input" || broken "bash can't write a temporary file, maybe because the disk is full"   # for each `<<<` below
 # Without its control characters, but for blanks and newlines: the guard puts some of its own between the parts of a text.
-cmd=$(jq -r '.tool_input.command // ""' <<<"$input" | LC_ALL=C tr '\001-\010\016-\037' '?')
+cmd=$(jq -er '.tool_input.command | strings' <<<"$input" | LC_ALL=C tr '\001-\010\016-\037' '?')
 cwd=$(jq -r '.cwd // ""' <<<"$input")
 overrides_file=${GIT_GUARD_OVERRIDES:-$HOME/.claude/git-repo-overrides}
 
@@ -242,7 +267,7 @@ if [[ $typed == *repos/* ]]; then
     LC_ALL=C awk "$other_method" | LC_ALL=C sed -E "/^"$'\001'"/!s#(repos/(\\\$\([^()]*\)|[^/[:space:]]+))/($lists)([[:space:]\"';&|)>]|\$)#\1/_/\3\4#g" | grep -E -- "[[:space:]]$var_path$var_end" | grep -E -- "$writes")
 fi
 [[ -z $found ]] || found=$(LC_ALL=C awk '/[[:space:]](-X|--method)[[:space:]=]*["\047]?[Gg][Ee][Tt]["\047]?([[:space:]]|$)/ && !/(-X|--method)[[:space:]=]*["\047]?([Pp][OoUuAa]|[Dd][Ee])/ { next } 1' <<<"$found")
-if [[ -n $found ]] && { ! LC_ALL=C awk 'length($0) > 2000 { exit 1 }' <<<"$found" ||
+if [[ -n $found ]] && { ! LC_ALL=C awk 'length($0) > 2000 { exit 3 }' <<<"$found" ||
      grep -Eq -e "${w}gh$words$writes$part*${words}[[:space:]]+$var_path$var_end" -e "${w}gh${words}[[:space:]]+${var_path}[\"']?$words$writes" <<<"$found"; }; then
   deny "$settings_reason"
 fi
@@ -1541,9 +1566,10 @@ look() {
         [[ $spot == "$1" ]] || absent=" The folder $1$not_there"
       fi
       tree=$(git -C "$spot" rev-parse --absolute-git-dir 2>/dev/null)
+      case $? in 0 | 128) ;; *) broken "git is missing or ended with an error" ;; esac   # 128: no repo
     fi
     if [[ -n $tree && $tree != clone* ]]; then
-      on_disk=$(git -C "$spot" branch --show-current 2>/dev/null)
+      on_disk=$(git -C "$spot" branch --show-current 2>/dev/null) || broken "git can't tell the branch in $spot"
       small on_disk
       common=$(git -C "$spot" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
       repo=$(cd "${common%/.git}" 2>/dev/null && pwd -P)
@@ -2460,11 +2486,12 @@ judge_text() {
   judge "$text"; status=$?
   case $status in 0) return ;; 3) may_name "$text" || return 0 ;; *) names_one "$text" || return 0 ;; esac   # 3: too long
   [[ ${2:-} == lines && $status == 4 ]] || give_up
+  text=$(joined "$text" | LC_ALL=C awk '{ bare = $0; gsub(/["\047\\]/, "", bare) }
+    bare ~ /git.*(commit|am|citool|quiltimport|cherry-pick|revert|push|send-pack|remote-(http|ftp|ext|fd)|replay|fast-import|history|--con|--no-v|core\.[Hh]ooks[Pp]ath)|(^|[^[:alnum:]_.-])gh([^[:alnum:]_.-].*)?[^[:alnum:]_-]merge|curl|(^|[^[:alnum:]_.-])gh([^[:alnum:]_.-].*)?reactions|env.*-(.*[S$`]|-.*s)/')
   while IFS= read -r line; do
     (( ++judged <= 200 )) || give_up
     judge "$line" || [[ $? == 4 ]] || ! names_one "$line" || give_up
-  done < <(joined "$text" | LC_ALL=C awk '{ bare = $0; gsub(/["\047\\]/, "", bare) }
-    bare ~ /git.*(commit|am|citool|quiltimport|cherry-pick|revert|push|send-pack|remote-(http|ftp|ext|fd)|replay|fast-import|history|--con|--no-v|core\.[Hh]ooks[Pp]ath)|(^|[^[:alnum:]_.-])gh([^[:alnum:]_.-].*)?[^[:alnum:]_-]merge|curl|(^|[^[:alnum:]_.-])gh([^[:alnum:]_.-].*)?reactions|env.*-(.*[S$`]|-.*s)/')
+  done <<<"$text"
 }
 # For text that a shell of its own runs: a `cd` in it ends with it.
 judge_inside() {

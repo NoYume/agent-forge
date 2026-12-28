@@ -85,7 +85,7 @@ while IFS=$'\t' read -r want state cmd; do
   cmd=${cmd//\{main\}/$tmp/main}
   cmd=${cmd//\{nl\}/$'\n'}
   out=$(jq -n --arg c "$cmd" --arg d "$tmp/$state" '{tool_input: {command: $c}, cwd: $d}' |
-    GIT_GUARD_OVERRIDES="$tmp/overrides" "$guard" 2>"$tmp/errors")
+    GIT_GUARD_OVERRIDES="$tmp/overrides" "$guard" 2>"$tmp/errors") || true
   got=allow
   [[ $(jq -r '.hookSpecificOutput.permissionDecision // empty' <<<"$out" 2>/dev/null) == deny ]] && got=deny
   if [[ $got != "$want" ]]; then
@@ -101,7 +101,7 @@ done < "$here/cases.tsv"
 verdict() {
   local out
   out=$(printf '%s' "$1" | jq -Rs --arg d "$tmp/feature" '{tool_input: {command: .}, cwd: $d}' |
-    PATH=${2:-$PATH} GIT_GUARD_OVERRIDES="$tmp/overrides" "$guard" 2>>"$tmp/later_errors")
+    PATH=${2:-$PATH} GIT_GUARD_OVERRIDES="$tmp/overrides" "$guard" 2>>"$tmp/later_errors") || true
   if [[ $(jq -r '.hookSpecificOutput.permissionDecision // empty' <<<"$out" 2>/dev/null) == deny ]]; then echo deny; else echo allow; fi
 }
 expect() { # expect <name> <want> <got>
@@ -121,13 +121,57 @@ got=$(verdict "echo $long; review/signoff-agent-pr 12")
 elapsed=$(( $(date +%s) - start ))
 expect "a 200KB command naming the script is denied" deny "$got"
 n=$((n + 1)); (( elapsed <= 2 )) || { fail=$((fail + 1)); printf 'FAIL  a 200KB command naming the script took %ss\n' "$elapsed"; }
-# Without awk the rule can't read the command: one that names the files is denied, others pass.
-mkdir "$tmp/noawk"
-for tool in bash jq grep git tr sed cat dirname; do ln -s "$(command -v "$tool")" "$tmp/noawk/$tool"; done
-expect "no awk: running the script is denied" deny "$(verdict 'review/signoff-agent-pr 12' "$tmp/noawk")"
-expect "no awk: naming the script is denied too" deny "$(verdict 'git add review/signoff-agent-pr' "$tmp/noawk")"
-expect "no awk: a command that names neither is allowed" allow "$(verdict 'git status' "$tmp/noawk")"
-expect "no awk: a commit can't be read, so it is denied" deny "$(verdict 'git commit -m x' "$tmp/noawk")"
+# When a tool that the guard needs is missing or fails, it refuses with a status of 2 and the reason on stderr, which takes
+# no jq. The tools stand alone in a folder, so that one can be left out or have a stand-in that ends with an error.
+asks() { # asks <input> [PATH]: the guard's exit status, and what it prints on both outputs
+  local status=0 out
+  out=$(printf '%s' "$1" | PATH=${2:-$PATH} GIT_GUARD_OVERRIDES="$tmp/overrides" "$guard" 2>&1) || status=$?
+  printf '%s|%s' "$status" "$out"
+}
+says_no() { # says_no <name> <input> <PATH> <text>: refused with a status of 2 and a line that has the text
+  local got
+  got=$(asks "$2" "$3")
+  [[ $got != "2|"*"The guard could not check this command, because $4"* ]] || got=yes
+  expect "$1" yes "$got"
+}
+input() { printf '%s' "$1" | jq -Rs --arg d "$tmp/feature" '{tool_input: {command: .}, cwd: $d}'; }
+tools='bash jq grep git tr sed awk cat sort ls'
+mkdir "$tmp/tools"
+for tool in $tools; do ln -s "$(command -v "$tool")" "$tmp/tools/$tool"; done
+all=$(input "for d in ../m*; do git -C \$d commit -m 'x'; done")   # it takes each of them to refuse this
+got=$(asks "$all" "$tmp/tools")
+expect "with every tool there it answers" "0 deny" "${got%%|*} $(grep -o '"deny"' <<<"$got" | tr -d '"')"
+for tool in jq grep git tr sed awk cat sort; do
+  mkdir "$tmp/no-$tool"
+  for each in $tools; do [[ $each == "$tool" ]] || ln -s "$tmp/tools/$each" "$tmp/no-$tool/$each"; done
+  cp -R "$tmp/no-$tool" "$tmp/bad-$tool"
+  each=1; [[ $tool != grep ]] || each=2   # 1 is its answer when nothing matches
+  printf '#!/bin/sh\nexit %s\n' "$each" >"$tmp/bad-$tool/$tool"
+  chmod +x "$tmp/bad-$tool/$tool"
+  says_no "no $tool" "$all" "$tmp/no-$tool" "$tool"
+  says_no "a $tool that fails" "$all" "$tmp/bad-$tool" "$tool"
+done
+for tool in jq tr cat; do says_no "no $tool, and a command without git" "$(input ls)" "$tmp/no-$tool" "$tool"; done
+expect "no awk: a command that needs none is allowed" "0|" "$(asks "$(input 'git status')" "$tmp/no-awk")"
+says_no "no awk: naming the sign-off script is refused" "$(input 'git add review/signoff-agent-pr')" "$tmp/no-awk" awk
+# A jq that reads the command and then can't write the answer.
+cp -R "$tmp/no-jq" "$tmp/late-jq"
+printf '#!/bin/sh\n[ "$1" != -n ] || exit 1\nexec "%s" "$@"\n' "$tmp/tools/jq" >"$tmp/late-jq/jq"; chmod +x "$tmp/late-jq/jq"
+says_no "a jq that can't write the answer for a push" "$(input 'git push origin main')" "$tmp/late-jq" jq
+says_no "a jq that can't write the answer for a merge" "$(input 'gh pr merge 5')" "$tmp/late-jq" jq
+# What the hook gets is JSON with a command in it. An empty command is one, and so is one with bytes that are no text.
+for each in '' 'git push origin main' '{}' '[]' '{"tool_input": "ls"}' '{"tool_input": {}}' '{"tool_input": {"command": null}}' '{"tool_input": {"command": 5}}'; do
+  says_no "the input '$each' has no command" "$each" "$PATH" "the input of the hook holds no command"
+done
+expect "an empty command is allowed" "0|" "$(asks "$(input '')")"
+expect "a command of blanks is allowed" "0|" "$(asks "$(input $' \n')")"
+odd=$'{"tool_input": {"command": "echo \xff\xfe \'\xe9\' $x; '
+expect "bytes that are no UTF-8 are allowed" "0|" "$(asks "$odd"'ls"}}')"
+expect "bytes that are no UTF-8 hide no push" '"deny"' "$(asks "$odd"'git push origin main"}}' | grep -o '"deny"')"
+# bash writes the text of a `<<<` to a file. A size limit of 0 stands in for a full disk.
+input "echo $long; git push origin main" >"$tmp/long"
+got=$(trap '' XFSZ; ulimit -f 0; "$guard" 2>&1 <"$tmp/long") && status=0 || status=$?
+expect "no room for a temporary file" "2 yes" "$status $([[ $got == *"because bash can't write a temporary file"* ]] && echo yes || echo no)"
 
 # The reason text. A command the rule could not check is told so, and a sign-off run keeps its own message.
 reason_of() { # reason_of <command> [PATH]: the guard's denial reason
@@ -142,9 +186,7 @@ r=$(reason_of "echo $long; review/signoff-agent-pr 12")
 has_text "too long: the reason says it could not check" "$r" "could not check" yes
 has_text "too long: the reason suggests a file" "$r" "Write tool" yes
 has_text "too long: the reason is not the sign-off message" "$r" "Signing off a PR is the user" no
-r=$(reason_of 'review/signoff-agent-pr 12' "$tmp/noawk")
-has_text "no awk: the reason says it could not check" "$r" "could not check" yes
-has_text "no awk: the reason is not the sign-off message" "$r" "Signing off a PR is the user" no
+has_text "no awk: the reason is not the sign-off message" "$(asks "$(input 'review/signoff-agent-pr 12')" "$tmp/no-awk")" "Signing off a PR is the user" no
 r=$(reason_of 'review/signoff-agent-pr 12')
 has_text "a sign-off run: the sign-off message" "$r" "Signing off a PR is the user" yes
 has_text "a sign-off run: not the could-not-check message" "$r" "could not check" no
