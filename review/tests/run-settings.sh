@@ -731,6 +731,7 @@ go scripts/settings.sh wrapper; is "agent-forge names no wrapper: no word" "0 " 
 # writes what the wrapper protects, and the other has to work when the wrapper doesn't.
 is "the hooks that run without the wrapper" '["~/agent-forge/review/settings-guard","~/agent-forge/scripts/sync.sh"]' \
   "$(jq -c '[.hooks[][].hooks[] | select(.args) | select(.command == "/bin/bash" and .args[0] == "-c") | .args[1]] | sort' "$root/settings/claude.json")"
+is "each hook of agent-forge is a file that runs" "" "$(jq -r '.hooks[][].hooks[] | .command, .args[]?' "$root/settings/claude.json" | grep -oE '^~/agent-forge/[^ ]+' | sort -u | while read -r f; do [[ -x $root/${f#*/agent-forge/} ]] || echo "$f"; done)"
 is "a settings-guard that fails keeps the session's settings" '["user_settings","block"]' "$(jq -c '.hooks.ConfigChange[0] | [.matcher, .hooks[0].onFailure]' "$root/settings/claude.json")"
 
 echo "$((n - fail)) of $n settings checks pass"
