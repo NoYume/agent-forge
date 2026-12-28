@@ -43,17 +43,16 @@ OVERRIDES=$HOME/.claude/git-repo-overrides
 # per_base: true when the risk-gate.yml on stdin names the gate's check after the PR's base branch:
 # with one job whose name is the default branch's for a PR into it and dev's for any other, with one
 # job named after the base as it is, or with a job for dev and one for the default branch.
-# It returns 1 when the file doesn't, and 2 or more when grep failed. writes_verdict does the same.
+# It returns 1 when the file doesn't, and 2 when it can't be read. writes_verdict does the same.
 per_base() {
-  local wf rc; wf=$(cat)
-  grep -qF -e "name: risk-gate (\${{ github.event.pull_request.base.ref == github.event.repository.default_branch && github.event.repository.default_branch || 'dev' }})" \
-    -e 'name: risk-gate (${{ github.event.pull_request.base.ref }})' <<<"$wf"; rc=$?
-  (( rc == 1 )) || return $rc
-  grep -qF 'name: risk-gate (dev)' <<<"$wf" && grep -qF 'name: risk-gate (${{ github.event.repository.default_branch }})' <<<"$wf"
+  local wf; wf=$(cat) || return 2
+  [[ $wf == *"name: risk-gate (\${{ github.event.pull_request.base.ref == github.event.repository.default_branch && github.event.repository.default_branch || 'dev' }})"* ||
+     $wf == *'name: risk-gate (${{ github.event.pull_request.base.ref }})'* ]] ||
+    [[ $wf == *'name: risk-gate (dev)'* && $wf == *'name: risk-gate (${{ github.event.repository.default_branch }})'* ]]
 }
 # writes_verdict: true when the risk-gate.yml on stdin has a job in the agent-verdict environment,
 # which is where the gate gets the app's token and writes its verdict as a check from the app.
-writes_verdict() { grep -qF 'environment: agent-verdict'; }
+writes_verdict() { local wf; wf=$(cat) || return 2; [[ $wf == *'environment: agent-verdict'* ]]; }
 
 mode=setup visibility= dry=0
 while (( $# )); do
@@ -127,12 +126,14 @@ template_lines() { # "path mode blob" for each template file; fails if the templ
 # The starter REVIEW.md counts as "added" when <ref> has no REVIEW.md, so a repo set up before the
 # starter existed gets it from --update. A REVIEW.md the repo has is never compared or replaced.
 gate_diff() {
-  local ref=$1 mine theirs
+  local ref=$1 mine theirs found
   gate_changes=
   git rev-parse -q --verify "$ref^{commit}" >/dev/null || return 3
   theirs=$(template_lines) || return 3
   mine=$(git ls-tree -r "$ref" -- .github/workflows/review.yml .github/workflows/risk-gate.yml .github/workflows/digest.yml .github/agent-gate REVIEW.md | awk -F'[ \t]' '{print $4, $1, $3}') || return 3
-  grep -q '^\.github/workflows/risk-gate\.yml ' <<<"$mine" || return $(( $? == 1 ? 2 : 3 ))
+  found=$(grep -c '^\.github/workflows/risk-gate\.yml ' <<<"$mine")   # no count: see look_in
+  (( $? < 2 )) && [[ -n $found ]] || return 3
+  (( found )) || return 2
   gate_changes=$({ sed 's/^/R /' <<<"$mine" && sed 's/^/T /' <<<"$theirs"; } | awk '
     $1 == "R" {r[$2] = $3 " " $4; next}
     {t[$2] = $3 " " $4}
@@ -508,13 +509,14 @@ look() {
   if [[ $got == *'HTTP 404'* ]]; then got=''; return 1; fi
   got=''; unread "$1"; return 2
 }
-# holds <what> <its text> <grep arguments>: true when grep finds it in the text, and 1 when it isn't there. When grep
-# fails, <what> is listed as not read, and holds returns 2.
-holds() {
-  local rc
-  grep -q "${@:3}" <<<"$2"; rc=$?
-  (( rc > 1 )) || return $rc
-  unread "$1"; return 2
+# look_in <what> <its text> <grep arguments>: true when grep finds it in the text, and 1 when it isn't there. When grep
+# fails, <what> is listed as not read, and look_in returns 2. The status alone can't tell: bash 3.2 writes the text of a <<<
+# to a file, and when it can't, on a full disk for one, it skips grep and the status is 1. Then there is no count.
+look_in() {
+  local found
+  found=$(grep -c "${@:3}" <<<"$2")
+  (( $? < 2 )) && [[ -n $found ]] || { unread "$1"; return 2; }
+  (( found ))
 }
 # send <gh api arguments>: a write to GitHub's API. When it fails, `err` is gh's line with GitHub's reasons behind it.
 # No call passes --silent: gh's own line holds only GitHub's message, and the reasons are in the body's errors. The body
@@ -587,7 +589,7 @@ elif [[ $actions_on != true ]]; then
 fi
 
 # Labels.
-label() { holds "the labels" "$have_labels" -x "$1"; (( $? != 1 )) || missing "$1 label" gh label create "$1" -R "$repo" --color "$2" --description "$3" --force; }
+label() { look_in "the labels" "$have_labels" -x "$1"; (( $? != 1 )) || missing "$1 label" gh label create "$1" -R "$repo" --color "$2" --description "$3" --force; }
 if have_labels=$(gh label list -R "$repo" --limit 200 --json name --jq '.[].name' 2>/dev/null); then
   label needs-review D93F0B "Owner reviews before merge"
   label approved 0E8A16 "Owner signed off on this push"
@@ -619,7 +621,7 @@ for e in agent-model agent-verdict; do
     admitted=$(gh api "repos/$repo/environments/$e/deployment-branch-policies" --jq '.branch_policies[] | if .type == "tag" then "tag \(.name)" else .name end' 2>&1) ||
       { unread "the branches environment $e admits"; continue; }
   fi
-  holds "the branches environment $e admits" "$admitted" -xF "$def"; lacks=$?
+  look_in "the branches environment $e admits" "$admitted" -xF "$def"; lacks=$?
   (( lacks < 2 )) || continue
   if (( lacks )); then
     [[ $limited != 'false true' ]] || todo+=("$def admitted to environment $e")
@@ -629,8 +631,8 @@ for e in agent-model agent-verdict; do
       refused "$def admitted to environment $e"; continue
     fi
   fi
-  others=$(grep -vxF "$def" <<<"$admitted")
-  (( $? < 2 )) || { unread "the branches environment $e admits"; continue; }
+  others=$(grep -vxF "$def" <<<"$admitted")   # finding no other counts only for a list that is empty or holds just $def
+  (( $? < 2 )) && [[ -n $others || -z $admitted || $admitted == "$def" ]] || { unread "the branches environment $e admits"; continue; }
   others=${others//$'\n'/,}
   if [[ -n $others ]]; then
     if [[ $mode == check ]]; then todo+=("$e admits branches other than $def")
@@ -651,7 +653,7 @@ if ! review_wf=$(gh api -H 'Accept: application/vnd.github.raw' "repos/$repo/con
   review_wf=''
 fi
 trusted=0
-holds "the review workflow on $def" "$review_wf" -F 'environment: agent-verdict'
+look_in "the review workflow on $def" "$review_wf" -F 'environment: agent-verdict'
 case $? in 0) trusted=1 ;; 2) review_read=0 ;; esac
 review_trusted() { (( trusted )); }
 
@@ -665,7 +667,7 @@ POLICY_NAME="agent-pr: allow risk-gate pull_request_target"
 digest_read() {   # digest_off is 1 when the digest runs on another event, or when there is none
   look "the digest workflow on $def" api -H 'Accept: application/vnd.github.raw' "repos/$repo/contents/.github/workflows/digest.yml?ref=$def"
   (( $? < 2 )) || return
-  holds "the digest workflow on $def" "$got" -E '^[[:space:]]*pull_request_target:'; digest_off=$?
+  look_in "the digest workflow on $def" "$got" -E '^[[:space:]]*pull_request_target:'; digest_off=$?
   (( digest_off < 2 ))
 }
 if (( review_read )) && [[ $visibility == public ]] && digest_read; then
@@ -733,7 +735,7 @@ set_token() { # <what> [--env <environment>]: the token from the Keychain into a
 repo_token=''   # 1 when the repo-level secret is there, 0 when it isn't, empty when that wasn't read
 if repo_secrets=$(gh secret list -R "$repo" --json name --jq '.[].name' 2>/dev/null); then
   repo_token=$(grep -cx "$SECRET" <<<"$repo_secrets")
-  (( $? < 2 )) || { repo_token=''; unread "the repo's secrets"; }
+  (( $? < 2 )) && [[ -n $repo_token ]] || { repo_token=''; unread "the repo's secrets"; }
 else unread "the repo's secrets"; fi
 if [[ $repo_token == 0 ]] && (( review_read )) && ! review_trusted; then
   todo+=("$SECRET secret")
@@ -744,7 +746,7 @@ fi
 # model never holds the key. Each is piped from the Keychain so it never prints, and only into a sealed
 # environment.
 # env_has <environment> <secret>: returns 1 when the secret isn't there, and 2 when the lookup failed.
-env_has() { look "the secrets in environment $1" secret list --env "$1" -R "$repo" --json name --jq '.[].name' && holds "the secrets in environment $1" "$got" -xF "$2"; }
+env_has() { look "the secrets in environment $1" secret list --env "$1" -R "$repo" --json name --jq '.[].name' && look_in "the secrets in environment $1" "$got" -xF "$2"; }
 for e in agent-model agent-verdict; do
   env_has "$e" "$SECRET"; (( $? == 1 )) || continue
   todo+=("$SECRET secret in $e")
@@ -782,7 +784,7 @@ fi
 # The app's client id is public, so it is a variable. The gate's job hands it to the token action.
 if ! variables=$(gh variable list -R "$repo" --json name,value --jq '.[] | "\(.name)=\(.value)"' 2>/dev/null); then unread "the repo's variables"
 else
-  holds "the repo's variables" "$variables" -xF "$APP_VARIABLE=$APP_CLIENT_ID"
+  look_in "the repo's variables" "$variables" -xF "$APP_VARIABLE=$APP_CLIENT_ID"
   (( $? != 1 )) || missing "$APP_VARIABLE variable" gh variable set "$APP_VARIABLE" -R "$repo" --body "$APP_CLIENT_ID"
 fi
 
@@ -862,7 +864,9 @@ if (( def_gate == 0 && dev_gate == 0 )); then
   }
   ci_dir=$tmpdir/ci; mkdir "$ci_dir"
   ci_files=$(gh api "repos/$repo/contents/.github/workflows?ref=$def" --jq '.[].name' 2>/dev/null) || ci_unread "the workflows" "Run agent-repo-setup again."
-  ci_files=$(grep -E '\.ya?ml$' <<<"$ci_files")
+  # This list, the two loops below and the gate's workflow get their text through a pipe. Skipped for want of a <<< (see
+  # look_in), each would count as an empty one.
+  ci_files=$(printf '%s\n' "$ci_files" | grep -E '\.ya?ml$')
   (( $? < 2 )) || ci_unread "the workflows" "Run agent-repo-setup again."
   while read -r f; do
     [[ -n $f && ! $f =~ ^(review|risk-gate|digest)\.ya?ml$ ]] || continue
@@ -871,7 +875,7 @@ if (( def_gate == 0 && dev_gate == 0 )); then
     to=$(mktemp -d "$ci_dir/XXXXXX")/$f   # in a folder of its own: on a Mac CI.yml and ci.yml are one file
     gh api -H 'Accept: application/vnd.github.raw' "repos/$repo/contents/.github/workflows/$name?ref=$def" >"$to" 2>/dev/null ||
       { rm -f "$to"; ci_unread "$f" "Run agent-repo-setup again."; }
-  done <<<"$ci_files"
+  done < <(printf '%s\n' "$ci_files")
   # Prints lines of a kind, a branch and a text, with tabs between them.
   ci_report=$(ruby -ryaml -rdate -e '
     dir, *branches = ARGV
@@ -932,7 +936,7 @@ if (( def_gate == 0 && dev_gate == 0 )); then
   ci_broken=$(sed -n $'s/^unread\t//p' <<<"$ci_report") || ci_unread "the workflows" "Run agent-repo-setup again."
   while IFS=$'\t' read -r f why; do
     [[ -z $f ]] || ci_unread "$f" "Fix the file, then run agent-repo-setup again. Ruby says: $why"
-  done <<<"$ci_broken"
+  done < <(printf '%s\n' "$ci_broken")
   ci_jobs() { awk -F'\t' -v kind="$1" -v branch="$2" '$1 == kind && $2 == branch { print $3 }' <<<"$ci_report"; }   # <kind> <branch>
   joined() { awk 'NR > 1 { printf "; " } { printf "%s", $0 }'; }   # a name can hold a comma
   if (( ci_read )); then
@@ -951,7 +955,8 @@ if (( def_gate == 0 && dev_gate == 0 )); then
   # when it names the check after the PR's base branch, plain risk-gate when it is older.
   gate_dev='' gate_def='' verdict_dev='' verdict_def=''
   if gate_wf=$(gh api -H 'Accept: application/vnd.github.raw' "repos/$repo/contents/.github/workflows/risk-gate.yml?ref=$def" 2>/dev/null) &&
-    { per_base <<<"$gate_wf"; older=$?; (( older < 2 )); } && { writes_verdict <<<"$gate_wf"; silent=$?; (( silent < 2 )); }; then
+    { printf '%s\n' "$gate_wf" | per_base; older=$?; (( older < 2 )); } &&
+    { printf '%s\n' "$gate_wf" | writes_verdict; silent=$?; (( silent < 2 )); }; then
     if (( ! older )); then gate_dev='risk-gate (dev)' gate_def="risk-gate ($def)"
     else gate_dev=risk-gate gate_def=risk-gate; fi
     if (( ! silent )); then verdict_dev='risk-gate verdict (dev)' verdict_def="risk-gate verdict ($def)"; fi
