@@ -3437,6 +3437,35 @@ allow	feature	git checkout -b sync-$(test -n "$X" && echo main) && git commit -m
 allow	feature	B=$(git show-ref -q refs/remotes/origin/dev && echo dev || echo main); git switch -c feature/y "origin/$B" && git commit -m x
 allow	feature	B=$(git show-ref -q refs/remotes/origin/dev && echo dev || echo main); git checkout "$B" -- README.md && git commit -m x
 allow	feature	T=$(git log -1 --format=%s | cut -d'(' -f1); O="-o $T feature/x"; git push origin $O feature/x
+# A clone into a folder that is there works when the command empties the folder first, whatever removes it: a pattern, a
+# loop or another program. What `&&` joins to a clone runs only when the clone worked.
+deny	alias	rm -rf */ && git clone u a && cd a && git commit -am x
+deny	alias	rm -rf */; git clone u a; cd a; git commit -am x
+deny	alias	rm -rf ./*; git clone u a; cd a; git commit -am x
+deny	alias	rm -rf {a,z}/; git clone u a; cd a; git commit -am x
+deny	alias	rm -rf "$X"; git clone u a; cd a; git commit -am x
+deny	alias	trash a/ && git clone u a && cd a && git commit -am x
+deny	alias	trash a; git clone u a; cd a; git commit -am x
+deny	alias	find a/ -delete; git clone u a; cd a; git commit -am x
+deny	alias	find . -name a -exec rm -rf {} +; git clone u a; git -C a commit -am x
+deny	alias	git worktree remove a/; git clone u a; cd a; git commit -am x
+deny	alias	for d in *; do rm -rf $d; done; git clone u a; cd a; git commit -am x
+deny	alias	ls | xargs rm -rf; gh repo clone o/a; cd a; git commit -am x
+deny	alias	mv {a,z} old/; git clone u a; cd a; git commit -am x
+deny	alias	rsync -r --delete e/ a/; git clone u a; cd a; git commit -am x
+deny	alias	git clone u a && cd a && git commit -am x
+deny	alias	(git clone u a && git -C a commit -am x)
+allow	alias	git clone u a; cd a && git commit -am x
+allow	alias	git clone u a; cd a && git commit -am "remove x"
+allow	alias	git clone u a || true; cd a && git commit -am x
+allow	alias	[ -d a ] || git clone u a && cd a && git commit -am x
+allow	alias	[ -d a ] || git clone u a; cd a && git commit -am "rm x"
+allow	alias	if git clone u a; then echo ok; fi; cd a && git commit -am x
+allow	alias	rm -rf */ && git clone u a && cd a && git switch -c fix/y && git commit -am x
+allow	alias	rm -rf {a,z}/ && git clone -b fix/y u a && cd a && git commit -am x
+allow	alias	rm -rf b && git clone u b; cd a && git commit -am x
+allow	alias	rm -rf a/dist; git -C a commit -am x
+allow	alias	find a -name '*.pyc' -delete; git -C a commit -am x
 # A printed -n in front of a letter that takes the next word.
 deny	feature	git commit $([ -f skip ] && echo -nm) x
 deny	feature	git commit `[ -f skip ] && echo -anm` x
@@ -3444,6 +3473,35 @@ deny	feature	git commit $(test -f skip && printf -- -nF) x
 deny	feature	NV=$([ -f skip ] && echo -nm); git commit $NV x
 allow	feature	git commit $([ -f skip ] && echo -am) x
 allow	feature	git commit $([ -f skip ] && echo -mn) x
+# Whether a clone into a folder that is there works depends on what ran in front of it, and not on the words of the command.
+deny	alias	perl -MFile::Path -e 'remove_tree("a")'; git clone u a; cd a; git commit -m x
+deny	alias	python3 wipe.py; git clone u a; cd a; git commit -m x
+deny	alias	git clean -ffdx; git clone u a; cd a; git commit -m x
+deny	alias	rm -rf a z b c d e f g h i j; git clone u a; cd a; git commit -m x
+deny	alias	make wipe && git clone u a && cd a && git commit -am "x if y"
+deny	alias	make wipe && git clone u a && cd a && git commit -am x || echo failed
+deny	alias	git clone u a && cd a && git commit -am "x || y"
+allow	alias	rm -f build.log; [ -d a ] || git clone u a; cd a && git commit -am x
+allow	alias	rm -f build.log; git clone u a; cd a && git commit -am x
+allow	alias	D=$(mktemp -d); rm -rf "$D"; git clone u a; cd a && git commit -am x
+allow	alias	git clone u a; cd a && git commit -am "x && y if z"
+allow	alias	make wipe && git clone u a && cd a && git switch -c fix/y && git commit -am x
+allow	alias	if [ ! -d a ]; then git clone u a; fi; cd a && git commit -am x
+allow	alias	git clone u a && echo ok; cd a && git commit -am x
+# Other commands that clone a repo.
+deny	feature	git submodule add ../r sub && cd sub && git commit -m x
+deny	feature	git submodule add --name s ../r sub && git -C sub commit -m x
+deny	feature	scalar clone https://github.com/o/r r && cd r/src && git commit -m x
+deny	feature	gh repo fork o/r --clone && cd r && git commit -m x
+deny	feature	gh repo fork o/r --clone=true --fork-name q && cd q && git commit -m x
+deny	feature	gh repo create o/r --private --template o/t --clone && cd r && git commit -m x
+deny	main	git submodule add ../r sub && cd sub && git checkout $B && git commit -m x
+allow	feature	git submodule add ../r sub && git commit -m x
+allow	feature	git submodule add ../r sub && cd sub && git switch -c fix/y && git commit -m x
+allow	feature	scalar clone https://github.com/o/r r && cd r/src && git switch -c fix/y && git commit -m x
+allow	feature	gh repo fork o/r --clone && cd r && git switch -c fix/y && git commit -m x
+allow	feature	gh repo fork o/r --remote && git commit -m x
+allow	feature	gh repo create o/r --private --clone && cd r && git commit -m x
 # A `-` and an `@{-1}` lead back to the branch that a checkout of a commit left. A second checkout counts only where the
 # first one does.
 deny	main	git switch -d other && git switch @{-1} && git commit --allow-empty -m x
@@ -3458,6 +3516,7 @@ deny	main	git stash branch fix/y && git checkout - && git commit --allow-empty -
 deny	main	git checkout other; git checkout - && git commit --allow-empty -m x
 deny	feature	git checkout main && git checkout --detach && git checkout @{-1} && git commit --allow-empty -m x
 deny	feature	git checkout main && git checkout HEAD~1 && git checkout - && git commit --allow-empty -m x
+deny	feature	git checkout main || git checkout - && git commit --allow-empty -m x
 deny	back	git checkout -b main; git checkout -q @{-1} && git commit --allow-empty -m x
 deny	main	git checkout -qbother && git checkout docs/readme; git commit --allow-empty -m x
 deny	main	git checkout -b other && git checkout docs/readme; git commit --allow-empty -m x
@@ -3623,6 +3682,7 @@ deny	back	git checkout -B held; git checkout - && git commit --allow-empty -m x
 deny	main	git switch -c fix/y; git checkout -qt origin/nope; git checkout - && git commit --allow-empty -m x
 deny	main	git switch -c fix/y; git checkout --conflict bogus other; git checkout - && git commit --allow-empty -m x
 deny	main	git switch -c fix/y; git checkout nope; git checkout - && git commit --allow-empty -m x
+deny	main	git checkout -b fix/y || git checkout other && git checkout - && git commit --allow-empty -m x
 deny	merging	git switch -c fix/y; git commit -am x
 deny	back	[ -d ../feature ] && cd ../feature; git checkout - && git commit --allow-empty -m x
 deny	main	git switch "" -C fix/y; git commit -m x
@@ -3758,3 +3818,22 @@ allow	feature	for f in $(git diff --name-only main); do git checkout main -- $f;
 allow	feature	for f in $FILES a.txt; do git checkout main -- ${f}; done; git commit -am x
 deny	feature	for f in "$FILES"; do git checkout main -- $f; done; git commit -am x
 deny	feature	for f in $(cat list); do ls $f; done; git checkout $f main && git commit -am x
+# A folder whose last file the command takes away is empty too, and a clone into it works.
+deny	back	rm -f src/a; git clone https://github.com/o/r src && cd src && git switch main; git commit -m x
+deny	back	mv src/a .; git clone https://github.com/o/r src; cd src; git commit -m x
+deny	back	(cd src && rm a); git clone https://github.com/o/r src; cd src; git commit -m x
+allow	back	rm -f src/x.log; git clone https://github.com/o/r src; cd src && git commit -m x
+allow	back	rm -f src/a; git clone https://github.com/o/r src && cd src && git switch -c fix/y && git commit -m x
+# Flags may stand in front of `add` and `clone`.
+deny	feature	git remote -v add --mirror=push up https://github.com/o/r && git push up
+deny	feature	git remote $V add --mirror=push up https://github.com/o/r && git push up
+deny	feature	git submodule --quiet add https://github.com/o/r sub && cd sub && git commit -m x
+deny	feature	git submodule $Q add https://github.com/o/r sub && cd sub && git commit -m x
+deny	feature	scalar -C .. clone https://github.com/o/r r && cd ../r/src && git commit -m x
+deny	feature	scalar -c a.b=c clone https://github.com/o/r r && cd r/src && git commit -m x
+allow	feature	git remote -v add up https://github.com/o/r && git push up feature/x
+allow	feature	git submodule --quiet add https://github.com/o/r sub && git commit -m x
+allow	feature	scalar -C .. list && git commit -m x
+# `find` runs what stands behind its -exec.
+deny	feature	find . -maxdepth 0 -exec /usr/lib/git-core/git-push origin main ';'
+allow	main	find / -name git-commit

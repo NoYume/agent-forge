@@ -31,7 +31,8 @@
 #   - Every commit and push in a command is judged by the folder and the branch the command has reached by
 #     then (`cd`, `git -C`, `git checkout`, `git switch`, and `git rebase <upstream> <branch>`, `git symbolic-ref`,
 #     `git branch -m`, `git stash branch` and `git bisect reset`, which leave HEAD on a branch too). In a new folder
-#     (`cd "$(mktemp -d)"`) a commit is allowed, and a push that names one of those branches is not.
+#     (`cd "$(mktemp -d)"`) a commit is allowed, and a push that names one of those branches is not. A clone that the
+#     command makes, with git, `scalar`, `gh repo` or `git submodule add`, is on main unless it says otherwise.
 #   - Text in a command (a heredoc, a here-string, the words of an `echo`) is judged like a
 #     command, unless nothing in the command could run it.
 #   - Not seen: an alias of git, of gh or of the shell, or a subcommand from another package (`git cz`); a script that was
@@ -58,7 +59,8 @@
 #   - The guard reads a command up to three times: once working out its loops, patterns, operators and folders, once taking
 #     each of those for a word that only a run would tell, and once taking what may be so: the word of a `${X:+word}` or a
 #     `${A[0]:-word}` as given, a word that may be empty as no word (`git checkout $F main`), a substitution for what an
-#     `echo` in it prints. A command that takes more than one to see through gets by, such as a `break` that skips a
+#     `echo` in it prints, and a clone into a folder that is there as one that works when something in front of it may have
+#     emptied the folder. A command that takes more than one to see through gets by, such as a `break` that skips a
 #     checkout, and then `git $(echo commit)`.
 #   - A pattern (`cd ../a*`, `for d in ../*/`) names the folders that are there before the command runs. The guard looks
 #     at none for a pattern with more than two levels of `*`.
@@ -498,6 +500,8 @@ ends_in_n='[[:space:]]["'"'"']?-[aeiopqsvz]*n[aeiopqsvz]*([cCFmStu][^)`;|&}]*)?[
 #   ( and )                     a subshell or a substitution, one in an unquoted heredoc too: a `cd` in it ends with it
 #   done <1|0>                  the end of a `for` or a `select`, whose words came as a `run`; 1 when it has a `break`
 #   clones                      printed first: the command clones a repo
+#   other                       from here on a program ran that may remove files, printed once
+#   or <chain>                  this chain stands behind a `||`, so its first command may be skipped
 # Commands joined by `&&` share a chain: each runs only if the ones before it worked. A chain inside parentheses
 # has the outer chain's number in front (2.5 is inside 2).
 # Words come without their quotes, with \036 for a newline, with \033 for a `$` in single quotes or after a backslash (a
@@ -540,6 +544,7 @@ read_commands() {
       if (at) {   # no word yet but variables, options and commands that run another one
         if (front && word ~ /^([A-Za-z_][A-Za-z0-9_]*\+?=.*|read|unset)$/) sets = 1
         if (front && word ~ /^(exec|([^=]*\/)?(sudo|doas|g?env|time|nice|stdbuf|timeout|xargs|caffeinate|xcrun))$/) { runner = base(word); sub(/^genv/, "env", runner) }
+        if (!value && base(word) !~ /^(git(-[a-z-]+)?|gh|scalar|cd|pushd|popd|echo|printf|test|\[\[?|true|false|:|set|shopt|exit|return|break|continue|sleep|wait|ls|cat|pwd|rm|mv|cp|mkdir|touch|chmod|grep|rg|sed|awk|head|tail|sort|uniq|wc|cut|tr|tee|diff|jq|date|which|type|basename|dirname|mktemp|curl|wget)$/) other = word
         at = value || last ~ /^(function|for)$/ || word ~ /^([A-Za-z_][A-Za-z0-9_]*\+?=.*|-.*|[0-9.]+[smhd]?|([^=]*\/)?(sudo|doas|g?env|time|nohup|setsid|caffeinate|nice|stdbuf|timeout|xargs|xcrun)|exec|command|builtin|export|local|declare|readonly|typeset|function|for|if|while|until|then|do|else|elif|!|\{)$/
       }
       if (leads) {   # still among the words a command can start with
@@ -551,6 +556,7 @@ read_commands() {
         else if (word == "}") { if (loops[nested] == "{") end_loop(); if (loops[nested] ~ /^[fs]/ && !has_do[nested]) end_loop() }   # for x in a; { ...; }
         leads = last ~ /^(function|for)$/ || word ~ /^(function|for|if|while|until|then|do|else|elif|time|!|\{)$/ || (last word) == "time-p"
       }
+      if (at) other = ""   # it was no command, but a word in front of one
       last = word; k = (loose && word ~ /[$`]|\{.*,/ ? "\034" : "") word; line = line "\037" k; count++
       if (d && fills[d]) items[d] = items[d] k "\035"
       if (word ~ /^(.*\/)?g?env$/) has_env = 1
@@ -566,8 +572,11 @@ read_commands() {
   # after is "&", "|" or empty: the `&&` or the pipe that follows.
   function end_command(after,   moves, piped, bare) {
     end_word(); redirect = ""
+    if (other != "" && !others++) { out[++m] = "other"; free++ }
+    other = ""
     if (script) runs_text = 1   # a shell with no file reads its input
     if (line ~ /\037(([^\037]*\/)?gh\037repo|([^\037]*\/)?git(\037-[cC]\037[^\037]*|\037-[^\037]*)*)\037clone\037/) clones = keep = 1
+    if (line ~ /\037([^\037]*\/)?(scalar\037(.*\037)?clone|gh\037repo\037(fork|create\037(.*\037)?(--template|-p|--add-readme)))[\037=]/) keep = 1
     if (match(line, /\037\034?([^\037]*\/)?gh\037/) && substr(line, RSTART + RLENGTH - 1) ~ /\037merge(\037|$)/) keep = 1
     if (reacts && match(line, /\037\034?([^\037]*\/)?gh\037/) && substr(line, RSTART + RLENGTH - 1) ~ /\037(api|run)(\037|$)/) keep = 1
     if (sets && !keep) { if (length(line) > 2000 || ++setters > 300) sets = 0; else free++ }
@@ -798,7 +807,7 @@ read_commands() {
         end_command()
         if (c == "&") for (k = first; k <= m; k++) if (k in sure) sure[k] = 0   # it ran in the background
         end_chain()
-        if (c == "|") { fresh = 0; joins = 1 } else first = m + 1   # `&` takes what `||` joins with it
+        if (c == "|") { fresh = 0; joins = 1; out[++m] = "or\037" outer chain; free++ } else first = m + 1   # `&` takes what `||` joins with it
         if (C[i + 1] == c) i++
         continue
       }
@@ -1340,8 +1349,10 @@ folder() {
 
 # What the command does to folders: made is the new repos and worktrees, dirs the folders that are there after a
 # `mkdir` or a `git init`, and removed those it removes. clones is 1 when it clones a repo, cloned holds the folders
-# of its clones, cloned_on the branch that each is on, and unsure is 1 when only a run would tell one of those folders.
-made=('?new') dirs=() removed=() clones=0 cloned=() cloned_on=() unsure=0
+# of its clones, cloned_on the branch that each is on, cloned_in the chain that each counts in, or nothing, and unsure is
+# 1 when only a run would tell one of those folders. others is 1 once another program has run that may remove files, and
+# skips is the last chain behind a `||`.
+made=('?new') dirs=() removed=() clones=0 cloned=() cloned_on=() cloned_in=() unsure=0 others=0 skips='-'
 is_made() {
   local path
   for path in "${made[@]}"; do [[ $1/ == "$path"/* ]] && return; done
@@ -1356,7 +1367,7 @@ is_dir() { # a folder that is there, or that the command makes with nothing in i
 # As is_dir, but a `mkdir` may have made a folder in a clone whose name can't be told.
 is_there() { if (( unsure )); then [[ -d $1 ]]; else is_dir "$1"; fi; }
 new_clone() { # new_clone <folder> <the words after clone>
-  local to=$1 on=main given=() k gone
+  local to=$1 on=main in='' given=() k gone=0 held each
   shift
   while (( $# )); do
     case $1 in
@@ -1372,7 +1383,7 @@ new_clone() { # new_clone <folder> <the words after clone>
       --co=* | --con=* | --conf=* | --confi=* | --config=*) judge_settings "${1#*=}" ;;
       --br=* | --bra=* | --bran=* | --branc=* | --branch=*) known "${1#*=}"; on=$filled ;;
       -b?*) known "${1#-b}"; on=$filled ;;
-      -o | --origin | --depth | --reference | --reference-if-able | --filter | -j | --jobs | --separate-git-dir | --template | -u | --upload-pack | --upstream-remote-name | --shallow-since | --shallow-exclude | --server-option | --bundle-uri | --ref-format | --revision) shift ;;
+      -o | --origin | --depth | --reference | --reference-if-able | --filter | -j | --jobs | --separate-git-dir | --template | -u | --upload-pack | --upstream-remote-name | --name | --org | --fork-name | --remote-name | --shallow-since | --shallow-exclude | --server-option | --bundle-uri | --ref-format | --revision) shift ;;
       -*) ;;
       *) given+=("$1") ;;
     esac
@@ -1385,15 +1396,33 @@ new_clone() { # new_clone <folder> <the words after clone>
   fi
   folder "$to" "${given[1]}"
   reached=${reached%/}
-  # Into a folder that holds something, a clone fails, unless the command removes that first.
-  if [[ -d $reached && -n $(ls -A "$reached" 2>/dev/null) ]]; then
-    gone=0
-    for k in "${removed[@]}"; do [[ $reached/ == "$k"/* ]] && gone=1; done
-    (( gone )) || return
+  # Into a folder that holds something, a clone fails, unless the command removes that first, or each file in it. Another
+  # program may do that, and so may an `rm` whose folder only a run would tell, so the third reading takes the clone to work
+  # behind either.
+  held=$(ls -A "$reached" 2>/dev/null)
+  if [[ -d $reached && -n $held ]]; then
+    held=$'\n'$held$'\n'
+    for k in "${removed[@]}"; do
+      [[ $reached/ != "$k"/* && ( $doubting == 0 || $k != \?* || $k == '?new'* ) ]] || gone=1
+      each=$'\n'${k##*/}$'\n'
+      [[ ${k%/*} != "$reached" ]] || held=${held/"$each"/$'\n'}
+    done
+    [[ $held != $'\n' ]] || gone=1
+    if (( ! gone && ! (doubting && others) )); then
+      # What `&&` joins to a clone runs only if it worked, unless a `||` may have skipped the clone.
+      [[ $joined == 1 && $chain != "$skips" ]] || return
+      in=$chain
+    fi
   fi
   for k in "${!cloned[@]}"; do [[ ${cloned[k]} != "$reached" || ${cloned_on[k]} == "$on" ]] || on=main; done
   [[ $reached == \?* && $reached != '?new'* ]] && unsure=1
   cloned+=("$reached") cloned_on+=("$on") cloned_in+=("$in")
+}
+# For the other commands that clone a repo: other_clone <folder> <the words after its name>. On a protected branch the
+# folder still counts as part of the repo around it, where the guard refuses more than in a clone.
+other_clone() {
+  look "$1"
+  off_limits || { clones=1; new_clone "$@"; }
 }
 # Whether the folder $1 is in a clone that the command makes. Sets clone_root, and clone_on to the branch it is on. A
 # folder that is neither there nor made by the command is taken for a clone too, because the name of one can be
@@ -1403,6 +1432,7 @@ in_a_clone() {
   (( clones )) && ! is_made "$1" || return 1
   clone_root='' clone_on=main
   for k in "${!cloned[@]}"; do
+    [[ -z ${cloned_in[k]} || $chain. == "${cloned_in[k]}".* ]] || continue
     if [[ $1/ == "${cloned[k]}"/* && ${#cloned[k]} -ge ${#clone_root} ]]; then clone_root=${cloned[k]} clone_on=${cloned_on[k]}; fi
   done
   [[ -z $clone_root ]] || return 0
@@ -1444,8 +1474,10 @@ touch_folders() {
   done
   count=${#given[@]}
   [[ $kind == mv ]] && count=$(( count - to_last ))   # the last one is where they go
+  [[ $kind == mkdir ]] || (( count > 0 && count <= 10 )) || removed+=(\?)   # `xargs rm`, or more than are looked at
   (( count > 0 )) || return
   for path in "${given[@]:0:count > 10 ? 10 : count}"; do
+    [[ $kind == mkdir || $path != *[*?[{]* ]] || removed+=(\?)   # a pattern may name more than the one folder that `folder` finds
     folder "$here" "$path"
     if [[ $kind != mkdir ]]; then removed+=("$reached")
     elif ! in_a_clone "$here" || [[ $reached != "$clone_root"/* ]]; then dirs+=("$reached"); fi   # one in a clone is part of it
@@ -2176,8 +2208,12 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
       fi ;;
     init) new_repo init "$aim" "${@:2}" ;;
     clone) clones=1; new_clone "$aim" "${@:2}" ;;
-    worktree) [[ ${2:-} == add ]] && new_repo add "$aim" "${@:3}" ;;
+    worktree) if [[ ${2:-} == add ]]; then new_repo add "$aim" "${@:3}"; else others=1; fi ;;
+    clean | rm | mv) others=1 ;;   # they remove files too
     submodule | submodule--helper)   # submodule foreach <command>, whose `cd` starts in the submodule
+      given=("${@:2}")
+      while [[ ${given[0]:-} == [-\$\`]* ]]; do given=("${given[@]:1}"); done
+      [[ ${given[0]:-} != add ]] || other_clone "$aim" "${given[@]:1}"
       judge_apart "${*:2}"
       while [[ ${2:-} == -* || ${2:-} == foreach ]]; do set -- "$1" "${@:3}"; done
       judge_apart "${*:2}" ;;
@@ -2250,6 +2286,8 @@ judge() {
       run | text) chain=${within:+$within.}${words[1]} ;;
       done) chain=${within:+$within.}- ;;
       clones) clones=1; continue ;;
+      other) others=1; continue ;;
+      or) skips=${within:+$within.}${words[1]}; continue ;;
       *) continue ;;
     esac
     if [[ -n $cd_in && $chain. != "$cd_in".* ]]; then
@@ -2353,9 +2391,18 @@ judge() {
           sets=0 ;;
         gh | */gh)
           (( ! reacts )) || judge_api "${raw[@]:k+1}"
-          [[ "${words[*]:k+1:2}" == 'repo clone' ]] && new_clone "$here" "${words[@]:k+3}"
+          if [[ "${words[*]:k+1:2}" == 'repo clone' ]]; then new_clone "$here" "${words[@]:k+3}"
+          elif [[ "${words[*]:k+1:2} " =~ ^repo\ (fork|create)\ $ && " ${words[*]:k+3} " =~ \ (--clone(=true)?|-c)\  ]]; then other_clone "$here" "${words[@]:k+3}"; fi
           (( cautious )) || judge_gh "${raw[@]:k+1}"   # the second reading fills in too little to see an --auto
           sets=0 ;;
+        scalar | */scalar)   # its -C and -c take the next word, and its repo is in src
+          reached=$here
+          while [[ ${words[k+1]:-} == [-\$\`]* ]]; do
+            [[ ${words[k+1]} != -C ]] || folder "$here" "${words[k+2]:-}"
+            [[ ${words[k+1]} != -[cC] ]] || (( k++ ))
+            (( ++k ))
+          done
+          [[ ${words[k+1]:-} != clone ]] || other_clone "$reached" "${words[@]:k+2}"; break ;;
         curl | */curl) judge_curl "${words[@]:k+1}"; break ;;
         eval) [[ ${words[k+1]:-} == -- ]] && (( k++ )); fill_outer "${words[*]:k+1}"; inside=0 judge_text "$filled"; break ;;   # its `cd` stays
         trap) (( sets )) && { [[ ${words[k+1]:-} == -- ]] && (( k++ )); fill_outer "${words[k+1]:-}"; judge_inside "$filled"; break; } ;;
