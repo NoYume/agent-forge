@@ -8,6 +8,31 @@
 # don't depend on how much history this checkout has. SETUP picks the script under test.
 source "$(dirname "${BASH_SOURCE[0]}")/setup-cases/lib.sh"
 
+# --- Helpers that more than one group of cases uses.
+not_named() { printf "ruleset '%s' requires another risk-gate check name than %s reports" "$1" "$2"; }
+rename_heading='## Rollout: pause, merge, set up, resume'
+rename_text() { printf '%s' 'This PR renames the risk-gate check after the PR'"'"'s base branch: `risk-gate (dev)`, `risk-gate ('"$1"')`. The rulesets require the old name until agent-repo-setup runs again. In between, an open PR that already passed keeps its green check whatever happens to it. Do these in order:'; }
+rename_steps() { printf '%s\n' '1. Run `~/.claude/bin/agent-automerge pause`.' "2. Merge dev into $1." '3. Run agent-repo-setup in this repo.' '4. Run `~/.claude/bin/agent-automerge resume`.'; }
+rename_after='After step 3, an open PR has no check under the new name until its gate runs on a new event: push to it or edit its description. A re-run may not report the new name: GitHub re-runs a workflow at the commit of the original run.'
+rename_has() { # rename_has <body> <default branch>: the section's text, steps and closing line, in order
+  section "$1" 'Rollout: pause, merge, set up, resume' >"$c/rollout"
+  body_has "$(rename_text "$2")" "$c/rollout" && body_has "$rename_after" "$c/rollout" &&
+    [[ $(grep -E '^[0-9]\. ' "$c/rollout") == "$(rename_steps "$2")" ]]
+}
+sbranch=agent/chore/agent-pr-setup
+smode() { git -C "$bare" ls-tree -r "$sbranch" | awk -v p="$1" '$4 == p {print $1}'; }
+sources() { ruleset_body "$1" | tail -n 1 | cut -f2- | jq -r '.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | "\(.context)=\(.integration_id)"' | paste -sd, -; }
+# quiet: the run printed neither secret, nor the key in the form the Keychain holds it.
+quiet() { ! grep -qF -e FAKE-TOKEN -e FAKE-PEM -e "$(printf '%s' "$pem" | base64)" "$c/out" "$c/err"; }
+source_gap() { printf "ruleset '%s' requires other checks or check sources than agent-repo-setup sets" "$1"; }
+edit_ruleset() { jq -c "$2" "$c/rulesets/$1.json" >"$c/edited" && mv "$c/edited" "$c/rulesets/$1.json"; }   # edit_ruleset <id> <jq filter>
+settings() { grep -E "' (would change|changes|would get|gets) " "$c/out"; }   # the lines on settings and on missing rules
+gate_gap='Actions policy allowing pull_request_target for the risk gate'
+
+# The cases stand in groups, because each group runs beside the others. Their lines aren't indented, because the texts in
+# them can't be.
+# test_files: the gate files, --update, the setup PR and the app's identity.
+test_files() {
 # --- Up to date: the session hook is silent, --update says so and calls nothing.
 new_repo current
 su --session; want_rc "up to date: session" 0
@@ -573,7 +598,6 @@ done
 # risk-gate (<base>) when the check is named after the PR's base branch, plain risk-gate when it is older.
 sent_to() { ruleset_body "$1" | tail -n 1 | cut -f1; }   # the call that sent the ruleset's last body
 old_gate_wf() { mkdir -p "$c/workflows"; printf 'name: Risk gate\njobs:\n  risk-gate:\n    runs-on: ubuntu-latest\n' >"$c/workflows/risk-gate.yml"; }
-not_named() { printf "ruleset '%s' requires another risk-gate check name than %s reports" "$1" "$2"; }
 # 1. Per-base workflow on main, no rulesets yet.
 new_repo current; touch "$c/no_rulesets"; ci_wf
 su; want_rc "per-base, new rulesets: run" 0
@@ -689,15 +713,6 @@ for shape in gate_job_wf:per-base one_job_wf:per-base two_job_wf:per-base old_ga
 done
 
 # --- --update into the per-base name: the body gives the rollout order, named for the default branch.
-rename_heading='## Rollout: pause, merge, set up, resume'
-rename_text() { printf '%s' 'This PR renames the risk-gate check after the PR'"'"'s base branch: `risk-gate (dev)`, `risk-gate ('"$1"')`. The rulesets require the old name until agent-repo-setup runs again. In between, an open PR that already passed keeps its green check whatever happens to it. Do these in order:'; }
-rename_steps() { printf '%s\n' '1. Run `~/.claude/bin/agent-automerge pause`.' "2. Merge dev into $1." '3. Run agent-repo-setup in this repo.' '4. Run `~/.claude/bin/agent-automerge resume`.'; }
-rename_after='After step 3, an open PR has no check under the new name until its gate runs on a new event: push to it or edit its description. A re-run may not report the new name: GitHub re-runs a workflow at the commit of the original run.'
-rename_has() { # rename_has <body> <default branch>: the section's text, steps and closing line, in order
-  section "$1" 'Rollout: pause, merge, set up, resume' >"$c/rollout"
-  body_has "$(rename_text "$2")" "$c/rollout" && body_has "$rename_after" "$c/rollout" &&
-    [[ $(grep -E '^[0-9]\. ' "$c/rollout") == "$(rename_steps "$2")" ]]
-}
 per_base_line='    name: risk-gate (${{ github.event.pull_request.base.ref }})'
 rm -rf "$tmp/perbase"; cp -R "$tpl" "$tmp/perbase"; printf '%s\n' "$per_base_line" >>"$tmp/perbase/.github/workflows/risk-gate.yml"
 new_repo current
@@ -754,8 +769,6 @@ done
 new_repo none
 printf 'needs-review\napproved\n' >"$c/labels.txt"
 su; want_rc "setup PR: run" 1
-sbranch=agent/chore/agent-pr-setup
-smode() { git -C "$bare" ls-tree -r "$sbranch" | awk -v p="$1" '$4 == p {print $1}'; }
 check "setup PR: a PR was created" logged "pr create"
 check "setup PR: the body goes in as a file" logged "--body-file"
 check "setup PR: the branch has digest.yml" test "$(smode .github/workflows/digest.yml)" = 100644
@@ -812,9 +825,6 @@ su --check; check_not "the setup branch unread: check doesn't need it" grep -qF 
 # --- The app's identity. Setup makes two environments that admit the default branch only, puts the
 # token in both and the app's key in agent-verdict, stores the client id as a variable, and ties each
 # required check to the app that reports it.
-sources() { ruleset_body "$1" | tail -n 1 | cut -f2- | jq -r '.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | "\(.context)=\(.integration_id)"' | paste -sd, -; }
-# quiet: the run printed neither secret, nor the key in the form the Keychain holds it.
-quiet() { ! grep -qF -e FAKE-TOKEN -e FAKE-PEM -e "$(printf '%s' "$pem" | base64)" "$c/out" "$c/err"; }
 keychain_unread() { ! grep -q -- ' -w' "$c/security.log" 2>/dev/null; }   # no call asked for an item's value
 
 new_repo current; no_app_setup; touch "$c/no_rulesets"; ci_wf; two_job_wf
@@ -926,7 +936,6 @@ check "verdict, trunk: named after the default branch" test "$(sources 'agent-pr
 
 # --check compares each required check with its source. A verdict check tied to nothing, or to GitHub
 # Actions, could be reported by any workflow.
-source_gap() { printf "ruleset '%s' requires other checks or check sources than agent-repo-setup sets" "$1"; }
 new_repo current; verdict_wf
 put_ruleset 1 'agent-pr: dev' "$dev_ok"; put_ruleset 2 'agent-pr: default branch' "$def_ok"
 su --check; want_rc "check sources that match: check" 0
@@ -944,11 +953,13 @@ su --dry-run; want_rc "verdict not required: dry run" 0
 check "verdict not required: dry run names the ruleset" grep -Fxq "  $(source_gap 'agent-pr: dev')" "$c/out"
 su; want_rc "verdict not required: run" 0
 su --check; want_rc "verdict not required: check after the run" 0
+}
 
+# test_rulesets: a ruleset that someone changed on GitHub.
+test_rulesets() {
 # --- A ruleset that someone changed on GitHub can require the right checks and still guard nothing. --check compares all that
 # setup sets, and a run puts it back.
 changed() { printf "ruleset '%s' differs from what agent-repo-setup sets" "$1"; }
-edit_ruleset() { jq -c "$2" "$c/rulesets/$1.json" >"$c/edited" && mv "$c/edited" "$c/rulesets/$1.json"; }   # edit_ruleset <id> <jq filter>
 while IFS='|' read -r id what edit; do
   rs='agent-pr: dev' other='agent-pr: default branch'; [[ $id == 1 ]] || { rs=$other; other='agent-pr: dev'; }
   new_repo current; put_ruleset 1 'agent-pr: dev' "$dev_ok"; put_ruleset 2 'agent-pr: default branch' "$def_ok"
@@ -1058,7 +1069,6 @@ STUB_FAIL='contents/.github/workflows?ref=main' su; check "a CI listing that fai
 check_not "a CI listing that fails: none is named as gone" grep -qF 'stops requiring' "$c/out"
 # The write puts back every other setting that differs, a stricter one of the owner's too, so the run names each with its old
 # and its new value. A setting inside a rule or a condition that setup doesn't send goes back to GitHub's default.
-settings() { grep -E "' (would change|changes|would get|gets) " "$c/out"; }   # the lines on settings and on missing rules
 long=$(printf 'refs/heads/%01200d' 0); long_list='["refs/heads/dev","'$long'"]'
 bypass=$(jq -cn '[range(1; 9) | {actor_id: ., actor_type: "RepositoryRole", bypass_mode: "always"}]')
 while IFS='|' read -r what line edit; do
@@ -1104,7 +1114,10 @@ new_repo current; put_ruleset 1 'agent-pr: dev' "$dev_ok,e2e"$'\e[2J@77'; put_ru
 edit_ruleset 1 '.rules += [{type: "a\u001b[2J"}] | .conditions.ref_name["b\u001b[2J"] = true'
 su; check "strange names: run names the rule, the setting and the check" test "$(grep -cE '(loses .*: a|changes .*\.b|requiring: e2e)\?\[2J' "$c/out")" -eq 3
 check_not "strange names: no control character is printed" grep -q $'\e' "$c/out"
+}
 
+# test_refusals: what GitHub refuses, the Actions policy, the secrets and the review as a trusted run.
+test_refusals() {
 # A ruleset GitHub refuses is reported with GitHub's reason. gh's own line holds only the message,
 # and the reason is in the errors of the body. A repo without the app refuses the app as a check
 # source, and then the user's step is to install it. Setup never sends a ruleset without the verdict.
@@ -1155,7 +1168,6 @@ check_not "a refusal with no reasons: the other ruleset is fine" grep -qF "rules
 # the default branch's digest.yml runs on that event. A policy lists the only events its workflows
 # may run on, so a digest that still runs on pull_request stays out of it. A policy of this name
 # that covers other files is replaced, not doubled.
-gate_gap='Actions policy allowing pull_request_target for the risk gate'
 new_repo current; echo public >"$c/visibility.txt"; digest_on pull_request
 su --check; want_rc "public, no policy: check" 1
 check "public, no policy: check lists it" grep -qF "$gate_gap" "$c/out"
@@ -1466,7 +1478,7 @@ TPL=$tmp/verdict su --update; want_rc "verdict on dev already: update" 0
 check "verdict on dev already: a PR was opened" test -s "$c/body.create"
 check_not "verdict on dev already: no rollout section" body_has "$rename_heading" "$c/body.create"
 # A repo that takes the rename and the verdict in one update gets one section with both.
-rm -rf "$tmp/both"; cp -R "$tmp/perbase2" "$tmp/both"; printf '%s\n' '    environment: agent-verdict' >>"$tmp/both/.github/workflows/risk-gate.yml"
+rm -rf "$tmp/both"; cp -R "$tpl" "$tmp/both"; printf '%s\n' "${two_job_lines[@]}" '    environment: agent-verdict' >>"$tmp/both/.github/workflows/risk-gate.yml"
 new_repo current
 TPL=$tmp/both su --update; want_rc "rename and verdict: update" 0
 check "rename and verdict: the rename's text, steps and closing line" rename_has "$c/body.create" main
@@ -1719,7 +1731,10 @@ check "no check from the app at all is the app's gap, said once" bash -c 'grep -
 new_repo current; verdict_wf; old_review_wf; newest_pr; checks_named 'risk-gate verdict (dev)=6294574'
 su --check; want_rc "old review, no review verdict: check" 0
 check_not "before main reviews, no review verdict is expected" grep -qF "$no_review_verdict" "$c/out"
+}
 
+# test_repos: the review's move to main, REVIEW.md, a missing tool, the repo's own CI jobs and a call that fails.
+test_repos() {
 # --- --update: a changed review.yml no longer pauses reviews, because the trusted review runs from the
 # default branch. The update that moves the review there says in what order to merge.
 review_rollout='## Rollout: merge this last, then release'
@@ -2342,6 +2357,18 @@ check "a broken config: check says so" grep -qF "Can't read this repo." "$c/out"
 what="a failed git, the address of origin"; new_repo none
 su_failing 1 git 'remote get-url origin' --create private; want_rc "$what: create" 2
 check_not "$what: create makes no repo" logged 'repo create'
+}
+
+groups="test_files test_rulesets test_refusals test_repos"
+for group in $groups; do
+  ( trap - EXIT; n=0 fail=0; $group; echo "$n $fail" >"$tmp/$group.counts" ) >"$tmp/$group.out" 2>&1 &
+done
+wait
+for group in $groups; do
+  cat "$tmp/$group.out"
+  # A group that stopped before its end wrote no counts.
+  if read -r gn gfail 2>/dev/null <"$tmp/$group.counts"; then n=$((n + gn)); fail=$((fail + gfail)); else bad "$group stopped before its end"; fi
+done
 
 echo "$((n - fail)) of $n setup checks pass"
 finished=1
