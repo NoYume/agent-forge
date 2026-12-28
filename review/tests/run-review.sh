@@ -1776,7 +1776,8 @@ aok "a finding in the summary counts as shown" test "$(unshown "$c")" = '[]'
 c=$(acase "$one_finding"); fails_once "$c" 'POST repos/o/r/issues/7/comments'; arun "$c" STUB_422=all PATH="$c/bin:$here/review-cases/bin:$PATH"
 aok "but not before the summary is out" test "$(unshown "$c")" = '["A bug."]'
 # A run that calls no model posts the finding of a stopped run. When it stops too, the finding still counts as not shown.
-stopped_at reply; jq '.status = "failed" | .list = null' "$c/result.json" > "$c/r2.json" && mv "$c/r2.json" "$c/result.json"
+stopped_at label; jq '.status = "failed" | .list = null' "$c/result.json" > "$c/r2.json" && mv "$c/r2.json" "$c/result.json"
+jq '.files["src/a.ts"] = "a2 modified -"' "$c/facts.json" > "$c/f2.json" && mv "$c/f2.json" "$c/facts.json"
 rmdir "$c/failed"; fails_once "$c" 'pulls/7/comments --input'; again "$c" PATH="$c/bin:$here/review-cases/bin:$PATH"
 aok "a second stop, under another cause, keeps the mark" test "$rc$(unshown "$c")" = '2["Another bug."]'
 
@@ -1815,6 +1816,104 @@ for gate in kept dropped; do
   again "$c"
   aok "the finding gets its first thread with no round (sign-off $gate)" jq -e '.output.text | fromjson | .findings[1] | [.state, .rounds, .comment != null] == ["open", 0, true]' <(check_of "$c")
 done
+
+# What a run owes the PR when it stops, for each kind of finding, and what the next run makes of it. A row is
+#   <kind> <stop> <next>|<the next run>|<the PR>
+# <stop> is where the first run stops: at the start, before it writes anything, or at its first call with that text. <next> is
+# the same commit, a push that changes the finding's file or only another one, or a push with the sign-off kept or dropped.
+# <the next run> is its status, each finding's id, state, rounds, line and whether it has a thread, and what the sign-off covers.
+# <the PR> is what the two runs put on it: the replies about f1, the new threads, and how often f1's thread was reopened,
+# how often resolved, and how often the label was added.
+kind() { # kind <name>: the case as JSON
+  local rest answer='"reply": "It is meant.", "list": [{"ref": "f1"' bug='{"text": "Another bug.", "line": 9}'
+  local thread='"threads": {"4711": {"resolved": true}}' covers='"record": {"signoff": {"head": "h1", "covers": ["f1"], "no_review": false}}'
+  case $1 in
+    answered) rest="$answer, \"reply\": \"The test shows it.\"}]" ;;
+    fixed) rest="$answer, \"state\": \"fixed\"}]" ;;
+    withdrawn) rest="$answer, \"state\": \"intentional\"}]" ;;
+    new) rest="\"list\": [$bug]" ;;
+    late) rest='"list": [{"text": "An old bug.", "line": 5, "changed": false}]' ;;
+    listed) rest='"f1": {"state": "listed", "late": true, "comment": null, "seen": 0}, "list": [{"ref": "f1", "category": "security", "text": "It leaks.", "line": 9}]' ;;
+    reopened) rest="\"f1\": {\"state\": \"overridden\"}, \"facts\": {$covers, $thread}" ;;
+    covered) rest="\"f1\": {\"state\": \"overridden\"}, \"facts\": {\"signoff\": true, $covers, $thread}, \"list\": [$bug]" ;;
+    signed) rest='"facts": {"signoff": true, "signed_here": true}, "result": {"status": "none", "list": null}' ;;
+    during) rest="\"facts\": {\"signoff\": true, \"signed_here\": true}, \"list\": [$bug]" ;;
+  esac
+  printf '{"name": "x", "kind": "outcome", "record": true, %s}' "$rest"
+}
+replies() { cat "$1/said" 2>/dev/null || true; }
+# done_by <case>: takes what the last run did on the PR into the case: the calls, the replies and whether f1's thread is resolved
+done_by() {
+  cat "$1/log" >> "$1/all"
+  [[ ! -e $1/reply.4711.json ]] || { jq -c .body "$1/reply.4711.json" >> "$1/said"; rm "$1/reply.4711.json"; }
+  case $(grep '^GRAPHQL.*T1' "$1/log" | tail -n 1) in
+    *unresolve*) edit "$1/facts.json" '.threads["4711"].resolved = false' ;;
+    *resolve*) edit "$1/facts.json" '.threads["4711"].resolved = true' ;;
+  esac
+}
+edit() { jq "$2" "$1" > "$1.new" && mv "$1.new" "$1"; }   # edit <file> <jq>
+while IFS='|' read -r row wanted pr; do
+  read -r kind stop next <<<"$row"
+  c=$(acase "$(kind "$kind")")
+  if [[ $stop == start ]]; then cannot "$c" jq '.labels.add | length > 0'; else fails_once "$c" "$stop"; fi
+  arun "$c" PATH="$c/bin:$here/review-cases/bin:$PATH"
+  arc "a stop is an error ($row)" "$c" 2
+  aok "and its record says so ($row)" jq -e '.conclusion == "failure" and (.output.text | fromjson | [.verdict, .cause]) == ["fail", "stopped"]' <(check_of "$c")
+  done_by "$c"
+  case $next in
+    rerun) again "$c" ;;
+    push) next_push "$c" . ;;
+    elsewhere) next_push "$c" '.files = {"src/a.ts": "a1 modified -", "src/b.ts": "b1 added -"}' ;;
+    kept) next_push "$c" '.signoff = true' ;;
+    dropped) next_push "$c" '.signoff = false' ;;
+  esac
+  done_by "$c"
+  aok "the next run judges it as if nothing had stopped ($row)" test "$(jq -c --argjson rc "$rc" '.output.text | fromjson
+    | [$rc, [.findings[] | [.id, .state, .rounds, .line, .comment != null]], .signoff.covers]' <(check_of "$c"))" = "$(jq -c . <<<"$wanted")"
+  aok "and leaves no mark on the record ($row)" jq -e '.output.text | fromjson | [.. | objects | keys[] | select(startswith("_") or . == "unshown")] == []' <(check_of "$c")
+  aok "and the PR has it all, once ($row)" test "$(jq -cn --slurpfile said <(replies "$c") --slurpfile posted <(cat "$c"/review-post.*.json 2>/dev/null) --rawfile all "$c/all" '
+    def times($re): [$all | match("(^|\n)" + $re; "g")] | length;
+    [$said, [$posted[] | [.body, .line]], times("GRAPHQL unresolveReviewThread T1"), times("GRAPHQL resolveReviewThread T1"), times("POST repos/o/r/issues/7/labels")]')" = "$(jq -c . <<<"$pr")"
+done <<'ROWS'
+answered start rerun|[1, [["f1","open",1,3,true]], null]|[["Still open. The test shows it."], [], 0, 0, 0]
+answered start push|[1, [["f1","open",1,3,true]], null]|[["Still open. The test shows it."], [], 0, 0, 0]
+answered /replies rerun|[1, [["f1","open",1,3,true]], null]|[["Still open. The test shows it."], [], 0, 0, 0]
+answered /replies push|[1, [["f1","open",1,3,true]], null]|[["Still open. The test shows it."], [], 0, 0, 0]
+fixed start rerun|[0, [["f1","fixed",0,3,true]], null]|[["Fixed."], [], 0, 1, 0]
+fixed start push|[0, [["f1","fixed",0,3,true]], null]|[["Fixed."], [], 0, 1, 0]
+withdrawn start push|[0, [["f1","intentional",0,3,true]], null]|[["Withdrawn: the behaviour is intended. The owner checks this before the PR merges."], [], 0, 1, 1]
+withdrawn issues/7/labels rerun|[0, [["f1","intentional",0,3,true]], null]|[["Withdrawn: the behaviour is intended. The owner checks this before the PR merges."], [], 0, 1, 1]
+withdrawn /replies push|[0, [["f1","intentional",0,3,true]], null]|[["Withdrawn: the behaviour is intended. The owner checks this before the PR merges."], [], 0, 1, 1]
+new start rerun|[1, [["f1","open",0,3,true],["f2","open",0,9,true]], null]|[[], [["Another bug.",9]], 0, 0, 0]
+new start elsewhere|[1, [["f1","open",0,3,true],["f2","open",0,9,true]], null]|[[], [["Another bug.",9]], 0, 0, 0]
+late start rerun|[1, [["f1","open",0,3,true],["f2","listed",0,5,false]], null]|[[], [], 0, 0, 0]
+late start push|[1, [["f1","open",0,3,true],["f2","listed",0,5,false]], null]|[[], [], 0, 0, 0]
+listed start rerun|[1, [["f1","open",0,9,true]], null]|[[], [["It leaks.",9]], 0, 0, 0]
+reopened start rerun|[1, [["f1","open",0,3,true]], null]|[[], [], 1, 0, 0]
+reopened start push|[1, [["f1","open",0,3,true]], null]|[[], [], 1, 0, 0]
+reopened unresolveReviewThread push|[1, [["f1","open",0,3,true]], null]|[[], [], 1, 0, 0]
+covered start rerun|[1, [["f1","overridden",0,3,true],["f2","open",0,9,true]], ["f1"]]|[[], [["Another bug.",9]], 0, 0, 0]
+signed start rerun|[0, [["f1","overridden",0,3,true]], ["f1"]]|[["Signed off by the owner."], [], 0, 1, 0]
+signed start kept|[0, [["f1","overridden",0,3,true]], ["f1"]]|[["Signed off by the owner."], [], 0, 1, 0]
+signed start dropped|[1, [["f1","open",0,3,true]], null]|[[], [], 0, 0, 0]
+signed /replies rerun|[0, [["f1","overridden",0,3,true]], ["f1"]]|[["Signed off by the owner."], [], 0, 1, 0]
+signed /replies kept|[0, [["f1","overridden",0,3,true]], ["f1"]]|[["Signed off by the owner."], [], 0, 1, 0]
+during start rerun|[0, [["f1","overridden",0,3,true],["f2","overridden",0,9,false]], ["f1"]]|[["Signed off by the owner."], [], 0, 1, 0]
+during start kept|[1, [["f1","overridden",0,3,true],["f2","open",0,null,true]], ["f1"]]|[["Signed off by the owner."], [["Another bug.",null]], 0, 1, 0]
+during start dropped|[1, [["f1","open",0,3,true],["f2","open",0,null,true]], null]|[[], [["Another bug.",null]], 0, 0, 0]
+during /replies kept|[1, [["f1","overridden",0,3,true],["f2","open",0,null,true]], ["f1"]]|[["Signed off by the owner."], [["Another bug.",null]], 0, 1, 0]
+ROWS
+
+# The label holds the PR, and one that comes after a sign-off drops it. So a label that a stopped run owes waits while the
+# owner's sign-off stands, and the PR gets it when the gate drops the sign-off.
+c=$(acase "$(kind withdrawn)"); fails_once "$c" issues/7/labels; arun "$c" PATH="$c/bin:$here/review-cases/bin:$PATH"
+edit "$c/facts.json" '.signoff = true | .signed_here = true'; again "$c"
+arc "a sign-off after a stop at the label passes" "$c" 0
+aok "and adds no label" test "$(posts "$c" 'POST repos/o/r/issues/7/labels')" = 0
+next_push "$c" '.signoff = false'
+aok "the label is added when the sign-off is gone" test "$(posts "$c" 'POST repos/o/r/issues/7/labels')" = 1
+next_push "$c" '.files["src/a.ts"] = "a3 modified -"'
+aok "and only once" test "$(posts "$c" 'POST repos/o/r/issues/7/labels')" = 0
 
 c=$(acase '{"name": "x", "kind": "outcome", "record": true, "same_files": true, "f1": {"state": "overridden"}, "facts": {"threads": {"4711": {"resolved": true}}}}'); arun "$c"
 aok "a dropped sign-off reopens the thread with the workflow's token" grep -qx "GRAPHQL unresolveReviewThread T1 $(sum_of "$thread_token")" "$c/tokens"
@@ -1896,6 +1995,10 @@ aok "a shared head posts nothing and writes the commit's record back" test "$(jq
   -a "$(jq -r .output.title <(check_of "$c"))" = 'No review: PR #13 has the same head commit' -a -z "$(grep -E '^(POST|PATCH) repos/o/r/(pulls|issues)' "$c/log")"
 c=$(acase '{"name": "x", "kind": "outcome", "facts": {"same_head": [13]}, "result": {"status": "none"}}'); arun "$c"
 aok "a shared head with no record writes none" jq -e '.conclusion == "failure" and (.output | has("text") | not)' <(check_of "$c")
+c=$(acase '{"name": "x", "kind": "outcome", "facts": {"same_head": [13], "head_record": {"v": 1, "pr": 13, "head": "abc123", "findings": []}}, "result": {"status": "none"}}')
+fails_once "$c" 'POST repos/o/r/check-runs'; arun "$c" PATH="$c/bin:$here/review-cases/bin:$PATH"
+arc "a shared head whose check can't be written is an error" "$c" 2
+aok "and the failed check doesn't take the other PR's record for this run's" jq -e '.conclusion == "failure" and (.output | has("text") | not)' <(check_of "$c")
 c=$(acase '{"name": "x", "kind": "outcome", "facts": {"draft": true}, "result": {"status": "none"}}'); arun "$c"
 aok "a draft is red in the check and posts nothing" test "$(jq -r .output.title <(check_of "$c"))" = 'No review: the PR is a draft' -a -z "$(grep -E '^(POST|PATCH) repos/o/r/(pulls|issues)' "$c/log")"
 
@@ -1907,28 +2010,12 @@ arc "a record over 65,535 bytes is refused" "$c" 1
 aok "a record that is too large posts nothing" nothing_posted "$c"
 aok "a record that is too large is said, and no text is cut" jq -e '.conclusion == "failure" and .output.title == "The review'"'"'s record is too large to store" and (.output | has("text") | not)' <(check_of "$c")
 
-# The record before the run can be the larger of the two. A stopped run then keeps it without the files the last review
-# saw, so the rerun reviews all of the PR. When that is too large as well the check has no text, and it is still red.
-for how in ends files notes; do
-  c=$(acase '{"name": "x", "kind": "outcome", "record": true, "reply": "It is meant.", "list": [{"ref": "f1", "state": "intentional", "reply": "The caller relies on it."}, {"text": "Another bug.", "line": 9}]}')
-  if [[ $how == notes ]]; then jq '.record.notes.not_checked = ("x" * 70000)' "$c/facts.json" > "$c/f2.json"
-  else jq '.record.reviewed.files = ([range(600) | {key: ("src/" + ("d" * 110) + "/\(.).ts"), value: "0123456789abcdef0123456789abcdef01234567 modified -"}] | from_entries)' "$c/facts.json" > "$c/f2.json"; fi
-  mv "$c/f2.json" "$c/facts.json"
-  if [[ $how == ends ]]; then
-    arun "$c"
-    arc "a record before the run over 65,535 bytes stops nothing" "$c" 1
-    aok "and the run's own record is stored" jq -e '(.output.text | fromjson | .cause) == "open-findings"' <(check_of "$c")
-  else
-    fails_once "$c" /replies; arun "$c" PATH="$c/bin:$here/review-cases/bin:$PATH"
-    arc "a run that stops with a record before it over 65,535 bytes is an error ($how)" "$c" 2
-    aok "and its check is red ($how)" jq -e '.conclusion == "failure" and .output.title == "The review could not finish"' <(check_of "$c")
-  fi
-  if [[ $how == notes ]]; then aok "and has no text" jq -e '.output | has("text") | not' <(check_of "$c")
-  elif [[ $how == files ]]; then
-    aok "and keeps the new finding without the files" jq -e '.output.text | fromjson | .cause == "stopped" and .reviewed == null and (.findings | map(.state)) == ["open", "open"]' <(check_of "$c")
-    aok "so the rerun reviews all of the PR" test "$("$rules" plan <(jq --slurpfile k <(check_of "$c") '.record = ($k[0].output.text | fromjson)' "$c/facts.json") | jq -r .plan)" = review
-  fi
-done
+# The record before the run can be over the limit. Only the run's own counts.
+c=$(acase '{"name": "x", "kind": "outcome", "record": true, "list": [{"text": "Another bug.", "line": 9}]}')
+jq '.record.reviewed.files = ([range(600) | {key: ("src/" + ("d" * 110) + "/\(.).ts"), value: "0123456789abcdef0123456789abcdef01234567 modified -"}] | from_entries)' "$c/facts.json" > "$c/f2.json" && mv "$c/f2.json" "$c/facts.json"
+arun "$c"
+arc "a record before the run over 65,535 bytes stops nothing" "$c" 1
+aok "and the run's own record is stored" jq -e '(.output.text | fromjson | .cause) == "open-findings"' <(check_of "$c")
 
 # A sign-off that came while the review was reading. Its findings are kept and get no thread. When the
 # record with them is too large, the sign-off stands without the review, so it still lets the PR merge.
@@ -1965,6 +2052,30 @@ c=$(acase "$one_finding"); pad "$c" "$k"; fails_once "$c" 'pulls/7/comments --in
 aok "the largest record is kept when the run stops, with its mark" test "$(unshown "$c")" = '["A bug."]'
 c=$(acase "$one_finding"); pad "$c" $((k + 1)); arun "$c"
 aok "and one byte more is too large" jq -e '.output.title == "The review'"'"'s record is too large to store"' <(check_of "$c")
+# A record is measured without the replies it owes. When it fits only that way, a run that stops keeps it without the
+# files the review saw, and the next run reviews all of the PR. A check gets no text when that is too large as well.
+owing=$(jq -c --arg why "$(printf 'y%.0s' $(seq 400))" '.list[0].reply = $why | .list += [{text: "Another bug.", line: 9}]' <<<"$(kind answered)")
+# fill <case> <n>: the record's text of n characters, in the changed files, or in a closed finding for the last case.
+fill() {
+  if [[ $how != text ]]; then pad "$1" "$2"
+  else edit "$1/facts.json" ".record.findings += [.record.findings[0] + {id: \"f9\", state: \"fixed\", comment: 1, text: (\"z\" * $2)}]"; fi
+}
+for how in ends files text; do
+  c=$(acase "$owing"); fill "$c" 1000; arun "$c"; k=$((1000 + 65535 - 60 - $(unescaped "$c")))
+  c=$(acase "$owing"); fill "$c" "$k"
+  if [[ $how == ends ]]; then
+    arun "$c"
+    arc "a record that fits without the replies it owes is posted" "$c" 1
+    aok "and stored whole" jq -e '.output.text | fromjson | .cause == "open-findings" and .reviewed != null' <(check_of "$c")
+    continue
+  fi
+  cannot "$c" jq '.labels.add | length > 0'; arun "$c" PATH="$c/bin:$here/review-cases/bin:$PATH"
+  arc "a stop with such a record is an error ($how)" "$c" 2
+  aok "and its check is red ($how)" jq -e '.conclusion == "failure" and .output.title == "The review could not finish"' <(check_of "$c")
+  if [[ $how == text ]]; then aok "and has no text" jq -e '.output | has("text") | not' <(check_of "$c"); continue; fi
+  aok "and keeps the findings and the reply without the files" jq -e '.output.text | fromjson | .cause == "stopped" and .reviewed == null and (.findings | map([.state, ._reply])) == [["open", "Still open."], ["open", null]]' <(check_of "$c")
+  aok "so the rerun reviews all of the PR" test "$("$rules" plan <(jq --slurpfile k <(check_of "$c") '.record = ($k[0].output.text | fromjson)' "$c/facts.json") | jq -r .plan)" = review
+done
 # The same for a sign-off during the review: 5 bytes under the limit as it is with the finding's mark, over it as stored.
 during=$(jq -cn --arg t "The guard is gone. $ten" --argjson s "$signed_during" '$s | .list = [{text: $t}]')
 c=$(acase "$during"); pad "$c" 1000; arun "$c"; k=$((1000 + 65530 - 15 - $(unescaped "$c")))
