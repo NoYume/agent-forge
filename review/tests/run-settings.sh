@@ -276,10 +276,13 @@ count() { kept | wc -l | tr -d ' '; }
 go scripts/sync.sh; is "the first start keeps a copy" 1 "$(count)"
 is "the copy is whole" "" "$(diff "$(kept)" "$live")"
 is "only the owner can read it" "-rw-------" "$(ls -l "$(kept)" | cut -c1-10)"
+is "nothing else is left beside it" "$(kept)" "$(find "$copies" -type f)"
 echo mine >"$copies/settings-2025-good.json"; echo mine >"$copies/settings-before-upgrade.json"; mine=$(cksum "$copies"/settings-2025* "$copies"/settings-b*)
 mv "$(kept)" "$copies/settings-20260101-000000.json"   # a copy's name is the second in which it was made
 go scripts/sync.sh; is "the same settings give no second copy" 1 "$(count)"
 jq '.voice = false' "$live" >"$c/x"; cp "$c/x" "$live"
+mkdir "$c/bin"; printf '#!/bin/bash\nhead -c 100 "${@: -2:1}" >"${@: -1}"; exit 1\n' >"$c/bin/cp"; chmod 755 "$c/bin/cp"; before=$(ls -A "$copies")
+PATH=$c/bin:$PATH go scripts/sync.sh; has "half a copy is reported" "settings.json could not be copied" "$out"; is "half a copy leaves no file" "$before" "$(ls -A "$copies")"
 go scripts/sync.sh; is "changed settings give a second copy" 2 "$(count)"
 is "the newest copy is the changed one" "" "$(diff "$(kept | tail -n 1)" "$live")"
 mv "$(kept | tail -n 1)" "$copies/settings-20260102-000000.json"
