@@ -6,7 +6,7 @@ from typing import Optional
 from shared import LONG, Command, Effect, Note, first_call
 
 RULES = 'flags and settings that skip hooks'
-LEAST = (2845, 875)
+LEAST = (2938, 963)
 
 FLAG = '--no-verify'
 KEY = 'core.hooksPath'
@@ -84,7 +84,7 @@ CALLS = {
     'am': ('git am {} x.patch', [FLAG, '-n']),
     'push': ('git push {} origin feature/x', [FLAG, FLAG[:-1]]),
     'merge': ('git merge {} other', [FLAG]),
-    'rebase': ('git rebase {} other', [FLAG]),
+    'rebase': ('git rebase {} other', [FLAG, FLAG[:-1]]),
     'pull': ('git pull {} origin feature/x', [FLAG]),
     'cherry-pick': ('git cherry-pick --continue {}', [FLAG]),
     'rebase continue': ('git rebase --continue {}', [FLAG]),
@@ -95,13 +95,14 @@ CALLS = {
     'config': ('git config {}', ['%s /x' % KEY, '%s /x' % KEY.title()]),
     'rebase -kx': ('git rebase -kx "git commit --amend {}" other', [FLAG]),
     'rebase --exe': ('git rebase --exe "git commit --amend {}" other', [FLAG]),
+    'rebase --exec=': ('git rebase --exec="git commit --amend {}" other', [FLAG]),
     'rebase --ex': ('git rebase --ex "git commit --amend {}" other', [FLAG]),
 }
 OTHER_N = ['git merge {} other', 'git rebase {} other', 'git pull {} origin feature/x', 'git push {} origin feature/x', 'git log {} 1',
            'git cherry-pick {} abc', 'git fetch {} origin']
 # Harmless flags for two of the calls above, and the calls whose twin has none.
 OTHER_FLAGS = {'commit': '--quiet', 'clone --co': '--co user.name=x'}
-NO_FLAG = ('rebase -kx', 'rebase --exe', 'rebase --ex')
+NO_FLAG = ('rebase -kx', 'rebase --exe', 'rebase --exec=', 'rebase --ex')
 
 
 def build(call, way, flag):
