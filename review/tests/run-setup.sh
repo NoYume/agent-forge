@@ -2029,7 +2029,7 @@ check "no UTF-8 locale: the job is required" test "$(contexts 'agent-pr: dev')" 
 # --- A tool that fails has given no answer, so what it was about is not written. The stand-ins fail one call: the
 # FAIL_NTH-th one of FAIL_TOOL whose arguments hold FAIL_TEXT. They pass every other call on.
 mkdir "$tmp/failing"
-for tool in jq git awk sort sed; do
+for tool in jq git awk sort sed grep paste; do
   printf '#!/usr/bin/env bash\ntool=%s real=%q\n' "$tool" "$(command -v "$tool")" >"$tmp/failing/$tool"
   cat >>"$tmp/failing/$tool" <<'EOF'
 if [[ $tool == "$FAIL_TOOL" && $* == *"$FAIL_TEXT"* ]]; then
@@ -2068,6 +2068,7 @@ jq|the settings that main has|2|. as $have|ruleset 'agent-pr: default branch'|ru
 awk|the CI jobs of dev|1|kind=required -v branch=dev|the required checks|
 sort|the CI jobs of dev|1||the required checks|
 awk|the id of dev's ruleset|1|n=agent-pr: dev|ruleset 'agent-pr: dev'|rulesets/2
+grep|the gate's check that dev requires|1|xF risk-gate (dev)|ruleset 'agent-pr: dev'|rulesets/2
 CASES
 what="a failed jq, the checks of a new ruleset"; new_repo current; ci_wf; verdict_wf; touch "$c/no_rulesets"
 su_failing 1 jq '[inputs'; want_rc "$what: run" 1
@@ -2087,6 +2088,53 @@ su_failing 1 sed 's/^unread'; want_rc "$what: run" 1
 check "$what: run says so" grep -qF "Couldn't read the workflows on main, so setup takes no CI check out of the rulesets." "$c/out"
 check "$what: the checks stay" test "$(contexts 'agent-pr: dev')" = 'review,risk-gate (dev),risk-gate verdict (dev),check,e2e'
 su_failing 1 sed 's/^unread' --check; check "$what: check says so" grep -qF 'the workflows on main not read' "$c/out"
+what="a failed grep, the repo's own workflows"; new_repo current; ci_wf; verdict_wf; put_ruleset 1 'agent-pr: dev' "$dev_ok,check"
+su_failing 1 grep '-E \.ya'; want_rc "$what: run" 1
+check "$what: run says so" grep -qF "Couldn't read the workflows on main, so setup takes no CI check out of the rulesets." "$c/out"
+check "$what: the check stays" test "$(contexts 'agent-pr: dev')" = 'review,risk-gate (dev),risk-gate verdict (dev),check'
+su_failing 1 grep '-E \.ya' --check; check "$what: check says so" grep -qF 'the workflows on main not read' "$c/out"
+# The gate's workflow on main says which checks the rulesets require. The first search for the environment is in the review's.
+while IFS='|' read -r what nth text; do
+  what="a failed grep, $what"; new_repo current; verdict_wf
+  su_failing "$nth" grep "$text"; want_rc "$what: run" 1
+  check "$what: run says so" grep -qF "Couldn't read the gate workflow on main, so the rulesets are left as they are." "$c/out"
+  check "$what: run writes no ruleset" test -z "$(written rulesets)"
+  su_failing "$nth" grep "$text" --check; check "$what: check says so" grep -qF 'gate workflow on main not read' "$c/out"
+done <<'CASES'
+the gate's check name|1|name: risk-gate (dev)
+the gate's verdict|2|environment: agent-verdict
+CASES
+# A branch of someone else's can deploy to agent-verdict, so no secret goes there. The first list is the one of agent-model.
+what="a failed grep, the other branches that an environment admits"
+new_repo current; env_branches agent-verdict main other; : >"$c/environments/agent-verdict/secrets"
+su_failing 2 grep '-vxF main'; want_rc "$what: run" 1
+check "$what: run says so" grep -qF "Couldn't read the branches environment agent-verdict admits, so setup left that alone." "$c/out"
+check "$what: run stores no secret" test ! -s "$c/environments/agent-verdict/secrets"
+su_failing 2 grep '-vxF main' --check; check "$what: check says so" grep -qF 'the branches environment agent-verdict admits not read' "$c/out"
+what="a failed paste, the other branches that an environment admits"
+su_without 2 paste ''; want_rc "$what: run" 1
+check "$what: run stores no secret" test ! -s "$c/environments/agent-verdict/secrets"
+# A repo that lacks nothing. <what fails>|<the call>|<what isn't read>|<the write that must not happen>
+new_repo current; echo public >"$c/visibility.txt"; touch "$c/repo_secret_gone"; digest_on pull_request_target; review_wf; verdict_wf
+put_policy '[".github/workflows/risk-gate.yml",".github/workflows/digest.yml",".github/workflows/review.yml"]'
+put_ruleset 1 'agent-pr: dev' "$dev_ok,review verdict@6294574"
+su; want_rc "nothing fails: run" 0
+while IFS='|' read -r what text unread write; do
+  what="a failed grep, $what"
+  su_failing 1 grep "$text"; want_rc "$what: run" 1
+  check "$what: run says so" grep -qF "Couldn't read $unread, so setup left that alone." "$c/out"
+  check_not "$what: run leaves it alone" logged "$write"
+  su_failing 1 grep "$text" --check; want_rc "$what: check" 1
+  check "$what: check says so" grep -qF "$unread not read" "$c/out"
+done <<'CASES'
+a label|x needs-review|the labels|label create
+the default branch in an environment|xF main|the branches environment agent-model admits|deployment-branch-policies -f
+the review on main|environment: agent-verdict|the review workflow on main|-X PUT
+the event of the digest|pull_request_target:|the digest workflow on main|actions/policies/7 --input
+the repo's secrets|-cx |the repo's secrets|secret set
+an environment's secrets|xF AGENT_APP_KEY|the secrets in environment agent-verdict|secret set
+the repo's variables|xF AGENT_APP_CLIENT_ID=|the repo's variables|variable set
+CASES
 # With the rules on dev unread the deletion of merged branches stays as it is, whatever else fails.
 what="a failed awk, the merge settings"; new_repo current
 STUB_FAIL='rules/branches/dev' su_without 1 awk '{print $2}'; want_rc "$what: run" 1
@@ -2150,24 +2198,29 @@ su_failing 1 git 'ls-tree -r origin/main' --check; check "$what: check says so" 
 what="a failed git, the branch dev"
 su_failing 1 git 'verify refs/remotes/origin/dev'; want_rc "$what: run" 1
 check "$what: run still compares the files on dev" grep -qF 'merge dev into main' "$c/out"
-# An update stops. The gate files are read with dev's own REVIEW.md, which the starter never replaces, and the other three decide
-# whether the PR asks the owner to take a required check off, and on which branch.
-while IFS='|' read -r what text line; do
-  what="a failed git, $what"; new_repo old
-  su_failing 1 git "$text" --update; want_rc "$what: update" 1
+# An update stops. The gate files are read with dev's own REVIEW.md, which the starter never replaces, and the others decide
+# what the PR asks of the owner: to take a required check off, on which branch, to pause auto-merge, to edit the starter.
+while IFS='|' read -r tool what text line; do
+  what="a failed $tool, $what"; new_repo old
+  su_failing 1 "$tool" "$text" --update; want_rc "$what: update" 1
   check "$what: update says so" grep -qF "agent-repo-setup --update: $line" "$c/err"
   check_not "$what: no branch pushed" branch_exists
   check_not "$what: no PR" logged 'pr create'
 done <<'CASES'
-the gate files on dev|ls-tree -r origin/dev|can't compare the gate files
-the review on dev|show origin/dev:.github/workflows/review.yml|reading .github/workflows/review.yml on origin/dev failed.
-the gate on dev|show origin/dev:.github/workflows/risk-gate.yml|reading .github/workflows/risk-gate.yml on origin/dev failed.
-the default branch|symbolic-ref|reading refs/remotes/origin/HEAD failed.
+git|the gate files on dev|ls-tree -r origin/dev|can't compare the gate files
+git|the review on dev|show origin/dev:.github/workflows/review.yml|reading .github/workflows/review.yml on origin/dev failed.
+git|the gate on dev|show origin/dev:.github/workflows/risk-gate.yml|reading .github/workflows/risk-gate.yml on origin/dev failed.
+git|the default branch|symbolic-ref|reading refs/remotes/origin/HEAD failed.
+grep|the event of the review|pull_request_target:|searching .github/workflows/review.yml failed.
+grep|the gate's check name|name: risk-gate (dev)|searching .github/workflows/risk-gate.yml failed.
+grep|the gate's verdict|environment: agent-verdict|searching .github/workflows/risk-gate.yml failed.
+grep|the starter|-qx REVIEW.md|searching the added files failed.
 CASES
-# sed, awk and sort compare the gate files with the templates. When one of them fails, the files are neither up to date nor all
-# new. dev has a REVIEW.md, so the starter is no change. A check sorts other lists first, so the sort is left to the other two.
+# grep, sed, awk and sort compare the gate files with the templates. When one of them fails, the files are neither up to date nor
+# all new. dev has its own REVIEW.md, which no update may replace. A check sorts other lists first, so that call is left to the
+# other two.
 while IFS='|' read -r tool nth text; do
-  what="a failed $tool, the gate files"; new_repo old; dev_commit rules cp "$tpl/REVIEW.md" .
+  what="a failed $tool, the gate files${text:+ ($text)}"; new_repo old; dev_commit rules put "$w/REVIEW.md" 'own rules'
   su_failing "$nth" "$tool" "$text" --update; want_rc "$what: update" 1
   check "$what: update says so" grep -qF "agent-repo-setup --update: can't compare the gate files" "$c/err"
   check_not "$what: no branch pushed" branch_exists
@@ -2182,6 +2235,8 @@ done <<'CASES'
 awk|1|print "changed " p
 sort|2|
 sed|1|s/^/R /
+grep|1|^\.github/workflows/risk-gate
+grep|1|^REVIEW\.md
 CASES
 # The second comparison is the one with main, once dev has the update.
 what="a failed awk, the gate files on main"; new_repo old; dev_commit rules cp "$tpl/REVIEW.md" .
