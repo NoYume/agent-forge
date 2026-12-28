@@ -209,6 +209,22 @@ review-run	jq .labels.add | length …/outcome.json	1
 review-run	jq .labels.remove | length …/outcome.json	1
 review-run	jq .passed …/review.json	1
 review-run	jq .tier == "owner" and (.pass | not) …/outcome.json	1
+review-tally	gh api --paginate repos/NoYume/x/pulls/104/commits?per_page=100	1
+review-tally	gh api graphql -f query=query($owner: String!, $name: String!, $check: String!, $app: Int!) { repository(owner: $owner, name: $name) { c0: object(oid: "<hash>") { ...held } } } fragment held on Commit { checkSuites(first: 10, filterBy: {appId: $app}) { pageInfo { hasNe	1
+review-tally	gh api graphql -f query=query($owner: String!, $name: String!, $pr: Int!, $n: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $pr) { timelineItems(last: $n, itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT]) { pageInfo { hasPreviousPage } nodes { ... on HeadRefForcePushedEvent { bef	1
+review-tally	gh api repos/NoYume/x/pulls/104	1
+review-tally	jq -c --rawfile shas …/batch.aa (.data.repository | if type == "object" then . else error("no repository") end) as $r | $shas | split("\n") | map(select(. != "")) | to_entries[] | .value as $sha | "c\(.key)" as $key | (if $r | has($key) then $r[$key] else error("a commit	1
+review-tally	jq -c -s --argjson each 1 if $each == 1 then sort_by(.id) | map({sha, state}) else max_by(.id) | {sha, state} end …/found.jsonl	1
+review-tally	jq -c -s --argjson pr 104 --argjson each 1 def of_pr($pr; $each): [.[] | select(.status == "completed" and (.output.text // "") != "") | {id, sha, state: (.output.text | try fromjson catch null)}] as $all | [$all[] | select((.state | type) == "object" and .state.pr == $pr)] as $m	1
+review-tally	jq -c arrays | .[] …/state.json	1
+review-tally	jq -r --argjson n 104 --arg repo NoYume/x def cell: tostring | gsub("[\u0000-\u001f\u007f\u0085\u2028\u2029]"; " ") | gsub("\\|"; "/") | gsub("`"; "\u0027") | gsub("<"; "&lt;") | gsub(" +"; " ") | sub("^ "; "") | sub(" $"; ""); def count: if type == "number" then . else 0 end; def p	1
+review-tally	jq -r .base.sha …/pr.json	1
+review-tally	jq -r .data.repository.pullRequest.timelineItems.nodes[] | if type == "object" and has("beforeCommit") then .beforeCommit else error("no beforeCommit") end | if . == null then empty else .oid end …/pushes.json	1
+review-tally	jq -r .data.repository.pullRequest.timelineItems.pageInfo.hasPreviousPage …/pushes.json	1
+review-tally	jq -r objects | .bad …/state.json	1
+review-tally	jq -r select(.cut) | .sha …/read.jsonl	1
+review-tally	jq -r select(.gone) | .sha …/read.jsonl	1
+review-tally	jq -s -r .[][] | .sha …/pages	1
 run	gh api repos/o/r/git/trees/abc123?recursive=1	1
 run	jq -L review/templates/agent-repo/.github/agent-gate -c -e -s include "common"; select(length == 1) | .[0] | classifier_answer	1
 run	jq -L review/templates/agent-repo/.github/agent-gate -e -s include "common"; ran_without_tools …/exec.json	1
