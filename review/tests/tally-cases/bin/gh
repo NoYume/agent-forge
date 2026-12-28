@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# A stand-in for gh in the review-tally tests. It logs every call, one line of arguments, to
-# $STUB_DIR/log, and answers from files in $STUB_DIR:
+# A stand-in for gh in the review-tally tests. It logs every call, its arguments, to $STUB_DIR/log, and
+# answers from files in $STUB_DIR:
 #   prs.json          the merged PRs as `gh pr list --json number,title,headRefOid` gives them
-#   record-<n>.json   the review's record of PR n, one JSON object. The stub serves it as the text of
-#                     the app's "review verdict" check on that PR's head. A PR with no file has no check.
-#   earlier-<n>.json  the record of an earlier review of PR n, served the same way on commit e<n>,
-#                     which the PR's commits then list before its head.
+#   record-<n>.json   the review's records on the head of PR n, one JSON object each, the oldest first. The
+#                     stub serves each as the text of a "review verdict" check of the app. A PR with no
+#                     file has no check.
+#   earlier-<n>.json  the same for the commit before the head, which is e<n> ten times. Without the file
+#                     the PR has only its head.
 # A call whose arguments contain $STUB_FAIL fails with HTTP 500.
 set -uo pipefail
 
@@ -20,31 +21,36 @@ path=''
 for a in "$@"; do
   case $a in repos/*) path=$a ;; esac
 done
+commits() { # commits <pr>: the PR's commits, as GitHub lists them
+  local e=''
+  [[ ! -f $d/earlier-$1.json ]] || e=$(printf "e$1%.0s" $(seq 10))
+  jq --argjson n "$1" --arg e "$e" '[{sha: ($e | select(. != ""))}, (.[] | select(.number == $n) | {sha: .headRefOid})]' "$d/prs.json"
+}
+# checks_on <sha>: the app's checks on the commit, as GraphQL sends them
+checks_on() {
+  local n file=/dev/null base=1000
+  n=$(jq -r --arg s "$1" '.[] | select(.headRefOid == $s) | .number' "$d/prs.json")
+  if [[ -n $n ]]; then file=$d/record-$n.json; elif [[ $1 == e* ]]; then file=$d/earlier-${1:1:3}.json base=500; fi
+  [[ -f $file ]] || file=/dev/null
+  jq -s --argjson base "$base" '{checkSuites: {pageInfo: {hasNextPage: false}, nodes: [{checkRuns: {pageInfo: {hasNextPage: false},
+    nodes: (to_entries | map({databaseId: ($base + .key), status: "COMPLETED", text: (.value | tojson)}))}}]}}' "$file"
+}
 
 case "$1 ${2:-}" in
   "pr list")
     cat "$d/prs.json" ;;
   "api graphql")
-    echo '{"data": {"repository": {"pullRequest": {"timelineItems": {"nodes": []}}}}}' ;;
+    if [[ $orig == *HeadRefForcePushedEvent* ]]; then
+      echo '{"data": {"repository": {"pullRequest": {"timelineItems": {"pageInfo": {"hasPreviousPage": false}, "nodes": []}}}}}'
+    elif [[ $orig == *checkSuites* && $orig == *' check=review verdict '* && $orig == *' app=6294574' ]]; then
+      for pair in $(grep -oE 'c[0-9]+: object\(oid: "[0-9a-f]{40}"\)' <<<"$orig" | sed -E 's/^(c[0-9]+): object\(oid: "([0-9a-f]+)"\)$/\1=\2/'); do
+        checks_on "${pair#*=}" | jq --arg key "${pair%=*}" '{($key): .}'
+      done | jq -s '{data: {repository: (add // {})}}'
+    else echo "stub gh: unexpected query: $orig" >&2; exit 98; fi ;;
   "api "*)
     case $path in
-      repos/*/pulls/*/commits*)
-        n=${path#repos/*/pulls/}; n=${n%%/*}
-        earlier=''
-        [[ ! -f $d/earlier-$n.json ]] || earlier=e$n
-        jq --argjson n "$n" --arg e "$earlier" '[{sha: ($e | select(. != ""))}, (.[] | select(.number == $n) | {sha: .headRefOid})]' "$d/prs.json" ;;
-      repos/*/commits/*/check-runs*)
-        sha=${path#repos/*/commits/}; sha=${sha%%/*}
-        n=$(jq -r --arg s "$sha" '.[] | select(.headRefOid == $s) | .number' "$d/prs.json")
-        record=record base=1000
-        if [[ $sha == e* ]]; then n=${sha#e} record=earlier base=500; fi
-        if [[ -n $n && -f $d/$record-$n.json ]]; then
-          jq -n --rawfile t "$d/$record-$n.json" --argjson n "$n" --argjson base "$base" \
-            '{total_count: 1, check_runs: [{id: ($base + $n), name: "review verdict", status: "completed",
-              conclusion: "success", app: {slug: "code-review-penguin"}, output: {text: ($t | rtrimstr("\n"))}}]}'
-        else
-          echo '{"total_count": 0, "check_runs": []}'
-        fi ;;
+      repos/*/pulls/*/commits*) n=${path#repos/*/pulls/}; commits "${n%%/*}" ;;
+      repos/*/pulls/*) commits "${path##*/}" | jq '{base: {sha: "ba5e"}, commits: length}' ;;
       *) echo "stub gh: unexpected api call: $orig" >&2; exit 98 ;;
     esac ;;
   *) echo "stub gh: unexpected call: $orig" >&2; exit 98 ;;

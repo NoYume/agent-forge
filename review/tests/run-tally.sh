@@ -49,8 +49,8 @@ run NoYume/x
 want_rc "a first run" 0
 o=$d/out
 has "an open finding didn't matter" "$o" "| #104 | f1 | important | src/a.sh:12 | didn't matter | 2 | $(thread 104 11) |  |"
-has "a fixed finding, with its < made harmless" "$o" "| #104 | f2 | important | src/b.sh:3 | fixed | 1 | Fixed in the code &lt;!-- here. |  |"
-has "a finding fixed by a reply, on one line and with no pipe or fence" "$o" "| #104 | f3 | important | src/c.sh:4 | fixed, by reply | 1 | A pipe / in the text, then a second line and a fence '''sh rm''' here. |  |"
+has "a fixed finding" "$o" "| #104 | f2 | important | src/b.sh:3 | fixed | 1 | $(thread 104 12) |  |"
+has "a finding fixed by a reply" "$o" "| #104 | f3 | important | src/c.sh:4 | fixed, by reply | 1 | $(thread 104 13) |  |"
 has "a wrong finding" "$o" "| #104 | f4 | important | src/d.sh:5 | wrong | 1 | $(thread 104 14) |  |"
 has "an intentional finding" "$o" "| #104 | f5 | important | src/e.sh:6 | intentional | 1 | $(thread 104 15) |  |"
 has "a dismissed finding" "$o" "| #104 | f6 | important | src/f.sh:7 | dismissed by the author | 3 | $(thread 104 16) |  |"
@@ -59,7 +59,7 @@ has "a nit open at the sign-off has no outcome" "$o" "| #104 | f8 | nit | src/h.
 check_not "a finding never posted has no row" grep -q '| f9 |' "$o"
 has "a clean PR has one row" "$o" "| #103 | - | - | - | clean | - | - |  |"
 has "a PR signed off with no review has one row" "$o" "| #102 | - | - | - | signed off, no review | - | - |  |"
-has "an old record's finding reads with 0 rounds" "$o" "| #101 | f1 | important | lib/x.sh:3 | fixed | 0 | An old finding. |  |"
+has "an old record's finding reads with 0 rounds" "$o" "| #101 | f1 | important | lib/x.sh:3 | fixed | 0 | $(thread 101 21) |  |"
 check_not "a PR with no record has no row" grep -q '^| #100 ' "$o"
 has "a PR with no record is named under the tables" "$o" "No record: #100"
 has "the PR table: the most rounds and the hold come from the findings, since a sign-off zeroes the PR's own" "$o" "| #104 | 3 | yes | 1 | 3 | no | ? |"
@@ -92,11 +92,12 @@ check "the totals count it apart from the signed-off ones" grep -q 'Signed off w
 # --- Late findings: listed ones have a row like posted ones, and the PR table counts the reviews.
 setup late 108 104
 h108=$(jq -r '.[] | select(.number == 108) | .headRefOid' "$d/prs.json")
+e108=$(printf 'e108%.0s' $(seq 10))   # the commit before it, when a test gives it a record
 run NoYume/x
 want_rc "a PR with late findings" 0
 o=$d/out
 has "a listed finding" "$o" "| #108 | f1 | important | src/k.sh:4 | listed | 0 | $(review "$h108") |  |"
-has "a listed finding fixed by a later push" "$o" "| #108 | f2 | important | src/l.sh:5 | listed, fixed | 0 | Listed, then fixed by a later push. |  |"
+has "a listed finding fixed by a later push" "$o" "| #108 | f2 | important | src/l.sh:5 | listed, fixed | 0 | $(review "$h108") |  |"
 has "a listed finding that got a thread is like any posted one" "$o" "| #108 | f3 | important | src/m.sh:6 | didn't matter | 0 | $(thread 108 21) |  |"
 has "the PR table: no listed finding counts as never posted, and the reviews are counted" "$o" "| #108 | 0 | no | 0 | 0 | no | 3 |"
 has "a record with no count of reviews shows ?" "$o" "| #104 | 3 | yes | 1 | 3 | no | ? |"
@@ -126,7 +127,7 @@ has "it has a row and is left for the owner" "$o" "| #108 | f1 | important | src
 has "it doesn't count as never posted" "$o" "| #108 | 0 | no | 0 | 0 | no | 3 |"
 jq -c '.findings[0] += {state: "fixed", line: null} | .cause = "clean"' "$d/record-108.json" >"$d/r.json" && mv "$d/r.json" "$d/record-108.json"
 run NoYume/x
-has "once a push fixes it, it keeps its row" "$d/out" "| #108 | f1 | important | src/n.sh:? | fixed | 0 | Found after the sign-off. |  |"
+has "once a push fixes it, it keeps its row" "$d/out" "| #108 | f1 | important | src/n.sh:? | fixed | 0 | $(review "$h108") |  |"
 has "and still doesn't count as never posted" "$d/out" "| #108 | 0 | no | 0 | 0 | no | 3 |"
 
 # --- Pre-existing findings come from every review of the PR. Each names the review that has its text.
@@ -143,11 +144,11 @@ jq -c '.notes.pre_existing = [{path: "src/p.sh", line: 5, text: "In both reviews
 t=$d/tally.md
 run NoYume/x --table "$t"
 want_rc "a PR with pre-existing findings in two reviews" 0
-has "one that only the first review has names that review" "$t" "| #108 | - | pre-existing | src/o.sh:9 | pre-existing | 0 | $(review e108) |  |"
+has "one that only the first review has names that review" "$t" "| #108 | - | pre-existing | src/o.sh:9 | pre-existing | 0 | $(review "$e108") |  |"
 has "one that only the last review has names the last" "$t" "| #108 | - | pre-existing | src/r.sh:6 | pre-existing | 0 | $(review "$h108") |  |"
-has "one in both reviews has a row" "$t" "| #108 | - | pre-existing | src/p.sh:4 | pre-existing | 0 | $(review e108) |  |"
+has "one in both reviews has a row" "$t" "| #108 | - | pre-existing | src/p.sh:4 | pre-existing | 0 | $(review "$e108") |  |"
 check "and only one" test "$(grep -c 'src/p.sh' "$t")" = 1
-check "two at the same place have a row each" test "$(grep -cxF "| #108 | - | pre-existing | src/q.sh:3 | pre-existing | 0 | $(review e108) |  |" "$t")" = 2
+check "two at the same place have a row each" test "$(grep -cxF "| #108 | - | pre-existing | src/q.sh:3 | pre-existing | 0 | $(review "$e108") |  |" "$t")" = 2
 check_not "no text of one is anywhere" grep -Eq 'Only in the|In both|One of two|The other one' "$t"
 has "the posted findings are the last review's" "$t" "| #108 | f1 | important | src/k.sh:4 | listed | 0 | $(review "$h108") |  |"
 has "the totals are the same, but for the notes of the last review" "$t" "${totals/Pre-existing notes: 0./Pre-existing notes: 2.}"
@@ -156,43 +157,106 @@ run NoYume/x --table "$t"
 want_rc "a second run on a table with pre-existing rows" 0
 grep 'pre-existing |' "$t" >"$d/rows.after" || true
 check "keeps them as they are" cmp -s "$d/rows.before" "$d/rows.after"
+# Two reviews of one commit: the second doesn't name what the first did.
+rm "$d/earlier-108.json"
+{ jq -c '.notes.pre_existing = [{path: "src/o.sh", line: 9, text: "Only in the first review."}]' "$cases/record-108.json"
+  jq -c '.notes.pre_existing = [{path: "src/r.sh", line: 6, text: "Only in the last review."}] | .findings = [.findings[0]]' "$cases/record-108.json"; } >"$d/record-108.json"
+run NoYume/x
+want_rc "two reviews of one commit" 0
+has "what only the first one names has a row" "$d/out" "| #108 | - | pre-existing | src/o.sh:9 | pre-existing | 0 | $(review "$h108") |  |"
+has "and what only the second one names" "$d/out" "| #108 | - | pre-existing | src/r.sh:6 | pre-existing | 0 | $(review "$h108") |  |"
+check "the posted findings are the second one's" test "$(grep -c '^| #108 | f' "$d/out")" = 1
 # Notes the tally can't read are an error, not a PR with no finding.
 jq -c '.notes.pre_existing = "not a list"' "$cases/record-108.json" >"$d/earlier-108.json"
 run NoYume/x
 check "pre-existing notes in an odd shape fail the run" test "$rc" -ne 0
 check "and name the PR" grep -q '#108' "$d/err"
 
-# --- Only a finding that the record says is fixed shows its text. Any other may describe a gap that is
-# still open, and no word in it has to say so.
+# --- Only a finding whose fix the records prove shows its text. Any other may describe a gap that is still
+# open, and no word in it has to say so. A fix is proven when the next review read another version of its file.
 setup states 108
 gap="'x' still gets through"
-jq -c --arg text "$gap" '.findings = ([
+at=global/AGENTS.md
+# record <reviews> <version of the file> <jq filter>: a record of PR 108 after that many reviews
+record() { jq -c --argjson reviews "$1" --arg version "$2" --arg at "$at" --arg text "$gap" ".reviews = \$reviews
+  | .reviewed = {head: .head, files: {(\$at): (\$version + \" modified -\")}} | $3" "$cases/record-108.json"; }
+all_in='.findings = ([
     {state: "listed", late: true}, {state: "open"}, {state: "wrong"}, {state: "intentional"}, {state: "dismissed"}, {state: "overridden"},
-    {state: "a new one"}, {}, {state: "fixed"}, {state: "fixed", by_reply: true}, {state: "fixed", late: true}]
-  | to_entries | map({id: "f\(.key + 1)", severity: "important", path: "global/AGENTS.md", line: 40, rounds: 0, comment: (.key + 31), text: $text} + .value))
-  | .notes.pre_existing = [{path: "global/AGENTS.md", line: 40, text: $text}]' "$cases/record-108.json" >"$d/record-108.json"
+    {state: "a new one"}, {}, {state: "fixed", by_reply: true}, {state: "fixed"}, {state: "fixed", late: true}]
+  | to_entries | map({id: "f\(.key + 1)", severity: "important", path: $at, line: 40, rounds: 0, comment: (.key + 31), text: $text} + .value))
+  | .notes.pre_existing = [{path: $at, line: 40, text: $text}]'
+was_open='.findings[] |= (del(.by_reply) | .state = "open")'
+record 1 aaa "$all_in | $was_open" >"$d/earlier-108.json"
+record 2 bbb "$all_in" >"$d/record-108.json"
 run NoYume/x
 want_rc "one finding in each state, with a thread" 0
 o=$d/out i=0
-for outcome in listed "didn't matter" wrong intentional "dismissed by the author" "" "unknown state" "unknown state"; do
+for outcome in listed "didn't matter" wrong intentional "dismissed by the author" "" "unknown state" "unknown state" "fixed, by reply"; do
   i=$((i + 1))
-  has "f$i, '$outcome', links to its thread" "$o" "| #108 | f$i | important | global/AGENTS.md:40 | $outcome | 0 | $(thread 108 $((i + 30))) |  |"
+  has "f$i, '$outcome', links to its thread" "$o" "| #108 | f$i | important | $at:40 | $outcome | 0 | $(thread 108 $((i + 30))) |  |"
 done
-has "a pre-existing one names its review" "$o" "| #108 | - | pre-existing | global/AGENTS.md:40 | pre-existing | 0 | $(review "$h108") |  |"
-has "a fixed one shows its text" "$o" "| #108 | f9 | important | global/AGENTS.md:40 | fixed | 0 | $gap |  |"
-has "one fixed by a reply shows its text" "$o" "| #108 | f10 | important | global/AGENTS.md:40 | fixed, by reply | 0 | $gap |  |"
-has "a late one that is fixed shows its text" "$o" "| #108 | f11 | important | global/AGENTS.md:40 | fixed | 0 | $gap |  |"
-check "nothing else shows it" test "$(grep -cF "$gap" "$o")" = 3
+has "a pre-existing one names its review" "$o" "| #108 | - | pre-existing | $at:40 | pre-existing | 0 | $(review "$e108") |  |"
+has "a fixed one shows its text" "$o" "| #108 | f10 | important | $at:40 | fixed | 0 | $gap |  |"
+has "a late one that is fixed shows its text" "$o" "| #108 | f11 | important | $at:40 | fixed | 0 | $gap |  |"
+check "nothing else shows it" test "$(grep -cF "$gap" "$o")" = 2
 # An id that is no number makes no link.
-jq -c '.findings |= (to_entries | map(.value + {comment: (if .key == 1 then "31) x" else null end), late: true}))' "$d/record-108.json" >"$d/r.json" && mv "$d/r.json" "$d/record-108.json"
+no_thread='.findings |= (to_entries | map(.value + {comment: (if .key == 1 then "31) x" else null end), late: true}))'
+record 2 bbb "$all_in | $no_thread" >"$d/record-108.json"
 run NoYume/x
 want_rc "one finding in each state, with no thread" 0
 i=0
-for outcome in listed "didn't matter" wrong intentional "dismissed by the author" "" "unknown state" "unknown state"; do
+for outcome in listed "didn't matter" wrong intentional "dismissed by the author" "" "unknown state" "unknown state" "listed, fixed"; do
   i=$((i + 1))
-  has "f$i, '$outcome', names the last review" "$o" "| #108 | f$i | important | global/AGENTS.md:40 | $outcome | 0 | $(review "$h108") |  |"
+  has "f$i, '$outcome', names the last review" "$o" "| #108 | f$i | important | $at:40 | $outcome | 0 | $(review "$h108") |  |"
 done
-has "a listed one that is fixed shows its text" "$o" "| #108 | f11 | important | global/AGENTS.md:40 | listed, fixed | 0 | $gap |  |"
+has "a listed one that is fixed shows its text" "$o" "| #108 | f11 | important | $at:40 | listed, fixed | 0 | $gap |  |"
+
+# --- The proof of a fix, one finding at a time.
+one='.findings = [{id: "f1", severity: "important", path: $at, line: 40, rounds: 0, comment: 31, text: $text, state: "open"}]'
+fixed="$one | .findings[0].state = \"fixed\""
+# unproven <name>: the row links to the thread, and the text is nowhere
+unproven() {
+  run NoYume/x
+  has "$1: no text" "$d/out" "| #108 | f1 | important | $at:40 | fixed | 0 | $(thread 108 31) |  |"
+  check_not "$1: the text is nowhere" grep -qF "$gap" "$d/out"
+}
+setup proof 108
+record 1 aaa "$one" >"$d/earlier-108.json"
+record 2 bbb "$fixed" >"$d/record-108.json"
+run NoYume/x
+has "the next review read another version of the file: the text" "$d/out" "| #108 | f1 | important | $at:40 | fixed | 0 | $gap |  |"
+record 2 bbb "$fixed | .findings[0].text = \"A pipe | in the text,\\nthen a second line, a fence \`\`\`sh rm\`\`\` and <!-- here.\"" >"$d/record-108.json"
+run NoYume/x
+has "a text is one line with nothing that ends a cell" "$d/out" "| #108 | f1 | important | $at:40 | fixed | 0 | A pipe / in the text, then a second line, a fence '''sh rm''' and &lt;!-- here. |  |"
+record 2 bbb "$fixed | .findings[0].text = \"y\" * 130" >"$d/record-108.json"
+run NoYume/x
+has "a text has at most 120 characters" "$d/out" "| #108 | f1 | important | $at:40 | fixed | 0 | $(printf 'y%.0s' $(seq 120)) |  |"
+record 2 bbb "$fixed | del(.reviewed.files[\$at])" >"$d/record-108.json"
+run NoYume/x
+has "the PR no longer changes the file: the text" "$d/out" "| #108 | f1 | important | $at:40 | fixed | 0 | $gap |  |"
+{ record 2 bbb "$fixed"; record 3 ccc "$fixed"; record 3 ccc "$fixed"; } >"$d/record-108.json"
+run NoYume/x
+has "reviews after the one that saw the fix change nothing" "$d/out" "| #108 | f1 | important | $at:40 | fixed | 0 | $gap |  |"
+record 2 aaa "$fixed" >"$d/record-108.json"
+unproven "the next review read the same version"
+record 2 aaa "$fixed | .reviewed.files[\$at] = \"aaa added -\"" >"$d/record-108.json"
+unproven "only the file's status differs"
+{ record 2 bbb "$one"; record 2 bbb "$fixed"; } >"$d/record-108.json"
+unproven "a run on a reply, in a record without by_reply"
+{ record 2 bbb "$one"; record 2 bbb "$fixed | .findings[0].by_reply = true"; record 3 ccc "$fixed | .findings[0].by_reply = true"; } >"$d/record-108.json"
+run NoYume/x
+has "a run on a reply, and then a review of new code: no text" "$d/out" "| #108 | f1 | important | $at:40 | fixed, by reply | 0 | $(thread 108 31) |  |"
+record 3 bbb "$fixed" >"$d/record-108.json"
+unproven "a review between the two is missing"
+record null bbb "$fixed" >"$d/record-108.json"
+unproven "the record doesn't count its reviews"
+record 2 bbb "$fixed | .reviewed.files = null" >"$d/record-108.json"
+unproven "the record names no files"
+record 2 bbb "$fixed" >"$d/record-108.json"
+record 1 aaa "$one | .reviewed = null" >"$d/earlier-108.json"
+unproven "the record before names no files"
+rm "$d/earlier-108.json"
+unproven "no record has it open"
 
 # --- A saved table from before the column gets a ?, and keeps every word of the owner's.
 setup old 108

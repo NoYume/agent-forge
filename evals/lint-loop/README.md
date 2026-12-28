@@ -89,7 +89,7 @@ Add their findings to the reviewer's record, which keeps a row for each after Gi
 cd <round> && review/review-tally NoYume/agent-forge --cases .claude/code-review/eval/cases.yaml --table evals/reviewer/agent-forge-tally.md
 ```
 
-It shows the text only of a finding that was fixed, cut to 120 characters. So read the full texts in the PRs. With the numbers from your list in the second line, this saves every comment that counts to a file, each under the call it came from, and prints the name of the file:
+It shows the text only of a finding whose fix the records prove, cut to 120 characters. So read the full texts in the PRs. With the numbers from your list in the second line, this saves every comment that counts to a file, each under the call it came from, and prints the name of the file:
 
 ```bash
 notes=$(mktemp) && (
@@ -107,7 +107,7 @@ notes=$(mktemp) && (
 
 Two more kinds of finding count:
 
-- **The rows marked `pre-existing`, `listed` or `listed, fixed` in the record.** They have no thread. A pre-existing one counts because the mistake had already been merged. A listed one came too late to block the PR. The row names the commit whose review has the text, and this prints every finding that the review of a commit has. For one marked `listed, fixed` take the PR's last commit, which `gh pr view <n> -R NoYume/agent-forge --json headRefOid --jq .headRefOid` prints:
+- **The rows marked `pre-existing`, `listed` or `listed, fixed` in the record.** They have no thread. A pre-existing one counts because the mistake had already been merged. A listed one came too late to block the PR. The row names the commit whose review has the text, and this prints every finding that the review of a commit has. Where the row shows a text, take the PR's last commit, which `gh pr view <n> -R NoYume/agent-forge --json headRefOid --jq .headRefOid` prints:
 
   ```bash
   found=$(gh api "repos/NoYume/agent-forge/commits/<commit>/check-runs?check_name=review%20verdict&filter=all" --jq '.check_runs[]
