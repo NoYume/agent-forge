@@ -89,7 +89,7 @@ What to do about CI:
 
 ### The checks in `review/checks/`
 
-Only agent-forge has these checks. Each looks for a mistake that its reviews kept finding. Today there is one.
+Only agent-forge has these checks. Each looks for a mistake that its reviews kept finding.
 
 `review/checks/failing-calls/check` finds the scripts that take a failed call for an answer, such as a script that reads "no" when `jq` could not read the file. It runs the test runners in `review/tests/` and lets one call to `jq`, `gh`, `curl`, `git` or `ruby` fail at a time in each script that they start. Then it compares the script's result with a normal run.
 
@@ -98,19 +98,20 @@ Only agent-forge has these checks. Each looks for a mistake that its reviews kep
 | `check` | Checks every script if a file that it looks at differs from `origin/dev`, and otherwise says that nothing has changed. It looks at `.github/agent-gate/`, `.github/verifier/`, `review/` and `ci.yml`, without the guard's own files. Changes that aren't committed count |
 | `check --script <name>` | Checks one script, given without its folder: `check --script verify-pick`. Repeat the option for more |
 | `check --all` | Checks every script, whatever has changed |
-| `check --script <name> --update` | Checks the script and writes its new numbers into the two lists beside `check` |
+| `check --script <name> --update` | Checks the script and writes its new numbers into the two lists beside `check`. While something is red or a run hangs, it writes nothing |
 
-`check --script verify-pick` takes about a minute, and `check --all` about half an hour with three processors. `FAILING_CALLS_JOBS=2` limits it to two test runners at a time.
+In a Linux container with three processors, `check --script verify-pick` took about a minute and `check --all` about half an hour. A busy Mac takes much longer. `FAILING_CALLS_JOBS=2` limits it to two test runners at a time.
 
 The exit status is 0 when nothing is red, 1 when something is, and 2 when the check itself failed. The other options are in `check --help`.
 
-In CI the numbered `failing-calls` jobs run the test runners, each its share, and `failing-calls-result` judges what they found. The red messages are in the log of `failing-calls-result`.
+In CI the numbered `failing-calls` jobs run the test runners, each its share, and `failing-calls-result` judges what they found. The red messages stand at the top of its step "Judge the failed calls".
 
 #### When the check itself fails
 
 After a 2 nothing was judged, and the message says what to look at or what to start again. Which jobs you re-run in CI depends on the job that failed:
 
-- A numbered job ends with a 2 when a test runner stopped or when a call could not be made to fail. Its log names the runner or the script. After the repair, or when the machine was the cause, re-running the failed jobs is enough.
+- A numbered job ends with a 2 when a test runner stopped, when a call could not be made to fail, or when a line in `scripts.tsv` or `exceptions.tsv` can't be read. Its log names the runner, the script or the line. After a repair, push: that starts a new run. When the machine was the cause, re-running the failed jobs is enough.
+- GitHub ends a numbered job that runs past its `timeout-minutes` in `ci.yml`, and such a job has no 2 and no message from the check. Re-run all jobs. If it happens again, move one of its runners to another numbered job.
 - When only `failing-calls-result` ends with a 2, re-run all jobs with `gh run rerun <run>`, without `--failed`. A rerun of the failed ones judges the same results again.
 
 `was red once, and the run that should confirm it did not end` means that the script went wrong when the named call failed, and hung in the next tries. Start the check again when the machine has less to do. If the message comes back, change the script so that it ends when this call fails.
@@ -136,11 +137,20 @@ Keep the call and what depends on it. A script that prints a message and goes on
 
 #### A listed place
 
-`listed:` stands before a place where the script said that something failed and went on with another result. That can be a safe fallback or the mistake with a message in front of it, so the check can't judge it and stays green. Three kinds of line need you:
+`listed:` stands before a place that the check can't judge, so it stays green. The line says what the check saw when the call failed:
 
-- `new listed place:` is one that `listed.tsv` doesn't hold. Read the script there: does it say what failed, and is the result safe? If one answer is no, repair it like a red place. If both are yes, say why in the PR's `## Verification` and run the check with `--update`.
+| The line says | What it means | What to do about a new one |
+| --- | --- | --- |
+| `went on after "..."` | The script printed this message and went on with another result. That can be a safe fallback or the mistake with a message in front of it | Read the script there: does it say what failed, and is the result safe? If one answer is no, repair it like a red place |
+| `ended with status 2 and no message` | The script stopped and printed nothing about it | Let the script say what failed |
+| `gives another result in each run` | Two runs differed in this place, so the check doesn't know what the failure changed | Look what differs: mostly a test or its stand-in depends on time or chance. Repair that |
+| `did not make this call again` | The run that should show the failure never came to the call | As above |
+| `did not end in two tries` | The script hung | Try again when the machine has less to do. If it hangs again, give the call or the loop around it an end |
+
+Repair the red places first, because `--update` writes nothing while something is red. Then two kinds of line need you:
+
+- `new listed place:` is one that `listed.tsv` doesn't hold. When it can stay as it is, say why in the PR's `## Verification` and run the check with `--update`.
 - `made 40 different calls, and 52 when the list was last updated` means that tests no longer reach some calls, or that your PR removed them. Look which it is before you run `--update`. Fewer than half of the calls is red.
-- `did not end in two tries` means that the script hung when the call failed. Try again when the machine has less to do. If it hangs again, give the call or the loop around it an end.
 
 #### An exception
 
@@ -152,7 +162,7 @@ Repair a red place wherever a line of code can do it. A result that is right alt
 | `script` | The file that makes the call, which is the first name in the message. It can be another one than the script you checked |
 | `text` | A part of what stands behind `Call:`, long enough to fit that one call. The place alone (`at verify-pick:68`) is refused |
 | `reason` | Why the result is right when this call fails |
-| `PR` | The PR's number, such as `#123` |
+| `PR` | Your PR's number, such as `#123`. Open the PR first, so that it has one |
 
 Show in the PR why the result is right. The file is in `review/`, so the PR waits for the user's sign-off, and accepting the exception is part of it. When a line no longer fits anything red, the check of all scripts is red until the line is gone.
 
