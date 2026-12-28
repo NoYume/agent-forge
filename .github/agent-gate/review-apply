@@ -42,7 +42,8 @@
 # everything the PR still lacks (review.jq), and this script takes each mark off, or puts in a comment's id, as soon as
 # GitHub has the thing. So the next run posts only what is missing. The text is empty before anything
 # is decided, and for a head that two PRs share.
-# Marks that stay on the record can put it over the limit: those of a run that stops. It then goes without the files the last review saw, and if that isn't enough, without the answers
+# Marks that stay on the record can put it over the limit: those of a run that stops or posts nothing, and an answer that
+# is kept back. It then goes without the files the last review saw, and if that isn't enough, without the answers
 # (stored in common.jq).
 # Nothing this script prints holds a token.
 # Env: GH_TOKEN (the app's token); REVIEW_THREAD_TOKEN; GATE_APP_SLUG, the app's slug, which finds
@@ -341,6 +342,8 @@ fi
 (( ! lacking )) || die "the PR still lacks what is named above. Rerun the review"
 
 # The verdict last, with the record as its text.
-write_check "$verdict" "$title" "$tmp/summary.md" "$tmp/record.json"
+jq -cj -L "$dir" 'include "common"; first(stored, error("it is too large"))' "$tmp/record.json" >"$tmp/state" 2>"$tmp/err" \
+  || die "can't store the review's record: $(head -n 1 "$tmp/err")"
+write_check "$verdict" "$title" "$tmp/summary.md" "$tmp/state"
 echo "$verdict $cause"
 [[ $verdict == pass ]] || exit 1
