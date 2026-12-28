@@ -137,7 +137,7 @@ notes=$(mktemp) && (
 
 Two more kinds of finding count:
 
-- **The rows marked `pre-existing`, `listed` or `listed, fixed` in the record.** They have no thread. A pre-existing one counts because the mistake had already been merged. A listed one came too late to block the PR. The row names the commit whose review has the text, and this prints every finding that the review of a commit has:
+- **Every row of the record that names a commit.** The finding got no thread. A pre-existing one counts because the mistake had already been merged. One marked `listed` came too late to block the PR, and one with an empty outcome can come from a review that ended after the sign-off. The commit's review has the text, and this prints every finding that the review of a commit has:
 
   ```bash
   found=$(gh api --paginate "repos/NoYume/agent-forge/commits/<commit>/check-runs?check_name=review%20verdict&filter=all&per_page=100" --jq '.check_runs[]
