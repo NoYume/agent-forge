@@ -2046,6 +2046,12 @@ su_without() { # <nth> <tool> <text> <argument of the script>...: for a call tha
   PATH="$tmp/failing:$PATH" FAIL_NTH=$nth FAIL_TOOL=$tool FAIL_TEXT=$text su "$@"
 }
 su_failing() { su_without "$@"; check "$what: the call that fails was made" test "$(wc -l <"$c/matched")" -ge "$1"; }   # the same, for a call that it makes
+su_hooked() { # <hook> <nth> <text> <argument of the script>...: bash reads $tmp/<hook>.sh before the script
+  local hook=$1 nth=$2 text=$3; shift 3
+  : >"$c/matched"; : >"$c/log"; : >"$c/input.log"
+  BASH_ENV=$tmp/$hook.sh BASH_COMPAT=50 FAIL_NTH=$nth FAIL_TEXT=$text su "$@"
+  check "$what: the call that fails was made" test "$(wc -l <"$c/matched")" -ge "$nth"
+}
 written() { grep -E '^api -X (PUT|POST) ' "$c/log" | cut -d' ' -f4 | grep -F "repos/NoYume/stub/$1" || true; }   # written <path>: the writes to it
 # <tool>|<what fails>|<nth>|<the call>|<what isn't read>|<the ruleset that is written all the same>. CI has a new job, so a run
 # writes both. The sort of the CI jobs has no arguments, and it is the first one of a run.
@@ -2093,17 +2099,22 @@ su_failing 1 grep '-E \.ya'; want_rc "$what: run" 1
 check "$what: run says so" grep -qF "Couldn't read the workflows on main, so setup takes no CI check out of the rulesets." "$c/out"
 check "$what: the check stays" test "$(contexts 'agent-pr: dev')" = 'review,risk-gate (dev),risk-gate verdict (dev),check'
 su_failing 1 grep '-E \.ya' --check; check "$what: check says so" grep -qF 'the workflows on main not read' "$c/out"
-# The gate's workflow on main says which checks the rulesets require. The first search for the environment is in the review's.
-while IFS='|' read -r what nth text; do
-  what="a failed grep, $what"; new_repo current; verdict_wf
-  su_failing "$nth" grep "$text"; want_rc "$what: run" 1
+# The gate's workflow says which checks the rulesets require, and what an update's PR asks of the owner. bash reads the hook
+# before the script, and only there: cat fails in the function that FAIL_TEXT names.
+cat >"$tmp/no_cat.sh" <<'EOF'
+unset BASH_ENV
+cat() { [[ ${FUNCNAME[1]} != "$FAIL_TEXT" ]] || { echo >>"$STUB_DIR/matched"; return 1; }; command cat "$@"; }
+EOF
+for f in per_base writes_verdict; do
+  what="a failed cat in $f"; new_repo current; verdict_wf
+  su_hooked no_cat 1 "$f"; want_rc "$what: run" 1
   check "$what: run says so" grep -qF "Couldn't read the gate workflow on main, so the rulesets are left as they are." "$c/out"
   check "$what: run writes no ruleset" test -z "$(written rulesets)"
-  su_failing "$nth" grep "$text" --check; check "$what: check says so" grep -qF 'gate workflow on main not read' "$c/out"
-done <<'CASES'
-the gate's check name|1|name: risk-gate (dev)
-the gate's verdict|2|environment: agent-verdict
-CASES
+  su_hooked no_cat 1 "$f" --check; check "$what: check says so" grep -qF 'gate workflow on main not read' "$c/out"
+  new_repo old; su_hooked no_cat 1 "$f" --update; want_rc "$what: update" 1
+  check "$what: update says so" grep -qF 'agent-repo-setup --update: searching .github/workflows/risk-gate.yml failed.' "$c/err"
+  check_not "$what: no branch pushed" branch_exists
+done
 # A branch of someone else's can deploy to agent-verdict, so no secret goes there. The first list is the one of agent-model.
 what="a failed grep, the other branches that an environment admits"
 new_repo current; env_branches agent-verdict main other; : >"$c/environments/agent-verdict/secrets"
@@ -2135,6 +2146,61 @@ the repo's secrets|-cx |the repo's secrets|secret set
 an environment's secrets|xF AGENT_APP_KEY|the secrets in environment agent-verdict|secret set
 the repo's variables|xF AGENT_APP_CLIENT_ID=|the repo's variables|variable set
 CASES
+# bash 3.2 writes the text of a <<< to a file. When it can't, on a full disk for one, it skips the command, and the status is 1
+# as for a grep that finds nothing. bash 5 does so for a long text, and with BASH_COMPAT=50 for every text. The hook lets no file
+# grow while the FAIL_NTH-th command that fits FAIL_TEXT runs. A loop has no command of its own before it has its text, so the
+# limit also holds for a (( )) and a loop behind that command.
+cat >"$tmp/no_file.sh" <<'EOF'
+unset BASH_ENV
+most=$(ulimit -H -f)
+no_file() {
+  [[ $1 == '(('* ]] || ulimit -S -f "$most"
+  [[ $1 == $FAIL_TEXT ]] || return 0
+  echo >>"$STUB_DIR/matched"
+  (( $(wc -l <"$STUB_DIR/matched") != FAIL_NTH )) || ulimit -S -f 0
+}
+trap '' XFSZ; set -T; trap 'no_file "$BASH_COMMAND"' DEBUG
+EOF
+what="no here-string, the other branches that an environment admits"
+new_repo current; env_branches agent-verdict main other; : >"$c/environments/agent-verdict/secrets"
+su_hooked no_file 2 'grep -vxF *'; want_rc "$what: run" 1
+check "$what: run says so" grep -qF "Couldn't read the branches environment agent-verdict admits, so setup left that alone." "$c/out"
+check "$what: run stores no secret" test ! -s "$c/environments/agent-verdict/secrets"
+su_hooked no_file 2 'grep -vxF *' --check; check "$what: check says so" grep -qF 'the branches environment agent-verdict admits not read' "$c/out"
+# The sixth text that a run searches is main's review.yml, after three labels and the branches of two environments.
+new_repo current; review_wf; verdict_wf; touch "$c/repo_secret_gone"; put_ruleset 1 'agent-pr: dev' "$dev_ok,review verdict@6294574"
+what="no here-string, the review on main"
+su_hooked no_file 6 'grep -? "${@:3}" *'; want_rc "$what: run" 1
+check "$what: run says so" grep -qF "Couldn't read the review workflow on main, so setup left that alone." "$c/out"
+check_not "$what: run stores no token for the whole repo" logged 'secret set'
+check "$what: run writes no ruleset" test -z "$(written rulesets)"
+what="no here-string, the repo's secrets"
+su_hooked no_file 1 'grep -cx *'; want_rc "$what: run" 1
+check "$what: run says so" grep -qF "Couldn't read the repo's secrets, so setup left that alone." "$c/out"
+su_hooked no_file 1 'grep -cx *' --check; want_rc "$what: check" 1
+# Without the gate on dev there is nothing to compare, and main's comes second.
+for nth in 1 2; do
+  what="no here-string, the gate files, comparison $nth"
+  su_hooked no_file "$nth" "grep -? '^?.github/workflows/risk-gate*"; want_rc "$what: run" 1
+  check "$what: run says so" grep -qF 'Gate files not compared with the templates' "$c/out"
+  su_hooked no_file "$nth" "grep -? '^?.github/workflows/risk-gate*" --check; want_rc "$what: check" 1
+done
+# These texts don't go through a file, so the run does its work as always. <the command>|<what it is about>
+while IFS='|' read -r text what; do
+  what="no file for a here-string, $what"; new_repo current; ci_wf; verdict_wf; put_ruleset 1 'agent-pr: dev' "$dev_ok,check"
+  su_hooked no_file 1 "$text"; want_rc "$what: run" 0
+  check "$what: dev's checks stay" test "$(contexts 'agent-pr: dev')" = 'review,risk-gate (dev),risk-gate verdict (dev),check'
+done <<'CASES'
+per_base*|the gate's check name
+writes_verdict*|the gate's verdict
+grep -E *|the repo's own workflows
+ci_files=$(*grep*|the loop over them
+CASES
+what="no file for a here-string, the workflows that Ruby can't read"
+new_repo current; ci_wf; verdict_wf; ci_file broken.yml <<<'jobs: [unclosed'; put_ruleset 1 'agent-pr: dev' "$dev_ok,check,e2e@77"
+su_hooked no_file 1 'ci_broken=$(*'; want_rc "$what: run" 1
+check "$what: run says so" grep -qF "Couldn't read broken.yml on main, so setup takes no CI check out of the rulesets." "$c/out"
+check "$what: the checks stay" test "$(contexts 'agent-pr: dev')" = 'review,risk-gate (dev),risk-gate verdict (dev),check,e2e'
 # With the rules on dev unread the deletion of merged branches stays as it is, whatever else fails.
 what="a failed awk, the merge settings"; new_repo current
 STUB_FAIL='rules/branches/dev' su_without 1 awk '{print $2}'; want_rc "$what: run" 1
@@ -2212,8 +2278,6 @@ git|the review on dev|show origin/dev:.github/workflows/review.yml|reading .gith
 git|the gate on dev|show origin/dev:.github/workflows/risk-gate.yml|reading .github/workflows/risk-gate.yml on origin/dev failed.
 git|the default branch|symbolic-ref|reading refs/remotes/origin/HEAD failed.
 grep|the event of the review|pull_request_target:|searching .github/workflows/review.yml failed.
-grep|the gate's check name|name: risk-gate (dev)|searching .github/workflows/risk-gate.yml failed.
-grep|the gate's verdict|environment: agent-verdict|searching .github/workflows/risk-gate.yml failed.
 grep|the starter|-qx REVIEW.md|searching the added files failed.
 CASES
 # grep, sed, awk and sort compare the gate files with the templates. When one of them fails, the files are neither up to date nor
