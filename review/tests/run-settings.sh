@@ -101,7 +101,7 @@ go scripts/settings.sh pull; is "pull gives back the same file" "" "$(diff "$c/b
 
 # --- The prefix changes outside agent-forge, and it goes when settings/claude.json no longer has it.
 jq '.env.CLAUDE_CODE_SHELL_PREFIX = "/y"' "$live" >"$c/x"; cp "$c/x" "$live"
-go scripts/settings.sh status; is "another prefix is drift" drift "$out"
+go scripts/settings.sh status; is "another prefix is drift" "drift: env" "$out"
 go scripts/settings.sh push; is "push stops on drift" 1 "$rc"
 go scripts/settings.sh push --force; live_is "push --force puts it back" "\"$c/home/.claude/hooks/home-guard\"" .env.CLAUDE_CODE_SHELL_PREFIX
 jq 'del(.env)' "$c/before" >"$forge/settings/claude.json"
@@ -109,6 +109,67 @@ go scripts/settings.sh push; live_is "the prefix is gone and the other variable 
 cp "$c/before" "$forge/settings/claude.json"; jq 'del(.env)' "$live" >"$c/x"; cp "$c/x" "$live"
 go scripts/settings.sh push; jq 'del(.env)' "$c/before" >"$forge/settings/claude.json"
 go scripts/settings.sh push; live_is "no empty env is left" false 'has("env")'
+
+# --- Each key counts by itself. It was changed outside agent-forge when it has neither the value of the last push nor
+# agent-forge's.
+world keys
+go scripts/link.sh
+base=$c/home/.claude/.forge-settings-base.json; cp "$live" "$c/live"; cp "$base" "$c/base"; cp "$forge/settings/claude.json" "$c/mine"
+# state <live> <base> <agent-forge>: what jq does to each of the three files. A base "gone" is no file.
+state() {
+  jq "$1" "$c/live" >"$live"; jq "$3" "$c/mine" >"$forge/settings/claude.json"
+  if [[ $2 == gone ]]; then rm -f "$base"; else jq "$2" "$c/base" >"$base"; fi
+}
+seen() { (cd "$c/home/.claude" && find . -type f -exec cksum {} + | LC_ALL=C sort -k3); }
+while IFS=';' read -r want now last mine; do
+  name="live '$now', base '$last', agent-forge '$mine'"
+  state "$now" "$last" "$mine"; before=$(seen)
+  go scripts/settings.sh status; is "$name: status" "$want" "$out"
+  go scripts/settings.sh diff
+  if [[ $want == drift:* ]]; then has "$name: diff" "changed outside agent-forge: ${want#drift: }" "$out"; else is "$name: diff names no key" "" "$(grep 'changed outside' <<<"$out")"; fi
+  go scripts/settings.sh push
+  if [[ $want == drift:* ]]; then
+    is "$name: push" 1 "$rc"; has "$name: push names the keys" "was changed outside agent-forge: ${want#drift: }. Run" "$out"
+    is "$name: push writes nothing" "$before" "$(seen)"
+  else
+    is "$name: push" 0 "$rc"; go scripts/settings.sh status; is "$name: status after it" in-sync "$out"
+    is "$name: the base after it" "" "$(diff <(jq -S . "$forge/settings/claude.json") "$base")"
+    live_is "$name: another program's keys stay" '["/x",true,1]' '[.env.OTHER, .voice, (.hooks.Stop | length)]'
+    is "$name: no other file is left" "" "$(find "$c/home/.claude" -maxdepth 1 -name '.settings.*')"
+  fi
+done <<'EOF'
+in-sync;.;.;.
+unpushed;.;.enabledPlugins = {};.
+unpushed;.;.enabledPlugins = {} | del(.env, .hooks.ConfigChange);.
+unpushed;.theme = "new" | del(.env.CLAUDE_CODE_SHELL_PREFIX, .hooks.ConfigChange);.theme = "old" | del(.env, .hooks.ConfigChange);.theme = "new"
+unpushed;.;.;del(.theme) | .model = "x"
+unpushed;del(.theme);.;del(.theme)
+drift: theme;.theme = "mine";.;.
+drift: theme;.theme = "mine";.theme = "old";.theme = "new"
+drift: theme;.theme = "mine";.enabledPlugins = {};.model = "x"
+drift: theme;del(.theme);.;.theme = "new"
+drift: model, theme;.theme = "mine" | .model = "mine";.;.
+drift: hooks;.hooks.PreToolUse[0].matcher = "Edit";.;.
+drift: env;.env.CLAUDE_CODE_SHELL_PREFIX = "/y";.;.
+unpushed;.;gone;.
+unpushed;del(.theme);gone;.
+drift: theme;.theme = "mine";gone;.
+drift: hooks, permissions;.;gone;.permissions.deny += ["Read(new)"] | del(.hooks.ConfigChange)
+drift: hooks;.hooks = {SessionStart: .hooks.SessionStart};gone;.
+EOF
+for text in '' '{"theme' '[]' 'null'; do
+  state '.theme = "mine"' . .; echo "$text" >"$base"
+  go scripts/settings.sh status; is "a changed key and the base '$text'" "drift: theme" "$out"
+done
+# A new machine: no base, and the live file has no hook of agent-forge.
+state '{theme: "mine", voice, hooks: {Stop: .hooks.Stop}}' gone .
+go scripts/settings.sh status; is "a new machine" unpushed "$out"
+go scripts/link.sh; is "a new machine: link.sh" 0 "$rc"; live_is "a new machine: agent-forge's value" "$(jq .theme "$forge/settings/claude.json")" .theme
+is "a new machine: the file before it" '"mine"' "$(jq .theme "$c/home/.claude/.forge-settings-prev.json")"
+# A wrapper that doesn't work stops the push, and no file of the attempt stays.
+state . '.theme = "old"' '.theme = "new"'; rm "$c/home/.claude/hooks/home-guard"
+jq '.theme = "old"' "$live" >"$c/x"; cp "$c/x" "$live"; before=$(seen)
+go scripts/settings.sh push; is "a push that stops at the wrapper" 1 "$rc"; is "a push that stops at the wrapper writes nothing" "$before" "$(seen)"
 
 # --- What push refuses.
 world push
@@ -278,11 +339,16 @@ for text in '' '{}' '{"theme'; do
   echo "$text" >"$c/home/.claude/.forge-settings-base.json"; go scripts/sync.sh
   is "the base '$text' is written again" "$(jq -S .hooks "$forge/settings/claude.json")" "$(jq -S .hooks "$c/home/.claude/.forge-settings-base.json")"
 done
+# Without a base a start can't tell who changed a key, so it writes nothing and names the key.
+jq '.theme = "mine"' "$live" >"$c/x"; cp "$live" "$c/live"; cp "$c/x" "$live"; rm "$c/home/.claude/.forge-settings-base.json"
+go scripts/sync.sh; has "no base and a changed key: the start" "settings.json changed outside agent-forge: theme. Run $forge/scripts/settings.sh diff." "$out"
+live_is "no base and a changed key: it stays" '"mine"' .theme; is "no base and a changed key: no base is made" "" "$(ls "$c/home/.claude/.forge-settings-base.json" 2>/dev/null)"
+cp "$c/live" "$live"; go scripts/sync.sh
 # Settings that changed by hand stop the push, and then nothing says that the update is live.
 commit '.theme = "green"'; rm "$c/home/.claude/.forge-sync-stamp"
 jq '.theme = "mine"' "$live" >"$c/x"; cp "$c/x" "$live"
 go scripts/sync.sh; is "changed settings: status" 2 "$rc"
-has "changed settings: the message" "agent-forge: 1 new commit(s) came in on dev, but not everything in the checkout is live: settings: $live changed since the last push" "$out"
+has "changed settings: the message" "agent-forge: 1 new commit(s) came in on dev, but not everything in the checkout is live: settings: nothing was pushed, because $live was changed outside agent-forge: theme." "$out"
 live_is "changed settings stay" '"mine"' .theme
 go scripts/sync.sh; is "the next start leaves it to doctor.sh" "agent-forge needs attention:" "$(head -n 1 <<<"$out")"
 go scripts/settings.sh push --force
