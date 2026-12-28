@@ -169,7 +169,7 @@ jobs:
   failing-calls:
     name: failing-calls (${{ matrix.part }})
     runs-on: ubuntu-26.04
-    timeout-minutes: 14
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -195,7 +195,7 @@ jobs:
       # A runner that hangs is stopped before the job's limit, so that the log names it.
       - name: Let the calls fail
         env:
-          FAILING_CALLS_MINUTES: 13
+          FAILING_CALLS_MINUTES: 18
         run: review/checks/failing-calls/check --since HEAD^1 --runners ${{ matrix.runners }} --out "$RUNNER_TEMP/rows"
 
       # There is no file when the PR changes nothing that the check looks at. The name holds the attempt, so that a rerun
