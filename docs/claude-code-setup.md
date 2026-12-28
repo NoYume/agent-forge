@@ -720,6 +720,7 @@ With Claude Code's own sandbox on (`/sandbox`), macOS allows no second one aroun
 - Programs that write a temporary file in `~/Backups/` and then rename or reopen it, such as `rsync`, `zip`, `git clone`, `git init`, `git bundle create`, `install` and `sqlite3 .backup`. They also leave that file behind. Write the backup somewhere else and `mv` it there.
 - `cp -R`, `cp -a` and `ditto` of a folder with a symbolic link in it into `~/Backups/`, such as one with `node_modules/.bin` or a virtual environment. The content arrives, but they end with status 1, and a script with `set -e` stops there. `tar`, `>` and `cp -p` of a single file work.
 - A browser or Electron app that sets up its own sandbox and isn't in the profile's list. Start it with `--no-sandbox`, or add it to the list.
+- Any command, with `/sandbox` on and `permissions.blockReadsOutsideWorkingDirectories` set as well. Bash can't read the wrapper then and says `home-guard: Operation not permitted`. Switch one of the two off.
 
 **When a command fails:**
 
