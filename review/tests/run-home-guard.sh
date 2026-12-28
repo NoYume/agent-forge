@@ -218,6 +218,7 @@ guard=$tmp/guard/home-guard
 for word in install uninstall update remove enable disable 'marketplace add'; do
   has "claude plugin $word gets a word on stderr" "in your own terminal" "$(run ": claude plugin $word x")"
 done
+has "a command that only names one gets a word that is right too" "If this one is meant to, run claude plugin in your own terminal" "$(run ": grep 'claude plugin install' x")"
 is "claude plugin list gets none" "rc=0" "$(run ': claude plugin list')"
 is "and nothing on stdout" "" "$("$guard" ': claude plugin install x' 2>/dev/null)"
 is "other commands get none" "rc=0" "$(run ': claude --version')"
