@@ -116,15 +116,18 @@ for n in $numbers; do
     def place($sha): if (.comment | type) == "number" then "see [its thread](https://github.com/\($repo)/pull/\($n)#discussion_r\(.comment))"
       else "see the review of \($sha)" end;
     # Whether the records prove that the code of this finding was fixed: the review that found it fixed is the
-    # next one after the last that had it open, and read another version of its file.
+    # next one after the last that had it open, and read another version of its file. The old version under
+    # another name is none.
     def proven($states):
       . as $f
       | [$states[].state | (.reviews | numbers // null) as $reviews | (.reviewed.files? | objects // null) as $files | .findings[]? | objects
-          | select(.id == $f.id) | {state, $reviews, version: (if $files == null then null else $files[$f.path | tostring] // "-" | tostring | split(" ")[0] end)}] as $seen
+          | select(.id == $f.id) | {state, $reviews, version: (if $files == null then null else $files[$f.path | tostring] // "-" | tostring | split(" ")[0] end),
+              versions: [$files // {} | .[] | tostring | split(" ")[0]]}] as $seen
       | ($seen | map(.state != "fixed") | rindex(true)) as $open
       | $f.state == "fixed" and $f.by_reply != true and $open != null
         and ($seen[$open] as $before | $seen[$open + 1] as $after
           | $before.version != null and $after.version != null and $before.version != $after.version
+            and ($after.versions | index([$before.version])) == null
             and $before.reviews != null and $after.reviews == $before.reviews + 1);
     def outcome:
       if .state == "listed" then "listed"
