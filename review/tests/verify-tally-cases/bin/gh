@@ -13,7 +13,7 @@
 # As GitHub does, a list gives only its first page without --paginate, 30 entries unless per_page says
 # otherwise. A call whose arguments contain $STUB_FAIL is refused: the body on stdout with no final line
 # break, gh's own line on stderr. With $STUB_HALF, a list that contains it gives its first page and is
-# then refused.
+# then refused. $STUB_SAYS is gh's line for both when it is set.
 #
 # Every answer about a PR comes from that one history. $STUB_NO_COMMIT names a commit GitHub no longer has,
 # after a force-push: it is in no list, its force-push names no commit, and its checks are refused, with
@@ -30,7 +30,7 @@ orig=$*
 printf '%s\n' "${orig//$'\n'/ }" >>"$STUB_DIR/log"
 refuse() {
   printf '{"message":"Server Error","status":"500"}'
-  echo "gh: Server Error (HTTP 500)" >&2
+  echo "${STUB_SAYS:-gh: Server Error (HTTP 500)}" >&2
   exit 1
 }
 [[ -z ${STUB_FAIL:-} || " $orig " != *"$STUB_FAIL"* ]] || refuse
