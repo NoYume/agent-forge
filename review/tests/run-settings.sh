@@ -235,6 +235,7 @@ steps=$(grep -oE "$forge/scripts/[a-z]+\.sh( unwrap)?" <<<"$out")
 is "sandbox-exec refuses: the commands to run" "$forge/scripts/link.sh $forge/scripts/settings.sh unwrap " "$(tr '\n' ' ' <<<"$steps")"
 go scripts/link.sh; command_in_session 'printf ran'; is "sandbox-exec refuses: link.sh doesn't help" 71 "$rc"
 go scripts/settings.sh unwrap; is "unwrap" 0 "$rc"; has "unwrap says what follows" "Restart the open sessions" "$out"
+has "unwrap says what settings-guard will do" "They will now say that the guard is gone. That is this change, so leave the file as it is" "$out"
 command_in_session 'printf ran'; is "after unwrap a command runs" "0 ran" "$rc $out"
 is "unwrap changes nothing else" "" "$(exec 2>&1; diff <(jq -S 'del(.env.CLAUDE_CODE_SHELL_PREFIX)' "$c/live") <(jq -S . "$live"); diff "$c/base" "$base"; find "$c/home/.claude" -name '.settings.*')"
 go scripts/sync.sh; command_in_session 'printf ran'; is "the next start leaves it off" "0 ran" "$rc $out"
