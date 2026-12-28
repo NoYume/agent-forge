@@ -39,6 +39,8 @@ world() {
   mkdir -p "$c/home/.claude" "$forge"
   jq -n '{theme: "light", voice: true, env: {OTHER: "/x"}, hooks: {Stop: [{hooks: [{type: "command", command: "/x/.orca/agent-hooks/stop"}]}]}}' >"$live"
   (cd "$root" && tar -cf - scripts settings global skills vendor/skills review/*-guard* review/agent-* review/templates) | tar -xf - -C "$forge"
+  # On a Mac the wrapper protects the home folder that the system names, and here that has to be the made-up one.
+  sed "s|^home=.*|home='$c/home'|" "$root/review/home-guard" >"$forge/review/home-guard"
   git -C "$forge" init -q -b dev
   git -C "$forge" add -A
   git -C "$forge" -c user.name=t -c user.email=t@example.com commit -qm 1
@@ -47,11 +49,50 @@ world() {
 go() { local s=$1; shift; rc=0; out=$(HOME=$c/home "$forge/$s" "$@" 2>&1 </dev/null) || rc=$?; }
 live_is() { is "$1" "$2" "$(jq -c "$3" "$live")"; }
 
-# --- link.sh links the wrapper and its profile, and settings.sh names the wrapper by its real path.
+# --- link.sh puts copies of the guard, the wrapper and its profile into hooks/.
+world copies
+hooks=$c/home/.claude/hooks displaced=$c/home/.claude/.forge-displaced
+# whole <name>: hooks/ has the files of the checkout, as files of its own, and nothing else.
+whole() {
+  is "$1: hooks/ has the three files" "git-guard.sh home-guard home-guard.sb " "$(ls -A "$hooks" | tr '\n' ' ')"
+  is "$1: they are copies" "" "$(find "$hooks" -type l; for f in git-guard.sh home-guard home-guard.sb; do diff "$forge/review/$f" "$hooks/$f"; done)"
+  is "$1: the wrapper runs" ran "$("$hooks/home-guard" 'printf ran')"
+  is "$1: nothing was moved aside" "" "$(ls "$displaced" 2>/dev/null)"
+}
+go scripts/link.sh --dry-run; has "a dry run names a copy" "would copy: $forge/review/git-guard.sh" "$out"; is "a dry run makes none" "" "$(ls "$hooks" 2>/dev/null)"
+go scripts/link.sh; is "link.sh" 0 "$rc"; whole "a first run"
+is "CLAUDE.md is a link" "$forge/global/CLAUDE.md" "$(readlink "$c/home/.claude/CLAUDE.md")"
+go scripts/link.sh --check; is "--check after it" "0 " "$rc $out"
+for damage in 'echo x >>"$hooks/git-guard.sh"' ': >"$hooks/home-guard"' 'rm "$hooks/home-guard.sb"' 'chmod 644 "$hooks/git-guard.sh"' \
+              'ln -sf "$forge/review/git-guard.sh" "$hooks/git-guard.sh"' 'ln -sf "$forge/review/home-guard" "$hooks/home-guard"'; do
+  eval "$damage"; name=$(sed 's/.*hooks.\([a-z.-]*\)"$/\1/' <<<"$damage")
+  go scripts/link.sh --check; is "$damage: --check" 1 "$rc"; has "$damage: --check names it" "$hooks/$name" "$out"
+  go scripts/doctor.sh; has "$damage: doctor.sh names it" "$hooks/$name" "$out"
+  go scripts/link.sh; is "$damage: link.sh" 0 "$rc"; whole "$damage"
+done
+
+# What happens to the checkout stays there.
+for damage in ': >"$forge/review/git-guard.sh"' 'rm "$forge/review/git-guard.sh"'; do
+  cp -p "$forge/review/git-guard.sh" "$c/git-guard.sh"; eval "$damage"
+  go scripts/link.sh; is "$damage: link.sh" 1 "$rc"; has "$damage: link.sh names it" "review/git-guard.sh" "$out"
+  is "$damage: the guard in hooks/ stays" "" "$(diff "$c/git-guard.sh" "$hooks/git-guard.sh")"
+  cp -p "$c/git-guard.sh" "$forge/review/git-guard.sh"
+done
+# A full disk: cp writes a part of the file, and once it doesn't even say so.
+mkdir "$c/bin"; echo x >>"$forge/review/git-guard.sh"; git -C "$forge" -c user.name=t -c user.email=t@example.com commit -qam 2
+for status in 1 0; do
+  printf '#!/bin/bash\nhead -c 100 "${@: -2:1}" >"${@: -1}"; exit %s\n' "$status" >"$c/bin/cp"; chmod 755 "$c/bin/cp"
+  PATH=$c/bin:$PATH go scripts/link.sh; is "half a copy, status $status of cp: link.sh" 1 "$rc"; has "half a copy, status $status of cp: the message" "could not be copied: $hooks/git-guard.sh" "$out"
+  is "half a copy, status $status of cp: the old guard stays" "" "$(diff "$c/git-guard.sh" "$hooks/git-guard.sh")"
+done
+go scripts/link.sh; whole "after the full disk"
+go scripts/link.sh --unlink; is "--unlink" 0 "$rc"; mv "$forge" "$c/gone"
+is "without agent-forge the wrapper still runs" ran "$("$hooks/home-guard" 'printf ran')"
+is "without agent-forge no link is left" "" "$(find "$c/home/.claude" -type l)"
+
+# --- settings.sh names the wrapper by its real path.
 world link
-go scripts/link.sh; is "link.sh" 0 "$rc"
-is "the wrapper runs through its link" ran "$("$c/home/.claude/hooks/home-guard" 'printf ran')"
-is "the profile is beside the link" "$forge/review/home-guard.sb" "$(readlink "$c/home/.claude/hooks/home-guard.sb")"
+go scripts/link.sh
 live_is "the prefix is the real path" "\"$c/home/.claude/hooks/home-guard\"" .env.CLAUDE_CODE_SHELL_PREFIX
 live_is "another program's variable and hook stay" '["/x","/x/.orca/agent-hooks/stop",true]' '[.env.OTHER, .hooks.Stop[0].hooks[0].command, .voice]'
 go scripts/settings.sh status; is "status after a push" in-sync "$out"
@@ -72,10 +113,20 @@ go scripts/settings.sh push; live_is "no empty env is left" false 'has("env")'
 # --- What push refuses.
 world push
 cp "$live" "$c/before"
-mkdir "$c/home/.claude/hooks"; printf '#!/bin/bash\nexit 1\n' >"$c/home/.claude/hooks/home-guard"; chmod 755 "$c/home/.claude/hooks/home-guard"
-go scripts/settings.sh push; is "a wrapper that doesn't work: status" 1 "$rc"; has "a wrapper that doesn't work: message" "$c/home/.claude/hooks/home-guard doesn't work" "$out"
-is "a wrapper that doesn't work: the live file stays" "" "$(diff "$c/before" "$live")"
-rm "$c/home/.claude/hooks/home-guard"
+mkdir "$c/home/.claude/hooks"; prefix=$c/home/.claude/hooks/home-guard
+while IFS='|' read -r why text; do
+  printf "$text" >"$prefix"; chmod 755 "$prefix"
+  go scripts/settings.sh push; is "the wrapper '$text': status" 1 "$rc"; has "the wrapper '$text': message" "$prefix doesn't work: $why" "$out"
+  is "the wrapper '$text': the live file stays" "" "$(diff "$c/before" "$live")"
+done <<'EOF'
+a command that it starts does nothing|
+a command that it starts does nothing|#!/bin/bash\n
+it fails|#!/bin/bash\nexit 1\n
+broken|#!/bin/bash\necho broken >&2; exit 1\n
+EOF
+printf '#!/bin/bash\necho open\n' >"$prefix"; go scripts/settings.sh push
+is "a wrapper that lets a command write: only a Mac has another" "$([[ $OSTYPE != darwin* ]] || echo "$c/before")" "$(diff -q "$c/before" "$live" >/dev/null && echo "$c/before")"
+cp "$c/before" "$live"; rm -f "$prefix" "$c/home/.claude/.forge-settings-base.json"
 go scripts/settings.sh push; is "no wrapper: status" 1 "$rc"; is "no wrapper: the live file stays" "" "$(diff "$c/before" "$live")"
 chmod 444 "$live"
 go scripts/settings.sh push; is "a file that can't be written: status" 1 "$rc"; has "a file that can't be written: message" "in your own terminal: $forge/scripts/settings.sh push" "$out"
@@ -109,7 +160,15 @@ done <<'EOF'
 0||.
 0||.theme = "light" | .permissions.deny += ["Read(x)"] | .permissions.allow = []
 0||.hooks.PreToolUse += [{matcher: "Edit", hooks: [{type: "command", command: "x"}]}]
-2|git-guard.sh is missing or changed|{}
+0||.env.OTHER = "/y"
+2|the hook of git-guard.sh is missing or changed; the hook of settings-guard is missing or changed; the variable CLAUDE_CODE_SHELL_PREFIX is missing or changed; these deny rules are missing: |{}
+2|the hook of settings-guard is missing or changed|del(.hooks.ConfigChange)
+2|the hook of settings-guard is missing or changed|del(.hooks.ConfigChange[0].hooks[0].onFailure)
+2|the variable CLAUDE_CODE_SHELL_PREFIX is missing or changed|del(.env.CLAUDE_CODE_SHELL_PREFIX)
+2|the variable CLAUDE_CODE_SHELL_PREFIX is missing or changed|del(.env)
+2|the variable CLAUDE_CODE_SHELL_PREFIX is missing or changed|.env.CLAUDE_CODE_SHELL_PREFIX = ""
+2|the variable CLAUDE_CODE_SHELL_PREFIX is missing or changed|.env.CLAUDE_CODE_SHELL_PREFIX = "$HOME/.claude/hooks/home-guard"
+2|git-guard.sh is missing or changed|.hooks.PostToolUse = .hooks.PreToolUse | del(.hooks.PreToolUse)
 2|git-guard.sh is missing or changed|del(.hooks)
 2|git-guard.sh is missing or changed|del(.hooks.PreToolUse)
 2|git-guard.sh is missing or changed|.hooks.PreToolUse[0].hooks |= map(select(.command != "~/.claude/hooks/git-guard.sh"))
@@ -122,6 +181,8 @@ done <<'EOF'
 2|not one JSON object|., .
 2|jq can't read it|.permissions.deny = "x"
 EOF
+jq 'del(.env)' "$good" >"$changed"; judge 2 "" "no variables"
+is "only what is gone is named" "settings-guard: $changed: the variable CLAUDE_CODE_SHELL_PREFIX is missing or changed" "$(cat "$c/err")"
 : >"$changed"; judge 2 "not one JSON object" "an empty file"
 head -c 300 "$good" >"$changed"; judge 2 "jq can't read it" "half a file"
 rm "$changed"; judge 2 "jq can't read it" "no file"
@@ -132,18 +193,28 @@ hook '{}'; is "without a name it looks at the user's settings" 2 "$rc"
 hook 'x'; is "input that isn't JSON" 2 "$rc"
 cp "$good" "$changed"; hook '{}'; is "without a name, and the user's settings are good" 0 "$rc"
 is "one line in the log for each time" 3 "$(wc -l <"$log" | tr -d ' ')"
-rm "$forge/settings/claude.json"; cp "$good" "$changed"
-hook "$event"; is "without agent-forge's settings it can't say yes" 2 "$rc"
+
+# It compares with what was pushed last. The checkout can be ahead of that, and then the untouched file is no false alarm.
+base=$c/home/.claude/.forge-settings-base.json; cp "$base" "$c/base"
+jq '.permissions.deny += ["Read(new)"]' "$forge/settings/claude.json" >"$c/x"; cp "$c/x" "$forge/settings/claude.json"
+judge 0 "" "a checkout with a new deny rule that isn't pushed"
+echo '{}' >"$forge/settings/claude.json"; echo '{}' >"$changed"; judge 2 "git-guard.sh is missing or changed" "an emptied settings/claude.json asks for no less"
+cp "$c/x" "$forge/settings/claude.json"; cp "$good" "$changed"
+rm "$base"; judge 2 "these deny rules are missing: Read(new)" "without a base it compares with the checkout"
+for text in '' '{}'; do echo "$text" >"$base"; judge 2 "agent-forge has no guard to compare it with" "the base '$text'"; done
+head -c 300 "$c/base" >"$base"; judge 2 "jq can't read it" "half a base"
+rm "$base" "$forge/settings/claude.json"; judge 2 "jq can't read it" "neither a base nor the checkout's settings"
 
 # --- sync.sh keeps copies. Its last line comes from doctor.sh, which misses an archive here.
 world sync
 go scripts/link.sh
 copies=$c/home/Backups/claude-settings
-kept() { find "$copies" -name 'settings-*.json' 2>/dev/null | LC_ALL=C sort; }
+kept() { find "$copies" -name 'settings-*[0-9].json' 2>/dev/null | LC_ALL=C sort; }
 count() { kept | wc -l | tr -d ' '; }
 go scripts/sync.sh; is "the first start keeps a copy" 1 "$(count)"
 is "the copy is whole" "" "$(diff "$(kept)" "$live")"
 is "only the owner can read it" "-rw-------" "$(ls -l "$(kept)" | cut -c1-10)"
+echo mine >"$copies/settings-2025-good.json"; echo mine >"$copies/settings-before-upgrade.json"; mine=$(cksum "$copies"/settings-2025* "$copies"/settings-b*)
 mv "$(kept)" "$copies/settings-20260101-000000.json"   # a copy's name is the second in which it was made
 go scripts/sync.sh; is "the same settings give no second copy" 1 "$(count)"
 jq '.voice = false' "$live" >"$c/x"; cp "$c/x" "$live"
@@ -156,6 +227,8 @@ jq '.voice = 1' "$live" >"$c/x"; cp "$c/x" "$live"; cp "$live" "$c/good"
 go scripts/sync.sh; is "20 copies stay" 20 "$(count)"
 is "the oldest go first" "$copies/settings-20260214-000000.json" "$(kept | head -n 1)"
 is "the new one is among them" "" "$(diff "$(kept | tail -n 1)" "$live")"
+is "files with other names stay" "$mine" "$(cksum "$copies"/settings-2025* "$copies"/settings-b*)"
+is "the command in the docs finds the newest one" "$(kept | tail -n 1)" "$(cd "$copies" && echo "$copies/$(eval "$(sed -n 's/^cd ~\/Backups\/claude-settings && cp "$(\(.*\))" .*/\1/p' "$root/docs/claude-code-setup.md")")")"
 before=$(cksum "$copies"/*)
 echo '{}' >"$live"; go scripts/sync.sh; is "settings without the guard are not kept" "$before" "$(cksum "$copies"/*)"
 head -c 300 "$c/good" >"$live"; go scripts/sync.sh; is "half a file is not kept" "$before" "$(cksum "$copies"/*)"
@@ -172,9 +245,54 @@ git clone -q "$c/origin.git" "$c/other"
 jq '.theme = "blue"' "$c/other/settings/claude.json" >"$c/x"; cp "$c/x" "$c/other/settings/claude.json"
 git -C "$c/other" -c user.name=t -c user.email=t@example.com commit -qam 2; git -C "$c/other" push -q origin dev
 old=$(git -C "$forge" rev-parse HEAD) new=$(git -C "$c/other" rev-parse HEAD)
+mkdir "$c/home/Backups"; : >"$c/home/Backups/claude-1.tar.gz"   # so that doctor.sh has nothing to say
 chmod 444 "$live"; go scripts/sync.sh; is "settings that can't be written: no update" "$old" "$(git -C "$forge" rev-parse HEAD)"
+is "settings that can't be written: no copy of them" "" "$(ls "$c/home/Backups/claude-settings" 2>/dev/null)"
 chmod 644 "$live"; go scripts/sync.sh; is "settings that can be written: the update" "$new" "$(git -C "$forge" rev-parse HEAD)"
+is "the update is reported" "0 agent-forge updated: 1 new commit(s) on dev are live from this session." "$rc $out"
 live_is "the update reaches the settings" '"blue"' .theme
+go scripts/sync.sh; is "a start soon after: no word" "0 " "$rc $out"
+rm "$c/home/.claude/.forge-sync-stamp"; go scripts/sync.sh; is "nothing new on dev: no word" "0 " "$rc $out"
+rm "$c/home/.claude/RTK.md"; : >"$c/home/.claude/hooks/git-guard.sh"
+go scripts/sync.sh; is "a missing link and an emptied copy" "0 agent-forge: ~/.claude was behind the checkout. It is up to date from this session." "$rc $out"
+is "both are back" "" "$(diff "$forge/global/RTK.md" "$c/home/.claude/RTK.md"; diff "$forge/review/git-guard.sh" "$c/home/.claude/hooks/git-guard.sh")"
+
+# commit <what jq does to settings/claude.json>: a commit on origin/dev that also changes the guard.
+commit() {
+  jq "$1" "$c/other/settings/claude.json" >"$c/x"; cp "$c/x" "$c/other/settings/claude.json"; echo "# $1" >>"$c/other/review/git-guard.sh"
+  git -C "$c/other" -c user.name=t -c user.email=t@example.com commit -qam "$1"; git -C "$c/other" push -q origin dev
+}
+# Somebody else pulls. Until the next start the settings are behind, and that is no false alarm.
+commit '.permissions.deny += ["Read(new)"]'
+git -C "$forge" pull -q --ff-only origin dev
+go review/settings-guard "$live"; is "after a pull settings-guard has nothing to say" "0 " "$rc $out"
+go scripts/sync.sh; is "the start after a pull" "0 agent-forge: ~/.claude was behind the checkout. It is up to date from this session." "$rc $out"
+is "the start after a pull brings the copies" "" "$(diff "$forge/review/git-guard.sh" "$c/home/.claude/hooks/git-guard.sh")"
+live_is "the start after a pull brings the settings" true '.permissions.deny | index("Read(new)") != null'
+go review/settings-guard "$live"; is "after the start settings-guard has nothing to say" "0 " "$rc $out"
+# A base that is gone, old or damaged is written again, because settings-guard reads it.
+for text in '' '{}' '{"theme'; do
+  echo "$text" >"$c/home/.claude/.forge-settings-base.json"; go scripts/sync.sh
+  is "the base '$text' is written again" "$(jq -S .hooks "$forge/settings/claude.json")" "$(jq -S .hooks "$c/home/.claude/.forge-settings-base.json")"
+done
+# Settings that changed by hand stop the push, and then nothing says that the update is live.
+commit '.theme = "green"'; rm "$c/home/.claude/.forge-sync-stamp"
+jq '.theme = "mine"' "$live" >"$c/x"; cp "$c/x" "$live"
+go scripts/sync.sh; is "changed settings: status" 2 "$rc"
+has "changed settings: the message" "agent-forge: 1 new commit(s) came in on dev, but not everything in the checkout is live: settings: $live changed since the last push" "$out"
+live_is "changed settings stay" '"mine"' .theme
+go scripts/sync.sh; is "the next start leaves it to doctor.sh" "agent-forge needs attention:" "$(head -n 1 <<<"$out")"
+go scripts/settings.sh push --force
+# A checkout with changes brings nothing into ~/.claude.
+commit '.theme = "red"'; git -C "$forge" pull -q --ff-only origin dev; echo x >"$forge/new"
+go scripts/sync.sh; live_is "a checkout with changes: the settings stay" '"green"' .theme; has "a checkout with changes: doctor.sh says so" "uncommitted changes" "$out"
+rm "$forge/new"; go scripts/sync.sh; live_is "a clean one again" '"red"' .theme
+
+# --- Undo. A commit takes the settings back to those before the guard, and one session start is enough.
+commit 'del(.env, .hooks.ConfigChange)'; rm "$c/home/.claude/.forge-sync-stamp"
+go scripts/sync.sh; is "undo: the start" "0 agent-forge updated: 1 new commit(s) on dev are live from this session." "$rc $out"
+live_is "undo: no variable and no hook is left" '[{"OTHER":"/x"},false]' '[.env, (.hooks | has("ConfigChange"))]'
+is "undo: an open session still has its wrapper" ran "$("$c/home/.claude/hooks/home-guard" 'printf ran')"
 
 # --- backup.sh and doctor.sh.
 world backup
@@ -192,8 +310,12 @@ days_ago() { perl -e 'my $t = time - 86400 * shift; utime($t, $t, shift) or die'
 days_ago 13; go scripts/doctor.sh; is "an archive of 13 days" "0 " "$rc $out"
 days_ago 15; go scripts/doctor.sh; is "an archive of 15 days: status" 2 "$rc"; has "an archive of 15 days: message" "14 days" "$out"
 go scripts/backup.sh; go scripts/doctor.sh; is "a newer one beside it" "0 " "$rc $out"
-printf '#!/bin/bash\necho broken; exit 1\n' >"$forge/review/home-guard"
-go scripts/doctor.sh; has "doctor tries the wrapper" "home-guard doesn't work, and every command of a session runs through it: broken" "$out"
+: >"$c/home/.claude/hooks/home-guard"
+go scripts/doctor.sh; has "doctor.sh tries the wrapper" "every command of a session runs through $c/home/.claude/hooks/home-guard, and it doesn't work: a command that it starts does nothing" "$out"
+go scripts/link.sh; jq 'del(.env)' "$live" >"$c/x"; cp "$c/x" "$live"
+go scripts/doctor.sh; has "settings without the wrapper" "the commands of a session run without protection, because $live doesn't name $c/home/.claude/hooks/home-guard" "$out"
+jq 'del(.env)' "$forge/settings/claude.json" >"$c/x"; cp "$c/x" "$forge/settings/claude.json"
+go scripts/settings.sh wrapper; is "agent-forge names no wrapper: no word" "0 " "$rc $out"
 
 # --- settings/claude.json itself. sync.sh and settings-guard run without the wrapper, which a hook with "args" does: the one
 # writes what the wrapper protects, and the other has to work when the wrapper doesn't.
