@@ -135,13 +135,20 @@ says_no() { # says_no <name> <input> <PATH> <text>: refused with a status of 2 a
   expect "$1" yes "$got"
 }
 input() { printf '%s' "$1" | jq -Rs --arg d "$tmp/feature" '{tool_input: {command: .}, cwd: $d}'; }
-tools='bash jq grep git tr sed awk cat sort ls'
+tools='bash jq grep git tr sed awk cat sort readlink ls'
 mkdir "$tmp/tools"
 for tool in $tools; do ln -s "$(command -v "$tool")" "$tmp/tools/$tool"; done
-all=$(input "for d in ../m*; do git -C \$d commit -m 'x'; done")   # it takes each of them to refuse this
+ln -s git "$tmp/feature/g"
+expect "a push through a link to git that is there" deny "$(verdict './g push origin main')"
+expect "a push to an own branch through it" allow "$(verdict './g push origin feature/x')"
+expect "a commit without hooks through it" deny "$(verdict './g commit --no-verify -m x')"
+calls=$(for (( i = 0; i < 200; i++ )); do printf 'p fix/a; '; done)
+expect "a function that pushes, called 200 times" allow "$(verdict "p() { git push origin \"\$1\"; }; $calls")"
+expect "the same with main in its last call" deny "$(verdict "p() { git push origin \"\$1\"; }; $calls p main")"
+all=$(input "for d in ../m*; do ./g -C \$d commit -m 'x'; done")   # it takes each of them to refuse this
 got=$(asks "$all" "$tmp/tools")
 expect "with every tool there it answers" "0 deny" "${got%%|*} $(grep -o '"deny"' <<<"$got" | tr -d '"')"
-for tool in jq grep git tr sed awk cat sort; do
+for tool in jq grep git tr sed awk cat sort readlink; do
   mkdir "$tmp/no-$tool"
   for each in $tools; do [[ $each == "$tool" ]] || ln -s "$tmp/tools/$each" "$tmp/no-$tool/$each"; done
   cp -R "$tmp/no-$tool" "$tmp/bad-$tool"
