@@ -28,6 +28,8 @@
 # posts that.
 # The record's own rounds counts the runs that ended red after a push or with a reply to read, and its
 # held says the PR got needs-review for three of them. A record from before the count has neither.
+# reviewed is {head, files}: the commit the last finished review read, and the PR's files there. It is null before the first
+# one. files is null when the record was too large to keep them (stored in common.jq).
 # reviews counts the reviews of the PR that finished, and nothing sets it back. A record reviewed
 # before this count has no reviews and never gets one, because the number can't be known.
 # notes is what the last review says beside its findings: {nits, pre_existing, not_checked, left_out,
@@ -119,9 +121,8 @@ def settle($f; $it; $plan):
         else
           # Kept open. A round counts only when the code or the thread changed since the last run, and
           # not on the run that gives a signed-off finding, or one from a run that stopped, its first
-          # thread: nobody could answer before. A record without its files is from a run that stopped
-          # (review-apply), and it has counted the round of its own commit.
-          (if ($plan == "review" and ($f.record.reviewed != null or $f.record.head != $f.head) or $new) and (unshown | not) then .rounds += 1 else . end)
+          # thread: nobody could answer before.
+          (if ($plan == "review" or $new) and (unshown | not) then .rounds += 1 else . end)
           | (($rs | length) > 0 or .author_reason != "") as $answered
           | if .rounds >= 3 and $answered and (serious($f) | not) then
               .state = "dismissed" | ._reply = "Closed on the author's reason after three rounds. The summary keeps both reasons." | ._why = null
@@ -226,9 +227,9 @@ def apply_list($f; $list; $plan; $compared):
 # he signed found it, so it is not among the ids the sign-off covers ($covers).
 def unseen($covers): .state == "overridden" and ($covers | type) == "array" and (.id as $id | any($covers[]; . == $id) | not);
 # A finding with no thread may get its first one on a later commit, so its line is dropped once a push
-# changed its file. Every run checks that first, against the files of the last review.
+# changed its file. Every run checks that first, against the files of the last review. Without them the file may have changed.
 def fresh_line($f):
-  if .comment == null and (.state == "open" or .state == "overridden") and (.path as $p | ($f.record.reviewed.files // {})[$p] != $f.files[$p]) then .line = null else . end;
+  if .comment == null and (.state == "open" or .state == "overridden") and (.path as $p | $f.record.reviewed.files | . == null or .[$p] != $f.files[$p]) then .line = null else . end;
 # One with no thread was only in the summary, as signed off. That it blocks again is something nobody has seen yet.
 # A reply that a stopped run owes is about the sign-off, so it no longer holds.
 def reopened: .state = "open" | ._reopen = true | del(._reply, ._why) | (if .comment == null then .unshown = true else . end);
@@ -251,7 +252,7 @@ def sign_off($f):
   | .findings |= map(if .state == "open" then .state = "overridden" | ._reply = "Signed off by the owner." | del(._why)
                      elif closed and .held == true then .cleared = true else . end)
   | .signoff = {head: $f.head, covers: ((.signoff.covers // []) + $now | unique),
-                no_review: (if .signoff != null then .signoff.no_review == true else .reviewed == null and (.reviews // 0) == 0 end)};
+                no_review: (if .signoff != null then .signoff.no_review == true else .reviewed == null end)};
 
 # What a list does to the record. A list for a PR whose files are what the last review saw settles
 # replies and raises nothing ($mode is "settle").
@@ -433,6 +434,9 @@ def decide($f; $r):
       | judged($f; "clean"; counted($f; $plan))
     end;
 
-$facts[0] as $f
+# A record without the files of its last review has them again on that commit, where they are the PR's. When the head moved
+# back to that commit under the run, the facts hold the files of the one it read.
+($facts[0] | if .record.reviewed.files == null and .record.reviewed.head == .head and ($result[0].read_head // .head) == .head
+             then .record.reviewed.files = .files else . end) as $f
 | if $what == "plan" then {plan: plan($f), level: level($f)}
   else decide($f; $result[0]) end

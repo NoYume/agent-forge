@@ -651,8 +651,10 @@ for st in modified modified:100755 changed; do
 done
 c=$(rcase); with_record "$c"; back removed; prep "$c"; R=$c/review
 uncompared "a restored file, removed before, that neither archive has"
-c=$(rcase); with_record "$c"; rerecord "$c" 'del(.reviewed.files)'; prep "$c"; R=$c/review
-uncompared "a record with no list of files"
+for none in 'del(.reviewed.files)' '.reviewed.files = null'; do
+  c=$(rcase); with_record "$c"; rerecord "$c" "$none"; prep "$c"; R=$c/review
+  uncompared "a record with no list of files, $none"
+done
 
 # A file the push deletes, which the PR had not touched before, is in the PR's files alone.
 c=$(rcase); holds o-r-1a57ed src/gone.ts; with_record "$c"; listed_as src/gone.ts removed; prep "$c"; R=$c/review
@@ -1949,7 +1951,7 @@ for how in whole cut; do
   c=$(acase "$one_finding"); cannot "$c" jq '.labels.add | length > 0'
   arun "$c" PATH="$c/bin:$here/review-cases/bin:$PATH"
   # The record of a stop that is too large for a check is tested below. Here it only lacks the files.
-  [[ $how == whole ]] || edit "$c/check.$(cat "$c/check-id").json" '.output.text |= (fromjson | .reviewed = null | tojson)'
+  [[ $how == whole ]] || edit "$c/check.$(cat "$c/check-id").json" '.output.text |= (fromjson | .reviewed.files = null | tojson)'
   edit "$c/facts.json" '.signoff = true | .signed_here = true'; again "$c"
   aok "a sign-off after a first review that stopped says that there was one ($how)" jq -e '.conclusion == "success" and .output.title == "Signed off by the owner"' <(check_of "$c")
 done
@@ -2109,8 +2111,9 @@ c=$(acase "$one_finding"); pad "$c" "$k"; fails_once "$c" 'pulls/7/comments --in
 aok "the largest record is kept when the run stops, with its mark" test "$(unshown "$c")" = '["A bug."]'
 c=$(acase "$one_finding"); pad "$c" $((k + 1)); arun "$c"
 aok "and one byte more is too large" jq -e '.output.title == "The review'"'"'s record is too large to store"' <(check_of "$c")
-# A record is measured without the replies it owes. When it fits only that way, a run that stops keeps it without the
-# files the review saw, and the next run reviews all of the PR. A check gets no text when that is too large as well.
+# A record is measured without the answers it owes. When it fits only that way, a run that stops keeps it without the
+# files the review saw. On that commit they are the PR's, so the rerun calls no model, posts what is missing and has them
+# back. A record that is too large even without the files goes without the answers too.
 owing=$(jq -c --arg why "$(printf 'y%.0s' $(seq 400))" '.list[0].reply = $why | .list += [{text: "Another bug.", line: 9}]' <<<"$(kind answered)")
 # fill <case> <n>: the record's text of n characters, in the changed files, or in a closed finding for the last case.
 fill() {
@@ -2129,19 +2132,19 @@ for how in ends files text; do
   cannot "$c" jq '.labels.add | length > 0'; arun "$c" PATH="$c/bin:$here/review-cases/bin:$PATH"
   arc "a stop with such a record is an error ($how)" "$c" 2
   aok "and its check is red ($how)" jq -e '.conclusion == "failure" and .output.title == "The review could not finish"' <(check_of "$c")
-  if [[ $how == text ]]; then aok "and has no text" jq -e '.output | has("text") | not' <(check_of "$c"); continue; fi
-  aok "and keeps the findings and the reply without the files" jq -e '.output.text | fromjson | .cause == "stopped" and .reviewed == null and (.findings | map([.state, ._reply])) == [["open", "Still open."], ["open", null]]' <(check_of "$c")
-  aok "so the rerun reviews all of the PR" test "$("$rules" plan <(jq --slurpfile k <(check_of "$c") '.record = ($k[0].output.text | fromjson)' "$c/facts.json") | jq -r .plan)" = review
+  if [[ $how == text ]]; then
+    aok "and keeps the findings without the answer" jq -e '.output.text | fromjson | .cause == "stopped" and .reviewed == {head: "abc123", files: null}
+      and (.findings | map([.id, .state, ._reply, ._why])) == [["f1", "open", null, null], ["f9", "fixed", null, null], ["f2", "open", null, null]]' <(check_of "$c")
+    continue
+  fi
+  aok "and keeps the findings and the answer without the files" jq -e '.output.text | fromjson | .cause == "stopped" and .reviewed == {head: "abc123", files: null} and (.findings | map([.state, ._reply])) == [["open", "Still open."], ["open", null]]' <(check_of "$c")
+  again "$c"
+  arc "the rerun is red" "$c" 1
+  aok "and calls no model" jq -e '.status == "none"' "$c/result.json"
+  aok "and posts the answer and the new thread" test "$(jq -r '.body[:11]' "$c/reply.4711.json")$(jq -r .body "$c"/review-post.*.json)" = 'Still open.Another bug.'
+  aok "and has the files back, with no second round" jq -e --slurpfile facts "$c/facts.json" '.output.text | fromjson | .cause == "open-findings"
+    and .reviewed == {head: "abc123", files: $facts[0].files} and (.findings | map([.rounds, ._reply])) == [[1, null], [0, null]]' <(check_of "$c")
 done
-# The round of that commit is counted, so a review of the same commit counts no second one. At the third the finding would
-# be closed on the author's reason.
-how=files; owing=$(jq -c '.f1.rounds = 1 | .facts.mode = "enforce" | .list |= .[:1]' <<<"$owing")
-c=$(acase "$owing"); fill "$c" 1000; arun "$c"; k=$((1000 + 65535 - 60 - $(unescaped "$c")))
-c=$(acase "$owing"); fill "$c" "$k"; fails_once "$c" /replies; arun "$c" PATH="$c/bin:$here/review-cases/bin:$PATH"
-aok "a stop at the reply keeps the round without the files" jq -e '.output.text | fromjson | .cause == "stopped" and .reviewed == null and .findings[0].rounds == 2' <(check_of "$c")
-again "$c"
-arc "the rerun on the same commit is red" "$c" 1
-aok "and counts no second round" jq -e '.output.text | fromjson | .cause == "open-findings" and .reviewed != null and (.findings[0] | [.state, .rounds]) == ["open", 2]' <(check_of "$c")
 # The same for a sign-off during the review: 5 bytes under the limit as it is with the finding's mark, over it as stored.
 during=$(jq -cn --arg t "The guard is gone. $ten" --argjson s "$signed_during" '$s | .list = [{text: $t}]')
 c=$(acase "$during"); pad "$c" 1000; arun "$c"; k=$((1000 + 65530 - 15 - $(unescaped "$c")))
