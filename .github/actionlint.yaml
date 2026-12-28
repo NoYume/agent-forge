@@ -5,6 +5,10 @@
 # verify.yml sets queue: max for the same reason in the block of its report job. Its run job sets
 # cache-mode: none, so that the PR's code can't reach the default branch's caches. actionlint 1.7.12
 # doesn't know that key either.
+# ci.yml names the runner ubuntu-26.04, which GitHub has and actionlint 1.7.12 doesn't know yet.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04
 paths:
   .github/workflows/risk-gate.yml:
     ignore:
