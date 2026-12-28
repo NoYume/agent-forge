@@ -145,6 +145,11 @@ cp "$c/before" "$forge/settings/claude.json"; jq 'del(.env)' "$live" >"$c/x"; cp
 go scripts/settings.sh push; jq 'del(.env)' "$c/before" >"$forge/settings/claude.json"
 go scripts/settings.sh push; live_is "no empty env is left" false 'has("env")'
 
+# A live file that can't be read key by key isn't pulled.
+jq '.hooks.Stop[0].hooks += [{type: "command", command: "~/agent-forge/x"}]' "$live" >"$c/x"; cp "$c/x" "$live"; cp "$forge/settings/claude.json" "$c/before"
+go scripts/settings.sh pull; is "a pull that fails: status" 1 "$rc"; has "a pull that fails: the message" "nothing was pulled" "$out"
+is "a pull that fails: the file stays, and nothing beside it" "claude.json statusline-command.sh " "$(diff "$c/before" "$forge/settings/claude.json"; ls "$forge/settings" | tr '\n' ' ')"
+
 # --- Each key counts by itself. It was changed outside agent-forge when it has neither the value of the last push nor
 # agent-forge's.
 world keys
@@ -667,6 +672,7 @@ for damage in 'echo x >"$forge/new"' 'git -C "$forge" checkout -qb other'; do
   rm -f "$forge/new" "$c/home/.claude/.forge-sync-stamp"; git -C "$forge" checkout -q dev
 done
 start; live_is "without the commit of its own dev moves on" '"red"' .theme
+mv "$forge/.git" "$c/git"; go scripts/doctor.sh; has "git can't read the checkout" "git can't read $forge, so no update comes in" "$out"; mv "$c/git" "$forge/.git"
 
 # --- Undo. A commit takes the settings back to those before the guard, and one session start is enough.
 commit 'del(.env, .hooks.ConfigChange)'; rm "$c/home/.claude/.forge-sync-stamp"
@@ -680,6 +686,9 @@ go scripts/link.sh
 go scripts/doctor.sh; is "no archive: doctor's status" 2 "$rc"; has "no archive: doctor's message" "$forge/scripts/backup.sh" "$out"
 go scripts/backup.sh; is "backup.sh without ~/.claude.json" 0 "$rc"; is "backup.sh without ~/.claude.json: one line and no error" 1 "$(wc -l <<<"$out" | tr -d ' ')"
 go scripts/doctor.sh; is "with a new archive doctor says nothing" "0 " "$rc $out"
+# agent-forge doesn't own this key, so settings.sh calls the file in step.
+cp "$live" "$c/live"; jq '.disableAllHooks = true' "$c/live" >"$live"; go scripts/settings.sh status; is "all hooks are off: status" in-sync "$out"
+go scripts/doctor.sh; is "all hooks are off: doctor's status" 2 "$rc"; has "all hooks are off: doctor's message" "sync.sh keeps no copies of these settings: $live: it turns all hooks off" "$out"; cp "$c/live" "$live"
 rm -r "$c/home/Backups"; echo '{"mine": 1}' >"$c/home/.claude.json"
 go scripts/backup.sh; is "backup.sh" 0 "$rc"
 archive=$(find "$c/home/Backups" -name 'claude-*.tar.gz')
