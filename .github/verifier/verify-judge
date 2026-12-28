@@ -66,6 +66,7 @@ trap 'stop 143' TERM
 # model-call.sh reads R, grace and REVIEW_CLAUDE.
 REVIEW_CLAUDE=${VERIFY_CLAUDE:-}
 . "$gate/model-call.sh"
+. "$gate/holds.sh"
 grace=$(seconds "${VERIFY_GRACE:-}" 5)
 
 # Each file is read once, so the results and the prompt are about the same bytes.
@@ -87,12 +88,12 @@ jq -c '[.claims[] | select(.result | IN("confirmed", "held", "contradicted", "lo
 
 # write <status> [<file with the answers>]: judge.json as this script builds it.
 write() {
-  jq -n -c --arg s "$1" --slurpfile a "${2:-/dev/null}" '{v: 1, status: $s, answers: ($a[0] // [])}' >"$R/judge.json"
+  jq -n -c --arg s "$1" --slurpfile a "${2:-/dev/null}" '{v: 1, status: $s, answers: ($a[0] // [])}' >"$R/judge.json" || die "can't write judge.json"
 }
 # give: puts judge.json in the out folder.
 give() { mv "$R/judge.json" "$out/judge.json" || die "can't write judge.json"; }
 
-if jq -e '. == []' "$R/asked.json" >/dev/null; then
+if holds "whether there is anything to ask" '. == []' "$R/asked.json"; then
   write ok
   give
   exit 0
@@ -148,7 +149,9 @@ run_judge() {
 # The answer's whole shape is checked here too, because a CLI may not hold to the schema. A claim
 # number is plain digits, as verify-rules reads it.
 check_judge() {
-  jq -e -s -L "$gate" 'include "common"; [.] | ran_without_tools' "$R/judge.try" >/dev/null 2>&1 || { wrong_tools=1; return 2; }
+  wrong_tools=1   # holds calls die too, when jq can't answer
+  holds "which tools the session had" -s -L "$gate" 'include "common"; [.] | ran_without_tools' "$R/judge.try" || return 2
+  wrong_tools=
   jq -e -s '
     def answer: type == "object" and keys == ["claim", "reason", "tests_claim"]
       and (.claim | type == "number" and (tojson | test("^[1-9][0-9]*$")))

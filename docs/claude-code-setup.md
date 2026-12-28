@@ -12,6 +12,7 @@ The files below are the source of truth. This document summarises them; if one d
 | `settings/claude.json`                   | The user's keys of `~/.claude/settings.json`: model, hooks, permissions, `autoMode` git rules     |
 | `review/git-guard.sh`                    | Blocks commits and pushes to `main`, `master` and `dev`, unsafe merges, label changes, the sign-off command, resuming auto-merge, changes to the gate's repo variables, reads of the Keychain items, writes to environments, hook skips, and `env -S` |
 | `review/tests/`                          | The guard's test cases (`cases.tsv`) and the test runners for the guard, the gate, the review, the pause switch, setup and sign-off, which CI runs |
+| `review/checks/`                         | The checks that CI runs on the repo's scripts, and the exceptions the user accepted (`exceptions.tsv`). See "The checks in `review/checks/`" below |
 | `review/agent-repo-setup`                | Sets up a GitHub repo for the Agent PR workflow and keeps its gate files up to date               |
 | `review/templates/agent-repo/`           | What the setup script installs: the review, risk-gate and digest workflows, the gate's and the review's scripts in `.github/agent-gate/`, the `risk-paths` file and a starter `REVIEW.md` |
 | `review/signoff-agent-pr`, `review/touchid.swift` | The sign-off command and the Touch ID prompt it runs                                     |
@@ -76,7 +77,7 @@ Each repo defines its own pipeline in `.github/workflows/`. In the user's repos,
 | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Python with uv                    | `uv sync --locked`, `uv run ruff check`, `uv run ruff format --check`, `uv run pytest`                                                                          |
 | Bun website (Astro on Cloudflare) | `bun install --frozen-lockfile`, `bun run check`, `bun run test`, Playwright e2e on Chromium and WebKit, then `bunx lhci autorun` for phone performance budgets |
-| agent-forge (shell and JSON)      | `bash -n` on every script, `shellcheck -S error`, `jq empty settings/claude.json vendor/lock.json`, the test runners in `review/tests/` (`run.sh`, `run-gate.sh`, `run-gate-flow.sh`, `run-automerge.sh`, `run-setup.sh`, `run-signoff.sh`, `run-review.sh`, `run-review-flow.sh`, `run-tally.sh`, `run-replay.sh`, `run-verify.sh`, `run-verify-post.sh`, `run-verify-flow.sh`, `run-verify-tally.sh`), `run-verify-container.sh` in a job of its own because it needs Docker, a diff of the repo's own workflows and `.github/agent-gate/` against the templates, `actionlint` on `.github/workflows/`, and `zizmor` on that folder and `.github/dependabot.yml` |
+| agent-forge (shell and JSON)      | `bash -n` on every script, `perl -c` on the verifier's Perl file, `python3 -m py_compile` on the Python files, `shellcheck -S error`, `jq empty settings/claude.json vendor/lock.json`, the test runners in `review/tests/` (`run.sh`, `run-gate.sh`, `run-gate-flow.sh`, `run-automerge.sh`, `run-setup.sh`, `run-setup-cases.sh`, `run-signoff.sh`, `run-review.sh`, `run-review-flow.sh`, `run-tally.sh`, `run-replay.sh`, `run-verify.sh`, `run-verify-post.sh`, `run-verify-flow.sh`, `run-verify-tally.sh`, `run-failing-calls.sh`, `run-exceptions.py`), `run-verify-container.sh` in a job of its own because it needs Docker, `review/checks/failing-calls/check` split over several jobs (see below), a diff of the repo's own workflows and `.github/agent-gate/` against the templates, `actionlint` on `.github/workflows/`, and `zizmor` on that folder and `.github/dependabot.yml` |
 
 
 What to do about CI:
@@ -85,6 +86,90 @@ What to do about CI:
 2. Use the locked install the workflow uses (`--locked`, `--frozen-lockfile`) so local results match CI.
 3. Never skip git hooks (`--no-verify`, `commit -n`, `-c core.hooksPath=...`). Some repos enforce branch rules or add required files through hooks.
 4. If CI fails after a push, treat it as a bug: run `systematic-debugging` and fix the cause.
+
+### The checks in `review/checks/`
+
+Only agent-forge has these checks. Each looks for a mistake that its reviews kept finding.
+
+`review/checks/failing-calls/check` finds the scripts that take a failed call for an answer, such as a script that reads "no" when `jq` could not read the file. It runs the test runners in `review/tests/` and lets one call to `jq`, `gh`, `curl`, `git` or `ruby` fail at a time in each script that they start. Then it compares the script's result with a normal run.
+
+| Command | What it does |
+| --- | --- |
+| `check` | Checks every script if a file that it looks at differs from `origin/dev`, and otherwise says that nothing has changed. It looks at `.github/agent-gate/`, `.github/verifier/`, `review/` and `ci.yml`, without the guard's own files. Changes that aren't committed count |
+| `check --script <name>` | Checks one script, given without its folder: `check --script verify-pick`. Repeat the option for more |
+| `check --all` | Checks every script, whatever has changed |
+| `check --script <name> --update` | Checks the script and writes its new numbers into the two lists beside `check`. While something is red or a run hangs, it writes nothing |
+
+In a Linux container with three processors, `check --script verify-pick` took about a minute and `check --all` about half an hour. On a busy Mac `check --all` takes much longer. `FAILING_CALLS_JOBS=2` limits it to two test runners at a time.
+
+The exit status is 0 when nothing is red, 1 when something is, and 2 when the check itself failed. The other options are in `check --help`.
+
+In CI the numbered `failing-calls` jobs run the test runners, each its share, and `failing-calls-result` judges what they found. The red messages stand at the top of its step "Judge the failed calls", and the line before the total names the red places.
+
+#### When the check itself fails
+
+After a 2 nothing was judged, and the message says what to look at or what to start again. Which jobs you re-run in CI depends on the job that failed:
+
+- A numbered job ends with a 2 when a test runner stopped, when a call could not be made to fail, or when a line in `scripts.tsv` or `exceptions.tsv` can't be read. It also does when the `runners` lines in `ci.yml` name a runner that `scripts.tsv` doesn't have, for example the old name of a renamed one. Its log names the runner, the script or the line. After a repair, push: that starts a new run. When the machine was the cause, re-running the failed jobs is enough.
+- GitHub ends a numbered job that runs past its `timeout-minutes` in `ci.yml`, and such a job has no 2 and no message from the check. Re-run all jobs. If it happens again, move one of its runners to another numbered job.
+- When only `failing-calls-result` ends with a 2 and says `does not hold all of`, the `runners` lines in `ci.yml` leave out a runner that `scripts.tsv` names, or one of its shares. Add it to one of them and push. A rerun of all jobs gives the same 2.
+- When only `failing-calls-result` ends with a 2 and says something else, re-run all jobs with `gh run rerun <run>`, without `--failed`. A rerun of the failed ones judges the same results again.
+
+`was red once, and the run that should confirm it did not end` means that the script went wrong when the named call failed, and hung in the next tries. Start the check again when the machine has less to do. If the message comes back, change the script so that it ends when this call fails.
+
+#### A red place
+
+A message starts like this:
+
+```
+failing-calls: verify-pick, line 68: a jq call failed, and the script still ended with status 0 and another result.
+  Call:              jq -e .base.ref == "dev" …/pr.json at verify-pick:68
+  Normal run:        verify-pick: PR #7 at c000000, started by hand
+  With the failure:  verify-pick: PR #7 does not go into dev
+```
+
+Somebody who reads this result takes it for the truth, although the script never got an answer. Make the script stop when the call fails, and then run the command that the message names. A rerun without a change gives the same result.
+
+- For a yes/no question to `jq`, use `holds` from `.github/agent-gate/holds.sh`. It gives yes or no, and calls the script's `die` when `jq` can't answer. Its first lines name the places in which it can't stop the script.
+- For any other call, read the output into a variable or a file first: `x=$(jq ...) || die "can't read ..."`. In `<( )` and in the words of a `for` the script never sees that the call failed.
+- When the message says "ended with status 1 without a word about it", a write to GitHub was lost. Say so on stderr.
+
+Keep the call and what depends on it. A script that prints a message and goes on with the wrong answer turns the check green and is still wrong.
+
+#### A listed place
+
+`listed:` stands before a place that the check can't judge, so it stays green. The line says what the check saw when the call failed:
+
+| The line says | What it means | What to do about a new one |
+| --- | --- | --- |
+| `went on after "..."` | The script printed this message and went on with another result. That can be a safe fallback or the mistake with a message in front of it | Read the script there: does it say what failed, and is the result safe? If one answer is no, repair it like a red place |
+| `ended with status 2 and no message` | The script stopped and printed nothing about it | Let the script say what failed |
+| `gives another result in each run` | Two runs differed in this place, so the check doesn't know what the failure changed | Look what differs: mostly a test or its stand-in depends on time or chance. Repair that |
+| `did not make this call again` | The run that should show the failure never came to the call | As above |
+| `did not end in two tries` | The script hung | Try again when the machine has less to do. If it hangs again, give the call or the loop around it an end |
+
+Repair the red places first, because `--update` writes nothing while something is red. Then two kinds of line need you:
+
+- `new listed place:` is one that `listed.tsv` doesn't hold. When it can stay as it is, say why in the PR's `## Verification` and run the check with `--update`.
+- `made 40 different calls, and 52 when the list was last updated` means that tests no longer reach some calls, or that your PR removed them. Look which it is before you run `--update`. Fewer than half of the calls is red, and `--update` still takes the new number when it's right.
+
+#### An exception
+
+Repair a red place wherever a line of code can do it. A result that is right although the call failed gets a line in `review/checks/exceptions.tsv`, which is the only way to keep it. The line has five columns with a tab between them:
+
+| Column | Holds |
+| --- | --- |
+| `check` | `failing-calls` |
+| `script` | The file that makes the call, which is the first name in the message. It can be another one than the script you checked |
+| `text` | A part of what stands behind `Call:`, long enough to fit that one call. The place alone (`at verify-pick:68`) is refused |
+| `reason` | Why the result is right when this call fails |
+| `PR` | Your PR's number, such as `#123`. Open the PR first, so that it has one |
+
+Show in the PR why the result is right. The file is in `review/`, so the PR waits for the user's sign-off, and accepting the exception is part of it. When a line no longer fits anything red, the check of all scripts is red until the line is gone.
+
+#### A new script or a new runner
+
+A script in `.github/agent-gate/`, `.github/verifier/` or `review/` needs a line in `review/checks/failing-calls/scripts.tsv`, whose first lines explain the columns. The check is red without one. Name every runner that starts the script and every exit status besides 0 that is an answer, put `-` under `calls`, and let `check --script <name> --update` count them. A new runner also goes into the `runners` of a part of the job `failing-calls` in `ci.yml`, because `failing-calls-result` needs the results of all of them.
 
 ## Git, commits and pushing
 
@@ -574,7 +659,7 @@ Commits and PRs carry the user's name only. Add an AI trailer (`Co-Authored-By:`
 - `autoMode.hard_deny` in `settings/claude.json`, which repeats those limits for auto mode.
 - Two GitHub rulesets per repo. "agent-pr: dev" requires a PR, the `review`, `risk-gate (dev)` and CI checks, resolved threads and rebase merges. "agent-pr: default branch" requires a PR, the `risk-gate (<default branch>)` and CI checks, and merge commits. Neither has bypass actors, and both block deletion and force pushes. Each required check names its source. The job checks come from GitHub Actions, so any workflow run in the repo can report one. The verdict checks, `risk-gate verdict (dev)` and `risk-gate verdict (<default branch>)`, come from the `code-review-penguin` GitHub App, and only the app can report those. The rulesets require a verdict check once the default branch's `risk-gate.yml` runs in the `agent-verdict` environment. "agent-pr: dev" also requires the review's own verdict check, `review verdict`, from the app once the default branch's `review.yml` runs in that environment. Rulesets are the only enforcement that also covers Codex, Antigravity and OpenCode, because the guard is a Claude Code hook.
 
-The "Mine alone" list in `global/AGENTS.md` covers what only the user does: pushing to `main`, `master` or `dev`, merging `dev` into `main`, the `approved` label, running `/signoff-agent-pr`, removing `needs-review`, merging a PR without `--auto`, `agent-automerge resume`, setting or deleting the `AGENT_AUTOMERGE`, `AGENT_GATE_MODEL`, `AGENT_REVIEW_MODE` and `AGENT_APP_CLIENT_ID` variables any other way, repo settings, rulesets, environments and their secrets outside `agent-repo-setup`, reading the reviewer's token or the app's key from the Keychain, creating or installing the GitHub App, adding or removing a reaction on GitHub, and skipping hooks. When one is needed, give the user the command.
+The "Mine alone" list in `global/AGENTS.md` covers what only the user does: pushing to `main`, `master` or `dev`, merging `dev` into `main`, the `approved` label, running `/signoff-agent-pr`, removing `needs-review`, merging a PR without `--auto`, `agent-automerge resume`, setting or deleting the `AGENT_AUTOMERGE`, `AGENT_GATE_MODEL`, `AGENT_REVIEW_MODE` and `AGENT_APP_CLIENT_ID` variables any other way, repo settings, rulesets, environments and their secrets outside `agent-repo-setup`, reading the reviewer's token or the app's key from the Keychain, creating or installing the GitHub App, adding or removing a reaction on GitHub, deleting a workflow run, its logs or an artifact, and skipping hooks. When one is needed, give the user the command.
 
 ### Setting up a repo: `agent-repo-setup`
 
@@ -603,7 +688,28 @@ The third is installing `code-review-penguin` on the repo. Without it the gate c
 
 The machine also needs Ruby 2.6 or newer, which setup reads the repo's CI workflows with. Without it, setup stops before it changes anything and says so. `--session` and `--update` don't need it.
 
-Modes: no flag sets up the repo you're in; `--create public|private` creates the GitHub repo for a new local project; `--check` reports what's missing and changes nothing. That includes gate files that differ from the templates, a `dev` with no `REVIEW.md`, an environment that admits another branch than the default one, a ruleset that requires another gate check name than the default branch reports or other check sources than setup sets, a newest PR into `dev` with no check from the app, which means the app may not be installed, a newest PR into `dev` with no `review verdict` from the app once the default branch has the trusted review, and a repo-level token that setup has yet to delete; `--session` is the SessionStart hook; `--update` opens a PR that brings the repo's gate files up to date; `--dry-run` prints the commands without running them and names a ruleset that requires another gate check name, and with `--update` it prints the PR it would open.
+Modes:
+
+| Flag | What it does |
+| --- | --- |
+| none | sets up the repo you're in |
+| `--create public\|private` | creates the GitHub repo for a new local project, then sets it up |
+| `--check` | lists what is missing or differs from what setup sets, and exits with status 1 if there is anything. It writes nothing to GitHub |
+| `--dry-run` | prints the commands that would change something, without running them. With `--update` it prints the PR it would open |
+| `--update` | opens a PR that brings the repo's gate files up to date |
+| `--session` | runs as the SessionStart hook |
+
+`--check` and `--dry-run` both run `git fetch`. `--check` also lists:
+
+- anything it couldn't read, as `<what> not read`;
+- a ruleset in which a setting that setup sends has another value, or the required checks or their sources differ;
+- an environment that admits a branch other than the default one, and a repo-level token that setup has yet to delete;
+- gate files that differ from the templates, and a `dev` with no `REVIEW.md`;
+- a newest PR into `dev` with no check from the app, which means the app may not be installed, or with no `review verdict` once the default branch has the trusted review.
+
+`--dry-run` leaves out what depends on a step it didn't run. In a repo that doesn't have the workflows or `dev` yet, it shows neither ruleset, and while an environment still lacks the reviewer's token it doesn't show that the repo-level token would be deleted. `--create --dry-run` prints the steps up to creating the GitHub repo, then stops with status 2.
+
+**A plain run replaces both rulesets, so what someone added to one of them by hand is lost.** An added rule is removed, and a changed setting goes back, also one that setup doesn't send, such as a team under `required_reviewers`. The same happens to the Actions policy `agent-pr: allow risk-gate pull_request_target` whenever a run rewrites it. The run names each loss after the write, and `--dry-run` names it before. `--check` lists neither an added rule nor a setting that setup doesn't send, so it can report the repo set up while the next run would remove one. Put extra rules in a ruleset or a policy of your own, which setup leaves alone.
 
 `--update` opens a PR from `agent/chore/agent-gate-update` into `dev`. The PR replaces the three workflow files and `.github/agent-gate/` with the current templates and leaves `.github/risk-paths` alone. When `dev` has no `REVIEW.md`, the PR adds the starter, so a repo set up before the starter existed gets one. It never replaces a `REVIEW.md` the repo has. The review reads `REVIEW.md` from the default branch, so the starter is in use once `dev` is merged there. If a file it replaces matches no version of its template in agent-forge's history, the PR body lists that file under "Edited in this repo". Before it pushes, `--update` saves each file it removes and each file on that list to `agent-gate-removed/<UTC date>/` at the root of the main checkout, and the PR body names each copy. Git ignores that folder through `.git/info/exclude`, so the copies are never pushed. If the PR moves `review.yml` from `pull_request` to `pull_request_target`, the body has a section "Rollout: merge this last, then release". GitHub takes a `pull_request_target` workflow from the default branch, so once that PR is in `dev`, no PR into `dev` gets a review until `dev` is merged into the default branch. The update PR can't get the `review` check that the ruleset on `dev` requires either: its own `review.yml` no longer runs on `pull_request`, and the default branch still has the older file. The section gives the order: merge the other open PRs, pause auto-merge, take `review` off the "agent-pr: dev" ruleset (on its page, under "Require status checks to pass", behind "Show additional settings"), sign the update off and merge it, merge `dev` into the default branch, run `agent-repo-setup`, which puts `review` back, then resume auto-merge. While auto-merge is paused every PR waits for a sign-off, so nothing merges without a review while the check is off. The ruleset change, the sign-off, the merges and the resume are the user's. The updated gate takes effect once `dev` is merged into `main`. Until then the older gate on `main` decides, and `--check`, plain setup and the session-start note say so.
 
@@ -639,7 +745,7 @@ When to run it:
 - Gate files out of date: when the session-start note or `--check` says so, run `agent-repo-setup --update` and give the user the PR link before opening any other PR in that repo.
 - Older gate files on `main`: when `--check` says so, tell the user. Merging `dev` into `main` is theirs to do. The session-start note goes by the clone's last fetch, so run `git fetch origin` and `--check` first, and pass it on if the check still names the gate update on `main` or can't run.
 
-For repo-specific risky paths, add regex lines to `.github/risk-paths` through a PR, for example `^worker/` or `^firmware/`. The gate reads that file from the base branch. Rulesets and auto-merge are free on public repos, but private repos need GitHub Pro. Without Pro, GitHub answers a ruleset request with HTTP 403 and "Upgrade to GitHub Pro or make this repository public". The script reports that and finishes the other steps. Until the rulesets exist, only the local guard protects `main` and `dev` in that repo, so run the script again once Pro is active. agent-forge itself is in this state until the user's Pro benefit starts, which GitHub's notice puts at about 2026-12-18.
+For repo-specific risky paths, add regex lines to `.github/risk-paths` through a PR, for example `^worker/` or `^firmware/`. The gate reads that file from the base branch. Rulesets and auto-merge are free on public repos, but private repos need GitHub Pro. Without Pro, GitHub answers a ruleset request with HTTP 403 and "Upgrade to GitHub Pro or make this repository public". The script reports that and finishes the other steps. Until the rulesets exist, only the local guard protects `main` and `dev` in that repo, so run the script again once Pro is active.
 
 ### Repo overrides
 

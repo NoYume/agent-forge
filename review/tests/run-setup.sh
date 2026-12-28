@@ -6,128 +6,33 @@
 # and TMPDIR are temp folders. The templates come
 # from a small fake repository with two commits (an old and a current version), so the tests
 # don't depend on how much history this checkout has. SETUP picks the script under test.
-set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/setup-cases/lib.sh"
 
-here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
-script=${SETUP:-$here/../agent-repo-setup}
-stub=$here/setup-cases/bin
-tmp=$(mktemp -d)
-# A run that stops before its last line fails. bash 3.2 exits 0 when an unset variable kills it
-# while an EXIT trap is set, so the trap checks that the end was reached.
-finished=0
-trap 'rm -rf "$tmp"; (( finished )) || { echo "${0##*/}: stopped before its end" >&2; exit 1; }' EXIT
-export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com
-export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
-export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
-unset STUB_FAIL AGENT_REPO_TEMPLATES
-
-fail=0; n=0
-bad() { fail=$((fail + 1)); printf 'FAIL  %s\n' "$1"; }
-check() { local name=$1; shift; n=$((n + 1)); "$@" >/dev/null 2>&1 || bad "$name"; }
-check_not() { local name=$1; shift; n=$((n + 1)); if "$@" >/dev/null 2>&1; then bad "$name"; fi; }
-want_rc() { n=$((n + 1)); (( rc == $2 )) || bad "$1: exit $rc, want $2  $(head -c 300 "$c/err" 2>/dev/null | tr '\n' ' ')"; }
-
-# --- The fake template repository: v1 is the old version, v2 the current one.
-tpl_repo=$tmp/tpl
-tpl=$tpl_repo/review/templates/agent-repo
-put() { mkdir -p "$(dirname "$1")"; printf '%s\n' "$2" >"$1"; }
-git init -q -b main "$tpl_repo"
-put "$tpl/.github/workflows/review.yml" 'review workflow'
-put "$tpl/.github/workflows/risk-gate.yml" 'gate workflow v1'
-put "$tpl/.github/risk-paths" '# paths'
-put "$tpl/.github/agent-gate/gate.jq" 'rules v1'
-put "$tpl/.github/agent-gate/run" 'echo run v1'
-chmod 755 "$tpl/.github/agent-gate/run"
-git -C "$tpl_repo" add -A
-git -C "$tpl_repo" commit -q -m v1
-v1=$(git -C "$tpl_repo" rev-parse HEAD)
-put "$tpl/.github/workflows/risk-gate.yml" 'gate workflow v2'
-put "$tpl/.github/workflows/digest.yml" 'digest workflow'
-put "$tpl/.github/agent-gate/gate.jq" 'rules v2'
-put "$tpl/.github/agent-gate/run" 'echo run v2'
-put "$tpl/.github/agent-gate/digest" 'echo digest'
-cp "$here/../templates/agent-repo/REVIEW.md" "$tpl/REVIEW.md"   # the starter, as setup installs it
-chmod 755 "$tpl/.github/agent-gate/digest"
-git -C "$tpl_repo" add -A
-git -C "$tpl_repo" commit -q -m v2
-ln -s "$tpl" "$tmp/link"            # the live setup reaches the templates through a link too
-cp -R "$tpl" "$tmp/plain"           # a copy with no git history
-
-branch=agent/chore/agent-gate-update
-title='chore(ci): update the agent gate files'
-update_cmd='~/agent-forge/review/agent-repo-setup --update'
-
-# new_repo <old|current|none>: a clone ($w) with main and dev on the same commit, an origin
-# ($bare), and the stub's files in a case folder ($c). "none" has no gate at all.
-new_repo() {
-  c=$(mktemp -d "$tmp/case.XXXXXX")
-  mkdir -p "$c/home" "$c/tmp" "$c/remote/github.com/NoYume"
-  bare=$c/remote/github.com/NoYume/stub.git
-  w=$c/work
-  git init -q --bare -b main "$bare"
-  git init -q -b main "$w"
-  git -C "$w" remote add origin "$bare"
-  put "$w/README.md" hi
-  case $1 in
-    old) git -C "$tpl_repo" archive "$v1" review/templates/agent-repo | tar -x -C "$w" --strip-components=3 ;;
-    current) cp -R "$tpl/." "$w/" ;;
-  esac
-  git -C "$w" add -A
-  git -C "$w" commit -q -m init
-  git -C "$w" branch dev
-  git -C "$w" push -q origin main dev
-  git -C "$w" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
-  : >"$c/log"
-  printf 'needs-review\napproved\nawaiting-owner\n' >"$c/labels.txt"
-  if [[ $1 == none ]]; then : >"$c/gate_branches.txt"; else printf 'main\ndev\n' >"$c/gate_branches.txt"; fi
-  # The Keychain items, and what a finished setup leaves for the app: both environments limited to
-  # main, their secrets and the client id.
-  mkdir -p "$c/keychain" "$c/environments/agent-model" "$c/environments/agent-verdict"
-  echo FAKE-TOKEN >"$c/keychain/claude-review-oauth"
-  printf '%s' "$pem" | base64 >"$c/keychain/agent-forge-app-key"
-  env_branches agent-model main; env_branches agent-verdict main
-  echo CLAUDE_CODE_OAUTH_TOKEN >"$c/environments/agent-model/secrets"
-  printf 'CLAUDE_CODE_OAUTH_TOKEN\nAGENT_APP_KEY\n' >"$c/environments/agent-verdict/secrets"
-  echo 'AGENT_APP_CLIENT_ID=Iv23liV6BOjqJkKPtmda' >"$c/variables"
+# --- Helpers that more than one group of cases uses.
+not_named() { printf "ruleset '%s' requires another risk-gate check name than %s reports" "$1" "$2"; }
+rename_heading='## Rollout: pause, merge, set up, resume'
+rename_text() { printf '%s' 'This PR renames the risk-gate check after the PR'"'"'s base branch: `risk-gate (dev)`, `risk-gate ('"$1"')`. The rulesets require the old name until agent-repo-setup runs again. In between, an open PR that already passed keeps its green check whatever happens to it. Do these in order:'; }
+rename_steps() { printf '%s\n' '1. Run `~/.claude/bin/agent-automerge pause`.' "2. Merge dev into $1." '3. Run agent-repo-setup in this repo.' '4. Run `~/.claude/bin/agent-automerge resume`.'; }
+rename_after='After step 3, an open PR has no check under the new name until its gate runs on a new event: push to it or edit its description. A re-run may not report the new name: GitHub re-runs a workflow at the commit of the original run.'
+rename_has() { # rename_has <body> <default branch>: the section's text, steps and closing line, in order
+  section "$1" 'Rollout: pause, merge, set up, resume' >"$c/rollout"
+  body_has "$(rename_text "$2")" "$c/rollout" && body_has "$rename_after" "$c/rollout" &&
+    [[ $(grep -E '^[0-9]\. ' "$c/rollout") == "$(rename_steps "$2")" ]]
 }
-pem=$'-----BEGIN RSA PRIVATE KEY-----\nMI-FAKE-PEM'   # stands in for the app's key, which the Keychain holds base64-encoded
-env_branches() { local e=$1; shift; printf '%s\n' "$@" >"$c/environments/$e/branches"; }   # env_branches <environment> <branch>...
-# dev_commit <message> <command...>: run the command on dev, commit and push it.
-dev_commit() {
-  local msg=$1; shift
-  git -C "$w" checkout -q dev
-  (cd "$w" && "$@")
-  git -C "$w" add -A
-  git -C "$w" commit -q -m "$msg"
-  git -C "$w" push -q origin dev
-  git -C "$w" checkout -q main
-}
-# su <args...>: run the script in the clone. TPL picks the template folder, STUB_FAIL a failing call.
-su() {
-  rc=0
-  (cd "$w" && env HOME="$c/home" USER=tester TMPDIR="$c/tmp" PATH="$stub:$PATH" STUB_DIR="$c" STUB_FAIL="${STUB_FAIL:-}" \
-    AGENT_REPO_TEMPLATES="${TPL:-$tmp/link}" "$script" "$@") >"$c/out" 2>"$c/err" || rc=$?
-}
-logged() { grep -Fq -- "$1" "$c/log"; }
-writes() { grep -cE '^(pr create|pr edit|label create|api -X|secret set|variable set|repo edit)' "$c/log" || true; }
-show() { git -C "$bare" show "$branch:$1" 2>/dev/null; }
-mode_of() { git -C "$bare" ls-tree -r "$branch" | awk -v p="$1" '$4 == p {print $1}'; }
-branch_exists() { git -C "$bare" rev-parse -q --verify "refs/heads/$branch"; }
-worktrees() { git -C "$w" worktree list | wc -l | tr -d ' '; }
-body_has() { grep -Fxq -- "$1" "$2"; }
-section() { awk -v h="## $2" '/^## /{s = ($0 == h)} s' "$1"; }   # section <body> <heading>
-section_has() { section "$1" "$2" | grep -Fxq -- "$3"; }
-same_as_template() { cmp -s <(show "$1") "$tpl/$1"; }
-# Where an update saves a file it removes or replaces: agent-gate-removed/<today in UTC>/<path without .github/>,
-# in the main checkout, ignored by git.
-kept=agent-gate-removed/$(date -u +%F)
-kept_line() { printf -- '- `%s`, saved as `%s`' "$1" "$kept/${1#.github/}"; }   # kept_line <path>: its line in the PR body
-saved() { cat "$w/$kept/${1#.github/}"; }   # saved <path>: the saved copy of a gate file
-nothing_kept_in_branch() { test -z "$(git -C "$bare" ls-tree -r --name-only "$branch" | grep agent-gate-removed)"; }
-excluded_once() { test "$(grep -cxF '/agent-gate-removed/' "$w/.git/info/exclude")" -eq 1; }
-not_in_status() { ! git -C "$w" status --porcelain --ignored=no | grep -q agent-gate-removed; }
-in_section() { awk -v h="## $2" '/^## /{s = ($0 == h)} s' "$1" | grep -qF -- "$3"; }   # in_section <body> <heading> <text>
+sbranch=agent/chore/agent-pr-setup
+smode() { git -C "$bare" ls-tree -r "$sbranch" | awk -v p="$1" '$4 == p {print $1}'; }
+sources() { ruleset_body "$1" | tail -n 1 | cut -f2- | jq -r '.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | "\(.context)=\(.integration_id)"' | paste -sd, -; }
+# quiet: the run printed neither secret, nor the key in the form the Keychain holds it.
+quiet() { ! grep -qF -e FAKE-TOKEN -e FAKE-PEM -e "$(printf '%s' "$pem" | base64)" "$c/out" "$c/err"; }
+source_gap() { printf "ruleset '%s' requires other checks or check sources than agent-repo-setup sets" "$1"; }
+edit_ruleset() { jq -c "$2" "$c/rulesets/$1.json" >"$c/edited" && mv "$c/edited" "$c/rulesets/$1.json"; }   # edit_ruleset <id> <jq filter>
+settings() { grep -E "' (would change|changes|would get|gets) " "$c/out"; }   # the lines on settings and on missing rules
+gate_gap='Actions policy allowing pull_request_target for the risk gate'
 
+# The cases stand in groups, because each group runs beside the others. Their lines aren't indented, because the texts in
+# them can't be.
+# test_files: the gate files, --update, the setup PR and the app's identity.
+test_files() {
 # --- Up to date: the session hook is silent, --update says so and calls nothing.
 new_repo current
 su --session; want_rc "up to date: session" 0
@@ -683,7 +588,6 @@ mkdir "$c/workflows"
 printf 'name: CI\non:\n  pull_request:\njobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n' >"$c/workflows/ci.yml"
 cp "$here/../templates/agent-repo/.github/workflows/digest.yml" "$c/workflows/digest.yml"
 su; want_rc "required checks: run" 0
-ruleset_body() { awk -F'\t' -v n="\"name\":\"$1\"" '$1 ~ /rulesets/ && index($2, n)' "$c/input.log"; }
 for rs in 'agent-pr: dev' 'agent-pr: default branch'; do
   check "required checks, $rs: the ruleset was sent" test -n "$(ruleset_body "$rs")"
   check "required checks, $rs: the repo's CI job is required" bash -c 'grep -qF "{\"context\":\"check\"," <<<"$1"' _ "$(ruleset_body "$rs")"
@@ -693,13 +597,7 @@ done
 # --- The rulesets require the risk-gate check name the default branch's risk-gate.yml reports:
 # risk-gate (<base>) when the check is named after the PR's base branch, plain risk-gate when it is older.
 sent_to() { ruleset_body "$1" | tail -n 1 | cut -f1; }   # the call that sent the ruleset's last body
-contexts() { ruleset_body "$1" | tail -n 1 | cut -f2- | jq -r '.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context' | paste -sd, -; }
 old_gate_wf() { mkdir -p "$c/workflows"; printf 'name: Risk gate\njobs:\n  risk-gate:\n    runs-on: ubuntu-latest\n' >"$c/workflows/risk-gate.yml"; }
-ci_wf() { mkdir -p "$c/workflows"; printf 'name: CI\non:\n  pull_request:\njobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n' >"$c/workflows/ci.yml"; }
-# put_ruleset <id> <name> <checks>: ruleset 1 is agent-pr: dev and 2 agent-pr: default branch. ruleset.jq says how to write
-# the checks.
-put_ruleset() { mkdir -p "$c/rulesets"; jq -cn --argjson id "$1" --arg checks "$3" --argjson sent null -f "$here/setup-cases/ruleset.jq" >"$c/rulesets/$1.json"; }
-not_named() { printf "ruleset '%s' requires another risk-gate check name than %s reports" "$1" "$2"; }
 # 1. Per-base workflow on main, no rulesets yet.
 new_repo current; touch "$c/no_rulesets"; ci_wf
 su; want_rc "per-base, new rulesets: run" 0
@@ -791,9 +689,7 @@ check "ruleset unread: run sends the other ruleset" test -n "$(ruleset_body 'age
 gate_job_line="    name: risk-gate (\${{ github.event.pull_request.base.ref == github.event.repository.default_branch && github.event.repository.default_branch || 'dev' }})"
 check "the template's gate job has the name setup reads as per-base" grep -qxF "$gate_job_line" "$here/../templates/agent-repo/.github/workflows/risk-gate.yml"
 gate_job_wf() { mkdir -p "$c/workflows"; printf '%s\n' 'name: Risk gate' 'jobs:' '  gate:' "$gate_job_line" >"$c/workflows/risk-gate.yml"; }
-two_job_lines=('  dev:' '    name: risk-gate (dev)' '  default:' '    name: risk-gate (${{ github.event.repository.default_branch }})')
 one_job_wf() { mkdir -p "$c/workflows"; printf '%s\n' 'name: Risk gate' 'jobs:' '  risk-gate:' '    name: risk-gate (${{ github.event.pull_request.base.ref }})' >"$c/workflows/risk-gate.yml"; }
-two_job_wf() { mkdir -p "$c/workflows"; printf '%s\n' 'name: Risk gate' 'jobs:' "${two_job_lines[@]}" >"$c/workflows/risk-gate.yml"; }
 for shape in gate_job_wf:per-base one_job_wf:per-base two_job_wf:per-base old_gate_wf:plain; do
   s=${shape%%:*}
   if [[ ${shape#*:} == per-base ]]; then want_dev='review,risk-gate (dev)' want_def='risk-gate (main)' other_dev='review,risk-gate' other_def='risk-gate'
@@ -817,15 +713,6 @@ for shape in gate_job_wf:per-base one_job_wf:per-base two_job_wf:per-base old_ga
 done
 
 # --- --update into the per-base name: the body gives the rollout order, named for the default branch.
-rename_heading='## Rollout: pause, merge, set up, resume'
-rename_text() { printf '%s' 'This PR renames the risk-gate check after the PR'"'"'s base branch: `risk-gate (dev)`, `risk-gate ('"$1"')`. The rulesets require the old name until agent-repo-setup runs again. In between, an open PR that already passed keeps its green check whatever happens to it. Do these in order:'; }
-rename_steps() { printf '%s\n' '1. Run `~/.claude/bin/agent-automerge pause`.' "2. Merge dev into $1." '3. Run agent-repo-setup in this repo.' '4. Run `~/.claude/bin/agent-automerge resume`.'; }
-rename_after='After step 3, an open PR has no check under the new name until its gate runs on a new event: push to it or edit its description. A re-run may not report the new name: GitHub re-runs a workflow at the commit of the original run.'
-rename_has() { # rename_has <body> <default branch>: the section's text, steps and closing line, in order
-  section "$1" 'Rollout: pause, merge, set up, resume' >"$c/rollout"
-  body_has "$(rename_text "$2")" "$c/rollout" && body_has "$rename_after" "$c/rollout" &&
-    [[ $(grep -E '^[0-9]\. ' "$c/rollout") == "$(rename_steps "$2")" ]]
-}
 per_base_line='    name: risk-gate (${{ github.event.pull_request.base.ref }})'
 rm -rf "$tmp/perbase"; cp -R "$tpl" "$tmp/perbase"; printf '%s\n' "$per_base_line" >>"$tmp/perbase/.github/workflows/risk-gate.yml"
 new_repo current
@@ -882,8 +769,6 @@ done
 new_repo none
 printf 'needs-review\napproved\n' >"$c/labels.txt"
 su; want_rc "setup PR: run" 1
-sbranch=agent/chore/agent-pr-setup
-smode() { git -C "$bare" ls-tree -r "$sbranch" | awk -v p="$1" '$4 == p {print $1}'; }
 check "setup PR: a PR was created" logged "pr create"
 check "setup PR: the body goes in as a file" logged "--body-file"
 check "setup PR: the branch has digest.yml" test "$(smode .github/workflows/digest.yml)" = 100644
@@ -940,11 +825,6 @@ su --check; check_not "the setup branch unread: check doesn't need it" grep -qF 
 # --- The app's identity. Setup makes two environments that admit the default branch only, puts the
 # token in both and the app's key in agent-verdict, stores the client id as a variable, and ties each
 # required check to the app that reports it.
-no_app_setup() { rm -rf "$c/environments" "$c/variables"; }   # a repo where this part of setup never ran
-sources() { ruleset_body "$1" | tail -n 1 | cut -f2- | jq -r '.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | "\(.context)=\(.integration_id)"' | paste -sd, -; }
-verdict_wf() { two_job_wf; printf '%s\n' '    environment: agent-verdict' >>"$c/workflows/risk-gate.yml"; }
-# quiet: the run printed neither secret, nor the key in the form the Keychain holds it.
-quiet() { ! grep -qF -e FAKE-TOKEN -e FAKE-PEM -e "$(printf '%s' "$pem" | base64)" "$c/out" "$c/err"; }
 keychain_unread() { ! grep -q -- ' -w' "$c/security.log" 2>/dev/null; }   # no call asked for an item's value
 
 new_repo current; no_app_setup; touch "$c/no_rulesets"; ci_wf; two_job_wf
@@ -1056,8 +936,6 @@ check "verdict, trunk: named after the default branch" test "$(sources 'agent-pr
 
 # --check compares each required check with its source. A verdict check tied to nothing, or to GitHub
 # Actions, could be reported by any workflow.
-dev_ok='review,risk-gate (dev),risk-gate verdict (dev)@6294574' def_ok='risk-gate (main),risk-gate verdict (main)@6294574'
-source_gap() { printf "ruleset '%s' requires other checks or check sources than agent-repo-setup sets" "$1"; }
 new_repo current; verdict_wf
 put_ruleset 1 'agent-pr: dev' "$dev_ok"; put_ruleset 2 'agent-pr: default branch' "$def_ok"
 su --check; want_rc "check sources that match: check" 0
@@ -1075,11 +953,13 @@ su --dry-run; want_rc "verdict not required: dry run" 0
 check "verdict not required: dry run names the ruleset" grep -Fxq "  $(source_gap 'agent-pr: dev')" "$c/out"
 su; want_rc "verdict not required: run" 0
 su --check; want_rc "verdict not required: check after the run" 0
+}
 
+# test_rulesets: a ruleset that someone changed on GitHub.
+test_rulesets() {
 # --- A ruleset that someone changed on GitHub can require the right checks and still guard nothing. --check compares all that
 # setup sets, and a run puts it back.
 changed() { printf "ruleset '%s' differs from what agent-repo-setup sets" "$1"; }
-edit_ruleset() { jq -c "$2" "$c/rulesets/$1.json" >"$c/edited" && mv "$c/edited" "$c/rulesets/$1.json"; }   # edit_ruleset <id> <jq filter>
 while IFS='|' read -r id what edit; do
   rs='agent-pr: dev' other='agent-pr: default branch'; [[ $id == 1 ]] || { rs=$other; other='agent-pr: dev'; }
   new_repo current; put_ruleset 1 'agent-pr: dev' "$dev_ok"; put_ruleset 2 'agent-pr: default branch' "$def_ok"
@@ -1189,7 +1069,6 @@ STUB_FAIL='contents/.github/workflows?ref=main' su; check "a CI listing that fai
 check_not "a CI listing that fails: none is named as gone" grep -qF 'stops requiring' "$c/out"
 # The write puts back every other setting that differs, a stricter one of the owner's too, so the run names each with its old
 # and its new value. A setting inside a rule or a condition that setup doesn't send goes back to GitHub's default.
-settings() { grep -E "' (would change|changes|would get|gets) " "$c/out"; }   # the lines on settings and on missing rules
 long=$(printf 'refs/heads/%01200d' 0); long_list='["refs/heads/dev","'$long'"]'
 bypass=$(jq -cn '[range(1; 9) | {actor_id: ., actor_type: "RepositoryRole", bypass_mode: "always"}]')
 while IFS='|' read -r what line edit; do
@@ -1225,6 +1104,7 @@ the same check twice||(.rules[] | select(.type == "required_status_checks") | .p
 only the checks||(.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks) |= (.[1:] + [{context: "e2e", integration_id: 77}])
 no rule for the checks||.rules |= map(select(.type != "required_status_checks"))
 two approvals beside a checks rule with nothing in it|changes pull_request.required_approving_review_count from 2 to 0.|del(.rules[] | select(.type == "required_status_checks") | .parameters) | (.rules[] | select(.type == "pull_request") | .parameters.required_approving_review_count) = 2
+no rules at all|gets the rules that it lacks: deletion, non_fast_forward, required_linear_history, pull_request.|del(.rules)
 two approvals beside a checks rule with no list|changes pull_request.required_approving_review_count from 2 to 0.|(.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks) = null | (.rules[] | select(.type == "pull_request") | .parameters.required_approving_review_count) = 2
 only a rule of the owner's||.rules += [{type: "required_signatures", parameters: {strict: true}}]
 nothing||.
@@ -1234,7 +1114,10 @@ new_repo current; put_ruleset 1 'agent-pr: dev' "$dev_ok,e2e"$'\e[2J@77'; put_ru
 edit_ruleset 1 '.rules += [{type: "a\u001b[2J"}] | .conditions.ref_name["b\u001b[2J"] = true'
 su; check "strange names: run names the rule, the setting and the check" test "$(grep -cE '(loses .*: a|changes .*\.b|requiring: e2e)\?\[2J' "$c/out")" -eq 3
 check_not "strange names: no control character is printed" grep -q $'\e' "$c/out"
+}
 
+# test_refusals: what GitHub refuses, the Actions policy, the secrets and the review as a trusted run.
+test_refusals() {
 # A ruleset GitHub refuses is reported with GitHub's reason. gh's own line holds only the message,
 # and the reason is in the errors of the body. A repo without the app refuses the app as a check
 # source, and then the user's step is to install it. Setup never sends a ruleset without the verdict.
@@ -1285,19 +1168,6 @@ check_not "a refusal with no reasons: the other ruleset is fine" grep -qF "rules
 # the default branch's digest.yml runs on that event. A policy lists the only events its workflows
 # may run on, so a digest that still runs on pull_request stays out of it. A policy of this name
 # that covers other files is replaced, not doubled.
-policy_name='agent-pr: allow risk-gate pull_request_target'
-gate_file='[".github/workflows/risk-gate.yml"]'
-both_files='[".github/workflows/risk-gate.yml",".github/workflows/digest.yml"]'
-policy_sent() { awk -F'\t' '$1 ~ /actions\/policies/' "$c/input.log" | tail -n 1; }
-policy_files() { policy_sent | cut -f2- | jq -c '.conditions.workflow_path.include'; }
-digest_on() { mkdir -p "$c/workflows"; printf '%s\n' 'on:' "  $1:" >"$c/workflows/digest.yml"; }   # digest_on <event>: the default branch's digest.yml
-# put_policy <the files the repo's policy covers, as a JSON array>. As on GitHub, the list holds the
-# policy's id and name, and its files and rules are only in the policy's own record.
-put_policy() {
-  jq -cn --arg n "$policy_name" '{total_count: 1, policies: [{id: 7, name: $n, target: "actions", enforcement: "active"}]}' >"$c/policies.json"
-  jq -cn --arg n "$policy_name" --argjson files "$1" '{id: 7, name: $n, target: "actions", enforcement: "active", conditions: {workflow_path: {include: $files, exclude: []}},
-    rules: [{type: "restrict_action_events", parameters: {allowed_events: ["pull_request_target"]}}]}' >"$c/policy.7.json"; }
-gate_gap='Actions policy allowing pull_request_target for the risk gate'
 new_repo current; echo public >"$c/visibility.txt"; digest_on pull_request
 su --check; want_rc "public, no policy: check" 1
 check "public, no policy: check lists it" grep -qF "$gate_gap" "$c/out"
@@ -1572,7 +1442,6 @@ check "Actions off: run says what it means" grep -qF 'Actions are turned off in 
 check "Actions off: run doesn't turn them on" test -e "$c/actions_off"
 su --check; want_rc "Actions off: check" 1
 check "Actions off: check lists it" grep -qF 'is missing: Actions, which are turned off' "$c/out"
-no_dev() { new_repo current; touch "$c/dev_missing" "$c/no_rulesets"; echo main >"$c/gate_branches.txt"; }
 no_dev
 write_fails 'dev branch, and with it the rulesets' 'git/refs'
 su; want_rc "no dev, next run: run" 0
@@ -1609,7 +1478,7 @@ TPL=$tmp/verdict su --update; want_rc "verdict on dev already: update" 0
 check "verdict on dev already: a PR was opened" test -s "$c/body.create"
 check_not "verdict on dev already: no rollout section" body_has "$rename_heading" "$c/body.create"
 # A repo that takes the rename and the verdict in one update gets one section with both.
-rm -rf "$tmp/both"; cp -R "$tmp/perbase2" "$tmp/both"; printf '%s\n' '    environment: agent-verdict' >>"$tmp/both/.github/workflows/risk-gate.yml"
+rm -rf "$tmp/both"; cp -R "$tpl" "$tmp/both"; printf '%s\n' "${two_job_lines[@]}" '    environment: agent-verdict' >>"$tmp/both/.github/workflows/risk-gate.yml"
 new_repo current
 TPL=$tmp/both su --update; want_rc "rename and verdict: update" 0
 check "rename and verdict: the rename's text, steps and closing line" rename_has "$c/body.create" main
@@ -1620,7 +1489,6 @@ check "rename and verdict: one heading" test "$(grep -cxF "$rename_heading" "$c/
 # environment, setup requires the app's review verdict on dev, deletes the repo-level token, which that
 # review no longer reads, and covers review.yml in a public repo's Actions policy. Before that, a repo
 # is left as it is.
-review_wf() { mkdir -p "$c/workflows"; printf '%s\n' 'on:' '  pull_request_target:' 'jobs:' '  start:' '    environment: agent-verdict' >"$c/workflows/review.yml"; }
 old_review_wf() { mkdir -p "$c/workflows"; printf '%s\n' 'on:' '  pull_request:' 'jobs:' '  review:' '    runs-on: ubuntu-latest' >"$c/workflows/review.yml"; }
 review_read='contents/.github/workflows/review.yml'
 deletes() { grep -c '^secret delete' "$c/log" || true; }
@@ -1863,7 +1731,10 @@ check "no check from the app at all is the app's gap, said once" bash -c 'grep -
 new_repo current; verdict_wf; old_review_wf; newest_pr; checks_named 'risk-gate verdict (dev)=6294574'
 su --check; want_rc "old review, no review verdict: check" 0
 check_not "before main reviews, no review verdict is expected" grep -qF "$no_review_verdict" "$c/out"
+}
 
+# test_repos: the review's move to main, REVIEW.md, a missing tool, the repo's own CI jobs and a call that fails.
+test_repos() {
 # --- --update: a changed review.yml no longer pauses reviews, because the trusted review runs from the
 # default branch. The update that moves the review there says in what order to merge.
 review_rollout='## Rollout: merge this last, then release'
@@ -1890,6 +1761,9 @@ dev_commit "trusted review on dev already" bash -c 'printf "%s\n" "on:" "  pull_
 TPL=$tmp/trusted su --update; want_rc "the review is on pull_request_target already: update" 0
 check "a later change to the trusted review: a PR was opened" test -s "$c/body.create"
 check_not "a later change to the trusted review has no rollout section" body_has "$review_rollout" "$c/body.create"
+new_repo current; dev_commit "no review on dev" rm .github/workflows/review.yml
+TPL=$tmp/trusted su --update; want_rc "dev has no review.yml: update" 0
+check "dev has no review.yml: the review's rollout is there" body_has "$review_rollout" "$c/body.create"
 
 # --- The starter REVIEW.md: the setup PR adds it to a repo that has none, and never replaces one.
 starter='# Review rules
@@ -2152,12 +2026,12 @@ su; want_rc "the default branch is dev: run" 0
 check "the default branch is dev: the run lists the job once" test "$(grep -c "every PR into dev: web" "$c/out")" = 1
 new_repo current; on_dev; job '{}' | ci_file ci.yml
 su; want_rc "the default branch is dev: run" 0
-check "the default branch is dev: the run names the required jobs once" test "$(grep -c 'Required CI checks on PRs into dev' "$c/out")" = 1
+check "the default branch is dev: the run names the required jobs once" test "$(grep -c 'CI checks that setup requires on PRs into dev' "$c/out")" = 1
 # Names with a comma, and files whose names mean something else in a URL.
 new_repo current; ci_file 'c#.yml' <<<'{on: pull_request, jobs: {a: {name: "Lint, format"}}}'; ci_file '50%25.yml' <<<'{on: pull_request, jobs: {b: {name: Unit}}}'
 su; want_rc "a comma, a # and a %: run" 0
 check "a comma, a # and a %: both jobs are required" test "$(contexts 'agent-pr: dev')" = "$base,Lint, format,Unit"
-check "a comma, a # and a %: the run lists two names" grep -qx "Required CI checks on PRs into dev: Lint, format; Unit" "$c/out"
+check "a comma, a # and a %: the run lists two names" grep -qx "CI checks that setup requires on PRs into dev: Lint, format; Unit" "$c/out"
 # Two names that differ only in case, which are one file on a Mac.
 new_repo current; job '{}' | ci_file ci.yml; mkdir "$c/workflows_2"; echo '{on: pull_request, jobs: {lint: {}}}' >"$c/workflows_2/CI.yml"
 su; want_rc "names that differ in case: run" 0
@@ -2166,6 +2040,340 @@ check "names that differ in case: both jobs are required" test "$(contexts 'agen
 new_repo current; ci_file ci.yml <<<'{on: pull_request, jobs: {build: {name: Bau für 🚀}}}'
 LC_ALL=C LANG='' su; want_rc "no UTF-8 locale: run" 0
 check "no UTF-8 locale: the job is required" test "$(contexts 'agent-pr: dev')" = "$base,Bau für 🚀"
+
+# --- A tool that fails has given no answer, so what it was about is not written. The stand-ins fail one call: the
+# FAIL_NTH-th one of FAIL_TOOL whose arguments hold FAIL_TEXT. They pass every other call on.
+mkdir "$tmp/failing"
+for tool in jq git awk sort sed grep paste; do
+  printf '#!/usr/bin/env bash\ntool=%s real=%q\n' "$tool" "$(command -v "$tool")" >"$tmp/failing/$tool"
+  cat >>"$tmp/failing/$tool" <<'EOF'
+if [[ $tool == "$FAIL_TOOL" && $* == *"$FAIL_TEXT"* ]]; then
+  echo >>"$STUB_DIR/matched"
+  (( $(wc -l <"$STUB_DIR/matched") != FAIL_NTH )) || { echo "$tool: the test made this call fail" >&2; exit 5; }
+fi
+exec "$real" "$@"
+EOF
+  chmod +x "$tmp/failing/$tool"
+done
+su_without() { # <nth> <tool> <text> <argument of the script>...: for a call that the script needn't make
+  local nth=$1 tool=$2 text=$3; shift 3
+  : >"$c/matched"; : >"$c/log"; : >"$c/input.log"
+  PATH="$tmp/failing:$PATH" FAIL_NTH=$nth FAIL_TOOL=$tool FAIL_TEXT=$text su "$@"
+}
+su_failing() { su_without "$@"; check "$what: the call that fails was made" test "$(wc -l <"$c/matched")" -ge "$1"; }   # the same, for a call that it makes
+su_hooked() { # <hook> <nth> <text> <argument of the script>...: bash reads $tmp/<hook>.sh before the script
+  local hook=$1 nth=$2 text=$3; shift 3
+  : >"$c/matched"; : >"$c/log"; : >"$c/input.log"
+  BASH_ENV=$tmp/$hook.sh BASH_COMPAT=50 FAIL_NTH=$nth FAIL_TEXT=$text su "$@"
+  check "$what: the call that fails was made" test "$(wc -l <"$c/matched")" -ge "$nth"
+}
+written() { grep -E '^api -X (PUT|POST) ' "$c/log" | cut -d' ' -f4 | grep -F "repos/NoYume/stub/$1" || true; }   # written <path>: the writes to it
+# <tool>|<what fails>|<nth>|<the call>|<what isn't read>|<the ruleset that is written all the same>. CI has a new job, so a run
+# writes both. The sort of the CI jobs has no arguments, and it is the first one of a run.
+while IFS='|' read -r tool what nth text unread still; do
+  what="a failed $tool, $what"; new_repo current; ci_wf; verdict_wf
+  su_failing "$nth" "$tool" "$text"; want_rc "$what: run" 1
+  check "$what: run says so" grep -qF "Couldn't read $unread, so " "$c/out"
+  check "$what: run writes ${still:-no ruleset}" test "$(written rulesets)" = "${still:+repos/NoYume/stub/$still}"
+  su_failing "$nth" "$tool" "$text" --check; want_rc "$what: check" 1
+  check "$what: check says so" grep -qF "$unread not read" "$c/out"
+done <<'CASES'
+jq|the checks of dev|1|[inputs|the required checks|
+jq|the checks of main|2|[inputs|the required checks|
+jq|the body for dev|1|name: "agent-pr: dev"|the required checks|
+jq|the body for main|1|name: "agent-pr: default branch"|the required checks|
+jq|the checks that dev has|1|\t\(.integration_id)|ruleset 'agent-pr: dev'|rulesets/2
+jq|the checks that dev gets|2|\t\(.integration_id)|ruleset 'agent-pr: dev'|rulesets/2
+jq|the settings that dev has|1|. as $have|ruleset 'agent-pr: dev'|rulesets/2
+jq|the settings that main has|2|. as $have|ruleset 'agent-pr: default branch'|rulesets/1
+awk|the CI jobs of dev|1|kind=required -v branch=dev|the required checks|
+sort|the CI jobs of dev|1||the required checks|
+awk|the id of dev's ruleset|1|n=agent-pr: dev|ruleset 'agent-pr: dev'|rulesets/2
+grep|the gate's check that dev requires|1|xF risk-gate (dev)|ruleset 'agent-pr: dev'|rulesets/2
+CASES
+what="a failed jq, the checks of a new ruleset"; new_repo current; ci_wf; verdict_wf; touch "$c/no_rulesets"
+su_failing 1 jq '[inputs'; want_rc "$what: run" 1
+check "$what: run makes no ruleset" test -z "$(written rulesets)"
+# The checks that a ruleset has stay when a workflow isn't read, also when jq then can't put them back.
+what="a failed jq, a workflow's name"; new_repo current; ci_wf; verdict_wf; put_ruleset 1 'agent-pr: dev' "$dev_ok,check,e2e@77"
+su_failing 1 jq '--arg f ci.yml'; want_rc "$what: run" 1
+check "$what: run says so" grep -qF "Couldn't read ci.yml on main, so setup takes no CI check out of the rulesets." "$c/out"
+check "$what: the checks stay" test "$(contexts 'agent-pr: dev')" = 'review,risk-gate (dev),risk-gate verdict (dev),check,e2e'
+su_failing 1 jq '--arg f ci.yml' --check; check "$what: check says so" grep -qF 'ci.yml on main not read' "$c/out"
+what="a failed jq, the checks that stay"
+STUB_FAIL='contents/.github/workflows?ref=main' su_failing 1 jq '--argjson kept'; want_rc "$what: run" 1
+check "$what: run says so" grep -qF "Couldn't read ruleset 'agent-pr: dev', so it is left as it is." "$c/out"
+check "$what: run writes the other ruleset only" test "$(written rulesets)" = repos/NoYume/stub/rulesets/2
+what="a failed sed, the workflows that Ruby can't read"; new_repo current; ci_wf; verdict_wf; ci_file broken.yml <<<'jobs: [unclosed'; put_ruleset 1 'agent-pr: dev' "$dev_ok,check,e2e@77"
+su_failing 1 sed 's/^unread'; want_rc "$what: run" 1
+check "$what: run says so" grep -qF "Couldn't read the workflows on main, so setup takes no CI check out of the rulesets." "$c/out"
+check "$what: the checks stay" test "$(contexts 'agent-pr: dev')" = 'review,risk-gate (dev),risk-gate verdict (dev),check,e2e'
+su_failing 1 sed 's/^unread' --check; check "$what: check says so" grep -qF 'the workflows on main not read' "$c/out"
+what="a failed grep, the repo's own workflows"; new_repo current; ci_wf; verdict_wf; put_ruleset 1 'agent-pr: dev' "$dev_ok,check"
+su_failing 1 grep '-E \.ya'; want_rc "$what: run" 1
+check "$what: run says so" grep -qF "Couldn't read the workflows on main, so setup takes no CI check out of the rulesets." "$c/out"
+check "$what: the check stays" test "$(contexts 'agent-pr: dev')" = 'review,risk-gate (dev),risk-gate verdict (dev),check'
+su_failing 1 grep '-E \.ya' --check; check "$what: check says so" grep -qF 'the workflows on main not read' "$c/out"
+# The gate's workflow says which checks the rulesets require, and what an update's PR asks of the owner. bash reads the hook
+# before the script, and only there: cat fails in the function that FAIL_TEXT names.
+cat >"$tmp/no_cat.sh" <<'EOF'
+unset BASH_ENV
+cat() { [[ ${FUNCNAME[1]} != "$FAIL_TEXT" ]] || { echo >>"$STUB_DIR/matched"; return 1; }; command cat "$@"; }
+EOF
+for f in per_base writes_verdict; do
+  what="a failed cat in $f"; new_repo current; verdict_wf
+  su_hooked no_cat 1 "$f"; want_rc "$what: run" 1
+  check "$what: run says so" grep -qF "Couldn't read the gate workflow on main, so the rulesets are left as they are." "$c/out"
+  check "$what: run writes no ruleset" test -z "$(written rulesets)"
+  su_hooked no_cat 1 "$f" --check; check "$what: check says so" grep -qF 'gate workflow on main not read' "$c/out"
+  new_repo old; su_hooked no_cat 1 "$f" --update; want_rc "$what: update" 1
+  check "$what: update says so" grep -qF 'agent-repo-setup --update: searching .github/workflows/risk-gate.yml failed.' "$c/err"
+  check_not "$what: no branch pushed" branch_exists
+done
+# A branch of someone else's can deploy to agent-verdict, so no secret goes there. The first list is the one of agent-model.
+what="a failed grep, the other branches that an environment admits"
+new_repo current; env_branches agent-verdict main other; : >"$c/environments/agent-verdict/secrets"
+su_failing 2 grep '-vxF main'; want_rc "$what: run" 1
+check "$what: run says so" grep -qF "Couldn't read the branches environment agent-verdict admits, so setup left that alone." "$c/out"
+check "$what: run stores no secret" test ! -s "$c/environments/agent-verdict/secrets"
+su_failing 2 grep '-vxF main' --check; check "$what: check says so" grep -qF 'the branches environment agent-verdict admits not read' "$c/out"
+what="a failed paste, the other branches that an environment admits"
+su_without 2 paste ''; want_rc "$what: run" 1
+check "$what: run stores no secret" test ! -s "$c/environments/agent-verdict/secrets"
+# A repo that lacks nothing. <what fails>|<the call>|<what isn't read>|<the write that must not happen>
+new_repo current; echo public >"$c/visibility.txt"; touch "$c/repo_secret_gone"; digest_on pull_request_target; review_wf; verdict_wf
+put_policy '[".github/workflows/risk-gate.yml",".github/workflows/digest.yml",".github/workflows/review.yml"]'
+put_ruleset 1 'agent-pr: dev' "$dev_ok,review verdict@6294574"
+su; want_rc "nothing fails: run" 0
+while IFS='|' read -r what text unread write; do
+  what="a failed grep, $what"
+  su_failing 1 grep "$text"; want_rc "$what: run" 1
+  check "$what: run says so" grep -qF "Couldn't read $unread, so setup left that alone." "$c/out"
+  check_not "$what: run leaves it alone" logged "$write"
+  su_failing 1 grep "$text" --check; want_rc "$what: check" 1
+  check "$what: check says so" grep -qF "$unread not read" "$c/out"
+done <<'CASES'
+a label|x needs-review|the labels|label create
+the default branch in an environment|xF main|the branches environment agent-model admits|deployment-branch-policies -f
+the review on main|environment: agent-verdict|the review workflow on main|-X PUT
+the event of the digest|pull_request_target:|the digest workflow on main|actions/policies/7 --input
+the repo's secrets|-cx |the repo's secrets|secret set
+an environment's secrets|xF AGENT_APP_KEY|the secrets in environment agent-verdict|secret set
+the repo's variables|xF AGENT_APP_CLIENT_ID=|the repo's variables|variable set
+CASES
+# bash 3.2 writes the text of a <<< to a file. When it can't, on a full disk for one, it skips the command, and the status is 1
+# as for a grep that finds nothing. bash 5 does so for a long text, and with BASH_COMPAT=50 for every text. The hook lets no file
+# grow while the FAIL_NTH-th command that fits FAIL_TEXT runs. A loop has no command of its own before it has its text, so the
+# limit also holds for a (( )) and a loop behind that command.
+cat >"$tmp/no_file.sh" <<'EOF'
+unset BASH_ENV
+most=$(ulimit -H -f)
+no_file() {
+  [[ $1 == '(('* ]] || ulimit -S -f "$most"
+  [[ $1 == $FAIL_TEXT ]] || return 0
+  echo >>"$STUB_DIR/matched"
+  (( $(wc -l <"$STUB_DIR/matched") != FAIL_NTH )) || ulimit -S -f 0
+}
+trap '' XFSZ; set -T; trap 'no_file "$BASH_COMMAND"' DEBUG
+EOF
+what="no here-string, the other branches that an environment admits"
+new_repo current; env_branches agent-verdict main other; : >"$c/environments/agent-verdict/secrets"
+su_hooked no_file 2 'grep -vxF *'; want_rc "$what: run" 1
+check "$what: run says so" grep -qF "Couldn't read the branches environment agent-verdict admits, so setup left that alone." "$c/out"
+check "$what: run stores no secret" test ! -s "$c/environments/agent-verdict/secrets"
+su_hooked no_file 2 'grep -vxF *' --check; check "$what: check says so" grep -qF 'the branches environment agent-verdict admits not read' "$c/out"
+# The sixth text that a run searches is main's review.yml, after three labels and the branches of two environments.
+new_repo current; review_wf; verdict_wf; touch "$c/repo_secret_gone"; put_ruleset 1 'agent-pr: dev' "$dev_ok,review verdict@6294574"
+what="no here-string, the review on main"
+su_hooked no_file 6 'grep -? "${@:3}" *'; want_rc "$what: run" 1
+check "$what: run says so" grep -qF "Couldn't read the review workflow on main, so setup left that alone." "$c/out"
+check_not "$what: run stores no token for the whole repo" logged 'secret set'
+check "$what: run writes no ruleset" test -z "$(written rulesets)"
+what="no here-string, the repo's secrets"
+su_hooked no_file 1 'grep -cx *'; want_rc "$what: run" 1
+check "$what: run says so" grep -qF "Couldn't read the repo's secrets, so setup left that alone." "$c/out"
+su_hooked no_file 1 'grep -cx *' --check; want_rc "$what: check" 1
+# Without the gate on dev there is nothing to compare, and main's comes second.
+for nth in 1 2; do
+  what="no here-string, the gate files, comparison $nth"
+  su_hooked no_file "$nth" "grep -? '^?.github/workflows/risk-gate*"; want_rc "$what: run" 1
+  check "$what: run says so" grep -qF 'Gate files not compared with the templates' "$c/out"
+  su_hooked no_file "$nth" "grep -? '^?.github/workflows/risk-gate*" --check; want_rc "$what: check" 1
+done
+# These texts don't go through a file, so the run does its work as always. <the command>|<what it is about>
+while IFS='|' read -r text what; do
+  what="no file for a here-string, $what"; new_repo current; ci_wf; verdict_wf; put_ruleset 1 'agent-pr: dev' "$dev_ok,check"
+  su_hooked no_file 1 "$text"; want_rc "$what: run" 0
+  check "$what: dev's checks stay" test "$(contexts 'agent-pr: dev')" = 'review,risk-gate (dev),risk-gate verdict (dev),check'
+done <<'CASES'
+per_base*|the gate's check name
+writes_verdict*|the gate's verdict
+grep -E *|the repo's own workflows
+ci_files=$(*grep*|the loop over them
+CASES
+what="no file for a here-string, the workflows that Ruby can't read"
+new_repo current; ci_wf; verdict_wf; ci_file broken.yml <<<'jobs: [unclosed'; put_ruleset 1 'agent-pr: dev' "$dev_ok,check,e2e@77"
+su_hooked no_file 1 'ci_broken=$(*'; want_rc "$what: run" 1
+check "$what: run says so" grep -qF "Couldn't read broken.yml on main, so setup takes no CI check out of the rulesets." "$c/out"
+check "$what: the checks stay" test "$(contexts 'agent-pr: dev')" = 'review,risk-gate (dev),risk-gate verdict (dev),check,e2e'
+# An update never replaces dev's own REVIEW.md, and its PR has a rollout only when dev lacks what the templates bring. The third
+# and the fifth match are the gate's two tests, because bash runs the hook for a function's call and again at its start.
+what="no file for a here-string, dev's own REVIEW.md"; new_repo old; dev_commit rules put "$w/REVIEW.md" 'own rules'
+su_hooked no_file 1 "grep -? '^REVIEW*" --update; want_rc "$what: update" 1
+check "$what: update says so" grep -qF "agent-repo-setup --update: can't compare the gate files" "$c/err"
+check_not "$what: no branch pushed" branch_exists
+rm -rf "$tmp/all"; cp -R "$tmp/trusted" "$tmp/all"
+printf '%s\n' 'jobs:' "${two_job_lines[@]}" '    environment: agent-verdict' >"$tmp/all/.github/workflows/risk-gate.yml"
+new_repo old; dev_commit "all but a script" cp -R "$tmp/all/.github/workflows" .github
+for nth in 1 3 5; do
+  what="no file for a here-string, what dev has already, match $nth"
+  TPL=$tmp/all su_hooked no_file "$nth" '"$1" <*' --update --dry-run; want_rc "$what: update" 0
+  check_not "$what: the PR has no rollout" grep -q '^## Rollout' "$c/out"
+done
+# With the rules on dev unread the deletion of merged branches stays as it is, whatever else fails.
+what="a failed awk, the merge settings"; new_repo current
+STUB_FAIL='rules/branches/dev' su_without 1 awk '{print $2}'; want_rc "$what: run" 1
+check_not "$what: run leaves them alone" logged 'repo edit'
+# The files that setup installs are listed twice, to copy them and to commit them. Without the gate scripts there is no commit.
+for nth in 1 2; do
+  what="a failed sort, the files to install, list $nth"; new_repo none
+  su_failing "$nth" sort ''; want_rc "$what: run" 1
+  check "$what: run says so" grep -qFx '  - setup PR into main (see the error above)' "$c/out"
+  check_not "$what: run opens no PR" logged 'pr create'
+  new_repo none; git -C "$w" remote remove origin
+  su_failing "$nth" sort '' --create private; want_rc "$what: create" 1
+  check "$what: create says so" grep -qFx '  - workflows on main (see the error above)' "$c/out"
+  check_not "$what: create makes no repo" logged 'repo create'
+done
+new_repo none; TPL=$tmp/gone su; want_rc "no template folder: run" 1
+check "no template folder: run says so" grep -qF "Can't list the templates in $tmp/gone." "$c/err"
+check_not "no template folder: run opens no PR" logged 'pr create'
+# <what fails>|<nth>|<the call>|<what isn't read>. The repo's policy lacks the digest, so a run writes it.
+while IFS='|' read -r what nth text unread; do
+  what="a failed jq, $what"; new_repo current; echo public >"$c/visibility.txt"; digest_on pull_request_target; put_policy "$gate_file"
+  su_failing "$nth" jq "$text"; want_rc "$what: run" 1
+  check "$what: run says so" grep -qF "Couldn't read $unread, so setup left that alone." "$c/out"
+  check "$what: run writes no policy" test -z "$(written actions/policies)"
+  su_failing "$nth" jq "$text" --check; check "$what: check says so" grep -qF "$unread not read" "$c/out"
+  check_not "$what: check doesn't call it a missing policy" grep -qF "$gate_gap" "$c/out"
+done <<CASES
+the new policy|1|\$ARGS.positional|the Actions policies
+the policy's id|1|[.policies[]|the Actions policy '$policy_name'
+what the new policy sets|1|{enforcement, files:|the Actions policy '$policy_name'
+what the policy on GitHub sets|2|{enforcement, files:|the Actions policy '$policy_name'
+CASES
+# What a write changes is only told, so the write stays and a line says that the names are missing.
+for run in --dry-run ''; do
+  what="a failed jq, what a write changes: ${run:-run}"; new_repo current; ci_wf; verdict_wf
+  su_failing 1 jq 'def does' $run; want_rc "$what" 0
+  if [[ -n $run ]]; then line="couldn't tell what this would change"; else line="couldn't tell what this changed"; fi
+  check "$what says so" grep -qxF "  ruleset 'agent-pr: dev': $line" "$c/out"
+  check "$what names the changes of the other ruleset" grep -qF "ruleset 'agent-pr: default branch' " "$c/out"
+done
+check "$what: both rulesets are written" test "$(written rulesets | wc -l | tr -d ' ')" -eq 2
+# A session start ends with 0 all the same, and one line says that something wasn't read. The gate's update is on dev and not on main.
+says_only() { test "$(wc -l <"$c/out" | tr -d ' ')" -eq 1 && grep -qF "$1" "$c/out"; }
+while IFS='|' read -r what text line; do
+  what="a failed git, $what"; new_repo old; dev_commit "the update PR" cp -R "$tpl/." .
+  su_failing 1 git "$text" --session; want_rc "$what: session" 0
+  check "$what: session says so in one line" says_only "Agent PR setup: $line"
+done <<'CASES'
+where the repo is|--path-format=absolute|couldn't read this repo
+the address of origin|remote get-url origin|couldn't read this repo
+the default branch|symbolic-ref|couldn't read this repo
+the gate on main|ls-tree origin/main|couldn't read this repo
+the branch dev|verify refs/remotes/origin/dev|couldn't read this repo
+the gate files on dev|ls-tree -r origin/dev|the gate files in this repo could not be compared with the templates
+the gate files on main|ls-tree -r origin/main|couldn't read this repo
+CASES
+what="a failed git, the gate files on main"
+su_failing 1 git 'ls-tree -r origin/main'; want_rc "$what: run" 1
+check "$what: run says so" grep -qF "Gate files not compared with the templates (can't read origin/main or " "$c/out"
+su_failing 1 git 'ls-tree -r origin/main' --check; check "$what: check says so" grep -qF "gate files not compared with the templates (can't read origin/main or " "$c/out"
+what="a failed git, the branch dev"
+su_failing 1 git 'verify refs/remotes/origin/dev'; want_rc "$what: run" 1
+check "$what: run still compares the files on dev" grep -qF 'merge dev into main' "$c/out"
+# An update stops. The gate files are read with dev's own REVIEW.md, which the starter never replaces, and the others decide
+# what the PR asks of the owner: to take a required check off, on which branch, to pause auto-merge, to edit the starter.
+while IFS='|' read -r tool what text line; do
+  what="a failed $tool, $what"; new_repo old
+  su_failing 1 "$tool" "$text" --update; want_rc "$what: update" 1
+  check "$what: update says so" grep -qF "agent-repo-setup --update: $line" "$c/err"
+  check_not "$what: no branch pushed" branch_exists
+  check_not "$what: no PR" logged 'pr create'
+done <<'CASES'
+git|the gate files on dev|ls-tree -r origin/dev|can't compare the gate files
+git|the review on dev|show origin/dev:.github/workflows/review.yml|reading .github/workflows/review.yml on origin/dev failed.
+git|the gate on dev|show origin/dev:.github/workflows/risk-gate.yml|reading .github/workflows/risk-gate.yml on origin/dev failed.
+git|the default branch|symbolic-ref|reading refs/remotes/origin/HEAD failed.
+grep|the event of the review|pull_request_target:|searching .github/workflows/review.yml failed.
+grep|the starter|-qx REVIEW.md|searching the added files failed.
+CASES
+# grep, sed, awk and sort compare the gate files with the templates. When one of them fails, the files are neither up to date nor
+# all new. dev has its own REVIEW.md, which no update may replace. A check sorts other lists first, so that call is left to the
+# other two.
+while IFS='|' read -r tool nth text; do
+  what="a failed $tool, the gate files${text:+ ($text)}"; new_repo old; dev_commit rules put "$w/REVIEW.md" 'own rules'
+  su_failing "$nth" "$tool" "$text" --update; want_rc "$what: update" 1
+  check "$what: update says so" grep -qF "agent-repo-setup --update: can't compare the gate files" "$c/err"
+  check_not "$what: no branch pushed" branch_exists
+  su_failing "$nth" "$tool" "$text" --session; want_rc "$what: session" 0
+  check "$what: session says so in one line" says_only "Agent PR setup: the gate files in this repo could not be compared with the templates"
+  [[ $tool != sort ]] || continue
+  su_failing "$nth" "$tool" "$text" --check; want_rc "$what: check" 1
+  check "$what: check says so" grep -qF "gate files not compared with the templates (can't read origin/dev or " "$c/out"
+  su_failing "$nth" "$tool" "$text"; want_rc "$what: run" 1
+  check "$what: run says so" grep -qF "Gate files not compared with the templates (can't read origin/dev or " "$c/out"
+done <<'CASES'
+awk|1|print "changed " p
+sort|2|
+sed|1|s/^/R /
+grep|1|^\.github/workflows/risk-gate
+grep|1|^REVIEW\.md
+CASES
+# The second comparison is the one with main, once dev has the update.
+what="a failed awk, the gate files on main"; new_repo old; dev_commit rules cp "$tpl/REVIEW.md" .
+git -C "$w" push -q origin dev:main; dev_commit "the update PR" cp -R "$tpl/." .
+su_failing 2 awk 'print "changed " p' --check; want_rc "$what: check" 1
+check "$what: check says so" grep -qF "gate files not compared with the templates (can't read origin/main or " "$c/out"
+su_failing 2 awk 'print "changed " p' --session; want_rc "$what: session" 0
+check "$what: session says so in one line" says_only "Agent PR setup: couldn't read this repo"
+# What an update changes, adds and removes comes out of that comparison. Without one of the lists the PR would lack those files.
+for list in changed added removed; do
+  what="a failed awk, the $list files"; new_repo old
+  su_failing 1 awk "\$1 == \"$list\"" --update; want_rc "$what: update" 1
+  check "$what: update says so" grep -qF "agent-repo-setup --update: listing the $list files failed." "$c/err"
+  check_not "$what: no branch pushed" branch_exists
+done
+while read -r nth heading f; do
+  what="a failed sed, the PR's list under $heading"; new_repo old
+  su_without "$nth" sed 's/^/- /' --update; want_rc "$what: update" 0
+  check "$what: the list is there" section_has "$c/body.create" "$heading" "- $f"
+done <<'CASES'
+1 Changed .github/workflows/risk-gate.yml
+2 Added .github/workflows/digest.yml
+CASES
+# Outside a repo and in a repo with no origin there is nothing to say. In a repo that git refuses there is.
+mkdir "$c/empty"; w=$c/empty su --session; want_rc "no repo: session" 0
+check "no repo: session is silent" test ! -s "$c/out"
+w=$c/empty su --check; want_rc "no repo: check" 2
+check "no repo: check says so" grep -qxF 'Not inside a git repo.' "$c/out"
+git -C "$w" remote remove origin; su --session; want_rc "no origin: session" 0
+check "no origin: session is silent" test ! -s "$c/out"
+# A clone may not know its default branch, which is then taken to be main.
+new_repo current; git -C "$w" symbolic-ref --delete refs/remotes/origin/HEAD; su --session; want_rc "no origin/HEAD: session" 0
+check "no origin/HEAD: session is silent" test ! -s "$c/out"
+echo '[broken' >>"$w/.git/config"; su --session; want_rc "a broken config: session" 0
+check "a broken config: session says so in one line" says_only "Agent PR setup: couldn't read this repo"
+su --check; want_rc "a broken config: check" 2
+check "a broken config: check says so" grep -qF "Can't read this repo." "$c/out"
+# An origin that git couldn't look up is not a missing one, so --create makes no second repo.
+what="a failed git, the address of origin"; new_repo none
+su_failing 1 git 'remote get-url origin' --create private; want_rc "$what: create" 2
+check_not "$what: create makes no repo" logged 'repo create'
+}
+
+run_groups test_
 
 echo "$((n - fail)) of $n setup checks pass"
 finished=1

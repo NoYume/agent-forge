@@ -155,6 +155,42 @@ got=$(jq -n -L "$kdir" -r 'include "common"; "caf\u00e9 \u65e5\u672c \u200bx \u2
   || kbad "tidy changed ordinary non-ASCII text, or missed U+009F: got '$got'"
 echo "$((kn - kfail)) of $kn classify checks pass"
 
+# holds (holds.sh) asks jq a yes/no question. When jq can't answer, it ends the script that asks, also
+# inside if, ! and ||, where set -e is off.
+hfail=0; hn=0
+cat > "$tmp/asks" <<'SH'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+die() { printf 'asks: %s\n' "$*" >&2; exit 2; }
+trap 'die "unexpected failure near line $LINENO"' ERR
+. "$1"
+where=$2; shift 2
+case $where in
+  'if') if holds "whether it is so" "$@"; then echo yes; else echo no; fi ;;
+  '!') if ! holds "whether it is so" "$@"; then echo no; else echo yes; fi ;;
+  '||') holds "whether it is so" "$@" || { echo no; exit 0; }; echo yes ;;
+esac
+SH
+# asks <name> <the wanted exit status and stdout> <jq arguments>...: the question in each of the three places.
+asks() {
+  local name=$1 want=$2 where rc out; shift 2
+  for where in 'if' '!' '||'; do
+    hn=$((hn + 1)); rc=0
+    out=$(bash "$tmp/asks" "$(dirname "$gate")/holds.sh" "$where" "$@" 2>"$tmp/err") || rc=$?
+    if [[ "$rc $out" != "$want" ]] || { (( rc != 0 )) && [[ $(tail -n 1 "$tmp/err") != "asks: can't tell whether it is so" ]]; }; then
+      hfail=$((hfail + 1))
+      printf "FAIL  holds: %s inside %s: got '%s', want '%s'  %s\n" "$name" "$where" "$rc $out" "$want" "$(tail -n 1 "$tmp/err")"
+    fi
+  done
+}
+asks "true" '0 yes' -n true
+asks "false" '0 no' -n false
+asks "null" '0 no' -n null
+asks "no output" '2 ' -n empty
+asks "a file that doesn't exist" '2 ' . "$tmp/no-such-file.json"
+asks "a filter with a syntax error" '2 ' -n 'if'
+echo "$((hn - hfail)) of $hn holds checks pass"
+
 # digest.jq: the comment on a PR into the default branch. It needs -L <agent-gate folder> for common.jq.
 # The first case is digest-case.json; the rest check one thing each with a few lines of input.
 dfail=0; dn=0
@@ -1119,6 +1155,16 @@ for odd_reason in 'null' '""' '5'; do
   jq -n --argjson d "$defaults" --argjson r "$odd_reason" '$d | .classifier = {answer: "yes", lasting: "no", reason: $r}' >"$tmp/dec-facts.json"
   check "reason text: a reason of $odd_reason adds no text and changes nothing" bash -c '"$1" "$2" | jq -e ".tier == \"owner\" and .reasons == [{code: \"sensitive\", detail: \"the classifier flagged the PR\"}]"' _ "$gate" "$tmp/dec-facts.json"
 done
+
+# A PR into main has its state under the check name for main. This is the first start of gather that reads a
+# state, because the check in review/checks/failing-calls lets a call fail only in the first starts that
+# make it, and on a PR into dev the default branch changes nothing.
+c=$(new_case)
+jq '.base.ref = "main"' "$c/pr.json" >"$c/pr2.json" && mv "$c/pr2.json" "$c/pr.json"
+vname='risk-gate verdict (main)' seed_state "$c" abc123 "$(a_state '{"files": {}, "reasons": ["path"]}' '.base = "main"')"
+run_gather "$c" o/r 7
+want_rc "gather, a signed-off PR into main" "$c" 0
+check "gather, a signed-off PR into main: the sign-off is found" jq -e '.signoff == {files: {}, reasons: ["path"]}' "$c/out"
 
 # A comment is never state. The marker an older gate left in its comment, record and all, is not read,
 # whoever posted it: the workflow's bot, the app or a person.
@@ -3029,4 +3075,4 @@ for odd in '{"data": {"repository": null}}' '{"data": {"repository": {}}}' '{"da
 done
 echo "$((xn - xfail)) of $xn checks checks pass"
 finished=1
-(( fail == 0 && wfail == 0 && cfail == 0 && kfail == 0 && dfail == 0 && sfail == 0 && afail == 0 && xfail == 0 ))
+(( fail == 0 && wfail == 0 && cfail == 0 && kfail == 0 && hfail == 0 && dfail == 0 && sfail == 0 && afail == 0 && xfail == 0 ))

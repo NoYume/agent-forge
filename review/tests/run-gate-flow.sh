@@ -1385,6 +1385,14 @@ esac
 EOF
 chmod +x "$rp/bin/gh"
 rp_run() { rc=0; env PATH="$rp/bin:$PATH" REPLAY_DIR="$rp" ANSWERS="$fx/bin/gh-answers" STUB_DIR="$rp" STUB_TOKEN="$tok" GATE_CLAUDE="$stub" "$@" "$replay" o/r --classify test-model >"$rp/out" 2>"$rp/err" || rc=$?; }
+# An input over the limit comes first, because the check in review/checks/failing-calls lets a call fail only
+# in the first starts that make it, and with a short input a length that fails changes nothing.
+jq '.[0].patch = ("x" * 200001)' "$fx/api/files.json" >"$rp/files.json"
+rp_run CLAUDE_CODE_OAUTH_TOKEN="$tok" STUB_CLAUDE=no
+want_rc "replay with an input over the limit" "$rp" 0
+check "replay with an input over the limit: the row says so" grep -qF '| error: diff too large to classify |' "$rp/out"
+check "replay with an input over the limit: the model is not called" test "$(claude_calls "$rp")" -eq 0
+cp "$fx/api/files.json" "$rp/files.json"
 rp_run CLAUDE_CODE_OAUTH_TOKEN="$tok" STUB_CLAUDE=no
 want_rc "replay with the classifier" "$rp" 0
 check "replay: the usage text says it does not see file modes" bash -c '"$1" --help | grep -q "does not see file modes"' _ "$replay"
@@ -1406,6 +1414,17 @@ rp_run CLAUDE_CODE_OAUTH_TOKEN="$tok" STUB_CLAUDE=no
 want_rc "replay with risk paths that hold a terminal escape" "$rp" 0
 check "replay: those risk paths flag their files" grep -q '^| #7 | a change | passed | owner | ' "$rp/out"
 rm "$rp/risk-paths.txt"
+# replay_fails <text of a jq program> <what gate-replay can't tell>: the jq call that holds the text fails.
+replay_fails() {
+  printf '#!/usr/bin/env bash\nfor a in "$@"; do [[ $a != *%q* ]] || exit 5; done\nexec %q "$@"\n' "$1" "$(command -v jq)" >"$rp/bin/jq"; chmod +x "$rp/bin/jq"
+  rp_run CLAUDE_CODE_OAUTH_TOKEN="$tok" STUB_CLAUDE=no
+  want_rc "replay can't tell $2" "$rp" 1
+  check "replay can't tell $2: it says so" grep -qx "gate-replay: can't tell $2" "$rp/err"
+  rm "$rp/bin/jq"
+}
+replay_fails '== "no-proof"' "whether PR #7 lacks proof"
+replay_fails '.classify_paths == null' "whether the gate asks the classifier about PR #7"
+replay_fails '.name == "needs-review" or' "whether PR #7 was held"
 
 echo "$((n - fail)) of $n flow checks pass"
 

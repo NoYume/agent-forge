@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# labels <folder>: puts a label on the PR in the folder and counts those it has.
+count=$(jq '.labels | length' "$1/pr.json") || exit 2
+gh api -X POST repos/o/r/issues/7/labels --input "$1/pr.json" >/dev/null || exit 2
+echo "$count labels"

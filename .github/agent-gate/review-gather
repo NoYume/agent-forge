@@ -103,11 +103,14 @@ if env -u GATE_EVENT_ACTION -u GATE_EVENT_LABEL -u GATE_EVENT_SENDER -u GATE_EVE
      "$dir/gather" "$repo" "$pr" >"$tmp/gate-facts.json" 2>"$tmp/err"; then
   jq '{files: [.files[] | {path, previous_path, status, sha, mode}], risk_paths, same_head}' "$tmp/gate-facts.json" >"$tmp/source.json" \
     || die "the gate's facts are not in the shape gather prints"
+  # What gather noted, such as file modes it could not read, belongs in the run's log.
+  cat "$tmp/err" >&2
   if "$dir/gate" "$tmp/gate-facts.json" >"$tmp/gate-out.json" 2>"$tmp/err" \
-     && jq -e '.reasons | type == "array" and all(.[]; (.code | type) == "string")' "$tmp/gate-out.json" >/dev/null 2>&1; then
+     && jq -e '.reasons | type == "array" and all(.[]; (.code | type) == "string")' "$tmp/gate-out.json" >/dev/null 2>"$tmp/err"; then
     jq '[.reasons[].code] | unique' "$tmp/gate-out.json" >"$tmp/reasons.json"
   else
-    echo "review-gather: the gate's rules could not be run on this PR" >&2
+    why=$(head -n 1 "$tmp/err")
+    echo "review-gather: the gate's rules could not be run on this PR: ${why:-the answer has no list of reasons}" >&2
   fi
 else
   echo "review-gather: the gate's facts could not be read, so I read the files myself: $(head -n 1 "$tmp/err")" >&2

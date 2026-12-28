@@ -12,8 +12,9 @@ CHECK_NAME='verifier report'
 # reports <owner/repo> <sha> <pr> <out file>: writes a JSON array of the states of this PR's reports on
 # the commit, newest first. A state names its PR, because two PRs can share a commit.
 reports() {
-  local out=$4
-  gh api --paginate "repos/$1/commits/$2/check-runs?check_name=$(jq -rn --arg n "$CHECK_NAME" '$n | @uri')&filter=all&per_page=100" \
+  local out=$4 enc
+  enc=$(jq -rn --arg n "$CHECK_NAME" '$n | @uri') || die "can't encode the check's name"
+  gh api --paginate "repos/$1/commits/$2/check-runs?check_name=$enc&filter=all&per_page=100" \
     >"$out.pages" 2>"$out.err" || die "can't list the checks on $2: $(head -n 1 "$out.err")"
   jq -s -c --argjson app "$APP_ID" --arg name "$CHECK_NAME" --argjson pr "$3" '
     [.[].check_runs[] | select(.name == $name and .app.id == $app and .status == "completed")]

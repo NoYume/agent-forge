@@ -20,6 +20,7 @@
 #   norules     the review, with no read of REVIEW.md
 #   ruleserror  the review, with the read of REVIEW.md refused
 #   nostruct    the second call, with no structured_output in its result
+# It answers --version with one line, whatever the word is.
 set -euo pipefail
 # The call is counted first, so a test with a short limit sees it however slow the machine is.
 echo called >>"$STUB_DIR/claude.calls"
@@ -57,6 +58,7 @@ list() {
   if [[ -f $STUB_DIR/list.json ]]; then jq -c --argjson n "$n" '{type: "result", subtype: "success", is_error: false, structured_output: (. + {call: $n})}' "$STUB_DIR/list.json"
   else jq -cn --argjson n "$n" '{type: "result", subtype: "success", is_error: false, structured_output: {findings: [], not_checked: "", rules_followed: true, call: $n}}'; fi
 }
+if [[ $* == --version ]]; then echo '2.1.0 (Claude Code)'; exit 0; fi
 case $mode in
   ok)
     if [[ $shape == yes ]]; then init '["StructuredOutput"]'; list

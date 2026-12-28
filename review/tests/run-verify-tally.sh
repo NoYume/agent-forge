@@ -870,6 +870,29 @@ marked15 gatecomment
 comment 15 151 "<!-- agent-gate -->" 5; edit 15 151 NoYume
 changed "an edit of the gate's comment"
 
+# A jq that fails says nothing about the report or the edit.
+# jq_fails <argument> <line on stderr>: a run in which each jq call with that argument fails. It ends with 1.
+jq_fails() {
+  mkdir -p "$d/bin"
+  printf '#!/usr/bin/env bash\nfor a in "$@"; do [[ $a != %q ]] || { echo "jq: error (at /a/path:0)" >&2; exit 5; }; done\nexec %q "$@"\n' "$1" "$(command -v jq)" >"$d/bin/jq"
+  chmod +x "$d/bin/jq"
+  PATH="$d/bin:$PATH" run
+  want_rc "a jq that fails on $1" 1
+  has "a jq that fails on $1: the reason" "$d/err" "verify-tally: $2"
+}
+none='not one PR with a report could be read, so nothing is written. PR #15: '
+marked15 jqfails; edit 15 150 NoYume
+jq_fails '$c | @uri' "${none}can't encode the check's name"
+jq_fails '"\(.id) \(.commit) \(.plan) \(.reacted)"' "${none}can't read a report of PR #15"
+jq_fails length "${none}can't count the app's comments on PR #15"
+# The script says nothing about this one. The reason can go into the table, so it is no line of jq.
+jq_fails '.[] | select(.number == $n) | .headRefOid' "${none}a call failed without a reason"
+has "and stderr has jq's own line" "$d/err" "jq: error (at /a/path:0)"
+jq_fails '.changed[]' "can't read which PRs have an edited comment"
+jq_fails '.missing[]' "can't read which PRs miss a report"
+setup jqfailsrow; pr 15 MERGED
+jq_fails 'has($n)' "${none}can't tell whether PR #15 has a saved row"
+
 # GitHub takes 100 ids in one call.
 marked15 manycomments
 jq -c '. + [range(120) | {id: (1000 + .), node_id: "IC_\(1000 + .)", body: "x", created_at: "2000-01-01T00:00:00Z", user: {login: "code-review-penguin[bot]"},

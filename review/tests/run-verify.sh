@@ -13,11 +13,12 @@ set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 rules=${VERIFY_RULES:-$here/../../.github/verifier/verify-rules}
+source "$here/groups.sh"
 tmp=$(mktemp -d)
 # A run that stops before its last line fails. bash 3.2 exits 0 when an unset variable kills it
 # while an EXIT trap is set, so the trap checks that the end was reached.
 finished=0
-trap 'rm -rf "$tmp"; (( finished )) || { echo "${0##*/}: stopped before its end" >&2; exit 1; }' EXIT
+trap '(( finished )) || { groups_so_far; echo "${0##*/}: stopped before its end" >&2; }; rm -rf "$tmp"; (( finished )) || exit 1' EXIT
 
 fail=0; n=0
 bad() { fail=$((fail + 1)); printf 'FAIL  %s\n' "$1"; }
@@ -1164,16 +1165,7 @@ vtest_example() {
   vexample "when it holds, but the code ends with an error" 41 "import atexit, os, sys\natexit.register(lambda: (sys.stdout.flush(), os._exit(3 if sys.argv[1] != 'two words' else 0)))\n$vplain"
 }
 
-vtests="vtest_prepare vtest_description vtest_claims vtest_sessions vtest_probes vtest_status vtest_plan vtest_example"
-for vtest in $vtests; do
-  ( trap - EXIT; n=0 fail=0; $vtest; echo "$n $fail" > "$tmp/$vtest.counts" ) > "$tmp/$vtest.out" 2>&1 &
-done
-wait
-for vtest in $vtests; do
-  cat "$tmp/$vtest.out"
-  # A group that stopped before its end wrote no counts.
-  if read -r vn vfail 2>/dev/null < "$tmp/$vtest.counts"; then n=$((n + vn)); fail=$((fail + vfail)); else bad "read: $vtest stopped before its end"; fi
-done
+run_groups vtest_
 
 # --- verify-judge: the model without tools that reads each probe and what it printed.
 # VERIFY_JUDGE picks the script under test.
@@ -1908,7 +1900,7 @@ new output "$(probe 1 edge 'bytes 19996')" "$(probe 2 edge 'bytes 19997')" "$(pr
 new longest "$(probe 1 edge 'status 40' | jq -c '.probe += "\n" + "#" * (7999 - (.probe | length))')"; go
 new as-written "$(probe 1 new ./tool)" "$(probe 2 edge ./tool | jq -c '.probe += "\n"')"; go
 
-# --- Runs that end badly. All the cases up to `wait` run at once, in CI on one processor, so a limit here is a good
+# --- Runs that end badly. All the cases up to `wait` run at once, so a limit here is a good
 #     deal longer than a run needs when it has the machine to itself.
 new hangs "$(probe 1 edge 'out before' hang)" "$(probe 2 edge 'status 40')"; go VERIFY_RUN_SECONDS=20
 new stuck "$(probe 1 edge stuck)"; go VERIFY_RUN_SECONDS=5
@@ -2671,7 +2663,7 @@ ttest_unread() {
   done
 }
 
-ttest_hanging() {
+tlast_hanging() {
   # Docker stops answering. verify-run waits for each answer as long as for a run, then names what may be
   # left. The trial waits longer than that and shows the line.
   tcase; tprobes hang
@@ -2747,22 +2739,10 @@ ttest_early() {
   done
 }
 
-ttests="ttest_whole ttest_restart ttest_linger ttest_tokens ttest_stops ttest_texts ttest_runs ttest_broken ttest_judge ttest_refused ttest_twice ttest_stopped ttest_stopped_more ttest_unread ttest_deaf ttest_one_term ttest_early"
-# The script gives a step little time to end, and verify-run uses most of it when Docker hangs. So ttest_hanging
-# runs when the others are through and leave it the processor.
-for round in "$ttests" ttest_hanging; do
-  for ttest in $round; do
-    # In a process group of its own, because INT stays ignored in any other background job.
-    set -m
-    ( trap - EXIT; set +m; n=0 fail=0; $ttest; echo "$n $fail" > "$tmp/$ttest.counts" ) > "$tmp/$ttest.out" 2>&1 &
-    set +m
-  done
-  wait
-done
-for ttest in $ttests ttest_hanging; do
-  cat "$tmp/$ttest.out"
-  if read -r tn tfail 2>/dev/null < "$tmp/$ttest.counts"; then n=$((n + tn)); fail=$((fail + tfail)); else bad "trial: $ttest stopped before its end"; fi
-done
+run_groups -m ttest_
+# The script gives a step little time to end, and verify-run uses most of it when Docker hangs. So tlast_hanging runs when the
+# others are through and leave it the processor.
+run_groups -m tlast_
 
 finished=1
 if (( fail )); then printf '%s of %s verify checks failed\n' "$fail" "$n"; exit 1; fi

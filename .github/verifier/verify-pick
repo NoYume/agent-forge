@@ -25,6 +25,7 @@ trap 'die "unexpected failure near line $LINENO"' ERR
 
 dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 . "$dir/reports.sh"
+. "$dir/../agent-gate/holds.sh"
 usage="usage: verify-pick <owner/repo> --sha <commit> | verify-pick <owner/repo> --pr <number>"
 (( $# == 3 )) || die "$usage"
 repo=$1 how=$2 what=$3
@@ -64,10 +65,10 @@ if [[ $how == --pr ]]; then
   api "$tmp/pr.json" "read PR #$what" "repos/$repo/pulls/$what"
   head=$(jq -r '.head.sha | select(type == "string" and test("^[0-9a-f]{40}$"))' "$tmp/pr.json")
   [[ -n $head ]] || die "GitHub names no head commit for PR #$what"
-  jq -e --arg repo "$repo" '.head.repo.full_name == $repo' "$tmp/pr.json" >/dev/null || no "PR #$what comes from a fork, which is never run"
-  jq -e '.base.ref == "dev"' "$tmp/pr.json" >/dev/null || no "PR #$what does not go into dev"
+  holds "whether PR #$what comes from a fork" --arg repo "$repo" '.head.repo.full_name == $repo' "$tmp/pr.json" || no "PR #$what comes from a fork, which is never run"
+  holds "whether PR #$what goes into dev" '.base.ref == "dev"' "$tmp/pr.json" || no "PR #$what does not go into dev"
   reports "$repo" "$head" "$what" "$tmp/reports.json"
-  jq -e 'all(.[]; .status != "done")' "$tmp/reports.json" >/dev/null || no "PR #$what has a finished report on ${head:0:7}"
+  holds "whether PR #$what has a finished report" 'all(.[]; .status != "done")' "$tmp/reports.json" || no "PR #$what has a finished report on ${head:0:7}"
   why=$(unread "$what" "$head")
   [[ -z $why ]] || die "not PR #$what: $why"
   answer true "$what" "$head" "PR #$what at ${head:0:7}, started by hand"
@@ -95,7 +96,7 @@ while IFS= read -r pull; do
   fi
   if [[ -z $skip ]]; then
     reports "$repo" "$what" "$n" "$tmp/reports.json"
-    jq -e '. == []' "$tmp/reports.json" >/dev/null || skip="it has a report on this commit"
+    holds "whether PR #$n has a report" '. == []' "$tmp/reports.json" || skip="it has a report on this commit"
   fi
   if [[ -z $skip ]]; then
     skip=$(unread "$n" "$what")

@@ -66,6 +66,7 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # APP_ID and CHECK_NAME.
 . "$here/../.github/verifier/reports.sh"
 CHECKS=$here/templates/agent-repo/.github/agent-gate/checks
+. "$here/templates/agent-repo/.github/agent-gate/holds.sh"
 
 repo='' limit=100 table=''
 while (( $# )); do
@@ -133,7 +134,9 @@ jq -e 'type == "array" and all(.[]; (.number | type) == "number" and (.state | I
 # check_of <pr> <commit> <plan>: the newest check on the commit that holds the counts of that report, in
 # $tmp/check.json, or null.
 check_of() {
-  gh api --paginate "repos/$repo/commits/$2/check-runs?check_name=$(jq -rn --arg c "$CHECK_NAME" '$c | @uri')&filter=all&per_page=100" \
+  local enc
+  enc=$(jq -rn --arg c "$CHECK_NAME" '$c | @uri') || die "can't encode the check's name"
+  gh api --paginate "repos/$repo/commits/$2/check-runs?check_name=$enc&filter=all&per_page=100" \
     >"$tmp/checks.pages" 2>"$tmp/err" || {
     # A commit GitHub no longer has holds no check. Only its own words for that count.
     grep -qxF "gh: No commit found for SHA: $2 (HTTP 422)" "$tmp/err" || die "can't list the checks of PR #$1: $(head -n 1 "$tmp/err")"
@@ -158,7 +161,7 @@ check_of() {
 # read_reports <pr>: the PR's finished reports, one a line in $tmp/read.jsonl, from its comments in
 # $tmp/comments.json.
 read_reports() {
-  local n=$1 report id commit plan reacted
+  local n=$1 report fields id commit plan reacted
   list "$tmp/comments.json" "the comments of PR #$n" "repos/$repo/issues/$n/comments?per_page=100"
   jq -c --argjson app "$APP_ID" '
     [.[] | select(.performed_via_github_app.id == $app) | . as $c
@@ -170,7 +173,8 @@ read_reports() {
 
   : >"$tmp/read.jsonl"
   while IFS= read -r report; do
-    read -r id commit plan reacted <<<"$(jq -r '"\(.id) \(.commit) \(.plan) \(.reacted)"' <<<"$report")"
+    fields=$(jq -r '"\(.id) \(.commit) \(.plan) \(.reacted)"' <<<"$report") || die "can't read a report of PR #$n"
+    read -r id commit plan reacted <<<"$fields"
     echo '[]' >"$tmp/reactions.json"
     if [[ $reacted != 0 ]]; then
       list "$tmp/reactions.json" "the reactions on PR #$n" "repos/$repo/issues/comments/$id/reactions?per_page=100"
@@ -191,13 +195,14 @@ unshown() {
 # read_edits <pr>: the node ids of the app's comments that anybody else has edited, as a list in
 # $tmp/changed.json. The comments are those in $tmp/comments.json.
 read_edits() {
-  local n=$1 nodes some i
+  local n=$1 nodes count some i
   nodes=$(jq -c --argjson app "$APP_ID" '[.[] | select(.performed_via_github_app.id == $app) | .node_id]
     | if all(.[]; type == "string") then . else error("shape") end' "$tmp/comments.json" 2>/dev/null) ||
     die "the comments of PR #$n are not in the shape GitHub lists them"
   : >"$tmp/changed.jsonl"
   # GitHub takes 100 ids in one call, and answers in their order.
-  for (( i = 0; i < $(jq length <<<"$nodes"); i += 100 )); do
+  count=$(jq length <<<"$nodes" 2>/dev/null) || die "can't count the app's comments on PR #$n"
+  for (( i = 0; i < count; i += 100 )); do
     some=$(jq -c --argjson i "$i" '.[$i:$i + 100]' <<<"$nodes")
     gh api graphql -f query="query { nodes(ids: $some) { ... on IssueComment { author { login } userContentEdits(first: 100) { totalCount nodes { editor { login } } } } } }" \
       >"$tmp/edits.json" 2>"$tmp/err" || die "can't read the edits of the comments on PR #$n: $(head -n 1 "$tmp/err")"
@@ -229,7 +234,7 @@ read_pr() {
   echo null >"$tmp/state.json"
   echo '[]' >"$tmp/changed.json"
   ours=no
-  if [[ -n $commented ]] || jq -e --arg n "$n" 'has($n)' "$tmp/saved.json" >/dev/null; then
+  if [[ -n $commented ]] || holds "whether PR #$n has a saved row" --arg n "$n" 'has($n)' "$tmp/saved.json"; then
     ours=yes
     head=$(jq -r --argjson n "$n" '.[] | select(.number == $n) | .headRefOid' "$tmp/prs.json")
     rc=0
@@ -265,7 +270,8 @@ read_pr() {
     "$tmp/read.jsonl" >"$tmp/pr.json"
 }
 
-for n in $(jq -r '.[].number' "$tmp/prs.json"); do
+numbers=$(jq -r '.[].number' "$tmp/prs.json") || die "can't read the PRs' numbers"
+for n in $numbers; do
   # In a shell of its own, so that die ends the reading of this PR only. It is no condition, because set -e
   # does nothing inside one.
   set +e
@@ -273,9 +279,11 @@ for n in $(jq -r '.[].number' "$tmp/prs.json"); do
   rc=$?
   set -e
   if (( rc )); then
-    why=$(head -n 1 "$tmp/why")
+    # Only the script's own line goes into the table, which is public. A line of jq can name a path of this
+    # machine, so it goes to stderr.
+    why=$(grep -m 1 '^verify-tally: ' "$tmp/why") || { why='a call failed without a reason'; head -n 1 "$tmp/why" >&2; }
     jq -c --argjson n "$n" --arg why "${why#verify-tally: }" \
-      '{pr: $n, open: any(.[]; .number == $n and .state == "OPEN"), unread: (if $why == "" then "no reason was given" else $why end)}' "$tmp/prs.json" >"$tmp/pr.json"
+      '{pr: $n, open: any(.[]; .number == $n and .state == "OPEN"), unread: $why}' "$tmp/prs.json" >"$tmp/pr.json"
   fi
   cat "$tmp/pr.json" >>"$tmp/found.jsonl"
 done
@@ -424,9 +432,11 @@ unread=$(jq -r --slurpfile prs "$tmp/prs.json" \
 [[ -z $unread ]] ||
   printf 'verify-tally: saved rows of PRs that are not among the %s newest stay as they are: %s. A larger --limit reads them again.\n' "$limit" "$unread" >&2
 jq -r '.gaps[] | "verify-tally: " + .' "$tmp/out.json" >&2
-for n in $(jq '.changed[]' "$tmp/out.json"); do
+changed=$(jq '.changed[]' "$tmp/out.json") || die "can't read which PRs have an edited comment"
+for n in $changed; do
   printf 'verify-tally: PR #%s: a comment of the app was edited by somebody else. The row counts as wrong.\n' "$n" >&2
 done
-for n in $(jq '.missing[]' "$tmp/out.json"); do
+missing=$(jq '.missing[]' "$tmp/out.json") || die "can't read which PRs miss a report"
+for n in $missing; do
   printf 'verify-tally: PR #%s: a report is missing. If its comment was never posted, run the report job again. If it was deleted or edited, the row counts as wrong.\n' "$n" >&2
 done

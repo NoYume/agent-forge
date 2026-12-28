@@ -59,7 +59,7 @@ dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 check_name='review verdict'
 
 # fail_closed: complete the check this run started as a failure. It does nothing until a check is
-# known and runs once. Its own failure changes nothing: the half exits 2 either way.
+# known and runs once. Its own failure is only a line in the log: the half exits 2 either way.
 tmp='' repo='' head_sha='' check_id=''
 fail_closed() {
   local id=$check_id
@@ -68,7 +68,8 @@ fail_closed() {
   [[ -n $tmp && -n $id && -n $head_sha ]] || return 0
   echo 'The review stopped before it could write its verdict. The log of the run says why. Rerun the review.' >"$tmp/fail-summary" || return 0
   : >"$tmp/fail-state" || return 0
-  "$dir/checks" write "$repo" "$head_sha" "$check_name" fail 'The review could not finish' "$tmp/fail-summary" "$tmp/fail-state" --id "$id" >/dev/null 2>&1 || true
+  "$dir/checks" write "$repo" "$head_sha" "$check_name" fail 'The review could not finish' "$tmp/fail-summary" "$tmp/fail-state" --id "$id" >/dev/null 2>"$tmp/fail-err" \
+    || printf "review-run: couldn't write the failed verdict either: %s\n" "$(head -n 1 "$tmp/fail-err" | sed 's/^checks: //')" >&2
 }
 die() {
   printf 'review-run: %s\n' "$*" >&2

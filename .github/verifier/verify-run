@@ -206,7 +206,8 @@ plan_sha=$(sha256 <"$tmp/plan")
 # The runs, in the order they start: a claim's four are together, so when the time is over, the claims
 # that were reached are whole. A claim's id is a digit from 1 to 8 by now.
 claim=() side=() try=()
-for id in $(jq -r '.claims[] | select(.probe != null) | .id' "$tmp/plan"); do
+ids=$(jq -r '.claims[] | select(.probe != null) | .id' "$tmp/plan") || die "can't read which claims have a probe"
+for id in $ids; do
   jq -j --argjson id "$id" '.claims[] | select(.id == $id) | .probe' "$tmp/plan" >"$tmp/probe-$id"
   for version in old new; do
     for t in 1 2; do claim+=("$id") side+=("$version") try+=("$t"); done

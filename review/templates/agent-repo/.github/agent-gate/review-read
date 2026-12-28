@@ -43,7 +43,8 @@
 #   review.timeout, shape.timeout          written when a step outlives its limit
 #   result.json
 #
-# The model call's helpers, which run the CLI and download it, are in model-call.sh.
+# The model call's helpers, which run the CLI and download it, are in model-call.sh. A yes/no question
+# whose failure must end the script goes to jq through holds, in holds.sh.
 #
 # prepare fetches the commits as archives through the API, so no folder has git objects, credentials
 # or submodules. From each it deletes every symlink and every folder named .claude: Claude Code loads
@@ -67,11 +68,12 @@ set -Eeuo pipefail
 
 die() { printf 'review-read: %s\n' "$*" >&2; exit 2; }
 # Anything set -e catches that I didn't plan for is an error too, not a bare jq or gh status.
-# The line can be one of model-call.sh, so its file is named when it isn't this script.
+# The line can be one of a sourced file, so its file is named when it isn't this script.
 trap 'in_file=; [[ ${BASH_SOURCE[0]} == "$0" ]] || in_file=" of ${BASH_SOURCE[0]##*/}"; die "unexpected failure near line $LINENO$in_file"' ERR
 
 dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 . "$dir/model-call.sh"
+. "$dir/holds.sh"
 model=${REVIEW_MODEL:-claude-sonnet-5-6}
 max_description=10000
 
@@ -107,8 +109,12 @@ case $cmd in
     rules_sha=$(git rev-parse --verify --quiet 'refs/remotes/origin/HEAD^{commit}' 2>/dev/null) \
       || die "the working directory has no origin/HEAD. Run it from the default branch's checkout, after git remote set-head."
     [[ $rules_sha =~ ^[0-9a-f]+$ ]] || die "origin/HEAD is not a commit"
+    # git prints the file's name when the commit has it, and nothing when it doesn't. With --full-tree
+    # the path starts at the repo's root, whatever folder this runs in.
+    rules_file=$(git ls-tree --full-tree --name-only "$rules_sha" -- REVIEW.md 2>"$R/api.err") \
+      || die "can't tell whether the default branch has a REVIEW.md: $(head -n 1 "$R/api.err")"
     has_rules=false
-    ! git cat-file -e "$rules_sha:REVIEW.md" 2>/dev/null || has_rules=true
+    [[ -z $rules_file ]] || has_rules=true
     jq -n --arg s "$rules_sha" --argjson h "$has_rules" '{sha: $s, has_rules: $h}' >"$R/rules.json"
 
     # The PR's facts, read the way the verdict job reads them. They hold the description, the record
@@ -116,6 +122,7 @@ case $cmd in
     rc=0
     GATE_APP_SLUG=$slug "$dir/review-gather" "$repo" "$pr" >"$R/facts.json" 2>"$R/gather.err" || rc=$?
     (( rc == 0 )) || die "can't read PR #$pr's facts: $(tail -n 1 "$R/gather.err")"
+    cat "$R/gather.err" >&2
     [[ $(jq -r '.head' "$R/facts.json") == "$head_sha" ]] \
       || die "the PR's head is $(jq -r '.head' "$R/facts.json"), not the $head_sha this run started for"
     api "$R/pr.json" "PR #$pr" "repos/$repo/pulls/$pr"
@@ -353,13 +360,15 @@ case $cmd in
     [[ ! -s $R/head ]] || head_json=$(jq -Rs '.' "$R/head")
     plan=$(cat "$R/plan" 2>/dev/null || true)
 
+    # Each holds below has a shell of its own, so that a file that can't be read gives a failed result and
+    # a line in the log, and doesn't end the script without a result.
     status=failed
     if [[ -e $R/review.timeout || -e $R/shape.timeout ]]; then
       status='timeout'
     elif [[ $shape_outcome == success && -f $R/list.json && -f $R/shape.log ]] \
          && { [[ $plan == settle ]] || [[ $plan == review && $review_outcome == success && -s $R/report.txt ]]; } \
-         && jq -e -s -L "$dir" "include \"common\"; [$last_session] | ran_without_tools" "$R/shape.log" >/dev/null 2>&1 \
-         && jq -e -s 'length == 1 and (.[0] | type) == "object"' "$R/list.json" >/dev/null 2>&1; then
+         && (holds "whether shape.log shows a session without tools" -s -L "$dir" "include \"common\"; [$last_session] | ran_without_tools" "$R/shape.log") \
+         && (holds "whether list.json holds one object" -s 'length == 1 and (.[0] | type) == "object"' "$R/list.json"); then
       status=ok
     fi
 
@@ -367,7 +376,7 @@ case $cmd in
     # list that holds the model token is not written to it. The status is "refused", which the rules
     # read as a list that must not be posted.
     if [[ $status == ok && ${#REVIEW_TOKEN_CHECK} -ge 8 ]] \
-       && jq -e -n --rawfile l "$R/list.json" '$l | contains(env.REVIEW_TOKEN_CHECK)' >/dev/null 2>&1; then
+       && holds "whether the list holds the model token" -n --rawfile l "$R/list.json" '$l | contains(env.REVIEW_TOKEN_CHECK)'; then
       status=refused
       echo "review-read: the list held the model token, so the result leaves the list out" >&2
     fi
@@ -574,8 +583,9 @@ case $cmd in
     # did, and quotes nothing.
     report_ok=false
     if [[ $status == ok && $plan == review && -f $R/rules.json ]]; then
-      sha=$(jq -r '.sha' "$R/rules.json")
-      if [[ $(jq -r '.has_rules' "$R/rules.json") == true && $sha =~ ^[0-9a-f]{12,}$ ]]; then
+      sha=$(jq -r 'if .has_rules == true then .sha else "" end' "$R/rules.json") \
+        || { sha=''; echo "review-read: can't read which REVIEW.md the review had, so its report isn't used" >&2; }
+      if [[ $sha =~ ^[0-9a-f]{12,}$ ]]; then
         why=
         if ! jq -e -s --arg c "git show $sha:REVIEW.md" "$last_session"'
               | [.[] | select(.type == "assistant") | .message.content | arrays | .[]

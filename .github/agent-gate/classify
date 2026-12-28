@@ -30,7 +30,7 @@ dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 
 fail() {
   jq -c -n --arg r "$1" '{answer: "error", reason: $r}' 2>/dev/null \
-    || printf '{"answer":"error","reason":"classify failed"}\n'
+    || printf '{"answer":"error","reason":"%s"}\n' "classify couldn't say what went wrong"
   exit 0
 }
 
