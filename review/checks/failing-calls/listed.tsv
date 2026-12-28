@@ -71,10 +71,10 @@ review-gather	jq --argjson pr 7 --arg b dev .state | if .v == 2 and .pr == $pr a
 review-gather	jq -R -s split("\n") …/risk-paths.txt	1
 review-gather	jq -c --arg h abc123 [.[] | if type != "object" then "(an entry that is not an object)" elif (.status == "added" or .status == "modified") and ((.contents_url | if type == "string" then (capture("[?&]ref=(?<r>[^&#]*)") // {r: null}).r else null end) != $h) then (.fi	1
 review-gather	jq -c --arg owner o def last_of($name): [.[] | select((.event == "labeled" or .event == "unlabeled") and .label.name == $name)] | sort_by(.id) | last; def by_owner: $owner != "" and .actor != null and .actor.login == $owner; last_of("needs-review") as $n | last_of("approved") as $a | {held: ($	1
-review-gather	jq -c --arg slug penguin-review-bot --arg app --arg sha aaa111 --argjson pr 7 def of_pr($pr): [.[] | select(.status == "completed" and (.output.text // "") != "") | {id, sha, state: (.output.text | try fromjson catch null)}] as $all | ([$all[] | select((.state | type) == "object	1
-review-gather	jq -c --arg slug penguin-review-bot --arg app --arg sha abc123 --argjson pr 7 def of_pr($pr): [.[] | select(.status == "completed" and (.output.text // "") != "") | {id, sha, state: (.output.text | try fromjson catch null)}] as $all | ([$all[] | select((.state | type) == "object	1
-review-gather	jq -c -s max_by(.id) | {sha, state} …/found.jsonl	1
-review-gather	jq -c . …/state.json	2
+review-gather	jq -c --arg slug penguin-review-bot --arg app --arg sha aaa111 --argjson pr 7 --argjson each 0 def of_pr($pr; $each): [.[] | select(.status == "completed" and (.output.text // "") != "") | {id, sha, state: (.output.text | try fromjson catch null)}] as $all | [$all[] | select((.s	1
+review-gather	jq -c --arg slug penguin-review-bot --arg app --arg sha abc123 --argjson pr 7 --argjson each 0 def of_pr($pr; $each): [.[] | select(.status == "completed" and (.output.text // "") != "") | {id, sha, state: (.output.text | try fromjson catch null)}] as $all | [$all[] | select((.s	1
+review-gather	jq -c -s --argjson each 0 if $each == 1 then sort_by(.id) | map({sha, state}) else max_by(.id) | {sha, state} end …/found.jsonl	1
+review-gather	jq -c .[] …/state.json	2
 review-gather	jq -e (.base.ref | type == "string" and length > 0) and (.base.repo.default_branch | type == "string" and length > 0) and (.head.sha | type == "string" and length > 0) and (.changed_files | type == "number") and (.body == null or (.body | type) == "string") and (.labels | type == "array" a	1
 review-gather	jq -e --arg h abc123 --argjson n 7 if all(.[]; (.number | type) == "number" and (.head.sha | type) == "string") then [.[] | select(.head.sha == $h and .number != $n) | .number] else error("bad entry") end …/open.json	1
 review-gather	jq -e --slurpfile m …/modes.json all(.[] | select(.status != "removed"); .filename as $f | $m[0] | has($f)) …/files.json	1
@@ -92,7 +92,7 @@ review-gather	jq -r .head.sha // empty …/pr-again.json	1
 review-gather	jq -r .head.sha …/pr.json	1
 review-gather	jq -r .state …/pr.json	1
 review-gather	jq -r [.data.repository.pullRequest.timelineItems.nodes[] | .beforeCommit.oid // empty] | reverse | .[] …/pushes.json	1
-review-gather	jq -r if type == "string" then . elif has("bad") then "bad" else "found" end …/state.json	2
+review-gather	jq -r if type == "object" then "bad" elif . == [] then "none" else "found" end …/state.json	2
 review-gather	jq -rn --arg n risk-gate verdict (dev) $n | @uri	2
 review-gather	jq -rn --arg r dev $r | @uri	1
 review-gather	jq -rn -L review/templates/agent-repo/.github/agent-gate --arg b dev --arg d main include "common"; verdict_name($b; $d)	1
@@ -165,11 +165,11 @@ review-run	jq -R -s length …/body.md	1
 review-run	jq -R -s split("\n") …/risk-paths.txt	1
 review-run	jq -c --arg h abc123 [.[] | if type != "object" then "(an entry that is not an object)" elif (.status == "added" or .status == "modified") and ((.contents_url | if type == "string" then (capture("[?&]ref=(?<r>[^&#]*)") // {r: null}).r else null end) != $h) then (.fi	1
 review-run	jq -c --arg owner o def last_of($name): [.[] | select((.event == "labeled" or .event == "unlabeled") and .label.name == $name)] | sort_by(.id) | last; def by_owner: $owner != "" and .actor != null and .actor.login == $owner; last_of("needs-review") as $n | last_of("approved") as $a | {held: ($	1
-review-run	jq -c --arg slug penguin-review-bot --arg app --arg sha abc123 --argjson pr 7 def of_pr($pr): [.[] | select(.status == "completed" and (.output.text // "") != "") | {id, sha, state: (.output.text | try fromjson catch null)}] as $all | ([$all[] | select((.state | type) == "object	1
+review-run	jq -c --arg slug penguin-review-bot --arg app --arg sha abc123 --argjson pr 7 --argjson each 0 def of_pr($pr; $each): [.[] | select(.status == "completed" and (.output.text // "") != "") | {id, sha, state: (.output.text | try fromjson catch null)}] as $all | [$all[] | select((.s	1
 review-run	jq -c --argjson pr 7 --arg b dev --arg h abc123 select(.done and (.passed | not)) | .text | (try fromjson catch null) | select(type == "object" and .v == 2 and .pr == $pr and .base == $b and .head == $h and .tier == "owner") | {tier, pass: false, signoff, reasons, record: null, needs_review, la	1
-review-run	jq -c -s max_by(.id) | {sha, state} …/found.jsonl	1
+review-run	jq -c -s --argjson each 0 if $each == 1 then sort_by(.id) | map({sha, state}) else max_by(.id) | {sha, state} end …/found.jsonl	1
 review-run	jq -c . …/from-state.json	1
-review-run	jq -c . …/state.json	1
+review-run	jq -c .[] …/state.json	1
 review-run	jq -c .labels.add -= ["awaiting-owner"] | .labels.remove += ["awaiting-owner"] …/outcome.json	1
 review-run	jq -c .reasons |= map(.detail //= "") …/said.json	1
 review-run	jq -c {labels: .labels.add} …/outcome.json	1
@@ -197,7 +197,7 @@ review-run	jq -r .head.sha // empty …/pr-again.json	1
 review-run	jq -r .head.sha …/pr.json	1
 review-run	jq -r .state …/pr.json	1
 review-run	jq -r [.data.repository.pullRequest.timelineItems.nodes[] | .beforeCommit.oid // empty] | reverse | .[] …/pushes.json	1
-review-run	jq -r if type == "string" then . elif has("bad") then "bad" else "found" end …/state.json	1
+review-run	jq -r if type == "object" then "bad" elif . == [] then "none" else "found" end …/state.json	1
 review-run	jq -rn --arg l awaiting-owner $l | @uri	1
 review-run	jq -rn --arg n risk-gate verdict (dev) $n | @uri	1
 review-run	jq -rn --arg r dev $r | @uri	1
@@ -271,9 +271,9 @@ verify-tally	jq -c --argjson app 6294574 [.[] | select(.performed_via_github_app
 verify-tally	jq -c --argjson i 0 .[$i:$i + 100]	1
 verify-tally	jq -c --rawfile shas …/batch.aa (.data.repository | if type == "object" then . else error("no repository") end) as $r | $shas | split("\n") | map(select(. != "")) | to_entries[] | .value as $sha | "c\(.key)" as $key | (if $r | has($key) then $r[$key] else error("a commit	1
 verify-tally	jq -c --slurpfile check …/check.json --slurpfile reactions …/reactions.json --arg owner NoYume . + {check: $check[0], marks: [$reactions[0][] | select(.user.login // "" | ascii_downcase == ($owner | ascii_downcase)) | .content]}	1
-verify-tally	jq -c -s --argjson pr 10 def of_pr($pr): [.[] | select(.status == "completed" and (.output.text // "") != "") | {id, sha, state: (.output.text | try fromjson catch null)}] as $all | ([$all[] | select((.state | type) == "object" and .state.pr == $pr)] | max_by(.id)) as $mine	1
-verify-tally	jq -c -s max_by(.id) | {sha, state} …/found.jsonl	1
-verify-tally	jq -c objects …/newest-all.json	1
+verify-tally	jq -c -s --argjson each 0 if $each == 1 then sort_by(.id) | map({sha, state}) else max_by(.id) | {sha, state} end …/found.jsonl	1
+verify-tally	jq -c -s --argjson pr 10 --argjson each 0 def of_pr($pr; $each): [.[] | select(.status == "completed" and (.output.text // "") != "") | {id, sha, state: (.output.text | try fromjson catch null)}] as $all | [$all[] | select((.state | type) == "object" and .state.pr == $pr)] as $mi	1
+verify-tally	jq -c arrays | .[] …/state.json	1
 verify-tally	jq -e --arg n 6 has($n) …/saved.json	1
 verify-tally	jq -r "\(.id) \(.commit) \(.plan) \(.reacted)"	1
 verify-tally	jq -r --argjson app 6294574 [.[] | select(.performed_via_github_app.id == $app) | select(.body // "" | split("\n")[0] // "" | rtrimstr("\r") | test("^<!-- agent-verify [0-9a-f]{40}( (failed )?[0-9a-f]{64})? -->$"))] | max_by(.id) | .created_at[:10] // empty …/comments.json	1
@@ -281,7 +281,7 @@ verify-tally	jq -r --argjson n 10 .[] | select(.number == $n) | .headRefOid …/
 verify-tally	jq -r .base.sha …/pr.json	1
 verify-tally	jq -r .data.repository.pullRequest.timelineItems.nodes[] | if type == "object" and has("beforeCommit") then .beforeCommit else error("no beforeCommit") end | if . == null then empty else .oid end …/pushes.json	1
 verify-tally	jq -r .data.repository.pullRequest.timelineItems.pageInfo.hasPreviousPage …/pushes.json	1
-verify-tally	jq -r objects | .bad // empty …/newest-all.json	1
+verify-tally	jq -r objects | .bad …/state.json	1
 verify-tally	jq -r select(.cut) | .sha …/read.jsonl	1
 verify-tally	jq -r select(.gone) | .sha …/read.jsonl	1
 verify-tally	jq -rn --arg c verifier report $c | @uri	2
