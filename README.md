@@ -40,4 +40,4 @@ Work in a worktree and open a PR into `dev`; `AGENTS.md` has the rules. A PR tha
 
 ## Stop using it
 
-First take the hooks that name `~/agent-forge` out of `~/.claude/settings.json` by hand, because the next session start would otherwise link everything again. Then `scripts/link.sh --unlink` replaces every link with a real copy, and `~/.claude` works without this folder. `scripts/backup.sh` writes a dated archive of `~/.claude` and `~/.claude.json` to `~/Backups/`.
+First take the hooks that name `~/agent-forge` out of `~/.claude/settings.json` by hand, because the next session start would otherwise link everything again. Then run two scripts in my own terminal. `scripts/settings.sh unwrap` switches off the home guard, whose messages name scripts of this folder. `scripts/link.sh --unlink` replaces every link with a real copy. When it ends without an error, `~/.claude` works without this folder, and the git guard stays on as a copy. `scripts/backup.sh` writes a dated archive of `~/.claude` and `~/.claude.json` to `~/Backups/`.
