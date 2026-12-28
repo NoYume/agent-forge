@@ -22,6 +22,7 @@ What it can't do:
 - Where a caller sends stderr to stdout, all of stdout comes first.
 - A call in `bash -c`, or in a file that is loaded by a relative path after `cd`, makes no row.
 - PIPESTATUS is lost in bash 3.2, because the trap runs before the command that reads it.
+- A wrapper that is killed during the normal run, before it chose a call, leaves no trace, and the check can't tell.
 """
 import collections
 import functools
@@ -441,9 +442,13 @@ def fail_each(before, normal, limit):
                 if again is None:
                     raise RuntimeError('the second normal run did not end')
                 found = judge(normal, again, fail() if slow else failed, seen.call, ANSWERS)
-            # A red result has to come back.
-            if found['result'] in RED and judge(normal, again, fail(), seen.call, ANSWERS)['result'] != found['result']:
-                found['result'] = 'unstable'
+            # A red result has to come back. When the run that should show it doesn't end, nobody knows whether it does.
+            if found['result'] in RED:
+                second = judge(normal, again, fail() or fail(), seen.call, ANSWERS)
+                if second['result'] == 'hang':
+                    found = second
+                elif second['result'] != found['result']:
+                    found['result'] = 'unstable'
             report(seen.call, seen.answer, site, number, found)
     finally:
         hold(True)
