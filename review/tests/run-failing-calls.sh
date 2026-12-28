@@ -190,6 +190,11 @@ try hangs-later true 'hangs-later:2 jq=hang' FAILING_CALLS_LIMIT=2 <<'IN'
 x=$(jq .a "$STUB_DIR/f" 2>/dev/null) || { [[ ! -e $OUT/ended ]] || sleep 60; : >"$OUT/ended"; }
 echo "got $x"
 IN
+# It gets a second try too.
+try hangs-between true 'hangs-between:2 jq=wrong' FAILING_CALLS_LIMIT=2 <<'IN'
+x=$(jq .a "$STUB_DIR/f" 2>/dev/null) || { echo >>"$OUT/ended"; (( $(wc -l <"$OUT/ended") != 2 )) || sleep 60; }
+echo "got $x"
+IN
 try missed true 'missed:2 jq=missed' <<'IN'
 [[ -e $OUT/made ]] || jq .a "$STUB_DIR/f" >/dev/null
 : >"$OUT/made"
@@ -1008,6 +1013,7 @@ for text in 'at ask.sh:5 (called from ready:7)' ' at ask.sh:5 (called from ready
   says "an exception for a place, '$text'" 1 "exceptions.tsv, line 2 names only a place, so it would excuse each call there: ask.sh, \"$text\"."
   last "'$text' excuses none" 1 "2 scripts, 7 different calls, 3 red, 1 listed, 0 exceptions"
 done
+except ready ready:7 why; join red --all; says "a place in another file's exception" 1 'line 2 fits nothing that is red: ready, "ready:7"'
 except ask.sh .draft ''; join rows --all; says "an exception with no reason" 2 "reason"
 
 # --- The new numbers.
