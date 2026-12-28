@@ -165,7 +165,7 @@ for ((i = 1; i < lines; i++)); do
   copy "$broken"; head -n "$i" "$script.sb" >"$broken/home-guard.sb"; stops "the first $i lines of the profile" "$broken/home-guard.sb"
 done
 copy "$broken"; sed 's/file-write-unlink/file-write-unlnk/' "$script.sb" >"$broken/home-guard.sb"; stops "a profile that this macOS doesn't know" "$broken/home-guard.sb"
-copy "$broken"; sed 's|/usr/bin/sandbox-exec|/usr/bin/no-sandbox-exec|' "$broken/home-guard" >"$broken/x"; cat "$broken/x" >"$broken/home-guard"; stops "no sandbox-exec" "/usr/bin/no-sandbox-exec"
+copy "$broken"; sed 's|/usr/bin/sandbox-exec|/usr/bin/no-sandbox-exec|g' "$broken/home-guard" >"$broken/x"; cat "$broken/x" >"$broken/home-guard"; stops "no sandbox-exec" "home-guard: /usr/bin/no-sandbox-exec is missing"
 for ((i = 2; i < $(wc -l <"$script"); i++)); do
   copy "$broken"; head -n "$i" "$tmp/guard/home-guard" >"$broken/home-guard"; stops "the first $i lines of the wrapper" "$broken/home-guard"
 done

@@ -16,7 +16,7 @@ esac
 
 [[ -d /System/Library ]] || exec "$shell" -c "$1"   # only macOS has sandbox-exec
 
-fail() { echo "home-guard: $1, so the command didn't run. In your own terminal, ~/agent-forge/scripts/doctor.sh says what to repair." >&2; exit 1; }
+fail() { echo "home-guard: $1, so the command didn't run. In your own terminal, ~/agent-forge/scripts/doctor.sh says what to repair, and ~/agent-forge/scripts/settings.sh unwrap switches home-guard off until it works again." >&2; exit 1; }
 # Half a profile can be a valid one that protects less, so its last line has to be there.
 IFS= read -rd '' profile 2>/dev/null <"$0.sb" || true
 [[ ${profile-} == *$'\n; end\n' ]] || fail "$0.sb is missing or not whole"
@@ -27,5 +27,6 @@ home=$(unset HOME; echo ~)   # the account's folder, because the variable can be
 changes='claude plugin (install|uninstall|update|remove|enable|disable|marketplace (add|remove|update))'
 [[ ! $1 =~ $changes ]] || echo "home-guard: a command of a session can't change the plugins. Run claude plugin in your own terminal." >&2
 
+[[ -x /usr/bin/sandbox-exec ]] || fail "/usr/bin/sandbox-exec is missing"
 exec /usr/bin/sandbox-exec -D "HOME_DIR=$home" -f "$0.sb" "$shell" -c "$1"
 }

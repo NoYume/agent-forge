@@ -142,6 +142,7 @@ while IFS=';' read -r want now last mine; do
   else
     is "$name: push" 0 "$rc"; go scripts/settings.sh status; is "$name: status after it" in-sync "$out"
     is "$name: the base after it" "" "$(diff <(jq -S . "$forge/settings/claude.json") "$base")"
+    is "$name: the variable after it" "$(jq -r '.env.CLAUDE_CODE_SHELL_PREFIX // empty' "$forge/settings/claude.json" | sed "s|^[$]HOME|$c/home|")" "$(jq -r '.env.CLAUDE_CODE_SHELL_PREFIX // empty' "$live")"
     live_is "$name: another program's keys stay" '["/x",true,1]' '[.env.OTHER, .voice, (.hooks.Stop | length)]'
     is "$name: no other file is left" "" "$(find "$c/home/.claude" -maxdepth 1 -name '.settings.*')"
   fi
@@ -152,6 +153,11 @@ unpushed;.;.enabledPlugins = {} | del(.env, .hooks.ConfigChange);.
 unpushed;.theme = "new" | del(.env.CLAUDE_CODE_SHELL_PREFIX, .hooks.ConfigChange);.theme = "old" | del(.env, .hooks.ConfigChange);.theme = "new"
 unpushed;.;.;del(.theme) | .model = "x"
 unpushed;del(.theme);.;del(.theme)
+unpushed;del(.env.CLAUDE_CODE_SHELL_PREFIX);.;.
+unpushed;del(.env.CLAUDE_CODE_SHELL_PREFIX);gone;.
+unpushed;.;.;del(.env)
+unpushed;.env.CLAUDE_CODE_SHELL_PREFIX = "$HOME/.claude/hooks/home-guard";.;.
+drift: theme;del(.env.CLAUDE_CODE_SHELL_PREFIX) | .theme = "mine";.;.
 drift: theme;.theme = "mine";.;.
 drift: theme;.theme = "mine";.theme = "old";.theme = "new"
 drift: theme;.theme = "mine";.enabledPlugins = {};.model = "x"
@@ -199,8 +205,63 @@ is "a wrapper that lets a command write: only a Mac has another" "$([[ $OSTYPE !
 cp "$c/before" "$live"; rm -f "$prefix" "$c/home/.claude/.forge-settings-base.json"
 go scripts/settings.sh push; is "no wrapper: status" 1 "$rc"; is "no wrapper: the live file stays" "" "$(diff "$c/before" "$live")"
 chmod 444 "$live"
-go scripts/settings.sh push; is "a file that can't be written: status" 1 "$rc"; has "a file that can't be written: message" "in your own terminal: $forge/scripts/settings.sh push" "$out"
+for s in push unwrap; do
+  go scripts/settings.sh $s; is "a file that can't be written: status of $s" 1 "$rc"; has "a file that can't be written: message of $s" "chmod u+w $live undoes that" "$out"
+  chmod 555 "$c/home/.claude/hooks"
+  go scripts/settings.sh $s; has "as in a session: message of $s" "in your own terminal: $forge/scripts/settings.sh $s" "$out"
+  chmod 755 "$c/home/.claude/hooks"
+done
 is "a file that can't be written stays" "" "$(diff "$c/before" "$live")"
+
+# --- When the wrapper stops working, the messages lead to a session whose commands run. The checkout has a wrapper that starts a
+# stand-in for sandbox-exec on every system. While the file refuse is there, it refuses everything, as after an update of macOS.
+world stuck
+printf '#!/bin/bash\nif [[ -e %q ]]; then echo "sandbox-exec: sandbox_apply: Operation not permitted" >&2; exit 71; fi\nif [[ -x /usr/bin/sandbox-exec ]]; then exec /usr/bin/sandbox-exec "$@"; fi\nshift 4; exec "$@"\n' "$c/refuse" >"$c/sandbox-exec"; chmod 755 "$c/sandbox-exec"
+sed "s|-d /System/Library|-d /|; s|/usr/bin/sandbox-exec|$c/sandbox-exec|g" "$forge/review/home-guard" >"$c/x"; cat "$c/x" >"$forge/review/home-guard"
+commit_here() { git -C "$forge" -c user.name=t -c user.email=t@example.com commit -qam "$1"; }
+commit_here wrapper
+mkdir "$c/home/Backups"; : >"$c/home/Backups/claude-1.tar.gz"
+base=$c/home/.claude/.forge-settings-base.json prefix=$c/home/.claude/hooks/home-guard
+go scripts/link.sh; is "link.sh with the stand-in" 0 "$rc"
+# command_in_session <command>: runs it as a new session does, through the prefix in the settings if there is one.
+command_in_session() { local p; p=$(jq -r '.env.CLAUDE_CODE_SHELL_PREFIX // empty' "$live"); rc=0; out=$(${p:-bash -c} "$1" 2>&1 </dev/null) || rc=$?; }
+command_in_session 'printf ran'; is "a command of a session" "0 ran" "$rc $out"
+: >"$c/refuse"; cp "$live" "$c/live"; cp "$base" "$c/base"
+command_in_session 'printf ran'; is "sandbox-exec refuses: a command" "71 sandbox-exec: sandbox_apply: Operation not permitted" "$rc $out"
+go scripts/sync.sh; is "sandbox-exec refuses: the start" 2 "$rc"
+has "sandbox-exec refuses: the start says so" "every command of a session runs through $prefix, and it doesn't work: sandbox-exec: sandbox_apply: Operation not permitted" "$out"
+# The two commands in that message, one after the other.
+steps=$(grep -oE "$forge/scripts/[a-z]+\.sh( unwrap)?" <<<"$out")
+is "sandbox-exec refuses: the commands to run" "$forge/scripts/link.sh $forge/scripts/settings.sh unwrap " "$(tr '\n' ' ' <<<"$steps")"
+go scripts/link.sh; command_in_session 'printf ran'; is "sandbox-exec refuses: link.sh doesn't help" 71 "$rc"
+go scripts/settings.sh unwrap; is "unwrap" 0 "$rc"; has "unwrap says what follows" "Restart the open sessions" "$out"
+command_in_session 'printf ran'; is "after unwrap a command runs" "0 ran" "$rc $out"
+is "unwrap changes nothing else" "" "$(exec 2>&1; diff <(jq -S 'del(.env.CLAUDE_CODE_SHELL_PREFIX)' "$c/live") <(jq -S . "$live"); diff "$c/base" "$base"; find "$c/home/.claude" -name '.settings.*')"
+go scripts/sync.sh; command_in_session 'printf ran'; is "the next start leaves it off" "0 ran" "$rc $out"
+go scripts/doctor.sh; has "the next start says that protection is off" "the commands of a session run without protection, because $prefix doesn't work: sandbox-exec: sandbox_apply: Operation not permitted. A session start brings it back once it works." "$out"
+# A new version can't be put in place either, and the settings stay as they are.
+echo '# new' >>"$forge/review/home-guard"; commit_here 'a new wrapper'; cp "$prefix" "$c/old"
+go scripts/sync.sh; has "a new wrapper that sandbox-exec refuses" "not everything in the checkout is live: not copied, because the new home-guard doesn't work: sandbox-exec: sandbox_apply: Operation not permitted" "$out"
+is "a new wrapper that sandbox-exec refuses isn't copied" "" "$(diff "$c/old" "$prefix")"
+rm "$c/refuse"
+go scripts/sync.sh; is "it works again: the start" "0 agent-forge: ~/.claude was behind the checkout. It is up to date from this session." "$rc $out"
+live_is "it works again: the variable is back" "\"$prefix\"" .env.CLAUDE_CODE_SHELL_PREFIX; command_in_session 'printf ran'; is "it works again: a command" "0 ran" "$rc $out"
+is "it works again: the new wrapper" "" "$(diff "$forge/review/home-guard" "$prefix")"
+go scripts/sync.sh; is "it works again: the next start" "0 " "$rc $out"
+# A push while the live file names a wrapper that doesn't work.
+: >"$c/refuse"; jq '.theme = "new"' "$forge/settings/claude.json" >"$c/x"; cp "$c/x" "$forge/settings/claude.json"
+go scripts/settings.sh push; is "a push then" 1 "$rc"; has "a push then names the way out" "$forge/scripts/settings.sh unwrap switches it off until it works again" "$out"
+git -C "$forge" checkout -q settings/claude.json; rm "$c/refuse"
+# A macOS without sandbox-exec: the wrapper itself says it.
+mv "$c/sandbox-exec" "$c/gone"
+command_in_session 'printf ran'; is "no sandbox-exec: a command" 1 "$rc"; has "no sandbox-exec: the message" "scripts/settings.sh unwrap switches home-guard off until it works again" "$out"
+mv "$c/gone" "$c/sandbox-exec"
+# A profile that is cut off comes with an update.
+cp "$prefix.sb" "$c/old"; head -n 5 "$forge/review/home-guard.sb" >"$c/x"; cat "$c/x" >"$forge/review/home-guard.sb"; echo '# newer' >>"$forge/review/home-guard"; commit_here 'half a profile'
+go scripts/sync.sh; has "half a profile" "the new home-guard doesn't work: home-guard: " "$out"
+is "half a profile: both files stay" "" "$(diff "$c/old" "$prefix.sb"; git -C "$forge" show HEAD^:review/home-guard | diff - "$prefix")"
+is "half a profile: nothing is left beside them" "git-guard.sh home-guard home-guard.sb " "$(ls -A "$c/home/.claude/hooks" | tr '\n' ' ')"
+command_in_session 'printf ran'; is "half a profile: a command" "0 ran" "$rc $out"
 
 # --- settings-guard. Each line: the status, a part of the reason, and what jq does to good settings.
 world guard
