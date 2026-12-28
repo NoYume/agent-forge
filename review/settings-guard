@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Says whether a settings file of Claude Code still has the guard: it is one JSON object, doesn't turn all hooks off, and has
+# git-guard's hook and the deny rules as settings/claude.json has them.
+#   settings-guard          the ConfigChange hook. When the file that changed fails, it exits 2, which keeps the running session
+#                           on the settings it has. Claude Code doesn't show that, so a Mac gets a notification, and
+#                           ~/.claude/settings-guard.log a line
+#   settings-guard <file>   checks this file, says on stderr what is wrong with it and exits 1 then
+set -euo pipefail
+
+FORGE=${FORGE_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)}
+CLAUDE=${CLAUDE_DIR:-$HOME/.claude}
+
+# problem <file>: prints what is wrong with it, and nothing when it has the guard.
+problem() {
+  jq -nr --slurpfile want "$FORGE/settings/claude.json" --slurpfile new "$1" '
+    def guard: [.hooks.PreToolUse[]? | .matcher as $matcher | .hooks[]? | select((.command // "") | test("git-guard\\.sh")) | {$matcher, hook: .}];
+    $want[0] as $want
+    | if ($new | length) != 1 or ($new[0] | type) != "object" then "it is not one JSON object" else
+        $new[0]
+        | (($want.permissions.deny // []) - (.permissions.deny // [])) as $gone
+        | if .disableAllHooks == true then "it turns all hooks off"
+          elif ($want | guard) - guard != [] then "the hook of git-guard.sh is missing or changed"
+          elif $gone != [] then "these deny rules are missing: " + ($gone | join(", "))
+          else empty end
+      end' || echo "jq can't read it"
+}
+
+if (( $# )); then
+  why=$(problem "$1")
+  [[ -z $why ]] || { echo "settings-guard: $1: $why" >&2; exit 1; }
+  exit 0
+fi
+
+file=$(jq -r '.file_path // empty') || file=''
+file=${file:-$CLAUDE/settings.json}
+why=$(problem "$file" 2>/dev/null)
+[[ -n $why ]] || exit 0
+text="The guard in $file is gone or can't be checked: $why. Open sessions keep the settings they have, and new ones start with this file. The last good copies are in ~/Backups/claude-settings."
+echo "settings-guard: $text" >&2
+echo "$(date '+%F %T') $text" >>"$CLAUDE/settings-guard.log" || true
+if command -v osascript >/dev/null; then
+  osascript -e 'on run argv' -e 'display notification (item 1 of argv) with title "Claude Code settings"' -e 'end run' "$text" >/dev/null 2>&1 || true
+fi
+exit 2

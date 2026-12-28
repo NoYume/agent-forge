@@ -232,6 +232,7 @@ run	jq -e --slurpfile m …/modes.json all(.[] | select(.status != "removed"); .
 run	jq -e -s length == 1 and (.[0] | type == "object") …/answer.json	1
 run	jq -e .truncated == false and (.tree | type == "array") and all(.tree[]; type == "object" and (.path | type) == "string" and (.mode | type) == "string") …/tree.json	1
 run	jq [.tree[] | {key: .path, value: .mode}] | from_entries …/tree.json	1
+settings-guard	jq -nr --slurpfile want …/claude.json --slurpfile new ~/.claude/settings.json def guard: [.hooks.PreToolUse[]? | .matcher as $matcher | .hooks[]? | select((.command // "") | test("git-guard\\.sh")) | {$matcher, hook: .}]; $want[0] as $want | if ($new | length) != 1 or ($new[0] | type) != "	1
 verify-judge	curl -fsSL --proto =https --retry 2 --max-time 120 -o …/claude.part https://downloads.claude.ai/claude-code-releases/2.1.354/linux-x64/claude	1
 verify-judge	jq -e -s -L .github/verifier/../agent-gate include "common"; [.] | ran_without_tools …/judge.try	1
 verify-read	jq --argjson id 1 .[] | select(.id == $id) | [.probe, .why_not, .tried, .untried] …/claims.joined	1
