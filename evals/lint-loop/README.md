@@ -151,7 +151,7 @@ Done when every point of the proof holds.
 
 ### 6. Open one PR with the check
 
-It is a PR of its own beside the round's draft, so the owner can turn the check down and the table still merges. It holds the check with its proof in `## Verification`, and the lines for `REVIEW.md` with theirs. Lines without a check get this PR for themselves. When the check replaces a written rule, the same PR deletes that rule. Open it with `--label needs-review`, because not every remedy changes a protected path.
+It is a PR of its own beside the round's draft, so the owner can turn the check down and the table still merges. It holds the check with its proof in `## Verification`, and the lines for `REVIEW.md` that passed their trial, with the counts. Lines without a check get this PR for themselves. A line that failed its trial isn't in here, and its counts go into the round's own PR (step 8). When the check replaces a written rule, the same PR deletes that rule. Open it with `--label needs-review`, because not every remedy changes a protected path.
 
 One round opens no second one, and widening or removing a check takes this PR too. Until it is merged, its row says `open` with the number of that PR. For a widening or a removal the number goes into the note.
 
@@ -204,13 +204,13 @@ Done when each check has its three cells, the round has its line, and every wide
 
 Put the new table, the line above it and the reviewer's record into the round's draft PR and mark it ready. Do this also when the round added nothing.
 
-The line above the table names the last PR of your list from step 1 with the time it was merged. With an empty list the PR stays. The day is the one you set at the start, also when the round took longer, because step 7 counts up to it. `scripts/lint-loop-due.sh` reads the line, so keep its form to the character:
+The line above the table names the last PR of your list from step 1 with the time it was merged. With an empty list the PR stays. The day stays the one that the round's first commit set, also when the round took longer or another session took it over, because step 7 counts up to it. `scripts/lint-loop-due.sh` reads the line, so keep its form to the character:
 
 ```
 Read up to PR #108, merged 2026-12-27T12:53:42Z. Last round: 2026-12-27.
 ```
 
-Write the PR's text into a file: what the round decided for each cause it looked at, its numbers, `## Verification` with a line `Level: manual`, and `## How to undo`. Once everything is pushed:
+Write the PR's text into a file: what the round decided for each cause it looked at, the counts of each line for `REVIEW.md` that failed its trial, the round's numbers, `## Verification` with a line `Level: manual`, and `## How to undo`. Once everything is pushed:
 
 ```bash
 cd <round> && gh pr edit --body-file <file> && gh pr ready
@@ -304,7 +304,7 @@ The second run ends with the comparison, and `cd <check> && claude code-review e
 - `Raised` counts how often the two mistakes were found, out of six, before and now. Another model call matches the comments to the mistakes and can take a near miss for one, so read its matches with `cd <check> && claude code-review eval show old-1 --eval-dir .claude/line-trial`.
 - `Important` counts the Important findings for each review of the healthy PR, before and now.
 
-Put both counts into the PR, also when the line stays out.
+Both counts go into the text of a PR in either case. A line that goes in has them in the PR that adds it (step 6), and one that stays out has them in the round's own PR (step 8).
 
 ## The table
 
