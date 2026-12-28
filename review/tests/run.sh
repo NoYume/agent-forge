@@ -59,6 +59,13 @@ g -C "$tmp/alias/z" checkout -q trunk; g -C "$tmp/alias-of" checkout -q -b featu
 g -C "$tmp/300/z" branch other
 mkdir -p "$tmp/1000/z/a" "$tmp/1000/z/b" "$tmp/1000/z/s1/objects" "$tmp/1000/z/s2/objects"
 for each in in s1 s2; do echo 'ref: refs/heads/feature/x' >"$tmp/1000/z/$each/HEAD"; done   # these make no repo
+# Two on feature/x whose settings send a plain push elsewhere: upstream to the branch it tracks, dev, and target to main.
+repo upstream feature/x commit; repo target feature/x commit
+g -C "$tmp/upstream" config push.default upstream; g -C "$tmp/upstream" config branch.feature/x.merge refs/heads/dev
+g -C "$tmp/target" config remote.origin.push HEAD:main
+# In applying a `git am` on main has stopped.
+repo applying main commit; mkdir "$tmp/applying/.git/rebase-apply"
+repo capitals Main commit
 g -C "$tmp/main" branch other
 g -C "$tmp/main" branch docs/readme
 printf '%s  push-main\n' "$tmp/override" "$tmp/override two" > "$tmp/overrides"
@@ -264,6 +271,7 @@ quick "a 200KB word that names a file" allow "cat > \"$(fill / 200000)\"; git co
 quick "a folder in a word of 200KB" deny "cd \"$(times 'mktemp ' 30000)\$x\"; git push origin main"
 quick "3000 times eval" deny "$(times 'eval ' 3000)git push origin main"
 quick "3000 times eval, with no commit or push" allow "$(times 'eval ' 3000)git status"
+quick "2300 times for-each-repo" deny "git $(times 'for-each-repo --config=x ' 2300)push origin feature/x"
 # In a loop the guard asks git only so often. What it asked before the loop doesn't count.
 quick "a script with 96 commits and a loop that runs it" allow "cat > t.sh <<'EOF'
 $(times 'git -C "$work" checkout -q -b y
