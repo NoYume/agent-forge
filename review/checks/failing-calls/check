@@ -163,8 +163,9 @@ def fingerprint(tree, names, scripts):
 
 
 def is_script(path):
+    """The check looks at shell scripts only. One in another language needs a line too, with - and that reason."""
     with open(path, 'rb') as f:
-        return path.suffix == '.sh' or bool(re.match(rb'#!.*\b(ba|da|k|z)?sh\b', f.readline()))
+        return path.suffix == '.sh' or f.read(2) == b'#!'
 
 
 # --- The runners.

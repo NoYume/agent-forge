@@ -170,7 +170,7 @@ Show in the PR why the result is right. The file is in `review/`, so the PR wait
 
 #### A new script or a new runner
 
-A script in `.github/agent-gate/`, `.github/verifier/` or `review/` needs a line in `review/checks/failing-calls/scripts.tsv`, whose first lines explain the columns. The check is red without one. Name every runner that starts the script and every exit status besides 0 that is an answer, put `-` under `calls`, and let `check --script <name> --update` count them. A new runner also goes into the `runners` of a part of the job `failing-calls` in `ci.yml`, because `failing-calls-result` needs the results of all of them.
+A script in `.github/agent-gate/`, `.github/verifier/` or `review/` needs a line in `review/checks/failing-calls/scripts.tsv`, whose first lines explain the columns. The check is red without one. It counts a file as a script when its name ends in `.sh` or its first line starts with `#!`. The check can only let calls of shell scripts fail, so a script in another language gets `-` under `runners` and that reason under `why`. For a shell script, name every runner that starts the script and every exit status besides 0 that is an answer, put `-` under `calls`, and let `check --script <name> --update` count them. A new runner also goes into the `runners` of a part of the job `failing-calls` in `ci.yml`, because `failing-calls-result` needs the results of all of them.
 
 ## Git, commits and pushing
 
