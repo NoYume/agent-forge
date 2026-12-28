@@ -2314,6 +2314,10 @@ for f in .github/workflows/review.yml .github/agent-gate/run REVIEW.md; do
   check_not "$what: create makes no repo" logged 'repo create'
   su --create private; check "$what: the next create commits the whole file" cmp "$tpl/$f" <(git -C "$w" show "HEAD:$f")
 done
+# A link the repo has in that place stays, also when it leads nowhere.
+what="a link to a missing file"; new_repo none; dev_commit "a link" ln -s docs/REVIEW.md REVIEW.md; git -C "$w" push -q origin dev:main; su
+check "$what: run opens the PR" logged 'pr create'
+check "$what: it stays" test "$(smode REVIEW.md)" = 120000
 new_repo none; TPL=$tmp/gone su; want_rc "no template folder: run" 1
 check "no template folder: run says so" grep -qF "Can't list the templates in $tmp/gone." "$c/err"
 check_not "no template folder: run opens no PR" logged 'pr create'

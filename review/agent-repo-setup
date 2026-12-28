@@ -219,7 +219,7 @@ install_templates() {
   local d=$1 f files
   files=$(setup_files) || return
   for f in $files; do
-    [[ -e $d/$f ]] && continue
+    [[ -e $d/$f || -L $d/$f ]] && continue
     mkdir -p "$d/$(dirname "$f")" && cp "$TEMPLATES/$f" "$d/$f" || { rm -f "$d/$f"; return 1; }
   done
 }
