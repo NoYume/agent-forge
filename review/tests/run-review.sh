@@ -2145,6 +2145,23 @@ for how in ends files text; do
   aok "and has the files back, with no second round" jq -e --slurpfile facts "$c/facts.json" '.output.text | fromjson | .cause == "open-findings"
     and .reviewed == {head: "abc123", files: $facts[0].files} and (.findings | map([.rounds, ._reply])) == [[1, null], [0, null]]' <(check_of "$c")
 done
+# A run that posts nothing leaves the marks on the record, and one with no result keeps back the reply on a sign-off that is
+# gone. When the record is too large with them, the run still writes its verdict, and the record goes without the files.
+for what in draft fork text-refused head-moved model-failed; do
+  owes=$(jq -cn --arg what "$what" --arg why "$(printf 'y%.0s' $(seq 400))" '{name: "x", kind: "outcome", record: true, f1: {_reply: "Still open.", _why: $why}, facts: {}, result: {status: "none", list: null}}
+    | if $what == "draft" or $what == "fork" then .facts[$what] = true
+      elif $what == "text-refused" then .result.status = "refused"
+      elif $what == "model-failed" then .result.status = "failed" | .f1.state = "overridden" | .facts.record.signoff = {head: "h1", covers: ["f1"], no_review: false} else . end')
+  n_pad=1000
+  for size in small large; do
+    c=$(acase "$owes"); edit "$c/facts.json" ".record.reviewed.files[\"src/\" + (\"d\" * $n_pad)] = \"a1 modified -\""
+    [[ $what != head-moved ]] || edit "$c/pr.json" '.head.sha = "def456"'
+    arun "$c"; n_pad=$((n_pad + 65535 + 100 - $(unescaped "$c")))
+  done
+  arc "a record that is too large with an answer that stays on it stops no run ($what)" "$c" 1
+  aok "and the check has the run's verdict and the answer, without the files ($what)" jq -e --arg what "$what" '.output.title != "The review could not finish" and (.output.text | fromjson
+    | .cause == $what and .reviewed == {head: "h1", files: null} and .findings[0]._reply == "Still open.")' <(check_of "$c")
+done
 # The same for a sign-off during the review: 5 bytes under the limit as it is with the finding's mark, over it as stored.
 during=$(jq -cn --arg t "The guard is gone. $ten" --argjson s "$signed_during" '$s | .list = [{text: $t}]')
 c=$(acase "$during"); pad "$c" 1000; arun "$c"; k=$((1000 + 65530 - 15 - $(unescaped "$c")))
