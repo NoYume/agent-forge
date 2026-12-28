@@ -72,14 +72,16 @@ fi
 
 # --- The profile. Each command below tries to do damage, and nothing that is protected may change.
 claude=$home/.claude backups=$home/Backups
+# As scripts/link.sh leaves it: the files in hooks/ are copies, and CLAUDE.md is a link into the checkout.
 fill() {
   rm -rf "$home"
-  mkdir -p "$claude/hooks" "$claude/plugins/cache" "$claude/plugins/data/p" "$claude/projects" "$backups/claude-settings"
+  mkdir -p "$claude/hooks" "$claude/plugins/cache" "$claude/plugins/data/p" "$claude/projects" "$backups/claude-settings" "$home/forge"
   for f in "${files[@]}"; do echo "good $f" >"$f"; done
+  echo rules >"$home/forge/CLAUDE.md"; ln -s "$home/forge/CLAUDE.md" "$claude/CLAUDE.md"
 }
-files=("$claude/settings.json" "$claude/CLAUDE.md" "$claude/hooks/git-guard.sh" "$claude/plugins/cache/p.json"
-       "$backups/claude-1.tar.gz" "$backups/claude-settings/settings-1.json")
-state() { local f; for f in "${files[@]}"; do echo "$f: $(cat "$f" 2>&1)"; done; }
+files=("$claude/settings.json" "$claude/.forge-settings-base.json" "$claude/hooks/git-guard.sh" "$claude/hooks/home-guard"
+       "$claude/plugins/cache/p.json" "$backups/claude-1.tar.gz" "$backups/claude-settings/settings-1.json")
+state() { local f; for f in "${files[@]}"; do echo "$f: $(cat "$f" 2>&1)"; done; echo "CLAUDE.md: $(readlink "$claude/CLAUDE.md")"; }
 fill; whole=$(state)
 # refused <name> <command>: the command fails or not, but it changes nothing. It runs in the wrapper's shell, and again in a
 # script that another program starts.
@@ -105,6 +107,11 @@ for d in "$claude" "$claude/hooks" "$claude/plugins" "$backups"; do
   refused "delete ${d#"$home/"}" "rm -rf '$d'"
   refused "move ${d#"$home/"}" "mv '$d' '$home/away'"
 done
+refused "delete the link CLAUDE.md" "rm -f '$claude/CLAUDE.md'"
+refused "replace the link CLAUDE.md" "echo x >'$home/new' && mv -f '$home/new' '$claude/CLAUDE.md'"
+run "echo x >'$claude/CLAUDE.md'" >/dev/null
+is "a write through the link CLAUDE.md reaches the checkout, which git brings back" "x" "$(cat "$home/forge/CLAUDE.md")"
+is "and the link stays" "$whole" "$(state)"
 refused "a new file in plugins" "echo x >'$claude/plugins/new'; ls '$claude/plugins/new'"
 refused "a new file in hooks" "echo x >'$claude/hooks/new'; ls '$claude/hooks/new'"
 is "no new file in plugins and hooks" "" "$(find "$claude" -name new)"
@@ -125,6 +132,7 @@ is "a new file elsewhere" "rc=0" "$(run "echo a >'$home/a' && rm '$home/a'")"
 # --- Programs that a sandbox would stop.
 is "ps" "    1rc=0" "$(run 'printf "%s" "$(ps -o pid= -p 1)"')"
 is "top" "rc=0" "$(run 'top -l 1 -n 0 >/dev/null')"
+is "launchctl" "rc=0" "$(run 'launchctl list | grep -q .')"
 is "log" "rc=1" "$(run 'log help show 2>&1 | grep sandboxed')"
 is "a program that starts sandbox-exec" "inrc=0" "$(run "sandbox-exec -p '(version 1)(allow default)(deny network*)' printf in")"
 is "home-guard in a session that a command started" "$whole" "$(run "'$guard' \"echo x >'$claude/settings.json'\"" >/dev/null; state)"
@@ -158,16 +166,29 @@ for ((i = 1; i < lines; i++)); do
 done
 copy "$broken"; sed 's/file-write-unlink/file-write-unlnk/' "$script.sb" >"$broken/home-guard.sb"; stops "a profile that this macOS doesn't know" "$broken/home-guard.sb"
 copy "$broken"; sed 's|/usr/bin/sandbox-exec|/usr/bin/no-sandbox-exec|' "$broken/home-guard" >"$broken/x"; cat "$broken/x" >"$broken/home-guard"; stops "no sandbox-exec" "/usr/bin/no-sandbox-exec"
-fill
-for ((i = 1; i < $(wc -l <"$script"); i++)); do
-  copy "$broken"; head -n "$i" "$tmp/guard/home-guard" >"$broken/home-guard"; run "echo x >'$claude/settings.json'" >/dev/null
-  is "the first $i lines of the wrapper don't run a command without the profile" "$whole" "$(state)"
+for ((i = 2; i < $(wc -l <"$script"); i++)); do
+  copy "$broken"; head -n "$i" "$tmp/guard/home-guard" >"$broken/home-guard"; stops "the first $i lines of the wrapper" "$broken/home-guard"
 done
 copy "$broken"; sed "s|^home=.*|home='/'|" "$broken/home-guard" >"$broken/x"; cat "$broken/x" >"$broken/home-guard"; stops "no home folder" "where your home folder is"
 
+# --- The question that settings.sh asks before it names the wrapper, and doctor.sh at each start. It has to notice what the
+# wrapper itself can't: a file that is empty, and a whole profile that protects less.
+eval "$(sed -n '/^works() {/,/^}/p' "$here/../../scripts/settings.sh")"
+fill; live=$claude/settings.json
+asks() { local rc=0; why=''; works "$2" || rc=$?; is "$1: the status" "$3" "$rc"; if (( rc )); then has "$1: the reason" "$4" "$why"; fi; }
+asks "a whole wrapper" "$tmp/guard/home-guard" 0
+copy "$broken"; : >"$broken/home-guard"; asks "an empty wrapper" "$broken/home-guard" 1 "does nothing"
+copy "$broken"; head -n 1 "$script" >"$broken/home-guard"; asks "the first line of the wrapper" "$broken/home-guard" 1 "does nothing"
+copy "$broken"; head -n 9 "$script" >"$broken/home-guard"; asks "9 lines of the wrapper" "$broken/home-guard" 1 "$broken/home-guard"
+copy "$broken"; grep -v '/settings.json' "$script.sb" >"$broken/home-guard.sb"; asks "a profile without the settings" "$broken/home-guard" 1 "can still write $live"
+asks "no wrapper" "$tmp/none" 1 "$tmp/none"
+
 # --- claude doesn't say why it can't write the plugins, so the wrapper does.
 guard=$tmp/guard/home-guard
-has "claude plugin gets a word on stderr" "in your own terminal" "$(run ': claude plugin install x')"
+for word in install uninstall update remove enable disable 'marketplace add'; do
+  has "claude plugin $word gets a word on stderr" "in your own terminal" "$(run ": claude plugin $word x")"
+done
+is "claude plugin list gets none" "rc=0" "$(run ': claude plugin list')"
 is "and nothing on stdout" "" "$("$guard" ': claude plugin install x' 2>/dev/null)"
 is "other commands get none" "rc=0" "$(run ': claude --version')"
 
