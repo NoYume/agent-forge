@@ -12,6 +12,7 @@ The files below are the source of truth. This document summarises them; if one d
 | `settings/claude.json`                   | The user's keys of `~/.claude/settings.json`: model, hooks, permissions, `autoMode` git rules     |
 | `review/git-guard.sh`                    | Blocks commits and pushes to `main`, `master` and `dev`, unsafe merges, label changes, the sign-off command, resuming auto-merge, changes to the gate's repo variables, reads of the Keychain items, writes to environments, hook skips, and `env -S` |
 | `review/tests/`                          | The guard's test cases (`cases.tsv`) and the test runners for the guard, the gate, the review, the pause switch, setup and sign-off, which CI runs |
+| `review/checks/`                         | The checks that CI runs on the repo's scripts, and the exceptions the user accepted (`exceptions.tsv`). See "The checks in `review/checks/`" below |
 | `review/agent-repo-setup`                | Sets up a GitHub repo for the Agent PR workflow and keeps its gate files up to date               |
 | `review/templates/agent-repo/`           | What the setup script installs: the review, risk-gate and digest workflows, the gate's and the review's scripts in `.github/agent-gate/`, the `risk-paths` file and a starter `REVIEW.md` |
 | `review/signoff-agent-pr`, `review/touchid.swift` | The sign-off command and the Touch ID prompt it runs                                     |
@@ -76,7 +77,7 @@ Each repo defines its own pipeline in `.github/workflows/`. In the user's repos,
 | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Python with uv                    | `uv sync --locked`, `uv run ruff check`, `uv run ruff format --check`, `uv run pytest`                                                                          |
 | Bun website (Astro on Cloudflare) | `bun install --frozen-lockfile`, `bun run check`, `bun run test`, Playwright e2e on Chromium and WebKit, then `bunx lhci autorun` for phone performance budgets |
-| agent-forge (shell and JSON)      | `bash -n` on every script, `shellcheck -S error`, `jq empty settings/claude.json vendor/lock.json`, the test runners in `review/tests/` (`run.sh`, `run-gate.sh`, `run-gate-flow.sh`, `run-automerge.sh`, `run-setup.sh`, `run-setup-cases.sh`, `run-signoff.sh`, `run-review.sh`, `run-review-flow.sh`, `run-tally.sh`, `run-replay.sh`, `run-verify.sh`, `run-verify-post.sh`, `run-verify-flow.sh`, `run-verify-tally.sh`), `run-verify-container.sh` in a job of its own because it needs Docker, a diff of the repo's own workflows and `.github/agent-gate/` against the templates, `actionlint` on `.github/workflows/`, and `zizmor` on that folder and `.github/dependabot.yml` |
+| agent-forge (shell and JSON)      | `bash -n` on every script, `perl -c` on the verifier's Perl file, `python3 -m py_compile` on the Python files, `shellcheck -S error`, `jq empty settings/claude.json vendor/lock.json`, the test runners in `review/tests/` (`run.sh`, `run-gate.sh`, `run-gate-flow.sh`, `run-automerge.sh`, `run-setup.sh`, `run-setup-cases.sh`, `run-signoff.sh`, `run-review.sh`, `run-review-flow.sh`, `run-tally.sh`, `run-replay.sh`, `run-verify.sh`, `run-verify-post.sh`, `run-verify-flow.sh`, `run-verify-tally.sh`, `run-failing-calls.sh`, `run-exceptions.py`), `run-verify-container.sh` in a job of its own because it needs Docker, `review/checks/failing-calls/check` split over several jobs (see below), a diff of the repo's own workflows and `.github/agent-gate/` against the templates, `actionlint` on `.github/workflows/`, and `zizmor` on that folder and `.github/dependabot.yml` |
 
 
 What to do about CI:
@@ -85,6 +86,79 @@ What to do about CI:
 2. Use the locked install the workflow uses (`--locked`, `--frozen-lockfile`) so local results match CI.
 3. Never skip git hooks (`--no-verify`, `commit -n`, `-c core.hooksPath=...`). Some repos enforce branch rules or add required files through hooks.
 4. If CI fails after a push, treat it as a bug: run `systematic-debugging` and fix the cause.
+
+### The checks in `review/checks/`
+
+Only agent-forge has these checks. Each looks for a mistake that its reviews kept finding. Today there is one.
+
+`review/checks/failing-calls/check` finds the scripts that take a failed call for an answer, such as a script that reads "no" when `jq` could not read the file. It runs the test runners in `review/tests/` and lets one call to `jq`, `gh`, `curl`, `git` or `ruby` fail at a time in each script that they start. Then it compares the script's result with a normal run.
+
+| Command | What it does |
+| --- | --- |
+| `check` | Checks every script if a file that it looks at differs from `origin/dev`, and otherwise says that nothing has changed. It looks at `.github/agent-gate/`, `.github/verifier/`, `review/` and `ci.yml`, without the guard's own files. Changes that aren't committed count |
+| `check --script <name>` | Checks one script, given without its folder: `check --script verify-pick`. Repeat the option for more |
+| `check --all` | Checks every script, whatever has changed |
+| `check --script <name> --update` | Checks the script and writes its new numbers into the two lists beside `check` |
+
+`check --script verify-pick` takes about a minute, and `check --all` about half an hour with three processors. `FAILING_CALLS_JOBS=2` limits it to two test runners at a time.
+
+The exit status is 0 when nothing is red, 1 when something is, and 2 when the check itself failed. The other options are in `check --help`.
+
+In CI the numbered `failing-calls` jobs run the test runners, each its share, and `failing-calls-result` judges what they found. The red messages are in the log of `failing-calls-result`.
+
+#### When the check itself fails
+
+After a 2 nothing was judged, and the message says what to look at or what to start again. Which jobs you re-run in CI depends on the job that failed:
+
+- A numbered job ends with a 2 when a test runner stopped or when a call could not be made to fail. Its log names the runner or the script. After the repair, or when the machine was the cause, re-running the failed jobs is enough.
+- When only `failing-calls-result` ends with a 2, re-run all jobs with `gh run rerun <run>`, without `--failed`. A rerun of the failed ones judges the same results again.
+
+`was red once, and the run that should confirm it did not end` means that the script went wrong when the named call failed, and hung in the next tries. Start the check again when the machine has less to do. If the message comes back, change the script so that it ends when this call fails.
+
+#### A red place
+
+A message starts like this:
+
+```
+failing-calls: verify-pick, line 68: a jq call failed, and the script still ended with status 0 and another result.
+  Call:              jq -e .base.ref == "dev" …/pr.json at verify-pick:68
+  Normal run:        verify-pick: PR #7 at c000000, started by hand
+  With the failure:  verify-pick: PR #7 does not go into dev
+```
+
+Somebody who reads this result takes it for the truth, although the script never got an answer. Make the script stop when the call fails, and then run the command that the message names. A rerun without a change gives the same result.
+
+- For a yes/no question to `jq`, use `holds` from `.github/agent-gate/holds.sh`. It gives yes or no, and calls the script's `die` when `jq` can't answer. Its first lines name the places in which it can't stop the script.
+- For any other call, read the output into a variable or a file first: `x=$(jq ...) || die "can't read ..."`. In `<( )` and in the words of a `for` the script never sees that the call failed.
+- When the message says "ended with status 1 without a word about it", a write to GitHub was lost. Say so on stderr.
+
+Keep the call and what depends on it. A script that prints a message and goes on with the wrong answer turns the check green and is still wrong.
+
+#### A listed place
+
+`listed:` stands before a place where the script said that something failed and went on with another result. That can be a safe fallback or the mistake with a message in front of it, so the check can't judge it and stays green. Three kinds of line need you:
+
+- `new listed place:` is one that `listed.tsv` doesn't hold. Read the script there: does it say what failed, and is the result safe? If one answer is no, repair it like a red place. If both are yes, say why in the PR's `## Verification` and run the check with `--update`.
+- `made 40 different calls, and 52 when the list was last updated` means that tests no longer reach some calls, or that your PR removed them. Look which it is before you run `--update`. Fewer than half of the calls is red.
+- `did not end in two tries` means that the script hung when the call failed. Try again when the machine has less to do. If it hangs again, give the call or the loop around it an end.
+
+#### An exception
+
+Repair a red place wherever a line of code can do it. A result that is right although the call failed gets a line in `review/checks/exceptions.tsv`, which is the only way to keep it. The line has five columns with a tab between them:
+
+| Column | Holds |
+| --- | --- |
+| `check` | `failing-calls` |
+| `script` | The file that makes the call, which is the first name in the message. It can be another one than the script you checked |
+| `text` | A part of what stands behind `Call:`, long enough to fit that one call. The place alone (`at verify-pick:68`) is refused |
+| `reason` | Why the result is right when this call fails |
+| `PR` | The PR's number, such as `#123` |
+
+Show in the PR why the result is right. The file is in `review/`, so the PR waits for the user's sign-off, and accepting the exception is part of it. When a line no longer fits anything red, the check of all scripts is red until the line is gone.
+
+#### A new script or a new runner
+
+A script in `.github/agent-gate/`, `.github/verifier/` or `review/` needs a line in `review/checks/failing-calls/scripts.tsv`, whose first lines explain the columns. The check is red without one. Name every runner that starts the script and every exit status besides 0 that is an answer, put `-` under `calls`, and let `check --script <name> --update` count them. A new runner also goes into the `runners` of a part of the job `failing-calls` in `ci.yml`, because `failing-calls-result` needs the results of all of them.
 
 ## Git, commits and pushing
 
