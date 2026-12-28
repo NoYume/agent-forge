@@ -2216,6 +2216,20 @@ new_repo current; ci_wf; verdict_wf; ci_file broken.yml <<<'jobs: [unclosed'; pu
 su_hooked no_file 1 'ci_broken=$(*'; want_rc "$what: run" 1
 check "$what: run says so" grep -qF "Couldn't read broken.yml on main, so setup takes no CI check out of the rulesets." "$c/out"
 check "$what: the checks stay" test "$(contexts 'agent-pr: dev')" = 'review,risk-gate (dev),risk-gate verdict (dev),check,e2e'
+# An update never replaces dev's own REVIEW.md, and its PR has a rollout only when dev lacks what the templates bring. The third
+# and the fifth match are the gate's two tests, because bash runs the hook for a function's call and again at its start.
+what="no file for a here-string, dev's own REVIEW.md"; new_repo old; dev_commit rules put "$w/REVIEW.md" 'own rules'
+su_hooked no_file 1 "grep -? '^REVIEW*" --update; want_rc "$what: update" 1
+check "$what: update says so" grep -qF "agent-repo-setup --update: can't compare the gate files" "$c/err"
+check_not "$what: no branch pushed" branch_exists
+rm -rf "$tmp/all"; cp -R "$tmp/trusted" "$tmp/all"
+printf '%s\n' 'jobs:' "${two_job_lines[@]}" '    environment: agent-verdict' >"$tmp/all/.github/workflows/risk-gate.yml"
+new_repo old; dev_commit "all but a script" cp -R "$tmp/all/.github/workflows" .github
+for nth in 1 3 5; do
+  what="no file for a here-string, what dev has already, match $nth"
+  TPL=$tmp/all su_hooked no_file "$nth" '"$1" <*' --update --dry-run; want_rc "$what: update" 0
+  check_not "$what: the PR has no rollout" grep -q '^## Rollout' "$c/out"
+done
 # With the rules on dev unread the deletion of merged branches stays as it is, whatever else fails.
 what="a failed awk, the merge settings"; new_repo current
 STUB_FAIL='rules/branches/dev' su_without 1 awk '{print $2}'; want_rc "$what: run" 1
