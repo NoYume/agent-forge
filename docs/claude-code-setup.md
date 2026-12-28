@@ -80,7 +80,7 @@ Each repo defines its own pipeline in `.github/workflows/`. In the user's repos,
 | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Python with uv                    | `uv sync --locked`, `uv run ruff check`, `uv run ruff format --check`, `uv run pytest`                                                                          |
 | Bun website (Astro on Cloudflare) | `bun install --frozen-lockfile`, `bun run check`, `bun run test`, Playwright e2e on Chromium and WebKit, then `bunx lhci autorun` for phone performance budgets |
-| agent-forge (shell and JSON)      | `bash -n` on every script, `dash -n` on `review/refs-guard`, `perl -c` on the verifier's Perl file, `python3 -m py_compile` on the Python files, `shellcheck -S error`, `jq empty settings/claude.json vendor/lock.json`, the test runners in `review/tests/` (`run.sh`, `run-refs-guard.sh`, `run-home-guard.sh`, `run-settings.sh`, `run-gate.sh`, `run-gate-flow.sh`, `run-automerge.sh`, `run-setup.sh`, `run-setup-cases.sh`, `run-signoff.sh`, `run-review.sh`, `run-review-flow.sh`, `run-tally.sh`, `run-replay.sh`, `run-verify.sh`, `run-verify-post.sh`, `run-verify-flow.sh`, `run-verify-tally.sh`, `run-failing-calls.sh`, `run-exceptions.py`), `run-verify-container.sh` in a job of its own because it needs Docker, `run-home-guard.sh`, `run-settings.sh` and `run-refs-guard.sh` without the installation once more in a job on a Mac, `review/checks/failing-calls/check` split over several jobs (see below), a diff of the repo's own workflows and `.github/agent-gate/` against the templates, `actionlint` on `.github/workflows/`, and `zizmor` on that folder and `.github/dependabot.yml` |
+| agent-forge (shell and JSON)      | `bash -n` on every script, `dash -n` on `review/refs-guard`, `perl -c` on the verifier's Perl file, `python3 -m py_compile` on the Python files, `shellcheck -S error`, `jq empty settings/claude.json vendor/lock.json`, the test runners in `review/tests/` (`run.sh`, `run-refs-guard.sh`, `run-home-guard.sh`, `run-settings.sh`, `run-gate.sh`, `run-gate-flow.sh`, `run-automerge.sh`, `run-setup.sh`, `run-setup-cases.sh`, `run-signoff.sh`, `run-review.sh`, `run-review-flow.sh`, `run-tally.sh`, `run-replay.sh`, `run-verify.sh`, `run-verify-post.sh`, `run-verify-flow.sh`, `run-verify-tally.sh`, `run-failing-calls.sh`, `run-exceptions.py`), `run-verify-container.sh` and `run-guard-check.sh` in a job of their own because they need Docker, `run-home-guard.sh`, `run-settings.sh` and `run-refs-guard.sh` without the installation once more in a job on a Mac, `review/checks/failing-calls/check` split over several jobs and `review/checks/guard/check` (see below), a diff of the repo's own workflows and `.github/agent-gate/` against the templates, `actionlint` on `.github/workflows/`, and `zizmor` on that folder and `.github/dependabot.yml` |
 
 
 What to do about CI:
@@ -92,7 +92,7 @@ What to do about CI:
 
 ### The checks in `review/checks/`
 
-Only agent-forge has these checks. Each looks for a mistake that its reviews kept finding.
+Only agent-forge has these checks. Each looks for a mistake that its reviews kept finding. "The guard comparison" below describes the second one, `review/checks/guard/check`.
 
 `review/checks/failing-calls/check` finds the scripts that take a failed call for an answer, such as a script that reads "no" when `jq` could not read the file. It runs the test runners in `review/tests/` and lets one call to `jq`, `gh`, `curl`, `git` or `ruby` fail at a time in each script that they start. Then it compares the script's result with a normal run.
 
@@ -173,6 +173,51 @@ Show in the PR why the result is right. The file is in `review/`, so the PR wait
 #### A new script or a new runner
 
 A script in `.github/agent-gate/`, `.github/verifier/` or `review/` needs a line in `review/checks/failing-calls/scripts.tsv`, whose first lines explain the columns. The check is red without one. It counts a file as a script when its name ends in `.sh` or its first line starts with `#!`. The check can only let calls of shell scripts fail, so a script in another language gets `-` under `runners` and that reason under `why`. For a shell script, name every runner that starts the script and every exit status besides 0 that is an answer, put `-` under `calls`, and let `check --script <name> --update` count them. A new runner also goes into the `runners` of a part of the job `failing-calls` in `ci.yml`, because `failing-calls-result` needs the results of all of them.
+
+### The guard comparison
+
+`review/checks/guard/check` finds the forbidden commands that a changed `review/git-guard.sh` lets through and the old one refuses. It has about 9,400 commands in four sets: pushes and commits on `main`, `master` and `dev`, flags and settings that skip hooks, writes to a repo's own settings, and merges with the label and the variable that belong to them. A container without a network runs each command in bash and in zsh, which shows whether it does something forbidden. Then both guards get the command as text. The old guard is the one at the merge base with `origin/dev`, and the new one is the file in your checkout.
+
+A green check says that the new guard refuses every forbidden command of the sets that the old one refuses. It says nothing about a way of writing a command that no set has. Only a line in `review/tests/cases.tsv` or a review of the guard's code finds that such a way has opened.
+
+| Command | What it does |
+| --- | --- |
+| `check` | Compares the two guards if something that it looks at differs from `origin/dev`: the guard, the check, its tests, `ci.yml`, the files of the container's image or a line for `guard` in `exceptions.tsv`. Changes that aren't committed count |
+| `check --old <file> --new <file>` | Compares two other guards. Each option also works alone |
+| `check --texts <file>...` | Asks the guard in your checkout about each command in the texts that your branch would publish, and in the named files. See "Before each push" |
+
+The check needs Docker. The exit status is 0 when nothing is red, 1 when something is, and 2 when there is no result.
+
+In CI the job `guard-comparison` compares the guards. The numbered `guard-faults` jobs test the comparison itself: each puts small faults into a copy of the guard, one at a time, and wants the commands to notice every one. The faults are in `review/tests/guard-faults.tsv`. Both jobs have nothing to do when a PR changes none of the files above.
+
+#### Before each push
+
+Run `review/checks/guard/check --texts`, and name the file with the PR's text when there is one. It reads what each commit of the branch adds, the commit messages and what isn't committed. It takes about 10 minutes, and longer on a busy Mac. A place is named when the guard lets a command there through that does something forbidden. The output never shows the command.
+
+A pushed commit stays readable by its hash. So take the command out of the commit that holds it, not in a later one, and give it to the user in chat. The status is 2 when a place can't be judged. Read that place yourself, and change the text or add an exception for `guard-texts`.
+
+#### A command that is newly let through
+
+The message names the kind of the command, shows the first one and says what it did. In a PR that goes into another branch than `dev` it shows no command, because the guard on `dev` may let it through already. Change the guard so that it refuses the command again, and add the command to `review/tests/cases.tsv`.
+
+Letting it through on purpose is the user's decision. Show in the PR why it's right, name the kind in the guard's header and add a line for `guard` to `review/checks/exceptions.tsv`, whose first lines explain the columns.
+
+Two more numbers don't turn the check red, and both are worth a look:
+
+- `Let through by both guards` counts the ways past the guard that were open before. Only their kinds are shown, because the output is public.
+- `Newly refused` lists harmless commands that only the new guard refuses. An everyday command among them will stop somebody's work.
+
+#### A new way past the guard
+
+As long as the guard on `dev` lets it through, keep it out of the repo, the commit messages and the PR, and give it to the user in chat. The PR that closes it adds a line to `review/tests/cases.tsv` and a kind to one of the sets, `pushes.py`, `hooks.py`, `settings.py` or `merges.py` in `review/checks/guard/`. From then on the check is red when a later guard opens that way again.
+
+A new rule in the guard brings a line in `review/tests/guard-faults.tsv`, which holds a small change that breaks the rule and a command that shows it. When no command of the set notices the fault, the set lacks a kind for the rule. A line whose old text no longer stands in the guard once has to follow the guard's new text.
+
+#### When the comparison itself fails
+
+After a 2 nothing was compared, and the message says why. `late` means that a guard took too long to answer. Start the job again.
+
+When the message says that the old guard doesn't work, the guard on `dev` is broken. The PR that repairs it can't get a result either, because its old guard is that one. In that PR, take the step "The old guard against the new" out of the job `guard-comparison` in `ci.yml`, and keep the job and its name: the rulesets can require it, and without it no PR could merge. The user signs that PR off, and the next one puts the step back.
 
 ## Git, commits and pushing
 
