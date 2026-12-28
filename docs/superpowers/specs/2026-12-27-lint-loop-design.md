@@ -197,7 +197,7 @@ Above the table stands one line with the last merged PR that a round has read an
 | `exceptions` | how many it has |
 | `reported since` | the PRs in which a review still found the mistake, and in which form |
 
-The first version holds the study's 26 kinds and the findings up to the newest merged PR. Six of the 26 have a decision: the guard comparison for two, the failing calls for one, and what is there already for three (the guard's own time limit, zizmor's rule on unpinned downloads, and none for a test that would pass without the fix). The study's trials of the other checks go into the rows they belong to. The other 20 stay `open`, each with a proposed decision beside that word, so later rounds start from a proposal and not from an empty list.
+The first version holds the study's 26 kinds and the findings up to the newest merged PR. Six of the 26 have a decision: the guard comparison for two, which say `open` until PR B is merged, the failing calls for one, and what is there already for three (the guard's own time limit, zizmor's rule on unpinned downloads, and none for a test that would pass without the fix). The study's trials of the other checks go into the rows they belong to. The other 20 stay `open`, each with a proposed decision beside that word, so later rounds start from a proposal and not from an empty list.
 
 **When.** Once ten PRs were merged into `dev` after the one in that line, or the last round is more than 50 days old. The review's records on GitHub are deleted after 90 days, and `review-tally` has to save them before that.
 

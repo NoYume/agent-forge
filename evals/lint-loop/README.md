@@ -189,9 +189,6 @@ Under the table, each round has a line with its numbers:
 | threads | `grep -c '^thread https' <file>`, with the file from step 1 |
 | threads for each ten reviewed PRs | the two numbers before it |
 | threads whose cause was in the table | your notes from step 2 |
-| gaps in the guard comparison | `cd <round> && review/checks/guard/check --new review/git-guard.sh`, which needs Docker: how many commands both guards let through, all sets together |
-
-When there are more gaps than in the round before, say how many more in your last message.
 
 Then judge each check:
 
@@ -219,7 +216,7 @@ Write the PR's text into a file: what the round decided for each cause it looked
 cd <round> && gh pr edit --body-file <file> && gh pr ready
 ```
 
-Then take the PR through its review. End with a message to the session that started you: the link to each PR and what it waits for, a rise in the number of gaps, and each open gap that you kept out of the files. Ask it to pass the gaps on to the owner in chat only.
+Then take the PR through its review. End with a message to the session that started you: the link to each PR and what it waits for, and each open gap that you kept out of the files. Ask it to pass the gaps on to the owner in chat only.
 
 ## Building and proving a check
 
@@ -249,15 +246,13 @@ git -C ~/agent-forge fetch -q origin "<linked commit>" &&
   git -C ~/agent-forge worktree add --detach ~/agent-forge/.claude/worktrees/old-1 "<commit with the mistake>"
 ```
 
-`git -C ~/agent-forge worktree remove ~/agent-forge/.claude/worktrees/old-1` removes the folder when you're done. The two checks take old code like this:
+`git -C ~/agent-forge worktree remove ~/agent-forge/.claude/worktrees/old-1` removes the folder when you're done. The check of the failing calls takes old code like this:
 
 ```bash
 cd <check> && review/checks/failing-calls/check --tree ~/agent-forge/.claude/worktrees/old-1 --script <name of the script>
 ```
 
-```bash
-cd <check> && review/checks/guard/check --old <guard before> --new <guard after>
-```
+It ends with 2 when the old code lacks a test runner that `scripts.tsv` names for this script. Then copy the runner and its folder of cases from `<check>` into `old-1`, and give `worktree remove` a `--force` at the end.
 
 ## Trying a line for `REVIEW.md`
 
