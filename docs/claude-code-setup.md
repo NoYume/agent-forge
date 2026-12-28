@@ -758,7 +758,7 @@ A session that starts afterwards has no guard, so the user puts the file back at
 cd ~/Backups/claude-settings && cp "$(ls | grep -E '^settings-[0-9]{8}-[0-9]{6}[.]json$' | tail -n 1)" ~/.claude/settings.json
 ```
 
-`sync.sh` makes these copies at session start, when the file passes the check of `settings-guard` and differs from the newest copy. The last 20 stay, and files with other names in that folder are left alone. `scripts/backup.sh` archives `~/.claude` and `~/.claude.json` whole, and only when somebody runs it.
+`sync.sh` makes these copies at session start, when the file passes the check of `settings-guard` and differs from the newest copy. The last 20 stay, and files with other names in that folder are left alone. `scripts/backup.sh` archives `~/.claude` and `~/.claude.json` whole, and only when somebody runs it. Each run makes a new file, `~/Backups/claude-<date>-<time>.tar.gz`, and prints its name.
 
 ### Setting up a repo: `agent-repo-setup`
 

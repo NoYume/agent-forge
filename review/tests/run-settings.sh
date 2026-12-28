@@ -683,6 +683,8 @@ go scripts/doctor.sh; is "with a new archive doctor says nothing" "0 " "$rc $out
 rm -r "$c/home/Backups"; echo '{"mine": 1}' >"$c/home/.claude.json"
 go scripts/backup.sh; is "backup.sh" 0 "$rc"
 archive=$(find "$c/home/Backups" -name 'claude-*.tar.gz')
+is "backup.sh names the file" "$archive" "${out%%  *}"; is "the file's name" 1 "$(grep -cE '/claude-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}\.tar\.gz$' <<<"$archive")"
+is "only the owner can read the archive" "-rw-------" "$(ls -l "$archive" | cut -c1-10)"
 is "the archive has ~/.claude.json" '{"mine": 1}' "$(tar -xzOf "$archive" .claude.json)"
 is "the archive has the settings" "$(cat "$live")" "$(tar -xzOf "$archive" .claude/settings.json)"
 # days_ago <days>: the time of the archive.
@@ -690,6 +692,23 @@ days_ago() { perl -e 'my $t = time - 86400 * shift; utime($t, $t, shift) or die'
 days_ago 13; go scripts/doctor.sh; is "an archive of 13 days" "0 " "$rc $out"
 days_ago 15; go scripts/doctor.sh; is "an archive of 15 days: status" 2 "$rc"; has "an archive of 15 days: message" "14 days" "$out"
 go scripts/backup.sh; go scripts/doctor.sh; is "a newer one beside it" "0 " "$rc $out"
+# Each run makes an archive of its own, also within one second, which the stand-in for date names twice. Nothing else is left.
+echo '{"mine": 2}' >"$c/home/.claude.json"; before=$(cksum "$c/home/Backups"/*); mkdir "$c/bin" "$c/tmp"
+printf '#!/bin/bash\necho x >>%q\necho "2027-01-01-00000$(( $(wc -l <%q) / 3 ))"\n' "$c/dates" "$c/dates" >"$c/bin/date"; chmod 755 "$c/bin/date"
+for i in 1 2; do TMPDIR=$c/tmp PATH=$c/bin:$PATH go scripts/backup.sh; is "backup.sh again, $i: its archive has the file of now" "0 {\"mine\": 2}" "$rc $(tar -xzOf "${out%%  *}" .claude.json)"; done
+is "backup.sh again: the older ones stay" "4 $before" "$(find "$c/home/Backups" -type f | wc -l | tr -d ' ') $(cksum "$c/home/Backups"/* | head -n 2)"
+is "backup.sh again: no other file is left" "" "$(ls -A "$c/tmp")"; rm "$c/bin/date"
+# What tar can't finish isn't saved under the name of an archive. A file that changes while tar reads is no such fault.
+before=$(ls "$c/home/Backups")
+printf '#!/bin/bash\nif [[ $1 != -czf ]]; then exec %q "$@"; fi\n[[ -z ${HALF-} ]] || { %q -czf - -C "$4" .claude | head -c 3000 >"$2"; exit "$HALF"; }\n%q "$@"; echo "tar: .claude: file changed as we read it" >&2; exit 1\n' "$(command -v tar)" "$(command -v tar)" "$(command -v tar)" >"$c/bin/tar"; chmod 755 "$c/bin/tar"
+for half in 0 1; do
+  HALF=$half PATH=$c/bin:$PATH go scripts/backup.sh; is "half an archive, status $half of tar" 1 "$rc"; has "half an archive, status $half of tar: the message" "nothing was saved, because the archive isn't whole" "$out"
+  is "half an archive, status $half of tar: no file" "$before" "$(ls "$c/home/Backups")"
+done
+PATH=$c/bin:$PATH go scripts/backup.sh; is "a file that changes: status" 0 "$rc"; has "a file that changes: the message" "tar ended with an error" "$out"; is "a file that changes: the archive" 5 "$(find "$c/home/Backups" -type f | wc -l | tr -d ' ')"
+mv "$c/home/.claude.json" "$c/x"; ln -s "$c/x" "$c/home/.claude.json"; before=$(ls "$c/home/Backups")
+go scripts/backup.sh; is "a link in place of a file: status" 1 "$rc"; has "a link in place of a file: the message" "nothing was saved, because $c/home/.claude.json is a link" "$out"; is "a link in place of a file: no archive" "$before" "$(ls "$c/home/Backups")"
+rm "$c/home/.claude.json"; mv "$c/x" "$c/home/.claude.json"
 mv "$c/home/Backups" "$c/elsewhere"; ln -s "$c/elsewhere" "$c/home/Backups"
 go scripts/doctor.sh; is "~/Backups is a link" "0 " "$rc $out"
 : >"$c/home/.claude/hooks/home-guard"
