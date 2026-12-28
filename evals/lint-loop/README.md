@@ -49,19 +49,20 @@ rounds=$(gh pr list -R NoYume/agent-forge --author NoYume --base dev --state ope
 Open your own as a draft before you read any finding, so two sessions don't do the same round. This makes its folder and prints it:
 
 ```bash
-day=$(date +%F) && round=~/agent-forge/.claude/worktrees/lint-loop-round-$day &&
+name=lint-loop-round-$(date +%F-%H%M) && round=~/agent-forge/.claude/worktrees/$name &&
   git -C ~/agent-forge fetch -q origin &&
-  git -C ~/agent-forge worktree add --no-track -b "agent/docs/lint-loop-round-$day" "$round" origin/dev &&
+  git -C ~/agent-forge worktree add --no-track -b "agent/docs/$name" "$round" origin/dev &&
   echo "$round"
 ```
 
 Your shell may be back in its start folder at each call, and that can be another session's worktree. So each block below that needs the repo starts with `cd` or names the folder with `git -C`. `<round>` is the folder of the round, and `<check>` the one you make in step 5.
 
-In the line above the table, set `Last round:` to today and leave the rest of the line. Then:
+In the line above the table, set `Last round:` to today and leave the rest of the line. In a second round on one day it reads today already, and the first commit is empty. This stops when the line has another day:
 
 ```bash
 cd <round> && day=$(date +%F) &&
-  git commit -m "doc(lint): start the round of $day" evals/lint-loop/agent-forge.md &&
+  grep "Last round: $day\.\$" evals/lint-loop/agent-forge.md &&
+  git commit --allow-empty -m "doc(lint): start the round of $day" evals/lint-loop/agent-forge.md &&
   git push -u origin HEAD &&
   gh pr create --draft --base dev --title "doc(lint): add the round of $day" --body "This round is under way. The steps are in evals/lint-loop/README.md."
 ```
