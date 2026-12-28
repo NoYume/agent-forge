@@ -11,7 +11,7 @@ add() { problems+="  - $1"$'\n'; }
 if [[ ! -d $FORGE/scripts ]]; then
   add "$FORGE is missing, so the global rules, skills and git guard are not loading."
 else
-  out=$("$FORGE/scripts/link.sh" --check 2>&1) || add "links are broken; run $FORGE/scripts/link.sh: ${out//$'\n'/; }"
+  out=$("$FORGE/scripts/link.sh" --check 2>&1) || add "links or copies are missing or wrong; run $FORGE/scripts/link.sh in your own terminal: ${out//$'\n'/; }"
 
   if git -C "$FORGE" rev-parse -q --verify HEAD >/dev/null 2>&1; then
     branch=$(git -C "$FORGE" branch --show-current)
@@ -29,7 +29,8 @@ else
     drift) add "settings.json changed outside agent-forge. Run $FORGE/scripts/settings.sh diff." ;;
     *) add "settings check failed: $state" ;;
   esac
-  out=$("$FORGE/review/home-guard" : 2>&1) || add "home-guard doesn't work, and every command of a session runs through it: $out"
+  out=$("$FORGE/scripts/settings.sh" wrapper 2>&1)
+  [[ -z $out || $out == "$state" ]] || add "$out"
 fi
 [[ -n $(find "$HOME/Backups" -maxdepth 1 -name 'claude-*.tar.gz' -mtime -14 2>/dev/null) ]] ||
   add "$HOME/Backups has no full archive from the last 14 days. Run $FORGE/scripts/backup.sh."
