@@ -170,7 +170,8 @@ def note: {path: (.path | tidy), line: line_number, text: (.text | clean(1000))}
 # One listed finding of the record, with every item of the list that has its id ($items). When a
 # repeat of it would not be listed now, it starts to block and takes that item's text, category and
 # line, so the thread says what the review found there, also when the call filed a new problem under
-# this id. An item with no text leaves the saved one, so the thread is never empty. When every repeat
+# this id. An item with no text leaves the saved one, so the thread is never empty. One with no line leaves
+# none, because the saved line can be from before a push. When every repeat
 # would still be listed, it takes the first line one of them has. It closes only when the code is fixed
 # and no item repeats it.
 def relist($f; $items; $compared):
@@ -181,7 +182,7 @@ def relist($f; $items; $compared):
       ([$again[] | select(blocks($f; $compared; true))] | sort_by([category == "other", line_number == null])) as $block
       | (if ($block | length) > 0 then .state = "open" | .unshown = true | .category = ($block[0] | category)
            | ($block[0].text) as $t | (if $t | said then .text = ($t | clean(1000)) else . end) else . end)
-      | .line = (first((if ($block | length) > 0 then $block[0] else $again[] end) | line_number | numbers) // .line)
+      | .line = (if ($block | length) > 0 then $block[0] | line_number else first($again[] | line_number | numbers) // .line end)
     end;
 
 # The list applied to the record. A settle run raises nothing new and keeps the last review's notes.
@@ -224,20 +225,20 @@ def apply_list($f; $list; $plan; $compared):
 # he signed found it, so it is not among the ids the sign-off covers ($covers).
 def unseen($covers): .state == "overridden" and ($covers | type) == "array" and (.id as $id | any($covers[]; . == $id) | not);
 # A finding with no thread may get its first one on a later commit, so its line is dropped once a push
-# changed its file. Every review checks that against the one before, and so does a finding that blocks again.
+# changed its file. Every run checks that first, against the files of the last review.
 def fresh_line($f):
-  if .comment == null and (.path as $p | ($f.record.reviewed.files // {})[$p] != $f.files[$p]) then .line = null else . end;
+  if .comment == null and (.state == "open" or .state == "overridden") and (.path as $p | ($f.record.reviewed.files // {})[$p] != $f.files[$p]) then .line = null else . end;
 # One with no thread was only in the summary, as signed off. That it blocks again is something nobody has seen yet.
 # A reply that a stopped run owes is about the sign-off, so it no longer holds.
-def reopened($f): .state = "open" | ._reopen = true | del(._reply, ._why) | (if .comment == null then .unshown = true else . end) | fresh_line($f);
+def reopened: .state = "open" | ._reopen = true | del(._reply, ._why) | (if .comment == null then .unshown = true else . end);
 
 # A sign-off the gate no longer shows: what it covered blocks again. One the gate still shows stays:
 # what the owner signed stays covered while the run judges what came after it. What he had not seen
 # blocks again on the first commit he did not sign.
 def drop_signoff($f):
-  if $f.signoff == true then .signoff.covers as $covers | .findings |= map(if unseen($covers) then reopened($f) else . end)
+  if $f.signoff == true then .signoff.covers as $covers | .findings |= map(if unseen($covers) then reopened else . end)
   elif .signoff != null or any(.findings[]; .state == "overridden") then
-    .findings |= map(del(.cleared) | if .state == "overridden" then reopened($f) else . end) | .signoff = null
+    .findings |= map(del(.cleared) | if .state == "overridden" then reopened else . end) | .signoff = null
   else . end;
 
 # The owner's sign-off covers what is open now. It is stored with the head it was read for. One given on
@@ -259,7 +260,6 @@ def take_list($f; $r; $mode):
     else
       # The count starts on a PR no review has finished on. A record reviewed without one stays without.
       (if .reviews != null then .reviews += 1 elif .reviewed == null then .reviews = 1 else . end)
-      | .findings |= map(if .state == "overridden" then fresh_line($f) else . end)
       | .reviewed = {head: $f.head, files: $f.files}
       # A review has now run, so a sign-off given without one no longer stands in for it.
       | (if .signoff != null then .signoff.no_review = false else . end)
@@ -394,7 +394,8 @@ def counted($f; $plan):
 
 def decide($f; $r):
   plan($f) as $plan
-  | (($f.record // fresh($f)) | .pr = $f.pr | .base = $f.base | .head = $f.head | .run = $f.run | .mode = $f.mode | .level = level($f)) as $rec
+  | (($f.record // fresh($f)) | .pr = $f.pr | .base = $f.base | .head = $f.head | .run = $f.run | .mode = $f.mode | .level = level($f)
+     | .findings |= map(fresh_line($f))) as $rec
   | if ($r.read_head | type) == "string" and $r.read_head != $f.head then
       # The head moved under the run. The record stays as it was, on the commit the run read.
       $rec | .head = $r.read_head | outcome("fail"; "head-moved"; $f; false)
