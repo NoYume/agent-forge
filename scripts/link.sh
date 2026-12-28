@@ -104,7 +104,8 @@ for group in 'home-guard.sb home-guard' git-guard.sh; do
     else behind+=" $name"; fi
   done
   [[ -n $behind ]] || continue
-  edited=$(cd "$FORGE/review" && git diff --name-only --relative HEAD -- $group 2>/dev/null) || edited=''
+  edited=$(cd "$FORGE/review" && git diff --name-only --relative HEAD -- $group 2>/dev/null) ||
+    { problem "not copied, because git can't tell whether it has uncommitted changes: $FORGE/review/${group// /, }. git -C $FORGE diff HEAD says why."; continue; }
   if [[ -n $edited ]]; then problem "not copied, because it has uncommitted changes: $FORGE/review/${edited//$'\n'/, }"; continue; fi
   mkdir -p "$CLAUDE/hooks"
   new=$(mktemp -d "$CLAUDE/hooks/.new.XXXXXX") why=''
