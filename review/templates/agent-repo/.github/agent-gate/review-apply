@@ -38,7 +38,8 @@
 # A check's text holds 65,535 bytes. A record over that is refused before anything is posted: the
 # verdict is red with the cause record-too-large and the check has no text.
 # Once the arguments are read, any error also completes the check as a failure under the title "The
-# review could not finish". Its text is the run's record with the cause "stopped". The record holds a mark for
+# review could not finish". Its text is the run's record with the cause "stopped", or with the run's own for a draft,
+# a fork and a moved head. The record holds a mark for
 # everything the PR still lacks (review.jq), and this script takes each mark off, or puts in a comment's id, as soon as
 # GitHub has the thing. So the next run posts only what is missing. The text is empty before anything
 # is decided, and for a head that two PRs share.
@@ -74,8 +75,9 @@ unanswered() {
 }
 
 # fail_closed: complete the check as a failure, with the record as far as it got. Its cause is "stopped", so the
-# gate doesn't take it for a verdict. It does nothing until the arguments are read (armed) and runs once. Its own
-# failure is only a line in the log: the run exits 2 either way.
+# gate doesn't take it for a verdict. A draft, a fork and a moved head keep their cause. The run judged no code there, and
+# the gate (asks in common.jq) and review-rerun go by these names. It does nothing until the arguments are read (armed) and
+# runs once. Its own failure is only a line in the log: the run exits 2 either way.
 armed=0 tmp='' repo='' head_sha='' check_id='' record_file=''
 fail_closed() {
   (( armed )) || return 0
@@ -85,8 +87,8 @@ fail_closed() {
   echo 'The review stopped before it could write its verdict. The log of the run says why. Rerun the review.' >"$tmp/fail-summary" || return 0
   : >"$tmp/fail-state" || return 0
   if [[ -n $record_file && -s $record_file ]]; then
-    jq -cj -L "$dir" 'include "common"; select(type == "object") | .verdict = "fail" | .cause = "stopped"
-        | stored' "$record_file" >"$tmp/fail-state" 2>/dev/null \
+    jq -cj -L "$dir" 'include "common"; select(type == "object") | .verdict = "fail"
+        | .cause |= (if IN("draft", "fork", "head-moved") then . else "stopped" end) | stored' "$record_file" >"$tmp/fail-state" 2>/dev/null \
       || { : >"$tmp/fail-state"; echo "review-apply: couldn't keep the review's record" >&2; }
     unanswered "$tmp/fail-state" "$tmp/fail-summary" || echo "review-apply: couldn't tell which answers the record goes without" >&2
   fi
