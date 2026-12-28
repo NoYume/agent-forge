@@ -78,7 +78,7 @@ List the PRs that were merged since the last round. Keep this list: the round re
 ```bash
 cd <round> &&
   since=$(git show origin/dev:evals/lint-loop/agent-forge.md | sed -n 's/^Read up to PR #[0-9]*, merged \([^.]*\)\..*/\1/p') && [ -n "$since" ] &&
-  prs=$(gh pr list --base dev --state merged --limit 100 --json number,title,mergedAt \
+  prs=$(gh pr list --base dev --state merged --limit 1000 --json number,title,mergedAt \
     --jq "map(select(.mergedAt > \"$since\")) | sort_by(.mergedAt)[] | \"#\(.number) \(.mergedAt) \(.title)\"") &&
   printf '%s\n' "${prs:-no PR merged since $since}"
 ```
@@ -110,7 +110,7 @@ Two more kinds of finding count:
 - **The rows marked `pre-existing`, `listed` or `listed, fixed` in the record.** They have no thread. A pre-existing one counts because the mistake had already been merged. A listed one came too late to block the PR. The row names the commit whose review has the text, and this prints every finding that the review of a commit has. Where the row shows a text, take the PR's last commit, which `gh pr view <n> -R NoYume/agent-forge --json headRefOid --jq .headRefOid` prints:
 
   ```bash
-  found=$(gh api "repos/NoYume/agent-forge/commits/<commit>/check-runs?check_name=review%20verdict&filter=all" --jq '.check_runs[]
+  found=$(gh api --paginate "repos/NoYume/agent-forge/commits/<commit>/check-runs?check_name=review%20verdict&filter=all&per_page=100" --jq '.check_runs[]
     | select(.app.slug == "code-review-penguin")
     | if (.output.text // "") == "" then "skipped a check run without text, \(.status)" else .output.text | fromjson
       | .findings[], .notes.pre_existing[]? | "\(.path):\(.line) \(.text)" end') &&

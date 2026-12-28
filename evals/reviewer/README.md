@@ -135,7 +135,7 @@ The PRs table:
 
 The totals line counts every outcome but `pre-existing`, the PRs by `most rounds`, the PRs held, the findings withdrawn on a reply or dismissed by the author and how many of each you marked `agree`, the PRs with no review, and the notes. All of these come from the tables' rows, so a PR whose record is gone still counts. Two totals come from elsewhere:
 
-- **Reverts** are counted from the titles of the merged PRs the run looked at (`--limit`, 100 by default).
+- **Reverts** are counted from the titles of the merged PRs the run looked at (`--limit`, 1000 by default).
 - **Later fixes** is the number of bug cases in the `--cases` file. It names no PR. Without `--cases` it reads `not counted`.
 
 A reviewer whose scores rise while reverts and later fixes rise is getting worse.
