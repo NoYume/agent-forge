@@ -94,6 +94,12 @@ def storable:
     | gsub("[\u0080-\u009f]"; "\uFFFD");
   if try (fromjson | true) catch false then safe else . end;
 
+# These work on the review's record. fits says whether it fits in a check's text, which holds 65,535 bytes.
+# paid is the record once its replies are posted and its threads reopened: without the marks for them
+# (review.jq). Such a mark can hold a text of 500 characters, so the record is measured without them.
+def fits: (tojson | storable | utf8bytelength) <= 65535;
+def paid: del(.findings[]? | ._reply, ._why, ._reopen);
+
 # These work on a PR comment. Only the comments the app wrote count, newest last. $slug is the app's
 # slug, and its login is "<slug>[bot]". The gate's comment starts with the line "<!-- agent-gate -->",
 # which holds no data: its state is in the app's verdict check. The digest's own comment starts with

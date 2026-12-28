@@ -36,12 +36,11 @@
 # A check's text holds 65,535 bytes. A record over that is refused before anything is posted: the
 # verdict is red with the cause record-too-large and the check has no text.
 # Once the arguments are read, any error also completes the check as a failure under the title "The
-# review could not finish". Its text is the record as far as it got, so a thread this run posted is
-# not posted again by the next. Until the label is on, the threads are reopened and the replies are posted,
-# that is the record before the run and what only this run found, with the cause "stopped". So the next run
-# does all three again, and no finding is lost. A reply can then come twice, and none is lost. A finding that
-# neither a thread nor the summary has shown is marked in the record (unshown in review.jq). The text is
-# empty before anything is decided, and when that record is over the limit even without its list of files.
+# review could not finish". Its text is the run's record with the cause "stopped". The record holds a mark for
+# everything the PR still lacks (review.jq), and this script takes each mark off, or puts in a comment's id, as soon as
+# GitHub has the thing. So the next run posts only what is missing. A record over the limit goes
+# without the files the review saw, and the next run then reviews all of the PR. The text is empty before anything
+# is decided, for a head that two PRs share, and when the record is too large even without the files.
 # Nothing this script prints holds a token.
 # Env: GH_TOKEN (the app's token); REVIEW_THREAD_TOKEN; GATE_APP_SLUG, the app's slug, which finds
 # the app's own summary comment; REVIEW_TOKEN_CHECK, the model token when the job has it.
@@ -61,10 +60,9 @@ scrub() {
   printf '%s' "$s"
 }
 
-# fail_closed: complete the check as a failure, with the record as far as it got. A record that says findings
-# are open gets the cause "stopped", so the gate doesn't take it for a verdict. It does nothing until
-# the arguments are read (armed) and runs once. Its own failure is only a line in the log: the run exits 2
-# either way.
+# fail_closed: complete the check as a failure, with the record as far as it got. Its cause is "stopped", so the
+# gate doesn't take it for a verdict. It does nothing until the arguments are read (armed) and runs once. Its own
+# failure is only a line in the log: the run exits 2 either way.
 armed=0 tmp='' repo='' head_sha='' check_id='' record_file=''
 fail_closed() {
   (( armed )) || return 0
@@ -74,7 +72,8 @@ fail_closed() {
   echo 'The review stopped before it could write its verdict. The log of the run says why. Rerun the review.' >"$tmp/fail-summary" || return 0
   : >"$tmp/fail-state" || return 0
   if [[ -n $record_file && -s $record_file ]]; then
-    jq -cj 'select(type == "object") | if .cause == "open-findings" then .cause = "stopped" else . end' "$record_file" >"$tmp/fail-state" 2>/dev/null \
+    jq -cj -L "$dir" 'include "common"; select(type == "object") | .verdict = "fail" | .cause = "stopped"
+        | if fits then . else .reviewed = null end | select(fits)' "$record_file" >"$tmp/fail-state" 2>/dev/null \
       || { : >"$tmp/fail-state"; echo "review-apply: couldn't keep the review's record" >&2; }
   fi
   if [[ -n $check_id ]]; then
@@ -196,7 +195,7 @@ title=$(jq -r '.title' "$tmp/outcome.json")
 # The record so far. A null record (a shared head with none) is an empty text.
 jq -cj '.record // empty' "$tmp/outcome.json" >"$tmp/record.json"
 n_threads=$(jq '.post.threads | length' "$tmp/outcome.json")
-bytes=$(jq -n -L "$dir" --rawfile s "$tmp/record.json" 'include "common"; $s | storable | utf8bytelength')
+bytes=$(jq -n -L "$dir" --slurpfile r "$tmp/record.json" 'include "common"; if $r == [] then 0 else $r[0] | paid | tojson | storable | utf8bytelength end')
 [[ $bytes =~ ^[0-9]+$ && $n_threads =~ ^[0-9]+$ ]] || die "can't measure the record"
 # Each new thread adds its comment id to the record twice, at most 20 digits each.
 if (( bytes + 40 * n_threads > limit )); then
@@ -207,29 +206,32 @@ if (( bytes + 40 * n_threads > limit )); then
   exit 1
 fi
 : >"$tmp/notes.txt"
-# What a run keeps that stops before the replies are done (stopped, in review.jq).
-jq -cj '.stopped // empty' "$tmp/outcome.json" >"$tmp/stopped.json"
-record_file=$tmp/stopped.json
+# The run's own record counts from here, with its marks. On a head that two PRs share it is the other PR's.
+[[ $cause == shared-head ]] || record_file=$tmp/record.json
+# record <jq arguments>: changes the record, once GitHub has something.
+record() { jq -cj "$@" "$tmp/record.json" >"$tmp/record2.json" && mv "$tmp/record2.json" "$tmp/record.json" || die "can't update the review's record"; }
 # Resolving and reopening, with the workflow's token. A refusal is named in the summary, and in the log for
 # a run that stops before the summary. It changes nothing else: the verdict reads the record, not the threads.
 # GitHub's answer names the type of a refusal. A fault of its own has another type or none. After such a one a reopening
-# ends the run, because only a rerun of a run that stopped here tries it again. A resolve is tried by every run until it works.
+# ends the run, and the next one tries it again. A resolve is tried by every run until it works.
 threads() { # threads <resolve|reopen> <mutation>
-  local verb=$1 mutation=$2 fid thread
+  local verb=$1 mutation=$2 fid thread refused
   jq -r --arg k "$verb" '.post[$k][] | [.id, .thread] | @tsv' "$tmp/outcome.json" >"$tmp/threads" || die "can't read the threads to $verb"
   while IFS=$'\t' read -r fid thread; do
     [[ $fid =~ ^f[0-9]+$ ]] || die "a finding has an odd id"
+    refused=1
     if [[ $thread =~ ^[A-Za-z0-9_=-]+$ ]]; then
       if GH_TOKEN=$REVIEW_THREAD_TOKEN gh api graphql \
            -f query="mutation(\$thread: ID!) { thread: $mutation(input: {threadId: \$thread}) { thread { isResolved } } }" \
            -f thread="$thread" >"$tmp/out" 2>"$tmp/err"; then
-        continue
-      fi
-      [[ $verb == resolve ]] ||
-        jq -e '.errors | length > 0 and all(.[]; .type == "FORBIDDEN" or .type == "NOT_FOUND")' "$tmp/out" >/dev/null 2>&1 ||
+        refused=0
+      elif [[ $verb == reopen ]] &&
+           ! jq -e '.errors | length > 0 and all(.[]; .type == "FORBIDDEN" or .type == "NOT_FOUND")' "$tmp/out" >/dev/null 2>&1; then
         die "can't reopen the thread of $fid. Reopen it by hand, then rerun the review. GitHub said: $(head -n 1 "$tmp/err")"
+      fi
     fi
-    printf 'The review could not %s the thread of %s. It stays as it is until someone with write access changes it.\n' "$verb" "$fid" | tee -a "$tmp/notes.txt" >&2
+    (( ! refused )) || printf 'The review could not %s the thread of %s. It stays as it is until someone with write access changes it.\n' "$verb" "$fid" | tee -a "$tmp/notes.txt" >&2
+    [[ $verb == resolve ]] || record --arg f "$fid" '(.findings[] | select(.id == $f)) |= del(._reopen)'
   done <"$tmp/threads"
 }
 
@@ -240,6 +242,7 @@ jq -e '.labels.add | length > 0' "$tmp/outcome.json" >/dev/null || rc=$?
 if (( rc == 0 )); then
   jq -c '{labels: .labels.add}' "$tmp/outcome.json" >"$tmp/add.json"
   api "$tmp/out" "add labels to PR #$pr" -X POST "repos/$repo/issues/$pr/labels" --input "$tmp/add.json"
+  record 'del(._held_now, .findings[]._held_now)'
 fi
 threads reopen unresolveReviewThread
 
@@ -255,12 +258,9 @@ while (( i < n )); do
     grep -q 'HTTP 404\|HTTP 422' "$tmp/err" || die "can't reply in a thread on PR #$pr: $(head -n 1 "$tmp/err")"
     printf 'The review could not reply in the thread of %s: GitHub no longer has that thread.\n' "$fid" >>"$tmp/notes.txt"
   fi
+  record --arg f "$fid" '(.findings[] | select(.id == $f)) |= del(._reply, ._why)'
   i=$((i + 1))
 done
-
-# The run's own record counts from here. It says that the PR has the label, that a reopened finding is open and that the
-# replies in a thread were read, so a rerun that reads it does none of the three again.
-record_file=$tmp/record.json
 
 # The new threads. Each one's comment id goes into the record as soon as GitHub gives it.
 post_comment() { # post_comment <body file>: 0 posted (the id is in $tmp/out), 1 refused with HTTP 422
@@ -285,8 +285,7 @@ while (( i < n_threads )); do
   if (( posted )); then
     cid=$(jq -r '.id // empty' "$tmp/out")
     [[ $cid =~ ^[0-9]+$ ]] || die "GitHub sent no id for the comment on $fid"
-    jq -cj --arg f "$fid" --argjson c "$cid" '.findings |= map(if .id == $f then .comment = $c | .seen = $c | del(.unshown) else . end)' "$tmp/record.json" >"$tmp/record2.json"
-    mv "$tmp/record2.json" "$tmp/record.json"
+    record --arg f "$fid" --argjson c "$cid" '.findings |= map(if .id == $f then .comment = $c | .seen = $c | del(.unshown) else . end)'
   fi
   i=$((i + 1))
 done
@@ -314,8 +313,7 @@ if (( rc == 0 )); then
   fi
   sed -n '3,$p' "$tmp/body.md" >"$tmp/summary.md"
   # The summary is out, so every finding counts as seen now.
-  jq -cj '.findings |= map(del(.unshown))' "$tmp/record.json" >"$tmp/record2.json"
-  mv "$tmp/record2.json" "$tmp/record.json"
+  record '.findings |= map(del(.unshown))'
 else
   case $cause in
     text-refused)
