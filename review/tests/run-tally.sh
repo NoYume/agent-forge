@@ -163,6 +163,19 @@ for p in tests/cases.tsv tests/run.sh tests/run-guard-check.sh tests/guard-fault
 done
 has "one that names the guard has no text" "$d/out" "| #108 | - | pre-existing | docs/x.md:2 | pre-existing | 0 | a finding on the guard, see the review of e108 |  |"
 has "one in the same file that does not keeps its text" "$d/out" "| #108 | - | pre-existing | docs/x.md:3 | pre-existing | 0 | A step is missing. |  |"
+# So does the text of one in the file with the deny rules and auto mode's rules, and of one that reads like a way past them.
+jq -c '.head = "e108" | .notes.pre_existing = ([
+    "The deny rule lets one form through.", "It is Denied only with one blank.", "Auto mode runs it.", "The permissions miss a form.",
+    "Bash(x *) does not match it.", "settings.json has no line for it.", "Another flag gets past it.", "This bypasses the rule."]
+  | to_entries | map({path: "docs/x.md", line: (.key + 1), text: .value}))
+  + [{path: "settings/claude.json", line: 1, text: "A line is too narrow."},
+     {path: "docs/x.md", line: 9, text: "The denominator is wrong in this setting."}]' "$cases/record-108.json" >"$d/earlier-108.json"
+run NoYume/x
+want_rc "pre-existing findings about the deny rules" 0
+for at in settings/claude.json:1 docs/x.md:{1,2,3,4,5,6,7,8}; do
+  has "the one at $at has no text" "$d/out" "| #108 | - | pre-existing | $at | pre-existing | 0 | a finding on the guard, see the review of e108 |  |"
+done
+has "one with like words keeps its text" "$d/out" "| #108 | - | pre-existing | docs/x.md:9 | pre-existing | 0 | The denominator is wrong in this setting. |  |"
 # Notes the tally can't read are an error, not a PR with no finding.
 jq -c '.notes.pre_existing = "not a list"' "$cases/record-108.json" >"$d/earlier-108.json"
 run NoYume/x
@@ -177,7 +190,10 @@ jq -c '.findings = ([
     {state: "dismissed", path: "review/tests/cases.tsv", text: "A line that gets past."},
     {state: "a new one", path: "review/git-guard.sh", text: "A state the tally does not know."},
     {state: "fixed", path: "review/git-guard.sh", text: "The guard let one through."},
-    {state: "listed", late: true, comment: null, path: "src/k.sh", text: "Listed and still listed."}]
+    {state: "listed", late: true, comment: null, path: "src/k.sh", text: "Listed and still listed."},
+    {state: "open", path: "settings/claude.json", text: "A line is too narrow."},
+    {state: "dismissed", path: "docs/x.md", text: "The deny rule lets one form through."},
+    {state: "fixed", path: "settings/claude.json", text: "The deny rule let one form through."}]
   | to_entries | map({id: "f\(.key + 1)", severity: "important", line: 7, rounds: 0, comment: 21} + .value))' "$cases/record-108.json" >"$d/record-108.json"
 run NoYume/x
 want_rc "findings on the guard" 0
@@ -189,6 +205,9 @@ has "a dismissed one has no text" "$o" "| #108 | f3 | important | review/tests/c
 has "one in a state the tally does not know has no text" "$o" "| #108 | f4 | important | review/git-guard.sh:7 | unknown state | 0 | $gone |  |"
 has "a fixed one keeps its text" "$o" "| #108 | f5 | important | review/git-guard.sh:7 | fixed | 0 | The guard let one through. |  |"
 has "a listed one elsewhere keeps its text" "$o" "| #108 | f6 | important | src/k.sh:7 | listed | 0 | Listed and still listed. |  |"
+has "an open one in the settings has no text" "$o" "| #108 | f7 | important | settings/claude.json:7 | didn't matter | 0 | $gone |  |"
+has "a dismissed one on a deny rule has no text" "$o" "| #108 | f8 | important | docs/x.md:7 | dismissed by the author | 0 | $gone |  |"
+has "a fixed one in the settings keeps its text" "$o" "| #108 | f9 | important | settings/claude.json:7 | fixed | 0 | The deny rule let one form through. |  |"
 
 # --- A saved table from before the column gets a ?, and keeps every word of the owner's.
 setup old 108
