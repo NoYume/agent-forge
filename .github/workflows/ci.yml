@@ -196,6 +196,9 @@ jobs:
       - name: Verifier container tests
         run: review/tests/run-verify-container.sh
 
+      - name: Guard comparison tests
+        run: review/tests/run-guard-check.sh
+
   # Lets the calls to jq, gh, curl, git and ruby fail, one at a time, in the scripts that the tests start. The label names the
   # system, because another bash or jq can give another result. Ruby comes with its image. run-review-flow:2/6 is the second
   # of six shares of that runner's calls.
@@ -293,16 +296,39 @@ jobs:
           persist-credentials: false
           fetch-depth: 2   # the base branch too, which has the old guard
 
-      - name: Guard comparison tests
-        run: review/tests/run-guard-check.sh
-
       - name: The old guard against the new
         run: review/checks/guard/check --since HEAD^1
 
+  # Puts the small faults of guard-faults.tsv into copies of the guard, each part its share, and wants the comparison to
+  # notice each. --changed ends with 3 when the PR changes nothing that the comparison looks at.
+  guard-faults:
+    name: guard-faults (${{ matrix.part }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: The comparison notices each fault
+        env:
+          SHARE: ${{ matrix.part }}/${{ strategy.job-total }}
+        run: |
+          status=0
+          review/checks/guard/check --changed --since HEAD^1 || status=$?
+          if (( status == 3 )); then exit 0; elif (( status )); then exit "$status"; fi
+          review/tests/run-guard-check.sh --faults "$SHARE"
+
   # Stands for the jobs whose names vary. agent-repo-setup requires each job with a fixed name by itself, and this one is how
-  # a part of tests or failing-calls blocks a PR. It runs after a failure too: GitHub lets a PR merge when a required job is skipped.
+  # a part of tests, failing-calls or guard-faults blocks a PR. It runs after a failure too: GitHub lets a PR merge when a
+  # required job is skipped.
   check:
-    needs: [tests, mac, containers, failing-calls, failing-calls-result, guard-comparison]
+    needs: [tests, mac, containers, failing-calls, failing-calls-result, guard-comparison, guard-faults]
     if: always()
     runs-on: ubuntu-slim
     timeout-minutes: 2
@@ -315,4 +341,5 @@ jobs:
           CALLS: ${{ needs.failing-calls.result }}
           CALLS_RESULT: ${{ needs.failing-calls-result.result }}
           GUARD: ${{ needs.guard-comparison.result }}
-        run: '[[ $TESTS == success && $MAC == success && $CONTAINERS == success && $CALLS == success && $CALLS_RESULT == success && $GUARD == success ]]'
+          FAULTS: ${{ needs.guard-faults.result }}
+        run: '[[ $TESTS == success && $MAC == success && $CONTAINERS == success && $CALLS == success && $CALLS_RESULT == success && $GUARD == success && $FAULTS == success ]]'
