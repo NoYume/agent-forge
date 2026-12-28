@@ -137,7 +137,7 @@ notes=$(mktemp) && (
 
 Two more kinds of finding count:
 
-- **Every row of the record that names a commit.** The finding got no thread. A pre-existing one counts because the mistake had already been merged. One marked `listed` came too late to block the PR, and one with an empty outcome can come from a review that ended after the sign-off. The commit's review has the text, and this prints every finding that the review of a commit has:
+- **Every row of the record that names a commit, for the PRs on your list.** The finding got no thread. A pre-existing one counts because the mistake had already been merged. One marked `listed` came too late to block the PR, and one with an empty outcome can come from a review that ended after the sign-off. The commit's review has the text, and this prints every finding that the review of a commit has:
 
   ```bash
   found=$(gh api --paginate "repos/NoYume/agent-forge/commits/<commit>/check-runs?check_name=review%20verdict&filter=all&per_page=100" --jq '.check_runs[]
@@ -153,7 +153,7 @@ Done when you have read every finding of every PR on the list in full.
 
 ### 2. Sort them by cause
 
-Put each finding under a cause. Two findings have the same cause when one change to the way the code is written would have prevented both. The same file or the same symptom isn't enough.
+Put each finding under a cause. Two findings have the same cause when one change to the way the code is written would have prevented both. The same file or the same symptom isn't enough. When reviews of a PR name one problem in different words, it counts once, although the record has a row for each wording.
 
 Add the finding to the cause's row, or add a row when no cause fits. [The table](#the-table) says what goes into each cell. Note for each thread whether its cause had a row before this round, because step 7 counts that.
 
