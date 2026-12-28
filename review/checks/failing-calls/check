@@ -13,6 +13,7 @@ prints the places where the script went on. Without an option it's --since origi
 --script   checks only this script, given by its name without the folder
 --tree     checks another checkout. The list of scripts and the exceptions are still those beside this file
 --update   writes the number of calls into scripts.tsv and the listed places into listed.tsv. It refuses while a run hangs
+           or something is red
 --runners  starts only these runners and saves what they found in --out, a file for each. run-x:2/4 lets only the second
            quarter of that runner's calls fail. It judges nothing
 --join     starts nothing and judges what --runners saved. It refuses a file that isn't whole or from other files
@@ -511,8 +512,6 @@ def judge_rows(rows, tree, scripts, checked, lines, everything, updating):
     if new:
         notes.append("read each new place, say in the PR's Verification why its result is safe, and then run: "
                      f'review/checks/failing-calls/check {named(new)} --update')
-    if updating:
-        update(checked, calls, places)
 
     hits = collections.defaultdict(list)
     for row in rows:
@@ -534,8 +533,13 @@ def judge_rows(rows, tree, scripts, checked, lines, everything, updating):
         for line in dead:
             red.append(f'{EXCEPTIONS.name}, line {line.number} fits nothing that is red: {line.script}, "{line.text}". Take it out.')
 
+    refused = []
+    if updating and red:   # a red place can be listed too, and its line would hide a later fault with the same text
+        refused = ['--update wrote nothing, because something is red. Repair that first.']
+    elif updating:
+        update(checked, calls, places)
     listed = [listed_line(x) for x in groups(listed)]
-    for line in hangs + notes + listed + red:
+    for line in red + hangs + notes + listed + refused:
         print(f'failing-calls: {line}')
     print(f'failing-calls: {len(checked)} scripts, {sum(len(calls[x.name]) for x in checked)} different calls, {len(red)} red, '
           f'{len(hangs + listed)} listed, {len(lines) - len(bare) - len(dead) - len(wide)} exceptions')

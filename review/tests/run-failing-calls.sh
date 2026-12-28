@@ -962,7 +962,6 @@ is "the sign-off script never ran" "" "$(ls "$SIGNED" 2>/dev/null)"
 
 # --- What is red. A jq that fails counts as a no, first in the template's folder and then in the copy.
 cat >"$tmp/red.txt" <<'IN'
-failing-calls: listed: ready, line 6, went on after "ready: can't read the title": jq -r .title …/pr.json
 failing-calls: ask.sh, line 5 (called from ready:7): a jq call failed, and the script ended with status 0, which is an answer, and not with 3.
   Call:              jq -e .draft …/pr.json at ask.sh:5 (called from ready:7)
   Normal run:        One is a draft
@@ -983,6 +982,7 @@ Make the script stop when this call fails. For a yes/no question to jq:
 Then run: review/checks/failing-calls/check --script ready
 Keep the call and what depends on it. A message followed by the wrong answer is still the fault, and a rerun changes nothing.
 A result that is right although the call failed is for the owner to accept: show in the PR why it's right, add the line to review/checks/exceptions.tsv and carry on.
+failing-calls: listed: ready, line 6, went on after "ready: can't read the title": jq -r .title …/pr.json
 failing-calls: 1 scripts, 5 different calls, 2 red, 1 listed, 0 exceptions
 IN
 for folder in "$template/" ''; do
@@ -1044,7 +1044,13 @@ except ask.sh .draft ''; join rows --all; says "an exception with no reason" 2 "
 stale() { edit "$list" '$4 ~ /[0-9]/ { $4 = 9 } 1'; edit "$listed" '/^#/'; printf 'labels\tjq gone\t1\n' >>"$t/$listed"; }
 tree; stale; join rows --all --update; is "the new numbers aren't red" "0 0 red" "$rc $(grep -o '[0-9]* red' "$tmp/said")"
 is "both files have them" "" "$(diff "$made/$list" "$t/$list"; diff "$made/$listed" "$t/$listed")"
-stale; join rows --script labels --update
+tree; stale; cp "$t/$list" "$tmp/list"; cp "$t/$listed" "$tmp/listed"; join red --all --update
+is "while something is red, both files stay as they are" "1 " "$rc $(diff "$tmp/list" "$t/$list"; diff "$tmp/listed" "$t/$listed")"
+says "and it says so" 1 "--update wrote nothing, because something is red. Repair that first."
+is "what is red comes before a new listed place" "ask.sh, line 5" "$(head -n 1 "$tmp/said" | grep -o 'ask.sh, line 5')"
+except ask.sh .draft why ask.sh 'jq -e .label' why; stale; join red --all --update
+is "an exception lets it write" "0 " "$rc $(diff "$made/$listed" "$t/$listed")"
+tree; stale; join rows --script labels --update
 is "only the named script gets new ones" "9 2 1" "$(awk -F '\t' '$4 ~ /[0-9]/ { print $4 }' "$t/$list" "$t/$listed" | paste -s -d ' ' -) $(wc -l <"$t/$listed" | tr -d ' ')"
 
 # --- A script that reads stdin. Without the mark only the normal run gets the text, so the others differ.
