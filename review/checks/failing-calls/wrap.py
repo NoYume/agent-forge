@@ -75,8 +75,9 @@ STAND_IN = r'''#!/bin/bash -p
 box=@BOX@
 id=${FC_AT//[$'\t\n']/ }$'\t'@TOOL@
 for a in "$@"; do [[ $a != -* || $a == *[[:space:]]* ]] || id+=,${a%%=*}; done
-printf -v words ' %s' "$@"; words=${words//[$'\t\n']/ }
-printf '%s\t%s\t%s\n' "$$" "$id" "${words:1:1000}" >>"$box/log"
+# Cut first, because bash 3.2 takes over 40 seconds to replace the newlines in a text of 10,000 characters.
+printf -v words ' %s' "$@"; words=${words:1:1000}; words=${words//[$'\t\n']/ }
+printf '%s\t%s\t%s\n' "$$" "$id" "$words" >>"$box/log"
 if [[ $id == "$FC_FAIL" ]]; then
   # Which one of these calls is it? Its own line in the log says so, also when two run at once.
   n=0

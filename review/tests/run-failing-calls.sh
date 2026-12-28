@@ -107,6 +107,14 @@ IN
 args=()
 is "a row shows neither /tmp nor the runner's own checkout" '["--arg a review/tests/f --arg b …/f --arg c …/f --arg d . .a …/f"]' \
   "$(field 'map(.call)')"
+# The log keeps 1,000 characters of a call. To replace the newlines in all of this argument takes bash 3.2 over 40 seconds of
+# processor time, and the script allows 5. Time in which the machine does something else doesn't count.
+try long true 'long:5 jq=wrong' <<'IN'
+ulimit -t 5
+line=$(printf '%039d' 0)$'\n' text=
+for i in {1..250}; do text+=$line; done
+x=$(jq --arg t "$text" .a "$STUB_DIR/f" 2>/dev/null); echo "$x"
+IN
 try no false 'no:2 jq=same' <<'IN'
 if jq -e .a "$STUB_DIR/f" >/dev/null; then echo yes; else echo no; fi
 IN
