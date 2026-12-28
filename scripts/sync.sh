@@ -71,8 +71,9 @@ update() {
       echo "agent-forge: ${n:+$n new commit(s) came in on dev, but }not everything in the checkout is live: $why"
       return 1
     fi
-    why=''
   fi
+  # All is in place, so of link.sh's words only the one on a changed copy counts, and no warning of a tool that it uses.
+  why=$(grep 'had been changed there' <<<"$why")
   if [[ -n $n ]]; then echo "agent-forge updated: $n new commit(s) on dev are live from this session.${why:+ $why}"
   else echo "agent-forge: ${why:-~/.claude was behind the checkout. It is up to date from this session.}"
   fi
@@ -81,7 +82,7 @@ update() {
 
 # work: does all of it and prints what there is to say. Status 2 when something needs the owner.
 work() {
-  local rc=0
+  local out rc=0
   # In a session that a command of another session started, home-guard still holds, and none of this could be written.
   if [[ -w $CLAUDE/settings.json ]]; then
     update || rc=2
@@ -93,7 +94,7 @@ work() {
     echo "agent-forge: nothing was updated for a day or longer. A command of another session started this one, perhaps through tmux, so it can't write $CLAUDE/settings.json and hooks/. Start a session in a terminal of your own."
     rc=2
   fi
-  "$FORGE/scripts/doctor.sh" 2>&1 || rc=2
+  out=$("$FORGE/scripts/doctor.sh" 2>&1) || { echo "$out"; rc=2; }
   return "$rc"
 }
 
