@@ -1761,6 +1761,25 @@ for stop in label reopen reply comment resolve summary check; do
   aok "the rerun resolves the closed thread ($stop)" test "$(posts "$c" 'GRAPHQL resolveReviewThread T1')" = 1
   [[ $stop != reopen ]] || aok "and reopens the other" test "$reopened$(posts "$c" 'GRAPHQL unresolveReviewThread T2')" = 01
 done
+# unshown <case>: the texts of the findings in the check's record that no run has shown
+unshown() { jq -c '.output.text | fromjson | [.findings[] | select(.unshown == true) | .text]' <(check_of "$1"); }
+for stop in label comment resolve summary check; do
+  stopped_at "$stop"
+  want='["Another bug."]'; [[ $stop != resolve && $stop != summary && $stop != check ]] || want='[]'
+  aok "a stopped run's record says whether the finding was shown ($stop)" test "$(unshown "$c")" = "$want"
+  again "$c"
+  aok "and the record of the rerun says that it was ($stop)" test "$(unshown "$c")" = '[]'
+done
+# A finding that GitHub takes nowhere is shown by the summary alone.
+c=$(acase "$one_finding"); arun "$c" STUB_422=all
+aok "a finding in the summary counts as shown" test "$(unshown "$c")" = '[]'
+c=$(acase "$one_finding"); fails_once "$c" 'POST repos/o/r/issues/7/comments'; arun "$c" STUB_422=all PATH="$c/bin:$here/review-cases/bin:$PATH"
+aok "but not before the summary is out" test "$(unshown "$c")" = '["A bug."]'
+# A run that calls no model posts the finding of a stopped run. When it stops too, the finding still counts as not shown.
+stopped_at reply; jq '.status = "failed" | .list = null' "$c/result.json" > "$c/r2.json" && mv "$c/r2.json" "$c/result.json"
+rmdir "$c/failed"; fails_once "$c" 'pulls/7/comments --input'; again "$c" PATH="$c/bin:$here/review-cases/bin:$PATH"
+aok "a second stop, under another cause, keeps the mark" test "$rc$(unshown "$c")" = '2["Another bug."]'
+
 # The owner signs while the review reads, the review finds a new bug, and then the reply about an older finding fails.
 signed_stop() {
   c=$(acase '{"name": "x", "kind": "outcome", "record": true, "facts": {"signoff": true, "signed_here": true}, "list": [{"text": "Another bug.", "category": "security", "line": 9}]}')
@@ -1927,9 +1946,16 @@ c=$(acase "$one"); pad "$c" "$k"; arun "$c"
 arc "a record that is too large only as stored is refused" "$c" 1
 aok "a record that is too large only as stored posts nothing" nothing_posted "$c"
 aok "and is said to be too large" jq -e '.output.title == "The review'"'"'s record is too large to store"' <(check_of "$c")
-# The same for a sign-off during the review: 5 bytes under the limit as it is, over it as stored.
+# The mark of a finding that nobody has seen counts too: 12 bytes more than the stored record here. The largest record
+# that is posted also fits in the check of a run that stops with the mark still in it, and one byte more is refused.
+c=$(acase "$one_finding"); pad "$c" 1000; arun "$c"; k=$((1000 + 65535 - 40 - 12 - $(unescaped "$c")))
+c=$(acase "$one_finding"); pad "$c" "$k"; fails_once "$c" 'pulls/7/comments --input'; arun "$c" PATH="$c/bin:$here/review-cases/bin:$PATH"
+aok "the largest record is kept when the run stops, with its mark" test "$(unshown "$c")" = '["A bug."]'
+c=$(acase "$one_finding"); pad "$c" $((k + 1)); arun "$c"
+aok "and one byte more is too large" jq -e '.output.title == "The review'"'"'s record is too large to store"' <(check_of "$c")
+# The same for a sign-off during the review: 5 bytes under the limit as it is with the finding's mark, over it as stored.
 during=$(jq -cn --arg t "The guard is gone. $ten" --argjson s "$signed_during" '$s | .list = [{text: $t}]')
-c=$(acase "$during"); pad "$c" 1000; arun "$c"; k=$((1000 + 65530 - $(unescaped "$c")))
+c=$(acase "$during"); pad "$c" 1000; arun "$c"; k=$((1000 + 65530 - 15 - $(unescaped "$c")))
 c=$(acase "$during"); pad "$c" "$k"; arun "$c"
 arc "a sign-off during a review whose record is too large only as stored passes" "$c" 0
 aok "and it says there was no review" jq -e '.conclusion == "success" and .output.title == "Signed off by the owner with no review"' <(check_of "$c")

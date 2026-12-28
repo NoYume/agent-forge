@@ -39,7 +39,8 @@
 # review could not finish". Its text is the record as far as it got, so a thread this run posted is
 # not posted again by the next. Until the label is on, the threads are reopened and the replies are posted,
 # that is the record before the run and what only this run found, with the cause "stopped". So the next run
-# does all three again, and no finding is lost. A reply can then come twice, and none is lost. The text is
+# does all three again, and no finding is lost. A reply can then come twice, and none is lost. A finding that
+# neither a thread nor the summary has shown is marked in the record (unshown in review.jq). The text is
 # empty before anything is decided, and when that record is over the limit even without its list of files.
 # Nothing this script prints holds a token.
 # Env: GH_TOKEN (the app's token); REVIEW_THREAD_TOKEN; GATE_APP_SLUG, the app's slug, which finds
@@ -284,7 +285,7 @@ while (( i < n_threads )); do
   if (( posted )); then
     cid=$(jq -r '.id // empty' "$tmp/out")
     [[ $cid =~ ^[0-9]+$ ]] || die "GitHub sent no id for the comment on $fid"
-    jq -cj --arg f "$fid" --argjson c "$cid" '.findings |= map(if .id == $f then .comment = $c | .seen = $c else . end)' "$tmp/record.json" >"$tmp/record2.json"
+    jq -cj --arg f "$fid" --argjson c "$cid" '.findings |= map(if .id == $f then .comment = $c | .seen = $c | del(.unshown) else . end)' "$tmp/record.json" >"$tmp/record2.json"
     mv "$tmp/record2.json" "$tmp/record.json"
   fi
   i=$((i + 1))
@@ -312,6 +313,9 @@ if (( rc == 0 )); then
     api "$tmp/out" "update the review's summary on PR #$pr" -X PATCH "repos/$repo/issues/comments/$id" --input "$tmp/comment.json"
   fi
   sed -n '3,$p' "$tmp/body.md" >"$tmp/summary.md"
+  # The summary is out, so every finding counts as seen now.
+  jq -cj '.findings |= map(del(.unshown))' "$tmp/record.json" >"$tmp/record2.json"
+  mv "$tmp/record2.json" "$tmp/record.json"
 else
   case $cause in
     text-refused)
