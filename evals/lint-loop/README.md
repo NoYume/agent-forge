@@ -31,20 +31,26 @@ git -C ~/agent-forge fetch -q origin &&
 
 With fewer than ten PRs and a last round at most 50 days ago, the note came from an old copy. Say so and stop.
 
-Then look for a round that another session has started:
+Then list the open rounds, the lowest number first, to see whether another session has started one:
 
 ```bash
-rounds=$(gh pr list -R NoYume/agent-forge --author NoYume --base dev --state open --json url,headRefName,headRefOid,commits --jq '.[]
-  | select(.headRefName | startswith("agent/docs/lint-loop-round-"))
-  | "\(.url) \(.headRefName), last commit \(.headRefOid) of \(.commits[-1].committedDate)"') &&
+heads=$(gh pr list -R NoYume/agent-forge --base dev --state open --limit 1000 --json number,author,headRefName,headRefOid,isDraft --jq 'sort_by(.number)[]
+  | select(.author.login == "NoYume" and (.headRefName | startswith("agent/docs/lint-loop-round-")))
+  | "\(.headRefOid) #\(.number) \(if .isDraft then "draft" else "ready" end) \(.headRefName)"') &&
+  rounds=$(while read -r commit round; do
+    [ -z "$commit" ] && continue
+    day=$(gh api "repos/NoYume/agent-forge/commits/$commit" --jq .commit.committer.date </dev/null) || exit 1
+    echo "$round, last commit $commit of $day"
+  done <<<"$heads") &&
   printf '%s\n' "${rounds:-no open round}"
 ```
 
 | It shows | What you do |
 | --- | --- |
 | `no open round` | Open the round's PR, as below |
-| a round with a push in the last two days | Another session is doing it. Say so and stop |
-| a round without a push for two days | It counts as given up. Take it over, as the last part of this section says |
+| a `ready` round | It is finished and waits for its review or the owner. Name it, leave it alone and stop |
+| a `draft` with a push in the last two days | Another session is doing it. Say so and stop |
+| a `draft` without a push for two days | It counts as given up. Take it over, as the last part of this section says |
 
 Open your own as a draft before you read any finding, so two sessions don't do the same round. This makes its folder and prints it:
 
@@ -65,6 +71,15 @@ cd <round> && day=$(date +%F) &&
   git commit --allow-empty -m "doc(lint): start the round of $day" evals/lint-loop/agent-forge.md &&
   git push -u origin HEAD &&
   gh pr create --draft --base dev --title "doc(lint): add the round of $day" --body "This round is under way. The steps are in evals/lint-loop/README.md."
+```
+
+The note goes to every session, so another one can have opened a round at the same moment. Wait a minute, then list the open rounds again with the block above. GitHub's list can be behind, so as long as your own PR isn't in it, it says nothing: wait another minute and list again. Once your PR is in it, the round with the lowest number goes on. If that one isn't yours, take yours back, say so and stop:
+
+```bash
+gh pr close <your number> -R NoYume/agent-forge &&
+  git -C ~/agent-forge push origin --delete <your branch> &&
+  git -C ~/agent-forge worktree remove <round> &&
+  git -C ~/agent-forge branch -D <your branch>
 ```
 
 Commit and push after each step that changes a file. The two days count from your last push, and whoever takes over sees how far you got.
