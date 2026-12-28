@@ -19,7 +19,8 @@
 # and seen the highest comment id in its thread that a run has read. held says the PR got needs-review
 # for this finding, so the label is added once. cleared says the owner signed off after a closed
 # finding was held for him, so it no longer waits. unshown is true while neither a thread nor the summary has
-# shown the finding. The rules set it, and review-apply takes it off once GitHub has the thread or the summary.
+# shown the finding, or that it blocks now. The rules set it, and review-apply takes it off once GitHub has the
+# thread or the summary.
 # The record's own rounds counts the runs that ended red after a push or with a reply to read, and its
 # held says the PR got needs-review for three of them. A record from before the count has neither.
 # reviews counts the reviews of the PR that finished, and nothing sets it back. A record reviewed
@@ -217,7 +218,8 @@ def unseen($covers): .state == "overridden" and ($covers | type) == "array" and 
 # changed its file. Every review checks that against the one before, and so does a finding that blocks again.
 def fresh_line($f):
   if .comment == null and (.path as $p | ($f.record.reviewed.files // {})[$p] != $f.files[$p]) then .line = null else . end;
-def reopened($f): .state = "open" | ._reopen = true | fresh_line($f);
+# One with no thread was only in the summary, as signed off. That it blocks again is something nobody has seen yet.
+def reopened($f): .state = "open" | ._reopen = true | (if .comment == null then .unshown = true else . end) | fresh_line($f);
 
 # A sign-off the gate no longer shows: what it covered blocks again. One the gate still shows stays:
 # what the owner signed stays covered while the run judges what came after it. What he had not seen

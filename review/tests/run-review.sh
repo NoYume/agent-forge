@@ -1791,11 +1791,11 @@ again "$c"
 arc "the rerun on the signed commit passes" "$c" 0
 aok "and the sign-off doesn't cover the new bug, which the summary shows" jq -e '(.output.summary | contains("Another bug.")) and (.output.text | fromjson
   | .cause == "signed-off" and (.findings | map(.state)) == ["overridden", "overridden"] and .signoff.covers == ["f1"])' <(check_of "$c")
-# next_push <case> <jq on the facts>: the run after a push that no list names anything in, from the record in the last check
+# next_push <case> <jq on the facts> [VAR=value ...]: the run after a push that no list names anything in, from the record in the last check
 next_push() {
   jq '.files["src/a.ts"] = "a2 modified -" | .signed_here = false | '"$2" "$1/facts.json" > "$1/f2.json" && mv "$1/f2.json" "$1/facts.json"
   jq '.status = "ok" | .list = {findings: [], not_checked: ""}' "$1/result.json" > "$1/r2.json" && mv "$1/r2.json" "$1/result.json"
-  again "$1"
+  again "$1" "${@:3}"
 }
 for run in stopped rerun; do for gate in kept dropped; do
   signed_stop; [[ $run == stopped ]] || again "$c"
@@ -1803,6 +1803,18 @@ for run in stopped rerun; do for gate in kept dropped; do
   arc "the bug blocks after a push ($run, sign-off $gate)" "$c" 1
   aok "and gets its thread ($run, sign-off $gate)" test "$(cat "$c"/review-post.*.json | jq -r .body)" = 'Another bug.'
 done; done
+# The summary has shown the bug. The run that makes it block again stops at its thread, and another push comes before the
+# rerun. The author can answer only from then on, so no round counts, although the list names the bug.
+for gate in kept dropped; do
+  signed_stop; again "$c"; rmdir "$c/failed"; fails_once "$c" 'pulls/7/comments --input'
+  next_push "$c" ".signoff = $([[ $gate == kept ]] && echo true || echo false)" PATH="$c/bin:$here/review-cases/bin:$PATH"
+  arc "a stop at the thread of a finding that blocks again is an error (sign-off $gate)" "$c" 2
+  jq '.files["src/a.ts"] = "a3 modified -"' "$c/facts.json" > "$c/f2.json" && mv "$c/f2.json" "$c/facts.json"
+  jq '.list.findings = [{ref: "f2", severity: "important", category: "security", path: "src/a.ts", line: 9, text: "Another bug.", state: "open", reply: ""}]' \
+    "$c/result.json" > "$c/r2.json" && mv "$c/r2.json" "$c/result.json"
+  again "$c"
+  aok "the finding gets its first thread with no round (sign-off $gate)" jq -e '.output.text | fromjson | .findings[1] | [.state, .rounds, .comment != null] == ["open", 0, true]' <(check_of "$c")
+done
 
 c=$(acase '{"name": "x", "kind": "outcome", "record": true, "same_files": true, "f1": {"state": "overridden"}, "facts": {"threads": {"4711": {"resolved": true}}}}'); arun "$c"
 aok "a dropped sign-off reopens the thread with the workflow's token" grep -qx "GRAPHQL unresolveReviewThread T1 $(sum_of "$thread_token")" "$c/tokens"
