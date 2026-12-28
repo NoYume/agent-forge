@@ -39,7 +39,7 @@ day=$(date +%F) && round=~/agent-forge/.claude/worktrees/lint-loop-round-$day &&
   echo "$round"
 ```
 
-Your shell may be back in its start folder at each call, and that can be another session's worktree. So each block below that needs the repo starts with `cd`. `<round>` is the folder of the round, and `<check>` the one you make in step 5.
+Your shell may be back in its start folder at each call, and that can be another session's worktree. So each block below that needs the repo starts with `cd` or names the folder with `git -C`. `<round>` is the folder of the round, and `<check>` the one you make in step 5.
 
 In the line above the table, set `Last round:` to today and leave the rest of the line. Then:
 
@@ -60,7 +60,7 @@ List the PRs that were merged since the last round. Keep this list: the round re
 
 ```bash
 cd <round> &&
-  since=$(git show origin/dev:evals/lint-loop/agent-forge.md | sed -n 's/^Read up to PR #[0-9]*, merged \([^.]*\)\..*/\1/p') &&
+  since=$(git show origin/dev:evals/lint-loop/agent-forge.md | sed -n 's/^Read up to PR #[0-9]*, merged \([^.]*\)\..*/\1/p') && [ -n "$since" ] &&
   gh pr list --base dev --state merged --limit 100 --json number,title,mergedAt \
     --jq "map(select(.mergedAt > \"$since\")) | sort_by(.mergedAt)[] | \"#\(.number) \(.mergedAt) \(.title)\""
 ```
@@ -139,13 +139,13 @@ Done when the row names the remedy, as the proposal beside `open` or as the note
 
 ### 5. Build and prove it
 
-Build it in a worktree of its own, `<check>` from here on:
+Everything that the round proposes goes into one PR, so build all of it in one worktree, `<check>` from here on:
 
 ```bash
 git -C ~/agent-forge worktree add --no-track -b agent/feature/<name> ~/agent-forge/.claude/worktrees/<name> origin/dev
 ```
 
-[A check](#building-and-proving-a-check) and [a line for `REVIEW.md`](#trying-a-line-for-reviewmd) each have a proof below, and step 7 has the one for a removal. A remedy that fails it isn't one that works, so go back to step 4 and take the next.
+[A check](#building-and-proving-a-check) and [a line for `REVIEW.md`](#trying-a-line-for-reviewmd) each have a proof below, and step 7 has the one for a removal. A remedy that fails it isn't one that works, so take it out again, go back to step 4 and take the next.
 
 Done when every point of the proof holds.
 
@@ -164,16 +164,17 @@ Fill in for each check what it caught, its exceptions and what the reviews still
 | Cell | Where it comes from |
 | --- | --- |
 | `caught in CI` | Add how often the check was red for a real mistake in the failed runs since the last round, listed below. `gh run view <id> -R NoYume/agent-forge --log-failed` shows what was red. Count a mistake once, however many runs were red for it |
-| `exceptions` | The number of lines for this check in `review/checks/exceptions.tsv`. For a linter, its `ignore` entries in `.github/` and its `disable` comments. `-` for a test |
+| `exceptions` | The number of lines for this check in `review/checks/exceptions.tsv`. For a linter, the `ignore` entries for this rule in `.github/` and its `disable` comments. `-` for a test |
 | `reported since` | Step 2: the PRs in which a review still found the mistake, and in which form |
 
-CI also runs on PRs from forks, whose code writes its own log. This lists only the runs on branches of this repo:
+CI also runs on PRs from forks, whose code writes its own log. This lists only the runs on branches of this repo. It starts with the day of the last round and stops before the day of this one, so no run counts in two rounds:
 
 ```bash
-cd <round> &&
-  day=$(git show origin/dev:evals/lint-loop/agent-forge.md | sed -n 's/^Read up to PR #.* Last round: \([0-9-]*\)\.$/\1/p') &&
-  gh api --paginate "repos/NoYume/agent-forge/actions/workflows/ci.yml/runs?status=failure&created=%3E%3D$day&per_page=100" \
-    --jq '.workflow_runs[] | select(.head_repository.full_name == "NoYume/agent-forge") | .id' |
+cd <round> && last='s/^Read up to PR #.* Last round: \([0-9-]*\)\.$/\1/p' &&
+  from=$(git show origin/dev:evals/lint-loop/agent-forge.md | sed -n "$last") && [ -n "$from" ] &&
+  to=$(sed -n "$last" evals/lint-loop/agent-forge.md) && [ -n "$to" ] &&
+  gh api --paginate "repos/NoYume/agent-forge/actions/workflows/ci.yml/runs?status=failure&created=%3E%3D$from&per_page=100" \
+    --jq ".workflow_runs[] | select(.head_repository.full_name == \"NoYume/agent-forge\" and .created_at < \"$to\") | .id" |
   while read -r id; do
     gh run view "$id" --json headBranch,jobs --jq "\"$id \(.headBranch): \([.jobs[] | select(.conclusion == \"failure\") | .name] | join(\", \"))\"" </dev/null
   done
@@ -198,7 +199,7 @@ Then judge each check:
 - When a review still finds a mistake that has a check, the next step for that cause is to widen the check.
 - Propose removing a check when what it looks at is gone or the mistake can't be written any more. More exceptions than catches is a sign to look closer, and no reason by itself: take the check away, give a fresh agent the old task three times and see whether the mistake comes back. A check that is never red isn't a reason either, because agents run it before they push and those catches don't show.
 
-If this round has no PR from step 6 yet, go back to step 5 with the widening or the removal. Otherwise note it beside the decision, where step 3 of the next round finds it.
+If this round has no PR from step 6 yet, go back to step 5 with the widening or the removal. Otherwise note it beside the decision, where step 3 of the next round finds it. Leave out what a note says was turned down, unless something new speaks for it.
 
 Done when each check has its three cells, the round has its line, and every widening or removal has a PR or a note.
 
@@ -206,7 +207,7 @@ Done when each check has its three cells, the round has its line, and every wide
 
 Put the new table, the line above it and the reviewer's record into the round's draft PR and mark it ready. Do this also when the round added nothing.
 
-The line above the table names the last PR of your list from step 1 with the time it was merged, and today. With an empty list only the day changes. `scripts/lint-loop-due.sh` reads the line, so keep its form to the character:
+The line above the table names the last PR of your list from step 1 with the time it was merged. With an empty list the PR stays. The day is the one you set at the start, also when the round took longer, because step 7 counts up to it. `scripts/lint-loop-due.sh` reads the line, so keep its form to the character:
 
 ```
 Read up to PR #108, merged 2026-12-27T12:53:42Z. Last round: 2026-12-27.
@@ -222,7 +223,7 @@ Then take the PR through its review. End with a message to the session that star
 
 ## Building and proving a check
 
-A new rule (remedies 3 and 5) gets a folder in `review/checks/` with one command, `check`, that CI and an agent run the same way. It ends with 0 when nothing is red, 1 when something is and 2 when the check itself failed. It gets a step in `ci.yml`, and its tests a runner in `review/tests/` that `AGENTS.md` lists. A red result says what went wrong, then one thing to do with the code for it, then the command that checks it again. The way out comes last and asks for proof: a line with its reason in `review/checks/exceptions.tsv`.
+A new rule (remedies 3 and 5) gets a folder in `review/checks/` with one command, `check`, that CI and an agent run the same way. It ends with 0 when nothing is red, 1 when something is and 2 when the check itself failed. It gets a step in `ci.yml`, and its tests a runner in `review/tests/` that `AGENTS.md` lists. A red result says what went wrong, then one thing to do with the code for it, then the command that checks it again. The way out comes last and asks for proof: a line with its reason in `review/checks/exceptions.tsv`. That file refuses a check it doesn't know, so add the new name to `CHECK_NAMES` in `review/checks/exceptions.py`.
 
 The proof:
 
@@ -248,7 +249,7 @@ git -C ~/agent-forge fetch -q origin "<linked commit>" &&
   git -C ~/agent-forge worktree add --detach ~/agent-forge/.claude/worktrees/old-1 "<commit with the mistake>"
 ```
 
-Remove the folder with `git worktree remove` when you're done. The two checks take old code like this:
+`git -C ~/agent-forge worktree remove ~/agent-forge/.claude/worktrees/old-1` removes the folder when you're done. The two checks take old code like this:
 
 ```bash
 cd <check> && review/checks/failing-calls/check --tree ~/agent-forge/.claude/worktrees/old-1 --script <name of the script>
@@ -262,7 +263,7 @@ cd <check> && review/checks/guard/check --old <guard before> --new <guard after>
 
 A written rule can also make a review worse, so the line is tried. Review the code of both old mistakes and one PR without a known bug, each three times with the line and three times without. That is 18 reviews, and it shows a large effect only.
 
-The reviewer's eval does this with a small set of its own. It reads the `REVIEW.md` of the folder it runs in, while `/code-review` alone reads the one on GitHub's default branch. Claude Code has to trust that folder, which it does below `~/agent-forge`. The reviews work on a copy of the repo with tools that only read, and the empty `GH_CONFIG_DIR` leaves `gh` without a login, so nothing is posted.
+The reviewer's eval does this with a small set of its own. It reads the `REVIEW.md` of the folder it runs in, while `/code-review` alone reads the one on GitHub's default branch. Claude Code has to trust that folder, which it does for a worktree of `~/agent-forge` and not for a clone of its own. The reviews work on a copy of the repo with tools that only read, and the empty `GH_CONFIG_DIR` leaves `gh` without a login, so nothing is posted.
 
 Write the three cases into a file outside the repo. The healthy PRs of `.claude/code-review/eval/cases.yaml` have an empty `expected_findings`, and one of them serves as the third case:
 
@@ -286,7 +287,7 @@ cases:
     source: healthy PR
 ```
 
-`git merge-base origin/dev <head>` prints the base. For a commit that is in `dev` it prints the commit itself, and then the base is the commit before the PR's first one. With the same commit as base and head there is nothing to review.
+`git -C ~/agent-forge merge-base origin/dev <head>` prints the base. For a commit that is in `dev` it prints the commit itself, and then the base is the commit before the PR's first one. The diff between the two has to bring the mistake. So for a `fix` link, take both from the earlier PR that brought it: its last commit, and the one before its first.
 
 Make the set. Git ignores its folder:
 
@@ -303,9 +304,9 @@ cd <check> && env -u GH_TOKEN -u GITHUB_TOKEN GH_CONFIG_DIR="$(mktemp -d)" \
 
 `init` sets level `high` and three reviews for each case. `high` is the live review's level for a PR that the gate flags, and `claude-sonnet-5-6` is its model. When `.github/agent-gate/review-read` names another model, take that one.
 
-The second run ends with the comparison, and `claude code-review eval show --eval-dir .claude/line-trial --compare` prints it again in that folder. The line goes in when the mistake is found more often with it and the third PR gets no more Important findings:
+The second run ends with the comparison, and `cd <check> && claude code-review eval show --eval-dir .claude/line-trial --compare` prints it again. The line goes in when the mistake is found more often with it and the third PR gets no more Important findings:
 
-- `Raised` counts how often the two mistakes were found, out of six, before and now. Another model call matches the comments to the mistakes and can take a near miss for one, so read its matches with `claude code-review eval show old-1 --eval-dir .claude/line-trial`.
+- `Raised` counts how often the two mistakes were found, out of six, before and now. Another model call matches the comments to the mistakes and can take a near miss for one, so read its matches with `cd <check> && claude code-review eval show old-1 --eval-dir .claude/line-trial`.
 - `Important` counts the Important findings for each review of the healthy PR, before and now.
 
 Put both counts into the PR, also when the line stays out.
