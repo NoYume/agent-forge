@@ -549,7 +549,8 @@ def judge_rows(rows, tree, scripts, checked, lines, everything, updating):
         update(checked, calls, places)
     if red:   # whoever reads only the end of a long log sees the listed places there
         names = dict.fromkeys(places_of.get(x, x.split('\n')[0].rstrip('.:')) for x in red)
-        end.append(f'red: {"; ".join(names)}. The messages are at the start of this output.')
+        # No full stop at the end, because a message can end with a command.
+        end.append(f'red, with the messages at the start of this output: {"; ".join(names)}')
     listed = [listed_line(x) for x in groups(listed)]
     for line in red + hangs + notes + listed + end:
         print(f'failing-calls: {line}')
