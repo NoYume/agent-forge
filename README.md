@@ -26,11 +26,11 @@ scripts/link.sh --dry-run  # see what would change
 scripts/link.sh            # link into ~/.claude and merge settings
 ```
 
-`link.sh` moves any file it replaces into `~/.claude/.forge-displaced/`. Install the plugins in `vendor/lock.json` through `/plugin`; they aren't stored here. `~/.claude/git-repo-overrides` holds paths on one machine and stays out of this repo.
+`link.sh` moves any file that a link replaces into `~/.claude/.forge-displaced/`. Install the plugins in `vendor/lock.json` through `/plugin`; they aren't stored here. `~/.claude/git-repo-overrides` holds paths on one machine and stays out of this repo.
 
 ## How it stays current
 
-`~/.claude` holds links into this checkout, so the checkout is what every session loads. It stays on `dev`. At session start `scripts/sync.sh` fast-forwards it to `origin/dev` and `scripts/doctor.sh` reports a broken link, a wrong branch, uncommitted changes or settings that changed outside this repo. It also warns when `~/Backups/` has no full archive from the last 14 days. A second hook, `scripts/lint-loop-due.sh`, says in a session in agent-forge when the lint loop's routine is due, or that it couldn't find out. Turn updating on with `git config forge.autosync true` once the `dev` ruleset is active on GitHub.
+`~/.claude` holds links into this checkout, so the checkout is what every session loads. The git guard and the home guard in `~/.claude/hooks/` are copies, which `sync.sh` renews. It stays on `dev`. At session start `scripts/sync.sh` fast-forwards it to `origin/dev` and `scripts/doctor.sh` reports a broken link, a copy that differs, a wrong branch, uncommitted changes or settings that changed outside this repo. It also warns when `~/Backups/` has no full archive from the last 14 days. A second hook, `scripts/lint-loop-due.sh`, says in a session in agent-forge when the lint loop's routine is due, or that it couldn't find out. Turn updating on with `git config forge.autosync true` once the `dev` ruleset is active on GitHub.
 
 `settings.json` is merged, not linked, because Claude Code and Orca rewrite it. `scripts/settings.sh diff` shows what changed on my keys, `pull` brings it into a worktree, and `push` writes this repo's values back. `push` and `link.sh` run in my own terminal, because the home guard refuses their writes to a session. `sync.sh` keeps the last 20 versions of the file in `~/Backups/claude-settings/`.
 

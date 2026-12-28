@@ -24,7 +24,7 @@ The files below are the source of truth. This document summarises them; if one d
 | `~/.claude/git-repo-overrides`           | Repos that follow their own `CLAUDE.md` git rules instead of the Agent PR workflow. It holds paths on one machine, so it stays out of agent-forge |
 | A repo's `CLAUDE.md` / `CLAUDE.local.md` | That project's own rules, which override the global ones where they say so                        |
 
-Claude Code still reads from `~/.claude`. `scripts/link.sh` links `~/.claude/CLAUDE.md`, `RTK.md`, `hooks/git-guard.sh`, `hooks/home-guard` and its profile, `bin/agent-repo-setup`, `bin/agent-automerge`, `templates/agent-repo`, `statusline-command.sh` and each skill folder to its file in `~/agent-forge`. `~/.claude/settings.json` is a regular file, because Claude Code and Orca rewrite it; `scripts/settings.sh push` merges the user's keys into it and leaves Orca's hooks alone. Of `env` it owns only `CLAUDE_CODE_SHELL_PREFIX`. `settings/claude.json` has `$HOME/.claude` in that path, which `push` replaces with the real folder and `pull` puts back. The agent-forge `README.md` covers linking, the session-start sync and how to set up another machine.
+Claude Code still reads from `~/.claude`. `scripts/link.sh` links `~/.claude/CLAUDE.md`, `RTK.md`, `bin/agent-repo-setup`, `bin/agent-automerge`, `templates/agent-repo`, `statusline-command.sh` and each skill folder to its file in `~/agent-forge`. It puts copies of `git-guard.sh`, `home-guard` and `home-guard.sb` into `~/.claude/hooks/`. No command of a session can write there, and the guard stays when something happens to the checkout. So a change to one of the three is live from the next session start on, and `link.sh` doesn't copy a file with uncommitted changes. `~/.claude/settings.json` is a regular file, because Claude Code and Orca rewrite it; `scripts/settings.sh push` merges the user's keys into it and leaves Orca's hooks alone. Of `env` it owns only `CLAUDE_CODE_SHELL_PREFIX`. `settings/claude.json` has `$HOME/.claude` in that path, which `push` replaces with the real folder and `pull` puts back. The agent-forge `README.md` covers linking, the session-start sync and how to set up another machine.
 
 
 ## Environment
@@ -34,7 +34,7 @@ Claude Code still reads from `~/.claude`. `scripts/link.sh` links `~/.claude/CLA
 - Package managers: Bun for JS/TS, uv for backend Python, often conda for robotics. In an existing project, follow its lockfile. Before picking one for a new project or environment, ask the user, suggesting the default as the recommended option.
 - `.env`, `.env.*` and `secrets/` are deny-listed for reads.
 - `~/agent-forge` is live in every session, so its checkout stays on `dev` with a clean tree. `Edit(...)` deny rules in `settings/claude.json` cover `global/`, `review/`, `scripts/`, `settings/`, `skills/` and `vendor/` there. In Claude Code an Edit rule also applies to the Write and NotebookEdit tools, and it matches when a `~/.claude` link resolves into one of those folders. Change agent-forge from a worktree in `~/agent-forge/.claude/worktrees/`, through a PR.
-- At session start, `scripts/sync.sh` fast-forwards that checkout to `origin/dev` when `git config forge.autosync` is `true`, copies `settings.json` to `~/Backups/claude-settings/` when it has changed, then runs `scripts/doctor.sh`. `doctor.sh` prints nothing when the setup is healthy and warns about a broken link, a checkout off `dev`, uncommitted changes, settings that changed outside agent-forge, a home guard that doesn't work, or no full archive in `~/Backups/` from the last 14 days.
+- At session start, `scripts/sync.sh` fast-forwards that checkout to `origin/dev` when `git config forge.autosync` is `true`. It runs `scripts/link.sh` when the links, the copies or the settings are behind the checkout, also when somebody else pulled, and says what isn't live when that fails. It copies `settings.json` to `~/Backups/claude-settings/` when it has changed, then runs `scripts/doctor.sh`. `doctor.sh` prints nothing when the setup is healthy and warns about a broken link, a copy that differs, a checkout off `dev`, uncommitted changes, settings that changed outside agent-forge or don't name the home guard, a home guard that doesn't work, or no full archive in `~/Backups/` from the last 14 days.
 - A second SessionStart hook, `scripts/lint-loop-due.sh`, prints one line in a session in agent-forge when the lint loop's routine is due: ten or more PRs merged into `dev` since the last round, or a last round more than 50 days old. When it can't find that out, the line says why. It waits at most 5 seconds for GitHub. See "The lint loop" below.
 
 ## Writing code
@@ -680,9 +680,9 @@ Commits and PRs carry the user's name only. Add an AI trailer (`Co-Authored-By:`
 
 ### What enforces the rules
 
-- `review/git-guard.sh`, linked at `~/.claude/hooks/git-guard.sh`, a PreToolUse hook that runs in every permission mode. It denies commits on `main`, `master` and `dev` (a new repo's first commit is allowed), pushes to them, merging a PR without `--auto` or with `--admin`, merges through `gh api`, adding `approved`, removing `needs-review`, running the sign-off script or its Touch ID helper, a `claude` command that names the sign-off, `agent-automerge resume`, setting or deleting the `AGENT_AUTOMERGE`, `AGENT_GATE_MODEL`, `AGENT_REVIEW_MODE` and `AGENT_APP_CLIENT_ID` variables, asking the Keychain for the value of `claude-review-oauth` or `agent-forge-app-key` or dumping the Keychain, writing a repo's environments or their secrets, repo edits, ruleset and branch-protection writes, adding or removing a reaction on GitHub, deleting a workflow run, its logs or an artifact, skipping hooks (`--no-verify`, `commit -n`, `core.hooksPath`), and `env -S`, whose string it can't read. It scans the command text, so a command that only mentions a blocked pattern is denied too: a heredoc, or a read-only `gh` call that names both `needs-review` and the `delete_branch_on_merge` setting. Put such text in a file first. Commits, pushes, the flags and settings that skip hooks, and `curl` calls that change a ruleset, branch protection or a repo's settings are the exception: for them, a heredoc or the words of an `echo` count only when something in the command could run that text.
+- `review/git-guard.sh`, copied to `~/.claude/hooks/git-guard.sh`, a PreToolUse hook that runs in every permission mode. It denies commits on `main`, `master` and `dev` (a new repo's first commit is allowed), pushes to them, merging a PR without `--auto` or with `--admin`, merges through `gh api`, adding `approved`, removing `needs-review`, running the sign-off script or its Touch ID helper, a `claude` command that names the sign-off, `agent-automerge resume`, setting or deleting the `AGENT_AUTOMERGE`, `AGENT_GATE_MODEL`, `AGENT_REVIEW_MODE` and `AGENT_APP_CLIENT_ID` variables, asking the Keychain for the value of `claude-review-oauth` or `agent-forge-app-key` or dumping the Keychain, writing a repo's environments or their secrets, repo edits, ruleset and branch-protection writes, adding or removing a reaction on GitHub, deleting a workflow run, its logs or an artifact, skipping hooks (`--no-verify`, `commit -n`, `core.hooksPath`), and `env -S`, whose string it can't read. It scans the command text, so a command that only mentions a blocked pattern is denied too: a heredoc, or a read-only `gh` call that names both `needs-review` and the `delete_branch_on_merge` setting. Put such text in a file first. Commits, pushes, the flags and settings that skip hooks, and `curl` calls that change a ruleset, branch protection or a repo's settings are the exception: for them, a heredoc or the words of an `echo` count only when something in the command could run that text.
 - The Touch ID prompt in `review/signoff-agent-pr`. Claude Code doesn't run PreToolUse hooks for a skill's inline shell line, so the guard never sees the command that `/signoff-agent-pr` runs. The fingerprint is the check that holds there, whoever started the command.
-- `"onFailure": "block"` on the guard's hook entry in `settings/claude.json`. Claude Code lets the command through when a hook fails to start, so without this key a broken link would turn the guard off silently. With it, a missing guard blocks every Bash command and shows the error.
+- `"onFailure": "block"` on the guard's hook entry in `settings/claude.json`. Claude Code lets the command through when a hook fails to start, so without this key a missing file would turn the guard off silently. With it, a missing guard blocks every Bash command and shows the error.
 - `review/tests/run.sh`, which pipes each case in `review/tests/cases.tsv` into the guard and compares the decision. CI runs it, and a change to the guard adds or updates a case.
 - `autoMode.hard_deny` in `settings/claude.json`, which repeats those limits for auto mode.
 - Two GitHub rulesets per repo. "agent-pr: dev" requires a PR, the `review`, `risk-gate (dev)` and CI checks, resolved threads and rebase merges. "agent-pr: default branch" requires a PR, the `risk-gate (<default branch>)` and CI checks, and merge commits. Neither has bypass actors, and both block deletion and force pushes. Each required check names its source. The job checks come from GitHub Actions, so any workflow run in the repo can report one. The verdict checks, `risk-gate verdict (dev)` and `risk-gate verdict (<default branch>)`, come from the `code-review-penguin` GitHub App, and only the app can report those. The rulesets require a verdict check once the default branch's `risk-gate.yml` runs in the `agent-verdict` environment. "agent-pr: dev" also requires the review's own verdict check, `review verdict`, from the app once the default branch's `review.yml` runs in that environment. Rulesets are the only enforcement that also covers Codex, Antigravity and OpenCode, because the guard is a Claude Code hook.
@@ -696,51 +696,53 @@ The "Mine alone" list in `global/AGENTS.md` covers what only the user does: push
 | Path | What macOS refuses |
 | --- | --- |
 | `~/.claude` | Renaming or deleting the folder itself |
-| `~/.claude/settings.json`, `~/.claude/CLAUDE.md`, `~/.claude/hooks/`, `~/.claude/plugins/` | Every write. The plugins' own files in `plugins/data/` stay writable |
-| `~/Backups/` | Changing, renaming or deleting what is there. New files are fine |
+| `~/.claude/settings.json`, `~/.claude/.forge-settings-base.json`, `~/.claude/hooks/`, `~/.claude/plugins/` | Every write. The plugins' own files in `plugins/data/` stay writable |
+| `~/.claude/CLAUDE.md` | Replacing or deleting the link. A write goes through it to `global/CLAUDE.md` in the checkout. git can bring that file back, and `doctor.sh` reports the uncommitted change |
+| `~/Backups/` | Changing the content of a file that is there, renaming it or deleting it. New files are fine, and `chmod` and `touch` still work on old ones |
 
 The rest of `~/.claude` stays writable. Agents keep their memory in `projects/`, and `skills/` holds links that `link.sh` or the skill's own installer puts back. `~/.claude.json` stays writable too, because every `claude` that a command starts writes it.
 
 **What it doesn't stop.** It is no wall against a command that wants to get past it. These aren't covered:
 
-- a container that mounts the home folder, and anything else that a command hands to a program outside the session, such as a terminal in Orca or `launchctl`;
-- the programs that the profile lets out: `sandbox-exec` with a profile of its own, the browsers in its list, `ps`, `top` and `log`;
+- a container that mounts the home folder, and anything else that a command hands to a program outside the session, such as a terminal in Orca;
+- the programs that the profile lets out: `sandbox-exec` with a profile of its own, the browsers in its list, `ps`, `top`, `log` and `launchctl`;
 - Claude's Write and Edit tools, `/plugin`, `/config`, Orca and the user's own terminal;
-- a project whose own settings set `CLAUDE_CODE_SHELL_PREFIX`.
+- a project whose own settings set `CLAUDE_CODE_SHELL_PREFIX`;
+- a `~/.claude` or `~/Backups` that is itself a link. macOS judges the real path. `doctor.sh` notices it for `~/.claude`.
 
 **What doesn't work in a session:**
 
-- `scripts/settings.sh push` and `scripts/link.sh` when they have something to change, and `claude plugin install`, `update` or `remove`. Give the user the command for a terminal of their own.
-- Programs that run with another user's rights, such as `sudo`, `crontab` and `at`.
+- `scripts/settings.sh push` and `scripts/link.sh` when they have something to change, and every `claude plugin` command that changes something. Give the user the command for a terminal of their own.
+- Programs that run with another user's rights, such as `sudo`, `crontab`, `at` and `traceroute`.
 - Starting a program in `lldb`.
+- Programs that write a temporary file in `~/Backups/` and then rename or reopen it, such as `rsync`, `zip`, `git clone --bare` and `sqlite3 .backup`. They also leave that file behind. Write the backup somewhere else and `mv` it there. `tar`, `cp` and `>` work.
 - A browser or Electron app that sets up its own sandbox and isn't in the profile's list. Start it with `--no-sandbox`, or add it to the list.
 
 **When a command fails:**
 
 - `Operation not permitted` on a path in the table: the home guard did what it is for.
-- Every command fails, and the message names `home-guard`, `home-guard.sb` or `sandbox-exec`: the wrapper or the profile is missing or broken. A command never runs unprotected instead. The user runs `~/agent-forge/scripts/doctor.sh` in their own terminal, which says what is wrong, and then `~/agent-forge/scripts/link.sh`.
+- Every command fails, and the message names `home-guard`, `home-guard.sb` or `sandbox-exec`: the wrapper or the profile is missing or broken. A command never runs unprotected instead.
+- Every command ends at once with status 0 and prints nothing: `~/.claude/hooks/home-guard` is empty.
 
-**Switching it off.** For one command, the user runs it in their own terminal. To switch it off for good, the user takes the variable out of the live settings there and restarts the open sessions:
+In the last two cases the next session start copies the files again. The user can also do that at once, with `~/agent-forge/scripts/link.sh` in their own terminal.
 
-```bash
-cd ~/.claude && jq 'del(.env.CLAUDE_CODE_SHELL_PREFIX)' settings.json > settings.new && mv settings.new settings.json
-```
+**Switching it off.** For one command, the user runs it in their own terminal. To switch it off for good, a PR takes `CLAUDE_CODE_SHELL_PREFIX` out of `env` in `settings/claude.json`, and the next session start takes it out of the live settings. A session that is open keeps the wrapper until it is restarted, because Claude Code doesn't unset a variable in a running session. The copies in `~/.claude/hooks/` stay, so its commands go on working.
 
-From then on the session start reports that the settings changed. A PR that takes the entry out of `settings/claude.json` ends that. Take the variable out before a PR removes `review/home-guard`, or every command fails.
+**Undoing all of it.** Revert the commits, but keep `scripts/settings.sh`, because only the version that knows the variable takes it out of the live settings. One PR does it, and the next session start cleans up. After a plain revert every command still works through the copies, but the variable and the `ConfigChange` hook stay in the live settings. Each session start reports that they changed, and the hook stops every reload, because its script is gone. `~/agent-forge/scripts/settings.sh push --force` in the user's own terminal removes the hook.
 
-`sync.sh` and `settings-guard` have `args` in `settings/claude.json`. Claude Code runs such a hook without the wrapper, so `sync.sh` can still write the settings and the links. In a session that a command of another session started, the wrapper still holds. There `sync.sh` can't write the settings, so it leaves the update to the next session.
+`sync.sh` and `settings-guard` have `args` in `settings/claude.json`. Claude Code runs such a hook without the wrapper, so `sync.sh` can still write the settings, the links and the copies. In a session that a command of another session started, the wrapper still holds. There `sync.sh` leaves all of that to the next session.
 
 ### When the settings lose the guard
 
-Claude Code reloads `~/.claude/settings.json` in every open session when the file changes. `review/settings-guard` is a `ConfigChange` hook that stops the reload when the new file isn't valid JSON, turns all hooks off, or lacks the hook of `git-guard.sh` or a deny rule of `settings/claude.json`. The session then keeps the settings it has. Claude Code says nothing about it, so the hook shows a notification on a Mac and adds a line to `~/.claude/settings-guard.log`. The documentation doesn't say whether this hook runs in `claude -p`.
+Claude Code reloads `~/.claude/settings.json` in every open session when the file changes. `review/settings-guard` is a `ConfigChange` hook that stops the reload when the new file isn't valid JSON, turns all hooks off, or lacks one of these: the hook of `git-guard.sh`, its own hook, a variable of agent-forge, or a deny rule. It compares the file with `~/.claude/.forge-settings-base.json`, in which `settings.sh push` keeps what it wrote last. The checkout can be ahead of that until the next session start. Without that file it compares with `settings/claude.json`, and when it can't read what it compares with, it stops the reload. The session then keeps the settings it has. Claude Code says nothing about it, so the hook shows a notification on a Mac and adds a line to `~/.claude/settings-guard.log`. Both name what is gone. The documentation doesn't say whether this hook runs in `claude -p`.
 
 A session that starts afterwards has no guard, so the user puts the file back at once, in their own terminal:
 
 ```bash
-cp "$(ls ~/Backups/claude-settings/settings-*.json | tail -n 1)" ~/.claude/settings.json
+cd ~/Backups/claude-settings && cp "$(ls | grep -E '^settings-[0-9]{8}-[0-9]{6}[.]json$' | tail -n 1)" ~/.claude/settings.json
 ```
 
-`sync.sh` makes these copies at session start, when the file passes the check of `settings-guard` and differs from the newest copy. The last 20 stay. `scripts/backup.sh` archives `~/.claude` and `~/.claude.json` whole, and only when somebody runs it.
+`sync.sh` makes these copies at session start, when the file passes the check of `settings-guard` and differs from the newest copy. The last 20 stay, and files with other names in that folder are left alone. `scripts/backup.sh` archives `~/.claude` and `~/.claude.json` whole, and only when somebody runs it.
 
 ### Setting up a repo: `agent-repo-setup`
 
