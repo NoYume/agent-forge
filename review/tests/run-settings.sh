@@ -94,7 +94,7 @@ for status in 1 0; do
   is "half a copy, status $status of cp: the old guard stays" "" "$(diff "$c/git-guard.sh" "$hooks/git-guard.sh")"
 done
 go scripts/link.sh; whole "after the full disk"
-go scripts/link.sh --unlink; is "--unlink" 0 "$rc"; mv "$forge" "$c/gone"
+go scripts/link.sh --unlink; is "--unlink" 0 "$rc"; has "--unlink says what is left to do" "Take the hooks that name ~/agent-forge out of $live by hand before the next session starts" "$out"; mv "$forge" "$c/gone"
 is "without agent-forge the wrapper still runs" ran "$("$hooks/home-guard" 'printf ran')"
 is "without agent-forge no link is left" "" "$(find "$c/home/.claude" -type l)"
 

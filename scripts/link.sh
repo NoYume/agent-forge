@@ -133,7 +133,7 @@ if [[ $action == unlink ]]; then
     cp "$FORGE/global/AGENTS.md" "$CLAUDE/AGENTS.md"
     sed -i.forge-tmp -e 's#^@~/agent-forge/global/#@#' "$CLAUDE/CLAUDE.md" && rm -f "$CLAUDE/CLAUDE.md.forge-tmp"
     echo "restored: $CLAUDE/AGENTS.md"
-    echo "Settings were left as they are. Remove the hooks that name ~/agent-forge from $CLAUDE/settings.json by hand."
+    echo "Settings were left as they are. Take the hooks that name ~/agent-forge out of $CLAUDE/settings.json by hand before the next session starts. Otherwise that start links everything again."
   fi
   exit 0
 fi
