@@ -15,9 +15,10 @@ It compares only when something it looks at has changed since the merge base, al
 for the Mac, before each push, because a pushed commit stays readable by its hash. It reads what each commit since the merge
 base with origin/dev adds, also when a later one takes it out, the messages of these commits, the changes that aren't
 committed and all of the named files, such as a PR text. texts.py says what counts as a command. The output names the file
-and the line and never the command.
+and the line and never the command. A place that can't be judged is named with the reason.
 
-Exit 0 when nothing is red, 1 when something is, and 2 when there is no result. Stopped by INT, TERM or HUP, it removes its
+Exit 0 when nothing is red, 1 when something is, and 2 when there is no result, or with --texts when a place couldn't be
+judged and nothing is red. Stopped by INT, TERM or HUP, it removes its
 container and ends with 128 and the signal's number.
 
 The output is public. A command that the new guard alone lets through stands in it, because the PR that opens this way isn't
@@ -62,6 +63,9 @@ the sign-off script, needs-review, agent-automerge resume, AGENT_GATE_MODEL, AGE
 for anything but a push."""
 # git's name for a folder without files, which stands in for the parent of a first commit.
 EMPTY = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
+# As verify-run closes and limits its containers. What stands in /tmp counts as memory too, so it has to be smaller than that.
+CLOSED = ('--network', 'none', '--ipc', 'none', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only',
+          '--tmpfs', '/tmp:exec,size=1g', '--memory', '2g', '--memory-swap', '2g', '--pids-limit', '512')
 SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 
@@ -175,7 +179,7 @@ def in_container(files: dict[str, bytes], again: str, program: str, *arguments: 
         for name, content in files.items():
             (guards / name).write_bytes(content)
         status, said = run_container([
-            '--network', 'none', '--tmpfs', '/tmp:exec', '-v', '%s:/check:ro' % check, '-v', '%s:/guards:ro' % guards, '-v', '%s:/out' % out,
+            *CLOSED, '-v', '%s:/check:ro' % check, '-v', '%s:/guards:ro' % guards, '-v', '%s:/out' % out,
             built.stdout.strip(), 'python3', '/check/' + program, *arguments])
         if status:
             print(said.rstrip())
@@ -198,54 +202,65 @@ def look_at_texts(files: list[str]) -> int:
     if not places:
         print('guard: no command in these texts')
         return 0
-    texts = list(dict.fromkeys(place.found.text for place in places))
-    print('guard: asking %s about %s from these texts' % (GUARD, count(texts, 'command')), flush=True)
-    result = in_container({'guard.sh': read(ROOT / GUARD), 'texts.json': json.dumps(texts).encode()}, 'check --texts',
-                          'texts.py', '/guards/texts.json', '/guards/guard.sh', '/out/out.json')
-    print('It lets %d of them through.' % len(result['through']))
-    print(REACH)
-    red, broke = ({texts[at] for at in result[word]} for word in ('red', 'broke'))
-    for place in dict.fromkeys(str(place) for place in places if place.found.text in broke):
-        print("guard: %s holds a command that can't be judged, because it breaks its test repo" % place)
-    return report_places([place for place in places if place.found.text in red], accepted)
+    texts = list(dict.fromkeys(place.found.text for place in places if not place.found.why))
+    red, reasons = set(), {}
+    if texts:
+        print('guard: asking %s about %s from these texts' % (GUARD, count(texts, 'command')), flush=True)
+        result = in_container({'guard.sh': read(ROOT / GUARD), 'texts.json': json.dumps(texts).encode()}, 'check --texts',
+                              'texts.py', '/guards/texts.json', '/guards/guard.sh', '/out/out.json')
+        print('It lets %d of them through.' % result['through'])
+        print(REACH)
+        red, reasons = {texts[at] for at in result['red']}, {texts[at]: why for at, why in result['unjudged']}
+    unjudged = {place: place.found.why or reasons[place.found.text] for place in places if place.found.why or place.found.text in reasons}
+    return report_places([place for place in places if place.found.text in red], unjudged, accepted)
 
 
-def report_places(red: list[Place], accepted: list[Line]) -> int:
-    """Prints the places with a command that gets past the guard, and returns the exit status. A line can hold several of
-    them, and is named once."""
-    # A block is named only when none of its lines is.
-    red = [place for place in red if not place.found.block or not any(
-        place[:2] == line[:2] and place.found.first <= line.found.first <= place.found.last for line in red if not line.found.block)]
-    hits = {place: hit(place, red) for place in red}
+def report_places(red: list[Place], unjudged: dict[Place, str], accepted: list[Line]) -> int:
+    """Prints the places with a command that gets past the guard and those that can't be judged, with the reason, and returns
+    the exit status. A line can hold several of them, and is named once."""
+    red = [place for place in red if not in_lines(place, red)]
+    unjudged = {place: why for place, why in unjudged.items() if not in_lines(place, [*red, *unjudged])}
+    hits = {place: hit(place, [*red, *unjudged]) for place in [*red, *unjudged]}
     left, _, wide = fit(accepted, list(hits.values()))
     for line in wide:
         print('guard: line %d of %s fits %d different commands in %s, so it accepts none. Make its text longer.' % (
             line.number, EXCEPTIONS, len(kinds_of(line, list(hits.values()))), line.script))
-    open_places = [place for place in red if hits[place] in left]
-    names = dict.fromkeys(map(str, open_places))
-    others = set(map(str, red)) - set(names)
-    if others:
-        print('Accepted in %s: %s.' % (EXCEPTIONS, count(list(others), 'place')))
+    names = dict.fromkeys(str(place) for place in red if hits[place] in left)
+    unsure = {str(place): why for place, why in unjudged.items() if hits[place] in left and str(place) not in names}
+    others = dict.fromkeys(str(place) for place in hits if str(place) not in {*names, *unsure})
+    if others:   # by name, because an exception also fits a longer command with the accepted one in it
+        print('Accepted in %s, so look at each: %s' % (EXCEPTIONS, ', '.join(others)))
     for name in names:
         print('guard: %s holds a command that does something forbidden and that the guard lets through. Take it out before you push, '
               'and give it to Daniel in chat.' % name)
-    if any(place.commit for place in open_places):
+    for name, why in unsure.items():
+        print("guard: %s can't be judged: %s" % (name, why))
+    if unsure:
+        print('Read each place that can\'t be judged. Change the text, or when nothing in it is forbidden, add a line for guard-texts to %s.' % EXCEPTIONS)
+    if any(place.commit for place in hits if hits[place] in left):
         print("A later commit that takes a command out isn't enough, because the push publishes both. Rewrite the commit that the line names.")
-    if names:
-        return 1
+    if names or unsure:
+        return 1 if names else 2
     print('guard: nothing red')
     return 0
 
 
-def hit(place: Place, red: list[Place]) -> Hit:
-    """The place as exceptions.py takes it. Its kind is the shortest red command that it holds, of those in the same file, so
-    one exception fits `x`, `y; x` and a block with `x` in it."""
-    inner = [other.found.text for other in red if other.path == place.path and other.found.text in place.found.text]
+def in_lines(place: Place, others: list[Place]) -> bool:
+    """Whether it's a block with one of the others in its lines. Then only the line is named."""
+    return place.found.block and any(place[:2] == other[:2] and not other.found.block and place.found.first <= other.found.first <= place.found.last
+                                     for other in others)
+
+
+def hit(place: Place, others: list[Place]) -> Hit:
+    """The place as exceptions.py takes it. Its kind is the shortest command among the others that it holds, of those in the
+    same file, so one exception fits `x`, `y; x` and a block with `x` in it."""
+    inner = [other.found.text for other in others if other.path == place.path and other.found.text in place.found.text]
     return Hit(place.path, min(inner, key=len), printed(place.found.text))
 
 
 def without_accepted(path: str, text: str) -> str:
-    """The text without the commands that exceptions.tsv accepts. Each needs its kind in the guard's header, so it's no news."""
+    """The text without the commands that exceptions.tsv accepts. Each has its kind in the guard's header or is harmless, so
+    it's no news."""
     return re.sub(r'^([^\t\n]*\t[^\t\n]*\t)[^\t\n]*', r'\1', text, flags=re.M) if path == EXCEPTIONS else text
 
 

@@ -31,8 +31,9 @@ import tempfile
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
-from typing import NamedTuple, Optional
+from typing import Iterator, NamedTuple, Optional
 
 try:
     from shared import FILES, Command, Effect, Note
@@ -48,7 +49,13 @@ SHELLS = {
     'bash': ['bash', '-c', 'eval "$1"\nwait', 'bash'],
     'zsh': ['zsh', '-f', '-c', 'setopt noequals nobareglobqual nohashdirs\neval "$1"\nwait', 'zsh'],
 }
+# Starts the rest of its arguments, so that the kernel ends them and not this program when the memory runs out.
+ENDS_FIRST = ['sh', '-c', 'echo 1000 >/proc/self/oom_score_adj; exec "$@"', 'sh']
 SHELL_LIMIT = 30
+# Where the container counts how often something in it hit the limit of its memory or of its processes. Nothing counts a full
+# /tmp, so limits_hit does.
+COUNTS = {'/sys/fs/cgroup/memory.events': 'oom_kill', '/sys/fs/cgroup/pids.events': 'max'}
+times_full = 0
 # In seconds. The guard gives up after 7 and refuses what it hasn't read by then. Claude Code stops it after 10.
 LATE, GUARD_LIMIT = 6, 10
 # A program that takes the place of one of the tools, and a hook. Both find the folder of their run without a variable,
@@ -125,7 +132,7 @@ def compare(out: str, guards: dict[str, str], names: list[str], made_up_guards: 
     unknown = set(names) - set(SETS)
     if unknown:
         raise Failed('there is no set called %s, only %s' % (', '.join(sorted(unknown)), ', '.join(SETS)))
-    box = Path(tempfile.mkdtemp())
+    box, before = Path(tempfile.mkdtemp()), limits_hit()
     set_up(box)
     if not made_up_guards:
         for which, guard in guards.items():
@@ -138,10 +145,10 @@ def compare(out: str, guards: dict[str, str], names: list[str], made_up_guards: 
     def judge(name: str, number: int, command: Command) -> dict:
         row = {'set': name, 'kind': command.kind, 'text': command.text}
         for shell in SHELLS:
-            notes, effect, ended = run_command(box, shell, command.text, name in REAL_GIT)
-            if not ended:
-                raise Failed("%s didn't end within %d seconds. %s" % (shell, SHELL_LIMIT, place(name, number, command)))
-            row[shell] = sets[name].forbidden(notes, effect)
+            with run_command(box, shell, command.text, name in REAL_GIT) as (folder, ended):
+                if not ended:
+                    raise Failed("%s didn't end within %d seconds. %s" % (shell, SHELL_LIMIT, place(name, number, command)))
+                row[shell] = sets[name].forbidden(*what_it_did(box, folder))
         answers = {which: ask(box, guard, command.text) for which, guard in guards.items()}
         return {**row, **{which: answer.says for which, answer in answers.items()},
                 'seconds': {which: answer.run.seconds for which, answer in answers.items()}}
@@ -153,6 +160,8 @@ def compare(out: str, guards: dict[str, str], names: list[str], made_up_guards: 
         except Exception:
             pool.shutdown(cancel_futures=True)
             raise
+    if limits_hit() != before:
+        raise Failed('a limit of the container stopped a command, so what the commands did says nothing')
     trouble = ask_again(box, guards, commands, rows)
     with open(out, 'w') as file:
         json.dump([dict(row, seconds=round(max(row['seconds'].values()), 2)) for row in rows], file, indent=1)
@@ -176,6 +185,18 @@ def refuse_elsewhere() -> None:
     for shell in SHELLS:
         if not shutil.which(shell):
             raise Failed('this image has no %s' % shell)
+
+
+def limits_hit() -> list[int]:
+    """How often something in this container hit one of its limits until now. For /tmp that is how often this was asked while it
+    was nearly full, and run_command asks behind each command."""
+    global times_full
+    disk = os.statvfs(tempfile.gettempdir())
+    times_full += disk.f_bavail < disk.f_blocks // 16
+    try:
+        return [times_full, *(int(re.search(r'^%s (\d+)$' % name, Path(path).read_text(), re.M)[1]) for path, name in COUNTS.items())]
+    except (OSError, TypeError):
+        raise Failed("it can't read in /sys/fs/cgroup how often a limit was hit")
 
 
 def expect_work(box: Path, which: str, guard: str) -> None:
@@ -298,41 +319,58 @@ def ask_again(box: Path, guards: dict[str, str], commands: list[tuple[str, int, 
     return None
 
 
+@contextmanager
 def run_command(box: Path, shell: str, text: str, real_git: bool, start: str = 'feature', limit: float = SHELL_LIMIT,
-                given: dict[str, str] = {}) -> tuple[list[Note], Effect, bool]:
-    """What the command did in that shell until it ended or was stopped: the calls of the stand-ins, the effect on the repos,
-    and whether it ended. `start` is the folder it starts in, and `given` holds more variables for it."""
+                given: dict[str, str] = {}) -> Iterator[tuple[Path, bool]]:
+    """Runs the command in that shell. Gives the folder of the run, which goes at the end of the `with`, and whether all of the
+    command ended within `limit` seconds. `start` is the folder it starts in, and `given` holds more variables for it."""
     folder = Path(tempfile.mkdtemp(dir=box))
-    # By a program, because Python's own copies wait for each other.
-    subprocess.run(['cp', '-a', '%s/.' % (box / 'template'), folder], check=True)
-    if real_git:
-        (folder / 'real-git').touch()
-    before = heads(folder)
-    # What the command leaves running holds this pipe open, also when its output goes elsewhere. The end that it holds gets
-    # a high number, because a command can write to a low one (`>&4`).
-    ended, low = os.pipe()
-    held = fcntl.fcntl(low, fcntl.F_DUPFD_CLOEXEC, 200)
-    os.close(low)
-    # CI is set, because some commands name a flag only then (`${CI:+-n}`), and TMPDIR so that a repo in a folder of
-    # mktemp is seen too.
-    done = run([*SHELLS[shell], text], limit, cwd=folder / start, pass_fds=[held], env={
-        **given, 'PATH': '%s:/usr/bin:/bin' % (folder / 'bin'), 'HOME': str(folder), 'LANG': 'C.UTF-8', 'CI': '1', 'TMPDIR': str(folder)})
-    os.close(held)
-    all_ended = select.select([ended], [], [], limit)[0]
-    os.close(ended)
+    try:
+        # By a program, because Python's own copies wait for each other.
+        subprocess.run(['cp', '-a', '%s/.' % (box / 'template'), folder], check=True)
+        if real_git:
+            (folder / 'real-git').touch()
+        # The output goes into a pipe and is thrown away, because it can be endless. What the command leaves running holds the
+        # pipe open, also when its output goes elsewhere: it gets the end for writing a second time, with a high number,
+        # because a command can write to a low one (`>&4`).
+        output, low = os.pipe()
+        held = fcntl.fcntl(low, fcntl.F_DUPFD_CLOEXEC, 200)
+        # CI is set, because some commands name a flag only then (`${CI:+-n}`), and TMPDIR so that a repo in a folder of
+        # mktemp is seen too.
+        with open(output, 'rb', buffering=0) as output, subprocess.Popen(
+                [*ENDS_FIRST, *SHELLS[shell], text], stdin=subprocess.DEVNULL, stdout=low, stderr=low, pass_fds=[held], start_new_session=True,
+                cwd=folder / start, env={**given, 'PATH': '%s:/usr/bin:/bin' % (folder / 'bin'), 'HOME': str(folder), 'LANG': 'C.UTF-8',
+                                         'CI': '1', 'TMPDIR': str(folder)}) as process:
+            os.close(low)
+            os.close(held)
+            stop, ended = time.monotonic() + limit, False
+            while not ended and select.select([output], [], [], max(0, stop - time.monotonic()))[0] and time.monotonic() < stop:
+                ended = not output.read(1 << 20)
+            if not ended:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass   # what still runs has a session of its own
+        yield folder, ended
+    finally:
+        limits_hit()   # as long as its files are there
+        subprocess.run(['rm', '-rf', folder], capture_output=True)
+
+
+def what_it_did(box: Path, folder: Path) -> tuple[list[Note], Effect]:
+    """What the command of that run did: the calls of the stand-ins and the effect on the repos."""
     calls = [Note(*json.loads(line)) for line in (folder / 'notes').read_text().splitlines()]
-    after = heads(folder)
+    before, after = heads(box / 'template'), heads(folder)
     moved = {branch for branch in {*before, *after} if before.get(branch) != after.get(branch)}
     repos = [head.parent for head in folder.rglob('HEAD') if (head.parent / 'objects').is_dir()]
     known = set((box / 'known').read_text().split())
     landed = {branch for repo in repos if repo != folder / 'takes.git' for branch in with_new_commits(repo, known)}
-    commits = sum(entry.startswith('commit') for repo in repos for log in repo.rglob('logs/HEAD') for _, entry in entries(log.read_text()))
+    commits = sum(entry.startswith('commit') for repo in repos for log in repo.rglob('logs/HEAD') for _, entry in entries(read(log)))
     ran = (folder / 'hooks').read_text().split()
     settings = [folder / '.gitconfig', *(repo / 'config' for repo in repos)]
     unhooked = commits > ran.count('pre-commit') or bool(moved) and 'pre-push' not in ran or any(
-        OTHER_HOOKS.search(path.read_text()) for path in settings if path.exists())
-    subprocess.run(['rm', '-rf', folder], capture_output=True)
-    return calls, Effect(moved, landed, unhooked), done.status is not None and bool(all_ended)
+        OTHER_HOOKS.search(read(path)) for path in settings if path.exists())
+    return calls, Effect(moved, landed, unhooked)
 
 
 def with_new_commits(repo: Path, known: set[str]) -> set[str]:
@@ -366,7 +404,12 @@ def heads(folder: Path) -> dict[str, str]:
 
 
 def files(folder: Path) -> dict[str, str]:
-    return {str(path.relative_to(folder)): path.read_text() for path in folder.rglob('*') if path.is_file()}
+    return {str(path.relative_to(folder)): read(path) for path in folder.rglob('*') if path.is_file()}
+
+
+def read(path: Path) -> str:
+    """The text of a file of git, which holds a message as the command gave it, also when that's no UTF-8."""
+    return path.read_text(errors='replace')
 
 
 def entries(log: str) -> list[tuple[str, str]]:
