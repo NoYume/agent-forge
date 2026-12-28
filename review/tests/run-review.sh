@@ -1723,7 +1723,7 @@ c=$(acase '{"name": "x", "kind": "outcome", "record": true}'); edit "$c/pr.json"
 fails_once "$c" 'POST repos/o/r/check-runs'; arun "$c" PATH="$c/bin:$here/review-cases/bin:$PATH"
 arc "a moved head whose check can't be written is an error" "$c" 2
 aok "and the record keeps the commit the run read and what the last review saw" jq -e --slurpfile facts "$c/facts.json" '.conclusion == "failure" and .head_sha == "abc123" and (.output.text | fromjson
-  | .cause == "stopped" and .head == "abc123" and .reviewed == $facts[0].record.reviewed and .findings == $facts[0].record.findings)' <(check_of "$c")
+  | .cause == "head-moved" and .head == "abc123" and .reviewed == $facts[0].record.reviewed and .findings == $facts[0].record.findings)' <(check_of "$c")
 
 # Where a finding lands.
 c=$(acase "$one_finding"); arun "$c" STUB_422=line
@@ -2066,6 +2066,22 @@ arc "a shared head whose check can't be written is an error" "$c" 2
 aok "and the failed check doesn't take the other PR's record for this run's" jq -e '.conclusion == "failure" and (.output | has("text") | not)' <(check_of "$c")
 c=$(acase '{"name": "x", "kind": "outcome", "facts": {"draft": true}, "result": {"status": "none"}}'); arun "$c"
 aok "a draft is red in the check and posts nothing" test "$(jq -r .output.title <(check_of "$c"))" = 'No review: the PR is a draft' -a -z "$(grep -E '^(POST|PATCH) repos/o/r/(pulls|issues)' "$c/log")"
+
+# The gate and review-rerun treat a draft, a fork and a moved head in ways of their own. So the check of a run that posts
+# nothing for one of these still names it when the last write failed. The gate asks the owner about a fork, and about neither
+# of the others, also with needs-review on the PR.
+while read -r what label asked; do
+  c=$(acase "$(jq -cn --arg what "$what" '{name: "x", kind: "outcome", record: true, facts: {}, result: {status: "none", list: null}} | if $what != "head-moved" then .facts[$what] = true else . end')")
+  [[ $what != head-moved ]] || edit "$c/pr.json" '.head.sha = "def456"'
+  fails_once "$c" 'POST repos/o/r/check-runs'; arun "$c" PATH="$c/bin:$here/review-cases/bin:$PATH"
+  arc "a last write that fails is an error ($what)" "$c" 2
+  aok "and the check still names the cause ($what)" jq -e --arg what "$what" '.conclusion == "failure" and .output.title == "The review could not finish" and (.output.text | fromjson | .cause) == $what' <(check_of "$c")
+  aok "so the gate does as for any such PR ($what)" test "$(check_of "$c" | jq -L "$gatedir" --argjson label "$label" 'include "common"; {done: true, passed: false, text: .output.text} | asks(7; $label; false; false)')" = "$asked"
+done <<'CASES'
+draft true false
+head-moved true false
+fork false true
+CASES
 
 # A record that is too large for a check is refused before anything is posted.
 c=$(acase "$one_finding")
