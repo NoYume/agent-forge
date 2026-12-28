@@ -255,7 +255,7 @@
               "-c",
               "~/agent-forge/scripts/sync.sh"
             ],
-            "timeout": 20
+            "timeout": 30
           }
         ]
       },

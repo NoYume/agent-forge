@@ -29,16 +29,24 @@ keep_settings() {
 linked() { "$FORGE/scripts/link.sh" --check >/dev/null 2>&1; }
 settings() { "$FORGE/scripts/settings.sh" status 2>/dev/null; }
 
-# pull: fast-forwards a clean checkout on dev, at most once in 10 minutes. Sets n to the number of new commits.
+# pull: fast-forwards a clean checkout on dev, at most once in 10 minutes. Sets n to the number of new commits. Status 1 when it
+# couldn't, with the reason on stdout.
 pull() {
-  local before
+  local before why
   [[ $(git -C "$FORGE" branch --show-current) == dev && -z $(git -C "$FORGE" status --porcelain) ]] || return 0
   [[ $(git -C "$FORGE" config --get forge.autosync 2>/dev/null) == true ]] || return 0
   [[ ! -f $stamp || -n $(find "$stamp" -mmin +10 2>/dev/null) ]] || return 0
-  touch "$stamp"
   before=$(git -C "$FORGE" rev-parse HEAD)
-  perl -e 'alarm shift; exec @ARGV' 5 git -C "$FORGE" fetch -q origin dev 2>/dev/null
-  git -C "$FORGE" merge -q --ff-only origin/dev 2>/dev/null
+  # What git says goes into the stamp and not through a pipe, which a process that git leaves behind could hold open. Another
+  # session can fetch and merge at the same moment, and that is no failure.
+  if ! LC_ALL=C perl -e 'alarm shift; exec @ARGV' 5 git -C "$FORGE" fetch -q origin dev 2>"$stamp" && ! grep -q 'cannot lock ref' "$stamp"; then
+    why=$(cat "$stamp"); echo "agent-forge: GitHub couldn't be asked for new commits on dev: ${why:-no answer within 5 seconds}"
+    return 1
+  fi
+  if ! why=$(git -C "$FORGE" merge -q --ff-only origin/dev 2>&1) && sleep 1 && ! git -C "$FORGE" merge-base --is-ancestor origin/dev HEAD; then
+    echo "agent-forge: the new commits on dev can't be brought in: $(grep -v '^hint:' <<<"$why")"
+    return 1
+  fi
   n=$(git -C "$FORGE" rev-list --count "$before..HEAD")
   if [[ $n == 0 ]]; then n=''; fi
 }
@@ -53,10 +61,10 @@ committed() {
 # update: pulls, and brings ~/.claude up to date with the checkout, also when somebody else has moved that or a copy is damaged.
 # Status 1 when something isn't live.
 update() {
-  local n='' why
-  pull
-  if ! committed; then return 0; fi   # doctor.sh names the branch and the changes
-  if [[ -z $n ]] && linked && [[ $(settings) != unpushed ]]; then return 0; fi
+  local n='' why rc=0
+  pull || rc=1
+  if ! committed; then return "$rc"; fi   # doctor.sh names the branch and the changes
+  if [[ -z $n ]] && linked && [[ $(settings) != unpushed ]]; then return "$rc"; fi
   # Several sessions can start at once. When another one was faster, link.sh fails here although all is in place.
   if ! why=$("$FORGE/scripts/link.sh" 2>&1 >/dev/null); then
     if ! linked || [[ $(settings) != in-sync ]]; then
@@ -68,6 +76,7 @@ update() {
   if [[ -n $n ]]; then echo "agent-forge updated: $n new commit(s) on dev are live from this session.${why:+ $why}"
   else echo "agent-forge: ${why:-~/.claude was behind the checkout. It is up to date from this session.}"
   fi
+  return "$rc"
 }
 
 # work: does all of it and prints what there is to say. Status 2 when something needs the owner.
@@ -79,6 +88,9 @@ work() {
     keep_settings || { echo "agent-forge: settings.json could not be copied to ~/Backups/claude-settings."; rc=2; }
   elif [[ -e $CLAUDE/settings.json && -w $CLAUDE/hooks ]]; then   # doctor.sh names a file that is gone
     echo "agent-forge: nothing was updated, because $CLAUDE/settings.json is locked. In your own terminal, chflags nouchg $CLAUDE/settings.json && chmod u+w $CLAUDE/settings.json undoes that."
+    rc=2
+  elif [[ -n $(find "$stamp" -mmin +1440 2>/dev/null) ]]; then
+    echo "agent-forge: nothing was updated for a day or longer. A command of another session started this one, perhaps through tmux, so it can't write $CLAUDE/settings.json and hooks/. Start a session in a terminal of your own."
     rc=2
   fi
   "$FORGE/scripts/doctor.sh" 2>&1 || rc=2
