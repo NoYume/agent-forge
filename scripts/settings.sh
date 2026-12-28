@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 # Keep the owner's part of ~/.claude/settings.json in step with settings/claude.json.
 # Claude Code and Orca both rewrite that file, so it is merged key by key and never linked.
-#   settings.sh status   in-sync | unpushed (a push goes through) | drift: <keys> (these changed outside agent-forge: the
-#                        live file has neither the value of the last push nor agent-forge's)
+#   settings.sh status   in-sync | unpushed (a push goes through, or leaves out only a home-guard that doesn't work) |
+#                        drift: <keys> (these changed outside agent-forge: the live file has neither the value of the last
+#                        push nor agent-forge's)
 #   settings.sh diff     name those keys, and show where the live file differs on the owned ones
 #   settings.sh pull     copy the live values into this checkout's settings/claude.json
 #   settings.sh push     write agent-forge's values into the live file; stops on drift
-#                        unless --force
-#   settings.sh wrapper  say in one line why a session's commands run without protection or not at all; nothing when all is well
+#                        unless --force. A home-guard that doesn't work holds back only itself: its variable stays as the
+#                        live file has it, the rest is pushed, and the status is 1
+#   settings.sh wrapper  say in one line why a session's commands run without protection (status 1 when home-guard doesn't work)
+#                        or not at all (status 2); nothing when all is well
 #   settings.sh unwrap   take the wrapper out of the live file and nothing else, for when it doesn't work. It comes back with the
 #                        next push that finds it working
 #   settings.sh try <wrapper>  say why this wrapper doesn't work, with status 1; nothing when it does
@@ -65,9 +68,18 @@ works() {
     return 1
   done
 }
-# named: whether the live file has the wrapper that settings/claude.json names, by its real path.
-named() { [[ $(jq -r '.env.CLAUDE_CODE_SHELL_PREFIX // empty' "$live") == "$prefix" ]]; }
 way_out="In your own terminal, $FORGE/scripts/link.sh puts agent-forge's files back. If that doesn't help, $FORGE/scripts/settings.sh unwrap switches it off until it works again."
+# about_wrapper: sets about to what "settings.sh wrapper" says, and gives its status. Without a wrapper in settings/claude.json it
+# looks at the one that the live file still has.
+about_wrapper() {
+  local at=${prefix:-$CLAUDE/hooks/home-guard} off="the commands of a session run without protection, because"
+  about=''
+  if [[ -z $prefix && $inlive != "$at" ]]; then return 0; fi
+  if works "$at"; then
+    [[ $inlive == "$at" ]] || about="$off $live doesn't name $at. In your own terminal, $FORGE/scripts/link.sh repairs that or says what is in the way."
+  elif [[ $inlive == "$at" ]]; then about="every command of a session runs through $at, and it doesn't work: $why. $way_out"; return 2
+  else about="$off $at doesn't work: $why. A session start brings it back once it works."; return 1; fi
+}
 writable() {
   [[ ! -w $live ]] || return 0
   if [[ -w $CLAUDE/hooks ]]; then why="It is locked. In your own terminal, chflags nouchg $live && chmod u+w $live undoes that"
@@ -82,7 +94,9 @@ if [[ ${1:-} == try ]]; then works "$2" || { echo "$why"; exit 1; }; exit 0; fi
 cmd=${1:-status}
 
 if [[ $cmd == pull ]]; then
+  before=$(wrapper 2>/dev/null) || before=''
   extract > "$mine.tmp" && mv "$mine.tmp" "$mine"
+  if [[ -n $before && -z $(wrapper) ]]; then echo "settings: the live file doesn't name home-guard, so it is out of $mine too" >&2; fi
   echo "pulled into $mine"
   exit 0
 fi
@@ -99,7 +113,8 @@ fi
 now=$(extract)
 want=$(cat "$mine")
 prefix=$(wrapper)
-named=false; if named; then named=true; fi
+inlive=$(jq -r '.env.CLAUDE_CODE_SHELL_PREFIX // empty' "$live")   # the wrapper that the live file names
+named=false; if [[ $inlive == "$prefix" ]]; then named=true; fi
 # Without a base that can be read, each key that the live file has counts as changed when agent-forge has another value. Only
 # the first push on a machine, when the live file has no hook of agent-forge yet, writes over those. A variable that is gone is
 # no such change, so the push after unwrap brings it back.
@@ -119,13 +134,9 @@ case $cmd in
     if [[ $state == drift:* ]]; then echo "changed outside agent-forge: ${state#drift: }"; fi
     diff -u --label live --label agent-forge <(jq -S . <<<"$now") <(jq -S . <<<"$want") || true ;;
   wrapper)
-    if [[ -z $prefix ]]; then exit 0; fi
-    if ! works "$prefix"; then
-      if named; then echo "every command of a session runs through $prefix, and it doesn't work: $why. $way_out"
-      else echo "the commands of a session run without protection, because $prefix doesn't work: $why. A session start brings it back once it works."; fi
-    elif ! named; then
-      echo "the commands of a session run without protection, because $live doesn't name $prefix. In your own terminal, $FORGE/scripts/link.sh repairs that or says what is in the way."
-    fi ;;
+    rc=0; about_wrapper || rc=$?
+    if [[ -n $about ]]; then echo "$about"; fi
+    exit "$rc" ;;
   push)
     if [[ $(git -C "$FORGE" rev-parse --git-dir 2>/dev/null) == *"/worktrees/"* ]]; then
       echo "settings.sh: push runs from the live checkout, not a worktree" >&2; exit 1
@@ -136,48 +147,43 @@ case $cmd in
       echo "settings: nothing was pushed, because $mine has keys that settings.sh doesn't know: $unknown. Name a variable of env in ours and any other key in owned, at the top of settings.sh, or take it out." >&2
       exit 1
     fi
-    if [[ $state == in-sync ]]; then
-      echo "settings: in sync"
-      exit 0
-    fi
     if [[ $state == drift:* && ${2:-} != --force ]]; then
       echo "settings: nothing was pushed, because $live was changed outside agent-forge: ${state#drift: }. Run 'settings.sh diff', then pull the change into a worktree or push with --force." >&2
       exit 1
     fi
-    writable "$@"
-    if same "$now" "$want" && named; then
-      # Only the base is behind. settings-guard reads it at any time, so it changes in one step.
+    # Every command of every session runs through the wrapper, so one that doesn't work is never added. One that is live stays,
+    # because only the owner switches the protection off.
+    rc=0 pushing=$ours done="in sync"
+    if [[ -n $prefix ]] && ! about_wrapper; then rc=1 pushing=$(jq -c '. - ["CLAUDE_CODE_SHELL_PREFIX"]' <<<"$ours"); fi
+    if [[ $state != in-sync ]]; then
+      writable "$@"
+      tmp=$(mktemp "$CLAUDE/.settings.XXXXXX")
+      jq --argjson owned "$owned" --arg foreign "$foreign" --argjson ours "$pushing" --arg claude "$CLAUDE" --slurpfile m "$mine" "$defs"'
+        $m[0] as $mine | . as $live
+        | reduce $owned[] as $k ($live; if ($mine | has($k)) then .[$k] = $mine[$k] else del(.[$k]) end)
+        | (($live.hooks // {}) | keys_unsorted) as $le
+        | (($mine.hooks // {}) | keys_unsorted) as $me
+        | .hooks = (reduce ($le + ($me - $le))[] as $e ({};
+            (($mine.hooks[$e] // []) + (($live.hooks[$e] // []) | map(select(foreign)))) as $g
+            | if ($g | length) > 0 then .[$e] = $g else . end))
+        | .env = ((.env // {}) | with_entries(select(.key | IN($ours[]) | not))) + ($mine | our_env("$HOME/.claude"; $claude))
+        | if .env == {} then del(.env) else . end' "$live" > "$tmp"
+      jq empty "$tmp"
       noted=$(mktemp "$CLAUDE/.settings.XXXXXX")
-      jq -S . <<<"$now" > "$noted"
+      live=$tmp extract | jq -S . > "$noted"
+      # Every open session reloads the file when it changes, so it is left alone when only the base is behind. settings-guard
+      # compares the two at once, so they change together.
+      if same "$(cat "$live")" "$(cat "$tmp")"; then rm "$tmp"
+      else
+        cp -p "$live" "$CLAUDE/.forge-settings-prev.json"
+        chmod 644 "$tmp"
+        mv "$tmp" "$live"; done="pushed (previous file kept at $CLAUDE/.forge-settings-prev.json)"
+      fi
       mv "$noted" "$base"
-      echo "settings: in sync"
-      exit 0
     fi
-    # Every command of every session runs through the wrapper, so the live file never names one that doesn't work.
-    if [[ -n $prefix ]] && ! works "$prefix"; then
-      if named; then why+=". $way_out"; fi
-      echo "settings: nothing was pushed, because $prefix doesn't work: $why" >&2
-      exit 1
-    fi
-    tmp=$(mktemp "$CLAUDE/.settings.XXXXXX")
-    jq --argjson owned "$owned" --arg foreign "$foreign" --argjson ours "$ours" --arg claude "$CLAUDE" --slurpfile m "$mine" "$defs"'
-      $m[0] as $mine | . as $live
-      | reduce $owned[] as $k ($live; if ($mine | has($k)) then .[$k] = $mine[$k] else del(.[$k]) end)
-      | (($live.hooks // {}) | keys_unsorted) as $le
-      | (($mine.hooks // {}) | keys_unsorted) as $me
-      | .hooks = (reduce ($le + ($me - $le))[] as $e ({};
-          (($mine.hooks[$e] // []) + (($live.hooks[$e] // []) | map(select(foreign)))) as $g
-          | if ($g | length) > 0 then .[$e] = $g else . end))
-      | .env = ((.env // {}) | with_entries(select(.key | IN($ours[]) | not))) + ($mine | our_env("$HOME/.claude"; $claude))
-      | if .env == {} then del(.env) else . end' "$live" > "$tmp"
-    jq empty "$tmp"
-    cp -p "$live" "$CLAUDE/.forge-settings-prev.json"
-    chmod 644 "$tmp"
-    # In every open session settings-guard compares the changed file with the base, so the two change together.
-    noted=$(mktemp "$CLAUDE/.settings.XXXXXX")
-    live=$tmp extract | jq -S . > "$noted"
-    mv "$tmp" "$live"; mv "$noted" "$base"
-    echo "settings: pushed (previous file kept at $CLAUDE/.forge-settings-prev.json)" ;;
+    if (( rc == 0 )) || [[ $done != "in sync" ]]; then echo "settings: $done"; fi
+    if (( rc )); then echo "settings: $about" >&2; fi
+    exit "$rc" ;;
   *)
     echo "usage: settings.sh status|diff|pull|push [--force]|wrapper|unwrap|try <wrapper>" >&2; exit 64 ;;
 esac

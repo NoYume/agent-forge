@@ -733,16 +733,14 @@ When commands still fail after that, macOS no longer accepts the profile or `san
 ~/agent-forge/scripts/settings.sh unwrap
 ```
 
-It takes `CLAUDE_CODE_SHELL_PREFIX` out of the live settings and nothing else, and commands run without protection. Each session start tries the wrapper and puts the variable back once it works. Until then:
+It takes `CLAUDE_CODE_SHELL_PREFIX` out of the live settings and nothing else, and commands run without protection. Each session start tries the wrapper and puts the variable back once it works. Until then, each start says that protection is off and why. Other changes to `settings/claude.json` go live as before. Two things are different:
 
-- each start says that protection is off;
-- no other change to `settings/claude.json` goes live;
-- `settings-guard` reports the variable at each change of the settings, and `sync.sh` makes no dated copies;
-- `scripts/settings.sh pull` takes the variable out of `settings/claude.json` too.
+- `settings-guard` reports the missing variable at each change of the settings, until the next session start;
+- `scripts/settings.sh pull` takes the variable out of `settings/claude.json` too, and says so.
 
-So when a macOS update has taken `sandbox-exec` away for good, switch the wrapper off with a PR as well, as described next.
+When a macOS update has taken `sandbox-exec` away for good, switch the wrapper off with a PR as well, as described next.
 
-`link.sh` tries a new version of `home-guard` and its profile together before they replace the old ones, once as a hook and once as a Bash call. When one of the two fails, takes longer than 5 seconds or can still write the settings, the old files stay and the session start says why.
+`link.sh` tries a new version of `home-guard` and its profile together before they replace the old ones: as a hook and as a Bash call. When one of these fails, takes longer than 5 seconds or can still write the settings, the old files stay and the session start says why. The rest of the update goes live. `push` adds the variable only when the wrapper in `~/.claude/hooks/` works. It leaves a variable that is live where it is, also when the wrapper no longer works, because only the user switches the protection off. Only a missing `git-guard.sh` in `~/.claude/hooks/` keeps `link.sh` from pushing the settings, because they would name a file that isn't there.
 
 **Switching it off.** For one command, the user runs it in their own terminal. To switch it off for good, a PR takes `CLAUDE_CODE_SHELL_PREFIX` out of `env` in `settings/claude.json`, and the next session start takes it out of the live settings. `unwrap` is only for a wrapper that is broken: when it works, the next session start puts the variable back. A session that is open keeps the wrapper until it is restarted, because Claude Code doesn't unset a variable in a running session. The copies in `~/.claude/hooks/` stay, so its commands go on working.
 

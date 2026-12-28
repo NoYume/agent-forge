@@ -93,20 +93,25 @@ done < <(pairs)
 # Sessions run these files all the time. The new ones get their names once they are whole. home-guard and its profile only work
 # together, and a pair that doesn't work would stop every command of every session, so it has to run one first.
 # git knows each version that the checkout had, so a copy that it doesn't know was changed in hooks/.
+# hold <message>: a file in hooks/ stays as it was. That alone doesn't keep the settings from going live.
+held=0
+hold() { echo "$1" >&2; held=1; }
+wrapper=$(jq -r '.env.CLAUDE_CODE_SHELL_PREFIX // empty' "$FORGE/settings/claude.json")
 for group in 'home-guard.sb home-guard' git-guard.sh; do
+  if [[ $group == home-guard* && -z $wrapper ]]; then continue; fi   # sessions that are still open keep the copy they have
   behind=''
   for name in $group; do
     src="$FORGE/review/$name"; dest="$CLAUDE/hooks/$name"
-    if [[ ! -e $src ]]; then problem "missing in agent-forge: review/$name"; continue 2; fi
+    if [[ ! -e $src ]]; then hold "missing in agent-forge: review/$name"; continue 2; fi
     if [[ ! -L $dest && ( -x $dest || ! -x $src ) ]] && cmp -s "$src" "$dest"; then continue; fi
-    if [[ $action == check ]]; then problem "not the file of agent-forge: $dest"
+    if [[ $action == check ]]; then hold "not the file of agent-forge: $dest"
     elif (( dry )); then echo "would copy: $src -> $dest"
     else behind+=" $name"; fi
   done
   [[ -n $behind ]] || continue
   edited=$(cd "$FORGE/review" && git diff --name-only --relative HEAD -- $group 2>/dev/null) ||
-    { problem "not copied, because git can't tell whether it has uncommitted changes: $FORGE/review/${group// /, }. git -C $FORGE diff HEAD says why."; continue; }
-  if [[ -n $edited ]]; then problem "not copied, because it has uncommitted changes: $FORGE/review/${edited//$'\n'/, }"; continue; fi
+    { hold "not copied, because git can't tell whether it has uncommitted changes: $FORGE/review/${group// /, }. git -C $FORGE diff HEAD says why."; continue; }
+  if [[ -n $edited ]]; then hold "not copied, because it has uncommitted changes: $FORGE/review/${edited//$'\n'/, }"; continue; fi
   mkdir -p "$CLAUDE/hooks"
   new=$(mktemp -d "$CLAUDE/hooks/.new.XXXXXX") why=''
   for name in $group; do
@@ -115,16 +120,19 @@ for group in 'home-guard.sb home-guard' git-guard.sh; do
   if [[ -z $why && $group == *home-guard ]]; then
     why=$("$FORGE/scripts/settings.sh" try "$new/home-guard" 2>&1) || why="not copied, because the new home-guard doesn't work: $why. The files in $CLAUDE/hooks stay as they were."
   fi
-  if [[ -n $why ]]; then problem "$why"; rm -rf "$new"; continue; fi
+  if [[ -n $why ]]; then hold "$why"; rm -rf "$new"; continue; fi
   for name in $behind; do
     dest="$CLAUDE/hooks/$name" changed=0
     if [[ -f $dest && ! -L $dest ]] && ! { [[ -s $dest ]] && git -C "$FORGE" cat-file -e "$(git hash-object --no-filters "$dest")"; } 2>/dev/null; then changed=1; fi
-    mv -f "$new/$name" "$dest" || { problem "could not be copied: $dest"; continue; }
+    mv -f "$new/$name" "$dest" || { hold "could not be copied: $dest"; continue; }
     echo "copied: $dest"
     if (( changed )); then echo "$dest had been changed there, and is agent-forge's file again" >&2; fi
   done
   rm -rf "$new"
 done
+if [[ $action != check && $dry == 0 && ! -x $CLAUDE/hooks/git-guard.sh ]]; then
+  problem "the guard is missing, so the settings stay as they are: $CLAUDE/hooks/git-guard.sh"
+fi
 
 if [[ $action == unlink ]]; then
   # The restored CLAUDE.md imports from agent-forge. Point it at copies beside it instead.
@@ -136,7 +144,15 @@ if [[ $action == unlink ]]; then
     echo "restored: $CLAUDE/AGENTS.md"
     echo "Settings were left as they are. Take the hooks that name ~/agent-forge out of $CLAUDE/settings.json by hand before the next session starts. Otherwise that start links everything again."
   fi
-  (( problems == 0 )) || { echo "link.sh: not done. Keep $FORGE for now, because a link into a folder that is gone can stop every command of a session. Repair what the lines above name, then run $FORGE/scripts/link.sh --unlink again." >&2; exit 1; }
+  if (( ! dry )); then
+    for l in "$CLAUDE"/hooks/*; do
+      if [[ -L $l && $(readlink "$l") == "$FORGE"/* ]]; then problem "still a link: $l"; fi
+    done
+    # Without the checkout there is no settings.sh to switch off a wrapper that stops every command.
+    rc=0; out=$("$FORGE/scripts/settings.sh" wrapper 2>&1) || rc=$?
+    if (( rc == 2 )); then problem "$out"; fi
+  fi
+  (( problems == 0 )) || { echo "link.sh: not done. Keep $FORGE for now, because without it every command of a session could fail. Repair what the lines above name, then run $FORGE/scripts/link.sh --unlink again." >&2; exit 1; }
   exit 0
 fi
 
@@ -156,7 +172,7 @@ for rel in $retired; do
 done
 
 if [[ $action == check ]]; then
-  (( problems == 0 )) || exit 1
+  (( problems + held == 0 )) || exit 1
   exit 0
 fi
 (( problems == 0 )) || exit 1
@@ -164,5 +180,6 @@ fi
 if (( dry )); then
   "$FORGE/scripts/settings.sh" status
 else
-  "$FORGE/scripts/settings.sh" push
+  "$FORGE/scripts/settings.sh" push || held=1
 fi
+(( held == 0 )) || exit 1
