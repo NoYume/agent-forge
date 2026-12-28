@@ -103,7 +103,7 @@ A message is a line of the script's own that says something could not be done. `
 
 A message with a changed result is listed because it can be either: a good fallback that says so, or a warning that nobody reads. In a well-known study of failures in production, all but one of the errors that were wrongly ignored had been logged.
 
-**New listed places** would drown among the old ones. So a file holds each of them by its script and the text of its call, and the job names every place that isn't in the file in its first lines. The author reads it, says in the PR's `## Verification` why the result is safe and adds it to the file. The first lines also name a script that makes fewer different calls than its line in the list says, because a removed call is one way to quiet the check.
+**New listed places** would drown among the old ones. So a file holds each of them by its script and the text of its call, and the job names every place that isn't in the file in its first lines, right after what is red. The author reads it, says in the PR's `## Verification` why the result is safe and adds it to the file. While something is red the file can't be changed that way, because a red place can be listed too. The first lines also name a script that makes fewer different calls than its line in the list says, because a removed call is one way to quiet the check.
 
 **A red hit is tried again on the spot.** It's red only when it comes back. Otherwise it's listed as unstable. When the runs that should confirm it don't end, the check ends with an error that names the place, unless the call is red in another row.
 
