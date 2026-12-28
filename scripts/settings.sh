@@ -19,19 +19,25 @@ base="$CLAUDE/.forge-settings-base.json"   # the owned part as of the last push
 owned='["attribution","autoMode","effortLevel","enabledPlugins","extraKnownMarketplaces","includeGitInstructions","model","modelSettings","permissions","skipDangerousModePermissionPrompt","skipWorkflowUsageWarning","statusLine","theme"]'
 # Hooks whose command matches this belong to another tool and stay untouched.
 foreign='\.orca/agent-hooks'
+# Variables in env that agent-forge owns. Claude Code takes a value as it stands, so the file in the repo has $HOME/.claude in
+# front of a path, and the live file the real folder.
+ours='^CLAUDE_CODE_SHELL_PREFIX$'
 
-defs='def foreign: any(.hooks[]?; (.command // "") | test($foreign));
+defs='def swap_folder($from; $to): if type == "string" and startswith($from + "/") then $to + ltrimstr($from) else . end;
+      def our_env($from; $to): (.env // {}) | with_entries(select(.key | test($ours)) | .value |= swap_folder($from; $to));
+      def foreign: any(.hooks[]?; (.command // "") | test($foreign));
       def mixed: any(.hooks[]?; (.command // "") | test($foreign)) and any(.hooks[]?; (.command // "") | test($foreign) | not);'
 
-# The owned keys of the live file, plus the hook groups no other tool owns.
+# The owned keys of the live file, plus the hook groups and variables no other tool owns.
 extract() {
-  jq --argjson owned "$owned" --arg foreign "$foreign" "$defs"'
+  jq --argjson owned "$owned" --arg foreign "$foreign" --arg ours "$ours" --arg claude "$CLAUDE" "$defs"'
     if any(.hooks[]?[]?; mixed) then error("a hook group mixes agent-forge hooks with another tool'"'"'s") else . end
     | . as $s
     | reduce $owned[] as $k ({}; if ($s | has($k)) then .[$k] = $s[$k] else . end)
     | .hooks = (($s.hooks // {})
         | with_entries(.value |= map(select(foreign | not)))
-        | with_entries(select(.value | length > 0)))' "$live"
+        | with_entries(select(.value | length > 0)))
+    | .env = ($s | our_env($claude; "$HOME/.claude")) | if .env == {} then del(.env) else . end' "$live"
 }
 same() { diff -q <(jq -S . <<<"$1") <(jq -S . <<<"$2") >/dev/null; }
 
@@ -70,15 +76,27 @@ case $cmd in
       echo "settings: $live changed since the last push. Run 'settings.sh diff', then pull the change into a worktree or push with --force." >&2
       exit 1
     fi
+    if [[ ! -w $live ]]; then
+      echo "settings.sh: $live can't be written here. home-guard refuses that to every command of a session, so run this in your own terminal: $FORGE/scripts/settings.sh $*" >&2
+      exit 1
+    fi
+    # Every command of every session runs through the wrapper, so the live file never names one that doesn't work.
+    prefix=$(jq -r --arg ours "$ours" --arg foreign '' --arg claude "$CLAUDE" "$defs"'our_env("$HOME/.claude"; $claude).CLAUDE_CODE_SHELL_PREFIX // empty' "$mine")
+    if [[ -n $prefix ]] && ! "$prefix" :; then
+      echo "settings: nothing was pushed, because $prefix doesn't work" >&2
+      exit 1
+    fi
     tmp=$(mktemp "$CLAUDE/.settings.XXXXXX")
-    jq --argjson owned "$owned" --arg foreign "$foreign" --slurpfile m "$mine" "$defs"'
+    jq --argjson owned "$owned" --arg foreign "$foreign" --arg ours "$ours" --arg claude "$CLAUDE" --slurpfile m "$mine" "$defs"'
       $m[0] as $mine | . as $live
       | reduce $owned[] as $k ($live; if ($mine | has($k)) then .[$k] = $mine[$k] else del(.[$k]) end)
       | (($live.hooks // {}) | keys_unsorted) as $le
       | (($mine.hooks // {}) | keys_unsorted) as $me
       | .hooks = (reduce ($le + ($me - $le))[] as $e ({};
           (($mine.hooks[$e] // []) + (($live.hooks[$e] // []) | map(select(foreign)))) as $g
-          | if ($g | length) > 0 then .[$e] = $g else . end))' "$live" > "$tmp"
+          | if ($g | length) > 0 then .[$e] = $g else . end))
+      | .env = ((.env // {}) | with_entries(select(.key | test($ours) | not))) + ($mine | our_env("$HOME/.claude"; $claude))
+      | if .env == {} then del(.env) else . end' "$live" > "$tmp"
     jq empty "$tmp"
     cp -p "$live" "$CLAUDE/.forge-settings-prev.json"
     chmod 644 "$tmp"

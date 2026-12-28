@@ -28,6 +28,8 @@ pairs() {
     global/CLAUDE.md CLAUDE.md \
     global/RTK.md RTK.md \
     review/git-guard.sh hooks/git-guard.sh \
+    review/home-guard hooks/home-guard \
+    review/home-guard.sb hooks/home-guard.sb \
     review/agent-repo-setup bin/agent-repo-setup \
     review/agent-automerge bin/agent-automerge \
     review/templates/agent-repo templates/agent-repo \
@@ -96,7 +98,7 @@ if [[ $action == unlink ]]; then
     cp "$FORGE/global/AGENTS.md" "$CLAUDE/AGENTS.md"
     sed -i.forge-tmp -e 's#^@~/agent-forge/global/#@#' "$CLAUDE/CLAUDE.md" && rm -f "$CLAUDE/CLAUDE.md.forge-tmp"
     echo "restored: $CLAUDE/AGENTS.md"
-    echo "Settings were left as they are. Remove the sync.sh and lint-loop-due.sh hooks from $CLAUDE/settings.json by hand."
+    echo "Settings were left as they are. Remove the hooks that name ~/agent-forge from $CLAUDE/settings.json by hand."
   fi
   exit 0
 fi
