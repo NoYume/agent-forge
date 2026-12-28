@@ -32,7 +32,7 @@ else
   out=$("$FORGE/scripts/settings.sh" wrapper 2>&1)
   [[ -z $out || $out == "$state" ]] || add "$out"
 fi
-[[ -n $(find "$HOME/Backups" -maxdepth 1 -name 'claude-*.tar.gz' -mtime -14 2>/dev/null) ]] ||
+[[ -n $(find "$HOME/Backups/" -maxdepth 1 -name 'claude-*.tar.gz' -mtime -14 2>/dev/null) ]] ||
   add "$HOME/Backups has no full archive from the last 14 days. Run $FORGE/scripts/backup.sh."
 
 [[ -z $problems ]] && exit 0

@@ -517,6 +517,8 @@ days_ago() { perl -e 'my $t = time - 86400 * shift; utime($t, $t, shift) or die'
 days_ago 13; go scripts/doctor.sh; is "an archive of 13 days" "0 " "$rc $out"
 days_ago 15; go scripts/doctor.sh; is "an archive of 15 days: status" 2 "$rc"; has "an archive of 15 days: message" "14 days" "$out"
 go scripts/backup.sh; go scripts/doctor.sh; is "a newer one beside it" "0 " "$rc $out"
+mv "$c/home/Backups" "$c/elsewhere"; ln -s "$c/elsewhere" "$c/home/Backups"
+go scripts/doctor.sh; is "~/Backups is a link" "0 " "$rc $out"
 : >"$c/home/.claude/hooks/home-guard"
 go scripts/doctor.sh; has "doctor.sh tries the wrapper" "every command of a session runs through $c/home/.claude/hooks/home-guard, and it doesn't work: a command that it starts does nothing" "$out"
 go scripts/link.sh; jq 'del(.env)' "$live" >"$c/x"; cp "$c/x" "$live"
