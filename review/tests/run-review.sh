@@ -1922,6 +1922,17 @@ aok "the label is added when the sign-off is gone" test "$(posts "$c" 'POST repo
 next_push "$c" '.files["src/a.ts"] = "a3 modified -"'
 aok "and only once" test "$(posts "$c" 'POST repos/o/r/issues/7/labels')" = 0
 
+# A first review that stops before it writes anything has still run, so a sign-off after it is none without a review. That
+# also holds when the record had to go without the files the review saw.
+for how in whole cut; do
+  c=$(acase "$one_finding"); cannot "$c" jq '.labels.add | length > 0'
+  arun "$c" PATH="$c/bin:$here/review-cases/bin:$PATH"
+  # The record of a stop that is too large for a check is tested below. Here it only lacks the files.
+  [[ $how == whole ]] || edit "$c/check.$(cat "$c/check-id").json" '.output.text |= (fromjson | .reviewed = null | tojson)'
+  edit "$c/facts.json" '.signoff = true | .signed_here = true'; again "$c"
+  aok "a sign-off after a first review that stopped says that there was one ($how)" jq -e '.conclusion == "success" and .output.title == "Signed off by the owner"' <(check_of "$c")
+done
+
 # A reply or a reopening that GitHub refuses on every run hides nothing else. The threads and the summary come out, the run
 # ends red, and the rerun tries again only what is missing.
 for what in reply reopening; do

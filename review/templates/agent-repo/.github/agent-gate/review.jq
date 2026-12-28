@@ -250,7 +250,7 @@ def sign_off($f):
   | .findings |= map(if .state == "open" then .state = "overridden" | ._reply = "Signed off by the owner." | del(._why)
                      elif closed and .held == true then .cleared = true else . end)
   | .signoff = {head: $f.head, covers: ((.signoff.covers // []) + $now | unique),
-                no_review: (if .signoff != null then .signoff.no_review == true else .reviewed == null end)};
+                no_review: (if .signoff != null then .signoff.no_review == true else .reviewed == null and (.reviews // 0) == 0 end)};
 
 # What a list does to the record. A list for a PR whose files are what the last review saw settles
 # replies and raises nothing ($mode is "settle").
