@@ -285,7 +285,8 @@ quick "a 200KB word that names a file" allow "cat > \"$(fill / 200000)\"; git co
 quick "a folder in a word of 200KB" deny "cd \"$(times 'mktemp ' 30000)\$x\"; git push origin main"
 quick "3000 times eval" deny "$(times 'eval ' 3000)git push origin main"
 quick "3000 times eval, with no commit or push" allow "$(times 'eval ' 3000)git status"
-# What the guard asks for a word that may be none doesn't grow with the rest of the command.
+# What the guard asks for a clone, or for a word that may be none, doesn't grow with the rest of the command.
+quick "50 clones in front of a long message" allow "cd ../alias; $(times 'git clone u a; ' 50)git -C a commit -m '$(times 'word ' 11000)'"
 quick "a checkout with 1500 variables" allow "git checkout $(times '$A ' 1500)feature/y && git commit -m x"
 quick "2300 times for-each-repo" deny "git $(times 'for-each-repo --config=x ' 2300)push origin feature/x"
 # In a loop the guard asks git only so often. What it asked before the loop doesn't count.
