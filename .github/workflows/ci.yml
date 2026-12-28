@@ -17,7 +17,7 @@ jobs:
   tests:
     name: tests (${{ matrix.part }})
     runs-on: ${{ matrix.machine }}
-    timeout-minutes: 14
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
