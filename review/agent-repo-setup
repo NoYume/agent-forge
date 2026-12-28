@@ -142,8 +142,9 @@ gate_diff() {
       for (p in r) if (!(p in t) && p ~ /^\.github\/agent-gate\//) print "removed " p
     }' | sort) || return 3
   if [[ -f $TEMPLATES/REVIEW.md ]]; then
-    grep -q '^REVIEW\.md ' <<<"$mine"
-    case $? in 0) ;; 1) gate_changes+=${gate_changes:+$'\n'}'added REVIEW.md' ;; *) return 3 ;; esac
+    found=$(grep -c '^REVIEW\.md ' <<<"$mine")   # no count: see look_in
+    (( $? < 2 )) && [[ -n $found ]] || return 3
+    (( found )) || gate_changes+=${gate_changes:+$'\n'}'added REVIEW.md'
   fi
   [[ -z $gate_changes ]]
 }
@@ -311,9 +312,10 @@ if [[ $mode == update ]]; then
   def=${def#origin/}; def=${def:-main}
   on_target() { grep -qE '^[[:space:]]*pull_request_target:'; }
   # brings <test> <the file on dev> <file>: true when the template passes the test and the file on dev doesn't.
+  # The file on dev comes through a pipe. A test that is skipped for want of a <<< (see look_in) would count as a no.
   brings() {
     local rc
-    "$1" <<<"$2"; rc=$?
+    "$1" < <(printf '%s\n' "$2"); rc=$?
     (( rc )) || return 1
     (( rc > 1 )) || { "$1" <"$TEMPLATES/$3"; rc=$?; }
     (( rc < 2 )) || step_failed "searching $3"
