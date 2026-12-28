@@ -298,6 +298,8 @@
   {"name": "a finding after the sign-off blocks", "kind": "outcome", "record": true, "f1": {"state": "overridden"},
    "facts": {"record": {"signoff": {"head": "h1", "covers": ["f1"], "no_review": false}}, "threads": {"4711": {"resolved": true}}}, "list": [{"path": "src/b.ts"}],
    "want": {".record.findings | map([.id, .state])": [["f1", "open"], ["f2", "open"]], ".verdict": "fail", ".record.signoff": null, ".post.reopen | map(.id)": ["f1"]}},
+  {"name": "a thread that is still open is not reopened", "kind": "outcome", "record": true, "same_files": true, "f1": {"state": "overridden"}, "result": {"status": "none"},
+   "want": {".record.findings[0].state": "open", ".post.reopen": [], ".verdict": "fail"}},
   {"name": "a draft is red and keeps its findings", "kind": "outcome", "record": true, "facts": {"draft": true}, "result": {"status": "none"},
    "want": {".verdict": "fail", ".cause": "draft", ".title": "No review: the PR is a draft", ".record.findings == $facts[0].record.findings": true,
             ".post": {"threads": [], "replies": [], "resolve": [], "reopen": [], "summary": null}}},

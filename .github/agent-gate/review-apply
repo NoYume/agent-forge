@@ -31,7 +31,8 @@
 # The app writes the label, the threads, the replies and the summary. Threads are resolved and
 # reopened with REVIEW_THREAD_TOKEN, the workflow's own token: GitHub refuses the app. A refused
 # resolve changes no verdict. The summary names the thread, and it stays open. A refused reopening is
-# named the same way, and one that fails for another reason is an error.
+# named the same way, and one that fails for another reason is an error. When it fails on every run, someone
+# reopens the thread by hand and reruns the review, because a thread that is open is not reopened.
 # A check's text holds 65,535 bytes. A record over that is refused before anything is posted: the
 # verdict is red with the cause record-too-large and the check has no text.
 # Once the arguments are read, any error also completes the check as a failure under the title "The
@@ -220,7 +221,7 @@ threads() { # threads <resolve|reopen> <mutation>
       fi
       [[ $verb == resolve ]] ||
         jq -e '.errors | length > 0 and all(.[]; .type == "FORBIDDEN" or .type == "NOT_FOUND")' "$tmp/out" >/dev/null 2>&1 ||
-        die "can't reopen the thread of $fid: $(head -n 1 "$tmp/err")"
+        die "can't reopen the thread of $fid. Reopen it by hand, then rerun the review. GitHub said: $(head -n 1 "$tmp/err")"
     fi
     printf 'The review could not %s the thread of %s. It stays as it is until someone with write access changes it.\n' "$verb" "$fid" | tee -a "$tmp/notes.txt" >&2
   done <"$tmp/threads"

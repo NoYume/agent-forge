@@ -344,7 +344,7 @@ def outcome($verdict; $cause; $f; $post):
               {threads: [$rec.findings[] | select(.comment == null and .state == "open") | {id, path, line, body: (.text | prose(1000))}],
                replies: [$rec.findings[] | select(._reply != null and .comment != null) | {id, comment, body: reply_body}],
                resolve: [$rec.findings[] | select(closed) | thread_ref($f) as $t | select((thread($f) // {}).resolved != true) | $t],
-               reopen: [$rec.findings[] | select(._reopen == true and .state == "open") | thread_ref($f)],
+               reopen: [$rec.findings[] | select(._reopen == true and .state == "open") | thread_ref($f) as $t | select((thread($f) // {}).resolved != false) | $t],
                summary: ($rec | .findings |= map(bare) | summary($cause; $f))}
             else nothing end),
      labels: {add: (if $post and ($rec._held_now == true or any($rec.findings[]; ._held_now == true)) then ["needs-review"] else [] end)}};
