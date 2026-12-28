@@ -14,7 +14,7 @@ tmp=$(mktemp -d)
 # while an EXIT trap is set, so the trap checks that the end was reached.
 finished=0
 trap 'rm -rf "$tmp"; (( finished )) || { echo "${0##*/}: stopped before its end" >&2; exit 1; }' EXIT
-unset STUB_FAIL
+unset STUB_FAIL STUB_SAYS
 
 fail=0; n=0
 bad() { fail=$((fail + 1)); printf 'FAIL  %s\n' "$1"; }
@@ -355,6 +355,15 @@ want_rc "the next run" 0
 has "adds its row" "$t" "| #102 | - | - | - | signed off, no review | - | - |  |"
 check_not "and names no unread PR" grep -q 'could not be read' "$t"
 check_not "nor on stderr" test -s "$d/err"
+# A broken connection's error names an address of this machine's network. The table is public, so it is cut off there.
+for says in 'read tcp 192.168.1.23:50312->140.82.112.5:443: read: connection reset by peer' \
+  'write tcp 192.168.1.23:50312->140.82.112.5:443: write: broken pipe' 'dial tcp: lookup api.github.com on 192.168.1.1:53: no such host'; do
+  rm -f "$t"
+  STUB_FAIL=pulls/102/commits STUB_SAYS="Get \"https://api.github.com/x\": $says" run NoYume/x --table "$t"
+  want_rc "a connection that breaks, ${says%% tcp*}" 0
+  has "a connection that breaks, ${says%% tcp*}: the reason has no address" "$t" \
+    "- PR #102 could not be read: can't list PR #102's commits: Get \"https://api.github.com/x\": the connection failed. It has no row, and the next run tries it again."
+done
 # A PR that no run can read: more commits than GitHub lists, or a record in an odd shape.
 setup unread-for-good 104 103 102
 echo '{"102": 251}' >"$d/totals.json"

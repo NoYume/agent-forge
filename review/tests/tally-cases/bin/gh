@@ -8,13 +8,13 @@
 #   earlier-<n>.json  the same for the commit before the head, which is e<n> ten times. Without the file
 #                     the PR has only its head.
 #   totals.json       {"<n>": <count>}: the count of commits that PR n names, when it isn't the number of those listed
-# A call whose arguments contain $STUB_FAIL fails with HTTP 500.
+# A call whose arguments contain $STUB_FAIL fails with HTTP 500, or with the line in $STUB_SAYS when that is set.
 set -uo pipefail
 
 orig=$*
 printf '%s\n' "$orig" >>"$STUB_DIR/log"
 if [[ -n ${STUB_FAIL:-} && " $orig " == *"$STUB_FAIL"* ]]; then
-  echo "gh: Server Error (HTTP 500)" >&2; exit 1
+  echo "${STUB_SAYS:-gh: Server Error (HTTP 500)}" >&2; exit 1
 fi
 d=$STUB_DIR
 
