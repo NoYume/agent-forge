@@ -31,6 +31,8 @@ else
   esac
   out=$("$FORGE/review/home-guard" : 2>&1) || add "home-guard doesn't work, and every command of a session runs through it: $out"
 fi
+[[ -n $(find "$HOME/Backups" -maxdepth 1 -name 'claude-*.tar.gz' -mtime -14 2>/dev/null) ]] ||
+  add "$HOME/Backups has no full archive from the last 14 days. Run $FORGE/scripts/backup.sh."
 
 [[ -z $problems ]] && exit 0
 printf 'agent-forge needs attention:\n%s' "$problems" >&2
