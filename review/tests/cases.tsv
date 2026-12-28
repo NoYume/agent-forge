@@ -1897,6 +1897,10 @@ deny	feature	git config set core.hooksPath /dev/null
 deny	feature	git config core.hooksPath ""
 deny	feature	git config --global --add core.hooksPath /x
 deny	feature	git config --replace-all core.hooksPath /x
+deny	feature	git -c user.name=t -c CORE.HooksPath=/x commit -m x
+deny	feature	git -c user.name=t -c "a.b=git push origin main" status
+allow	feature	git -c user.name=t -c CORE.QuotePath=off status
+allow	feature	git -c user.name=t -c "a.b=git push origin fix/a" status
 deny	feature	git rebase -ix "git commit --amend --no-verify" dev
 # An operator in a quoted value doesn't hide the environment behind it.
 deny	feature	gh secret set AGENT_APP_KEY --body "$(cat key.pem | base64)" --env agent-verdict
@@ -4198,6 +4202,155 @@ deny	feature	B=main; run() { X=1 "$@"; }; run B=feature/x; git push origin "$B"
 allow	feature	A=(B=feature/x C=y); export "${A[@]}"; git push origin "$B"
 allow	feature	A=(CI=1 bun test); env "${A[@]}"; git push origin feature/x
 allow	feature	A=(git commit -m x); X=1 "${A[@]}"
+# An expansion that only zsh or a newer bash can tell, where a word decides.
+deny	feature	b=MAIN; git push origin ${(L)b}
+deny	feature	b=MAIN; git push origin "${(L)b}"
+deny	feature	b=MAIN; git push origin HEAD:${(L)b}
+deny	feature	b=MAIN; git push origin HEAD:refs/heads/${(L)b}
+deny	feature	c='git push origin main'; ${=c}
+deny	feature	c='git push origin main'; $=c
+deny	feature	c='git push origin main'; ${~=c}
+deny	feature	c='git push origin main'; ${(z)c}
+deny	feature	c='git push origin main'; ${(s: :)c}
+deny	feature	c='origin main'; git push ${=c}
+deny	feature	c='origin main'; git push $=c
+deny	feature	git push origin ${(e):-main}
+deny	feature	git push origin ${:-main}
+deny	feature	git push origin ${(L):-MAIN}
+deny	feature	git ${:-push} origin main
+deny	feature	s=PUSH; git ${(L)s} origin main
+deny	feature	g=GIT; ${(L)g} push origin main
+deny	feature	b=MAIN; git push origin ${${b}:l}
+deny	feature	b=main.x; git push origin ${b:r}
+deny	feature	b=MAIN; git push origin ${b@L}
+deny	feature	f=-N; git commit ${(L)f} -m x
+deny	feature	b=MAIN; git checkout ${(L)b} && git commit -m x
+deny	feature	b=main; git checkout ${=b} && git commit -m x
+deny	feature	c='git push origin main'; sudo ${(z)c}
+deny	feature	b=Main; git push origin ${b,}
+deny	feature	b=Main; git push origin ${b,,[A-Z]}
+deny	feature	b=x; git push origin ${b:s/x/main/}
+deny	feature	b=x/main; git push origin $b:t
+deny	feature	b=MAIN; git push origin "HEAD:$b:l"
+deny	feature	b=main/x; git push origin "$b:h"
+deny	feature	b=MAIN; git push origin "ma${(L)N}"
+deny	feature	b=MAIN; git push origin "HEAD:refs/heads/${(L)b}"
+deny	feature	b=MAIN; git push origin "fix/${(L)N}:${(L)b}"
+deny	feature	zsh <<'EOF'{nl}c='git push origin main'{nl}${(z)c}{nl}EOF
+deny	feature	V=x; git checkout MA${(U)V} && git commit -m x
+# One that the guard works out, or that stands where nothing depends on it.
+allow	feature	G='git -C ../feature'; ${=G} status
+allow	feature	c='printf %s x'; ${(z)c}
+allow	feature	G='git -C ../feature'; ${=G} commit -m x
+allow	feature	c='origin feature/x'; git push ${=c}
+allow	feature	for f in ${(f)"$(git ls-files)"}; do echo "$f"; done; git push origin feature/x
+allow	feature	x=${(L)USER}; git commit -m "$x"
+allow	feature	git commit -m "${(j:, :)parts}"
+allow	feature	git commit -am "${(L)x}"
+allow	feature	git commit -m x -- ${(f)"$(git diff --name-only)"}
+allow	feature	print -l ${(k)aliases}; git push origin feature/x
+allow	feature	f=a/b.sh; bash ${f:h}/c.sh; git commit -m x
+allow	feature	git log --format="${(q)f}" -3
+allow	feature	git commit -m 'git push origin ${(L)b} is refused'
+allow	feature	grep '^main$=' x; git push origin feature/x
+allow	feature	git push origin "$(git branch --show-current)"
+allow	feature	b=feature/x; git push origin ${b:l}
+allow	feature	[[ ${(L)x} == y ]] && git commit -m x
+allow	feature	b=Feature/x; git push origin ${b,,}
+allow	feature	b=feature/x; git push origin ${b^^}
+allow	feature	b=fix/a; git push origin $b:refs/heads/fix/a
+allow	feature	N=A; git push origin "fix/${(L)N}"
+allow	feature	N=A; git checkout -b "fix/${(L)N}" && git push origin "HEAD:refs/heads/fix/${(L)N}"
+allow	feature	for f in a/b.c; do git push origin "fix/${f:t:r}"; done
+allow	feature	git merge "${(L)N}"; git rebase "${b:t:r}"; git cherry-pick ${(L)c}
+allow	feature	V=x; git checkout -b M-${(U)V} && git commit -m x
+# The text, the author and the date of a commit may stand in one word with their flag.
+allow	feature	m=x; git commit --message="${m^}"
+allow	feature	m=x; git commit -m"${m^}"
+allow	feature	m=x; git commit -am"${m^}"
+allow	feature	n=t; git commit -m x --author="${n^} <t@example.com>"
+allow	feature	D=now; git commit -m x --date="${D@Q}"
+deny	main	m=x; git commit --message="${m^}"
+deny	main	m=x; git commit -m"${m^}"
+deny	feature	f=N; git commit "-${f,}m" x
+deny	feature	f=N; git commit -a"${f,}" -m x
+deny	feature	m=x; git commit -m x "${m^}"
+deny	feature	b=AIN; git switch -Cm"${b,,}" && git commit -m x
+deny	feature	b=AIN; git checkout -Bm"${b,,}" && git commit -m x
+# A variable in the pattern of another one.
+deny	feature	R=origin; b=origin/main; git push "$R" "${b#$R/}"
+deny	feature	R=origin; b=origin/main; git push "$R" "${b#"$R"/}"
+deny	feature	b=main.x; S=.x; git push origin "${b%$S}"
+deny	feature	b=xmain; S=x; git push origin "${b/$S/}"
+deny	feature	b=xain; S=x; T=m; git push origin "${b/$S/$T}"
+deny	feature	P='*/'; b=origin/main; git push origin "${b##$P}"
+deny	feature	S=x; for b in main.x; do git push origin "${b%.$S}"; done
+deny	feature	n=4; b=mainx; git push origin "${b:0:$n}"
+deny	feature	R=origin; b=origin/main; git checkout "${b#$R/}" && git commit -m x
+allow	feature	R=origin; b=origin/feature/x; git push "$R" "${b#$R/}"
+allow	feature	b=fix/a.x; S=.x; git push origin "${b%$S}"
+allow	feature	b=$(git branch --show-current); git push origin "${b#$R/}"
+# A pattern that only a run would tell may cut nothing off.
+deny	feature	b=main; R=$(git remote); git push origin "${b#$R/}"
+deny	feature	b=main; git push origin HEAD:${b##*$X}
+deny	feature	for b in main dev; do git push origin "${b%$s}"; done
+deny	feature	b=main; git push origin "${b/$X/}"
+deny	feature	b=main; git checkout "${b%%$X*}" && git commit -m x
+deny	feature	d=../main; cd "${d%$X}" && git commit -m x
+deny	feature	d=../main; git -C "${d#$X}" commit -m x
+deny	feature	c=commit; f=--no-verify; git $c "${f%$X}" -m x
+deny	feature	k=core.hooksPath=/x; git -c "${k#$X}" commit -m x
+allow	feature	b=feature/x; R=$(git remote); git push origin "${b#$R/}"
+allow	feature	b=feature/x; git push origin HEAD:${b##*$X}
+allow	feature	for b in feature/x fix/a; do git push origin "${b%$s}"; done
+allow	feature	b=feature/x; git push origin "${b/$X/}"
+allow	feature	b=other; git checkout "${b%%$X*}" && git commit -m x
+allow	feature	d=../tree; cd "${d%$X}" && git commit -m x
+allow	feature	d=../tree; git -C "${d#$X}" commit -m x
+allow	feature	c=commit; f=--verbose; git $c "${f%$X}" -m x
+allow	feature	k=user.name=t; git -c "${k#$X}" commit -m x
+# And it may cut off the remote in front of a branch.
+deny	feature	b=origin/main; R=$(git remote); git push origin "${b#$R/}"
+deny	feature	b=origin/dev; git push origin HEAD:${b##$R/}
+deny	feature	b=refs/remotes/origin/main; git push origin "${b#refs/remotes/$R/}"
+deny	feature	for b in origin/fix/a origin/main; do git push origin "${b#$R/}"; done
+deny	feature	b=origin/main; git checkout "${b#$R/}" && git commit -m x
+deny	feature	d=../main; cd "${d#$X}" && git commit -m x
+allow	feature	b=origin/fix/a; R=$(git remote); git push origin "${b#$R/}"
+allow	feature	b=origin/develop; git push origin HEAD:${b##$R/}
+allow	feature	b=refs/remotes/origin/fix/a; git push origin "${b#refs/remotes/$R/}"
+allow	feature	for b in origin/fix/a origin/fix/b; do git push origin "${b#$R/}"; done
+allow	feature	b=origin/other; git checkout "${b#$R/}" && git commit -m x
+allow	feature	b=origin/main; R=$(git remote); git fetch origin "${b#$R/}"; git commit -m x
+# The same with the variable of the pattern in braces.
+deny	feature	b=origin/main; R=$(git remote); git push origin "${b#${R}/}"
+deny	feature	b=origin/dev; git push origin HEAD:${b##"${R}"/}
+deny	feature	for b in origin/fix/a origin/main; do git push origin "${b#${R}/}"; done
+deny	feature	b=origin/main; git checkout "${b#${R}/}" && git commit -m x
+deny	feature	b=main; git push origin "${b%-${S}}"
+deny	feature	b=main; git push origin "${b/${X}/}"
+deny	feature	d=../main; cd "${d%${X}}" && git commit -m x
+deny	feature	b=main; git push origin "${b:-${X}}"
+deny	feature	C="commit -m ${Q:+${M}} --no-verify"; git $C
+allow	feature	b=origin/fix/a; R=$(git remote); git push origin "${b#${R}/}"
+allow	feature	b=origin/develop; git push origin HEAD:${b##"${R}"/}
+allow	feature	for b in origin/fix/a origin/fix/b; do git push origin "${b#${R}/}"; done
+allow	feature	b=origin/other; git checkout "${b#${R}/}" && git commit -m x
+allow	feature	b=fix/a; git push origin "${b%-${S}}"
+allow	feature	b=fix/a; git push origin "${b/${X}/}"
+allow	feature	d=../tree; cd "${d%${X}}" && git commit -m x
+allow	feature	b=fix/a; git push origin "${b:-${X}}"
+allow	feature	b=origin/main; R=$(git remote); git fetch origin "${b#${R}/}"; git commit -m x
+# The path of a folder isn't cut.
+deny	feature	A=../main; git -C $X "${A#$P}" commit --allow-empty -m x
+deny	feature	A=../main; cd $X "${A#$P}" && git commit --allow-empty -m x
+deny	feature	A=../main; git -C . -C $X "${A#${P}}" commit --allow-empty -m x
+allow	feature	A=../tree; git -C $X "${A#$P}" commit -m x
+allow	feature	A=../tree; cd $X "${A#$P}" && git commit -m x
+allow	feature	A=../main; git -C $X "${A#$P}" log -1; git commit -m x
+allow	feature	files=(${(f)"$(git diff --name-only)"}); git commit -m x
+allow	feature	files=(${(f)"$(git diff --name-only)"}); for f in $files; do bash -n $f; done; git push origin feature/x
+allow	feature	cat >x.spec.ts <<'EOF'{nl}const u = ``{nl}${(x)} push{nl}EOF{nl}bunx playwright test x.spec.ts; bash x.sh; git commit -m x
 # git, gh or a shell under another name: a link, a copy or a function.
 deny	feature	ln -s "$(command -v git)" ./g && ./g push origin main
 deny	feature	ln -s /usr/bin/git ./g && ./g push origin main
@@ -4430,6 +4583,39 @@ deny	main	mkdir b; cd b && git -C "$X" commit -m x
 deny	main	cd b && git -C "$X" push
 allow	feature	mkdir b; cd b && git -C "$X" commit -m x
 allow	main	cd ../feature/gone && git -C "$X" commit -m x
+# What looks like an assignment behind a word that is a substitution or a value is one more word.
+deny	feature	B=main; $(true A=) B=feature/x; git push origin $B
+deny	feature	B=main; `true A=` B=feature/x; git push origin $B
+deny	feature	B=main; ${X:-A=1} B=feature/x; git push origin $B
+deny	feature	B=main; V='A=1'; $V B=feature/x; git push origin $B
+deny	feature	B=.; cd ../main; $(true A=) B=../feature; git -C $B commit -m x
+deny	feature	B=main; $(true A=) git push origin $B
+deny	feature	B=main; V='A=1'; eval '$V B=feature/x'; git push origin $B
+allow	feature	B=main; A=$(true A=) B=feature/x; git push origin $B
+allow	feature	B=main; A="$(true A=)"; B=feature/x; git push origin $B
+allow	main	A='B=feature/x'; eval "$A"; git push origin $B
+allow	main	A='B=feature/x'; eval "export $A"; git push origin $B
+# Behind an export and its like, the value of a variable may hold assignments.
+deny	feature	V='BRANCH=main REMOTE=origin'; export $V; git push $REMOTE $BRANCH
+deny	feature	V='BRANCH=main'; export "$V"; git push origin $BRANCH
+deny	feature	V='BRANCH=main'; declare $V; git push origin $BRANCH
+deny	feature	V='BRANCH=main'; typeset -x $V; git push origin $BRANCH
+deny	feature	V='BRANCH=main'; readonly $V; git push origin $BRANCH
+deny	feature	p() { V='BRANCH=main'; local $V; git push origin $BRANCH; }; p
+deny	feature	V='BRANCH=main'; builtin export $V; git push origin $BRANCH
+deny	feature	V='BRANCH=main'; command export $V; git push origin $BRANCH
+deny	feature	V='BRANCH=main'; K=OTHER; export $K=1 $V; git push origin $BRANCH
+deny	feature	A='D=../main'; export $A; cd $D && git commit -m x
+allow	feature	V='BRANCH=fix/a REMOTE=origin'; export $V; git push $REMOTE $BRANCH
+allow	feature	V='BRANCH=fix/a'; export "$V"; git push origin $BRANCH
+allow	feature	V='BRANCH=fix/a'; declare $V; git push origin $BRANCH
+allow	feature	V='BRANCH=fix/a'; typeset -x $V; git push origin $BRANCH
+allow	feature	V='BRANCH=fix/a'; readonly $V; git push origin $BRANCH
+allow	feature	p() { V='BRANCH=fix/a'; local $V; git push origin $BRANCH; }; p
+allow	feature	V='BRANCH=fix/a'; builtin export $V; git push origin $BRANCH
+allow	feature	V='BRANCH=fix/a'; command export $V; git push origin $BRANCH
+allow	feature	V='BRANCH=fix/a'; K=OTHER; export $K=1 $V; git push origin $BRANCH
+allow	feature	A='D=../tree'; export $A; cd $D && git commit -m x
 # The words of an array that the command fills are the words of the command.
 deny	feature	F=(-q); git checkout ${F[@]} main && git commit --allow-empty -m x
 deny	feature	F=(-q); git switch "${F[@]}" main && git commit --allow-empty -m x
@@ -4484,6 +4670,49 @@ deny	feature	for i in a b; do T=(x); break; done; git push origin HEAD:${T}main
 allow	feature	[ -n "$X" ] && F=(-q); git checkout $F feature/y && git commit -am x
 allow	feature	[ -n "$X" ] && F=(a.txt); git checkout origin/main -- $F && git commit -am x
 allow	feature	[ -n "$X" ] && T=(x); git push origin HEAD:feature/${T}main
+# So may the name of an array that a loop takes for its variable.
+deny	feature	F=(x); for F in "$Q"; do :; done; git push origin HEAD:${F}main
+deny	feature	F=(x); for F in "$Q"; do git push origin HEAD:${F}main; done
+deny	feature	F=(x); for F in a "$Q"; do git push origin HEAD:${F}main; done
+deny	feature	F=(x); for F in a; do :; done; for F in "$Q"; do git push origin HEAD:${F}main; done
+deny	feature	F=(x); for F in main "$Q"; do break; done; git push origin HEAD:${F}main
+deny	feature	F=(x); for F in "$Q"; do :; done; git switch ${F}main; git commit --allow-empty -m x
+deny	feature	F=(x); for F in "$Q"; do :; done; cd ../${F}main && git commit -m x
+allow	feature	F=(x); for F in "$Q"; do git push origin "feature/$F"; done
+allow	feature	F=(a b); for F in "${F[@]}"; do git add "$F"; done; git commit -m x
+# A flag of git keeps a value that may be none when a flag or a command stands behind it.
+allow	main	r=$(mktemp -d); git -C $r init -q -b feature/x; git -C $r -c user.name=t -c user.email=t@example.com commit -m x
+allow	main	r=$(mktemp -d); git -C $r --no-pager -c a.b=c commit -m x
+allow	main	git -C $(mktemp -d) -c user.name=t commit -m x
+deny	main	git -C $X -c user.name=t commit -m x
+deny	feature	git -C $X ../main -c user.name=t commit -m x
+deny	feature	F=(x); r=$(mktemp -d); git -C $r push origin HEAD:${F}main
+deny	feature	F=(x); git -C $r checkout ${F}main; git -C $r commit -m x
+deny	feature	F=(x); git -c $S checkout ${F}main; git commit -m x
+deny	feature	F=(x); git --work-tree $W push origin HEAD:${F}main
+deny	feature	F=(x); G="-C $X --no-pager"; git $G push origin HEAD:${F}main
+# Behind git's command the same flag is another one, and a -C starts where the one in front of it leads.
+deny	feature	git switch -C $F main && git commit -m x
+deny	feature	git switch -C "$@" main && git commit -m x
+deny	feature	git switch -C "${F[@]}" main && git commit -m x
+deny	feature	git switch -C $(true) main && git commit -m x
+deny	feature	git --no-pager switch -C $F main && git commit -m x
+deny	feature	git -c user.name="A B" switch -C $F main && git commit -m x
+deny	feature	git -C . switch -C $F main && git commit -m x
+deny	feature	O="-C $F main"; git switch $O && git commit -m x
+deny	feature	git -C .. -C $F main commit -m x
+deny	feature	git -c user.name="A B" -C .. -C $F main commit -m x
+allow	feature	git switch -C $F feature/y && git commit -m x
+allow	feature	git switch -C "$@" feature/y && git commit -m x
+allow	feature	git switch -C "${F[@]}" feature/y && git commit -m x
+allow	feature	git switch -C $(true) feature/y && git commit -m x
+allow	feature	git --no-pager switch -C $F feature/y && git commit -m x
+allow	feature	git -c user.name="A B" switch -C $F feature/y && git commit -m x
+allow	feature	git -C . switch -C $F feature/y && git commit -m x
+allow	feature	O="-C $F feature/y"; git switch $O && git commit -m x
+allow	feature	git -C .. -C $F tree commit -m x
+allow	feature	git -c user.name="A B" -C .. -C $F tree commit -m x
+allow	main	r=$(mktemp -d); git -c user.name="A B" -C $r -c user.email=t@example.com commit -m x
 # The next word may be a folder that is only where a `cd` led that may not have run.
 deny	main	ls >/dev/null && cd ..; git -C $F main commit --allow-empty -m x
 deny	main	ls >/dev/null && cd ..; git -C . -C $F main commit --allow-empty -m x
