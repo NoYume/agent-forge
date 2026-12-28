@@ -20,8 +20,8 @@
 # writes a red verdict with the cause head-moved: the run for the new head decides.
 #
 # The order is fixed. The needs-review label goes first, so a PR that must wait for the owner is held
-# even if a later call fails. Then a finding that blocks again has its thread reopened, each new finding
-# gets a thread, each answer a reply, and closed findings have their threads resolved. Then the one
+# even if a later call fails. Then a finding that blocks again has its thread reopened, each answer gets a
+# reply, each new finding a thread, and closed findings have their threads resolved. Then the one
 # summary comment is updated or made. The check comes last, so nothing passes before the rest is in
 # place: its text is the record, one line of JSON, and its summary the summary comment's text.
 # A finding is posted on its line. When GitHub refuses the line (HTTP 422) it is posted on the file,
@@ -36,8 +36,8 @@
 # verdict is red with the cause record-too-large and the check has no text.
 # Once the arguments are read, any error also completes the check as a failure under the title "The
 # review could not finish". Its text is the record as far as it got, so a thread this run posted is
-# not posted again by the next. Until the label is on and the threads are reopened it has no text, so
-# the next run does both.
+# not posted again by the next. Until the label is on, the threads are reopened and the replies are posted
+# it has no text, so the next run does all three again. A reply can then come twice, and none is lost.
 # Nothing this script prints holds a token.
 # Env: GH_TOKEN (the app's token); REVIEW_THREAD_TOKEN; GATE_APP_SLUG, the app's slug, which finds
 # the app's own summary comment; REVIEW_TOKEN_CHECK, the model token when the job has it.
@@ -235,8 +235,25 @@ if (( rc == 0 )); then
   api "$tmp/out" "add labels to PR #$pr" -X POST "repos/$repo/issues/$pr/labels" --input "$tmp/add.json"
 fi
 threads reopen unresolveReviewThread
-# The record counts from here. It says that the PR has the label and that a reopened finding is open, so a
-# rerun that reads it does neither again. A run that stops before this line leaves both to the rerun.
+
+# The replies, one per thread. A thread that is gone gets none, and the summary says so.
+n=$(jq '.post.replies | length' "$tmp/outcome.json")
+i=0
+while (( i < n )); do
+  jq -c --argjson i "$i" '.post.replies[$i] | {body}' "$tmp/outcome.json" >"$tmp/reply.json"
+  root=$(jq -r --argjson i "$i" '.post.replies[$i].comment' "$tmp/outcome.json")
+  fid=$(jq -r --argjson i "$i" '.post.replies[$i].id' "$tmp/outcome.json")
+  [[ $root =~ ^[0-9]+$ && $fid =~ ^f[0-9]+$ ]] || die "a reply names no comment or no finding"
+  if ! gh api -X POST "repos/$repo/pulls/$pr/comments/$root/replies" --input "$tmp/reply.json" >"$tmp/out" 2>"$tmp/err"; then
+    grep -q 'HTTP 404\|HTTP 422' "$tmp/err" || die "can't reply in a thread on PR #$pr: $(head -n 1 "$tmp/err")"
+    printf 'The review could not reply in the thread of %s: GitHub no longer has that thread.\n' "$fid" >>"$tmp/notes.txt"
+  fi
+  i=$((i + 1))
+done
+
+# The record counts from here. It says that the PR has the label, that a reopened finding is open and that the replies
+# in a thread were read, so a rerun that reads it does none of the three again. A run that stops before this line leaves
+# them to the rerun.
 record_file=$tmp/record.json
 
 # The new threads. Each one's comment id goes into the record as soon as GitHub gives it.
@@ -264,21 +281,6 @@ while (( i < n_threads )); do
     [[ $cid =~ ^[0-9]+$ ]] || die "GitHub sent no id for the comment on $fid"
     jq -cj --arg f "$fid" --argjson c "$cid" '.findings |= map(if .id == $f then .comment = $c | .seen = $c else . end)' "$tmp/record.json" >"$tmp/record2.json"
     mv "$tmp/record2.json" "$tmp/record.json"
-  fi
-  i=$((i + 1))
-done
-
-# The replies, one per thread. A thread that is gone gets none, and the summary says so.
-n=$(jq '.post.replies | length' "$tmp/outcome.json")
-i=0
-while (( i < n )); do
-  jq -c --argjson i "$i" '.post.replies[$i] | {body}' "$tmp/outcome.json" >"$tmp/reply.json"
-  root=$(jq -r --argjson i "$i" '.post.replies[$i].comment' "$tmp/outcome.json")
-  fid=$(jq -r --argjson i "$i" '.post.replies[$i].id' "$tmp/outcome.json")
-  [[ $root =~ ^[0-9]+$ && $fid =~ ^f[0-9]+$ ]] || die "a reply names no comment or no finding"
-  if ! gh api -X POST "repos/$repo/pulls/$pr/comments/$root/replies" --input "$tmp/reply.json" >"$tmp/out" 2>"$tmp/err"; then
-    grep -q 'HTTP 404\|HTTP 422' "$tmp/err" || die "can't reply in a thread on PR #$pr: $(head -n 1 "$tmp/err")"
-    printf 'The review could not reply in the thread of %s: GitHub no longer has that thread.\n' "$fid" >>"$tmp/notes.txt"
   fi
   i=$((i + 1))
 done

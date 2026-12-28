@@ -1721,6 +1721,17 @@ arc "a thread that is gone stops nothing" "$c" 0
 aok "a reply GitHub has no thread for is named" jq -e '.conclusion == "success" and (.output.summary | contains("could not reply in the thread of f1"))' <(check_of "$c")
 c=$(acase '{"name": "x", "kind": "outcome", "record": true, "list": [{"ref": "f1", "state": "fixed", "reply": "Done."}]}'); arun "$c" STUB_FAIL='POST repos/o/r/pulls/7/comments/4711/replies'
 arc "a reply that fails for another reason is an error" "$c" 2
+# A run that stops at a reply or at a new finding loses no reply. The rerun posts what the stopped run did not.
+for stop in 'comments/4711/replies' comments; do
+  c=$(acase '{"name": "x", "kind": "outcome", "record": true, "reply": "It is meant.", "list": [{"ref": "f1", "state": "intentional", "reply": "The caller relies on it."}, {"text": "Another bug.", "line": 9}]}')
+  arun "$c" STUB_FAIL="POST repos/o/r/pulls/7/$stop"
+  arc "a stop at $stop is an error" "$c" 2
+  replied=0; [[ ! -e "$c/reply.4711.json" ]] || replied=1
+  again "$c"
+  arc "the rerun after it is red ($stop)" "$c" 1
+  aok "one of the two runs replies ($stop)" test "$((replied + $(posts "$c" 'POST repos/o/r/pulls/7/comments/4711/replies')))" = 1
+  aok "and the new finding is posted once ($stop)" test "$(ls "$c"/review-post.*.json | wc -l | tr -d ' ')" = 1
+done
 c=$(acase '{"name": "x", "kind": "outcome", "record": true, "same_files": true, "f1": {"state": "overridden"}}'); arun "$c"
 aok "a dropped sign-off reopens the thread with the workflow's token" grep -qx "GRAPHQL unresolveReviewThread T1 $(sum_of "$thread_token")" "$c/tokens"
 # A run that stops before the reopening leaves it to the rerun.
