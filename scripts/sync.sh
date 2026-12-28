@@ -14,13 +14,14 @@ stamp="$CLAUDE/.forge-sync-stamp"
 # keep_settings: copies settings.json to ~/Backups/claude-settings/ when it has the guard and differs from the newest copy there.
 # The last 20 copies stay. Other files in that folder are left alone.
 keep_settings() {
-  local live="$CLAUDE/settings.json" dir="$HOME/Backups/claude-settings" copies new
+  local live="$CLAUDE/settings.json" dir="$HOME/Backups/claude-settings" copies new part=''
   "$FORGE/review/settings-guard" "$live" >/dev/null 2>&1 || return 0
   shopt -s nullglob
   copies=("$dir"/settings-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9].json)
   if (( ${#copies[@]} )) && cmp -s "$live" "${copies[${#copies[@]}-1]}"; then return 0; fi
   new="$dir/settings-$(date +%Y%m%d-%H%M%S).json"
-  (umask 077; mkdir -p "$dir" && cp "$live" "$new") || { rm -f "$new"; return 1; }
+  part=$(umask 077; mkdir -p "$dir" && mktemp "$dir/.settings.XXXXXX") && (umask 077; cp "$live" "$part") && mv "$part" "$new" ||
+    { [[ -z $part ]] || rm -f "$part"; return 1; }
   copies+=("$new")
   while (( ${#copies[@]} > 20 )); do rm -f "${copies[0]}"; copies=("${copies[@]:1}"); done
 }
