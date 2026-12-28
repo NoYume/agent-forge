@@ -37,8 +37,10 @@
 # verdict is red with the cause record-too-large and the check has no text.
 # Once the arguments are read, any error also completes the check as a failure under the title "The
 # review could not finish". Its text is the record as far as it got, so a thread this run posted is
-# not posted again by the next. Until the label is on, the threads are reopened and the replies are posted
-# it has no text, so the next run does all three again. A reply can then come twice, and none is lost.
+# not posted again by the next. Until the label is on, the threads are reopened and the replies are posted,
+# that is the record before the run and what only this run found, with the cause "stopped". So the next run
+# does all three again, and no finding is lost. A reply can then come twice, and none is lost. The text is
+# empty when that record is over the limit, and before anything is decided.
 # Nothing this script prints holds a token.
 # Env: GH_TOKEN (the app's token); REVIEW_THREAD_TOKEN; GATE_APP_SLUG, the app's slug, which finds
 # the app's own summary comment; REVIEW_TOKEN_CHECK, the model token when the job has it.
@@ -204,6 +206,9 @@ if (( bytes + 40 * n_threads > limit )); then
   exit 1
 fi
 : >"$tmp/notes.txt"
+# What a run keeps that stops before the replies are done (stopped, in review.jq).
+jq -cj '.stopped // empty' "$tmp/outcome.json" >"$tmp/stopped.json"
+record_file=$tmp/stopped.json
 # Resolving and reopening, with the workflow's token. A refusal is named in the summary, and in the log for
 # a run that stops before the summary. It changes nothing else: the verdict reads the record, not the threads.
 # GitHub's answer names the type of a refusal. A fault of its own has another type or none. After such a one a reopening
@@ -252,9 +257,8 @@ while (( i < n )); do
   i=$((i + 1))
 done
 
-# The record counts from here. It says that the PR has the label, that a reopened finding is open and that the replies
-# in a thread were read, so a rerun that reads it does none of the three again. A run that stops before this line leaves
-# them to the rerun.
+# The run's own record counts from here. It says that the PR has the label, that a reopened finding is open and that the
+# replies in a thread were read, so a rerun that reads it does none of the three again.
 record_file=$tmp/record.json
 
 # The new threads. Each one's comment id goes into the record as soon as GitHub gives it.

@@ -1620,6 +1620,27 @@ again() {
   : > "$c/log"
   arun "$c" "$@"
 }
+# fails_once <case> <text>: a gh that answers HTTP 500 to the first call whose arguments hold the text
+fails_once() {
+  mkdir -p "$1/bin"
+  printf '#!/usr/bin/env bash\nif [[ "$*" == *"%s"* ]] && mkdir "%s/failed" 2>/dev/null; then echo "gh: Server Error (HTTP 500)" >&2; exit 1; fi\nexec "%s" "$@"\n' \
+    "$2" "$1" "$here/review-cases/bin/gh" > "$1/bin/gh"; chmod 755 "$1/bin/gh"
+}
+# stopped_at <label|reopen|reply|comment|resolve|summary|check>: a case in $c whose run stopped at that write. The run
+# withdraws f1, reopens f2 for the stop at a reopening, and finds a new bug. The list for the rerun says the same of f1
+# and leaves the new bug out.
+stopped_at() {
+  local text='' json='{"name": "x", "kind": "outcome", "record": true, "reply": "It is meant.", "list": [{"ref": "f1", "state": "intentional", "reply": "The caller relies on it."}, {"text": "Another bug.", "line": 9}]}'
+  [[ $1 != reopen ]] || json=$(jq -c '.f2 = {state: "overridden"} | .facts.threads["4712"].resolved = true' <(printf '%s' "$json"))
+  c=$(acase "$json")
+  case $1 in
+    label) text=issues/7/labels ;; reopen) text=unresolveReviewThread ;; reply) text=/replies ;; comment) text='pulls/7/comments --input' ;;
+    summary) text='POST repos/o/r/issues/7/comments' ;; check) text='POST repos/o/r/check-runs' ;;
+  esac
+  if [[ $1 == resolve ]]; then cannot "$c" jq resolve; else fails_once "$c" "$text"; fi
+  arun "$c" PATH="$c/bin:$here/review-cases/bin:$PATH"
+  jq '.list.findings |= map(select(.ref != "new"))' "$c/result.json" > "$c/r2.json" && mv "$c/r2.json" "$c/result.json"
+}
 refused() { # refused <name> <case>: the last run refused the list
   arc "$1" "$2" 1
   aok "$1: nothing is posted" nothing_posted "$2"
@@ -1721,16 +1742,24 @@ arc "a thread that is gone stops nothing" "$c" 0
 aok "a reply GitHub has no thread for is named" jq -e '.conclusion == "success" and (.output.summary | contains("could not reply in the thread of f1"))' <(check_of "$c")
 c=$(acase '{"name": "x", "kind": "outcome", "record": true, "list": [{"ref": "f1", "state": "fixed", "reply": "Done."}]}'); arun "$c" STUB_FAIL='POST repos/o/r/pulls/7/comments/4711/replies'
 arc "a reply that fails for another reason is an error" "$c" 2
-# A run that stops at a reply or at a new finding loses no reply. The rerun posts what the stopped run did not.
-for stop in 'comments/4711/replies' comments; do
-  c=$(acase '{"name": "x", "kind": "outcome", "record": true, "reply": "It is meant.", "list": [{"ref": "f1", "state": "intentional", "reply": "The caller relies on it."}, {"text": "Another bug.", "line": 9}]}')
-  arun "$c" STUB_FAIL="POST repos/o/r/pulls/7/$stop"
-  arc "a stop at $stop is an error" "$c" 2
+# A run can stop at each of its writes. The rerun makes up for what is missing, also when its list no longer names the
+# new finding.
+for stop in label reopen reply comment resolve summary check; do
+  stopped_at "$stop"
+  arc "a stop at the $stop is an error" "$c" 2
+  aok "the red check keeps the new finding and names the run ($stop)" jq -e '.conclusion == "failure" and .output.title == "The review could not finish"
+    and (.output.text | fromjson | [.cause, .verdict, .head, .run, (.findings[-1] | .text, .state)] == ["stopped", "fail", "abc123", 77, "Another bug.", "open"])' <(check_of "$c")
   replied=0; [[ ! -e "$c/reply.4711.json" ]] || replied=1
+  reopened=$(posts "$c" 'GRAPHQL unresolveReviewThread T2')
   again "$c"
   arc "the rerun after it is red ($stop)" "$c" 1
+  aok "the new finding has one thread ($stop)" test "$(cat "$c"/review-post.*.json | jq -c '[.body, .line]')" = '["Another bug.",9]'
+  aok "and it is open in the record ($stop)" jq -e '.output.text | fromjson | .cause == "open-findings"
+    and (.findings[-1] | .text == "Another bug." and .state == "open" and .comment != null and .rounds == 0)' <(check_of "$c")
+  aok "the PR has the label ($stop)" test "$(jq -c .labels "$c/body.POST.repos_o_r_issues_7_labels")" = '["needs-review"]'
   aok "one of the two runs replies ($stop)" test "$((replied + $(posts "$c" 'POST repos/o/r/pulls/7/comments/4711/replies')))" = 1
-  aok "and the new finding is posted once ($stop)" test "$(ls "$c"/review-post.*.json | wc -l | tr -d ' ')" = 1
+  aok "the rerun resolves the closed thread ($stop)" test "$(posts "$c" 'GRAPHQL resolveReviewThread T1')" = 1
+  [[ $stop != reopen ]] || aok "and reopens the other" test "$reopened$(posts "$c" 'GRAPHQL unresolveReviewThread T2')" = 01
 done
 c=$(acase '{"name": "x", "kind": "outcome", "record": true, "same_files": true, "f1": {"state": "overridden"}, "facts": {"threads": {"4711": {"resolved": true}}}}'); arun "$c"
 aok "a dropped sign-off reopens the thread with the workflow's token" grep -qx "GRAPHQL unresolveReviewThread T1 $(sum_of "$thread_token")" "$c/tokens"
@@ -1822,6 +1851,21 @@ arun "$c"
 arc "a record over 65,535 bytes is refused" "$c" 1
 aok "a record that is too large posts nothing" nothing_posted "$c"
 aok "a record that is too large is said, and no text is cut" jq -e '.conclusion == "failure" and .output.title == "The review'"'"'s record is too large to store" and (.output | has("text") | not)' <(check_of "$c")
+
+# The record before the run can be the larger of the two. It is left out of a stopped run's check then, and the check is still red.
+for how in stops ends; do
+  c=$(acase '{"name": "x", "kind": "outcome", "record": true, "reply": "It is meant.", "list": [{"ref": "f1", "state": "intentional", "reply": "The caller relies on it."}, {"text": "Another bug.", "line": 9}]}')
+  jq '.record.reviewed.files = ([range(600) | {key: ("src/" + ("d" * 110) + "/\(.).ts"), value: "0123456789abcdef0123456789abcdef01234567 modified -"}] | from_entries)' "$c/facts.json" > "$c/f2.json" && mv "$c/f2.json" "$c/facts.json"
+  if [[ $how == ends ]]; then
+    arun "$c"
+    arc "a record before the run over 65,535 bytes stops nothing" "$c" 1
+    aok "and the run's own record is stored" jq -e '(.output.text | fromjson | .cause) == "open-findings"' <(check_of "$c")
+  else
+    fails_once "$c" /replies; arun "$c" PATH="$c/bin:$here/review-cases/bin:$PATH"
+    arc "a run that stops with a record before it over 65,535 bytes is an error" "$c" 2
+    aok "and its check is red, with no text" jq -e '.conclusion == "failure" and .output.title == "The review could not finish" and (.output | has("text") | not)' <(check_of "$c")
+  fi
+done
 
 # A sign-off that came while the review was reading. Its findings are kept and get no thread. When the
 # record with them is too large, the sign-off stands without the review, so it still lets the PR merge.
@@ -1931,6 +1975,13 @@ uok "the rerun is said" grep -q 'reran run 70' "$c/out"
 unot "no token is printed" grep -q -e "$app_token" -e "$rerun_token" "$c/out" "$c/err"
 c=$(ucase fresh failure "$(rec fail open-findings)"); urun "$c"
 rerun_is "a sign-off given on this run counts too" "$c" 1
+# A sign-off after a run that stopped finds that run, on a head that has no other record.
+for stop in label reopen reply comment resolve summary check; do
+  stopped_at "$stop"
+  c=$(ucase fresh failure "$(jq -j '.output.text' <(check_of "$c"))"); urun "$c"
+  urc "a sign-off over a run that stopped ($stop)" "$c" 0
+  uok "a sign-off reruns the run that stopped ($stop)" test "$(reruns "$c")" = 1 -a "$(grep -c '^POST repos/o/r/actions/runs/77/rerun$' "$c/log")" = 1
+done
 c=$(ucase stands success "$(rec pass signed-off)"); urun "$c"
 rerun_is "a green review under a sign-off is left" "$c" 0
 c=$(ucase stands success "$(rec pass clean)"); urun "$c"
