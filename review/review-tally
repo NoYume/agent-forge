@@ -113,8 +113,9 @@ for n in $numbers; do
     0) ;;
     3) norecord+="${norecord:+, }#$n"; continue ;;
     *)
-      # Only a line of checks goes into the table, which is public. Another one can name a path of this machine.
-      why=$(grep -m 1 '^checks: ' "$tmp/err") || { why='a call failed without a reason'; head -n 1 "$tmp/err" >&2; }
+      # Only a line of checks goes into the table, which is public. Another one can name a path of this machine, and
+      # the error of a broken connection names its address.
+      why=$(grep -m 1 '^checks: ' "$tmp/err" | sed -E 's/(read|write|dial) tcp.*/the connection failed/') || { why='a call failed without a reason'; head -n 1 "$tmp/err" >&2; }
       unread "$n" "${why#checks: }"; continue ;;
   esac
   # Every string of a record is text a model wrote about a PR: one line, and nothing that can end a
