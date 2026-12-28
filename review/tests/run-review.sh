@@ -2112,6 +2112,15 @@ for how in ends files text; do
   aok "and keeps the findings and the reply without the files" jq -e '.output.text | fromjson | .cause == "stopped" and .reviewed == null and (.findings | map([.state, ._reply])) == [["open", "Still open."], ["open", null]]' <(check_of "$c")
   aok "so the rerun reviews all of the PR" test "$("$rules" plan <(jq --slurpfile k <(check_of "$c") '.record = ($k[0].output.text | fromjson)' "$c/facts.json") | jq -r .plan)" = review
 done
+# The round of that commit is counted, so a review of the same commit counts no second one. At the third the finding would
+# be closed on the author's reason.
+how=files; owing=$(jq -c '.f1.rounds = 1 | .facts.mode = "enforce" | .list |= .[:1]' <<<"$owing")
+c=$(acase "$owing"); fill "$c" 1000; arun "$c"; k=$((1000 + 65535 - 60 - $(unescaped "$c")))
+c=$(acase "$owing"); fill "$c" "$k"; fails_once "$c" /replies; arun "$c" PATH="$c/bin:$here/review-cases/bin:$PATH"
+aok "a stop at the reply keeps the round without the files" jq -e '.output.text | fromjson | .cause == "stopped" and .reviewed == null and .findings[0].rounds == 2' <(check_of "$c")
+again "$c"
+arc "the rerun on the same commit is red" "$c" 1
+aok "and counts no second round" jq -e '.output.text | fromjson | .cause == "open-findings" and .reviewed != null and (.findings[0] | [.state, .rounds]) == ["open", 2]' <(check_of "$c")
 # The same for a sign-off during the review: 5 bytes under the limit as it is with the finding's mark, over it as stored.
 during=$(jq -cn --arg t "The guard is gone. $ten" --argjson s "$signed_during" '$s | .list = [{text: $t}]')
 c=$(acase "$during"); pad "$c" 1000; arun "$c"; k=$((1000 + 65530 - 15 - $(unescaped "$c")))
