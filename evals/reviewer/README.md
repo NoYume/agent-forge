@@ -117,7 +117,7 @@ The findings table:
 | --- | --- |
 | `PR`, `finding` | the PR and the finding's id in its record. A PR with no posted or listed finding has a row that reads `clean`, `signed off, no review` or `no review`, and can have pre-existing rows besides. A pre-existing finding has no id and reads `-` |
 | `severity`, `where` | as the review posted them |
-| `text` | the text of a finding that the record says is fixed, cut to 120 characters. Any other may describe a gap that is still open, so its row links to its thread. One that got no thread names the commit whose review has the text. The rows saved before 2026-12-28, when this rule came, keep their text and were read one by one for such gaps |
+| `text` | the text of a finding that the record says is fixed, cut to 120 characters. Any other may describe a gap that is still open, so its row links to its thread. One that got no thread names the commit whose review has the text, until GitHub deletes that record after 90 days. The rows saved before 2026-12-28, when this rule came, keep their text and were read one by one for such gaps |
 | `outcome` | `fixed`, `fixed, by reply`, `wrong`, `intentional`, `dismissed by the author`, or `didn't matter` for a finding still open at merge. `listed` is a finding found too late to block, and `listed, fixed` one that a later push of the PR fixed. `pre-existing` is a finding about code the PR did not change, from the records of its reviews, once for the same path and text. Empty when the finding was open at your sign-off: fill it in |
 | `rounds` | how many rounds the finding stayed disputed |
 | `yours` | `agree`, or your correction. For a listed finding, say whether it should have blocked |
