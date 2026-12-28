@@ -19,7 +19,7 @@ else
       add "the live checkout is on '$branch', not dev. Every session is loading that branch."
     fi
     if [[ -n $(git -C "$FORGE" status --porcelain) ]]; then
-      add "the live checkout has uncommitted changes. They are live now and block updates; move them to a worktree."
+      add "the live checkout has uncommitted changes. They block updates. Those in a file that ~/.claude links to and those in scripts/ are live now; the copies of git-guard.sh, home-guard and home-guard.sb in ~/.claude/hooks stay as they were. Move the changes to a worktree."
     fi
   fi
 

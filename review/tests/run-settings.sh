@@ -368,6 +368,7 @@ go scripts/settings.sh push --force
 # A checkout with changes brings nothing into ~/.claude.
 commit '.theme = "red"'; git -C "$forge" pull -q --ff-only origin dev; echo x >"$forge/new"
 go scripts/sync.sh; live_is "a checkout with changes: the settings stay" '"green"' .theme; has "a checkout with changes: doctor.sh says so" "uncommitted changes" "$out"
+has "a checkout with changes: what doctor.sh says of the copies" "home-guard.sb in ~/.claude/hooks stay as they were" "$out"
 rm "$forge/new"; go scripts/sync.sh; live_is "a clean one again" '"red"' .theme
 
 # --- Undo. A commit takes the settings back to those before the guard, and one session start is enough.
