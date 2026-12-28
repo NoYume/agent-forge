@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SessionStart hook. Prints one line in a session in agent-forge when the lint loop's routine is due, or when that can't be
 # found out. It is due when ten or more PRs were merged into dev after the PR in the line above the table,
-# or when the last round is more than 50 days old. It has a hook of its own, because a session gets no
-# output from sync.sh's hook when doctor.sh ends with 2. It runs at every session start, so it always ends
+# or when the last round is more than 50 days old. It has a hook of its own, so that its wait for
+# GitHub doesn't count towards sync.sh's time limit. It runs at every session start, so it always ends
 # with 0 and waits at most 5 seconds for GitHub. FORGE_DIR picks the checkout.
 set -uo pipefail
 
