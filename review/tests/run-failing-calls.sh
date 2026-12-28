@@ -776,9 +776,10 @@ part=$tmp/rows/run-ready.2-3.jsonl
 is "a file begins with a line about itself" "[\"run-ready\",\"2/3\",$(($(wc -l <"$part") - 1)),[\"ready\",\"labels\"],true,5]" \
   "$(head -n 1 "$part" | jq -c '[.runner, .share, .rows, .scripts, (.files | test("^[0-9a-f]{40}$")), length]')"
 less() { rm -rf "$tmp/less"; cp -R "$tmp/rows" "$tmp/less"; }
+all_jobs='In CI, re-run all jobs (gh run rerun <run>, without --failed): a rerun of the failed ones judges the same rows again.'
 for share in 1 2 3; do
   less; : >"$tmp/less/run-ready.$share-3.jsonl"; check --all --join "$tmp/less"
-  says "share $share is empty" 2 "run-ready.$share-3.jsonl is not whole"
+  says "share $share is empty" 2 "run-ready.$share-3.jsonl is not whole. Start run-ready again. $all_jobs"
 done
 less; sed '$d' "$part" >"$tmp/less/run-ready.2-3.jsonl"; check --all --join "$tmp/less"; says "a file that is cut at the end of a line" 2 "is not whole"
 less; sed 1d "$part" >"$tmp/less/run-ready.2-3.jsonl"; check --all --join "$tmp/less"; says "a file without its first line" 2 "is not whole"
@@ -875,8 +876,8 @@ is "and nothing is judged or written" "" "$said$(diff "$made/$list" "$t/$list"; 
 join more --script labels --update; is "another script gets them" 0 "$rc"
 # When such a call was red before the runs hung, it has to be red in another row. Two different calls stand on this line.
 for f in "$tmp/more"/*; do jq -c 'if .result == "hang" then .once = "wrong" else . end' "$f" >"$tmp/file"; cp "$tmp/file" "$f"; done
-once='ready, line 6, was red once, and the run that should confirm it did not end: jq -r .title …/pr.json
-Start run-ready again'
+once="ready, line 6, was red once, and the run that should confirm it did not end: jq -r .title …/pr.json
+Start run-ready again when this machine has less to do. $all_jobs If it comes back, change the script so that it ends when this call fails."
 tree; join more --all; says "a red result that no run could confirm" 2 "$once"; is "it judges nothing, unconfirmed" "" "$said"
 cat "$tmp/rows"/run-ready* | jq -c 'select(.at == "ready:6") | .result = "wrong" | .status = [0, 0]' >"$tmp/red-rows"
 head -n 1 "$tmp/red-rows" >>"$tmp/more/run-ready.1-3.jsonl"; join more --all; says "another call on its line is red" 2 "$once"
@@ -918,6 +919,7 @@ cd "${BASH_SOURCE%/*}/../../../report" && mkdir sites && touch sites/a..1 sites/
 echo '{"script": "labels", "result": "error", "status": [null, null], "says": "too many"}' >rows.0.jsonl; echo "1 of 1 pass"
 IN
 check --all; says "a wrapper that failed after it chose a call" 2 "labels: too many"
+check --all --runners run-labels --out "$tmp/none"; says "a part whose wrapper failed" 2 "labels: too many"; is "its rows aren't saved" "" "$(ls "$tmp/none")"
 # On a full disk the wrapper can make its file, and nothing gets into it.
 printf '%s\n' '#!/usr/bin/env bash' ': >"${BASH_SOURCE%/*}/../../../report/rows.0.jsonl"' 'echo "1 of 1 pass"' >"$t/review/tests/run-labels.sh"
 check --all; says "a wrapper that can't write" 2 "run-labels"

@@ -71,6 +71,7 @@ JOBS = max(1, int(os.environ.get('FAILING_CALLS_JOBS') or os.cpu_count() or 1))
 MINUTES = float(os.environ.get('FAILING_CALLS_MINUTES') or 90)
 GRACE = 30   # the seconds between TERM and KILL for a runner. wrap.py gives its script 10 of them
 LAST_LINE = re.compile(r'\d+ of \d+ (.* )?(pass|failed)$')
+ALL_JOBS = 'In CI, re-run all jobs (gh run rerun <run>, without --failed): a rerun of the failed ones judges the same rows again.'
 PYTHON = '/usr/bin/python3' if os.path.exists('/usr/bin/python3') else 'python3'
 
 QUESTION = '''Make the script stop when this call fails. For a yes/no question to jq:
@@ -223,15 +224,23 @@ class Runner:
         if not all(x.endswith('\n') for x in rows):   # it makes the file even when the disk is full
             return f'a wrapper in {self.unit.runner} could not write what it found'
         rows = ''.join(rows).splitlines()
-        # A wrapper makes a file in sites/ before the call fails, and a row after it. One that failed itself says why in
-        # a row, and saved() prints that.
+        errors = wrapper_errors([json.loads(x) for x in rows])
+        if errors:
+            return errors
+        # A wrapper makes a file in sites/ before the call fails, and a row after it.
         tries = len(list((self.folder / 'report').glob('sites/*')))
-        if tries != len(rows) and not any(json.loads(x)['result'] == 'error' for x in rows):
+        if tries != len(rows):
             return f'{self.unit.runner} let {tries} calls fail, and what came of {tries - len(rows)} of them is missing. ' \
                 'A wrapper was ended while a call failed, by a test or because memory ran out. Start it again.'
         lines = [json.dumps(first_line(self.unit, rows, checked, files)), *rows]
         (out / f'{self.unit}.jsonl').write_text('\n'.join(lines) + '\n', encoding='utf-8')
         return ''
+
+
+def wrapper_errors(rows):
+    """What kept a wrapper from its work, or ''. It says so in a row."""
+    errors = sorted({f'  {x["script"]}: {x["says"]}' for x in rows if x['result'] == 'error'})
+    return '\n'.join(['the wrapper could not let the calls fail in', *errors]) if errors else ''
 
 
 def first_line(unit, rows, checked, files):
@@ -318,7 +327,7 @@ def saved(folder, runners, checked, files):
         head, *lines = [json.loads(x) for x in path.read_text(encoding='utf-8').splitlines()] or [{}]
         want = first_line(unit, lines, checked, files)
         if any(head.get(x) != want[x] for x in ('runner', 'share', 'rows')):
-            raise Broken(f'{path.name} is not whole. Start {unit.runner} again')
+            raise Broken(f'{path.name} is not whole. Start {unit.runner} again. {ALL_JOBS}')
         if head['files'] != files:
             raise Broken(f'{path.name} is from a run on other files. Start {unit.runner} again')
         if not set(want['scripts']) <= set(head['scripts']):
@@ -328,9 +337,9 @@ def saved(folder, runners, checked, files):
     whole = {runner for (runner, parts), there in shares.items() if there == set(range(1, parts + 1))}
     if set(runners) - whole:
         raise Broken(f'{folder} does not hold all of: {", ".join(sorted(set(runners) - whole))}')
-    errors = sorted({f'{x["script"]}: {x["says"]}' for x in rows if x['result'] == 'error'})
+    errors = wrapper_errors(rows)
     if errors:
-        raise Broken('the wrapper could not let the calls fail in\n' + '\n'.join(f'  {x}' for x in errors))
+        raise Broken(errors)
     # A call that was made in another try is no missed one.
     made = {x['site'] for x in rows if x['result'] != 'missed'}
     return [x for x in rows if x['result'] != 'missed' or x['site'] not in made]
@@ -465,7 +474,8 @@ def judge_rows(rows, tree, scripts, checked, lines, everything, updating):
     if once:
         raise Broken('\n'.join(f'{place(x[0])}, was red once, and the run that should confirm it did not end: {text(x[0])}'
                                for x in groups(once))
-                     + f'\nStart {", ".join(sorted({x["runner"] for x in once}))} again when this machine has less to do')
+                     + f'\nStart {", ".join(sorted({x["runner"] for x in once}))} again when this machine has less to do. {ALL_JOBS} '
+                       'If it comes back, change the script so that it ends when this call fails.')
     hangs = [listed_line(x) for x in groups([x for x in listed if x['result'] == 'hang' and not x.get('once')])]
     if hangs and updating:
         raise Broken('--update writes nothing while a run hangs. Try again when this machine has less to do:\n'
