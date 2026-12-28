@@ -108,7 +108,7 @@ review-read	jq -e -s [.[] | objects | select(.type == "result")] | length == 1 a
 review-read	jq -e -s length == 1 and (.[0] | type) == "object" …/list.json	1
 review-read	jq -e .rules_followed == true …/list.json	1
 review-read	jq -n --rawfile r …/report.txt --arg s <hash> # What may stand between the file and the commit or the verb: no "no", and no change of subject. def gap: "(?: \\([^()]*\\))?(?:(?!\\b(?:not|never|cannot|because|since|as (?!of )|so|instead|rather|one|but|working|PR)\\b|n[\u0027\u2019]t)	1
-review-read	jq -r def status: split(" ")[1] | split(":")[0]; def with_old_names: . as $list | ([$list[] | select(status == "renamed") | {key: (split(" ")[2:] | join(" ")), value: "- removed -"}] | from_entries) + $list; if (.record.reviewed.files | type) != "object" then "x	1
+review-read	jq -r def status: split(" ")[1] | split(":")[0]; def with_old_names: . as $list | ([$list[] | select(status == "renamed") | {key: (split(" ")[2:] | join(" ")), value: "- removed -"}] | from_entries) + $list; if (.record.reviewed.files | type) != "object" or (.re	1
 review-read	jq -r if .has_rules == true then .sha else "" end …/rules.json	1
 review-replay	gh api repos/o/r/tarball/1a57ed	1
 review-replay	jq -e -s [.[] | objects | select(.type == "result")] | length == 1 and .[0].is_error != true and (.[0].result | type == "string" and test("\\S")) …/review.try	1

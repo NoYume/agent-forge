@@ -14,7 +14,7 @@
 .github/agent-gate/gather	run-gate,run-review	3	118
 .github/agent-gate/holds.sh	-	-	-	other scripts load it, and a call in it counts for the script that does
 .github/agent-gate/model-call.sh	-	-	-	other scripts load it, and a call in it counts for the script that does
-.github/agent-gate/review-apply	run-review	1	232
+.github/agent-gate/review-apply	run-review	1	249
 .github/agent-gate/review-gather	run-review,run-review-flow	-	176
 .github/agent-gate/review-only-rules.sh	run-review	-	2	reads stdin
 .github/agent-gate/review-read	run-review,run-review-flow	-	244
