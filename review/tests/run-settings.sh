@@ -423,7 +423,13 @@ go scripts/sync.sh; is "an update over a changed copy" "0 agent-forge updated: 1
 printf '#!/bin/bash\nexit 3\n' >"$c/other/review/home-guard"; commit '.theme = "pink"'; rm "$c/home/.claude/.forge-sync-stamp"
 go scripts/sync.sh; has "a faulty wrapper: the start" "agent-forge: 1 new commit(s) came in on dev, but not everything in the checkout is live: not copied, because the new home-guard doesn't work: it fails. The files in $c/home/.claude/hooks stay as they were." "$out"
 is "a faulty wrapper: the old one runs" ran "$("$c/home/.claude/hooks/home-guard" 'printf ran')"
-git -C "$c/other" checkout -q HEAD^ -- review/home-guard; commit '.theme = "pink2"'; rm "$c/home/.claude/.forge-sync-stamp"
+# One fails only for hooks, and one only for Bash calls.
+git -C "$c/other" checkout -q HEAD^ -- review/home-guard; cp -p "$c/other/review/home-guard" "$c/whole"
+for fault in 's/shell="sh"/shell=no-shell/' 's/shell=zsh/shell=no-shell/; s/shell=bash/shell=no-shell/'; do
+  sed "$fault" "$c/whole" >"$c/other/review/home-guard"; commit '.theme = "pink1"'; rm "$c/home/.claude/.forge-sync-stamp"
+  go scripts/sync.sh; has "$fault" "not copied, because the new home-guard doesn't work: " "$out"; has "$fault: why" no-shell "$out"
+done
+cat "$c/whole" >"$c/other/review/home-guard"; commit '.theme = "pink2"'; rm "$c/home/.claude/.forge-sync-stamp"
 go scripts/sync.sh; is "a faulty wrapper is repaired" "0 agent-forge updated: 1 new commit(s) on dev are live from this session." "$rc $out"
 # Somebody else pulls. Until the next start the settings are behind, and that is no false alarm.
 commit '.permissions.deny += ["Read(new)"]'

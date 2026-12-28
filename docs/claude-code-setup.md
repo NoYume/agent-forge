@@ -742,7 +742,7 @@ It takes `CLAUDE_CODE_SHELL_PREFIX` out of the live settings and nothing else, a
 
 So when a macOS update has taken `sandbox-exec` away for good, switch the wrapper off with a PR as well, as described next.
 
-A new version of `home-guard` or its profile can't cause this. `link.sh` tries the two together before they replace the old ones, and when they don't work, the old ones stay and the session start says why.
+`link.sh` tries a new version of `home-guard` and its profile together before they replace the old ones, once as a hook and once as a Bash call. When one of the two fails, takes longer than 5 seconds or can still write the settings, the old files stay and the session start says why.
 
 **Switching it off.** For one command, the user runs it in their own terminal. To switch it off for good, a PR takes `CLAUDE_CODE_SHELL_PREFIX` out of `env` in `settings/claude.json`, and the next session start takes it out of the live settings. A session that is open keeps the wrapper until it is restarted, because Claude Code doesn't unset a variable in a running session. The copies in `~/.claude/hooks/` stay, so its commands go on working.
 
