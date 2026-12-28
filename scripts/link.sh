@@ -118,7 +118,7 @@ for group in 'home-guard.sb home-guard' git-guard.sh; do
     cp -p "$FORGE/review/$name" "$new/$name" && cmp -s "$FORGE/review/$name" "$new/$name" || why="could not be copied: $CLAUDE/hooks/$name"
   done
   if [[ -z $why && $group == *home-guard ]]; then
-    why=$("$FORGE/scripts/settings.sh" try "$new/home-guard" 2>&1) || why="not copied, because the new home-guard doesn't work: $why. The files in $CLAUDE/hooks stay as they were."
+    out=$("$FORGE/scripts/settings.sh" try "$new/home-guard" 2>&1) || why="not copied, because the new home-guard doesn't work: $out. The files in $CLAUDE/hooks stay as they were."
   fi
   if [[ -n $why ]]; then hold "$why"; rm -rf "$new"; continue; fi
   for name in $behind; do

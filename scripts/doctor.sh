@@ -25,15 +25,16 @@ else
     add "git can't read $FORGE, so no update comes in."
   fi
 
-  state=$("$FORGE/scripts/settings.sh" status 2>&1)
+  # Only stdout counts when it works. A tool can print a warning on stderr that says nothing about the settings.
+  state=$("$FORGE/scripts/settings.sh" status 2>/dev/null) || state=$("$FORGE/scripts/settings.sh" status 2>&1)
   case $state in
     in-sync) out=$("$FORGE/review/settings-guard" "${CLAUDE_DIR:-$HOME/.claude}/settings.json" 2>&1) || add "sync.sh keeps no copies of these settings: ${out#settings-guard: }" ;;
     unpushed) ;;
     drift:*) add "settings.json changed outside agent-forge: ${state#drift: }. Run $FORGE/scripts/settings.sh diff." ;;
     *) add "settings check failed: $state" ;;
   esac
-  out=$("$FORGE/scripts/settings.sh" wrapper 2>&1)
-  [[ -z $out || $out == "$state" ]] || add "$out"
+  out=$("$FORGE/scripts/settings.sh" wrapper 2>/dev/null)
+  [[ -z $out ]] || add "$out"
 fi
 [[ -n $(find "$HOME/Backups/" -maxdepth 1 -name 'claude-*.tar.gz' -mtime -14 2>/dev/null) ]] ||
   add "$HOME/Backups has no full archive from the last 14 days. Run $FORGE/scripts/backup.sh."

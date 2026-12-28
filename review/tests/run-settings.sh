@@ -565,6 +565,15 @@ PATH=$c/bin:$PATH start; has "the link can't be made" "agent-forge: not everythi
 start
 is "both are back" "" "$(diff "$forge/global/RTK.md" "$c/home/.claude/RTK.md"; diff "$forge/review/git-guard.sh" "$c/home/.claude/hooks/git-guard.sh")"
 
+# A tool can print a warning on stderr although all went well, as when the system lacks the language that is set. dirname does it
+# here, because each script starts it. That is no message for the owner, takes no other one's place and stops no copy.
+mkdir "$c/noisy"; printf '#!/bin/bash\necho "dirname: a warning" >&2\nexec %q "$@"\n' "$(command -v dirname)" >"$c/noisy/dirname"; chmod 755 "$c/noisy/dirname"
+PATH=$c/noisy:$PATH start; is "a warning, and nothing to do" "0 " "$rc $out"
+rm "$c/home/.claude/RTK.md"; echo '# newer' >>"$forge/review/home-guard"; commit_here 'a new wrapper'
+PATH=$c/noisy:$PATH start; is "a warning, and a repair" "0 agent-forge: ~/.claude was behind the checkout. It is up to date from this session." "$rc $out"
+is "a warning, and a new wrapper" "" "$(diff "$forge/review/home-guard" "$c/home/.claude/hooks/home-guard")"
+git -C "$forge" reset -q --hard HEAD^; start
+
 # commit <what jq does to settings/claude.json>: a commit on origin/dev that also changes the guard.
 commit() {
   jq "$1" "$c/other/settings/claude.json" >"$c/x"; cp "$c/x" "$c/other/settings/claude.json"; echo "# $1" >>"$c/other/review/git-guard.sh"
