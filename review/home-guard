@@ -1,4 +1,5 @@
 #!/bin/bash
+{ # bash reads up to the brace at the end before it runs anything, so a file that is cut off fails and never ends with status 0
 # home-guard '<command>': runs a command of a Claude Code session so that it can't damage the settings, the plugins and the
 # backups by accident, for example with a wrong HOME, after a failed cd or with an empty variable. home-guard.sb beside this
 # file says what macOS refuses. CLAUDE_CODE_SHELL_PREFIX in settings/claude.json names this file, so that Claude Code starts
@@ -23,6 +24,8 @@ home=$(unset HOME; echo ~)   # the account's folder, because the variable can be
 [[ $home == /*/* ]] || fail "the system doesn't say where your home folder is"
 
 # claude doesn't say why it can't write there.
-[[ $1 != *"claude plugin "* ]] || echo "home-guard: a command of a session can't change the plugins. Run claude plugin in your own terminal." >&2
+changes='claude plugin (install|uninstall|update|remove|enable|disable|marketplace (add|remove|update))'
+[[ ! $1 =~ $changes ]] || echo "home-guard: a command of a session can't change the plugins. Run claude plugin in your own terminal." >&2
 
 exec /usr/bin/sandbox-exec -D "HOME_DIR=$home" -f "$0.sb" "$shell" -c "$1"
+}
