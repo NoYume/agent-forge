@@ -2844,6 +2844,15 @@ done
 c=$(xcase); xrun "$c" last o/r 7 "$vname" "$H" --app-id
 xrc "last: --app-id with no value is a usage error" "$c" 2
 xcheck_not "last: --app-id with no value makes no call" test -s "$c/log"
+# --each goes with --app-id, and the usage says so in the words of the header.
+c=$(xcase); { id_run 10 "$(state 7 ours)"; id_run 30 "$(state 7 impostor)" 99; } | on_commit "$c" "$H"
+xrun "$c" last --each --app-id "$appid" o/r 7 "$vname" "$H"
+xrc "last --each goes with --app-id" "$c" 0
+xcheck "last --each with --app-id: the app's state on each commit" jq -e --arg h "$H" '[.[] | [.sha, .state.tag]] == [[$h, "ours"]]' "$c/out"
+c=$(xcase); xrun "$c" last o/r 7
+xrc "last with too few arguments is a usage error" "$c" 2
+xcheck "last: the usage allows --each with --app-id" grep -qF -- '[--app-id <id>] [--each | --all]' "$c/err"
+xcheck "last: the usage is the header's line" grep -qxF -- "#   $(sed -n 's/^checks: usage: //p' "$c/err")" "$checks"
 
 # --all: after a force-push.
 c=$(all_case); pr_commits "$c" "$H"; force_pushes "$c" "$F1"; compared "$c" "$F1" "$F1"
