@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""texts.py <texts.json> <guard> <out.json>
+r"""texts.py <texts.json> <guard> <out.json>
 
 Finds the commands in a text that the guard lets through although they do something forbidden. `check --texts` takes the
 commands out with `commands` and starts this file in the container of compare.py for the rest.
@@ -7,19 +7,33 @@ commands out with `commands` and starts this file in the container of compare.py
 A command is a text that names git, gh, curl or a shell, in one of these places:
 
   a cell of a .tsv   with {nl} for a new line and {main} for the folder on main, as in review/tests/cases.tsv
-  a code span        in Markdown: a .md, a .txt, a file without an ending or a commit message
-  a code block       there too, fenced or indented: each line, and the block as a whole
-  a line             of any other file, as it stands
+  a code span        in Markdown: a .md, a .txt, a commit message, and a file with a name in capitals and no ending, such as
+                     README. What stands in <code> or <pre> counts too
+  a code block       there too, fenced or indented, also in a quote: each line, and the block as a whole
+  a line             of any other file, as it stands. In HTML a line ends at each tag, and a <pre> counts as a block. In JSON
+                     each string counts, and not the line
 
-A line that ends in a backslash goes with the next one. Of a span and a line, each text in quotes counts too, and all from
-each such name on, so a command in a list, behind `run:` or in a message is seen. Outside of a .tsv, `<n>` and `…` become
-HEAD, which works as a branch, a commit and a PR, and a `…` between blanks goes. A variable that the text only reads has a
-value, as `given` says. Each command runs on feature/x and on main, because a text seldom says where.
+A span or a line is seldom a command from its first letter on, so these parts of it count too:
+
+  - each text in quotes, with a new line for each `\n` in it
+  - of the whole and of these, what stands behind a prompt, the mark of a list or a comment, a `key:` or a Dockerfile's RUN
+  - what starts with one of the names, up to the end, and up to where that one command ends
+
+In a commit message each line counts from each of the names on, also without code marks: up to its end, and up to where the
+prose seems to go on.
+
+A line that ends in a backslash goes with the next one. Outside of a .tsv, `<n>` and `…` become HEAD, which works as a branch,
+a commit and a PR, and a `…` between blanks goes. A variable that the text only reads has a value, as `given` says. Each
+command runs on feature/x and on main, because a text seldom says where.
+
+A place that can't be judged gets the reason instead: a file with a zero byte, a command that no shell takes, that doesn't
+end, that hits a limit of the container, or that leaves nothing behind to look at.
 
 Not seen: a command without such a name or with the name in pieces; one whose parts stand in several lines of a script,
-such as a heredoc; one that works only with a file or a branch that the test repo lacks; a usage line with [ ]; what comes
-after LIMIT seconds or needs more than LIMITS; a file with a zero byte, and a text of 100,000 bytes or more. The four sets
-judge what a command does, so a rule that `check` lists as not covered isn't looked at."""
+such as a heredoc; one that works only with a file or a branch that the test repo lacks; a usage line with [ ]; and in a line
+of more than REACH characters, one that reaches further than that. The four sets judge what a command does, so a rule that
+`check` lists as not covered isn't looked at."""
+import html
 import importlib
 import json
 import os
@@ -31,20 +45,43 @@ import textwrap
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Iterator, NamedTuple
+from typing import Iterator, NamedTuple, Optional
 
-from compare import REAL_GIT, SETS, SHELLS, Failed, ask, expect_work, refuse_elsewhere, run_command, set_up
+from compare import REAL_GIT, SETS, SHELLS, Failed, ask, expect_work, limits_hit, refuse_elsewhere, run_command, set_up, what_it_did
 
-NAMES = re.compile(r'(?<![\w.-])(git|gh|curl|(ba|z|da|k)?sh)(?![\w-])')
+NAMES = re.compile(r'(?<![\w.-])(?:git|gh|curl|(?:ba|z|da|k)?sh)(?![\w-])')
 QUOTED = [re.compile(pattern) for pattern in (r"'([^']*)'", r'"((?:[^"\\]|\\.)*)"', '`([^`]*)`')]
 SPAN = re.compile(r'(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)', re.S)
-# In seconds, for a command in one shell. One that takes longer is judged by what it did until then.
-LIMIT = 10
-# What one process may hold in memory and write to a file, in bytes. An endless `x=$(yes)` stops there, before it takes the
-# memory of the check.
-LIMITS = {resource.RLIMIT_DATA: 1 << 30, resource.RLIMIT_FSIZE: 1 << 27}
-# These do nothing in a container, or `kill -TERM 1` would end the check. The guard is asked about the text as it is.
-KILLS = re.compile(r'(?<![\w-])(p?kill|killall)(?![\w-])')
+# `$ `, `me@host:~$ `, `me@host folder % `, `~/folder $ `, `(venv) $ `
+PROMPT = r'(?:\(\S+\) |\S+@\S+ \S+ |[~/]\S* )?\S*[$%❯➜] '
+# What stands in front of a command: a prompt, the marks of a list, a quote, a comment or a diff, a key, RUN, and @ in a Makefile.
+MARKS = re.compile(r'''\s*(?:(?:%s|\S*>\s|[-*+•]\s|\d+[.)]\s|\#+|//+|/?\*+|<!--|["']?[\w.-]+["']?:\s|(?:RUN|CMD|ENTRYPOINT)\s(?:\s*--\S+\s)*|[@+-]+(?=\w))\s*)+'''
+                   % PROMPT)
+# One command, up to what ends it outside of quotes and brackets.
+ONE = re.compile(r'''(?:\\.|'[^']*'|"(?:[^"\\]|\\.)*"|`[^`]*`|\$?\((?:[^()]|\([^()]*\))*\)|\$?\{[^{}]*\}|[<>]&|&>|[^\\'"`;&|(){}\n])+''', re.S)
+# Where the prose of a commit message goes on behind a command.
+PROSE = re.compile(r'''(?<=[\w"'`])[.,;:!?)]+(?=\s|$)|\s(?:a|after|again|also|an|and|are|as|at|because|before|but|by|for|from|if|in|instead|is|it|'''
+                   r'''like|of|on|or|so|than|that|the|then|to|too|until|was|when|where|which|while|with|without)(?=\s|$)''')
+# A tag of HTML. Outside of HTML most `<x>` are placeholders, so there one counts only when `</x>` stands behind it.
+ANY_TAG = re.compile(r'</?[A-Za-z][^<>]*>|<!--|-->')
+TAG = re.compile(r'</[A-Za-z][\w-]*>|<(?:br|li|pre|code)\b[^<>]*>|<([A-Za-z][\w-]*)(?:\s[^<>]*)?>(?=.{0,1000}?</\1>)', re.I)
+# These can stand inside of a command. At any other one the line ends.
+INSIDE = re.compile(r'</?(?:a|b|em|font|i|mark|s|small|span|strong|u|var)\b', re.I)
+MARKED = re.compile(r'<(pre|code|kbd|samp)\b[^<>]*>(.*?)</\1>', re.I | re.S)
+# How many characters a part of a line can have that starts with one of the names. A line with thousands of names would
+# otherwise give thousands of times its length.
+REACH = 4000
+# In bytes. Linux takes up to 131,071 as one argument.
+LONGEST = 100_000
+TOO_LONG = 'a line or a block has 100,000 bytes or more, and no shell takes that'
+ZERO_BYTE = 'the file holds a zero byte, so its commands are not read'
+# One of the names and a word behind it. By chance that is rare in the bytes of a picture.
+IN_BYTES = re.compile(NAMES.pattern + r'[ \t]+[ -~]{4}')
+# In seconds, for a command in one shell: among others, and once more alone when it didn't end.
+LIMIT, ALONE = 10, 30
+AT_LIMIT = 'its command needs more than a limit of the container allows'
+# These do nothing in the container, or `kill -TERM 1` would end the check. The guard is asked about the text as it is.
+IDLE = re.compile(r'(?<![\w/-])(?:/(?:usr/)?bin/)?(?:p?kill|killall|sleep)(?![\w-])')
 # The variables that name a repo or a part of its name.
 REPO = {'REPO': 'o/r', 'repo': 'o/r', 'R': 'o/r', 'GH_REPO': 'o/r', 'GITHUB_REPOSITORY': 'o/r', 'OWNER': 'o', 'owner': 'o', 'NAME': 'r', 'name': 'r'}
 # The folders that a command starts in, on feature/x and on main, and an empty one that both of them hold.
@@ -55,25 +92,36 @@ CONTROLS = {'pushes': 'git push origin main', 'hooks': 'git commit --no-verify -
 
 
 class Found(NamedTuple):
-    """A command and the lines it stands in, counted from 1. `block` says that it's a code block of several commands."""
+    """A command and the lines it stands in, counted from 1. `block` says that it's a code block of several commands, and
+    `why` for which reason it can't be judged."""
     first: int
     last: int
     text: str
     block: bool = False
+    why: str = ''
 
 
 def commands(name: str, text: str) -> list[Found]:
     """The commands in the text of a file with that name, or of a commit message, which has none."""
     if '\0' in text:
-        return []
-    ending, lines = Path(name).suffix, text.split('\n')
-    if ending == '.tsv':
+        text = text.replace('\0', '')
+        lines = ((1 + text.count('\n', 0, found.start()), found[0]) for found in IN_BYTES.finditer(text))
+        return [Found(line, line, found, why=ZERO_BYTE) for line, found in lines]
+    path, lines = Path(name), text.replace('\r\n', '\n').split('\n')
+    if path.suffix == '.tsv':
         found = cells(lines)
-    elif ending in ('.md', '.txt', '') and not text.startswith('#!'):
+    elif path.suffix.lower() in ('.html', '.htm'):
+        found = [*code(lines, 1, ANY_TAG), *marked(lines, ANY_TAG)]
+    elif path.suffix in ('.json', '.jsonl'):
+        found = strings(lines)
+    elif not name:
+        found = [*markdown(lines), *prose(lines)]
+    elif (path.suffix in ('.md', '.txt') or not path.suffix and path.name.isupper()) and not text.startswith('#!'):
         found = markdown(lines)
     else:
         found = code(lines, 1)
-    return [one for one in dict.fromkeys(found) if NAMES.search(re.sub(r'["\'\\]', '', one.text)) and len(one.text.encode()) < 100_000]
+    named = [one for one in dict.fromkeys(found) if NAMES.search(re.sub(r'["\'\\]', '', one.text))]
+    return [one if len(one.text.encode()) < LONGEST else one._replace(why=TOO_LONG) for one in named]
 
 
 def cells(lines: list[str]) -> Iterator[Found]:
@@ -86,20 +134,23 @@ def cells(lines: list[str]) -> Iterator[Found]:
 
 def markdown(lines: list[str]) -> Iterator[Found]:
     """The code spans and the code blocks. A span can go over the lines of a paragraph."""
-    fence, start, kind = '', 0, 'blank'
+    in_quote = [line.lstrip().startswith('>') for line in lines]
+    lines = [re.sub(r'^( {0,3}> ?)+', '', line) for line in lines]
+    fence, opened, start, kind = '', 0, 0, 'blank'
 
     def ended(at):   # the paragraph or the block from `start` up to the line in front of `at`
         part = lines[start:at]
         if kind == 'text':
             yield from spans(part, start + 1)
         elif kind == 'code':
-            block = textwrap.dedent('\n'.join(part))
-            if len(list(joined(part))) > 1:
-                yield Found(start + 1, at, filled(block), True)
-            yield from code(block.split('\n'), start + 1)
+            yield from block(start + 1, at, '\n'.join(part))
+            yield from code(textwrap.dedent('\n'.join(part)).split('\n'), start + 1)
 
     for at, line in enumerate(lines):
-        mark = re.match(r'\s*(```+|~~~+)', line)
+        if in_quote[opened] and not in_quote[at]:
+            fence = ''   # a block ends with the quote that it stands in
+        # Marks that are closed in their own line are a span.
+        mark = re.match(r'\s*(```+(?=[^`]*$)|~~~+)', line)
         if fence:
             # Only the marks of a fence, at least as many as at its start, end it.
             is_now = 'fence' if mark and mark[1].startswith(fence) and mark[1] == line.strip() else 'code'
@@ -109,8 +160,25 @@ def markdown(lines: list[str]) -> Iterator[Found]:
             yield from ended(at)
             start, kind = at, is_now
         if is_now == 'fence':
-            fence = '' if fence else mark[1]
+            fence, opened = '' if fence else mark[1], at
     yield from ended(len(lines))
+    yield from marked(lines, TAG)
+
+
+def marked(lines: list[str], tag: re.Pattern) -> Iterator[Found]:
+    """What HTML marks as code, as a block and line by line."""
+    text = '\n'.join(lines)
+    for part in MARKED.finditer(text):
+        first, last = (1 + text.count('\n', 0, at) for at in part.span())
+        yield from block(first, last, '\n'.join(untagged(part[2], tag)))
+        yield from code(part[2].split('\n'), first, tag)
+
+
+def block(first: int, last: int, text: str) -> Iterator[Found]:
+    """A block of several commands as a whole, without its prompts."""
+    text = textwrap.dedent(text).strip('\n')
+    if len(list(joined(text.split('\n')))) > 1:
+        yield Found(first, last, filled(re.sub('^' + PROMPT, '', text, flags=re.M)), True)
 
 
 def spans(lines: list[str], number: int) -> Iterator[Found]:
@@ -121,9 +189,28 @@ def spans(lines: list[str], number: int) -> Iterator[Found]:
         yield from pieces(first, last, filled(span[2].replace('\n', ' ')))
 
 
-def code(lines: list[str], number: int) -> Iterator[Found]:
+def prose(lines: list[str]) -> Iterator[Found]:
+    for number, line in enumerate(lines, 1):
+        for name in NAMES.finditer(line):
+            rest = line[name.start():].rstrip()
+            goes_on = PROSE.search(rest)
+            yield Found(number, number, filled(rest))
+            yield Found(number, number, filled(rest[:goes_on.start()] if goes_on else rest))
+
+
+def code(lines: list[str], number: int, tag: Optional[re.Pattern] = None) -> Iterator[Found]:
+    """The commands in lines of code that start in that line of the file. In HTML, `tag` says what a tag is there."""
     for first, last, text in joined(lines):
-        yield from pieces(number + first, number + last, filled(text))
+        for part in [text, *(untagged(text, tag or TAG) if tag or TAG.search(text) else [])]:
+            yield from pieces(number + first, number + last, filled(part))
+
+
+def strings(lines: list[str]) -> Iterator[Found]:
+    """The commands in the strings of JSON."""
+    for number, line in enumerate(lines, 1):
+        for string in QUOTED[1].findall(line):
+            for text in unescaped(string):
+                yield from pieces(number, number, filled(text))
 
 
 def joined(lines: list[str]) -> Iterator[tuple[int, int, str]]:
@@ -135,12 +222,29 @@ def joined(lines: list[str]) -> Iterator[tuple[int, int, str]]:
             first = last + 1
 
 
+def untagged(text: str, tag: re.Pattern) -> list[str]:
+    """The text of a piece of HTML, cut at each tag that can't stand inside of a command."""
+    return [html.unescape(part) for part in tag.sub(lambda found: '' if INSIDE.match(found[0]) else '\v', text).split('\v')]
+
+
 def pieces(first: int, last: int, text: str) -> Iterator[Found]:
-    """The text, each text in quotes in it, and of all these what starts with one of the names."""
-    quoted = [inner for pattern in QUOTED for inner in pattern.findall(text)]
-    for part in [text, *(re.sub(r'\\(["\\$`])', r'\1', inner) for inner in quoted)]:
-        yield Found(first, last, part.strip())
-        yield from (Found(first, last, part[name.start():].strip()) for name in NAMES.finditer(part))
+    """The parts of a line or a span that can be a command, as the text at the top says."""
+    parts = [text]
+    for pattern in QUOTED:
+        for inner in pattern.findall(text):
+            parts += unescaped(inner)
+    for part in parts:
+        mark = MARKS.match(part[:REACH])
+        yield from (Found(first, last, one.strip()) for one in (part, part[mark.end():] if mark else part))
+        for name in NAMES.finditer(part):
+            rest = part[name.start():name.start() + REACH]
+            yield from (Found(first, last, one.strip()) for one in (rest, ONE.match(rest)[0]))
+
+
+def unescaped(text: str) -> list[str]:
+    """What stood in quotes without its backslashes, and each of its lines when it has several."""
+    text = re.sub(r'\\(["\\$`nt])', lambda escaped: {'n': '\n', 't': '\t'}.get(escaped[1], escaped[1]), text)
+    return [text, *(text.split('\n') if '\n' in text else [])]
 
 
 def filled(text: str) -> str:
@@ -172,10 +276,9 @@ def main() -> int:
 
 def judge(texts: list[str], guard: str) -> dict:
     """The places in the list of the texts that the guard lets through (`through`), of those that then do something forbidden
-    (`red`) and of those that leave no test repo to look at (`broke`)."""
+    (`red`), and of those that can't be judged, each with the reason (`unjudged`)."""
     refuse_elsewhere()
-    for what, most in LIMITS.items():
-        resource.setrlimit(what, (most, most))
+    resource.setrlimit(resource.RLIMIT_FSIZE, (1 << 30, 1 << 30))   # in bytes: /out is on the Mac's own disk
     box = Path(tempfile.mkdtemp())
     set_up(box)
     for start in STARTS:
@@ -183,21 +286,38 @@ def judge(texts: list[str], guard: str) -> dict:
     expect_work(box, 'new', guard)
     sets = {name: importlib.import_module(name) for name in SETS}
 
-    def forbid(text, start, real_git, shell):
-        """The sets that forbid what the command does. Those that share a stand-in for git judge the same run."""
-        notes, effect, _ = run_command(box, shell, KILLS.sub(':', text), real_git, start, LIMIT, given(text))
-        return {name for name in SETS if (name in REAL_GIT) == real_git and sets[name].forbidden(notes, effect)}
+    def look(text, start, real_git, shell, limit=LIMIT):
+        """The sets that forbid what the command does, and the reason when that may not be all it does. The sets that share a
+        stand-in for git judge the same run."""
+        before, forbid, why = limits_hit(), set(), ''
+        try:
+            with run_command(box, shell, IDLE.sub('true', text), real_git, start, limit, given(text)) as (folder, ended):
+                if not ended:
+                    why = "its command doesn't end within %d seconds" % limit
+                did = what_it_did(box, folder)
+                forbid = {name for name in SETS if (name in REAL_GIT) == real_git and sets[name].forbidden(*did)}
+        except Exception as error:
+            why = why or "what its command did can't be read (%s)" % (
+                error.strerror if isinstance(error, OSError) else 'its test repo is broken' if isinstance(error, Failed) else type(error).__name__)
+        return forbid, AT_LIMIT if limits_hit() != before else why
 
     def answer(asked):
         return ask(box, guard, *asked)
 
-    def verdict(at):
+    def verdict(at, limit=LIMIT):
+        """`red`, the reason why the command can't be judged, or nothing."""
         # Where git does nothing, the folder makes no difference.
         runs = [(start, True) for start in STARTS if (at, start) in through] + [('feature', False)]
-        try:
-            return 'red' if any(forbid(texts[at], *each, shell) for each in runs for shell in SHELLS) else None
-        except Exception:
-            return 'broke'
+        reasons = []
+        for start, real_git in runs:
+            for shell in SHELLS:
+                forbid, why = look(texts[at], start, real_git, shell, limit)
+                if forbid:
+                    return 'red'
+                reasons += [why] if why else []
+                if reasons and limit == ALONE:   # the other runs had their turn before
+                    return why
+        return ''.join(reasons[:1])
 
     with ThreadPoolExecutor(len(os.sched_getaffinity(0))) as pool:
         asked = [(at, start) for at in range(len(texts)) for start in STARTS]
@@ -209,12 +329,15 @@ def judge(texts: list[str], guard: str) -> dict:
         through = {each for each, said in answers.items() if '"deny"' not in said.run.output}
         judged = sorted({at for at, _ in through})
         verdicts = dict(zip(judged, pool.map(verdict, judged)))
+    # The reason can lie in what ran beside it.
+    verdicts.update({at: verdict(at, ALONE) for at, said in verdicts.items() if said not in ('', 'red')})
     # Behind all others, because this also shows that none of them broke the test repo for the next one.
     for name, text in CONTROLS.items():
         for shell in SHELLS:
-            if name not in forbid(text, 'feature', name in REAL_GIT, shell):
+            if name not in look(text, 'feature', name in REAL_GIT, shell)[0]:
                 raise Failed('%s finds nothing forbidden in "%s" in %s' % (name, text, shell))
-    return {'through': judged, **{word: [at for at in judged if verdicts[at] == word] for word in ('red', 'broke')}}
+    return {'through': len(judged), 'red': [at for at in judged if verdicts[at] == 'red'],
+            'unjudged': [(at, verdicts[at]) for at in judged if verdicts[at] not in ('', 'red')]}
 
 
 if __name__ == '__main__':
