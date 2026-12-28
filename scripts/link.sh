@@ -136,6 +136,7 @@ if [[ $action == unlink ]]; then
     echo "restored: $CLAUDE/AGENTS.md"
     echo "Settings were left as they are. Take the hooks that name ~/agent-forge out of $CLAUDE/settings.json by hand before the next session starts. Otherwise that start links everything again."
   fi
+  (( problems == 0 )) || { echo "link.sh: not done. Keep $FORGE for now, because a link into a folder that is gone can stop every command of a session. Repair what the lines above name, then run $FORGE/scripts/link.sh --unlink again." >&2; exit 1; }
   exit 0
 fi
 
