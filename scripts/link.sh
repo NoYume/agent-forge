@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Link agent-forge into ~/.claude so Claude Code loads it. Safe to re-run.
-#   link.sh                    create or repair every link, then push settings
-#   link.sh --check            list links that are missing or wrong; exit 1 if any
+#   link.sh                    create or repair every link and the copies in hooks/, then push settings
+#   link.sh --check            list links and copies that are missing or wrong; exit 1 if any
 #   link.sh --unlink           replace every link with a real copy, so ~/.claude
 #                              works without agent-forge
 #   --dry-run                  with either of the above: print, change nothing
-# A file found where a link belongs is moved to ~/.claude/.forge-displaced/, never deleted.
+# A file found where a link belongs is moved to ~/.claude/.forge-displaced/, never deleted. A copy in hooks/ is replaced.
 set -euo pipefail
 
 FORGE=${FORGE_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)}
@@ -27,9 +27,6 @@ pairs() {
   printf '%s\t%s\n' \
     global/CLAUDE.md CLAUDE.md \
     global/RTK.md RTK.md \
-    review/git-guard.sh hooks/git-guard.sh \
-    review/home-guard hooks/home-guard \
-    review/home-guard.sb hooks/home-guard.sb \
     review/agent-repo-setup bin/agent-repo-setup \
     review/agent-automerge bin/agent-automerge \
     review/templates/agent-repo templates/agent-repo \
@@ -52,6 +49,7 @@ fi
 
 aside="$CLAUDE/.forge-displaced/$(date +%Y%m%d-%H%M%S)"
 problems=0
+problem() { echo "$1" >&2; problems=$((problems + 1)); }
 move_aside() { # <path under ~/.claude>
   mkdir -p "$(dirname "$aside/$1")"
   mv "$CLAUDE/$1" "$aside/$1"
@@ -73,11 +71,11 @@ while IFS=$'\t' read -r src rel; do
   fi
 
   if [[ ! -e $target ]]; then
-    echo "missing in agent-forge: $src"; problems=$((problems + 1)); continue
+    problem "missing in agent-forge: $src"; continue
   fi
   (( linked )) && continue
   if [[ $action == check ]]; then
-    echo "not linked: $dest"; problems=$((problems + 1)); continue
+    problem "not linked: $dest"; continue
   fi
   if (( dry )); then
     [[ -e $dest || -L $dest ]] && echo "would move aside: $dest"
@@ -89,6 +87,23 @@ while IFS=$'\t' read -r src rel; do
   ln -s "$target" "$dest"
   echo "linked: $dest"
 done < <(pairs)
+
+# These are copies, because review/home-guard keeps commands from writing in hooks/, and a link would lead out of there. The
+# guard also stays when something happens to the checkout, so a file with uncommitted changes isn't copied.
+# Sessions run these files all the time. A new copy gets the name once it is whole.
+for name in home-guard.sb home-guard git-guard.sh; do
+  src="$FORGE/review/$name"; dest="$CLAUDE/hooks/$name"
+  if [[ ! -e $src ]]; then problem "missing in agent-forge: review/$name"; continue; fi
+  if [[ ! -L $dest && ( -x $dest || ! -x $src ) ]] && cmp -s "$src" "$dest"; then continue; fi
+  if [[ $action == check ]]; then problem "not the file of agent-forge: $dest"; continue; fi
+  if (( dry )); then echo "would copy: $src -> $dest"; continue; fi
+  rc=0; git -C "$FORGE" diff --quiet HEAD -- "review/$name" 2>/dev/null || rc=$?
+  if (( rc == 1 )); then problem "not copied, because it has uncommitted changes: $src"; continue; fi
+  mkdir -p "$CLAUDE/hooks"
+  new=$(mktemp "$CLAUDE/hooks/.$name.XXXXXX")
+  if cp -p "$src" "$new" && cmp -s "$src" "$new" && mv -f "$new" "$dest"; then echo "copied: $dest"
+  else rm -f "$new"; problem "could not be copied: $dest"; fi
+done
 
 if [[ $action == unlink ]]; then
   # The restored CLAUDE.md imports from agent-forge. Point it at copies beside it instead.
@@ -106,14 +121,14 @@ fi
 # A skill removed from agent-forge leaves a dangling link behind.
 for l in "$CLAUDE"/skills/*; do
   [[ -L $l && ! -e $l && $(readlink "$l") == "$FORGE"/* ]] || continue
-  if [[ $action == check ]]; then echo "dangling: $l"; problems=$((problems + 1))
+  if [[ $action == check ]]; then problem "dangling: $l"
   elif (( dry )); then echo "would remove dangling link: $l"
   else rm "$l"; echo "removed dangling link: $l"; fi
 done
 
 for rel in $retired; do
   [[ -e $CLAUDE/$rel && ! -L $CLAUDE/$rel ]] || continue
-  if [[ $action == check ]]; then echo "retired file still present: $CLAUDE/$rel"; problems=$((problems + 1))
+  if [[ $action == check ]]; then problem "retired file still present: $CLAUDE/$rel"
   elif (( dry )); then echo "would move aside: $CLAUDE/$rel"
   else move_aside "$rel"; fi
 done
