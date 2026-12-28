@@ -701,6 +701,7 @@ mkdir -p "$made/$template"; cp -R "$made/.github" "$made/$template/"
 cp -R "$here/failing-calls-cases/bin" "$made/review/tests/bin"
 cp "$here/../checks/exceptions.py" "$made/review/checks/"
 cp "$here/../checks/failing-calls/"{check,wrap.py,judge.py} "$made/review/checks/failing-calls/"
+cp "$here/groups.sh" "$made/review/tests/"
 git -C "$made" init -q; git -C "$made" add .; git -C "$made" commit -qm made
 git -C "$made" update-ref refs/remotes/origin/dev HEAD
 
@@ -900,9 +901,35 @@ for end in 'kill -KILL $$' 'exit 2'; do
   printf '%s\n' '#!/usr/bin/env bash' 'echo "3 of 3 other checks pass"' "$end" 'echo "4 of 4 checks pass"' >"$t/review/tests/run-labels.sh"
   check --all; says "a runner that ends with '$end' after a total" 2 "run-labels"; is "'$end': it judges nothing" "" "$said"
 done
-# Some runners have their tests in groups, and go on after one that stopped.
-printf '%s\n' '#!/usr/bin/env bash' 'echo "FAIL  one group stopped before its end"' 'echo "3 of 4 checks pass"' 'exit 1' >"$t/review/tests/run-labels.sh"
-check --all; says "a group of tests that stops halfway" 2 "one group stopped before its end"; is "it judges nothing either" "" "$said"
+# Some runners have their tests in groups, and go on after one that stopped. The groups' file is the real one, because the
+# check looks for its words.
+cat >"$t/review/tests/run-labels.sh" <<'IN'
+#!/usr/bin/env bash
+set -euo pipefail
+source "${BASH_SOURCE%/*}/groups.sh"
+tmp=$(mktemp -d) finished=0 n=0 fail=0
+trap '(( finished )) || groups_so_far; rm -rf "$tmp"' EXIT
+bad() { fail=$((fail + 1)); echo "FAIL  $1"; }
+half_ends() { n=2; bad "one test"; }
+half_stops() { n=1; exit 0; }
+cut_fails() { n=1; bad "one test"; }
+cut_hangs() { until [[ -s $tmp/cut_fails.counts ]]; do sleep 0.1; done; sleep 60 & echo $! >>"$OUT/pids"; wait; }
+run_groups "${1:-half_}"
+echo "$((n - fail)) of $n checks pass"; finished=1; (( fail == 0 ))
+IN
+check --all; says "a group of tests that stops halfway" 2 "half_stops stopped before its end"; is "it judges nothing either" "" "$said"
+rc=0; got=$("$t/review/tests/run-labels.sh" half_) || rc=$?
+is "the runner itself goes on after it" "1 FAIL  one test|FAIL  half_stops stopped before its end|0 of 2 checks pass|" "$rc $(tr '\n' '|' <<<"$got")"
+rc=0; got=$("$t/review/tests/run-labels.sh" none_) || rc=$?
+is "a runner that finds none of its groups fails" "1 FAIL  no group of tests begins with none_" "$rc $(head -n 1 <<<"$got")"
+# GitHub ends a job with INT, and it sends that to the runner alone. In a job in the background INT is ignored without set -m.
+for sig in INT TERM; do
+  world true; set -m; "$t/review/tests/run-labels.sh" cut_ >"$tmp/said" 2>/dev/null & set +m
+  for i in $(seq 100); do [[ ! -s $OUT/pids ]] || break; sleep 0.1; done
+  kill -"$sig" $!; rc=0; wait $! 2>/dev/null || rc=$?
+  is "a run that $sig cuts off prints what its groups found" "FAIL  one test|cut_hangs did not get to its end|" "$(tr '\n' '|' <"$tmp/said")"
+  is "and ends with no success, $sig" no "$( (( rc )) && echo no)"; kill "$(cat "$OUT/pids")"
+done
 # A test kills the wrapper while a call fails. It removes what that leaves: the script and the wrapper's folder.
 printf '%s\n' '#!/usr/bin/env bash' 'jq . /dev/null || [[ -z ${NOTE:-} ]] || { echo $$ >"$OUT/pids"; echo "$FC_BOX" >"$NOTE"; exec sleep 60; }' >"$t/review/labels"
 cat >"$t/review/tests/run-labels.sh" <<'IN'

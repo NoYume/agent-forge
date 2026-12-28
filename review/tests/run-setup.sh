@@ -2359,16 +2359,7 @@ su_failing 1 git 'remote get-url origin' --create private; want_rc "$what: creat
 check_not "$what: create makes no repo" logged 'repo create'
 }
 
-groups="test_files test_rulesets test_refusals test_repos"
-for group in $groups; do
-  ( trap - EXIT; n=0 fail=0; $group; echo "$n $fail" >"$tmp/$group.counts" ) >"$tmp/$group.out" 2>&1 &
-done
-wait
-for group in $groups; do
-  cat "$tmp/$group.out"
-  # A group that stopped before its end wrote no counts.
-  if read -r gn gfail 2>/dev/null <"$tmp/$group.counts"; then n=$((n + gn)); fail=$((fail + gfail)); else bad "$group stopped before its end"; fi
-done
+run_groups test_
 
 echo "$((n - fail)) of $n setup checks pass"
 finished=1
