@@ -6,7 +6,7 @@ A mistake that the reviews find in two PRs becomes a check that CI runs, when a 
 
 ## When a round is due
 
-A round is due once ten PRs were merged into `dev` after the one in the line above the table, or when the last round is more than 50 days old. The review's records on GitHub are deleted after 90 days, and step 1 saves them before that. At the start of a session `scripts/lint-loop-due.sh` says when a round is due. It goes by that line, so it says it in every session until the round's PR has merged.
+A round is due once ten PRs were merged into `dev` after the one in the line above the table, or when the last round is more than 50 days old. The review's records on GitHub are deleted after 90 days, and step 1 reads them before that. At the start of a session `scripts/lint-loop-due.sh` says when a round is due. It goes by that line, so it says it in every session until the round's PR has merged.
 
 ## Rules for the whole round
 
@@ -83,7 +83,7 @@ cd <round> &&
   printf '%s\n' "${prs:-no PR merged since $since}"
 ```
 
-Add their findings to the reviewer's record, which keeps them after GitHub has deleted the review's records:
+Add their findings to the reviewer's record, which keeps a row for each after GitHub has deleted the review's records:
 
 ```bash
 cd <round> && review/review-tally NoYume/agent-forge --cases .claude/code-review/eval/cases.yaml --table evals/reviewer/agent-forge-tally.md
