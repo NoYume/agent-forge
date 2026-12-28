@@ -90,7 +90,8 @@ done < <(pairs)
 
 # These are copies, because review/home-guard keeps commands from writing in hooks/, and a link would lead out of there. The
 # guard also stays when something happens to the checkout, so a file with uncommitted changes isn't copied.
-# Sessions run these files all the time. A new copy gets the name once it is whole.
+# Sessions run these files all the time. A new copy gets the name once it is whole. git knows each version that the checkout
+# had, so a copy that it doesn't know was changed in hooks/.
 for name in home-guard.sb home-guard git-guard.sh; do
   src="$FORGE/review/$name"; dest="$CLAUDE/hooks/$name"
   if [[ ! -e $src ]]; then problem "missing in agent-forge: review/$name"; continue; fi
@@ -100,8 +101,12 @@ for name in home-guard.sb home-guard git-guard.sh; do
   rc=0; git -C "$FORGE" diff --quiet HEAD -- "review/$name" 2>/dev/null || rc=$?
   if (( rc == 1 )); then problem "not copied, because it has uncommitted changes: $src"; continue; fi
   mkdir -p "$CLAUDE/hooks"
+  changed=0
+  if [[ -f $dest && ! -L $dest ]] && ! { [[ -s $dest ]] && git -C "$FORGE" cat-file -e "$(git hash-object --no-filters "$dest")"; } 2>/dev/null; then changed=1; fi
   new=$(mktemp "$CLAUDE/hooks/.$name.XXXXXX")
-  if cp -p "$src" "$new" && cmp -s "$src" "$new" && mv -f "$new" "$dest"; then echo "copied: $dest"
+  if cp -p "$src" "$new" && cmp -s "$src" "$new" && mv -f "$new" "$dest"; then
+    echo "copied: $dest"
+    if (( changed )); then echo "$dest had been changed there, and is agent-forge's file again" >&2; fi
   else rm -f "$new"; problem "could not be copied: $dest"; fi
 done
 

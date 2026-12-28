@@ -318,10 +318,18 @@ is "the update is reported" "0 agent-forge updated: 1 new commit(s) on dev are l
 live_is "the update reaches the settings" '"blue"' .theme
 go scripts/sync.sh; is "a start soon after: no word" "0 " "$rc $out"
 rm "$c/home/.claude/.forge-sync-stamp"; go scripts/sync.sh; is "nothing new on dev: no word" "0 " "$rc $out"
-rm "$c/home/.claude/RTK.md"; : >"$c/home/.claude/hooks/git-guard.sh"
-go scripts/sync.sh; is "a missing link and an emptied copy" "0 agent-forge: ~/.claude was behind the checkout. It is up to date from this session." "$rc $out"
-mkdir "$c/bin"; printf '#!/bin/bash\n%s "$@"; exit 1\n' "$(command -v ln)" >"$c/bin/ln"; chmod 755 "$c/bin/ln"; rm "$c/home/.claude/RTK.md"
+rm "$c/home/.claude/RTK.md"
+go scripts/sync.sh; is "a missing link" "0 agent-forge: ~/.claude was behind the checkout. It is up to date from this session." "$rc $out"
+# A copy that the checkout never had was changed in hooks/, and "behind" would be wrong.
+for damage in ': >' 'echo x >>'; do
+  eval "$damage\"\$c/home/.claude/hooks/git-guard.sh\""
+  go scripts/sync.sh; is "$damage a copy" "0 agent-forge: $c/home/.claude/hooks/git-guard.sh had been changed there, and is agent-forge's file again" "$rc $out"
+done
+mkdir "$c/bin"; printf '#!/bin/bash\n%s "$@"; echo "File exists" >&2; exit 1\n' "$(command -v ln)" >"$c/bin/ln"; chmod 755 "$c/bin/ln"; rm "$c/home/.claude/RTK.md"
 PATH=$c/bin:$PATH go scripts/sync.sh; is "another session made the link first" "0 agent-forge: ~/.claude was behind the checkout. It is up to date from this session." "$rc $out"
+printf '#!/bin/bash\necho "No space left" >&2; exit 1\n' >"$c/bin/ln"; rm "$c/home/.claude/RTK.md"
+PATH=$c/bin:$PATH go scripts/sync.sh; has "the link can't be made" "agent-forge: not everything in the checkout is live: No space left" "$out"
+go scripts/sync.sh
 is "both are back" "" "$(diff "$forge/global/RTK.md" "$c/home/.claude/RTK.md"; diff "$forge/review/git-guard.sh" "$c/home/.claude/hooks/git-guard.sh")"
 
 # commit <what jq does to settings/claude.json>: a commit on origin/dev that also changes the guard.
@@ -329,6 +337,8 @@ commit() {
   jq "$1" "$c/other/settings/claude.json" >"$c/x"; cp "$c/x" "$c/other/settings/claude.json"; echo "# $1" >>"$c/other/review/git-guard.sh"
   git -C "$c/other" -c user.name=t -c user.email=t@example.com commit -qam "$1"; git -C "$c/other" push -q origin dev
 }
+commit '.theme = "pink"'; rm "$c/home/.claude/.forge-sync-stamp"; echo x >>"$c/home/.claude/hooks/git-guard.sh"
+go scripts/sync.sh; is "an update over a changed copy" "0 agent-forge updated: 1 new commit(s) on dev are live from this session. $c/home/.claude/hooks/git-guard.sh had been changed there, and is agent-forge's file again" "$rc $out"
 # Somebody else pulls. Until the next start the settings are behind, and that is no false alarm.
 commit '.permissions.deny += ["Read(new)"]'
 git -C "$forge" pull -q --ff-only origin dev

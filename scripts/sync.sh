@@ -45,10 +45,15 @@ update() {
   fi
   if [[ -z $n ]] && linked && [[ $(settings) != unpushed ]]; then return 0; fi
   # Several sessions can start at once. When another one was faster, link.sh fails here although all is in place.
-  if ! why=$("$FORGE/scripts/link.sh" 2>&1 >/dev/null) && ! { linked && [[ $(settings) == in-sync ]]; }; then
-    echo "agent-forge: ${n:+$n new commit(s) came in on dev, but }not everything in the checkout is live: $why"
-  elif [[ -n $n ]]; then echo "agent-forge updated: $n new commit(s) on dev are live from this session."
-  else echo "agent-forge: ~/.claude was behind the checkout. It is up to date from this session."
+  if ! why=$("$FORGE/scripts/link.sh" 2>&1 >/dev/null); then
+    if ! linked || [[ $(settings) != in-sync ]]; then
+      echo "agent-forge: ${n:+$n new commit(s) came in on dev, but }not everything in the checkout is live: $why"
+      return 0
+    fi
+    why=''
+  fi
+  if [[ -n $n ]]; then echo "agent-forge updated: $n new commit(s) on dev are live from this session.${why:+ $why}"
+  else echo "agent-forge: ${why:-~/.claude was behind the checkout. It is up to date from this session.}"
   fi
 }
 
