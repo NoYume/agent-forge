@@ -352,6 +352,8 @@
    "result": {"status": "failed", "list": null}, "want": {".verdict": "fail", ".post.replies | map(.body)": ["Signed off by the owner."], ".post.resolve | map(.id)": ["f1"]}},
   {"name": "a sign-off on a record that had to go without its files knows that a review ran", "kind": "outcome", "record": true, "facts": {"signoff": true, "signed_here": true, "record": {"reviewed": null, "reviews": 1}}, "result": {"status": "none"},
    "want": {".record.signoff.no_review": false, ".cause": "signed-off"}},
+  {"name": "a listed finding that starts to block is one that nobody has seen", "kind": "outcome", "record": true, "f1": {"state": "listed", "late": true, "comment": null, "seen": 0}, "list": [{"ref": "f1", "category": "security", "text": "It leaks.", "line": 9}],
+   "want": {".record.findings[0] | [.state, .rounds, .unshown]": ["open", 0, true]}},
   {"name": "a finding that nobody saw after a stop takes no round", "kind": "outcome", "record": true, "f1": {"comment": null, "seen": 0, "unshown": true}, "facts": {"record": {"cause": "stopped"}}, "list": [{"ref": "f1"}],
    "want": {".record.findings[0] | [.state, .rounds]": ["open", 0], ".post.threads | map(.id)": ["f1"]}},
   {"name": "nor does it after a run in between that posted nothing", "kind": "outcome", "record": true, "f1": {"comment": null, "seen": 0, "unshown": true}, "facts": {"record": {"cause": "text-refused"}}, "list": [{"ref": "f1"}],

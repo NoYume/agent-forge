@@ -1607,6 +1607,7 @@ one_finding='{"name": "x", "kind": "outcome", "list": [{}]}'
 with_secret() { jq -cn --arg t "$1" '{name: "x", kind: "outcome", list: [{}, {text: ("The key is " + $t + " in the log.")}]}'; }
 # nothing_posted <case>: no comment, reply, label or thread call, whatever the verdict
 nothing_posted() { ! grep -qE '^(POST|PATCH) repos/o/r/(pulls|issues)|^GRAPHQL' "$1/log"; }
+edit() { jq "$2" "$1" > "$1.new" && mv "$1.new" "$1"; }   # edit <file> <jq>
 # again <case> [VAR=value ...]: the rerun after a run that stopped, with a log of its own. A record that the failed
 # check keeps is the PR's record then, and a plan that calls no model has a result without a list.
 again() {
@@ -1709,6 +1710,12 @@ c=$(acase "$one_finding"); jq '.head.sha = "def456"' "$c/pr.json" > "$c/pr2.json
 arc "the head is checked before the write" "$c" 1
 aok "a moved head posts nothing" nothing_posted "$c"
 aok "a moved head says a newer push replaced the run" jq -e '.conclusion == "failure" and .output.title == "A newer push replaced this run" and .head_sha == "abc123"' <(check_of "$c")
+
+c=$(acase '{"name": "x", "kind": "outcome", "record": true}'); edit "$c/pr.json" '.head.sha = "def456"'
+fails_once "$c" 'POST repos/o/r/check-runs'; arun "$c" PATH="$c/bin:$here/review-cases/bin:$PATH"
+arc "a moved head whose check can't be written is an error" "$c" 2
+aok "and the record keeps the commit the run read and what the last review saw" jq -e --slurpfile facts "$c/facts.json" '.conclusion == "failure" and .head_sha == "abc123" and (.output.text | fromjson
+  | .cause == "stopped" and .head == "abc123" and .reviewed == $facts[0].record.reviewed and .findings == $facts[0].record.findings)' <(check_of "$c")
 
 # Where a finding lands.
 c=$(acase "$one_finding"); arun "$c" STUB_422=line
@@ -1837,6 +1844,7 @@ kind() { # kind <name>: the case as JSON
     reopened) rest="\"f1\": {\"state\": \"overridden\"}, \"facts\": {$covers, $thread}" ;;
     covered) rest="\"f1\": {\"state\": \"overridden\"}, \"facts\": {\"signoff\": true, $covers, $thread}, \"list\": [$bug]" ;;
     signed) rest='"facts": {"signoff": true, "signed_here": true}, "result": {"status": "none", "list": null}' ;;
+    listed-during) rest='"f1": {"state": "listed", "late": true, "comment": null, "seen": 0}, "facts": {"signoff": true, "signed_here": true}, "list": [{"ref": "f1", "category": "security", "text": "It leaks.", "line": 9}]' ;;
     during) rest="\"facts\": {\"signoff\": true, \"signed_here\": true}, \"list\": [$bug]" ;;
   esac
   printf '{"name": "x", "kind": "outcome", "record": true, %s}' "$rest"
@@ -1851,7 +1859,6 @@ done_by() {
     *resolve*) edit "$1/facts.json" '.threads["4711"].resolved = true' ;;
   esac
 }
-edit() { jq "$2" "$1" > "$1.new" && mv "$1.new" "$1"; }   # edit <file> <jq>
 while IFS='|' read -r row wanted pr; do
   read -r kind stop next <<<"$row"
   c=$(acase "$(kind "$kind")")
@@ -1908,6 +1915,9 @@ signed /replies dropped|[1, [["f1","open",0,3,true]], null]|[[], [], 1, 1, 0]
 during start rerun|[0, [["f1","overridden",0,3,true],["f2","overridden",0,9,false]], ["f1"]]|[["Signed off by the owner."], [], 0, 1, 0]
 during start kept|[1, [["f1","overridden",0,3,true],["f2","open",0,null,true]], ["f1"]]|[["Signed off by the owner."], [["Another bug.",null]], 0, 1, 0]
 during start dropped|[1, [["f1","open",0,3,true],["f2","open",0,null,true]], null]|[[], [["Another bug.",null]], 0, 0, 0]
+listed-during start rerun|[0, [["f1","overridden",0,9,false]], []]|[[], [], 0, 0, 0]
+listed-during start kept|[1, [["f1","open",0,null,true]], []]|[[], [["It leaks.",null]], 0, 0, 0]
+listed-during start dropped|[1, [["f1","open",0,null,true]], null]|[[], [["It leaks.",null]], 0, 0, 0]
 during /replies kept|[1, [["f1","overridden",0,3,true],["f2","open",0,null,true]], ["f1"]]|[["Signed off by the owner."], [["Another bug.",null]], 0, 1, 0]
 ROWS
 
