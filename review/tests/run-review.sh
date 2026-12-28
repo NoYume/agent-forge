@@ -46,7 +46,7 @@ build() {
        record: null, same_head: [], head_record: null, threads: {}, rules_sha: "r1", run: 77}
     | if $c.record then
         .record = {v: 1, pr: 12, base: "dev", head: "h1", run: 70, verdict: "fail", cause: "open-findings", mode: "observe", level: "medium",
-          reviewed: {head: "h1", files: (if $c.same_files then .files else {"src/a.ts": "a0 modified -"} end)}, next_id: 2,
+          reviewed: {head: "h1", base: "dev", files: (if $c.same_files then .files else {"src/a.ts": "a0 modified -"} end)}, next_id: 2,
           findings: [finding * ($c.f1 // {})], notes: {nits: [], pre_existing: [], not_checked: "", left_out: 0}, signoff: null}
         | .threads = {"4711": {thread: "T1", resolved: false, replies: (if $c.reply then [{id: 4800, body: $c.reply}] else [] end)}}
         | if $c.f2 then
@@ -2133,17 +2133,40 @@ for how in ends files text; do
   arc "a stop with such a record is an error ($how)" "$c" 2
   aok "and its check is red ($how)" jq -e '.conclusion == "failure" and .output.title == "The review could not finish"' <(check_of "$c")
   if [[ $how == text ]]; then
-    aok "and keeps the findings without the answer" jq -e '.output.text | fromjson | .cause == "stopped" and .reviewed == {head: "abc123", files: null}
+    aok "and keeps the findings without the answer" jq -e '.output.text | fromjson | .cause == "stopped" and .reviewed == {head: "abc123", base: "dev", files: null}
       and (.findings | map([.id, .state, ._reply, ._why])) == [["f1", "open", null, null], ["f9", "fixed", null, null], ["f2", "open", null, null]]' <(check_of "$c")
     continue
   fi
-  aok "and keeps the findings and the answer without the files" jq -e '.output.text | fromjson | .cause == "stopped" and .reviewed == {head: "abc123", files: null} and (.findings | map([.state, ._reply])) == [["open", "Still open."], ["open", null]]' <(check_of "$c")
+  aok "and keeps the findings and the answer without the files" jq -e '.output.text | fromjson | .cause == "stopped" and .reviewed == {head: "abc123", base: "dev", files: null} and (.findings | map([.state, ._reply])) == [["open", "Still open."], ["open", null]]' <(check_of "$c")
   again "$c"
   arc "the rerun is red" "$c" 1
   aok "and calls no model" jq -e '.status == "none"' "$c/result.json"
   aok "and posts the answer and the new thread" test "$(jq -r '.body[:11]' "$c/reply.4711.json")$(jq -r .body "$c"/review-post.*.json)" = 'Still open.Another bug.'
   aok "and has the files back, with no second round" jq -e --slurpfile facts "$c/facts.json" '.output.text | fromjson | .cause == "open-findings"
-    and .reviewed == {head: "abc123", files: $facts[0].files} and (.findings | map([.rounds, ._reply])) == [[1, null], [0, null]]' <(check_of "$c")
+    and .reviewed == {head: "abc123", base: "dev", files: $facts[0].files} and (.findings | map([.rounds, ._reply])) == [[1, null], [0, null]]' <(check_of "$c")
+done
+# cut_stop <case JSON> [<jq on the facts>]: a case in $c whose run stopped before it posted anything, with a record that fits
+# in a check only without the files
+cut_stop() {
+  c=$(acase "$1"); pad "$c" 1000; edit "$c/facts.json" "${2:-.}"; arun "$c"; k=$((1000 + 65535 - 60 - $(unescaped "$c")))
+  c=$(acase "$1"); pad "$c" "$k"; edit "$c/facts.json" "${2:-.}"; cannot "$c" jq '.labels.add | length > 0'; arun "$c" PATH="$c/bin:$here/review-cases/bin:$PATH"
+}
+# The base changes before the rerun, so the PR has another file on the same commit. The rerun reviews it, also when the model
+# step of a run in between failed and the record names the new base.
+for run in rerun failed; do
+  cut_stop "$(kind fixed | jq -c --arg why "$(printf 'y%.0s' $(seq 400))" '.list[0].reply = $why | .facts = {mode: "enforce"}')"
+  aok "a stop leaves such a record without the files ($run)" jq -e '.output.text | fromjson | .reviewed.files == null and .findings[0]._reply == "Fixed."' <(check_of "$c")
+  edit "$c/facts.json" '.base = "main" | .files = {"src/a.ts": "a1 modified -", "src/b.ts": "b1 modified -"}'
+  edit "$c/result.json" '.compared = null | .list.findings = [{ref: "new", severity: "important", category: "security", path: "src/b.ts", line: 2, text: "The key leaks.", state: "open", reply: ""}]'
+  if [[ $run == failed ]]; then
+    cp "$c/result.json" "$c/whole.json"; edit "$c/result.json" '.status = "failed" | .list = null'; again "$c"
+    aok "a failed run has the new base in its record" jq -e '.output.text | fromjson | .cause == "model-failed" and .base == "main"' <(check_of "$c")
+    cp "$c/whole.json" "$c/result.json"
+  fi
+  again "$c"
+  arc "the rerun after a change of the base is red ($run)" "$c" 1
+  aok "and the bug in the file that no review has read blocks ($run)" jq -e '.output.text | fromjson | .cause == "open-findings" and .reviewed.files["src/b.ts"] != null
+    and (.findings | map([.path, .state])) == [["src/a.ts", "fixed"], ["src/b.ts", "open"]]' <(check_of "$c")
 done
 # A run that posts nothing leaves the marks on the record, and one with no result keeps back the reply on a sign-off that is
 # gone. When the record is too large with them, the run still writes its verdict, and the record goes without the files.
@@ -2160,7 +2183,7 @@ for what in draft fork text-refused head-moved model-failed; do
   done
   arc "a record that is too large with an answer that stays on it stops no run ($what)" "$c" 1
   aok "and the check has the run's verdict and the answer, without the files ($what)" jq -e --arg what "$what" '.output.title != "The review could not finish" and (.output.text | fromjson
-    | .cause == $what and .reviewed == {head: "h1", files: null} and .findings[0]._reply == "Still open.")' <(check_of "$c")
+    | .cause == $what and .reviewed == {head: "h1", base: "dev", files: null} and .findings[0]._reply == "Still open.")' <(check_of "$c")
 done
 # The same for a sign-off during the review: 5 bytes under the limit as it is with the finding's mark, over it as stored.
 during=$(jq -cn --arg t "The guard is gone. $ten" --argjson s "$signed_during" '$s | .list = [{text: $t}]')

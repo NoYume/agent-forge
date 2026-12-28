@@ -28,8 +28,8 @@
 # posts that.
 # The record's own rounds counts the runs that ended red after a push or with a reply to read, and its
 # held says the PR got needs-review for three of them. A record from before the count has neither.
-# reviewed is {head, files}: the commit the last finished review read, and the PR's files there. It is null before the first
-# one. files is null when the record was too large to keep them (stored in common.jq).
+# reviewed is {head, base, files}: the commit the last finished review read, the PR's base then, and the PR's files there. It
+# is null before the first one. files is null when the record was too large to keep them (stored in common.jq).
 # reviews counts the reviews of the PR that finished, and nothing sets it back. A record reviewed
 # before this count has no reviews and never gets one, because the number can't be known.
 # notes is what the last review says beside its findings: {nits, pre_existing, not_checked, left_out,
@@ -262,7 +262,7 @@ def take_list($f; $r; $mode):
     else
       # The count starts on a PR no review has finished on. A record reviewed without one stays without.
       (if .reviews != null then .reviews += 1 elif .reviewed == null then .reviews = 1 else . end)
-      | .reviewed = {head: $f.head, files: $f.files}
+      | .reviewed = {head: $f.head, base: $f.base, files: $f.files}
       # A review has now run, so a sign-off given without one no longer stands in for it.
       | (if .signoff != null then .signoff.no_review = false else . end)
     end;
@@ -434,9 +434,11 @@ def decide($f; $r):
       | judged($f; "clean"; counted($f; $plan))
     end;
 
-# A record without the files of its last review has them again on that commit, where they are the PR's. When the head moved
-# back to that commit under the run, the facts hold the files of the one it read.
-($facts[0] | if .record.reviewed.files == null and .record.reviewed.head == .head and ($result[0].read_head // .head) == .head
+# A record without the files of its last review has them again on that commit, where they are the PR's. Against another base
+# the PR can have other files on the same commit. When the head moved back to that commit under the run, the facts hold the
+# files of the one it read.
+($facts[0] | if .record.reviewed.files == null and .record.reviewed.head == .head and .record.reviewed.base == .base
+                and ($result[0].read_head // .head) == .head
              then .record.reviewed.files = .files else . end) as $f
 | if $what == "plan" then {plan: plan($f), level: level($f)}
   else decide($f; $result[0]) end
