@@ -34,9 +34,9 @@ With fewer than ten PRs and a last round at most 50 days ago, the note came from
 Then list the open rounds, the lowest number first, to see whether another session has started one:
 
 ```bash
-heads=$(gh pr list -R NoYume/agent-forge --base dev --state open --limit 1000 --json number,author,headRefName,headRefOid,isDraft --jq 'sort_by(.number)[]
+heads=$(gh pr list -R NoYume/agent-forge --base dev --state open --limit 1000 --json number,url,author,headRefName,headRefOid,labels --jq 'sort_by(.number)[]
   | select(.author.login == "NoYume" and (.headRefName | startswith("agent/docs/lint-loop-round-")))
-  | "\(.headRefOid) #\(.number) \(if .isDraft then "draft" else "ready" end) \(.headRefName)"') &&
+  | "\(.headRefOid) #\(.number) \(if any(.labels[]; .name == "awaiting-owner") then "awaiting-owner" else "open" end) \(.url) \(.headRefName)"') &&
   rounds=$(while read -r commit round; do
     [ -z "$commit" ] && continue
     day=$(gh api "repos/NoYume/agent-forge/commits/$commit" --jq .commit.committer.date </dev/null) || exit 1
@@ -48,9 +48,11 @@ heads=$(gh pr list -R NoYume/agent-forge --base dev --state open --limit 1000 --
 | It shows | What you do |
 | --- | --- |
 | `no open round` | Open the round's PR, as below |
-| a `ready` round | It is finished and waits for its review or the owner. Name it, leave it alone and stop |
-| a `draft` with a push in the last two days | Another session is doing it. Say so and stop |
-| a `draft` without a push for two days | It counts as given up. Take it over, as the last part of this section says |
+| an `awaiting-owner` round | It waits for the owner. Say so with its link and stop |
+| an `open` round with a push in the last two days | Another session is on it. Say so and stop |
+| an `open` round without a push for two days | It is given up or stuck. Take it over, as the last part of this section says |
+
+That holds for a draft and for a PR that is marked ready. A round needs no sign-off, so a ready one that is in order merges by itself, and one that is still open after two days has something in its way.
 
 Open your own as a draft before you read any finding, so two sessions don't do the same round. This makes its folder and prints it:
 
@@ -84,18 +86,23 @@ gh pr close <your number> -R NoYume/agent-forge &&
 
 Commit and push after each step that changes a file. The two days count from your last push, and whoever takes over sees how far you got.
 
-**Taking over a round.** Claim it before you do anything else, because another session can have the same idea. Make a folder of your own with the block above that starts with `name=`, but put the last commit that the list shows in place of the `origin/dev` in its third line. Then push an empty commit to the round's branch:
+**Taking over a round.** Claim it before you do anything else, because another session can have the same idea. Make a folder of your own with the block above that starts with `name=`, but put the last commit that the list shows in place of the `origin/dev` in its third line. If git doesn't know that commit, something has changed since: list the rounds again. Then push an empty commit to the round's branch and read the state of its PR:
 
 ```bash
 cd <round> && git commit --allow-empty -m "doc(lint): take over the round, claim $RANDOM$RANDOM" &&
-  git push origin HEAD:refs/heads/<branch of the round>
+  git push origin HEAD:refs/heads/<branch of the round> &&
+  gh pr view <n> -R NoYume/agent-forge --json state --jq .state
 ```
 
-When the push is `rejected`, another session has claimed the round since the list was made. Take your folder and its branch away again, say so and stop. After any other error run only the push again.
+When the push is `rejected`, another session has claimed the round since the list was made. Take your folder and its branch away again, say so and stop. After any other error run the block again without the commit.
 
-With the claim on GitHub the round is yours. Read its commits and go on with the first step that isn't done. `git worktree list` can show the other session's folder for the branch, with work that was never pushed. Read it there and change nothing. Your own branch has another name than the round's, so push each time as in the block.
+With `OPEN` the round is yours. Anything else means that it has ended since the list was made, because a ready PR merges by itself once nothing is in its way. GitHub deletes the branch of a merged PR, and your push has made it again. So take it away there too, with `git -C ~/agent-forge push origin --delete <branch of the round>`, then your folder and its branch, say so and stop.
 
-In every round a `rejected` push to its branch means that another session has taken the round over. Stop there too.
+A PR that is marked ready has its steps behind it. See first what keeps it from merging: a red check, an open thread of the review, a conflict with `dev`, or auto-merge that was never turned on. Repair that and take the PR through its review, as step 8 says. It can still merge by itself in the meantime, so read its state again before each push.
+
+In a draft, read the commits and go on with the first step that isn't done. `git worktree list` can show the other session's folder for the branch, with work that was never pushed. Read it there and change nothing. Your own branch has another name than the round's, so push each time as in the block.
+
+In every round a `rejected` push to its branch means that another session has taken the round over. Stop there too. After a rebase onto `dev` a plain push is always `rejected`, so add `--force-with-lease=<branch of the round>:<the last commit you pushed>`. Then `rejected` means the same as before.
 
 ## The steps
 
