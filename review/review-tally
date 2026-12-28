@@ -22,6 +22,8 @@
 # "listed, fixed".
 # The pre-existing findings of all the PR's reviews get a row each, once for the same path and text. A
 # record keeps at most 5 for each review.
+# A review that finds no earlier record of the PR starts a new one. Then the findings of each record get their
+# rows. One that was open when its record ended has an empty outcome, because no record says what became of it.
 # No row shows a finding's text, because the table is public and the text can describe a gap that is open,
 # also one that was fixed once and came back. The row links to the finding's thread. One that got no thread
 # names the commit whose review has the text.
@@ -50,7 +52,7 @@ while (( $# )); do
     --limit) [[ $# -ge 2 ]] || die "--limit needs a number"; limit=$2; shift ;;
     --table) [[ $# -ge 2 ]] || die "--table needs a file"; table=$2; shift ;;
     --cases) [[ $# -ge 2 ]] || die "--cases needs a file"; cases=$2; shift ;;
-    -h|--help) sed -n '2,35p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,37p' "$0"; exit 0 ;;
     -*) die "unknown option: $1" ;;
     *) [[ -z $repo ]] || die "one repo only"; repo=$1 ;;
   esac
@@ -130,14 +132,18 @@ for n in $numbers; do
       elif .state == "wrong" then "wrong"
       elif .state == "intentional" then "intentional"
       elif .state == "dismissed" then "dismissed by the author"
-      elif .state == "open" then "didn\u0027t matter"
+      elif .state == "open" then (if .older then "" else "didn\u0027t matter" end)
       elif .state == "overridden" then ""
       else "unknown state" end;
     . as $states
-    | last.sha as $last | last.state as $r
+    | last.state as $r
     # A review names the pre-existing findings it saw itself, so an earlier one can have some the last lacks.
     | [$states[] | .sha as $sha | .state.notes.pre_existing // [] | .[] | . + {$sha}] as $pre
-    | [$r.findings[]? | objects] as $all
+    # A review that finds no earlier record starts a new one at f1, and its count of reviews begins again. Within
+    # a record, the count and what the last review read change only together. $ends has the last state of each.
+    | [range($states | length) as $i | $states[$i] | .state as $was | $states[$i + 1].state as $next
+        | select($next == null or (all($was, $next; .reviews | type == "number") and $next.reviews <= $was.reviews and $next.reviewed != $was.reviewed))] as $ends
+    | [$ends | to_entries[] | (.key + 1 < ($ends | length)) as $older | .value | .sha as $sha | .state.findings[]? | objects | . + {$sha, $older}] as $all
     # What the author saw: the findings with a thread, and the ones only the summary listed. Those are
     # the late ones and the ones a review found after the owner had signed, which a later push may have
     # fixed since. Only an open one with neither was never posted.
@@ -153,11 +159,11 @@ for n in $numbers; do
     | ($r.held == true or any($all[]; .held == true)) as $held
     | (if ($shown | length) == 0
        then ["F| #\($n) | - | - | - | \({"signed off": "signed off, no review", "unsigned": "no review"}[$no_review] // "clean") | - | - |  |"]
-       else [$shown[] | "F| #\($n) | \(.id | cell) | \(.severity | cell) | \(.path | cell):\(.line // "?" | cell) | \(outcome) | \(.rounds | count) | \(place($last)) |  |"]
+       else [$shown[] | "F| #\($n) | \(.id | cell) | \(.severity | cell) | \(.path | cell):\(.line // "?" | cell) | \(outcome) | \(.rounds | count) | \(place(.sha)) |  |"]
        end)[],
       ($pre | unique_by([.path, .text])[]
        | "F| #\($n) | - | pre-existing | \(.path | cell):\(.line // "?" | cell) | pre-existing | 0 | \(place(.sha)) |  |"),
-      "P| #\($n) | \($rounds) | \(if $held then "yes" else "no" end) | \(($all | length) - ($shown | length)) | \((($r.notes.nits // []) | length) + (($r.notes.pre_existing // []) | length)) | \($no_review) | \($r.reviews | if type == "number" then . else "?" end) |"
+      "P| #\($n) | \($rounds) | \(if $held then "yes" else "no" end) | \(($all | length) - ($shown | length)) | \((($r.notes.nits // []) | length) + (($r.notes.pre_existing // []) | length)) | \($no_review) | \(if ($r.reviews | type) == "number" then [$ends[].state.reviews] | add else "?" end) |"
   ' "$tmp/states.json" >"$tmp/rows" 2>"$tmp/err" || { unread "$n" "its record is not in the shape the review writes"; continue; }
   sed -n 's/^F//p' "$tmp/rows" >>"$tmp/findings.md"
   sed -n 's/^P//p' "$tmp/rows" >>"$tmp/prs.md"
