@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Keep the owner's part of ~/.claude/settings.json in step with settings/claude.json.
 # Claude Code and Orca both rewrite that file, so it is merged key by key and never linked.
-#   settings.sh status   in-sync | unpushed (agent-forge is ahead, or the base below isn't the live file) | drift (the
-#                        live file changed)
-#   settings.sh diff     show where the live file differs on the owned keys
+#   settings.sh status   in-sync | unpushed (a push goes through) | drift: <keys> (these changed outside agent-forge: the
+#                        live file has neither the value of the last push nor agent-forge's)
+#   settings.sh diff     name those keys, and show where the live file differs on the owned ones
 #   settings.sh pull     copy the live values into this checkout's settings/claude.json
 #   settings.sh push     write agent-forge's values into the live file; stops on drift
 #                        unless --force
@@ -56,9 +56,6 @@ works() {
 }
 same() { diff -q <(jq -S . <<<"$1") <(jq -S . <<<"$2") >/dev/null; }
 
-# pushed: whether the live file is as the last push left it.
-pushed() { [[ -f $base ]] && same "$now" "$(cat "$base")" 2>/dev/null; }
-
 [[ -f $live && ! -L $live ]] || { echo "settings.sh: $live must be a regular file" >&2; exit 1; }
 cmd=${1:-status}
 
@@ -71,17 +68,21 @@ fi
 [[ -f $mine ]] || { echo "settings.sh: $mine is missing; run pull first" >&2; exit 1; }
 now=$(extract)
 want=$(cat "$mine")
-state=drift
-if same "$now" "$want"; then state=in-sync
-elif [[ ! -f $base ]] || pushed; then state=unpushed
-fi
+# Without a base that can be read, each key that the live file has counts as changed when agent-forge has another value. Only
+# the first push on a machine, when the live file has no hook of agent-forge yet, writes over those.
+last=$(jq -c 'select(type == "object")' "$base" 2>/dev/null) || last=''
+state=$(jq -nr --slurpfile now <(echo "$now") --slurpfile want "$mine" --slurpfile last <(echo "${last:-null}") '
+  $now[0] as $now | $want[0] as $want | ($last[0] // {}) as $base
+  | ($now + $want + $base | keys | map(select($now[.] != $base[.] and $now[.] != $want[.]))) as $changed
+  | if $now == $want and $now == $base then "in-sync"
+    elif $changed == [] or ($last[0] == null and ($now.hooks | tostring | test("git-guard\\.sh|agent-forge/") | not)) then "unpushed"
+    else "drift: " + ($changed | join(", ")) end')
 
 case $cmd in
   status)
-    # settings-guard reads the base, so one that is missing or old has to be written again.
-    if [[ $state == in-sync ]] && ! pushed; then state=unpushed; fi
     echo "$state" ;;
   diff)
+    if [[ $state == drift:* ]]; then echo "changed outside agent-forge: ${state#drift: }"; fi
     diff -u --label live --label agent-forge <(jq -S . <<<"$now") <(jq -S . <<<"$want") || true ;;
   wrapper)
     prefix=$(wrapper)
@@ -96,17 +97,24 @@ case $cmd in
       echo "settings.sh: push runs from the live checkout, not a worktree" >&2; exit 1
     fi
     if [[ $state == in-sync ]]; then
-      pushed || jq -S . <<<"$now" > "$base"
       echo "settings: in sync"
       exit 0
     fi
-    if [[ $state == drift && ${2:-} != --force ]]; then
-      echo "settings: $live changed since the last push. Run 'settings.sh diff', then pull the change into a worktree or push with --force." >&2
+    if [[ $state == drift:* && ${2:-} != --force ]]; then
+      echo "settings: nothing was pushed, because $live was changed outside agent-forge: ${state#drift: }. Run 'settings.sh diff', then pull the change into a worktree or push with --force." >&2
       exit 1
     fi
     if [[ ! -w $live ]]; then
       echo "settings.sh: $live can't be written here. home-guard refuses that to every command of a session, so run this in your own terminal: $FORGE/scripts/settings.sh $*" >&2
       exit 1
+    fi
+    if same "$now" "$want"; then
+      # Only the base is behind. settings-guard reads it at any time, so it changes in one step.
+      noted=$(mktemp "$CLAUDE/.settings.XXXXXX")
+      jq -S . <<<"$now" > "$noted"
+      mv "$noted" "$base"
+      echo "settings: in sync"
+      exit 0
     fi
     # Every command of every session runs through the wrapper, so the live file never names one that doesn't work.
     prefix=$(wrapper)

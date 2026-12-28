@@ -26,7 +26,7 @@ else
   state=$("$FORGE/scripts/settings.sh" status 2>&1)
   case $state in
     in-sync|unpushed) ;;
-    drift) add "settings.json changed outside agent-forge. Run $FORGE/scripts/settings.sh diff." ;;
+    drift:*) add "settings.json changed outside agent-forge: ${state#drift: }. Run $FORGE/scripts/settings.sh diff." ;;
     *) add "settings check failed: $state" ;;
   esac
   out=$("$FORGE/scripts/settings.sh" wrapper 2>&1)
