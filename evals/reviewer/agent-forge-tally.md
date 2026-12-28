@@ -190,7 +190,7 @@ Review tally of NoYume/agent-forge: what happened to each finding the review pos
 | #110 | f9 | important | docs/superpowers/plans/2026-12-27-lint-loop.md:430 | fixed | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/110#discussion_r5066517933) |  |
 | #110 | f10 | important | docs/superpowers/plans/2026-12-27-lint-loop.md:509 | fixed | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/110#discussion_r5066517986) |  |
 | #110 | f11 | important | docs/superpowers/plans/2026-12-27-lint-loop.md:402 | fixed | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/110#discussion_r5066518036) |  |
-| #110 | f12 | important | docs/superpowers/plans/2026-12-27-lint-loop.md:512 | listed, fixed | 0 | see the review of 42665b4164465fb94c93ef3ff9fbd4976f80c8a5 |  |
+| #110 | f12 | important | docs/superpowers/plans/2026-12-27-lint-loop.md:512 | listed, fixed | 0 | see the review of af996bc1ad87187a18a447bd7580dbcb6ddb29aa |  |
 | #110 | f13 | important | docs/superpowers/plans/2026-12-27-lint-loop.md:255 |  | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/110#discussion_r5066570740) |  |
 | #109 | f1 | important | research/notes/lint-loop-guard-comparison.md:89 | fixed | 1 | see [its thread](https://github.com/NoYume/agent-forge/pull/109#discussion_r5065948460) |  |
 | #108 | f1 | important | docs/superpowers/specs/2026-12-27-lint-loop-design.md:174 | fixed | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/108#discussion_r5065323326) |  |
@@ -206,7 +206,7 @@ Review tally of NoYume/agent-forge: what happened to each finding the review pos
 | #108 | f11 | important | docs/superpowers/specs/2026-12-27-lint-loop-design.md:208 | fixed | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/108#discussion_r5066033685) |  |
 | #108 | f12 | important | docs/superpowers/specs/2026-12-27-lint-loop-design.md:128 |  | 1 | see [its thread](https://github.com/NoYume/agent-forge/pull/108#discussion_r5066058496) |  |
 | #108 | f13 | important | docs/superpowers/specs/2026-12-27-lint-loop-design.md:106 |  | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/108#discussion_r5066090118) |  |
-| #108 | f14 | important | docs/superpowers/specs/2026-12-27-lint-loop-design.md:198 | listed, fixed | 0 | see the review of 80cb318bbac7b19fea061278270e12bb703b9b7a |  |
+| #108 | f14 | important | docs/superpowers/specs/2026-12-27-lint-loop-design.md:198 | listed, fixed | 0 | see the review of 6d1317aadfc203839fa27dde915ad31200b9e2bd |  |
 | #108 | f15 | important | docs/superpowers/specs/2026-12-27-lint-loop-design.md:210 |  | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/108#discussion_r5066090160) |  |
 | #108 | f16 | important | docs/superpowers/specs/2026-12-27-lint-loop-design.md:204 |  | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/108#discussion_r5066090210) |  |
 | #108 | f17 | important | docs/superpowers/specs/2026-12-27-lint-loop-design.md:96 | listed | 0 | see the review of 80cb318bbac7b19fea061278270e12bb703b9b7a |  |
@@ -229,7 +229,7 @@ Review tally of NoYume/agent-forge: what happened to each finding the review pos
 | #102 | f4 | important | review/git-guard.sh:1345 | fixed | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/102#discussion_r5059405188) |  |
 | #102 | f5 | important | review/git-guard.sh:1406 | fixed | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/102#discussion_r5060901050) |  |
 | #102 | f6 | important | review/git-guard.sh:1278 | fixed | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/102#discussion_r5060901153) |  |
-| #102 | f7 | important | review/git-guard.sh:1499 | listed | 0 | see the review of 692a76f361878adcecc154d95b3faa0f6c9ff6ed |  |
+| #102 | f7 | important | review/git-guard.sh:1499 | listed | 0 | see the review of c5140abdcc56d30669ffe49d904d2ee2b668e658 |  |
 | #102 | f8 | important | review/git-guard.sh:1441 | fixed | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/102#discussion_r5061013697) |  |
 | #102 | f9 | important | review/git-guard.sh:189 | fixed | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/102#discussion_r5061013835) |  |
 | #102 | f10 | important | review/git-guard.sh:744 | fixed | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/102#discussion_r5061013978) |  |
@@ -288,7 +288,7 @@ Review tally of NoYume/agent-forge: what happened to each finding the review pos
 | #94 | f13 | important | docs/superpowers/plans/2026-12-25-verifier.md:322 | fixed | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/94#discussion_r5054888350) |  |
 | #94 | f14 | important | docs/superpowers/plans/2026-12-25-verifier.md:201 | fixed | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/94#discussion_r5055010695) |  |
 | #94 | f15 | important | docs/superpowers/plans/2026-12-25-verifier.md:305 | fixed | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/94#discussion_r5055010844) |  |
-| #94 | f16 | important | docs/superpowers/plans/2026-12-25-verifier.md:298 | listed, fixed | 0 | see the review of 360ee592837d3eee40360e9d7a2718d50486c262 |  |
+| #94 | f16 | important | docs/superpowers/plans/2026-12-25-verifier.md:298 | listed, fixed | 0 | see the review of 281b537349a2e7c0c71ac49f41fc244ce9f3a74a |  |
 | #94 | f17 | important | docs/superpowers/specs/2026-12-25-verifier-design.md:84 |  | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/94#discussion_r5055084050) |  |
 | #94 | f18 | important | docs/superpowers/plans/2026-12-25-verifier.md:167 | listed | 0 | see the review of 360ee592837d3eee40360e9d7a2718d50486c262 |  |
 | #94 | - | pre-existing | review/git-guard.sh:90 | pre-existing | 0 | see the review of 281b537349a2e7c0c71ac49f41fc244ce9f3a74a |  |
@@ -300,7 +300,7 @@ Review tally of NoYume/agent-forge: what happened to each finding the review pos
 | #93 | f6 | important | docs/superpowers/specs/2026-12-25-verifier-design.md:88 | fixed | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/93#discussion_r5054551041) |  |
 | #93 | f7 | important | docs/superpowers/specs/2026-12-25-verifier-design.md:82 | fixed | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/93#discussion_r5054589507) |  |
 | #93 | f8 | important | docs/superpowers/specs/2026-12-25-verifier-design.md:129 |  | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/93#discussion_r5054618941) |  |
-| #93 | f9 | important | docs/superpowers/specs/2026-12-25-verifier-design.md:186 | listed, fixed | 0 | see the review of c3bba565bd44ec9a3ce26d9b953deea3116a668e |  |
+| #93 | f9 | important | docs/superpowers/specs/2026-12-25-verifier-design.md:186 | listed, fixed | 0 | see the review of 0c11e6d946aa9fbfd714c5bd14fdd515d340befb |  |
 | #93 | f10 | important | docs/superpowers/specs/2026-12-25-verifier-design.md:84 |  | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/93#discussion_r5054619016) |  |
 | #93 | f11 | important | docs/superpowers/specs/2026-12-25-verifier-design.md:197 |  | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/93#discussion_r5054619082) |  |
 | #91 | f1 | important | docs/claude-code-setup.md:400 | fixed | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/91#discussion_r5053781534) |  |
