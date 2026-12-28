@@ -211,7 +211,7 @@ Two more numbers don't turn the check red, and both are worth a look:
 
 As long as the guard on `dev` lets it through, keep it out of the repo, the commit messages and the PR, and give it to the user in chat. The PR that closes it adds a line to `review/tests/cases.tsv` and a kind to one of the sets, `pushes.py`, `hooks.py`, `settings.py` or `merges.py` in `review/checks/guard/`. From then on the check is red when a later guard opens that way again.
 
-A new rule in the guard brings a line in `review/tests/guard-faults.tsv`, which holds a small change that breaks the rule and a command that shows it. When no command of the set notices the fault, the set lacks a kind for the rule. A line whose old text no longer stands in the guard once has to follow the guard's new text.
+A new rule in the guard brings a line in `review/tests/guard-faults.tsv`, which holds a small change that breaks the rule and a command that shows it. `review/tests/run-guard-check.sh --faults 1/1` tries every line of the file. `--faults <n>/<m>` tries the n-th of m shares, so `--faults 15/15` tries only the last of 15 lines. When no command of the set notices the fault, the set lacks a kind for the rule. A line whose old text no longer stands in the guard once has to follow the guard's new text.
 
 #### When the comparison itself fails
 
