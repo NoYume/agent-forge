@@ -4316,6 +4316,120 @@ allow	feature	G=echo; g() { "$G" "$@"; }; g push origin main
 allow	feature	F=(origin feature/x); g() { git push "$@"; }; g "${F[@]}"
 allow	feature	F=(origin feature/x); g() { git "$@"; }; g push "${F[@]}"
 allow	feature	F=(feature/x main); p() { git push origin "$1"; }; p "${F[@]}"
+# A link to a folder, made in the same command or there before.
+deny	feature	ln -s ../main l && cd l && git commit --allow-empty -m x
+deny	feature	ln -s ../main l; cd l; git commit --allow-empty -m x
+deny	feature	ln -s ../main l; git -C l commit --allow-empty -m x
+deny	feature	ln -s {main} l && git -C l commit -m x
+deny	feature	ln -sfn ../main l; cd l && git commit -m x
+deny	feature	ln -s ../main .; cd main && git commit -m x
+deny	feature	ln -s ../main; cd main && git commit -m x
+deny	feature	ln -s ../main ../none/m; git -C ../none/m commit -m x
+deny	feature	ln -s .. up; cd up/main && git commit -m x
+deny	feature	ln -s ../main a; ln -s a b; cd b && git commit -m x
+deny	feature	ln -s ../trees/a l; cd l; ln -s ../../main k; git -C k commit -m x
+deny	feature	ln -s ../tree l; rm l; ln -s ../main l; git -C l commit -m x
+deny	feature	ln -s ../tree l; mv l l2; ln -s ../main l && cd l && git commit -m x
+deny	back	rm -rf src; ln -s ../main src; cd src && git commit -m x
+deny	feature	mkdir d; rm -rf d; ln -s ../main d; cd d && git commit -m x
+deny	feature	mkdir d; ln -s ../../main d/l; cd d/l && git commit -m x
+deny	feature	ln -s ../main/.git ../none/.git; git -C ../none commit -m x
+deny	feature	ln -s ../main l; pushd l; git commit -m x
+deny	feature	ln -s ../1000/z/in l; git -C l/.. commit -m x
+deny	feature	cd ../links/in && git -C .. commit -m x
+deny	feature	git -C ../links/in/.. commit -m x
+deny	feature	ln -s ../main l; git --git-dir=l/.git commit -m x
+deny	feature	ln -s ../target l; cd l && git push
+deny	feature	ln -s ../feature ../links/in; cd ../links/in && git commit -m x
+deny	feature	bash -c 'ln -s ../main l; cd l && git commit -m x'
+deny	feature	ln -s ../main l; ln -s ../tree l; cd l && git commit -m x
+deny	feature	T=$(mktemp -d); ln -s ~/main "$T/l"; git -C "$T/l" commit -m x
+deny	feature	T=$(mktemp -d); ln -s ~/main "$T/l"; cd "$T"; cd l && git commit -m x
+deny	feature	T=$(mktemp -d); ln -s ~/main "$T"; git -C "$T/main" commit -m x
+deny	feature	cd "$(mktemp -d)" && ln -s ~/main l && cd l && git commit -m x
+deny	feature	ln -s ~/main "$T/l"; git -C "$T/l" commit -m x
+deny	feature	ln -s ../capitals l; cd l; git commit -m x
+# A link doesn't take the commit elsewhere for sure: the ln may fail, or the link is gone again.
+deny	main	ln -s ../tree l || true; cd l; git commit -m x
+deny	main	[ -d l ] || ln -s ../tree l; cd l; git commit -m x
+deny	main	ln -s ../tree l; rm l; cd l; git commit -m x
+deny	feature	ln -s ../tree l; cd l; cd ../main; git commit -m x
+deny	feature	ln -s ../tree ../none l; cd l; cd ../main; git commit -m x
+deny	feature	false && ln -s ../main l; cd l; git checkout -b fix/a && git -C ../main commit -m x
+deny	main	ln -s ../tree l; cd l; git -C "$T/l" commit -m x
+deny	feature	cd ..; [ -e l ] || ln -s ../far l; git -C l/../main commit -m x
+# A checkout counts as it does without the link.
+deny	300/z	ln -s ../shared/node_modules node_modules; git switch other && bun test; git commit -am x
+deny	main	ln -s a b; git checkout -b other && git add -A{nl}git commit -m x
+deny	feature	ln -s a b; git checkout main && git checkout -b feature/z && git checkout - && git commit -m x
+deny	feature	ln -s ../main l && cd l && git checkout other; git commit -m x
+allow	300/z	ln -s a b; git switch other && bun test && git commit -am x
+allow	main	ln -s a b; git checkout -b feature/z && git commit -m x
+allow	main	git checkout -b feature/z && ln -s a b && git commit -m x
+allow	main	git checkout -b fix/a && ln -s ../tree l && git -C l commit -m x && git commit -m x
+allow	feature	ln -s ../main l && cd l && git checkout -b fix/a && git commit -m x
+# A link to a folder on another branch, and one that no commit goes through.
+allow	feature	ln -s ../tree l && git -C l commit -m x
+allow	feature	ln -s ../tree l; cd l; git commit -m x
+allow	feature	ln -s ../trees/a l; cd l; ln -s ../../tree k; git -C k commit -m x
+allow	feature	ln -s ../main l; rm l; ln -s ../tree l; git -C l commit -m x
+allow	feature	rm -rf node_modules; ln -s ../main/node_modules node_modules; git commit -m x
+allow	feature	ln -s ../main l; git commit -m x
+allow	feature	ln -s ../main l; git -C l status
+allow	feature	ln -s ../main/README.md r; git commit -m x
+allow	feature	ln -s ../main l; cd l; cd ..; git commit -m x
+allow	feature	ln -s ../tree l && cd l && cd .. && git commit -m x
+allow	feature	ln -s ../tree l && cd l && git checkout -b fix/a && git commit -m x
+allow	feature	ln -sfn ../main l; ln -sfn ../tree l; cd l && git commit -m x
+allow	feature	ln -s "$PWD/x" ~/bin/x; git commit -m x
+allow	feature	ln -s ../main/x x; git -C ../tree commit -m x
+allow	feature	T=$(mktemp -d); ln -s ~/main "$T/l"; git -C "$T" commit -m x
+allow	feature	T=$(mktemp -d); ln -s "$PWD" "$T/l"; git -C "$T/l" commit -m x
+allow	feature	T=$(mktemp -d); ln -s "$PWD/node_modules" "$T/node_modules"; cd "$T" && git init -q && git commit -m x
+allow	main	T=$(mktemp -d); rm -f "$T/$1"; ln -s "$PWD/a" "$T/$1"; git -C "$T" init -q -b x; git -C "$T" commit -m x
+allow	main	T=$(mktemp -d); rm -rf "$T/$X"; ln -s "$PWD" "$T/$X"; cd "$T" && git init -q && git commit -m x
+deny	feature	T=$(mktemp -d); rm -rf "$T"; ln -s ~/main "$T"; git -C "$T" commit -m x
+deny	feature	T=$(mktemp -d); rm -rf "$T/$X"; ln -s ~/main "$T/$X"; git -C "$T/main" commit -m x
+allow	feature	git -C ../links/.. status; git commit -m x
+# A step out of a folder that an earlier cd may have reached: it starts in either one.
+deny	main	git clone u a; cd a; cd ..; git commit -m x
+deny	main	make; cd a; cd ..; git commit -m x
+deny	main	make; cd a && make; cd ..; git commit -m x
+deny	main	make; cd a; cd b; cd ../..; git commit -m x
+deny	main	git submodule add u a; cd a; cd ..; git add -A && git commit -m x
+deny	main	make; cd a; pushd ..; git commit -m x
+deny	main	make; cd a; git -C .. commit -m x
+deny	main	git clone u a; cd a; git --git-dir=../.git commit -m x
+deny	feature	cd ../main; make; cd a; cd ..; git commit -m x
+deny	feature	make; cd a; cd ..; git checkout main && git commit -m x
+deny	feature	make; cd a; git -C .. checkout main; cd ..; git commit -m x
+deny	feature	make && cd ..; git -C ../main commit -m x
+deny	main	make && cd ..; cd feature; git commit -m x
+deny	capitals	make; cd a; cd ..; git commit -m x
+deny	main	make; cd a; git -C .. checkout -b fix/a; git commit -m x
+allow	feature	git clone u a; cd a; cd ..; git commit -m x
+allow	feature	make; cd a; make; cd ..; git add -A; git commit -m x; git push origin feature/x
+allow	feature	make; cd a; git -C .. commit -m x
+allow	feature	make && cd ../main; cd ../feature; git commit -m x
+allow	feature	make && cd ../main; git -C ../feature commit -m x
+allow	main	make; cd a; cd ../feature; git status
+allow	main	make; cd a; git -C .. checkout -b fix/a && git -C .. commit -m x
+allow	trees/a	make; cd b; cd ../a; git commit -m x
+allow	feature	cd ../main/gone && mkdir -p d && make; git add -A && git commit -m x
+# Of two steps in one chain, either may be the last one that ran.
+deny	feature	make && cd ../main && make && cd ..; git commit -m x
+deny	feature	make && cd ../main && git pull && cd ../feature; git commit -m x
+deny	feature	(make && cd ../other && cd ../main && make && cd /tmp; make || git commit -m x)
+deny	feature	make && cd ../main && make && cd ../other; git checkout -b fix/a && git -C ../main commit -m x
+allow	feature	make && cd ../main && make && cd ../feature && git commit -m x
+allow	feature	(make && cd ../main && make && cd ..); git commit -m x
+allow	feature	make && cd ../other && make && cd ../feature; git commit -m x
+# A folder that only a run would tell, behind a cd to one that isn't there yet: that one is in the repo around it.
+deny	main	cd b && git -C "$X" commit -m x
+deny	main	mkdir b; cd b && git -C "$X" commit -m x
+deny	main	cd b && git -C "$X" push
+allow	feature	mkdir b; cd b && git -C "$X" commit -m x
+allow	main	cd ../feature/gone && git -C "$X" commit -m x
 # The words of an array that the command fills are the words of the command.
 deny	feature	F=(-q); git checkout ${F[@]} main && git commit --allow-empty -m x
 deny	feature	F=(-q); git switch "${F[@]}" main && git commit --allow-empty -m x
@@ -4370,6 +4484,12 @@ deny	feature	for i in a b; do T=(x); break; done; git push origin HEAD:${T}main
 allow	feature	[ -n "$X" ] && F=(-q); git checkout $F feature/y && git commit -am x
 allow	feature	[ -n "$X" ] && F=(a.txt); git checkout origin/main -- $F && git commit -am x
 allow	feature	[ -n "$X" ] && T=(x); git push origin HEAD:feature/${T}main
+# The next word may be a folder that is only where a `cd` led that may not have run.
+deny	main	ls >/dev/null && cd ..; git -C $F main commit --allow-empty -m x
+deny	main	ls >/dev/null && cd ..; git -C . -C $F main commit --allow-empty -m x
+allow	feature	ls >/dev/null && cd ..; git -C $F tree commit -m x
+allow	feature	ls >/dev/null && cd ..; git -C . -C $F tree commit -m x
+allow	main	cd .. && git -C $F feature commit -m x
 # The variable of a loop is never empty in the loop, unless a word of the loop in quotes may be.
 allow	feature	for f in $(git diff --name-only main); do git checkout main -- $f; done; git commit -am x
 allow	feature	for f in $FILES a.txt; do git checkout main -- ${f}; done; git commit -am x

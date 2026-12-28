@@ -31,9 +31,10 @@
 #   - `git for-each-repo` runs its git command in repos that only the settings name, so the guard takes them to be on main.
 #   - Every commit and push in a command is judged by the folder and the branch the command has reached by
 #     then (`cd`, `git -C`, `git checkout`, `git switch`, and `git rebase <upstream> <branch>`, `git symbolic-ref`,
-#     `git branch -m`, `git stash branch` and `git bisect reset`, which leave HEAD on a branch too). In a new folder
-#     (`cd "$(mktemp -d)"`) a commit is allowed, and a push that names one of those branches is not. A clone that the
-#     command makes, with git, `scalar`, `gh repo` or `git submodule add`, is on main unless it says otherwise.
+#     `git branch -m`, `git stash branch` and `git bisect reset`, which leave HEAD on a branch too). A link to a
+#     folder counts as that folder, also one that the command makes. In a new folder (`cd "$(mktemp -d)"`) a commit is
+#     allowed, and a push that names one of those branches is not. A clone that the command makes, with git, `scalar`,
+#     `gh repo` or `git submodule add`, is on main unless it says otherwise.
 #   - Text in a command (a heredoc, a here-string, the words of an `echo`) is judged like a
 #     command, unless nothing in the command could run it. One that another program changes before a shell
 #     reads it (`echo ... | base64 -d | sh`) is refused, because the guard can't tell what it says.
@@ -69,6 +70,7 @@
 #     `echo` in it prints, and a clone into a folder that is there as one that works when something in front of it may have
 #     emptied the folder. A command that takes more than one to see through gets by, such as a `break` that skips a
 #     checkout, and then `git $(echo commit)`.
+#     A command that goes into a folder behind a link that it makes is also read as if the `ln` worked.
 #   - A pattern (`cd ../a*`, `for d in ../*/`) names the folders that are there before the command runs. The guard looks
 #     at none for a pattern with more than two levels of `*`.
 #   - After `||` and in an `if`, a `cd`, a checkout or an `A=x` is taken to have run, although the shell may skip it. So is
@@ -698,7 +700,8 @@ read_commands() {
     if (program ~ /^(ln|cp|mv|install|ditto|rsync|dd|cat|hash)$/ && line targets ~ ("(^|[\037/ =])" stand_in "[)`]?(\037|$)|\037\034?[$]") || (program ~ /^(ln|cp|mv)$/ && copied)) {
       if (program == "cat") line = line targets
       keep = 1; copies[base(program == "cat" ? targets : last)]
-    } else if (line ~ /^\037[^\037=]*\/[^\037]*\037/ && line ~ ("\037" judged_command "(\037|$)")) keep = 1
+    } else if (program == "ln") keep = 1
+    else if (line ~ /^\037[^\037=]*\/[^\037]*\037/ && line ~ ("\037" judged_command "(\037|$)")) keep = 1
     pass_on(after)
     if (line ~ /\037(([^\037]*\/)?gh\037repo|([^\037]*\/)?git(\037-[cC]\037[^\037]*|\037-[^\037]*)*)\037clone\037/) clones = keep = 1
     if (line ~ /\037([^\037]*\/)?(scalar\037(.*\037)?clone|gh\037repo\037(fork|create\037(.*\037)?(--template|-p|--add-readme)))[\037=]/) keep = 1
@@ -706,7 +709,7 @@ read_commands() {
     if (reacts && match(line, /\037\034?([^\037]*\/)?gh\037/) && substr(line, RSTART + RLENGTH - 1) ~ /\037(api|run)(\037|$)/) keep = 1
     if (!keep && line ~ /[$`]/ && line ~ ("\037" judged_command "(\037|$)")) varies = keep = 1   # `mytool $G push`
     if (sets && !keep) { if (length(line) > 2000 || ++setters > 300) sets = 0; else free++ }
-    if (keep && line ~ /^\037\034?[^\037=]*[$`]/ && ++varied <= 300) free++   # a cheap one: most are no command that is judged here
+    if (keep && (varies || program == "ln" || program ~ takes_command || line ~ /^\037\034?[^\037=]*[$`]/) && ++varied <= 300) free++   # a cheap one: most are no command that is judged here
     if (keep || sets) {
       # A `cd` before a pipe moves nothing after it. In the last part of a pipe it does in zsh and not in bash, so
       # there it is a chain of its own that may not run.
@@ -1487,7 +1490,9 @@ name_of() {
 }
 
 # Puts in `reached` the folder that $2, a path in the command, means from the folder $1. One that only a run would
-# tell is its text after a `?`, and one that `mktemp -d` makes is `?new`.
+# tell is its text after a `?`, and one that `mktemp -d` makes is `?new`. With a 1 as $3, it's a path that
+# git gets: a `..` behind a link leaves the folder that the link names, and not, as with `cd`, the one that the link
+# stands in.
 folder() {
   local part parts base=$1 unknown='' pattern='[]*?[]'
   known "$2"
@@ -1519,7 +1524,7 @@ folder() {
     IFS=/ read -ra parts <<<"$reached"
     reached=''
     for part in "${parts[@]}"; do
-      case $part in '' | .) ;; ..) reached=${reached%/*} ;; *) reached+=/$part ;; esac
+      case $part in '' | .) ;; ..) [[ -z ${3:-} ]] || go_through; reached=${reached%/*} ;; *) reached+=/$part ;; esac
     done
     reached=${reached:-/}
   fi
@@ -1538,9 +1543,53 @@ is_made() {
   for path in "${made[@]}"; do [[ $1/ == "$path"/* ]] && return; done
   return 1
 }
+# The links that the command makes, and the folder of each. met is 1 once a folder lies behind one. The command is then
+# read again with linked=1, as if each `ln` worked, so that a link only adds refusals.
+links=() aims=() linked=0 met=0
+# Puts in followed the folder $1, without those links in it when linked is 1.
+follow() {
+  local k count
+  followed=$1
+  for (( count = 0; count < 10; count++ )); do
+    for (( k = ${#links[@]} - 1; k >= 0; k-- )); do
+      if [[ $followed/ == "${links[k]}"/* ]]; then
+        met=1; (( linked )) || return 0
+        followed=${aims[k]}${followed:${#links[k]}}; continue 2
+      fi
+    done
+    return
+  done
+}
+go_through() { # for folder: the folder in reached, when it is a link
+  follow "$reached"; reached=$followed
+  [[ ! -L $reached ]] || reached=$(cd "$reached" 2>/dev/null && pwd -P)
+}
+note_link() { # note_link <the words after ln>
+  local word given=() flags='' to each reached inside=0
+  for word; do
+    known "$word"
+    if [[ $filled == -* ]]; then flags+=$filled; else given+=("$filled"); fi
+  done
+  (( ${#given[@]} )) || return
+  (( ${#given[@]} > 1 )) || given+=(.)
+  word=${given[${#given[@]}-1]}
+  folder "$here" "$word"; to=$reached
+  [[ $to != '?new' || ${word##*[\)\`]} != *\$* ]] || inside=1   # a name in a new folder that only a run would tell
+  for each in "${given[@]:0:${#given[@]}-1}"; do
+    each=${each%/}
+    if [[ $inside == 1 || " ${removed[*]} " != *" $to "* ]] && is_dir "$to"; then   # the link is made in it
+      folder "$to" "$each" 1; links+=("${to%/}/${each##*/}") aims+=("$reached")
+      [[ ( -L $to || " ${links[*]} " == *" $to "* ) && $flags == *f* && $flags == *[nhT]* ]] || continue   # else it takes the place of that link
+    elif [[ $to == */.git && $each == */.git ]]; then
+      folder "${to%/*}" "${each%/.git}" 1; links+=("${to%/.git}") aims+=("$reached")
+    fi
+    folder "${to%/*}" "$each" 1; links+=("$to") aims+=("$reached")
+  done
+}
 is_dir() { # a folder that is there, or that the command makes with nothing in it
   local path
-  [[ -d $1 ]] && return
+  if (( ${#links[@]} )); then follow "$1"; set -- "$followed"; fi
+  [[ -d $1 || $1 == '?new' ]] && return
   for path in "${dirs[@]}"; do [[ $path/ == "$1"/* ]] && return; done
   return 1
 }
@@ -1668,23 +1717,28 @@ touch_folders() {
 # its own chain (cd_in). After it the command can still be in the old folder (cd_from), which is then the one
 # judged when the folder in the `cd` is missing (cd_gone) or when the old one is on main. solid is the last folder
 # whose path is known. astray is the other one of the two folders, once the command goes on without waiting for the `cd`.
+# Of two steps in one chain either may be the last one that ran, and cd_past is a folder between them that is on main.
 change_folder() {
   local to=$left sure=$2 gone=0
   [[ $here == \?* ]] || solid=$here
   [[ $3 != /* ]] || astray=''
   [[ $3 == - ]] || { folder "$here" "$3"; to=$reached; }
+  if [[ -n $astray && $3 != - ]]; then   # the step starts in either folder
+    folder "$astray" "$3"; astray=$reached
+  fi
   if [[ $to/ != '?new'/* ]] && ! is_dir "$to"; then
     sure=0
     if ! is_made "$to" && ! in_a_clone "$to"; then
       gone=1
       if (( ! $1 )); then
         if [[ $to == \?* ]]; then cd_note=$unknown_folder; else cd_note=" The folder $to$not_there"; fi
-        to=$here
+        astray=${astray:-$to} to=$here
       fi
     fi
   fi
   if (( ! sure )); then
-    [[ -n $cd_in ]] || cd_in=$chain cd_from=$here
+    if [[ -z $cd_in ]]; then cd_in=$chain cd_from=$here
+    elif look "$here"; [[ $branch =~ ^($protected)$ ]]; then cd_past=$here; fi
     cd_gone=$gone
   fi
   left=$here here=$to
@@ -1703,7 +1757,9 @@ again=0 asked=0 again_words=0
 ask() { (( ! again || ++asked <= 100 )) || give_up; }
 looked=$'\001' spot='' absent='' moved_trees=() moved_to=() moved_in=() moved_by=()
 look() {
-  local common repo line k key=$1
+  local common repo line k holds key
+  if (( ${#links[@]} )); then follow "$1"; set -- "$followed"; fi
+  key=$1
   [[ $1 != \?* ]] || key+=$'\001'$solid
   ! in_a_clone "$1" || key+=$'\001'$clone_root$'\001'$clone_on   # that may change with the chain, or with a `mkdir`
   if [[ $key != "$looked" ]]; then
@@ -1715,6 +1771,9 @@ look() {
     elif ! is_made "$1"; then
       if [[ $1 == \?* ]]; then
         spot=$solid absent=$unknown_folder
+        (( ! ${#links[@]} )) || { follow "$spot"; spot=$followed; }   # it may be such a link
+        is_made "$spot" || while [[ ! -d $spot && $spot == */* ]]; do spot=${spot%/*}; done   # or no folder yet
+        spot=${spot:-/}
       else
         while [[ ! -d $spot && $spot == */* ]]; do spot=${spot%/*}; done
         spot=${spot:-/}
@@ -2365,8 +2424,23 @@ no_flags() {
     (( $# )) && shift
   done
 }
+step() { # for the -C of judge_git, which starts in either folder too
+  folder "$aim" "$1" 1; aim=$reached
+  [[ -z $other ]] || { folder "$other" "$1" 1; other=$reached; }
+}
+# judge_astray <folder> <the folder it has here> <1 when && follows> <words>: judges a git command as one that starts in
+# astray, where it runs in the first folder. A branch that it leaves for one of Claude's counts there only when it can't
+# run here.
+judge_astray() {
+  local here=$astray astray='' dirs=() k=${#moved_to[@]} first   # without the folders that a `mkdir` behind a failed `cd` makes
+  is_dir "$1" || return 0
+  look "$2"; first=$tree; look "$1"
+  [[ -n $tree && $tree != "$first" ]] || return 0
+  judge_git "$3" 0 "${@:4}"
+  { [[ -z $first ]] && ! is_made "$2"; } || for (( ; k < ${#moved_to[@]}; k++ )); do [[ ${moved_to[k]} =~ ^(main|master|dev)$ ]] || moved_to[k]='' moved_by[k]=none; done
+}
 judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words after git, as read_commands prints them>
-  local joined=$1 sure=$2 aim=$here word each cut=0 k none=$doubting whole=() given=() split=() all=("${@:3}")
+  local joined=$1 sure=$2 aim=$here other=$astray word each last cut=0 k none=$doubting whole=() given=() split=() all=("${@:3}")
   local matters='(^| )(-C$|(checkout|switch)( |$))'   # behind these, a missing word changes what the next one means
   local keeps='^(clone|worktree|init|submodule|submodule--helper|config|remote|push|send-pack|http-push|subtree|for-each-repo)$'
   set --   # as in start_loop
@@ -2392,8 +2466,8 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
   set -- "${given[@]}"
   while (( $# )); do
     case $1 in
-      -C | --git-dir) folder "$aim" "${2:-}"; aim=$reached; shift ;;
-      --git-dir=*) folder "$aim" "${1#*=}"; aim=$reached ;;
+      -C | --git-dir) step "${2:-}"; shift ;;
+      --git-dir=*) step "${1#*=}" ;;
       -c) judge_settings "${2:-}"; shift ;;
       --config-env | --config-env=*)   # its value is the name of a variable
         if [[ $1 == *=* ]]; then word=${1#*=}; else word=${2:-}; shift; fi
@@ -2405,6 +2479,7 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
     esac
     (( $# )) && shift
   done
+  [[ -z $other || ${1:-} =~ ^(add|status|log|diff|show|rev-parse|fetch|clone|init|worktree|submodule.*)$ ]] || judge_astray "$other" "$aim" "$joined" "${all[@]}"
   [[ $here == \?* ]] || solid=$here
   (( ! ${#held[@]} )) || run_held "$aim"
   (( ! ${#aliases[@]} )) || use_alias "$aim" "$@"
@@ -2558,8 +2633,8 @@ judge() {
     IFS=$'\037' read -ra words <<<"${lines[at]}"$'\037'   # `read` drops an empty last field
     (( ! again || (again_words += ${#words[@]} + 3) <= 12000 )) || give_up
     case ${words[0]:-} in
-      '(') outer+=("$here"$'\036'"$left"$'\036'"$pushed"$'\036'"$cd_in"$'\036'"$cd_from"$'\036'"$cd_gone"); continue ;;
-      ')') IFS=$'\036' read -r here left pushed cd_in cd_from cd_gone <<<"${outer[${#outer[@]}-1]}"; unset "outer[${#outer[@]}-1]"; continue ;;
+      '(') outer+=("$here"$'\036'"$left"$'\036'"$pushed"$'\036'"$cd_in"$'\036'"$cd_from"$'\036'"$cd_gone"$'\036'"$cd_past"$'\036'"$astray"); continue ;;
+      ')') IFS=$'\036' read -r here left pushed cd_in cd_from cd_gone cd_past astray <<<"${outer[${#outer[@]}-1]}"; unset "outer[${#outer[@]}-1]"; continue ;;
       run | text) chain=${within:+$within.}${words[1]} ;;
       done) chain=${within:+$within.}- ;;
       clones) clones=1; continue ;;
@@ -2585,9 +2660,10 @@ judge() {
       look "$cd_from"
       if [[ $cd_gone == 1 || $branch =~ ^($protected)$ ]]; then
         [[ $here == "$cd_from" ]] || cd_note=" The 'cd' in this command may fail or not run, so it counts only for what '&&' joins to it."
-        astray=$here here=$cd_from
+        [[ $here == "$cd_from" ]] || astray=$here
+        here=$cd_from
       else astray=$cd_from; fi
-      cd_in=''
+      astray=${cd_past:-$astray} cd_in='' cd_past=''
     fi
     if [[ ${words[0]} == "done" ]]; then
       (( ${#loop_at[@]} )) || continue   # no loop: the shell would refuse this text
@@ -2789,6 +2865,7 @@ judge() {
             stands_for "${words[k]}"
             if [[ -n $filled ]]; then words[k]=$filled k=$((k - 1)); continue; fi
           fi
+          (( ! sets )) || [[ ${words[k]##*/} != ln ]] || note_link "${words[@]:k+1}"
           (( ! sets )) || [[ ! ${words[k]##*/} =~ ^(ln|cp|install|ditto|rsync|dd|cat|hash)$ ]] || note_twin "${words[@]:k+1}"
           (( ! sets )) || [[ ! ${words[k]##*/} =~ $takes_command ]] || judge_words "$here" "${words[k]##*/}" "${words[@]:k+1}"; sets=0 ;;
       esac
@@ -2853,7 +2930,7 @@ judge_text() {
 }
 # For text that a shell of its own runs: a `cd` in it ends with it.
 judge_inside() {
-  local inside=1 here=$here left=$left pushed=$pushed cd_in=$cd_in cd_from=$cd_from cd_gone=$cd_gone astray=$astray
+  local inside=1 here=$here left=$left pushed=$pushed cd_in=$cd_in cd_from=$cd_from cd_gone=$cd_gone cd_past=$cd_past astray=$astray
   judge_text "$@"
 }
 # For text that runs elsewhere, or may only be written to a file: a checkout in it moves nothing outside it.
@@ -2863,7 +2940,7 @@ judge_apart() {
   moved_trees=("${moved_trees[@]:0:count}") moved_to=("${moved_to[@]:0:count}") moved_in=("${moved_in[@]:0:count}") moved_by=("${moved_by[@]:0:count}")
 }
 
-here=$cwd left=$cwd pushed='' inside=1 chain='' cd_in='' cd_from='' cd_gone=0 cd_note='' solid=$cwd astray='' dash=''
+here=$cwd left=$cwd pushed='' inside=1 chain='' cd_in='' cd_from='' cd_gone=0 cd_past='' cd_note='' solid=$cwd astray='' dash=''
 not_there=" isn't there yet, so the guard judged the one around or before it. Make it in a command of its own first."
 in_clone=" The command clones a repo, so the guard took this folder for the clone, on its default branch. Make your own branch in it first."
 unknown_folder=" The guard can't tell which folder this command means, so it judged the one before it. Write out the folder's path."
@@ -2885,12 +2962,16 @@ for reading in 1 2 3; do
   (( ! cautious )) || [[ $cmd == *[\$\`{*?[]* || $cmd == *for* || $cmd == *cd* || $cmd == *pushd* || $cmd == *popd* ]] || continue   # both read it alike
   (( ! doubting )) || [[ $cmd == *clone* || $cmd == *submodule*add* || $cmd == *repo*fork* ]] ||
     { [[ $cmd == *[\$\`]* ]] && tr '\n' ' ' <<<"$cmd" | grep -Eq "$either"; } || continue
-  answer=''
-  if ! IFS= read -r -t $(( SECONDS < 7 ? 7 - SECONDS : 1 )) -d $'\001' answer < <(
-    trap '[[ $? != 0 ]] || (printf "\001")' EXIT
-    judge "$cmd" || { [[ $? != 3 ]] || give_up; ! names_one "$cmd" || deny "$could_not_read"; }   # 3: too long
-    exit 0
-  ); then kill -9 $! 2>/dev/null; give_up; fi
+  for linked in 0 1; do
+    answer=''
+    if ! IFS= read -r -t $(( SECONDS < 7 ? 7 - SECONDS : 1 )) -d $'\001' answer < <(
+      trap '[[ $? != 0 ]] || (printf "\001")' EXIT
+      judge "$cmd" || { [[ $? != 3 ]] || give_up; ! names_one "$cmd" || deny "$could_not_read"; }   # 3: too long
+      (( linked || ! met )) || (printf links)
+      exit 0
+    ); then kill -9 $! 2>/dev/null; give_up; fi
+    [[ $answer == links ]] || break
+  done
   [[ -z $answer ]] || { cat <<<"$answer"; break; }
 done
 exit 0
