@@ -100,11 +100,11 @@ Only agent-forge has these checks. Each looks for a mistake that its reviews kep
 | `check --all` | Checks every script, whatever has changed |
 | `check --script <name> --update` | Checks the script and writes its new numbers into the two lists beside `check`. While something is red or a run hangs, it writes nothing |
 
-In a Linux container with three processors, `check --script verify-pick` took about a minute and `check --all` about half an hour. A busy Mac takes much longer. `FAILING_CALLS_JOBS=2` limits it to two test runners at a time.
+In a Linux container with three processors, `check --script verify-pick` took about a minute and `check --all` about half an hour. On a busy Mac `check --all` takes much longer. `FAILING_CALLS_JOBS=2` limits it to two test runners at a time.
 
 The exit status is 0 when nothing is red, 1 when something is, and 2 when the check itself failed. The other options are in `check --help`.
 
-In CI the numbered `failing-calls` jobs run the test runners, each its share, and `failing-calls-result` judges what they found. The red messages stand at the top of its step "Judge the failed calls".
+In CI the numbered `failing-calls` jobs run the test runners, each its share, and `failing-calls-result` judges what they found. The red messages stand at the top of its step "Judge the failed calls", and the line before the total names the red places.
 
 #### When the check itself fails
 
@@ -150,7 +150,7 @@ Keep the call and what depends on it. A script that prints a message and goes on
 Repair the red places first, because `--update` writes nothing while something is red. Then two kinds of line need you:
 
 - `new listed place:` is one that `listed.tsv` doesn't hold. When it can stay as it is, say why in the PR's `## Verification` and run the check with `--update`.
-- `made 40 different calls, and 52 when the list was last updated` means that tests no longer reach some calls, or that your PR removed them. Look which it is before you run `--update`. Fewer than half of the calls is red.
+- `made 40 different calls, and 52 when the list was last updated` means that tests no longer reach some calls, or that your PR removed them. Look which it is before you run `--update`. Fewer than half of the calls is red, and `--update` still takes the new number when it's right.
 
 #### An exception
 
