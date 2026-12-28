@@ -827,9 +827,10 @@ check --since none; says "a commit that doesn't exist" 2 "none"
 
 # --- The list against the folders and the numbers.
 tree; mkdir "$t/.github/verifier"; echo '# loaded' >"$t/.github/verifier/new.sh"; printf '#!/usr/bin/env bash\n' >"$t/review/new"
-printf '#!/usr/bin/env python3\n' >"$t/review/other"; echo text >"$t/review/notes"; echo '# x' >"$t/.github/other.sh"
+printf '#!/usr/bin/env python3\n' >"$t/review/tally"; echo text >"$t/review/notes"; echo '# x' >"$t/.github/other.sh"
 join rows --all; says "a script that isn't on the list" 1 "review/new isn't on the list"
 says "a file that is only loaded" 1 ".github/verifier/new.sh isn't on the list"
+says "a script that isn't for a shell" 1 "review/tally isn't on the list"
 is "other files need no line" "" "$(grep -E 'other|notes' "$tmp/said")"
 tree; rm "$t/review/labels"; join rows --all; says "a script that no longer exists" 1 "review/labels is on the list and no longer exists"
 tree; cp "$t/review/labels" "$t/review/idle"; printf 'review/idle\trun-labels\t-\t-\n' >>"$t/$list"
