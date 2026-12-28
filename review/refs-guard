@@ -182,24 +182,27 @@ has() { git rev-parse -q --verify "$1" >/dev/null; }
 half() { echo "The $1 is half done. This takes it back, and what was resolved by hand goes with it: $2${3:+$newline$3}"; }
 # left: what a refused command leaves behind in this folder, and what takes it back. Work that was staged before must survive it.
 left() {
-  local dir name guard way
+  local dir kind way pop stashed guard
   dir=$(git rev-parse --absolute-git-dir)
-  # git writes this name only when a rebase of this kind stops.
-  name=$(cat "$dir/rebase-apply/head-name" 2>/dev/null || echo "$ref")
+  # git's own --abort brings stashed changes back without what was staged.
+  pop="git stash pop --index"
+  stashed="git has stashed your changes. After the first command git stash list has them, and the last one brings them back."
   guard="If the guard refuses that on $branch, hand this command to the user."
-  if [ "$(cat "$dir/rebase-merge/head-name" 2>/dev/null)" = "$ref" ]; then half rebase "git rebase --abort"; return
-  elif [ -d "$dir/rebase-apply" ] && [ ! -f "$dir/rebase-apply/applying" ] && [ "$name" = "$ref" ]; then
+  for kind in rebase-merge rebase-apply; do
+    # git writes the branch's name for a rebase with --apply only when that stops.
+    [ -d "$dir/$kind" ] && [ ! -f "$dir/$kind/applying" ] && [ "$(cat "$dir/$kind/head-name" 2>/dev/null || echo "$ref")" = "$ref" ] || continue
     way="git rebase --quit && git switch $branch"
-    if [ ! -f "$dir/rebase-apply/autostash" ]; then half rebase "$way"
-    else half rebase "$way && git stash pop --index" "git has stashed your changes. After the first command git stash list has them, and the last one brings them back."; fi
+    if [ -f "$dir/$kind/autostash" ]; then half rebase "$way && $pop" "$stashed"
+    elif [ "$kind" = rebase-merge ]; then half rebase "git rebase --abort"
+    else half rebase "$way"; fi
     return
-  elif [ "$(git symbolic-ref -q HEAD)" = "$ref" ]; then
+  done
+  if [ "$(git symbolic-ref -q HEAD)" = "$ref" ]; then
     if [ -f "$dir/rebase-apply/applying" ]; then half patch "git am --abort" "$guard"; return
+    elif has MERGE_AUTOSTASH; then half merge "git merge --quit && git read-tree -m -u $new HEAD && $pop" "$stashed"; return
     elif [ -f "$dir/MERGE_HEAD" ]; then half merge "git merge --abort"; return
     elif has CHERRY_PICK_HEAD || grep -q '^pick' "$dir/sequencer/todo" 2>/dev/null; then half cherry-pick "git cherry-pick --abort" "$guard"; return
-    elif has REVERT_HEAD || [ -d "$dir/sequencer" ]; then half revert "git revert --abort" "$guard"; return
-    # A merge with --autostash puts every change away before it begins.
-    elif has MERGE_AUTOSTASH; then echo "git has stashed your changes. This brings them back: git read-tree -m -u $new HEAD && git stash store MERGE_AUTOSTASH && git update-ref -d MERGE_AUTOSTASH && git stash pop --index"; return; fi
+    elif has REVERT_HEAD || [ -d "$dir/sequencer" ]; then half revert "git revert --abort" "$guard"; return; fi
   fi
   case $command in *" commit "*) echo "Nothing is lost: what was staged still is, and it comes along to a branch of your own: git switch -c <type>/<description>"; return ;; esac
   # git has often changed something here before it asks about the branch.

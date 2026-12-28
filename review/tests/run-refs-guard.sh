@@ -244,11 +244,14 @@ back='git read-tree -m -u'
 other='git switch -q -c feature/y; commit y'
 way_out "after a merge" loose 'git merge --no-ff --no-edit origin/feature/x' 'git merge --abort'
 way_out "after a merge that moves on" work 'git merge --ff-only origin/feature/x' "$back"
-way_out "after a merge that stashes the changes" work 'git merge --autostash --ff-only origin/feature/x' "$back"
+way_out "after a merge that moves on and stashes the changes" work 'git merge --autostash --ff-only origin/feature/x' "git merge --quit && $back"
+way_out "after a merge that stashes the changes" work 'git merge --autostash --no-ff --no-edit origin/feature/x' "git merge --quit && $back"
 way_out "after a pull of another branch" work 'git pull --no-rebase --no-edit origin feature/x' "$back"
 way_out "after a pull that rebases" : 'git pull --rebase origin feature/x' "$back" work
 way_out "after a rebase" 'commit own' 'git rebase origin/dev' 'git rebase --abort'
 way_out "after a rebase that moves on" : 'git rebase origin/feature/x' 'git rebase --abort'
+way_out "after a rebase that stashes the changes" 'commit own; work' 'git rebase --autostash origin/dev' 'git rebase --quit && git switch main && git stash pop --index'
+way_out "after a rebase that moves on and stashes the changes" work 'git -c rebase.autoStash=true rebase origin/feature/x' 'git rebase --quit && git switch main && git stash pop --index'
 way_out "after a rebase that applies patches" 'commit own' 'git rebase --apply origin/dev' 'git rebase --quit && git switch main'
 way_out "after a rebase that applies patches to stashed changes" 'commit own; work' 'git rebase --apply --autostash origin/dev' 'git rebase --quit && git switch main && git stash pop --index'
 way_out "after a rebase without patches" : 'git rebase --apply origin/feature/x' 'git switch main'
@@ -284,6 +287,7 @@ done
 # A conflict that was resolved by hand, and then the commit of the merge.
 conflict='git switch -q -c feature/y HEAD~1; echo theirs >two; git add two; git commit -q -m y; git switch -q main'
 way_out "after a merge with a conflict" "$conflict; loose" 'git merge feature/y; echo both >two && git add two && git commit -m x' 'git merge --abort'
+way_out "after a merge with a conflict that stashes the changes" "$conflict; work" 'git merge --autostash feature/y; echo both >two && git add two && git commit -m x' "git merge --quit && $back"
 unstages "after a plain reset" : 'git reset HEAD~1'
 unstages "after a plain reset with staged work" work 'git reset HEAD~1'
 unstages "after a plain reset with other changes" loose 'git reset origin/feature/x'
