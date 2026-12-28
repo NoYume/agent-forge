@@ -289,12 +289,13 @@ The verdict check's text holds the review's record as one line of JSON: the PR, 
 
 A check belongs to a commit, so two open PRs on one head commit would share the check and overwrite each other's record. Neither gets a pass (`shared-head`): close one and rerun the review on the other. A run that fails before it can judge ends red with the title "The review could not finish".
 
-A run that stops while it writes to the PR ends red with the same title. Its record holds everything the run decided, a sign-off included, and a mark for whatever the PR still lacks: a reply, the reopening of a thread, the `needs-review` label, or a finding that nobody has seen (`unshown`). The next run posts what is missing and takes the marks off. A rerun on the same commit calls no model for that, unless the record was too large to keep the list of files the review saw.
+A run that stops while it writes to the PR ends red with the same title. Its record holds everything the run decided, a sign-off included, and a mark for whatever the PR still lacks: a reply, the reopening of a thread, the `needs-review` label, or a finding that nobody has seen (`unshown`). The next run posts what is missing and takes the marks off. A rerun on the same commit calls no model for that, unless the record was too large to keep the list of files the review saw. Then it reviews the commit again, and a finding counts a second round only for a new reply.
 
 - A run that posts nothing, such as one with the cause `text-refused`, keeps the marks.
 - A finding marked `unshown` uses up no round before somebody could answer it.
 - A finding that gets its first thread after a push goes on its file, without a line number, when the push changed that file.
 - A label that is still missing waits while a sign-off stands, because the gate drops a sign-off when `needs-review` comes after it. The PR gets the label when the gate drops the sign-off.
+- A missing "Signed off by the owner." waits when the sign-off is gone and the run has no result, because its model step failed for example. The next review opens the finding again and drops the reply.
 
 When GitHub refuses a reply or a reopening, the run still posts the new threads and the summary, which names what is missing. Then it ends red. The log says why. When it says that a thread can't be reopened, reopen the thread by hand and rerun the review.
 
