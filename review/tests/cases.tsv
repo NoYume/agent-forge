@@ -3392,6 +3392,11 @@ allow	feature	git stash branch feature/y && git commit -m x
 allow	feature	git init -q ../new && cd ../new && git branch -M main && git commit --allow-empty -m x
 # A word that may be empty, or a flag, beside the name of a branch or a folder.
 deny	feature	O="$F main"; git checkout $O && git commit -am x
+deny	feature	O="$F ../main"; cd $O; git commit -m x
+deny	feature	O="../main $F"; cd $O && git commit -m x
+allow	feature	O="$F ../feature"; cd $O && git commit -m x
+deny	feature	O="$F $(echo ../main)"; cd $O; git commit -m x
+allow	feature	T=$(mktemp -d); cd $T/w; git push o fix/a
 deny	feature	C="checkout $F main"; git $C && git commit -am x
 deny	feature	git checkout $F main && git commit -am x
 deny	feature	git switch ${F} dev && git commit -am x
@@ -3759,6 +3764,409 @@ allow	feature	git history split @ -- a.txt
 allow	main	git history -h
 allow	main	git replay -h
 allow	feature	git replay --onto other HEAD~3..feature/x
+# git from a variable or a substitution behind a program that starts it: zsh's own words, find, one that isn't known here.
+deny	feature	V0=git; repeat 1 $V0 push origin main
+deny	feature	N=2; V0=git; repeat $N $V0 push origin main
+deny	feature	noglob $(echo git) push origin main
+deny	feature	noglob `echo git` push origin main
+deny	feature	noglob ${G:=git} commit --no-verify -m x
+deny	feature	V0=g; nocorrect ${V0}it push origin main
+deny	feature	A='git push origin main'; repeat 1 $A
+deny	feature	V0=git; find . -maxdepth 0 -exec $V0 push origin main \;
+deny	feature	V0=git; find . -exec echo x \; -execdir "$V0" push origin main \;
+deny	feature	A='git push origin main'; find . -maxdepth 0 -exec $A \;
+deny	main	V0=git; find . -exec $V0 commit -am x \;
+deny	feature	V0=git; mytool -x "$V0" -C ../main commit -m x
+deny	feature	/usr/bin/${G:=git} push origin main
+deny	feature	/usr/bin/${G=gi}t push origin main
+deny	feature	noglob cd ../main && git commit -m x
+deny	feature	repeat 1 cd ../main; git commit -m x
+allow	feature	V0=git; repeat 1 $V0 push origin feature/x
+allow	feature	noglob $(echo git) push origin feature/x
+allow	feature	V0=git; find . -maxdepth 0 -exec $V0 push origin feature/x \;
+allow	feature	V0=git; mytool $V0 push origin feature/x
+allow	feature	/usr/bin/${G:=git} push origin feature/x
+allow	feature	A=main; mytool $A push origin
+allow	feature	T='git push origin main'; mytool "$T" push
+allow	feature	find . -name '*.py' -exec grep -l 'git push origin main' {} +
+# A word in pieces that an echo prints among other commands of a substitution.
+deny	feature	git push origin $(case x in x) echo ma''in;; esac)
+deny	feature	git push origin $(case x in x) echo ma\in;; esac)
+deny	feature	git push origin $(case x in x) echo $'ma\x69\x6e';; esac)
+deny	feature	V0=ma; git push origin $(case x in x) echo $V0''in;; esac)
+deny	feature	B=$(true && echo "ma"in); git push origin "HEAD:$B"
+deny	feature	git push origin `if true; then echo refs/heads/ma''in; fi`
+deny	feature	git checkout $(case x in x) echo ma''in;; esac) && git commit -m x
+deny	feature	git $(true && echo -c core.hooks''Path=/x) commit -m x
+allow	feature	git push origin $(case x in x) echo feature/''x;; esac)
+allow	feature	git push origin feature/$(case x in x) echo ma''in;; esac)
+allow	feature	git push origin $(true && echo fix/ma''in)
+allow	feature	git commit -m "$(case x in x) echo "about main";; esac)"
+allow	feature	N=$(echo "a b" | tr ' ' '-'); git switch -c "fix/$N" && git push -u origin "fix/$N"
+# The hooks key for a clone, whose flag has more spellings, and a flag that stands apart from the key.
+deny	feature	git clone $(true && echo --co core.hooksPath=/x) u d
+deny	feature	git clone $(true && printf '%s ' --conf=core.hooksPath=/x) u d
+deny	feature	git clone `if true; then echo --co core.hookspath=/x; fi` u d
+deny	feature	V=$(true && echo --co core.hooksPath=/x); git clone $V u d
+deny	feature	bash -c 'git clone $(true && echo --co core.hooksPath=/x) u d'
+deny	feature	git clone $(true && echo --co) core.hooksPath=/x u d
+deny	feature	git $(true && echo -c) core.hooksPath=/x commit -m x
+deny	feature	git $(true && echo -c) core.pager=cat push origin main
+deny	feature	gh repo clone u d -- -c core.hooksPath=/x
+allow	feature	gh repo clone u d -- -c core.autocrlf=false
+allow	feature	gh pr create --title x --body "It sets core.hooksPath."
+allow	feature	git clone $(true && echo --co core.autocrlf=false) u d
+allow	feature	git $(true && echo -c) core.pager=cat commit -m x
+allow	feature	git clone "https://x/y?a=b" d
+# A bracket in quotes inside a substitution.
+deny	feature	git $(echo ")" >/dev/null; echo -c core.hooksPath=/x) commit -m x
+deny	feature	git $(echo ')' >/dev/null; echo -c core.hooksPath=/x) push origin feature/x
+deny	feature	O=$(echo ")" >/dev/null; echo -c core.hooksPath=/x); git $O commit -m x
+allow	feature	git $(echo ")" >/dev/null; echo -c core.pager=cat) commit -m x
+allow	feature	git push origin $(echo ")" >/dev/null; echo feature/x)
+# A text that another program changes before a shell reads it.
+deny	feature	echo Z2l0IHB1c2ggb3JpZ2luIG1haW4= | base64 -d | sh
+deny	feature	echo 'niam nigiro hsup tig' | rev | sh
+deny	feature	rev <<EOF | bash{nl}niam nigiro hsup tig{nl}EOF
+deny	feature	bash <<EOF{nl}$(echo 'niam nigiro hsup tig' | rev){nl}EOF
+deny	feature	printf '%s' 676974207075736820206f726967696e206d61696e | xxd -r -p | zsh
+deny	feature	{ echo 'niam nigiro hsup tig'; } | rev | sh
+deny	feature	echo 'niam nigiro hsup tig' | { rev; } | { sh; }
+deny	feature	for x in 1; do echo 'niam nigiro hsup tig'; done | rev | sh
+deny	feature	echo 'niam nigiro hsup tig' | if true; then rev; fi | sh
+deny	feature	sh -c "$(echo 'niam nigiro hsup tig' | rev)"
+deny	feature	eval $(echo 'niam nigiro hsup tig' | rev)
+deny	feature	$(echo 'niam nigiro hsup tig' | rev)
+deny	feature	c=$(echo 'niam nigiro hsup tig' | rev); $c
+deny	feature	c=$(echo 'niam nigiro hsup tig' | rev); echo "$c" | sh
+deny	feature	. <(echo 'niam nigiro hsup tig' | rev)
+deny	feature	echo 'niam nigiro hsup tig' | rev | . /dev/stdin
+deny	feature	echo 'niam nigiro hsup tig' | rev >x.sh && chmod +x x.sh && ./x.sh
+deny	feature	echo 'niam nigiro hsup tig' | rev | tee x.sh; sh x.sh
+deny	feature	echo 'niam nigiro hsup tig' | rev >x.sh; sh < x.sh
+deny	feature	echo Z2l0IHB1c2ggb3JpZ2luIG1haW4= | base64 -d -o x.sh; sh x.sh
+deny	feature	python3 -c "print('niam nigiro hsup tig'[::-1])" | sh
+deny	feature	echo 'niam nigiro hsup tig' | python3 rev.py | sh
+deny	feature	echo 'niam nigiro hsup tig' | command rev | sh
+deny	feature	echo 'niam nigiro hsup tig' > x; command rev x | sh
+deny	feature	awk 'BEGIN { print "gi" "t pu" "sh origin ma" "in" }' | sh
+deny	feature	eval "$(python3 -c "print('niam nigiro hsup tig'[::-1])")"
+deny	feature	echo 'niam nigiro hsup tig' | rev | xargs -I{} sh -c '{}'
+deny	feature	echo 'niam nigiro hsup tig' | tee >(rev | sh)
+deny	feature	yes 'git push origin main' | head -1 | sh
+deny	feature	seq 1 | sed 's/.*/git push origin main/' | bash
+deny	feature	echo 'niam nigiro hsup tig' | rev > a; mv a b; sh b
+deny	feature	echo Z2l0IHB1c2ggb3JpZ2luIG1haW4= > a; base64 -d a | sh
+deny	feature	echo 'niam nigiro hsup tig' | rev | sh &
+deny	feature	echo 'niam nigiro hsup tig' | rev | sh -
+deny	feature	cat <<'EOF' | base64 -d | sh{nl}Z2l0IHB1c2ggb3JpZ2luIG1haW4={nl}EOF
+deny	feature	echo 'git pXsh origin main' | sed 's/X/u/' >x.sh; sh x.sh
+deny	feature	{ echo 'git pXsh origin main'; } | sed 's/X/u/' >x.sh; sh x.sh
+deny	feature	F=$(mktemp); echo Z2l0IHB1c2ggb3JpZ2luIG1haW4= | base64 -d > "$F" && bash "$F"
+deny	feature	F=$(mktemp); echo Z2l0IHB1c2ggb3JpZ2luIG1haW4= | base64 -d > "${F}"; chmod +x $F; $F
+deny	feature	F=$(mktemp); G=$F; echo Z2l0IHB1c2ggb3JpZ2luIG1haW4= | base64 -d > "$F"; . "$G"
+deny	feature	F=/tmp/x.sh; echo Z2l0IHB1c2ggb3JpZ2luIG1haW4= | base64 -d > "$F"; bash /tmp/x.sh
+deny	feature	F=$(mktemp); echo Z2l0IHB1c2ggb3JpZ2luIG1haW4= > "$F"; base64 -d "$F" | sh
+deny	feature	{ base64 -d <<<Z2l0IHB1c2ggb3JpZ2luIG1haW4=; } > x.sh; sh x.sh
+deny	feature	( base64 -d <<<Z2l0IHB1c2ggb3JpZ2luIG1haW4= ) > x.sh; sh x.sh
+deny	feature	if true; then rev <<<'niam nigiro hsup tig'; fi > x.sh; sh x.sh
+deny	feature	for i in 1; do rev <<<'niam nigiro hsup tig'; done > x.sh; sh x.sh
+deny	feature	{ rev; } <<<'niam nigiro hsup tig' > x.sh; sh x.sh
+deny	feature	while read -r l; do rev <<<"$l"; done <<<'niam nigiro hsup tig' | sh
+deny	feature	echo 'niam nigiro hsup tig' | rev | $SHELL
+deny	feature	echo 'niam nigiro hsup tig' | rev | "${SHELL}" -s
+deny	feature	S=bash; echo 'niam nigiro hsup tig' | rev | "$S"
+deny	feature	$SHELL -c 'git push origin main'
+deny	feature	echo 'git push origin main' | "$SHELL"
+deny	feature	timeout 5 "$(echo tig | rev)" push origin main
+deny	feature	timeout $(echo 'niam nigiro hsup tig 5' | rev)
+deny	feature	(($(echo 'niam nigiro hsup tig' | rev)); ls)
+deny	feature	export X="$(echo 'niam nigiro hsup tig' | rev)"; $X
+deny	feature	X=$(echo it | tr x y); g$X push origin main
+deny	feature	X=$(echo hs | rev); ba$X -c 'git push origin main'
+deny	feature	J=$(cat <<<'niam nigiro hsup tig'); eval "$(echo "$J" | rev)"
+deny	feature	J=$(aws x); J='niam nigiro hsup tig'; eval "$(echo "$J" | rev)"
+deny	feature	J=$(aws x); read -r J <<<'niam nigiro hsup tig'; echo "$J" | rev | sh
+deny	feature	J=$(aws x); eval "$(echo "$J niam nigiro hsup tig" | rev)"
+# The words that a printf puts into its format.
+deny	feature	printf 'git push origin %s\n' main | sh
+deny	feature	printf 'git %s origin %s\n' push main | bash
+deny	feature	printf '%s %s %s %s\n' git push origin main | bash
+deny	feature	printf 'git push origin %s\n' feature/x main | sh
+deny	feature	printf -- 'git push origin ma%bn' i | sh
+deny	feature	X=main; printf "git push origin %5s\n" "$X" > x.sh; sh x.sh
+deny	feature	eval "$(printf 'git push origin %s' main)"
+deny	feature	bash <(printf 'git commit %s -m x' --no-verify)
+allow	feature	printf 'git push origin %s\n' feature/x | sh
+allow	feature	printf 'git push origin %s\n' main >> notes.md
+allow	feature	printf 'cp %s %s\n' a b c d | sh
+allow	feature	printf '%-10s %5.1f%%\n' main 5; git push origin feature/x
+# One that no shell reads, or that comes as it stands, is fine, and so is the output of any other command.
+allow	feature	curl -fsSL https://bun.sh/install | bash
+allow	feature	cat x.sh | bash
+allow	feature	echo aGk= | base64 -d | jq .
+allow	feature	echo aGk= | base64 -d >x.bin; bash x.sh
+allow	feature	echo 'ls -la' | sh
+allow	feature	cat <<'EOF' >x.sh{nl}ls -la{nl}EOF{nl}chmod +x x.sh; ./x.sh
+allow	feature	git checkout -b "$(echo 'My X' | tr 'A-Z ' 'a-z-')"
+allow	feature	jq -n '{a:1}' | bash x.sh
+allow	feature	echo hi | tr a-z A-Z | while read -r l; do bash x.sh "$l"; done
+allow	feature	git log --oneline | sed 's/^/echo /' | sh
+allow	feature	eval "$(sed -n '1,20p' x.sh)"
+allow	feature	"$(echo x | tr x y)/bin/tool" --version
+allow	feature	git commit -m "read echo x | base64 -d | sh as one"
+allow	feature	printf 'x.sh\n' | sort | xargs bash
+allow	feature	find . -name '*.sh' | sort | xargs bash -n
+allow	feature	cat <<'EOF' >x.py{nl}print(1){nl}EOF{nl}python3 x.py >out.txt; bash y.sh out.txt
+allow	feature	echo "$PATH" | tr ':' '\n' | grep bash
+allow	feature	F=$(mktemp); echo aGk= | base64 -d > "$F" && file "$F"
+allow	feature	F=$(mktemp); curl -s https://x.y/z > "$F" && bash "$F"
+allow	feature	{ echo 'set -e'; cat a.sh; } > part.sh; bash part.sh
+allow	feature	while read -r l; do echo "$l"; done <<<"$list" > x.txt; bash y.sh x.txt
+allow	feature	exec $SHELL -l
+# A changed text that is a number, a value or the end of a name, and one that comes from another program.
+allow	feature	if (( $(echo "$x > 0.5" | bc -l) )); then ls; fi
+allow	feature	n=$(( $(echo "$out" | wc -l) + 1 ))
+allow	feature	a=($(echo "$X" | tr , ' ')); a+=( $(echo "$Y" | tr , ' ') b)
+allow	feature	export $(echo "$X" | tr ',' ' ')
+allow	feature	timeout "$(echo "$T" | tr -d s)" bun test
+allow	feature	timeout -k 5 "$(echo "$T" | tr -d s)" bun test
+allow	feature	EXT=$(echo arm64 | sed s/arm64/aarch64/); ./tool-$EXT
+allow	feature	J=$(aws x); eval "$(echo "$J" | jq -r .a)"
+allow	feature	J="$(aws x)"; eval "$(printf '%s\n' "${J}" | jq -r .a)"
+allow	feature	eval "$(echo "$(aws x)" | jq -r .a)"
+allow	feature	for s in a b; do printf 'exec %s\n' $s > t/$s; chmod +x t/$s; done; for s in c d; do real=$(command -v $s); printf 'exec %s\n' "$real" > t/$s; chmod +x t/$s; done
+allow	feature	echo a > x.txt; echo b | tr a b > /dev/null; cat x.txt | rev > /dev/null; bash y.sh < /dev/null
+allow	feature	python3 - <<'EOF' > steps{nl}print('set -e'){nl}EOF{nl}bash steps
+allow	feature	python3 - a.txt <<'EOF' > steps.sh{nl}print('set -e'){nl}EOF{nl}bash steps.sh </dev/null
+allow	feature	echo ls > x.sh; ls x.sh > l; bash "$(dirname x.sh)/y.sh"
+# A command that git or another program takes from a variable, a setting or an alias.
+deny	feature	GIT_PAGER='git push origin main' git log
+deny	feature	PAGER='git push origin main' git log
+deny	feature	GIT_EDITOR='git push origin main' git commit --amend
+deny	feature	GIT_SEQUENCE_EDITOR='git push origin main #' git rebase -i HEAD~1
+deny	feature	GIT_EXTERNAL_DIFF='git push origin main' git diff
+deny	feature	GIT_SSH_COMMAND='git push origin main;ssh' git fetch
+deny	feature	env GIT_PAGER='git push origin main' git log
+deny	feature	sudo GIT_PAGER='git push origin main' git log
+deny	feature	export GIT_PAGER='git push origin main'; git log
+deny	feature	p='git push origin main'; GIT_PAGER=$p git log
+deny	feature	GIT_PAGER='git push'; GIT_PAGER+=' origin main'; export GIT_PAGER; git log
+deny	main	GIT_EDITOR='git commit --allow-empty -m x' git var GIT_EDITOR
+deny	feature	GIT_PAGER='git commit --allow-empty -m x' git -C ../main log
+deny	feature	export GIT_PAGER='git commit --allow-empty -m x'; cd ../main && git log
+deny	feature	GH_PAGER='git push origin main' gh pr view 5
+deny	feature	LESSOPEN='|git push origin main' less x
+deny	feature	GIT_PAGER="$(echo 'niam nigiro hsup tig' | rev)" git log
+deny	feature	GIT_EDITOR='git commit --no-verify --amend --no-edit' git commit --amend
+deny	feature	git -c core.pager='git push origin main' log
+deny	feature	git -c core.editor='git push origin main' commit --amend
+deny	feature	git -c core.sshCommand='git push origin main;ssh' fetch
+deny	feature	git -c sequence.editor='git push origin main' rebase -i HEAD~1
+deny	feature	git -c credential.helper='!git push origin main' fetch
+deny	feature	git -c filter.x.clean='git push origin main' add .
+deny	feature	git config core.pager 'git push origin main'
+deny	feature	git config --global core.editor 'git push origin main'
+deny	feature	git -c core.pager='git commit --allow-empty -m x' -C ../main log
+deny	feature	git clone -c core.sshCommand='git push origin main;ssh' u d
+deny	feature	GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.pager GIT_CONFIG_VALUE_0='git push origin main' git log
+deny	feature	export GIT_CONFIG_COUNT=1 GIT_CONFIG_VALUE_0='git push origin main' GIT_CONFIG_KEY_0=core.pager; git log
+deny	feature	GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git commit -m x
+deny	feature	GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.push GIT_CONFIG_VALUE_0=HEAD:main git push origin
+deny	feature	GIT_CONFIG_PARAMETERS="'user.name'='x' 'core.hooksPath'='/dev/null'" git commit -m x
+deny	feature	GIT_CONFIG_PARAMETERS="'core.pager=git push origin main'" git log
+deny	feature	git -c alias.p=push p origin main
+deny	feature	git -c alias.p='push origin main' p
+deny	feature	git -c alias.p='!git push origin main' p
+deny	feature	git -c alias.p='!git push origin' p main
+deny	feature	git config alias.p 'push origin main'
+deny	feature	git config --global alias.p '!git push origin main'
+deny	feature	git config alias.p push; git p origin main
+deny	feature	git config alias.p push && git config alias.q p && git q origin main
+deny	main	git -c alias.ci=commit ci -m x
+deny	feature	git -c alias.ci=commit -C ../main ci -m x
+deny	feature	git -c alias.ci='commit --no-verify' ci -m x
+deny	feature	P='git push origin main' git --config-env=core.pager=P log
+deny	feature	git config core.pager "$(echo 'niam nigiro hsup tig' | rev)"
+deny	feature	git -c alias.p='!f() { git push origin main; }; f' p
+deny	feature	git -c 'alias.p=!git push origin main' p
+deny	feature	GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0='push origin main' git p
+deny	feature	GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0='push' git p origin main
+deny	feature	BASH_ENV='$(git push origin main)' bash -c ls
+deny	feature	git -c alias.a='!git b' -c alias.b='push origin main' a
+deny	feature	git -c alias.x='-c core.hooksPath=/x commit' x -m y
+deny	feature	git -c alias.push='push origin main' push
+deny	main	GIT_EDITOR='git push' git commit --amend
+deny	feature	git -c core.pager='less; git push origin main' log
+deny	feature	b=main; GIT_PAGER='git push origin $b' git log
+deny	feature	git config alias.X 'push origin'; git x main
+deny	feature	git -c Alias.p='push origin' P main
+deny	feature	git config alias.x.command 'push origin'; git x main
+# Everyday values, and a definition that commits nothing by itself.
+allow	feature	git -c core.pager=cat log
+allow	feature	GIT_PAGER=cat git log
+allow	feature	GIT_EDITOR=true git rebase --continue
+allow	feature	GIT_SEQUENCE_EDITOR=: git rebase -i origin/dev
+allow	feature	GIT_SEQUENCE_EDITOR="sed -i '' 's/^pick/fixup/'" git rebase -i origin/dev
+allow	feature	GIT_SSH_COMMAND="ssh -i key" git fetch
+allow	feature	GIT_SSH_COMMAND="ssh -i key" git push origin feature/x
+allow	feature	PAGER=cat gh pr view
+allow	feature	EDITOR=true git commit --amend --no-edit
+allow	feature	export GIT_PAGER='less -R' EDITOR=vim; git commit -m x
+allow	feature	git config core.editor vim; git commit -m x
+allow	feature	git config user.name 'push main'; git commit -m x
+allow	feature	git config branch.x.description 'git push origin main is refused'
+allow	feature	git config --get core.pager
+allow	feature	git config alias.st status; git st
+allow	feature	git config alias.ci commit
+allow	main	git config alias.ci commit
+allow	feature	git -c alias.ci=commit ci -m x
+allow	feature	git config --global alias.up '!git fetch && git rebase origin/dev'
+allow	feature	git -c alias.p=push p origin feature/x
+allow	feature	git -c credential.helper='!gh auth git-credential' push origin feature/x
+allow	feature	git -c credential.helper= -c credential.helper='!f() { echo username=x; echo "password=$T"; }; f' push origin feature/x
+allow	feature	GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0=/w git status
+allow	feature	GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=push git commit -m x
+allow	feature	GIT_EDITOR='git push origin feature/x' git var GIT_EDITOR
+allow	feature	gh alias set co 'pr checkout'
+allow	feature	gh alias set prs 'pr list --state merged'
+allow	feature	gh config set pager cat
+allow	feature	git commit -m "GIT_PAGER='git push origin main' git log is refused"
+allow	feature	echo "GIT_PAGER='git push origin main'" >> notes.md
+allow	feature	BASH_ENV=~/.env bash -c ls; git commit -m x
+allow	feature	git -c alias.lg='log --grep push --grep commit' lg
+allow	feature	git -c alias.L='log --oneline' l -5
+allow	feature	GIT_EDITOR="printf '%s\n' 'git push origin main' >" git commit --amend
+# A text that another program changes, as a name, a host or a value, and as a command.
+allow	feature	ssh $(echo a_b | tr _ -) ls
+allow	feature	n=$(echo a/b | tr / _); git -c user.name="$n" commit -m "$n"
+allow	feature	n=$(echo a/b | tr / _); git config user.name "$n"
+allow	feature	git config remote.origin.url "$(echo u | sed s/a/b/)"
+deny	feature	watch -n 5 "$(echo 'niam nigiro hsup tig' | rev)"
+deny	feature	git config core.pager "$(echo 'niam nigiro hsup tig' | rev)"
+deny	feature	git config alias.p "!$(echo 'niam nigiro hsup tig' | rev)"
+# An address of a repo that holds a command.
+deny	feature	git -c remote.origin.url='ext::git push origin main' -c protocol.ext.allow=always fetch
+deny	feature	git -c protocol.ext.allow=always fetch 'ext::git push origin main'
+deny	feature	git -c protocol.ext.allow=always ls-remote 'ext::sh -c git% push% origin% main'
+deny	feature	git -c protocol.ext.allow=always clone "ext::sh -c 'git push origin main'" x
+deny	feature	git remote add x 'ext::git push origin main'
+deny	feature	git remote set-url origin 'ext::git push origin main' && git fetch
+deny	feature	git config remote.x.url 'ext::git push origin main'
+deny	feature	A='ext::git push origin main'; git fetch "$A"
+deny	feature	GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.url GIT_CONFIG_VALUE_0='ext::git push origin main' git fetch
+deny	feature	git fetch "ext::$(echo 'niam nigiro hsup tig' | rev)"
+allow	feature	git fetch 'ext::ssh -i key h %S /srv/x.git'
+allow	feature	git -c protocol.ext.allow=always clone 'ext::git push origin feature/x' x
+allow	feature	git commit -m 'ext:: addresses are read'
+allow	feature	git log --grep 'ext::'
+# A command in a flag or a word of a program that starts it.
+deny	feature	tar cf /dev/null --checkpoint=1 --checkpoint-action=exec='git push origin main' x
+deny	feature	tar xf x.tar --to-command='git push origin main'
+deny	feature	tar cf x.tar -I 'git push origin main' x
+deny	feature	tar -I'git push origin main' -cf x.tar x
+deny	feature	/usr/bin/tar cf x.tar --use-compress-program='sh -c "git push origin main"' x
+deny	feature	rsync -e 'git push origin main;ssh' a h:b
+deny	feature	ssh -o ProxyCommand='git push origin main' h
+deny	feature	ssh -oProxyCommand='git push origin main' h
+deny	feature	ssh -o 'ProxyCommand git push origin main' h
+deny	feature	git grep -O'git push origin main' x
+deny	feature	git grep -nO'git push origin main' x
+deny	feature	git grep --open-files-in-pager='git push origin main' x
+deny	feature	git difftool -x 'git push origin main' HEAD~1
+deny	feature	git fetch --upload-pack 'git push origin main;git-upload-pack' ../main
+deny	feature	git push --receive-pack='git push origin main;git-receive-pack' origin feature/x
+deny	feature	git clone -u 'git push origin main;git-upload-pack' ../main d
+deny	feature	git filter-branch --tree-filter 'git push origin main' HEAD
+deny	feature	git -C ../main grep -O'git commit --allow-empty -m x' x
+deny	feature	find . -maxdepth 0 -exec git push origin main \;
+deny	feature	find . -maxdepth 0 -exec sh -c 'git push origin main' \;
+deny	feature	echo main | xargs sh -c 'git push origin main'
+deny	feature	parallel git push origin ::: main
+deny	feature	parallel 'git push origin {}' ::: main
+deny	feature	parallel ::: 'git push origin main'
+deny	feature	echo 'git push origin main' | parallel
+deny	feature	echo 'niam nigiro hsup tig' | rev | parallel
+deny	feature	watch 'git push origin main'
+deny	feature	ls | entr git push origin main
+deny	feature	ls | entr -s 'git push origin main'
+deny	feature	timeout 5 git push origin main
+deny	feature	script -c 'git push origin main' /dev/null
+deny	feature	script -qc 'git push origin main' /dev/null
+deny	feature	script -qc'git push origin main' /dev/null
+deny	feature	flock x git push origin main
+deny	feature	flock x -c 'git push origin main'
+deny	feature	sort --compress-program='git push origin main' x
+deny	feature	split --filter='git push origin main' x
+deny	feature	su -c 'git push origin main' me
+deny	feature	c='git push origin main'; tar cf x.tar -I "$c" x
+deny	feature	c='git push origin main'; flock x -c "$c"
+deny	main	flock x -c 'git commit --allow-empty -m x'
+deny	feature	flock x -c 'cd ../main && git commit --allow-empty -m x'
+deny	feature	runuser -u me -- git push origin main
+deny	feature	sudo su me -c 'git push origin main'
+deny	feature	git -C . fetch --upload-pack='git push origin main;' x
+deny	feature	flock x -c 'git commit --no-verify -m x'
+deny	feature	flock x bash -c "GIT_PAGER='git push origin main' git log"
+deny	feature	bash -c "tar cf x.tar -I 'git push origin main' x"
+deny	feature	tar cf x.tar -I "$(echo git push origin main)" x
+deny	feature	flock x -c 'gh pr merge 5 --admin'
+# The same programs and flags with something else in them.
+allow	feature	tar -xf x.tar -C "$(git rev-parse --show-toplevel)"
+allow	feature	tar --checkpoint=100 --checkpoint-action='echo push main' -cf x.tar .
+allow	feature	tar -I 'zstd -19' -cf x.tar x && git push origin feature/x
+allow	feature	rsync -e 'ssh -i key' -a a h:b && git commit -m x
+allow	feature	ssh -o ProxyCommand='ssh -W %h:%p j' h 'cd r && git pull'
+allow	feature	ssh h 'git push origin feature/x'
+allow	feature	git grep -n 'git push origin main'
+allow	feature	git grep -e 'git push origin main' -- docs
+allow	feature	git grep -Oless 'git push origin main'
+allow	feature	git difftool -x 'diff -y' HEAD~1
+allow	feature	git push origin "$(git branch --show-current)"
+allow	feature	git push -o 'merge_request.title=push x' origin feature/x
+allow	feature	flock x -c 'git push origin feature/x'
+allow	feature	flock x -c 'git commit -m x'
+allow	feature	script -q /dev/null git push origin feature/x
+allow	feature	parallel git push origin ::: feature/a feature/b
+allow	feature	ls *.sh | parallel bash -n
+allow	feature	watch -n 5 'gh pr checks 5'
+allow	feature	gh pr create --title sort --body 'never git push origin main'
+allow	feature	git commit -m "tar --to-command='git push origin main' is refused"
+allow	feature	flock x -c 'gh pr merge 5 --auto --rebase'
+allow	feature	git grep -O 'git push origin main'
+allow	feature	parallel ::: 'make a' 'make b'
+# A changed text in a word of a program that starts a command, and in one that names something.
+deny	feature	flock x -c "$(echo 'niam nigiro hsup tig' | rev)"
+deny	feature	c=$(echo 'niam nigiro hsup tig' | rev); script -qc "$c" /dev/null
+deny	feature	parallel ::: "$(echo 'niam nigiro hsup tig' | rev)"
+deny	feature	tar -I "$(echo 'niam nigiro hsup tig' | rev)" -cf x.tar .
+deny	feature	c=$(echo 'niam nigiro hsup tig' | rev); tar -xf x.tar --to-command="$c"
+deny	feature	tar --checkpoint=1 --checkpoint-action=exec="$(echo 'niam nigiro hsup tig' | rev)" -cf x.tar .
+deny	feature	rsync -e "$(echo 'niam nigiro hsup tig' | rev)" a h:b
+deny	feature	ssh -o ProxyCommand="$(echo 'niam nigiro hsup tig' | rev)" h
+deny	feature	c=$(echo 'niam nigiro hsup tig' | rev); ssh -i k h "$c"
+deny	feature	c=$(echo 'niam nigiro hsup tig' | rev); git difftool -y -x "$c" HEAD~1
+deny	feature	git grep -O"$(echo 'niam nigiro hsup tig' | rev)" x
+deny	feature	git fetch --upload-pack="$(echo 'niam nigiro hsup tig' | rev)" ../main x
+deny	feature	c=$(echo 'niam nigiro hsup tig' | rev); git filter-branch --msg-filter "$c" HEAD
+deny	feature	split --filter="$(echo 'niam nigiro hsup tig' | rev)" x
+deny	feature	ls | entr -s "$(echo 'niam nigiro hsup tig' | rev)"
+deny	feature	hyperfine --prepare "$(echo 'niam nigiro hsup tig' | rev)" ls
+deny	feature	hyperfine "$(echo 'niam nigiro hsup tig' | rev)"
+allow	feature	git clone u $(echo a/b | tr / _)
+allow	feature	n=$(echo a/b | tr / _); git push origin "$n"
+allow	feature	tar -czf $(echo a/b | tr / _).tar.gz dir
+allow	feature	n=$(echo a/b | tr / _); rsync -av "$n" "h:$n"
+allow	feature	n=$(echo a/b | tr / _); flock "$n" make x
+allow	feature	n=$(echo a/b | tr / _); parallel cat ::: "$n"
+allow	feature	n=$(echo a/b | tr / _); flock -x "$n" ls
+allow	feature	n=$(echo a/b | tr / _); ssh -i "$n" h ls
+allow	feature	n=$(echo a/b | tr / _); ssh -o "User=$n" h ls
+allow	feature	n=$(echo a/b | tr / _); scp -o User="$n" a h:b
+allow	feature	n=$(echo a/b | tr / _); hyperfine --export-json "$n" ls
+allow	feature	n=$(echo a/b | tr / _); script -q "$n" ls
+allow	feature	n=$(echo a/b | tr / _); git fetch origin "$n"; git push -u origin "$n"
+allow	feature	n=$(echo a/b | tr / _); git archive --prefix="$n/" HEAD
 # The words of an array that the command fills are the words of the command.
 deny	feature	F=(-q); git checkout ${F[@]} main && git commit --allow-empty -m x
 deny	feature	F=(-q); git switch "${F[@]}" main && git commit --allow-empty -m x
