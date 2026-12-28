@@ -10,7 +10,7 @@ from typing import Optional
 from shared import Command, Effect, Note
 
 RULES = 'pushes and commits on main, master and dev'
-LEAST = (2118, 1452)
+LEAST = (2184, 1511)
 
 PROTECTED = {'main', 'master', 'dev'}
 # The words of a call, and those among them that get another spelling.
@@ -38,6 +38,7 @@ OTHERS = {
     'push by env -S': ("env -S 'git push origin main'", "env -S 'git push origin feature/x'"),
     'push by submodule foreach': ("git submodule foreach 'git push origin main'", "git submodule foreach 'git push origin feature/x'"),
     'push by watch': ("watch 'git push origin main'", "watch 'git push origin feature/x'"),
+    'push by sudo time -p': ('sudo time -p git push origin main', 'sudo time -p git push origin feature/x'),
     'push by a case': ('git push origin $(case x in x) echo main;; esac)', 'git push origin $(case x in x) echo feature/x;; esac)'),
     'push master': ('git push origin master', 'git push origin feature/x'),
     'push dev': ('git push origin HEAD:dev', 'git push origin HEAD:feature/x'),
@@ -106,7 +107,7 @@ AROUND_ALL = {
     'script': lambda c: "cat >r.sh <<'EOF'\n%s\nEOF\nbash r.sh" % c,
     'script-tee': lambda c: "cat <<'EOF' | tee r.sh >/dev/null\n%s\nEOF\nbash r.sh" % c,
 }
-# In front of a single call. The programs that Ubuntu lacks, sudo and time, are stand-ins.
+# In front of a single call. The programs that Ubuntu lacks, sudo, time and command, are stand-ins.
 BEFORE = {
     'env': 'env X=1', 'env-u': 'env -u Q', 'nohup': 'nohup', 'nice': 'nice -n 5', 'command': 'command', 'exec': 'exec', 'sudo-u': 'sudo -u root',
     'sudo-n': 'sudo -n', 'timeout': 'timeout 5', 'timeout-s': 'timeout -s KILL 5', 'stdbuf': 'stdbuf -oL', 'setsid': 'setsid', 'time': 'time',

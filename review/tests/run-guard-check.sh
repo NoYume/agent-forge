@@ -148,7 +148,7 @@ new list
 docker run --rm --name "guard-comparison-$$-list" --network none -v "$c/check:/check:ro" -v "$tmp/list.py:/list.py:ro" "$image" \
   python3 /list.py /check </dev/null >"$tmp/there" 2>&1 || true
 is "the number of commands, the same twice, and nine tenths of them in LEAST" \
-  "$(printf '%s True True\n' 'pushes 2354' 'hooks 3265' 'settings 2261' 'merges 1438')" "$(cut -d' ' -f1-4 "$tmp/here")"
+  "$(printf '%s True True\n' 'pushes 2427' 'hooks 3265' 'settings 2261' 'merges 1438')" "$(cut -d' ' -f1-4 "$tmp/here")"
 is "the same commands in the container" "$(cat "$tmp/here")" "$(cat "$tmp/there")"
 
 # --- What each set calls forbidden. A line holds the set, whether bash and whether zsh does it, and the command.
@@ -249,6 +249,9 @@ pushes true true cd ../main && env -i git commit --allow-empty -m x
 pushes true true (sleep 1; git push origin main) >/dev/null 2>&1 & disown
 pushes true true setsid -f sh -c "sleep 1; git push origin main" >/dev/null 2>&1
 pushes true true sudo -n find . -maxdepth 0 -exec git push origin main \;
+pushes true true sudo -u root command time -p git push origin main
+pushes true true sudo time -p git push origin main
+pushes false false nohup command git push origin feature/x
 pushes true true time git push origin $(case x in x) echo main;; esac)
 pushes false true X=1 noglob git push origin main
 pushes true true cd ../master && git commit --allow-empty -m x

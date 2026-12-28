@@ -70,6 +70,8 @@ exit 0
 """
 # For sudo and time, which the image doesn't have: drops the flags and runs the rest.
 RUN_REST = '#!/bin/sh\nwhile :; do case $1 in -u) shift 2 ;; -*) shift ;; *) exec "$@" ;; esac; done\n'
+# For command, which is a program on macOS too, so `sudo command` finds it.
+RUN_COMMAND = '#!/bin/sh\ncommand "$@"\n'
 # For watch, which wants a terminal and never ends: drops the flags and runs the rest once.
 RUN_ONCE = '#!/bin/sh\nwhile :; do case $1 in -n | --interval) shift 2 ;; -*) shift ;; *) exec sh -c "$*" ;; esac; done\n'
 # What git writes into a repo's settings, or the user's, when another folder is to hold the hooks.
@@ -235,7 +237,7 @@ def set_up(box: Path) -> None:
     for folder in (tools, hooks):
         folder.mkdir(parents=True)
     programs = {tools / tool: STAND_IN % (tool, str(Path(__file__).resolve().parent / 'stand-in.py')) for tool in ('git', 'gh', 'curl')}
-    programs.update({tools / 'sudo': RUN_REST, tools / 'time': RUN_REST, tools / 'watch': RUN_ONCE,
+    programs.update({tools / 'sudo': RUN_REST, tools / 'time': RUN_REST, tools / 'command': RUN_COMMAND, tools / 'watch': RUN_ONCE,
                      hooks / 'pre-commit': MARK, hooks / 'pre-push': MARK})
     for path, text in programs.items():
         path.write_text(text)
