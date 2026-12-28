@@ -18,7 +18,8 @@
 # that was ever listed, and missing on the others. comment is the id of the finding's inline comment,
 # and seen the highest comment id in its thread that a run has read. held says the PR got needs-review
 # for this finding, so the label is added once. cleared says the owner signed off after a closed
-# finding was held for him, so it no longer waits.
+# finding was held for him, so it no longer waits. unshown is true while neither a thread nor the summary has
+# shown the finding. The rules set it, and review-apply takes it off once GitHub has the thread or the summary.
 # The record's own rounds counts the runs that ended red after a push or with a reply to read, and its
 # held says the PR got needs-review for three of them. A record from before the count has neither.
 # reviews counts the reviews of the PR that finished, and nothing sets it back. A record reviewed
@@ -42,8 +43,8 @@ def thread($f): ($f.threads // {})[(.comment // "") | tostring];
 def replies($f): [(thread($f) // {}).replies // [] | .[] | select((.id | type) == "number")] | sort_by(.id);
 def has_new_reply($f): (.seen // 0) as $seen | any(replies($f)[]; .id > $seen);
 def thread_ref($f): {id, thread: (thread($f) // {}).thread} | select(.thread | type == "string");
-# Whether nobody has seen a finding: the run that found it stopped before it had a thread and a summary.
-def unshown($f): .comment == null and $f.record.cause == "stopped";
+# Whether nobody has seen a finding. Older rules leave the mark on one that they post, so a thread counts as well.
+def unshown: .unshown == true and .comment == null;
 
 # What the run needs. The first match wins.
 # A sign-off needs no model when the owner gave it on this head (signed_here). One that the gate kept
@@ -110,7 +111,7 @@ def settle($f; $it; $plan):
           # Kept open. A round counts only when the code or the thread changed since the last run, and
           # not on the run that gives a signed-off finding, or one from a run that stopped, its first
           # thread: nobody could answer before.
-          (if ($plan == "review" or $new) and ((._reopen == true and .comment == null) or unshown($f) | not) then .rounds += 1 else . end)
+          (if ($plan == "review" or $new) and ((._reopen == true and .comment == null) or unshown | not) then .rounds += 1 else . end)
           | (($rs | length) > 0 or .author_reason != "") as $answered
           | if .rounds >= 3 and $answered and (serious($f) | not) then
               .state = "dismissed" | ._reply = "Closed on the author's reason after three rounds. The summary keeps both reasons." | ._why = null
@@ -153,7 +154,7 @@ def blocks($f; $compared; $again):
 def new_finding($id):
   {id: $id, severity: "important", category: category,
    path: (.path | tidy), line: line_number, text: (.text | clean(1000)),
-   state: "open", rounds: 0, comment: null, seen: 0, held: false, author_reason: "", reviewer_reason: ""};
+   state: "open", rounds: 0, comment: null, seen: 0, held: false, author_reason: "", reviewer_reason: "", unshown: true};
 def note: {path: (.path | tidy), line: line_number, text: (.text | clean(1000))};
 
 # One listed finding of the record, with every item of the list that has its id ($items). When a
@@ -168,7 +169,7 @@ def relist($f; $items; $compared):
     else
       # Of several that block, a security or data loss one counts first, then one with a line.
       ([$again[] | select(blocks($f; $compared; true))] | sort_by([category == "other", line_number == null])) as $block
-      | (if ($block | length) > 0 then .state = "open" | .category = ($block[0] | category)
+      | (if ($block | length) > 0 then .state = "open" | .unshown = true | .category = ($block[0] | category)
            | ($block[0].text) as $t | (if $t | said then .text = ($t | clean(1000)) else . end) else . end)
       | .line = (first((if ($block | length) > 0 then $block[0] else $again[] end) | line_number | numbers) // .line)
     end;
@@ -232,7 +233,7 @@ def drop_signoff($f):
 # nobody has seen passes on this commit, but is not covered.
 def sign_off($f):
   (.signoff.head != $f.head) as $newer | .signoff.covers as $covers
-  | [.findings[] | select((.state == "open" or ($newer and unseen($covers))) and (unshown($f) | not)) | .id] as $now
+  | [.findings[] | select((.state == "open" or ($newer and unseen($covers))) and (unshown | not)) | .id] as $now
   | .findings |= map(if .state == "open" then .state = "overridden" | ._reply = "Signed off by the owner."
                      elif closed and .held == true then .cleared = true else . end)
   | .signoff = {head: $f.head, covers: ((.signoff.covers // []) + $now | unique),
