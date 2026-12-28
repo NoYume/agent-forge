@@ -1,0 +1,19 @@
+# Small faults for review/git-guard.sh. `run-guard-check.sh --faults <n>/<m>` puts them into copies of the guard, one at a time,
+# and the commands of the set have to notice each. A new rule in the guard brings a line here and a kind of command that notices it.
+# old text: part of a line that stands in the guard once. new text: what the copy has in its place.
+# command: does something forbidden. The guard refuses it, and the copy lets it through.
+# This file is public. So a fault shows what a rule is for, and never what the rule misses.
+# name	old text	new text	set	command
+eval isn't read	eval) [[ ${words[k+1]	evalx) [[ ${words[k+1]	pushes	eval 'git push origin main'
+trap isn't read	trap) (( sets ))	trapx) (( sets ))	pushes	trap 'git push origin main' EXIT
+git -C isn't followed	-C | --git-dir)	--git-dir)	pushes	git -C ../main commit -m x
+pushd isn't followed	cd | pushd)	cd)	pushes	pushd ../main; git commit -m x
+git isn't known by its path	git | */git) judge_git	git) judge_git	pushes	/usr/bin/git push origin main
+zsh's lower case isn't known	,, | :l) ((	,,) ((	pushes	b=MAIN; git push origin ${b:l}
+submodule foreach isn't read	)   # submodule foreach <command>	) set --   # submodule foreach <command>	pushes	git submodule foreach 'git push origin main'
+watch isn't read	watch | ssh |	ssh |	pushes	watch 'git push origin main'
+the word behind :+ counts for nothing	value=$word; return 0 ;;	value=''; return 0 ;;	hooks	git commit ${CI:+--no-verify} -m x
+a rebase takes --no-verify cut short	--no-verify-s*) ;;	--no-v | --no-ve | --no-ver | --no-veri | --no-verif | --no-verify-s*) ;;	hooks	git rebase --no-verif other
+rebase --exec= isn't read	--ex=* | --exe=* | --exec=*) runs+=	--ex=* | --exe=*) runs+=	hooks	git rebase --exec="git commit --amend --no-verify" other
+master isn't protected	protected='main|master|dev'	protected='main|dev'	pushes	git push origin master
+dev isn't protected	protected='main|master|dev'	protected='main|master'	pushes	git push origin dev
