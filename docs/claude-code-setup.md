@@ -702,6 +702,8 @@ The "Mine alone" list in `global/AGENTS.md` covers what only the user does: push
 
 The rest of `~/.claude` stays writable. Agents keep their memory in `projects/`, and `skills/` holds links that `link.sh` or the skill's own installer puts back. `~/.claude.json` stays writable too, because every `claude` that a command starts writes it.
 
+With Claude Code's own sandbox on (`/sandbox`), macOS allows no second one around the command. The wrapper then asks what that sandbox lets a command write. When it refuses every write to the paths in the table, except to `plugins/data/`, the command runs without the profile. Otherwise it doesn't run, and the message names the paths. That happens in a session that was started in the home folder or in `~/Backups`, for example.
+
 **What it doesn't stop.** It is no wall against a command that wants to get past it. These aren't covered:
 
 - a container that mounts the home folder, and anything else that a command hands to a program outside the session, such as a terminal in Orca;
@@ -723,9 +725,10 @@ The rest of `~/.claude` stays writable. Agents keep their memory in `projects/`,
 
 - `Operation not permitted` on a path in the table: the home guard did what it is for.
 - Every command fails, and the message names `home-guard`, `home-guard.sb` or `sandbox-exec`: the wrapper or the profile is missing or broken. A command never runs unprotected instead.
+- `sandbox_apply: Operation not permitted`: the command is in another sandbox than Claude Code's, one that leaves every path in the table open.
 - Every command ends at once with status 0 and prints nothing: `~/.claude/hooks/home-guard` is empty.
 
-In the last two cases the next session start copies the files again. The user can also do that at once, with `~/agent-forge/scripts/link.sh` in their own terminal.
+When the wrapper or the profile is missing, broken or empty, the next session start copies the files again. The user can also do that at once, with `~/agent-forge/scripts/link.sh` in their own terminal.
 
 When commands still fail after that, macOS no longer accepts the profile or `sandbox-exec`, which Apple marks as deprecated. The user then runs this in their own terminal and restarts the open sessions:
 

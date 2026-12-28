@@ -172,6 +172,67 @@ done <<'EOF'
 1:shell/not-chrome-headless-shell-either
 EOF
 
+# --- In another sandbox, such as the one that Claude Code can put around the wrapper, no second one can be set up.
+fill; work=$tmp/work; mkdir "$work"
+# in_box <rules> <command>: runs it through the wrapper in a sandbox that allows writes only in $work, and what the rules allow.
+in_box() { local rc=0; sandbox-exec -p "(version 1)(allow default)(deny file-write*)(allow file-write* (literal \"/dev/null\") (subpath \"$work\"))$1" "$guard" "$2" 2>&1 </dev/null || rc=$?; printf 'rc=%s' "$rc"; }
+opens() { printf '(allow file-write* (subpath "%s"))' "$@"; }
+shuts() { printf '(deny file-write* (subpath "%s"))' "$@"; }
+is "in another sandbox: output, status and what it allows" "hirc=7" "$(in_box "" "echo a >'$work/a' && printf hi; exit 7")"
+is "in another sandbox: stdin" "one" "$(sandbox-exec -p "(version 1)(allow default)$(shuts "$home")" "$guard" 'read -r a; echo "$a"' <<<one)"
+for name in zsh bash; do
+  is "in another sandbox: a Bash call in $name" "yesrc=0" "$(in_box "" "source /x/shell-snapshots/snapshot-$name-1.sh 2>/dev/null || true && printf \"\${$(tr a-z A-Z <<<"$name")_VERSION:+yes}\"")"
+done
+has "in another sandbox: a write that it refuses" "peration not permitted" "$(in_box "" "echo x >'$claude/settings.json'; mv '$claude' '$home/away'")"
+is "in another sandbox: nothing has changed" "$whole" "$(state)"
+# It lets a command write one of the protected paths, or something in it: the command doesn't run.
+held() { local out; out=$(in_box "$2" "touch '$work/ran'"); has "$1: the message" "$3" "$out"; is "$1: the command doesn't run" "1 " "${out##*rc=} $(ls "$work" | grep ran)"; rm -f "$work/ran"; }
+runs() { is "$1" "rc=0" "$(in_box "$2" "touch '$work/ran' && rm '$work/ran'")"; }
+for path in "$claude/settings.json" "$claude/.forge-settings-base.json" "$claude/CLAUDE.md" "$claude/hooks" "$claude/hooks/git-guard.sh" "$claude/plugins" \
+    "$claude/plugins/cache" "$claude/plugins/cache/p.json" "$backups" "$backups/claude-settings" "$backups/claude-1.tar.gz"; do
+  held "another sandbox that opens ${path#"$home/"}" "$(opens "$path")" "or hides them: $path. Start"
+done
+held "another sandbox that opens only the folder ~/.claude" "(allow file-write* (literal \"$claude\"))" "or hides them: $claude. Start"
+held "another sandbox that opens ~/.claude" "$(opens "$claude")" "or hides them: $claude, $claude/settings.json, "
+held "another sandbox that opens the home folder but ~/.claude" "$(opens "$home")$(shuts "$claude")" "or hides them: $backups. Start"
+mkdir -m 000 "$claude/plugins/closed"; held "another sandbox, and a folder that can't be read" "" "or hides them: $claude/plugins/closed. Start"; rmdir "$claude/plugins/closed"
+held "another sandbox that hides ~/Backups" "(deny file-read* (subpath \"$backups\"))" "or hides them: $backups. Start"
+ln -s "$home/forge" "$claude/plugins/cache/link"
+runs "another sandbox that opens plugins/data and the checkout, and a link leads there" "$(opens "$claude/plugins/data" "$home/forge")"; rm "$claude/plugins/cache/link"
+rules="$(opens "$home")$(shuts "$claude" "$backups")"
+runs "another sandbox that opens the rest of the home folder" "$rules"
+has "and there ~/.claude can't be moved" "peration not permitted" "$(in_box "$rules" "mv '$claude' '$home/away'")"; is "and it is still there" "$whole" "$(state)"
+# The mode of a file is no answer, because a command can still delete the file.
+chmod 444 "$claude/settings.json" "$claude/plugins/cache/p.json"
+held "another sandbox that opens a locked file" "$(opens "$claude/settings.json")" "or hides them: $claude/settings.json. Start"
+held "another sandbox that opens a locked file in plugins" "$(opens "$claude/plugins/cache/p.json")" "or hides them: $claude/plugins/cache/p.json. Start"
+runs "another sandbox and a locked file" ""; fill
+# A path that is missing counts by whether it can be made.
+rm -r "$backups" "$claude/.forge-settings-base.json"
+runs "another sandbox, and two paths are missing" ""
+held "another sandbox in which a missing ~/Backups can be made" "$(opens "$home")$(shuts "$claude")" "or hides them: $backups. Start"
+held "another sandbox in which a missing file can be made" "(allow file-write* (literal \"$claude\"))" "$claude, $claude/.forge-settings-base.json. Start"; fill
+# Claude Code's sandbox can also guard only the network. Without its variable, sandbox-exec says why the command doesn't run.
+network='(version 1)(allow default)(deny network*)'
+has "a sandbox that guards only the network" "or hides them: $claude, " "$(SANDBOX_RUNTIME=1 sandbox-exec -p "$network" "$guard" "touch '$work/ran'" 2>&1 || :)"
+has "a sandbox that guards only the network, without the variable" "sandbox_apply: Operation not permitted" "$(sandbox-exec -p "$network" "$guard" "touch '$work/ran'" 2>&1 || :)"
+is "a sandbox that guards only the network: the command doesn't run" "" "$(ls "$work" | grep ran)"
+is "a plugin with 5000 files takes less than 2 seconds" "rc=0 yes" "$(mkdir "$claude/plugins/cache/many"; for i in {1..5000}; do : >"$claude/plugins/cache/many/$i"; done; s=$SECONDS; in_box "" :; (( SECONDS - s > 2 )) || printf ' yes')"; fill
+# Without another sandbox the profile holds whatever the wrapper asks. Stand-ins count the programs that it starts.
+copy "$tmp/count"; for name in sandbox-exec perl; do
+  printf '#!/bin/bash\necho %s >>%q\nexec /usr/bin/%s "$@"\n' "$name" "$tmp/started" "$name" >"$tmp/count/$name"; chmod 755 "$tmp/count/$name"
+  sed "s|/usr/bin/$name|$tmp/count/$name|g" "$tmp/count/home-guard" >"$tmp/count/x"; cat "$tmp/count/x" >"$tmp/count/home-guard"
+done
+guard=$tmp/count/home-guard; rm -f "$tmp/started"
+is "a normal session starts nothing to ask" "rc=0 sandbox-exec" "$(run :) $(cat "$tmp/started")"
+rm "$tmp/started" "$claude/.forge-settings-base.json"; is "nor when a path is missing" "rc=0 sandbox-exec" "$(run :) $(cat "$tmp/started")"; fill
+guard=$tmp/guard/home-guard; chmod 444 "$claude/settings.json"
+refused "delete a locked settings.json" "rm -f '$claude/settings.json'"
+refused "delete settings.json with Claude Code's variable set" "export SANDBOX_RUNTIME=1; '$guard' \"rm -f '$claude/settings.json'\""
+fill
+copy "$tmp/count"; sed 's|/usr/bin/perl|/usr/bin/no-perl|' "$tmp/count/home-guard" >"$tmp/count/x"; cat "$tmp/count/x" >"$tmp/count/home-guard"
+guard=$tmp/count/home-guard; held "another sandbox, and nothing to ask with" "" "home-guard: the command didn't run"; guard=$tmp/guard/home-guard
+
 # --- A part that is missing or broken: the command doesn't run, and the message names the file.
 broken=$tmp/broken guard=$tmp/broken/home-guard
 rm -r "$claude/projects"; mkdir "$claude/projects"
@@ -209,6 +270,10 @@ for fault in 's/shell="sh"/shell=no-shell/' 's/shell=zsh/shell=no-shell/' 's/for
   copy "$broken"; sed "$fault" "$broken/home-guard" >"$broken/x"; cat "$broken/x" >"$broken/home-guard"; asks "$fault" "$broken/home-guard" 1 "no-shell"
 done
 mkdir "$tmp/z"; echo "echo hello" >"$tmp/z/.zshenv"; ZDOTDIR=$tmp/z asks "a .zshenv that prints something" "$tmp/guard/home-guard" 0
+# In a sandboxed Bash call, doctor.sh asks from there.
+boxed() { sandbox-exec -p "(version 1)(allow default)$1" /bin/bash -c "$(declare -f works); live='$live' CLAUDE='$claude'; works '$tmp/guard/home-guard' && echo works || echo \"\$why\"" 2>&1; }
+is "a whole wrapper in another sandbox" works "$(boxed "$(shuts "$home")")"
+has "a whole wrapper in another sandbox that opens hooks/" "or hides them: $claude/hooks. Start" "$(boxed "$(shuts "$home")$(opens "$claude/hooks")")"
 # sandbox-exec starts a command that hangs, and a child of it holds the output open.
 copy "$broken"; sed 's|"$shell" -c "$1"$|sh -c "sleep 60; :"|' "$broken/home-guard" >"$broken/x"; cat "$broken/x" >"$broken/home-guard"; seconds=$SECONDS
 asks "a wrapper that hangs" "$broken/home-guard" 1 "it doesn't answer within 5 seconds"; is "a wrapper that hangs is ended after 5 seconds" 1 "$(( SECONDS - seconds < 10 ))"
