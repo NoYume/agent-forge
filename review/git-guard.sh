@@ -54,9 +54,11 @@
 #     with its flags in a variable, or with an address that `xargs` gives or that starts with a variable and has no
 #     `repos/` after it; a GraphQL query from a file; the names spelled in pieces (`rea{ctions,x}`, `$'\x72uns'`) or
 #     read by `jq` in another way than `.reactions.url`; and other programs (`wget`).
-#   - The guard reads a command twice: once working out its loops, patterns, operators and folders, and once taking each
-#     of those for a word that only a run would tell. A command that takes both to see through gets by, such as a `break`
-#     that skips a checkout, and then `git $(echo commit)`.
+#   - The guard reads a command up to three times: once working out its loops, patterns, operators and folders, once taking
+#     each of those for a word that only a run would tell, and once taking what may be so: the word of a `${X:+word}` or a
+#     `${A[0]:-word}` as given, a word that may be empty as no word (`git checkout $F main`), a substitution for what an
+#     `echo` in it prints. A command that takes more than one to see through gets by, such as a `break` that skips a
+#     checkout, and then `git $(echo commit)`.
 #   - A pattern (`cd ../a*`, `for d in ../*/`) names the folders that are there before the command runs. The guard looks
 #     at none for a pattern with more than two levels of `*`.
 #   - After `||` and in an `if`, a `cd`, a checkout or an `A=x` is taken to have run, although the shell may skip it. So is
@@ -478,6 +480,9 @@ give_up() { ! may_name "$cmd" || deny "$could_not_read"; exit 0; }
 choice='\{[^{}]*,'   # so can a variable or {a,b} inside one: pu${X}h, pu{s,}h
 names_one "$cmd" || [[ $cmd =~ $escapes || $cmd =~ $choice || $cmd == *[\$\`]* ]] || exit 0
 
+# `-n` alone or in a group (`-anm`) at the end of what echo or printf prints: a flag that skips the hooks of commit and am. A
+# letter that takes a value has the rest (`-nm x`). Without one, an `-n` in front of other words is the option of echo.
+ends_in_n='[[:space:]]["'"'"']?-[aeiopqsvz]*n[aeiopqsvz]*([cCFmStu][^)`;|&}]*)?["'"'"']?[[:space:]]*'
 # Reads $1 the way a shell does (quotes, $( ), backticks, heredocs, comments, redirections) and prints, in the
 # order they run, the simple commands that matter here. One per line, its fields separated by \037:
 #   run <chain> <1|0> <2|1|0> <words>   a command that has a word such as git, cd or bash in it, or that sets a
@@ -495,12 +500,13 @@ names_one "$cmd" || [[ $cmd =~ $escapes || $cmd =~ $choice || $cmd == *[\$\`]* ]
 # Commands joined by `&&` share a chain: each runs only if the ones before it worked. A chain inside parentheses
 # has the outer chain's number in front (2.5 is inside 2).
 # Words come without their quotes, with \036 for a newline, with \033 for a `$` in single quotes or after a backslash (a
-# `$` like any other in the second reading), and after a \034 when a shell may cut them into several.
+# `$` like any other in the second reading), and after a \034 when a shell may cut them into several. An array is one
+# word, with a \035 in front of its words and behind each of them.
 # A `git` inside a string is text, not a command.
 # Exits 4 when a quote or a parenthesis never closes (then the text was not read the way the shell reads it), and 3
 # when there is more to judge than the hook's time allows: 100 lines, or 5000 words in one command.
 read_commands() {
-  printf '%s' "$1" 2>/dev/null | LC_ALL=C awk -v cautious="$cautious" -v reacts="$reacts" -v takes_value="$takes_value" '
+  printf '%s' "$1" 2>/dev/null | LC_ALL=C awk -v cautious="$cautious" -v reacts="$reacts" -v takes_value="$takes_value" -v ends_in_n="$ends_in_n\$" '
   # A word grows in parts, so that a long one is not copied once per character. loose is 1 when it has a variable, a
   # substitution or a brace outside quotes: a shell may cut it into several words, so it is printed after a \034.
   function add(s) { part = part s; has = 1; if (length(part) > 250) { word = word part; part = "" } }
@@ -544,7 +550,8 @@ read_commands() {
         else if (word == "}") { if (loops[nested] == "{") end_loop(); if (loops[nested] ~ /^[fs]/ && !has_do[nested]) end_loop() }   # for x in a; { ...; }
         leads = last ~ /^(function|for)$/ || word ~ /^(function|for|if|while|until|then|do|else|elif|time|!|\{)$/ || (last word) == "time-p"
       }
-      last = word; line = line "\037" (loose && word ~ /[$`]|\{.*,/ ? "\034" : "") word; count++
+      last = word; k = (loose && word ~ /[$`]|\{.*,/ ? "\034" : "") word; line = line "\037" k; count++
+      if (d && fills[d]) items[d] = items[d] k "\035"
       if (word ~ /^(.*\/)?g?env$/) has_env = 1
     }
     word = part = redirect = ""; has = joins = quoted = loose = 0
@@ -602,16 +609,16 @@ read_commands() {
     scripts[d] = script; blocks[d] = block; freshes[d] = fresh; leadses[d] = leads; ats[d] = at; setses[d] = sets; lasts[d] = last; runners[d] = runner
     sayses[d] = says; printfs[d] = printf_; firsts[d] = first; from_pipes[d] = from_pipe; counts[d] = count; nests[d] = nested; looses[d] = loose || q == ""
     script = block = sets = says = from_pipe = count = loose = 0; leads = at = fresh = 1; last = runner = ""
-    cased[d] = 0
+    cased[d] = fills[d] = 0; items[d] = ""
     outer = outer chain "."; chain = ++chains; first = m + 2
     q = word = part = line = redirect = ""; has = keep = has_env = 0
     out[++m] = "("
     if (m - free > 100) exit 3
   }
-  # Whether a piece of a substitution ends in `-n`, alone or in a group, behind an echo or a printf of its own.
+  # Whether a piece of a substitution ends in `-n` or a group with it, behind an echo or a printf of its own.
   function says_n(piece,   part, m) {
     for (m = split(piece, part, /[;|&}]/); m > 0; m--)
-      if (part[m] ~ /(echo|printf)[ \t\n]/ && part[m] ~ /[ \t\n]["\047]?-[aeiopqsvz]*n[aeiopqsvz]*["\047]?[ \t\n]*$/) return 1
+      if (part[m] ~ /(echo|printf)[ \t\n]/ && part[m] ~ ends_in_n) return 1
     return 0
   }
   # What a long substitution prints of a flag that skips hooks or of the hooks key, as a command that stands for it. The
@@ -645,6 +652,7 @@ read_commands() {
   function close_it(   k, s, option, t, whole) {
     end_command(); while (nested > nests[d]) end_loop()
     if (out[m] == "(") m--; else out[++m] = ")"
+    if (fills[d]) rest[fills[d]] = rest[fills[d]] "\035" (length(items[d]) > 2000 ? "$\035" : items[d])
     q = quotes[d]; word = words[d]; part = ""; has = haves[d]; line = lines[d]; keep = keeps[d]; has_env = has_envs[d]; redirect = redirects[d]
     outer = outers[d]; chain = inner[d]; script = scripts[d]; block = blocks[d]; fresh = freshes[d]; leads = leadses[d]
     at = ats[d]; sets = setses[d]; last = lasts[d]; runner = runners[d]; says = sayses[d]; printf_ = printfs[d]; first = firsts[d]; from_pipe = from_pipes[d]; count = counts[d]; loose = looses[d]
@@ -653,7 +661,7 @@ read_commands() {
       # One that holds a flag that skips hooks, or the hooks key, is kept whole, up to 2000 characters, so that it gets
       # the answer of a short one. Not beside an --auto, which a merge has to have as its own word.
       t = substr($0, starts[d], i - starts[d] + 1)
-      whole = i - starts[d] < 2000 && t !~ /--auto/ && tolower(t) ~ /--no-v|core\.hookspath|[ \t\n"\047=(]-[aeiopqsvz]*n[aeiopqsvz]*[ \t\n"\047)`;|&}]/
+      whole = i - starts[d] < 2000 && t !~ /--auto/ && tolower(t) ~ /--no-v|core\.hookspath|[ \t\n"\047=(]-[aeiopqsvz]*n[aeiopqsvz]*[cfmstu \t\n"\047)`;|&}]/
       if (i - starts[d] < 200 || whole) for (k = starts[d]; k <= i; k++) s = s (C[k] == "\n" ? "\036" : C[k])
       else if (has_env && t ~ /[ \t\n"\047]-([0iv]*S|-s(p[a-z-]*)?[= \t\n)`"\047])/) option = " -S"
       else option = printed(t)
@@ -762,7 +770,11 @@ read_commands() {
         if (redirect == "<<" && C[i] == "-") i++
         i--; continue
       }
-      if (c == "(") { open("("); continue }
+      if (c == "(") {   # the words of an array, `A=(x y)`, are read as a command and go behind its `A=` too
+        s = word part ~ /^[A-Za-z_][A-Za-z0-9_]*\+?=$/; k = m; open("(")
+        if (s && m == k + 2) fills[d] = m - 1
+        continue
+      }
       if (c == ")") {
         if (d && cased[d] > (word part == "esac")) end_command()   # the `)` of a pattern in a `case`
         else if (d) close_it(); else end_chain()
@@ -827,7 +839,12 @@ shopt -u patsub_replacement 2>/dev/null   # bash 5.2 gives an `&` in the replace
 # gives, and where a `cd` leads. A shell may still do something else: the guard does not see every value, and zsh and
 # bash differ. So the second (cautious=1) takes each of those for a word that only a run would tell: it fills in what a
 # plain `A=x` set, and follows a `cd` that is the first word of a command. What either finds is refused.
-cautious=0
+# A third (doubting=1) is for what the first can't tell: it takes the word of a `${X:+word}` as given when the command
+# doesn't set X, a word that may be none as none where the ones behind it then mean something else (`git checkout $F main`,
+# `cd $F ../main`), the bare name of an array as none too, a substitution for what an `echo` in it prints, and a clone
+# into a folder that is there as one that works when something in front of it may have emptied the folder (new_clone). It
+# also counts the words of an array from 0.
+cautious=0 doubting=0
 lookups=0   # the costly ones so far: past 300 a word stays as it is, or is denied in a loop, so that the hook ends in time
 known() {
   local rest whole name op value top is_set count=0 before variable='\$(\{([A-Za-z_][A-Za-z0-9_]*|[0-9]+)([^{}]*)\}|([A-Za-z_][A-Za-z0-9_]*))'
@@ -839,6 +856,9 @@ known() {
   (( ! again || lookups < 300 )) || give_up
   # shellcheck disable=SC2016
   rest=${1//'$(pwd)'/$here}
+  if [[ $doubting == 1 && ( $rest == *[-+=]* || $rest == *echo* || $rest == *printf* ) ]] && (( ${#1} <= 2000 )); then
+    take_given "$rest"; rest=$filled
+  fi
   while (( ! cautious && count++ < 20 && lookups < 300 )) && [[ $rest == *[\(\`]* ]] && (( ++lookups )) && [[ $rest =~ \$\(\ *$prints\ *\) || $rest =~ \`\ *$prints\ *\` ]]; do
     whole=${BASH_REMATCH[0]} name=${BASH_REMATCH[1]} value=${BASH_REMATCH[2]//[\"\']/}
     while [[ $value == -* && $value == *\ * ]]; do value=${value#* }; done   # its options
@@ -859,12 +879,112 @@ known() {
     elif [[ $name == set_OLDPWD ]]; then value=$left
     else is_set=0; fi
     before=${rest%%"$whole"*}; rest=${rest:${#before}+${#whole}}
+    [[ $is_set == 0 || ( $value != $'\035'* && $op != '['* ) ]] || of_array "$1"
     if ! operate "$is_set" "$op"; then filled+=$before$whole
     elif [[ $before =~ \$\{[A-Za-z0-9_]+[^{}]*$ && $value != *[{}]* ]]; then rest=$before$value$rest   # it is in the word of another operator
     elif [[ -n $op && $value == *\$* ]]; then filled+=$before rest=$value$rest   # the operator's word names a variable
     else filled+=$before$value; fi
   done
   filled+=$rest
+}
+# pick <array, as set_variable keeps it> <what stands behind its name>: puts in items its words, or those that a `[1]` or a
+# `[@]:1:2` takes, and then takes that off op. zsh counts from 1 and bash from 0: the first reading does the one, and the
+# third the other.
+pick() {
+  local n nth='^\[(-?[1-9][0-9]{0,3}|0)\](.*)$' slice='^(\[[@*]\]): ?(-?[1-9][0-9]{0,3}|0)(:([1-9][0-9]{0,3}|0))?$'
+  IFS=$'\035' read -ra items <<<"${1#?}"
+  if [[ $2 =~ $nth ]]; then
+    n=${BASH_REMATCH[1]} index='[0]' op=${BASH_REMATCH[2]}
+    (( n <= 0 || doubting )) || (( n-- ))
+  elif [[ $2 =~ $slice ]]; then n=${BASH_REMATCH[2]} index=${BASH_REMATCH[1]} op=''
+  else return; fi
+  (( n >= 0 )) || (( n += ${#items[@]} ))
+  if (( n < 0 )); then items=(); elif [[ $index == '[0]' ]]; then items=("${items[@]:n:1}"); else items=("${items[@]:n:${BASH_REMATCH[4]:-9999}}"); fi
+}
+# For a variable of `known` that holds an array or has an index, in the word $1: puts in value the words that it gives, with
+# a blank between them, and takes the index off op. For `$A` that is each word, as in zsh, in the second reading the first
+# one, as in bash, and in the third none, because the shell may skip the `A=(x)` or run it in a shell of its own. Within the
+# words of another array, `"${A[@]}"` stays as many.
+of_array() {
+  local all=1 index='' items=() each
+  [[ $doubting == 0 || $op == '['* ]] || { value=''; return; }
+  if [[ $value == $'\035'* && $op == '['* && $op != '['[@*]']' ]]; then
+    pick "$value" "$op"
+    value=$'\035'; for each in "${items[@]}"; do value+=$each$'\035'; done
+  fi
+  case $op in
+    '['[@*0]']'*) index=${op:0:3} op=${op:3} ;;
+    '['*) is_set=0; return ;;
+  esac
+  [[ -z $op || $op == [-+=]* || $op == :[-+=]* ]] || { is_set=0 op=$index$op; return; }
+  if [[ $index == '[0]' || ( -z $index && $cautious == 1 ) ]]; then all=0; fi
+  [[ $value == $'\035'* ]] || return
+  value=${value#?}
+  if (( ! all )); then value=${value%%$'\035'*}
+  elif [[ $1 == $'\035'* && $index$op == '[@]' ]]; then
+    value=${value%?}
+    [[ -n $value || $before != *$'\035' ]] || before=${before%?}
+    return
+  else value=${value%?} value=${value//$'\035'/ }; fi
+  value=${value//$loose/}
+}
+# For the third reading: puts in filled the word $1 with what a part of it may give that only a run would tell. For an
+# operator behind a parameter that no `A=x` sets (`${@:+x}`, `${A[0]:-x}`) that is its word, and for a substitution what
+# an `echo` or a `printf` in it prints. Of several it takes the first that names a protected branch or a folder on one.
+take_given() {
+  local rest=$1 count=0 whole before body end each best found=0
+  local given_word='\$\{([^A-Za-z0-9_{}:+][^{}:+]*|[A-Za-z_][A-Za-z0-9_]*\[[^]{}]*\]):?[-+=]([^{}]*)\}' ticks='`([^`]*)`' inner='\$\(([^()]*)\)'
+  local prints=$'(^|[^A-Za-z0-9_./-])(echo|printf)[ \t\036]+([^;&|\036]*)(.?)(.*)$'
+  while (( count++ < 20 )) && [[ $rest =~ $given_word ]]; do
+    whole=${BASH_REMATCH[0]} body=${BASH_REMATCH[2]} before=${rest%%"${BASH_REMATCH[0]}"*}
+    rest=$before$body${rest:${#before}+${#whole}}
+  done
+  filled=$rest
+  while (( count++ < 20 )) && [[ ( $rest == *echo* || $rest == *printf* ) && ( $rest =~ $ticks || $rest =~ $inner ) ]]; do
+    whole=${BASH_REMATCH[0]} body=${BASH_REMATCH[1]} before=${rest%%"${BASH_REMATCH[0]}"*} best=\$_
+    while [[ $body =~ $prints ]]; do
+      each=${BASH_REMATCH[3]} end=${BASH_REMATCH[4]} body=${BASH_REMATCH[5]}
+      [[ $each != *[\<\>]* && ( $end != '|' || $body == '|'* ) ]] || continue   # another program or a file gets it
+      printed_words "$each"
+      found=1
+      if [[ $best == \$_ ]] || ! names_protected "$best"; then best=$each; fi
+    done
+    rest=$before$best${rest:${#before}+${#whole}}
+  done
+  (( ! found )) || filled=$rest
+}
+printed_words() { # puts in each what `echo` or `printf` prints of the words $1: not their options and not a format
+  local word words=() kept=()
+  each=${1//[\"\']/}
+  read -ra words <<<"${each//\\n/ }"
+  for word in "${words[@]}"; do [[ $word == *%* || ( ${#kept[@]} == 0 && $word =~ ^-[neE]+$ ) ]] || kept+=("$word"); done
+  (( ${#kept[@]} )) || kept=("${words[@]}")
+  each=${kept[*]}
+}
+names_protected() { # whether a word of the text $1 is a protected branch or a folder on one
+  local word words=()
+  read -ra words <<<"$1"
+  for word in "${words[@]}"; do
+    [[ ! $word =~ (^|[:/])(main|master|dev)$ ]] || return 0
+    [[ $word == /* ]] || word=$here/$word
+    [[ -d $word ]] || continue
+    while [[ $word == */* && ! -e $word/.git ]]; do word=${word%/*}; done
+    [[ ! -e $word/.git ]] || on_own_branch "$word" || return 0
+  done
+  return 1
+}
+# For the third reading: whether the word $1, as `fill` gave it, may be no word at all, because only a run would tell
+# every part of it. In quotes that is only an array.
+may_be_none() {
+  local parts='^(\$[A-Za-z0-9_@*]+|\$\{[^{}]*\}|\$\(.*\)|`.*`)+$' array='^\$(\{[A-Za-z_][A-Za-z0-9_]*\[@\][^{}]*\}|\{?@)'
+  [[ $1 == *[\$\`]* ]] || return
+  if [[ $1 == "$loose"* ]]; then (( ${#1} <= 2000 )) && [[ ${1:1} =~ $parts ]]; else [[ $1 =~ $array ]]; fi
+}
+# Whether the word $1, as the reader gave it, may be missing although `fill` put words for it in filled: the word of a `:+`,
+# and what an `echo` behind a `&&` prints. Only a protected name is taken as given.
+may_be_missing() {
+  local missing='^.(\$\{[^{}]*\+|[$`].*&&)'
+  [[ $1 == "$loose"* && $1 != *'||'* ]] && may_be_none "$1" && [[ $1 =~ $missing ]] && ! names_protected "${filled#"$loose"}"
 }
 # operate <1 when the command has set the variable> <operator and its words>: puts in value, which holds the variable's
 # value, what `${NAME<operator>}` gives, and sets the variable for `=`. Returns 1 when only a run would tell. `:t`, `:h`,
@@ -877,16 +997,18 @@ operate() {
     '' | :\?* | \?*) (( $1 )); return ;;
     :[-=]* | [-=]*)
       if [[ $1 != 1 || ( -z $value && $op == :* ) ]]; then
+        [[ $1$doubting != 01 || -n $word ]] || return 1   # it may have a value from outside the command
         value=$word
         if [[ ${op#:} == =* && ${#word} -lt 2000 ]]; then printf -v "$name" %s "$word"; turns+=("$name=$word"); fi
       fi
       return 0 ;;
-    # A variable that the command never sets may be unset or not. Its word counts only when it makes the command
-    # stricter, with a flag that skips hooks, so it never hides what the command does without it: only the flag is kept,
-    # and a key with its value. A word that names a git command may be the command itself, so it stays whole. So does one
-    # that takes a key away: with the key alone it would only read.
+    # A variable that the command never sets may be unset or not. The third reading takes its word as given. In the
+    # others it counts only when it makes the command stricter, with a flag that skips hooks, so it never hides what the
+    # command does without it: only the flag is kept, and a key with its value. A word that names a git command may be the
+    # command itself, so it stays whole. So does one that takes a key away: with the key alone it would only read.
     :+* | +*)
-      if [[ $1 != 1 ]]; then
+      if [[ $1$doubting == 01 ]]; then :
+      elif [[ $1 != 1 ]]; then
         skips=''
         # Not on a long word, which takes Linux seconds: it stays whole, when it holds one.
         if (( ${#word} <= 2000 )); then
@@ -931,12 +1053,40 @@ set_variable() { # set_variable NAME=value, or NAME+=value
   local name=set_${1%%=*} text=${1#*=}
   (( ! cautious )) || [[ $name != *+ ]] || return 0
   known "$text"
-  if [[ $name == *+ ]]; then name=${name%+} filled=${!name}$filled; fi
+  if [[ $name == *+ ]]; then
+    name=${name%+} text=${!name}
+    if [[ $text == $'\035'* && $filled == $'\035'* ]]; then filled=${filled#?}
+    elif [[ $text == $'\035'* ]]; then filled+=$'\035'   # a word more in zsh
+    elif [[ -n $text && $filled == $'\035'* ]]; then text=$'\035'$text; fi
+    filled=$text$filled
+  fi
+  if [[ $filled == $'\035'* ]]; then arrays=1; (( ${#filled} < 2000 )) || filled=$'\035$\035'; fi
   (( ${#filled} < 2000 )) || filled='$'
   printf -v "$name" %s "$filled"
   turns+=("$name=$filled")
 }
 turns=()   # each value that a variable got
+arrays=0   # 1 once the command fills an array
+# Puts in raw the word $1, or for a `"${A[@]}"` or a `"${A[@]:1}"` in it each word of that array, when the command fills it.
+spread() {
+  local whole before after name k op index items=() all='\$\{([A-Za-z_][A-Za-z0-9_]*)(\[@\](:[-0-9: ]*|:?\+\$\{([A-Za-z_][A-Za-z0-9_]*)\[@\]\})?)\}'
+  if [[ $1 != *$'\035'* && $1 =~ $all && ${BASH_REMATCH[4]:-${BASH_REMATCH[1]}} == "${BASH_REMATCH[1]}" ]]; then
+    whole=${BASH_REMATCH[0]} name=set_${BASH_REMATCH[1]} op=${BASH_REMATCH[2]}
+    if [[ ${!name} == $'\035'* ]]; then
+      before=${1%%"$whole"*} before=${before#"$loose"} after=${1#*"$whole"}
+      pick "${!name}" "$op"
+      (( ${#items[@]} )) || { [[ -z $before$after ]] || raw+=("$before$after"); return; }
+      [[ -z $before ]] || items[0]=$before${items[0]#"$loose"}
+      items[${#items[@]}-1]+=$after
+      for k in "${items[@]}"; do [[ $1 != "$loose"* || $k == "$loose"* ]] || k=$loose$k; raw+=("$k"); done
+      return
+    fi
+  fi
+  raw+=("$1")
+}
+# For a variable whose value the guard no longer knows. The third reading takes an array for an empty one then, as it does
+# for the bare name of any array.
+lose() { if [[ $doubting == 1 && ${!1} == $'\035'* ]]; then printf -v "$1" %s $'\035'; else unset "$1"; fi; }
 # forget <n>: for the end of a loop that a `break` may have ended at any turn. A variable that got a value since the
 # first n in turns may have any of them: the guard takes main, master or dev when that is one, and else none.
 forget() {
@@ -944,7 +1094,7 @@ forget() {
   for each in "${turns[@]:$1}"; do
     name=${each%%=*} each=${each#*=}
     if [[ $each =~ $branch ]]; then printf -v "$name" %s "$each"
-    elif [[ ! ${!name} =~ $branch ]]; then unset "$name"; fi
+    elif [[ ! ${!name} =~ $branch ]]; then lose "$name"; fi
   done
 }
 loose=$'\034' blank=$'[[:space:]\036]'
@@ -995,7 +1145,7 @@ cut_blanks() {
   local each words
   (( (cuts += ${#1} + 500) <= 200000 )) || give_up
   # Not `< <( )`: bash 3.2 holds each one open until the function that runs the loop returns, and a Mac has 256.
-  words=$(printf '%s' "${1//$'\036'/ }" | LC_ALL=C awk '
+  words=$(printf '%s' "${1//$'\036'/ }" | LC_ALL=C awk -v ends_in_n="$ends_in_n\$" '
     BEGIN { RS = "\001" }
     {
       n = split($0, piece, /[ \t\n]+/); first = 1; depth = ticks = 0; quote = ""; flags = ""
@@ -1035,7 +1185,7 @@ cut_blanks() {
       for (i = 1; i < m; i++) {
         for (k = split(seg[i], part, /[;|&}]/); k > 0; k--) {
           x = part[k]
-          if (x ~ /(echo|printf)[ \t\n]/ && x ~ /[ \t\n]["\047]?-[aeiopqsvz]*n[aeiopqsvz]*["\047]?[ \t\n]*$/) { flags = flags "-n\n"; break }
+          if (x ~ /(echo|printf)[ \t\n]/ && x ~ ends_in_n) { flags = flags "-n\n"; break }
         }
       }
       printf "%s", flags
@@ -1045,15 +1195,17 @@ cut_blanks() {
 }
 # start_loop <words after `for`, as read_commands prints them>: puts the words of a loop in values, and the loop itself on
 # top of the others in loop_at (the line it starts on), loop_name, loop_next and loop_end (its next value and the one past
-# its last), and loop_from (how many turns has by then). A pattern is one value, the one that `name_of` finds, and one
-# that names nothing is also itself. Without words that can be read here the loop has one turn, with a `$`: a value that
-# only a run would tell.
+# its last), loop_from (how many turns has by then) and loop_full (1 when no value is empty). A pattern is one value, the
+# one that `name_of` finds, and one that names nothing is also itself. Without words that can be read here the loop has one
+# turn, with a `$`: a value that only a run would tell.
 start_loop() {
-  local word given=() name=${1:-} all=() last='' missing=0
+  local word given=() name=${1:-} all=() last='' missing=0 full=0
   [[ ${2:-} != in ]] || all=("${@:3}")
   if (( ${#all[@]} )); then
     set --   # with thousands of arguments here, each call below takes bash 3.2 a millisecond
+    full=1
     for word in "${all[@]}"; do
+      [[ $word == "$loose"* || $word != *[\$\`]* ]] || full=0   # in quotes it may be an empty one
       fill "$word"; cut_word "$filled"
       [[ $filled == "$loose"* && $filled =~ $blank ]] || continue
       (( ++judged <= 200 )) || give_up
@@ -1061,7 +1213,7 @@ start_loop() {
     done
   fi
   (( ${#given[@]} )) || given=(\$)
-  loop_at+=("$at") loop_name+=("$name") loop_next+=("${#values[@]}") loop_from+=("${#turns[@]}")
+  loop_at+=("$at") loop_name+=("$name") loop_next+=("${#values[@]}") loop_from+=("${#turns[@]}") loop_full+=("$full")
   for word in "${given[@]}"; do
     if [[ $word == *[*?[]* && ! $word =~ $blank ]]; then
       [[ $word == "$last" ]] || { name_of "$here" "$word"; missing=$? last=$word; }
@@ -1076,10 +1228,20 @@ next_turn() { # the next value for the variable of the innermost loop. Returns 1
   local top=$(( ${#loop_at[@]} - 1 )) next value
   (( top >= 0 )) || return
   next=${loop_next[top]}
-  if (( next == loop_end[top] )); then unset "loop_at[top]" "loop_name[top]" "loop_next[top]" "loop_end[top]" "loop_from[top]"; return 1; fi
+  if (( next == loop_end[top] )); then unset "loop_at[top]" "loop_name[top]" "loop_next[top]" "loop_end[top]" "loop_from[top]" "loop_full[top]"; return 1; fi
   value=${values[next]} loop_next[top]=$((next + 1))
   (( ${#value} < 2000 )) || value='$'
   [[ ! ${loop_name[top]} =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || { printf -v "set_${loop_name[top]}" %s "$value"; turns+=("set_${loop_name[top]}=$value"); }
+}
+# Whether the word $1, as read_commands prints it, is the variable of a loop around it that has a value in each turn.
+of_loop() {
+  local k name
+  for k in "${!loop_name[@]}"; do
+    name=${loop_name[k]}
+    [[ ${loop_full[k]} == 1 && ( $1 == "$loose\$$name" || $1 == "$loose\${$name}" ) ]] || continue
+    name=set_$name; [[ ${!name} == "${values[loop_next[k]-1]}" ]] && return   # and nothing else set it
+  done
+  return 1
 }
 
 # Is the folder $1 a repo, a worktree or a `.git` on a branch where Claude may commit, or on none? Reads that from the two
@@ -1443,8 +1605,7 @@ is_branch() { git -C "$spot" show-ref --verify --quiet "refs/heads/$1" 2>/dev/nu
 # Is what `look` found a protected branch with a commit? The first commit of a brand-new repo has nowhere else to go.
 off_limits() { [[ $branch =~ ^($protected)$ ]] && { [[ $tree == clone* ]] || git -C "$spot" rev-parse -q --verify HEAD >/dev/null 2>&1; }; }
 
-# `-n` alone or in a group, as the word that echo or printf ends with: a flag that skips the hooks of commit and am.
-prints_n='^(\$\(|`).*(echo|printf)[^)`;|&]*[[:space:]]["'"'"']?-[aeiopqsvz]*n[aeiopqsvz]*["'"'"']?[[:space:]]*[)`;|&}]'
+prints_n='^(\$\(|`).*(echo|printf)[^)`;|&]*'"${ends_in_n}[)\`;|&}]"
 # A word in quotes that is a substitution which prints a flag that skips hooks: git gets it as an option where it reads one.
 prints_flag='^(\$\(|`).*(echo|printf)[^)`]*[[:space:]"'"'"']--no-ve?r?i?f?y?([^[:alnum:]-]|$)'
 judge_commit() { # judge_commit <subcommand> <words>
@@ -1551,11 +1712,6 @@ judge_push() { # judge_push <push|send-pack|http-push|subtree|setting> <words>
   local sub=$1
   shift
   local names=0 name each first='' current=0 deletes=0 untold=() to_re="^\+?([^:]*:)?(refs/heads/|heads/)?($protected)$" said="$*"
-  # What `echo` or `printf` prints in a substitution without quotes are words of the push too: `$(true && echo main)`.
-  # The reader cuts such a substitution apart where a `case` pattern ends in it, so all words are read as one text. The
-  # substitution has to be the branch's whole name: `sync-$(... echo main)` and `$(echo dev)-tools` are other branches.
-  local end=$'[:space:]\036' printed_to
-  printed_to="(^|[$end:+])[\"']*(refs/heads/|heads/)?[\"']*(\\\$\(|\`).*(echo|printf)([$end]+[^$end();|&<>\`]+)*[$end]+[\"']?\+?([^:$end]*:)?(refs/heads/|heads/)?($protected)[\"']?([$end;|&]|[)\`]([^A-Za-z0-9_./-]|$)|\\\\n|$)"
   while (( $# )); do
     case $1 in
       --al | --all | --b* | --m* | : | +:) deny "$every_branch" ;;   # git takes a long flag cut short
@@ -1589,6 +1745,11 @@ judge_push() { # judge_push <push|send-pack|http-push|subtree|setting> <words>
     esac
     (( $# )) && shift
   done
+  # What `echo` or `printf` prints in a substitution without quotes are words of the push too: `$(true && echo main)`.
+  # The reader cuts such a substitution apart where a `case` pattern ends in it, so all words are read as one text. The
+  # substitution has to be the branch's whole name: `sync-$(... echo main)` and `$(echo dev)-tools` are other branches.
+  local end=$'[:space:]\036' printed_to
+  printed_to="(^|[$end:+])[\"']*(refs/heads/|heads/)?[\"']*(\\\$\(|\`).*(echo|printf)([$end]+[^$end();|&<>\`]+)*[$end]+[\"']?\+?([^:$end]*:)?(refs/heads/|heads/)?($protected)[\"']?([$end;|&]|[)\`]([^A-Za-z0-9_./-]|$)|\\\\n|$)"
   if (( ${#said} <= 2000 )) && [[ $said =~ $printed_to ]]; then
     deny "Claude pushes only its own branches. Changes reach ${BASH_REMATCH[8]} through a PR: gh pr create --base dev."
   fi
@@ -1856,12 +2017,25 @@ no_flags() {
   done
 }
 judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words after git, as read_commands prints them>
-  local joined=$1 sure=$2 aim=$here word cut=0 whole=() given=() all=("${@:3}")
+  local joined=$1 sure=$2 aim=$here word each cut=0 k none=$doubting whole=() given=() split=() all=("${@:3}")
+  local matters='(^| )(-C$|(checkout|switch)( |$))'   # behind these, a missing word changes what the next one means
+  local keeps='^(clone|worktree|init|submodule|submodule--helper|config|remote|push|send-pack|http-push|subtree|for-each-repo)$'
   set --   # as in start_loop
   for word in "${all[@]}"; do
     [[ $word != "$loose"[\$\`]*:* ]] || cut=1   # `$X:feature` may be `HEAD x:feature`
     if (( cautious )); then [[ $word != "$loose"* ]] || word=${word:1}; given+=("$word"); continue; fi
-    fill "$word"; cut_word "$filled"
+    fill "$word"
+    if (( none )); then
+      if { may_be_none "$filled" && ! of_loop "$word"; } || { may_be_missing "$word" && [[ ${given[*]} =~ $matters ]]; }; then continue; fi
+      # Behind these each word stays, so that a folder or a remote in a variable is still seen.
+      [[ ! $filled =~ $keeps ]] || none=0
+    fi
+    k=${#given[@]}
+    cut_word "$filled"
+    if (( none && ${#given[@]} > k + 1 )); then   # `O="$F main"; git checkout $O`
+      split=("${given[@]:k}") given=("${given[@]:0:k}")
+      for each in "${split[@]}"; do may_be_none "$loose$each" || given+=("$each"); done
+    fi
     [[ $filled != "$loose"* ]] || filled=${filled:1}
     whole+=("$filled")
   done
@@ -1975,7 +2149,7 @@ fill_outer() { if [[ $1 == *\$* ]] && (( ! cautious && ${#1} <= 2000 )); then kn
 # of its variable. pushed holds the folders that `popd` goes back to, each after a \035.
 judge() {
   local commands status line words raw split each whole joined sure sets runner in_env bare was k within=$chain chain=$chain outer=() first
-  local lines=() at given=() values=() loop_at=() loop_name=() loop_next=() loop_end=() loop_from=()
+  local lines=() at given=() values=() loop_at=() loop_name=() loop_next=() loop_end=() loop_from=() loop_full=()
   local sets_one='\$\{[A-Za-z_][A-Za-z0-9_]*:?='   # `: ${B:=main}`
   commands=$(read_commands "$1"); status=$?
   while IFS= read -r line; do lines+=("$line"); done <<<"$commands"
@@ -2009,7 +2183,12 @@ judge() {
     joined=${words[2]} sure=${words[3]} words=("${words[@]:4}")
     [[ $joined$sure == [01][012] ]] || give_up   # bash runs a `$( )` in what it takes for a number, so no text may get there
     [[ -z $within ]] || (( sure = sure && inside ))   # sure to run if the text around it does
-    raw=("${words[@]}") words=()   # without the \034; `#` takes bash 3.2 seconds on a long word
+    raw=("${words[@]}")
+    if (( arrays && ! cautious )) && [[ " ${words[*]}" == *'[@]'* ]]; then
+      raw=()
+      for each in "${words[@]}"; do spread "$each"; (( ${#raw[@]} <= 5000 )) || give_up; done
+    fi
+    words=()   # without the \034; `#` takes bash 3.2 seconds on a long word
     for each in "${raw[@]}"; do
       [[ $each != "$loose"* ]] || each=${each:1}
       words+=("$each")
@@ -2056,7 +2235,7 @@ judge() {
         read | unset)
           (( ! cautious )) || sets=0
           (( sets == 1 )) || continue
-          for each in "${words[@]:k+1}"; do [[ ! $each =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || unset "set_$each"; done
+          for each in "${words[@]:k+1}"; do [[ ! $each =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || lose "set_$each"; done
           break ;;
         time) (( sets )) && runner='time' ;;   # as a word of the shell, it leaves the variables after it to the shell
         # These start the command that follows, and a variable set after them is not the shell's.
@@ -2066,7 +2245,12 @@ judge() {
         cd | pushd)
           (( sets == 1 && ! (cautious && (k || ! first)) )) || { sets=0; continue; }   # `env cd` moves nothing, nor does `command cd` in zsh
           [[ ${words[k]} == cd ]] || pushed+=$'\035'$here
-          for (( k++; k < ${#words[@]}; k++ )); do [[ ${words[k]} == -?* ]] || break; done
+          for (( k++; k < ${#words[@]}; k++ )); do
+            [[ ${words[k]} != -?* ]] || continue
+            [[ -n ${words[k+1]:-} && ${words[k]} == *[\$\`]* ]] || break
+            fill "${raw[k]}"   # an empty one without quotes is no word
+            [[ ${raw[k]} == "$loose"* && -z ${filled//[${loose}[:space:]]/} ]] || { (( doubting )) && { may_be_none "$filled" || may_be_missing "${raw[k]}"; }; } || break
+          done
           if (( k < ${#words[@]} )); then known "${words[k]}"; else filled=\~; fi   # no word is the home folder,
           [[ -n $filled || ${raw[k]} != "$loose"* ]] || filled=\~                     # and so is an empty one without quotes
           change_folder "$joined" "$sure" "$filled"; break ;;
@@ -2168,8 +2352,16 @@ env_string="The guard doesn't read the string of 'env -S', which env cuts into w
 # The hook is stopped after 10 s, and a stopped hook blocks nothing. So the judging gets 7 s, in a process of its own. It
 # ends its answer with a \001, which is missing when it was too slow or when bash gave up on it. The end of a process can
 # interrupt a `printf` of the shell that started it and cut its text off, so each answer is printed by a process of its own.
-for cautious in 0 1; do
-  (( ! cautious )) || [[ $cmd == *[\$\`{*?[]* || $cmd == *for* || $cmd == *cd* || $cmd == *pushd* || $cmd == *popd* ]] || break   # both read it alike
+# What the third reading may read in another way: a `:+`, a default behind an array, a `[1]`, an array that the command
+# fills, an `echo` further on in a substitution, and a word that may be none beside a command that moves HEAD or names a
+# folder.
+may_be_empty="[[:space:]]([\$\`]|\"\\\$(@|\\{@|\\{[A-Za-z0-9_]+\\[@))" moves='(checkout|switch|rebase|symbolic-ref|bisect|stash)'
+either='\$\{[^{}]*(\+|[]@*#?!$]:?[-=]|\[[1-9][0-9]*\])|[A-Za-z0-9_]\+?=\(|(\$\(|`)([^()`]|\(([^()]|\([^()]*\))*\))+(echo|printf)[[:space:]]'"|$moves.*$may_be_empty|$may_be_empty.*$moves|(-C|cd|pushd|branch)([[:space:]][^;&|]*)?$may_be_empty"
+for reading in 1 2 3; do
+  cautious=$(( reading == 2 )) doubting=$(( reading == 3 ))
+  (( ! cautious )) || [[ $cmd == *[\$\`{*?[]* || $cmd == *for* || $cmd == *cd* || $cmd == *pushd* || $cmd == *popd* ]] || continue   # both read it alike
+  (( ! doubting )) || [[ $cmd == *clone* || $cmd == *submodule*add* || $cmd == *repo*fork* ]] ||
+    { [[ $cmd == *[\$\`]* ]] && tr '\n' ' ' <<<"$cmd" | grep -Eq "$either"; } || continue
   answer=''
   if ! IFS= read -r -t $(( SECONDS < 7 ? 7 - SECONDS : 1 )) -d $'\001' answer < <(
     trap '[[ $? != 0 ]] || (printf "\001")' EXIT

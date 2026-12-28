@@ -3318,6 +3318,111 @@ deny	upstream	git checkout -b fix/y --track=inherit && git push -u origin fix/y
 deny	upstream	git checkout -b fix/y; git push
 # Other git commands that leave HEAD on a branch.
 allow	feature	git init -q ../new && cd ../new && git branch -M main && git commit --allow-empty -m x
+# A word that may be empty, or a flag, beside the name of a branch or a folder.
+deny	feature	O="$F main"; git checkout $O && git commit -am x
+deny	feature	C="checkout $F main"; git $C && git commit -am x
+deny	feature	git checkout $F main && git commit -am x
+deny	feature	git switch ${F} dev && git commit -am x
+deny	feature	git checkout main $F && git commit -am x
+deny	feature	git checkout main -- $FILES && git commit -am x
+deny	feature	git checkout -b $NAME main && git commit -am x
+deny	feature	git checkout $(test -d x && echo -q) main && git commit -am x
+deny	feature	bash -c 'git checkout $F main && git commit -am x'
+deny	feature	cd $F ../main && git commit -m x
+allow	feature	O="$F feature/y"; git checkout $O && git commit -am x
+allow	feature	git checkout $F feature/y && git commit -am x
+allow	feature	git checkout "$REV" main && git commit -am x
+allow	feature	F=README.md; git checkout main $F && git commit -am x
+allow	feature	for f in a b; do git checkout main -- $f; done; git commit -am x
+allow	feature	git checkout -b $NAME feature/y && git commit -am x
+allow	feature	git checkout $REV && git commit -am x
+allow	feature	cd $F ../feature && git commit -m x
+deny	main	cd $F ../feature; git commit -m x
+# The word of a `:+` is there when the variable has a value.
+deny	feature	git push origin ${CI:+main}
+deny	feature	git push origin HEAD:${CI:+main}
+deny	feature	git push origin feature/x${CI:+:main}
+deny	feature	git push ${CI:+origin main}
+deny	feature	B=${CI:+main}; git push origin $B
+deny	feature	git ${CI:+push origin main}
+deny	feature	${CI:+git push origin main}
+deny	feature	git push ${CI+--all}
+deny	main	git ${CI:+commit -m x}
+deny	feature	git checkout ${CI:+main} && git commit -m x
+deny	feature	cd ../${CI:+main} && git commit -m x
+allow	feature	git push origin ${CI:+feature/x}
+allow	feature	git push origin feature/${CI:+main}
+allow	feature	CI=; git push origin feature/x ${CI:+main}
+allow	feature	git log ${SINCE:+main..HEAD}; git push origin feature/x
+allow	feature	git checkout ${CI:+feature/y} && git commit -m x
+# What a substitution of several commands prints is the name in a checkout, as it is in a push.
+deny	feature	git checkout $([ -n "$X" ] && echo main) && git commit -m x
+deny	feature	B=$(git show-ref -q refs/remotes/origin/dev && echo dev || echo main); git switch "$B" && git commit -m x
+deny	feature	git push origin $([ -n "$X" ] && echo main)
+deny	feature	T=$(git log -1 --format=%s | cut -d'(' -f1); O="-o $T main"; git push origin $O
+allow	feature	git checkout $([ -n "$X" ] && echo feature/y) && git commit -m x
+allow	feature	git checkout -b sync-$(test -n "$X" && echo main) && git commit -m x
+allow	feature	B=$(git show-ref -q refs/remotes/origin/dev && echo dev || echo main); git switch -c feature/y "origin/$B" && git commit -m x
+allow	feature	B=$(git show-ref -q refs/remotes/origin/dev && echo dev || echo main); git checkout "$B" -- README.md && git commit -m x
+allow	feature	T=$(git log -1 --format=%s | cut -d'(' -f1); O="-o $T feature/x"; git push origin $O feature/x
+# A printed -n in front of a letter that takes the next word.
+deny	feature	git commit $([ -f skip ] && echo -nm) x
+deny	feature	git commit `[ -f skip ] && echo -anm` x
+deny	feature	git commit $(test -f skip && printf -- -nF) x
+deny	feature	NV=$([ -f skip ] && echo -nm); git commit $NV x
+allow	feature	git commit $([ -f skip ] && echo -am) x
+allow	feature	git commit $([ -f skip ] && echo -mn) x
+# A word that may be none, whatever gives it: a variable or a substitution without quotes, and an array also in quotes.
+deny	feature	F=$(git diff --name-only); git checkout main -- $F && git commit -am x
+deny	feature	git checkout main $(git diff --name-only) && git commit -am x
+deny	feature	while read -r f; do git checkout main -- $f; done < list; git commit -am x
+deny	feature	git checkout "${F[@]}" main && git commit -am x
+deny	feature	git checkout main -- "${F[@]}" && git commit -am x
+deny	feature	git checkout main -- ${F[@]} && git commit -am x
+deny	feature	F=($(git diff --name-only)); git checkout main -- "${F[@]}" && git commit -am x
+deny	feature	git checkout "$@" main && git commit -am x
+deny	feature	F=${F:-}; git checkout $F main && git commit -am x
+deny	feature	cd "${F[@]}" ../main && git commit -m x
+deny	feature	git -C $F ../main commit -m x
+deny	feature	F=; cd $F ../main && git commit -m x
+deny	feature	F=(); pushd $F ../main && git commit -m x
+allow	feature	F=$(git diff --name-only); git checkout main -- "$F" && git commit -am x
+allow	feature	while read -r f; do git checkout main -- "$f"; done < list; git commit -am x
+allow	feature	git checkout main -- $(git diff --name-only) README.md && git commit -am x
+allow	feature	git checkout origin/main -- $F && git commit -am x
+allow	feature	F=(a.txt b.txt); git checkout main -- "${F[@]}" && git commit -am x
+allow	feature	F=(a.txt b.txt); git checkout main -- ${F[@]} && git commit -am x
+allow	feature	git -C $F . commit -m x
+allow	feature	git bisect reset $F && git commit -m x
+allow	feature	cd "${F[@]}" ../feature && git commit -m x
+allow	feature	F=; cd $F ../feature && git commit -m x
+# The word behind an operator, also of an array, of a parameter such as $@, and of a variable that the command sets from itself.
+deny	feature	CI=${CI:-}; git push origin ${CI:+main}
+deny	feature	export CI=${CI-}; git push origin ${CI:+main}
+deny	feature	: ${CI:=}; git push origin ${CI:+main}
+deny	feature	git push origin ${CI[0]:+main}
+deny	feature	git push origin ${@:+main}
+deny	feature	git push origin ${#:+main}
+deny	feature	git checkout ${A[0]:-main} && git commit -m x
+allow	feature	CI=${CI:-}; git push origin ${CI:+feature/x}
+allow	feature	D=${D:-}; git push origin feature/x ${D:+--dry-run}
+allow	feature	A=(a b); echo ${A[0]:+main}; git push origin feature/x
+allow	feature	git checkout ${A[0]:-feature/y} && git commit -m x
+# A substitution stands for what an `echo` or a `printf` in it prints, wherever it stands.
+deny	feature	git checkout -t origin/$([ -n "$X" ] && echo main) && git commit -m x
+deny	feature	cd $([ -n "$X" ] && echo ../main) && git commit -m x
+deny	feature	cd "$(if [ -n "$X" ]; then echo ../main; else echo .; fi)" && git commit -m x
+deny	feature	git -C $([ -n "$X" ] && echo ../main) commit -m x
+deny	feature	git $([ -n "$X" ] && echo checkout main) && git commit -m x
+deny	feature	git checkout $([ -n "$X" ] && printf '%s\n' main) && git commit -m x
+deny	feature	git checkout $(test -n "$(cat x)" && echo `test -n "$X" && echo main`) && git commit -m x
+deny	feature	$([ -n "$X" ] && echo git push origin main)
+allow	feature	git checkout -t origin/$([ -n "$X" ] && echo feature/y) && git commit -m x
+allow	feature	cd $([ -n "$X" ] && echo ../feature) && git commit -m x
+allow	feature	cd "$(git rev-parse --show-toplevel 2>/dev/null || echo .)" && git commit -m x
+allow	feature	git rebase $([ -n "$X" ] && echo main) && git commit -m x
+allow	feature	BASE=$([ -n "$X" ] && echo main || echo dev); git diff $BASE; git commit -m x
+allow	feature	git checkout $(test -f x || echo main >&2; echo feature/y) && git commit -m x
 # git takes a long flag cut short in every command, and a rebase checks out the last of two names, whatever the first one is.
 deny	feature	git subtree --p x push origin main
 deny	feature	git subtree -qP x push origin main
@@ -3352,6 +3457,16 @@ allow	feature	wget -q https://git-scm.com/docs/git-send-pack
 deny	feature	/usr/lib/git-core/git-push origin main
 deny	main	sudo git-commit -m x
 deny	main	timeout 5 git-commit -m x
+# A letter that takes a value has the rest of what an `echo` prints, also in a long substitution.
+deny	feature	git commit $([ -f skip ] && echo -nmwip)
+deny	feature	git commit $([ -f skip ] && echo -nm wip)
+deny	feature	git commit $([ -f skip ] && echo -nuno) -m x
+deny	feature	git commit "$([ -f skip ] && echo -nmwip)"
+deny	feature	git commit $(: "a long text a long text a long text a long text a long text a long text a long text a long text a long text a long text a long text a long text a long text a long text a long text"; [ -f skip ] && echo -nmwip)
+allow	feature	git commit $([ -f skip ] && echo -mn)
+allow	feature	git commit $([ -f skip ] && echo "-m nothing")
+allow	feature	git commit -m "$(echo -n x; date)"
+allow	feature	git commit -m "$([ -f skip ] && echo -nx)"
 # Commands that write commits to the branches they name, or that they read from their input.
 deny	feature	git replay --advance main main..feature/y
 deny	feature	git replay --advance=main main..feature/y
@@ -3376,6 +3491,22 @@ deny	capitals	git commit -m x
 deny	capitals	git checkout Main && git commit -m x
 deny	feature	git switch -C MAIN && git commit -m x
 allow	capitals	git switch -c Maintenance && git commit -m x
+# The word of a `:+`, and what an `echo` behind a `&&` prints, may be missing.
+deny	feature	git checkout main -- $([ -n "$X" ] && echo a.txt) && git commit -am x
+deny	feature	git -C $([ -n "$X" ] && echo -q) ../main commit -m x
+deny	feature	cd $([ -n "$X" ] && echo -q) ../main && git commit -m x
+deny	main	git $([ -n "$X" ] && echo commit -m x)
+allow	feature	git checkout main -- $([ -n "$X" ] && echo a.txt || echo b.txt) && git commit -am x
+allow	feature	git checkout main -- $([ -n "$X" ] && echo a.txt) b.txt && git commit -am x
+allow	main	git checkout -b $([ -n "$X" ] && echo fix/a || echo fix/b) && git commit -m x
+deny	feature	git checkout main -- ${CI:+a.txt} && git commit -am x
+deny	feature	git -C ${CI:+-q} ../main commit -m x
+deny	feature	git checkout ${CI:+-q} main && git commit -m x
+allow	feature	git checkout main -- ${CI:+a.txt} b.txt && git commit -am x
+allow	feature	git checkout ${CI:+-q} feature/y && git commit -m x
+# Elsewhere it counts as given: behind a rebase it may be the first of two names, and behind a commit a flag.
+deny	feature	git -C . commit ${CI:+-n} -m x
+allow	feature	git rebase ${CI:+other} $([ -n "$X" ] && echo feature/y) && git commit -m x
 # git history rewrites every branch that holds the commit, and so does git replay for the branches in its range.
 deny	back	git history reword HEAD
 deny	back	git history split @ -- a.txt
@@ -3389,3 +3520,60 @@ allow	feature	git history split @ -- a.txt
 allow	main	git history -h
 allow	main	git replay -h
 allow	feature	git replay --onto other HEAD~3..feature/x
+# The words of an array that the command fills are the words of the command.
+deny	feature	F=(-q); git checkout ${F[@]} main && git commit --allow-empty -m x
+deny	feature	F=(-q); git switch "${F[@]}" main && git commit --allow-empty -m x
+deny	feature	F=(-q --no-guess); git checkout $F main && git commit --allow-empty -m x
+deny	feature	F=(-q other); git checkout $F main && git commit --allow-empty -m x
+deny	feature	F=(main); git checkout "${F[@]}" && git commit --allow-empty -m x
+deny	feature	F=(-q); git checkout "${F[0]}" main && git commit --allow-empty -m x
+deny	feature	args=(-C ../main); git "${args[@]}" commit -m x
+deny	feature	F=(-P); cd "${F[@]}" ../main && git commit -m x
+deny	feature	F=(); F+=(-q); git switch "${F[@]}" main && git commit --allow-empty -m x
+deny	feature	F=(-q); G=("${F[@]}" main); git switch "${G[@]}" && git commit --allow-empty -m x
+deny	feature	F=({nl}  -q   # no news{nl}  main{nl}); git switch "${F[@]}" && git commit --allow-empty -m x
+deny	feature	F=(-q); git switch ${F[@]+"${F[@]}"} main && git commit --allow-empty -m x
+deny	feature	declare -a F=(push origin); git "${F[@]}" main
+deny	feature	B=(feature/x main); for b in "${B[@]}"; do git push origin "$b"; done
+deny	feature	args=(-m "a b" --no-verify); git commit "${args[@]}"
+deny	feature	F=(a.txt b.txt); git checkout main -- ${F[@]:2} && git commit -am x
+deny	feature	F=(x -q main); git checkout "${F[@]:1}" && git commit --allow-empty -m x
+deny	feature	F=(x main y); git push origin "${F[@]:1:1}"
+deny	feature	F=(x main); git push origin "${F[@]: -1}"
+deny	feature	F=(x main); G=("${F[@]:1}" y); git push origin "${G[@]}"
+deny	feature	c=(git push origin main); "${c[@]}"
+deny	feature	c=(x "git push origin main"); eval "${c[-1]}"
+allow	feature	F=(-q); git switch "${F[@]}" feature/y && git commit --allow-empty -m x
+allow	feature	args=(-m "say what -n does" -m "main"); git commit "${args[@]}"
+allow	feature	args=(-C ../feature); git "${args[@]}" commit -m x
+allow	feature	F=(-P); cd "${F[@]}" ../feature && git commit -m x
+allow	feature	F=(); for f in a b; do F+=("$f"); done; git checkout main -- "${F[@]}" && git commit -am x
+allow	feature	F=(origin feature/x); git push "${F[@]}"
+allow	feature	F=(--force-with-lease "$X"); git push "${F[@]}" origin feature/x
+allow	feature	F=(main feature/x y); git push origin "${F[@]:1:1}"
+allow	feature	F=(-q a.txt); git checkout main -- "${F[@]:1}" && git commit -am x
+allow	feature	F=(main feature/x); git push origin "${F[-1]}"
+# bash counts the words of an array from 0, and zsh from 1.
+deny	feature	B=(feature/x main); git push origin "${B[1]}"
+deny	feature	B=(feature/x main); git push origin ${B[2]}
+deny	feature	B=(feature/x main); b=${B[1]}; git checkout $b && git commit --allow-empty -m x
+allow	feature	B=(feature/x feature/y); git push origin "${B[1]}"
+# The bare name of an array may also give no word, because the shell may skip what fills it or run that in a shell of its own.
+deny	feature	[ -n "$X" ] && F=(a.txt); git checkout main -- $F && git commit -am x
+deny	feature	for d in a b; do [ -d $d ] && F+=("$d"); done; git checkout main -- ${F} && git commit -am x
+deny	feature	(F=(-q other)); git switch $F main && git commit --allow-empty -m x
+deny	feature	if [ -n "$X" ]; then F=(-q .); fi; cd $F ../main && git commit -m x
+deny	feature	[ -n "$X" ] && T=(x); git push origin HEAD:${T}main
+deny	feature	[ -n "$X" ] && T=(x); git push origin "HEAD:${T%x}main"
+deny	feature	[ -n "$X" ] && T=(x); git push origin ${T:-main}
+deny	feature	[ -n "$X" ] && T=(echo); $T git push origin HEAD:main
+deny	feature	T=(x); unset T; git push origin HEAD:${T}main
+deny	feature	for i in a b; do T=(x); break; done; git push origin HEAD:${T}main
+allow	feature	[ -n "$X" ] && F=(-q); git checkout $F feature/y && git commit -am x
+allow	feature	[ -n "$X" ] && F=(a.txt); git checkout origin/main -- $F && git commit -am x
+allow	feature	[ -n "$X" ] && T=(x); git push origin HEAD:feature/${T}main
+# The variable of a loop is never empty in the loop, unless a word of the loop in quotes may be.
+allow	feature	for f in $(git diff --name-only main); do git checkout main -- $f; done; git commit -am x
+allow	feature	for f in $FILES a.txt; do git checkout main -- ${f}; done; git commit -am x
+deny	feature	for f in "$FILES"; do git checkout main -- $f; done; git commit -am x
+deny	feature	for f in $(cat list); do ls $f; done; git checkout $f main && git commit -am x
