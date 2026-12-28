@@ -47,13 +47,18 @@ extract() {
 # The wrapper that settings/claude.json names, as the live file has to name it. Empty when it names none.
 wrapper() { jq -r --arg ours "$ours" --arg foreign '' --arg claude "$CLAUDE" "$defs"'our_env("$HOME/.claude"; $claude).CLAUDE_CODE_SHELL_PREFIX // empty' "$mine"; }
 # works <wrapper>: asks through it whether a command can write the live file, and on a Mac the answer has to be no. Status 0
-# alone says nothing, because an empty file ends with it too. When it doesn't work, why says so.
+# alone says nothing, because an empty file ends with it too. When it doesn't work, why says so. After 5 seconds perl
+# ends all that it started.
 works() {
-  why=$("$1" "[ -w $(printf %q "$live") ] && echo open || echo shut" 2>&1) || why=${why:-it fails}
-  case $why in
-    shut) return 0 ;;
-    open) [[ -d /System/Library ]] || return 0; why="a command can still write $live" ;;
-    '') why="a command that it starts does nothing" ;;
+  local rc=0
+  why=$(perl -e '$SIG{ALRM} = sub { kill KILL => -$p; exit 142 }; if (!($p = fork)) { setpgrp; exec qw(bash -c "$@" _), @ARGV }
+    alarm 5; waitpid $p, 0; exit !!$?' "$1" "[ -w $(printf %q "$live") ] && echo open || echo shut" 2>&1 </dev/null) || rc=$?
+  case $rc:${why##*$'\n'} in   # the owner's .zshenv can print something first
+    *:shut) return 0 ;;
+    *:open) [[ -d /System/Library ]] || return 0; why="a command can still write $live" ;;
+    142:*) why="it doesn't answer within 5 seconds" ;;
+    0:) why="a command that it starts does nothing" ;;
+    *) why=${why:-it fails} ;;
   esac
   return 1
 }

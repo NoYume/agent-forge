@@ -216,7 +216,7 @@ is "a file that can't be written stays" "" "$(diff "$c/before" "$live")"
 # --- When the wrapper stops working, the messages lead to a session whose commands run. The checkout has a wrapper that starts a
 # stand-in for sandbox-exec on every system. While the file refuse is there, it refuses everything, as after an update of macOS.
 world stuck
-printf '#!/bin/bash\nif [[ -e %q ]]; then echo "sandbox-exec: sandbox_apply: Operation not permitted" >&2; exit 71; fi\nif [[ -x /usr/bin/sandbox-exec ]]; then exec /usr/bin/sandbox-exec "$@"; fi\nshift 4; exec "$@"\n' "$c/refuse" >"$c/sandbox-exec"; chmod 755 "$c/sandbox-exec"
+printf '#!/bin/bash\nif [[ -e %q ]]; then bash -c "echo \\$\\$ >>%q; exec sleep 60"; fi\nif [[ -e %q ]]; then echo "sandbox-exec: sandbox_apply: Operation not permitted" >&2; exit 71; fi\nif [[ -x /usr/bin/sandbox-exec ]]; then exec /usr/bin/sandbox-exec "$@"; fi\nshift 4; exec "$@"\n' "$c/hang" "$c/pids" "$c/refuse" >"$c/sandbox-exec"; chmod 755 "$c/sandbox-exec"
 sed "s|-d /System/Library|-d /|; s|/usr/bin/sandbox-exec|$c/sandbox-exec|g" "$forge/review/home-guard" >"$c/x"; cat "$c/x" >"$forge/review/home-guard"
 commit_here() { git -C "$forge" -c user.name=t -c user.email=t@example.com commit -qam "$1"; }
 commit_here wrapper
@@ -248,6 +248,14 @@ go scripts/sync.sh; is "it works again: the start" "0 agent-forge: ~/.claude was
 live_is "it works again: the variable is back" "\"$prefix\"" .env.CLAUDE_CODE_SHELL_PREFIX; command_in_session 'printf ran'; is "it works again: a command" "0 ran" "$rc $out"
 is "it works again: the new wrapper" "" "$(diff "$forge/review/home-guard" "$prefix")"
 go scripts/sync.sh; is "it works again: the next start" "0 " "$rc $out"
+# A wrapper that hangs, the live one and a new version, is ended with all that it started.
+: >"$c/hang"; echo '# hangs' >>"$forge/review/home-guard"; commit_here 'a wrapper that hangs'; cp "$prefix" "$c/old"; seconds=$SECONDS
+go scripts/sync.sh; has "a new wrapper that hangs" "not copied, because the new home-guard doesn't work: it doesn't answer within 5 seconds" "$out"
+has "the live wrapper hangs" "every command of a session runs through $prefix, and it doesn't work: it doesn't answer within 5 seconds" "$out"
+is "a wrapper that hangs: the start ends before its time limit of 20 seconds" 1 "$(( SECONDS - seconds < 18 ))"
+is "a wrapper that hangs: the old one stays, and nothing beside it" "git-guard.sh home-guard home-guard.sb " "$(diff "$c/old" "$prefix"; ls -A "$c/home/.claude/hooks" | tr '\n' ' ')"
+is "a wrapper that hangs: both were tried, and no process is left" 2 "$(while read -r pid; do kill -0 "$pid" 2>/dev/null || echo gone; done <"$c/pids" | wc -l | tr -d ' ')"
+rm "$c/hang"; go scripts/sync.sh; is "it answers again: the start" "0 agent-forge: ~/.claude was behind the checkout. It is up to date from this session." "$rc $out"
 # A push while the live file names a wrapper that doesn't work.
 : >"$c/refuse"; jq '.theme = "new"' "$forge/settings/claude.json" >"$c/x"; cp "$c/x" "$forge/settings/claude.json"
 go scripts/settings.sh push; is "a push then" 1 "$rc"; has "a push then names the way out" "$forge/scripts/settings.sh unwrap switches it off until it works again" "$out"
