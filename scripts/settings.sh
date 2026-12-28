@@ -91,7 +91,7 @@ if [[ $cmd == unwrap ]]; then
   tmp=$(mktemp "$CLAUDE/.settings.XXXXXX")
   jq 'del(.env.CLAUDE_CODE_SHELL_PREFIX)' "$live" > "$tmp" || { rm -f "$tmp"; exit 1; }
   chmod 644 "$tmp"; mv "$tmp" "$live"
-  echo "settings: home-guard is switched off. The commands of new sessions run without protection from now on. Restart the open sessions, because they still use it. The next session start switches it on again if it works then."
+  echo "settings: home-guard is switched off. The commands of new sessions run without protection from now on. Restart the open sessions, because they still use it. They will now say that the guard is gone. That is this change, so leave the file as it is and don't put a copy back. The next session start switches it on again if it works then."
   exit 0
 fi
 
