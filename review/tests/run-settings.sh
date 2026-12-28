@@ -175,6 +175,7 @@ done <<'EOF'
 2|git-guard.sh is missing or changed|.hooks.PreToolUse[0].matcher = "Edit"
 2|git-guard.sh is missing or changed|del(.hooks.PreToolUse[0].hooks[1].onFailure)
 2|Edit(~/agent-forge/review/**)|.permissions.deny -= ["Edit(~/agent-forge/review/**)"]
+2|Edit(~/.claude/hooks/**)|.permissions.deny -= ["Edit(~/.claude/hooks/**)"]
 2|these deny rules are missing|del(.permissions)
 2|it turns all hooks off|.disableAllHooks = true
 2|not one JSON object|[]
