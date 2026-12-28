@@ -343,7 +343,9 @@ def saved(folder, runners, checked, files):
         rows += [dict(row, runner=unit.runner) for row in lines]
     whole = {runner for (runner, parts), there in shares.items() if there == set(range(1, parts + 1))}
     if set(runners) - whole:
-        raise Broken(f'{folder} does not hold all of: {", ".join(sorted(set(runners) - whole))}')
+        raise Broken(f'{folder} does not hold all of: {", ".join(sorted(set(runners) - whole))}. In CI, look first whether one of the '
+                     'failing-calls parts failed. If none did, the runners lines in .github/workflows/ci.yml leave out a runner or '
+                     'one of its shares')
     errors = wrapper_errors(rows)
     if errors:
         raise Broken(errors)
@@ -563,7 +565,8 @@ def units(words, runners):
     for word in words.split(','):
         share = re.fullmatch(r'([\w-]+)(?::(\d+)/(\d+))?', word)
         if not share or share[1] not in runners:
-            raise Broken(f'{LIST.name} has no runner {word}')
+            raise Broken(f'{LIST.name} has no runner {word}. In CI the name comes from the runners lines in .github/workflows/ci.yml, '
+                         'so a renamed runner needs its new name there too')
         found.append(Unit(share[1], int(share[2] or 1), int(share[3] or 1)))
     return found
 
