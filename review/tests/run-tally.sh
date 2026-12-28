@@ -172,6 +172,35 @@ run NoYume/x
 check "pre-existing notes in an odd shape fail the run" test "$rc" -ne 0
 check "and name the PR" grep -q '#108' "$d/err"
 
+# --- A review that finds no earlier record starts a new one at f1. The findings of the one before keep their rows.
+setup restarted 108
+# record <reviews> <commit it read> <findings>: a record of PR 108
+record() { jq -c --argjson reviews "$1" --arg head "$2" ".reviews = \$reviews | .reviewed = {head: \$head, files: {}}
+  | .findings = (${3} | map({severity: \"important\", line: 1, text: \"t\", rounds: 0, comment: null} + .))" "$cases/record-108.json"; }
+older='[{id: "f1", path: "src/a.sh", state: "fixed", comment: 41, rounds: 2, held: true}, {id: "f2", path: "src/b.sh", state: "open", comment: 42},
+  {id: "f3", path: "src/c.sh", state: "listed", late: true}, {id: "f4", path: "src/d.sh", state: "open"}]'
+newer='[{id: "f1", path: "src/a.sh", state: "fixed", comment: 51}]'
+{ record 1 aaa "$older | .[0].state = \"open\""; record 2 bbb "$older"; record 2 bbb "$older"; } >"$d/earlier-108.json"
+{ record 1 ccc "$newer"; record 2 ddd "$newer"; } >"$d/record-108.json"
+run NoYume/x
+want_rc "a PR whose record was started again" 0
+o=$d/out
+has "a finding of the new record" "$o" "| #108 | f1 | important | src/a.sh:1 | fixed | 0 | $(thread 108 51) |  |"
+has "one of the older record with the same id" "$o" "| #108 | f1 | important | src/a.sh:1 | fixed | 2 | $(thread 108 41) |  |"
+has "one that was open when the older record ended has no outcome" "$o" "| #108 | f2 | important | src/b.sh:1 |  | 0 | $(thread 108 42) |  |"
+has "one with no thread names the older record's commit" "$o" "| #108 | f3 | important | src/c.sh:1 | listed | 0 | $(review "$e108") |  |"
+check "each has one row" test "$(grep -c '^| #108 | f' "$o")" = 4
+has "the PR table counts both records" "$o" "| #108 | 2 | yes | 1 | 0 | no | 4 |"
+# The new record has as many reviews as the older one, but its review read another commit.
+record 1 aaa "$older" >"$d/earlier-108.json"
+record 1 ccc "$newer" >"$d/record-108.json"
+run NoYume/x
+check "a new record is known at the same count too" test "$(grep -c '^| #108 | f' "$d/out")" = 4
+# A run on a reply leaves the count and what was read as they are.
+record 1 ccc "$newer | .[0].state = \"open\"" >"$d/earlier-108.json"
+run NoYume/x
+check "a run that read no new code starts no record" test "$(grep -c '^| #108 | f' "$d/out")" = 1
+
 # --- No row shows a finding's text, whatever its state, because a gap that was fixed once can be open again.
 setup states 108
 gap="'x' still gets through"

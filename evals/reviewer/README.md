@@ -115,10 +115,10 @@ The findings table:
 
 | Column | Meaning |
 | --- | --- |
-| `PR`, `finding` | the PR and the finding's id in its record. A PR with no posted or listed finding has a row that reads `clean`, `signed off, no review` or `no review`, and can have pre-existing rows besides. A pre-existing finding has no id and reads `-` |
+| `PR`, `finding` | the PR and the finding's id in its record. A PR with no posted or listed finding has a row that reads `clean`, `signed off, no review` or `no review`, and can have pre-existing rows besides. A pre-existing finding has no id and reads `-`. A review that finds no earlier record of the PR starts a new one at `f1`. Then the findings of both have rows, and an id can come up twice |
 | `severity`, `where` | as the review posted them |
 | `text` | where the finding's text stands: a link to its thread, or for one that got no thread the commit whose review has it, until GitHub deletes that record after 90 days. The table is public, and the text can describe a gap that is open, also one that was fixed once and came back, so the row doesn't show it. A row saved before 2026-12-28 can still show a text |
-| `outcome` | `fixed`, `fixed, by reply`, `wrong`, `intentional`, `dismissed by the author`, or `didn't matter` for a finding still open at merge. `listed` is a finding found too late to block, and `listed, fixed` one that a later push of the PR fixed. `pre-existing` is a finding about code the PR did not change, from the records of its reviews, once for the same path and text. Empty when the finding was open at your sign-off: fill it in |
+| `outcome` | `fixed`, `fixed, by reply`, `wrong`, `intentional`, `dismissed by the author`, or `didn't matter` for a finding still open at merge. `listed` is a finding found too late to block, and `listed, fixed` one that a later push of the PR fixed. `pre-existing` is a finding about code the PR did not change, from the records of its reviews, once for the same path and text. Empty when the finding was open at your sign-off, or when the review lost its record while the finding was open: fill it in |
 | `rounds` | how many rounds the finding stayed disputed |
 | `yours` | `agree`, or your correction. For a listed finding, say whether it should have blocked |
 
