@@ -266,7 +266,7 @@ copy "$broken"; sed "s|^home=.*|home='/'|" "$broken/home-guard" >"$broken/x"; ca
 
 # --- The question that settings.sh asks before it names the wrapper, and doctor.sh at each start. It has to notice what the
 # wrapper itself can't: a file that is empty, and a whole profile that protects less.
-eval "$(sed -n '/^works() {/,/^}/p' "$here/../../scripts/settings.sh")"
+eval "$(sed -n -e '/^limited() {/,/^}/p' -e '/^works() {/,/^}/p' "$here/../../scripts/settings.sh")"
 fill; live=$claude/settings.json CLAUDE=$claude
 asks() { local rc=0; why=''; works "$2" || rc=$?; is "$1: the status" "$3" "$rc"; if (( rc )); then has "$1: the reason" "$4" "$why"; fi; }
 asks "a whole wrapper" "$tmp/guard/home-guard" 0
@@ -285,7 +285,7 @@ for fault in 's/shell="sh"/shell=no-shell/' 's/names=zsh/names=no-shell/' 's/nam
 done
 mkdir "$tmp/z"; echo "echo hello" >"$tmp/z/.zshenv"; ZDOTDIR=$tmp/z asks "a .zshenv that prints something" "$tmp/guard/home-guard" 0
 # In a sandboxed Bash call, doctor.sh asks from there.
-boxed() { sandbox-exec -p "(version 1)(allow default)$1" /bin/bash -c "$(declare -f works); live='$live' CLAUDE='$claude'; works '$tmp/guard/home-guard' && echo works || echo \"\$why\"" 2>&1; }
+boxed() { sandbox-exec -p "(version 1)(allow default)$1" /bin/bash -c "$(declare -f limited works); live='$live' CLAUDE='$claude'; works '$tmp/guard/home-guard' && echo works || echo \"\$why\"" 2>&1; }
 is "a whole wrapper in another sandbox" works "$(boxed "$(shuts "$home")")"
 has "a whole wrapper in another sandbox that opens hooks/" "or hides them: $claude/hooks. Start" "$(boxed "$(shuts "$home")$(opens "$claude/hooks")")"
 # The right answer comes, but the wrapper ends with another status or goes on, or the command gets no stdin.

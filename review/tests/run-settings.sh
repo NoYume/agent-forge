@@ -40,8 +40,9 @@ world() {
   (cd "$root" && tar -cf - scripts settings global skills vendor/skills review/*-guard* review/agent-* review/templates) | tar -xf - -C "$forge"
   # On a Mac the wrapper protects the home folder that the system names, and here that has to be the made-up one.
   sed "s|^home=.*|home='$c/home'|" "$root/review/home-guard" >"$forge/review/home-guard"
-  # The wrapper is switched on here, also when the repo has it switched off.
-  jq '.env.CLAUDE_CODE_SHELL_PREFIX = "$HOME/.claude/hooks/home-guard"' "$root/settings/claude.json" >"$forge/settings/claude.json"
+  # The wrapper is switched on here, also when the repo has it switched off. The hook in git is off, because the image of this
+  # runner has an older git. run-refs-guard.sh tests its installation.
+  jq '.env = {CLAUDE_CODE_SHELL_PREFIX: "$HOME/.claude/hooks/home-guard"}' "$root/settings/claude.json" >"$forge/settings/claude.json"
   git -C "$forge" init -q -b dev
   git -C "$forge" add -A
   git -C "$forge" -c user.name=t -c user.email=t@example.com commit -qm 1
@@ -793,7 +794,7 @@ while IFS='|' read -r repaired text damage; do
 done <<'EOF'
 yes|the live checkout has uncommitted changes|echo x >"$forge/new"
 yes|links to, in scripts/ and in review/settings-guard are live now|echo x >>"$forge/review/settings-guard"
-yes|home-guard.sb don't reach the copies in ~/.claude/hooks|echo x >>"$forge/global/AGENTS.md"
+yes|refs-guard don't reach the copies in ~/.claude/hooks|echo x >>"$forge/global/AGENTS.md"
 no|the live checkout has uncommitted changes|echo x >>"$forge/scripts/backup.sh"
 no|the live checkout has uncommitted changes|jq '.theme = "mine"' "$forge/settings/claude.json" >"$c/x"; cp "$c/x" "$forge/settings/claude.json"
 yes|the live checkout is on 'other', not dev|git -C "$forge" checkout -qb other; echo x >>"$forge/global/AGENTS.md"; git -C "$forge" commit -qam other

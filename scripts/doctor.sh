@@ -19,7 +19,7 @@ else
       add "the live checkout is on '${branch:-no branch}', not dev. Every session is loading that branch."
     fi
     if [[ -n $(git -C "$FORGE" status --porcelain) ]]; then
-      add "the live checkout has uncommitted changes. They block updates. Those in a file that ~/.claude links to, in scripts/ and in review/settings-guard are live now. Those in git-guard.sh, home-guard and home-guard.sb don't reach the copies in ~/.claude/hooks. Move the changes to a worktree."
+      add "the live checkout has uncommitted changes. They block updates. Those in a file that ~/.claude links to, in scripts/ and in review/settings-guard are live now. Those in git-guard.sh, home-guard, home-guard.sb and refs-guard don't reach the copies in ~/.claude/hooks. Move the changes to a worktree."
     fi
   else
     add "git can't read $FORGE, so no update comes in."
@@ -36,8 +36,10 @@ else
   if "$FORGE/review/settings-guard" /dev/null >/dev/null 2>&1; then
     add "$FORGE/review/settings-guard is damaged and takes every file, so nothing notices settings without the guard, and sync.sh keeps no copies."
   fi
-  out=$("$FORGE/scripts/settings.sh" wrapper 2>/dev/null)
-  [[ -z $out ]] || add "$out"
+  for about in wrapper hook; do
+    out=$("$FORGE/scripts/settings.sh" "$about" 2>/dev/null)
+    [[ -z $out ]] || add "$out"
+  done
 fi
 [[ -n $(find "$HOME/Backups/" -maxdepth 1 -name 'claude-*.tar.gz' -mtime -14 2>/dev/null) ]] ||
   add "$HOME/Backups has no full archive from the last 14 days. Run $FORGE/scripts/backup.sh."
