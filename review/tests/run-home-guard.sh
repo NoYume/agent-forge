@@ -183,6 +183,9 @@ copy "$broken"; head -n 1 "$script" >"$broken/home-guard"; asks "the first line 
 copy "$broken"; head -n 9 "$script" >"$broken/home-guard"; asks "9 lines of the wrapper" "$broken/home-guard" 1 "$broken/home-guard"
 copy "$broken"; grep -v '/settings.json' "$script.sb" >"$broken/home-guard.sb"; asks "a profile without the settings" "$broken/home-guard" 1 "can still write $live"
 asks "no wrapper" "$tmp/none" 1 "$tmp/none"
+# sandbox-exec starts a command that hangs, and a child of it holds the output open.
+copy "$broken"; sed 's|"$shell" -c "$1"$|sh -c "sleep 60; :"|' "$broken/home-guard" >"$broken/x"; cat "$broken/x" >"$broken/home-guard"; seconds=$SECONDS
+asks "a wrapper that hangs" "$broken/home-guard" 1 "it doesn't answer within 5 seconds"; is "a wrapper that hangs is ended after 5 seconds" 1 "$(( SECONDS - seconds < 10 ))"
 
 # --- claude doesn't say why it can't write the plugins, so the wrapper does.
 guard=$tmp/guard/home-guard
