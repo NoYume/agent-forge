@@ -223,8 +223,7 @@ install_templates() { # <dir>: copy workflow and gate templates in, keeping file
 }
 
 proof_sections() { # the end of every PR body this script writes
-  cat <<'EOF'
-
+  printf '%s\n' '
 ## Verification
 
 Level: ci
@@ -233,8 +232,7 @@ CI in agent-forge checks these files before they are copied here: `bash -n` and 
 
 ## How to undo
 
-Revert the commit this PR adds.
-EOF
+Revert the commit this PR adds.'
 }
 
 # --- Update: bring the gate files up to the templates through a PR --------------------------
@@ -270,7 +268,7 @@ if [[ $mode == update ]]; then
     if [[ $history == ok ]]; then
       commits=$(git -C "$tdir" log --full-history --format=%H -- "$f") || { history=unreadable; commits=; }
       versions=$(for c in $commits; do git -C "$tdir" rev-parse -q --verify "$c:./$f" 2>/dev/null; done)
-      [[ $history == ok ]] && grep -qx "$blob" <<<"$versions" && continue
+      [[ $history == ok ]] && grep -qx "$blob" < <(printf '%s\n' "$versions") && continue
     fi
     edited+="$f"$'\n'
   done
@@ -302,10 +300,10 @@ if [[ $mode == update ]]; then
 
   # What the PR's text about the starter and the rollout depends on. It is read here, because step_failed can't stop the
   # update from inside the $( ) that makes the text. An update that adds review.yml has none to read.
-  grep -qx REVIEW.md <<<"$added"; no_starter=$?   # 1 when the update doesn't add the starter
+  grep -qx REVIEW.md < <(printf '%s\n' "$added"); no_starter=$?   # 1 when the update doesn't add the starter
   (( no_starter < 2 )) || step_failed "searching the added files"
   dev_review=''
-  grep -qxF .github/workflows/review.yml <<<"$added" ||
+  grep -qxF .github/workflows/review.yml < <(printf '%s\n' "$added") ||
     dev_review=$(git show origin/dev:.github/workflows/review.yml) || step_failed "reading .github/workflows/review.yml on origin/dev"
   dev_gate=$(git show origin/dev:.github/workflows/risk-gate.yml) || step_failed "reading .github/workflows/risk-gate.yml on origin/dev"
   def=$(git symbolic-ref -q --short refs/remotes/origin/HEAD) || (( $? == 1 )) || step_failed "reading refs/remotes/origin/HEAD"   # 1: not known here
@@ -488,7 +486,7 @@ if [[ -z $url ]]; then
 fi
 repo=${url#*github.com[:/]}; repo=${repo%.git}
 if ! about=$(gh api "repos/$repo" --jq '"\(.default_branch) \(.fork) \(.permissions.admin) \(.visibility)"' 2>/dev/null); then say "Can't read $repo on GitHub (gh auth status?)."; exit 2; fi
-read -r def fork admin visibility <<<"$about"
+read -r def fork admin visibility < <(printf '%s\n' "$about")
 if [[ $admin != true ]]; then
   say "$repo isn't yours to configure. Agents still use their own branches here; PRs follow that repo's rules."
   exit 0
@@ -514,6 +512,7 @@ look() {
 # look_in <what> <its text> <grep arguments>: true when grep finds it in the text, and 1 when it isn't there. When grep
 # fails, <what> is listed as not read, and look_in returns 2. The status alone can't tell: bash 3.2 writes the text of a <<<
 # to a file, and when it can't, on a full disk for one, it skips grep and the status is 1. Then there is no count.
+# A command whose status 1 or empty output would count as an answer gets its text with `< <(printf ...)`, which needs no file.
 look_in() {
   local found
   found=$(grep -c "${@:3}" <<<"$2")
@@ -526,7 +525,7 @@ look_in() {
 send() {
   err=$(exec 2>&1
     answer=$(gh api "$@") && exit
-    jq -r '.errors // [] | map(if type == "object" then .message // tojson else tostring end) | join("; ")' <<<"$answer" 2>/dev/null
+    jq -r '.errors // [] | map(if type == "object" then .message // tojson else tostring end) | join("; ")' < <(printf '%s\n' "$answer") 2>/dev/null
     exit 1) && return
   err=${err//$'\n'/: }
   return 1
@@ -574,7 +573,7 @@ changes() {
     (select($set != []) | "  \($what) \(does("change")) \($set | join(", "))."),
     ([(select($go != []) | "\(does("stop")) requiring: \($go | join(", "))"), (select($come != []) | "\(does("start")) requiring: \($come | join(", "))")] |
       select(. != []) | "  \($what) \(join(". It ")).") |
-    gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"; "?")' <<<"$2" && return
+    gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"; "?")' < <(printf '%s\n' "$2") && return
   if (( dry )); then say "  $1: couldn't tell what this would change"; else say "  $1: couldn't tell what this changed"; fi
 }
 
@@ -614,7 +613,7 @@ for e in agent-model agent-verdict; do
     todo+=("environment $e, limited to chosen branches")
     fix || continue
     if (( dry )); then say "  would run: gh api -X PUT repos/$repo/environments/$e (limited to chosen branches)"
-    elif ! send -X PUT "repos/$repo/environments/$e" --input - <<<'{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}'; then
+    elif ! send -X PUT "repos/$repo/environments/$e" --input - < <(echo '{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}'); then
       refused "environment $e"; continue
     fi
   fi
@@ -705,7 +704,7 @@ if (( review_read )) && [[ $visibility == public ]] && digest_read; then
         if (( dry )); then
           changes "the Actions policy '$POLICY_NAME'" "$mine" "$policy"
           say "  would run: gh api -X $method $path (policy '$POLICY_NAME')"
-        elif send -X "$method" "$path" --input - <<<"$policy"; then changes "the Actions policy '$POLICY_NAME'" "$mine" "$policy"
+        elif send -X "$method" "$path" --input - < <(printf '%s\n' "$policy"); then changes "the Actions policy '$POLICY_NAME'" "$mine" "$policy"
         else
           say "GitHub refused the Actions policy: $err"
           waiting+=("Allow pull_request_target for $policy_for: Settings > Actions > Policies")
@@ -939,7 +938,7 @@ if (( def_gate == 0 && dev_gate == 0 )); then
   while IFS=$'\t' read -r f why; do
     [[ -z $f ]] || ci_unread "$f" "Fix the file, then run agent-repo-setup again. Ruby says: $why"
   done < <(printf '%s\n' "$ci_broken")
-  ci_jobs() { awk -F'\t' -v kind="$1" -v branch="$2" '$1 == kind && $2 == branch { print $3 }' <<<"$ci_report"; }   # <kind> <branch>
+  ci_jobs() { awk -F'\t' -v kind="$1" -v branch="$2" '$1 == kind && $2 == branch { print $3 }' < <(printf '%s\n' "$ci_report"); }   # <kind> <branch>
   joined() { awk 'NR > 1 { printf "; " } { printf "%s", $0 }'; }   # a name can hold a comma
   if (( ci_read )); then
     names=$(ci_jobs varying '' | joined)
@@ -1038,11 +1037,11 @@ if (( def_gate == 0 && dev_gate == 0 )); then
       off=''   # how the ruleset on GitHub is off
       if ! record=$(gh api "repos/$repo/rulesets/$id" 2>/dev/null) || ! have=$(jq -r "$sources" <<<"$record") ||
         ! sent=$(jq -r "$sources" <<<"$body") || ! same=$(jq --argjson want "$body" "$as_made" <<<"$record") ||
-        { grep -qxF "$want" <<<"$(cut -f1 <<<"$have")"; renamed=$?; (( renamed > 1 )); }; then ruleset_unread; continue; fi
+        { grep -qxF "$want" < <(printf '%s\n' "$have" | cut -f1); renamed=$?; (( renamed > 1 )); }; then ruleset_unread; continue; fi
       if [[ -z $have ]]; then off="requires no checks"
       elif (( renamed )); then
         off="requires another risk-gate check name than $def reports"
-      elif [[ $(sort <<<"$have") != "$(sort <<<"$sent")" ]]; then
+      elif [[ $(sort < <(printf '%s\n' "$have")) != "$(sort < <(printf '%s\n' "$sent"))" ]]; then
         off="requires other checks or check sources than agent-repo-setup sets"
       fi
       if [[ $same != true ]]; then
@@ -1053,7 +1052,7 @@ if (( def_gate == 0 && dev_gate == 0 )); then
       method=PUT path="repos/$repo/rulesets/$id"
     fi
     if (( dry )); then changes "ruleset '$name'" "$record" "$body"; say "  would run: gh api -X $method $path (ruleset '$name')"; continue; fi
-    if send -X "$method" "$path" --input - <<<"$body"; then changes "ruleset '$name'" "$record" "$body"
+    if send -X "$method" "$path" --input - < <(printf '%s\n' "$body"); then changes "ruleset '$name'" "$record" "$body"
     else
       say "GitHub refused ruleset '$name': $err"
       needs_plan "$err" && say "Private repos need GitHub Pro for rulesets. The local hook still blocks pushes to main and dev, but GitHub enforces no checks here."
@@ -1083,7 +1082,7 @@ if (( def_gate == 0 && dev_gate == 0 )); then
         todo+=("the app's checks on the newest PR into dev not read")
       elif [[ -z $from_app ]]; then
         todo+=("no verdict from $APP_SLUG on the newest PR into dev: the app may not be installed here, or no trusted run has fired")
-      elif review_trusted && ! grep -qxF 'review verdict' <<<"$from_app"; then
+      elif review_trusted && ! grep -qxF 'review verdict' < <(printf '%s\n' "$from_app"); then
         todo+=("no review verdict from $APP_SLUG on the newest PR into dev")
       fi
     fi
@@ -1103,7 +1102,7 @@ settings=$(gh api "repos/$repo" --jq '[.allow_auto_merge, .delete_branch_on_merg
   if [[ $mode == check ]]; then todo+=("merge settings not read")
   else waiting+=("Couldn't read the merge settings, so they are left as they are. Run agent-repo-setup again."); fi
 }
-read -r _ deletes _ <<<"$settings"   # delete_branch_on_merge as it is now
+read -r _ deletes _ < <(printf '%s\n' "$settings")   # delete_branch_on_merge as it is now
 keep_dev=false
 if dev_rules=$(gh api "repos/$repo/rules/branches/dev" --jq 'any(.[]; .type == "deletion")' 2>&1); then
   [[ $dev_rules == true ]] && keep_dev=true
