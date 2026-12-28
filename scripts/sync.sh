@@ -64,9 +64,9 @@ committed() {
 }
 
 # update: pulls, and brings ~/.claude up to date with the checkout, also when somebody else has moved that or a copy is damaged.
-# Status 1 when something isn't live.
+# Status 1 when something isn't live, and when a file was moved aside, because it can hold what the owner wrote.
 update() {
-  local n='' why rc=0
+  local n='' why moved rc=0
   pull || rc=1
   if ! committed; then return "$rc"; fi   # doctor.sh names the branch and the changes
   if [[ -z $n ]] && linked && [[ $(settings) != unpushed ]]; then return "$rc"; fi
@@ -77,10 +77,15 @@ update() {
       return 1
     fi
   fi
-  # All is in place, so of link.sh's words only the one on a changed copy counts, and no warning of a tool that it uses.
+  # All is in place, so of link.sh's words only those on a changed copy and a moved file count, and no warning of a tool.
+  moved=$(grep '^moved aside: ' <<<"$why")
   why=$(grep 'had been changed there' <<<"$why")
   if [[ -n $n ]]; then echo "agent-forge updated: $n new commit(s) on dev are live from this session.${why:+ $why}"
   else echo "agent-forge: ${why:-~/.claude was behind the checkout. It is up to date from this session.}"
+  fi
+  if [[ -n $moved ]]; then
+    echo "These files were in the way of agent-forge's, so nothing reads them any more. Look whether you need what they say:"$'\n'"$moved"
+    rc=1
   fi
   return "$rc"
 }

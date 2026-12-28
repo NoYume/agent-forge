@@ -571,6 +571,19 @@ printf '#!/bin/bash\necho "No space left" >&2; exit 1\n' >"$c/bin/ln"; rm "$c/ho
 PATH=$c/bin:$PATH start; has "the link can't be made" "agent-forge: not everything in the checkout is live: No space left" "$out"
 start
 is "both are back" "" "$(diff "$forge/global/RTK.md" "$c/home/.claude/RTK.md"; diff "$forge/review/git-guard.sh" "$c/home/.claude/hooks/git-guard.sh")"
+# A file in the way of a link can hold what the owner wrote. The start says where it is now, and with status 2 that reaches the owner.
+aside=$c/home/.claude/.forge-displaced words="These files were in the way of agent-forge's, so nothing reads them any more. Look whether you need what they say:"
+own() { rm -rf "$aside" "$c/home/.claude/CLAUDE.md"; echo "my rule" >"$c/home/.claude/CLAUDE.md"; }
+moved() { printf 'moved aside: %s -> %s' "$c/home/.claude/$1" "$(echo "$aside"/*)/$1"; }
+own; echo old >"$c/home/.claude/CODING.md"; start
+is "two files in the way" "2 agent-forge: ~/.claude was behind the checkout. It is up to date from this session."$'\n'"$words"$'\n'"$(moved CLAUDE.md)"$'\n'"$(moved CODING.md)" "$rc $out"
+is "two files in the way: their text" $'my rule\nold' "$(cat "$aside"/*/CLAUDE.md "$aside"/*/CODING.md)"
+is "two files in the way: the link" "$forge/global/CLAUDE.md" "$(readlink "$c/home/.claude/CLAUDE.md")"
+start; is "two files in the way: the next start" "0 " "$rc $out"
+own; PATH=$c/bin:$PATH start; has "a file in the way, and the link can't be made" "agent-forge: not everything in the checkout is live: $(moved CLAUDE.md)" "$out"; has "a file in the way, and the link can't be made: why" "No space left" "$out"
+start; printf '#!/bin/bash\n%s "$@"; echo "File exists" >&2; exit 1\n' "$(command -v ln)" >"$c/bin/ln"
+own; PATH=$c/bin:$PATH start; has "a file in the way, and another session made the link" "$words"$'\n'"$(moved CLAUDE.md)" "$out"; is "a file in the way, and another session made the link: status" 2 "$rc"
+start; own; go scripts/link.sh; has "a file in the way: link.sh says it too" "$(moved CLAUDE.md)" "$out"
 
 # A tool can print a warning on stderr although all went well, as when the system lacks the language that is set. dirname does it
 # here, because each script starts it. That is no message for the owner, takes no other one's place and stops no copy.
@@ -592,6 +605,8 @@ commit() {
   jq "$1" "$c/other/settings/claude.json" >"$c/x"; cp "$c/x" "$c/other/settings/claude.json"; echo "# $1" >>"$c/other/review/git-guard.sh"
   git -C "$c/other" -c user.name=t -c user.email=t@example.com commit -qam "$1"; git -C "$c/other" push -q origin dev
 }
+own; commit '.theme = "red"'; rm "$c/home/.claude/.forge-sync-stamp"; start
+is "an update and a file in the way" "2 agent-forge updated: 1 new commit(s) on dev are live from this session."$'\n'"$words"$'\n'"$(moved CLAUDE.md)" "$rc $out"
 commit '.theme = "pink"'; rm "$c/home/.claude/.forge-sync-stamp"; echo x >>"$c/home/.claude/hooks/git-guard.sh"
 start; is "an update over a changed copy" "0 agent-forge updated: 1 new commit(s) on dev are live from this session. $c/home/.claude/hooks/git-guard.sh had been changed there, and is agent-forge's file again" "$rc $out"
 # A wrapper that does nothing comes with an update. The working one stays, and the start doesn't call the update live.
