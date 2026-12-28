@@ -141,11 +141,11 @@ for n in $numbers; do
     # A review names the pre-existing findings it saw itself, so an earlier one can have some the last lacks.
     | [$states[] | .sha as $sha | .state.notes.pre_existing // [] | .[] | . + {$sha}] as $pre
     # A review that finds no earlier record starts a new one at f1, and its count of reviews begins again. Within
-    # a record the count never falls, and it changes together with what the last review read. $ends has the place
-    # of the last state of each.
+    # a record the count never falls, and it changes together with the commit that the last review read. The base and
+    # the files beside that commit can change without a review. $ends has the place of the last state of each.
     | [range($states | length) as $i | $states[$i] | .state as $was | $states[$i + 1].state as $next
         | select($next == null or (all($was, $next; .reviews | type == "number")
-            and ($next.reviews < $was.reviews or ($next.reviews == $was.reviews and $next.reviewed != $was.reviewed)))) | $i] as $ends
+            and ($next.reviews < $was.reviews or ($next.reviews == $was.reviews and $next.reviewed.head != $was.reviewed.head)))) | $i] as $ends
     # A finding is as the last state of its record has it. Its commit is that of the first one, which found it: the
     # last review can have read the fix.
     | [$ends | to_entries[] | (.key + 1 < ($ends | length)) as $older | (if .key == 0 then 0 else $ends[.key - 1] + 1 end) as $from
