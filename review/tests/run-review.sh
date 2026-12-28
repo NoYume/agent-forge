@@ -2168,6 +2168,21 @@ for run in rerun failed; do
   aok "and the bug in the file that no review has read blocks ($run)" jq -e '.output.text | fromjson | .cause == "open-findings" and .reviewed.files["src/b.ts"] != null
     and (.findings | map([.path, .state])) == [["src/a.ts", "fixed"], ["src/b.ts", "open"]]' <(check_of "$c")
 done
+# A push that leaves the PR's files as they were, such as a rebase, counts no round for a finding. That also holds when a run
+# stopped with such a record. A run that settled a reply on the new commit names the commit before the push as the reviewed one.
+# A review that stopped before the push does so as well.
+for stop in settle review; do
+  owes=$(kind answered | jq -c --arg why "$(printf 'y%.0s' $(seq 400))" '.list[0].reply = $why | .f1 = {rounds: 1} | .facts = {mode: "enforce"}')
+  if [[ $stop == settle ]]; then cut_stop "$owes" '.record.reviewed.files = .files'
+  else
+    cut_stop "$owes"
+    edit "$c/facts.json" '.head = "def456"'; edit "$c/pr.json" '.head.sha = "def456"'; edit "$c/result.json" '.read_head = "def456"'
+  fi
+  aok "a stop leaves a finding at two rounds, without the files ($stop)" jq -e '.output.text | fromjson | .reviewed.files == null and .findings[0].rounds == 2' <(check_of "$c")
+  edit "$c/result.json" '.compared = null'; again "$c"
+  arc "the rerun is red ($stop)" "$c" 1
+  aok "and leaves the finding open at two rounds ($stop)" jq -e '.output.text | fromjson | .cause == "open-findings" and .findings[0].state == "open" and .findings[0].rounds == 2' <(check_of "$c")
+done
 # A run that posts nothing leaves the marks on the record, and one with no result keeps back the reply on a sign-off that is
 # gone. When the record is too large with them, the run still writes its verdict, and the record goes without the files.
 for what in draft fork text-refused head-moved model-failed; do
