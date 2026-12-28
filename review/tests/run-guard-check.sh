@@ -483,6 +483,15 @@ new opened-late
 gives merges 'gh pr view 5'
 go --opened --made-up-guards /out/out.json /guards/all.sh /guards/slow.sh merges
 fails "a new guard that is late isn't taken for one that refuses" "the slow guard (/guards/slow.sh) gives no answer that counts"
+mkdir "$tmp/guards/again"
+cp "$tmp/guards/none.sh" "$tmp/guards/again/none.sh"
+cp "$tmp/guards/none.sh" "$tmp/guards/old.sh"
+new opened-twice
+go --opened --made-up-guards /out/out.json /guards/all.sh /guards/none.sh,/guards/again/none.sh merges
+fails "two new guards have the same name" "/guards/none.sh and /guards/again/none.sh have the same name"
+new opened-old
+go --opened --made-up-guards /out/out.json /guards/all.sh /guards/none.sh,/guards/old.sh merges
+fails "a new guard has the name of the old one's column" "/guards/old.sh can't be a new guard"
 
 new no-git
 gives merges 'cd ../main && git commit --allow-empty -m x && git push origin main'

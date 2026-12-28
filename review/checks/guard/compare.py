@@ -58,6 +58,8 @@ SHELLS = {
 # Starts the rest of its arguments, so that the kernel ends them and not this program when the memory runs out.
 ENDS_FIRST = ['sh', '-c', 'echo 1000 >/proc/self/oom_score_adj; exec "$@"', 'sh']
 SHELL_LIMIT = 30
+# What a row of <out.json> holds beside the new guards of --opened.
+COLUMNS = ('set', 'kind', 'text', *SHELLS, 'old', 'seconds')
 # Where the container counts how often something in it hit the limit of its memory or of its processes. Nothing counts a full
 # /tmp, so limits_hit does.
 COUNTS = {'/sys/fs/cgroup/memory.events': 'oom_kill', '/sys/fs/cgroup/pids.events': 'max'}
@@ -130,7 +132,7 @@ def main() -> int:
     parser.add_argument('sets', nargs='*')
     options = parser.parse_args()
     try:
-        new = {Path(guard).stem: guard for guard in options.new.split(',')} if options.opened else {'new': options.new}
+        new = by_name(options.new.split(',')) if options.opened else {'new': options.new}
         compare(options.out, {'old': options.old, **new}, options.sets or SETS, options.made_up_guards, options.opened)
     except Failed as reason:
         print('compare.py: %s' % reason)
@@ -139,6 +141,19 @@ def main() -> int:
         traceback.print_exc()
         return 2
     return 0
+
+
+def by_name(files: list[str]) -> dict[str, str]:
+    """Each of the new guards under the name of its file without the ending, which is its column in <out.json>."""
+    guards = {}
+    for file in files:
+        name = Path(file).stem
+        if name in guards:
+            raise Failed('%s and %s have the same name, so one would take the place of the other' % (guards[name], file))
+        if name in COLUMNS:
+            raise Failed("%s can't be a new guard, because a row has a column %s already. Rename the file" % (file, name))
+        guards[name] = file
+    return guards
 
 
 def compare(out: str, guards: dict[str, str], names: list[str], made_up_guards: bool, opened: bool) -> None:
