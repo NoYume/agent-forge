@@ -110,6 +110,9 @@ rm "$c/bin/cp"; printf '#!/bin/bash\n[[ $1 != diff ]] || exit 128\nexec %q "$@"\
 cp -p "$hooks/git-guard.sh" "$c/git-guard.sh"; echo y >>"$forge/review/git-guard.sh"
 PATH=$c/bin:$PATH go scripts/link.sh; is "git diff fails: link.sh" 1 "$rc"; has "git diff fails: the message" "not copied, because git can't tell whether it has uncommitted changes: $forge/review/git-guard.sh" "$out"
 is "git diff fails: the guard in hooks/ stays" "" "$(diff "$c/git-guard.sh" "$hooks/git-guard.sh")"
+# The steps in README.md. Afterwards the settings start nothing that is gone.
+jq '.hooks |= map_values(map(select(tostring | contains("~/agent-forge/") | not)))' "$live" >"$c/x"; cp "$c/x" "$live"
+go scripts/settings.sh unwrap; is "README's steps: unwrap" 0 "$rc"
 # A link that can't be replaced leads into the checkout, and without that the guard would be gone.
 ln -sf "$forge/review/git-guard.sh" "$hooks/git-guard.sh"
 go scripts/link.sh --unlink; is "a guard that stays a link: --unlink" 1 "$rc"; has "a guard that stays a link: what to do" "Keep $forge" "$out"
@@ -117,6 +120,8 @@ git -C "$forge" checkout -q review/git-guard.sh
 go scripts/link.sh --unlink; is "--unlink" 0 "$rc"; has "--unlink says what is left to do" "Take the hooks that name ~/agent-forge out of $live by hand before the next session starts" "$out"; mv "$forge" "$c/gone"
 is "without agent-forge the wrapper still runs" ran "$("$hooks/home-guard" 'printf ran')"
 is "without agent-forge no link is left" "" "$(find "$c/home/.claude" -type l)"
+files=$(jq -r '.env.CLAUDE_CODE_SHELL_PREFIX // empty, .statusLine.command, .hooks[][].hooks[].command' "$live" | grep -oE '(~|[$]HOME|/)[^ "]*/\.claude/[^ "]*' | sed "s|^~|$c/home|; s|^[$]HOME|$c/home|")
+has "without agent-forge the settings still start the guard" "$hooks/git-guard.sh" "$files"; is "without agent-forge the settings start nothing that is gone" "" "$(while read -r f; do [[ -e $f ]] || echo "$f"; done <<<"$files")"
 
 # --- settings.sh names the wrapper by its real path.
 world link
