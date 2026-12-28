@@ -29,12 +29,17 @@ keep_settings() {
 linked() { "$FORGE/scripts/link.sh" --check >/dev/null 2>&1; }
 settings() { "$FORGE/scripts/settings.sh" status 2>/dev/null; }
 
-# pull: fast-forwards a clean checkout on dev, at most once in 10 minutes. Sets n to the number of new commits. Status 1 when it
+# pulls: whether starts bring in new commits at all: a clean checkout on dev, with updating switched on.
+pulls() {
+  [[ $(git -C "$FORGE" branch --show-current) == dev && -z $(git -C "$FORGE" status --porcelain) ]] &&
+    [[ $(git -C "$FORGE" config --get forge.autosync 2>/dev/null) == true ]]
+}
+
+# pull: fast-forwards the checkout, at most once in 10 minutes. Sets n to the number of new commits. Status 1 when it
 # couldn't, with the reason on stdout.
 pull() {
   local before why
-  [[ $(git -C "$FORGE" branch --show-current) == dev && -z $(git -C "$FORGE" status --porcelain) ]] || return 0
-  [[ $(git -C "$FORGE" config --get forge.autosync 2>/dev/null) == true ]] || return 0
+  pulls || return 0
   [[ ! -f $stamp || -n $(find "$stamp" -mmin +10 2>/dev/null) ]] || return 0
   before=$(git -C "$FORGE" rev-parse HEAD)
   # What git says goes into the stamp and not through a pipe, which a process that git leaves behind could hold open. Another
@@ -90,8 +95,8 @@ work() {
   elif [[ -e $CLAUDE/settings.json && -w $CLAUDE/hooks ]]; then   # doctor.sh names a file that is gone
     echo "agent-forge: nothing was updated, because $CLAUDE/settings.json is locked. In your own terminal, chflags nouchg $CLAUDE/settings.json && chmod u+w $CLAUDE/settings.json undoes that."
     rc=2
-  elif [[ -n $(find "$stamp" -mmin +1440 2>/dev/null) ]]; then
-    echo "agent-forge: nothing was updated for a day or longer. A command of another session started this one, perhaps through tmux, so it can't write $CLAUDE/settings.json and hooks/. Start a session in a terminal of your own."
+  elif pulls && [[ -n $(find "$stamp" -mmin +1440 2>/dev/null) ]]; then
+    echo "agent-forge: no session start has asked GitHub for new commits on dev for a day or longer. A command of another session started this one, perhaps through tmux, so it can't write $CLAUDE/settings.json and hooks/. Start a session in a terminal of your own."
     rc=2
   fi
   out=$("$FORGE/scripts/doctor.sh" 2>&1) || { echo "$out"; rc=2; }

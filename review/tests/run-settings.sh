@@ -540,7 +540,15 @@ mkdir "$c/home/Backups"; : >"$c/home/Backups/claude-1.tar.gz"   # so that doctor
 old_stamp() { : >"$c/home/.claude/.forge-sync-stamp"; perl -e 'my $t = time - 86400 * shift; utime($t, $t, shift) or die' "$1" "$c/home/.claude/.forge-sync-stamp"; }
 chmod 444 "$live"; chmod 555 "$c/home/.claude/hooks"; start; is "a session in a session: no word" "0 " "$rc $out"
 old_stamp 0.9; start; is "a session in a session, updated today: no word" "0 " "$rc $out"
-old_stamp 1.1; start; is "a session in a session, no update for a day: status" 2 "$rc"; has "a session in a session, no update for a day: the message" "nothing was updated for a day or longer. A command of another session started this one" "$out"
+old_stamp 1.1; start; is "a session in a session, no update for a day: status" 2 "$rc"; has "a session in a session, no update for a day: the message" "no session start has asked GitHub for new commits on dev for a day or longer. A command of another session started this one" "$out"
+# Where no start asks GitHub, the time says nothing. doctor.sh names the first two.
+while IFS='|' read -r want damage repair; do
+  eval "$damage"; start; is "a session in a session, $damage" "$want 0" "$rc $(grep -c 'asked GitHub' <<<"$out" || :)"; eval "$repair"
+done <<'EOF'
+2|echo x >"$forge/new"|rm "$forge/new"
+2|git -C "$forge" checkout -qb other|git -C "$forge" checkout -q dev; git -C "$forge" branch -qD other
+0|git -C "$forge" config forge.autosync false|git -C "$forge" config forge.autosync true
+EOF
 rm "$c/home/.claude/.forge-sync-stamp"; chmod 755 "$c/home/.claude/hooks"
 start; is "settings that can't be written: no update" "$old" "$(git -C "$forge" rev-parse HEAD)"
 is "settings that can't be written: the message" "2 agent-forge: nothing was updated, because $live is locked. In your own terminal, chflags nouchg $live && chmod u+w $live undoes that." "$rc $out"
