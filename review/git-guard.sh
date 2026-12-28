@@ -18,7 +18,8 @@
 #     user's; Claude may pause with `agent-automerge pause`.
 #   - The review token and the app's key in the Keychain are never read, and the environments
 #     and their secrets are never written: only `agent-repo-setup` does either.
-#   - Running `signoff-agent-pr` or its Touch ID helper `touchid.swift` is the user's.
+#   - Running `signoff-agent-pr` or its Touch ID helper `touchid.swift` is the user's. This and `agent-automerge resume` count
+#     also behind another program, through a pipe, or as a copy or a link that the same command makes.
 #   - No `env -S`: env cuts its string into words by rules of its own, so the guard can't tell what it runs.
 #   - Nothing passes when a tool that the guard needs for its answer is missing or fails, or when it gets no command.
 # Commits and pushes, in every repo (linked worktrees count as their main repo):
@@ -112,6 +113,8 @@ grep() { command grep "$@" || { [[ $? == 1 ]] || broken "grep is missing or ende
 readlink() { command readlink "$@" || broken "readlink is missing or ended with an error"; }
 awk() { command awk "$@" || { local status=$?; [[ $status == [34] ]] || broken "awk is missing or ended with an error"; return "$status"; }; }
 
+# Everything that the guard sets itself has a name in lower case. A variable of the environment that has such a name too is dropped.
+for each in $(compgen -e); do [[ $each != [[:lower:]]* ]] || unset "$each"; done
 input=$(cat)
 : <<<"$input$input$input" || broken "bash can't write a temporary file, maybe because the disk is full"   # for each `<<<` below
 # Without its control characters, but for blanks and newlines: the guard puts some of its own between the parts of a text.
@@ -344,20 +347,24 @@ fi
 
 # agent-automerge: an agent may pause auto-merge, only the user resumes it. This denies running
 # `resume` (after the script's name and any flags, in one simple command), not naming the file.
+resume_reason="Only the user resumes auto-merge ('agent-automerge resume'). Pausing is allowed: 'agent-automerge pause'."
 if has "${w}agent-automerge[\"']?([[:space:]]+-[^[:space:];&|]*)*[[:space:]]+[\"']?resume([^[:alnum:]_-]|$)"; then
-  deny "Only the user resumes auto-merge ('agent-automerge resume'). Pausing is allowed: 'agent-automerge pause'."
+  deny "$resume_reason"
 fi
+names_automerge=0
+[[ $typed != *-[Aa][Uu][Tt][Oo][Mm][Ee][Rr][Gg][Ee]* ]] || names_automerge=1   # reads_signoff, below, finds the runs this rule doesn't
 # The sign-off script and its Touch ID helper are the user's: the script adds the `approved` label
 # after a fingerprint. The block below runs only when the command text names `signoff-agent-pr` or
-# `touchid.swift`. Inside it, a command that runs one of the files (by its name or through a shell,
+# `touchid.swift`, in any case. Inside it, a command that runs one of the files (by its name or through a shell,
 # `eval`, `env`, `xargs`, a loop, an `if` or `swift`) is denied, and one that only names them (grep,
 # cat, git add) is allowed; quotes and backslashes inside a name are ignored. A command with a `claude`
 # run anywhere in it that names `signoff-agent-pr` is denied too. That one is a tripwire: it does not
 # see a prompt that comes from a file or is built at run time, and the fingerprint prompt is the check
-# that holds. The command is cut into simple commands at ; & | ( ) and backticks outside quotes (and at
-# $( and backticks inside double quotes). A name inside a quoted string that is not run is not caught,
-# nor one built at run time or by a glob. Where the command can't be cut (no awk) or is too long to
-# check in the hook's time, it is denied.
+# that holds. runs_signoff cuts the command into simple commands at ; & | ( ) and backticks outside quotes (and at
+# $( and backticks inside double quotes). reads_signoff, further down, takes the words that a shell gets, and also sees
+# the script behind a program the guard doesn't know, in a pipe, and as a copy or a link that the command makes. A name
+# built at run time or by a glob is not caught. Where the command can't be cut (no awk) or is too long to check in the
+# hook's time, it is denied.
 # The longest command checked, in bytes (the C locale counts a multibyte character as several, which only errs
 # toward denying). Bash 3.2 is quadratic on a backslash-heavy command in a multibyte locale: 8000 took 20 s there.
 signoff_max=4000
@@ -402,35 +409,44 @@ takes_value='^(sudo -([^CDRTUghprtu-]*[CDRTUghprtu]|-(user|other-user|group|host
 takes_value+='|doas -[^aCu-]*[aCu]|env -([^aCPSu-]*[aCPu]|-[auc][a-z0-9]*)|nice -([^n-]*n|-adjustment)|timeout -([^ks-]*[ks]|-(kill-after|signal))'
 takes_value+='|xargs -([^EIJLPRSadns-]*[EIJLPRSadns]|-(arg-file|delimiter|max-args|max-procs|max-chars|process-slot-var))'
 takes_value+='|stdbuf -([ioe]|-(input|output|error))|caffeinate -[^tw-]*[tw]|xcrun --?(sdk|toolchain)|time -([^fo-]*[fo]|-[fo][a-z]*)|exec -[^a-]*a)$'
+signoff_names='(signoff-agent-pr|touchid\.swift)([^[:alnum:]_-]|$)'
+# To a Mac's disk, a name is the same in capitals.
+small_names() { sed -E 's/[Ss][Ii][Gg][Nn][Oo][Ff][Ff]-[Aa][Gg][Ee][Nn][Tt]-[Pp][Rr]/signoff-agent-pr/g; s/[Tt][Oo][Uu][Cc][Hh][Ii][Dd]\.[Ss][Ww][Ii][Ff][Tt]/touchid.swift/g; s/[Aa][Gg][Ee][Nn][Tt]-[Aa][Uu][Tt][Oo][Mm][Ee][Rr][Gg][Ee]/agent-automerge/g'; }
+# Sets i to the place in words of the program that runs, behind the ones that run another. xargs is 1 when `xargs` is one of these.
+find_program() {
+  local w runner=''
+  i=0 xargs=0
+  while (( i < ${#words[@]} )); do
+    w=${words[i]}
+    if [[ -n $runner && "$runner $w" =~ $takes_value ]]; then i=$((i + 2)); continue; fi
+    case $w in
+      [\$\`]*|'{'?*) break ;;
+      env|genv|exec|caffeinate|time|nice|stdbuf|sudo|doas|xargs|timeout|xcrun|*/env|*/genv|*/caffeinate|*/time|*/nice|*/stdbuf|*/sudo|*/doas|*/xargs|*/timeout|*/xcrun)
+        runner=${w##*/} runner=${runner/genv/env} i=$((i + 1)); [[ $runner != xargs ]] || xargs=1 ;;
+      command) [[ ${words[i + 1]:-} == -[vV] ]] && i=${#words[@]}; i=$((i + 1)) ;;
+      '>'|'>>'|'<') i=$((i + 2)) ;;
+      *=*|-*|[0-9]*|'>'*|'<'*|'{'|'!'|do|then|else|elif|if|while|until|nohup|setsid|builtin) i=$((i + 1)) ;;
+      *)
+        # A wrapper by its path (/usr/bin/env) is still a wrapper.
+        if [[ $w != *=* ]]; then
+          case ${w##*/} in
+            nohup|setsid) i=$((i + 1)); continue ;;
+          esac
+        fi
+        break ;;
+    esac
+  done
+}
 runs_signoff() {
   local LC_ALL=C   # bytes, as in the awk: bash 3.2 is quadratic on multibyte text, and nothing here needs it
-  local segs seg claude_run=0 words i w base lead runner names='(signoff-agent-pr|touchid\.swift)([^[:alnum:]_-]|$)'
+  local segs seg claude_run=0 words i xargs base lead
   segs=$(simple_commands) || return 2
+  segs=$(tr -d "\"'\\\\" <<<"$segs" | small_names)
   while IFS= read -r seg; do
     [[ $seg == $'\001PIPE' ]] && continue
-    seg=${seg//[\"\'\\]/}
     [[ $seg == *[![:space:]]* ]] || continue
     read -ra words <<<"$seg"
-    i=0 runner=''
-    while (( i < ${#words[@]} )); do
-      w=${words[i]}
-      if [[ -n $runner && "$runner $w" =~ $takes_value ]]; then i=$((i + 2)); continue; fi
-      case $w in
-        env|genv|exec|caffeinate|time|nice|stdbuf|sudo|doas|xargs|timeout|xcrun|*/env|*/genv|*/caffeinate|*/time|*/nice|*/stdbuf|*/sudo|*/doas|*/xargs|*/timeout|*/xcrun)
-          runner=${w##*/} runner=${runner/genv/env} i=$((i + 1)) ;;
-        command) [[ ${words[i + 1]:-} == -[vV] ]] && continue 2; i=$((i + 1)) ;;
-        '>'|'>>'|'<') i=$((i + 2)) ;;
-        *=*|-*|[0-9]*|'>'*|'<'*|'{'|'!'|do|then|else|elif|if|while|until|nohup|setsid|builtin) i=$((i + 1)) ;;
-        *)
-          # A wrapper by its path (/usr/bin/env) is still a wrapper.
-          if [[ $w != *=* ]]; then
-            case ${w##*/} in
-              nohup|setsid) i=$((i + 1)); continue ;;
-            esac
-          fi
-          break ;;
-      esac
-    done
+    find_program
     if (( i < ${#words[@]} )); then
       base=${words[i]##*/}
       lead_options "${words[@]:i+1}"
@@ -438,11 +454,11 @@ runs_signoff() {
       case $base in
         signoff-agent-pr) return 0 ;;
         swift*) [[ $rest =~ touchid\.swift([^[:alnum:]_-]|$) && $lead != *" -typecheck "* ]] && return 0 ;;
-        source|.|eval) [[ $rest =~ $names ]] && return 0 ;;
+        source|.|eval) [[ $rest =~ $signoff_names ]] && return 0 ;;
         bash|sh|zsh|dash|ksh|fish)
           # -n alone is a syntax check; with -c the string runs, wherever the -n stands, and a + option
           # (+n) turns -n off again.
-          if [[ $rest =~ $names ]]; then
+          if [[ $rest =~ $signoff_names ]]; then
             [[ $lead =~ [[:space:]]-[a-zA-Z]*n[a-zA-Z]*[[:space:]] && ! $lead =~ [[:space:]]-[a-zA-Z]*c[a-zA-Z]*[[:space:]] && $lead != *" +"* ]] || return 0
           fi ;;
         claude) claude_run=1 ;;
@@ -455,14 +471,177 @@ runs_signoff() {
   if (( claude_run )) && [[ $cmd == *signoff-agent-pr* || $(tr -d "\"'\\\\" <<<"$cmd") == *signoff-agent-pr* ]]; then return 0; fi
   return 1
 }
-if grep -Eq -- "signoff-agent-pr|touchid\.swift" <<<"$(tr -d "\"'\\\\" <<<"$cmd")"; then
+# The same with the words that read_commands gives, for what stands behind an unknown program, in a string, a pipe, a copy, a link or
+# a variable. A file that may be a copy of the script, and a variable or a {} that may hold its name, count as `signoff-copy`.
+copies=' ' texts=0
+# users_own <what stands behind the script's name>: whether this run is the user's. Of agent-automerge only `resume` is, or a word
+# that may be it.
+users_own() {
+  [[ $signoff_names == *automerge* ]] || return 0
+  [[ " $* " != *' pause '* && " $* " != *' status '* && $* == *[\$\`{*?[]* || $* == *resume* || " $* " == *' signoff-copy '* ]]
+}
+# What reads a file or takes a text. Behind any other program, a script's name is taken for what that program starts.
+readers='git|gh|curl|wget|echo|printf|cat|bat|less|more|head|tail|sed|[ef]?grep|rg|ag|ls|stat|file|wc|nl|od|xxd|strings|diff|cmp|comm|sort|uniq|cut|tr|tee|cp|mv|ln|rm|touch|chmod|chown'
+readers+='|install|rsync|ditto|dd|tar|mkdir|shellcheck|shfmt|gsed|column|delta|openssl|patch|xattr|code|md5(sum)?|shasum|sha[0-9]+sum|cksum|jq|which|type|whence|command|test|\[\[?|:|true|false|cd|pushd|ps|p?kill|pgrep'
+readers+='|for|select|case|in|basename|dirname|realpath|readlink|export|local|declare|typeset|readonly|return|exit|set|read|unset|function|alias|#.*'
+linters='(prettier|eslint|biome|markdownlint(-cli2?)?|ruff|black|isort|flake8|pylint|mypy|pyright|yamllint|actionlint|zizmor|codespell|typos)(@.*)?'
+# What stands in front of a linter that another program starts: `uv run --with x ruff`, `bunx prettier`.
+starts_linter='^(uvx|npx|bunx|(uv|bun|pnpm|yarn|npm|poetry|pipx)( tool)? (run|exec|x|dlx))( (--(with|from|package|python|project|group|extra)|-p) [^ ]+| -[^ ]+)*$'
+languages='python[0-9.]*|ruby|node|bun|deno|php|g?awk|perl|osascript|expect'
+starts_signoff() { # starts_signoff <words of a simple command>
+  local words=("$@") i xargs base rest w k letters=''
+  find_program
+  (( i < ${#words[@]} )) || return 1
+  base=${words[i]##*/} k=$((i + 1))
+  if [[ ${words[i]} == [\$\`{]* && ${words[i]} =~ $signoff_names ]]; then ! users_own "${words[@]:i}" || unsure=1; return 1; fi   # `$(which ...)`, `${S:-...}` or a brace
+  # A program in a variable that looks like a shell, and reads the pipe.
+  if (( named )) && [[ ${words[i]} =~ ^\$.*SH(ELL)?\}?$ || ( ${words[i]} == \$* && " ${words[*]:k} " == *' -s '* ) ]]; then ! users_own "${words[@]:k}" || unsure=1; return 1; fi
+  (( ! xargs )) || words+=(signoff-copy)   # xargs puts the names that it reads behind its command
+  rest=" ${words[*]:k} "
+  case $base in
+    signoff-agent-pr | agent-automerge) users_own "${words[@]:k}" ;;
+    signoff-copy) ! users_own "${words[@]:k}" || unsure=1; return 1 ;;
+    swift*) [[ $rest != *" -typecheck "* && ( $rest =~ $signoff_names|\ signoff-copy\  || $rest == *' - '* ) ]] ;;
+    eval) signoff_text "${words[*]:k}" ;;
+    source|.) [[ ${words[k]:-} =~ $signoff_names|^(signoff-copy$|/dev/) ]] && users_own "${words[@]:k+1}" ;;
+    bash|sh|zsh|dash|ksh|fish)
+      while [[ ${words[k]:-} == [-+]?* ]]; do   # its options, and the value of -o
+        [[ ${words[k]} == --* ]] || letters+=${words[k]}
+        [[ ${words[k]} != *[oO] && ${words[k]} != --*file ]] || k=$((k + 1))
+        k=$((k + 1))
+      done
+      w=${words[k]:-}
+      if [[ $letters == *c* ]]; then
+        [[ ! " ${words[*]:k+1} " =~ $signoff_names|\ signoff-copy\  ]] || copies+='$0 $1 $2 $3 $@ $* '   # what stands behind the string
+        signoff_text "$w"
+      elif [[ $letters == *n* && $letters != *+* ]]; then return 1
+      elif [[ $letters == *s* || $w =~ ^(-|/dev/(stdin|fd/[0-9]+))?$ ]]; then (( ! known )) && [[ $rest != *' --version '* ]] && users_own "${words[@]:k}"
+      else [[ $w =~ $signoff_names|^signoff-copy$ ]] && users_own "${words[@]:k+1}"; fi ;;
+    git|gh)   # an alias, and the program of a setting or an option
+      for (( ; k < ${#words[@]}; k++ )); do
+        case ${words[k]} in
+          -c) w=${words[k+1]:-} w=${w#*=} ;;
+          config|alias) w=${words[${#words[@]}-1]} ;;
+          bisect) w=${words[*]:k+2} ;;
+          foreach|-x|--exec|--extcmd) w=${words[*]:k+1} ;;
+          --exec=*|--extcmd=*) w=${words[k]#*=} ;;
+          *) continue ;;
+        esac
+        [[ ! $w =~ $signoff_names ]] || ! signoff_text "${w#!}" || return 0
+      done
+      return 1 ;;
+    vi | vim | nvim) [[ $rest =~ $signoff_names && $rest == *'!'* ]] && users_own "$rest" ;;
+    find)
+      for (( ; k < ${#words[@]}; k++ )); do
+        [[ ! ${words[k]} =~ ^-(exec|ok)(dir)?$ ]] || { starts_signoff "${words[@]:k+1}"; return; }
+      done
+      return 1 ;;
+    *)
+      if [[ $base =~ ^($languages)$ ]]; then
+        # perl hands a script to the shell of its first line.
+        [[ $base == perl && $rest =~ ^(\ -[tTuUwW]+)*\ ([^ ]*/)?signoff-(agent-pr|copy)\  ]] ||
+          [[ $rest =~ $signoff_names && $rest =~ (system|popen|spawn|exec|subprocess|script\ |\`) ]] && users_own "$rest"; return
+      fi
+      [[ ! $base =~ ^($readers|$linters)$ ]] || return 1
+      for (( ; k < ${#words[@]}; k++ )); do
+        w=${words[k]%%[[:space:]]*} w=${w##*/}   # also of a string that it runs, as `watch` does
+        [[ ! $w =~ ^$linters$ || ! ${words[*]:i:k-i} =~ $starts_linter ]] || return 1
+        if [[ $w =~ ^($signoff_names|signoff-copy)$ ]]; then
+          # Most programs that get the name of agent-automerge only read the file.
+          [[ $signoff_names == *automerge* && $cmd != *resume* ]] || ! users_own "${words[@]:k}" || unsure=1
+          return 1
+        fi
+        [[ $w =~ ^($readers|$languages|(ba|z|da|k|fi)?sh|swift.*|source|eval|find|xargs|env)$ ]] || continue
+        if [[ ${words[k]} == *[[:space:]]* ]]; then signoff_text "${words[k]}"; else starts_signoff "${words[@]:k}"; fi
+        return
+      done
+      return 1 ;;
+  esac
+}
+# Whether a text that a shell runs starts one of the files, or may.
+signoff_text() { reads_signoff "$1"; [[ $? != 1 ]]; }
+# reads_signoff <text>: 0 when it starts one of the files, 1 when it doesn't, 2 when it can't be read and 3 when an unknown program or
+# a substitution may.
+reads_signoff() {
+  local LC_ALL=C unsure=0 known=0 named=0 seen='' chain='' array='' dollar='$' records line fields words=() w i k target
+  (( ++texts <= 100 )) || return 2   # each takes about 15 ms
+  [[ $1 != *find* && $1 != *xargs* ]] || copies+='{} '
+  records=$(read_commands "$1" 0 0 1) || [[ $? == 4 ]] || return 2   # 4: a shell refuses the text too
+  records=$(small_names <<<"$records")
+  while IFS= read -r line; do
+    IFS=$'\037' read -ra fields <<<"$line"$'\037'
+    case ${fields[0]:-} in
+      '(')   # behind an array, its words come once more as a command
+        w=${words[*]: -1}
+        [[ $w =~ ^([A-Za-z_][A-Za-z0-9_]*)\+?=($'\035'|$) && $1 == *"${w%%=*}=("* ]] && array=${BASH_REMATCH[1]}
+        continue ;;
+      text)
+        reads_signoff "$(tr '\033\036' '$\n' <<<"${fields[2]:-}")"
+        case $? in 0) return 0 ;; 1) known=1 ;; esac
+        continue ;;
+      run) ;;
+      *) continue ;;
+    esac
+    [[ ${fields[1]} == "$chain" ]] || named=0
+    [[ $seen != "${fields[1]}".* ]] || named=1   # behind the end of a ( ) that may print the script
+    words=() target=''
+    for (( k = 4; k < ${#fields[@]}; k++ )); do
+      w=${fields[k]#$'\034'}; w=${w//$'\036'/$'\n'}; w=${w//$'\033'/$dollar}
+      if [[ $w == '>' ]]; then target+="${fields[k+1]##*/} "; k=$((k + 1)); continue; fi
+      if [[ $w == '<' ]]; then k=$((k + 1)); [[ ! ${fields[k]:-} =~ $signoff_names && $copies != *" ${fields[k]##*/} "* ]] || named=1; continue; fi
+      # A program that a variable names, and an alias.
+      if [[ $w =~ $signoff_names && ( $w =~ ^[A-Za-z0-9_]*(EDITOR|VISUAL|PAGER|BROWSER|SHELL|ENV|ASKPASS|COMMAND|SSH|DIFF|LESSOPEN)= || ${words[0]:-} == alias ) ]]; then
+        ! signoff_text "${w#*=}" || return 0
+      fi
+      line=${w##*[/=]} line=${line/#\$\{/\$}
+      [[ $line == '{}' ]] || line=${line%%[\}\[]*}
+      if [[ -n $line && $copies == *" $line "* ]]; then
+        if [[ $w =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then w=${w%%=*}=signoff-copy; else w=signoff-copy; fi
+      fi
+      words+=("$w")
+    done
+    if [[ -n $array ]]; then [[ ! "${words[*]:-} " =~ $signoff_names ]] || copies+="\$$array "; array=''; continue; fi   # the words of an array
+    if (( ${#words[@]} )); then ! starts_signoff "${words[@]}" || return 0; fi
+    known=0
+    [[ ! " ${words[*]:-} " =~ $signoff_names|[\ =]signoff-copy\  ]] || named=1
+    [[ -z $seen || ! ${words[0]:-} =~ ^(\}|done|fi|esac)$ ]] || named=1   # the end of a group, which may print the script
+    (( ! named )) || seen=${fields[1]}
+    # Where the command puts what it reads of the script, itself or through a pipe, and the variables that hold its name.
+    if (( named )); then
+      copies+=$target
+      (( ${#words[@]} )) || words=('')
+      w=${words[${#words[@]}-1]##*[/,]}
+      # The program that gets the name, also in a group and behind one that starts it.
+      for (( i = 0; i < ${#words[@]} - 1; i++ )); do [[ ${words[i]} == command || ! ${words[i]##*/} =~ ^($readers)$ ]] || break; done
+      case ${words[i]##*/} in
+        cp|ln|mv|install|rsync|ditto) copies+="${w%\}} " ;;
+        tee) for w in "${words[@]:i+1}"; do copies+="${w##*/} "; done ;;
+        set) copies+='$1 $2 $3 $@ $* ' ;;
+        for|select) copies+="\$${words[i+1]:-} " ;;
+        read) for w in "${words[@]:i+1}"; do copies+="\$$w "; done ;;
+      esac
+      for (( k = 0; k < ${#words[@]}; k++ )); do
+        w=${words[k]}
+        if [[ $w =~ ^([A-Za-z_][A-Za-z0-9_]*)=(.*signoff-agent-pr|.*agent-automerge|signoff-copy) ]]; then copies+="\$${BASH_REMATCH[1]} "
+        elif [[ $w == of=* ]]; then copies+="${w##*[/=]} "
+        elif [[ ${words[i]} == curl && $w =~ ^(-[a-zA-Z]*o|--output)$ ]]; then w=${words[k+1]:-}; copies+="${w##*/} "; fi
+      done
+    fi
+    chain=${fields[1]}; (( ! fields[2] )) || named=0   # behind `&&`, the next command reads nothing of it
+  done <<<"$records"
+  return $(( unsure ? 3 : 1 ))
+}
+signoff_reason="Signing off a PR is the user's: '/signoff-agent-pr' asks for a fingerprint, then adds 'approved'. Leave the PR waiting and tell the user."
+names_signoff=0
+if grep -Eqi -- "signoff-agent-pr|touchid\.swift" <<<"$({ printf '%s\n' "$cmd"; [[ $cmd != *\\$'\n'* ]] || joined "$cmd"; } | tr -d "\"'\\\\")"; then
+  names_signoff=1
   could_not_check="The guard could not check this command for a sign-off run (it is too long, or it could not be parsed). Put long text in a file with the Write tool and pass the file."
   if signoff_too_long; then
     deny "$could_not_check"
   fi
   runs_signoff; rc=$?
   if (( rc == 0 )); then
-    deny "Signing off a PR is the user's: '/signoff-agent-pr' asks for a fingerprint, then adds 'approved'. Leave the PR waiting and tell the user."
+    deny "$signoff_reason"
   elif (( rc != 1 )); then
     deny "$could_not_check"
   fi
@@ -542,7 +721,7 @@ choice='\{[^{}]*,'   # so can a variable or {a,b} inside one: pu${X}h, pu{s,}h
 gets_text='(^|[^[:alnum:]_.-])((ba|z|da|k|fi)?sh|source|chmod|parallel|\.)([^[:alnum:]_.-]|$)'
 behind_path="/[^[:space:]]+[[:space:]]([^;&|]*[[:space:]])?$judged_command([^[:alnum:]_-]|\$)"   # `./g push`, where ./g may be a link to git
 names_one "$cmd" || [[ $cmd =~ $escapes || $cmd =~ $choice || $cmd == *[\$\`]* || ( $cmd == *[\|\<\>]* && $cmd =~ $gets_text ) || $cmd =~ $behind_path ]] ||
-  { [[ $typed == *gh* || $typed == *curl* ]] && has "${w}(gh|curl)([^[:alnum:]_-]|$)"; } || exit 0
+  { [[ $typed == *gh* || $typed == *curl* ]] && has "${w}(gh|curl)([^[:alnum:]_-]|$)"; } || (( names_signoff || names_automerge )) || exit 0
 
 # `-n` alone or in a group (`-anm`) at the end of what echo or printf prints: a flag that skips the hooks of commit and am. A
 # letter that takes a value has the rest (`-nm x`). Without one, an `-n` in front of other words is the option of echo.
@@ -565,6 +744,8 @@ ends_in_n='[[:space:]]["'"'"']?-[aeiopqsvz]*n[aeiopqsvz]*([cCFmStu][^)`;|&}]*)?[
 #   or <chain>                  this chain stands behind a `||`, so its first command may be skipped
 #   args <words> and back       around the commands of a function's body, which come again where the function is called
 #   changed                     printed first: a shell gets a text of the command that another program has changed
+# read_commands <text> <cautious> <reacts> [1]: the switches are arguments, because a function sees the variables of its callers. With
+# the 1, every simple command is a run, and a file that it reads or writes is a `<` or a `>` and the name of the file in it.
 # Commands joined by `&&` share a chain: each runs only if the ones before it worked. A chain inside parentheses
 # has the outer chain's number in front (2.5 is inside 2).
 # Words come without their quotes, with \036 for a newline, with \033 for a `$` in single quotes or after a backslash (a
@@ -575,7 +756,7 @@ ends_in_n='[[:space:]]["'"'"']?-[aeiopqsvz]*n[aeiopqsvz]*([cCFmStu][^)`;|&}]*)?[
 # Exits 4 when a quote or a parenthesis never closes (then the text was not read the way the shell reads it), and 3
 # when there is more to judge than the hook's time allows: 100 lines, or 5000 words in one command.
 read_commands() {
-  printf '%s' "$1" 2>/dev/null | LC_ALL=C awk -v cautious="$cautious" -v reacts="$reacts" -v takes_value="$takes_value" -v takes_command="$takes_command" -v ends_in_n="$ends_in_n\$" \
+  printf '%s' "$1" 2>/dev/null | LC_ALL=C other_names="${twins[*]%%=*}" awk -v cautious="$2" -v reacts="$3" -v all="${4:-0}" -v takes_value="$takes_value" -v takes_command="$takes_command" -v ends_in_n="$ends_in_n\$" \
     -v stand_in="$stand_in" -v judged_command="$judged_command" '
   # A word grows in parts, so that a long one is not copied once per character. loose is 1 when it has a variable, a
   # substitution or a brace outside quotes: a shell may cut it into several words, so it is printed after a \034.
@@ -594,7 +775,7 @@ read_commands() {
     if (redirect ~ /</ && feed && program ~ /^([}]|done|fi|esac)$/) closed = 2   # what the group makes of it
     if (redirect == "<<") { heredoc[++waiting] = word; expands[waiting] = !quoted }
     else if (redirect == "<<<") text(word)
-    else if (redirect) named[base(word)]
+    else if (redirect) { named[base(word)]; if (all && redirect ~ />|<$/) line = line "\037" (redirect ~ />/ ? ">" : "<") "\037" word }
     else {
       if (word ~ /^(-[^aCPSu-]*S|--s|[$`]|-.*[$`])/ && has_env) keep = 1
       if (word == "xargs" && line ~ /\037rtk(\037proxy)?$/) at = 1   # rtk runs it
@@ -748,7 +929,7 @@ read_commands() {
     if (!keep && line ~ /[$`]/ && line ~ ("\037" judged_command "(\037|$)")) varies = keep = 1   # `mytool $G push`
     if (sets && !keep) { if (length(line) > 2000 || ++setters > 300) sets = 0; else free++ }
     if (keep && (varies || program == "ln" || program ~ takes_command || line ~ /^\037\034?[^\037=]*[$`]/) && ++varied <= 300) free++   # a cheap one: most are no command that is judged here
-    if (keep || sets) {
+    if (keep || sets || (all && line)) {
       # A `cd` before a pipe moves nothing after it. In the last part of a pipe it does in zsh and not in bash, so
       # there it is a chain of its own that may not run.
       moves = line ~ /^(\037(do|then|else|elif|if|while|until|time(\037-p)?|!|\{|command|builtin|noglob|nocorrect|repeat\037[^\037]*|[A-Za-z_][A-Za-z0-9_]*=[^\037]*))*\037(cd|pushd|popd)(\037|$)/
@@ -992,7 +1173,7 @@ read_commands() {
       if (c == "#" && !has) { while (i < n && C[i + 1] != "\n") i++; continue }
       if (c ~ /[<>]/ && C[i + 1] == "(" && redirect == "") { open("<"); i++; continue }   # <(...) and >(...) are a word, the name of a file
       if (c ~ /[<>]/ || (c == "&" && C[i + 1] == ">")) {
-        if (word part ~ /^[0-9]+$/) { word = part = ""; has = 0 }
+        if (word part ~ /^([0-9]+|\{[A-Za-z_][A-Za-z0-9_]*\})$/) { word = part = ""; has = 0 }   # the number of a file, or a variable that gets it
         end_word()
         for (; C[i] ~ /[<>&|]/; i++) redirect = redirect C[i]
         if (redirect == "<<" && C[i] == "-") i++
@@ -1040,7 +1221,7 @@ read_commands() {
   {
     inner_dollar = cautious ? "$" : "\033"; gsub(/\002/, ""); gsub(/[\033-\037]/, "?")
     gsub(/\$\{([=~^]|\(z\))+/, "${"); gsub(/\$[=~^]+/, "$")   # ${=A}, $=A and ${(z)A} are $A, which zsh then cuts into words
-    n = split($0, C, ""); chain = chains = fresh = leads = at = first = 1
+    n = split($0, C, ""); chain = chains = fresh = leads = at = first = 1; free = all * 5000
     scan(1, n, "")
     end_command(); while (nested > nests[d]) end_loop()
     if (m - free > 100) exit 3
@@ -1066,6 +1247,16 @@ read_commands() {
     if (d || q != "") exit 4
   }' 2>/dev/null
 }
+
+if (( names_signoff )); then
+  reads_signoff "$cmd"; rc=$?
+  if (( rc == 2 )); then deny "$could_not_check"; elif (( rc != 1 )); then deny "$signoff_reason"; fi
+fi
+if (( names_automerge )) && ! signoff_too_long; then
+  signoff_names='(agent-automerge)([^[:alnum:]_-]|$)' copies=' ' texts=0
+  reads_signoff "$cmd"; rc=$?
+  (( rc == 1 || rc == 2 )) || deny "$resume_reason"
+fi
 
 shopt -u patsub_replacement 2>/dev/null   # bash 5.2 gives an `&` in the replacement a meaning
 # Puts $1 in `filled`, with the folder reached by now for `$(pwd)`, and with the value of each variable that the
@@ -3053,7 +3244,7 @@ judge() {
   local commands status line words raw split each whole joined sure sets names runner in_env bare was k within=$chain chain=$chain outer=() first handed
   local lines=() at given=() values=() loop_at=() loop_name=() loop_next=() loop_end=() loop_from=() loop_full=()
   local sets_one='\$\{[A-Za-z_][A-Za-z0-9_]*:?='   # `: ${B:=main}`
-  commands=$(read_commands "$1"); status=$?
+  commands=$(read_commands "$1" "$cautious" "$reacts"); status=$?
   while IFS= read -r line; do lines+=("$line"); done <<<"$commands"
   for (( at = 0; at < ${#lines[@]}; at++ )); do
     IFS=$'\037' read -ra words <<<"${lines[at]}"$'\037'   # `read` drops an empty last field

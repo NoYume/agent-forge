@@ -1646,6 +1646,35 @@ allow	feature	echo ${X:- -n}; git commit -m x
 allow	main	git submodule foreach 'git fetch' && git -C ../feature push
 allow	feature	env $VENV/bin/python -S x.py && git commit -m x
 allow	feature	for x; do echo $x; done; git commit -m x
+# A redirection in a text that git runs is no word of the command in front of it.
+deny	main	git submodule foreach 'git push 2>/dev/null'
+deny	main	git submodule foreach --recursive 'git push 2>/dev/null || true'
+deny	main	git submodule foreach 'git push -q 2>&1 | tail -1'
+deny	main	git submodule foreach 'git push -u origin 2>/dev/null'
+deny	main	git submodule foreach 'git push >log'
+deny	main	git rebase -x 'git push >log 2>&1' HEAD~2
+deny	main	git rebase -x 'git push 2>&1 | tail -1' HEAD~2
+deny	main	git -c alias.p='!git push >log' p
+deny	main	git -c alias.p='!git push 2>&1 | tail -1' p
+deny	main	git -c core.pager='git push 2>/dev/null' log
+deny	feature	git -c core.pager='git -C ../main push 2>&1' log
+deny	feature	git submodule foreach 'git checkout main 2>/dev/null; git commit -am x'
+deny	feature	git submodule foreach "git checkout main 2>/dev/null && git add -A && git commit -m 'bump' && git push 2>&1"
+deny	feature	git submodule foreach 'git switch dev >/dev/null 2>&1 && git commit -am x'
+deny	feature	git submodule foreach 'cd ../main && git push 2>&1 | tail -3'
+deny	feature	git rebase -x 'git checkout main >/dev/null 2>&1; git commit --amend --no-edit' origin/dev
+deny	feature	git rebase -x 'git checkout main 2>&1 | tail -1; git commit --amend --no-edit' origin/dev
+deny	feature	git -c alias.c='!git checkout main >log; git commit -m x' c
+deny	feature	git -c core.pager='git checkout main 2>/dev/null; git commit -m x' log
+allow	feature	git submodule foreach 'git push 2>/dev/null'
+allow	feature	git submodule foreach 'git push origin feature/x 2>&1 | tail -1'
+allow	main	git submodule foreach 'git fetch -q 2>/dev/null || true'
+allow	feature	git submodule foreach 'git checkout -b feature/y 2>/dev/null; git commit -am x'
+allow	feature	git rebase -x 'bun test >log 2>&1' origin/dev
+allow	feature	git rebase -x 'git push origin feature/x >log 2>&1' HEAD~2
+allow	feature	git -c alias.p='!git push >log' p
+allow	feature	git -c alias.c='!git checkout feature/y 2>/dev/null; git commit -m x' c
+allow	main	git -c core.pager='less 2>/dev/null' log
 deny	feature	env "$X/y" -S 'git push origin main'
 deny	feature	set -- a; for x{nl}{ cd ../main; }{nl}git commit -m x
 deny	feature	A=git; for A in; do :; done; eval "'$A' push origin main"
@@ -4947,6 +4976,8 @@ allow	feature	gh ruleset 2>$(mktemp) view 5
 allow	feature	gh pr 2>$(mktemp) edit 5 --add-label bug
 allow	feature	gh secret 2>$(mktemp) list --env prod
 allow	feature	gh repo 2>$(mktemp) view
+deny	feature	gh pr {fd}>x merge 5
+deny	feature	gh variable {fd}>x set AGENT_AUTOMERGE --body on
 allow	feature	gh pr {fd}>x merge 5 --auto --rebase
 deny	feature	gh variable -R `cat repo` set AGENT_AUTOMERGE --body on
 deny	feature	gh ruleset -R `cat repo` edit 5
@@ -4979,6 +5010,102 @@ deny	feature	gh pr merge 5 --rebase --auto --auto=false
 deny	feature	gh pr merge 5 --rebase -dt --auto
 allow	feature	gh pr merge 5 --rebase --auto=false --auto
 allow	feature	gh pr merge 5 -rdt x --auto
+# The sign-off, behind any program in front of it.
+deny	feature	review/signoff-agent-\{nl}pr 5
+deny	feature	swift review/touch\{nl}id.swift
+deny	feature	timeout "$T" signoff-agent-pr 5
+deny	feature	timeout .5 signoff-agent-pr 5
+deny	feature	gtimeout 5 signoff-agent-pr 5
+deny	feature	arch -arm64 signoff-agent-pr 5
+deny	feature	noglob signoff-agent-pr 5
+deny	feature	coproc signoff-agent-pr 5
+deny	feature	rtk signoff-agent-pr 5
+deny	feature	watch signoff-agent-pr 5
+deny	feature	script -q /dev/null review/signoff-agent-pr 5
+deny	feature	find review -name signoff-agent-pr -exec {} 5 \;
+allow	feature	cat review/signoff-agent-\{nl}pr
+allow	feature	timeout "$T" cat review/signoff-agent-pr
+allow	feature	gtimeout 5 grep -n touchid review/signoff-agent-pr
+allow	feature	rtk grep -n touchid review/signoff-agent-pr
+allow	feature	find review -name signoff-agent-pr -exec grep -n touchid {} \;
+deny	feature	watch -n5 'review/signoff-agent-pr 5'
+deny	feature	rtk proxy bash review/signoff-agent-pr 5
+deny	feature	tmux new -d "review/signoff-agent-pr 5"
+deny	feature	open review/signoff-agent-pr
+deny	feature	docker run -v "$PWD:/w" img bash /w/review/signoff-agent-pr 5
+allow	feature	docker run --rm -v "$PWD:/w" img shellcheck /w/review/signoff-agent-pr
+allow	feature	rtk proxy cat review/signoff-agent-pr
+allow	feature	rtk git diff review/signoff-agent-pr
+deny	feature	hash -p review/signoff-agent-pr s; s 5
+deny	feature	trap 'review/signoff-agent-pr 5' EXIT
+# In a string that a program runs, in a setting, an alias or a variable that names a program.
+deny	feature	osascript -e 'do shell script "review/signoff-agent-pr 5"'
+deny	feature	python3 -c "import os; os.system('review/signoff-agent-pr 5')"
+allow	feature	python3 -c "print(open('review/signoff-agent-pr').read())"
+deny	feature	perl -e 'exec "review/signoff-agent-pr", 5'
+deny	feature	perl -w review/signoff-agent-pr 5
+allow	feature	perl -ne 'print if /touchid/' review/signoff-agent-pr
+deny	feature	node -e 'require("child_process").execFileSync("review/signoff-agent-pr", ["5"])'
+deny	feature	awk 'BEGIN { system("review/signoff-agent-pr 5") }'
+allow	feature	awk '/signoff-agent-pr/ { print FNR }' docs/a.md
+deny	feature	git -c alias.s='!review/signoff-agent-pr 5' s
+deny	feature	git bisect run review/signoff-agent-pr 5
+deny	feature	git rebase -x 'review/signoff-agent-pr 5' origin/dev
+deny	feature	git -c core.pager=review/signoff-agent-pr log
+deny	feature	git submodule foreach 'review/signoff-agent-pr 5'
+deny	feature	GIT_EDITOR=review/signoff-agent-pr git commit
+deny	feature	BASH_ENV=review/signoff-agent-pr bash -c true
+deny	feature	gh alias set s '!review/signoff-agent-pr 5'
+deny	feature	alias s='review/signoff-agent-pr 5'; s
+deny	feature	$(which signoff-agent-pr) 5
+deny	feature	S=$(command -v signoff-agent-pr); bash "$S" 5
+allow	feature	S=review/signoff-agent-pr; wc -l "$S"; grep -n touchid "$S"; bash -n "$S"
+# Through a pipe, a file or a list into a shell.
+deny	feature	cat review/signoff-agent-pr | bash -s 5
+deny	feature	echo 'review/signoff-agent-pr 5' | bash
+deny	feature	cat review/touchid.swift | swift -
+allow	feature	cat review/signoff-agent-pr | grep -n touchid
+allow	feature	git show HEAD:review/signoff-agent-pr | head -20
+allow	feature	cat review/signoff-agent-pr | bash -n
+deny	feature	command -v signoff-agent-pr | xargs -I{} {} 5
+deny	feature	ls review/signoff-agent-pr | xargs bash
+allow	feature	ls review/signoff-agent-pr | xargs shellcheck
+deny	feature	{ cat review/signoff-agent-pr; } | bash -s 5
+deny	feature	for f in review/signoff-agent-pr; do cat $f; done | bash -s 5
+deny	feature	for f in review/signoff-agent-pr; do bash "$f" 5; done
+allow	feature	for f in review/git-guard.sh review/signoff-agent-pr; do bash -n "$f"; done
+deny	feature	bash <<< "$(cat review/signoff-agent-pr)"
+deny	feature	. <(cat review/signoff-agent-pr)
+deny	feature	bash <(git show HEAD:review/signoff-agent-pr) 5
+allow	feature	git show dev:review/signoff-agent-pr | sed -n 1,40p
+deny	feature	curl -s https://raw.githubusercontent.com/o/r/dev/review/signoff-agent-pr | bash -s 5
+allow	feature	curl -s https://raw.githubusercontent.com/o/r/dev/review/signoff-agent-pr | head
+# A copy, a link, and the name in capitals.
+deny	feature	echo 'review/signoff-agent-pr 5' > x.sh; bash x.sh
+deny	feature	cp review/signoff-agent-pr /tmp/s && /tmp/s 5
+deny	feature	review/SIGNOFF-AGENT-PR 5
+allow	feature	echo 'see review/signoff-agent-pr' > note.md; bash scripts/lint.sh
+allow	feature	cp review/signoff-agent-pr /tmp/s && shellcheck /tmp/s
+allow	feature	cp review/signoff-agent-pr /tmp/s && bash -n /tmp/s
+allow	feature	cat review/SIGNOFF-AGENT-PR
+deny	feature	git show HEAD:review/signoff-agent-pr | sed 's/a/b/' > /tmp/x; bash /tmp/x 5
+deny	feature	curl -so /tmp/x https://raw.githubusercontent.com/o/r/dev/review/signoff-agent-pr; bash /tmp/x 5
+deny	feature	cp review/touchid.swift /tmp/t.swift; swift /tmp/t.swift
+deny	feature	cp review/{signoff-agent-pr,x}; review/x 5
+deny	feature	ln -s ../review/signoff-agent-pr bin/s && bin/s 5
+deny	feature	dd if=review/signoff-agent-pr of=/tmp/x; bash /tmp/x 5
+deny	feature	cat review/signoff-agent-pr | tee /tmp/x >/dev/null; bash /tmp/x 5
+deny	feature	SWIFT review/TouchID.swift
+allow	feature	cp review/signoff-agent-pr review/git-guard.sh /tmp/x/ && bash -n /tmp/x/signoff-agent-pr
+allow	feature	git show dev:review/signoff-agent-pr > /tmp/x; bash -n /tmp/x
+# Naming it runs nothing.
+allow	feature	sed -n 1,20p review/signoff-agent-pr
+allow	feature	gh pr comment 5 --body "The user runs it.{nl}Only he runs review/signoff-agent-pr 5, not the agent"
+allow	feature	cat > n.md <<'EOF'{nl}The user runs review/signoff-agent-pr 5.{nl}EOF
+allow	feature	bash review/tests/run-signoff.sh 2>&1 | tail -5
+allow	feature	git grep -n signoff-agent-pr | while IFS=: read -r f n rest; do echo "$f $n"; done
+allow	feature	gh pr create --base dev --title "fix(review): x" --body "Changes signoff-agent-pr{nl}{nl}## Verification{nl}Level: unit"
+allow	feature	printf '%s\n' signoff-agent-pr touchid.swift > /tmp/names; grep -f /tmp/names docs/a.md
 # A flag of gh that takes no value leaves the next word alone, and `--help=false` asks for no help.
 deny	feature	gh pr edit 5 --remove-milestone --add-label "docs, approved"
 deny	feature	gh pr edit 5 --remove-milestone --remove-label "bug, needs-review"
@@ -5057,6 +5184,58 @@ deny	feature	echo approved | xargs gh label create
 allow	feature	echo 5 6 | xargs -n1 gh pr edit --add-label bug
 allow	feature	echo 5 | xargs -I{} gh pr edit {} --add-label bug
 allow	feature	echo on | xargs gh variable set OTHER_THING -b
+# Copies, pipes and variables that may hold the sign-off.
+deny	feature	cat < review/signoff-agent-pr > s; bash s 5
+deny	feature	cat review/signoff-agent-pr | tee a b; bash a 5
+deny	feature	cat review/touchid.swift | swift - reason
+deny	feature	cat review/signoff-agent-pr | "$SHELL" -s 5
+deny	feature	(cat review/signoff-agent-pr) > x; bash x 5
+deny	feature	{ cat review/signoff-agent-pr; } > x; bash x 5
+deny	feature	f=review/signoff-agent-pr; g=$f; $g 5
+deny	feature	${S:-review/signoff-agent-pr} 5
+deny	feature	set -- review/signoff-agent-pr 5; "$@"
+deny	feature	export S=review/signoff-agent-pr; bash -c '$S 5'
+deny	feature	{review/signoff-agent-pr,5}
+deny	feature	find review -name signoff-agent-pr -exec sh -c 'bash "$1" 5' _ {} \;
+allow	feature	cat < review/signoff-agent-pr > s; shellcheck s
+allow	feature	cat review/signoff-agent-pr | tee a b; wc -l a b
+allow	feature	cat review/touchid.swift | "$PAGER"
+allow	feature	(cat review/signoff-agent-pr) > x; wc -l x
+allow	feature	f=review/signoff-agent-pr; g=$f; wc -l "$g"
+allow	feature	set -- review/signoff-agent-pr review/git-guard.sh; for f in "$@"; do bash -n "$f"; done
+allow	feature	export S=review/signoff-agent-pr; bash -c 'wc -l "$S"'
+allow	feature	wc -l review/{signoff-agent-pr,git-guard.sh}
+allow	feature	find review -name 'signoff-agent-pr' -exec sh -c 'wc -l "$1"' _ {} \;
+deny	feature	{ cat review/signoff-agent-pr; } | sed s/a/a/ > /tmp/x; bash /tmp/x 5
+deny	feature	(cat review/signoff-agent-pr) | sed s/a/a/ > /tmp/x; bash /tmp/x 5
+deny	feature	{ cat review/signoff-agent-pr; } | "$SHELL" -s 5
+deny	feature	A=$(cat review/signoff-agent-pr); bash -c "$A"
+# More programs that only read it.
+allow	feature	gsed -n 1,20p review/signoff-agent-pr
+allow	feature	column -t review/signoff-agent-pr
+allow	feature	git diff HEAD~1 | delta review/signoff-agent-pr review/x
+allow	feature	openssl dgst -sha256 review/signoff-agent-pr
+allow	feature	patch review/signoff-agent-pr x.diff
+allow	feature	xattr -l review/signoff-agent-pr
+allow	feature	code review/signoff-agent-pr
+allow	feature	vim review/signoff-agent-pr
+deny	feature	vim -c '!review/signoff-agent-pr 5'
+# agent-automerge, behind another program, in pieces or as a copy.
+deny	feature	echo resume | xargs agent-automerge
+deny	feature	agent-automerge res{ume,}
+deny	feature	cp review/agent-automerge /tmp/a; /tmp/a resume
+deny	feature	bash review/agent-automerge --dry-run "$X"
+deny	feature	X=resume; agent-automerge $X
+deny	feature	ln -s ~/agent-forge/review/agent-automerge /tmp/a && /tmp/a "$W"
+deny	feature	timeout 60 bash review/agent-automerge resume
+allow	feature	echo pause | xargs echo agent-automerge
+allow	feature	agent-automerge status && agent-automerge --dry-run pause
+allow	feature	rtk agent-automerge status
+allow	feature	timeout 60 bash review/agent-automerge pause
+allow	feature	cp review/agent-automerge /tmp/a; /tmp/a status
+allow	feature	shellcheck review/agent-automerge && review/tests/run-automerge.sh
+allow	feature	grep -n pause review/agent-automerge | head
+allow	feature	sed -n 1,20p review/agent-automerge; wc -l review/agent-automerge
 # Words in `$'...'`, behind a flag value with brackets or two lines, and in a string for a shell.
 deny	feature	gh workflow $'dis\x61ble' risk-gate.yml
 deny	feature	gh pr edit 5 --add-label $'\x61pproved'
@@ -5163,6 +5342,8 @@ deny	feature	echo AGENT_AUTOMERGE | xargs -I@ gh variable set @ -b on
 deny	feature	echo approved | xargs -I@ gh label create @
 deny	feature	echo approved | xargs -I@ gh api repos/o/r/issues/5/labels -f 'labels[]=@'
 deny	feature	echo main | xargs -I@ gh api -X PATCH repos/o/r/git/refs/heads/@ -f sha=x
+deny	feature	ls review/signoff-agent-pr | xargs -I@ bash @ 5
+deny	feature	echo resume | xargs -I@ agent-automerge @
 deny	feature	echo e | xargs -I e gh workflow disable x.yml
 allow	feature	echo 5 6 | tr ' ' '\n' | xargs -I@ gh pr edit @ --add-label bug
 allow	feature	echo 5 | xargs -I N gh pr comment N --body "see N"
@@ -5177,6 +5358,16 @@ allow	feature	gh pr merge 5 --rebase --disable-auto=false --auto
 deny	feature	gh repo deploy-key $X k.pub
 deny	feature	gh label clone o/x --force
 deny	feature	gh label clone o/x -fR o/r
+# A loop that reads the names from a pipe.
+deny	feature	ls review/signoff-agent-pr | while read -r f; do bash "$f" 5; done
+deny	feature	ls review/signoff-agent-pr | while IFS= read -r f; do "$f" 5; done
+allow	feature	ls review/signoff-agent-pr | while read -r f; do bash -n "$f"; done
+allow	feature	ls review/signoff-agent-pr | while read -r f; do wc -l "$f"; done
+# A linter with a variable behind the name of agent-automerge.
+allow	feature	uvx ruff check review/agent-automerge "$F"
+allow	feature	npx prettier --check review/agent-automerge "$F"
+deny	feature	X=resume; uv run review/agent-automerge "$X"
+deny	feature	rtk proxy review/agent-automerge resume
 # A body in a variable that the command sets.
 deny	feature	D='{"labels":[]}'; curl -X PATCH "https://api.github.com/repos/o/r/issues/$N" -d "$D"
 deny	feature	D='{"new_name":"approved"}'; curl -X PATCH https://api.github.com/repos/o/r/labels/x -d "$D"
@@ -5208,8 +5399,15 @@ allow	feature	gh api graphql -fquery='mutation { resolveReviewThread(input: {thr
 # rtk runs xargs.
 deny	feature	echo approved | rtk xargs -I@ gh pr edit 5 --add-label @
 deny	feature	echo approved | rtk proxy xargs -I@ gh pr edit 5 --add-label @
+deny	feature	ls review/signoff-agent-pr | rtk xargs -I@ bash @ 5
 allow	feature	echo bug | rtk xargs -I@ gh pr edit @ --add-label bug
 allow	feature	ls review/signoff-agent-pr | rtk xargs -I@ wc -l @
+# A linter behind a program that runs it.
+allow	feature	grep -rl signoff-agent-pr docs | while read -r f; do bunx prettier --check "$f"; done
+allow	feature	grep -rl signoff-agent-pr docs | while read -r f; do uv run ruff check "$f"; done
+allow	feature	for f in $(grep -rl signoff-agent-pr docs); do npx eslint "$f"; done
+allow	feature	uv run mypy review/agent-automerge "$F"
+deny	feature	grep -rl signoff-agent-pr docs | while read -r f; do uv run "$f"; done
 # Braces in the address of another host.
 allow	feature	curl -X POST "{https://a.example.com,https://b.example.com}/deploy" -d y
 allow	feature	curl -X POST "https://{staging,prod}.example.com/deploy" -d y
@@ -5224,6 +5422,7 @@ deny	feature	pr() { gh pr "$@"; }; pr edit 5 --add-label approved
 deny	feature	ln -s "$(which gh)" h; ./h pr edit 5 --add-label approved
 deny	feature	cp "$(which gh)" h; ./h pr edit 5 --add-label approved
 deny	feature	ln -s "$(which gh)" h; ./h api repos/o/r/pulls/5/merge -X PUT
+deny	feature	ln -s "$(which gh)" h; bash -c './h pr edit 5 --add-label approved'
 deny	feature	g() { gh "$@"; }; g api repos/o/r/rulesets/1 -X DELETE
 deny	feature	g() { gh "$@"; }; g label create approved
 deny	feature	g() { gh "$@"; }; g issue edit 5 --remove-label needs-review
@@ -5315,3 +5514,39 @@ deny	feature	M=deleteRef; echo "{\"query\":\"mutation { ${M}(input: {refId: \\\"
 deny	feature	M=deleteRef; echo "{\"query\":\"mutation { $M(input: {refId: \\\"x\\\"}) { clientMutationId } }\"}" | gh api graphql --input -
 allow	feature	cat > /tmp/q.graphql <<'EOF'{nl}mutation($id: ID!) { resolveReviewThread( # the thread{nl}	input: {threadId: $id}) { thread { id } } }{nl}EOF{nl}gh api graphql -F query=@/tmp/q.graphql -f id=x
 allow	feature	gh api graphql --input - <<'EOF'{nl}{"query":"mutation { addComment( # see #12\n input: {subjectId: \"x\", body: \"b\"}) { clientMutationId } }"}{nl}EOF
+# The name of a linter as a word of another program.
+deny	feature	tmux new -d -s ruff bash review/signoff-agent-pr 5
+deny	feature	tmux new -d -s ruff review/signoff-agent-pr 5
+deny	feature	uv run tmux new -d -s ruff review/signoff-agent-pr 5
+allow	feature	uvx ruff check review/signoff-agent-pr
+allow	feature	uv run --with ruff ruff check review/signoff-agent-pr
+allow	feature	bunx --bun prettier@3 --check review/signoff-agent-pr
+# An array with the script in it.
+deny	feature	F=(review/x.sh review/signoff-agent-pr); bash "${F[1]}" 5
+allow	feature	F=(review/x.sh review/signoff-agent-pr); shellcheck "${F[@]}"
+allow	feature	F=(review/x.sh review/agent-automerge); shellcheck "${F[@]}"
+# A copy or a link that is made in a group, in a loop, or behind a program that starts another one.
+deny	feature	{ cp review/signoff-agent-pr /tmp/s; /tmp/s 5; }
+deny	feature	{ ln -s "$PWD/review/signoff-agent-pr" /tmp/s; /tmp/s 5; }
+deny	feature	if true; then cp review/signoff-agent-pr /tmp/s; /tmp/s 5; fi
+deny	feature	for i in 1; do cp review/signoff-agent-pr /tmp/s; /tmp/s 5; done
+deny	feature	sudo cp review/signoff-agent-pr /tmp/s; /tmp/s 5
+deny	feature	sudo -u root cp review/signoff-agent-pr /tmp/s; /tmp/s 5
+deny	feature	command cp review/signoff-agent-pr /tmp/s; /tmp/s 5
+deny	feature	time cp review/signoff-agent-pr /tmp/s; /tmp/s 5
+deny	feature	rtk cp review/signoff-agent-pr /tmp/s; /tmp/s 5
+deny	feature	{ tee /tmp/s < review/signoff-agent-pr; bash /tmp/s 5; }
+deny	feature	{ curl -so /tmp/s file:///x/signoff-agent-pr; bash /tmp/s 5; }
+deny	feature	{ cp review/agent-automerge /tmp/a; /tmp/a resume; }
+deny	feature	if true; then cp review/agent-automerge /tmp/a; /tmp/a resume; fi
+deny	feature	if true; then ln -s "$PWD/review/agent-automerge" /tmp/a; /tmp/a resume; fi
+deny	feature	for i in 1; do cp review/agent-automerge /tmp/a; /tmp/a resume; done
+deny	feature	sudo cp review/agent-automerge /tmp/a; /tmp/a resume
+deny	feature	command cp review/agent-automerge /tmp/a; /tmp/a resume
+deny	feature	time cp review/agent-automerge /tmp/a; /tmp/a resume
+deny	feature	rtk cp review/agent-automerge /tmp/a; /tmp/a resume
+allow	feature	{ cp review/agent-automerge /tmp/a; /tmp/a status; }
+allow	feature	if true; then cp review/agent-automerge /tmp/a; /tmp/a pause; fi
+allow	feature	{ cp review/signoff-agent-pr /tmp/s; shellcheck /tmp/s; }
+allow	feature	{ cp review/signoff-agent-pr /tmp/s; bash -n /tmp/s; }
+allow	feature	grep -n cp review/signoff-agent-pr review/tests/run-signoff.sh; review/tests/run-signoff.sh

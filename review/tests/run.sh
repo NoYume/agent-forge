@@ -354,6 +354,9 @@ $(times 'git -C "$work" checkout -q -b y
 git -C "$work" commit -qam x
 ' 48)EOF
 for t in t*.sh; do bash \"\$t\"; done; git push origin feature/x"
+# No variable of the environment changes how the guard reads, whatever its name.
+expect "the guard's own names in the environment" "deny deny deny" "$(export all=1 every=1 cautious=1 reacts=1 may_run=lines set_B=feature/x
+  echo "$(verdict 'cd ../main; git push >log')" "$(verdict '$(echo x | rev) push')" "$(verdict 'git push origin "${B:-main}"')")"
 # The guard reads a command and runs nothing of it, not even where bash would take a word for a number.
 for word in "a[\`touch $tmp/ran\`]" "a[\$(touch $tmp/ran)]"; do
   for command in "tmux '$word' 'p q' git -C ../main checkout other && git push" "ssh h '$word' 'p q' git -C ../main checkout other && git push" \
