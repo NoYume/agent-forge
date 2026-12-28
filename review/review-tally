@@ -140,9 +140,11 @@ for n in $numbers; do
     # A review names the pre-existing findings it saw itself, so an earlier one can have some the last lacks.
     | [$states[] | .sha as $sha | .state.notes.pre_existing // [] | .[] | . + {$sha}] as $pre
     # A review that finds no earlier record starts a new one at f1, and its count of reviews begins again. Within
-    # a record, the count and what the last review read change only together. $ends has the last state of each.
+    # a record the count never falls, and it changes together with what the last review read. $ends has the last
+    # state of each.
     | [range($states | length) as $i | $states[$i] | .state as $was | $states[$i + 1].state as $next
-        | select($next == null or (all($was, $next; .reviews | type == "number") and $next.reviews <= $was.reviews and $next.reviewed != $was.reviewed))] as $ends
+        | select($next == null or (all($was, $next; .reviews | type == "number")
+            and ($next.reviews < $was.reviews or ($next.reviews == $was.reviews and $next.reviewed != $was.reviewed))))] as $ends
     | [$ends | to_entries[] | (.key + 1 < ($ends | length)) as $older | .value | .sha as $sha | .state.findings[]? | objects | . + {$sha, $older}] as $all
     # What the author saw: the findings with a thread, and the ones only the summary listed. Those are
     # the late ones and the ones a review found after the owner had signed, which a later push may have
