@@ -1745,6 +1745,28 @@ c=$(acase '{"name": "x", "kind": "outcome", "record": true, "f1": {"state": "ove
 arun "$c" STUB_RESOLVE_FORBIDDEN=1 STUB_FAIL='POST repos/o/r/pulls/7/comments'
 arc "a refused reopening before a call that fails is an error" "$c" 2
 aok "and the log names the thread" grep -q 'could not reopen the thread of f1' "$c/err"
+# Only a refusal is final. After any other failure the run stops, and the rerun reopens the thread.
+unreopened() { # <what gh says> <GitHub's answer>
+  c=$(acase '{"name": "x", "kind": "outcome", "record": true, "same_files": true, "f1": {"state": "overridden"}}'); mkdir "$c/bin"
+  printf '#!/bin/sh\ncase "$*" in *unresolveReviewThread*) echo '"'%s'"'; echo "%s" >&2; exit 1 ;; esac\nexec "%s" "$@"\n' "$2" "$1" "$here/review-cases/bin/gh" > "$c/bin/gh"; chmod 755 "$c/bin/gh"
+  arun "$c" PATH="$c/bin:$here/review-cases/bin:$PATH"
+}
+unreopened 'gh: Could not resolve to a node' '{"errors": [{"type": "NOT_FOUND"}]}'
+arc "a thread that is gone can't be reopened, and the run goes on" "$c" 1
+aok "and the summary names it" jq -e '.output.summary | contains("could not reopen the thread of f1")' <(check_of "$c")
+while IFS='|' read -r says answer; do
+  unreopened "$says" "$answer"
+  arc "a reopening that fails is an error ($says)" "$c" 2
+  aok "and the log says why ($says)" grep -qxF "review-apply: can't reopen the thread of f1: $says" "$c/err"
+  again "$c"
+  aok "and the rerun reopens the thread ($says)" test "$(posts "$c" 'GRAPHQL unresolveReviewThread T1')" = 1
+done <<'CASES'
+gh: Server Error (HTTP 500)|{"message": "Server Error", "status": "500"}
+gh: HTTP 502|
+gh: Something went wrong while executing your query.|{"errors": [{"message": "Something went wrong while executing your query."}]}
+gh: API rate limit exceeded|{"errors": [{"type": "RATE_LIMITED"}]}
+error connecting to api.github.com|
+CASES
 c=$(acase '{"name": "x", "kind": "outcome", "record": true, "reply": "It is meant.", "list": [{"ref": "f1", "state": "intentional", "reply": "The caller relies on it."}]}'); arun "$c"
 arc "a withdrawal in observe mode passes the review" "$c" 0
 aok "the label is added by the app" test "$(jq -c .labels "$c/body.POST.repos_o_r_issues_7_labels")" = '["needs-review"]' -a -n "$(grep -x "POST repos/o/r/issues/7/labels $(sum_of "$app_token")" "$c/tokens")"

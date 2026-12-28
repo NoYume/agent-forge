@@ -30,7 +30,8 @@
 # A reply to a thread GitHub no longer has (HTTP 404 or 422) is left out, and the summary says so.
 # The app writes the label, the threads, the replies and the summary. Threads are resolved and
 # reopened with REVIEW_THREAD_TOKEN, the workflow's own token: GitHub refuses the app. A refused
-# resolve changes no verdict. The summary names the thread, and it stays open.
+# resolve changes no verdict. The summary names the thread, and it stays open. A refused reopening is
+# named the same way, and one that fails for another reason is an error.
 # A check's text holds 65,535 bytes. A record over that is refused before anything is posted: the
 # verdict is red with the cause record-too-large and the check has no text.
 # Once the arguments are read, any error also completes the check as a failure under the title "The
@@ -204,15 +205,22 @@ fi
 : >"$tmp/notes.txt"
 # Resolving and reopening, with the workflow's token. A refusal is named in the summary, and in the log for
 # a run that stops before the summary. It changes nothing else: the verdict reads the record, not the threads.
+# GitHub's answer names the type of a refusal. A fault of its own has another type or none. After such a one a reopening
+# ends the run, because only a rerun of a run that stopped here tries it again. A resolve is tried by every run until it works.
 threads() { # threads <resolve|reopen> <mutation>
   local verb=$1 mutation=$2 fid thread
   jq -r --arg k "$verb" '.post[$k][] | [.id, .thread] | @tsv' "$tmp/outcome.json" >"$tmp/threads" || die "can't read the threads to $verb"
   while IFS=$'\t' read -r fid thread; do
     [[ $fid =~ ^f[0-9]+$ ]] || die "a finding has an odd id"
-    if [[ $thread =~ ^[A-Za-z0-9_=-]+$ ]] && GH_TOKEN=$REVIEW_THREAD_TOKEN gh api graphql \
-         -f query="mutation(\$thread: ID!) { thread: $mutation(input: {threadId: \$thread}) { thread { isResolved } } }" \
-         -f thread="$thread" >"$tmp/out" 2>"$tmp/err"; then
-      continue
+    if [[ $thread =~ ^[A-Za-z0-9_=-]+$ ]]; then
+      if GH_TOKEN=$REVIEW_THREAD_TOKEN gh api graphql \
+           -f query="mutation(\$thread: ID!) { thread: $mutation(input: {threadId: \$thread}) { thread { isResolved } } }" \
+           -f thread="$thread" >"$tmp/out" 2>"$tmp/err"; then
+        continue
+      fi
+      [[ $verb == resolve ]] ||
+        jq -e '.errors | length > 0 and all(.[]; .type == "FORBIDDEN" or .type == "NOT_FOUND")' "$tmp/out" >/dev/null 2>&1 ||
+        die "can't reopen the thread of $fid: $(head -n 1 "$tmp/err")"
     fi
     printf 'The review could not %s the thread of %s. It stays as it is until someone with write access changes it.\n' "$verb" "$fid" | tee -a "$tmp/notes.txt" >&2
   done <"$tmp/threads"
