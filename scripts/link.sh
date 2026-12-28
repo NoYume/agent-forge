@@ -50,10 +50,10 @@ fi
 aside="$CLAUDE/.forge-displaced/$(date +%Y%m%d-%H%M%S)"
 problems=0
 problem() { echo "$1" >&2; problems=$((problems + 1)); }
-move_aside() { # <path under ~/.claude>
+move_aside() { # <path under ~/.claude>. It says so on stderr, because sync.sh shows the owner only that.
   mkdir -p "$(dirname "$aside/$1")"
   mv "$CLAUDE/$1" "$aside/$1"
-  echo "moved aside: $CLAUDE/$1 -> $aside/$1"
+  echo "moved aside: $CLAUDE/$1 -> $aside/$1" >&2
 }
 
 while IFS=$'\t' read -r src rel; do
