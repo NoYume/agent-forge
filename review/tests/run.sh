@@ -269,12 +269,17 @@ quick "100 variables of 900 variables each" allow "A=; $(times "A=$(times '$A' 9
 # The guard keeps the first 300 values that a command sets. It judges a folder in a later one as the current folder.
 quick "a folder in the 300th variable" allow "cd ../main; $(times 'A=; ' 299) B=../feature; git -C \$B commit -m x"
 quick "a folder in the 301st variable" deny "cd ../main; $(times 'A=; ' 300) B=../feature; git -C \$B commit -m x"
+hint="The '-' may lead to main here. Write the name of your branch instead"
 r=$(reason_of "cd ../back; git checkout other; git checkout - && git commit -m x")
-has_text "a dash behind a checkout that may fail: the reason says what to do" "$r" "Join the commands with '&&', or write the name of your branch" yes
+has_text "a dash behind a checkout that may fail: the reason says what to do" "$r" "$hint" yes
 r=$(reason_of "cd ../back; git checkout other; git checkout -; git push")
-has_text "the same in front of a push" "$r" "Join the commands with '&&', or write the name of your branch" yes
-r=$(reason_of "cd ../back; git checkout - && git commit -m x")
-has_text "a dash that leads to main: the reason names no way around" "$r" "Join the commands" no
+has_text "the same in front of a push" "$r" "$hint" yes
+r=$(reason_of "cd ../main; git checkout other; git checkout - && git commit -m x")
+has_text "a dash that leads back to main: the reason says what to do" "$r" "$hint" yes
+r=$(reason_of "cd ../main; git checkout other; git checkout - && ls; git commit -m x")
+has_text "a commit on main that doesn't wait for the dash: the reason names no dash" "$r" "The '-'" no
+r=$(reason_of "cd ../back; git checkout - && git checkout main && git commit -m x")
+has_text "a dash in front of a checkout of main: the reason names no dash" "$r" "The '-'" no
 r=$(reason_of "cd $tmp/main/gone && git commit -m x")
 has_text "a folder that is not there: the reason says so" "$r" "isn't there yet" yes
 r=$(reason_of "cd ../main; cd $tmp/gone; git commit -m x")
@@ -302,6 +307,10 @@ bash r.sh"
 quick "a variable that names itself after an option" deny "A='-a \$A'; \$A; git push origin main"
 quick "a long variable that names itself after an option" deny "A='-b \$A $(times '-a ' 600)'; \$A; git push origin main"
 quick "a variable that runs itself" deny "A='$(times 'eval "$A";' 90) git status'; eval \"\$A\"; git commit -m x"
+quick "40 repos with a link and two commits each, with two settings in every command" allow "tmp=\$(mktemp -d)
+g() { git -c user.name=t -c user.email=t@example.com \"\$@\"; }
+repo() { g init -q \"\$tmp/\$1\"; g -C \"\$tmp/\$1\" checkout -q -b \"\$2\"; g -C \"\$tmp/\$1\" commit -q --allow-empty -m init; }
+$(for (( i = 0; i < 40; i++ )); do printf 'repo r%s feature/x; ln -s "$tmp/r%s" "$tmp/l%s"; g -C "$tmp/l%s" commit --allow-empty -m y\n' "$i" "$i" "$i" "$i"; done)"
 quick "a loop over 50 folders with 90 pushes in it" deny "for d in main $(for (( i = 1; i < 50; i++ )); do printf '/tmp/%s ' "$i"; done); do $(times 'git -C $d push origin feature/x; ' 90) done"
 quick "a commit of 4900 files, each in a variable" allow "git commit -m x $(times '$x ' 4900)"
 quick "a commit of 6000 files, each from a command" deny "git commit -m x $(times '$(x) ' 6000)"

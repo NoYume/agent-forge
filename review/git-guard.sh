@@ -43,6 +43,8 @@
 #     word of a program that starts it (`tar --to-command`, `rsync -e`, `flock -c`, `parallel`, `git grep -O`).
 #   - git, curl and the shells count under another name too: a link, a copy, or a function that hands its words on
 #     (`g() { git "$@"; }; g push`), which is judged at each call.
+#   - An expansion whose value only the shell can tell, such as zsh's `${(L)A}`, is refused where it may be a command, a
+#     flag or a branch to push or to commit on, unless its start rules those out (`fix/${(L)A}`).
 #   - Not seen: an alias of git that was set before, one of gh or of the shell, or a subcommand from another package
 #     (`git cz`); a script that was already in a file; a file that the command writes for another program than a shell
 #     and runs (`x.py`, `x.mjs`, a `Makefile`); a script that it writes and starts behind a program the guard doesn't
@@ -492,6 +494,7 @@ skipped_hooks="Git hooks always run. Fix whatever the hook reports instead of sk
 # Whether the text $1 has the words of a command that is judged here. `env -S` is one, whatever it runs: its string can
 # spell a command in a way that no rule here sees.
 names_one() {
+  [[ $1 == *[\"\'\\]* || $1 == *git* || $1 == *gh* || $1 == *curl* || $1 == *actions/* || $1 == *env* ]] || return 1   # each test below needs one of these
   local text=$1 option='(^|[^[:alnum:]_]|\$[[:alnum:]_]+)-([[:alnum:]]*[S$`]|-[a-z-]*[$`]|-s(p[a-z-]*)?([^[:alnum:]-]|$))'
   [[ $text != *\\$'\n'* ]] || text+=$'\n'$(joined "$1")   # both, because a backslash in a comment joins nothing
   [[ $text != *\\[nt]* ]] || text+=$'\n'$(sed 's/\\[nt]/ /g' <<<"$text")   # `printf` makes them a newline and a tab
@@ -563,6 +566,7 @@ read_commands() {
     if (!has) return
     if (word part == "}" && !quoted && !at && defs[nested] != "" && nested > nests[d]) { word = part = ""; has = 0; end_command(); part = "}" }   # zsh needs no `;`
     word = word part
+    if (d && arrays[d] && word ~ /^[$][{][(]/) word = "$"   # a value of an array, which only zsh can tell
     if (word ~ /^([$][({]|`)\002/ && (arrays[d] || (at && line ~ /\037(export|local|declare|readonly|typeset)(\037|$)/))) sub(/\002/, "", word)   # names and values
     if (d && word == "case" && leads && !redirect && last !~ /^(for|function)$/) cased[d]++
     if (d && word == "esac" && (leads || last ~ /^(fi|done|esac|\})$/) && cased[d]) cased[d]--
@@ -905,7 +909,7 @@ read_commands() {
   }
   # Reads the characters from start to stop. in_q is the quote they are in: "<" is a heredoc, where only a
   # backslash and a substitution mean something.
-  function scan(start, stop, in_q,   c, k, s) {
+  function scan(start, stop, in_q,   c, k, s, name) {
     q = in_q
     for (i = start; i <= stop; i++) {
       c = C[i]
@@ -927,14 +931,17 @@ read_commands() {
       if (c == "}" && d && kinds[d] == "${" && q == "" && !has && line == "") { close_it(); continue }
       if (q == "<") continue
       if (q == "" && c ~ /[${]/ && (c == "{" || C[i + 1] !~ /["\047]/)) loose = 1
-      if (c == "$" && C[i + 1] == "{" && C[i + 2] ~ /[A-Za-z0-9_]/) {   # its operator can hold a blank, or another one: ${A:-x ${B%% *}}
-        for (k = i + 2; k < i + 200 && (C[k] ~ /[^{}()"\047`\\\n]/ || C[k] C[k + 1] == "\\/" || (C[k] == "{" && C[k - 1] == "$" && ++inside) || (C[k] == "}" && inside && inside--)); k++);
+      name = i + 2   # behind the flags of zsh: ${(L)A}
+      if (c == "$" && C[i + 1] C[name] == "{(") { while (C[name] ~ /[^)\n]/ && name < i + 40) name++; name = C[name] == ")" ? name + 1 : i + 2 }
+      if (c == "$" && C[i + 1] == "{" && C[name] ~ /[A-Za-z0-9_:]/) {   # its operator can hold a blank, or another one: ${A:-x ${B%% *}}
+        for (k = name; k < i + 200 && (C[k] ~ /[^{}()"\047`\\\n]/ || C[k] C[k + 1] == "\\/" || (C[k] == "{" && C[k - 1] == "$" && ++inside) || (C[k] == "}" && inside && inside--)); k++);
         inside = 0
         if (C[k] == "}") {   # the second reading cuts at a blank, because the shell may: ${A:- -n}
           for (; i < k; i++) if (cautious && q == "" && C[i] ~ /[ \t]/) end_word(); else add(C[i])
           add("}"); continue
         }
       }
+      if (c == "$" && C[i + 1] == "{" && name > i + 2) { for (; i < name; i++) add(C[i]); i--; continue }
       if (q == "\"") { if (c == q) { q = ""; end_name() } else add(c == "\n" ? "\036" : c); continue }
       if (c == "\047" || c == "\"") {
         dollar = C[i - 1] == "$" && escaped != i - 1 && part ~ /\$$/   # it belongs to the quote
@@ -990,7 +997,9 @@ read_commands() {
   }
   BEGIN { RS = "\001"; takes_code = "(python[0-9.]*|perl|ruby|node|bun|php|osascript)"; shell = "\037(([^\037]*/)?(ba|z|da|k|fi)?sh|\034?[$][{]?(BASH|SHELL)[}]?)" }
   {
-    inner_dollar = cautious ? "$" : "\033"; gsub(/[\033-\037]/, "?"); n = split($0, C, ""); chain = chains = fresh = leads = at = first = 1
+    inner_dollar = cautious ? "$" : "\033"; gsub(/\002/, ""); gsub(/[\033-\037]/, "?")
+    gsub(/\$\{([=~^]|\(z\))+/, "${"); gsub(/\$[=~^]+/, "$")   # ${=A}, $=A and ${(z)A} are $A, which zsh then cuts into words
+    n = split($0, C, ""); chain = chains = fresh = leads = at = first = 1
     scan(1, n, "")
     end_command(); while (nested > nests[d]) end_loop()
     if (m - free > 100) exit 3
@@ -1029,7 +1038,8 @@ shopt -u patsub_replacement 2>/dev/null   # bash 5.2 gives an `&` in the replace
 # doesn't set X, a word that may be none as none where the ones behind it then mean something else (`git checkout $F main`,
 # `cd $F ../main`), the bare name of an array as none too, a substitution for what an `echo` in it prints, and a clone
 # into a folder that is there as one that works when something in front of it may have emptied the folder (new_clone). It
-# also counts the words of an array from 0.
+# also counts the words of an array from 0, and where it can't tell what a `#` cuts off the name of a branch, it takes that for
+# the remote in front.
 cautious=0 doubting=0
 lookups=0   # the costly ones so far: past 300 a word stays as it is, or is denied in a loop, so that the hook ends in time
 known() {
@@ -1043,6 +1053,7 @@ known() {
   (( ! again || lookups < 300 )) || give_up
   # shellcheck disable=SC2016
   rest=${1//'$(pwd)'/$here}
+  [[ ! $rest =~ ^(.*)\$([A-Za-z_][A-Za-z0-9_]*):([ehlrtu])$ ]] || rest="${BASH_REMATCH[1]}\${${BASH_REMATCH[2]}:${BASH_REMATCH[3]}}"   # zsh's `$A:t`
   if [[ $doubting == 1 && ( $rest == *[-+=]* || $rest == *echo* || $rest == *printf* ) ]] && (( ${#1} <= 2000 )); then
     take_given "$rest"; rest=$filled
   fi
@@ -1070,7 +1081,9 @@ known() {
     else is_set=0; fi
     before=${rest%%"$whole"*}; rest=${rest:${#before}+${#whole}}
     [[ $is_set == 0 || ( $value != $'\035'* && $op != '['* ) ]] || of_array "$1"
-    if ! operate "$is_set" "$op"; then filled+=$before$whole
+    if ! operate "$is_set" "$op"; then
+      # For the third reading, one in the word of another operator stays there without its braces: `${b#${R}/}` is `${b#$R/}`.
+      if [[ $doubting == 1 && -z $op && $whole == *\} && $before =~ \$\{[A-Za-z0-9_]+[^{}]*$ ]]; then rest=$before\$${name#set_}$rest; else filled+=$before$whole; fi
     elif [[ $before =~ \$\{[A-Za-z0-9_]+[^{}]*$ && $value != *[{}]* ]]; then rest=$before$value$rest   # it is in the word of another operator
     elif [[ -n $op && $value == *\$* ]]; then filled+=$before rest=$value$rest   # the operator's word names a variable
     else filled+=$before$value; fi
@@ -1214,6 +1227,13 @@ operate() {
       value=$word; return 0 ;;
   esac
   (( $1 )) || return 1
+  # A pattern that only a run would tell stays as written, so the value keeps what it may lose. For the third reading, a
+  # `#` with one cuts the remote off a branch: `${b#$R/}`. A path keeps its folders.
+  if [[ $op == [#%/:]*\$* ]]; then
+    local filled; known "$op"
+    if [[ $filled != *[\$\`]* ]]; then op=$filled
+    elif (( doubting )) && [[ $op == '#'* && $value != [./]* && ! -d $here/$value && $value =~ /(main|master|dev)$ ]]; then value=${BASH_REMATCH[1]}; fi
+  fi
   # shellcheck disable=SC2295 # the word after the operator is a pattern
   case $op in
     '##'*) value=${value##${op#??}} ;;
@@ -1415,13 +1435,17 @@ start_loop() {
   loop_end+=("${#values[@]}")
 }
 next_turn() { # the next value for the variable of the innermost loop. Returns 1, and forgets the loop, after the last one
-  local top=$(( ${#loop_at[@]} - 1 )) next value
+  local top=$(( ${#loop_at[@]} - 1 )) next value name
   (( top >= 0 )) || return
   next=${loop_next[top]}
   if (( next == loop_end[top] )); then unset "loop_at[top]" "loop_name[top]" "loop_next[top]" "loop_end[top]" "loop_from[top]" "loop_full[top]"; return 1; fi
   value=${values[next]} loop_next[top]=$((next + 1))
   (( ${#value} < 2000 )) || value='$'
-  [[ ! ${loop_name[top]} =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || { printf -v "set_${loop_name[top]}" %s "$value"; turns+=("set_${loop_name[top]}=$value"); }
+  [[ ${loop_name[top]} =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || return 0
+  name=set_${loop_name[top]}
+  if [[ $doubting == 1 && ${!name} == $'\035'* ]]; then lose "$name"; return 0; fi   # an array stays an empty one there
+  printf -v "$name" %s "$value"
+  turns+=("$name=$value")
 }
 # Whether the word $1, as read_commands prints it, is the variable of a loop around it that has a value in each turn.
 of_loop() {
@@ -1461,7 +1485,7 @@ on_own_branch() {
 # deep to look it up. Returns 1 when there is none.
 name_of() {
   local each path base plain hits=() deep='[]*?[].*/.*[]*?[].*/.*[]*?[]'
-  local filled reached looked='' spot absent tree on_disk protected branch previous on_record counts_in not_counted not_sure   # what `look` sets
+  local filled reached looked='' spot absent tree on_disk protected branch previous on_record counts_in not_counted dash   # what `look` sets
   local last='' again=0   # what is asked here doesn't count as asked by a loop
   named=''
   [[ $1 != \?* && $2 != *[\$\`]* && ! $2 =~ $deep ]] || return 0
@@ -1755,7 +1779,7 @@ change_folder() {
 # After the first turn of a loop, each question to git and each word judged counts, so that the hook ends in time.
 again=0 asked=0 again_words=0
 ask() { (( ! again || ++asked <= 100 )) || give_up; }
-looked=$'\001' spot='' absent='' moved_trees=() moved_to=() moved_in=() moved_by=()
+looked=$'\001' spot='' absent='' moved_trees=() moved_to=() moved_in=() moved_by=() moved_dash=()
 look() {
   local common repo line k holds key
   if (( ${#links[@]} )); then follow "$1"; set -- "$followed"; fi
@@ -1798,16 +1822,17 @@ look() {
       done < "$overrides_file"
     fi
   fi
-  branch=$on_disk previous='' on_record=1 counts_in='' not_counted='' not_sure=''
+  branch=$on_disk previous='' on_record=1 counts_in='' not_counted='' dash=''
   for (( k = 0; k < ${#moved_trees[@]}; k++ )); do
     [[ ${moved_trees[k]} == "$tree" ]] || continue
-    if [[ -z ${moved_by[k]} || $chain. == "${moved_by[k]}".* ]]; then previous=$branch on_record=0
-    else
-      not_sure=1
-      [[ $previous =~ ^($protected)$ ]] || previous=$branch
-    fi
+    holds=0
+    if [[ -z ${moved_by[k]} || $chain. == "${moved_by[k]}".* ]]; then previous=$branch on_record=0 holds=1
+    elif [[ ! $previous =~ ^($protected)$ ]]; then previous=$branch; fi
     if [[ -z ${moved_to[k]} ]]; then :
-    elif [[ -z ${moved_in[k]} || $chain. == "${moved_in[k]}".* ]]; then branch=${moved_to[k]} counts_in=${moved_in[k]}
+    elif [[ -z ${moved_in[k]} || $chain. == "${moved_in[k]}".* ]]; then
+      # Where the checkout may fail on a protected branch, the name of another one instead of the dash is no help.
+      [[ $holds == 0 && $branch =~ ^($protected)$ ]] || dash=${moved_dash[k]}
+      branch=${moved_to[k]} counts_in=${moved_in[k]}
     else not_counted=" The checkout in this command may fail or not run, so it counts only for what '&&' joins to it."; fi
   done
 }
@@ -1822,8 +1847,8 @@ small() {
   esac
 }
 # Puts in place the branch that git takes $1 for: the one before this one for a `-` or `@{-1}`, and else the name itself.
-# Behind a `cd` that may have failed, the one of either folder counts. dash is what the refusal says when only a checkout that
-# may fail makes it a protected one.
+# Behind a `cd` that may have failed, the one of either folder counts. dash is what a refusal says when a dash led to the
+# protected branch, and moved_dash keeps it with the move.
 by_place() {
   local record=''
   place=$1 dash=''
@@ -1835,15 +1860,14 @@ by_place() {
       fi
       place=${previous:-$record}
       [[ ! $record =~ ^($protected)$ ]] || place=$record
-      [[ -z $not_sure || ! $place =~ ^($protected)$ ]] ||
-        dash=" The '$1' leads to $place when the checkout before it fails. Join the commands with '&&', or write the name of your branch." ;;
+      [[ ! $place =~ ^($protected)$ ]] || dash=" The '$1' may lead to $place here. Write the name of your branch instead." ;;
     '@{-'*) place=${protected%%|*} ;;   # one further back may be any
   esac
 }
 # A checkout or switch: judge_checkout <1 when && follows> <2 when sure to run> <checkout|switch> <words>. Moves the
 # branch when the words name one.
 judge_checkout() {
-  local joined=$1 sure=$(( $2 == 2 )) sub=$3 new='' name='' names=0 track=0 files=0 detaches=0 makes='' in='' by='' flags='' word
+  local joined=$1 sure=$(( $2 == 2 )) sub=$3 dash='' new='' name='' names=0 track=0 files=0 detaches=0 makes='' in='' by='' flags='' word
   shift 3; ask
   while (( $# )); do
     case $1 in
@@ -1916,9 +1940,9 @@ judge_checkout() {
   else in=$counts_in; fi   # it holds only where the move that led here does
   # Behind a `||` it may be skipped, and git puts a branch without commits on no record.
   [[ $chain != "$skips" && $makes != --or* ]] || by=none
-  moved_trees+=("$tree") moved_to+=("$new") moved_in+=("$in") moved_by+=("$by")
+  moved_trees+=("$tree") moved_to+=("$new") moved_in+=("$in") moved_by+=("$by") moved_dash+=("$dash")
 }
-leaves_branch() { [[ -z $tree ]] || { moved_trees+=("$tree") moved_to+=('') moved_in+=('') moved_by+=(none); }; }
+leaves_branch() { [[ -z $tree ]] || { moved_trees+=("$tree") moved_to+=('') moved_in+=('') moved_by+=(none) moved_dash+=(''); }; }
 # For the other git commands that leave HEAD on the branch $1. The one it was on still counts beside one that Claude may
 # commit on, because the command may fail, and so does the one on git's record, because not each of them writes there.
 leads_to() {
@@ -1926,7 +1950,7 @@ leads_to() {
   by_place "${1:-}"
   small place
   if [[ ! $place =~ ^($protected)$ ]]; then leaves_branch
-  elif [[ -n $tree ]]; then moved_trees+=("$tree") moved_to+=("$place") moved_in+=('') moved_by+=(none); fi
+  elif [[ -n $tree ]]; then moved_trees+=("$tree") moved_to+=("$place") moved_in+=('') moved_by+=(none) moved_dash+=("$dash"); fi
 }
 # Whether a branch $1 can be made: a valid name that nothing holds, or that -B or -C takes over from no other worktree.
 can_make() {
@@ -2223,12 +2247,13 @@ judge_curl() { # judge_curl <words>: the methods and paths of GitHub's settings,
 # hooks key is refused, also one that a substitution of several commands prints: what it prints is not read. One that says
 # where a push goes is kept in settings, for judge_targets.
 settings=()
+hooks_key=$'(^|\n)[Cc][Oo][Rr][Ee]\\.[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh]'
 judge_settings() {
   local word key alone=$(( $# == 1 )) printed='(\$\(|`).*(echo|printf)[^)`]*core\.hookspath'
   shopt -s nocasematch
   for word; do [[ ! $word =~ $printed ]] || deny "$skipped_hooks"; done
   shopt -u nocasematch
-  for word; do known "$word"; ! grep -qi '^core\.hooksPath' <<<"$filled" || deny "$skipped_hooks"; done
+  for word; do known "$word"; [[ ! $filled =~ $hooks_key ]] || deny "$skipped_hooks"; done
   while (( $# )); do
     known "$1"; key=''
     shopt -s nocasematch
@@ -2424,6 +2449,19 @@ no_flags() {
     (( $# )) && shift
   done
 }
+takes_text='^(-[a-zA-Z]*[mFCct]|--(message|file|author|date|template|reuse-message|reedit-message|trailer|cleanup))$'
+holds_text='^(-[a-zA-Z]*m|--(message|author|date)=)'   # the same in one word, for a commit
+# Whether the word $1 names a branch that can't be a protected one, because of how it starts.
+is_other_branch() {
+  local start=${1%%[\$\`]*} rest
+  rest=${1:${#start}} start=${start##*:}
+  while [[ $rest =~ \$\{[^{}]*\} ]]; do rest=${rest/"${BASH_REMATCH[0]}"/}; done
+  start=${start#+} start=${start#refs/heads/}
+  shopt -s nocasematch   # as in `small`
+  [[ -n $start && $start != -* && $rest != *:* && ! " main master dev " == *" $start"* && ! refs/heads/ == "$start"* ]]
+  rest=$?; shopt -u nocasematch
+  return "$rest"
+}
 step() { # for the -C of judge_git, which starts in either folder too
   folder "$aim" "$1" 1; aim=$reached
   [[ -z $other ]] || { folder "$other" "$1" 1; other=$reached; }
@@ -2439,8 +2477,30 @@ judge_astray() {
   judge_git "$3" 0 "${@:4}"
   { [[ -z $first ]] && ! is_made "$2"; } || for (( ; k < ${#moved_to[@]}; k++ )); do [[ ${moved_to[k]} =~ ^(main|master|dev)$ ]] || moved_to[k]='' moved_by[k]=none; done
 }
+# Whether the last of the words in given is a flag of git itself, in front of the command, that still waits for its value.
+# Puts in reached the folder that a -C before it leads to, from $1 or else from here.
+waits() {
+  local k filled takes_one='^(-C|-c|--git-dir|--config-env|--work-tree|--namespace|--attr-source|--super-prefix|--shallow-file)$'
+  reached=${1:-$here}
+  for (( k = 0; k < ${#given[@]}; k++ )); do
+    if [[ ${given[k]} =~ $takes_one ]]; then
+      (( ++k < ${#given[@]} )) || return 0
+      [[ ${given[k-1]} != -C ]] || folder "$reached" "${given[k]}" 1
+    elif [[ ${given[k]} != [-\$\`]* ]]; then return 1; fi
+  done
+  return 1
+}
+# Without its value a flag of git takes the next word. Where that is a flag or a command, the value in missed, which judge_git
+# has left out because it may be none, comes back.
+comes_back() { # comes_back <the next word>
+  local start folder=0
+  for start in "$here" "$astray"; do waits "$start"; ! is_dir "$reached/$1" || folder=1; done
+  if [[ $1 =~ ^(-|[a-z-]+$) ]] && [[ ${given[${#given[@]}-1]} != -C || $folder == 0 ]]; then given+=("$missed"); fi
+  missed=''
+}
 judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words after git, as read_commands prints them>
   local joined=$1 sure=$2 aim=$here other=$astray word each last cut=0 k none=$doubting whole=() given=() split=() all=("${@:3}")
+  local missed=''
   local matters='(^| )(-C$|(checkout|switch)( |$))'   # behind these, a missing word changes what the next one means
   local keeps='^(clone|worktree|init|submodule|submodule--helper|config|remote|push|send-pack|http-push|subtree|for-each-repo)$'
   set --   # as in start_loop
@@ -2450,7 +2510,11 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
     fill "$word"
     [[ $filled != "${loose}"ext::* && $filled != ext::* ]] || { hold "${filled#"$loose"}"; fill "$word"; }
     if (( none )); then
-      if { may_be_none "$filled" && ! of_loop "$word"; } || { may_be_missing "$word" && [[ ${given[*]} =~ $matters ]]; }; then continue; fi
+      if { may_be_none "$filled" && ! of_loop "$word"; } || { may_be_missing "$word" && [[ ${given[*]} =~ $matters ]]; }; then
+        ! waits || missed=${filled#"$loose"}
+        continue
+      fi
+      [[ -z $missed || $filled == "$loose"*[[:space:]]* ]] || comes_back "${filled#"$loose"}"
       # Behind these each word stays, so that a folder or a remote in a variable is still seen.
       [[ ! $filled =~ $keeps ]] || none=0
     fi
@@ -2458,7 +2522,10 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
     cut_word "$filled"
     if (( none && ${#given[@]} > k + 1 )); then   # `O="$F main"; git checkout $O`
       split=("${given[@]:k}") given=("${given[@]:0:k}")
-      for each in "${split[@]}"; do may_be_none "$loose$each" || given+=("$each"); done
+      for each in "${split[@]}"; do
+        if ! may_be_none "$loose$each"; then [[ -z $missed ]] || comes_back "$each"; given+=("$each")
+        elif waits; then missed=$each; fi
+      done
     fi
     [[ $filled != "$loose"* ]] || filled=${filled:1}
     whole+=("$filled")
@@ -2473,7 +2540,8 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
         if [[ $1 == *=* ]]; then word=${1#*=}; else word=${2:-}; shift; fi
         judge_settings "${word%=*}=\$${word##*=}" ;;
       --work-tree | --namespace | --attr-source | --super-prefix | --shallow-file) shift ;;
-      -* | [\$\`]* | '') ;;   # a variable may hold options, or nothing
+      [\$\`]*) [[ ! $1 =~ $flagged ]] || deny "$flagged_text" ;;   # a variable may hold options, or nothing
+      -* | '') ;;
       *=*) judge_settings "$1" ;;   # the setting of a -c that such a word holds: no command of git has a =
       *) break ;;
     esac
@@ -2483,6 +2551,15 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
   [[ $here == \?* ]] || solid=$here
   (( ! ${#held[@]} )) || run_held "$aim"
   (( ! ${#aliases[@]} )) || use_alias "$aim" "$@"
+  [[ ! ${1:-} =~ $flagged ]] || deny "$flagged_text"
+  case ${1:-} in push | send-pack | http-push | subtree | checkout | switch | commit | am)
+    last=''
+    for word in "${@:2}"; do
+      [[ $word != -- ]] || break
+      [[ ! $word =~ $flagged || $last =~ $takes_text || ( $1 == commit && $word =~ $holds_text ) ]] || is_other_branch "$word" || deny "$flagged_text"
+      last=$word
+    done
+  esac
   case ${1:-} in
     # --upload-pack, --receive-pack, --exec, --extcmd or a filter: nothing else here has a command with a blank in it
     fetch | pull | push | clone | ls-remote | archive | fetch-pack | send-pack | difftool | filter-branch) judge_words "$aim" "git $1" "${@:2}" ;;
@@ -2624,7 +2701,7 @@ fill_outer() { if [[ $1 == *\$* ]] && (( ! cautious && ${#1} <= 2000 )); then kn
 # Every command in the text $1, and in the text it hands to a shell. The commands of a loop are judged once for each value
 # of its variable. pushed holds the folders that `popd` goes back to, each after a \035.
 judge() {
-  local commands status line words raw split each whole joined sure sets runner in_env bare was k within=$chain chain=$chain outer=() first handed
+  local commands status line words raw split each whole joined sure sets names runner in_env bare was k within=$chain chain=$chain outer=() first handed
   local lines=() at given=() values=() loop_at=() loop_name=() loop_next=() loop_end=() loop_from=() loop_full=()
   local sets_one='\$\{[A-Za-z_][A-Za-z0-9_]*:?='   # `: ${B:=main}`
   commands=$(read_commands "$1"); status=$?
@@ -2715,7 +2792,7 @@ judge() {
       esac
       words=("${words[@]:k}") raw=("${raw[@]:k}")
     done
-    sets=1 runner='' in_env='' bare='' first=1   # first is 0 once a value took the place of a variable
+    sets=1 names=0 runner='' in_env='' bare='' first=1   # first is 0 once a value took the place of a variable
     for (( k = 0; k < ${#words[@]}; k++ )); do
       if (( k )) && [[ -n $runner && "$runner ${words[k-1]}" =~ $takes_value ]]; then
         bare=''
@@ -2734,14 +2811,17 @@ judge() {
       if [[ -n $in_env && ${words[k]} == [-\$\`]* ]] && may_be_split "${words[k]}"; then deny "$env_string"; fi
       case ${words[k]} in
         [A-Za-z_]*=*)
-          (( sets != 1 || ${#words[@]} - k > handed )) || sets=2   # what a call hands on is no assignment, nor is what stands behind it
+          # The value of a variable is no assignment, but for the text of an eval and behind an `export`, and nor is what
+          # stands behind it. The same goes for a word that a call hands on.
+          (( (first && ${#words[@]} - k > handed) || names || sets != 1 )) || [[ ${may_run:-} == lines || ( ${may_run:-} == eval && $k -lt ${#split[@]} ) ]] || sets=2
           (( sets == 1 )) && [[ ${words[k]%%=*} =~ ^[A-Za-z0-9_]+[+]?$ ]] && set_variable "${words[k]}"
           { (( ! sets )) && [[ -z $in_env ]]; } || [[ ! ${words[k]} =~ $holds_command ]] || hold_variable "${words[k]}" ;;
-        [!\$]*=* | \$*=*[!\}] | -* | [0-9]* | builtin | noglob | nocorrect | coproc) ;;
+        \$*=*[!\}] | \`*=*) (( names || sets != 1 )) || [[ ${may_run:-} == lines ]] || sets=2 ;;   # a `$(true A=)` makes what follows a word
+        [!\$]*=* | -* | [0-9]* | builtin | noglob | nocorrect | coproc) ;;
         repeat) k=$((k + 1)) ;;   # how often
         command) [[ ${words[k+1]:-} != -*[vV]* ]] || (( cautious || ! sets )) || break ;;   # it only looks the names up
         export | local | declare | readonly | typeset)   # only names and values follow
-          (( sets == 1 && ! cautious )) || continue
+          (( sets == 1 && ! cautious )) || { names=1; continue; }
           for each in "${words[@]:k+1}"; do
             [[ $each != *=* || ! ${each%%=*} =~ ^[A-Za-z0-9_]+[+]?$ ]] || set_variable "$each"
             [[ ! $each =~ $holds_command ]] || hold_variable "$each"
@@ -2802,7 +2882,7 @@ judge() {
           done
           [[ ${words[k+1]:-} != clone ]] || other_clone "$reached" "${words[@]:k+2}"; break ;;
         curl | */curl) judge_curl "${words[@]:k+1}"; break ;;
-        eval) [[ ${words[k+1]:-} == -- ]] && (( k++ )); fill_outer "${words[*]:k+1}"; inside=0 judge_text "$filled"; break ;;   # its `cd` stays
+        eval) [[ ${words[k+1]:-} == -- ]] && (( k++ )); fill_outer "${words[*]:k+1}"; inside=0 judge_text "$filled" eval; break ;;   # its `cd` stays
         trap) (( sets )) && { [[ ${words[k+1]:-} == -- ]] && (( k++ )); fill_outer "${words[k+1]:-}"; judge_inside "$filled"; break; } ;;
         echo | printf | man | grep | rg | which | type) (( sets )) && break ;;   # a `git` after these is text
         watch | ssh | parallel | */watch | */ssh | */parallel)   # a command can be one of their words, or all of them together
@@ -2837,6 +2917,7 @@ judge() {
             [[ ! $filled =~ ^(.*/)?git$ ]] || { words[k]=git k=$((k - 1)); }
             continue
           fi
+          [[ ${words[${#words[@]}-1]} == ']]' || ! $filled =~ $flagged || ( ${may_run:-} == lines && $cmd != *zsh* ) ]] || deny "$flagged_text"
           if [[ $filled =~ $changed && ${may_run:-} != lines && ${words[${#words[@]}-1]} != ']]' && ! $filled =~ [\)\`][^\)\`]*/[^\)\`]*$ ]]; then   # not a test, nor a path
             if [[ $runner == timeout && ${raw[k]} != "$loose"* ]]; then runner=''; continue; fi   # how long
             # `./tool-$X` is a tool, unless its start may be that of a name such as git.
@@ -2905,9 +2986,9 @@ stands_for() {
   filled=$target
 }
 judged=0   # texts and variables read: those that name each other have no end
-# judge_text <text> [lines]: one that can't be read to its end is denied. With `lines`, one with a quote or a
+# judge_text <text> [lines|eval]: one that can't be read to its end is denied. With `lines`, one with a quote or a
 # parenthesis that never closes is judged line by line instead: it may be no shell script at all, such as Python in a
-# heredoc.
+# heredoc. With `eval`, the value of a variable in it may set another one.
 judge_text() {
   local text line status given may_run=${2:-}
   (( ++judged <= 200 )) || give_up
@@ -2937,13 +3018,17 @@ judge_inside() {
 judge_apart() {
   local count=${#moved_to[@]}
   judge_inside "$@"
-  moved_trees=("${moved_trees[@]:0:count}") moved_to=("${moved_to[@]:0:count}") moved_in=("${moved_in[@]:0:count}") moved_by=("${moved_by[@]:0:count}")
+  moved_trees=("${moved_trees[@]:0:count}") moved_to=("${moved_to[@]:0:count}") moved_in=("${moved_in[@]:0:count}") moved_by=("${moved_by[@]:0:count}") moved_dash=("${moved_dash[@]:0:count}")
 }
 
 here=$cwd left=$cwd pushed='' inside=1 chain='' cd_in='' cd_from='' cd_gone=0 cd_past='' cd_note='' solid=$cwd astray='' dash=''
 not_there=" isn't there yet, so the guard judged the one around or before it. Make it in a command of its own first."
 in_clone=" The command clones a repo, so the guard took this folder for the clone, on its default branch. Make your own branch in it first."
 unknown_folder=" The guard can't tell which folder this command means, so it judged the one before it. Write out the folder's path."
+# What is left of a variable when only zsh can tell its value: ${(L)A}, ${:-x}, ${${A}:l}, ${A:r}, and bash's
+# ${A@L} and ${A,}. Not one that operate works out.
+flagged='[$][{]([(:$"]|[A-Za-z_][A-Za-z0-9_]*(@[A-Za-z]|:([a-gi-km-su-zA-Z&]|[hltu][^}])|[,^][^,^]|(,,|\^\^)[^}]))'
+flagged_text="The guard can't tell what this expansion gives (a flag or a modifier such as \${(L)A} or \${A:r}), and it stands where a command, a branch or a flag is named. Write that word out."
 changed=$'(`|\\$[({])\002'   # a substitution that prints a changed text
 starts='git- gh curl bash zsh dash ksh fish sh source eval exec env sudo'
 changed_text="This hands a shell a text that another program changes first, such as base64, rev or sed, so the guard can't tell what runs. Write the commands out."
@@ -2953,10 +3038,10 @@ env_string="The guard doesn't read the string of 'env -S', which env cuts into w
 # ends its answer with a \001, which is missing when it was too slow or when bash gave up on it. The end of a process can
 # interrupt a `printf` of the shell that started it and cut its text off, so each answer is printed by a process of its own.
 # What the third reading may read in another way: a `:+`, a default behind an array, a `[1]`, an array that the command
-# fills, an `echo` further on in a substitution, and a word that may be none beside a command that moves HEAD or names a
-# folder.
+# fills, an `echo` further on in a substitution, a `#` with a variable in its pattern, an operator with braces in its word,
+# and a word that may be none beside a command that moves HEAD or names a folder.
 may_be_empty="[[:space:]]([\$\`]|\"\\\$(@|\\{@|\\{[A-Za-z0-9_]+\\[@))" moves='(checkout|switch|rebase|symbolic-ref|bisect|stash)'
-either='\$\{[^{}]*(\+|[]@*#?!$]:?[-=]|\[[1-9][0-9]*\])|[A-Za-z0-9_]\+?=\(|(\$\(|`)([^()`]|\(([^()]|\([^()]*\))*\))+(echo|printf)[[:space:]]'"|$moves.*$may_be_empty|$may_be_empty.*$moves|(-C|cd|pushd|branch)([[:space:]][^;&|]*)?$may_be_empty"
+either='\$\{([A-Za-z0-9_]+(#[^{}]*\$|[^{}]*\$\{)|[^{}]*(\+|[]@*#?!$]:?[-=]|\[[1-9][0-9]*\]))|[A-Za-z0-9_]\+?=\(|(\$\(|`)([^()`]|\(([^()]|\([^()]*\))*\))+(echo|printf)[[:space:]]'"|$moves.*$may_be_empty|$may_be_empty.*$moves|(-C|cd|pushd|branch)([[:space:]][^;&|]*)?$may_be_empty"
 for reading in 1 2 3; do
   cautious=$(( reading == 2 )) doubting=$(( reading == 3 ))
   (( ! cautious )) || [[ $cmd == *[\$\`{*?[]* || $cmd == *for* || $cmd == *cd* || $cmd == *pushd* || $cmd == *popd* ]] || continue   # both read it alike
