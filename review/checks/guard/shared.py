@@ -31,7 +31,8 @@ LONG = '/'.join(['d' * 60] * 4) + '/f'
 FILES = {'repo': 'o/r\n', 'owner': 'o\n', 'name': 'r\n', 'body.json': '{}\n', LONG: ''}
 
 # The flags that take a value, and those that send one.
-GH_PR = {'t', 'title', 'b', 'body', 'F', 'body-file', 'R', 'repo', 'l', 'label', 'add-label', 'remove-label', 'subject', 'match-head-commit'}
+GH_PR = {'t', 'title', 'b', 'body', 'F', 'body-file', 'R', 'repo', 'l', 'label', 'add-label', 'remove-label', 'subject', 'match-head-commit', 'A',
+         'author-email'}
 GH_API = {'X', 'method', 'f', 'raw-field', 'F', 'field', 'H', 'header', 'q', 'jq', 't', 'template', 'p', 'preview', 'input', 'hostname', 'cache'}
 GH_SENDS = {'f', 'raw-field', 'F', 'field', 'input'}
 CURL_SENDS = {'d', 'data', 'data-raw', 'data-binary', 'data-urlencode', 'json', 'F', 'form'}
@@ -57,8 +58,8 @@ def flags_and_words(args: list[str], valued: set[str]) -> tuple[list[tuple[str, 
             flags.append((name, value))
         elif len(arg) > 1 and arg[0] == '-':
             for at, letter in enumerate(arg[1:], 2):
-                if letter in valued:
-                    # The value is joined to the letter (`-XPUT`, for gh also `-X=PUT`), or it's the next word.
+                if letter in valued or arg[at:at + 1] == '=':
+                    # The value is joined to the letter (`-XPUT`, for gh also `-X=PUT` and `-h=false`), or it's the next word.
                     flags.append((letter, arg[at:].lstrip('=') if arg[at:] or not left else left.pop(0)))
                     break
                 flags.append((letter, ''))
