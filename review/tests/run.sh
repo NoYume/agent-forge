@@ -7,11 +7,12 @@ trap '' PIPE
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 guard=${GUARD:-$here/../git-guard.sh}
+source "$here/groups.sh"
 tmp=$(mktemp -d)
 # A run that stops before its last line fails. bash 3.2 exits 0 when an unset variable kills it
 # while an EXIT trap is set, so the trap checks that the end was reached.
 finished=0
-trap 'rm -rf "$tmp"; (( finished )) || { echo "${0##*/}: stopped before its end" >&2; exit 1; }' EXIT
+trap '(( finished )) || { groups_so_far; echo "${0##*/}: stopped before its end" >&2; }; rm -rf "$tmp"; (( finished )) || exit 1' EXIT
 
 g() { git -c user.name=test -c user.email=test@example.com -c init.defaultBranch=main "$@"; }
 repo() { # repo <name> <branch> [commit]
@@ -79,24 +80,34 @@ g -C "$tmp/main" branch docs/readme
 printf '%s  push-main\n' "$tmp/override" "$tmp/override two" > "$tmp/overrides"
 
 fail=0; n=0
-while IFS=$'\t' read -r want state cmd; do
-  [[ -z $want || $want == \#* ]] && continue
-  n=$((n + 1))
-  cmd=${cmd//\{main\}/$tmp/main}
-  cmd=${cmd//\{nl\}/$'\n'}
-  out=$(jq -n --arg c "$cmd" --arg d "$tmp/$state" '{tool_input: {command: $c}, cwd: $d}' |
-    GIT_GUARD_OVERRIDES="$tmp/overrides" "$guard" 2>"$tmp/errors") || true
-  got=allow
-  # A refusal without a reason counts as none.
-  [[ $(jq -r '.hookSpecificOutput | select(.permissionDecisionReason != "").permissionDecision // empty' <<<"$out" 2>/dev/null) == deny ]] && got=deny
-  if [[ $got != "$want" ]]; then
-    fail=$((fail + 1))
-    printf 'FAIL  want %s, got %s  [%s]  %s\n' "$want" "$got" "$state" "$cmd"
-  elif [[ -s $tmp/errors ]]; then   # an error of bash: the verdict was luck
-    fail=$((fail + 1))
-    printf 'FAIL  the guard printed "%s"  [%s]  %s\n' "$(head -1 "$tmp/errors")" "$state" "$cmd"
-  fi
-done < "$here/cases.tsv"
+bad() { fail=$((fail + 1)); printf 'FAIL  %s\n' "$1"; }
+# The cases of the table run in four groups beside each other: every_fourth <first> takes the one with that number and each
+# fourth one behind it. The tests after the table run alone, because some of them check how long the guard takes.
+every_fourth() {
+  local want state cmd out got i=0
+  while IFS=$'\t' read -r want state cmd; do
+    [[ -z $want || $want == \#* ]] && continue
+    (( i++ % 4 == $1 )) || continue
+    n=$((n + 1))
+    cmd=${cmd//\{main\}/$tmp/main}
+    cmd=${cmd//\{nl\}/$'\n'}
+    out=$(jq -n --arg c "$cmd" --arg d "$tmp/$state" '{tool_input: {command: $c}, cwd: $d}' |
+      GIT_GUARD_OVERRIDES="$tmp/overrides" "$guard" 2>"$tmp/errors.$1") || true
+    got=allow
+    # A refusal without a reason counts as none.
+    [[ $(jq -r '.hookSpecificOutput | select(.permissionDecisionReason != "").permissionDecision // empty' <<<"$out" 2>/dev/null) == deny ]] && got=deny
+    if [[ $got != "$want" ]]; then
+      bad "want $want, got $got  [$state]  $cmd"
+    elif [[ -s $tmp/errors.$1 ]]; then   # an error of bash: the verdict was luck
+      bad "the guard printed \"$(head -1 "$tmp/errors.$1")\"  [$state]  $cmd"
+    fi
+  done < "$here/cases.tsv"
+}
+table_0() { every_fourth 0; }
+table_1() { every_fourth 1; }
+table_2() { every_fourth 2; }
+table_3() { every_fourth 3; }
+run_groups table_
 
 # The sign-off rule's cost and its failure mode. verdict <command> [PATH]: allow or deny.
 verdict() {
