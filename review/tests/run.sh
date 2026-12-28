@@ -312,6 +312,16 @@ quick "40 repos with a link and two commits each, with two settings in every com
 g() { git -c user.name=t -c user.email=t@example.com \"\$@\"; }
 repo() { g init -q \"\$tmp/\$1\"; g -C \"\$tmp/\$1\" checkout -q -b \"\$2\"; g -C \"\$tmp/\$1\" commit -q --allow-empty -m init; }
 $(for (( i = 0; i < 40; i++ )); do printf 'repo r%s feature/x; ln -s "$tmp/r%s" "$tmp/l%s"; g -C "$tmp/l%s" commit --allow-empty -m y\n' "$i" "$i" "$i" "$i"; done)"
+helpers="main() { $(for (( i = 0; i < 40; i++ )); do printf 'step%s fix/a; ' "$i"; done) }
+$(for (( i = 0; i < 40; i++ )); do printf 'step%s() { git push origin "$1"; }\n' "$i"; done)"
+quick "40 functions that are made below the one which calls them" allow "$helpers
+main"
+quick "the same, and the last one pushes main" deny "$helpers
+step39() { git push origin main; }
+main"
+quick "six functions that each call the next one five times" allow "$(for i in 0 1 2 3 4; do printf 'f%s() { %s}\n' "$i" "$(times "f$(( i + 1 )) main; " 5)"; done)
+f5() { echo \"\$1\"; }
+f0; git commit -m x"
 quick "a loop over 50 folders with 90 pushes in it" deny "for d in main $(for (( i = 1; i < 50; i++ )); do printf '/tmp/%s ' "$i"; done); do $(times 'git -C $d push origin feature/x; ' 90) done"
 quick "a commit of 4900 files, each in a variable" allow "git commit -m x $(times '$x ' 4900)"
 quick "a commit of 6000 files, each from a command" deny "git commit -m x $(times '$(x) ' 6000)"
