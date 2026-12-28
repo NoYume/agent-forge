@@ -88,7 +88,8 @@ writable() {
   echo "settings.sh: $live can't be written here. $why" >&2
   exit 1
 }
-same() { diff -q <(jq -S . <<<"$1") <(jq -S . <<<"$2") >/dev/null; }
+# same <JSON> <JSON>: jq writes into variables, because a reader that stops at the first difference can make it complain.
+same() { local a b; a=$(jq -S . <<<"$1") && b=$(jq -S . <<<"$2") && [[ $a == "$b" ]]; }
 
 if [[ ${1:-} == try ]]; then works "$2" || { echo "$why"; exit 1; }; exit 0; fi
 [[ -f $live && ! -L $live ]] || { echo "settings.sh: $live must be a regular file" >&2; exit 1; }

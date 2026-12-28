@@ -573,6 +573,12 @@ rm "$c/home/.claude/RTK.md"; echo '# newer' >>"$forge/review/home-guard"; commit
 PATH=$c/noisy:$PATH start; is "a warning, and a repair" "0 agent-forge: ~/.claude was behind the checkout. It is up to date from this session." "$rc $out"
 is "a warning, and a new wrapper" "" "$(diff "$forge/review/home-guard" "$c/home/.claude/hooks/home-guard")"
 git -C "$forge" reset -q --hard HEAD^; start
+# jq is slow here, a reader that stops at the first difference is gone by then, and nothing ends jq for that, as on GitHub's
+# machines. push has no such reader, so jq has nothing to complain about.
+printf '#!/bin/bash\nexit 1\n' >"$c/noisy/diff"; printf '#!/bin/bash\n[[ $1 != -S ]] || sleep 0.2\nexec %q "$@"\n' "$(command -v jq)" >"$c/noisy/jq"; rm "$c/noisy/dirname"; chmod 755 "$c/noisy"/*
+jq 'del(.env.CLAUDE_CODE_SHELL_PREFIX)' "$live" >"$c/x"; cp "$c/x" "$live"
+trap '' PIPE; PATH=$c/noisy:$PATH go scripts/settings.sh push; trap - PIPE
+is "jq has no reader that stops early" "0 settings: pushed (previous file kept at $c/home/.claude/.forge-settings-prev.json)" "$rc $out"
 
 # commit <what jq does to settings/claude.json>: a commit on origin/dev that also changes the guard.
 commit() {
