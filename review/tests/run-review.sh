@@ -1852,18 +1852,26 @@ arc "a record over 65,535 bytes is refused" "$c" 1
 aok "a record that is too large posts nothing" nothing_posted "$c"
 aok "a record that is too large is said, and no text is cut" jq -e '.conclusion == "failure" and .output.title == "The review'"'"'s record is too large to store" and (.output | has("text") | not)' <(check_of "$c")
 
-# The record before the run can be the larger of the two. It is left out of a stopped run's check then, and the check is still red.
-for how in stops ends; do
+# The record before the run can be the larger of the two. A stopped run then keeps it without the files the last review
+# saw, so the rerun reviews all of the PR. When that is too large as well the check has no text, and it is still red.
+for how in ends files notes; do
   c=$(acase '{"name": "x", "kind": "outcome", "record": true, "reply": "It is meant.", "list": [{"ref": "f1", "state": "intentional", "reply": "The caller relies on it."}, {"text": "Another bug.", "line": 9}]}')
-  jq '.record.reviewed.files = ([range(600) | {key: ("src/" + ("d" * 110) + "/\(.).ts"), value: "0123456789abcdef0123456789abcdef01234567 modified -"}] | from_entries)' "$c/facts.json" > "$c/f2.json" && mv "$c/f2.json" "$c/facts.json"
+  if [[ $how == notes ]]; then jq '.record.notes.not_checked = ("x" * 70000)' "$c/facts.json" > "$c/f2.json"
+  else jq '.record.reviewed.files = ([range(600) | {key: ("src/" + ("d" * 110) + "/\(.).ts"), value: "0123456789abcdef0123456789abcdef01234567 modified -"}] | from_entries)' "$c/facts.json" > "$c/f2.json"; fi
+  mv "$c/f2.json" "$c/facts.json"
   if [[ $how == ends ]]; then
     arun "$c"
     arc "a record before the run over 65,535 bytes stops nothing" "$c" 1
     aok "and the run's own record is stored" jq -e '(.output.text | fromjson | .cause) == "open-findings"' <(check_of "$c")
   else
     fails_once "$c" /replies; arun "$c" PATH="$c/bin:$here/review-cases/bin:$PATH"
-    arc "a run that stops with a record before it over 65,535 bytes is an error" "$c" 2
-    aok "and its check is red, with no text" jq -e '.conclusion == "failure" and .output.title == "The review could not finish" and (.output | has("text") | not)' <(check_of "$c")
+    arc "a run that stops with a record before it over 65,535 bytes is an error ($how)" "$c" 2
+    aok "and its check is red ($how)" jq -e '.conclusion == "failure" and .output.title == "The review could not finish"' <(check_of "$c")
+  fi
+  if [[ $how == notes ]]; then aok "and has no text" jq -e '.output | has("text") | not' <(check_of "$c")
+  elif [[ $how == files ]]; then
+    aok "and keeps the new finding without the files" jq -e '.output.text | fromjson | .cause == "stopped" and .reviewed == null and (.findings | map(.state)) == ["open", "open"]' <(check_of "$c")
+    aok "so the rerun reviews all of the PR" test "$("$rules" plan <(jq --slurpfile k <(check_of "$c") '.record = ($k[0].output.text | fromjson)' "$c/facts.json") | jq -r .plan)" = review
   fi
 done
 

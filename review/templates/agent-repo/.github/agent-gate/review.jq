@@ -371,17 +371,22 @@ def signed($f): no_rounds | outcome("pass"; (if .signoff.no_review then "signed-
 def counted($f; $plan):
   $plan == "settle" or ($plan == "review" and ($f.record.reviewed // null) != null and $f.record.reviewed.files != $f.files);
 
+# Whether a record fits in a check's text.
+def fits: (tojson | storable | utf8bytelength) <= 65535;
+
 # The record of a run that stops before its label, its reopened threads and its replies are all on the PR ($rec is
 # the record before the run, .record the one after it). It says none of the three is done, so the next run does them
 # again. What only this run found is kept, because the next run may not find it again. So is what this run made of
-# a listed finding, which has none of the three. null for a shared head, and for a record too large for a check.
+# a listed finding, which has none of the three. A record too large for a check goes without the files the last
+# review saw, so the next run reviews all of the PR. null when that is too large too, and for a shared head.
 def stopped($rec):
   if .cause == "shared-head" then null
   else
     .record as $new
     | $rec | .verdict = "fail" | .cause = "stopped" | .head = $new.head | .next_id = $new.next_id
     | .findings = [$new.findings[] | . as $now | first($rec.findings[] | select(.id == $now.id and .state != "listed")) // $now]
-    | if (tojson | storable | utf8bytelength) <= 65535 then . else null end
+    | if fits then . else .reviewed = null end
+    | if fits then . else null end
   end;
 
 def decide($f; $r):
@@ -401,7 +406,7 @@ def decide($f; $r):
       # or whose record would not fit in a check, is left out, so it can't stop the sign-off.
       | if plan($f | .signoff = false) == "review" and $r.status == "ok" and ($f.rules_sha == null or $r.report_ok == true) and ($r.list | list_ok) then
           ($rec | sign_off_during($f; $r) | signed($f)) as $kept
-          | if ($kept.record | tojson | storable | utf8bytelength) <= 65535 then $kept else $signed end
+          | if ($kept.record | fits) then $kept else $signed end
         else $signed end
     elif $r.status == "refused" then $rec | outcome("fail"; "text-refused"; $f; false)
     # An attempt that reran the last job alone has the first job's plan and no result of its own.

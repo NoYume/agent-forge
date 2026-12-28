@@ -40,7 +40,7 @@
 # not posted again by the next. Until the label is on, the threads are reopened and the replies are posted,
 # that is the record before the run and what only this run found, with the cause "stopped". So the next run
 # does all three again, and no finding is lost. A reply can then come twice, and none is lost. The text is
-# empty when that record is over the limit, and before anything is decided.
+# empty before anything is decided, and when that record is over the limit even without its list of files.
 # Nothing this script prints holds a token.
 # Env: GH_TOKEN (the app's token); REVIEW_THREAD_TOKEN; GATE_APP_SLUG, the app's slug, which finds
 # the app's own summary comment; REVIEW_TOKEN_CHECK, the model token when the job has it.
