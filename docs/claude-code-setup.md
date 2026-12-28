@@ -24,7 +24,7 @@ The files below are the source of truth. This document summarises them; if one d
 | `~/.claude/git-repo-overrides`           | Repos that follow their own `CLAUDE.md` git rules instead of the Agent PR workflow. It holds paths on one machine, so it stays out of agent-forge |
 | A repo's `CLAUDE.md` / `CLAUDE.local.md` | That project's own rules, which override the global ones where they say so                        |
 
-Claude Code still reads from `~/.claude`. `scripts/link.sh` links `~/.claude/CLAUDE.md`, `RTK.md`, `bin/agent-repo-setup`, `bin/agent-automerge`, `templates/agent-repo`, `statusline-command.sh` and each skill folder to its file in `~/agent-forge`. It puts copies of `git-guard.sh`, `home-guard` and `home-guard.sb` into `~/.claude/hooks/`. No command of a session can write there, and the guard stays when something happens to the checkout. So a change to one of the three is live from the next session start on, and `link.sh` doesn't copy a file with uncommitted changes. `~/.claude/settings.json` is a regular file, because Claude Code and Orca rewrite it; `scripts/settings.sh push` merges the user's keys into it and leaves Orca's hooks alone. Of `env` it owns only `CLAUDE_CODE_SHELL_PREFIX`. `settings/claude.json` has `$HOME/.claude` in that path, which `push` replaces with the real folder and `pull` puts back. A key counts as changed outside agent-forge when the live file has neither the value of the last push nor the one in the repo. `push` then writes nothing and names the key, and `diff` shows it. When `~/.claude/.forge-settings-base.json`, the record of the last push, is missing, each key that differs from the repo's counts as changed. The first push on a machine, where the live file has no hook of agent-forge yet, still writes all of them. The agent-forge `README.md` covers linking, the session-start sync and how to set up another machine.
+Claude Code still reads from `~/.claude`. `scripts/link.sh` links `~/.claude/CLAUDE.md`, `RTK.md`, `bin/agent-repo-setup`, `bin/agent-automerge`, `templates/agent-repo`, `statusline-command.sh` and each skill folder to its file in `~/agent-forge`. It puts copies of `git-guard.sh`, `home-guard` and `home-guard.sb` into `~/.claude/hooks/`. No command of a session can write there, and the guard stays when something happens to the checkout. So a change to one of the three is live from the next session start on, and `link.sh` doesn't copy a file with uncommitted changes. `~/.claude/settings.json` is a regular file, because Claude Code and Orca rewrite it; `scripts/settings.sh push` merges the user's keys into it and leaves Orca's hooks alone. Of `env` it owns only `CLAUDE_CODE_SHELL_PREFIX`. `settings/claude.json` has `$HOME/.claude` in that path, which `push` replaces with the real folder and `pull` puts back. A key counts as changed outside agent-forge when the live file has neither the value of the last push nor the one in the repo. `push` then writes nothing and names the key, and `diff` shows it. When the repo's value is the right one, `push --force` settles that. When `~/.claude/.forge-settings-base.json`, the record of the last push, is missing, each key that differs from the repo's counts as changed. The first push on a machine, where the live file has no hook of agent-forge yet, still writes all of them. The agent-forge `README.md` covers linking, the session-start sync and how to set up another machine.
 
 
 ## Environment
@@ -715,7 +715,8 @@ The rest of `~/.claude` stays writable. Agents keep their memory in `projects/`,
 - `scripts/settings.sh push` and `scripts/link.sh` when they have something to change, and every `claude plugin` command that changes something. Give the user the command for a terminal of their own.
 - Programs that run with another user's rights, such as `sudo`, `crontab`, `at` and `traceroute`.
 - Starting a program in `lldb`.
-- Programs that write a temporary file in `~/Backups/` and then rename or reopen it, such as `rsync`, `zip`, `git clone --bare` and `sqlite3 .backup`. They also leave that file behind. Write the backup somewhere else and `mv` it there. `tar`, `cp` and `>` work.
+- Programs that write a temporary file in `~/Backups/` and then rename or reopen it, such as `rsync`, `zip`, `git clone`, `git init`, `git bundle create`, `install` and `sqlite3 .backup`. They also leave that file behind. Write the backup somewhere else and `mv` it there.
+- `cp -R`, `cp -a` and `ditto` of a folder with a symbolic link in it into `~/Backups/`, such as one with `node_modules/.bin` or a virtual environment. The content arrives, but they end with status 1, and a script with `set -e` stops there. `tar`, `>` and `cp -p` of a single file work.
 - A browser or Electron app that sets up its own sandbox and isn't in the profile's list. Start it with `--no-sandbox`, or add it to the list.
 
 **When a command fails:**
@@ -725,6 +726,23 @@ The rest of `~/.claude` stays writable. Agents keep their memory in `projects/`,
 - Every command ends at once with status 0 and prints nothing: `~/.claude/hooks/home-guard` is empty.
 
 In the last two cases the next session start copies the files again. The user can also do that at once, with `~/agent-forge/scripts/link.sh` in their own terminal.
+
+When commands still fail after that, macOS no longer accepts the profile or `sandbox-exec`, which Apple marks as deprecated. The user then runs this in their own terminal and restarts the open sessions:
+
+```bash
+~/agent-forge/scripts/settings.sh unwrap
+```
+
+It takes `CLAUDE_CODE_SHELL_PREFIX` out of the live settings and nothing else, and commands run without protection. Each session start tries the wrapper and puts the variable back once it works. Until then:
+
+- each start says that protection is off;
+- no other change to `settings/claude.json` goes live;
+- `settings-guard` reports the variable at each change of the settings, and `sync.sh` makes no dated copies;
+- `scripts/settings.sh pull` takes the variable out of `settings/claude.json` too.
+
+So when a macOS update has taken `sandbox-exec` away for good, switch the wrapper off with a PR as well, as described next.
+
+A new version of `home-guard` or its profile can't cause this. `link.sh` tries the two together before they replace the old ones, and when they don't work, the old ones stay and the session start says why.
 
 **Switching it off.** For one command, the user runs it in their own terminal. To switch it off for good, a PR takes `CLAUDE_CODE_SHELL_PREFIX` out of `env` in `settings/claude.json`, and the next session start takes it out of the live settings. A session that is open keeps the wrapper until it is restarted, because Claude Code doesn't unset a variable in a running session. The copies in `~/.claude/hooks/` stay, so its commands go on working.
 
