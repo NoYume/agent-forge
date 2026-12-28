@@ -20,6 +20,14 @@
 #   - Claude commits on its own branches, never on main, master or dev. The first commit of
 #     a brand-new repo is the exception.
 #   - Claude never pushes main, master or dev.
+#   - A push that doesn't say where a branch goes (`git push`, `git push origin x`) is judged by the settings that git
+#     takes for it, those of the repo and those that the command gives (`-c`, `git config`): `remote.<name>.push`,
+#     `remote.<name>.mirror`, and `push.default` with the branch's upstream.
+#   - The same holds for git's other commands that push or commit (`git send-pack`, `git http-push`, `git subtree push`,
+#     `git quiltimport`) and for the program `git-push`. A `git remote-https` or another helper like it reads what to push
+#     from its input, so it is refused, and so is a `git fast-import`, which reads the branches it writes to. A `git replay`
+#     and a `git history` are refused when they may write to main, master or dev.
+#   - `git for-each-repo` runs its git command in repos that only the settings name, so the guard takes them to be on main.
 #   - Every commit and push in a command is judged by the folder and the branch the command has reached by
 #     then (`cd`, `git -C`, `git checkout`, `git switch`). In a new folder (`cd "$(mktemp -d)"`) a commit is
 #     allowed, and a push that names one of those branches is not.
@@ -203,8 +211,8 @@ if [[ $typed == *repos/* && $typed == *\$* && $(LC_ALL=C awk "$other_method" <<<
 fi
 # Without the slash, an operator behind the name is taken for part of it. `<` is left to a <placeholder>.
 repo_url='repos/[^/[:space:]]+/[^/[:space:]]+(/?([[:space:]\"'"'"']|$)|/[;&|)>])'
-settings="Repo settings, rulesets and branch protection are the user's. Give the user the command instead."
-if has "${gh}api" && has "$write_method" && grep -Eq -- "rulesets|/protection|$repo_url" <<<"$flat"; then deny "$settings"; fi   # curl: judge_curl, below
+settings_reason="Repo settings, rulesets and branch protection are the user's. Give the user the command instead."
+if has "${gh}api" && has "$write_method" && grep -Eq -- "rulesets|/protection|$repo_url" <<<"$flat"; then deny "$settings_reason"; fi   # curl: judge_curl, below
 # The owner, the name or both can come from a variable or a substitution (`repos/$REPO`, `repos/"$(cat repo)"`). A script
 # that reads such a path often writes elsewhere, so here the flag that writes has to stand in the same command of gh,
 # before the path or behind it. Only a host and slashes may stand in front of `repos/`: `-F
@@ -231,7 +239,7 @@ fi
 [[ -z $found ]] || found=$(LC_ALL=C awk '/[[:space:]](-X|--method)[[:space:]=]*["\047]?[Gg][Ee][Tt]["\047]?([[:space:]]|$)/ && !/(-X|--method)[[:space:]=]*["\047]?([Pp][OoUuAa]|[Dd][Ee])/ { next } 1' <<<"$found")
 if [[ -n $found ]] && { ! LC_ALL=C awk 'length($0) > 2000 { exit 1 }' <<<"$found" ||
      grep -Eq -e "${w}gh$words$writes$part*${words}[[:space:]]+$var_path$var_end" -e "${w}gh${words}[[:space:]]+${var_path}[\"']?$words$writes" <<<"$found"; }; then
-  deny "$settings"
+  deny "$settings_reason"
 fi
 
 # The mutations name no path. judge_api and judge_curl, below, have the rule for the REST calls.
@@ -449,7 +457,7 @@ names_one() {
   [[ $text != *\\$'\n'* ]] || text+=$'\n'$(joined "$1")   # both, because a backslash in a comment joins nothing
   [[ $text != *\\[nt]* ]] || text+=$'\n'$(sed 's/\\[nt]/ /g' <<<"$text")   # `printf` makes them a newline and a tab
   text=$(tr -d "\"'\\\\" <<<"$text")
-  { [[ $text == *git* ]] && grep -Eq -- '(^|[^[:alnum:]_])(commit|am|cherry-pick|revert|push)([^[:alnum:]_-]|$)|--con(t(i(n(ue?)?)?)?)?([^[:alnum:]_-]|$)' <<<"$text"; } ||   # --continue, also cut short
+  { [[ $text == *git* ]] && grep -Eq -- '(^|[^[:alnum:]_])(commit|am|citool|quiltimport|cherry-pick|revert|push|send-pack|remote-(https?|ftps?|ext|fd))([^[:alnum:]_-]|$)|--con(t(i(n(ue?)?)?)?)?([^[:alnum:]_-]|$)|git[^;&|]*[[:space:]](replay|fast-import|history)([[:space:]]|$)' <<<"$text"; } ||   # --continue, also cut short
     { [[ $text == *curl* ]] && grep -Eq -- 'rulesets|/protection|repos/|/actions/(runs|artifacts)/' <<<"$text"; } ||
     { { { [[ $text == *actions/* ]] && grep -Eq -- '/(runs|artifacts)([^[:alnum:]_-]|$)' <<<"$text"; } ||
         { [[ $text == *gh* && $text == */logs* ]] && grep -Eq -- "$ends_in_logs" <<<"$text" && grep -Eq -- "$method_flag" <<<"$text"; }; } &&
@@ -508,7 +516,7 @@ read_commands() {
       if (word ~ /^(-[^aCPSu-]*S|--s|[$`]|-.*[$`])/ && has_env) keep = 1
       value = at && (runner " " last) ~ takes_value; front = at && !value   # `sudo -u <name> <command>`: only the command is in front
       if (word ~ /[$][{][A-Za-z_][A-Za-z0-9_]*:?=/) sets = 1
-      if (word ~ /^([^=]*\/)?(git|cd|pushd|popd|eval|curl|ssh|watch)$/ || (front && word ~ /^(trap|([^=]*\/)?(rm|mv|mkdir))$|^[^=]*[$`]/)) keep = 1
+      if (word ~ /^([^=]*\/)?(git(-[a-z-]+)?|cd|pushd|popd|eval|curl|ssh|watch)$/ || (front && word ~ /^(trap|([^=]*\/)?(rm|mv|mkdir))$|^[^=]*[$`]/)) keep = 1
       if (script && word !~ /^[-+]/ && script != 2) { runs_file(word); script = 0 }   # the first word after a shell that is no option
       else if (script == 2) script = 1
       else if (script && word ~ /^-[a-zA-Z]*n/) script = 0     # it only checks
@@ -1190,15 +1198,15 @@ new_clone() { # new_clone <folder> <the words after clone>
   while (( $# )); do
     case $1 in
       -b | --br | --bra | --bran | --branc | --branch) known "${2:-}"; on=$filled; shift ;;
-      --co | --con | --conf | --confi | --config) no_hooks_path "${2:-}"; shift ;;   # git takes a long flag cut short
-      -c) no_hooks_path "${2:-}"; shift ;;
-      -c?*) no_hooks_path "${1#-c}" ;;
+      --co | --con | --conf | --confi | --config) judge_settings "${2:-}"; shift ;;   # git takes a long flag cut short
+      -c) judge_settings "${2:-}"; shift ;;
+      -c?*) judge_settings "${1#-c}" ;;
       # `-qc <setting>` too, behind flags that take no value.
       -[qnlsv46]*)
         if [[ $1 =~ ^-[qnlsv46]+c(.*)$ ]]; then
-          if [[ -n ${BASH_REMATCH[1]} ]]; then no_hooks_path "${BASH_REMATCH[1]}"; else no_hooks_path "${2:-}"; shift; fi
+          if [[ -n ${BASH_REMATCH[1]} ]]; then judge_settings "${BASH_REMATCH[1]}"; else judge_settings "${2:-}"; shift; fi
         fi ;;
-      --co=* | --con=* | --conf=* | --confi=* | --config=*) no_hooks_path "${1#*=}" ;;
+      --co=* | --con=* | --conf=* | --confi=* | --config=*) judge_settings "${1#*=}" ;;
       --br=* | --bra=* | --bran=* | --branc=* | --branch=*) known "${1#*=}"; on=$filled ;;
       -b?*) known "${1#-b}"; on=$filled ;;
       -o | --origin | --depth | --reference | --reference-if-able | --filter | -j | --jobs | --separate-git-dir | --template | -u | --upload-pack | --upstream-remote-name | --shallow-since | --shallow-exclude | --server-option | --bundle-uri | --ref-format | --revision) shift ;;
@@ -1320,7 +1328,9 @@ look() {
   [[ $1 != \?* ]] || key+=$'\001'$solid
   if [[ $key != "$looked" ]]; then
     ask; looked=$key spot=$1 absent='' tree='' on_disk='' protected='main|master|dev'
-    if in_a_clone "$1"; then
+    if [[ $1 == *'?each'* ]]; then
+      spot=/ tree='clone each' on_disk=main absent=" The guard can't tell the repos of 'git for-each-repo', so it took them to be on main."
+    elif in_a_clone "$1"; then
       spot=/ tree="clone $clone_root" on_disk=$clone_on absent=$in_clone
     elif ! is_made "$1"; then
       if [[ $1 == \?* ]]; then
@@ -1334,6 +1344,7 @@ look() {
     fi
     if [[ -n $tree && $tree != clone* ]]; then
       on_disk=$(git -C "$spot" branch --show-current 2>/dev/null)
+      small on_disk
       common=$(git -C "$spot" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
       repo=$(cd "${common%/.git}" 2>/dev/null && pwd -P)
     fi
@@ -1359,6 +1370,15 @@ look() {
   done
 }
 
+# Writes main, master or dev in the variable $1 without capitals: a Mac keeps `MAIN` and `main` in one file, so there git
+# takes both for the same branch.
+small() {
+  case ${!1} in
+    [Mm][Aa][Ii][Nn]) printf -v "$1" main ;;
+    [Mm][Aa][Ss][Tt][Ee][Rr]) printf -v "$1" master ;;
+    [Dd][Ee][Vv]) printf -v "$1" dev ;;
+  esac
+}
 # A checkout or switch: judge_checkout <1 when && follows> <2 when sure to run> <checkout|switch> <words>. Moves the
 # branch when the words name one.
 judge_checkout() {
@@ -1405,6 +1425,7 @@ judge_checkout() {
       (( joined )) || in=none
     fi
   fi
+  small new
   moved_trees+=("$tree") moved_to+=("$new") moved_in+=("$in")
 }
 # Whether a branch $1 can be made: a valid name that nothing holds, or that -B or -C takes over.
@@ -1454,10 +1475,82 @@ judge_commit() { # judge_commit <subcommand> <words>
   fi
 }
 
+# For the commands that write commits to branches which they name or read: judge_rewrite <replay|history|fast-import> <words>.
+judge_rewrite() {
+  local word each reason="This may write commits to main, master or dev. Commit on your own branch instead, with git commit, rebase or cherry-pick."
+  [[ $1 != fast-import || -z $tree ]] || deny "$reason"   # it reads the branches from its input
+  no_flags '--onto --update-refs --empty' "${@:2}"
+  if [[ $1 == history && -n ${given[1]:-} ]]; then   # it rewrites every branch that holds the commit
+    word=${given[1]/#@/HEAD} word=${word/#HEAD/$branch}
+    git -C "$spot" rev-parse -q --verify "$word^{commit}" >/dev/null 2>&1 || deny "$reason"
+    for each in main master dev; do ! git -C "$spot" merge-base --is-ancestor "$word" "refs/heads/$each" 2>/dev/null || deny "$reason"; done
+  fi
+  for word in "${@:2}"; do
+    [[ $1 != replay || ! $word =~ ^--(al|b|c|gl) ]] || deny "$reason"   # --contained and --branches take every branch in the range
+    [[ $word != --?*=* || $word == --o* ]] || given+=("${word#*=}")   # --advance=main
+  done
+  for word in "${given[@]}"; do   # of a range, the branch at its end
+    word=${word##*..} word=${word%%[~^]*} word=${word#refs/}
+    [[ -n $word && $word != HEAD && $word != @ ]] || word=$branch
+    [[ ! ${word#heads/} =~ ^($protected)$ ]] || deny "$reason"
+  done
+}
+
 is_remote() { [[ $1 == origin ]] || { ask; git -C "$spot" config --get "remote.$1.url" >/dev/null 2>&1; }; }
 every_branch="This pushes every branch, main and dev too. Name your own branch: git push -u origin <branch>."
-judge_push() { # judge_push <words>
-  local names=0 name each first='' current=0 deletes=0 to_re="^\+?([^:]*:)?(refs/heads/|heads/)?($protected)$" said="$*"
+by_setting="Git's settings say where this push goes: to main, master or dev, or the guard can't tell. Name the branch on both sides: git push origin <branch>:<branch>."
+# judge_targets <remote> [branch]...: a push that doesn't say where a branch goes leaves that to git's settings: those of the
+# repo, and behind them those that the command has given by now. The branches are those that the push names without a
+# target (`git push origin x`). There are none when it names nothing to push, and one in a variable may be none.
+settings_of='' repo_settings=()
+judge_targets() {
+  local remote=$1 each name value way='' from to part all=()
+  shift
+  [[ $* != *[\$\`]* ]] || set --
+  if [[ $settings_of != "$spot" ]]; then   # no question more than `look` counts already
+    settings_of=$spot repo_settings=()
+    while IFS= read -r each; do repo_settings+=("$each"); done < <(git -C "$spot" config --get-regexp '^(push\.default|remote\..*\.(push|mirror))$' 2>/dev/null)
+  fi
+  for each in "${repo_settings[@]}"; do
+    name=${each%% *} value=${each#"$name"}
+    [[ $name == push.default || -z $remote || $remote == *[\$\`]* || $name == "remote.$remote".* ]] && all+=("${name##*.}=${value# }")
+  done
+  for each in "${all[@]}" "${settings[@]}"; do
+    value=${each#*=}
+    [[ $each != include=* && $value != *[\$\`]* ]] || deny "$by_setting"
+    case $each in
+      default=*) way=$value ;;
+      mirror=*) (( $# )) || [[ $value =~ ^(false|no|off|0)$ ]] || deny "$every_branch" ;;
+      push=?*)
+        (( $# )) || judge_push setting origin "$value"
+        from=${value%%:*} from=${from#+}
+        for name; do   # git looks for a branch without a target in the setting
+          name=${name#refs/} to=${value#*:} name=refs/heads/${name#heads/}
+          # shellcheck disable=SC2053 # a refspec can be a pattern
+          [[ $value == *:* && $name == $from ]] || continue
+          part=${name#"${from%%\**}"} part=${part%"${from#*\*}"} to=${to/\*/$part}
+          [[ ! $to =~ ^(refs/heads/|heads/)?($protected)$ ]] || deny "$by_setting"
+        done ;;
+    esac
+  done
+  case $way in
+    matching) (( $# )) || deny "$every_branch" ;;
+    upstream | tracking)   # the command may set the upstream too, so it is refused when it names a protected branch
+      ! grep -Eq "(^|[^[:alnum:]_-])($protected)([^[:alnum:]_-]|$)" <<<"$cmd" || deny "$by_setting"
+      # The checkout in front of a plain push may fail, and a new branch may take over the upstream of the one before it.
+      [[ $# != 0 && $cmd != *inherit* ]] || set -- "${@:-$branch}" "$on_disk"
+      for name; do
+        name=${name#refs/}
+        ask; value=$(git -C "$spot" config "branch.${name#heads/}.merge" 2>/dev/null)
+        [[ ! $value =~ ^refs/heads/($protected)$ ]] || deny "$by_setting"
+      done ;;
+  esac
+}
+unseen_push="This pushes what its input names, so the guard can't tell the branch. Name your own branch: git push -u origin <branch>."
+judge_push() { # judge_push <push|send-pack|http-push|subtree|setting> <words>
+  local sub=$1
+  shift
+  local names=0 name each first='' current=0 deletes=0 untold=() to_re="^\+?([^:]*:)?(refs/heads/|heads/)?($protected)$" said="$*"
   # What `echo` or `printf` prints in a substitution without quotes are words of the push too: `$(true && echo main)`.
   # The reader cuts such a substitution apart where a `case` pattern ends in it, so all words are read as one text. The
   # substitution has to be the branch's whole name: `sync-$(... echo main)` and `$(echo dev)-tools` are other branches.
@@ -1466,6 +1559,7 @@ judge_push() { # judge_push <words>
   while (( $# )); do
     case $1 in
       --al | --all | --b* | --m* | : | +:) deny "$every_branch" ;;   # git takes a long flag cut short
+      --std*) deny "$unseen_push" ;;
       --no-v | --no-ve | --no-ver | --no-veri*) deny "$skipped_hooks" ;;
       -d | --delete) deletes=1 ;;
       --*=*) ;;
@@ -1489,7 +1583,8 @@ judge_push() { # judge_push <words>
         else
           name=${name#+}
           if [[ $name =~ ^(HEAD|@)$|.:(refs/heads/)?[\$\`] || ( $name == [\$\`]* && ( $cut == 1 || ! $name =~ :[^\$\`:\(\)\{\}]+$ ) ) ]]; then current=1; fi
-          [[ $names != 2 || $first != [\$\`]* ]] || ! is_remote "$name" || names=1 first=''
+          [[ $name == *:* || $name =~ ^(HEAD|@)$ ]] || untold+=("$name")
+          [[ $names != 2 || $first != [\$\`]* ]] || ! is_remote "$name" || names=1 first='' untold=()
         fi ;;
     esac
     (( $# )) && shift
@@ -1497,6 +1592,9 @@ judge_push() { # judge_push <words>
   if (( ${#said} <= 2000 )) && [[ $said =~ $printed_to ]]; then
     deny "Claude pushes only its own branches. Changes reach ${BASH_REMATCH[8]} through a PR: gh pr create --base dev."
   fi
+  # Without a branch, send-pack and http-push take each one that both sides have.
+  [[ $sub != *-p* || $said =~ ^-(h|-help)$ ]] || (( names > 1 )) || deny "$every_branch"
+  if [[ $sub == push ]] && (( ! deletes && (names < 2 || ${#untold[@]}) )); then judge_targets "$first" "${untold[@]}"; fi
   if [[ $branch =~ ^($protected)$ ]] && (( names < 2 || (current && ! deletes) )); then
     deny "This would push $branch. Push your own branch instead.$not_counted$cd_note$absent"
   fi
@@ -1611,18 +1709,34 @@ judge_curl() { # judge_curl <words>: the methods and paths of GitHub's settings,
   done
   known "$method"; method=$(tr '[:lower:]' '[:upper:]' <<<"$filled")
   [[ $method =~ ^(POST|PUT|PATCH|DELETE)$ || ( -z $method && $body == 1 ) ]] || return 0
-  (( ! path && ! ( list && other ) )) || deny "$settings"
+  (( ! path && ! ( list && other ) )) || deny "$settings_reason"
   (( ! marks )) || deny "$reactions_reason"
   [[ $runs == 0 || $method != DELETE ]] || deny "$runs_reason"
 }
 
-# Also a key that a substitution of several commands prints: what it prints is not read.
-no_hooks_path() {
-  local word printed='(\$\(|`).*(echo|printf)[^)`]*core\.hookspath'
+# judge_settings <words>: what `-c`, a clone's --config or `git config` sets, as key=value or as a key and its value. The
+# hooks key is refused, also one that a substitution of several commands prints: what it prints is not read. One that says
+# where a push goes is kept in settings, for judge_targets.
+settings=()
+judge_settings() {
+  local word key alone=$(( $# == 1 )) printed='(\$\(|`).*(echo|printf)[^)`]*core\.hookspath'
   shopt -s nocasematch
   for word; do [[ ! $word =~ $printed ]] || deny "$skipped_hooks"; done
   shopt -u nocasematch
   for word; do known "$word"; ! grep -qi '^core\.hooksPath' <<<"$filled" || deny "$skipped_hooks"; done
+  while (( $# )); do
+    known "$1"; key=''
+    shopt -s nocasematch
+    if [[ $filled =~ ^(push\.default|remote\..+\.(push|mirror)|include(if\..+)?\.path)(=(.*))?$ ]]; then
+      case ${BASH_REMATCH[1]} in push.default) key=default ;; include*) key=include ;; *.push) key=push ;; *) key=mirror ;; esac
+    fi
+    shopt -u nocasematch
+    if [[ -z $key ]]; then :
+    elif [[ -n ${BASH_REMATCH[4]} ]]; then settings+=("$key=${BASH_REMATCH[5]}")
+    elif (( alone )); then settings+=("$key=true")   # `-c <key>`
+    elif (( $# > 1 )); then known "$2"; settings+=("$key=$filled"); shift; fi
+    shift
+  done
 }
 
 # Whether `git config <words>` only reads: it asks with get, or names a key and no value. A flag that isn't listed here
@@ -1649,11 +1763,12 @@ only_reads() {
 # A merge, a rebase or a pull, where -n is no --no-verify: judge_merge <merge|rebase|pull> <words>. rebase runs the
 # command of -x, in the repo that git's own flags name, on the branch of its second name when it has two.
 judge_merge() {
-  local sub=$1 here=$aim names=() runs=() each
+  local sub=$1 here=$aim names=() runs=() each valued=(--strategy --strategy-option)
+  [[ $sub != rebase ]] || valued+=(--onto --empty --whitespace --trailer)
   shift
   while (( $# )); do
     case $1 in
-      --) break ;;
+      --) names+=("${@:2}"); break ;;
       -m | -F | --message | --file) [[ $sub != merge ]] || shift ;;   # for rebase, -m takes no value
       -s | --strategy | -X | --strategy-option) shift ;;
       --no-verify-s*) ;;
@@ -1661,10 +1776,10 @@ judge_merge() {
       --ex | --exe | --exec) [[ $sub != rebase ]] || runs+=("${2:-}"); shift ;;   # git takes a long flag cut short
       --ex=* | --exe=* | --exec=*) runs+=("${1#*=}") ;;
       --*=*) ;;
-      # These take the next word as their value, cut short too.
-      --on* | --em* | --wh* | --tr* | --strat* | -C) shift ;;
-      --*) ;;
-      [\$\`]*) [[ ! $1 =~ $prints_flag ]] || deny "$skipped_hooks" ;;
+      -C) shift ;;
+      --*) ! takes_next "$1" "${valued[@]}" || shift ;;
+      [\$\`]*) [[ ! $1 =~ $prints_flag ]] || deny "$skipped_hooks"; names+=("$1") ;;
+      -) names+=("$1") ;;
       # -x, also behind rebase's flags that take no value (`-ix`): its command is the rest of the word, or the next one.
       -*x*)
         if [[ $sub == rebase && $1 =~ ^-[qvnfmik]*x(.*)$ ]]; then
@@ -1714,6 +1829,32 @@ judge_gh() {
   deny "$merge_only_auto"
 }
 
+# takes_next <word> <flag>...: whether the word is one of the flags, which take the next word as their value. git takes a long
+# flag cut short, and a short one at the end of a group.
+takes_next() {
+  local word=$1 flag
+  shift
+  [[ $word == -?* && $word != -- && $word != *=* ]] || return
+  for flag; do
+    if [[ $flag == --* ]]; then [[ $flag != "$word"* || $word == -? ]] || return 0
+    elif [[ $word != --* && $word == *"${flag#-}" ]]; then return 0; fi
+  done
+  return 1
+}
+# Puts in given the words of a git command that are no flags: no_flags <its flags that take the next word, in one text> <words>.
+no_flags() {
+  local valued
+  read -ra valued <<<"$1"
+  shift; given=()
+  while (( $# )); do
+    case $1 in
+      --) given+=("${@:2}"); break ;;
+      -?*) ! takes_next "$1" "${valued[@]}" || shift ;;
+      *) given+=("$1") ;;
+    esac
+    (( $# )) && shift
+  done
+}
 judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words after git, as read_commands prints them>
   local joined=$1 sure=$2 aim=$here word cut=0 whole=() given=() all=("${@:3}")
   set --   # as in start_loop
@@ -1729,9 +1870,11 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
     case $1 in
       -C | --git-dir) folder "$aim" "${2:-}"; aim=$reached; shift ;;
       --git-dir=*) folder "$aim" "${1#*=}"; aim=$reached ;;
-      -c | --config-env) no_hooks_path "${2:-}"; shift ;;
-      --config-env=*) no_hooks_path "${1#*=}" ;;
-      --work-tree | --namespace | --attr-source | --super-prefix) shift ;;
+      -c) judge_settings "${2:-}"; shift ;;
+      --config-env | --config-env=*)   # its value is the name of a variable
+        if [[ $1 == *=* ]]; then word=${1#*=}; else word=${2:-}; shift; fi
+        judge_settings "${word%=*}=\$${word##*=}" ;;
+      --work-tree | --namespace | --attr-source | --super-prefix | --shallow-file) shift ;;
       -* | [\$\`]* | '') ;;   # a variable may hold options, or nothing
       *) break ;;
     esac
@@ -1739,19 +1882,40 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
   done
   [[ $here == \?* ]] || solid=$here
   case ${1:-} in
-    commit | am | cherry-pick | revert) look "$aim"; judge_commit "$@"; (( cautious )) || judge_commit "$1" "${whole[@]}" ;;   # zsh cuts no variable
+    commit | am | citool | quiltimport | cherry-pick | revert) look "$aim"; judge_commit "$@"; (( cautious )) || judge_commit "$1" "${whole[@]}" ;;   # zsh cuts no variable
     merge | rebase | pull)
       [[ $1 == pull || ! " $* " =~ \ --con(t(i(n(ue?)?)?)?)?\  ]] || { look "$aim"; judge_commit "$1"; }
       judge_merge "$@"; (( cautious )) || judge_merge "$1" "${whole[@]}" ;;
-    push) look "$aim"; judge_push "${@:2}" ;;
-    config) only_reads "${@:2}" || no_hooks_path "${@:2}" ;;
+    push | send-pack | http-push) look "$aim"; judge_push "$@" ;;
+    remote-*) deny "$unseen_push" ;;   # the programs behind a push, which read what to push from their input
+    subtree)   # its flags may stand in front of `push`
+      no_flags '-P -b -m --prefix --branch --message --annotate --onto' "${@:2}"
+      set -- "${given[@]}"
+      while [[ ${1:-} == [\$\`]* ]]; do shift; done
+      [[ ${1:-} != push ]] || { look "$aim"; judge_push subtree "${@:2}"; } ;;
+    for-each-repo)   # its words are a git command, for repos that only the settings name. This one may be among them.
+      [[ $here != '?each' ]] || give_up
+      while shift; [[ ${1:-} == --?* ]]; do ! takes_next "$1" --config || shift; done
+      [[ ${1:-} != -- ]] || shift
+      word=$here k=${#moved_to[@]}
+      local here='?each'
+      judge_git "$joined" "$sure" "$@"
+      here=$word
+      judge_git "$joined" "$sure" "$@" ;;
+    remote)
+      while [[ ${2:-} == [-\$\`]* ]]; do set -- "$1" "${@:3}"; done
+      [[ ${2:-} != add ]] || for word in "${@:3}"; do
+        [[ ( $word == --*=* && $word != *=push ) || $word == -- ]] || ! takes_next "${word%%=*}" --mirror || settings+=(mirror=true)
+      done ;;
+    config) only_reads "${@:2}" || judge_settings "${@:2}" ;;
     # git has no such command: the `)` of a `case` pattern cut a substitution short, and this is what it prints.
-    echo | printf) set -- "${@:2}"; no_hooks_path "${@#-c }" ;;
+    echo | printf) set -- "${@:2}"; judge_settings "${@#-c }" ;;
     checkout | switch) look "$aim"; judge_checkout "$joined" "$sure" "$@" ;;
+    replay | history | fast-import) look "$aim"; judge_rewrite "$@" ;;
     init) new_repo init "$aim" "${@:2}" ;;
     clone) clones=1; new_clone "$aim" "${@:2}" ;;
     worktree) [[ ${2:-} == add ]] && new_repo add "$aim" "${@:3}" ;;
-    submodule)   # submodule foreach <command>, whose `cd` starts in the submodule
+    submodule | submodule--helper)   # submodule foreach <command>, whose `cd` starts in the submodule
       judge_apart "${*:2}"
       while [[ ${2:-} == -* || ${2:-} == foreach ]]; do set -- "$1" "${@:3}"; done
       judge_apart "${*:2}" ;;
@@ -1911,6 +2075,10 @@ judge() {
           left=${pushed##*$'\035'} pushed=${pushed%$'\035'*}
           change_folder "$joined" "$sure" -; break ;;
         git | */git) judge_git "$joined" "$sure" "${raw[@]:k+1}"; break ;;
+        git-* | */git-*)   # a command of git as a program of its own. A word of another program may be the path of one.
+          each=${words[k]##*/} each=${each#git-}
+          [[ $sets == 0 && ( $k == 0 || ! ${words[k-1]} =~ ^-(exec|ok)(dir)?$ ) ]] || judge_git "$joined" "$sure" "$each" "${raw[@]:k+1}"
+          sets=0 ;;
         gh | */gh)
           (( ! reacts )) || judge_api "${raw[@]:k+1}"
           [[ "${words[*]:k+1:2}" == 'repo clone' ]] && new_clone "$here" "${words[@]:k+3}"
@@ -1977,7 +2145,7 @@ judge_text() {
     (( ++judged <= 200 )) || give_up
     judge "$line" || [[ $? == 4 ]] || ! names_one "$line" || give_up
   done < <(joined "$text" | LC_ALL=C awk '{ bare = $0; gsub(/["\047\\]/, "", bare) }
-    bare ~ /git.*(commit|am|cherry-pick|revert|push|--con|--no-v|core\.[Hh]ooks[Pp]ath)|(^|[^[:alnum:]_.-])gh([^[:alnum:]_.-].*)?[^[:alnum:]_-]merge|curl|(^|[^[:alnum:]_.-])gh([^[:alnum:]_.-].*)?reactions|env.*-(.*[S$`]|-.*s)/')
+    bare ~ /git.*(commit|am|citool|quiltimport|cherry-pick|revert|push|send-pack|remote-(http|ftp|ext|fd)|replay|fast-import|history|--con|--no-v|core\.[Hh]ooks[Pp]ath)|(^|[^[:alnum:]_.-])gh([^[:alnum:]_.-].*)?[^[:alnum:]_-]merge|curl|(^|[^[:alnum:]_.-])gh([^[:alnum:]_.-].*)?reactions|env.*-(.*[S$`]|-.*s)/')
 }
 # For text that a shell of its own runs: a `cd` in it ends with it.
 judge_inside() {

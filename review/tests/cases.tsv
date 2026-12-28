@@ -3,6 +3,8 @@
 # Repo states: none (not a repo), empty (new repo, no commit), main, dev, feature
 # (branch feature/x), override (on main, listed push-main in the overrides file), override two (the same,
 # with a space in its path). `main two` is a second repo on main, and `main` also has the branches `other` and `docs/readme`.
+# `upstream` and `target` are on feature/x, and their settings send a plain push elsewhere: to the branch it tracks, dev, and to main.
+# `back` is on feature/x too and was on main before, and it also has the branch `other`.
 # {main} in a command is replaced by the path of the `main` repo, and {nl} by a newline. The repos lie side by
 # side in the home folder.
 deny	main	git commit -m "x"
@@ -3179,3 +3181,211 @@ deny	feature	x=X; gh api "repos/$OWNER/actions" -F a=b -i$x PATCH
 deny	feature	gh api "repos/$OWNER/actions" -F a=b --{method,} PATCH
 deny	feature	M=DELETE; curl -s -X "$M" "https://api.github.com/repos/$OWNER/actions"
 allow	feature	M=POST; curl -s -X "$M" -d @b.json "https://api.github.com/repos/$REPO/issues"
+# Git's other commands that push, or that run a git command.
+deny	feature	git send-pack origin main
+deny	feature	git send-pack https://github.com/o/r HEAD:refs/heads/dev
+deny	feature	git send-pack --all https://github.com/o/r
+deny	feature	git send-pack --mirror https://github.com/o/r
+deny	feature	git send-pack https://github.com/o/r
+deny	feature	echo HEAD:main | git send-pack --stdin https://github.com/o/r
+deny	main	git send-pack https://github.com/o/r HEAD
+deny	feature	bash -c 'git send-pack origin main'
+deny	feature	cat > x.sh <<'EOF'{nl}echo "it's{nl}git send-pack origin main{nl}EOF{nl}bash x.sh
+deny	feature	git http-push https://github.com/o/r main
+deny	feature	git http-push --all https://github.com/o/r
+deny	feature	git http-push -d https://github.com/o/r dev
+deny	feature	git subtree push --prefix=x origin main
+deny	feature	git subtree push --prefix x origin main
+deny	feature	git subtree -P x push origin HEAD:main
+deny	feature	git subtree -q $FLAGS push -P x origin +dev
+deny	feature	B=main; git subtree push --prefix=docs origin "$B"
+deny	feature	printf 'push HEAD:refs/heads/main\n\n' | git remote-https origin https://github.com/o/r
+deny	feature	git remote-ext origin 'ssh h %S o/r' < commands.txt
+deny	feature	git for-each-repo --config=maintenance.repo push origin main
+deny	feature	git for-each-repo --config maintenance.repo --keep-going -- push origin main
+deny	feature	git submodule--helper foreach 'git push origin main'
+deny	feature	git --shallow-file x push origin main
+deny	main	git --shallow-file x commit -m x
+deny	main	git quiltimport --patches p
+deny	main	git citool
+allow	feature	git send-pack -h
+allow	feature	git send-pack https://github.com/o/r feature/x
+allow	feature	git send-pack --remote origin https://github.com/o/r HEAD:feature/x
+allow	main	git send-pack https://github.com/o/r feature/x
+allow	feature	git http-push https://github.com/o/r feature/x
+allow	feature	git subtree push --prefix=x origin feature/x
+allow	main	git subtree push --prefix=docs origin feature/x
+allow	feature	git subtree push --prefix dev -m main origin feature/x
+allow	feature	git subtree split --prefix=x -b feature/y && git push origin feature/y
+allow	feature	git remote -v; git remote add up https://github.com/o/r; git push up feature/x
+allow	feature	git for-each-repo --config=maintenance.repo push origin feature/x
+allow	feature	git submodule--helper foreach 'git push origin feature/x'
+allow	feature	git --shallow-file x push origin feature/x
+allow	feature	git quiltimport --patches p
+# The same commands as programs of their own.
+deny	feature	git-push origin main
+deny	feature	"$(git --exec-path)/git-push" origin main
+deny	feature	$(git --exec-path)/git-push origin HEAD:dev
+deny	feature	PATH="$(git --exec-path):$PATH" git-push origin main
+deny	feature	/usr/lib/git-core/git-send-pack https://github.com/o/r main
+deny	feature	env X=1 /usr/lib/git-core/git-push origin main
+deny	feature	/usr/lib/git-core/git-remote-https origin https://github.com/o/r < commands.txt
+deny	main	/usr/lib/git-core/git-commit -m x
+deny	feature	/usr/lib/git-core/git-commit --no-verify -m x
+deny	feature	./git-wrapper git push origin main
+allow	feature	git-push origin feature/x
+allow	feature	/usr/lib/git-core/git-commit -m x
+allow	feature	cat review/git-guard.sh; git push origin feature/x
+allow	main	bash review/git-guard.sh commit
+allow	feature	ls "$(git --exec-path)/git-remote-https"; git commit -m x
+allow	feature	uv add git-remote-codecommit && git commit -am x
+allow	feature	uv add git-remote-https
+# A setting says where a push goes that names no target: the one of -c, the one of `git config`, and those of the repo.
+deny	feature	git -c remote.origin.push=HEAD:main push origin
+deny	feature	git -c remote.origin.push=HEAD:main push
+deny	feature	git -c Remote.origin.PUSH=+HEAD:refs/heads/dev push
+deny	feature	git -c remote.origin.push=main push
+deny	feature	git -c remote.origin.push=: push
+deny	feature	git -c 'remote.origin.push=refs/heads/*:refs/heads/*' push origin
+deny	feature	git -c remote.https://github.com/o/r.push=HEAD:main push https://github.com/o/r
+deny	feature	git -c remote.origin.push="HEAD:$B" push
+deny	feature	S='-c remote.origin.push=HEAD:main'; git $S push
+deny	feature	git -c remote.origin.mirror=true push
+deny	feature	git -c remote.origin.mirror push origin
+deny	feature	git remote add --mirror=push up https://github.com/o/r && git push up
+deny	feature	X=HEAD:main git --config-env=remote.origin.push=X push origin
+deny	feature	X=HEAD:main; export X; git --config-env remote.origin.push=X push
+deny	feature	env X=HEAD:main git --config-env=remote.origin.push=X push
+deny	feature	git -c include.path=/tmp/push.conf push
+deny	feature	git config remote.origin.push HEAD:main && git push
+deny	feature	git config set remote.origin.push HEAD:main && git push
+deny	feature	git config --add remote.origin.push HEAD:main; git push origin
+deny	feature	git config remote.origin.push HEAD:main{nl}bash -c 'git push'
+deny	feature	git clone -c remote.origin.push=HEAD:main -b fix/x u ../r && git -C ../r push
+deny	target	git push
+deny	target	git push origin
+deny	target	git push "$REMOTE"
+allow	feature	git -c remote.origin.push=HEAD:feature/x push origin
+allow	feature	git -c remote.origin.push=HEAD push
+allow	feature	git -c remote.origin.push=HEAD:main push origin feature/x
+allow	feature	git -c remote.origin.push=HEAD:main status; git push origin HEAD
+allow	feature	git -c remote.origin.mirror=false push
+allow	feature	git remote add --mirror=fetch up https://github.com/o/r && git push up
+allow	feature	X=HEAD:feature/x; git --config-env=remote.origin.push=X push
+allow	feature	git config remote.origin.push HEAD:feature/x && git push
+allow	feature	git config --get remote.origin.push; git push
+allow	feature	git config --unset remote.origin.push; git push
+allow	feature	git config user.name remote.origin.push && git push
+allow	feature	git config remote.origin.push HEAD:main; git push origin HEAD:feature/x
+allow	target	git push origin feature/x
+allow	target	git push origin HEAD
+allow	target	git push up
+allow	target	git push origin --delete feature/y
+# A setting can also give one branch its target, when the push names the branch alone.
+deny	feature	git -c remote.origin.push=refs/heads/feature/x:refs/heads/main push origin feature/x
+deny	feature	git -c remote.origin.push=refs/heads/feature/x:main push origin refs/heads/feature/x
+deny	feature	git -c 'remote.origin.push=refs/heads/x/*:refs/heads/*' push origin x/dev
+allow	feature	git -c remote.origin.push=refs/heads/feature/x:refs/heads/main push origin feature/x:feature/x
+allow	feature	git -c remote.origin.push=refs/heads/feature/x:refs/heads/main push origin feature/y
+allow	feature	git -c 'remote.origin.push=refs/heads/x/*:refs/heads/*' push origin x/y
+allow	feature	git -c 'remote.origin.push=refs/heads/*:refs/heads/*' push origin feature/x
+# push.default: `matching` is every branch, and `upstream` the branch that this one tracks.
+deny	feature	git -c push.default=matching push
+deny	feature	git -c push.default=matching push origin
+deny	feature	git config --global push.default matching && git push
+deny	feature	git branch -u origin/main && git -c push.default=upstream push
+deny	feature	git branch -u origin/main && git -c push.default=upstream push origin feature/x
+deny	feature	git -c branch.feature/x.merge=refs/heads/main -c push.default=tracking push
+deny	feature	git config push.default upstream; git config branch.feature/x.merge refs/heads/dev; git push
+deny	feature	git switch -c feature/y origin/dev && git commit -m x && git -c push.default=upstream push -u origin feature/y
+deny	feature	git -c remote.origin.push=HEAD:main push origin $F
+deny	upstream	git push
+deny	upstream	git push origin feature/x
+deny	upstream	git push -u origin "$(git branch --show-current)"
+deny	upstream	git checkout -b feature/y --track=inherit && git push
+allow	feature	git -c push.default=matching push origin feature/x
+allow	feature	git push origin $F
+allow	feature	git -c push.default=current push
+allow	feature	git branch -u origin/main && git push origin feature/x
+allow	feature	git branch -u origin/feature/x && git -c push.default=upstream push
+allow	upstream	git push origin HEAD
+allow	upstream	git push origin feature/x:feature/x
+allow	upstream	git -c push.default=current push
+allow	upstream	git config push.default simple && git push
+allow	upstream	git push -u origin fix/y
+allow	upstream	git checkout -b fix/y && git push -u origin fix/y
+deny	upstream	git checkout -b fix/y --track=inherit && git push -u origin fix/y
+deny	upstream	git checkout -b fix/y; git push
+# Other git commands that leave HEAD on a branch.
+allow	feature	git init -q ../new && cd ../new && git branch -M main && git commit --allow-empty -m x
+# git takes a long flag cut short in every command, and a rebase checks out the last of two names, whatever the first one is.
+deny	feature	git subtree --p x push origin main
+deny	feature	git subtree -qP x push origin main
+deny	feature	git -c x.repo=. for-each-repo --c x.repo push origin feature/y:main
+deny	feature	git remote add --mi=push up https://github.com/o/r && git push up
+allow	feature	git subtree --p x push origin feature/x
+allow	feature	git remote add --mi=fetch up https://github.com/o/r && git push up
+allow	feature	git remote add -m main up https://github.com/o/r && git push up
+allow	feature	git rebase --o other main && git commit -m x
+allow	feature	git rebase --w fix origin/dev && git commit -m x
+allow	feature	git rebase "$BASE" && git commit -m x
+allow	feature	git rebase $(git merge-base main dev) && git commit -m x
+allow	feature	git rebase "$BASE" feature/y && git commit -m x
+allow	feature	git rebase - && git commit -m x
+# The repos of for-each-repo stand in git's settings, so they count as repos on main. The one here may be among them.
+deny	feature	git -c x.repo=../main for-each-repo --config=x.repo commit --allow-empty -m x
+deny	feature	git -c x.repo=../main for-each-repo --config=x.repo push
+deny	feature	git -c x.repo=../main for-each-repo --config=x.repo push origin HEAD
+deny	feature	git -c x.repo=../main for-each-repo --config=x.repo -- -C . commit --allow-empty -m x
+deny	feature	git -c x.repo=. for-each-repo --config=x.repo checkout main && git commit -m x
+allow	feature	git for-each-repo --config=maintenance.repo maintenance run
+allow	feature	git for-each-repo --config=x.repo fetch origin && git commit -m x
+allow	feature	git for-each-repo --config=x.repo push origin feature/x:feature/x
+# `heads/x` is the branch x in the settings of a push.
+deny	feature	git -c remote.origin.push=refs/heads/feature/x:refs/heads/main push origin heads/feature/x
+deny	upstream	git push origin heads/feature/x
+allow	feature	git -c remote.origin.push=refs/heads/feature/y:refs/heads/main push origin heads/feature/x
+# The path or the address of a program of git is only a word to most programs.
+allow	main	open https://git-scm.com/docs/git-commit
+allow	main	head -5 docs/git-commit
+allow	feature	wget -q https://git-scm.com/docs/git-send-pack
+deny	feature	/usr/lib/git-core/git-push origin main
+deny	main	sudo git-commit -m x
+deny	main	timeout 5 git-commit -m x
+# Commands that write commits to the branches they name, or that they read from their input.
+deny	feature	git replay --advance main main..feature/y
+deny	feature	git replay --advance=main main..feature/y
+deny	feature	git replay --onto feature/y main~1..main
+deny	feature	git replay --onto=feature/y main~1..refs/heads/main
+deny	main	git replay --onto other HEAD~1..HEAD
+deny	feature	git fast-import < x
+deny	main	git history reword HEAD~1
+deny	feature	git history reword main~1
+deny	feature	git history split dev -- a.txt
+allow	feature	git replay --onto origin/main main..feature/x
+allow	feature	git replay --onto=main feature/y..HEAD
+allow	feature	git init ../new && cd ../new && git fast-import < x
+allow	feature	git fast-export HEAD > x
+allow	main	git log --grep history && history | tail
+# Behind a checkout that may fail, a `-` counts as leading to each branch where HEAD may still have been, and to the one on
+# git's record. Git is asked whether a new branch can be made: `held` is in another worktree, and `other` stands in the way
+# of `other/y`. In `merging` a merge has stopped on main, and in `applying` a `git am`.
+allow	applying	git switch -c fix/y && git commit -am x
+# On a Mac a branch written with capitals is the same file, so the same branch.
+deny	capitals	git commit -m x
+deny	capitals	git checkout Main && git commit -m x
+deny	feature	git switch -C MAIN && git commit -m x
+allow	capitals	git switch -c Maintenance && git commit -m x
+# git history rewrites every branch that holds the commit, and so does git replay for the branches in its range.
+deny	back	git history reword HEAD
+deny	back	git history split @ -- a.txt
+deny	back	git history fixup --update-refs branches feature/x
+deny	main	git checkout -b fix/y && git history reword HEAD
+deny	feature	git history drop "$C"
+deny	feature	git replay --contained --onto other HEAD~3..feature/x
+deny	feature	git replay --onto other --branches
+allow	feature	git history reword HEAD
+allow	feature	git history split @ -- a.txt
+allow	main	git history -h
+allow	main	git replay -h
+allow	feature	git replay --onto other HEAD~3..feature/x
