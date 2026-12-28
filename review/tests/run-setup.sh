@@ -2042,14 +2042,18 @@ LC_ALL=C LANG='' su; want_rc "no UTF-8 locale: run" 0
 check "no UTF-8 locale: the job is required" test "$(contexts 'agent-pr: dev')" = "$base,Bau für 🚀"
 
 # --- A tool that fails has given no answer, so what it was about is not written. The stand-ins fail one call: the
-# FAIL_NTH-th one of FAIL_TOOL whose arguments hold FAIL_TEXT. They pass every other call on.
+# FAIL_NTH-th one of FAIL_TOOL whose arguments hold FAIL_TEXT. They pass every other call on. A cp that fails leaves the
+# beginning of the file, as on a full disk.
 mkdir "$tmp/failing"
-for tool in jq git awk sort sed grep paste; do
+for tool in jq git awk sort sed grep paste cp; do
   printf '#!/usr/bin/env bash\ntool=%s real=%q\n' "$tool" "$(command -v "$tool")" >"$tmp/failing/$tool"
   cat >>"$tmp/failing/$tool" <<'EOF'
 if [[ $tool == "$FAIL_TOOL" && $* == *"$FAIL_TEXT"* ]]; then
   echo >>"$STUB_DIR/matched"
-  (( $(wc -l <"$STUB_DIR/matched") != FAIL_NTH )) || { echo "$tool: the test made this call fail" >&2; exit 5; }
+  (( $(wc -l <"$STUB_DIR/matched") != FAIL_NTH )) || {
+    [[ $tool != cp ]] || head -c 1 "$1" >"$2"
+    echo "$tool: the test made this call fail" >&2; exit 5
+  }
 fi
 exec "$real" "$@"
 EOF
@@ -2295,6 +2299,20 @@ for nth in 1 2; do
   su_failing "$nth" sort '' --create private; want_rc "$what: create" 1
   check "$what: create says so" grep -qFx '  - workflows on main (see the error above)' "$c/out"
   check_not "$what: create makes no repo" logged 'repo create'
+done
+# A file that can't be copied is in no commit, and the next run copies it again.
+for f in .github/workflows/review.yml .github/agent-gate/run REVIEW.md; do
+  what="a failed cp, $f"; new_repo none
+  su_failing 1 cp "/$f"; want_rc "$what: run" 1
+  check "$what: run says so" grep -qFx '  - setup PR into main (see the error above)' "$c/out"
+  check_not "$what: run opens no PR" logged 'pr create'
+  check "$what: run pushes nothing" test "$(git -C "$bare" branch --format='%(refname:short)' | paste -s -d ' ' -)" = 'dev main'
+  new_repo none; git -C "$w" remote remove origin
+  su_failing 1 cp "/$f" --create private; want_rc "$what: create" 1
+  check "$what: create says so" grep -qFx '  - workflows on main (see the error above)' "$c/out"
+  check "$what: create commits nothing" test "$(git -C "$w" log --format=%s)" = init
+  check_not "$what: create makes no repo" logged 'repo create'
+  su --create private; check "$what: the next create commits the whole file" cmp "$tpl/$f" <(git -C "$w" show "HEAD:$f")
 done
 new_repo none; TPL=$tmp/gone su; want_rc "no template folder: run" 1
 check "no template folder: run says so" grep -qF "Can't list the templates in $tmp/gone." "$c/err"
