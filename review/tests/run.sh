@@ -87,7 +87,8 @@ while IFS=$'\t' read -r want state cmd; do
   out=$(jq -n --arg c "$cmd" --arg d "$tmp/$state" '{tool_input: {command: $c}, cwd: $d}' |
     GIT_GUARD_OVERRIDES="$tmp/overrides" "$guard" 2>"$tmp/errors") || true
   got=allow
-  [[ $(jq -r '.hookSpecificOutput.permissionDecision // empty' <<<"$out" 2>/dev/null) == deny ]] && got=deny
+  # A refusal without a reason counts as none.
+  [[ $(jq -r '.hookSpecificOutput | select(.permissionDecisionReason != "").permissionDecision // empty' <<<"$out" 2>/dev/null) == deny ]] && got=deny
   if [[ $got != "$want" ]]; then
     fail=$((fail + 1))
     printf 'FAIL  want %s, got %s  [%s]  %s\n' "$want" "$got" "$state" "$cmd"
@@ -366,6 +367,8 @@ done
 expect "the guard runs no part of a command" no "$([[ -e $tmp/ran ]] && echo yes || echo no)"
 r=$(reason_of 'git commit -m "x')
 has_text "an open quote: the reason says it could not read the command" "$r" "could not read" yes
+r=$(reason_of "$(times 'git status; ' 120) gh pr edit 5 --add-label bug")
+has_text "120 commands in front of a call of gh: the reason says to split them" "$r" "Split a command that holds more than 100 others" yes
 
 # The limit is 4000 bytes: a command that names the script is checked up to it and denied just over it. A
 # backslash-heavy command at the limit (the slowest to check, bash 3.2 is quadratic on it in a multibyte
