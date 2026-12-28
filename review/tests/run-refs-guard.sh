@@ -241,6 +241,7 @@ unstages() {
   n=$((n + 1)); [[ $(state) == "$before" ]] || bad "$1: git reset doesn't leave the files as they were: $(diff <(echo "$before") <(state) | tr '\n' '~')"
 }
 back='git read-tree -m -u'
+rebased='git rebase --quit && git switch main && git stash pop --index'
 other='git switch -q -c feature/y; commit y'
 way_out "after a merge" loose 'git merge --no-ff --no-edit origin/feature/x' 'git merge --abort'
 way_out "after a merge that moves on" work 'git merge --ff-only origin/feature/x' "$back"
@@ -250,12 +251,12 @@ way_out "after a pull of another branch" work 'git pull --no-rebase --no-edit or
 way_out "after a pull that rebases" : 'git pull --rebase origin feature/x' "$back" work
 way_out "after a rebase" 'commit own' 'git rebase origin/dev' 'git rebase --abort'
 way_out "after a rebase that moves on" : 'git rebase origin/feature/x' 'git rebase --abort'
-way_out "after a rebase that stashes the changes" 'commit own; work' 'git rebase --autostash origin/dev' 'git rebase --quit && git switch main && git stash pop --index'
-way_out "after a rebase that moves on and stashes the changes" work 'git -c rebase.autoStash=true rebase origin/feature/x' 'git rebase --quit && git switch main && git stash pop --index'
+way_out "after a rebase that stashes the changes" 'commit own; work' 'git rebase --autostash origin/dev' "$rebased"
+way_out "after a rebase that moves on and stashes the changes" work 'git -c rebase.autoStash=true rebase origin/feature/x' "$rebased"
 way_out "after a rebase that applies patches" 'commit own' 'git rebase --apply origin/dev' 'git rebase --quit && git switch main'
-way_out "after a rebase that applies patches to stashed changes" 'commit own; work' 'git rebase --apply --autostash origin/dev' 'git rebase --quit && git switch main && git stash pop --index'
+way_out "after a rebase that applies patches to stashed changes" 'commit own; work' 'git rebase --apply --autostash origin/dev' "$rebased"
 way_out "after a rebase without patches" : 'git rebase --apply origin/feature/x' 'git switch main'
-way_out "after a rebase without patches that stashes the changes" work 'git rebase --apply --autostash origin/feature/x' 'git rebase --quit && git switch main && git stash pop --index'
+way_out "after a rebase without patches that stashes the changes" work 'git rebase --apply --autostash origin/feature/x' "$rebased"
 check "after a rebase that stashes the changes: the message says where they are" grep -q 'git stash list has them' "$tmp/said"
 fresh; commit own; git switch -q -c feature/y; commit y; refused "after a rebase of another branch that takes main along" 'git rebase --update-refs origin/dev'
 check_not "after a rebase of another branch that takes main along: the message doesn't lead off it" grep -q 'git switch main' "$tmp/said"
@@ -291,7 +292,6 @@ way_out "after a merge with a conflict that stashes the changes" "$conflict; wor
 unstages "after a plain reset" : 'git reset HEAD~1'
 unstages "after a plain reset with staged work" work 'git reset HEAD~1'
 unstages "after a plain reset with other changes" loose 'git reset origin/feature/x'
-unstages "after a reset --soft" work 'git reset --soft HEAD~1'
 fresh; refused "after a plain reset, and then a commit" 'git reset HEAD~1'; cmd=$(way)
 passes "after a plain reset, and then a commit: on a branch" "$cmd && git switch -c fix/one && echo fix >fix && git add fix && git commit -m fix"
 check "after a plain reset, and then a commit: it holds the fix and no more" test "$(git show --format= --name-status HEAD)" = "A	fix"
@@ -302,6 +302,7 @@ unstages "where ps doesn't answer, after a plain reset" work "$quiet git reset H
 sound
 stays "after a new dev" "$no_dev; work" 'git checkout -b dev' dev
 stays "after a checkout -B on the commit that is checked out" "$other; work" 'git checkout -B main'
+stays "after a reset --soft" work 'git reset --soft HEAD~1'
 stays "after a push into this folder" work 'git push . origin/feature/x:main'
 stays "during a merge on another branch" 'git switch -q -c feature/y; echo y >x; git add x; git commit -q -m y; git merge origin/feature/x >/dev/null 2>&1' 'git push . origin/feature/x:main'
 stays "during a rebase of another branch" 'git switch -q -c feature/y; echo y >x; git add x; git commit -q -m y; git rebase origin/feature/x >/dev/null 2>&1' 'git push . origin/feature/x:main'
@@ -529,6 +530,18 @@ for call in 'ps -o args=*' 'git rev-parse --git-path packed-refs' 'git remote' '
   failing "a failed call for a branch that the remote has: $call" "$call" 'git branch -D dev'
 done
 passes "the same without a failed call" 'git branch -D dev'
+# The message says "Try it once more", so it names first what the refused step has left behind.
+again() { # again <name> <before> <command> <what the message names>
+  way_out "a failed call, $1" "github main; git fetch -q; $2" "FAIL='remote -v' $3" "$4"
+  check "a failed call, $1: the message says to try it again" grep -q '^Try it once more' "$tmp/said"
+  passes "a failed call, $1: the second time" "$3"
+}
+again "a merge that moves on" work 'git merge --ff-only origin/main' "$back"
+again "a pull" work 'git pull --ff-only' "$back"
+again "a rebase" : 'git rebase origin/main' 'git rebase --abort'
+again "a pull that rebases" work 'git pull --rebase --autostash' "git merge --quit && $back"
+again "a merge that stashes the changes" work 'git merge --ff-only --autostash origin/main' "git merge --quit && $back"
+for how in '' '--apply '; do again "a rebase ${how}that stashes the changes" work "git rebase $how--autostash origin/main" "$rebased"; done
 sound
 
 # --- The usual case needs no other program: it gets by where the PATH has none, and an error in the rest of the script can't reach it.

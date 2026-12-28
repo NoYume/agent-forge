@@ -11,7 +11,7 @@
 # stop every commit and fetch. dash reads a script piece by piece and never sees the rest in that case. No other program
 # starts here for a branch that moves, because a rebase of 30 commits comes by about 640 times.
 [ $# = 2 ] || [ "$1" = prepared ] || exit 0
-lines='' hit=''
+lines='' hit='' new=''
 while read -r a b c d; do
   case $c in
     refs/heads/[Mm][Aa][Ii][Nn] | refs/heads/[Mm][Aa][Ss][Tt][Ee][Rr] | refs/heads/[Dd][Ee][Vv]) hit=1 ;;
@@ -46,8 +46,9 @@ refuse() { # refuse <what> [<what the command leaves behind, and what takes it b
   echo "refs-guard: refused $1. Work on a branch of your own and open a PR into dev.${2:+$newline$2}${newline}If the user wants this very step, give them the command." >&2
   exit 1
 }
-# fails <command>: a command that ends with an error has answered nothing, so the step is refused.
-fails() { refuse "$what, because $1 fails here" "Try it once more."; }
+# fails <command>: a command that ends with an error has answered nothing, so the step is refused. git starts some steps a second
+# time only once what the first try left behind is gone.
+fails() { refuse "$what, because $1 fails here" "${new:+$(left)$newline}Try it once more."; }
 # elsewhere <address>: it is on another machine, such as git@github.com:o/r.git, and no folder of this one.
 elsewhere() {
   case $1 in file://*) return 1 ;; esac
@@ -92,7 +93,7 @@ if [ $# = 2 ]; then
     done)
   fi
   if elsewhere "$2"; then
-    while read -r from new ref old; do
+    while read -r from _ ref old; do
       branch_of "$ref" || continue
       push_main && continue
       what="a push to $branch on $1"
@@ -130,8 +131,6 @@ EOF
 fi
 
 # --- A branch that moves.
-counts || exit 0
-
 # names: from addresses on stdin, the part that names the repo. git@github.com:o/r.git and https://github.com/o/r give o/r.
 names() { sed -E -e 's#/*$##' -e 's#\.git$##' -e 's#^.*[:/]([^:/]+/[^:/]+)$#\1#'; }
 # theirs: sets refs to where this repo keeps the same branch of its remotes. The star doesn't take a remote with a slash in its name.
@@ -213,6 +212,7 @@ left() {
       [ "$new" = "$(git rev-parse HEAD)" ] ||
         echo "The files here are those of another commit already. This takes them back and keeps your own changes, or stops: git read-tree -m -u $new HEAD"
       case $command in *" --hard "*) echo "What the reset has overwritten doesn't come back." ;; esac ;;
+    *" reset "*"--soft "*) ;;
     # Two spaces: ps gives no answer.
     *" reset "* | "  ")
       echo "git may have changed the index and the files here before it asked. If git status shows staged changes that aren't yours, this unstages everything and leaves each file as it is: git reset" ;;
@@ -223,14 +223,14 @@ left() {
 while read -r old new ref _; do
   branch_of "$ref" || continue
   what="to move $branch in $place"
+  command=" $(ps -o args= -p "$PPID" 2>/dev/null) "
+  case $new in *[!0]*) ;; *) new='' what="to delete $branch in $place" ;; esac
+  counts || exit 0
   now=$(git rev-parse -q --verify "$ref")
   case $? in 0 | 1) ;; *) fails "git rev-parse" ;; esac   # 1: there is no such branch
-  case $new in *[!0]*) ;; *) new='' ;; esac
   [ "$new" != "$now" ] || continue
   push_main && continue
-  command=" $(ps -o args= -p "$PPID" 2>/dev/null) "
   if [ -z "$new" ]; then
-    what="to delete $branch in $place"
     drops || refuse "$what"
   else
     follows || refuse "$what, because it only follows the $branch of the remote here" "$(left)"
