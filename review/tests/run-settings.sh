@@ -301,7 +301,8 @@ start; is "it works again: the next start" "0 " "$rc $out"
 : >"$c/hang"; echo '# hangs' >>"$forge/review/home-guard"; commit_here 'a wrapper that hangs'; cp "$prefix" "$c/old"; seconds=$SECONDS
 start; has "a new wrapper that hangs" "not copied, because the new home-guard doesn't work: it doesn't answer within 5 seconds" "$out"
 has "the live wrapper hangs" "every command of a session runs through $prefix, and it doesn't work: it doesn't answer within 5 seconds" "$out"
-is "a wrapper that hangs: the start ends before its time limit of 20 seconds" 1 "$(( SECONDS - seconds < 18 ))"
+limit=$(jq '.hooks.SessionStart[].hooks[] | select(tostring | contains("sync.sh")).timeout' "$root/settings/claude.json")
+is "a wrapper that hangs: the start ends in time, also after 5 seconds without an answer from GitHub" 1 "$(( SECONDS - seconds + 5 < limit ))"
 is "a wrapper that hangs: the old one stays, and nothing beside it" "git-guard.sh home-guard home-guard.sb " "$(diff "$c/old" "$prefix"; ls -A "$c/home/.claude/hooks" | tr '\n' ' ')"
 is "a wrapper that hangs: it was tried three times, and no process is left" 3 "$(while read -r pid; do kill -0 "$pid" 2>/dev/null || echo gone; done <"$c/pids" | wc -l | tr -d ' ')"
 rm "$c/hang"; start; is "it answers again: the start" "0 agent-forge: ~/.claude was behind the checkout. It is up to date from this session." "$rc $out"
@@ -530,7 +531,12 @@ jq '.theme = "blue"' "$c/other/settings/claude.json" >"$c/x"; cp "$c/x" "$c/othe
 git -C "$c/other" -c user.name=t -c user.email=t@example.com commit -qam 2; git -C "$c/other" push -q origin dev
 old=$(git -C "$forge" rev-parse HEAD) new=$(git -C "$c/other" rev-parse HEAD)
 mkdir "$c/home/Backups"; : >"$c/home/Backups/claude-1.tar.gz"   # so that doctor.sh has nothing to say
-chmod 444 "$live"; chmod 555 "$c/home/.claude/hooks"; start; is "a session in a session: no word" "0 " "$rc $out"; chmod 755 "$c/home/.claude/hooks"
+# old_stamp <days>: the last time that a start asked GitHub.
+old_stamp() { : >"$c/home/.claude/.forge-sync-stamp"; perl -e 'my $t = time - 86400 * shift; utime($t, $t, shift) or die' "$1" "$c/home/.claude/.forge-sync-stamp"; }
+chmod 444 "$live"; chmod 555 "$c/home/.claude/hooks"; start; is "a session in a session: no word" "0 " "$rc $out"
+old_stamp 0.9; start; is "a session in a session, updated today: no word" "0 " "$rc $out"
+old_stamp 1.1; start; is "a session in a session, no update for a day: status" 2 "$rc"; has "a session in a session, no update for a day: the message" "nothing was updated for a day or longer. A command of another session started this one" "$out"
+rm "$c/home/.claude/.forge-sync-stamp"; chmod 755 "$c/home/.claude/hooks"
 start; is "settings that can't be written: no update" "$old" "$(git -C "$forge" rev-parse HEAD)"
 is "settings that can't be written: the message" "2 agent-forge: nothing was updated, because $live is locked. In your own terminal, chflags nouchg $live && chmod u+w $live undoes that." "$rc $out"
 mv "$live" "$c/away"; start; is "no settings: the start names no lock" "" "$(grep 'is locked' <<<"$out")"; has "no settings: it says what is wrong" "$live must be a regular file" "$out"; mv "$c/away" "$live"
@@ -640,6 +646,27 @@ yes|the live checkout is on 'no branch', not dev|git -C "$forge" checkout -q --d
 EOF
 echo x >>"$forge/review/git-guard.sh"; eval "$behind"; start; has "a guard with uncommitted changes" "not everything in the checkout is live: not copied, because it has uncommitted changes: $forge/review/git-guard.sh" "$out"
 git -C "$forge" checkout -q review/git-guard.sh; start
+# A pull that fails says why, once in 10 minutes, and the repair doesn't wait for it.
+printf '#!/bin/bash\n[[ $2 != "alarm shift;"* ]] || exit 142\nexec %q "$@"\n' "$(command -v perl)" >"$c/slow"
+printf '#!/bin/bash\nif [[ $3 == fetch || $3 == merge ]]; then %q "$@"; echo "error: cannot lock ref" >&2; exit 1; fi\nexec %q "$@"\n' "$(command -v git)" "$(command -v git)" >"$c/race"; chmod 755 "$c/slow" "$c/race"
+while IFS='|' read -r text damage repair; do
+  rm "$c/home/.claude/.forge-sync-stamp"; eval "$behind"; eval "$damage"
+  PATH=$c/bin:$PATH start; is "$damage: status" "$([[ -z $text ]] && echo 0 || echo 2)" "$rc"; has "$damage: the message" "$text" "$out"
+  is "$damage: git's text comes once at most, without a hint" "$([[ -z $text ]] && echo 0 || echo 1) 0" "$(grep -cE "couldn't be asked|can't be brought in" <<<"$out" || :) $(grep -c 'hint:' <<<"$out" || :)"
+  is "$damage: the repair" "" "$(diff "$forge/review/git-guard.sh" "$hooks/git-guard.sh")"
+  PATH=$c/bin:$PATH start; is "$damage: the next start" "0 " "$rc $out"; eval "$repair"
+done <<'EOF'
+GitHub couldn't be asked for new commits on dev: fatal: |mv "$c/origin.git" "$c/off"|mv "$c/off" "$c/origin.git"
+GitHub couldn't be asked for new commits on dev: no answer within 5 seconds|mv "$c/slow" "$c/bin/perl"|rm "$c/bin/perl"
+|mv "$c/race" "$c/bin/git"|rm "$c/bin/git"
+the new commits on dev can't be brought in: |commit '.theme = "red"'; git -C "$forge" commit -q --allow-empty -m mine|git -C "$forge" reset -q --hard HEAD^
+EOF
+# Nothing is pulled into a checkout with changes or on another branch.
+for damage in 'echo x >"$forge/new"' 'git -C "$forge" checkout -qb other'; do
+  before=$(git -C "$forge" rev-parse HEAD); rm -f "$c/home/.claude/.forge-sync-stamp"; eval "$damage"; start; is "$damage: no pull" "$before" "$(git -C "$forge" rev-parse HEAD)"
+  rm -f "$forge/new" "$c/home/.claude/.forge-sync-stamp"; git -C "$forge" checkout -q dev
+done
+start; live_is "without the commit of its own dev moves on" '"red"' .theme
 
 # --- Undo. A commit takes the settings back to those before the guard, and one session start is enough.
 commit 'del(.env, .hooks.ConfigChange)'; rm "$c/home/.claude/.forge-sync-stamp"
