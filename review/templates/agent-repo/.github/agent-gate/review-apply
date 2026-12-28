@@ -44,7 +44,7 @@
 # is decided, and for a head that two PRs share.
 # Marks that stay on the record can put it over the limit: those of a run that stops or posts nothing, and an answer that
 # is kept back. It then goes without the files the last review saw, and if that isn't enough, without the answers
-# (stored in common.jq).
+# (stored in common.jq). No later run has those answers, so the log and the check's summary name their findings.
 # Nothing this script prints holds a token.
 # Env: GH_TOKEN (the app's token); REVIEW_THREAD_TOKEN; GATE_APP_SLUG, the app's slug, which finds
 # the app's own summary comment; REVIEW_TOKEN_CHECK, the model token when the job has it.
@@ -64,6 +64,15 @@ scrub() {
   printf '%s' "$s"
 }
 
+# unanswered <state file> <summary file>: names in the log and in the summary the findings whose answers the stored record
+# goes without
+unanswered() {
+  jq -r --slurpfile stored "$1" 'def owing: [.findings[]? | select(._reply != null) | .id];
+    owing - ($stored[0] | owing) | select(. != [] and $stored != [])
+    | "The record of the review had no room for the answers to these findings, so their threads get none: \(join(", "))."' "$tmp/record.json" >"$tmp/unanswered" 2>/dev/null || return 1
+  [[ ! -s $tmp/unanswered ]] || { cat "$tmp/unanswered" >&2; { echo; cat "$tmp/unanswered"; } >>"$2"; }
+}
+
 # fail_closed: complete the check as a failure, with the record as far as it got. Its cause is "stopped", so the
 # gate doesn't take it for a verdict. It does nothing until the arguments are read (armed) and runs once. Its own
 # failure is only a line in the log: the run exits 2 either way.
@@ -79,6 +88,7 @@ fail_closed() {
     jq -cj -L "$dir" 'include "common"; select(type == "object") | .verdict = "fail" | .cause = "stopped"
         | stored' "$record_file" >"$tmp/fail-state" 2>/dev/null \
       || { : >"$tmp/fail-state"; echo "review-apply: couldn't keep the review's record" >&2; }
+    unanswered "$tmp/fail-state" "$tmp/fail-summary" || echo "review-apply: couldn't tell which answers the record goes without" >&2
   fi
   if [[ -n $check_id ]]; then
     "$dir/checks" write "$repo" "$head_sha" "$check_name" fail 'The review could not finish' "$tmp/fail-summary" "$tmp/fail-state" --id "$check_id"
@@ -344,6 +354,7 @@ fi
 # The verdict last, with the record as its text.
 jq -cj -L "$dir" 'include "common"; first(stored, error("it is too large"))' "$tmp/record.json" >"$tmp/state" 2>"$tmp/err" \
   || die "can't store the review's record: $(head -n 1 "$tmp/err")"
+unanswered "$tmp/state" "$tmp/summary.md" || die "can't tell which answers the record goes without"
 write_check "$verdict" "$title" "$tmp/summary.md" "$tmp/state"
 echo "$verdict $cause"
 [[ $verdict == pass ]] || exit 1
