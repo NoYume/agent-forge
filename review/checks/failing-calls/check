@@ -18,7 +18,7 @@ prints the places where the script went on. Without an option it's --since origi
 --join     starts nothing and judges what --runners saved. It refuses a file that isn't whole or from other files
 
 Exit: 0 nothing is red, also when some places are listed. 1 something is red. 2 the check itself failed, for example
-because a runner stopped before its last line. Then nothing is judged.
+because a runner stopped before its last line or a red result could not be confirmed. Then nothing is judged.
 Env: FAILING_CALLS_JOBS     how many runners run side by side (the number of processors)
      FAILING_CALLS_MINUTES  the time after which a runner is stopped (90)
      wrap.py also takes FAILING_CALLS_TRIES and FAILING_CALLS_LIMIT.
@@ -459,7 +459,14 @@ def judge_rows(rows, tree, scripts, checked, lines, everything, updating):
                 red.append(f"{name} isn't on the list. Add a line to review/checks/failing-calls/{LIST.name}, with the runners "
                            'that reach it, or with - and the reason why none can.')
     listed = [x for x in rows if x['result'] not in RED | {'same', 'told', 'stopped'}]
-    hangs = [listed_line(x) for x in groups([x for x in listed if x['result'] == 'hang'])]
+    # A call that was red before the runs hung has to be red in another row, which then says all there is to say.
+    shown = {x['site'] for x in rows if x['result'] in RED}
+    once = [x for x in listed if x.get('once') and x['site'] not in shown]
+    if once:
+        raise Broken('\n'.join(f'{place(x[0])}, was red once, and the run that should confirm it did not end: {text(x[0])}'
+                               for x in groups(once))
+                     + f'\nStart {", ".join(sorted({x["runner"] for x in once}))} again when this machine has less to do')
+    hangs = [listed_line(x) for x in groups([x for x in listed if x['result'] == 'hang' and not x.get('once')])]
     if hangs and updating:
         raise Broken('--update writes nothing while a run hangs. Try again when this machine has less to do:\n'
                      + '\n'.join(f'  {x}' for x in hangs))

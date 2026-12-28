@@ -442,11 +442,12 @@ def fail_each(before, normal, limit):
                 if again is None:
                     raise RuntimeError('the second normal run did not end')
                 found = judge(normal, again, fail() if slow else failed, seen.call, ANSWERS)
-            # A red result has to come back. When the run that should show it doesn't end, nobody knows whether it does.
+            # A red result has to come back. When the run that should show it doesn't end, nobody knows whether it does, and
+            # the row keeps the first result too.
             if found['result'] in RED:
                 second = judge(normal, again, fail() or fail(), seen.call, ANSWERS)
                 if second['result'] == 'hang':
-                    found = second
+                    found = dict(second, once=found['result'])
                 elif second['result'] != found['result']:
                     found['result'] = 'unstable'
             report(seen.call, seen.answer, site, number, found)

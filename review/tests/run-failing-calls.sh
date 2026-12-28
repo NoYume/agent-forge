@@ -180,6 +180,7 @@ try loops true 'loops:2 jq=hang' FAILING_CALLS_LIMIT=2 <<'IN'
 jq .a "$STUB_DIR/f" >/dev/null 2>&1 || while :; do sleep 0.2; done
 echo done
 IN
+is "a call that never ended keeps no other result" '[["hang",null]]' "$(field 'map([.result, .once])')"
 # A machine that is slow for a moment stops the first run in which the call fails, and not the second.
 try hangs-once true 'hangs-once:2 jq=wrong' FAILING_CALLS_LIMIT=2 <<'IN'
 x=$(jq .a "$STUB_DIR/f" 2>/dev/null) || { [[ -e $OUT/hung ]] || { : >"$OUT/hung"; sleep 60; }; }
@@ -190,6 +191,7 @@ try hangs-later true 'hangs-later:2 jq=hang' FAILING_CALLS_LIMIT=2 <<'IN'
 x=$(jq .a "$STUB_DIR/f" 2>/dev/null) || { [[ ! -e $OUT/ended ]] || sleep 60; : >"$OUT/ended"; }
 echo "got $x"
 IN
+is "the row keeps the first result" '[["hang","wrong"]]' "$(field 'map([.result, .once])')"
 # It gets a second try too.
 try hangs-between true 'hangs-between:2 jq=wrong' FAILING_CALLS_LIMIT=2 <<'IN'
 x=$(jq .a "$STUB_DIR/f" 2>/dev/null) || { echo >>"$OUT/ended"; (( $(wc -l <"$OUT/ended") != 2 )) || sleep 60; }
@@ -871,6 +873,15 @@ last "as in the last line" 0 "2 scripts, 5 different calls, 0 red, 1 listed, 0 e
 join more --all --update; says "with it there are no new numbers" 2 "ready, line 6"
 is "and nothing is judged or written" "" "$said$(diff "$made/$list" "$t/$list"; diff "$made/$listed" "$t/$listed")"
 join more --script labels --update; is "another script gets them" 0 "$rc"
+# When such a call was red before the runs hung, it has to be red in another row. Two different calls stand on this line.
+for f in "$tmp/more"/*; do jq -c 'if .result == "hang" then .once = "wrong" else . end' "$f" >"$tmp/file"; cp "$tmp/file" "$f"; done
+once='ready, line 6, was red once, and the run that should confirm it did not end: jq -r .title …/pr.json
+Start run-ready again'
+tree; join more --all; says "a red result that no run could confirm" 2 "$once"; is "it judges nothing, unconfirmed" "" "$said"
+cat "$tmp/rows"/run-ready* | jq -c 'select(.at == "ready:6") | .result = "wrong" | .status = [0, 0]' >"$tmp/red-rows"
+head -n 1 "$tmp/red-rows" >>"$tmp/more/run-ready.1-3.jsonl"; join more --all; says "another call on its line is red" 2 "$once"
+cat "$tmp/red-rows" >>"$tmp/more/run-ready.1-3.jsonl"; join more --all
+last "the same call is red in another row" 1 "2 scripts, 7 different calls, 1 red, 0 listed, 0 exceptions"
 hung '.script == "labels"'; join more --all; says "a script of which every run hangs" 1 "labels made no call that could fail."
 add '.result = "missed" | .at = "ready:12" | .site = "other"'; join more --all
 last "a call that wasn't made doesn't count" 0 "2 scripts, 7 different calls, 0 red, 2 listed, 0 exceptions"
