@@ -13,7 +13,7 @@ prints the places where the script went on. Without an option it's --since origi
 --script   checks only this script, given by its name without the folder
 --tree     checks another checkout. The list of scripts and the exceptions are still those beside this file
 --update   writes the number of calls into scripts.tsv and the listed places into listed.tsv. It refuses while a run hangs
-           or something is red
+           or something is red, but takes a number of calls that is far lower than before
 --runners  starts only these runners and saves what they found in --out, a file for each. run-x:2/4 lets only the second
            quarter of that runner's calls fail. It judges nothing
 --join     starts nothing and judges what --runners saved. It refuses a file that isn't whole or from other files
@@ -521,7 +521,8 @@ def judge_rows(rows, tree, scripts, checked, lines, everything, updating):
     bare = [x for x in lines if any(x.script == hit.script and x.text in f' {spot(hits[hit][0])}' for hit in hits)]
     left, dead, wide = fit([x for x in lines if x not in bare], list(hits))
     found = groups([row for hit in left for row in hits[hit]])
-    red += [red_message(x) for x in found]
+    places_of = {red_message(x): place(x[0]) for x in found}
+    red += places_of
     for line in bare:
         red.append(f'{EXCEPTIONS.name}, line {line.number} names only a place, so it would excuse each call there: {line.script}, '
                    f'"{line.text}". Put a part of the call in front of it.')
@@ -533,13 +534,16 @@ def judge_rows(rows, tree, scripts, checked, lines, everything, updating):
         for line in dead:
             red.append(f'{EXCEPTIONS.name}, line {line.number} fits nothing that is red: {line.script}, "{line.text}". Take it out.')
 
-    refused = []
+    end = []
     if updating and red:   # a red place can be listed too, and its line would hide a later fault with the same text
-        refused = ['--update wrote nothing, because something is red. Repair that first.']
+        end = ['--update wrote nothing, because something is red. Repair that first.']
     elif updating:
         update(checked, calls, places)
+    if red:   # whoever reads only the end of a long log sees the listed places there
+        names = dict.fromkeys(places_of.get(x, x.split('\n')[0].rstrip('.:')) for x in red)
+        end.append(f'red: {"; ".join(names)}. The messages are at the start of this output.')
     listed = [listed_line(x) for x in groups(listed)]
-    for line in red + hangs + notes + listed + refused:
+    for line in red + hangs + notes + listed + end:
         print(f'failing-calls: {line}')
     print(f'failing-calls: {len(checked)} scripts, {sum(len(calls[x.name]) for x in checked)} different calls, {len(red)} red, '
           f'{len(hangs + listed)} listed, {len(lines) - len(bare) - len(dead) - len(wide)} exceptions')

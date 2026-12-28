@@ -825,6 +825,9 @@ tree; rm "$t/review/labels"; join rows --all; says "a script that no longer exis
 tree; cp "$t/review/labels" "$t/review/idle"; printf 'review/idle\trun-labels\t-\t-\n' >>"$t/$list"
 join rows --all; says "a script that made no call" 1 \
   "idle made no call that could fail. Look whether its tests still start it (run-labels), and whether this machine is too slow for it."
+is "a red message without a place stands before the total with its first line" \
+  "failing-calls: red: idle made no call that could fail. Look whether its tests still start it (run-labels), and whether this machine is too slow for it. The messages are at the start of this output." \
+  "$(tail -n 2 "$tmp/said" | head -n 1)"
 tree; edit "$list" '$1 == "review/labels" { $4 = 5 } 1'
 join rows --all; says "less than half of its calls" 1 "labels made 2 different calls, less than half of the 5"
 tree; edit "$list" '$1 == "review/labels" { $4 = 3 } 1'
@@ -983,6 +986,7 @@ Then run: review/checks/failing-calls/check --script ready
 Keep the call and what depends on it. A message followed by the wrong answer is still the fault, and a rerun changes nothing.
 A result that is right although the call failed is for the owner to accept: show in the PR why it's right, add the line to review/checks/exceptions.tsv and carry on.
 failing-calls: listed: ready, line 6, went on after "ready: can't read the title": jq -r .title …/pr.json
+failing-calls: red: ask.sh, line 5 (called from ready:7); ask.sh, line 5 (called from ready:8). The messages are at the start of this output.
 failing-calls: 1 scripts, 5 different calls, 2 red, 1 listed, 0 exceptions
 IN
 for folder in "$template/" ''; do
@@ -1046,7 +1050,9 @@ tree; stale; join rows --all --update; is "the new numbers aren't red" "0 0 red"
 is "both files have them" "" "$(diff "$made/$list" "$t/$list"; diff "$made/$listed" "$t/$listed")"
 tree; stale; cp "$t/$list" "$tmp/list"; cp "$t/$listed" "$tmp/listed"; join red --all --update
 is "while something is red, both files stay as they are" "1 " "$rc $(diff "$tmp/list" "$t/$list"; diff "$tmp/listed" "$t/$listed")"
-says "and it says so" 1 "--update wrote nothing, because something is red. Repair that first."
+says "and it says so before what is red and the total" 1 "--update wrote nothing, because something is red. Repair that first.
+failing-calls: red: ask.sh, line 5 (called from ready:7); ask.sh, line 5 (called from ready:8). The messages are at the start of this output.
+failing-calls: 2 scripts, "
 is "what is red comes before a new listed place" "ask.sh, line 5" "$(head -n 1 "$tmp/said" | grep -o 'ask.sh, line 5')"
 except ask.sh .draft why ask.sh 'jq -e .label' why; stale; join red --all --update
 is "an exception lets it write" "0 " "$rc $(diff "$made/$listed" "$t/$listed")"
