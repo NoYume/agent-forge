@@ -98,7 +98,7 @@ def storable:
 # paid is the record once its answers are posted: without the marks for them (review.jq). Such a mark can hold a
 # text of 500 characters, so the record is measured without them. stored is the record as a check can hold it: whole,
 # or without the files the last review saw, or also without the answers it owes. Without the files, reviewed keeps its commit
-# and has null for them. stored is empty when the record doesn't fit in any of these ways.
+# and base, and has null for them. stored is empty when the record doesn't fit in any of these ways.
 def fits: (tojson | storable | utf8bytelength) <= 65535;
 def paid: del(.findings[]? | ._reply, ._why);
 def stored: first((., ((.reviewed | objects).files = null | ., paid)) | select(fits));

@@ -33,8 +33,9 @@
 #                   push changed: those the PR changes now or changed at that commit, without the ones
 #                   the two lists show alike. A renamed file counts under both its names. All three or
 #                   none: there are none on a first review, when the head is that commit, when it can't
-#                   be read, when the record doesn't list that commit's files, or when a file the push
-#                   changed can't be compared, because an archive leaves it out or its path is unsafe.
+#                   be read, when the record doesn't list that commit's files or lists them against
+#                   another base, or when a file the push changed can't be compared, because an archive
+#                   leaves it out or its path is unsafe.
 #   head, rules.json, raw.diff, plan
 #                   the head that was read, the commit the rules come from, the diff alone, and the
 #                   plan the second call ran for
