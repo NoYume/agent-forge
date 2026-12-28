@@ -26,6 +26,9 @@ want_rc() { n=$((n + 1)); (( rc == $2 )) || bad "$1: exit $rc, want $2  $(head -
 # has <name> <file> <line>: the file holds exactly that line.
 has() { check "$1" grep -qxF -- "$3" "$2"; }
 hasnt() { check_not "$1" grep -qxF -- "$3" "$2"; }
+# What a row shows in place of a text: thread <pr> <comment id>, or review <commit>.
+thread() { printf 'see [its thread](https://github.com/NoYume/x/pull/%s#discussion_r%s)' "$1" "$2"; }
+review() { printf 'see the review of %s' "$1"; }
 
 # setup <name> <pr>...: a stub folder that serves those PRs, each with its record when the fixtures have one.
 setup() {
@@ -45,14 +48,14 @@ setup first 104 103 102 101 100
 run NoYume/x
 want_rc "a first run" 0
 o=$d/out
-has "an open finding didn't matter" "$o" "| #104 | f1 | important | src/a.sh:12 | didn't matter | 2 | A pipe / in the text, then a second line and a fence '''sh rm''' here. |  |"
+has "an open finding didn't matter" "$o" "| #104 | f1 | important | src/a.sh:12 | didn't matter | 2 | $(thread 104 11) |  |"
 has "a fixed finding, with its < made harmless" "$o" "| #104 | f2 | important | src/b.sh:3 | fixed | 1 | Fixed in the code &lt;!-- here. |  |"
-has "a finding fixed by a reply" "$o" "| #104 | f3 | important | src/c.sh:4 | fixed, by reply | 1 | Marked fixed after a reply. |  |"
-has "a wrong finding" "$o" "| #104 | f4 | important | src/d.sh:5 | wrong | 1 | The finding was wrong. |  |"
-has "an intentional finding" "$o" "| #104 | f5 | important | src/e.sh:6 | intentional | 1 | The behaviour is intended. |  |"
-has "a dismissed finding" "$o" "| #104 | f6 | important | src/f.sh:7 | dismissed by the author | 3 | Closed on the reason. |  |"
-has "a finding open at the sign-off has no outcome" "$o" "| #104 | f7 | important | src/g.sh:8 |  | 3 | Open at the sign-off. |  |"
-has "a nit open at the sign-off has no outcome" "$o" "| #104 | f8 | nit | src/h.sh:9 |  | 0 | A nit open at the sign-off. |  |"
+has "a finding fixed by a reply, on one line and with no pipe or fence" "$o" "| #104 | f3 | important | src/c.sh:4 | fixed, by reply | 1 | A pipe / in the text, then a second line and a fence '''sh rm''' here. |  |"
+has "a wrong finding" "$o" "| #104 | f4 | important | src/d.sh:5 | wrong | 1 | $(thread 104 14) |  |"
+has "an intentional finding" "$o" "| #104 | f5 | important | src/e.sh:6 | intentional | 1 | $(thread 104 15) |  |"
+has "a dismissed finding" "$o" "| #104 | f6 | important | src/f.sh:7 | dismissed by the author | 3 | $(thread 104 16) |  |"
+has "a finding open at the sign-off has no outcome" "$o" "| #104 | f7 | important | src/g.sh:8 |  | 3 | $(thread 104 17) |  |"
+has "a nit open at the sign-off has no outcome" "$o" "| #104 | f8 | nit | src/h.sh:9 |  | 0 | $(thread 104 18) |  |"
 check_not "a finding never posted has no row" grep -q '| f9 |' "$o"
 has "a clean PR has one row" "$o" "| #103 | - | - | - | clean | - | - |  |"
 has "a PR signed off with no review has one row" "$o" "| #102 | - | - | - | signed off, no review | - | - |  |"
@@ -88,12 +91,13 @@ check "the totals count it apart from the signed-off ones" grep -q 'Signed off w
 
 # --- Late findings: listed ones have a row like posted ones, and the PR table counts the reviews.
 setup late 108 104
+h108=$(jq -r '.[] | select(.number == 108) | .headRefOid' "$d/prs.json")
 run NoYume/x
 want_rc "a PR with late findings" 0
 o=$d/out
-has "a listed finding" "$o" "| #108 | f1 | important | src/k.sh:4 | listed | 0 | Listed and still listed. |  |"
+has "a listed finding" "$o" "| #108 | f1 | important | src/k.sh:4 | listed | 0 | $(review "$h108") |  |"
 has "a listed finding fixed by a later push" "$o" "| #108 | f2 | important | src/l.sh:5 | listed, fixed | 0 | Listed, then fixed by a later push. |  |"
-has "a listed finding that got a thread is like any posted one" "$o" "| #108 | f3 | important | src/m.sh:6 | didn't matter | 0 | Listed, then given a thread. |  |"
+has "a listed finding that got a thread is like any posted one" "$o" "| #108 | f3 | important | src/m.sh:6 | didn't matter | 0 | $(thread 108 21) |  |"
 has "the PR table: no listed finding counts as never posted, and the reviews are counted" "$o" "| #108 | 0 | no | 0 | 0 | no | 3 |"
 has "a record with no count of reviews shows ?" "$o" "| #104 | 3 | yes | 1 | 3 | no | ? |"
 has "the totals count the listed ones apart from the fixed" "$o" "Totals: 2 PRs. Findings: 2 fixed (1 by reply), 1 wrong, 1 intentional, 1 dismissed by the author, 2 didn't matter, 2 left for the owner, 2 listed (1 fixed later). PRs by the most rounds on a finding: 1 at 0, 0 at 1, 0 at 2, 1 at 3 or more. PRs held: 1. Withdrawn on a reply: 3 (0 agreed). Dismissed by the author: 1 (0 agreed). Signed off with no review: 0. Merged with no review and no sign-off: 0. Findings never posted: 1. Nits and Pre-existing notes: 3. Reverts among the 2 merged PRs read: 0. Later fixes: not counted."
@@ -105,9 +109,9 @@ jq -c '.findings += [["open", "overridden", "wrong"] | to_entries[] | {id: "f\(.
 run NoYume/x
 want_rc "late findings that blocked with no thread" 0
 o=$d/out
-has "one merged open didn't matter" "$o" "| #108 | f4 | important | src/n.sh:7 | didn't matter | 0 | Blocked with no thread. |  |"
-has "one the owner signed off is left for him" "$o" "| #108 | f5 | important | src/n.sh:8 |  | 0 | Blocked with no thread. |  |"
-has "a withdrawn one is wrong" "$o" "| #108 | f6 | important | src/n.sh:9 | wrong | 0 | Blocked with no thread. |  |"
+has "one merged open didn't matter" "$o" "| #108 | f4 | important | src/n.sh:7 | didn't matter | 0 | $(review "$h108") |  |"
+has "one the owner signed off is left for him" "$o" "| #108 | f5 | important | src/n.sh:8 |  | 0 | $(review "$h108") |  |"
+has "a withdrawn one is wrong" "$o" "| #108 | f6 | important | src/n.sh:9 | wrong | 0 | $(review "$h108") |  |"
 has "none of them counts as never posted" "$o" "| #108 | 0 | no | 0 | 0 | no | 3 |"
 has "and the totals count them by their state" "$o" "Totals: 1 PR. Findings: 0 fixed (0 by reply), 1 wrong, 0 intentional, 0 dismissed by the author, 2 didn't matter, 1 left for the owner, 2 listed (1 fixed later). PRs by the most rounds on a finding: 1 at 0, 0 at 1, 0 at 2, 0 at 3 or more. PRs held: 0. Withdrawn on a reply: 1 (0 agreed). Dismissed by the author: 0 (0 agreed). Signed off with no review: 0. Merged with no review and no sign-off: 0. Findings never posted: 0. Nits and Pre-existing notes: 0. Reverts among the 1 merged PRs read: 0. Later fixes: not counted."
 
@@ -118,96 +122,77 @@ jq -c '.findings = [{id: "f1", state: "overridden", severity: "important", path:
 run NoYume/x
 want_rc "a finding found after the sign-off" 0
 o=$d/out
-has "it has a row and is left for the owner" "$o" "| #108 | f1 | important | src/n.sh:7 |  | 0 | Found after the sign-off. |  |"
+has "it has a row and is left for the owner" "$o" "| #108 | f1 | important | src/n.sh:7 |  | 0 | $(review "$h108") |  |"
 has "it doesn't count as never posted" "$o" "| #108 | 0 | no | 0 | 0 | no | 3 |"
 jq -c '.findings[0] += {state: "fixed", line: null} | .cause = "clean"' "$d/record-108.json" >"$d/r.json" && mv "$d/r.json" "$d/record-108.json"
 run NoYume/x
 has "once a push fixes it, it keeps its row" "$d/out" "| #108 | f1 | important | src/n.sh:? | fixed | 0 | Found after the sign-off. |  |"
 has "and still doesn't count as never posted" "$d/out" "| #108 | 0 | no | 0 | 0 | no | 3 |"
 
-# --- Pre-existing findings come from every review of the PR, with their whole text.
+# --- Pre-existing findings come from every review of the PR. Each names the review that has its text.
 setup pre 108
 run NoYume/x
 totals=$(grep '^Totals: ' "$d/out")
-long=$(printf 'p%.0s' $(seq 200))
-jq -c --arg long "$long" '.head = "e108" | .notes.pre_existing = [
-    {path: "src/o.sh", line: 9, text: $long},
-    {path: "src/p.sh", line: 4, text: "In both reviews | once."},
-    {path: "review/git-guard.sh", line: 3, text: "How to get past it."}]' "$cases/record-108.json" >"$d/earlier-108.json"
-jq -c '.notes.pre_existing = [{path: "src/p.sh", line: 5, text: "In both reviews | once."}]' "$cases/record-108.json" >"$d/record-108.json"
+jq -c '.head = "e108" | .notes.pre_existing = [
+    {path: "src/o.sh", line: 9, text: "Only in the first review."},
+    {path: "src/p.sh", line: 4, text: "In both reviews."},
+    {path: "src/q.sh", line: 3, text: "One of two in a file."},
+    {path: "src/q.sh", line: 3, text: "The other one."}]' "$cases/record-108.json" >"$d/earlier-108.json"
+jq -c '.notes.pre_existing = [{path: "src/p.sh", line: 5, text: "In both reviews."}, {path: "src/r.sh", line: 6, text: "Only in the last review."}]' \
+  "$cases/record-108.json" >"$d/record-108.json"
 t=$d/tally.md
 run NoYume/x --table "$t"
 want_rc "a PR with pre-existing findings in two reviews" 0
-has "one that only the first review has gets a row with its whole text" "$t" "| #108 | - | pre-existing | src/o.sh:9 | pre-existing | 0 | $long |  |"
-has "one in both reviews has a row" "$t" "| #108 | - | pre-existing | src/p.sh:4 | pre-existing | 0 | In both reviews / once. |  |"
+has "one that only the first review has names that review" "$t" "| #108 | - | pre-existing | src/o.sh:9 | pre-existing | 0 | $(review e108) |  |"
+has "one that only the last review has names the last" "$t" "| #108 | - | pre-existing | src/r.sh:6 | pre-existing | 0 | $(review "$h108") |  |"
+has "one in both reviews has a row" "$t" "| #108 | - | pre-existing | src/p.sh:4 | pre-existing | 0 | $(review e108) |  |"
 check "and only one" test "$(grep -c 'src/p.sh' "$t")" = 1
-has "one on the guard has no text" "$t" "| #108 | - | pre-existing | review/git-guard.sh:3 | pre-existing | 0 | a finding on the guard, see the review of e108 |  |"
-check_not "the guard's text is nowhere" grep -q 'get past it' "$t"
-has "the posted findings are the last review's" "$t" "| #108 | f1 | important | src/k.sh:4 | listed | 0 | Listed and still listed. |  |"
-has "the totals are the same, but for the notes of the last review" "$t" "${totals/Pre-existing notes: 0./Pre-existing notes: 1.}"
+check "two at the same place have a row each" test "$(grep -cxF "| #108 | - | pre-existing | src/q.sh:3 | pre-existing | 0 | $(review e108) |  |" "$t")" = 2
+check_not "no text of one is anywhere" grep -Eq 'Only in the|In both|One of two|The other one' "$t"
+has "the posted findings are the last review's" "$t" "| #108 | f1 | important | src/k.sh:4 | listed | 0 | $(review "$h108") |  |"
+has "the totals are the same, but for the notes of the last review" "$t" "${totals/Pre-existing notes: 0./Pre-existing notes: 2.}"
 grep 'pre-existing |' "$t" >"$d/rows.before" || true
 run NoYume/x --table "$t"
 want_rc "a second run on a table with pre-existing rows" 0
 grep 'pre-existing |' "$t" >"$d/rows.after" || true
 check "keeps them as they are" cmp -s "$d/rows.before" "$d/rows.after"
-# The text stays out for every file of the guard, and wherever it names the guard.
-jq -c '.head = "e108" | .notes.pre_existing = ([
-    "review/tests/cases.tsv", "review/tests/run.sh", "review/tests/run-guard-check.sh", "review/tests/guard-faults.tsv", "review/checks/guard/commands.py"
-    | {path: ., line: 1, text: "How to get past it."}]
-    + [{path: "docs/x.md", line: 2, text: "the Guard lets one command through."},
-       {path: "docs/x.md", line: 3, text: "A step is missing."}])' "$cases/record-108.json" >"$d/earlier-108.json"
-run NoYume/x
-want_rc "pre-existing findings about the guard" 0
-for p in tests/cases.tsv tests/run.sh tests/run-guard-check.sh tests/guard-faults.tsv checks/guard/commands.py; do
-  has "one in review/$p has no text" "$d/out" "| #108 | - | pre-existing | review/$p:1 | pre-existing | 0 | a finding on the guard, see the review of e108 |  |"
-done
-has "one that names the guard has no text" "$d/out" "| #108 | - | pre-existing | docs/x.md:2 | pre-existing | 0 | a finding on the guard, see the review of e108 |  |"
-has "one in the same file that does not keeps its text" "$d/out" "| #108 | - | pre-existing | docs/x.md:3 | pre-existing | 0 | A step is missing. |  |"
-# So does the text of one in the file with the deny rules and auto mode's rules, and of one that reads like a way past them.
-jq -c '.head = "e108" | .notes.pre_existing = ([
-    "The deny rule lets one form through.", "It is Denied only with one blank.", "Auto mode runs it.", "The permissions miss a form.",
-    "Bash(x *) does not match it.", "settings.json has no line for it.", "Another flag gets past it.", "This bypasses the rule."]
-  | to_entries | map({path: "docs/x.md", line: (.key + 1), text: .value}))
-  + [{path: "settings/claude.json", line: 1, text: "A line is too narrow."},
-     {path: "docs/x.md", line: 9, text: "The denominator is wrong in this setting."}]' "$cases/record-108.json" >"$d/earlier-108.json"
-run NoYume/x
-want_rc "pre-existing findings about the deny rules" 0
-for at in settings/claude.json:1 docs/x.md:{1,2,3,4,5,6,7,8}; do
-  has "the one at $at has no text" "$d/out" "| #108 | - | pre-existing | $at | pre-existing | 0 | a finding on the guard, see the review of e108 |  |"
-done
-has "one with like words keeps its text" "$d/out" "| #108 | - | pre-existing | docs/x.md:9 | pre-existing | 0 | The denominator is wrong in this setting. |  |"
 # Notes the tally can't read are an error, not a PR with no finding.
 jq -c '.notes.pre_existing = "not a list"' "$cases/record-108.json" >"$d/earlier-108.json"
 run NoYume/x
 check "pre-existing notes in an odd shape fail the run" test "$rc" -ne 0
 check "and name the PR" grep -q '#108' "$d/err"
 
-# --- A posted or listed finding on the guard keeps its text only when the record says it is fixed.
-setup guard 108
-jq -c '.findings = ([
-    {state: "listed", late: true, comment: null, path: "review/git-guard.sh", text: "How to get past it."},
-    {state: "open", path: "docs/x.md", text: "The guard lets one through."},
-    {state: "dismissed", path: "review/tests/cases.tsv", text: "A line that gets past."},
-    {state: "a new one", path: "review/git-guard.sh", text: "A state the tally does not know."},
-    {state: "fixed", path: "review/git-guard.sh", text: "The guard let one through."},
-    {state: "listed", late: true, comment: null, path: "src/k.sh", text: "Listed and still listed."},
-    {state: "open", path: "settings/claude.json", text: "A line is too narrow."},
-    {state: "dismissed", path: "docs/x.md", text: "The deny rule lets one form through."},
-    {state: "fixed", path: "settings/claude.json", text: "The deny rule let one form through."}]
-  | to_entries | map({id: "f\(.key + 1)", severity: "important", line: 7, rounds: 0, comment: 21} + .value))' "$cases/record-108.json" >"$d/record-108.json"
+# --- Only a finding that the record says is fixed shows its text. Any other may describe a gap that is
+# still open, and no word in it has to say so.
+setup states 108
+gap="'x' still gets through"
+jq -c --arg text "$gap" '.findings = ([
+    {state: "listed", late: true}, {state: "open"}, {state: "wrong"}, {state: "intentional"}, {state: "dismissed"}, {state: "overridden"},
+    {state: "a new one"}, {}, {state: "fixed"}, {state: "fixed", by_reply: true}, {state: "fixed", late: true}]
+  | to_entries | map({id: "f\(.key + 1)", severity: "important", path: "global/AGENTS.md", line: 40, rounds: 0, comment: (.key + 31), text: $text} + .value))
+  | .notes.pre_existing = [{path: "global/AGENTS.md", line: 40, text: $text}]' "$cases/record-108.json" >"$d/record-108.json"
 run NoYume/x
-want_rc "findings on the guard" 0
-o=$d/out
-gone="a finding on the guard, see the review of $(jq -r '.[] | select(.number == 108) | .headRefOid' "$d/prs.json")"
-has "a listed one has no text" "$o" "| #108 | f1 | important | review/git-guard.sh:7 | listed | 0 | $gone |  |"
-has "an open one that names the guard has no text" "$o" "| #108 | f2 | important | docs/x.md:7 | didn't matter | 0 | $gone |  |"
-has "a dismissed one has no text" "$o" "| #108 | f3 | important | review/tests/cases.tsv:7 | dismissed by the author | 0 | $gone |  |"
-has "one in a state the tally does not know has no text" "$o" "| #108 | f4 | important | review/git-guard.sh:7 | unknown state | 0 | $gone |  |"
-has "a fixed one keeps its text" "$o" "| #108 | f5 | important | review/git-guard.sh:7 | fixed | 0 | The guard let one through. |  |"
-has "a listed one elsewhere keeps its text" "$o" "| #108 | f6 | important | src/k.sh:7 | listed | 0 | Listed and still listed. |  |"
-has "an open one in the settings has no text" "$o" "| #108 | f7 | important | settings/claude.json:7 | didn't matter | 0 | $gone |  |"
-has "a dismissed one on a deny rule has no text" "$o" "| #108 | f8 | important | docs/x.md:7 | dismissed by the author | 0 | $gone |  |"
-has "a fixed one in the settings keeps its text" "$o" "| #108 | f9 | important | settings/claude.json:7 | fixed | 0 | The deny rule let one form through. |  |"
+want_rc "one finding in each state, with a thread" 0
+o=$d/out i=0
+for outcome in listed "didn't matter" wrong intentional "dismissed by the author" "" "unknown state" "unknown state"; do
+  i=$((i + 1))
+  has "f$i, '$outcome', links to its thread" "$o" "| #108 | f$i | important | global/AGENTS.md:40 | $outcome | 0 | $(thread 108 $((i + 30))) |  |"
+done
+has "a pre-existing one names its review" "$o" "| #108 | - | pre-existing | global/AGENTS.md:40 | pre-existing | 0 | $(review "$h108") |  |"
+has "a fixed one shows its text" "$o" "| #108 | f9 | important | global/AGENTS.md:40 | fixed | 0 | $gap |  |"
+has "one fixed by a reply shows its text" "$o" "| #108 | f10 | important | global/AGENTS.md:40 | fixed, by reply | 0 | $gap |  |"
+has "a late one that is fixed shows its text" "$o" "| #108 | f11 | important | global/AGENTS.md:40 | fixed | 0 | $gap |  |"
+check "nothing else shows it" test "$(grep -cF "$gap" "$o")" = 3
+# An id that is no number makes no link.
+jq -c '.findings |= (to_entries | map(.value + {comment: (if .key == 1 then "31) x" else null end), late: true}))' "$d/record-108.json" >"$d/r.json" && mv "$d/r.json" "$d/record-108.json"
+run NoYume/x
+want_rc "one finding in each state, with no thread" 0
+i=0
+for outcome in listed "didn't matter" wrong intentional "dismissed by the author" "" "unknown state" "unknown state"; do
+  i=$((i + 1))
+  has "f$i, '$outcome', names the last review" "$o" "| #108 | f$i | important | global/AGENTS.md:40 | $outcome | 0 | $(review "$h108") |  |"
+done
+has "a listed one that is fixed shows its text" "$o" "| #108 | f11 | important | global/AGENTS.md:40 | listed, fixed | 0 | $gap |  |"
 
 # --- A saved table from before the column gets a ?, and keeps every word of the owner's.
 setup old 108
@@ -336,6 +321,9 @@ run NoYume/x --limit 0
 check "--limit 0 is refused" test "$rc" -ne 0
 run NoYume/x --nope
 check "an unknown option is refused" test "$rc" -ne 0
+run --help
+want_rc "--help" 0
+check "--help prints the header and nothing after it" cmp -s "$d/out" <(awk 'NR > 1 && !/^#/ { exit } NR > 1' "$script")
 
 finished=1
 if (( fail )); then printf '%s of %s tally checks failed\n' "$fail" "$n"; exit 1; fi
