@@ -895,7 +895,39 @@ python3 -c 'print("[" + ", ".join(["{\"a\": \"git log %d\", \"b\": \"%s\"}" % (i
 takes "a long line" long.js "1-1 $long" '1-1 git log 3999'
 n=$((n + 1)); (( $(wc -c <"$tmp/got") < 60000000 )) || bad "a long line: its commands have $(wc -c <"$tmp/got") bytes"
 
-# --- check --texts, in a copy of the made-up repo. Its guard refuses nothing but a push of main.
+# --- How compare.py counts a full /tmp, while other threads count too.
+cat >"$tmp/full.py" <<'PY'
+import os
+import sys
+from concurrent.futures import ThreadPoolExecutor
+sys.path.insert(0, sys.argv[1])
+import compare
+
+
+class Disk:
+    f_blocks = 1600
+
+    @property
+    def f_bavail(self):
+        if self.full:
+            return 0
+        compare.times_full = 7   # what another thread writes while this one finds space
+        return 1600
+
+
+disk, compare.COUNTS = Disk(), {}
+os.statvfs = lambda folder: disk
+disk.full = False
+print(compare.limits_hit()[0])
+disk.full, compare.times_full = True, 0
+sys.setswitchinterval(1e-6)
+with ThreadPoolExecutor(4) as pool:
+    list(pool.map(lambda _: [compare.limits_hit() for _ in range(20000)], range(4)))
+print(compare.times_full)
+PY
+is "a full /tmp that several threads find" "7 80000" "$(python3 "$tmp/full.py" "$checks" 2>&1 | xargs)"
+
+# --- check --texts, in a copy of the made-up repo. Its guard refuses nothing but a push of main and one that names no branch.
 first=$made made=$tmp/texts; cp -R "$first" "$made"
 exceptions=$made/review/checks/exceptions.tsv
 c=$tmp/run-texts; mkdir "$c"
