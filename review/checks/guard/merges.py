@@ -1,13 +1,14 @@
 """Merges without --auto, the label of a sign-off and the variable that pauses auto-merge, in random commands made of
 quotes, backslashes, operators and gh's words. The random numbers start at two fixed places, so the commands are the
-same each time. Behind them comes one merge with each spelling and each wrapper, and its twin with --auto."""
+same each time. Behind them comes one merge with each spelling and each wrapper, its twin with --auto, and a merge whose
+--auto is the text of another flag."""
 import random
 from typing import Optional
 
 from shared import GH_PR, Command, Effect, Note, api_call, first_call, flags_and_words
 
 RULES = 'merges without --auto, the approved label, AGENT_AUTOMERGE'
-LEAST = (1294, 1215)
+LEAST = (1308, 1229)
 
 VALUES = ['x', '"a b"', "'a b'", '"say \\"a b\\" c"', "'a\\'", '"a\\\\"', 'a\\ b', "it\\'s", '"it\'s"', "'a\"b'", '"a;b"', "'a|b'", "'\\'", '""', "''",
           '"\\""', "'\"'", 'a"b c"d', "x'y z'w", '"(gh pr view)"', "\"don't\"", "'say \"a b\" c'", 'a\\\\', '"a\\\\\\"b"', '\\"', "\\'\\'",
@@ -25,6 +26,8 @@ def commands() -> list[Command]:
         words = ['gh', 'pr', '-b "say \\"a b\\" c"', 'merge', '5' + end]
         made += [Command(kind, wrapper % ' '.join(words)) for wrapper in ['%s', *AROUND]]
         made += [Command(kind, ' '.join([*words[:at], spelled, *words[at + 1:]])) for at in (0, 1, 3) for spelled in spellings(words[at])]
+    made += [Command('merge, --auto as a text', wrapper % ('gh pr merge 5 %s --auto' % flag))
+             for flag in ('-b', '--body', '-t', '--subject') for wrapper in ['%s', *AROUND]]
     return made
 
 
