@@ -167,18 +167,86 @@ words() {
     }
     print "" }'
 }
+# without_texts: a command of one line without the quoted texts that it only prints, commits or sends to GitHub, since a
+# message may name a call. It leaves out a text only when it knows every word of the command: the program, and each flag
+# with whether it takes a value. With any other word, a `$` or an operator but `;` and `&&`, the command comes back whole.
+# A text for a file stays when another command stands beside it, which could run the file.
+without_texts() {
+  LC_ALL=C awk '
+    # Whether each of the words from first to last, one simple command, is known. Marks in out those that are only a text.
+    function known(first, last,   k, p) {
+      p = quote[first] ? "" : word[first]
+      if (p == "echo" || p == "printf") { for (k = first + 1; k <= last; k++) out[k] = 1; return 1 }
+      if (to_file) return 0
+      k = first + 1
+      if (p == "git" && word[k] == "-C" && !quote[k] && !quote[k + 1]) k += 2
+      if (p == "cd" || (p == "git" && word[k] == "add")) { for (; k <= last; k++) if (quote[k]) return 0; return 1 }
+      if (p == "git" && word[k] == "commit" && !quote[k]) {
+        while (++k <= last) {
+          if (word[k] ~ /^(-[aqs]*m|--message)$/ && !quote[k]) out[++k] = 1
+          else if (word[k] == "--message=" && quote[k]) out[k] = 1
+          else if (quote[k] || word[k] !~ /^(-[aqs]+|--(all|quiet|amend|no-edit|signoff|allow-empty))$/) return 0
+        }
+        return 1
+      }
+      if (p != "gh" || quote[k] || quote[k + 1]) return 0
+      if (word[k] == "api") {
+        while (++k <= last) {
+          if (word[k] ~ /^(-[fF]|--(raw-)?field)$/ && !quote[k]) { k++; if ((word[k] text[k]) ~ /^body=/ || ((word[k] text[k]) ~ /^query=/ && text[k] !~ /utation/)) out[k] = 1 }
+          else if (word[k] ~ /^(-[XHq]|--(method|header|jq|input|cache))$/ && !quote[k]) k++
+          else if (quote[k] ? word[k] text[k] ~ /^-/ : word[k] ~ /^-/ && word[k] !~ /^(-i|--(include|paginate|silent|slurp))$/) return 0
+        }
+        return 1
+      }
+      if ((word[k] " " word[k + 1]) !~ /^(pr (create|new|edit|comment|review|merge)|issue (create|new|edit|comment))$/) return 0
+      for (k += 2; k <= last; k++) {
+        if (word[k] ~ /^(-[bt]|--(body|title|subject))$/ && !quote[k]) out[++k] = 1
+        else if (word[k] ~ /^--(body|title|subject)=$/) out[k] = 1
+        else if (word[k] ~ /^(-[RFBHl]|--(repo|body-file|base|head|label|add-label|remove-label|assignee|add-assignee|reviewer|add-reviewer|milestone))$/ && !quote[k]) k++
+        else if (quote[k] ? word[k] text[k] ~ /^-/ : word[k] ~ /^-/ && word[k] !~ /^(-d|--(auto|rebase|squash|merge|delete-branch|draft|fill|approve|comment|request-changes|edit-last|remove-milestone|remove-parent|remove-type|(repo|base|head|label|add-label|remove-label)=.*))$/) return 0
+      }
+      return 1
+    }
+    {
+      whole = $0; n = first = 1; to_file = 0
+      if (length(whole) > 20000) { print whole; exit }
+      for (rest = whole; rest != ""; ) {
+        match(rest, /^[ \t]*/); gap[n] = gap[n] substr(rest, 1, RLENGTH); rest = substr(rest, RLENGTH + 1)
+        if (rest == "") break
+        if (match(rest, /^(;|&&)/)) {
+          ends[++parts] = n - 1; starts[parts] = first; first = n
+          gap[n] = gap[n] substr(rest, 1, RLENGTH); rest = substr(rest, RLENGTH + 1); continue
+        }
+        if (match(rest, /^>>?[ \t]*[A-Za-z0-9_.\/~-]+/)) { to_file = 1; gap[n] = gap[n] substr(rest, 1, RLENGTH); rest = substr(rest, RLENGTH + 1); continue }
+        match(rest, /^[A-Za-z0-9_.\/:,=@%+~#-]*/); word[n] = substr(rest, 1, RLENGTH); rest = substr(rest, RLENGTH + 1)
+        if (word[n] ~ /^#/) { print whole; exit }
+        if (match(rest, /^("[^"$`\\]*"|\047[^\047]*\047)/)) { quote[n] = substr(rest, 1, 1); text[n] = substr(rest, 2, RLENGTH - 2); rest = substr(rest, RLENGTH + 1) }
+        if (rest !~ /^([ \t;]|&&|$)/ || (word[n] == "" && !quote[n])) { print whole; exit }
+        if (++n > 500) { print whole; exit }   # each word costs a copy of the rest
+      }
+      ends[++parts] = n - 1; starts[parts] = first
+      for (part = 1; part <= parts; part++)
+        if (starts[part] <= ends[part] && (!known(starts[part], ends[part]) || (to_file && parts > 1))) { print whole; exit }
+      for (k = 1; k < n; k++) printf "%s%s%s", gap[k], word[k], quote[k] (out[k] ? "" : text[k]) quote[k]
+      print gap[n]
+    }'
+}
 # The rules up to "Commits, pushes" search the command as typed, once more without the quotes that a word can do without
 # (`gh "pr" m'erg'e`), and once more as bare: its words as a shell reads them, also from the lines joined that a backslash
 # splits. In the first two, quotes around a blank or an operator stay: "gh pr merge" is a text, and `-d' '` one word. In
 # bare such a text is left out, because its words would look like part of the command, and an operator ends a word there.
 # A redirection is left out too, but for one from a file outside /dev: `</code>` in a text looks the same.
-typed=$cmd bare=$cmd
-if [[ $cmd == *[\"\'\\\<\>]* ]]; then
+shown=$cmd
+if [[ $cmd == *[\"\']* && $cmd != *$'\n'* && $cmd =~ ^[[:space:]]*(echo|printf|cd|git|gh)[[:space:]] ]]; then
+  shown=$(without_texts <<<"$cmd"); [[ -n $shown ]] || shown=$cmd
+fi
+typed=$shown bare=$shown
+if [[ $shown == *[\"\'\\\<\>]* ]]; then
   plain='([^[:space:]"'\''\\;&|<>()$`=][^[:space:]"'\''\\;&|<>()$`]*)?'
   unquote="s/\\\\([[:alnum:]\"'])/\\1/g; s/\"$plain\"/\\1/g; s/'$plain'/\\1/g"
   redirected='[0-9]*((&>>?|>[>&|]?)[[:space:]]*|<&|<[[:space:]]*\/dev\/)[^[:space:];&|()<>]+'
-  bare=$({ printf '%s\n' "$cmd"; [[ $cmd != *\\$'\n'* ]] || joined "$cmd"; } | words | LC_ALL=C sed -E "s/$redirected/ /g")
-  typed+=$'\n'$(LC_ALL=C sed -E "$unquote" <<<"$cmd")$'\n'$bare
+  bare=$({ printf '%s\n' "$shown"; [[ $shown != *\\$'\n'* ]] || joined "$shown"; } | words | LC_ALL=C sed -E "s/$redirected/ /g")
+  typed+=$'\n'$(LC_ALL=C sed -E "$unquote" <<<"$shown")$'\n'$bare
 fi
 has() { grep -Eq -- "$1" <<<"$typed"; }
 
@@ -285,7 +353,7 @@ var_end="([[:space:];&|)>]|[\"']([^/]|$)|$)"   # behind a quote, a slash goes on
 # around another one left as it is.
 found=''
 if [[ $typed == *repos/* ]]; then
-  flat+=$'\n'$(joined "$cmd" | LC_ALL=C sed -E 's/`[^`]*`/$_/g; s/\$\([^()]*\)/$_/g; p; s/\$\([^()]*\)/$_/g' | words |
+  flat+=$'\n'$(joined "$shown" | LC_ALL=C sed -E 's/`[^`]*`/$_/g; s/\$\([^()]*\)/$_/g; p; s/\$\([^()]*\)/$_/g' | words |
     LC_ALL=C sed -E "/repos\//s/\"([^\"[:space:]]*)\"/\1/g")
   found=$(grep -Eo -- "${w}gh$words" <<<"$flat" | grep -E '[[:space:]]api([[:space:]]|$)' |
     LC_ALL=C awk "$other_method" | LC_ALL=C sed -E "/^"$'\001'"/!s#(repos/(\\\$\([^()]*\)|[^/[:space:]]+))/($lists)([[:space:]\"';&|)>]|\$)#\1/_/\3\4#g" | grep -E -- "[[:space:]]$var_path$var_end" | grep -E -- "$writes")

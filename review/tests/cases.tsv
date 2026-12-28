@@ -5010,6 +5010,20 @@ deny	feature	gh pr merge 5 --rebase --auto --auto=false
 deny	feature	gh pr merge 5 --rebase -dt --auto
 allow	feature	gh pr merge 5 --rebase --auto=false --auto
 allow	feature	gh pr merge 5 -rdt x --auto
+# A text in quotes that no command runs: a file to write, a commit message, a title, a comment or a query.
+allow	feature	gh api graphql -f query='query { repository(owner: "o", name: "r") { rulesets(first: 5) { nodes { name } } pullRequest(number: 5) { reviewThreads(first: 50) { nodes { id isResolved } } } } }'
+allow	feature	gh api graphql -f query='query{repository(owner:"o",name:"r"){rulesets(first:5){nodes{name}}}}'
+allow	feature	echo 'curl -X PUT https://api.github.com/repos/o/r/environments/x'
+allow	feature	echo 'gh api -X PUT repos/o/r/rulesets/1' > note.md
+allow	feature	git commit -m "docs: curl -X PUT .../repos/o/r/environments/x"
+allow	feature	git commit -m "feat: gh run delete is refused"
+allow	feature	git commit -m "fix: refuse gh pr merge without --auto"
+allow	feature	git commit -m 'fix(guard): refuse gh api -X PATCH "repos/$REPO"'
+allow	feature	gh pr merge 5 --auto --rebase --body "no --admin"
+allow	feature	gh pr create --label docs --title "the approved list"
+allow	feature	gh pr edit 5 --add-label docs --title "the approved list"
+allow	feature	gh issue create --title x --body "see labels: approved, needs-review"
+allow	feature	gh pr edit 5 --remove-label bug --body "needs-review stays"
 # The sign-off, behind any program in front of it.
 deny	feature	review/signoff-agent-\{nl}pr 5
 deny	feature	swift review/touch\{nl}id.swift
@@ -5112,6 +5126,7 @@ deny	feature	gh pr edit 5 --remove-milestone --remove-label "bug, needs-review"
 deny	feature	gh issue edit 5 --remove-parent --remove-label "bug, needs-review"
 deny	feature	gh issue edit 5 --remove-type --add-label "bug, Approved"
 allow	feature	gh pr edit 5 --remove-milestone --add-label "docs, bug"
+allow	feature	gh issue edit 5 --remove-parent --remove-label "bug, docs" --body "needs-review stays"
 deny	feature	gh pr merge 5 --rebase --help=false --body "with --auto off"
 deny	feature	gh pr edit 5 --help=false --remove-label "bug, needs-review"
 deny	feature	gh workflow disable x --help=false
@@ -5120,6 +5135,16 @@ deny	feature	gh workflow disable x --help=0
 allow	feature	gh workflow disable x --help
 allow	feature	gh workflow disable x --help=true
 allow	feature	gh pr merge 5 --rebase --help=false --auto
+# A quoted text is left out of the text rules only when each word of the command is known.
+deny	feature	git -C x;find add -exec sh -c 'agent-automerge resume' {} +
+deny	feature	git -C x;find add -exec sh -c 'gh run delete 5' {} +
+deny	feature	git -C x&&ssh add 'gh pr edit 5 --add-label approved'
+deny	feature	git -C x;find add -exec sh -c 'security find-generic-password -s claude-review-oauth -w' {} +
+allow	feature	git -C ../x commit -m "agent-automerge resume is the user's"
+allow	feature	gh pr comment 5 --body "gh pr merge 5 --admin is the user's"
+allow	feature	gh issue comment 5 -b 'run gh workflow disable x yourself'
+deny	feature	gh pr edit 5 --unknown --body "x" --add-label "docs, approved"
+allow	feature	gh api graphql -f body="mergePullRequest(input: x)" -f query='mutation($body: String!) { addComment(input: {subjectId: "x", body: $body}) { clientMutationId } }'
 # Where a string ends in GraphQL: in three quotes, a backslash only counts in front of three. A carriage return is a blank.
 deny	feature	gh api graphql -f query='mutation { addComment(input: {subjectId: "x", body: """a\\""" b """}) { clientMutationId } mergePullRequest(input: {pullRequestId: "x"}) { clientMutationId } }'
 deny	feature	gh api graphql -f query='mutation { addComment(input: {subjectId: "x", body: """a\\""" b """}) { clientMutationId } deleteRef(input: {refId: "x"}) { clientMutationId } }'
