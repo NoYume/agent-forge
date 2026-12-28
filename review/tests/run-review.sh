@@ -1904,6 +1904,7 @@ signed start kept|[0, [["f1","overridden",0,3,true]], ["f1"]]|[["Signed off by t
 signed start dropped|[1, [["f1","open",0,3,true]], null]|[[], [], 0, 0, 0]
 signed /replies rerun|[0, [["f1","overridden",0,3,true]], ["f1"]]|[["Signed off by the owner."], [], 0, 1, 0]
 signed /replies kept|[0, [["f1","overridden",0,3,true]], ["f1"]]|[["Signed off by the owner."], [], 0, 1, 0]
+signed /replies dropped|[1, [["f1","open",0,3,true]], null]|[[], [], 1, 1, 0]
 during start rerun|[0, [["f1","overridden",0,3,true],["f2","overridden",0,9,false]], ["f1"]]|[["Signed off by the owner."], [], 0, 1, 0]
 during start kept|[1, [["f1","overridden",0,3,true],["f2","open",0,null,true]], ["f1"]]|[["Signed off by the owner."], [["Another bug.",null]], 0, 1, 0]
 during start dropped|[1, [["f1","open",0,3,true],["f2","open",0,null,true]], null]|[[], [["Another bug.",null]], 0, 0, 0]
@@ -1920,6 +1921,24 @@ next_push "$c" '.signoff = false'
 aok "the label is added when the sign-off is gone" test "$(posts "$c" 'POST repos/o/r/issues/7/labels')" = 1
 next_push "$c" '.files["src/a.ts"] = "a3 modified -"'
 aok "and only once" test "$(posts "$c" 'POST repos/o/r/issues/7/labels')" = 0
+
+# A reply or a reopening that GitHub refuses on every run hides nothing else. The threads and the summary come out, the run
+# ends red, and the rerun tries again only what is missing.
+for what in reply reopening; do
+  if [[ $what == reply ]]; then c=$(acase '{"name": "x", "kind": "outcome", "record": true, "reply": "It is meant.", "list": [{"ref": "f1", "reply": "The test shows it."}, {"text": "The key leaks.", "category": "security", "line": 9}]}'); call='POST repos/o/r/pulls/7/comments/4711/replies' said="can't reply in the thread of f1"
+  else c=$(acase "$(kind reopened | jq -c '.list = [{text: "The key leaks.", category: "security", line: 9}]')"); call='GRAPHQL unresolveReviewThread T1' said="can't reopen the thread of f1"; fi
+  for run in first second; do
+    if [[ $run == first ]]; then arun "$c" STUB_FAIL="$call"; else again "$c" STUB_FAIL="$call"; fi
+    arc "a $what that is refused is an error ($run run)" "$c" 2
+    aok "the log names the $what ($run run)" grep -q "$said" "$c/err"
+    aok "the new finding has one thread ($what, $run run)" test "$(cat "$c"/review-post.*.json | jq -r .body)" = 'The key leaks.'
+    aok "and the summary names both ($what, $run run)" jq -e '.body | contains("The key leaks.") and contains("the thread of f1")' "$c/body.POST.repos_o_r_issues_7_comments"
+    aok "the check is red ($what, $run run)" jq -e '.conclusion == "failure" and .output.title == "The review could not finish"' <(check_of "$c")
+  done
+  again "$c"
+  arc "a run that GitHub refuses nothing gives the verdict ($what)" "$c" 1
+  aok "with the $what done" test "$(grep -cx "$call" "$c/log")$(jq -r .output.title <(check_of "$c"))" = '12 Important findings are open'
+done
 
 c=$(acase '{"name": "x", "kind": "outcome", "record": true, "same_files": true, "f1": {"state": "overridden"}, "facts": {"threads": {"4711": {"resolved": true}}}}'); arun "$c"
 aok "a dropped sign-off reopens the thread with the workflow's token" grep -qx "GRAPHQL unresolveReviewThread T1 $(sum_of "$thread_token")" "$c/tokens"
