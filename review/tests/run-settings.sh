@@ -206,7 +206,7 @@ cp "$c/before" "$live"; rm -f "$prefix" "$c/home/.claude/.forge-settings-base.js
 go scripts/settings.sh push; is "no wrapper: status" 1 "$rc"; is "no wrapper: the live file stays" "" "$(diff "$c/before" "$live")"
 chmod 444 "$live"
 for s in push unwrap; do
-  go scripts/settings.sh $s; is "a file that can't be written: status of $s" 1 "$rc"; has "a file that can't be written: message of $s" "chmod u+w $live undoes that" "$out"
+  go scripts/settings.sh $s; is "a file that can't be written: status of $s" 1 "$rc"; has "a file that can't be written: message of $s" "chflags nouchg $live && chmod u+w $live undoes that" "$out"
   chmod 555 "$c/home/.claude/hooks"
   go scripts/settings.sh $s; has "as in a session: message of $s" "in your own terminal: $forge/scripts/settings.sh $s" "$out"
   chmod 755 "$c/home/.claude/hooks"
@@ -392,7 +392,8 @@ old=$(git -C "$forge" rev-parse HEAD) new=$(git -C "$c/other" rev-parse HEAD)
 mkdir "$c/home/Backups"; : >"$c/home/Backups/claude-1.tar.gz"   # so that doctor.sh has nothing to say
 chmod 444 "$live"; chmod 555 "$c/home/.claude/hooks"; go scripts/sync.sh; is "a session in a session: no word" "0 " "$rc $out"; chmod 755 "$c/home/.claude/hooks"
 go scripts/sync.sh; is "settings that can't be written: no update" "$old" "$(git -C "$forge" rev-parse HEAD)"
-is "settings that can't be written: the message" "0 agent-forge: nothing was updated, because $live can't be written. In your own terminal, chmod u+w $live undoes that." "$rc $out"
+is "settings that can't be written: the message" "0 agent-forge: nothing was updated, because $live is locked. In your own terminal, chflags nouchg $live && chmod u+w $live undoes that." "$rc $out"
+mv "$live" "$c/away"; go scripts/sync.sh; is "no settings: the start names no lock" "" "$(grep 'is locked' <<<"$out")"; has "no settings: it says what is wrong" "$live must be a regular file" "$out"; mv "$c/away" "$live"
 is "settings that can't be written: no copy of them" "" "$(ls "$c/home/Backups/claude-settings" 2>/dev/null)"
 chmod 644 "$live"; go scripts/sync.sh; is "settings that can be written: the update" "$new" "$(git -C "$forge" rev-parse HEAD)"
 is "the update is reported" "0 agent-forge updated: 1 new commit(s) on dev are live from this session." "$rc $out"

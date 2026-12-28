@@ -70,7 +70,7 @@ named() { [[ $(jq -r '.env.CLAUDE_CODE_SHELL_PREFIX // empty' "$live") == "$pref
 way_out="In your own terminal, $FORGE/scripts/link.sh puts agent-forge's files back. If that doesn't help, $FORGE/scripts/settings.sh unwrap switches it off until it works again."
 writable() {
   [[ ! -w $live ]] || return 0
-  if [[ -w $CLAUDE/hooks ]]; then why="Something has made it read-only; chmod u+w $live undoes that"
+  if [[ -w $CLAUDE/hooks ]]; then why="It is locked. In your own terminal, chflags nouchg $live && chmod u+w $live undoes that"
   else why="home-guard refuses that to every command of a session, so run this in your own terminal: $FORGE/scripts/settings.sh $*"; fi
   echo "settings.sh: $live can't be written here. $why" >&2
   exit 1

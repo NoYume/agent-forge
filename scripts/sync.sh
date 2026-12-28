@@ -65,8 +65,8 @@ main() {
   if [[ -w $CLAUDE/settings.json ]]; then
     update
     keep_settings || echo "agent-forge: settings.json could not be copied to ~/Backups/claude-settings."
-  elif [[ -w $CLAUDE/hooks ]]; then
-    echo "agent-forge: nothing was updated, because $CLAUDE/settings.json can't be written. In your own terminal, chmod u+w $CLAUDE/settings.json undoes that."
+  elif [[ -e $CLAUDE/settings.json && -w $CLAUDE/hooks ]]; then   # doctor.sh names a file that is gone
+    echo "agent-forge: nothing was updated, because $CLAUDE/settings.json is locked. In your own terminal, chflags nouchg $CLAUDE/settings.json && chmod u+w $CLAUDE/settings.json undoes that."
   fi
   "$FORGE/scripts/doctor.sh"
 }
