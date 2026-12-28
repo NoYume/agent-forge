@@ -9,10 +9,11 @@ permissions:
   contents: read
 
 jobs:
-  # The tests run in parts, because CI finishes sooner that way. A machine of ubuntu-slim has one processor, and GitHub stops
-  # a job there after 15 minutes. verify and setup have the longest tests. Those start their cases in groups side by side, so
-  # they run on ubuntu-latest, which has four processors. A new step goes to the part that takes the least time, or to setup
-  # when it needs Ruby, which ubuntu-slim doesn't have.
+  # The tests run in parts, because CI finishes sooner that way. review and guard run on ubuntu-slim, a machine with one
+  # processor where GitHub stops a job after 15 minutes. The other parts run on ubuntu-latest, which has four processors and no
+  # such limit: verify and setup start their longest tests in groups side by side, and flows takes about 12 minutes on
+  # ubuntu-slim. A new step goes to the part that takes the least time, or to one on ubuntu-latest when it needs Ruby, which
+  # ubuntu-slim doesn't have.
   tests:
     name: tests (${{ matrix.part }})
     runs-on: ${{ matrix.machine }}
@@ -26,7 +27,7 @@ jobs:
           - part: verify
             machine: ubuntu-latest
           - part: flows
-            machine: ubuntu-slim
+            machine: ubuntu-latest
           - part: guard
             machine: ubuntu-slim
           - part: setup
@@ -178,13 +179,13 @@ jobs:
           - part: 2
             runners: run-gate-flow:1/2,run-gate-flow:2/2,run-automerge
           - part: 3
-            runners: run-review-flow:1/6,run-review-flow:2/6,run-verify-tally
+            runners: run-review-flow:1/6,run-review-flow:2/6,run-verify-tally,run-replay
           - part: 4
             runners: run-review-flow:3/6,run-review-flow:4/6,run-verify-post
           - part: 5
             runners: run-review-flow:5/6,run-review-flow:6/6,run-setup-cases
           - part: 6
-            runners: run-gate,run-replay,run-verify
+            runners: run-gate,run-verify
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
