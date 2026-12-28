@@ -129,8 +129,9 @@ case $cmd in
     cp -p "$live" "$CLAUDE/.forge-settings-prev.json"
     chmod 644 "$tmp"
     # In every open session settings-guard compares the changed file with the base, so the two change together.
-    live=$tmp extract | jq -S . > "$base.new"
-    mv "$tmp" "$live"; mv "$base.new" "$base"
+    noted=$(mktemp "$CLAUDE/.settings.XXXXXX")
+    live=$tmp extract | jq -S . > "$noted"
+    mv "$tmp" "$live"; mv "$noted" "$base"
     echo "settings: pushed (previous file kept at $CLAUDE/.forge-settings-prev.json)" ;;
   *)
     echo "usage: settings.sh status|diff|pull|push [--force]|wrapper" >&2; exit 64 ;;
