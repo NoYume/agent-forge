@@ -3,7 +3,6 @@
 # Each test has a home folder of its own below a temporary folder, and a checkout beside it. The scripts write to the home
 # folder, and one mistake here would write to the real one. So on a Mac that isn't GitHub's, the runner starts itself again in a
 # container that has only this checkout, read-only, and no network. That needs Docker.
-# SETTINGS_GUARD picks the settings-guard under test; the default is the copy in this checkout.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -12,7 +11,7 @@ if [[ $OSTYPE == darwin* && -z ${GITHUB_ACTIONS:-} ]]; then
   image=$("$root/.github/verifier/verify-run" image 2>/dev/null) || { echo "${0##*/}: the image can't be built. Is Docker running?" >&2; exit 2; }
   exec docker run --rm --network none --volume "$root:/repo:ro" --entrypoint /bin/bash "$image" /repo/review/tests/run-settings.sh </dev/null
 fi
-guard=${SETTINGS_GUARD:-$root/review/settings-guard}
+guard=$root/review/settings-guard
 tmp=$(mktemp -d); tmp=$(cd "$tmp" && pwd -P)
 # A run that stops before its last line fails. bash 3.2 exits 0 when an unset variable kills it
 # while an EXIT trap is set, so the trap checks that the end was reached.
