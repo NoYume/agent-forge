@@ -37,7 +37,7 @@ review/agent-repo-setup	run-setup-cases	-	141
 review/gate-replay	run-gate-flow	-	51
 review/git-guard.sh	-	-	-	the guard comparison looks at it, and its own tests cover a tool that fails
 review/review-replay	run-replay	-	210
-review/review-tally	run-tally	-	38
+review/review-tally	run-tally	-	45
 review/signoff-agent-pr	-	-	-	it asks for a fingerprint
 review/verify-tally	run-verify-tally	-	148
 review/verify-trial	-	-	-	it starts itself again with a cleaned environment, which takes the check's settings away. It makes five calls and stops when one fails
