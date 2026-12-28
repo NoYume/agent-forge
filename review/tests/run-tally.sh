@@ -208,6 +208,25 @@ check "a new record is known at the same count too" test "$(grep -c '^| #108 | f
 record_of 1 ccc "$newer | .[0].state = \"open\"" >"$d/earlier-108.json"
 run NoYume/x
 check "a run that read no new code starts no record" test "$(grep -c '^| #108 | f' "$d/out")" = 1
+# What the record says of a review can change with no other review: a run after a change of the base drops the list of files,
+# a rerun puts back the list that a too large record went without, and a record can name the base or not.
+while IFS='|' read -r what was now; do
+  record_of 2 bbb "$older" | jq -c ".reviewed = $was" >"$d/earlier-108.json"
+  record_of 2 bbb "$older" | jq -c ".reviewed = $now" >"$d/record-108.json"
+  run NoYume/x
+  check "$what is the same review, so each finding has one row" test "$(grep -c '^| #108 | f' "$d/out")" = 3
+  has "$what: its reviews count once" "$d/out" "| #108 | 2 | yes | 1 | 0 | no | 2 |"
+done <<'CASES'
+a record that lost its files after a change of the base|{head: "bbb", base: "main", files: {"src/a.sh": "a1 modified -"}}|{head: "bbb", base: "main", files: null}
+a record that got its files back|{head: "bbb", base: "dev", files: null}|{head: "bbb", base: "dev", files: {"src/a.sh": "a1 modified -"}}
+a record that names its base now|{head: "bbb", files: {"src/a.sh": "a1 modified -"}}|{head: "bbb", base: "dev", files: {"src/a.sh": "a1 modified -"}}
+a record that no longer names its base|{head: "bbb", base: "dev", files: {}}|{head: "bbb", files: {}}
+CASES
+# A new record is still known when the one before it lost its files or named no base.
+record_of 1 aaa "$older" | jq -c '.reviewed.files = null' >"$d/earlier-108.json"
+record_of 1 ccc "$newer" | jq -c '.reviewed.base = "dev"' >"$d/record-108.json"
+run NoYume/x
+check "a new record is known after one without files or a base" test "$(grep -c '^| #108 | f' "$d/out")" = 4
 # The review ran again on the commit that the last one read, so only the count falls.
 { record_of 1 aaa "$older"; record_of 2 bbb "$older"; } >"$d/earlier-108.json"
 record_of 1 bbb "$newer" >"$d/record-108.json"
