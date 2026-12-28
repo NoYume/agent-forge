@@ -40,9 +40,10 @@
 # Once the arguments are read, any error also completes the check as a failure under the title "The
 # review could not finish". Its text is the run's record with the cause "stopped". The record holds a mark for
 # everything the PR still lacks (review.jq), and this script takes each mark off, or puts in a comment's id, as soon as
-# GitHub has the thing. So the next run posts only what is missing. A record over the limit goes
-# without the files the review saw, and the next run then reviews all of the PR. The text is empty before anything
-# is decided, for a head that two PRs share, and when the record is too large even without the files.
+# GitHub has the thing. So the next run posts only what is missing. The text is empty before anything
+# is decided, and for a head that two PRs share.
+# Marks that stay on the record can put it over the limit: those of a run that stops. It then goes without the files the last review saw, and if that isn't enough, without the answers
+# (stored in common.jq).
 # Nothing this script prints holds a token.
 # Env: GH_TOKEN (the app's token); REVIEW_THREAD_TOKEN; GATE_APP_SLUG, the app's slug, which finds
 # the app's own summary comment; REVIEW_TOKEN_CHECK, the model token when the job has it.
@@ -75,7 +76,7 @@ fail_closed() {
   : >"$tmp/fail-state" || return 0
   if [[ -n $record_file && -s $record_file ]]; then
     jq -cj -L "$dir" 'include "common"; select(type == "object") | .verdict = "fail" | .cause = "stopped"
-        | if fits then . else .reviewed = null end | select(fits)' "$record_file" >"$tmp/fail-state" 2>/dev/null \
+        | stored' "$record_file" >"$tmp/fail-state" 2>/dev/null \
       || { : >"$tmp/fail-state"; echo "review-apply: couldn't keep the review's record" >&2; }
   fi
   if [[ -n $check_id ]]; then

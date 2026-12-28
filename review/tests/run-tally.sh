@@ -89,6 +89,14 @@ has "its row says no review" "$d/out" "| #107 | - | - | - | no review | - | - | 
 has "the PR table says unsigned" "$d/out" "| #107 | 0 | no | 0 | 0 | unsigned | ? |"
 check "the totals count it apart from the signed-off ones" grep -q 'Signed off with no review: 0\. Merged with no review and no sign-off: 1\.' "$d/out"
 
+# --- A review ran on a PR whose record had to go without the files it saw.
+setup cut 107 103
+jq '.reviewed = {head: "a107", files: null}' "$d/record-107.json" >"$d/new.json" && mv "$d/new.json" "$d/record-107.json"
+run NoYume/x
+want_rc "a PR whose record has no files" 0
+has "its row doesn't say that no review ran" "$d/out" "| #107 | - | - | - | clean | - | - |  |"
+has "nor does the PR table" "$d/out" "| #107 | 0 | no | 0 | 0 | no | ? |"
+
 # --- Late findings: listed ones have a row like posted ones, and the PR table counts the reviews.
 setup late 108 104
 h108=$(jq -r '.[] | select(.number == 108) | .headRefOid' "$d/prs.json")
