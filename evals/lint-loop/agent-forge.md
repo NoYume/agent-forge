@@ -47,7 +47,7 @@ Read up to PR #111, merged 2026-12-28T08:49:34Z. Last round: 2026-12-27.
 
 ## The rounds
 
-A thread is a finding that the review posted on a line of the PR. A Nit never gets one. A PR counts as reviewed when the reviewer posted a review or a finding on it. A check run alone doesn't count, and neither does a sign-off with no review.
+A thread is a finding that the review posted on a line of the PR. A Nit never gets one. A PR counts as reviewed when its `no review` cell in [the reviewer's record](../reviewer/agent-forge-tally.md) says `no`, so one without a finding counts, and one that the owner signed off with no review doesn't. The PRs up to #49 have no record. One of them counts when the reviewer of that time posted a review or a finding on it.
 
 | round | PRs merged into `dev` | with a review | threads | threads for each ten reviewed PRs | threads whose cause was in the table |
 | --- | --- | --- | --- | --- | --- |
