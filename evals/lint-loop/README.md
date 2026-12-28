@@ -14,16 +14,19 @@ A round is due once ten PRs were merged into `dev` after the one in the line abo
 
 **What stays out.** Everything here is public. A cause in the table never shows a command that still gets through, and neither does a commit message, a PR's text or a new test. Such a gap goes into your last message (step 8) and nowhere else. Write each cause in new words and copy nothing from a session.
 
+**A failed call.** A call that fails is no answer. So each block here that reads from GitHub prints its result only when every call in it has worked, and it says so when there is nothing. When a block ends with an error, you know nothing yet: run it again, and go on only once it works. Commands of your own follow the same form, `found=$(gh ...) && printf '%s\n' "${found:-nothing}"`, with `|| exit 1` after a call inside a loop.
+
 ## Open the round's PR first
 
 See whether the round is still due. The note at the start of a session reads the table in `~/agent-forge`, and that copy can be older than `dev`. This reads the line from `dev` and counts the PRs merged since:
 
 ```bash
 git -C ~/agent-forge fetch -q origin &&
-  line=$(git -C ~/agent-forge show origin/dev:evals/lint-loop/agent-forge.md | sed -n '/^Read up to PR #/p') && echo "$line" &&
+  line=$(git -C ~/agent-forge show origin/dev:evals/lint-loop/agent-forge.md | sed -n '/^Read up to PR #/p') &&
   since=$(sed -n 's/^Read up to PR #[0-9]*, merged \([^.]*\)\..*/\1/p' <<<"$line") && [ -n "$since" ] &&
-  gh pr list -R NoYume/agent-forge --base dev --state merged --limit 100 --json mergedAt \
-    --jq "map(select(.mergedAt > \"$since\")) | \"\(length) PRs merged into dev since\""
+  count=$(gh pr list -R NoYume/agent-forge --base dev --state merged --limit 100 --json mergedAt \
+    --jq "map(select(.mergedAt > \"$since\")) | length") &&
+  printf '%s\n%s PRs merged into dev since\n' "$line" "$count"
 ```
 
 With fewer than ten PRs and a last round at most 50 days ago, the note came from an old copy. Say so and stop.
@@ -31,14 +34,15 @@ With fewer than ten PRs and a last round at most 50 days ago, the note came from
 Then look for a round that another session has started:
 
 ```bash
-gh pr list -R NoYume/agent-forge --author NoYume --base dev --state open --json url,headRefName,commits --jq '.[]
+rounds=$(gh pr list -R NoYume/agent-forge --author NoYume --base dev --state open --json url,headRefName,commits --jq '.[]
   | select(.headRefName | startswith("agent/docs/lint-loop-round-"))
-  | "\(.url) \(.headRefName), last commit \(.commits[-1].committedDate)"'
+  | "\(.url) \(.headRefName), last commit \(.commits[-1].committedDate)"') &&
+  printf '%s\n' "${rounds:-no open round}"
 ```
 
 | It shows | What you do |
 | --- | --- |
-| nothing | Open the round's PR, as below |
+| `no open round` | Open the round's PR, as below |
 | a round with a push in the last two days | Another session is doing it. Say so and stop |
 | a round without a push for two days | It counts as given up. Take it over: open its branch in a worktree, or use the one that `git worktree list` shows for it, read its commits and go on with the first step that isn't done |
 
@@ -73,8 +77,9 @@ List the PRs that were merged since the last round. Keep this list: the round re
 ```bash
 cd <round> &&
   since=$(git show origin/dev:evals/lint-loop/agent-forge.md | sed -n 's/^Read up to PR #[0-9]*, merged \([^.]*\)\..*/\1/p') && [ -n "$since" ] &&
-  gh pr list --base dev --state merged --limit 100 --json number,title,mergedAt \
-    --jq "map(select(.mergedAt > \"$since\")) | sort_by(.mergedAt)[] | \"#\(.number) \(.mergedAt) \(.title)\""
+  prs=$(gh pr list --base dev --state merged --limit 100 --json number,title,mergedAt \
+    --jq "map(select(.mergedAt > \"$since\")) | sort_by(.mergedAt)[] | \"#\(.number) \(.mergedAt) \(.title)\"") &&
+  printf '%s\n' "${prs:-no PR merged since $since}"
 ```
 
 Add their findings to the reviewer's record, which keeps them after GitHub has deleted the review's records:
@@ -83,29 +88,32 @@ Add their findings to the reviewer's record, which keeps them after GitHub has d
 cd <round> && review/review-tally NoYume/agent-forge --cases .claude/code-review/eval/cases.yaml --table evals/reviewer/agent-forge-tally.md
 ```
 
-It cuts each text at 120 characters, so read the full text in the PRs. With the numbers from your list in the second line, this saves every comment that counts to a file:
+It cuts each text at 120 characters, so read the full text in the PRs. With the numbers from your list in the second line, this saves every comment that counts to a file, each under the call it came from, and prints the name of the file:
 
 ```bash
-notes=$(mktemp)
-for n in 111 112 113; do
-  for what in "pulls/$n/comments" "issues/$n/comments" "pulls/$n/reviews"; do
-    gh api --paginate "repos/NoYume/agent-forge/$what?per_page=100" --jq '.[]
-      | select(.body != "" and (.user.login == "code-review-penguin[bot]" or .user.login == "NoYume"))
-      | (if .path and .in_reply_to_id == null and .user.login != "NoYume" then "thread" else "comment" end) as $kind
-      | "\($kind) \(.html_url) \(.user.login)\n\(.body)\n"'
-  done
-done >"$notes"
-echo "$notes"
+notes=$(mktemp) && (
+  for n in 111 112 113; do
+    for what in "pulls/$n/comments" "issues/$n/comments" "pulls/$n/reviews"; do
+      echo "== $what"
+      gh api --paginate "repos/NoYume/agent-forge/$what?per_page=100" --jq '.[]
+        | select(.body != "" and (.user.login == "code-review-penguin[bot]" or .user.login == "NoYume"))
+        | (if .path and .in_reply_to_id == null and .user.login != "NoYume" then "thread" else "comment" end) as $kind
+        | "\($kind) \(.html_url) \(.user.login)\n\(.body)\n"' || exit 1
+    done
+  done >"$notes"
+) && echo "$notes"
 ```
 
 Two more kinds of finding count:
 
-- **The rows marked `pre-existing`, `listed` or `listed, fixed` in the record.** They have no thread. A pre-existing one counts because the mistake had already been merged, and the record holds its whole text. A listed one came too late to block the PR, and the record cuts its text. For a finding on the guard that isn't fixed, the record names only the commit whose review has it. This prints every finding that the review of a commit has. For a listed one take the PR's last commit, which `gh pr view <n> -R NoYume/agent-forge --json headRefOid --jq .headRefOid` prints:
+- **The rows marked `pre-existing`, `listed` or `listed, fixed` in the record.** They have no thread. A pre-existing one counts because the mistake had already been merged, and the record holds its whole text. A listed one came too late to block the PR, and the record cuts its text. For a finding on the guard or a deny rule that isn't fixed, the record names only the place and the commit whose review has it. This prints every finding that the review of a commit has. For a listed one take the PR's last commit, which `gh pr view <n> -R NoYume/agent-forge --json headRefOid --jq .headRefOid` prints:
 
   ```bash
-  gh api "repos/NoYume/agent-forge/commits/<commit>/check-runs?check_name=review%20verdict&filter=all" --jq '.check_runs[]
-    | select(.app.slug == "code-review-penguin") | .output.text | fromjson
-    | .findings[], .notes.pre_existing[]? | "\(.path):\(.line) \(.text)"'
+  found=$(gh api "repos/NoYume/agent-forge/commits/<commit>/check-runs?check_name=review%20verdict&filter=all" --jq '.check_runs[]
+    | select(.app.slug == "code-review-penguin")
+    | if (.output.text // "") == "" then "skipped a check run without text, \(.status)" else .output.text | fromjson
+      | .findings[], .notes.pre_existing[]? | "\(.path):\(.line) \(.text)" end') &&
+    printf '%s\n' "${found:-no finding in a review of this commit}"
   ```
 
 - **The `fix(` PRs in your list that repair something an earlier PR had merged.** The mistake is a finding, even if no review named it.
@@ -185,11 +193,12 @@ CI also runs on PRs from forks, whose code writes its own log. This lists only t
 cd <round> && last='s/^Read up to PR #.* Last round: \([0-9-]*\)\.$/\1/p' &&
   from=$(git show origin/dev:evals/lint-loop/agent-forge.md | sed -n "$last") && [ -n "$from" ] &&
   to=$(sed -n "$last" evals/lint-loop/agent-forge.md) && [ -n "$to" ] &&
-  gh api --paginate "repos/NoYume/agent-forge/actions/workflows/ci.yml/runs?status=failure&created=%3E%3D$from&per_page=100" \
-    --jq ".workflow_runs[] | select(.head_repository.full_name == \"NoYume/agent-forge\" and .created_at < \"$to\") | .id" |
-  while read -r id; do
-    gh run view "$id" --json headBranch,jobs --jq "\"$id \(.headBranch): \([.jobs[] | select(.conclusion == \"failure\") | .name] | join(\", \"))\"" </dev/null
-  done
+  ids=$(gh api --paginate "repos/NoYume/agent-forge/actions/workflows/ci.yml/runs?status=failure&created=%3E%3D$from&per_page=100" \
+    --jq ".workflow_runs[] | select(.head_repository.full_name == \"NoYume/agent-forge\" and .created_at < \"$to\") | .id") &&
+  runs=$(while read -r id; do
+    [ -z "$id" ] || gh run view "$id" --json headBranch,jobs --jq "\"$id \(.headBranch): \([.jobs[] | select(.conclusion == \"failure\") | .name] | join(\", \"))\"" </dev/null || exit 1
+  done <<<"$ids") &&
+  printf '%s\n' "${runs:-no failed run}"
 ```
 
 Under the table, each round has a line with its numbers:
@@ -305,7 +314,7 @@ cd <check> && claude code-review eval init --eval-dir .claude/line-trial --add-c
 Run it without the line, add the line to `REVIEW.md`, and run it again. Start each run in the background, because nine reviews can take a quarter of an hour:
 
 ```bash
-cd <check> && env -u GH_TOKEN -u GITHUB_TOKEN GH_CONFIG_DIR="$(mktemp -d)" \
+cd <check> && empty=$(mktemp -d) && env -u GH_TOKEN -u GITHUB_TOKEN GH_CONFIG_DIR="$empty" \
   claude code-review eval run --eval-dir .claude/line-trial --model claude-sonnet-5-6
 ```
 
