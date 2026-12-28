@@ -28,6 +28,7 @@ age=$(jq -n --arg since "$since" --arg round "${round}T00:00:00Z" '
   ($since | seconds) as $_ | (now - ($round | seconds)) / 86400 | floor' 2>/dev/null) || bad_line
 (( age <= 50 )) || due "the last round was $age days ago"
 
+command -v gh >/dev/null || unknown "gh is missing"
 tmp=$(mktemp -d) || unknown "mktemp failed"
 trap 'rm -rf "$tmp"' EXIT
 # gh is a Go program, which SIGALRM doesn't end, so a parent kills it after 5 seconds and ends with 142.

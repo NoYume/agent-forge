@@ -104,6 +104,13 @@ fresh; rc=0
 (cd "$forge" && PATH="$tmp/nojq" FORGE_DIR=$forge "$script" </dev/null) >"$tmp/out" 2>"$tmp/err" || rc=$?
 says "no jq" "$unknown jq is missing"
 
+# A PATH with all that the script needs, but no gh.
+mkdir "$tmp/nogh"
+for tool in bash git grep jq mktemp rm perl head; do ln -s "$(command -v "$tool")" "$tmp/nogh/$tool"; done
+nogh() { rc=0; (cd "$forge" && PATH="$tmp/nogh" FORGE_DIR=$forge "$script" </dev/null) >"$tmp/out" 2>"$tmp/err" || rc=$?; }
+fresh; nogh; says "no gh" "$unknown gh is missing"
+fresh; line 107 2026-12-27T06:05:40Z "$(day 51)"; nogh; says "no gh after 51 days" "lint loop: the last round was 51 days ago, $rest"
+
 # The hook has an entry of its own: a session gets no output from sync.sh's entry when doctor.sh ends with 2.
 # shellcheck disable=SC2088  # the settings hold the ~ as text
 hook='~/agent-forge/scripts/lint-loop-due.sh'
