@@ -1761,6 +1761,30 @@ for stop in label reopen reply comment resolve summary check; do
   aok "the rerun resolves the closed thread ($stop)" test "$(posts "$c" 'GRAPHQL resolveReviewThread T1')" = 1
   [[ $stop != reopen ]] || aok "and reopens the other" test "$reopened$(posts "$c" 'GRAPHQL unresolveReviewThread T2')" = 01
 done
+# The owner signs while the review reads, the review finds a new bug, and then the reply about an older finding fails.
+signed_stop() {
+  c=$(acase '{"name": "x", "kind": "outcome", "record": true, "facts": {"signoff": true, "signed_here": true}, "list": [{"text": "Another bug.", "category": "security", "line": 9}]}')
+  fails_once "$c" /replies; arun "$c" PATH="$c/bin:$here/review-cases/bin:$PATH"
+}
+signed_stop
+arc "a reply that fails under a sign-off is an error" "$c" 2
+again "$c"
+arc "the rerun on the signed commit passes" "$c" 0
+aok "and the sign-off doesn't cover the new bug, which the summary shows" jq -e '(.output.summary | contains("Another bug.")) and (.output.text | fromjson
+  | .cause == "signed-off" and (.findings | map(.state)) == ["overridden", "overridden"] and .signoff.covers == ["f1"])' <(check_of "$c")
+# next_push <case> <jq on the facts>: the run after a push that no list names anything in, from the record in the last check
+next_push() {
+  jq '.files["src/a.ts"] = "a2 modified -" | .signed_here = false | '"$2" "$1/facts.json" > "$1/f2.json" && mv "$1/f2.json" "$1/facts.json"
+  jq '.status = "ok" | .list = {findings: [], not_checked: ""}' "$1/result.json" > "$1/r2.json" && mv "$1/r2.json" "$1/result.json"
+  again "$1"
+}
+for run in stopped rerun; do for gate in kept dropped; do
+  signed_stop; [[ $run == stopped ]] || again "$c"
+  next_push "$c" ".signoff = $([[ $gate == kept ]] && echo true || echo false)"
+  arc "the bug blocks after a push ($run, sign-off $gate)" "$c" 1
+  aok "and gets its thread ($run, sign-off $gate)" test "$(cat "$c"/review-post.*.json | jq -r .body)" = 'Another bug.'
+done; done
+
 c=$(acase '{"name": "x", "kind": "outcome", "record": true, "same_files": true, "f1": {"state": "overridden"}, "facts": {"threads": {"4711": {"resolved": true}}}}'); arun "$c"
 aok "a dropped sign-off reopens the thread with the workflow's token" grep -qx "GRAPHQL unresolveReviewThread T1 $(sum_of "$thread_token")" "$c/tokens"
 # A run that stops before the reopening leaves it to the rerun.

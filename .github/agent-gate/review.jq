@@ -377,14 +377,17 @@ def fits: (tojson | storable | utf8bytelength) <= 65535;
 # The record of a run that stops before its label, its reopened threads and its replies are all on the PR ($rec is
 # the record before the run, .record the one after it). It says none of the three is done, so the next run does them
 # again. What only this run found is kept, because the next run may not find it again. So is what this run made of
-# a listed finding, which has none of the three. A record too large for a check goes without the files the last
-# review saw, so the next run reviews all of the PR. null when that is too large too, and for a shared head.
+# a listed finding, which has none of the three. Both stay open under a sign-off given during the run: the record
+# doesn't hold that sign-off yet, and the next run that sees it takes them as not covered. A record too large for a
+# check goes without the files the last review saw, so the next run reviews all of the PR. null when that is too
+# large too, and for a shared head.
 def stopped($rec):
   if .cause == "shared-head" then null
   else
     .record as $new
     | $rec | .verdict = "fail" | .cause = "stopped" | .head = $new.head | .next_id = $new.next_id
-    | .findings = [$new.findings[] | . as $now | first($rec.findings[] | select(.id == $now.id and .state != "listed")) // $now]
+    | .findings = [$new.findings[] | . as $now | first($rec.findings[] | select(.id == $now.id and .state != "listed"))
+                   // ($now | if .state == "overridden" then .state = "open" else . end)]
     | if fits then . else .reviewed = null end
     | if fits then . else null end
   end;
