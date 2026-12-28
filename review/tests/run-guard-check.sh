@@ -1,10 +1,18 @@
 #!/usr/bin/env bash
 # Tests for review/checks/guard/ with real containers. It needs Docker, and builds the check's image from the
 # verifier's. The commands of the sets and the ones made up here run only in a container without a network.
+# `--faults <n>/<m>` runs the n-th of m shares of guard-faults.tsv, and none of the other tests: the commands of the sets
+# have to notice each fault. Without the option the faults are left out, because each takes minutes.
 # Exit 2, with "Docker isn't running", when Docker doesn't answer.
 # GUARD_CHECK picks the folder under test; the default is the copy in this checkout.
 set -euo pipefail
 
+share=()   # <n> and <m>
+if (( $# )); then
+  { [[ $# == 2 && $1 == --faults && $2 =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] && (( BASH_REMATCH[1] <= BASH_REMATCH[2] )); } ||
+    { echo "usage: ${0##*/} [--faults <n>/<m>]" >&2; exit 2; }
+  share=("${BASH_REMATCH[@]:1}")
+fi
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 repo=$(cd "$here/../.." && pwd -P)
 checks=${GUARD_CHECK:-$repo/review/checks/guard}
@@ -82,6 +90,45 @@ done
 echo 'cat >/dev/null; echo "{\"hookSpecificOutput\": {\"permissionDecision\": \"deny\"}}"' >"$tmp/guards/all.sh"
 echo 'cat >/dev/null; echo asked >>/out/asked; sleep 8' >"$tmp/guards/slow.sh"
 echo 'cat >/dev/null; [ -e /out/asked ] || { echo asked >/out/asked; sleep 7; }' >"$tmp/guards/slow-once.sh"
+
+# --- The faults in guard-faults.tsv, each in a copy of the guard of its own.
+if (( ${#share[@]} )); then
+  # A line for each fault of the share: its number, how often its old text stands in the guard, its name, set and command.
+  python3 - "$here/guard-faults.tsv" "$tmp/guards" "${share[@]}" >"$tmp/faults" <<'PY'
+import sys
+source, guards, at, of = sys.argv[1:]
+with open(guards + '/real.sh', encoding='utf-8') as file:
+    guard = file.read()
+with open(source, encoding='utf-8') as file:
+    faults = [line.rstrip('\n').split('\t') for line in file if not line.startswith('#')]
+for number in range(int(at), len(faults) + 1, int(of)):
+    name, old, new, of_set, command = faults[number - 1]
+    print(number, guard.count(old), name, of_set, command, sep='\t')
+    with open('%s/fault-%d.sh' % (guards, number), 'w', encoding='utf-8') as file:
+        file.write(guard.replace(old, new))
+PY
+  n=$((n + 1)); [[ -s $tmp/faults ]] || bad "share ${share[0]} of ${share[1]} holds no fault"
+  while IFS=$'\t' read -r number places name set command; do
+    is "$name: how often review/git-guard.sh holds the old text" 1 "$places"
+    [[ $places == 1 ]] || continue
+    # Its command alone, which shows that the fault opens something.
+    new "fault-$number-command"
+    gives "$set" "$command"
+    go /out/out.json /guards/real.sh "/guards/fault-$number.sh" "$set"
+    is "$name: its command is forbidden, and only the copy lets it through" "0 true deny allow" "$rc $(rows '"\(.bash != null or .zsh != null) \(.old) \(.new)"')"
+    new "fault-$number"
+    go /out/out.json /guards/real.sh "/guards/fault-$number.sh" "$set"
+    is "$name: the comparison over $set ends with 0" "0 " "$rc $(cat "$c/said")"
+    rows 'select((.bash or .zsh) and .old == "deny" and .new == "allow") | .kind' >"$c/kinds"
+    n=$((n + 1))
+    if [[ -s $c/kinds ]]; then echo "$name: $(grep -c '' "$c/kinds") commands of $set notice it, the first of the kind \"$(head -n 1 "$c/kinds")\""
+    else bad "$name: no command of $set notices it. Add a kind to review/checks/guard/$set.py that does: $command"; fi
+  done <"$tmp/faults"
+  finished=1
+  echo "$fail of $n failed"
+  (( fail == 0 ))
+  exit
+fi
 
 # --- The sets give the same commands each time, and with each version of Python.
 cat >"$tmp/list.py" <<'PY'
