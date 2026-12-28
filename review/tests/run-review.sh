@@ -2124,8 +2124,11 @@ owing=$(jq -c --arg why "$(printf 'y%.0s' $(seq 400))" '.list[0].reply = $why | 
 # fill <case> <n>: the record's text of n characters, in the changed files, or in a closed finding for the last case.
 fill() {
   if [[ $how != text ]]; then pad "$1" "$2"
-  else edit "$1/facts.json" ".record.findings += [.record.findings[0] + {id: \"f9\", state: \"fixed\", comment: 1, text: (\"z\" * $2)}]"; fi
+  else edit "$1/facts.json" ".record.findings += [.record.findings[0] + {id: \"f9\", state: \"fixed\", comment: 1, text: (\"z\" * $2)} | del(._reply, ._why)]"; fi
 }
+unanswered='The record of the review had no room for the answers to these findings, so their threads get none: f1.'
+# one line of the log, and a paragraph of the summary
+named_unanswered() { [[ $(grep -cxF "$unanswered" "$c/err") == 1 ]] && jq -e --arg u "$unanswered" '.output.summary | split("\n\n") | map(rtrimstr("\n")) | index($u) > 0' <(check_of "$c"); }
 for how in ends files text; do
   c=$(acase "$owing"); fill "$c" 1000; arun "$c"; k=$((1000 + 65535 - 60 - $(unescaped "$c")))
   c=$(acase "$owing"); fill "$c" "$k"
@@ -2141,8 +2144,10 @@ for how in ends files text; do
   if [[ $how == text ]]; then
     aok "and keeps the findings without the answer" jq -e '.output.text | fromjson | .cause == "stopped" and .reviewed == {head: "abc123", base: "dev", files: null}
       and (.findings | map([.id, .state, ._reply, ._why])) == [["f1", "open", null, null], ["f9", "fixed", null, null], ["f2", "open", null, null]]' <(check_of "$c")
+    aok "and the log and the summary name the finding that gets none" named_unanswered
     continue
   fi
+  anot "and says nothing about an answer that is lost" grep -qF 'had no room' "$c/err" <(check_of "$c")
   aok "and keeps the findings and the answer without the files" jq -e '.output.text | fromjson | .cause == "stopped" and .reviewed == {head: "abc123", base: "dev", files: null} and (.findings | map([.state, ._reply])) == [["open", "Still open."], ["open", null]]' <(check_of "$c")
   again "$c"
   arc "the rerun is red" "$c" 1
@@ -2205,6 +2210,18 @@ for what in draft fork text-refused head-moved model-failed; do
   arc "a record that is too large with an answer that stays on it stops no run ($what)" "$c" 1
   aok "and the check has the run's verdict and the answer, without the files ($what)" jq -e --arg what "$what" '.output.title != "The review could not finish" and (.output.text | fromjson
     | .cause == $what and .reviewed == {head: "h1", base: "dev", files: null} and .findings[0]._reply == "Still open.")' <(check_of "$c")
+done
+# The last write says so too when the answers had to go. A run that posts nothing has a summary of one line, and one whose model
+# step failed has the PR's summary.
+for what in draft model-failed; do
+  owes=$(jq -cn --arg what "$what" --arg why "$(printf 'y%.0s' $(seq 400))" '{name: "x", kind: "outcome", record: true, f1: {_reply: "Still open.", _why: $why}, facts: {}, result: {status: "none", list: null}}
+    | if $what == "draft" then .facts.draft = true
+      else .result.status = "failed" | .f1.state = "overridden" | .facts.record.signoff = {head: "h1", covers: ["f1"], no_review: false} end')
+  how=text; c=$(acase "$owes"); fill "$c" 1000; arun "$c"; k=$((1000 + 65535 + 100 - $(unescaped "$c")))
+  c=$(acase "$owes"); fill "$c" "$k"; arun "$c"
+  arc "a record that has no room for an answer that stays on it stops no run ($what)" "$c" 1
+  aok "and the check has the run's verdict and the finding ($what)" jq -e --arg what "$what" '.output.text | fromjson | .cause == $what and (.findings[0] | .id == "f1" and ._reply == null and ._why == null)' <(check_of "$c")
+  aok "and the log and the summary name the finding ($what)" named_unanswered
 done
 # The same for a sign-off during the review: 5 bytes under the limit as it is with the finding's mark, over it as stored.
 during=$(jq -cn --arg t "The guard is gone. $ten" --argjson s "$signed_during" '$s | .list = [{text: $t}]')
