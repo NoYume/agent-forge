@@ -142,11 +142,13 @@ A reviewer whose scores rise while reverts and later fixes rise is getting worse
 
 Under the tables, `No record` names merged PRs with no record: the older workflow reviewed them, or GitHub deleted the record. `Candidates for the eval` names the `fix(` PRs this run added, to trace with `/eval-builder`.
 
+A PR that can't be read stops no other PR. A line under the tables and on stderr names it with the reason, and it gets no row, so the next run tries it again. When not one new PR can be read, the run ends with an error and writes nothing. A PR with more than 250 commits or 100 force-pushes can't be read at all.
+
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `--table <file>` | none, the tables go to stdout | the saved tally to add to |
 | `--cases <file>` | none | the repo's eval cases, for the later-fix count |
-| `--limit N` | 100 | how many merged PRs to look at, newest first |
+| `--limit N` | 1000 | how many merged PRs to look at, newest first |
 
 Things to know:
 

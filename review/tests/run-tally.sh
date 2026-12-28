@@ -305,18 +305,46 @@ refused "a file that is no tally" "## Findings"
 run NoYume/x --table "$d/tally.md"
 want_rc "an empty file is a fresh table" 0
 
-# --- A failure halfway leaves nothing behind.
-setup broken 104 103 102 101 100
-STUB_FAIL=pulls/102/commits run NoYume/x
-check "a gh failure fails the run" test "$rc" -ne 0
-check_not "and prints nothing on stdout" test -s "$d/out"
-check "and names the PR" grep -q '#102' "$d/err"
+# --- A PR that can't be read stops no other PR. It gets no row, so the next run reads it.
+failed="could not be read: can't list PR #102's commits: gh: Server Error (HTTP 500)."
+setup unread 104 103 102 101 100
+t=$d/tally.md
+STUB_FAIL=pulls/102/commits run NoYume/x --table "$t"
+want_rc "one PR that can't be read" 0
+check "the others have their rows" test "$(grep -oE '^\| #[0-9]+' "$t" | sort -u | tr -d '|\n ')" = '#101#103#104'
+has "it is named under the tables, with the reason" "$t" "- PR #102 $failed It has no row, and the next run tries it again."
+has "stderr names it too" "$d/err" "review-tally: PR #102 $failed It has no row, and the next run tries it again."
+has "a PR with no record is something else" "$t" "No record: #100"
+has "it doesn't count as listed" "$d/out" "review-tally: added 3 PRs to $t, 3 listed"
+run NoYume/x --table "$t"
+want_rc "the next run" 0
+has "adds its row" "$t" "| #102 | - | - | - | signed off, no review | - | - |  |"
+check_not "and names no unread PR" grep -q 'could not be read' "$t"
+check_not "nor on stderr" test -s "$d/err"
+# A PR that no run can read: more commits than GitHub lists, or a record in an odd shape.
+setup unread-for-good 104 103 102
+echo '{"102": 251}' >"$d/totals.json"
+jq -c '.notes.pre_existing = "not a list"' "$cases/record-103.json" >"$d/record-103.json"
+run NoYume/x
+want_rc "PRs that no run can read" 0
+has "one has too many commits" "$d/out" "- PR #102 could not be read: PR #102 has 251 commits, over the 250 GitHub lists. It has no row, and the next run tries it again."
+has "one has a record in an odd shape" "$d/out" "- PR #103 could not be read: its record is not in the shape the review writes. It has no row, and the next run tries it again."
+check "the third one is read" grep -q '^| #104 | f1 ' "$d/out"
+# Nothing is written when not one could be read.
 cp "$tmp/saved/before.md" "$d/tally.md"
-setup broken 105 104 103 102 101 100
+STUB_FAIL='api ' run NoYume/x --table "$d/none.md"
+check "a run that can read no PR fails" test "$rc" -ne 0
+check_not "and prints nothing on stdout" test -s "$d/out"
+check "and says why" grep -q "^review-tally: not one of the 3 PRs to add could be read, so nothing is written. PR #104 could not be read: .*HTTP 500" "$d/err"
+check_not "and makes no file" test -e "$d/none.md"
+cp "$tmp/saved/before.md" "$d/tally.md"
+setup unread-for-good 105 104 103 102 101
 STUB_FAIL=pulls/105/commits run NoYume/x --table "$d/tally.md"
-check "a gh failure with --table fails the run" test "$rc" -ne 0
+check "so does one whose only new PR can't be read" test "$rc" -ne 0
 check "and leaves the file as it was" cmp -s "$d/tally.md" "$tmp/saved/before.md"
 check "and leaves no temp file beside it" test "$(find "$d" -name 'tally.md*' | wc -l | tr -d ' ')" = 1
+run NoYume/x --table "$tmp/saved/tally.md"
+want_rc "a run with no new PR" 0
 
 # --- The later-fix count names no PR.
 setup counted 103
