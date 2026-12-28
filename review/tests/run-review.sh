@@ -1922,6 +1922,17 @@ aok "the label is added when the sign-off is gone" test "$(posts "$c" 'POST repo
 next_push "$c" '.files["src/a.ts"] = "a3 modified -"'
 aok "and only once" test "$(posts "$c" 'POST repos/o/r/issues/7/labels')" = 0
 
+# The signed run stops, a push drops the sign-off, and the model step of the next run fails. The reply about the sign-off
+# must not come out then, nor later.
+c=$(acase "$(kind signed)"); cannot "$c" jq '.labels.add | length > 0'; arun "$c" PATH="$c/bin:$here/review-cases/bin:$PATH"
+edit "$c/facts.json" '.files["src/a.ts"] = "a2 modified -" | .signoff = false | .signed_here = false'; edit "$c/result.json" '.status = "failed" | .list = null'
+again "$c"
+arc "a run whose model step failed after the sign-off is gone is red" "$c" 1
+aok "and says nothing about the sign-off in the thread" test ! -e "$c/reply.4711.json" -a "$(posts "$c" GRAPHQL)" = 0
+next_push "$c" .
+arc "the review after it is red" "$c" 1
+aok "with the finding open and nothing about the sign-off" test "$(jq -c '.output.text | fromjson | .findings | map([.state, ._reply])' <(check_of "$c"))$(ls "$c"/reply.* 2>/dev/null)" = '[["open",null]]'
+
 # A first review that stops before it writes anything has still run, so a sign-off after it is none without a review. That
 # also holds when the record had to go without the files the review saw.
 for how in whole cut; do

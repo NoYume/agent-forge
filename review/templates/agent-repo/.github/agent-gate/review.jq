@@ -358,6 +358,8 @@ def to_reopen($f):
 def owed($f):
   (if ._reply == null or .comment == null then del(._reply, ._why) else . end)
   | if any(to_reopen($f); true) then . else del(._reopen) end;
+# Whether the sign-off on a finding is gone and no run with a result has reopened it yet. The PR gets nothing about it.
+def lifted($f): .state == "overridden" and $f.signoff != true;
 
 # The outcome for a record that was worked on. Everything the run posts is read off the marks. They stay on the
 # record until the PR has it. So does all that an earlier run owes, when this one posts nothing. A label that is owed
@@ -368,8 +370,8 @@ def outcome($verdict; $cause; $f; $post):
      record: $rec,
      post: (if $post then
               {threads: [$rec.findings[] | select(.comment == null and .state == "open") | {id, path, line, body: (.text | prose(1000))}],
-               replies: [$rec.findings[] | select(._reply != null) | {id, comment, body: reply_body}],
-               resolve: [$rec.findings[] | select(closed) | thread_ref($f) as $t | select((thread($f) // {}).resolved != true) | $t],
+               replies: [$rec.findings[] | select(._reply != null and (lifted($f) | not)) | {id, comment, body: reply_body}],
+               resolve: [$rec.findings[] | select(closed and (lifted($f) | not)) | thread_ref($f) as $t | select((thread($f) // {}).resolved != true) | $t],
                reopen: [$rec.findings[] | to_reopen($f)],
                summary: ($rec | summary($cause; $f))}
             else nothing end),
