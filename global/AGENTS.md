@@ -18,6 +18,7 @@ These favour caution over speed. For trivial tasks, use judgment.
 
 ## Done means verified
 - Before starting, turn the task into a check: a failing test, a command whose output proves it, or a behaviour I can observe.
+- A trial that needs a made-up home folder, or starts a program that writes to the home folder, runs in a container without my real one. A script stops when a file it loads is missing.
 
 ## Robotics
 - Hardware failures are not "impossible": keep handling for sensor dropouts, timeouts, NaN or stale data, joint and velocity limits, and e-stop paths.
