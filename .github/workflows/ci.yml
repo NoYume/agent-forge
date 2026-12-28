@@ -9,11 +9,9 @@ permissions:
   contents: read
 
 jobs:
-  # The tests run in parts, because CI finishes sooner that way. guard runs on ubuntu-slim, a machine with one processor where
-  # GitHub stops a job after 15 minutes, whatever timeout-minutes says. The other parts run on ubuntu-latest, which has four
-  # processors and no such limit: review, verify and setup start their longest tests in groups side by side, and flows takes about
-  # 12 minutes on ubuntu-slim. A new step goes to the part that takes the least time, or to one on ubuntu-latest when it needs
-  # Ruby, which ubuntu-slim doesn't have.
+  # The tests run in parts on ubuntu-latest, because CI finishes sooner that way. The machine has four processors, and review,
+  # guard, verify and setup start their longest tests in groups side by side. A new step goes to the part that takes the least
+  # time.
   tests:
     name: tests (${{ matrix.part }})
     runs-on: ${{ matrix.machine }}
@@ -29,7 +27,7 @@ jobs:
           - part: flows
             machine: ubuntu-latest
           - part: guard
-            machine: ubuntu-slim
+            machine: ubuntu-latest
           - part: setup
             machine: ubuntu-latest
     steps:
@@ -80,7 +78,7 @@ jobs:
 
       - name: Guard tests
         if: matrix.part == 'guard'
-        run: review/tests/run.sh
+        run: exec review/tests/run.sh
 
       - name: Settings tests
         if: matrix.part == 'verify'
