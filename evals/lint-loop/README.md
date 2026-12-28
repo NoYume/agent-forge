@@ -88,7 +88,7 @@ echo "$notes"
 
 Two more kinds of finding count:
 
-- **The rows marked `pre-existing` in the record.** They have no thread, and the record holds their whole text. Take them too, because the mistake had already been merged. For a finding on the guard that isn't fixed, the record names only the commit whose review has it. This reads that review:
+- **The rows marked `pre-existing`, `listed` or `listed, fixed` in the record.** They have no thread. A pre-existing one counts because the mistake had already been merged, and the record holds its whole text. A listed one came too late to block the PR, and the record cuts its text. For a finding on the guard that isn't fixed, the record names only the commit whose review has it. This prints every finding that the review of a commit has. For a listed one take the PR's last commit, which `gh pr view <n> -R NoYume/agent-forge --json headRefOid --jq .headRefOid` prints:
 
   ```bash
   gh api "repos/NoYume/agent-forge/commits/<commit>/check-runs?check_name=review%20verdict&filter=all" --jq '.check_runs[]
