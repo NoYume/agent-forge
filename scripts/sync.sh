@@ -29,20 +29,33 @@ keep_settings() {
 linked() { "$FORGE/scripts/link.sh" --check >/dev/null 2>&1; }
 settings() { "$FORGE/scripts/settings.sh" status 2>/dev/null; }
 
-# update: fast-forwards the checkout, at most once in 10 minutes. Then it brings ~/.claude up to date with the checkout, also
-# when somebody else has moved that. Status 1 when something in the checkout isn't live.
-update() {
-  local before n='' why
+# pull: fast-forwards a clean checkout on dev, at most once in 10 minutes. Sets n to the number of new commits.
+pull() {
+  local before
   [[ $(git -C "$FORGE" branch --show-current) == dev && -z $(git -C "$FORGE" status --porcelain) ]] || return 0
-  if [[ $(git -C "$FORGE" config --get forge.autosync 2>/dev/null) == true ]] &&
-     [[ ! -f $stamp || -n $(find "$stamp" -mmin +10 2>/dev/null) ]]; then
-    touch "$stamp"
-    before=$(git -C "$FORGE" rev-parse HEAD)
-    perl -e 'alarm shift; exec @ARGV' 5 git -C "$FORGE" fetch -q origin dev 2>/dev/null
-    git -C "$FORGE" merge -q --ff-only origin/dev 2>/dev/null
-    n=$(git -C "$FORGE" rev-list --count "$before..HEAD")
-    if [[ $n == 0 ]]; then n=''; fi
-  fi
+  [[ $(git -C "$FORGE" config --get forge.autosync 2>/dev/null) == true ]] || return 0
+  [[ ! -f $stamp || -n $(find "$stamp" -mmin +10 2>/dev/null) ]] || return 0
+  touch "$stamp"
+  before=$(git -C "$FORGE" rev-parse HEAD)
+  perl -e 'alarm shift; exec @ARGV' 5 git -C "$FORGE" fetch -q origin dev 2>/dev/null
+  git -C "$FORGE" merge -q --ff-only origin/dev 2>/dev/null
+  n=$(git -C "$FORGE" rev-list --count "$before..HEAD")
+  if [[ $n == 0 ]]; then n=''; fi
+}
+
+# committed: whether scripts/ and settings/ are as on dev, and the commit's guards too. Another branch and a change that isn't
+# committed don't reach ~/.claude from here. link.sh leaves out a guard with uncommitted changes itself.
+committed() {
+  [[ -z $(git -C "$FORGE" diff --name-only dev -- scripts settings 2>&1
+          git -C "$FORGE" diff --name-only dev HEAD -- review/git-guard.sh review/home-guard review/home-guard.sb 2>&1) ]]
+}
+
+# update: pulls, and brings ~/.claude up to date with the checkout, also when somebody else has moved that or a copy is damaged.
+# Status 1 when something isn't live.
+update() {
+  local n='' why
+  pull
+  if ! committed; then return 0; fi   # doctor.sh names the branch and the changes
   if [[ -z $n ]] && linked && [[ $(settings) != unpushed ]]; then return 0; fi
   # Several sessions can start at once. When another one was faster, link.sh fails here although all is in place.
   if ! why=$("$FORGE/scripts/link.sh" 2>&1 >/dev/null); then
