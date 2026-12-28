@@ -68,6 +68,7 @@ gate=$dir/../agent-gate
 R=${VERIFY_DIR:-}
 REVIEW_CLAUDE=${VERIFY_CLAUDE:-}
 . "$gate/model-call.sh"
+. "$gate/holds.sh"
 model=${VERIFY_MODEL:-claude-sonnet-5-6}
 max_description=10000
 
@@ -125,23 +126,25 @@ case $cmd in
       local out=$1 what=$2; shift 2
       gh api "$@" >"$out" 2>"$R/api.err" || die "can't read $what: $(head -n 1 "$R/api.err")"
     }
-    # The commit at a path of a file, or nothing.
-    sha_at() { jq -r "$1"' | select(type == "string" and test("^[0-9a-f]+$"))' "$2" 2>/dev/null || true; } # sha_at <jq path> <file>
+    # The commit at a path of a file, or nothing. When jq can't read it, the caller has to stop too.
+    sha_at() { jq -r "$1"' | select(type == "string" and test("^[0-9a-f]+$"))' "$2" 2>/dev/null || die "can't read $1 in GitHub's answer"; } # sha_at <jq path> <file>
 
     # In this form the answer also has body_html, the description as GitHub shows it.
     api "$R/pr.json" "PR #$pr" "repos/$repo/pulls/$pr" -H 'Accept: application/vnd.github.full+json'
     # A head whose repo is gone can only have been a fork.
-    jq -e '(.base.repo.full_name | type) == "string" and .head.repo.full_name == .base.repo.full_name' "$R/pr.json" >/dev/null 2>&1 \
+    holds "whether PR #$pr comes from a fork" '(.base.repo.full_name | type) == "string" and .head.repo.full_name == .base.repo.full_name' "$R/pr.json" \
       || die "PR #$pr comes from a fork, and the verifier never runs a fork's code"
-    [[ $(sha_at .head.sha "$R/pr.json") == "$new" ]] || die "the PR's head is not the $new this run started for"
-    jq -e '(.body // "" | test("\\S") | not) or (.body_html | type == "string")' "$R/pr.json" >/dev/null 2>&1 \
+    head=$(sha_at .head.sha "$R/pr.json") || exit 2
+    [[ $head == "$new" ]] || die "the PR's head is not the $new this run started for"
+    # jq would quote a text that it can't test, so only a string gets to test.
+    holds "whether GitHub gave a rendering of the description of PR #$pr" '(.body | type == "string" and test("\\S") | not) or (.body_html | type == "string")' "$R/pr.json" \
       || die "GitHub gave no rendering of the description of PR #$pr"
-    base=$(sha_at .base.sha "$R/pr.json")
+    base=$(sha_at .base.sha "$R/pr.json") || exit 2
     [[ -n $base ]] || die "PR #$pr has no base commit"
     # GitHub keeps the base commit with the PR. The base branch as it is now would not do: the head of a
     # merged PR can be part of it, and the two would then meet at the head.
     api "$R/compare.json" "where PR #$pr left its base branch" "repos/$repo/compare/$base...$new"
-    old=$(sha_at .merge_base_commit.sha "$R/compare.json")
+    old=$(sha_at .merge_base_commit.sha "$R/compare.json") || exit 2
     [[ -n $old ]] || die "GitHub names no commit where PR #$pr left its base branch"
     [[ $old != "$new" ]] || die "PR #$pr has no commit of its own"
     facts "$old"

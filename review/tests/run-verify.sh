@@ -688,7 +688,7 @@ vtest_prepare() {
   # vstops <name> [VAR=value ...]: prepare ends with 2 before it reads an archive, and the plan is a failed one.
   vstops() {
     local name=$1; shift
-    vprep "$@"
+    vprep "$@"; cp "$c/err" "$tmp/said"
     is "read: $name stops prepare, which says so in one line" "2 1" "$rc $(grep -c '^verify-read: ' "$c/err")"
     is "read: $name stops it before an archive is read" 0 "$(grep -c tarball "$c/log" || true)"
     vplan success success; vfailed "$name"
@@ -701,6 +701,19 @@ vtest_prepare() {
   vcase; vstops "a PR that can't be read" STUB_FAIL=repos/o/r/pulls/7
   vcase; vpr 'del(.body_html)'; vstops "a description without GitHub's rendering"
   vcase; vstops "a comparison that fails" STUB_FAIL="repos/o/r/compare/$vdev...$vnew"
+  # A jq that fails has said nothing about the PR. <a text of its call>|<what prepare can't tell or read>
+  while IFS='|' read -r text says; do
+    vcase; mkdir "$c/bin"
+    printf '#!/usr/bin/env bash\n[[ "$*" != *"%s"* ]] || exit 5\nexec "%s" "$@"\n' "$text" "$(command -v jq)" > "$c/bin/jq"; chmod 755 "$c/bin/jq"
+    vstops "a jq that fails on $text" PATH="$c/bin:$vcases/bin:$here/review-cases/bin:$PATH"
+    is "read: and prepare says what it can't tell" "verify-read: can't $says" "$(grep '^verify-read: ' "$tmp/said")"
+  done <<'CASES'
+.head.repo.full_name|tell whether PR #7 comes from a fork
+.head.sha|read .head.sha in GitHub's answer
+.body_html|tell whether GitHub gave a rendering of the description of PR #7
+.base.sha|read .base.sha in GitHub's answer
+.merge_base_commit.sha|read .merge_base_commit.sha in GitHub's answer
+CASES
   for broken in text empty half; do
     vcase
     case $broken in
