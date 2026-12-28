@@ -2119,6 +2119,7 @@ deny	feature	git rebase --exec "git commit --amend --no-verify" dev
 deny	feature	git clone -ccore.hooksPath=/x u d
 allow	feature	git config get --all --regexp core.hooksPath
 # These mutations take ids too, so the command can't be checked for which label it removes.
+# These mutations take ids too, so the command can't be checked for which label it adds or removes.
 deny	feature	gh api graphql -f query='mutation{removeLabelsFromLabelable(input:{labelableId:"PR_1",labelIds:["LA_1"]}){clientMutationId}}'
 deny	feature	gh api graphql -f query='mutation{clearLabelsFromLabelable(input:{labelableId:"PR_1"}){clientMutationId}}'
 deny	feature	curl -s https://api.github.com/graphql -d '{"query":"mutation{clearLabelsFromLabelable(input:{labelableId:\"PR_1\"}){clientMutationId}}"}'
@@ -4743,3 +4744,208 @@ allow	feature	scalar -C .. list && git commit -m x
 # `find` runs what stands behind its -exec.
 deny	feature	find . -maxdepth 0 -exec /usr/lib/git-core/git-push origin main ';'
 allow	main	find / -name git-commit
+# A command that can't be read to its end, and one with more to judge than the time allows.
+deny	feature	gh api -X PUT repos/o/r/hooks/1{nl}echo 'open
+allow	feature	gh pr view 5{nl}echo 'open
+deny	feature	cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; gh api -X PUT repos/o/r/hooks/1
+allow	feature	cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; gh api repos/o/r/issues/5/comments -f body=x
+# What gh writes to the settings of a repo: its workflows, its keys, its links and its rulesets.
+deny	feature	gh workflow disable risk-gate.yml
+deny	feature	gh repo deploy-key add k.pub -w
+deny	feature	gh repo unarchive o/r
+deny	feature	gh repo autolink create x
+deny	feature	gh repo sync o/r --force
+allow	feature	gh workflow view risk-gate.yml
+allow	feature	gh repo deploy-key list
+allow	feature	gh repo autolink list -R o/r
+allow	feature	gh repo sync --help
+deny	feature	gh ssh-key add k.pub
+deny	feature	gh gpg-key add k.pub
+# To GitHub, a label is the same in capitals.
+deny	feature	gh pr create --fill -l Approved
+deny	feature	gh pr edit 5 --add-label APPROVED
+deny	feature	gh pr edit 5 --remove-label Needs-Review
+deny	feature	gh label edit Needs-Review --name x
+allow	feature	gh pr create --fill -l Unapproved
+allow	feature	gh pr edit 5 --add-label Needs-Review --remove-label Bug
+allow	feature	gh label edit Bug --name bug
+deny	feature	gh pr edit 5 --add-label "R&D,approved"
+allow	feature	gh pr edit 5 --add-label "R&D,bug"
+deny	feature	gh issue edit 5 --add-label Approved
+deny	feature	gh label create Approved --force
+deny	feature	gh label delete NEEDS-REVIEW --yes
+allow	feature	gh pr list -l Approved --json number
+# A redirection, a substitution or a brace between the words of a gh command.
+deny	feature	gh variable 2>$(mktemp) set AGENT_AUTOMERGE --body on
+deny	feature	gh ruleset 2>$(mktemp) edit 5
+deny	feature	gh pr 2>$(mktemp) edit 5 --add-label approved
+deny	feature	gh secret 2>$(mktemp) set X --env prod --body x
+deny	feature	gh repo 2>$(mktemp) edit --enable-auto-merge
+allow	feature	gh variable 2>$(mktemp) set OTHER_THING --body on
+allow	feature	gh ruleset 2>$(mktemp) view 5
+allow	feature	gh pr 2>$(mktemp) edit 5 --add-label bug
+allow	feature	gh secret 2>$(mktemp) list --env prod
+allow	feature	gh repo 2>$(mktemp) view
+allow	feature	gh pr {fd}>x merge 5 --auto --rebase
+deny	feature	gh variable -R `cat repo` set AGENT_AUTOMERGE --body on
+deny	feature	gh ruleset -R `cat repo` edit 5
+deny	feature	gh pr -R `cat repo` edit 5 --add-label approved
+deny	feature	gh secret -R `cat repo` set X --env prod --body x
+allow	feature	gh variable -R `cat repo` get AGENT_AUTOMERGE
+allow	feature	gh ruleset -R `cat repo` view 5
+allow	feature	gh pr -R `cat repo` edit 5 --add-label bug
+allow	feature	gh secret -R `cat repo` list --env prod
+deny	feature	gh pr {merge,5} --rebase
+deny	feature	gh {pr,merge,5}
+deny	feature	gh pr mer{ge,} 5
+deny	feature	gh variable {set,AGENT_AUTOMERGE} --body on
+deny	feature	gh ruleset {delete,5}
+deny	feature	gh pr edit 5 --add-label appro{ved,x}
+allow	feature	gh pr {merge,5} --rebase --auto
+allow	feature	gh variable {get,AGENT_AUTOMERGE}
+allow	feature	gh pr edit 5 --add-label {docs,bug}
+# The names of variables, and the environments.
+deny	feature	gh variable set --body "a;b" AGENT_AUTOMERGE
+deny	feature	gh variable set --body "a&b" AGENT_REVIEW_MODE
+deny	feature	echo AGENT_AUTOMERGE=on | gh variable set -f -
+deny	feature	gh variable set -f vars.env
+allow	feature	gh variable set --body "a;b" OTHER_THING
+allow	feature	gh secret set -f .env
+deny	feature	gh variable set X --env prod --body x
+allow	feature	gh variable list --env prod
+# The last --auto counts, and -t takes the word behind it.
+deny	feature	gh pr merge 5 --rebase --auto --auto=false
+deny	feature	gh pr merge 5 --rebase -dt --auto
+allow	feature	gh pr merge 5 --rebase --auto=false --auto
+allow	feature	gh pr merge 5 -rdt x --auto
+# A flag of gh that takes no value leaves the next word alone, and `--help=false` asks for no help.
+deny	feature	gh pr edit 5 --remove-milestone --add-label "docs, approved"
+deny	feature	gh pr edit 5 --remove-milestone --remove-label "bug, needs-review"
+deny	feature	gh issue edit 5 --remove-parent --remove-label "bug, needs-review"
+deny	feature	gh issue edit 5 --remove-type --add-label "bug, Approved"
+allow	feature	gh pr edit 5 --remove-milestone --add-label "docs, bug"
+deny	feature	gh pr merge 5 --rebase --help=false --body "with --auto off"
+deny	feature	gh pr edit 5 --help=false --remove-label "bug, needs-review"
+deny	feature	gh workflow disable x --help=false
+deny	feature	gh workflow disable x --help --help=false
+deny	feature	gh workflow disable x --help=0
+allow	feature	gh workflow disable x --help
+allow	feature	gh workflow disable x --help=true
+allow	feature	gh pr merge 5 --rebase --help=false --auto
+# Only a run would tell the names that xargs adds.
+deny	feature	echo approved | xargs gh pr edit 5 --add-label
+deny	feature	echo AGENT_AUTOMERGE | xargs gh variable set -b on
+deny	feature	echo AGENT_AUTOMERGE | xargs -I{} gh variable set {} -b on
+deny	feature	echo approved | xargs -I{} gh pr edit 5 --add-label {}
+deny	feature	echo approved | xargs gh label create
+allow	feature	echo 5 6 | xargs -n1 gh pr edit --add-label bug
+allow	feature	echo 5 | xargs -I{} gh pr edit {} --add-label bug
+allow	feature	echo on | xargs gh variable set OTHER_THING -b
+# Words in `$'...'`, behind a flag value with brackets or two lines, and in a string for a shell.
+deny	feature	gh workflow $'dis\x61ble' risk-gate.yml
+deny	feature	gh pr edit 5 --add-label $'\x61pproved'
+deny	feature	gh variable set --body "$(f (x) y)" AGENT_AUTOMERGE
+deny	feature	gh variable set --body "$(jq '.a|select(.b)' x)" AGENT_AUTOMERGE
+deny	feature	gh variable set --body "a{nl}b" AGENT_AUTOMERGE
+deny	feature	bash -c 'gh workflow >x disable risk-gate.yml'
+deny	feature	bash -c 'gh workflow \{nl} disable risk-gate.yml'
+deny	feature	bash -c 'gh workflow dis''able risk-gate.yml'
+# xargs may put its input in place of any text.
+deny	feature	echo approved | xargs -I@ gh pr edit 5 --add-label @
+deny	feature	echo approved | xargs -I '%' gh pr edit 5 --add-label '%'
+deny	feature	echo approved | xargs -n1 -I LABEL gh pr edit 5 --add-label LABEL
+deny	feature	echo approved | xargs -i@ gh pr edit 5 --add-label @
+deny	feature	echo approved | xargs --replace=@ gh pr edit 5 --add-label @
+deny	feature	echo approved | xargs -J @ gh pr edit 5 --add-label @
+deny	feature	echo approved | xargs -I^ gh pr edit 5 --add-label ^
+deny	feature	echo approved | xargs -I x gh pr edit 5 --add-label x
+deny	feature	echo approved | xargs -I@ sh -c 'gh pr edit 5 --add-label @'
+deny	feature	echo AGENT_AUTOMERGE | xargs -I@ gh variable set @ -b on
+deny	feature	echo approved | xargs -I@ gh label create @
+deny	feature	echo e | xargs -I e gh workflow disable x.yml
+allow	feature	echo 5 6 | tr ' ' '\n' | xargs -I@ gh pr edit @ --add-label bug
+allow	feature	echo 5 | xargs -I N gh pr comment N --body "see N"
+allow	feature	ls review/signoff-agent-pr | xargs -I@ wc -l @
+allow	feature	echo 7 | xargs -I ID gh api repos/o/r/pulls/5/comments/ID/replies -f body=done
+allow	feature	echo a | xargs -I@ gh pr edit 5 --add-label bug --body "mail a@example.com"
+# The last value of a flag counts.
+deny	feature	gh pr merge 5 --rebase --disable-auto --disable-auto=false -b "a --auto b"
+deny	feature	gh pr merge 5 --rebase --disable-auto=false
+allow	feature	gh pr merge 5 --rebase --disable-auto=false --auto
+# A subcommand that only a run would tell, and labels that another repo brings in.
+deny	feature	gh repo deploy-key $X k.pub
+deny	feature	gh label clone o/x --force
+deny	feature	gh label clone o/x -fR o/r
+# rtk runs xargs.
+deny	feature	echo approved | rtk xargs -I@ gh pr edit 5 --add-label @
+deny	feature	echo approved | rtk proxy xargs -I@ gh pr edit 5 --add-label @
+allow	feature	echo bug | rtk xargs -I@ gh pr edit @ --add-label bug
+allow	feature	ls review/signoff-agent-pr | rtk xargs -I@ wc -l @
+# gh and curl behind another name: a function, a link, a copy, an alias of gh.
+deny	feature	g() { gh "$@"; }; g pr edit 5 --add-label approved
+deny	feature	pr() { gh pr "$@"; }; pr edit 5 --add-label approved
+deny	feature	ln -s "$(which gh)" h; ./h pr edit 5 --add-label approved
+deny	feature	cp "$(which gh)" h; ./h pr edit 5 --add-label approved
+deny	feature	g() { gh "$@"; }; g label create approved
+deny	feature	g() { gh "$@"; }; g issue edit 5 --remove-label needs-review
+deny	feature	g() { gh "$@"; }; g variable set AGENT_AUTOMERGE -b on
+deny	feature	g() { gh "$@"; }; g secret set X --env review -b y
+deny	feature	g() { gh "$@"; }; g workflow disable x.yml
+deny	feature	g() { gh "$@"; }; g repo edit --visibility private
+deny	feature	api() { gh api "$@"; }; api -X PUT repos/o/r/pulls/5/merge
+deny	feature	put() { gh api -X PUT "repos/o/r/$1"; }; put pulls/5/merge
+deny	feature	lab() { gh pr edit "$1" --add-label "$2"; }; lab 5 approved
+deny	feature	lab() { gh pr edit "$1" --add-label "$2"; }; lab 4 bug; lab 5 approved
+deny	feature	gh alias set ok 'pr edit --add-label approved'; gh ok 5
+deny	feature	gh alias set ok 'pr edit --add-label approved'
+deny	feature	gh alias set ok '!gh pr edit --add-label approved "$1"'
+deny	feature	gh alias set --shell ok 'gh pr edit --add-label approved "$1"'
+deny	feature	gh alias set l 'label delete needs-review'
+deny	feature	gh alias set e 'pr edit'; gh e 5 --add-label approved
+deny	feature	gh alias set l 'pr edit "$1" --add-label "$2"'; gh l 5 approved
+deny	feature	gh alias set --shell l 'gh pr edit "$1" --add-label "$2"'; gh l 5 approved
+deny	feature	g() { gh "$@"; }; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g label create approved
+allow	feature	g() { gh "$@"; }; g pr edit 5 --add-label bug
+allow	feature	g() { gh "$@"; }; g pr view 5 --json title
+allow	feature	pr() { gh pr "$@"; }; pr comment 5 --body done
+allow	feature	ln -s "$(which gh)" h; ./h pr edit 5 --add-label bug
+allow	feature	ln -s "$(which gh)" h; ./h api repos/o/r/issues/5/comments -f body=x
+allow	feature	lab() { gh pr edit "$1" --add-label "$2"; }; lab 4 bug; lab 5 docs
+allow	feature	c() { curl -sS "$@"; }; c -X POST https://example.com/x -d y
+allow	feature	reply() { gh api "repos/o/r/pulls/5/comments/$1/replies" -f body="$2"; }; reply 7 done; reply 8 "also done"
+allow	feature	resolve() { gh api graphql -f query='mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { id } } }' -f id="$1"; }; resolve PRRT_1; resolve PRRT_2
+allow	feature	gh alias set co 'pr checkout'
+allow	feature	gh alias set bug 'pr edit --add-label bug'; gh bug 5
+allow	feature	gh alias set a api; gh a repos/o/r/issues/5/comments -f body=x
+allow	feature	gh alias set m 'pr merge --auto --rebase'; gh m 5
+allow	feature	gh alias set --shell n 'gh pr view "$1" --json title'
+# An array with the words of a rule in it.
+deny	feature	F=(pr edit 5 --add-label approved); gh "${F[@]}"
+deny	feature	L=(bug approved); for l in "${L[@]}"; do gh pr edit 5 --add-label "$l"; done
+allow	feature	L=(bug docs); for l in "${L[@]}"; do gh pr edit 5 --add-label "$l"; done
+allow	feature	F=(-H "Accept: x" -s); curl "${F[@]}" -X POST https://api.github.com/repos/o/r/issues/5/comments -d @b.json
+# The words behind the `--` of a clone by gh are git's, also from a variable.
+deny	feature	V='-c core.hooksPath=/x'; gh repo clone u d -- $V
+deny	feature	gh repo clone u d -- $(echo -c core.hooksPath=/x)
+deny	feature	gh repo fork u --clone -- -c core.hooksPath=/x
+deny	feature	V='-c core.hooksPath=/x'; gh repo fork u --clone -- $V
+deny	feature	gh repo fork u --clone -- $(echo -c core.hooksPath=/x)
+allow	feature	gh repo clone u d -- --depth 1
+allow	feature	D='--depth 1'; gh repo clone u d -- $D
+allow	feature	gh repo fork u --clone -- --depth 1
+# A new repo that starts with a commit is on main.
+deny	feature	gh repo create o/r --private --clone --add-readme && cd r && git commit -m x
+deny	feature	gh repo create o/r --private --clone -pa/b && cd r && git commit -m x
+allow	feature	gh repo create o/r --private --clone --add-readme && cd r && git switch -c fix/x && git commit -m x
+# `gh repo sync` without a repo's name only moves the local clone forward.
+allow	feature	gh repo sync
+allow	feature	gh repo sync -b dev
+allow	feature	gh repo sync --source o/r --branch dev
+deny	feature	gh repo sync o/r
+deny	feature	gh repo sync o/r --source u/r -b main
+deny	feature	gh repo sync --force
+deny	feature	gh repo sync --force=true -b main
+deny	feature	gh repo sync $R
+deny	feature	gh repo sync "$F"
+deny	feature	F=--force; gh repo sync $F
+deny	feature	g() { gh repo "$@"; }; g sync o/r
