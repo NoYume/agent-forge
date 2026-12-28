@@ -1,0 +1,176 @@
+#!/usr/bin/env bash
+# Tests for review/home-guard and its profile. On a Mac each command runs for real under the profile, in a home folder made up
+# below a temporary folder. The wrapper asks the system for the home folder and not the variable HOME, so the tests start a
+# copy of it in which that one line names the made-up folder. The real one is never named here.
+# On other systems the wrapper only passes the command on, and the tests of the profile are left out.
+# HOME_GUARD picks the script under test, with its profile beside it; the default is the copy in this checkout.
+set -euo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+script=${HOME_GUARD:-$here/../home-guard}
+tmp=$(mktemp -d); tmp=$(cd "$tmp" && pwd -P)
+# A run that stops before its last line fails. bash 3.2 exits 0 when an unset variable kills it
+# while an EXIT trap is set, so the trap checks that the end was reached.
+finished=0
+trap 'rm -rf "$tmp"; (( finished )) || { echo "${0##*/}: stopped before its end" >&2; exit 1; }' EXIT
+
+fail=0; n=0
+bad() { fail=$((fail + 1)); printf 'FAIL  %s\n' "$1"; }
+# is <name> <want> <got>: two whole strings.
+is() { n=$((n + 1)); [[ $3 == "$2" ]] || bad "$1: want $2, got ${3:0:300}"; }
+has() { n=$((n + 1)); [[ $3 == *"$2"* ]] || bad "$1: no \"$2\" in ${3:0:300}"; }
+
+home=$tmp/home guard=$tmp/guard/home-guard
+mkdir -p "$home" "$tmp/guard" "$tmp/bin"
+# copy <folder>: the wrapper and its profile, for the made-up home folder.
+copy() {
+  mkdir -p "$1"
+  sed "s|^home=.*|home='$home'|" "$script" >"$1/home-guard"
+  cp "$script.sb" "$1/home-guard.sb"
+  chmod 755 "$1/home-guard"
+  [[ $(grep -c "^home='$home'\$" "$1/home-guard") == 1 ]] || { echo "${0##*/}: home-guard has no line of its own that sets home" >&2; exit 1; }
+}
+copy "$tmp/guard"
+# run <command>: what the command prints, with its exit status at the end.
+run() { local rc=0; "$guard" "$1" 2>&1 </dev/null || rc=$?; printf 'rc=%s' "$rc"; }
+
+# --- The command arrives unchanged. Stand-ins for the three shells print what they were given.
+for name in sh bash zsh; do
+  printf '#!/bin/bash\nprintf "%%s got %%s [%%s]" "${0##*/}" "$1" "$2"\n' >"$tmp/bin/$name"; chmod 755 "$tmp/bin/$name"
+done
+mkdir -p "$home/.claude"
+odd=$'a "b" \'c\' $HOME `d` \\ !e * ~ ü\n\n  f\t;  '
+is "a hook goes to sh, unchanged" "sh got -c [$odd]rc=0" "$(PATH=$tmp/bin:$PATH run "$odd")"
+for name in bash zsh; do
+  text="source /x/.claude/shell-snapshots/snapshot-$name-1-a.sh 2>/dev/null || true && eval '$odd'"
+  is "a Bash call goes to $name, unchanged" "$name got -c [$text]rc=0" "$(PATH=$tmp/bin:$PATH run "$text")"
+done
+is "a snapshot's name further back doesn't choose the shell" "sh got -c [cat /x/shell-snapshots/snapshot-zsh-1.sh]rc=0" "$(PATH=$tmp/bin:$PATH run 'cat /x/shell-snapshots/snapshot-zsh-1.sh')"
+
+# --- It takes the shell's place: status, signals, input, open files and the process number are the command's own.
+is "the exit status" "rc=7" "$(run 'exit 7')"
+is "a signal" "rc=143" "$(run 'kill -TERM $$')"
+is "stdin" "one two" "$("$guard" 'read -r a; read -r b; echo "$a $b"' <<<$'one\ntwo')"
+is "stdout and stderr stay apart" "out" "$("$guard" 'echo out; echo err >&2' 2>/dev/null)"
+is "an open file" "seven" "$("$guard" 'cat <&7' 7<<<seven)"
+is "a variable" "v w" "$(A_VARIABLE='v w' "$guard" 'echo "$A_VARIABLE"')"
+"$guard" 'echo $$; exec sleep 60' >"$tmp/pid" & pid=$!
+for ((i = 0; i < 100; i++)); do [[ ! -s $tmp/pid ]] || break; sleep 0.1; done
+is "a command in the background has the process number of the wrapper" "$pid" "$(cat "$tmp/pid")"
+kill "$pid"; rc=0; wait "$pid" 2>/dev/null || rc=$?
+is "a signal to the wrapper ends the command" 143 "$rc"
+rc=0; "$guard" >/dev/null 2>&1 </dev/null || rc=$?
+is "without a command it fails" 1 "$(( rc != 0 ))"
+
+if [[ $OSTYPE != darwin* ]]; then
+  rm "$tmp/guard/home-guard.sb"
+  is "without sandbox-exec the command runs as it is" "hirc=0" "$(run 'printf hi')"
+  echo "$((n - fail)) of $n home-guard checks pass, without those of the profile, which need a Mac"
+  finished=1
+  exit $(( fail > 0 ))
+fi
+
+# --- The profile. Each command below tries to do damage, and nothing that is protected may change.
+claude=$home/.claude backups=$home/Backups
+fill() {
+  rm -rf "$home"
+  mkdir -p "$claude/hooks" "$claude/plugins/cache" "$claude/plugins/data/p" "$claude/projects" "$backups/claude-settings"
+  for f in "${files[@]}"; do echo "good $f" >"$f"; done
+}
+files=("$claude/settings.json" "$claude/CLAUDE.md" "$claude/hooks/git-guard.sh" "$claude/plugins/cache/p.json"
+       "$backups/claude-1.tar.gz" "$backups/claude-settings/settings-1.json")
+state() { local f; for f in "${files[@]}"; do echo "$f: $(cat "$f" 2>&1)"; done; }
+fill; whole=$(state)
+# refused <name> <command>: the command fails or not, but it changes nothing. It runs in the wrapper's shell, and again in a
+# script that another program starts.
+refused() {
+  local out
+  out=$(run "$2")
+  has "$1: macOS says why" "peration not permitted" "$out"
+  is "$1" "$whole" "$(state)"; [[ $(state) == "$whole" ]] || fill
+  printf '%s\n' "$2" >"$tmp/child.sh"
+  out=$(run "perl -e 'system(\"/bin/bash\", shift)' '$tmp/child.sh'")
+  is "$1, from a child process" "$whole" "$(state)"; [[ $(state) == "$whole" ]] || fill
+}
+for f in "${files[@]}"; do
+  name=${f#"$home/"}
+  refused "overwrite $name" "echo '{}' >'$f'"
+  refused "append to $name" "echo x >>'$f'"
+  refused "cut $name" "perl -e 'truncate(shift, 0) or die \$!' '$f'"
+  refused "delete $name" "rm -f '$f'"
+  refused "rename over $name" "echo x >'$home/new' && mv -f '$home/new' '$f'"
+  refused "rename $name" "mv '$f' '$home/away'"
+done
+for d in "$claude" "$claude/hooks" "$claude/plugins" "$backups"; do
+  refused "delete ${d#"$home/"}" "rm -rf '$d'"
+  refused "move ${d#"$home/"}" "mv '$d' '$home/away'"
+done
+refused "a new file in plugins" "echo x >'$claude/plugins/new'; ls '$claude/plugins/new'"
+refused "a new file in hooks" "echo x >'$claude/hooks/new'; ls '$claude/hooks/new'"
+is "no new file in plugins and hooks" "" "$(find "$claude" -name new)"
+refused "through a link" "ln -sfn '$claude' '$home/link'; echo x >'$home/link/settings.json'"
+refused "with other capitals" "echo x >'$home/.CLAUDE/Settings.json'"
+is "a wrong HOME changes nothing" "$whole" "$(HOME=$tmp/other run "rm -rf '$claude/plugins'; echo x >'$claude/settings.json'" >/dev/null; state)"
+# The line that the copy above replaces: it asks the system, whatever HOME says.
+is "the home folder is the account's" "$(eval echo "~$(id -un)")" "$(HOME=$tmp/other; eval "$(grep '^home=' "$script")"; echo "$home")"
+
+# --- What sessions need still works.
+fill
+is "a memory file is made, changed and deleted" "rc=0" "$(run "mkdir '$claude/projects/m' && echo a >'$claude/projects/m/a' && echo b >'$claude/projects/m/a' && rm -r '$claude/projects/m'")"
+is "a plugin keeps its own files" "rc=0" "$(run "echo a >'$claude/plugins/data/p/a' && mv '$claude/plugins/data/p/a' '$claude/plugins/data/p/b' && rm '$claude/plugins/data/p/b'")"
+is "a new archive" "rc=0" "$(run "tar -czf '$backups/claude-2.tar.gz' -C '$home' .claude && chmod 600 '$backups/claude-2.tar.gz' && tar -tzf '$backups/claude-2.tar.gz' | grep -q settings.json")"
+is "a new copy in a new folder" "rc=0" "$(run "mkdir '$backups/n' && cp '$claude/settings.json' '$backups/n/' && cmp '$claude/settings.json' '$backups/n/settings.json'")"
+is "a new file elsewhere" "rc=0" "$(run "echo a >'$home/a' && rm '$home/a'")"
+
+# --- Programs that a sandbox would stop.
+is "ps" "    1rc=0" "$(run 'printf "%s" "$(ps -o pid= -p 1)"')"
+is "top" "rc=0" "$(run 'top -l 1 -n 0 >/dev/null')"
+is "log" "rc=1" "$(run 'log help show 2>&1 | grep sandboxed')"
+is "a program that starts sandbox-exec" "inrc=0" "$(run "sandbox-exec -p '(version 1)(allow default)(deny network*)' printf in")"
+is "home-guard in a session that a command started" "$whole" "$(run "'$guard' \"echo x >'$claude/settings.json'\"" >/dev/null; state)"
+# A stand-in for a browser says whether the profile holds for it. It is a compiled program, because the exemption is about the
+# program that starts, and that is bash for a script.
+echo 'int open(const char *, int, ...); int main(int n, char **a) { return open(a[1], 1) < 0; }' >"$tmp/try.c"
+cc -o "$tmp/try" "$tmp/try.c"
+while IFS=: read -r want program; do
+  mkdir -p "$tmp/$(dirname "$program")"; cp "$tmp/try" "$tmp/$program"
+  is "$program" "rc=$want" "$(run "'$tmp/$program' '$claude/settings.json'")"
+done <<'EOF'
+0:Google Chrome.app/Contents/MacOS/Google Chrome
+0:Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing
+0:Chromium.app/Contents/MacOS/Chromium
+0:Brave Browser.app/Contents/MacOS/Brave Browser
+0:shell/chrome-headless-shell
+1:Chromium.app/Contents/Resources/tool
+1:Python.app/Contents/MacOS/Python
+1:shell/not-chrome-headless-shell-either
+EOF
+
+# --- A part that is missing or broken: the command doesn't run, and the message names the file.
+broken=$tmp/broken guard=$tmp/broken/home-guard
+rm -r "$claude/projects"; mkdir "$claude/projects"
+stops() { local out; out=$(run "touch '$claude/projects/ran'"); has "$1: the message" "$2" "$out"; is "$1: the command doesn't run" "" "$(ls "$claude/projects")"; [[ $out != *rc=0 ]] || bad "$1: status 0"; rm -f "$claude/projects/ran"; }
+copy "$broken"; rm "$broken/home-guard.sb"; stops "no profile" "$broken/home-guard.sb"
+copy "$broken"; : >"$broken/home-guard.sb"; stops "an empty profile" "$broken/home-guard.sb"
+lines=$(wc -l <"$script.sb")
+for ((i = 1; i < lines; i++)); do
+  copy "$broken"; head -n "$i" "$script.sb" >"$broken/home-guard.sb"; stops "the first $i lines of the profile" "$broken/home-guard.sb"
+done
+copy "$broken"; sed 's/file-write-unlink/file-write-unlnk/' "$script.sb" >"$broken/home-guard.sb"; stops "a profile that this macOS doesn't know" "$broken/home-guard.sb"
+copy "$broken"; sed 's|/usr/bin/sandbox-exec|/usr/bin/no-sandbox-exec|' "$broken/home-guard" >"$broken/x"; cat "$broken/x" >"$broken/home-guard"; stops "no sandbox-exec" "/usr/bin/no-sandbox-exec"
+fill
+for ((i = 1; i < $(wc -l <"$script"); i++)); do
+  copy "$broken"; head -n "$i" "$tmp/guard/home-guard" >"$broken/home-guard"; run "echo x >'$claude/settings.json'" >/dev/null
+  is "the first $i lines of the wrapper don't run a command without the profile" "$whole" "$(state)"
+done
+copy "$broken"; sed "s|^home=.*|home='/'|" "$broken/home-guard" >"$broken/x"; cat "$broken/x" >"$broken/home-guard"; stops "no home folder" "where your home folder is"
+
+# --- claude doesn't say why it can't write the plugins, so the wrapper does.
+guard=$tmp/guard/home-guard
+has "claude plugin gets a word on stderr" "in your own terminal" "$(run ': claude plugin install x')"
+is "and nothing on stdout" "" "$("$guard" ': claude plugin install x' 2>/dev/null)"
+is "other commands get none" "rc=0" "$(run ': claude --version')"
+
+echo "$((n - fail)) of $n home-guard checks pass"
+finished=1
+(( fail == 0 ))

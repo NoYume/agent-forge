@@ -1,0 +1,28 @@
+#!/bin/bash
+# home-guard '<command>': runs a command of a Claude Code session so that it can't damage the settings, the plugins and the
+# backups by accident, for example with a wrong HOME, after a failed cd or with an empty variable. home-guard.sb beside this
+# file says what macOS refuses. CLAUDE_CODE_SHELL_PREFIX in settings/claude.json names this file, so that Claude Code starts
+# each Bash call, hook, status line and stdio MCP server through it. A hook with "args" runs without it.
+# When this file or the profile is missing or broken, the command fails. It never runs without the profile on a Mac.
+set -euo pipefail
+
+# A Bash call first loads a snapshot of the owner's shell, which only that shell can read. The other commands are for sh.
+shell="sh"
+case $1 in
+  "source "*/shell-snapshots/snapshot-zsh-*) shell=zsh ;;
+  "source "*/shell-snapshots/snapshot-bash-*) shell=bash ;;
+esac
+
+[[ -d /System/Library ]] || exec "$shell" -c "$1"   # only macOS has sandbox-exec
+
+fail() { echo "home-guard: $1, so the command didn't run. In your own terminal, ~/agent-forge/scripts/doctor.sh says what to repair." >&2; exit 1; }
+# Half a profile can be a valid one that protects less, so its last line has to be there.
+IFS= read -rd '' profile 2>/dev/null <"$0.sb" || true
+[[ ${profile-} == *$'\n; end\n' ]] || fail "$0.sb is missing or not whole"
+home=$(unset HOME; echo ~)   # the account's folder, because the variable can be wrong
+[[ $home == /*/* ]] || fail "the system doesn't say where your home folder is"
+
+# claude doesn't say why it can't write there.
+[[ $1 != *"claude plugin "* ]] || echo "home-guard: a command of a session can't change the plugins. Run claude plugin in your own terminal." >&2
+
+exec /usr/bin/sandbox-exec -D "HOME_DIR=$home" -f "$0.sb" "$shell" -c "$1"
