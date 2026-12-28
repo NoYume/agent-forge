@@ -24,7 +24,9 @@
 # same path and text. A record keeps at most 5 for each review, and only the records on the commits
 # "checks last" reads are seen.
 # The text of a finding on the guard stays out unless the record says it is fixed, because the gap may
-# still be open. That is one in a file of the guard, or one whose text has "guard" in it.
+# still be open. That covers the deny rules and auto mode's rules too: it is one in a file of the guard
+# or in settings/claude.json, or one whose text has a word such as "guard", "deny" or "bypass" in it.
+# The words take out some harmless texts as well, which is better than showing a gap.
 # Reads from GitHub only, and calls no model. A PR's record is the text of the "review verdict" check
 # the gate's app wrote, read through agent-gate/checks. GitHub deletes a check after 90 days, so a
 # PR that is not in the saved table by then can no longer be listed: run this at least every 60 days.
@@ -47,7 +49,7 @@ while (( $# )); do
     --limit) [[ $# -ge 2 ]] || die "--limit needs a number"; limit=$2; shift ;;
     --table) [[ $# -ge 2 ]] || die "--table needs a file"; table=$2; shift ;;
     --cases) [[ $# -ge 2 ]] || die "--cases needs a file"; cases=$2; shift ;;
-    -h|--help) sed -n '2,32p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,34p' "$0"; exit 0 ;;
     -*) die "unknown option: $1" ;;
     *) [[ -z $repo ]] || die "one repo only"; repo=$1 ;;
   esac
@@ -113,8 +115,8 @@ for n in $numbers; do
       | gsub("  +"; " ") | sub("^ "; "") | sub(" $"; "");
     def count: if type == "number" then . else 0 end;
     def on_guard: (.path | tostring | endswith("git-guard.sh") or startswith("review/checks/guard/")
-        or IN("review/tests/cases.tsv", "review/tests/run.sh", "review/tests/run-guard-check.sh", "review/tests/guard-faults.tsv"))
-      or (.text | tostring | test("guard"; "i"));
+        or IN("settings/claude.json", "review/tests/cases.tsv", "review/tests/run.sh", "review/tests/run-guard-check.sh", "review/tests/guard-faults.tsv"))
+      or (.text | tostring | test("guard|den(y|ie[sd])|auto.?mode|permission|settings\\.json|bash\\(|bypass|gets? (past|around)"; "i"));
     def withheld($sha): "a finding on the guard, see the review of \($sha)";
     def outcome:
       if .state == "listed" then "listed"
