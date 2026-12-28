@@ -26,7 +26,7 @@
 # rows. One that was open when its record ended has an empty outcome, because no record says what became of it.
 # No row shows a finding's text, because the table is public and the text can describe a gap that is open,
 # also one that was fixed once and came back. The row links to the finding's thread. One that got no thread
-# names the commit whose review has the text.
+# names the commit whose review found it and has the text.
 # Reads from GitHub only, and calls no model. A PR's record is the text of the "review verdict" check
 # the gate's app wrote, read through agent-gate/checks. GitHub deletes a check after 90 days, so a
 # PR that is not in the saved table by then can no longer be listed: run this at least every 60 days.
@@ -141,12 +141,16 @@ for n in $numbers; do
     # A review names the pre-existing findings it saw itself, so an earlier one can have some the last lacks.
     | [$states[] | .sha as $sha | .state.notes.pre_existing // [] | .[] | . + {$sha}] as $pre
     # A review that finds no earlier record starts a new one at f1, and its count of reviews begins again. Within
-    # a record the count never falls, and it changes together with what the last review read. $ends has the last
-    # state of each.
+    # a record the count never falls, and it changes together with what the last review read. $ends has the place
+    # of the last state of each.
     | [range($states | length) as $i | $states[$i] | .state as $was | $states[$i + 1].state as $next
         | select($next == null or (all($was, $next; .reviews | type == "number")
-            and ($next.reviews < $was.reviews or ($next.reviews == $was.reviews and $next.reviewed != $was.reviewed))))] as $ends
-    | [$ends | to_entries[] | (.key + 1 < ($ends | length)) as $older | .value | .sha as $sha | .state.findings[]? | objects | . + {$sha, $older}] as $all
+            and ($next.reviews < $was.reviews or ($next.reviews == $was.reviews and $next.reviewed != $was.reviewed)))) | $i] as $ends
+    # A finding is as the last state of its record has it. Its commit is that of the first one, which found it: the
+    # last review can have read the fix.
+    | [$ends | to_entries[] | (.key + 1 < ($ends | length)) as $older | (if .key == 0 then 0 else $ends[.key - 1] + 1 end) as $from
+        | $states[$from:.value + 1] as $record | $record[-1].state.findings[]? | objects | .id as $id
+        | . + {$older, sha: first($record[] | select(any(.state.findings[]?; objects | .id == $id)) | .sha)}] as $all
     # What the author saw: the findings with a thread, and the ones only the summary listed. Those are
     # the late ones and the ones a review found after the owner had signed, which a later push may have
     # fixed since. Only an open one with neither was never posted.
@@ -166,7 +170,7 @@ for n in $numbers; do
        end)[],
       ($pre | unique_by([.path, .text])[]
        | "F| #\($n) | - | pre-existing | \(.path | cell):\(.line // "?" | cell) | pre-existing | 0 | \(place(.sha)) |  |"),
-      "P| #\($n) | \($rounds) | \(if $held then "yes" else "no" end) | \(($all | length) - ($shown | length)) | \((($r.notes.nits // []) | length) + (($r.notes.pre_existing // []) | length)) | \($no_review) | \(if ($r.reviews | type) == "number" then [$ends[].state.reviews] | add else "?" end) |"
+      "P| #\($n) | \($rounds) | \(if $held then "yes" else "no" end) | \(($all | length) - ($shown | length)) | \((($r.notes.nits // []) | length) + (($r.notes.pre_existing // []) | length)) | \($no_review) | \(if ($r.reviews | type) == "number" then [$states[$ends[]].state.reviews] | add else "?" end) |"
   ' "$tmp/states.json" >"$tmp/rows" 2>"$tmp/err" || { unread "$n" "its record is not in the shape the review writes"; continue; }
   sed -n 's/^F//p' "$tmp/rows" >>"$tmp/findings.md"
   sed -n 's/^P//p' "$tmp/rows" >>"$tmp/prs.md"

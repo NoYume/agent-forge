@@ -150,7 +150,7 @@ has "one in both reviews has a row" "$t" "| #108 | - | pre-existing | src/p.sh:4
 check "and only one" test "$(grep -c 'src/p.sh' "$t")" = 1
 check "two at the same place have a row each" test "$(grep -cxF "| #108 | - | pre-existing | src/q.sh:3 | pre-existing | 0 | $(review "$e108") |  |" "$t")" = 2
 check_not "no text of one is anywhere" grep -Eq 'Only in the|In both|One of two|The other one' "$t"
-has "the posted findings are the last review's" "$t" "| #108 | f1 | important | src/k.sh:4 | listed | 0 | $(review "$h108") |  |"
+has "a listed finding that both reviews have names the first" "$t" "| #108 | f1 | important | src/k.sh:4 | listed | 0 | $(review "$e108") |  |"
 has "the totals are the same, but for the notes of the last review" "$t" "${totals/Pre-existing notes: 0./Pre-existing notes: 2.}"
 grep 'pre-existing |' "$t" >"$d/rows.before" || true
 run NoYume/x --table "$t"
@@ -205,6 +205,12 @@ check "a run that read no new code starts no record" test "$(grep -c '^| #108 | 
 record_of 1 bbb "$newer" >"$d/record-108.json"
 run NoYume/x
 check "a new record on the same commit is known when the count falls" test "$(grep -c '^| #108 | f' "$d/out")" = 4
+# A finding with no thread names the first review of its own record that has it, because the last one can have read the fix.
+record_of 1 aaa "$older" >"$d/earlier-108.json"
+{ record_of 2 bbb "$older | .[2].state = \"fixed\""; record_of 1 ccc "$newer + [{id: \"f3\", path: \"src/e.sh\", state: \"listed\", late: true}]"; } >"$d/record-108.json"
+run NoYume/x
+has "one that a later push fixed names the review that found it" "$d/out" "| #108 | f3 | important | src/c.sh:1 | listed, fixed | 0 | $(review "$e108") |  |"
+has "one of the new record with the same id names its own review" "$d/out" "| #108 | f3 | important | src/e.sh:1 | listed | 0 | $(review "$h108") |  |"
 
 # --- No row shows a finding's text, whatever its state, because a gap that was fixed once can be open again.
 setup states 108
@@ -239,7 +245,7 @@ want_rc "one finding in each state, with no thread" 0
 i=0
 for outcome in listed "didn't matter" wrong intentional "dismissed by the author" "" "unknown state" "unknown state" "listed, fixed" "listed, fixed" "listed, fixed"; do
   i=$((i + 1))
-  has "f$i, '$outcome', names the last review" "$o" "| #108 | f$i | important | $cell | $outcome | 0 | $(review "$h108") |  |"
+  has "f$i, '$outcome', names the review that found it" "$o" "| #108 | f$i | important | $cell | $outcome | 0 | $(review "$e108") |  |"
 done
 check_not "the text is nowhere without a thread either" grep -qF "still gets through" "$o"
 
