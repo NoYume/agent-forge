@@ -618,11 +618,28 @@ has "changed settings: the message" "agent-forge: 1 new commit(s) came in on dev
 live_is "changed settings stay" '"mine"' .theme
 start; is "the next start leaves it to doctor.sh" "agent-forge needs attention:" "$(head -n 1 <<<"$out")"
 go scripts/settings.sh push --force
-# A checkout with changes brings nothing into ~/.claude.
-commit '.theme = "red"'; git -C "$forge" pull -q --ff-only origin dev; echo x >"$forge/new"
-start; live_is "a checkout with changes: the settings stay" '"green"' .theme; has "a checkout with changes: doctor.sh says so" "uncommitted changes" "$out"
-has "a checkout with changes: what doctor.sh says of the copies" "home-guard.sb in ~/.claude/hooks stay as they were" "$out"
-rm "$forge/new"; start; live_is "a clean one again" '"red"' .theme
+# Only the pull needs a clean checkout on dev. What is committed on dev goes live all the same, and a damaged copy is repaired.
+# Each line: what is wrong with the checkout, whether a start repairs the guard and the settings, and what doctor.sh says.
+hooks=$c/home/.claude/hooks behind='rm -f "$hooks/git-guard.sh"; jq "del(.hooks.ConfigChange)" "$live" >"$c/x"; cp "$c/x" "$live"; jq "del(.hooks.ConfigChange)" "$c/base" >"$c/home/.claude/.forge-settings-base.json"'
+cp "$c/home/.claude/.forge-settings-base.json" "$c/base"
+while IFS='|' read -r repaired text damage; do
+  eval "$behind"; eval "$damage"; start
+  is "$damage: whether it is repaired" "$repaired $repaired" "$([[ -x $hooks/git-guard.sh ]] && echo yes || echo no) $(jq -r 'if .hooks.ConfigChange then "yes" else "no" end' "$live")"
+  has "$damage: doctor.sh" "$text" "$out"; if [[ $repaired == no ]]; then has "$damage: doctor.sh names the copy" "$hooks/git-guard.sh" "$out"; fi
+  rm -f "$forge/new"; git -C "$forge" checkout -qf dev; git -C "$forge" branch -q -D other 2>/dev/null || :
+  start; is "$damage: after it" "0 " "$([[ $repaired == yes ]] && echo "$rc $out" || { start; echo "$rc $out"; })"
+done <<'EOF'
+yes|the live checkout has uncommitted changes|echo x >"$forge/new"
+yes|home-guard.sb don't reach the copies in ~/.claude/hooks|echo x >>"$forge/global/RTK.md"
+no|the live checkout has uncommitted changes|echo x >>"$forge/scripts/backup.sh"
+no|the live checkout has uncommitted changes|jq '.theme = "mine"' "$forge/settings/claude.json" >"$c/x"; cp "$c/x" "$forge/settings/claude.json"
+yes|the live checkout is on 'other', not dev|git -C "$forge" checkout -qb other; echo x >>"$forge/global/RTK.md"; git -C "$forge" commit -qam other
+no|the live checkout is on 'other', not dev|git -C "$forge" checkout -qb other; echo x >>"$forge/review/git-guard.sh"; git -C "$forge" commit -qam other
+no|the live checkout is on 'other', not dev|git -C "$forge" checkout -qb other; echo x >>"$forge/scripts/link.sh"; git -C "$forge" commit -qam other
+yes|the live checkout is on 'no branch', not dev|git -C "$forge" checkout -q --detach
+EOF
+echo x >>"$forge/review/git-guard.sh"; eval "$behind"; start; has "a guard with uncommitted changes" "not everything in the checkout is live: not copied, because it has uncommitted changes: $forge/review/git-guard.sh" "$out"
+git -C "$forge" checkout -q review/git-guard.sh; start
 
 # --- Undo. A commit takes the settings back to those before the guard, and one session start is enough.
 commit 'del(.env, .hooks.ConfigChange)'; rm "$c/home/.claude/.forge-sync-stamp"

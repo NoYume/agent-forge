@@ -15,11 +15,11 @@ else
 
   if git -C "$FORGE" rev-parse -q --verify HEAD >/dev/null 2>&1; then
     branch=$(git -C "$FORGE" branch --show-current)
-    if git -C "$FORGE" show-ref -q --verify refs/heads/dev && [[ $branch != dev ]]; then
-      add "the live checkout is on '$branch', not dev. Every session is loading that branch."
+    if [[ $branch != dev ]]; then
+      add "the live checkout is on '${branch:-no branch}', not dev. Every session is loading that branch."
     fi
     if [[ -n $(git -C "$FORGE" status --porcelain) ]]; then
-      add "the live checkout has uncommitted changes. They block updates. Those in a file that ~/.claude links to and those in scripts/ are live now; the copies of git-guard.sh, home-guard and home-guard.sb in ~/.claude/hooks stay as they were. Move the changes to a worktree."
+      add "the live checkout has uncommitted changes. They block updates. Those in a file that ~/.claude links to and those in scripts/ are live now. Those in git-guard.sh, home-guard and home-guard.sb don't reach the copies in ~/.claude/hooks. Move the changes to a worktree."
     fi
   fi
 
