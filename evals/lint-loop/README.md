@@ -144,13 +144,13 @@ notes=$(mktemp) && (
 
 Two more kinds of finding count:
 
-- **Every row of the record that names a commit, for the PRs on your list.** The finding got no thread. A pre-existing one counts because the mistake had already been merged. One marked `listed` came too late to block the PR, and one with an empty outcome can come from a review that ended after the sign-off. The commit's review has the text, and this prints every finding that the review of a commit has:
+- **Every row of the record that names a commit, for the PRs on your list.** The finding got no thread. A pre-existing one counts because the mistake had already been merged. One marked `listed` came too late to block the PR, and one with an empty outcome can come from a review that ended after the sign-off. The commit's review has the text, and this prints every finding that the review of a commit has. Find yours by the id in the row, because its line can have moved since. A pre-existing one has `-`:
 
   ```bash
   found=$(gh api --paginate "repos/NoYume/agent-forge/commits/<commit>/check-runs?check_name=review%20verdict&filter=all&per_page=100" --jq '.check_runs[]
     | select(.app.slug == "code-review-penguin")
     | if (.output.text // "") == "" then "skipped a check run without text, \(.status)" else .output.text | fromjson
-      | .findings[], .notes.pre_existing[]? | "\(.path):\(.line) \(.text)" end') &&
+      | .findings[], .notes.pre_existing[]? | "\(.id // "-") \(.path):\(.line) \(.text)" end') &&
     printf '%s\n' "${found:-no finding in a review of this commit}"
   ```
 
