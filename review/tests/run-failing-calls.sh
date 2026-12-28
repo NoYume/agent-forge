@@ -185,6 +185,11 @@ try hangs-once true 'hangs-once:2 jq=wrong' FAILING_CALLS_LIMIT=2 <<'IN'
 x=$(jq .a "$STUB_DIR/f" 2>/dev/null) || { [[ -e $OUT/hung ]] || { : >"$OUT/hung"; sleep 60; }; }
 echo "got $x"
 IN
+# The first run in which the call fails is red, and the one that should confirm it doesn't end.
+try hangs-later true 'hangs-later:2 jq=hang' FAILING_CALLS_LIMIT=2 <<'IN'
+x=$(jq .a "$STUB_DIR/f" 2>/dev/null) || { [[ ! -e $OUT/ended ]] || sleep 60; : >"$OUT/ended"; }
+echo "got $x"
+IN
 try missed true 'missed:2 jq=missed' <<'IN'
 [[ -e $OUT/made ]] || jq .a "$STUB_DIR/f" >/dev/null
 : >"$OUT/made"
