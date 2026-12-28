@@ -3187,6 +3187,7 @@ deny	feature	git send-pack https://github.com/o/r HEAD:refs/heads/dev
 deny	feature	git send-pack --all https://github.com/o/r
 deny	feature	git send-pack --mirror https://github.com/o/r
 deny	feature	git send-pack https://github.com/o/r
+deny	feature	git send-pack --remote origin https://github.com/o/r
 deny	feature	echo HEAD:main | git send-pack --stdin https://github.com/o/r
 deny	main	git send-pack https://github.com/o/r HEAD
 deny	feature	bash -c 'git send-pack origin main'
@@ -3316,7 +3317,78 @@ allow	upstream	git push -u origin fix/y
 allow	upstream	git checkout -b fix/y && git push -u origin fix/y
 deny	upstream	git checkout -b fix/y --track=inherit && git push -u origin fix/y
 deny	upstream	git checkout -b fix/y; git push
+# Flags of checkout and switch that are cut short, stand together or take the next word.
+deny	feature	git switch --t origin/main && git commit --allow-empty -m x
+deny	feature	git switch --t=direct origin/main && git commit --allow-empty -m x
+deny	feature	git switch -ft origin/main && git commit --allow-empty -m x
+deny	feature	git checkout -qt origin/main && git commit --allow-empty -m x
+deny	feature	git checkout -tdirect origin/dev && git commit --allow-empty -m x
+deny	feature	git checkout -t refs/remotes/origin/main && git commit --allow-empty -m x
+deny	feature	git checkout --track remotes/origin/main && git commit --allow-empty -m x
+deny	feature	git checkout --conflict merge main && git commit --allow-empty -m x
+deny	feature	git checkout --c diff3 main && git commit --allow-empty -m x
+deny	feature	git checkout main --conflict merge && git commit --allow-empty -m x
+deny	feature	git switch --co zdiff3 dev && git commit --allow-empty -m x
+deny	feature	git checkout -qBmain && git commit --allow-empty -m x
+deny	feature	git checkout -fqb main && git commit --allow-empty -m x
+deny	feature	git switch -qCmain && git commit --allow-empty -m x
+deny	feature	git switch -fcdev && git commit --allow-empty -m x
+deny	feature	git switch --force- main && git commit --allow-empty -m x
+deny	feature	git switch --force-=main && git commit --allow-empty -m x
+deny	feature	git checkout main && git checkout -b feature/z && git checkout @{-1} && git commit -m x
+deny	feature	git checkout main && git checkout -b feature/z && git checkout -b feature/y && git switch @{-2} && git commit -m x
+deny	main	git checkout -qp other && git commit -m x
+deny	main	git checkout -tbfeature/y; git commit -m x
+deny	main	git checkout -fmbfeature/y; git commit -m x
+deny	main	git checkout -qbother; git commit -m x
+deny	main	git checkout --pathspec-from-file=list other && git commit -m x
+deny	main	git checkout --pathspec-from-file list other && git commit -m x
+allow	feature	git switch --t origin/feature/y && git commit --allow-empty -m x
+allow	feature	git checkout -t refs/remotes/origin/feature/y && git commit --allow-empty -m x
+allow	feature	git checkout --conflict merge feature/x && git commit --allow-empty -m x
+allow	feature	git checkout -qp feature/y && git commit -m x
+allow	feature	git checkout -p -U 3 main && git commit --allow-empty -m x
+allow	feature	git checkout @{-1} && git commit -m x
+allow	main	git checkout --conflict merge other && git commit --allow-empty -m x
+allow	main	git switch --co diff3 other && git commit --allow-empty -m x
+allow	main	git checkout -qbfeature/y && git commit --allow-empty -m x
+allow	main	git checkout -qbfeature/y; git commit --allow-empty -m x
+allow	main	git switch -qt origin/feature/y && git commit --allow-empty -m x
+# Flags of push that take the next word.
+deny	main	git push -qo ci.skip origin
+deny	main	git push --recurse-submodules check origin
+allow	main	git push -qo ci.skip origin feature/x
+allow	feature	git push --recurse-submodules check origin
+deny	feature	git push origin -oo main
+allow	main	git push -oo origin feature/x
 # Other git commands that leave HEAD on a branch.
+deny	feature	git symbolic-ref HEAD refs/heads/main && git commit -m x
+deny	feature	git symbolic-ref -m why HEAD refs/heads/dev; git commit -m x
+deny	feature	git symbolic-ref HEAD refs/heads/main && git push
+deny	feature	git branch -M main && git commit -m x
+deny	feature	git branch -m feature/x main && git commit -m x
+deny	feature	git branch -m "$(git branch --show-current)" main && git commit -m x
+deny	feature	git branch --force --mov dev; git commit -m x
+deny	feature	git branch -fm main && git push -u origin HEAD
+deny	feature	git branch -Mf main && git commit -m x
+deny	feature	git rebase origin/dev main && git commit -m x
+deny	feature	git rebase --onto origin/dev HEAD~3 main; git commit -m x
+deny	feature	git rebase --root main && git commit -m x
+deny	feature	git bisect reset main && git commit -m x
+deny	feature	git stash branch main && git commit -m x
+deny	main	git branch -m feature/y; git commit -m x
+allow	feature	git symbolic-ref HEAD && git commit -m x
+allow	feature	git symbolic-ref HEAD refs/heads/feature/y && git commit -m x
+allow	feature	git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main && git commit -m x
+allow	feature	git branch -m feature/y && git commit -m x
+allow	feature	git branch -Mf feature/y && git commit -m x
+allow	feature	git branch --merged main && git commit -m x
+allow	feature	git rebase origin/main && git commit -m x
+allow	feature	git rebase --onto origin/main HEAD~3 && git commit -m x
+allow	feature	git rebase origin/main feature/y && git commit -m x
+allow	feature	git bisect reset && git commit -m x
+allow	feature	git stash push -m main && git commit -m x
+allow	feature	git stash branch feature/y && git commit -m x
 allow	feature	git init -q ../new && cd ../new && git branch -M main && git commit --allow-empty -m x
 # A word that may be empty, or a flag, beside the name of a branch or a folder.
 deny	feature	O="$F main"; git checkout $O && git commit -am x
@@ -3372,6 +3444,40 @@ deny	feature	git commit $(test -f skip && printf -- -nF) x
 deny	feature	NV=$([ -f skip ] && echo -nm); git commit $NV x
 allow	feature	git commit $([ -f skip ] && echo -am) x
 allow	feature	git commit $([ -f skip ] && echo -mn) x
+# A `-` and an `@{-1}` lead back to the branch that a checkout of a commit left. A second checkout counts only where the
+# first one does.
+deny	main	git switch -d other && git switch @{-1} && git commit --allow-empty -m x
+deny	main	git switch -d other && git switch - && git commit --allow-empty -m x
+deny	main	git checkout HEAD~1 && git checkout @{-1} && git commit --allow-empty -m x
+deny	main	git checkout HEAD~1 && git checkout - && git commit --allow-empty -m x
+deny	main	git checkout --detach; git checkout -; git commit --allow-empty -m x
+deny	main	git checkout --det && git checkout - && git commit --allow-empty -m x
+deny	main	git checkout "$REV" && git checkout - && git commit --allow-empty -m x
+deny	main	git bisect start HEAD HEAD~2 && git checkout - && git commit --allow-empty -m x
+deny	main	git stash branch fix/y && git checkout - && git commit --allow-empty -m x
+deny	main	git checkout other; git checkout - && git commit --allow-empty -m x
+deny	feature	git checkout main && git checkout --detach && git checkout @{-1} && git commit --allow-empty -m x
+deny	feature	git checkout main && git checkout HEAD~1 && git checkout - && git commit --allow-empty -m x
+deny	back	git checkout -b main; git checkout -q @{-1} && git commit --allow-empty -m x
+deny	main	git checkout -qbother && git checkout docs/readme; git commit --allow-empty -m x
+deny	main	git checkout -b other && git checkout docs/readme; git commit --allow-empty -m x
+deny	main	git switch --conflict bogus other && git switch docs/readme; git commit --allow-empty -m x
+deny	main	git switch --t origin/other && git switch docs/readme; git commit --allow-empty -m x
+deny	main	(git checkout other && git checkout docs/readme); git commit --allow-empty -m x
+allow	feature	git checkout --detach && git checkout - && git commit --allow-empty -m x
+allow	feature	git checkout HEAD~1 && git switch @{-1} && git commit --allow-empty -m x
+allow	feature	git checkout main && git pull; git checkout - && git commit --allow-empty -m x
+allow	main	git checkout HEAD~1 && git checkout other && git commit --allow-empty -m x
+allow	main	git checkout --detach && git switch -c fix/y && git commit --allow-empty -m x
+allow	main	git checkout other && git checkout docs/readme && git commit --allow-empty -m x
+allow	main	git checkout -b fix/y && git checkout other; git commit --allow-empty -m x
+# git reads an `@{-1}` as the name of a branch in its other commands too, and refuses some names for a new one.
+deny	main	git checkout -B @{-2}; git commit --allow-empty -m x
+deny	main	git checkout -b HEAD; git commit --allow-empty -m x
+deny	main	git checkout -B -; git commit --allow-empty -m x
+deny	feature	git bisect reset @{-2} && git commit --allow-empty -m x
+deny	feature	git checkout main && git checkout other && git branch -M @{-1} && git commit --allow-empty -m x
+allow	feature	git checkout --detach && git bisect reset @{-1} && git commit --allow-empty -m x
 # A word that may be none, whatever gives it: a variable or a substitution without quotes, and an array also in quotes.
 deny	feature	F=$(git diff --name-only); git checkout main -- $F && git commit -am x
 deny	feature	git checkout main $(git diff --name-only) && git commit -am x
@@ -3386,6 +3492,10 @@ deny	feature	cd "${F[@]}" ../main && git commit -m x
 deny	feature	git -C $F ../main commit -m x
 deny	feature	F=; cd $F ../main && git commit -m x
 deny	feature	F=(); pushd $F ../main && git commit -m x
+deny	feature	git symbolic-ref HEAD $F refs/heads/main && git commit -m x
+deny	feature	git bisect reset $F main && git commit -m x
+deny	feature	git stash branch $F main && git commit -m x
+deny	feature	git branch -M $F main && git commit -m x
 allow	feature	F=$(git diff --name-only); git checkout main -- "$F" && git commit -am x
 allow	feature	while read -r f; do git checkout main -- "$f"; done < list; git commit -am x
 allow	feature	git checkout main -- $(git diff --name-only) README.md && git commit -am x
@@ -3396,6 +3506,7 @@ allow	feature	git -C $F . commit -m x
 allow	feature	git bisect reset $F && git commit -m x
 allow	feature	cd "${F[@]}" ../feature && git commit -m x
 allow	feature	F=; cd $F ../feature && git commit -m x
+allow	main	git checkout -b $NAME main && git commit -am x
 # The word behind an operator, also of an array, of a parameter such as $@, and of a variable that the command sets from itself.
 deny	feature	CI=${CI:-}; git push origin ${CI:+main}
 deny	feature	export CI=${CI-}; git push origin ${CI:+main}
@@ -3410,6 +3521,9 @@ allow	feature	A=(a b); echo ${A[0]:+main}; git push origin feature/x
 allow	feature	git checkout ${A[0]:-feature/y} && git commit -m x
 # A substitution stands for what an `echo` or a `printf` in it prints, wherever it stands.
 deny	feature	git checkout -t origin/$([ -n "$X" ] && echo main) && git commit -m x
+deny	feature	git rebase main~1 $([ -n "$X" ] && echo main) && git commit -m x
+deny	feature	git branch -M $([ -n "$X" ] && echo main) && git commit -m x
+deny	feature	git symbolic-ref HEAD refs/heads/$([ -n "$X" ] && echo main) && git commit -m x
 deny	feature	cd $([ -n "$X" ] && echo ../main) && git commit -m x
 deny	feature	cd "$(if [ -n "$X" ]; then echo ../main; else echo .; fi)" && git commit -m x
 deny	feature	git -C $([ -n "$X" ] && echo ../main) commit -m x
@@ -3428,6 +3542,14 @@ deny	feature	git subtree --p x push origin main
 deny	feature	git subtree -qP x push origin main
 deny	feature	git -c x.repo=. for-each-repo --c x.repo push origin feature/y:main
 deny	feature	git remote add --mi=push up https://github.com/o/r && git push up
+deny	feature	git rebase --o other main~1 main && git commit -m x
+deny	feature	git rebase --w fix other main && git commit -m x
+deny	feature	git rebase "$BASE" main && git commit -m x
+deny	feature	git rebase $(git merge-base main dev) main && git commit -m x
+deny	feature	git rebase - main && git commit -m x
+deny	feature	git rebase -- main~1 main && git commit -m x
+deny	feature	git symbolic-ref HEAD -m why refs/heads/main && git commit -m x
+deny	feature	git symbolic-ref "$R" refs/heads/main && git commit -m x
 allow	feature	git subtree --p x push origin feature/x
 allow	feature	git remote add --mi=fetch up https://github.com/o/r && git push up
 allow	feature	git remote add -m main up https://github.com/o/r && git push up
@@ -3443,6 +3565,7 @@ deny	feature	git -c x.repo=../main for-each-repo --config=x.repo push
 deny	feature	git -c x.repo=../main for-each-repo --config=x.repo push origin HEAD
 deny	feature	git -c x.repo=../main for-each-repo --config=x.repo -- -C . commit --allow-empty -m x
 deny	feature	git -c x.repo=. for-each-repo --config=x.repo checkout main && git commit -m x
+deny	main	git for-each-repo --config=x.repo checkout other && git commit -m x
 allow	feature	git for-each-repo --config=maintenance.repo maintenance run
 allow	feature	git for-each-repo --config=x.repo fetch origin && git commit -m x
 allow	feature	git for-each-repo --config=x.repo push origin feature/x:feature/x
@@ -3485,12 +3608,66 @@ allow	main	git log --grep history && history | tail
 # Behind a checkout that may fail, a `-` counts as leading to each branch where HEAD may still have been, and to the one on
 # git's record. Git is asked whether a new branch can be made: `held` is in another worktree, and `other` stands in the way
 # of `other/y`. In `merging` a merge has stopped on main, and in `applying` a `git am`.
+deny	back	git checkout -qt origin/nope; git checkout - && git commit --allow-empty -m x
+deny	back	git checkout -tdirect origin/nope; git checkout @{-1} && git commit --allow-empty -m x
+deny	back	git switch -c fix/y nope; git switch - && git commit --allow-empty -m x
+deny	back	git checkout -qbfix/y nope; git checkout - && git commit --allow-empty -m x
+deny	back	git checkout nope; git checkout - && git commit --allow-empty -m x
+deny	back	git switch other; git switch - && git commit --allow-empty -m x
+deny	back	git switch --conflict merge other; git switch - && git commit --allow-empty -m x
+deny	back	git checkout main && git pull; git checkout - && git commit --allow-empty -m x
+deny	back	git checkout other || git checkout @{-1} && git commit --allow-empty -m x
+deny	back	git checkout -b "fix/$(date +%F)"; git checkout - && git commit --allow-empty -m x
+deny	back	git checkout -b other/y; git checkout - && git commit --allow-empty -m x
+deny	back	git checkout -B held; git checkout - && git commit --allow-empty -m x
+deny	main	git switch -c fix/y; git checkout -qt origin/nope; git checkout - && git commit --allow-empty -m x
+deny	main	git switch -c fix/y; git checkout --conflict bogus other; git checkout - && git commit --allow-empty -m x
+deny	main	git switch -c fix/y; git checkout nope; git checkout - && git commit --allow-empty -m x
+deny	merging	git switch -c fix/y; git commit -am x
+deny	back	[ -d ../feature ] && cd ../feature; git checkout - && git commit --allow-empty -m x
+deny	main	git switch "" -C fix/y; git commit -m x
+deny	tagged	git checkout - && git commit --allow-empty -m x
+deny	main	git checkout --conflict bogus -b fix/y; git commit -m x
+deny	main	git checkout -f -m -b fix/y; git commit -m x
+deny	main	git checkout -b fix/y --overlay; git commit -m x
+deny	main	git switch --track -c fix/y; git commit -m x
+deny	back	git checkout -b other; git checkout - && git commit --allow-empty -m x
+deny	back	git switch -c feature/x; git switch - && git commit --allow-empty -m x
+deny	back	git checkout -tdirect origin/other; git checkout @{-1} && git commit --allow-empty -m x
+deny	back	git checkout --orphan other; git checkout - && git commit --allow-empty -m x
+deny	back	git checkout --orphan fix/y; git checkout - && git commit --allow-empty -m x
+deny	back	git switch --conflict bogus other; git switch - && git commit --allow-empty -m x
+deny	back	git checkout -B HEAD~1; git checkout - && git commit --allow-empty -m x
+deny	back	git stash branch main; git checkout - && git commit --allow-empty -m x
+deny	back	git symbolic-ref HEAD refs/heads/dev; git checkout - && git commit --allow-empty -m x
+allow	back	git checkout -b fix/y; git checkout - && git commit --allow-empty -m x
+allow	back	git checkout -B other; git checkout - && git commit --allow-empty -m x
+allow	back	git checkout other && git checkout - && git commit --allow-empty -m x
+allow	feature	git checkout main; git pull; git checkout @{-1} && git commit --allow-empty -m x
+allow	main	git switch -c fix/y; git checkout other && git checkout - && git commit --allow-empty -m x
+allow	back	[ -d ../feature ] && cd ../feature && git checkout - && git commit --allow-empty -m x
+allow	merging	git switch -c fix/y && git commit -am x
+deny	applying	git switch -c fix/y; git commit -am x
 allow	applying	git switch -c fix/y && git commit -am x
+allow	main	git checkout -f -q -b fix/y; git commit -m x
+allow	main	git switch --no-track -c fix/y -q; git commit -m x
 # On a Mac a branch written with capitals is the same file, so the same branch.
 deny	capitals	git commit -m x
 deny	capitals	git checkout Main && git commit -m x
 deny	feature	git switch -C MAIN && git commit -m x
+deny	feature	git symbolic-ref HEAD refs/heads/Dev && git commit -m x
 allow	capitals	git switch -c Maintenance && git commit -m x
+# HEAD and `@` are the branch it is on already, also where a remote has a HEAD. A remote's branch with the name of a file
+# is that file for `git checkout`.
+deny	back	git checkout main && git checkout HEAD && git commit --allow-empty -m x
+deny	back	git checkout main && git checkout -qf @ && git commit --allow-empty -m x
+deny	back	git checkout main && git checkout HEAD --; git commit --allow-empty -m x
+deny	back	git checkout main && git checkout --no-guess src && git commit --allow-empty -m x
+allow	back	git checkout HEAD && git commit --allow-empty -m x
+# An empty list of files restores none, and then git switches.
+deny	feature	git checkout --pathspec-from-file list main && git commit -m x
+deny	feature	git checkout --pathspec-from list main && git commit -m x
+allow	feature	git checkout --pathspec-from-file list origin/main && git commit -m x
 # The word of a `:+`, and what an `echo` behind a `&&` prints, may be missing.
 deny	feature	git checkout main -- $([ -n "$X" ] && echo a.txt) && git commit -am x
 deny	feature	git -C $([ -n "$X" ] && echo -q) ../main commit -m x
@@ -3505,6 +3682,8 @@ deny	feature	git checkout ${CI:+-q} main && git commit -m x
 allow	feature	git checkout main -- ${CI:+a.txt} b.txt && git commit -am x
 allow	feature	git checkout ${CI:+-q} feature/y && git commit -m x
 # Elsewhere it counts as given: behind a rebase it may be the first of two names, and behind a commit a flag.
+deny	feature	git rebase ${CI:+other} $([ -n "$X" ] && echo main) && git commit -m x
+deny	feature	git stash ${CI:+branch} main && git commit -m x
 deny	feature	git -C . commit ${CI:+-n} -m x
 allow	feature	git rebase ${CI:+other} $([ -n "$X" ] && echo feature/y) && git commit -m x
 # git history rewrites every branch that holds the commit, and so does git replay for the branches in its range.
@@ -3527,6 +3706,8 @@ deny	feature	F=(-q --no-guess); git checkout $F main && git commit --allow-empty
 deny	feature	F=(-q other); git checkout $F main && git commit --allow-empty -m x
 deny	feature	F=(main); git checkout "${F[@]}" && git commit --allow-empty -m x
 deny	feature	F=(-q); git checkout "${F[0]}" main && git commit --allow-empty -m x
+deny	feature	F=(--onto other); git rebase "${F[@]}" main~1 main && git commit --allow-empty -m x
+deny	feature	F=(-m x); git symbolic-ref "${F[@]}" HEAD refs/heads/main && git commit --allow-empty -m x
 deny	feature	args=(-C ../main); git "${args[@]}" commit -m x
 deny	feature	F=(-P); cd "${F[@]}" ../main && git commit -m x
 deny	feature	F=(); F+=(-q); git switch "${F[@]}" main && git commit --allow-empty -m x
