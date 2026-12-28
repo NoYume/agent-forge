@@ -9,7 +9,7 @@
 #                   go to stdout.
 #   --cases <file>  the repo's eval cases (.claude/code-review/eval/cases.yaml). The totals then count
 #                   its bug cases as later fixes, and name none of them.
-#   --limit N       how many merged PRs to look at, newest first (default 100)
+#   --limit N       how many merged PRs to look at, newest first (default 1000). An older one is passed over.
 #
 # In the PR table, "most rounds" is the most rounds any one finding of the PR took and "held" says
 # whether a finding held the PR for the owner. The record's own count of the PR's rounds is zero on
@@ -42,7 +42,7 @@ CHECKS=$here/templates/agent-repo/.github/agent-gate/checks
 APP_ID=6294574   # code-review-penguin
 CHECK='review verdict'
 
-repo='' limit=100 table='' cases=''
+repo='' limit=1000 table='' cases=''
 while (( $# )); do
   case $1 in
     --limit) [[ $# -ge 2 ]] || die "--limit needs a number"; limit=$2; shift ;;

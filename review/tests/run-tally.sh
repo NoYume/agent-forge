@@ -383,6 +383,8 @@ check "a repo that is not owner/name is refused" test "$rc" -ne 0
 check_not "and gh is never called" test -s "$d/log"
 run NoYume/x --limit 0
 check "--limit 0 is refused" test "$rc" -ne 0
+run NoYume/x
+check "without --limit it asks for 1000 PRs, more than are merged in 90 days" grep -q '^pr list .*--limit 1000 ' "$d/log"
 run NoYume/x --nope
 check "an unknown option is refused" test "$rc" -ne 0
 run --help
