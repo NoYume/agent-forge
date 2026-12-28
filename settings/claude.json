@@ -194,6 +194,13 @@
     ]
   },
   "env": {
-    "CLAUDE_CODE_SHELL_PREFIX": "$HOME/.claude/hooks/home-guard"
+    "CLAUDE_CODE_SHELL_PREFIX": "$HOME/.claude/hooks/home-guard",
+    "GIT_CONFIG_COUNT": "3",
+    "GIT_CONFIG_KEY_0": "hook.agent-forge-refs-guard.event",
+    "GIT_CONFIG_VALUE_0": "reference-transaction",
+    "GIT_CONFIG_KEY_1": "hook.agent-forge-refs-guard.event",
+    "GIT_CONFIG_VALUE_1": "pre-push",
+    "GIT_CONFIG_KEY_2": "hook.agent-forge-refs-guard.command",
+    "GIT_CONFIG_VALUE_2": "$HOME/.claude/hooks/refs-guard"
   }
 }

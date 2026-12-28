@@ -1,0 +1,238 @@
+#!/bin/dash
+# git starts this in Claude's sessions before a branch moves and before a push, whatever command it came from. It refuses to
+# move the local branches main, master and dev, but for an update to what the same branch is on the remote, and it refuses a
+# push to them. It stops accidents. It doesn't stop a command that sets out to get around it.
+#   refs-guard <state>              stdin: <old commit> <new commit> <ref>, from git's hook reference-transaction
+#   refs-guard <remote> <address>   stdin: <local ref> <commit> <remote ref> <commit there>, from git's hook pre-push
+# The env block of settings/claude.json names it, and scripts/link.sh tries it and copies it to ~/.claude/hooks.
+# docs/superpowers/specs/2026-12-28-refs-guard-design.md has the rule with its exceptions, and what it can't see.
+
+# The usual case ends at the first `exit 0` after the loop. git takes an error for a refusal, so an error up to there would
+# stop every commit and fetch. dash reads a script piece by piece and never sees the rest in that case. No other program
+# starts here for a branch that moves, because a rebase of 30 commits comes by about 640 times.
+[ $# = 2 ] || [ "$1" = prepared ] || exit 0
+lines='' hit=''
+while read -r a b c d; do
+  case $c in
+    refs/heads/[Mm][Aa][Ii][Nn] | refs/heads/[Mm][Aa][Ss][Tt][Ee][Rr] | refs/heads/[Dd][Ee][Vv]) hit=1 ;;
+    refs/remotes/*/main | refs/remotes/*/master | refs/remotes/*/dev) ;;
+    *) continue ;;
+  esac
+  lines="$lines$a $b $c $d
+"
+done
+PATH=$PATH:/usr/bin:/bin
+# git doesn't tell which branches a push with --mirror deletes. The words of its process and the remote's setting tell that it is one.
+[ $# != 2 ] || case "$(ps -o args= -p "$PPID" 2>/dev/null) $(git config --type=bool "remote.$1.mirror" 2>/dev/null)" in
+  *" --m"* | *" true") hit=mirror ;;
+esac
+[ -n "$hit" ] || exit 0
+
+set -f
+newline='
+'
+place=$PWD   # the repo in which a branch moves
+what="to move main, master or dev in $place"
+# branch_of <ref>: sets branch to main, master or dev. A Mac takes MAIN for the same branch. False for a ref that is none.
+branch_of() {
+  case $1 in
+    refs/heads/[Mm][Aa][Ii]*) branch=main ;;
+    refs/heads/[Mm]*) branch=master ;;
+    refs/heads/*) branch=dev ;;
+    *) return 1 ;;
+  esac
+}
+refuse() { # refuse <what> [<what the command leaves behind, and what takes it back>]
+  echo "refs-guard: refused $1. Work on a branch of your own and open a PR into dev.${2:+$newline$2}${newline}If the user wants this very step, give them the command." >&2
+  exit 1
+}
+# fails <command>: a command that ends with an error has answered nothing, so the step is refused.
+fails() { refuse "$what, because $1 fails here" "Try it once more."; }
+# elsewhere <address>: it is on another machine, such as git@github.com:o/r.git, and no folder of this one.
+elsewhere() {
+  case $1 in file://*) return 1 ;; esac
+  case ${1%%/*} in *:*) ;; *) return 1 ;; esac
+}
+# counts: this repo has a remote on another machine and has fetched from it or pushed to it. A throwaway repo has not: its
+# remote is a folder, or an address that was never used.
+counts() {
+  local remotes known name address
+  remotes=$(git remote -v) || fails "git remote"
+  while read -r name address _; do
+    elsewhere "$address" || continue
+    known=$(git for-each-ref --count=1 "refs/remotes/$name/") || fails "git for-each-ref"
+    [ -z "$known" ] || return 0
+  done <<EOF
+$remotes
+EOF
+  return 1
+}
+# push_main: the overrides file has this repo with `push-main` behind its path, as review/git-guard.sh reads it. The file
+# lies beside the folder that this script is in, so no variable can name another one.
+push_main() {
+  local home top
+  home=${0%/*}/../..
+  [ "$branch" != dev ] && [ -f "$home/.claude/git-repo-overrides" ] || return 1
+  top=$(git rev-parse --path-format=absolute --git-common-dir) && top=$(cd "${top%/.git}" && pwd -P) || return 1
+  [ -n "$(sed -e 's/#.*//' -e '/[[:space:]]push-main[[:space:]]*$/!d' -e 's/[[:space:]]*push-main[[:space:]]*$//' \
+    -e "s/^[[:space:]]*[\"']\{0,1\}//" -e "s/[\"']\$//" "$home/.claude/git-repo-overrides" |
+    while IFS= read -r path; do
+      case $path in '') continue ;; '~/'*) path=$home/${path#??} ;; esac
+      path=$(cd "$path" 2>/dev/null && pwd -P) && [ "$path" = "$top" ] && echo yes
+    done)" ]
+}
+
+# --- A push.
+if [ $# = 2 ]; then
+  if [ "$hit" = mirror ]; then   # each branch goes that is there and not here
+    what="a push with --mirror to $1"
+    there=$(git ls-remote --branches "$2" refs/heads/main refs/heads/master refs/heads/dev) || fails "git ls-remote"
+    lines=$lines$(echo "$there" | while read -r old ref; do
+      [ -z "$ref" ] || git rev-parse -q --verify "$ref" >/dev/null || echo "(delete) 0 $ref $old"
+    done)
+  fi
+  if elsewhere "$2"; then
+    while read -r from new ref old; do
+      branch_of "$ref" || continue
+      push_main && continue
+      what="a push to $branch on $1"
+      [ "$from" != "(delete)" ] || what="a push that deletes $branch on $1"
+      # The first push of a new project: the branch isn't there yet, and this repo has no remote that counts.
+      case $old in *[!0]*) ;; *) counts || continue ;; esac
+      refuse "$what"
+    done <<EOF
+$lines
+EOF
+    exit 0
+  fi
+  # Into a folder of this machine: there the branch moves, so that repo is asked, as if the command had run in it. git has found it
+  # before it starts this. An address that leads to no repo here is one that git reads in another way, and the push is refused.
+  variables=$(git rev-parse --local-env-vars) || fails "git rev-parse"
+  unset $variables
+  unclear="a push to main, master or dev, because it isn't clear which repo $2 is"
+  there=$2
+  case $there in file://*) there=$(printf '%s\n' "${there#file://}" | perl -pe 's/%([0-9a-f]{2})/hex $1 ? chr hex $1 : $&/gei') || fails perl ;; esac
+  case $there in '['* | *'@['*) refuse "$unclear" ;; esac   # git takes the [ for the start of a host's number
+  case $2 in
+    file://*) there=/${there#*/} ;;   # git skips a host
+    '~'*) there=$(git config --type=path --default "$2" --get agent-forge.none) || fails "git config" ;;
+  esac
+  while [ "$there" != "${there%/}" ]; do there=${there%/}; done
+  # For x git takes the first of these that is a repo, or a file that names one, as in a linked worktree.
+  for end in /.git '' .git/.git .git; do
+    GIT_DIR=$(git rev-parse --resolve-git-dir "${there:-/}$end" 2>/dev/null) && break
+    [ $? = 128 ] || fails "git rev-parse"   # 128: there is none
+  done
+  export GIT_DIR
+  place=$(git rev-parse --absolute-git-dir 2>/dev/null) || refuse "$unclear"
+  place=${place%/.git}
+  lines=$(echo "$lines" | while read -r _ new ref _; do [ -z "$ref" ] || echo "- $new $ref"; done)
+fi
+
+# --- A branch that moves.
+counts || exit 0
+
+# names: from addresses on stdin, the part that names the repo. git@github.com:o/r.git and https://github.com/o/r give o/r.
+names() { sed -E -e 's#/*$##' -e 's#\.git$##' -e 's#^.*[:/]([^:/]+/[^:/]+)$#\1#'; }
+# theirs: sets refs to where this repo keeps the same branch of its remotes. The star doesn't take a remote with a slash in its name.
+theirs() {
+  local upstream remote
+  remote=$(git remote) || fails "git remote"
+  refs="refs/remotes/*/$branch $(echo "$remote" | sed -n "s#.*/.*#refs/remotes/&/$branch#p")"
+  # A main can track a branch of another name, such as origin/trunk. That one counts when the remote has no main.
+  upstream=$(git for-each-ref --format='%(upstream) %(upstream:remotename)' "$ref") || fails "git for-each-ref"
+  case $upstream in refs/remotes/*) ;; *) return ;; esac
+  git rev-parse -q --verify "refs/remotes/${upstream#* }/$branch" >/dev/null
+  case $? in 0) ;; 1) refs="$refs ${upstream% *}" ;; *) fails "git rev-parse" ;; esac
+}
+# follows: the branch goes to a commit that the same branch has on a remote.
+follows() {
+  local tips fetched
+  theirs
+  # The newest one there, also when the same fetch brings it.
+  tips=$(git for-each-ref --format='%(objectname)' $refs
+    echo "$lines" | sed -n "s#^[^ ]* \([^ ]*\) refs/remotes/[^/ ]*/$branch *\$#\1#p")
+  case $newline$tips$newline in *"$newline$new$newline"*) return 0 ;; esac
+  # One that it had before, and only onwards. Another agent's fetch can move the remote's branch on during a merge.
+  if [ -n "$now" ] && git merge-base --is-ancestor "$now" "$new" 2>/dev/null &&
+    [ -n "$(git for-each-ref --contains "$new" $refs)" ]; then return 0; fi
+  # A pull by address, or in a clone that holds one branch only, leaves nothing but a line in FETCH_HEAD.
+  fetched=$(sed -n "s#^${new}[[:space:]]*branch '$branch' of ##p" "$(git rev-parse --git-path FETCH_HEAD)" 2>/dev/null | names)
+  if [ -n "$fetched" ] && git remote -v | awk '{ print $2 }' | names | grep -Fxi -e "$fetched" >/dev/null; then return 0; fi
+  # After `git pull origin HEAD` the line holds the address alone, and refs/remotes/origin/HEAD says which branch that is.
+  fetched=$(sed -n "s#^${new}[[:space:]]*\([^ ]*\)\$#\1#p" "$(git rev-parse --git-path FETCH_HEAD)" 2>/dev/null | names)
+  [ -n "$fetched" ] && git remote -v | while read -r name address _; do
+    [ "$(git symbolic-ref -q "refs/remotes/$name/HEAD")" != "refs/remotes/$name/$branch" ] || echo "$address"
+  done | names | grep -Fxi -e "$fetched" >/dev/null
+}
+# drops: the branch goes, and nothing is lost. git packs the branches when it cleans up, and then removes the file of each one
+# that it has packed. It names the commit then. Before a command removes a packed branch, git asks once without naming it.
+drops() {
+  local packed kept
+  packed=$(git rev-parse --git-path packed-refs) || fails "git rev-parse"
+  [ "$old" = "$now" ] && grep -Fx "$now $ref" "$packed" >/dev/null 2>&1 && return
+  [ "$command" != "  " ] || fails ps
+  case $command in *" branch "*) ;; *) return 1 ;; esac
+  case $command in *" -d "* | *" -D "* | *" --delete "*) ;; *) return 1 ;; esac
+  theirs
+  kept=$(git for-each-ref --contains "$now" $refs) || fails "git for-each-ref"
+  [ -n "$kept" ]
+}
+has() { git rev-parse -q --verify "$1" >/dev/null; }
+half() { echo "The $1 is half done. This takes it back, and what was resolved by hand goes with it: $2${3:+$newline$3}"; }
+# left: what a refused command leaves behind in this folder, and what takes it back. Work that was staged before must survive it.
+left() {
+  local dir name guard way
+  dir=$(git rev-parse --absolute-git-dir)
+  # git writes this name only when a rebase of this kind stops.
+  name=$(cat "$dir/rebase-apply/head-name" 2>/dev/null || echo "$ref")
+  guard="If the guard refuses that on $branch, hand this command to the user."
+  if [ "$(cat "$dir/rebase-merge/head-name" 2>/dev/null)" = "$ref" ]; then half rebase "git rebase --abort"; return
+  elif [ -d "$dir/rebase-apply" ] && [ ! -f "$dir/rebase-apply/applying" ] && [ "$name" = "$ref" ]; then
+    way="git rebase --quit && git switch $branch"
+    if [ ! -f "$dir/rebase-apply/autostash" ]; then half rebase "$way"
+    else half rebase "$way && git stash pop --index" "git has stashed your changes. After the first command git stash list has them, and the last one brings them back."; fi
+    return
+  elif [ "$(git symbolic-ref -q HEAD)" = "$ref" ]; then
+    if [ -f "$dir/rebase-apply/applying" ]; then half patch "git am --abort" "$guard"; return
+    elif [ -f "$dir/MERGE_HEAD" ]; then half merge "git merge --abort"; return
+    elif has CHERRY_PICK_HEAD || grep -q '^pick' "$dir/sequencer/todo" 2>/dev/null; then half cherry-pick "git cherry-pick --abort" "$guard"; return
+    elif has REVERT_HEAD || [ -d "$dir/sequencer" ]; then half revert "git revert --abort" "$guard"; return
+    # A merge with --autostash puts every change away before it begins.
+    elif has MERGE_AUTOSTASH; then echo "git has stashed your changes. This brings them back: git read-tree -m -u $new HEAD && git stash store MERGE_AUTOSTASH && git update-ref -d MERGE_AUTOSTASH && git stash pop --index"; return; fi
+  fi
+  case $command in *" commit "*) echo "Nothing is lost: what was staged still is, and it comes along to a branch of your own: git switch -c <type>/<description>"; return ;; esac
+  # git has often changed something here before it asks about the branch.
+  echo "$branch hasn't moved."
+  case $command in
+    *" merge "* | *" cherry-pick "* | *" revert "* | *" checkout "* | *" switch "* | *" reset "*"--hard "* | *" reset "*"--keep "* | *" reset "*"--merge "*)
+      # A new branch on the commit that is checked out leaves the files alone. A pull starts a merge.
+      [ "$new" = "$(git rev-parse HEAD)" ] ||
+        echo "The files here are those of another commit already. This takes them back and keeps your own changes, or stops: git read-tree -m -u $new HEAD"
+      case $command in *" --hard "*) echo "What the reset has overwritten doesn't come back." ;; esac ;;
+    # Two spaces: ps gives no answer.
+    *" reset "* | "  ")
+      echo "git may have changed the index and the files here before it asked. If git status shows staged changes that aren't yours, this unstages everything and leaves each file as it is: git reset" ;;
+    *" rebase "*) git symbolic-ref -q HEAD >/dev/null || echo "This goes back to it: git switch $branch" ;;
+  esac
+}
+
+while read -r old new ref _; do
+  branch_of "$ref" || continue
+  what="to move $branch in $place"
+  now=$(git rev-parse -q --verify "$ref")
+  case $? in 0 | 1) ;; *) fails "git rev-parse" ;; esac   # 1: there is no such branch
+  case $new in *[!0]*) ;; *) new='' ;; esac
+  [ "$new" != "$now" ] || continue
+  push_main && continue
+  command=" $(ps -o args= -p "$PPID" 2>/dev/null) "
+  if [ -z "$new" ]; then
+    what="to delete $branch in $place"
+    drops || refuse "$what"
+  else
+    follows || refuse "$what, because it only follows the $branch of the remote here" "$(left)"
+  fi
+done <<EOF
+$lines
+EOF
+exit 0

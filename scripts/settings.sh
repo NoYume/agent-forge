@@ -1,19 +1,22 @@
 #!/usr/bin/env bash
 # Keep the owner's part of ~/.claude/settings.json in step with settings/claude.json.
 # Claude Code and Orca both rewrite that file, so it is merged key by key and never linked.
-#   settings.sh status   in-sync | unpushed (a push goes through, or leaves out only a home-guard that doesn't work) |
-#                        drift: <keys> (these changed outside agent-forge: the live file has neither the value of the last
+#   settings.sh status   in-sync | unpushed (a push goes through, or leaves out only a home-guard or refs-guard that doesn't
+#                        work) | drift: <keys> (these changed outside agent-forge: the live file has neither the value of the last
 #                        push nor agent-forge's)
 #   settings.sh diff     name those keys, and show where the live file differs on the owned ones
 #   settings.sh pull     copy the live values into this checkout's settings/claude.json
 #   settings.sh push     write agent-forge's values into the live file; stops on drift
 #                        unless --force. A home-guard that doesn't work holds back only itself: its variable stays as the
-#                        live file has it, the rest is pushed, and the status is 1
+#                        live file has it, the rest is pushed, and the status is 1. A refs-guard that doesn't work goes out of
+#                        the live file, because git would refuse every commit and fetch
 #   settings.sh wrapper  say in one line why a session's commands run without protection (status 1 when home-guard doesn't work)
 #                        or not at all (status 2); nothing when all is well
 #   settings.sh unwrap   take the wrapper out of the live file and nothing else, for when it doesn't work. It comes back with the
 #                        next push that finds it working
-#   settings.sh try <wrapper>  say why this wrapper doesn't work, with status 1; nothing when it does
+#   settings.sh hook     say in one line why git runs no refs-guard in a session (status 1 when refs-guard doesn't work); nothing
+#                        when it does
+#   settings.sh try <file>  say why this home-guard or refs-guard doesn't work, with status 1; nothing when it does
 # Run pull from a worktree, so the change reaches the live checkout through a PR.
 set -euo pipefail
 
@@ -29,17 +32,26 @@ owned='["attribution","autoMode","effortLevel","enabledPlugins","extraKnownMarke
 foreign='\.orca/agent-hooks'
 # Variables in env that agent-forge owns. Claude Code takes a value as it stands, so the file in the repo has $HOME/.claude in
 # front of a path, and the live file the real folder. push refuses a key of settings/claude.json that is in neither list.
-ours='["CLAUDE_CODE_SHELL_PREFIX"]'
+# git reads its config from the GIT_CONFIG variables too. They name review/refs-guard as a hook.
+ours='["CLAUDE_CODE_SHELL_PREFIX","GIT_CONFIG_COUNT","GIT_CONFIG_KEY_0","GIT_CONFIG_VALUE_0","GIT_CONFIG_KEY_1","GIT_CONFIG_VALUE_1","GIT_CONFIG_KEY_2","GIT_CONFIG_VALUE_2"]'
 
 defs='def swap_folder($from; $to): if type == "string" and startswith($from + "/") then $to + ltrimstr($from) else . end;
       def our_env($from; $to): (.env // {}) | with_entries(select(.key | IN($ours[])) | .value |= swap_folder($from; $to));
+      def git_config: with_entries(select(.key | test("^GIT_CONFIG_(COUNT|(KEY|VALUE)_[0-9]+)$")));
+      def wrong_config: [(.env // {} | git_config) as $e | $e | keys[] | capture("_(?<n>[0-9]+)$").n | . as $n | $e["GIT_CONFIG_KEY_" + $n]
+        | if . == null then "GIT_CONFIG_VALUE_\($n) without GIT_CONFIG_KEY_\($n). Take the value out of the file"
+          elif tostring | startswith("hook.agent-forge-") then empty
+          else "GIT_CONFIG variables of another tool. Move what they set into ~/.gitconfig" end][0];
       def foreign: any(.hooks[]?; (.command // "") | test($foreign));
       def mixed: any(.hooks[]?; (.command // "") | test($foreign)) and any(.hooks[]?; (.command // "") | test($foreign) | not);'
 
-# The owned keys of the live file, plus the hook groups and variables no other tool owns.
+# The owned keys of the live file, plus the hook groups and variables no other tool owns. git reads one list of GIT_CONFIG
+# variables, and a value in it can be a password. With another tool's in it, the script neither shows, copies nor replaces any.
 extract() {
   jq --argjson owned "$owned" --arg foreign "$foreign" --argjson ours "$ours" --arg claude "$CLAUDE" "$defs"'
-    if any(.hooks[]?[]?; mixed) then error("a hook group mixes agent-forge hooks with another tool'"'"'s") else . end
+    if any(.hooks[]?[]?; mixed) then error("a hook group mixes agent-forge hooks with another tool'"'"'s")
+      elif wrong_config then error("env holds " + wrong_config)
+      else . end
     | . as $s
     | reduce $owned[] as $k ({}; if ($s | has($k)) then .[$k] = $s[$k] else . end)
     | .hooks = (($s.hooks // {})
@@ -49,19 +61,23 @@ extract() {
 }
 # The wrapper that settings/claude.json names, as the live file has to name it. Empty when it names none.
 wrapper() { jq -r --argjson ours "$ours" --arg foreign '' --arg claude "$CLAUDE" "$defs"'our_env("$HOME/.claude"; $claude).CLAUDE_CODE_SHELL_PREFIX // empty' "$mine"; }
+# limited <command>: prints what the command says and gives its status. perl reads until all that it started has closed the output.
+# After 5 seconds it ends that and says so, and the status is 142.
+limited() {
+  perl -e '$SIG{ALRM} = sub { kill KILL => -$p; print "\nit takes longer than 5 seconds\n"; exit 142 }; defined($p = open OUT, "-|") or die "$!\n";
+    if (!$p) { setpgrp; open STDERR, ">&STDOUT"; exec @ARGV; exit 127 }
+    alarm 5; print while <OUT>; close OUT; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$@" 2>&1
+}
 # works <wrapper>: asks through it whether a command can write the live file or hooks/, and on a Mac the answer has to be no. The
 # live file alone doesn't tell, because it can be locked. It asks as a hook, and as a Bash call with and without a snapshot of the
 # shell. The wrapper tells these apart by the text in front. The answer repeats a word from stdin, because git-guard.sh reads the
 # call there and refuses nothing without one. The number before that text is the status with which the command ends. The wrapper
 # has to give it back, because a session takes its status for that of the command. When the wrapper doesn't work, why says so.
-# perl reads until all that it started has closed the output, and after 5 seconds it ends that.
 works() {
   local shell=bash form own rc
   [[ ! -d /System/Library ]] || shell=zsh
   for form in '2 ' "0 source /x/shell-snapshots/snapshot-$shell-x 2>/dev/null || true && " '3 { \builtin shopt -u extglob failglob; } 2>/dev/null || true && '; do
-    own=${form%% *} rc=0; why=$(echo heard | perl -e '$SIG{ALRM} = sub { kill KILL => -$p; exit 142 }; defined($p = open OUT, "-|") or die "$!\n";
-      if (!$p) { setpgrp; open STDERR, ">&STDOUT"; exec qw(bash -c "$@" _), @ARGV }
-      alarm 5; print while <OUT>; close OUT; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$1" "${form#* }read -r word; [ -w $(printf %q "$live") ] || [ -w $(printf %q "$CLAUDE/hooks") ] && echo \"open \$word\" || echo \"shut \$word\"; exit $own" 2>&1) || rc=$?
+    own=${form%% *} rc=0; why=$(echo heard | limited bash -c '"$@"' _ "$1" "${form#* }read -r word; [ -w $(printf %q "$live") ] || [ -w $(printf %q "$CLAUDE/hooks") ] && echo \"open \$word\" || echo \"shut \$word\"; exit $own") || rc=$?
     case $rc:${why##*$'\n'} in   # the owner's .zshenv can print something first
       "$own:shut heard") continue ;;
       "$own:open heard") [[ -d /System/Library ]] || continue; why="a command can still write $live or $CLAUDE/hooks" ;;
@@ -72,6 +88,44 @@ works() {
     esac
     return 1
   done
+}
+# old_git: sets version, and is true when the first git on the PATH starts no hook from its config, as before 2.54.
+old_git() {
+  local major minor number
+  version=$(git --version 2>&1) || version="an error at --version"
+  read -r _ _ number _ <<<"$version"
+  IFS=. read -r major minor _ <<<"$number"
+  ! [[ $major =~ ^[0-9]+$ && $minor =~ ^[0-9]+$ ]] || (( major < 2 || (major == 2 && minor < 54) ))
+}
+# try_hook <refs-guard>: runs git with it in a throwaway repo that seems to come from GitHub, with the variables of
+# settings/claude.json. Prints what goes wrong. git takes any error in the hook for a refusal, so a broken one would stop every
+# commit and fetch of every session.
+try_hook() (
+  fails() { echo "$1 with it: $(tail -n 1 <<<"$out")"; exit 1; }
+  if old_git; then echo "it needs git 2.54 or newer, and $(command -v git) gives $version"; exit 1; fi
+  if [[ $1 == *[[:space:]]* ]]; then echo "git can't start it from a path with a space, such as $CLAUDE"; exit 1; fi
+  if [[ ! -x $1 ]]; then echo "it is missing or can't be started"; exit 1; fi
+  dir=$(mktemp -d) || { echo "there is no temporary folder to try it in"; exit 1; }
+  trap 'rm -rf "$dir"' EXIT
+  unset $(git rev-parse --local-env-vars)
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@b.c GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@b.c
+  out=$(exec 2>&1; git init -q -b main "$dir/r" && cd "$dir/r" && git commit -q --allow-empty -m 1 && git clone -q --bare . "$dir/b.git" &&
+    git remote add origin git@github.com:o/r.git && git update-ref refs/remotes/origin/main "$(git commit-tree -p HEAD -m 2 'HEAD^{tree}')") &&
+    cd "$dir/r" || { echo "no throwaway repo could be made to try it: $(tail -n 1 <<<"$out")"; exit 1; }
+  while IFS= read -r pair; do export "$pair"; done < <(jq -r --arg file "$1" --arg foreign '' "$defs"'
+    .env // {} | git_config | to_entries[] | "\(.key)=\(if .value == "$HOME/.claude/hooks/refs-guard" then $file else .value end)"' "$mine")
+  out=$(limited git switch -q -c x && limited git commit -q --allow-empty -m 3) || fails "a commit on a branch fails"
+  out=$(limited git fetch -q "$dir/b.git" '+refs/heads/*:refs/remotes/b/*') || fails "a fetch fails"
+  out=$(limited git switch -q main && limited git merge -q --ff-only origin/main) || fails "an update of main from the remote fails"
+  if out=$(limited git commit -q --allow-empty -m 4); then echo "a commit on main isn't refused with it"; exit 1; fi
+  [[ $out == *'refs-guard: refused'* ]] || fails "a commit on main fails, but it isn't refused"
+) </dev/null
+# about_hook: sets about to what "settings.sh hook" says. False when the installed hook doesn't work.
+about_hook() {
+  local at=$CLAUDE/hooks/refs-guard
+  about=''
+  if ! why=$(try_hook "$at"); then about="refs-guard is off, because $at doesn't work: $why. A session start brings it back once it works."; return 1; fi
+  [[ $hook == on ]] || about="refs-guard is off, because $live doesn't name it as settings/claude.json does. In your own terminal, $FORGE/scripts/link.sh repairs that or says what is in the way."
 }
 way_out="In your own terminal, $FORGE/scripts/link.sh puts agent-forge's files back. If that doesn't help, $FORGE/scripts/settings.sh unwrap switches it off until it works again."
 # about_wrapper: sets about to what "settings.sh wrapper" says, and gives its status. Without a wrapper in settings/claude.json it
@@ -95,15 +149,18 @@ writable() {
 # same <JSON> <JSON>: jq writes into variables, because a reader that stops at the first difference can make it complain.
 same() { local a b; a=$(jq -S . <<<"$1") && b=$(jq -S . <<<"$2") && [[ $a == "$b" ]]; }
 
+if [[ ${1:-} == try && ${2##*/} == refs-guard ]]; then try_hook "$2"; exit; fi
 if [[ ${1:-} == try ]]; then works "$2" || { echo "$why"; exit 1; }; exit 0; fi
 [[ -f $live && ! -L $live ]] || { echo "settings.sh: $live must be a regular file" >&2; exit 1; }
 cmd=${1:-status}
 
 if [[ $cmd == pull ]]; then
   before=$(wrapper 2>/dev/null) || before=''
+  count=$(jq -r '.env.GIT_CONFIG_COUNT // empty' "$mine" 2>/dev/null) || count=''
   extract > "$mine.tmp" || { rm -f "$mine.tmp"; echo "settings.sh: nothing was pulled" >&2; exit 1; }
   mv "$mine.tmp" "$mine"
   if [[ -n $before && -z $(wrapper) ]]; then echo "settings: the live file doesn't name home-guard, so it is out of $mine too" >&2; fi
+  if [[ $(jq -r '.env.GIT_CONFIG_COUNT // empty' "$mine") != "$count" ]]; then echo "settings: the live file doesn't name refs-guard as $mine did, so that is changed too" >&2; fi
   echo "pulled into $mine"
   exit 0
 fi
@@ -121,7 +178,12 @@ now=$(extract)
 want=$(cat "$mine")
 prefix=$(wrapper)
 inlive=$(jq -r '.env.CLAUDE_CODE_SHELL_PREFIX // empty' "$live")   # the wrapper that the live file names
-named=false; if [[ $inlive == "$prefix" ]]; then named=true; fi
+# Whether the live file names refs-guard as settings/claude.json does: on or off, and none when that has no hook for git.
+hook=$(jq -r --argjson ours "$ours" --arg foreign '' --arg claude "$CLAUDE" --slurpfile live "$live" "$defs"'
+  [our_env("$HOME/.claude"; $claude), $live[0].env // {}] | map(git_config) | if .[0] == {} then "none" elif .[0] == .[1] then "on" else "off" end' "$mine")
+# stops: git starts the file for every commit and fetch, and takes its error for a refusal. Here it is asked about a branch x.
+if [[ $hook == on ]] && ! limited sh -c 'echo "0 0 refs/heads/x" | "$0" prepared' "$CLAUDE/hooks/refs-guard" </dev/null >/dev/null; then hook=stops; fi
+named=false; if [[ $inlive == "$prefix" && $hook != off && $hook != stops ]]; then named=true; fi
 # Without a base that can be read, each key that the live file has counts as changed when agent-forge has another value. Only
 # the first push on a machine, when the live file has no hook of agent-forge yet, writes over those. A variable that is gone is
 # no such change, so the push after unwrap brings it back.
@@ -145,6 +207,15 @@ case $cmd in
     rc=0; about_wrapper || rc=$?
     if [[ -n $about ]]; then echo "$about"; fi
     exit "$rc" ;;
+  hook)
+    # The file is link.sh's, which tried it. So with a git that knows such hooks and the variables in place, it is on.
+    rc=0 about=''
+    if [[ $hook == off ]] || { [[ $hook != none ]] && old_git; }; then about_hook || rc=$?
+    elif [[ $hook == stops ]]; then
+      rc=1 about="git refuses every commit and fetch of a session, because $CLAUDE/hooks/refs-guard doesn't work. In your own terminal, $FORGE/scripts/link.sh repairs that or says what is in the way."
+    fi
+    if [[ -n $about ]]; then echo "$about"; fi
+    exit "$rc" ;;
   push)
     if [[ $(git -C "$FORGE" rev-parse --git-dir 2>/dev/null) == *"/worktrees/"* ]]; then
       echo "settings.sh: push runs from the live checkout, not a worktree" >&2; exit 1
@@ -161,12 +232,18 @@ case $cmd in
     fi
     # Every command of every session runs through the wrapper, so one that doesn't work is never added. One that is live stays,
     # because only the owner switches the protection off.
-    rc=0 pushing=$ours done="in sync"
-    if [[ -n $prefix ]] && ! about_wrapper; then rc=1 pushing=$(jq -c '. - ["CLAUDE_CODE_SHELL_PREFIX"]' <<<"$ours"); fi
+    rc=0 pushing=$ours done="in sync" said=''
+    if [[ -n $prefix ]] && ! about_wrapper; then rc=1 said=$about pushing=$(jq -c '. - ["CLAUDE_CODE_SHELL_PREFIX"]' <<<"$ours"); fi
+    # A refs-guard that doesn't work leaves the live file, because git would refuse every commit and fetch.
+    if [[ $hook != none ]] && ! about_hook; then
+      rc=1 state=unpushed said+=${said:+$'\n'settings: }$about
+      if [[ $hook != off ]]; then said+=" Restart the sessions that are still open, because they still use it."; fi
+      want=$(jq --arg foreign '' "$defs"'(.env | git_config) as $out | .env |= with_entries(select($out[.key] == null))' <<<"$want")
+    fi
     if [[ $state != in-sync ]]; then
       writable "$@"
       tmp=$(mktemp "$CLAUDE/.settings.XXXXXX")
-      jq --argjson owned "$owned" --arg foreign "$foreign" --argjson ours "$pushing" --arg claude "$CLAUDE" --slurpfile m "$mine" "$defs"'
+      jq --argjson owned "$owned" --arg foreign "$foreign" --argjson ours "$pushing" --arg claude "$CLAUDE" --slurpfile m <(echo "$want") "$defs"'
         $m[0] as $mine | . as $live
         | reduce $owned[] as $k ($live; if ($mine | has($k)) then .[$k] = $mine[$k] else del(.[$k]) end)
         | (($live.hooks // {}) | keys_unsorted) as $le
@@ -190,8 +267,8 @@ case $cmd in
       mv "$noted" "$base"
     fi
     if (( rc == 0 )) || [[ $done != "in sync" ]]; then echo "settings: $done"; fi
-    if (( rc )); then echo "settings: $about" >&2; fi
+    if (( rc )); then echo "settings: $said" >&2; fi
     exit "$rc" ;;
   *)
-    echo "usage: settings.sh status|diff|pull|push [--force]|wrapper|unwrap|try <wrapper>" >&2; exit 64 ;;
+    echo "usage: settings.sh status|diff|pull|push [--force]|wrapper|unwrap|hook|try <file>" >&2; exit 64 ;;
 esac

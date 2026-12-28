@@ -62,7 +62,7 @@ pull() {
 # committed don't reach ~/.claude from here. link.sh leaves out a guard with uncommitted changes itself.
 committed() {
   [[ -z $(git -C "$FORGE" diff --name-only dev -- scripts settings 2>&1
-          git -C "$FORGE" diff --name-only dev HEAD -- review/git-guard.sh review/home-guard review/home-guard.sb 2>&1) ]]
+          git -C "$FORGE" diff --name-only dev HEAD -- review/git-guard.sh review/home-guard review/home-guard.sb review/refs-guard 2>&1) ]]
 }
 
 # update: pulls, and brings ~/.claude up to date with the checkout, also when somebody else has moved that or a copy is damaged.
@@ -113,6 +113,7 @@ work() {
 # Everything runs inside main, so bash has read the whole file before a merge replaces it.
 main() {
   local said rc=0
+  unset GIT_CONFIG_COUNT         # review/refs-guard is on in here too, and a broken one would keep its own repair away
   [[ -t 0 ]] || cat >/dev/null   # the hook's JSON input is not needed
   said=$(work) || rc=2
   [[ -n $said ]] || return "$rc"

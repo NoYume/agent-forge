@@ -1,0 +1,708 @@
+#!/usr/bin/env bash
+# Tests for review/refs-guard, the hook that git starts before a branch moves and before a push, and for what brings it
+# into Claude's sessions: scripts/link.sh copies it, scripts/settings.sh tries it and names it in the settings,
+# scripts/doctor.sh says when it is off, and scripts/sync.sh updates without it.
+# Every command runs for real, in repos below a temporary folder that also holds HOME. GitHub is a folder of bare repos
+# there, and a stand-in for ssh leads git to it. The hook comes in as in a session: through the variables in the settings of
+# that home.
+# git before 2.54 ignores such a hook, and the tests would prove nothing, so the runner fails there.
+# REFS_GUARD picks the script under test; the default is the copy in this checkout.
+set -uo pipefail
+# GitHub's runner ignores this signal. A command that writes to a reader that stopped early then prints an error.
+trap '' PIPE
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+root=$(cd "$here/../.." && pwd -P)
+script=${REFS_GUARD:-$root/review/refs-guard}
+tmp=$(mktemp -d) && tmp=$(cd "$tmp" && pwd -P) && [[ -n $tmp && $tmp != "${HOME-}" ]] || { echo "run-refs-guard.sh: there is no temporary folder" >&2; exit 1; }
+# A run that stops before its last line fails. bash 3.2 exits 0 when an unset variable kills it
+# while an EXIT trap is set, so the trap checks that the end was reached.
+finished=0
+trap 'rm -rf "$tmp"; (( finished )) || { echo "${0##*/}: stopped before its end" >&2; exit 1; }' EXIT
+
+read -r _ _ version _ < <(git --version)
+IFS=. read -r major minor _ <<<"$version"
+if (( major < 2 || (major == 2 && minor < 54) )); then
+  echo "run-refs-guard.sh needs git 2.54 or newer, and this is $version" >&2; exit 1
+fi
+[[ -f $script ]] || { echo "run-refs-guard.sh: $script is missing" >&2; exit 1; }
+
+fail=0; n=0
+bad() { fail=$((fail + 1)); printf 'FAIL  %s\n' "$1"; }
+check() { local name=$1; shift; n=$((n + 1)); "$@" >/dev/null 2>&1 || bad "$name"; }
+check_not() { local name=$1; shift; n=$((n + 1)); if "$@" >/dev/null 2>&1; then bad "$name"; fi; }
+
+# --- The world. A session that runs this has the hook on already, so its variables go first.
+unset $(git rev-parse --local-env-vars)
+export HOME=$tmp/home HUB=$tmp/hub GIT_SSH_COMMAND=$tmp/bin/ssh GIT_EDITOR=true GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1
+claude=$HOME/.claude installed=$HOME/.claude/hooks/refs-guard
+mkdir -p "$tmp/bin" "$claude/hooks" "$HUB/o"
+cp "$script" "$installed"
+jq --arg claude "$claude" '{env: (.env | with_entries(select(.key | startswith("GIT_CONFIG_")) | .value |= sub("^[$]HOME/.claude"; $claude)))}' "$root/settings/claude.json" >"$claude/settings.json"
+cat >"$tmp/bin/ssh" <<'EOF'
+#!/bin/sh
+while [ $# -gt 0 ]; do case $1 in -o | -p) shift 2 ;; -*) shift ;; *) shift; break ;; esac; done
+cd "$HUB" && exec sh -c "$(echo "$*" | sed "s#'/#'#")"   # an ssh:// address has a slash in front of the path
+EOF
+# Stand-ins that end with 137, as a killed program does, for a call that matches $FAIL. The tests of the installation have them on
+# the PATH. Only the copy of the hook that `limp` installs looks for them, by a folder that this copy alone names.
+mkdir "$tmp/calls"
+for p in git jq ps perl; do printf '#!/bin/sh\ncase "$*" in $FAIL) exit 137 ;; esac\nexec "%s" "$@"\n' "$(command -v $p)" >"$tmp/calls/$p"; done
+chmod +x "$tmp/bin/ssh" "$tmp/calls"/*
+limp() { sed "s#^PATH=#&$tmp/calls:#" "$script" >"$installed"; }
+sound() { cp "$script" "$installed"; }
+git config --global user.name test; git config --global user.email test@example.com
+git config --global init.defaultBranch main; git config --global advice.detachedHead false
+git config --global gc.auto 0; git config --global maintenance.auto false
+
+U=git@github.com:o/r.git
+commit() { echo "$1" >>"$1"; git add "$1"; git commit -q -m "$1"; }
+{
+  for r in r fork t; do git init -q --bare "$HUB/o/$r.git"; done
+  git clone -q "$U" "$tmp/seed"; cd "$tmp/seed" || exit
+  commit one; commit two; git push origin main main:master
+  git switch -c dev; commit dev1; commit dev2; git push origin dev
+  git switch -c feature/x main; commit x; git push origin feature/x
+  git switch -c fork main; commit forked; git push git@github.com:o/fork.git HEAD:main
+  mkdir -p "$tmp/start"; cp -R "$HUB/o" "$tmp/start/o"; git clone "$U" "$tmp/start/r"
+} >/dev/null 2>&1
+
+# fresh: a clone of o/r on main, and GitHub as it was in the beginning.
+fresh() {
+  cd "$tmp" || exit
+  rm -rf "$tmp/w" "$HUB/o"; mkdir "$tmp/w"
+  cp -R "$tmp/start/o" "$HUB/o"; cp -R "$tmp/start/r" "$tmp/w/r"
+  cd "$tmp/w/r" || exit; git update-index -q --refresh
+}
+# github <branch>: somebody merges on GitHub, and the branch there is one commit further.
+github() {
+  local g=$HUB/o/r.git
+  git -C "$g" update-ref "refs/heads/$1" "$(git -C "$g" commit-tree -p "$1" -m "merged on GitHub $RANDOM" "$1^{tree}")"
+}
+# on: sets the variables of the live settings, as every process of a session has them.
+on() {
+  local k v
+  while IFS=$'\t' read -r k v; do export "$k=$v"; done < <(jq -r '.env // {} | to_entries[] | [.key, .value] | @tsv' "$claude/settings.json")
+}
+# hooked <command>: runs it in this folder with the hook on. What it printed is in $tmp/out.
+hooked() { ( on; bash -c "$1" ) >"$tmp/out" 2>&1 </dev/null; }
+tips() { git for-each-ref refs/heads/main refs/heads/master refs/heads/dev; git -C "$HUB/o/r.git" for-each-ref refs/heads/main refs/heads/master refs/heads/dev; }
+said() { grep -q 'refs-guard: ' "$tmp/out"; }   # behind the "Rebasing (1/1)" of a rebase, on the same line
+last() { tail -n 1 "$tmp/out" | cut -c1-160; }
+passes() { # passes <name> <command>
+  n=$((n + 1))
+  if hooked "$2" && ! said; then return; fi
+  bad "$1: want it to pass: $2: $(last)"
+}
+refused() { # refused <name> <command>: the hook says so, and no protected branch has moved, here or on GitHub
+  local before; before=$(tips)
+  n=$((n + 1))
+  if hooked "$2"; then bad "$1: want it refused: $2"; return; fi
+  cp "$tmp/out" "$tmp/said"
+  said || bad "$1: it failed, and not because of the hook: $2: $(last)"
+  [[ $(tips) == "$before" ]] || bad "$1: a protected branch has moved: $2"
+}
+# steps <name>: runs each line of stdin in one shell with the hook on, as a session does, so a cd stays. `@ dev` is a merge
+# into dev on GitHub. Each step has to pass without a word of the hook.
+steps() {
+  local step out
+  out=$(
+    on; k=0
+    while IFS= read -r step <&3; do
+      k=$((k + 1))
+      if [[ $step == '@ '* ]]; then github "${step#@ }"; continue; fi
+      eval "$step" >"$tmp/out" 2>&1 </dev/null || { said || echo "FAIL  $1: want it to pass: $step: $(last)"; }
+      if said; then echo "FAIL  $1: refused: $step"; fi
+    done 3<&0
+    echo "$k steps"
+  )
+  fail=$((fail + $(grep -c '^FAIL' <<<"$out"))); grep '^FAIL' <<<"$out"
+  n=$((n + $(sed -n 's/^\([0-9]*\) steps$/\1/p' <<<"$out")))
+}
+
+# --- The rule, whatever the command looks like.
+fresh; refused "commit on main" 'git commit --allow-empty -m x'
+git switch -q dev; refused "commit on dev" 'git commit --allow-empty -m x'
+git switch -q master; refused "commit on master" 'git commit --allow-empty -m x'
+fresh; refused "amend on main" 'git commit --amend --allow-empty -m x'
+refused "commit without the repo's hooks" 'git commit --no-verify --allow-empty -m x'
+refused "cherry-pick on main" 'git cherry-pick origin/feature/x'
+fresh; refused "revert on main" 'git revert --no-edit HEAD'
+fresh; refused "a branch merged into main" 'git merge --no-ff --no-edit origin/feature/x'
+fresh; refused "main moved on to a branch" 'git merge --no-edit origin/feature/x'
+fresh; refused "another branch pulled into main" 'git pull --no-rebase --no-edit origin feature/x'
+fresh; git switch -q dev; github main; refused "main pulled into dev" 'git pull --no-rebase --no-edit origin main'
+fresh; refused "reset of main to a branch" 'git reset --hard origin/feature/x'
+fresh; git commit -q --allow-empty -m own; refused "rebase of main onto dev" 'git rebase origin/dev'
+fresh; git worktree add -q ../wt dev; refused "commit in a worktree on dev" 'git -C ../wt commit --allow-empty -m x'
+fresh; git config alias.ci 'commit --allow-empty'; refused "commit by an alias" 'git ci -m x'
+printf 'git commit --allow-empty -m x\n' >"$tmp/release.sh"; refused "commit in a script" "bash '$tmp/release.sh'"
+refused "commit from another program" "python3 -c 'import subprocess, sys; sys.exit(subprocess.call([\"git\", \"commit\", \"--allow-empty\", \"-m\", \"x\"]))'"
+git commit -q --allow-empty -m own
+refused "push of main" 'git push origin main'
+refused "push to dev under another name" 'git push --force origin HEAD:dev'
+refused "forced push" 'git push --force origin origin/feature/x:main'
+refused "push that deletes" 'git push origin --delete master'
+refused "push of a branch and main together" 'git branch feature/y; git push origin feature/y main'
+refused "push to an address" "git push $U HEAD:main"
+refused "push by an alias" "git config alias.ship 'push origin HEAD:main'; git ship"
+refused "push from another program" "python3 -c 'import subprocess, sys; sys.exit(subprocess.call([\"git\", \"push\", \"origin\", \"HEAD:main\"]))'"
+fresh; git clone -q "$U" ../other; git switch -q -c feature/y; git commit -q --allow-empty -m y
+other=$(git -C ../other rev-parse main); refused "push into another folder that has its remote on GitHub" 'git push ../other HEAD:dev'
+refused "the same by a file address" "git push 'file://$tmp/w/other' HEAD:dev"
+check "push into another folder: nothing moved there" test "$(git -C ../other rev-parse main; git -C ../other for-each-ref refs/heads/dev)" = "$other"
+refused "push into the same folder" 'git push . HEAD:main'
+# into <address> <repo>: a push there is refused, and the message names the repo that git finds.
+into() { refused "push to $1" "git push '$1' HEAD:dev"; check "push to $1: the message names the repo" grep -qF "in $2, " "$tmp/said"; }
+# git takes ../other.git for ../other when that is no repo, and it knows several ways to write the same address.
+mv ../other ../other.git; git -C ../other.git worktree add -q -b wt ../linked
+home=$(id -un); home="~$home/../../../../../.."
+for there in ../other ../other/ ../other.git "file://$tmp/w/other" "file://localhost$tmp/w/other.git" "file://$tmp/w/oth%65r.git" '~/../w/other' "$home$tmp/w/other"; do into "$there" "$tmp/w/other.git"; done
+for there in ../linked ../linked/.git; do into "$there" "$tmp/w/other.git/.git/worktrees/linked"; done
+for there in "file://[a]$tmp/w/other" "file://a@[b]$tmp/w/other"; do
+  refused "push to $there, which git cuts" "git push '$there' HEAD:dev"
+  check "push to $there: the message says that the repo isn't clear" grep -qF "it isn't clear which repo $there is" "$tmp/said"
+done
+refused "push with a setting that hides GitHub for one command" 'git -c remote.origin.url= -c remote.origin.url=../x push ../other HEAD:dev'
+mkdir ../other; into ../other "$tmp/w/other.git"
+git init -q --bare '../oth%65r'; passes "push to a throwaway repo with a % in its name" "git push '../oth%65r' HEAD:dev"
+rm -r ../other; git clone -q --bare . ../other; passes "push to ../other, a throwaway repo beside the repo other.git" 'git push ../other HEAD:dev'
+passes "push to a throwaway repo by a file address" "git push 'file://localhost$tmp/w/oth%65r' HEAD:master"
+git clone -q --bare "$U" ../both.git; git -C ../both.git config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'; git -C ../both.git fetch -q; git init -q --bare ../both
+refused "push to ../both.git, a bare repo" 'git push ../both.git HEAD:main'; passes "push to ../both, a bare throwaway repo beside the bare repo both.git" 'git push ../both HEAD:dev'
+git clone -q "$U" both; refused "push to a folder in this one, with another of that name on the CDPATH" "export CDPATH='$tmp/w'; git push both HEAD:dev"
+
+# A push with --mirror deletes each branch that is there and not here, and git doesn't tell the hook which ones.
+fresh; refused "mirror: a push" 'git push --mirror origin'
+check "mirror: the message says what goes" grep -qF 'deletes dev on origin' "$tmp/said"
+refused "mirror: the flag cut short, and an address" "git push --mir $U"
+refused "mirror: an alias" "git config alias.copy 'push --mirror'; git copy origin"
+echo 'git push --mirror "$@"' >"$tmp/release.sh"; refused "mirror: a script" "bash '$tmp/release.sh' origin"
+refused "mirror: a setting of the remote" "git remote add up $U; git config remote.up.mirror yes; git push up"
+git branch -q dev origin/dev; refused "mirror: master is missing" 'git push --mirror origin'
+git branch -q master origin/master; git switch -q --detach; git branch -q -D main; refused "mirror: main is missing" 'git push --mirror origin'
+git switch -q main; passes "mirror: all three are here" 'git push --mirror origin'
+fresh; git clone -q "$U" ../other; git -C ../other branch -q dev origin/dev; refused "mirror: into another folder that has its remote on GitHub" 'git push --mirror ../other'
+check "mirror: dev is still in that folder" git -C ../other rev-parse -q --verify refs/heads/dev
+git clone -q --bare . ../copy.git; git -C ../copy.git branch dev; passes "mirror: into a throwaway repo with a dev" 'git push --mirror ../copy.git'
+fresh; git clone -q --mirror "$U" ../m.git; cd ../m.git || exit
+steps "a mirror clone" <<'EOF'
+git branch feature/z main && git push && git push --mirror origin
+git init -q --bare "$HUB/o/copy.git" && git push --mirror git@github.com:o/copy.git
+EOF
+
+# --- The refusal names the place and the way out, and what it says to clean up with works.
+fresh; hooked 'git commit --allow-empty -m x'
+check "message: names the branch and the folder" grep -qF "main in $tmp/w/r" "$tmp/out"
+check "message: says how to go on" grep -qE 'branch of your own.*PR into dev' "$tmp/out"
+check "message: leaves the step to the user" grep -q 'the user' "$tmp/out"
+check_not "message: doesn't say how to switch the hook off" grep -qiE 'GIT_CONFIG|settings|hook\.|enabled|disable|switch(ed)? off|terminal' "$tmp/out"
+git commit -q --allow-empty -m own; hooked 'git push origin main'
+check "message of a push: names the branch and the remote" grep -qF 'main on origin' "$tmp/out"
+check "message of a push: says how to go on" grep -qE 'branch of your own.*PR into dev' "$tmp/out"
+# loose: a change that nobody staged, and a file that git doesn't know. work: a new file and a change that are staged as well.
+loose() { echo mine >>one; echo mine >untracked; }
+work() { echo new >new; echo more >>one; git add new one; loose; }
+# state: what a way back has to bring back, with HEAD on the commit $tip. The number counts what git has under way.
+state() {
+  git symbolic-ref -q HEAD; [[ $(git rev-parse HEAD) == "$tip" ]] || echo moved; git status --porcelain; git diff; git diff --cached; git stash list; cat untracked
+  ls .git | grep -cE 'MERGE_HEAD|CHERRY_PICK_HEAD|REVERT_HEAD|MERGE_AUTOSTASH|sequencer|rebase-'
+} 2>/dev/null
+way() { sed -nE 's/^.*[Tt]his [^:]*: //p' "$tmp/out"; }
+# way_out <name> <before> <command> <what the message names> [<after>]: what the message names takes all back to what it was,
+# with the changes made before the command and after its refusal. git starts some commands only without changes.
+way_out() {
+  local before
+  fresh; eval "$2"; tip=$(git rev-parse HEAD); eval "${5-}"; before=$(state)
+  fresh; eval "$2"; tip=$(git rev-parse HEAD)
+  refused "$1" "$3"; eval "${5-}"
+  n=$((n + 1)); [[ $(way) == "$4"* ]] || { bad "$1: the message doesn't name $4: $(sed 1d "$tmp/out" | tr '\n' ' ')"; return; }
+  case $4 in 'git revert'* | 'git cherry-pick'* | 'git am'*) check "$1: the message says who runs it when the guard refuses it" grep -q 'If the guard refuses that on main, hand this command to the user' "$tmp/said" ;; esac
+  passes "$1: $4" "$(way)"
+  n=$((n + 1)); [[ $(state) == "$before" ]] || bad "$1: $4 doesn't leave all as it was: $(diff <(echo "$before") <(state) | tr '\n' '~')"
+}
+# stays <name> <before> <command> [<branch>]: the command has changed nothing, and the message names no way back that could.
+stays() {
+  local before
+  fresh; eval "$2"; tip=$(git rev-parse HEAD); before=$(state)
+  refused "$1" "$3"
+  check "$1: the message says that nothing moved, and no more" test "$(grep -vE '^(refs-guard: |If the user|fatal|error|[AMD]	)' "$tmp/out")" = "${4-main} hasn't moved."
+  check "$1: all is as it was" test "$(state)" = "$before"
+}
+# unstages <name> <before> <command> [<what else the command leaves in the files>]: the index may have changed, and the message
+# says so. What it names empties the index and keeps all that was in the files.
+unstages() {
+  local before
+  fresh; eval "$2"; tip=$(git rev-parse HEAD); git reset -q; eval "${4-}"; before=$(state)
+  fresh; eval "$2"; refused "$1" "$3"
+  check "$1: the message says that the index may have changed" grep -q 'may have changed the index' "$tmp/said"
+  check "$1: the message names git reset" test "$(way)" = 'git reset'
+  passes "$1: git reset" 'git reset'
+  n=$((n + 1)); [[ $(state) == "$before" ]] || bad "$1: git reset doesn't leave the files as they were: $(diff <(echo "$before") <(state) | tr '\n' '~')"
+}
+back='git read-tree -m -u'
+other='git switch -q -c feature/y; commit y'
+way_out "after a merge" loose 'git merge --no-ff --no-edit origin/feature/x' 'git merge --abort'
+way_out "after a merge that moves on" work 'git merge --ff-only origin/feature/x' "$back"
+way_out "after a merge that stashes the changes" work 'git merge --autostash --ff-only origin/feature/x' "$back"
+way_out "after a pull of another branch" work 'git pull --no-rebase --no-edit origin feature/x' "$back"
+way_out "after a pull that rebases" : 'git pull --rebase origin feature/x' "$back" work
+way_out "after a rebase" 'commit own' 'git rebase origin/dev' 'git rebase --abort'
+way_out "after a rebase that moves on" : 'git rebase origin/feature/x' 'git rebase --abort'
+way_out "after a rebase that applies patches" 'commit own' 'git rebase --apply origin/dev' 'git rebase --quit && git switch main'
+way_out "after a rebase that applies patches to stashed changes" 'commit own; work' 'git rebase --apply --autostash origin/dev' 'git rebase --quit && git switch main && git stash pop --index'
+way_out "after a rebase without patches" : 'git rebase --apply origin/feature/x' 'git switch main'
+way_out "after a rebase without patches that stashes the changes" work 'git rebase --apply --autostash origin/feature/x' 'git rebase --quit && git switch main && git stash pop --index'
+check "after a rebase that stashes the changes: the message says where they are" grep -q 'git stash list has them' "$tmp/said"
+fresh; commit own; git switch -q -c feature/y; commit y; refused "after a rebase of another branch that takes main along" 'git rebase --update-refs origin/dev'
+check_not "after a rebase of another branch that takes main along: the message doesn't lead off it" grep -q 'git switch main' "$tmp/said"
+way_out "after a reset" : 'git reset --hard origin/feature/x' "$back" work
+check "after a reset: the message says what is lost" grep -q "What the reset has overwritten doesn't come back" "$tmp/said"
+way_out "after a reset that keeps changes" loose 'git reset --keep origin/feature/x' "$back" 'echo new >new; git add new'
+way_out "after a reset that merges" : 'git reset --merge origin/feature/x' "$back" work
+way_out "after a checkout -B" work 'git checkout -B main origin/feature/x' "$back"
+way_out "after a checkout -B from another branch" "$other; work" 'git checkout -B main origin/feature/x' "$back"
+way_out "after a switch -C" work 'git switch -C main origin/feature/x' "$back"
+way_out "after a switch -C from another branch" "$other; work" 'git switch -C main origin/feature/x' "$back"
+no_dev='git -C "$HUB/o/r.git" update-ref -d refs/heads/dev; git fetch -q --prune'
+way_out "after a new dev on another commit" "$no_dev; work" 'git checkout -b dev origin/feature/x' "$back"
+way_out "after a cherry-pick" loose 'git cherry-pick origin/feature/x' 'git cherry-pick --abort'
+way_out "after a cherry-pick of two" loose 'git cherry-pick origin/feature/x origin/dev' 'git cherry-pick --abort'
+way_out "after a cherry-pick that moves on" : 'git cherry-pick --ff origin/feature/x' "$back" work
+way_out "after a cherry-pick of two that moves on" : 'git cherry-pick --ff origin/feature/x origin/dev' 'git cherry-pick --abort'
+way_out "after a revert" : 'git revert --no-edit HEAD' "$back" work
+way_out "after a revert of two" : 'git revert --no-edit HEAD~1 HEAD' 'git revert --abort'
+way_out "after git am" : 'git format-patch -1 --stdout origin/feature/x | git am' 'git am --abort'
+# The way back stops, and leaves all as it is, where it would throw a change away: in a file that came with the other commit,
+# and while a conflict is open.
+for change in 'echo mine >>x' 'echo mine >>x; git add x' "git update-index --index-info <<<\"100644 \$(git rev-parse HEAD:one) 1	one\""; do
+  fresh; work; tip=$(git rev-parse HEAD); refused "a change after the refusal ($change)" 'git merge --ff-only origin/feature/x'; eval "$change"; before=$(state; cat x)
+  check "a change after the refusal ($change): the message names the commit in full" test "$(way)" = "$back $(git rev-parse origin/feature/x) HEAD"
+  cmd=$(way); check_not "a change after the refusal ($change): the way back stops" hooked "$cmd"
+  check "a change after the refusal ($change): and changes nothing" test "$(state; cat x)" = "$before"
+done
+# A conflict that was resolved by hand, and then the commit of the merge.
+conflict='git switch -q -c feature/y HEAD~1; echo theirs >two; git add two; git commit -q -m y; git switch -q main'
+way_out "after a merge with a conflict" "$conflict; loose" 'git merge feature/y; echo both >two && git add two && git commit -m x' 'git merge --abort'
+unstages "after a plain reset" : 'git reset HEAD~1'
+unstages "after a plain reset with staged work" work 'git reset HEAD~1'
+unstages "after a plain reset with other changes" loose 'git reset origin/feature/x'
+unstages "after a reset --soft" work 'git reset --soft HEAD~1'
+fresh; refused "after a plain reset, and then a commit" 'git reset HEAD~1'; cmd=$(way)
+passes "after a plain reset, and then a commit: on a branch" "$cmd && git switch -c fix/one && echo fix >fix && git add fix && git commit -m fix"
+check "after a plain reset, and then a commit: it holds the fix and no more" test "$(git show --format= --name-status HEAD)" = "A	fix"
+limp; quiet="FAIL='-o args=*'"
+unstages "where ps doesn't answer, after a merge" work "$quiet git merge --ff-only origin/feature/x" 'git show origin/feature/x:x >x'
+unstages "where ps doesn't answer, after a commit" work "$quiet git commit -m x"
+unstages "where ps doesn't answer, after a plain reset" work "$quiet git reset HEAD~1"
+sound
+stays "after a new dev" "$no_dev; work" 'git checkout -b dev' dev
+stays "after a checkout -B on the commit that is checked out" "$other; work" 'git checkout -B main'
+stays "after a push into this folder" work 'git push . origin/feature/x:main'
+stays "during a merge on another branch" 'git switch -q -c feature/y; echo y >x; git add x; git commit -q -m y; git merge origin/feature/x >/dev/null 2>&1' 'git push . origin/feature/x:main'
+stays "during a rebase of another branch" 'git switch -q -c feature/y; echo y >x; git add x; git commit -q -m y; git rebase origin/feature/x >/dev/null 2>&1' 'git push . origin/feature/x:main'
+fresh; echo new >new; git add new; hooked 'git commit -m "feat(x): merge and reset"'
+check "after a commit: the message keeps the work" grep -qF 'git switch -c' "$tmp/out"
+check_not "after a commit: it names nothing that throws the work away" grep -qE 'git reset|--abort' "$tmp/out"
+passes "after a commit: the work goes to a branch" 'git switch -c feature/new && git commit -m "feat(x): new" && git show --stat HEAD | grep -q new'
+
+# --- Exception 1: a throwaway repo. It counts once it has a remote on another machine and has fetched from it or pushed to it.
+cd "$tmp/w" || exit
+steps "throwaway repos" <<'EOF'
+git init -q plain && cd plain && git commit --allow-empty -m 1 && git commit --allow-empty -m 2
+git switch -c dev && git commit --allow-empty -m 3 && git switch main && git merge --no-ff --no-edit dev && git rebase dev && git reset --hard HEAD~1
+git clone -q --bare . ../github.com.git && git remote add origin ../github.com.git && git push origin main dev && git commit --allow-empty -m 4 && git push origin main
+git clone -q ../github.com.git ../copy && cd ../copy && git commit --allow-empty -m 5 && git push origin main && git push origin --delete dev
+git remote add file "file://$PWD/../github.com.git" && git fetch file && git commit --allow-empty -m 6 && git push file HEAD:main
+git init -q ../named && cd ../named && git remote add origin https://github.com/o/r.git && git commit --allow-empty -m 1 && git commit --allow-empty -m 2
+git clone -q --bare git@github.com:o/r.git ../bare.git && git -C ../bare.git fetch origin main:main && git clone -q ../bare.git ../third && cd ../third && git commit --allow-empty -m 7 && git push
+EOF
+fresh; git clone -q --bare . ../b.git; git remote rename origin github; git remote add origin ../b.git; git fetch -q origin
+refused "throwaway: a repo with a folder as origin and GitHub beside it counts" 'git commit --allow-empty -m x'
+
+# --- Exception 2: main, master and dev follow the remote. That needs nobody's leave.
+fresh
+steps "updates from the remote" <<'EOF'
+@ main
+git pull
+git switch dev
+@ dev
+git pull --ff-only
+@ dev
+git fetch && git merge --ff-only origin/dev
+@ main
+git fetch origin main:main
+@ main
+@ dev
+git checkout main && git pull && git checkout dev && git pull origin dev
+@ main
+git switch main; git fetch; git reset --hard origin/main
+@ dev
+git fetch origin dev:dev
+@ main
+git pull --rebase --autostash
+@ main
+git fetch; git checkout -B main origin/main
+@ main
+git pull --no-rebase origin main
+@ main
+git pull origin HEAD
+@ main
+git pull git@github.com:o/r.git
+@ main
+git pull git@github.com:o/r.git main
+@ main
+git pull ssh://git@github.com/o/r main
+git worktree add -q ../wt dev
+@ dev
+git -C ../wt pull
+git worktree remove ../wt
+@ dev
+git fetch --atomic origin dev:dev
+@ dev
+git config --add remote.origin.fetch refs/heads/dev:refs/heads/dev; git fetch; git config --unset remote.origin.fetch refs/heads/dev
+git remote rename origin upstream
+@ main
+git pull
+git remote rename upstream origin
+@ master
+git switch master && git pull
+EOF
+check "updates: main, master and dev are those of GitHub" test "$(git for-each-ref --format='%(objectname)' refs/heads)" = "$(git -C "$HUB/o/r.git" for-each-ref --format='%(objectname)' refs/heads/dev refs/heads/main refs/heads/master)"
+# Another agent's fetch in the same repo can move origin/dev on between this one's fetch and its merge.
+fresh; git switch -q dev; git reset -q --hard HEAD~2; passes "updates: a commit that the remote's dev has had" 'git merge --ff-only origin/dev~1'
+refused "updates: no way back along the remote's dev" 'git reset --hard HEAD~1'
+fresh; git clone -q --single-branch -b main "$U" ../one; cd ../one || exit; git fetch -q origin dev; git branch -q dev FETCH_HEAD~1; git switch -q dev
+passes "updates: a clone that holds one branch only" 'git pull --no-rebase origin dev'
+fresh; refused "updates: main of a fork that isn't a remote here" 'git pull --no-rebase --no-edit git@github.com:o/fork.git main'
+fresh; github main; git switch -q dev; git reset -q --hard main~1; refused "updates: the remote's HEAD is its main and not its dev" 'git pull --ff-only origin HEAD'
+fresh; cd "$tmp/w" || exit
+steps "updates: a remote with a slash in its name" <<'EOF'
+git clone -o team/up git@github.com:o/r.git up && cd up && git switch dev
+@ dev
+git pull
+@ main
+git fetch && git switch main && git merge --ff-only team/up/main && git branch -D dev
+EOF
+git -C "$HUB/o/r.git" branch agent/main main; github agent/main; cd up || exit; git fetch -q; refused "updates: a branch whose name ends in /main" 'git merge --ff-only team/up/agent/main'
+fresh; git push -q git@github.com:o/t.git main:trunk origin/feature/x:refs/heads/next; git clone -q git@github.com:o/t.git ../t 2>/dev/null; cd ../t || exit
+git switch -q -C main --track origin/trunk; git -C "$HUB/o/t.git" update-ref refs/heads/trunk next
+passes "updates: a main that tracks a branch of another name" 'git pull --ff-only'
+refused "updates: the same main, back along that branch" 'git reset --hard HEAD~1'
+git switch -q -c feature/y; git commit -q --allow-empty -m y; git switch -q main; git branch -q -u feature/y
+refused "updates: a main that tracks a branch of this repo" 'git pull --ff-only'
+fresh; git branch -q -u origin/feature/x; refused "updates: a main that tracks another branch where the remote has a main" 'git pull --ff-only'
+fresh; passes "updates: main of a remote with another name" "git merge --abort 2>/dev/null; git reset -q --merge; git remote add fork git@github.com:o/fork.git && git fetch -q fork && git merge --ff-only fork/main"
+fresh; git commit -q --allow-empty -m own; github main; refused "updates: a pull that merges, because main has its own commit" 'git pull --no-rebase --no-edit'
+
+# --- Exception 3: a new project, up to its first push.
+git init -q --bare "$HUB/o/new.git"; mkdir "$tmp/w/new"; cd "$tmp/w/new" || exit
+steps "a new project" <<'EOF'
+git init && echo a >a && git add . && git commit -m "chore: first"
+git commit --allow-empty -m "chore(ci): add agent pr review and risk gate workflows"
+git remote add origin git@github.com:o/new.git && git push -u origin main
+git switch -c feature/one && git commit --allow-empty -m x && git push -u origin feature/one
+EOF
+git switch -q main
+refused "a new project: a commit on main after the first push" 'git commit --allow-empty -m x'
+refused "a new project: another push to a protected branch" 'git push origin main:dev'
+mkdir ../late; cd ../late || exit; git init -q; git commit -q --allow-empty -m 1; git remote add origin "$U"
+refused "a new project: a remote that has a main already" 'git push --force origin main'
+
+# --- Exception 4: a local copy may go when the remote has all of it.
+fresh; git branch -q dev origin/dev
+passes "delete: a local dev that the remote has" 'git branch -D dev && git switch dev && git switch main'
+passes "delete: with another option in front" 'git branch -q -D dev && git switch dev && git switch main'
+passes "delete: the same from another folder" "cd / && git -C '$tmp/w/r' branch -D dev"
+git switch -q dev; git commit -q --allow-empty -m own; git switch -q main
+refused "delete: a local dev with a commit of its own" 'git branch -D dev'
+git pack-refs --all; refused "delete: the same when it is packed" 'git branch -D dev'
+
+# --- Exception 5: git packs the branches, which looks to the hook as if it deleted them.
+for pack in 'git gc -q' 'git pack-refs --all' 'git -C . pack-refs --all --prune' 'git maintenance run --task=pack-refs' 'git refs optimize --all'; do
+  fresh; git branch -q dev origin/dev
+  passes "packing: $pack" "$pack && $pack && git rev-parse -q --verify dev"
+  limp; fresh; passes "packing where ps doesn't answer: $pack" "export $quiet; $pack"; sound
+done
+
+# What git hands over then, given to the hook by hand. It counts only for a branch that is packed.
+packing() { printf '%s %040d refs/heads/main\n' "$(git rev-parse main)" 0 | "$installed" prepared; }
+fresh; check_not "packing: main isn't packed" packing; git pack-refs --all; check "packing: main is packed" packing
+
+# --- Exception 6: push-main in ~/.claude/git-repo-overrides. No variable names another file.
+fresh; git worktree add -q -b fix/x ../wt
+printf '# comment\n%s   push-main   # the scratch repo\n' "$tmp/w/r" >"$claude/git-repo-overrides"
+passes "push-main: a commit and a push" 'git commit --allow-empty -m x && git push origin main'
+passes "push-main: from a worktree" 'cd ../wt && git commit --allow-empty -m x && git push --force origin HEAD:main'
+refused "push-main: a push to dev" 'git push --force origin main:dev'
+git switch -q dev; refused "push-main: a commit on dev" 'git commit --allow-empty -m x'; git switch -q main
+printf "'%s'\tpush-main\n" "$tmp/w/r" >"$claude/git-repo-overrides"; passes "push-main: a path in quotes" 'git commit --allow-empty -m x'
+echo '~/../w/r push-main' >"$claude/git-repo-overrides"; passes "push-main: a path from the home folder" 'git commit --allow-empty -m x'
+echo "$tmp/w/r" >"$claude/git-repo-overrides"; refused "push-main: a path without it" 'git commit --allow-empty -m x'
+echo "$tmp/w push-main" >"$claude/git-repo-overrides"; refused "push-main: the folder above" 'git commit --allow-empty -m x'
+echo ' push-main' >"$claude/git-repo-overrides"; refused "push-main: a line without a path" 'git commit --allow-empty -m x'
+mkdir -p "$tmp/elsewhere/.claude"; echo "$tmp/w/r push-main" >"$tmp/elsewhere/.claude/git-repo-overrides"; rm "$claude/git-repo-overrides"
+refused "push-main: a file that a variable names" "GIT_GUARD_OVERRIDES='$tmp/elsewhere/.claude/git-repo-overrides' git commit --allow-empty -m x"
+refused "push-main: a file in another home" "HOME='$tmp/elsewhere' git -c user.name=a -c user.email=a@b.c commit --allow-empty -m x"
+
+# --- An agent's days, with none of the exceptions in view.
+fresh
+steps "a branch in a worktree" <<'EOF'
+git fetch origin
+git worktree add -b agent/fix/a .claude/worktrees/a origin/dev && cd .claude/worktrees/a
+echo a >>a && git add a && git commit -m "fix(a): one"
+echo a >>a && git add a && git commit --amend --no-edit
+echo b >>b && git add b && git commit -m "fix(a): two" && echo b >>b && git commit -a --fixup HEAD
+GIT_SEQUENCE_EDITOR=true git rebase -i --autosquash origin/dev
+git push -u origin agent/fix/a
+@ dev
+git fetch origin && git rebase origin/dev && git push --force-with-lease
+git push --force origin agent/fix/a && git push origin HEAD && git push origin HEAD:refs/heads/agent/fix/a
+git cherry-pick origin/feature/x && git revert --no-edit HEAD
+git format-patch -1 --stdout >../p && git reset --hard HEAD~1 && git am ../p
+@ dev
+git fetch origin && git merge --no-edit origin/dev && git merge --no-edit origin/main
+echo z >>a && git stash push -u -m mine && git stash list && git stash pop && git checkout -- a
+git rebase --exec true HEAD~2 && git rebase --update-refs --force-rebase HEAD~2
+git tag v0.1 && git push origin v0.1 && git push --tags && git tag -d v0.1 && git push origin --delete v0.1
+git bisect start && git bisect bad HEAD && git bisect good HEAD~4 && git bisect run true; git bisect reset
+git switch --detach origin/main && git commit --allow-empty -m "on no branch" && git switch -
+git checkout origin/main -- one && git restore --staged --worktree one
+git branch old && git branch -m old older && git branch -D older
+git switch -c agent/feature/main-page && git commit --allow-empty -m "feat(ui): dev and main" && git push -u origin agent/feature/main-page
+git branch agent/dev && git push origin agent/dev && git push origin --delete agent/dev && git branch -D agent/dev
+git switch agent/fix/a && git log --oneline -3 && git status && git diff origin/dev...HEAD --stat
+cd ../../.. && git worktree remove --force .claude/worktrees/a && git worktree prune
+git branch -D agent/fix/a && git push origin --delete agent/fix/a
+git fetch --prune && git remote prune origin && git remote update && git gc -q
+git stash list; echo z >>one && git stash && git stash pop && git checkout one
+EOF
+cd "$tmp/w" || exit
+steps "clones" <<'EOF'
+git clone git@github.com:o/r.git c1
+git clone -b dev git@github.com:o/r.git c2 && git -C c2 switch main
+git clone --depth 1 git@github.com:o/r.git c3 && git -C c3 fetch --unshallow
+@ main
+git -C c3 pull
+git clone -o up git@github.com:o/r.git c4 && git -C c4 pull
+git clone --no-checkout --filter=blob:none git@github.com:o/r.git c5 && git -C c5 checkout main
+git clone --mirror git@github.com:o/r.git c6.git
+@ dev
+git -C c6.git remote update && git -C c6.git gc -q
+git init -q c7 && cd c7 && git remote add origin git@github.com:o/r.git && git fetch --depth 1 origin +refs/heads/main:refs/remotes/origin/main && git checkout -B main refs/remotes/origin/main
+git -C ../c1 fetch origin +refs/heads/feature/x:refs/remotes/origin/feature/x && git -C ../c1 checkout -b feature/x --track origin/feature/x
+git -C ../c1 submodule add git@github.com:o/r.git sub && git -C ../c1 commit -m "chore: sub" && git -C ../c1 submodule update --remote
+EOF
+fresh; git switch -q -c feature/y; mkdir -p .git/hooks; printf '#!/bin/sh\necho ran >>.git/own\n' >.git/hooks/pre-commit; cp .git/hooks/pre-commit .git/hooks/pre-push; chmod +x .git/hooks/pre-*
+passes "the repo's own hooks" 'git commit --allow-empty -m y && git push origin feature/y'
+check "the repo's own hooks: both ran" test "$(grep -c ran .git/own)" = 2
+
+# --- A call of the hook that fails is no answer, so the step is refused.
+limp
+failing() { # failing <name> <the call that fails> <command>
+  refused "$1" "FAIL='${2#* }' $3"
+  check "$1: the message says which call failed" grep -qF "because ${2%% -*} fails here" "$tmp/out"
+}
+fresh; failing "a failed call for the remotes" 'git remote -v' 'git commit --allow-empty -m x'
+failing "a failed call for a remote's branches" 'git for-each-ref --count=1 *' 'git commit --allow-empty -m x'
+git -C "$HUB/o/r.git" update-ref -d refs/heads/master
+failing "a failed call for the remotes before a push" 'git remote -v' 'git push origin main:master'
+failing "a failed look at the branches of the remote" 'git ls-remote --branches *' 'git push --mirror origin'
+refused "a push with the setting for --mirror, where ps doesn't answer" "git config remote.origin.mirror yes; $quiet git push"; git config --unset remote.origin.mirror
+passes "a push of a branch of one's own, where ps doesn't answer" "$quiet git push origin HEAD:refs/heads/feature/y"
+git switch -q dev; git commit -q --allow-empty -m own; git switch -q main
+failing "a failed call for a branch that goes" 'git rev-parse -q --verify refs/heads/dev' 'git branch -D dev'
+git clone -q "$U" ../other; git switch -q -c feature/y; git commit -q --allow-empty -m y
+failing "a failed call before a push into another folder" 'git rev-parse --local-env-vars' 'git push ../other HEAD:dev'
+failing "a failed look for the repo in another folder" 'git rev-parse --resolve-git-dir *' 'git push ../other HEAD:dev'
+refused "a failed look into the repo in another folder" "FAIL='rev-parse --absolute-git-dir' git push ../other HEAD:dev"
+# From a throwaway repo, so that asking the wrong one of the two shows.
+git init -q ../plain; cd ../plain || exit; git commit -q --allow-empty -m 1
+failing "a failed call for a file address" 'perl -pe *' "git push 'file://$tmp/w/other' HEAD:dev"
+failing "a failed call for the home folder" 'git config --type=path *' "git push '~/../w/other' HEAD:dev"
+fresh; git branch -q dev origin/dev
+for call in 'ps -o args=*' 'git rev-parse --git-path packed-refs' 'git remote' 'git for-each-ref --format=%(upstream)*' 'git rev-parse -q --verify refs/remotes/*' 'git for-each-ref --contains *'; do
+  failing "a failed call for a branch that the remote has: $call" "$call" 'git branch -D dev'
+done
+passes "the same without a failed call" 'git branch -D dev'
+sound
+
+# --- The usual case needs no other program: it gets by where the PATH has none, and an error in the rest of the script can't reach it.
+bare() { printf "$1" >"$tmp/in"; env -i PATH=/none "$installed" "${@:2}" <"$tmp/in" >"$tmp/out" 2>&1 && [[ ! -s $tmp/out ]]; }
+zero=0000000000000000000000000000000000000000
+check "alone: a branch of one's own" bare "$zero 1 HEAD\n$zero 1 refs/heads/feature/main\n" prepared
+check "alone: a fetch" bare "$zero 1 refs/remotes/origin/main\n$zero 1 refs/tags/main\n" prepared
+check "alone: a push of one's own branch" bare "refs/heads/main 1 refs/heads/feature/x $zero\n" origin "$U"
+check "alone: nothing on stdin" bare '' prepared
+for state in preparing committed aborted; do check "alone: main in the state $state" bare "$zero 1 refs/heads/main\n" "$state"; done
+usual=$(sed -n '1,/^\[ -n "\$hit" \] || exit 0$/p' "$script")
+printf '%s\n' "$usual" 'if ( then' >"$tmp/half"; chmod +x "$tmp/half"
+check "alone: an error in the rest of the script doesn't matter" bash -c 'echo "0 1 refs/heads/feature/x" | "$1" prepared' _ "$tmp/half"
+
+finish() { echo "$((n - fail)) of $n refs-guard checks pass"; finished=1; exit "$(( fail > 0 ))"; }
+if [[ $OSTYPE == darwin* ]]; then
+  echo "The installation isn't tested on a Mac. Its scripts write to the home folder, and one mistake here would write to the real one. CI tests it on Linux."
+  finish
+fi
+
+# --- The installation. The checkout has a history of its own, because link.sh copies only what is committed.
+unset FORGE_DIR CLAUDE_DIR
+forge=$tmp/forge live=$claude/settings.json; mkdir "$forge" "$HOME/Backups"; : >"$HOME/Backups/claude-1.tar.gz"
+(cd "$root" && tar -cf - scripts settings global skills vendor/skills review/*-guard* review/agent-* review/templates) | tar -xf - -C "$forge"
+cp "$script" "$forge/review/refs-guard"
+git -C "$forge" init -q -b dev; git -C "$forge" add -A; git -C "$forge" commit -qm 1; git -C "$forge" tag first
+# merged [<file> <text>]: the checkout is as in the beginning, with one more commit when a file of it has this text.
+merged() { git -C "$forge" reset -q --hard first; [[ $# == 0 ]] || { printf '%s\n' "$2" >"$forge/$1"; git -C "$forge" commit -qam "$1"; }; }
+with() { jq "$1" "$root/settings/claude.json"; }   # settings/claude.json with this change
+go() { local s=$1; shift; "$forge/$s" "$@" >"$tmp/out" 2>&1 </dev/null; }
+settings() { go scripts/settings.sh "$@"; }
+# start: a session start, in which the hook is on when the live settings name it.
+start() { ( on; "$forge/scripts/sync.sh" ) >/dev/null 2>"$tmp/out" </dev/null; }
+change() { jq "$1" "$live" >"$tmp/s" && cp "$tmp/s" "$live"; }
+new_home() { rm -rf "$claude"; mkdir -p "$claude"; echo '{"env": {"MINE": "1"}, "keep": true}' >"$live"; }
+hook_keys() { jq -r '.env // {} | keys[] | select(startswith("GIT_CONFIG_"))' "$live"; }
+in_hooks() { [[ $(ls -A "$claude/hooks" | tr '\n' ' ') == "git-guard.sh home-guard home-guard.sb $1" ]]; }
+# usable: with what the live settings hold, a commit on a branch, a fetch and a pull work.
+usable() { fresh; github main; hooked 'git switch -q -c feature/u && git commit -q --allow-empty -m u && git fetch -q origin && git switch -q main && git pull -q --ff-only'; }
+guards() { usable && fresh && ! hooked 'git commit --allow-empty -m x' && said; }
+unhooked() { usable && [[ -z $(hook_keys) ]]; }
+# notes <pattern>...: doctor.sh has one line for each, and no other.
+notes() { local p; ! go scripts/doctor.sh && [[ $(grep -c '^  - ' "$tmp/out") == "$#" ]] && for p in "$@"; do grep -q "$p" "$tmp/out" || return 1; done; }
+quiet() { go scripts/doctor.sh && [[ ! -s $tmp/out ]]; }
+
+new_home; go scripts/link.sh; check "install: link.sh ends with 0 ($(last))" test $? = 0
+check "install: it is a copy of agent-forge's file, beside the other three" in_hooks 'refs-guard '
+check "install: the copy is whole and no link" test -x "$installed" -a ! -L "$installed" -a "$(cksum <"$installed")" = "$(cksum <"$script")"
+check "install: keys that another tool set stay" jq -e '.env.MINE == "1" and .keep' "$live"
+check "install: the path in the live settings is absolute" test "$(jq -r '[.env[] | select(endswith("/refs-guard"))] | join(" ")' "$live")" = "$installed"
+check "install: the hook's name begins with agent-forge-" jq -e '[.env[] | select(startswith("hook.")) | startswith("hook.agent-forge-")] | length > 0 and all' "$live"
+settings status; check "install: the settings are in sync" grep -qx in-sync "$tmp/out"
+check "install: work goes on, and a commit on main is refused" guards
+check "install: the session start has nothing to say" quiet
+cp "$forge/settings/claude.json" "$tmp/s"; settings pull; check "pull gives back the same file" cmp "$tmp/s" "$forge/settings/claude.json"
+
+# --- What git does with an installed file that is damaged, who says so, and that the next start repairs it, and so does link.sh.
+# Where the file can't run git refuses every commit and fetch and names it. An empty one lets everything through without a word.
+while IFS='|' read -r does damage; do
+  for repair in start 'go scripts/link.sh'; do
+    eval "$damage"; also=''
+    case $does in
+      stops) also="git refuses every commit and fetch of a session, because $installed doesn't work"; check_not "$damage: git stops" usable; check "$damage: git names what stopped it ($(last))" grep -q "$installed\|reference-transaction hook" "$tmp/out" ;;
+      open) fresh; check "$damage: a commit on main isn't refused" hooked 'git commit --allow-empty -m x' ;;
+      guards) check "$damage: the hook works" guards ;;
+    esac
+    check "$damage: doctor.sh names the file" notes "not the file of agent-forge: $installed" ${also:+"$also"}
+    $repair; check "$damage: after $repair the hook works" guards; check "$damage: after $repair doctor.sh is quiet" quiet
+  done
+done <<'EOF'
+stops|rm "$installed"
+stops|chmod 644 "$installed"
+stops|ln -sf /none "$installed"
+stops|printf '#!/bin/dash\nexit 1\n' >"$installed"
+open|: >"$installed"
+guards|echo '# older' >>"$installed"
+EOF
+change 'del(.env)'; check "the live settings don't name it: doctor.sh" notes 'run without protection' "refs-guard is off, because $live doesn't name it"
+start; check "the live settings don't name it: the next start" guards
+change '.env.GIT_CONFIG_VALUE_2 = "$HOME/.claude/hooks/refs-guard"'
+check "a path that nobody replaced: doctor.sh" notes "refs-guard is off, because $live doesn't name it"; start; check "a path that nobody replaced: the next start" guards; check "a path that nobody replaced: doctor.sh is quiet then" quiet
+
+# --- A new version is tried first. One that doesn't work isn't copied, the message says what failed, and git goes on working.
+broken() { # broken <name> <what it says> <the new file's text> <files in hooks/ besides the other three>
+  merged review/refs-guard "$3"
+  go scripts/link.sh; check_not "$1: link.sh fails" test $? = 0
+  check "$1: it says what failed ($(last))" grep -qE "the new refs-guard doesn't work: .*$2" "$tmp/out"
+  check "$1: nothing else is left in the folder" in_hooks "$4"
+}
+all_broken() { # all_broken <name> <files in hooks/ besides the other three> <what has to hold after each>
+  local text; text=$(cat "$script")
+  broken "$1, an error in its text" 'commit on a branch' $'#!/bin/dash\nif' "$2"; check "$1, an error in its text: $3" "$3"
+  broken "$1, refuses everything" 'commit on a branch' $'#!/bin/dash\nexit 1' "$2"; check "$1, refuses everything: $3" "$3"
+  broken "$1, refuses nothing" 'commit on main' $'#!/bin/dash\nexit 0' "$2"; check "$1, refuses nothing: $3" "$3"
+  broken "$1, no such shell" 'commit on a branch' "#!/none/dash${text#*dash}" "$2"; check "$1, no such shell: $3" "$3"
+  broken "$1, half of the file" 'commit on' "$(head -c 900 "$script")" "$2"; check "$1, half of the file: $3" "$3"
+  broken "$1, empty" 'commit on' '' "$2"; check "$1, empty: $3" "$3"
+  broken "$1, refuses an update of main" 'update of main' "${text/follows || refuse/refuse}" "$2"; check "$1, refuses an update of main: $3" "$3"
+  broken "$1, refuses a fetch" 'fetch' "${text/hit=1 ;;/hit=1 ;; refs\/remotes\/*) exit 1 ;;}" "$2"; check "$1, refuses a fetch: $3" "$3"
+}
+all_broken "a broken version over a good one" 'refs-guard ' guards
+broken "a broken version that never ends" 'commit on a branch fails with it: it takes longer than 5 seconds' $'#!/bin/dash\nwhile :; do :; done' 'refs-guard '; check "a broken version that never ends: guards" guards
+check "a broken version over a good one: the good one is still there" cmp "$script" "$installed"
+merged review/refs-guard "$(cat "$script"; echo '# newer')"; go scripts/link.sh; check "a newer version that works" cmp "$forge/review/refs-guard" "$installed"; check "a newer version that works: guards" guards
+merged; PATH=$tmp/calls:$PATH FAIL='commit -q --allow-empty -m 4' settings try "$installed"; check "a commit that fails by itself is no refusal" grep -q '^a commit on main fails, but' "$tmp/out"
+new_home; all_broken "a broken version and none installed" '' unhooked
+go scripts/link.sh; check_not "a broken version and none installed: no open session has it" grep -q Restart "$tmp/out"
+check "a broken version and none installed: the rest of the settings is live" jq -e '.permissions and .env.MINE == "1" and .env.CLAUDE_CODE_SHELL_PREFIX' "$live"
+check "a broken version and none installed: doctor.sh" notes 'copies are missing or wrong' 'refs-guard is off, because .* missing'
+merged; start; check "a good version after that switches it on" guards
+merged review/refs-guard $'#!/bin/dash\nexit 1'; cp "$forge/review/refs-guard" "$installed"; check_not "the live version stops git" usable
+check "the live version stops git: doctor.sh" notes "git refuses every commit and fetch of a session, because $installed doesn't work.*link.sh repairs that or says what is in the way"
+printf '#!/bin/dash\nif read -r a; then exit 1; fi\n' >"$installed"; settings status; check "a live version that fails only with input: the next start repairs it" grep -qx unpushed "$tmp/out"; cp "$forge/review/refs-guard" "$installed"
+start; check "the live version stops git: the next start says why it switches it off" grep -q "refs-guard is off, because $installed doesn't work: a commit on a branch.*Restart the sessions that are still open" "$tmp/out"; check "the live version stops git: git works after the next start" unhooked
+merged; start; check "the live version stops git: the start after a repair" guards
+merged review/refs-guard $'#!/bin/dash\nexit 1'; cp "$forge/review/refs-guard" "$installed"
+settings push; check_not "the live version stops git: push fails" test $? = 0; check "the live version stops git: push says why it switches it off" grep -q "refs-guard is off, because $installed doesn't work: a commit on a branch" "$tmp/out"
+check "the live version stops git: git works again" unhooked; check "the live version stops git: the other variables stay" jq -e '.env.MINE == "1" and .env.CLAUDE_CODE_SHELL_PREFIX' "$live"
+check "the live version stops git: settings-guard has nothing to say" go review/settings-guard "$live"
+settings status; check "the live version stops git: the next start tries again" grep -qx unpushed "$tmp/out"
+merged; start; check "the live version is a good one again" guards
+merged review/refs-guard $'#!/bin/dash\nexit 1'; cp "$forge/review/refs-guard" "$installed"; change '.theme = "mine"'
+go scripts/link.sh; check "it stops git, and the settings were changed by hand: link.sh says what is in the way" grep -q 'changed outside agent-forge: theme.*push with --force' "$tmp/out"
+settings push --force; check "it stops git, and the settings were changed by hand: push --force switches it off" unhooked; merged; start; check "it stops git, and the settings were changed by hand: the start after a repair" guards
+merged review/refs-guard $'#!/bin/dash\nexit 0'; cp "$forge/review/refs-guard" "$installed"; settings push; check "the live version refuses nothing: push switches it off" unhooked
+merged settings/claude.json "$(with '.env.GIT_CONFIG_COUNT = "9"')"; settings push; check "a wrong count: git works" unhooked
+merged settings/claude.json "$(with 'del(.env.GIT_CONFIG_COUNT)')"; settings push; check "no count: git works" unhooked
+merged; new_home; PATH=$tmp/calls:$PATH FAIL='*"none"*' settings push; check_not "a failed jq is no answer: push fails" test $? = 0; check "a failed jq is no answer: nothing is written" test -z "$(hook_keys)"
+CLAUDE_DIR="$tmp/a home/.claude"; mkdir -p "$CLAUDE_DIR"; echo '{}' >"$CLAUDE_DIR/settings.json"; export CLAUDE_DIR
+go scripts/link.sh; check "a home folder with a space: link.sh names the space" grep -q "refs-guard doesn't work: git can't start it from a path with a space" "$tmp/out"
+check "a home folder with a space: the settings leave the hook out" jq -e '.permissions and (.env.GIT_CONFIG_COUNT | not)' "$CLAUDE_DIR/settings.json"; unset CLAUDE_DIR
+mkdir "$tmp/old"; printf '#!/bin/sh\n[ "$1" != --version ] || { echo "git version 2.53.0"; exit; }\nexec "%s" "$@"\n' "$(command -v git)" >"$tmp/old/git"; chmod +x "$tmp/old/git"
+PATH=$tmp/old:$PATH go scripts/link.sh; check "a git that is too old: link.sh says so" grep -q "it needs git 2.54 or newer, and $tmp/old/git gives git version 2.53.0" "$tmp/out"; check "a git that is too old: git works" unhooked
+start; check "a new git switches it on" guards
+PATH=$tmp/old:$PATH notes 'refs-guard is off, .*2\.53\.0'; check "a git that is too old by now: doctor.sh" test $? = 0
+PATH=$tmp/calls:$PATH FAIL=--version notes 'refs-guard is off, .*an error at --version'; check "a git that doesn't tell its version: doctor.sh" test $? = 0
+git -C "$forge" switch -q -c other; echo '# other' >>"$forge/review/refs-guard"; git -C "$forge" commit -qam other; start; check "a version on another branch of the checkout isn't copied" cmp "$script" "$installed"; git -C "$forge" switch -q dev
+
+# --- Switching it off. A PR takes the variables out, and the next start does the same with the live settings.
+change 'del(.env.GIT_CONFIG_COUNT)'; start; check "without a PR the variables come back at the next start" guards
+change '.env.GIT_CONFIG_COUNT = "0"'; fresh; check "a count of 0: a commit on main passes" hooked 'git commit --allow-empty -m x'
+merged settings/claude.json "$(with '.theme = "new"')"; start
+check "a count of 0: each start says so" test "$(grep -c 'changed outside agent-forge: env' "$tmp/out") $(grep -c "refs-guard is off, because $live doesn't name it" "$tmp/out")" = '1 1'
+check "a count of 0: it stays, and no other change goes live" jq -e '.env.GIT_CONFIG_COUNT == "0" and .theme != "new"' "$live"
+out='.env |= with_entries(select(.key | startswith("GIT_CONFIG_") | not))'
+merged settings/claude.json "$(with "$out")"; settings push --force; check "a count of 0: after the PR a push with --force ends it" unhooked; check "a count of 0: then doctor.sh is quiet" quiet
+merged; start; check "back on" guards
+merged settings/claude.json "$(with "$out")"; start; check "a PR alone: the next start switches it off" unhooked; check "a PR alone: doctor.sh is quiet" quiet
+check "a PR alone: the file stays for the sessions that still name it" cmp "$script" "$installed"; check "a PR alone: the other variables stay" jq -e '.env.MINE == "1" and .env.CLAUDE_CODE_SHELL_PREFIX' "$live"
+echo '# newer' >>"$forge/review/refs-guard"; git -C "$forge" commit -qam newer; start; check "a PR alone: a new version after that isn't tried" quiet
+settings pull; check_not "a pull of the same has nothing to say" grep -q refs-guard "$tmp/out"; merged; settings pull; check "a pull without the variables says so" grep -q "doesn't name refs-guard" "$tmp/out"
+
+# --- Variables of the same kind that another tool set can hold a password. The script stops, and it neither prints nor copies them.
+theirs() { # theirs <name> <what makes them, in jq> [<what it says>]
+  local cmd says=${3:-another tool}
+  change "$2"; cp "$live" "$tmp/theirs"
+  for cmd in status diff wrapper hook pull push 'push --force'; do
+    settings $cmd; check_not "$1: $cmd stops" test $? = 0
+    check "$1: $cmd says why, without a value" test "$(grep -c "$says" "$tmp/out") $(grep -ci 'made-up\|extraheader' "$tmp/out")" = '1 0'
+  done
+  check "$1: the live file is as it was" cmp "$tmp/theirs" "$live"
+  check "$1: the checkout too" test -z "$(git -C "$forge" status --porcelain)"
+  check "$1: doctor.sh says it once" notes "settings check failed.*$says"
+}
+merged; new_home; go scripts/link.sh; change 'del(.env)'; theirs "another tool's variables alone" '.env += {GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.extraHeader", GIT_CONFIG_VALUE_0: "Authorization: made-up"}'
+new_home; go scripts/link.sh; theirs "another tool's variables beside the hook's" '.env += {GIT_CONFIG_KEY_5: "http.extraHeader", GIT_CONFIG_VALUE_5: "made-up"}'
+new_home; go scripts/link.sh; theirs "a value without its key" '.env.GIT_CONFIG_VALUE_7 = "made-up"' 'GIT_CONFIG_VALUE_7 without GIT_CONFIG_KEY_7'
+new_home; go scripts/link.sh; theirs "a key of the hook is gone" 'del(.env.GIT_CONFIG_KEY_2)' 'GIT_CONFIG_VALUE_2 without GIT_CONFIG_KEY_2'
+change 'del(.env.GIT_CONFIG_VALUE_2)'; start; check "a key of the hook is gone: without the value the next start puts both back" guards
+new_home; go scripts/link.sh; change '.env.GIT_CONFIG_NOSYSTEM = "1"'; check "another variable for git is nobody's business" quiet
+
+# --- The update at session start doesn't go through the hook, so a broken one can't keep its own repair away.
+merged; git init -q --bare "$HUB/forge.git"; git -C "$forge" remote add origin git@github.com:forge.git; git -C "$forge" push -q -u origin dev 2>/dev/null
+git -C "$forge" config forge.autosync true; new_home; start; check "sync: the hook is on" guards
+git clone -q -b dev git@github.com:forge.git "$tmp/w/forge" 2>/dev/null; cd "$tmp/w/forge" || exit
+echo '# newer' >>review/refs-guard; git commit -q -a -m 2; git push -q origin dev
+printf '#!/bin/dash\nexit 1\n' >"$installed"; rm -f "$claude/.forge-sync-stamp"; start
+check "sync: the update came although the hook refuses everything" test "$(git -C "$forge" rev-parse HEAD)" = "$(git rev-parse HEAD)"
+check "sync: it brought the repaired hook" cmp review/refs-guard "$installed"; check "sync: the hook works" guards
+
+finish

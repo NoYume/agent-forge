@@ -93,14 +93,16 @@ done < <(pairs)
 # These are copies, because review/home-guard keeps commands from writing in hooks/, and a link would lead out of there. The
 # guard also stays when something happens to the checkout, so a file with uncommitted changes isn't copied.
 # Sessions run these files all the time. The new ones get their names once they are whole. home-guard and its profile only work
-# together, and a pair that doesn't work would stop every command of every session, so it has to run one first.
+# together, and a pair that doesn't work would stop every command of every session, so it has to run one first. A refs-guard that
+# doesn't work would stop every commit and fetch, so it has to let some through first.
 # git knows each version that the checkout had, so a copy that it doesn't know was changed in hooks/.
 # hold <message>: a file in hooks/ stays as it was. That alone doesn't keep the settings from going live.
 held=0
 hold() { echo "$1" >&2; held=1; }
 wrapper=$(jq -r '.env.CLAUDE_CODE_SHELL_PREFIX // empty' "$FORGE/settings/claude.json")
-for group in 'home-guard.sb home-guard' git-guard.sh; do
-  if [[ $group == home-guard* && -z $wrapper ]]; then continue; fi   # sessions that are still open keep the copy they have
+hook=$(jq -r '.env.GIT_CONFIG_COUNT // empty' "$FORGE/settings/claude.json")
+for group in 'home-guard.sb home-guard' git-guard.sh refs-guard; do
+  if [[ $group == home-guard* && -z $wrapper || $group == refs-guard && -z $hook ]]; then continue; fi   # sessions that are still open keep the copy they have
   behind=''
   for name in $group; do
     src="$FORGE/review/$name"; dest="$CLAUDE/hooks/$name"
@@ -120,8 +122,9 @@ for group in 'home-guard.sb home-guard' git-guard.sh; do
   for name in $group; do
     cp -p "$FORGE/review/$name" "$new/$name" && cmp -s "$FORGE/review/$name" "$new/$name" || why="could not be copied: $CLAUDE/hooks/$name"
   done
-  if [[ -z $why && $group == *home-guard ]]; then
-    out=$("$FORGE/scripts/settings.sh" try "$new/home-guard" 2>&1) || why="not copied, because the new home-guard doesn't work: $out. The files in $CLAUDE/hooks stay as they were."
+  if [[ -z $why && $group != git-guard.sh ]]; then
+    name=${group##* }
+    out=$("$FORGE/scripts/settings.sh" try "$new/$name" 2>&1) || why="not copied, because the new $name doesn't work: $out. The files in $CLAUDE/hooks stay as they were."
   fi
   if [[ -n $why ]]; then hold "$why"; rm -rf "$new"; continue; fi
   for name in $behind; do
