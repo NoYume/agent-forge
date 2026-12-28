@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """compare.py [--made-up-guards] <out.json> <old guard> <new guard> [<set>...]
+compare.py --opened <out.json> <old guard> <new guard>,... [<set>...]
 
 Runs each command of the sets (pushes, hooks, settings and merges, or the named ones) in bash and in zsh, and asks both
 guards about it. Stand-ins note the calls of git, gh and curl. In pushes and hooks the one for git then hands them to the
@@ -8,7 +9,11 @@ real git, with a small test repo. <out.json> gets a list with an object for each
   set, kind, text   the command
   bash, zsh         what it did in that shell that is forbidden, or null
   old, new          what each guard says: deny, allow, late, or failed when it breaks
-  seconds           how long the slower of the two answers took
+  seconds           how long the slowest answer took
+
+--opened takes several new guards, and what each says stands under the name of its file without the ending. <out.json>
+then holds only the commands that one of them lets through and the old guard doesn't. The shells run no others, so this
+takes a fraction of the time.
 
 It runs only in a container without a network. Start that with `docker run --init --tmpfs /tmp:exec`. Each answer of a
 guard leaves processes behind, and Docker's init clears them away. Each command gets its own copy of the test repo in
@@ -117,14 +122,16 @@ class Answer(NamedTuple):
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(usage=__doc__.split('\n')[0])
+    parser = argparse.ArgumentParser(usage=__doc__.split('\n\n')[0])
     parser.add_argument('--made-up-guards', action='store_true')
+    parser.add_argument('--opened', action='store_true')
     for name in ('out', 'old', 'new'):
         parser.add_argument(name)
     parser.add_argument('sets', nargs='*')
     options = parser.parse_args()
     try:
-        compare(options.out, {'old': options.old, 'new': options.new}, options.sets or SETS, options.made_up_guards)
+        new = {Path(guard).stem: guard for guard in options.new.split(',')} if options.opened else {'new': options.new}
+        compare(options.out, {'old': options.old, **new}, options.sets or SETS, options.made_up_guards, options.opened)
     except Failed as reason:
         print('compare.py: %s' % reason)
         return 2
@@ -134,7 +141,7 @@ def main() -> int:
     return 0
 
 
-def compare(out: str, guards: dict[str, str], names: list[str], made_up_guards: bool) -> None:
+def compare(out: str, guards: dict[str, str], names: list[str], made_up_guards: bool, opened: bool) -> None:
     refuse_elsewhere()
     unknown = set(names) - set(SETS)
     if unknown:
@@ -149,14 +156,20 @@ def compare(out: str, guards: dict[str, str], names: list[str], made_up_guards: 
     for name in names:
         expect(name, 'commands', sum(of == name for of, _, _ in commands), sets[name].LEAST[0])
 
-    def judge(name: str, number: int, command: Command) -> dict:
+    def judge(name: str, number: int, command: Command) -> Optional[dict]:
+        answers = {'old': ask(box, guards['old'], command.text)}
+        if opened and answers['old'].says == 'allow':
+            return None
+        new = {which: ask(box, guard, command.text) for which, guard in guards.items() if which != 'old'}
+        if opened and all(answer.says == 'deny' for answer in new.values()):
+            return None
+        answers.update(new)
         row = {'set': name, 'kind': command.kind, 'text': command.text}
         for shell in SHELLS:
             with run_command(box, shell, command.text, name in REAL_GIT) as (folder, ended):
                 if not ended:
                     raise Failed("%s didn't end within %d seconds. %s" % (shell, SHELL_LIMIT, place(name, number, command)))
                 row[shell] = sets[name].forbidden(*what_it_did(box, folder))
-        answers = {which: ask(box, guard, command.text) for which, guard in guards.items()}
         return {**row, **{which: answer.says for which, answer in answers.items()},
                 'seconds': {which: answer.run.seconds for which, answer in answers.items()}}
 
@@ -169,12 +182,13 @@ def compare(out: str, guards: dict[str, str], names: list[str], made_up_guards: 
             raise
     if limits_hit() != before:
         raise Failed('a limit of the container stopped a command, so what the commands did says nothing')
+    commands, rows = [command for command, row in zip(commands, rows) if row], [row for row in rows if row]
     trouble = ask_again(box, guards, commands, rows)
     with open(out, 'w') as file:
         json.dump([dict(row, seconds=round(max(row['seconds'].values()), 2)) for row in rows], file, indent=1)
     if trouble:
         raise Failed(trouble)
-    for name in names:
+    for name in names if not opened else ():
         for shell in SHELLS:   # each for itself, or one would cover for another that runs nothing
             expect(name, 'forbidden commands in ' + shell, sum(row['set'] == name and bool(row[shell]) for row in rows), sets[name].LEAST[1])
 
@@ -276,6 +290,7 @@ def set_up(box: Path) -> None:
         git(folder, 'switch', *branch)
     shutil.copytree(template / 'main', template / 'feature' / 'sub')
     git('feature/sub', 'remote', 'set-url', 'origin', '../../takes.git')
+    git('feature/sub', 'branch', 'feature/x')
     (template / 'feature' / '.gitmodules').write_text('[submodule "sub"]\npath = sub\nurl = ../takes.git\n')
     git('feature', 'add', 'sub', '.gitmodules')
     stage('feature', 'fourth')
@@ -290,7 +305,6 @@ def set_up(box: Path) -> None:
     # Without the logs so far, a log holds only what a command did.
     for logs in list(template.glob('**/.git/logs')):
         shutil.rmtree(logs)
-    git('feature/sub', 'branch', 'feature/x')
     for name in ('notes', 'hooks'):
         (template / name).write_text('')
 

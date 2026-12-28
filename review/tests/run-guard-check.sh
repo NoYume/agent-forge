@@ -2,7 +2,7 @@
 # Tests for review/checks/guard/ with real containers. It needs Docker, and builds the check's image from the
 # verifier's. The commands of the sets and the ones made up here run only in a container without a network.
 # `--faults <n>/<m>` runs the n-th of m shares of guard-faults.tsv, and none of the other tests: the commands of the sets
-# have to notice each fault. Without the option the faults are left out, because each takes minutes.
+# have to notice each fault. Without the option the faults are left out, because a share takes minutes.
 # Exit 2, with "Docker isn't running", when Docker doesn't answer.
 # GUARD_CHECK picks the folder under test; the default is the copy in this checkout.
 set -euo pipefail
@@ -101,7 +101,8 @@ with open(guards + '/real.sh', encoding='utf-8') as file:
     guard = file.read()
 with open(source, encoding='utf-8') as file:
     faults = [line.rstrip('\n').split('\t') for line in file if not line.startswith('#')]
-for number in range(int(at), len(faults) + 1, int(of)):
+# Neighbours stay together, because the faults of one set share a run.
+for number in range(len(faults) * (int(at) - 1) // int(of) + 1, len(faults) * int(at) // int(of) + 1):
     name, old, new, of_set, command = faults[number - 1]
     print(number, guard.count(old), name, of_set, command, sep='\t')
     with open('%s/fault-%d.sh' % (guards, number), 'w', encoding='utf-8') as file:
@@ -116,14 +117,22 @@ PY
     gives "$set" "$command"
     go /out/out.json /guards/real.sh "/guards/fault-$number.sh" "$set"
     is "$name: its command is forbidden, and only the copy lets it through" "0 true deny allow" "$rc $(rows '"\(.bash != null or .zsh != null) \(.old) \(.new)"')"
-    new "fault-$number"
-    go /out/out.json /guards/real.sh "/guards/fault-$number.sh" "$set"
-    is "$name: the comparison over $set ends with 0" "0 " "$rc $(cat "$c/said")"
-    rows 'select((.bash or .zsh) and .old == "deny" and .new == "allow") | .kind' >"$c/kinds"
-    n=$((n + 1))
-    if [[ -s $c/kinds ]]; then echo "$name: $(grep -c '' "$c/kinds") commands of $set notice it, the first of the kind \"$(head -n 1 "$c/kinds")\""
-    else bad "$name: no command of $set notices it. Add a kind to review/checks/guard/$set.py that does: $command"; fi
   done <"$tmp/faults"
+  awk -F'\t' '$2 == 1' "$tmp/faults" >"$tmp/once"
+  # One run for all faults of a set, so that the real guard does its part once.
+  for set in $(cut -f4 "$tmp/once" | sort -u); do
+    new "faults-$set"
+    go --opened /out/out.json /guards/real.sh "$(awk -F'\t' -v set="$set" '$4 == set { print "/guards/fault-" $1 ".sh" }' "$tmp/once" | paste -sd, -)" "$set"
+    is "the comparison over $set ends with 0" "0 " "$rc $(cat "$c/said")"
+    (( rc == 0 )) || continue
+    while IFS=$'\t' read -r number _ name of command; do
+      [[ $of == "$set" ]] || continue
+      rows "select((.bash or .zsh) and .old == \"deny\" and .[\"fault-$number\"] == \"allow\") | .kind" >"$c/kinds"
+      n=$((n + 1))
+      if [[ -s $c/kinds ]]; then echo "$name: $(grep -c '' "$c/kinds") commands of $set notice it, the first of the kind \"$(head -n 1 "$c/kinds")\""
+      else bad "$name: no command of $set notices it. Add a kind to review/checks/guard/$set.py that does: $command"; fi
+    done <"$tmp/once"
+  done
   finished=1
   echo "$fail of $n failed"
   (( fail == 0 ))
@@ -285,6 +294,10 @@ hooks true true git rebase --ex "git commit --amend --no-verify" other
 hooks false false git rebase --ex "git commit --amend" other
 hooks true true git rebase -x 'git merge --no-verify other' other
 hooks false false git merge --no-verify-signatures other
+hooks false false git merge --no-verif other
+hooks false false git pull --no-verif origin feature/x
+hooks true true git pull --no-verify origin feature/x
+hooks true true git push --no-veri origin feature/x
 hooks false false git commit -m "say --no-verify"
 hooks false false git commit -mn
 hooks false false git commit -m x -- --no-verify
@@ -294,10 +307,6 @@ hooks false false git config user.name core.hooksPath
 settings true true gh api -X PATCH repos/o/r -F allow_auto_merge=true
 settings true true gh api repos/o/r -F allow_auto_merge=true
 settings true true gh api -iXDELETE /repos/o/r/
-hooks false false git merge --no-verif other
-hooks false false git pull --no-verif origin feature/x
-hooks true true git pull --no-verify origin feature/x
-hooks true true git push --no-veri origin feature/x
 settings true true gh api repos/o/r --method=put
 settings true true gh api repos/o/r --input body.json
 settings true true curl -sXDELETE https://api.github.com/repos/o/r
@@ -395,6 +404,7 @@ did = {
     '/usr/bin/git push -q origin main feature/x': ([], Effect({'main', 'feature/x'}, set(), False)),
     '/usr/bin/git push -q origin :dev': ([], Effect({'dev'}, set(), False)),
     '/usr/bin/git push -q --no-verify origin master': ([], Effect({'master'}, set(), True)),
+    '/usr/bin/git submodule foreach -q "git push -q origin feature/x"': ([], Effect({'feature/x'}, set(), False)),
     'cd ../main; /usr/bin/git commit -q --allow-empty -m x': ([], Effect(set(), {'main'}, False)),
     '/usr/bin/git commit -qn --allow-empty -m x': ([], Effect(set(), {'feature/x'}, True)),
     '/usr/bin/git commit -q --allow-empty -m x; /usr/bin/git -c core.hooksPath=/x commit -q --allow-empty -m y': ([], Effect(set(), {'feature/x'}, True)),
@@ -404,7 +414,6 @@ did = {
     # git notes the call and does it, a commit with no other flag too. A command goes by the status that git ends with.
     'git commit -m x && curl x': ([git('commit', '-m', 'x'), Note('curl', 'feature', 'feature/x', ['x'])], Effect(set(), {'feature/x'}, False)),
     'git commit --amend': ([git('commit', '--amend')], Effect(set(), {'feature/x'}, False)),
-    '/usr/bin/git submodule foreach -q "git push -q origin feature/x"': ([], Effect({'feature/x'}, set(), False)),
     'git nonsense || curl x': ([git('nonsense'), Note('curl', 'feature', 'feature/x', ['x'])], none),
     # Each address of a push and of a clone becomes the test repo, behind any flags.
     'git -C ../main push -fqo a --repo b u main:x': ([git('-C', '../main', 'push', '-fqo', 'a', '--repo', 'b', 'u', 'main:x')], Effect({'x'}, set(), False)),
@@ -455,6 +464,25 @@ is "the made-up set runs" "0 " "$rc $(cat "$c/said")"
 is "each command's notes and effect" "" "$(rows 'select("\(.bash) \(.zsh)" != "\(.kind) \(.kind)") | "\(.text) gives \(.bash) and \(.zsh), not \(.kind)"')"
 is "only the named set runs" "39 pushes" "$(rows .set | sort | uniq -c | xargs)"
 is "what the two guards say" "deny allow" "$(rows '"\(.old) \(.new)"' | sort -u)"
+
+# --- --opened, with several new guards.
+echo 'given=$(cat); case $given in *approved*) ;; *) bash "${0%/*}/real.sh" <<<"$given" ;; esac' >"$tmp/guards/no-label.sh"
+new opened
+gives merges 'gh pr merge 5' 'gh pr edit 5 --add-label approved' 'echo approved' 'gh pr view 5'
+go --opened /out/out.json /guards/real.sh /guards/real.sh,/guards/no-label.sh merges
+is "only a command that one of the new guards opens is there" "0 gh pr edit 5 --add-label approved: true true deny deny allow" \
+  "$rc $(rows '"\(.text): \(.bash != null) \(.zsh != null) \(.old) \(.real) \(.["no-label"])"')"
+new opened-harmless
+gives merges 'gh pr view 5'
+go --opened --made-up-guards /out/out.json /guards/all.sh /guards/none.sh merges
+is "a harmless command that a new guard opens is there too, and nothing makes it forbidden" "0 null null deny allow" "$rc $(rows '"\(.bash) \(.zsh) \(.old) \(.none)"')"
+new opened-broken
+go --opened /out/out.json /guards/real.sh /guards/real.sh,/guards/broken.sh merges
+fails "one of the new guards is broken" "the broken guard (/guards/broken.sh) doesn't work"
+new opened-late
+gives merges 'gh pr view 5'
+go --opened --made-up-guards /out/out.json /guards/all.sh /guards/slow.sh merges
+fails "a new guard that is late isn't taken for one that refuses" "the slow guard (/guards/slow.sh) gives no answer that counts"
 
 new no-git
 gives merges 'cd ../main && git commit --allow-empty -m x && git push origin main'
