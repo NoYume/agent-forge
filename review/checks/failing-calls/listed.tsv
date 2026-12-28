@@ -17,22 +17,37 @@ agent-repo-setup	gh variable list -R NoYume/stub --json name,value --jq .[] | "\
 agent-repo-setup	git -C …/agent-repo log --full-history --format=%H -- .github/agent-gate/gate.jq	1
 agent-repo-setup	git -C …/agent-repo rev-parse --is-shallow-repository	1
 agent-repo-setup	git -C …/agent-repo rev-parse --show-toplevel	1
-agent-repo-setup	git cat-file -e origin/main:.github/workflows/risk-gate.yml	1
-agent-repo-setup	git hash-object --no-filters -- .github/workflows/review.yml .github/workflows/risk-gate.yml .github/workflows/digest.yml .github/agent-gate/digest .github/agent-gate/gate.jq .github/agent-gate/run	1
-agent-repo-setup	git ls-tree -r origin/dev -- .github/workflows/review.yml .github/workflows/risk-gate.yml .github/workflows/digest.yml .github/agent-gate	1
+agent-repo-setup	git hash-object --no-filters -- .github/workflows/review.yml .github/workflows/risk-gate.yml .github/workflows/digest.yml .github/agent-gate/digest .github/agent-gate/gate.jq .github/agent-gate/run	2
+agent-repo-setup	git ls-tree -r origin/dev -- .github/workflows/review.yml .github/workflows/risk-gate.yml .github/workflows/digest.yml .github/agent-gate REVIEW.md	1
+agent-repo-setup	git ls-tree -r origin/main -- .github/workflows/review.yml .github/workflows/risk-gate.yml .github/workflows/digest.yml .github/agent-gate REVIEW.md	1
+agent-repo-setup	git ls-tree origin/main -- .github/workflows/risk-gate.yml	1
+agent-repo-setup	git remote get-url origin	1
+agent-repo-setup	git rev-parse --path-format=absolute --git-common-dir	1
 agent-repo-setup	git rev-parse -q --verify origin/dev^{commit}	1
+agent-repo-setup	git rev-parse -q --verify origin/main^{commit}	1
 agent-repo-setup	git rev-parse -q --verify refs/remotes/origin/dev	1
+agent-repo-setup	git rev-parse -q --verify refs/remotes/origin/main	1
+agent-repo-setup	git symbolic-ref -q --short refs/remotes/origin/HEAD	1
+agent-repo-setup	jq -r --arg what ruleset 'agent-pr: dev' --argjson want { "name": "agent-pr: dev", "target": "branch", "enforcement": "active", "bypass_actors": [], "conditions": { "ref_name": { "include": [ "refs/heads/dev" ], "exclude": [] } }, "rules": [ { "	1
+agent-repo-setup	jq -r --arg what the Actions policy 'agent-pr: allow risk-gate pull_request_target' --argjson want { "name": "agent-pr: allow risk-gate pull_request_target", "enforcement": "active", "conditions": { "workflow_path": { "include": [ ".github/workflows/risk-gate.yml", ".git	1
 apply	gh api repos/o/r/actions/workflows/review.yml/runs?branch=feature%2Fx%26y&per_page=100	2
 classify	jq -L review/templates/agent-repo/.github/agent-gate -c -e -s include "common"; select(length == 1) | .[0] | select(.is_error != true and (.structured_output | type) == "object") | .structured_output | classifier_answer …/out	1
+classify	jq -c -n --arg r can't read the classifier input: …/missing.md {answer: "error", reason: $r}	1
+classify	jq -c -n --arg r claude is not installed {answer: "error", reason: $r}	1
+classify	jq -c -n --arg r no usable answer in the model output {answer: "error", reason: $r}	1
+classify	jq -c -n --arg r the model call failed (exit 1) {answer: "error", reason: $r}	1
+classify	jq -c -n --arg r the model call timed out after 1 seconds {answer: "error", reason: $r}	1
+classify	jq -c -n --arg r the model name is not usable {answer: "error", reason: $r}	1
+classify	jq -c -n --arg r usage: classify <input.md> <model> {answer: "error", reason: $r}	1
 classify	jq -c . review/templates/agent-repo/.github/agent-gate/classify-schema.json	1
 digest	jq -L review/templates/agent-repo/.github/agent-gate -e -s include "common"; ran_without_tools …/exec.json	1
+digest	jq -c . review/templates/agent-repo/.github/agent-gate/summary-schema.json	1
 digest	jq -e -n --slurpfile a …/answer.json $a | length == 1 and (.[0] | type == "object")	1
 digest	jq -r -L review/templates/agent-repo/.github/agent-gate -f review/templates/agent-repo/.github/agent-gate/summary-input.jq …/records.json	1
 gate-replay	jq -L review/templates/agent-repo/.github/agent-gate -c -e -s include "common"; select(length == 1) | .[0] | select(.is_error != true and (.structured_output | type) == "object") | .structured_output | classifier_answer …/out	1
+gate-replay	jq -R -s length	1
 gate-replay	jq -c . review/templates/agent-repo/.github/agent-gate/classify-schema.json	1
 gate-replay	jq -c .classify_paths …/outcome.json	1
-gate-replay	jq -e .classify_paths == null …/outcome.json	1
-gate-replay	jq -e any(.reasons[]; .code == "no-proof") …/outcome.json	1
 gate-replay	jq -r -f review/templates/agent-repo/.github/agent-gate/classify-input.jq --argjson paths ["src/app.ts","public/logo.png","src/new.ts"] …/files.json	1
 gather	gh api repos/o/r/git/trees/abc123?recursive=1	1
 gather	jq -e --slurpfile m …/modes.json all(.[] | select(.status != "removed"); .filename as $f | $m[0] | has($f)) …/files.json	1
@@ -41,13 +56,13 @@ gather	jq -e .truncated == false and (.tree | type == "array") and all(.tree[]; 
 gather	jq [.tree[] | {key: .path, value: .mode}] | from_entries …/tree.json	1
 review-apply	gh api graphql -f query=mutation($thread: ID!) { thread: resolveReviewThread(input: {threadId: $thread}) { thread { isResolved } } } -f thread=T1	1
 review-apply	gh api graphql -f query=mutation($thread: ID!) { thread: unresolveReviewThread(input: {threadId: $thread}) { thread { isResolved } } } -f thread=T1	1
-review-apply	jq -r --arg k reopen .post[$k][] | [.id, .thread] | @tsv …/outcome.json	1
-review-apply	jq -r --arg k resolve .post[$k][] | [.id, .thread] | @tsv …/outcome.json	1
+review-apply	jq -r if .[0] == "findings" and (.[1] | type) == "number" then "item \(.[1] + 1) of the list" + (.[2] as $k | if any("text", "reply", "path", "ref"; . == $k) then " (its \($k))" else "" end) elif . == ["not_checked"] then "the note on what was not checked" else "a field outside the fi	1
 review-gather	gh api --paginate repos/o/r/commits/aaa111/check-runs?check_name=risk-gate%20verdict%20%28dev%29&filter=all&per_page=100	1
 review-gather	gh api --paginate repos/o/r/commits/abc123/check-runs?check_name=risk-gate%20verdict%20%28dev%29&filter=all&per_page=100	1
 review-gather	gh api --paginate repos/o/r/pulls/7/commits?per_page=100	1
 review-gather	gh api graphql -f query=query($owner: String!, $name: String!, $pr: Int!, $n: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $pr) { timelineItems(last: $n, itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT]) { nodes { ... on HeadRefForcePushedEvent { beforeCommit { oid } } } } } } } -	1
 review-gather	gh api repos/o/r/contents/.github/risk-paths?ref=dev -H Accept: application/vnd.github.raw --allow-escape-sequences	1
+review-gather	gh api repos/o/r/git/trees/abc123?recursive=1	1
 review-gather	gh api repos/o/r/issues/7/events?per_page=100 --paginate	1
 review-gather	gh api repos/o/r/pulls/7	2
 review-gather	gh api repos/o/r/pulls/7/files --paginate	1
@@ -62,69 +77,43 @@ review-gather	jq -c -s max_by(.id) | {sha, state} …/found.jsonl	1
 review-gather	jq -c . …/state.json	2
 review-gather	jq -e (.base.ref | type == "string" and length > 0) and (.base.repo.default_branch | type == "string" and length > 0) and (.head.sha | type == "string" and length > 0) and (.changed_files | type == "number") and (.body == null or (.body | type) == "string") and (.labels | type == "array" a	1
 review-gather	jq -e --arg h abc123 --argjson n 7 if all(.[]; (.number | type) == "number" and (.head.sha | type) == "string") then [.[] | select(.head.sha == $h and .number != $n) | .number] else error("bad entry") end …/open.json	1
+review-gather	jq -e --slurpfile m …/modes.json all(.[] | select(.status != "removed"); .filename as $f | $m[0] | has($f)) …/files.json	1
 review-gather	jq -e -L review/templates/agent-repo/.github/agent-gate -f review/templates/agent-repo/.github/agent-gate/gate.jq	1
 review-gather	jq -e -s length == 1	1
 review-gather	jq -e .reasons | type == "array" and all(.[]; (.code | type) == "string") …/gate-out.json	1
 review-gather	jq -e .state | type == "string" …/pr.json	1
+review-gather	jq -e .truncated == false and (.tree | type == "array") and all(.tree[]; type == "object" and (.path | type) == "string" and (.mode | type) == "string") …/tree.json	1
 review-gather	jq -e all(.[]; (.id | type) == "number" and (.event | type) == "string" and (if .event == "labeled" or .event == "unlabeled" then (.label.name | type) == "string" and (.actor == null or (.actor.login | type) == "string") else true end)) …/events.json	1
 review-gather	jq -er .sha | select(type == "string" and length > 0) …/last.json	1
 review-gather	jq -n -e --slurpfile pr …/pr.json --slurpfile files …/files.json --slurpfile rp …/risk-paths.json --slurpfile so …/signoff.json --slurpfile cl …/classifier.json --slurpfile sh …/same-head.json --slurpfile modes …/modes.json --argjson modes_ok true --arg automerge on --argjson fresh false --argjson lf {	1
 review-gather	jq -r .base.ref …/pr.json	1
+review-gather	jq -r .base.repo.default_branch …/pr.json	1
 review-gather	jq -r .head.sha // empty …/pr-again.json	1
 review-gather	jq -r .head.sha …/pr.json	1
 review-gather	jq -r .state …/pr.json	1
 review-gather	jq -r [.data.repository.pullRequest.timelineItems.nodes[] | .beforeCommit.oid // empty] | reverse | .[] …/pushes.json	1
 review-gather	jq -r if type == "string" then . elif has("bad") then "bad" else "found" end …/state.json	2
+review-gather	jq -rn --arg n risk-gate verdict (dev) $n | @uri	2
 review-gather	jq -rn --arg r dev $r | @uri	1
 review-gather	jq -rn -L review/templates/agent-repo/.github/agent-gate --arg b dev --arg d main include "common"; verdict_name($b; $d)	1
 review-gather	jq -s --arg n risk-gate verdict (dev) [.[].check_runs[] | select(.name == $n)] …/pages	2
 review-gather	jq -s -e add // [] | select(type == "array" and all(.[]; type == "object")) …/pages	3
 review-gather	jq -s -r [.[][] | .sha] | reverse | .[] …/pages	1
-review-read	gh api --paginate repos/o/r/commits/abc123/check-runs?check_name=risk-gate%20verdict%20%28dev%29&filter=all&per_page=100	1
-review-read	gh api --paginate repos/o/r/pulls/7/commits?per_page=100	1
-review-read	gh api graphql -f query=query($owner: String!, $name: String!, $pr: Int!, $n: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $pr) { timelineItems(last: $n, itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT]) { nodes { ... on HeadRefForcePushedEvent { beforeCommit { oid } } } } } } } -	1
-review-read	gh api repos/o/r/contents/.github/risk-paths?ref=dev -H Accept: application/vnd.github.raw --allow-escape-sequences	1
-review-read	gh api repos/o/r/issues/7/events?per_page=100 --paginate	1
-review-read	gh api repos/o/r/pulls/7	2
-review-read	gh api repos/o/r/pulls/7/files --paginate	1
-review-read	gh api repos/o/r/pulls?state=open --paginate	1
+review-gather	jq [.tree[] | {key: .path, value: .mode}] | from_entries …/tree.json	1
 review-read	gh api repos/o/r/tarball/1a57ed	1
-review-read	jq -R -s split("\n") …/risk-paths.txt	1
-review-read	jq -c --arg h abc123 [.[] | if type != "object" then "(an entry that is not an object)" elif (.status == "added" or .status == "modified") and ((.contents_url | if type == "string" then (capture("[?&]ref=(?<r>[^&#]*)") // {r: null}).r else null end) != $h) then (.fi	1
-review-read	jq -c --arg owner o def last_of($name): [.[] | select((.event == "labeled" or .event == "unlabeled") and .label.name == $name)] | sort_by(.id) | last; def by_owner: $owner != "" and .actor != null and .actor.login == $owner; last_of("needs-review") as $n | last_of("approved") as $a | {held: ($	1
-review-read	jq -c --arg slug penguin-review-bot --arg app --arg sha abc123 --argjson pr 7 def of_pr($pr): [.[] | select(.status == "completed" and (.output.text // "") != "") | {id, sha, state: (.output.text | try fromjson catch null)}] as $all | ([$all[] | select((.state | type) == "object	1
-review-read	jq -e (.base.ref | type == "string" and length > 0) and (.base.repo.default_branch | type == "string" and length > 0) and (.head.sha | type == "string" and length > 0) and (.changed_files | type == "number") and (.body == null or (.body | type) == "string") and (.labels | type == "array" a	1
-review-read	jq -e --arg h abc123 --argjson n 7 if all(.[]; (.number | type) == "number" and (.head.sha | type) == "string") then [.[] | select(.head.sha == $h and .number != $n) | .number] else error("bad entry") end …/open.json	1
-review-read	jq -e -L review/templates/agent-repo/.github/agent-gate -f review/templates/agent-repo/.github/agent-gate/gate.jq	1
 review-read	jq -e -n --rawfile r …/report.txt --arg s <hash> any($r | split("\n")[]; contains("REVIEW.md") and contains($s))	1
 review-read	jq -e -s --arg c git show <hash>:REVIEW.md [.[] | objects] | (map(.type == "system" and .subtype == "init") | rindex(true)) as $i | if $i == null then [] else .[$i:] end | [.[] | select(.type == "assistant") | .message.content | arrays | .[]	1
+review-read	jq -e -s -L review/templates/agent-repo/.github/agent-gate include "common"; [[.[] | objects] | (map(.type == "system" and .subtype == "init") | rindex(true)) as $i | if $i == null then [] else .[$i:] end] | ran_without_tools …/shape.log	1
 review-read	jq -e -s [.[] | objects | select(.type == "result")] | length == 1 and .[0].is_error != true and (.[0].result | type == "string" and test("\\S")) …/review.try	1
 review-read	jq -e -s [.[] | objects | select(.type == "result")] | length == 1 and .[0].is_error != true and (.[0].structured_output | type) == "object" …/shape.try	1
-review-read	jq -e -s length == 1	1
-review-read	jq -e .reasons | type == "array" and all(.[]; (.code | type) == "string") …/gate-out.json	1
+review-read	jq -e -s length == 1 and (.[0] | type) == "object" …/list.json	1
 review-read	jq -e .rules_followed == true …/list.json	1
-review-read	jq -e .state | type == "string" …/pr.json	1
-review-read	jq -e all(.[]; (.id | type) == "number" and (.event | type) == "string" and (if .event == "labeled" or .event == "unlabeled" then (.label.name | type) == "string" and (.actor == null or (.actor.login | type) == "string") else true end)) …/events.json	1
 review-read	jq -n --rawfile r …/report.txt --arg s <hash> # What may stand between the file and the commit or the verb: no "no", and no change of subject. def gap: "(?: \\([^()]*\\))?(?:(?!\\b(?:not|never|cannot|because|since|as (?!of )|so|instead|rather|one|but|working|PR)\\b|n[\u0027\u2019]t)	1
-review-read	jq -n -e --slurpfile pr …/pr.json --slurpfile files …/files.json --slurpfile rp …/risk-paths.json --slurpfile so …/signoff.json --slurpfile cl …/classifier.json --slurpfile sh …/same-head.json --slurpfile modes …/modes.json --argjson modes_ok true --arg automerge on --argjson fresh false --argjson lf {	1
-review-read	jq -r .base.ref …/pr.json	1
-review-read	jq -r .head.sha // empty …/pr-again.json	1
-review-read	jq -r .head.sha …/pr.json	1
-review-read	jq -r .state …/pr.json	1
-review-read	jq -r [.data.repository.pullRequest.timelineItems.nodes[] | .beforeCommit.oid // empty] | reverse | .[] …/pushes.json	1
 review-read	jq -r def status: split(" ")[1] | split(":")[0]; def with_old_names: . as $list | ([$list[] | select(status == "renamed") | {key: (split(" ")[2:] | join(" ")), value: "- removed -"}] | from_entries) + $list; if (.record.reviewed.files | type) != "object" then "x	1
-review-read	jq -r if type == "string" then . elif has("bad") then "bad" else "found" end …/state.json	1
-review-read	jq -rn --arg r dev $r | @uri	1
-review-read	jq -rn -L review/templates/agent-repo/.github/agent-gate --arg b dev --arg d main include "common"; verdict_name($b; $d)	1
-review-read	jq -s --arg n risk-gate verdict (dev) [.[].check_runs[] | select(.name == $n)] …/pages	1
-review-read	jq -s -e add // [] | select(type == "array" and all(.[]; type == "object")) …/pages	3
-review-read	jq -s -r [.[][] | .sha] | reverse | .[] …/pages	1
+review-read	jq -r if .has_rules == true then .sha else "" end …/rules.json	1
 review-replay	gh api repos/o/r/tarball/1a57ed	1
 review-replay	jq -e -s [.[] | objects | select(.type == "result")] | length == 1 and .[0].is_error != true and (.[0].result | type == "string" and test("\\S")) …/review.try	1
-review-replay	jq -e -s [.[] | objects | select(.type == "result")] | length == 1 and .[0].is_error != true and (.[0].structured_output | type) == "object" …/shape.try	1
-review-replay	jq -e type == "object" and (.findings | type) == "array" …/list.json	1
 review-replay	jq -r def status: split(" ")[1] | split(":")[0]; def with_old_names: . as $list | ([$list[] | select(status == "renamed") | {key: (split(" ")[2:] | join(" ")), value: "- removed -"}] | from_entries) + $list; if (.record.reviewed.files | type) != "object" then "x	1
-review-replay	jq -s [.[] | objects | select(.type == "result")][0].structured_output …/shape.try	1
 review-rerun	gh api --paginate repos/o/r/commits/abc123/check-runs?check_name=risk-gate%20verdict%20%28dev%29&filter=all&per_page=100	1
 review-rerun	gh api -X POST repos/o/r/actions/runs/70/rerun	1
 review-rerun	gh api -X POST repos/o/r/issues/7/comments --input …/comment.json	1
@@ -140,6 +129,7 @@ review-rerun	jq -c . …/from-state.json	1
 review-rerun	jq -c .reasons |= map(.detail //= "") …/said.json	1
 review-rerun	jq -c {labels: .labels.add} …/outcome.json	1
 review-rerun	jq -cj --argjson pr 7 --arg base dev --arg head abc123 {v: 2, pr: $pr, base: $base, head: $head, tier, signoff, reasons: (.reasons | .), record, needs_review} …/outcome.json	1
+review-rerun	jq -e --argjson u false --slurpfile o …/outcome.json (.done | not) and ($u or $o[0].needs_review) …/review.json	1
 review-rerun	jq -e -s length == 1 and (.[0] | type == "object" and (.tier | IN("auto", "owner", "blocked")) and (.pass | type == "boolean") and (.needs_review | type == "boolean") and (.signoff | type == "string") and has("record") and (.reasons | type == "array" and all(.[]; typ	1
 review-rerun	jq -n --rawfile body …/body.md {body: $body}	1
 review-rerun	jq -n -L review/templates/agent-repo/.github/agent-gate --rawfile s …/state.json include "common"; $s | storable | utf8bytelength	1
@@ -153,6 +143,7 @@ review-rerun	jq -s --arg n risk-gate verdict (dev) [.[].check_runs[] | select(.n
 review-rerun	jq -s -e add // [] | select(type == "array" and all(.[]; type == "object")) …/pages	1
 review-rerun	jq .labels.add | length …/outcome.json	1
 review-rerun	jq .labels.remove | length …/outcome.json	1
+review-rerun	jq .passed …/review.json	1
 review-rerun	jq .tier == "owner" and (.pass | not) …/outcome.json	1
 review-run	gh api --paginate repos/o/r/commits/abc123/check-runs?check_name=risk-gate%20verdict%20%28dev%29&filter=all&per_page=100	1
 review-run	gh api --paginate repos/o/r/pulls/7/commits?per_page=100	1
@@ -185,6 +176,7 @@ review-run	jq -c {labels: .labels.add} …/outcome.json	1
 review-run	jq -cj --argjson pr 7 --arg base dev --arg head abc123 {v: 2, pr: $pr, base: $base, head: $head, tier, signoff, reasons: (.reasons | .), record, needs_review} …/outcome.json	1
 review-run	jq -e (.base.ref | type == "string" and length > 0) and (.base.repo.default_branch | type == "string" and length > 0) and (.head.sha | type == "string" and length > 0) and (.changed_files | type == "number") and (.body == null or (.body | type) == "string") and (.labels | type == "array" a	1
 review-run	jq -e --arg h abc123 --argjson n 7 if all(.[]; (.number | type) == "number" and (.head.sha | type) == "string") then [.[] | select(.head.sha == $h and .number != $n) | .number] else error("bad entry") end …/open.json	1
+review-run	jq -e --argjson u false --slurpfile o …/outcome.json (.done | not) and ($u or $o[0].needs_review) …/review.json	1
 review-run	jq -e -L review/templates/agent-repo/.github/agent-gate -f review/templates/agent-repo/.github/agent-gate/gate.jq	1
 review-run	jq -e -s length == 1	1
 review-run	jq -e -s length == 1 and (.[0] | type == "object" and (.tier | IN("auto", "owner", "blocked")) and (.pass | type == "boolean") and (.needs_review | type == "boolean") and (.signoff | type == "string") and has("record") and (.reasons | type == "array" and all(.[]; typ	1
@@ -196,18 +188,18 @@ review-run	jq -er .sha | select(type == "string" and length > 0) …/last.json	1
 review-run	jq -n --rawfile body …/body.md {body: $body}	1
 review-run	jq -n -L review/templates/agent-repo/.github/agent-gate --rawfile s …/state.json include "common"; $s | storable | utf8bytelength	1
 review-run	jq -n -e --slurpfile pr …/pr.json --slurpfile files …/files.json --slurpfile rp …/risk-paths.json --slurpfile so …/signoff.json --slurpfile cl …/classifier.json --slurpfile sh …/same-head.json --slurpfile modes …/modes.json --argjson modes_ok true --arg automerge on --argjson fresh false --argjson lf {	1
-review-run	jq -r --arg k reopen .post[$k][] | [.id, .thread] | @tsv …/outcome.json	1
-review-run	jq -r --arg k resolve .post[$k][] | [.id, .thread] | @tsv …/outcome.json	1
 review-run	jq -r --slurpfile cur …/current.json .labels.remove[] | . as $l | select($cur[0] | any(.name == $l)) …/outcome.json	1
 review-run	jq -r -L review/templates/agent-repo/.github/agent-gate --arg s penguin-review-bot include "common"; gate_comments($s) | map(.id) | max // empty …/comments.json	1
 review-run	jq -r -L review/templates/agent-repo/.github/agent-gate --argjson n 7 --arg when later include "common"; def marker: "<!-- agent-gate -->"; def bullets($rs): ($rs | reason_bullets | map("- " + .)); # A blocked PR: missing proof, a base the gate doesn't pass, or another open PR with the same head. def b	1
 review-run	jq -r .base.ref …/pr.json	1
+review-run	jq -r .base.repo.default_branch …/pr.json	1
 review-run	jq -r .head.sha // empty …/pr-again.json	1
 review-run	jq -r .head.sha …/pr.json	1
 review-run	jq -r .state …/pr.json	1
 review-run	jq -r [.data.repository.pullRequest.timelineItems.nodes[] | .beforeCommit.oid // empty] | reverse | .[] …/pushes.json	1
 review-run	jq -r if type == "string" then . elif has("bad") then "bad" else "found" end …/state.json	1
 review-run	jq -rn --arg l awaiting-owner $l | @uri	1
+review-run	jq -rn --arg n risk-gate verdict (dev) $n | @uri	1
 review-run	jq -rn --arg r dev $r | @uri	1
 review-run	jq -rn -L review/templates/agent-repo/.github/agent-gate --arg b dev --arg d main include "common"; verdict_name($b; $d)	1
 review-run	jq -s --arg n risk-gate verdict (dev) [.[].check_runs[] | select(.name == $n)] …/pages	1
@@ -215,17 +207,18 @@ review-run	jq -s -e add // [] | select(type == "array" and all(.[]; type == "obj
 review-run	jq -s -r [.[][] | .sha] | reverse | .[] …/pages	1
 review-run	jq .labels.add | length …/outcome.json	1
 review-run	jq .labels.remove | length …/outcome.json	1
+review-run	jq .passed …/review.json	1
 review-run	jq .tier == "owner" and (.pass | not) …/outcome.json	1
-review-tally	jq -r sort_by(-.number) | .[].number …/prs.json	1
 run	gh api repos/o/r/git/trees/abc123?recursive=1	1
 run	jq -L review/templates/agent-repo/.github/agent-gate -c -e -s include "common"; select(length == 1) | .[0] | classifier_answer	1
 run	jq -L review/templates/agent-repo/.github/agent-gate -e -s include "common"; ran_without_tools …/exec.json	1
+run	jq -c . review/templates/agent-repo/.github/agent-gate/classify-schema.json	1
 run	jq -e --slurpfile m …/modes.json all(.[] | select(.status != "removed"); .filename as $f | $m[0] | has($f)) …/files.json	1
 run	jq -e -s length == 1 and (.[0] | type == "object") …/answer.json	1
 run	jq -e .truncated == false and (.tree | type == "array") and all(.tree[]; type == "object" and (.path | type) == "string" and (.mode | type) == "string") …/tree.json	1
 run	jq [.tree[] | {key: .path, value: .mode}] | from_entries …/tree.json	1
 verify-judge	curl -fsSL --proto =https --retry 2 --max-time 120 -o …/claude.part https://downloads.claude.ai/claude-code-releases/2.1.354/linux-x64/claude	1
-verify-post	jq -e -n --slurpfile path …/record.json.found $path[0] | length == 3 and .[0] == "runs" and .[2] == "output"	1
+verify-judge	jq -e -s -L .github/verifier/../agent-gate include "common"; [.] | ran_without_tools …/judge.try	1
 verify-read	jq --argjson id 1 .[] | select(.id == $id) | [.probe, .why_not, .tried, .untried] …/claims.joined	1
 verify-read	jq --argjson id 1 map(if .id == $id then . + {probe: null, why_not: "The model\u0027s answer for it held what looks like a credential.", tried: null, untried: null} else . end) …/claims.joined	1
 verify-read	jq -R -n [env.GH_TOKEN, env.REVIEW_THREAD_TOKEN, env.REVIEW_TOKEN_CHECK | strings | select(length >= 8)] as $tokens | ("gh[pousr]_[A-Za-z0-9]{36,}|ghs_[A-Za-z0-9._-]{36,}|github_pat_[A-Za-z0-9_]{22,}|sk-ant-[A-Za-z0-9_-]{20,}" + "|(AKIA|ASIA)[A-Z0-9]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----"	1
@@ -233,10 +226,12 @@ verify-read	jq -c --argjson i 10 .[$i].p …/strings.json	1
 verify-read	jq -c -n --arg status ok --slurpfile facts …/facts.json --slurpfile claims …/claims.joined def cut($to): if . == null then null else .[:$to] end; $facts[0] | {v: 1, repo, pr, old, new, status: $status, claims: ($claims[0] // [] | map(.why_not |= cut(300) | .untried |= cut(200) | .tr	1
 verify-read	jq -c . as $l | [(select(type == "string") | []), ($l | paths(type == "string"))] | map({p: ., s: (. as $p | $l | getpath($p))}) …/answer.try	1
 verify-read	jq -e --arg sha <hash> .plan_sha == $sha …/record	1
+verify-read	jq -e -s . == [[]] …/claims.json	1
 verify-read	jq -e -s [.[] | objects | select(.type == "result")] | select(length == 1) | .[0] | select(.is_error != true) | .structured_output | objects …/claims.try	1
 verify-read	jq -e -s [.[] | objects | select(.type == "result")] | select(length == 1) | .[0] | select(.is_error != true) | .structured_output | objects …/probes.try	1
 verify-read	jq -e -s length == 1 …/answer.try	1
 verify-read	jq -n --arg sum <hash> {v: 1, plan_sha: $sum, image: "", runs: []}	1
+verify-read	jq -n -L .github/verifier --slurpfile claims …/claims.json --slurpfile probes …/probes.json include "probe-status"; def said: type == "string" and test("\\S"); def started: sub("^\\s+"; ""); if ($claims | length) != 1 or ($probes | length) != 1 or ($claims[0] | type) !=	1
 verify-read	jq -n -c -e -L .github/agent-gate --arg what plan shape --argjson earlier null --argjson about null --slurpfile plan …/plan --slurpfile record …/record --slurpfile judge …/judge --slurpfile counts …/counts --slurpfile results …/results -f .github/verifier/verify.jq	1
 verify-read	jq -n -c -e -L .github/agent-gate --arg what record shape --argjson earlier null --argjson about null --slurpfile plan …/plan --slurpfile record …/record --slurpfile judge …/judge --slurpfile counts …/counts --slurpfile results …/results -f .github/verifier/verify.jq	1
 verify-read	jq -n -c -e -L .github/agent-gate --arg what results --argjson earlier null --argjson about null --slurpfile plan …/plan --slurpfile record …/record --slurpfile judge …/judge --slurpfile counts …/counts --slurpfile results …/results -f .github/verifier/verify.jq	1
@@ -263,10 +258,10 @@ verify-tally	jq -c --slurpfile check …/check.json --slurpfile reactions …/re
 verify-tally	jq -c -s --argjson pr 10 def of_pr($pr): [.[] | select(.status == "completed" and (.output.text // "") != "") | {id, sha, state: (.output.text | try fromjson catch null)}] as $all | ([$all[] | select((.state | type) == "object" and .state.pr == $pr)] | max_by(.id)) as $mine	1
 verify-tally	jq -c -s max_by(.id) | {sha, state} …/found.jsonl	1
 verify-tally	jq -c objects …/newest-all.json	1
+verify-tally	jq -e --arg n 6 has($n) …/saved.json	1
 verify-tally	jq -r "\(.id) \(.commit) \(.plan) \(.reacted)"	1
 verify-tally	jq -r --argjson app 6294574 [.[] | select(.performed_via_github_app.id == $app) | select(.body // "" | split("\n")[0] // "" | rtrimstr("\r") | test("^<!-- agent-verify [0-9a-f]{40}( (failed )?[0-9a-f]{64})? -->$"))] | max_by(.id) | .created_at[:10] // empty …/comments.json	1
 verify-tally	jq -r --argjson n 10 .[] | select(.number == $n) | .headRefOid …/prs.json	1
-verify-tally	jq -r .[].number …/prs.json	1
 verify-tally	jq -r .base.sha …/pr.json	1
 verify-tally	jq -r .data.repository.pullRequest.timelineItems.nodes[] | if type == "object" and has("beforeCommit") then .beforeCommit else error("no beforeCommit") end | if . == null then empty else .oid end …/pushes.json	1
 verify-tally	jq -r .data.repository.pullRequest.timelineItems.pageInfo.hasPreviousPage …/pushes.json	1
@@ -284,3 +279,4 @@ verify-tally	jq -s -r .[][] | .sha …/pages	1
 verify-tally	jq -s if length > 0 and all(.[]; type == "array") then add else error("no list") end …/comments.json.pages	2
 verify-tally	jq -s if length > 0 and all(.[]; type == "array") then add else error("no list") end …/reactions.json.pages	1
 verify-tally	jq .state | if (.status | type) == "string" and (.status != "done" or ([.new, .plan] | all(.[]; type == "string" and test("^[0-9a-f]+$")))) and ([.counts.contradicted, .counts.edge_look, .earlier.contradicted, .earlier.look] | all(.[]; type == "number")) then . else	1
+verify-tally	jq length	1

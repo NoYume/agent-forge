@@ -6,21 +6,21 @@
 # why: the reason for the - in runners. For a script with runners nothing, or "reads stdin" when it does so without an
 #      argument /dev/stdin, so that the check gives each of its runs what stands there.
 # script	runners	answers	calls	why
-.github/agent-gate/apply	run-gate	1	229
-.github/agent-gate/checks	run-gate,run-review	3	196
+.github/agent-gate/apply	run-gate	1	233
+.github/agent-gate/checks	run-gate,run-review	3	197
 .github/agent-gate/classify	run-gate,run-gate-flow,run-review,run-verify	3	10
-.github/agent-gate/digest	run-gate-flow	-	96
+.github/agent-gate/digest	run-gate-flow	-	97
 .github/agent-gate/gate	run-gate	-	3
 .github/agent-gate/gather	run-gate,run-review	3	118
 .github/agent-gate/holds.sh	-	-	-	other scripts load it, and a call in it counts for the script that does
 .github/agent-gate/model-call.sh	-	-	-	other scripts load it, and a call in it counts for the script that does
-.github/agent-gate/review-apply	run-review	1	183
-.github/agent-gate/review-gather	run-review,run-review-flow	-	174
+.github/agent-gate/review-apply	run-review	1	189
+.github/agent-gate/review-gather	run-review,run-review-flow	-	176
 .github/agent-gate/review-only-rules.sh	run-review	-	2	reads stdin
-.github/agent-gate/review-read	run-review,run-review-flow	-	243
-.github/agent-gate/review-rerun	run-review	-	107
+.github/agent-gate/review-read	run-review,run-review-flow	-	244
+.github/agent-gate/review-rerun	run-review	-	108
 .github/agent-gate/review-rules	run-review	-	7
-.github/agent-gate/review-run	run-review-flow	1	537
+.github/agent-gate/review-run	run-review-flow	1	540
 .github/agent-gate/run	run-gate-flow	1	278
 .github/agent-gate/text-check	run-review,run-verify,run-verify-post	3	12
 .github/verifier/probe-entry	-	-	-	it runs only inside a container
@@ -33,11 +33,11 @@
 .github/verifier/verify-run	run-verify	-	18
 .github/verifier/withhold.sh	-	-	-	other scripts load it, and a call in it counts for the script that does
 review/agent-automerge	run-automerge	-	32
-review/agent-repo-setup	run-setup-cases	-	146
-review/gate-replay	run-gate-flow	-	27
+review/agent-repo-setup	run-setup-cases	-	141
+review/gate-replay	run-gate-flow	-	51
 review/git-guard.sh	-	-	-	the guard comparison looks at it, and its own tests cover a tool that fails
-review/review-replay	run-replay	-	208
+review/review-replay	run-replay	-	210
 review/review-tally	run-tally	-	38
 review/signoff-agent-pr	-	-	-	it asks for a fingerprint
-review/verify-tally	run-verify-tally	-	143
+review/verify-tally	run-verify-tally	-	148
 review/verify-trial	-	-	-	it starts itself again with a cleaned environment, which takes the check's settings away. It makes five calls and stops when one fails
