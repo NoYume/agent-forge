@@ -2115,7 +2115,7 @@ ask_is "open findings that name none" false false true false '.cause = "open-fin
 ask_is "a fork, which gets no review" true false true false '.cause = "fork"'
 ask_is "a draft" false true true false '.cause = "draft"'
 ask_is "a newer push replaced the review" false true true false '.cause = "head-moved"'
-for why in model-failed model-timeout rules-not-read bad-list text-refused partial-rerun; do
+for why in model-failed model-timeout rules-not-read bad-list text-refused partial-rerun stopped; do
   ask_is "$why, which the author reruns" false false true false ".cause = \"$why\""
   ask_is "$why on a PR labelled needs-review" true true true false ".cause = \"$why\""
 done

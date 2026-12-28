@@ -285,9 +285,11 @@ The verdict check's text holds the review's record as one line of JSON: the PR, 
 | `draft`, `fork` | red | No review: the PR is a draft, or comes from a fork |
 | `shared-head` | red | No review: PR #n has the same head commit |
 | `record-too-large` | red | The review's record is too large to store |
-| `stopped` | red | The review could not finish, and findings were open |
+| `stopped` | red | The review could not finish |
 
 A check belongs to a commit, so two open PRs on one head commit would share the check and overwrite each other's record. Neither gets a pass (`shared-head`): close one and rerun the review on the other. A run that fails before it can judge ends red with the title "The review could not finish".
+
+A run that stops while it writes to the PR ends red with the same title. Its record keeps every finding the run made, also one that has no thread yet, and a rerun posts what is missing. The log of the run says why it stopped. When it says that a thread can't be reopened, reopen the thread by hand and rerun the review.
 
 A rerun has to rerun every job, which is what `gh run rerun <id>` does. "Re-run failed jobs" on the run's page, or `gh run rerun <id> --failed`, leaves `review: start` out. The jobs after it would then work from the plan of an earlier attempt, so the reading job calls no model and the verdict is red (`partial-rerun`) until every job is rerun. When the last job dies before it writes the verdict, because the runner was lost for example, `review verdict` stays in progress after the run has ended. Rerun the review then too.
 
@@ -299,7 +301,7 @@ A Dependabot PR is reviewed like any other. A `pull_request_target` run that Dep
 
 The review learns of a sign-off from the gate's state, never from the label. A sign-off covers what the review had posted when the user signed. When the user signed the head the review is looking at, the run calls no model: the open findings are marked as signed off, their threads are resolved, and the verdict is green with the cause `signed-off`, or `signed-off-no-review` when no review had run.
 
-When the user signs while a review is reading, the PR still passes on that commit, and with auto-merge on it can merge before the user sees what the review found. The review's findings are kept: the summary lists them under "Signed off before the review finished", with no thread, and `review-tally` gives each a row. The sign-off doesn't cover them, so they block after the next push, even when the gate keeps the sign-off, unless the user signs the new commit. They get their threads then, without a line number when their file has changed since. An open finding that the review saw fixed closes as fixed. If that review failed, or its record is too large to store, nothing of it is kept and the sign-off stands on its own. To see the findings first, sign after the gate has asked.
+When the user signs while a review is reading, the PR still passes on that commit, and with auto-merge on it can merge before the user sees what the review found. The review's findings are kept: the summary lists them under "Signed off before the review finished", with no thread, and `review-tally` gives each a row. The sign-off doesn't cover them, so they block after the next push, even when the gate keeps the sign-off, unless the user signs the new commit. They get their threads then, without a line number when their file has changed since. The same goes for a finding from a run that stopped before the finding had a thread. An open finding that the review saw fixed closes as fixed. If that review failed, or its record is too large to store, nothing of it is kept and the sign-off stands on its own. To see the findings first, sign after the gate has asked.
 
 After a push, the gate may keep the sign-off (see "Signing off" below). The review still reviews the new code. Findings the user signed stay covered, and a new Important finding blocks until it is settled or the user signs again. When the gate drops the sign-off, the findings it covered block again, and the gate reruns the review so the verdict shows it. A review that reads new code also shows the second call the signed findings among the open ones, so a push that fixes one closes it when that review finds the sign-off dropped. While the sign-off stands, that answer counts only for the findings it doesn't cover.
 

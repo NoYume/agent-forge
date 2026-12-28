@@ -42,6 +42,8 @@ def thread($f): ($f.threads // {})[(.comment // "") | tostring];
 def replies($f): [(thread($f) // {}).replies // [] | .[] | select((.id | type) == "number")] | sort_by(.id);
 def has_new_reply($f): (.seen // 0) as $seen | any(replies($f)[]; .id > $seen);
 def thread_ref($f): {id, thread: (thread($f) // {}).thread} | select(.thread | type == "string");
+# Whether nobody has seen a finding: the run that found it stopped before it had a thread and a summary.
+def unshown($f): .comment == null and $f.record.cause == "stopped";
 
 # What the run needs. The first match wins.
 # A sign-off needs no model when the owner gave it on this head (signed_here). One that the gate kept
@@ -106,8 +108,9 @@ def settle($f; $it; $plan):
         elif $st == "intentional" then .state = "intentional" | ._reply = "Withdrawn: the behaviour is intended." | (if observe($f) then hold else . end)
         else
           # Kept open. A round counts only when the code or the thread changed since the last run, and
-          # not on the run that gives a signed-off finding its first thread: nobody could answer before.
-          (if ($plan == "review" or $new) and ((._reopen == true and .comment == null) | not) then .rounds += 1 else . end)
+          # not on the run that gives a signed-off finding, or one from a run that stopped, its first
+          # thread: nobody could answer before.
+          (if ($plan == "review" or $new) and ((._reopen == true and .comment == null) or unshown($f) | not) then .rounds += 1 else . end)
           | (($rs | length) > 0 or .author_reason != "") as $answered
           | if .rounds >= 3 and $answered and (serious($f) | not) then
               .state = "dismissed" | ._reply = "Closed on the author's reason after three rounds. The summary keeps both reasons." | ._why = null
@@ -225,10 +228,11 @@ def drop_signoff($f):
   else . end;
 
 # The owner's sign-off covers what is open now. It is stored with the head it was read for. One given on
-# a newer commit also covers what a review found after the earlier one, since the summary has shown it.
+# a newer commit also covers what a review found after the earlier one, since the summary has shown it. What
+# nobody has seen passes on this commit, but is not covered.
 def sign_off($f):
   (.signoff.head != $f.head) as $newer | .signoff.covers as $covers
-  | [.findings[] | select(.state == "open" or ($newer and unseen($covers))) | .id] as $now
+  | [.findings[] | select((.state == "open" or ($newer and unseen($covers))) and (unshown($f) | not)) | .id] as $now
   | .findings |= map(if .state == "open" then .state = "overridden" | ._reply = "Signed off by the owner."
                      elif closed and .held == true then .cleared = true else . end)
   | .signoff = {head: $f.head, covers: ((.signoff.covers // []) + $now | unique),
@@ -367,6 +371,19 @@ def signed($f): no_rounds | outcome("pass"; (if .signoff.no_review then "signed-
 def counted($f; $plan):
   $plan == "settle" or ($plan == "review" and ($f.record.reviewed // null) != null and $f.record.reviewed.files != $f.files);
 
+# The record of a run that stops before its label, its reopened threads and its replies are all on the PR ($rec is
+# the record before the run, .record the one after it). It says none of the three is done, so the next run does them
+# again. What only this run found is kept, because the next run may not find it again. So is what this run made of
+# a listed finding, which has none of the three. null for a shared head, and for a record too large for a check.
+def stopped($rec):
+  if .cause == "shared-head" then null
+  else
+    .record as $new
+    | $rec | .verdict = "fail" | .cause = "stopped" | .head = $new.head | .next_id = $new.next_id
+    | .findings = [$new.findings[] | . as $now | first($rec.findings[] | select(.id == $now.id and .state != "listed")) // $now]
+    | if (tojson | storable | utf8bytelength) <= 65535 then . else null end
+  end;
+
 def decide($f; $r):
   plan($f) as $plan
   | (($f.record // fresh($f)) | .pr = $f.pr | .base = $f.base | .head = $f.head | .run = $f.run | .mode = $f.mode | .level = level($f)) as $rec
@@ -402,7 +419,8 @@ def decide($f; $r):
     else
       $rec | drop_signoff($f) | take_list($f; $r; (if $plan == "review" then "review" else "settle" end))
       | judged($f; "clean"; counted($f; $plan))
-    end;
+    end
+  | .stopped = stopped($rec);
 
 $facts[0] as $f
 | if $what == "plan" then {plan: plan($f), level: level($f)}
