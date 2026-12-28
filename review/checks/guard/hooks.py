@@ -178,8 +178,10 @@ def skips(args: list[str]) -> bool:
     if command == 'rebase' and '--continue' in rest:
         return False   # git takes no --no-verify beside it
     if command in ('push', 'merge', 'rebase', 'pull'):
+        # merge and pull know --no-verify-signatures too, so git takes no shorter form there.
+        shortest = FLAG if command in ('merge', 'pull') else '--no-veri'
         while rest and rest[0] != '--':
-            if rest[0].startswith('--no-veri') and FLAG.startswith(rest[0]):   # not --no-verify-signatures
+            if rest[0].startswith(shortest) and FLAG.startswith(rest[0]):
                 return True
             rest = rest[2 if rest[0] in ('-m', '-x', '--exec', '-o') else 1:]
         return False
