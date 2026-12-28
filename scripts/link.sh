@@ -90,24 +90,39 @@ done < <(pairs)
 
 # These are copies, because review/home-guard keeps commands from writing in hooks/, and a link would lead out of there. The
 # guard also stays when something happens to the checkout, so a file with uncommitted changes isn't copied.
-# Sessions run these files all the time. A new copy gets the name once it is whole. git knows each version that the checkout
-# had, so a copy that it doesn't know was changed in hooks/.
-for name in home-guard.sb home-guard git-guard.sh; do
-  src="$FORGE/review/$name"; dest="$CLAUDE/hooks/$name"
-  if [[ ! -e $src ]]; then problem "missing in agent-forge: review/$name"; continue; fi
-  if [[ ! -L $dest && ( -x $dest || ! -x $src ) ]] && cmp -s "$src" "$dest"; then continue; fi
-  if [[ $action == check ]]; then problem "not the file of agent-forge: $dest"; continue; fi
-  if (( dry )); then echo "would copy: $src -> $dest"; continue; fi
-  rc=0; git -C "$FORGE" diff --quiet HEAD -- "review/$name" 2>/dev/null || rc=$?
-  if (( rc == 1 )); then problem "not copied, because it has uncommitted changes: $src"; continue; fi
+# Sessions run these files all the time. The new ones get their names once they are whole. home-guard and its profile only work
+# together, and a pair that doesn't work would stop every command of every session, so it has to run one first.
+# git knows each version that the checkout had, so a copy that it doesn't know was changed in hooks/.
+for group in 'home-guard.sb home-guard' git-guard.sh; do
+  behind=''
+  for name in $group; do
+    src="$FORGE/review/$name"; dest="$CLAUDE/hooks/$name"
+    if [[ ! -e $src ]]; then problem "missing in agent-forge: review/$name"; continue 2; fi
+    if [[ ! -L $dest && ( -x $dest || ! -x $src ) ]] && cmp -s "$src" "$dest"; then continue; fi
+    if [[ $action == check ]]; then problem "not the file of agent-forge: $dest"
+    elif (( dry )); then echo "would copy: $src -> $dest"
+    else behind+=" $name"; fi
+  done
+  [[ -n $behind ]] || continue
+  edited=$(cd "$FORGE/review" && git diff --name-only --relative HEAD -- $group 2>/dev/null) || edited=''
+  if [[ -n $edited ]]; then problem "not copied, because it has uncommitted changes: $FORGE/review/${edited//$'\n'/, }"; continue; fi
   mkdir -p "$CLAUDE/hooks"
-  changed=0
-  if [[ -f $dest && ! -L $dest ]] && ! { [[ -s $dest ]] && git -C "$FORGE" cat-file -e "$(git hash-object --no-filters "$dest")"; } 2>/dev/null; then changed=1; fi
-  new=$(mktemp "$CLAUDE/hooks/.$name.XXXXXX")
-  if cp -p "$src" "$new" && cmp -s "$src" "$new" && mv -f "$new" "$dest"; then
+  new=$(mktemp -d "$CLAUDE/hooks/.new.XXXXXX") why=''
+  for name in $group; do
+    cp -p "$FORGE/review/$name" "$new/$name" && cmp -s "$FORGE/review/$name" "$new/$name" || why="could not be copied: $CLAUDE/hooks/$name"
+  done
+  if [[ -z $why && $group == *home-guard ]]; then
+    why=$("$FORGE/scripts/settings.sh" try "$new/home-guard" 2>&1) || why="not copied, because the new home-guard doesn't work: $why. The files in $CLAUDE/hooks stay as they were."
+  fi
+  if [[ -n $why ]]; then problem "$why"; rm -rf "$new"; continue; fi
+  for name in $behind; do
+    dest="$CLAUDE/hooks/$name" changed=0
+    if [[ -f $dest && ! -L $dest ]] && ! { [[ -s $dest ]] && git -C "$FORGE" cat-file -e "$(git hash-object --no-filters "$dest")"; } 2>/dev/null; then changed=1; fi
+    mv -f "$new/$name" "$dest" || { problem "could not be copied: $dest"; continue; }
     echo "copied: $dest"
     if (( changed )); then echo "$dest had been changed there, and is agent-forge's file again" >&2; fi
-  else rm -f "$new"; problem "could not be copied: $dest"; fi
+  done
+  rm -rf "$new"
 done
 
 if [[ $action == unlink ]]; then
