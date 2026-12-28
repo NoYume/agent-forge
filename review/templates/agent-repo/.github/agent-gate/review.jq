@@ -119,8 +119,9 @@ def settle($f; $it; $plan):
         else
           # Kept open. A round counts only when the code or the thread changed since the last run, and
           # not on the run that gives a signed-off finding, or one from a run that stopped, its first
-          # thread: nobody could answer before.
-          (if ($plan == "review" or $new) and (unshown | not) then .rounds += 1 else . end)
+          # thread: nobody could answer before. A record without its files is from a run that stopped
+          # (review-apply), and it has counted the round of its own commit.
+          (if ($plan == "review" and ($f.record.reviewed != null or $f.record.head != $f.head) or $new) and (unshown | not) then .rounds += 1 else . end)
           | (($rs | length) > 0 or .author_reason != "") as $answered
           | if .rounds >= 3 and $answered and (serious($f) | not) then
               .state = "dismissed" | ._reply = "Closed on the author's reason after three rounds. The summary keeps both reasons." | ._why = null
