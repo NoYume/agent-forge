@@ -29,6 +29,7 @@ else
     drift) add "settings.json changed outside agent-forge. Run $FORGE/scripts/settings.sh diff." ;;
     *) add "settings check failed: $state" ;;
   esac
+  out=$("$FORGE/review/home-guard" : 2>&1) || add "home-guard doesn't work, and every command of a session runs through it: $out"
 fi
 
 [[ -z $problems ]] && exit 0

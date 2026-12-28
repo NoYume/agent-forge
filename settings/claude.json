@@ -249,7 +249,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "~/agent-forge/scripts/sync.sh",
+            "command": "/bin/bash",
+            "args": [
+              "-c",
+              "~/agent-forge/scripts/sync.sh"
+            ],
             "timeout": 20
           }
         ]
@@ -263,6 +267,26 @@
           }
         ]
       }
+    ],
+    "ConfigChange": [
+      {
+        "matcher": "user_settings",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/bash",
+            "args": [
+              "-c",
+              "~/agent-forge/review/settings-guard"
+            ],
+            "timeout": 10,
+            "onFailure": "block"
+          }
+        ]
+      }
     ]
+  },
+  "env": {
+    "CLAUDE_CODE_SHELL_PREFIX": "$HOME/.claude/hooks/home-guard"
   }
 }
