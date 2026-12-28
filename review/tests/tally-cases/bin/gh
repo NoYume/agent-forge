@@ -7,6 +7,7 @@
 #                     file has no check.
 #   earlier-<n>.json  the same for the commit before the head, which is e<n> ten times. Without the file
 #                     the PR has only its head.
+#   totals.json       {"<n>": <count>}: the count of commits that PR n names, when it isn't the number of those listed
 # A call whose arguments contain $STUB_FAIL fails with HTTP 500.
 set -uo pipefail
 
@@ -50,7 +51,9 @@ case "$1 ${2:-}" in
   "api "*)
     case $path in
       repos/*/pulls/*/commits*) n=${path#repos/*/pulls/}; commits "${n%%/*}" ;;
-      repos/*/pulls/*) commits "${path##*/}" | jq '{base: {sha: "ba5e"}, commits: length}' ;;
+      repos/*/pulls/*)
+        [[ -f $d/totals.json ]] || echo '{}' >"$d/totals.json"
+        commits "${path##*/}" | jq --arg n "${path##*/}" --slurpfile totals "$d/totals.json" '{base: {sha: "ba5e"}, commits: ($totals[0][$n] // length)}' ;;
       *) echo "stub gh: unexpected api call: $orig" >&2; exit 98 ;;
     esac ;;
   *) echo "stub gh: unexpected call: $orig" >&2; exit 98 ;;

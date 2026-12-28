@@ -102,7 +102,9 @@ Add their findings to the reviewer's record, which keeps a row for each after Gi
 cd <round> && review/review-tally NoYume/agent-forge --cases .claude/code-review/eval/cases.yaml --table evals/reviewer/agent-forge-tally.md
 ```
 
-Its rows say where each finding's text stands and don't show it. So read the texts in the PRs. With the numbers from your list in the second line, this saves every comment that counts to a file, each under the call it came from, and prints the name of the file:
+The script goes on past a PR that it can't read, names it with the reason and gives it no row. One failed call is enough for that, so run the block once more: it reads only the PRs without a row. When it names a PR again, go on without the rows of that PR. Read its threads and its summary comment as you read those of the others. The summary has the findings without a thread, but only those of the last review. Name the PR and the reason in the text of the round's PR (step 8). The next round tries it again.
+
+The rows say where each finding's text stands and don't show it. So read the texts in the PRs. With the numbers from your list in the second line, this saves every comment that counts to a file, each under the call it came from, and prints the name of the file:
 
 ```bash
 notes=$(mktemp) && (
@@ -245,7 +247,7 @@ The line above the table names the last PR of your list from step 1 with the tim
 Read up to PR #108, merged 2026-12-27T12:53:42Z. Last round: 2026-12-27.
 ```
 
-Write the PR's text into a file: what the round decided for each cause it looked at, the counts of each line for `REVIEW.md` that failed its trial, the round's numbers, `## Verification` with a line `Level: manual`, and `## How to undo`. Once everything is pushed:
+Write the PR's text into a file: what the round decided for each cause it looked at, the counts of each line for `REVIEW.md` that failed its trial, each PR that step 1 couldn't read, the round's numbers, `## Verification` with a line `Level: manual`, and `## How to undo`. Once everything is pushed:
 
 ```bash
 cd <round> && gh pr edit <n> --body-file <file> && gh pr ready <n>
