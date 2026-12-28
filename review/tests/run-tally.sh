@@ -172,96 +172,42 @@ run NoYume/x
 check "pre-existing notes in an odd shape fail the run" test "$rc" -ne 0
 check "and name the PR" grep -q '#108' "$d/err"
 
-# --- Only a finding whose fix the records prove shows its text. Any other may describe a gap that is still
-# open, and no word in it has to say so. A fix is proven when the next review read another version of its file.
+# --- No row shows a finding's text, whatever its state, because a gap that was fixed once can be open again.
 setup states 108
 gap="'x' still gets through"
-at=global/AGENTS.md
-# record <reviews> <version of the file> <jq filter>: a record of PR 108 after that many reviews
-record() { jq -c --argjson reviews "$1" --arg version "$2" --arg at "$at" --arg text "$gap" ".reviews = \$reviews
-  | .reviewed = {head: .head, files: {(\$at): (\$version + \" modified -\")}} | $3" "$cases/record-108.json"; }
+at='src/a|b`c<d.sh'
+cell="src/a/b'c&lt;d.sh:40"   # a path is one line with nothing that ends a cell
 all_in='.findings = ([
     {state: "listed", late: true}, {state: "open"}, {state: "wrong"}, {state: "intentional"}, {state: "dismissed"}, {state: "overridden"},
     {state: "a new one"}, {}, {state: "fixed", by_reply: true}, {state: "fixed"}, {state: "fixed", late: true}]
   | to_entries | map({id: "f\(.key + 1)", severity: "important", path: $at, line: 40, rounds: 0, comment: (.key + 31), text: $text} + .value))
   | .notes.pre_existing = [{path: $at, line: 40, text: $text}]'
-was_open='.findings[] |= (del(.by_reply) | .state = "open")'
-record 1 aaa "$all_in | $was_open" >"$d/earlier-108.json"
+# record <reviews> <version of the file> <jq filter>: a record of PR 108 after that many reviews
+record() { jq -c --argjson reviews "$1" --arg version "$2" --arg at "$at" --arg text "$gap" ".reviews = \$reviews
+  | .reviewed = {head: .head, files: {(\$at): (\$version + \" modified -\")}} | $3" "$cases/record-108.json"; }
+# The review before had all of them open, in another version of the file.
+record 1 aaa "$all_in | .findings[] |= (del(.by_reply) | .state = \"open\")" >"$d/earlier-108.json"
 record 2 bbb "$all_in" >"$d/record-108.json"
 run NoYume/x
 want_rc "one finding in each state, with a thread" 0
 o=$d/out i=0
-for outcome in listed "didn't matter" wrong intentional "dismissed by the author" "" "unknown state" "unknown state" "fixed, by reply"; do
+for outcome in listed "didn't matter" wrong intentional "dismissed by the author" "" "unknown state" "unknown state" "fixed, by reply" fixed fixed; do
   i=$((i + 1))
-  has "f$i, '$outcome', links to its thread" "$o" "| #108 | f$i | important | $at:40 | $outcome | 0 | $(thread 108 $((i + 30))) |  |"
+  has "f$i, '$outcome', links to its thread" "$o" "| #108 | f$i | important | $cell | $outcome | 0 | $(thread 108 $((i + 30))) |  |"
 done
-has "a pre-existing one names its review" "$o" "| #108 | - | pre-existing | $at:40 | pre-existing | 0 | $(review "$e108") |  |"
-has "a fixed one shows its text" "$o" "| #108 | f10 | important | $at:40 | fixed | 0 | $gap |  |"
-has "a late one that is fixed shows its text" "$o" "| #108 | f11 | important | $at:40 | fixed | 0 | $gap |  |"
-check "nothing else shows it" test "$(grep -cF "$gap" "$o")" = 2
+has "a pre-existing one names its review" "$o" "| #108 | - | pre-existing | $cell | pre-existing | 0 | $(review "$e108") |  |"
+check_not "the text is nowhere" grep -qF "still gets through" "$o"
 # An id that is no number makes no link.
 no_thread='.findings |= (to_entries | map(.value + {comment: (if .key == 1 then "31) x" else null end), late: true}))'
 record 2 bbb "$all_in | $no_thread" >"$d/record-108.json"
 run NoYume/x
 want_rc "one finding in each state, with no thread" 0
 i=0
-for outcome in listed "didn't matter" wrong intentional "dismissed by the author" "" "unknown state" "unknown state" "listed, fixed"; do
+for outcome in listed "didn't matter" wrong intentional "dismissed by the author" "" "unknown state" "unknown state" "listed, fixed" "listed, fixed" "listed, fixed"; do
   i=$((i + 1))
-  has "f$i, '$outcome', names the last review" "$o" "| #108 | f$i | important | $at:40 | $outcome | 0 | $(review "$h108") |  |"
+  has "f$i, '$outcome', names the last review" "$o" "| #108 | f$i | important | $cell | $outcome | 0 | $(review "$h108") |  |"
 done
-has "a listed one that is fixed shows its text" "$o" "| #108 | f11 | important | $at:40 | listed, fixed | 0 | $gap |  |"
-
-# --- The proof of a fix, one finding at a time.
-one='.findings = [{id: "f1", severity: "important", path: $at, line: 40, rounds: 0, comment: 31, text: $text, state: "open"}]'
-fixed="$one | .findings[0].state = \"fixed\""
-# unproven <name>: the row links to the thread, and the text is nowhere
-unproven() {
-  run NoYume/x
-  has "$1: no text" "$d/out" "| #108 | f1 | important | $at:40 | fixed | 0 | $(thread 108 31) |  |"
-  check_not "$1: the text is nowhere" grep -qF "$gap" "$d/out"
-}
-setup proof 108
-record 1 aaa "$one" >"$d/earlier-108.json"
-record 2 bbb "$fixed" >"$d/record-108.json"
-run NoYume/x
-has "the next review read another version of the file: the text" "$d/out" "| #108 | f1 | important | $at:40 | fixed | 0 | $gap |  |"
-record 2 bbb "$fixed | .findings[0].text = \"A pipe | in the text,\\nthen a second line, a fence \`\`\`sh rm\`\`\` and <!-- here.\"" >"$d/record-108.json"
-run NoYume/x
-has "a text is one line with nothing that ends a cell" "$d/out" "| #108 | f1 | important | $at:40 | fixed | 0 | A pipe / in the text, then a second line, a fence '''sh rm''' and &lt;!-- here. |  |"
-record 2 bbb "$fixed | .findings[0].text = \"y\" * 130" >"$d/record-108.json"
-run NoYume/x
-has "a text has at most 120 characters" "$d/out" "| #108 | f1 | important | $at:40 | fixed | 0 | $(printf 'y%.0s' $(seq 120)) |  |"
-record 2 bbb "$fixed | del(.reviewed.files[\$at])" >"$d/record-108.json"
-run NoYume/x
-has "the PR no longer changes the file: the text" "$d/out" "| #108 | f1 | important | $at:40 | fixed | 0 | $gap |  |"
-{ record 2 bbb "$fixed"; record 3 ccc "$fixed"; record 3 ccc "$fixed"; } >"$d/record-108.json"
-run NoYume/x
-has "reviews after the one that saw the fix change nothing" "$d/out" "| #108 | f1 | important | $at:40 | fixed | 0 | $gap |  |"
-record 2 aaa "$fixed" >"$d/record-108.json"
-unproven "the next review read the same version"
-record 2 aaa "$fixed | .reviewed.files[\$at] = \"aaa added -\"" >"$d/record-108.json"
-unproven "only the file's status differs"
-record 2 aaa "$fixed | .reviewed.files = {\"global/NEW.md\": \"aaa renamed \\(\$at)\"}" >"$d/record-108.json"
-unproven "the file only got another name"
-record 2 bbb "$fixed | .reviewed.files = {\"global/NEW.md\": \"bbb renamed \\(\$at)\"}" >"$d/record-108.json"
-run NoYume/x
-has "the file got another name and another text: the text" "$d/out" "| #108 | f1 | important | $at:40 | fixed | 0 | $gap |  |"
-{ record 2 bbb "$one"; record 2 bbb "$fixed"; } >"$d/record-108.json"
-unproven "a run on a reply, in a record without by_reply"
-{ record 2 bbb "$one"; record 2 bbb "$fixed | .findings[0].by_reply = true"; record 3 ccc "$fixed | .findings[0].by_reply = true"; } >"$d/record-108.json"
-run NoYume/x
-has "a run on a reply, and then a review of new code: no text" "$d/out" "| #108 | f1 | important | $at:40 | fixed, by reply | 0 | $(thread 108 31) |  |"
-record 3 bbb "$fixed" >"$d/record-108.json"
-unproven "a review between the two is missing"
-record null bbb "$fixed" >"$d/record-108.json"
-unproven "the record doesn't count its reviews"
-record 2 bbb "$fixed | .reviewed.files = null" >"$d/record-108.json"
-unproven "the record names no files"
-record 2 bbb "$fixed" >"$d/record-108.json"
-record 1 aaa "$one | .reviewed = null" >"$d/earlier-108.json"
-unproven "the record before names no files"
-rm "$d/earlier-108.json"
-unproven "no record has it open"
+check_not "the text is nowhere without a thread either" grep -qF "still gets through" "$o"
 
 # --- A saved table from before the column gets a ?, and keeps every word of the owner's.
 setup old 108
