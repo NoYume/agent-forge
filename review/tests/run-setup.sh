@@ -2230,6 +2230,57 @@ for nth in 1 3 5; do
   TPL=$tmp/all su_hooked no_file "$nth" '"$1" <*' --update --dry-run; want_rc "$what: update" 0
   check_not "$what: the PR has no rollout" grep -q '^## Rollout' "$c/out"
 done
+# A run in which nearly every part of setup has something to say or to write. Whichever of these commands gets its text while no
+# file can grow, the run prints, calls and sends the same as always. <the nth match>|<the command>|<what it is about>
+busy_repo() {
+  new_repo current; echo public >"$c/visibility.txt"; touch "$c/environments/agent-model/all_branches" "$c/rate_limited"
+  digest_on pull_request_target; put_policy "$gate_file"; verdict_wf
+  ci_file ci.yml <<<'{on: pull_request, jobs: {web: {}, many: {strategy: {matrix: {v: [1]}}}}}'
+  ci_file docs.yml <<<'{on: {pull_request: {paths: [docs/**]}}, jobs: {docs: {}}}'
+  ci_file release.yml <<<'{on: {pull_request: {branches: [release]}}, jobs: {release: {}}}'
+  put_ruleset 1 'agent-pr: dev' "$dev_ok,e2e@77"; put_ruleset 2 'agent-pr: default branch' "$def_ok,web"
+  echo '{"message":"Validation Failed","errors":["Invalid integration ids"],"status":"422"}' >"$c/ruleset_refusal.json"
+}
+said() { echo "$rc"; sed "s#$c#CASE#g" "$c/out" "$c/log" "$c/input.log"; }
+what="every file can grow"; busy_repo; su_hooked no_file 0 '*'; said >"$tmp/always"; want_rc "$what: run" 1
+check "$what: the run says what GitHub's reason means" grep -qF "GitHub doesn't accept code-review-penguin as a check source" "$c/out"
+while IFS='|' read -r nth text what; do
+  what="no file for a here-string, $what"; busy_repo; su_hooked no_file "$nth" "$text"
+  check "$what: the run is as always" cmp <(said) "$tmp/always"
+done <<'CASES'
+1|read -r def *|what GitHub says about the repo
+1|send -X PUT *|the environment that setup limits
+1|send -X "$method" *|the policy that setup sends
+3|send -X "$method" *|the ruleset that setup sends
+1|jq -r '.errors *|GitHub's reasons
+1|jq -r --arg what *|what a write changes
+1|awk * kind="$1" *|the jobs whose name varies
+2|awk * kind="$1" *|the jobs that never run
+3|awk * kind="$1" *|the jobs that don't always run
+8|awk * kind="$1" *|the jobs that setup requires
+1|cut -f1*|the names of the checks that dev has
+1|grep -qxF "$want" *|the gate's check that dev has
+3|sort <*|the checks that main has
+1|read -r _ deletes *|the merge settings
+CASES
+what="no file for a here-string, the app's checks on the newest PR"; new_repo current; verdict_wf; review_wf
+echo '[{"head": {"sha": "abc"}}]' >"$c/newest_pr.json"
+echo '{"check_runs": [{"name": "review verdict", "app": {"id": 6294574}}]}' >"$c/checks.json"
+su_hooked no_file 1 "grep -qxF 'review verdict' *" --check
+check_not "$what: check finds the review's verdict" grep -qF 'no review verdict from' "$c/out"
+# An update of files that nobody edited here, in a repo that has no review.yml on dev. <the command>|<what it is about>
+new_repo old; dev_commit "no review" rm .github/workflows/review.yml
+what="every file can grow"; su_hooked no_file 0 '*' --update --dry-run; said >"$tmp/always"; want_rc "$what: update" 0
+check "$what: the update names the starter" grep -qF 'It adds the starter' "$c/out"
+while IFS='|' read -r text what; do
+  what="no file for a here-string, $what"; su_hooked no_file 1 "$text" --update --dry-run
+  check "$what: the update is as always" cmp <(said) "$tmp/always"
+done <<'CASES'
+grep -qx "$blob" *|the versions of a template
+grep -qx REVIEW.md *|the starter
+grep -qxF .github/workflows/review.yml *|the review that an update adds
+*## Verification*|the end of a PR's text
+CASES
 # With the rules on dev unread the deletion of merged branches stays as it is, whatever else fails.
 what="a failed awk, the merge settings"; new_repo current
 STUB_FAIL='rules/branches/dev' su_without 1 awk '{print $2}'; want_rc "$what: run" 1

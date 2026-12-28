@@ -99,11 +99,12 @@ dev_commit() {
   git -C "$w" push -q origin dev
   git -C "$w" checkout -q main
 }
-# su <args...>: run the script in the clone. TPL picks the template folder, STUB_FAIL a failing call.
+# su <args...>: run the script in the clone. TPL picks the template folder, STUB_FAIL a failing call. What it prints goes
+# through a pipe, so a test can keep the files from growing and still see it.
 su() {
   rc=0
   (cd "$w" && env HOME="$c/home" USER=tester TMPDIR="$c/tmp" PATH="$stub:$PATH" STUB_DIR="$c" STUB_FAIL="${STUB_FAIL:-}" \
-    AGENT_REPO_TEMPLATES="${TPL:-$tmp/link}" "$script" "$@") >"$c/out" 2>"$c/err" || rc=$?
+    AGENT_REPO_TEMPLATES="${TPL:-$tmp/link}" "$script" "$@") 2>"$c/err" | cat >"$c/out" || rc=$?
 }
 logged() { grep -Fq -- "$1" "$c/log"; }
 writes() { grep -cE '^(pr create|pr edit|label create|api -X|secret set|variable set|repo edit)' "$c/log" || true; }
