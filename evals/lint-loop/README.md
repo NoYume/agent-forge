@@ -117,7 +117,7 @@ Add their findings to the reviewer's record, which keeps a row for each after Gi
 cd <round> && review/review-tally NoYume/agent-forge --cases .claude/code-review/eval/cases.yaml --table evals/reviewer/agent-forge-tally.md
 ```
 
-The script goes on past a PR that it can't read, names it with the reason and gives it no row. One failed call is enough for that, so run the block once more: it reads only the PRs without a row. When it names a PR again, go on without the rows of that PR. Read its threads and its summary comment as you read those of the others. The summary has the findings without a thread, but only those of the last review. Name the PR and the reason in the text of the round's PR (step 8). The next round tries it again.
+The script goes on past a PR that it can't read, names it with the reason and gives it no row. One failed call is enough for that, so run the block once more: it reads only the PRs without a row. Commit the file before that, because the second run writes the line `Candidates for the eval` again with only the PRs that it adds itself. When it names a PR again, go on without the rows of that PR. Read its threads and its summary comment as you read those of the others. The summary has the findings without a thread, but only those of the last review. Name the PR and the reason in the text of the round's PR (step 8). The next round tries it again.
 
 The rows say where each finding's text stands and don't show it. So read the texts in the PRs. With the numbers from your list in the second line, this saves every comment that counts to a file, each under the call it came from, and prints the name of the file:
 
