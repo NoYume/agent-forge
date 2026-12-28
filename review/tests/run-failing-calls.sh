@@ -849,6 +849,11 @@ for line in 'review/labels run-ready' 'review/labels - - -' 'review/labels run-r
   'review/labels run-ready -  ' 'review/labels run-ready,run-signoff - 2'; do
   tree; tr ' ' '\t' <<<"$line" >>"$t/$list"; join rows --all; says "a line that can't be read: $line" 2 "scripts.tsv, line 6"
 done
+for line in '=======' 'ready jq' 'ready jq one'; do
+  tree; tr ' ' '\t' <<<"$line" >>"$t/$listed"; join rows --all; says "a listed place that can't be read: $line" 2 "listed.tsv, line 3"
+  is "and the check says no more about it: $line" 1 "$(wc -l <"$tmp/err" | tr -d ' ')"
+done
+tree; echo '=======' >>"$t/$listed"; check --runners run-ready --out "$tmp/early"; says "a part says so before it starts a runner" 2 "listed.tsv, line 3"
 
 # --- The listed places.
 new='new listed place: ready, line 6: jq -r .title …/pr.json (1 in ready, 0 in listed.tsv)'
