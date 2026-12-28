@@ -207,7 +207,8 @@
       "Edit(~/agent-forge/scripts/**)",
       "Edit(~/agent-forge/settings/**)",
       "Edit(~/agent-forge/skills/**)",
-      "Edit(~/agent-forge/vendor/**)"
+      "Edit(~/agent-forge/vendor/**)",
+      "Edit(~/.claude/hooks/**)"
     ]
   },
   "skipDangerousModePermissionPrompt": true,
