@@ -30,7 +30,7 @@ linked() { "$FORGE/scripts/link.sh" --check >/dev/null 2>&1; }
 settings() { "$FORGE/scripts/settings.sh" status 2>/dev/null; }
 
 # update: fast-forwards the checkout, at most once in 10 minutes. Then it brings ~/.claude up to date with the checkout, also
-# when somebody else has moved that.
+# when somebody else has moved that. Status 1 when something in the checkout isn't live.
 update() {
   local before n='' why
   [[ $(git -C "$FORGE" branch --show-current) == dev && -z $(git -C "$FORGE" status --porcelain) ]] || return 0
@@ -48,7 +48,7 @@ update() {
   if ! why=$("$FORGE/scripts/link.sh" 2>&1 >/dev/null); then
     if ! linked || [[ $(settings) != in-sync ]]; then
       echo "agent-forge: ${n:+$n new commit(s) came in on dev, but }not everything in the checkout is live: $why"
-      return 0
+      return 1
     fi
     why=''
   fi
@@ -57,18 +57,33 @@ update() {
   fi
 }
 
-# Everything runs inside main, so bash has read the whole file before a merge replaces it.
-main() {
-  [[ -t 0 ]] || cat >/dev/null   # the hook's JSON input is not needed
-
+# work: does all of it and prints what there is to say. Status 2 when something needs the owner.
+work() {
+  local rc=0
   # In a session that a command of another session started, home-guard still holds, and none of this could be written.
   if [[ -w $CLAUDE/settings.json ]]; then
-    update
-    keep_settings || echo "agent-forge: settings.json could not be copied to ~/Backups/claude-settings."
+    update || rc=2
+    keep_settings || { echo "agent-forge: settings.json could not be copied to ~/Backups/claude-settings."; rc=2; }
   elif [[ -e $CLAUDE/settings.json && -w $CLAUDE/hooks ]]; then   # doctor.sh names a file that is gone
     echo "agent-forge: nothing was updated, because $CLAUDE/settings.json is locked. In your own terminal, chflags nouchg $CLAUDE/settings.json && chmod u+w $CLAUDE/settings.json undoes that."
+    rc=2
   fi
-  "$FORGE/scripts/doctor.sh"
+  "$FORGE/scripts/doctor.sh" 2>&1 || rc=2
+  return "$rc"
+}
+
+# Everything runs inside main, so bash has read the whole file before a merge replaces it.
+main() {
+  local said rc=0
+  [[ -t 0 ]] || cat >/dev/null   # the hook's JSON input is not needed
+  said=$(work) || rc=2
+  [[ -n $said ]] || return "$rc"
+  # After status 2 Claude Code shows the owner stderr, and after status 0 systemMessage. Claude reads additionalContext after both,
+  # and never stderr. https://code.claude.com/docs/en/hooks#exit-code-output
+  (( rc == 0 )) || printf '%s\n' "$said" >&2
+  jq -n --arg said "$said" --argjson rc "$rc" '{hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $said}}
+    + if $rc == 0 then {systemMessage: $said} else {} end'
+  return "$rc"
 }
 main "$@"
 exit $?
