@@ -25,17 +25,17 @@ owned='["attribution","autoMode","effortLevel","enabledPlugins","extraKnownMarke
 # Hooks whose command matches this belong to another tool and stay untouched.
 foreign='\.orca/agent-hooks'
 # Variables in env that agent-forge owns. Claude Code takes a value as it stands, so the file in the repo has $HOME/.claude in
-# front of a path, and the live file the real folder.
-ours='^CLAUDE_CODE_SHELL_PREFIX$'
+# front of a path, and the live file the real folder. push refuses a key of settings/claude.json that is in neither list.
+ours='["CLAUDE_CODE_SHELL_PREFIX"]'
 
 defs='def swap_folder($from; $to): if type == "string" and startswith($from + "/") then $to + ltrimstr($from) else . end;
-      def our_env($from; $to): (.env // {}) | with_entries(select(.key | test($ours)) | .value |= swap_folder($from; $to));
+      def our_env($from; $to): (.env // {}) | with_entries(select(.key | IN($ours[])) | .value |= swap_folder($from; $to));
       def foreign: any(.hooks[]?; (.command // "") | test($foreign));
       def mixed: any(.hooks[]?; (.command // "") | test($foreign)) and any(.hooks[]?; (.command // "") | test($foreign) | not);'
 
 # The owned keys of the live file, plus the hook groups and variables no other tool owns.
 extract() {
-  jq --argjson owned "$owned" --arg foreign "$foreign" --arg ours "$ours" --arg claude "$CLAUDE" "$defs"'
+  jq --argjson owned "$owned" --arg foreign "$foreign" --argjson ours "$ours" --arg claude "$CLAUDE" "$defs"'
     if any(.hooks[]?[]?; mixed) then error("a hook group mixes agent-forge hooks with another tool'"'"'s") else . end
     | . as $s
     | reduce $owned[] as $k ({}; if ($s | has($k)) then .[$k] = $s[$k] else . end)
@@ -45,7 +45,7 @@ extract() {
     | .env = ($s | our_env($claude; "$HOME/.claude")) | if .env == {} then del(.env) else . end' "$live"
 }
 # The wrapper that settings/claude.json names, as the live file has to name it. Empty when it names none.
-wrapper() { jq -r --arg ours "$ours" --arg foreign '' --arg claude "$CLAUDE" "$defs"'our_env("$HOME/.claude"; $claude).CLAUDE_CODE_SHELL_PREFIX // empty' "$mine"; }
+wrapper() { jq -r --argjson ours "$ours" --arg foreign '' --arg claude "$CLAUDE" "$defs"'our_env("$HOME/.claude"; $claude).CLAUDE_CODE_SHELL_PREFIX // empty' "$mine"; }
 # works <wrapper>: asks through it whether a command can write the live file, and on a Mac the answer has to be no. Status 0
 # alone says nothing, because an empty file ends with it too. It asks as a hook and as a Bash call, which the wrapper tells
 # apart by the snapshot of the shell in front. When it doesn't work, why says so. After 5 seconds perl ends all that it started.
@@ -106,7 +106,8 @@ named=false; if named; then named=true; fi
 last=$(jq -c 'select(type == "object")' "$base" 2>/dev/null) || last=''
 state=$(jq -nr --argjson named "$named" --slurpfile now <(echo "$now") --slurpfile want "$mine" --slurpfile last <(echo "${last:-null}") '
   $now[0] as $now | $want[0] as $want | ($last[0] // {}) as $base
-  | ($now + $want + $base | keys | map(select($now[.] != $base[.] and $now[.] != $want[.])) - [select($now.env == null) | "env"]) as $changed
+  | ([$now + $want + $base | keys[] | select(. != "env" and $now[.] != $base[.] and $now[.] != $want[.])]
+      + [$now.env // {} | keys[] | select($now.env[.] != $base.env[.] and $now.env[.] != $want.env[.]) | "env"] | unique) as $changed
   | if $now == $want and $now == $base and $named then "in-sync"
     elif $changed == [] or ($last[0] == null and ($now.hooks | tostring | test("git-guard\\.sh|agent-forge/") | not)) then "unpushed"
     else "drift: " + ($changed | join(", ")) end')
@@ -128,6 +129,12 @@ case $cmd in
   push)
     if [[ $(git -C "$FORGE" rev-parse --git-dir 2>/dev/null) == *"/worktrees/"* ]]; then
       echo "settings.sh: push runs from the live checkout, not a worktree" >&2; exit 1
+    fi
+    unknown=$(jq -r --argjson owned "$owned" --argjson ours "$ours" '
+      [(keys - $owned - ["env", "hooks"])[], ((.env // {} | keys) - $ours | map("env." + .))[]] | join(", ")' "$mine")
+    if [[ -n $unknown ]]; then
+      echo "settings: nothing was pushed, because $mine has keys that settings.sh doesn't know: $unknown. Name a variable of env in ours and any other key in owned, at the top of settings.sh, or take it out." >&2
+      exit 1
     fi
     if [[ $state == in-sync ]]; then
       echo "settings: in sync"
@@ -153,7 +160,7 @@ case $cmd in
       exit 1
     fi
     tmp=$(mktemp "$CLAUDE/.settings.XXXXXX")
-    jq --argjson owned "$owned" --arg foreign "$foreign" --arg ours "$ours" --arg claude "$CLAUDE" --slurpfile m "$mine" "$defs"'
+    jq --argjson owned "$owned" --arg foreign "$foreign" --argjson ours "$ours" --arg claude "$CLAUDE" --slurpfile m "$mine" "$defs"'
       $m[0] as $mine | . as $live
       | reduce $owned[] as $k ($live; if ($mine | has($k)) then .[$k] = $mine[$k] else del(.[$k]) end)
       | (($live.hooks // {}) | keys_unsorted) as $le
@@ -161,7 +168,7 @@ case $cmd in
       | .hooks = (reduce ($le + ($me - $le))[] as $e ({};
           (($mine.hooks[$e] // []) + (($live.hooks[$e] // []) | map(select(foreign)))) as $g
           | if ($g | length) > 0 then .[$e] = $g else . end))
-      | .env = ((.env // {}) | with_entries(select(.key | test($ours) | not))) + ($mine | our_env("$HOME/.claude"; $claude))
+      | .env = ((.env // {}) | with_entries(select(.key | IN($ours[]) | not))) + ($mine | our_env("$HOME/.claude"; $claude))
       | if .env == {} then del(.env) else . end' "$live" > "$tmp"
     jq empty "$tmp"
     cp -p "$live" "$CLAUDE/.forge-settings-prev.json"

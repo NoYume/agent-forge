@@ -223,6 +223,13 @@ go scripts/settings.sh try "$prefix"; is "try with the last of these" "1 broken"
 printf '#!/bin/bash\necho open\n' >"$prefix"; go scripts/settings.sh push
 is "a wrapper that lets a command write: only a Mac has another" "$([[ $OSTYPE != darwin* ]] || echo "$c/before")" "$(diff -q "$c/before" "$live" >/dev/null && echo "$c/before")"
 cp "$c/before" "$live"; rm -f "$prefix" "$c/home/.claude/.forge-settings-base.json"
+# A key that settings.sh doesn't know would be left out without a word, and each start would try again.
+cp "$forge/settings/claude.json" "$c/mine"
+for key in env.NEW new; do
+  jq ".$key = \"x\"" "$c/mine" >"$forge/settings/claude.json"
+  go scripts/settings.sh push; is "a key that settings.sh doesn't know: status" 1 "$rc"; has "a key that settings.sh doesn't know: message" "keys that settings.sh doesn't know: $key. " "$out"
+done
+cp "$c/mine" "$forge/settings/claude.json"
 go scripts/settings.sh push; is "no wrapper: status" 1 "$rc"; is "no wrapper: the live file stays" "" "$(diff "$c/before" "$live")"
 chmod 444 "$live"
 for s in push unwrap; do
@@ -232,6 +239,20 @@ for s in push unwrap; do
   chmod 755 "$c/home/.claude/hooks"
 done
 is "a file that can't be written stays" "" "$(diff "$c/before" "$live")"
+
+# --- A second variable needs its name in ours and nothing else.
+world second
+sed "s|^ours='\[|&\"SECOND\", |" "$forge/scripts/settings.sh" >"$c/x"; cat "$c/x" >"$forge/scripts/settings.sh"
+jq '.env.SECOND = "$HOME/.claude/second"' "$forge/settings/claude.json" >"$c/x"; cp "$c/x" "$forge/settings/claude.json"
+git -C "$forge" -c user.name=t -c user.email=t@example.com commit -qam 'a second variable'
+go scripts/link.sh; is "a second variable: link.sh" 0 "$rc"
+all="{\"CLAUDE_CODE_SHELL_PREFIX\":\"$c/home/.claude/hooks/home-guard\",\"OTHER\":\"/x\",\"SECOND\":\"$c/home/.claude/second\"}"
+is "a second variable: the settings" "$all" "$(jq -cS .env "$live")"; go scripts/settings.sh status; is "a second variable: status" in-sync "$out"
+go scripts/settings.sh unwrap; go scripts/settings.sh status; is "a second variable: status after unwrap" unpushed "$out"
+go scripts/settings.sh push; is "a second variable: the push after unwrap" "$all" "$(jq -cS .env "$live")"
+for change in '.env.SECOND = "/y"' '.env.SECOND = "/y" | del(.env.CLAUDE_CODE_SHELL_PREFIX)'; do
+  cp "$live" "$c/live"; jq "$change" "$c/live" >"$live"; go scripts/settings.sh status; is "a second variable: status after $change" "drift: env" "$out"; cp "$c/live" "$live"
+done
 
 # --- When the wrapper stops working, the messages lead to a session whose commands run. The checkout has a wrapper that starts a
 # stand-in for sandbox-exec on every system. While the file refuse is there, it refuses everything, as after an update of macOS.
