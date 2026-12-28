@@ -1825,6 +1825,15 @@ arc "a failed call is an error" "$c" 2
 aok "an error completes the check as failed" jq -e '.conclusion == "failure" and .output.title == "The review could not finish"' <(check_of "$c")
 aok "an error keeps the thread it posted in the record" jq -e '(.output.text | fromjson | .findings[0].comment) == 9001' <(check_of "$c")
 aok "an error is the record's cause, so the open finding is not taken for a verdict" jq -e '(.output.text | fromjson | .cause) == "stopped"' <(check_of "$c")
+# The nth jq after the second finding is posted fails. Whichever it is, the record keeps the first finding's comment.
+for nth in 1 2 3 4; do
+  c=$(acase '{"name": "x", "kind": "outcome", "list": [{}, {"text": "Another bug.", "line": 9}]}'); mkdir "$c/bin"
+  printf '#!/usr/bin/env bash\n[[ ! -e "%s/review-post.9002.json" ]] || { echo >>"%s/after"; (( $(wc -l <"%s/after") != %s )) || exit 5; }\nexec "%s" "$@"\n' \
+    "$c" "$c" "$c" "$nth" "$(command -v jq)" > "$c/bin/jq"; chmod 755 "$c/bin/jq"
+  arun "$c" PATH="$c/bin:$here/review-cases/bin:$PATH"
+  arc "a jq that fails after the second finding is an error ($nth)" "$c" 2
+  aok "and the record keeps the first one's comment ($nth)" jq -e '(.output.text | fromjson | .findings[0].comment) == 9001' <(check_of "$c")
+done
 c=$(acase "$one_finding"); arun "$c" STUB_FAIL='POST repos/o/r/pulls/7/comments' STUB_FAIL_SAYS="Bad credentials for $app_token"
 arc "a finding GitHub refuses for another reason than its line is an error" "$c" 2
 aok "only HTTP 422 moves a finding to its file" test "$(posts "$c" 'POST repos/o/r/pulls/7/comments')" = 1
