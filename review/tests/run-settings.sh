@@ -47,6 +47,8 @@ world() {
   git -C "$forge" add -A
   git -C "$forge" -c user.name=t -c user.email=t@example.com commit -qm 1
 }
+# commit_here <message>: commits what changed in the checkout.
+commit_here() { git -C "$forge" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -am "$1"; }
 # go <script> <argument>...: runs a script of the checkout in that home folder. Sets rc and out.
 go() { local s=$1; shift; rc=0; out=$(HOME=$c/home "$forge/$s" "$@" 2>&1 </dev/null) || rc=$?; }
 # start: a session start as Claude Code reads it. After status 2 the owner sees stderr and nothing else, after status 0 the field
@@ -72,7 +74,7 @@ whole() {
   is "$1: the wrapper runs" ran "$("$hooks/home-guard" 'printf ran')"
   is "$1: nothing was moved aside" "" "$(ls "$displaced" 2>/dev/null)"
 }
-go scripts/link.sh --dry-run; has "a dry run names a copy" "would copy: $forge/review/git-guard.sh" "$out"; is "a dry run makes none" "" "$(ls "$hooks" 2>/dev/null)"
+go scripts/link.sh --dry-run; is "a dry run: status" 0 "$rc"; has "a dry run names a copy" "would copy: $forge/review/git-guard.sh" "$out"; is "a dry run makes none" "" "$(ls "$hooks" 2>/dev/null)"
 go scripts/link.sh; is "link.sh" 0 "$rc"; whole "a first run"
 is "CLAUDE.md is a link" "$forge/global/CLAUDE.md" "$(readlink "$c/home/.claude/CLAUDE.md")"
 go scripts/link.sh --check; is "--check after it" "0 " "$rc $out"
@@ -205,10 +207,10 @@ state '{theme: "mine", voice, hooks: {Stop: .hooks.Stop}}' gone .
 go scripts/settings.sh status; is "a new machine" unpushed "$out"
 go scripts/link.sh; is "a new machine: link.sh" 0 "$rc"; live_is "a new machine: agent-forge's value" "$(jq .theme "$forge/settings/claude.json")" .theme
 is "a new machine: the file before it" '"mine"' "$(jq .theme "$c/home/.claude/.forge-settings-prev.json")"
-# A wrapper that doesn't work stops the push, and no file of the attempt stays.
-state . '.theme = "old"' '.theme = "new"'; rm "$c/home/.claude/hooks/home-guard"
-jq '.theme = "old"' "$live" >"$c/x"; cp "$c/x" "$live"; before=$(seen)
-go scripts/settings.sh push; is "a push that stops at the wrapper" 1 "$rc"; is "a push that stops at the wrapper writes nothing" "$before" "$(seen)"
+# pull doesn't take the variable out of the repo without a word.
+state 'del(.env.CLAUDE_CODE_SHELL_PREFIX)' . .
+go scripts/settings.sh pull; has "a pull without the variable says so" "the live file doesn't name home-guard, so it is out of $forge/settings/claude.json too" "$out"
+go scripts/settings.sh pull; is "the next pull has nothing to say" "0 pulled into $forge/settings/claude.json" "$rc $out"
 
 # --- What push refuses.
 world push
@@ -216,8 +218,9 @@ cp "$live" "$c/before"
 mkdir "$c/home/.claude/hooks"; prefix=$c/home/.claude/hooks/home-guard
 while IFS='|' read -r why text; do
   printf "$text" >"$prefix"; chmod 755 "$prefix"
-  go scripts/settings.sh push; is "the wrapper '$text': status" 1 "$rc"; has "the wrapper '$text': message" "$prefix doesn't work: $why" "$out"
-  is "the wrapper '$text': the live file stays" "" "$(diff "$c/before" "$live")"
+  cp "$c/before" "$live"; rm -f "$c/home/.claude/.forge-settings-base.json"; go scripts/settings.sh push
+  is "the wrapper '$text': status" 1 "$rc"; has "the wrapper '$text': message" "run without protection, because $prefix doesn't work: $why" "$out"
+  live_is "the wrapper '$text': all but the variable is live" "[$(jq .theme "$forge/settings/claude.json"),true,{\"OTHER\":\"/x\"}]" '[.theme, (.hooks | has("PreToolUse")), .env]'
 done <<'EOF'
 a command that it starts does nothing|
 a command that it starts does nothing|#!/bin/bash\n
@@ -226,7 +229,7 @@ broken|#!/bin/bash\necho broken >&2; exit 1\n
 EOF
 go scripts/settings.sh try "$prefix"; is "try with the last of these" "1 broken" "$rc $out"
 printf '#!/bin/bash\necho open\n' >"$prefix"; go scripts/settings.sh push
-is "a wrapper that lets a command write: only a Mac has another" "$([[ $OSTYPE != darwin* ]] || echo "$c/before")" "$(diff -q "$c/before" "$live" >/dev/null && echo "$c/before")"
+live_is "a wrapper that lets a command write: only a Mac has another" "$([[ $OSTYPE == darwin* ]] && echo null || echo "\"$prefix\"")" .env.CLAUDE_CODE_SHELL_PREFIX
 cp "$c/before" "$live"; rm -f "$prefix" "$c/home/.claude/.forge-settings-base.json"
 # A key that settings.sh doesn't know would be left out without a word, and each start would try again.
 cp "$forge/settings/claude.json" "$c/mine"
@@ -234,9 +237,8 @@ for key in env.NEW new; do
   jq ".$key = \"x\"" "$c/mine" >"$forge/settings/claude.json"
   go scripts/settings.sh push; is "a key that settings.sh doesn't know: status" 1 "$rc"; has "a key that settings.sh doesn't know: message" "keys that settings.sh doesn't know: $key. " "$out"
 done
-cp "$c/mine" "$forge/settings/claude.json"
-go scripts/settings.sh push; is "no wrapper: status" 1 "$rc"; is "no wrapper: the live file stays" "" "$(diff "$c/before" "$live")"
-chmod 444 "$live"
+is "a key that settings.sh doesn't know: the live file stays" "" "$(diff "$c/before" "$live")"
+cp "$c/mine" "$forge/settings/claude.json"; chmod 444 "$live"
 for s in push unwrap; do
   go scripts/settings.sh $s; is "a file that can't be written: status of $s" 1 "$rc"; has "a file that can't be written: message of $s" "chflags nouchg $live && chmod u+w $live undoes that" "$out"
   chmod 555 "$c/home/.claude/hooks"
@@ -264,7 +266,6 @@ done
 world stuck
 printf '#!/bin/bash\nif [[ -e %q ]]; then bash -c "echo \\$\\$ >>%q; exec sleep 60"; fi\nif [[ -e %q ]]; then echo "sandbox-exec: sandbox_apply: Operation not permitted" >&2; exit 71; fi\nif [[ -x /usr/bin/sandbox-exec ]]; then exec /usr/bin/sandbox-exec "$@"; fi\nshift 4; exec "$@"\n' "$c/hang" "$c/pids" "$c/refuse" >"$c/sandbox-exec"; chmod 755 "$c/sandbox-exec"
 sed "s|-d /System/Library|-d /|; s|/usr/bin/sandbox-exec|$c/sandbox-exec|g" "$forge/review/home-guard" >"$c/x"; cat "$c/x" >"$forge/review/home-guard"
-commit_here() { git -C "$forge" -c user.name=t -c user.email=t@example.com commit -qam "$1"; }
 commit_here wrapper
 mkdir "$c/home/Backups"; : >"$c/home/Backups/claude-1.tar.gz"
 base=$c/home/.claude/.forge-settings-base.json prefix=$c/home/.claude/hooks/home-guard
@@ -285,6 +286,7 @@ has "unwrap says what settings-guard will do" "They will now say that the guard 
 command_in_session 'printf ran'; is "after unwrap a command runs" "0 ran" "$rc $out"
 is "unwrap changes nothing else" "" "$(exec 2>&1; diff <(jq -S 'del(.env.CLAUDE_CODE_SHELL_PREFIX)' "$c/live") <(jq -S . "$live"); diff "$c/base" "$base"; find "$c/home/.claude" -name '.settings.*')"
 start; command_in_session 'printf ran'; is "the next start leaves it off" "0 ran" "$rc $out"
+go review/settings-guard "$live"; is "after that start settings-guard has nothing to say" "0 " "$rc $out"
 go scripts/doctor.sh; has "the next start says that protection is off" "the commands of a session run without protection, because $prefix doesn't work: sandbox-exec: sandbox_apply: Operation not permitted. A session start brings it back once it works." "$out"
 # A new version can't be put in place either, and the settings stay as they are.
 echo '# new' >>"$forge/review/home-guard"; commit_here 'a new wrapper'; cp "$prefix" "$c/old"
@@ -301,11 +303,15 @@ start; has "a new wrapper that hangs" "not copied, because the new home-guard do
 has "the live wrapper hangs" "every command of a session runs through $prefix, and it doesn't work: it doesn't answer within 5 seconds" "$out"
 is "a wrapper that hangs: the start ends before its time limit of 20 seconds" 1 "$(( SECONDS - seconds < 18 ))"
 is "a wrapper that hangs: the old one stays, and nothing beside it" "git-guard.sh home-guard home-guard.sb " "$(diff "$c/old" "$prefix"; ls -A "$c/home/.claude/hooks" | tr '\n' ' ')"
-is "a wrapper that hangs: both were tried, and no process is left" 2 "$(while read -r pid; do kill -0 "$pid" 2>/dev/null || echo gone; done <"$c/pids" | wc -l | tr -d ' ')"
+is "a wrapper that hangs: it was tried three times, and no process is left" 3 "$(while read -r pid; do kill -0 "$pid" 2>/dev/null || echo gone; done <"$c/pids" | wc -l | tr -d ' ')"
 rm "$c/hang"; start; is "it answers again: the start" "0 agent-forge: ~/.claude was behind the checkout. It is up to date from this session." "$rc $out"
-# A push while the live file names a wrapper that doesn't work.
-: >"$c/refuse"; jq '.theme = "new"' "$forge/settings/claude.json" >"$c/x"; cp "$c/x" "$forge/settings/claude.json"
-go scripts/settings.sh push; is "a push then" 1 "$rc"; has "a push then names the way out" "$forge/scripts/settings.sh unwrap switches it off until it works again" "$out"
+# A push while the live file names a wrapper that doesn't work, with something to push and without.
+: >"$c/refuse"
+for push in "pushed (previous file kept at $c/home/.claude/.forge-settings-prev.json)" ''; do
+  if [[ -n $push ]]; then jq '.theme = "new"' "$forge/settings/claude.json" >"$c/x"; cp "$c/x" "$forge/settings/claude.json"; fi
+  go scripts/settings.sh push; is "a push then: ${push:-nothing}" 1 "$rc"; is "a push then: ${push:-nothing}: the first line" "settings: ${push:-every command of a session runs through $prefix}" "$(head -n 1 <<<"$out" | sed 's/, and it .*//')"
+  has "a push then: ${push:-nothing}: the way out" "$forge/scripts/settings.sh unwrap switches it off until it works again" "$out"; live_is "a push then: ${push:-nothing}: the rest is live" "[\"new\",\"$prefix\"]" '[.theme, .env.CLAUDE_CODE_SHELL_PREFIX]'
+done
 git -C "$forge" checkout -q settings/claude.json; rm "$c/refuse"
 # A macOS without sandbox-exec: the wrapper itself says it.
 mv "$c/sandbox-exec" "$c/gone"
@@ -317,6 +323,94 @@ start; has "half a profile" "the new home-guard doesn't work: home-guard: " "$ou
 is "half a profile: both files stay" "" "$(diff "$c/old" "$prefix.sb"; git -C "$forge" show HEAD^:review/home-guard | diff - "$prefix")"
 is "half a profile: nothing is left beside them" "git-guard.sh home-guard home-guard.sb " "$(ls -A "$c/home/.claude/hooks" | tr '\n' ' ')"
 command_in_session 'printf ran'; is "half a profile: a command" "0 ran" "$rc $out"
+
+# --- A wrapper that doesn't work holds back only itself. Each line is a state before a session start: whether the repo names the
+# wrapper, the wrapper in the repo, the one in hooks/ and whether the live file names it. Behind the arrow comes what a start does:
+# its status and what it says, whether the live file names the wrapper then, the one in hooks/, and what settings.sh status says.
+# Then the status and the words of the start after that, and the status of link.sh --unlink before the first of them.
+# The words: U all is up to date, L not all is live, C the new wrapper isn't copied, E every command fails, P no protection.
+world table
+prefix=$c/home/.claude/hooks/home-guard
+mkdir "$c/home/Backups"; : >"$c/home/Backups/claude-1.tar.gz"
+go scripts/link.sh; cp -p "$forge/review/home-guard" "$c/good"; cp -a "$c/home" "$c/home.first"; first=$(git -C "$forge" rev-parse HEAD)
+words() {
+  local text word=''
+  for text in "U:It is up to date from this session" "L:not everything in the checkout is live" "C:not copied, because the new home-guard doesn't work: broken" \
+              "E:every command of a session runs through $prefix, and it doesn't work" "P:run without protection, because $prefix doesn't work" "N:$live doesn't name"; do
+    if [[ $out == *"${text#*:}"* ]]; then word+=${text%%:*}; fi
+  done
+  if [[ -n $out && -z $word ]]; then word=$out; fi
+  echo "${word:--}"
+}
+# wrapper_is <good|bad>: commits it, so that a copy of it is no change that somebody made in hooks/.
+wrapper_is() {
+  if [[ $1 == good ]]; then { cat "$c/good"; echo "# $2"; } else printf '#!/bin/bash\necho broken >&2; exit 1 # %s\n' "$2"; fi >"$forge/review/home-guard"
+  commit_here "$1 $2"
+}
+while read -r named new old before arrow want; do
+  name="named $named, new $new, old $old, live $before"
+  rm -rf "$c/home"; cp -a "$c/home.first" "$c/home"; git -C "$forge" reset -q --hard "$first"
+  if [[ $old == gone ]]; then rm "$prefix" "$prefix.sb"; elif [[ $old != same ]]; then wrapper_is "$old" old; cp -p "$forge/review/home-guard" "$prefix"; fi
+  wrapper_is "$new" new; if [[ $old == same ]]; then cp -p "$forge/review/home-guard" "$prefix"; fi
+  if [[ $before == no ]]; then jq 'del(.env.CLAUDE_CODE_SHELL_PREFIX)' "$live" >"$c/x"; cp "$c/x" "$live"; fi
+  jq '.theme = "new" | .permissions.deny += ["Read(new)"]'"$([[ $named == yes ]] || echo ' | del(.env)')" "$forge/settings/claude.json" >"$c/x"; cp "$c/x" "$forge/settings/claude.json"; commit_here settings
+  cp -a "$c/home" "$c/home.row"
+  go scripts/link.sh --unlink; unlink=$rc; if (( rc )); then has "$name: --unlink says what to do" "Keep $forge for now" "$out"; fi
+  rm -rf "$c/home"; mv "$c/home.row" "$c/home"
+  start; got="$rc $(words) $(jq -r 'if .env.CLAUDE_CODE_SHELL_PREFIX then "yes" else "no" end' "$live")"
+  live_is "$name: the rest is live" '["new",true]' '[.theme, (.permissions.deny | index("Read(new)") != null)]'
+  if [[ ! -e $prefix ]]; then got+=" gone"; elif cmp -s "$prefix" "$forge/review/home-guard"; then got+=" new"; else got+=" old"; fi
+  go scripts/settings.sh status; got+=" $out"; file=$(ls -i "$live")
+  start; is "$name: the next start leaves the live file alone, because each open session would reload it" "$file" "$(ls -i "$live")"
+  is "$name" "$(tr -s ' ' <<<"$want")" "$got $rc $(words) $unlink"
+done <<'EOF'
+yes good good yes  ->  0 U yes new in-sync     0 -    0
+yes good good no   ->  0 U yes new in-sync     0 -    0
+yes good bad yes   ->  0 U yes new in-sync     0 -    0
+yes good bad no    ->  0 U yes new in-sync     0 -    0
+yes good gone yes  ->  0 U yes new in-sync     0 -    0
+yes good gone no   ->  0 U yes new in-sync     0 -    0
+yes good same yes  ->  0 U yes new in-sync     0 -    0
+yes good same no   ->  0 U yes new in-sync     0 -    0
+yes bad good yes   ->  2 LC yes old in-sync    2 LC   0
+yes bad good no    ->  2 LC yes old in-sync    2 LC   0
+yes bad bad yes    ->  2 LCE yes old in-sync   2 LCE  1
+yes bad bad no     ->  2 LCP no old unpushed   2 LCP  0
+yes bad gone yes   ->  2 LCE yes gone in-sync  2 LCE  1
+yes bad gone no    ->  2 LCP no gone unpushed  2 LCP  0
+yes bad same yes   ->  2 UE yes new in-sync    2 E    1
+yes bad same no    ->  2 LP no new unpushed    2 LP   0
+no good good yes   ->  0 U no old in-sync      0 -    0
+no good good no    ->  0 U no old in-sync      0 -    0
+no good bad yes    ->  0 U no old in-sync      0 -    1
+no good bad no     ->  0 U no old in-sync      0 -    0
+no good gone yes   ->  0 U no gone in-sync     0 -    1
+no good gone no    ->  0 U no gone in-sync     0 -    0
+no good same yes   ->  0 U no new in-sync      0 -    0
+no good same no    ->  0 U no new in-sync      0 -    0
+no bad good yes    ->  0 U no old in-sync      0 -    0
+no bad good no     ->  0 U no old in-sync      0 -    0
+no bad bad yes     ->  0 U no old in-sync      0 -    1
+no bad bad no      ->  0 U no old in-sync      0 -    0
+no bad gone yes    ->  0 U no gone in-sync     0 -    1
+no bad gone no     ->  0 U no gone in-sync     0 -    0
+no bad same yes    ->  0 U no new in-sync      0 -    1
+no bad same no     ->  0 U no new in-sync      0 -    0
+EOF
+# A first install with a wrapper that doesn't work still gets the guard and its hook.
+rm -rf "$c/home/.claude"; mkdir "$c/home/.claude"; echo '{}' >"$live"; git -C "$forge" reset -q --hard "$first"; wrapper_is bad new
+go scripts/link.sh; is "a first install without a wrapper that works: status and words" "1 CP" "$rc $(words)"
+live_is "a first install without a wrapper that works: the hook of the guard is live, the variable isn't" '["~/.claude/hooks/git-guard.sh",null]' '[(.hooks.PreToolUse[0].hooks[1].command), .env]'
+is "a first install without a wrapper that works: the guard is there" "" "$(diff "$forge/review/git-guard.sh" "$c/home/.claude/hooks/git-guard.sh")"
+# The settings name the guard, so they wait for its file. An older one that is there will do.
+git -C "$forge" reset -q --hard "$first"; echo x >>"$forge/review/git-guard.sh"
+for old in gone there; do
+  rm -rf "$c/home/.claude/hooks" "$c/home/.claude/.forge-settings-base.json"; mkdir "$c/home/.claude/hooks"; echo '{}' >"$live"
+  if [[ $old == there ]]; then git -C "$forge" show HEAD:review/git-guard.sh >"$c/home/.claude/hooks/git-guard.sh"; chmod 755 "$c/home/.claude/hooks/git-guard.sh"; fi
+  go scripts/link.sh; is "a guard that isn't copied, the old one $old: link.sh" 1 "$rc"; has "a guard that isn't copied, the old one $old: why" "uncommitted changes: $forge/review/git-guard.sh" "$out"
+  live_is "a guard that isn't copied, the old one $old: whether the settings are live" "$([[ $old == there ]] && echo true || echo false)" 'has("hooks")'
+done
+rm -rf "$c/home/.claude/hooks"; mkdir "$c/home/.claude/hooks"; go scripts/link.sh; has "the guard is missing: the message" "the guard is missing, so the settings stay as they are: $c/home/.claude/hooks/git-guard.sh" "$out"
 
 # --- settings-guard. Each line: the status, a part of the reason, and what jq does to good settings.
 world guard
