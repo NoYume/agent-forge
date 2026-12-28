@@ -381,7 +381,9 @@ jq '.theme = "blue"' "$c/other/settings/claude.json" >"$c/x"; cp "$c/x" "$c/othe
 git -C "$c/other" -c user.name=t -c user.email=t@example.com commit -qam 2; git -C "$c/other" push -q origin dev
 old=$(git -C "$forge" rev-parse HEAD) new=$(git -C "$c/other" rev-parse HEAD)
 mkdir "$c/home/Backups"; : >"$c/home/Backups/claude-1.tar.gz"   # so that doctor.sh has nothing to say
-chmod 444 "$live"; go scripts/sync.sh; is "settings that can't be written: no update" "$old" "$(git -C "$forge" rev-parse HEAD)"
+chmod 444 "$live"; chmod 555 "$c/home/.claude/hooks"; go scripts/sync.sh; is "a session in a session: no word" "0 " "$rc $out"; chmod 755 "$c/home/.claude/hooks"
+go scripts/sync.sh; is "settings that can't be written: no update" "$old" "$(git -C "$forge" rev-parse HEAD)"
+is "settings that can't be written: the message" "0 agent-forge: nothing was updated, because $live can't be written. In your own terminal, chmod u+w $live undoes that." "$rc $out"
 is "settings that can't be written: no copy of them" "" "$(ls "$c/home/Backups/claude-settings" 2>/dev/null)"
 chmod 644 "$live"; go scripts/sync.sh; is "settings that can be written: the update" "$new" "$(git -C "$forge" rev-parse HEAD)"
 is "the update is reported" "0 agent-forge updated: 1 new commit(s) on dev are live from this session." "$rc $out"

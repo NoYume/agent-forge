@@ -123,6 +123,7 @@ is "the home folder is the account's" "$(eval echo "~$(id -un)")" "$(HOME=$tmp/o
 
 # --- What sessions need still works.
 fill
+is "sync.sh sees that it can't write hooks/" "rc=1" "$(run "bash -c '[[ -w \"$claude/hooks\" ]]'")"
 is "a memory file is made, changed and deleted" "rc=0" "$(run "mkdir '$claude/projects/m' && echo a >'$claude/projects/m/a' && echo b >'$claude/projects/m/a' && rm -r '$claude/projects/m'")"
 is "a plugin keeps its own files" "rc=0" "$(run "echo a >'$claude/plugins/data/p/a' && mv '$claude/plugins/data/p/a' '$claude/plugins/data/p/b' && rm '$claude/plugins/data/p/b'")"
 is "a new archive" "rc=0" "$(run "tar -czf '$backups/claude-2.tar.gz' -C '$home' .claude && chmod 600 '$backups/claude-2.tar.gz' && tar -tzf '$backups/claude-2.tar.gz' | grep -q settings.json")"
