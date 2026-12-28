@@ -7,7 +7,9 @@
 #   settings.sh pull     copy the live values into this checkout's settings/claude.json
 #   settings.sh push     write agent-forge's values into the live file; stops on drift
 #                        unless --force
-#   settings.sh wrapper  say in one line why a session's commands run without protection; nothing when they don't
+#   settings.sh wrapper  say in one line why a session's commands run without protection or not at all; nothing when all is well
+#   settings.sh unwrap   take the wrapper out of the live file and nothing else, for when it doesn't work. It comes back with the
+#                        next push that finds it working
 #   settings.sh try <wrapper>  say why this wrapper doesn't work, with status 1; nothing when it does
 # Run pull from a worktree, so the change reaches the live checkout through a PR.
 set -euo pipefail
@@ -55,6 +57,16 @@ works() {
   esac
   return 1
 }
+# named: whether the live file has the wrapper that settings/claude.json names, by its real path.
+named() { [[ $(jq -r '.env.CLAUDE_CODE_SHELL_PREFIX // empty' "$live") == "$prefix" ]]; }
+way_out="In your own terminal, $FORGE/scripts/link.sh puts agent-forge's files back. If that doesn't help, $FORGE/scripts/settings.sh unwrap switches it off until it works again."
+writable() {
+  [[ ! -w $live ]] || return 0
+  if [[ -w $CLAUDE/hooks ]]; then why="Something has made it read-only; chmod u+w $live undoes that"
+  else why="home-guard refuses that to every command of a session, so run this in your own terminal: $FORGE/scripts/settings.sh $*"; fi
+  echo "settings.sh: $live can't be written here. $why" >&2
+  exit 1
+}
 same() { diff -q <(jq -S . <<<"$1") <(jq -S . <<<"$2") >/dev/null; }
 
 if [[ ${1:-} == try ]]; then works "$2" || { echo "$why"; exit 1; }; exit 0; fi
@@ -66,17 +78,28 @@ if [[ $cmd == pull ]]; then
   echo "pulled into $mine"
   exit 0
 fi
+if [[ $cmd == unwrap ]]; then
+  writable "$@"
+  tmp=$(mktemp "$CLAUDE/.settings.XXXXXX")
+  jq 'del(.env.CLAUDE_CODE_SHELL_PREFIX)' "$live" > "$tmp" || { rm -f "$tmp"; exit 1; }
+  chmod 644 "$tmp"; mv "$tmp" "$live"
+  echo "settings: home-guard is switched off. The commands of new sessions run without protection from now on. Restart the open sessions, because they still use it. The next session start switches it on again if it works then."
+  exit 0
+fi
 
 [[ -f $mine ]] || { echo "settings.sh: $mine is missing; run pull first" >&2; exit 1; }
 now=$(extract)
 want=$(cat "$mine")
+prefix=$(wrapper)
+named=false; if named; then named=true; fi
 # Without a base that can be read, each key that the live file has counts as changed when agent-forge has another value. Only
-# the first push on a machine, when the live file has no hook of agent-forge yet, writes over those.
+# the first push on a machine, when the live file has no hook of agent-forge yet, writes over those. A variable that is gone is
+# no such change, so the push after unwrap brings it back.
 last=$(jq -c 'select(type == "object")' "$base" 2>/dev/null) || last=''
-state=$(jq -nr --slurpfile now <(echo "$now") --slurpfile want "$mine" --slurpfile last <(echo "${last:-null}") '
+state=$(jq -nr --argjson named "$named" --slurpfile now <(echo "$now") --slurpfile want "$mine" --slurpfile last <(echo "${last:-null}") '
   $now[0] as $now | $want[0] as $want | ($last[0] // {}) as $base
-  | ($now + $want + $base | keys | map(select($now[.] != $base[.] and $now[.] != $want[.]))) as $changed
-  | if $now == $want and $now == $base then "in-sync"
+  | ($now + $want + $base | keys | map(select($now[.] != $base[.] and $now[.] != $want[.])) - [select($now.env == null) | "env"]) as $changed
+  | if $now == $want and $now == $base and $named then "in-sync"
     elif $changed == [] or ($last[0] == null and ($now.hooks | tostring | test("git-guard\\.sh|agent-forge/") | not)) then "unpushed"
     else "drift: " + ($changed | join(", ")) end')
 
@@ -87,12 +110,12 @@ case $cmd in
     if [[ $state == drift:* ]]; then echo "changed outside agent-forge: ${state#drift: }"; fi
     diff -u --label live --label agent-forge <(jq -S . <<<"$now") <(jq -S . <<<"$want") || true ;;
   wrapper)
-    prefix=$(wrapper)
     if [[ -z $prefix ]]; then exit 0; fi
-    if [[ $(jq -r '.env.CLAUDE_CODE_SHELL_PREFIX // empty' "$live") != "$prefix" ]]; then
+    if ! works "$prefix"; then
+      if named; then echo "every command of a session runs through $prefix, and it doesn't work: $why. $way_out"
+      else echo "the commands of a session run without protection, because $prefix doesn't work: $why. A session start brings it back once it works."; fi
+    elif ! named; then
       echo "the commands of a session run without protection, because $live doesn't name $prefix. In your own terminal, $FORGE/scripts/link.sh repairs that or says what is in the way."
-    elif ! works "$prefix"; then
-      echo "every command of a session runs through $prefix, and it doesn't work: $why. Run $FORGE/scripts/link.sh in your own terminal."
     fi ;;
   push)
     if [[ $(git -C "$FORGE" rev-parse --git-dir 2>/dev/null) == *"/worktrees/"* ]]; then
@@ -106,11 +129,8 @@ case $cmd in
       echo "settings: nothing was pushed, because $live was changed outside agent-forge: ${state#drift: }. Run 'settings.sh diff', then pull the change into a worktree or push with --force." >&2
       exit 1
     fi
-    if [[ ! -w $live ]]; then
-      echo "settings.sh: $live can't be written here. home-guard refuses that to every command of a session, so run this in your own terminal: $FORGE/scripts/settings.sh $*" >&2
-      exit 1
-    fi
-    if same "$now" "$want"; then
+    writable "$@"
+    if same "$now" "$want" && named; then
       # Only the base is behind. settings-guard reads it at any time, so it changes in one step.
       noted=$(mktemp "$CLAUDE/.settings.XXXXXX")
       jq -S . <<<"$now" > "$noted"
@@ -119,8 +139,8 @@ case $cmd in
       exit 0
     fi
     # Every command of every session runs through the wrapper, so the live file never names one that doesn't work.
-    prefix=$(wrapper)
     if [[ -n $prefix ]] && ! works "$prefix"; then
+      if named; then why+=". $way_out"; fi
       echo "settings: nothing was pushed, because $prefix doesn't work: $why" >&2
       exit 1
     fi
@@ -144,5 +164,5 @@ case $cmd in
     mv "$tmp" "$live"; mv "$noted" "$base"
     echo "settings: pushed (previous file kept at $CLAUDE/.forge-settings-prev.json)" ;;
   *)
-    echo "usage: settings.sh status|diff|pull|push [--force]|wrapper|try <wrapper>" >&2; exit 64 ;;
+    echo "usage: settings.sh status|diff|pull|push [--force]|wrapper|unwrap|try <wrapper>" >&2; exit 64 ;;
 esac
