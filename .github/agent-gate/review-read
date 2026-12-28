@@ -360,8 +360,8 @@ case $cmd in
     [[ ! -s $R/head ]] || head_json=$(jq -Rs '.' "$R/head")
     plan=$(cat "$R/plan" 2>/dev/null || true)
 
-    # Each holds below has a shell of its own, so that a file that can't be read gives a failed result and
-    # a line in the log, and doesn't end the script without a result.
+    # The two holds that ask about shape.log and list.json have a shell of their own each, so that a file
+    # that can't be read gives a failed result and a line in the log, and doesn't end the script without a result.
     status=failed
     if [[ -e $R/review.timeout || -e $R/shape.timeout ]]; then
       status='timeout'
