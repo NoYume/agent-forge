@@ -69,7 +69,7 @@ cd <round> && day=$(date +%F) &&
 
 Commit and push after each step that changes a file. The two days count from your last push, and whoever takes over sees how far you got.
 
-**Taking over a round.** Claim it before you do anything else, because another session can have the same idea. Make a folder of your own with the first block above, with the last commit that the list shows in place of `origin/dev`. Then push an empty commit to the round's branch:
+**Taking over a round.** Claim it before you do anything else, because another session can have the same idea. Make a folder of your own with the block above that starts with `name=`, but put the last commit that the list shows in place of the `origin/dev` in its third line. Then push an empty commit to the round's branch:
 
 ```bash
 cd <round> && git commit --allow-empty -m "doc(lint): take over the round, claim $RANDOM$RANDOM" &&
