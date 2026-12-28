@@ -29,8 +29,9 @@
 #     and a `git history` are refused when they may write to main, master or dev.
 #   - `git for-each-repo` runs its git command in repos that only the settings name, so the guard takes them to be on main.
 #   - Every commit and push in a command is judged by the folder and the branch the command has reached by
-#     then (`cd`, `git -C`, `git checkout`, `git switch`). In a new folder (`cd "$(mktemp -d)"`) a commit is
-#     allowed, and a push that names one of those branches is not.
+#     then (`cd`, `git -C`, `git checkout`, `git switch`, and `git rebase <upstream> <branch>`, `git symbolic-ref`,
+#     `git branch -m`, `git stash branch` and `git bisect reset`, which leave HEAD on a branch too). In a new folder
+#     (`cd "$(mktemp -d)"`) a commit is allowed, and a push that names one of those branches is not.
 #   - Text in a command (a heredoc, a here-string, the words of an `echo`) is judged like a
 #     command, unless nothing in the command could run it.
 #   - Not seen: an alias of git, of gh or of the shell, or a subcommand from another package (`git cz`); a script that was
@@ -1271,7 +1272,7 @@ on_own_branch() {
 # deep to look it up. Returns 1 when there is none.
 name_of() {
   local each path base plain hits=() deep='[]*?[].*/.*[]*?[].*/.*[]*?[]'
-  local filled reached looked='' spot absent tree on_disk protected branch previous not_counted   # what `look` sets
+  local filled reached looked='' spot absent tree on_disk protected branch previous on_record counts_in not_counted not_sure   # what `look` sets
   local last='' again=0   # what is asked here doesn't count as asked by a loop
   named=''
   [[ $1 != \?* && $2 != *[\$\`]* && ! $2 =~ $deep ]] || return 0
@@ -1392,7 +1393,7 @@ new_clone() { # new_clone <folder> <the words after clone>
   fi
   for k in "${!cloned[@]}"; do [[ ${cloned[k]} != "$reached" || ${cloned_on[k]} == "$on" ]] || on=main; done
   [[ $reached == \?* && $reached != '?new'* ]] && unsure=1
-  cloned+=("$reached") cloned_on+=("$on") looked=$'\001'
+  cloned+=("$reached") cloned_on+=("$on") cloned_in+=("$in")
 }
 # Whether the folder $1 is in a clone that the command makes. Sets clone_root, and clone_on to the branch it is on. A
 # folder that is neither there nor made by the command is taken for a clone too, because the name of one can be
@@ -1454,10 +1455,11 @@ touch_folders() {
 # A `cd`: change_folder <1 when && follows> <0 when it may not run> <path>. One that may fail or not run counts in
 # its own chain (cd_in). After it the command can still be in the old folder (cd_from), which is then the one
 # judged when the folder in the `cd` is missing (cd_gone) or when the old one is on main. solid is the last folder
-# whose path is known.
+# whose path is known. astray is the other one of the two folders, once the command goes on without waiting for the `cd`.
 change_folder() {
   local to=$left sure=$2 gone=0
   [[ $here == \?* ]] || solid=$here
+  [[ $3 != /* ]] || astray=''
   [[ $3 == - ]] || { folder "$here" "$3"; to=$reached; }
   if [[ $to/ != '?new'/* ]] && ! is_dir "$to"; then
     sure=0
@@ -1478,16 +1480,20 @@ change_folder() {
 
 # Sets tree, branch, previous and protected for the folder $1, at the point `chain` of the command. A checkout
 # earlier in the command moved the branch of its worktree: moved_trees and moved_to keep those moves. moved_in is
-# the chain that a move counts in, for one that can fail and leave the command on main, or empty. spot is the folder
-# to ask git in: a folder that is not there yet is in the repo around it, unless the command makes a repo there, and
-# one that only a run would tell is judged like the last one whose path is known.
+# the chain that a move counts in, for one that can fail and leave the command on main, or empty. counts_in is that of
+# the move that led to branch. A move to no branch (`git checkout HEAD~1`) is empty in moved_to. moved_by is the chain that
+# only runs when the move worked, or empty for one that can't fail. previous is the branch before this one, a protected one
+# if HEAD may have been on it, and on_record is 1 while the one that git has on record may still be it. spot is the folder
+# to ask git in: a folder that is not there yet is in the repo around it, unless the command makes a repo there, and one
+# that only a run would tell is judged like the last one whose path is known.
 # After the first turn of a loop, each question to git and each word judged counts, so that the hook ends in time.
 again=0 asked=0 again_words=0
 ask() { (( ! again || ++asked <= 100 )) || give_up; }
-looked=$'\001' spot='' absent='' moved_trees=() moved_to=() moved_in=()
+looked=$'\001' spot='' absent='' moved_trees=() moved_to=() moved_in=() moved_by=()
 look() {
   local common repo line k key=$1
   [[ $1 != \?* ]] || key+=$'\001'$solid
+  ! in_a_clone "$1" || key+=$'\001'$clone_root$'\001'$clone_on   # that may change with the chain, or with a `mkdir`
   if [[ $key != "$looked" ]]; then
     ask; looked=$key spot=$1 absent='' tree='' on_disk='' protected='main|master|dev'
     if [[ $1 == *'?each'* ]]; then
@@ -1520,15 +1526,17 @@ look() {
       done < "$overrides_file"
     fi
   fi
-  [[ $1 != \?* || $clones == 0 ]] || looked=$'\001'   # a `mkdir` can change whether it is in a clone
-  branch=$on_disk previous='' not_counted=''
+  branch=$on_disk previous='' on_record=1 counts_in='' not_counted='' not_sure=''
   for (( k = 0; k < ${#moved_trees[@]}; k++ )); do
     [[ ${moved_trees[k]} == "$tree" ]] || continue
-    if [[ -z ${moved_in[k]} || $chain. == "${moved_in[k]}".* ]]; then
-      previous=$branch branch=${moved_to[k]}
+    if [[ -z ${moved_by[k]} || $chain. == "${moved_by[k]}".* ]]; then previous=$branch on_record=0
     else
-      not_counted=" The checkout in this command may fail or not run, so it counts only for what '&&' joins to it."
+      not_sure=1
+      [[ $previous =~ ^($protected)$ ]] || previous=$branch
     fi
+    if [[ -z ${moved_to[k]} ]]; then :
+    elif [[ -z ${moved_in[k]} || $chain. == "${moved_in[k]}".* ]]; then branch=${moved_to[k]} counts_in=${moved_in[k]}
+    else not_counted=" The checkout in this command may fail or not run, so it counts only for what '&&' joins to it."; fi
   done
 }
 
@@ -1541,64 +1549,128 @@ small() {
     [Dd][Ee][Vv]) printf -v "$1" dev ;;
   esac
 }
+# Puts in place the branch that git takes $1 for: the one before this one for a `-` or `@{-1}`, and else the name itself.
+# Behind a `cd` that may have failed, the one of either folder counts. dash is what the refusal says when only a checkout that
+# may fail makes it a protected one.
+by_place() {
+  local record=''
+  place=$1 dash=''
+  case $1 in
+    - | '@{-1}')
+      (( ! on_record )) || record=$(git -C "$spot" check-ref-format --branch '@{-1}' 2>/dev/null)
+      if [[ -n $astray && ! $record =~ ^($protected)$ ]]; then
+        if [[ -d $astray ]]; then record=$(git -C "$astray" check-ref-format --branch '@{-1}' 2>/dev/null); else record=${protected%%|*}; fi
+      fi
+      place=${previous:-$record}
+      [[ ! $record =~ ^($protected)$ ]] || place=$record
+      [[ -z $not_sure || ! $place =~ ^($protected)$ ]] ||
+        dash=" The '$1' leads to $place when the checkout before it fails. Join the commands with '&&', or write the name of your branch." ;;
+    '@{-'*) place=${protected%%|*} ;;   # one further back may be any
+  esac
+}
 # A checkout or switch: judge_checkout <1 when && follows> <2 when sure to run> <checkout|switch> <words>. Moves the
 # branch when the words name one.
 judge_checkout() {
-  local joined=$1 sure=$(( $2 == 2 )) sub=$3 new='' name='' names=0 track=0 makes='' from='' in='' word
+  local joined=$1 sure=$(( $2 == 2 )) sub=$3 new='' name='' names=0 track=0 files=0 detaches=0 makes='' in='' by='' flags='' word
   shift 3; ask
   while (( $# )); do
     case $1 in
       --) (( $# > 1 )) && names=2; break ;;
       # git takes a long flag cut short.
-      --or*=* | --cr*=* | --force-c*=*) makes=${1%%=*} new=${1#*=}; break ;;
-      --or* | --cr* | --force-c*) makes=$1 new=${2:-}; shift; break ;;
-      -p | --patc | --patch | -d | --detach) return ;;
-      -t | --tr | --tra | --trac | --track | --tr*=*) track=1 ;;
-      --*) ;;
-      -[bBcC]?*) makes=${1:0:2} new=${1:2}; break ;;
-      -*[bBcC]) makes=$1 new=${2:-}; shift; break ;;
-      -?*) ;;
+      --or*=* | --cr*=* | --force-*=*) makes=${1%%=*} new=${1#*=}; break ;;
+      --or* | --cr* | --force-*) makes=$1 new=${2:-}; shift; break ;;
+      -p | --patc | --patch) return ;;
+      -d | --detach) leaves_branch; return ;;
+      --de*) detaches=1 ;;
+      --t | --t=* | --tr*) track=1 ;;
+      --c* | --pathspec-fr*)   # --conflict and the list take the next word
+        [[ $1 == --c* ]] || files=1
+        [[ $1 == *=* ]] || shift
+        sure=0 ;;
+      --q* | --no-t*) ;;
+      --*) sure=0 ;;
+      -?*)   # short flags, alone or together. -b, -B, -c and -C take the rest of the word or the next one.
+        word=$1
+        [[ ! $word =~ ^-[^bBcC]*t(direct|inherit)$ ]] || word=${word%"${BASH_REMATCH[1]}"}
+        [[ $word =~ ^-([^bBcC]*)(.?)(.*)$ ]]
+        flags+=${BASH_REMATCH[1]}
+        [[ ${BASH_REMATCH[1]} != *t* ]] || track=1
+        [[ ${BASH_REMATCH[1]} != *p* ]] || files=1
+        [[ -n ${BASH_REMATCH[2]} ]] || { shift; continue; }
+        makes=-${BASH_REMATCH[2]} new=${BASH_REMATCH[3]}
+        [[ -n $new ]] || { new=${2:-}; shift; }
+        break ;;
       *) known "$1"; name=$filled names=$((names + 1)) ;;
     esac
     shift
   done
-  # The start point of a new branch can stand before or after the options.
-  from=$name
-  [[ -z $makes ]] || for word in "${@:2}"; do [[ $word == -* ]] || from=$word; done
+  # A new branch may have a start point, before or after the options, and then it may fail.
+  [[ -z $makes ]] || for word in "${@:2}"; do [[ $word =~ ^(-q|--q.*|--no-t.*)$ ]] || sure=0; done
+  [[ $names$track == 00 && $sub-$flags =~ ^(checkout-([flq]*|[lmq]*)|switch-([fq]*|[mq]*))$ ]] || sure=0   # git may refuse any other
   [[ -n $tree ]] || return
   if [[ -n $new ]]; then
     known "$new"; new=$filled
+    [[ $new != @* ]] || { by_place "$new"; new=$place sure=0; }
   elif (( names == 1 )); then
-    [[ -n $previous ]] || previous=$(git -C "$spot" rev-parse --abbrev-ref '@{-1}' 2>/dev/null)
-    if [[ $name == - ]]; then new=$previous
-    elif (( track )); then new=${name#*/}
-    # A name that is no branch is a path to restore. The guard can't look into a clone: there, a name with a dot in
-    # it or a slash at its end is taken for a path, except after `switch`, and HEAD moves nothing.
-    elif [[ $name =~ ^(main|master|dev)$ || $name == "$previous" || ( $tree == clone* && ( $sub == switch || ! $name =~ ^(HEAD|@)$|[.]|/$ ) ) ]] || is_branch "$name" ||
-         git -C "$spot" for-each-ref --format='%(refname:lstrip=3)' "refs/remotes/*/$name" 2>/dev/null | grep -Fxq -- "$name"; then new=$name
+    by_place "$name"
+    if [[ $place != "$name" ]]; then
+      # Behind a `||` it may be skipped, as in `git checkout main || git checkout -`, and leaves no protected branch.
+      [[ ! $place =~ ^($protected)$ && $chain == "$skips" ]] || new=$place
+    elif (( track )); then name=${name#refs/} name=${name#remotes/} new=${name#*/}
+    elif [[ $name =~ ^(HEAD|@)$ ]]; then :   # the branch it is on already
+    # A name that is no branch is a path to restore, and so is that of a remote's branch when a file has it too. The guard
+    # can't look into a clone: there, a name with a dot in it or a slash at its end is taken for a path, except after `switch`.
+    elif [[ $name =~ ^(main|master|dev)$ || $name == "$previous" || ( $tree == clone* && ( $sub == switch || ! $name =~ [.]|/$ ) ) ]] || is_branch "$name" ||
+         { [[ $sub == switch || ! -e $aim/$name ]] && git -C "$spot" for-each-ref --format='%(refname:lstrip=3)' "refs/remotes/*/$name" 2>/dev/null | grep -Fxq -- "$name"; }; then new=$name
     fi
   fi
-  [[ -n $new ]] || return
-  if [[ $branch =~ ^($protected)$ && ! $new =~ ^($protected)$ ]]; then
-    # Only a branch made from here, under a name that is free or with -B or -C, can't fail.
-    if [[ $sure == 0 || -z $makes || -n $from ]] || ! can_make "$new" "$makes"; then
-      # In a pipe, or without `&&`, nothing that follows waits for the checkout to work.
-      in=$chain
-      (( joined )) || in=none
-    fi
+  if [[ -z $new ]]; then
+    [[ $detaches == 0 && ( $names != 1 || -e $aim/$name ) ]] || leaves_branch   # any other name may be a commit
+    return
   fi
   small new
-  moved_trees+=("$tree") moved_to+=("$new") moved_in+=("$in")
+  # With -p or a list of files, git restores files and stays on the branch. With an empty list it switches.
+  [[ $files == 0 || $new =~ ^($protected)$ ]] || return
+  # `git checkout -b $B main` with an empty B fails where there is a main, and what `&&` joins to it doesn't run.
+  [[ $doubting == 0 || -z $makes || $makes == *[BC] || $makes == --f* ]] || ! is_branch "$new" || new=\?
+  # Only a branch made from here, under a name that is free or with -B or -C, can't fail.
+  if [[ $sure == 0 || -z $makes ]] || ! can_make "$new" "$makes"; then
+    # In a pipe, or without `&&`, nothing that follows waits for the checkout to work.
+    by=$chain
+    (( joined )) || by=none
+  fi
+  if [[ $new =~ ^($protected)$ ]]; then :
+  elif [[ $branch =~ ^($protected)$ ]]; then in=$by
+  else in=$counts_in; fi   # it holds only where the move that led here does
+  # Behind a `||` it may be skipped, and git puts a branch without commits on no record.
+  [[ $chain != "$skips" && $makes != --or* ]] || by=none
+  moved_trees+=("$tree") moved_to+=("$new") moved_in+=("$in") moved_by+=("$by")
 }
-# Whether a branch $1 can be made: a valid name that nothing holds, or that -B or -C takes over.
+leaves_branch() { [[ -z $tree ]] || { moved_trees+=("$tree") moved_to+=('') moved_in+=('') moved_by+=(none); }; }
+# For the other git commands that leave HEAD on the branch $1. The one it was on still counts beside one that Claude may
+# commit on, because the command may fail, and so does the one on git's record, because not each of them writes there.
+leads_to() {
+  look "$aim"
+  by_place "${1:-}"
+  small place
+  if [[ ! $place =~ ^($protected)$ ]]; then leaves_branch
+  elif [[ -n $tree ]]; then moved_trees+=("$tree") moved_to+=("$place") moved_in+=('') moved_by+=(none); fi
+}
+# Whether a branch $1 can be made: a valid name that nothing holds, or that -B or -C takes over from no other worktree.
 can_make() {
-  [[ $1 != *[\$\`]* ]] && git check-ref-format "refs/heads/$1" || return 1
-  [[ $2 == *[BC] || $2 == --force-create ]] && is_branch "$1" && return
+  local name refs parents=() plain='^[A-Za-z0-9][A-Za-z0-9_-]*(/[A-Za-z0-9][A-Za-z0-9_-]*)*$'
+  [[ $1 != *[\$\`]* ]] && { [[ $1 != HEAD && $1 =~ $plain ]] || git check-ref-format --branch "$1" >/dev/null 2>&1; } || return
+  [[ $tree != clone* ]] || return 0
+  # git first wants a merge, a cherry-pick, a revert or a `git am` to end.
+  for name in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-apply; do [[ ! -e $tree/$name ]] || return; done
+  name=$1
+  while [[ $name == */* ]]; do name=${name%/*} parents+=("refs/heads/$name"); done
+  refs=$(git -C "$spot" for-each-ref --format='%(refname) %(worktreepath)' "refs/heads/$1" "${parents[@]}" 2>/dev/null) || return
+  refs=$'\n'$refs$'\n' name=$1
   # A branch a/b stands in the way of a, and a of a/b.
-  [[ -z $(git -C "$spot" for-each-ref --count=1 "refs/heads/$1" 2>/dev/null) && $1 != */*/*/*/*/* ]] || return
-  local name=$1
-  while [[ $name == */* ]]; do name=${name%/*}; is_branch "$name" && return 1; done
-  return 0
+  [[ $refs != *$'\n'"refs/heads/$1/"* ]] || return
+  while [[ $name == */* ]]; do name=${name%/*}; [[ $refs != *$'\n'"refs/heads/$name "* ]] || return; done
+  [[ $refs != *$'\n'"refs/heads/$1 "* ]] || { [[ $2 == *[BC] || $2 == --force-c* ]] && [[ $refs == *$'\n'"refs/heads/$1 "$'\n'* ]]; }
 }
 is_branch() { git -C "$spot" show-ref --verify --quiet "refs/heads/$1" 2>/dev/null; }
 
@@ -1632,7 +1704,7 @@ judge_commit() { # judge_commit <subcommand> <words>
     done
   fi
   if off_limits; then
-    deny "Commit on your own branch, not on $branch: <type>/<description> when the user is directing you, agent/<type>/<description> in a worktree when you're autonomous. See 'Agent PR workflow' in ~/agent-forge/global/AGENTS.md.$not_counted$cd_note$absent"
+    deny "Commit on your own branch, not on $branch: <type>/<description> when the user is directing you, agent/<type>/<description> in a worktree when you're autonomous. See 'Agent PR workflow' in ~/agent-forge/global/AGENTS.md.$not_counted$dash$cd_note$absent"
   fi
 }
 
@@ -1719,8 +1791,8 @@ judge_push() { # judge_push <push|send-pack|http-push|subtree|setting> <words>
       --no-v | --no-ve | --no-ver | --no-veri*) deny "$skipped_hooks" ;;
       -d | --delete) deletes=1 ;;
       --*=*) ;;
-      -o | --pu* | --rece* | --e | --ex | --exe | --exec | --rep | --repo) shift ;;
-      -* | '') ;;
+      --pu* | --rece* | --recu* | --e | --ex | --exe | --exec | --rem* | --rep | --repo) shift ;;
+      -* | '') [[ ! $1 =~ ^-[^o-]*o$ ]] || shift ;;   # what follows an -o in the same word is its value
       *)
         name=$1
         [[ ! $name =~ $prints_flag ]] || deny "$skipped_hooks"
@@ -1757,7 +1829,7 @@ judge_push() { # judge_push <push|send-pack|http-push|subtree|setting> <words>
   [[ $sub != *-p* || $said =~ ^-(h|-help)$ ]] || (( names > 1 )) || deny "$every_branch"
   if [[ $sub == push ]] && (( ! deletes && (names < 2 || ${#untold[@]}) )); then judge_targets "$first" "${untold[@]}"; fi
   if [[ $branch =~ ^($protected)$ ]] && (( names < 2 || (current && ! deletes) )); then
-    deny "This would push $branch. Push your own branch instead.$not_counted$cd_note$absent"
+    deny "This would push $branch. Push your own branch instead.$not_counted$dash$cd_note$absent"
   fi
 }
 
@@ -1936,6 +2008,7 @@ judge_merge() {
       --no-v | --no-ve | --no-ver | --no-veri*) deny "$skipped_hooks" ;;
       --ex | --exe | --exec) [[ $sub != rebase ]] || runs+=("${2:-}"); shift ;;   # git takes a long flag cut short
       --ex=* | --exe=* | --exec=*) runs+=("${1#*=}") ;;
+      --ro | --roo | --root) names+=("$1") ;;   # it stands for the upstream
       --*=*) ;;
       -C) shift ;;
       --*) ! takes_next "$1" "${valued[@]}" || shift ;;
@@ -1953,8 +2026,9 @@ judge_merge() {
     esac
     (( $# )) && shift
   done
+  # `rebase <upstream> <branch>` checks the branch out first, and stays on it.
+  [[ $sub != rebase || ${#names[@]} != 2 ]] || leads_to "${names[1]}"
   for each in ${runs[@]+"${runs[@]}"}; do
-    # `rebase <upstream> <branch>` checks the branch out first.
     [[ ${#names[@]} != 2 || ! ${names[1]} =~ ^[A-Za-z0-9_./-]+$ ]] || each="git checkout ${names[1]} && $each"
     judge_apart "$each"
   done
@@ -2075,7 +2149,8 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
       local here='?each'
       judge_git "$joined" "$sure" "$@"
       here=$word
-      judge_git "$joined" "$sure" "$@" ;;
+      judge_git "$joined" "$sure" "$@"
+      for (( ; k < ${#moved_to[@]}; k++ )); do [[ ${moved_to[k]} =~ ^(main|master|dev)$ ]] || moved_to[k]='' moved_by[k]=none; done ;;   # nothing says it runs here
     remote)
       while [[ ${2:-} == [-\$\`]* ]]; do set -- "$1" "${@:3}"; done
       [[ ${2:-} != add ]] || for word in "${@:3}"; do
@@ -2085,7 +2160,20 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
     # git has no such command: the `)` of a `case` pattern cut a substitution short, and this is what it prints.
     echo | printf) set -- "${@:2}"; judge_settings "${@#-c }" ;;
     checkout | switch) look "$aim"; judge_checkout "$joined" "$sure" "$@" ;;
+    symbolic-ref)   # <the ref, which may be HEAD> <the branch>
+      no_flags -m "${@:2}"
+      [[ ${given[0]:-} != HEAD && ${given[0]:-} != [\$\`]* ]] || leads_to "${given[1]#refs/heads/}" ;;
     replay | history | fast-import) look "$aim"; judge_rewrite "$@" ;;
+    bisect | stash)   # the other words of bisect check out a commit
+      no_flags '' "${@:3}"
+      if [[ "$1 ${2:-}" =~ ^(bisect\ reset|stash\ branch)$ ]]; then leads_to "${given[0]:-}"; elif [[ $1 == bisect ]]; then leads_to ''; fi ;;
+    branch)   # with -m, the names are the old one and the new one, or the new one for this branch
+      if [[ " $* " =~ \ (-[a-zA-Z]*[mM][a-zA-Z]*|--mov?e?)\  ]]; then
+        given=() word=''
+        while (( $# > 1 )); do shift; [[ $1 == -* ]] || { given+=("$1"); word=$1; }; done
+        look "$aim"
+        [[ ${#given[@]} == 2 && ${given[0]} != "$branch" && ${given[0]} != [\$\`]* ]] || leads_to "$word"
+      fi ;;
     init) new_repo init "$aim" "${@:2}" ;;
     clone) clones=1; new_clone "$aim" "${@:2}" ;;
     worktree) [[ ${2:-} == add ]] && new_repo add "$aim" "${@:3}" ;;
@@ -2168,8 +2256,8 @@ judge() {
       look "$cd_from"
       if [[ $cd_gone == 1 || $branch =~ ^($protected)$ ]]; then
         [[ $here == "$cd_from" ]] || cd_note=" The 'cd' in this command may fail or not run, so it counts only for what '&&' joins to it."
-        here=$cd_from
-      fi
+        astray=$here here=$cd_from
+      else astray=$cd_from; fi
       cd_in=''
     fi
     if [[ ${words[0]} == "done" ]]; then
@@ -2333,17 +2421,17 @@ judge_text() {
 }
 # For text that a shell of its own runs: a `cd` in it ends with it.
 judge_inside() {
-  local inside=1 here=$here left=$left pushed=$pushed cd_in=$cd_in cd_from=$cd_from cd_gone=$cd_gone
+  local inside=1 here=$here left=$left pushed=$pushed cd_in=$cd_in cd_from=$cd_from cd_gone=$cd_gone astray=$astray
   judge_text "$@"
 }
 # For text that runs elsewhere, or may only be written to a file: a checkout in it moves nothing outside it.
 judge_apart() {
   local count=${#moved_to[@]}
   judge_inside "$@"
-  moved_trees=("${moved_trees[@]:0:count}") moved_to=("${moved_to[@]:0:count}") moved_in=("${moved_in[@]:0:count}")
+  moved_trees=("${moved_trees[@]:0:count}") moved_to=("${moved_to[@]:0:count}") moved_in=("${moved_in[@]:0:count}") moved_by=("${moved_by[@]:0:count}")
 }
 
-here=$cwd left=$cwd pushed='' inside=1 chain='' cd_in='' cd_from='' cd_gone=0 cd_note='' solid=$cwd
+here=$cwd left=$cwd pushed='' inside=1 chain='' cd_in='' cd_from='' cd_gone=0 cd_note='' solid=$cwd astray='' dash=''
 not_there=" isn't there yet, so the guard judged the one around or before it. Make it in a command of its own first."
 in_clone=" The command clones a repo, so the guard took this folder for the clone, on its default branch. Make your own branch in it first."
 unknown_folder=" The guard can't tell which folder this command means, so it judged the one before it. Write out the folder's path."

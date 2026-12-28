@@ -63,9 +63,17 @@ for each in in s1 s2; do echo 'ref: refs/heads/feature/x' >"$tmp/1000/z/$each/HE
 repo upstream feature/x commit; repo target feature/x commit
 g -C "$tmp/upstream" config push.default upstream; g -C "$tmp/upstream" config branch.feature/x.merge refs/heads/dev
 g -C "$tmp/target" config remote.origin.push HEAD:main
-# In applying a `git am` on main has stopped.
+# One on feature/x that was on main before, so that a `git checkout -` leads there. Its branch held is in another worktree,
+# its remote has a HEAD and a branch src, and its folder src holds one file. In merging a merge on main has stopped, and in
+# applying a `git am`.
+repo back main commit; g -C "$tmp/back" branch other; g -C "$tmp/back" worktree add -q -b held "$tmp/held"
+for each in HEAD src; do g -C "$tmp/back" update-ref "refs/remotes/origin/$each" HEAD; done; g -C "$tmp/back" checkout -q -b feature/x
+mkdir "$tmp/back/src"; : >"$tmp/back/src/a"
+repo merging main commit; g -C "$tmp/merging" rev-parse HEAD >"$tmp/merging/.git/MERGE_HEAD"
 repo applying main commit; mkdir "$tmp/applying/.git/rebase-apply"
 repo capitals Main commit
+# As back, with a tag main beside the branch.
+repo tagged main commit; g -C "$tmp/tagged" checkout -q -b feature/x; g -C "$tmp/tagged" tag main
 g -C "$tmp/main" branch other
 g -C "$tmp/main" branch docs/readme
 printf '%s  push-main\n' "$tmp/override" "$tmp/override two" > "$tmp/overrides"
@@ -212,6 +220,12 @@ quick "100 variables of 900 variables each" allow "A=; $(times "A=$(times '$A' 9
 # The guard keeps the first 300 values that a command sets. It judges a folder in a later one as the current folder.
 quick "a folder in the 300th variable" allow "cd ../main; $(times 'A=; ' 299) B=../feature; git -C \$B commit -m x"
 quick "a folder in the 301st variable" deny "cd ../main; $(times 'A=; ' 300) B=../feature; git -C \$B commit -m x"
+r=$(reason_of "cd ../back; git checkout other; git checkout - && git commit -m x")
+has_text "a dash behind a checkout that may fail: the reason says what to do" "$r" "Join the commands with '&&', or write the name of your branch" yes
+r=$(reason_of "cd ../back; git checkout other; git checkout -; git push")
+has_text "the same in front of a push" "$r" "Join the commands with '&&', or write the name of your branch" yes
+r=$(reason_of "cd ../back; git checkout - && git commit -m x")
+has_text "a dash that leads to main: the reason names no way around" "$r" "Join the commands" no
 r=$(reason_of "cd $tmp/main/gone && git commit -m x")
 has_text "a folder that is not there: the reason says so" "$r" "isn't there yet" yes
 r=$(reason_of "cd ../main; cd $tmp/gone; git commit -m x")
