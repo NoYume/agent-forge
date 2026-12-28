@@ -75,12 +75,12 @@ pages() { # pages <out file> <what> <endpoint>: every page of a list, joined int
     || die "can't $2: the answer is not a list of objects"
 }
 
-# render <summary file>: the comment in $tmp/body.md, checked. 1: digest.jq failed, 2: no marker, 3: too long.
+# render <summary file>: the comment in $tmp/body.md, checked. 1: a jq failed, 2: no marker, 3: too long.
 render() {
   jq -r -L "$dir" -f "$dir/digest.jq" --slurpfile commits "$state/nopr.json" --slurpfile summary "$1" \
     --argjson max "$max_comment" "$state/records.json" >"$tmp/body.md" || return 1
   [[ $(head -n 1 "$tmp/body.md") == '<!-- agent-gate-digest -->' ]] || return 2
-  chars=$(jq -R -s 'length' "$tmp/body.md")
+  chars=$(jq -R -s 'length' "$tmp/body.md") || return 1
   (( chars <= max_comment )) || return 3
 }
 
