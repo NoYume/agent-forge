@@ -325,6 +325,21 @@ Review tally of NoYume/agent-forge: what happened to each finding the review pos
 | #86 | - | pre-existing | review/agent-repo-setup:720 | pre-existing | 0 | 'agent-repo-setup' can require a check that a PR from a fork never gets, and it prints no note about it. For example, with 'on: {push: , pull_request: {paths: [web/**]}}' in a public repo, a fork PR that changes only 'docs/' can't merge. Print a note that names these jobs, at least for public repos. |  |
 | #86 | - | pre-existing | review/agent-repo-setup:684 | pre-existing | 0 | 'agent-repo-setup' reads workflows only from the default branch, while 'pull_request' runs use the PR's own version, so the 'dev' ruleset can require a check that PRs into 'dev' never report. For example, a job renamed or given a 'paths' filter on 'dev' but not on 'main' stays required under its old form, and PRs that don't report it stay blocked. The new advice to remove a filter also has no effect until that edit reaches the default branch. Also read 'dev''s workflows for the 'dev' ruleset, or say in the note to merge the change into the default branch first. |  |
 | #86 | - | pre-existing | review/agent-repo-setup:684 | pre-existing | 0 | 'agent-repo-setup' works out the checks for 'dev' from the default branch's workflow files, so it can require a check that 'dev' no longer reports. For example, if 'dev' renames job 'test' to 'unit' while 'main' has the old file, PRs into 'dev' wait for 'test' indefinitely. Read 'dev''s files for the 'dev' ruleset, or report where the two branches differ. |  |
+| #111 | f1 | important | review/agent-repo-setup:145 | fixed | 0 | '--update' can overwrite a repo's own 'REVIEW.md' with the starter and save no copy under 'agent-gate-removed/'. This ha |  |
+| #111 | - | pre-existing | review/agent-repo-setup:221 | pre-existing | 0 | A setup run can commit a cut-off gate script to the setup PR, or to 'main' with '--create'. 'install_templates' loses a failed 'cp' unless it is for the last file in the loop. For example, a full disk leaves a partial '.github/agent-gate/apply', a later copy succeeds or is skipped, and 'git add' takes the partial file. End the 'cp' line with '// return'. |  |
+| #110 | f1 | important | docs/superpowers/plans/2026-12-27-lint-loop.md:489 | fixed | 0 | PR B's 'containers' job would likely exceed its 14-minute limit, so 'check' would stay red. Task 11 makes 'run-guard-che |  |
+| #110 | f2 | important | docs/superpowers/plans/2026-12-27-lint-loop.md:220 | fixed | 0 | PR A can't be built in the order given, because Task 2 and Task 3 use 'run-setup-cases' before Task 4 creates it. Task 2 |  |
+| #110 | f3 | important | docs/superpowers/plans/2026-12-27-lint-loop.md:97 | fixed | 0 | The full check would be red because the table for 'scripts.tsv' leaves out 'review-only-rules.sh', 'model-call.sh', 'rep |  |
+| #110 | f4 | important | docs/superpowers/plans/2026-12-27-lint-loop.md:505 | fixed | 0 | The exceptions that Task 10b adds would turn the guard comparison red as dead lines. Task 10b puts the header-named comm |  |
+| #110 | f5 | important | docs/superpowers/plans/2026-12-27-lint-loop.md:541 | fixed | 0 | Task 12 can still publish an open way past the guard in the public tally, because it withholds a pre-existing finding's |  |
+| #110 | f6 | important | docs/superpowers/plans/2026-12-27-lint-loop.md:188 | fixed | 0 | '--since' doesn't count '.github/workflows/ci.yml', so a PR that only changes how CI splits the '--runners' is never exe |  |
+| #110 | f7 | important | docs/superpowers/plans/2026-12-27-lint-loop.md:227 | fixed | 0 | No step in Task 7 runs '--update', so 'listed.tsv' and the 'calls' numbers stay as they were before the fixes, although |  |
+| #110 | f8 | important | docs/superpowers/plans/2026-12-27-lint-loop.md:548 | fixed | 0 | Task 12 can still publish a working way past the guard in the public tally, because it removes the text only from pre-ex |  |
+| #110 | f9 | important | docs/superpowers/plans/2026-12-27-lint-loop.md:430 | fixed | 0 | Task 8 commits the trial generators unchanged, before Task 9 Step 3 takes out the forms that the guard lets through. A g |  |
+| #110 | f10 | important | docs/superpowers/plans/2026-12-27-lint-loop.md:509 | fixed | 0 | 'check --texts' can pass while the push still publishes a bypass, because it doesn't read the content of earlier commits |  |
+| #110 | f11 | important | docs/superpowers/plans/2026-12-27-lint-loop.md:402 | fixed | 0 | The guard comparison's image probably won't build, because 'verify-run image' returns a bare 'sha256:' id. BuildKit read |  |
+| #110 | f12 | important | docs/superpowers/plans/2026-12-27-lint-loop.md:512 | listed, fixed | 0 | An accepted guard exception turns 'check --texts' red. 'texts.py' reads the command in the '.tsv' cell of 'exceptions.ts |  |
+| #110 | f13 | important | docs/superpowers/plans/2026-12-27-lint-loop.md:255 |  | 0 | Following the tasks in order publishes the withheld 'review-read' fault before it is fixed. Task 3 Step 3 pushes and ope |  |
 
 ## PRs
 
@@ -379,8 +394,10 @@ Review tally of NoYume/agent-forge: what happened to each finding the review pos
 | #88 | 0 | no | 0 | 1 | no | 2 |
 | #87 | 0 | no | 0 | 1 | no | 5 |
 | #86 | 0 | no | 0 | 5 | no | 5 |
+| #111 | 0 | no | 0 | 4 | no | 2 |
+| #110 | 0 | no | 0 | 4 | no | 4 |
 
-Totals: 49 PRs. Findings: 163 fixed (0 by reply), 2 wrong, 8 intentional, 0 dismissed by the author, 0 didn't matter, 43 left for the owner, 12 listed (5 fixed later). PRs by the most rounds on a finding: 40 at 0, 6 at 1, 2 at 2, 1 at 3 or more. PRs held: 7. Withdrawn on a reply: 10 (0 agreed). Dismissed by the author: 0 (0 agreed). Signed off with no review: 4. Merged with no review and no sign-off: 0. Findings never posted: 0. Nits and Pre-existing notes: 119. Reverts among the 87 merged PRs read: 0. Later fixes: 3.
+Totals: 51 PRs. Findings: 175 fixed (0 by reply), 2 wrong, 8 intentional, 0 dismissed by the author, 0 didn't matter, 44 left for the owner, 13 listed (6 fixed later). PRs by the most rounds on a finding: 42 at 0, 6 at 1, 2 at 2, 1 at 3 or more. PRs held: 7. Withdrawn on a reply: 10 (0 agreed). Dismissed by the author: 0 (0 agreed). Signed off with no review: 4. Merged with no review and no sign-off: 0. Findings never posted: 0. Nits and Pre-existing notes: 127. Reverts among the 89 merged PRs read: 0. Later fixes: 3.
 
 No record: #49, #48, #47, #46, #44, #43, #41, #40, #39, #38, #37, #36, #35, #33, #31, #29, #28, #27, #25, #24, #23, #21, #20, #19, #18, #16, #15, #13, #11, #10, #9, #7, #6, #5, #4, #3, #2, #1
 
