@@ -28,6 +28,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
@@ -55,7 +56,7 @@ SHELL_LIMIT = 30
 # Where the container counts how often something in it hit the limit of its memory or of its processes. Nothing counts a full
 # /tmp, so limits_hit does.
 COUNTS = {'/sys/fs/cgroup/memory.events': 'oom_kill', '/sys/fs/cgroup/pids.events': 'max'}
-times_full = 0
+times_full, counting = 0, threading.Lock()
 # In seconds. The guard gives up after 7 and refuses what it hasn't read by then. Claude Code stops it after 10.
 LATE, GUARD_LIMIT = 6, 10
 # A program that takes the place of one of the tools, and a hook. Both find the folder of their run without a variable,
@@ -192,7 +193,9 @@ def limits_hit() -> list[int]:
     was nearly full, and run_command asks behind each command."""
     global times_full
     disk = os.statvfs(tempfile.gettempdir())
-    times_full += disk.f_bavail < disk.f_blocks // 16
+    if disk.f_bavail < disk.f_blocks // 16:
+        with counting:
+            times_full += 1
     try:
         return [times_full, *(int(re.search(r'^%s (\d+)$' % name, Path(path).read_text(), re.M)[1]) for path, name in COUNTS.items())]
     except (OSError, TypeError):
