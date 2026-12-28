@@ -3,9 +3,13 @@
 # bypass, so it holds the rules that must never depend on a model's judgement.
 #
 # Everywhere:
-#   - `gh pr merge` only with --auto, never --admin; no merging through `gh api`.
+#   - `gh pr merge` only with --auto, never --admin; no merging through the API.
 #   - The `approved` label is the user's sign-off: Claude never adds it, and never
 #     removes `needs-review` (risk-gate workflows read both). GitHub takes their names in any case.
+#   - Through GitHub's API, with `gh api` or `curl`, Claude writes only to the addresses and with the GraphQL mutations that
+#     its work needs: `repo_writes`, `other_writes` and `mutations` below. Any other write may change a setting. One is
+#     refused too when the guard can't read which labels it changes on an issue or a PR, which variable of the repo it
+#     writes, or whether it puts a commit on main or dev.
 #   - No ruleset, branch protection or repo settings changes; no switching a workflow on or off, no keys; no skipping git hooks.
 #   - Reactions on GitHub are the user's marks: Claude reads them, and never adds or removes one.
 #   - Claude never deletes a workflow run, its logs or an artifact: they show what a check did, also one that was stopped.
@@ -58,11 +62,13 @@
 #     `env B=main bash -c ...`, `X=1 git ${X:-push}`).
 #   - Also not seen, for the rules that aren't about commits, pushes or hooks: a word in a variable that the command doesn't
 #     set (`gh pr $M 5`). Where a repo has its rulesets, GitHub still refuses the push or holds the PR.
-#   - Not seen for reactions and runs: a flag in quotes that a function gets (`gh api "$1" "$2"`) or behind `:+`; a
-#     method that only a run would tell, in a call with no field or with `curl`; `api` in a variable (`gh $C`); a `curl`
-#     with its flags in a variable, or with an address that `xargs` gives or that starts with a variable and has no
-#     `repos/` after it; a GraphQL query from a file; the names spelled in pieces (`rea{ctions,x}`, `$'\x72uns'`) or
-#     read by `jq` in another way than `.reactions.url`; and other programs (`wget`).
+#   - Not seen in a call of `gh api` or `curl`: what an address names whose last part, the one behind the repo, comes from a
+#     file or another call. Creating something there is allowed, because Claude posts comments and replies this way. PUT,
+#     PATCH and DELETE to such an address are refused.
+#   - Not seen for reactions and runs: a flag in quotes that a function gets (`gh api "$1" "$2"`) or behind `:+`; `api` in a
+#     variable (`gh $C`); a `curl` with its flags in a variable, or with an address that starts with a variable and has no
+#     `repos/` after it; a GraphQL query from a file; the names read by `jq` in another way than `.reactions.url`; and
+#     other programs (`wget`).
 #   - Other forms that aren't seen are kept outside of this repo.
 #   - The guard reads a command up to three times: once working out its loops, patterns, operators and folders, once taking
 #     each of those for a word that only a run would tell, and once taking what may be so: the word of a `${X:+word}` or a
@@ -206,6 +212,10 @@ fi
 
 if has "${gh}api" && has 'pulls/[^[:space:]]+/merge([^[:alnum:]_]|$)|mergePullRequest|enablePullRequestAutoMerge'; then
   deny "Merge PRs only with 'gh pr merge <n> --auto --rebase'."
+fi
+# A header may give a call another method than the one that the rules read.
+if [[ $cmd == *[Xx]-[Hh][Tt][Tt][Pp]-[Mm][Ee][Tt][Hh][Oo][Dd]-* ]] && has "${gh}api|${w}curl[[:space:]].*github"; then
+  deny "Say the method of a call to GitHub with -X, so that the guard can check it."
 fi
 
 approved_reason="The 'approved' label is the user's sign-off on a flagged PR. Leave it for the user."
@@ -2160,34 +2170,229 @@ judge_push() { # judge_push <push|send-pack|http-push|subtree|setting> <words>
   fi
 }
 
-# judge_api <the words after gh, as read_commands prints them>: a `gh api` call that writes to reactions or deletes a
-# run, and `gh run delete`.
+# The addresses that Claude writes to, below a repo and outside of one. A call that writes to any other is refused: that is a
+# setting, a merge, a push by another road, or something GitHub adds later. A part that only a run would tell is a `*`
+# here. curl makes several addresses out of a [1-3] and a {a,b}, so a name with one is on no list, and only an id may have a [1-3].
+id='[^{}/]+'
+repo_writes="(issues|pulls)(/$id|/comments/$id)?|issues/$id/(comments|assignees|lock|sub_issues?|labels)"
+repo_writes+="|pulls/$id/(comments(/$id/replies)?|reviews(/$id(/(comments|events))?)?|requested_reviewers|update-branch)"
+repo_writes+="|labels(/$id)?|milestones(/$id)?|comments/$id|commits/$id/comments|releases(/$id)?(/$id)?|dispatches|forks|subscription"
+repo_writes+="|check-runs(/$id(/rerequest)?)?|check-suites/$id/rerequest|statuses/$id|deployments(/$id(/statuses)?)?"
+repo_writes+="|actions/((runs|jobs)/$id/(rerun|rerun-failed-jobs|cancel|force-cancel)|workflows/$id/dispatches|caches(/$id)?|variables(/$id)?)"
+repo_writes+="|git/(blobs|trees|commits|refs(/heads/[^][{}]+)?)|contents/[^][{}]+"
+other_writes="repos|markdown(/raw)?|gists(/.+)?|search/.+|user/starred/.+|((orgs|users)/$id|user)/packages/.+"
+# How an address starts.
+roots='^([A-Za-z]+:/+[^/]+)?/*(api/v3/+)?(repos|repositories|orgs|organizations|users?|gists|graphql|enterprises?|teams|projects|apps?|applications|installation|notifications|markdown|credentials|scim)(/|$)'
+mutations='(un)?resolveReviewThread|addPullRequestReview(Thread(Reply)?|Comment)?|submitPullRequestReview|updatePullRequestReview(Comment)?'
+mutations+='|addComment|updateIssueComment|markPullRequestReadyForReview|convertPullRequestToDraft'
+writes_reason="Through GitHub's API Claude writes comments, reviews, threads, issues, a PR's own fields, labels, check runs, statuses, releases and gists, starts and stops runs, and changes its own branches. The rest is the user's: settings, merges, main and dev, the 'approved' label and taking 'needs-review' away. So is a write whose address, branch, labels or variables can't be read in the command. Give the user the command instead."
+# What only a run would tell: a substitution, a variable, or the placeholder of xargs.
+only_run='`[^`]*`|\$\{[^{}]*\}|\$[A-Za-z0-9_]+|\$[@*#?!$-]|\{\}'
+# read_address <word>: puts in address the word up to a `?` or a `#`, with a `*` for each part that only a run would tell,
+# and with each %xx worked out.
+read_address() {
+  local count=0 star='*' rest depth
+  known "$1"; address=${filled//\\/}
+  while (( ++count < 40 && ${#address} <= 2000 )) && [[ $address == *'$('* ]]; do   # up to the bracket that closes it
+    rest=${address#*'$('} depth=1
+    while (( depth )) && [[ $rest =~ ^[^()]*[()] ]]; do
+      [[ $BASH_REMATCH == *'(' ]] && depth=$((depth + 1)) || depth=$((depth - 1))
+      rest=${rest:${#BASH_REMATCH}}
+    done
+    (( ! depth )) || rest=/too/long
+    address=${address%%'$('*}$star$rest
+  done
+  while (( ++count < 80 && ${#address} <= 2000 )) && [[ $address =~ $only_run ]]; do address=${address/"${BASH_REMATCH[0]}"/$star}; done
+  (( ${#address} <= 2000 )) || address='too/long'   # on no list
+  address=${address%%[?#]*}
+  [[ ! $address =~ ^([A-Za-z]+:/+[^/*]+)(\*.*)$ ]] || address=${BASH_REMATCH[1]}/${BASH_REMATCH[2]}   # a path in a variable right behind the host
+  [[ ! $address =~ %[0-9A-Fa-f][0-9A-Fa-f] ]] || printf -v address %b "${address//%/\\x}"
+}
+# read_fields: puts the fields of a call in fields, those of gh as they are, and those of a body of JSON as `labels.0=bug`. text
+# has them all, each behind a \035. A body that jq can't read stays one field, as it is.
+read_fields() {
+  local each
+  text=''
+  for each in ${said[@]+"${said[@]}"}; do
+    # In a query, a substitution that ends is one word, but for one that holds a mutation. One in single quotes is none: its `$` is
+    # a \033 here.
+    [[ $each != *'$('* || ! "${addresses[*]}" =~ [Gg][Rr][Aa][Pp][Hh][Qq][Ll] ]] || each=$(LC_ALL=C awk '
+      BEGIN { RS = "\001" }
+      {
+        n = split($0, c, "")
+        for (i = 1; i <= n; i++) {
+          if (!stuck && c[i] == "$" && c[i + 1] == "(") {
+            depth = 1; text = ""; for (k = i + 2; k <= n && depth; k++) { depth += (c[k] == "(") - (c[k] == ")"); text = text c[k] }
+            if (depth) stuck = 1; else if (text !~ /mutation.*[{]/) { printf "$_ "; i = k - 1; continue }
+          }
+          printf "%s", c[i]
+        }
+      }' <<<"$each")
+    each=$(tr '\033\035\036' '$ \n' <<<"$each")
+    if [[ $each =~ ^[[:space:]]*[][{] ]]; then
+      text+=$(command jq -r 'def plain: tostring | split("\u001d") | join(" ");
+        [paths((type != "object" and type != "array") or length == 0) as $p | "\u001d" + ($p | map(tostring) | join(".") | plain) + "=" + (getpath($p) | plain)] | add // ""' <<<"$each" 2>/dev/null) &&
+        continue
+      unread=1
+    fi
+    text+=$'\035'$each
+  done
+  IFS=$'\035' read -r -d '' -a fields <<<"${text#$'\035'}"
+  (( ! ${#fields[@]} )) || fields[${#fields[@]}-1]=${fields[${#fields[@]}-1]%$'\n'}   # the one that <<< adds
+}
+# judge_writes <method>: a call that writes to `addresses`, with the fields or the bodies in `said`. unread is 1 when it has
+# one that can't be read. A method that only a run would tell may be any.
+judge_writes() {
+  local method=$1 each address rest text allowed fields=() below host='^([A-Za-z]+:/+[^/]+|[^/]*[.][^/]*)/+([^/].*)$' unnamed='^\*[^/]*/+((repos|repositories|graphql|gists|user|users|orgs)(/.*)?)$'
+  local elsewhere=$'(^|\035)[0-9.]*query=[[:space:]]*[@$`]' behind_two='^(repositories/[^/]+|repos/[^/]+/[^/]+)/(.+)$' behind_one='^(repos/)?\*[^/]*/(.+)$'
+  read_fields
+  for each in "${addresses[@]}"; do
+    [[ ! $each =~ ^https?://(localhost|127\.0\.0\.1|\[[0-9a-f:]+\])[:/] ]] || continue   # a test's own server
+    read_address "$each"
+    [[ ! $address =~ $host ]] || address=${BASH_REMATCH[2]}
+    while [[ $address == *//* ]]; do address=${address//\/\//\/}; done   # GitHub reads two slashes as one
+    address=${address#/} address=${address#api/v3/} address=${address%/}
+    [[ ! $address =~ $unnamed ]] || address=${BASH_REMATCH[1]}
+    [[ /$address/ != */../* && /$address/ != */./* ]] || deny "$writes_reason"
+    if [[ $address =~ ^(api/)?graphql$ ]]; then
+      harmless_query && { [[ $unread == 0 && ! $text =~ $elsewhere ]] || harmless_texts; } || deny "$writes_reason"
+      continue
+    fi
+    # Nothing of it can be read, as behind xargs. A call that replaces or removes something there is refused.
+    if [[ $address == '*' ]]; then [[ ${#addresses[@]} != 1 || ! $method =~ ^(PUT|PATCH|DELETE)$ ]] || deny "$writes_reason"; continue; fi
+    [[ ! $address =~ ^($other_writes)$ ]] || continue
+    allowed=0 below=()   # `repos/$REPO` may hold both names of a repo or one, so the rest stands behind one part or behind two
+    [[ ! $address =~ $behind_two ]] || below+=("${BASH_REMATCH[2]}")
+    [[ ! $address =~ $behind_one ]] || below+=("${BASH_REMATCH[2]}")
+    shopt -s nocasematch   # to GitHub, `Approved` is `approved`
+    for rest in ${below[@]+"${below[@]}"}; do ! own_address || allowed=1; done
+    shopt -u nocasematch
+    (( allowed )) || deny "$writes_reason"
+  done
+}
+# Whether a branch is Claude's own, or can only be: no variable or substitution in it may make it main, master or dev.
+own_branch() {
+  local address name
+  read_address "$1"; address=${address#refs/heads/}
+  # shellcheck disable=SC2053 # a `*` in the address stands for anything
+  for name in main master dev; do [[ $name != $address ]] || return 1; done
+}
+# Whether Claude may write to rest, an address below a repo, with the method, the fields and the unread of judge_writes.
+own_address() {
+  local approved='(^|[^[:alnum:]_-])approved([^[:alnum:]_-]|$)' each own=0
+  [[ $rest != '*' || $method =~ ^(PUT|PATCH|DELETE)$ ]] || return 0   # as for a whole address, above
+  [[ $rest =~ ^($repo_writes)$ ]] || return
+  case $rest in
+    # A write to labels may add `approved`, and one that replaces, renames or removes some may take `needs-review` away.
+    issues/*/labels) [[ $unread == 0 && $method =~ ^(POST|PATCH)$ && ! $text =~ $approved|[\$\`]|\{\} ]] ;;
+    labels | labels/*) [[ $unread == 0 && $method =~ ^(POST|PATCH)$ && ! $text =~ $approved && ! $rest =~ ^labels/(approved|needs-review|.*[*[].*)$ ]] ;;
+    issues) for each in ${fields[@]+"${fields[@]}"}; do [[ ! $each =~ ^([[:space:]]*[\{\[].*)?labels || ! $each =~ $approved ]] || return; done ;;
+    issues/*/*) ;;
+    issues/*) [[ $unread == 0 && ! $text =~ (^|$'\035')labels ]] ;;
+    git/refs/heads/*) [[ $method/$rest == 'DELETE/git/refs/heads/*' ]] || own_branch "${rest#git/refs/heads/}" ;;
+    git/refs) [[ $unread == 0 ]] && for each in ${fields[@]+"${fields[@]}"}; do [[ $each != ref=* ]] || own_branch "${each#*=}" || return; done ;;
+    contents/*)   # without a branch, it commits on the default one
+      for each in ${fields[@]+"${fields[@]}"}; do [[ $each != branch=* ]] || { own=1; [[ ! $each =~ =(null|\[\])?$ ]] && own_branch "${each#*=}" || return; }; done
+      [[ $unread == 0 && $own == 1 ]] ;;
+    actions/variables*)
+      for each in ${fields[@]+"${fields[@]}"}; do [[ ! $each =~ ^name=.*([\$\`]|\{\}) ]] || return; done
+      [[ $unread == 0 && $rest != *[*[]* ]] && ! grep -Eqi -- "$gate_var" <<<"$rest $text" ;;
+  esac
+}
+# Whether each mutation in the GraphQL that the fields hold is one of $mutations. All of GitHub's take one argument, `input`.
+harmless_query() {
+  local each query='' name names inputs raw printed='(\$\(|`).*mutation.*[{]' head='(^|[^[:alnum:]_])(mutation|query|subscription)( +[[:alnum:]_]+)? *\( *\$'
+  for each in ${fields[@]+"${fields[@]}"}; do
+    raw=0
+    if [[ $each =~ ^[0-9.]*query= ]]; then each=${each#*query=}; [[ ! $each =~ $printed ]] || raw=1
+    elif [[ $each =~ ^[A-Za-z0-9_.-]+(\[[^]]*\])*= ]]; then continue
+    else raw=1; fi   # a body that jq can't read, or a query that a substitution prints: each string in it may hold one
+    [[ $each == @* || ( $each =~ ^\`[^\`]*\`$ && ! $each =~ $printed ) || ( $each != *utation* && ( $raw == 0 || $each != *\\u00* ) ) ]] || query+=$(LC_ALL=C awk -v raw="$raw" '
+      # Prints a query without its strings and its comments. In a string of three quotes, a backslash only stands for itself, but
+      # in front of three. Where one ends is not clear when it has four at the end, or none.
+      function strip(t,   c, i, n) {
+        gsub(/[$][{][A-Za-z0-9_]+[}]/, "$_ ", t)
+        n = split(t, c, "")
+        for (i = 1; i <= n; i++) {
+          if (c[i] == "#") while (i < n && c[i + 1] !~ /[\n\r]/) i++
+          else if (c[i] c[i + 1] c[i + 2] == "\"\"\"") {
+            for (i += 3; i <= n && c[i] c[i + 1] c[i + 2] != "\"\"\""; i++) if (c[i] c[i + 1] c[i + 2] c[i + 3] == "\\\"\"\"") i += 3
+            if (i > n || c[i + 3] == "\"") exit 3
+            i += 2
+          }
+          else if (c[i] == "\"") { for (i++; i <= n && c[i] !~ /["\n\r]/; i++) if (c[i] == "\\") i++ }
+          else printf "%s", c[i] ~ /[!-+.-~-]/ ? c[i] : " "
+        }
+        printf " "
+      }
+      BEGIN { RS = "\001" }
+      !raw { strip($0); next }
+      {
+        # The text between two quotes, inside a string of the JSON or not: a quote in a comment could turn that around.
+        n = split($0, c, "")
+        for (i = 1; i <= n; i++) {
+          if (c[i] == "\"") { strip(t); t = "" }
+          else if (c[i] == "\\") { i++; if (c[i] c[i + 1] c[i + 2] == "u00") exit 3; t = t (c[i] ~ /[nrt]/ ? "\n" : c[i]) }
+          else t = t c[i]
+        }
+        strip(t)
+      }' <<<"$each") || return 1
+  done
+  [[ $query =~ (^|[^[:alnum:]_\$])mutation([^[:alnum:]_]|$) ]] || return 0
+  # A variable of the shell in place of a field, or of `input`: only the head of a query names variables behind a bracket.
+  [[ ! $query =~ [\{\}\)]\ *\$ && ! $(sed -E "s/$head//g" <<<"$query") =~ \(\ *\$ ]] || return 1
+  names=$(grep -oE '[^] {}:()[]* *\( *input *:' <<<"$query") || return 1
+  inputs=$(grep -oE '(^|[^[:alnum:]_$])input *:' <<<"$query")
+  [[ $(grep -c '' <<<"$names") -eq $(grep -c '' <<<"$inputs") ]] || return 1   # one that belongs to no name was read wrongly
+  while IFS= read -r name; do [[ $name =~ ^($mutations)\ *\( ]] || return 1; done <<<"$names"
+}
+texts_ok=''   # what harmless_texts gave, since many calls may ask
+# The same for the text of the whole command: a query on stdin, in a file or in a variable may come from there.
+harmless_texts() {
+  [[ $cmd == *utation* ]] || return 0
+  [[ -n $texts_ok ]] || {
+    # Once as it is, and once without what may be a comment of the query.
+    ! LC_ALL=C awk 'BEGIN { RS = "\001" } {
+      gsub(/\\+[nrt]/, "\n"); all = $0; gsub(/#[^\n]*/, ""); $0 = all " ; " $0
+      gsub(/[^!-+.-~-]/, " "); print
+    }' <<<"$cmd" | grep -oE '[[:alnum:]_}]+ *\( *input *:' | grep -qvE "^($mutations) *\("; texts_ok=$?; }
+  return "$texts_ok"
+}
+
+# judge_api <the words after gh, as read_commands prints them>: a `gh api` call that writes, and `gh run delete`.
 judge_api() {
-  local method='' body=0 path=0 marks=0 runs=0 no_runs=0 unknown=0 flags=0 api=0 word given=() all=("$@")
+  local from_file='^(labels|name|new_name|branch|ref)(\[[^=]*)?=(@|.*[{:]branch)'   # or the branch that gh is on
+  local whole="^$loose(-i*[fF]=?|--(raw-)?field=)?query=.*mutation.*[{]"
+  local method='' body=0 path=0 marks=0 runs=0 no_runs=0 unknown=0 flags=0 api=0 word letter given=() all=("$@")
+  local addresses=() said=() unread=0
   set --   # as in start_loop
   for word in "${all[@]}"; do
     fill "$word"
     # A variable without quotes may hold flags, and so may "$@" and an array. Any other word in quotes is one word.
     [[ $filled != "$loose"[\$\`]* && $filled != \$@* && $filled != \$\{*@* ]] || flags=1
-    if (( cautious )); then given+=("${filled#"$loose"}"); else cut_word "$filled"; fi
+    # Nor does a shell cut a mutation at the blanks that it has in quotes: `-f query='mutation { ... "'$T'" ... }'`.
+    if (( cautious )) || [[ $word =~ $whole ]]; then given+=("${filled#"$loose"}"); else cut_word "$filled"; fi
   done
   set -- "${given[@]}"
   while (( $# )); do
     case $1 in
       --method) method=${2:-}; shift ;;
       --method=*) method=${1#*=} ;;
-      --field | --raw-field | --input) body=1; shift ;;
-      --field=* | --raw-field=* | --input=*) body=1 ;;
+      --field | --raw-field) body=1 said+=("${2:-}"); [[ $1 == --raw-field || ! ${2:-} =~ $from_file ]] || unread=1; shift ;;
+      --field=* | --raw-field=*) body=1 said+=("${1#*=}"); [[ $1 == --raw* || ! ${1#*=} =~ $from_file ]] || unread=1 ;;
+      --input) body=1 unread=1; shift ;;
+      --input=*) body=1 unread=1 ;;
       --jq | --header | --template | --cache | --hostname | --preview | --repo) shift ;;
       --*) ;;
       -*)
         # -i takes no value. The others take the rest of the word, or the next one.
         if [[ $1 =~ ^-i*([XfFqHtpR])(.*)$ ]]; then
-          case ${BASH_REMATCH[1]} in
-            X) method=${BASH_REMATCH[2]:-${2:-}}; method=${method#=} ;;
-            [fF]) body=1 ;;
-          esac
+          letter=${BASH_REMATCH[1]} word=${BASH_REMATCH[2]:-${2:-}}
           [[ -n ${BASH_REMATCH[2]} ]] || shift
+          case $letter in
+            X) method=${word#=} ;;
+            [fF]) body=1 said+=("${word#=}"); [[ $letter == f || ! ${word#=} =~ $from_file ]] || unread=1 ;;
+          esac
         elif [[ $1 == *[\$\`]* ]]; then unknown=1 flags=1; fi ;;
       '') ;;
       *)
@@ -2196,7 +2401,7 @@ judge_api() {
           [[ $1 != delete ]] || deny "$runs_reason"
           [[ $1 == *[\$\`]* ]] || return 0
         else
-          path=1
+          path=1 addresses+=("$1")
           [[ ! $1 =~ $any_run && ( ! $1 =~ $run_logs || $1 =~ $named_logs ) ]] || runs=1
           [[ ! $1 =~ $no_run ]] || no_runs=1
           if is_reactions "$1"; then marks=1
@@ -2212,6 +2417,17 @@ judge_api() {
   # A method or a path that only a run would tell, or no path at all, as before the words of an xargs: then the whole
   # command says whether this may be a write. The second reading leaves the variables of loops unknown.
   (( ! cautious )) || return 0
+  if [[ -n $method || $body == 1 ]] && [[ ! $method =~ ^(GET|HEAD)$ ]]; then
+    for word in ${said[@]+"${said[@]}"}; do [[ ${word%%=*} != *[\$\`]* ]] || unread=1; done   # the name of the field
+    (( path )) || addresses=(\$)
+    # gh takes one address. The rest of several are pieces of a text that a shell may cut at a variable, or may hold flags.
+    if (( ${#addresses[@]} > 1 )); then
+      given=("${addresses[@]}") addresses=()
+      for word in "${given[@]}"; do [[ ! $word =~ $roots ]] || addresses+=("$word"); done
+      (( ${#addresses[@]} )) || for word in "${given[@]}"; do [[ $word != [\$\`]* ]] || addresses+=("$word"); done
+    fi
+    judge_writes "${method:-POST}"
+  fi
   (( unknown || ! path )) || [[ $method == *[\$\`]* ]] || return 0
   [[ -n $method ]] || (( body || flags || ! path )) || return 0   # a read. Without a path, xargs may add the method.
   [[ ! $method =~ ^(GET|PATCH|PUT)$ ]] || return 0   # only POST adds one, and only DELETE removes one
@@ -2220,58 +2436,107 @@ judge_api() {
 }
 
 posts() { known "$1"; [[ $filled =~ ^([Gg][Ee][Tt]|[Pp][Oo][Ss][Tt])$ ]]; }   # posts <method>: no other method than GET or POST
-judge_curl() { # judge_curl <words>: the methods and paths of GitHub's settings, reactions and runs; curl reaches other services too
-  local method='' body=0 path=0 list=0 other=0 value=0 is_value marks=0 runs=0 letter short github='(github[^/]*|\$[^/]*|/api/v3)/'
+# The long options of curl that take a value, but for those that judge_curl reads. One that is missing here has its value taken for an address.
+curl_valued='^--(user|user-agent|header|output|output-dir|write-out|dump-header|cookie|cookie-jar|referer|range|proxy|proxy-user|proxy-header|noproxy|oauth2-bearer'
+curl_valued+='|max-time|max-redirs|max-filesize|connect-timeout|connect-to|resolve|retry|retry-delay|retry-max-time|limit-rate|rate|interface|unix-socket'
+curl_valued+='|cacert|capath|cert|cert-type|key|key-type|pass|pinnedpubkey|ciphers|tls-max|proto|netrc-file|etag-save|etag-compare|stderr|trace|trace-ascii|url-query|variable)$'
+# add_body <text> [separator]: curl sends the texts of all its -d as one, with a & between them, and those of --json without.
+add_body() {
+  body=1; known "$1"
+  [[ $filled != [@\$\`]* ]] || unread=1
+  said=("${said[0]:+${said[0]}${2:-}}$filled")
+}
+# judge_curl <words>: the calls that write to GitHub; curl reaches other services too. `--next` and `-:` start another call.
+judge_curl() {
+  local method='' reads=0 body=0 upload=0 other=0 unread=0 expands=0 target='' addresses=() said=() word letter value count
+  while (( $# )); do
+    word=$1
+    [[ $word != --expand-* ]] || word=--${word#--expand-} expands=1   # it fills in curl's own variables
+    [[ $word != --next ]] || word=-:
+    case $word in
+      --request) method=${2:-}; shift ;;
+      --data*) add_body "${2:-}" '&'; shift ;;
+      --json) add_body "${2:-}"; shift ;;
+      --form | --form-string) body=1; shift ;;
+      --upload-file) upload=1; shift ;;
+      --config) other=1; shift ;;
+      --request-target) target=${2:-}; shift ;;
+      --get | --head) reads=1 ;;
+      --no-get | --no-head) reads=0 ;;
+      --*) if [[ $word =~ $curl_valued ]]; then shift; elif [[ $word == *[\$\`]* || --request == "$word"* ]]; then other=1; fi ;;
+      -?*)
+        # Joined short options, up to the first that takes a value: the rest of the word, or the next one.
+        word=${word#-} count=0
+        while (( ++count <= 50 )) || deny "$writes_reason"; [[ $word =~ ^[sSfLkginNjqRZOJaBlpvM0-9#]*(.)(.*)$ ]]; do
+          letter=${BASH_REMATCH[1]} word=${BASH_REMATCH[2]}
+          case $letter in
+            G | I) reads=1 ;;
+            :)   # some versions of curl skip one without an address in front, and what stands before it counts for the next call
+              (( ! ${#addresses[@]} )) || { judge_transfer; method='' reads=0 body=0 upload=0 other=0 unread=0 target='' addresses=() said=() expands=0; } ;;
+            [\$\`]) other=1; break ;;
+            [AbcCdDeEFHKmoPQrtTuUwxXyYz])
+              value=$word
+              [[ -n $value ]] || { value=${2:-}; shift; }
+              case $letter in X) method=$value ;; d) add_body "$value" '&' ;; F) body=1 ;; T) upload=1 ;; K) other=1 ;; esac
+              break ;;
+          esac
+        done ;;
+      *) addresses+=("$1") ;;
+    esac
+    (( $# )) && shift
+  done
+  judge_transfer
+}
+# judge_transfer: one call of a curl command, as judge_curl has read it.
+judge_transfer() {
+  local each short path=0 list=0 marks=0 runs=0 address theirs=()
+  local github='(github[^/]*|\$[^/]*|/api/v3)/'
   local repo_path="$github"'((repos|repositories|orgs)/.*/(rulesets|branches/.*/protection)|repos/(\$[^/?]+|[^/]+/[^/?]+)/?(\?|$))'
   # A list behind a repo that one word names, as in $flat. It counts as one only when no request can have another method
   # than GET or POST: not with a -T, a file of options, or a word that may hold some.
   local below="$github"'repos/\$[^/?]+/('"$lists"')/?(\?|$)'
   # A path below a repo that is written out, and not in a substitution in front: that one may be what names the repo.
   local named='^[^(`?]*/repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/[^?]'
-  while (( $# )); do
-    is_value=$value value=0
-    case $1 in
-      --request) method=${2:-}; posts "$method" || other=1; shift ;;
-      --data* | --json | --form*) body=1; shift ;;
-      --upload-file) body=1 other=1; shift ;;
-      --config) other=1 ;;
-      --header | --user | --output | --write-out | --max-time | --retry) value=1 ;;   # a variable behind it is no flag
-      --get) method=GET ;;
-      --*) [[ $1 != *[\$\`]* && --request != "$1"* ]] || other=1 ;;
-      -*)
-        # Joined short options, up to the first that takes a value: the rest of the word, or the next one.
-        if [[ $1 =~ ^-[sSfLkgiIvNnjqRZOJaBlp0-9#]*G ]]; then method=GET; fi
-        if [[ $1 =~ ^-[sSfLkgiIvNnjqRZOJaBlpG0-9#]*([XdFTKHuowm])(.*)$ ]]; then
-          letter=${BASH_REMATCH[1]} short=${BASH_REMATCH[2]}
-          case $letter in
-            X) method=${short:-${2:-}}; posts "$method" || other=1 ;;
-            [dF]) body=1 ;;
-            T) body=1 other=1 ;;
-            K) other=1 ;;
-            *) [[ -n $short ]] || value=1 ;;
-          esac
-          [[ -n $short || $letter != [XdFT] ]] || shift
-        elif [[ $1 == *[\$\`]* ]]; then other=1; fi ;;
-      *)
-        # Also with each substitution made one word: a path in it, as in `$(basename "$PWD")`, is no part of this one.
-        short=$1
-        while [[ $short == *repos/* ]] && (( ${#short} <= 500 )) && [[ $short =~ \$\([^()]*\)|\`[^\`]*\` ]]; do short=${short/"${BASH_REMATCH[0]}"/\$_}; done
-        known "$1"
-        (( is_value )) || [[ $1 != [\$\`]* || ( $filled == */repos/* && $filled != -* ) ]] || other=1
-        # The shortened word adds nothing when it is the filled one, when nothing was replaced and every variable is filled,
-        # or when the filled one names the repo and goes on: `R=o/r; curl .../repos/$R/$KIND`.
-        [[ $short != "$filled" && ( $short != "$1" || $filled == *[\$\`]* ) && ! $filled =~ $named ]] || short=''
-        for short in "$filled" ${short:+"$short"}; do [[ ! $short =~ $repo_path ]] || if [[ $short =~ $below ]]; then list=1; else path=1; fi; done
-        [[ $filled =~ $github(repos|repositories|orgs|teams)/ ]] && is_reactions "$filled" && marks=1
-        [[ $filled =~ $github$runs_path ]] && runs=1 ;;
-    esac
-    (( $# )) && shift
-  done
+  # The hosts of GitHub's API, and a repo behind an address in a variable.
+  # One with a { } or a [ ] in it or in front of it, which curl works out, counts as one of them, but for a list of whole
+  # hosts and one that ends in a domain.
+  local braces='^([a-z]+:/*)?[^/]*[{[]' others='^(\{(https?://[a-z0-9.:-]+,?)+\}|https?://[a-z0-9.,{}-]*\}(\.[a-z0-9-]+){2,}(:[0-9]+)?)(/|$)'
+  local api='^([a-z]+:/+)?([^/@]*@)?(((api|uploads)\.github\.com\.?|api\.[^/]*\.ghe\.com|[^/]*/api/v3)(:[0-9]+)?(/|$)|\*[^/]*/+(repos|repositories)/)'
+  [[ -z $method ]] || posts "$method" || other=1
+  (( ! upload )) || other=1 unread=1
   known "$method"; method=$(tr '[:lower:]' '[:upper:]' <<<"$filled")
-  [[ $method =~ ^(POST|PUT|PATCH|DELETE)$ || ( -z $method && $body == 1 ) ]] || return 0
-  (( ! path && ! ( list && other ) )) || deny "$settings_reason"
-  (( ! marks )) || deny "$reactions_reason"
-  [[ $runs == 0 || $method != DELETE ]] || deny "$runs_reason"
+  if [[ -z $method ]]; then   # what -X says counts before the others
+    if (( upload )); then method=PUT; elif (( reads )); then method=GET; elif (( body )); then method=POST; else method=GET; fi
+  fi
+  [[ ! $method =~ ^(GET|HEAD)$ ]] || return 0
+  for each in ${addresses[@]+"${addresses[@]}"}; do
+    # Also with each substitution made one word: a path in it, as in `$(basename "$PWD")`, is no part of this one.
+    short=$each
+    while [[ $short == *repos/* ]] && (( ${#short} <= 500 )) && [[ $short =~ \$\([^()]*\)|\`[^\`]*\` ]]; do short=${short/"${BASH_REMATCH[0]}"/\$_}; done
+    known "$each"
+    [[ $each != [\$\`]* || ( $filled == */repos/* && $filled != -* ) ]] || other=1
+    # The shortened word adds nothing when it is the filled one, when nothing was replaced and every variable is filled,
+    # or when the filled one names the repo and goes on: `R=o/r; curl .../repos/$R/$KIND`.
+    [[ $short != "$filled" && ( $short != "$each" || $filled == *[\$\`]* ) && ! $filled =~ $named ]] || short=''
+    for short in "$filled" ${short:+"$short"}; do [[ ! $short =~ $repo_path ]] || if [[ $short =~ $below ]]; then list=1; else path=1; fi; done
+    [[ $filled =~ $github(repos|repositories|orgs|teams)/ ]] && is_reactions "$filled" && marks=1
+    [[ $filled =~ $github$runs_path ]] && runs=1
+    (( ! cautious )) || continue
+    read_address "$each"
+    shopt -s nocasematch
+    if [[ $each == *github*graphql* ]]; then theirs+=(graphql)
+    elif [[ $address =~ $api || ( $address =~ $braces && ( ! $address =~ $others || $address =~ github|ghe\.com|/api/v3 ) ) || $each =~ ^\$\{?[a-z_]*github ]]; then theirs+=("${target:-$each}"); fi
+    shopt -u nocasematch
+  done
+  if [[ $method =~ ^(POST|PUT|PATCH|DELETE)$ ]]; then
+    (( ! path && ! ( list && other ) )) || deny "$settings_reason"
+    (( ! marks )) || deny "$reactions_reason"
+    [[ $runs == 0 || $method != DELETE ]] || deny "$runs_reason"
+  fi
+  (( ${#theirs[@]} )) || return 0
+  (( ! expands )) || deny "$writes_reason"
+  local addresses=("${theirs[@]}")
+  judge_writes "$method"
 }
 
 # judge_settings <words>: what `-c`, a clone's --config or `git config` sets, as key=value or as a key and its value. The
@@ -2949,7 +3214,7 @@ judge() {
           sets=0 ;;
         gh | */gh)
           (( ! ${#aliases[@]} )) || use_alias "$here" "gh ${words[k+1]:-}" "${words[@]:k+2}"
-          (( ! reacts )) || judge_api "${raw[@]:k+1}"
+          (( cautious && ! reacts )) || judge_api "${raw[@]:k+1}"
           case "${words[*]:k+1:2}" in
             'repo clone' | 'repo fork' | 'repo create')
               given=(); for each in "${raw[@]:k+3}"; do fill "$each"; cut_word "$filled"; done

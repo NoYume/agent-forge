@@ -2118,13 +2118,12 @@ allow	feature	git add -A; M="-c core.hooksPath=$D"; git commit -m "$M"
 deny	feature	git rebase --exec "git commit --amend --no-verify" dev
 deny	feature	git clone -ccore.hooksPath=/x u d
 allow	feature	git config get --all --regexp core.hooksPath
-# These mutations take ids too, so the command can't be checked for which label it removes.
 # These mutations take ids too, so the command can't be checked for which label it adds or removes.
 deny	feature	gh api graphql -f query='mutation{removeLabelsFromLabelable(input:{labelableId:"PR_1",labelIds:["LA_1"]}){clientMutationId}}'
 deny	feature	gh api graphql -f query='mutation{clearLabelsFromLabelable(input:{labelableId:"PR_1"}){clientMutationId}}'
 deny	feature	curl -s https://api.github.com/graphql -d '{"query":"mutation{clearLabelsFromLabelable(input:{labelableId:\"PR_1\"}){clientMutationId}}"}'
 allow	feature	gh api graphql -f query='{repository(owner:"o",name:"r"){pullRequest(number:5){labels(first:9){nodes{name}}}}}'
-allow	feature	gh api graphql -f query='mutation{addLabelsToLabelable(input:{labelableId:"PR_1",labelIds:["LA_1"]}){clientMutationId}}'
+deny	feature	gh api graphql -f query='mutation{addLabelsToLabelable(input:{labelableId:"PR_1",labelIds:["LA_1"]}){clientMutationId}}'
 # The repo's whole name can come from one variable or a substitution.
 deny	feature	REPO=o/r; gh api -X PATCH "repos/$REPO" -F allow_auto_merge=true
 deny	feature	gh api -X PATCH "repos/${GITHUB_REPOSITORY}" -F has_wiki=false
@@ -2703,8 +2702,8 @@ allow	feature	gh api -X POST repos/o/reactions/$THING -f title=x
 allow	feature	curl -X POST https://api.github.com/repos/o/reactions/issues -d x=1
 # A branch or a file may be called reactions.
 allow	feature	gh api -X DELETE repos/o/r/git/refs/heads/feature/reactions
-allow	feature	gh api -X PUT repos/o/r/contents/docs/reactions -f message=x -f content=eA==
-allow	feature	gh api -X PUT "repos/$REPO/contents/docs/reactions" -f message=x
+allow	feature	gh api -X PUT repos/o/r/contents/docs/reactions -f message=x -f content=eA== -f branch=feature/x
+allow	feature	gh api -X PUT "repos/$REPO/contents/docs/reactions" -f message=x -f branch=feature/x
 allow	feature	curl -X DELETE https://api.github.com/repos/o/r/git/refs/heads/reactions
 # A repo or an owner called git or contents hides nothing.
 deny	feature	gh api -X POST repos/o/git/issues/1/reactions
@@ -3037,7 +3036,7 @@ deny	feature	R=$(git remote get-url origin | sed 's#https://github.com/##; s#.gi
 deny	feature	R=$(jq -r .repo ./a/b/c.json); curl -X DELETE https://api.github.com/repos/$R
 deny	feature	R=$(jq -r .repo ./a/b/c.json); curl -X DELETE -o /tmp/out "https://api.github.com/repos/$R"
 deny	feature	R=${GITHUB_REPOSITORY:-$(cat a/b/repo)}; curl -X PATCH "https://api.github.com/repos/$R" -d @b.json
-allow	feature	R=o/r; curl -d @i.json https://api.github.com/repos/$R/topics
+allow	feature	R=o/r; curl -d @i.json https://api.github.com/repos/$R/milestones
 allow	feature	R=$(cat a/b/repo); curl -d @i.json https://api.github.com/repos/$R/issues
 # A branch name that only ends in a printed `main` or `dev` is your own.
 allow	feature	BASE=$(git show-ref -q refs/remotes/origin/dev && echo dev || echo main); git push -u origin "agent/chore/sync-$BASE"
@@ -4744,11 +4743,173 @@ allow	feature	scalar -C .. list && git commit -m x
 # `find` runs what stands behind its -exec.
 deny	feature	find . -maxdepth 0 -exec /usr/lib/git-core/git-push origin main ';'
 allow	main	find / -name git-commit
+# `--next` and `-:` start another call in one curl, with a method of its own.
+deny	feature	curl -X DELETE https://api.github.com/repos/o/r/issues/1/reactions/7 --next -X GET https://api.github.com/repos/o/r/issues/1
+deny	feature	curl -X DELETE https://api.github.com/repos/o/r --next -X GET https://api.github.com/repos/o/r
+deny	feature	curl -X PUT https://api.github.com/repos/o/r/rulesets/1 -: -X GET https://api.github.com/repos/o/r
+deny	feature	curl -d x https://api.github.com/repos/o/r/rulesets -: -X GET https://api.github.com/repos/o/r
+deny	feature	curl -X DELETE --next https://api.github.com/repos/o/r/rulesets/1
+deny	feature	curl -sSfXDELETE -: https://api.github.com/user "https://api.github.com/repos/$R/hooks"
+allow	feature	curl -sS --next https://api.github.com/repos/o/r/rulesets
+allow	feature	curl -X GET https://api.github.com/repos/o/r/rulesets --next -X POST -d @b.json https://api.github.com/repos/o/r/issues/1/comments
+allow	feature	curl -s https://api.github.com/repos/o/r/topics -: -d x https://example.com/hook
+# Of the mutations, only those pass that an agent's work needs.
+deny	feature	gh api graphql -f query='mutation{deleteRepositoryRuleset(input:{repositoryRulesetId:"x"}){clientMutationId}}'
+deny	feature	gh api graphql -f query='mutation{updateBranchProtectionRule(input:{branchProtectionRuleId:"x"}){clientMutationId}}'
+deny	feature	gh api graphql -f query='mutation{archiveRepository(input:{repositoryId:"x"}){clientMutationId}}'
+deny	feature	curl -d '{"query":"mutation{deleteRepositoryRuleset(input:{repositoryRulesetId:\"x\"}){clientMutationId}}"}' https://api.github.com/graphql
+allow	feature	gh api graphql -f query='mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}' -f id=x
+allow	feature	gh api graphql -f id=x -f body="deleteRef(input: is refused" -f query='mutation($id: ID!, $body: String!) { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: $id, body: $body}) { comment { id } } }'
+allow	feature	curl -d '{"query":"mutation{resolveReviewThread(input:{threadId:\"x\"}){thread{id}}}"}' https://api.github.com/graphql
+deny	feature	gh api graphql -f query='mutation{mergeBranch(input:{repositoryId:"x",base:"main",head:"f"}){clientMutationId}}'
+deny	feature	gh api graphql -f query='mutation{enqueuePullRequest(input:{pullRequestId:"x"}){clientMutationId}}'
+deny	feature	gh api repos/o/r/merges -f base=main -f head=feature/x
+deny	feature	gh api repos/o/r/merge-upstream -f branch=main
+deny	feature	gh api graphql -f query='{ viewer { login } }' -f query='mutation { deleteRef(input: {refId: "x"}) { clientMutationId } }'
+deny	feature	curl https://api.github.com/graphql -d '{"query":"mut\u0061tion { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }"}'
+deny	feature	gh api graphql -f query='mutation{addLabelsToLabelable(input:{labelableId:"x",labelIds:["y"]}){clientMutationId}}'
+deny	feature	gh api graphql -f query='mutation{updatePullRequest(input:{pullRequestId:"x",labelIds:["y"]}){clientMutationId}}'
+deny	feature	gh api graphql -f query='mutation{updateLabel(input:{id:"x",name:"y"}){clientMutationId}}'
+# A comment, an alias or a fragment hides no mutation.
+deny	feature	gh api graphql -f query='mutation { resolveReviewThread: mergePullRequest(input: {pullRequestId: "x"}) { clientMutationId } }'
+deny	feature	gh api graphql -f query='mutation {#comment{nl} mergePullRequest(input: {pullRequestId: "x"}) { clientMutationId } }'
+deny	feature	gh api graphql -f query='mutation {addComment#{nl}: mergePullRequest(input: {pullRequestId: "x"}) { clientMutationId } }'
+deny	feature	gh api graphql -f query='mutation { ... on Mutation { mergePullRequest(input: {pullRequestId: "x"}) { clientMutationId } } }'
+deny	feature	gh api graphql -f query='mutation { ...F } fragment F on Mutation { mergePullRequest(input: {pullRequestId: "x"}) { clientMutationId } }'
+# Merging and pushing by another road: the API of merges, of refs and of files.
+deny	feature	curl -X PUT https://api.github.com/repos/o/r/pulls/5/merge
+deny	feature	curl -d '{"query":"mutation{mergePullRequest(input:{pullRequestId:\"x\"}){clientMutationId}}"}' https://api.github.com/graphql
+deny	feature	curl -X POST https://api.github.com/repos/o/r/merges -d '{"base":"main","head":"x"}'
+allow	feature	curl -s https://api.github.com/repos/o/r/pulls/5/merge
+deny	feature	gh api graphql -f query='mutation{createCommitOnBranch(input:{branch:{repositoryNameWithOwner:"o/r",branchName:"main"},message:{headline:"x"},expectedHeadOid:"x",fileChanges:{}}){clientMutationId}}'
+deny	feature	gh api graphql -f query='mutation{updateRef(input:{refId:"x",oid:"y",force:true}){clientMutationId}}'
+deny	feature	gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=x
+deny	feature	gh api -X DELETE repos/o/r/git/refs/heads/main
+deny	feature	gh api -X PUT repos/o/r/contents/x -f message=x -f content=eA== -f branch=main
+deny	feature	curl -X PATCH https://api.github.com/repos/o/r/git/refs/heads/main -d '{"sha":"x"}'
+allow	feature	gh api -X PATCH repos/o/r/git/refs/heads/feature/main -f sha=x
+allow	feature	gh api -X PUT repos/o/r/contents/x -f message=x -f content=eA== -f branch=feature/x
+allow	feature	gh api repos/o/r/git/refs/heads/main
+deny	feature	gh api -X DELETE repos/o/r/git/refs/heads/m%61in
+deny	feature	gh api -X POST repos/o/r/branches/x/rename -f new_name=main
+# A write goes only where an agent's work needs one. Everything else is a setting, or may become one.
+deny	feature	gh api repos/o/r/hooks -f name=web
+deny	feature	gh api repos/o/r/keys -f key=x
+deny	feature	gh api repos/o/r/branches/main/rename -f new_name=x
+deny	feature	gh api repos/o/r/actions/permissions -X PUT -F enabled=false
+deny	feature	gh api repos/o/r/actions/permissions/workflow -X PUT -f default_workflow_permissions=write
+deny	feature	gh api repos/o/r/collaborators/bob -X PUT
+deny	feature	gh api repos/o/r/transfer -X POST -f new_owner=x
+deny	feature	gh api repos/o/r/vulnerability-alerts -X DELETE
+deny	feature	gh api repos/o/r/actions/workflows/1/disable -X PUT
+deny	feature	gh api repositories/123 -X PATCH -F allow_auto_merge=true
+allow	feature	gh api repos/o/r/actions/permissions
+allow	feature	gh api repositories/123/issues/5/comments -f body=x
+allow	feature	gh api repos/o/r/actions/workflows/1/dispatches -f ref=dev
+deny	feature	gh api -X POST repos/o/r/actions/runs/5/approve
+deny	feature	gh api -X POST repos/o/r/actions/runs/5/pending_deployments -f state=approved
+deny	feature	gh api -X POST repos/o/r/actions/runs/5/deployment_protection_rule -f state=approved
+deny	feature	gh api -X PUT repos/o/r/actions/secrets/X -f encrypted_value=x
+deny	feature	gh api -X POST repos/o/r/generate -f name=x
+deny	feature	gh api -X PUT repos/o/r/topics -f 'names[]=x'
+deny	feature	gh api -X PATCH orgs/o -f name=x
+deny	feature	gh api -X POST user/keys -f key=x
+deny	feature	gh api -X PUT orgs/o/actions/permissions
+deny	feature	gh api -X "$M" repos/o/r/rulesets
+deny	feature	gh api -X DELETE "$P"
+allow	feature	gh api "$P"
+deny	feature	gh api -X PUT "repos/$R/$P"
+allow	feature	gh api "repos/$R/pulls/$N/comments/$C/replies" -f body=done
+allow	feature	gh api -X POST "repos/$R/actions/runs/$RUN/rerun"
+allow	feature	gh api -X POST repos/o/r/actions/jobs/5/rerun
+deny	feature	gh api -X PUT repos/o/r/pulls/5/reviews/7/dismissals -f message=x
+allow	feature	gh api repos/o/r/pulls/5/reviews -f event=COMMENT -f body=x
+deny	feature	gh api user/repos -f name=x
+# Labels through the API: a body that can't be read may add `approved`, and a new name takes `needs-review` away.
+deny	feature	curl -d '["approved"]' https://api.github.com/repos/o/r/issues/5/labels
+deny	feature	echo '["approved"]' > l.json; gh api repos/o/r/issues/5/labels --input l.json
+deny	feature	echo '["approved"]' | gh api repos/o/r/issues/5/labels --input -
+deny	feature	gh api repos/o/r/issues/5/labels --input - <<'EOF'{nl}["approved"]{nl}EOF
+allow	feature	curl -d '["bug"]' https://api.github.com/repos/o/r/issues/5/labels
+allow	feature	gh api repos/o/r/issues/5/comments --input c.json
+deny	feature	gh api -X PATCH repos/o/r/labels/needs-review -f new_name=x
+deny	feature	gh api -X PATCH repos/o/r/issues/5 --input x.json
+allow	feature	gh api -X PATCH repos/o/r/labels/bug -f color=f00
+allow	feature	gh api -X PATCH repos/o/r/issues/comments/5 --input x.json
+deny	feature	gh api repos/o/r/labels --input l.json
+allow	feature	gh api repos/o/r/labels -f name=docs -f color=ededed
+deny	feature	gh api repos/o/r/issues -f title=x -f "labels[]=Approved"
+deny	feature	curl https://api.github.com/repos/o/r/issues -d '{"title":"x","labels":["bug","APPROVED"]}'
+allow	feature	gh api repos/o/r/issues -f title=x -f "labels[]=bug" -f body="Say who Approved it"
+allow	feature	gh api repos/o/r/issues -f title="Approved labels" -f body="no labels here, Approved by nobody"
+deny	feature	gh api repos/o/r/issues/5/labels -f 'labels[]=Approved'
+allow	feature	gh api repos/o/r/issues/5/labels -f 'labels[]=Needs-Review'
+# A branch, a label or a variable whose name only a run would tell, or that an escape spells.
+deny	feature	B=main; gh api -X PUT repos/o/r/contents/x -f message=x -f content=eA== -f branch="$B"
+deny	feature	gh api -X PUT repos/o/r/contents/x -f message=x -f content=eA== -f branch="$1"
+allow	feature	gh api -X PUT repos/o/r/contents/x -f message="$M" -f content="$(base64 <x)" -f branch="agent/docs/$1"
+deny	feature	gh api repos/o/r/git/refs -f ref="$1" -f sha=x
+allow	feature	gh api repos/o/r/git/refs -f ref=refs/heads/feature/x -f sha="$(git rev-parse HEAD)"
+allow	feature	gh api -X DELETE "repos/o/r/git/refs/heads/agent/fix/$B"
+deny	feature	for b in main b; do gh api -X DELETE "repos/o/r/git/refs/heads/$b"; done
+allow	feature	for b in a b; do gh api -X DELETE "repos/o/r/git/refs/heads/$b"; done
+deny	feature	gh api repos/o/r/issues/5/labels -f "labels[]=$(cat l)"
+allow	feature	L=bug; gh api repos/o/r/issues/5/labels -f "labels[]=$L"
+deny	feature	curl -d '{"labels":["appr\u006fved"]}' https://api.github.com/repos/o/r/issues/5/labels
+deny	feature	curl -d '{"ref":"refs/heads/m\u0061in","sha":"x"}' https://api.github.com/repos/o/r/git/refs
+allow	feature	curl -d '{"body":"caf\u00e9"}' https://api.github.com/repos/o/r/issues/5/comments
+deny	feature	gh api repos/o/r/actions/variables -f name="$N" -f value=x
+allow	feature	gh api repos/o/r/actions/variables -f name=OTHER_THING -f value="$V"
+deny	feature	gh api -X POST repos/o/r/issues/5/labels -H 'X-HTTP-Method-Override: PUT' -f 'labels[]=bug'
+deny	feature	curl -H 'x-http-method-override: DELETE' -X POST https://api.github.com/repos/o/r/issues/5
+allow	feature	curl -H 'X-HTTP-Method-Override: PATCH' -X POST https://example.com/items/5 -d x=1
+# A substitution with brackets in it is one part of the address, and a query that a shell may cut has one address.
+allow	feature	T=$(gh api repos/o/r/pulls/5/comments --jq '.[]|select(.line==5)|.id' | head -1); gh api "repos/o/r/pulls/5/comments/$T/replies" -F body=@r.md
+deny	feature	T=$(gh api repos/o/r/rulesets --jq '.[]|select(.name=="x")|.id' | head -1); gh api -X PUT "repos/o/r/rulesets/$T" --input r.json
+allow	feature	gh api "repos/$(jq -r '.a|select(.b)|(.c)' x.json)/issues/5/comments" -f body=x
+deny	feature	gh api "repos/$(jq -r '.a|select(.b)|(.c)' x.json)/hooks" -f name=web
+deny	feature	gh api "repos/o/r/issues/$(echo "(")/labels" --input l.json
+allow	feature	R=r; gh api graphql -f query='query($n:Int!){repository(owner:"o",name:"'$R'"){pullRequest(number:$n){mergeable commits(last:1){totalCount}}}}' -F n=5
+allow	feature	gh api graphql -f query='{repository(owner:"o",name:"r"){c: object(oid:"'$H'"){... on Commit{oid}}}}'
+deny	feature	gh api graphql -f query='mutation{mergePullRequest(input:{pullRequestId:"'$P'"}){clientMutationId}}'
+allow	feature	gh api repos/o/r/pulls/5/comments/7/replies -f body='Fixed in '$SHA', see docs/a.md and the tests.'
+deny	feature	gh api -f name='a '$X' b' repos/o/r/hooks
+deny	feature	gh api $FLAGS repos/o/r/hooks -f name=web
+allow	feature	gh api -X PUT http://127.0.0.1:8080/x --input -
+deny	feature	gh api -X PUT http://127.0.0.1.example/repos/o/r/rulesets --input -
 # A command that can't be read to its end, and one with more to judge than the time allows.
 deny	feature	gh api -X PUT repos/o/r/hooks/1{nl}echo 'open
 allow	feature	gh pr view 5{nl}echo 'open
 deny	feature	cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; gh api -X PUT repos/o/r/hooks/1
 allow	feature	cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; cd a; gh api repos/o/r/issues/5/comments -f body=x
+# curl: its options in one word, its patterns, and its other ways to give an address.
+deny	feature	curl -aBld '{"name":"AGENT_AUTOMERGE"}' https://api.github.com/repos/o/r/actions/variables
+allow	feature	curl -aBld '{"name":"OTHER_THING"}' https://api.github.com/repos/o/r/actions/variables
+deny	feature	gh api repos/o/r/rule{sets,x} -f name=x
+deny	feature	curl -X PUT 'https://api.github.com/repos/o/r/{rulesets,x}/1'
+deny	feature	curl -X PUT 'https://api.github.com/repos/o/r/rule[s-s]ets/1'
+allow	feature	gh api repos/o/r/rule{sets,x}
+allow	feature	curl 'https://api.github.com/repos/o/r/{rulesets,x}/1'
+deny	feature	curl -X DELETE -G https://api.github.com/repos/o/r
+allow	feature	curl -G -d per_page=100 https://api.github.com/repos/o/r/rulesets
+deny	feature	curl -X PUT --expand-url 'https://api.github.com/repos/o/r/pulls/5/merge'
+deny	feature	curl --variable n=5 -X PUT --expand-url 'https://api.github.com/repos/o/r/pulls/{{n}}/merge'
+deny	feature	curl -X PUT --request-target /repos/o/r/pulls/5/merge https://api.github.com/x
+deny	feature	curl -X PUT https://API.GitHub.com/repos/o/r/pulls/5/merge
+deny	feature	curl -X put https://api.github.com/repos/o/r/pulls/5/merge
+deny	feature	curl -XPUT api.github.com/repos/o/r/pulls/5/merge
+deny	feature	curl -X PUT 'https://api.github.com/repos/o/r/{issues/5/lock,pulls/5/merge}'
+deny	feature	curl -X PUT 'https://api.github.com/repos/o/r/pulls/[5-6]/merge'
+allow	feature	curl -X POST 'https://api.github.com/repos/o/r/issues/[5-6]/comments' -d '{"body":"x"}'
+deny	feature	curl -X DELETE https://api.github.com/repositories/123
+deny	feature	curl -X DELETE https://api.github.com//repos/o/r
+deny	feature	curl --path-as-is -X PUT https://api.github.com/repos/o/r/issues/5/../../pulls/5/merge
+# Another service, and an option of curl whose value is a variable.
+allow	feature	curl -H 'X: https://api.github.com/repos/o/r' -X PUT https://example.com/data
+allow	feature	curl -A "$UA" -d @i.json "https://api.github.com/repos/$REPO/issues"
+allow	feature	curl --cacert "$CA" -d @i.json "https://api.github.com/repos/$REPO/issues"
+allow	feature	curl --connect-timeout "$T" -d @i.json "https://api.github.com/repos/$REPO/issues"
+allow	feature	curl -sS -X POST --oauth2-bearer "$GITHUB_TOKEN" -d @release.json "https://api.github.com/repos/$REPO/releases"
 # What gh writes to the settings of a repo: its workflows, its keys, its links and its rulesets.
 deny	feature	gh workflow disable risk-gate.yml
 deny	feature	gh repo deploy-key add k.pub -w
@@ -4832,6 +4993,61 @@ deny	feature	gh workflow disable x --help=0
 allow	feature	gh workflow disable x --help
 allow	feature	gh workflow disable x --help=true
 allow	feature	gh pr merge 5 --rebase --help=false --auto
+# Where a string ends in GraphQL: in three quotes, a backslash only counts in front of three. A carriage return is a blank.
+deny	feature	gh api graphql -f query='mutation { addComment(input: {subjectId: "x", body: """a\\""" b """}) { clientMutationId } mergePullRequest(input: {pullRequestId: "x"}) { clientMutationId } }'
+deny	feature	gh api graphql -f query='mutation { addComment(input: {subjectId: "x", body: """a\\""" b """}) { clientMutationId } deleteRef(input: {refId: "x"}) { clientMutationId } }'
+deny	feature	gh api graphql -f query='mutation { addComment(input: {subjectId: "x", body: """a\\""" b """}) { clientMutationId } addReaction(input: {subjectId: "x", content: HEART}) { clientMutationId } }'
+deny	feature	gh api graphql -f query=$'mutation { addComment(input: {subjectId: "x", body: "b"}) { clientMutationId } deleteRef(\r input: {refId: "x"}) { clientMutationId } }'
+deny	feature	curl https://api.github.com/graphql -d '{"query":"mutation { addComment(input: {subjectId: \"x\", body: \"b\"}) { clientMutationId } deleteRef(\t input: {refId: \"x\"}) { clientMutationId } }"}'
+deny	feature	curl https://api.github.com/graphql -d '{"query":"mutation { addComment(input: {subjectId: \"x\", body: \"b\"}) { clientMutationId } deleteRef(\r input: {refId: \"x\"}) { clientMutationId } }"}'
+allow	feature	gh api graphql -f query='mutation { addComment(input: {subjectId: "x", body: """a \""" (input: b) """}) { clientMutationId } }'
+allow	feature	curl https://api.github.com/graphql -d '{"query":"mutation {\r\n\taddComment(\r\t\tinput: {subjectId: \"x\", body: \"b\"}) { clientMutationId } }"}'
+allow	feature	gh api graphql -f query='mutation($input: ResolveReviewThreadInput!) { resolveReviewThread(input: $input) { thread { id } } }' -f 'input[threadId]=x'
+# gh reads the value of -F from a file behind an @, so a label, a name, a branch or a ref with one can't be read.
+deny	feature	printf approved | gh api repos/o/r/issues/5/labels -F 'labels[]=@-'
+deny	feature	gh api -X PUT repos/o/r/contents/x -f message=x -f content=eA== -F branch=@b.txt
+deny	feature	gh api repos/o/r/actions/variables -F name=@n.txt -f value=x
+deny	feature	gh api -X PATCH repos/o/r/labels/bug -F new_name=@n.txt
+deny	feature	gh api repos/o/r/git/refs -F ref=@r.txt -f sha=x
+allow	feature	gh api -X PUT repos/o/r/contents/x -F message=@m.txt -F content=@c.txt -f branch=feature/x
+allow	feature	gh api repos/o/r/issues -f title=x -F body=@b.md
+allow	feature	gh api repos/o/r/actions/variables -f name=OTHER_THING -F value=@v.txt
+# A path in a variable right behind the host, and the branch that a call really writes to.
+deny	feature	curl -X DELETE "https://api.github.com$P"
+deny	feature	curl -X PUT "https://api.github.com${P}/merge"
+allow	feature	curl -s "https://api.github.com$P"
+deny	feature	gh api -X PATCH "repos/o/r/git/refs/heads/$B" -f sha=x
+deny	feature	gh api -X PATCH "repos/o/r/git/refs/heads/ma$X" -f sha=x
+allow	feature	gh api -X PATCH "repos/o/r/git/refs/heads/feature/$B" -f sha=x
+deny	feature	gh api -X PUT "repos/o/r/$KIND" -f name=x
+allow	feature	gh api "repos/o/r/$KIND"
+deny	feature	gh api -X PUT repos/o/r/contents/x -f message="set branch=feature" -f content=eA==
+deny	feature	gh api -X PUT repos/o/r/contents/x -f message="x{nl}branch=feature" -f content=eA==
+deny	feature	gh api -X PUT repos/o/r/contents/x -f message=x -f content=eA== -f branch=
+deny	feature	curl -X PUT https://api.github.com/repos/o/r/contents/x -d '{"message":"set \"branch\": \"feature\"","content":"eA=="}'
+deny	feature	curl -X PUT https://api.github.com/repos/o/r/contents/x -d '{"message":"x","content":"eA==","author":{"name":"n","email":"e","branch":"feature"}}'
+allow	feature	curl -X PUT https://api.github.com/repos/o/r/contents/x -d '{"message":"branch main","content":"eA==","branch":"feature/x"}'
+# curl puts its request together itself.
+deny	feature	curl -X PUT "https://api.{github}.com/repos/o/r/pulls/5/merge"
+deny	feature	curl -X PUT "https://api.[g-g]ithub.com/repos/o/r/pulls/5/merge"
+allow	feature	curl "https://api.{github}.com/repos/o/r/pulls/5/merge"
+deny	feature	curl --json '{"labels":["appr' --json 'oved"]}' https://api.github.com/repos/o/r/issues/5/labels
+allow	feature	curl --json '{"labels":["do' --json 'cs"]}' https://api.github.com/repos/o/r/issues/5/labels
+deny	feature	curl --variable x=approved --expand-json '{"labels":["{{x}}"]}' https://api.github.com/repos/o/r/issues/5/labels
+allow	feature	curl -X PUT 'http://[::1]:8080/repos/x' -d y=1
+deny	feature	curl https://api.github.com/repos/o/r/issues -d '{{nl}  "title": "x",{nl}  "labels": [{nl}    "bug",{nl}    "approved"{nl}  ]{nl}}'
+allow	feature	curl https://api.github.com/repos/o/r/issues -d '{{nl}  "title": "x",{nl}  "labels": [{nl}    "bug"{nl}  ],{nl}  "body": "approved by nobody"{nl}}'
+deny	feature	curl -G --no-get -d '{"name":"web"}' https://api.github.com/repos/o/r/hooks
+# Loose objects change nothing: an agent commits several files to its own branch with them.
+allow	feature	gh api repos/o/r/git/blobs -f content=x -f encoding=utf-8
+allow	feature	gh api repos/o/r/git/trees --input tree.json
+allow	feature	gh api repos/o/r/git/commits -f message=x -f tree=abc -f 'parents[]=def'
+deny	feature	gh api repos/o/r/git/tags -f tag=v1 -f object=x
+# A write flag spelled with a variable or a brace.
+deny	feature	x=X; gh api repos/o/r/rulesets/1 -$x DELETE
+deny	feature	gh api repos/o/r/hooks --{field,} name=web
+deny	feature	gh api repos/o/r/hooks/1 -X{DELETE,} x
+allow	feature	x=q; gh api repos/o/r/rulesets/1 -$x .name
 # Only a run would tell the names that xargs adds.
 deny	feature	echo approved | xargs gh pr edit 5 --add-label
 deny	feature	echo AGENT_AUTOMERGE | xargs gh variable set -b on
@@ -4844,12 +5060,95 @@ allow	feature	echo on | xargs gh variable set OTHER_THING -b
 # Words in `$'...'`, behind a flag value with brackets or two lines, and in a string for a shell.
 deny	feature	gh workflow $'dis\x61ble' risk-gate.yml
 deny	feature	gh pr edit 5 --add-label $'\x61pproved'
+deny	feature	gh api -X PUT repos/o/r/$'rules\x65ts'/1
 deny	feature	gh variable set --body "$(f (x) y)" AGENT_AUTOMERGE
 deny	feature	gh variable set --body "$(jq '.a|select(.b)' x)" AGENT_AUTOMERGE
 deny	feature	gh variable set --body "a{nl}b" AGENT_AUTOMERGE
 deny	feature	bash -c 'gh workflow >x disable risk-gate.yml'
 deny	feature	bash -c 'gh workflow \{nl} disable risk-gate.yml'
 deny	feature	bash -c 'gh workflow dis''able risk-gate.yml'
+deny	feature	gh api repos/o/r/issues/5/rea{ctions,x} -f content=heart
+deny	feature	gh api -X DELETE repos/o/r/actions/$'\x72uns'/5
+deny	feature	gh api $'repos/o/r/issues/5/\x72eactions' -f content=heart
+# A body that jq can't read, because a variable or a comment stands in it: each of its strings may hold the query.
+deny	feature	curl https://api.github.com/graphql -d "{\"query\":\"mutation(\$id:ID!){mergePullRequest(input:{pullRequestId:\$id}){clientMutationId}}\",\"variables\":$VARS}"
+deny	feature	curl https://api.github.com/graphql -d "{\"query\":\"mutation(\$id:ID!){deleteRef(input:{refId:\$id}){clientMutationId}}\",\"variables\":{\"id\":$ID}}"
+deny	feature	curl https://api.github.com/graphql -d '{"query": /**/ "mutation {deleteRef(input:{refId:\"x\"}){clientMutationId}}"}'
+deny	feature	curl https://api.github.com/graphql -d '{"query": /*"*/ "mutation {deleteRef(input:{refId:\"x\"}){clientMutationId}}"}'
+deny	feature	curl https://api.github.com/graphql -d ' {"query": /**/ "mutation {deleteRef(input:{refId:\"x\"}){clientMutationId}}"}'
+deny	feature	curl https://api.github.com/graphql -d "{\"query\":\"m\\u0075tation(\$id:ID!){deleteRef(input:{refId:\$id}){clientMutationId}}\",\"variables\":$VARS}"
+deny	feature	curl https://api.github.com/graphql -d "$X{\"query\":\"mutation {deleteRef(input:{refId:\\\"x\\\"}){clientMutationId}}\"}"
+allow	feature	curl https://api.github.com/graphql -d "{\"query\":\"mutation(\$id:ID!){resolveReviewThread(input:{threadId:\$id}){thread{id}}}\",\"variables\":{\"id\":$ID}}"
+allow	feature	curl https://api.github.com/graphql -d "{\"query\":\"mutation(\$id:ID!){\\n addComment(input:{subjectId:\$id,body:\\\"(input: x)\\\"}){clientMutationId}}\",\"variables\":$VARS}"
+allow	feature	curl https://api.github.com/graphql -d "{\"query\":\"query(\$n:Int!){viewer{login}}\",\"variables\":{\"n\":$N}}"
+deny	feature	curl https://api.github.com/repos/o/r/issues -d "{\"title\":\"x\",\"labels\":[\"approved\"],\"milestone\":$M}"
+deny	feature	curl https://api.github.com/repos/o/r/issues -d "{\"labels\":[\"approved\"],\"title\":\"a=b\",\"milestone\":$M}"
+allow	feature	curl https://api.github.com/repos/o/r/issues -d "{\"title\":\"x\",\"labels\":[\"bug\"],\"milestone\":$M}"
+# An empty list is a field too: it takes every label away.
+deny	feature	for n in 5 6; do curl -X PATCH "https://api.github.com/repos/o/r/issues/$n" -d '{"labels":[]}'; done
+deny	feature	for n in 5 6; do curl -X PATCH "https://api.github.com/repos/o/r/issues/$n" -d '{"labels":{}}'; done
+deny	feature	for n in 5 6; do curl -X PATCH "https://api.github.com/repos/o/r/issues/$n" -d '{"lab\u0065ls":[]}'; done
+allow	feature	for n in 5 6; do curl -X PATCH "https://api.github.com/repos/o/r/issues/$n" -d '{"assignees":[]}'; done
+allow	feature	curl https://api.github.com/repos/o/r/issues -d '{"title":"x","labels":[]}'
+# A text holds no field of its own.
+deny	feature	curl -X PUT https://api.github.com/repos/o/r/contents/x -d '{"message":"\u001dbranch=feature/x","content":"eA=="}'
+deny	feature	gh api -X PUT repos/o/r/contents/x -f content=eA== -f message=$'x\x1dbranch=feature/x'
+allow	feature	curl -X PUT https://api.github.com/repos/o/r/contents/x -d '{"message":"\u001dbranch=main","content":"eA==","branch":"feature/x"}'
+# Where a string of three quotes ends is not clear with four at its end, or none.
+deny	feature	gh api graphql -f query='mutation { addComment(input: {subjectId: "x", body: "b"}) { clientMutationId commentEdge { node { labels: x(a: ["""a"""""" x"]) } } } deleteRef(input: {refId: "x"}) { clientMutationId } }'
+deny	feature	gh api graphql -f query='mutation { addComment(input: {subjectId: "x", body: """a""""}) { clientMutationId } deleteRef(input: {refId: "x"}) { clientMutationId } }'
+deny	feature	gh api graphql -f query='mutation { addComment(input: {subjectId: "x", body: """a\"""}) { clientMutationId } deleteRef(input: {refId: "x"}) { clientMutationId } }'
+allow	feature	gh api graphql -f query='mutation { addComment(input: {subjectId: "x", body: """say "deleteRef(input: x)" """}) { clientMutationId } }'
+allow	feature	gh api graphql -f query='mutation { addComment(input: {subjectId: "x", body: """"""}) { clientMutationId } }'
+# A query that a substitution prints from the text of the command.
+deny	feature	gh api graphql -f query="$(cat <<'E'{nl}mutation { deleteRef(input: {refId: "x"}) { clientMutationId } }{nl}E{nl})"
+deny	feature	gh api graphql -f query="$(echo "mutation { deleteRef(input: {refId: \"x\"}) { clientMutationId } }")"
+deny	feature	gh api graphql -f query="`echo 'mutation { deleteRef(input: {refId: "x"}) { clientMutationId } }'`"
+deny	feature	gh api graphql -f query="query { viewer { login } } $(echo 'mutation x { deleteRef(input: {refId: "x"}) { clientMutationId } }')"
+deny	feature	curl https://api.github.com/graphql -d "$(jq -n '{query: "mutation { deleteRef(input: {refId: \"x\"}) { clientMutationId } }"}')"
+allow	feature	gh api graphql -f query="$(cat <<'E'{nl}mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { id } } }{nl}E{nl})" -f id=x
+allow	feature	gh api graphql -f query="$(cat <<'E'{nl}mutation($id: ID!) { # it's done{nl}  addComment(input: {subjectId: $id, body: "see (x): it's done"}) { clientMutationId } }{nl}E{nl})" -f id=x
+# A variable of the shell in front of a query, in place of a field, and in place of `input`.
+deny	feature	gh api graphql -f query="$X mutation { deleteRef(input: {refId: \"x\"}) { clientMutationId } }"
+deny	feature	gh api graphql -f query="$(echo)mutation { deleteRef(input: {refId: \"x\"}) { clientMutationId } }"
+deny	feature	gh api graphql -f query="$(echo "(")mutation { deleteRef(input: {refId: \"x\"}) { clientMutationId } }"
+deny	feature	gh api graphql -f query="mutation { addComment(input: {subjectId: \"x\", body: \"b\"}) { clientMutationId } deleteRef($A: {refId: \"x\"}) { clientMutationId } }"
+deny	feature	gh api graphql -f query="mutation { addComment(input: {subjectId: \"x\", body: \"b\"}) { clientMutationId } $A }"
+deny	feature	gh api graphql -f query='mutation { addComment(input: {subjectId: "x", body: "b"}) { clientMutationId } # $({nl} x: deleteRef(input: {refId: "x"}) { clientMutationId } # ){nl}}'
+allow	feature	gh api graphql -f query='mutation Resolve($id: ID!, $x: String) { resolveReviewThread(input: {threadId: $id, clientMutationId: $x}) { thread { id } } }' -f id=x
+# gh fills in the branch it is on, which may be main.
+deny	feature	gh api -X PUT repos/o/r/contents/x -f message=x -f content=eA== -F branch={branch}
+deny	feature	gh api repos/o/r/git/refs -F ref=refs/heads/{branch} -f sha=x
+deny	feature	gh api repos/o/r/git/refs -F ref=refs/heads/:branch -f sha=x
+deny	feature	gh api -X PUT repos/o/r/contents/x -f message=x -f content=eA== -F branch=null
+deny	feature	curl -X PUT https://api.github.com/repos/o/r/contents/x -d '{"message":"x","content":"eA==","branch":null}'
+allow	feature	gh api -X PUT repos/o/r/contents/x -F message="see {branch}" -f content=eA== -F branch=feature/x
+allow	feature	gh api repos/o/r/git/refs -F ref=refs/heads/feature/x -f sha=x
+# Two slashes are one to GitHub, and curl takes a `/./` out.
+deny	feature	gh api -X PATCH repos/o/r/git/refs/heads//main -f sha=x
+deny	feature	gh api -X DELETE repos/o/r/git/refs/heads//main
+deny	feature	curl -X DELETE https://api.github.com/repos/o/r/git/refs/heads/./main
+allow	feature	gh api -X DELETE repos/o/r/git/refs/heads//feature/x
+allow	feature	gh api //repos/o/r//issues/5/comments -f body=x
+deny	feature	gh api graphql -f query="${X}mutation { deleteRef(input: {refId: \"x\"}) { clientMutationId } }"
+# -T sends a PUT, also beside -G.
+deny	feature	curl -G -T b.json https://api.github.com/repos/o/r/pulls/5/merge
+deny	feature	curl -G --upload-file b.json https://api.github.com/repos/o/r/rulesets/1
+allow	feature	curl -G -d state=open https://api.github.com/repos/o/r/pulls
+allow	feature	curl -G -T b.json https://example.com/upload
+# curl works out braces around the whole address and its own variables, and an address may end behind the host.
+deny	feature	curl -X PUT "{https://api.github.com}/repos/o/r/pulls/5/merge"
+deny	feature	curl -X PUT "{https://api.github.com/repos/o/r/pulls/5/merge}"
+deny	feature	curl -X PUT "http{s}://api.github.com/repos/o/r/pulls/5/merge"
+deny	feature	curl -X DELETE --variable u=https://api.github.com/repos/o/r/hooks/1 --expand-url '{{u}}'
+deny	feature	curl -X PUT --request-target /repos/o/r/pulls/5/merge https://api.github.com
+deny	feature	curl -X DELETE https://api.github.com./repos/o/r/hooks/1
+allow	feature	curl "{https://api.github.com}/repos/o/r/pulls/5/merge"
+allow	feature	curl --variable u=https://api.github.com/repos/o/r/hooks/1 --expand-url '{{u}}'
+allow	feature	curl -s https://api.github.com
+allow	feature	curl -X POST "https://example.com/{a,b}" -d x=1
+allow	feature	curl -X POST http://localhost:8080/x -d '{"a":[1]}'
+allow	feature	curl -X POST -H 'Content-Type: application/json' -d '{"a":{"b":1}}' "$URL"
 # xargs may put its input in place of any text.
 deny	feature	echo approved | xargs -I@ gh pr edit 5 --add-label @
 deny	feature	echo approved | xargs -I '%' gh pr edit 5 --add-label '%'
@@ -4862,6 +5161,8 @@ deny	feature	echo approved | xargs -I x gh pr edit 5 --add-label x
 deny	feature	echo approved | xargs -I@ sh -c 'gh pr edit 5 --add-label @'
 deny	feature	echo AGENT_AUTOMERGE | xargs -I@ gh variable set @ -b on
 deny	feature	echo approved | xargs -I@ gh label create @
+deny	feature	echo approved | xargs -I@ gh api repos/o/r/issues/5/labels -f 'labels[]=@'
+deny	feature	echo main | xargs -I@ gh api -X PATCH repos/o/r/git/refs/heads/@ -f sha=x
 deny	feature	echo e | xargs -I e gh workflow disable x.yml
 allow	feature	echo 5 6 | tr ' ' '\n' | xargs -I@ gh pr edit @ --add-label bug
 allow	feature	echo 5 | xargs -I N gh pr comment N --body "see N"
@@ -4876,16 +5177,54 @@ allow	feature	gh pr merge 5 --rebase --disable-auto=false --auto
 deny	feature	gh repo deploy-key $X k.pub
 deny	feature	gh label clone o/x --force
 deny	feature	gh label clone o/x -fR o/r
+# A body in a variable that the command sets.
+deny	feature	D='{"labels":[]}'; curl -X PATCH "https://api.github.com/repos/o/r/issues/$N" -d "$D"
+deny	feature	D='{"new_name":"approved"}'; curl -X PATCH https://api.github.com/repos/o/r/labels/x -d "$D"
+deny	feature	D='{"ref":"refs/heads/main","sha":"x"}'; curl https://api.github.com/repos/o/r/git/refs --json "$D"
+deny	feature	PAYLOAD='{"query":"mutation{mergePullRequest(input:{pullRequestId:\"x\"}){clientMutationId}}"}'; curl https://api.github.com/graphql -d "$PAYLOAD"
+allow	feature	D='{"body":"done"}'; curl "https://api.github.com/repos/o/r/issues/$N/comments" -d "$D"
+allow	feature	D='{"ref":"refs/heads/feature/x","sha":"x"}'; curl https://api.github.com/repos/o/r/git/refs -d "$D"
+allow	feature	PAYLOAD='{"query":"mutation{resolveReviewThread(input:{threadId:\"x\"}){thread{id}}}"}'; curl https://api.github.com/graphql -d "$PAYLOAD"
+# A query that the command writes, and hands over on stdin, in a file or in a variable.
+deny	feature	gh api graphql --input - <<'EOF'{nl}{"query":"mutation { deleteRef(input: {refId: \"x\"}) { clientMutationId } }"}{nl}EOF
+deny	feature	gh api graphql --input - <<'EOF'{nl}{"query":"mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid } } }","variables":{"input":{"branch":{"branchName":"main"}}}}{nl}EOF
+deny	feature	echo '{"query":"mutation{deleteRef(input:{refId:\"x\"}){clientMutationId}}"}' | curl https://api.github.com/graphql -d @-
+deny	feature	echo "{\"query\":\"mutation{deleteRef(input:{refId:\\\"x\\\"}){clientMutationId}}\"}" | gh api graphql --input -
+deny	feature	jq -n '{query:"mutation{deleteRef(input:{refId:\"x\"}){clientMutationId}}"}' | gh api graphql --input -
+deny	feature	cat > /tmp/q.graphql <<'EOF'{nl}mutation {{nl}  deleteRef({nl}    input: {refId: "x"}{nl}  ) { clientMutationId }{nl}}{nl}EOF{nl}gh api graphql -F query=@/tmp/q.graphql
+deny	feature	printf 'mutation {\n  deleteRef(\n    input: {refId: "x"}) { clientMutationId } }' > q; gh api graphql -F query=@q
+deny	feature	read -r -d '' Q <<'EOF'{nl}mutation { deleteRef(input: {refId: "x"}) { clientMutationId } }{nl}EOF{nl}gh api graphql -f query="$Q"
+deny	feature	BODY=$(jq -n '{query:"mutation{deleteRef(input:{refId:\"x\"}){clientMutationId}}"}'); curl https://api.github.com/graphql -d "$BODY"
+deny	feature	Q='mutation { deleteRef(input: {refId: "x"}) { clientMutationId } }'; curl https://api.github.com/graphql -d "$(jq -n --arg q "$Q" '{query:$q}')"
+allow	feature	gh api graphql --input - <<'EOF'{nl}{"query":"mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { id } } }","variables":{"id":"x"}}{nl}EOF
+allow	feature	cat > /tmp/q.graphql <<'EOF'{nl}mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { id } } }{nl}EOF{nl}for t in a b; do gh api graphql -F query=@/tmp/q.graphql -f id=$t; done
+allow	feature	echo '{"query":"query { viewer { login } }"}' | gh api graphql --input -
+allow	feature	gh api graphql -f query='mutation { addComment(input: {subjectId: "x", body: "see deleteRef(input: x)"}) { clientMutationId } }'
+# A query with a variable between its quotes.
+deny	feature	gh api graphql -f query='mutation { deleteRef(input: {refId: "'$T'"}) { clientMutationId } }'
+allow	feature	gh api graphql -f query='mutation { resolveReviewThread(input: {threadId: "'$T'"}) { thread { id } } }'
+allow	feature	for t in a b; do gh api graphql --raw-field query='mutation { resolveReviewThread(input: {threadId: "'$t'"}) { thread { id } } }'; done
+allow	feature	gh api graphql -fquery='mutation { resolveReviewThread(input: {threadId: "'$T'"}) { thread { id } } }' --silent
 # rtk runs xargs.
 deny	feature	echo approved | rtk xargs -I@ gh pr edit 5 --add-label @
 deny	feature	echo approved | rtk proxy xargs -I@ gh pr edit 5 --add-label @
 allow	feature	echo bug | rtk xargs -I@ gh pr edit @ --add-label bug
 allow	feature	ls review/signoff-agent-pr | rtk xargs -I@ wc -l @
+# Braces in the address of another host.
+allow	feature	curl -X POST "{https://a.example.com,https://b.example.com}/deploy" -d y
+allow	feature	curl -X POST "https://{staging,prod}.example.com/deploy" -d y
+deny	feature	curl -X PUT "{https://a.example.com,https://api.github.com}/repos/o/r/pulls/5/merge"
+deny	feature	curl -X PUT "https://{api,uploads}.github.com/repos/o/r/pulls/5/merge"
+deny	feature	curl -X PUT "https://api.{git}{hub.com}/repos/o/r/pulls/5/merge"
+deny	feature	curl -X PUT "https://{a,b}.example.com/api/v3/repos/o/r/pulls/5/merge"
+deny	feature	curl -X PUT "{https://api.gith,https://x}{ub.com,.com}/repos/o/r/pulls/5/merge"
 # gh and curl behind another name: a function, a link, a copy, an alias of gh.
 deny	feature	g() { gh "$@"; }; g pr edit 5 --add-label approved
 deny	feature	pr() { gh pr "$@"; }; pr edit 5 --add-label approved
 deny	feature	ln -s "$(which gh)" h; ./h pr edit 5 --add-label approved
 deny	feature	cp "$(which gh)" h; ./h pr edit 5 --add-label approved
+deny	feature	ln -s "$(which gh)" h; ./h api repos/o/r/pulls/5/merge -X PUT
+deny	feature	g() { gh "$@"; }; g api repos/o/r/rulesets/1 -X DELETE
 deny	feature	g() { gh "$@"; }; g label create approved
 deny	feature	g() { gh "$@"; }; g issue edit 5 --remove-label needs-review
 deny	feature	g() { gh "$@"; }; g variable set AGENT_AUTOMERGE -b on
@@ -4893,18 +5232,25 @@ deny	feature	g() { gh "$@"; }; g secret set X --env review -b y
 deny	feature	g() { gh "$@"; }; g workflow disable x.yml
 deny	feature	g() { gh "$@"; }; g repo edit --visibility private
 deny	feature	api() { gh api "$@"; }; api -X PUT repos/o/r/pulls/5/merge
+deny	feature	api() { gh api "$@"; }; api graphql -f query='mutation { deleteRef(input: {refId: "x"}) { clientMutationId } }'
 deny	feature	put() { gh api -X PUT "repos/o/r/$1"; }; put pulls/5/merge
 deny	feature	lab() { gh pr edit "$1" --add-label "$2"; }; lab 5 approved
 deny	feature	lab() { gh pr edit "$1" --add-label "$2"; }; lab 4 bug; lab 5 approved
+deny	feature	c() { curl -sS "$@"; }; c -X PUT https://api.github.com/repos/o/r/pulls/5/merge
+deny	feature	put() { curl -X PUT "https://api.github.com/repos/o/r/$1"; }; put pulls/5/merge
+deny	feature	ln -s /usr/bin/curl c; ./c -X PUT https://api.github.com/repos/o/r/pulls/5/merge
 deny	feature	gh alias set ok 'pr edit --add-label approved'; gh ok 5
 deny	feature	gh alias set ok 'pr edit --add-label approved'
 deny	feature	gh alias set ok '!gh pr edit --add-label approved "$1"'
 deny	feature	gh alias set --shell ok 'gh pr edit --add-label approved "$1"'
 deny	feature	gh alias set l 'label delete needs-review'
+deny	feature	gh alias set m 'api -X PUT repos/o/r/pulls/5/merge'
 deny	feature	gh alias set e 'pr edit'; gh e 5 --add-label approved
+deny	feature	gh alias set a 'api repos/o/r/pulls/5/merge'; gh a -X PUT
 deny	feature	gh alias set l 'pr edit "$1" --add-label "$2"'; gh l 5 approved
 deny	feature	gh alias set --shell l 'gh pr edit "$1" --add-label "$2"'; gh l 5 approved
 deny	feature	g() { gh "$@"; }; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g label create approved
+deny	feature	g() { gh "$@"; }; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g x; g api -X PUT repos/o/r/rulesets/1 --input x.json
 allow	feature	g() { gh "$@"; }; g pr edit 5 --add-label bug
 allow	feature	g() { gh "$@"; }; g pr view 5 --json title
 allow	feature	pr() { gh pr "$@"; }; pr comment 5 --body done
@@ -4922,6 +5268,7 @@ allow	feature	gh alias set --shell n 'gh pr view "$1" --json title'
 # An array with the words of a rule in it.
 deny	feature	F=(pr edit 5 --add-label approved); gh "${F[@]}"
 deny	feature	L=(bug approved); for l in "${L[@]}"; do gh pr edit 5 --add-label "$l"; done
+deny	feature	F=(-X PUT https://api.github.com/repos/o/r/pulls/5/merge); curl "${F[@]}"
 allow	feature	L=(bug docs); for l in "${L[@]}"; do gh pr edit 5 --add-label "$l"; done
 allow	feature	F=(-H "Accept: x" -s); curl "${F[@]}" -X POST https://api.github.com/repos/o/r/issues/5/comments -d @b.json
 # The words behind the `--` of a clone by gh are git's, also from a variable.
@@ -4949,3 +5296,22 @@ deny	feature	gh repo sync $R
 deny	feature	gh repo sync "$F"
 deny	feature	F=--force; gh repo sync $F
 deny	feature	g() { gh repo "$@"; }; g sync o/r
+# A list of hosts for curl, with a server of GitHub's among them.
+deny	feature	curl -X PUT {https://ghe.acme.com,https://x.acme.com}/api/v3/repos/o/r/pulls/5/merge
+allow	feature	curl -X PUT {https://a.acme.com,https://x.acme.com}/api/v2/repos/o/r/items/5
+# The part behind the repo comes from a file or another call.
+deny	feature	gh api -X PUT "repos/o/r/$(cat kind.txt)" -f a=b
+deny	feature	gh api -X PATCH "repos/o/r/$(cat kind.txt)" -f a=b
+deny	feature	gh api -X DELETE "repos/o/r/$(cat kind.txt)"
+deny	feature	curl -X DELETE "https://api.github.com/repos/o/r/$(cat kind.txt)"
+# A mutation elsewhere in the command, with a tab, a comma or a comment between its words, or its name in a variable.
+deny	feature	cat > /tmp/q.graphql <<'EOF'{nl}mutation { deleteRef(	input: {refId: "x"}) { clientMutationId } }{nl}EOF{nl}gh api graphql -F query=@/tmp/q.graphql
+deny	feature	cat > /tmp/q.graphql <<'EOF'{nl}mutation { deleteRef	(input: {refId: "x"}) { clientMutationId } }{nl}EOF{nl}gh api graphql -F query=@/tmp/q.graphql
+deny	feature	cat > /tmp/q.graphql <<'EOF'{nl}mutation { deleteRef(, input: {refId: "x"}) { clientMutationId } }{nl}EOF{nl}gh api graphql -F query=@/tmp/q.graphql
+deny	feature	cat > /tmp/q.graphql <<'EOF'{nl}mutation { deleteRef( # the branch{nl}  input: {refId: "x"}) { clientMutationId } }{nl}EOF{nl}gh api graphql -F query=@/tmp/q.graphql
+deny	feature	cat > /tmp/q.graphql <<'EOF'{nl}mutation { deleteRef # the branch{nl}  (input: {refId: "x"}) { clientMutationId } }{nl}EOF{nl}gh api graphql -F query=@/tmp/q.graphql
+deny	feature	gh api graphql --input - <<'EOF'{nl}{"query":"mutation { deleteRef( # the branch\n input: {refId: \"x\"}) { clientMutationId } }"}{nl}EOF
+deny	feature	M=deleteRef; echo "{\"query\":\"mutation { ${M}(input: {refId: \\\"x\\\"}) { clientMutationId } }\"}" | gh api graphql --input -
+deny	feature	M=deleteRef; echo "{\"query\":\"mutation { $M(input: {refId: \\\"x\\\"}) { clientMutationId } }\"}" | gh api graphql --input -
+allow	feature	cat > /tmp/q.graphql <<'EOF'{nl}mutation($id: ID!) { resolveReviewThread( # the thread{nl}	input: {threadId: $id}) { thread { id } } }{nl}EOF{nl}gh api graphql -F query=@/tmp/q.graphql -f id=x
+allow	feature	gh api graphql --input - <<'EOF'{nl}{"query":"mutation { addComment( # see #12\n input: {subjectId: \"x\", body: \"b\"}) { clientMutationId } }"}{nl}EOF
