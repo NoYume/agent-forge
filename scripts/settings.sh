@@ -96,7 +96,8 @@ cmd=${1:-status}
 
 if [[ $cmd == pull ]]; then
   before=$(wrapper 2>/dev/null) || before=''
-  extract > "$mine.tmp" && mv "$mine.tmp" "$mine"
+  extract > "$mine.tmp" || { rm -f "$mine.tmp"; echo "settings.sh: nothing was pulled" >&2; exit 1; }
+  mv "$mine.tmp" "$mine"
   if [[ -n $before && -z $(wrapper) ]]; then echo "settings: the live file doesn't name home-guard, so it is out of $mine too" >&2; fi
   echo "pulled into $mine"
   exit 0

@@ -21,11 +21,14 @@ else
     if [[ -n $(git -C "$FORGE" status --porcelain) ]]; then
       add "the live checkout has uncommitted changes. They block updates. Those in a file that ~/.claude links to and those in scripts/ are live now. Those in git-guard.sh, home-guard and home-guard.sb don't reach the copies in ~/.claude/hooks. Move the changes to a worktree."
     fi
+  else
+    add "git can't read $FORGE, so no update comes in."
   fi
 
   state=$("$FORGE/scripts/settings.sh" status 2>&1)
   case $state in
-    in-sync|unpushed) ;;
+    in-sync) out=$("$FORGE/review/settings-guard" "${CLAUDE_DIR:-$HOME/.claude}/settings.json" 2>&1) || add "sync.sh keeps no copies of these settings: ${out#settings-guard: }" ;;
+    unpushed) ;;
     drift:*) add "settings.json changed outside agent-forge: ${state#drift: }. Run $FORGE/scripts/settings.sh diff." ;;
     *) add "settings check failed: $state" ;;
   esac
