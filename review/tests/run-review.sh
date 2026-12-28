@@ -184,7 +184,7 @@ gate_state() { # gate_state <pr> <head> <signoff>: the gate's state as its check
   jq -cn --argjson pr "$1" --arg h "$2" --arg s "$3" '{v: 2, pr: $pr, base: "dev", head: $h, tier: "owner", signoff: $s,
     reasons: [{code: "needs-review"}], record: (if $s == "stands" or $s == "fresh" then {files: {"src/app.ts": "b1 modified -", "public/logo.png": "b2 added -", "src/new.ts": "b3 renamed -"}, reasons: ["needs-review"]} else null end), needs_review: true}'; }
 record() { jq -cn --argjson pr "$1" '{v: 1, pr: $pr, base: "dev", head: "abc123", run: 70, verdict: "pass", cause: "clean", mode: "observe", level: "medium",
-    reviewed: {head: "abc123", files: {}}, next_id: 1, findings: [], notes: {nits: [], pre_existing: [], not_checked: "", left_out: 0}, signoff: null}'; }
+    reviewed: {head: "abc123", base: "dev", files: {}}, next_id: 1, findings: [], notes: {nits: [], pre_existing: [], not_checked: "", left_out: 0}, signoff: null}'; }
 
 # The cases stand in groups, because each group runs beside the others. Their lines aren't indented, because the texts in
 # them can't be. The check of the failing calls lets a call fail in the first two starts that make it. So nearly all starts of
@@ -655,6 +655,12 @@ for none in 'del(.reviewed.files)' '.reviewed.files = null'; do
   c=$(rcase); with_record "$c"; rerecord "$c" "$none"; prep "$c"; R=$c/review
   uncompared "a record with no list of files, $none"
 done
+# Against another base the PR has files that the last review never read. The push didn't change them, so a comparison would
+# call a bug in them an old one.
+c=$(rcase); with_record "$c"; rerecord "$c" '.reviewed.base = "main"'; prep "$c"; R=$c/review
+uncompared "a record of a review against another base"
+c=$(rcase); with_record "$c"; rerecord "$c" 'del(.reviewed.base)'; prep "$c"; R=$c/review
+compared "a record whose review named no base"
 
 # A file the push deletes, which the PR had not touched before, is in the PR's files alone.
 c=$(rcase); holds o-r-1a57ed src/gone.ts; with_record "$c"; listed_as src/gone.ts removed; prep "$c"; R=$c/review
