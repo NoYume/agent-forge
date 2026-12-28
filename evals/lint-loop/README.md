@@ -34,9 +34,9 @@ With fewer than ten PRs and a last round at most 50 days ago, the note came from
 Then look for a round that another session has started:
 
 ```bash
-rounds=$(gh pr list -R NoYume/agent-forge --author NoYume --base dev --state open --json url,headRefName,commits --jq '.[]
+rounds=$(gh pr list -R NoYume/agent-forge --author NoYume --base dev --state open --json url,headRefName,headRefOid,commits --jq '.[]
   | select(.headRefName | startswith("agent/docs/lint-loop-round-"))
-  | "\(.url) \(.headRefName), last commit \(.commits[-1].committedDate)"') &&
+  | "\(.url) \(.headRefName), last commit \(.headRefOid) of \(.commits[-1].committedDate)"') &&
   printf '%s\n' "${rounds:-no open round}"
 ```
 
@@ -44,7 +44,7 @@ rounds=$(gh pr list -R NoYume/agent-forge --author NoYume --base dev --state ope
 | --- | --- |
 | `no open round` | Open the round's PR, as below |
 | a round with a push in the last two days | Another session is doing it. Say so and stop |
-| a round without a push for two days | It counts as given up. Take it over: open its branch in a worktree, or use the one that `git worktree list` shows for it, read its commits and go on with the first step that isn't done |
+| a round without a push for two days | It counts as given up. Take it over, as the last part of this section says |
 
 Open your own as a draft before you read any finding, so two sessions don't do the same round. This makes its folder and prints it:
 
@@ -68,6 +68,19 @@ cd <round> && day=$(date +%F) &&
 ```
 
 Commit and push after each step that changes a file. The two days count from your last push, and whoever takes over sees how far you got.
+
+**Taking over a round.** Claim it before you do anything else, because another session can have the same idea. Make a folder of your own with the first block above, with the last commit that the list shows in place of `origin/dev`. Then push an empty commit to the round's branch:
+
+```bash
+cd <round> && git commit --allow-empty -m "doc(lint): take over the round, claim $RANDOM$RANDOM" &&
+  git push origin HEAD:refs/heads/<branch of the round>
+```
+
+When the push is `rejected`, another session has claimed the round since the list was made. Take your folder and its branch away again, say so and stop. After any other error run only the push again.
+
+With the claim on GitHub the round is yours. Read its commits and go on with the first step that isn't done. `git worktree list` can show the other session's folder for the branch, with work that was never pushed. Read it there and change nothing. Your own branch has another name than the round's, so push each time as in the block.
+
+In every round a `rejected` push to its branch means that another session has taken the round over. Stop there too.
 
 ## The steps
 
@@ -235,7 +248,7 @@ Read up to PR #108, merged 2026-12-27T12:53:42Z. Last round: 2026-12-27.
 Write the PR's text into a file: what the round decided for each cause it looked at, the counts of each line for `REVIEW.md` that failed its trial, the round's numbers, `## Verification` with a line `Level: manual`, and `## How to undo`. Once everything is pushed:
 
 ```bash
-cd <round> && gh pr edit --body-file <file> && gh pr ready
+cd <round> && gh pr edit <n> --body-file <file> && gh pr ready <n>
 ```
 
 Then take the PR through its review. End with a message to the session that started you: the link to each PR and what it waits for, and each open gap that you kept out of the files. Ask it to pass the gaps on to the owner in chat only.
