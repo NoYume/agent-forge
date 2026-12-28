@@ -153,9 +153,88 @@ jobs:
       - name: Verifier container tests
         run: review/tests/run-verify-container.sh
 
-  # The one check that the rulesets require. It runs after a failure too: GitHub lets a PR merge when a required job is skipped.
+  # Lets the calls to jq, gh, curl, git and ruby fail, one at a time, in the scripts that the tests start. The label names the
+  # system, because another bash or jq can give another result.
+  failing-calls:
+    name: failing-calls (${{ matrix.part }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: 1
+            runners: run-verify,run-review:1/4,run-review-flow:1/3,run-gate-flow:1/2
+          - part: 2
+            runners: run-gate,run-review:2/4,run-review-flow:2/3,run-gate-flow:2/2
+          - part: 3
+            runners: run-review:3/4,run-review-flow:3/3,run-replay,run-verify-tally
+          - part: 4
+            runners: run-review:4/4,run-verify-post,run-setup-cases,run-tally,run-automerge
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2   # the base branch too, which --since names
+
+      - name: Let the calls fail
+        run: review/checks/failing-calls/check --since HEAD^1 --runners ${{ matrix.runners }} --out "$RUNNER_TEMP/rows"
+
+      # There is no file when the PR changes nothing that the check looks at. The name holds the attempt, so that a rerun
+      # can upload again. A rerun of one part also needs the files of the others, so they stay for a week.
+      - name: Keep what the runners found
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: failing-calls-${{ matrix.part }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rows
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Judges what all parts found. It runs after a failure too, for the same reason as check.
+  failing-calls-result:
+    needs: failing-calls
+    if: always()
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Failing calls tests
+        run: review/tests/run-failing-calls.sh
+
+      # Outside the checkout, because the check compares its files with those that the parts ran on.
+      - name: Fetch what the parts found
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: failing-calls-*
+          path: ${{ runner.temp }}/parts
+
+      # "Re-run failed jobs" starts only the parts that failed, and the files of the others are from an earlier attempt.
+      # A part's files have the same names in each attempt, so those of a later one replace them.
+      - name: Take the newest files of each part
+        run: |
+          shopt -s nullglob
+          mkdir "$RUNNER_TEMP/rows"
+          for ((attempt = 1; attempt <= GITHUB_RUN_ATTEMPT; attempt++)); do
+            for file in "$RUNNER_TEMP"/parts/failing-calls-*-"$attempt"/*; do cp "$file" "$RUNNER_TEMP/rows/"; done
+          done
+
+      # The parts' result counts too. When nothing changed, the check needs no files and doesn't see that a part broke.
+      - name: Judge the failed calls
+        env:
+          PARTS: ${{ needs.failing-calls.result }}
+        run: |
+          [[ $PARTS == success ]] || echo "::error::The result of the failing-calls parts is $PARTS. The log of the part says why."
+          review/checks/failing-calls/check --since HEAD^1 --join "$RUNNER_TEMP/rows"
+          [[ $PARTS == success ]]
+
+  # Stands for the jobs whose names vary. agent-repo-setup requires each job with a fixed name by itself, and this one is how
+  # a part of tests or failing-calls blocks a PR. It runs after a failure too: GitHub lets a PR merge when a required job is skipped.
   check:
-    needs: [tests, containers]
+    needs: [tests, containers, failing-calls, failing-calls-result]
     if: always()
     runs-on: ubuntu-slim
     timeout-minutes: 2
@@ -164,4 +243,6 @@ jobs:
         env:
           TESTS: ${{ needs.tests.result }}
           CONTAINERS: ${{ needs.containers.result }}
-        run: '[[ $TESTS == success && $CONTAINERS == success ]]'
+          CALLS: ${{ needs.failing-calls.result }}
+          CALLS_RESULT: ${{ needs.failing-calls-result.result }}
+        run: '[[ $TESTS == success && $CONTAINERS == success && $CALLS == success && $CALLS_RESULT == success ]]'
