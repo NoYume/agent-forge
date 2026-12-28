@@ -25,6 +25,9 @@ keep_settings() {
   while (( ${#copies[@]} > 20 )); do rm -f "${copies[0]}"; copies=("${copies[@]:1}"); done
 }
 
+linked() { "$FORGE/scripts/link.sh" --check >/dev/null 2>&1; }
+settings() { "$FORGE/scripts/settings.sh" status 2>/dev/null; }
+
 # update: fast-forwards the checkout, at most once in 10 minutes. Then it brings ~/.claude up to date with the checkout, also
 # when somebody else has moved that.
 update() {
@@ -39,9 +42,9 @@ update() {
     n=$(git -C "$FORGE" rev-list --count "$before..HEAD")
     if [[ $n == 0 ]]; then n=''; fi
   fi
-  if [[ -z $n ]] && "$FORGE/scripts/link.sh" --check >/dev/null 2>&1 &&
-     [[ $("$FORGE/scripts/settings.sh" status 2>/dev/null) != unpushed ]]; then return 0; fi
-  if ! why=$("$FORGE/scripts/link.sh" 2>&1 >/dev/null); then
+  if [[ -z $n ]] && linked && [[ $(settings) != unpushed ]]; then return 0; fi
+  # Several sessions can start at once. When another one was faster, link.sh fails here although all is in place.
+  if ! why=$("$FORGE/scripts/link.sh" 2>&1 >/dev/null) && ! { linked && [[ $(settings) == in-sync ]]; }; then
     echo "agent-forge: ${n:+$n new commit(s) came in on dev, but }not everything in the checkout is live: $why"
   elif [[ -n $n ]]; then echo "agent-forge updated: $n new commit(s) on dev are live from this session."
   else echo "agent-forge: ~/.claude was behind the checkout. It is up to date from this session."

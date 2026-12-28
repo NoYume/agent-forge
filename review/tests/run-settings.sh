@@ -255,6 +255,8 @@ go scripts/sync.sh; is "a start soon after: no word" "0 " "$rc $out"
 rm "$c/home/.claude/.forge-sync-stamp"; go scripts/sync.sh; is "nothing new on dev: no word" "0 " "$rc $out"
 rm "$c/home/.claude/RTK.md"; : >"$c/home/.claude/hooks/git-guard.sh"
 go scripts/sync.sh; is "a missing link and an emptied copy" "0 agent-forge: ~/.claude was behind the checkout. It is up to date from this session." "$rc $out"
+mkdir "$c/bin"; printf '#!/bin/bash\n%s "$@"; exit 1\n' "$(command -v ln)" >"$c/bin/ln"; chmod 755 "$c/bin/ln"; rm "$c/home/.claude/RTK.md"
+PATH=$c/bin:$PATH go scripts/sync.sh; is "another session made the link first" "0 agent-forge: ~/.claude was behind the checkout. It is up to date from this session." "$rc $out"
 is "both are back" "" "$(diff "$forge/global/RTK.md" "$c/home/.claude/RTK.md"; diff "$forge/review/git-guard.sh" "$c/home/.claude/hooks/git-guard.sh")"
 
 # commit <what jq does to settings/claude.json>: a commit on origin/dev that also changes the guard.
