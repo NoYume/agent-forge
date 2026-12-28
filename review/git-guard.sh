@@ -873,7 +873,7 @@ read_commands() {
         if (front && word ~ /^(exec|([^=]*\/)?(sudo|doas|g?env|time|nice|stdbuf|timeout|xargs|caffeinate|xcrun))$/) { runner = base(word); sub(/^genv/, "env", runner) }
         if (!value && base(word) !~ /^(git(-[a-z-]+)?|gh|scalar|cd|pushd|popd|echo|printf|test|\[\[?|true|false|:|set|shopt|exit|return|break|continue|sleep|wait|ls|cat|pwd|rm|mv|cp|mkdir|touch|chmod|grep|rg|sed|awk|head|tail|sort|uniq|wc|cut|tr|tee|diff|jq|date|which|type|basename|dirname|mktemp|curl|wget)$/) other = word
         at = (last " " word) !~ /^command -[vV]$/ && (value || last ~ /^(function|for)$/ || word ~ /^([A-Za-z_][A-Za-z0-9_]*\+?=.*|-.*|[0-9.]+[smhd]?|([^=]*\/)?(sudo|doas|g?env|time|nohup|setsid|caffeinate|nice|stdbuf|timeout|xargs|xcrun)|exec|command|builtin|noglob|nocorrect|repeat|coproc|export|local|declare|readonly|typeset|function|for|if|while|until|then|do|else|elif|!|\{)$/)
-        if (!at) program = base(word); else other = ""   # it was no command, but a word in front of one
+        if (!at) { program = base(word); if (word ~ /[$`]/) varies = 1 } else other = ""   # it was no command, but a word in front of one
       } else at = word ~ /^-(exec|ok)(dir)?$/   # of find
       if (leads) {   # still among the words a command can start with
         if (word ~ (cautious ? "^(if|for|while|until|case|select|[{])$" : "^(if|while|until|case|select|[{])$")) block++   # the body of a `for` runs
@@ -996,7 +996,8 @@ read_commands() {
     }
     if (!keep && line ~ /[$`]/ && line ~ ("\037" judged_command "(\037|$)")) varies = keep = 1   # `mytool $G push`
     if (sets && !keep) { if (length(line) > 2000 || ++setters > 300) sets = 0; else free++ }
-    if (keep && (varies || program == "ln" || program ~ takes_command || line ~ /^\037\034?[^\037=]*[$`]/) && ++varied <= 300) free++   # a cheap one: most are no command that is judged here
+    if (keep && (varies || program == "ln" || program ~ takes_command) && ++varied <= 300) free++   # a cheap one: most are no command that is judged here
+    later = program in soon && !(place(program) in prints); if (later) { keep = 1; free++ }
     if (keep || sets || (all && line)) {
       # A `cd` before a pipe moves nothing after it. In the last part of a pipe it does in zsh and not in bash, so
       # there it is a chain of its own that may not run.
@@ -1005,7 +1006,8 @@ read_commands() {
       piped = moves && from_pipe && after != "|" ? "." (++chains) : ""
       out[++m] = "run\037" outer chain piped "\037" (after == "&" && !piped); rest[m] = line
       sure[m] = piped || !fresh || block ? 0 : outer == "" ? 2 : 1
-      if (keep && (varies || line ~ ("^(\037(do|then|else|elif|if|while|until|time|!|\\{|command))*\037\034?[^\037=]*[$`]|\037\034?([^\037]*\/)?(git|gh|curl|eval)\037|" shell "\037|\037(cd|pushd)\037.*[$]"))) kept[m]
+      if (keep && (varies || line ~ ("\037\034?([^\037]*\/)?(git|gh|curl|eval)\037|" shell "\037|\037(cd|pushd)\037.*[$]"))) kept[m]
+      if (later) { kept[m]; helper[m] = program }
       if (swap != "" && swap != "{}") {   # once more with the {} that xargs has without an -I
         bare = substr(line, swap_from + 1)
         if (gsub(literal(swap), "{}", bare)) { k = m; out[++m] = out[k]; rest[m] = substr(line, 1, swap_from) bare; sure[m] = sure[k]; free++; if (k in kept) kept[m] }
@@ -1013,7 +1015,7 @@ read_commands() {
       if (moves && after == "|") out[++m] = ")"
       if (count > 5000) exit 3
     }
-    if (body[place(program)] != "") call(body[place(program)], substr(line "\037", index(line "\037", "\037" program "\037") + length(program) + 1))
+    if (body[place(program)] != "") call(body[place(program)], behind(line, program))
     if (line) from_pipe = 0
     if (says) {
       line = substr(line, says); gsub(/\034/, "", line)
@@ -1041,10 +1043,11 @@ read_commands() {
     name = name SUBSEP scope[d]; body[name] = older; prints[name] = gives
     for (k = from; k <= m; k++) if (k in kept) { body[name] = older from " " m " "; break }
   }
-  function may_be() { return fresh && !block ? "" : "?" }
+  function may_be() { return fresh && !block && loops[nested] != "for" ? "" : "?" }   # a `for` may have no words
   # The key of a function in prints and body. One that is made in a subshell ends with it, and hides one of the same name
   # from outside.
   function place(name,   k) { for (k = d; k && !((name, scope[k]) in prints); k--); return name SUBSEP scope[k] }
+  function behind(line, name) { return substr(line "\037", index(line "\037", "\037" name "\037") + length(name) + 1) }
   function call(bodies, args,   k, x, j, n, ends) {
     # So that a long script is judged in time.
     if (replayed > 100 && args !~ ("[\037\/:](main|master|dev|" substr(judged_command, 2) "(\037|$)") &&
@@ -1056,6 +1059,11 @@ read_commands() {
       out[++m] = x; replayed++; free++
       if (k in sure) { sure[m] = sure[k]; rest[m] = rest[k] }
       if (k in kept) kept[m]
+      # A function that is made below the body which calls it. The limits are for the time.
+      if (k in helper) {
+        if (body[place(helper[k])] == "") helper[m] = helper[k]
+        else if (deep < 9 && replayed < 1000) { deep++; call(body[place(helper[k])], behind(rest[k], helper[k])); deep-- }
+      }
     }
     out[++m] = "back"
   }
@@ -1290,6 +1298,10 @@ read_commands() {
     inner_dollar = cautious ? "$" : "\033"; gsub(/\002/, ""); gsub(/[\033-\037]/, "?")
     gsub(/\$\{([=~^]|\(z\))+/, "${"); gsub(/\$[=~^]+/, "$")   # ${=A}, $=A and ${(z)A} are $A, which zsh then cuts into words
     n = split($0, C, ""); chain = chains = fresh = leads = at = first = 1; free = all * 5000
+    # The functions of the text, for a body that calls one which is made below it.
+    for (k = split($0, pieces, /[ \t]*\(\)/); k > 1; k--) { name = pieces[k - 1]; sub(/^.*[^A-Za-z0-9_.:-]/, "", name); soon[name] }
+    for (k = split($0, pieces, /function[ \t]+/); k > 1; k--) { name = pieces[k]; sub(/[^A-Za-z0-9_.:-].*$/, "", name); soon[name] }
+    delete soon[""]
     scan(1, n, "")
     end_command(); while (nested > nests[d]) end_loop()
     if (m - free > 100) exit 3

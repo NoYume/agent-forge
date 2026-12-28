@@ -4498,6 +4498,65 @@ allow	feature	G=echo; g() { "$G" "$@"; }; g push origin main
 allow	feature	F=(origin feature/x); g() { git push "$@"; }; g "${F[@]}"
 allow	feature	F=(origin feature/x); g() { git "$@"; }; g push "${F[@]}"
 allow	feature	F=(feature/x main); p() { git push origin "$1"; }; p "${F[@]}"
+# A `for` may have no words, so a body that it makes leaves the one from outside beside it.
+deny	feature	p() { git push origin "$1"; }; for i in; do p() { echo "$1"; }; done; p main
+deny	feature	p() { git push origin "$1"; }; for i in $A; do function p { echo "$1"; }; done; p main
+deny	feature	p() { git push origin "$1"; }; for i in; do :; p() ( echo "$1" ); done; p main
+deny	feature	p() { git push origin "$1"; }; for i in; do for j in a; do p() { echo "$1"; }; done; done; p main
+deny	feature	g() { gh "$@"; }; for i in; do g() { echo "$1"; }; done; g pr merge 5 --admin
+allow	feature	p() { git push origin "$1"; }; for i in a; do p() { echo "$1"; }; done; p feature/x
+allow	feature	for i in a b; do p() { git push origin "fix/$1"; }; p "$i"; done
+allow	feature	for i in a b; do p() { echo "$1"; }; p main; done; git commit -m x
+# A function whose program is a variable, behind words that run it.
+deny	feature	p() { X=1 $1 push origin "$2"; }; p git main
+deny	feature	p() { X=1 Y="a b" "$1" push origin "$2"; }; p git main
+deny	feature	p() { X+=1 $1 push origin "$2"; }; p git main
+deny	feature	p() { if true; then X=1 $1 push origin "$2"; fi; }; p git main
+deny	feature	G=git; p() { X=1 $G push origin "$1"; }; p main
+deny	feature	G=git; p() { sudo $G push origin "$1"; }; p main
+deny	feature	p() { sudo $1 push origin "$2"; }; p git main
+deny	feature	p() { env X=1 $1 push origin "$2"; }; p git main
+deny	feature	p() { nohup $1 push origin "$2"; }; p git main
+deny	feature	p() { timeout 5 $1 push origin "$2"; }; p git main
+deny	feature	p() { time -p $1 push origin "$2"; }; p git main
+deny	feature	p() { exec $1 push origin "$2"; }; p git main
+deny	feature	c() { X=1 $1 commit --allow-empty -m x; }; cd ../main; c git
+deny	feature	p() { X=1 $1 pr merge 5 --admin; }; p gh
+allow	feature	p() { X=1 $1 push origin "$2"; }; p git feature/x
+allow	feature	p() { env X=1 $1 push origin "$2"; }; p git feature/x
+allow	feature	G=git; p() { sudo $G push origin "$1"; }; p feature/x
+allow	feature	p() { LC_ALL=C $1 "$2"; }; p sort main; git commit -m x
+allow	feature	p() { X=1 $1 pr merge 5 --auto --rebase; }; p gh
+# A function that calls one which is made below it, one or several deep.
+deny	feature	q() { p "$1"; }; p() { git push origin "$1"; }; q main
+deny	feature	q() { p; }; p() { git push origin main; }; q
+deny	feature	function q { p "$1"; }; function p { git push origin "$1"; }; q main
+deny	feature	q() ( p "$1" ); p() ( git push origin "$1" ); q main
+deny	feature	q() { p "$@"; }; p() { git push "$@"; }; q origin main
+deny	feature	q() { if [ -n "$1" ]; then p "$1"; fi; }; p() { git push origin "$1"; }; q main
+deny	feature	q() { for b in "$@"; do p "$b"; done; }; p() { git push origin "$1"; }; q feature/x main
+deny	feature	q() { X=1 p "$1"; }; p() { git push origin "$1"; }; q main
+deny	feature	q() { echo a | p "$1"; }; p() { git push origin "$1"; }; q main
+deny	feature	q() { p "$1" && git commit --allow-empty -m x; }; p() { cd "$1"; }; q ../main
+deny	feature	q() { p "$1"; git commit --allow-empty -m x; }; p() { git checkout "$1"; }; cd ../main; git checkout other; q main
+deny	feature	main() {{nl}  setup{nl}  publish main{nl}}{nl}setup() { git fetch -q; }{nl}publish() { git push origin "$1"; }{nl}main "$@"
+deny	feature	main(){nl}{{nl}  publish main{nl}}{nl}function publish{nl}{{nl}  git push origin "$1"{nl}}{nl}main
+deny	feature	a() { b "$1"; }; b() { c "$1"; }; c() { git push origin "$1"; }; a main
+deny	feature	a() { b "$1"; }; b() { c "$1"; }; c() { d "$1"; }; d() { e "$1"; }; e() { f "$1"; }; f() { h "$1"; }; h() { git push origin "$1"; }; a main
+deny	feature	b() { c "$1"; }; a() { b "$1"; }; c() { git push origin "$1"; }; a main
+deny	feature	q() { if [ "$1" = a ]; then q main; else git push origin "$1"; fi; }; q a
+deny	feature	q() { g pr merge 5 --admin; }; g() { gh "$@"; }; q
+deny	feature	q() { g "$@"; }; g() { gh "$@"; }; q pr edit 5 --add-label approved
+deny	feature	q() { g api -X PUT "repos/o/r/$1" -f names[]=a; }; g() { gh "$@"; }; q topics
+deny	feature	q() { c -X PUT "https://api.github.com/repos/o/r/$1" -d @i.json; }; c() { curl "$@"; }; q topics
+allow	feature	q() { p "$1"; }; p() { git push origin "$1"; }; q feature/x
+allow	feature	q() { p "$1"; }; p() { git push origin "$1"; }; echo main; git commit -m x
+allow	feature	q() { p main; }; p() { echo "$1"; }; q; git commit -m x
+allow	feature	main() {{nl}  setup{nl}  publish feature/x{nl}}{nl}setup() { git fetch -q; }{nl}publish() { git push origin "$1"; }{nl}main "$@"
+allow	feature	a() { b "$1"; }; b() { c "$1"; }; c() { git push origin "$1"; }; a feature/x
+allow	feature	q() { say "main is protected"; p feature/x; }; say() { echo "$*"; }; p() { git push origin "$1"; }; q
+allow	feature	f() { g; g; g; }; g() { f; f; f; }; f; git commit -m x
+allow	feature	q() { g pr view 5; g pr comment 5 --body-file b.md; }; g() { gh "$@"; }; q
 # A link to a folder, made in the same command or there before.
 deny	feature	ln -s ../main l && cd l && git commit --allow-empty -m x
 deny	feature	ln -s ../main l; cd l; git commit --allow-empty -m x
