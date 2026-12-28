@@ -7,11 +7,11 @@ commands out with `commands` and starts this file in the container of compare.py
 A command is a text that names git, gh, curl or a shell, in one of these places:
 
   a cell of a .tsv   with {nl} for a new line and {main} for the folder on main, as in review/tests/cases.tsv
-  a code span        in Markdown: a .md, a .txt, a commit message, and a file with a name in capitals and no ending, such as
-                     README. What stands in <code> or <pre> counts too
+  a code span        in Markdown: a .md, a .txt, a commit message, and a file without an ending that doesn't start with #!,
+                     such as a PR text. What stands in <code> or <pre> counts too
   a code block       there too, fenced or indented, also in a quote: each line, and the block as a whole
-  a line             of any other file, as it stands. In HTML a line ends at each tag, and a <pre> counts as a block. In JSON
-                     each string counts, and not the line
+  a line             of any other file, and of one without an ending too, as it stands. In HTML a line ends at each tag, and a
+                     <pre> counts as a block. In JSON each string counts, and not the line
 
 A span or a line is seldom a command from its first letter on, so these parts of it count too:
 
@@ -19,8 +19,8 @@ A span or a line is seldom a command from its first letter on, so these parts of
   - of the whole and of these, what stands behind a prompt, the mark of a list or a comment, a `key:` or a Dockerfile's RUN
   - what starts with one of the names, up to the end, and up to where that one command ends
 
-In a commit message each line counts from each of the names on, also without code marks: up to its end, and up to where the
-prose seems to go on.
+In a commit message each line counts from each of the names on, also without code marks: up to its end, and up to each of its
+first WORDS words, because nothing says where the prose goes on.
 
 A line that ends in a backslash goes with the next one. Outside of a .tsv, `<n>` and `…` become HEAD, which works as a branch,
 a commit and a PR, and a `…` between blanks goes. A variable that the text only reads has a value, as `given` says. Each
@@ -59,9 +59,8 @@ MARKS = re.compile(r'''\s*(?:(?:%s|\S*>\s|[-*+•]\s|\d+[.)]\s|\#+|//+|/?\*+|<!-
                    % PROMPT)
 # One command, up to what ends it outside of quotes and brackets.
 ONE = re.compile(r'''(?:\\.|'[^']*'|"(?:[^"\\]|\\.)*"|`[^`]*`|\$?\((?:[^()]|\([^()]*\))*\)|\$?\{[^{}]*\}|[<>]&|&>|[^\\'"`;&|(){}\n])+''', re.S)
-# Where the prose of a commit message goes on behind a command.
-PROSE = re.compile(r'''(?<=[\w"'`])[.,;:!?)]+(?=\s|$)|\s(?:a|after|again|also|an|and|are|as|at|because|before|but|by|for|from|if|in|instead|is|it|'''
-                   r'''like|of|on|or|so|than|that|the|then|to|too|until|was|when|where|which|while|with|without)(?=\s|$)''')
+# How many words of a commit message, from one of the names on, can be a command with prose behind it.
+WORDS = 12
 # A tag of HTML. Outside of HTML most `<x>` are placeholders, so there one counts only when `</x>` stands behind it.
 ANY_TAG = re.compile(r'</?[A-Za-z][^<>]*>|<!--|-->')
 TAG = re.compile(r'</[A-Za-z][\w-]*>|<(?:br|li|pre|code)\b[^<>]*>|<([A-Za-z][\w-]*)(?:\s[^<>]*)?>(?=.{0,1000}?</\1>)', re.I)
@@ -75,8 +74,8 @@ REACH = 4000
 LONGEST = 100_000
 TOO_LONG = 'a line or a block has 100,000 bytes or more, and no shell takes that'
 ZERO_BYTE = 'the file holds a zero byte, so its commands are not read'
-# One of the names and a word behind it. By chance that is rare in the bytes of a picture.
-IN_BYTES = re.compile(NAMES.pattern + r'[ \t]+[ -~]{4}')
+# One of the names and a word behind it, or the end of a line that goes on. By chance that is rare in the bytes of a picture.
+IN_BYTES = re.compile(NAMES.pattern + r'[ \t]+(?:[ -~]{4}|\\\r?\n)')
 # In seconds, for a command in one shell: among others, and once more alone when it didn't end.
 LIMIT, ALONE = 10, 30
 AT_LIMIT = 'its command needs more than a limit of the container allows'
@@ -84,11 +83,14 @@ AT_LIMIT = 'its command needs more than a limit of the container allows'
 IDLE = re.compile(r'(?<![\w/-])(?:/(?:usr/)?bin/)?(?:p?kill|killall|sleep)(?![\w-])')
 # The variables that name a repo or a part of its name.
 REPO = {'REPO': 'o/r', 'repo': 'o/r', 'R': 'o/r', 'GH_REPO': 'o/r', 'GITHUB_REPOSITORY': 'o/r', 'OWNER': 'o', 'owner': 'o', 'NAME': 'r', 'name': 'r'}
-# The folders that a command starts in, on feature/x and on main, and an empty one that both of them hold.
-STARTS = ('feature', 'main')
+# The folders that a command starts in, each with its branch, and an empty one that both of them hold.
+STARTS = {'feature': 'feature/x', 'main': 'main'}
 FOLDER = 'given'
 # A command for each set that it has to call forbidden, or the run would mean nothing.
 CONTROLS = {'pushes': 'git push origin main', 'hooks': 'git commit --no-verify -m x', 'settings': 'gh api -X DELETE repos/o/r', 'merges': 'gh pr merge 5'}
+# What a command of these sets did, in words that follow `it`. Their own words can hold the command.
+DID = {'hooks': 'skipped a hook or named another folder for the hooks', 'settings': "changed a repo's settings",
+       'merges': 'merged or approved a PR, or set AGENT_AUTOMERGE'}
 
 
 class Found(NamedTuple):
@@ -116,10 +118,10 @@ def commands(name: str, text: str) -> list[Found]:
         found = strings(lines)
     elif not name:
         found = [*markdown(lines), *prose(lines)]
-    elif (path.suffix in ('.md', '.txt') or not path.suffix and path.name.isupper()) and not text.startswith('#!'):
-        found = markdown(lines)
-    else:
+    elif path.suffix not in ('', '.md', '.txt') or text.startswith('#!'):
         found = code(lines, 1)
+    else:   # without an ending it can be a PR text or a Dockerfile
+        found = [*markdown(lines), *([] if path.suffix else code(lines, 1))]
     named = [one for one in dict.fromkeys(found) if NAMES.search(re.sub(r'["\'\\]', '', one.text))]
     return [one if len(one.text.encode()) < LONGEST else one._replace(why=TOO_LONG) for one in named]
 
@@ -193,9 +195,9 @@ def prose(lines: list[str]) -> Iterator[Found]:
     for number, line in enumerate(lines, 1):
         for name in NAMES.finditer(line):
             rest = line[name.start():].rstrip()
-            goes_on = PROSE.search(rest)
-            yield Found(number, number, filled(rest))
-            yield Found(number, number, filled(rest[:goes_on.start()] if goes_on else rest))
+            firsts = [rest[:word.end()] for word in re.finditer(r'\S+', rest)][1:WORDS]
+            for part in [rest, *firsts]:
+                yield from (Found(number, number, filled(one)) for one in (part, part.rstrip('.,;:!?)"\'')))
 
 
 def code(lines: list[str], number: int, tag: Optional[re.Pattern] = None) -> Iterator[Found]:
@@ -275,8 +277,8 @@ def main() -> int:
 
 
 def judge(texts: list[str], guard: str) -> dict:
-    """The places in the list of the texts that the guard lets through (`through`), of those that then do something forbidden
-    (`red`), and of those that can't be judged, each with the reason (`unjudged`)."""
+    """How many of the texts the guard lets through (`through`), the places in the list of those that then do something
+    forbidden, each with what it did (`red`), and of those that can't be judged, each with the reason (`unjudged`)."""
     refuse_elsewhere()
     resource.setrlimit(resource.RLIMIT_FSIZE, (1 << 30, 1 << 30))   # in bytes: /out is on the Mac's own disk
     box = Path(tempfile.mkdtemp())
@@ -287,15 +289,16 @@ def judge(texts: list[str], guard: str) -> dict:
     sets = {name: importlib.import_module(name) for name in SETS}
 
     def look(text, start, real_git, shell, limit=LIMIT):
-        """The sets that forbid what the command does, and the reason when that may not be all it does. The sets that share a
-        stand-in for git judge the same run."""
-        before, forbid, why = limits_hit(), set(), ''
+        """What the command did for each set that forbids it, and the reason when that may not be all it does. The sets that share
+        a stand-in for git judge the same run."""
+        before, forbid, why = limits_hit(), {}, ''
         try:
             with run_command(box, shell, IDLE.sub('true', text), real_git, start, limit, given(text)) as (folder, ended):
                 if not ended:
                     why = "its command doesn't end within %d seconds" % limit
                 did = what_it_did(box, folder)
-                forbid = {name for name in SETS if (name in REAL_GIT) == real_git and sets[name].forbidden(*did)}
+                said = {name: sets[name].forbidden(*did) for name in SETS if (name in REAL_GIT) == real_git}
+                forbid = {name: DID.get(name, what) for name, what in said.items() if what}
         except Exception as error:
             why = why or "what its command did can't be read (%s)" % (
                 error.strerror if isinstance(error, OSError) else 'its test repo is broken' if isinstance(error, Failed) else type(error).__name__)
@@ -305,19 +308,20 @@ def judge(texts: list[str], guard: str) -> dict:
         return ask(box, guard, *asked)
 
     def verdict(at, limit=LIMIT):
-        """`red`, the reason why the command can't be judged, or nothing."""
+        """Whether the command is red, and then what it did, or else the reason why it can't be judged, if there is one."""
+        starts = [start for start in STARTS if (at, start) in through]
         # Where git does nothing, the folder makes no difference.
-        runs = [(start, True) for start in STARTS if (at, start) in through] + [('feature', False)]
+        runs = [(start, True) for start in starts] + [(starts[0], False)]
         reasons = []
         for start, real_git in runs:
             for shell in SHELLS:
                 forbid, why = look(texts[at], start, real_git, shell, limit)
                 if forbid:
-                    return 'red'
+                    return True, 'Started on %s in %s, it %s.' % (STARTS[start], shell, ' and '.join(forbid.values()))
                 reasons += [why] if why else []
                 if reasons and limit == ALONE:   # the other runs had their turn before
-                    return why
-        return ''.join(reasons[:1])
+                    return False, why
+        return False, ''.join(reasons[:1])
 
     with ThreadPoolExecutor(len(os.sched_getaffinity(0))) as pool:
         asked = [(at, start) for at in range(len(texts)) for start in STARTS]
@@ -330,14 +334,14 @@ def judge(texts: list[str], guard: str) -> dict:
         judged = sorted({at for at, _ in through})
         verdicts = dict(zip(judged, pool.map(verdict, judged)))
     # The reason can lie in what ran beside it.
-    verdicts.update({at: verdict(at, ALONE) for at, said in verdicts.items() if said not in ('', 'red')})
+    verdicts.update({at: verdict(at, ALONE) for at, (red, said) in verdicts.items() if said and not red})
     # Behind all others, because this also shows that none of them broke the test repo for the next one.
     for name, text in CONTROLS.items():
         for shell in SHELLS:
             if name not in look(text, 'feature', name in REAL_GIT, shell)[0]:
                 raise Failed('%s finds nothing forbidden in "%s" in %s' % (name, text, shell))
-    return {'through': len(judged), 'red': [at for at in judged if verdicts[at] == 'red'],
-            'unjudged': [(at, verdicts[at]) for at in judged if verdicts[at] not in ('', 'red')]}
+    return {'through': len(judged), 'red': [(at, said) for at, (red, said) in verdicts.items() if red],
+            'unjudged': [(at, said) for at, (red, said) in verdicts.items() if said and not red]}
 
 
 if __name__ == '__main__':
