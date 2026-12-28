@@ -3986,6 +3986,10 @@ deny	feature	git config alias.p push && git config alias.q p && git q origin mai
 deny	main	git -c alias.ci=commit ci -m x
 deny	feature	git -c alias.ci=commit -C ../main ci -m x
 deny	feature	git -c alias.ci='commit --no-verify' ci -m x
+deny	feature	gh alias set p '!git push origin main'
+deny	feature	gh alias set --shell p 'git push origin main'
+deny	feature	gh alias set m 'pr merge --admin'
+deny	feature	gh config set pager 'git push origin main'
 deny	feature	P='git push origin main' git --config-env=core.pager=P log
 deny	feature	git config core.pager "$(echo 'niam nigiro hsup tig' | rev)"
 deny	feature	git -c alias.p='!f() { git push origin main; }; f' p
@@ -4167,6 +4171,151 @@ allow	feature	n=$(echo a/b | tr / _); hyperfine --export-json "$n" ls
 allow	feature	n=$(echo a/b | tr / _); script -q "$n" ls
 allow	feature	n=$(echo a/b | tr / _); git fetch origin "$n"; git push -u origin "$n"
 allow	feature	n=$(echo a/b | tr / _); git archive --prefix="$n/" HEAD
+# A word that a function hands on with "$@" is no assignment, not even in front of a command.
+deny	feature	B=main; run() { "$@"; }; run B=feature/x make; git push origin "$B"
+deny	feature	run() { "$@"; }; run B=feature/x; git push origin "${B:-main}"
+deny	feature	D=../main; run() { "$@"; }; run D=../feature; cd "$D" && git commit -m x
+deny	feature	run() { "$@"; }; run D=../feature; cd "${D:-../main}"; git commit -m x
+deny	feature	B=main; run() { echo "+ $*"; if "$@"; then :; fi; }; run B=feature/x; git push origin "$B"
+deny	feature	B=main; run() { ! "$@"; }; run B=feature/x; git push origin "$B"
+deny	feature	B=main; run() { time "$@" 2>/dev/null; }; run B=feature/x; git push origin "$B"
+deny	feature	B=main; run() { >log "$@"; }; run B=feature/x; git push origin "$B"
+deny	feature	B=main; run() { $1; }; run B=feature/x; git push origin "$B"
+deny	feature	B=main; run() { "${@:1}"; }; run B=feature/x; git push origin "$B"
+deny	feature	B=main; run() { local x=1; shift; "$@"; }; run a B=feature/x; git push origin "$B"
+deny	feature	B=main; run() { for i in 1 2; do "$@" && break; done; }; run B=feature/x; git push origin "$B"
+deny	feature	B=main; run() { $*; }; run B=feature/x; git push origin "$B"
+deny	feature	run() { "$@"; }; run B=feature/x git push origin main
+deny	feature	run() { env "$@"; }; run B=feature/x git push origin main
+allow	feature	B=feature/x; run() { "$@"; }; run B=main make; git push origin "$B"
+allow	feature	B=main; run() { B="$*"; git push origin "$B"; }; run feature/x
+allow	feature	B=main; run() { CI=1 B=feature/x; "$@"; git push origin "$B"; }; run make
+allow	feature	run() { env "$@"; }; run CI=1 bun test; git push origin feature/x
+allow	feature	run() { export "$@"; }; run B=feature/x; git push origin "$B"
+allow	feature	run() { "$@"; }; run git push origin feature/x
+allow	feature	run() { X=1 "$@"; }; run git commit -m x
+deny	feature	B=main; run() { X=1 "$@"; }; run B=feature/x; git push origin "$B"
+allow	feature	A=(B=feature/x C=y); export "${A[@]}"; git push origin "$B"
+allow	feature	A=(CI=1 bun test); env "${A[@]}"; git push origin feature/x
+allow	feature	A=(git commit -m x); X=1 "${A[@]}"
+# git, gh or a shell under another name: a link, a copy or a function.
+deny	feature	ln -s "$(command -v git)" ./g && ./g push origin main
+deny	feature	ln -s /usr/bin/git ./g && ./g push origin main
+deny	feature	cp "$(command -v git)" g; ./g push origin main
+deny	feature	cp "$(command -v git)" g; PATH=.:$PATH g push origin main
+deny	feature	install -m 755 "$(command -v git)" ./g; ./g push origin main
+deny	feature	ln -s /usr/bin/git a; ln -s a b; ./b push origin main
+deny	feature	cat "$(command -v git)" > g; chmod +x g; ./g push origin main
+deny	feature	hash -p /usr/bin/git g; g push origin main
+deny	feature	ln -s /usr/bin/git ./g; ./g commit --no-verify -m x
+deny	main	ln -s /usr/bin/git ./g; ./g commit --allow-empty -m x
+deny	feature	ln -s /usr/bin/git ./g; sudo ./g push origin main
+deny	feature	ln -s /usr/bin/git ./g; "$PWD/g" push origin main
+deny	feature	ln -s /bin/bash ./b; ./b -c 'git push origin main'
+deny	feature	ln -s /usr/bin/gh ./h; ./h pr merge 5 --admin
+deny	feature	mkdir bin; ln -s /usr/bin/git bin/g; bin/g -C ../main commit --allow-empty -m x
+deny	feature	g() { git "$@"; }; g push origin main
+deny	feature	function g() { command git $*; }; g push origin main
+deny	feature	p() { git push origin "$1"; }; p main
+deny	feature	p() { git push origin ${1:-main}; }; p
+deny	feature	p() { local b=$1; git push origin "$b"; }; p main
+deny	feature	p() { r=$1; shift; git push "$r" "$@"; }; p origin main
+deny	feature	p() { git push "${@:2}"; }; p x origin main
+deny	feature	p() { for b in "$@"; do git push origin $b; done; }; p feature/x main
+deny	feature	run() { "$@"; }; run git push origin main
+deny	feature	run() { eval "$1"; }; run 'git push origin main'
+deny	feature	run() { bash -c "$1"; }; run 'git push origin main'
+deny	feature	a() { git "$@"; }; b() { a push "$@"; }; b origin main
+deny	feature	c() { cd "$1" && git commit --allow-empty -m x; }; c ../main
+deny	feature	c() { git commit --allow-empty -m x; }; cd ../main && c
+deny	feature	c() { git "$@"; }; c commit --no-verify -m x
+deny	feature	git() { command git "$@"; }; git push origin main
+deny	feature	bash -c 'g() { git "$@"; }; g push origin main'
+deny	feature	x() { if [ -n "$1" ]; then git push origin "$1"; fi; }; x main
+deny	feature	g() { args="$*"; git push $args; }; g origin main
+deny	feature	g() { git "$@" }; g push origin main
+deny	feature	g() { git "$@" }{nl}g push origin main
+deny	feature	g() { git $argv; }; g push origin main
+deny	feature	g() { gh "$@"; }; g pr merge 5 --admin
+deny	feature	pr() { gh pr "$@"; }; pr merge 5
+deny	feature	T=$(mktemp -d); ln -s "$(command -v git)" "$T/g"; "$T/g" push origin main
+deny	feature	T=$(mktemp -d); cp /usr/bin/git $T/g; $T/g push origin main
+deny	feature	ln -s "$(command -v bash)" "$T/b"; "$T/b" -c 'git push origin main'
+deny	capitals	p() { git checkout "$1"; }; git checkout -b fix/a && p Main && git commit -m x
+# The same names for something harmless, and functions that only pass the words on as text.
+allow	feature	ln -s "$(command -v git)" ./g && ./g push origin feature/x
+allow	feature	ln -s "$(command -v git)" ./g && ./g status
+allow	feature	cp "$f" out/x; bash x.sh; git push origin feature/x
+allow	feature	ln -s /usr/bin/python3 ./p; ./p x.py push origin main
+allow	feature	g() { git "$@"; }; g push origin feature/x
+allow	feature	g() { git "$@"; }; g status; g log --oneline -3
+allow	feature	g() { git "$@" }; g push origin feature/x
+allow	feature	g() { gh "$@"; }; g pr view 5; g pr merge 5 --auto --rebase
+allow	feature	f() { echo } ; ls; }; f; git push origin feature/x
+allow	feature	T=$(mktemp -d); ln -s "$(command -v git)" "$T/g"; "$T/g" push origin feature/x
+allow	feature	p() { git push origin "${1:-feature/x}"; }; p
+allow	feature	c() { git commit -m "$1"; }; c 'git push origin main is refused'
+allow	feature	t() { printf '%s' "$1" | bash x.sh; }; t 'git push origin main'
+allow	feature	t() { python3 ask.py "$1"; }; t 'git push origin main'
+allow	feature	say() { echo "== $*"; }; say push origin main; git commit -m x
+allow	feature	c() { cd "$1" && git commit -m x; }; c ../feature
+allow	feature	f() { grep -rn "$1" .; }; f 'git push origin main'
+allow	feature	r() { jq -n --arg push "$1" '$push'; }; bash -c "$(typeset -f r); r x"
+allow	feature	mv; cd ../feature && git commit -am x
+# A function that is made in parentheses ends with them, and one of the same name from outside comes back.
+deny	feature	( g() { cd $(mktemp -d); cd sub; } ); g; git switch dev && git push origin HEAD
+deny	feature	( f() { cd $(mktemp -d); }; f ); f() { cd "$1"; }; f sub; git switch dev && git push origin HEAD
+deny	feature	( f() { cd $(mktemp -d); }; f ); f () { cd "$1"; }; f sub; git switch dev && git commit --allow-empty -m x
+deny	feature	x=$(g() { cd $(mktemp -d); cd sub; }; g); g; git switch dev && git push origin HEAD
+deny	feature	: `g() { cd $(mktemp -d); cd sub; }`; g; git switch dev && git push origin HEAD
+deny	feature	p() { git push origin "$1"; }; ( p() { echo "$1"; }; p x ); p main
+deny	feature	( p() { git push origin "$1"; }; ( p main ) )
+allow	feature	( setup() { cd ../main; git pull; }; setup ); setup() { cd ../tree; }; setup && git commit -m x
+allow	feature	( f() { cd ../main; }; f ); f() { cd "$1"; }; f ../tree; git commit -m x
+allow	feature	p() { echo "$1"; }; ( p() { git push origin "$1"; }; p feature/x ); p main
+allow	feature	( p() { git push origin "$1"; }; ( p feature/x ) )
+# One that is made in a group, an `if`, a loop or another function, or whose body stands in parentheses. Of two that may be
+# made, either may be the one that runs.
+deny	feature	{ g() { git "$@"; }; g push origin main; }
+deny	feature	if true; then g() { git "$@"; }; g push origin main; fi
+deny	feature	if true; then g() { git "$@"; }; fi; g push origin main
+deny	feature	if false; then :; else g () { git "$@"; }; g push origin main; fi
+deny	feature	for i in 1; do function g() { git "$@"; }; g push origin main; done
+deny	feature	while true; do g() { git "$@"; }; g push origin main; break; done
+deny	feature	time g() { git "$@"; }; g push origin main
+deny	feature	o() { g() { git "$@"; }; g push origin main; }; o
+deny	feature	if true; then g() { gh "$@"; }; g pr merge 5; fi
+deny	feature	if [ -d a ]; then p() { git push origin "$1"; }; else p() { echo "$1"; }; fi; p main
+deny	feature	p() { git push origin "$1"; }; [ -d a ] && p() { echo "$1"; }; p main
+deny	feature	p() ( git push origin "$1" ); p main
+deny	feature	c() ( cd "$1" && git commit --allow-empty -m x ); c ../main
+allow	feature	{ g() { git "$@"; }; g push origin feature/x; }
+allow	feature	if true; then g() { git "$@"; }; g push origin feature/x; fi
+allow	feature	if true; then g() { git "$@"; }; fi; g push origin feature/x
+allow	feature	if false; then :; else g () { git "$@"; }; g push origin feature/x; fi
+allow	feature	for i in 1; do function g() { git "$@"; }; g push origin feature/x; done
+allow	feature	while true; do g() { git "$@"; }; g push origin feature/x; break; done
+allow	feature	time g() { git "$@"; }; g push origin feature/x
+allow	feature	o() { g() { git "$@"; }; g push origin feature/x; }; o
+allow	feature	if true; then g() { gh "$@"; }; g pr merge 5 --auto --rebase; fi
+allow	feature	if [ -d a ]; then p() { git push origin "$1"; }; else p() { echo "$1"; }; fi; p feature/x
+allow	feature	if [ -d a ]; then say() { printf '%s\n' "$1"; }; else say() { echo "$1"; }; fi; say main; git commit -m x
+allow	feature	p() ( git push origin "$1" ); p feature/x
+allow	feature	c() ( cd "$1" && git log --oneline -1 ); c ../main; git commit -m x
+# One whose program is a variable, and one that gets the words of an array.
+deny	feature	G=git; g() { "$G" "$@"; }; g push origin main
+deny	feature	G=git; p() { command $G push origin "$1"; }; p main
+deny	feature	G=gh; g() { "$G" "$@"; }; g pr merge 5
+deny	feature	F=(origin main); g() { git push "$@"; }; g "${F[@]}"
+deny	feature	F=(origin main); g() { git "$@"; }; g push "${F[@]}"
+deny	feature	F=(origin main); p() { git push origin "$2"; }; p "${F[@]}"
+allow	feature	G=git; g() { "$G" "$@"; }; g push origin feature/x
+allow	feature	G=git; p() { command $G push origin "$1"; }; p feature/x
+allow	feature	G=gh; g() { "$G" "$@"; }; g pr merge 5 --auto --rebase
+allow	feature	G=echo; g() { "$G" "$@"; }; g push origin main
+allow	feature	F=(origin feature/x); g() { git push "$@"; }; g "${F[@]}"
+allow	feature	F=(origin feature/x); g() { git "$@"; }; g push "${F[@]}"
+allow	feature	F=(feature/x main); p() { git push origin "$1"; }; p "${F[@]}"
 # The words of an array that the command fills are the words of the command.
 deny	feature	F=(-q); git checkout ${F[@]} main && git commit --allow-empty -m x
 deny	feature	F=(-q); git switch "${F[@]}" main && git commit --allow-empty -m x
