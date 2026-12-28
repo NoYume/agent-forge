@@ -565,9 +565,9 @@ start; is "an update over a changed copy" "0 agent-forge updated: 1 new commit(s
 printf '#!/bin/bash\nexit 3\n' >"$c/other/review/home-guard"; commit '.theme = "pink"'; rm "$c/home/.claude/.forge-sync-stamp"
 start; has "a faulty wrapper: the start" "agent-forge: 1 new commit(s) came in on dev, but not everything in the checkout is live: not copied, because the new home-guard doesn't work: it fails. The files in $c/home/.claude/hooks stay as they were." "$out"
 is "a faulty wrapper: the old one runs" ran "$("$c/home/.claude/hooks/home-guard" 'printf ran')"
-# One fails only for hooks, and one only for Bash calls.
+# One fails only for hooks, one only for Bash calls, and one only for those without a snapshot of the shell.
 git -C "$c/other" checkout -q HEAD^ -- review/home-guard; cp -p "$c/other/review/home-guard" "$c/whole"
-for fault in 's/shell="sh"/shell=no-shell/' 's/shell=zsh/shell=no-shell/; s/shell=bash/shell=no-shell/'; do
+for fault in 's/shell="sh"/shell=no-shell/' 's/shell=zsh/shell=no-shell/; s/shell=bash/shell=no-shell/' 's/for shell in .*; do$/for shell in no-shell; do/'; do
   sed "$fault" "$c/whole" >"$c/other/review/home-guard"; commit '.theme = "pink1"'; rm "$c/home/.claude/.forge-sync-stamp"
   start; has "$fault" "not copied, because the new home-guard doesn't work: " "$out"; has "$fault: why" no-shell "$out"
 done

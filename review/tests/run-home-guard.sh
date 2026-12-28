@@ -35,7 +35,7 @@ copy "$tmp/guard"
 run() { local rc=0; "$guard" "$1" 2>&1 </dev/null || rc=$?; printf 'rc=%s' "$rc"; }
 
 # --- The command arrives unchanged. Stand-ins for the three shells print what they were given.
-for name in sh bash zsh; do
+for name in sh bash zsh fish; do
   printf '#!/bin/bash\nprintf "%%s got %%s [%%s]" "${0##*/}" "$1" "$2"\n' >"$tmp/bin/$name"; chmod 755 "$tmp/bin/$name"
 done
 mkdir -p "$home/.claude"
@@ -45,6 +45,22 @@ for name in bash zsh; do
   text="source /x/.claude/shell-snapshots/snapshot-$name-1-a.sh 2>/dev/null || true && eval '$odd'"
   is "a Bash call goes to $name, unchanged" "$name got -c [$text]rc=0" "$(PATH=$tmp/bin:$PATH run "$text")"
 done
+# Without a snapshot it is the shell that Claude Code picks: CLAUDE_CODE_SHELL, then SHELL, then a zsh or bash that is there.
+while IFS='|' read -r want claude_shell login; do
+  for front in '' 'source /x/another-form.sh 2>/dev/null || true && '; do
+    text="$front{ \\builtin shopt -u extglob failglob || \\builtin setopt NO_EXTENDED_GLOB; } >/dev/null 2>&1 || true && eval '$odd'"
+    is "a Bash call without a snapshot, CLAUDE_CODE_SHELL '$claude_shell', SHELL '$login'" "$want got -c [$text]rc=0" \
+      "$(export CLAUDE_CODE_SHELL=$claude_shell SHELL=$login PATH=$tmp/bin:$PATH; [[ -n $claude_shell ]] || unset CLAUDE_CODE_SHELL; run "$text")"
+  done
+done <<EOF
+zsh||$tmp/bin/zsh
+bash||$tmp/bin/bash
+bash|$tmp/bin/bash|$tmp/bin/zsh
+zsh|$tmp/bin/fish|$tmp/bin/zsh
+bash|$tmp/none/zsh|$tmp/bin/bash
+zsh||$tmp/bin/fish
+zsh||
+EOF
 is "a snapshot's name further back doesn't choose the shell" "sh got -c [cat /x/shell-snapshots/snapshot-zsh-1.sh]rc=0" "$(PATH=$tmp/bin:$PATH run 'cat /x/shell-snapshots/snapshot-zsh-1.sh')"
 
 # --- It takes the shell's place: status, signals, input, open files and the process number are the command's own.
@@ -127,6 +143,7 @@ is "sync.sh sees that it can't write hooks/" "rc=1" "$(run "bash -c '[[ -w \"$cl
 is "a memory file is made, changed and deleted" "rc=0" "$(run "mkdir '$claude/projects/m' && echo a >'$claude/projects/m/a' && echo b >'$claude/projects/m/a' && rm -r '$claude/projects/m'")"
 is "a plugin keeps its own files" "rc=0" "$(run "echo a >'$claude/plugins/data/p/a' && mv '$claude/plugins/data/p/a' '$claude/plugins/data/p/b' && rm '$claude/plugins/data/p/b'")"
 is "a new archive" "rc=0" "$(run "tar -czf '$backups/claude-2.tar.gz' -C '$home' .claude && chmod 600 '$backups/claude-2.tar.gz' && tar -tzf '$backups/claude-2.tar.gz' | grep -q settings.json")"
+is "a whole archive gets its name in ~/Backups" "rc=0" "$(run "tar -czf '$home/new' -C '$home' .claude && mv '$home/new' '$backups/claude-3.tar.gz' && tar -tzf '$backups/claude-3.tar.gz' | grep -q settings.json")"
 is "a new copy in a new folder" "rc=0" "$(run "mkdir '$backups/n' && cp '$claude/settings.json' '$backups/n/' && cmp '$claude/settings.json' '$backups/n/settings.json'")"
 is "a new file elsewhere" "rc=0" "$(run "echo a >'$home/a' && rm '$home/a'")"
 
@@ -183,7 +200,7 @@ copy "$broken"; head -n 1 "$script" >"$broken/home-guard"; asks "the first line 
 copy "$broken"; head -n 9 "$script" >"$broken/home-guard"; asks "9 lines of the wrapper" "$broken/home-guard" 1 "$broken/home-guard"
 copy "$broken"; grep -v '/settings.json' "$script.sb" >"$broken/home-guard.sb"; asks "a profile without the settings" "$broken/home-guard" 1 "can still write $live"
 asks "no wrapper" "$tmp/none" 1 "$tmp/none"
-for fault in 's/shell="sh"/shell=no-shell/' 's/shell=zsh/shell=no-shell/'; do
+for fault in 's/shell="sh"/shell=no-shell/' 's/shell=zsh/shell=no-shell/' 's/for shell in .*; do$/for shell in no-shell; do/'; do
   copy "$broken"; sed "$fault" "$broken/home-guard" >"$broken/x"; cat "$broken/x" >"$broken/home-guard"; asks "$fault" "$broken/home-guard" 1 "no-shell"
 done
 mkdir "$tmp/z"; echo "echo hello" >"$tmp/z/.zshenv"; ZDOTDIR=$tmp/z asks "a .zshenv that prints something" "$tmp/guard/home-guard" 0
