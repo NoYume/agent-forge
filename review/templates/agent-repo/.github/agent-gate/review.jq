@@ -29,7 +29,8 @@
 # The record's own rounds counts the runs that ended red after a push or with a reply to read, and its
 # held says the PR got needs-review for three of them. A record from before the count has neither.
 # reviewed is {head, base, files}: the commit the last finished review read, the PR's base then, and the PR's files there. It
-# is null before the first one. files is null when the record was too large to keep them (stored in common.jq).
+# is null before the first one. files is null when the record was too large to keep them (stored in common.jq), or when a run
+# since that review saw the PR against another base.
 # reviews counts the reviews of the PR that finished, and nothing sets it back. A record reviewed
 # before this count has no reviews and never gets one, because the number can't be known.
 # notes is what the last review says beside its findings: {nits, pre_existing, not_checked, left_out,
@@ -437,9 +438,11 @@ def decide($f; $r):
 
 # A record without the files of its last review has them again on that commit, where they are the PR's. Against another base
 # the PR can have other files on the same commit. When the head moved back to that commit under the run, the facts hold the
-# files of the one it read.
+# files of the one it read. The files of a review against another base say nothing about what the PR changes against this one,
+# so they go. A record whose review named no base keeps its files.
 ($facts[0] | if .record.reviewed.files == null and .record.reviewed.head == .head and .record.reviewed.base == .base
                 and ($result[0].read_head // .head) == .head
-             then .record.reviewed.files = .files else . end) as $f
+             then .record.reviewed.files = .files
+             elif (.record.reviewed.base // .base) != .base then .record.reviewed.files = null else . end) as $f
 | if $what == "plan" then {plan: plan($f), level: level($f)}
   else decide($f; $result[0]) end

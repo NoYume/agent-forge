@@ -169,11 +169,12 @@ case $cmd in
       #     had added, renamed or copied it.
       #   - In the PR's list only: a removed file was in the last commit. Of any other, last/ need not
       #     have it, and one it lacks is shown as added.
-      # A record with no list of files says nothing about that commit, so it can't be compared.
+      # A record with no list of files says nothing about that commit, so it can't be compared. Nor can one
+      # whose list is of a review against another base, because that review may not have read all the PR's files.
       jq -r 'def status: split(" ")[1] | split(":")[0];
              def with_old_names: . as $list
                | ([$list[] | select(status == "renamed") | {key: (split(" ")[2:] | join(" ")), value: "- removed -"}] | from_entries) + $list;
-             if (.record.reviewed.files | type) != "object" then "x" else
+             if (.record.reviewed.files | type) != "object" or (.record.reviewed.base // .base) != .base then "x" else
                (.record.reviewed.files | with_old_names) as $old | (.files | with_old_names) as $new
                | ($old + $new) | keys[] | . as $p | select($old[$p] != $new[$p])
                | if test("[\u0000-\u001f\u007f]") or (split("/") | length == 0 or any(. == "" or . == "." or . == "..")) then "x"
