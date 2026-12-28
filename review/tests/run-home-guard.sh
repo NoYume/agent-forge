@@ -192,13 +192,18 @@ copy "$broken"; sed "s|^home=.*|home='/'|" "$broken/home-guard" >"$broken/x"; ca
 # --- The question that settings.sh asks before it names the wrapper, and doctor.sh at each start. It has to notice what the
 # wrapper itself can't: a file that is empty, and a whole profile that protects less.
 eval "$(sed -n '/^works() {/,/^}/p' "$here/../../scripts/settings.sh")"
-fill; live=$claude/settings.json
+fill; live=$claude/settings.json CLAUDE=$claude
 asks() { local rc=0; why=''; works "$2" || rc=$?; is "$1: the status" "$3" "$rc"; if (( rc )); then has "$1: the reason" "$4" "$why"; fi; }
 asks "a whole wrapper" "$tmp/guard/home-guard" 0
 copy "$broken"; : >"$broken/home-guard"; asks "an empty wrapper" "$broken/home-guard" 1 "does nothing"
 copy "$broken"; head -n 1 "$script" >"$broken/home-guard"; asks "the first line of the wrapper" "$broken/home-guard" 1 "does nothing"
 copy "$broken"; head -n 9 "$script" >"$broken/home-guard"; asks "9 lines of the wrapper" "$broken/home-guard" 1 "$broken/home-guard"
 copy "$broken"; grep -v '/settings.json' "$script.sb" >"$broken/home-guard.sb"; asks "a profile without the settings" "$broken/home-guard" 1 "can still write $live"
+copy "$broken"; grep -v '/.claude/hooks"' "$script.sb" >"$broken/home-guard.sb"; asks "a profile without hooks/" "$broken/home-guard" 1 "can still write $live or $claude/hooks"
+# The owner can have locked the file, or it is gone.
+copy "$broken"; grep -vE '/settings.json|/.claude/hooks"' "$script.sb" >"$broken/home-guard.sb"
+chmod 444 "$live"; asks "a locked file and a profile that protects nothing" "$broken/home-guard" 1 "can still write"; asks "a locked file and a whole wrapper" "$tmp/guard/home-guard" 0
+rm -f "$live"; asks "no file and a profile that protects nothing" "$broken/home-guard" 1 "can still write"; asks "no file and a whole wrapper" "$tmp/guard/home-guard" 0; fill
 asks "no wrapper" "$tmp/none" 1 "$tmp/none"
 for fault in 's/shell="sh"/shell=no-shell/' 's/shell=zsh/shell=no-shell/' 's/for shell in .*; do$/for shell in no-shell; do/'; do
   copy "$broken"; sed "$fault" "$broken/home-guard" >"$broken/x"; cat "$broken/x" >"$broken/home-guard"; asks "$fault" "$broken/home-guard" 1 "no-shell"
