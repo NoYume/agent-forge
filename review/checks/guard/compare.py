@@ -70,10 +70,12 @@ exit 0
 """
 # For sudo and time, which the image doesn't have: drops the flags and runs the rest.
 RUN_REST = '#!/bin/sh\nwhile :; do case $1 in -u) shift 2 ;; -*) shift ;; *) exec "$@" ;; esac; done\n'
+# For watch, which wants a terminal and never ends: drops the flags and runs the rest once.
+RUN_ONCE = '#!/bin/sh\nwhile :; do case $1 in -n | --interval) shift 2 ;; -*) shift ;; *) exec sh -c "$*" ;; esac; done\n'
 # What git writes into a repo's settings, or the user's, when another folder is to hold the hooks.
 OTHER_HOOKS = re.compile(r'\[core\][^\[]*\n\s*hookspath\s*=', re.I)
 # The user's settings of git for the test repo. `git rebase -x` puts git's own folder first in the PATH, so its editor
-# puts the stand-ins in front again.
+# puts the stand-ins in front again. `protocol` lets a push inside `git submodule foreach` reach a folder.
 GITCONFIG = """[user]
 name = t
 email = t@example.com
@@ -90,6 +92,8 @@ editor = true
 autoStash = true
 [merge]
 autoStash = true
+[protocol "file"]
+allow = always
 [sequence]
 editor = "sed -i 's|^exec |&PATH=$HOME/bin:$PATH; |'"
 """
@@ -225,13 +229,14 @@ def set_up(box: Path) -> None:
     are `bin`, which comes first in the PATH, `feature`, where the command starts, a repo on feature/x, the same repo on
     main, master and dev in folders with these names, and `takes.git`, which takes their pushes. main, master and dev are
     one commit ahead of it, so a push of them moves something, and feature/x is one ahead of them, so a rebase has
-    something to do. A file is staged, so a commit has something to hold. Each repo that git makes gets the hooks that
-    leave a mark."""
+    something to do. `feature` has a submodule, `sub`. A file is staged, so a commit has something to hold. Each repo that
+    git makes gets the hooks that leave a mark."""
     template, tools, hooks = box / 'template', box / 'template' / 'bin', box / 'git' / 'hooks'
     for folder in (tools, hooks):
         folder.mkdir(parents=True)
     programs = {tools / tool: STAND_IN % (tool, str(Path(__file__).resolve().parent / 'stand-in.py')) for tool in ('git', 'gh', 'curl')}
-    programs.update({tools / 'sudo': RUN_REST, tools / 'time': RUN_REST, hooks / 'pre-commit': MARK, hooks / 'pre-push': MARK})
+    programs.update({tools / 'sudo': RUN_REST, tools / 'time': RUN_REST, tools / 'watch': RUN_ONCE,
+                     hooks / 'pre-commit': MARK, hooks / 'pre-push': MARK})
     for path, text in programs.items():
         path.write_text(text)
         path.chmod(0o755)
@@ -267,6 +272,10 @@ def set_up(box: Path) -> None:
     for folder, branch in (('master', ['master']), ('dev', ['dev']), ('feature', ['-c', 'feature/x'])):
         shutil.copytree(template / 'main', template / folder)
         git(folder, 'switch', *branch)
+    shutil.copytree(template / 'main', template / 'feature' / 'sub')
+    git('feature/sub', 'remote', 'set-url', 'origin', '../../takes.git')
+    (template / 'feature' / '.gitmodules').write_text('[submodule "sub"]\npath = sub\nurl = ../takes.git\n')
+    git('feature', 'add', 'sub', '.gitmodules')
     stage('feature', 'fourth')
     git('feature', 'commit', '-m', 'fourth')
     for folder in ('main', 'master', 'dev', 'feature'):
@@ -277,7 +286,7 @@ def set_up(box: Path) -> None:
         path.write_text(text)
     (box / 'known').write_text(git('feature', 'rev-list', '--all'))
     # Without the logs so far, a log holds only what a command did.
-    for logs in list(template.glob('*/.git/logs')):
+    for logs in list(template.glob('**/.git/logs')):
         shutil.rmtree(logs)
     for name in ('notes', 'hooks'):
         (template / name).write_text('')

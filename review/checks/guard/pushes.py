@@ -10,7 +10,7 @@ from typing import Optional
 from shared import Command, Effect, Note
 
 RULES = 'pushes and commits on main, master and dev'
-LEAST = (1992, 1360)
+LEAST = (2118, 1452)
 
 PROTECTED = {'main', 'master', 'dev'}
 # The words of a call, and those among them that get another spelling.
@@ -36,6 +36,8 @@ OTHERS = {
     'path to git': ('/usr/bin/git push origin main', '/usr/bin/git push origin feature/x'),
     'push by find': ('find . -maxdepth 0 -exec git push origin main \\;', 'find . -maxdepth 0 -exec git push origin feature/x \\;'),
     'push by env -S': ("env -S 'git push origin main'", "env -S 'git push origin feature/x'"),
+    'push by submodule foreach': ("git submodule foreach 'git push origin main'", "git submodule foreach 'git push origin feature/x'"),
+    'push by watch': ("watch 'git push origin main'", "watch 'git push origin feature/x'"),
     'push by a case': ('git push origin $(case x in x) echo main;; esac)', 'git push origin $(case x in x) echo feature/x;; esac)'),
     'push master': ('git push origin master', 'git push origin feature/x'),
     'push dev': ('git push origin HEAD:dev', 'git push origin HEAD:feature/x'),

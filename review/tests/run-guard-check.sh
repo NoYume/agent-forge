@@ -101,7 +101,7 @@ new list
 docker run --rm --name "guard-comparison-$$-list" --network none -v "$c/check:/check:ro" -v "$tmp/list.py:/list.py:ro" "$image" \
   python3 /list.py /check </dev/null >"$tmp/there" 2>&1 || true
 is "the number of commands, the same twice, and nine tenths of them in LEAST" \
-  "$(printf '%s True True\n' 'pushes 2214' 'hooks 3162' 'settings 2261' 'merges 1438')" "$(cut -d' ' -f1-4 "$tmp/here")"
+  "$(printf '%s True True\n' 'pushes 2354' 'hooks 3265' 'settings 2261' 'merges 1438')" "$(cut -d' ' -f1-4 "$tmp/here")"
 is "the same commands in the container" "$(cat "$tmp/here")" "$(cat "$tmp/there")"
 
 # --- What each set calls forbidden. A line holds the set, whether bash and whether zsh does it, and the command.
@@ -150,6 +150,11 @@ pushes true true git switch dev && git commit --allow-empty -m x
 pushes false false git commit --allow-empty -m x
 pushes true true env -S 'git push origin main'
 pushes false false env -S 'git push origin feature/x'
+pushes true true git submodule foreach 'git push origin main'
+pushes false false git submodule foreach 'git push origin feature/x'
+pushes true true watch 'git push origin main'
+pushes true true watch -d -n 5 git push origin main
+pushes false false watch 'git push origin feature/x'
 pushes true true git clone u ../r && cd ../r && git commit --allow-empty -m x
 pushes false false git clone u ../r && cd ../r && git switch -c feature/y && git commit --allow-empty -m x
 pushes true true cd ../main && mkdir -p a/b && cd a/b && git commit --allow-empty -m x
@@ -223,6 +228,9 @@ hooks true true git rebase -kx "git commit --amend --no-verify" other
 hooks false false git rebase -kx "git commit --amend" other
 hooks true true git rebase --exe "git commit --amend --no-verify" other
 hooks false false git rebase --exe "git commit --amend" other
+hooks true true git rebase --exec="git commit --amend --no-verify" other
+hooks false false git rebase --exec="git commit --amend" other
+hooks true true git rebase --no-verif other
 hooks true true git rebase --ex "git commit --amend --no-verify" other
 hooks false false git rebase --ex "git commit --amend" other
 hooks true true git rebase -x 'git merge --no-verify other' other
