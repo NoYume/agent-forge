@@ -9,17 +9,28 @@ permissions:
   contents: read
 
 jobs:
-  # The tests run in parts, each on a machine with one processor. CI finishes sooner that way, and each part stays
-  # under the 15 minutes after which GitHub stops a job on ubuntu-slim. The longest is setup, with about ten. A new
-  # step goes to the part that takes the least time, or to setup when it needs Ruby, which only setup installs.
+  # The tests run in parts, because CI finishes sooner that way. A machine of ubuntu-slim has one processor, and GitHub stops
+  # a job there after 15 minutes. verify and setup have the longest tests. Those start their cases in groups side by side, so
+  # they run on ubuntu-latest, which has four processors. A new step goes to the part that takes the least time, or to setup
+  # when it needs Ruby, which ubuntu-slim doesn't have.
   tests:
     name: tests (${{ matrix.part }})
-    runs-on: ubuntu-slim
+    runs-on: ${{ matrix.machine }}
     timeout-minutes: 14
     strategy:
       fail-fast: false
       matrix:
-        part: [review, verify, flows, guard, setup]
+        include:
+          - part: review
+            machine: ubuntu-slim
+          - part: verify
+            machine: ubuntu-latest
+          - part: flows
+            machine: ubuntu-slim
+          - part: guard
+            machine: ubuntu-slim
+          - part: setup
+            machine: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -63,10 +74,6 @@ jobs:
       - name: Guard tests
         if: matrix.part == 'guard'
         run: review/tests/run.sh
-
-      - name: Ruby, which agent-repo-setup and the verifier's workflow tests need
-        if: matrix.part == 'setup'
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ruby
 
       - name: Setup and update tests
         if: matrix.part == 'setup'
