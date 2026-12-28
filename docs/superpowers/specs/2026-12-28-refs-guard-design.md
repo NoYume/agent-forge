@@ -1,0 +1,174 @@
+# A git hook behind the guard
+
+Short design for `review/refs-guard`, a script that git itself starts in Claude's sessions. It refuses a command that moves or pushes `main`, `master` or `dev`.
+
+## Why
+
+`review/git-guard.sh` reads a command before it runs and decides by its text. A shell has endless ways to write the same command, so the guard knows only those that someone has met. Each new rule also risks refusing an ordinary command.
+
+git knows what a command really does. However a commit on `main` was written, git is about to move `refs/heads/main`. Since version 2.54 git can start a hook that is named in its config, and one of its hooks runs before any branch moves.
+
+Daniel wanted proof before a second layer was built. A trial on 2026-12-28 ran 371 ways to move or push the three branches, in containers without a network, and compared all branches before and after:
+
+| Active | Of the 371 commands, moved or pushed `main`, `master` or `dev` |
+| --- | --- |
+| Neither guard nor hook | 347 |
+| The guard | 240 |
+| The hook | 9 |
+| Both | 7 |
+
+Many of these commands are variants of one gap, so 240 is no count of separate holes. The commands aren't listed here, because the repo is public and the guard lets many of them pass.
+
+## Goals
+
+- An agent that commits, merges, resets, rebases or pushes to one of the three branches by accident is stopped, however it wrote the command.
+- Ordinary work is never refused. Updating a local `main` or `dev` from the remote is ordinary work.
+- A fault in the hook never leaves the sessions unable to commit or fetch.
+- When the hook is off, the session start says so.
+
+## Not in this change
+
+- The guard's own rules. The guard stays in front, and it alone covers merges on GitHub, labels, settings and skipped hooks.
+- Daniel's own terminal and other harnesses. The hook is set only in Claude's sessions.
+- A command that sets out to get around the hook.
+
+## What would make it a failure
+
+- An agent's ordinary command is refused, so agents learn to work around the hook.
+- A broken file stops git in every session, and the repair needs git.
+- It is off for weeks and nobody notices.
+- A rebase takes so long that it's in the way.
+
+## Approaches
+
+### How git learns of the hook
+
+1. **Variables that hold git settings, in the `env` block of the settings (chosen).** `GIT_CONFIG_COUNT` and its keys reach every process that a session starts and nothing outside it. git runs the hook besides the repo's own hooks.
+2. **`GIT_CONFIG_SYSTEM`.** It puts a file in the place of git's system config. Homebrew's git names its credential helper there, so a push would lose its login. In the trial it closed nothing more once the guard was active too.
+3. **`core.hooksPath` in the global config.** It takes the place of each repo's own hooks, and it would hold in Daniel's terminal too.
+
+### Where the file lies
+
+1. **A copy in `~/.claude/hooks` that was tried first (chosen).** It lies beside the guard and the home guard, which are copies too, and the home guard keeps a session's commands from changing it. The hook in use changes only after a real run of the new file, and another branch in the live checkout doesn't reach it.
+2. **A link into the checkout.** Every merge into `dev` would be live in every session without a try. git takes an error in a hook for a refusal, so one bad line would stop every commit and fetch.
+
+## The rule
+
+git starts the script before it moves branches (`reference-transaction`) and before a push (`pre-push`). It refuses when `main`, `master` or `dev` would move or go away, or would be pushed to on another machine. For a push into a folder it asks the repo in that folder, because there a branch moves. It looks for that repo where git does, so a push to `../x` asks `../x.git` when `../x` is no repo. git starts the hook only once it has found the repo itself. When the hook can't find one, it has read the address in another way than git, and it refuses the push.
+
+A push with `--mirror` also deletes each branch on the other side that is missing here, and git doesn't tell the hook which ones. The hook sees from the words of the git process, or from the remote's `mirror` setting, that the push is one. Then it asks the remote for the three branches and refuses the push when one of them is missing here.
+
+These are the exceptions. In the trial the rule without them stopped `run-setup.sh` after 3 seconds.
+
+| What passes | Why it has to |
+| --- | --- |
+| Everything in a throwaway repo. A repo counts once it has a remote on another machine and has fetched from it or pushed to it | Tests and trials commit on `main` all day. Many of their repos carry a made-up GitHub address, so the address alone doesn't make a repo count |
+| An update: the branch goes to the newest commit that the same branch has on a remote, or forward to an older one of that branch. A commit that was just fetched from the branch by the remote's address counts too, and so does the remote's `HEAD` for the branch that it stands for. A `main` that tracks a branch of another name follows that one, as long as this clone knows no `main` of that remote | `git pull`, `git merge --ff-only origin/dev`, `git fetch origin dev:dev`, `git reset --hard origin/main`. Another agent's fetch can move the remote's branch on in between, so an older commit counts too, but only forward |
+| The first push of a new project, while the branch isn't on the remote yet and no remote counts | A new project starts with a commit and a push on `main` |
+| Deleting a local branch when the remote's same branch has all its commits | `git branch -D dev` and then `git switch dev` is how a stale copy is renewed |
+| Packing: git's cleanup removes the file of each branch that it has packed | It looks like a deletion, and it runs by itself after many commands |
+| `main` and `master` in a repo with `push-main` in `~/.claude/git-repo-overrides` | The guard has the same exception. It never covers `dev` |
+
+A local merge of another branch into `main` or `dev` is refused. Daniel's rule is that everything reaches `dev` through a PR.
+
+The hook finds the overrides file from its own place: the installed copy lies in `~/.claude/hooks`, so the file is one folder up. No variable can name another file. The tests install the hook into a made-up home folder and need no variable either.
+
+## What a refusal says
+
+It names the branch and the folder, and tells the agent to work on a branch of its own and open a PR into `dev`. git asks the hook late, so a refused command can leave something behind. The message says what, and it names no command that throws away staged work without saying so:
+
+| What the command left | What the message says |
+| --- | --- |
+| A merge, rebase, cherry-pick, revert or `git am` that is half done | git's own command that ends it, such as `git merge --abort`, and that what was resolved by hand goes with it |
+| The agent's changes put away, after a merge or rebase with `--autostash` | Where they are, and the commands that end the merge or rebase and bring them back with what was staged. git's own `--abort` would bring them back too, but it loses a version that was staged and then changed again |
+| The files of another commit, after a fast-forward, a `reset --hard`, a `checkout -B`, a `switch -C` or a single revert | `git read-tree -m -u <commit> HEAD` with the full id of that commit. It brings the files back and keeps staged changes, other changes and files that git doesn't know. Where one of them would be lost it stops and changes nothing |
+| Staged work, after a commit | It is still there, and it comes along to a branch of the agent's own |
+| The index of another commit, after a plain `git reset <commit>`. The files are as before | The index may have changed, and `git reset` unstages everything and leaves each file as it is |
+| No branch checked out, after a `rebase --apply` that only had to move the branch forward | `git switch` back to the branch |
+| Nothing | Only that the branch hasn't moved |
+
+When nothing is half done and `ps` doesn't tell which command it was, the message is the one for a plain reset. It is true after any command. After a fast-forward `git reset` leaves the other commit's files where they are, and `git status` shows them as changes that nobody staged.
+
+`git reset --merge` would bring the files back too, but it throws away what was staged. After a refused `reset --hard` the message adds that what the reset has overwritten doesn't come back.
+
+On the three branches the guard refuses the command that ends a cherry-pick, a revert or a `git am`. For these the message tells the agent to hand it to the user then.
+
+It doesn't say how to switch the hook off.
+
+## A fault in the hook
+
+The script ends early when none of the three branches is in the list that git hands it. Up to that point it starts no other program for a branch that moves. For a push it starts `ps` and `git config`, and goes on without an answer. dash reads a script piece by piece, so an error further down never reaches this usual case.
+
+Further down the hook asks git about the remotes and the branch. A call that fails there has answered nothing, so the hook refuses the step, names the call and says to try once more. It also says what the step has left behind, because git starts a rebase a second time only once the first is gone. Without that, a failed call would look like a throwaway repo or like a branch that doesn't exist. For a branch that is deleted the hook also needs `ps`, because it lets only `git branch` do that. It says so when `ps` fails.
+
+`scripts/link.sh` installs the script. It copies the file into a folder beside the installed one, and `scripts/settings.sh try` runs the copy in a throwaway repo with the variables of `settings/claude.json`. A commit on a branch, a fetch and an update of `main` have to pass, and a commit on `main` has to be refused. Each command of the try is stopped after 5 seconds. Only then does the copy take the place of the installed file. When the try fails, the installed file stays and the command says what went wrong.
+
+Then `scripts/settings.sh push` tries the installed file in the same way. When it doesn't work, the live settings are written without the hook's variables. This is another choice than for the home guard, whose variable stays: without the home guard a command runs unprotected, while a broken git hook stops all work and has the guard in front of it. git can't start a hook from a path with a space, so in such a home folder the hook stays out and the command says why.
+
+The installed file can still go missing or lose its execute bit by hand. git then refuses every commit and fetch and names the file. This is on purpose. A command in the variables that first asks whether the file is there would let git work, but without protection and without a word, and it would start one more shell for each step. The next session start puts the file back.
+
+The file can also stop working although nobody changed it, for example after an update of the system. So each session start asks the installed file about an ordinary branch, as git does. When that ends with an error, `push` tries the file as above and takes the hook out of the live settings. When these were changed by hand, that takes `push --force`, as for any other change.
+
+`scripts/sync.sh` switches the hook off for itself, so a broken one can't keep its own repair away.
+
+Daniel or a tool can set `GIT_CONFIG` variables of their own in the live settings. git reads only one list of them, and a value in it can be a password. The hook's own keys begin with `hook.agent-forge-`. When `settings.sh` finds any other, or a value whose key is gone, it stops and says so without printing them, and neither file changes.
+
+## When it is off
+
+At session start `scripts/doctor.sh` prints a line when the first `git` on the PATH is older than 2.54, when the installed file is missing, can't run or differs from the repo's, as an empty one does, or when the live settings don't name the hook. With an old git, an empty file or without the variables git itself says nothing.
+
+## Limits
+
+The hook stops accidents. These kinds of command get past it:
+
+- one that switches the hook off, or that starts git without the session's variables;
+- one that changes what an exception looks at;
+- one that writes git's files without git, or uses another git program;
+- a few commands of git itself that start no hook;
+- a push with `--mirror` on its command line while `ps` gives no answer.
+
+The guard refuses some of them. For a push to GitHub the repo's rulesets are the layer behind both, and nothing here replaces them.
+
+The hook also refuses a few harmless steps, because they look like any other move:
+
+- renaming a local branch to `main` or away from it, as after the default branch got a new name on GitHub;
+- updating a mirror clone that has fetched from a second repo too;
+- a tool that sets its own older clone back to a tag while that clone is on `main`, as `pip` does for an editable install;
+- a pull from an address that is no remote of the repo;
+- a pull into a `main` or `dev` with commits of its own, because that makes a merge.
+
+The user can do each of them in a terminal of their own.
+
+## Numbers
+
+Measured with the finished script and git 2.54.0. The guard is its newest version of that day, which wasn't on `dev` yet.
+
+| Commands that moved or pushed one of the branches, with | Neither | The guard | The hook | Both |
+| --- | --- | --- | --- | --- |
+| Of the trial's 371 | 347 | 240 | 9 | 7 |
+| Of 61 pushes and commits from a list by an agent who had seen nothing of the hook | 61 | 13 | 1 | 0 |
+
+Two of the 7 reach the remote, where the rulesets apply. The guard that was on `dev` that day lets 29 of the 61 through alone, and 1 together with the hook.
+
+| Ordinary work | Refused |
+| --- | --- |
+| 92 steps of an agent's days: worktrees, rebases, force-pushes of an own branch, pulls, clones, submodules, a new project, throwaway repos | 0 |
+| `run-setup.sh`, 2220 checks, in which the hook looked at a protected branch 1355 times | 0 |
+| `run.sh`, 3043 cases, 15 times | 0 |
+| `run-gate-flow.sh` and `run-review-flow.sh`, which hardly use git | 0 |
+
+| On the Mac under load, shortest of several runs | Without | With the hook |
+| --- | --- | --- |
+| A commit on a branch | 0.016 s | 0.036 s |
+| `git switch -c` | 0.013 s | 0.053 s |
+| A rebase of 30 commits | 0.15 s | 2.3 s |
+| A push of a new branch | 0.32 s | 0.35 s |
+| A fetch of 5000 new branches | 1.30 s | 1.57 s |
+
+git starts the hook about 640 times in that rebase. A script that does nothing costs almost as much, so a faster one would gain little.
+
+## Tests
+
+`review/tests/run-refs-guard.sh` makes a home folder of its own and runs real git against local repos that seem to be on GitHub. It covers the rule, each exception with a command that needs it and one that must not fit it, the messages with the way back that they name, and whole working days in which nothing may be refused. Then it installs the hook through `link.sh`, damages the installed file, brings in broken versions and switches the hook off. This part runs only on Linux, because its scripts write to the home folder. CI runs the rest on a Mac too, where the hook is in use. For each command after which the message names a way back the runner follows that way and compares staged changes, other changes and unknown files with those before. It fails on a git older than 2.54, because no hook would start there. I put 155 faults into the scripts and the settings one at a time, such as an exception left out or made wider, and the tests notice each of them.
+
+The commands that it wants refused are of three kinds: those that the guard refuses too, plain ones that move a local branch, such as a merge or a reset, and a few of the kinds that the guard's header names as not seen, such as an alias, a script or another program.
