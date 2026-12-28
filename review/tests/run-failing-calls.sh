@@ -880,6 +880,28 @@ for end in 'kill -KILL $$' 'exit 2'; do
   printf '%s\n' '#!/usr/bin/env bash' 'echo "3 of 3 other checks pass"' "$end" 'echo "4 of 4 checks pass"' >"$t/review/tests/run-labels.sh"
   check --all; says "a runner that ends with '$end' after a total" 2 "run-labels"; is "'$end': it judges nothing" "" "$said"
 done
+# Some runners have their tests in groups, and go on after one that stopped.
+printf '%s\n' '#!/usr/bin/env bash' 'echo "FAIL  one group stopped before its end"' 'echo "3 of 4 checks pass"' 'exit 1' >"$t/review/tests/run-labels.sh"
+check --all; says "a group of tests that stops halfway" 2 "one group stopped before its end"; is "it judges nothing either" "" "$said"
+# A test kills the wrapper while a call fails. It removes what that leaves: the script and the wrapper's folder.
+printf '%s\n' '#!/usr/bin/env bash' 'jq . /dev/null || [[ -z ${NOTE:-} ]] || { echo $$ >"$OUT/pids"; echo "$FC_BOX" >"$NOTE"; exec sleep 60; }' >"$t/review/labels"
+cat >"$t/review/tests/run-labels.sh" <<'IN'
+#!/usr/bin/env bash
+export NOTE=$OUT/note
+"${BASH_SOURCE%/*}/../labels" &
+for i in $(seq 300); do [[ ! -s $NOTE ]] || break; sleep 0.1; done
+kill -KILL $! "$(cat "$OUT/pids")"; rm -rf "$(cat "$NOTE")"
+echo "1 of 1 pass"
+IN
+world true; check --all; says "a wrapper that is killed" 2 "run-labels let 1 calls fail, and what came of 1 of them is missing."; is "it judges nothing, killed" "" "$said"
+gone "a wrapper that is killed"; tree
+# A wrapper that failed says why.
+cat >"$t/review/tests/run-labels.sh" <<'IN'
+#!/usr/bin/env bash
+cd "${BASH_SOURCE%/*}/../../../report" && mkdir sites && touch sites/a..1 sites/a..2
+echo '{"script": "labels", "result": "error", "status": [null, null], "says": "too many"}' >rows.0.jsonl; echo "1 of 1 pass"
+IN
+check --all; says "a wrapper that failed after it chose a call" 2 "labels: too many"
 # On a full disk the wrapper can make its file, and nothing gets into it.
 printf '%s\n' '#!/usr/bin/env bash' ': >"${BASH_SOURCE%/*}/../../../report/rows.0.jsonl"' 'echo "1 of 1 pass"' >"$t/review/tests/run-labels.sh"
 check --all; says "a wrapper that can't write" 2 "run-labels"
@@ -974,13 +996,18 @@ join rows --all; says "an exception that fits nothing" 1 "exceptions.tsv, line 2
 join rows --script ready; last "an exception that fits nothing, with --script" 0 "1 scripts, 5 different calls, 0 red, 1 listed, 0 exceptions"
 except ask.sh 'jq -e' why
 join red --all; says "an exception that fits two calls" 1 "exceptions.tsv, line 2 fits more than one call, so it excuses none: ask.sh, \"jq -e\". Give it a longer part of one of them:
-  jq at ask.sh:5 (called from ready:7)
-  jq at ask.sh:5 (called from ready:8)"
+  jq -e .draft …/pr.json at ask.sh:5 (called from ready:7)
+  jq -e .label …/pr.json at ask.sh:5 (called from ready:8)"
 last "and excuses none" 1 "2 scripts, 7 different calls, 3 red, 1 listed, 0 exceptions"
 # One line of a helper can make the same call for two callers, and only the lines tell them apart.
 rm -rf "$tmp/same"; cp -R "$tmp/red" "$tmp/same"; sed 's/ \.label / .draft /' "$tmp/red/run-ready.1-1.jsonl" >"$tmp/same/run-ready.1-1.jsonl"
 except ask.sh '.draft …/pr.json at ask.sh:5 (called from ready:8)' why
 join same --all; last "an exception for one of two callers" 1 "2 scripts, 7 different calls, 1 red, 1 listed, 1 exceptions"
+for text in 'at ask.sh:5 (called from ready:7)' ' at ask.sh:5 (called from ready:7)' ready:7; do
+  except ask.sh "$text" why; join red --all
+  says "an exception for a place, '$text'" 1 "exceptions.tsv, line 2 names only a place, so it would excuse each call there: ask.sh, \"$text\"."
+  last "'$text' excuses none" 1 "2 scripts, 7 different calls, 3 red, 1 listed, 0 exceptions"
+done
 except ask.sh .draft ''; join rows --all; says "an exception with no reason" 2 "reason"
 
 # --- The new numbers.
