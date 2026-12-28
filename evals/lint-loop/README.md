@@ -88,7 +88,7 @@ Add their findings to the reviewer's record, which keeps them after GitHub has d
 cd <round> && review/review-tally NoYume/agent-forge --cases .claude/code-review/eval/cases.yaml --table evals/reviewer/agent-forge-tally.md
 ```
 
-It cuts each text at 120 characters, so read the full text in the PRs. With the numbers from your list in the second line, this saves every comment that counts to a file, each under the call it came from, and prints the name of the file:
+It shows the text only of a finding that was fixed, cut to 120 characters. So read the full texts in the PRs. With the numbers from your list in the second line, this saves every comment that counts to a file, each under the call it came from, and prints the name of the file:
 
 ```bash
 notes=$(mktemp) && (
@@ -106,7 +106,7 @@ notes=$(mktemp) && (
 
 Two more kinds of finding count:
 
-- **The rows marked `pre-existing`, `listed` or `listed, fixed` in the record.** They have no thread. A pre-existing one counts because the mistake had already been merged, and the record holds its whole text. A listed one came too late to block the PR, and the record cuts its text. For a finding on the guard or a deny rule that isn't fixed, the record names only the place and the commit whose review has it. This prints every finding that the review of a commit has. For a listed one take the PR's last commit, which `gh pr view <n> -R NoYume/agent-forge --json headRefOid --jq .headRefOid` prints:
+- **The rows marked `pre-existing`, `listed` or `listed, fixed` in the record.** They have no thread. A pre-existing one counts because the mistake had already been merged. A listed one came too late to block the PR. The row names the commit whose review has the text, and this prints every finding that the review of a commit has. For one marked `listed, fixed` take the PR's last commit, which `gh pr view <n> -R NoYume/agent-forge --json headRefOid --jq .headRefOid` prints:
 
   ```bash
   found=$(gh api "repos/NoYume/agent-forge/commits/<commit>/check-runs?check_name=review%20verdict&filter=all" --jq '.check_runs[]
