@@ -1071,6 +1071,19 @@ says "a write" 1 "labels, line 4: a gh call that writes to GitHub failed, and th
 Make"
 check --script none; says "a script that isn't on the list" 2 "none"
 check --script ask.sh; says "a script that isn't checked" 2 "ready loads it"
+# On a Mac run-settings starts its tests in a container, so the check says that it leaves them to CI.
+mkdir "$tmp/mac"; cat >"$tmp/mac/python3" <<'IN'
+#!/bin/bash
+exec /usr/bin/python3 -c 'import sys, runpy; sys.platform = "darwin"; del sys.argv[0]; runpy.run_path(sys.argv[0], run_name="__main__")' "$@"
+IN
+chmod 755 "$tmp/mac/python3"
+tree; edit "$list" '$1 == "review/labels" { $2 = "run-settings" } { print }'; mv "$t/review/tests/run-labels.sh" "$t/review/tests/run-settings.sh"
+GITHUB_ACTIONS='' PATH=$tmp/mac:$PATH check --script labels; says "a script whose tests run in a container on a Mac" 2 "labels is left out of the check: on a Mac its tests run in a container. CI checks it"
+GITHUB_ACTIONS='' PATH=$tmp/mac:$PATH check --all; first "a full check on a Mac says what it leaves out" "labels is left out: on a Mac its tests run in a container. CI checks it"
+last "the others are checked on a Mac" 0 "1 scripts, 5 different calls, 0 red, 1 listed, 0 exceptions"
+printf 'failing-calls\tlabels\tjq -e .label\twhy\t#1\n' >>"$t/$exceptions"
+GITHUB_ACTIONS='' PATH=$tmp/mac:$PATH check --all; last "an exception for a script that is left out isn't called useless" 0 "1 scripts, 5 different calls, 0 red, 1 listed, 0 exceptions"
+GITHUB_ACTIONS=true PATH=$tmp/mac:$PATH check --script labels; last "GitHub's Mac has no container" 0 "1 scripts, 2 different calls, 0 red, 0 listed, 0 exceptions"
 
 # In a full check labels starts the real ready, so the calls that ready makes for a PR with no label count for labels.
 tree; echo 'echo "{}" >"$1/pr.json"; "${BASH_SOURCE%/*}/../.github/agent-gate/ready" "$1"' >>"$t/review/labels"

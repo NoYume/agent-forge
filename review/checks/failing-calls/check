@@ -568,6 +568,10 @@ def judge_rows(rows, tree, scripts, checked, known, lines, everything, updating)
 
 # --- The command.
 
+def on_a_mac():
+    return sys.platform == 'darwin' and not os.environ.get('GITHUB_ACTIONS')
+
+
 def units(words, runners):
     found = []
     for word in words.split(','):
@@ -599,6 +603,11 @@ def main():
         raise Broken('--runners and --out go together')
 
     scripts, known, lines = read_list(), read_listed(), load(str(EXCEPTIONS), 'failing-calls')
+    # On a Mac that isn't GitHub's, run-settings starts its tests in a container, where wrap.py can't stand in for a script.
+    away = {x.name for x in scripts if x.runners == ['run-settings']} if on_a_mac() else set()
+    scripts = [x._replace(runners=[], why='on a Mac its tests run in a container. CI checks it') if x.name in away else x
+               for x in scripts]
+    lines = [x for x in lines if x.script not in away]
     checked = [x for x in scripts if x.runners and (not asked.script or x.name in asked.script)]
     for name in set(asked.script) - {x.name for x in checked}:
         why = [x.why for x in scripts if x.name == name]
@@ -606,6 +615,9 @@ def main():
     if asked.since and not changed(asked.tree, asked.since):
         print('failing-calls: nothing it looks at has changed')
         return 0
+    if not asked.script:
+        for name in sorted(away):
+            print(f'failing-calls: {name} is left out: on a Mac its tests run in a container. CI checks it')
 
     runners = sorted({runner for x in checked for runner in x.runners})
     if asked.runners:

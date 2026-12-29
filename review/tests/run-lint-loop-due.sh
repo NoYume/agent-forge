@@ -111,7 +111,7 @@ nogh() { rc=0; (cd "$forge" && PATH="$tmp/nogh" FORGE_DIR=$forge "$script" </dev
 fresh; nogh; says "no gh" "$unknown gh is missing"
 fresh; line 107 2026-12-27T06:05:40Z "$(day 51)"; nogh; says "no gh after 51 days" "lint loop: the last round was 51 days ago, $rest"
 
-# The hook has an entry of its own: a session gets no output from sync.sh's entry when doctor.sh ends with 2.
+# The hook has an entry of its own, so that its wait for GitHub doesn't count towards sync.sh's time limit.
 # shellcheck disable=SC2088  # the settings hold the ~ as text
 hook='~/agent-forge/scripts/lint-loop-due.sh'
 check "settings: the hook, with a timeout of 10" jq -e --arg c "$hook" \

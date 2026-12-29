@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+{ # bash reads up to the brace at the end before it runs anything, so a file that is cut off ends with status 2 and takes nothing
+# Says whether a settings file of Claude Code still has the guard: it is one JSON object, doesn't turn all hooks off, and has
+# git-guard's hook, this one, agent-forge's variables and the deny rules as scripts/settings.sh pushed them last. The checkout
+# can be ahead of that. It only counts when nothing was pushed yet.
+#   settings-guard          the ConfigChange hook. When the file that changed fails, it exits 2, which keeps the running session
+#                           on the settings it has. Claude Code doesn't show that, so a Mac gets a notification, and
+#                           ~/.claude/settings-guard.log a line
+#   settings-guard <file>   checks this file, says on stderr what is wrong with it and exits 1 then
+set -euo pipefail
+
+FORGE=${FORGE_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)}
+CLAUDE=${CLAUDE_DIR:-$HOME/.claude}
+
+want="$CLAUDE/.forge-settings-base.json"
+[[ -f $want ]] || want="$FORGE/settings/claude.json"
+
+# problem <file>: prints what is wrong with it, and nothing when it has the guard.
+problem() {
+  # Claude Code reads the file as UTF-8 and with JSON.parse. jq also takes NaN, 01, a byte order mark and more, so perl's strict
+  # parser reads it first. That one takes a file with NUL bytes for UTF-16 or UTF-32, and some versions take surrogates and code
+  # points above U+10FFFF, so all of these are refused here. jq gets the very bytes that perl read, and not through a variable,
+  # which would drop some. For a file that fails it gets the reason as a JSON string. That ends before the part that repeats a
+  # piece of the file.
+  perl -e 'my ($text, $value, $why); binmode STDOUT;
+    eval { require JSON::PP; open IN, "<:raw", shift or die "$!\n"; local $/; $text = <IN>;
+      die "it isn\x27t UTF-8 text\n" if $text =~ /\0|\xed[\xa0-\xbf]|\xf4[\x90-\xbf]|[\xf5-\xff]/;
+      $value = JSON::PP->new->utf8->decode($text); $why = "it is not one JSON object" if ref $value ne "HASH"; 1 }
+      or ($why = "perl can\x27t read it as JSON: $@") =~ s/( \((before|you) | at -e line ).*|\n//s;
+    if ($why) { $why =~ tr/ !#-[]-~//cd; $text = "\"$why\"" }
+    print $text' "$1" | jq -nr --arg claude "$CLAUDE" --slurpfile want "$want" '
+    def entry($name): [.hooks // {} | to_entries[] | .key as $event | .value | arrays[] | .matcher as $matcher | .hooks | arrays[]
+      | select([.command, .args[]?] | any(tostring | contains($name))) | {$event, $matcher, hook: .}];
+    def swap: if startswith("$HOME/.claude/") then $claude + ltrimstr("$HOME/.claude") else . end;
+    input as $new | $want[0] as $want
+    | if ($new | type) == "string" then $new
+      elif ($want | entry("git-guard.sh")) == [] then "agent-forge has no guard to compare it with" else
+        $new
+        | (.env // {}) as $env
+        | [ (select(.disableAllHooks == true) | "it turns all hooks off"),
+            (("git-guard.sh", "settings-guard") as $name | select(($want | entry($name)) - entry($name) != []) | "the hook of \($name) is missing or changed"),
+            ($want.env // {} | to_entries[] | select($env[.key] != (.value | swap)) | "the variable \(.key) is missing or changed"),
+            ((($want.permissions.deny // []) - (.permissions.deny // [])) | select(. != []) | "these deny rules are missing: " + join(", "))
+          ] | select(. != []) | join("; ")
+      end' || echo "perl or jq can't read it"
+}
+
+if (( $# )); then
+  why=$(problem "$1")
+  [[ -z $why ]] || { echo "settings-guard: $1: $why" >&2; exit 1; }
+  exit 0
+fi
+
+file=$(jq -r '.file_path // empty') || file=''
+file=${file:-$CLAUDE/settings.json}
+why=$(problem "$file" 2>/dev/null)
+[[ -n $why ]] || exit 0
+text="The guard in $file is gone or can't be checked: $why. Open sessions keep the settings they have, and new ones start with this file. The last good copies are in ~/Backups/claude-settings."
+echo "settings-guard: $text" >&2
+echo "$(date '+%F %T') $text" >>"$CLAUDE/settings-guard.log" || true
+if command -v osascript >/dev/null; then
+  osascript -e 'on run argv' -e 'display notification (item 1 of argv) with title "Claude Code settings"' -e 'end run' "$text" >/dev/null 2>&1 || true
+fi
+exit 2
+}

@@ -95,6 +95,7 @@ def list_ok: type == "object" and (.findings | type) == "array" and (.findings |
 # A finding is serious when it is about security or data loss, or sits in a path the gate flags.
 def serious($f): .category == "security" or .category == "data loss" or (.path as $p | any(($f.flagged // [])[]; . == $p));
 def hold: if .held == true then . else .held = true | ._held_now = true end;
+def owner_checks: " The owner checks this before the PR merges.";
 
 # One open finding of the record, with the list's item for it ($it, null when the list leaves it
 # out). A finding the list leaves out stays as it is. ._reply is what the review answers in its thread. An
@@ -136,7 +137,7 @@ def settle($f; $it; $plan):
             else . end
           | if ._reply == null and $new and ._why != null then ._reply = "Still open." else . end
         end
-      | (if ._held_now and closed then ._reply += " The owner checks this before the PR merges." else . end)
+      | (if ._held_now and closed then ._reply += owner_checks else . end)
       | if ._reply == null then . + $owed else . end
     end;
 
@@ -247,12 +248,14 @@ def drop_signoff($f):
 
 # The owner's sign-off covers what is open now. It is stored with the head it was read for. One given on
 # a newer commit also covers what a review found after the earlier one, since the summary has shown it. What
-# nobody has seen passes on this commit, but is not covered.
+# nobody has seen passes on this commit, but is not covered. An answer that a stopped run still owes goes out without the
+# sentence that the owner has yet to look.
 def sign_off($f):
   (.signoff.head != $f.head) as $newer | .signoff.covers as $covers
   | [.findings[] | select((.state == "open" or ($newer and unseen($covers))) and (unshown | not)) | .id] as $now
   | .findings |= map(if .state == "open" then .state = "overridden" | ._reply = "Signed off by the owner." | del(._why)
-                     elif closed and .held == true then .cleared = true else . end)
+                     elif closed and .held == true then .cleared = true | (if ._reply != null then ._reply |= rtrimstr(owner_checks) else . end)
+                     else . end)
   | .signoff = {head: $f.head, covers: ((.signoff.covers // []) + $now | unique),
                 no_review: (if .signoff != null then .signoff.no_review == true else .reviewed == null end)};
 

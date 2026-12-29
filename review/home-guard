@@ -1,0 +1,71 @@
+#!/bin/bash
+{ # bash reads up to the brace at the end before it runs anything, so a file that is cut off fails and never ends with status 0
+# home-guard '<command>': runs a command of a Claude Code session so that it can't damage the settings, the plugins and the
+# backups by accident, for example with a wrong HOME, after a failed cd or with an empty variable. home-guard.sb beside this
+# file says what macOS refuses. CLAUDE_CODE_SHELL_PREFIX in settings/claude.json names this file, so that Claude Code starts
+# each Bash call, hook, status line and stdio MCP server through it. A hook with "args" runs without it.
+# When this file or the profile is missing or broken, the command fails. On a Mac it runs without the profile only in another
+# sandbox that refuses the same writes.
+set -euo pipefail
+
+# A Bash call is for the shell that Claude Code picks, as described under CLAUDE_CODE_SHELL in
+# https://code.claude.com/docs/en/env-vars. Every Bash call has the third text below. With a snapshot it is the shell that made
+# that, and the snapshot's name says whether it was a zsh or a bash. The other commands are for sh.
+shell="sh" names=""
+case $1 in
+  "source "*/shell-snapshots/snapshot-zsh-*) names=zsh ;;
+  "source "*/shell-snapshots/snapshot-bash-*) names=bash ;;
+  *'{ \builtin shopt -u extglob '*) names="zsh bash" ;;
+esac
+for shell in ${names:+"${CLAUDE_CODE_SHELL-}" "${SHELL-}" $names}; do
+  [[ " $names " != *" ${shell##*/} "* ]] || ! command -v "$shell" >/dev/null || break
+done
+
+[[ -d /System/Library ]] || exec "$shell" -c "$1"   # only macOS has sandbox-exec
+
+fail() { echo "home-guard: $1, so the command didn't run. In your own terminal, ~/agent-forge/scripts/doctor.sh says what to repair, and ~/agent-forge/scripts/settings.sh unwrap switches home-guard off until it works again." >&2; exit 1; }
+# Half a profile can be a valid one that protects less, so its last line has to be there.
+IFS= read -rd '' profile 2>/dev/null <"$0.sb" || true
+[[ ${profile-} == *$'\n; end\n' ]] || fail "$0.sb is missing or not whole"
+home=$(unset HOME; echo ~)   # the account's folder, because the variable can be wrong
+[[ $home == /*/* ]] || fail "the system doesn't say where your home folder is"
+
+# claude doesn't say why it can't write there. The text can also be in a command that only looks for it, and that one runs as usual.
+changes='claude plugin (install|uninstall|update|remove|enable|disable|marketplace (add|remove|update))'
+[[ ! $1 =~ $changes ]] || echo "home-guard: a command of a session can't change the plugins, so run claude plugin in your own terminal for that. A command that only names it isn't affected." >&2
+
+[[ -x /usr/bin/sandbox-exec ]] || fail "/usr/bin/sandbox-exec is missing"
+
+# Claude Code can put its own sandbox around this (/sandbox), and macOS allows no second one in it. There the command runs without
+# the profile when that sandbox refuses all that the profile protects. In a normal session these paths can be written, so
+# nothing is started to find out. Claude Code sets SANDBOX_RUNTIME in its sandbox.
+paths=("$home/.claude" "$home/.claude"/{settings.json,.forge-settings-base.json,CLAUDE.md,hooks,plugins} "$home/Backups")
+ask=${SANDBOX_RUNTIME-}
+for path in "${paths[@]}"; do [[ -w $path || ! -e $path ]] || ask=1; done
+if [[ -n $ask ]] && ! /usr/bin/sandbox-exec -p '(version 1)(allow default)' /usr/bin/true 2>/dev/null; then
+  # This only asks. EACCES means that the sandbox allows the write and only the file's mode is in the way. -w follows a link, so
+  # for the link CLAUDE.md the question is whether it can get the owner it already has.
+  open=$(/usr/bin/perl -e 'use filetest "access"; use POSIX qw(EACCES ENOENT);
+    # look(path, inside): the path when it can be written, or with inside the first such path in that folder.
+    sub look { my ($path, $inside) = @_;
+      if ($inside) { lstat $path or $! == ENOENT or return $path; return if -l _ }
+      return $path if -w $path || $! == EACCES;
+      if ($! == ENOENT) { return look($path =~ s|/[^/]+$||r) && $path }   # whether it can be made
+      return unless $inside && -d _;
+      opendir my $folder, $path or return $path;
+      for (readdir $folder) {
+        next if /^\.\.?$/ || "$path/$_" eq "$ARGV[0]/plugins/data";
+        my $found = look("$path/$_", 1); return $found if $found;
+      }
+      return }
+    for (@ARGV) {
+      my $found = -l $_ ? POSIX::lchown((lstat $_)[4, 5], $_) && $_ : look($_, $_ ne $ARGV[0]);
+      print "$found, " if $found;
+    }
+    print "end"' "${paths[@]}") || open=''
+  [[ $open != end ]] || exec "$shell" -c "$1"
+  echo "home-guard: the command didn't run, because it is in another sandbox, such as Claude Code's own (/sandbox). macOS allows no second one in there, and that one lets a command write these paths or hides them: ${open%, end}. Start the session in another folder, add the paths to sandbox.filesystem.denyWrite, or switch /sandbox off." >&2
+  exit 1
+fi
+exec /usr/bin/sandbox-exec -D "HOME_DIR=$home" -f "$0.sb" "$shell" -c "$1"
+}

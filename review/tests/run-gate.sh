@@ -1717,7 +1717,7 @@ check "apply: a failed label add leaves a failed verdict" verdict_is "$c" failur
 c=$(new_case); lbl >"$c/labels.json"; review_was "$c" passed
 run_apply "$c" o/r 7 "$fx/outcome-dropped.json"
 want_rc "apply: a flagged outcome" "$c" 1
-printf '%s\n' "$review_url" 'GET repos/o/r/issues/7/labels' 'DELETE repos/o/r/issues/7/labels/approved' 'POST repos/o/r/issues/7/labels' \
+printf '%s\n' 'GET repos/o/r/pulls/7' "$review_url" 'GET repos/o/r/issues/7/labels' 'DELETE repos/o/r/issues/7/labels/approved' 'POST repos/o/r/issues/7/labels' \
   'GET repos/o/r/issues/7/comments' 'POST repos/o/r/issues/7/comments' \
   "$other_url" 'POST repos/o/r/check-runs' 'GET repos/o/r/check-runs/41' "$checks_url" "$review_url" >"$c/want-log"
 check "apply writes the verdict last, then looks at the review again" diff "$c/want-log" "$c/log"
@@ -1734,12 +1734,12 @@ check "apply: the check's summary says so with the comment's reasons" test "$(jq
   "This PR needs a new sign-off, because your earlier one no longer covers it. Here is what flagged it:
 
 $(grep '^- ' "$c/comment.md")"
-# The stub logs each call with the checksum of its token. Three label calls, and eight others.
+# The stub logs each call with the checksum of its token. Three label calls, and nine others.
 tok_id() { printf '%s' "$1" | cksum | cut -d' ' -f1; }
 check "labels go out with the label token" bash -c '
   l=$(grep " repos/o/r/issues/7/labels" "$1/tokens" | awk "{print \$NF}" | sort | uniq -c | tr -s " ")
   o=$(grep -v " repos/o/r/issues/7/labels" "$1/tokens" | awk "{print \$NF}" | sort | uniq -c | tr -s " ")
-  [[ $l == " 3 $2" && $o == " 8 $3" ]]' _ "$c" "$(tok_id ghs_labelToken)" "$(tok_id ghs_appToken)"
+  [[ $l == " 3 $2" && $o == " 9 $3" ]]' _ "$c" "$(tok_id ghs_labelToken)" "$(tok_id ghs_appToken)"
 
 # Each shape of outcome stores its state, and the verdict follows "pass".
 for k in auto flagged dropped fresh; do
@@ -2308,6 +2308,49 @@ check "apply --ask --no-rerun: it asks" asked "$c"
 c=$(new_case); gate_said "$c" "$fx/outcome-flagged.json" '.needs_review = true'; review_was "$c" red '.cause = "model-failed"'
 run_ask "$c"
 check "apply --ask, the review failed on a PR labelled needs-review: it asks" asked "$c"
+# Nobody is asked about a draft, whatever became of its review. Once it is marked ready, the same call asks.
+is_draft="Your sign-off isn't needed yet, because this PR is a draft. When it is marked ready, the gate runs again and says here when to sign off."
+drafted() { jq --argjson d "$2" '.draft = $d' "$1/pr.json" >"$1/draft.json"; mv "$1/draft.json" "$1/pr.json"; }   # drafted <case> <true|false>
+for left in stopped killed passed bot; do
+  for by in gate review; do
+    c=$(new_case); lbl >"$c/labels.json"; drafted "$c" true; jq '.needs_review = true' "$fx/outcome-flagged.json" >"$c/held.json"
+    case $left in
+      stopped) review_was "$c" red null ;;
+      killed) review_was "$c" running; echo "$over" >"$c/review-runs.json" ;;
+      passed) review_was "$c" passed ;;
+      bot) review_was "$c" red null; cp "$fx/outcome-flagged.json" "$c/held.json"
+        jq '.user = {login: "dependabot[bot]", type: "Bot"}' "$c/pr.json" >"$c/bot.json"; mv "$c/bot.json" "$c/pr.json" ;;
+    esac
+    if [[ $by == gate ]]; then ask_with=(run_apply "$c" o/r 7 "$c/held.json") want=1; else gate_said "$c" "$c/held.json"; ask_with=(run_ask "$c") want=0; fi
+    "${ask_with[@]}"
+    want_rc "a draft ($left, $by)" "$c" "$want"
+    check "a draft: the comment says when the gate asks ($left, $by)" body_is <(newest_comment "$c") "This PR will need your sign-off once it is marked ready. Here is what flagged it:
+
+$(reasons_of "$c/held.json")
+
+$is_draft"
+    check "a draft: awaiting-owner comes off ($left, $by)" grep -qx 'DELETE repos/o/r/issues/7/labels/awaiting-owner' "$c/log"
+    check_not "a draft: no label is added ($left, $by)" grep -qx 'POST repos/o/r/issues/7/labels' "$c/log"
+    drafted "$c" false; "${ask_with[@]}"
+    check "a draft that was marked ready: the gate asks ($left, $by)" asked "$c"
+    check "a draft that was marked ready: awaiting-owner is added ($left, $by)" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
+  done
+done
+c=$(new_case); drafted "$c" true; run_apply_on "$c" main main o/r 7 "$fx/outcome-flagged.json"
+want_rc "a draft into the default branch" "$c" 1
+check "a draft into the default branch: the comment waits for no review" body_is <(newest_comment "$c") "This PR will need your sign-off once it is marked ready. Here is what flagged it:
+
+$(reasons_of "$fx/outcome-flagged.json")
+
+$is_draft"
+check_not "a draft into the default branch: no label is added" grep -qx 'POST repos/o/r/issues/7/labels' "$c/log"
+drafted "$c" false; run_apply_on "$c" main main o/r 7 "$fx/outcome-flagged.json"
+want_rc "a draft into the default branch that was marked ready" "$c" 1
+check "a draft into the default branch that was marked ready: the gate asks" asked "$c"
+check "a draft into the default branch that was marked ready: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
+c=$(new_case); STUB_FAIL='GET repos/o/r/pulls/7' run_apply_on "$c" main main o/r 7 "$fx/outcome-flagged.json"
+want_rc "whether the PR is a draft can't be read" "$c" 2
+check_not "whether the PR is a draft can't be read: no label or comment is written" wrote_pr "$c"
 # A state stored without the reasons' details words them in general, so the comment and the label agree.
 c=$(new_case); gate_said "$c" "$fx/outcome-flagged.json" '.reasons |= map({code})'; review_was "$c" passed
 run_ask "$c"

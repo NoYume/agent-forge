@@ -1,50 +1,10 @@
 {
-  "note": "Where each third-party skill and plugin came from, and the version in use. To update a skill, replace its folder and its entry here in one PR, and copy its repo's licence and notice files into licenses/ again if they changed. The licence of mattpocock/skills covers the fork below too. impeccable bundles the library modern-screenshot, whose licence is in licenses/qq15725-modern-screenshot. The skills installer leaves out each skill's agents/openai.yaml, so most vendored folders lack that file.",
+  "note": "Where each third-party skill and plugin came from, and the version in use. To update a skill, replace its folder and its entry here in one PR, and copy its repo's licence and notice files into licenses/ again if they changed. The licence of mattpocock/skills covers the forks below too. impeccable bundles the library modern-screenshot, whose licence is in licenses/qq15725-modern-screenshot. The skills installer leaves out each skill's agents/openai.yaml, so most vendored folders lack that file.",
   "skills": {
-    "codebase-design": {
-      "repo": "mattpocock/skills",
-      "path": "skills/engineering/codebase-design",
-      "commit": "5863806dd4e15c63174bee4e7515a4256792ecfa"
-    },
-    "domain-modeling": {
-      "repo": "mattpocock/skills",
-      "path": "skills/engineering/domain-modeling",
-      "commit": "5863806dd4e15c63174bee4e7515a4256792ecfa"
-    },
-    "grill-with-docs": {
-      "repo": "mattpocock/skills",
-      "path": "skills/engineering/grill-with-docs",
-      "commit": "5863806dd4e15c63174bee4e7515a4256792ecfa"
-    },
     "grilling": {
       "repo": "mattpocock/skills",
       "path": "skills/productivity/grilling",
       "commit": "5863806dd4e15c63174bee4e7515a4256792ecfa"
-    },
-    "improve-codebase-architecture": {
-      "repo": "mattpocock/skills",
-      "path": "skills/engineering/improve-codebase-architecture",
-      "commit": "5863806dd4e15c63174bee4e7515a4256792ecfa"
-    },
-    "setup-matt-pocock-skills": {
-      "repo": "mattpocock/skills",
-      "path": "skills/engineering/setup-matt-pocock-skills",
-      "commit": "5863806dd4e15c63174bee4e7515a4256792ecfa"
-    },
-    "to-spec": {
-      "repo": "mattpocock/skills",
-      "path": "skills/engineering/to-spec",
-      "commit": "5863806dd4e15c63174bee4e7515a4256792ecfa"
-    },
-    "to-tickets": {
-      "repo": "mattpocock/skills",
-      "path": "skills/engineering/to-tickets",
-      "commit": "5863806dd4e15c63174bee4e7515a4256792ecfa"
-    },
-    "retro": {
-      "repo": "mattpocock/skills",
-      "path": "skills/engineering/retro",
-      "commit": "9169c92c5e536f285f006f878095963b4afc675e"
     },
     "writing-for-agents": {
       "repo": "mattpocock/skills",
@@ -73,6 +33,13 @@
       "path": "skills/productivity/handoff",
       "base": "9169c92c5e536f285f006f878095963b4afc675e",
       "note": "SKILL.md saves handoffs under .superpowers/handoffs/ or .pstack/handoffs/ instead of the OS temp directory."
+    },
+    "to-tickets": {
+      "location": "skills/to-tickets",
+      "repo": "mattpocock/skills",
+      "path": "skills/engineering/to-tickets",
+      "base": "5863806dd4e15c63174bee4e7515a4256792ecfa",
+      "note": "SKILL.md asks where the tickets go. The original leaves that to setup-matt-pocock-skills, which isn't installed."
     }
   },
   "plugins": {

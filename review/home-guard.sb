@@ -1,0 +1,27 @@
+; What macOS refuses to a command that review/home-guard starts. Everything else is allowed. A later rule beats an earlier one.
+; HOME_DIR is the owner's home folder.
+(version 1)
+(allow default)
+
+; ~/.claude can't be renamed or deleted. Other files in it can be written, because agents keep their memory there.
+(deny file-write*
+  (literal (string-append (param "HOME_DIR") "/.claude"))
+  (literal (string-append (param "HOME_DIR") "/.claude/settings.json"))
+  (literal (string-append (param "HOME_DIR") "/.claude/.forge-settings-base.json"))
+  (literal (string-append (param "HOME_DIR") "/.claude/CLAUDE.md"))
+  (subpath (string-append (param "HOME_DIR") "/.claude/hooks"))
+  (subpath (string-append (param "HOME_DIR") "/.claude/plugins")))
+; The hooks and MCP servers of a plugin keep their own files here.
+(allow file-write* (subpath (string-append (param "HOME_DIR") "/.claude/plugins/data")))
+
+; A new backup can be made. What is in one that exists can't be changed, and it can't be renamed or deleted. Its mode can be
+; changed, because cp sets the mode of a new file too.
+(deny file-write-data file-write-unlink (subpath (string-append (param "HOME_DIR") "/Backups")))
+
+; These run outside this sandbox. ps, top and log don't run in any, launchctl lists nothing in one, and the others fail in here
+; when they set up one of their own.
+(allow process-exec (with no-sandbox)
+  (literal "/bin/ps") (literal "/usr/bin/top") (literal "/usr/bin/log") (literal "/bin/launchctl")
+  (literal "/usr/bin/sandbox-exec")
+  (regex #"/(Google Chrome|Google Chrome for Testing|Chromium|Brave Browser)\.app/Contents/MacOS/[^/]+$" #"/chrome-headless-shell$"))
+; end

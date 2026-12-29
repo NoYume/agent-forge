@@ -1935,6 +1935,7 @@ c=$(acase "$(kind withdrawn)"); fails_once "$c" issues/7/labels; arun "$c" PATH=
 edit "$c/facts.json" '.signoff = true | .signed_here = true'; again "$c"
 arc "a sign-off after a stop at the label passes" "$c" 0
 aok "and adds no label" test "$(posts "$c" 'POST repos/o/r/issues/7/labels')" = 0
+aok "and answers in the thread without saying that the owner has yet to look" test "$(jq -r .body "$c/reply.4711.json")" = 'Withdrawn: the behaviour is intended.'
 next_push "$c" '.signoff = false'
 aok "the label is added when the sign-off is gone" test "$(posts "$c" 'POST repos/o/r/issues/7/labels')" = 1
 next_push "$c" '.files["src/a.ts"] = "a3 modified -"'
