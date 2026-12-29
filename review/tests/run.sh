@@ -399,7 +399,8 @@ expect "the guard's own names in the environment" "deny deny deny" "$(export all
 for word in "a[\`touch $tmp/ran\`]" "a[\$(touch $tmp/ran)]"; do
   for command in "tmux '$word' 'p q' git -C ../main checkout other && git push" "ssh h '$word' 'p q' git -C ../main checkout other && git push" \
     "for $word in 1; do git push; done" "export '$word=1'; git push" "'$word=1'; git push" "for i in 1; do break '$word'; done; git push" \
-    "A='$word'; git push origin \"\${A:\$A}\"" "A=x; git push origin \"\${A:$word}\""; do verdict "$command" >/dev/null; done
+    "A='$word'; git push origin \"\${A:\$A}\"" "A=x; git push origin \"\${A:$word}\"" \
+    "gh api graphql -f query='$word'; for i in 1 2; do git push; done"; do verdict "$command" >/dev/null; done
 done
 # Nor where text in it looks like a line that the guard's own reader prints, whose fields are split by a \037.
 for command in "X=\$'\\@run|1|a[\$(touch $tmp/ran)]|2|cd|nowhere'; git commit -m x" "echo 'x|1|a[\$(touch $tmp/ran)]|2|cd|nowhere' | bash; git push"; do
