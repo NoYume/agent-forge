@@ -450,6 +450,10 @@ quick "3000 times eval, with no commit or push" allow "$(times 'eval ' 3000)git 
 quick "50 clones in front of a long message" allow "cd ../alias; $(times 'git clone u a; ' 50)git -C a commit -m '$(times 'word ' 11000)'"
 quick "a checkout with 1500 variables" allow "git checkout $(times '$A ' 1500)feature/y && git commit -m x"
 quick "2300 times for-each-repo" deny "git $(times 'for-each-repo --config=x ' 2300)push origin feature/x"
+# A printf whose words the guard doesn't all put in is refused when a shell gets what it prints.
+quick "a printf that prints 300 words and a push" deny "printf '%s ' $(times 'true ' 300) ';' git push origin main | sh"
+quick "a printf with a long word behind the push" deny "printf '%s %s %s %s\n' git push origin main $(fill a 5100) | sh"
+quick "a printf of 300 words for a file, and a commit" allow "printf '%s ' $(times 'true ' 300) >x; git commit -m x"
 # In a loop the guard asks git only so often. What it asked before the loop doesn't count.
 quick "a script with 96 commits and a loop that runs it" allow "cat > t.sh <<'EOF'
 $(times 'git -C "$work" checkout -q -b y
