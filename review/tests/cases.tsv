@@ -4909,6 +4909,23 @@ deny	feature	curl -X PUT https://api.github.com/repos/o/r/pulls/5/merge
 deny	feature	curl -d '{"query":"mutation{mergePullRequest(input:{pullRequestId:\"x\"}){clientMutationId}}"}' https://api.github.com/graphql
 deny	feature	curl -X POST https://api.github.com/repos/o/r/merges -d '{"base":"main","head":"x"}'
 allow	feature	curl -s https://api.github.com/repos/o/r/pulls/5/merge
+# For a deployment GitHub merges the default branch into the branch that is named, and for update-branch the base into that of the PR.
+deny	feature	gh api repos/o/r/deployments -f ref=dev
+deny	feature	gh api -X POST "repos/$R/deployments" -f ref=feature/x -F auto_merge=false
+deny	feature	curl -d @d.json https://api.github.com/repos/o/r/deployments
+deny	feature	gh api -X PUT repos/o/r/pulls/5/update-branch
+deny	feature	gh api --method PUT "repos/$R/pulls/$N/update-branch" -f expected_head_sha=abc
+deny	feature	curl -X PUT https://api.github.com/repos/o/r/pulls/5/update-branch
+deny	feature	gh pr update-branch
+deny	feature	gh pr update-branch 5 --rebase
+deny	feature	gh pr -R o/r update-branch 5
+deny	feature	g() { gh pr "$@"; }; g update-branch 5
+deny	feature	gh api graphql -f query='mutation{updatePullRequestBranch(input:{pullRequestId:"x"}){clientMutationId}}'
+deny	feature	gh api graphql -f query='mutation{createDeployment(input:{repositoryId:"x",refId:"y"}){clientMutationId}}'
+allow	feature	gh api repos/o/r/deployments
+allow	feature	gh api repos/o/r/deployments/5/statuses -f state=success
+allow	feature	gh pr update-branch --help
+allow	feature	gh pr comment 5 --body "gh pr update-branch 5"
 deny	feature	gh api graphql -f query='mutation{createCommitOnBranch(input:{branch:{repositoryNameWithOwner:"o/r",branchName:"main"},message:{headline:"x"},expectedHeadOid:"x",fileChanges:{}}){clientMutationId}}'
 deny	feature	gh api graphql -f query='mutation{updateRef(input:{refId:"x",oid:"y",force:true}){clientMutationId}}'
 deny	feature	gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=x
