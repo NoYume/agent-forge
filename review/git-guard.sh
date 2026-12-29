@@ -2824,6 +2824,7 @@ add_body() {
 judge_curl() {
   local method='' reads=0 body=0 upload=0 other=0 unread=0 expands=0 target='' addresses=() said=() word letter value count
   while (( $# )); do
+    [[ $1 != --[a-z]*=* ]] || set -- "${1%%=*}" "${1#*=}" "${@:2}"   # curl takes `--request=PUT` since 8.16
     word=$1
     [[ $word != --expand-* ]] || word=--${word#--expand-} expands=1   # it fills in curl's own variables
     [[ $word != --next ]] || word=-:
