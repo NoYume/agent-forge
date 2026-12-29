@@ -124,7 +124,7 @@ Add their findings to the reviewer's record, which keeps a row for each after Gi
 cd <round> && review/review-tally NoYume/agent-forge --cases .claude/code-review/eval/cases.yaml --table evals/reviewer/agent-forge-tally.md
 ```
 
-The script goes on past a PR that it can't read, names it with the reason and gives it no row. One failed call is enough for that, so run the block once more: it reads only the PRs without a row. Commit the file before that, because the second run writes the line `Candidates for the eval` again with only the PRs that it adds itself. When it names a PR again, go on without the rows of that PR. Read its threads and its summary comment as you read those of the others. The summary has the findings without a thread, but only those of the last review. Name the PR and the reason in the text of the round's PR (step 8). The next round tries it again.
+The script goes on past a PR that it can't read, names it with the reason and gives it no row. One failed call is enough for that, so run the block once more: it reads only the PRs without a row. Commit the file before that, because the second run writes the line `Candidates for the eval` again with only the PRs that it adds itself. When it names a PR again, go on without the rows of that PR. Read its threads and its summary comment as you read those of the others. The summary has the findings without a thread, but only those of the last review. Name the PR and the reason in the text of the round's PR (step 8), and the PR in the round's line as well (step 7). The next round tries it again.
 
 The rows say where each finding's text stands and don't show it. So read the texts in the PRs. With the numbers from your list in the second line, this saves every comment that counts to a file, each under the call it came from, and prints the name of the file:
 
@@ -144,7 +144,7 @@ notes=$(mktemp) && (
 
 Two more kinds of finding count:
 
-- **Every row of the record that names a commit, for the PRs on your list.** The finding got no thread. A pre-existing one counts because the mistake had already been merged. One marked `listed` came too late to block the PR, and one with an empty outcome can come from a review that ended after the sign-off. The commit's review has the text, and this prints every finding that the review of a commit has. Find yours by the id in the row, because its line can have moved since. A pre-existing one has `-`:
+- **Every row of the record that names a commit, for the PRs on your list and for each PR that the last round's line names as unread.** The finding got no thread. A pre-existing one counts because the mistake had already been merged. One marked `listed` came too late to block the PR, and one with an empty outcome can come from a review that ended after the sign-off. The last round has already sorted what the threads and the summary comment of an unread PR show, so leave that out. The commit's review has the text, and this prints every finding that the review of a commit has. Find yours by the id in the row, because its line can have moved since. A pre-existing one has `-`:
 
   ```bash
   found=$(gh api --paginate "repos/NoYume/agent-forge/commits/<commit>/check-runs?check_name=review%20verdict&filter=all&per_page=100" --jq '.check_runs[]
@@ -243,7 +243,7 @@ Under the table, each round has a line with its numbers:
 
 | Column | Where it comes from |
 | --- | --- |
-| PRs merged into `dev` | your list from step 1 |
+| PRs merged into `dev` | your list from step 1, and behind it each PR that still has no row in the reviewer's record because it couldn't be read, such as `#120 unread` |
 | with a review | those of them whose `no review` cell in the reviewer's record says `no` |
 | threads | `grep -c '^thread https' <file>`, with the file from step 1 |
 | threads for each ten reviewed PRs | the two numbers before it |
