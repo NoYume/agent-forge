@@ -228,7 +228,12 @@ while IFS='|' read -r why text; do
 done <<'EOF'
 a command that it starts does nothing|
 a command that it starts does nothing|#!/bin/bash\n
-it fails|#!/bin/bash\nexit 1\n
+it ends with status 1 for a command whose own status is 0|#!/bin/bash\nexit 1\n
+it ends with status 1 for a command whose own status is 0|#!/bin/bash\nbash -c "$1"\nexit 1\n
+it ends with status 2 for a command whose own status is 0|#!/bin/bash\nbash -c "$1"\nexit 2\n
+it ends with status 143 for a command whose own status is 0|#!/bin/bash\nbash -c "$1"\nkill $$\n
+it doesn't end within 5 seconds|#!/bin/bash\nbash -c "$1"\nsleep 7\n
+it doesn't end within 5 seconds|#!/bin/bash\nbash -c "$1"\nsleep 7 &\n
 broken|#!/bin/bash\necho broken >&2; exit 1\n
 EOF
 go scripts/settings.sh try "$prefix"; is "try with the last of these" "1 broken" "$rc $out"
@@ -303,8 +308,8 @@ is "it works again: the new wrapper" "" "$(diff "$forge/review/home-guard" "$pre
 start; is "it works again: the next start" "0 " "$rc $out"
 # A wrapper that hangs, the live one and a new version, is ended with all that it started.
 : >"$c/hang"; echo '# hangs' >>"$forge/review/home-guard"; commit_here 'a wrapper that hangs'; cp "$prefix" "$c/old"; seconds=$SECONDS
-start; has "a new wrapper that hangs" "not copied, because the new home-guard doesn't work: it doesn't answer within 5 seconds" "$out"
-has "the live wrapper hangs" "every command of a session runs through $prefix, and it doesn't work: it doesn't answer within 5 seconds" "$out"
+start; has "a new wrapper that hangs" "not copied, because the new home-guard doesn't work: it doesn't end within 5 seconds" "$out"
+has "the live wrapper hangs" "every command of a session runs through $prefix, and it doesn't work: it doesn't end within 5 seconds" "$out"
 limit=$(jq '.hooks.SessionStart[].hooks[] | select(tostring | contains("sync.sh")).timeout' "$root/settings/claude.json")
 is "a wrapper that hangs: the start ends in time, also after 5 seconds without an answer from GitHub" 1 "$(( SECONDS - seconds + 5 < limit ))"
 is "a wrapper that hangs: the old one stays, and nothing beside it" "git-guard.sh home-guard home-guard.sb " "$(diff "$c/old" "$prefix"; ls -A "$c/home/.claude/hooks" | tr '\n' ' ')"
@@ -622,12 +627,16 @@ own; commit '.theme = "red"'; rm "$c/home/.claude/.forge-sync-stamp"; start
 is "an update and a file in the way" "2 agent-forge updated: 1 new commit(s) on dev are live from this session."$'\n'"$words"$'\n'"$(moved CLAUDE.md)" "$rc $out"
 commit '.theme = "pink"'; rm "$c/home/.claude/.forge-sync-stamp"; echo x >>"$c/home/.claude/hooks/git-guard.sh"
 start; is "an update over a changed copy" "0 agent-forge updated: 1 new commit(s) on dev are live from this session. $c/home/.claude/hooks/git-guard.sh had been changed there, and is agent-forge's file again" "$rc $out"
-# A wrapper that does nothing comes with an update. The working one stays, and the start doesn't call the update live.
-printf '#!/bin/bash\nexit 3\n' >"$c/other/review/home-guard"; commit '.theme = "pink"'; rm "$c/home/.claude/.forge-sync-stamp"
-start; has "a faulty wrapper: the start" "agent-forge: 1 new commit(s) came in on dev, but not everything in the checkout is live: not copied, because the new home-guard doesn't work: it fails. The files in $c/home/.claude/hooks stay as they were." "$out"
-is "a faulty wrapper: the old one runs" ran "$("$c/home/.claude/hooks/home-guard" 'printf ran')"
+# A wrapper that does nothing comes with an update, and one that runs the command and ends with another status. The working one
+# stays, and the start doesn't call the update live.
+cp -p "$c/home/.claude/hooks/home-guard" "$c/old"
+for text in 'exit 3' 'bash -c "$1"; exit 3'; do
+  printf '#!/bin/bash\n%s\n' "$text" >"$c/other/review/home-guard"; commit '.theme = "pink"'; rm "$c/home/.claude/.forge-sync-stamp"
+  start; has "the wrapper '$text': the start" "agent-forge: 1 new commit(s) came in on dev, but not everything in the checkout is live: not copied, because the new home-guard doesn't work: it ends with status 3 for a command whose own status is 0. The files in $c/home/.claude/hooks stay as they were." "$out"
+  is "the wrapper '$text': the old one stays" "" "$(diff "$c/old" "$c/home/.claude/hooks/home-guard")"
+done
 # One fails only for hooks, one only for Bash calls, and one only for those without a snapshot of the shell.
-git -C "$c/other" checkout -q HEAD^ -- review/home-guard; cp -p "$c/other/review/home-guard" "$c/whole"
+git -C "$c/other" checkout -q HEAD^^ -- review/home-guard; cp -p "$c/other/review/home-guard" "$c/whole"
 for fault in 's/shell="sh"/shell=no-shell/' 's/shell=zsh/shell=no-shell/; s/shell=bash/shell=no-shell/' 's/for shell in .*; do$/for shell in no-shell; do/'; do
   sed "$fault" "$c/whole" >"$c/other/review/home-guard"; commit '.theme = "pink1"'; rm "$c/home/.claude/.forge-sync-stamp"
   start; has "$fault" "not copied, because the new home-guard doesn't work: " "$out"; has "$fault: why" no-shell "$out"
