@@ -575,6 +575,14 @@ is "the command in the docs finds the newest one" "$(kept | tail -n 1)" "$(cd "$
 before=$(cksum "$copies"/*)
 echo '{}' >"$live"; start; is "settings without the guard are not kept" "$before" "$(cksum "$copies"/*)"
 head -c 300 "$c/good" >"$live"; start; is "half a file is not kept" "$before" "$(cksum "$copies"/*)"
+# A settings-guard that is empty or cut off behind its first lines takes every file, so it can't say that this one is worth a copy.
+jq '.voice = 2' "$c/good" >"$live"
+for lines in 0 12; do
+  awk "NR <= $lines" "$root/review/settings-guard" >"$forge/review/settings-guard"   # a Mac's head takes no 0
+  start; has "the first $lines lines of settings-guard: the start" "$forge/review/settings-guard is damaged and takes every file" "$out"
+  is "the first $lines lines of settings-guard: no copy" "$before" "$(cksum "$copies"/*)"
+done
+git -C "$forge" checkout -q review/settings-guard
 cp "$c/good" "$live"; rm -r "$c/home/Backups"; : >"$c/home/Backups"
 start; has "a copy that fails is reported" "settings.json could not be copied" "$out"
 

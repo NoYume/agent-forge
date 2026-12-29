@@ -33,6 +33,9 @@ else
     drift:*) add "settings.json changed outside agent-forge: ${state#drift: }. Run $FORGE/scripts/settings.sh diff." ;;
     *) add "settings check failed: $state" ;;
   esac
+  if "$FORGE/review/settings-guard" /dev/null >/dev/null 2>&1; then
+    add "$FORGE/review/settings-guard is damaged and takes every file, so nothing notices settings without the guard, and sync.sh keeps no copies."
+  fi
   out=$("$FORGE/scripts/settings.sh" wrapper 2>/dev/null)
   [[ -z $out ]] || add "$out"
 fi
