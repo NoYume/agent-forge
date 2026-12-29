@@ -2555,6 +2555,7 @@ read_address() {
   while (( ++count < 80 && ${#address} <= 2000 )) && [[ $address =~ $only_run ]]; do address=${address/"${BASH_REMATCH[0]}"/$star}; done
   (( ${#address} <= 2000 )) || address='too/long'   # on no list
   address=${address%%[?#]*}
+  [[ ! $address =~ ^([A-Za-z]+:/+)[^/]*@(.*)$ ]] || address=${BASH_REMATCH[1]}${BASH_REMATCH[2]}   # a name and a token in front of the host
   [[ ! $address =~ ^([A-Za-z]+:/+[^/*]+)(\*.*)$ ]] || address=${BASH_REMATCH[1]}/${BASH_REMATCH[2]}   # a path in a variable right behind the host
   [[ ! $address =~ %[0-9A-Fa-f][0-9A-Fa-f] ]] || printf -v address %b "${address//%/\\x}"
 }

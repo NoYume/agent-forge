@@ -6123,3 +6123,22 @@ allow	feature	A=(--author x); git commit "${A[@]}" -m y
 allow	feature	H=(-H "Accept: x"); gh api "${H[@]}" repos/o/r/issues/comments/7/reactions
 allow	feature	H=(-H "Accept: x" -X GET); gh api "${H[@]}" repos/o/r/pulls/5/comments
 allow	feature	A=(-f body=x); gh api repos/o/r/issues/5/comments "${A[@]}"
+# A name and a token in front of the host.
+deny	feature	curl -X PUT "https://x-access-token:$TOKEN@api.github.com/repos/o/r/pulls/5/merge"
+deny	feature	curl -X DELETE "https://me:$GH_TOKEN@api.github.com/repos/o/r/git/refs/heads/main"
+deny	feature	curl -X PUT "https://me:$(gh auth token)@api.github.com/repos/o/r/actions/workflows/ci.yml/disable"
+deny	feature	curl -X POST "https://me:$T@api.github.com/user/keys" -d x
+deny	feature	curl -X PUT "https://me:$T@$HOST/repos/o/r/pulls/5/merge"
+deny	feature	curl -X PUT "https://$U:$T@api.github.com/repos/o/r/pulls/5/merge"
+deny	feature	curl -X PUT "me:$T@api.github.com/repos/o/r/pulls/5/merge"
+deny	feature	curl -X PUT "HTTPS://me:$T@API.github.com/repos/o/r/pulls/5/merge"
+deny	feature	curl -X PUT "https://a@me:$T@api.github.com/repos/o/r/pulls/5/merge"
+deny	feature	gh api -X PUT "https://me:$T@api.github.com/repos/o/r/pulls/5/merge"
+allow	feature	curl "https://me:$T@api.github.com/repos/o/r/pulls/5"
+allow	feature	curl "https://me:$T@api.github.com/repos/o/r/issues/5/comments" -d '{"body":"x"}'
+allow	feature	curl -X POST "https://me:$T@example.com/repos/o/r/hooks" -d x
+allow	feature	curl -X POST "https://example.com/@api.github.com/repos/o/r/hooks" -d x
+allow	feature	curl -X POST "https://example.com/?u=me@api.github.com/repos/o/r/hooks" -d x
+allow	feature	curl -L https://github.com/@x/y
+allow	feature	gh api -X DELETE repos/o/r/git/refs/heads/feature/@x
+allow	feature	gh api -X PUT repos/o/r/contents/node_modules/@x/y.js -f branch=feature/x -f message=m -f content=eA==
