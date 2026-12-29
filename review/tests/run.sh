@@ -416,8 +416,14 @@ expect "the guard runs no part of a command" no "$([[ -e $tmp/ran ]] && echo yes
 while IFS=$'\t' read -r text command; do
   has_text "the reason for: $command" "$(reason_of "$command")" "$text" yes
 done <<'EOF'
-Write tool	grep -rn "gh pr merge --admin" docs
-Write tool	open -R x; echo "agent-automerge resume"
+only mentions this	grep -rn "gh pr merge --admin" docs
+only mentions this	grep -rn "gh pr edit 5 --add-label approved" docs
+only mentions this	grep -rn "gh api -X PUT repos/o/r/rulesets/1" docs
+only mentions this	grep -rn "gh api -X DELETE repos/o/r/actions/runs/5" docs
+only mentions this	open -R x; echo "agent-automerge resume"
+only mentions this	open -R review/signoff-agent-pr
+only mentions this	echo "gh api -X PUT repos/o/r/topics" | sh
+only mentions this	echo 'gh api -X PATCH "$url" -f body=x' | sh
 write its address out	R=repos/o/r; gh api -X PATCH "$R/issues/comments/5" -f body=x
 use 'gh issue', 'gh pr'	gh api graphql -f query='mutation{createIssue(input:{repositoryId:"x",title:"y"}){issue{id}}}'
 use 'gh issue', 'gh pr'	Q='mutation{deleteIssue(input:{issueId:"x"}){clientMutationId}}'; gh api graphql -f query="$Q"

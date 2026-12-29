@@ -283,7 +283,7 @@ api_write+="|${w}curl([[:space:]]+$part+)*[[:space:]]+(-[sSfLkgiIvNnjqRZOJ0-9#]*
 
 # --- Rules that hold in every repo ---------------------------------------------------
 
-merge_only_auto="Only 'gh pr merge <n> --auto --rebase' is allowed: GitHub merges once the required checks pass. Merging now, or with --admin, is the user's call. When it only names one, put the text in a file with the Write tool."
+merge_only_auto="Only 'gh pr merge <n> --auto --rebase' is allowed: GitHub merges once the required checks pass. Merging now, or with --admin, is the user's call. When the command only mentions this, put the text in a file with the Write tool."
 # A shell ends a word at an operator too (`gh pr merge;ls`). A quote, a comma, a backtick, a `(` or a `<` after
 # it is left to a text. This rule takes an --auto anywhere for one; judge_gh, below, wants one for each merge.
 if has "${gh}pr${gap}merge([[:space:]]|$)" || grep -Eq -- "${gh}pr${gap}merge[;&|)>]" <<<"$bare"; then
@@ -300,7 +300,7 @@ if [[ $cmd == *[Xx]-[Hh][Tt][Tt][Pp]-[Mm][Ee][Tt][Hh][Oo][Dd]-* ]] && has "${gh}
   deny "Say the method of a call to GitHub with -X, so that the guard can check it."
 fi
 
-approved_reason="The 'approved' label is the user's sign-off on a flagged PR. Leave it for the user. When it only names one, put the text in a file with the Write tool."
+approved_reason="The 'approved' label is the user's sign-off on a flagged PR. Leave it for the user. When the command only mentions this, put the text in a file with the Write tool."
 needs_review_reason="Only the user clears 'needs-review'. Leave the label on and tell the user the PR is waiting for them."
 label_cmd="${gh}(pr|issue)${gap}(create|new|edit)|${gh}(api|label)|${w}curl[[:space:]]"
 if has "$label_cmd"; then
@@ -344,7 +344,7 @@ if [[ $typed == *repos/* && $typed == *\$* && $(LC_ALL=C awk "$other_method" <<<
 fi
 # Without the slash, an operator behind the name is taken for part of it. `<` is left to a <placeholder>.
 repo_url='repos/[^/[:space:]]+/[^/[:space:]]+(/?([[:space:]\"'"'"']|$)|/[;&|)>])'
-settings_reason="Repo settings, rulesets and branch protection are the user's. Give the user the command instead. When it writes something else, such as a comment, write its address out. When it only names one, put the text in a file with the Write tool."
+settings_reason="Repo settings, rulesets and branch protection are the user's. Give the user the command instead. When it writes something else, such as a comment, write its address out. When the command only mentions this, put the text in a file with the Write tool."
 if has "${gh}api" && has "$write_method" && grep -Eq -- "rulesets|/protection|$repo_url" <<<"$flat"; then deny "$settings_reason"; fi   # curl: judge_curl, below
 # The owner, the name or both can come from a variable or a substitution (`repos/$REPO`, `repos/"$(cat repo)"`). A script
 # that reads such a path often writes elsewhere, so here the flag that writes has to stand in the same command of gh,
@@ -399,7 +399,7 @@ fi
 
 # A run that was stopped may have left no other trace, and a report is made from artifacts. Reading, starting and
 # stopping a run are fine. judge_api and judge_curl, below, have the rule for the words that a variable holds.
-runs_reason="Workflow runs, their logs and their artifacts show what a check did. Leave them: only the user deletes one. When the command deletes something else, run that by itself. When it only names one, put the text in a file with the Write tool."
+runs_reason="Workflow runs, their logs and their artifacts show what a check did. Leave them: only the user deletes one. When the command deletes something else, run that by itself. When the command only mentions this, put the text in a file with the Write tool."
 runs_path='(repos|repositories)/(\$\([^)]*\)|[^[:space:]])*/actions/(runs|artifacts)/[^[:space:]]'
 delete_method='(-[[:alpha:]]*X|--method|--request)[[:space:]="'\'']*[Dd][Ee][Ll][Ee][Tt][Ee]'
 if has "${gh}run${gap}delete([^[:alnum:]_-]|$)"; then deny "$runs_reason"; fi
@@ -426,7 +426,7 @@ fi
 
 # agent-automerge: an agent may pause auto-merge, only the user resumes it. This denies running
 # `resume` (after the script's name and any flags, in one simple command), not naming the file.
-resume_reason="Only the user resumes auto-merge ('agent-automerge resume'). Pausing is allowed: 'agent-automerge pause'. When it only names one, put the text in a file with the Write tool."
+resume_reason="Only the user resumes auto-merge ('agent-automerge resume'). Pausing is allowed: 'agent-automerge pause'. When the command only mentions this, put the text in a file with the Write tool."
 if has "${w}agent-automerge[\"']?([[:space:]]+-[^[:space:];&|]*)*[[:space:]]+[\"']?resume([^[:alnum:]_-]|$)"; then
   deny "$resume_reason"
 fi
@@ -713,7 +713,7 @@ reads_signoff() {
   return $(( unsure ? 3 : 1 ))
 }
 signoff_reason="Signing off a PR is the user's: '/signoff-agent-pr' asks for a fingerprint, then adds 'approved'. Leave the PR waiting and tell the user."
-signoff_unsure="The guard can't tell whether this starts the sign-off, which is the user's. Read the file with cat, grep or shellcheck. When it only names one, put the text in a file with the Write tool."
+signoff_unsure="The guard can't tell whether this starts the sign-off, which is the user's. Read the file with cat, grep or shellcheck. When the command only mentions this, put the text in a file with the Write tool."
 names_signoff=0
 if grep -Eqi -- "signoff-agent-pr|touchid\.swift" <<<"$({ printf '%s\n' "$cmd"; [[ $cmd != *\\$'\n'* ]] || joined "$cmd"; } | tr -d "\"'\\\\")"; then
   names_signoff=1
@@ -2492,8 +2492,8 @@ other_writes="repos|markdown(/raw)?|gists(/.+)?|search/.+|user/starred/.+"
 roots='^([A-Za-z]+:/+[^/]+)?/*(api/v3/+)?(repos|repositories|orgs|organizations|users?|gists|graphql|enterprises?|teams|projects|apps?|applications|installation|notifications|markdown|credentials|scim)(/|$)'
 mutations='(un)?resolveReviewThread|addPullRequestReview(Thread(Reply)?|Comment)?|submitPullRequestReview|updatePullRequestReview(Comment)?'
 mutations+='|addComment|updateIssueComment|markPullRequestReadyForReview|convertPullRequestToDraft'
-writes_reason="Through GitHub's API Claude writes comments, reviews, threads, issues, a PR's own fields, labels, check runs, statuses, releases and gists, starts and stops runs, and changes its own branches. This call isn't on that list. For an issue or a PR use 'gh issue', 'gh pr' or the REST address in place of a mutation. Settings, merges, main and dev, the 'approved' label and taking 'needs-review' away are the user's: give the user the command."
-unread_reason="The guard can't read what this call writes to GitHub: a part of its address, its method, the branch, the labels or the query stands in a variable, a file or another command. Write that part out in the command."
+writes_reason="Through GitHub's API Claude writes comments, reviews, threads, issues, a PR's own fields, labels, check runs, statuses, releases and gists, starts and stops runs, and changes its own branches. This call isn't on that list. For an issue or a PR use 'gh issue', 'gh pr' or the REST address in place of a mutation. Settings, merges, main and dev, the 'approved' label and taking 'needs-review' away are the user's: give the user the command. When the command only mentions this, put the text in a file with the Write tool."
+unread_reason="The guard can't read what this call writes to GitHub: a part of its address, its method, the branch, the labels or the query stands in a variable, a file or another command. Write that part out in the command. When the command only mentions this, put the text in a file with the Write tool."
 # What only a run would tell: a substitution, a variable, or the placeholder of xargs.
 only_run='`[^`]*`|\$\{[^{}]*\}|\$[A-Za-z0-9_]+|\$[@*#?!$-]|\{\}'
 # read_address <word>: puts in address the word up to a `?` or a `#`, with a `*` for each part that only a run would tell,
