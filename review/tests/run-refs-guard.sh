@@ -363,6 +363,20 @@ git remote add file "file://$PWD/../github.com.git" && git fetch file && git com
 git init -q ../named && cd ../named && git remote add origin https://github.com/o/r.git && git commit --allow-empty -m 1 && git commit --allow-empty -m 2
 git clone -q --bare git@github.com:o/r.git ../bare.git && git -C ../bare.git fetch origin main:main && git clone -q ../bare.git ../third && cd ../third && git commit --allow-empty -m 7 && git push
 EOF
+# A server on this machine is one for tests.
+for there in ssh://git@localhost:22/o/x.git git@127.0.0.1:o/x.git '[::1]:o/x.git' 'git@[localhost:22]:o/x.git' 'ssh://git@[::1]:22/o/x.git'; do
+  fresh; git init -q --bare "$HUB/o/x.git"; git init -q ../served; cd ../served || exit; git remote add origin "$there"
+  passes "throwaway: a remote at $there" 'git commit --allow-empty -m 1 && git push -u origin main && git commit --allow-empty -m 2 && git push && git push "$(git remote get-url origin)" main:dev main:master && git push origin --delete master && git push --mirror origin'
+done
+fresh
+for there in http://localhost:3000/o/r.git http://me:pw@localhost/o/r.git git://127.0.0.1/r https://127.0.0.1:8443/r 'http://[::1]:80/r'; do
+  git remote set-url origin "$there"; passes "throwaway: a remote at $there that has served a fetch" 'git commit --allow-empty -m x'
+done
+for there in http://localhost.example.com/o/r.git https://github.com/localhost/r.git git@github.com:localhost/r.git ssh://localhost@github.com/o/r.git git://127.0.0.10/r 'ssh://[::2]/r'; do
+  git remote set-url origin "$there"; refused "a remote at $there counts" 'git commit --allow-empty -m x'
+done
+fresh; git clone -q "$U" localhost; git switch -q -c feature/y; git commit -q --allow-empty -m y
+refused "a push to a folder called localhost" 'git push localhost HEAD:dev'; refused "a push to a folder below it" 'git push localhost/.git HEAD:dev'
 fresh; git clone -q --bare . ../b.git; git remote rename origin github; git remote add origin ../b.git; git fetch -q origin
 refused "throwaway: a repo with a folder as origin and GitHub beside it counts" 'git commit --allow-empty -m x'
 

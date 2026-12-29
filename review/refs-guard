@@ -80,13 +80,18 @@ refuse() { # refuse <what> [<what the command leaves behind, and what takes it b
 # fails <command>: a command that ends with an error has answered nothing, so the step is refused. git starts some steps a second
 # time only once what the first try left behind is gone.
 fails() { refuse "$what, because $1 fails here" "${new:+$(left)$newline}Try it once more."; }
-# elsewhere <address>: it is on another machine, such as git@github.com:o/r.git, and no folder of this one.
+# elsewhere <address>: it is on another machine, such as git@github.com:o/r.git. Returns 1 for a folder of this one, and 2 for a
+# server on this one, such as http://localhost:3000/o/r.git.
 elsewhere() {
+  local host
   case $1 in file://*) return 1 ;; esac
   case ${1%%/*} in *:*) ;; *) return 1 ;; esac
+  host=${1#*://}
+  host=${host%%/*}
+  case ${host#*@} in localhost | localhost:* | 127.0.0.1 | 127.0.0.1:* | '[::1]'* | '[localhost'[]:]* | '[127.0.0.1'[]:]*) return 2 ;; esac
 }
 # counts: this repo has a remote on another machine and has fetched from it or pushed to it. A throwaway repo has not: its
-# remote is a folder, or an address that was never used.
+# remote is a folder or a server on this machine, or an address that was never used.
 counts() {
   local remotes known name address
   remotes=$(git remote -v) || fails "git remote"
@@ -116,6 +121,9 @@ push_main() {
 
 # --- A push.
 if [ $# = 2 ]; then
+  elsewhere "$2"
+  at=$?
+  [ $at != 2 ] || exit 0
   if [ "$hit" = mirror ]; then   # each branch goes that is there and not here
     what="a push with --mirror to $1"
     there=$(git ls-remote --branches "$2" refs/heads/main refs/heads/master refs/heads/dev) || fails "git ls-remote"
@@ -123,7 +131,7 @@ if [ $# = 2 ]; then
       [ -z "$ref" ] || git rev-parse -q --verify "$ref" >/dev/null || echo "(delete) 0 $ref $old"
     done)
   fi
-  if elsewhere "$2"; then
+  if [ $at = 0 ]; then
     while read -r from _ ref old; do
       branch_of "$ref" || continue
       push_main && continue
