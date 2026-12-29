@@ -526,7 +526,15 @@ for text in 'cat "${@: -1}"; exit 1' 'exit 127' :; do
   printf '#!/bin/bash\n%s\n' "$text" >"$c/bin/perl"; chmod 755 "$c/bin/perl"
   path=$PATH PATH=$c/bin:$PATH; judge 2 "" "the perl '$text'"; PATH=$path
 done
-rm "$log"; echo '{}' >"$c/other.json"; cp "$good" "$changed"
+# A file that is cut off stops the reload too. Only an empty one and the first line alone don't, and sync.sh and doctor.sh ask
+# about those.
+echo '{}' >"$changed"
+for ((i = 2; i < $(wc -l <"$guard"); i++)); do
+  head -n "$i" "$guard" >"$c/cut"; chmod 755 "$c/cut"
+  guard=$c/cut hook "$event"; is "the first $i lines of settings-guard: the hook's status" 2 "$rc"
+  rc=0; HOME=$c/home FORGE_DIR=$forge "$c/cut" "$changed" >"$c/out" 2>&1 || rc=$?; is "the first $i lines of settings-guard: a file is refused" 1 "$(( rc > 0 ))"
+done
+rm -f "$log"; echo '{}' >"$c/other.json"; cp "$good" "$changed"
 hook "$(jq -n --arg file "$c/other.json" '{file_path: $file}')"; is "the file that the hook names is the one it looks at" 2 "$rc"
 echo '{}' >"$changed"
 hook '{}'; is "without a name it looks at the user's settings" 2 "$rc"
@@ -575,13 +583,17 @@ is "the command in the docs finds the newest one" "$(kept | tail -n 1)" "$(cd "$
 before=$(cksum "$copies"/*)
 echo '{}' >"$live"; start; is "settings without the guard are not kept" "$before" "$(cksum "$copies"/*)"
 head -c 300 "$c/good" >"$live"; start; is "half a file is not kept" "$before" "$(cksum "$copies"/*)"
-# A settings-guard that is empty or cut off behind its first lines takes every file, so it can't say that this one is worth a copy.
+# A settings-guard that is empty or has only its first line takes every file, so it can't say that this one is worth a copy.
 jq '.voice = 2' "$c/good" >"$live"
-for lines in 0 12; do
+while IFS='|' read -r lines why; do
   awk "NR <= $lines" "$root/review/settings-guard" >"$forge/review/settings-guard"   # a Mac's head takes no 0
-  start; has "the first $lines lines of settings-guard: the start" "$forge/review/settings-guard is damaged and takes every file" "$out"
+  start; has "the first $lines lines of settings-guard: the start" "$why" "$out"
   is "the first $lines lines of settings-guard: no copy" "$before" "$(cksum "$copies"/*)"
-done
+done <<EOF
+0|$forge/review/settings-guard is damaged and takes every file
+1|$forge/review/settings-guard is damaged and takes every file
+12|sync.sh keeps no copies of these settings: $forge/review/settings-guard: line
+EOF
 git -C "$forge" checkout -q review/settings-guard
 cp "$c/good" "$live"; rm -r "$c/home/Backups"; : >"$c/home/Backups"
 start; has "a copy that fails is reported" "settings.json could not be copied" "$out"

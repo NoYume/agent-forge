@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+{ # bash reads up to the brace at the end before it runs anything, so a file that is cut off ends with status 2 and takes nothing
 # Says whether a settings file of Claude Code still has the guard: it is one JSON object, doesn't turn all hooks off, and has
 # git-guard's hook, this one, agent-forge's variables and the deny rules as scripts/settings.sh pushed them last. The checkout
 # can be ahead of that. It only counts when nothing was pushed yet.
@@ -56,3 +57,4 @@ if command -v osascript >/dev/null; then
   osascript -e 'on run argv' -e 'display notification (item 1 of argv) with title "Claude Code settings"' -e 'end run' "$text" >/dev/null 2>&1 || true
 fi
 exit 2
+}
