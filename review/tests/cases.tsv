@@ -5733,6 +5733,23 @@ allow	feature	label() { gh pr edit "$1" --add-label "$2"; }; run() { "$@"; }; ru
 allow	feature	go() { cd "$1"; }; run() { "$@"; }; run go ../feature; git commit -m x
 allow	feature	step() { echo "== $1"; shift; "$@"; }; check() { bun test "$1"; }; step tests check src; git push origin feature/x
 allow	feature	run() { "$@"; }; run run run; git commit -m x
+# The same with a wrapper that the word `function` makes, whose first command stands on its line.
+deny	feature	function run { "$@"; }; push() { git push origin "$1"; }; run push main
+deny	feature	function run { if "$@"; then echo ok; fi; }; push() { git push origin "$1"; }; run push main
+deny	feature	function run { shift; "$@"; }; push() { git push origin "$1"; }; run x push main
+deny	feature	function run { "$1" "${@:2}"; }; function push { git push origin "$1"; }; run push main
+deny	feature	function run { "${@:2}"; }; push() { git push origin "$1"; }; run x push main
+deny	feature	function run { "$@"; }; function twice { run "$@"; run "$@"; }; push() { git push origin "$1"; }; twice push main
+deny	feature	function run { X=1 "$@"; }; go() { cd "$1"; }; run go ../main; git commit -m x
+deny	feature	function run() { "$@"; }; push() { git push origin "$1"; }; run push main
+deny	feature	function run {{nl}  "$@"{nl}}{nl}push() { git push origin "$1"; }{nl}run push main
+deny	feature	function run { while ! "$@"; do sleep 1; done; }; push() { git push origin "$1"; }; run push main
+deny	feature	function run { "$@"; }; B=main; run B=feature/x; git push origin "$B"
+allow	feature	function run { "$@"; }; push() { git push origin "$1"; }; run push feature/x
+allow	feature	function run { shift; "$@"; }; push() { git push origin "$1"; }; run main push feature/x
+allow	feature	function run { if "$@"; then echo ok; fi; }; push() { git push origin "$1"; }; run push feature/x
+allow	feature	function run { "$@"; }; run make main; git push origin feature/x
+allow	feature	function run { "$@"; }; run git push origin feature/x
 # The sign-off in a function of each form, and behind a redirection or a `time` in a text for another program.
 deny	feature	function f { review/signoff-agent-pr 5; }; f
 deny	feature	function f { review/signoff-agent-pr 5 2>/dev/null; }; f

@@ -1089,9 +1089,9 @@ read_commands() {
         if (body[place(helper[k])] == "") helper[m] = helper[k]
         else if (deep < 9 && replayed < 1000) { deep++; x = behind(rest[k], helper[k]); call(body[place(helper[k])], x, spelled(x, behind_words(given, gone))); deep-- }
       }
-      x = rest[k]; sub(/^(\037(do|then|else|\{))+/, "", x); if (x ~ /^\037shift(\037|$)/) gone += x ~ /^\037shift\037[1-9]$/ ? substr(x, 8) : 1
+      x = rest[k]; sub(/^\037function\037[^\037]+/, "", x); sub(/^(\037(do|then|else|\{))+/, "", x); if (x ~ /^\037shift(\037|$)/) gone += x ~ /^\037shift\037[1-9]$/ ? substr(x, 8) : 1
       # The first of the words that a function hands on may be a function too: `run() { "$@"; }; run push main`.
-      if (deep < 9 && replayed < 1000 && match(rest[k], /^(\037(do|then|else|elif|if|while|until|time|!|\{|[A-Za-z_][A-Za-z0-9_]*=[^\037]*))*\037\034?[$][{]?([*1]|@(:[2-8])?)[}]?(\037|$)/)) {
+      if (deep < 9 && replayed < 1000 && match(rest[k], /^(\037function\037[^\037]+)?(\037(do|then|else|elif|if|while|until|time|!|\{|[A-Za-z_][A-Za-z0-9_]*=[^\037]*))*\037\034?[$][{]?([*1]|@(:[2-8])?)[}]?(\037|$)/)) {
         x = substr(rest[k], 1, RLENGTH); n_th = match(x, /@:[2-8]/) ? substr(x, RSTART + 2, 1) : 1
         name = substr(behind_words(given, gone + n_th - 1), 2); sub(/\037.*/, "", name)
         if (name != "" && body[place(name)] != "") {
