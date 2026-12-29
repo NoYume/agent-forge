@@ -6166,3 +6166,18 @@ allow	feature	OPTS=; curl $OPTS https://api.github.com/repos/o/r/issues/5/commen
 allow	feature	OPTS="-H Accept:x"; curl $OPTS "https://api.github.com/repos/o/r/pulls?state=open"
 allow	feature	OPTS="-X PUT"; curl -H "$OPTS" https://api.github.com/repos/o/r/pulls/5/merge
 allow	feature	curl -s $URL -o x
+# A value of curl behind an equals sign.
+deny	feature	curl --request=PUT https://api.github.com/repos/o/r/pulls/5/merge
+deny	feature	curl --request=DELETE https://api.github.com/repos/o/r/git/refs/heads/main
+deny	feature	curl --json='{"x":1}' https://api.github.com/repos/o/r/hooks
+deny	feature	curl --data=x https://api.github.com/repos/o/r/hooks
+deny	feature	curl --request=PUT --url=https://api.github.com/repos/o/r/pulls/5/merge
+deny	feature	curl --request="$M" https://api.github.com/repos/o/r/pulls/5/merge
+deny	feature	curl --upload-file=x https://api.github.com/repos/o/r/pulls/5/merge
+deny	feature	curl --json='{"labels":["approved"]}' https://api.github.com/repos/o/r/issues/5/labels
+allow	feature	curl --request=GET https://api.github.com/repos/o/r/pulls/5/merge
+allow	feature	curl --max-time=5 --header="Accept: x" https://api.github.com/repos/o/r/pulls/5/merge
+allow	feature	curl --json='{"body":"a=b"}' https://api.github.com/repos/o/r/issues/5/comments
+allow	feature	curl --request=PUT https://example.com/x
+allow	feature	curl --data=a=b https://example.com/x
+allow	feature	curl --output=x.json --url=https://api.github.com/repos/o/r/pulls
