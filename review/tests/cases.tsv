@@ -3647,6 +3647,42 @@ allow	feature	git checkout ${A[0]:-feature/y} && git commit -m x
 deny	feature	git checkout -t origin/$([ -n "$X" ] && echo main) && git commit -m x
 deny	feature	git rebase main~1 $([ -n "$X" ] && echo main) && git commit -m x
 deny	feature	git branch -M $([ -n "$X" ] && echo main) && git commit -m x
+# A branch that is renamed or copied to main, master or dev, in a repo that has a branch of a remote. A new project has none.
+deny	with_dev	git branch -M main
+deny	with_dev	git branch -M feature/x dev
+deny	with_dev	git branch -m master
+deny	with_dev	git branch -m feature/x main
+deny	with_dev	git branch -C main
+deny	with_dev	git branch -c dev
+deny	with_dev	git branch -c feature/x master
+deny	with_dev	git branch -qM main
+deny	with_dev	git branch -fm MAIN
+deny	with_dev	git branch --move --force feature/x main
+deny	with_dev	git branch --mov dev
+deny	with_dev	git branch --copy -f main
+deny	with_dev	git branch --cop feature/x dev
+deny	with_dev	git branch main -M
+deny	with_dev	B=main; git branch -M $B
+deny	with_dev	git switch -q -c feature/y && git branch -M main
+deny	none	git -C ../with_dev branch -M main
+deny	main	git branch -c other main
+deny	main	git clone -q git@github.com:o/r.git ../new && cd ../new && git branch -M feature/x main
+deny	override	git branch -M dev
+allow	override	git branch -M main
+allow	with_dev	git branch -M feature/y
+allow	with_dev	git branch -m feature/x feature/main
+allow	with_dev	git branch -c dev-notes
+allow	with_dev	git branch -C feature/x main-page
+allow	with_dev	git branch --contains main
+allow	with_dev	git branch --color=always --column -vv
+allow	with_dev	git branch -a --sort=-committerdate --merged main
+allow	with_dev	git branch -D dev
+allow	with_dev	git init -q ../new && cd ../new && git commit -q --allow-empty -m init && git branch -M main
+allow	with_dev	cd "$(mktemp -d)" && git init -q && git commit -q --allow-empty -m init && git branch -M main
+allow	feature	git branch -M main
+allow	feature	git branch -C dev
+allow	empty	git branch -M main
+allow	none	git branch -M main
 deny	feature	git symbolic-ref HEAD refs/heads/$([ -n "$X" ] && echo main) && git commit -m x
 deny	feature	cd $([ -n "$X" ] && echo ../main) && git commit -m x
 deny	feature	cd "$(if [ -n "$X" ]; then echo ../main; else echo .; fi)" && git commit -m x
