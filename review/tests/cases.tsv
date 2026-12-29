@@ -5698,3 +5698,31 @@ allow	feature	gh api -X PUT http://localhost:$PORT/x/y --input -
 allow	feature	P=3000; gh api -X PUT http://localhost:$P/x/y --input -
 allow	feature	gh api -X PUT http://[::1]:8080/x/y --input -
 allow	feature	gh api -X PUT http://localhost/x/y --input -
+# A function that another one starts with the words it was called with.
+deny	feature	push() { git push origin "$1"; }; run() { echo "+ $*"; "$@"; }; run push main
+deny	feature	push() { git push origin "$1"; }; retry() { "$@" || "$@"; }; retry push main
+deny	feature	go() { cd "$1"; }; run() { "$@"; }; run go ../main; git commit -m x
+deny	feature	label() { gh pr edit "$1" --add-label "$2"; }; run() { "$@"; }; run label 5 approved
+deny	feature	api() { gh api "$@"; }; run() { "$@"; }; run api -X DELETE repos/o/r/git/refs/heads/main
+deny	feature	push() { git push origin "$1"; }; retry() { local n=$1; shift; for i in $(seq "$n"); do "$@" && return; sleep 1; done; }; retry 3 push main
+deny	feature	push() { git push origin "$1"; }; retry() { local n=$1 s=$2; shift 2; until "$@"; do sleep "$s"; done; }; retry 3 5 push main
+deny	feature	push() { git push origin "$1"; }; run() { "$@"; }; retry() { run "$@" || run "$@"; }; retry push main
+deny	feature	push() { git push origin "$1"; }; run() { "$@"; }; run run push main
+deny	feature	push() { git push origin "$1"; }; run() { if ! "$@" 2>/dev/null; then echo failed; fi; }; run push main
+deny	feature	push() { git push origin "$1"; }; run() { "$1" "${@:2}"; }; run push main
+deny	feature	push() { git push origin "$1"; }; run() { time "$@"; }; B=main; run push "$B"
+deny	feature	push() { git push "$@"; }; run() { "$@" main; }; run push origin
+deny	feature	push() { git push origin "$1"; }; run() { local out; out=$("$@" 2>&1) || { echo "$out"; return 1; }; }; run push main
+deny	feature	push() { git push origin "$1"; }; run() { [ -n "$DRY" ] && echo "$@" || X=1 "$@"; }; run push main
+deny	main	save() { git commit -am "$1"; }; run() { echo "+ $*"; "$@"; }; run save x
+allow	feature	run() { "$@"; }; run make test
+allow	feature	push() { git push origin "$1"; }; retry() { "$@" || "$@"; }; retry push feature/x
+allow	feature	push() { git push origin "$1"; }; retry() { local n=$1; shift; for i in $(seq "$n"); do "$@" && return; sleep 1; done; }; retry 3 push feature/x
+deny	feature	push() { git push origin "$1"; }; run() { shift; "$@"; }; run -- push main
+deny	feature	push() { git push origin "$1"; }; run() { "${@:2}" || "${@:2}"; }; run 3 push main
+allow	feature	push() { git push origin "$1"; }; run() { shift; "$@"; }; run main push feature/x
+allow	feature	push() { git push origin "$1"; }; run() { echo "$1"; "${@:2}"; }; run main push feature/x
+allow	feature	label() { gh pr edit "$1" --add-label "$2"; }; run() { "$@"; }; run label 5 bug
+allow	feature	go() { cd "$1"; }; run() { "$@"; }; run go ../feature; git commit -m x
+allow	feature	step() { echo "== $1"; shift; "$@"; }; check() { bun test "$1"; }; step tests check src; git push origin feature/x
+allow	feature	run() { "$@"; }; run run run; git commit -m x

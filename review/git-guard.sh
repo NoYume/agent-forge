@@ -1023,7 +1023,7 @@ read_commands() {
       if (moves && after == "|") out[++m] = ")"
       if (count > 5000) exit 3
     }
-    if (body[place(program)] != "") call(body[place(program)], behind(line, program))
+    if (body[place(program)] != "") { bare = behind(line, program); call(body[place(program)], bare, bare) }
     if (line) from_pipe = 0
     if (says) {
       line = substr(line, says); gsub(/\034/, "", line)
@@ -1056,11 +1056,19 @@ read_commands() {
   # from outside.
   function place(name,   k) { for (k = d; k && !((name, scope[k]) in prints); k--); return name SUBSEP scope[k] }
   function behind(line, name) { return substr(line "\037", index(line "\037", "\037" name "\037") + length(name) + 1) }
-  function call(bodies, args,   k, x, j, n, ends) {
+  function behind_words(line, n) { while (n-- > 0) sub(/^\037[^\037]*/, "", line); return line }
+  # The words of a call inside a function: `given` stands in it for each "$@", which holds the words of the call around it.
+  function spelled(args, given,   n, k, word, all) {
+    n = split(args, word, "\037")
+    for (k = 2; k <= n; k++) all = all (word[k] ~ /^[$][{]?[@*](:[1-9])?[}]?$/ ? behind_words(given, word[k] ~ /:/ ? substr(word[k], 5, 1) - 1 : 0) : "\037" word[k])
+    return all
+  }
+  # args are the words as the call has them, and given the same ones spelled out.
+  function call(bodies, args, given,   k, x, j, n, ends, gone, name, tail, n_th) {
     # So that a long script is judged in time.
-    if (replayed > 100 && args !~ ("[\037\/:](main|master|dev|" substr(judged_command, 2) "(\037|$)") &&
-      tolower(args) !~ /approved|needs-review|graphql|\037(-x|--method|--request|(dis|en)able|repo|label|workflow|variable|secret|ruleset|rs|(ssh|gpg)-key)/) return
-    gsub(/\034/, "", args); out[++m] = "args" args; free += 2; n = split(bodies, ends, " ")
+    if (replayed > 100 && given !~ ("[\037\/:](main|master|dev|" substr(judged_command, 2) "(\037|$)") &&
+      tolower(given) !~ /approved|needs-review|graphql|\037(-x|--method|--request|(dis|en)able|repo|label|workflow|variable|secret|ruleset|rs|(ssh|gpg)-key)/) return
+    gsub(/\034/, "", args); gsub(/\034/, "", given); out[++m] = "args" args; free += 2; n = split(bodies, ends, " ")
     for (j = 1; j < n; j += 2) for (k = ends[j]; k <= ends[j + 1]; k++) {
       if (out[k] ~ /^text/) continue
       x = out[k]; if (k in sure) sub(/^run\037/, "run\037" outer chain ".", x)
@@ -1070,7 +1078,17 @@ read_commands() {
       # A function that is made below the body which calls it. The limits are for the time.
       if (k in helper) {
         if (body[place(helper[k])] == "") helper[m] = helper[k]
-        else if (deep < 9 && replayed < 1000) { deep++; call(body[place(helper[k])], behind(rest[k], helper[k])); deep-- }
+        else if (deep < 9 && replayed < 1000) { deep++; x = behind(rest[k], helper[k]); call(body[place(helper[k])], x, spelled(x, behind_words(given, gone))); deep-- }
+      }
+      x = rest[k]; sub(/^(\037(do|then|else|\{))+/, "", x); if (x ~ /^\037shift(\037|$)/) gone += x ~ /^\037shift\037[1-9]$/ ? substr(x, 8) : 1
+      # The first of the words that a function hands on may be a function too: `run() { "$@"; }; run push main`.
+      if (deep < 9 && replayed < 1000 && match(rest[k], /^(\037(do|then|else|elif|if|while|until|time|!|\{|[A-Za-z_][A-Za-z0-9_]*=[^\037]*))*\037\034?[$][{]?([*1]|@(:[2-8])?)[}]?(\037|$)/)) {
+        x = substr(rest[k], 1, RLENGTH); n_th = match(x, /@:[2-8]/) ? substr(x, RSTART + 2, 1) : 1
+        name = substr(behind_words(given, gone + n_th - 1), 2); sub(/\037.*/, "", name)
+        if (name != "" && body[place(name)] != "") {
+          tail = (x ~ /[$][{]?1[}]?\037?$/ ? "" : "\037${@:" n_th + 1 "}") substr(rest[k], length(x) + (x !~ /\037$/))
+          deep++; call(body[place(name)], tail, spelled(tail, behind_words(given, gone))); deep--
+        }
       }
     }
     out[++m] = "back"
@@ -3371,7 +3389,7 @@ judge() {
       args)   # the words of the function around this call wait in callers
         given=()
         for each in "${words[@]:1:${#words[@]}-1}"; do
-          if [[ $each =~ $all_args ]]; then given+=("${args[@]}"); elif [[ -n $each ]]; then
+          if [[ $each =~ $all_args ]]; then k=${BASH_REMATCH[4]:-:1} k=${k#:}; given+=("${args[@]:k-1}"); elif [[ -n $each ]]; then
             raw=(); if (( arrays && ! cautious )); then spread "$each"; else raw=("$each"); fi
             for each in "${raw[@]}"; do known "$each"; given+=("$filled"); done
           fi
@@ -3486,7 +3504,10 @@ judge() {
         # These start the command that follows, and a variable set after them is not the shell's.
         env | genv | */env | */genv) in_env=1; (( sets )) && sets=2 runner=env ;;   # in_env after a word that isn't known here, too
         exec | sudo | doas | nohup | setsid | caffeinate | nice | stdbuf | timeout | xargs | xcrun | */time | */sudo | */doas | */nohup | */setsid | */caffeinate | */nice | */stdbuf | */timeout | */xargs | */xcrun) (( sets )) && sets=2 runner=${words[k]##*/} ;;
-        shift) (( sets == 1 && ${#counts[@]} )) && { args=("${args[@]:1}"); name_args 1; }; break ;;
+        shift)
+          (( sets == 1 && ${#counts[@]} )) || break
+          [[ ${words[k+1]:-} =~ ^[1-9]$ ]] || words[k+1]=1
+          args=("${args[@]:words[k+1]}"); name_args 1; break ;;
         rm | mv | mkdir | */rm | */mv | */mkdir) (( sets )) && { [[ ${words[k]} != *mv ]] || note_twin "${words[@]:k+1}"; touch_folders "${words[k]##*/}" "${words[@]:k+1}"; break; } ;;
         cd | pushd)
           (( sets == 1 && ! (cautious && (k || ! first)) )) || { sets=0; continue; }   # `env cd` moves nothing, nor does `command cd` in zsh
