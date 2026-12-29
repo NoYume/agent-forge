@@ -3363,7 +3363,7 @@ deny	target	git push 2>/dev/null
 allow	upstream	git push origin HEAD
 allow	upstream	git push origin feature/x:feature/x
 allow	upstream	git -c push.default=current push
-allow	upstream	git config push.default simple && git push
+deny	upstream	git config push.default simple && git push
 allow	upstream	git push -u origin fix/y
 allow	upstream	git checkout -b fix/y && git push -u origin fix/y
 deny	upstream	git checkout -b fix/y --track=inherit && git push -u origin fix/y
@@ -5988,3 +5988,53 @@ allow	feature	gh api repos/o/graphql-client/issues/5/comments -f body="$(date)"
 allow	feature	curl -X PUT https://api.github.com/repos/o/r/contents/schema.graphql -d '{"branch":"feature/x","message":"m","content":"eA=="}'
 allow	feature	curl -X PUT https://example.com/graphql -d x
 allow	feature	gh api graphql -f query='query{viewer{login}}'
+# What the command sets makes no later push looser. A `-c` holds for its own call of git, where it wins.
+deny	upstream	git -c push.default=current status && git push
+deny	upstream	git -c push.default=current fetch; git push origin feature/x
+deny	upstream	git config push.default current && git push
+deny	upstream	git config --local push.default current && git push
+deny	upstream	git config --global push.default current && git push
+deny	upstream	git config --system push.default simple; git push
+deny	upstream	git config --worktree push.default current && git push
+deny	upstream	git config --file ~/.gitconfig push.default current && git push
+deny	upstream	git config -f x push.default current && git push
+deny	upstream	git config set push.default current && git push
+deny	upstream	git -C ../feature config push.default current && git push
+deny	upstream	git config push.default current && git push origin feature/x
+deny	upstream	git clone --config push.default=current u ../new && git push
+deny	upstream	git clone -c push.default=current u ../new && git push
+deny	upstream	GIT_CONFIG_PARAMETERS="'push.default=current'"; git push
+deny	upstream	git config push.default current; git -c push.default=upstream push
+deny	upstream	git -c push.default=upstream -c alias.p=push p
+deny	upstream	git -c push.default=current -c push.default=upstream push
+allow	upstream	git -c push.default=current push
+allow	upstream	git -c push.default=upstream -c push.default=current push
+allow	upstream	git -c push.default=current push origin feature/x
+allow	upstream	git -c push.default=current -c alias.p=push p
+allow	upstream	git config push.default current && git push origin feature/x:feature/x
+deny	target	git config remote.origin.push HEAD:feature/x && git push
+deny	target	git config remote.origin.mirror false; git push
+deny	target	git -c remote.origin.push=HEAD:feature/x fetch; git push
+deny	target	git config --unset remote.origin.push; git config push.default matching; git push
+deny	hides	git config --unset push.default && git push
+deny	hides	git config unset push.default; git push
+deny	hides	git config --remove-section push; git push
+deny	hides	git config remove-section push; git push
+allow	hides	git push
+allow	hides	git config push.default simple && git push
+allow	hides	git config --unset user.name; git -c push.default=current push
+deny	feature	git config push.default matching && git push
+deny	feature	git config push.default matching && git config push.default current && git push
+deny	feature	git -C ../main config push.default matching; git push
+deny	feature	git clone --config push.default=matching u ../new && git push
+deny	feature	git -c push.default=matching push
+deny	feature	git config remote.origin.mirror true; git push
+deny	feature	git -c remote.origin.mirror=true push
+allow	feature	git -c push.default=matching fetch && git push
+allow	feature	git -c push.default=matching status; git push origin feature/x
+allow	feature	git -c remote.origin.mirror=true fetch && git push
+allow	feature	git -c remote.origin.push=HEAD:main fetch; git push
+allow	feature	git config push.default current && git push
+allow	feature	git config --global push.default simple && git push
+allow	feature	git clone --config push.default=current u ../new && git push
+allow	feature	git config --unset push.default; git push
