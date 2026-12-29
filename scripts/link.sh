@@ -159,9 +159,9 @@ if [[ $action == unlink ]]; then
   exit 0
 fi
 
-# A skill or file removed from agent-forge leaves a dangling link behind.
+# A skill or file removed from agent-forge leaves a link behind, and git can leave the skill's folder without its SKILL.md.
 for l in "$CLAUDE"/skills/* "$CLAUDE/RTK.md"; do
-  [[ -L $l && ! -e $l && $(readlink "$l") == "$FORGE"/* ]] || continue
+  [[ -L $l && ! -e $l/SKILL.md && $(readlink "$l") == "$FORGE"/* ]] || continue
   if [[ $action == check ]]; then problem "dangling: $l"
   elif (( dry )); then echo "would remove dangling link: $l"
   else rm "$l"; echo "removed dangling link: $l"; fi
