@@ -11,6 +11,8 @@
 #     refused too when the guard can't read which labels it changes on an issue or a PR, which variable of the repo it
 #     writes, or whether it puts a commit on main or dev.
 #   - No ruleset, branch protection or repo settings changes; no switching a workflow on or off, no keys; no skipping git hooks.
+#   - The git hook of a session (`review/refs-guard`) comes in variables of git, `GIT_CONFIG_COUNT` and the ones beside it. Claude
+#     leaves these and `GIT_EXEC_PATH` as they are, and doesn't move a branch or push with a git that starts without them (`env -i`).
 #   - Reactions on GitHub are the user's marks: Claude reads them, and never adds or removes one.
 #   - Claude never deletes a workflow run, its logs or an artifact: they show what a check did, also one that was stopped.
 #   - `agent-automerge resume` and changes to the gate's and the review's variables
@@ -815,6 +817,10 @@ if has "${gh}secret${gap}(set|delete|remove)([[:space:]][^;&|]*)?[[:space:]](--e
 fi
 
 skipped_hooks="Git hooks always run. Fix whatever the hook reports instead of skipping it."
+# The git hooks of a session come in variables of its environment. hook_names finds those, and what may stand for them, in a word
+# that takes variables away.
+session_hooks="The git hooks of this session come with its environment. Leave git's variables there as they are, and don't start git without them. Give git a setting of your own with git -c <key>=<value>."
+hook_names='GIT_(CONFIG_(COUNT|KEY|VALUE|PARAMETERS|[]*?@[{}$])|CONFIG[]*?@[{}$]|EXEC_PATH|[]*?@[{}$ ])|--local-env-vars'
 
 # --- Commits, pushes, and calls that change settings, reactions or runs ---------------
 
@@ -834,7 +840,7 @@ names_one() {
     { [[ $text == *reactions* ]] && grep -Eq -- 'curl|(^|[^[:alnum:]_.-])gh([^[:alnum:]_.-]|$)' <<<"$text"; } ||
     { [[ $text == *merge* ]] && grep -Eq -- '(^|[^[:alnum:]_-])merge([^[:alnum:]_-]|$)' <<<"$text" &&   # not mergedAt
       grep -Eq -- '(^|[^[:alnum:]_.-])gh([^[:alnum:]_.-]|$)' <<<"$text"; } ||
-    { [[ $text == *git* || $text == *gh* ]] && { [[ $text == *--no-v* ]] || grep -Eqi -- 'core\.hookspath' <<<"$text"; }; } ||
+    { [[ $text == *git* || $text == *gh* ]] && { [[ $text == *--no-v* ]] || grep -Eqi -- 'core\.hookspath|hook\.(agent-forge-|.*\.enabled)|--exec-path=' <<<"$text"; }; } ||
     { grep -Eq -- '(^|[^[:alnum:]_.-])g?env([^[:alnum:]_.-]|$)' <<<"$text" && grep -Eq -- "$option" <<<"$text"; }   # an -S, or a variable that may spell it
 }
 # The programs that count under another name too, and the git commands that matter behind such a name or a variable.
@@ -869,7 +875,8 @@ choice='\{[^{}]*,'   # so can a variable or {a,b} inside one: pu${X}h, pu{s,}h
 # A shell that gets a text of the command may run words that stand nowhere in it (`echo cHVzaA== | base64 -d | sh`).
 gets_text='(^|[^[:alnum:]_.-])((ba|z|da|k|fi)?sh|source|chmod|parallel|\.)([^[:alnum:]_.-]|$)'
 behind_path="/[^[:space:]]+[[:space:]]([^;&|]*[[:space:]])?$judged_command([^[:alnum:]_-]|\$)"   # `./g push`, where ./g may be a link to git
-names_one "$cmd" || [[ $cmd =~ $escapes || $cmd =~ $choice || $cmd == *[\$\`]* || ( $cmd == *[\|\<\>]* && $cmd =~ $gets_text ) || $cmd =~ $behind_path ]] ||
+clean_env='(^|[^[:alnum:]_.-])g?env[[:space:]]+-'   # an `env` with an option
+names_one "$cmd" || [[ $cmd =~ $escapes || $cmd =~ $choice || $cmd == *[\$\`]* || ( $cmd == *[\|\<\>]* && $cmd =~ $gets_text ) || $cmd =~ $behind_path || ( $cmd == *GIT_* && $cmd =~ $hook_names ) || ( $cmd == *env*git* && $cmd =~ $clean_env ) ]] ||
   { [[ $typed == *gh* || $typed == *curl* ]] && has "${w}(gh|curl)([^[:alnum:]_-]|$)"; } || (( names_signoff || names_automerge )) || exit 0
 
 # `-n` alone or in a group (`-anm`) at the end of what echo or printf prints: a flag that skips the hooks of commit and am. A
@@ -935,7 +942,7 @@ read_commands() {
         else if (!value && word ~ /^(-[^EIJLPRSadnsi-]*[IJi]|--replace=)./) { swap = word; sub(/^(-[^EIJLPRSadnsi-]*[IJi]|--replace=)/, "", swap) }
       }
       if (match(word, /[$][{][A-Za-z_][A-Za-z0-9_]*:?=/)) { sets = 1; name = substr(word, RSTART + 2, RLENGTH - 3); sub(/:$/, "", name); ours[name] }
-      if (word ~ /^([^=]*\/)?(git(-[a-z-]+)?|cd|pushd|popd|eval|curl|ssh|watch|parallel)$/ || (program ~ takes_command && word ~ /[ \t\036$`]/) || (front && word ~ /^(trap|([^=]*\/)?(rm|mv|mkdir))$|^[^=]*[$`]/)) keep = 1
+      if (word ~ /^([^=]*\/)?(git(-[a-z-]+)?|cd|pushd|popd|eval|curl|ssh|watch|parallel)$/ || (program ~ takes_command && word ~ /[ \t\036$`]/) || (front && word ~ /^(trap|([^=]*\/)?(rm|mv|mkdir))$|^[^=]*[$`]/) || ((at || last ~ /^[+]/) && word ~ /GIT_/)) keep = 1
       if (script && word !~ /^[-+]/ && script != 2) { runs_file(word); script = 0 }   # the first word after a shell that is no option
       else if (script == 2) script = 1
       else if (script && word ~ /^-[a-zA-Z]*n/) script = 0     # it only checks
@@ -2995,7 +3002,7 @@ judge_transfer() {
 # hooks key is refused, also one that a substitution of several commands prints: what it prints is not read. One that says
 # where a push goes is kept for judge_targets: in own_settings when it holds for one call of git alone, and else in settings.
 settings=() own_settings=() for_call=0
-hooks_key=$'(^|\n)[Cc][Oo][Rr][Ee]\\.[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh]'
+hooks_key=$'(^|\n)([Cc][Oo][Rr][Ee]\\.[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh]|[Hh][Oo][Oo][Kk]\\.(agent-forge-|.*\\.[Ee][Nn][Aa][Bb][Ll][Ee][Dd]))'
 judge_settings() {
   local word key told=() alone=$(( $# == 1 )) printed='(\$\(|`).*(echo|printf)[^)`]*core\.hookspath'
   shopt -s nocasematch
@@ -3022,9 +3029,9 @@ judge_settings() {
 
 # A program runs the text in some variables and settings (`GIT_EDITOR=...`, `core.pager`) the way a shell does. hold judges
 # one as a command of this folder, and run_held judges it again in the folder of each git command that follows.
-holds_command='^([A-Z_]*(PAGER|EDITOR|ASKPASS|BROWSER)|VISUAL|GIT_(SSH|SSH_COMMAND|EXTERNAL_DIFF|PROXY_COMMAND|CONFIG_PARAMETERS|CONFIG_(KEY|VALUE)_[0-9]{1,3})|RSYNC_RSH|LESSOPEN|LESSCLOSE|BASH_ENV|ENV|PS4|PROMPT_COMMAND)[+]?='
+holds_command='^([A-Z_]*(PAGER|EDITOR|ASKPASS|BROWSER)|VISUAL|GIT_(SSH|SSH_COMMAND|EXTERNAL_DIFF|PROXY_COMMAND|CONFIG_(PARAMETERS|COUNT|(KEY|VALUE)_[0-9]+)|EXEC_PATH)|RSYNC_RSH|LESSOPEN|LESSCLOSE|BASH_ENV|ENV|PS4|PROMPT_COMMAND)[+]?='
 command_key='(^[Pp]ager\.|([Pp]ager|[Ee]ditor|[Pp]ass|[Cc]md|[Cc]ommand|[Hh]elper|external|textconv|driver|clean|smudge|process|program|[Hh]ook|fsmonitor|[Pp]roxy|[Ff]ilter|pack|browser|update)$)'
-held=() aliases=() config_key=() config_value=()
+held=() aliases=()
 hold() { # hold <text>
   local text=$1
   while [[ $text == [\!\|]* ]]; do text=${text:1}; done   # an alias of a shell command, and a pipe of less
@@ -3066,19 +3073,10 @@ hold_setting() { # hold_setting <key> <value>
 }
 hold_variable() { # hold_variable NAME=value, for a NAME that matches holds_command
   [[ $1 =~ $holds_command ]] || return 0
-  local name=${1%%=*} k each given=()
+  local name=${1%%=*}
+  [[ $name != GIT_CONFIG_* && $name != GIT_EXEC_PATH* ]] || deny "$session_hooks"
   if [[ $name == *+ ]]; then known "\$${name%+}"; else known "${1#*=}"; fi
-  case $name in
-    GIT_CONFIG_PARAMETERS)   # 'key=value' 'key'='value'
-      each=${filled//"'='"/=}
-      IFS=$'\036' read -ra given <<<"${each//"' '"/$'\036'}"
-      for each in ${given[@]+"${given[@]}"}; do judge_settings "${each//\'/}"; done ;;
-    GIT_CONFIG_*)
-      k=$((10#${name##*_}))
-      if [[ $name == *KEY* ]]; then config_key[k]=$filled; else config_value[k]=$filled; fi
-      [[ -z ${config_key[k]:-} || ( -z ${config_value[k]+x} && ${config_key[k]} != [Cc]* ) ]] || judge_settings "${config_key[k]}" "${config_value[k]:-}" ;;
-    *) hold "$filled" ;;
-  esac
+  hold "$filled"
 }
 
 # Whether `git config <words>` only reads: it asks with get, or names a key and no value. A flag that isn't listed here
@@ -3269,6 +3267,8 @@ is_other_branch() {
   rest=$?; shopt -u nocasematch
   return "$rest"
 }
+# The git commands that move no branch.
+no_move='version|help|status|log|diff|show|rev-parse|rev-list|ls-files|ls-tree|ls-remote|cat-file|config|for-each-ref|describe|blame|grep|add|init|clone|remote|merge-base'
 step() { # for the -C of judge_git, which starts in either folder too
   folder "$aim" "$1" 1; aim=$reached
   [[ -z $other ]] || { folder "$other" "$1" 1; other=$reached; }
@@ -3349,6 +3349,7 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
         if [[ $1 == *=* ]]; then word=${1#*=}; else word=${2:-}; shift; fi
         judge_settings "${word%=*}=\$${word##*=}" ;;
       --work-tree | --namespace | --attr-source | --super-prefix | --shallow-file) shift ;;
+      --exec-path=*) deny "$session_hooks" ;;
       [\$\`]*) [[ ! $1 =~ $flagged ]] || deny "$flagged_text" ;;   # a variable may hold options, or nothing
       -* | '') ;;
       *=*) judge_settings "$1" ;;   # the setting of a -c that such a word holds: no command of git has a =
@@ -3359,6 +3360,7 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
   for_call=0
   [[ -z $other || ${1:-} =~ ^(add|status|log|diff|show|rev-parse|fetch|clone|init|worktree|submodule.*)$ ]] || judge_astray "$other" "$aim" "$joined" "${all[@]}"
   [[ $here == \?* ]] || solid=$here
+  if (( cleared )) && [[ ! ${1:-} =~ ^($no_move)?$ ]]; then look "$aim"; [[ -z $tree ]] || deny "$session_hooks"; fi
   (( ! ${#held[@]} )) || run_held "$aim"
   (( ! ${#aliases[@]} )) || use_alias "$aim" "$@"
   [[ ! ${1:-} =~ $flagged ]] || deny "$flagged_text"
@@ -3518,6 +3520,7 @@ fill_outer() { if [[ $1 == *\$* ]] && (( ! cautious && ${#1} <= 2000 )); then kn
 # of its variable. pushed holds the folders that `popd` goes back to, each after a \035.
 judge() {
   local commands status line words raw split each whole joined sure sets names runner in_env bare was from_array k within=$chain chain=$chain outer=() first handed
+  local around=${cleared:-0} cleared   # 1 where git starts without the variables of the session
   local lines=() at given=() values=() loop_at=() loop_name=() loop_next=() loop_end=() loop_from=() loop_full=()
   local sets_one='\$\{[A-Za-z_][A-Za-z0-9_]*:?='   # `: ${B:=main}`
   commands=$(read_commands "$1" "$cautious" "$reacts"); status=$?
@@ -3613,8 +3616,12 @@ judge() {
     done
     # sets is 1 where an `A=x` or a `cd` is the shell's own, 2 behind a program that starts the one after it, such as env,
     # and 0 behind a program that isn't known here. first is 0 once a value took the place of a variable.
-    sets=1 names=0 runner='' in_env='' bare='' first=1
+    sets=1 names=0 runner='' in_env='' bare='' first=1 cleared=$around
     for (( k = 0; k < ${#words[@]}; k++ )); do
+      if [[ -n $in_env ]]; then
+        (( ! k )) || [[ ! "${words[k-1]}"$'\n'"${words[k]}" =~ (^|$'\n')-([0iv]*u|-u[a-z]*)[=$'\n']?($hook_names) ]] || deny "$session_hooks"
+        [[ ! ${words[k]} =~ ^-([0v]*i.*|-i[a-z-]*)?$ ]] || cleared=1
+      elif [[ $runner == exec && ${words[k]} =~ ^-l?c ]]; then cleared=1; fi
       if (( k )) && [[ -n $runner && "$runner ${words[k-1]}" =~ $takes_value ]]; then
         bare=''
         if [[ $runner == env && ${words[k]} == *[\$\`]* ]] && may_be_split "${words[k]}" "${words[k-1]}"; then deny "$env_string"; fi
@@ -3644,6 +3651,7 @@ judge() {
         export | local | declare | readonly | typeset)   # only names and values follow
           (( sets == 1 && ! cautious )) || { names=1; continue; }
           for each in "${words[@]:k+1}"; do
+            [[ ! $each =~ $hook_names || ! " ${words[*]} " =~ \ (-[a-zA-Z]*n[a-zA-Z]*|[+][a-z]*x[a-z]*)\  ]] || deny "$session_hooks"
             [[ $each != *=* || ! ${each%%=*} =~ ^[A-Za-z0-9_]+[+]?$ ]] || set_variable "$each"
             [[ ! $each =~ $holds_command ]] || hold_variable "$each"
           done
@@ -3651,7 +3659,10 @@ judge() {
         read | unset)
           (( ! cautious )) || sets=0
           (( sets == 1 )) || continue
-          for each in "${words[@]:k+1}"; do [[ ! $each =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || lose "set_$each"; done
+          for each in "${words[@]:k+1}"; do
+            known "$each"; [[ ! $filled =~ $hook_names ]] || deny "$session_hooks"
+            [[ ! $each =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || lose "set_$each"
+          done
           break ;;
         time) (( sets )) && runner='time' ;;   # as a word of the shell, it leaves the variables after it to the shell
         # These start the command that follows, and a variable set after them is not the shell's.
