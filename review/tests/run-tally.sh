@@ -419,6 +419,12 @@ STUB_FAIL=pulls/105/commits run NoYume/x --table "$d/tally.md"
 check "so does one whose only new PR can't be read" test "$rc" -ne 0
 check "and leaves the file as it was" cmp -s "$d/tally.md" "$tmp/saved/before.md"
 check "and leaves no temp file beside it" test "$(find "$d" -name 'tally.md*' | wc -l | tr -d ' ')" = 1
+setup unread-beside-no-record 105 104 103 102 101 100
+cp "$tmp/saved/before.md" "$d/tally.md"
+STUB_FAIL=pulls/105/commits run NoYume/x --table "$d/tally.md"
+check "a PR with no record doesn't count as read" test "$rc" -ne 0
+check "the error counts only the unread one" grep -q '^review-tally: not one of the 1 PR to add could be read' "$d/err"
+check "the file stays as it was then too" cmp -s "$d/tally.md" "$tmp/saved/before.md"
 run NoYume/x --table "$tmp/saved/tally.md"
 want_rc "a run with no new PR" 0
 
