@@ -6083,3 +6083,43 @@ allow	applying-main	git rebase --abort
 allow	applying-main	git rebase --quit && git commit -m x
 allow	applying-main	git rebase --abort && git switch -c fix/a && git commit -m x
 allow	applying-main	git rebase --skip
+# The shell may skip what fills an array, or run it in a shell of its own.
+deny	feature	A=(--rebase); if [ -z "$NOW" ]; then A=(--rebase --auto --delete-branch); fi; gh pr merge 5 "${A[@]}"
+deny	feature	A=(--rebase); $WAIT && A+=( --auto ); gh pr merge 5 "${A[@]}"
+deny	feature	A=(--rebase); [ -z "$X" ] || A=(--auto --rebase); gh pr merge 5 "${A[@]}"
+deny	feature	A=(--rebase); (A=(--rebase --auto --squash)); gh pr merge 5 "${A[@]}"
+deny	feature	A=(--rebase); A=(--rebase --auto --squash) | true; gh pr merge 5 "${A[@]}"
+deny	feature	f() { local A=(--rebase --auto --squash); }; A=(--rebase); f; gh pr merge 5 "${A[@]}"
+deny	feature	A=(--rebase --auto --squash); unset 'A[1]'; gh pr merge 5 "${A[@]}"
+deny	feature	A=(--rebase); for i in $L; do A=(--rebase --auto --auto); done; gh pr merge 5 "${A[@]}"
+deny	feature	A=(--rebase); if [ -z "$NOW" ]; then A=(--rebase --auto --delete-branch); fi; /usr/bin/gh pr merge 5 "${A[@]}"
+deny	feature	A=(--rebase); if [ -z "$NOW" ]; then A=(--rebase --auto --delete-branch); fi; command gh pr merge 5 "${A[@]}"
+deny	feature	A=(--rebase); if [ -z "$NOW" ]; then A=(--rebase --auto --delete-branch); fi; G=gh; $G pr merge 5 "${A[@]}"
+deny	feature	A=(--rebase); if [ -z "$NOW" ]; then A=(--rebase --auto --delete-branch); fi; gh pr merge 5 ${A[@]}
+deny	feature	A=(--rebase); if [ -z "$NOW" ]; then A=(--rebase --auto --delete-branch); fi; gh pr merge 5 ${A[*]}
+deny	feature	A=(--rebase); if [ -z "$NOW" ]; then A=(--rebase --auto --delete-branch); fi; gh pr merge 5 "${A[@]:0}"
+deny	feature	A=(--rebase); if [ -z "$NOW" ]; then A=(--rebase --auto --delete-branch); fi; gh pr merge 5 ${A[@]+"${A[@]}"}
+deny	feature	A=(--rebase); if [ -z "$NOW" ]; then A=(--rebase --auto --delete-branch); fi; bash -c 'gh pr merge 5 "${A[@]}"'
+deny	feature	A=(--rebase); if [ -z "$NOW" ]; then A=(--rebase --auto --delete-branch); fi; m() { gh pr merge "$@"; }; m 5 "${A[@]}"
+deny	feature	A=(--rebase); if [ -z "$NOW" ]; then A=(--rebase --auto --delete-branch); fi; if ! gh pr merge "$PR" "${A[@]}"; then echo no; fi
+deny	feature	args=(--squash); if [[ $WAIT == 1 ]]; then args+=(--delete-branch --auto --rebase); fi; gh pr merge "$PR" "${args[@]}"
+deny	feature	A=("--rebase --auto --squash"); gh pr merge 5 ${A[@]}
+# The guard asks for an --auto that is written out, also when this one is sure to be there.
+deny	feature	A=(--rebase --auto --delete-branch); gh pr merge 5 "${A[@]}"
+deny	feature	A=(-X DELETE); if [ -n "$DRY" ]; then A=(); fi; gh api "${A[@]}" repos/o/r/issues/comments/7/reactions/3
+deny	feature	A=(-X DELETE); $DRY && A=(-X GET); gh api "${A[@]}" repos/o/r/issues/comments/7/reactions/3
+deny	feature	A=(-X DELETE); (A=()); gh api "${A[@]}" repos/o/r/issues/comments/7/reactions/3
+deny	feature	A=(-X DELETE); A=(-X GET) | true; gh api "${A[@]}" repos/o/r/issues/comments/7/reactions/3
+deny	feature	A=(-X DELETE); [ -z "$DRY" ] || A=(); gh api repos/o/r/issues/comments/7/reactions/3 "${A[@]}"
+deny	feature	A=(-X POST -f content=heart); $DRY && A=(); command gh api ${A[@]} repos/o/r/issues/7/reactions
+deny	feature	U="$(gh api repos/o/r/issues/comments/7 --jq .reactions.url)"; A=(-X POST -f content=heart); [ -z "$DRY" ] || A=(); gh api "${A[@]}" "$U"
+allow	feature	A=(--rebase --delete-branch); gh pr merge 5 --auto "${A[@]}"
+allow	feature	for n in "${P[@]}"; do gh pr merge "$n" --auto --rebase; done
+allow	feature	P=(5 6); for n in "${P[@]}"; do gh pr merge "$n" --auto --rebase; done
+allow	feature	A=(--title x); $DRAFT && A+=(--draft); gh pr create "${A[@]}" --base dev --body y
+allow	feature	A=(--auto x); git gc "${A[@]}"
+allow	feature	A=(-m 'pass --auto here'); git commit "${A[@]}"
+allow	feature	A=(--author x); git commit "${A[@]}" -m y
+allow	feature	H=(-H "Accept: x"); gh api "${H[@]}" repos/o/r/issues/comments/7/reactions
+allow	feature	H=(-H "Accept: x" -X GET); gh api "${H[@]}" repos/o/r/pulls/5/comments
+allow	feature	A=(-f body=x); gh api repos/o/r/issues/5/comments "${A[@]}"

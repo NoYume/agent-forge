@@ -1639,7 +1639,11 @@ set_variable() { # set_variable NAME=value, or NAME+=value
     elif [[ -n $text && $filled == $'\035'* ]]; then text=$'\035'$text; fi
     filled=$text$filled
   fi
-  if [[ $filled == $'\035'* ]]; then arrays=1; (( ${#filled} < 2000 )) || filled=$'\035$\035'; fi
+  if [[ $filled == $'\035'* ]]; then
+    arrays=1; (( ${#filled} < 2000 )) || filled=$'\035$\035'
+    # The shell may skip what fills an array, so for the third reading an --auto in one lets no merge pass.
+    (( ! doubting )) || { filled=${filled//--auto$'\035'/\$$'\035'}; filled=${filled//--auto /\$ }; }
+  fi
   (( ${#filled} < 2000 )) || filled='$'
   printf -v "$name" %s "$filled"
   turns+=("$name=$filled")
@@ -2795,9 +2799,11 @@ judge_api() {
     fi
     judge_writes "${method:-POST}"
   fi
-  (( unknown || ! path )) || [[ $method == *[\$\`]* ]] || return 0
-  [[ -n $method ]] || (( body || flags || ! path )) || return 0   # a read. Without a path, xargs may add the method.
-  [[ ! $method =~ ^(GET|PATCH|PUT)$ ]] || return 0   # only POST adds one, and only DELETE removes one
+  (( from_array )) || {   # for the third reading, a method in an array may be another one when the shell skips what fills it
+    (( unknown || ! path )) || [[ $method == *[\$\`]* ]] || return 0
+    [[ -n $method ]] || (( body || flags || ! path )) || return 0   # a read. Without a path, xargs may add the method.
+    [[ ! $method =~ ^(GET|PATCH|PUT)$ ]] || return 0   # only POST adds one, and only DELETE removes one
+  }
   (( ! may_react )) || deny "$reactions_reason"
   [[ $may_delete == 0 || $no_runs == 1 || ( $method != DELETE && $method != *[\$\`]* ) ]] || deny "$runs_reason"
 }
@@ -3435,7 +3441,7 @@ fill_outer() { if [[ $1 == *\$* ]] && (( ! cautious && ${#1} <= 2000 )); then kn
 # Every command in the text $1, and in the text it hands to a shell. The commands of a loop are judged once for each value
 # of its variable. pushed holds the folders that `popd` goes back to, each after a \035.
 judge() {
-  local commands status line words raw split each whole joined sure sets names runner in_env bare was k within=$chain chain=$chain outer=() first handed
+  local commands status line words raw split each whole joined sure sets names runner in_env bare was from_array k within=$chain chain=$chain outer=() first handed
   local lines=() at given=() values=() loop_at=() loop_name=() loop_next=() loop_end=() loop_from=() loop_full=()
   local sets_one='\$\{[A-Za-z_][A-Za-z0-9_]*:?='   # `: ${B:=main}`
   commands=$(read_commands "$1" "$cautious" "$reacts"); status=$?
@@ -3498,7 +3504,8 @@ judge() {
       done
       words=("${given[@]}")
     fi
-    raw=("${words[@]}")
+    raw=("${words[@]}") from_array=0
+    [[ $doubting$arrays != 11 || " ${words[*]}" != *\[[@*]\]* ]] || from_array=1
     if (( arrays && ! cautious )) && [[ " ${words[*]}" == *'[@]'* ]]; then
       raw=()
       for each in "${words[@]}"; do spread "$each"; (( ${#raw[@]} <= 5000 )) || give_up; done
