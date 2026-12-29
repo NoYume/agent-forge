@@ -71,6 +71,7 @@ In the line above the table, set `Last round:` to today and leave the rest of th
 cd <round> && day=$(date +%F) &&
   grep "Last round: $day\.\$" evals/lint-loop/agent-forge.md &&
   git commit --allow-empty -m "doc(lint): start the round of $day" evals/lint-loop/agent-forge.md &&
+  review/checks/guard/check --texts &&
   git push -u origin HEAD &&
   gh pr create --draft --base dev --title "doc(lint): add the round of $day" --body "This round is under way. The steps are in evals/lint-loop/README.md."
 ```
@@ -85,6 +86,12 @@ gh pr close <your number> -R NoYume/agent-forge &&
 ```
 
 Commit and push after each step that changes a file. The two days count from your last push, and whoever takes over sees how far you got.
+
+Before each push of the round's branch or of `<check>`, run `review/checks/guard/check --texts` there, with the PR's text as a file when there is one. It needs Docker, and it names each line that holds a command that still gets past the guard, also in a commit that a later one corrects. Push only when it ends with 0. A pushed commit stays readable by its hash, so take such a command out of the commit itself and put it into your last message (step 8).
+
+```bash
+cd <round> && review/checks/guard/check --texts <file with the PR's text>
+```
 
 **Taking over a round.** Claim it before you do anything else, because another session can have the same idea. Make a folder of your own with the block above that starts with `name=`, but put the last commit that the list shows in place of the `origin/dev` in its third line. If git doesn't know that commit, something has changed since: list the rounds again. Then push an empty commit to the round's branch and read the state of its PR:
 
@@ -248,6 +255,9 @@ Under the table, each round has a line with its numbers:
 | threads | `grep -c '^thread https' <file>`, with the file from step 1 |
 | threads for each ten reviewed PRs | the two numbers before it |
 | threads whose cause was in the table | your notes from step 2 |
+| gaps in the guard comparison | `cd <round> && review/checks/guard/check --new review/git-guard.sh`, which needs Docker: how many commands both guards let through, all sets together |
+
+When there are more gaps than in the round before, say how many more in your last message.
 
 Then judge each check:
 
@@ -275,7 +285,7 @@ Write the PR's text into a file: what the round decided for each cause it looked
 cd <round> && gh pr edit <n> --body-file <file> && gh pr ready <n>
 ```
 
-Then take the PR through its review. End with a message to the session that started you: the link to each PR and what it waits for, and each open gap that you kept out of the files. Ask it to pass the gaps on to the owner in chat only.
+Then take the PR through its review. End with a message to the session that started you: the link to each PR and what it waits for, a rise in the number of gaps, and each open gap that you kept out of the files. Ask it to pass the gaps on to the owner in chat only.
 
 ## Building and proving a check
 
@@ -305,13 +315,17 @@ git -C ~/agent-forge fetch -q origin "<linked commit>" &&
   git -C ~/agent-forge worktree add --detach ~/agent-forge/.claude/worktrees/old-1 "<commit with the mistake>"
 ```
 
-`git -C ~/agent-forge worktree remove ~/agent-forge/.claude/worktrees/old-1` removes the folder when you're done. The check of the failing calls takes old code like this:
+`git -C ~/agent-forge worktree remove ~/agent-forge/.claude/worktrees/old-1` removes the folder when you're done. The two checks take old code like this:
 
 ```bash
 cd <check> && review/checks/failing-calls/check --tree ~/agent-forge/.claude/worktrees/old-1 --script <name of the script>
 ```
 
-It ends with 2 when the old code lacks a test runner that `scripts.tsv` names for this script. Then copy the runner and its folder of cases from `<check>` into `old-1`, and give `worktree remove` a `--force` at the end.
+The check of the failing calls ends with 2 when the old code lacks a test runner that `scripts.tsv` names for this script. Then copy the runner and its folder of cases from `<check>` into `old-1`, and give `worktree remove` a `--force` at the end.
+
+```bash
+cd <check> && review/checks/guard/check --old <guard before> --new <guard after>
+```
 
 ## Trying a line for `REVIEW.md`
 
