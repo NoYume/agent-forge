@@ -6142,3 +6142,27 @@ allow	feature	curl -X POST "https://example.com/?u=me@api.github.com/repos/o/r/h
 allow	feature	curl -L https://github.com/@x/y
 allow	feature	gh api -X DELETE repos/o/r/git/refs/heads/feature/@x
 allow	feature	gh api -X PUT repos/o/r/contents/node_modules/@x/y.js -f branch=feature/x -f message=m -f content=eA==
+# The flags of curl in a variable without quotes.
+deny	feature	OPTS="-X PUT"; curl $OPTS https://api.github.com/repos/o/r/pulls/5/merge
+deny	feature	OPTS="-s -X PUT"; curl ${OPTS} https://api.github.com/repos/o/r/pulls/5/merge
+deny	feature	OPTS="-s -X PUT"; curl https://api.github.com/repos/o/r/pulls/5/merge $OPTS
+deny	feature	OPTS="-X PUT"; curl ${OPTS:-} https://api.github.com/repos/o/r/pulls/5/merge
+deny	feature	OPTS="-X PUT"; /usr/bin/curl -s $OPTS https://api.github.com/repos/o/r/pulls/5/merge
+deny	feature	M=PUT; OPTS="-X $M"; curl $OPTS https://api.github.com/repos/o/r/pulls/5/merge
+deny	feature	c() { curl $1 https://api.github.com/repos/o/r/pulls/5/merge; }; c "-X PUT"
+deny	feature	C="curl -s"; OPTS="-X PUT"; $C $OPTS https://api.github.com/repos/o/r/pulls/5/merge
+deny	feature	URL=https://api.github.com/repos/o/r/pulls/5/merge; curl -X PUT $URL
+deny	feature	OPTS="-s -X DELETE"; curl $OPTS https://api.github.com/repos/o/r/git/refs/heads/main
+deny	feature	F="-X DELETE"; curl $F https://api.github.com/repos/o/r/git/refs/heads/dev
+deny	feature	OPTS="-s -X POST"; curl $OPTS https://api.github.com/repos/o/r/hooks
+deny	feature	OPTS="-X DELETE"; curl $OPTS https://api.github.com/repos/o/r/issues/comments/7/reactions/3
+deny	feature	OPTS="-d x"; curl $OPTS https://api.github.com/repos/o/r/hooks
+deny	feature	OPTS="-X PUT https://api.github.com/repos/o/r/pulls/5/merge"; curl $OPTS
+allow	feature	OPTS="-s -S"; curl $OPTS -X POST https://api.github.com/repos/o/r/issues/5/comments -d @b.json
+allow	feature	OPTS="-X PUT"; curl $OPTS https://example.com/x
+allow	feature	OPTS="-s"; curl $OPTS https://api.github.com/repos/o/r/pulls/5/merge
+allow	feature	curl $OPTS https://api.github.com/repos/o/r/pulls/5
+allow	feature	OPTS=; curl $OPTS https://api.github.com/repos/o/r/issues/5/comments -d @b.json
+allow	feature	OPTS="-H Accept:x"; curl $OPTS "https://api.github.com/repos/o/r/pulls?state=open"
+allow	feature	OPTS="-X PUT"; curl -H "$OPTS" https://api.github.com/repos/o/r/pulls/5/merge
+allow	feature	curl -s $URL -o x
