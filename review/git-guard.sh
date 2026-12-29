@@ -3355,13 +3355,13 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
     checkout | switch) look "$aim"; judge_checkout "$joined" "$sure" "$@" ;;
     symbolic-ref)   # <the ref, which may be HEAD> <the branch>
       no_flags -m "${@:2}"
-      [[ ${given[0]:-} != HEAD && ${given[0]:-} != [\$\`]* ]] || leads_to "${given[1]#refs/heads/}" ;;
+      [[ ( ${given[0]:-} != HEAD && ${given[0]:-} != [\$\`]* ) || ${given[*]} == HEAD ]] || leads_to "${given[1]#refs/heads/}" ;;   # HEAD alone is read
     replay | history | fast-import) look "$aim"; judge_rewrite "$@" ;;
-    bisect | stash)   # the other words of bisect check out a commit
+    bisect | stash)   # the other words of bisect check out a commit, but for those that only print something
       no_flags '' "${@:3}"
       # A new bisect goes back too before it begins, and a variable behind `reset` may be none.
       [[ ! "$1 ${2:-} ${given[0]:-}" =~ ^bisect\ ((start|replay)\ |reset\ ([\$\`]|$)) ]] || leads_back BISECT_START
-      if [[ "$1 ${2:-}" =~ ^(bisect\ reset|stash\ branch)$ ]]; then leads_to "${given[0]:-}"; elif [[ $1 == bisect ]]; then leads_to ''; fi ;;
+      if [[ "$1 ${2:-}" =~ ^(bisect\ reset|stash\ branch)$ ]]; then leads_to "${given[0]:-}"; elif [[ $1 == bisect && ! ${2:-} =~ ^(log|view|visualize|terms|help)$ ]]; then leads_to ''; fi ;;
     branch)   # with -m, the names are the old one and the new one, or the new one for this branch
       if [[ " $* " =~ \ (-[a-zA-Z]*[mM][a-zA-Z]*|--mov?e?)\  ]]; then
         given=() word=''
