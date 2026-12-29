@@ -12,7 +12,7 @@ tmp=$(mktemp -d)
 # while an EXIT trap is set, so the trap checks that the end was reached.
 finished=0
 trap 'rm -rf "$tmp"; (( finished )) || { echo "${0##*/}: stopped before its end" >&2; exit 1; }' EXIT
-unset STUB_FAIL STUB_HALF STUB_NO_COMMIT STUB_NO_COMMIT_SAYS STUB_NO_CHECKS_OF STUB_EDITS
+unset STUB_FAIL STUB_SAYS STUB_HALF STUB_NO_COMMIT STUB_NO_COMMIT_SAYS STUB_NO_CHECKS_OF STUB_EDITS
 
 fail=0; n=0
 bad() { fail=$((fail + 1)); printf 'FAIL  %s\n' "$1"; }
@@ -353,6 +353,13 @@ comments/230/reactions|23|can't list the reactions on PR #23
 $(sha aaaaa25)/check-runs|25|can't list the checks of PR #25
 pulls/24|24|can't read the reports of PR #24: can't read PR #24
 EOF
+# A broken connection's error names an address of this machine's network. The table is public, so it is cut off there.
+for says in 'read tcp 192.168.1.23:50312->140.82.112.5:443: read: connection reset by peer' \
+  'write tcp 192.168.1.23:50312->140.82.112.5:443: write: broken pipe' 'dial tcp: lookup api.github.com on 192.168.1.1:53: no such host'; do
+  cp "$d/before.md" "$t"
+  STUB_FAIL=issues/24/comments STUB_SAYS="Get \"https://api.github.com/x\": $says" run --table "$t"
+  skips "a connection that breaks, ${says%% tcp*}" 24 "can't list the comments of PR #24: Get \"https://api.github.com/x\": the connection failed"
+done
 run --table "$t"
 check "the next run reads them all again" cmp -s "$t" "$d/before.md"
 check "no temp file is left beside it" test "$(find "$d" -name 'table.md*' | wc -l | tr -d ' ')" = 1

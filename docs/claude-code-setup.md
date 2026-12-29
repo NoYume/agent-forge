@@ -33,6 +33,7 @@ Claude Code still reads from `~/.claude`. `scripts/link.sh` links `~/.claude/CLA
 - `.env`, `.env.*` and `secrets/` are deny-listed for reads.
 - `~/agent-forge` is live in every session, so its checkout stays on `dev` with a clean tree. `Edit(...)` deny rules in `settings/claude.json` cover `global/`, `review/`, `scripts/`, `settings/`, `skills/` and `vendor/` there. In Claude Code an Edit rule also applies to the Write and NotebookEdit tools, and it matches when a `~/.claude` link resolves into one of those folders. Change agent-forge from a worktree in `~/agent-forge/.claude/worktrees/`, through a PR.
 - At session start, `scripts/sync.sh` fast-forwards that checkout to `origin/dev` when `git config forge.autosync` is `true`, then runs `scripts/doctor.sh`. `doctor.sh` prints nothing when the setup is healthy and warns about a broken link, a checkout off `dev`, uncommitted changes, or settings that changed outside agent-forge.
+- A second SessionStart hook, `scripts/lint-loop-due.sh`, prints one line in a session in agent-forge when the lint loop's routine is due: ten or more PRs merged into `dev` since the last round, or a last round more than 50 days old. When it can't find that out, the line says why. It waits at most 5 seconds for GitHub. See "The lint loop" below.
 
 ## Writing code
 
@@ -110,9 +111,9 @@ In CI the numbered `failing-calls` jobs run the test runners, each its share, an
 
 After a 2 nothing was judged, and the message says what to look at or what to start again. Which jobs you re-run in CI depends on the job that failed:
 
-- A numbered job ends with a 2 when a test runner stopped, when a call could not be made to fail, or when a line in `scripts.tsv` or `exceptions.tsv` can't be read. It also does when the `runners` lines in `ci.yml` name a runner that `scripts.tsv` doesn't have, for example the old name of a renamed one. Its log names the runner, the script or the line. After a repair, push: that starts a new run. When the machine was the cause, re-running the failed jobs is enough.
+- A numbered job ends with a 2 when a test runner stopped, when a call could not be made to fail, or when a line in `scripts.tsv`, `listed.tsv` or `exceptions.tsv` can't be read. It also does when the `runners` lines in `ci.yml` name a runner that `scripts.tsv` doesn't have, for example the old name of a renamed one. Its log names the runner, the script or the line. After a repair, push: that starts a new run. When the machine was the cause, re-running the failed jobs is enough.
 - GitHub ends a numbered job that runs past its `timeout-minutes` in `ci.yml`, and such a job has no 2 and no message from the check. Re-run all jobs. If it happens again, move one of its runners to another numbered job.
-- When only `failing-calls-result` ends with a 2 and says `does not hold all of`, the `runners` lines in `ci.yml` leave out a runner that `scripts.tsv` names, or one of its shares. Add it to one of them and push. A rerun of all jobs gives the same 2.
+- When only `failing-calls-result` ends with a 2 and says `does not hold all of`, look first at when the numbered jobs ran. GitHub keeps what they found for 7 days, so a later rerun of only the failed jobs lacks it: re-run all jobs. When it is newer, the `runners` lines in `ci.yml` leave out a runner that `scripts.tsv` names, or one of its shares. Add it to one of them and push. A rerun of all jobs then gives the same 2.
 - When only `failing-calls-result` ends with a 2 and says something else, re-run all jobs with `gh run rerun <run>`, without `--failed`. A rerun of the failed ones judges the same results again.
 
 `was red once, and the run that should confirm it did not end` means that the script went wrong when the named call failed, and hung in the next tries. Start the check again when the machine has less to do. If the message comes back, change the script so that it ends when this call fails.
@@ -169,7 +170,7 @@ Show in the PR why the result is right. The file is in `review/`, so the PR wait
 
 #### A new script or a new runner
 
-A script in `.github/agent-gate/`, `.github/verifier/` or `review/` needs a line in `review/checks/failing-calls/scripts.tsv`, whose first lines explain the columns. The check is red without one. Name every runner that starts the script and every exit status besides 0 that is an answer, put `-` under `calls`, and let `check --script <name> --update` count them. A new runner also goes into the `runners` of a part of the job `failing-calls` in `ci.yml`, because `failing-calls-result` needs the results of all of them.
+A script in `.github/agent-gate/`, `.github/verifier/` or `review/` needs a line in `review/checks/failing-calls/scripts.tsv`, whose first lines explain the columns. The check is red without one. It counts a file as a script when its name ends in `.sh` or its first line starts with `#!`. The check can only let calls of shell scripts fail, so a script in another language gets `-` under `runners` and that reason under `why`. For a shell script, name every runner that starts the script and every exit status besides 0 that is an answer, put `-` under `calls`, and let `check --script <name> --update` count them. A new runner also goes into the `runners` of a part of the job `failing-calls` in `ci.yml`, because `failing-calls-result` needs the results of all of them.
 
 ## Git, commits and pushing
 
@@ -232,7 +233,7 @@ The start job picks one plan for the run. Only the first two call the model.
 
 | Plan | When | What happens |
 | --- | --- | --- |
-| review | The PR has no review yet, its files differ from what the last review saw, or the last review left findings out | `/code-review`, then the second call |
+| review | The PR has no review yet, its files or its base differ from what the last review saw, or the last review left findings out | `/code-review`, then the second call |
 | settle | The files are what the last review saw, and the author answered an open finding | The second call only. It judges the replies and raises nothing new |
 | carry | Nothing changed since the last review | The last verdict stands |
 | signoff | The user signed this head off | Green on the user's word |
@@ -252,13 +253,13 @@ A later review can find a problem in code that an earlier one already read. The 
 - The last push changed its line or a line next to it, or the second call says the push caused it or doesn't answer that question.
 - It is the problem of a finding marked fixed, back in the code.
 - The last review left findings out because it reached its limit of 10.
-- The script can't tell what changed, for example when the finding has no line or the last reviewed commit can't be read.
+- The script can't tell what changed, for example when the finding has no line, the last reviewed commit can't be read, or the PR's base has changed since the last review.
 
 "The last push" is everything since the commit the last review finished on. A review lists at most 10 new late findings and says how many it left out. A listed finding leaves the list when a later review sees the code fixed. It starts to block, with a thread, when a later review finds it again and one of these points holds for it, apart from the one on the limit of 10. A review of the same commit makes it block only when it is about security or data loss. The owner's sign-off covers only what blocks, so it leaves the list as it is.
 
 The author agent fixes a finding or replies in its thread with a concrete reason. A push starts the next review. After a reply with no push, the agent reruns the review's run, and that run settles the replies. Only a reply from the PR's author or from someone with write access counts. The review closes a finding as fixed, withdrawn, or closed on the author's reason. A run that only settles replies can mark one fixed too, when the code already shows the fix. The review answers in the thread and resolves it with the workflow's own token, so the thread shows `github-actions[bot]` as the one who resolved it. The author agent resolves no thread. A closed finding stays closed. When a later review finds the problem of a finding marked fixed in the code again, it raises it as a new finding with its own thread. A finding that was withdrawn, closed on the author's reason or signed off is not raised again.
 
-A round counts when a finding stays open through a run for which the code or the thread changed. After three rounds with a reply from the author, a finding about security or data loss, or in a path the gate flags, waits for the user: the PR gets `needs-review`. Any other is closed on the author's reason. A finding nobody answered stays open, and after three rounds the PR gets `needs-review` too.
+A round counts when a finding stays open through a run for which the code or the thread changed. When the record can't say whether the code changed, because the PR's base has changed or the record went without its list of files (see "The record and the causes" below), only a new reply counts. After three rounds with a reply from the author, a finding about security or data loss, or in a path the gate flags, waits for the user: the PR gets `needs-review`. Any other is closed on the author's reason. A finding nobody answered stays open, and after three rounds the PR gets `needs-review` too.
 
 The record also counts the rounds of the PR as a whole. The first review is not a round. Each later run that reviews changed code or settles replies, and still leaves an Important finding open, is one. A PR still red after three gets `needs-review`, whatever its findings, and the summary says the owner decides it. A green verdict or a sign-off sets the count back to zero.
 
@@ -266,7 +267,7 @@ The record also counts the rounds of the PR as a whole. The first review is not 
 
 #### The record and the causes
 
-The verdict check's text holds the review's record as one line of JSON: the PR, the base, the head, the run, the verdict and its cause, the mode and level, the files the review saw, every finding with its state, rounds and both reasons, whether a `fixed` came from a run that read no new code (`by_reply`) and whether the finding was found late (`late`), the PR's own count of rounds, the number of reviews that finished (`reviews`), and the sign-off. The next run reads it from there, and only from a check the app wrote. A record that would not fit in the 65,535 bytes a check's text holds is never stored cut: the verdict ends red instead.
+The verdict check's text holds the review's record as one line of JSON: the PR, the base, the head, the run, the verdict and its cause, the mode and level, the base and the files the review saw, every finding with its state, rounds and both reasons, whether a `fixed` came from a run that read no new code (`by_reply`), whether the finding was found late (`late`) and whether nobody has seen it yet (`unshown`), a mark for what the PR still lacks from a run that stopped (`_reply` with `_why`, `_reopen` and `_held_now`), the PR's own count of rounds, the number of reviews that finished (`reviews`), and the sign-off. The next run reads it from there, and only from a check the app wrote. A check's text holds 65,535 bytes. When a review's record would not fit, the verdict ends red with the cause `record-too-large`. The record is measured without the answers it still owes, so a run that doesn't get to post them can end with one that is too large. That one is stored without the list of files, and if this isn't enough, without the answers too. Their threads then get none, and the log and the check's summary name the findings.
 
 | Cause | Verdict | Title of the check |
 | --- | --- | --- |
@@ -284,9 +285,21 @@ The verdict check's text holds the review's record as one line of JSON: the PR, 
 | `draft`, `fork` | red | No review: the PR is a draft, or comes from a fork |
 | `shared-head` | red | No review: PR #n has the same head commit |
 | `record-too-large` | red | The review's record is too large to store |
-| `stopped` | red | The review could not finish, and findings were open |
+| `stopped` | red | The review could not finish |
 
 A check belongs to a commit, so two open PRs on one head commit would share the check and overwrite each other's record. Neither gets a pass (`shared-head`): close one and rerun the review on the other. A run that fails before it can judge ends red with the title "The review could not finish".
+
+A run that stops while it writes to the PR ends red with the same title. Its record holds everything the run decided, a sign-off included, and a mark for whatever the PR still lacks: a reply, the reopening of a thread, the `needs-review` label, or a finding that nobody has seen (`unshown`). The next run posts what is missing and takes the marks off. A rerun on the same commit calls no model for that, with three exceptions: the review found more than 10 blocking findings and left some out, the PR's base has changed since the review, or the record went without its list of files and the last review read an earlier commit. Then it reviews the commit again, and a finding counts a second round only for a new reply.
+
+- A run that posts nothing, such as one with the cause `text-refused`, keeps the marks.
+- A run that stops on a draft, a fork or a moved head keeps that cause instead of `stopped`, because the gate goes by it when it decides whether to ask for a sign-off.
+- A record that is stored without the list of files gets it back on the commit that the last review read, where the files are the PR's, unless the PR's base has changed. On any other commit the review has nothing to compare with. Every new finding blocks then, and the run counts a round for the PR but none for a finding without a new reply.
+- A finding marked `unshown` uses up no round before somebody could answer it.
+- A finding that gets its first thread after a push goes on its file, without a line number, when the push changed that file.
+- A label that is still missing waits while a sign-off stands, because the gate drops a sign-off when `needs-review` comes after it. The PR gets the label when the gate drops the sign-off.
+- A missing "Signed off by the owner." waits when the sign-off is gone and the run has no result, because its model step failed for example. The next review opens the finding again and drops the reply.
+
+When GitHub refuses a reply or a reopening, the run still posts the new threads and the summary, which names what is missing. Then it ends red. The log says why. When it says that a thread can't be reopened, reopen the thread by hand and rerun the review.
 
 A rerun has to rerun every job, which is what `gh run rerun <id>` does. "Re-run failed jobs" on the run's page, or `gh run rerun <id> --failed`, leaves `review: start` out. The jobs after it would then work from the plan of an earlier attempt, so the reading job calls no model and the verdict is red (`partial-rerun`) until every job is rerun. When the last job dies before it writes the verdict, because the runner was lost for example, `review verdict` stays in progress after the run has ended. Rerun the review then too.
 
@@ -299,6 +312,8 @@ A Dependabot PR is reviewed like any other. A `pull_request_target` run that Dep
 The review learns of a sign-off from the gate's state, never from the label. A sign-off covers what the review had posted when the user signed. When the user signed the head the review is looking at, the run calls no model: the open findings are marked as signed off, their threads are resolved, and the verdict is green with the cause `signed-off`, or `signed-off-no-review` when no review had run.
 
 When the user signs while a review is reading, the PR still passes on that commit, and with auto-merge on it can merge before the user sees what the review found. The review's findings are kept: the summary lists them under "Signed off before the review finished", with no thread, and `review-tally` gives each a row. The sign-off doesn't cover them, so they block after the next push, even when the gate keeps the sign-off, unless the user signs the new commit. They get their threads then, without a line number when their file has changed since. An open finding that the review saw fixed closes as fixed. If that review failed, or its record is too large to store, nothing of it is kept and the sign-off stands on its own. To see the findings first, sign after the gate has asked.
+
+A run can also stop before anybody has seen what it found. It makes no difference whether the user signed during that run or after it. The sign-off lets the PR pass on that commit, but it doesn't cover the new findings. The rerun lists them in the summary, and after the next push they block and get their threads, even when the gate keeps the sign-off. When the push comes before the rerun, the review of the new commit makes them block. What the sign-off does cover stays covered, also when the run that should have recorded it stopped.
 
 After a push, the gate may keep the sign-off (see "Signing off" below). The review still reviews the new code. Findings the user signed stay covered, and a new Important finding blocks until it is settled or the user signs again. When the gate drops the sign-off, the findings it covered block again, and the gate reruns the review so the verdict shows it. A review that reads new code also shows the second call the signed findings among the open ones, so a push that fixes one closes it when that review finds the sign-off dropped. While the sign-off stands, that answer counts only for the findings it doesn't cover.
 
@@ -616,6 +631,17 @@ review/verify-tally NoYume/agent-forge --table evals/verifier/agent-forge-tally.
 ```
 
 `evals/verifier/README.md` describes the table, and `evals/verifier/trial.md` holds the trial on merged PRs that came before the first live report.
+
+### The lint loop
+
+The lint loop turns a mistake that the reviews found in two PRs into a check that CI runs. Only agent-forge has it. `evals/lint-loop/agent-forge.md` lists each kind of mistake with the PRs where it was found, the decision about it and, once it has a check, what that check caught. `evals/lint-loop/README.md` holds the steps.
+
+- **When.** A round is due once ten PRs were merged into `dev` since the last one, or the last one is more than 50 days old. The next session in agent-forge gives it to a background agent.
+- **What a round brings.** One PR with the updated table and the reviewer's tally, which merges like any other PR. A second PR adds a check, with the proof that it finds the old mistakes, or it widens or removes one. That one waits for the user's sign-off, and there is at most one in each round. A change to the steps waits too.
+- **Corrections.** When the user corrects a mistake that another session could make too, the agent adds its cause to the table in its own PR.
+- **After five rounds,** about 50 PRs, the agent gives the user the numbers from before and after, and the user decides whether the routine stays.
+
+A line for `REVIEW.md` is tried before it goes in: 18 reviews of two PRs with the mistake and one without a known bug, half of them with the line. The README has the command.
 
 ### Pausing auto-merge
 

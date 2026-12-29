@@ -80,7 +80,7 @@ render() {
   jq -r -L "$dir" -f "$dir/digest.jq" --slurpfile commits "$state/nopr.json" --slurpfile summary "$1" \
     --argjson max "$max_comment" "$state/records.json" >"$tmp/body.md" || return 1
   [[ $(head -n 1 "$tmp/body.md") == '<!-- agent-gate-digest -->' ]] || return 2
-  chars=$(jq -R -s 'length' "$tmp/body.md")
+  chars=$(jq -R -s 'length' "$tmp/body.md") || die "can't measure the digest"
   (( chars <= max_comment )) || return 3
 }
 

@@ -2042,14 +2042,18 @@ LC_ALL=C LANG='' su; want_rc "no UTF-8 locale: run" 0
 check "no UTF-8 locale: the job is required" test "$(contexts 'agent-pr: dev')" = "$base,Bau für 🚀"
 
 # --- A tool that fails has given no answer, so what it was about is not written. The stand-ins fail one call: the
-# FAIL_NTH-th one of FAIL_TOOL whose arguments hold FAIL_TEXT. They pass every other call on.
+# FAIL_NTH-th one of FAIL_TOOL whose arguments hold FAIL_TEXT. They pass every other call on. A cp that fails leaves the
+# beginning of the file, as on a full disk.
 mkdir "$tmp/failing"
-for tool in jq git awk sort sed grep paste; do
+for tool in jq git awk sort sed grep paste cp; do
   printf '#!/usr/bin/env bash\ntool=%s real=%q\n' "$tool" "$(command -v "$tool")" >"$tmp/failing/$tool"
   cat >>"$tmp/failing/$tool" <<'EOF'
 if [[ $tool == "$FAIL_TOOL" && $* == *"$FAIL_TEXT"* ]]; then
   echo >>"$STUB_DIR/matched"
-  (( $(wc -l <"$STUB_DIR/matched") != FAIL_NTH )) || { echo "$tool: the test made this call fail" >&2; exit 5; }
+  (( $(wc -l <"$STUB_DIR/matched") != FAIL_NTH )) || {
+    [[ $tool != cp ]] || head -c 1 "$1" >"$2"
+    echo "$tool: the test made this call fail" >&2; exit 5
+  }
 fi
 exec "$real" "$@"
 EOF
@@ -2230,6 +2234,57 @@ for nth in 1 3 5; do
   TPL=$tmp/all su_hooked no_file "$nth" '"$1" <*' --update --dry-run; want_rc "$what: update" 0
   check_not "$what: the PR has no rollout" grep -q '^## Rollout' "$c/out"
 done
+# A run in which nearly every part of setup has something to say or to write. Whichever of these commands gets its text while no
+# file can grow, the run prints, calls and sends the same as always. <the nth match>|<the command>|<what it is about>
+busy_repo() {
+  new_repo current; echo public >"$c/visibility.txt"; touch "$c/environments/agent-model/all_branches" "$c/rate_limited"
+  digest_on pull_request_target; put_policy "$gate_file"; verdict_wf
+  ci_file ci.yml <<<'{on: pull_request, jobs: {web: {}, many: {strategy: {matrix: {v: [1]}}}}}'
+  ci_file docs.yml <<<'{on: {pull_request: {paths: [docs/**]}}, jobs: {docs: {}}}'
+  ci_file release.yml <<<'{on: {pull_request: {branches: [release]}}, jobs: {release: {}}}'
+  put_ruleset 1 'agent-pr: dev' "$dev_ok,e2e@77"; put_ruleset 2 'agent-pr: default branch' "$def_ok,web"
+  echo '{"message":"Validation Failed","errors":["Invalid integration ids"],"status":"422"}' >"$c/ruleset_refusal.json"
+}
+said() { echo "$rc"; sed "s#$c#CASE#g" "$c/out" "$c/log" "$c/input.log"; }
+what="every file can grow"; busy_repo; su_hooked no_file 0 '*'; said >"$tmp/always"; want_rc "$what: run" 1
+check "$what: the run says what GitHub's reason means" grep -qF "GitHub doesn't accept code-review-penguin as a check source" "$c/out"
+while IFS='|' read -r nth text what; do
+  what="no file for a here-string, $what"; busy_repo; su_hooked no_file "$nth" "$text"
+  check "$what: the run is as always" cmp <(said) "$tmp/always"
+done <<'CASES'
+1|read -r def *|what GitHub says about the repo
+1|send -X PUT *|the environment that setup limits
+1|send -X "$method" *|the policy that setup sends
+3|send -X "$method" *|the ruleset that setup sends
+1|jq -r '.errors *|GitHub's reasons
+1|jq -r --arg what *|what a write changes
+1|awk * kind="$1" *|the jobs whose name varies
+2|awk * kind="$1" *|the jobs that never run
+3|awk * kind="$1" *|the jobs that don't always run
+8|awk * kind="$1" *|the jobs that setup requires
+1|cut -f1*|the names of the checks that dev has
+1|grep -qxF "$want" *|the gate's check that dev has
+3|sort <*|the checks that main has
+1|read -r _ deletes *|the merge settings
+CASES
+what="no file for a here-string, the app's checks on the newest PR"; new_repo current; verdict_wf; review_wf
+echo '[{"head": {"sha": "abc"}}]' >"$c/newest_pr.json"
+echo '{"check_runs": [{"name": "review verdict", "app": {"id": 6294574}}]}' >"$c/checks.json"
+su_hooked no_file 1 "grep -qxF 'review verdict' *" --check
+check_not "$what: check finds the review's verdict" grep -qF 'no review verdict from' "$c/out"
+# An update of files that nobody edited here, in a repo that has no review.yml on dev. <the command>|<what it is about>
+new_repo old; dev_commit "no review" rm .github/workflows/review.yml
+what="every file can grow"; su_hooked no_file 0 '*' --update --dry-run; said >"$tmp/always"; want_rc "$what: update" 0
+check "$what: the update names the starter" grep -qF 'It adds the starter' "$c/out"
+while IFS='|' read -r text what; do
+  what="no file for a here-string, $what"; su_hooked no_file 1 "$text" --update --dry-run
+  check "$what: the update is as always" cmp <(said) "$tmp/always"
+done <<'CASES'
+grep -qx "$blob" *|the versions of a template
+grep -qx REVIEW.md *|the starter
+grep -qxF .github/workflows/review.yml *|the review that an update adds
+*## Verification*|the end of a PR's text
+CASES
 # With the rules on dev unread the deletion of merged branches stays as it is, whatever else fails.
 what="a failed awk, the merge settings"; new_repo current
 STUB_FAIL='rules/branches/dev' su_without 1 awk '{print $2}'; want_rc "$what: run" 1
@@ -2245,6 +2300,24 @@ for nth in 1 2; do
   check "$what: create says so" grep -qFx '  - workflows on main (see the error above)' "$c/out"
   check_not "$what: create makes no repo" logged 'repo create'
 done
+# A file that can't be copied is in no commit, and the next run copies it again.
+for f in .github/workflows/review.yml .github/agent-gate/run REVIEW.md; do
+  what="a failed cp, $f"; new_repo none
+  su_failing 1 cp "/$f"; want_rc "$what: run" 1
+  check "$what: run says so" grep -qFx '  - setup PR into main (see the error above)' "$c/out"
+  check_not "$what: run opens no PR" logged 'pr create'
+  check "$what: run pushes nothing" test "$(git -C "$bare" branch --format='%(refname:short)' | paste -s -d ' ' -)" = 'dev main'
+  new_repo none; git -C "$w" remote remove origin
+  su_failing 1 cp "/$f" --create private; want_rc "$what: create" 1
+  check "$what: create says so" grep -qFx '  - workflows on main (see the error above)' "$c/out"
+  check "$what: create commits nothing" test "$(git -C "$w" log --format=%s)" = init
+  check_not "$what: create makes no repo" logged 'repo create'
+  su --create private; check "$what: the next create commits the whole file" cmp "$tpl/$f" <(git -C "$w" show "HEAD:$f")
+done
+# A link the repo has in that place stays, also when it leads nowhere.
+what="a link to a missing file"; new_repo none; dev_commit "a link" ln -s docs/REVIEW.md REVIEW.md; git -C "$w" push -q origin dev:main; su
+check "$what: run opens the PR" logged 'pr create'
+check "$what: it stays" test "$(smode REVIEW.md)" = 120000
 new_repo none; TPL=$tmp/gone su; want_rc "no template folder: run" 1
 check "no template folder: run says so" grep -qF "Can't list the templates in $tmp/gone." "$c/err"
 check_not "no template folder: run opens no PR" logged 'pr create'

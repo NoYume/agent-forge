@@ -11,7 +11,7 @@ My agent setup in one place: the instructions, skills, review gates, evals and r
 | `skills/` | Skills I wrote, and forks of other people's that I edited. |
 | `vendor/` | Third-party skills at the versions listed in `vendor/lock.json`, which also records plugin versions. `licenses/` holds the licence of each repo they came from and of a library that one of them bundles. |
 | `review/` | The git guard hook, `agent-repo-setup` and the workflow and gate templates it installs in each repo, the sign-off command, the auto-merge pause switch, the gate replay, and the tests for all of them. `checks/` holds the checks that CI runs on these scripts, with the exceptions I accepted. |
-| `evals/` | Eval sets and scores for the review loop. `gate/` holds the replay tables: the gate's rules run over past PRs, with my answer for each one. `reviewer/` holds the review's scores, its replay table and the tallies of its findings. `verifier/` holds the verifier's trial and the record of its reports. |
+| `evals/` | Eval sets and scores for the review loop. `gate/` holds the replay tables: the gate's rules run over past PRs, with my answer for each one. `reviewer/` holds the review's scores, its replay table and the tallies of its findings. `verifier/` holds the verifier's trial and the record of its reports. `lint-loop/` holds the table of repeated mistakes and the steps that turn one into a check. |
 | `research/` | Notes and sources behind the setup's design. |
 | `docs/` | `claude-code-setup.md`: how writing, review, CI and the Agent PR workflow fit together in Claude Code, and what enforces each rule. |
 | `scripts/` | Backup, linking, settings merge, session-start sync and health check. |
@@ -30,7 +30,7 @@ scripts/link.sh            # link into ~/.claude and merge settings
 
 ## How it stays current
 
-`~/.claude` holds links into this checkout, so the checkout is what every session loads. It stays on `dev`. At session start `scripts/sync.sh` fast-forwards it to `origin/dev` and `scripts/doctor.sh` reports a broken link, a wrong branch, uncommitted changes or settings that changed outside this repo. Turn updating on with `git config forge.autosync true` once the `dev` ruleset is active on GitHub.
+`~/.claude` holds links into this checkout, so the checkout is what every session loads. It stays on `dev`. At session start `scripts/sync.sh` fast-forwards it to `origin/dev` and `scripts/doctor.sh` reports a broken link, a wrong branch, uncommitted changes or settings that changed outside this repo. A second hook, `scripts/lint-loop-due.sh`, says in a session in agent-forge when the lint loop's routine is due, or that it couldn't find out. Turn updating on with `git config forge.autosync true` once the `dev` ruleset is active on GitHub.
 
 `settings.json` is merged, not linked, because Claude Code and Orca rewrite it. `scripts/settings.sh diff` shows what changed on my keys, `pull` brings it into a worktree, and `push` writes this repo's values back.
 

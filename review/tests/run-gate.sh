@@ -74,6 +74,23 @@ if ! jq -c -n --argjson d "$defaults" '$d' | "$gate" /dev/stdin >"$tmp/out" 2>/d
 fi
 echo "$((wn - wfail)) of $wn wrapper checks pass"
 
+# This repo's own .github/risk-paths: the steps that agents follow wait for the owner, and the table they fill doesn't.
+pfail=0; pn=0
+while read -r want path; do
+  pn=$((pn + 1))
+  got=$(jq -n --argjson d "$defaults" --rawfile r "$here/../../.github/risk-paths" --arg p "$path" \
+      '$d | .risk_paths = ($r | split("\n")) | .files[0].path = $p' | "$gate" /dev/stdin 2>&1 \
+    | jq -r '"\(.tier) \([.reasons[].detail] | join("; "))"' 2>&1) || true
+  if [[ $want == owner && $got != "owner touches $path" ]] || [[ $want == auto && $got != 'auto ' ]]; then
+    pfail=$((pfail + 1))
+    printf 'FAIL  risk paths of this repo: %s: want %s, got %s\n' "$path" "$want" "$got"
+  fi
+done <<'PATHS'
+owner evals/lint-loop/README.md
+auto evals/lint-loop/agent-forge.md
+PATHS
+echo "$((pn - pfail)) of $pn checks of this repo's risk paths pass"
+
 # The classifier's input: one block per listed path, in the order given. A file with no
 # patch key (an image, a large file) still appears, with its status, so the model can judge it.
 cfail=0; cn=0
@@ -2098,7 +2115,7 @@ ask_is "open findings that name none" false false true false '.cause = "open-fin
 ask_is "a fork, which gets no review" true false true false '.cause = "fork"'
 ask_is "a draft" false true true false '.cause = "draft"'
 ask_is "a newer push replaced the review" false true true false '.cause = "head-moved"'
-for why in model-failed model-timeout rules-not-read bad-list text-refused partial-rerun; do
+for why in model-failed model-timeout rules-not-read bad-list text-refused partial-rerun stopped; do
   ask_is "$why, which the author reruns" false false true false ".cause = \"$why\""
   ask_is "$why on a PR labelled needs-review" true true true false ".cause = \"$why\""
 done
@@ -2708,6 +2725,30 @@ a_run 10 completed "$bot" "$(state 7 old)" | on_commit "$c" "$H"; a_run 30 compl
 xrun "$c" last o/r 7 "$vname" "$bot" "$H"
 xrc "last: a newer state on an earlier commit of the PR beats an older one on the head" "$c" 0
 xcheck "last: a newer state on an earlier commit of the PR beats an older one on the head: the commit" found_on "$c" "$C3" newer
+# last --each: every state of the PR on each commit, ordered by the check run's id and not by the order they are read.
+# each_is <case> <JSON array of [sha, tag]>: exactly these states, in this order
+each_is() { jq -e --argjson want "$2" '[.[] | [.sha, .state.tag]] == $want and all(.[]; keys == ["sha", "state"])' "$1/out"; }
+c=$(xcase); { a_run 9 completed "$bot" "$(state 7 first)"; a_run 11 completed "$bot" "$(state 9 theirs)"; a_run 10 completed "$bot" "$(state 7 old)"; } | on_commit "$c" "$H"
+a_run 30 completed "$bot" "$(state 7 newer)" | on_commit "$c" "$B"
+xrun "$c" last --each o/r 7 "$vname" "$bot" "$B" "$H"
+xrc "last --each finds the states" "$c" 0
+xcheck "last --each: two states of one commit and one of another, the newest last" each_is "$c" "[[\"$H\", \"first\"], [\"$H\", \"old\"], [\"$B\", \"newer\"]]"
+# GitHub's list of a commit's checks on two pages, with a state on each.
+c=$(xcase)
+{ a_run 9 completed "$bot" "$(state 7 first)" | jq -c '{total_count: 2, check_runs: [.]}'
+  a_run 10 completed "$bot" "$(state 7 second)" | jq -c '{total_count: 2, check_runs: [.]}'; } >"$c/checks/$H.json"
+xrun "$c" last --each o/r 7 "$vname" "$bot" "$H"
+xcheck "last --each reads both pages of a commit's checks" each_is "$c" "[[\"$H\", \"first\"], [\"$H\", \"second\"]]"
+c=$(xcase); a_run 30 completed "$bot" "$(state 9 theirs)" | on_commit "$c" "$H"
+xrun "$c" last --each o/r 7 "$vname" "$bot" "$H"
+xrc "last --each with no state of the PR exits 3" "$c" 3
+xcheck "last --each with no state of the PR prints nothing" test ! -s "$c/out"
+# A text that can't be read may be a state of this PR, so with --each an old one counts too.
+c=$(xcase); { a_run 20 completed "$bot" 'not json'; a_run 30 completed "$bot" "$(state 7 ours)"; } | on_commit "$c" "$H"
+xrun "$c" last --each o/r 7 "$vname" "$bot" "$H"
+xrc "last --each: an older text that is not JSON is an error" "$c" 2
+xcheck "last --each: an older text that is not JSON names the commit" grep -qF "$H" "$c/err"
+xcheck "last --each: an older text that is not JSON prints nothing" test ! -s "$c/out"
 # Two PRs can share a commit. Each one's newest state on it is its own.
 c=$(xcase); { a_run 30 completed "$bot" "$(state 7 ours)"; a_run 31 completed "$bot" "$(state 9 theirs)"; } | on_commit "$c" "$H"
 xrun "$c" last o/r 7 "$vname" "$bot" "$H"
@@ -2811,6 +2852,15 @@ done
 c=$(xcase); xrun "$c" last o/r 7 "$vname" "$H" --app-id
 xrc "last: --app-id with no value is a usage error" "$c" 2
 xcheck_not "last: --app-id with no value makes no call" test -s "$c/log"
+# --each goes with --app-id, and the usage says so in the words of the header.
+c=$(xcase); { id_run 10 "$(state 7 ours)"; id_run 30 "$(state 7 impostor)" 99; } | on_commit "$c" "$H"
+xrun "$c" last --each --app-id "$appid" o/r 7 "$vname" "$H"
+xrc "last --each goes with --app-id" "$c" 0
+xcheck "last --each with --app-id: the app's state on each commit" each_is "$c" "[[\"$H\", \"ours\"]]"
+c=$(xcase); xrun "$c" last o/r 7
+xrc "last with too few arguments is a usage error" "$c" 2
+xcheck "last: the usage allows --each beside the others" grep -qF -- '[--app-id <id> [--all]] [--each]' "$c/err"
+xcheck "last: the usage is the header's line" grep -qxF -- "#   $(sed -n 's/^checks: usage: //p' "$c/err")" "$checks"
 
 # --all: after a force-push.
 c=$(all_case); pr_commits "$c" "$H"; force_pushes "$c" "$F1"; compared "$c" "$F1" "$F1"
@@ -2879,6 +2929,31 @@ xcheck "last --all reads before" found_on "$c" "$B" before
 c=$(all_case); xall "$c" "$H" 0000000000000000000000000000000000000000
 xrc "last --all ignores a zero before" "$c" 3
 xcheck_not "last --all ignores a zero before: not asked for" grep -q 0000000000000000000000000000000000000000 "$c/log"
+
+# --all with --each: every state on all of them. 51 commits are two questions.
+c=$(all_case 51); pr_commits "$c" $(for i in $(seq 51); do nsha "$i"; echo; done)
+compared "$c" "$(nsha 51)" $(for i in $(seq 51); do nsha "$i"; echo; done)
+{ id_run 10 "$(state 7 first)"; id_run 12 "$(state 7 third)"; id_run 13 "$(state 9 theirs)"; id_run 14 "$(state 7 running)" "$appid" in_progress; } | on_commit "$c" "$(nsha 1)"
+id_run 11 "$(state 7 second)" | on_commit "$c" "$(nsha 51)"
+xall "$c" --each "$(nsha 51)"
+xrc "last --all --each" "$c" 0
+xcheck "last --all --each: every state of this PR on every commit, the newest last" each_is "$c" \
+  "[[\"$(nsha 1)\", \"first\"], [\"$(nsha 51)\", \"second\"], [\"$(nsha 1)\", \"third\"]]"
+xcheck "last --all --each: two questions for 51 commits" test "$(batches "$c")" -eq 3
+c=$(all_case); for i in $(seq 100); do id_run "$i" "$(state 7 "s$i")"; done | on_commit "$c" "$H"
+xall "$c" --each "$H"
+xcheck "last --all --each reads 100 states on one commit" jq -e '[.[].state.tag] == [range(1; 101) | "s\(.)"]' "$c/out"
+c=$(all_case); for i in $(seq 101); do id_run "$i" "$(state 7 "s$i")"; done | on_commit "$c" "$H"
+xall "$c" --each "$H"
+xrc "last --all --each refuses more states on a commit than one answer holds" "$c" 2
+xcheck "last --all --each refuses more states than one answer holds: nothing printed" none_printed "$c"
+c=$(all_case); id_run 40 "$(state 9 theirs)" | on_commit "$c" "$H"
+xall "$c" --each "$H"
+xrc "last --all --each with no state of the PR exits 3" "$c" 3
+c=$(all_case 2); pr_commits "$c" "$C2" "$H"; id_run 10 'not json' | on_commit "$c" "$C2"; id_run 30 "$(state 7 ours)" | on_commit "$c" "$H"
+xall "$c" --each "$H"
+xrc "last --all --each: an older text that is not JSON is an error" "$c" 2
+xcheck "last --all --each: an older text that is not JSON names its commit" grep -qF "the state on $C2" "$c/err"
 
 # A text that is not a JSON object.
 c=$(all_case); { id_run 31 'not json'; id_run 30 "$(state 7 ours)"; } | on_commit "$c" "$H"
@@ -3075,4 +3150,4 @@ for odd in '{"data": {"repository": null}}' '{"data": {"repository": {}}}' '{"da
 done
 echo "$((xn - xfail)) of $xn checks checks pass"
 finished=1
-(( fail == 0 && wfail == 0 && cfail == 0 && kfail == 0 && hfail == 0 && dfail == 0 && sfail == 0 && afail == 0 && xfail == 0 ))
+(( fail == 0 && wfail == 0 && pfail == 0 && cfail == 0 && kfail == 0 && hfail == 0 && dfail == 0 && sfail == 0 && afail == 0 && xfail == 0 ))

@@ -21,7 +21,9 @@
     "superpowers@anthropic-plugin-directory": true,
     "agent-memory@synced": false,
     "humanizer@humanizer": true,
-    "pstack@cursor-plugins": true
+    "pstack@cursor-plugins": true,
+    "desktop-commander@synced": false,
+    "adaptive-agent@synced": false
   },
   "extraKnownMarketplaces": {
     "humanizer": {
@@ -249,6 +251,15 @@
             "type": "command",
             "command": "~/agent-forge/scripts/sync.sh",
             "timeout": 20
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/agent-forge/scripts/lint-loop-due.sh",
+            "timeout": 10
           }
         ]
       }

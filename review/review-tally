@@ -9,7 +9,7 @@
 #                   go to stdout.
 #   --cases <file>  the repo's eval cases (.claude/code-review/eval/cases.yaml). The totals then count
 #                   its bug cases as later fixes, and name none of them.
-#   --limit N       how many merged PRs to look at, newest first (default 100)
+#   --limit N       how many merged PRs to look at, newest first (default 1000). An older one is passed over.
 #
 # In the PR table, "most rounds" is the most rounds any one finding of the PR took and "held" says
 # whether a finding held the PR for the owner. The record's own count of the PR's rounds is zero on
@@ -20,9 +20,19 @@
 # the PR fixed it. In its "yours" cell, say whether it should have blocked. One that started to block
 # reads like any posted finding, even with no thread, except that a fixed one with no thread reads
 # "listed, fixed".
+# The pre-existing findings of all the PR's reviews get a row each, once for the same path and text. A
+# record keeps at most 5 for each review.
+# A review that finds no earlier record of the PR starts a new one. Then the findings of each record get their
+# rows. One that was open when its record ended has an empty outcome, because no record says what became of it.
+# No row shows a finding's text, because the table is public and the text can describe a gap that is open,
+# also one that was fixed once and came back. The row links to the finding's thread. One that got no thread
+# names the commit whose review found it and has the text.
 # Reads from GitHub only, and calls no model. A PR's record is the text of the "review verdict" check
 # the gate's app wrote, read through agent-gate/checks. GitHub deletes a check after 90 days, so a
 # PR that is not in the saved table by then can no longer be listed: run this at least every 60 days.
+# A PR that can't be read stops no other PR. stderr and a line under the tables name it with the reason, and
+# it gets no row, so the next run tries it again. When not one new PR can be read, the run ends with an error
+# and writes nothing. A PR with more than 250 commits or 100 force-pushes can't be read at all.
 # Never redirect the output onto the saved table. The shell would empty it before it is read.
 # Leave the "yours" column for the owner: "agree", or what he would have answered.
 
@@ -33,16 +43,16 @@ die() { printf 'review-tally: %s\n' "$*" >&2; exit 1; }
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 CHECKS=$here/templates/agent-repo/.github/agent-gate/checks
 . "$here/templates/agent-repo/.github/agent-gate/holds.sh"
-APP_SLUG=code-review-penguin
+APP_ID=6294574   # code-review-penguin
 CHECK='review verdict'
 
-repo='' limit=100 table='' cases=''
+repo='' limit=1000 table='' cases=''
 while (( $# )); do
   case $1 in
     --limit) [[ $# -ge 2 ]] || die "--limit needs a number"; limit=$2; shift ;;
     --table) [[ $# -ge 2 ]] || die "--table needs a file"; table=$2; shift ;;
     --cases) [[ $# -ge 2 ]] || die "--cases needs a file"; cases=$2; shift ;;
-    -h|--help) sed -n '2,27p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,37p' "$0"; exit 0 ;;
     -*) die "unknown option: $1" ;;
     *) [[ -z $repo ]] || die "one repo only"; repo=$1 ;;
   esac
@@ -89,24 +99,33 @@ fi
 listed=$(awk -F'|' '{ v = $2; gsub(/[^0-9]/, "", v); if (v != "") print v }' "$tmp/findings.md" "$tmp/prs.md" | sort -un)
 is_listed() { grep -qx -- "$1" <<<"$listed"; }
 
-added=0 norecord='' candidates=''
+added=0 tried=0 norecord='' candidates=''
+: >"$tmp/unread"
+unread() { printf 'PR #%s could not be read: %s. It has no row, and the next run tries it again.\n' "$1" "$2" >>"$tmp/unread"; }
 numbers=$(jq -r 'sort_by(-.number) | .[].number' "$tmp/prs.json") || die "can't read the PRs' numbers"
 for n in $numbers; do
   ! is_listed "$n" || continue
+  tried=$((tried + 1))
   head=$(jq -r --argjson n "$n" '.[] | select(.number == $n) | .headRefOid' "$tmp/prs.json")
   rc=0
-  "$CHECKS" last "$repo" "$n" "$CHECK" "$APP_SLUG" "$head" >"$tmp/last.json" 2>"$tmp/err" || rc=$?
+  "$CHECKS" last --each --all --app-id "$APP_ID" "$repo" "$n" "$CHECK" "$head" >"$tmp/states.json" 2>"$tmp/err" || rc=$?
   case $rc in
     0) ;;
     3) norecord+="${norecord:+, }#$n"; continue ;;
-    *) die "can't read the record of PR #$n: $(head -n 1 "$tmp/err" | sed 's/^checks: //')" ;;
+    *)
+      # Only a line of checks goes into the table, which is public. Another one can name a path of this machine, and
+      # the error of a broken connection names its address.
+      why=$(grep -m 1 '^checks: ' "$tmp/err" | sed -E 's/(read|write|dial) tcp.*/the connection failed/') || { why='a call failed without a reason'; head -n 1 "$tmp/err" >&2; }
+      unread "$n" "${why#checks: }"; continue ;;
   esac
   # Every string of a record is text a model wrote about a PR: one line, and nothing that can end a
   # cell, open a code span or start an HTML tag or comment.
-  jq -r --argjson n "$n" '
+  jq -r --argjson n "$n" --arg repo "$repo" '
     def cell: tostring | gsub("[\u0000-\u001f\u007f\u0085\u2028\u2029]"; " ") | gsub("\\|"; "/") | gsub("`"; "\u0027") | gsub("<"; "&lt;")
       | gsub("  +"; " ") | sub("^ "; "") | sub(" $"; "");
     def count: if type == "number" then . else 0 end;
+    def place($sha): if (.comment | type) == "number" then "see [its thread](https://github.com/\($repo)/pull/\($n)#discussion_r\(.comment))"
+      else "see the review of \($sha)" end;
     def outcome:
       if .state == "listed" then "listed"
       elif .late == true and .comment == null and .state == "fixed" then "listed, fixed"
@@ -114,11 +133,24 @@ for n in $numbers; do
       elif .state == "wrong" then "wrong"
       elif .state == "intentional" then "intentional"
       elif .state == "dismissed" then "dismissed by the author"
-      elif .state == "open" then "didn\u0027t matter"
+      elif .state == "open" then (if .older then "" else "didn\u0027t matter" end)
       elif .state == "overridden" then ""
       else "unknown state" end;
-    .state as $r
-    | [$r.findings[]? | objects] as $all
+    . as $states
+    | last.state as $r
+    # A review names the pre-existing findings it saw itself, so an earlier one can have some the last lacks.
+    | [$states[] | .sha as $sha | .state.notes.pre_existing // [] | .[] | . + {$sha}] as $pre
+    # A review that finds no earlier record starts a new one at f1, and its count of reviews begins again. Within
+    # a record the count never falls, and it changes together with the commit that the last review read. The base and
+    # the files beside that commit can change without a review. $ends has the place of the last state of each.
+    | [range($states | length) as $i | $states[$i] | .state as $was | $states[$i + 1].state as $next
+        | select($next == null or (all($was, $next; .reviews | type == "number")
+            and ($next.reviews < $was.reviews or ($next.reviews == $was.reviews and $next.reviewed.head != $was.reviewed.head)))) | $i] as $ends
+    # A finding is as the last state of its record has it. Its commit is that of the first one, which found it: the
+    # last review can have read the fix.
+    | [$ends | to_entries[] | (.key + 1 < ($ends | length)) as $older | (if .key == 0 then 0 else $ends[.key - 1] + 1 end) as $from
+        | $states[$from:.value + 1] as $record | $record[-1].state.findings[]? | objects | .id as $id
+        | . + {$older, sha: first($record[] | select(any(.state.findings[]?; objects | .id == $id)) | .sha)}] as $all
     # What the author saw: the findings with a thread, and the ones only the summary listed. Those are
     # the late ones and the ones a review found after the owner had signed, which a later push may have
     # fixed since. Only an open one with neither was never posted.
@@ -134,10 +166,12 @@ for n in $numbers; do
     | ($r.held == true or any($all[]; .held == true)) as $held
     | (if ($shown | length) == 0
        then ["F| #\($n) | - | - | - | \({"signed off": "signed off, no review", "unsigned": "no review"}[$no_review] // "clean") | - | - |  |"]
-       else [$shown[] | "F| #\($n) | \(.id | cell) | \(.severity | cell) | \(.path | cell):\(.line // "?" | cell) | \(outcome) | \(.rounds | count) | \(.text | cell | .[:120] | sub(" $"; "")) |  |"]
+       else [$shown[] | "F| #\($n) | \(.id | cell) | \(.severity | cell) | \(.path | cell):\(.line // "?" | cell) | \(outcome) | \(.rounds | count) | \(place(.sha)) |  |"]
        end)[],
-      "P| #\($n) | \($rounds) | \(if $held then "yes" else "no" end) | \(($all | length) - ($shown | length)) | \((($r.notes.nits // []) | length) + (($r.notes.pre_existing // []) | length)) | \($no_review) | \($r.reviews | if type == "number" then . else "?" end) |"
-  ' "$tmp/last.json" >"$tmp/rows" 2>"$tmp/err" || die "the record of PR #$n is not in the shape the review writes"
+      ($pre | unique_by([.path, .text])[]
+       | "F| #\($n) | - | pre-existing | \(.path | cell):\(.line // "?" | cell) | pre-existing | 0 | \(place(.sha)) |  |"),
+      "P| #\($n) | \($rounds) | \(if $held then "yes" else "no" end) | \(($all | length) - ($shown | length)) | \((($r.notes.nits // []) | length) + (($r.notes.pre_existing // []) | length)) | \($no_review) | \(if ($r.reviews | type) == "number" then [$states[$ends[]].state.reviews] | add else "?" end) |"
+  ' "$tmp/states.json" >"$tmp/rows" 2>"$tmp/err" || { unread "$n" "its record is not in the shape the review writes"; continue; }
   sed -n 's/^F//p' "$tmp/rows" >>"$tmp/findings.md"
   sed -n 's/^P//p' "$tmp/rows" >>"$tmp/prs.md"
   added=$((added + 1))
@@ -145,6 +179,10 @@ for n in $numbers; do
     candidates+="${candidates:+, }#$n"
   fi
 done
+
+if (( tried )) && (( $(wc -l <"$tmp/unread") == tried )); then
+  die "not one of the $tried $( (( tried == 1 )) && echo PR || echo PRs) to add could be read, so nothing is written. $(head -n 1 "$tmp/unread")"
+fi
 
 # Every count comes from the rows, saved and new alike, so a PR whose record is gone still counts.
 # The two that follow do not: reverts are read from the titles of the PRs looked at in this run, and
@@ -206,6 +244,7 @@ totals=$(awk -F'|' -v reverts="$reverts" -v read="$read_count" -v fixes="$fixes"
   printf '\n%s\n' "$totals"
   [[ -z $norecord ]] || printf '\nNo record: %s\n' "$norecord"
   [[ -z $candidates ]] || printf '\nCandidates for the eval: %s\n' "$candidates"
+  [[ ! -s $tmp/unread ]] || { echo; sed 's/^/- /' "$tmp/unread"; }
 } >"$tmp/out.md"
 
 if [[ -z $table ]]; then
@@ -219,3 +258,4 @@ else
   listed_now=$(awk -F'|' '{ v = $2; gsub(/[^0-9]/, "", v); if (v != "") print v }' "$tmp/findings.md" "$tmp/prs.md" | sort -un | grep -c . || true)
   printf 'review-tally: added %s %s to %s, %s listed\n' "$added" "$( (( added == 1 )) && echo PR || echo PRs)" "$table" "$listed_now"
 fi
+sed 's/^/review-tally: /' "$tmp/unread" >&2

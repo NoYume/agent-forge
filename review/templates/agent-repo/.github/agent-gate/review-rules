@@ -5,8 +5,7 @@
 #       Prints {"plan": "review|settle|carry|signoff|draft|fork|shared", "level": "medium|high|xhigh"}:
 #       what this run needs, and how deep a review is.
 #   review-rules outcome <facts.json> <result.json>
-#       Prints the verdict, the record to store and what to post, for the facts and the model step's
-#       result.
+#       Prints the verdict, the record to store and what to post, for the facts and the model step's result.
 #
 # Each file is read once, so /dev/stdin works. Both forms exit non-zero, with nothing printed, unless
 # each file holds exactly one JSON object. The rules are review.jq, which does no I/O. The files go

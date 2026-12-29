@@ -280,8 +280,8 @@ for n in $numbers; do
   set -e
   if (( rc )); then
     # Only the script's own line goes into the table, which is public. A line of jq can name a path of this
-    # machine, so it goes to stderr.
-    why=$(grep -m 1 '^verify-tally: ' "$tmp/why") || { why='a call failed without a reason'; head -n 1 "$tmp/why" >&2; }
+    # machine, so it goes to stderr. The error of a broken connection names its address.
+    why=$(grep -m 1 '^verify-tally: ' "$tmp/why" | sed -E 's/(read|write|dial) tcp.*/the connection failed/') || { why='a call failed without a reason'; head -n 1 "$tmp/why" >&2; }
     jq -c --argjson n "$n" --arg why "${why#verify-tally: }" \
       '{pr: $n, open: any(.[]; .number == $n and .state == "OPEN"), unread: $why}' "$tmp/prs.json" >"$tmp/pr.json"
   fi

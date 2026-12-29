@@ -9,12 +9,12 @@
 .github/agent-gate/apply	run-gate	1	233
 .github/agent-gate/checks	run-gate,run-review	3	197
 .github/agent-gate/classify	run-gate,run-gate-flow,run-review,run-verify	3	10
-.github/agent-gate/digest	run-gate-flow	-	97
+.github/agent-gate/digest	run-gate-flow	-	99
 .github/agent-gate/gate	run-gate	-	3
 .github/agent-gate/gather	run-gate,run-review	3	118
 .github/agent-gate/holds.sh	-	-	-	other scripts load it, and a call in it counts for the script that does
 .github/agent-gate/model-call.sh	-	-	-	other scripts load it, and a call in it counts for the script that does
-.github/agent-gate/review-apply	run-review	1	189
+.github/agent-gate/review-apply	run-review	1	249
 .github/agent-gate/review-gather	run-review,run-review-flow	-	176
 .github/agent-gate/review-only-rules.sh	run-review	-	2	reads stdin
 .github/agent-gate/review-read	run-review,run-review-flow	-	244
@@ -37,7 +37,7 @@ review/agent-repo-setup	run-setup-cases	-	141
 review/gate-replay	run-gate-flow	-	51
 review/git-guard.sh	-	-	-	the guard comparison looks at it, and its own tests cover a tool that fails
 review/review-replay	run-replay	-	210
-review/review-tally	run-tally	-	38
+review/review-tally	run-tally	-	45
 review/signoff-agent-pr	-	-	-	it asks for a fingerprint
 review/verify-tally	run-verify-tally	-	148
 review/verify-trial	-	-	-	it starts itself again with a cleaned environment, which takes the check's settings away. It makes five calls and stops when one fails

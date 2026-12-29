@@ -101,7 +101,7 @@ cd <a clone of the PR's repo>
 
 ## The tallies
 
-A tally reads the review's record of each merged PR into `dev` and writes two tables: one row per finding that got a thread or was listed as found late, and one row per PR. It calls no model.
+A tally reads the review's record of each merged PR into `dev` and writes two tables: one row per finding that got a thread or was listed as found late, and one row per PR. The pre-existing findings that those records still hold have a row each: a record keeps at most 5 for each review, and the tally reads the record of every review. It calls no model.
 
 ```bash
 review/review-tally NoYume/agent-forge --cases .claude/code-review/eval/cases.yaml --table evals/reviewer/agent-forge-tally.md
@@ -115,9 +115,10 @@ The findings table:
 
 | Column | Meaning |
 | --- | --- |
-| `PR`, `finding` | the PR and the finding's id in its record. A PR with no posted finding has one row: `clean`, `signed off, no review` or `no review` |
-| `severity`, `where`, `text` | as the review posted it, cut to 120 characters |
-| `outcome` | `fixed`, `fixed, by reply`, `wrong`, `intentional`, `dismissed by the author`, or `didn't matter` for a finding still open at merge. `listed` is a finding found too late to block, and `listed, fixed` one that a later push of the PR fixed. Empty when the finding was open at your sign-off: fill it in |
+| `PR`, `finding` | the PR and the finding's id in its record. A PR with no posted or listed finding has a row that reads `clean`, `signed off, no review` or `no review`, and can have pre-existing rows besides. A pre-existing finding has no id and reads `-`. A review that finds no earlier record of the PR starts a new one at `f1`. Then the findings of both have rows, and an id can come up twice |
+| `severity`, `where` | as the review posted them |
+| `text` | where the finding's text stands: a link to its thread, or for one that got no thread the commit whose review found it, until GitHub deletes that record after 90 days. The table is public, and the text can describe a gap that is open, also one that was fixed once and came back, so the row doesn't show it. A row saved before 2026-12-28 can still show a text |
+| `outcome` | `fixed`, `fixed, by reply`, `wrong`, `intentional`, `dismissed by the author`, or `didn't matter` for a finding still open at merge. `listed` is a finding found too late to block, and `listed, fixed` one that a later push of the PR fixed. `pre-existing` is a finding about code the PR did not change, from the records of its reviews, once for the same path and text. Empty when the finding was open at your sign-off, or when the review lost its record while the finding was open: fill it in |
 | `rounds` | how many rounds the finding stayed disputed |
 | `yours` | `agree`, or your correction. For a listed finding, say whether it should have blocked |
 
@@ -132,20 +133,22 @@ The PRs table:
 | `no review` | `signed off` when you signed a PR no review had read, `unsigned` when no review read it and nobody signed, otherwise `no` |
 | `reviews` | how many reviews of the PR finished. It is `?` when the record can't say |
 
-The totals line counts every outcome, the PRs by `most rounds`, the PRs held, the findings withdrawn on a reply or dismissed by the author and how many of each you marked `agree`, the PRs with no review, and the notes. All of these come from the tables' rows, so a PR whose record is gone still counts. Two totals come from elsewhere:
+The totals line counts every outcome but `pre-existing`, the PRs by `most rounds`, the PRs held, the findings withdrawn on a reply or dismissed by the author and how many of each you marked `agree`, the PRs with no review, and the notes. All of these come from the tables' rows, so a PR whose record is gone still counts. Two totals come from elsewhere:
 
-- **Reverts** are counted from the titles of the merged PRs the run looked at (`--limit`, 100 by default).
+- **Reverts** are counted from the titles of the merged PRs the run looked at (`--limit`, 1000 by default).
 - **Later fixes** is the number of bug cases in the `--cases` file. It names no PR. Without `--cases` it reads `not counted`.
 
 A reviewer whose scores rise while reverts and later fixes rise is getting worse.
 
 Under the tables, `No record` names merged PRs with no record: the older workflow reviewed them, or GitHub deleted the record. `Candidates for the eval` names the `fix(` PRs this run added, to trace with `/eval-builder`.
 
+A PR that can't be read stops no other PR. A line under the tables and on stderr names it with the reason, and it gets no row, so the next run tries it again. When not one new PR can be read, the run ends with an error and writes nothing. A PR with more than 250 commits or 100 force-pushes can't be read at all.
+
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `--table <file>` | none, the tables go to stdout | the saved tally to add to |
 | `--cases <file>` | none | the repo's eval cases, for the later-fix count |
-| `--limit N` | 100 | how many merged PRs to look at, newest first |
+| `--limit N` | 1000 | how many merged PRs to look at, newest first |
 
 Things to know:
 

@@ -163,8 +163,9 @@ def fingerprint(tree, names, scripts):
 
 
 def is_script(path):
+    """The check looks at shell scripts only. One in another language needs a line too, with - and that reason."""
     with open(path, 'rb') as f:
-        return path.suffix == '.sh' or bool(re.match(rb'#!.*\b(ba|da|k|z)?sh\b', f.readline()))
+        return path.suffix == '.sh' or f.read(2) == b'#!'
 
 
 # --- The runners.
@@ -446,8 +447,15 @@ def listed_places(rows, known):
 
 
 def read_listed():
-    lines = [x.split('\t') for x in LISTED.read_text(encoding='utf-8').splitlines() if not x.startswith('#')]
-    return {(script, words): int(places) for script, words, places in lines}
+    known = {}
+    for number, line in enumerate(LISTED.read_text(encoding='utf-8').splitlines(), 1):
+        if line.startswith('#'):
+            continue
+        cells = line.split('\t')
+        if len(cells) != 3 or not re.fullmatch('[0-9]+', cells[2]):
+            raise Broken(f'{LISTED.name}, line {number}: it needs 3 columns: script, text, and places, which is a number')
+        known[cells[0], cells[1]] = int(cells[2])
+    return known
 
 
 def update(checked, calls, places):
@@ -466,14 +474,14 @@ def update(checked, calls, places):
     LISTED.write_text('\n'.join(comments + lines) + '\n', encoding='utf-8')
 
 
-def judge_rows(rows, tree, scripts, checked, lines, everything, updating):
+def judge_rows(rows, tree, scripts, checked, known, lines, everything, updating):
     """Prints what the runners found. Returns the exit status."""
     notes, new, red = [], set(), []
     there = files(tree)
     if everything:
-        known = {x.path for x in scripts}
+        paths = {x.path for x in scripts}
         for name in there:
-            if os.path.dirname(name) in FOLDERS and name not in known and is_script(tree / name):
+            if os.path.dirname(name) in FOLDERS and name not in paths and is_script(tree / name):
                 red.append(f"{name} isn't on the list. Add a line to review/checks/failing-calls/{LIST.name}, with the runners "
                            'that reach it, or with - and the reason why none can.')
     listed = [x for x in rows if x['result'] not in RED | {'same', 'told', 'stopped'}]
@@ -509,7 +517,6 @@ def judge_rows(rows, tree, scripts, checked, lines, everything, updating):
                 notes.append(f'{script.name} made {n} different calls, and {script.calls} when the list was last updated')
 
     listed = [x for x in listed if x['result'] != 'hang']
-    known = read_listed()
     places = listed_places(listed, known)
     for (script, words), found in sorted(places.items()):
         if len(found) > known.get((script, words), 0):
@@ -591,7 +598,7 @@ def main():
     if bool(asked.runners) != bool(asked.out):
         raise Broken('--runners and --out go together')
 
-    scripts, lines = read_list(), load(str(EXCEPTIONS), 'failing-calls')
+    scripts, known, lines = read_list(), read_listed(), load(str(EXCEPTIONS), 'failing-calls')
     checked = [x for x in scripts if x.runners and (not asked.script or x.name in asked.script)]
     for name in set(asked.script) - {x.name for x in checked}:
         why = [x.why for x in scripts if x.name == name]
@@ -613,7 +620,7 @@ def main():
         rows = saved(asked.join or out, runners, checked, ran_on)
     names = {x.name for x in checked}
     rows = [x for x in rows if x['script'] in names]
-    return judge_rows(rows, asked.tree, scripts, checked, lines, not asked.script, asked.update)
+    return judge_rows(rows, asked.tree, scripts, checked, known, lines, not asked.script, asked.update)
 
 
 SIGNALS = signal.SIGHUP, signal.SIGINT, signal.SIGTERM

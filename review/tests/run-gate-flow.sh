@@ -1777,6 +1777,13 @@ shown=$(dbody "$c" | grep -c '^- \[#' || true)
 left=$(dbody "$c" | sed -nE 's/^([0-9]+) more items? (is|are) left out.*/\1/p' || true)
 dn=$((dn + 1)); [[ -n $left ]] && (( shown + left == 100 && shown >= 1 && left >= 1 )) || dbad "a very long digest: $shown PRs shown, ${left:-no} left out, want 100 in all"
 dcheck "a very long digest: the commit with no PR is kept" dline "$c" '- `ab00065` `a push with no PR`'
+# A digest that jq can't measure may be over the limit, so it isn't posted.
+c=$(dnew); dcommit "$c" 1 'a push with no PR'; dseal "$c"; mkdir "$c/bin"
+printf '#!/usr/bin/env bash\n[[ "$*" != "-R -s length "* ]] || exit 5\nexec %q "$@"\n' "$(command -v jq)" >"$c/bin/jq"; chmod +x "$c/bin/jq"
+run_digest "$c" PATH="$c/bin:$fx/bin:$PATH"
+dwant_rc "a digest that can't be measured" "$c" 1
+dcheck "a digest that can't be measured: the log says so" grep -qxF "digest: can't measure the digest" "$c/err"
+dcheck "a digest that can't be measured: nothing is written" test "$(dwrites "$c")" -eq 0
 
 # --- the summary: digest prepare writes the model's prompt, and digest finish judges what the summary step gave.
 # dsum_case: PR 12 merged without you, PR 13 signed off, each with a description, and a direct push.
@@ -1911,6 +1918,14 @@ dcheck "a good answer: the summary comes before the lists" bash -c '[[ $(grep "^
 dcheck "a good answer: the lists are there" dline "$c" "$line12"
 dcheck "a good answer: one write" test "$(dwrites "$c")" -eq 1
 dcheck "a good answer: the first line is the digest marker" test "$(dbody "$c" | head -n 1)" = '<!-- agent-gate-digest -->'
+
+# A length that can't be measured says nothing about the summary, so the digest isn't posted without it.
+dsum_case; mkdir "$c/bin"
+printf '#!/usr/bin/env bash\n[[ "$*" != "-R -s length "* ]] || ! mkdir "%s/failed" 2>/dev/null || exit 5\nexec %q "$@"\n' "$c" "$(command -v jq)" >"$c/bin/jq"; chmod +x "$c/bin/jq"
+DSUM_OUTCOME=success DSUM_OUTPUT=$good_sum DSUM_LOG=good run_digest "$c" PATH="$c/bin:$fx/bin:$PATH"
+dwant_rc "a length that fails once, with a summary" "$c" 1
+dcheck "a length that fails once: the log says so" grep -qxF "digest: can't measure the digest" "$c/err"
+dcheck "a length that fails once: nothing is written" test "$(dwrites "$c")" -eq 0
 
 # Every way the summary fails posts the digest with the failure line, and exits 0.
 # dsum_fail <name> <why> [VAR=value ...]: DSUM_* in front of the call set what the summary step gave. why is

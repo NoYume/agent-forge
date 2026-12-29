@@ -17,9 +17,11 @@
 #   checks texts <owner/repo> <sha> <name> <app slug>
 #       Prints a JSON array: the output text of each of the app's completed checks of that name on the
 #       commit that has one, newest first. Exit 0, also for an empty array, and 2 for an error.
-#   checks last [--app-id <id> [--all]] <owner/repo> <pr> <name> [<app slug>] <head sha> [<before sha>]
+#   checks last [--app-id <id> [--all]] [--each] <owner/repo> <pr> <name> [<app slug>] <head sha> [<before sha>]
 #       Prints {"sha": "<commit>", "state": <the text as JSON>} for the PR's last state.
 #       Exit 0 found, 3 none, 2 error or a text that is not a JSON object.
+#       --each prints a JSON array of those objects instead: every state of the PR on the commits last
+#       reads, the newest last. Only with --all are those all commits.
 #       --app-id names the app by its id, and then there is no slug argument. --all needs --app-id,
 #       reads every commit the PR ever had and takes full shas. The flags may stand anywhere.
 #   checks stands <owner/repo> <sha> <name> <app slug>
@@ -237,10 +239,11 @@ case $cmd in
     cat "$tmp/texts.json" ;;
 
   last)
-    all=0 app='' args=()
+    all=0 each=0 app='' args=()
     while (( $# )); do
       case $1 in
         --all) all=1 ;;
+        --each) each=1 ;;
         --app-id) [[ $# -ge 2 && $2 =~ ^[1-9][0-9]*$ ]] || die "--app-id needs an app's id"; app=$2; shift ;;
         --*) die "unknown flag: $1" ;;
         *) args+=("$1") ;;
@@ -251,7 +254,7 @@ case $cmd in
     # With --app-id there is no slug. An empty one takes its place.
     if [[ -n $app ]] && (( $# >= 3 )); then set -- "$1" "$2" "$3" '' "${@:4}"; fi
     (( ! all )) || [[ -n $app ]] || die "--all needs --app-id"
-    (( $# == 5 || $# == 6 )) || die "usage: checks last [--app-id <id> [--all]] <owner/repo> <pr> <name> [<app slug>] <head sha> [<before sha>]"
+    (( $# == 5 || $# == 6 )) || die "usage: checks last [--app-id <id> [--all]] [--each] <owner/repo> <pr> <name> [<app slug>] <head sha> [<before sha>]"
     repo=$1 pr=$2 name=$3 slug=$4 head=$5 before=${6:-}
     need_repo "$repo"; need_sha "$head"
     [[ $pr =~ ^[1-9][0-9]*$ ]] || die "the PR must be a number"
@@ -259,25 +262,27 @@ case $cmd in
       [[ $head =~ ^[0-9a-f]{40}$ ]] || die "--all needs a full commit sha, not: $head"
       [[ -z $before || $before =~ ^[0-9a-f]{40}$ ]] || die "--all needs a full commit sha, not: $before"
     fi
-    # of_pr takes check runs of the app and gives this PR's newest state among them, as {id, sha, state},
-    # or "none". Another PR's state is passed over. A text that is not a JSON object can't be told from
-    # this PR's state, so one newer than this PR's newest gives {bad: <its sha>}. Without --all the runs
-    # are one commit's, and have no sha. With --all they are those of every commit.
-    of_pr='def of_pr($pr):
+    # of_pr takes check runs of the app and gives a list with this PR's newest state among them, as
+    # {id, sha, state}, or with --each all its states. Another PR's state is passed over. A text that is not
+    # a JSON object can't be told from this PR's state, so one newer than this PR's newest gives
+    # {bad: <its sha>}, and with --each any does. Without --all the runs are one commit's, and have no
+    # sha. With --all they are those of every commit.
+    of_pr='def of_pr($pr; $each):
       [.[] | select(.status == "completed" and (.output.text // "") != "")
            | {id, sha, state: (.output.text | try fromjson catch null)}] as $all
-      | ([$all[] | select((.state | type) == "object" and .state.pr == $pr)] | max_by(.id)) as $mine
+      | [$all[] | select((.state | type) == "object" and .state.pr == $pr)] as $mine
       | ([$all[] | select((.state | type) != "object")] | max_by(.id)) as $bad
-      | if $bad != null and ($mine == null or $bad.id > $mine.id) then {bad: $bad.sha} else $mine // "none" end;'
-    # state_on <sha>: that state on the commit, as {sha, id, state} in $tmp/state.json. Returns 3 when the
-    # commit holds none, and ends the run at bad.
+      | if $bad != null and ($each == 1 or $mine == [] or $bad.id > ($mine | max_by(.id) | .id)) then {bad: $bad.sha}
+        elif $each == 1 or $mine == [] then $mine else [$mine | max_by(.id)] end;'
+    # state_on <sha>: that list for the commit, in $tmp/state.json. Returns 3 when the commit holds no state
+    # of the PR, and ends the run at bad.
     state_on() {
       runs "$repo" "$1" "$name"
-      jq -c --arg slug "$slug" --arg app "$app" --arg sha "$1" --argjson pr "$pr" "$of_pr"'
+      jq -c --arg slug "$slug" --arg app "$app" --arg sha "$1" --argjson pr "$pr" --argjson each "$each" "$of_pr"'
         [.[] | select(if $app == "" then .app.slug == $slug else .app.id == ($app | tonumber) end)]
-        | of_pr($pr) | if type == "object" then . + {sha: $sha} else . end' "$tmp/runs.json" >"$tmp/state.json" 2>/dev/null ||
+        | of_pr($pr; $each) | if type == "array" then map(. + {sha: $sha}) else . end' "$tmp/runs.json" >"$tmp/state.json" 2>/dev/null ||
         die "the check runs on $1 are not in the shape GitHub lists them"
-      case $(jq -r 'if type == "string" then . elif has("bad") then "bad" else "found" end' "$tmp/state.json") in
+      case $(jq -r 'if type == "object" then "bad" elif . == [] then "none" else "found" end' "$tmp/state.json") in
         found) return 0 ;;
         none) return 3 ;;
         *) die "the state on $1 is not a JSON object" ;;
@@ -285,15 +290,15 @@ case $cmd in
     }
     : >"$tmp/found.jsonl"
     seen=' '
-    # look <sha>: adds this PR's state on the commit, if it has one, to the ones found. A commit is read once.
+    # look <sha>: adds what state_on gives for the commit to the states found. A commit is read once.
     look() {
       [[ $1 =~ ^[0-9a-f]+$ && $seen != *" $1 "* ]] || return 0
       seen+="$1 "
-      if state_on "$1"; then jq -c '.' "$tmp/state.json" >>"$tmp/found.jsonl"; fi
+      if state_on "$1"; then jq -c '.[]' "$tmp/state.json" >>"$tmp/found.jsonl"; fi
     }
     report() {
       [[ -s $tmp/found.jsonl ]] || exit 3
-      jq -c -s 'max_by(.id) | {sha, state}' "$tmp/found.jsonl"
+      jq -c -s --argjson each "$each" 'if $each == 1 then sort_by(.id) | map({sha, state}) else max_by(.id) | {sha, state} end' "$tmp/found.jsonl"
     }
     # find_all: what --all reads in place of the lines below it.
     find_all() {
@@ -384,10 +389,10 @@ case $cmd in
       while IFS= read -r sha; do
         grep -qx "$sha" "$tmp/gone" || die "can't compare $sha with the PR's base, though GitHub has the commit"
       done <"$tmp/uncompared"
-      jq -c -s --argjson pr "$pr" "$of_pr"' [.[] | select(has("output"))] | of_pr($pr)' "$tmp/read.jsonl" >"$tmp/newest-all.json"
-      sha=$(jq -r 'objects | .bad // empty' "$tmp/newest-all.json")
+      jq -c -s --argjson pr "$pr" --argjson each "$each" "$of_pr"' [.[] | select(has("output"))] | of_pr($pr; $each)' "$tmp/read.jsonl" >"$tmp/state.json"
+      sha=$(jq -r 'objects | .bad' "$tmp/state.json")
       [[ -z $sha ]] || die "the state on $sha is not a JSON object"
-      jq -c 'objects' "$tmp/newest-all.json" >>"$tmp/found.jsonl"
+      jq -c 'arrays | .[]' "$tmp/state.json" >>"$tmp/found.jsonl"
     }
     if (( all )); then find_all; report; exit 0; fi
     look "$head"
