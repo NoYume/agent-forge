@@ -50,23 +50,25 @@ extract() {
 # The wrapper that settings/claude.json names, as the live file has to name it. Empty when it names none.
 wrapper() { jq -r --argjson ours "$ours" --arg foreign '' --arg claude "$CLAUDE" "$defs"'our_env("$HOME/.claude"; $claude).CLAUDE_CODE_SHELL_PREFIX // empty' "$mine"; }
 # works <wrapper>: asks through it whether a command can write the live file or hooks/, and on a Mac the answer has to be no. The
-# live file alone doesn't tell, because it can be locked. Status 0 doesn't either, because an empty wrapper ends with it too. The
-# answer counts only with status 0, because a session gets the status of the wrapper for that of its command. It asks as a hook,
-# and as a Bash call with and without a snapshot of the shell. The wrapper tells these apart by the text in front. When it doesn't
-# work, why says so. perl reads until all that it started has closed the output, and after 5 seconds it ends that.
+# live file alone doesn't tell, because it can be locked. It asks as a hook, and as a Bash call with and without a snapshot of the
+# shell. The wrapper tells these apart by the text in front. The answer repeats a word from stdin, because git-guard.sh reads the
+# call there and refuses nothing without one. The number before that text is the status with which the command ends. The wrapper
+# has to give it back, because a session takes its status for that of the command. When the wrapper doesn't work, why says so.
+# perl reads until all that it started has closed the output, and after 5 seconds it ends that.
 works() {
-  local shell=bash form rc
+  local shell=bash form own rc
   [[ ! -d /System/Library ]] || shell=zsh
-  for form in '' "source /x/shell-snapshots/snapshot-$shell-x 2>/dev/null || true && " '{ \builtin shopt -u extglob failglob; } 2>/dev/null || true && '; do
-    rc=0; why=$(perl -e '$SIG{ALRM} = sub { kill KILL => -$p; exit 142 }; defined($p = open OUT, "-|") or die "$!\n";
+  for form in '2 ' "0 source /x/shell-snapshots/snapshot-$shell-x 2>/dev/null || true && " '3 { \builtin shopt -u extglob failglob; } 2>/dev/null || true && '; do
+    own=${form%% *} rc=0; why=$(echo heard | perl -e '$SIG{ALRM} = sub { kill KILL => -$p; exit 142 }; defined($p = open OUT, "-|") or die "$!\n";
       if (!$p) { setpgrp; open STDERR, ">&STDOUT"; exec qw(bash -c "$@" _), @ARGV }
-      alarm 5; print while <OUT>; close OUT; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$1" "${form}[ -w $(printf %q "$live") ] || [ -w $(printf %q "$CLAUDE/hooks") ] && echo open || echo shut" 2>&1 </dev/null) || rc=$?
+      alarm 5; print while <OUT>; close OUT; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$1" "${form#* }read -r word; [ -w $(printf %q "$live") ] || [ -w $(printf %q "$CLAUDE/hooks") ] && echo \"open \$word\" || echo \"shut \$word\"; exit $own" 2>&1) || rc=$?
     case $rc:${why##*$'\n'} in   # the owner's .zshenv can print something first
-      0:shut) continue ;;
-      0:open) [[ -d /System/Library ]] || continue; why="a command can still write $live or $CLAUDE/hooks" ;;
+      "$own:shut heard") continue ;;
+      "$own:open heard") [[ -d /System/Library ]] || continue; why="a command can still write $live or $CLAUDE/hooks" ;;
       142:*) why="it doesn't end within 5 seconds" ;;
-      0:) why="a command that it starts does nothing" ;;
-      *: | *:shut | *:open) why="it ends with status $rc for a command whose own status is 0" ;;
+      0: | "$own:") why="a command that it starts does nothing" ;;
+      "$own:shut "* | "$own:open "*) why="a command that it starts doesn't get its stdin" ;;
+      *: | *:shut\ * | *:open\ *) why="it ends with status $rc for a command whose own status is $own" ;;
     esac
     return 1
   done

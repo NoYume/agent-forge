@@ -288,11 +288,17 @@ mkdir "$tmp/z"; echo "echo hello" >"$tmp/z/.zshenv"; ZDOTDIR=$tmp/z asks "a .zsh
 boxed() { sandbox-exec -p "(version 1)(allow default)$1" /bin/bash -c "$(declare -f works); live='$live' CLAUDE='$claude'; works '$tmp/guard/home-guard' && echo works || echo \"\$why\"" 2>&1; }
 is "a whole wrapper in another sandbox" works "$(boxed "$(shuts "$home")")"
 has "a whole wrapper in another sandbox that opens hooks/" "or hides them: $claude/hooks. Start" "$(boxed "$(shuts "$home")$(opens "$claude/hooks")")"
-# It gives the right answer, and then it ends with another status or goes on.
-for end in 'exit 1|it ends with status 1 for a command whose own status is 0' "sleep 7|it doesn't end within 5 seconds"; do
-  copy "$broken"; sed "s#^exec \\(/usr/bin/sandbox-exec .*\\)#\\1; ${end%%|*}#" "$broken/home-guard" >"$broken/x"; cat "$broken/x" >"$broken/home-guard"
-  asks "a wrapper that ends with ${end%%|*}" "$broken/home-guard" 1 "${end#*|}"
-done
+# The right answer comes, but the wrapper ends with another status or goes on, or the command gets no stdin.
+while IFS=@ read -r end why; do
+  copy "$broken"; sed "s#^exec \\(/usr/bin/sandbox-exec .*\\)#\\1$end#" "$broken/home-guard" >"$broken/x"; cat "$broken/x" >"$broken/home-guard"
+  asks "a wrapper that ends with '$end'" "$broken/home-guard" 1 "$why"
+done <<'EOF'
+; exit 1@it ends with status 1 for a command whose own status is 0
+ || exit 1@it ends with status 1 for a command whose own status is 2
+ || exit 0@it ends with status 0 for a command whose own status is 2
+; sleep 7@it doesn't end within 5 seconds
+ </dev/null@a command that it starts doesn't get its stdin
+EOF
 # sandbox-exec starts a command that hangs, and a child of it holds the output open.
 copy "$broken"; sed 's|"$shell" -c "$1"$|sh -c "sleep 60; :"|' "$broken/home-guard" >"$broken/x"; cat "$broken/x" >"$broken/home-guard"; seconds=$SECONDS
 asks "a wrapper that hangs" "$broken/home-guard" 1 "it doesn't end within 5 seconds"; is "a wrapper that hangs is ended after 5 seconds" 1 "$(( SECONDS - seconds < 10 ))"
