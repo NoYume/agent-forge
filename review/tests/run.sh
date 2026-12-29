@@ -87,19 +87,22 @@ bad() { fail=$((fail + 1)); printf 'FAIL  %s\n' "$1"; }
 # The cases of the table run in four groups beside each other: every_fourth <first> takes the one with that number and each
 # fourth one behind it. The tests after the table run alone, because some of them check how long the guard takes.
 every_fourth() {
-  local want state cmd out got i=0
+  local want state cmd out got status i=0
   while IFS=$'\t' read -r want state cmd; do
     [[ -z $want || $want == \#* ]] && continue
     (( i++ % 4 == $1 )) || continue
     n=$((n + 1))
     cmd=${cmd//\{main\}/$tmp/main}
     cmd=${cmd//\{nl\}/$'\n'}
+    status=0
     out=$(jq -n --arg c "$cmd" --arg d "$tmp/$state" '{tool_input: {command: $c}, cwd: $d}' |
-      GIT_GUARD_OVERRIDES="$tmp/overrides" "$guard" 2>"$tmp/errors.$1") || true
+      GIT_GUARD_OVERRIDES="$tmp/overrides" "$guard" 2>"$tmp/errors.$1") || status=$?
     got=allow
     # A refusal without a reason counts as none, and so does one that is not a single JSON document.
     [[ $(jq -rs 'select(length == 1)[].hookSpecificOutput | select(.permissionDecisionReason != "").permissionDecision // empty' <<<"$out" 2>/dev/null) == deny ]] && got=deny
-    if [[ $got != "$want" ]]; then
+    if (( status )); then   # Claude Code reads an answer only when the guard ends with 0
+      bad "want $want, and the guard ended with $status  [$state]  $cmd"
+    elif [[ $got != "$want" ]]; then
       bad "want $want, got $got  [$state]  $cmd"
     elif [[ -s $tmp/errors.$1 ]]; then   # an error of bash: the verdict was luck
       bad "the guard printed \"$(head -1 "$tmp/errors.$1")\"  [$state]  $cmd"
@@ -112,11 +115,18 @@ table_2() { every_fourth 2; }
 table_3() { every_fourth 3; }
 run_groups table_
 
+# answer <command> [PATH]: what the guard prints, or `status` and the number when it doesn't end with 0.
+answer() {
+  local out status=0
+  out=$(printf '%s' "$1" | jq -Rs --arg d "$tmp/feature" '{tool_input: {command: .}, cwd: $d}' |
+    PATH=${2:-$PATH} GIT_GUARD_OVERRIDES="$tmp/overrides" "$guard" 2>>"$tmp/later_errors") || status=$?
+  if (( status )); then echo "status $status"; else printf '%s\n' "$out"; fi
+}
 # The sign-off rule's cost and its failure mode. verdict <command> [PATH]: allow or deny.
 verdict() {
   local out
-  out=$(printf '%s' "$1" | jq -Rs --arg d "$tmp/feature" '{tool_input: {command: .}, cwd: $d}' |
-    PATH=${2:-$PATH} GIT_GUARD_OVERRIDES="$tmp/overrides" "$guard" 2>>"$tmp/later_errors") || true
+  out=$(answer "$@")
+  [[ $out != 'status '* ]] || { echo "$out"; return; }
   if [[ $(jq -rs 'select(length == 1)[].hookSpecificOutput.permissionDecision // empty' <<<"$out" 2>/dev/null) == deny ]]; then echo deny; else echo allow; fi
 }
 expect() { # expect <name> <want> <got>
@@ -221,7 +231,7 @@ expect "an empty command is allowed" "0|" "$(asks "$(input '')")"
 expect "a command of blanks is allowed" "0|" "$(asks "$(input $' \n')")"
 odd=$'{"tool_input": {"command": "echo \xff\xfe \'\xe9\' $x; '
 expect "bytes that are no UTF-8 are allowed" "0|" "$(asks "$odd"'ls"}}')"
-expect "bytes that are no UTF-8 hide no push" '"deny"' "$(asks "$odd"'git push origin main"}}' | grep -o '"deny"')"
+expect "bytes that are no UTF-8 hide no push" '0|"deny"' "$(asks "$odd"'git push origin main"}}' | tr -d '\n' | sed -E 's/^([0-9]+\|).*("deny").*/\1\2/')"
 # bash writes the text of a `<<<` to a file. A size limit of 0 stands in for a full disk.
 input "echo $long; git push origin main" >"$tmp/long"
 got=$(trap '' XFSZ; ulimit -f 0; "$guard" 2>&1 <"$tmp/long") && status=0 || status=$?
@@ -246,11 +256,13 @@ expect "no reading goes on when the guard has ended" no "$([[ -e $LEFT ]] && ech
 
 # The reason text. A command the rule could not check is told so, and a sign-off run keeps its own message.
 reason_of() { # reason_of <command> [PATH]: the guard's denial reason
-  printf '%s' "$1" | jq -Rs --arg d "$tmp/feature" '{tool_input: {command: .}, cwd: $d}' |
-    PATH=${2:-$PATH} GIT_GUARD_OVERRIDES="$tmp/overrides" "$guard" 2>>"$tmp/later_errors" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty'
+  local out
+  out=$(answer "$@")
+  if [[ $out == 'status '* ]]; then echo "$out"; else jq -r '.hookSpecificOutput.permissionDecisionReason // empty' <<<"$out"; fi
 }
 has_text() { # has_text <name> <reason> <text> <yes|no>
   local got=no; [[ $2 == *"$3"* ]] && got=yes
+  [[ $2 != 'status '* ]] || got=$2
   expect "$1" "$4" "$got"
 }
 r=$(reason_of "echo $long; review/signoff-agent-pr 12")
