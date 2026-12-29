@@ -2545,12 +2545,13 @@ read_address() {
 # read_fields: puts the fields of a call in fields, those of gh as they are, and those of a body of JSON as `labels.0=bug`. text
 # has them all, each behind a \035. A body that jq can't read stays one field, as it is.
 read_fields() {
-  local each
+  local each query=1
   text=''
+  for each in "${addresses[@]}"; do [[ $each =~ ^([A-Za-z]+:/+)?([^/]*/+)?(api/+)?[Gg][Rr][Aa][Pp][Hh][Qq][Ll]/*([?#].*)?$ ]] || query=0; done
   for each in ${said[@]+"${said[@]}"}; do
     # In a query, a substitution that ends is one word, but for one that holds a mutation. One in single quotes is none: its `$` is
     # a \033 here.
-    [[ $each != *'$('* || ! "${addresses[*]}" =~ [Gg][Rr][Aa][Pp][Hh][Qq][Ll] ]] || each=$(LC_ALL=C awk '
+    [[ $each != *'$('* || $query == 0 ]] || each=$(LC_ALL=C awk '
       BEGIN { RS = "\001" }
       {
         n = split($0, c, "")
@@ -2578,7 +2579,7 @@ read_fields() {
 # one that can't be read. A method that only a run would tell may be any, so it counts as one that replaces or removes.
 replaces='^(PUT|PATCH|DELETE)$|[$`{]'
 judge_writes() {
-  local method=$1 each address rest text allowed fields=() below host='^([A-Za-z]+:/+[^/]+|[^/]*[.][^/]*)/+([^/].*)$' unnamed='^\*[^/]*/+((repos|repositories|graphql|gists|user|users|orgs)(/.*)?)$'
+  local method=$1 each address rest text allowed fields=() below host='^([A-Za-z]+:/+[^/]+|[^/]*[.][^/]*)/+([^/].*)$' unnamed='^\*[^/]*/+((repos|repositories|(api/)?graphql|gists|user|users|orgs)(/.*)?)$'
   local elsewhere=$'(^|\035)[0-9.]*query=[[:space:]]*[@$`]' behind_two='^(repositories/[^/]+|repos/[^/]+/[^/]+)/(.+)$' behind_one='^(repos/)?\*[^/]*/(.+)$'
   read_fields
   for each in "${addresses[@]}"; do
@@ -2589,7 +2590,7 @@ judge_writes() {
     address=${address#/} address=${address#api/v3/} address=${address%/}
     [[ ! $address =~ $unnamed ]] || address=${BASH_REMATCH[1]}
     [[ /$address/ != */../* && /$address/ != */./* ]] || deny "$writes_reason"
-    if [[ $address =~ ^(api/)?graphql$ ]]; then
+    if [[ $address =~ ^(api/)?graphql$ && ! $method =~ $replaces ]]; then   # it reads a POST: behind `$X`, another method means a repo
       harmless_query || { [[ $? == 2 ]] && deny "$writes_reason"; deny "$unread_reason"; }
       [[ $unread == 0 && ! $text =~ $elsewhere ]] || harmless_texts || deny "$writes_reason"
       continue
@@ -2856,6 +2857,9 @@ judge_transfer() {
   # hosts and one that ends in a domain.
   local braces='^([a-z]+:/*)?[^/]*[{[]' others='^(\{(https?://[a-z0-9.:-]+,?)+\}|https?://[a-z0-9.,{}-]*\}(\.[a-z0-9-]+){2,}(:[0-9]+)?)(/|$)'
   local api='^([a-z]+:/+)?([^/@]*@)?(((api|uploads)\.github\.com\.?|api\.[^/]*\.ghe\.com|[^/]*/api/v3)(:[0-9]+)?(/|$)|\*[^/]*/+(repos|repositories)/)'
+  # On another host of GitHub's, GraphQL is the address that ends right there: `graphql` in the name of a repo or a file is none. A
+  # variable alone counts as one when its name says both.
+  local query='^([a-z]+:/+)?[^/]*/+(api/+)?graphql/*$'
   [[ -z $method ]] || posts "$method" || other=1
   (( ! upload )) || other=1 unread=1
   known "$method"; method=$(tr '[:lower:]' '[:upper:]' <<<"$filled")
@@ -2878,8 +2882,9 @@ judge_transfer() {
     (( ! cautious )) || continue
     read_address "$each"
     shopt -s nocasematch
-    if [[ $each == *github*graphql* ]]; then theirs+=(graphql)
-    elif [[ $address =~ $api || ( $address =~ $braces && ( ! $address =~ $others || $address =~ github|ghe\.com|/api/v3 ) ) || $each =~ ^\$\{?[a-z_]*github ]]; then theirs+=("${target:-$each}"); fi
+    if [[ $address =~ $api || ( $address =~ $braces && ( ! $address =~ $others || $address =~ github|ghe\.com|/api/v3 ) ) ]]; then theirs+=("${target:-$each}")
+    elif [[ "${each%%[?#]*} $address" == *github* ]] && [[ $address =~ $query || ( $address == '*' && $each == *graphql* ) ]]; then theirs+=("${target:-graphql}")
+    elif [[ $each =~ ^\$\{?[a-z_]*github ]]; then theirs+=("${target:-$each}"); fi
     shopt -u nocasematch
   done
   if [[ $method =~ ^POST$|$replaces ]]; then
