@@ -218,8 +218,7 @@ drops() {
   packed=$(git rev-parse --git-path packed-refs) || fails "git rev-parse"
   [ "$old" = "$now" ] && grep -Fx "$now $ref" "$packed" >/dev/null 2>&1 && return
   [ -n "$command" ] || fails ps
-  [ "$verb" = branch ] || return 1
-  case $words in *" -d "* | *" -D "* | *" --delete "*) ;; *) return 1 ;; esac
+  [ "$verb" = branch ] && flag dD d || return 1
   theirs
   theirs_have "$now"
 }
