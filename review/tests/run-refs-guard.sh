@@ -720,6 +720,23 @@ if [[ ${1-} != installation ]]; then
   rm -r "${forge:?}/review/tests"
 fi
 
+# --- link.sh --unlink ends with 0 only while git works, because without the checkout nothing could repair the hook.
+front=''
+while IFS='|' read -r want name says does; do
+  merged; new_home; go scripts/link.sh; eval "$does"
+  PATH=${front:+$front:}$PATH go scripts/link.sh --unlink; rc=$?; front=''; check "--unlink, $name: it ends with $want ($(last))" test "$rc" = "$want"
+  if [[ $want == 0 ]]; then check "--unlink, $name: git works, and a commit on main is refused" guards; continue; fi
+  check "--unlink, $name: it says why, once, and what to do" test "$(grep -c "$says" "$tmp/out") $(grep -c "Keep $forge for now" "$tmp/out")" = '1 1'
+  check_not "--unlink, $name: git is stopped" usable
+done <<'EOF'
+0|all is well||:
+0|the copy is gone||rm "$installed"
+1|the copy is gone, and the checkout's file has a change|git refuses every commit and fetch|rm "$installed"; echo '# mine' >>"$forge/review/refs-guard"
+1|the copy and the checkout's file don't work|git refuses every commit and fetch|merged review/refs-guard $'#!/bin/dash\nexit 1'; cp "$forge/review/refs-guard" "$installed"
+1|the same with another tool's variables|another tool|merged review/refs-guard $'#!/bin/dash\nexit 1'; cp "$forge/review/refs-guard" "$installed"; change '.env += {GIT_CONFIG_KEY_5: "a.b", GIT_CONFIG_VALUE_5: "c"}'
+1|the same with an old git in front|git refuses every commit and fetch|merged review/refs-guard $'#!/bin/dash\nexit 1'; cp "$forge/review/refs-guard" "$installed"; front=$tmp/old
+EOF
+
 # --- Variables of the same kind that another tool set can hold a password. The script stops, and it neither prints nor copies them.
 theirs() { # theirs <name> <what makes them, in jq> [<what it says>]
   local cmd says=${3:-another tool}
