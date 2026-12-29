@@ -187,12 +187,12 @@ without_texts() {
       if (to_file) return 0
       k = first + 1
       if (p == "git" && word[k] == "-C" && !quote[k] && !quote[k + 1]) k += 2
-      if (p == "cd" || (p == "git" && word[k] == "add")) { for (; k <= last; k++) if (quote[k]) return 0; return 1 }
+      if (p == "cd" || (p == "git" && word[k] ~ /^(add|push|status|log|diff|show|fetch|switch|checkout)$/)) { for (; k <= last; k++) if (quote[k]) return 0; return 1 }
       if (p == "git" && word[k] == "commit" && !quote[k]) {
         while (++k <= last) {
           if (word[k] ~ /^(-[aqs]*m|--message)$/ && !quote[k]) out[++k] = 1
           else if (word[k] == "--message=" && quote[k]) out[k] = 1
-          else if (quote[k] || word[k] !~ /^(-[aqs]+|--(all|quiet|amend|no-edit|signoff|allow-empty))$/) return 0
+          else if (quote[k] || (word[k] ~ /^-/ && word[k] !~ /^(-[aqs]+|--(all|quiet|amend|no-edit|signoff|allow-empty)?)$/)) return 0
         }
         return 1
       }
@@ -224,6 +224,7 @@ without_texts() {
           ends[++parts] = n - 1; starts[parts] = first; first = n
           gap[n] = gap[n] substr(rest, 1, RLENGTH); rest = substr(rest, RLENGTH + 1); continue
         }
+        if (match(rest, /^(2>&1|2>\/dev\/null|\|[ \t]*(head|tail)([ \t]+-[0-9]+)?)([ \t]+|$)/)) { gap[n] = gap[n] substr(rest, 1, RLENGTH); rest = substr(rest, RLENGTH + 1); continue }
         if (match(rest, /^>>?[ \t]*[A-Za-z0-9_.\/~-]+/)) { to_file = 1; gap[n] = gap[n] substr(rest, 1, RLENGTH); rest = substr(rest, RLENGTH + 1); continue }
         match(rest, /^[A-Za-z0-9_.\/:,=@%+~#-]*/); word[n] = substr(rest, 1, RLENGTH); rest = substr(rest, RLENGTH + 1)
         if (word[n] ~ /^#/) { print whole; exit }
@@ -786,14 +787,18 @@ spelled='[a-z]\{[a-z]*(,[a-z]*)+\}|\{[a-z]*(,[a-z]*)+\}[a-z]'   # so can pu{s,}h
 spelled+='|[a-z]["'\'']*\$[{A-Za-z_]|\$\{[^{}]*\}["'\'']*[a-z$]|\$[A-Za-z_][A-Za-z0-9_]*["'\'']*(["'\''][a-z]|\$)'   # and pu${X}h, $X"h", $A$B
 # Whether the text $1 has those words, or may spell them.
 may_name() { names_one "$1" || [[ $1 =~ $escapes || ( $1 == *git* && $1 =~ $spelled ) ]]; }
-calls_github="${gh}(api|pr|issue|label|repo|workflow|variable|secret|ruleset|rs|ssh-key|gpg-key)([^[:alnum:]_-]|$)|${w}curl[[:space:]]"
+# Whether the text $1 calls GitHub: with gh, or with a curl that can lead there. A smoke test calls its own server many times.
+calls_github() {
+  grep -Eq -- "${gh}(api|pr|issue|label|repo|workflow|variable|secret|ruleset|rs|ssh-key|gpg-key)([^[:alnum:]_-]|$)" <<<"$1" ||
+    { grep -Eq -- "${w}curl[[:space:]]" <<<"$1" && grep -Eqi -- "github|repos/|${w}curl[[:space:]]+([^;&|]*[^:;&|[:space:]][[:space:]]+)?[\"']?[\$\`]" <<<"$1"; }
+}
 # Whether the command's text has a call that writes to GitHub.
 writes_github() {
   { has "${gh}api" && has "$write_method"; } || { has "${w}curl[[:space:]]" && has "$api_write"; } ||
     has "${gh}(repo|workflow|variable|secret|label|ruleset|rs|ssh-key|gpg-key)${gap}(set|delete|remove|edit|disable|enable|add|sync|rename|archive|unarchive|autolink|deploy-key)([^[:alnum:]_-]|$)"
 }
 # For a command with more to judge than the hook's time allows.
-give_up() { ! { may_name "$cmd" || has "$calls_github"; } || deny "$could_not_read"; exit 0; }
+give_up() { ! { may_name "$cmd" || calls_github "$typed"; } || deny "$could_not_read"; exit 0; }
 choice='\{[^{}]*,'   # so can a variable or {a,b} inside one: pu${X}h, pu{s,}h
 # A shell that gets a text of the command may run words that stand nowhere in it (`echo cHVzaA== | base64 -d | sh`).
 gets_text='(^|[^[:alnum:]_.-])((ba|z|da|k|fi)?sh|source|chmod|parallel|\.)([^[:alnum:]_.-]|$)'
@@ -2906,7 +2911,7 @@ run_held() { # run_held <folder>
 # words where the command uses it.
 judge_alias() { # judge_alias <text>
   local here='?new'
-  [[ ! $1 =~ ^$changed ]] && ! may_name "$1" && ! grep -Eq -- "$calls_github" <<<"$1" || judge_apart "$1"
+  [[ ! $1 =~ ^$changed ]] && ! may_name "$1" && ! calls_github "$1" || judge_apart "$1"
 }
 use_alias() { # use_alias <folder> <name> <words>
   local here=$1 name=$2 each all=("${aliases[@]}") texts=()
@@ -3684,7 +3689,7 @@ judge_text() {
   # In a text, `gh pr merge <n>` has a placeholder, which a shell would take for a file to read and one to write.
   [[ ${2:-} != lines || $text != *'merge <'* ]] || text=$(sed -E 's/(merge )<[[:alnum:]_#-]+>/\1N/g' <<<"$text")
   judge "$text"; status=$?
-  case $status in 0) return ;; 3) may_name "$text" || has "$calls_github" || return 0 ;; *) names_one "$text" || return 0 ;; esac   # 3: too long
+  case $status in 0) return ;; 3) may_name "$text" || calls_github "$typed" || return 0 ;; *) names_one "$text" || return 0 ;; esac   # 3: too long
   [[ ${2:-} == lines && $status == 4 ]] || give_up
   text=$(joined "$text" | LC_ALL=C awk '{ bare = $0; gsub(/["\047\\]/, "", bare) }
     bare ~ /git.*(commit|am|citool|quiltimport|cherry-pick|revert|push|send-pack|remote-(http|ftp|ext|fd)|replay|fast-import|history|--con|--no-v|core\.[Hh]ooks[Pp]ath)|(^|[^[:alnum:]_.-])gh([^[:alnum:]_.-].*)?[^[:alnum:]_-]merge|curl|(^|[^[:alnum:]_.-])gh([^[:alnum:]_.-].*)?reactions|env.*-(.*[S$`]|-.*s)/')
@@ -3716,7 +3721,7 @@ flagged_text="The guard can't tell what this expansion gives (a flag or a modifi
 changed=$'(`|\\$[({])\002'   # a substitution that prints a changed text
 starts='git- gh curl bash zsh dash ksh fish sh source eval exec env sudo'
 changed_text="This hands a shell a text that another program changes first, such as base64, rev or sed, so the guard can't tell what runs. Write the commands out."
-could_not_read="The guard could not read this command to its end, so it can't tell what it commits, pushes or changes on GitHub. Split a command that holds more than 100 others, run that part on its own, and put long text in a file with the Write tool."
+could_not_read="The guard could not read this command to its end, so it can't tell what it commits, pushes or changes on GitHub. Split a command that holds more than 100 others, where a '\$( )' counts for two, run that part on its own, and put long text in a file with the Write tool."
 env_string="The guard doesn't read the string of 'env -S', which env cuts into words by rules of its own. Write the command out without -S."
 # The hook is stopped after 10 s, and a stopped hook blocks nothing. So the judging gets 7 s, and its readings run at the
 # same time. answer_of prints what one of them says. Each pass is a process group of its own, so that a TERM ends all that

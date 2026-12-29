@@ -5750,3 +5750,19 @@ allow	feature	grep -n 'time review/signoff-agent-pr' docs/x.md
 allow	feature	git commit -m 'time review/signoff-agent-pr 5 takes 3 s'
 allow	feature	jj commit -m 'fix(guard): see review/signoff-agent-pr 5'
 allow	feature	mail -s x a@example.com '<p>see review/signoff-agent-pr 5</p>'
+# A message that names a rule, in the lines that commit, push and look at what came of it.
+allow	feature	git add -A && git commit -m "doc(rules): never run gh pr merge --admin" && git push -u origin HEAD
+allow	feature	git add -A && git commit -m "doc(rules): never run gh pr merge --admin" && git log -1
+allow	feature	git commit -am 'doc(rules): never run gh pr merge --admin'; git status -sb
+allow	feature	git commit -m "doc(rules): never run gh pr merge --admin" 2>&1 | tail -3
+allow	feature	git commit -m "doc(rules): never run gh pr merge --admin" -- docs/a.md docs/b.md && git push 2>&1 | tail -1
+allow	feature	git push -u origin HEAD && gh pr create --base dev --title "doc(rules): never run gh pr merge --admin" --body-file b.md
+allow	feature	git checkout -b fix/b && git add docs && git commit -m "doc(rules): never run gh pr merge --admin" && git push -u origin fix/b
+deny	feature	git add -A && git commit -m "doc(rules): merge" && git push -u origin HEAD && gh pr merge 5 --admin
+deny	feature	git commit -m "gh pr merge 5 --admin" && git push origin "$(git log -1 --format=%s | sh)"
+deny	feature	git commit -m "gh pr merge 5 --admin" && git log -1 --format=%s | sh
+deny	feature	git commit -m "gh pr merge 5 --admin" && git log -1 --format=%s >x.sh && git push
+deny	feature	git commit -m "doc(rules): merge" 2>&1 | tail -3; gh pr merge 5 --admin 2>&1 | tail -3
+deny	main	git commit -m "doc(rules): never run gh pr merge --admin" 2>&1 | tail -3
+deny	feature	git commit -m "doc(rules): never run gh pr merge --admin" && git push origin main 2>&1 | tail -3
+deny	feature	git commit -m "doc(rules): never run gh pr merge --admin" -n docs/a.md
