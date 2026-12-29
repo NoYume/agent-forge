@@ -137,7 +137,8 @@ case $cmd in
     echo "$state" ;;
   diff)
     if [[ $state == drift:* ]]; then echo "changed outside agent-forge: ${state#drift: }"; fi
-    diff -u --label live --label agent-forge <(jq -S . <<<"$now") <(jq -S . <<<"$want") || true ;;
+    now=$(jq -S . <<<"$now"); want=$(jq -S . <<<"$want")
+    diff -u --label live --label agent-forge <(echo "$now") <(echo "$want") || (( $? == 1 )) ;;
   wrapper)
     rc=0; about_wrapper || rc=$?
     if [[ -n $about ]]; then echo "$about"; fi
