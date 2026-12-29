@@ -26,7 +26,6 @@ done
 pairs() {
   printf '%s\t%s\n' \
     global/CLAUDE.md CLAUDE.md \
-    global/RTK.md RTK.md \
     review/agent-repo-setup bin/agent-repo-setup \
     review/agent-automerge bin/agent-automerge \
     review/templates/agent-repo templates/agent-repo \
