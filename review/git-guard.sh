@@ -2422,7 +2422,8 @@ judge_targets() {
   case $way in
     matching) (( $# )) || deny "$every_branch" ;;
     upstream | tracking)   # the command may set the upstream too, so it is refused when it names a protected branch
-      ! grep -Eq "(^|[^[:alnum:]_-])($protected)([^[:alnum:]_-]|$)" <<<"$cmd" || deny "$by_setting"
+      # /dev/null and the other files that a command writes to name none.
+      ! sed -E 's#(^|[^[:alnum:]_./~-])/dev/(null|stdout|stderr|tty|fd/[0-9]+)#\1#g' <<<"$cmd" | grep -Eq "(^|[^[:alnum:]_-])($protected)([^[:alnum:]_-]|$)" || deny "$by_setting"
       # The checkout in front of a plain push may fail, and a new branch may take over the upstream of the one before it.
       [[ $# != 0 && $cmd != *inherit* ]] || set -- "${@:-$branch}" "$on_disk"
       for name; do
