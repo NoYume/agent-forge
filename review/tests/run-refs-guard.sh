@@ -323,20 +323,20 @@ done
 conflict='git switch -q -c feature/y HEAD~1; echo theirs >two; git add two; git commit -q -m y; git switch -q main'
 way_out "after a merge with a conflict" "$conflict; loose" 'git merge feature/y; echo both >two && git add two && git commit -m x' 'git merge --abort'
 way_out "after a merge with a conflict that stashes the changes" "$conflict; work" 'git merge --autostash feature/y; echo both >two && git add two && git commit -m x' "git merge --quit && $back"
-unstages "after a plain reset" : 'git reset HEAD~1'
-unstages "after a plain reset with staged work" work 'git reset HEAD~1'
+unstages "after a plain reset" 'commit own' 'git reset HEAD~2'
+unstages "after a plain reset with staged work" 'commit own; work' 'git reset HEAD~2'
 unstages "after a plain reset with other changes" loose 'git reset origin/feature/x'
-fresh; refused "after a plain reset, and then a commit" 'git reset HEAD~1'; cmd=$(way)
+fresh; commit own; refused "after a plain reset, and then a commit" 'git reset HEAD~2'; cmd=$(way)
 passes "after a plain reset, and then a commit: on a branch" "$cmd && git switch -c fix/one && echo fix >fix && git add fix && git commit -m fix"
 check "after a plain reset, and then a commit: it holds the fix and no more" test "$(git show --format= --name-status HEAD)" = "A	fix"
 limp; quiet="FAIL='-o args=*'"
 unstages "where ps doesn't answer, after a merge" work "$quiet git merge --ff-only origin/feature/x" 'git show origin/feature/x:x >x'
 unstages "where ps doesn't answer, after a commit" work "$quiet git commit -m x"
-unstages "where ps doesn't answer, after a plain reset" work "$quiet git reset HEAD~1"
+unstages "where ps doesn't answer, after a plain reset" 'commit own; work' "$quiet git reset HEAD~2"
 sound
 stays "after a new dev" "$no_dev; work" 'git checkout -b dev' dev
 stays "after a checkout -B on the commit that is checked out" "$other; work" 'git checkout -B main'
-stays "after a reset --soft" work 'git reset --soft HEAD~1'
+stays "after a reset --soft" 'commit own; work' 'git reset --soft HEAD~2'
 stays "after a push into this folder" work 'git push . origin/feature/x:main'
 stays "during a merge on another branch" 'git switch -q -c feature/y; echo y >x; git add x; git commit -q -m y; git merge origin/feature/x >/dev/null 2>&1' 'git push . origin/feature/x:main'
 stays "during a rebase of another branch" 'git switch -q -c feature/y; echo y >x; git add x; git commit -q -m y; git rebase origin/feature/x >/dev/null 2>&1' 'git push . origin/feature/x:main'
@@ -410,7 +410,16 @@ EOF
 check "updates: main, master and dev are those of GitHub" test "$(git for-each-ref --format='%(objectname)' refs/heads)" = "$(git -C "$HUB/o/r.git" for-each-ref --format='%(objectname)' refs/heads/dev refs/heads/main refs/heads/master)"
 # Another agent's fetch in the same repo can move origin/dev on between this one's fetch and its merge.
 fresh; git switch -q dev; git reset -q --hard HEAD~2; passes "updates: a commit that the remote's dev has had" 'git merge --ff-only origin/dev~1'
-refused "updates: no way back along the remote's dev" 'git reset --hard HEAD~1'
+passes "updates: back along the remote's dev, where no commit is lost" 'git reset --hard HEAD~1'
+git commit -q --allow-empty -m own; refused "updates: back along the remote's dev, with a commit of its own" 'git reset --hard HEAD~2'
+refused "updates: the same onwards" 'git reset --hard origin/dev~1'
+passes "updates: to the newest commit of the remote's dev, with a commit of its own" 'git reset --hard origin/dev'
+fresh; steps "updates: an older commit" <<'EOF'
+git clone git@github.com:o/r.git ../at && cd ../at && git reset --hard HEAD~1
+git pull && git checkout -B dev origin/dev~1 && git branch -f main origin/main~1
+git init ../fetched && cd ../fetched && git remote add origin git@github.com:o/r.git && git fetch && git checkout -b main origin/main~1 && git branch dev origin/dev~2
+EOF
+refused "updates: a new dev on a commit that the remote's dev doesn't have" 'git branch dev origin/feature/x'
 fresh; git clone -q --single-branch -b main "$U" ../one; cd ../one || exit; git fetch -q origin dev; git branch -q dev FETCH_HEAD~1; git switch -q dev
 passes "updates: a clone that holds one branch only" 'git pull --no-rebase origin dev'
 fresh; refused "updates: main of a fork that isn't a remote here" 'git pull --no-rebase --no-edit git@github.com:o/fork.git main'
@@ -427,7 +436,7 @@ git -C "$HUB/o/r.git" branch agent/main main; github agent/main; cd up || exit; 
 fresh; git push -q git@github.com:o/t.git main:trunk origin/feature/x:refs/heads/next; git clone -q git@github.com:o/t.git ../t 2>/dev/null; cd ../t || exit
 git switch -q -C main --track origin/trunk; git -C "$HUB/o/t.git" update-ref refs/heads/trunk next
 passes "updates: a main that tracks a branch of another name" 'git pull --ff-only'
-refused "updates: the same main, back along that branch" 'git reset --hard HEAD~1'
+passes "updates: the same main, back along that branch" 'git reset --hard HEAD~1'
 git switch -q -c feature/y; git commit -q --allow-empty -m y; git switch -q main; git branch -q -u feature/y
 refused "updates: a main that tracks a branch of this repo" 'git pull --ff-only'
 fresh; git branch -q -u origin/feature/x; refused "updates: a main that tracks another branch where the remote has a main" 'git pull --ff-only'
@@ -563,10 +572,11 @@ git init -q ../plain; cd ../plain || exit; git commit -q --allow-empty -m 1
 failing "a failed call for a file address" 'perl -pe *' "git push 'file://$tmp/w/other' HEAD:dev"
 failing "a failed call for the home folder" 'git config --type=path *' "git push '~/../w/other' HEAD:dev"
 fresh; git branch -q dev origin/dev
-for call in 'ps -o args=*' 'git rev-parse --git-path packed-refs' 'git remote' 'git for-each-ref --format=%(upstream)*' 'git rev-parse -q --verify refs/remotes/*' 'git for-each-ref --contains *'; do
+for call in 'ps -o args=*' 'git rev-parse --git-path packed-refs' 'git remote' 'git for-each-ref --format=%(upstream)*' 'git rev-parse -q --verify refs/remotes/*' 'git for-each-ref --count=1 --contains *'; do
   failing "a failed call for a branch that the remote has: $call" "$call" 'git branch -D dev'
 done
 passes "the same without a failed call" 'git branch -D dev'
+failing "a failed call for an older commit" 'git for-each-ref --count=1 --contains *' 'git reset --hard HEAD~1'
 # The message says "Try it once more", so it names first what the refused step has left behind.
 again() { # again <name> <before> <command> <what the message names>
   way_out "a failed call, $1" "github main; git fetch -q; $2" "FAIL='remote -v' $3" "$4"
