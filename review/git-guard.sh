@@ -90,15 +90,22 @@
 # set by "Agent PR workflow" in ~/agent-forge/global/AGENTS.md; a hook can't tell those apart.
 
 # broken <what is wrong>: refuses with an exit status of 2 and the reason on stderr, which takes no other program. The signal
-# ends the guard also when this runs in a subshell of it.
+# ends the guard also when this runs in a subshell of it. In one of the readings below, where in_reading is a \001, this is
+# its answer instead, which the guard takes in turn.
 exec 3>&2   # some calls below send stderr away
+in_reading='' unchecked='The guard could not check this command'
 broken() {
   echo 2>/dev/null || exit 2   # a tool also ends with an error when nobody reads what it writes, as after the time is up
-  printf 'The guard could not check this command, because %s. Run it once more first. If that ends the same way, tell the user to repair the tool in a terminal of their own, where the guard does not run. The hook that starts the guard is in ~/.claude/settings.json.\n' "$1" >&3
-  kill -s USR1 $$; exit 2
+  printf '%s, because %s. Run it once more first. If that ends the same way, tell the user to repair the tool in a terminal of their own, where the guard does not run. The hook that starts the guard is in ~/.claude/settings.json.\n%s' "$unchecked" "$1" "$in_reading" >&3
+  [[ -n $in_reading ]] || kill -s USR1 $$
+  exit 2
 }
-trap 'kill -9 $! 2>/dev/null; exit 2' USR1   # the judging, below, runs in a process of its own
-trap '[[ $? == [02] ]] || broken "bash stopped before its end"' EXIT
+trap 'exit 2' USR1
+# The processes that judge the command, each by the number of its pipe. They end with the guard, also when a signal ends it,
+# and it waits for the end of each pipe, so that none of them writes to one that is closed.
+readings=()
+trap 'ended=$?; kill "${readings[@]}" 2>/dev/null; for each in "${!readings[@]}"; do read -r -t 1 -d "" -u "$each"; done
+  [[ $ended == [02] ]] || broken "bash stopped before its end"' EXIT
 # The guard's tools. Without one it would take a forbidden command for a harmless one, so it refuses. In grep a status of 1
 # means that nothing matches, and the scripts for awk below end with 3 or 4 when they say so.
 jq() {   # -e, for the input of the hook, ends with 4 or 5 when that holds no command
@@ -3665,9 +3672,26 @@ starts='git- gh curl bash zsh dash ksh fish sh source eval exec env sudo'
 changed_text="This hands a shell a text that another program changes first, such as base64, rev or sed, so the guard can't tell what runs. Write the commands out."
 could_not_read="The guard could not read this command to its end, so it can't tell what it commits, pushes or changes on GitHub. Split a command that holds more than 100 others, run that part on its own, and put long text in a file with the Write tool."
 env_string="The guard doesn't read the string of 'env -S', which env cuts into words by rules of its own. Write the command out without -S."
-# The hook is stopped after 10 s, and a stopped hook blocks nothing. So the judging gets 7 s, in a process of its own. It
-# ends its answer with a \001, which is missing when it was too slow or when bash gave up on it. The end of a process can
-# interrupt a `printf` of the shell that started it and cut its text off, so each answer is printed by a process of its own.
+# The hook is stopped after 10 s, and a stopped hook blocks nothing. So the judging gets 7 s, and its readings run at the
+# same time. answer_of prints what one of them says. Each pass is a process group of its own, so that a TERM ends all that
+# it started. The limit of 8 s of processor time is for a guard that is killed and can't send one. An answer ends with a
+# \001, which is missing when it was too slow or when bash gave up on it. The end of a process can interrupt a `printf` of
+# the shell that started it and cut its text off, so each answer is printed by a process of its own.
+answer_of() {
+  exec 3>&1 2>/dev/null; in_reading=$'\001'   # bash 3.2 may say that a group can't be made, although it is there
+  ulimit -t 8; set -m
+  for linked in 0 1; do
+    (
+      exec 2>&1   # an error of bash is a part of the answer, so that it shows only when somebody takes the answer
+      trap '[[ $? != 0 ]] || (printf "\001")' EXIT
+      judge "$cmd" || { [[ $? != 3 ]] || give_up; ! { names_one "$cmd" || writes_github; } || deny "$could_not_read"; }   # 3: too long
+      (( linked || ! met )) || exit 5
+      exit 0
+    ) &
+    trap "kill -9 -$!; exit" TERM
+    wait $!; [[ $? == 5 ]] || break
+  done
+}
 # What the third reading may read in another way: a `:+`, a default behind an array, a `[1]`, an array that the command
 # fills, an `echo` further on in a substitution, a `#` with a variable in its pattern, an operator with braces in its word,
 # and a word that may be none beside a command that moves HEAD or names a folder.
@@ -3678,16 +3702,17 @@ for reading in 1 2 3; do
   (( ! cautious )) || [[ $cmd == *[\$\`{*?[]* || $cmd == *for* || $cmd == *cd* || $cmd == *pushd* || $cmd == *popd* ]] || continue   # both read it alike
   (( ! doubting )) || [[ $cmd == *clone* || $cmd == *submodule*add* || $cmd == *repo*fork* ]] ||
     { [[ $cmd == *[\$\`]* ]] && tr '\n' ' ' <<<"$cmd" | grep -Eq "$either"; } || continue
-  for linked in 0 1; do
-    answer=''
-    if ! IFS= read -r -t $(( SECONDS < 7 ? 7 - SECONDS : 1 )) -d $'\001' answer < <(
-      trap '[[ $? != 0 ]] || (printf "\001")' EXIT
-      judge "$cmd" || { [[ $? != 3 ]] || give_up; ! { names_one "$cmd" || writes_github; } || deny "$could_not_read"; }   # 3: too long
-      (( linked || ! met )) || (printf links)
-      exit 0
-    ); then kill -9 $! 2>/dev/null; give_up; fi
-    [[ $answer == links ]] || break
-  done
-  [[ -z $answer ]] || { cat <<<"$answer"; break; }
+  eval "exec $((reading + 3))< <(answer_of)"; readings[reading+3]=$!   # 3 is taken
+done
+json=$'{\n  "hookSpecificOutput"'   # how a refusal starts. What stands in front of it is an error of bash.
+for each in "${!readings[@]}"; do   # the first one that says something counts
+  IFS= read -r -t $(( SECONDS < 7 ? 7 - SECONDS : 1 )) -d $'\001' -u "$each" answer || { printf '%s' "$answer" >&2; give_up; }
+  errors=${answer%%"$json"*} errors=${errors%%"$unchecked"*} answer=${answer:${#errors}} errors=${errors%$'\n'}
+  [[ -z $errors ]] || printf '%s\n' "$errors" >&2
+  case $answer in
+    '') ;;
+    \{*) cat <<<"$answer"; break ;;
+    *) printf '%s' "$answer" >&3; exit 2 ;;   # from broken
+  esac
 done
 exit 0
