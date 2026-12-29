@@ -6291,3 +6291,7 @@ deny	back	git bisect start; git checkout main && git bisect log && git commit -m
 # The value of an --auto in an array, where the text has another one.
 deny	feature	A=(--rebase); $WAIT && A=(--auto=true --rebase); echo "with --auto on"; gh pr merge 5 "${A[@]}"
 allow	feature	A=(--rebase); echo "with --auto on"; gh pr merge 5 --auto=true "${A[@]}"
+# A whole command in a word of an array keeps its --auto.
+allow	feature	A=("git push -u origin feature/x" "gh pr merge 5 --auto --rebase"); for c in "${A[@]}"; do eval "$c"; done
+deny	feature	A=(--rebase); $WAIT && A=(--body "see gh docs" --auto --rebase); gh pr merge 5 "${A[@]}"
+deny	feature	A=("5 --rebase"); $WAIT && A=("5 --auto --rebase"); gh pr merge ${A[@]}
