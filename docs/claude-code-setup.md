@@ -102,7 +102,7 @@ Only agent-forge has these checks. Each looks for a mistake that its reviews kep
 | `check --all` | Checks every script, whatever has changed |
 | `check --script <name> --update` | Checks the script and writes its new numbers into the two lists beside `check`. While something is red or a run hangs, it writes nothing |
 
-In a Linux container with three processors, `check --script verify-pick` took about a minute and `check --all` about half an hour. On a busy Mac `check --all` takes much longer, and it leaves out `settings-guard`, whose tests run in a container there. `FAILING_CALLS_JOBS=2` limits it to two test runners at a time.
+In a Linux container with three processors, `check --script verify-pick` took about a minute and `check --all` about half an hour. On a busy Mac `check --all` takes much longer, and it leaves out `settings-guard`, whose tests run in a container there. For `check --script settings-guard --update`, start the check itself in a Linux container with a copy of the checkout, and bring the two lists back. `FAILING_CALLS_JOBS=2` limits it to two test runners at a time.
 
 The exit status is 0 when nothing is red, 1 when something is, and 2 when the check itself failed. The other options are in `check --help`.
 
