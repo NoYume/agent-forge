@@ -190,13 +190,14 @@ git clone -q "$U" both; refused "push to a folder in this one, with another of t
 
 # git renames a branch in two steps and takes the old name away first. A refusal at the second one would delete the agent's branch.
 for main in 'with a local main' 'without a local main'; do
-  for rename in '-M main' '-M feature/y main' '-qM feature/y Main' '--move --force main' '-m dev' '-fm dev' '--mov feature/y dev' 'main -M'; do
+  for rename in '-M main' '-M feature/y main' '-qM feature/y Main' '--move --force main' '-m dev' '-fm dev' '--mov feature/y dev' '-m master' 'main -M'; do
     fresh; git switch -q -c feature/y; git commit -q --allow-empty -m y; tip=$(git rev-parse HEAD)
     [[ $main == with\ * ]] || git branch -q -D main
     [[ $rename != *Main* ]] || git pack-refs --all
     refused "rename $main: git branch $rename" "git branch $rename"
     check "rename $main: git branch $rename: the branch is there with its commit" test "$(git symbolic-ref HEAD) $(git rev-parse -q --verify feature/y)" = "refs/heads/feature/y $tip"
     check "rename $main: git branch $rename: the message says so" grep -qx 'The branch keeps its name.' "$tmp/said"
+    check "rename $main: git branch $rename: the message says what was refused" grep -qE 'refused to rename a branch to (main|master|dev) in' "$tmp/said"
     passes "rename $main: git branch $rename: work goes on" 'git commit --allow-empty -m z && git branch -m feature/y feature/main && git branch -m main-2 && git branch main-3 && git branch -D main-3'
   done
 done
@@ -330,12 +331,18 @@ way_out "after a merge with a conflict that stashes the changes" "$conflict; wor
 check "after a merge with a conflict that stashes the changes: the message says that the merge was there before" grep -q 'before this command. If you began it, this takes it back' "$tmp/said"
 # The same for each step that a second command goes on with.
 clash='echo mine >x; git add x; git commit -q -m mine' solved='echo both >x && git add x &&'
-way_out "after a rebase that goes on" "$clash" "git rebase origin/feature/x; $solved git rebase --continue" 'git rebase --abort'
-check "after a rebase that goes on: the message says that it was there before" grep -q 'If you began it, this takes it back' "$tmp/said"
-way_out "after a cherry-pick that goes on" "$clash" "git cherry-pick origin/feature/x; $solved git cherry-pick --continue" 'git cherry-pick --abort'
-check "after a cherry-pick that goes on: the message says that it was there before" grep -q 'If you began it, this takes it back' "$tmp/said"
-way_out "after git am that goes on" "$clash" "git format-patch -1 --stdout origin/feature/x | git am; $solved git am --continue" 'git am --abort'
-check "after git am that goes on: the message says that it was there before" grep -q 'If you began it, this takes it back' "$tmp/said"
+# goes_on <step> <how it begins> <how it goes on>
+goes_on() {
+  way_out "after git $1 that goes on with ${3##* }" "$clash" "$2; $3" "git $1 --abort"
+  check "after git $1 that goes on with ${3##* }: the message says that it was there before" grep -q 'If you began it, this takes it back' "$tmp/said"
+}
+patches='{ git format-patch -1 --stdout origin/feature/x; git format-patch -1 --stdout origin/dev; } | git am'
+goes_on rebase 'git rebase origin/feature/x' "$solved git rebase --continue"
+goes_on rebase 'git rebase origin/feature/x' 'git rebase --skip'
+goes_on cherry-pick 'git cherry-pick origin/feature/x' "$solved git cherry-pick --continue"
+goes_on cherry-pick 'git cherry-pick origin/feature/x origin/dev' 'git cherry-pick --skip'
+for how in --continue --resolved -r; do goes_on am "$patches" "$solved git am $how"; done
+goes_on am "$patches" 'git am --skip'
 fresh; refused "after a merge that is its own" 'git merge --no-ff --no-edit origin/feature/x'
 check "after a merge that is its own: the message says so" grep -q '^git merge is half done. This takes it back' "$tmp/said"
 unstages "after a plain reset" 'commit own' 'git reset HEAD~2'
@@ -361,6 +368,7 @@ stays "during a merge that is resolved here" "$resolved" 'git push . origin/feat
 stays "during such a merge, after an update-ref" "$resolved" 'git update-ref refs/heads/main origin/feature/x'
 stays "during such a merge, after a fetch" "$resolved" 'git fetch --update-head-ok . origin/feature/x:main'
 stays "during a cherry-pick that is resolved here" "$clash; git cherry-pick origin/feature/x >/dev/null 2>&1; echo both >x; git add x" 'git update-ref refs/heads/main origin/feature/x'
+stays "during a stopped rebase of main, after an update-ref" 'commit own; git rebase --exec false HEAD~1 >/dev/null 2>&1' 'git update-ref refs/heads/main origin/feature/x'
 fresh; eval "$resolved"; refused "during a merge that is resolved here, after a plain reset" 'git reset origin/feature/x'
 check_not "during a merge that is resolved here, after a plain reset: the message names no command that ends it" grep -qE 'git (merge|reset)' "$tmp/said"
 # there <name> <what is half done on dev in the other folder>: a push into that folder
@@ -406,7 +414,7 @@ git init -q ../named && cd ../named && git remote add origin https://github.com/
 git clone -q --bare git@github.com:o/r.git ../bare.git && git -C ../bare.git fetch origin main:main && git clone -q ../bare.git ../third && cd ../third && git commit --allow-empty -m 7 && git push
 EOF
 # A server on this machine is one for tests.
-for there in ssh://git@localhost:22/o/x.git git@127.0.0.1:o/x.git '[::1]:o/x.git' 'git@[localhost:22]:o/x.git' 'ssh://git@[::1]:22/o/x.git'; do
+for there in ssh://git@localhost:22/o/x.git git@127.0.0.1:o/x.git '[::1]:o/x.git' 'git@[localhost:22]:o/x.git' 'ssh://git@[::1]:22/o/x.git' '[127.0.0.1:22]:o/x.git'; do
   fresh; git init -q --bare "$HUB/o/x.git"; git init -q ../served; cd ../served || exit; git remote add origin "$there"
   passes "throwaway: a remote at $there" 'git commit --allow-empty -m 1 && git push -u origin main && git commit --allow-empty -m 2 && git push && git push "$(git remote get-url origin)" main:dev main:master && git push origin --delete master && git push --mirror origin'
 done
@@ -535,6 +543,7 @@ refused "a new project: a remote that has a main already" 'git push --force orig
 fresh; git branch -q dev origin/dev
 passes "delete: a local dev that the remote has" 'git branch -D dev && git switch dev && git switch main'
 for option in '-q -D' -qD -Dq -df '--delete --force'; do passes "delete: with git branch $option" "git branch $option dev && git switch dev && git switch main"; done
+passes "delete: together with a branch of its own" 'git branch feature/z && git branch -D feature/z dev && git switch dev && git switch main'
 passes "delete: behind a setting with a space" 'git -c user.name="A B" branch -D dev && git switch dev && git switch main'
 passes "delete: the same from another folder" "cd / && git -C '$tmp/w/r' branch -D dev"
 git switch -q dev; git commit -q --allow-empty -m own; git switch -q main
@@ -557,6 +566,8 @@ fresh; git worktree add -q -b fix/x ../wt
 printf '# comment\n%s   push-main   # the scratch repo\n' "$tmp/w/r" >"$claude/git-repo-overrides"
 passes "push-main: a commit and a push" 'git commit --allow-empty -m x && git push origin main'
 passes "push-main: from a worktree" 'cd ../wt && git commit --allow-empty -m x && git push --force origin HEAD:main'
+passes "push-main: a rename to main" 'git switch -q -c feature/y && git branch -M main'
+refused "push-main: a rename to dev" 'git switch -q -c feature/y && git branch -M dev'; git switch -q main
 refused "push-main: a push to dev" 'git push --force origin main:dev'
 git switch -q dev; refused "push-main: a commit on dev" 'git commit --allow-empty -m x'; git switch -q main
 printf "'%s'\tpush-main\n" "$tmp/w/r" >"$claude/git-repo-overrides"; passes "push-main: a path in quotes" 'git commit --allow-empty -m x'
@@ -668,6 +679,7 @@ bare() { printf "$1" >"$tmp/in"; env -i PATH=/none "$installed" "${@:2}" <"$tmp/
 zero=0000000000000000000000000000000000000000
 check "alone: a branch of one's own" bare "$zero 1 HEAD\n$zero 1 refs/heads/feature/main\n" prepared
 check "alone: a fetch" bare "$zero 1 refs/remotes/origin/main\n$zero 1 refs/tags/main\n" prepared
+check "alone: a branch of one's own that goes" bare "1 $zero refs/heads/feature/x\n" prepared
 check "alone: a push of one's own branch" bare "refs/heads/main 1 refs/heads/feature/x $zero\n" origin "$U"
 check "alone: nothing on stdin" bare '' prepared
 for state in preparing committed aborted; do check "alone: main in the state $state" bare "$zero 1 refs/heads/main\n" "$state"; done
