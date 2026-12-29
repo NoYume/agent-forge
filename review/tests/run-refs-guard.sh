@@ -373,6 +373,11 @@ stopped='git switch -q -c feature/y; commit y; git rebase --exec false HEAD~1 >/
 way_out "during a stopped rebase of another branch, after a merge" "$stopped; git checkout -q main; work" 'git merge --ff-only origin/feature/x' "$back"
 check_not "during a stopped rebase of another branch, after a merge: the message doesn't call it done" grep -q 'is rebased' "$tmp/said"
 stays "during a stopped rebase of the branch that is checked out again" "$stopped; git checkout -q feature/y" 'git fetch . origin/feature/x:main'
+# A repo without a commit yet has nothing to go back to.
+git init -q "$tmp/w/unborn"; cd "$tmp/w/unborn" || exit; git remote add origin "$U"; git fetch -q
+refused "after a reset in a repo without a commit" 'git reset --hard origin/feature/x'
+check_not "after a reset in a repo without a commit: the message names no way back that fails" grep -q 'read-tree' "$tmp/said"
+check "after a reset in a repo without a commit: git prints no error but its last one" test "$(grep -c 'fatal' "$tmp/said")" = 1
 for there in 'a repo with a dev' 'a repo without one'; do
   fresh; git -C "$HUB/o/r.git" update-ref refs/pull/5/head feature/x
   [[ $there == *' with '* ]] || { git -C "$HUB/o/r.git" update-ref -d refs/heads/dev; git fetch -q --prune; }
