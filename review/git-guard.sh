@@ -28,8 +28,8 @@
 #     a brand-new repo is the exception.
 #   - Claude never pushes main, master or dev.
 #   - A push that doesn't say where a branch goes (`git push`, `git push origin x`) is judged by the settings that git
-#     takes for it, those of the repo and those that the command gives (`-c`, `git config`): `remote.<name>.push`,
-#     `remote.<name>.mirror`, and `push.default` with the branch's upstream.
+#     takes for it: `remote.<name>.push`, `remote.<name>.mirror`, and `push.default` with the branch's upstream. A `-c` of
+#     the push itself counts as in git. What else the command sets, with `git config` for example, can only refuse more.
 #   - The same holds for git's other commands that push or commit (`git send-pack`, `git http-push`, `git subtree push`,
 #     `git quiltimport`) and for the program `git-push`. A `git remote-https` or another helper like it reads what to push
 #     from its input, so it is refused, and so is a `git fast-import`, which reads the branches it writes to. A `git replay`
@@ -2398,12 +2398,13 @@ judge_rewrite() {
 is_remote() { [[ $1 == origin ]] || { ask; git -C "$spot" config --get "remote.$1.url" >/dev/null 2>&1; }; }
 every_branch="This pushes every branch, main and dev too. Name your own branch: git push -u origin <branch>."
 by_setting="Git's settings say where this push goes: to main, master or dev, or the guard can't tell. Name the branch on both sides: git push origin <branch>:<branch>."
-# judge_targets <remote> [branch]...: a push that doesn't say where a branch goes leaves that to git's settings: those of the
-# repo, and behind them those that the command has given by now. The branches are those that the push names without a
+# judge_targets <remote> [branch]...: a push that doesn't say where a branch goes leaves that to git's settings. A `-c` of the push
+# itself counts before all others. What else the command has set by now, here or elsewhere, is one more value that may hold beside
+# the one of the repo, so it makes no push pass that is refused without it. The branches are those that the push names without a
 # target (`git push origin x`). There are none when it names nothing to push, and one in a variable may be none.
 settings_of='' repo_settings=()
 judge_targets() {
-  local remote=$1 each name value way='' from to part all=()
+  local remote=$1 each name value ways=() from to part all=()
   shift
   [[ $* != *[\$\`]* ]] || set --
   if [[ $settings_of != "$spot" ]]; then   # no question more than `look` counts already
@@ -2413,12 +2414,15 @@ judge_targets() {
   for each in "${repo_settings[@]}"; do
     name=${each%% *} value=${each#"$name"}
     [[ $name == push.default || -z $remote || $remote == *[\$\`]* || $name == "remote.$remote".* ]] && all+=("${name##*.}=${value# }")
+    [[ $name != push.default || " ${settings[*]} " == *' any= '* ]] || ways=()   # git takes the last one
+    [[ $name != push.default ]] || ways+=("${value# }")
   done
-  for each in "${all[@]}" "${settings[@]}"; do
+  for each in "${settings[@]}"; do [[ $each != default=* ]] || ways+=("${each#*=}"); done
+  for each in "${own_settings[@]}"; do [[ $each != default=* ]] || ways=("${each#*=}"); done
+  for each in "${all[@]}" "${settings[@]}" "${own_settings[@]}"; do
     value=${each#*=}
     [[ $each != include=* && $value != *[\$\`]* ]] || deny "$by_setting"
     case $each in
-      default=*) way=$value ;;
       mirror=*) (( $# )) || [[ $value =~ ^(false|no|off|0)$ ]] || deny "$every_branch" ;;
       push=?*)
         (( $# )) || judge_push setting origin "$value"
@@ -2432,7 +2436,7 @@ judge_targets() {
         done ;;
     esac
   done
-  case $way in
+  for each in "${ways[@]}"; do case $each in
     matching) (( $# )) || deny "$every_branch" ;;
     upstream | tracking)   # the command may set the upstream too, so it is refused when it names a protected branch
       # /dev/null and the other files that a command writes to name none.
@@ -2444,7 +2448,7 @@ judge_targets() {
         ask; value=$(git -C "$spot" config "branch.${name#heads/}.merge" 2>/dev/null)
         [[ ! $value =~ ^refs/heads/($protected)$ ]] || deny "$by_setting"
       done ;;
-  esac
+  esac; done
 }
 unseen_push="This pushes what its input names, so the guard can't tell the branch. Name your own branch: git push -u origin <branch>."
 judge_push() { # judge_push <push|send-pack|http-push|subtree|setting> <words>
@@ -2900,11 +2904,11 @@ judge_transfer() {
 
 # judge_settings <words>: what `-c`, a clone's --config or `git config` sets, as key=value or as a key and its value. The
 # hooks key is refused, also one that a substitution of several commands prints: what it prints is not read. One that says
-# where a push goes is kept in settings, for judge_targets.
-settings=()
+# where a push goes is kept for judge_targets: in own_settings when it holds for one call of git alone, and else in settings.
+settings=() own_settings=() for_call=0
 hooks_key=$'(^|\n)[Cc][Oo][Rr][Ee]\\.[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh]'
 judge_settings() {
-  local word key alone=$(( $# == 1 )) printed='(\$\(|`).*(echo|printf)[^)`]*core\.hookspath'
+  local word key told=() alone=$(( $# == 1 )) printed='(\$\(|`).*(echo|printf)[^)`]*core\.hookspath'
   shopt -s nocasematch
   for word; do [[ ! $word =~ $printed ]] || deny "$skipped_hooks"; done
   shopt -u nocasematch
@@ -2919,11 +2923,12 @@ judge_settings() {
     if [[ -z $key ]]; then
       if [[ $filled =~ ^[A-Za-z][A-Za-z0-9-]*\.[^=]*= ]]; then hold_setting "${filled%%=*}" "${filled#*=}"
       elif [[ $filled =~ ^[A-Za-z][A-Za-z0-9-]*\.[^[:space:]]+$ ]] && (( $# > 1 )); then key=$filled; known "$2"; hold_setting "$key" "$filled"; fi
-    elif [[ -n ${BASH_REMATCH[4]} ]]; then settings+=("$key=${BASH_REMATCH[5]}")
-    elif (( alone )); then settings+=("$key=true")   # `-c <key>`
-    elif (( $# > 1 )); then known "$2"; settings+=("$key=$filled"); shift; fi
+    elif [[ -n ${BASH_REMATCH[4]} ]]; then told+=("$key=${BASH_REMATCH[5]}")
+    elif (( alone )); then told+=("$key=true")   # `-c <key>`
+    elif (( $# > 1 )); then known "$2"; told+=("$key=$filled"); shift; fi
     shift
   done
+  if (( for_call )); then own_settings+=("${told[@]}"); else settings+=("${told[@]}"); fi
 }
 
 # A program runs the text in some variables and settings (`GIT_EDITOR=...`, `core.pager`) the way a shell does. hold judges
@@ -3215,6 +3220,8 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
   local missed=''
   local matters='(^| )(-C$|(checkout|switch)( |$))'   # behind these, a missing word changes what the next one means
   local keeps='^(clone|worktree|init|submodule|submodule--helper|config|remote|push|send-pack|http-push|subtree|for-each-repo)$'
+  local outer=("${own_settings[@]}") for_call=1
+  local own_settings=("${outer[@]}")   # those of the call that starts this one, as for an alias, hold here too
   set --   # as in start_loop
   for word in "${all[@]}"; do
     [[ $word != "$loose"[\$\`]*:* ]] || cut=1   # `$X:feature` may be `HEAD x:feature`
@@ -3259,6 +3266,7 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
     esac
     (( $# )) && shift
   done
+  for_call=0
   [[ -z $other || ${1:-} =~ ^(add|status|log|diff|show|rev-parse|fetch|clone|init|worktree|submodule.*)$ ]] || judge_astray "$other" "$aim" "$joined" "${all[@]}"
   [[ $here == \?* ]] || solid=$here
   (( ! ${#held[@]} )) || run_held "$aim"
@@ -3304,7 +3312,10 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
       [[ ${2:-} != add ]] || for word in "${@:3}"; do
         [[ ( $word == --*=* && $word != *=push ) || $word == -- ]] || ! takes_next "${word%%=*}" --mirror || settings+=(mirror=true)
       done ;;
-    config) only_reads "${@:2}" || judge_settings "${@:2}" ;;
+    config)
+      only_reads "${@:2}" || judge_settings "${@:2}"
+      # What git finds instead of a value that is taken away may stand in another file.
+      [[ ! " ${*:2} " =~ \ (--unset(-all)?|unset|(--)?(remove|rename)-section|-e|(--)?edit)\  ]] || settings+=(any=) ;;
     # git has no such command: the `)` of a `case` pattern cut a substitution short, and this is what it prints.
     echo | printf) set -- "${@:2}"; judge_settings "${@#-c }" ;;
     checkout | switch) look "$aim"; judge_checkout "$joined" "$sure" "$@" ;;

@@ -64,6 +64,9 @@ for each in in s1 s2; do echo 'ref: refs/heads/feature/x' >"$tmp/1000/z/$each/HE
 repo upstream feature/x commit; repo target feature/x commit
 g -C "$tmp/upstream" config push.default upstream; g -C "$tmp/upstream" config branch.feature/x.merge refs/heads/dev
 g -C "$tmp/target" config remote.origin.push HEAD:main
+# One as upstream, but its own push.default hides that of another file.
+repo hides feature/x commit; g -C "$tmp/hides" config branch.feature/x.merge refs/heads/dev
+printf '[push]\ndefault = upstream\n' >"$tmp/hides/.git/more"; g -C "$tmp/hides" config include.path more; g -C "$tmp/hides" config push.default current
 # One on feature/x that was on main before, so that a `git checkout -` leads there. Its branch held is in another worktree,
 # its remote has a HEAD and a branch src, and its folder src holds one file. In merging a merge on main has stopped, and in
 # applying a `git am`.
