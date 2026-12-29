@@ -6215,3 +6215,25 @@ deny	feature	fd signoff-agent-pr | xargs bash
 deny	feature	tree review; review/signoff-agent-pr 5
 deny	feature	trash x && bash review/signoff-agent-pr 5
 deny	feature	review/checks/failing-calls/check --script x; review/signoff-agent-pr 5
+# The last colon of a refspec stands in front of the target, also behind one inside of a `${ }` or a `$( )`.
+deny	feature	git push origin "${SHA:?}:main"
+deny	feature	git push origin "${GITHUB_SHA:?}:refs/heads/dev" --force
+deny	feature	git push origin "${SHA:0:12}:main"
+deny	feature	git push origin "+${SHA:?}:heads/main"
+deny	feature	git push origin "$(git rev-parse ':/fix'):main"
+deny	feature	git push origin ':/fix typo:main'
+deny	feature	git push origin 'HEAD@{12:30}:main'
+deny	feature	git push origin $(echo "${SHA:?}:main")
+deny	feature	r="${SHA:?}:main"; git push origin "$r"
+deny	feature	for r in "${SHA:0:12}:main"; do git push origin "$r"; done
+deny	feature	git send-pack origin "${SHA:?}:dev"
+deny	feature	git config remote.origin.push ':/fix:main' && git push
+deny	feature	git -c remote.origin.push=':/fix:refs/heads/dev' push
+deny	upstream	git push origin "${B:?}"
+deny	upstream	git push origin "${B:-$X}"
+allow	feature	git push origin "${SHA:?}:refs/heads/feature/y"
+allow	feature	git push origin "${SHA:0:12}:feature/y"
+allow	feature	git push origin "${B:?}"
+allow	feature	git push ssh://git@h:22/o/main feature/x:feature/x
+allow	feature	git push https://x:$T@github.com:443/o/main feature/x
+allow	upstream	git push origin "${SHA:?}:feature/x"
