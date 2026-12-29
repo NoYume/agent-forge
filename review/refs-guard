@@ -91,9 +91,9 @@ elsewhere() {
   case ${host#*@} in localhost | localhost:* | 127.0.0.1 | 127.0.0.1:* | '[::1]'* | '[localhost'[]:]* | '[127.0.0.1'[]:]*) return 2 ;; esac
 }
 # counts: this repo has a remote on another machine and has fetched from it or pushed to it. A throwaway repo has not: its
-# remote is a folder or a server on this machine, or an address that was never used.
+# remote is a folder or a server on this machine, or an address that was never used. It sets remotes to all of them.
 counts() {
-  local remotes known name address
+  local known name address
   remotes=$(git remote -v) || fails "git remote"
   while read -r name address _; do
     elsewhere "$address" || continue
@@ -178,16 +178,21 @@ names() {
   while read -r address; do ! elsewhere "$address" || printf '%s\n' "$address"; done |
     sed -E -e 's#/*$##' -e 's#\.git$##' -e 's#^.*[:/]([^:/]+/[^:/]+)$#\1#'
 }
-# theirs: sets refs to where this repo keeps the same branch of its remotes. The star doesn't take a remote with a slash in its name.
+# theirs: sets refs to where this repo keeps the same branch of its remotes on other machines.
 theirs() {
-  local upstream remote
-  remote=$(git remote) || fails "git remote"
-  refs="refs/remotes/*/$branch $(echo "$remote" | sed -n "s#.*/.*#refs/remotes/&/$branch#p")"
-  # A main can track a branch of another name, such as origin/trunk. That one counts when the remote has no main.
+  local name address upstream
   upstream=$(git for-each-ref --format='%(upstream) %(upstream:remotename)' "$ref") || fails "git for-each-ref"
-  case $upstream in refs/remotes/*) ;; *) return ;; esac
-  git rev-parse -q --verify "refs/remotes/${upstream#* }/$branch" >/dev/null
-  case $? in 0) ;; 1) refs="$refs ${upstream% *}" ;; *) fails "git rev-parse" ;; esac
+  refs=''
+  while read -r name address _; do
+    elsewhere "$address" || continue
+    refs="$refs refs/remotes/$name/$branch"
+    # A main can track a branch of another name, such as origin/trunk. That one counts when the remote has no main.
+    [ "$name" = "${upstream#* }" ] || continue
+    git rev-parse -q --verify "refs/remotes/$name/$branch" >/dev/null
+    case $? in 0) ;; 1) refs="$refs ${upstream% *}" ;; *) fails "git rev-parse" ;; esac
+  done <<EOF
+$remotes
+EOF
 }
 # theirs_have <commit>: the same branch of a remote has it.
 theirs_have() {
@@ -202,17 +207,17 @@ follows() {
   theirs
   # The newest one there, also when the same fetch brings it.
   tips=$(git for-each-ref --format='%(objectname)' $refs
-    echo "$lines" | sed -n "s#^[^ ]* \([^ ]*\) refs/remotes/[^/ ]*/$branch *\$#\1#p")
+    printf '%s\n' "$lines" | while read -r _ to name _; do case " $refs " in *" $name "*) echo "$to" ;; esac; done)
   case $newline$tips$newline in *"$newline$new$newline"*) return 0 ;; esac
   # An older one, as after a `git reset --hard <commit>` in a fresh clone, when no commit is lost that only this branch has. Another
   # agent's fetch can also move the remote's branch on during a merge.
   if theirs_have "$new" && { [ -z "$now" ] || theirs_have "$now"; }; then return 0; fi
   # A pull by address, or in a clone that holds one branch only, leaves nothing but a line in FETCH_HEAD.
   fetched=$(sed -n "s#^${new}[[:space:]]*branch '$branch' of ##p" "$(git rev-parse --git-path FETCH_HEAD)" 2>/dev/null | names)
-  if [ -n "$fetched" ] && git remote -v | awk '{ print $2 }' | names | grep -Fxi -e "$fetched" >/dev/null; then return 0; fi
+  if [ -n "$fetched" ] && printf '%s\n' "$remotes" | awk '{ print $2 }' | names | grep -Fxi -e "$fetched" >/dev/null; then return 0; fi
   # After `git pull origin HEAD` the line holds the address alone, and refs/remotes/origin/HEAD says which branch that is.
   fetched=$(sed -n "s#^${new}[[:space:]]*\([^ ]*\)\$#\1#p" "$(git rev-parse --git-path FETCH_HEAD)" 2>/dev/null | names)
-  [ -n "$fetched" ] && git remote -v | while read -r name address _; do
+  [ -n "$fetched" ] && printf '%s\n' "$remotes" | while read -r name address _; do
     [ "$(git symbolic-ref -q "refs/remotes/$name/HEAD")" != "refs/remotes/$name/$branch" ] || echo "$address"
   done | names | grep -Fxi -e "$fetched" >/dev/null
 }

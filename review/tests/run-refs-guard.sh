@@ -505,6 +505,10 @@ git switch -q -c feature/y; git commit -q --allow-empty -m y; git switch -q main
 refused "updates: a main that tracks a branch of this repo" 'git pull --ff-only'
 fresh; git branch -q -u origin/feature/x; refused "updates: a main that tracks another branch where the remote has a main" 'git pull --ff-only'
 fresh; passes "updates: main of a remote with another name" "git merge --abort 2>/dev/null; git reset -q --merge; git remote add fork git@github.com:o/fork.git && git fetch -q fork && git merge --ff-only fork/main"
+fresh; git clone -q . ../peer; git -C ../peer commit -q --allow-empty -m own; git -C ../peer branch trunk; git remote add peer ../peer; git fetch -q peer
+for command in 'git merge --ff-only peer/main' 'git pull --no-rebase --ff-only peer main' 'git fetch --update-head-ok peer main:main' 'git branch -u peer/trunk && git pull --no-rebase --ff-only'; do
+  refused "updates: a clone in a folder as a remote: $command" "$command"
+done
 fresh; git commit -q --allow-empty -m own; github main; refused "updates: a pull that merges, because main has its own commit" 'git pull --no-rebase --no-edit'
 
 # --- Exception 3: a new project, up to its first push.
@@ -636,7 +640,7 @@ git init -q ../plain; cd ../plain || exit; git commit -q --allow-empty -m 1
 failing "a failed call for a file address" 'perl -pe *' "git push 'file://$tmp/w/other' HEAD:dev"
 failing "a failed call for the home folder" 'git config --type=path *' "git push '~/../w/other' HEAD:dev"
 fresh; git branch -q dev origin/dev
-for call in 'ps -o args=*' 'git rev-parse --git-path packed-refs' 'git remote' 'git for-each-ref --format=%(upstream)*' 'git rev-parse -q --verify refs/remotes/*' 'git for-each-ref --count=1 --contains *'; do
+for call in 'ps -o args=*' 'git rev-parse --git-path packed-refs' 'git for-each-ref --format=%(upstream)*' 'git rev-parse -q --verify refs/remotes/*' 'git for-each-ref --count=1 --contains *'; do
   failing "a failed call for a branch that the remote has: $call" "$call" 'git branch -D dev'
 done
 passes "the same without a failed call" 'git branch -D dev'
