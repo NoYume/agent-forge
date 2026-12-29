@@ -5766,3 +5766,26 @@ deny	feature	git commit -m "doc(rules): merge" 2>&1 | tail -3; gh pr merge 5 --a
 deny	main	git commit -m "doc(rules): never run gh pr merge --admin" 2>&1 | tail -3
 deny	feature	git commit -m "doc(rules): never run gh pr merge --admin" && git push origin main 2>&1 | tail -3
 deny	feature	git commit -m "doc(rules): never run gh pr merge --admin" -n docs/a.md
+# A redirection, a pipe, a `time`, a comment or a blank line changes nothing, in whatever form the command stands.
+deny	feature	f() { git push origin main 2>&1 | tail -1; }; f
+deny	feature	f() { "$@"; }; f git push origin main 2>/dev/null
+deny	feature	f() { eval "$1"; }; f '>log git push origin main'
+deny	feature	for i in 1 2; do time git push origin main; done 2>&1 | tail -1
+deny	feature	printf 'a\nb\n' | while read -r i; do git push -q origin main || true; done
+deny	feature	if git push origin main >log 2>&1 && echo ok; then :; fi
+deny	feature	case x in x) git push origin main & ;; esac
+deny	feature	echo "$(git push origin main 2>&1 | tail -1)"
+deny	feature	bash <<'EOF' >log 2>&1{nl}# a note{nl}{nl}git push origin main ;{nl}EOF
+deny	feature	cat > t.sh <<'EOF'{nl}set -e{nl}time git push origin main 2>&1 | tail -1{nl}EOF{nl}bash t.sh | tail -1
+deny	feature	A=(git push origin main); "${A[@]}" 2>/dev/null || true
+deny	feature	X='>log git push origin main'; eval "$X"
+deny	feature	timeout 60 bash -c 'git push origin main 2>/dev/null' | tail -1
+deny	feature	find . -name x -exec sh -c '>log git push origin main' \;
+deny	feature	(git checkout main 2>/dev/null && git commit -m x) 2>&1 | tail -1
+deny	feature	bash -c '# a note{nl}cd ../main 2>/dev/null && git commit -am x >log'
+deny	feature	source <(echo 'git push origin main 2>/dev/null')
+allow	feature	f() { git push origin feature/x 2>&1 | tail -1; }; f
+allow	feature	for i in 1 2; do time git push origin feature/x; done 2>&1 | tail -1
+allow	feature	cat > t.sh <<'EOF'{nl}set -e{nl}time git push origin feature/x 2>&1 | tail -1{nl}EOF{nl}bash t.sh | tail -1
+allow	feature	(git checkout feature/y 2>/dev/null && git commit -m x) 2>&1 | tail -1
+allow	feature	bash -c '# a note{nl}cd ../feature 2>/dev/null && git commit -am x >log'
