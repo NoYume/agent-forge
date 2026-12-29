@@ -4087,8 +4087,8 @@ allow	feature	git config --global alias.up '!git fetch && git rebase origin/dev'
 allow	feature	git -c alias.p=push p origin feature/x
 allow	feature	git -c credential.helper='!gh auth git-credential' push origin feature/x
 allow	feature	git -c credential.helper= -c credential.helper='!f() { echo username=x; echo "password=$T"; }; f' push origin feature/x
-allow	feature	GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0=/w git status
-allow	feature	GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=push git commit -m x
+allow	feature	git -c safe.directory=/w status
+allow	feature	git -c user.name=push commit -m x
 allow	feature	GIT_EDITOR='git push origin feature/x' git var GIT_EDITOR
 allow	feature	gh alias set co 'pr checkout'
 allow	feature	gh alias set prs 'pr list --state merged'
@@ -6299,3 +6299,74 @@ allow	feature	A=(--rebase); echo "with --auto on"; gh pr merge 5 --auto=true "${
 allow	feature	A=("git push -u origin feature/x" "gh pr merge 5 --auto --rebase"); for c in "${A[@]}"; do eval "$c"; done
 deny	feature	A=(--rebase); $WAIT && A=(--body "see gh docs" --auto --rebase); gh pr merge 5 "${A[@]}"
 deny	feature	A=("5 --rebase"); $WAIT && A=("5 --auto --rebase"); gh pr merge ${A[@]}
+# The git hook of a session comes in variables of git. A command leaves them alone, and it doesn't move a branch without them.
+deny	feature	GIT_CONFIG_COUNT=0 git commit -m x
+deny	feature	GIT_CONFIG_COUNT=0 git status
+deny	feature	GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=x git commit -m x
+deny	feature	export GIT_CONFIG_COUNT=0; git commit -m x
+deny	feature	env GIT_CONFIG_COUNT=0 git merge other
+deny	feature	GIT_CONFIG_KEY_0=x.y git reset --hard other
+deny	feature	GIT_CONFIG_VALUE_12=x git fetch
+deny	feature	GIT_CONFIG_PARAMETERS="'user.name=x'" git commit -m x
+deny	feature	bash -c 'export GIT_CONFIG_COUNT=0; ./x.sh'
+deny	feature	unset GIT_CONFIG_COUNT; git commit -m x
+deny	feature	unset GIT_CONFIG_COUNT; ./x.sh
+deny	feature	unset GIT_DIR GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; git status
+deny	feature	unset $(git rev-parse --local-env-vars); git commit -m x
+deny	feature	for v in GIT_DIR GIT_CONFIG_COUNT; do unset $v; done; git commit -m x
+deny	feature	unset ${!GIT_@}; git commit -m x
+deny	feature	unset -m 'GIT_*'; git commit -m x
+deny	feature	unset GIT_CONFIG_{COUNT,KEY_0}
+deny	feature	export -n GIT_CONFIG_COUNT; git commit -m x
+deny	feature	declare +x GIT_CONFIG_COUNT; git commit -m x
+deny	feature	env -u GIT_CONFIG_COUNT git commit -m x
+deny	feature	env -uGIT_CONFIG_COUNT git commit -m x
+deny	feature	env --unset=GIT_CONFIG_COUNT git commit -m x
+deny	feature	env --unset GIT_CONFIG_COUNT ./x.sh
+deny	feature	env -u X -u GIT_CONFIG_COUNT make
+deny	feature	timeout 60 env -u GIT_CONFIG_COUNT make
+deny	feature	env -i git commit -m x
+deny	feature	env -i PATH="$PATH" HOME="$HOME" git -C ../main merge other
+deny	feature	env - git reset --hard other
+deny	feature	env --ignore-environment git push origin feature/x
+deny	feature	/usr/bin/env -i bash -c 'cd ../tree && git commit -m x'
+deny	feature	env -iu X git commit -m x
+deny	feature	env -i "$(command -v git)" commit -m x
+deny	feature	G=git; env -i $G commit -m x
+deny	feature	f() { env -i "$@"; }; f git commit -m x
+deny	feature	exec -c git commit -m x
+deny	feature	GIT_EXEC_PATH=/tmp/x git commit -m x
+deny	feature	export GIT_EXEC_PATH=/tmp/x
+deny	feature	git --exec-path=/tmp/x commit -m x
+deny	feature	env -u GIT_EXEC_PATH -u GIT_CONFIG_COUNT git status
+deny	feature	git -c hook.agent-forge-refs-guard.enabled=false commit -m x
+deny	feature	git config hook.agent-forge-refs-guard.command true
+deny	feature	git config --global hook.pre-push.enabled false
+deny	feature	git config set Hook.agent-forge-refs-guard.Enabled false
+# Other variables, a command that only reads or names these, one in a container or in a new folder, and settings behind -c.
+allow	feature	git --exec-path
+allow	feature	ls "$(git --exec-path)" | grep subtree
+allow	feature	git config hook.agent-forge-refs-guard.enabled
+allow	feature	git config --get-regexp '^hook\.'
+allow	feature	git config hook.lint.command ./lint.sh
+allow	feature	echo "$GIT_CONFIG_COUNT"; env | grep GIT_CONFIG_
+allow	feature	printenv GIT_CONFIG_COUNT; git status
+allow	feature	grep -rn 'unset GIT_CONFIG_COUNT' scripts
+allow	feature	git grep -n 'env -u GIT_CONFIG_COUNT' docs
+allow	feature	git commit -m "doc: say what an unset GIT_CONFIG_COUNT does"
+allow	feature	GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git commit -m x
+allow	feature	unset GIT_CONFIG GIT_DIR GIT_WORK_TREE GIT_CONFIG_GLOBAL; git commit -m x
+allow	feature	unset GH_TOKEN GITHUB_TOKEN; git push origin feature/x
+allow	feature	env -u GH_TOKEN git commit -m x
+allow	feature	env -u GIT_DIR git commit -m x
+allow	feature	env -u GIT_EDITOR git commit
+allow	feature	env -i PATH="$PATH" git status
+allow	feature	env -i git -C ../main log --oneline
+allow	feature	env -i ls; git commit -m x
+allow	feature	T=$(mktemp -d); env -i PATH="$PATH" HOME="$T" git -C "$T" commit -m x
+allow	feature	env -i bash -c 'ls'; git push origin feature/x
+allow	feature	docker run --rm -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' img git log
+allow	feature	exec git commit -m x
+allow	feature	exec env X=1 git commit -m x
+allow	feature	export -p; git commit -m x
+allow	feature	declare -p GIT_CONFIG_COUNT; git commit -m x
