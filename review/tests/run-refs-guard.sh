@@ -481,6 +481,11 @@ EOF
 refused "updates: a new dev on a commit that the remote's dev doesn't have" 'git branch dev origin/feature/x'
 fresh; git clone -q --single-branch -b main "$U" ../one; cd ../one || exit; git fetch -q origin dev; git branch -q dev FETCH_HEAD~1; git switch -q dev
 passes "updates: a clone that holds one branch only" 'git pull --no-rebase origin dev'
+for there in ../github.com/o/r "file://$tmp/w/github.com/o/r" localhost:o/r; do
+  fresh; mkdir -p ../github.com/o; git clone -q "$U" ../github.com/o/r; git -C ../github.com/o/r commit -q --allow-empty -m own
+  [[ $there != localhost* ]] || { git -C "$HUB/o/r.git" fetch -q "$tmp/w/github.com/o/r" main:main; }
+  refused "updates: main of $there, whose name ends as the remote's" "git pull --no-rebase --ff-only '$there' main"
+done
 fresh; refused "updates: main of a fork that isn't a remote here" 'git pull --no-rebase --no-edit git@github.com:o/fork.git main'
 fresh; github main; git switch -q dev; git reset -q --hard main~1; refused "updates: the remote's HEAD is its main and not its dev" 'git pull --ff-only origin HEAD'
 fresh; cd "$tmp/w" || exit
