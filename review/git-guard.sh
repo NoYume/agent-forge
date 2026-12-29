@@ -279,7 +279,7 @@ api_write+="|${w}curl([[:space:]]+$part+)*[[:space:]]+(-[sSfLkgiIvNnjqRZOJ0-9#]*
 
 # --- Rules that hold in every repo ---------------------------------------------------
 
-merge_only_auto="Only 'gh pr merge <n> --auto --rebase' is allowed: GitHub merges once the required checks pass. Merging now, or with --admin, is the user's call."
+merge_only_auto="Only 'gh pr merge <n> --auto --rebase' is allowed: GitHub merges once the required checks pass. Merging now, or with --admin, is the user's call. When it only names one, put the text in a file with the Write tool."
 # A shell ends a word at an operator too (`gh pr merge;ls`). A quote, a comma, a backtick, a `(` or a `<` after
 # it is left to a text. This rule takes an --auto anywhere for one; judge_gh, below, wants one for each merge.
 if has "${gh}pr${gap}merge([[:space:]]|$)" || grep -Eq -- "${gh}pr${gap}merge[;&|)>]" <<<"$bare"; then
@@ -296,7 +296,7 @@ if [[ $cmd == *[Xx]-[Hh][Tt][Tt][Pp]-[Mm][Ee][Tt][Hh][Oo][Dd]-* ]] && has "${gh}
   deny "Say the method of a call to GitHub with -X, so that the guard can check it."
 fi
 
-approved_reason="The 'approved' label is the user's sign-off on a flagged PR. Leave it for the user."
+approved_reason="The 'approved' label is the user's sign-off on a flagged PR. Leave it for the user. When it only names one, put the text in a file with the Write tool."
 needs_review_reason="Only the user clears 'needs-review'. Leave the label on and tell the user the PR is waiting for them."
 label_cmd="${gh}(pr|issue)${gap}(create|new|edit)|${gh}(api|label)|${w}curl[[:space:]]"
 if has "$label_cmd"; then
@@ -340,7 +340,7 @@ if [[ $typed == *repos/* && $typed == *\$* && $(LC_ALL=C awk "$other_method" <<<
 fi
 # Without the slash, an operator behind the name is taken for part of it. `<` is left to a <placeholder>.
 repo_url='repos/[^/[:space:]]+/[^/[:space:]]+(/?([[:space:]\"'"'"']|$)|/[;&|)>])'
-settings_reason="Repo settings, rulesets and branch protection are the user's. Give the user the command instead."
+settings_reason="Repo settings, rulesets and branch protection are the user's. Give the user the command instead. When it writes something else, such as a comment, write its address out. When it only names one, put the text in a file with the Write tool."
 if has "${gh}api" && has "$write_method" && grep -Eq -- "rulesets|/protection|$repo_url" <<<"$flat"; then deny "$settings_reason"; fi   # curl: judge_curl, below
 # The owner, the name or both can come from a variable or a substitution (`repos/$REPO`, `repos/"$(cat repo)"`). A script
 # that reads such a path often writes elsewhere, so here the flag that writes has to stand in the same command of gh,
@@ -422,7 +422,7 @@ fi
 
 # agent-automerge: an agent may pause auto-merge, only the user resumes it. This denies running
 # `resume` (after the script's name and any flags, in one simple command), not naming the file.
-resume_reason="Only the user resumes auto-merge ('agent-automerge resume'). Pausing is allowed: 'agent-automerge pause'."
+resume_reason="Only the user resumes auto-merge ('agent-automerge resume'). Pausing is allowed: 'agent-automerge pause'. When it only names one, put the text in a file with the Write tool."
 if has "${w}agent-automerge[\"']?([[:space:]]+-[^[:space:];&|]*)*[[:space:]]+[\"']?resume([^[:alnum:]_-]|$)"; then
   deny "$resume_reason"
 fi
@@ -707,6 +707,7 @@ reads_signoff() {
   return $(( unsure ? 3 : 1 ))
 }
 signoff_reason="Signing off a PR is the user's: '/signoff-agent-pr' asks for a fingerprint, then adds 'approved'. Leave the PR waiting and tell the user."
+signoff_unsure="The guard can't tell whether this starts the sign-off, which is the user's. Read the file with cat, grep or shellcheck. When it only names one, put the text in a file with the Write tool."
 names_signoff=0
 if grep -Eqi -- "signoff-agent-pr|touchid\.swift" <<<"$({ printf '%s\n' "$cmd"; [[ $cmd != *\\$'\n'* ]] || joined "$cmd"; } | tr -d "\"'\\\\")"; then
   names_signoff=1
@@ -1337,7 +1338,7 @@ read_commands() {
 
 if (( names_signoff )); then
   reads_signoff "$cmd"; rc=$?
-  if (( rc == 2 )); then deny "$could_not_check"; elif (( rc != 1 )); then deny "$signoff_reason"; fi
+  case $rc in 1) ;; 2) deny "$could_not_check" ;; 3) deny "$signoff_unsure" ;; *) deny "$signoff_reason" ;; esac
 fi
 if (( names_automerge )) && ! signoff_too_long; then
   signoff_names='(agent-automerge)([^[:alnum:]_-]|$)' copies=' ' texts=0
@@ -2463,7 +2464,8 @@ other_writes="repos|markdown(/raw)?|gists(/.+)?|search/.+|user/starred/.+"
 roots='^([A-Za-z]+:/+[^/]+)?/*(api/v3/+)?(repos|repositories|orgs|organizations|users?|gists|graphql|enterprises?|teams|projects|apps?|applications|installation|notifications|markdown|credentials|scim)(/|$)'
 mutations='(un)?resolveReviewThread|addPullRequestReview(Thread(Reply)?|Comment)?|submitPullRequestReview|updatePullRequestReview(Comment)?'
 mutations+='|addComment|updateIssueComment|markPullRequestReadyForReview|convertPullRequestToDraft'
-writes_reason="Through GitHub's API Claude writes comments, reviews, threads, issues, a PR's own fields, labels, check runs, statuses, releases and gists, starts and stops runs, and changes its own branches. The rest is the user's: settings, merges, main and dev, the 'approved' label and taking 'needs-review' away. So is a write whose address, branch, labels or variables can't be read in the command. Give the user the command instead."
+writes_reason="Through GitHub's API Claude writes comments, reviews, threads, issues, a PR's own fields, labels, check runs, statuses, releases and gists, starts and stops runs, and changes its own branches. This call isn't on that list. For an issue or a PR use 'gh issue', 'gh pr' or the REST address in place of a mutation. Settings, merges, main and dev, the 'approved' label and taking 'needs-review' away are the user's: give the user the command."
+unread_reason="The guard can't read what this call writes to GitHub: a part of its address, its method, the branch, the labels or the query stands in a variable, a file or another command. Write that part out in the command."
 # What only a run would tell: a substitution, a variable, or the placeholder of xargs.
 only_run='`[^`]*`|\$\{[^{}]*\}|\$[A-Za-z0-9_]+|\$[@*#?!$-]|\{\}'
 # read_address <word>: puts in address the word up to a `?` or a `#`, with a `*` for each part that only a run would tell,
@@ -2533,11 +2535,12 @@ judge_writes() {
     [[ ! $address =~ $unnamed ]] || address=${BASH_REMATCH[1]}
     [[ /$address/ != */../* && /$address/ != */./* ]] || deny "$writes_reason"
     if [[ $address =~ ^(api/)?graphql$ ]]; then
-      harmless_query && { [[ $unread == 0 && ! $text =~ $elsewhere ]] || harmless_texts; } || deny "$writes_reason"
+      harmless_query || { [[ $? == 2 ]] && deny "$writes_reason"; deny "$unread_reason"; }
+      [[ $unread == 0 && ! $text =~ $elsewhere ]] || harmless_texts || deny "$writes_reason"
       continue
     fi
     # Nothing of it can be read, as behind xargs. A call that replaces or removes something there is refused.
-    if [[ $address == '*' ]]; then [[ ${#addresses[@]} != 1 || ! $method =~ ^(PUT|PATCH|DELETE)$ ]] || deny "$writes_reason"; continue; fi
+    if [[ $address == '*' ]]; then [[ ${#addresses[@]} != 1 || ! $method =~ ^(PUT|PATCH|DELETE)$ ]] || deny "$unread_reason"; continue; fi
     [[ ! $address =~ ^($other_writes)$ ]] || continue
     allowed=0 below=()   # `repos/$REPO` may hold both names of a repo or one, so the rest stands behind one part or behind two
     [[ ! $address =~ $behind_two ]] || below+=("${BASH_REMATCH[2]}")
@@ -2545,8 +2548,14 @@ judge_writes() {
     shopt -s nocasematch   # to GitHub, `Approved` is `approved`
     for rest in ${below[@]+"${below[@]}"}; do ! own_address || allowed=1; done
     shopt -u nocasematch
-    (( allowed )) || deny "$writes_reason"
+    (( allowed )) || { ! may_be_own || deny "$unread_reason"; deny "$writes_reason"; }
   done
+}
+# Whether the call that judge_writes refuses may be one of Claude's: only a part of it that can't be read stands in the way.
+may_be_own() {
+  local users=$'(^|[^[:alnum:]_-])approved([^[:alnum:]_-]|$)|=(refs/)?(heads/)?(main|master|dev)(\035|$)'
+  [[ ${rest:-} == *'*'* ]] ||
+    [[ ${rest:-} =~ ^($repo_writes)$ && ( $unread == 1 || $text == *[\$\`]* || $text == *'{}'* ) && ! $text =~ $users ]]
 }
 # Whether a branch is Claude's own, or can only be: no variable or substitution in it may make it main, master or dev.
 own_branch() {
@@ -2633,7 +2642,7 @@ read_query() {
   names=$(grep -oE '[^] {}:()[]* *\( *input *:' <<<"$query") || return 1
   inputs=$(grep -oE '(^|[^[:alnum:]_$])input *:' <<<"$query")
   [[ $(grep -c '' <<<"$names") -eq $(grep -c '' <<<"$inputs") ]] || return 1   # one that belongs to no name was read wrongly
-  while IFS= read -r name; do [[ $name =~ ^($mutations)\ *\( ]] || return 1; done <<<"$names"
+  while IFS= read -r name; do [[ $name =~ ^($mutations)\ *\( ]] || return 2; done <<<"$names"
 }
 texts_ok=''   # what harmless_texts gave, since many calls may ask
 # The same for the text of the whole command: a query on stdin, in a file or in a variable may come from there.
@@ -2756,7 +2765,7 @@ judge_curl() {
       -?*)
         # Joined short options, up to the first that takes a value: the rest of the word, or the next one.
         word=${word#-} count=0
-        while (( ++count <= 50 )) || deny "$writes_reason"; [[ $word =~ ^[sSfLkginNjqRZOJaBlpvM0-9#]*(.)(.*)$ ]]; do
+        while (( ++count <= 50 )) || deny "$unread_reason"; [[ $word =~ ^[sSfLkginNjqRZOJaBlpvM0-9#]*(.)(.*)$ ]]; do
           letter=${BASH_REMATCH[1]} word=${BASH_REMATCH[2]}
           case $letter in
             G | I) reads=1 ;;
@@ -2823,7 +2832,7 @@ judge_transfer() {
     [[ $runs == 0 || $method != DELETE ]] || deny "$runs_reason"
   fi
   (( ${#theirs[@]} )) || return 0
-  (( ! expands )) || deny "$writes_reason"
+  (( ! expands )) || deny "$unread_reason"
   local addresses=("${theirs[@]}")
   judge_writes "$method"
 }
@@ -2984,6 +2993,9 @@ gh_valued+='|body|body-file|branch|color|description|env|env-file|head|label|mat
 gh_valued+='|reviewer|source|subject|template|title|type|visibility)$'
 # names_label <list> <label>: in any case, as for GitHub. A name that only xargs adds may be any, here as {}.
 names_label() { [[ $1 == *'{}'* || ,$(tr -d '"[:space:]' <<<"$1" | tr '[:upper:]' '[:lower:]'), == *,"$2",* ]]; }
+clone_reason="'gh label clone --force' writes over the labels that are there, also 'approved' and 'needs-review'. Without --force it adds the ones that are missing, and that is allowed."
+file_reason="The names of these variables stand in a file, which the guard doesn't read, and some of the repo's variables are the user's. Set them one by one: gh variable set NAME --body VALUE."
+sync_reason="'gh repo sync' with a repo's name writes to that repo on GitHub, and with --force it drops commits. In the clone, 'gh repo sync' without either one is allowed."
 # judge_gh <the words after gh, as read_commands prints them>: a merge without --auto, and what is the user's among the
 # labels, variables, environments, workflows and settings. Reading them passes, and so does what an agent's work needs.
 judge_gh() {
@@ -3041,19 +3053,19 @@ judge_gh() {
         ! names_label "$word" approved || deny "$approved_reason"
         [[ $sub == create ]] || ! names_label "$word" needs-review || deny "$needs_review_reason"
       done ;;
-    label/clone) for word in "${given[@]}"; do [[ ! $word =~ ^(--force|-h?f) ]] || deny "$approved_reason"; done ;;   # it writes over the labels there
+    label/clone) for word in "${given[@]}"; do [[ ! $word =~ ^(--force|-h?f) ]] || deny "$clone_reason"; done ;;   # it writes over the labels there
     variable/set | variable/delete | variable/remove | secret/set | secret/delete | secret/remove)
       (( ${#names[@]} )) || names=('{}')
       for (( k = 0; k < ${#flags[@]}; k++ )); do
         case $group${flags[k]} in
           *--env | *-e) deny "$environments_reason" ;;
-          variable--env-file | variable-f) deny "$gate_var_reason" ;;   # the names stand in the file
+          variable--env-file | variable-f) deny "$file_reason" ;;
         esac
       done
       [[ $group == secret ]] || ! printf '%s\n' "${names[@]}" | grep -Eqix -- "$gate_var|.*[{][}].*" || deny "$gate_var_reason" ;;
     repo/sync)   # without a repo's name it moves the local clone forward
-      [[ -z ${names[*]:-} ]] || deny "$settings_reason"
-      for flag in ${flags[@]+"${flags[@]}"}; do [[ $flag != --force ]] || deny "$settings_reason"; done ;;
+      [[ -z ${names[*]:-} ]] || deny "$sync_reason"
+      for flag in ${flags[@]+"${flags[@]}"}; do [[ $flag != --force ]] || deny "$sync_reason"; done ;;
     repo/autolink | repo/deploy-key) case ${names[0]:-} in '' | list | ls | view) ;; *) deny "$settings_reason" ;; esac ;;
     repo/clone | repo/create | repo/new | repo/fork | repo/list | repo/ls | repo/view | repo/set-default | repo/read-* | repo/gitignore | repo/license | repo/credits) ;;
     workflow/list | workflow/ls | workflow/view | workflow/run | ruleset/list | ruleset/ls | ruleset/view | ruleset/check) ;;
