@@ -521,7 +521,7 @@ refused "a new project: a remote that has a main already" 'git push --force orig
 # --- Exception 4: a local copy may go when the remote has all of it.
 fresh; git branch -q dev origin/dev
 passes "delete: a local dev that the remote has" 'git branch -D dev && git switch dev && git switch main'
-passes "delete: with another option in front" 'git branch -q -D dev && git switch dev && git switch main'
+for option in '-q -D' -qD -Dq -df '--del --force'; do passes "delete: with git branch $option" "git branch $option dev && git switch dev && git switch main"; done
 passes "delete: behind a setting with a space" 'git -c user.name="A B" branch -D dev && git switch dev && git switch main'
 passes "delete: the same from another folder" "cd / && git -C '$tmp/w/r' branch -D dev"
 git switch -q dev; git commit -q --allow-empty -m own; git switch -q main
