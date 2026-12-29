@@ -178,8 +178,9 @@ words() {
 }
 # without_texts: a command of one line without the quoted texts that it only prints, commits or sends to GitHub, since a
 # message may name a call. It leaves out a text only when it knows every word of the command: the program, and each flag
-# with whether it takes a value. With any other word, a `$` or an operator but `;` and `&&`, the command comes back whole.
-# A text for a file stays when another command stands beside it, which could run the file.
+# with whether it takes a value. With any other word, a `$` or an operator but `;`, `&&`, `2>&1`, `2>/dev/null` and a pipe
+# into `head` or `tail`, the command comes back whole. A text for a file stays when another command stands beside it, which
+# could run the file.
 without_texts() {
   LC_ALL=C awk '
     # Whether each of the words from first to last, one simple command, is known. Marks in out those that are only a text.
