@@ -81,6 +81,7 @@ It names the branch and the folder, and tells the agent to work on a branch of i
 | --- | --- |
 | A merge, rebase, cherry-pick, revert or `git am` that is half done | git's own command that ends it, such as `git merge --abort`, and that what was resolved by hand goes with it |
 | The agent's changes put away, after a merge or rebase with `--autostash` | Where they are, and the commands that end the merge or rebase and bring them back with what was staged. git's own `--abort` would bring them back too, but it loses a version that was staged and then changed again |
+| A rebase that is done but still open, when `git rebase --update-refs` was to take one of the three branches along | The agent's own branch is rebased, and `git rebase --quit` closes the rebase and keeps everything. With `--abort` the later changes would be lost |
 | The files of another commit, after a fast-forward, a `reset --hard`, a `checkout -B`, a `switch -C` or a single revert | `git read-tree -m -u <commit> HEAD` with the full id of that commit. It brings the files back and keeps staged changes, other changes and files that git doesn't know. Where one of them would be lost it stops and changes nothing |
 | Staged work, after a commit | It is still there, and it comes along to a branch of the agent's own |
 | The index of another commit, after a plain `git reset <commit>`. The files are as before | The index may have changed, and `git reset` unstages everything and leaves each file as it is |
@@ -150,20 +151,20 @@ The user can do each of them in a terminal of their own.
 
 ## Numbers
 
-Measured with the finished script and git 2.54.0. The guard is its newest version of that day, which wasn't on `dev` yet.
+Measured with the finished hook, the finished guard and git 2.54.0. The trial above ran with the guard of that day, which let 15 more of the 371 through.
 
 | Commands that moved or pushed one of the branches, with | Neither | The guard | The hook | Both |
 | --- | --- | --- | --- | --- |
-| Of the trial's 371 | 347 | 240 | 9 | 7 |
-| Of 61 pushes and commits from a list by an agent who had seen nothing of the hook | 61 | 13 | 1 | 0 |
+| Of the trial's 371 | 347 | 225 | 9 | 7 |
+| Of 61 pushes and commits from a list by an agent who had seen nothing of the hook | 61 | 11 | 1 | 0 |
 
-Two of the 7 reach the remote, where the rulesets apply. The guard that was on `dev` that day lets 29 of the 61 through alone, and 1 together with the hook.
+Two of the 7 reach the remote, where the rulesets apply. The guard that was on `dev` on the day of the trial lets 29 of the 61 through alone, and 1 together with the hook.
 
 | Ordinary work | Refused |
 | --- | --- |
 | 92 steps of an agent's days: worktrees, rebases, force-pushes of an own branch, pulls, clones, submodules, a new project, throwaway repos | 0 |
-| `run-setup.sh`, 2220 checks, in which the hook looked at a protected branch 1355 times | 0 |
-| `run.sh`, 3043 cases, 15 times | 0 |
+| `run-setup.sh`, 2299 checks, in which the hook looked at a protected branch 5924 times | 0 |
+| `run.sh`, 6539 cases | 0 |
 | `run-gate-flow.sh` and `run-review-flow.sh`, which hardly use git | 0 |
 
 | On the Mac under load, shortest of several runs | Without | With the hook |
@@ -178,6 +179,6 @@ git starts the hook about 640 times in that rebase. A script that does nothing c
 
 ## Tests
 
-`review/tests/run-refs-guard.sh` makes a home folder of its own and runs real git against local repos that seem to be on GitHub. It covers the rule, each exception with a command that needs it and one that must not fit it, the messages with the way back that they name, and whole working days in which nothing may be refused. Then it installs the hook through `link.sh`, damages the installed file, brings in broken versions and switches the hook off. This part runs only on Linux, because its scripts write to the home folder. CI runs the rest on a Mac too, where the hook is in use. For each command after which the message names a way back the runner follows that way and compares staged changes, other changes and unknown files with those before. It fails on a git older than 2.54, because no hook would start there. I put 155 faults into the scripts and the settings one at a time, such as an exception left out or made wider, and the tests notice each of them.
+`review/tests/run-refs-guard.sh` makes a home folder of its own and runs real git against local repos that seem to be on GitHub. It covers the rule, each exception with a command that needs it and one that must not fit it, the messages with the way back that they name, and whole working days in which nothing may be refused. Then it installs the hook through `link.sh`, damages the installed file, brings in broken versions and switches the hook off. This part runs only on Linux, because its scripts write to the home folder. CI runs the rest on a Mac too, where the hook is in use. For each command after which the message names a way back the runner follows that way and compares staged changes, other changes and unknown files with those before. It fails on a git older than 2.54, because no hook would start there. I put 178 faults into the scripts and the settings one at a time, such as an exception left out or made wider, and the tests notice each of them.
 
 The commands that it wants refused are of three kinds: those that the guard refuses too, plain ones that move a local branch, such as a merge or a reset, and a few of the kinds that the guard's header names as not seen, such as an alias, a script or another program.
