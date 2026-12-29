@@ -791,9 +791,17 @@ spelled+='|[a-z]["'\'']*\$[{A-Za-z_]|\$\{[^{}]*\}["'\'']*[a-z$]|\$[A-Za-z_][A-Za
 # Whether the text $1 has those words, or may spell them.
 may_name() { names_one "$1" || [[ $1 =~ $escapes || ( $1 == *git* && $1 =~ $spelled ) ]]; }
 # Whether the text $1 calls GitHub: with gh, or with a curl that can lead there. A smoke test calls its own server many times.
+# A variable stands for that server when the text sets it to an address of this machine and has its name elsewhere only
+# behind a `$` or a `${`.
+own_server="(^|[[:space:];&|])[A-Za-z_][A-Za-z0-9_]*=[\"']?https?://(localhost|127\.0\.0\.1)(:[0-9]+)?[\"']?([[:space:];&|]|\$)"
 calls_github() {
-  grep -Eq -- "${gh}(api|pr|issue|label|repo|workflow|variable|secret|ruleset|rs|ssh-key|gpg-key)([^[:alnum:]_-]|$)" <<<"$1" ||
-    { grep -Eq -- "${w}curl[[:space:]]" <<<"$1" && grep -Eqi -- "github|repos/|${w}curl[[:space:]]+([^;&|]*[^:;&|[:space:]][[:space:]]+)?[\"']?[\$\`]" <<<"$1"; }
+  local text=$1 name
+  ! grep -Eq -- "${gh}(api|pr|issue|label|repo|workflow|variable|secret|ruleset|rs|ssh-key|gpg-key)([^[:alnum:]_-]|$)" <<<"$1" || return 0
+  grep -Eq -- "${w}curl[[:space:]]" <<<"$1" || return
+  name=$(grep -Eo -- "$own_server" <<<"$1" | LC_ALL=C sed -E '2,$d; s/^[^A-Za-z_]//; s/=.*//')
+  [[ -z $name ]] || grep -Eq -- "(^|[^\${A-Za-z0-9_])$name([^A-Za-z0-9_]|\$)" <<<"$(LC_ALL=C sed -E "s~$own_server~\\1\\4~g" <<<"$1")" ||
+    text=$(LC_ALL=C sed -E "s/[$](${name}|[{]${name}[}])([^A-Za-z0-9_]|\$)/localhost\\2/g" <<<"$1")
+  grep -Eqi -- "github|repos/|${w}curl[[:space:]]+([^;&|]*[^:;&|[:space:]][[:space:]]+)?[\"']?[\$\`]" <<<"$text"
 }
 # Whether the command's text has a call that writes to GitHub.
 writes_github() {
