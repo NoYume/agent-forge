@@ -606,7 +606,7 @@ unhooked() { usable && [[ -z $(hook_keys) ]]; }
 notes() { local p; ! go scripts/doctor.sh && [[ $(grep -c '^  - ' "$tmp/out") == "$#" ]] && for p in "$@"; do grep -q "$p" "$tmp/out" || return 1; done; }
 quiet() { go scripts/doctor.sh && [[ ! -s $tmp/out ]]; }
 
-new_home; go scripts/link.sh; check "install: link.sh ends with 0 ($(last))" test $? = 0
+new_home; go scripts/link.sh; rc=$?; check "install: link.sh ends with 0 ($(last))" test "$rc" = 0
 check "install: it is a copy of agent-forge's file, beside the other three" in_hooks 'refs-guard '
 check "install: the copy is whole and no link" test -x "$installed" -a ! -L "$installed" -a "$(cksum <"$installed")" = "$(cksum <"$script")"
 check "install: keys that another tool set stay" jq -e '.env.MINE == "1" and .keep' "$live"
