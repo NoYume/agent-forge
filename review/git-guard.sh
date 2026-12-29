@@ -3639,7 +3639,13 @@ judge() {
             (( ++k ))
           done
           [[ ${words[k+1]:-} != clone ]] || other_clone "$reached" "${words[@]:k+2}"; break ;;
-        curl | */curl) judge_curl "${words[@]:k+1}"; break ;;
+        curl | */curl)
+          given=()   # a variable without quotes may hold several words
+          for (( k++; k < ${#words[@]}; k++ )); do
+            if [[ ${raw[k]} == "$loose\$"* && ${raw[k]} =~ ^.\$([A-Za-z0-9_]+|\{[A-Za-z0-9_]+[^{}]*\})$ ]]; then fill "${raw[k]}"; cut_word "$filled"
+            else given+=("${words[k]}"); fi
+          done
+          judge_curl "${given[@]}"; break ;;
         eval) [[ ${words[k+1]:-} == -- ]] && (( k++ )); fill_outer "${words[*]:k+1}"; inside=0 judge_text "$filled" eval; break ;;   # its `cd` stays
         trap) (( sets )) && { [[ ${words[k+1]:-} == -- ]] && (( k++ )); fill_outer "${words[k+1]:-}"; judge_inside "$filled"; break; } ;;
         echo | printf | man | grep | rg | which | type) (( sets )) && break ;;   # a `git` after these is text
