@@ -2614,15 +2614,15 @@ own_address() {
   esac
 }
 # Whether each mutation in the GraphQL that the fields hold is one of $mutations. A script may send one query many times with
-# other values, so asked and answered keep the last one and what came of it.
-asked='' answered=0
+# other values, so last_query and last_answer keep the last one and what came of it.
+last_query='' last_answer=0
 harmless_query() {
   local each found=''
   for each in ${fields[@]+"${fields[@]}"}; do
     [[ $each =~ ^[A-Za-z0-9_.-]+(\[[^]]*\])*= && ! $each =~ ^[0-9.]*query= ]] || found+=$'\035'$each
   done
-  [[ -n $found && $found == "$asked" ]] || { read_query; answered=$? asked=$found; }
-  return "$answered"
+  [[ -n $found && $found == "$last_query" ]] || { read_query; last_answer=$? last_query=$found; }
+  return "$last_answer"
 }
 # The same for one that wasn't asked before. All of GitHub's mutations take one argument, `input`.
 read_query() {

@@ -5504,6 +5504,13 @@ deny	feature	gh api graphql -f query='mutation { deleteRef(input: {refId: "'$T'"
 allow	feature	gh api graphql -f query='mutation { resolveReviewThread(input: {threadId: "'$T'"}) { thread { id } } }'
 allow	feature	for t in a b; do gh api graphql --raw-field query='mutation { resolveReviewThread(input: {threadId: "'$t'"}) { thread { id } } }'; done
 allow	feature	gh api graphql -fquery='mutation { resolveReviewThread(input: {threadId: "'$T'"}) { thread { id } } }' --silent
+# A query in a loop that asks git, and one in front of such a loop.
+allow	feature	for t in PRRT_1 PRRT_2; do gh api graphql -f query='mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}' -f t="$t"; done; git push origin feature/x
+allow	feature	gh api graphql -f query='query{repository(owner:"o",name:"r"){pullRequest(number:5){reviewThreads(first:50){nodes{id}}}}}'; for d in ../feature ../tree; do git -C $d push origin HEAD; done
+allow	feature	gh api graphql -f query='mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}' -f t=PRRT_1; for d in ../feature ../tree; do git -C $d commit -am x; done
+deny	feature	for t in PRRT_1 PRRT_2; do gh api graphql -f query='mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}' -f t="$t"; done; git push origin main
+deny	feature	gh api graphql -f query='mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}' -f t=PRRT_1; for d in ../feature ../main; do git -C $d commit -am x; done
+deny	feature	for i in 1 2; do gh api graphql -f query='query { viewer { login } }'; gh api graphql -f query='mutation { deleteRef(input: {refId: "x"}) { clientMutationId } }'; done
 # rtk runs xargs.
 deny	feature	echo approved | rtk xargs -I@ gh pr edit 5 --add-label @
 deny	feature	echo approved | rtk proxy xargs -I@ gh pr edit 5 --add-label @
