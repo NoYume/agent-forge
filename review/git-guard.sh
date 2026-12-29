@@ -3759,10 +3759,12 @@ for reading in 1 2 3; do
     { [[ $cmd == *[\$\`]* ]] && tr '\n' ' ' <<<"$cmd" | grep -Eq "$either"; } || continue
   eval "exec $((reading + 3))< <(answer_of)"; readings[reading+3]=$!   # 3 is taken
 done
-json=$'{\n  "hookSpecificOutput"'   # how a refusal starts. What stands in front of it is an error of bash.
+json=$'{\n  "hookSpecificOutput"' end=$'\n}\n'   # how a refusal starts and ends. What stands around it is an error of bash.
 for each in "${!readings[@]}"; do   # the first one that says something counts
   IFS= read -r -t $(( SECONDS < 7 ? 7 - SECONDS : 1 )) -d $'\001' -u "$each" answer || { printf '%s' "$answer" >&2; give_up; }
-  errors=${answer%%"$json"*} errors=${errors%%"$unchecked"*} answer=${answer:${#errors}} errors=${errors%$'\n'}
+  errors=${answer%%"$json"*} errors=${errors%%"$unchecked"*} answer=${answer:${#errors}}
+  [[ $answer != \{* ]] || errors+=${answer#*"$end"} answer=${answer%%"$end"*}$'\n}'
+  errors=${errors%$'\n'}
   [[ -z $errors ]] || printf '%s\n' "$errors" >&2
   case $answer in
     '') ;;
