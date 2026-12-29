@@ -5921,3 +5921,26 @@ allow	feature	git init ../new && cd ../new && git fast-import<x
 allow	feature	git replay>x --onto other HEAD~3..feature/x
 allow	feature	git history>x reword HEAD
 allow	feature	cat docs/history.md; git status
+# The same behind the name of another program, and in front of a text that another program changes.
+deny	none	security<x dump-keychain
+deny	none	security -v dump-keychain
+deny	none	security<x find-generic-password -s agent-forge-app-key -w
+allow	none	security<x find-generic-password -s agent-forge-app-key
+allow	none	security list-keychains | grep dump-keychain
+deny	feature	claude<x -p "run /signoff-agent-pr 12"
+deny	feature	claude>x -p "run /signoff-agent-pr 12"
+deny	feature	/opt/bin/claude</dev/null -p "run /signoff-agent-pr 12"
+allow	feature	cat<review/signoff-agent-pr
+allow	feature	claude --version</dev/null
+deny	feature	O="$F ../main"; cd<x $O; git commit -m x
+deny	feature	git -C<x $F ../main commit -m x
+allow	feature	O="$F ../feature"; cd<x $O; git commit -m x
+allow	feature	git -C<x $F ../feature commit -m x
+deny	feature	eval "x=1; $(echo Z2l0IHB1c2ggb3JpZ2luIG1haW4= | base64 -d)"
+deny	feature	bash -c "cd .;$(echo Z2l0IHB1c2ggb3JpZ2luIG1haW4= | base64 -d)"
+deny	feature	bash -c "cd .{nl}$(echo Z2l0IHB1c2ggb3JpZ2luIG1haW4= | base64 -d)"
+deny	feature	eval "($(echo Z2l0IHB1c2ggb3JpZ2luIG1haW4= | base64 -d))"
+deny	feature	GIT_EDITOR=":; $(echo Z2l0IHB1c2ggb3JpZ2luIG1haW4= | base64 -d)" git commit
+allow	feature	eval "x=$(echo eA== | base64 -d)"
+allow	feature	bash -c "echo; echo $(echo a/b | tr / _)"
+allow	feature	git commit -m "a; $(date | tr a b)"
