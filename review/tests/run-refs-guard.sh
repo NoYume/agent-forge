@@ -368,6 +368,11 @@ there() {
   cd ../other || exit; check "a push into a folder with $1: all is as it was there" test "$(state)" = "$before"
 }
 for half in 'git merge origin/feature/x' 'git rebase origin/feature/x' 'git cherry-pick origin/feature/x' 'git format-patch -1 --stdout origin/feature/x | git am'; do there "a stopped ${half%% origin*}" "$half"; done
+# A rebase that has stopped isn't done, and --quit would leave its commits on no branch.
+stopped='git switch -q -c feature/y; commit y; git rebase --exec false HEAD~1 >/dev/null 2>&1'
+way_out "during a stopped rebase of another branch, after a merge" "$stopped; git checkout -q main; work" 'git merge --ff-only origin/feature/x' "$back"
+check_not "during a stopped rebase of another branch, after a merge: the message doesn't call it done" grep -q 'is rebased' "$tmp/said"
+stays "during a stopped rebase of the branch that is checked out again" "$stopped; git checkout -q feature/y" 'git fetch . origin/feature/x:main'
 for there in 'a repo with a dev' 'a repo without one'; do
   fresh; git -C "$HUB/o/r.git" update-ref refs/pull/5/head feature/x
   [[ $there == *' with '* ]] || { git -C "$HUB/o/r.git" update-ref -d refs/heads/dev; git fetch -q --prune; }

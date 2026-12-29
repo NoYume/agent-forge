@@ -264,8 +264,8 @@ left() {
   [ "$verb" != commit ] || { echo "Nothing is lost: what was staged still is, and it comes along to a branch of your own: git switch -c <type>/<description>"; return; }
   # git has often changed something here before it asks about the branch.
   echo "$branch hasn't moved."
-  # A rebase with --update-refs moves the other branches last, when its own one is done, and stays open after a refusal.
-  [ ! -d "$dir/rebase-merge" ] || ! git symbolic-ref -q HEAD >/dev/null ||
+  # A rebase with --update-refs moves the other branches last, when its own one is done and checked out, and stays open after a refusal.
+  [ "$verb" != rebase ] || [ "$(cat "$dir/rebase-merge/head-name" 2>/dev/null)" != "$(git symbolic-ref -q HEAD || echo none)" ] ||
     echo "Your own branch is rebased, but git hasn't closed the rebase. This does, and keeps everything: git rebase --quit. With --abort, what you changed since then is lost."
   case ${command:+$verb$words} in
     "merge "* | "cherry-pick "* | "revert "* | "checkout "* | "switch "* | "reset "*"--hard "* | "reset "*"--keep "* | "reset "*"--merge "*)
