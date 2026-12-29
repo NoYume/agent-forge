@@ -224,7 +224,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "rtk hook claude"
+            "command": "~/agent-forge/scripts/rtk-hook.sh"
           },
           {
             "type": "command",
