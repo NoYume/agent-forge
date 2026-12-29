@@ -57,7 +57,7 @@ Iterate until the user approves the breakdown.
 
 ### 5. Publish the tickets
 
-Before you publish to a tracker, look up which repo or project it is and name it to the user. In a fork, `gh` can pick the upstream repo, so check with `gh repo view --json nameWithOwner` and pass the repo to every `gh` call with `-R`. If the user doesn't own it, publish only after they confirm that repo.
+Before you publish to a tracker, look up which repo or project it is and name it to the user. In a fork, `gh` can pick the upstream repo, so check with `gh repo view --json nameWithOwner` and name the repo in every call after that: with `-R` in `gh issue` calls, and in the path of `gh api` calls. If the user doesn't own it, publish only after they confirm that repo.
 
 Publish the approved tickets. **How** depends on where they go; the tickets are the same either way, only the shape of the blocking edges changes:
 
