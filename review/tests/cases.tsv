@@ -6181,3 +6181,19 @@ allow	feature	curl --json='{"body":"a=b"}' https://api.github.com/repos/o/r/issu
 allow	feature	curl --request=PUT https://example.com/x
 allow	feature	curl --data=a=b https://example.com/x
 allow	feature	curl --output=x.json --url=https://api.github.com/repos/o/r/pulls
+# gh puts the branch it is on in the place of `:branch`, and a release has reactions too.
+deny	dev	gh api -X DELETE repos/:owner/:repo/git/refs/heads/:branch
+deny	dev	gh api -X PATCH repos/:owner/:repo/git/refs/heads/:branch -f sha=abc
+deny	dev	gh api -X DELETE "repos/{owner}/{repo}/git/refs/heads/:branch"
+deny	feature	BASE=https://api.github.com/; curl -X POST "$BASE/repos/o/r/releases/5/reactions" -d '{"content":"heart"}'
+deny	feature	gh api repos/o/r/releases/5/reactions -f content=heart
+deny	feature	gh api repos/o/r/releases/5/reaction%73 -f content=heart
+deny	feature	gh api -X DELETE repos/o/r/releases/5/reactions/3
+allow	feature	gh api -X DELETE repos/:owner/:repo/git/refs/heads/feature/x
+allow	feature	gh api repos/o/r/releases -f tag_name=v1
+allow	feature	gh api -X PATCH repos/o/r/releases/5 -f body=x
+allow	feature	gh api -X DELETE repos/o/r/releases/5
+allow	feature	gh api repos/o/r/releases/generate-notes -f tag_name=v1
+allow	feature	gh api -X DELETE repos/o/r/releases/assets/7
+allow	feature	curl --data-binary @x.zip "https://uploads.github.com/repos/o/r/releases/5/assets?name=x.zip"
+allow	feature	gh api repos/o/r/releases/5/reactions
