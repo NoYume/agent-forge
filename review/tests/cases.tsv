@@ -5283,6 +5283,32 @@ deny	feature	x=X; gh api repos/o/r/rulesets/1 -$x DELETE
 deny	feature	gh api repos/o/r/hooks --{field,} name=web
 deny	feature	gh api repos/o/r/hooks/1 -X{DELETE,} x
 allow	feature	x=q; gh api repos/o/r/rulesets/1 -$x .name
+# A method that only a run would tell may replace or remove something, so the address has to be clear.
+deny	feature	gh api -X "$M" "$URL"
+deny	feature	gh api -X `cat m` "$URL"
+deny	feature	gh api --method=$M "$URL"
+deny	feature	gh api "$URL" -X "$(cat m)" --input x.json
+deny	feature	gh api -X "$M" "repos/o/r/$P"
+deny	feature	gh api $F -X "$M" "$URL"
+deny	feature	gh api $F -X DELETE "$URL"
+deny	feature	for m in PUT GET; do gh api -X "$m" "$URL"; done
+deny	feature	curl -X "$M" "https://api.github.com/$P"
+deny	feature	curl -X "$M" "$GITHUB_API_URL/$P"
+deny	feature	curl --request `cat m` "$GITHUB_API_URL"
+deny	feature	curl -X "$M" "$H/orgs/o/rulesets/5"
+allow	feature	M=GET; gh api -X "$M" "$URL"
+allow	feature	for m in GET HEAD; do gh api -X "$m" "$URL"; done
+allow	feature	gh api -X GET "$URL" -f per_page=100
+allow	feature	gh api "$URL"
+allow	feature	M=PATCH; gh api -X "$M" repos/o/r/issues/comments/5 -f body=x
+allow	feature	gh api -X "$M" repos/o/r/issues/5/comments -f body=x
+allow	feature	curl -X "$M" http://localhost:3000/x
+allow	feature	curl -X "$M" "http://localhost:3000/$P"
+allow	feature	curl -X "$M" "https://example.com/$P"
+allow	feature	BASE=http://localhost:3000; curl -X "$M" "$BASE/x"
+allow	feature	BASE=http://localhost:3000; for m in GET PUT DELETE; do curl -s -X $m "$BASE/x"; done
+allow	feature	curl -X POST "$URL" -d x=1
+allow	feature	curl "$URL"
 # Only a run would tell the names that xargs adds.
 deny	feature	echo approved | xargs gh pr edit 5 --add-label
 deny	feature	echo AGENT_AUTOMERGE | xargs gh variable set -b on

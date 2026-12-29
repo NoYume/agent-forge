@@ -66,7 +66,7 @@
 #     set (`gh pr $M 5`). Where a repo has its rulesets, GitHub still refuses the push or holds the PR.
 #   - Not seen in a call of `gh api` or `curl`: what an address names whose last part, the one behind the repo, comes from a
 #     file or another call. Creating something there is allowed, because Claude posts comments and replies this way. PUT,
-#     PATCH and DELETE to such an address are refused.
+#     PATCH and DELETE to such an address are refused, and so is a method that only a run would tell (`-X "$M"`).
 #   - Not seen for reactions and runs, in a variable that the command doesn't set: `api` (`gh $C`), a flag, and the start of
 #     a `curl` address that has no `repos/` after it. Nor a GraphQL query from a file, the names read by `jq` in another way
 #     than `.reactions.url`, and other programs (`wget`).
@@ -2558,7 +2558,8 @@ read_fields() {
   (( ! ${#fields[@]} )) || fields[${#fields[@]}-1]=${fields[${#fields[@]}-1]%$'\n'}   # the one that <<< adds
 }
 # judge_writes <method>: a call that writes to `addresses`, with the fields or the bodies in `said`. unread is 1 when it has
-# one that can't be read. A method that only a run would tell may be any.
+# one that can't be read. A method that only a run would tell may be any, so it counts as one that replaces or removes.
+replaces='^(PUT|PATCH|DELETE)$|[$`{]'
 judge_writes() {
   local method=$1 each address rest text allowed fields=() below host='^([A-Za-z]+:/+[^/]+|[^/]*[.][^/]*)/+([^/].*)$' unnamed='^\*[^/]*/+((repos|repositories|graphql|gists|user|users|orgs)(/.*)?)$'
   local elsewhere=$'(^|\035)[0-9.]*query=[[:space:]]*[@$`]' behind_two='^(repositories/[^/]+|repos/[^/]+/[^/]+)/(.+)$' behind_one='^(repos/)?\*[^/]*/(.+)$'
@@ -2577,7 +2578,7 @@ judge_writes() {
       continue
     fi
     # Nothing of it can be read, as behind xargs. A call that replaces or removes something there is refused.
-    if [[ $address == '*' ]]; then [[ ${#addresses[@]} != 1 || ! $method =~ ^(PUT|PATCH|DELETE)$ ]] || deny "$unread_reason"; continue; fi
+    if [[ $address == '*' ]]; then [[ ! $method =~ $replaces ]] || deny "$unread_reason"; continue; fi
     [[ ! $address =~ ^($other_writes)$ ]] || continue
     allowed=0 below=()   # `repos/$REPO` may hold both names of a repo or one, so the rest stands behind one part or behind two
     [[ ! $address =~ $behind_two ]] || below+=("${BASH_REMATCH[2]}")
@@ -2604,7 +2605,7 @@ own_branch() {
 # Whether Claude may write to rest, an address below a repo, with the method, the fields and the unread of judge_writes.
 own_address() {
   local approved='(^|[^[:alnum:]_-])approved([^[:alnum:]_-]|$)' each own=0
-  [[ $rest != '*' || $method =~ ^(PUT|PATCH|DELETE)$ ]] || return 0   # as for a whole address, above
+  [[ $rest != '*' || $method =~ $replaces ]] || return 0   # as for a whole address, above
   [[ $rest =~ ^($repo_writes)$ ]] || return
   case $rest in
     # A write to labels may add `approved`, and one that replaces, renames or removes some may take `needs-review` away.
@@ -2863,7 +2864,7 @@ judge_transfer() {
     elif [[ $address =~ $api || ( $address =~ $braces && ( ! $address =~ $others || $address =~ github|ghe\.com|/api/v3 ) ) || $each =~ ^\$\{?[a-z_]*github ]]; then theirs+=("${target:-$each}"); fi
     shopt -u nocasematch
   done
-  if [[ $method =~ ^(POST|PUT|PATCH|DELETE)$ ]]; then
+  if [[ $method =~ ^POST$|$replaces ]]; then
     (( ! path && ! ( list && other ) )) || deny "$settings_reason"
     (( ! marks )) || deny "$reactions_reason"
     [[ $runs == 0 || $method != DELETE ]] || deny "$runs_reason"
