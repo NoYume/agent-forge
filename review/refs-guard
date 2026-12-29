@@ -13,6 +13,8 @@
 [ $# = 2 ] || [ "$1" = prepared ] || exit 0
 lines='' hit='' new=''
 while read -r a b c d; do
+  # The source of a push is there as it was typed, also with spaces, as in HEAD@{1 minute ago}. The other three are single words.
+  while [ "$d" != "${d#* }" ]; do a=- b=$c c=${d%% *} d=${d#* }; done
   case $c in
     refs/heads/[Mm][Aa][Ii][Nn] | refs/heads/[Mm][Aa][Ss][Tt][Ee][Rr] | refs/heads/[Dd][Ee][Vv]) hit=1 ;;
     refs/remotes/*/main | refs/remotes/*/master | refs/remotes/*/dev) ;;
