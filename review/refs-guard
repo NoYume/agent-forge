@@ -181,12 +181,11 @@ has() { git rev-parse -q --verify "$1" >/dev/null; }
 half() { echo "The $1 is half done. This takes it back, and what was resolved by hand goes with it: $2${3:+$newline$3}"; }
 # left: what a refused command leaves behind in this folder, and what takes it back. Work that was staged before must survive it.
 left() {
-  local dir kind way pop stashed guard
+  local dir kind way pop stashed
   dir=$(git rev-parse --absolute-git-dir)
   # git's own --abort brings stashed changes back without what was staged.
   pop="git stash pop --index"
   stashed="git has stashed your changes. After the first command git stash list has them, and the last one brings them back."
-  guard="If the guard refuses that on $branch, hand this command to the user."
   for kind in rebase-merge rebase-apply; do
     # git writes the branch's name for a rebase with --apply only when that stops.
     [ -d "$dir/$kind" ] && [ ! -f "$dir/$kind/applying" ] && [ "$(cat "$dir/$kind/head-name" 2>/dev/null || echo "$ref")" = "$ref" ] || continue
@@ -197,11 +196,11 @@ left() {
     return
   done
   if [ "$(git symbolic-ref -q HEAD)" = "$ref" ]; then
-    if [ -f "$dir/rebase-apply/applying" ]; then half patch "git am --abort" "$guard"; return
+    if [ -f "$dir/rebase-apply/applying" ]; then half patch "git am --abort"; return
     elif has MERGE_AUTOSTASH; then half merge "git merge --quit && git read-tree -m -u $new HEAD && $pop" "$stashed"; return
     elif [ -f "$dir/MERGE_HEAD" ]; then half merge "git merge --abort"; return
-    elif has CHERRY_PICK_HEAD || grep -q '^pick' "$dir/sequencer/todo" 2>/dev/null; then half cherry-pick "git cherry-pick --abort" "$guard"; return
-    elif has REVERT_HEAD || [ -d "$dir/sequencer" ]; then half revert "git revert --abort" "$guard"; return; fi
+    elif has CHERRY_PICK_HEAD || grep -q '^pick' "$dir/sequencer/todo" 2>/dev/null; then half cherry-pick "git cherry-pick --abort"; return
+    elif has REVERT_HEAD || [ -d "$dir/sequencer" ]; then half revert "git revert --abort"; return; fi
   fi
   case $command in *" commit "*) echo "Nothing is lost: what was staged still is, and it comes along to a branch of your own: git switch -c <type>/<description>"; return ;; esac
   # git has often changed something here before it asks about the branch.

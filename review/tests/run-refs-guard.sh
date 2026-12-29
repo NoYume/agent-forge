@@ -208,6 +208,8 @@ state() {
   git symbolic-ref -q HEAD; [[ $(git rev-parse HEAD) == "$tip" ]] || echo moved; git status --porcelain; git diff; git diff --cached; git stash list; cat untracked
   ls .git | grep -cE 'MERGE_HEAD|CHERRY_PICK_HEAD|REVERT_HEAD|MERGE_AUTOSTASH|sequencer|rebase-'
 } 2>/dev/null
+# let_through <command>: the guard, which reads a command before git starts, has nothing against it here.
+let_through() { [[ -z $(jq -n --arg c "$1" --arg d "$PWD" '{tool_input: {command: $c}, cwd: $d}' | "$root/review/git-guard.sh" 2>&1) ]]; }
 way() { sed -nE 's/^.*[Tt]his [^:]*: //p' "$tmp/out"; }
 # way_out <name> <before> <command> <what the message names> [<after>]: what the message names takes all back to what it was,
 # with the changes made before the command and after its refusal. git starts some commands only without changes.
@@ -217,7 +219,7 @@ way_out() {
   fresh; eval "$2"; tip=$(git rev-parse HEAD)
   refused "$1" "$3"; eval "${5-}"
   n=$((n + 1)); [[ $(way) == "$4"* ]] || { bad "$1: the message doesn't name $4: $(sed 1d "$tmp/out" | tr '\n' ' ')"; return; }
-  case $4 in 'git revert'* | 'git cherry-pick'* | 'git am'*) check "$1: the message says who runs it when the guard refuses it" grep -q 'If the guard refuses that on main, hand this command to the user' "$tmp/said" ;; esac
+  check "$1: the guard lets $4 pass" let_through "$(way)"
   passes "$1: $4" "$(way)"
   n=$((n + 1)); [[ $(state) == "$before" ]] || bad "$1: $4 doesn't leave all as it was: $(diff <(echo "$before") <(state) | tr '\n' '~')"
 }

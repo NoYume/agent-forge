@@ -6681,3 +6681,40 @@ deny	feature	gh pr merge --help 5 --admin
 deny	feature	cat > t.sh <<'EOF'{nl}gh pr merge 5 --help{nl}EOF{nl}bash t.sh
 deny	feature	gh pr merge --admin --help
 deny	feature	gh pr merge{nl}--help
+# The way out of a step that has stopped on main, and the other commands that the git hook names for it.
+allow	main	git revert --abort
+allow	dev	git cherry-pick --abort
+allow	applying	git am --abort
+allow	main	git revert --quit
+allow	main	git cherry-pick --quit
+allow	main	git am --quit
+allow	main	git cherry-pick --abort 2>&1 | tail -3; git status
+allow	main	git -C ../main cherry-pick --abort
+allow	main	git --no-pager revert --abort
+allow	main	git -c core.pager=cat am --abort
+allow	feature	git -C ../main revert --quit
+allow	feature	W=../main; git -C "$W" cherry-pick --abort
+allow	main	git rebase --quit && git switch main
+allow	main	git rebase --quit && git switch main && git stash pop --index
+allow	main	git rebase --abort
+allow	main	git merge --quit && git read-tree -m -u 1234567890123456789012345678901234567890 HEAD && git stash pop --index
+allow	main	git merge --abort
+allow	main	git read-tree -m -u 1234567890123456789012345678901234567890 HEAD
+allow	main	git reset
+allow	dev	git switch dev
+allow	main	git switch -c fix/x
+# What goes on with such a step, or stands beside its --abort.
+deny	main	git revert --continue
+deny	main	git cherry-pick --skip
+deny	main	git am --skip
+deny	main	git am --resolved
+deny	main	git revert --abort HEAD
+deny	main	git cherry-pick --quit other
+deny	main	git cherry-pick --abort && git cherry-pick other
+deny	main	git revert HEAD
+deny	main	git -C . cherry-pick --abort other
+deny	main	git --no-pager revert --continue
+deny	main	git -c core.hooksPath=/dev/null cherry-pick --abort
+deny	main	env -i git cherry-pick --abort
+deny	main	git cherry-pick "other --abort"
+deny	main	git -c "x.y=am --abort" commit -m x

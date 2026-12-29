@@ -3482,6 +3482,8 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
   (( ! ${#held[@]} )) || run_held "$aim"
   (( ! ${#aliases[@]} )) || use_alias "$aim" "$@"
   [[ ! ${1:-} =~ $flagged ]] || deny "$flagged_text"
+  # The way out of a stopped step: git leaves a branch alone that has moved since.
+  [[ $# != 2 || ! "$1 $2" =~ ^(am|cherry-pick|revert)\ --(abort|quit)$ ]] || return 0
   case ${1:-} in push | send-pack | http-push | subtree | checkout | switch | commit | am)
     last=''
     for word in "${@:2}"; do
