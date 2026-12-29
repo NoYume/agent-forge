@@ -43,7 +43,7 @@ odd=$'a "b" \'c\' $HOME `d` \\ !e * ~ ü\n\n  f\t;  '
 is "a hook goes to sh, unchanged" "sh got -c [$odd]rc=0" "$(PATH=$tmp/bin:$PATH run "$odd")"
 for name in bash zsh; do
   text="source /x/.claude/shell-snapshots/snapshot-$name-1-a.sh 2>/dev/null || true && eval '$odd'"
-  is "a Bash call goes to $name, unchanged" "$name got -c [$text]rc=0" "$(PATH=$tmp/bin:$PATH run "$text")"
+  is "a Bash call goes to $name, unchanged" "$name got -c [$text]rc=0" "$(CLAUDE_CODE_SHELL='' SHELL='' PATH=$tmp/bin:$PATH run "$text")"
 done
 # Without a snapshot it is the shell that Claude Code picks: CLAUDE_CODE_SHELL, then SHELL, then a zsh or bash that is there.
 while IFS='|' read -r want claude_shell login; do
@@ -60,6 +60,20 @@ zsh|$tmp/bin/fish|$tmp/bin/zsh
 bash|$tmp/none/zsh|$tmp/bin/bash
 zsh||$tmp/bin/fish
 zsh||
+EOF
+# With a snapshot it is the shell that made it, which need not be the first of its name on the PATH.
+mkdir "$tmp/own"
+for name in bash zsh; do printf '#!/bin/bash\nprintf "own %%s" "${0##*/}"\n' >"$tmp/own/$name"; chmod 755 "$tmp/own/$name"; done
+while IFS='|' read -r want name claude_shell login; do
+  is "a snapshot of $name, CLAUDE_CODE_SHELL '$claude_shell', SHELL '$login'" "$want" \
+    "$(export CLAUDE_CODE_SHELL=$claude_shell SHELL=$login PATH=$tmp/bin:$PATH; out=$(run "source /x/shell-snapshots/snapshot-$name-1.sh 2>/dev/null || true && x"); echo "${out%% got*}")"
+done <<EOF
+own bashrc=0|bash|$tmp/own/bash|$tmp/bin/zsh
+own bashrc=0|bash||$tmp/own/bash
+own zshrc=0|zsh|$tmp/own/bash|$tmp/own/zsh
+own zshrc=0|zsh|$tmp/none/zsh|$tmp/own/zsh
+bash|bash||$tmp/own/zsh
+zsh|zsh||
 EOF
 is "a snapshot's name further back doesn't choose the shell" "sh got -c [cat /x/shell-snapshots/snapshot-zsh-1.sh]rc=0" "$(PATH=$tmp/bin:$PATH run 'cat /x/shell-snapshots/snapshot-zsh-1.sh')"
 
@@ -266,7 +280,7 @@ copy "$broken"; grep -vE '/settings.json|/.claude/hooks"' "$script.sb" >"$broken
 chmod 444 "$live"; asks "a locked file and a profile that protects nothing" "$broken/home-guard" 1 "can still write"; asks "a locked file and a whole wrapper" "$tmp/guard/home-guard" 0
 rm -f "$live"; asks "no file and a profile that protects nothing" "$broken/home-guard" 1 "can still write"; asks "no file and a whole wrapper" "$tmp/guard/home-guard" 0; fill
 asks "no wrapper" "$tmp/none" 1 "$tmp/none"
-for fault in 's/shell="sh"/shell=no-shell/' 's/shell=zsh/shell=no-shell/' 's/for shell in .*; do$/for shell in no-shell; do/'; do
+for fault in 's/shell="sh"/shell=no-shell/' 's/names=zsh/names=no-shell/' 's/names="zsh bash"/names=no-shell/'; do
   copy "$broken"; sed "$fault" "$broken/home-guard" >"$broken/x"; cat "$broken/x" >"$broken/home-guard"; asks "$fault" "$broken/home-guard" 1 "no-shell"
 done
 mkdir "$tmp/z"; echo "echo hello" >"$tmp/z/.zshenv"; ZDOTDIR=$tmp/z asks "a .zshenv that prints something" "$tmp/guard/home-guard" 0

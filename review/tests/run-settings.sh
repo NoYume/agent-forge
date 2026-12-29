@@ -681,7 +681,7 @@ for text in 'exit 3' 'bash -c "$1"; exit 3'; do
 done
 # One fails only for hooks, one only for Bash calls, and one only for those without a snapshot of the shell.
 git -C "$c/other" checkout -q HEAD^^ -- review/home-guard; cp -p "$c/other/review/home-guard" "$c/whole"
-for fault in 's/shell="sh"/shell=no-shell/' 's/shell=zsh/shell=no-shell/; s/shell=bash/shell=no-shell/' 's/for shell in .*; do$/for shell in no-shell; do/'; do
+for fault in 's/shell="sh"/shell=no-shell/' 's/names=zsh/names=no-shell/; s/names=bash/names=no-shell/' 's/names="zsh bash"/names=no-shell/'; do
   sed "$fault" "$c/whole" >"$c/other/review/home-guard"; commit '.theme = "pink1"'; rm "$c/home/.claude/.forge-sync-stamp"
   start; has "$fault" "not copied, because the new home-guard doesn't work: " "$out"; has "$fault: why" no-shell "$out"
 done
