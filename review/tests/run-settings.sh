@@ -757,6 +757,7 @@ while IFS='|' read -r repaired text damage; do
   start; is "$damage: after it" "0 " "$([[ $repaired == yes ]] && echo "$rc $out" || { start; echo "$rc $out"; })"
 done <<'EOF'
 yes|the live checkout has uncommitted changes|echo x >"$forge/new"
+yes|links to, in scripts/ and in review/settings-guard are live now|echo x >>"$forge/review/settings-guard"
 yes|home-guard.sb don't reach the copies in ~/.claude/hooks|echo x >>"$forge/global/AGENTS.md"
 no|the live checkout has uncommitted changes|echo x >>"$forge/scripts/backup.sh"
 no|the live checkout has uncommitted changes|jq '.theme = "mine"' "$forge/settings/claude.json" >"$c/x"; cp "$c/x" "$forge/settings/claude.json"
