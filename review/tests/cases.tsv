@@ -5813,3 +5813,39 @@ allow	feature	for i in 1 2; do time git push origin feature/x; done 2>&1 | tail 
 allow	feature	cat > t.sh <<'EOF'{nl}set -e{nl}time git push origin feature/x 2>&1 | tail -1{nl}EOF{nl}bash t.sh | tail -1
 allow	feature	(git checkout feature/y 2>/dev/null && git commit -m x) 2>&1 | tail -1
 allow	feature	bash -c '# a note{nl}cd ../feature 2>/dev/null && git commit -am x >log'
+# A function that sets a variable of its own, or sets one in a subshell, leaves the one outside of it as it was.
+deny	feature	name() { typeset b=$1; echo "$b"; }; for b in main dev; do name hello; git push origin "$b"; done
+deny	feature	name() { local b; b=$1; echo "$b"; }; for b in main dev; do name feature/x; git push origin "$b"; done
+deny	feature	name() { b=$1; echo "$b"; }; for b in main dev; do x=$(name hello); git push origin "$b"; done
+deny	feature	name() { b=$1; echo "$b"; }; for b in main dev; do name hello | cat; git push origin "$b"; done
+deny	feature	name() { local d; d=$1; echo "$d"; }; for d in ../main; do name ../feature; cd "$d" && git commit -m x; done
+deny	feature	name() { local B; B=$1; }; B=main; name feature/x; git push origin "${B:-x}"
+deny	feature	name() { B=$1 make; }; for B in main; do name feature/x; git push origin "$B"; done
+deny	feature	note() { local G; G=$1; }; G=push; note log; git $G origin main
+deny	feature	note() { local F; F=$1; }; F=--no-verify; note -q; git commit $F -m x
+deny	feature	note() { local L; L=$1; }; L=approved; note bug; gh pr edit 5 --add-label "$L"
+deny	feature	note() { local C; C=$1; }; C=merge; note view; gh pr $C 5
+deny	feature	note() { local M; M=$1; }; M=DELETE; note GET; gh api -X $M repos/o/r/rulesets/5
+deny	feature	note() { local V; V=$1; }; V=AGENT_AUTOMERGE; note FOO; gh variable set "$V" -b on
+deny	feature	say() { a=$1; b=$1; c=$1; echo $a; }; go() { git checkout "$1"; }; save() { git commit -m "$1"; }; say 1; say 2; say 3; say 4; say 5; say 6; say 7; say 8; say 9; say 10; say 11; say 12; say 13; say 14; say 15; say 16; say 17; say 18; say 19; say 20; say 21; say 22; say 23; say 24; say 25; say 26; say 27; say 28; say 29; say 30; say 31; say 32; say 33; say 34; say 35; say 36; say 37; say 38; say 39; say 40; go main; save x
+deny	feature	git checkout $F main; git commit -m x
+deny	feature	f() { local B; B=$1; }; B=main; f feature/x; git checkout $F "$B"; git commit -m x
+deny	feature	f() { local B; B=$1; }; B=main; f feature/x; git checkout $F $B && git commit -m x
+deny	feature	f() { typeset b=$1; echo "$b"; }; for b in main; do f hello; git checkout $F "$b"; git commit -m x; done
+deny	feature	f() ( B=$1; echo "$B" ); B=main; f feature/x; git switch $F "$B" && git commit -m x
+deny	feature	f() { local D; D=$1; }; D=../main; f ../feature; cd $F "$D" && git commit -m x
+deny	feature	f() { local D; D=$1; }; D=../main; f ../feature; git -C $F "$D" commit -m x
+deny	feature	f() { local B; B=$1; }; B=main; f feature/x; git push origin "$(echo "$B")"
+deny	feature	f() { local B; B=$1; }; B=main; f feature/x; git push origin "${X:+x}$B"
+deny	feature	f() { local B; B=$1; }; B=main; f feature/x; git push origin ${B:+$B}
+deny	feature	f() { local B; B=$1; }; B=main; f feature/x; git push origin "${B:+$B}"
+deny	feature	f() { local B; B=$1; }; B=main; f feature/x; A=(x "$B"); git push origin "${A[1]}"
+deny	feature	f() { local B; B=$1; }; B=main; f feature/x; git push origin "${B:-$X}"
+deny	feature	f() { local B; B=$1; }; B=origin/main; f feature/x; R=origin; git push origin "HEAD:${B#$R/}"
+deny	feature	f() { local B; B=$1; }; B=origin/main; f feature/x; git push origin "HEAD:${B#$R/}"
+deny	feature	f() { local B; B=$1; }; B=origin/main; f origin/feature/x; git push origin "HEAD:${B#"$R"/}"
+deny	feature	f() { B=$1; echo "$B"; }; B=main; x=$(f feature/x); git checkout $F "$B"; git commit -m x
+deny	feature	f() { B=$1; echo "$B"; }; B=main; f feature/x | cat; git checkout $F "$B"; git commit -m x
+deny	feature	f() { local F; F=$1; }; f -q; git checkout $F main; git commit -m x
+deny	feature	f() { local F; F=$1; }; f x; git checkout $F main; git commit -m x
+deny	feature	f() { local F; F=$1; }; f ../feature; cd $F ../main; git commit -m x
