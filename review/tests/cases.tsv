@@ -4557,6 +4557,30 @@ allow	feature	a() { b "$1"; }; b() { c "$1"; }; c() { git push origin "$1"; }; a
 allow	feature	q() { say "main is protected"; p feature/x; }; say() { echo "$*"; }; p() { git push origin "$1"; }; q
 allow	feature	f() { g; g; g; }; g() { f; f; f; }; f; git commit -m x
 allow	feature	q() { g pr view 5; g pr comment 5 --body-file b.md; }; g() { gh "$@"; }; q
+# A function whose name holds a sign such as a dot, or begins with a digit.
+deny	feature	up.x() { git push origin "$1"; }; up.x main
+deny	feature	up+x() { git push origin "$1"; }; up+x main
+deny	feature	up@x() { git push origin "$1"; }; up@x main
+deny	feature	up%x() { git push origin "$1"; }; up%x main
+deny	feature	up,x() { git push origin "$1"; }; up,x main
+deny	feature	up^x() { git push origin "$1"; }; up^x main
+deny	feature	2up() { git push origin "$1"; }; 2up main
+deny	feature	.up () { git push origin "$1"; }; .up main
+deny	feature	up.x()(git push origin "$1"); up.x main
+deny	feature	function up.x() { git push origin "$1"; }; up.x main
+deny	feature	to.x() { cd ../"$1"; }; to.x main; git commit -m x
+deny	feature	g.x() { git "$@"; }; g.x commit --no-verify -m x
+deny	feature	gh.x() { gh "$@"; }; gh.x pr merge 5 --admin
+deny	feature	f() { up.x main; }; up.x() { git push origin "$1"; }; f
+deny	feature	f() { up@x main; }; function up@x { git push origin "$1"; }; f
+allow	feature	up.x() { git push origin "$1"; }; up.x feature/x
+allow	feature	2up() { git push origin "$1"; }; 2up feature/x
+allow	feature	up.x() { echo "$1"; }; up.x main; git push origin feature/x
+allow	feature	up.x() { git push origin "$1"; }; up_x main; up.x feature/x
+allow	feature	f() { up.x feature/x; }; up.x() { git push origin "$1"; }; f
+allow	feature	to.x() { cd "$1"; }; (to.x ../main); git commit -m x
+allow	feature	python3 - <<'EOF'{nl}import db{nl}db.close(){nl}EOF{nl}git commit -m x && git push origin feature/x
+allow	feature	A=(); A+=(); B[1]=x; git push origin feature/x
 # A link to a folder, made in the same command or there before.
 deny	feature	ln -s ../main l && cd l && git commit --allow-empty -m x
 deny	feature	ln -s ../main l; cd l; git commit --allow-empty -m x
