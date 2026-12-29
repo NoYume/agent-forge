@@ -540,7 +540,7 @@ runs_signoff() {
     read -ra words <<<"$seg"
     find_program
     if (( i < ${#words[@]} )); then
-      base=${words[i]##*/}
+      base=${words[i]%%[<>]*} base=${base##*/}   # `claude<x`
       lead_options "${words[@]:i+1}"
       local rest=" ${words[*]:i+1} "
       case $base in
@@ -755,8 +755,8 @@ fi
 # The Keychain holds the review token and the app's key. Asking whether an item is there is fine.
 # Asking for its value (-w, -g) is not, wherever in the command the item's name and the flag are, and
 # neither is dumping the Keychain.
-if has "${w}security[[:space:]]+dump-keychain" ||
-   { has "${w}security[[:space:]]" && has 'claude-review-oauth|agent-forge-app-key' && has '[[:space:]]-[[:alpha:]]*[wg][[:alpha:]]*([^[:alnum:]_-]|$|claude-review-oauth|agent-forge-app-key)'; }; then
+if has "${w}security[[:space:]<>]([^;&|]*[[:space:]])?dump-keychain" ||
+   { has "${w}security[[:space:]<>]" && has 'claude-review-oauth|agent-forge-app-key' && has '[[:space:]]-[[:alpha:]]*[wg][[:alpha:]]*([^[:alnum:]_-]|$|claude-review-oauth|agent-forge-app-key)'; }; then
   deny "The Keychain holds the review token and the app's key. Only agent-repo-setup reads them."
 fi
 
@@ -2930,7 +2930,7 @@ hold() { # hold <text>
   local text=$1
   while [[ $text == [\!\|]* ]]; do text=${text:1}; done   # an alias of a shell command, and a pipe of less
   [[ $text != ext::* ]] || { text=${text#ext::}; text=${text//[%] /\\ }; }   # git runs such an address, where `% ` is a blank in a word
-  [[ $text =~ ^[[:space:]]*$changed ]] || may_name "$text" || return 0
+  [[ $text =~ $starts_changed ]] || may_name "$text" || return 0
   held+=("$text"); judge_apart "$text"
 }
 run_held() { # run_held <folder>
@@ -3717,7 +3717,7 @@ judge_text() {
   (( ++judged <= 200 )) || give_up
   # The outer shell fills in no \033.
   if (( cautious )); then given=("$1"); else fill_text "$1"; fi
-  [[ $may_run == lines || ! ${given[0]} =~ ^[[:space:]]*$changed ]] || deny "$changed_text"
+  [[ $may_run == lines || ! ${given[0]} =~ $starts_changed ]] || deny "$changed_text"
   # When the time is up, a `tr` that is still at work would print that nobody reads its text.
   text=$(tr '\033\036' '$\n' <<<"${given[0]}" 2>/dev/null)
   # In a text, `gh pr merge <n>` has a placeholder, which a shell would take for a file to read and one to write.
@@ -3753,6 +3753,7 @@ unknown_folder=" The guard can't tell which folder this command means, so it jud
 flagged='[$][{]([(:$"]|[A-Za-z_][A-Za-z0-9_]*(@[A-Za-z]|:([a-gi-km-su-zA-Z&]|[hltu][^}])|[,^][^,^]|(,,|\^\^)[^}]))'
 flagged_text="The guard can't tell what this expansion gives (a flag or a modifier such as \${(L)A} or \${A:r}), and it stands where a command, a branch or a flag is named. Write that word out."
 changed=$'(`|\\$[({])\002'   # a substitution that prints a changed text
+starts_changed=$'(^|[;&|({\n\036])[[:space:]]*'$changed   # as the first word of a command
 starts='git- gh curl bash zsh dash ksh fish sh source eval exec env sudo'
 changed_text="This hands a shell a text that another program changes first, such as base64, rev or sed, so the guard can't tell what runs. Write the commands out."
 could_not_read="The guard could not read this command to its end, so it can't tell what it commits, pushes or changes on GitHub. Split a command that holds more than 100 others, where a '\$( )' counts for two, run that part on its own, and put long text in a file with the Write tool."
@@ -3781,7 +3782,7 @@ answer_of() {
 # fills, an `echo` further on in a substitution, a `#` with a variable in its pattern, an operator with braces in its word,
 # and a word that may be none beside a command that moves HEAD or names a folder.
 may_be_empty="[[:space:]]([\$\`]|\"\\\$(@|\\{@|\\{[A-Za-z0-9_]+\\[@))" moves='(checkout|switch|rebase|symbolic-ref|bisect|stash)'
-either='\$\{([A-Za-z0-9_]+(#[^{}]*\$|[^{}]*\$\{)|[^{}]*(\+|[]@*#?!$]:?[-=]|\[[1-9][0-9]*\]))|[A-Za-z0-9_]\+?=\(|(\$\(|`)([^()`]|\(([^()]|\([^()]*\))*\))+(echo|printf)[[:space:]]'"|$moves.*$may_be_empty|$may_be_empty.*$moves|(-C|cd|pushd|branch)([[:space:]][^;&|]*)?$may_be_empty"
+either='\$\{([A-Za-z0-9_]+(#[^{}]*\$|[^{}]*\$\{)|[^{}]*(\+|[]@*#?!$]:?[-=]|\[[1-9][0-9]*\]))|[A-Za-z0-9_]\+?=\(|(\$\(|`)([^()`]|\(([^()]|\([^()]*\))*\))+(echo|printf)[[:space:]]'"|$moves.*$may_be_empty|$may_be_empty.*$moves|(-C|cd|pushd|branch)([[:space:]<>][^;&|]*)?$may_be_empty"
 for reading in 1 2 3; do
   cautious=$(( reading == 2 )) doubting=$(( reading == 3 ))
   (( ! cautious )) || [[ $cmd == *[\$\`{*?[]* || $cmd == *for* || $cmd == *cd* || $cmd == *pushd* || $cmd == *popd* ]] || continue   # both read it alike
