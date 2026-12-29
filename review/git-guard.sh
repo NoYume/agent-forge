@@ -19,7 +19,8 @@
 #   - The review token and the app's key in the Keychain are never read, and the environments
 #     and their secrets are never written: only `agent-repo-setup` does either.
 #   - Running `signoff-agent-pr` or its Touch ID helper `touchid.swift` is the user's. This and `agent-automerge resume` count
-#     also behind another program, through a pipe, or as a copy or a link that the same command makes.
+#     also behind another program, through a pipe, or as a copy or a link that the same command makes. A command that names
+#     one of them is refused when it is too long to read: more than 4000 bytes, and for `agent-automerge` more than 20000.
 #   - No `env -S`: env cuts its string into words by rules of its own, so the guard can't tell what it runs.
 #   - Nothing passes when a tool that the guard needs for its answer is missing or fails, or when it gets no command.
 # Commits and pushes, in every repo (linked worktrees count as their main repo):
@@ -447,7 +448,7 @@ names_automerge=0
 # The longest command checked, in bytes (the C locale counts a multibyte character as several, which only errs
 # toward denying). Bash 3.2 is quadratic on a backslash-heavy command in a multibyte locale: 8000 took 20 s there.
 signoff_max=4000
-signoff_too_long() { local LC_ALL=C; (( ${#cmd} > signoff_max )); }
+signoff_too_long() { local LC_ALL=C; (( ${#cmd} > ${1:-signoff_max} )); }   # signoff_too_long [another limit]
 # One simple command per line, and a line of \001PIPE where a | was. Each is written as soon as it
 # is cut, so a long word costs a pass over it, not a copy per character.
 simple_commands() {
@@ -658,7 +659,7 @@ reads_signoff() {
         continue ;;
       text)
         reads_signoff "$(tr '\033\036' '$\n' <<<"${fields[2]:-}")"
-        case $? in 0) return 0 ;; 1) known=1 ;; esac
+        case $? in 0) return 0 ;; 1) known=1 ;; 2) return 2 ;; esac
         continue ;;
       run) ;;
       *) continue ;;
@@ -1376,10 +1377,10 @@ if (( names_signoff )); then
   reads_signoff "$cmd"; rc=$?
   case $rc in 1) ;; 2) deny "$could_not_check" ;; 3) deny "$signoff_unsure" ;; *) deny "$signoff_reason" ;; esac
 fi
-if (( names_automerge )) && ! signoff_too_long; then
-  signoff_names='(agent-automerge)([^[:alnum:]_-]|$)' copies=' ' texts=0
-  reads_signoff "$cmd"; rc=$?
-  (( rc == 1 || rc == 2 )) || deny "$resume_reason"
+if (( names_automerge )); then
+  signoff_names='(agent-automerge)([^[:alnum:]_-]|$)' copies=' ' texts=0 rc=2
+  signoff_too_long 20000 || { reads_signoff "$cmd"; rc=$?; }   # reads_signoff takes at most 4 s for that many bytes
+  (( rc == 1 )) || deny "$resume_reason"   # one that can't be read may hold a `resume`
 fi
 
 shopt -u patsub_replacement 2>/dev/null   # bash 5.2 gives an `&` in the replacement a meaning
