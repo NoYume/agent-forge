@@ -57,6 +57,8 @@ Iterate until the user approves the breakdown.
 
 ### 5. Publish the tickets
 
+Before you publish to a tracker, look up which repo or project it is and name it to the user. In a fork, `gh` can pick the upstream repo, so check with `gh repo view --json nameWithOwner` and pass the repo to every `gh` call with `-R`. If the user doesn't own it, publish only after they confirm that repo.
+
 Publish the approved tickets. **How** depends on where they go; the tickets are the same either way, only the shape of the blocking edges changes:
 
 - **Local files** → write one file per ticket under `.scratch/<feature-slug>/issues/<NN>-<slug>.md`, numbered from `01` in dependency order (blockers first). Each file's "Blocked by" lists the numbers/titles it depends on. Use the per-ticket file template below: one ticket per file, never a single combined file.
