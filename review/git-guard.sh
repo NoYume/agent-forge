@@ -3228,7 +3228,10 @@ judge_update() {
     fi
     new=1
   done
-  (( ! new )) || deny "$branch takes in only what it is on GitHub: git pull --ff-only, or git merge --ff-only origin/$branch. Everything else reaches it through a PR: gh pr create --base dev.$dash$cd_note$absent"
+  (( new )) || return 0
+  # Here the name of the branch helps in place of a dash, also where the checkout may fail.
+  (( k < 0 )) || [[ -n $dash || ${moved_trees[k]} != "$tree" ]] || dash=${moved_dash[k]}
+  deny "$branch takes in only what it is on GitHub: git pull --ff-only, or git merge --ff-only origin/$branch. Everything else reaches it through a PR.${dash:- If this command checks out another branch first, do that in a command of its own.}$cd_note$absent"
 }
 
 # The long flags of these commands of gh that take a value. gh reads the word behind any other as a word of its own.
