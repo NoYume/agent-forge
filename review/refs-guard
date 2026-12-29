@@ -239,7 +239,7 @@ has() { git rev-parse -q --verify "$1" >/dev/null; }
 half() {
   local begun="git $1 is half done. This"
   [ "$verb" = "$1" ] || [ "$verb" = commit ] || return 1
-  case $verb$words in "commit "* | *" --cont"* | *" --skip "* | *" --resolved "* | "am "*" -r "*)
+  case $verb$words in "commit "* | *" --cont"* | *" --skip "* | *" --resolved "* | "am"*" -r "*)
     begun="git $1 was half done before this command. If you began it, this" ;;
   esac
   echo "$begun takes it back, and what was resolved by hand goes with it: $2${3:+$newline$3}"
