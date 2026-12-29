@@ -28,7 +28,7 @@ Many of these commands are variants of one gap, so 240 is no count of separate h
 
 ## Not in this change
 
-- The guard's own rules. The guard stays in front, and it alone covers merges on GitHub, labels, settings and skipped hooks.
+- What only the guard can judge: merges and labels on GitHub, settings and skipped hooks. The guard stays in front.
 - Daniel's own terminal and other harnesses. The hook is set only in Claude's sessions.
 - A command that sets out to get around the hook.
 
@@ -95,6 +95,15 @@ The guard lets each of these commands pass on the three branches.
 
 It doesn't say how to switch the hook off.
 
+## What the guard adds
+
+The guard reads the command before git starts, so it holds what the hook can't:
+
+- It refuses a command that sets, changes or drops git's variables of the session, or that moves a branch or pushes with a git that starts without them. An ordinary `env -i` would otherwise leave the hook out, and nobody would notice.
+- It refuses a local merge or pull of another branch into `main` or `dev` as well. The agent then reads the reason before anything has changed, and nothing has to be taken back.
+
+The guard leaves some of this to the hook: a merge where only a run would tell the folder, a merge or a pull where only a run would tell the name of the remote's branch, and a `git update-ref` in a clone that the same command makes. Where only a run would tell which branch is checked out, as behind `gh pr checkout 5`, it takes the merge for one into the branch that was checked out before, as it does with a commit.
+
 ## A fault in the hook
 
 The script ends early when none of the three branches is in the list that git hands it. Up to that point it starts no other program for a branch that moves. For a push it starts `ps` and `git config`, and goes on without an answer. dash reads a script piece by piece, so an error further down never reaches this usual case.
@@ -121,13 +130,13 @@ At session start `scripts/doctor.sh` prints a line when the first `git` on the P
 
 The hook stops accidents. These kinds of command get past it:
 
-- one that switches the hook off, or that starts git without the session's variables;
+- one that switches the hook off, or that starts git without the session's variables, in a way that the guard doesn't see;
 - one that changes what an exception looks at;
 - one that writes git's files without git, or uses another git program;
 - a few commands of git itself that start no hook;
 - a push with `--mirror` on its command line while `ps` gives no answer.
 
-The guard refuses some of them. For a push to GitHub the repo's rulesets are the layer behind both, and nothing here replaces them.
+For a push to GitHub the repo's rulesets are the layer behind both, and nothing here replaces them.
 
 The hook also refuses a few harmless steps, because they look like any other move:
 
