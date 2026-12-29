@@ -33,7 +33,8 @@
 #     Any other merge into one of them is refused, and so is a pull of another branch, a `git update-ref` to another commit, a
 #     `git symbolic-ref` that ties one of them to another branch, and a `git branch` that renames or copies one to such a name in a
 #     repo that has a branch of a remote.
-#   - Claude opens no PR into main, and moves none there, in a repo whose origin has a dev: the user opens the one from dev.
+#   - Claude opens no PR into main, and moves none there, in a repo whose origin has a dev: the user opens the one from dev. This
+#     holds for each such repo, also for somebody else's.
 #   - A push that doesn't say where a branch goes (`git push`, `git push origin x`) is judged by the settings that git
 #     takes for it: `remote.<name>.push`, `remote.<name>.mirror`, and `push.default` with the branch's upstream. A `-c` of
 #     the push itself counts as in git. What else the command sets, with `git config` for example, can only refuse more.
@@ -3246,7 +3247,7 @@ sync_reason="'gh repo sync' with a repo's name writes to that repo on GitHub, an
 # judge_base <base> <repo>: a PR into main is refused where that repo has a dev on GitHub. That is the repo of this folder,
 # when origin has a dev here and gh takes origin for it. Without a base, gh takes the one in the branch's config, or the default
 # branch, here from origin/HEAD.
-base_reason="Only the user opens a PR into main, from dev. Say that yours goes into dev: --base dev."
+base_reason="Your PRs go into dev: --base dev. If this project takes its PRs into main, give the user the command."
 judge_base() {
   local base=${1#refs/heads/} repo=$2 key value url='' ours=1
   [[ ( -z $base || $base =~ ^(main|master)$ ) && $repo != *[\$\`]* ]] || return 0
