@@ -164,6 +164,9 @@ refused "the same by a file address" "git push 'file://$tmp/w/other' HEAD:dev"
 check "push into another folder: nothing moved there" test "$(git -C ../other rev-parse main; git -C ../other for-each-ref refs/heads/dev)" = "$other"
 passes "push into another folder: its dev on GitHub, from a source with a space" "git push ../other 'origin/dev^{/dev2|two words}:refs/heads/dev'"; git -C ../other branch -q -D dev
 refused "push into the same folder" 'git push . HEAD:main'
+refused "push into another folder, from a source with a backslash" "git push ../other 'HEAD^{/y|\\c}:refs/heads/dev'"
+git clone -q "$U" '../a\nb'; refused "push into a folder with a backslash in its name" "git push '../a\\nb' HEAD:dev"
+check "push into a folder with a backslash in its name: the message has the name" grep -qF 'w/a\nb, ' "$tmp/said"
 # into <address> <repo>: a push there is refused, and the message names the repo that git finds.
 into() { refused "push to $1" "git push '$1' HEAD:dev"; check "push to $1: the message names the repo" grep -qF "in $2, " "$tmp/said"; }
 # git takes ../other.git for ../other when that is no repo, and it knows several ways to write the same address.
@@ -530,7 +533,7 @@ refused "a new project: a remote that has a main already" 'git push --force orig
 # --- Exception 4: a local copy may go when the remote has all of it.
 fresh; git branch -q dev origin/dev
 passes "delete: a local dev that the remote has" 'git branch -D dev && git switch dev && git switch main'
-for option in '-q -D' -qD -Dq -df '--del --force'; do passes "delete: with git branch $option" "git branch $option dev && git switch dev && git switch main"; done
+for option in '-q -D' -qD -Dq -df '--delete --force'; do passes "delete: with git branch $option" "git branch $option dev && git switch dev && git switch main"; done
 passes "delete: behind a setting with a space" 'git -c user.name="A B" branch -D dev && git switch dev && git switch main'
 passes "delete: the same from another folder" "cd / && git -C '$tmp/w/r' branch -D dev"
 git switch -q dev; git commit -q --allow-empty -m own; git switch -q main

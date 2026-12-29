@@ -74,7 +74,7 @@ branch_of() {
   esac
 }
 refuse() { # refuse <what> [<what the command leaves behind, and what takes it back>]
-  echo "refs-guard: refused $1. Work on a branch of your own and open a PR into dev.${2:+$newline$2}${newline}If the user wants this very step, give them the command." >&2
+  printf '%s\n' "refs-guard: refused $1. Work on a branch of your own and open a PR into dev.${2:+$newline$2}" "If the user wants this very step, give them the command." >&2
   exit 1
 }
 # fails <command>: a command that ends with an error has answered nothing, so the step is refused. git starts some steps a second
@@ -127,7 +127,7 @@ if [ $# = 2 ]; then
   if [ "$hit" = mirror ]; then   # each branch goes that is there and not here
     what="a push with --mirror to $1"
     there=$(git ls-remote --branches "$2" refs/heads/main refs/heads/master refs/heads/dev) || fails "git ls-remote"
-    lines=$lines$(echo "$there" | while read -r old ref; do
+    lines=$lines$(printf '%s\n' "$there" | while read -r old ref; do
       [ -z "$ref" ] || git rev-parse -q --verify "$ref" >/dev/null || echo "(delete) 0 $ref $old"
     done)
   fi
@@ -167,7 +167,8 @@ EOF
   place=$(git rev-parse --absolute-git-dir 2>/dev/null) || refuse "$unclear"
   place=${place%/.git}
   push=1
-  lines=$(echo "$lines" | while read -r _ new ref _; do [ -z "$ref" ] || echo "- $new $ref"; done)
+  # Not with echo: a source can hold a backslash, and dash's echo reads it.
+  lines=$(printf '%s\n' "$lines" | while read -r _ new ref _; do [ -z "$ref" ] || echo "- $new $ref"; done)
 fi
 
 # --- A branch that moves.
@@ -218,7 +219,7 @@ follows() {
   # After `git pull origin HEAD` the line holds the address alone, and refs/remotes/origin/HEAD says which branch that is.
   fetched=$(sed -n "s#^${new}[[:space:]]*\([^ ]*\)\$#\1#p" "$(git rev-parse --git-path FETCH_HEAD)" 2>/dev/null | names)
   [ -n "$fetched" ] && printf '%s\n' "$remotes" | while read -r name address _; do
-    [ "$(git symbolic-ref -q "refs/remotes/$name/HEAD")" != "refs/remotes/$name/$branch" ] || echo "$address"
+    [ "$(git symbolic-ref -q "refs/remotes/$name/HEAD")" != "refs/remotes/$name/$branch" ] || printf '%s\n' "$address"
   done | names | grep -Fxi -e "$fetched" >/dev/null
 }
 # drops: the branch goes, and nothing is lost. git packs the branches when it cleans up, and then removes the file of each one
