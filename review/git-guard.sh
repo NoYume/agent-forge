@@ -975,7 +975,7 @@ read_commands() {
       else if (script && word ~ /^-[a-zA-Z]*n/) script = 0     # it only checks
       else if (script && word ~ /^-[a-zA-Z]*[cs]/) { runs_text = 1; script = 0 }
       else if (script && word ~ /[oO]$/) script = 2
-      else if (front && word ~ /[$`\/]/ && word !~ /^([A-Za-z_][A-Za-z0-9_]*\+?=.*|.*\/(ba|z|da|k|fi)?sh)$/) runs_file(word)
+      else if (front && word ~ /[$`\/]/ && word !~ /^([A-Za-z_][A-Za-z0-9_]*(\+|\[[^=]*\])?=.*|.*\/(ba|z|da|k|fi)?sh)$/) runs_file(word)
       else if (!front || word ~ /=/) named[base(word)]
       if (word ~ /^([^=]*\/)?(ba|z|da|k|fi)?sh$/ || (front && base(word) ~ /^(source|[.]|(ba|z|da|k|fi)?sh|[$](BASH|SHELL))$/)) {
         if (front || last !~ /^(-s|--shell)$/) keep = script = 1   # not in `shellcheck -s bash x.sh`, but in `sudo -s bash`
@@ -984,10 +984,10 @@ read_commands() {
       more = ends; for (k = nested; more > 0 && k > 0; k--) if (loops[k] != "{") { breaks[k] = 1; more-- }
       if (front && word ~ /^(echo|printf)$/) { says = length(line word) + 3; printf_ = word == "printf" }
       if (at) {   # no word yet but variables, options and commands that run another one
-        if (front && word ~ /^([A-Za-z_][A-Za-z0-9_]*\+?=.*|read|unset|shift)$/) sets = 1
+        if (front && word ~ /^([A-Za-z_][A-Za-z0-9_]*(\+|\[[^=]*\])?=.*|read|unset|shift)$/) sets = 1
         if (front && word ~ /^(exec|([^=]*\/)?(sudo|doas|g?env|time|nice|stdbuf|timeout|xargs|caffeinate|xcrun))$/) { runner = base(word); sub(/^genv/, "env", runner) }
         if (!value && base(word) !~ /^(git(-[a-z-]+)?|gh|scalar|cd|pushd|popd|echo|printf|test|\[\[?|true|false|:|set|shopt|exit|return|break|continue|sleep|wait|ls|cat|pwd|rm|mv|cp|mkdir|touch|chmod|grep|rg|sed|awk|head|tail|sort|uniq|wc|cut|tr|tee|diff|jq|date|which|type|basename|dirname|mktemp|curl|wget)$/) other = word
-        at = (last " " word) !~ /^command -[vV]$/ && (value || last ~ /^(function|for)$/ || word ~ /^([A-Za-z_][A-Za-z0-9_]*\+?=.*|-.*|[0-9.]+[smhd]?|([^=]*\/)?(sudo|doas|g?env|time|nohup|setsid|caffeinate|nice|stdbuf|timeout|xargs|xcrun)|exec|command|builtin|noglob|nocorrect|repeat|coproc|export|local|declare|readonly|typeset|function|for|if|while|until|then|do|else|elif|!|\{)$/)
+        at = (last " " word) !~ /^command -[vV]$/ && (value || last ~ /^(function|for)$/ || word ~ /^([A-Za-z_][A-Za-z0-9_]*(\+|\[[^=]*\])?=.*|-.*|[0-9.]+[smhd]?|([^=]*\/)?(sudo|doas|g?env|time|nohup|setsid|caffeinate|nice|stdbuf|timeout|xargs|xcrun)|exec|command|builtin|noglob|nocorrect|repeat|coproc|export|local|declare|readonly|typeset|function|for|if|while|until|then|do|else|elif|!|\{)$/)
         if (!at) { program = base(word); if (word ~ /[$`]/) varies = 1 } else other = ""   # it was no command, but a word in front of one
       } else at = word ~ /^-(exec|ok)(dir)?$/   # of find
       if (leads) {   # still among the words a command can start with
@@ -1494,6 +1494,7 @@ cautious=0 doubting=0
 # Whether $1 can be the name of a variable. bash runs a `$( )` that stands in the brackets of a name, when it looks up the
 # variable, sets it or takes it for a number. So each function that gets a name out of the command asks this first.
 is_name() { [[ $1 =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; }
+braced=$'^(.*([$][{]?[A-Za-z_][A-Za-z0-9_]*|\035)\\[[^][{}]*)[$][{](#?)([A-Za-z_][A-Za-z0-9_]*)(\\[[@*]\\])?[}]([^A-Za-z0-9_].*)$'   # a variable with braces in an index
 lookups=0   # the costly ones so far: past 300 a word stays as it is, or is denied in a loop, so that the hook ends in time
 known() {
   local rest whole name op value top is_set count=0 before closed='^("'\''*"|'\''"*'\'')*$' variable='\$(\{([A-Za-z_][A-Za-z0-9_]*|[0-9]+)([^{}]*)\}|([A-Za-z_][A-Za-z0-9_]*))'
@@ -1506,6 +1507,12 @@ known() {
   (( ! again || lookups < 300 )) || give_up
   # shellcheck disable=SC2016
   rest=${1//'$(pwd)'/$here}
+  while [[ $rest == *'['*'${'* && ${#rest} -le 2000 && $rest =~ $braced ]]; do   # `${A[${i}]}` is `${A[$i]}`
+    if [[ -n ${BASH_REMATCH[3]} ]]; then rest="${BASH_REMATCH[1]}\$#${BASH_REMATCH[6]}"; else rest="${BASH_REMATCH[1]}\$${BASH_REMATCH[4]}${BASH_REMATCH[5]}${BASH_REMATCH[6]}"; fi   # only a run tells how many there are
+  done
+  while (( arrays && ! cautious )) && [[ $rest =~ ^(.*)\$([A-Za-z_][A-Za-z0-9_]*)(\[[^][{}]+\])(.*)$ ]] && name=set_${BASH_REMATCH[2]} && [[ ${!name:-} == $'\035'* ]]; do
+    rest="${BASH_REMATCH[1]}\${${BASH_REMATCH[2]}${BASH_REMATCH[3]}}${BASH_REMATCH[4]}"   # zsh's `$A[2]`
+  done
   [[ ! $rest =~ ^(.*)\$([A-Za-z_][A-Za-z0-9_]*):([ehlrtu])$ ]] || rest="${BASH_REMATCH[1]}\${${BASH_REMATCH[2]}:${BASH_REMATCH[3]}}"   # zsh's `$A:t`
   if [[ $doubting == 1 && ( $rest == *[-+=]* || $rest == *echo* || $rest == *printf* ) ]] && (( ${#1} <= 2000 )); then
     take_given "$rest"; rest=$filled
@@ -1545,17 +1552,41 @@ known() {
 }
 # pick <array, as set_variable keeps it> <what stands behind its name>: puts in items its words, or those that a `[1]` or a
 # `[@]:1:2` takes, and then takes that off op. zsh counts from 1 and bash from 0: the first reading does the one, and the
-# third the other.
+# third the other. A word `[key]=x` is what `A[key]=x` sets. When only a run would tell which word a `[$i]` takes, it is the first
+# that names a protected branch, or else none is known.
 pick() {
-  local n nth='^\[(-?[1-9][0-9]{0,3}|0)\](.*)$' slice='^(\[[@*]\]): ?(-?[1-9][0-9]{0,3}|0)(:([1-9][0-9]{0,3}|0))?$'
+  local n at first turn each filled plain=() keys=() words=() nth='^\[([^]@*][^]]*)\](.*)$' slice='^(\[[@*]\]): ?(-?[1-9][0-9]{0,3}|0)(:([1-9][0-9]{0,3}|0))?$'
+  local keyed=$'^\034?\\[([^]]*)\\]=(.*)$' risky=$'\035(\034?\\[[^]\035]*\\]=)?(([^\035]*[+:/])?(main|master|dev))\035' all=$1
   IFS=$'\035' read -ra items <<<"${1#?}"
-  if [[ $2 =~ $nth ]]; then
-    n=${BASH_REMATCH[1]} index='[0]' op=${BASH_REMATCH[2]}
+  if [[ $all == *']='* ]]; then
+    for each in "${items[@]}"; do
+      if [[ $each =~ $keyed ]]; then keys+=("${BASH_REMATCH[1]}") words+=("${BASH_REMATCH[2]}"); else plain+=("$each"); fi
+    done
+    items=("${plain[@]}" "${words[@]}")
+  else plain=("${items[@]}"); fi
+  if [[ $2 =~ $slice ]]; then
+    n=${BASH_REMATCH[2]} index=${BASH_REMATCH[1]} op=''
+    (( ! ${#keys[@]} )) || return 0   # their order isn't known, so each may be one of those
+    (( n >= 0 )) || (( n += ${#items[@]} ))
+    if (( n < 0 )); then items=(); else items=("${items[@]:n:${BASH_REMATCH[4]:-9999}}"); fi
+    return
+  fi
+  [[ $2 =~ $nth ]] || return 0
+  first=${BASH_REMATCH[1]//[\"\']/} each=${BASH_REMATCH[2]} items=() index=''   # index is `[0]` once the word is known
+  known "$first"; at=$filled
+  for turn in 0 1; do   # `${A[i]}` is `${A[$i]}`, but in an array with words for keys
+    if (( turn )); then filled=set_$at; [[ $at =~ ^[A-Za-z_][A-Za-z0-9_]*$ && -n ${!filled:-} ]] || break; at=${!filled}; fi
+    for (( n = ${#keys[@]} - 1; n >= 0; n-- )); do [[ ${keys[n]} != "$at" ]] || { items=("${words[n]}") index='[0]'; break 2; }; done
+  done
+  if [[ -z $index && $at =~ ^(-?[1-9][0-9]{0,3}|0)$ && ( ${#keys[@]} == 0 || $at != -* ) ]]; then
+    n=$at
     (( n <= 0 || doubting )) || (( n-- ))
-  elif [[ $2 =~ $slice ]]; then n=${BASH_REMATCH[2]} index=${BASH_REMATCH[1]} op=''
-  else return; fi
-  (( n >= 0 )) || (( n += ${#items[@]} ))
-  if (( n < 0 )); then items=(); elif [[ $index == '[0]' ]]; then items=("${items[@]:n:1}"); else items=("${items[@]:n:${BASH_REMATCH[4]:-9999}}"); fi
+    (( n >= 0 )) || (( n += ${#plain[@]} ))
+    if (( n >= 0 && n < ${#plain[@]} )); then items=("${plain[n]}") index='[0]'; elif (( ! ${#keys[@]} )); then index='[0]'; fi
+  fi
+  # A key that isn't known may be this one, and a variable that the command counts up may have another number by then.
+  if [[ -z $index || ${keys[*]} == *[\$\`]* || ( $at != "$first" && ( $cmd == *'(('* || $cmd == *'let '* ) ) ]] && [[ $all =~ $risky ]]; then items=("${BASH_REMATCH[2]}") index='[0]'; fi
+  [[ -z $index ]] || op=$each
 }
 # For a variable of `known` that holds an array or has an index, in the word $1: puts in value the words that it gives, with
 # a blank between them, and takes the index off op. For `$A` that is each word, as in zsh, in the second reading the first
@@ -1564,7 +1595,7 @@ pick() {
 of_array() {
   local all=1 index='' items=() each
   [[ $doubting == 0 || $op == '['* ]] || { value=''; return; }
-  if [[ $value == $'\035'* && $op == '['* && $op != '['[@*]']' ]]; then
+  if [[ $value == $'\035'* && ( $value == *']='* || ( $op == '['* && $op != '['[@*]']' ) ) ]]; then
     pick "$value" "$op"
     value=$'\035'; for each in "${items[@]}"; do value+=$each$'\035'; done
   fi
@@ -1712,8 +1743,14 @@ operate() {
   esac
 }
 # In the second reading a `+=` counts for nothing, because the shell may skip it or run it in a shell of its own.
-set_variable() { # set_variable NAME=value, or NAME+=value
+set_variable() { # set_variable NAME=value, NAME+=value or NAME[key]=value
   local rest name=set_${1%%=*} text=${1#*=}
+  if [[ $name == *']' ]]; then   # it gets both keys, `i` and the value of i, because the guard can't tell which one counts
+    rest=${name#*\[} rest=${rest%?} name=${name%%\[*}
+    text=$'\035['$rest]=$text$'\035'
+    [[ ! $rest =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || { rest=set_$rest; [[ -z ${!rest:-} ]] || text+="[${!rest}]=${text#*\]=}"; }
+    name+=+
+  fi
   is_name "${name%+}" || return 0
   (( ! cautious )) || [[ $name != *+ ]] || return 0
   known "$text"
@@ -3820,7 +3857,7 @@ judge() {
           # The value of a variable is no assignment, but for the text of an eval and behind an `export`, and nor is what
           # stands behind it. The same goes for a word that a call hands on.
           (( (first && ${#words[@]} - k > handed) || names || sets != 1 )) || [[ ${may_run:-} == lines || ( ${may_run:-} == eval && $k -lt ${#split[@]} ) ]] || sets=2
-          (( sets == 1 )) && [[ ${words[k]%%=*} =~ ^[A-Za-z0-9_]+[+]?$ ]] && set_variable "${words[k]}"
+          (( sets == 1 )) && [[ ${words[k]%%=*} =~ ^[A-Za-z0-9_]+([+]|\[.*\])?$ ]] && set_variable "${words[k]}"
           { (( ! sets )) && [[ -z $in_env ]]; } || [[ ! ${words[k]} =~ $holds_command ]] || hold_variable "${words[k]}" ;;
         \$*=*[!\}] | \`*=*) (( names || sets != 1 )) || [[ ${may_run:-} == lines ]] || sets=2 ;;   # a `$(true A=)` makes what follows a word
         [!\$]*=* | -* | [0-9]* | builtin | noglob | nocorrect | coproc) ;;
