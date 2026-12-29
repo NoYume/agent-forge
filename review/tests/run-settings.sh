@@ -231,7 +231,8 @@ state 'del(.env.CLAUDE_CODE_SHELL_PREFIX)' . .
 go scripts/settings.sh pull; has "a pull without the variable says so" "the live file doesn't name home-guard, so it is out of $forge/settings/claude.json too" "$out"
 go scripts/settings.sh pull; is "the next pull has nothing to say" "0 pulled into $forge/settings/claude.json" "$rc $out"
 
-# --- What push refuses.
+# --- What push refuses. On a Mac a wrapper that protects nothing is refused for that. So these here turn the answer open into
+# shut, and each has only its own fault on every system.
 world push
 cp "$live" "$c/before"
 mkdir "$c/home/.claude/hooks"; prefix=$c/home/.claude/hooks/home-guard
@@ -244,15 +245,15 @@ done <<'EOF'
 a command that it starts does nothing|
 a command that it starts does nothing|#!/bin/bash\n
 it ends with status 1 for a command whose own status is 2|#!/bin/bash\nexit 1\n
-it ends with status 0 for a command whose own status is 2|#!/bin/bash\nbash -c "$1"\nexit 0\n
-it ends with status 1 for a command whose own status is 2|#!/bin/bash\nbash -c "$1"\nexit 1\n
-it ends with status 2 for a command whose own status is 0|#!/bin/bash\nbash -c "$1"\nexit 2\n
-it ends with status 1 for a command whose own status is 0|#!/bin/bash\nbash -c "$1"; rc=$?\n(( rc )) && exit $rc\n
-it ends with status 2 for a command whose own status is 3|#!/bin/bash\nbash -c "$1" || exit 2\n
-it ends with status 143 for a command whose own status is 2|#!/bin/bash\nbash -c "$1"\nkill $$\n
-a command that it starts doesn't get its stdin|#!/bin/bash\nbash -c "$1" </dev/null\n
-it doesn't end within 5 seconds|#!/bin/bash\nbash -c "$1"\nsleep 7\n
-it doesn't end within 5 seconds|#!/bin/bash\nbash -c "$1"\nsleep 7 &\n
+it ends with status 0 for a command whose own status is 2|#!/bin/bash\nbash -c "${1//open/shut}"\nexit 0\n
+it ends with status 1 for a command whose own status is 2|#!/bin/bash\nbash -c "${1//open/shut}"\nexit 1\n
+it ends with status 2 for a command whose own status is 0|#!/bin/bash\nbash -c "${1//open/shut}"\nexit 2\n
+it ends with status 1 for a command whose own status is 0|#!/bin/bash\nbash -c "${1//open/shut}"; rc=$?\n(( rc )) && exit $rc\n
+it ends with status 2 for a command whose own status is 3|#!/bin/bash\nbash -c "${1//open/shut}" || exit 2\n
+it ends with status 143 for a command whose own status is 2|#!/bin/bash\nbash -c "${1//open/shut}"\nkill $$\n
+a command that it starts doesn't get its stdin|#!/bin/bash\nbash -c "${1//open/shut}" </dev/null\n
+it doesn't end within 5 seconds|#!/bin/bash\nbash -c "${1//open/shut}"\nsleep 7\n
+it doesn't end within 5 seconds|#!/bin/bash\nbash -c "${1//open/shut}"\nsleep 7 &\n
 broken|#!/bin/bash\necho broken >&2; exit 1\n
 EOF
 go scripts/settings.sh try "$prefix"; is "try with the last of these" "1 broken" "$rc $out"
