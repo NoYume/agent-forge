@@ -62,6 +62,10 @@
 #     (`g() { git "$@"; }; g push`), which is judged at each call, also when another function starts it (`run g push`).
 #   - An expansion whose value only the shell can tell, such as zsh's `${(L)A}`, is refused where it may be a command, a
 #     flag or a branch to push or to commit on, unless its start rules those out (`fix/${(L)A}`).
+#   - One element of an array (`${A[$i]}`) counts as each protected branch, flag, label and command that the command puts into
+#     that array, in any way and at any place, because only a run would tell which one is meant. An element whose number is
+#     written out (`${A[2]}`) counts as the word it stands for, when a single `A=(...)` of plain words sets the array and
+#     nothing else names it.
 #   - Not seen: an alias of git or gh that was set before, one of the shell, or a subcommand from another package
 #     (`git cz`); a script that was already in a file; a file that the command writes for another program than a shell
 #     and runs (`x.py`, `x.mjs`, a `Makefile`); a script that it writes and starts behind a program the guard doesn't
@@ -88,8 +92,9 @@
 #     a `curl` address that has no `repos/` after it. Nor a GraphQL query from a file, the names read by `jq` in another way
 #     than `.reactions.url`, and other programs (`wget`).
 #   - Other forms that aren't seen are kept outside of this repo.
-#   - The guard reads a command up to three times: once working out its loops, patterns, operators and folders, once taking
-#     each of those for a word that only a run would tell, and once taking what may be so: the word of a `${X:+word}` or a
+#   - The guard reads a command up to four times: once working out its loops, patterns, operators and folders, once taking
+#     each of those for a word that only a run would tell, once taking what may be so, and once for the elements of arrays,
+#     again for each word that one may be. What may be so is the word of a `${X:+word}` or a
 #     `${A[0]:-word}` as given, a word that may be empty as no word (`git checkout $F main`), a substitution for what an
 #     `echo` in it prints, and a clone into a folder that is there as one that works when something in front of it may have
 #     emptied the folder. A command that takes more than one to see through gets by, such as a `break` that skips a
@@ -968,14 +973,14 @@ read_commands() {
         if (value && last ~ /[IJ]$/) swap = word
         else if (!value && word ~ /^(-[^EIJLPRSadnsi-]*[IJi]|--replace=)./) { swap = word; sub(/^(-[^EIJLPRSadnsi-]*[IJi]|--replace=)/, "", swap) }
       }
-      if (match(word, /[$][{][A-Za-z_][A-Za-z0-9_]*:?=/)) { sets = 1; name = substr(word, RSTART + 2, RLENGTH - 3); sub(/:$/, "", name); ours[name] }
+      if (match(word, /[$][{][A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?:?=/)) { sets = 1; name = substr(word, RSTART + 2, RLENGTH - 3); sub(/:$/, "", name); ours[name] }
       if (word ~ /^([^=]*\/)?(git(-[a-z-]+)?|cd|pushd|popd|eval|curl|ssh|watch|parallel)$/ || (program ~ takes_command && word ~ /[ \t\036$`]/) || (front && word ~ /^(trap|([^=]*\/)?(rm|mv|mkdir))$|^[^=]*[$`]/) || ((at || last ~ /^[+]/) && word ~ /GIT_/)) keep = 1
       if (script && word !~ /^[-+]/ && script != 2) { runs_file(word); script = 0 }   # the first word after a shell that is no option
       else if (script == 2) script = 1
       else if (script && word ~ /^-[a-zA-Z]*n/) script = 0     # it only checks
       else if (script && word ~ /^-[a-zA-Z]*[cs]/) { runs_text = 1; script = 0 }
       else if (script && word ~ /[oO]$/) script = 2
-      else if (front && word ~ /[$`\/]/ && word !~ /^([A-Za-z_][A-Za-z0-9_]*(\+|\[[^=]*\])?=.*|.*\/(ba|z|da|k|fi)?sh)$/) runs_file(word)
+      else if (front && word ~ /[$`\/]/ && word !~ /^([A-Za-z_][A-Za-z0-9_]*(\[[^=]*\])?\+?=.*|.*\/(ba|z|da|k|fi)?sh)$/) runs_file(word)
       else if (!front || word ~ /=/) named[base(word)]
       if (word ~ /^([^=]*\/)?(ba|z|da|k|fi)?sh$/ || (front && base(word) ~ /^(source|[.]|(ba|z|da|k|fi)?sh|[$](BASH|SHELL))$/)) {
         if (front || last !~ /^(-s|--shell)$/) keep = script = 1   # not in `shellcheck -s bash x.sh`, but in `sudo -s bash`
@@ -984,10 +989,10 @@ read_commands() {
       more = ends; for (k = nested; more > 0 && k > 0; k--) if (loops[k] != "{") { breaks[k] = 1; more-- }
       if (front && word ~ /^(echo|printf)$/) { says = length(line word) + 3; printf_ = word == "printf" }
       if (at) {   # no word yet but variables, options and commands that run another one
-        if (front && word ~ /^([A-Za-z_][A-Za-z0-9_]*(\+|\[[^=]*\])?=.*|read|unset|shift)$/) sets = 1
+        if (front && word ~ /^([A-Za-z_][A-Za-z0-9_]*(\[[^=]*\])?\+?=.*|read|unset|shift)$/) sets = 1
         if (front && word ~ /^(exec|([^=]*\/)?(sudo|doas|g?env|time|nice|stdbuf|timeout|xargs|caffeinate|xcrun))$/) { runner = base(word); sub(/^genv/, "env", runner) }
         if (!value && base(word) !~ /^(git(-[a-z-]+)?|gh|scalar|cd|pushd|popd|echo|printf|test|\[\[?|true|false|:|set|shopt|exit|return|break|continue|sleep|wait|ls|cat|pwd|rm|mv|cp|mkdir|touch|chmod|grep|rg|sed|awk|head|tail|sort|uniq|wc|cut|tr|tee|diff|jq|date|which|type|basename|dirname|mktemp|curl|wget)$/) other = word
-        at = (last " " word) !~ /^command -[vV]$/ && (value || last ~ /^(function|for)$/ || word ~ /^([A-Za-z_][A-Za-z0-9_]*(\+|\[[^=]*\])?=.*|-.*|[0-9.]+[smhd]?|([^=]*\/)?(sudo|doas|g?env|time|nohup|setsid|caffeinate|nice|stdbuf|timeout|xargs|xcrun)|exec|command|builtin|noglob|nocorrect|repeat|coproc|export|local|declare|readonly|typeset|function|for|if|while|until|then|do|else|elif|!|\{)$/)
+        at = (last " " word) !~ /^command -[vV]$/ && (value || last ~ /^(function|for)$/ || word ~ /^([A-Za-z_][A-Za-z0-9_]*(\[[^=]*\])?\+?=.*|-.*|[0-9.]+[smhd]?|([^=]*\/)?(sudo|doas|g?env|time|nohup|setsid|caffeinate|nice|stdbuf|timeout|xargs|xcrun)|exec|command|builtin|noglob|nocorrect|repeat|coproc|export|local|declare|readonly|typeset|function|for|if|while|until|then|do|else|elif|!|\{)$/)
         if (!at) { program = base(word); if (word ~ /[$`]/) varies = 1 } else other = ""   # it was no command, but a word in front of one
       } else at = word ~ /^-(exec|ok)(dir)?$/   # of find
       if (leads) {   # still among the words a command can start with
@@ -1490,11 +1495,11 @@ shopt -u patsub_replacement 2>/dev/null   # bash 5.2 gives an `&` in the replace
 # into a folder that is there as one that works when something in front of it may have emptied the folder (new_clone). It
 # also counts the words of an array from 0, and where it can't tell what a `#` cuts off the name of a branch, it takes that for
 # the remote in front.
-cautious=0 doubting=0
+# A fourth (nth=1) is for one element of an array, and is done again with nth=2 and so on (note_words).
+cautious=0 doubting=0 nth=0 most=0
 # Whether $1 can be the name of a variable. bash runs a `$( )` that stands in the brackets of a name, when it looks up the
 # variable, sets it or takes it for a number. So each function that gets a name out of the command asks this first.
 is_name() { [[ $1 =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; }
-braced=$'^(.*([$][{]?[A-Za-z_][A-Za-z0-9_]*|\035)\\[[^][{}]*)[$][{](#?)([A-Za-z_][A-Za-z0-9_]*)(\\[[@*]\\])?[}]([^A-Za-z0-9_].*)$'   # a variable with braces in an index
 lookups=0   # the costly ones so far: past 300 a word stays as it is, or is denied in a loop, so that the hook ends in time
 known() {
   local rest whole name op value top is_set count=0 before closed='^("'\''*"|'\''"*'\'')*$' variable='\$(\{([A-Za-z_][A-Za-z0-9_]*|[0-9]+)([^{}]*)\}|([A-Za-z_][A-Za-z0-9_]*))'
@@ -1507,12 +1512,6 @@ known() {
   (( ! again || lookups < 300 )) || give_up
   # shellcheck disable=SC2016
   rest=${1//'$(pwd)'/$here}
-  while [[ $rest == *'['*'${'* && ${#rest} -le 2000 && $rest =~ $braced ]]; do   # `${A[${i}]}` is `${A[$i]}`
-    if [[ -n ${BASH_REMATCH[3]} ]]; then rest="${BASH_REMATCH[1]}\$#${BASH_REMATCH[6]}"; else rest="${BASH_REMATCH[1]}\$${BASH_REMATCH[4]}${BASH_REMATCH[5]}${BASH_REMATCH[6]}"; fi   # only a run tells how many there are
-  done
-  while (( arrays && ! cautious )) && [[ $rest =~ ^(.*)\$([A-Za-z_][A-Za-z0-9_]*)(\[[^][{}]+\])(.*)$ ]] && name=set_${BASH_REMATCH[2]} && [[ ${!name:-} == $'\035'* ]]; do
-    rest="${BASH_REMATCH[1]}\${${BASH_REMATCH[2]}${BASH_REMATCH[3]}}${BASH_REMATCH[4]}"   # zsh's `$A[2]`
-  done
   [[ ! $rest =~ ^(.*)\$([A-Za-z_][A-Za-z0-9_]*):([ehlrtu])$ ]] || rest="${BASH_REMATCH[1]}\${${BASH_REMATCH[2]}:${BASH_REMATCH[3]}}"   # zsh's `$A:t`
   if [[ $doubting == 1 && ( $rest == *[-+=]* || $rest == *echo* || $rest == *printf* ) ]] && (( ${#1} <= 2000 )); then
     take_given "$rest"; rest=$filled
@@ -1552,41 +1551,17 @@ known() {
 }
 # pick <array, as set_variable keeps it> <what stands behind its name>: puts in items its words, or those that a `[1]` or a
 # `[@]:1:2` takes, and then takes that off op. zsh counts from 1 and bash from 0: the first reading does the one, and the
-# third the other. A word `[key]=x` is what `A[key]=x` sets. When only a run would tell which word a `[$i]` takes, it is the first
-# that names a protected branch, or else none is known.
+# third the other.
 pick() {
-  local n at first turn each filled plain=() keys=() words=() nth='^\[([^]@*][^]]*)\](.*)$' slice='^(\[[@*]\]): ?(-?[1-9][0-9]{0,3}|0)(:([1-9][0-9]{0,3}|0))?$'
-  local keyed=$'^\034?\\[([^]]*)\\]=(.*)$' risky=$'\035(\034?\\[[^]\035]*\\]=)?(([^\035]*[+:/])?(main|master|dev))\035' all=$1
+  local n nth='^\[(-?[1-9][0-9]{0,3}|0)\](.*)$' slice='^(\[[@*]\]): ?(-?[1-9][0-9]{0,3}|0)(:([1-9][0-9]{0,3}|0))?$'
   IFS=$'\035' read -ra items <<<"${1#?}"
-  if [[ $all == *']='* ]]; then
-    for each in "${items[@]}"; do
-      if [[ $each =~ $keyed ]]; then keys+=("${BASH_REMATCH[1]}") words+=("${BASH_REMATCH[2]}"); else plain+=("$each"); fi
-    done
-    items=("${plain[@]}" "${words[@]}")
-  else plain=("${items[@]}"); fi
-  if [[ $2 =~ $slice ]]; then
-    n=${BASH_REMATCH[2]} index=${BASH_REMATCH[1]} op=''
-    (( ! ${#keys[@]} )) || return 0   # their order isn't known, so each may be one of those
-    (( n >= 0 )) || (( n += ${#items[@]} ))
-    if (( n < 0 )); then items=(); else items=("${items[@]:n:${BASH_REMATCH[4]:-9999}}"); fi
-    return
-  fi
-  [[ $2 =~ $nth ]] || return 0
-  first=${BASH_REMATCH[1]//[\"\']/} each=${BASH_REMATCH[2]} items=() index=''   # index is `[0]` once the word is known
-  known "$first"; at=$filled
-  for turn in 0 1; do   # `${A[i]}` is `${A[$i]}`, but in an array with words for keys
-    if (( turn )); then filled=set_$at; [[ $at =~ ^[A-Za-z_][A-Za-z0-9_]*$ && -n ${!filled:-} ]] || break; at=${!filled}; fi
-    for (( n = ${#keys[@]} - 1; n >= 0; n-- )); do [[ ${keys[n]} != "$at" ]] || { items=("${words[n]}") index='[0]'; break 2; }; done
-  done
-  if [[ -z $index && $at =~ ^(-?[1-9][0-9]{0,3}|0)$ && ( ${#keys[@]} == 0 || $at != -* ) ]]; then
-    n=$at
+  if [[ $2 =~ $nth ]]; then
+    n=${BASH_REMATCH[1]} index='[0]' op=${BASH_REMATCH[2]}
     (( n <= 0 || doubting )) || (( n-- ))
-    (( n >= 0 )) || (( n += ${#plain[@]} ))
-    if (( n >= 0 && n < ${#plain[@]} )); then items=("${plain[n]}") index='[0]'; elif (( ! ${#keys[@]} )); then index='[0]'; fi
-  fi
-  # A key that isn't known may be this one, and a variable that the command counts up may have another number by then.
-  if [[ -z $index || ${keys[*]} == *[\$\`]* || ( $at != "$first" && ( $cmd == *'(('* || $cmd == *'let '* ) ) ]] && [[ $all =~ $risky ]]; then items=("${BASH_REMATCH[2]}") index='[0]'; fi
-  [[ -z $index ]] || op=$each
+  elif [[ $2 =~ $slice ]]; then n=${BASH_REMATCH[2]} index=${BASH_REMATCH[1]} op=''
+  else return; fi
+  (( n >= 0 )) || (( n += ${#items[@]} ))
+  if (( n < 0 )); then items=(); elif [[ $index == '[0]' ]]; then items=("${items[@]:n:1}"); else items=("${items[@]:n:${BASH_REMATCH[4]:-9999}}"); fi
 }
 # For a variable of `known` that holds an array or has an index, in the word $1: puts in value the words that it gives, with
 # a blank between them, and takes the index off op. For `$A` that is each word, as in zsh, in the second reading the first
@@ -1595,7 +1570,7 @@ pick() {
 of_array() {
   local all=1 index='' items=() each
   [[ $doubting == 0 || $op == '['* ]] || { value=''; return; }
-  if [[ $value == $'\035'* && ( $value == *']='* || ( $op == '['* && $op != '['[@*]']' ) ) ]]; then
+  if [[ $value == $'\035'* && $op == '['* && $op != '['[@*]']' ]]; then
     pick "$value" "$op"
     value=$'\035'; for each in "${items[@]}"; do value+=$each$'\035'; done
   fi
@@ -1743,17 +1718,14 @@ operate() {
   esac
 }
 # In the second reading a `+=` counts for nothing, because the shell may skip it or run it in a shell of its own.
-set_variable() { # set_variable NAME=value, NAME+=value or NAME[key]=value
+set_variable() { # set_variable NAME=value or NAME+=value, and for the fourth reading NAME[key]=value
   local rest name=set_${1%%=*} text=${1#*=}
-  if [[ $name == *']' ]]; then   # it gets both keys, `i` and the value of i, because the guard can't tell which one counts
-    rest=${name#*\[} rest=${rest%?} name=${name%%\[*}
-    text=$'\035['$rest]=$text$'\035'
-    [[ ! $rest =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || { rest=set_$rest; [[ -z ${!rest:-} ]] || text+="[${!rest}]=${text#*\]=}"; }
-    name+=+
-  fi
   is_name "${name%+}" || return 0
   (( ! cautious )) || [[ $name != *+ ]] || return 0
+  (( nth )) || [[ $name != *\]* ]] || return 0
   known "$text"
+  (( ! nth )) || note_words "${1%%=*}" "$filled"
+  if [[ $name == *\]* ]]; then name=${name%%\[*}+ filled=$'\035'${filled#$'\035'} filled=${filled%$'\035'}$'\035'; fi   # one word more
   if [[ $name == *+ ]]; then
     name=${name%+} text=${!name}
     if [[ $text == $'\035'* && $filled == $'\035'* ]]; then filled=${filled#?}
@@ -1777,6 +1749,61 @@ set_variable() { # set_variable NAME=value, NAME+=value or NAME[key]=value
   (( ${#filled} < 2000 )) || filled='$'
   printf -v "$name" %s "$filled"
   turns+=("$name=$filled")
+}
+# In the fourth reading an element of an array gives the nth word that the guard refuses somewhere, of all that the array ever gets:
+# only a run would tell which element is meant and what it holds by then. note_words <array> <value> finds those words: a
+# protected branch or a folder on one, a flag, a label and a command. A text that a `+=` adds makes a word with each one there is.
+risky="^[+](main|master|dev)\$|^-|hookspath|^(approved|needs-review|api|delete|remove|set|edit|add|sync|rename|archive|unarchive|disable|enable)\$|^$judged_command\$"
+note_words() {
+  local name=${1%%[\[+]*} each word words items
+  [[ $cmd =~ [{\$]$name\[ ]] || return 0   # no element of it is used
+  local held=held_$name old=set_$name
+  IFS=$'\035' read -ra items <<<"$2"
+  if [[ $1 == *+ && $2 != $'\035'* ]]; then
+    IFS=$'\035' read -ra words <<<"${!old:-}"
+    for each in "${words[@]}"; do items+=("$each$2"); done
+  fi
+  for each in "${items[@]}"; do
+    words=("${each#"$loose"}")
+    [[ $each != "$loose"* ]] || read -ra words <<<"${each:1}"
+    for word in "${words[@]}"; do
+      [[ -n $word && $word != *[{$'\033$']"${name}["* && ${!held:-}$'\035' != *$'\035'"$word"$'\035'* ]] || continue   # a text with an element of the same array may hold itself
+      shopt -s nocasematch; [[ $word =~ $risky ]]; each=$?; shopt -u nocasematch   # GitHub takes a label in any case
+      (( ! each )) || names_protected "$word" || { [[ $word =~ $blank ]] && may_name "$word"; } || continue
+      printf -v "$held" %s "${!held:-}"$'\035'"$word"
+    done
+  done
+  IFS=$'\035' read -ra items <<<"${!held:-}"   # the first one is empty
+  (( ${#items[@]} <= most + 1 )) || most=$((${#items[@]} - 1))
+  [[ -z ${!held:-} ]] || printf -v "set_${name}__element" %s "${items[nth < ${#items[@]} ? nth : 1]}"
+}
+# Whether the command sets the array $1 once, as a whole and with plain words, and has its name nowhere else but behind that, to
+# read it. Then an element with its number written out stays, and `known` takes the word it stands for.
+set_for_good() {
+  local names plain="(^|[^A-Za-z0-9_])$1=\\(([^][(){}\$\`*?#\"'\\~;&|<>]|\"[^\"\$\`\\()]*\"|'[^'()]*')*\\)"
+  # An array with words for keys, a `${A[1]:=x}`, and an element that stands in front of the array.
+  local other="(declare|typeset|local|export|readonly)[^;&|]*[[:space:]]-[A-Za-z]*A|[{]$1\\[[^]]*\\]:*=|[{\$]$1\\[.*$1=\\("
+  names=$(LC_ALL=C sed -E "s/[$][{]?[#!]?$1([^A-Za-z0-9_]|\$)/\1/g" <<<"$cmd" | grep -Eo "(^|[^A-Za-z0-9_])$1([^A-Za-z0-9_]|\$).?")
+  [[ $names =~ ^.?$1=\($ && $cmd =~ $plain && ! $cmd =~ $other ]]
+}
+# For the arrays of which the command uses an element: puts in stays the sed commands that keep those of an array that is set_for_good,
+# and takes a branch in the text for a word of an array that a `read -a`, a `mapfile` or a `set -A` fills.
+stays=()
+look_at_arrays() {
+  local name text='(<<|echo|printf|set)(.*[^A-Za-z0-9_./-]|.*\\[nt])(main|master|dev)([^A-Za-z0-9_./-]|$)'
+  for name in $(grep -Eo '[$][{]?[A-Za-z_][A-Za-z0-9_]*\[' <<<"$cmd" | tr -d '${[' | sort -u); do
+    if set_for_good "$name"; then stays+=(-e $'s/([$][{]'"$name"$')\\[(-?[0-9]+)\\]/\\1\016\\2\017/g' -e $'s/([$][{]'"$name"$')\\[([@*])\\](:[0-9 ][-0-9: ]*[}])/\\1\016\\2\017\\3/g')
+    elif [[ $cmd =~ (read|mapfile|readarray|set)[[:space:]][^\;\&\|]*[[:space:]]$name([^A-Za-z0-9_]|$) && $cmd =~ $text ]]; then note_words "$name" "${BASH_REMATCH[3]}"; fi
+  done
+}
+# Makes `${A[$i]}`, `$A[2]` and `${A[@]:1:1}` in the lines of read_commands `${A__element}`, the innermost first, and `A=([t]=x)`
+# an `A=(x)`. A \016 and a \017 are the brackets of what stays.
+name_elements() {
+  local a='([A-Za-z_][A-Za-z0-9_]*)' index='\[([^][]|\[[^][]*\])*\]'
+  local zsh='s/[$]'"$a($index)"'/${\1\2}/g'
+  LC_ALL=C sed -E -e $'s/(\035\034?)\\[[^\035\037]*\\]=/\\1/g' -e "$zsh" "${stays[@]}" -e 's/[$][{][#!]'"$a"'\[[@*]\][}]/$_/g' \
+    -e 's/[$][{]'"$a"'\[[@*]\]:?[^+:=?}]([^{}]|[{][^{}]*[}])*[}]/${\1__element}/g' -e $'s/\\[([@*])\\]/\016\\1\017/g' \
+    -e :a -e "$zsh" -e 's/[$][{]'"$a$index"'/${\1__element/g' -e ta -e $'s/\016/[/g' -e $'s/\017/]/g'
 }
 turns=()   # each value that a variable got
 arrays=0   # 1 once the command fills an array
@@ -3729,6 +3756,7 @@ fill_text() {
 # The second reading leaves them for the text itself, which may set them.
 fill_outer() { if [[ $1 == *\$* ]] && (( ! cautious && ${#1} <= 2000 )); then known "$1"; else filled=$1; fi; }
 
+fills_array=$'^\034?([A-Za-z_][A-Za-z0-9_]*(\\[[^=]*\\])?[+]?)=(.*)$'
 # Every command in the text $1, and in the text it hands to a shell. The commands of a loop are judged once for each value
 # of its variable. pushed holds the folders that `popd` goes back to, each after a \035.
 judge() {
@@ -3738,9 +3766,14 @@ judge() {
   local lines=() at given=() values=() loop_at=() loop_name=() loop_next=() loop_end=() loop_from=() loop_full=()
   local sets_one='\$\{[A-Za-z_][A-Za-z0-9_]*:?='   # `: ${B:=main}`
   commands=$(read_commands "$1" "$cautious" "$reacts"); status=$?
+  (( ! nth )) || commands=$(name_elements <<<"$commands") || give_up
   # 2 is from broken, and any status but these from a bash that couldn't start the awk.
   [[ $status == [23] || ( $status == [04] && $'\n'$commands == *$'\n'end ) ]] || broken "$no_program"
   while IFS= read -r line; do lines+=("$line"); done <<<"$commands"
+  (( ! nth )) || for line in "${lines[@]}"; do   # an element counts also where the array gets it further on
+    IFS=$'\037' read -ra words <<<"$line"
+    for each in "${words[@]}"; do [[ ! $each =~ $fills_array ]] || note_words "${BASH_REMATCH[1]}" "${BASH_REMATCH[3]}"; done
+  done
   for (( at = 0; at < ${#lines[@]}; at++ )); do
     IFS=$'\037' read -ra words <<<"${lines[at]}"$'\037'   # `read` drops an empty last field
     (( ! again || (again_words += ${#words[@]} + 3) <= 12000 )) || give_up
@@ -3859,7 +3892,7 @@ judge() {
           # The value of a variable is no assignment, but for the text of an eval and behind an `export`, and nor is what
           # stands behind it. The same goes for a word that a call hands on.
           (( (first && ${#words[@]} - k > handed) || names || sets != 1 )) || [[ ${may_run:-} == lines || ( ${may_run:-} == eval && $k -lt ${#split[@]} ) ]] || sets=2
-          (( sets == 1 )) && [[ ${words[k]%%=*} =~ ^[A-Za-z0-9_]+([+]|\[.*\])?$ ]] && set_variable "${words[k]}"
+          (( sets == 1 )) && [[ ${words[k]%%=*} =~ ^[A-Za-z0-9_]+(\[.*\])?[+]?$ ]] && set_variable "${words[k]}"
           { (( ! sets )) && [[ -z $in_env ]]; } || [[ ! ${words[k]} =~ $holds_command ]] || hold_variable "${words[k]}" ;;
         \$*=*[!\}] | \`*=*) (( names || sets != 1 )) || [[ ${may_run:-} == lines ]] || sets=2 ;;   # a `$(true A=)` makes what follows a word
         [!\$]*=* | -* | [0-9]* | builtin | noglob | nocorrect | coproc) ;;
@@ -3869,7 +3902,7 @@ judge() {
           (( sets == 1 && ! cautious )) || { names=1; continue; }
           for each in "${words[@]:k+1}"; do
             [[ ! $each =~ $hook_names || ! " ${words[*]} " =~ \ (-[a-zA-Z]*n[a-zA-Z]*|[+][a-z]*x[a-z]*)\  ]] || stays_hooked
-            [[ $each != *=* || ! ${each%%=*} =~ ^[A-Za-z0-9_]+[+]?$ ]] || set_variable "$each"
+            [[ $each != *=* || ! ${each%%=*} =~ ^[A-Za-z0-9_]+(\[.*\])?[+]?$ ]] || set_variable "$each"
             [[ ! $each =~ $holds_command ]] || hold_variable "$each"
           done
           break ;;
@@ -4121,15 +4154,19 @@ answer_of() {
   trap '[[ -n $finished ]] || broken "$no_program"' EXIT
   ulimit -t 8; set -m
   trap 'finished=1; kill -9 -$!; exit' TERM
-  for linked in 0 1; do
+  linked=0
+  (( ! nth )) || look_at_arrays
+  while :; do
     (
       exec 2>&1   # an error of bash is a part of the answer, so that it shows only when somebody takes the answer
       trap '[[ $?$finished != 01 ]] || (printf "\001")' EXIT
       judge "$cmd" || { [[ $? != 3 ]] || give_up; ! { names_one "$cmd" || writes_github; } || deny "$could_not_read"; }   # 3: too long
       (( linked || ! met )) || exit 5
+      (( nth >= most )) || exit 6
       exit 0
     ) &
-    wait $!; [[ $? == 5 ]] || break
+    wait $!
+    case $? in 5) linked=1 ;; 6) (( nth++ )) ;; *) break ;; esac
   done
   finished=1
 }
@@ -4138,8 +4175,10 @@ answer_of() {
 # and a word that may be none beside a command that moves HEAD or names a folder.
 may_be_empty="[[:space:]]([\$\`]|\"\\\$(@|\\{@|\\{[A-Za-z0-9_]+\\[@))" moves='(checkout|switch|rebase|symbolic-ref|bisect|stash)'
 either='\$\{([A-Za-z0-9_]+(#[^{}]*\$|[^{}]*\$\{)|[^{}]*(\+|[]@*#?!$]:?[-=]|\[[1-9][0-9]*\]))|[A-Za-z0-9_]\+?=\(|(\$\(|`)([^()`]|\(([^()]|\([^()]*\))*\))+(echo|printf)[[:space:]]'"|$moves.*$may_be_empty|$may_be_empty.*$moves|(-C|cd|pushd|branch)([[:space:]<>][^;&|]*)?$may_be_empty"
-for reading in 1 2 3; do
-  cautious=$(( reading == 2 )) doubting=$(( reading == 3 ))
+an_element='\$\{?[A-Za-z_][A-Za-z0-9_]*\[([^]@*]|[@*]\][^}+])'
+for reading in 1 2 3 4; do
+  cautious=$(( reading == 2 )) doubting=$(( reading == 3 )) nth=$(( reading == 4 ))
+  (( ! nth )) || [[ $cmd == *']='* || $cmd == *']+='* || $cmd =~ $an_element ]] || continue
   (( ! cautious )) || [[ $cmd == *[\$\`{*?[]* || $cmd == *for* || $cmd == *cd* || $cmd == *pushd* || $cmd == *popd* ]] || continue   # both read it alike
   (( ! doubting )) || [[ $cmd == *clone* || $cmd == *submodule*add* || $cmd == *repo*fork* ]] ||
     { [[ $cmd == *[\$\`]* ]] && tr '\n' ' ' <<<"$cmd" | grep -Eq "$either"; } || continue

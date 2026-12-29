@@ -6982,7 +6982,7 @@ deny	feature	env -i git worktree add ../y
 deny	feature	env -i git reflog expire --all
 deny	feature	env -i git reflog delete HEAD@{1}
 deny	feature	env -i git worktree list; env -i git worktree add ../y
-# An element of an array counts by its number or its word. Where only a run would tell which one, any that is a protected branch counts.
+# An element of an array counts as each word in the array that a rule is about, wherever and however the command puts it there.
 deny	feature	B=(main main); i=1; git push origin "${B[$i]}"
 deny	feature	A[1]=main; git push origin "${A[1]}"
 deny	feature	B=(main main); git push origin "${B[1]}"
@@ -7043,17 +7043,129 @@ deny	feature	for i in 0 1; do A[$i]=x; done; A[i]=main; git push origin "${A[1]}
 deny	feature	A[i+1]=main; git push origin "${A[1]}"
 deny	feature	C=(a "git push origin main"); i=1; ${C[$i]}
 deny	feature	C=(a "git push origin main"); i=1; eval "${C[$i]}"
+deny	feature	A[0]=main; A[1]=feature/x; git push origin "${A[1]}"
+deny	feature	A[1]=main; A[1]=feature/x; git push origin "${A[1]}"
+deny	feature	declare -A M; M[t]=main; M[u]=feature/x; git push origin "${M[u]}"
+deny	feature	declare -A M=([t]=main [u]=feature/x); git push origin "${M[u]}"
+deny	feature	declare -A M; M[t]=main; M[u]=feature/x; k=u; git push origin "${M[$k]}"
+deny	feature	for i in {0..2}; do B=(x main); git push origin "${B[${i}]}"; done
+deny	feature	i=2; git push origin "${B[${i}]:-main}"
+deny	feature	B=(main z); B[3]=x; git push origin "${B[-2]}"
+deny	feature	B=(x); B[3]=main; git push origin "${B[@]:1:1}"
+deny	feature	B=(x); B[$n]=main; git push origin "${B[0]}"
+deny	feature	a=main; bash -c "[ -n '${a}b' ] && git push origin ${a}"
+deny	feature	a=ma; git push origin "${a}in"
+deny	feature	A=(main); false && A[0]=x; git push origin "${A[0]}"
+deny	feature	A=(main); f() { A[0]=x; }; git push origin "${A[0]}"
+deny	feature	A=(main); ( A[0]=x ); git push origin "${A[0]}"
+deny	feature	A=(x main); [[ -n $CI ]] && A[1]=x; git push origin "${A[1]}"
+deny	feature	A=(main x); false && A=(x main); git push origin "${A[0]}"
+deny	feature	A=(main); unset 'A[0]'; A+=(x); git push origin "${A[0]}"
+deny	feature	A=(main); if false; then A=(x); fi; git push origin "${A[0]}"
+deny	feature	A=(main); (A=(x)); git push origin "${A[0]}"
+deny	feature	declare A[0]=main; git push origin "${A[0]}"
+deny	feature	declare 'A[0]=main'; git push origin "${A[0]}"
+deny	feature	declare -a A; declare "A[1]=main"; git push origin "${A[1]}"
+deny	feature	typeset A[1]=main; git push origin "${A[1]}"
+deny	feature	export A[1]=main; git push origin "${A[1]}"
+deny	feature	readonly A[1]=main; git push origin "${A[1]}"
+deny	feature	f() { local A[1]=main; git push origin "${A[1]}"; }; f
+deny	feature	b=main; declare "A[1]=$b"; git push origin "${A[1]}"
+deny	feature	declare -A M; declare M[t]=main; git push origin "${M[t]}"
+deny	feature	B=(x main); B[i+1]=x; git push origin "${B[1]}"
+deny	feature	B=(x main); i=0; B[2]=x; git push origin "${B[i+1]}"
+deny	feature	B=(x main); B[5]=x; git push origin "${B[-2]}"
+deny	feature	B=(x main); B[-1]=y; B[2]=z; git push origin "${B[1]}"
+deny	feature	B=(x y); i=0; B[i+1]=main; git push origin "${B[-1]}"
+deny	feature	b=main; B=(x $b); git push origin "${B[$N]}"
+deny	feature	b=main; B=(x $b); i=1; git push origin "${B[$i]}"
+deny	feature	b="x main"; B=($b); git push origin "${B[$N]}"
+deny	feature	b=main; B=(x "$b"); git push origin "${B[$N]}"
+deny	feature	b=main; B=(x HEAD:$b); git push origin "${B[$N]}"
+deny	feature	b=main; B=(x $b); b=y; git push origin "${B[$N]}"
+deny	feature	b=main; B[1]=$b; b=y; git push origin "${B[$N]}"
+deny	feature	B=(x y); for i in 1 2; do git push origin "${B[0]}"; B[0]=main; done
+deny	feature	B=(x y); while read -r l; do git push origin "${B[$i]}"; B[$i]=main; done < f
+deny	feature	A=(x y); A=main; git push origin "${A[$i]}"
+deny	feature	A[0]=ma; A[0]+=in; git push origin "${A[0]}"
+deny	feature	A=(ma x); A[0]+=in; git push origin "${A[0]}"
+deny	feature	A=(ma x); A+=in; git push origin "${A[0]}"
+deny	feature	B=(x main); C=("${B[@]}"); git push origin "${C[$i]}"
+deny	feature	B=(x main); C=("${B[$i]}"); git push origin "${C[0]}"
+deny	feature	B=(x main); b="${B[$i]}"; git push origin "$b"
+deny	feature	B=(x main); git push origin "${B[@]:$n:1}"
+deny	feature	B=(x main); B[5]=y; git push origin "${B[@]:1:1}"
+deny	feature	B[3]=main; B[0]=x; git push origin "${B[@]:1:1}"
+deny	feature	B=(x main); J=(0 1); git push origin "${B[${J[$k]}]}"
+deny	feature	B=(x main); git push origin "${B[$i]:-x}"
+deny	feature	B=(x main); git push origin "HEAD:refs/heads/${B[$i]}"
+deny	feature	B=(x main); bash -c "git push origin ${B[$i]}"
+deny	feature	bash -c 'B=(x main); git push origin "${B[$i]}"'
+deny	feature	eval 'B=(x main)'; git push origin "${B[$i]}"
+deny	feature	eval 'B[1]=main'; git push origin "${B[1]}"
+deny	feature	declare -A M=(1 x 5 main); git push origin "${M[5]}"
+deny	feature	B=(*.txt main); git push origin "${B[1]}"
+deny	feature	B=($(cat f) main); git push origin "${B[1]}"
+deny	feature	B=({a,b} main); git push origin "${B[2]}"
+deny	feature	B=(x master); git push origin "${B[$i]}"
+deny	feature	B=(x +refs/heads/dev); git push origin "${B[$i]}"
+deny	feature	B=(x main dev); git switch "${B[$i]}" && git commit -m x
+deny	feature	A=(approved main); git push origin "${A[$i]}"
+deny	feature	A=(main approved); gh pr edit 5 --add-label "${A[$i]}"
+deny	feature	A=(main Approved); gh pr edit 5 --add-label "${A[$i]}"
+deny	feature	A=(bug needs-review); gh pr edit 5 --remove-label "${A[$i]}"
+deny	feature	A=(main -n); git commit -m x "${A[$i]}"
+deny	feature	A=(x core.hooksPath=/dev/null); git -c "${A[$i]}" commit -m x
+deny	feature	A=(--auto --admin); gh pr merge 5 --auto "${A[$i]}"
+deny	feature	A=(x --mirror); git push "${A[$i]}"
+deny	feature	A=(fetch push); git "${A[$i]}" origin main
+deny	feature	A=(x "gh pr merge 5 --admin"); ${A[$i]}
+deny	feature	A=(x "gh pr merge 5 --admin"); sh -c "${A[$i]}"
+deny	feature	B=(main feature/x feature/y); git push origin "${B[1]}" || git push origin "${B[2]}"
+deny	feature	bash -c 'B=(x main); git push origin "${B[${i}]}"'
+deny	feature	B=(x main); B="${B[$i]}"; git push origin "$B"
+deny	feature	A=(x); : "${A[5]:=main}"; git push origin "${A[5]}"
+deny	feature	A=(x); git push origin "${A[5]:=main}"
+deny	feature	D=(x ../1000/z); git -C "${D[$i]}" commit -m x
+deny	feature	A=(view delete); gh run "${A[$i]}" 5
+deny	feature	b=main; git push origin "${b[0]}"
+deny	feature	read -ra B <<< "x main"; git push origin "${B[1]}"
+deny	feature	mapfile -t B < <(printf 'x\nmain\n'); git push origin "${B[1]}"
+deny	feature	printf 'x\nmain\n' > l; mapfile -t B < l; git push origin "${B[$i]}"
+deny	feature	set -A B x main; git push origin "${B[2]}"
+deny	feature	IFS=, read -r -a B <<< "main,x"; git push origin "${B[0]}"
+deny	feature	A=(x 'git push origin main'); eval "${A[$i]}"
+deny	feature	A=(x y); eval 'A[1]=main'; eval 'git push origin "${A[1]}"'
+deny	feature	A=(x main); eval 'git push origin "${A[$i]}"'
+deny	feature	A=(x main); f() { git push origin "$1"; }; f "${A[$i]}"
+deny	feature	A=(x main); for b in "${A[$i]}"; do git push origin "$b"; done
+deny	feature	A=(x main); git push origin "${A[$i]}" > log 2>&1
+deny	feature	A=(x main); git push origin "x${A[$i]#x}" "${A[1]}"
+deny	feature	A=(x main); X=$(git push origin "${A[$i]}")
+deny	feature	A=(x main); if git push origin "${A[$i]}"; then echo ok; fi
+deny	feature	A=(x main); cat <<E | sh{nl}git push origin ${A[$i]}{nl}E
+deny	feature	B=(main x); git push origin "${B[@]:-1:1}"
+deny	feature	B=(x main); git push origin "${B[@]:-y}"
+deny	feature	B=(x main); git push origin "${B[@]-y}"
+deny	feature	B=(x main); git push origin "${B[@]/#/HEAD:}"
+deny	feature	B=(x main); git push origin "${B[@]+"${B[@]}"}"
+deny	feature	B=(main); A=(x 'git push origin "${B[0]}"'); eval "${A[$i]}"
+deny	feature	A=(x 'git push origin main; echo "${B[0]}"'); eval "${A[$i]}"
+deny	feature	b="x main"; B=("$b"); git push origin ${B[$i]}
+deny	feature	B=(x main); git push origin "${B[J[0]]}"
+# In one array of plain words that is set once, an element with its number written out counts as its own word.
 allow	feature	B=(main feature/x); git push origin "${B[2]}"
+allow	feature	B=(main dev feature/x feature/y); git push origin "${B[@]:3:1}"
+allow	feature	B=(main dev feature/x); git push origin "${B[-1]}"
+deny	feature	B=(feature/x main); git push origin "${B[1]}"
+deny	feature	B=(main feature/x); git push origin "${B[0]}"
+allow	feature	D=(. ..); git -C "${D[0]}" commit -m x
+# An array without such a word, or one that no element is used of.
 allow	feature	B=(x y); for ((k=0;k<2;k++)); do git push origin "${B[k]}"; done
 allow	feature	n=$((1+2)); A[1]=feature/x; git push origin "${A[1]}"
 allow	feature	A[$n]=feature/x; git push origin "${A[$n]}"
 allow	feature	B=(x y); i=1; git push origin "${B[$i]}"
 allow	feature	A[1]=feature/x; git push origin "${A[1]}"
-allow	feature	A[0]=main; A[1]=feature/x; git push origin "${A[1]}"
-allow	feature	A[1]=main; A[1]=feature/x; git push origin "${A[1]}"
-allow	feature	declare -A M; M[t]=main; M[u]=feature/x; git push origin "${M[u]}"
-allow	feature	declare -A M=([t]=main [u]=feature/x); git push origin "${M[u]}"
-allow	feature	declare -A M; M[t]=main; M[u]=feature/x; k=u; git push origin "${M[$k]}"
 allow	feature	declare -A M; M[t]=main; echo "${M[t]}"; git push origin feature/x
 allow	feature	B=(main dev); for b in "${B[@]}"; do git log "$b"; done; git push origin feature/x
 allow	feature	B=(main dev); i=0; git fetch origin "${B[$i]}" && git rebase "origin/${B[$i]}" && git push origin feature/x
@@ -7061,16 +7173,30 @@ allow	feature	A=(-m "x [t]=main"); git commit "${A[@]}"
 allow	feature	files[0]=a.txt; git add "${files[0]}" && git commit -m x
 allow	feature	n[1]=5; gh pr view "${n[1]}"
 allow	feature	[[ $x[1]=main ]]; git push origin feature/x
-deny	feature	for i in {0..2}; do B=(x main); git push origin "${B[${i}]}"; done
-deny	feature	i=2; git push origin "${B[${i}]:-main}"
-deny	feature	B=(main z); B[3]=x; git push origin "${B[-2]}"
-deny	feature	B=(x); B[3]=main; git push origin "${B[@]:1:1}"
-deny	feature	B=(x); B[$n]=main; git push origin "${B[0]}"
-deny	feature	a=main; bash -c "[ -n '${a}b' ] && git push origin ${a}"
 allow	feature	a=main; git commit -m "[${a}x] see B[${a}]"
 allow	feature	a=main; git push origin "feature/${a}x"
-deny	feature	a=ma; git push origin "${a}in"
 allow	feature	B=(x y); B[2]=z; git push origin "${B[@]:1:1}"
+allow	feature	B=(x y); B[1]=z; i=1; git push origin "${B[$i]}"
+allow	feature	declare -A M; M[t]=feature/x; git push origin "${M[t]}"
+allow	feature	B=(main dev); git fetch origin "${B[$i]}" && git rebase "origin/${B[$i]}" && git push origin feature/x
+allow	feature	B=(main dev); git diff "origin/${B[$i]}" --stat; git commit -m "chore: compare with ${B[$i]}"
+allow	feature	files=(a.txt b.txt); i=1; git add "${files[$i]}" && git commit -m x && git push origin feature/x
+allow	feature	A=(-m "docs: say more"); git commit "${A[@]}"
+allow	feature	m=("fix the push to main" y); git commit -m "${m[$i]}"
+allow	feature	A=(--auto --rebase); gh pr merge 5 --auto "${A[$i]}"
+allow	feature	git commit -m "docs: A[1]=main is a word of an array, as in ${A[1]}"
+allow	feature	bash -c 'B=(x y); git push origin "${B[${i}]}"'
+allow	feature	bash -c 'b=x; git push origin "${b[$i]}"'
+allow	feature	A=(view list); gh run "${A[$i]}" 5
+allow	feature	mapfile -t B < <(git branch --format='%(refname:short)' --no-merged main~0); git push origin "${B[0]}"
+allow	feature	read -ra B <<< "$X"; git push origin "${B[0]}"
+allow	feature	read -ra B <<< "a b"; git log main; git push origin feature/x
+allow	feature	B=(x y); git push origin "${B[@]:-z}"
+allow	feature	args=(-m "docs: say more"); git commit "${args[@]:-}" && git push origin feature/x
+allow	feature	args=(-m x); git commit ${args[@]+"${args[@]}"} && git push origin feature/x
+allow	feature	args=(push origin feature/x); git "${args[@]:-}"
+allow	feature	A=('echo "${A[0]}"; git status'); eval "${A[$i]}"
+allow	feature	sh -c 'A=("git commit -m x"); eval "${A[0]}" | cat; git log dev'
 # A text in double quotes may hold escaped ones. What a shell would run in it stays judged.
 allow	feature	git commit -m "docs: \"gh pr merge --admin\" is refused"
 allow	feature	git commit -m "docs: 'gh pr merge --admin' is refused"
