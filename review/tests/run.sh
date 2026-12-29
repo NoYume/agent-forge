@@ -170,6 +170,33 @@ for tool in jq grep git tr sed awk cat sort readlink; do
   says_no "no $tool" "$all" "$tmp/no-$tool" "$tool"
   says_no "a $tool that fails" "$all" "$tmp/bad-$tool" "$tool"
 done
+# A git that ends with an error at one question of the guard is no `no`, and neither is an `ls` that does. git's own no is a 1.
+mkdir "$tmp/odd-git" "$tmp/odd-ls"
+printf '#!/bin/sh\ncase " $* " in *"$AT"*) exit "$WITH" ;; esac\nexec "%s" "$@"\n' "$tmp/tools/git" >"$tmp/odd-git/git"
+printf '#!/bin/sh\nexit 2\n' >"$tmp/odd-ls/ls"
+chmod +x "$tmp/odd-git/git" "$tmp/odd-ls/ls"
+export AT WITH
+while IFS='|' read -r AT WITH command; do says_no "a git that ends with $WITH at$AT" "$(input "$command")" "$tmp/odd-git:$PATH" git; done <<'EOF'
+ config --get-regexp |3|git push
+ config --get-regexp |128|git push
+ config branch.feature/x.merge |3|cd ../upstream && git push
+ config branch.feature/x.merge |128|cd ../upstream && git push
+ config --get remote.fork.url |3|git push $F fork "$B"
+ rev-parse -q --verify HEAD |3|cd ../main && git commit -m x
+ rev-parse -q --verify HEAD |128|cd ../main && git commit -m x
+ rev-parse --show-toplevel |3|git -C "$(git rev-parse --show-toplevel)" commit -m x
+ check-ref-format --branch @{-1} |3|git checkout - && git commit -m x
+ show-ref |3|git checkout 'v1~2' && git commit -m x
+ merge-base --is-ancestor |3|git history reword HEAD
+EOF
+while IFS='|' read -r AT WITH want command; do expect "a git that ends with $WITH at$AT" "$want" "$(verdict "$command" "$tmp/odd-git:$PATH")"; done <<'EOF'
+ config --get-regexp |1|allow|git push
+ config --get-regexp |1|deny|cd ../main && git push
+ rev-parse -q --verify HEAD |1|allow|cd ../main && git commit -m x
+ check-ref-format --branch @{-1} |128|allow|git checkout - && git commit -m x
+EOF
+unset AT WITH
+says_no "an ls that fails" "$(input 'git clone u ../feature; git -C ../feature commit -m x')" "$tmp/odd-ls:$PATH" ls
 for tool in jq tr cat; do says_no "no $tool, and a command without git" "$(input ls)" "$tmp/no-$tool" "$tool"; done
 expect "no awk: a command that needs none is allowed" "0|" "$(asks "$(input 'git status')" "$tmp/no-awk")"
 says_no "no awk: naming the sign-off script is refused" "$(input 'git add review/signoff-agent-pr')" "$tmp/no-awk" awk
