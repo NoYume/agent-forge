@@ -2502,7 +2502,7 @@ judge_push() { # judge_push <push|send-pack|http-push|subtree|setting> <words>
 # Creating a deployment and updating a PR's branch aren't on it: GitHub then merges the default branch or the base into the
 # branch that is named, and the guard can't see whether that one is main or dev.
 id='[^{}/]+'
-repo_writes="(issues|pulls)(/$id|/comments/$id)?|issues/$id/(comments|assignees|lock|sub_issues?|labels)"
+repo_writes="(issues|pulls)(/$id|/comments/$id)?|issues/$id/(comments|assignees|lock|sub_issues?|sub_issues/priority|labels)"
 repo_writes+="|pulls/$id/(comments(/$id/replies)?|reviews(/$id(/(comments|events))?)?|requested_reviewers)"
 repo_writes+="|labels(/$id)?|milestones(/$id)?|comments/$id|commits/$id/comments|releases(/$id)?(/$id)?|dispatches|forks|subscription"
 repo_writes+="|check-runs(/$id(/rerequest)?)?|check-suites/$id/rerequest|statuses/$id|deployments/$id(/statuses)?"
