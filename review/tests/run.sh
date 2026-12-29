@@ -140,10 +140,10 @@ asks() { # asks <input> [PATH]: the guard's exit status, and what it prints on b
   out=$(printf '%s' "$1" | PATH=${2:-$PATH} GIT_GUARD_OVERRIDES="$tmp/overrides" "$guard" 2>&1) || status=$?
   printf '%s|%s' "$status" "$out"
 }
-says_no() { # says_no <name> <input> <PATH> <text>: refused with a status of 2 and a line that has the text
+says_no() { # says_no <name> <input> <PATH> <text>: refused with a status of 2 and one line that has the text
   local got
   got=$(asks "$2" "$3")
-  [[ $got != "2|"*"The guard could not check this command, because $4"* ]] || got=yes
+  [[ $got != "2|"*"The guard could not check this command, because $4"* || $got == *"could not check"*"could not check"* ]] || got=yes
   expect "$1" yes "$got"
 }
 input() { printf '%s' "$1" | jq -Rs --arg d "$tmp/feature" '{tool_input: {command: .}, cwd: $d}'; }
@@ -191,6 +191,23 @@ expect "bytes that are no UTF-8 hide no push" '"deny"' "$(asks "$odd"'git push o
 input "echo $long; git push origin main" >"$tmp/long"
 got=$(trap '' XFSZ; ulimit -f 0; "$guard" 2>&1 <"$tmp/long") && status=0 || status=$?
 expect "no room for a temporary file" "2 yes" "$status $([[ $got == *"because bash can't write a temporary file"* ]] && echo yes || echo no)"
+
+# The guard reads this command three times, and at the same time, so with 3 s for each reading it answers within its 7 s.
+# The readings end with the guard, after a signal and after a refusal by the first one. This awk leaves a file after its 3 s.
+mkdir "$tmp/slow"
+printf '#!/bin/sh\ncase $* in *cautious=$SLOW*) sleep 3; : >"$LEFT" ;; esac\nexec "%s" "$@"\n' "$tmp/tools/awk" >"$tmp/slow/awk"
+chmod +x "$tmp/slow/awk"
+export SLOW='' LEFT=$tmp/left
+three='A=x; git commit -m "${A:+y}"'
+expect "three readings of 3 s each" "allow yes" "$(verdict "$three" "$tmp/slow:$PATH") $([[ -e $LEFT ]] && echo yes || echo no)"
+rm "$LEFT"
+input "$three" >"$tmp/three"
+PATH=$tmp/slow:$PATH "$guard" <"$tmp/three" >/dev/null 2>&1 &
+sleep 1; kill $!; wait $! 2>/dev/null || true
+SLOW=1   # only the second reading
+expect "a push to main that the first reading refuses" deny "$(verdict 'A=$B; git push origin main' "$tmp/slow:$PATH")"
+sleep 4
+expect "no reading goes on when the guard has ended" no "$([[ -e $LEFT ]] && echo yes || echo no)"
 
 # The reason text. A command the rule could not check is told so, and a sign-off run keeps its own message.
 reason_of() { # reason_of <command> [PATH]: the guard's denial reason
