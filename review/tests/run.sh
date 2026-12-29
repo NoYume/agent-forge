@@ -330,6 +330,9 @@ quick "100 variables of 900 variables each" allow "A=; $(times "A=$(times '$A' 9
 # The guard keeps the first 300 values that a command sets. It judges a folder in a later one as the current folder.
 quick "a folder in the 300th variable" allow "cd ../main; $(times 'A=; ' 299) B=../feature; git -C \$B commit -m x"
 quick "a folder in the 301st variable" deny "cd ../main; $(times 'A=; ' 300) B=../feature; git -C \$B commit -m x"
+for each in 'gh pr update-branch 5' 'gh api -X PUT repos/o/r/pulls/5/update-branch'; do
+  has_text "$each: the reason says what works" "$(reason_of "$each")" "git rebase origin/<base>" yes
+done
 hint="The '-' may lead to main here. Write the name of your branch instead"
 r=$(reason_of "cd ../back; git checkout other; git checkout - && git commit -m x")
 has_text "a dash behind a checkout that may fail: the reason says what to do" "$r" "$hint" yes

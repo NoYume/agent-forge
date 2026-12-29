@@ -2499,11 +2499,13 @@ judge_push() { # judge_push <push|send-pack|http-push|subtree|setting> <words>
 # The addresses that Claude writes to, below a repo and outside of one. A call that writes to any other is refused: that is a
 # setting, a merge, a push by another road, or something GitHub adds later. A part that only a run would tell is a `*`
 # here. curl makes several addresses out of a [1-3] and a {a,b}, so a name with one is on no list, and only an id may have a [1-3].
+# Creating a deployment and updating a PR's branch aren't on it: GitHub then merges the default branch or the base into the
+# branch that is named, and the guard can't see whether that one is main or dev.
 id='[^{}/]+'
 repo_writes="(issues|pulls)(/$id|/comments/$id)?|issues/$id/(comments|assignees|lock|sub_issues?|labels)"
-repo_writes+="|pulls/$id/(comments(/$id/replies)?|reviews(/$id(/(comments|events))?)?|requested_reviewers|update-branch)"
+repo_writes+="|pulls/$id/(comments(/$id/replies)?|reviews(/$id(/(comments|events))?)?|requested_reviewers)"
 repo_writes+="|labels(/$id)?|milestones(/$id)?|comments/$id|commits/$id/comments|releases(/$id)?(/$id)?|dispatches|forks|subscription"
-repo_writes+="|check-runs(/$id(/rerequest)?)?|check-suites/$id/rerequest|statuses/$id|deployments(/$id(/statuses)?)?"
+repo_writes+="|check-runs(/$id(/rerequest)?)?|check-suites/$id/rerequest|statuses/$id|deployments/$id(/statuses)?"
 repo_writes+="|actions/((runs|jobs)/$id/(rerun|rerun-failed-jobs|cancel|force-cancel)|workflows/$id/dispatches|caches(/$id)?|variables(/$id)?)"
 repo_writes+="|git/(blobs|trees|commits|refs(/heads/[^][{}]+)?)|contents/[^][{}]+"
 other_writes="repos|markdown(/raw)?|gists(/.+)?|search/.+|user/starred/.+"
@@ -2512,6 +2514,7 @@ roots='^([A-Za-z]+:/+[^/]+)?/*(api/v3/+)?(repos|repositories|orgs|organizations|
 mutations='(un)?resolveReviewThread|addPullRequestReview(Thread(Reply)?|Comment)?|submitPullRequestReview|updatePullRequestReview(Comment)?'
 mutations+='|addComment|updateIssueComment|markPullRequestReadyForReview|convertPullRequestToDraft'
 writes_reason="Through GitHub's API Claude writes comments, reviews, threads, issues, a PR's own fields, labels, check runs, statuses, releases and gists, starts and stops runs, and changes its own branches. This call isn't on that list. For an issue or a PR use 'gh issue', 'gh pr' or the REST address in place of a mutation. Settings, merges, main and dev, the 'approved' label and taking 'needs-review' away are the user's: give the user the command. When the command only mentions this, put the text in a file with the Write tool."
+update_reason="This merges the base of a PR into its branch on GitHub, and the guard can't see whether that branch is main or dev. For your own branch, run 'git fetch origin' and 'git rebase origin/<base>', and push it. When the command only mentions this, put the text in a file with the Write tool."
 unread_reason="The guard can't read what this call writes to GitHub: a part of its address, its method, the branch, the labels or the query stands in a variable, a file or another command. Write that part out in the command. When the command only mentions this, put the text in a file with the Write tool."
 # What only a run would tell: a substitution, a variable, or the placeholder of xargs.
 only_run='`[^`]*`|\$\{[^{}]*\}|\$[A-Za-z0-9_]+|\$[@*#?!$-]|\{\}'
@@ -2596,6 +2599,7 @@ judge_writes() {
     shopt -s nocasematch   # to GitHub, `Approved` is `approved`
     for rest in ${below[@]+"${below[@]}"}; do ! own_address || allowed=1; done
     shopt -u nocasematch
+    [[ ! $address =~ /pulls/$id/update-branch$ ]] || deny "$update_reason"
     (( allowed )) || { ! may_be_own || deny "$unread_reason"; deny "$writes_reason"; }
   done
 }
@@ -3087,6 +3091,7 @@ judge_gh() {
         case ${flags[k]} in --auto) auto=$on ;; --disable-auto) off=$on ;; --admin) deny "$merge_only_auto" ;; esac
       done
       (( auto || off )) || deny "$merge_only_auto" ;;
+    pr/update-branch) deny "$update_reason" ;;
     pr/create | pr/new | pr/edit | issue/create | issue/new | issue/edit)
       for (( k = 0; k < ${#flags[@]}; k++ )); do
         case ${flags[k]} in
