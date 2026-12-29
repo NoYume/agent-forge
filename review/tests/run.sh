@@ -406,6 +406,30 @@ for command in "X=\$'\\@run|1|a[\$(touch $tmp/ran)]|2|cd|nowhere'; git commit -m
   command=${command//@/$'\n'}; verdict "${command//|/$'\037'}" >/dev/null
 done
 expect "the guard runs no part of a command" no "$([[ -e $tmp/ran ]] && echo yes || echo no)"
+# A refusal says what stands in the way, and what works in its place.
+while IFS=$'\t' read -r text command; do
+  has_text "the reason for: $command" "$(reason_of "$command")" "$text" yes
+done <<'EOF'
+Write tool	grep -rn "gh pr merge --admin" docs
+Write tool	open -R x; echo "agent-automerge resume"
+write its address out	R=repos/o/r; gh api -X PATCH "$R/issues/comments/5" -f body=x
+use 'gh issue', 'gh pr'	gh api graphql -f query='mutation{createIssue(input:{repositoryId:"x",title:"y"}){issue{id}}}'
+use 'gh issue', 'gh pr'	Q='mutation{deleteIssue(input:{issueId:"x"}){clientMutationId}}'; gh api graphql -f query="$Q"
+use 'gh issue', 'gh pr'	gh api -X PUT repos/o/r/topics -f 'names[]=x'
+use 'gh issue', 'gh pr'	gh api -X PUT repos/o/r/contents/x -f message="$M" -f content=eA== -f branch=main
+Write that part out	gh api -X PATCH "$url" -f body=x
+Write that part out	gh api -X PUT repos/o/r/contents/x -f message=m -f content=eA== -f branch="$B"
+Write that part out	gh api -X DELETE "repos/o/r/git/refs/heads/$B"
+Write that part out	gh api -X POST repos/o/r/issues/5/labels -f "labels[]=$L"
+Write that part out	gh api -X PATCH repos/o/r/issues/5 -f "$K=$V"
+Write that part out	gh api graphql -f query="mutation{ $M(input:{x:1}){clientMutationId}}"
+The guard can't tell whether this starts the sign-off	open -R review/signoff-agent-pr
+Signing off a PR is the user's	review/signoff-agent-pr 5
+Set them one by one	gh variable set -f .env.preview --repo o/r
+Without --force it adds	gh label clone o/x --force
+In the clone, 'gh repo sync' without either	gh repo sync o/r -b humble
+the user's to change	gh variable set AGENT_AUTOMERGE -b on
+EOF
 r=$(reason_of 'git commit -m "x')
 has_text "an open quote: the reason says it could not read the command" "$r" "could not read" yes
 r=$(reason_of "$(times 'git status; ' 120) gh pr edit 5 --add-label bug")
