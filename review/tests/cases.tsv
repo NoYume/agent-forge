@@ -6038,3 +6038,48 @@ allow	feature	git config push.default current && git push
 allow	feature	git config --global push.default simple && git push
 allow	feature	git clone --config push.default=current u ../new && git push
 allow	feature	git config --unset push.default; git push
+# A bisect and a rebase that are under way go back to the branch on which they began.
+deny	bisecting-main	git bisect reset && git commit -m x
+deny	bisecting-main	git bisect reset; git push
+deny	bisecting-main	git bisect reset $F && git commit -m x
+deny	bisecting-main	git bisect start && git commit -m x
+deny	bisecting-main	cd .. && git -C bisecting-main bisect reset && git -C bisecting-main commit -m x
+allow	bisecting-feature	git bisect reset && git commit -m x
+allow	bisecting-feature	git bisect reset; git push
+allow	bisecting-feature	git bisect reset $F && git commit -m x
+allow	bisecting-feature	git bisect start && git commit -m x
+allow	bisecting-feature	cd .. && git -C bisecting-feature bisect reset && git -C bisecting-feature commit -m x
+allow	bisecting-main	git commit -m x
+allow	bisecting-main	git bisect good && git log
+allow	bisecting-main	git bisect reset
+allow	bisecting-main	git bisect reset && git checkout -b fix/a && git commit -m x
+allow	bisecting-main	git bisect reset HEAD && git commit -m x
+allow	bisecting-main	git bisect reset other-commit && git commit -m x
+deny	rebasing-main	git rebase --abort && git commit -m x
+deny	rebasing-main	git rebase --abort; git push
+deny	rebasing-main	git rebase --skip && git commit -m x
+deny	rebasing-main	git rebase --continue
+deny	rebasing-main	GIT_EDITOR=true git rebase --cont && git commit -m x
+allow	rebasing-feature	git rebase --abort && git commit -m x
+allow	rebasing-feature	git rebase --abort; git push
+allow	rebasing-feature	git rebase --skip && git commit -m x
+allow	rebasing-feature	git rebase --continue
+allow	rebasing-feature	GIT_EDITOR=true git rebase --cont && git commit -m x
+allow	rebasing-main	git rebase --abort
+allow	rebasing-main	git rebase --quit && git commit -m x
+allow	rebasing-main	git rebase --abort && git switch -c fix/a && git commit -m x
+allow	rebasing-main	git rebase --skip
+deny	applying-main	git rebase --abort && git commit -m x
+deny	applying-main	git rebase --abort; git push
+deny	applying-main	git rebase --skip && git commit -m x
+deny	applying-main	git rebase --continue
+deny	applying-main	GIT_EDITOR=true git rebase --cont && git commit -m x
+allow	applying-feature	git rebase --abort && git commit -m x
+allow	applying-feature	git rebase --abort; git push
+allow	applying-feature	git rebase --skip && git commit -m x
+allow	applying-feature	git rebase --continue
+allow	applying-feature	GIT_EDITOR=true git rebase --cont && git commit -m x
+allow	applying-main	git rebase --abort
+allow	applying-main	git rebase --quit && git commit -m x
+allow	applying-main	git rebase --abort && git switch -c fix/a && git commit -m x
+allow	applying-main	git rebase --skip
