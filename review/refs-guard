@@ -171,8 +171,13 @@ EOF
 fi
 
 # --- A branch that moves.
-# names: from addresses on stdin, the part that names the repo. git@github.com:o/r.git and https://github.com/o/r give o/r.
-names() { sed -E -e 's#/*$##' -e 's#\.git$##' -e 's#^.*[:/]([^:/]+/[^:/]+)$#\1#'; }
+# names: from addresses on stdin, the part that names the repo. git@github.com:o/r.git and https://github.com/o/r give o/r. A folder
+# gives nothing, because ../github.com/o/r can hold anything.
+names() {
+  local address
+  while read -r address; do ! elsewhere "$address" || printf '%s\n' "$address"; done |
+    sed -E -e 's#/*$##' -e 's#\.git$##' -e 's#^.*[:/]([^:/]+/[^:/]+)$#\1#'
+}
 # theirs: sets refs to where this repo keeps the same branch of its remotes. The star doesn't take a remote with a slash in its name.
 theirs() {
   local upstream remote
