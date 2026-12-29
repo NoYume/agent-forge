@@ -1678,7 +1678,7 @@ lose() { if [[ $doubting == 1 && ${!1} == $'\035'* ]]; then printf -v "$1" %s $'
 # forget <n>: for the end of a loop that a `break` may have ended at any turn. A variable that got a value since the
 # first n in turns may have any of them: the guard takes main, master or dev when that is one, and else none.
 forget() {
-  local each name branch='^\+?([^:]*:)?(refs/heads/|heads/)?(main|master|dev)$'
+  local each name branch='^\+?(.*:)?(refs/heads/|heads/)?(main|master|dev)$'
   for each in "${turns[@]:$1}"; do
     name=${each%%=*} each=${each#*=}
     if [[ $each =~ $branch ]]; then printf -v "$name" %s "$each"
@@ -2443,9 +2443,9 @@ judge_targets() {
       mirror=*) (( $# )) || [[ $value =~ ^(false|no|off|0)$ ]] || deny "$every_branch" ;;
       push=?*)
         (( $# )) || judge_push setting origin "$value"
-        from=${value%%:*} from=${from#+}
+        from=${value%:*} from=${from#+}
         for name; do   # git looks for a branch without a target in the setting
-          name=${name#refs/} to=${value#*:} name=refs/heads/${name#heads/}
+          name=${name#refs/} to=${value##*:} name=refs/heads/${name#heads/}
           # shellcheck disable=SC2053 # a refspec can be a pattern
           [[ $value == *:* && $name == $from ]] || continue
           part=${name#"${from%%\**}"} part=${part%"${from#*\*}"} to=${to/\*/$part}
@@ -2468,10 +2468,11 @@ judge_targets() {
   esac; done
 }
 unseen_push="This pushes what its input names, so the guard can't tell the branch. Name your own branch: git push -u origin <branch>."
+# In a refspec, the last colon stands in front of the target: `${SHA:?}:main`.
 judge_push() { # judge_push <push|send-pack|http-push|subtree|setting> <words>
   local sub=$1
   shift
-  local names=0 name each first='' current=0 deletes=0 untold=() to_re="^\+?([^:]*:)?(refs/heads/|heads/)?($protected)$" said="$*"
+  local names=0 name each first='' current=0 deletes=0 untold=() to_re="^\+?(.*:)?(refs/heads/|heads/)?($protected)$" said="$*"
   while (( $# )); do
     case $1 in
       --al | --all | --b* | --m* | : | +:) deny "$every_branch" ;;   # git takes a long flag cut short
@@ -2499,7 +2500,9 @@ judge_push() { # judge_push <push|send-pack|http-push|subtree|setting> <words>
         else
           name=${name#+}
           if [[ $name =~ ^(HEAD|@)$|.:(refs/heads/)?[\$\`] || ( $name == [\$\`]* && ( $cut == 1 || ! $name =~ :[^\$\`:\(\)\{\}]+$ ) ) ]]; then current=1; fi
-          [[ $name == *:* || $name =~ ^(HEAD|@)$ ]] || untold+=("$name")
+          each=$name   # without a colon that stands inside of a `${B:?}`
+          while (( ${#each} <= 2000 )) && [[ $each =~ \$\{[^{}]*\}|\$\([^()]*\) ]]; do each=${each/"${BASH_REMATCH[0]}"/_}; done
+          [[ $each == *:* || $name =~ ^(HEAD|@)$ ]] || untold+=("$name")
           [[ $names != 2 || $first != [\$\`]* ]] || ! is_remote "$name" || names=1 first='' untold=()
         fi ;;
     esac
@@ -2509,7 +2512,7 @@ judge_push() { # judge_push <push|send-pack|http-push|subtree|setting> <words>
   # The reader cuts such a substitution apart where a `case` pattern ends in it, so all words are read as one text. The
   # substitution has to be the branch's whole name: `sync-$(... echo main)` and `$(echo dev)-tools` are other branches.
   local end=$'[:space:]\036' printed_to
-  printed_to="(^|[$end:+])[\"']*(refs/heads/|heads/)?[\"']*(\\\$\(|\`).*(echo|printf)([$end]+[^$end();|&<>\`]+)*[$end]+[\"']?\+?([^:$end]*:)?(refs/heads/|heads/)?($protected)[\"']?([$end;|&]|[)\`]([^A-Za-z0-9_./-]|$)|\\\\n|$)"
+  printed_to="(^|[$end:+])[\"']*(refs/heads/|heads/)?[\"']*(\\\$\(|\`).*(echo|printf)([$end]+[^$end();|&<>\`]+)*[$end]+[\"']?\+?([^$end]*:)?(refs/heads/|heads/)?($protected)[\"']?([$end;|&]|[)\`]([^A-Za-z0-9_./-]|$)|\\\\n|$)"
   if (( ${#said} <= 2000 )) && [[ $said =~ $printed_to ]]; then
     deny "Claude pushes only its own branches. Changes reach ${BASH_REMATCH[8]} through a PR: gh pr create --base dev."
   fi
