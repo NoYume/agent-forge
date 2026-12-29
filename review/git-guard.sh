@@ -2519,15 +2519,16 @@ judge_push() { # judge_push <push|send-pack|http-push|subtree|setting> <words>
 # The addresses that Claude writes to, below a repo and outside of one. A call that writes to any other is refused: that is a
 # setting, a merge, a push by another road, or something GitHub adds later. A part that only a run would tell is a `*`
 # here. curl makes several addresses out of a [1-3] and a {a,b}, so a name with one is on no list, and only an id may have a [1-3].
+# gh puts the branch it is on in the place of a `:branch`, so no branch here may hold a colon.
 # Creating a deployment and updating a PR's branch aren't on it: GitHub then merges the default branch or the base into the
 # branch that is named, and the guard can't see whether that one is main or dev.
 id='[^{}/]+'
 repo_writes="(issues|pulls)(/$id|/comments/$id)?|issues/$id/(comments|assignees|lock|sub_issues?|sub_issues/priority|labels)"
 repo_writes+="|pulls/$id/(comments(/$id/replies)?|reviews(/$id(/(comments|events))?)?|requested_reviewers)"
-repo_writes+="|labels(/$id)?|milestones(/$id)?|comments/$id|commits/$id/comments|releases(/$id)?(/$id)?|dispatches|forks|subscription"
+repo_writes+="|labels(/$id)?|milestones(/$id)?|comments/$id|commits/$id/comments|releases(/$id(/assets)?|/assets/$id)?|dispatches|forks|subscription"
 repo_writes+="|check-runs(/$id(/rerequest)?)?|check-suites/$id/rerequest|statuses/$id|deployments/$id(/statuses)?"
 repo_writes+="|actions/((runs|jobs)/$id/(rerun|rerun-failed-jobs|cancel|force-cancel)|workflows/$id/dispatches|caches(/$id)?|variables(/$id)?)"
-repo_writes+="|git/(blobs|trees|commits|refs(/heads/[^][{}]+)?)|contents/[^][{}]+"
+repo_writes+="|git/(blobs|trees|commits|refs(/heads/[^][{}:]+)?)|contents/[^][{}]+"
 other_writes="repos|markdown(/raw)?|gists(/.+)?|search/.+|user/starred/.+"
 # How an address starts.
 roots='^([A-Za-z]+:/+[^/]+)?/*(api/v3/+)?(repos|repositories|orgs|organizations|users?|gists|graphql|enterprises?|teams|projects|apps?|applications|installation|notifications|markdown|credentials|scim)(/|$)'
