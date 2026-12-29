@@ -628,6 +628,16 @@ for stop in 'GET repos/o/r/pulls/7/files' 'GET repos/o/r/git/ref/heads/main'; do
   want_rc "the last job stops early ($stop)" "$c" "$rc" 2
   check "the last job stops early ($stop): the gate asks about a PR labelled needs-review" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
 done
+# A draft is not the owner's to decide yet. Once it is marked ready, it is reviewed, and the end of that review asks.
+c=$(fcase); jq '.draft = true' "$c/pr.json" >"$c/pr2.json"; mv "$c/pr2.json" "$c/pr.json"
+a_run 30 completed failure "$bot" 'risk-gate verdict (dev)' "${waiting/\"needs_review\": false/\"needs_review\": true}" | on_commit "$c" abc123
+start_job "$c"; read_job "$c"
+a_run 41 completed failure "$bot" 'review verdict' '' | jq -s '{total_count: length, check_runs: .}' >"$c/review.json"
+finish_job "$c" STUB_FAIL='GET repos/o/r/pulls/7/files'
+want_rc "the last job stops early on a draft" "$c" "$rc" 2
+check_not "the last job stops early on a draft: awaiting-owner is not added" grep -qx 'POST repos/o/r/issues/7/labels' "$c/log"
+jq '.draft = false' "$c/pr.json" >"$c/pr2.json"; mv "$c/pr2.json" "$c/pr.json"; ends_as "$c" success clean
+check "a draft that was marked ready: the review asks when it passes" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
 # The first job takes an earlier question back, because the review of this head runs again.
 c=$(fcase); echo '[{"name": "awaiting-owner"}]' >"$c/labels.json"
 a_run 30 completed failure "$bot" 'risk-gate verdict (dev)' "$waiting" | on_commit "$c" abc123

@@ -23,6 +23,7 @@
 # --no-rerun says that a review which passed on a sign-off the gate has dropped won't run again.
 # review-rerun passes it when it could not rerun that review. Without it --ask waits for the rerun.
 # A PR into the default branch gets no review, unless that branch is dev, so the gate asks there at once.
+# It doesn't ask about a draft, into any branch. When the draft is marked ready, the gate runs again and asks as on any other PR.
 # --base is the PR's base and --default the repo's default branch. They name the two verdict checks
 # (verdict_name, in common.jq): this PR's verdict goes under its base's name. When the head carries a
 # pass under the other name, from before the PR's base changed or from an earlier PR, that name gets a
@@ -259,13 +260,14 @@ fi
 # is_time: whether the gate asks the owner now.
 is_time() {
   local rc=0 now branch passed unanswered=false
+  [[ -s $tmp/pr.json ]] || api "$tmp/pr.json" "read PR #$pr" "repos/$repo/pulls/$pr"
+  if holds "whether PR #$pr is a draft" '.draft == true' "$tmp/pr.json"; then return 1; fi
   [[ $base != "$default" || $base == dev ]] || return 0
   latest "$tmp/review.json" 'review verdict' || rc=$?
   (( rc != 3 )) || return 1
   (( rc == 0 )) || die "can't read the review's verdict: $(why)"
   passed=$(jq '.passed' "$tmp/review.json") || die "can't tell whether the review has passed"
   if [[ $passed != true ]]; then   # who answers the review matters only then
-    [[ -s $tmp/pr.json ]] || api "$tmp/pr.json" "read PR #$pr" "repos/$repo/pulls/$pr"
     unanswered=$(jq --arg r "$repo" '.user.type == "Bot" or .head.repo.full_name != $r' "$tmp/pr.json")
   fi
   # A job that was killed leaves the check running for good. Only a PR labelled needs-review, or one whose review
