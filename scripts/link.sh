@@ -5,7 +5,8 @@
 #   link.sh --unlink           replace every link with a real copy, so ~/.claude
 #                              works without agent-forge
 #   --dry-run                  with either of the above: print, change nothing
-# A file found where a link belongs is moved to ~/.claude/.forge-displaced/, never deleted. A copy in hooks/ is replaced.
+# A file found where a link belongs is moved to ~/.claude/.forge-displaced/, never deleted. A link into agent-forge and a copy in
+# hooks/ are replaced.
 set -euo pipefail
 
 FORGE=${FORGE_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)}
@@ -32,7 +33,7 @@ pairs() {
     settings/statusline-command.sh statusline-command.sh
   local d
   for d in "$FORGE"/skills/*/ "$FORGE"/vendor/skills/*/; do
-    [[ -d $d ]] || continue
+    [[ -f $d/SKILL.md ]] || continue   # git leaves the folder of a removed skill when it holds a file that git ignores
     d=${d%/}
     printf '%s\tskills/%s\n' "${d#"$FORGE"/}" "${d##*/}"
   done
@@ -57,8 +58,9 @@ move_aside() { # <path under ~/.claude>. It says so on stderr, because sync.sh s
 
 while IFS=$'\t' read -r src rel; do
   target="$FORGE/$src"; dest="$CLAUDE/$rel"
-  linked=0
+  linked=0 ours=0
   [[ -L $dest && $(readlink "$dest") == "$target" ]] && linked=1
+  [[ -L $dest && $(readlink "$dest") == "$FORGE"/* ]] && ours=1
 
   if [[ $action == unlink ]]; then
     (( linked )) || continue
@@ -77,12 +79,13 @@ while IFS=$'\t' read -r src rel; do
     problem "not linked: $dest"; continue
   fi
   if (( dry )); then
-    [[ -e $dest || -L $dest ]] && echo "would move aside: $dest"
+    [[ $ours == 0 && ( -e $dest || -L $dest ) ]] && echo "would move aside: $dest"
     echo "would link: $dest -> $target"
     continue
   fi
   mkdir -p "$(dirname "$dest")"
-  if [[ -e $dest || -L $dest ]]; then move_aside "$rel"; fi
+  if (( ours )); then rm "$dest"
+  elif [[ -e $dest || -L $dest ]]; then move_aside "$rel"; fi
   ln -s "$target" "$dest"
   echo "linked: $dest"
 done < <(pairs)
@@ -155,8 +158,8 @@ if [[ $action == unlink ]]; then
   exit 0
 fi
 
-# A skill removed from agent-forge leaves a dangling link behind.
-for l in "$CLAUDE"/skills/*; do
+# A skill or file removed from agent-forge leaves a dangling link behind.
+for l in "$CLAUDE"/skills/* "$CLAUDE/RTK.md"; do
   [[ -L $l && ! -e $l && $(readlink "$l") == "$FORGE"/* ]] || continue
   if [[ $action == check ]]; then problem "dangling: $l"
   elif (( dry )); then echo "would remove dangling link: $l"

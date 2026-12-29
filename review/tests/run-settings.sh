@@ -584,6 +584,19 @@ own; PATH=$c/bin:$PATH start; has "a file in the way, and the link can't be made
 start; printf '#!/bin/bash\n%s "$@"; echo "File exists" >&2; exit 1\n' "$(command -v ln)" >"$c/bin/ln"
 own; PATH=$c/bin:$PATH start; has "a file in the way, and another session made the link" "$words"$'\n'"$(moved CLAUDE.md)" "$out"; is "a file in the way, and another session made the link: status" 2 "$rc"
 start; own; go scripts/link.sh; has "a file in the way: link.sh says it too" "$(moved CLAUDE.md)" "$out"
+# A link into the checkout holds nothing of the owner's, so the one that a moved skill or a removed file left goes without a word.
+# git leaves the old folder of a moved skill there when it holds a file that git ignores.
+echo .DS_Store >>"$forge/.git/info/exclude"
+for old in 'no folder' 'a folder without SKILL.md'; do
+  if [[ $old == a* ]]; then mkdir "$forge/vendor/skills/to-tickets"; : >"$forge/vendor/skills/to-tickets/.DS_Store"; fi
+  start; rm -rf "$aside"
+  ln -sfn "$forge/vendor/skills/to-tickets" "$c/home/.claude/skills/to-tickets"; ln -s "$forge/global/RTK.md" "$c/home/.claude/RTK.md"
+  start; is "a moved skill, $old" "0 agent-forge: ~/.claude was behind the checkout. It is up to date from this session." "$rc $out"
+  is "a moved skill, $old: the links" "$forge/skills/to-tickets " "$(readlink "$c/home/.claude/skills/to-tickets") $(readlink "$c/home/.claude/RTK.md")"
+  is "a moved skill, $old: nothing was moved aside" "" "$(ls "$aside" 2>/dev/null)"
+  start; is "a moved skill, $old: the next start" "0 " "$rc $out"
+done
+rm -r "$forge/vendor/skills/to-tickets"
 
 # A tool can print a warning on stderr although all went well, as when the system lacks the language that is set. dirname does it
 # here, because each script starts it. That is no message for the owner, takes no other one's place and stops no copy.
