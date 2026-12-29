@@ -2309,6 +2309,7 @@ c=$(new_case); gate_said "$c" "$fx/outcome-flagged.json" '.needs_review = true';
 run_ask "$c"
 check "apply --ask, the review failed on a PR labelled needs-review: it asks" asked "$c"
 # Nobody is asked about a draft, whatever became of its review. Once it is marked ready, the same call asks.
+is_draft="Your sign-off isn't needed yet, because this PR is a draft. When it is marked ready, the gate runs again and says here when to sign off."
 drafted() { jq --argjson d "$2" '.draft = $d' "$1/pr.json" >"$1/draft.json"; mv "$1/draft.json" "$1/pr.json"; }   # drafted <case> <true|false>
 for left in stopped killed passed bot; do
   for by in gate review; do
@@ -2323,7 +2324,11 @@ for left in stopped killed passed bot; do
     if [[ $by == gate ]]; then ask_with=(run_apply "$c" o/r 7 "$c/held.json") want=1; else gate_said "$c" "$c/held.json"; ask_with=(run_ask "$c") want=0; fi
     "${ask_with[@]}"
     want_rc "a draft ($left, $by)" "$c" "$want"
-    check_not "a draft: the gate does not ask ($left, $by)" asked "$c"
+    check "a draft: the comment says when the gate asks ($left, $by)" body_is <(newest_comment "$c") "This PR will need your sign-off once it is marked ready. Here is what flagged it:
+
+$(reasons_of "$c/held.json")
+
+$is_draft"
     check "a draft: awaiting-owner comes off ($left, $by)" grep -qx 'DELETE repos/o/r/issues/7/labels/awaiting-owner' "$c/log"
     check_not "a draft: no label is added ($left, $by)" grep -qx 'POST repos/o/r/issues/7/labels' "$c/log"
     drafted "$c" false; "${ask_with[@]}"
@@ -2332,7 +2337,17 @@ for left in stopped killed passed bot; do
   done
 done
 c=$(new_case); drafted "$c" true; run_apply_on "$c" main main o/r 7 "$fx/outcome-flagged.json"
-check_not "a draft into the default branch: the gate does not ask" asked "$c"
+want_rc "a draft into the default branch" "$c" 1
+check "a draft into the default branch: the comment waits for no review" body_is <(newest_comment "$c") "This PR will need your sign-off once it is marked ready. Here is what flagged it:
+
+$(reasons_of "$fx/outcome-flagged.json")
+
+$is_draft"
+check_not "a draft into the default branch: no label is added" grep -qx 'POST repos/o/r/issues/7/labels' "$c/log"
+drafted "$c" false; run_apply_on "$c" main main o/r 7 "$fx/outcome-flagged.json"
+want_rc "a draft into the default branch that was marked ready" "$c" 1
+check "a draft into the default branch that was marked ready: the gate asks" asked "$c"
+check "a draft into the default branch that was marked ready: awaiting-owner is added" jq -e '.labels == ["awaiting-owner"]' "$c/body.POST.repos_o_r_issues_7_labels"
 c=$(new_case); STUB_FAIL='GET repos/o/r/pulls/7' run_apply_on "$c" main main o/r 7 "$fx/outcome-flagged.json"
 want_rc "whether the PR is a draft can't be read" "$c" 2
 check_not "whether the PR is a draft can't be read: no label or comment is written" wrote_pr "$c"
