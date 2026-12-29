@@ -469,14 +469,41 @@ done <<'EOF'
 2|these deny rules are missing|del(.permissions)
 2|it turns all hooks off|.disableAllHooks = true
 2|not one JSON object|[]
-2|not one JSON object|., .
 2|jq can't read it|.permissions.deny = "x"
 EOF
 jq 'del(.env)' "$good" >"$changed"; judge 2 "" "no variables"
 is "only what is gone is named" "settings-guard: $changed: the variable CLAUDE_CODE_SHELL_PREFIX is missing or changed" "$(cat "$c/err")"
-: >"$changed"; judge 2 "not one JSON object" "an empty file"
-head -c 300 "$good" >"$changed"; judge 2 "jq can't read it" "half a file"
-rm "$changed"; judge 2 "jq can't read it" "no file"
+# What Claude Code can't read. jq takes most of these files.
+no="perl can't read it as JSON: "
+: >"$changed"; judge 2 "$no" "an empty file"
+head -c 300 "$good" >"$changed"; judge 2 "$no" "half a file"
+rm "$changed"; judge 2 "${no}No such file or directory" "no file"
+cat "$good" "$good" >"$changed"; judge 2 "$no" "two objects"
+{ printf '\357\273\277'; cat "$good"; } >"$changed"; judge 2 "$no" "a byte order mark"
+# beside <value>: good settings with this value in front.
+beside() { { printf "{\"x\": $1,"; tail -c +2 "$good"; } >"$changed"; }
+beside '[1, -0.5e+3, "\\u00e9\\t"]'; judge 0 "" "a good value"
+while IFS= read -r text; do beside "$text"; judge 2 "$no" "the value $text"; done <<'EOF'
+NaN
+nan
+-NaN
+Infinity
+01
+-01
+1.
+.5
++1
+"a\tb"
+"a\001b"
+EOF
+beside 'NaN, "y": "a secret"'; judge 2 "$no" "a secret in the file"; is "a secret in the file: the reason doesn't have it" "" "$(grep secret "$c/err" "$log" "$told")"
+# Without perl's parser nothing can be checked. The first stand-in prints the file and fails, the last one says nothing.
+cp "$good" "$changed"; mkdir -p "$c/bin" "$c/lib/JSON"; echo 'die "no parser\n";' >"$c/lib/JSON/PP.pm"
+export PERL5LIB=$c/lib; judge 2 "${no}no parser" "perl has no parser for JSON"; unset PERL5LIB
+for text in 'cat "${@: -1}"; exit 1' 'exit 127' :; do
+  printf '#!/bin/bash\n%s\n' "$text" >"$c/bin/perl"; chmod 755 "$c/bin/perl"
+  path=$PATH PATH=$c/bin:$PATH; judge 2 "" "the perl '$text'"; PATH=$path
+done
 rm "$log"; echo '{}' >"$c/other.json"; cp "$good" "$changed"
 hook "$(jq -n --arg file "$c/other.json" '{file_path: $file}')"; is "the file that the hook names is the one it looks at" 2 "$rc"
 echo '{}' >"$changed"
