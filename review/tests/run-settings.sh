@@ -243,16 +243,20 @@ while IFS='|' read -r why text; do
 done <<'EOF'
 a command that it starts does nothing|
 a command that it starts does nothing|#!/bin/bash\n
-it ends with status 1 for a command whose own status is 0|#!/bin/bash\nexit 1\n
-it ends with status 1 for a command whose own status is 0|#!/bin/bash\nbash -c "$1"\nexit 1\n
+it ends with status 1 for a command whose own status is 2|#!/bin/bash\nexit 1\n
+it ends with status 0 for a command whose own status is 2|#!/bin/bash\nbash -c "$1"\nexit 0\n
+it ends with status 1 for a command whose own status is 2|#!/bin/bash\nbash -c "$1"\nexit 1\n
 it ends with status 2 for a command whose own status is 0|#!/bin/bash\nbash -c "$1"\nexit 2\n
-it ends with status 143 for a command whose own status is 0|#!/bin/bash\nbash -c "$1"\nkill $$\n
+it ends with status 1 for a command whose own status is 0|#!/bin/bash\nbash -c "$1"; rc=$?\n(( rc )) && exit $rc\n
+it ends with status 2 for a command whose own status is 3|#!/bin/bash\nbash -c "$1" || exit 2\n
+it ends with status 143 for a command whose own status is 2|#!/bin/bash\nbash -c "$1"\nkill $$\n
+a command that it starts doesn't get its stdin|#!/bin/bash\nbash -c "$1" </dev/null\n
 it doesn't end within 5 seconds|#!/bin/bash\nbash -c "$1"\nsleep 7\n
 it doesn't end within 5 seconds|#!/bin/bash\nbash -c "$1"\nsleep 7 &\n
 broken|#!/bin/bash\necho broken >&2; exit 1\n
 EOF
 go scripts/settings.sh try "$prefix"; is "try with the last of these" "1 broken" "$rc $out"
-printf '#!/bin/bash\necho open\n' >"$prefix"; go scripts/settings.sh push
+printf '#!/bin/bash\nbash -c "$1"\n' >"$prefix"; go scripts/settings.sh push
 live_is "a wrapper that lets a command write: only a Mac has another" "$([[ $OSTYPE == darwin* ]] && echo null || echo "\"$prefix\"")" .env.CLAUDE_CODE_SHELL_PREFIX
 cp "$c/before" "$live"; rm -f "$prefix" "$c/home/.claude/.forge-settings-base.json"
 # A key that settings.sh doesn't know would be left out without a word, and each start would try again.
@@ -705,7 +709,7 @@ start; is "an update over a changed copy" "0 agent-forge updated: 1 new commit(s
 cp -p "$c/home/.claude/hooks/home-guard" "$c/old"
 for text in 'exit 3' 'bash -c "$1"; exit 3'; do
   printf '#!/bin/bash\n%s\n' "$text" >"$c/other/review/home-guard"; commit '.theme = "pink"'; rm "$c/home/.claude/.forge-sync-stamp"
-  start; has "the wrapper '$text': the start" "agent-forge: 1 new commit(s) came in on dev, but not everything in the checkout is live: not copied, because the new home-guard doesn't work: it ends with status 3 for a command whose own status is 0. The files in $c/home/.claude/hooks stay as they were." "$out"
+  start; has "the wrapper '$text': the start" "agent-forge: 1 new commit(s) came in on dev, but not everything in the checkout is live: not copied, because the new home-guard doesn't work: it ends with status 3 for a command whose own status is 2. The files in $c/home/.claude/hooks stay as they were." "$out"
   is "the wrapper '$text': the old one stays" "" "$(diff "$c/old" "$c/home/.claude/hooks/home-guard")"
 done
 # One fails only for hooks, one only for Bash calls, and one only for those without a snapshot of the shell.
