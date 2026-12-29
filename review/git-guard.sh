@@ -2675,7 +2675,8 @@ repo_writes+="|actions/((runs|jobs)/$id/(rerun|rerun-failed-jobs|cancel|force-ca
 repo_writes+="|git/(blobs|trees|commits|refs(/heads/[^][{}:]+)?)|contents/[^][{}]+"
 other_writes="repos|markdown(/raw)?|gists(/.+)?|search/.+|user/starred/.+"
 # How an address starts.
-roots='^([A-Za-z]+:/+[^/]+)?/*(api/v3/+)?(repos|repositories|orgs|organizations|users?|gists|graphql|enterprises?|teams|projects|apps?|applications|installation|notifications|markdown|credentials|scim)(/|$)'
+first_part='(admin|hub|repos|repositories|orgs|organizations|users?|gists|graphql|enterprises?|teams|projects|apps?|applications|installation|notifications|markdown|credentials|scim)'
+roots="^([A-Za-z]+:/+[^/]+)?/*(api/v3/+)?$first_part(/|\$)"
 mutations='(un)?resolveReviewThread|addPullRequestReview(Thread(Reply)?|Comment)?|submitPullRequestReview|updatePullRequestReview(Comment)?'
 mutations+='|addComment|updateIssueComment|markPullRequestReadyForReview|convertPullRequestToDraft'
 writes_reason="Through GitHub's API Claude writes comments, reviews, threads, issues, a PR's own fields, labels, check runs, statuses, releases and gists, starts and stops runs, and changes its own branches. This call isn't on that list. For an issue or a PR use 'gh issue', 'gh pr' or the REST address in place of a mutation. Settings, merges, main and dev, the 'approved' label and taking 'needs-review' away are the user's: give the user the command. When the command only mentions this, put the text in a file with the Write tool."
@@ -3023,11 +3024,12 @@ judge_transfer() {
   local below="$github"'repos/\$[^/?]+/('"$lists"')/?(\?|$)'
   # A path below a repo that is written out, and not in a substitution in front: that one may be what names the repo.
   local named='^[^(`?]*/repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/[^?]'
-  # The hosts of GitHub's API, and a repo behind an address in a variable.
+  # The hosts of GitHub's API, and a repo behind an address in a variable. Other programs have an /api/v3 too, so behind a name that
+  # isn't GitHub's the path has to start like one of GitHub's, or may do so once curl or the server has worked it out.
   # One with a { } or a [ ] in it or in front of it, which curl works out, counts as one of them, but for a list of whole
   # hosts and one that ends in a domain.
   local braces='^([a-z]+:/*)?[^/]*[{[]' others='^(\{(https?://[a-z0-9.:-]+,?)+\}|https?://[a-z0-9.,{}-]*\}(\.[a-z0-9-]+){2,}(:[0-9]+)?)(/|$)'
-  local api='^([a-z]+:/+)?([^/@]*@)?(((api|uploads)\.github\.com\.?|api\.[^/]*\.ghe\.com|[^/]*/api/v3)(:[0-9]+)?(/|$)|\*[^/]*/+(repos|repositories)/)'
+  local api='^([a-z]+:/+)?([^/@]*@)?(((api|uploads)\.github\.com\.?|api\.[^/]*\.ghe\.com|[^/]*(github|ghe\.com)[^/]*/api/v3)(:[0-9]+)?(/|$)|\*[^/]*/+(repos|repositories)/|[^/]*/api/v3/+('"$first_part"'(/|$)|[^/]*[*{[]|(.*/)?\.\.?(/|$)))'
   # On another host of GitHub's, GraphQL is the address that ends right there: `graphql` in the name of a repo or a file is none. A
   # variable alone counts as one when its name says both.
   local query='^([a-z]+:/+)?[^/]*/+(api/+)?graphql/*$' into_main='"base"[[:space:]]*:[[:space:]]*"(refs/heads/)?(main|master)"'
