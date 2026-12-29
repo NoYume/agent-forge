@@ -6275,3 +6275,16 @@ allow	follows	git rebase @{u} && git commit -m x
 allow	follows	git switch -c fix/a @{u} && git commit -m x
 allow	feature	git checkout @{u} && git commit -m x
 allow	feature	git log @{u}..HEAD && git push origin feature/x
+# These read HEAD or a bisect and move nothing, so a dash behind them leads where it led before.
+allow	back	git checkout main && git symbolic-ref --short HEAD && git checkout - && git commit -m x
+allow	back	git checkout main && git symbolic-ref -q HEAD && git switch - && git commit -m x
+allow	back	git checkout main && git bisect log && git checkout - && git commit -m x
+allow	back	git checkout main && git bisect view && git checkout - && git commit -m x
+allow	back	git checkout main && git bisect visualize && git checkout - && git commit -m x
+allow	back	git checkout main && git bisect terms && git checkout - && git commit -m x
+allow	back	git checkout main && git bisect help && git checkout - && git commit -m x
+deny	main	git symbolic-ref --short HEAD && git commit -m x
+deny	main	git bisect log; git commit -m x
+deny	back	git checkout main && git symbolic-ref HEAD && git commit -m x
+deny	back	git symbolic-ref HEAD refs/heads/main && git commit -m x
+deny	back	git bisect start; git checkout main && git bisect log && git commit -m x
