@@ -5726,3 +5726,27 @@ allow	feature	label() { gh pr edit "$1" --add-label "$2"; }; run() { "$@"; }; ru
 allow	feature	go() { cd "$1"; }; run() { "$@"; }; run go ../feature; git commit -m x
 allow	feature	step() { echo "== $1"; shift; "$@"; }; check() { bun test "$1"; }; step tests check src; git push origin feature/x
 allow	feature	run() { "$@"; }; run run run; git commit -m x
+# The sign-off in a function of each form, and behind a redirection or a `time` in a text for another program.
+deny	feature	function f { review/signoff-agent-pr 5; }; f
+deny	feature	function f { review/signoff-agent-pr 5 2>/dev/null; }; f
+deny	feature	function f() { review/signoff-agent-pr 5 >log; }; f
+deny	feature	f() { review/signoff-agent-pr 5; }; f
+deny	feature	trap '>log review/signoff-agent-pr 5' EXIT
+deny	feature	watch '>log review/signoff-agent-pr 5'
+deny	feature	ssh h 'review/signoff-agent-pr 5'
+deny	feature	ssh h 'time review/signoff-agent-pr 5'
+deny	feature	ssh h '2>&1 review/signoff-agent-pr 5'
+deny	feature	parallel ::: 'time review/signoff-agent-pr 5' ls
+deny	feature	f() { eval "$1"; }; f '>log review/signoff-agent-pr 5'
+deny	feature	tmux new -d 'X=1 time review/signoff-agent-pr 5'
+deny	feature	>log review/signoff-agent-pr 5
+deny	feature	time review/signoff-agent-pr 5
+deny	feature	bash -c '>log time review/signoff-agent-pr 5'
+deny	feature	function r { agent-automerge resume 2>/dev/null; }; r
+deny	feature	trap '>log agent-automerge resume' EXIT
+allow	feature	function f { cat review/signoff-agent-pr; }; f
+allow	feature	function f { shellcheck review/signoff-agent-pr >log; }; f
+allow	feature	grep -n 'time review/signoff-agent-pr' docs/x.md
+allow	feature	git commit -m 'time review/signoff-agent-pr 5 takes 3 s'
+allow	feature	jj commit -m 'fix(guard): see review/signoff-agent-pr 5'
+allow	feature	mail -s x a@example.com '<p>see review/signoff-agent-pr 5</p>'

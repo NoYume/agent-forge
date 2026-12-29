@@ -499,7 +499,7 @@ find_program() {
       env|genv|exec|caffeinate|time|nice|stdbuf|sudo|doas|xargs|timeout|xcrun|*/env|*/genv|*/caffeinate|*/time|*/nice|*/stdbuf|*/sudo|*/doas|*/xargs|*/timeout|*/xcrun)
         runner=${w##*/} runner=${runner/genv/env} i=$((i + 1)); [[ $runner != xargs ]] || xargs=1 ;;
       command) [[ ${words[i + 1]:-} == -[vV] ]] && i=${#words[@]}; i=$((i + 1)) ;;
-      '>'|'>>'|'<') i=$((i + 2)) ;;
+      '>'|'>>'|'<'|function) i=$((i + 2)) ;;
       *=*|-*|[0-9]*|'>'*|'<'*|'{'|'!'|do|then|else|elif|if|while|until|nohup|setsid|builtin) i=$((i + 1)) ;;
       *)
         # A wrapper by its path (/usr/bin/env) is still a wrapper.
@@ -562,6 +562,8 @@ readers+='|for|select|case|in|basename|dirname|realpath|readlink|export|local|de
 linters='(prettier|eslint|biome|markdownlint(-cli2?)?|ruff|black|isort|flake8|pylint|mypy|pyright|yamllint|actionlint|zizmor|codespell|typos)(@.*)?'
 # What stands in front of a linter that another program starts: `uv run --with x ruff`, `bunx prettier`.
 starts_linter='^(uvx|npx|bunx|(uv|bun|pnpm|yarn|npm|poetry|pipx)( tool)? (run|exec|x|dlx))( (--(with|from|package|python|project|group|extra)|-p) [^ ]+| -[^ ]+)*$'
+# A string that begins with a sign of the shell, a variable or a redirection.
+starts_command='^[[:space:]]*([!{(]|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]|[0-9&]*[<>]+&?[^<>[:space:]]+[[:space:]])'
 languages='python[0-9.]*|ruby|node|bun|deno|php|g?awk|perl|osascript|expect'
 starts_signoff() { # starts_signoff <words of a simple command>
   local words=("$@") i xargs base rest w k letters=''
@@ -626,7 +628,7 @@ starts_signoff() { # starts_signoff <words of a simple command>
           [[ $signoff_names == *automerge* && $cmd != *resume* ]] || ! users_own "${words[@]:k}" || unsure=1
           return 1
         fi
-        [[ $w =~ ^($readers|$languages|(ba|z|da|k|fi)?sh|swift.*|source|eval|find|xargs|env)$ ]] || continue
+        [[ $w =~ ^($readers|$languages|(ba|z|da|k|fi)?sh|swift.*|source|eval|find|xargs|env|time)$ || ${words[k]} =~ $starts_command ]] || continue
         if [[ ${words[k]} == *[[:space:]]* ]]; then signoff_text "${words[k]}"; else starts_signoff "${words[@]:k}"; fi
         return
       done
