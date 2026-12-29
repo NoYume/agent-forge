@@ -99,6 +99,10 @@
 #     After a loop that a `break` may have ended, a folder in its variable is not known, so a `cd` to it counts for nothing.
 #   - In ~/.claude/git-repo-overrides (one absolute path per line, # for comments), a path
 #     followed by `push-main` lets Claude commit on, push and open a PR into main or master in that repo.
+# Behind the guard stands the git hook `review/refs-guard`. git 2.54 and newer starts it in Claude's sessions when a branch is about
+# to move and before a push. It refuses that for main, master and dev also where the guard doesn't see it in the command, but not
+# in a repo that has fetched nothing from another machine, such as one of a test. Merges on GitHub, labels, settings and skipped
+# hooks are the guard's alone.
 # When Claude may commit (after the user's approval, or on its own when autonomous) is
 # set by "Agent PR workflow" in ~/agent-forge/global/AGENTS.md; a hook can't tell those apart.
 
