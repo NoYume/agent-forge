@@ -2938,7 +2938,7 @@ deny	feature	gh api repos/o/r/actions/artifacts --jq '.artifacts[].url' | xargs 
 deny	feature	gh api "repos/$REPO/actions/runs?per_page=100" --paginate --jq '.workflow_runs[].url' | while read -r url; do gh api -XDELETE "$url"; done
 deny	feature	R="repos/$REPO"; gh api -XDELETE "$R/actions/runs/$ID"
 deny	feature	bash -c 'P="actions/runs/5"; gh api -XDELETE "repos/o/r/$P"'
-allow	feature	gh api "repos/$REPO/actions/runs?branch=$B" --jq .total_count; gh api -XDELETE "repos/$REPO/git/refs/heads/$B"
+allow	feature	gh api "repos/$REPO/actions/runs?branch=$B" --jq .total_count; gh api -XDELETE "repos/$REPO/git/refs/heads/feature/x"
 # A post to an address in a variable, beside a read of reactions or runs, goes to another service.
 allow	feature	curl -sS -X POST "$SLACK_WEBHOOK" -d '{"text":"done"}'; gh api "repos/$REPO/issues/comments/$ID/reactions" --jq length; echo "$GITHUB_SHA"
 allow	feature	curl -s https://api.github.com/repos/o/r/issues/5/reactions | jq length > n.txt; curl -sS -X POST "$HOST/api/notify" -d @n.txt
@@ -3169,7 +3169,7 @@ allow	feature	gh api repos/o/r/issues/5 --jq .title; rm -r build/logs/old   # de
 allow	feature	title=$(gh pr view 5 --json title -q .title); type=${title%%(*}; echo "$type"; rm -r build/logs # delete the old ones
 allow	feature	gh run view 5 --log > ./logs/x; name=${f##*(}; grep delete ./logs/x
 allow	feature	gh api -X DELETE "repos/o/r/actions/caches?key=npm&ref=refs/heads/agent/fix/logs"
-allow	feature	gh api -X DELETE orgs/o/packages/container/logs
+allow	feature	gh api orgs/o/packages/container/logs
 allow	feature	gh api -X DELETE user/starred/o/logs
 deny	feature	P="$u/logs"; F="-X DELETE"; gh api $F "$P"
 # A `<( )` or `>( )` is a word, the name of a file: an option in front takes it as its value, and not the word behind it.
@@ -5673,3 +5673,28 @@ deny	feature	git clone --config core.pager='git push' u a; cd a && git log
 allow	feature	git clone -c core.sshCommand='ssh -i k' u a && cd a && git fetch
 allow	feature	git clone -c core.editor=vim u a; cd a; git checkout -b feature/y; git commit -m x
 allow	feature	git clone -c core.sshCommand='git push origin HEAD' u a && git -C ../feature fetch
+# A branch that only a run would tell may be main, and a branch is deleted by its name. `heads/main` is main, too.
+deny	feature	gh api -XDELETE "repos/$REPO/git/refs/heads/$B"
+deny	feature	gh api -X DELETE "repos/o/r/git/refs/heads/$(cat branch.txt)"
+deny	feature	git branch -r --merged | xargs -I{} gh api -X DELETE repos/o/r/git/refs/heads/{}
+deny	feature	gh api -X PUT repos/o/r/contents/x -f message=m -f content=eA== -f branch=heads/main
+deny	feature	gh api -X PUT repos/o/r/contents/x -f message=m -f content=eA== -f branch=refs/heads/Main
+allow	feature	gh api -X DELETE "repos/$REPO/git/refs/heads/agent/fix/a"
+allow	feature	gh api -X DELETE "repos/$REPO/git/refs/heads/agent/$B"
+allow	feature	B=fix/a; gh api -X DELETE "repos/$REPO/git/refs/heads/$B"
+allow	feature	gh api -X PUT repos/o/r/contents/x -f message=m -f content=eA== -f branch=heads/fix/a
+allow	feature	git push origin --delete "$B"
+# The name of a field may be `labels` or `branch` too.
+deny	feature	gh api -X PATCH repos/o/r/issues/5 -f "$K=$V"
+deny	feature	gh api -X PUT repos/o/r/contents/x -f message=m -f content=eA== -f branch=fix/a -f "$K=main"
+allow	feature	gh api -X PATCH repos/o/r/issues/5 -f title="$V"
+# A package stays, and only a port stands between a test's own server and its path.
+deny	feature	gh api -X DELETE orgs/o/packages/container/x
+deny	feature	gh api -X DELETE user/packages/npm/x/versions/5
+deny	feature	curl -X DELETE https://localhost:x@api.github.com/repos/o/r/git/refs/heads/main
+deny	feature	P=x@api.github.com; curl -X DELETE https://localhost:$P/repos/o/r/git/refs/heads/main
+deny	feature	gh api -X PUT http://127.0.0.1:80@api.github.com/repos/o/r/rulesets --input -
+allow	feature	gh api -X PUT http://localhost:$PORT/x/y --input -
+allow	feature	P=3000; gh api -X PUT http://localhost:$P/x/y --input -
+allow	feature	gh api -X PUT http://[::1]:8080/x/y --input -
+allow	feature	gh api -X PUT http://localhost/x/y --input -

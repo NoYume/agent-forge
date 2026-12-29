@@ -2458,7 +2458,7 @@ repo_writes+="|labels(/$id)?|milestones(/$id)?|comments/$id|commits/$id/comments
 repo_writes+="|check-runs(/$id(/rerequest)?)?|check-suites/$id/rerequest|statuses/$id|deployments(/$id(/statuses)?)?"
 repo_writes+="|actions/((runs|jobs)/$id/(rerun|rerun-failed-jobs|cancel|force-cancel)|workflows/$id/dispatches|caches(/$id)?|variables(/$id)?)"
 repo_writes+="|git/(blobs|trees|commits|refs(/heads/[^][{}]+)?)|contents/[^][{}]+"
-other_writes="repos|markdown(/raw)?|gists(/.+)?|search/.+|user/starred/.+|((orgs|users)/$id|user)/packages/.+"
+other_writes="repos|markdown(/raw)?|gists(/.+)?|search/.+|user/starred/.+"
 # How an address starts.
 roots='^([A-Za-z]+:/+[^/]+)?/*(api/v3/+)?(repos|repositories|orgs|organizations|users?|gists|graphql|enterprises?|teams|projects|apps?|applications|installation|notifications|markdown|credentials|scim)(/|$)'
 mutations='(un)?resolveReviewThread|addPullRequestReview(Thread(Reply)?|Comment)?|submitPullRequestReview|updatePullRequestReview(Comment)?'
@@ -2506,7 +2506,7 @@ read_fields() {
           printf "%s", c[i]
         }
       }' <<<"$each")
-    each=$(tr '\033\035\036' '$ \n' <<<"$each")
+    [[ $each != *[$'\033\035\036']* ]] || each=$(tr '\033\035\036' '$ \n' <<<"$each")
     if [[ $each =~ ^[[:space:]]*[][{] ]]; then
       text+=$(command jq -r 'def plain: tostring | split("\u001d") | join(" ");
         [paths((type != "object" and type != "array") or length == 0) as $p | "\u001d" + ($p | map(tostring) | join(".") | plain) + "=" + (getpath($p) | plain)] | add // ""' <<<"$each" 2>/dev/null) &&
@@ -2525,7 +2525,7 @@ judge_writes() {
   local elsewhere=$'(^|\035)[0-9.]*query=[[:space:]]*[@$`]' behind_two='^(repositories/[^/]+|repos/[^/]+/[^/]+)/(.+)$' behind_one='^(repos/)?\*[^/]*/(.+)$'
   read_fields
   for each in "${addresses[@]}"; do
-    [[ ! $each =~ ^https?://(localhost|127\.0\.0\.1|\[[0-9a-f:]+\])[:/] ]] || continue   # a test's own server
+    known "$each"; [[ ! $filled =~ ^https?://(localhost|127\.0\.0\.1|\[[0-9a-f:]+\])(:([0-9]+|[\$\`][^/@]*))?(/|$) ]] || continue   # a test's own server
     read_address "$each"
     [[ ! $address =~ $host ]] || address=${BASH_REMATCH[2]}
     while [[ $address == *//* ]]; do address=${address//\/\//\/}; done   # GitHub reads two slashes as one
@@ -2551,7 +2551,7 @@ judge_writes() {
 # Whether a branch is Claude's own, or can only be: no variable or substitution in it may make it main, master or dev.
 own_branch() {
   local address name
-  read_address "$1"; address=${address#refs/heads/}
+  read_address "$1"; address=${address#refs/} address=${address#heads/}
   # shellcheck disable=SC2053 # a `*` in the address stands for anything
   for name in main master dev; do [[ $name != $address ]] || return 1; done
 }
@@ -2567,7 +2567,7 @@ own_address() {
     issues) for each in ${fields[@]+"${fields[@]}"}; do [[ ! $each =~ ^([[:space:]]*[\{\[].*)?labels || ! $each =~ $approved ]] || return; done ;;
     issues/*/*) ;;
     issues/*) [[ $unread == 0 && ! $text =~ (^|$'\035')labels ]] ;;
-    git/refs/heads/*) [[ $method/$rest == 'DELETE/git/refs/heads/*' ]] || own_branch "${rest#git/refs/heads/}" ;;
+    git/refs/heads/*) own_branch "${rest#git/refs/heads/}" ;;
     git/refs) [[ $unread == 0 ]] && for each in ${fields[@]+"${fields[@]}"}; do [[ $each != ref=* ]] || own_branch "${each#*=}" || return; done ;;
     contents/*)   # without a branch, it commits on the default one
       for each in ${fields[@]+"${fields[@]}"}; do [[ $each != branch=* ]] || { own=1; [[ ! $each =~ =(null|\[\])?$ ]] && own_branch "${each#*=}" || return; }; done
@@ -2577,8 +2577,19 @@ own_address() {
       [[ $unread == 0 && $rest != *[*[]* ]] && ! grep -Eqi -- "$gate_var" <<<"$rest $text" ;;
   esac
 }
-# Whether each mutation in the GraphQL that the fields hold is one of $mutations. All of GitHub's take one argument, `input`.
+# Whether each mutation in the GraphQL that the fields hold is one of $mutations. A script may send one query many times with
+# other values, so asked and answered keep the last one and what came of it.
+asked='' answered=0
 harmless_query() {
+  local each found=''
+  for each in ${fields[@]+"${fields[@]}"}; do
+    [[ $each =~ ^[A-Za-z0-9_.-]+(\[[^]]*\])*= && ! $each =~ ^[0-9.]*query= ]] || found+=$'\035'$each
+  done
+  [[ -n $found && $found == "$asked" ]] || { read_query; answered=$? asked=$found; }
+  return "$answered"
+}
+# The same for one that wasn't asked before. All of GitHub's mutations take one argument, `input`.
+read_query() {
   local each query='' name names inputs raw printed='(\$\(|`).*mutation.*[{]' head='(^|[^[:alnum:]_])(mutation|query|subscription)( +[[:alnum:]_]+)? *\( *\$'
   for each in ${fields[@]+"${fields[@]}"}; do
     raw=0
