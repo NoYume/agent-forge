@@ -8,8 +8,9 @@
 # `hides` is as `upstream`, but its own setting hides the one of another file. `bisecting-`, `rebasing-` and `applying-main` are in the middle of a
 # bisect or a rebase that began on main, and the same with `-feature` in one that began on feature/x.
 # `follows` is on feature/x too and tracks its own main. `dev` has a remote with a slash in its name, `team/up`, whose default branch is dev.
-# `with_dev`, `fork` and `next` are on feature/x, and their origin has a main and a dev. `fork` also has a remote `upstream`, and in
-# `next` dev is the default branch of origin.
+# `with_dev`, `fork`, `next`, `chosen`, `theirs` and `hub` are on feature/x, and their origin has a main and a dev. `fork` also has a
+# remote `upstream`, and so has `chosen`, where `gh repo set-default` names origin. In `theirs` it names another remote, `team`. `hub`
+# has a remote `github`. In `next` dev is the default branch of origin.
 # {main} in a command is replaced by the path of the `main` repo, and {nl} by a newline. The repos lie side by
 # side in the home folder.
 deny	main	git commit -m "x"
@@ -6373,6 +6374,7 @@ deny	feature	env -i "$(command -v git)" commit -m x
 deny	feature	G=git; env -i $G commit -m x
 deny	feature	f() { env -i "$@"; }; f git commit -m x
 deny	feature	exec -c git commit -m x
+deny	feature	exec -lc git commit -m x
 deny	feature	GIT_EXEC_PATH=/tmp/x git commit -m x
 deny	feature	export GIT_EXEC_PATH=/tmp/x
 deny	feature	git --exec-path=/tmp/x commit -m x
@@ -6508,6 +6510,11 @@ deny	main	(U=origin/main); : ${U=other}; git merge "$U"
 deny	feature	(U=refs/remotes/origin/main); : ${U=other}; git update-ref refs/heads/main "$U"
 deny	main	REPLY=origin/main; read <<<other; git merge "$REPLY"
 deny	main	OPTARG=origin/main; getopts a: V -a other; git merge "$OPTARG"
+deny	main	OPTIND=origin/main; getopts a: V -a other; git merge "$OPTIND"
+deny	main	MAPFILE=origin/main; mapfile -t <<<other; git merge "$MAPFILE"
+deny	main	COPROC=origin/main; coproc cat; git merge "$COPROC"
+deny	main	PWD=origin/main; cd other; git merge "$PWD"
+deny	main	OLDPWD=origin/main; cd other; git merge "$OLDPWD"
 # Such an update, a merge into another branch, and what the git hook judges: one in a folder that only a run would tell, and an update-ref in a new clone.
 allow	main	git pull
 allow	main	git pull --ff-only
@@ -6632,6 +6639,7 @@ deny	with_dev	gh api repos/:owner/:repo/pulls -f title=x -f head=feature/x -f ba
 deny	with_dev	gh api -X PATCH repos/o/r/pulls/5 -f base=main
 deny	with_dev	curl -X POST https://api.github.com/repos/o/r/pulls -d '{"title":"x","head":"feature/x","base":"main"}'
 deny	fork	gh pr create -R o/r --base main --fill
+deny	chosen	gh pr create --base main --fill
 # One into another branch, in another repo or with a base that only a run would tell, and calls that open none.
 allow	with_dev	gh pr create --base dev --title x --body y
 allow	with_dev	gh pr create -B dev --fill
@@ -6656,6 +6664,8 @@ allow	override	gh pr create --base main --fill
 allow	with_dev	git switch -c feature/y && gh pr create --fill
 allow	fork	gh pr create --fill
 allow	fork	gh pr create --base main --fill
+allow	theirs	gh pr create --base main --fill
+allow	hub	gh pr create --base main --fill
 allow	feature	gh pr create --base main --fill
 allow	feature	gh pr create --fill
 allow	none	gh pr create --base main --fill

@@ -88,12 +88,14 @@ for each in main feature/x; do
 done
 # As back, with a tag main beside the branch.
 repo tagged main commit; g -C "$tmp/tagged" checkout -q -b feature/x; g -C "$tmp/tagged" tag main
-# Three on feature/x whose origin has a main and a dev. gh takes the upstream of fork for its repo, and next has dev as the default branch.
-for each in with_dev fork next; do
+# These are on feature/x, and their origin has a main and a dev. gh takes the upstream of fork for its repo, origin in chosen, team in
+# theirs and github in hub. next has dev as the default branch.
+for each in with_dev fork next chosen theirs hub; do
   repo $each feature/x commit; g -C "$tmp/$each" remote add origin git@github.com:o/r.git
   for got in main dev; do g -C "$tmp/$each" update-ref "refs/remotes/origin/$got" HEAD; done
 done
-g -C "$tmp/fork" remote add upstream https://github.com/them/r.git
+for each in fork:upstream chosen:upstream theirs:team hub:github; do g -C "$tmp/${each%:*}" remote add "${each#*:}" https://github.com/them/r.git; done
+g -C "$tmp/chosen" config remote.origin.gh-resolved base; g -C "$tmp/theirs" config remote.team.gh-resolved base
 g -C "$tmp/next" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/dev
 g -C "$tmp/with_dev" config branch.feature/y.gh-merge-base dev; g -C "$tmp/override" update-ref refs/remotes/origin/dev HEAD
 g -C "$tmp/main" branch other
