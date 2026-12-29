@@ -519,6 +519,25 @@ quick "a status behind 5000 characters" allow "echo $(pad 5000); agent-automerge
 quick "one that takes its words from a file, behind 25000 characters" deny "echo $(pad 25000); xargs agent-automerge <x"
 quick "a pause behind 15000 characters" allow "echo $(pad 15000); agent-automerge pause"
 quick "a message of 15000 characters that names it" allow "git commit -m \"agent-automerge pause, $(pad 15000)\""
+quick "25000 characters and run-automerge.sh" allow "echo $(pad 25000); bash review/tests/run-automerge.sh"
+quick "a note of 25000 characters that names it" allow "cat > n.md <<'EOF'
+Run \`run-automerge.sh\` and 'run-automerge.sh'. $(pad 25000)
+EOF"
+while IFS='|' read -r name command; do
+  quick "the name $name behind 25000 characters" deny "echo $(pad 25000); $command"
+done <<'EOF'
+in capitals|AGENT-AUTOMERGE resume
+behind a variable|A=agent; $A-automerge resume
+in two parts|A=age; "${A}nt-automerge" resume
+behind a substitution|$(echo agent)-automerge resume
+behind a pattern|review/a?ent-automerge resume
+behind a brace|ag{e,x}nt-automerge resume
+behind an escape|$'\x61gent-automerge' resume
+in a value|A=ent-automerge; ag$A resume
+in a printf|printf '%s-automerge resume' agent | sh
+behind xargs|echo agent | xargs -IX X-automerge resume
+EOF
+quick "a word that xargs fills in" deny "echo agent | xargs -IX X-automerge resume"
 
 expect "the guard printed no error in the checks after cases.tsv" "" "$(head -1 "$tmp/later_errors")"
 
