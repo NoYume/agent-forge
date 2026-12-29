@@ -6795,3 +6795,19 @@ deny	main	ssh ::1 git -C ws pull origin feature/x
 deny	main	ssh ssh://me@localhost:22 'git merge origin/feature/x'
 deny	feature	ssh localhost 'env -i git commit -m x'
 deny	feature	ssh me@localhost 'unset GIT_CONFIG_COUNT; git commit -m x'
+# A git without the variables of the session that only reads.
+allow	feature	env -i PATH="$PATH" git branch --show-current
+allow	feature	env -i git worktree list
+allow	feature	env -i git worktree list --porcelain
+allow	feature	env -i git reflog
+allow	feature	env -i git reflog show feature/x
+allow	feature	env -i git shortlog -sn HEAD
+allow	feature	env -i git diff-index --quiet HEAD
+allow	feature	env -i git count-objects -v
+allow	feature	env -i git fsck
+deny	feature	env -i git branch feature/y
+deny	feature	env -i git branch --show-current -f main x
+deny	feature	env -i git worktree add ../y
+deny	feature	env -i git reflog expire --all
+deny	feature	env -i git reflog delete HEAD@{1}
+deny	feature	env -i git worktree list; env -i git worktree add ../y
