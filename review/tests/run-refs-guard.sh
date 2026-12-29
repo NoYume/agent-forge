@@ -340,6 +340,13 @@ stays "after a reset --soft" 'commit own; work' 'git reset --soft HEAD~2'
 stays "after a push into this folder" work 'git push . origin/feature/x:main'
 stays "during a merge on another branch" 'git switch -q -c feature/y; echo y >x; git add x; git commit -q -m y; git merge origin/feature/x >/dev/null 2>&1' 'git push . origin/feature/x:main'
 stays "during a rebase of another branch" 'git switch -q -c feature/y; echo y >x; git add x; git commit -q -m y; git rebase origin/feature/x >/dev/null 2>&1' 'git push . origin/feature/x:main'
+for there in 'a repo with a dev' 'a repo without one'; do
+  fresh; git -C "$HUB/o/r.git" update-ref refs/pull/5/head feature/x
+  [[ $there == *' with '* ]] || { git -C "$HUB/o/r.git" update-ref -d refs/heads/dev; git fetch -q --prune; }
+  refused "checkout of a PR whose branch is called dev, in $there" 'git fetch origin refs/pull/5/head:dev && git checkout dev'
+  check "checkout of a PR whose branch is called dev, in $there: the message says how" grep -qF 'gh pr checkout <number> -b <name>' "$tmp/said"
+  passes "checkout of a PR whose branch is called dev, in $there: under another name" 'git fetch origin refs/pull/5/head:pr-5 && git checkout pr-5'
+done
 fresh; echo new >new; git add new; hooked 'git commit -m "feat(x): merge and reset"'
 check "after a commit: the message keeps the work" grep -qF 'git switch -c' "$tmp/out"
 check_not "after a commit: it names nothing that throws the work away" grep -qE 'git reset|--abort' "$tmp/out"

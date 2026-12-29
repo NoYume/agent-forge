@@ -254,6 +254,8 @@ left() {
     "reset "*"--soft "*) ;;
     "reset "* | '')   # nothing: ps gives no answer
       echo "git may have changed the index and the files here before it asked. If git status shows staged changes that aren't yours, this unstages everything and leaves each file as it is: git reset" ;;
+    # `gh pr checkout` gives the branch the name that it has in the fork.
+    "fetch "*refs/pull/*) echo "The branch of a PR can have another name here: gh pr checkout <number> -b <name>" ;;
     "rebase "*) git symbolic-ref -q HEAD >/dev/null || echo "This goes back to it: git switch $branch" ;;
   esac
 }
