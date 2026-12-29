@@ -3398,6 +3398,8 @@ is_other_branch() {
 }
 # The git commands that move no branch.
 no_move='version|help|status|log|diff|show|rev-parse|rev-list|ls-files|ls-tree|ls-remote|cat-file|config|for-each-ref|describe|blame|grep|add|init|clone|remote|merge-base'
+no_move+='|shortlog|diff-index|count-objects|fsck'
+only_shows='^(reflog( show( .*)?)?|worktree list( .*)?|branch --show-current)$'   # nor do these, unlike others that begin the same
 step() { # for the -C of judge_git, which starts in either folder too
   folder "$aim" "$1" 1; aim=$reached
   [[ -z $other ]] || { folder "$other" "$1" 1; other=$reached; }
@@ -3489,7 +3491,7 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
   for_call=0
   [[ -z $other || ${1:-} =~ ^(add|status|log|diff|show|rev-parse|fetch|clone|init|worktree|submodule.*)$ ]] || judge_astray "$other" "$aim" "$joined" "${all[@]}"
   [[ $here == \?* ]] || solid=$here
-  if (( cleared )) && [[ ! ${1:-} =~ ^($no_move)?$ ]]; then look "$aim"; [[ -z $tree ]] || stays_hooked; fi
+  if (( cleared )) && [[ ! ${1:-} =~ ^($no_move)?$ && ! $* =~ $only_shows ]]; then look "$aim"; [[ -z $tree ]] || stays_hooked; fi
   (( ! ${#held[@]} )) || run_held "$aim"
   (( ! ${#aliases[@]} )) || use_alias "$aim" "$@"
   [[ ! ${1:-} =~ $flagged ]] || deny "$flagged_text"
