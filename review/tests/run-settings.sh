@@ -405,7 +405,7 @@ EOF
 # A first install with a wrapper that doesn't work still gets the guard and its hook.
 rm -rf "$c/home/.claude"; mkdir "$c/home/.claude"; echo '{}' >"$live"; git -C "$forge" reset -q --hard "$first"; wrapper_is bad new
 go scripts/link.sh; is "a first install without a wrapper that works: status and words" "1 CP" "$rc $(words)"
-live_is "a first install without a wrapper that works: the hook of the guard is live, the variable isn't" '["~/.claude/hooks/git-guard.sh",null]' '[(.hooks.PreToolUse[0].hooks[1].command), .env]'
+live_is "a first install without a wrapper that works: the hook of the guard is live, the variable isn't" '["~/.claude/hooks/git-guard.sh",null]' '[(.hooks.PreToolUse[0].hooks[0].command), .env]'
 is "a first install without a wrapper that works: the guard is there" "" "$(diff "$forge/review/git-guard.sh" "$c/home/.claude/hooks/git-guard.sh")"
 # The settings name the guard, so they wait for its file. An older one that is there will do.
 git -C "$forge" reset -q --hard "$first"; echo x >>"$forge/review/git-guard.sh"
@@ -458,7 +458,7 @@ done <<'EOF'
 2|git-guard.sh is missing or changed|del(.hooks.PreToolUse)
 2|git-guard.sh is missing or changed|.hooks.PreToolUse[0].hooks |= map(select(.command != "~/.claude/hooks/git-guard.sh"))
 2|git-guard.sh is missing or changed|.hooks.PreToolUse[0].matcher = "Edit"
-2|git-guard.sh is missing or changed|del(.hooks.PreToolUse[0].hooks[1].onFailure)
+2|git-guard.sh is missing or changed|del(.hooks.PreToolUse[0].hooks[0].onFailure)
 2|Edit(~/agent-forge/review/**)|.permissions.deny -= ["Edit(~/agent-forge/review/**)"]
 2|Edit(~/.claude/hooks/**)|.permissions.deny -= ["Edit(~/.claude/hooks/**)"]
 2|these deny rules are missing|del(.permissions)
@@ -558,19 +558,19 @@ is "the update is reported" "0 agent-forge updated: 1 new commit(s) on dev are l
 live_is "the update reaches the settings" '"blue"' .theme
 start; is "a start soon after: no word" "0 " "$rc $out"
 rm "$c/home/.claude/.forge-sync-stamp"; start; is "nothing new on dev: no word" "0 " "$rc $out"
-rm "$c/home/.claude/RTK.md"
+rm "$c/home/.claude/statusline-command.sh"
 start; is "a missing link" "0 agent-forge: ~/.claude was behind the checkout. It is up to date from this session." "$rc $out"
 # A copy that the checkout never had was changed in hooks/, and "behind" would be wrong.
 for damage in ': >' 'echo x >>'; do
   eval "$damage\"\$c/home/.claude/hooks/git-guard.sh\""
   start; is "$damage a copy" "0 agent-forge: $c/home/.claude/hooks/git-guard.sh had been changed there, and is agent-forge's file again" "$rc $out"
 done
-mkdir "$c/bin"; printf '#!/bin/bash\n%s "$@"; echo "File exists" >&2; exit 1\n' "$(command -v ln)" >"$c/bin/ln"; chmod 755 "$c/bin/ln"; rm "$c/home/.claude/RTK.md"
+mkdir "$c/bin"; printf '#!/bin/bash\n%s "$@"; echo "File exists" >&2; exit 1\n' "$(command -v ln)" >"$c/bin/ln"; chmod 755 "$c/bin/ln"; rm "$c/home/.claude/statusline-command.sh"
 PATH=$c/bin:$PATH start; is "another session made the link first" "0 agent-forge: ~/.claude was behind the checkout. It is up to date from this session." "$rc $out"
-printf '#!/bin/bash\necho "No space left" >&2; exit 1\n' >"$c/bin/ln"; rm "$c/home/.claude/RTK.md"
+printf '#!/bin/bash\necho "No space left" >&2; exit 1\n' >"$c/bin/ln"; rm "$c/home/.claude/statusline-command.sh"
 PATH=$c/bin:$PATH start; has "the link can't be made" "agent-forge: not everything in the checkout is live: No space left" "$out"
 start
-is "both are back" "" "$(diff "$forge/global/RTK.md" "$c/home/.claude/RTK.md"; diff "$forge/review/git-guard.sh" "$c/home/.claude/hooks/git-guard.sh")"
+is "both are back" "" "$(diff "$forge/settings/statusline-command.sh" "$c/home/.claude/statusline-command.sh"; diff "$forge/review/git-guard.sh" "$c/home/.claude/hooks/git-guard.sh")"
 # A file in the way of a link can hold what the owner wrote. The start says where it is now, and with status 2 that reaches the owner.
 aside=$c/home/.claude/.forge-displaced words="These files were in the way of agent-forge's, so nothing reads them any more. Look whether you need what they say:"
 own() { rm -rf "$aside" "$c/home/.claude/CLAUDE.md"; echo "my rule" >"$c/home/.claude/CLAUDE.md"; }
@@ -589,7 +589,7 @@ start; own; go scripts/link.sh; has "a file in the way: link.sh says it too" "$(
 # here, because each script starts it. That is no message for the owner, takes no other one's place and stops no copy.
 mkdir "$c/noisy"; printf '#!/bin/bash\necho "dirname: a warning" >&2\nexec %q "$@"\n' "$(command -v dirname)" >"$c/noisy/dirname"; chmod 755 "$c/noisy/dirname"
 PATH=$c/noisy:$PATH start; is "a warning, and nothing to do" "0 " "$rc $out"
-rm "$c/home/.claude/RTK.md"; echo '# newer' >>"$forge/review/home-guard"; commit_here 'a new wrapper'
+rm "$c/home/.claude/statusline-command.sh"; echo '# newer' >>"$forge/review/home-guard"; commit_here 'a new wrapper'
 PATH=$c/noisy:$PATH start; is "a warning, and a repair" "0 agent-forge: ~/.claude was behind the checkout. It is up to date from this session." "$rc $out"
 is "a warning, and a new wrapper" "" "$(diff "$forge/review/home-guard" "$c/home/.claude/hooks/home-guard")"
 git -C "$forge" reset -q --hard HEAD^; start
@@ -640,7 +640,7 @@ for doctor in quiet loud; do
     eval "$after"
   done <<'EOF'
 nothing to do|0|||
-a repair|0|~/.claude was behind the checkout. It is up to date|rm "$c/home/.claude/RTK.md"|
+a repair|0|~/.claude was behind the checkout. It is up to date|rm "$c/home/.claude/statusline-command.sh"|
 locked settings|2|nothing was updated, because|chmod 444 "$live"|chmod 644 "$live"
 no copy of the settings|2|settings.json could not be copied|jq '.voice = "'$doctor'"' "$live" >"$c/x"; cp "$c/x" "$live"; cp "$c/no" "$c/bin/cp"|rm "$c/bin/cp"
 an update that isn't live|2|not everything in the checkout is live: mktemp: |commit '.theme = "'$doctor'"'; git -C "$forge" pull -q --ff-only origin dev; chmod 555 "$c/home/.claude"|chmod 755 "$c/home/.claude"; start
@@ -678,10 +678,10 @@ while IFS='|' read -r repaired text damage; do
   start; is "$damage: after it" "0 " "$([[ $repaired == yes ]] && echo "$rc $out" || { start; echo "$rc $out"; })"
 done <<'EOF'
 yes|the live checkout has uncommitted changes|echo x >"$forge/new"
-yes|home-guard.sb don't reach the copies in ~/.claude/hooks|echo x >>"$forge/global/RTK.md"
+yes|home-guard.sb don't reach the copies in ~/.claude/hooks|echo x >>"$forge/global/AGENTS.md"
 no|the live checkout has uncommitted changes|echo x >>"$forge/scripts/backup.sh"
 no|the live checkout has uncommitted changes|jq '.theme = "mine"' "$forge/settings/claude.json" >"$c/x"; cp "$c/x" "$forge/settings/claude.json"
-yes|the live checkout is on 'other', not dev|git -C "$forge" checkout -qb other; echo x >>"$forge/global/RTK.md"; git -C "$forge" commit -qam other
+yes|the live checkout is on 'other', not dev|git -C "$forge" checkout -qb other; echo x >>"$forge/global/AGENTS.md"; git -C "$forge" commit -qam other
 no|the live checkout is on 'other', not dev|git -C "$forge" checkout -qb other; echo x >>"$forge/review/git-guard.sh"; git -C "$forge" commit -qam other
 no|the live checkout is on 'other', not dev|git -C "$forge" checkout -qb other; echo x >>"$forge/scripts/link.sh"; git -C "$forge" commit -qam other
 yes|the live checkout is on 'no branch', not dev|git -C "$forge" checkout -q --detach

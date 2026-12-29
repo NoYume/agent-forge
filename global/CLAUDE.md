@@ -1,4 +1,3 @@
-@~/agent-forge/global/RTK.md
 @~/agent-forge/global/AGENTS.md
 
 # Writing in Claude Code
