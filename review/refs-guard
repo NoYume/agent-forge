@@ -9,10 +9,10 @@
 
 # The usual case ends at the first `exit 0` after the loop. git takes an error for a refusal, so an error up to there would
 # stop every commit and fetch. dash reads a script piece by piece and never sees the rest in that case. No other program
-# starts here for a branch that moves, because a rebase of 30 commits comes by about 640 times.
+# starts here for a branch that moves, because a rebase of 30 commits comes by about 640 times. ps starts for one that goes.
 [ $# = 2 ] || [ "$1" = prepared ] || exit 0
 set -f
-lines='' hit='' new=''
+lines='' hit='' gone='' new=''
 # ask: sets verb to git's subcommand, such as merge in `git -C x merge y`, and words to what stands behind it, with a space around
 # each. ps gives the words of the git process without their quotes, so behind `-c user.name="A B"` it looks for the next one it knows.
 ask() {
@@ -25,19 +25,35 @@ ask() {
     case $word in am | branch | checkout | cherry-pick | commit | fetch | merge | push | rebase | reset | revert | switch) verb=$word ;; esac
   done
 }
+# flag <letters> <name>: git's subcommand has an option with one of these letters, or one that begins with the name, as -qM or --move.
+flag() {
+  local word
+  for word in $words; do
+    case $word in "--$2"*) return 0 ;; --*) ;; -*[$1]*) return 0 ;; esac
+  done
+  return 1
+}
 while read -r a b c d; do
   # The source of a push is there as it was typed, also with spaces, as in HEAD@{1 minute ago}. The other three are single words.
   while [ "$d" != "${d#* }" ]; do a=- b=$c c=${d%% *} d=${d#* }; done
   case $c in
     refs/heads/[Mm][Aa][Ii][Nn] | refs/heads/[Mm][Aa][Ss][Tt][Ee][Rr] | refs/heads/[Dd][Ee][Vv]) hit=1 ;;
     refs/remotes/*/main | refs/remotes/*/master | refs/remotes/*/dev) ;;
+    refs/heads/*) case $b in *[!0]*) ;; *) gone=1 ;; esac; continue ;;
     *) continue ;;
   esac
   lines="$lines$a $b $c $d
 "
 done
 PATH=$PATH:/usr/bin:/bin
-[ $# != 2 ] && [ -z "$hit" ] || ask
+[ $# != 2 ] && [ -z "$hit$gone" ] || ask
+# git branch -m takes the old name away before it asks about the new one, and it doesn't bring the old one back after a refusal. So
+# the new name, the last word that is no option, is looked at while the old one goes.
+if [ "$gone$verb" = 1branch ] && flag mM mo; then
+  for c in $words; do case $c in -*) ;; *) d=$c ;; esac; done
+  case $d in [Mm][Aa][Ii][Nn] | [Mm][Aa][Ss][Tt][Ee][Rr] | [Dd][Ee][Vv]) hit=1 lines="- renamed refs/heads/$d
+$lines" ;; esac
+fi
 # git doesn't tell which branches a push with --mirror deletes. The words of its process and the remote's setting tell that it is one.
 [ $# != 2 ] || case "$words$(git config --type=bool "remote.$1.mirror" 2>/dev/null)" in
   *" --m"* | *" true") hit=mirror ;;
@@ -240,12 +256,15 @@ while read -r old new ref _; do
   branch_of "$ref" || continue
   what="to move $branch in $place"
   case $new in *[!0]*) ;; *) new='' what="to delete $branch in $place" ;; esac
+  [ "$new" != renamed ] || what="to rename a branch to $branch in $place"
   counts || exit 0
   now=$(git rev-parse -q --verify "$ref")
   case $? in 0 | 1) ;; *) fails "git rev-parse" ;; esac   # 1: there is no such branch
   [ "$new" != "$now" ] || continue
   push_main && continue
-  if [ -z "$new" ]; then
+  if [ "$new" = renamed ]; then
+    refuse "$what" "The branch keeps its name."
+  elif [ -z "$new" ]; then
     drops || refuse "$what"
   else
     follows || refuse "$what, because it only follows the $branch of the remote here" "$(left)"

@@ -184,6 +184,20 @@ git clone -q --bare "$U" ../both.git; git -C ../both.git config remote.origin.fe
 refused "push to ../both.git, a bare repo" 'git push ../both.git HEAD:main'; passes "push to ../both, a bare throwaway repo beside the bare repo both.git" 'git push ../both HEAD:dev'
 git clone -q "$U" both; refused "push to a folder in this one, with another of that name on the CDPATH" "export CDPATH='$tmp/w'; git push both HEAD:dev"
 
+# git renames a branch in two steps and takes the old name away first. A refusal at the second one would delete the agent's branch.
+for main in 'with a local main' 'without a local main'; do
+  for rename in '-M main' '-M feature/y main' '-qM feature/y Main' '--move --force main' '-m dev' '-fm dev' '--mov feature/y dev' 'main -M'; do
+    fresh; git switch -q -c feature/y; git commit -q --allow-empty -m y; tip=$(git rev-parse HEAD)
+    [[ $main == with\ * ]] || git branch -q -D main
+    [[ $rename != *Main* ]] || git pack-refs --all
+    refused "rename $main: git branch $rename" "git branch $rename"
+    check "rename $main: git branch $rename: the branch is there with its commit" test "$(git symbolic-ref HEAD) $(git rev-parse -q --verify feature/y)" = "refs/heads/feature/y $tip"
+    check "rename $main: git branch $rename: the message says so" grep -qx 'The branch keeps its name.' "$tmp/said"
+    passes "rename $main: git branch $rename: work goes on" 'git commit --allow-empty -m z && git branch -m feature/y feature/main && git branch -m main-2 && git branch main-3 && git branch -D main-3'
+  done
+done
+fresh; refused "rename of main" 'git branch -m main old'
+
 # A push with --mirror deletes each branch that is there and not here, and git doesn't tell the hook which ones.
 fresh; refused "mirror: a push" 'git push --mirror origin'
 check "mirror: the message says what goes" grep -qF 'deletes dev on origin' "$tmp/said"
@@ -421,12 +435,14 @@ fresh; passes "updates: main of a remote with another name" "git merge --abort 2
 fresh; git commit -q --allow-empty -m own; github main; refused "updates: a pull that merges, because main has its own commit" 'git pull --no-rebase --no-edit'
 
 # --- Exception 3: a new project, up to its first push.
-git init -q --bare "$HUB/o/new.git"; mkdir "$tmp/w/new"; cd "$tmp/w/new" || exit
+git init -q --bare "$HUB/o/new.git"; git init -q --bare "$HUB/o/late.git"; mkdir "$tmp/w/new"; cd "$tmp/w/new" || exit
 steps "a new project" <<'EOF'
 git init && echo a >a && git add . && git commit -m "chore: first"
 git commit --allow-empty -m "chore(ci): add agent pr review and risk gate workflows"
 git remote add origin git@github.com:o/new.git && git push -u origin main
 git switch -c feature/one && git commit --allow-empty -m x && git push -u origin feature/one
+git init -q -b trunk ../late-name && cd ../late-name && git commit --allow-empty -m "chore: first" && git branch -M main
+git branch -m dev && git branch -M main && git branch -c dev && git branch -C main old && git remote add origin git@github.com:o/late.git && git push -u origin main
 EOF
 git switch -q main
 refused "a new project: a commit on main after the first push" 'git commit --allow-empty -m x'
