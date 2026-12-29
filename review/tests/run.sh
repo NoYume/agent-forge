@@ -94,8 +94,8 @@ every_fourth() {
     out=$(jq -n --arg c "$cmd" --arg d "$tmp/$state" '{tool_input: {command: $c}, cwd: $d}' |
       GIT_GUARD_OVERRIDES="$tmp/overrides" "$guard" 2>"$tmp/errors.$1") || true
     got=allow
-    # A refusal without a reason counts as none.
-    [[ $(jq -r '.hookSpecificOutput | select(.permissionDecisionReason != "").permissionDecision // empty' <<<"$out" 2>/dev/null) == deny ]] && got=deny
+    # A refusal without a reason counts as none, and so does one that is not a single JSON document.
+    [[ $(jq -rs 'select(length == 1)[].hookSpecificOutput | select(.permissionDecisionReason != "").permissionDecision // empty' <<<"$out" 2>/dev/null) == deny ]] && got=deny
     if [[ $got != "$want" ]]; then
       bad "want $want, got $got  [$state]  $cmd"
     elif [[ -s $tmp/errors.$1 ]]; then   # an error of bash: the verdict was luck
@@ -114,7 +114,7 @@ verdict() {
   local out
   out=$(printf '%s' "$1" | jq -Rs --arg d "$tmp/feature" '{tool_input: {command: .}, cwd: $d}' |
     PATH=${2:-$PATH} GIT_GUARD_OVERRIDES="$tmp/overrides" "$guard" 2>>"$tmp/later_errors") || true
-  if [[ $(jq -r '.hookSpecificOutput.permissionDecision // empty' <<<"$out" 2>/dev/null) == deny ]]; then echo deny; else echo allow; fi
+  if [[ $(jq -rs 'select(length == 1)[].hookSpecificOutput.permissionDecision // empty' <<<"$out" 2>/dev/null) == deny ]]; then echo deny; else echo allow; fi
 }
 expect() { # expect <name> <want> <got>
   n=$((n + 1))
@@ -178,6 +178,11 @@ cp -R "$tmp/no-jq" "$tmp/late-jq"
 printf '#!/bin/sh\n[ "$1" != -n ] || exit 1\nexec "%s" "$@"\n' "$tmp/tools/jq" >"$tmp/late-jq/jq"; chmod +x "$tmp/late-jq/jq"
 says_no "a jq that can't write the answer for a push" "$(input 'git push origin main')" "$tmp/late-jq" jq
 says_no "a jq that can't write the answer for a merge" "$(input 'gh pr merge 5')" "$tmp/late-jq" jq
+# An error that comes behind the answer goes to stderr, and the answer stays one JSON document.
+cp -R "$tmp/no-jq" "$tmp/loud-jq"
+printf '#!/bin/sh\n"%s" "$@" || exit\n[ "$1" != -n ] || echo "a note" >&2\n' "$tmp/tools/jq" >"$tmp/loud-jq/jq"; chmod +x "$tmp/loud-jq/jq"
+got=$(input 'git push origin main' | PATH=$tmp/loud-jq:$PATH "$guard" 2>"$tmp/loud")
+expect "an error behind the answer" "1 a note" "$(jq -s length <<<"$got" 2>/dev/null) $(<"$tmp/loud")"
 # What the hook gets is JSON with a command in it. An empty command is one, and so is one with bytes that are no text.
 for each in '' 'git push origin main' '{}' '[]' '{"tool_input": "ls"}' '{"tool_input": {}}' '{"tool_input": {"command": null}}' '{"tool_input": {"command": 5}}'; do
   says_no "the input '$each' has no command" "$each" "$PATH" "the input of the hook holds no command"
