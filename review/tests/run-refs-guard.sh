@@ -123,6 +123,7 @@ steps() {
     done 3<&0
     echo "$k steps"
   )
+  [[ $out == *' steps' ]] || bad "$1: its shell stopped"
   fail=$((fail + $(grep -c '^FAIL' <<<"$out"))); grep '^FAIL' <<<"$out"
   n=$((n + $(sed -n 's/^\([0-9]*\) steps$/\1/p' <<<"$out")))
 }
