@@ -780,7 +780,7 @@ names_one() {
   [[ $text != *\\$'\n'* ]] || text+=$'\n'$(joined "$1")   # both, because a backslash in a comment joins nothing
   [[ $text != *\\[nt]* ]] || text+=$'\n'$(sed 's/\\[nt]/ /g' <<<"$text")   # `printf` makes them a newline and a tab
   text=$(tr -d "\"'\\\\" <<<"$text")
-  { [[ $text == *git* ]] && grep -Eq -- '(^|[^[:alnum:]_])(commit|am|citool|quiltimport|cherry-pick|revert|push|send-pack|remote-(https?|ftps?|ext|fd))([^[:alnum:]_-]|$)|--con(t(i(n(ue?)?)?)?)?([^[:alnum:]_-]|$)|git[^;&|]*[[:space:]](replay|fast-import|history)([[:space:]]|$)' <<<"$text"; } ||   # --continue, also cut short
+  { [[ $text == *git* ]] && grep -Eq -- '(^|[^[:alnum:]_])(commit|am|citool|quiltimport|cherry-pick|revert|push|send-pack|remote-(https?|ftps?|ext|fd))([^[:alnum:]_-]|$)|--con(t(i(n(ue?)?)?)?)?([^[:alnum:]_-]|$)|git[^;&|]*[[:space:]](replay|fast-import|history)([^[:alnum:]_-]|$)' <<<"$text"; } ||   # --continue, also cut short
     { [[ $text == *curl* ]] && grep -Eq -- 'rulesets|/protection|repos/|/actions/(runs|artifacts)/' <<<"$text"; } ||
     { { { [[ $text == *actions/* ]] && grep -Eq -- '/(runs|artifacts)([^[:alnum:]_-]|$)' <<<"$text"; } ||
         { [[ $text == *gh* && $text == */logs* ]] && grep -Eq -- "$ends_in_logs" <<<"$text" && grep -Eq -- "$method_flag" <<<"$text"; }; } &&
