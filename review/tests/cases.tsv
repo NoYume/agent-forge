@@ -6982,3 +6982,92 @@ deny	feature	env -i git worktree add ../y
 deny	feature	env -i git reflog expire --all
 deny	feature	env -i git reflog delete HEAD@{1}
 deny	feature	env -i git worktree list; env -i git worktree add ../y
+# An element of an array counts by its number or its word. Where only a run would tell which one, any that is a protected branch counts.
+deny	feature	B=(main main); i=1; git push origin "${B[$i]}"
+deny	feature	A[1]=main; git push origin "${A[1]}"
+deny	feature	B=(main main); git push origin "${B[1]}"
+deny	feature	B=(x main); i=1; git push origin "${B[i]}"
+deny	feature	B=(x main); i=1; git push origin "${B[$i]}"
+deny	feature	B=(x main); i=1; git push origin ${B[$i]}
+deny	feature	B=(x main); i=1; git push origin HEAD:"${B[$i]}"
+deny	feature	B=(x HEAD:main); i=1; git push origin "${B[$i]}"
+deny	feature	B=(x main); i=2; git push origin "${B[$i]}"
+deny	feature	B=(x main); i=1; git push origin "${B[${i}]}"
+deny	feature	B=(x main); git push origin $B[2]
+deny	feature	B=(x main); git push origin "$B[2]"
+deny	feature	B=(x main); i=2; git push origin "$B[$i]"
+deny	feature	A[1]=main; git push origin "${A[@]}"
+deny	feature	A[1]=main; i=1; git push origin "${A[$i]}"
+deny	feature	A[0]=x; A[1]=main; git push origin "${A[1]}"
+deny	feature	i=1; A[$i]=main; git push origin "${A[1]}"
+deny	feature	i=$(cat n); A[$i]=main; git push origin "${A[1]}"
+deny	feature	b=main; A[1]=$b; git push origin "${A[1]}"
+deny	feature	A[1]="main"; git push origin "${A[1]}"
+deny	feature	A=(); A[${#A[@]}]=main; git push origin "${A[0]}"
+deny	feature	A=(x); A+=(main); i=1; git push origin "${A[$i]}"
+deny	feature	A=(x y); A[1]=main; git push origin "${A[1]}"
+deny	feature	A[1]=x A[2]=main; git push origin "${A[2]}"
+deny	feature	B=(x main); git push origin "${B[${#B[@]}-1]}"
+deny	feature	B=(x main); i=0; git push origin "${B[i+1]}"
+deny	feature	B=(x main); i=0; git push origin "${B[$((i+1))]}"
+deny	feature	B=(x main); git push origin "${B[$(cat n)]}"
+deny	feature	B=(x main); git push origin "${B[RANDOM % 2]}"
+deny	feature	B=(x main); git push origin "${B[$N]}"
+deny	feature	B=(x main); for k in 0 1; do git push origin "${B[$k]}"; done
+deny	feature	B=(x main); for ((k=0;k<2;k++)); do git push origin "${B[k]}"; done
+deny	feature	B=(x main); k=0; while (( k < 2 )); do git push origin "${B[$k]}"; k=$((k+1)); done
+deny	feature	declare -A M; M[t]=main; git push origin "${M[t]}"
+deny	feature	declare -A M; M["t"]=main; git push origin "${M["t"]}"
+deny	feature	declare -A M; M[t]=main; k=t; git push origin "${M[$k]}"
+deny	feature	declare -A M; M[t]=main; git push origin "${M[$1]}"
+deny	feature	declare -A M=([t]=main [u]=x); git push origin "${M[t]}"
+deny	feature	declare -A M=([t]=main [u]=x); for k in "${!M[@]}"; do git push origin "${M[$k]}"; done
+deny	feature	typeset -A M; M[a-b]=main; git push origin "${M[a-b]}"
+deny	feature	M=([t]=main); git push origin "${M[t]}"
+deny	feature	declare -A M; M[t]=main; M[u]=x; git push origin "${M[@]}"
+deny	feature	declare -A M; M[t]=main; for b in "${M[@]}"; do git push origin "$b"; done
+deny	feature	declare -A M; M[t]=../main; git -C "${M[t]}" commit -m x
+deny	feature	declare -A M; M[t]=main; git checkout "${M[t]}" && git commit -m x
+deny	feature	C[0]="git push origin main"; ${C[0]}
+deny	feature	C[0]="git push origin main"; eval "${C[0]}"
+deny	feature	A[1]=main; f() { git push origin "${A[1]}"; }; f
+deny	feature	A[1]=main; git push origin "${A[1]:-x}"
+deny	feature	L[0]=approved; gh pr edit 5 --add-label "${L[0]}"
+deny	feature	L=(bug approved); i=1; gh pr edit 5 --add-label "${L[$i]}"
+deny	feature	F=(-m --no-verify); i=1; git commit -m x "${F[$i]}"
+deny	feature	B=(x main); for k in {0..1}; do git push origin "${B[$k]}"; done
+deny	feature	B=(x main); for k in $(seq 0 1); do git push origin "${B[k]}"; done
+deny	feature	B=(x main); k=0; for x in 1 2; do git push origin "${B[k++]}"; done
+deny	feature	B=(x main); k=0; for x in 1 2; do git push origin "${B[k]}"; let k+=1; done
+deny	feature	for i in 0 1; do A[$i]=x; done; A[i]=main; git push origin "${A[1]}"
+deny	feature	A[i+1]=main; git push origin "${A[1]}"
+deny	feature	C=(a "git push origin main"); i=1; ${C[$i]}
+deny	feature	C=(a "git push origin main"); i=1; eval "${C[$i]}"
+allow	feature	B=(main feature/x); git push origin "${B[2]}"
+allow	feature	B=(x y); for ((k=0;k<2;k++)); do git push origin "${B[k]}"; done
+allow	feature	n=$((1+2)); A[1]=feature/x; git push origin "${A[1]}"
+allow	feature	A[$n]=feature/x; git push origin "${A[$n]}"
+allow	feature	B=(x y); i=1; git push origin "${B[$i]}"
+allow	feature	A[1]=feature/x; git push origin "${A[1]}"
+allow	feature	A[0]=main; A[1]=feature/x; git push origin "${A[1]}"
+allow	feature	A[1]=main; A[1]=feature/x; git push origin "${A[1]}"
+allow	feature	declare -A M; M[t]=main; M[u]=feature/x; git push origin "${M[u]}"
+allow	feature	declare -A M=([t]=main [u]=feature/x); git push origin "${M[u]}"
+allow	feature	declare -A M; M[t]=main; M[u]=feature/x; k=u; git push origin "${M[$k]}"
+allow	feature	declare -A M; M[t]=main; echo "${M[t]}"; git push origin feature/x
+allow	feature	B=(main dev); for b in "${B[@]}"; do git log "$b"; done; git push origin feature/x
+allow	feature	B=(main dev); i=0; git fetch origin "${B[$i]}" && git rebase "origin/${B[$i]}" && git push origin feature/x
+allow	feature	A=(-m "x [t]=main"); git commit "${A[@]}"
+allow	feature	files[0]=a.txt; git add "${files[0]}" && git commit -m x
+allow	feature	n[1]=5; gh pr view "${n[1]}"
+allow	feature	[[ $x[1]=main ]]; git push origin feature/x
+deny	feature	for i in {0..2}; do B=(x main); git push origin "${B[${i}]}"; done
+deny	feature	i=2; git push origin "${B[${i}]:-main}"
+deny	feature	B=(main z); B[3]=x; git push origin "${B[-2]}"
+deny	feature	B=(x); B[3]=main; git push origin "${B[@]:1:1}"
+deny	feature	B=(x); B[$n]=main; git push origin "${B[0]}"
+deny	feature	a=main; bash -c "[ -n '${a}b' ] && git push origin ${a}"
+allow	feature	a=main; git commit -m "[${a}x] see B[${a}]"
+allow	feature	a=main; git push origin "feature/${a}x"
+deny	feature	a=ma; git push origin "${a}in"
+allow	feature	B=(x y); B[2]=z; git push origin "${B[@]:1:1}"
