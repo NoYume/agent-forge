@@ -1647,7 +1647,7 @@ set_variable() { # set_variable NAME=value, or NAME+=value
   if [[ $filled == $'\035'* ]]; then
     arrays=1; (( ${#filled} < 2000 )) || filled=$'\035$\035'
     # The shell may skip what fills an array, so for the third reading an --auto in one lets no merge pass.
-    (( ! doubting )) || { filled=${filled//--auto$'\035'/\$$'\035'}; filled=${filled//--auto /\$ }; }
+    (( ! doubting )) || { filled=${filled//--auto$'\035'/\$$'\035'}; filled=${filled//--auto /\$ }; filled=${filled//--auto=/\$=}; }
   fi
   (( ${#filled} < 2000 )) || filled='$'
   printf -v "$name" %s "$filled"

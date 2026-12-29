@@ -6288,3 +6288,6 @@ deny	main	git bisect log; git commit -m x
 deny	back	git checkout main && git symbolic-ref HEAD && git commit -m x
 deny	back	git symbolic-ref HEAD refs/heads/main && git commit -m x
 deny	back	git bisect start; git checkout main && git bisect log && git commit -m x
+# The value of an --auto in an array, where the text has another one.
+deny	feature	A=(--rebase); $WAIT && A=(--auto=true --rebase); echo "with --auto on"; gh pr merge 5 "${A[@]}"
+allow	feature	A=(--rebase); echo "with --auto on"; gh pr merge 5 --auto=true "${A[@]}"
