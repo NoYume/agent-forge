@@ -6237,3 +6237,13 @@ allow	feature	git push origin "${B:?}"
 allow	feature	git push ssh://git@h:22/o/main feature/x:feature/x
 allow	feature	git push https://x:$T@github.com:443/o/main feature/x
 allow	upstream	git push origin "${SHA:?}:feature/x"
+# `origin/HEAD` leads to the default branch, so a branch that starts there tracks it.
+deny	feature	git checkout -b fix/x origin/HEAD && git commit -m x && git -c push.default=upstream push
+deny	feature	git branch -u origin/HEAD && git -c push.default=upstream push
+deny	feature	git config push.default upstream; git branch -u refs/remotes/origin/HEAD && git push
+deny	feature	git branch --set-upstream-to=my-fork/HEAD; git -c push.default=upstream push origin feature/x
+allow	feature	git branch -u origin/HEAD && git push
+allow	feature	git branch -u origin/HEAD && git -c push.default=upstream push origin feature/x:feature/x
+allow	feature	cat .git/HEAD; git -c push.default=upstream push
+allow	feature	git diff origin/feature/x..HEAD && git -c push.default=upstream push
+allow	feature	git reset -q HEAD~1; git -c push.default=upstream push
