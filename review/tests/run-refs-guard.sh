@@ -266,6 +266,9 @@ way_out "after a rebase without patches that stashes the changes" work 'git reba
 check "after a rebase that stashes the changes: the message says where they are" grep -q 'git stash list has them' "$tmp/said"
 fresh; commit own; git switch -q -c feature/y; commit y; refused "after a rebase of another branch that takes main along" 'git rebase --update-refs origin/dev'
 check_not "after a rebase of another branch that takes main along: the message doesn't lead off it" grep -q 'git switch main' "$tmp/said"
+check "after a rebase of another branch that takes main along: the message says how to close it" grep -q 'keeps everything: git rebase --quit' "$tmp/said"
+now=$(git rev-parse feature/y); passes "after a rebase of another branch that takes main along: closing it" 'git rebase --quit'
+check "after a rebase of another branch that takes main along: it is closed and rebased" test "$(git rev-parse HEAD) $(ls -d .git/rebase-merge 2>/dev/null)" = "$now "
 way_out "after a reset" : 'git reset --hard origin/feature/x' "$back" work
 check "after a reset: the message says what is lost" grep -q "What the reset has overwritten doesn't come back" "$tmp/said"
 way_out "after a reset that keeps changes" loose 'git reset --keep origin/feature/x' "$back" 'echo new >new; git add new'
