@@ -236,7 +236,7 @@ state() {
 } 2>/dev/null
 # let_through <command>: the guard, which reads a command before git starts, has nothing against it here.
 let_through() { [[ -z $(jq -n --arg c "$1" --arg d "$PWD" '{tool_input: {command: $c}, cwd: $d}' | "$root/review/git-guard.sh" 2>&1) ]]; }
-way() { sed -nE 's/^.*[Tt]his [^:]*: //p' "$tmp/out"; }
+way() { sed -nE '/refs-guard: refused/,$s/^.*[Tt]his [^:]*: //p' "$tmp/out"; }
 # way_out <name> <before> <command> <what the message names> [<after>]: what the message names takes all back to what it was,
 # with the changes made before the command and after its refusal. git starts some commands only without changes.
 way_out() {
@@ -323,6 +323,17 @@ done
 conflict='git switch -q -c feature/y HEAD~1; echo theirs >two; git add two; git commit -q -m y; git switch -q main'
 way_out "after a merge with a conflict" "$conflict; loose" 'git merge feature/y; echo both >two && git add two && git commit -m x' 'git merge --abort'
 way_out "after a merge with a conflict that stashes the changes" "$conflict; work" 'git merge --autostash feature/y; echo both >two && git add two && git commit -m x' "git merge --quit && $back"
+check "after a merge with a conflict that stashes the changes: the message says that the merge was there before" grep -q 'before this command. If you began it, this takes it back' "$tmp/said"
+# The same for each step that a second command goes on with.
+clash='echo mine >x; git add x; git commit -q -m mine' solved='echo both >x && git add x &&'
+way_out "after a rebase that goes on" "$clash" "git rebase origin/feature/x; $solved git rebase --continue" 'git rebase --abort'
+check "after a rebase that goes on: the message says that it was there before" grep -q 'If you began it, this takes it back' "$tmp/said"
+way_out "after a cherry-pick that goes on" "$clash" "git cherry-pick origin/feature/x; $solved git cherry-pick --continue" 'git cherry-pick --abort'
+check "after a cherry-pick that goes on: the message says that it was there before" grep -q 'If you began it, this takes it back' "$tmp/said"
+way_out "after git am that goes on" "$clash" "git format-patch -1 --stdout origin/feature/x | git am; $solved git am --continue" 'git am --abort'
+check "after git am that goes on: the message says that it was there before" grep -q 'If you began it, this takes it back' "$tmp/said"
+fresh; refused "after a merge that is its own" 'git merge --no-ff --no-edit origin/feature/x'
+check "after a merge that is its own: the message says so" grep -q '^git merge is half done. This takes it back' "$tmp/said"
 unstages "after a plain reset" 'commit own' 'git reset HEAD~2'
 unstages "after a plain reset with staged work" 'commit own; work' 'git reset HEAD~2'
 unstages "after a plain reset with other changes" loose 'git reset origin/feature/x'
@@ -340,6 +351,23 @@ stays "after a reset --soft" 'commit own; work' 'git reset --soft HEAD~2'
 stays "after a push into this folder" work 'git push . origin/feature/x:main'
 stays "during a merge on another branch" 'git switch -q -c feature/y; echo y >x; git add x; git commit -q -m y; git merge origin/feature/x >/dev/null 2>&1' 'git push . origin/feature/x:main'
 stays "during a rebase of another branch" 'git switch -q -c feature/y; echo y >x; git add x; git commit -q -m y; git rebase origin/feature/x >/dev/null 2>&1' 'git push . origin/feature/x:main'
+# What was half done before is somebody's work, perhaps the user's. The message names no command that ends it.
+resolved="$conflict; git merge feature/y >/dev/null; echo both >two; git add two"
+stays "during a merge that is resolved here" "$resolved" 'git push . origin/feature/x:main'
+stays "during such a merge, after an update-ref" "$resolved" 'git update-ref refs/heads/main origin/feature/x'
+stays "during such a merge, after a fetch" "$resolved" 'git fetch --update-head-ok . origin/feature/x:main'
+stays "during a cherry-pick that is resolved here" "$clash; git cherry-pick origin/feature/x >/dev/null 2>&1; echo both >x; git add x" 'git update-ref refs/heads/main origin/feature/x'
+fresh; eval "$resolved"; refused "during a merge that is resolved here, after a plain reset" 'git reset origin/feature/x'
+check_not "during a merge that is resolved here, after a plain reset: the message names no command that ends it" grep -qE 'git (merge|reset)' "$tmp/said"
+# there <name> <what is half done on dev in the other folder>: a push into that folder
+there() {
+  local before
+  fresh; git clone -q "$U" ../other; cd ../other || exit; git switch -q dev; echo mine >x; git add x; git commit -q -m mine; eval "$2" >/dev/null 2>&1; echo both >x; git add x; tip=$(git rev-parse HEAD); before=$(state)
+  cd ../r || exit; git switch -q -c feature/y; git commit -q --allow-empty -m y; refused "a push into a folder with $1" 'git push ../other HEAD:dev'
+  check "a push into a folder with $1: the message says that nothing moved, and no more" test "$(grep -vE '^(refs-guard: |If the user|fatal|error)' "$tmp/said")" = "dev hasn't moved."
+  cd ../other || exit; check "a push into a folder with $1: all is as it was there" test "$(state)" = "$before"
+}
+for half in 'git merge origin/feature/x' 'git rebase origin/feature/x' 'git cherry-pick origin/feature/x' 'git format-patch -1 --stdout origin/feature/x | git am'; do there "a stopped ${half%% origin*}" "$half"; done
 for there in 'a repo with a dev' 'a repo without one'; do
   fresh; git -C "$HUB/o/r.git" update-ref refs/pull/5/head feature/x
   [[ $there == *' with '* ]] || { git -C "$HUB/o/r.git" update-ref -d refs/heads/dev; git fetch -q --prune; }
