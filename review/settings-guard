@@ -23,7 +23,7 @@ problem() {
       or do { ($text = $@) =~ s/( \((before|you) | at -e line ).*|\n//s; $bad = 1 };
     print $text; exit $bad' "$1") || { echo "perl can't read it as JSON${text:+: $text}"; return 0; }
   jq -nr --arg claude "$CLAUDE" --slurpfile want "$want" '
-    def entry($name): [.hooks // {} | to_entries[] | .key as $event | .value[]? | .matcher as $matcher | .hooks[]?
+    def entry($name): [.hooks // {} | to_entries[] | .key as $event | .value | arrays[] | .matcher as $matcher | .hooks | arrays[]
       | select([.command, .args[]?] | any(tostring | contains($name))) | {$event, $matcher, hook: .}];
     def swap: if startswith("$HOME/.claude/") then $claude + ltrimstr("$HOME/.claude") else . end;
     [inputs] as $new | $want[0] as $want

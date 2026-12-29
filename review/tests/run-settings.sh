@@ -468,6 +468,15 @@ done <<'EOF'
 2|Edit(~/.claude/hooks/**)|.permissions.deny -= ["Edit(~/.claude/hooks/**)"]
 2|these deny rules are missing|del(.permissions)
 2|it turns all hooks off|.disableAllHooks = true
+2|git-guard.sh is missing or changed|.hooks.PreToolUse |= {"0": .[0], "1": .[1]}
+2|git-guard.sh is missing or changed|.hooks.PreToolUse[0].hooks |= {"0": .[0], "1": .[1]}
+2|the hook of settings-guard is missing or changed|.hooks.ConfigChange |= {"0": .[0]}
+2|the hook of settings-guard is missing or changed|.hooks.ConfigChange[0].hooks |= {"0": .[0]}
+2|the hook of settings-guard is missing or changed|.hooks.ConfigChange[0].hooks[0].args |= {"0": .[0], "1": .[1]}
+2|git-guard.sh is missing or changed|.hooks |= [.]
+2|jq can't read it|.permissions.deny |= (to_entries | map({key: (.key | tostring), value}) | from_entries)
+2|jq can't read it|.permissions |= [.]
+2|jq can't read it|.env |= [.]
 2|not one JSON object|[]
 2|jq can't read it|.permissions.deny = "x"
 EOF
