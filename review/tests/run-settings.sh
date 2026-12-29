@@ -509,8 +509,22 @@ head -c 300 "$good" >"$changed"; judge 2 "$no" "half a file"
 rm "$changed"; judge 2 "${no}No such file or directory" "no file"
 cat "$good" "$good" >"$changed"; judge 2 "$no" "two objects"
 { printf '\357\273\277'; cat "$good"; } >"$changed"; judge 2 "$no" "a byte order mark"
+# Claude Code reads UTF-8. The parser also takes UTF-16 and UTF-32, and without the NUL bytes the rest is good JSON.
+for name in UTF-{16,32}{LE,BE}; do
+  for mark in '' $'\357\273\277'; do
+    { printf %s "$mark"; cat "$good"; } | perl -MEncode=from_to -e 'local $/; $_ = <STDIN>; from_to($_, "UTF-8", shift); print' $name >"$changed"
+    judge 2 "${no}it isn't UTF-8 text" "$name${mark:+ with a mark}"
+  done
+done
+{ cat "$good"; printf '\0'; } >"$changed"; judge 2 "${no}it isn't UTF-8 text" "a NUL byte behind the last brace"
+for text in null false 0 '""' '"a secret"' '[]'; do echo "$text" >"$changed"; judge 2 "it is not one JSON object" "only $text"; done
 # beside <value>: good settings with this value in front.
 beside() { { printf "{\"x\": $1,"; tail -c +2 "$good"; } >"$changed"; }
+beside '"a\0b"'; judge 2 "${no}it isn't UTF-8 text" "a NUL byte in a string"
+# Half of a surrogate pair, and code points above U+10FFFF. Newer versions of the parser take them, and jq reads them as another
+# text than Claude Code. The last value has the characters beside them, which are fine.
+for text in '\355\240\200' '\355\277\277' '\364\220\200\200' '\365\200\200\200'; do beside "\"$text\""; judge 2 "$no" "the bytes $text"; done
+beside '"\355\237\277 \356\200\200 \357\277\277 \364\217\277\277 \177"'; judge 0 "" "characters at the edges of UTF-8"
 beside '[1, -0.5e+3, "\\u00e9\\t"]'; judge 0 "" "a good value"
 while IFS= read -r text; do beside "$text"; judge 2 "$no" "the value $text"; done <<'EOF'
 NaN

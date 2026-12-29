@@ -17,27 +17,32 @@ want="$CLAUDE/.forge-settings-base.json"
 
 # problem <file>: prints what is wrong with it, and nothing when it has the guard.
 problem() {
-  local text
-  # Claude Code reads the file with JSON.parse. jq also takes NaN, 01, a byte order mark and more, so perl's strict parser reads
-  # it first. Its message ends before the part that repeats a piece of the file.
-  text=$(perl -e 'eval { require JSON::PP; open IN, "<", shift or die "$!\n"; local $/; $text = <IN>; JSON::PP->new->utf8->decode($text) }
-      or do { ($text = $@) =~ s/( \((before|you) | at -e line ).*|\n//s; $bad = 1 };
-    print $text; exit $bad' "$1") || { echo "perl can't read it as JSON${text:+: $text}"; return 0; }
-  jq -nr --arg claude "$CLAUDE" --slurpfile want "$want" '
+  # Claude Code reads the file as UTF-8 and with JSON.parse. jq also takes NaN, 01, a byte order mark and more, so perl's strict
+  # parser reads it first. That one takes a file with NUL bytes for UTF-16 or UTF-32, and some versions take surrogates and code
+  # points above U+10FFFF, so all of these are refused here. jq gets the very bytes that perl read, and not through a variable,
+  # which would drop some. For a file that fails it gets the reason as a JSON string. That ends before the part that repeats a
+  # piece of the file.
+  perl -e 'my ($text, $value, $why); binmode STDOUT;
+    eval { require JSON::PP; open IN, "<:raw", shift or die "$!\n"; local $/; $text = <IN>;
+      die "it isn\x27t UTF-8 text\n" if $text =~ /\0|\xed[\xa0-\xbf]|\xf4[\x90-\xbf]|[\xf5-\xff]/;
+      $value = JSON::PP->new->utf8->decode($text); $why = "it is not one JSON object" if ref $value ne "HASH"; 1 }
+      or ($why = "perl can\x27t read it as JSON: $@") =~ s/( \((before|you) | at -e line ).*|\n//s;
+    if ($why) { $why =~ tr/ !#-[]-~//cd; $text = "\"$why\"" }
+    print $text' "$1" | jq -nr --arg claude "$CLAUDE" --slurpfile want "$want" '
     def entry($name): [.hooks // {} | to_entries[] | .key as $event | .value | arrays[] | .matcher as $matcher | .hooks | arrays[]
       | select([.command, .args[]?] | any(tostring | contains($name))) | {$event, $matcher, hook: .}];
     def swap: if startswith("$HOME/.claude/") then $claude + ltrimstr("$HOME/.claude") else . end;
-    [inputs] as $new | $want[0] as $want
-    | if ($want | entry("git-guard.sh")) == [] then "agent-forge has no guard to compare it with"
-      elif ($new | length) != 1 or ($new[0] | type) != "object" then "it is not one JSON object" else
-        $new[0]
+    input as $new | $want[0] as $want
+    | if ($new | type) == "string" then $new
+      elif ($want | entry("git-guard.sh")) == [] then "agent-forge has no guard to compare it with" else
+        $new
         | (.env // {}) as $env
         | [ (select(.disableAllHooks == true) | "it turns all hooks off"),
             (("git-guard.sh", "settings-guard") as $name | select(($want | entry($name)) - entry($name) != []) | "the hook of \($name) is missing or changed"),
             ($want.env // {} | to_entries[] | select($env[.key] != (.value | swap)) | "the variable \(.key) is missing or changed"),
             ((($want.permissions.deny // []) - (.permissions.deny // [])) | select(. != []) | "these deny rules are missing: " + join(", "))
           ] | select(. != []) | join("; ")
-      end' <<<"$text" || echo "jq can't read it"
+      end' || echo "perl or jq can't read it"
 }
 
 if (( $# )); then

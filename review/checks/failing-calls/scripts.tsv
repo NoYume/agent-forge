@@ -39,7 +39,7 @@ review/git-guard.sh	-	-	-	the guard comparison looks at it, and its own tests co
 review/home-guard	-	-	-	it calls none of the five programs
 review/review-replay	run-replay	-	210
 review/review-tally	run-tally	-	45
-review/settings-guard	run-settings	2	8
+review/settings-guard	run-settings	2	10
 review/signoff-agent-pr	-	-	-	it asks for a fingerprint
 review/verify-tally	run-verify-tally	-	148
 review/verify-trial	-	-	-	it starts itself again with a cleaned environment, which takes the check's settings away. It makes five calls and stops when one fails
