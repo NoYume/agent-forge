@@ -665,7 +665,7 @@ the user's to change	gh variable set AGENT_AUTOMERGE -b on
 Give git a setting of your own with git -c	GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=x git commit -m x
 main takes in only what it is on GitHub	cd ../main && git merge feature/x
 dev takes in only what it is on GitHub	cd ../dev && git pull origin feature/x
-Only the user opens a PR into main	cd ../with_dev && gh pr create --base main --fill
+If this project takes its PRs into main, give the user the command	cd ../with_dev && gh pr create --base main --fill
 The '-' may lead to main here	cd ../back; git checkout other; git checkout -; git merge other
 do that in a command of its own	cd ../main && git fetch origin pull/5/head:pr-5 && git switch pr-5 && git merge origin/dev
 do that in a command of its own	cd ../main && git fetch origin pull/5/head && git switch --detach FETCH_HEAD && git merge origin/dev
