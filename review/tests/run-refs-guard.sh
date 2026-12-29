@@ -695,8 +695,23 @@ check "a home folder with a space: the settings leave the hook out" jq -e '.perm
 mkdir "$tmp/old"; printf '#!/bin/sh\n[ "$1" != --version ] || { echo "git version 2.53.0"; exit; }\nexec "%s" "$@"\n' "$(command -v git)" >"$tmp/old/git"; chmod +x "$tmp/old/git"
 PATH=$tmp/old:$PATH go scripts/link.sh; check "a git that is too old: link.sh says so" grep -q "it needs git 2.54 or newer, and $tmp/old/git gives git version 2.53.0" "$tmp/out"; check "a git that is too old: git works" unhooked
 start; check "a new git switches it on" guards
-PATH=$tmp/old:$PATH notes 'refs-guard is off, .*2\.53\.0'; check "a git that is too old by now: doctor.sh" test $? = 0
-PATH=$tmp/calls:$PATH FAIL=--version notes 'refs-guard is off, .*an error at --version'; check "a git that doesn't tell its version: doctor.sh" test $? = 0
+PATH=$tmp/old:$PATH notes 'refs-guard is off in this session, because .*2\.53\.0'; check "a git that is too old by now: doctor.sh" test $? = 0
+PATH=$tmp/calls:$PATH FAIL=--version notes 'refs-guard is off in this session, because .*an error at --version'; check "a git that doesn't tell its version: doctor.sh" test $? = 0
+# A hook that is on and answers stays when the try itself can't run, also in a start that brings a change. One that stops git goes.
+mkdir "$tmp/slow"; printf '#!/bin/sh\ncase "$*" in "fetch -q "*) sleep 7 ;; esac\nexec "%s" "$@"\n' "$(command -v git)" >"$tmp/slow/git"; chmod +x "$tmp/slow/git"
+while IFS='|' read -r front FAIL TMPDIR name says; do
+  export FAIL; [[ -z $TMPDIR ]] || export TMPDIR
+  merged settings/claude.json "$(with '.theme = "new"')"; PATH=$tmp/$front:$PATH start; settings status; check "$name: the start brings the rest" grep -qx in-sync "$tmp/out"
+  PATH=$tmp/$front:$PATH settings push; rc=$?; check "$name: push goes through" test "$rc" = 0
+  check "$name: it says what is missing, and nothing of a restart" test "$(grep -c "^settings: refs-guard stays on, but it couldn't be tried: $says" "$tmp/out") $(grep -c Restart "$tmp/out")" = '1 0'
+  unset FAIL TMPDIR; check "$name: the hook stays on" guards; merged; start
+done <<'EOF'
+old|||an old git in front|it needs git 2.54 or newer, and .* gives git version 2.53.0.$
+.||/none|no temporary folder|there is no temporary folder to try it in.$
+calls|clone *||no throwaway repo|no throwaway repo could be made to try it: 
+slow|||a step that takes too long|a fetch fails with it: it takes longer than 5 seconds.$
+EOF
+printf '#!/bin/dash\nexit 1\n' >"$installed"; PATH=$tmp/old:$PATH settings push; check "an old git in front, and the hook stops the others: push takes it out" unhooked; start; check "an old git in front, and the hook stops the others: the next start" guards
 git -C "$forge" switch -q -c other; echo '# other' >>"$forge/review/refs-guard"; git -C "$forge" commit -qam other; start; check "a version on another branch of the checkout isn't copied" cmp "$script" "$installed"; git -C "$forge" switch -q dev
 
 # --- Switching it off. A PR takes the variables out, and the next start does the same with the live settings.

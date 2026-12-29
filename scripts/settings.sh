@@ -16,7 +16,8 @@
 #                        next push that finds it working
 #   settings.sh hook     say in one line why git runs no refs-guard in a session (status 1 when refs-guard doesn't work), or why it
 #                        refuses every commit and fetch there (status 2); nothing when all is well
-#   settings.sh try <file>  say why this home-guard or refs-guard doesn't work, with status 1; nothing when it does
+#   settings.sh try <file>  say why this home-guard or refs-guard doesn't work, with status 1; nothing when it does. The status is
+#                        2 when a refs-guard couldn't be tried
 # Run pull from a worktree, so the change reaches the live checkout through a PR.
 set -euo pipefail
 
@@ -89,29 +90,31 @@ works() {
     return 1
   done
 }
-# old_git: sets version, and is true when the first git on the PATH starts no hook from its config, as before 2.54.
+# old_git: true when the first git on the PATH starts no hook from its config, as before 2.54. Then why says so.
 old_git() {
-  local major minor number
+  local major minor number version
   version=$(git --version 2>&1) || version="an error at --version"
   read -r _ _ number _ <<<"$version"
   IFS=. read -r major minor _ <<<"$number"
+  why="it needs git 2.54 or newer, and $(command -v git) gives $version"
   ! [[ $major =~ ^[0-9]+$ && $minor =~ ^[0-9]+$ ]] || (( major < 2 || (major == 2 && minor < 54) ))
 }
 # try_hook <refs-guard>: runs git with it in a throwaway repo that seems to come from GitHub, with the variables of
 # settings/claude.json. Prints what goes wrong. git takes any error in the hook for a refusal, so a broken one would stop every
-# commit and fetch of every session.
+# commit and fetch of every session. The status is 2 when what goes wrong says nothing about the hook: this git, the temporary
+# folder, the throwaway repo, or a step that takes too long.
 try_hook() (
-  fails() { echo "$1 with it: $(tail -n 1 <<<"$out")"; exit 1; }
-  if old_git; then echo "it needs git 2.54 or newer, and $(command -v git) gives $version"; exit 1; fi
+  fails() { echo "$1 with it: $(tail -n 1 <<<"$out")"; [[ $out != *$'\nit takes longer than 5 seconds' ]] || exit 2; exit 1; }
+  if old_git; then echo "$why"; exit 2; fi
   if [[ $1 == *[[:space:]]* ]]; then echo "git can't start it from a path with a space, such as $CLAUDE"; exit 1; fi
   if [[ ! -x $1 ]]; then echo "it is missing or can't be started"; exit 1; fi
-  dir=$(mktemp -d) || { echo "there is no temporary folder to try it in"; exit 1; }
+  dir=$(mktemp -d) || { echo "there is no temporary folder to try it in"; exit 2; }
   trap 'rm -rf "$dir"' EXIT
   unset $(git rev-parse --local-env-vars)
   export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@b.c GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@b.c
   out=$(exec 2>&1; git init -q -b main "$dir/r" && cd "$dir/r" && git commit -q --allow-empty -m 1 && git clone -q --bare . "$dir/b.git" &&
     git remote add origin git@github.com:o/r.git && git update-ref refs/remotes/origin/main "$(git commit-tree -p HEAD -m 2 'HEAD^{tree}')") &&
-    cd "$dir/r" || { echo "no throwaway repo could be made to try it: $(tail -n 1 <<<"$out")"; exit 1; }
+    cd "$dir/r" || { echo "no throwaway repo could be made to try it: $(tail -n 1 <<<"$out")"; exit 2; }
   while IFS= read -r pair; do export "$pair"; done < <(jq -r --arg file "$1" --arg foreign '' "$defs"'
     .env // {} | git_config | to_entries[] | "\(.key)=\(if .value == "$HOME/.claude/hooks/refs-guard" then $file else .value end)"' "$mine")
   out=$(limited git switch -q -c x && limited git commit -q --allow-empty -m 3) || fails "a commit on a branch fails"
@@ -120,11 +123,14 @@ try_hook() (
   if out=$(limited git commit -q --allow-empty -m 4); then echo "a commit on main isn't refused with it"; exit 1; fi
   [[ $out == *'refs-guard: refused'* ]] || fails "a commit on main fails, but it isn't refused"
 ) </dev/null
-# about_hook: sets about to what "settings.sh hook" says. False when the installed hook doesn't work.
+# about_hook: sets about to what "settings.sh hook" says. False when the installed hook doesn't work. One that is on stays when it
+# couldn't be tried, because it has just answered for a branch x.
 about_hook() {
-  local at=$CLAUDE/hooks/refs-guard
+  local at=$CLAUDE/hooks/refs-guard rc=0
   about=''
-  if ! why=$(try_hook "$at"); then about="refs-guard is off, because $at doesn't work: $why. A session start brings it back once it works."; return 1; fi
+  why=$(try_hook "$at") || rc=$?
+  if [[ $rc == 2 && $hook == on ]]; then about="refs-guard stays on, but it couldn't be tried: $why."; return 0; fi
+  if (( rc )); then about="refs-guard is off, because $at doesn't work: $why. A session start brings it back once it works."; return 1; fi
   [[ $hook == on ]] || about="refs-guard is off, because $live doesn't name it as settings/claude.json does. In your own terminal, $FORGE/scripts/link.sh repairs that or says what is in the way."
 }
 way_out="In your own terminal, $FORGE/scripts/link.sh puts agent-forge's files back. If that doesn't help, $FORGE/scripts/settings.sh unwrap switches it off until it works again."
@@ -212,7 +218,8 @@ case $cmd in
     rc=0 about=''
     if [[ $hook == stops ]]; then
       rc=2 about="git refuses every commit and fetch of a session, because $CLAUDE/hooks/refs-guard doesn't work. In your own terminal, $FORGE/scripts/link.sh repairs that or says what is in the way."
-    elif [[ $hook == off ]] || { [[ $hook != none ]] && old_git; }; then about_hook || rc=$?; fi
+    elif [[ $hook == off ]]; then about_hook || rc=$?
+    elif [[ $hook == on ]] && old_git; then about="refs-guard is off in this session, because $why."; fi
     if [[ -n $about ]]; then echo "$about"; fi
     exit "$rc" ;;
   push)
@@ -238,7 +245,7 @@ case $cmd in
       rc=1 state=unpushed said+=${said:+$'\n'settings: }$about
       if [[ $hook != off ]]; then said+=" Restart the sessions that are still open, because they still use it."; fi
       want=$(jq --arg foreign '' "$defs"'(.env | git_config) as $out | .env |= with_entries(select($out[.key] == null))' <<<"$want")
-    fi
+    elif [[ $hook == on && -n $about ]]; then said+=${said:+$'\n'settings: }$about; fi
     if [[ $state != in-sync ]]; then
       writable "$@"
       tmp=$(mktemp "$CLAUDE/.settings.XXXXXX")
@@ -266,7 +273,7 @@ case $cmd in
       mv "$noted" "$base"
     fi
     if (( rc == 0 )) || [[ $done != "in sync" ]]; then echo "settings: $done"; fi
-    if (( rc )); then echo "settings: $said" >&2; fi
+    if [[ -n $said ]]; then echo "settings: $said" >&2; fi
     exit "$rc" ;;
   *)
     echo "usage: settings.sh status|diff|pull|push [--force]|wrapper|unwrap|hook|try <file>" >&2; exit 64 ;;
