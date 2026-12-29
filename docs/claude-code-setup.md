@@ -415,9 +415,9 @@ A sign-off turns the review green, so one given too early merges a PR with its f
 | Failed or was killed, on a PR from a fork                                             | Yes                                     |
 | Red, failed or killed, on a PR that a bot such as Dependabot opened                   | Yes                                     |
 
-While a PR is a draft the gate doesn't ask, whatever became of its review. When the draft is marked ready, the gate and the review run again, and the table applies.
+While a PR is a draft the gate doesn't ask, whatever became of its review. When the draft is marked ready, the gate runs again, and so does the review, if the PR gets one. The table then applies.
 
-A PR into the default branch gets no review, so the gate asks there at once. When the default branch is `dev`, its PRs are reviewed and the table applies. A PR that is moved from the default branch to `dev` gets its first review after the next push, or when it is closed and reopened, and the gate asks after that.
+A PR into the default branch gets no review, so the gate asks there at once, and about a draft as soon as it is marked ready. When the default branch is `dev`, its PRs are reviewed and the table applies. A PR that is moved from the default branch to `dev` gets its first review after the next push, or when it is closed and reopened, and the gate asks after that.
 
 Until it asks, the comment lists what flagged the PR and says that a sign-off will be needed later. The verdict check is red from the start and stays red until the sign-off. A sign-off the user gives before the gate asks still counts.
 
