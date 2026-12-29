@@ -7,7 +7,7 @@
 # `back` is on feature/x too and was on main before, and it also has the branch `other`.
 # `hides` is as `upstream`, but its own setting hides the one of another file. `bisecting-`, `rebasing-` and `applying-main` are in the middle of a
 # bisect or a rebase that began on main, and the same with `-feature` in one that began on feature/x.
-# `follows` is on feature/x too and tracks its own main.
+# `follows` is on feature/x too and tracks its own main. `dev` has a remote with a slash in its name, `team/up`, whose default branch is dev.
 # `with_dev`, `fork` and `next` are on feature/x, and their origin has a main and a dev. `fork` also has a remote `upstream`, and in
 # `next` dev is the default branch of origin.
 # {main} in a command is replaced by the path of the `main` repo, and {nl} by a newline. The repos lie side by
@@ -6754,3 +6754,11 @@ deny	main	git -c core.hooksPath=/dev/null cherry-pick --abort
 deny	main	env -i git cherry-pick --abort
 deny	main	git cherry-pick "other --abort"
 deny	main	git -c "x.y=am --abort" commit -m x
+# A remote whose name has a slash in it is no folder.
+allow	dev	git pull team/up dev
+allow	dev	git pull --ff-only team/up HEAD
+allow	dev	git merge --ff-only team/up/dev
+deny	dev	git pull team/up feature/x
+deny	dev	git pull team/up dev main
+deny	dev	git pull team/down dev
+deny	dev	git pull ./team/up dev

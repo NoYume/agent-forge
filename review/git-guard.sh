@@ -3211,13 +3211,13 @@ judge_update() {
   if [[ $sub == pull ]]; then
     while [[ ${1:-} == [\$\`]* ]]; do shift; done   # it may hold flags
     # Another repo, by its folder or its address. Without a branch behind it, git takes the default one of that repo.
-    [[ ${1:-} != *[/:]* ]] || { (( $# > 1 )) && git -C "$spot" remote -v 2>/dev/null | grep -Fq -- $'\t'"$1 ("; } || new=1
+    [[ ${1:-} != *[/:]* ]] || is_remote "$1" || { (( $# > 1 )) && git -C "$spot" remote -v 2>/dev/null | grep -Fq -- $'\t'"$1 ("; } || new=1
     (( ! $# )) || { remote=$1; shift; }
   fi
   for name; do
     if [[ $sub == pull ]]; then
       name=${name%%:*} name=${name#+}; name=${name#refs/heads/}
-      if [[ $name == HEAD ]]; then name=$(git -C "$spot" symbolic-ref -q "refs/remotes/$remote/HEAD" 2>/dev/null) name=${name#refs/remotes/*/}; fi   # the default branch there
+      if [[ $name == HEAD ]]; then name=$(git -C "$spot" symbolic-ref -q "refs/remotes/$remote/HEAD" 2>/dev/null) name=${name#refs/remotes/"$remote"/}; fi   # the default branch there
       [[ $name != "$branch" && $name != *[\$\`]* ]] || continue
     else
       from=${name#refs/} from=${from#remotes/}
