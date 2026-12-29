@@ -91,7 +91,7 @@ When nothing is half done and `ps` doesn't tell which command it was, the messag
 
 `git reset --merge` would bring the files back too, but it throws away what was staged. After a refused `reset --hard` the message adds that what the reset has overwritten doesn't come back.
 
-On the three branches the guard refuses the command that ends a cherry-pick, a revert or a `git am`. For these the message tells the agent to hand it to the user then.
+The guard lets each of these commands pass on the three branches.
 
 It doesn't say how to switch the hook off.
 
