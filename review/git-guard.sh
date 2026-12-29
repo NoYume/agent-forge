@@ -121,6 +121,14 @@ sed() { command sed "$@" || broken "sed is missing or ended with an error"; }
 sort() { command sort "$@" || broken "sort is missing or ended with an error"; }
 grep() { command grep "$@" || { [[ $? == 1 ]] || broken "grep is missing or ended with an error"; return 1; }; }
 readlink() { command readlink "$@" || broken "readlink is missing or ended with an error"; }
+# git ends with 1 for a no, and with 128 also when there is no such folder, no repo, no such branch or none before this one. In a
+# folder that is there, a setting or a commit that it can't read is no such answer.
+git() {
+  command git "$@" && return
+  local status=$?
+  case $status in 1) ;; 128) [[ ( ${3:-} != config && ${!#} != HEAD ) || ! -d ${2:-} ]] ;; *) false ;; esac || broken "git is missing or ended with an error"
+  return "$status"
+}
 awk() { command awk "$@" || { local status=$?; [[ $status == [34] ]] || broken "awk is missing or ended with an error"; return "$status"; }; }
 
 # Everything that the guard sets itself has a name in lower case. A variable of the environment that has such a name too is dropped.
@@ -2009,8 +2017,9 @@ new_clone() { # new_clone <folder> <the words after clone>
   # Into a folder that holds something, a clone fails, unless the command removes that first, or each file in it. Another
   # program may do that, and so may an `rm` whose folder only a run would tell, so the third reading takes the clone to work
   # behind either.
-  files=$(ls -A "$reached" 2>/dev/null)
-  if [[ -d $reached && -n $files ]]; then
+  files=''
+  [[ ! -d $reached ]] || files=$(ls -A "$reached" 2>/dev/null) || broken "ls is missing or ended with an error"
+  if [[ -n $files ]]; then
     files=$'\n'$files$'\n'
     for k in "${removed[@]}"; do
       [[ $reached/ != "$k"/* && ( $doubting == 0 || $k != \?* || $k == '?new'* ) ]] || gone=1
