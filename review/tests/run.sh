@@ -662,6 +662,7 @@ Set them one by one	gh variable set -f .env.preview --repo o/r
 Without --force it adds	gh label clone o/x --force
 In the clone, 'gh repo sync' without either	gh repo sync o/r -b humble
 the user's to change	gh variable set AGENT_AUTOMERGE -b on
+for a program that starts git itself, with GIT_CONFIG_GLOBAL=<file>	GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*' pytest tests
 Give git a setting of your own with git -c	GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=x git commit -m x
 main takes in only what it is on GitHub	cd ../main && git merge feature/x
 dev takes in only what it is on GitHub	cd ../dev && git pull origin feature/x
