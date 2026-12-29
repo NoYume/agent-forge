@@ -147,10 +147,14 @@ refused "push of a branch and main together" 'git branch feature/y; git push ori
 refused "push to an address" "git push $U HEAD:main"
 refused "push by an alias" "git config alias.ship 'push origin HEAD:main'; git ship"
 refused "push from another program" "python3 -c 'import subprocess, sys; sys.exit(subprocess.call([\"git\", \"push\", \"origin\", \"HEAD:main\"]))'"
+git commit -q --allow-empty -m 'a commit of many words'
+refused "push whose source has spaces" "git push origin 'HEAD^{/a commit of many words}:main'"
+passes "push of such a source to a branch of its own" "git push origin 'HEAD^{/a commit of many words}:refs/heads/feature/y'"
 fresh; git clone -q "$U" ../other; git switch -q -c feature/y; git commit -q --allow-empty -m y
 other=$(git -C ../other rev-parse main); refused "push into another folder that has its remote on GitHub" 'git push ../other HEAD:dev'
 refused "the same by a file address" "git push 'file://$tmp/w/other' HEAD:dev"
 check "push into another folder: nothing moved there" test "$(git -C ../other rev-parse main; git -C ../other for-each-ref refs/heads/dev)" = "$other"
+passes "push into another folder: its dev on GitHub, from a source with a space" "git push ../other 'origin/dev^{/dev2|two words}:refs/heads/dev'"; git -C ../other branch -q -D dev
 refused "push into the same folder" 'git push . HEAD:main'
 # into <address> <repo>: a push there is refused, and the message names the repo that git finds.
 into() { refused "push to $1" "git push '$1' HEAD:dev"; check "push to $1: the message names the repo" grep -qF "in $2, " "$tmp/said"; }
