@@ -1939,7 +1939,7 @@ is_dir() { # a folder that is there, or that the command makes with nothing in i
 # As is_dir, but a `mkdir` may have made a folder in a clone whose name can't be told.
 is_there() { if (( unsure )); then [[ -d $1 ]]; else is_dir "$1"; fi; }
 new_clone() { # new_clone <folder> <the words after clone>
-  local to=$1 on=main in='' given=() k gone=0 held each
+  local to=$1 on=main in='' given=() k gone=0 files each
   shift
   while (( $# )); do
     case $1 in
@@ -1971,15 +1971,15 @@ new_clone() { # new_clone <folder> <the words after clone>
   # Into a folder that holds something, a clone fails, unless the command removes that first, or each file in it. Another
   # program may do that, and so may an `rm` whose folder only a run would tell, so the third reading takes the clone to work
   # behind either.
-  held=$(ls -A "$reached" 2>/dev/null)
-  if [[ -d $reached && -n $held ]]; then
-    held=$'\n'$held$'\n'
+  files=$(ls -A "$reached" 2>/dev/null)
+  if [[ -d $reached && -n $files ]]; then
+    files=$'\n'$files$'\n'
     for k in "${removed[@]}"; do
       [[ $reached/ != "$k"/* && ( $doubting == 0 || $k != \?* || $k == '?new'* ) ]] || gone=1
       each=$'\n'${k##*/}$'\n'
-      [[ ${k%/*} != "$reached" ]] || held=${held/"$each"/$'\n'}
+      [[ ${k%/*} != "$reached" ]] || files=${files/"$each"/$'\n'}
     done
-    [[ $held != $'\n' ]] || gone=1
+    [[ $files != $'\n' ]] || gone=1
     if (( ! gone && ! (doubting && others) )); then
       # What `&&` joins to a clone runs only if it worked, unless a `||` may have skipped the clone.
       [[ $joined == 1 && $chain != "$skips" ]] || return
@@ -3271,7 +3271,7 @@ judge_words() {
     judge_apart "$word"
     first=${word%%$blank*}
     case $first in
-      *=*) judge_apart "${word#"${first%=*}="}" ;;
+      *=*) while [[ $first == *=* ]]; do first=${first#*=} word=${word#*=}; judge_apart "$word"; done ;;   # it may set a variable first
       -[!-]?*) for n in 2 3 4; do judge_apart "${word:n}"; done ;;   # behind one letter or a group of them
     esac
   done

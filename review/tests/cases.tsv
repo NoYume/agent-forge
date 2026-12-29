@@ -5658,3 +5658,18 @@ allow	feature	if true; then cp review/agent-automerge /tmp/a; /tmp/a pause; fi
 allow	feature	{ cp review/signoff-agent-pr /tmp/s; shellcheck /tmp/s; }
 allow	feature	{ cp review/signoff-agent-pr /tmp/s; bash -n /tmp/s; }
 allow	feature	grep -n cp review/signoff-agent-pr review/tests/run-signoff.sh; review/tests/run-signoff.sh
+# The command that a flag gets may set a variable first.
+deny	feature	tar --to-command='B=main; git push origin $B' -xf a.tar
+deny	feature	git fetch --upload-pack='B=main; git push origin $B' u
+deny	feature	rsync --rsh='B=main; git push origin $B' a b
+deny	feature	tar -cf a.tar --checkpoint-action=exec='B=main; git push origin $B' .
+deny	feature	tar -cf a.tar --checkpoint-action=exec='git push origin main' .
+allow	feature	tar --to-command='B=feature/x; git push origin $B' -xf a.tar
+allow	feature	git fetch --upload-pack='X=1; git-upload-pack' u
+# The settings that a clone gets hold for each git command in it.
+deny	feature	git clone -c core.sshCommand='git push origin HEAD' u a && cd a && git fetch
+deny	feature	git clone -c core.editor='git push' u a; cd a; git rebase -i HEAD~2
+deny	feature	git clone --config core.pager='git push' u a; cd a && git log
+allow	feature	git clone -c core.sshCommand='ssh -i k' u a && cd a && git fetch
+allow	feature	git clone -c core.editor=vim u a; cd a; git checkout -b feature/y; git commit -m x
+allow	feature	git clone -c core.sshCommand='git push origin HEAD' u a && git -C ../feature fetch
