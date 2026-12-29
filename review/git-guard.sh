@@ -32,6 +32,7 @@
 #   - main, master and dev take in only what the same branch has on a remote (`git pull`, on dev `git merge --ff-only origin/dev`).
 #     Any other merge into one of them is refused, and so is a pull of another branch, a `git update-ref` to another commit, and a
 #     `git symbolic-ref` that ties one of them to another branch.
+#   - Claude opens no PR into main, and moves none there, in a repo whose origin has a dev: the user opens the one from dev.
 #   - A push that doesn't say where a branch goes (`git push`, `git push origin x`) is judged by the settings that git
 #     takes for it: `remote.<name>.push`, `remote.<name>.mirror`, and `push.default` with the branch's upstream. A `-c` of
 #     the push itself counts as in git. What else the command sets, with `git config` for example, can only refuse more.
@@ -72,6 +73,7 @@
 #   - Left to the git hook: what a rebase, a reset, a `git branch` or the refspec of a fetch or a pull does to main, master or dev,
 #     an `update-ref` in a clone that the command makes, a merge or a pull of a branch of the remote whose name only a run would
 #     tell, a merge in a folder that only a run would tell, and one behind a checkout of another branch that may fail.
+#   - Not seen for the base of a PR: what a file says, and whether another repo than the one in the folder has a dev.
 #   - Not seen in a call of `gh api` or `curl`: what an address names whose last part, the one behind the repo, comes from a
 #     file or another call. Creating something there is allowed, because Claude posts comments and replies this way. PUT,
 #     PATCH and DELETE to such an address are refused, and so is a method that only a run would tell (`-X "$M"`).
@@ -96,7 +98,7 @@
 #     A `for` is gone through once for each value, also one that a test in the loop would skip, and a `while` once.
 #     After a loop that a `break` may have ended, a folder in its variable is not known, so a `cd` to it counts for nothing.
 #   - In ~/.claude/git-repo-overrides (one absolute path per line, # for comments), a path
-#     followed by `push-main` lets Claude commit on and push main or master in that repo.
+#     followed by `push-main` lets Claude commit on, push and open a PR into main or master in that repo.
 # When Claude may commit (after the user's approval, or on its own when autonomous) is
 # set by "Agent PR workflow" in ~/agent-forge/global/AGENTS.md; a hook can't tell those apart.
 
@@ -2710,6 +2712,10 @@ judge_writes() {
     shopt -u nocasematch
     [[ ! $address =~ /pulls/$id/update-branch$ ]] || deny "$update_reason"
     (( allowed )) || { ! may_be_own || deny "$unread_reason"; deny "$writes_reason"; }
+    if [[ $address =~ ^repos/([^/]+/[^/]+)/pulls(/[^/]+)?$ ]]; then   # opens a PR, or changes one
+      rest=${BASH_REMATCH[1]}; [[ $rest != '{owner}/{repo}' && $rest != ':owner/:repo' ]] || rest=''
+      for each in ${fields[@]+"${fields[@]}"}; do [[ $each != base=?* || $rest == *'*'* ]] || judge_base "${each#*=}" "$rest"; done
+    fi
   done
 }
 # Whether the call that judge_writes refuses may be one of Claude's: only a part of it that can't be read stands in the way.
@@ -3222,10 +3228,41 @@ names_label() { [[ $1 == *'{}'* || ,$(tr -d '"[:space:]' <<<"$1" | tr '[:upper:]
 clone_reason="'gh label clone --force' writes over the labels that are there, also 'approved' and 'needs-review'. Without --force it adds the ones that are missing, and that is allowed."
 file_reason="The names of these variables stand in a file, which the guard doesn't read, and some of the repo's variables are the user's. Set them one by one: gh variable set NAME --body VALUE."
 sync_reason="'gh repo sync' with a repo's name writes to that repo on GitHub, and with --force it drops commits. In the clone, 'gh repo sync' without either one is allowed."
+# judge_base <base> <repo>: a PR into main is refused where that repo has a dev on GitHub. That is the repo of this folder,
+# when origin has a dev here and gh takes origin for it. Without a base, gh takes the one in the branch's config, or the default
+# branch, here from origin/HEAD.
+base_reason="Only the user opens a PR into main, from dev. Say that yours goes into dev: --base dev."
+judge_base() {
+  local base=${1#refs/heads/} repo=$2 key value url='' ours=1
+  [[ ( -z $base || $base =~ ^(main|master)$ ) && $repo != *[\$\`]* ]] || return 0
+  look "$here"
+  [[ -n $tree && $tree != clone* && $protected == main* ]] && git -C "$spot" show-ref --verify --quiet refs/remotes/origin/dev || return 0
+  while read -r key value; do
+    case $key in
+      remote.origin.url) url=${value//://} ;;
+      remote.origin.gh-resolved) ours=2 ;;   # `gh repo set-default`
+      remote.*.gh-resolved | remote.upstream.url | remote.github.url) (( ours == 2 )) || ours=0 ;;   # gh takes these two before origin
+    esac
+  done < <(git -C "$spot" config --get-regexp '^remote\..*\.(url|gh-resolved)$' 2>/dev/null)
+  if [[ -n $repo ]]; then
+    repo=/${repo//://} repo=${repo%/} repo=${repo%.git} url=/${url%/} url=${url%.git}
+    key=${repo%/*} key=${key##*/}/${repo##*/}   # the owner and the name
+    shopt -s nocasematch
+    if [[ $url == */"$key" ]]; then ours=1; else ours=0; fi
+    shopt -u nocasematch
+  fi
+  (( ours )) || return 0
+  if [[ -z $base ]]; then
+    base=$(git -C "$spot" config "branch.$branch.gh-merge-base" 2>/dev/null)
+    [[ -n $base ]] || base=$(git -C "$spot" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null)
+    base=${base#origin/}
+  fi
+  [[ -n $base && ! $base =~ ^(main|master)$ ]] || deny "$base_reason"
+}
 # judge_gh <the words after gh, as read_commands prints them>: a merge without --auto, and what is the user's among the
 # labels, variables, environments, workflows and settings. Reading them passes, and so does what an agent's work needs.
 judge_gh() {
-  local word given=() all=("$@") group='' sub='' switches='' names=() flags=() values=() flag value k on auto=0 off=0 help=0
+  local word given=() all=("$@") group='' sub='' switches='' names=() flags=() values=() flag value k on auto=0 off=0 help=0 base='' repo=${set_GH_REPO:-}
   set --   # as in start_loop
   for word in "${all[@]}"; do fill "$word"; cut_word "$filled"; done
   set -- "${given[@]}"
@@ -3271,8 +3308,12 @@ judge_gh() {
         case ${flags[k]} in
           --label | --add-label | -l) ! names_label "${values[k]}" approved || deny "$approved_reason" ;;
           --remove-label) ! names_label "${values[k]}" needs-review || deny "$needs_review_reason" ;;
+          --base | -B) base=${values[k]} ;;
+          --repo | -R) repo=${values[k]} ;;
         esac
-      done ;;
+      done
+      # Without a base, a word that only a run would tell may hold it.
+      [[ $group == issue || ( -z $base && ( $sub == edit || " ${names[*]:-}" == *\ [\$\`]* ) ) ]] || judge_base "$base" "$repo" ;;
     label/create | label/edit | label/delete)
       (( ${#names[@]} )) || names=('{}')
       for (( k = 0; k < ${#flags[@]}; k++ )); do case ${flags[k]} in --name | -n) names+=("${values[k]}") ;; esac; done
