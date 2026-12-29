@@ -30,8 +30,9 @@
 #     a brand-new repo is the exception.
 #   - Claude never pushes main, master or dev.
 #   - main, master and dev take in only what the same branch has on a remote (`git pull`, on dev `git merge --ff-only origin/dev`).
-#     Any other merge into one of them is refused, and so is a pull of another branch, a `git update-ref` to another commit, and a
-#     `git symbolic-ref` that ties one of them to another branch.
+#     Any other merge into one of them is refused, and so is a pull of another branch, a `git update-ref` to another commit, a
+#     `git symbolic-ref` that ties one of them to another branch, and a `git branch` that renames or copies one to such a name in a
+#     repo that has a branch of a remote.
 #   - Claude opens no PR into main, and moves none there, in a repo whose origin has a dev: the user opens the one from dev.
 #   - A push that doesn't say where a branch goes (`git push`, `git push origin x`) is judged by the settings that git
 #     takes for it: `remote.<name>.push`, `remote.<name>.mirror`, and `push.default` with the branch's upstream. A `-c` of
@@ -70,9 +71,10 @@
 #     (`GIT_DIR=../x git commit`, `env B=main bash -c ...`, `X=1 git ${X:-push}`).
 #   - Also not seen, for the rules that aren't about commits, pushes or hooks: a word in a variable that the command doesn't
 #     set (`gh pr $M 5`). Where a repo has its rulesets, GitHub still refuses the push or holds the PR.
-#   - Left to the git hook: what a rebase, a reset, a `git branch` or the refspec of a fetch or a pull does to main, master or dev,
-#     an `update-ref` in a clone that the command makes, a merge or a pull of a branch of the remote whose name only a run would
-#     tell, a merge in a folder that only a run would tell, and one behind a checkout of another branch that may fail.
+#   - Left to the git hook: what a rebase, a reset, a `git branch -f` or `-D`, or the refspec of a fetch or a pull does to main,
+#     master or dev, an `update-ref` in a clone that the command makes, a merge or a pull of a branch of the remote whose name only
+#     a run would tell, a merge or a rename in a folder that only a run would tell, and a merge behind a checkout of another branch
+#     that may fail.
 #   - Not seen for the base of a PR: what a file says, and whether another repo than the one in the folder has a dev.
 #   - Not seen in a call of `gh api` or `curl`: what an address names whose last part, the one behind the repo, comes from a
 #     file or another call. Creating something there is allowed, because Claude posts comments and replies this way. PUT,
@@ -892,7 +894,7 @@ choice='\{[^{}]*,'   # so can a variable or {a,b} inside one: pu${X}h, pu{s,}h
 # A shell that gets a text of the command may run words that stand nowhere in it (`echo cHVzaA== | base64 -d | sh`).
 gets_text='(^|[^[:alnum:]_.-])((ba|z|da|k|fi)?sh|source|chmod|parallel|\.)([^[:alnum:]_.-]|$)'
 behind_path="/[^[:space:]]+[[:space:]]([^;&|]*[[:space:]])?$judged_command([^[:alnum:]_-]|\$)"   # `./g push`, where ./g may be a link to git
-joins='(^|[^[:alnum:]_-])(merge|pull|update-ref|symbolic-ref)([^[:alnum:]_-]|$)'
+joins='(^|[^[:alnum:]_-])((merge|pull|update-ref|symbolic-ref)([^[:alnum:]_-]|$)|branch[^[:alnum:]_-]([^;&|]*[^[:alnum:]-])?-([a-zA-Z]*[mMcC]|-mo|-cop))'
 clean_env='(^|[^[:alnum:]_.-])g?env[[:space:]]+-'   # an `env` with an option
 names_one "$cmd" || [[ $cmd =~ $escapes || $cmd =~ $choice || $cmd == *[\$\`]* || ( $cmd == *[\|\<\>]* && $cmd =~ $gets_text ) || $cmd =~ $behind_path || ( $cmd == *GIT_* && $cmd =~ $hook_names ) || ( $cmd == *env*git* && $cmd =~ $clean_env ) || ( $cmd == *git* && $cmd =~ $joins ) ]] ||
   { [[ $typed == *gh* || $typed == *curl* ]] && has "${w}(gh|curl)([^[:alnum:]_-]|$)"; } || (( names_signoff || names_automerge )) || exit 0
@@ -3551,12 +3553,17 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
       # A new bisect goes back too before it begins, and a variable behind `reset` may be none.
       [[ ! "$1 ${2:-} ${given[0]:-}" =~ ^bisect\ ((start|replay)\ |reset\ ([\$\`]|$)) ]] || leads_back BISECT_START
       if [[ "$1 ${2:-}" =~ ^(bisect\ reset|stash\ branch)$ ]]; then leads_to "${given[0]:-}"; elif [[ $1 == bisect && ! ${2:-} =~ ^(log|view|visualize|terms|help)$ ]]; then leads_to ''; fi ;;
-    branch)   # with -m, the names are the old one and the new one, or the new one for this branch
-      if [[ " $* " =~ \ (-[a-zA-Z]*[mM][a-zA-Z]*|--mov?e?)\  ]]; then
-        given=() word=''
+    branch)   # with -m or -c, the names are the old one and the new one, or the new one for this branch
+      if [[ " $* " =~ \ (-[a-zA-Z]*[mMcC][a-zA-Z]*|--mov?e?|--copy?)\  ]]; then
+        given=() last=${BASH_REMATCH[1]} word=''
         while (( $# > 1 )); do shift; [[ $1 == -* ]] || { given+=("$1"); word=$1; }; done
-        look "$aim"
-        [[ ${#given[@]} == 2 && ${given[0]} != "$branch" && ${given[0]} != [\$\`]* ]] || leads_to "$word"
+        look "$aim"; by_place "$word"; small place
+        # git starts no hook for the new name, and a refusal in the middle of a rename would take the old one away. A new project
+        # has no branch of a remote yet.
+        [[ ! $place =~ ^($protected)$ || $aim == \?* || -z $tree ]] ||
+          { [[ $tree != clone* ]] && [[ -z $(git -C "$spot" for-each-ref --count=1 refs/remotes/ 2>/dev/null) ]]; } ||
+          deny "This makes a branch of yours into $place, which takes in only what it is on GitHub. Give your branch a name of its own: <type>/<description>. For the $place of GitHub: git fetch origin && git switch $place.$dash$cd_note$absent"
+        [[ $last != *[mM]* ]] || [[ ${#given[@]} == 2 && ${given[0]} != "$branch" && ${given[0]} != [\$\`]* ]] || leads_to "$word"
       fi ;;
     init) new_repo init "$aim" "${@:2}" ;;
     clone) clones=1; new_clone "$aim" "${@:2}" ;;
