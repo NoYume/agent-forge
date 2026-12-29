@@ -90,6 +90,8 @@ done
 repo tagged main commit; g -C "$tmp/tagged" checkout -q -b feature/x; g -C "$tmp/tagged" tag main
 g -C "$tmp/main" branch other
 g -C "$tmp/main" branch docs/readme
+g -C "$tmp/main" remote add upstream https://github.com/them/r.git; g -C "$tmp/main" update-ref refs/remotes/upstream/main HEAD
+g -C "$tmp/main" symbolic-ref refs/remotes/upstream/HEAD refs/remotes/upstream/main
 printf '%s  push-main\n' "$tmp/override" "$tmp/override two" > "$tmp/overrides"
 
 fail=0; n=0
@@ -651,6 +653,8 @@ Without --force it adds	gh label clone o/x --force
 In the clone, 'gh repo sync' without either	gh repo sync o/r -b humble
 the user's to change	gh variable set AGENT_AUTOMERGE -b on
 Give git a setting of your own with git -c	GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=x git commit -m x
+main takes in only what it is on GitHub	cd ../main && git merge feature/x
+dev takes in only what it is on GitHub	cd ../dev && git pull origin feature/x
 EOF
 r=$(reason_of 'git commit -m "x')
 has_text "an open quote: the reason says it could not read the command" "$r" "could not read" yes
