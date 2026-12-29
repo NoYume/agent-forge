@@ -5891,3 +5891,14 @@ deny	feature	f() { B=$1; echo "$B"; }; B=main; f feature/x | cat; git checkout $
 deny	feature	f() { local F; F=$1; }; f -q; git checkout $F main; git commit -m x
 deny	feature	f() { local F; F=$1; }; f x; git checkout $F main; git commit -m x
 deny	feature	f() { local F; F=$1; }; f ../feature; cd $F ../main; git commit -m x
+# A shell ends a word at an operator too.
+deny	feature	git fast-import<x
+deny	feature	(git fast-import)<x
+deny	feature	cat x | git fast-import;
+deny	feature	bash -c 'git fast-import<x'
+deny	feature	git replay>x --onto feature/y main~1..main
+deny	feature	git history>x reword main~1
+allow	feature	git init ../new && cd ../new && git fast-import<x
+allow	feature	git replay>x --onto other HEAD~3..feature/x
+allow	feature	git history>x reword HEAD
+allow	feature	cat docs/history.md; git status
