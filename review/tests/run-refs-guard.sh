@@ -6,7 +6,7 @@
 # there, and a stand-in for ssh leads git to it. The hook comes in as in a session: through the variables in the settings of
 # that home.
 # git before 2.54 ignores such a hook, and the tests would prove nothing, so the runner fails there.
-# REFS_GUARD picks the script under test; the default is the copy in this checkout.
+# REFS_GUARD picks the script under test; the default is the copy in this checkout. With the argument installation only that part runs.
 set -uo pipefail
 # GitHub's runner ignores this signal. A command that writes to a reader that stopped early then prints an error.
 trap '' PIPE
@@ -38,7 +38,14 @@ export HOME=$tmp/home HUB=$tmp/hub GIT_SSH_COMMAND=$tmp/bin/ssh GIT_EDITOR=true 
 claude=$HOME/.claude installed=$HOME/.claude/hooks/refs-guard
 mkdir -p "$tmp/bin" "$claude/hooks" "$HUB/o"
 cp "$script" "$installed"
-jq --arg claude "$claude" '{env: (.env | with_entries(select(.key | startswith("GIT_CONFIG_")) | .value |= sub("^[$]HOME/.claude"; $claude)))}' "$root/settings/claude.json" >"$claude/settings.json"
+# The hook is on here, also when the repo's settings leave it out. What they say about it has to be this or nothing.
+ours=$tmp/claude.json
+jq '.env += {GIT_CONFIG_COUNT: "3", GIT_CONFIG_KEY_0: "hook.agent-forge-refs-guard.event", GIT_CONFIG_VALUE_0: "reference-transaction",
+  GIT_CONFIG_KEY_1: "hook.agent-forge-refs-guard.event", GIT_CONFIG_VALUE_1: "pre-push",
+  GIT_CONFIG_KEY_2: "hook.agent-forge-refs-guard.command", GIT_CONFIG_VALUE_2: "$HOME/.claude/hooks/refs-guard"}' "$root/settings/claude.json" >"$ours"
+check "the repo's settings name the hook as this runner does, or not at all" jq -en --slurpfile repo "$root/settings/claude.json" --slurpfile ours "$ours" '
+  [$repo[0], $ours[0]] | map(.env // {} | with_entries(select(.key | startswith("GIT_CONFIG_")))) | .[0] == {} or .[0] == .[1]'
+jq --arg claude "$claude" '{env: (.env | with_entries(select(.key | startswith("GIT_CONFIG_")) | .value |= sub("^[$]HOME/.claude"; $claude)))}' "$ours" >"$claude/settings.json"
 cat >"$tmp/bin/ssh" <<'EOF'
 #!/bin/sh
 while [ $# -gt 0 ]; do case $1 in -o | -p) shift 2 ;; -*) shift ;; *) shift; break ;; esac; done
@@ -120,6 +127,7 @@ steps() {
   n=$((n + $(sed -n 's/^\([0-9]*\) steps$/\1/p' <<<"$out")))
 }
 
+rules() { # all but the installation
 # --- The rule, whatever the command looks like.
 fresh; refused "commit on main" 'git commit --allow-empty -m x'
 git switch -q dev; refused "commit on dev" 'git commit --allow-empty -m x'
@@ -564,6 +572,8 @@ for state in preparing committed aborted; do check "alone: main in the state $st
 usual=$(sed -n '1,/^\[ -n "\$hit" \] || exit 0$/p' "$script")
 printf '%s\n' "$usual" 'if ( then' >"$tmp/half"; chmod +x "$tmp/half"
 check "alone: an error in the rest of the script doesn't matter" bash -c 'echo "0 1 refs/heads/feature/x" | "$1" prepared' _ "$tmp/half"
+}
+[[ ${1-} == installation ]] || rules
 
 finish() { echo "$((n - fail)) of $n refs-guard checks pass"; finished=1; exit "$(( fail > 0 ))"; }
 if [[ $OSTYPE == darwin* ]]; then
@@ -575,11 +585,11 @@ fi
 unset FORGE_DIR CLAUDE_DIR
 forge=$tmp/forge live=$claude/settings.json; mkdir "$forge" "$HOME/Backups"; : >"$HOME/Backups/claude-1.tar.gz"
 (cd "$root" && tar -cf - scripts settings global skills vendor/skills review/*-guard* review/agent-* review/templates) | tar -xf - -C "$forge"
-cp "$script" "$forge/review/refs-guard"
+cp "$script" "$forge/review/refs-guard"; cp "$ours" "$forge/settings/claude.json"
 git -C "$forge" init -q -b dev; git -C "$forge" add -A; git -C "$forge" commit -qm 1; git -C "$forge" tag first
 # merged [<file> <text>]: the checkout is as in the beginning, with one more commit when a file of it has this text.
 merged() { git -C "$forge" reset -q --hard first; [[ $# == 0 ]] || { printf '%s\n' "$2" >"$forge/$1"; git -C "$forge" commit -qam "$1"; }; }
-with() { jq "$1" "$root/settings/claude.json"; }   # settings/claude.json with this change
+with() { jq "$1" "$ours"; }   # settings/claude.json with this change
 go() { local s=$1; shift; "$forge/$s" "$@" >"$tmp/out" 2>&1 </dev/null; }
 settings() { go scripts/settings.sh "$@"; }
 # start: a session start, in which the hook is on when the live settings name it.
@@ -702,6 +712,13 @@ merged settings/claude.json "$(with "$out")"; start; check "a PR alone: the next
 check "a PR alone: the file stays for the sessions that still name it" cmp "$script" "$installed"; check "a PR alone: the other variables stay" jq -e '.env.MINE == "1" and .env.CLAUDE_CODE_SHELL_PREFIX' "$live"
 echo '# newer' >>"$forge/review/refs-guard"; git -C "$forge" commit -qam newer; start; check "a PR alone: a new version after that isn't tried" quiet
 settings pull; check_not "a pull of the same has nothing to say" grep -q refs-guard "$tmp/out"; merged; settings pull; check "a pull without the variables says so" grep -q "doesn't name refs-guard" "$tmp/out"
+# CI runs this file on that PR too, so its tests of the installation have to pass without the variables in the repo.
+if [[ ${1-} != installation ]]; then
+  merged settings/claude.json "$(with "$out")"; mkdir "$forge/review/tests"; cp "$here/run-refs-guard.sh" "$forge/review/tests/"
+  "$forge/review/tests/run-refs-guard.sh" installation >"$tmp/nested" 2>&1; nested=$?
+  check "a PR alone: this runner passes ($(grep -m 1 FAIL "$tmp/nested" || tail -n 1 "$tmp/nested"))" test "$nested" = 0
+  rm -r "${forge:?}/review/tests"
+fi
 
 # --- Variables of the same kind that another tool set can hold a password. The script stops, and it neither prints nor copies them.
 theirs() { # theirs <name> <what makes them, in jq> [<what it says>]
