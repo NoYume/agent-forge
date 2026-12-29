@@ -1634,7 +1634,7 @@ operate() {
 }
 # In the second reading a `+=` counts for nothing, because the shell may skip it or run it in a shell of its own.
 set_variable() { # set_variable NAME=value, or NAME+=value
-  local name=set_${1%%=*} text=${1#*=}
+  local rest name=set_${1%%=*} text=${1#*=}
   (( ! cautious )) || [[ $name != *+ ]] || return 0
   known "$text"
   if [[ $name == *+ ]]; then
@@ -1646,8 +1646,16 @@ set_variable() { # set_variable NAME=value, or NAME+=value
   fi
   if [[ $filled == $'\035'* ]]; then
     arrays=1; (( ${#filled} < 2000 )) || filled=$'\035$\035'
-    # The shell may skip what fills an array, so for the third reading an --auto in one lets no merge pass.
-    (( ! doubting )) || { filled=${filled//--auto$'\035'/\$$'\035'}; filled=${filled//--auto /\$ }; filled=${filled//--auto=/\$=}; }
+    # The shell may skip what fills an array, so for the third reading an --auto in one lets no merge pass, but for that of a whole
+    # command in one word.
+    if (( doubting )); then
+      rest=$filled filled=''
+      while [[ $rest == *--auto* ]]; do
+        filled+=${rest%%--auto*} rest=${rest#*--auto}
+        if [[ ${filled##*$'\035'} != *gh\ * && $rest == [=\ $'\035']* ]]; then filled+='$'; else filled+=--auto; fi
+      done
+      filled+=$rest
+    fi
   fi
   (( ${#filled} < 2000 )) || filled='$'
   printf -v "$name" %s "$filled"
