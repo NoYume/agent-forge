@@ -115,6 +115,7 @@ for group in 'home-guard.sb home-guard' git-guard.sh; do
     { hold "not copied, because git can't tell whether it has uncommitted changes: $FORGE/review/${group// /, }. git -C $FORGE diff HEAD says why."; continue; }
   if [[ -n $edited ]]; then hold "not copied, because it has uncommitted changes: $FORGE/review/${edited//$'\n'/, }"; continue; fi
   mkdir -p "$CLAUDE/hooks"
+  find "$CLAUDE/hooks" -maxdepth 1 -name '.new.*' -mmin +10 -exec rm -rf {} + || :   # an interrupted run left it
   new=$(mktemp -d "$CLAUDE/hooks/.new.XXXXXX") why=''
   for name in $group; do
     cp -p "$FORGE/review/$name" "$new/$name" && cmp -s "$FORGE/review/$name" "$new/$name" || why="could not be copied: $CLAUDE/hooks/$name"
