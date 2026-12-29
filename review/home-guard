@@ -30,9 +30,9 @@ IFS= read -rd '' profile 2>/dev/null <"$0.sb" || true
 home=$(unset HOME; echo ~)   # the account's folder, because the variable can be wrong
 [[ $home == /*/* ]] || fail "the system doesn't say where your home folder is"
 
-# claude doesn't say why it can't write there. The text can also be in a command that only looks for it.
+# claude doesn't say why it can't write there. The text can also be in a command that only looks for it, and that one runs as usual.
 changes='claude plugin (install|uninstall|update|remove|enable|disable|marketplace (add|remove|update))'
-[[ ! $1 =~ $changes ]] || echo "home-guard: a command of a session can't change the plugins. If this one is meant to, run claude plugin in your own terminal." >&2
+[[ ! $1 =~ $changes ]] || echo "home-guard: a command of a session can't change the plugins, so run claude plugin in your own terminal for that. A command that only names it isn't affected." >&2
 
 [[ -x /usr/bin/sandbox-exec ]] || fail "/usr/bin/sandbox-exec is missing"
 
