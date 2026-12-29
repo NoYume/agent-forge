@@ -12,7 +12,7 @@
 #     writes, or whether it puts a commit on main or dev.
 #   - No ruleset, branch protection or repo settings changes; no switching a workflow on or off, no keys; no skipping git hooks.
 #   - The git hook of a session (`review/refs-guard`) comes in variables of git, `GIT_CONFIG_COUNT` and the ones beside it. Claude
-#     leaves these and `GIT_EXEC_PATH` as they are, and doesn't move a branch or push with a git that starts without them (`env -i`).
+#     leaves these and `GIT_EXEC_PATH` as they are, and starts a git without them (`env -i`) only for a few commands that read.
 #   - Reactions on GitHub are the user's marks: Claude reads them, and never adds or removes one.
 #   - Claude never deletes a workflow run, its logs or an artifact: they show what a check did, also one that was stopped.
 #   - `agent-automerge resume` and changes to the gate's and the review's variables
@@ -32,7 +32,8 @@
 #   - main, master and dev take in only what the same branch has on a remote (`git pull`, on dev `git merge --ff-only origin/dev`).
 #     Any other merge into one of them is refused, and so is a pull of another branch, a `git update-ref` to another commit, a
 #     `git symbolic-ref` that ties one of them to another branch, and a `git branch` that renames or copies one to such a name in a
-#     repo that has a branch of a remote.
+#     repo that has a branch of a remote. Behind an `ssh` to another machine these pass, and so does a git without the variables,
+#     because what is checked out here says nothing about the repo there. A commit and a push are judged there too.
 #   - Claude opens no PR into main, and moves none there, in a repo whose origin has a dev: the user opens the one from dev. This
 #     holds for each such repo, also for somebody else's.
 #   - A push that doesn't say where a branch goes (`git push`, `git push origin x`) is judged by the settings that git
@@ -74,8 +75,9 @@
 #     set (`gh pr $M 5`). Where a repo has its rulesets, GitHub still refuses the push or holds the PR.
 #   - Left to the git hook: what a rebase, a reset, a `git branch -f` or `-D`, or the refspec of a fetch or a pull does to main,
 #     master or dev, an `update-ref` in a clone that the command makes, a merge or a pull of a branch of the remote whose name only
-#     a run would tell, a merge or a rename in a folder that only a run would tell, and a merge behind a checkout of another branch
-#     that may fail.
+#     a run would tell, a merge or a rename in a folder that only a run would tell, and a merge behind a checkout of a branch that is there
+#     and may still fail. Behind a `git checkout -`, or a checkout of a commit, of a PR or of a branch that the same command fetches,
+#     the merge counts for the branch that was checked out before.
 #   - Not seen for the base of a PR: what a file says, and whether another repo than the one in the folder has a dev.
 #   - Not seen in a call of `gh api` or `curl`: what an address names whose last part, the one behind the repo, comes from a
 #     file or another call. Creating something there is allowed, because Claude posts comments and replies this way. PUT,
