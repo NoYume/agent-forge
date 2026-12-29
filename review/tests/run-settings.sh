@@ -144,6 +144,14 @@ cp "$c/before" "$forge/settings/claude.json"; jq 'del(.env)' "$live" >"$c/x"; cp
 go scripts/settings.sh push; jq 'del(.env)' "$c/before" >"$forge/settings/claude.json"
 go scripts/settings.sh push; live_is "no empty env is left" false 'has("env")'
 
+# diff shows no difference that isn't one, and says so when it can't tell.
+jq '.theme = "mine"' "$live" >"$c/x"; cp "$c/x" "$live"
+go scripts/settings.sh diff; has "diff shows the key" '-  "theme": "mine"' "$out"
+mkdir "$c/bin"; printf '#!/bin/bash\n[[ $1 != -S ]] || { echo "jq: broken" >&2; exit 5; }\nexec %q "$@"\n' "$(command -v jq)" >"$c/bin/jq"; chmod 755 "$c/bin/jq"
+PATH=$c/bin:$PATH go scripts/settings.sh diff; is "diff, and jq fails: status" 5 "$rc"; is "diff, and jq fails: the last line" "jq: broken" "$(tail -n 1 <<<"$out")"
+rm "$c/bin/jq"; printf '#!/bin/bash\necho "diff: broken" >&2; exit 2\n' >"$c/bin/diff"; chmod 755 "$c/bin/diff"
+PATH=$c/bin:$PATH go scripts/settings.sh diff; is "diff, and the program diff fails" 1 "$rc"
+
 # A live file that can't be read key by key isn't pulled.
 jq '.hooks.Stop[0].hooks += [{type: "command", command: "~/agent-forge/x"}]' "$live" >"$c/x"; cp "$c/x" "$live"; cp "$forge/settings/claude.json" "$c/before"
 go scripts/settings.sh pull; is "a pull that fails: status" 1 "$rc"; has "a pull that fails: the message" "nothing was pulled" "$out"
