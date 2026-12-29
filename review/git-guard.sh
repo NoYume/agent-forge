@@ -839,7 +839,7 @@ fi
 skipped_hooks="Git hooks always run. Fix whatever the hook reports instead of skipping it."
 # The git hooks of a session come in variables of its environment. hook_names finds those, and what may stand for them, in a word
 # that takes variables away.
-session_hooks="The git hooks of this session come with its environment. Leave git's variables there as they are, and don't start git without them. Give git a setting of your own with git -c <key>=<value>."
+session_hooks="The git hooks of this session come with its environment. Leave git's variables there as they are, and don't start git without them. Give git a setting of your own with git -c <key>=<value> or, for a program that starts git itself, with GIT_CONFIG_GLOBAL=<file>."
 stays_hooked() { [[ -n $on_host ]] || deny "$session_hooks"; }   # another machine has no hook of this session
 hook_names='GIT_(CONFIG_(COUNT|KEY|VALUE|PARAMETERS|[]*?@[{}$])|CONFIG[]*?@[{}$]|EXEC_PATH|[]*?@[{}$ ])|--local-env-vars'
 
