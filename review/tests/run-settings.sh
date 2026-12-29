@@ -86,9 +86,11 @@ for damage in 'echo x >>"$hooks/git-guard.sh"' ': >"$hooks/home-guard"' 'rm "$ho
 done
 
 # An interrupted run leaves the folder with the new files. The next one that copies something removes it, but no fresh one, because
-# another session can be copying.
-mkdir "$hooks/.new.old" "$hooks/.new.fresh"; : >"$hooks/.new.old/home-guard"; perl -e 'utime(time - 900, time - 900, shift) or die' "$hooks/.new.old"
-rm "$hooks/git-guard.sh"; go scripts/link.sh; is "after an interrupted run" "0 .new.fresh git-guard.sh home-guard home-guard.sb " "$rc $(ls -A "$hooks" | tr '\n' ' ')"; rmdir "$hooks/.new.fresh"
+# another session can be copying, and nothing that mktemp didn't make.
+mkdir "$hooks"/.new.{before,fresh1,ideas}; : >"$hooks/.new.before/home-guard"; : >"$hooks/.new.a-file"
+perl -e 'utime(time - 900, time - 900, @ARGV) == 3 or die' "$hooks"/.new.{before,ideas,a-file}
+rm "$hooks/git-guard.sh"; go scripts/link.sh; is "after an interrupted run" "0 .new.a-file .new.fresh1 .new.ideas git-guard.sh home-guard home-guard.sb " "$rc $(ls -A "$hooks" | tr '\n' ' ')"
+rm -r "${hooks:?}"/.new.*
 
 # What happens to the checkout stays there.
 for damage in ': >"$forge/review/git-guard.sh"' 'rm "$forge/review/git-guard.sh"'; do
