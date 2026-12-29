@@ -8,18 +8,18 @@
 # sandbox that refuses the same writes.
 set -euo pipefail
 
-# A Bash call is for the owner's shell, and the name of the snapshot that it loads first says which one that is. Every Bash call
-# has the third text below, also one without a snapshot. For that one it is the shell that Claude Code picks, as described under
-# CLAUDE_CODE_SHELL in https://code.claude.com/docs/en/env-vars. The other commands are for sh.
-shell="sh"
+# A Bash call is for the shell that Claude Code picks, as described under CLAUDE_CODE_SHELL in
+# https://code.claude.com/docs/en/env-vars. Every Bash call has the third text below. With a snapshot it is the shell that made
+# that, and the snapshot's name says whether it was a zsh or a bash. The other commands are for sh.
+shell="sh" names=""
 case $1 in
-  "source "*/shell-snapshots/snapshot-zsh-*) shell=zsh ;;
-  "source "*/shell-snapshots/snapshot-bash-*) shell=bash ;;
-  *'{ \builtin shopt -u extglob '*)
-    for shell in "${CLAUDE_CODE_SHELL-}" "${SHELL-}" zsh bash; do
-      case ${shell##*/} in zsh | bash) ! command -v "$shell" >/dev/null || break ;; esac
-    done ;;
+  "source "*/shell-snapshots/snapshot-zsh-*) names=zsh ;;
+  "source "*/shell-snapshots/snapshot-bash-*) names=bash ;;
+  *'{ \builtin shopt -u extglob '*) names="zsh bash" ;;
 esac
+for shell in ${names:+"${CLAUDE_CODE_SHELL-}" "${SHELL-}" $names}; do
+  [[ " $names " != *" ${shell##*/} "* ]] || ! command -v "$shell" >/dev/null || break
+done
 
 [[ -d /System/Library ]] || exec "$shell" -c "$1"   # only macOS has sandbox-exec
 
