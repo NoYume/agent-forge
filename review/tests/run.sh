@@ -64,6 +64,8 @@ for each in in s1 s2; do echo 'ref: refs/heads/feature/x' >"$tmp/1000/z/$each/HE
 repo upstream feature/x commit; repo target feature/x commit
 g -C "$tmp/upstream" config push.default upstream; g -C "$tmp/upstream" config branch.feature/x.merge refs/heads/dev
 g -C "$tmp/target" config remote.origin.push HEAD:main
+# One that tracks its own main.
+repo follows feature/x commit; g -C "$tmp/follows" branch main; g -C "$tmp/follows" branch -q -u main
 # One as upstream, but its own push.default hides that of another file.
 repo hides feature/x commit; g -C "$tmp/hides" config branch.feature/x.merge refs/heads/dev
 printf '[push]\ndefault = upstream\n' >"$tmp/hides/.git/more"; g -C "$tmp/hides" config include.path more; g -C "$tmp/hides" config push.default current

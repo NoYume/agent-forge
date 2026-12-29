@@ -2225,7 +2225,8 @@ small() {
     [Dd][Ee][Vv]) printf -v "$1" dev ;;
   esac
 }
-# Puts in place the branch that git takes $1 for: the one before this one for a `-` or `@{-1}`, and else the name itself.
+# Puts in place the branch that git takes $1 for: the one before this one for a `-` or `@{-1}`, the upstream for `@{u}`, and
+# else the name itself.
 # Behind a `cd` that may have failed, the one of either folder counts. dash is what a refusal says when a dash led to the
 # protected branch, and moved_dash keeps it with the move.
 by_place() {
@@ -2241,6 +2242,7 @@ by_place() {
       [[ ! $record =~ ^($protected)$ ]] || place=$record
       [[ ! $place =~ ^($protected)$ ]] || dash=" The '$1' may lead to $place here. Write the name of your branch instead." ;;
     '@{-'*) place=${protected%%|*} ;;   # one further back may be any
+    *'@{'[uU]*) record=$(git -C "$spot" check-ref-format --branch "$1" 2>/dev/null); place=${record:-$1} ;;   # the upstream, when that is a local branch
   esac
 }
 # A checkout or switch: judge_checkout <1 when && follows> <2 when sure to run> <checkout|switch> <words>. Moves the

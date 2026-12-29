@@ -7,6 +7,7 @@
 # `back` is on feature/x too and was on main before, and it also has the branch `other`.
 # `hides` is as `upstream`, but its own setting hides the one of another file. `bisecting-`, `rebasing-` and `applying-main` are in the middle of a
 # bisect or a rebase that began on main, and the same with `-feature` in one that began on feature/x.
+# `follows` is on feature/x too and tracks its own main.
 # {main} in a command is replaced by the path of the `main` repo, and {nl} by a newline. The repos lie side by
 # side in the home folder.
 deny	main	git commit -m "x"
@@ -6263,3 +6264,14 @@ allow	rebasing-main	git add a.txt
 allow	rebasing-main	git rebase --show-current-patch
 deny	feature	cd ../rebasing-main && git rebase --continue
 allow	feature	cd ../rebasing-main && git rebase --abort
+# git takes `@{u}` for the name of the upstream when that is a local branch.
+deny	follows	git checkout @{u} && git commit -m x
+deny	follows	git switch @{upstream} && git commit -m x
+deny	follows	git switch '@{U}' && git push
+deny	follows	git checkout feature/x@{u} && git commit -m x
+allow	follows	git diff @{u} && git commit -m x
+allow	follows	git checkout @{u} -- a.txt && git commit -m x
+allow	follows	git rebase @{u} && git commit -m x
+allow	follows	git switch -c fix/a @{u} && git commit -m x
+allow	feature	git checkout @{u} && git commit -m x
+allow	feature	git log @{u}..HEAD && git push origin feature/x
