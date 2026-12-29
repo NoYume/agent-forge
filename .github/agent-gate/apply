@@ -217,16 +217,19 @@ def enforce_lines:
   else
     (.signoff == "dropped") as $again
     | (if $again then "a new sign-off" else "your sign-off" end) as $it
-    | [{now: "This PR waits for \($it)", later: "This PR will need \($it) once the review has passed", check: "This PR needs \($it)"}[$when]
+    | [{now: "This PR waits for \($it)", later: "This PR will need \($it) once the review has passed",
+         draft: "This PR will need \($it) once it is marked ready", check: "This PR needs \($it)"}[$when]
        + (if $again then ", because your earlier one no longer covers it" else "" end) + ". Here is what flagged it:", ""] + bullets(.reasons)
     + {now: ["", "To sign off\(if $again then " again" else "" end), type `/signoff-agent-pr \($n)` in Claude Code, or add the `approved` label on GitHub."],
        later: ["", "Your sign-off isn\u0027t needed yet. Until it is, open findings and a failed review are for the PR\u0027s author to deal with. The gate asks here when the review has passed, or when what is still open is yours to decide."],
+       draft: ["", "Your sign-off isn\u0027t needed yet, because this PR is a draft. When it is marked ready, the gate runs again and says here when to sign off."],
        check: []}[$when]
   end;
 ([marker, ""] + enforce_lines) | join("\n")
 JQ
 # render <when>: the comment on stdout. For a PR that waits for the owner, when is now (the gate asks),
-# later (it says that it will) or check (the verdict check's text, which holds in both cases).
+# later (it says that it will), draft (it says so about a draft) or check (the verdict check's text, which
+# holds in each case).
 render() { jq -r -L "$dir" --argjson n "$pr" --arg when "$1" "$render_jq" "$tmp/outcome.json"; }
 
 if (( render_only )); then
@@ -257,11 +260,12 @@ if [[ -z $head_sha ]]; then
     || die "PR #$pr has no head sha"
 fi
 
-# is_time: whether the gate asks the owner now.
+# is_time: whether the gate asks the owner now. If it doesn't, not_now names the comment that says so (render).
 is_time() {
   local rc=0 now branch passed unanswered=false
+  not_now=later
   [[ -s $tmp/pr.json ]] || api "$tmp/pr.json" "read PR #$pr" "repos/$repo/pulls/$pr"
-  if holds "whether PR #$pr is a draft" '.draft == true' "$tmp/pr.json"; then return 1; fi
+  if holds "whether PR #$pr is a draft" '.draft == true' "$tmp/pr.json"; then not_now=draft; return 1; fi
   [[ $base != "$default" || $base == dev ]] || return 0
   latest "$tmp/review.json" 'review verdict' || rc=$?
   (( rc != 3 )) || return 1
@@ -291,7 +295,7 @@ is_time() {
 waits=$(jq '.tier == "owner" and (.pass | not)' "$tmp/outcome.json")
 when=now
 if [[ $waits == true ]] && ! is_time; then
-  when=later
+  when=$not_now
   jq -c '.labels.add -= ["awaiting-owner"] | .labels.remove += ["awaiting-owner"]' "$tmp/outcome.json" >"$tmp/later.json"
   mv "$tmp/later.json" "$tmp/outcome.json"
 fi
@@ -409,8 +413,8 @@ armed=0   # the verdict is in place, and nothing after it may overwrite it
 # running and left the question to this run. Only awaiting-owner changes here: approved may be back on,
 # from a sign-off given since.
 if [[ $waits == true ]]; then
-  was=$when when=later
-  if is_time; then when=now; fi
+  was=$when
+  if is_time; then when=now; else when=$not_now; fi
   if [[ $when != "$was" ]]; then
     jq -c --arg w "$when" '.labels = (if $w == "now" then {add: ["awaiting-owner"], remove: []} else {add: [], remove: ["awaiting-owner"]} end)' \
       "$tmp/outcome.json" >"$tmp/again.json"
