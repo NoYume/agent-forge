@@ -76,6 +76,14 @@ mkdir "$tmp/back/src"; : >"$tmp/back/src/a"
 repo merging main commit; g -C "$tmp/merging" rev-parse HEAD >"$tmp/merging/.git/MERGE_HEAD"
 repo applying main commit; mkdir "$tmp/applying/.git/rebase-apply"
 repo capitals Main commit
+# A bisect, a rebase that merges and one that applies patches, each under way since it began on main, and the same since feature/x.
+for each in main feature/x; do
+  name=${each%/*}
+  for state in bisecting rebasing applying; do repo "$state-$name" "$each" commit; for (( i = 0; i < 3; i++ )); do g -C "$tmp/$state-$name" commit -q --allow-empty -m "$i"; done; done
+  g -C "$tmp/bisecting-$name" bisect start HEAD HEAD~3 >/dev/null
+  g -C "$tmp/rebasing-$name" rebase -q --keep-empty --exec false HEAD~1 >/dev/null 2>&1 || true
+  g -C "$tmp/applying-$name" checkout -q --detach; mkdir "$tmp/applying-$name/.git/rebase-apply"; echo "refs/heads/$each" >"$tmp/applying-$name/.git/rebase-apply/head-name"
+done
 # As back, with a tag main beside the branch.
 repo tagged main commit; g -C "$tmp/tagged" checkout -q -b feature/x; g -C "$tmp/tagged" tag main
 g -C "$tmp/main" branch other

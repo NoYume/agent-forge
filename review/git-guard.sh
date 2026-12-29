@@ -37,10 +37,10 @@
 #   - `git for-each-repo` runs its git command in repos that only the settings name, so the guard takes them to be on main.
 #   - Every commit and push in a command is judged by the folder and the branch the command has reached by
 #     then (`cd`, `git -C`, `git checkout`, `git switch`, and `git rebase <upstream> <branch>`, `git symbolic-ref`,
-#     `git branch -m`, `git stash branch` and `git bisect reset`, which leave HEAD on a branch too). A link to a
-#     folder counts as that folder, also one that the command makes. In a new folder (`cd "$(mktemp -d)"`) a commit is
-#     allowed, and a push that names one of those branches is not. A clone that the command makes, with git, `scalar`,
-#     `gh repo` or `git submodule add`, is on main unless it says otherwise.
+#     `git branch -m`, `git stash branch`, `git bisect reset`, and `git rebase --abort` or `--continue`, which leave HEAD on
+#     a branch too). A link to a folder counts as that folder, also one that the command makes. In a new folder
+#     (`cd "$(mktemp -d)"`) a commit is allowed, and a push that names one of those branches is not. A clone that the
+#     command makes, with git, `scalar`, `gh repo` or `git submodule add`, is on main unless it says otherwise.
 #   - Text in a command (a heredoc, a here-string, the words of an `echo`) is judged like a
 #     command, unless nothing in the command could run it. One that another program changes before a shell
 #     reads it (`echo ... | base64 -d | sh`) is refused, because the guard can't tell what it says.
@@ -2322,6 +2322,14 @@ leads_to() {
   if [[ ! $place =~ ^($protected)$ ]]; then leaves_branch
   elif [[ -n $tree ]]; then moved_trees+=("$tree") moved_to+=("$place") moved_in+=('') moved_by+=(none) moved_dash+=("$dash"); fi
 }
+# leads_back <file>...: the same for the branch on which a bisect or a rebase began that is still under way. git keeps it in one of
+# these files.
+leads_back() {
+  local file began=''
+  look "$aim"
+  for file; do [[ ! -f $tree/$file ]] || began=$(cat "$tree/$file"); done
+  [[ -z $began ]] || leads_to "${began#refs/heads/}"
+}
 # Whether a branch $1 can be made: a valid name that nothing holds, or that -B or -C takes over from no other worktree.
 can_make() {
   local name refs parents=() plain='^[A-Za-z0-9][A-Za-z0-9_-]*(/[A-Za-z0-9][A-Za-z0-9_-]*)*$'
@@ -3288,6 +3296,7 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
   case ${1:-} in
     commit | am | citool | quiltimport | cherry-pick | revert) look "$aim"; judge_commit "$@"; (( cautious )) || judge_commit "$1" "${whole[@]}" ;;   # zsh cuts no variable
     merge | rebase | pull)
+      [[ $1 != rebase || ! " $* " =~ \ --(con|ab|sk)[a-z]*\  ]] || leads_back rebase-merge/head-name rebase-apply/head-name
       [[ $1 == pull || ! " $* " =~ \ --con(t(i(n(ue?)?)?)?)?\  ]] || { look "$aim"; judge_commit "$1"; }
       judge_merge "$@"; (( cautious )) || judge_merge "$1" "${whole[@]}" ;;
     push | send-pack | http-push) look "$aim"; judge_push "$@" ;;
@@ -3325,6 +3334,8 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
     replay | history | fast-import) look "$aim"; judge_rewrite "$@" ;;
     bisect | stash)   # the other words of bisect check out a commit
       no_flags '' "${@:3}"
+      # A new bisect goes back too before it begins, and a variable behind `reset` may be none.
+      [[ ! "$1 ${2:-} ${given[0]:-}" =~ ^bisect\ ((start|replay)\ |reset\ ([\$\`]|$)) ]] || leads_back BISECT_START
       if [[ "$1 ${2:-}" =~ ^(bisect\ reset|stash\ branch)$ ]]; then leads_to "${given[0]:-}"; elif [[ $1 == bisect ]]; then leads_to ''; fi ;;
     branch)   # with -m, the names are the old one and the new one, or the new one for this branch
       if [[ " $* " =~ \ (-[a-zA-Z]*[mM][a-zA-Z]*|--mov?e?)\  ]]; then
