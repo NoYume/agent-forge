@@ -3342,6 +3342,22 @@ allow	feature	git push origin $F
 allow	feature	git -c push.default=current push
 allow	feature	git branch -u origin/main && git push origin feature/x
 allow	feature	git branch -u origin/feature/x && git -c push.default=upstream push
+# The dev in `/dev/null` is no branch.
+allow	feature	git branch -u origin/feature/x && git -c push.default=upstream push 2>/dev/null
+allow	feature	git branch -u origin/feature/x && git -c push.default=upstream push >/dev/null 2>&1
+allow	feature	git branch -u origin/feature/x && git -c push.default=upstream push &>/dev/null
+allow	feature	git branch -u origin/feature/x && git -c push.default=upstream push </dev/null
+allow	feature	git branch -u origin/feature/x && git -c push.default=upstream push 2>/dev/stderr
+allow	feature	git branch -u origin/feature/x && git -c push.default=upstream push >/dev/tty
+allow	feature	git branch -u origin/feature/x && git -c push.default=upstream push 2>/dev/fd/1
+allow	feature	git branch -u origin/feature/x && git -c push.default=upstream push --quiet 2> /dev/null
+deny	feature	git branch -u origin/dev && git -c push.default=upstream push 2>/dev/null
+deny	feature	git branch -u origin/main && git -c push.default=upstream push >/dev/null 2>&1
+deny	feature	git branch -u dev && git -c push.default=upstream push </dev/null
+deny	feature	git branch --set-upstream-to=origin/dev 2>/dev/null; git -c push.default=upstream push 2>/dev/null
+deny	upstream	git push 2>/dev/null
+deny	upstream	git push >/dev/null 2>&1
+deny	target	git push 2>/dev/null
 allow	upstream	git push origin HEAD
 allow	upstream	git push origin feature/x:feature/x
 allow	upstream	git -c push.default=current push
