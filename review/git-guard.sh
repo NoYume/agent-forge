@@ -1262,7 +1262,7 @@ read_commands() {
         if (redirect == "<<" && C[i] == "-") i++
         i--; continue
       }
-      if (c == "(" && C[i + 1] == ")" && line (has ? "\037" word part : "") ~ /^(\037(function|if|while|until|then|do|else|elif|time|-p|!|\{))*\037[A-Za-z_][A-Za-z0-9_:-]*$/) {   # f() { ...; }
+      if (c == "(" && C[i + 1] == ")" && line (has ? "\037" word part : "") ~ /^(\037(function|if|while|until|then|do|else|elif|time|-p|!|\{))*\037[^\037=$`{}]+$/) {   # f() { ...; }
         s = may_be() (has ? word part : last); word = part = line = program = other = ""; has = keep = sets = 0; open("("); def = s; continue
       }
       if (c == "(") {   # the words of an array, `A=(x y)`, are read as a command and go behind its `A=` too
@@ -1306,8 +1306,8 @@ read_commands() {
     gsub(/\$\{([=~^]|\(z\))+/, "${"); gsub(/\$[=~^]+/, "$")   # ${=A}, $=A and ${(z)A} are $A, which zsh then cuts into words
     n = split($0, C, ""); chain = chains = fresh = leads = at = first = 1; free = all * 5000
     # The functions of the text, for a body that calls one which is made below it.
-    for (k = split($0, pieces, /[ \t]*\(\)/); k > 1; k--) { name = pieces[k - 1]; sub(/^.*[^A-Za-z0-9_.:-]/, "", name); soon[name] }
-    for (k = split($0, pieces, /function[ \t]+/); k > 1; k--) { name = pieces[k]; sub(/[^A-Za-z0-9_.:-].*$/, "", name); soon[name] }
+    for (k = split($0, pieces, /[ \t]*\(\)/); k > 1; k--) { name = pieces[k - 1]; sub(/^.*[ \t\n;&|(){}<>"\047$`=]/, "", name); soon[name] }
+    for (k = split($0, pieces, /function[ \t]+/); k > 1; k--) { name = pieces[k]; sub(/[ \t\n;&|(){}<>"\047$`=].*$/, "", name); soon[name] }
     delete soon[""]
     scan(1, n, "")
     end_command(); while (nested > nests[d]) end_loop()
