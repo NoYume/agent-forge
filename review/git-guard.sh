@@ -80,7 +80,7 @@
 #     A command that goes into a folder behind a link that it makes is also read as if the `ln` worked.
 #   - The guard judges up to 100 commands: calls of git and curl, a `cd`, a `mkdir` and the like, but not an `echo` or a
 #     `make`. The `$(` or `(` and the `)` around one count too, so 40 lines with `x=$(git log ...)` are too many. A longer
-#     command is refused when it may commit, push or call GitHub.
+#     command is refused when it commits or pushes, or when it calls gh or curl by name with a word that may write.
 #   - A pattern (`cd ../a*`, `for d in ../*/`) names the folders that are there before the command runs. The guard looks
 #     at none for a pattern with more than two levels of `*`.
 #   - After `||` and in an `if`, a `cd`, a checkout or an `A=x` is taken to have run, although the shell may skip it. So is
