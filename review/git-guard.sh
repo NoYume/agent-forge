@@ -47,29 +47,28 @@
 #     git) is judged like one that is written out, also in the folder of each `git` behind it. So is one in a flag or a
 #     word of a program that starts it (`tar --to-command`, `rsync -e`, `flock -c`, `parallel`, `git grep -O`).
 #   - git, gh, curl and the shells count under another name too: a link, a copy, or a function that hands its words on
-#     (`g() { git "$@"; }; g push`), which is judged at each call.
+#     (`g() { git "$@"; }; g push`), which is judged at each call, also when another function starts it (`run g push`).
 #   - An expansion whose value only the shell can tell, such as zsh's `${(L)A}`, is refused where it may be a command, a
 #     flag or a branch to push or to commit on, unless its start rules those out (`fix/${(L)A}`).
 #   - Not seen: an alias of git or gh that was set before, one of the shell, or a subcommand from another package
 #     (`git cz`); a script that was already in a file; a file that the command writes for another program than a shell
 #     and runs (`x.py`, `x.mjs`, a `Makefile`); a script that it writes and starts behind a program the guard doesn't
-#     know (`rtk ./x.sh`); a string or a heredoc handed to another program (`python3 -c`, `python3 -`, `screen`,
-#     `tmux send-keys`); a string handed to a function or to an array; the arguments of a shell (`set -- ...; git
-#     commit "$@"`); a command in a variable after a program that isn't known here (`mytool $A`); a word that only a
-#     run would tell (`$(cat name.txt)`, a branch that a substitution of 200 characters or more prints, `read b`,
-#     `xargs`, `ma?n`, `${!X}`, `pu${X}sh` when nothing in the command sets X); words cut by another `IFS`; zsh's short
-#     loops (`for b (main dev) git push origin $b`); a commit in a worktree that the command itself adds on `main`; what
-#     `git bisect run` runs; what is set for one program alone or exported for git (`GIT_DIR=../x git commit`,
-#     `env B=main bash -c ...`, `X=1 git ${X:-push}`).
+#     know (`rtk ./x.sh`); a string or a heredoc handed to another program (`python3 -c`, `python3 -`, `screen`, `tmux
+#     send-keys`); a string in a function or an array that doesn't run it with `eval` or `sh -c`; the arguments of a
+#     shell (`set -- ...; git commit "$@"`); a command in a variable after a program that isn't known here (`mytool
+#     $A`); a word that only a run would tell (`$(cat name.txt)`, a branch that a substitution of 200 characters or
+#     more prints, `read b`, `xargs`, `ma?n`, `${!X}`, `pu${X}sh` when nothing in the command sets X); words cut by
+#     another `IFS`; zsh's short loops (`for b (main dev) git push origin $b`); a commit in a worktree that the
+#     command itself adds on `main`; what `git bisect run` runs; what is set for one program alone or exported for git
+#     (`GIT_DIR=../x git commit`, `env B=main bash -c ...`, `X=1 git ${X:-push}`).
 #   - Also not seen, for the rules that aren't about commits, pushes or hooks: a word in a variable that the command doesn't
 #     set (`gh pr $M 5`). Where a repo has its rulesets, GitHub still refuses the push or holds the PR.
 #   - Not seen in a call of `gh api` or `curl`: what an address names whose last part, the one behind the repo, comes from a
 #     file or another call. Creating something there is allowed, because Claude posts comments and replies this way. PUT,
 #     PATCH and DELETE to such an address are refused.
-#   - Not seen for reactions and runs: a flag in quotes that a function gets (`gh api "$1" "$2"`) or behind `:+`; `api` in a
-#     variable (`gh $C`); a `curl` with its flags in a variable, or with an address that starts with a variable and has no
-#     `repos/` after it; a GraphQL query from a file; the names read by `jq` in another way than `.reactions.url`; and
-#     other programs (`wget`).
+#   - Not seen for reactions and runs, in a variable that the command doesn't set: `api` (`gh $C`), a flag, and the start of
+#     a `curl` address that has no `repos/` after it. Nor a GraphQL query from a file, the names read by `jq` in another way
+#     than `.reactions.url`, and other programs (`wget`).
 #   - Other forms that aren't seen are kept outside of this repo.
 #   - The guard reads a command up to three times: once working out its loops, patterns, operators and folders, once taking
 #     each of those for a word that only a run would tell, and once taking what may be so: the word of a `${X:+word}` or a
@@ -78,6 +77,9 @@
 #     emptied the folder. A command that takes more than one to see through gets by, such as a `break` that skips a
 #     checkout, and then `git $(echo commit)`.
 #     A command that goes into a folder behind a link that it makes is also read as if the `ln` worked.
+#   - The guard judges up to 100 commands: calls of git and curl, a `cd`, a `mkdir` and the like, but not an `echo` or a
+#     `make`. The `$(` or `(` and the `)` around one count too, so 40 lines with `x=$(git log ...)` are too many. A longer
+#     command is refused when it may commit, push or call GitHub.
 #   - A pattern (`cd ../a*`, `for d in ../*/`) names the folders that are there before the command runs. The guard looks
 #     at none for a pattern with more than two levels of `*`.
 #   - After `||` and in an `if`, a `cd`, a checkout or an `A=x` is taken to have run, although the shell may skip it. So is
@@ -3467,7 +3469,9 @@ judge() {
       esac
       words=("${words[@]:k}") raw=("${raw[@]:k}")
     done
-    sets=1 names=0 runner='' in_env='' bare='' first=1   # first is 0 once a value took the place of a variable
+    # sets is 1 where an `A=x` or a `cd` is the shell's own, 2 behind a program that starts the one after it, such as env,
+    # and 0 behind a program that isn't known here. first is 0 once a value took the place of a variable.
+    sets=1 names=0 runner='' in_env='' bare='' first=1
     for (( k = 0; k < ${#words[@]}; k++ )); do
       if (( k )) && [[ -n $runner && "$runner ${words[k-1]}" =~ $takes_value ]]; then
         bare=''
@@ -3591,10 +3595,10 @@ judge() {
           judge_words "$here" "${words[k]##*/}" "${given[@]}"
           judge_apart "$whole"; break ;;
         sh | bash | zsh | dash | ksh | fish | */sh | */bash | */zsh | */dash | */ksh | */fish)
-          sets=0   # 1 after `-c`: the string is the first word that is no option and no value of `-o`
+          given=()   # the `-c`: the string behind it is the first word that is no option and no value of `-o`
           for (( k++; k < ${#words[@]}; k++ )); do
-            if [[ ${words[k]} =~ ^-[a-zA-Z]*c[a-zA-Z]*$ ]]; then sets=1
-            elif (( sets )) && [[ ${words[k]} != [-+]* && ${words[k-1]} != [-+]*[oO] ]]; then fill_outer "${words[k]}"; judge_inside "$filled"; break; fi
+            if [[ ${words[k]} =~ ^-[a-zA-Z]*c[a-zA-Z]*$ ]]; then given=("${words[k]}")
+            elif (( ${#given[@]} )) && [[ ${words[k]} != [-+]* && ${words[k-1]} != [-+]*[oO] ]]; then fill_outer "${words[k]}"; judge_inside "$filled"; break; fi
           done
           break ;;
         *[\$\`]*)
@@ -3723,11 +3727,11 @@ starts='git- gh curl bash zsh dash ksh fish sh source eval exec env sudo'
 changed_text="This hands a shell a text that another program changes first, such as base64, rev or sed, so the guard can't tell what runs. Write the commands out."
 could_not_read="The guard could not read this command to its end, so it can't tell what it commits, pushes or changes on GitHub. Split a command that holds more than 100 others, where a '\$( )' counts for two, run that part on its own, and put long text in a file with the Write tool."
 env_string="The guard doesn't read the string of 'env -S', which env cuts into words by rules of its own. Write the command out without -S."
-# The hook is stopped after 10 s, and a stopped hook blocks nothing. So the judging gets 7 s, and its readings run at the
-# same time. answer_of prints what one of them says. Each pass is a process group of its own, so that a TERM ends all that
-# it started. The limit of 8 s of processor time is for a guard that is killed and can't send one. An answer ends with a
-# \001, which is missing when it was too slow or when bash gave up on it. The end of a process can interrupt a `printf` of
-# the shell that started it and cut its text off, so each answer is printed by a process of its own.
+# The hook is stopped after 10 s. The settings then block the command and nobody learns why, so the judging gets 7 s, and
+# its readings run at the same time. answer_of prints what one of them says. Each pass is a process group of its own, so
+# that a TERM ends all that it started. The limit of 8 s of processor time is for a guard that is killed and can't send one.
+# An answer ends with a \001, which is missing when it was too slow or when bash gave up on it. The end of a process can
+# interrupt a `printf` of the shell that started it and cut its text off, so each answer is printed by a process of its own.
 answer_of() {
   exec 3>&1 2>/dev/null; in_reading=$'\001'   # bash 3.2 may say that a group can't be made, although it is there
   ulimit -t 8; set -m

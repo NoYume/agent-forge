@@ -378,7 +378,7 @@ EOF
 bash x.sh"
 quick "a commit with a 200KB message from variables" allow "X=a; git commit -m \"$(times 'word $X ' 25000)\""
 quick "a 200KB word that names a file" allow "cat > \"$(fill / 200000)\"; git commit -m x"
-# Judging has 7 s in all, whatever the command holds: a hook that is stopped after its 10 s blocks nothing.
+# Judging has 7 s in all, whatever the command holds: a hook that is stopped after its 10 s gives no reason.
 quick "a folder in a word of 200KB" deny "cd \"$(times 'mktemp ' 30000)\$x\"; git push origin main"
 quick "3000 times eval" deny "$(times 'eval ' 3000)git push origin main"
 quick "3000 times eval, with no commit or push" allow "$(times 'eval ' 3000)git status"
