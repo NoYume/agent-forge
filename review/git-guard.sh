@@ -439,8 +439,12 @@ resume_reason="Only the user resumes auto-merge ('agent-automerge resume'). Paus
 if has "${w}agent-automerge[\"']?([[:space:]]+-[^[:space:];&|]*)*[[:space:]]+[\"']?resume([^[:alnum:]_-]|$)"; then
   deny "$resume_reason"
 fi
+# reads_signoff, below, finds the runs this rule doesn't, when the text may hold that name: whole, or its end behind something that
+# a run fills in (`$A-automerge`, `a{g,b}ent-automerge`, `printf %s-automerge`, `xargs -IX X-automerge`). `run-automerge.sh` is
+# another file.
 names_automerge=0
-[[ $typed != *-[Aa][Uu][Tt][Oo][Mm][Ee][Rr][Gg][Ee]* ]] || names_automerge=1   # reads_signoff, below, finds the runs this rule doesn't
+part_of_name='agent-automerge|xargs|parallel|(^|[^[:alnum:]_.-])((((a?g)?e)?n)?t)?-automerge|([$%]|\\[xu0-7])[[:alnum:]_.-]*-automerge'
+[[ $typed != *-[Aa][Uu][Tt][Oo][Mm][Ee][Rr][Gg][Ee]* ]] || ! grep -Eqi -- "$part_of_name" <<<"$typed" || names_automerge=1
 # The sign-off script and its Touch ID helper are the user's: the script adds the `approved` label
 # after a fingerprint. The block below runs only when the command text names `signoff-agent-pr` or
 # `touchid.swift`, in any case. Inside it, a command that runs one of the files (by its name or through a shell,
