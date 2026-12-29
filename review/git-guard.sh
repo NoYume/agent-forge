@@ -789,7 +789,7 @@ names_one() {
   [[ $text != *\\$'\n'* ]] || text+=$'\n'$(joined "$1")   # both, because a backslash in a comment joins nothing
   [[ $text != *\\[nt]* ]] || text+=$'\n'$(sed 's/\\[nt]/ /g' <<<"$text")   # `printf` makes them a newline and a tab
   text=$(tr -d "\"'\\\\" <<<"$text")
-  { [[ $text == *git* ]] && grep -Eq -- '(^|[^[:alnum:]_])(commit|am|citool|quiltimport|cherry-pick|revert|push|send-pack|remote-(https?|ftps?|ext|fd))([^[:alnum:]_-]|$)|--con(t(i(n(ue?)?)?)?)?([^[:alnum:]_-]|$)|git[^;&|]*[[:space:]](replay|fast-import|history)([^[:alnum:]_-]|$)' <<<"$text"; } ||   # --continue, also cut short
+  { [[ $text == *git* ]] && grep -Eq -- '(^|[^[:alnum:]_])(commit|am|citool|quiltimport|cherry-pick|revert|push|send-pack|remote-(https?|ftps?|ext|fd))([^[:alnum:]_-]|$)|--con(t(i(n(ue?)?)?)?)?([^[:alnum:]_-]|$)|git[^;&|]*[[:space:]](replay|fast-import|history|--sk(ip?)?)([^[:alnum:]_-]|$)' <<<"$text"; } ||   # --continue and --skip, also cut short
     { [[ $text == *curl* ]] && grep -Eq -- 'rulesets|/protection|repos/|/actions/(runs|artifacts)/' <<<"$text"; } ||
     { { { [[ $text == *actions/* ]] && grep -Eq -- '/(runs|artifacts)([^[:alnum:]_-]|$)' <<<"$text"; } ||
         { [[ $text == *gh* && $text == */logs* ]] && grep -Eq -- "$ends_in_logs" <<<"$text" && grep -Eq -- "$method_flag" <<<"$text"; }; } &&
@@ -2337,7 +2337,12 @@ leads_back() {
   local file began=''
   look "$aim"
   for file; do [[ ! -f $tree/$file ]] || began=$(cat "$tree/$file"); done
-  [[ -z $began ]] || leads_to "${began#refs/heads/}"
+  [[ -n $began ]] || return 0
+  leads_to "${began#refs/heads/}"
+  [[ $place =~ ^($protected)$ ]] || return 0
+  began=" A bisect that began on $place is under way here, and this leads back to $place."
+  [[ $1 != rebase* ]] || began=" A rebase that began on $place is under way here, and its commits go to $place. 'git rebase --abort' ends it and leaves $place as it was."
+  moved_dash[${#moved_dash[@]}-1]=$began
 }
 # Whether a branch $1 can be made: a valid name that nothing holds, or that -B or -C takes over from no other worktree.
 can_make() {
@@ -3315,7 +3320,7 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
     commit | am | citool | quiltimport | cherry-pick | revert) look "$aim"; judge_commit "$@"; (( cautious )) || judge_commit "$1" "${whole[@]}" ;;   # zsh cuts no variable
     merge | rebase | pull)
       [[ $1 != rebase || ! " $* " =~ \ --(con|ab|sk)[a-z]*\  ]] || leads_back rebase-merge/head-name rebase-apply/head-name
-      [[ $1 == pull || ! " $* " =~ \ --con(t(i(n(ue?)?)?)?)?\  ]] || { look "$aim"; judge_commit "$1"; }
+      [[ $1 == pull || ! " $* " =~ \ --(con(t(i(n(ue?)?)?)?)?|sk(ip?)?)\  ]] || { look "$aim"; judge_commit "$1"; }
       judge_merge "$@"; (( cautious )) || judge_merge "$1" "${whole[@]}" ;;
     push | send-pack | http-push) look "$aim"; judge_push "$@" ;;
     remote-*) deny "$unseen_push" ;;   # the programs behind a push, which read what to push from their input
@@ -3778,7 +3783,7 @@ judge_text() {
   case $status in 0) return ;; 3) may_name "$text" || calls_github "$typed" || return 0 ;; *) names_one "$text" || return 0 ;; esac   # 3: too long
   [[ ${2:-} == lines && $status == 4 ]] || give_up
   text=$(joined "$text" | LC_ALL=C awk '{ bare = $0; gsub(/["\047\\]/, "", bare) }
-    bare ~ /git.*(commit|am|citool|quiltimport|cherry-pick|revert|push|send-pack|remote-(http|ftp|ext|fd)|replay|fast-import|history|--con|--no-v|core\.[Hh]ooks[Pp]ath)|(^|[^[:alnum:]_.-])gh([^[:alnum:]_.-].*)?[^[:alnum:]_-]merge|curl|(^|[^[:alnum:]_.-])gh([^[:alnum:]_.-].*)?reactions|env.*-(.*[S$`]|-.*s)/')
+    bare ~ /git.*(commit|am|citool|quiltimport|cherry-pick|revert|push|send-pack|remote-(http|ftp|ext|fd)|replay|fast-import|history|--con|--sk|--no-v|core\.[Hh]ooks[Pp]ath)|(^|[^[:alnum:]_.-])gh([^[:alnum:]_.-].*)?[^[:alnum:]_-]merge|curl|(^|[^[:alnum:]_.-])gh([^[:alnum:]_.-].*)?reactions|env.*-(.*[S$`]|-.*s)/')
   while IFS= read -r line; do
     (( ++judged <= 200 )) || give_up
     judge "$line" || [[ $? == 4 ]] || ! names_one "$line" || give_up

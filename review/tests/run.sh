@@ -284,6 +284,8 @@ r=$(reason_of 'review/signoff-agent-pr 12')
 has_text "a sign-off run: the sign-off message" "$r" "Signing off a PR is the user" yes
 has_text "a sign-off run: not the could-not-check message" "$r" "could not check" no
 # A non-ASCII character must not turn a sign-off run into one the guard could not check.
+has_text "a rebase that began on main goes on: the reason names the way out" "$(reason_of 'cd ../rebasing-main && git rebase --continue')" "'git rebase --abort' ends it" yes
+has_text "a commit behind a bisect that began on main: the reason says so" "$(reason_of 'cd ../bisecting-main && git bisect reset && git commit -m x')" "A bisect that began on main" yes
 r=$(reason_of 'review/signoff-agent-pr é')
 has_text "non-ASCII sign-off run: the sign-off message" "$r" "Signing off a PR is the user" yes
 has_text "non-ASCII sign-off run: not the could-not-check message" "$r" "could not check" no

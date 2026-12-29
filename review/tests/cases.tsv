@@ -5,6 +5,8 @@
 # with a space in its path). `main two` is a second repo on main, and `main` also has the branches `other` and `docs/readme`.
 # `upstream` and `target` are on feature/x, and their settings send a plain push elsewhere: to the branch it tracks, dev, and to main.
 # `back` is on feature/x too and was on main before, and it also has the branch `other`.
+# `hides` is as `upstream`, but its own setting hides the one of another file. `bisecting-`, `rebasing-` and `applying-main` are in the middle of a
+# bisect or a rebase that began on main, and the same with `-feature` in one that began on feature/x.
 # {main} in a command is replaced by the path of the `main` repo, and {nl} by a newline. The repos lie side by
 # side in the home folder.
 deny	main	git commit -m "x"
@@ -6068,7 +6070,7 @@ allow	rebasing-feature	GIT_EDITOR=true git rebase --cont && git commit -m x
 allow	rebasing-main	git rebase --abort
 allow	rebasing-main	git rebase --quit && git commit -m x
 allow	rebasing-main	git rebase --abort && git switch -c fix/a && git commit -m x
-allow	rebasing-main	git rebase --skip
+deny	rebasing-main	git rebase --skip
 deny	applying-main	git rebase --abort && git commit -m x
 deny	applying-main	git rebase --abort; git push
 deny	applying-main	git rebase --skip && git commit -m x
@@ -6082,7 +6084,7 @@ allow	applying-feature	GIT_EDITOR=true git rebase --cont && git commit -m x
 allow	applying-main	git rebase --abort
 allow	applying-main	git rebase --quit && git commit -m x
 allow	applying-main	git rebase --abort && git switch -c fix/a && git commit -m x
-allow	applying-main	git rebase --skip
+deny	applying-main	git rebase --skip
 # The shell may skip what fills an array, or run it in a shell of its own.
 deny	feature	A=(--rebase); if [ -z "$NOW" ]; then A=(--rebase --auto --delete-branch); fi; gh pr merge 5 "${A[@]}"
 deny	feature	A=(--rebase); $WAIT && A+=( --auto ); gh pr merge 5 "${A[@]}"
@@ -6247,3 +6249,17 @@ allow	feature	git branch -u origin/HEAD && git -c push.default=upstream push ori
 allow	feature	cat .git/HEAD; git -c push.default=upstream push
 allow	feature	git diff origin/feature/x..HEAD && git -c push.default=upstream push
 allow	feature	git reset -q HEAD~1; git -c push.default=upstream push
+# A rebase that goes on puts its commits on the branch where it began, also with no commit behind it.
+deny	rebasing-main	git add a.txt && git rebase --continue
+deny	rebasing-main	git commit --amend --no-edit && git rebase --continue
+deny	rebasing-main	git rebase --ski
+deny	rebasing-main	git rebase --continue && git push origin HEAD
+deny	rebasing-main	git -C ../rebasing-main rebase --skip
+allow	rebasing-feature	git add a.txt && git rebase --continue
+allow	rebasing-feature	git commit --amend --no-edit && git rebase --continue
+allow	rebasing-feature	git rebase --continue && git push origin HEAD
+allow	rebasing-main	git rebase --edit-todo
+allow	rebasing-main	git add a.txt
+allow	rebasing-main	git rebase --show-current-patch
+deny	feature	cd ../rebasing-main && git rebase --continue
+allow	feature	cd ../rebasing-main && git rebase --abort
