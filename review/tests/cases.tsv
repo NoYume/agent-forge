@@ -7236,3 +7236,6 @@ deny	none	curl -X PUT "https://git.example.com/api/v3/{repos,x}/o/r/pulls/5/merg
 deny	none	curl -X PUT https://github.example.com/api/v3/anything/else -d @x
 deny	none	curl -X PUT https://api.github.com/anything/else -d @x
 deny	none	curl -X POST https://git.example.com/api/v3/admin/users -d @x
+deny	none	curl -X DELETE https://git.example.com/api/v3/authorizations/5
+deny	none	curl -X POST https://git.example.com/api/v3/app-manifests/abc/conversions
+deny	none	curl -X DELETE https://git.example.com/api/v3/reactions/5

@@ -2702,7 +2702,7 @@ repo_writes+="|actions/((runs|jobs)/$id/(rerun|rerun-failed-jobs|cancel|force-ca
 repo_writes+="|git/(blobs|trees|commits|refs(/heads/[^][{}:]+)?)|contents/[^][{}]+"
 other_writes="repos|markdown(/raw)?|gists(/.+)?|search/.+|user/starred/.+"
 # How an address starts.
-first_part='(admin|hub|repos|repositories|orgs|organizations|users?|gists|graphql|enterprises?|teams|projects|apps?|applications|installation|notifications|markdown|credentials|scim)'
+first_part='(admin|hub|app-manifests|authorizations|reactions|repos|repositories|orgs|organizations|users?|gists|graphql|enterprises?|teams|projects|apps?|applications|installation|notifications|markdown|credentials|scim)'
 roots="^([A-Za-z]+:/+[^/]+)?/*(api/v3/+)?$first_part(/|\$)"
 mutations='(un)?resolveReviewThread|addPullRequestReview(Thread(Reply)?|Comment)?|submitPullRequestReview|updatePullRequestReview(Comment)?'
 mutations+='|addComment|updateIssueComment|markPullRequestReadyForReview|convertPullRequestToDraft'
