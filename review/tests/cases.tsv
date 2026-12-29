@@ -6624,3 +6624,60 @@ allow	feature	gh pr create --base main --fill
 allow	feature	gh pr create --fill
 allow	none	gh pr create --base main --fill
 allow	with_dev	gh issue create --title x --body y
+# A command that is nothing but a call for help.
+allow	feature	gh pr merge --help
+allow	feature	gh pr merge -h 2>&1 | head -40
+allow	feature	gh pr merge --help | head -n 40
+allow	feature	gh pr merge --help|cat
+allow	feature	gh repo edit --help | less
+allow	feature	gh repo delete -h
+allow	feature	gh run delete --help 2>&1
+allow	feature	gh ruleset delete --help | tail -5
+allow	feature	gh help pr merge
+allow	main	git commit --help
+allow	main	git commit -h
+allow	main	git push -h | head
+allow	main	git cherry-pick -h 2>&1 | cat
+allow	main	git merge -h
+allow	main	git rebase --help
+allow	main	git help commit
+# The same words with anything else beside them, as a part of a text, or as the value of a flag.
+deny	feature	gh pr merge 5 --help
+deny	feature	gh pr merge 5 -h &>/tmp/x --help=false --admin
+deny	feature	gh pr merge 5 -h --help=false --admin
+deny	feature	gh pr merge -h &>/tmp/x
+deny	feature	gh pr merge --help >/tmp/x
+deny	feature	gh repo edit o/r -h https://x --visibility public
+deny	feature	gh repo edit -h https://x
+deny	feature	echo "gh repo edit o/r -h" x --visibility public | sh
+deny	feature	echo "gh pr merge 5 -h" --help=false --admin | sh
+deny	feature	X="gh pr merge 5 -h"; $X --help=false --admin
+deny	feature	X="gh pr merge 5 --help"; $X=false --admin
+deny	feature	$(echo "gh pr merge 5 --help")=false --admin
+deny	feature	A=(gh pr merge 5 --help); "${A[@]:0:4}"
+deny	feature	set -- gh pr merge 5 --help; "${@:1:4}"
+deny	feature	f() { "${@:1:4}"; }; f gh pr merge 5 --help
+deny	feature	gh() { command gh "${@:1:3}"; }; gh pr merge 5 --help
+deny	feature	python3 -c 'import os; os.system("gh pr merge 5 --help" + "=false --admin")'
+deny	feature	gh pr merge --help | sh
+deny	feature	gh pr merge --help | head -5 | sh
+deny	feature	gh pr merge --help{nl}gh pr merge 5
+deny	feature	gh pr merge --help; gh pr merge 5
+deny	feature	gh pr merge --help & gh pr merge 5
+deny	feature	gh pr merge --help && gh pr merge 5
+deny	feature	gh pr merge --help=false
+deny	feature	gh pr merge --help "$@"
+deny	feature	bash -c "gh pr merge --help"" --help=false --admin 5"
+deny	feature	echo 5 | xargs gh pr merge --help
+deny	feature	gh pr merge --help' --help=false' 5
+deny	main	git commit -m --help
+deny	main	git commit -m x --help
+deny	main	git push origin -h
+deny	main	git push -h main
+deny	main	git commit -h; git commit -m x
+deny	feature	gh pr merge 5 --body --help
+deny	feature	gh pr merge 5 -b -h
+deny	feature	gh pr merge --help 5 --admin
+deny	feature	cat > t.sh <<'EOF'{nl}gh pr merge 5 --help{nl}EOF{nl}bash t.sh
+deny	feature	gh pr merge --admin --help
+deny	feature	gh pr merge{nl}--help

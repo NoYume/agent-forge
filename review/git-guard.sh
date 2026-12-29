@@ -303,6 +303,11 @@ without_texts() {
 # bare such a text is left out, because its words would look like part of the command, and an operator ends a word there.
 # A redirection is left out too, but for one from a file outside /dev: `</code>` in a text looks the same.
 shown=$cmd
+# A call that only prints its help, and that is the whole command. No alias can have one of the names that stand here.
+# gh also takes one of two words (`pr x`). When that was set before, the guard doesn't see what it stands for, here or anywhere.
+help_call='^[[:blank:]]*(gh[[:blank:]]+(pr|repo|ruleset|run)[[:blank:]]+[a-z][a-z-]*|git[[:blank:]]+(commit|am|cherry-pick|revert|push))[[:blank:]]+(--help|-h)'
+help_call+='([[:blank:]]+2>&1)?[[:blank:]]*(\|[[:blank:]]*(cat|less|(head|tail)([[:blank:]]+-(n[[:blank:]]*)?[0-9]+)?)[[:blank:]]*)?$'
+[[ ! $cmd =~ $help_call ]] || exit 0
 if [[ $cmd == *[\"\']* && $cmd != *$'\n'* && $cmd =~ ^[[:space:]]*(echo|printf|cd|git|gh)[[:space:]] ]]; then
   shown=$(without_texts <<<"$cmd"); [[ -n $shown ]] || shown=$cmd
 fi
