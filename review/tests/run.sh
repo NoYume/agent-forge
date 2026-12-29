@@ -271,13 +271,15 @@ reason_of() { # reason_of <command> [PATH]: the guard's denial reason
 has_text() { # has_text <name> <reason> <text> <yes|no>
   local got=no; [[ $2 == *"$3"* ]] && got=yes
   [[ $2 != 'status '* ]] || got=$2
+  [[ -n $2 ]] || got='no reason'
   expect "$1" "$4" "$got"
 }
 r=$(reason_of "echo $long; review/signoff-agent-pr 12")
 has_text "too long: the reason says it could not check" "$r" "could not check" yes
 has_text "too long: the reason suggests a file" "$r" "Write tool" yes
 has_text "too long: the reason is not the sign-off message" "$r" "Signing off a PR is the user" no
-has_text "no awk: the reason is not the sign-off message" "$(asks "$(input 'review/signoff-agent-pr 12')" "$tmp/no-awk")" "Signing off a PR is the user" no
+r=$(asks "$(input 'review/signoff-agent-pr 12')" "$tmp/no-awk")
+has_text "no awk: the reason is not the sign-off message" "${r#*|}" "Signing off a PR is the user" no
 r=$(reason_of 'review/signoff-agent-pr 12')
 has_text "a sign-off run: the sign-off message" "$r" "Signing off a PR is the user" yes
 has_text "a sign-off run: not the could-not-check message" "$r" "could not check" no
@@ -453,18 +455,19 @@ for t in t*.sh; do bash \"\$t\"; done; git push origin feature/x"
 # No variable of the environment changes how the guard reads, whatever its name.
 expect "the guard's own names in the environment" "deny deny deny" "$(export all=1 every=1 cautious=1 reacts=1 may_run=lines set_B=feature/x
   echo "$(verdict 'cd ../main; git push >log')" "$(verdict '$(echo x | rev) push')" "$(verdict 'git push origin "${B:-main}"')")"
-# The guard reads a command and runs nothing of it, not even where bash would take a word for a number.
+# The guard reads a command and runs nothing of it, not even where bash would take a word for a number. It answers each of them.
+answers=''
 for word in "a[\`touch $tmp/ran\`]" "a[\$(touch $tmp/ran)]"; do
   for command in "tmux '$word' 'p q' git -C ../main checkout other && git push" "ssh h '$word' 'p q' git -C ../main checkout other && git push" \
     "for $word in 1; do git push; done" "export '$word=1'; git push" "'$word=1'; git push" "for i in 1; do break '$word'; done; git push" \
     "A='$word'; git push origin \"\${A:\$A}\"" "A=x; git push origin \"\${A:$word}\"" \
-    "gh api graphql -f query='$word'; for i in 1 2; do git push; done"; do verdict "$command" >/dev/null; done
+    "gh api graphql -f query='$word'; for i in 1 2; do git push; done"; do answers+="$(verdict "$command") "; done
 done
 # Nor where text in it looks like a line that the guard's own reader prints, whose fields are split by a \037.
 for command in "X=\$'\\@run|1|a[\$(touch $tmp/ran)]|2|cd|nowhere'; git commit -m x" "echo 'x|1|a[\$(touch $tmp/ran)]|2|cd|nowhere' | bash; git push"; do
-  command=${command//@/$'\n'}; verdict "${command//|/$'\037'}" >/dev/null
+  command=${command//@/$'\n'}; answers+="$(verdict "${command//|/$'\037'}") "
 done
-expect "the guard runs no part of a command" no "$([[ -e $tmp/ran ]] && echo yes || echo no)"
+expect "the guard runs no part of a command" "no, 18 allow 2 deny" "$([[ -e $tmp/ran ]] && echo yes || echo no), $(tr ' ' '\n' <<<"${answers% }" | sort | uniq -c | xargs)"
 # A refusal says what stands in the way, and what works in its place.
 while IFS=$'\t' read -r text command; do
   has_text "the reason for: $command" "$(reason_of "$command")" "$text" yes
