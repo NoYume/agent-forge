@@ -8,6 +8,8 @@
 # `hides` is as `upstream`, but its own setting hides the one of another file. `bisecting-`, `rebasing-` and `applying-main` are in the middle of a
 # bisect or a rebase that began on main, and the same with `-feature` in one that began on feature/x.
 # `follows` is on feature/x too and tracks its own main.
+# `with_dev`, `fork` and `next` are on feature/x, and their origin has a main and a dev. `fork` also has a remote `upstream`, and in
+# `next` dev is the default branch of origin.
 # {main} in a command is replaced by the path of the `main` repo, and {nl} by a newline. The repos lie side by
 # side in the home folder.
 deny	main	git commit -m "x"
@@ -6568,3 +6570,57 @@ allow	main	U=origin/main; echo "${U:-none}"; git merge --ff-only "$U"
 allow	main	git -C "$W" merge origin/dev
 allow	main	cd "$W" && git merge --no-ff other
 allow	main	git -C "$bare" update-ref refs/heads/dev HEAD
+# A PR into main in a repo whose origin has a dev.
+deny	with_dev	gh pr create --base main --title x --body y
+deny	with_dev	gh pr create --base=main --fill
+deny	with_dev	gh pr create -B main -t x -b y
+deny	with_dev	gh pr create -Bmain --fill
+deny	with_dev	gh pr create -dB main --fill
+deny	with_dev	gh pr create --base master --fill
+deny	with_dev	gh pr new --base main --fill
+deny	with_dev	gh pr create --base main --head dev --title release --body x
+deny	with_dev	gh pr create --title x --body y
+deny	with_dev	gh pr create --fill
+deny	with_dev	gh pr create --title "$T" --body "$B"
+deny	with_dev	gh pr -R o/r create --base main --fill
+deny	with_dev	gh pr create -R O/R.git --base main --fill
+deny	with_dev	gh pr create -R https://github.com/o/r --base main --fill
+deny	with_dev	B=main; gh pr create --base "$B" --fill
+deny	with_dev	gh pr edit 5 --base main
+deny	with_dev	gh pr edit --base=master 5
+deny	feature	cd ../with_dev && gh pr create --base main --fill
+deny	next	gh pr create --base main --fill
+deny	with_dev	gh api repos/o/r/pulls -f base=main -f head=feature/x -f title=x
+deny	with_dev	gh api -X POST repos/{owner}/{repo}/pulls -f title=x -f head=feature/x -f base=main
+deny	with_dev	gh api repos/:owner/:repo/pulls -f title=x -f head=feature/x -f base=main
+deny	with_dev	gh api -X PATCH repos/o/r/pulls/5 -f base=main
+deny	with_dev	curl -X POST https://api.github.com/repos/o/r/pulls -d '{"title":"x","head":"feature/x","base":"main"}'
+deny	fork	gh pr create -R o/r --base main --fill
+# One into another branch, in another repo or with a base that only a run would tell, and calls that open none.
+allow	with_dev	gh pr create --base dev --title x --body y
+allow	with_dev	gh pr create -B dev --fill
+allow	with_dev	gh pr create --base "$BASE" --fill
+allow	with_dev	gh pr create "$@"
+allow	with_dev	gh pr create "${args[@]}"
+allow	with_dev	gh pr create --base feature/y --fill
+allow	with_dev	gh pr create -R them/r --base main --fill
+allow	with_dev	gh pr create -R "$R" --base main --fill
+allow	with_dev	GH_REPO=them/r gh pr create --base main --fill
+allow	with_dev	gh pr create --help
+allow	with_dev	gh pr edit 5 --base dev
+allow	with_dev	gh pr edit 5 --title x
+allow	with_dev	gh pr view 5; gh pr list --base main
+allow	with_dev	gh pr create --base dev --title "doc: a pr into main is the user's" --body "--base main"
+allow	with_dev	gh api repos/o/r/pulls -f base=dev -f head=feature/x -f title=x
+allow	with_dev	gh api "repos/o/r/pulls?base=main"
+allow	with_dev	gh api repos/them/r/pulls -f base=main -f head=o:feature/x -f title=x
+allow	with_dev	gh api repos/o/r/pulls/5 -X PATCH -f title=x
+allow	next	gh pr create --fill
+allow	override	gh pr create --base main --fill
+allow	with_dev	git switch -c feature/y && gh pr create --fill
+allow	fork	gh pr create --fill
+allow	fork	gh pr create --base main --fill
+allow	feature	gh pr create --base main --fill
+allow	feature	gh pr create --fill
+allow	none	gh pr create --base main --fill
+allow	with_dev	gh issue create --title x --body y

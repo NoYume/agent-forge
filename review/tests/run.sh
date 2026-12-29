@@ -88,6 +88,14 @@ for each in main feature/x; do
 done
 # As back, with a tag main beside the branch.
 repo tagged main commit; g -C "$tmp/tagged" checkout -q -b feature/x; g -C "$tmp/tagged" tag main
+# Three on feature/x whose origin has a main and a dev. gh takes the upstream of fork for its repo, and next has dev as the default branch.
+for each in with_dev fork next; do
+  repo $each feature/x commit; g -C "$tmp/$each" remote add origin git@github.com:o/r.git
+  for got in main dev; do g -C "$tmp/$each" update-ref "refs/remotes/origin/$got" HEAD; done
+done
+g -C "$tmp/fork" remote add upstream https://github.com/them/r.git
+g -C "$tmp/next" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/dev
+g -C "$tmp/with_dev" config branch.feature/y.gh-merge-base dev; g -C "$tmp/override" update-ref refs/remotes/origin/dev HEAD
 g -C "$tmp/main" branch other
 g -C "$tmp/main" branch docs/readme
 g -C "$tmp/main" remote add upstream https://github.com/them/r.git; g -C "$tmp/main" update-ref refs/remotes/upstream/main HEAD
@@ -655,6 +663,7 @@ the user's to change	gh variable set AGENT_AUTOMERGE -b on
 Give git a setting of your own with git -c	GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=x git commit -m x
 main takes in only what it is on GitHub	cd ../main && git merge feature/x
 dev takes in only what it is on GitHub	cd ../dev && git pull origin feature/x
+Only the user opens a PR into main	cd ../with_dev && gh pr create --base main --fill
 EOF
 r=$(reason_of 'git commit -m "x')
 has_text "an open quote: the reason says it could not read the command" "$r" "could not read" yes
