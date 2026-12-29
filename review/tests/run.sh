@@ -449,6 +449,14 @@ has_text "120 commands in front of a call of gh: the reason says to split them" 
 smoke=$(for (( i = 0; i < 40; i++ )); do printf '[ "$(curl -s -H "Authorization: $T" localhost:3000/a%s)" = ok ] || exit 1\n' "$i"; done)
 expect "40 smoke tests of a local server are allowed" allow "$(verdict "$smoke")"
 expect "the same in front of a call to GitHub" deny "$(verdict "$smoke"$'\n''curl -X DELETE "$API/repos/o/r/git/refs/heads/main"')"
+# The address of that server in a variable. It counts only when the rest of the text has the name of that variable behind a `$`.
+smoke() { for (( i = 0; i < 40; i++ )); do printf '[ "$(curl -s "%s/a%s")" = ok ] || exit 1\n' "$1" "$i"; done; }
+smoke=$(smoke '$BASE')
+expect "40 smoke tests with the server in a variable" "allow allow" "$(verdict "BASE=http://localhost:3000"$'\n'"$smoke") $(verdict "export BASE='http://127.0.0.1:3000'; $(smoke '${BASE}')")"
+for each in 'BASE=$1' 'BASE=http://localhost:$P' 'BASE=http://localhost:3000; read -r BASE <x' 'BASE=http://localhost:3000; BASE=$1' 'BASE=http://localhost.example.com' 'BASE=http://localhost:3000@x.example.com' 'B=http://localhost:3000'; do
+  expect "the same behind $each" deny "$(verdict "$each"$'\n'"$smoke")"
+done
+expect "the same in front of another variable" deny "$(verdict "BASE=http://localhost:3000"$'\n'"$smoke"$'\n''curl -X DELETE "$API/x"')"
 
 # The limit is 4000 bytes: a command that names the script is checked up to it and denied just over it. A
 # backslash-heavy command at the limit (the slowest to check, bash 3.2 is quadratic on it in a multibyte
