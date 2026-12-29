@@ -103,10 +103,10 @@ broken() {
   exit 2
 }
 trap 'exit 2' USR1
-# The processes that judge the command, each by the number of its pipe. They end with the guard, also when a signal ends it,
-# and it waits for the end of each pipe, so that none of them writes to one that is closed.
+# The processes that judge the command, each by the number of its pipe, and in $! the one that started last. They end with the
+# guard, also when a signal ends it, and it waits for the end of each pipe, so that none of them writes to one that is closed.
 readings=()
-trap 'ended=$?; kill "${readings[@]}" 2>/dev/null; for each in "${!readings[@]}"; do read -r -t 1 -d "" -u "$each"; done
+trap 'ended=$?; kill "${readings[@]}" $! 2>/dev/null; for each in "${!readings[@]}"; do read -r -t 1 -d "" -u "$each"; done
   [[ $ended == [02] ]] || broken "bash stopped before its end"' EXIT
 # The guard's tools. Without one it would take a forbidden command for a harmless one, so it refuses. In grep a status of 1
 # means that nothing matches, and the scripts for awk below end with 3 or 4 when they say so.
@@ -3735,6 +3735,7 @@ env_string="The guard doesn't read the string of 'env -S', which env cuts into w
 answer_of() {
   exec 3>&1 2>/dev/null; in_reading=$'\001'   # bash 3.2 may say that a group can't be made, although it is there
   ulimit -t 8; set -m
+  trap 'kill -9 -$!; exit' TERM
   for linked in 0 1; do
     (
       exec 2>&1   # an error of bash is a part of the answer, so that it shows only when somebody takes the answer
@@ -3743,7 +3744,6 @@ answer_of() {
       (( linked || ! met )) || exit 5
       exit 0
     ) &
-    trap "kill -9 -$!; exit" TERM
     wait $!; [[ $? == 5 ]] || break
   done
 }
