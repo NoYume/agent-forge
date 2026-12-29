@@ -480,6 +480,15 @@ got=$(verdict "$slow")
 elapsed=$(( $(date +%s) - start ))
 expect "a backslash-heavy command at the limit is denied" deny "$got"
 n=$((n + 1)); (( elapsed <= 8 )) || { fail=$((fail + 1)); printf 'FAIL  a backslash-heavy command at the limit took %ss\n' "$elapsed"; }
+# A command that names agent-automerge is read up to 20000 bytes. One that can't be read is refused, because it may hold a `resume`.
+quick "a resume through xargs behind 5000 characters" deny "echo $(pad 5000); echo resume | xargs agent-automerge"
+quick "the same behind 25000 characters" deny "echo $(pad 25000); echo resume | xargs agent-automerge"
+quick "the same in the last of 102 texts for a shell" deny "$(times 'echo x | sh; ' 101) echo 'echo resume | xargs agent-automerge' | sh"
+quick "a resume in two parts behind 25000 characters" deny "echo $(pad 25000); X=res; agent-automerge \${X}ume"
+quick "a status behind 5000 characters" allow "echo $(pad 5000); agent-automerge status | tail -1"
+quick "one that takes its words from a file, behind 25000 characters" deny "echo $(pad 25000); xargs agent-automerge <x"
+quick "a pause behind 15000 characters" allow "echo $(pad 15000); agent-automerge pause"
+quick "a message of 15000 characters that names it" allow "git commit -m \"agent-automerge pause, $(pad 15000)\""
 
 expect "the guard printed no error in the checks after cases.tsv" "" "$(head -1 "$tmp/later_errors")"
 
