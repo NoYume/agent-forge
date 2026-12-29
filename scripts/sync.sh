@@ -15,6 +15,8 @@ stamp="$CLAUDE/.forge-sync-stamp"
 # The last 20 copies stay. Other files in that folder are left alone.
 keep_settings() {
   local live="$CLAUDE/settings.json" dir="$HOME/Backups/claude-settings" copies new part=''
+  # A damaged settings-guard can take every file, also an empty one. doctor.sh reports that.
+  ! "$FORGE/review/settings-guard" /dev/null >/dev/null 2>&1 || return 0
   "$FORGE/review/settings-guard" "$live" >/dev/null 2>&1 || return 0
   shopt -s nullglob
   copies=("$dir"/settings-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9].json)
