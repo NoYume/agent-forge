@@ -14,8 +14,8 @@
 #                        or not at all (status 2); nothing when all is well
 #   settings.sh unwrap   take the wrapper out of the live file and nothing else, for when it doesn't work. It comes back with the
 #                        next push that finds it working
-#   settings.sh hook     say in one line why git runs no refs-guard in a session (status 1 when refs-guard doesn't work); nothing
-#                        when it does
+#   settings.sh hook     say in one line why git runs no refs-guard in a session (status 1 when refs-guard doesn't work), or why it
+#                        refuses every commit and fetch there (status 2); nothing when all is well
 #   settings.sh try <file>  say why this home-guard or refs-guard doesn't work, with status 1; nothing when it does
 # Run pull from a worktree, so the change reaches the live checkout through a PR.
 set -euo pipefail
@@ -210,10 +210,9 @@ case $cmd in
   hook)
     # The file is link.sh's, which tried it. So with a git that knows such hooks and the variables in place, it is on.
     rc=0 about=''
-    if [[ $hook == off ]] || { [[ $hook != none ]] && old_git; }; then about_hook || rc=$?
-    elif [[ $hook == stops ]]; then
-      rc=1 about="git refuses every commit and fetch of a session, because $CLAUDE/hooks/refs-guard doesn't work. In your own terminal, $FORGE/scripts/link.sh repairs that or says what is in the way."
-    fi
+    if [[ $hook == stops ]]; then
+      rc=2 about="git refuses every commit and fetch of a session, because $CLAUDE/hooks/refs-guard doesn't work. In your own terminal, $FORGE/scripts/link.sh repairs that or says what is in the way."
+    elif [[ $hook == off ]] || { [[ $hook != none ]] && old_git; }; then about_hook || rc=$?; fi
     if [[ -n $about ]]; then echo "$about"; fi
     exit "$rc" ;;
   push)

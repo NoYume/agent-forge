@@ -154,11 +154,15 @@ if [[ $action == unlink ]]; then
     for l in "$CLAUDE"/hooks/*; do
       if [[ -L $l && $(readlink "$l") == "$FORGE"/* ]]; then problem "still a link: $l"; fi
     done
-    # Without the checkout there is no settings.sh to switch off a wrapper that stops every command.
-    rc=0; out=$("$FORGE/scripts/settings.sh" wrapper 2>&1) || rc=$?
-    if (( rc == 2 )); then problem "$out"; fi
+    # Without the checkout there is no settings.sh to switch off a wrapper that stops every command, or a refs-guard that stops
+    # every commit and fetch. Any status but 0 and 1 counts, because settings.sh couldn't tell then.
+    told=''
+    for about in wrapper hook; do
+      rc=0; out=$("$FORGE/scripts/settings.sh" "$about" 2>&1) || rc=$?
+      if (( rc > 1 )) && [[ $out != "$told" ]]; then problem "$out"; told=$out; fi
+    done
   fi
-  (( problems == 0 )) || { echo "link.sh: not done. Keep $FORGE for now, because without it every command of a session could fail. Repair what the lines above name, then run $FORGE/scripts/link.sh --unlink again." >&2; exit 1; }
+  (( problems == 0 )) || { echo "link.sh: not done. Keep $FORGE for now, because without it commands of a session could go on failing. Repair what the lines above name, then run $FORGE/scripts/link.sh --unlink again." >&2; exit 1; }
   exit 0
 fi
 
