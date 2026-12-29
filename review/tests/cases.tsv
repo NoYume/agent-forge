@@ -6762,3 +6762,36 @@ deny	dev	git pull team/up feature/x
 deny	dev	git pull team/up dev main
 deny	dev	git pull team/down dev
 deny	dev	git pull ./team/up dev
+# On another machine another repo is meant, and no hook of this session is there. A push and a commit are refused as ever.
+allow	main	ssh robot 'cd ~/ws && git pull origin feature/x'
+allow	dev	ssh robot 'cd ~/ws && git pull origin feature/x'
+allow	main	ssh robot "cd /home/robot/ws && git fetch && git merge origin/feature/x"
+allow	dev	ssh robot 'cd ws; git merge --no-ff origin/feature/x && colcon build'
+allow	main	ssh robot git -C ws pull origin feature/x
+allow	dev	ssh -p 22 me@10.0.0.5 'git -C ws merge origin/feature/x'
+allow	main	H=robot; ssh "$H" 'cd ws && git pull origin feature/x'
+allow	main	ssh robot 'env -i PATH=/usr/bin git -C ws pull origin feature/x'
+allow	dev	ssh robot 'cd ws && env -i git merge origin/feature/x'
+allow	feature	ssh robot 'env -i git commit -m x'
+allow	feature	ssh robot 'cd ws && unset GIT_CONFIG_COUNT && git pull'
+allow	feature	ssh robot 'cd ws && GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=pull.rebase GIT_CONFIG_VALUE_0=true git pull'
+allow	with_dev	ssh robot 'cd ws && git branch -M main'
+allow	with_dev	ssh robot 'cd ws && git symbolic-ref refs/heads/x refs/heads/main'
+deny	main	ssh robot 'cd ws && git push origin main'
+deny	dev	ssh robot 'cd ws && git push origin dev'
+deny	main	ssh robot 'cd ws && git commit -m x'
+deny	dev	ssh robot 'cd ws && git commit -m x'
+deny	main	ssh robot 'cd ws && git pull origin feature/x'; git merge feature/x
+deny	main	ssh robot 'cd ws && git pull'; ssh localhost 'cd ws && git merge feature/x'
+deny	feature	ssh robot 'env -i git pull'; env -i git commit -m x
+allow	feature	ssh robot 'env -i git push origin feature/x'
+deny	feature	ssh robot 'env -i git push origin main'
+deny	feature	ssh -o ProxyCommand='env -i git commit -m x' robot uptime
+deny	feature	ssh robot -o ProxyCommand='env -i git commit -m x' uptime
+# This machine under its own names is no other one.
+deny	main	ssh localhost 'cd ws && git pull origin feature/x'
+deny	dev	ssh -p 22 me@127.0.0.1 'cd ws && git merge origin/feature/x'
+deny	main	ssh ::1 git -C ws pull origin feature/x
+deny	main	ssh ssh://me@localhost:22 'git merge origin/feature/x'
+deny	feature	ssh localhost 'env -i git commit -m x'
+deny	feature	ssh me@localhost 'unset GIT_CONFIG_COUNT; git commit -m x'

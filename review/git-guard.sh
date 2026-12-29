@@ -839,6 +839,7 @@ skipped_hooks="Git hooks always run. Fix whatever the hook reports instead of sk
 # The git hooks of a session come in variables of its environment. hook_names finds those, and what may stand for them, in a word
 # that takes variables away.
 session_hooks="The git hooks of this session come with its environment. Leave git's variables there as they are, and don't start git without them. Give git a setting of your own with git -c <key>=<value>."
+stays_hooked() { [[ -n $on_host ]] || deny "$session_hooks"; }   # another machine has no hook of this session
 hook_names='GIT_(CONFIG_(COUNT|KEY|VALUE|PARAMETERS|[]*?@[{}$])|CONFIG[]*?@[{}$]|EXEC_PATH|[]*?@[{}$ ])|--local-env-vars'
 
 # --- Commits, pushes, and calls that change settings, reactions or runs ---------------
@@ -3098,7 +3099,7 @@ hold_setting() { # hold_setting <key> <value>
 hold_variable() { # hold_variable NAME=value, for a NAME that matches holds_command
   [[ $1 =~ $holds_command ]] || return 0
   local name=${1%%=*}
-  [[ $name != GIT_CONFIG_* && $name != GIT_EXEC_PATH* ]] || deny "$session_hooks"
+  [[ $name != GIT_CONFIG_* && $name != GIT_EXEC_PATH* ]] || stays_hooked
   if [[ $name == *+ ]]; then known "\$${name%+}"; else known "${1#*=}"; fi
   hold "$filled"
 }
@@ -3191,7 +3192,7 @@ set_once() {
 judge_update() {
   local sub=$1 new=$2 name from own=1 words=() remote='' k=$((${#moved_to[@]} - 1))
   shift 2
-  [[ $aim != \?* ]] || return 0
+  [[ $aim != \?* && -z $on_host ]] || return 0
   if (( cautious )); then   # with the values that the command sets, but for one that is empty or a flag
     for name; do
       if set_once "$name"; then known "$name"; else filled=$name; fi
@@ -3473,7 +3474,7 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
         if [[ $1 == *=* ]]; then word=${1#*=}; else word=${2:-}; shift; fi
         judge_settings "${word%=*}=\$${word##*=}" ;;
       --work-tree | --namespace | --attr-source | --super-prefix | --shallow-file) shift ;;
-      --exec-path=*) deny "$session_hooks" ;;
+      --exec-path=*) stays_hooked ;;
       [\$\`]*) [[ ! $1 =~ $flagged ]] || deny "$flagged_text" ;;   # a variable may hold options, or nothing
       -* | '') ;;
       *=*) judge_settings "$1" ;;   # the setting of a -c that such a word holds: no command of git has a =
@@ -3484,7 +3485,7 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
   for_call=0
   [[ -z $other || ${1:-} =~ ^(add|status|log|diff|show|rev-parse|fetch|clone|init|worktree|submodule.*)$ ]] || judge_astray "$other" "$aim" "$joined" "${all[@]}"
   [[ $here == \?* ]] || solid=$here
-  if (( cleared )) && [[ ! ${1:-} =~ ^($no_move)?$ ]]; then look "$aim"; [[ -z $tree ]] || deny "$session_hooks"; fi
+  if (( cleared )) && [[ ! ${1:-} =~ ^($no_move)?$ ]]; then look "$aim"; [[ -z $tree ]] || stays_hooked; fi
   (( ! ${#held[@]} )) || run_held "$aim"
   (( ! ${#aliases[@]} )) || use_alias "$aim" "$@"
   [[ ! ${1:-} =~ $flagged ]] || deny "$flagged_text"
@@ -3544,7 +3545,7 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
       # Another name for main: a commit under it is one on main, and main itself moves with the branch that it names.
       if [[ ${given[0]:-} == refs/heads/* && -n ${given[1]:-} ]]; then
         look "$aim"; word=${given[1]#refs/heads/} last=${given[0]#refs/heads/}; small word; small last
-        [[ -z $tree || ! $word$'\n'$last =~ (^|$'\n')($protected)($'\n'|$) ]] || deny "This makes $last another name for $word. Make a branch of your own instead: git switch -c <type>/<description>."
+        [[ -z $tree || -n $on_host || ! $word$'\n'$last =~ (^|$'\n')($protected)($'\n'|$) ]] || deny "This makes $last another name for $word. Make a branch of your own instead: git switch -c <type>/<description>."
       fi
       [[ ( ${given[0]:-} != HEAD && ${given[0]:-} != [\$\`]* ) || ${given[*]} == HEAD ]] || leads_to "${given[1]#refs/heads/}" ;;   # HEAD alone is read
     replay | history | fast-import) look "$aim"; judge_rewrite "$@" ;;
@@ -3560,7 +3561,7 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
         look "$aim"; by_place "$word"; small place
         # git starts no hook for the new name, and a refusal in the middle of a rename would take the old one away. A new project
         # has no branch of a remote yet.
-        [[ ! $place =~ ^($protected)$ || $aim == \?* || -z $tree ]] ||
+        [[ ! $place =~ ^($protected)$ || $aim == \?* || -z $tree || -n $on_host ]] ||
           { [[ $tree != clone* ]] && [[ -z $(git -C "$spot" for-each-ref --count=1 refs/remotes/ 2>/dev/null) ]]; } ||
           deny "This makes a branch of yours into $place, which takes in only what it is on GitHub. Give your branch a name of its own: <type>/<description>. For the $place of GitHub: git fetch origin && git switch $place.$dash$cd_note$absent"
         [[ $last != *[mM]* ]] || [[ ${#given[@]} == 2 && ${given[0]} != "$branch" && ${given[0]} != [\$\`]* ]] || leads_to "$word"
@@ -3756,7 +3757,7 @@ judge() {
     sets=1 names=0 runner='' in_env='' bare='' first=1 cleared=$around
     for (( k = 0; k < ${#words[@]}; k++ )); do
       if [[ -n $in_env ]]; then
-        (( ! k )) || [[ ! "${words[k-1]}"$'\n'"${words[k]}" =~ (^|$'\n')-([0iv]*u|-u[a-z]*)[=$'\n']?($hook_names) ]] || deny "$session_hooks"
+        (( ! k )) || [[ ! "${words[k-1]}"$'\n'"${words[k]}" =~ (^|$'\n')-([0iv]*u|-u[a-z]*)[=$'\n']?($hook_names) ]] || stays_hooked
         [[ ! ${words[k]} =~ ^-([0v]*i.*|-i[a-z-]*)?$ ]] || cleared=1
       elif [[ $runner == exec && ${words[k]} =~ ^-l?c ]]; then cleared=1; fi
       if (( k )) && [[ -n $runner && "$runner ${words[k-1]}" =~ $takes_value ]]; then
@@ -3788,7 +3789,7 @@ judge() {
         export | local | declare | readonly | typeset)   # only names and values follow
           (( sets == 1 && ! cautious )) || { names=1; continue; }
           for each in "${words[@]:k+1}"; do
-            [[ ! $each =~ $hook_names || ! " ${words[*]} " =~ \ (-[a-zA-Z]*n[a-zA-Z]*|[+][a-z]*x[a-z]*)\  ]] || deny "$session_hooks"
+            [[ ! $each =~ $hook_names || ! " ${words[*]} " =~ \ (-[a-zA-Z]*n[a-zA-Z]*|[+][a-z]*x[a-z]*)\  ]] || stays_hooked
             [[ $each != *=* || ! ${each%%=*} =~ ^[A-Za-z0-9_]+[+]?$ ]] || set_variable "$each"
             [[ ! $each =~ $holds_command ]] || hold_variable "$each"
           done
@@ -3797,7 +3798,7 @@ judge() {
           (( ! cautious )) || sets=0
           (( sets == 1 )) || continue
           for each in "${words[@]:k+1}"; do
-            known "$each"; [[ ! $filled =~ $hook_names ]] || deny "$session_hooks"
+            known "$each"; [[ ! $filled =~ $hook_names ]] || stays_hooked
             [[ ! $each =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || lose "set_$each"
           done
           break ;;
@@ -3875,7 +3876,7 @@ judge() {
         trap) (( sets )) && { [[ ${words[k+1]:-} == -- ]] && (( k++ )); fill_outer "${words[k+1]:-}"; judge_inside "$filled"; break; } ;;
         echo | printf | man | grep | rg | which | type) (( sets )) && break ;;   # a `git` after these is text
         watch | ssh | parallel | */watch | */ssh | */parallel)   # a command can be one of their words, or all of them together
-          given=() was='' ; local called=0
+          given=() was='' ; local called=0 host='' there=() outside=$on_host
           [[ ${words[k]} != *ssh ]] || called=-1   # its first word is the host
           for each in "${words[@]:k+1}"; do
             known "$each"
@@ -3885,11 +3886,16 @@ judge() {
               filled=_
             fi
             [[ $filled == -* || $was == -[BbcDEeFIiJLlmOopQRSWw] || $filled == [0-9]* ]] || called=$((called + 1))
+            if (( ! ${#there[@]} )) && [[ $filled == -* || $was == -[BbcDEeFIiJLlmOopQRSWw] ]]; then :   # an option of ssh works here
+            elif [[ -z $host ]]; then host=$filled
+            else there+=("$filled"); fi
             was=$filled given+=("$filled")
           done
           whole=${given[*]}
-          judge_words "$here" "${words[k]##*/}" "${given[@]}"
-          judge_apart "$whole"; break ;;
+          [[ ${words[k]} == *ssh && ! $host =~ $this_machine ]] || there=()
+          judge_words "$here" "${words[k]##*/}" "${given[@]:0:${#given[@]}-${#there[@]}}"
+          (( ! ${#there[@]} )) || { on_host=1; judge_words "$here" ssh "${there[@]}"; }
+          judge_apart "$whole"; on_host=$outside; break ;;
         sh | bash | zsh | dash | ksh | fish | */sh | */bash | */zsh | */dash | */ksh | */fish)
           given=()   # the `-c`: the string behind it is the first word that is no option and no value of `-o`
           for (( k++; k < ${#words[@]}; k++ )); do
@@ -4010,6 +4016,8 @@ judge_apart() {
   moved_trees=("${moved_trees[@]:0:count}") moved_to=("${moved_to[@]:0:count}") moved_in=("${moved_in[@]:0:count}") moved_by=("${moved_by[@]:0:count}") moved_dash=("${moved_dash[@]:0:count}")
 }
 
+# Set behind an `ssh` to another machine: the repos there aren't the ones here, so what is checked out here says nothing about them.
+on_host='' this_machine='^(ssh://)?([^@]*@)?(localhost|127\.0\.0\.1|\[?::1]?)(:[0-9]+)?/?$'
 here=$cwd left=$cwd pushed='' inside=1 chain='' cd_in='' cd_from='' cd_gone=0 cd_past='' cd_note='' solid=$cwd astray='' dash=''
 not_there=" isn't there yet, so the guard judged the one around or before it. Make it in a command of its own first."
 in_clone=" The command clones a repo, so the guard took this folder for the clone, on its default branch. Make your own branch in it first."
