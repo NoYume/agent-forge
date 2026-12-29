@@ -951,12 +951,14 @@ read_commands() {
   # What `printf` prints of its words: the format, with the other words in it, as often as it takes them all.
   function format(s,   word, words, k, t, round, used, left) {
     words = split(s, word, "\037"); k = word[1] == "--" ? 2 : word[1] == "-v" ? 3 : 1; round = k
-    if (word[k] !~ /%/ || length(s) > 5000) return s
+    if (word[k] !~ /%/) return s
+    if (length(s) > 5000) { lost = 1; return s }
     do {
       for (left = word[round]; match(left, /%[-+ #0-9.]*[a-zA-Z%]/); left = substr(left, RSTART + RLENGTH))
         t = t substr(left, 1, RSTART - 1) (substr(left, RSTART + 1, 1) == "%" ? "%" : word[++k])
       t = t left
     } while (k > round && k < words && ++used < 200)
+    if (k > round && k < words) lost = 1
     return t
   }
   function say(s) { gsub(/\037/, printf_ ? "\036" : " ", s); text(s) }   # `printf` may put each word on a line of its own
@@ -1369,6 +1371,7 @@ read_commands() {
     if (m - free > 100) exit 3
     for (k in ran) if (k in named) runs_text = 1
     for (k in ran) if (written[k] == 2) changed = 1
+    if (lost && runs_text) exit 3   # `format` left something out
     if (changed) print "changed"
     if (clones) print "clones"
     for (k = 1; k <= m; k++) {
