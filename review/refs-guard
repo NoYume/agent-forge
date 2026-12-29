@@ -11,7 +11,20 @@
 # stop every commit and fetch. dash reads a script piece by piece and never sees the rest in that case. No other program
 # starts here for a branch that moves, because a rebase of 30 commits comes by about 640 times.
 [ $# = 2 ] || [ "$1" = prepared ] || exit 0
+set -f
 lines='' hit='' new=''
+# ask: sets verb to git's subcommand, such as merge in `git -C x merge y`, and words to what stands behind it, with a space around
+# each. ps gives the words of the git process without their quotes, so behind `-c user.name="A B"` it looks for the next one it knows.
+ask() {
+  local word last
+  command=$(ps -o args= -p "$PPID" 2>/dev/null) last='' verb='' words=' '
+  for word in $command; do
+    if [ -n "$verb" ]; then words="$words$word "; continue; fi
+    case $last in -C | -c | --git-dir | --work-tree | --namespace) last=''; continue ;; esac
+    last=$word
+    case $word in am | branch | checkout | cherry-pick | commit | fetch | merge | push | rebase | reset | revert | switch) verb=$word ;; esac
+  done
+}
 while read -r a b c d; do
   # The source of a push is there as it was typed, also with spaces, as in HEAD@{1 minute ago}. The other three are single words.
   while [ "$d" != "${d#* }" ]; do a=- b=$c c=${d%% *} d=${d#* }; done
@@ -24,13 +37,13 @@ while read -r a b c d; do
 "
 done
 PATH=$PATH:/usr/bin:/bin
+[ $# != 2 ] && [ -z "$hit" ] || ask
 # git doesn't tell which branches a push with --mirror deletes. The words of its process and the remote's setting tell that it is one.
-[ $# != 2 ] || case "$(ps -o args= -p "$PPID" 2>/dev/null) $(git config --type=bool "remote.$1.mirror" 2>/dev/null)" in
+[ $# != 2 ] || case "$words$(git config --type=bool "remote.$1.mirror" 2>/dev/null)" in
   *" --m"* | *" true") hit=mirror ;;
 esac
 [ -n "$hit" ] || exit 0
 
-set -f
 newline='
 '
 place=$PWD   # the repo in which a branch moves
@@ -172,9 +185,9 @@ drops() {
   local packed kept
   packed=$(git rev-parse --git-path packed-refs) || fails "git rev-parse"
   [ "$old" = "$now" ] && grep -Fx "$now $ref" "$packed" >/dev/null 2>&1 && return
-  [ "$command" != "  " ] || fails ps
-  case $command in *" branch "*) ;; *) return 1 ;; esac
-  case $command in *" -d "* | *" -D "* | *" --delete "*) ;; *) return 1 ;; esac
+  [ -n "$command" ] || fails ps
+  [ "$verb" = branch ] || return 1
+  case $words in *" -d "* | *" -D "* | *" --delete "*) ;; *) return 1 ;; esac
   theirs
   kept=$(git for-each-ref --contains "$now" $refs) || fails "git for-each-ref"
   [ -n "$kept" ]
@@ -204,30 +217,28 @@ left() {
     elif has CHERRY_PICK_HEAD || grep -q '^pick' "$dir/sequencer/todo" 2>/dev/null; then half cherry-pick "git cherry-pick --abort"; return
     elif has REVERT_HEAD || [ -d "$dir/sequencer" ]; then half revert "git revert --abort"; return; fi
   fi
-  case $command in *" commit "*) echo "Nothing is lost: what was staged still is, and it comes along to a branch of your own: git switch -c <type>/<description>"; return ;; esac
+  [ "$verb" != commit ] || { echo "Nothing is lost: what was staged still is, and it comes along to a branch of your own: git switch -c <type>/<description>"; return; }
   # git has often changed something here before it asks about the branch.
   echo "$branch hasn't moved."
   # A rebase with --update-refs moves the other branches last, when its own one is done, and stays open after a refusal.
   [ ! -d "$dir/rebase-merge" ] || ! git symbolic-ref -q HEAD >/dev/null ||
     echo "Your own branch is rebased, but git hasn't closed the rebase. This does, and keeps everything: git rebase --quit. With --abort, what you changed since then is lost."
-  case $command in
-    *" merge "* | *" cherry-pick "* | *" revert "* | *" checkout "* | *" switch "* | *" reset "*"--hard "* | *" reset "*"--keep "* | *" reset "*"--merge "*)
+  case ${command:+$verb$words} in
+    "merge "* | "cherry-pick "* | "revert "* | "checkout "* | "switch "* | "reset "*"--hard "* | "reset "*"--keep "* | "reset "*"--merge "*)
       # A new branch on the commit that is checked out leaves the files alone. A pull starts a merge.
       [ "$new" = "$(git rev-parse HEAD)" ] ||
         echo "The files here are those of another commit already. This takes them back and keeps your own changes, or stops: git read-tree -m -u $new HEAD"
-      case $command in *" --hard "*) echo "What the reset has overwritten doesn't come back." ;; esac ;;
-    *" reset "*"--soft "*) ;;
-    # Two spaces: ps gives no answer.
-    *" reset "* | "  ")
+      case $verb$words in "reset "*"--hard "*) echo "What the reset has overwritten doesn't come back." ;; esac ;;
+    "reset "*"--soft "*) ;;
+    "reset "* | '')   # nothing: ps gives no answer
       echo "git may have changed the index and the files here before it asked. If git status shows staged changes that aren't yours, this unstages everything and leaves each file as it is: git reset" ;;
-    *" rebase "*) git symbolic-ref -q HEAD >/dev/null || echo "This goes back to it: git switch $branch" ;;
+    "rebase "*) git symbolic-ref -q HEAD >/dev/null || echo "This goes back to it: git switch $branch" ;;
   esac
 }
 
 while read -r old new ref _; do
   branch_of "$ref" || continue
   what="to move $branch in $place"
-  command=" $(ps -o args= -p "$PPID" 2>/dev/null) "
   case $new in *[!0]*) ;; *) new='' what="to delete $branch in $place" ;; esac
   counts || exit 0
   now=$(git rev-parse -q --verify "$ref")

@@ -259,6 +259,9 @@ rebased='git rebase --quit && git switch main && git stash pop --index'
 other='git switch -q -c feature/y; commit y'
 way_out "after a merge" loose 'git merge --no-ff --no-edit origin/feature/x' 'git merge --abort'
 way_out "after a merge that moves on" work 'git merge --ff-only origin/feature/x' "$back"
+way_out "after a merge whose message has a commit in it" work 'git merge --ff-only -m "take the last commit of x" origin/feature/x' "$back"
+way_out "after a merge in a folder called commit" 'mkdir commit; work' 'git -C commit merge --ff-only origin/feature/x' "$back"
+way_out "after a merge behind a setting with a space" work 'git -c user.name="A B" merge --ff-only origin/feature/x' "$back"
 way_out "after a merge that moves on and stashes the changes" work 'git merge --autostash --ff-only origin/feature/x' "git merge --quit && $back"
 way_out "after a merge that stashes the changes" work 'git merge --autostash --no-ff --no-edit origin/feature/x' "git merge --quit && $back"
 way_out "after a pull of another branch" work 'git pull --no-rebase --no-edit origin feature/x' "$back"
@@ -435,6 +438,7 @@ refused "a new project: a remote that has a main already" 'git push --force orig
 fresh; git branch -q dev origin/dev
 passes "delete: a local dev that the remote has" 'git branch -D dev && git switch dev && git switch main'
 passes "delete: with another option in front" 'git branch -q -D dev && git switch dev && git switch main'
+passes "delete: behind a setting with a space" 'git -c user.name="A B" branch -D dev && git switch dev && git switch main'
 passes "delete: the same from another folder" "cd / && git -C '$tmp/w/r' branch -D dev"
 git switch -q dev; git commit -q --allow-empty -m own; git switch -q main
 refused "delete: a local dev with a commit of its own" 'git branch -D dev'
