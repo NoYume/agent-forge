@@ -297,7 +297,7 @@ without_texts() {
         if (match(rest, /^>>?[ \t]*[A-Za-z0-9_.\/~-]+/)) { to_file = 1; gap[n] = gap[n] substr(rest, 1, RLENGTH); rest = substr(rest, RLENGTH + 1); continue }
         match(rest, /^[A-Za-z0-9_.\/:,=@%+~#-]*/); word[n] = substr(rest, 1, RLENGTH); rest = substr(rest, RLENGTH + 1)
         if (word[n] ~ /^#/) { print whole; exit }
-        if (match(rest, /^("[^"$`\\]*"|\047[^\047]*\047)/)) { quote[n] = substr(rest, 1, 1); text[n] = substr(rest, 2, RLENGTH - 2); rest = substr(rest, RLENGTH + 1) }
+        if (match(rest, /^("([^"$`\\]|\\")*"|\047[^\047]*\047)/)) { quote[n] = substr(rest, 1, 1); text[n] = substr(rest, 2, RLENGTH - 2); rest = substr(rest, RLENGTH + 1) }
         if (rest !~ /^([ \t;]|&&|$)/ || (word[n] == "" && !quote[n])) { print whole; exit }
         if (++n > 500) { print whole; exit }   # each word costs a copy of the rest
       }

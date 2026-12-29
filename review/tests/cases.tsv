@@ -7071,3 +7071,21 @@ allow	feature	a=main; git commit -m "[${a}x] see B[${a}]"
 allow	feature	a=main; git push origin "feature/${a}x"
 deny	feature	a=ma; git push origin "${a}in"
 allow	feature	B=(x y); B[2]=z; git push origin "${B[@]:1:1}"
+# A text in double quotes may hold escaped ones. What a shell would run in it stays judged.
+allow	feature	git commit -m "docs: \"gh pr merge --admin\" is refused"
+allow	feature	git commit -m "docs: 'gh pr merge --admin' is refused"
+allow	feature	git commit -m "docs: gh pr merge --admin is refused"
+allow	feature	git commit -m "docs: \"git push origin main\" is refused"
+allow	feature	git commit -m "fix: say \"hello\" to the approved label"
+allow	feature	echo "docs: \"gh pr merge --admin\" is refused"
+allow	feature	git add -A && git commit -m "docs: say \"gh pr merge --admin\"" && git push origin feature/x
+allow	feature	gh pr comment 5 --body "\"gh pr merge 5 --admin\" is refused"
+deny	feature	git commit -m "docs: \"$(gh pr merge 5 --admin)\""
+deny	feature	git commit -m "docs: \"`gh pr merge 5 --admin`\""
+deny	feature	git commit -m "docs: \"x\"" && gh pr merge 5 --admin
+deny	feature	git commit -m "docs: \"x\"; gh pr merge 5 --admin
+deny	feature	git commit -m "x\\"; gh pr merge 5 --admin; echo "y"
+deny	feature	echo "gh pr merge 5 --admin \"x\"" | sh
+deny	feature	bash -c "gh pr merge 5 --admin \"x\""
+deny	feature	eval "gh pr merge 5 --admin \"x\""
+deny	feature	echo "gh pr merge 5 --admin \"x\"" > x.sh; bash x.sh
