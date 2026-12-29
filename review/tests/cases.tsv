@@ -6197,3 +6197,21 @@ allow	feature	gh api repos/o/r/releases/generate-notes -f tag_name=v1
 allow	feature	gh api -X DELETE repos/o/r/releases/assets/7
 allow	feature	curl --data-binary @x.zip "https://uploads.github.com/repos/o/r/releases/5/assets?name=x.zip"
 allow	feature	gh api repos/o/r/releases/5/reactions
+# Programs that only read, find or move the file with the sign-off's name. With -x, fd starts a program for what it finds.
+allow	feature	fd signoff-agent-pr
+allow	feature	fd -t f signoff-agent-pr review | head
+allow	feature	fdfind --exclude node_modules signoff-agent-pr
+allow	feature	tree skills/signoff-agent-pr
+allow	feature	trash skills/signoff-agent-pr
+allow	feature	cloc review/signoff-agent-pr
+allow	feature	review/checks/failing-calls/check --script signoff-agent-pr
+allow	feature	~/agent-forge/review/checks/failing-calls/check --all --script git-guard.sh --script signoff-agent-pr
+deny	feature	fd signoff-agent-pr -x bash
+deny	feature	fd signoff-agent-pr -X bash
+deny	feature	fd signoff-agent-pr --exec bash
+deny	feature	fd signoff-agent-pr review --exec-batch sh
+deny	feature	fd -HIx bash {} \; signoff-agent-pr
+deny	feature	fd signoff-agent-pr | xargs bash
+deny	feature	tree review; review/signoff-agent-pr 5
+deny	feature	trash x && bash review/signoff-agent-pr 5
+deny	feature	review/checks/failing-calls/check --script x; review/signoff-agent-pr 5

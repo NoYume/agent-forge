@@ -574,7 +574,7 @@ users_own() {
 }
 # What reads a file or takes a text. Behind any other program, a script's name is taken for what that program starts.
 readers='git|gh|curl|wget|echo|printf|cat|bat|less|more|head|tail|sed|[ef]?grep|rg|ag|ls|stat|file|wc|nl|od|xxd|strings|diff|cmp|comm|sort|uniq|cut|tr|tee|cp|mv|ln|rm|touch|chmod|chown'
-readers+='|install|rsync|ditto|dd|tar|mkdir|shellcheck|shfmt|gsed|column|delta|openssl|patch|xattr|code|md5(sum)?|shasum|sha[0-9]+sum|cksum|jq|which|type|whence|command|test|\[\[?|:|true|false|cd|pushd|ps|p?kill|pgrep'
+readers+='|install|rsync|ditto|dd|tar|mkdir|shellcheck|shfmt|gsed|column|delta|openssl|patch|xattr|code|tree|cloc|trash|md5(sum)?|shasum|sha[0-9]+sum|cksum|jq|which|type|whence|command|test|\[\[?|:|true|false|cd|pushd|ps|p?kill|pgrep'
 readers+='|for|select|case|in|basename|dirname|realpath|readlink|export|local|declare|typeset|readonly|return|exit|set|read|unset|function|alias|#.*'
 linters='(prettier|eslint|biome|markdownlint(-cli2?)?|ruff|black|isort|flake8|pylint|mypy|pyright|yamllint|actionlint|zizmor|codespell|typos)(@.*)?'
 # What stands in front of a linter that another program starts: `uv run --with x ruff`, `bunx prettier`.
@@ -637,6 +637,11 @@ starts_signoff() { # starts_signoff <words of a simple command>
           [[ $rest =~ $signoff_names && $rest =~ (system|popen|spawn|exec|subprocess|script\ |\`) ]] && users_own "$rest"; return
       fi
       [[ ! $base =~ ^($readers|$linters)$ ]] || return 1
+      if [[ $base =~ ^fd(find)?$ ]]; then   # with -x, it starts a program for what it finds
+        [[ $rest =~ \ -(-exec|[a-zA-Z]*[xX]) ]] || return 1
+        [[ $signoff_names == *automerge* || ! $rest =~ $signoff_names ]] || unsure=1
+      fi
+      [[ ${words[i]} != *failing-calls/check || $rest != *' --script '* ]] || return 1
       for (( ; k < ${#words[@]}; k++ )); do
         w=${words[k]%%[[:space:]]*} w=${w##*/}   # also of a string that it runs, as `watch` does
         [[ ! $w =~ ^$linters$ || ! ${words[*]:i:k-i} =~ $starts_linter ]] || return 1
