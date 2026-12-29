@@ -2228,7 +2228,7 @@ deny	main	git rebase --contin
 deny	main	git merge --continu
 allow	feature	git merge --cont
 allow	feature	git rebase --con
-allow	main	git merge --commit x
+allow	main	git merge --commit origin/main
 deny	main	git checkout --patc feature/y -- . && git commit -m x
 deny	main	git checkout --tr origin/main && git commit -m x
 deny	feature	git switch --cr dev origin/x && git commit -m x
@@ -6370,3 +6370,201 @@ allow	feature	exec git commit -m x
 allow	feature	exec env X=1 git commit -m x
 allow	feature	export -p; git commit -m x
 allow	feature	declare -p GIT_CONFIG_COUNT; git commit -m x
+# A merge into main, master or dev, but for an update from the same branch on a remote.
+deny	main	git merge feature/x
+deny	main	git merge other
+deny	dev	git merge feature/x
+deny	dev	git merge origin/main
+deny	main	git merge dev
+deny	main	git merge origin/dev
+deny	main	git merge --ff-only feature/x
+deny	main	git merge --no-ff -m x feature/x
+deny	main	git merge --squash feature/x
+deny	main	git merge --into-name main other
+deny	main	git merge --no-ff origin/main
+deny	main	git merge "$B"
+deny	main	B=other; git merge $B
+deny	main	git merge FETCH_HEAD
+deny	main	git merge docs/main
+deny	main	git -c merge.ff=only merge other
+deny	feature	git switch main && git merge feature/x
+deny	feature	git commit -m x && git switch main && git merge feature/x
+deny	feature	git checkout main; git merge --ff-only feature/x
+deny	feature	git checkout dev; git merge origin/feature/x
+deny	main	git checkout other; git checkout main; git merge other
+deny	feature	cd ../main && git merge feature/x
+deny	feature	git -C ../main merge other
+deny	feature	git -C {main} merge --ff-only docs/readme
+deny	feature	bash -c 'cd ../main && git merge other'
+deny	feature	for b in main dev; do git checkout $b && git merge feature/x; done
+deny	main	git pull origin dev
+deny	main	git pull origin feature/x
+deny	main	git pull --rebase origin feature/x
+deny	main	git pull origin main feature/x
+deny	main	git pull origin feature/x:main
+deny	dev	git pull origin main
+deny	main	git pull ../feature
+deny	main	git pull ../feature main
+deny	main	git pull https://github.com/o/r main
+deny	main	git pull https://github.com/them/r.git
+deny	main	git pull https://github.com/them/r.git feature/x
+deny	main	git pull https://github.com/them/r main
+deny	main	git pull --depth 5 origin feature/x
+deny	main	git pull -j 4 origin feature/x
+deny	main	git pull --no-ff
+deny	feature	git commit -m x && cd ../main && git pull --no-rebase --no-ff --no-edit ../feature feature/x
+deny	main	git pull $F origin feature/x
+deny	feature	git update-ref refs/heads/main $(git commit-tree -m x HEAD^{tree})
+deny	main	git update-ref refs/heads/main HEAD~1
+deny	feature	git update-ref -m x refs/heads/main feature/x
+deny	main	git update-ref refs/heads/main refs/remotes/origin/dev
+deny	main	git update-ref HEAD other
+deny	feature	git symbolic-ref refs/heads/a refs/heads/main && git switch a && git commit -m x
+deny	feature	git symbolic-ref -m x refs/heads/a refs/heads/dev
+deny	override	git switch dev && git merge main
+deny	main	git checkout --detach other && git update-ref refs/heads/main HEAD
+deny	main	git checkout HEAD~1 && git update-ref refs/heads/main HEAD
+deny	main	git merge dev@{u}
+deny	dev	git merge main@{u}
+deny	main	git merge other@{upstream}
+deny	dev	git pull origin HEAD
+deny	main	git pull origin HEAD
+deny	feature	git update-ref refs/heads/main HEAD
+deny	feature	git update-ref refs/heads/main @
+deny	feature	git update-ref refs/heads/dev @{u}
+deny	main	git update-ref refs/heads/main dev@{u}
+deny	main	git update-ref refs/heads/dev HEAD
+deny	main	git checkout other && git update-ref refs/heads/main HEAD
+deny	main	git checkout --detach && git update-ref refs/heads/main HEAD
+deny	feature	git symbolic-ref refs/heads/main refs/heads/feature/x
+deny	main	git symbolic-ref -m x refs/heads/dev refs/heads/other
+deny	feature	git symbolic-ref refs/heads/main refs/remotes/origin/feature/x
+deny	main	git merge -s ours origin/main
+deny	main	git merge --strategy=ours origin/main
+deny	main	git merge --strategy ours --no-edit origin/main
+deny	main	git merge -qsours origin/main
+deny	main	git merge -s subtree origin/main
+deny	main	git pull -s ours origin main
+deny	main	git pull -s ours
+deny	main	U=other; git merge --ff-only "$U"
+deny	main	U=origin/dev; git merge "$U"
+deny	dev	U=origin/main; git merge --ff-only $U
+deny	main	U=origin/main; U=other; git merge "$U"
+deny	main	f() { local U; U=$1; }; U=other; f origin/main; git merge "$U"
+deny	main	f() { local U; U=$1; }; U=origin/dev; f origin/main; git merge --ff-only "$U"
+deny	main	R=../feature; git pull "$R" main
+deny	main	B=other; git pull origin "$B"
+deny	feature	B=refs/heads/main; git update-ref "$B" HEAD
+deny	main	git merge "$1"
+deny	main	V=origin/dev; (V=origin/main); git merge "$V"
+deny	main	U=other; false && U=origin/main; git merge "$U"
+deny	main	U=other; true || U=origin/main; git merge "$U"
+deny	feature	git symbolic-ref refs/heads/dev other
+deny	main	B=refs/heads/other; git symbolic-ref refs/heads/main "$B"
+deny	feature	git clone -q --bare . /tmp/t/origin.git; git update-ref refs/heads/dev HEAD
+deny	main	git checkout other; git update-ref refs/heads/dev other
+deny	feature	git update-ref refs/heads/MAIN other
+deny	main	A=origin; B=dev; (B=main); git merge "$A/$B"
+deny	main	[ -n "$CI" ] && U=origin/main; : "${U:=origin/dev}"; git merge "$U"
+deny	main	(U=origin/main); : ${U=other}; git merge "$U"
+deny	feature	(U=refs/remotes/origin/main); : ${U=other}; git update-ref refs/heads/main "$U"
+deny	main	REPLY=origin/main; read <<<other; git merge "$REPLY"
+deny	main	OPTARG=origin/main; getopts a: V -a other; git merge "$OPTARG"
+# Such an update, a merge into another branch, and what the git hook judges: one in a folder that only a run would tell, and an update-ref in a new clone.
+allow	main	git pull
+allow	main	git pull --ff-only
+allow	dev	git pull --rebase
+allow	main	git pull origin main
+allow	main	git pull --ff-only origin main
+allow	dev	git pull -q --rebase --autostash origin dev
+allow	main	git pull origin main:main
+allow	main	git pull origin refs/heads/main
+allow	main	git pull upstream main
+allow	main	git pull https://github.com/them/r.git main
+allow	main	git pull --ff-only https://github.com/them/r.git main
+allow	main	git pull --depth 5 origin main
+allow	main	git pull -j 4 origin main
+allow	main	git pull --deepen 5 --shallow-since 2026-01-01 --shallow-exclude v1 --jobs 4 --cleanup strip --refmap x --negotiation-tip y --upload-pack z --server-option w -o v origin main
+allow	main	git pull origin "$(git branch --show-current)"
+allow	main	git pull $F origin main
+allow	main	git merge --ff-only origin/main
+allow	dev	git merge --ff-only origin/dev
+allow	main	git merge origin/main
+allow	main	git merge upstream/main
+allow	main	git merge --ff-only refs/remotes/origin/main
+allow	main	git merge --ff-only @{u}
+allow	main	git merge --into-name x --cleanup strip origin/main
+allow	main	git merge
+allow	main	git merge --abort
+allow	main	git merge --quit
+allow	main	git fetch origin && git merge --ff-only origin/main
+allow	main	git merge --ff-only "origin/$(git branch --show-current)"
+allow	feature	for b in main dev; do git checkout $b && git merge --ff-only origin/$b; done
+allow	feature	git fetch origin main:main
+allow	main	git fetch origin dev:dev
+allow	feature	git merge origin/dev
+allow	feature	git merge main
+allow	feature	git merge --no-ff other
+allow	feature	git pull origin dev
+allow	feature	git pull --rebase origin main
+allow	main	git switch -c feature/z && git merge origin/dev
+allow	main	git checkout other && git merge origin/dev
+allow	main	git checkout other; git merge origin/dev
+allow	main	git checkout other{nl}git pull --rebase origin dev
+allow	main	git -C ../feature merge origin/dev
+allow	feature	cd ../main && git pull && cd ../feature && git merge main
+allow	override	git merge feature/x
+allow	override	git pull origin feature/x
+allow	empty	git pull origin feature/x
+allow	none	git merge x
+allow	none	git update-ref refs/heads/main HEAD
+allow	main	git -C ../no-such-folder update-ref refs/heads/main HEAD
+allow	main	cd "$(mktemp -d)" && git init -q && git commit -q --allow-empty -m x && git switch -q -c a && git switch -q main && git merge a
+allow	main	git merge-base main other; git merge-tree main other
+allow	feature	git update-ref refs/heads/main refs/remotes/origin/main
+allow	feature	git update-ref refs/heads/main origin/main
+allow	feature	git update-ref refs/heads/feature/y HEAD
+allow	feature	git update-ref HEAD HEAD~1
+allow	feature	git update-ref -d refs/heads/feature/y
+allow	feature	git update-ref refs/remotes/origin/dev HEAD
+allow	feature	git symbolic-ref HEAD
+allow	feature	git symbolic-ref HEAD refs/heads/main
+allow	feature	git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+allow	feature	git symbolic-ref --short HEAD; git symbolic-ref refs/heads/a refs/heads/feature/x
+allow	main	git log --merges; git branch --merged main
+allow	main	git config pull.rebase true
+allow	main	git merge main@{u}
+allow	main	git merge @{u}
+allow	dev	git merge --ff-only @{upstream}
+allow	dev	git merge HEAD@{u}
+allow	main	git pull upstream HEAD
+allow	main	git update-ref refs/heads/main @{u}
+allow	main	git update-ref HEAD @{u}
+allow	dev	git update-ref refs/heads/dev refs/remotes/origin/dev
+allow	feature	git update-ref refs/heads/feature/x HEAD
+allow	main	U=origin/main; git merge --ff-only "$U"
+allow	dev	U=origin/dev; git merge --ff-only $U
+allow	main	remote=origin; branch=main; git merge --ff-only "$remote/$branch"
+allow	main	remote=origin branch=main; git fetch "$remote" "$branch" && git merge --ff-only "$remote/${branch}"
+allow	main	B=main; git pull --ff-only origin "$B"
+allow	main	F=--ff-only; git pull $F origin main
+allow	main	F=--ff-only; git merge $F origin/main
+allow	main	F=; git merge $F origin/main
+allow	main	git merge -s ort origin/main
+allow	main	git merge -X ours origin/main
+allow	main	git merge --strategy-option=ours origin/main
+allow	main	git merge --stat origin/main
+allow	feature	git merge -s ours origin/dev
+allow	feature	git symbolic-ref refs/heads/a refs/heads/b
+allow	feature	git symbolic-ref refs/heads/main
+allow	main	U=origin/main; git merge-base --is-ancestor "$U" HEAD && git merge --ff-only "$U"
+allow	main	U=origin/main; git log -1 "$U" && git merge --ff-only "${U}"
+allow	main	export U=origin/main; git merge --ff-only "$U"
+allow	main	for b in main dev; do git checkout $b && git pull origin $b; done
+allow	feature	git symbolic-ref -d refs/heads/a
+allow	feature	git clone -q --bare . /tmp/t/origin.git; git -C /tmp/t/origin.git update-ref refs/heads/dev HEAD
+allow	main	git update-ref refs/heads/main HEAD
+allow	main	U=origin/main; echo "${U:-none}"; git merge --ff-only "$U"
+allow	main	git -C "$W" merge origin/dev
+allow	main	cd "$W" && git merge --no-ff other
+allow	main	git -C "$bare" update-ref refs/heads/dev HEAD

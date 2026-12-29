@@ -29,6 +29,9 @@
 #   - Claude commits on its own branches, never on main, master or dev. The first commit of
 #     a brand-new repo is the exception.
 #   - Claude never pushes main, master or dev.
+#   - main, master and dev take in only what the same branch has on a remote (`git pull`, on dev `git merge --ff-only origin/dev`).
+#     Any other merge into one of them is refused, and so is a pull of another branch, a `git update-ref` to another commit, and a
+#     `git symbolic-ref` that ties one of them to another branch.
 #   - A push that doesn't say where a branch goes (`git push`, `git push origin x`) is judged by the settings that git
 #     takes for it: `remote.<name>.push`, `remote.<name>.mirror`, and `push.default` with the branch's upstream. A `-c` of
 #     the push itself counts as in git. What else the command sets, with `git config` for example, can only refuse more.
@@ -66,6 +69,9 @@
 #     (`GIT_DIR=../x git commit`, `env B=main bash -c ...`, `X=1 git ${X:-push}`).
 #   - Also not seen, for the rules that aren't about commits, pushes or hooks: a word in a variable that the command doesn't
 #     set (`gh pr $M 5`). Where a repo has its rulesets, GitHub still refuses the push or holds the PR.
+#   - Left to the git hook: what a rebase, a reset, a `git branch` or the refspec of a fetch or a pull does to main, master or dev,
+#     an `update-ref` in a clone that the command makes, a merge or a pull of a branch of the remote whose name only a run would
+#     tell, a merge in a folder that only a run would tell, and one behind a checkout of another branch that may fail.
 #   - Not seen in a call of `gh api` or `curl`: what an address names whose last part, the one behind the repo, comes from a
 #     file or another call. Creating something there is allowed, because Claude posts comments and replies this way. PUT,
 #     PATCH and DELETE to such an address are refused, and so is a method that only a run would tell (`-X "$M"`).
@@ -875,8 +881,9 @@ choice='\{[^{}]*,'   # so can a variable or {a,b} inside one: pu${X}h, pu{s,}h
 # A shell that gets a text of the command may run words that stand nowhere in it (`echo cHVzaA== | base64 -d | sh`).
 gets_text='(^|[^[:alnum:]_.-])((ba|z|da|k|fi)?sh|source|chmod|parallel|\.)([^[:alnum:]_.-]|$)'
 behind_path="/[^[:space:]]+[[:space:]]([^;&|]*[[:space:]])?$judged_command([^[:alnum:]_-]|\$)"   # `./g push`, where ./g may be a link to git
+joins='(^|[^[:alnum:]_-])(merge|pull|update-ref|symbolic-ref)([^[:alnum:]_-]|$)'
 clean_env='(^|[^[:alnum:]_.-])g?env[[:space:]]+-'   # an `env` with an option
-names_one "$cmd" || [[ $cmd =~ $escapes || $cmd =~ $choice || $cmd == *[\$\`]* || ( $cmd == *[\|\<\>]* && $cmd =~ $gets_text ) || $cmd =~ $behind_path || ( $cmd == *GIT_* && $cmd =~ $hook_names ) || ( $cmd == *env*git* && $cmd =~ $clean_env ) ]] ||
+names_one "$cmd" || [[ $cmd =~ $escapes || $cmd =~ $choice || $cmd == *[\$\`]* || ( $cmd == *[\|\<\>]* && $cmd =~ $gets_text ) || $cmd =~ $behind_path || ( $cmd == *GIT_* && $cmd =~ $hook_names ) || ( $cmd == *env*git* && $cmd =~ $clean_env ) || ( $cmd == *git* && $cmd =~ $joins ) ]] ||
   { [[ $typed == *gh* || $typed == *curl* ]] && has "${w}(gh|curl)([^[:alnum:]_-]|$)"; } || (( names_signoff || names_automerge )) || exit 0
 
 # `-n` alone or in a group (`-anm`) at the end of what echo or printf prints: a flag that skips the hooks of commit and am. A
@@ -3103,19 +3110,26 @@ only_reads() {
 # A merge, a rebase or a pull, where -n is no --no-verify: judge_merge <merge|rebase|pull> <words>. rebase runs the
 # command of -x, in the repo that git's own flags name, on the branch of its second name when it has two.
 judge_merge() {
-  local sub=$1 here=$aim names=() runs=() each valued=(--strategy --strategy-option)
-  [[ $sub != rebase ]] || valued+=(--onto --empty --whitespace --trailer)
+  local sub=$1 here=$aim names=() runs=() each new=0 valued=(--strategy --strategy-option)
+  case $sub in
+    rebase) valued+=(--onto --empty --whitespace --trailer) ;;
+    merge) valued+=(--into-name --cleanup) ;;
+    pull) valued+=(--cleanup --depth --deepen --shallow-since --shallow-exclude --jobs --upload-pack --server-option --refmap --negotiation-tip) ;;
+  esac
   shift
   while (( $# )); do
+    [[ ! $1$'\n'${2:-}$'\n' =~ ^(-[a-zA-Z]*s|--str[a-z]*)[=$'\n']?(ours|subtree)$'\n' ]] || new=1   # these two make a commit in any case
     case $1 in
       --) names+=("${@:2}"); break ;;
+      '') ;;
       -m | -F | --message | --file) [[ $sub != merge ]] || shift ;;   # for rebase, -m takes no value
-      -s | --strategy | -X | --strategy-option) shift ;;
+      -s | --strategy | -X | --strategy-option | -j | -o) shift ;;
       --no-verify-s*) ;;
       --no-v | --no-ve | --no-ver | --no-veri*) deny "$skipped_hooks" ;;
       --ex | --exe | --exec) [[ $sub != rebase ]] || runs+=("${2:-}"); shift ;;   # git takes a long flag cut short
       --ex=* | --exe=* | --exec=*) runs+=("${1#*=}") ;;
       --ro | --roo | --root) names+=("$1") ;;   # it stands for the upstream
+      --no-ff) new=1 ;;
       --*=*) ;;
       -C) shift ;;
       --*) ! takes_next "$1" "${valued[@]}" || shift ;;
@@ -3133,12 +3147,70 @@ judge_merge() {
     esac
     (( $# )) && shift
   done
+  [[ $sub == rebase || $new${#names[@]} == 00 ]] || judge_update "$sub" "$new" ${names[@]+"${names[@]}"}
   # `rebase <upstream> <branch>` checks the branch out first, and stays on it.
   [[ $sub != rebase || ${#names[@]} != 2 ]] || leads_to "${names[1]}"
   for each in ${runs[@]+"${runs[@]}"}; do
     [[ ${#names[@]} != 2 || ! ${names[1]} =~ ^[A-Za-z0-9_./-]+$ ]] || each="git checkout ${names[1]} && $each"
     judge_apart "$each"
   done
+}
+
+# set_once <word>: whether the command has the name of each variable in the word only once without a `$` in front. A second place
+# may set it again, or for a function or a subshell alone. So may `${name:=x}`, and the shell itself for some names.
+set_once() {
+  local rest=$1 name
+  while [[ $rest =~ \$\{?([A-Za-z_][A-Za-z0-9_]*)(.*)$ ]]; do
+    name=${BASH_REMATCH[1]} rest=${BASH_REMATCH[2]}
+    [[ ! $name =~ ^(_|REPLY|OPTARG|OPTIND|PWD|OLDPWD|MAPFILE|COPROC)$ ]] || return
+    name=$(grep -Eo -- "(^|[^\${A-Za-z0-9_])$name([^A-Za-z0-9_]|\$)|\{$name:?=" <<<"$cmd")
+    [[ $name != *$'\n'* ]] || return
+  done
+}
+# judge_update <merge|pull|update-ref> <1 when it makes a commit in any case> <words>: main, master and dev only take in what the
+# same branch has on a remote. The git hook judges the rest: a folder or a name behind `origin/` that only a run would tell, a
+# checkout of another branch in front that may have failed, and an `update-ref` in a clone that the command makes, because that may
+# be a throwaway repo.
+judge_update() {
+  local sub=$1 new=$2 name from own=1 words=() remote='' k=$((${#moved_to[@]} - 1))
+  shift 2
+  [[ $aim != \?* ]] || return 0
+  if (( cautious )); then   # with the values that the command sets, but for one that is empty or a flag
+    for name; do
+      if set_once "$name"; then known "$name"; else filled=$name; fi
+      [[ $name == [\$\`]* && ( -z $filled || $filled == -?* ) ]] || words+=("$filled")
+    done
+    set -- ${words[@]+"${words[@]}"}
+  fi
+  look "$aim"
+  if [[ $sub == update-ref ]]; then
+    [[ -n $tree && $tree != clone* ]] || return 0   # no repo, or a new clone
+    name=${1#refs/heads/}; small name
+    # HEAD is this branch only where the command checks nothing out.
+    [[ $name == HEAD || ( $name == "$branch" && " ${moved_trees[*]-} " != *" $tree "* ) ]] || own=0 branch=$name not_counted='' dash=''
+    shift
+  fi
+  [[ -z $not_counted || ${moved_to[k]} =~ ^($protected)$ ]] && off_limits || return 0
+  if [[ $sub == pull ]]; then
+    while [[ ${1:-} == [\$\`]* ]]; do shift; done   # it may hold flags
+    # Another repo, by its folder or its address. Without a branch behind it, git takes the default one of that repo.
+    [[ ${1:-} != *[/:]* ]] || { (( $# > 1 )) && git -C "$spot" remote -v 2>/dev/null | grep -Fq -- $'\t'"$1 ("; } || new=1
+    (( ! $# )) || { remote=$1; shift; }
+  fi
+  for name; do
+    if [[ $sub == pull ]]; then
+      name=${name%%:*} name=${name#+}; name=${name#refs/heads/}
+      if [[ $name == HEAD ]]; then name=$(git -C "$spot" symbolic-ref -q "refs/remotes/$remote/HEAD" 2>/dev/null) name=${name#refs/remotes/*/}; fi   # the default branch there
+      [[ $name != "$branch" && $name != *[\$\`]* ]] || continue
+    else
+      from=${name#refs/} from=${from#remotes/}
+      case $from in "origin/$branch" | origin/[\$\`]* | "$branch" | "$branch@{u}" | "$branch@{upstream}") continue ;; esac
+      [[ $own == 0 || ! $from =~ ^(HEAD|@|(HEAD)?@\{u(pstream)?\})$ ]] || continue
+      [[ $from != */"$branch" ]] || ! git -C "$spot" show-ref --verify --quiet "refs/remotes/$from" || continue
+    fi
+    new=1
+  done
+  (( ! new )) || deny "$branch takes in only what it is on GitHub: git pull --ff-only, or git merge --ff-only origin/$branch. Everything else reaches it through a PR: gh pr create --base dev.$dash$cd_note$absent"
 }
 
 # The long flags of these commands of gh that take a value. gh reads the word behind any other as a word of its own.
@@ -3412,8 +3484,14 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
     # git has no such command: the `)` of a `case` pattern cut a substitution short, and this is what it prints.
     echo | printf) set -- "${@:2}"; judge_settings "${@#-c }" ;;
     checkout | switch) look "$aim"; judge_checkout "$joined" "$sure" "$@" ;;
+    update-ref) no_flags -m "${@:2}"; (( ${#given[@]} < 2 )) || judge_update update-ref 0 "${given[@]:0:2}" ;;
     symbolic-ref)   # <the ref, which may be HEAD> <the branch>
       no_flags -m "${@:2}"
+      # Another name for main: a commit under it is one on main, and main itself moves with the branch that it names.
+      if [[ ${given[0]:-} == refs/heads/* && -n ${given[1]:-} ]]; then
+        look "$aim"; word=${given[1]#refs/heads/} last=${given[0]#refs/heads/}; small word; small last
+        [[ -z $tree || ! $word$'\n'$last =~ (^|$'\n')($protected)($'\n'|$) ]] || deny "This makes $last another name for $word. Make a branch of your own instead: git switch -c <type>/<description>."
+      fi
       [[ ( ${given[0]:-} != HEAD && ${given[0]:-} != [\$\`]* ) || ${given[*]} == HEAD ]] || leads_to "${given[1]#refs/heads/}" ;;   # HEAD alone is read
     replay | history | fast-import) look "$aim"; judge_rewrite "$@" ;;
     bisect | stash)   # the other words of bisect check out a commit, but for those that only print something
