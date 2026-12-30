@@ -202,6 +202,14 @@ for main in 'with a local main' 'without a local main'; do
   done
 done
 fresh; refused "rename of main" 'git branch -m main old'
+# ps gives the words of a command without quotes, so a path with a space can bring one that looks like git's subcommand.
+for text in 'my push tool' 'a commit log'; do
+  fresh; mkdir -p "../$text"; git clone -q "$U" "../$text/r"; cd "../$text/r" || exit; git switch -q -c feature/y; git commit -q --allow-empty -m y; tip=$(git rev-parse HEAD)
+  refused "rename in a folder called $text" "git -C '$PWD' branch -M main"; check "rename in a folder called $text: the branch keeps its name" test "$(git rev-parse -q --verify feature/y)" = "$tip"
+  git switch -q dev; refused "a reset without --hard in a folder called $text" "git -C '$PWD' reset HEAD~1"
+  cd "$tmp/w" && rm -rf "$tmp/w/${text:?}"
+done
+fresh; git switch -q -c feature/y; refused "rename behind a name with a command in it" "git -c user.name='the push bot' branch -M main"; check "rename behind a name with a command in it: the branch keeps its name" git rev-parse -q --verify feature/y
 
 # A push with --mirror deletes each branch that is there and not here, and git doesn't tell the hook which ones.
 fresh; refused "mirror: a push" 'git push --mirror origin'
