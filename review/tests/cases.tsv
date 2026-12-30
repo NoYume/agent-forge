@@ -6866,6 +6866,21 @@ deny	dev	git pull team/up feature/x
 deny	dev	git pull team/up dev main
 deny	dev	git pull team/down dev
 deny	dev	git pull ./team/up dev
+# A branch on GitHub can have capitals in its name.
+allow	capitals	git pull --ff-only origin Main
+allow	capitals	git merge --ff-only origin/Main
+allow	capitals_Master	git pull --ff-only origin Master
+allow	capitals_Master	git merge --ff-only origin/Master
+allow	capitals_Dev	git pull --ff-only origin Dev
+allow	capitals_Dev	git merge --ff-only origin/Dev
+allow	capitals_Dev	git fetch && git merge --ff-only refs/remotes/origin/Dev
+allow	capitals_Dev	git merge --ff-only Dev@{u}
+allow	capitals_Dev	git merge --ff-only team/up/Dev
+deny	capitals_Dev	git merge team/up/x/Dev
+deny	capitals_Dev	git pull origin Main
+deny	capitals_Dev	git merge origin/Dev-2
+deny	capitals_Dev	git pull origin head
+deny	capitals_Dev	git merge head
 # On another machine another repo is meant, and no hook of this session is there. A push and a commit are refused as ever.
 allow	main	ssh robot 'cd ~/ws && git pull origin feature/x'
 allow	dev	ssh robot 'cd ~/ws && git pull origin feature/x'

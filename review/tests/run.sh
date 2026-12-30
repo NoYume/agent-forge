@@ -77,7 +77,7 @@ for each in HEAD src; do g -C "$tmp/back" update-ref "refs/remotes/origin/$each"
 mkdir "$tmp/back/src"; : >"$tmp/back/src/a"
 repo merging main commit; g -C "$tmp/merging" rev-parse HEAD >"$tmp/merging/.git/MERGE_HEAD"
 repo applying main commit; mkdir "$tmp/applying/.git/rebase-apply"
-repo capitals Main commit
+repo capitals Main commit; for each in Master Dev; do repo "capitals_$each" "$each" commit; done
 # A bisect, a rebase that merges and one that applies patches, each under way since it began on main, and the same since feature/x.
 for each in main feature/x; do
   name=${each%/*}
@@ -104,6 +104,7 @@ g -C "$tmp/main" remote add upstream https://github.com/them/r.git; g -C "$tmp/m
 g -C "$tmp/main" symbolic-ref refs/remotes/upstream/HEAD refs/remotes/upstream/main
 g -C "$tmp/dev" remote add team/up https://github.com/team/r.git; for each in dev x/dev; do g -C "$tmp/dev" update-ref "refs/remotes/team/up/$each" HEAD; done
 g -C "$tmp/dev" symbolic-ref refs/remotes/team/up/HEAD refs/remotes/team/up/dev
+g -C "$tmp/capitals_Dev" remote add team/up https://github.com/team/r.git; g -C "$tmp/capitals_Dev" update-ref refs/remotes/team/up/Dev HEAD
 printf '%s  push-main\n' "$tmp/override" "$tmp/override two" > "$tmp/overrides"
 
 fail=0; n=0

@@ -3214,7 +3214,7 @@ set_once() {
 # checkout of another branch in front that may have failed, and an `update-ref` in a clone that the command makes, because that may
 # be a throwaway repo.
 judge_update() {
-  local sub=$1 new=$2 name from own=1 words=() remote='' k=$((${#moved_to[@]} - 1))
+  local sub=$1 new=$2 name from there own=1 words=() remote='' k=$((${#moved_to[@]} - 1))
   shift 2
   [[ $aim != \?* && -z $on_host ]] || return 0
   if (( cautious )); then   # with the values that the command sets, but for one that is empty or a flag
@@ -3239,17 +3239,19 @@ judge_update() {
     [[ ${1:-} != *[/:]* ]] || is_remote "$1" || { (( $# > 1 )) && git -C "$spot" remote -v 2>/dev/null | grep -Fq -- $'\t'"$1 ("; } || new=1
     (( ! $# )) || { remote=$1; shift; }
   fi
+  # The branch is in small letters here, and on the remote it can be Dev.
+  case $branch in main) there='[Mm][Aa][Ii][Nn]' ;; master) there='[Mm][Aa][Ss][Tt][Ee][Rr]' ;; dev) there='[Dd][Ee][Vv]' ;; esac
   for name; do
     if [[ $sub == pull ]]; then
       name=${name%%:*} name=${name#+}; name=${name#refs/heads/}
       if [[ $name == HEAD ]]; then name=$(git -C "$spot" symbolic-ref -q "refs/remotes/$remote/HEAD" 2>/dev/null) name=${name#refs/remotes/"$remote"/}; fi   # the default branch there
-      [[ $name != "$branch" && $name != *[\$\`]* ]] || continue
+      [[ $name != $there && $name != *[\$\`]* ]] || continue
     else
       from=${name#refs/} from=${from#remotes/}
-      case $from in "origin/$branch" | origin/[\$\`]* | "$branch" | "$branch@{u}" | "$branch@{upstream}") continue ;; esac
+      case $from in origin/$there | origin/[\$\`]* | $there | $there@{u} | $there@{upstream}) continue ;; esac
       [[ $own == 0 || ! $from =~ ^(HEAD|@|(HEAD)?@\{u(pstream)?\})$ ]] || continue
       # In origin/feature/dev, origin/feature is no remote.
-      [[ $from != */"$branch" ]] || ! is_remote "${from%/"$branch"}" || ! git -C "$spot" show-ref --verify --quiet "refs/remotes/$from" || continue
+      [[ $from != */$there ]] || ! is_remote "${from%/*}" || ! git -C "$spot" show-ref --verify --quiet "refs/remotes/$from" || continue
     fi
     new=1
   done
