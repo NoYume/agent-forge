@@ -119,8 +119,7 @@ unfit() {
 # path, the temporary folder, jq, perl, the throwaway repo, or a step that takes too long.
 try_hook() (
   fails() { echo "$1 with it: $(tail -n 1 <<<"$out")"; [[ $out != *$'\nit takes longer than 5 seconds' ]] || exit 2; exit 1; }
-  if old_git; then echo "$why"; exit 2; fi
-  if odd_path "$1"; then echo "$why"; exit 2; fi
+  if odd_path "$1" || old_git; then echo "$why"; exit 2; fi
   if [[ ! -x $1 ]]; then echo "it is missing or can't be started"; exit 1; fi
   dir=$(mktemp -d 2>/dev/null) || { echo "there is no temporary folder to try it in"; exit 2; }
   trap 'rm -rf "$dir"' EXIT
