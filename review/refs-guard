@@ -208,7 +208,7 @@ follows() {
   theirs
   # The newest one there, also when the same fetch brings it.
   tips=$(git for-each-ref --format='%(objectname)' $refs
-    printf '%s\n' "$lines" | while read -r _ to name _; do case " $refs " in *" $name "*) echo "$to" ;; esac; done)
+    printf '%s\n' "$lines" | while read -r _ to name _; do case " $refs " in (*" $name "*) echo "$to" ;; esac; done)
   case $newline$tips$newline in *"$newline$new$newline"*) return 0 ;; esac
   # An older one, as after a `git reset --hard <commit>` in a fresh clone, when no commit is lost that only this branch has. Another
   # agent's fetch can also move the remote's branch on during a merge.
