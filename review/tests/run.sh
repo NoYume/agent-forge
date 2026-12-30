@@ -359,10 +359,35 @@ printf '#!/bin/sh\ncase $* in *cautious=*) "%s" "$@" | head -n "$LINES_LEFT"; ex
 chmod +x "$tmp/cut/awk"
 for each in 0 1; do
   export LINES_LEFT=$each
-  expect "a push with $each commands read" "deny" "$(verdict 'A=main; git push origin $A' "$tmp/cut:$PATH")"
+  says_no "a push with $each commands read" "$(input 'A=main; git push origin $A')" "$tmp/cut:$PATH" "bash can't start a program"
   expect "a resume of the auto-merge with $each commands read" "deny" "$(verdict 'cat review/agent-automerge; review/agent-automerge "$A"' "$tmp/cut:$PATH")"
-  expect "a listing with $each commands read" "allow" "$(verdict 'cd x; ls "$A"' "$tmp/cut:$PATH")"
+  says_no "a listing with $each commands read" "$(input 'cd x; ls "$A"')" "$tmp/cut:$PATH" "bash can't start a program"
 done
+# When bash can't start a process for a `$( )`, or for a pipe in one, it says so and goes on with an empty text. This tool does the
+# same at one of its calls.
+for tool in tr sed awk grep; do
+  mkdir "$tmp/unstarted-$tool"
+  printf '#!/bin/sh\ncase $* in *"$AT"*) echo "bash: fork: Resource temporarily unavailable" >&2; exit 0 ;; esac\nexec "%s" "$@"\n' "$tmp/tools/$tool" >"$tmp/unstarted-$tool/$tool"
+  chmod +x "$tmp/unstarted-$tool/$tool"
+done
+export AT
+while IFS='|' read -r tool AT command; do
+  command=${command//\{nl\}/$'\n'}
+  says_no "a $tool that isn't started at '$AT' for: $command" "$(input "$command")" "$tmp/unstarted-$tool:$PATH" "bash can't start a program"
+done <<'END'
+tr|-d "'|review/signoff-agent-pr 12
+awk|RLENGTH % 2|review/sign\{nl}off-agent-pr 12
+tr|-d "'|git status
+awk|RLENGTH % 2|git status \{nl} -s
+awk|no_double = 0|git status -- "a b"
+sed|[nt]/ /g|printf 'a\nb'; git status
+awk|gsub(/[[:space:]](-[fF]|gh api repos/$REPO/issues
+sed|/repos\//s|gh api repos/$REPO/issues
+grep|-Eo|gh api repos/$REPO/issues
+tr|[:upper:]|A=X; git push origin "feature/${A,,}"
+tr|\n|A=x; git push origin "feature/$A"
+END
+unset AT
 
 # The guard reads this command three times, and at the same time, so with 3 s for each reading it answers within its 7 s.
 # The readings end with the guard, after a signal and after a refusal by the first one. This awk leaves a file after its 3 s.
