@@ -13,11 +13,16 @@
 [ $# = 2 ] || [ "$1" = prepared ] || exit 0
 set -f
 lines='' hit='' gone='' new='' push=''
+newline='
+'
 # ask: sets verb to git's subcommand, such as merge in `git -C x merge y`, and words to what stands behind it, with a space around
 # each. ps gives the words of the git process without their quotes, so behind `-c user.name="A B"` it looks for the next one it knows.
+# Without -ww, Linux's ps cuts them to the width in COLUMNS. With it, it still stops after 131071 characters. Then command stays
+# empty, as when ps gives no answer. In the C locale each byte is one character.
 ask() {
   local word last
-  command=$(ps -o args= -p "$PPID" 2>/dev/null) last='' verb='' words=' '
+  command=$(LC_ALL=C ps -ww -o args= -p "$PPID" 2>/dev/null) last='' verb='' words=' '
+  [ ${#command} -lt 131071 ] || command=''
   for word in $command; do
     if [ -n "$verb" ]; then words="$words$word "; continue; fi
     case $last in -C | -c | --git-dir | --work-tree | --namespace) last=''; continue ;; esac
@@ -39,37 +44,37 @@ while read -r a b c d; do
   case $c in
     refs/heads/[Mm][Aa][Ii][Nn] | refs/heads/[Mm][Aa][Ss][Tt][Ee][Rr] | refs/heads/[Dd][Ee][Vv]) hit=1 ;;
     refs/remotes/*/main | refs/remotes/*/master | refs/remotes/*/dev) ;;
-    refs/heads/*) case $b in *[!0]*) ;; *) gone=1 ;; esac; continue ;;
+    refs/heads/*) case $b in *[!0]*) ;; *) gone="$gone$a $b $c$newline" ;; esac; continue ;;
     *) continue ;;
   esac
-  lines="$lines$a $b $c $d
-"
+  lines="$lines$a $b $c $d$newline"
 done
 PATH=$PATH:/usr/bin:/bin
 [ $# != 2 ] && [ -z "$hit$gone" ] || ask
 # git branch -m takes the old name away before it asks about the new one, and it doesn't bring the old one back after a refusal. So
 # the new name, the last word that is no option, is looked at while the old one goes.
-if [ "$gone$verb" = 1branch ] && flag mM mo; then
+if [ -n "$gone" ] && [ "$verb" = branch ] && flag mM mo; then
   for c in $words; do case $c in -*) ;; *) d=$c ;; esac; done
-  case $d in [Mm][Aa][Ii][Nn] | [Mm][Aa][Ss][Tt][Ee][Rr] | [Dd][Ee][Vv]) hit=1 lines="- renamed refs/heads/$d
-$lines" ;; esac
+  case $d in [Mm][Aa][Ii][Nn] | [Mm][Aa][Ss][Tt][Ee][Rr] | [Dd][Ee][Vv]) hit=1 lines="- renamed refs/heads/$d$newline$lines" ;; esac
 fi
+# Without the command, a branch that goes can be such a one, unless git packs it.
+[ $# = 2 ] || [ -z "$gone" ] || [ -n "$command" ] || hit=1 lines=$lines$gone
 # git doesn't tell which branches a push with --mirror deletes. The words of its process and the remote's setting tell that it is one.
 [ $# != 2 ] || case "$words$(git config --type=bool "remote.$1.mirror" 2>/dev/null)" in
   *" --m"* | *" true") hit=mirror ;;
+  *) [ -n "$command" ] || hit=maybe ;;
 esac
 [ -n "$hit" ] || exit 0
 
-newline='
-'
 place=$PWD   # the repo in which a branch moves
 what="to move main, master or dev in $place"
-# branch_of <ref>: sets branch to main, master or dev. A Mac takes MAIN for the same branch. False for a ref that is none.
+# branch_of <ref>: sets branch to its name. A Mac takes MAIN for main. False for a ref that is no branch.
 branch_of() {
   case $1 in
-    refs/heads/[Mm][Aa][Ii]*) branch=main ;;
-    refs/heads/[Mm]*) branch=master ;;
-    refs/heads/*) branch=dev ;;
+    refs/heads/[Mm][Aa][Ii][Nn]) branch=main ;;
+    refs/heads/[Mm][Aa][Ss][Tt][Ee][Rr]) branch=master ;;
+    refs/heads/[Dd][Ee][Vv]) branch=dev ;;
+    refs/heads/*) branch=${1#refs/heads/} ;;
     *) return 1 ;;
   esac
 }
@@ -80,6 +85,8 @@ refuse() { # refuse <what> [<what the command leaves behind, and what takes it b
 # fails <command>: a command that ends with an error has answered nothing, so the step is refused. git starts some steps a second
 # time only once what the first try left behind is gone.
 fails() { refuse "$what, because $1 fails here" "${new:+$(left)$newline}Try it once more."; }
+# unknown [<what helps too>]: what the command is decides about this step, and ps hasn't told all of it.
+unknown() { refuse "$what, because ps gives no whole answer here" "${new:+$(left)$newline}Try it once more, with a shorter command if this one is very long.${1:+ $1}"; }
 # elsewhere <address>: it is on another machine, such as git@github.com:o/r.git. Returns 1 for a folder of this one, and 2 for a
 # server on this one, such as http://localhost:3000/o/r.git.
 elsewhere() {
@@ -124,12 +131,12 @@ if [ $# = 2 ]; then
   elsewhere "$2"
   at=$?
   [ $at != 2 ] || exit 0
-  if [ "$hit" = mirror ]; then   # each branch goes that is there and not here
+  if [ "$hit" != 1 ]; then   # with --mirror each branch goes that is there and not here
     what="a push with --mirror to $1"
     there=$(git ls-remote --branches "$2" refs/heads/main refs/heads/master refs/heads/dev) || fails "git ls-remote"
     # It also lists a branch whose name ends so, such as refs/heads/x/refs/heads/dev.
     lines=$lines$(printf '%s\n' "$there" | while read -r old ref; do
-      case $ref in ('' | refs/heads/*/*) ;; (*) git rev-parse -q --verify "$ref" >/dev/null || echo "(delete) 0 $ref $old" ;; esac
+      case $ref in ('' | refs/heads/*/*) ;; (*) git rev-parse -q --verify "$ref" >/dev/null || echo "($hit) 0 $ref $old" ;; esac
     done)
   fi
   if [ $at = 0 ]; then
@@ -137,7 +144,11 @@ if [ $# = 2 ]; then
       branch_of "$ref" || continue
       push_main && continue
       what="a push to $branch on $1"
-      [ "$from" != "(delete)" ] || what="a push that deletes $branch on $1"
+      case $from in
+        "(delete)" | "(mirror)") what="a push that deletes $branch on $1" ;;
+        "(maybe)") what="a push to $1, which with --mirror would delete $branch there"
+          unknown "When this clone has a $branch too, no push can delete it: git fetch $1 $branch:$branch" ;;
+      esac
       # The first push of a new project: the branch isn't there yet, and this repo has no remote that counts.
       case $old in *[!0]*) ;; *) counts || continue ;; esac
       refuse "$what"
@@ -226,7 +237,7 @@ follows() {
     case $? in 0) return 0 ;; 1) ;; *) fails "git merge-base" ;; esac
     # The branch goes back. After a refused commit `git reset HEAD~1` undoes one of the remote's instead, whose files the next
     # commit would then take along.
-    [ -n "$command" ] || fails ps
+    [ -n "$command" ] || unknown
     case $verb$words in "reset "*"--hard "*) ;; "reset "*) return 1 ;; esac
     case $holder in */"$branch") way=" $holder" ;; *) way='' ;; esac   # without the name it takes the one that the branch tracks
     echo "refs-guard: $branch in $place is at an older commit of $holder now. This brings it forward again there: git switch $branch && git merge --ff-only$way" >&2
@@ -247,7 +258,7 @@ drops() {
   local packed
   packed=$(git rev-parse --git-path packed-refs) || fails "git rev-parse"
   [ "$old" = "$now" ] && grep -Fx "$now $ref" "$packed" >/dev/null 2>&1 && return
-  [ -n "$command" ] || fails ps
+  [ -n "$command" ] || unknown
   [ "$verb" = branch ] && flag dD d || return 1
   theirs
   theirs_have "$now"
