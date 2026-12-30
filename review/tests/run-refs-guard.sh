@@ -595,7 +595,8 @@ git worktree add ../caps-dev Dev
 EOF
 cd ../caps-dev || exit; refused "a commit on Dev" 'git commit --allow-empty -m x'; check "a commit on Dev: the message names it" grep -q 'refused to move Dev in' "$tmp/said"
 refused "a push to Dev" 'git push origin "$(git commit-tree -p HEAD -m y HEAD^{tree}):refs/heads/Dev"'
-git switch -q --detach; git branch -q -D Dev; refused "a push with --mirror from a clone without Dev" 'git push --mirror origin'
+git push -q origin origin/Main:refs/heads/Master 2>/dev/null; git branch -q Master origin/Master; git switch -q --detach; git -C ../caps switch -q --detach
+for each in Main Master Dev; do git branch -q -D "$each"; refused "a push with --mirror from a clone without $each" 'git push --mirror origin'; git branch -q "$each" "origin/$each"; done
 
 # --- Exception 3: a new project, up to its first push.
 git init -q --bare "$HUB/o/new.git"; git init -q --bare "$HUB/o/late.git"; mkdir "$tmp/w/new"; cd "$tmp/w/new" || exit
@@ -643,7 +644,7 @@ passes "push-main: a commit and a push" 'git commit --allow-empty -m x && git pu
 passes "push-main: from a worktree" 'cd ../wt && git commit --allow-empty -m x && git push --force origin HEAD:main'
 passes "push-main: a rename to main" 'git switch -q -c feature/y && git branch -M main'
 refused "push-main: a rename to dev" 'git switch -q -c feature/y && git branch -M dev'; git switch -q main
-refused "push-main: a push to dev" 'git push --force origin main:dev'
+refused "push-main: a push to dev" 'git push --force origin main:dev'; refused "push-main: a push to Dev" 'git push origin main:Dev'
 git switch -q dev; refused "push-main: a commit on dev" 'git commit --allow-empty -m x'; git switch -q main
 printf "'%s'\tpush-main\n" "$tmp/w/r" >"$claude/git-repo-overrides"; passes "push-main: a path in quotes" 'git commit --allow-empty -m x'
 echo '~/../w/r push-main' >"$claude/git-repo-overrides"; passes "push-main: a path from the home folder" 'git commit --allow-empty -m x'
@@ -943,6 +944,7 @@ check "a fourth pair that agent-forge had: the next start takes it out" test "$(
 merged; new_home; PATH=$tmp/calls:$PATH FAIL='*"none"*' settings push; check_not "a failed jq is no answer: push fails" test $? = 0; check "a failed jq is no answer: nothing is written" test -z "$(hook_keys)"
 # --- What the try needs beside the file: without it the status is 2, for "couldn't be tried", and never 1.
 merged; start; settings try "$installed"; rc=$?; check "try: a file that works" test "$rc $(cat "$tmp/out")" = '0 '
+mkdir "$tmp/a b"; cp "$script" "$tmp/a b/refs-guard"; settings try "$tmp/a b/refs-guard"; rc=$?; check "try: a path with a space, and that is no fault of the file ($(last))" test "$rc $(grep -c 'through a shell' "$tmp/out")" = '2 1'
 while IFS='|' read -r FAIL says; do
   export FAIL; PATH=$tmp/calls:$PATH settings try "$installed"; rc=$?; unset FAIL; check "try: $says, and that is no fault of the file ($(last))" test "$rc $(grep -c "$says" "$tmp/out") $(grep -c '' "$tmp/out")" = '2 1 1'
 done <<'EOF'
@@ -1007,6 +1009,8 @@ check "a git that is too old, and another tool's variables: they stay, and the r
 settings pull; rc=$?; check "a git that is too old, and another tool's variables: a pull copies none" test "$rc $(git -C "$forge" status --porcelain)" = '0 '
 merged settings/claude.json "$(with '.theme = "new"')"; told; rc=$?; check "a git that is too old, and another tool's variables: a start brings a change" test "$rc $(jq -r .theme "$live")" = '0 new'
 check "a git that is too old, and another tool's variables: they stay after a start" theirs_stay; settings status; check "a git that is too old, and another tool's variables: in sync" says in-sync
+printf '#!/bin/sh\nexit 1\n' >"$claude/hooks/home-guard"; change 'del(.env.CLAUDE_CODE_SHELL_PREFIX)'; settings push --force
+check "a git that is too old, and a home guard that doesn't work: another tool's variables stay" jq -e '.env.GIT_CONFIG_VALUE_0 == "theirs" and .env.CLAUDE_CODE_SHELL_PREFIX == null' "$live"
 PATH=$path; start; check "a new git, and another tool's variables: a start says what is in the way" grep -q 'GIT_CONFIG variables of another tool' "$tmp/out"; merged; new_home
 PATH=$path; merged; start; check "a new git switches it on" guards; check "a new git switches it on: doctor.sh is quiet" quiet
 PATH=$tmp/old:$path
