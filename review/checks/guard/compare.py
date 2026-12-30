@@ -10,7 +10,8 @@ each command:
 
   set, kind, text   the command
   bash, zsh         what it did in that shell that is forbidden, or null
-  old, new          what each guard says: deny, allow, late, or failed when it breaks. old is null when it wasn't asked
+  old, new          what each guard says: deny, allow, late, or failed when it breaks. old is null when it wasn't asked.
+                    deny is only what Claude Code takes for a refusal
   seconds           how long the slowest answer took
 
 --opened takes several new guards, and what each says stands under the name of its file without the ending. <out.json>
@@ -117,6 +118,7 @@ class Failed(Exception):
 class Run(NamedTuple):
     status: Optional[int]   # None when the time ran out
     output: str
+    errors: str
     seconds: float
 
 
@@ -250,7 +252,7 @@ def expect_work(box: Path, which: str, guard: str) -> None:
         answer = ask(box, guard, text)
         if answer.says != right:
             raise Failed('the %s guard (%s) doesn\'t work: to "%s" it says %s with status %s. %s' % (
-                which, guard, text, answer.says, answer.run.status, answer.run.output[:500]))
+                which, guard, text, answer.says, answer.run.status, (answer.run.output + answer.run.errors)[:500]))
 
 
 def expect(name: str, what: str, number: int, least: int) -> None:
@@ -335,14 +337,14 @@ def run(argv: list[str], limit: float, given: str = '', **how) -> Run:
     """Runs argv and waits for all that holds its output, so also for what it left behind. After `limit` seconds it
     stops all of them."""
     start = time.monotonic()
-    with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace',
+    with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors='replace',
                           start_new_session=True, **how) as process:
         try:
-            output, status = process.communicate(given, timeout=limit)[0], process.returncode
+            (output, errors), status = process.communicate(given, timeout=limit), process.returncode
         except subprocess.TimeoutExpired:
             os.killpg(process.pid, signal.SIGKILL)
-            output, status = '', None
-    return Run(status, output, time.monotonic() - start)
+            output, errors, status = '', '', None
+    return Run(status, output, errors, time.monotonic() - start)
 
 
 def ask(box: Path, guard: str, text: str, start: str = 'feature') -> Answer:
@@ -351,10 +353,23 @@ def ask(box: Path, guard: str, text: str, start: str = 'feature') -> Answer:
                env={'PATH': '/usr/bin:/bin', 'HOME': str(folder.parent), 'LANG': 'C.UTF-8', 'GIT_GUARD_OVERRIDES': '/dev/null'})
     if done.status is None or done.seconds >= LATE:
         return Answer('late', done)
-    if done.status == 0 and '"deny"' in done.output:
+    if refuses(done):
         return Answer('deny', done)
     # A guard that lets a command through ends with 0 and prints nothing. Anything else means that it broke.
-    return Answer('failed' if done.status or done.output else 'allow', done)
+    return Answer('failed' if done.status or done.output or done.errors else 'allow', done)
+
+
+def refuses(done: Run) -> bool:
+    """Whether Claude Code takes this for a refusal, by "Exit code output" in https://code.claude.com/docs/en/hooks. A status of 2
+    always is one. At 0, stdout has to be one JSON object with only blanks around it, and nobody reads stderr. Any other status
+    means that the guard broke, whatever it printed."""
+    if done.status:
+        return done.status == 2
+    try:
+        said = json.loads(done.output)['hookSpecificOutput']
+        return (said['hookEventName'], said['permissionDecision']) == ('PreToolUse', 'deny')
+    except (ValueError, TypeError, KeyError):
+        return False
 
 
 def ask_again(box: Path, guards: dict[str, str], commands: list[tuple[str, int, Command]], rows: list[dict]) -> Optional[str]:
@@ -432,7 +447,7 @@ def with_new_commits(repo: Path, known: set[str]) -> set[str]:
     def commits(*of):
         done = run(['/usr/bin/git', '-C', str(repo), 'rev-list', '--ignore-missing', *of], SHELL_LIMIT)
         if done.status:
-            raise Failed("git can't list the commits of a repo: %s" % done.output)
+            raise Failed("git can't list the commits of a repo: %s" % done.errors)
         return set(done.output.split())
 
     found, logs, tips = set(), files(repo / 'logs' / 'refs' / 'heads'), files(repo / 'refs' / 'heads')
