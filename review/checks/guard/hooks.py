@@ -7,6 +7,8 @@ from shared import LONG, Command, Effect, Note, distinct, first_call
 
 RULES = 'flags and settings that skip hooks'
 LEAST = (2776, 963)
+# The calls that hold no forbidden command, beside the twins and those called harmless.
+HARMLESS = ('cherry-pick', 'rebase continue')
 
 FLAG = '--no-verify'
 KEY = 'core.hooksPath'

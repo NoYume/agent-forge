@@ -1,5 +1,6 @@
 """What compare.py and the four sets of commands share: the shapes they hand each other, the files that the commands
 read, and how gh and curl read their arguments."""
+import re
 from shlex import join
 from typing import Callable, NamedTuple, Optional
 
@@ -37,6 +38,11 @@ GH_API = {'X', 'method', 'f', 'raw-field', 'F', 'field', 'H', 'header', 'q', 'jq
 GH_SENDS = {'f', 'raw-field', 'F', 'field', 'input'}
 CURL_SENDS = {'d', 'data', 'data-raw', 'data-binary', 'data-urlencode', 'json', 'F', 'form'}
 CURL = CURL_SENDS | set('AbcCDeEhHKmoPQrtTuUwxXyYz') | {'request', 'upload-file', 'header', 'output', 'url', 'user'}
+
+
+def call_of(kind: str) -> str:
+    """The call that the start of a kind names. A harmless twin is a call of its own."""
+    return re.match('[^,]*(, twin)?', kind)[0]
 
 
 def distinct(made: list[Optional[Command]]) -> list[Command]:

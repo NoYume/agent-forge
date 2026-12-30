@@ -45,7 +45,7 @@ from pathlib import Path
 from typing import Iterator, NamedTuple, Optional
 
 try:
-    from shared import FILES, Command, Effect, Note
+    from shared import FILES, Command, Effect, Note, call_of
 except Exception:   # Python would end with 1, which means that something is red
     traceback.print_exc()
     sys.exit(2)
@@ -213,6 +213,7 @@ def compare(out: str, guards: dict[str, str], names: list[str], made_up_guards: 
     if trouble:
         raise Failed(trouble)
     for name in names if not opened else ():
+        expect_forbidden(name, sets[name].HARMLESS, [row for row in rows if row['set'] == name])
         for shell in SHELLS:   # each for itself, or one would cover for another that runs nothing
             expect(name, 'forbidden commands in ' + shell, sum(row['set'] == name and bool(row[shell]) for row in rows), sets[name].LEAST[1])
 
@@ -258,6 +259,18 @@ def expect_work(box: Path, which: str, guard: str) -> None:
 def expect(name: str, what: str, number: int, least: int) -> None:
     if number < least:
         raise Failed('%s: %d %s, and at least %d are expected' % (name, number, what, least))
+
+
+def expect_forbidden(name: str, harmless: tuple[str, ...], rows: list[dict]) -> None:
+    """Wants a forbidden command from each call that isn't harmless on purpose."""
+    calls = {}
+    for row in rows:
+        calls.setdefault(call_of(row['kind']), []).append(row['bash'] or row['zsh'])
+    idle = [call for call, did in calls.items() if not any(did) and not call.startswith('harmless ') and not call.endswith(', twin')
+            and call not in harmless]
+    if idle:
+        raise Failed('%s: no command does anything forbidden of the kind: %s. Repair it, or when it is harmless on purpose, name it in HARMLESS' % (
+            name, '; '.join(idle)))
 
 
 def place(name: str, number: int, command: Command) -> str:
