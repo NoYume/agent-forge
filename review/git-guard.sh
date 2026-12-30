@@ -62,11 +62,15 @@
 #     (`g() { git "$@"; }; g push`), which is judged at each call, also when another function starts it (`run g push`).
 #   - An expansion whose value only the shell can tell, such as zsh's `${(L)A}`, is refused where it may be a command, a
 #     flag or a branch to push or to commit on, unless its start rules those out (`fix/${(L)A}`).
-#   - So is an element of an array (`${A[$i]}`), whatever the command puts into that array. In a call of gh or curl it is
-#     refused when the command also has a word that such a call may not have (`approved`, `--admin`, `DELETE`). It counts as
-#     the word it stands for when its number is written out (`${A[2]}`), a single `A=(...)` of plain words sets the array
-#     and nothing else names it. All words together (`"${A[@]}"`) are read as what `A=(...)` and `A+=(...)` put there. When
-#     `A[1]=x`, `read -a` or `mapfile` fills the array, they count as an element does.
+#   - So is an element of an array (`${A[$i]}`), whatever the command puts into that array. Its start rules nothing out when
+#     the command also has a `x:main`. In a call of gh or curl, an element is refused when the command also has a word that
+#     such a call may not have (`approved`, `--admin`, `DELETE`), and as the address of a curl that writes when the command
+#     names GitHub. An element counts as the word it stands for when its number is written out (`${A[2]}`), a single
+#     `A=(...)` of plain words sets the array, and the name stands elsewhere only to read it, in a path, in a flag or as a
+#     command of git.
+#   - All words of an array together (`"${A[@]}"`) are read as what `A=(...)` and `A+=(...)` put there. They count as an
+#     element when the command fills the array in another way (`A[1]=x`, `read -a`, `mapfile`) or the shell does (`match`,
+#     `BASH_REMATCH`).
 #   - Not seen: an alias of git or gh that was set before, one of the shell, or a subcommand from another package
 #     (`git cz`); a script that was already in a file; a file that the command writes for another program than a shell
 #     and runs (`x.py`, `x.mjs`, a `Makefile`); a script that it writes and starts behind a program the guard doesn't
@@ -93,9 +97,9 @@
 #     a `curl` address that has no `repos/` after it. Nor a GraphQL query from a file, the names read by `jq` in another way
 #     than `.reactions.url`, and other programs (`wget`).
 #   - Other forms that aren't seen are kept outside of this repo.
-#   - The guard reads a command up to four times: once working out its loops, patterns, operators and folders, once taking
-#     each of those for a word that only a run would tell, once taking an element of an array for such a word, and once
-#     taking what may be so: the word of a `${X:+word}` or a
+#   - The guard reads a command up to five times: once working out its loops, patterns, operators and folders, once taking
+#     each of those for a word that only a run would tell, twice taking an element of an array for such a word, where the
+#     numbers count from 1 as in zsh or from 0 as in bash, and once taking what may be so: the word of a `${X:+word}` or a
 #     `${A[0]:-word}` as given, a word that may be empty as no word (`git checkout $F main`), a substitution for what an
 #     `echo` in it prints, and a clone into a folder that is there as one that works when something in front of it may have
 #     emptied the folder. A command that takes more than one to see through gets by, such as a `break` that skips a
