@@ -188,9 +188,9 @@ Two of the 6 reach the remote, where the rulesets apply. The guard that was on `
 | A rebase of 30 commits | 0.15 s | 2.3 s |
 | A push of a new branch | 0.32 s | 0.35 s |
 | A fetch of 5000 new branches | 1.30 s | 1.57 s |
-| `git pack-refs` with 1000 branches of one's own | 0.22 s | 12.1 s |
+| `git pack-refs` with 1000 branches of one's own | 0.21 s | 7.3 s |
 
-git starts the hook about 640 times in that rebase. A script that does nothing costs almost as much, so a faster one would gain little. When git packs its branches, it starts the hook for each of them. About 4 ms of each start go to `ps`.
+git starts the hook about 640 times in that rebase. A script that does nothing costs almost as much, so a faster one would gain little. When git packs its branches, it starts the hook for each of them. `ps` takes 1 to 4 ms of each start.
 
 ## Tests
 
