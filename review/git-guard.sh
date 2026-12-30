@@ -2097,19 +2097,9 @@ name_of() {
 # tell is its text after a `?`, and one that `mktemp -d` makes is `?new`. With a 1 as $3, it's a path that
 # git gets: a `..` behind a link leaves the folder that the link names, and not, as with `cd`, the one that the link
 # stands in.
-cmd_words=()   # those of the whole command, each once
 folder() {
   local part parts base=$1 unknown='' pattern='[]*?[]'
   known "$2"
-  if [[ $filled == *'${(element)'* ]]; then   # it counts as the first folder on a protected branch that the command names
-    (( ${#cmd_words[@]} )) || read -r -d '' -a cmd_words < <(LC_ALL=C awk '{ gsub(/["\047();=&|]/, " "); for (k = 1; k <= NF; k++) if (!seen[$k]++) print $k }' <<<"$cmd")
-    (( ${#cmd_words[@]} )) || give_up
-    for part in "${cmd_words[@]}"; do
-      part=${filled%%'${(element)'*}$part${filled##*\}} part=${part/#\~\//$HOME/}
-      [[ $part == /* ]] || part=$base/$part
-      [[ ! -d $part ]] || ! names_protected "$part" || { filled=$part; break; }
-    done
-  fi
   if (( ! cautious )) && [[ $filled =~ $pattern && $filled != \?* && ! -d $filled && ! -d $base/$filled ]]; then
     name_of "$base" "$filled"
     if [[ -n $named ]]; then filled=$named; else unknown=\?; fi
@@ -2346,7 +2336,7 @@ change_folder() {
     if ! is_made "$to" && ! in_a_clone "$to"; then
       gone=1
       if (( ! $1 )); then
-        if [[ $to == \?* ]]; then cd_note=$unknown_folder; else cd_note=" The folder $to$not_there"; fi
+        if [[ $to == \?*'${(element)'* ]]; then cd_note=''; elif [[ $to == \?* ]]; then cd_note=$unknown_folder; else cd_note=" The folder $to$not_there"; fi
         astray=${astray:-$to} to=$here
       fi
     fi
@@ -2381,6 +2371,8 @@ look() {
     ask; looked=$key spot=$1 absent='' tree='' on_disk='' protected='main|master|dev'
     if [[ $1 == *'?each'* ]]; then
       spot=/ tree='clone each' on_disk=main absent=" The guard can't tell the repos of 'git for-each-repo', so it took them to be on main."
+    elif [[ $1 == \?*'${(element)'* ]]; then
+      spot=/ tree='clone ?' on_disk=main absent=$in_an_array
     elif in_a_clone "$1"; then
       spot=/ tree="clone $clone_root" on_disk=$clone_on absent=$in_clone
     elif ! is_made "$1"; then
@@ -2415,7 +2407,7 @@ look() {
   fi
   branch=$on_disk previous='' on_record=1 counts_in='' not_counted='' dash=''
   for (( k = 0; k < ${#moved_trees[@]}; k++ )); do
-    [[ ${moved_trees[k]} == "$tree" ]] || continue
+    [[ ${moved_trees[k]} == "$tree" && $tree != 'clone ?' ]] || continue   # which one that was, only a run would tell
     holds=0
     if [[ -z ${moved_by[k]} || $chain. == "${moved_by[k]}".* ]]; then previous=$branch on_record=0 holds=1
     elif [[ ! $previous =~ ^($protected)$ ]]; then previous=$branch; fi
@@ -3351,7 +3343,8 @@ set_once() {
 judge_update() {
   local sub=$1 new=$2 name from there how own=1 words=() remote='' k=$((${#moved_to[@]} - 1))
   shift 2
-  [[ $aim != \?* && -z $on_host ]] || return 0
+  [[ ( $aim != \?* || $aim == *'${(element)'* ) && -z $on_host ]] || return 0
+  [[ $aim != \?* || $sub != merge ]] || new=1
   if (( cautious )); then   # with the values that the command sets, but for one that is empty or a flag
     for name; do
       if set_once "$name"; then known "$name"; else filled=$name; fi
@@ -3582,7 +3575,7 @@ step() { # for the -C of judge_git, which starts in either folder too
 # run here.
 judge_astray() {
   local here=$astray astray='' dirs=() k=${#moved_to[@]} first   # without the folders that a `mkdir` behind a failed `cd` makes
-  is_dir "$1" || return 0
+  is_dir "$1" || [[ $1 == *'${(element)'* ]] || return 0
   look "$2"; first=$tree; look "$1"
   [[ -n $tree && $tree != "$first" ]] || return 0
   judge_git "$3" 0 "${@:4}"
@@ -4210,6 +4203,7 @@ on_host='' this_machine='^(ssh://)?([^@]*@)?(localhost|127\.0\.0\.1|\[?::1]?)(:[
 here=$cwd left=$cwd pushed='' inside=1 chain='' cd_in='' cd_from='' cd_gone=0 cd_past='' cd_note='' solid=$cwd astray='' dash=''
 not_there=" isn't there yet, so the guard judged the one around or before it. Make it in a command of its own first."
 in_clone=" The command clones a repo, so the guard took this folder for the clone, on its default branch. Make your own branch in it first."
+in_an_array=" The guard can't tell which folder of an array this is, so it took it to be on main. Write out the path, or loop over the folders themselves: for d in ../a ../b; do git -C \"\$d\" commit -m x; done."
 unknown_folder=" The guard can't tell which folder this command means, so it judged the one before it. Write out the folder's path."
 # What is left of a variable when only zsh can tell its value: ${(L)A}, ${:-x}, ${${A}:l}, ${A:r}, and bash's
 # ${A@L} and ${A,}. Not one that operate works out.
