@@ -1086,24 +1086,6 @@ takes() {
   shift 2
   for line; do n=$((n + 1)); grep -qxF -- "$line" "$tmp/got" || bad "$name: want \"$line\", got $(head -c 600 "$tmp/got")"; done
 }
-cat >"$tmp/take/x.html" <<'HTML'
-<p class="a">Run <code>git log</code> or <b>git</b> show.</p>
-<li>git tag &amp;&amp; ls &lt;n&gt;
-<pre><span class="k">b</span>=x
-git add "$b"<br>git diff</pre>
-HTML
-takes "HTML" x.html '1-1 git log' '1-1 git show.' '2-2 git tag && ls HEAD' '3-4 block: b=x{nl}git add "$b"{nl}git diff' '4-4 git add "$b"' '4-4 git diff'
-cat >"$tmp/take/tags.md" <<'MD'
-Run <code>git log <n></code>, never `git push`.
-<pre>
-
-b=x
-git tag "$b"
-</pre>
-MD
-takes "HTML in Markdown" tags.md '1-1 git log HEAD' '1-1 git push' '2-6 block: b=x{nl}git tag "$b"' '5-5 git tag "$b"'
-printf '%s\n' 'x = "<p>git log</p>"' 'cat <a >b; git tag <n>' >"$tmp/take/tags.js"
-takes "HTML in a script" tags.js '1-1 git log' '2-2 git tag HEAD'
 b='b=x; git tag "$b"'
 printf '%s\n' "- run: $b" "  - name: a" "  'run': $b" "# $b" "//$b" "RUN --mount=a $b" "$(printf '\t')@$b" "1. $b" "+$b" >"$tmp/take/marks.yml"
 takes "marks in front of a command" marks.yml "1-1 $b" "3-3 $b" "4-4 $b" "5-5 $b" "6-6 $b" "7-7 $b" "8-8 $b" "9-9 $b"
@@ -1137,6 +1119,14 @@ printf '%s\n' '```git log``` is code.' '' 'Then `git tag`.' >"$tmp/take/closed.m
 is "marks that are closed in their line open no block" "$(printf '%s\n' '1-1 git log' '3-3 git tag')" "$(cd "$tmp/take" && python3 "$tmp/take.py" "$checks" closed.md 2>&1)"
 
 # What isn't read is named, with the reason.
+html='it stands in HTML, which is not read'
+printf '%s\n' '<h1>Notes</h1>' '<p>Run <code>git log</code>.</p>' '<pre>git <b>add</b>' 'x</pre>' >"$tmp/take/x.html"
+is "HTML" "2-2 $html
+3-3 $html" "$(cd "$tmp/take" && python3 "$tmp/take.py" "$checks" x.html 2>&1)"
+printf '%s\n' 'Run <code>git log</code>, never `git push`.' '<pre>' '' 'git tag' '</pre>' 'No <code>command</code>.' >"$tmp/take/tags.md"
+is "HTML in Markdown" "1-1 git push
+1-1 $html
+4-4 $html" "$(cd "$tmp/take" && python3 "$tmp/take.py" "$checks" tags.md 2>&1)"
 zero='the file holds a zero byte, so its commands are not read'
 long='a line or a block has 100,000 bytes or more, and no shell takes that'
 printf 'Run `git push origin main`\n' | iconv -f UTF-8 -t UTF-16 >"$tmp/take/utf-16.txt"
