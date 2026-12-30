@@ -60,7 +60,9 @@ fi
 # Without the command, a branch that goes can be such a one, unless git packs it.
 [ $# = 2 ] || [ -z "$gone" ] || [ -n "$command" ] || hit=1 lines=$lines$gone
 # git doesn't tell which branches a push with --mirror deletes. The words of its process and the remote's setting tell that it is one.
-[ $# != 2 ] || case "$words$(git config --type=bool "remote.$1.mirror" 2>/dev/null)" in
+# git config ends with 1 when the setting isn't there. An error is no such answer, but for a PATH without git.
+[ $# != 2 ] || mirror=$(git config --type=bool "remote.$1.mirror" 2>/dev/null) || case $? in 1 | 127) ;; *) mirror=true ;; esac
+[ $# != 2 ] || case $words$mirror in
   *" --m"* | *" true") hit=mirror ;;
   *) [ -n "$command" ] || hit=maybe ;;
 esac

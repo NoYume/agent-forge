@@ -749,7 +749,10 @@ git -C "$HUB/o/r.git" update-ref -d refs/heads/master
 failing "a failed call for the remotes before a push" 'git remote -v' 'git push origin main:master'
 failing "a failed look at the branches of the remote" 'git ls-remote --branches *' 'git push --mirror origin'
 refused "a push with the setting for --mirror, where ps doesn't answer" "git config remote.origin.mirror yes; $quiet git push"; git config --unset remote.origin.mirror
-git switch -q dev; git commit -q --allow-empty -m own; git switch -q main
+git remote add up "$U"; git config remote.up.mirror yes
+refused "a failed look at the setting for --mirror" "FAIL='config --type=bool *' git push up"
+git branch -q master origin/dev; git branch -q dev origin/dev; passes "a failed look at the setting for --mirror, and the three branches are here" "FAIL='config --type=bool *' git push origin main:refs/heads/feature/up"
+git remote remove up; git branch -q -D dev master; git branch -q dev origin/dev; git switch -q dev; git commit -q --allow-empty -m own; git switch -q main
 failing "a failed call for a branch that goes" 'git rev-parse -q --verify refs/heads/dev' 'git branch -D dev'
 git clone -q "$U" ../other; git switch -q -c feature/y; git commit -q --allow-empty -m y
 failing "a failed call before a push into another folder" 'git rev-parse --local-env-vars' 'git push ../other HEAD:dev'
