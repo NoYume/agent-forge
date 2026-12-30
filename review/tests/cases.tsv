@@ -7558,3 +7558,7 @@ deny	feature	s=(a:main b); for i in "${!s[@]}"; do git push origin "fix/${s[$i]}
 deny	feature	read -a s <<< "a main"; git push origin "fix/${s[@]}"
 deny	feature	read -a s <<< "a main"; i=0; git push origin "fix/${s[@]:$i}"
 deny	feature	s[1]=main; s[0]=a; git push origin "fix/${s[@]:0:${#s[@]}}"
+# `git am` takes a text behind none of the flags that take one for a commit.
+deny	feature	F=(--quiet --no-verify --no-verify); i=1; git am -c "${F[$i]}" p.patch
+deny	feature	F=(--quiet --no-verify --no-verify); i=1; git am -m "${F[$i]}" p.patch
+deny	feature	F=(--quiet --no-verify --no-verify); i=1; git am -t "${F[$i]}" p.patch

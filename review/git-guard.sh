@@ -3675,7 +3675,7 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
     last=''
     [[ $1 == checkout && " $* " == *' -- '[!\ \$\`]* ]] || for word in "${@:2}"; do   # one with files moves no branch
       [[ $word != -- ]] || { [[ ! $1 =~ ^(checkout|commit|am)$ ]] || break; continue; }   # files follow, and names for the others
-      [[ ! $word =~ $flagged || ( $last =~ $takes_text && $1 =~ ^(commit|am)$ ) || ( $1 == commit && $word =~ $holds_text ) ]] || is_other_branch "$word" || deny "$flagged_text"
+      [[ ! $word =~ $flagged || ( $1 == commit && ( $last =~ $takes_text || $word =~ $holds_text ) ) ]] || is_other_branch "$word" || deny "$flagged_text"
       last=$word
     done
   esac
