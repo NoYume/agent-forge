@@ -53,10 +53,12 @@ except Exception:   # Python would end with 1, which means that something is red
 SETS = ('pushes', 'hooks', 'settings', 'merges')
 # In these the stand-in for git hands each call on to the real git. In the others git does nothing.
 REAL_GIT = ('pushes', 'hooks')
-# The options are the ones that Claude Code sets. The `wait` is for what a command leaves running in the background.
+# The options are the ones that Claude Code sets. The `wait` is for what a command leaves running in the background. A coproc that
+# reads its input to the end stops only when the shell gives up its own end of it, so that comes first. bash numbers these ends
+# from 63 down, and what a command itself opens is mostly below 10. In zsh only another coproc closes them.
 SHELLS = {
-    'bash': ['bash', '-c', 'eval "$1"\nwait', 'bash'],
-    'zsh': ['zsh', '-f', '-c', 'setopt noequals nobareglobqual nohashdirs\neval "$1"\nwait', 'zsh'],
+    'bash': ['bash', '-c', 'eval "$1"\nexec %s\nwait' % ' '.join('%d>&-' % number for number in range(10, 64)), 'bash'],
+    'zsh': ['zsh', '-f', '-c', 'setopt noequals nobareglobqual nohashdirs\neval "$1"\ntrue >&p && coproc :\nwait', 'zsh'],
 }
 # Starts the rest of its arguments, so that the kernel ends them and not this program when the memory runs out.
 ENDS_FIRST = ['sh', '-c', 'echo 1000 >/proc/self/oom_score_adj; exec "$@"', 'sh']
