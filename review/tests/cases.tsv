@@ -7635,3 +7635,19 @@ deny	feature	e=(CI=1 GIT_CONFIG_COUNT=0); i=1; env "${e[$i]}" git commit -m x
 deny	feature	e=(CI=1 "GIT_SSH_COMMAND=git push origin main"); i=1; env "${e[$i]}" git fetch
 deny	feature	e=(CI=1 "-S git push origin main"); i=1; env "${e[$i]}"
 deny	feature	e=(CI=1 CI=0); i=1; env "${e[$i]}" git push origin main
+# An element in a call of gh is refused where it may be a label or a flag, and not for a word in a text.
+allow	feature	prs=(12 13); for i in 0 1; do gh pr edit "${prs[$i]}" --add-label needs-review; done
+allow	feature	t=("fix: a" "fix: b"); i=1; gh pr create --base dev --title "${t[$i]}" --body x --label needs-review
+allow	feature	n=(12 13); i=1; gh pr create --base dev --title "feat: ${n[$i]}" --body "Decided with the owner: the approved label stays his."
+allow	feature	b=("the approved label stays his" x); i=0; gh pr edit 12 --body "${b[$i]}"
+allow	feature	mapfile -t b < notes.txt; gh pr create --base dev --title "${b[0]}" --body "${b[1]}" --label needs-review
+allow	feature	l=(bug docs); for i in 0 1; do gh pr edit 12 --add-label "${l[$i]}"; done
+deny	feature	b=("x --add-label approved" x); i=0; gh pr edit 12 --body ${b[$i]}
+deny	feature	l=(bug approved); i=1; gh pr edit 12 --add-label "${l[$i]}"
+deny	feature	l=(bug "docs,approved"); i=1; gh pr edit 12 --add-label "${l[$i]}"
+deny	feature	l=(bug needs-review); i=1; gh pr edit 12 --remove-label "${l[$i]}"
+deny	feature	f=(--add-label --add-label); i=1; gh pr edit 12 "${f[$i]}" approved
+deny	feature	f=(--remove-label --remove-label); i=1; gh issue edit 12 "${f[$i]}" needs-review
+deny	feature	f=(--add-label=approved x); i=0; gh pr edit 12 "${f[$i]}"
+deny	feature	mapfile -t l <<< approved; gh pr edit 12 --add-label "${l[0]}"
+deny	feature	mapfile -t l <<< needs-review; gh pr edit 12 --remove-label "${l[0]}"

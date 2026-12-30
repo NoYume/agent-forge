@@ -3452,7 +3452,7 @@ changes='approved|needs-review|--admin|api|merge|update-branch|sync|clone|set|ad
 judge_gh() {
   local word given=() all=("$@") group='' sub='' switches='' names=() flags=() values=() flag value k on auto=0 off=0 help=0 base='' repo=${set_GH_REPO:-}
   set --   # as in start_loop
-  for word in "${all[@]}"; do fill "$word"; cut_word "$filled"; done
+  for word in "${all[@]}"; do fill "$word"; cut_word "$filled"; more_words "$filled"; done
   set -- "${given[@]}"
   while (( $# )); do
     flag='' value=''
@@ -3493,7 +3493,16 @@ judge_gh() {
       (( auto || off )) || deny "$merge_only_auto" ;;
     pr/update-branch) deny "$update_reason" ;;
     pr/create | pr/new | pr/edit | issue/create | issue/new | issue/edit)
-      no_element "${given[*]}" 'approved|needs-review'
+      # An element in a text is no label. Elsewhere it may be one, or a flag, and then the next word is its value.
+      word=${names[*]-}
+      for (( k = 0; k < ${#flags[@]}; k++ )); do flag=${flags[k]#-}; [[ $flag =~ ^(-(title|body|body-file)|[tbF])$ ]] || word+=" ${flag#-}=${values[k]}"; done
+      if may_hold "$word" '-.*'; then
+        no_element "$word" approved
+        ! may_be "$word" '--remove-label.*' || no_element "$word" needs-review
+      else
+        ! may_hold "$word" approved || deny "$flagged_text"
+        [[ " $word" != *' remove-label='* ]] || ! may_hold "$word" needs-review || deny "$flagged_text"
+      fi
       for (( k = 0; k < ${#flags[@]}; k++ )); do
         case ${flags[k]} in
           --label | --add-label | -l) ! names_label "${values[k]}" approved || deny "$approved_reason" ;;
