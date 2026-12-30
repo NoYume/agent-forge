@@ -2720,11 +2720,11 @@ judge_writes() {
       [[ $unread == 0 && ! $text =~ $elsewhere ]] || harmless_texts || deny "$writes_reason"
       continue
     fi
-    # A field `base` opens a PR, or changes one, also where the address or the repo in it can't be read. Behind an address that
-    # can't be read, it does so with a head beside it, or with a method that changes something.
+    # A field `base` opens a PR, or changes one, also where the repo in the address can't be read. Where nothing of the address can,
+    # it needs a head beside it.
     repo=''; [[ ! $address =~ ^repos/([^/*{:]+/[^/*{:]+)/ ]] || repo=${BASH_REMATCH[1]}
     for each in ${fields[@]+"${fields[@]}"}; do
-      [[ $each != base=?* || ( $address == '*' && ! $method =~ $replaces && ! ${fields[*]} =~ $beside ) ]] || judge_base "${each#*=}" "$repo"
+      [[ $each != base=?* || ( $address == '*' && ! ${fields[*]} =~ $beside ) ]] || judge_base "${each#*=}" "$repo"
     done
     # Nothing of it can be read, as behind xargs. A call that replaces or removes something there is refused.
     if [[ $address == '*' ]]; then [[ ! $method =~ $replaces ]] || deny "$unread_reason"; continue; fi
