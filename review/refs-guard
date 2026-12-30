@@ -227,7 +227,8 @@ follows() {
   local tips fetched way
   theirs
   # The newest one there, also when the same fetch brings it.
-  tips=$({ git for-each-ref --format='%(refname) %(objectname)' $refs; printf '%s\n' "$lines" | while read -r _ to name _; do echo "$name $to"; done; } | those)
+  tips=$(git for-each-ref --format='%(refname) %(objectname)' $refs) || fails "git for-each-ref"
+  tips=$({ printf '%s\n' "$tips"; printf '%s\n' "$lines" | while read -r _ to name _; do echo "$name $to"; done; } | those)
   case $newline$tips$newline in *"$newline$new$newline"*) return 0 ;; esac
   # An older one, as after a `git reset --hard <commit>` in a fresh clone, when no commit is lost that only this branch has. Another
   # agent's fetch can also move the remote's branch on during a merge.

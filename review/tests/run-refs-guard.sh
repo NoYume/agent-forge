@@ -777,7 +777,7 @@ for call in 'ps -ww -o args=*' 'git rev-parse --git-path packed-refs' 'git for-e
   failing "a failed call for a branch that the remote has: $call" "$call" 'git branch -D dev'
 done
 passes "the same without a failed call" 'git branch -D dev'
-for call in 'git for-each-ref --format=* --contains *' 'git merge-base --is-ancestor *' 'ps -ww -o args=*'; do failing "a failed call for an older commit: $call" "$call" 'git reset --hard HEAD~1'; done
+for call in 'git for-each-ref --format=%(refname) %(objectname)*' 'git for-each-ref --format=* --contains *' 'git merge-base --is-ancestor *' 'ps -ww -o args=*'; do failing "a failed call for an older commit: $call" "$call" 'git reset --hard HEAD~1'; done
 # The message says "Try it once more", so it names first what the refused step has left behind.
 again() { # again <name> <before> <command> <what the message names>
   way_out "a failed call, $1" "github main; git fetch -q; $2" "FAIL='remote -v' $3" "$4"
