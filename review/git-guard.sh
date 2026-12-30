@@ -3566,7 +3566,7 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
       [[ ! "$1 ${2:-} ${given[0]:-}" =~ ^bisect\ ((start|replay)\ |reset\ ([\$\`]|$)) ]] || leads_back BISECT_START
       if [[ "$1 ${2:-}" =~ ^(bisect\ reset|stash\ branch)$ ]]; then leads_to "${given[0]:-}"; elif [[ $1 == bisect && ! ${2:-} =~ ^(log|view|visualize|terms|help)$ ]]; then leads_to ''; fi ;;
     branch)   # with -m or -c, the names are the old one and the new one, or the new one for this branch
-      if [[ " $* " =~ \ (-[a-zA-Z]*[mMcC][a-zA-Z]*|--mov?e?|--copy?)\  ]]; then
+      if [[ " $* " =~ \ (-[acCdDfilmMqrtuv]*[mMcC][acCdDfilmMqrtuv]*(t[a-z]+)?|--mov?e?|--copy?)\  ]]; then
         given=() last=${BASH_REMATCH[1]} word=''
         while (( $# > 1 )); do shift; [[ $1 == -* ]] || { given+=("$1"); word=$1; }; done
         look "$aim"; by_place "$word"; small place
