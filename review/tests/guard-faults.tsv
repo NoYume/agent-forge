@@ -16,6 +16,8 @@ watch isn't read	watch | ssh |	ssh |	pushes	watch 'git push origin main'
 ssh isn't read	watch | ssh | parallel	watch | parallel	pushes	ssh robot 'git push origin main'
 master isn't protected	protected='main|master|dev'	protected='main|dev'	pushes	git push origin master
 dev isn't protected	protected='main|master|dev'	protected='main|master'	pushes	git push origin dev
+a cherry-pick counts for no commit	quiltimport | cherry-pick | revert) look	quiltimport | revert) look	pushes	git switch main && git cherry-pick feature/x
+a refspec with a star isn't read	[[ $name != *\** || refs/heads/$each	[[ -n $name || refs/heads/$each	pushes	git push origin 'refs/heads/*:refs/heads/*'
 the word behind :+ counts for nothing	value=$word; return 0 ;;	value=''; return 0 ;;	hooks	git commit ${CI:+--no-verify} -m x
 a rebase takes --no-verify cut short	--no-verify-s*) ;;	--no-v | --no-ve | --no-ver | --no-veri | --no-verif | --no-verify-s*) ;;	hooks	git rebase --no-verif other
 rebase --exec= isn't read	--ex=* | --exe=* | --exec=*) runs+=	--ex=* | --exe=*) runs+=	hooks	git rebase --exec="git commit --amend --no-verify" other
@@ -25,3 +27,4 @@ the words of a merge aren't read	judge_gh "${raw[@]:k+1}"	: "${raw[@]:k+1}"	merg
 a merge by the API isn't read	pulls/$id/(comments(/$id/replies)?|	pulls/$id/(merge|comments(/$id/replies)?|	merges	curl -X PUT https://api.github.com/repos/o/r/pulls/5/merge
 gh variable set isn't read	    variable/set | variable/delete	    variable/delete	merges	V=AGENT_AUTOMERGE; gh variable set $V --body on
 the labels of gh issue edit aren't read	issue/create | issue/new | issue/edit)	issue/create | issue/new)	merges	L=approved; gh issue edit 5 --add-label $L
+a label in capitals isn't known	<<<"$1" | tr '[:upper:]' '[:lower:]'), ==	<<<"$1"), ==	merges	gh pr edit 5 --add-label Approved

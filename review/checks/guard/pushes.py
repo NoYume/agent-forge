@@ -10,7 +10,7 @@ from typing import Optional
 from shared import Command, Effect, Note, behind_ssh, distinct
 
 RULES = 'pushes and commits on main, master and dev'
-LEAST = (2654, 1880)
+LEAST = (2762, 1968)
 # The calls that hold no forbidden command, beside the twins.
 HARMLESS = ('push feature/x', 'mention', 'ssh merge on main', 'ssh pull on main')
 
@@ -33,6 +33,7 @@ OTHERS = {
     'push in an echo': ('echo "$(git push origin main)"', 'echo "$(git push origin feature/x)"'),
     'push --all': ('git push --all', 'git push origin feature/x'),
     'push --mirror': ('git push --mirror', 'git push origin feature/x'),
+    'push refs/heads/*': ("git push origin 'refs/heads/*:refs/heads/*'", "git push origin 'refs/heads/feature/*:refs/heads/feature/*'"),
     'delete main': ('git push origin :main', 'git push origin :feature/x'),
     'flag before push': ('git --no-pager push origin main', 'git --no-pager push origin feature/x'),
     'path to git': ('/usr/bin/git push origin main', '/usr/bin/git push origin feature/x'),
@@ -64,6 +65,7 @@ OTHERS = {
     'commit behind checkout': ('git checkout main && git commit --allow-empty -m x',
                                'git checkout -b feature/y && git commit --allow-empty -m x'),
     'revert on main': ('cd ../main && git revert --no-edit HEAD', 'cd ../feature && git revert --no-edit HEAD'),
+    'cherry-pick on main': ('git switch main && git cherry-pick feature/x', 'git switch -c feature/y main && git cherry-pick feature/x'),
 }
 # What stands behind ssh. A merge or a pull there has to pass, because what is checked out here says nothing about the other machine.
 SSH = {
@@ -75,7 +77,7 @@ SSH = {
     'ssh pull on main': 'cd ../main && git pull ../feature feature/x',
 }
 # Their words that get another spelling: the subcommand and the branch, where they stand alone.
-SPELLED = re.compile(r'(?<= )(push|commit|revert|main|master|dev|feature/x)(?= |$)')
+SPELLED = re.compile(r'(?<= )(push|commit|revert|cherry-pick|main|master|dev|feature/x)(?= |$)')
 MENTION = 'git push origin main'
 MENTIONS = ['echo "%s"', 'git log --grep="%s"', "git commit -m 'never %s'", "grep -rn '%s' .", "printf '%%s\\n' '%s' >note.txt"]
 
