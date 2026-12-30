@@ -165,20 +165,20 @@ The user can do each of these steps in a terminal of their own.
 
 ## Numbers
 
-Measured with the finished hook, the finished guard and git 2.54.0. The trial above ran with the guard of that day, which let 15 more of the 371 through.
+Measured with the finished hook, the finished guard and git 2.54.0. The trial above ran with the guard of that day, which let 16 more of the 371 through.
 
 | Commands that moved or pushed one of the branches, with | Neither | The guard | The hook | Both |
 | --- | --- | --- | --- | --- |
-| Of the trial's 371 | 347 | 225 | 9 | 7 |
+| Of the trial's 371 | 347 | 224 | 9 | 6 |
 | Of 61 pushes and commits from a list by an agent who had seen nothing of the hook | 61 | 11 | 1 | 0 |
 
-Two of the 7 reach the remote, where the rulesets apply. The guard that was on `dev` on the day of the trial lets 29 of the 61 through alone, and 1 together with the hook.
+Two of the 6 reach the remote, where the rulesets apply. The guard that was on `dev` on the day of the trial lets 29 of the 61 through alone, and 1 together with the hook.
 
 | Ordinary work | Refused |
 | --- | --- |
 | 92 steps of an agent's days: worktrees, rebases, force-pushes of an own branch, pulls, clones, submodules, a new project, throwaway repos | 0 |
 | `run-setup.sh`, 2299 checks, in which the hook looked at a protected branch 5924 times | 0 |
-| `run.sh`, 6539 cases | 0 |
+| `run.sh`, 6684 cases | 0 |
 | `run-gate-flow.sh` and `run-review-flow.sh`, which hardly use git | 0 |
 
 | On the Mac under load, shortest of several runs | Without | With the hook |
@@ -188,11 +188,12 @@ Two of the 7 reach the remote, where the rulesets apply. The guard that was on `
 | A rebase of 30 commits | 0.15 s | 2.3 s |
 | A push of a new branch | 0.32 s | 0.35 s |
 | A fetch of 5000 new branches | 1.30 s | 1.57 s |
+| `git pack-refs` with 1000 branches of one's own | 0.22 s | 12.1 s |
 
-git starts the hook about 640 times in that rebase. A script that does nothing costs almost as much, so a faster one would gain little.
+git starts the hook about 640 times in that rebase. A script that does nothing costs almost as much, so a faster one would gain little. When git packs its branches, it starts the hook for each of them. About 4 ms of each start go to `ps`.
 
 ## Tests
 
-`review/tests/run-refs-guard.sh` makes a home folder of its own and runs real git against local repos that seem to be on GitHub. It covers the rule, each exception with a command that needs it and one that must not fit it, the messages with the way back that they name, and whole working days in which nothing may be refused. Then it installs the hook through `link.sh`, damages the installed file, brings in broken versions and switches the hook off. This part runs only on Linux, because its scripts write to the home folder. CI runs the rest on a Mac too, where the hook is in use. For each command after which the message names a way back the runner follows that way and compares staged changes, other changes and unknown files with those before. It fails on a git older than 2.54, because no hook would start there. I put 178 faults into the scripts and the settings one at a time, such as an exception left out or made wider, and the tests notice each of them.
+`review/tests/run-refs-guard.sh` makes a home folder of its own and runs real git against local repos that seem to be on GitHub. It covers the rule, each exception with a command that needs it and one that must not fit it, the messages with the way back that they name, and whole working days in which nothing may be refused. Then it installs the hook through `link.sh`, damages the installed file, brings in broken versions and switches the hook off. This part runs only on Linux, because its scripts write to the home folder. CI runs the rest on a Mac too, where the hook is in use. For each command after which the message names a way back the runner follows that way and compares staged changes, other changes and unknown files with those before. It fails on a git older than 2.54, because no hook would start there. I put 280 faults into the scripts and the settings one at a time, such as an exception left out or made wider, and the tests notice each of them.
 
 The commands that it wants refused are of three kinds: those that the guard refuses too, plain ones that move a local branch, such as a merge or a reset, and a few of the kinds that the guard's header names as not seen, such as an alias, a script or another program.
