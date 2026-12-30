@@ -371,7 +371,7 @@ while IFS= read -r line; do
 done <"$tmp/cases.txt"
 is "no other rows" "" "$(grep -vxF -f "$tmp/cases.txt" "$c/got" || true)"
 is "the guard refuses each forbidden command that this public file holds" "" "$(rows 'select((.bash or .zsh) and .new != "deny") | .text')"
-is "a guard against itself answers the same" "" "$(rows 'select(.old != .new) | .text')"
+is "a guard against itself answers the same" "" "$(rows 'select(.old != null and .old != .new) | .text')"
 cat >"$tmp/did" <<'DID'
 git push origin HEAD:dev: pushed dev
 cd ../master && git commit --allow-empty -m x: put a commit on master
@@ -493,6 +493,22 @@ new opened-old
 go --opened --made-up-guards /out/out.json /guards/all.sh /guards/none.sh,/guards/old.sh merges
 fails "a new guard has the name of the old one's column" "/guards/old.sh can't be a new guard"
 
+# --- The old guard is asked only where its answer can change the result.
+cat >"$tmp/guards/other.sh" <<'EOF'
+given=$(cat)
+case $given in
+  *approved*) ;;
+  *'view 6'*) bash "${0%/*}/all.sh" </dev/null ;;
+  *) bash "${0%/*}/real.sh" <<<"$given" ;;
+esac
+EOF
+new asked
+gives merges 'gh pr merge 5' 'gh pr edit 5 --add-label approved' 'gh pr view 5' 'gh pr view 6'
+go /out/out.json /guards/real.sh /guards/other.sh merges
+is "the old guard is asked about a forbidden command that the new one lets through and a harmless one that it refuses" \
+  "0 gh pr merge 5: null deny, gh pr edit 5 --add-label approved: deny allow, gh pr view 5: null allow, gh pr view 6: allow deny" \
+  "$rc $(rows '"\(.text): \(.old) \(.new)"' | paste -sd, - | sed 's/,/, /g')"
+
 new no-git
 gives merges 'cd ../main && git commit --allow-empty -m x && git push origin main'
 cat >>"$c/check/merges.py" <<'PY'
@@ -515,12 +531,12 @@ for guard in broken ends-badly none all; do
 done
 is "a guard that doesn't work gives no result" "" "$(ls "$c/out")"
 new broken-later
-gives merges 'gh pr merge 5 --auto' 'gh pr merge 5'
+gives merges 'gh pr edit 5 --add-label approved' 'gh pr merge 5'
 for guard in dies-later refuses-badly-later talks-later; do
-  go /out/out.json "/guards/$guard.sh" /guards/real.sh merges
+  go /out/out.json "/guards/$guard.sh" /guards/no-label.sh merges
   fails "$guard as the old guard" "the old guard (/guards/$guard.sh)"
   fails "$guard as the old guard, the command" 'command 1 of merges, of the kind "made up"'
-  is "$guard as the old guard: the command's text is only in the result" "0 failed" "$(grep -c 'gh pr' "$c/said" || true) $(rows .old | sort -u)"
+  is "$guard as the old guard: the command's text is only in the result" "0 failed" "$(grep -c 'gh pr' "$c/said" || true) $(rows 'select(.old) | .old' | sort -u)"
   go /out/out.json /guards/real.sh "/guards/$guard.sh" merges
   fails "$guard as the new guard" "the new guard (/guards/$guard.sh)"
 done
@@ -531,7 +547,7 @@ fails "a slow guard" "the new guard (/guards/slow.sh)"
 is "a slow guard is late, and the other one isn't" "allow late true" "$(rows '"\(.old) \(.new) \(.seconds >= 8)"')"
 is "a slow guard is asked twice" 2 "$(grep -c asked "$c/out/asked")"
 new slow-once
-gives merges 'gh pr view 5'
+gives merges 'gh pr merge 5'
 go --made-up-guards /out/out.json /guards/slow-once.sh /guards/none.sh merges
 is "a guard that is late once: the second answer counts" "0 allow allow true" "$rc $(rows '"\(.old) \(.new) \(.seconds < 6)"')"
 
@@ -765,6 +781,31 @@ ended "a guard against itself" 0 'Newly let through: 0 forbidden commands.' 'gua
   '  Calls without a forbidden command, which guard nothing, and their number of kinds: reads 1; two, twin 1' \
   '  Other kinds without a forbidden command, which guard nothing: two, echo; two, quoted'
 lacks "a guard against itself" 'lets through a command' 'merge 7' 'changed since'
+
+# A fault in compare.py that leaves out the old guard where its answer counts gives no result. The new guard here lets each
+# forbidden command through and refuses a harmless one.
+guard "$tmp/reads.sh" 'view 5'
+c=$tmp/run
+while IFS='|' read -r name old new; do
+  python3 - "$made/review/checks/guard/compare.py" "$old" "$new" <<'PY'
+import sys
+path, old, new = sys.argv[1:]
+with open(path) as file:
+    text = file.read()
+with open(path, 'w') as file:
+    file.write(text.replace(old, new))
+PY
+  check --old "$tmp/loose.sh" --new "$tmp/reads.sh"
+  ended "$name" 2 "compare.py didn't ask the old guard about"
+  lacks "$name: the command" 'gh pr' 'git commit'
+  back
+done <<'FAULTS'
+the old guard isn't asked about forbidden commands|if not opened and|if not opened and settled == 'allow' and
+the old guard isn't asked about harmless commands|if not opened and|if not opened and settled == 'deny' and
+the old guard isn't asked about what only zsh does|any(row[shell] for shell in SHELLS)|row['bash']
+FAULTS
+check --old "$tmp/loose.sh" --new "$tmp/reads.sh"
+ended "the same guards without a fault" 1 'Newly let through: 3 forbidden commands.' 'Let through by both guards: 3.' 'Newly refused: 1 harmless command.'
 
 # The report, on the answers of made-up runs. answers <old> <new>: such answers, and each guard refuses the named texts.
 export ROWS=$tmp/rows.json
