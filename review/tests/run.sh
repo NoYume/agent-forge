@@ -353,6 +353,16 @@ for tool in jq tr; do
   cp -R "$tmp/no-$tool" "$tmp/mute-$tool"; printf '#!/bin/sh\nexit 0\n' >"$tmp/mute-$tool/$tool"; chmod +x "$tmp/mute-$tool/$tool"
   says_no "a $tool that prints nothing" "$(input 'git push origin main')" "$tmp/mute-$tool" "bash can't start a program"
 done
+# So does an awk that ends without an error before it has printed each command: in front of the first one, or behind it.
+mkdir "$tmp/cut"
+printf '#!/bin/sh\ncase $* in *cautious=*) "%s" "$@" | head -n "$LINES_LEFT"; exit 0 ;; esac\nexec "%s" "$@"\n' "$tmp/tools/awk" "$tmp/tools/awk" >"$tmp/cut/awk"
+chmod +x "$tmp/cut/awk"
+for each in 0 1; do
+  export LINES_LEFT=$each
+  expect "a push with $each commands read" "deny" "$(verdict 'A=main; git push origin $A' "$tmp/cut:$PATH")"
+  expect "a resume of the auto-merge with $each commands read" "deny" "$(verdict 'cat review/agent-automerge; review/agent-automerge "$A"' "$tmp/cut:$PATH")"
+  expect "a listing with $each commands read" "allow" "$(verdict 'cd x; ls "$A"' "$tmp/cut:$PATH")"
+done
 
 # The guard reads this command three times, and at the same time, so with 3 s for each reading it answers within its 7 s.
 # The readings end with the guard, after a signal and after a refusal by the first one. This awk leaves a file after its 3 s.
