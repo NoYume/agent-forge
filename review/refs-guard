@@ -271,6 +271,7 @@ left() {
     if [ -f "$dir/$kind/autostash" ]; then half rebase "$way && $pop" "$stashed"
     elif [ "$kind" = rebase-merge ]; then half rebase "git rebase --abort"
     else half rebase "$way"; fi
+    echo "You are on $branch then, also when you began on another branch."
     return
   done
   if [ -f "$dir/rebase-apply/applying" ]; then half am "git am --abort" && return

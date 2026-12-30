@@ -79,7 +79,7 @@ It names the branch and the folder, and tells the agent to work on a branch of i
 
 | What the command left | What the message says |
 | --- | --- |
-| A merge, rebase, cherry-pick, revert or `git am` that is half done | git's own command that ends it, such as `git merge --abort`, and that what was resolved by hand goes with it. After a refused commit or `--continue` the step was half done before, so the message says that this is for the agent that began it |
+| A merge, rebase, cherry-pick, revert or `git am` that is half done | git's own command that ends it, such as `git merge --abort`, and that what was resolved by hand goes with it. After a refused commit or `--continue` the step was half done before, so the message says that this is for the agent that began it. A rebase can begin on another branch than the one it names, so the message also says on which one the agent is then |
 | A half-done step that isn't the refused command's own, in this folder or in the one that a push goes to | Nothing about it, because ending it could throw away somebody else's work |
 | The agent's changes put away, after a merge or rebase with `--autostash` | Where they are, and the commands that end the merge or rebase and bring them back with what was staged. git's own `--abort` would bring them back too, but it loses a version that was staged and then changed again |
 | A rebase that is done but still open, when `git rebase --update-refs` was to take one of the three branches along | The agent's own branch is rebased, and `git rebase --quit` closes the rebase and keeps everything. With `--abort` the later changes would be lost |

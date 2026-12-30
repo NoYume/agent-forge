@@ -294,6 +294,13 @@ way_out "after a rebase that applies patches to stashed changes" 'commit own; wo
 way_out "after a rebase without patches" : 'git rebase --apply origin/feature/x' 'git switch main'
 way_out "after a rebase without patches that stashes the changes" work 'git rebase --apply --autostash origin/feature/x' "$rebased"
 check "after a rebase that stashes the changes: the message says where they are" grep -q 'git stash list has them' "$tmp/said"
+for how in '' '--autostash ' '--apply '; do   # a rebase that names main ends there, wherever it began
+  fresh; commit own; git switch -q -c feature/y HEAD~1; [[ $how != --autostash* ]] || loose
+  refused "after a rebase ${how}of main from another branch" "git rebase ${how}origin/dev main"; cmd=$(way)
+  check "after a rebase ${how}of main from another branch: the message says where the way back ends" grep -qx 'You are on main then, also when you began on another branch.' "$tmp/said"
+  passes "after a rebase ${how}of main from another branch: the way back" "$cmd"
+  check "after a rebase ${how}of main from another branch: it ends there" test "$(git symbolic-ref HEAD)" = refs/heads/main
+done
 fresh; commit own; git switch -q -c feature/y; commit y; refused "after a rebase of another branch that takes main along" 'git rebase --update-refs origin/dev'
 check_not "after a rebase of another branch that takes main along: the message doesn't lead off it" grep -q 'git switch main' "$tmp/said"
 check "after a rebase of another branch that takes main along: the message says how to close it" grep -q 'keeps everything: git rebase --quit' "$tmp/said"
