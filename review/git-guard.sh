@@ -4108,6 +4108,8 @@ judge() {
             [[ ! $filled =~ ^(.*/)?git$ ]] || { words[k]=git k=$((k - 1)); }
             continue
           fi
+          # Behind env, an element of plain variables is one of them.
+          if [[ -n $in_env && $filled == '${(element)'*[}] ]] && only_sets "$filled"; then words[k]=x= k=$((k - 1)); continue; fi
           # Not in a text that may be no script, but for one element alone. With a name behind its folder, it is that program.
           [[ ${words[${#words[@]}-1]} == ']]' || ! $filled =~ $flagged || ( $elements == 1 && $filled =~ /[A-Za-z0-9_.+-]+$ && ( ${raw[k]} != "$loose"* || ! $filled =~ $blank ) ) ||
             ( ${may_run:-} == lines && $cmd != *zsh* && ! $filled =~ ^[$][{][\(]element[^{}]*[}]$ ) ]] || deny "$flagged_text"
@@ -4146,6 +4148,17 @@ judge() {
     done
   done
   return "$status"
+}
+# Whether each word of the array that the element $1 is from sets a variable that starts no program and that git doesn't read.
+only_sets() {
+  local each words=() name=${1#*\)}
+  name=${name%%[^A-Za-z0-9_]*}
+  ! may_hold "$1" '-.*|git_.*' && [[ $known_arrays == *" $name "* ]] || return
+  for each in "${turns[@]}"; do
+    [[ $each == "set_$name="* ]] || continue
+    IFS=$'\035' read -ra words <<<"${each#*=?}"
+    for each in "${words[@]}"; do [[ ${each#"$loose"} =~ ^[A-Za-z_][A-Za-z0-9_]*= && ! ${each#"$loose"} =~ $holds_command|^PATH= ]] || return; done
+  done
 }
 # The words that a function is called with, and those of the functions around it: name_args sets $1 to $9 to them, or, with
 # a 0, to nothing that is known.
