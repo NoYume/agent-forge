@@ -2704,7 +2704,7 @@ read_fields() {
 replaces='^(PUT|PATCH|DELETE)$|[$`{]'
 judge_writes() {
   local method=$1 each address repo rest text allowed fields=() below host='^([A-Za-z]+:/+[^/]+|[^/]*[.][^/]*)/+([^/].*)$' unnamed='^\*[^/]*/+((repos|repositories|(api/)?graphql|gists|user|users|orgs)(/.*)?)$'
-  local elsewhere=$'(^|\035)[0-9.]*query=[[:space:]]*[@$`]' behind_two='^(repositories/[^/]+|repos/[^/]+/[^/]+)/(.+)$' behind_one='^(repos/)?\*[^/]*/(.+)$'
+  local elsewhere=$'(^|\035)[0-9.]*query=[[:space:]]*[@$`]' behind_two='^(repositories/[^/]+|repos/[^/]+/[^/]+)/(.+)$' behind_one='^(repos/)?\*[^/]*/(.+)$' beside='(^| )(head=|[$`])'
   read_fields
   for each in "${addresses[@]}"; do
     known "$each"; [[ ! $filled =~ ^https?://(localhost|127\.0\.0\.1|\[[0-9a-f:]+\])(:([0-9]+|[\$\`][^/@]*))?(/|$) ]] || continue   # a test's own server
@@ -2719,9 +2719,12 @@ judge_writes() {
       [[ $unread == 0 && ! $text =~ $elsewhere ]] || harmless_texts || deny "$writes_reason"
       continue
     fi
-    # A field `base` opens a PR, or changes one, also where the address or the repo in it can't be read.
+    # A field `base` opens a PR, or changes one, also where the address or the repo in it can't be read. Behind an address that
+    # can't be read, it does so with a head beside it, or with a method that changes something.
     repo=''; [[ ! $address =~ ^repos/([^/*{:]+/[^/*{:]+)/ ]] || repo=${BASH_REMATCH[1]}
-    for each in ${fields[@]+"${fields[@]}"}; do [[ $each != base=?* ]] || judge_base "${each#*=}" "$repo"; done
+    for each in ${fields[@]+"${fields[@]}"}; do
+      [[ $each != base=?* || ( $address == '*' && ! $method =~ $replaces && ! ${fields[*]} =~ $beside ) ]] || judge_base "${each#*=}" "$repo"
+    done
     # Nothing of it can be read, as behind xargs. A call that replaces or removes something there is refused.
     if [[ $address == '*' ]]; then [[ ! $method =~ $replaces ]] || deny "$unread_reason"; continue; fi
     [[ ! $address =~ ^($other_writes)$ ]] || continue

@@ -6691,6 +6691,10 @@ deny	with_dev	curl -X POST "$GITEA_URL/api/v1/repos/o/r/pulls" -H "Authorization
 deny	with_dev	curl -X POST "$URL" -d '{"title": "x", "head": "feature/x", "base" : "refs/heads/master"}'
 deny	with_dev	B=main; curl -X POST "$URL" -d "{\"title\":\"x\",\"head\":\"feature/x\",\"base\":\"$B\"}"
 deny	with_dev	curl -X POST "$URL" -d "{\"title\":\"x\",\"head\":\"feature/x\",\"base\":\"main\"}"
+deny	with_dev	gh api "$ENDPOINT" -f base=main -f head=feature/x
+deny	with_dev	gh api "$ENDPOINT" -f base=main -f "$FIELD"
+deny	with_dev	gh api "$ENDPOINT" -f base=main -F "$K=$V"
+deny	with_dev	gh api -X PATCH "$ENDPOINT" -f base=main
 # One into another branch, in another repo or with a base that only a run would tell, and calls that open none.
 allow	with_dev	gh pr create --base dev --title x --body y
 allow	with_dev	gh pr create -B dev --fill
@@ -6756,6 +6760,7 @@ allow	with_dev	curl -X POST "$BASE_URL/diff" -d '{"base":"v1","head":"v2"}'
 allow	with_dev	URL=http://localhost:3000; curl -X POST "$URL/diff" -d '{"base":"v1","head":"v2"}'
 allow	with_dev	URL=https://robot.local; curl -X POST "$URL/pose" -d '{"base":"v1","head":"v2"}'
 allow	with_dev	curl "$API/embeddings" -d '{"model":"base","input":"head"}'
+allow	with_dev	gh api "$ENDPOINT" -f base=main -f x=y
 # A command that is nothing but a call for help.
 allow	feature	gh pr merge --help
 allow	feature	gh pr merge -h 2>&1 | head -40
