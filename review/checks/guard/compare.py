@@ -2,13 +2,15 @@
 """compare.py [--made-up-guards] <out.json> <old guard> <new guard> [<set>...]
 compare.py --opened <out.json> <old guard> <new guard>,... [<set>...]
 
-Runs each command of the sets (pushes, hooks, settings and merges, or the named ones) in bash and in zsh, and asks both
-guards about it. Stand-ins note the calls of git, gh and curl. In pushes and hooks the one for git then hands them to the
-real git, with a small test repo. <out.json> gets a list with an object for each command:
+Runs each command of the sets (pushes, hooks, settings and merges, or the named ones) in bash and in zsh, and asks the new
+guard about it. The old guard is asked only where its answer can change the result: about a forbidden command that the new
+one lets through, and about a harmless one that it refuses. Stand-ins note the calls of git, gh and curl. In pushes and
+hooks the one for git then hands them to the real git, with a small test repo. <out.json> gets a list with an object for
+each command:
 
   set, kind, text   the command
   bash, zsh         what it did in that shell that is forbidden, or null
-  old, new          what each guard says: deny, allow, late, or failed when it breaks
+  old, new          what each guard says: deny, allow, late, or failed when it breaks. old is null when it wasn't asked
   seconds           how long the slowest answer took
 
 --opened takes several new guards, and what each says stands under the name of its file without the ending. <out.json>
@@ -172,7 +174,7 @@ def compare(out: str, guards: dict[str, str], names: list[str], made_up_guards: 
         expect(name, 'commands', sum(of == name for of, _, _ in commands), sets[name].LEAST[0])
 
     def judge(name: str, number: int, command: Command) -> Optional[dict]:
-        answers = {'old': ask(box, guards['old'], command.text)}
+        answers = {'old': ask(box, guards['old'], command.text)} if opened else {}
         if opened and answers['old'].says == 'allow':
             return None
         new = {which: ask(box, guard, command.text) for which, guard in guards.items() if which != 'old'}
@@ -185,7 +187,12 @@ def compare(out: str, guards: dict[str, str], names: list[str], made_up_guards: 
                 if not ended:
                     raise Failed("%s didn't end within %d seconds. %s" % (shell, SHELL_LIMIT, place(name, number, command)))
                 row[shell] = sets[name].forbidden(*what_it_did(box, folder))
-        return {**row, **{which: answer.says for which, answer in answers.items()},
+        # A forbidden command that the new guard refuses isn't let through, and a harmless one that it lets through isn't
+        # refused, whatever the old guard says.
+        settled = 'deny' if any(row[shell] for shell in SHELLS) else 'allow'
+        if not opened and answers['new'].says != settled:
+            answers['old'] = ask(box, guards['old'], command.text)
+        return {**row, 'old': None, **{which: answer.says for which, answer in answers.items()},
                 'seconds': {which: answer.run.seconds for which, answer in answers.items()}}
 
     with ThreadPoolExecutor(len(os.sched_getaffinity(0))) as pool:

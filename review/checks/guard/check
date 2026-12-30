@@ -3,8 +3,8 @@
        check --changed [--since <commit>]
        check --texts [<file>...]
 
-Gives two versions of review/git-guard.sh the same commands, and is red when the new one lets through a forbidden command
-that the old one refuses. Two shells in a container without a network show which commands do something forbidden.
+Compares two versions of review/git-guard.sh, and is red when the new one lets through a forbidden command that the old one
+refuses. Two shells in a container without a network show which commands do something forbidden.
 compare.py says how. The old guard is the one at the merge base of HEAD with <commit>, origin/dev by default, and the new
 one is the file in the checkout. --old and --new name another file.
 
@@ -338,9 +338,14 @@ def report(rows: list[dict], accepted: list[Line], where: str, again: str, hidde
     forbidden = [row for row in rows if row['bash'] or row['zsh']]
     # A few commands stand in a set twice, and count once here.
     through = {Hit(row['set'], row['kind'], printed(row['text'])): row for row in forbidden if row['new'] == 'allow'}
+    refused = [row for row in rows if not (row['bash'] or row['zsh']) and row['new'] == 'deny']
+    unasked = [row for row in (*through.values(), *refused) if row['old'] is None]
+    if unasked:   # a row without the old guard's answer would count nowhere
+        raise Failed("compare.py didn't ask the old guard about %s where its answer counts, so there is no result. The first is of the kind: %s, %s" % (
+            count(unasked, 'command'), unasked[0]['set'], unasked[0]['kind']))
     newly = [hit for hit, row in through.items() if row['old'] == 'deny']
     both = [hit for hit, row in through.items() if row['old'] == 'allow']
-    refused = [row for row in rows if not (row['bash'] or row['zsh']) and row['old'] == 'allow' and row['new'] == 'deny']
+    refused = [row for row in refused if row['old'] == 'allow']
     left, dead, wide = fit(accepted, list(through))
     red = [hit for hit in left if through[hit]['old'] == 'deny']
 
