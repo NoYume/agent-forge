@@ -54,7 +54,7 @@ Many of these commands are variants of one gap, so 240 is no count of separate h
 
 ## The rule
 
-git starts the script before it moves branches (`reference-transaction`) and before a push (`pre-push`). It refuses when `main`, `master` or `dev` would move or go away, or would be pushed to on another machine. For a push into a folder it asks the repo in that folder, because there a branch moves. It looks for that repo where git does, so a push to `../x` asks `../x.git` when `../x` is no repo. git starts the hook only once it has found the repo itself. When the hook can't find one, it has read the address in another way than git, and it refuses the push.
+git starts the script before it moves branches (`reference-transaction`) and before a push (`pre-push`). It refuses when `main`, `master` or `dev` would move or go away, or would be pushed to on another machine. A git server on this machine, at `localhost` for example, isn't another machine, and a push to it passes. For a push into a folder it asks the repo in that folder, because there a branch moves. It looks for that repo where git does, so a push to `../x` asks `../x.git` when `../x` is no repo. git starts the hook only once it has found the repo itself. When the hook can't find one, it has read the address in another way than git, and it refuses the push.
 
 A push with `--mirror` also deletes each branch on the other side that is missing here, and git doesn't tell the hook which ones. The hook sees from the words of the git process, or from the remote's `mirror` setting, that the push is one. Then it asks the remote for the three branches and refuses the push when one of them is missing here.
 
@@ -63,7 +63,7 @@ These are the exceptions. In the trial the rule without them stopped `run-setup.
 | What passes | Why it has to |
 | --- | --- |
 | Everything in a throwaway repo. A repo counts once it has a remote on another machine and has fetched from it or pushed to it | Tests and trials commit on `main` all day. Many of their repos carry a made-up GitHub address, so the address alone doesn't make a repo count |
-| An update: the branch goes to the newest commit that the same branch has on a remote, or forward to an older one of that branch. A commit that was just fetched from the branch by the remote's address counts too, and so does the remote's `HEAD` for the branch that it stands for. A `main` that tracks a branch of another name follows that one, as long as this clone knows no `main` of that remote | `git pull`, `git merge --ff-only origin/dev`, `git fetch origin dev:dev`, `git reset --hard origin/main`. Another agent's fetch can move the remote's branch on in between, so an older commit counts too, but only forward |
+| An update: the branch goes to the newest commit that the same branch has on a remote on another machine. It may also go to an older one of that branch when no commit is lost, which means that there was no such branch here or that the remote's same branch has its old commit. A commit that was just fetched from the branch by the remote's address counts too, and so does the remote's `HEAD` for the branch that it stands for. A `main` that tracks a branch of another name follows that one, as long as this clone knows no `main` of that remote | `git pull`, `git merge --ff-only origin/dev`, `git fetch origin dev:dev`, `git reset --hard origin/main`. A build tool sets a fresh clone to an older commit, and another agent's fetch can move the remote's branch on during a merge |
 | The first push of a new project, while the branch isn't on the remote yet and no remote counts | A new project starts with a commit and a push on `main` |
 | Deleting a local branch when the remote's same branch has all its commits | `git branch -D dev` and then `git switch dev` is how a stale copy is renewed |
 | Packing: git's cleanup removes the file of each branch that it has packed | It looks like a deletion, and it runs by itself after many commands |
@@ -79,16 +79,18 @@ It names the branch and the folder, and tells the agent to work on a branch of i
 
 | What the command left | What the message says |
 | --- | --- |
-| A merge, rebase, cherry-pick, revert or `git am` that is half done | git's own command that ends it, such as `git merge --abort`, and that what was resolved by hand goes with it |
+| A merge, rebase, cherry-pick, revert or `git am` that is half done | git's own command that ends it, such as `git merge --abort`, and that what was resolved by hand goes with it. After a refused commit or `--continue` the step was half done before, so the message says that this is for the agent that began it |
+| A half-done step that isn't the refused command's own, in this folder or in the one that a push goes to | Nothing about it, because ending it could throw away somebody else's work |
 | The agent's changes put away, after a merge or rebase with `--autostash` | Where they are, and the commands that end the merge or rebase and bring them back with what was staged. git's own `--abort` would bring them back too, but it loses a version that was staged and then changed again |
 | A rebase that is done but still open, when `git rebase --update-refs` was to take one of the three branches along | The agent's own branch is rebased, and `git rebase --quit` closes the rebase and keeps everything. With `--abort` the later changes would be lost |
 | The files of another commit, after a fast-forward, a `reset --hard`, a `checkout -B`, a `switch -C` or a single revert | `git read-tree -m -u <commit> HEAD` with the full id of that commit. It brings the files back and keeps staged changes, other changes and files that git doesn't know. Where one of them would be lost it stops and changes nothing |
 | Staged work, after a commit | It is still there, and it comes along to a branch of the agent's own |
 | The index of another commit, after a plain `git reset <commit>`. The files are as before | The index may have changed, and `git reset` unstages everything and leaves each file as it is |
 | No branch checked out, after a `rebase --apply` that only had to move the branch forward | `git switch` back to the branch |
+| The branch with its old name, after a refused rename | That the branch keeps its name. git takes the old name away before it asks about the new one, and it doesn't bring it back after a refusal. So the hook refuses that first step |
 | Nothing | Only that the branch hasn't moved |
 
-When nothing is half done and `ps` doesn't tell which command it was, the message is the one for a plain reset. It is true after any command. After a fast-forward `git reset` leaves the other commit's files where they are, and `git status` shows them as changes that nobody staged.
+When nothing is half done and `ps` doesn't tell which command it was, the message is the one for a plain reset. It is true after any command. After a fast-forward `git reset` leaves the other commit's files where they are, and `git status` shows them as changes that nobody staged. After a plain reset in the middle of a merge the message says only that the branch hasn't moved, although the index has changed, because `git reset` would also end the merge.
 
 `git reset --merge` would bring the files back too, but it throws away what was staged. After a refused `reset --hard` the message adds that what the reset has overwritten doesn't come back.
 
@@ -102,12 +104,15 @@ The guard reads the command before git starts, so it holds what the hook can't:
 
 - It refuses a command that sets, changes or drops git's variables of the session, or that moves a branch or pushes with a git that starts without them. An ordinary `env -i` would otherwise leave the hook out, and nobody would notice.
 - It refuses a local merge or pull of another branch into `main` or `dev` as well. The agent then reads the reason before anything has changed, and nothing has to be taken back.
+- It refuses to rename or copy a branch to one of the three names in a repo that has a branch of a remote. A new project can still name its first branch `main`.
+
+A pull or a merge behind `ssh` to another machine passes, because the branch that is checked out here says nothing about the repo there. An `ssh` to this machine is judged like a command without it, and so are `docker exec` and `docker run`: the repo there can be the one here, and the session's variables don't come along.
 
 The guard leaves some of this to the hook: a merge where only a run would tell the folder, a merge or a pull where only a run would tell the name of the remote's branch, and a `git update-ref` in a clone that the same command makes. Where only a run would tell which branch is checked out, as behind `gh pr checkout 5`, it takes the merge for one into the branch that was checked out before, as it does with a commit.
 
 ## A fault in the hook
 
-The script ends early when none of the three branches is in the list that git hands it. Up to that point it starts no other program for a branch that moves. For a push it starts `ps` and `git config`, and goes on without an answer. dash reads a script piece by piece, so an error further down never reaches this usual case.
+The script ends early when none of the three branches is in the list that git hands it. Up to that point it starts no other program for a branch that moves. For a branch that goes it starts `ps`, because only the command's words tell a rename from a deletion. For a push it starts `ps` and `git config`. It goes on when these give no answer. dash reads a script piece by piece, so an error further down never reaches this usual case.
 
 Further down the hook asks git about the remotes and the branch. A call that fails there has answered nothing, so the hook refuses the step, names the call and says to try once more. It also says what the step has left behind, because git starts a rebase a second time only once the first is gone. Without that, a failed call would look like a throwaway repo or like a branch that doesn't exist. For a branch that is deleted the hook also needs `ps`, because it lets only `git branch` do that. It says so when `ps` fails.
 
@@ -135,19 +140,27 @@ The hook stops accidents. These kinds of command get past it:
 - one that changes what an exception looks at;
 - one that writes git's files without git, or uses another git program;
 - a few commands of git itself that start no hook;
-- a push with `--mirror` on its command line while `ps` gives no answer.
+- a push with `--mirror` on its command line while `ps` gives no answer;
+- a push to an address of this machine that leads on to another one, as through a tunnel.
+
+While `ps` gives no answer, a refused rename to one of the three names also takes the branch's old name away. Its commits stay, and `.git/logs/HEAD` names the last one.
+
+git settings that another tool hands over in the same variables, for example from a shell profile, don't reach a session: the `env` block overwrites them without a word. `settings.sh` sees only those in the live settings.
 
 For a push to GitHub the repo's rulesets are the layer behind both, and nothing here replaces them.
 
 The hook also refuses a few harmless steps, because they look like any other move:
 
-- renaming a local branch to `main` or away from it, as after the default branch got a new name on GitHub;
+- renaming a local branch to `main` or away from it, as after the default branch got a new name on GitHub. The branch keeps its name, and only its reflog has moved, to `.git/logs/refs/.tmp-renamed-log`;
+- `gh pr checkout` of a PR whose branch is called `main`, `master` or `dev` in the fork, because gh gives the local branch the same name. `gh pr checkout <number> -b <name>` works;
 - updating a mirror clone that has fetched from a second repo too;
-- a tool that sets its own older clone back to a tag while that clone is on `main`, as `pip` does for an editable install;
+- a tool that sets its own clone, on `main`, to a tag that isn't part of the remote's `main`, as `pip` can for an editable install;
 - a pull from an address that is no remote of the repo;
 - a pull into a `main` or `dev` with commits of its own, because that makes a merge.
 
-The user can do each of them in a terminal of their own.
+The guard refuses one more: a merge or a pull behind `docker exec` or `docker run` while the folder is on one of the three branches. It works from a folder that isn't on one of them.
+
+The user can do each of these steps in a terminal of their own.
 
 ## Numbers
 
