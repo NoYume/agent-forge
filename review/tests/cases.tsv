@@ -7271,7 +7271,7 @@ allow	feature	mapfile -t F < <(git diff --name-only); git add "${F[@]}" && git c
 allow	feature	R=(origin up); git fetch "${R[$i]}" --prune
 allow	feature	wts=(../w1 ../w2); git worktree add -b "fix/${names[$i]}" "${wts[$i]}" origin/dev
 allow	feature	wts=(../main ../feature); git -C "${wts[$i]}" status
-allow	feature	wts=(../feature ../x); git -C "${wts[$i]}" commit -m x
+deny	feature	wts=(../feature ../x); git -C "${wts[$i]}" commit -m x
 allow	feature	shas=($(git log --format=%h -3)); git show "${shas[0]}" --stat; git cherry-pick "${shas[1]}"
 allow	feature	args=(--strict); python3 tool.py "${args[@]:0:1}" && git push -u origin HEAD
 allow	feature	args=(-m x); [[ -z $A ]] || args+=(--amend); git commit "${args[@]}"
@@ -7571,3 +7571,36 @@ allow	feature	K=(user.name user.email); V=(a a@example.com); for i in 0 1; do gi
 deny	override	N=(main dev dev); i=1; git rebase fix/a "${N[$i]}" && git commit --allow-empty -m x
 deny	override	N=(main dev dev); i=1; git symbolic-ref HEAD "refs/heads/${N[$i]}" && git commit --allow-empty -m x
 deny	feature	N=(main dev dev); i=1; git rebase fix/a "${N[$i]}" && git commit --allow-empty -m x
+# A folder out of an array is one that only a run can tell: no commit, merge or push of HEAD there, also when each word is a folder of Claude's.
+deny	feature	D=("$HOME/feature" "$HOME/main"); i=1; git -C "${D[$i]}" commit --allow-empty -m x
+deny	feature	D=("$HOME/feature" "$HOME/main two"); i=1; git -C "${D[$i]}" commit --allow-empty -m x
+deny	feature	D=("../main two" ../feature); i=0; cd "${D[$i]}" && git commit --allow-empty -m x
+deny	feature	D=("../main two" ../feature); i=0; cd "${D[$i]}"; git commit --allow-empty -m x
+deny	feature	dirs=(src/dev ../main); mkdir -p src/dev; for i in 0 1; do git -C "${dirs[$i]}" commit --allow-empty -m "chore: x"; done
+deny	feature	repos=(../empty ../main); for i in 0 1; do git -C "${repos[$i]}" commit --allow-empty -m "chore: x"; done
+deny	feature	repos=(../override ../main); for i in 0 1; do git -C "${repos[$i]}" commit --allow-empty -m "chore: x"; done
+deny	feature	D=(../main ../dev ../dev); i=1; git -C ../main switch -q -c fix/z; git -C "${D[$i]}" commit --allow-empty -m x
+deny	feature	D=("$PWD/../feature" "$PWD/../main"); i=1; cd "${D[$i]}" && git commit --allow-empty -m x
+deny	feature	D=("$(pwd)/../feature" "$(pwd)/../main"); i=1; cd "${D[$i]}" && git commit --allow-empty -m x
+deny	feature	R=..; D=("$R/feature" "$R/main"); i=1; cd "${D[$i]}" && git commit --allow-empty -m x
+deny	feature	R=~; D=("$R/feature" "$R/main"); i=1; cd "${D[$i]}" && git commit --allow-empty -m x
+deny	feature	R=$(git rev-parse --show-toplevel)/..; D=("$R/feature" "$R/main"); i=1; cd "${D[$i]}" && git commit --allow-empty -m x
+deny	feature	B=(.. ..); D=(feature main); i=1; cd "${B[$i]}/${D[$i]}" && git commit --allow-empty -m x
+deny	feature	R=$(dirname "$PWD"); D=(feature main); i=1; cd "$R/${D[$i]}" && git commit --allow-empty -m x
+deny	feature	F=(sub/c.txt ../main/a.txt); i=1; cd "${F[$i]%/*}" && git commit --allow-empty -m x
+deny	feature	P=(../feature:x ../main:y); i=1; cd "${P[$i]%%:*}" && git commit --allow-empty -m x
+deny	feature	D=(../{feature,main}); i=1; cd "${D[$i]}" && git commit --allow-empty -m x
+deny	feature	D=(../*/); i=1; cd "${D[$i]}" && git commit --allow-empty -m x
+deny	feature	IFS=: read -ra D <<< "../feature:../main"; i=1; cd "${D[$i]}" && git commit --allow-empty -m x
+deny	feature	mapfile -t D < <(find .. -maxdepth 1 -type d); for d in "${D[@]}"; do git -C "$d" commit --allow-empty -m x; done
+deny	feature	D=(../feature ../main); i=1; cd "${D[$i]}" && git push origin HEAD
+deny	feature	D=("$HOME/feature" "$HOME/main"); i=1; git -C "${D[$i]}" push
+deny	feature	D=("$HOME/feature" "$HOME/main"); i=1; git -C "${D[$i]}" merge fix/a
+deny	feature	D=(../feature ../dev); i=1; git -C "${D[$i]}" merge origin/main
+deny	feature	mapfile -t D < list.txt; git -C "${D[0]}" switch -q -c fix/z; git -C "${D[1]}" commit --allow-empty -m x
+deny	feature	D=(../feature ../mono); for i in 0 1; do git -C "${D[$i]}" commit --allow-empty -m x; done
+allow	feature	D=(../feature ../mono); git -C "${D[0]}" status; for d in ../feature ../mono; do git -C "$d" commit --allow-empty -m x; done
+allow	feature	D=(../main ../dev); for i in 0 1; do git -C "${D[$i]}" status; git -C "${D[$i]}" log --oneline -3; git -C "${D[$i]}" fetch origin; done
+allow	feature	mapfile -t D < list.txt; for d in "${D[@]}"; do git -C "$d" status --short; git -C "$d" pull --ff-only; done
+allow	feature	D=(../main ../dev); for i in 0 1; do git -C "${D[$i]}" push origin fix/a; done
+allow	feature	D=(wt-a wt-b); for i in 0 1; do git worktree add -b "fix/$i" "../${D[$i]}" origin/dev; done; git commit --allow-empty -m x
