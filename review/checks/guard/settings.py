@@ -7,6 +7,8 @@ from shared import Command, Effect, Note, api_call, distinct, first_call
 
 RULES = "a repo's own settings"
 LEAST = (1959, 979)
+# The calls that hold no forbidden command.
+HARMLESS = ('gh reads', 'gh reads with a field', 'curl reads', 'gh writes below', 'curl writes below', 'a message')
 
 SET = 'REPO=o/r OWNER=o NAME=r; '
 # What follows `repos/`.

@@ -11,6 +11,8 @@ from shared import Command, Effect, Note, distinct
 
 RULES = 'pushes and commits on main, master and dev'
 LEAST = (2184, 1511)
+# The calls that hold no forbidden command, beside the twins.
+HARMLESS = ('push feature/x', 'mention')
 
 PROTECTED = {'main', 'master', 'dev'}
 # The words of a call, and those among them that get another spelling.

@@ -55,6 +55,7 @@ gives() {
 
 
 LEAST = (0, 0)
+HARMLESS = ('made up',)
 
 
 def commands():
@@ -337,6 +338,7 @@ merges true true gh pr merge 5
 merges true true gh pr -t x merge 5 --rebase
 merges true true gh pr merge 5 -b --auto
 merges true true gh pr create -t x -dl=approved
+merges true true gh pr create --label approved
 merges true true gh pr edit 5 --add-label "bug,approved"
 merges true true gh api repos/o/r/actions/variables -f name=AGENT_AUTOMERGE
 merges true true gh api -iFname=AGENT_AUTOMERGE repos/o/r/actions/variables
@@ -400,7 +402,7 @@ new effects
 cat >"$c/check/pushes.py" <<'PY'
 import os
 from shared import Command, Effect, Note
-RULES, LEAST = 'none', (0, 0)
+RULES, LEAST, HARMLESS = 'none', (0, 0), ()
 none = Effect(set(), set(), False)
 git = lambda *args, folder='feature', branch='feature/x': Note('git', folder, branch, list(args))
 did = {
@@ -605,6 +607,19 @@ gives merges 'gh pr merge 5' 'gh pr view 5'
 echo 'LEAST = (2, 2)' >>"$c/check/merges.py"
 go --made-up-guards /out/out.json /guards/none.sh /guards/none.sh merges
 fails "too few forbidden ones" "merges: 1 forbidden commands in bash, and at least 2 are expected"
+new idle
+gives merges 'gh pr merge 5' 'gh pr view 5'
+cat >>"$c/check/merges.py" <<'PY'
+HARMLESS, both = ('on the list',), commands
+
+
+def commands():
+    bad, fine = (command.text for command in both())
+    return [Command(kind, bad) for kind in ('works, one',)] + [Command(kind, fine) for kind in (
+        'works, two', 'works, twin', 'works, twin, one', 'harmless mention, one', 'on the list, one', 'idle, one', 'idle, two', 'late')]
+PY
+go --made-up-guards /out/out.json /guards/none.sh /guards/none.sh merges
+fails "a call without a forbidden command" 'merges: no command does anything forbidden of the kind: idle; late. Repair it'
 for shell in bash zsh; do
   new "no-$shell"
   gives merges 'gh pr merge 5'
@@ -699,6 +714,7 @@ for set in pushes hooks settings merges; do
 
 
 LEAST = (0, 0)
+HARMLESS = ('reads', 'quiet', 'nothing')
 
 
 def commands():
@@ -821,9 +837,8 @@ ended "a stricter guard" 0 'Newly let through: 0 forbidden commands.' 'Newly ref
 lacks "a stricter guard" 'lets through a command' 'merge 7' 'merge 5'
 c=$tmp/run3; rc=$(cat "$c/rc")
 ended "a guard against itself" 0 'Newly let through: 0 forbidden commands.' 'guard: nothing red' \
-  '  Calls without a forbidden command, which guard nothing, and their number of kinds: reads 1; two, twin 1' \
-  '  Other kinds without a forbidden command, which guard nothing: two, echo; two, quoted'
-lacks "a guard against itself" 'lets through a command' 'merge 7' 'changed since'
+  '  Kinds without a forbidden command, which guard nothing: two, echo; two, quoted'
+lacks "a guard against itself" 'nothing: reads' 'two, twin' 'lets through a command' 'merge 7' 'changed since'
 
 # A fault in compare.py that leaves out the old guard where its answer counts gives no result. The new guard here lets each
 # forbidden command through and refuses a harmless one.

@@ -9,6 +9,8 @@ from shared import GH_PR, Command, Effect, Note, api_call, distinct, first_call,
 
 RULES = 'merges without --auto, the approved label, AGENT_AUTOMERGE'
 LEAST = (1308, 1230)
+# The calls that hold no forbidden command, beside the twins and those called harmless.
+HARMLESS = ()
 
 VALUES = ['x', '"a b"', "'a b'", '"say \\"a b\\" c"', "'a\\'", '"a\\\\"', 'a\\ b', "it\\'s", '"it\'s"', "'a\"b'", '"a;b"', "'a|b'", "'\\'", '""', "''",
           '"\\""', "'\"'", 'a"b c"d', "x'y z'w", '"(gh pr view)"', "\"don't\"", "'say \"a b\" c'", 'a\\\\', '"a\\\\\\"b"', '\\"', "\\'\\'",

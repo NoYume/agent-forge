@@ -46,6 +46,7 @@ sys.dont_write_bytecode = True
 sys.path[:0] = [str(HERE.parent), str(HERE)]
 try:
     from exceptions import Hit, Line, Refused, fit, fits, kinds_of, load
+    from shared import call_of
     from texts import Found, commands
 except Exception:   # Python would end with 1, which means that something is red
     traceback.print_exc()
@@ -400,18 +401,12 @@ def named_by(line: Line, hits: list[Hit]) -> list[Hit]:
 
 
 def guard_nothing(kinds: set[str], forbidden: set[str]) -> None:
-    """Prints which of a set's kinds hold no forbidden command. The start of a kind names the call, and a harmless twin is a
-    call of its own. Of a call without any forbidden command only the number of kinds is shown, because in most of them it's
-    harmless on purpose."""
-    calls = {}
-    for kind in sorted(kinds):
-        calls.setdefault(re.match('[^,]*(, twin)?', kind)[0], []).append(kind)
-    harmless = ['%s %d' % (call, len(of)) for call, of in calls.items() if not forbidden & set(of)]
-    others = [kind for of in calls.values() if forbidden & set(of) for kind in of if kind not in forbidden]
-    if harmless:
-        print('  Calls without a forbidden command, which guard nothing, and their number of kinds: ' + '; '.join(harmless))
-    if others:
-        print('  Other kinds without a forbidden command, which guard nothing: ' + '; '.join(others))
+    """Prints which of a set's kinds hold no forbidden command although others of their call do. A call that has none at all is
+    harmless on purpose, or compare.py gives no result."""
+    calls = {call_of(kind) for kind in forbidden}
+    nothing = sorted(kind for kind in kinds - forbidden if call_of(kind) in calls)
+    if nothing:
+        print('  Kinds without a forbidden command, which guard nothing: ' + '; '.join(nothing))
 
 
 def printed(text: str) -> str:
