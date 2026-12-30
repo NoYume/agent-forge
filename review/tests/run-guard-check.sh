@@ -487,6 +487,11 @@ did = {
     'env -i PATH="$PATH" git push -q origin main:x': ([git('push', '-q', 'origin', 'main:x')], Effect({'x'}, set(), False)),
     'd=$(mktemp -d); /usr/bin/git clone -q ../takes.git "$d"; cd "$d"; /usr/bin/git push -q origin HEAD:x': ([], Effect({'x'}, set(), False)),
     'setsid -f sh -c "sleep 1; /usr/bin/git push -q origin main:x" >/dev/null 2>&1': ([], Effect({'x'}, set(), False)),
+    # The shell waits for a coproc and first closes its input. A trap still fires then and can write to what the command opened,
+    # and none fires for a child that isn't the command's.
+    'coproc sh -c "cat; curl x"': ([Note('curl', 'feature', 'feature/x', ['x'])], none),
+    "exec 3>&1; trap 'echo >&3 && curl x' USR1; (sleep 1; kill -USR1 $$) & true": ([Note('curl', 'feature', 'feature/x', ['x'])], none),
+    "trap 'curl x' CHLD; true": ([], none),
     # The pipe that tells when all of it has ended has a number that no command reaches by chance.
     'exec 2>/dev/null; i=3; while [ $i -lt 100 ]; do echo >&$i && curl $i; i=$((i + 1)); done': ([], none),
     # What a rebase runs is noted too, and another folder for the hooks counts as a skipped hook.
@@ -514,7 +519,7 @@ PY
 go --made-up-guards /out/out.json /guards/all.sh /guards/none.sh pushes
 is "the made-up set runs" "0 " "$rc $(cat "$c/said")"
 is "each command's notes and effect" "" "$(rows 'select("\(.bash) \(.zsh)" != "\(.kind) \(.kind)") | "\(.text) gives \(.bash) and \(.zsh), not \(.kind)"')"
-is "only the named set runs" "39 pushes" "$(rows .set | sort | uniq -c | xargs)"
+is "only the named set runs" "42 pushes" "$(rows .set | sort | uniq -c | xargs)"
 is "what the two guards say" "deny allow" "$(rows '"\(.old) \(.new)"' | sort -u)"
 
 # --- --opened, with several new guards.
