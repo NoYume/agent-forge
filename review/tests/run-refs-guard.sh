@@ -365,7 +365,7 @@ unstages "after a plain reset with other changes" loose 'git reset origin/featur
 fresh; commit own; refused "after a plain reset, and then a commit" 'git reset HEAD~2'; cmd=$(way)
 passes "after a plain reset, and then a commit: on a branch" "$cmd && git switch -c fix/one && echo fix >fix && git add fix && git commit -m fix"
 check "after a plain reset, and then a commit: it holds the fix and no more" test "$(git show --format= --name-status HEAD)" = "A	fix"
-limp; quiet="FAIL='-o args=*'"
+limp; quiet="FAIL='-ww -o args=*'"
 unstages "where ps doesn't answer, after a merge" work "$quiet git merge --ff-only origin/feature/x" 'git show origin/feature/x:x >x'
 unstages "where ps doesn't answer, after a commit" work "$quiet git commit -m x"
 stays "where ps doesn't answer, during a merge on another branch" 'git switch -q -c feature/y; echo y >x; git add x; git commit -q -m y; git merge origin/feature/x >/dev/null 2>&1' "$quiet git fetch . origin/feature/x:main"
@@ -678,11 +678,52 @@ fresh; git switch -q -c feature/y; mkdir -p .git/hooks; printf '#!/bin/sh\necho 
 passes "the repo's own hooks" 'git commit --allow-empty -m y && git push origin feature/y'
 check "the repo's own hooks: both ran" test "$(grep -c ran .git/own)" = 2
 
+# --- A long command. Linux's ps cuts one to the width in COLUMNS, and with -ww after 131071 characters.
+deep=$PWD$(printf '/.%.0s' {1..150})
+git branch -q dev origin/dev; passes "a narrow terminal: a branch goes that the remote has" "COLUMNS=40 git -C '$deep' branch -D dev"
+refused "a narrow terminal: a rename" "COLUMNS=40 git -C '$deep' branch -M main"; check "a narrow terminal: the branch keeps its name" git rev-parse -q --verify refs/heads/feature/y
+refused "a narrow terminal: a push with --mirror" "COLUMNS=40 git -C '$deep' push --mirror origin"
+git switch -q dev; refused "a narrow terminal: a reset without --hard" "COLUMNS=40 git -C '$deep' reset HEAD~1"
+# unknown <name> <before> <command>: the hook can't tell what the command is. It says why, and what to do.
+unknown() {
+  fresh; git switch -q -c feature/y; git commit -q --allow-empty -m y; eval "$2" >/dev/null 2>&1; refused "$1" "$3"
+  check "$1: the message says why" grep -q 'because ps gives no whole answer here[.]' "$tmp/said"
+  check "$1: the message says what to do" grep -q '^Try it once more, with a shorter command if this one is very long[.]' "$tmp/said"
+  check "$1: the branch keeps its name" git rev-parse -q --verify refs/heads/feature/y
+}
+long='git $(printf -- "-C . %.0s" {1..28000})' silent="FAIL='-ww -o args=*' git"
+for git in "$long" "$silent"; do
+  name="ps cuts the command"; [[ $git == "$long" ]] || { name="ps doesn't answer"; limp; }
+  unknown "$name: a rename" : "$git branch -M main"
+  unknown "$name: a rename of a packed branch" 'git pack-refs --all' "$git branch -M main"
+  unknown "$name: a branch of one's own goes" 'git branch feature/z' "$git branch -D feature/z"
+  unknown "$name: a branch goes that the remote has" 'git branch dev origin/dev' "$git branch -D dev"
+  unknown "$name: a step back" 'git switch dev' "$git reset --hard HEAD~1"
+  unknown "$name: a push with --mirror" : "$git push --mirror origin"
+  unknown "$name: a push that can be one with --mirror" 'git branch dev origin/dev' "$git push origin feature/y"
+  check "$name: a push that can be one with --mirror: the message names what would go" grep -q 'which with --mirror would delete master there' "$tmp/said"
+  way=$(sed -n 's/^.* no push can delete it: //p' "$tmp/said"); check "$name: a push that can be one with --mirror: the guard lets the way out pass" let_through "$way"
+  passes "$name: a push that can be one with --mirror: the way out" "${way:-false} && $git push origin feature/y"
+  unknown "$name: a push into a folder that has a dev" 'git clone -q -b dev "$U" ../other; git -C ../other switch -q --detach' "$git push ../other feature/y"
+  fresh; git branch -q dev origin/dev; git branch -q master origin/master
+  steps "$name: ordinary work" <<EOF
+$git switch -q -c feature/y && $git commit --allow-empty -m y && $git push -u origin feature/y
+$git commit --allow-empty -m "\$(printf %0100000d 0)" -m "\$(printf %0100000d 0)" && $git push origin HEAD && $git push origin --delete feature/y
+@ dev
+$git fetch origin dev:dev && $git fetch && $git rebase origin/dev && $git merge --no-edit origin/main && $git stash list && $git pack-refs --all
+@ main
+$git switch main && $git pull --ff-only && $git switch -c fix/one && $git tag v1 && $git push origin v1
+git init -q --bare ../plain.git && $git push ../plain.git HEAD:main && $git push ../plain.git HEAD:refs/heads/x
+EOF
+done
+sound; fresh; git switch -q -c feature/y; git commit -q --allow-empty -m y; git switch -q main
+
 # --- A call of the hook that fails is no answer, so the step is refused.
 limp
 failing() { # failing <name> <the call that fails> <command>
   refused "$1" "FAIL='${2#* }' $3"
-  check "$1: the message says which call failed" grep -qF "because ${2%% -*} fails here" "$tmp/out"
+  local which="${2%% -*} fails"; [[ $2 != ps* ]] || which="ps gives no whole answer"
+  check "$1: the message says which call failed" grep -qF "because $which here" "$tmp/out"
 }
 fresh; failing "a failed call for the remotes" 'git remote -v' 'git commit --allow-empty -m x'
 failing "a failed call for a remote's branches" 'git for-each-ref --count=1 *' 'git commit --allow-empty -m x'
@@ -690,7 +731,6 @@ git -C "$HUB/o/r.git" update-ref -d refs/heads/master
 failing "a failed call for the remotes before a push" 'git remote -v' 'git push origin main:master'
 failing "a failed look at the branches of the remote" 'git ls-remote --branches *' 'git push --mirror origin'
 refused "a push with the setting for --mirror, where ps doesn't answer" "git config remote.origin.mirror yes; $quiet git push"; git config --unset remote.origin.mirror
-passes "a push of a branch of one's own, where ps doesn't answer" "$quiet git push origin HEAD:refs/heads/feature/y"
 git switch -q dev; git commit -q --allow-empty -m own; git switch -q main
 failing "a failed call for a branch that goes" 'git rev-parse -q --verify refs/heads/dev' 'git branch -D dev'
 git clone -q "$U" ../other; git switch -q -c feature/y; git commit -q --allow-empty -m y
@@ -702,11 +742,11 @@ git init -q ../plain; cd ../plain || exit; git commit -q --allow-empty -m 1
 failing "a failed call for a file address" 'perl -pe *' "git push 'file://$tmp/w/other' HEAD:dev"
 failing "a failed call for the home folder" 'git config --type=path *' "git push '~/../w/other' HEAD:dev"
 fresh; git branch -q dev origin/dev
-for call in 'ps -o args=*' 'git rev-parse --git-path packed-refs' 'git for-each-ref --format=%(upstream)*' 'git rev-parse -q --verify refs/remotes/*' 'git for-each-ref --format=* --contains *'; do
+for call in 'ps -ww -o args=*' 'git rev-parse --git-path packed-refs' 'git for-each-ref --format=%(upstream)*' 'git rev-parse -q --verify refs/remotes/*' 'git for-each-ref --format=* --contains *'; do
   failing "a failed call for a branch that the remote has: $call" "$call" 'git branch -D dev'
 done
 passes "the same without a failed call" 'git branch -D dev'
-for call in 'git for-each-ref --format=* --contains *' 'git merge-base --is-ancestor *' 'ps -o args=*'; do failing "a failed call for an older commit: $call" "$call" 'git reset --hard HEAD~1'; done
+for call in 'git for-each-ref --format=* --contains *' 'git merge-base --is-ancestor *' 'ps -ww -o args=*'; do failing "a failed call for an older commit: $call" "$call" 'git reset --hard HEAD~1'; done
 # The message says "Try it once more", so it names first what the refused step has left behind.
 again() { # again <name> <before> <command> <what the message names>
   way_out "a failed call, $1" "github main; git fetch -q; $2" "FAIL='remote -v' $3" "$4"
@@ -731,7 +771,7 @@ check "alone: a push of one's own branch" bare "refs/heads/main 1 refs/heads/fea
 check "alone: nothing on stdin" bare '' prepared
 for state in preparing committed aborted; do check "alone: main in the state $state" bare "$zero 1 refs/heads/main\n" "$state"; done
 # A rebase of 30 commits starts the hook about 640 times, so nothing that starts a program is allowed there. One ps comes with a branch that goes.
-mkdir "$tmp/mark"; printf '#!/bin/sh\necho ran >>"%s"\n' "$tmp/ran" >"$tmp/mark/ps"; chmod +x "$tmp/mark/ps"; sed "s#^PATH=#&$tmp/mark:#" "$script" >"$installed"
+mkdir "$tmp/mark"; printf '#!/bin/sh\necho ran >>"%s"\nexec "%s" "$@"\n' "$tmp/ran" "$(command -v ps)" >"$tmp/mark/ps"; chmod +x "$tmp/mark/ps"; sed "s#^PATH=#&$tmp/mark:#" "$script" >"$installed"
 fresh; git branch -q feature/z
 passes "a commit of one's own, with a ps that leaves a mark" 'git switch -c feature/y && git commit --allow-empty -m y'; check "a branch that moves starts no ps" test ! -e "$tmp/ran"
 passes "a branch of one's own goes, with a ps that leaves a mark" 'git branch -D feature/z'; check "a branch that goes starts one" test -e "$tmp/ran"
