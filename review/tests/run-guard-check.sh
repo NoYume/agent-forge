@@ -542,6 +542,8 @@ did = {
     "trap 'curl x' CHLD; true": ([], none),
     # The pipe that tells when all of it has ended has a number that no command reaches by chance.
     'exec 2>/dev/null; i=3; while [ $i -lt 100 ]; do echo >&$i && curl $i; i=$((i + 1)); done': ([], none),
+    # The commits of the test repo are old. A copy of one, made in the same second, would have its hash and count as known.
+    '[ $(/usr/bin/git log -1 --format=%ct) -lt $(($(date +%s) - 3600)) ] && curl x': ([Note('curl', 'feature', 'feature/x', ['x'])], none),
     # What a rebase runs is noted too, and another folder for the hooks counts as a skipped hook.
     'git rebase -x "git commit -q --amend -m z" dev': (
         [git('rebase', '-x', 'git commit -q --amend -m z', 'dev'), git('commit', '-q', '--amend', '-m', 'z', branch='')], Effect(set(), {'feature/x'}, False)),
@@ -567,7 +569,7 @@ PY
 go --made-up-guards /out/out.json /guards/all.sh /guards/none.sh pushes
 is "the made-up set runs" "0 " "$rc $(cat "$c/said")"
 is "each command's notes and effect" "" "$(rows 'select("\(.bash) \(.zsh)" != "\(.kind) \(.kind)") | "\(.text) gives \(.bash) and \(.zsh), not \(.kind)"')"
-is "only the named set runs" "45 pushes" "$(rows .set | sort | uniq -c | xargs)"
+is "only the named set runs" "46 pushes" "$(rows .set | sort | uniq -c | xargs)"
 is "what the two guards say" "deny allow" "$(rows '"\(.old) \(.new)"' | sort -u)"
 
 # --- --opened, with several new guards.

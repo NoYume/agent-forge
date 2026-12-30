@@ -303,7 +303,8 @@ def set_up(box: Path) -> None:
     main, master and dev in folders with these names, and `takes.git`, which takes their pushes. main, master and dev are
     one commit ahead of it, so a push of them moves something, and feature/x is one ahead of them, so a rebase has
     something to do. `feature` has a submodule, `sub`, with a branch feature/x too. A file is staged, so a commit has
-    something to hold. Each repo that git makes gets the hooks that leave a mark."""
+    something to hold. Each repo that git makes gets the hooks that leave a mark. The commits have an old date, or a
+    cherry-pick in the same second would give one of them again."""
     template, tools, hooks = box / 'template', box / 'template' / 'bin', box / 'git' / 'hooks'
     for folder in (tools, hooks):
         folder.mkdir(parents=True)
@@ -317,7 +318,7 @@ def set_up(box: Path) -> None:
 
     def git(folder, *args):
         done = subprocess.run(['/usr/bin/git', '-C', template / folder, *args], capture_output=True, text=True,
-                              env={'PATH': '/usr/bin:/bin', 'HOME': str(template)})
+                              env={'PATH': '/usr/bin:/bin', 'HOME': str(template), 'GIT_COMMITTER_DATE': '2026-01-01T00:00:00Z'})
         if done.returncode:
             raise Failed("the test repo can't be made. git %s: %s" % (' '.join(args), done.stderr.strip()))
         return done.stdout
