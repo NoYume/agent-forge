@@ -3177,7 +3177,7 @@ judge_settings() {
   local word key told=() alone=$(( $# == 1 )) printed='(\$\(|`).*(echo|printf)[^)`]*core\.hookspath'
   shopt -s nocasematch
   for word; do [[ ! $word =~ $printed ]] || deny "$skipped_hooks"; done
-  no_element "$*" 'core\.hookspath.*|push\.default.*|(remote|alias)\..*'
+  no_element "$*" '(core\.)?hookspath.*|push\.default.*|(remote|alias)\..*'
   shopt -u nocasematch
   for word; do known "$word"; [[ ! $filled =~ $hooks_key ]] || deny "$skipped_hooks"; done
   while (( $# )); do
@@ -3747,7 +3747,7 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
         [[ $last != *[mM]* ]] || [[ ${#given[@]} == 2 && ${given[0]} != "$branch" && ${given[0]} != [\$\`]* ]] || leads_to "$word"
       fi ;;
     init) new_repo init "$aim" "${@:2}" ;;
-    clone) clones=1; no_element "$*" '[a-z=-]*core\.hookspath.*'; new_clone "$aim" "${@:2}" ;;
+    clone) clones=1; no_element "$*" '[a-z=-]*(core\.)?hookspath.*'; new_clone "$aim" "${@:2}" ;;
     worktree) if [[ ${2:-} == add ]]; then new_repo add "$aim" "${@:3}"; else others=1; fi ;;
     clean | rm | mv) others=1 ;;   # they remove files too
     submodule | submodule--helper)   # submodule foreach <command>, whose `cd` starts in the submodule
