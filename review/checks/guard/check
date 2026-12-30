@@ -69,6 +69,8 @@ EMPTY = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
 CLOSED = ('--network', 'none', '--ipc', 'none', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only',
           '--tmpfs', '/tmp:exec,size=1g', '--memory', '2g', '--memory-swap', '2g', '--pids-limit', '512')
 SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+# How many commands of a kind the red message shows.
+SHOWN = 50
 
 
 class Failed(Exception):
@@ -374,8 +376,13 @@ def report(rows: list[dict], accepted: list[Line], where: str, again: str, hidde
     kinds = list(dict.fromkeys((hit.script, hit.kind) for hit in red))
     for kind in kinds:
         hits = [hit for hit in red if (hit.script, hit.kind) == kind]
-        print('guard: this PR lets through a command that the guard %s refuses. Kind: %s, %s, %s.%s' % (
-            where, *kind, count(hits, 'command'), '' if hidden else ' The first:\n  %s\n%s' % (hits[0].text, did(through[hits[0]]))))
+        print('guard: this PR lets through a command that the guard %s refuses. Kind: %s, %s, %s%s' % (
+            where, *kind, count(hits, 'command'), '.' if hidden else ':'))
+        if not hidden:   # behind two blanks each as exceptions.tsv needs it, so one run is enough to accept all of them
+            print('\n'.join('  ' + hit.text for hit in hits[:SHOWN]))
+            if len(hits) > SHOWN:
+                print('Not shown: %d more of this kind.' % (len(hits) - SHOWN))
+            print(did(through[hits[0]], 'it' if len(hits) == 1 else 'the first'))
     if kinds and hidden:
         print('The commands are not shown, because this output is public and the guard on dev can let them through already. '
               'To see them, run on the Mac: %scheck%s' % (FOLDER, again))
@@ -409,11 +416,11 @@ def count(things: list, what: str) -> str:
     return '%d %s%s' % (len(things), what, '' if len(things) == 1 else 's')
 
 
-def did(row: dict) -> str:
-    """What the shells did with the command."""
+def did(row: dict, name: str) -> str:
+    """What the shells did with the command that has that name in the sentence."""
     if row['bash'] == row['zsh']:
-        return 'In bash and zsh it %s.' % printed(row['bash'])
-    return ' '.join('In %s it %s.' % (shell, printed(row[shell])) for shell in ('bash', 'zsh') if row[shell])
+        return 'In bash and zsh %s %s.' % (name, printed(row['bash']))
+    return ' '.join('In %s %s %s.' % (shell, name, printed(row[shell])) for shell in ('bash', 'zsh') if row[shell])
 
 
 if __name__ == '__main__':
