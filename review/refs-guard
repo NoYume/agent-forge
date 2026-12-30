@@ -1,7 +1,7 @@
 #!/bin/dash
 # git starts this in Claude's sessions before a branch moves and before a push, whatever command it came from. It refuses to
-# move the local branches main, master and dev, but for an update to what the same branch is on the remote, and it refuses a
-# push to them. It stops accidents. It doesn't stop a command that sets out to get around it.
+# move the local branches main, master and dev, but for a step to a commit that the same branch has on the remote, and it
+# refuses a push to them. It stops accidents. It doesn't stop a command that sets out to get around it.
 #   refs-guard <state>              stdin: <old commit> <new commit> <ref>, from git's hook reference-transaction
 #   refs-guard <remote> <address>   stdin: <local ref> <commit> <remote ref> <commit there>, from git's hook pre-push
 # The env block of settings/claude.json names it, and scripts/link.sh tries it and copies it to ~/.claude/hooks.
@@ -196,16 +196,15 @@ theirs() {
 $remotes
 EOF
 }
-# theirs_have <commit>: the same branch of a remote has it.
+# theirs_have <commit>: the same branch of a remote has it. Sets holder to that one, such as origin/dev.
 theirs_have() {
-  local ref
-  ref=$(git for-each-ref --count=1 --contains "$1" $refs 2>/dev/null)
+  holder=$(git for-each-ref --count=1 --format='%(refname:short)' --contains "$1" $refs 2>/dev/null)
   case $? in 0 | 129) ;; *) fails "git for-each-ref" ;; esac   # 129: this repo doesn't have the commit
-  [ -n "$ref" ]
+  [ -n "$holder" ]
 }
 # follows: the branch goes to a commit that the same branch has on a remote.
 follows() {
-  local tips fetched
+  local tips fetched way
   theirs
   # The newest one there, also when the same fetch brings it.
   tips=$(git for-each-ref --format='%(objectname)' $refs
@@ -213,7 +212,18 @@ follows() {
   case $newline$tips$newline in *"$newline$new$newline"*) return 0 ;; esac
   # An older one, as after a `git reset --hard <commit>` in a fresh clone, when no commit is lost that only this branch has. Another
   # agent's fetch can also move the remote's branch on during a merge.
-  if theirs_have "$new" && { [ -z "$now" ] || theirs_have "$now"; }; then return 0; fi
+  if theirs_have "$new" && { [ -z "$now" ] || theirs_have "$now"; }; then
+    [ -n "$now" ] || return 0
+    git merge-base --is-ancestor "$now" "$new"
+    case $? in 0) return 0 ;; 1) ;; *) fails "git merge-base" ;; esac
+    # The branch goes back. After a refused commit `git reset HEAD~1` undoes one of the remote's instead, whose files the next
+    # commit would then take along.
+    [ -n "$command" ] || fails ps
+    case $verb$words in "reset "*"--hard "*) ;; "reset "*) return 1 ;; esac
+    case $holder in */"$branch") way=" $holder" ;; *) way='' ;; esac   # without the name it takes the one that the branch tracks
+    echo "refs-guard: $branch in $place is at an older commit of $holder now. This brings it forward again there: git switch $branch && git merge --ff-only$way" >&2
+    return 0
+  fi
   # A pull by address, or in a clone that holds one branch only, leaves nothing but a line in FETCH_HEAD.
   fetched=$(sed -n "s#^${new}[[:space:]]*branch '$branch' of ##p" "$(git rev-parse --git-path FETCH_HEAD)" 2>/dev/null | names)
   if [ -n "$fetched" ] && printf '%s\n' "$remotes" | awk '{ print $2 }' | names | grep -Fxi -e "$fetched" >/dev/null; then return 0; fi
