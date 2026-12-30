@@ -127,8 +127,8 @@ for group in 'home-guard.sb home-guard' git-guard.sh refs-guard; do
   if [[ -z $why && $group != git-guard.sh ]]; then
     name=${group##* }
     out=$("$FORGE/scripts/settings.sh" try "$new/$name" 2>&1) || case $? in
-      2) why="not copied, because the new $name couldn't be tried: $out. The files in $CLAUDE/hooks stay as they were, and the next session start tries again." ;;
-      *) why="not copied, because the new $name doesn't work: $out. The files in $CLAUDE/hooks stay as they were." ;;
+      1) why="not copied, because the new $name doesn't work: $out. The files in $CLAUDE/hooks stay as they were." ;;
+      *) why="not copied, because the new $name couldn't be tried: $out. The files in $CLAUDE/hooks stay as they were, and the next session start tries again." ;;
     esac
   fi
   if [[ -n $why ]]; then hold "$why"; rm -rf "$new"; continue; fi
