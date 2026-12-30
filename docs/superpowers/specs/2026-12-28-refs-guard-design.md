@@ -87,7 +87,7 @@ It names the branch and the folder, and tells the agent to work on a branch of i
 | Staged work, after a commit | It is still there, and it comes along to a branch of the agent's own |
 | The index of another commit, after a plain `git reset <commit>`. The files are as before | The index may have changed, and `git reset` unstages everything and leaves each file as it is |
 | No branch checked out, after a `rebase --apply` that only had to move the branch forward | `git switch` back to the branch |
-| The branch with its old name, after a refused rename | That the branch keeps its name. git takes the old name away before it asks about the new one, and it doesn't bring it back after a refusal. So the hook refuses that first step |
+| The branch with its old name, after a refused rename to one of the three names | That the branch keeps its name. git takes the old name away before it asks about the new one, and it doesn't bring it back after a refusal. So the hook refuses that first step |
 | Nothing | Only that the branch hasn't moved |
 
 When nothing is half done and `ps` doesn't tell which command it was, the message is the one for a plain reset. It is true after any command. After a fast-forward `git reset` leaves the other commit's files where they are, and `git status` shows them as changes that nobody staged. After a plain reset in the middle of a merge the message says only that the branch hasn't moved, although the index has changed, because `git reset` would also end the merge.
@@ -102,7 +102,7 @@ It doesn't say how to switch the hook off.
 
 The guard reads the command before git starts, so it holds what the hook can't:
 
-- It refuses a command that sets, changes or drops git's variables of the session, or that moves a branch or pushes with a git that starts without them. An ordinary `env -i` would otherwise leave the hook out, and nobody would notice.
+- It refuses a command that sets, changes or drops git's variables of the session, or that starts a git without them for anything but a few commands that only read. An ordinary `env -i` would otherwise leave the hook out, and nobody would notice.
 - It refuses a local merge or pull of another branch into `main` or `dev` as well. The agent then reads the reason before anything has changed, and nothing has to be taken back.
 - It refuses to rename or copy a branch to one of the three names in a repo that has a branch of a remote. A new project can still name its first branch `main`.
 
@@ -155,10 +155,11 @@ The hook also refuses a few harmless steps, because they look like any other mov
 - `gh pr checkout` of a PR whose branch is called `main`, `master` or `dev` in the fork, because gh gives the local branch the same name. `gh pr checkout <number> -b <name>` works;
 - updating a mirror clone that has fetched from a second repo too;
 - a tool that sets its own clone, on `main`, to a tag that isn't part of the remote's `main`, as `pip` can for an editable install;
+- setting the `main` of a shallow clone to another commit that was fetched by its id, because the clone can't tell that the remote's `main` has it. `git switch --detach FETCH_HEAD` works;
 - a pull from an address that is no remote of the repo;
 - a pull into a `main` or `dev` with commits of its own, because that makes a merge.
 
-The guard refuses one more: a merge or a pull behind `docker exec` or `docker run` while the folder is on one of the three branches. It works from a folder that isn't on one of them.
+The guard refuses two more while the folder is on one of the three branches: a merge or a pull behind `docker exec` or `docker run`, and one in a script that an `ssh` reads from a heredoc while a pipe takes what the `ssh` prints. Both work from a folder that isn't on one of them.
 
 The user can do each of these steps in a terminal of their own.
 
