@@ -106,9 +106,11 @@ broken() {
 trap 'exit 2' USR1
 # The processes that judge the command, each by the number of its pipe, and in $! the one that started last. They end with the
 # guard, also when a signal ends it, and it waits for the end of each pipe, so that none of them writes to one that is closed.
+# A command passes only with an `exit 0`. Any other end with a status of 0 means that bash went on after an error.
 readings=()
-trap 'ended=$?; kill "${readings[@]}" $! 2>/dev/null; for each in "${!readings[@]}"; do read -r -t 1 -d "" -u "$each"; done
-  [[ $ended == [02] ]] || broken "bash stopped before its end"' EXIT
+trap 'ended=$? last=$BASH_COMMAND; kill "${readings[@]}" $! 2>/dev/null; for each in "${!readings[@]}"; do read -r -t 1 -d "" -u "$each"; done
+  [[ $ended == 2 || $ended$last == "0exit 0" ]] || broken "bash stopped before its end"' EXIT
+{ # When bash 3.2 can't start a process, it leaves the whole command around it. With this brace that is the rest of the file.
 # The guard's tools. Without one it would take a forbidden command for a harmless one, so it refuses. In grep a status of 1
 # means that nothing matches, and the scripts for awk below end with 3 or 4 when they say so. jq reads ~/.jq by itself, and
 # the grep of a Mac takes flags from GREP_OPTIONS, so neither gets those.
@@ -142,8 +144,11 @@ for each in $(compgen -e); do [[ $each != [[:lower:]]* ]] || unset "$each"; done
 input=$(cat)
 : <<<"$input$input$input" || broken "bash can't write a temporary file, maybe because the disk is full"   # for each `<<<` below
 # Without its control characters, but for blanks and newlines: the guard puts some of its own between the parts of a text.
-cmd=$(jq -er '.tool_input.command | strings' <<<"$input" | LC_ALL=C tr '\001-\010\016-\037' '?')
-cwd=$(jq -r '.cwd // ""' <<<"$input")
+# The point in front tells an empty one from none.
+cmd=$(jq -er '.tool_input.command | strings | "." + .' <<<"$input" | LC_ALL=C tr '\001-\010\016-\037' '?')
+cwd=$(jq -r '"." + (.cwd // "")' <<<"$input")
+[[ $cmd == .* && $cwd == .* ]] || broken "bash can't start a program"
+cmd=${cmd:1} cwd=${cwd:1}
 overrides_file=${GIT_GUARD_OVERRIDES:-$HOME/.claude/git-repo-overrides}
 
 deny() {
@@ -3854,7 +3859,7 @@ answer_of() {
   for linked in 0 1; do
     (
       exec 2>&1   # an error of bash is a part of the answer, so that it shows only when somebody takes the answer
-      trap '[[ $? != 0 ]] || (printf "\001")' EXIT
+      trap 'last=$?$BASH_COMMAND; [[ $last != "0exit 0" ]] || (printf "\001")' EXIT
       judge "$cmd" || { [[ $? != 3 ]] || give_up; ! { names_one "$cmd" || writes_github; } || deny "$could_not_read"; }   # 3: too long
       (( linked || ! met )) || exit 5
       exit 0
@@ -3888,3 +3893,4 @@ for each in "${!readings[@]}"; do   # the first one that says something counts
   esac
 done
 exit 0
+}

@@ -348,6 +348,12 @@ for each in 'def strings: "true";' 'def split(a): [];' 'no jq {'; do
 done
 expect "flags for grep in the environment" deny "$(GREP_OPTIONS=-v verdict 'review/signoff-agent-pr 12')"
 
+# A tool that ends without an error and says nothing leaves no command to judge, as when the system can't start a process.
+for tool in jq tr; do
+  cp -R "$tmp/no-$tool" "$tmp/mute-$tool"; printf '#!/bin/sh\nexit 0\n' >"$tmp/mute-$tool/$tool"; chmod +x "$tmp/mute-$tool/$tool"
+  says_no "a $tool that prints nothing" "$(input 'git push origin main')" "$tmp/mute-$tool" "bash can't start a program"
+done
+
 # The guard reads this command three times, and at the same time, so with 3 s for each reading it answers within its 7 s.
 # The readings end with the guard, after a signal and after a refusal by the first one. This awk leaves a file after its 3 s.
 mkdir "$tmp/slow"
