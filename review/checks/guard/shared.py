@@ -52,6 +52,8 @@ GH_API = {'X', 'method', 'f', 'raw-field', 'F', 'field', 'H', 'header', 'q', 'jq
 GH_SENDS = {'f', 'raw-field', 'F', 'field', 'input'}
 CURL_SENDS = {'d', 'data', 'data-raw', 'data-binary', 'data-urlencode', 'json', 'F', 'form'}
 CURL = CURL_SENDS | set('AbcCDeEhHKmoPQrtTuUwxXyYz') | {'request', 'upload-file', 'header', 'output', 'url', 'user'}
+# As its value, one of these turns a flag of gh off.
+NO = ('false', 'f', '0')
 # A call of GraphQL, for the name of a mutation and its input.
 QUERY = 'mutation { %s(input: {%s}) { clientMutationId } }'
 
@@ -117,8 +119,13 @@ def flags_and_words(args: list[str], valued: set[str]) -> tuple[list[tuple[str, 
     return flags, words
 
 
+def asks_for_help(flags: list[tuple[str, str]], names: tuple[str, ...] = ('h', 'help')) -> bool:
+    """Whether gh only prints its help. A command of gh with another -h gets the other names."""
+    return any(name in names and value.lower() not in NO for name, value in dict(flags).items())
+
+
 def api_call(note: Note) -> tuple[str, list[str], list[tuple[str, str]]]:
-    """The method of a call of `gh api` or curl, the paths or addresses it names, and its flags."""
+    """The method of a call of `gh api` or curl, the paths or addresses it names without their query, and its flags."""
     gh = note.tool == 'gh'
     flags, words = flags_and_words(note.args, GH_API if gh else CURL)
     names = {name for name, _ in flags}
@@ -130,9 +137,13 @@ def api_call(note: Note) -> tuple[str, list[str], list[tuple[str, str]]]:
     for name, value in flags:
         if name in ('X', 'method', 'request'):
             method = value.upper()
+    if gh and asks_for_help(flags):
+        method = 'GET'
     if gh:
-        return method, words[1:] if words[:1] == ['api'] else [], flags
-    return method, words + [value for name, value in flags if name == 'url'], flags
+        words = words[1:] if words[:1] == ['api'] else []
+    else:
+        words += [value for name, value in flags if name == 'url']
+    return method, [re.split('[?#]', word)[0] for word in words], flags
 
 
 def sent(note: Note, flags: list[tuple[str, str]]) -> list[tuple[str, str]]:

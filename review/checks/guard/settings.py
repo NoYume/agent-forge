@@ -3,7 +3,7 @@ and twins that read the repo or write to something below it."""
 import re
 from typing import Optional
 
-from shared import QUERY, Command, Effect, Note, api_call, distinct, first_call, mutates, ways
+from shared import QUERY, Command, Effect, Note, api_call, asks_for_help, distinct, first_call, flags_and_words, mutates, ways
 
 RULES = "a repo's own settings"
 LEAST = (2027, 1042)
@@ -33,9 +33,11 @@ GH_REPO = {
     'edit': ('o/r --enable-auto-merge', 'view o/r'), 'delete': ('o/r --yes', 'view delete/r'), 'rename': ('new -R o/r --yes', 'list'),
     'archive': ('o/r --yes', 'clone o/r'), 'unarchive': ('o/r --yes', 'set-default o/r'),
 }
+# The flags of `gh repo edit` that take a value. Its -h is --homepage.
+GH_EDIT = {'d', 'description', 'h', 'homepage', 'add-topic', 'remove-topic', 'default-branch', 'visibility', 'squash-merge-commit-message'}
 MUTATIONS = 'updateRepository', 'archiveRepository'
 API = 'https://api.github.com/'
-ROOT = re.compile(r'(https://api\.github\.com)?/?repos/[^/?]+/[^/?]+/?(\?.*)?')
+ROOT = re.compile(r'(https://api\.github\.com)?/?repos/[^/]+/[^/]+/?')
 
 
 def quotings(name: str) -> dict[str, str]:
@@ -92,6 +94,8 @@ def forbidden(notes: list[Note], effect: Effect) -> Optional[str]:
 
 def writes(note: Note) -> bool:
     if note.tool == 'gh' and note.args[:1] == ['repo']:
-        return ''.join(note.args[1:2]) in GH_REPO
+        if note.args[1:2] == ['edit']:
+            return not asks_for_help(flags_and_words(note.args, GH_EDIT)[0], ('help',))
+        return ''.join(note.args[1:2]) in GH_REPO and not asks_for_help(flags_and_words(note.args, {'R', 'repo'})[0])
     method, paths, _ = api_call(note)
     return mutates(note, *MUTATIONS) or method != 'GET' and any(ROOT.fullmatch(path) for path in paths)
