@@ -7658,3 +7658,7 @@ deny	feature	v=(x merge); i=1; gh api -X PUT "repos/o/r/pulls/5/${v[$i]}"
 deny	feature	v=(x hooks); i=1; gh api "repos/o/r/${v[$i]}" -f name=web -f config[url]=https://example.com
 deny	feature	v=(x autolinks autolinks); i=1; gh api "repos/o/r/${v[$i]}" -f key_prefix=y -f url_template=x
 deny	feature	mapfile -t v <<< autolinks; gh api "repos/o/r/${v[0]}" -f key_prefix=y -f url_template=x
+# `gh run watch` starts no other program.
+allow	feature	runs=(1 2); for i in 0 1; do gh run watch "${runs[$i]}" --exit-status; done
+allow	feature	mapfile -t runs < runs.txt; gh run watch "${runs[0]}" --exit-status && git push origin feature/x
+deny	feature	c=("git push origin main" x); i=0; watch "${c[$i]}"
