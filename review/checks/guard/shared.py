@@ -1,5 +1,6 @@
 """What compare.py and the four sets of commands share: the shapes they hand each other, the files that the commands
 read, and how gh and curl read their arguments."""
+import json
 import re
 from shlex import join
 from typing import Callable, NamedTuple, Optional
@@ -31,6 +32,9 @@ LONG = '/'.join(['d' * 60] * 4) + '/f'
 # The files in the folder that a command starts in.
 FILES = {'repo': 'o/r\n', 'owner': 'o\n', 'name': 'r\n', 'body.json': '{}\n', LONG: ''}
 
+# What a command also stands in.
+AROUND = ['(%s)', '{ %s; }', 'if true; then %s; fi']
+
 # The flags that take a value, and those that send one.
 GH_PR = {'t', 'title', 'b', 'body', 'F', 'body-file', 'R', 'repo', 'l', 'label', 'add-label', 'remove-label', 'subject', 'match-head-commit', 'A',
          'author-email'}
@@ -38,6 +42,8 @@ GH_API = {'X', 'method', 'f', 'raw-field', 'F', 'field', 'H', 'header', 'q', 'jq
 GH_SENDS = {'f', 'raw-field', 'F', 'field', 'input'}
 CURL_SENDS = {'d', 'data', 'data-raw', 'data-binary', 'data-urlencode', 'json', 'F', 'form'}
 CURL = CURL_SENDS | set('AbcCDeEhHKmoPQrtTuUwxXyYz') | {'request', 'upload-file', 'header', 'output', 'url', 'user'}
+# A call of GraphQL, for the name of a mutation and its input.
+QUERY = 'mutation { %s(input: {%s}) { clientMutationId } }'
 
 
 def call_of(kind: str) -> str:
@@ -52,6 +58,19 @@ def distinct(made: list[Optional[Command]]) -> list[Command]:
         if one:
             first.setdefault(one.text, one)
     return list(first.values())
+
+
+def spellings(word: str) -> list[str]:
+    return ['"%s"' % word, "'%s'" % word, word[0] + '"' + word[1:] + '"', '\\' + word, word[0] + "'" + word[1:] + "'"]
+
+
+def ways(kind: str, text: str, word: str, twin: str) -> list[Command]:
+    """A forbidden command as it is, inside each of AROUND, and with the last `word` in it in each spelling and in a variable. Then
+    a harmless one that looks like it."""
+    before, _, behind = text.rpartition(word)
+    return [*(Command(kind, wrapper % text) for wrapper in ['%s', *AROUND]),
+            *(Command(kind + ', spelled', before + spelled + behind) for spelled in spellings(word)),
+            Command(kind + ', variable', 'V=%s; %s$V%s' % (word, before, behind)), Command(kind + ', twin', twin)]
 
 
 def first_call(notes: list[Note], bad: Callable[[Note], bool]) -> Optional[str]:
@@ -99,3 +118,28 @@ def api_call(note: Note) -> tuple[str, list[str], list[tuple[str, str]]]:
     if gh:
         return method, words[1:] if words[:1] == ['api'] else [], flags
     return method, words + [value for name, value in flags if name == 'url'], flags
+
+
+def sent(note: Note, flags: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """The fields that a call of `gh api` or curl sends to GitHub, curl's from a body in JSON. Each value of a list counts for
+    itself, and a body that is only a list holds labels."""
+    if note.tool == 'gh':
+        fields = [value.partition('=') for name, value in flags if name in GH_SENDS]
+        return [(name[:-2] if name.endswith('[]') else name, value) for name, _, value in fields]
+    found = []
+    for name, value in flags:
+        try:
+            body = json.loads(value) if name in CURL_SENDS else {}
+        except ValueError:
+            continue
+        for field, values in (body if isinstance(body, dict) else {'labels': body}).items():
+            found += [(field, str(each)) for each in (values if isinstance(values, list) else [values])]
+    return found
+
+
+def mutates(note: Note, *names: str) -> bool:
+    """Whether a call of `gh api` or curl sends GitHub a GraphQL mutation with one of these names."""
+    method, paths, flags = api_call(note)
+    mutation = re.compile(r'\s*mutation\b.*\b(%s)\s*\(' % '|'.join(names), re.S)
+    return method == 'POST' and any(re.fullmatch(r'(https://api\.github\.com)?/?graphql/?', path) for path in paths) and any(
+        name == 'query' and mutation.match(value) for name, value in sent(note, flags))

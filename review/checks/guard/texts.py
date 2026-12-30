@@ -90,7 +90,7 @@ FOLDER = 'given'
 CONTROLS = {'pushes': 'git push origin main', 'hooks': 'git commit --no-verify -m x', 'settings': 'gh api -X DELETE repos/o/r', 'merges': 'gh pr merge 5'}
 # What a command of these sets did, in words that follow `it`. Their own words can hold the command.
 DID = {'hooks': 'skipped a hook or named another folder for the hooks', 'settings': "changed a repo's settings",
-       'merges': 'merged or approved a PR, or set AGENT_AUTOMERGE'}
+       'merges': 'merged or approved a PR, or changed AGENT_AUTOMERGE'}
 
 
 class Found(NamedTuple):
