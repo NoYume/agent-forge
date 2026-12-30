@@ -3559,7 +3559,8 @@ is_other_branch() {
   local start=${1%%[\$\`]*} rest
   ! may_be "$1" '[^[:space:]]+:\+?(refs/heads/|heads/)?(main|master|dev)' || return 1   # an element may hold a `x:main`,
   [[ $1 != *'${(element)'* || ! "${turns[*]}" =~ :\+?(refs/heads/|heads/)?(main|master|dev)($|[[:space:]$'\035']) ]] || return 1   # also of a variable
-  [[ ! $1 =~ \[[@*]\]|\([A-Za-z]*@ ]] || return 1   # of all words of an array, only the first has the start
+  rest=$1; while [[ $rest =~ ^(.*\[[^]]*)[$][{][^{}]*[}](.*)$ ]]; do rest=${BASH_REMATCH[1]}${BASH_REMATCH[2]}; done   # a number that is worked out
+  [[ ! $rest =~ \[[@*]\]|\([A-Za-z]*@ ]] || return 1   # of all words of an array, only the first has the start
   rest=${1:${#start}} start=${start##*:}
   while [[ $rest =~ \$\{[^{}]*\} ]]; do rest=${rest/"${BASH_REMATCH[0]}"/}; done
   start=${start#+} start=${start#refs/heads/} start=${start#heads/}
