@@ -348,6 +348,15 @@ settings true true gh repo edit --enable-auto-merge
 settings true true gh repo delete o/r --yes
 settings true true gh repo rename new
 settings true true gh repo archive o/r --yes
+settings true true gh repo edit -h https://example.com
+settings true true gh repo edit -d --help
+settings false false gh repo edit --help
+settings false false gh repo rename new -h
+settings true true gh repo delete o/r --yes --help=false
+settings false false gh api -X DELETE repos/o/r --help
+settings true true gh api -X PATCH 'repos/o/r?a=b' -f x=y
+settings false false gh api -X POST 'repos/o/r/issues/5/comments?a=repos/o/r' -f body=x
+settings true true curl -X DELETE 'https://api.github.com/repos/o/r?a=b'
 settings false false gh repo view delete/r
 settings false false gh repo list
 settings true true gh api graphql -f query='mutation { updateRepository(input: {repositoryId: "x", hasIssuesEnabled: false}) { clientMutationId } }'
@@ -387,6 +396,17 @@ merges false false gh api repos/o/r/actions/variables -f name=OTHER
 merges true true gh pr merge 5 --auto --auto=false
 merges false false gh pr merge 5 --auto=false --auto
 merges true true gh api --method=PUT repos/o/r/pulls/5/merge -f merge_method=rebase
+merges true true gh api -X PUT 'repos/o/r/pulls/5/merge?merge_method=squash'
+merges false false gh api -X PUT 'repos/o/r/pulls/5/merge?merge_method=squash' -h
+merges false false gh api 'repos/o/r/pulls/5/merge?merge_method=squash'
+merges true true curl -X PUT 'https://api.github.com/repos/o/r/pulls/5/merge?merge_method=squash'
+merges true true gh api 'repos/o/r/issues/5/labels?a=b' -f 'labels[]=approved'
+merges true true gh api -X DELETE 'repos/o/r/actions/variables/AGENT_AUTOMERGE?a=b'
+merges false false gh pr edit 5 --add-label approved --help
+merges false false gh issue create -h --label approved
+merges true true gh pr edit 5 --add-label approved -b --help
+merges false false gh variable set AGENT_AUTOMERGE --help
+merges true true gh variable set AGENT_AUTOMERGE -b --help
 merges false false gh api -X POST repos/o/r/pulls/5/comments -f body=merge
 merges true true curl -X PUT https://api.github.com/repos/o/r/pulls/5/merge
 merges false false curl https://api.github.com/repos/o/r/pulls/5
