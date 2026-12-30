@@ -2444,7 +2444,7 @@ judge_checkout() {
   shift 3; ask
   while (( $# )); do
     case $1 in
-      --) (( $# > 1 )) && names=2; break ;;
+      --) [[ $sub == switch ]] || { (( $# > 1 )) && names=2; break; } ;;
       # git takes a long flag cut short.
       --or*=* | --cr*=* | --force-*=*) makes=${1%%=*} new=${1#*=}; break ;;
       --or* | --cr* | --force-*) makes=$1 new=${2:-}; shift; break ;;
@@ -3529,11 +3529,13 @@ no_flags() {
     (( $# )) && shift
   done
 }
-takes_text='^(-[a-zA-Z]*[mFCct]|--(message|file|author|date|template|reuse-message|reedit-message|trailer|cleanup))$'
+takes_text='^(-[aeinopqsvz]*[mFCct]|--(message|file|author|date|template|reuse-message|reedit-message|trailer|cleanup))$'
 holds_text='^(-[a-zA-Z]*m|--(message|author|date)=)'   # the same in one word, for a commit
 # Whether the word $1 names a branch that can't be a protected one, because of how it starts.
 is_other_branch() {
   local start=${1%%[\$\`]*} rest
+  ! may_be "$1" '[^[:space:]]+:\+?(refs/heads/|heads/)?(main|master|dev)' || return 1   # an element may hold a `x:main`
+  [[ ! $1 =~ \[[@*]\]|\([A-Za-z]*@ ]] || return 1   # of all words of an array, only the first has the start
   rest=${1:${#start}} start=${start##*:}
   while [[ $rest =~ \$\{[^{}]*\} ]]; do rest=${rest/"${BASH_REMATCH[0]}"/}; done
   start=${start#+} start=${start#refs/heads/} start=${start#heads/}
@@ -3645,9 +3647,9 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
   [[ $# != 2 || ! "$1 $2" =~ ^(am|cherry-pick|revert)\ --(abort|quit)$ ]] || return 0
   case ${1:-} in push | send-pack | http-push | subtree | checkout | switch | commit | am)
     last=''
-    for word in "${@:2}"; do
-      [[ $word != -- ]] || break
-      [[ ! $word =~ $flagged || ( $last =~ $takes_text && ! $1 =~ ^(checkout|switch)$ ) || ( $1 == commit && $word =~ $holds_text ) ]] || is_other_branch "$word" || deny "$flagged_text"
+    [[ $1 == checkout && " $* " == *' -- '[!\ \$\`]* ]] || for word in "${@:2}"; do   # one with files moves no branch
+      [[ $word != -- ]] || { [[ ! $1 =~ ^(checkout|commit|am)$ ]] || break; continue; }   # files follow, and names for the others
+      [[ ! $word =~ $flagged || ( $last =~ $takes_text && $1 =~ ^(commit|am)$ ) || ( $1 == commit && $word =~ $holds_text ) ]] || is_other_branch "$word" || deny "$flagged_text"
       last=$word
     done
   esac
