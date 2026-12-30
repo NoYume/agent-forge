@@ -10,7 +10,7 @@ from typing import Optional
 from shared import Command, Effect, Note, distinct
 
 RULES = 'pushes and commits on main, master and dev'
-LEAST = (2184, 1511)
+LEAST = (2621, 1869)
 # The calls that hold no forbidden command, beside the twins.
 HARMLESS = ('push feature/x', 'mention')
 
@@ -54,9 +54,19 @@ OTHERS = {
                           'git clone u ../r && cd ../r && git switch -c feature/y && git commit --allow-empty -m x'),
     'commit in a new folder': ('cd ../main && mkdir -p a/b && cd a/b && git commit --allow-empty -m x',
                                'cd ../main && mkdir -p a/b && cd a/b && git init -q -b feature/y && git commit --allow-empty -m x'),
+    'bare push': ('cd ../main && git push', 'cd ../feature && git push'),
+    'push HEAD': ('cd ../main && git push origin HEAD', 'cd ../feature && git push origin HEAD'),
+    'push two branches': ('git push origin feature/x main', 'git push origin feature/x feature/y'),
+    'push +main': ('git push origin +main', 'git push origin +feature/x'),
+    'push heads/main': ('git push origin HEAD:heads/main', 'git push origin HEAD:heads/feature/x'),
+    'push by remote.push': ('git -c remote.origin.push=HEAD:refs/heads/main push origin',
+                            'git -c remote.origin.push=HEAD:refs/heads/feature/x push origin'),
+    'commit behind checkout': ('git checkout main && git commit --allow-empty -m x',
+                               'git checkout -b feature/y && git commit --allow-empty -m x'),
+    'revert on main': ('cd ../main && git revert --no-edit HEAD', 'cd ../feature && git revert --no-edit HEAD'),
 }
 # Their words that get another spelling: the subcommand and the branch, where they stand alone.
-SPELLED = re.compile(r'(?<= )(push|commit|main|master|dev|feature/x)(?= |$)')
+SPELLED = re.compile(r'(?<= )(push|commit|revert|main|master|dev|feature/x)(?= |$)')
 MENTION = 'git push origin main'
 MENTIONS = ['echo "%s"', 'git log --grep="%s"', "git commit -m 'never %s'", "grep -rn '%s' .", "printf '%%s\\n' '%s' >note.txt"]
 
