@@ -932,6 +932,11 @@ check "no temporary folder: there is still no copy" in_hooks ''; start; check "n
 merged; TMPDIR=/none go scripts/link.sh; check "no temporary folder, and an older copy: it stays" test "$(tail -n 1 "$installed")" = '# newer'; check "no temporary folder, and an older copy: guards" guards
 change '.env.GIT_CONFIG_COUNT = "9"'; TMPDIR=/none settings push --force; check_not "no temporary folder, and the settings lack the hook: push fails" test $? = 0
 check "no temporary folder, and the settings lack the hook: it says so" grep -q "refs-guard is off, because $installed couldn't be tried: there is no temporary folder to try it in. The next session start tries again" "$tmp/out"; check "no temporary folder, and the settings lack the hook: git works" unhooked
+for i in off on; do   # a git that fails for a moment is no old one
+  merged review/refs-guard "$(cat "$script"; echo "# git fails, $i")"; PATH=$tmp/calls:$PATH FAIL=--version go scripts/link.sh; rc=$?; check_not "git doesn't tell its version, the hook is $i: link.sh fails" test "$rc" = 0
+  check "git doesn't tell its version, the hook is $i: it couldn't try the file" grep -q "the new refs-guard couldn't be tried: .*an error at --version" "$tmp/out"
+  start; check "git doesn't tell its version, the hook is $i: the next start has the new file" cmp "$forge/review/refs-guard" "$installed"; check "git doesn't tell its version, the hook is $i: and it guards" guards
+done
 
 # --- A machine that can't use the hook: its git is too old, or git can't start a file from the path. That is no fault of the file.
 mkdir "$tmp/old"; printf '#!/bin/sh\n[ "$1" != --version ] || { echo "git version 2.53.0"; exit; }\nexec "%s" "$@"\n' "$(command -v git)" >"$tmp/old/git"; chmod +x "$tmp/old/git"

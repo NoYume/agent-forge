@@ -101,10 +101,11 @@ old_git() {
   why="it needs git 2.54 or newer, and $(command -v git) gives $version"
   ! [[ $major =~ ^[0-9]+$ && $minor =~ ^[0-9]+$ ]] || (( major < 2 || (major == 2 && minor < 54) ))
 }
-# unfit: true when this machine can't use refs-guard, whatever is in the file. Then why says so, and what would change it.
+# unfit: true when this machine can't use refs-guard, whatever is in the file. Then why says so, and what would change it. A git
+# that fails doesn't count as an old one, because the next call can go well.
 unfit() {
   if [[ $CLAUDE == *[[:space:]]* ]]; then why="git can't start it from a path with a space, such as $CLAUDE. Only another folder changes that."
-  elif old_git; then why+=". The first session start with a newer git switches it on."
+  elif old_git && [[ $why != *' an error at --version' ]]; then why+=". The first session start with a newer git switches it on."
   else return 1; fi
 }
 # try_hook <refs-guard>: runs git with it in a throwaway repo that seems to come from GitHub, with the variables of
