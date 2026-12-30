@@ -267,7 +267,7 @@ stays() {
 unstages() {
   local before
   fresh; eval "$2"; tip=$(git rev-parse HEAD); git reset -q; eval "${4-}"; before=$(state)
-  fresh; eval "$2"; refused "$1" "$3"
+  fresh; eval "$2"; tip=$(git rev-parse HEAD); refused "$1" "$3"
   check "$1: the message says that the index may have changed" grep -q 'may have changed the index' "$tmp/said"
   check "$1: the message names git reset" test "$(way)" = 'git reset'
   passes "$1: git reset" 'git reset'
