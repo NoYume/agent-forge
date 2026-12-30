@@ -2974,7 +2974,7 @@ judge_curl() {
 }
 # judge_transfer: one call of a curl command, as judge_curl has read it.
 judge_transfer() {
-  local each short path=0 list=0 marks=0 runs=0 address theirs=()
+  local each short path=0 list=0 marks=0 runs=0 opens=0 address theirs=()
   local github='(github[^/]*|\$[^/]*|/api/v3)/'
   local repo_path="$github"'((repos|repositories|orgs)/.*/(rulesets|branches/.*/protection)|repos/(\$[^/?]+|[^/]+/[^/?]+)/?(\?|$))'
   # A list behind a repo that one word names, as in $flat. It counts as one only when no request can have another method
@@ -2989,7 +2989,7 @@ judge_transfer() {
   local api='^([a-z]+:/+)?([^/@]*@)?(((api|uploads)\.github\.com\.?|api\.[^/]*\.ghe\.com|[^/]*/api/v3)(:[0-9]+)?(/|$)|\*[^/]*/+(repos|repositories)/)'
   # On another host of GitHub's, GraphQL is the address that ends right there: `graphql` in the name of a repo or a file is none. A
   # variable alone counts as one when its name says both.
-  local query='^([a-z]+:/+)?[^/]*/+(api/+)?graphql/*$'
+  local query='^([a-z]+:/+)?[^/]*/+(api/+)?graphql/*$' into_main='"base"[[:space:]]*:[[:space:]]*"(refs/heads/)?(main|master)"'
   [[ -z $method ]] || posts "$method" || other=1
   (( ! upload )) || other=1 unread=1
   known "$method"; method=$(tr '[:lower:]' '[:upper:]' <<<"$filled")
@@ -3015,8 +3015,8 @@ judge_transfer() {
     if [[ $address =~ $api || ( $address =~ $braces && ( ! $address =~ $others || $address =~ github|ghe\.com|/api/v3 ) ) ]]; then theirs+=("${target:-$each}")
     elif [[ "${each%%[?#]*} $address" == *github* ]] && [[ $address =~ $query || ( $address == '*' && $each == *graphql* ) ]]; then theirs+=("${target:-graphql}")
     elif [[ $each =~ ^\$\{?[a-z_]*github ]]; then theirs+=("${target:-$each}")
-    # A variable may hold any address. A body with a head and a base opens a PR.
-    elif [[ $address == '*'* && ${said[*]-} == *'"head"'* && ${said[*]-} == *'"base"'* ]]; then theirs+=("$each"); fi
+    # A variable may hold any address. A body with a head and the base main opens a PR.
+    elif [[ $address == '*'* && ${said[*]-} == *'"head"'* && ${said[*]-} =~ $into_main ]]; then opens=1; fi
     shopt -u nocasematch
   done
   if [[ $method =~ ^POST$|$replaces ]]; then
@@ -3024,6 +3024,7 @@ judge_transfer() {
     (( ! marks )) || deny "$reactions_reason"
     [[ $runs == 0 || $method != DELETE ]] || deny "$runs_reason"
   fi
+  (( ! opens )) || judge_base main ''
   (( ${#theirs[@]} )) || return 0
   (( ! expands )) || deny "$unread_reason"
   local addresses=("${theirs[@]}")

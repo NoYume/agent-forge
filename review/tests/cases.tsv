@@ -6687,6 +6687,10 @@ deny	with_dev	ssh robot 'gh api "repos/$REPO/pulls" -f title=x -f head=feature/x
 deny	feature	gh api repos/o/r/merges -f base=main -f head=x
 deny	with_dev	curl -s -X POST "${ROOT}/pulls" -H "Authorization: Bearer $T" --data-raw '{"head":"feature/x","base":"main","title":"x"}'
 deny	with_dev	gh pr create -R "$R" --base main --fill
+deny	with_dev	curl -X POST "$GITEA_URL/api/v1/repos/o/r/pulls" -H "Authorization: token $T" -d '{"title":"x","head":"feature/x","base":"main"}'
+deny	with_dev	curl -X POST "$URL" -d '{"title": "x", "head": "feature/x", "base" : "refs/heads/master"}'
+deny	with_dev	B=main; curl -X POST "$URL" -d "{\"title\":\"x\",\"head\":\"feature/x\",\"base\":\"$B\"}"
+deny	with_dev	curl -X POST "$URL" -d "{\"title\":\"x\",\"head\":\"feature/x\",\"base\":\"main\"}"
 # One into another branch, in another repo or with a base that only a run would tell, and calls that open none.
 allow	with_dev	gh pr create --base dev --title x --body y
 allow	with_dev	gh pr create -B dev --fill
@@ -6739,6 +6743,19 @@ allow	feature	gh pr create --base main --fill
 allow	feature	gh pr create --fill
 allow	none	gh pr create --base main --fill
 allow	with_dev	gh issue create --title x --body y
+# A body with a head and a base for any other service, as a robot's.
+allow	feature	curl -X POST "$ROBOT_URL/api/pose" -H 'Content-Type: application/json' -d '{"head":{"pan":10},"base":{"x":1}}'
+allow	with_dev	curl -X POST "$ROBOT_URL/api/pose" -H 'Content-Type: application/json' -d '{"head":{"pan":10},"base":{"x":1}}'
+allow	with_dev	curl -s "$ROBOT/move" -d '{"base":{"vx":0.1},"head":{"tilt":5}}'
+allow	with_dev	curl -s "$URL" -d '{"base":{"vx":0.1},"head":{"tilt":5}}'
+allow	with_dev	curl -X PUT "$ROBOT/state" --json '{"head": 1, "base": 2}'
+allow	with_dev	curl -X PUT "$ROBOT" --json '{"head": 1, "base": 2}'
+allow	with_dev	curl -X POST "http://$ROBOT_IP:8080/move" -d '{"head":1,"base":2}'
+allow	with_dev	curl -X POST "$GITEA_URL/api/v1/repos/o/r/pulls" -H "Authorization: token $T" -d '{"title":"x","head":"feature/x","base":"dev"}'
+allow	with_dev	curl -X POST "$BASE_URL/diff" -d '{"base":"v1","head":"v2"}'
+allow	with_dev	URL=http://localhost:3000; curl -X POST "$URL/diff" -d '{"base":"v1","head":"v2"}'
+allow	with_dev	URL=https://robot.local; curl -X POST "$URL/pose" -d '{"base":"v1","head":"v2"}'
+allow	with_dev	curl "$API/embeddings" -d '{"model":"base","input":"head"}'
 # A command that is nothing but a call for help.
 allow	feature	gh pr merge --help
 allow	feature	gh pr merge -h 2>&1 | head -40
