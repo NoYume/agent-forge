@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Check that agent-forge is wired into ~/.claude and that the live checkout is safe to load.
 # Silent when healthy. Problems go to stderr with exit 2, which a SessionStart hook shows
-# to the user.
+# to the user. A git that is too old for review/refs-guard breaks nothing, so when it is all there is to say, that is one
+# line on stdout with exit 0.
 set -uo pipefail
 
 FORGE=${FORGE_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd -P)}
-problems=""
+problems="" note=""
 add() { problems+="  - $1"$'\n'; }
 
 if [[ ! -d $FORGE/scripts ]]; then
@@ -38,12 +39,16 @@ else
   fi
   for about in wrapper hook; do
     out=$("$FORGE/scripts/settings.sh" "$about" 2>/dev/null)
-    [[ -z $out ]] || add "$out"
+    if [[ $? == 3 ]]; then note=$out; elif [[ -n $out ]]; then add "$out"; fi
   done
 fi
 [[ -n $(find "$HOME/Backups/" -maxdepth 1 -name 'claude-*.tar.gz' -mtime -14 2>/dev/null) ]] ||
   add "$HOME/Backups has no full archive from the last 14 days. Run $FORGE/scripts/backup.sh."
 
-[[ -z $problems ]] && exit 0
+if [[ -z $problems ]]; then
+  [[ -z $note ]] || echo "agent-forge: $note"
+  exit 0
+fi
+[[ -z $note ]] || add "$note"
 printf 'agent-forge needs attention:\n%s' "$problems" >&2
 exit 2

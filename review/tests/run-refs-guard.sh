@@ -809,6 +809,9 @@ in_hooks() { [[ $(ls -A "$claude/hooks" | tr '\n' ' ') == "git-guard.sh home-gua
 usable() { fresh; github main; hooked 'git switch -q -c feature/u && git commit -q --allow-empty -m u && git fetch -q origin && git switch -q main && git pull -q --ff-only'; }
 guards() { usable && fresh && ! hooked 'git commit --allow-empty -m x' && said; }
 unhooked() { usable && [[ -z $(hook_keys) ]]; }
+# told: a session start ends with 0 and with nothing on stderr. What it tells the owner is in $tmp/out.
+told() { ( on; "$forge/scripts/sync.sh" ) >"$tmp/s" 2>"$tmp/out" </dev/null && [[ ! -s $tmp/out ]] && jq -r '.systemMessage // empty' "$tmp/s" >"$tmp/out"; }
+says() { [[ $(cat "$tmp/out") =~ ^$1$ ]]; }   # $tmp/out is this one line, or nothing
 # notes <pattern>...: doctor.sh has one line for each, and no other.
 notes() { local p; ! go scripts/doctor.sh && [[ $(grep -c '^  - ' "$tmp/out") == "$#" ]] && for p in "$@"; do grep -q "$p" "$tmp/out" || return 1; done; }
 quiet() { go scripts/doctor.sh && [[ ! -s $tmp/out ]]; }
@@ -851,10 +854,11 @@ change '.env.GIT_CONFIG_VALUE_2 = "$HOME/.claude/hooks/refs-guard"'
 check "a path that nobody replaced: doctor.sh" notes "refs-guard is off, because $live doesn't name it"; start; check "a path that nobody replaced: the next start" guards; check "a path that nobody replaced: doctor.sh is quiet then" quiet
 
 # --- A new version is tried first. One that doesn't work isn't copied, the message says what failed, and git goes on working.
-broken() { # broken <name> <what it says> <the new file's text> <files in hooks/ besides the other three>
+broken() { # broken <name> <what it says> <the new file's text> <files in hooks/ besides the other three> [<the verdict>]
+  local verdict="doesn't work"; [[ $# == 4 ]] || verdict=$5
   merged review/refs-guard "$3"
   go scripts/link.sh; check_not "$1: link.sh fails" test $? = 0
-  check "$1: it says what failed ($(last))" grep -qE "the new refs-guard doesn't work: .*$2" "$tmp/out"
+  check "$1: it says what failed ($(last))" grep -qE "the new refs-guard $verdict: .*$2" "$tmp/out"
   check "$1: nothing else is left in the folder" in_hooks "$4"
 }
 all_broken() { # all_broken <name> <files in hooks/ besides the other three> <what has to hold after each>
@@ -869,7 +873,7 @@ all_broken() { # all_broken <name> <files in hooks/ besides the other three> <wh
   broken "$1, refuses a fetch" 'fetch' "${text/hit=1 ;;/hit=1 ;; refs\/remotes\/*) exit 1 ;;}" "$2"; check "$1, refuses a fetch: $3" "$3"
 }
 all_broken "a broken version over a good one" 'refs-guard ' guards
-broken "a broken version that never ends" 'commit on a branch fails with it: it takes longer than 5 seconds' $'#!/bin/dash\nwhile :; do :; done' 'refs-guard '; check "a broken version that never ends: guards" guards
+broken "a broken version that never ends" 'commit on a branch fails with it: it takes longer than 5 seconds' $'#!/bin/dash\nwhile :; do :; done' 'refs-guard ' "couldn't be tried"; check "a broken version that never ends: guards" guards
 check "a broken version over a good one: the good one is still there" cmp "$script" "$installed"
 merged review/refs-guard "$(cat "$script"; echo '# newer')"; go scripts/link.sh; check "a newer version that works" cmp "$forge/review/refs-guard" "$installed"; check "a newer version that works: guards" guards
 merged; PATH=$tmp/calls:$PATH FAIL='commit -q --allow-empty -m 4' settings try "$installed"; check "a commit that fails by itself is no refusal" grep -q '^a commit on main fails, but' "$tmp/out"
@@ -898,14 +902,50 @@ check "the live version stops each fetch and no more: push says why it switches 
 merged settings/claude.json "$(with '.env.GIT_CONFIG_COUNT = "9"')"; settings push; check "a wrong count: git works" unhooked
 merged settings/claude.json "$(with 'del(.env.GIT_CONFIG_COUNT)')"; settings push; check "no count: git works" unhooked
 merged; new_home; PATH=$tmp/calls:$PATH FAIL='*"none"*' settings push; check_not "a failed jq is no answer: push fails" test $? = 0; check "a failed jq is no answer: nothing is written" test -z "$(hook_keys)"
-CLAUDE_DIR="$tmp/a home/.claude"; mkdir -p "$CLAUDE_DIR"; echo '{}' >"$CLAUDE_DIR/settings.json"; export CLAUDE_DIR
-go scripts/link.sh; check "a home folder with a space: link.sh names the space" grep -q "refs-guard doesn't work: git can't start it from a path with a space" "$tmp/out"
-check "a home folder with a space: the settings leave the hook out" jq -e '.permissions and (.env.GIT_CONFIG_COUNT | not)' "$CLAUDE_DIR/settings.json"; unset CLAUDE_DIR
+# --- What fails for a while: the copy stays as it was, nobody calls the file broken, and the next start tries again.
+merged review/refs-guard "$(cat "$script"; echo '# newer')"; TMPDIR=/none go scripts/link.sh; check_not "no temporary folder: link.sh fails" test $? = 0
+check "no temporary folder: it calls nothing broken ($(last))" test "$(grep -c "the new refs-guard couldn't be tried: there is no temporary folder to try it in" "$tmp/out") $(grep -c "doesn't work" "$tmp/out")" = '1 0'
+check "no temporary folder: there is still no copy" in_hooks ''; start; check "no temporary folder: the next start has one" cmp "$forge/review/refs-guard" "$installed"; check "no temporary folder: and switches it on" guards
+merged; TMPDIR=/none go scripts/link.sh; check "no temporary folder, and an older copy: it stays" test "$(tail -n 1 "$installed")" = '# newer'; check "no temporary folder, and an older copy: guards" guards
+change '.env.GIT_CONFIG_COUNT = "9"'; TMPDIR=/none settings push --force; check_not "no temporary folder, and the settings lack the hook: push fails" test $? = 0
+check "no temporary folder, and the settings lack the hook: it says so" grep -q "refs-guard is off, because $installed couldn't be tried: there is no temporary folder to try it in. The next session start tries again" "$tmp/out"; check "no temporary folder, and the settings lack the hook: git works" unhooked
+
+# --- A machine that can't use the hook: its git is too old, or git can't start a file from the path. That is no fault of the file.
 mkdir "$tmp/old"; printf '#!/bin/sh\n[ "$1" != --version ] || { echo "git version 2.53.0"; exit; }\nexec "%s" "$@"\n' "$(command -v git)" >"$tmp/old/git"; chmod +x "$tmp/old/git"
-PATH=$tmp/old:$PATH go scripts/link.sh; check "a git that is too old: link.sh says so" grep -q "it needs git 2.54 or newer, and $tmp/old/git gives git version 2.53.0" "$tmp/out"; check "a git that is too old: git works" unhooked
-start; check "a new git switches it on" guards
-PATH=$tmp/old:$PATH notes 'refs-guard is off in this session, because .*2\.53\.0'; check "a git that is too old by now: doctor.sh" test $? = 0
-PATH=$tmp/calls:$PATH FAIL=--version notes 'refs-guard is off in this session, because .*an error at --version'; check "a git that doesn't tell its version: doctor.sh" test $? = 0
+# unfit <name> <why> <what a start says>: link.sh installs the rest and says once why the hook is off, and no start asks for more.
+unfit() {
+  local i rc; merged; new_home
+  go scripts/link.sh; rc=$?; check "$1: link.sh ends with 0 ($(last))" test "$rc" = 0
+  check "$1: it says in one line why the hook is off, and what would change that" test "$(grep -c refs-guard "$tmp/out") $(grep -c "^settings: refs-guard is off, because $2" "$tmp/out")" = '1 1'
+  check "$1: the rest is there" in_hooks ''; check "$1: the settings leave the hook out" jq -e '.permissions and .env.MINE == "1" and (.env.GIT_CONFIG_COUNT | not)' "$live"
+  go scripts/link.sh --check; rc=$?; check "$1: --check has nothing to say" test "$rc $(cat "$tmp/out")" = '0 '
+  settings status; check "$1: the settings are in sync" says in-sync; settings diff; check "$1: they differ in nothing" says ''
+  settings pull; check "$1: a pull leaves the hook in the checkout's settings" git -C "$forge" diff --quiet; check "$1: and says nothing of it" says "pulled into $forge/settings/claude.json"
+  for i in 1 2; do told; rc=$?; check "$1: start $i ends with 0 and says no more than that ($(last))" test "$rc" = 0; check "$1: start $i" says "$3"; done
+  merged review/refs-guard "$(cat "$script"; echo '# newer')"; told; rc=$?; check "$1: a start with a newer refs-guard ends with 0" test "$rc" = 0; check "$1: and says the same" says "$3"
+  merged settings/claude.json "$(with '.theme = "new"')"; told; rc=$?; check "$1: a start with a change ends with 0" test "$rc" = 0; check "$1: the change is live" jq -e '.theme == "new" and (.env.GIT_CONFIG_COUNT | not)' "$live"
+  settings push; rc=$?; check "$1: push ends with 0" test "$rc" = 0; check "$1: git works" unhooked
+  merged settings/claude.json "$(with 'del(.env.CLAUDE_CODE_SHELL_PREFIX)')"; settings push; settings status; check "$1: with nothing else in env the settings are in sync too" says in-sync
+  go scripts/link.sh --unlink; rc=$?; check "$1: --unlink ends with 0 ($(last))" test "$rc" = 0
+}
+path=$PATH PATH=$tmp/old:$PATH too_old="it needs git 2.54 or newer, and $tmp/old/git gives git version 2.53.0"
+unfit "a git that is too old" "$too_old. The first session start with a newer git switches it on.$" "agent-forge: refs-guard is off, because $too_old. The first session start with a newer git switches it on."
+PATH=$path; merged; start; check "a new git switches it on" guards; check "a new git switches it on: doctor.sh is quiet" quiet
+PATH=$tmp/old:$path
+for text in '' '# newer'; do   # the second is a version that waits for a git that can try it
+  merged ${text:+review/refs-guard "$(cat "$script"; echo "$text")"}; go scripts/link.sh; rc=$?; check "a git that is too old by now${text:+, and a newer version}: link.sh ends with 0" test "$rc" = 0
+  for i in 1 2; do told; rc=$?; check "a git that is too old by now${text:+, and a newer version}: start $i ends with 0" test "$rc" = 0; check "a git that is too old by now${text:+, and a newer version}: start $i ($(last))" says "agent-forge: refs-guard is off in this session, because $too_old."; done
+  check "a git that is too old by now${text:+, and a newer version}: the hook stays on for a newer one" cmp "$script" "$installed"; check "a git that is too old by now${text:+, and a newer version}: guards" guards
+done
+change '.theme = "mine"'; notes 'changed outside agent-forge: theme' "refs-guard is off in this session, because $too_old"; check "a git that is too old by now, and something to repair: doctor.sh" test $? = 0; change '.theme = "dark"'
+PATH=$path; start; check "a newer git: the version that waited comes" cmp "$forge/review/refs-guard" "$installed"; check "a newer git: guards" guards; merged; start
+PATH=$tmp/calls:$PATH FAIL=--version go scripts/doctor.sh; rc=$?; check "a git that doesn't tell its version: doctor.sh" test "$rc $(grep -c "^agent-forge: refs-guard is off in this session, because .*an error at --version" "$tmp/out")" = '0 1'
+home=$claude; claude="$tmp/a home/.claude" live="$tmp/a home/.claude/settings.json"; export CLAUDE_DIR=$claude
+unfit "a home folder with a space" "git can't start it from a path with a space, such as $claude. Only another folder changes that.$" ''
+PATH=$tmp/old:$PATH go scripts/link.sh; check "a home folder with a space, and an old git too: link.sh names the space" grep -q "^settings: refs-guard is off, because git can't start it" "$tmp/out"
+merged; go scripts/link.sh; jq --arg file "$claude/hooks/refs-guard" --slurpfile m "$ours" '.env += ($m[0].env | with_entries(select(.key | startswith("GIT_CONFIG_"))) | .GIT_CONFIG_VALUE_2 = $file)' "$live" >"$tmp/s"; cp "$tmp/s" "$live"; cp "$script" "$claude/hooks/refs-guard"
+check_not "a home folder with a space, and the hook is on: git is stopped" usable; start; check "a home folder with a space, and the hook is on: the next start takes it out" unhooked
+claude=$home live=$home/settings.json; unset CLAUDE_DIR; new_home; start; check "the usual home folder again" guards
 # A hook that is on and answers stays when the try itself can't run, also in a start that brings a change. One that stops git goes.
 mkdir "$tmp/slow"; printf '#!/bin/sh\ncase "$*" in "fetch -q "*) sleep 7 ;; esac\nexec "%s" "$@"\n' "$(command -v git)" >"$tmp/slow/git"; chmod +x "$tmp/slow/git"
 while IFS='|' read -r front FAIL TMPDIR name says; do

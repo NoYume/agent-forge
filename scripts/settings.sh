@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Keep the owner's part of ~/.claude/settings.json in step with settings/claude.json.
 # Claude Code and Orca both rewrite that file, so it is merged key by key and never linked.
-#   settings.sh status   in-sync | unpushed (a push goes through, or leaves out only a home-guard or refs-guard that doesn't
-#                        work) | drift: <keys> (these changed outside agent-forge: the live file has neither the value of the last
-#                        push nor agent-forge's)
+#   settings.sh status   in-sync (also without refs-guard, on a machine that can't use it) | unpushed (a push goes through, or
+#                        leaves out only a home-guard or refs-guard that doesn't work) | drift: <keys> (these changed outside
+#                        agent-forge: the live file has neither the value of the last push nor agent-forge's)
 #   settings.sh diff     name those keys, and show where the live file differs on the owned ones
 #   settings.sh pull     copy the live values into this checkout's settings/claude.json
 #   settings.sh push     write agent-forge's values into the live file; stops on drift
@@ -14,10 +14,12 @@
 #                        or not at all (status 2); nothing when all is well
 #   settings.sh unwrap   take the wrapper out of the live file and nothing else, for when it doesn't work. It comes back with the
 #                        next push that finds it working
-#   settings.sh hook     say in one line why git runs no refs-guard in a session (status 1 when refs-guard doesn't work), or why it
-#                        refuses every commit and fetch there (status 2); nothing when all is well
+#   settings.sh hook     say in one line why git runs no refs-guard in a session (status 1 when refs-guard doesn't work, 3 when git
+#                        is too old for it), or why it refuses every commit and fetch there (status 2); nothing when all is well,
+#                        and on a machine that only another folder would help
+#   settings.sh unfit    say why this machine can't use refs-guard and what would change that; status 1 when it can
 #   settings.sh try <file>  say why this home-guard or refs-guard doesn't work, with status 1; nothing when it does. The status is
-#                        2 when a refs-guard couldn't be tried
+#                        2 when a refs-guard couldn't be tried, which says nothing about the file
 # Run pull from a worktree, so the change reaches the live checkout through a PR.
 set -euo pipefail
 
@@ -99,16 +101,22 @@ old_git() {
   why="it needs git 2.54 or newer, and $(command -v git) gives $version"
   ! [[ $major =~ ^[0-9]+$ && $minor =~ ^[0-9]+$ ]] || (( major < 2 || (major == 2 && minor < 54) ))
 }
+# unfit: true when this machine can't use refs-guard, whatever is in the file. Then why says so, and what would change it.
+unfit() {
+  if [[ $CLAUDE == *[[:space:]]* ]]; then why="git can't start it from a path with a space, such as $CLAUDE. Only another folder changes that."
+  elif old_git; then why+=". The first session start with a newer git switches it on."
+  else return 1; fi
+}
 # try_hook <refs-guard>: runs git with it in a throwaway repo that seems to come from GitHub, with the variables of
 # settings/claude.json. Prints what goes wrong. git takes any error in the hook for a refusal, so a broken one would stop every
-# commit and fetch of every session. The status is 2 when what goes wrong says nothing about the hook: this git, the temporary
-# folder, the throwaway repo, or a step that takes too long.
+# commit and fetch of every session. The status is 2 when what goes wrong says nothing about the hook: this git, a space in
+# the path, the temporary folder, the throwaway repo, or a step that takes too long.
 try_hook() (
   fails() { echo "$1 with it: $(tail -n 1 <<<"$out")"; [[ $out != *$'\nit takes longer than 5 seconds' ]] || exit 2; exit 1; }
   if old_git; then echo "$why"; exit 2; fi
-  if [[ $1 == *[[:space:]]* ]]; then echo "git can't start it from a path with a space, such as $CLAUDE"; exit 1; fi
+  if [[ $1 == *[[:space:]]* ]]; then echo "git can't start it from a path with a space, such as $CLAUDE"; exit 2; fi
   if [[ ! -x $1 ]]; then echo "it is missing or can't be started"; exit 1; fi
-  dir=$(mktemp -d) || { echo "there is no temporary folder to try it in"; exit 2; }
+  dir=$(mktemp -d 2>/dev/null) || { echo "there is no temporary folder to try it in"; exit 2; }
   trap 'rm -rf "$dir"' EXIT
   unset $(git rev-parse --local-env-vars)
   export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@b.c GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@b.c
@@ -123,15 +131,22 @@ try_hook() (
   if out=$(limited git commit -q --allow-empty -m 4); then echo "a commit on main isn't refused with it"; exit 1; fi
   [[ $out == *'refs-guard: refused'* ]] || fails "a commit on main fails, but it isn't refused"
 ) </dev/null
-# about_hook: sets about to what "settings.sh hook" says. False when the installed hook doesn't work. One that is on stays when it
-# couldn't be tried, because it has just answered for a branch x.
+# about_hook: sets about to what "settings.sh hook" says. False when the hook can't be on now. One that is on stays when it couldn't
+# be tried, because it has just answered for a branch x.
 about_hook() {
   local at=$CLAUDE/hooks/refs-guard rc=0
   about=''
+  if [[ $hook == unfit ]]; then about="refs-guard is off, because $cannot"; return 0; fi
+  if [[ ! -e $at ]]; then about="refs-guard is off, because $at is missing. A session start brings it back once it can be copied."; return 1; fi
   why=$(try_hook "$at") || rc=$?
-  if [[ $rc == 2 && $hook == on ]]; then about="refs-guard stays on, but it couldn't be tried: $why."; return 0; fi
-  if (( rc )); then about="refs-guard is off, because $at doesn't work: $why. A session start brings it back once it works."; return 1; fi
-  [[ $hook == on ]] || about="refs-guard is off, because $live doesn't name it as settings/claude.json does. In your own terminal, $FORGE/scripts/link.sh repairs that or says what is in the way."
+  case $rc:$hook in
+    0:on) ;;
+    2:on) about="refs-guard stays on, but it couldn't be tried: $why." ;;
+    0:*) about="refs-guard is off, because $live doesn't name it as settings/claude.json does. In your own terminal, $FORGE/scripts/link.sh repairs that or says what is in the way." ;;
+    2:off) about="refs-guard is off, because $at couldn't be tried: $why. The next session start tries again."; return 1 ;;
+    2:stops) about="refs-guard is off, because $at didn't let a commit through. A session start brings it back once it works."; return 1 ;;
+    *) about="refs-guard is off, because $at doesn't work: $why. A session start brings it back once it works."; return 1 ;;
+  esac
 }
 way_out="In your own terminal, $FORGE/scripts/link.sh puts agent-forge's files back. If that doesn't help, $FORGE/scripts/settings.sh unwrap switches it off until it works again."
 # about_wrapper: sets about to what "settings.sh wrapper" says, and gives its status. Without a wrapper in settings/claude.json it
@@ -157,6 +172,7 @@ same() { local a b; a=$(jq -S . <<<"$1") && b=$(jq -S . <<<"$2") && [[ $a == "$b
 
 if [[ ${1:-} == try && ${2##*/} == refs-guard ]]; then try_hook "$2"; exit; fi
 if [[ ${1:-} == try ]]; then works "$2" || { echo "$why"; exit 1; }; exit 0; fi
+if [[ ${1:-} == unfit ]]; then unfit || exit 1; echo "$why"; exit 0; fi
 [[ -f $live && ! -L $live ]] || { echo "settings.sh: $live must be a regular file" >&2; exit 1; }
 cmd=${1:-status}
 
@@ -164,6 +180,11 @@ if [[ $cmd == pull ]]; then
   before=$(wrapper 2>/dev/null) || before=''
   count=$(jq -r '.env.GIT_CONFIG_COUNT // empty' "$mine" 2>/dev/null) || count=''
   extract > "$mine.tmp" || { rm -f "$mine.tmp"; echo "settings.sh: nothing was pulled" >&2; exit 1; }
+  # A machine that can't use refs-guard doesn't name it. That is no wish to switch it off on the others.
+  if unfit; then
+    jq --arg foreign '' --slurpfile mine "$mine" "$defs"'($mine[0].env // {} | git_config) as $hook
+      | if $hook != {} and (.env // {} | git_config) == {} then .env += $hook else . end' "$mine.tmp" > "$mine.new" && mv "$mine.new" "$mine.tmp"
+  fi
   mv "$mine.tmp" "$mine"
   if [[ -n $before && -z $(wrapper) ]]; then echo "settings: the live file doesn't name home-guard, so it is out of $mine too" >&2; fi
   if [[ $(jq -r '.env.GIT_CONFIG_COUNT // empty' "$mine") != "$count" ]]; then echo "settings: the live file doesn't name refs-guard as $mine did, so that is changed too" >&2; fi
@@ -187,14 +208,20 @@ inlive=$(jq -r '.env.CLAUDE_CODE_SHELL_PREFIX // empty' "$live")   # the wrapper
 # Whether the live file names refs-guard as settings/claude.json does: on or off, and none when that has no hook for git.
 hook=$(jq -r --argjson ours "$ours" --arg foreign '' --arg claude "$CLAUDE" --slurpfile live "$live" "$defs"'
   [our_env("$HOME/.claude"; $claude), $live[0].env // {}] | map(git_config) | if .[0] == {} then "none" elif .[0] == .[1] then "on" else "off" end' "$mine")
-# stops: git starts the file for every commit and fetch, and takes its error for a refusal. Here it is asked about a branch x.
-if [[ $hook == on ]] && ! limited sh -c 'echo "0 0 refs/heads/x" | "$0" prepared' "$CLAUDE/hooks/refs-guard" </dev/null >/dev/null; then hook=stops; fi
+# stops: git starts the file for every commit and fetch, and takes its error for a refusal, as it does with a path that has a
+# space. Here the file is asked about a branch x.
+if [[ $hook == on && $CLAUDE == *[[:space:]]* ]]; then hook=stops
+elif [[ $hook == on ]] && ! limited sh -c 'echo "0 0 refs/heads/x" | "$0" prepared' "$CLAUDE/hooks/refs-guard" </dev/null >/dev/null; then hook=stops; fi
+# A hook that is on and answers stays, for a session whose git can use it. On a machine that can't, nothing else is wanted than
+# settings without it, so no start asks for what a push wouldn't do.
+unhook() { jq --arg foreign '' "$defs"'(.env // {} | git_config) as $out | .env |= with_entries(select($out[.key] == null)) | if .env == {} then del(.env) else . end' <<<"$want"; }
+if [[ $hook == off ]] && unfit; then hook=unfit cannot=$why want=$(unhook); fi
 named=false; if [[ $inlive == "$prefix" && $hook != off && $hook != stops ]]; then named=true; fi
 # Without a base that can be read, each key that the live file has counts as changed when agent-forge has another value. Only
 # the first push on a machine, when the live file has no hook of agent-forge yet, writes over those. A variable that is gone is
 # no such change, so the push after unwrap brings it back.
 last=$(jq -c 'select(type == "object")' "$base" 2>/dev/null) || last=''
-state=$(jq -nr --argjson named "$named" --slurpfile now <(echo "$now") --slurpfile want "$mine" --slurpfile last <(echo "${last:-null}") '
+state=$(jq -nr --argjson named "$named" --slurpfile now <(echo "$now") --slurpfile want <(echo "$want") --slurpfile last <(echo "${last:-null}") '
   $now[0] as $now | $want[0] as $want | ($last[0] // {}) as $base
   | ([$now + $want + $base | keys[] | select(. != "env" and $now[.] != $base[.] and $now[.] != $want[.])]
       + [$now.env // {} | keys[] | select($now.env[.] != $base.env[.] and $now.env[.] != $want.env[.]) | "env"] | unique) as $changed
@@ -219,7 +246,8 @@ case $cmd in
     if [[ $hook == stops ]]; then
       rc=2 about="git refuses every commit and fetch of a session, because $CLAUDE/hooks/refs-guard doesn't work. In your own terminal, $FORGE/scripts/link.sh repairs that or says what is in the way."
     elif [[ $hook == off ]]; then about_hook || rc=$?
-    elif [[ $hook == on ]] && old_git; then about="refs-guard is off in this session, because $why."; fi
+    elif [[ $hook == unfit ]]; then if [[ $CLAUDE != *[[:space:]]* ]]; then about_hook; rc=3; fi
+    elif [[ $hook == on ]] && old_git; then rc=3 about="refs-guard is off in this session, because $why."; fi
     if [[ -n $about ]]; then echo "$about"; fi
     exit "$rc" ;;
   push)
@@ -244,8 +272,8 @@ case $cmd in
     if [[ $hook != none ]] && ! about_hook; then
       rc=1 state=unpushed said+=${said:+$'\n'settings: }$about
       if [[ $hook != off ]]; then said+=" Restart the sessions that are still open, because they still use it."; fi
-      want=$(jq --arg foreign '' "$defs"'(.env | git_config) as $out | .env |= with_entries(select($out[.key] == null))' <<<"$want")
-    elif [[ $hook == on && -n $about ]]; then said+=${said:+$'\n'settings: }$about; fi
+      want=$(unhook)
+    elif [[ $hook == on || $hook == unfit ]] && [[ -n $about ]]; then said+=${said:+$'\n'settings: }$about; fi
     if [[ $state != in-sync ]]; then
       writable "$@"
       tmp=$(mktemp "$CLAUDE/.settings.XXXXXX")
@@ -276,5 +304,5 @@ case $cmd in
     if [[ -n $said ]]; then echo "settings: $said" >&2; fi
     exit "$rc" ;;
   *)
-    echo "usage: settings.sh status|diff|pull|push [--force]|wrapper|unwrap|hook|try <file>" >&2; exit 64 ;;
+    echo "usage: settings.sh status|diff|pull|push [--force]|wrapper|unwrap|hook|unfit|try <file>" >&2; exit 64 ;;
 esac

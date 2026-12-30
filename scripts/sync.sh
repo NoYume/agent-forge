@@ -106,7 +106,8 @@ work() {
     echo "agent-forge: no session start has asked GitHub for new commits on dev for a day or longer. A command of another session started this one, perhaps through tmux, so it can't write $CLAUDE/settings.json and hooks/. Start a session in a terminal of your own."
     rc=2
   fi
-  out=$("$FORGE/scripts/doctor.sh" 2>&1) || { echo "$out"; rc=2; }
+  # What it says on stdout is shown too, and isn't a problem. After status 0 its stderr holds at most a warning of a tool.
+  { out=$("$FORGE/scripts/doctor.sh" 2>&1 >&3) || { echo "$out"; rc=2; }; } 3>&1
   return "$rc"
 }
 
