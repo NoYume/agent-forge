@@ -335,7 +335,7 @@ without_texts() {
 # (`gh "pr" m'erg'e`), and once more as bare: its words as a shell reads them, also from the lines joined that a backslash
 # splits. In the first two, quotes around a blank or an operator stay: "gh pr merge" is a text, and `-d' '` one word. In
 # bare such a text is left out, because its words would look like part of the command, and an operator ends a word there.
-# A redirection is left out too, but for one from a file outside /dev: `</code>` in a text looks the same.
+# A redirection is left out too. One from a file outside /dev needs a blank behind it: `</code>` in a text looks the same.
 shown=$cmd
 # A call that only prints its help, and that is the whole command. No alias can have one of the names that stand here.
 # gh also takes one of two words (`pr x`). When that was set before, the guard doesn't see what it stands for, here or anywhere.
@@ -350,6 +350,7 @@ if [[ $shown == *[\"\'\\\<\>]* ]]; then
   plain='([^[:space:]"'\''\\;&|<>()$`=][^[:space:]"'\''\\;&|<>()$`]*)?'
   unquote="s/\\\\([[:alnum:]\"'])/\\1/g; s/\"$plain\"/\\1/g; s/'$plain'/\\1/g"
   redirected='[0-9]*((&>>?|>[>&|]?)[[:space:]]*|<&|<[[:space:]]*\/dev\/)[^[:space:];&|()<>]+'
+  redirected+='|[0-9]*<{1,3}[[:space:]]*[^[:space:];&|()<>]+([[:space:]]|$)'
   bare=$(set -o pipefail; { printf '%s\n' "$shown"; [[ $shown != *\\$'\n'* ]] || joined "$shown"; } | words | LC_ALL=C sed -E "s/$redirected/ /g") || broken "$no_program"
   typed+=$'\n'$(LC_ALL=C sed -E "$unquote" <<<"$shown")$'\n'$bare || broken "$no_program"
 fi
@@ -557,7 +558,7 @@ simple_commands() {
     s = $0; n = length(s); q = ""; st = 1
     for (i = 1; i <= n; i++) {
       c = substr(s, i, 1)
-      if (c == "\\" && q != "\047") { i++; continue }
+      if (c == "\\" && q != "\047") { escaped = ++i; continue }
       if (q == "\047") { if (c == "\047") q = ""; continue }
       if (q == "\"") {
         if (c == "\"") q = ""
@@ -566,7 +567,7 @@ simple_commands() {
         continue
       }
       if (c == "\047" || c == "\"") { q = c; continue }
-      if (c ~ /[;&|()`]/) {
+      if (c ~ /[;&|()`]/ && !(c == "&" && substr(s, i - 1, 1) ~ /[<>]/ && escaped != i - 1)) {   # not at the & of `2>&1`
         print substr(s, st, i - st)
         if (c == "|") print "\001PIPE"
         st = i + 1
@@ -622,14 +623,14 @@ runs_signoff() {
   local LC_ALL=C   # bytes, as in the awk: bash 3.2 is quadratic on multibyte text, and nothing here needs it
   local segs seg claude_run=0 words i xargs base lead
   segs=$(simple_commands) || return 2
-  segs=$(tr -d "\"'\\\\" <<<"$segs" | small_names)
+  segs=$(tr -d "\"'\\\\" <<<"$segs" | small_names | sed -E 's/([^[:space:]<>&])([<>])/\1 \2/g')   # `claude<x`
   while IFS= read -r seg; do
     [[ $seg == $'\001PIPE' ]] && continue
     [[ $seg == *[![:space:]]* ]] || continue
     read -ra words <<<"$seg"
     find_program
     if (( i < ${#words[@]} )); then
-      base=${words[i]%%[<>]*} base=${base##*/}   # `claude<x`
+      base=${words[i]##*/}
       lead_options "${words[@]:i+1}"
       local rest=" ${words[*]:i+1} "
       case $base in
@@ -850,8 +851,8 @@ fi
 # The Keychain holds the review token and the app's key. Asking whether an item is there is fine.
 # Asking for its value (-w, -g) is not, wherever in the command the item's name and the flag are, and
 # neither is dumping the Keychain.
-if has "${w}security[[:space:]<>]([^;&|]*[[:space:]])?dump-keychain" ||
-   { has "${w}security[[:space:]<>]" && has 'claude-review-oauth|agent-forge-app-key' && has '[[:space:]]-[[:alpha:]]*[wg][[:alpha:]]*([^[:alnum:]_-]|$|claude-review-oauth|agent-forge-app-key)'; }; then
+if has "${w}security[[:space:]]([^;&|]*[[:space:]])?dump-keychain" ||
+   { has "${w}security[[:space:]]" && has 'claude-review-oauth|agent-forge-app-key' && has '[[:space:]]-[[:alpha:]]*[wg][[:alpha:]]*([^[:alnum:]_-]|$|claude-review-oauth|agent-forge-app-key)'; }; then
   deny "The Keychain holds the review token and the app's key. Only agent-repo-setup reads them."
 fi
 
@@ -884,7 +885,7 @@ names_one() {
   [[ $text != *\\$'\n'* ]] || text+=$'\n'$(joined "$1")   # both, because a backslash in a comment joins nothing
   [[ $text != *\\[nt]* ]] || text+=$'\n'$(sed 's/\\[nt]/ /g' <<<"$text")   # `printf` makes them a newline and a tab
   text=$(tr -d "\"'\\\\" <<<"$text") || broken "$no_program"
-  { [[ $text == *git* ]] && grep -Eq -- '(^|[^[:alnum:]_])(commit|am|citool|quiltimport|cherry-pick|revert|push|send-pack|remote-(https?|ftps?|ext|fd))([^[:alnum:]_-]|$)|--con(t(i(n(ue?)?)?)?)?([^[:alnum:]_-]|$)|git[^;&|]*[[:space:]](replay|fast-import|history|--sk(ip?)?)([^[:alnum:]_-]|$)' <<<"$text"; } ||   # --continue and --skip, also cut short
+  { [[ $text == *git* ]] && grep -Eq -- '(^|[^[:alnum:]_])(commit|am|citool|quiltimport|cherry-pick|revert|push|send-pack|remote-(https?|ftps?|ext|fd)|fast-import)([^[:alnum:]_-]|$)|(git|[$][^[:space:]]+)([^;&|]|[<>]&)*[[:space:]](replay|history)([^[:alnum:]_-]|$)|--con(t(i(n(ue?)?)?)?)?([^[:alnum:]_-]|$)|git([^;&|]|[<>]&)*[[:space:]]--sk(ip?)?([^[:alnum:]_-]|$)' <<<"$text"; } ||   # --continue and --skip, also cut short
     { [[ $text == *curl* ]] && grep -Eq -- 'rulesets|/protection|repos/|/actions/(runs|artifacts)/' <<<"$text"; } ||
     { { { [[ $text == *actions/* ]] && grep -Eq -- '/(runs|artifacts)([^[:alnum:]_-]|$)' <<<"$text"; } ||
         { [[ $text == *gh* && $text == */logs* ]] && grep -Eq -- "$ends_in_logs" <<<"$text" && grep -Eq -- "$method_flag" <<<"$text"; }; } &&
@@ -932,9 +933,9 @@ give_up() { ! { may_name "$cmd" || calls_github "$typed"; } || deny "$could_not_
 choice='\{[^{}]*,'   # so can a variable or {a,b} inside one: pu${X}h, pu{s,}h
 # A shell that gets a text of the command may run words that stand nowhere in it (`echo cHVzaA== | base64 -d | sh`).
 gets_text='(^|[^[:alnum:]_.-])((ba|z|da|k|fi)?sh|source|chmod|parallel|\.)([^[:alnum:]_.-]|$)'
-behind_path="/[^[:space:]]+[[:space:]]([^;&|]*[[:space:]])?$judged_command([^[:alnum:]_-]|\$)"   # `./g push`, where ./g may be a link to git
-joins='(^|[^[:alnum:]_-])((merge|pull|update-ref|symbolic-ref)([^[:alnum:]_-]|$)|branch[^[:alnum:]_-]([^;&|]*[^[:alnum:]-])?-([a-zA-Z]*[mMcC]|-mo|-cop))'
-clean_env='(^|[^[:alnum:]_.-])g?env[[:space:]]+-'   # an `env` with an option
+behind_path="/[^[:space:]]+[[:space:]](([^;&|]|[<>]&)*[[:space:]])?$judged_command([^[:alnum:]_-]|\$)"   # `./g push`, where ./g may be a link to git
+joins='(^|[^[:alnum:]_-])((merge|pull|update-ref|symbolic-ref)([^[:alnum:]_-]|$)|branch[^[:alnum:]_-](([^;&|]|[<>]&)*[^[:alnum:]-])?-([a-zA-Z]*[mMcC]|-mo|-cop))'
+clean_env='(^|[^[:alnum:]_.-])g?env[[:space:]<>](([^;&|]|[<>]&)*[[:space:]])?-'   # an `env` with an option
 names_one "$cmd" || [[ $cmd =~ $escapes || $cmd =~ $choice || $cmd == *[\$\`]* || ( $cmd == *[\|\<\>]* && $cmd =~ $gets_text ) || ( $cmd == *GIT_* && $cmd =~ $hook_names ) ]] || runs_behind_path || cleans_env || joins ||
   { [[ $typed == *gh* || $typed == *curl* ]] && has "${w}(gh|curl)([^[:alnum:]_-]|$)"; } || (( names_signoff || names_automerge )) || exit 0
 
@@ -991,6 +992,10 @@ read_commands() {
     else if (redirect ~ /</) feed = changed_in(word) ? 2 : 1
     else if ((redirect || last ~ /^(-o|--?out(put)?)$/ || word ~ /^(--output|of)=/) && word !~ /^\/dev\//) targets = targets "\037" base(word)
     if (redirect ~ /</ && feed && program ~ /^([}]|done|fi|esac)$/) closed = 2   # what the group makes of it
+    if (d && began && (redirect ~ /^<([>&]|<<)?$/ || (redirect ~ /^>/ && fd == "2") || (redirect == ">&" && word == "1"))) {
+      while (C[began - 1] ~ /[ \t]/) began--
+      drop_from[++drops] = began; drop_to[drops] = i
+    }
     if (redirect == "<<") { heredoc[++waiting] = word; expands[waiting] = !quoted }
     else if (redirect == "<<<") text(word)
     else if (redirect) { named[base(word)]; if (all && redirect ~ />|<$/) line = line "\037" (redirect ~ />/ ? ">" : "<") "\037" word }
@@ -1272,7 +1277,7 @@ read_commands() {
     cased[d] = arrays[d] = fills[d] = tests[d] = 0; said[d] = items[d] = ""; scope[d] = kind == "${" ? scope[d - 1] : ++scopes
     owns[d] = kind == "(" && !haves[d] ? def : ""; def = ""; own_at[d] = m + 1   # f() ( ... )
     outer = outer chain "."; chain = ++chains; first = m + 2
-    q = word = part = line = redirect = ""; has = keep = has_env = 0
+    q = word = part = line = redirect = ""; has = keep = has_env = began = 0
     out[++m] = "("
     if (m - free > 100) exit 3
   }
@@ -1310,6 +1315,14 @@ read_commands() {
     if (flag != "") short = flag   # it skips the hooks, as `-n` does: no need to say both
     return key (key != "" && short != "" ? ";" : "") short   # the key may be written where the flag is nothing: `git config`
   }
+  # The text of a substitution, without the redirections that change nothing of what it prints: `$(echo <x main 2>&1)`. That of
+  # one without a command stays: `$(<x)`.
+  function printing(start, stop,   k, t, end) {
+    end = stop + 1
+    for (k = drops; k > 0 && drop_from[k] >= start; k--) { t = substr($0, drop_to[k], end - drop_to[k]) t; end = drop_from[k] }
+    t = substr($0, start, end - start) t
+    return t ~ /^(`|[$][({]?)[ \t]*[`)}]$/ ? substr($0, start, stop - start + 1) : t
+  }
   function close_it(   k, s, option, t, whole, gives) {
     sums = kinds[d] == "(" && C[starts[d] - 1] C[i + 1] == "()"   # `(( ... ))` counts, and runs no word in it
     end_command(); sums = 0; while (nested > nests[d]) end_loop()
@@ -1324,10 +1337,10 @@ read_commands() {
     else if (kinds[d] != "(" || redirect != "") {   # a long one is left out, but for an -S in it: what it runs is printed already
       # One that holds a flag that skips hooks, or the hooks key, is kept whole, up to 2000 characters, so that it gets
       # the answer of a short one. Not beside an --auto, which a merge has to have as its own word.
-      t = substr($0, starts[d], i - starts[d] + 1)
+      t = printing(starts[d], i)
       whole = i - starts[d] < 2000 && t !~ /--auto/ && tolower(t) ~ /--no-v|core\.hookspath|[ \t\n"\047=(]-[aeiopqsvz]*n[aeiopqsvz]*[cfmstu \t\n"\047)`;|&}]/
-      if (i - starts[d] < 200 || whole) for (k = starts[d]; k <= i; k++) s = s (C[k] == "\n" ? "\036" : C[k])
-      else if (has_env && t ~ /[ \t\n"\047]-([0iv]*S|-s(p[a-z-]*)?[= \t\n)`"\047])/) option = " -S"
+      if (i - starts[d] < 200 || whole) { s = t; gsub(/\n/, "\036", s) }
+      else if (has_env && t ~ /[ \t\n"\047]-([0iv]*S|-s(p[a-z-]*)?[= \t\n)`"\047;|&<>])/) option = " -S"
       else option = printed(t)
       # What an echo among other commands prints comes once more at the end, without its quotes: the rules search that text.
       if (s && said[d] && length(said[d]) < 500 && t ~ /["\047\\]/ && t !~ /^(\$\(|`)[ \t]*(echo|printf)[^;&|\n]*$/) s = substr(s, 1, length(s) - 1) said[d] substr(s, length(s))
@@ -1438,8 +1451,9 @@ read_commands() {
       if (c == "#" && !has) { while (i < n && C[i + 1] != "\n") i++; continue }
       if (c ~ /[<>]/ && C[i + 1] == "(" && redirect == "") { open("<"); i++; continue }   # <(...) and >(...) are a word, the name of a file
       if (c ~ /[<>]/ || (c == "&" && C[i + 1] == ">")) {
-        if (word part ~ /^([0-9]+|\{[A-Za-z_][A-Za-z0-9_]*\})$/) { word = part = ""; has = 0 }   # the number of a file, or a variable that gets it
-        end_word()
+        fd = ""
+        if (word part ~ /^([0-9]+|\{[A-Za-z_][A-Za-z0-9_]*\})$/) { fd = word part; word = part = ""; has = 0 }   # the number of a file, or a variable that gets it
+        end_word(); began = i - length(fd)
         for (; C[i] ~ /[<>&|]/; i++) redirect = redirect C[i]
         if (redirect == "<<" && C[i] == "-") i++
         i--; continue
@@ -1553,7 +1567,7 @@ lookups=0   # the costly ones so far: past 300 a word stays as it is, or is deni
 known() {
   local rest whole name op value top is_set count=0 before closed='^("'\''*"|'\''"*'\'')*$' variable='\$(\{([A-Za-z_][A-Za-z0-9_]*|[0-9]+)([^{}]*)\}|([A-Za-z_][A-Za-z0-9_]*))'
   # shellcheck disable=SC2016
-  local prints='(echo|printf|which|command -v|type -[pP]) +([^][()`\;|&<>*?%]*)( 2> ?/dev/null)?'
+  local prints='(echo|printf|which|command -v|type -[pP])[[:blank:]]+([^][()`\;|&<>*?%]*)( 2> ?/dev/null)?'
   filled=$1
   [[ $1 == *[\$\`]* ]] || return 0
   (( ! ${#counts[@]} )) || variable="${variable%))}|[1-9]))"
@@ -4310,9 +4324,9 @@ answer_of() {
 # fills, an `echo` further on in a substitution, a `#` with a variable in its pattern, an operator with braces in its word,
 # and a word that may be none beside a command that moves HEAD or names a folder.
 may_be_empty="[[:space:]]([\$\`]|\"\\\$(@|\\{@|\\{[A-Za-z0-9_]+\\[@))" moves='(checkout|switch|rebase|symbolic-ref|bisect|stash)'
-either='\$\{([A-Za-z0-9_]+(#[^{}]*\$|[^{}]*\$\{)|[^{}]*(\+|[]@*#?!$]:?[-=]|\[[1-9][0-9]*\]))|[A-Za-z0-9_]\+?=\(|(\$\(|`)([^()`]|\(([^()]|\([^()]*\))*\))+(echo|printf)[[:space:]]'"|$moves.*$may_be_empty|$may_be_empty.*$moves|(-C|cd|pushd|branch)([[:space:]<>][^;&|]*)?$may_be_empty"
+either='\$\{([A-Za-z0-9_]+(#[^{}]*\$|[^{}]*\$\{)|[^{}]*(\+|[]@*#?!$]:?[-=]|\[[1-9][0-9]*\]))|[A-Za-z0-9_]\+?=\(|(\$\(|`)([^()`]|\(([^()]|\([^()]*\))*\))+(echo|printf)[[:space:]<>]'"|$moves.*$may_be_empty|$may_be_empty.*$moves|(-C|cd|pushd|branch)([[:space:]<>]([^;&|]|[<>]&)*)?$may_be_empty"
 an_element='\$\{?(\(z\)|[=~^!])*[A-Za-z_][A-Za-z0-9_]*\[([^]@*]|[@*]\]([^}+]|$))'
-fills="[\$][{]?($shell_fills)([^A-Za-z0-9_]|\$)|"'(^|[^A-Za-z0-9_])(mapfile|readarray|set[[:space:]]+[-+][A-Za-z]*A|printf[[:space:]]+-v[[:space:]]*["'\'']?[A-Za-z_][A-Za-z0-9_]*\[|(read|unset)[[:space:]]'$'([^\n]*[[:space:]])?["\']?(-[A-Za-z]*[aA]|[A-Za-z_][A-Za-z0-9_]*\\[)|["\'][A-Za-z_][A-Za-z0-9_]*\\+?=\\()|=["\']\\(' a_slice='\$\{[A-Za-z0-9_]+:[[:space:]0-9$(-]'
+fills="[\$][{]?($shell_fills)([^A-Za-z0-9_]|\$)|"'(^|[^A-Za-z0-9_])(mapfile|readarray|set[[:space:]]+[-+][A-Za-z]*A|printf[[:space:]]+-v[[:space:]]*["'\'']?[A-Za-z_][A-Za-z0-9_]*\[|(read|unset)[[:space:]<>]'$'([^\n]*[[:space:]])?["\']?(-[A-Za-z]*[aA]|[A-Za-z_][A-Za-z0-9_]*\\[)|["\'][A-Za-z_][A-Za-z0-9_]*\\+?=\\()|=["\']\\(' a_slice='\$\{[A-Za-z0-9_]+:[[:space:]0-9$(-]'
 # Each is looked for in the text as typed, and once more as a shell reads it: `re""ad` is a `read`.
 for reading in 1 2 3 4 5; do
   cautious=$(( reading == 2 )) doubting=$(( reading == 3 )) elements=$(( reading > 3 )) from_zero=$(( reading == 3 || reading == 5 ))
