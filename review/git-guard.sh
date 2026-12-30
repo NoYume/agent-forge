@@ -2703,7 +2703,7 @@ read_fields() {
 # one that can't be read. A method that only a run would tell may be any, so it counts as one that replaces or removes.
 replaces='^(PUT|PATCH|DELETE)$|[$`{]'
 judge_writes() {
-  local method=$1 each address rest text allowed fields=() below host='^([A-Za-z]+:/+[^/]+|[^/]*[.][^/]*)/+([^/].*)$' unnamed='^\*[^/]*/+((repos|repositories|(api/)?graphql|gists|user|users|orgs)(/.*)?)$'
+  local method=$1 each address repo rest text allowed fields=() below host='^([A-Za-z]+:/+[^/]+|[^/]*[.][^/]*)/+([^/].*)$' unnamed='^\*[^/]*/+((repos|repositories|(api/)?graphql|gists|user|users|orgs)(/.*)?)$'
   local elsewhere=$'(^|\035)[0-9.]*query=[[:space:]]*[@$`]' behind_two='^(repositories/[^/]+|repos/[^/]+/[^/]+)/(.+)$' behind_one='^(repos/)?\*[^/]*/(.+)$'
   read_fields
   for each in "${addresses[@]}"; do
@@ -2719,6 +2719,9 @@ judge_writes() {
       [[ $unread == 0 && ! $text =~ $elsewhere ]] || harmless_texts || deny "$writes_reason"
       continue
     fi
+    # A field `base` opens a PR, or changes one, also where the address or the repo in it can't be read.
+    repo=''; [[ ! $address =~ ^repos/([^/*{:]+/[^/*{:]+)/ ]] || repo=${BASH_REMATCH[1]}
+    for each in ${fields[@]+"${fields[@]}"}; do [[ $each != base=?* ]] || judge_base "${each#*=}" "$repo"; done
     # Nothing of it can be read, as behind xargs. A call that replaces or removes something there is refused.
     if [[ $address == '*' ]]; then [[ ! $method =~ $replaces ]] || deny "$unread_reason"; continue; fi
     [[ ! $address =~ ^($other_writes)$ ]] || continue
@@ -2730,10 +2733,6 @@ judge_writes() {
     shopt -u nocasematch
     [[ ! $address =~ /pulls/$id/update-branch$ ]] || deny "$update_reason"
     (( allowed )) || { ! may_be_own || deny "$unread_reason"; deny "$writes_reason"; }
-    if [[ $address =~ ^repos/([^/]+/[^/]+)/pulls(/[^/]+)?$ ]]; then   # opens a PR, or changes one
-      rest=${BASH_REMATCH[1]}; [[ $rest != '{owner}/{repo}' && $rest != ':owner/:repo' ]] || rest=''
-      for each in ${fields[@]+"${fields[@]}"}; do [[ $each != base=?* || $rest == *'*'* ]] || judge_base "${each#*=}" "$rest"; done
-    fi
   done
 }
 # Whether the call that judge_writes refuses may be one of Claude's: only a part of it that can't be read stands in the way.
@@ -3015,7 +3014,9 @@ judge_transfer() {
     shopt -s nocasematch
     if [[ $address =~ $api || ( $address =~ $braces && ( ! $address =~ $others || $address =~ github|ghe\.com|/api/v3 ) ) ]]; then theirs+=("${target:-$each}")
     elif [[ "${each%%[?#]*} $address" == *github* ]] && [[ $address =~ $query || ( $address == '*' && $each == *graphql* ) ]]; then theirs+=("${target:-graphql}")
-    elif [[ $each =~ ^\$\{?[a-z_]*github ]]; then theirs+=("${target:-$each}"); fi
+    elif [[ $each =~ ^\$\{?[a-z_]*github ]]; then theirs+=("${target:-$each}")
+    # A variable may hold any address. A body with a head and a base opens a PR.
+    elif [[ $address == '*'* && ${said[*]-} == *'"head"'* && ${said[*]-} == *'"base"'* ]]; then theirs+=("$each"); fi
     shopt -u nocasematch
   done
   if [[ $method =~ ^POST$|$replaces ]]; then
@@ -3264,12 +3265,13 @@ clone_reason="'gh label clone --force' writes over the labels that are there, al
 file_reason="The names of these variables stand in a file, which the guard doesn't read, and some of the repo's variables are the user's. Set them one by one: gh variable set NAME --body VALUE."
 sync_reason="'gh repo sync' with a repo's name writes to that repo on GitHub, and with --force it drops commits. In the clone, 'gh repo sync' without either one is allowed."
 # judge_base <base> <repo>: a PR into main is refused where that repo has a dev on GitHub. That is the repo of this folder,
-# when origin has a dev here and gh takes origin for it. Without a base, gh takes the one in the branch's config, or the default
-# branch, here from origin/HEAD.
+# when origin has a dev here and gh takes origin for it. A repo that only a run would tell may be this one. Without a base, gh
+# takes the one in the branch's config, or the default branch, here from origin/HEAD.
 base_reason="Your PRs go into dev: --base dev. If this project takes its PRs into main, give the user the command."
 judge_base() {
   local base=${1#refs/heads/} repo=$2 key value url='' ours=1
-  [[ ( -z $base || $base =~ ^(main|master)$ ) && $repo != *[\$\`]* ]] || return 0
+  [[ -z $base || $base =~ ^(main|master)$ ]] || return 0
+  [[ $repo != *[\$\`]* && $repo != *'{}'* ]] || repo=''
   look "$here"
   [[ -n $tree && $tree != clone* && $protected == main* ]] && git -C "$spot" show-ref --verify --quiet refs/remotes/origin/dev || return 0
   while read -r key value; do
