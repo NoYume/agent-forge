@@ -3,11 +3,10 @@
 # Its reason then starts with "false alarm:" and says why the command is harmless.
 # The calls and commands that a check in this folder finds and that the owner accepted. exceptions.py reads them.
 # script: the file that makes the call, the set of commands of the guard, or for guard-texts the file that holds the text.
-# text: a part of the call or command as the check prints it. For the guard it has to fit one command only, and a whole
-#       command stands for itself alone. For failing-calls it has to fit one kind of hit only, and it's a part of what stands
-#       behind "Call:". That ends with the lines, for a call that stands at two places. The lines alone are refused, because
-#       another call can come to stand there. The line excuses the call whatever comes of its failure, also a result that a
-#       later test finds.
+# text: for the guard the whole command as the check prints it, with {nl} for a new line and {tab} for a tab. The line excuses
+#       that command alone. For failing-calls it has to fit one kind of hit only, and it's a part of what stands behind "Call:".
+#       That ends with the lines, for a call that stands at two places. The lines alone are refused, because another call can
+#       come to stand there. The line excuses the call whatever comes of its failure, also a result that a later test finds.
 # guard-texts never prints a command. There text is a part of it as it stands in the file, and it has to fit one command only.
 # check	script	text	reason	PR
 guard-texts	research/notes/lint-loop-guard-comparison.md	read b; git push	The header names `read b`, a word that only a run would tell.	#82
