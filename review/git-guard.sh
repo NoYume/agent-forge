@@ -3636,7 +3636,7 @@ comes_back() { # comes_back <the next word>
   missed=''
 }
 judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words after git, as read_commands prints them>
-  local joined=$1 sure=$2 aim=$here other=$astray word each last cut=0 k none=$doubting whole=() given=() split=() all=("${@:3}")
+  local joined=$1 sure=$2 aim=$here other=$astray word each last cut=0 k own none=$doubting whole=() given=() split=() all=("${@:3}")
   local missed=''
   local matters='(^| )(-C$|(checkout|switch)( |$))'   # behind these, a missing word changes what the next one means
   local keeps='^(clone|worktree|init|submodule|submodule--helper|config|remote|push|send-pack|http-push|subtree|for-each-repo)$'
@@ -3657,9 +3657,11 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
       # Behind these each word stays, so that a folder or a remote in a variable is still seen.
       [[ ! $filled =~ $keeps ]] || none=0
     fi
-    k=${#given[@]}
+    k=${#given[@]} own=0
+    # A folder or a setting of git itself stays one word, and the value of a flag of its command doesn't (`commit -C ${F[$i]}`).
+    if [[ $filled == "$loose"*'${(element)'* ]] && (( k )) && [[ ${given[k-1]} =~ ^(-C|-c|--git-dir)$ ]] && waits; then own=1; fi
     cut_word "$filled"
-    { (( k )) && [[ ${given[k-1]} =~ ^(-C|-c|--git-dir)$ ]]; } || more_words "$filled"
+    (( own )) || more_words "$filled"
     if (( none && ${#given[@]} > k + 1 )); then   # `O="$F main"; git checkout $O`
       split=("${given[@]:k}") given=("${given[@]:0:k}")
       for each in "${split[@]}"; do

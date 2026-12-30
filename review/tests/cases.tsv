@@ -7538,6 +7538,12 @@ deny	feature	M=(a "x -n" "x -n"); i=1; git commit --allow-empty -m${M[$i]}
 deny	feature	M=(a "x --no-verify" "x --no-verify"); i=1; git commit --allow-empty --message=${M[$i]}
 deny	feature	F=(a "a --no-verify" "a --no-verify"); i=1; git merge fix/${F[$i]}
 deny	feature	F=(a "a --no-verify" "a --no-verify"); i=1; git merge -m ${F[$i]} fix/a
+deny	feature	F=(x "HEAD --no-verify"); i=1; git commit -C ${F[$i]}
+deny	feature	F=(x "HEAD --no-verify"); i=1; git commit --allow-empty -c ${F[$i]}
+deny	feature	F=(x "HEAD --no-verify"); i=1; git -C ../feature commit -C ${F[$i]}
+deny	feature	mapfile -t F < list.txt; git commit -C ${F[1]}
+allow	feature	F=(a1b2c3 d4e5f6); i=1; git commit -C ${F[$i]}
+allow	feature	F=(a1b2c3 d4e5f6); i=1; git commit --allow-empty -C "${F[$i]}"
 allow	feature	N=(a b c); i=1; git push origin "fix/${N[$i]}"
 allow	feature	N=(a b c); i=1; b="fix/${N[$i]}"; git push -u origin "$b"
 allow	feature	N=(a b c); i=1; p() { git push origin "$@"; }; p "fix/${N[$i]}"
