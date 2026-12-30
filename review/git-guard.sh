@@ -1779,12 +1779,13 @@ shell_fills='match|reply|MAPFILE|BASH_REMATCH' shell_sets='mbegin|mend|argv|psva
 # but behind that, to read it, or in a path, a flag or a command of git. No array that a shell fills by itself is one. Then an
 # element with its number written out stays, and `known` takes the word it stands for.
 set_for_good() {
-  local names plain="(^|[^A-Za-z0-9_])$1=\\(([^][(){}\$\`*?#\"'\\~;&|<>]|\"[^\"\$\`\\()]*\"|'[^'()]*')*\\)"
-  # An array with words for keys, a `${A[1]:=x}`, and an element that stands in front of the array.
-  local other="(declare|typeset|local|export|readonly)[^;&|]*[[:space:]]-[A-Za-z]*A|[{]$1\\[[^]]*\\]:*=|[{\$]$1\\[.*$1=\\("
+  local names lines plain="(^|[^A-Za-z0-9_])$1=\\(([^][(){}\$\`*?#\"'\\~;&|<>]|\"[^\"\$\`\\()]*\"|'[^'()]*')*\\)"
+  # A `${A[1]:=x}`, and an element that stands in front of the array.
+  local other="[{]$1\\[[^]]*\\]:*=|[{\$]$1\\[.*$1=\\("
   [[ ! $1 =~ ^($shell_fills|$shell_sets)$ ]] || return
-  names=$(LC_ALL=C sed -E -e "s/([$][{]?[#!]?|git[[:space:]]+|[/-])$1([^A-Za-z0-9_]|\$)/\2/g" -e "s/(^|[^A-Za-z0-9_])$1(\/|\[\])/\1/g" <<<"$cmd" | grep -Eo "(^|[^A-Za-z0-9_])$1([^A-Za-z0-9_]|\$).?")
-  [[ $names =~ ^.?$1=\($ && $cmd =~ $plain && ${#BASH_REMATCH} -lt 2000 && ! $cmd =~ $other ]]
+  lines=$(LC_ALL=C grep -F -- "$1" <<<"$cmd")
+  names=$(LC_ALL=C sed -E -e "s/([$][{]?[#!]?|git[[:space:]]+|[/-])$1([^A-Za-z0-9_]|\$)/\2/g" -e "s/(^|[^A-Za-z0-9_])$1(\/|\[\])/\1/g" <<<"$lines" | LC_ALL=C grep -Eo "(^|[^A-Za-z0-9_])$1([^A-Za-z0-9_]|\$).?")
+  [[ $names =~ ^.?$1=\($ && $cmd =~ $plain && ${#BASH_REMATCH} -lt 2000 && ! $lines =~ $other ]]
 }
 # Puts in hides the sed commands for the arrays that the command names. A `${A[2]}` stays where the array is set_for_good, and with it a
 # `${A[@]:1}`, as far as `pick` reads such numbers.
@@ -1793,6 +1794,8 @@ look_at_arrays() {
   local name n='0|-?[1-9][0-9]{0,3}' any='[A-Za-z_][A-Za-z0-9_]*'
   for name in ${shell_fills//|/ }; do [[ $cmd != *"$name"* ]] || fill_array "$name"; done
   for name in $(grep -Eo "$any\+?=\(" <<<"$cmd" | tr -d '+=(' | sort -u); do hides+=(-e "s/[\$][{]$name(:[ 0-9\$(-])/\${(element)$name\1/g"); done   # `${A:1:1}` in zsh
+  name='(declare|typeset|local|export|readonly)[^;&|]*[[:space:]]-[A-Za-z]*A'
+  [[ ! $cmd =~ $name ]] || return 0   # an array with words for keys
   for name in $(grep -Eo "[\$][{]?$any\[" <<<"$cmd" | tr -d '${[' | sort -u); do
     set_for_good "$name" || continue
     hides+=(-e "s/[\$]$name\[($n)\]/\${$name"$'\016\\1\017}/g' -e "s/([\$][{]$name)\[($n)\][}]/\1"$'\016\\2\017}/g')
@@ -2080,12 +2083,14 @@ name_of() {
 # tell is its text after a `?`, and one that `mktemp -d` makes is `?new`. With a 1 as $3, it's a path that
 # git gets: a `..` behind a link leaves the folder that the link names, and not, as with `cd`, the one that the link
 # stands in.
+cmd_words=()   # those of the whole command, each once
 folder() {
   local part parts base=$1 unknown='' pattern='[]*?[]'
   known "$2"
   if [[ $filled == *'${(element)'* ]]; then   # it counts as the first folder on a protected branch that the command names
-    read -r -d '' -a parts < <(tr "\"'();=&|" ' ' <<<"$cmd")
-    for part in "${parts[@]}"; do
+    (( ${#cmd_words[@]} )) || read -r -d '' -a cmd_words < <(LC_ALL=C awk '{ gsub(/["\047();=&|]/, " "); for (k = 1; k <= NF; k++) if (!seen[$k]++) print $k }' <<<"$cmd")
+    (( ${#cmd_words[@]} )) || give_up
+    for part in "${cmd_words[@]}"; do
       part=${filled%%'${(element)'*}$part${filled##*\}} part=${part/#\~\//$HOME/}
       [[ $part == /* ]] || part=$base/$part
       [[ ! -d $part ]] || ! names_protected "$part" || { filled=$part; break; }
