@@ -179,13 +179,14 @@ names() {
   while read -r address; do ! elsewhere "$address" || printf '%s\n' "$address"; done |
     sed -E -e 's#/*$##' -e 's#\.git$##' -e 's#^.*[:/]([^:/]+/[^:/]+)$#\1#'
 }
-# theirs: sets refs to where this repo keeps the same branch of its remotes on other machines.
+# theirs: sets refs to where this repo keeps the same branch of its remotes on other machines, and of a remote in a
+# folder when the branch tracks that one.
 theirs() {
   local name address upstream
   upstream=$(git for-each-ref --format='%(upstream) %(upstream:remotename)' "$ref") || fails "git for-each-ref"
   refs=''
   while read -r name address _; do
-    elsewhere "$address" || continue
+    elsewhere "$address" || [ "$upstream" = "refs/remotes/$name/$branch $name" ] || continue
     refs="$refs refs/remotes/$name/$branch"
     # A main can track a branch of another name, such as origin/trunk. That one counts when the remote has no main.
     [ "$name" = "${upstream#* }" ] || continue
