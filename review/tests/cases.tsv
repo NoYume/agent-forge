@@ -6866,7 +6866,13 @@ deny	feature	ssh robot "GIT_CONFIG_PARAMETERS=\"'core.hooksPath=/dev/null'\" git
 deny	feature	ssh robot 'bash -s' <<'EOF'{nl}GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git commit -m x{nl}EOF
 deny	feature	ssh robot 'bash -s' <<'EOF'{nl}GIT_CONFIG_PARAMETERS="'user.name'='x' 'core.hooksPath'='/dev/null'" git commit -m x{nl}EOF
 deny	feature	ssh robot 'bash -s' <<'EOF'{nl}export GIT_CONFIG_KEY_0=remote.origin.push GIT_CONFIG_VALUE_0=HEAD:main GIT_CONFIG_COUNT=1{nl}git push origin{nl}EOF
+deny	feature	ssh robot 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath git commit -m x'
+deny	feature	ssh robot 'GIT_CONFIG_COUNT=1 GIT_CONFIG_VALUE_0=HEAD:main GIT_CONFIG_KEY_0=remote.origin.push git push origin'
+deny	feature	ssh robot 'GIT_CONFIG_COUNT=9 GIT_CONFIG_KEY_08=user.name git status; git push origin main'
+deny	feature	ssh robot 'GIT_CONFIG_KEY_18446744073709551615=user.name git status; git push origin main'
+deny	feature	ssh robot "GIT_EDITOR='git push origin main' git commit"
 allow	feature	ssh robot 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=x git commit -m x'
+allow	feature	ssh robot 'GIT_CONFIG_COUNT=1 GIT_CONFIG_VALUE_0=HEAD:feature GIT_CONFIG_KEY_0=remote.origin.push git push origin'
 allow	feature	ssh robot 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_12345678901234567890=a.b GIT_CONFIG_VALUE_12345678901234567890=c git status'
 allow	feature	ssh robot 'GIT_EXEC_PATH=/opt/git/libexec/git-core GIT_CONFIG_GLOBAL=/dev/null git commit -m x'
 allow	main	ssh hop "ssh robot 'cd ws && git pull'; cd ws && git pull origin feature/x"

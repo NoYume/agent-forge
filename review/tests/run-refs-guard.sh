@@ -510,6 +510,7 @@ goes_back() {
   check "$1: the branch is the remote's again" test "$(git rev-parse HEAD)" = "$(git rev-parse '@{upstream}' 2>/dev/null || git rev-parse "${cmd##* }")"; cd "$OLDPWD" || exit
 }
 goes_back "back: from an older commit" 'git reset --hard HEAD~1'
+git remote add again "$U"; git fetch -q again; git reset -q --hard origin/dev; goes_back "back: two remotes have the commit" 'git reset --hard HEAD~1'; git remote remove again
 git commit -q --allow-empty -m own; refused "updates: back along the remote's dev, with a commit of its own" 'git reset --hard HEAD~2'
 refused "updates: the same onwards" 'git reset --hard origin/dev~1'
 passes "updates: to the newest commit of the remote's dev, with a commit of its own" 'git reset --hard origin/dev'
@@ -684,6 +685,7 @@ git branch -q dev origin/dev; passes "a narrow terminal: a branch goes that the 
 refused "a narrow terminal: a rename" "COLUMNS=40 git -C '$deep' branch -M main"; check "a narrow terminal: the branch keeps its name" git rev-parse -q --verify refs/heads/feature/y
 refused "a narrow terminal: a push with --mirror" "COLUMNS=40 git -C '$deep' push --mirror origin"
 git switch -q dev; refused "a narrow terminal: a reset without --hard" "COLUMNS=40 git -C '$deep' reset HEAD~1"
+fresh; git branch -q dev origin/dev; passes "a command of 100000 characters: a branch goes that the remote has" 'git $(printf -- "-C . %.0s" {1..20000}) branch -D dev'
 # unknown <name> <before> <command>: the hook can't tell what the command is. It says why, and what to do.
 unknown() {
   fresh; git switch -q -c feature/y; git commit -q --allow-empty -m y; eval "$2" >/dev/null 2>&1; refused "$1" "$3"
@@ -696,9 +698,11 @@ for git in "$long" "$silent"; do
   name="ps cuts the command"; [[ $git == "$long" ]] || { name="ps doesn't answer"; limp; }
   unknown "$name: a rename" : "$git branch -M main"
   unknown "$name: a rename of a packed branch" 'git pack-refs --all' "$git branch -M main"
-  unknown "$name: a branch of one's own goes" 'git branch feature/z' "$git branch -D feature/z"
+  for own in mail masters develop feature/z; do
+    unknown "$name: a branch of one's own goes, $own" "git branch $own" "$git branch -D $own"; check "$name: a branch of one's own goes, $own: the message names it" grep -q "to delete $own in " "$tmp/said"
+  done
   unknown "$name: a branch goes that the remote has" 'git branch dev origin/dev' "$git branch -D dev"
-  unknown "$name: a step back" 'git switch dev' "$git reset --hard HEAD~1"
+  unknown "$name: a step back" 'git switch dev' "$git reset --hard HEAD~1"; check "$name: a step back: the message says what is left behind" grep -q 'git may have changed the index and the files here' "$tmp/said"
   unknown "$name: a push with --mirror" : "$git push --mirror origin"
   unknown "$name: a push that can be one with --mirror" 'git branch dev origin/dev' "$git push origin feature/y"
   check "$name: a push that can be one with --mirror: the message names what would go" grep -q 'which with --mirror would delete master there' "$tmp/said"
@@ -905,16 +909,20 @@ merged; new_home; PATH=$tmp/calls:$PATH FAIL='*"none"*' settings push; check_not
 # --- What the try needs beside the file: without it the status is 2, for "couldn't be tried", and never 1.
 merged; start; settings try "$installed"; rc=$?; check "try: a file that works" test "$rc $(cat "$tmp/out")" = '0 '
 while IFS='|' read -r FAIL says; do
-  export FAIL; PATH=$tmp/calls:$PATH settings try "$installed"; rc=$?; unset FAIL; check "try: $says, and that is no fault of the file ($(last))" test "$rc $(grep -c "$says" "$tmp/out")" = '2 1'
+  export FAIL; PATH=$tmp/calls:$PATH settings try "$installed"; rc=$?; unset FAIL; check "try: $says, and that is no fault of the file ($(last))" test "$rc $(grep -c "$says" "$tmp/out") $(grep -c '' "$tmp/out")" = '2 1 1'
 done <<'EOF'
 -e *|no throwaway repo
 init *|no throwaway repo
 clone *|no throwaway repo
 *to_entries*|claude.json can't be read
 EOF
+cp "$forge/settings/claude.json" "$tmp/said"; echo '{' >"$forge/settings/claude.json"; settings try "$installed"; rc=$?; cp "$tmp/said" "$forge/settings/claude.json"
+check "try: settings/claude.json isn't JSON, and that is no fault of the file ($(last))" test "$rc $(grep -c "claude.json can't be read" "$tmp/out") $(grep -c '' "$tmp/out")" = '2 1 1'
 PATH=$tmp/calls:$PATH FAIL='*to_entries*' settings push; check "try: push leaves a hook that is on" guards
 merged review/refs-guard "$(cat "$script"; echo '# newer')"; PATH=$tmp/calls:$PATH FAIL='*to_entries*' go scripts/link.sh; check "try: link.sh doesn't call the file broken" grep -q "the new refs-guard couldn't be tried: " "$tmp/out"
 sed -i.old 's/^if .*== try && .*/kill -9 $$/' "$forge/scripts/settings.sh"; go scripts/link.sh; check "try: nor when settings.sh is killed" grep -q "the new refs-guard couldn't be tried: " "$tmp/out"; mv "$forge/scripts/settings.sh.old" "$forge/scripts/settings.sh"
+merged; start; sed -i.old "s/^  if old_git; then echo .*/  sh -c 'kill -9 \$PPID'/" "$forge/scripts/settings.sh"; settings push; cp "$tmp/out" "$tmp/said"; mv "$forge/scripts/settings.sh.old" "$forge/scripts/settings.sh"
+check "try: push leaves a hook that is on when the try is killed" guards; check "try: and says that it couldn't be tried" grep -q "refs-guard stays on, but it couldn't be tried" "$tmp/said"
 merged; new_home
 
 # --- What fails for a while: the copy stays as it was, nobody calls the file broken, and the next start tries again.
@@ -975,7 +983,7 @@ old|||an old git in front|it needs git 2.54 or newer, and .* gives git version 2
 calls|clone *||no throwaway repo|no throwaway repo could be made to try it: 
 slow|||a step that takes too long|a fetch fails with it: it takes longer than 5 seconds.$
 EOF
-printf '#!/bin/dash\nexit 1\n' >"$installed"; PATH=$tmp/old:$PATH settings push; check "an old git in front, and the hook stops the others: push takes it out" unhooked; start; check "an old git in front, and the hook stops the others: the next start" guards
+printf '#!/bin/dash\nexit 1\n' >"$installed"; PATH=$tmp/old:$PATH settings push; check "an old git in front, and the hook stops the others: push says why it goes" grep -q "refs-guard is off, because $installed didn't let a commit through" "$tmp/out"; check "an old git in front, and the hook stops the others: push takes it out" unhooked; start; check "an old git in front, and the hook stops the others: the next start" guards
 git -C "$forge" switch -q -c other; echo '# other' >>"$forge/review/refs-guard"; git -C "$forge" commit -qam other; start; check "a version on another branch of the checkout isn't copied" cmp "$script" "$installed"; git -C "$forge" switch -q dev
 
 # --- Switching it off. A PR takes the variables out, and the next start does the same with the live settings.
