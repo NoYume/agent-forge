@@ -1011,6 +1011,10 @@ printf '#!/bin/dash\nexit 1\n' >"$installed"; PATH=$tmp/old:$PATH settings push;
 printf '#!/bin/dash\nexit 1\n' >"$installed"; PATH=$tmp/old:$PATH told
 check "an old git in front, and the hook stops the others: a start says that the open sessions need a restart" grep -q "refs-guard is off, because $installed didn't let a commit through.*Restart the sessions that are still open" "$tmp/out"
 check "an old git in front, and the hook stops the others: a start takes it out" unhooked; start
+mkdir "$tmp/bare"; for i in /bin /usr/bin /usr/local/bin "$(dirname "$(command -v git)")"; do ln -sf "$i"/* "$tmp/bare/"; done; rm "$tmp"/bare/perl*
+PATH=$tmp/bare settings hook; rc=$?; check "no perl: the hook isn't called broken ($(last))" test "$rc $(cat "$tmp/out")" = '0 '
+PATH=$tmp/bare settings push; check "no perl: push leaves the hook on" test "$(grep -c "refs-guard stays on, but it couldn't be tried" "$tmp/out") $(grep -c 'refs-guard is off' "$tmp/out")" = '1 0'; check "no perl: guards" guards; merged; start
+printf '#!/bin/sh\necho "a warning" >&2\nexec "%s" "$@"\n' "$(command -v git)" >"$tmp/slow/git"; PATH=$tmp/slow:$PATH settings unfit; check "a git that warns isn't too old" test $? = 1
 git -C "$forge" switch -q -c other; echo '# other' >>"$forge/review/refs-guard"; git -C "$forge" commit -qam other; start; check "a version on another branch of the checkout isn't copied" cmp "$script" "$installed"; git -C "$forge" switch -q dev
 
 # --- Switching it off. A PR takes the variables out, and the next start does the same with the live settings.
