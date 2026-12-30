@@ -7945,3 +7945,36 @@ deny	feature	tee l.sh <<'EOF' >/dev/null; source l.sh; p main{nl}p() { git push 
 deny	feature	cat > l.sh <<'EOF' && . l.sh{nl}p() { git push origin "$1"; }{nl}EOF{nl}p main
 allow	feature	cat > l.sh <<'EOF'; . ./l.sh; p feature/x{nl}p() { git push origin "$1"; }{nl}EOF
 allow	feature	cat > l.sh <<'EOF' && bash -n l.sh && . l.sh && run npm test{nl}run() { echo "+ $*"; "$@"; }{nl}EOF
+# A new repo starts on main, and a push of its current branch creates main on the other side.
+deny	plain	git init -q -b main && git add . && git commit -m init && git remote add origin git@github.com:o/r.git && git push -u origin HEAD
+deny	plain	git init && git add . && git commit -m init && git remote add origin git@github.com:o/r.git && git push -u origin "$(git branch --show-current)"
+deny	plain	git init --initial-branch=main x && cd x && git commit --allow-empty -m init && git remote add origin https://github.com/o/r.git && git push -u origin HEAD
+deny	plain	git init -bdev x && git -C x commit --allow-empty -m init && git -C x push -f git@github.com:o/r.git HEAD
+deny	main	rm -rf .git && git init -q && git add -A && git commit -m init && git remote add origin git@github.com:o/r.git && git push -f -u origin HEAD
+deny	plain	git init -q && git switch -c feature/x && git commit --allow-empty -m x && git switch main && git push git@github.com:o/r.git HEAD
+allow	plain	git init -q -b main && git add . && git commit -m init
+allow	plain	git init -q && git switch -c feature/x && git add . && git commit -m x && git remote add origin git@github.com:o/r.git && git push -u origin HEAD
+allow	plain	git init -q && git checkout -b feature/x && git commit --allow-empty -m x && git push git@github.com:o/r.git HEAD
+allow	plain	git init -q -b feature/x x && cd x && git commit --allow-empty -m x && git push -u git@github.com:o/r.git HEAD
+allow	plain	git init -q && git commit --allow-empty -m init && git branch -m feature/x && git push git@github.com:o/r.git HEAD
+allow	plain	git init -q && git checkout -b main && git commit --allow-empty -m x
+allow	feature	git worktree add -b fix/y ../y origin/main && cd ../y && git commit --allow-empty -m x && git push -u origin HEAD
+allow	feature	cd "$(mktemp -d)" && git init -q -b main && git commit -q --allow-empty -m x && git push -q ../o.git HEAD
+deny	feature	mkdir n; cd n; git init -qb main; git add .; git commit -m x; git push -u origin HEAD
+deny	feature	git init -qb main n; cd n; git push -u origin HEAD
+allow	feature	mkdir n; cd n; git init -qb topic; git commit -m x --allow-empty; git push -u origin HEAD
+deny	feature	git init n; cd n; git commit --allow-empty -m x; gh repo create n --private --source=. --push
+allow	feature	git init -q n; cd n; git add .; git commit -m x
+deny	feature	git init -q -b main n; cd n; git push -u origin HEAD
+allow	feature	git init -qbtopic n; cd n; git push -u origin HEAD
+deny	main	git init -qb fix/a "$X"; cd "$X"; git commit -m x
+allow	main	T=$(mktemp -d); git init -qb fix/a "$T"; cd "$T"; git commit -m x
+deny	feature	git init -qbmain n; cd n; git push -u origin HEAD
+deny	feature	git init --initial-branch=main n; cd n; git push -u origin HEAD
+deny	main	gh repo create n --private --source=. --push
+allow	feature	gh repo create n --private --source=. --push
+deny	main	gh repo create n --private --source . --push
+allow	main	gh repo create n --private --source=.
+deny	feature	gh repo create n --private -s {main} --push
+allow	main	gh repo create n --private --clone
+allow	feature	git init n; cd n; git switch -c feature/a; git commit --allow-empty -m a; git push -u origin HEAD

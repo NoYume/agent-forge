@@ -54,7 +54,9 @@
 #     then (`cd`, `git -C`, `git checkout`, `git switch`, and `git rebase <upstream> <branch>`, `git symbolic-ref`,
 #     `git branch -m`, `git stash branch`, `git bisect reset`, and `git rebase --abort` or `--continue`, which leave HEAD on
 #     a branch too). A link to a folder counts as that folder, also one that the command makes. In a new folder
-#     (`cd "$(mktemp -d)"`) a commit is allowed, and a push that names one of those branches is not. A clone that the
+#     (`cd "$(mktemp -d)"`) a commit is allowed, and a push that names one of those branches is not. In any other repo that a
+#     `git init` makes, a push that names no branch counts for the one that the repo is on, when the command says which folder it
+#     is. So does the `--push` of a `gh repo create`. A clone that the
 #     command makes, with git, `scalar`, `gh repo` or `git submodule add`, is on main unless it says otherwise.
 #   - Text in a command (a heredoc, a here-string, the words of an `echo`) is judged like a
 #     command, unless nothing in the command could run it. One that another program changes before a shell
@@ -2198,12 +2200,12 @@ folder() {
   [[ -z $unknown || $reached == \?* || ! $reached =~ $pattern ]] || reached=\?$reached
 }
 
-# What the command does to folders: made is the new repos and worktrees, dirs the folders that are there after a
-# `mkdir` or a `git init`, and removed those it removes. clones is 1 when it clones a repo, cloned holds the folders
-# of its clones, cloned_on the branch that each is on, cloned_in the chain that each counts in, or nothing, and unsure is
-# 1 when only a run would tell one of those folders. others is 1 once another program has run that may remove files, and
-# skips is the last chain behind a `||`.
-made=('?new') dirs=() removed=() clones=0 cloned=() cloned_on=() cloned_in=() unsure=0 others=0 skips='-'
+# What the command does to folders: made is the new repos and worktrees, made_on the branch on which each new repo starts, or
+# nothing for a worktree and a folder of `mktemp`, dirs the folders that are there after a `mkdir` or a `git init`, and
+# removed those it removes. clones is 1 when it clones a repo, cloned holds the folders of its clones, cloned_on the branch
+# that each is on, cloned_in the chain that each counts in, or nothing, and unsure is 1 when only a run would tell one of
+# those folders. others is 1 once another program has run that may remove files, and skips is the last chain behind a `||`.
+made=('?new') made_on=('') dirs=() removed=() clones=0 cloned=() cloned_on=() cloned_in=() unsure=0 others=0 skips='-'
 is_made() {
   local path
   for path in "${made[@]}"; do [[ $1/ == "$path"/* ]] && return; done
@@ -2337,11 +2339,14 @@ in_a_clone() {
   while [[ -n $up && $up != "$clone_root" ]] && ! is_there "$up"; do clone_root=$up up=${up%/*}; done
 }
 new_repo() { # new_repo <init|add> <folder> <the words after it>
-  local kind=$1 to=$2 path new=0
+  local kind=$1 to=$2 path new=0 on=main
   shift 2
   while (( $# )); do
     case $1 in
-      -b | -B | --initial-branch | --template | --separate-git-dir | --object-format | --reason) shift ;;
+      -qb) on=${2:-}; [[ "${*:2}" == *[\$\`]* ]] || shift ;;   # with such a folder, the branch counts for one too
+      -b | --initial-branch) on=${2:-}; shift ;;
+      -b* | -qb* | --initial-branch=*) on=${1#-} on=${on#q} on=${on#b} on=${on#*=} ;;
+      -B | --template | --separate-git-dir | --object-format | --reason) shift ;;
       -*) ;;
       *) folder "$to" "$1"; to=$reached; break ;;
     esac
@@ -2351,7 +2356,8 @@ new_repo() { # new_repo <init|add> <folder> <the words after it>
   # Where a repo is now, neither makes a new one, unless the command removes the old one first.
   [[ -e $to/.git ]] || new=1
   for path in "${removed[@]}"; do [[ $to/ == "$path"/* || $path == "$to/.git" ]] && new=1; done
-  (( new )) && made+=("$to") looked=$'\001'
+  [[ $kind == init && $to != \?* ]] || on=''   # git's hook sees a push from a new worktree, and a `mktemp -d` is for a trial
+  (( new )) && made+=("$to") made_on+=("$on") looked=$'\001'
 }
 
 # What an `rm`, `mv` or `mkdir` does to the first ten folders it names: touch_folders <rm|mv|mkdir> <words>.
@@ -2450,8 +2456,10 @@ look() {
       fi
       tree=$(git -C "$spot" rev-parse --absolute-git-dir 2>/dev/null)
       case $? in 0 | 128) ;; *) broken "git is missing or ended with an error" ;; esac   # 128: no repo
+    else   # a commit is fine in a new repo, on any branch
+      for k in "${!made[@]}"; do [[ -z ${made_on[k]} || $1/ != "${made[k]}"/* ]] || tree="new ${made[k]}" on_disk=${made_on[k]}; done
     fi
-    if [[ -n $tree && $tree != clone* ]]; then
+    if [[ -n $tree && $tree != clone* && $tree != new* ]]; then
       on_disk=$(git -C "$spot" branch --show-current 2>/dev/null) || broken "git can't tell the branch in $spot"
       small on_disk
       common=$(git -C "$spot" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
@@ -2480,6 +2488,7 @@ look() {
       branch=${moved_to[k]} counts_in=${moved_in[k]}
     else not_counted=" The checkout in this command may fail or not run, so it counts only for what '&&' joins to it."; fi
   done
+  [[ $tree != new* || ${2:-} == push ]] || tree='' on_disk='' branch='' previous='' looked=$'\001' asked=$((asked - again))
 }
 
 # Writes main, master or dev in the variable $1 without capitals: a Mac keeps `MAIN` and `main` in one file, so there git
@@ -2551,6 +2560,11 @@ judge_checkout() {
   [[ -z $makes ]] || for word in "${@:2}"; do [[ $word =~ ^(-q|--q.*|--no-t.*)$ ]] || sure=0; done
   [[ $names$track == 00 && $sub-$flags =~ ^(checkout-([flq]*|[lmq]*)|switch-([fq]*|[mq]*))$ ]] || sure=0   # git may refuse any other
   [[ -n $tree ]] || return
+  if [[ $tree == new* ]]; then
+    local lookups=$lookups; known "${new:-$name}"
+    [[ -z $filled ]] || { moved_trees+=("$tree") moved_to+=("$filled") moved_in+=('') moved_by+=('') moved_dash+=(''); }
+    return
+  fi
   if [[ -n $new ]]; then
     known "$new"; new=$filled
     [[ $new != @* ]] || { by_place "$new"; new=$place sure=0; }
@@ -2593,11 +2607,11 @@ leaves_branch() { [[ -z $tree ]] || { moved_trees+=("$tree") moved_to+=('') move
 # For the other git commands that leave HEAD on the branch $1. The one it was on still counts beside one that Claude may
 # commit on, because the command may fail, and so does the one on git's record, because not each of them writes there.
 leads_to() {
-  look "$aim"
+  look "$aim" push
   ! may_hold "${1:-}" 'main|master|dev' || set -- "${protected%%|*}"
   by_place "${1:-}"
   small place
-  if [[ ! $place =~ ^($protected)$ ]]; then leaves_branch
+  if [[ $tree != new* && ! $place =~ ^($protected)$ ]]; then leaves_branch
   elif [[ -n $tree ]]; then moved_trees+=("$tree") moved_to+=("$place") moved_in+=('') moved_by+=(none) moved_dash+=("$dash"); fi
 }
 # leads_back <file>...: the same for the branch on which a bisect or a rebase began that is still under way. git keeps it in one of
@@ -3785,7 +3799,7 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
       [[ $1 != rebase || ! " $* " =~ \ --(con|ab|sk)[a-z]*\  ]] || leads_back rebase-merge/head-name rebase-apply/head-name
       [[ $1 == pull || ! " $* " =~ \ --(con(t(i(n(ue?)?)?)?)?|sk(ip?)?)\  ]] || { look "$aim"; judge_commit "$1"; }
       judge_merge "$@"; (( cautious )) || judge_merge "$1" "${whole[@]}" ;;
-    push | send-pack | http-push) look "$aim"; judge_push "$@" ;;
+    push | send-pack | http-push) look "$aim" push; judge_push "$@" ;;
     rm | mv) here=$aim judge_hooks "$@" ;;
     remote-*) deny "$unseen_push" ;;   # the programs behind a push, which read what to push from their input
     subtree)   # its flags may stand in front of `push`
@@ -3814,7 +3828,7 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
       [[ ! " ${*:2} " =~ \ (--unset(-all)?|unset|(--)?(remove|rename)-section|-e|(--)?edit)\  ]] || settings+=(any=) ;;
     # git has no such command: the `)` of a `case` pattern cut a substitution short, and this is what it prints.
     echo | printf) set -- "${@:2}"; judge_settings "${@#-c }" ;;
-    checkout | switch) look "$aim"; judge_checkout "$joined" "$sure" "$@" ;;
+    checkout | switch) look "$aim" push; judge_checkout "$joined" "$sure" "$@" ;;
     update-ref) no_flags -m "${@:2}"; (( ${#given[@]} < 2 )) || judge_update update-ref 0 "${given[@]:0:2}" ;;
     symbolic-ref)   # <the ref, which may be HEAD> <the branch>
       no_flags -m "${@:2}"
@@ -4138,6 +4152,9 @@ judge() {
               # A new repo has no commit yet, but for one that starts with some.
               elif [[ " ${given[*]:-} " =~ \ (--clone(=true)?|-c)\  && ( ${words[k+2]} == fork || " ${given[*]} " =~ \ (-p|(--template|--add-readme)[\ =]) ) ]]; then
                 other_clone "$here" "${given[@]}"
+              elif [[ " ${given[*]:-} " =~ \ --push(=true)?\  ]]; then
+                [[ " ${given[*]} " =~ \ (--source|-s)[\ =]?([^\ ]+) ]]; folder "$here" "${BASH_REMATCH[2]:-.}"
+                look "$reached" push; judge_push push origin HEAD
               fi ;;
             'alias set')
               given=(); for each in "${words[@]:k+3}"; do known "$each"; [[ $filled == -* ]] || given+=("${filled#!}"); done
