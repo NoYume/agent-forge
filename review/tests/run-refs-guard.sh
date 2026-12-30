@@ -354,6 +354,7 @@ check "after a plain reset, and then a commit: it holds the fix and no more" tes
 limp; quiet="FAIL='-o args=*'"
 unstages "where ps doesn't answer, after a merge" work "$quiet git merge --ff-only origin/feature/x" 'git show origin/feature/x:x >x'
 unstages "where ps doesn't answer, after a commit" work "$quiet git commit -m x"
+stays "where ps doesn't answer, during a merge on another branch" 'git switch -q -c feature/y; echo y >x; git add x; git commit -q -m y; git merge origin/feature/x >/dev/null 2>&1' "$quiet git fetch . origin/feature/x:main"
 unstages "where ps doesn't answer, after a plain reset" 'commit own; work' "$quiet git reset HEAD~2"
 sound
 stays "after a new dev" "$no_dev; work" 'git checkout -b dev' dev

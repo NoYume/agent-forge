@@ -246,7 +246,7 @@ half() {
 }
 # left: what a refused command leaves behind in this folder, and what takes it back. Work that was staged before must survive it.
 left() {
-  local dir kind way pop stashed open=''
+  local dir kind way pop stashed open=1
   # A push changes nothing here. What is half done in the folder it goes to was so before.
   [ -z "$push" ] || { echo "$branch hasn't moved."; return; }
   dir=$(git rev-parse --absolute-git-dir)
@@ -262,15 +262,12 @@ left() {
     else half rebase "$way"; fi
     return
   done
-  if [ "$(git symbolic-ref -q HEAD)" = "$ref" ]; then
-    open=1
-    if [ -f "$dir/rebase-apply/applying" ]; then half am "git am --abort" && return
-    elif has MERGE_AUTOSTASH; then half merge "git merge --quit && git read-tree -m -u $new HEAD && $pop" "$stashed" && return
-    elif [ -f "$dir/MERGE_HEAD" ]; then half merge "git merge --abort" && return
-    elif has CHERRY_PICK_HEAD || grep -q '^pick' "$dir/sequencer/todo" 2>/dev/null; then half cherry-pick "git cherry-pick --abort" && return
-    elif has REVERT_HEAD || [ -d "$dir/sequencer" ]; then half revert "git revert --abort" && return
-    else open=''; fi
-  fi
+  if [ -f "$dir/rebase-apply/applying" ]; then half am "git am --abort" && return
+  elif has MERGE_AUTOSTASH; then half merge "git merge --quit && git read-tree -m -u $new HEAD && $pop" "$stashed" && return
+  elif [ -f "$dir/MERGE_HEAD" ]; then half merge "git merge --abort" && return
+  elif has CHERRY_PICK_HEAD || grep -q '^pick' "$dir/sequencer/todo" 2>/dev/null; then half cherry-pick "git cherry-pick --abort" && return
+  elif has REVERT_HEAD || [ -d "$dir/sequencer" ]; then half revert "git revert --abort" && return
+  else open=''; fi
   [ "$verb" != commit ] || { echo "Nothing is lost: what was staged still is, and it comes along to a branch of your own: git switch -c <type>/<description>"; return; }
   # git has often changed something here before it asks about the branch.
   echo "$branch hasn't moved."
