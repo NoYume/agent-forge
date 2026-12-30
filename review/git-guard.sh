@@ -726,7 +726,7 @@ reads_signoff() {
         elif [[ ${words[i]} == curl && $w =~ ^(-[a-zA-Z]*o|--output)$ ]]; then w=${words[k+1]:-}; copies+="${w##*/} "; fi
       done
     fi
-    chain=${fields[1]}; (( ! fields[2] )) || named=0   # behind `&&`, the next command reads nothing of it
+    chain=${fields[1]}; [[ ${fields[2]} != 1 ]] || named=0   # behind `&&`, the next command reads nothing of it
   done <<<"$records"
   return $(( unsure ? 3 : 1 ))
 }
@@ -1418,6 +1418,9 @@ shopt -u patsub_replacement 2>/dev/null   # bash 5.2 gives an `&` in the replace
 # also counts the words of an array from 0, and where it can't tell what a `#` cuts off the name of a branch, it takes that for
 # the remote in front.
 cautious=0 doubting=0
+# Whether $1 can be the name of a variable. bash runs a `$( )` that stands in the brackets of a name, when it looks up the
+# variable, sets it or takes it for a number. So each function that gets a name out of the command asks this first.
+is_name() { [[ $1 =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; }
 lookups=0   # the costly ones so far: past 300 a word stays as it is, or is denied in a loop, so that the hook ends in time
 known() {
   local rest whole name op value top is_set count=0 before closed='^("'\''*"|'\''"*'\'')*$' variable='\$(\{([A-Za-z_][A-Za-z0-9_]*|[0-9]+)([^{}]*)\}|([A-Za-z_][A-Za-z0-9_]*))'
@@ -1638,6 +1641,7 @@ operate() {
 # In the second reading a `+=` counts for nothing, because the shell may skip it or run it in a shell of its own.
 set_variable() { # set_variable NAME=value, or NAME+=value
   local rest name=set_${1%%=*} text=${1#*=}
+  is_name "${name%+}" || return 0
   (( ! cautious )) || [[ $name != *+ ]] || return 0
   known "$text"
   if [[ $name == *+ ]]; then
@@ -1685,13 +1689,14 @@ spread() {
 }
 # For a variable whose value the guard no longer knows. The third reading takes an array for an empty one then, as it does
 # for the bare name of any array.
-lose() { if [[ $doubting == 1 && ${!1} == $'\035'* ]]; then printf -v "$1" %s $'\035'; else unset "$1"; fi; }
+lose() { is_name "$1" || return 0; if [[ $doubting == 1 && ${!1} == $'\035'* ]]; then printf -v "$1" %s $'\035'; else unset "$1"; fi; }
 # forget <n>: for the end of a loop that a `break` may have ended at any turn. A variable that got a value since the
 # first n in turns may have any of them: the guard takes main, master or dev when that is one, and else none.
 forget() {
   local each name branch='^\+?(.*:)?(refs/heads/|heads/)?(main|master|dev)$'
   for each in "${turns[@]:$1}"; do
     name=${each%%=*} each=${each#*=}
+    is_name "$name" || continue
     if [[ $each =~ $branch ]]; then printf -v "$name" %s "$each"
     elif [[ ! ${!name} =~ $branch ]]; then lose "$name"; fi
   done
@@ -1800,6 +1805,7 @@ cut_blanks() {
 start_loop() {
   local word given=() name=${1:-} all=() last='' missing=0 full=0
   [[ ${2:-} != in ]] || all=("${@:3}")
+  is_name "$name" || name=''
   if (( ${#all[@]} )); then
     set --   # with thousands of arguments here, each call below takes bash 3.2 a millisecond
     full=1
@@ -1830,7 +1836,7 @@ next_turn() { # the next value for the variable of the innermost loop. Returns 1
   if (( next == loop_end[top] )); then unset "loop_at[top]" "loop_name[top]" "loop_next[top]" "loop_end[top]" "loop_from[top]" "loop_full[top]"; return 1; fi
   value=${values[next]} loop_next[top]=$((next + 1))
   (( ${#value} < 2000 )) || value='$'
-  [[ ${loop_name[top]} =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || return 0
+  is_name "${loop_name[top]}" || return 0
   name=set_${loop_name[top]}
   if [[ $doubting == 1 && ${!name} == $'\035'* ]]; then lose "$name"; return 0; fi   # an array stays an empty one there
   printf -v "$name" %s "$value"
@@ -1841,6 +1847,7 @@ of_loop() {
   local k name
   for k in "${!loop_name[@]}"; do
     name=${loop_name[k]}
+    is_name "$name" || continue
     [[ ${loop_full[k]} == 1 && ( $1 == "$loose\$$name" || $1 == "$loose\${$name}" ) ]] || continue
     name=set_$name; [[ ${!name} == "${values[loop_next[k]-1]}" ]] && return   # and nothing else set it
   done
@@ -3020,6 +3027,7 @@ hold_setting() { # hold_setting <key> <value>
   esac
 }
 hold_variable() { # hold_variable NAME=value, for a NAME that matches holds_command
+  [[ $1 =~ $holds_command ]] || return 0
   local name=${1%%=*} k each given=()
   if [[ $name == *+ ]]; then known "\$${name%+}"; else known "${1#*=}"; fi
   case $name in
