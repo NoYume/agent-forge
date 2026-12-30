@@ -1157,6 +1157,11 @@ takes "Windows line ends" crlf.md '2-3 block: git log{nl}git tag' '2-2 git log'
 printf '%s\n' '```git log``` is code.' '' 'Then `git tag`.' >"$tmp/take/closed.md"
 is "marks that are closed in their line open no block" "$(printf '%s\n' '1-1 git log' '3-3 git tag')" "$(cd "$tmp/take" && python3 "$tmp/take.py" "$checks" closed.md 2>&1)"
 
+printf '%s\n' 'x = "<p>git log</p>"' 'cat <a >b; git tag <n>' '<Shown>git add a' '<p class="b">git <b>show</b> &amp;&amp; ls &lt;n&gt;</p>' '<!-- git gc -->' >"$tmp/take/tags.vue"
+takes "tags in another file" tags.vue '1-1 git log' '2-2 git tag HEAD' '3-3 git add a' '4-4 git show && ls HEAD' '5-5 git gc'
+printf '%s\n' '{"x": "<p>git log</p>\n<li>git tag"}' >"$tmp/take/tags.json"
+takes "tags in a string" tags.json '1-1 git log' '1-1 git tag'
+
 # What isn't read is named, with the reason.
 html='it stands in HTML, which is not read'
 printf '%s\n' '<h1>Notes</h1>' '<p>Run <code>git log</code>.</p>' '<pre>git <b>add</b>' 'x</pre>' >"$tmp/take/x.html"

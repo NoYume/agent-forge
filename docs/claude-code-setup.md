@@ -196,7 +196,7 @@ In CI the job `guard-comparison` compares the guards. The numbered `guard-faults
 
 Run `review/checks/guard/check --texts`, and name the file with the PR's text when there is one. It reads what each commit of the branch adds, the commit messages and what isn't committed. It takes about 10 minutes, and longer on a busy Mac. A place is named when the guard lets a command there through that does something forbidden. What is forbidden, it knows from the four sets alone, so it says nothing about the rules that its output lists as not covered. The output never shows the command.
 
-A pushed commit stays readable by its hash. So take the command out of the commit that holds it, not in a later one, and give it to the user in chat. The status is 2 when a place can't be judged, such as a line of HTML, which the check doesn't read. Read that place yourself, and change the text or add an exception for `guard-texts`.
+A pushed commit stays readable by its hash. So take the command out of the commit that holds it, not in a later one, and give it to the user in chat. The status is 2 when a place can't be judged, such as a line of a `.html` file, which the check doesn't read. Read that place yourself, and change the text or add an exception for `guard-texts`.
 
 #### A command that is newly let through
 
