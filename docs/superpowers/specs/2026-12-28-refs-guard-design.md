@@ -92,7 +92,7 @@ It names the branch and the folder, and tells the agent to work on a branch of i
 
 When nothing is half done and `ps` doesn't tell which command it was, the message is the one for a plain reset. It is true after any command. After a fast-forward `git reset` leaves the other commit's files where they are, and `git status` shows them as changes that nobody staged. After a plain reset in the middle of a merge the message says only that the branch hasn't moved, although the index has changed, because `git reset` would also end the merge.
 
-`git reset --merge` would bring the files back too, but it throws away what was staged. After a refused `reset --hard` the message adds that what the reset has overwritten doesn't come back.
+`git reset --merge` would bring the files back too, but it throws away what was staged. After a refused `reset --hard`, or a checkout with `--force`, the message adds that what git has overwritten doesn't come back.
 
 The guard lets each of these commands pass on the three branches.
 
