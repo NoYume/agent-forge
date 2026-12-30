@@ -127,8 +127,9 @@ if [ $# = 2 ]; then
   if [ "$hit" = mirror ]; then   # each branch goes that is there and not here
     what="a push with --mirror to $1"
     there=$(git ls-remote --branches "$2" refs/heads/main refs/heads/master refs/heads/dev) || fails "git ls-remote"
+    # It also lists a branch whose name ends so, such as refs/heads/x/refs/heads/dev.
     lines=$lines$(printf '%s\n' "$there" | while read -r old ref; do
-      [ -z "$ref" ] || git rev-parse -q --verify "$ref" >/dev/null || echo "(delete) 0 $ref $old"
+      case $ref in ('' | refs/heads/*/*) ;; (*) git rev-parse -q --verify "$ref" >/dev/null || echo "(delete) 0 $ref $old" ;; esac
     done)
   fi
   if [ $at = 0 ]; then
@@ -196,10 +197,18 @@ theirs() {
 $remotes
 EOF
 }
+# those: from lines <ref> <text> on stdin, the texts of the refs in refs. git takes such a name for the ones below it too, as
+# refs/remotes/origin/dev for refs/remotes/origin/dev/alice.
+those() {
+  local name text
+  while read -r name text; do case " $refs " in *" $name "*) printf '%s\n' "$text" ;; esac; done
+}
 # theirs_have <commit>: the same branch of a remote has it. Sets holder to that one, such as origin/dev.
 theirs_have() {
-  holder=$(git for-each-ref --count=1 --format='%(refname:short)' --contains "$1" $refs 2>/dev/null)
+  holder=$(git for-each-ref --format='%(refname) %(refname:short)' --contains "$1" $refs 2>/dev/null)
   case $? in 0 | 129) ;; *) fails "git for-each-ref" ;; esac   # 129: this repo doesn't have the commit
+  holder=$(printf '%s\n' "$holder" | those)
+  holder=${holder%%"$newline"*}
   [ -n "$holder" ]
 }
 # follows: the branch goes to a commit that the same branch has on a remote.
@@ -207,8 +216,7 @@ follows() {
   local tips fetched way
   theirs
   # The newest one there, also when the same fetch brings it.
-  tips=$(git for-each-ref --format='%(objectname)' $refs
-    printf '%s\n' "$lines" | while read -r _ to name _; do case " $refs " in (*" $name "*) echo "$to" ;; esac; done)
+  tips=$({ git for-each-ref --format='%(refname) %(objectname)' $refs; printf '%s\n' "$lines" | while read -r _ to name _; do echo "$name $to"; done; } | those)
   case $newline$tips$newline in *"$newline$new$newline"*) return 0 ;; esac
   # An older one, as after a `git reset --hard <commit>` in a fresh clone, when no commit is lost that only this branch has. Another
   # agent's fetch can also move the remote's branch on during a merge.
