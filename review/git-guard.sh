@@ -3043,10 +3043,11 @@ add_body() {
   [[ $filled != [@\$\`]* ]] || unread=1
   said=("${said[0]:+${said[0]}${2:-}}$filled")
 }
+names_github='[Gg][Ii][Tt][Hh][Uu][Bb]|/api/v3|ghe\.com'
 # judge_curl <words>: the calls that write to GitHub; curl reaches other services too. `--next` and `-:` start another call.
 judge_curl() {
   local method='' reads=0 body=0 upload=0 other=0 unread=0 expands=0 target='' addresses=() said=() word letter value count
-  for word; do [[ $word != '${(element)'* || ! $typed =~ [Gg][Ii][Tt][Hh][Uu][Bb]|/api/v3|ghe\.com ]] || { no_element "$word" "$sends"; [[ $word != *\} ]] || ! may_be "$word" '-[a-z]*[dft]' || body=1; }; done
+  (( ! elements )) || for word; do known "$word"; word=$filled; [[ $word != '${(element)'* || ! $typed =~ $names_github ]] || { no_element "$word" "$sends"; [[ $word != *\} ]] || ! may_be "$word" '-[a-z]*[dft]' || body=2; }; done
   while (( $# )); do
     [[ $1 != --[a-z]*=* ]] || set -- "${1%%=*}" "${1#*=}" "${@:2}"   # curl takes `--request=PUT` since 8.16
     word=$1
@@ -3088,7 +3089,7 @@ judge_curl() {
 }
 # judge_transfer: one call of a curl command, as judge_curl has read it.
 judge_transfer() {
-  local each short path=0 list=0 marks=0 runs=0 opens=0 address theirs=()
+  local each short path=0 list=0 marks=0 runs=0 opens=0 guessed=0 address theirs=()
   local github='(github[^/]*|\$[^/]*|/api/v3)/'
   local repo_path="$github"'((repos|repositories|orgs)/.*/(rulesets|branches/.*/protection)|repos/(\$[^/?]+|[^/]+/[^/?]+)/?(\?|$))'
   # A list behind a repo that one word names, as in $flat. It counts as one only when no request can have another method
@@ -3109,7 +3110,7 @@ judge_transfer() {
   (( ! upload )) || other=1 unread=1
   known "$method"; method=$(tr '[:lower:]' '[:upper:]' <<<"$filled")
   if [[ -z $method ]]; then   # what -X says counts before the others
-    if (( upload )); then method=PUT; elif (( reads )); then method=GET; elif (( body )); then method=POST; else method=GET; fi
+    if (( upload )); then method=PUT; elif (( reads )); then method=GET; elif (( body )); then method=POST guessed=$(( body == 2 )); else method=GET; fi   # 2: an element may be a -d
   fi
   [[ ! $method =~ ^(GET|HEAD)$ ]] || return 0
   for each in ${addresses[@]+"${addresses[@]}"}; do
@@ -3117,6 +3118,8 @@ judge_transfer() {
     short=$each
     while [[ $short == *repos/* ]] && (( ${#short} <= 500 )) && [[ $short =~ \$\([^()]*\)|\`[^\`]*\` ]]; do short=${short/"${BASH_REMATCH[0]}"/\$_}; done
     known "$each"
+    # An element that holds the host, where an address on GitHub stands elsewhere in the command.
+    (( guessed )) || [[ $filled != *'${('* || ${filled%%'${('*} =~ [^:/]/ || ! $typed =~ $names_github ]] || deny "$flagged_text"
     [[ $each != [\$\`]* || ( $filled == */repos/* && $filled != -* ) ]] || other=1
     # The shortened word adds nothing when it is the filled one, when nothing was replaced and every variable is filled,
     # or when the filled one names the repo and goes on: `R=o/r; curl .../repos/$R/$KIND`.
