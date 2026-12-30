@@ -110,7 +110,7 @@ unfit() {
 # try_hook <refs-guard>: runs git with it in a throwaway repo that seems to come from GitHub, with the variables of
 # settings/claude.json. Prints what goes wrong. git takes any error in the hook for a refusal, so a broken one would stop every
 # commit and fetch of every session. The status is 2 when what goes wrong says nothing about the hook: this git, a space in
-# the path, the temporary folder, the throwaway repo, or a step that takes too long.
+# the path, the temporary folder, jq, perl, the throwaway repo, or a step that takes too long.
 try_hook() (
   fails() { echo "$1 with it: $(tail -n 1 <<<"$out")"; [[ $out != *$'\nit takes longer than 5 seconds' ]] || exit 2; exit 1; }
   if old_git; then echo "$why"; exit 2; fi
@@ -120,11 +120,12 @@ try_hook() (
   trap 'rm -rf "$dir"' EXIT
   unset $(git rev-parse --local-env-vars)
   export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@b.c GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@b.c
-  out=$(exec 2>&1; git init -q -b main "$dir/r" && cd "$dir/r" && git commit -q --allow-empty -m 1 && git clone -q --bare . "$dir/b.git" &&
+  pairs=$(jq -r --arg file "$1" --arg foreign '' "$defs"'
+    .env // {} | git_config | to_entries[] | "\(.key)=\(if .value == "$HOME/.claude/hooks/refs-guard" then $file else .value end)"' "$mine" 2>/dev/null) || { echo "$mine can't be read"; exit 2; }
+  out=$(exec 2>&1; limited git init -q -b main "$dir/r" && cd "$dir/r" && git commit -q --allow-empty -m 1 && git clone -q --bare . "$dir/b.git" &&
     git remote add origin git@github.com:o/r.git && git update-ref refs/remotes/origin/main "$(git commit-tree -p HEAD -m 2 'HEAD^{tree}')") &&
     cd "$dir/r" || { echo "no throwaway repo could be made to try it: $(tail -n 1 <<<"$out")"; exit 2; }
-  while IFS= read -r pair; do export "$pair"; done < <(jq -r --arg file "$1" --arg foreign '' "$defs"'
-    .env // {} | git_config | to_entries[] | "\(.key)=\(if .value == "$HOME/.claude/hooks/refs-guard" then $file else .value end)"' "$mine")
+  while IFS= read -r pair; do [[ -z $pair ]] || export "$pair"; done <<<"$pairs"
   out=$(limited git switch -q -c x && limited git commit -q --allow-empty -m 3) || fails "a commit on a branch fails"
   out=$(limited git fetch -q "$dir/b.git" '+refs/heads/*:refs/remotes/b/*') || fails "a fetch fails"
   out=$(limited git switch -q main && limited git merge -q --ff-only origin/main) || fails "an update of main from the remote fails"
@@ -139,6 +140,7 @@ about_hook() {
   if [[ $hook == unfit ]]; then about="refs-guard is off, because $cannot"; return 0; fi
   if [[ ! -e $at ]]; then about="refs-guard is off, because $at is missing. A session start brings it back once it can be copied."; return 1; fi
   why=$(try_hook "$at") || rc=$?
+  (( rc < 2 )) || rc=2   # one that was stopped says nothing about the file either
   case $rc:$hook in
     0:on) ;;
     2:on) about="refs-guard stays on, but it couldn't be tried: $why." ;;

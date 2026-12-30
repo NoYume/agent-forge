@@ -902,6 +902,21 @@ check "the live version stops each fetch and no more: push says why it switches 
 merged settings/claude.json "$(with '.env.GIT_CONFIG_COUNT = "9"')"; settings push; check "a wrong count: git works" unhooked
 merged settings/claude.json "$(with 'del(.env.GIT_CONFIG_COUNT)')"; settings push; check "no count: git works" unhooked
 merged; new_home; PATH=$tmp/calls:$PATH FAIL='*"none"*' settings push; check_not "a failed jq is no answer: push fails" test $? = 0; check "a failed jq is no answer: nothing is written" test -z "$(hook_keys)"
+# --- What the try needs beside the file: without it the status is 2, for "couldn't be tried", and never 1.
+merged; start; settings try "$installed"; rc=$?; check "try: a file that works" test "$rc $(cat "$tmp/out")" = '0 '
+while IFS='|' read -r FAIL says; do
+  export FAIL; PATH=$tmp/calls:$PATH settings try "$installed"; rc=$?; unset FAIL; check "try: $says, and that is no fault of the file ($(last))" test "$rc $(grep -c "$says" "$tmp/out")" = '2 1'
+done <<'EOF'
+-e *|no throwaway repo
+init *|no throwaway repo
+clone *|no throwaway repo
+*to_entries*|claude.json can't be read
+EOF
+PATH=$tmp/calls:$PATH FAIL='*to_entries*' settings push; check "try: push leaves a hook that is on" guards
+merged review/refs-guard "$(cat "$script"; echo '# newer')"; PATH=$tmp/calls:$PATH FAIL='*to_entries*' go scripts/link.sh; check "try: link.sh doesn't call the file broken" grep -q "the new refs-guard couldn't be tried: " "$tmp/out"
+sed -i.old 's/^if .*== try && .*/kill -9 $$/' "$forge/scripts/settings.sh"; go scripts/link.sh; check "try: nor when settings.sh is killed" grep -q "the new refs-guard couldn't be tried: " "$tmp/out"; mv "$forge/scripts/settings.sh.old" "$forge/scripts/settings.sh"
+merged; new_home
+
 # --- What fails for a while: the copy stays as it was, nobody calls the file broken, and the next start tries again.
 merged review/refs-guard "$(cat "$script"; echo '# newer')"; TMPDIR=/none go scripts/link.sh; check_not "no temporary folder: link.sh fails" test $? = 0
 check "no temporary folder: it calls nothing broken ($(last))" test "$(grep -c "the new refs-guard couldn't be tried: there is no temporary folder to try it in" "$tmp/out") $(grep -c "doesn't work" "$tmp/out")" = '1 0'
