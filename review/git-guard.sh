@@ -4081,6 +4081,7 @@ judge() {
         trap) (( sets )) && { [[ ${words[k+1]:-} == -- ]] && (( k++ )); fill_outer "${words[k+1]:-}"; judge_inside "$filled"; break; } ;;
         echo | printf | man | grep | rg | which | type) (( sets )) && break ;;   # a `git` after these is text
         watch | ssh | parallel | */watch | */ssh | */parallel)   # a command can be one of their words, or all of them together
+          (( k < 2 )) || [[ ! "${words[k-2]##*/} ${words[k-1]} ${words[k]}" == 'gh run watch' ]] || continue
           given=() was='' ; local called=0 from=0 host='' there=() outside=$on_host
           [[ ${words[k]} != *ssh ]] || called=-1   # its first word is the host, and for an element the command starts behind it
           for each in "${words[@]:k+1}"; do
