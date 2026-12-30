@@ -7,7 +7,9 @@
 # that home.
 # git before 2.54 ignores such a hook, and the tests would prove nothing, so the runner fails there.
 # REFS_GUARD picks the script under test; the default is the copy in this checkout. With the argument installation only that part runs.
+# The installation part starts scripts that write to HOME. So it runs only in a container or on GitHub's Linux, and not on a Mac.
 set -uo pipefail
+{   # bash reads up to the closing brace before it runs anything. Otherwise an edit during a run changes what still runs.
 # GitHub's runner ignores this signal. A command that writes to a reader that stopped early then prints an error.
 trap '' PIPE
 
@@ -812,15 +814,13 @@ usual=$(sed -n '1,/^\[ -n "\$hit" \] || exit 0$/p' "$script")
 printf '%s\n' "$usual" 'if ( then' >"$tmp/half"; chmod +x "$tmp/half"
 check "alone: an error in the rest of the script doesn't matter" bash -c 'echo "0 1 refs/heads/feature/x" | "$1" prepared' _ "$tmp/half"
 }
-[[ ${1-} == installation ]] || rules
-
-finish() { echo "$((n - fail)) of $n refs-guard checks pass"; finished=1; exit "$(( fail > 0 ))"; }
-if [[ $OSTYPE == darwin* ]]; then
-  echo "The installation isn't tested on a Mac. Its scripts write to the home folder, and one mistake here would write to the real one. CI tests it on Linux."
-  finish
-fi
 
 # --- The installation. The checkout has a history of its own, because link.sh copies only what is committed.
+installation() { # installation [installation]: with the runner's own argument, because one test in it starts the runner once more
+if [[ $OSTYPE == darwin* || ( ! -e /.dockerenv && -z ${GITHUB_ACTIONS-} ) || $HOME != "$tmp/home" ]]; then
+  echo "run-refs-guard.sh: the installation part writes to the home folder, so it runs only in a container or on GitHub's Linux, with a home folder of its own" >&2
+  finished=1; exit 2
+fi
 unset FORGE_DIR CLAUDE_DIR
 forge=$tmp/forge live=$claude/settings.json; mkdir "$forge" "$HOME/Backups"; : >"$HOME/Backups/claude-1.tar.gz"
 (cd "$root" && tar -cf - scripts settings global skills vendor/skills review/*-guard* review/agent-* review/templates) | tar -xf - -C "$forge"
@@ -1122,5 +1122,15 @@ echo '# newer' >>review/refs-guard; git commit -q -a -m 2; git push -q origin de
 printf '#!/bin/dash\nexit 1\n' >"$installed"; rm -f "$claude/.forge-sync-stamp"; start
 check "sync: the update came although the hook refuses everything" test "$(git -C "$forge" rev-parse HEAD)" = "$(git rev-parse HEAD)"
 check "sync: it brought the repaired hook" cmp review/refs-guard "$installed"; check "sync: the hook works" guards
+}
 
-finish
+[[ ${1-} == installation ]] || rules
+if [[ $OSTYPE == darwin* && ${1-} != installation ]]; then
+  echo "The installation isn't tested on a Mac. Its scripts write to the home folder, and one mistake here would write to the real one. CI tests it on Linux."
+else
+  (OSTYPE=darwin27 GITHUB_ACTIONS=; installation) >/dev/null 2>&1; check "the installation part stops on a Mac" test $? = 2
+  (HOME=$tmp/w; installation) >/dev/null 2>&1; check "the installation part stops with another home folder" test $? = 2
+  installation "$@"
+fi
+echo "$((n - fail)) of $n refs-guard checks pass"; finished=1; exit "$(( fail > 0 ))"
+}
