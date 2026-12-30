@@ -15,7 +15,7 @@
 #   settings.sh unwrap   take the wrapper out of the live file and nothing else, for when it doesn't work. It comes back with the
 #                        next push that finds it working
 #   settings.sh hook     say in one line why git runs no refs-guard in a session (status 1 when refs-guard doesn't work, 3 when git
-#                        is too old for it), or why it refuses every commit and fetch there (status 2); nothing when all is well,
+#                        is too old for it), or why it refuses every commit and fetch there, or can (status 2); nothing when all is well,
 #                        and on a machine that only another folder would help
 #   settings.sh unfit    say why this machine can't use refs-guard and what would change that; status 1 when it can
 #   settings.sh try <file>  say why this home-guard or refs-guard doesn't work, with status 1; nothing when it does. The status is
@@ -211,6 +211,8 @@ inlive=$(jq -r '.env.CLAUDE_CODE_SHELL_PREFIX // empty' "$live")   # the wrapper
 # Whether the live file names refs-guard as settings/claude.json does: on or off, and none when that has no hook for git.
 hook=$(jq -r --argjson ours "$ours" --arg foreign '' --arg claude "$CLAUDE" --slurpfile live "$live" "$defs"'
   [our_env("$HOME/.claude"; $claude), $live[0].env // {}] | map(git_config) | if .[0] == {} then "none" elif .[0] == .[1] then "on" else "off" end' "$mine")
+# How many of git's settings the live file announces, when the hook is among them. git ends with an error when the number is wrong.
+listed=$(jq -r '.env // {} | if any(.[]; tostring | startswith("hook.agent-forge-")) then .GIT_CONFIG_COUNT // 0 else empty end' "$live")
 # stops: git starts the file for every commit and fetch, and takes its error for a refusal, as it does with a path that has a
 # space. Here the file is asked about a branch x.
 if [[ $hook == on && $CLAUDE == *[[:space:]]* ]]; then hook=stops
@@ -248,6 +250,8 @@ case $cmd in
     rc=0 about=''
     if [[ $hook == stops ]]; then
       rc=2 about="git refuses every commit and fetch of a session, because $CLAUDE/hooks/refs-guard doesn't work. In your own terminal, $FORGE/scripts/link.sh repairs that or says what is in the way."
+    elif [[ ( $hook == off || $hook == unfit ) && ${listed:-0} != 0 ]]; then
+      rc=2 about="git can refuse every commit and fetch of a session, because $live names refs-guard in another way than settings/claude.json. In your own terminal, run $FORGE/scripts/settings.sh push --force, and restart the open sessions."
     elif [[ $hook == off ]]; then about_hook || rc=$?
     elif [[ $hook == unfit ]]; then if [[ $CLAUDE != *[[:space:]]* ]]; then about_hook; rc=3; fi
     elif [[ $hook == on ]] && old_git; then rc=3 about="refs-guard is off in this session, because $why."; fi

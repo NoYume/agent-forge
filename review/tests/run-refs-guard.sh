@@ -855,7 +855,12 @@ EOF
 change 'del(.env)'; check "the live settings don't name it: doctor.sh" notes 'run without protection' "refs-guard is off, because $live doesn't name it"
 start; check "the live settings don't name it: the next start" guards
 change '.env.GIT_CONFIG_VALUE_2 = "$HOME/.claude/hooks/refs-guard"'
-check "a path that nobody replaced: doctor.sh" notes "refs-guard is off, because $live doesn't name it"; start; check "a path that nobody replaced: the next start" guards; check "a path that nobody replaced: doctor.sh is quiet then" quiet
+check "a path that nobody replaced: doctor.sh" notes "git can refuse every commit and fetch of a session, because $live names refs-guard in another way"; start; check "a path that nobody replaced: the next start" guards; check "a path that nobody replaced: doctor.sh is quiet then" quiet
+for text in 9 three; do
+  change ".env.GIT_CONFIG_COUNT = \"$text\""; check_not "the count is $text: git stops" usable; start
+  check "the count is $text: a start says so, and what to do" grep -q "git can refuse every commit and fetch of a session, because $live names refs-guard in another way.* $forge/scripts/settings.sh push --force" "$tmp/out"
+  settings push --force; check "the count is $text: that repairs it" guards
+done
 
 # --- A new version is tried first. One that doesn't work isn't copied, the message says what failed, and git goes on working.
 broken() { # broken <name> <what it says> <the new file's text> <files in hooks/ besides the other three> [<the verdict>]
@@ -1026,6 +1031,7 @@ done <<'EOF'
 1|the copy is gone, and the checkout's file has a change|git refuses every commit and fetch|rm "$installed"; echo '# mine' >>"$forge/review/refs-guard"
 1|the copy and the checkout's file don't work|git refuses every commit and fetch|merged review/refs-guard $'#!/bin/dash\nexit 1'; cp "$forge/review/refs-guard" "$installed"
 1|the same with another tool's variables|another tool|merged review/refs-guard $'#!/bin/dash\nexit 1'; cp "$forge/review/refs-guard" "$installed"; change '.env += {GIT_CONFIG_KEY_5: "a.b", GIT_CONFIG_VALUE_5: "c"}'
+1|the settings name another folder|git can refuse every commit and fetch|change '.env.GIT_CONFIG_VALUE_2 = "/none/.claude/hooks/refs-guard"'
 1|the same with an old git in front|git refuses every commit and fetch|merged review/refs-guard $'#!/bin/dash\nexit 1'; cp "$forge/review/refs-guard" "$installed"; front=$tmp/old
 EOF
 
