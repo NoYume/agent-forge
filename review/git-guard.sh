@@ -942,12 +942,12 @@ writes_github() {
   { has "${gh}api" && has "$write_method"; } || { has "${w}curl[[:space:]]" && has "$api_write"; } ||
     has "${gh}(repo|workflow|variable|secret|label|ruleset|rs|ssh-key|gpg-key)${gap}(set|delete|remove|edit|disable|enable|add|sync|rename|archive|unarchive|autolink|deploy-key)([^[:alnum:]_-]|$)"
 }
-# Whether the command has the pattern $1, with $2 for each newline. With grep, because the bash of a Linux takes seconds for
-# these patterns on a long text.
-finds() { grep -Eq -- "$1" <<<"$(tr '\n' "$2" <<<"$cmd")"; }
-joins() { [[ $cmd == *git* && $cmd =~ merge|pull|-ref|branch ]] && finds "$joins" ' '; }
-cleans_env() { [[ $cmd == *env*git* ]] && finds "$clean_env" ' '; }
-runs_behind_path() { [[ $cmd == */* && $cmd =~ [[:space:]]$judged_command ]] && finds "$behind_path" ' '; }
+# Whether the text $1 has the pattern $2, with $3 for each newline. With grep, because the bash of a Linux takes seconds for these
+# patterns on a long text.
+finds() { grep -Eq -- "$2" <<<"$(tr '\n' "$3" <<<"$1")"; }
+joins() { [[ $1 == *git* && $1 =~ merge|pull|-ref|branch ]] && finds "$1" "$joins" "$2"; }
+cleans_env() { [[ $1 == *env*git* ]] && finds "$1" "$clean_env" "$2"; }
+runs_behind_path() { [[ $1 == */* && $1 =~ [[:space:]]$judged_command ]] && finds "$1" "$behind_path" "$2"; }
 # For a command with more to judge than the hook's time allows.
 give_up() { ! { may_name "$cmd" || calls_github "$typed"; } || deny "$could_not_read"; exit 0; }
 choice='\{[^{}]*,'   # so can a variable or {a,b} inside one: pu${X}h, pu{s,}h
@@ -956,7 +956,7 @@ gets_text='(^|[^[:alnum:]_.-])((ba|z|da|k|fi)?sh|source|chmod|parallel|\.)([^[:a
 behind_path="/[^[:space:]]+[[:space:]](([^;&|]|[<>]&)*[[:space:]])?$judged_command([^[:alnum:]_-]|\$)"   # `./g push`, where ./g may be a link to git
 joins='(^|[^[:alnum:]_-])((merge|pull|update-ref|symbolic-ref)([^[:alnum:]_-]|$)|branch[^[:alnum:]_-](([^;&|]|[<>]&)*[^[:alnum:]-])?-([a-zA-Z]*[mMcC]|-mo|-cop))'
 clean_env='(^|[^[:alnum:]_.-])g?env[[:space:]<>](([^;&|]|[<>]&)*[[:space:]])?-'   # an `env` with an option
-names_one "$cmd" || [[ $cmd =~ $escapes || $cmd =~ $choice || $cmd == *[\$\`]* || ( $cmd == *[\|\<\>]* && $cmd =~ $gets_text ) || ( $cmd == *GIT_* && $cmd =~ $hook_names ) ]] || runs_behind_path || cleans_env || joins ||
+names_one "$cmd" || [[ $cmd =~ $escapes || $cmd =~ $choice || $cmd == *[\$\`]* || ( $cmd == *[\|\<\>]* && $cmd =~ $gets_text ) || ( $anywhere == *GIT_* && $anywhere =~ $hook_names ) ]] || runs_behind_path "$anywhere" ' ' || cleans_env "$anywhere" ' ' || joins "$anywhere" ' ' ||
   { [[ $typed == *gh* || $typed == *curl* ]] && has "${w}(gh|curl)([^[:alnum:]_-]|$)"; } || (( names_signoff || names_automerge )) || exit 0
 
 # `-n` alone or in a group (`-anm`) at the end of what echo or printf prints: a flag that skips the hooks of commit and am. A
