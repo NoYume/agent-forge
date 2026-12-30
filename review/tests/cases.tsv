@@ -7514,3 +7514,30 @@ allow	feature	[[ $ref =~ '[a-z]+$' ]] && echo "$MATCH" && git push origin featur
 allow	feature	declare -a B='(a b)'; echo "${B[@]}"; git push origin feature/x
 allow	feature	printf -v B %s feature/x; git push origin "$B"
 allow	feature	note="(first)"; git commit -m "$note"
+# An element without quotes may be several words, so its start rules nothing out.
+deny	feature	N=(a "a main" "a main"); i=1; git push origin fix/${N[$i]}
+deny	feature	N=(a "a main" "a main"); i=1; for b in fix/${N[$i]}; do git push origin "$b"; done
+deny	feature	N=(a "a main" "a main"); i=1; B=(fix/${N[$i]}); git push origin "${B[@]}"
+deny	feature	N=(a "a main" "a main"); i=1; C=(git push origin fix/${N[$i]}); "${C[@]}"
+deny	feature	N=(a "a main" "a main"); i=1; b=fix/${N[$i]}; git push origin $b
+deny	feature	N=(a "a main" "a main"); i=1; b="${N[$i]}"; git push origin fix/$b
+deny	feature	N=(a "a main" "a main"); i=1; p() { git push origin "$@"; }; p fix/${N[$i]}
+deny	feature	N=(a "a main" "a main"); i=1; p() { git push origin "$1" "$2"; }; p fix/${N[$i]}
+deny	feature	N=(a "a main" "a main"); i=1; p() { git push origin $1; }; p "fix/${N[$i]}"
+deny	feature	N=(a "a main" "a main"); i=1; git push origin fix/$(echo "${N[$i]}")
+deny	feature	N=(a "a main" "a main"); i=1; bash -c "git push origin fix/${N[$i]}"
+deny	feature	N=(a "a main" "a main"); i=1; eval "git push origin fix/${N[$i]}"
+deny	feature	N=(a "a main" "a main"); i=1; ssh h "cd r && git push origin fix/${N[$i]}"
+deny	feature	N=(a "a main" "a main"); i=1; echo "git push origin fix/${N[$i]}" | sh
+deny	feature	M=("fix: a" "x --no-verify"); for i in 0 1; do git commit --allow-empty -m ${M[$i]}; done
+deny	feature	M=(a "x -n" "x -n"); i=1; git commit --allow-empty -m${M[$i]}
+deny	feature	M=(a "x --no-verify" "x --no-verify"); i=1; git commit --allow-empty --message=${M[$i]}
+deny	feature	F=(a "a --no-verify" "a --no-verify"); i=1; git merge fix/${F[$i]}
+deny	feature	F=(a "a --no-verify" "a --no-verify"); i=1; git merge -m ${F[$i]} fix/a
+allow	feature	N=(a b c); i=1; git push origin "fix/${N[$i]}"
+allow	feature	N=(a b c); i=1; b="fix/${N[$i]}"; git push -u origin "$b"
+allow	feature	N=(a b c); i=1; p() { git push origin "$@"; }; p "fix/${N[$i]}"
+allow	feature	M=("fix: a" "fix: b"); for i in 0 1; do git commit --allow-empty -m "${M[$i]}"; done
+allow	feature	M=("fix: a" "fix: b"); i=1; git commit --allow-empty --message="${M[$i]}"
+allow	feature	N=(a b c); i=1; git log --oneline fix/${N[$i]} | head -3; git push origin feature/x
+allow	feature	D=(src docs); i=1; git -C ${D[$i]} status; git add ${D[$i]}; git diff --stat ${D[$i]}
