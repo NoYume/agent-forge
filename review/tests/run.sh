@@ -102,7 +102,7 @@ g -C "$tmp/main" branch other
 g -C "$tmp/main" branch docs/readme
 g -C "$tmp/main" remote add upstream https://github.com/them/r.git; g -C "$tmp/main" update-ref refs/remotes/upstream/main HEAD
 g -C "$tmp/main" symbolic-ref refs/remotes/upstream/HEAD refs/remotes/upstream/main
-g -C "$tmp/dev" remote add team/up https://github.com/team/r.git; g -C "$tmp/dev" update-ref refs/remotes/team/up/dev HEAD
+g -C "$tmp/dev" remote add team/up https://github.com/team/r.git; for each in dev x/dev; do g -C "$tmp/dev" update-ref "refs/remotes/team/up/$each" HEAD; done
 g -C "$tmp/dev" symbolic-ref refs/remotes/team/up/HEAD refs/remotes/team/up/dev
 printf '%s  push-main\n' "$tmp/override" "$tmp/override two" > "$tmp/overrides"
 

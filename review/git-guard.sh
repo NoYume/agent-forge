@@ -3230,7 +3230,8 @@ judge_update() {
       from=${name#refs/} from=${from#remotes/}
       case $from in "origin/$branch" | origin/[\$\`]* | "$branch" | "$branch@{u}" | "$branch@{upstream}") continue ;; esac
       [[ $own == 0 || ! $from =~ ^(HEAD|@|(HEAD)?@\{u(pstream)?\})$ ]] || continue
-      [[ $from != */"$branch" ]] || ! git -C "$spot" show-ref --verify --quiet "refs/remotes/$from" || continue
+      # In origin/feature/dev, origin/feature is no remote.
+      [[ $from != */"$branch" ]] || ! is_remote "${from%/"$branch"}" || ! git -C "$spot" show-ref --verify --quiet "refs/remotes/$from" || continue
     fi
     new=1
   done
