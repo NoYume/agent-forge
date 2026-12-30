@@ -7328,6 +7328,53 @@ allow	feature	branch=$(git branch --show-current); git commit -m "fix: use mapfi
 allow	feature	branch=fix/a; git commit -m "read branch[0] from the list"; git push origin "$branch"
 allow	feature	b=fix/a; awk '{b[$1]+=$2}' f; git push origin "$b"
 allow	feature	branch=fix/a; python3 -c 'branch = {}; branch["x"]=2'; git push origin "$branch"
+# An element passes where no program can stand: an echo, a test, a sum, a word of an array, a pattern of a `case`.
+allow	feature	files=($(git diff --name-only)); echo "${files[0]}"
+allow	feature	a=($(ls)); echo "${a[0]}" | jq .
+allow	feature	v=$(cat VERSION); [[ $v =~ ^([0-9]+)\.([0-9]+)$ ]] && echo "${BASH_REMATCH[2]}"
+allow	feature	[[ $(git branch --show-current) =~ ^([a-z]+)/(.*)$ ]] && echo "${BASH_REMATCH[2]}"
+allow	feature	declare -A size; size[a]=$(wc -c < a.txt); echo "${size[a]}"
+allow	feature	make 2>&1 | tail -3; codes=("${PIPESTATUS[@]}"); echo "${codes[0]}"
+allow	feature	make | tee log; [ "${PIPESTATUS[0]}" -eq 0 ] && git push origin feature/x
+allow	feature	make | tee log; exit "${PIPESTATUS[0]}"
+allow	feature	n=(1 2); (( ${n[$i]} > 0 && ${n[1]} > 1 )) && git status
+allow	feature	n=(1 2); x=$(( (${n[$i]} + 1) * 2 )); git push origin feature/x
+allow	feature	a=(x y); [[ $x == "${a[$i]}" || ( $x == b && $y == "${a[$i]}" ) ]] && git push origin feature/x
+allow	feature	a=(x y); case $1 in x|${a[$i]}) git status ;; esac
+allow	feature	a=(x y); case $1 in{nl}  x|"${a[$i]}") git status ;;{nl}  "${a[$i]}") ls ;;{nl}  ("${a[$i]}"|z) ls ;;{nl}esac; git push origin feature/x
+allow	feature	a=(x y); f() { case $1 in "${a[$i]}") git status ;; "${a[$j]}"|z) ls ;; esac; }; f x
+deny	feature	A=(x "git push origin main"); case x in y|x) ${A[$i]} ;; esac
+deny	feature	A=(x "git push origin main"); case x in (y|x) ${A[$i]} ;; esac
+deny	feature	A=(x "git push origin main"); case x in y) ls;; x) ls; ${A[$i]};; esac
+deny	feature	A=(x "git push origin main"); case x in y) ls;; esac{nl}${A[$i]}
+deny	feature	A=(x "git push origin main"); case x { (y) ls ;; }{nl}${A[$i]}
+deny	feature	A=(x "git push origin main"); case x in y|$(${A[$i]})) ls;; esac
+deny	feature	A=(x "git push origin main"); "case" x in{nl}${A[$i]}
+deny	feature	A=(x "git push origin main"); ((${A[$i]}); ls)
+deny	feature	A=(x "git push origin main"); ((echo \( ; ${A[$i]}); echo \))
+deny	feature	A=(x "git push origin main"); (( 1 + $(${A[$i]}) ))
+deny	feature	A=(x "git push origin main"); (( (1) && (2) )) && ${A[$i]}
+deny	feature	A=(x "git push origin main"); [[ -n x && -n y ]] && ${A[$i]}
+deny	feature	A=(x "git push origin main"); if [[ -n x ]] then ls; fi; ${A[$i]}
+deny	feature	A=(x "git push origin main"); [[ x =~ (x)(y)? ]] && ${A[$i]}
+deny	feature	A=(x "git push origin main"); echo "${A[$i]}" | bash
+deny	feature	A=(x "git push origin main"); echo "${A[$i]}" > f.sh; F=(bash f.sh); "${F[@]}"
+deny	feature	A=(x "git push origin main"); [[ a =~ (.)(.) ]]; echo "${A[$i]}" | sh
+# The host of ssh is no command. What follows it is one.
+allow	feature	hosts=(pi1 pi2); ssh "${hosts[$i]}" uptime
+allow	feature	hosts=(pi1 pi2); ssh -o BatchMode=yes "${hosts[$i]}" "sudo systemctl restart x"
+allow	feature	ssh -p "${ports[$i]}" "${hosts[$i]}" "cat ${files[$i]}"
+deny	feature	ssh "${hosts[$i]}" "cd x; git push origin main"
+deny	feature	c=(ls "git push origin main"); ssh "${hosts[$i]}" "${c[$i]}"
+deny	feature	c=(ls "git push origin main"); ssh -p 22 -i k pi@h "${c[$i]}"
+deny	feature	c=(ls "git push origin main"); ssh 10.0.0.5 "${c[$i]}"
+# A name in a path, a flag or a command of git, or in front of a `[]`, sets no array.
+allow	feature	branch=(fix/a fix/b); git branch --list; git push origin "${branch[1]}"
+allow	feature	fix=(fix/a fix/b); git push origin "${fix[1]}"
+allow	feature	labels=(bug docs); gh api repos/o/r/issues/5/labels -f "labels[]=${labels[0]}"
+deny	feature	fix=(fix/a fix/b); read fix <<< main; git push origin "${fix[0]}"
+deny	feature	fix=(fix/a fix/b); eval "fix=main"; git push origin "${fix[0]}"
+allow	feature	for i in 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 2; do git push origin "fix/${s[$i]}"; done
 # A text in double quotes may hold escaped ones. What a shell would run in it stays judged.
 allow	feature	git commit -m "docs: \"gh pr merge --admin\" is refused"
 allow	feature	git commit -m "docs: 'gh pr merge --admin' is refused"
