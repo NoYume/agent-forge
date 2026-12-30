@@ -62,12 +62,20 @@
 #     (`g() { git "$@"; }; g push`), which is judged at each call, also when another function starts it (`run g push`).
 #   - An expansion whose value only the shell can tell, such as zsh's `${(L)A}`, is refused where it may be a command, a
 #     flag or a branch to push or to commit on, unless its start rules those out (`fix/${(L)A}`).
-#   - So is an element of an array (`${A[$i]}`), whatever the command puts into that array. Its start rules nothing out when
-#     the command also has a `x:main`. In a call of gh or curl, an element is refused when the command also has a word that
-#     such a call may not have (`approved`, `--admin`, `DELETE`), and as the address of a curl that writes when the command
-#     names GitHub. An element counts as the word it stands for when its number is written out (`${A[2]}`), a single
-#     `A=(...)` of plain words sets the array, and the name stands elsewhere only to read it, in a path, in a flag or as a
-#     command of git.
+#   - So is an element of an array (`${A[$i]}`), whatever the command puts into that array. Its start rules nothing out when the
+#     command also has a `x:main`, or when the element stands without quotes, because it may be several words then. In quotes it
+#     passes as the value of a flag of a commit (`-m "${A[$i]}"`), and as a file or a patch behind a `--`. In a call of gh or curl
+#     it is refused when the command also has a word that such a call may not have (`--admin`, `DELETE`), and as the address of a
+#     curl that writes when the command names GitHub. Where it may be a label or a flag of a PR or an issue, that word is
+#     `approved`, and with a `--remove-label` also `needs-review`.
+#   - The guard knows the words of an array when a single `A=(...)` of plain words sets it, and its name stands elsewhere only to
+#     read it, in a path, in a flag or as a command of git. Then an element counts as the word it stands for when its number is
+#     written out (`${A[2]}`). With another number, those words only rule things out: the element is no flag of a commit, no such
+#     label, no such part of an address of `gh api`, and no main, master or dev as the branch of a `git rebase <upstream> <branch>`
+#     when no word of the array is one. A push or a checkout of the element stays refused.
+#   - A folder with an element in it (`cd "${D[$i]}"`, `git -C "${D[$i]}"`) counts as one on main, whatever the array holds and
+#     whatever the command checks out there. So a commit, a merge, and a push of HEAD or without a branch are refused in it. A
+#     command that only reads passes.
 #   - All words of an array together (`"${A[@]}"`) are read as what `A=(...)` and `A+=(...)` put there. They count as an
 #     element when the command fills the array in another way (`A[1]=x`, `read -a`, `mapfile`) or the shell does (`match`,
 #     `BASH_REMATCH`).
