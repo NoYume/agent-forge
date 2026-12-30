@@ -355,6 +355,7 @@ limp; quiet="FAIL='-o args=*'"
 unstages "where ps doesn't answer, after a merge" work "$quiet git merge --ff-only origin/feature/x" 'git show origin/feature/x:x >x'
 unstages "where ps doesn't answer, after a commit" work "$quiet git commit -m x"
 stays "where ps doesn't answer, during a merge on another branch" 'git switch -q -c feature/y; echo y >x; git add x; git commit -q -m y; git merge origin/feature/x >/dev/null 2>&1' "$quiet git fetch . origin/feature/x:main"
+stays "where ps doesn't answer, after a push into this folder" work "$quiet git push . origin/feature/x:main"
 unstages "where ps doesn't answer, after a plain reset" 'commit own; work' "$quiet git reset HEAD~2"
 sound
 stays "after a new dev" "$no_dev; work" 'git checkout -b dev' dev
@@ -547,6 +548,7 @@ for option in '-q -D' -qD -Dq -df '--delete --force'; do passes "delete: with gi
 passes "delete: together with a branch of its own" 'git branch feature/z && git branch -D feature/z dev && git switch dev && git switch main'
 passes "delete: behind a setting with a space" 'git -c user.name="A B" branch -D dev && git switch dev && git switch main'
 passes "delete: the same from another folder" "cd / && git -C '$tmp/w/r' branch -D dev"
+refused "delete: with a fetch that removes what the remote doesn't have" 'git fetch --deepen=1 --prune origin "refs/heads/none/*:refs/heads/*"'
 git switch -q dev; git commit -q --allow-empty -m own; git switch -q main
 refused "delete: a local dev with a commit of its own" 'git branch -D dev'
 git pack-refs --all; refused "delete: the same when it is packed" 'git branch -D dev'
@@ -684,6 +686,12 @@ check "alone: a branch of one's own that goes" bare "1 $zero refs/heads/feature/
 check "alone: a push of one's own branch" bare "refs/heads/main 1 refs/heads/feature/x $zero\n" origin "$U"
 check "alone: nothing on stdin" bare '' prepared
 for state in preparing committed aborted; do check "alone: main in the state $state" bare "$zero 1 refs/heads/main\n" "$state"; done
+# A rebase of 30 commits starts the hook about 640 times, so nothing that starts a program is allowed there. One ps comes with a branch that goes.
+mkdir "$tmp/mark"; printf '#!/bin/sh\necho ran >>"%s"\n' "$tmp/ran" >"$tmp/mark/ps"; chmod +x "$tmp/mark/ps"; sed "s#^PATH=#&$tmp/mark:#" "$script" >"$installed"
+fresh; git branch -q feature/z
+passes "a commit of one's own, with a ps that leaves a mark" 'git switch -c feature/y && git commit --allow-empty -m y'; check "a branch that moves starts no ps" test ! -e "$tmp/ran"
+passes "a branch of one's own goes, with a ps that leaves a mark" 'git branch -D feature/z'; check "a branch that goes starts one" test -e "$tmp/ran"
+sound
 usual=$(sed -n '1,/^\[ -n "\$hit" \] || exit 0$/p' "$script")
 printf '%s\n' "$usual" 'if ( then' >"$tmp/half"; chmod +x "$tmp/half"
 check "alone: an error in the rest of the script doesn't matter" bash -c 'echo "0 1 refs/heads/feature/x" | "$1" prepared' _ "$tmp/half"
