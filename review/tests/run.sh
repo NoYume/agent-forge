@@ -669,6 +669,8 @@ for a program that starts git itself, with GIT_CONFIG_GLOBAL=<file>	GIT_CONFIG_C
 Give git a setting of your own with git -c	GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=x git commit -m x
 main takes in only what it is on GitHub	cd ../main && git merge feature/x
 dev takes in only what it is on GitHub	cd ../dev && git pull origin feature/x
+on GitHub: git pull --ff-only, or git merge --ff-only origin/main	cd ../main && git update-ref refs/heads/main feature/x
+on GitHub: git fetch origin main:main	git update-ref refs/heads/main "$(git rev-parse origin/main)"
 If this project takes its PRs into main, give the user the command	cd ../with_dev && gh pr create --base main --fill
 The '-' may lead to main here	cd ../main; git checkout other; git checkout -; git merge other
 do that in a command of its own	cd ../main && git fetch origin pull/5/head:pr-5 && git switch pr-5 && git merge origin/dev

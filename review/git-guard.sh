@@ -30,11 +30,12 @@
 #     a brand-new repo is the exception.
 #   - Claude never pushes main, master or dev.
 #   - main, master and dev take in only what the same branch has on a remote (`git pull`, on dev `git merge --ff-only origin/dev`).
-#     Any other merge into one of them is refused, and so is a pull of another branch, a `git update-ref` to another commit, a
-#     `git symbolic-ref` that ties one of them to another branch, and a `git branch` that renames or copies one to such a name in a
-#     repo that has a branch of a remote. Behind an `ssh` to another machine these pass, and so does a git without the variables,
-#     because what is checked out here says nothing about the repo there. A script that the `ssh` reads from a heredoc counts as
-#     behind it, unless a shell here gets what the `ssh` prints. A commit and a push are judged there too.
+#     Any other merge into one of them is refused, also one of FETCH_HEAD or origin/HEAD, because the guard goes by names. So is a
+#     pull of another branch, a `git update-ref` to another commit, a `git symbolic-ref` that ties one of them to another branch,
+#     and a `git branch` that renames or copies one to such a name in a repo that has a branch of a remote. Behind an `ssh` to
+#     another machine these pass, and so does a git without the variables, because what is checked out here says nothing about the
+#     repo there. A script that the `ssh` reads from a heredoc counts as behind it, unless a shell here gets what the `ssh` prints.
+#     A commit and a push are judged there too.
 #   - Claude opens no PR into main, and moves none there, in a repo whose origin has a dev: the user opens the one from dev. This
 #     holds for each such repo, also for somebody else's. A repo that only a run would tell (`$REPO`) counts as the folder's.
 #   - A push that doesn't say where a branch goes (`git push`, `git push origin x`) is judged by the settings that git
@@ -3214,7 +3215,7 @@ set_once() {
 # checkout of another branch in front that may have failed, and an `update-ref` in a clone that the command makes, because that may
 # be a throwaway repo.
 judge_update() {
-  local sub=$1 new=$2 name from there own=1 words=() remote='' k=$((${#moved_to[@]} - 1))
+  local sub=$1 new=$2 name from there how own=1 words=() remote='' k=$((${#moved_to[@]} - 1))
   shift 2
   [[ $aim != \?* && -z $on_host ]] || return 0
   if (( cautious )); then   # with the values that the command sets, but for one that is empty or a flag
@@ -3258,7 +3259,9 @@ judge_update() {
   (( new )) || return 0
   # Here the name of the branch helps in place of a dash, also where the checkout may fail.
   (( k < 0 )) || [[ -n $dash || ${moved_trees[k]} != "$tree" ]] || dash=${moved_dash[k]}
-  deny "$branch takes in only what it is on GitHub: git pull --ff-only, or git merge --ff-only origin/$branch. Everything else reaches it through a PR.${dash:- If this command checks out another branch first, do that in a command of its own.}$cd_note$absent"
+  # An update-ref names a branch that needn't be checked out. There a pull or a merge would move another one.
+  how="git pull --ff-only, or git merge --ff-only origin/$branch"; (( own )) || how="git fetch origin $branch:$branch"
+  deny "$branch takes in only what it is on GitHub: $how. Everything else reaches it through a PR.${dash:- If this command checks out another branch first, do that in a command of its own.}$cd_note$absent"
 }
 
 # The long flags of these commands of gh that take a value. gh reads the word behind any other as a word of its own.
