@@ -958,7 +958,7 @@ check "try: settings/claude.json isn't JSON, and that is no fault of the file ($
 PATH=$tmp/calls:$PATH FAIL='*to_entries*' settings push; check "try: push leaves a hook that is on" guards
 merged review/refs-guard "$(cat "$script"; echo '# newer')"; PATH=$tmp/calls:$PATH FAIL='*to_entries*' go scripts/link.sh; check "try: link.sh doesn't call the file broken" grep -q "the new refs-guard couldn't be tried: " "$tmp/out"
 sed -i.old 's/^if .*== try && .*/kill -9 $$/' "$forge/scripts/settings.sh"; go scripts/link.sh; check "try: nor when settings.sh is killed" grep -q "the new refs-guard couldn't be tried: " "$tmp/out"; mv "$forge/scripts/settings.sh.old" "$forge/scripts/settings.sh"
-merged; start; sed -i.old "s/^  if old_git; then echo .*/  sh -c 'kill -9 \$PPID'/" "$forge/scripts/settings.sh"; settings push; cp "$tmp/out" "$tmp/said"; mv "$forge/scripts/settings.sh.old" "$forge/scripts/settings.sh"
+merged; start; sed -i.old "s/^  if odd_path .* || old_git; then echo .*/  sh -c 'kill -9 \$PPID'/" "$forge/scripts/settings.sh"; settings push; cp "$tmp/out" "$tmp/said"; mv "$forge/scripts/settings.sh.old" "$forge/scripts/settings.sh"
 check "try: push leaves a hook that is on when the try is killed" guards; check "try: and says that it couldn't be tried" grep -q "refs-guard stays on, but it couldn't be tried" "$tmp/said"
 merged; new_home
 
