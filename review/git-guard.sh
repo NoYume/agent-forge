@@ -1845,6 +1845,20 @@ fill_array() { set_variable "$1="$'\035${(element)'"$1"$'[@]}\035'; }
 # Where such a word passes: refuses an element of an array among the words $1 when the command has one of the words $2 anywhere.
 no_element() { ! may_be "$@" || deny "$flagged_text"; }
 may_be() { [[ $1 == *'${(element)'* ]] && grep -Eqi -- "(^|[^[:alnum:]_-])($2)([^[:alnum:]_-]|\$)" <<<"$anywhere"; }
+# As may_be, for a place where only the element counts: when the command has its array set_for_good, it looks in the words of that.
+known_arrays=' ' other_arrays=' '
+may_hold() {
+  local rest=$1 name each text=$1
+  while [[ $rest =~ [$][{]\(element\)([A-Za-z_][A-Za-z0-9_]*)(.*)$ ]]; do
+    name=${BASH_REMATCH[1]} rest=${BASH_REMATCH[2]}
+    if [[ $known_arrays$other_arrays != *" $name "* ]]; then
+      if set_for_good "$name" && [[ " ${turns[*]}" == *" set_$name="* ]]; then known_arrays+="$name "; else other_arrays+="$name "; fi
+    fi
+    [[ $known_arrays == *" $name "* ]] || { may_be "$@"; return; }
+    for each in "${turns[@]}"; do [[ $each != "set_$name="* ]] || text+=$'\n'${each#*=}; done
+  done
+  [[ $1 == *'${(element)'* ]] && grep -Eqi -- "(^|[^[:alnum:]_-])($2)([^[:alnum:]_-]|\$)" <<<"$text"
+}
 turns=()   # each value that a variable got
 arrays=0   # 1 once the command fills an array
 # Puts in raw the word $1, or for a `"${A[@]}"` or a `"${A[@]:1}"` in it each word of that array, when the command fills it.
@@ -2532,7 +2546,7 @@ leaves_branch() { [[ -z $tree ]] || { moved_trees+=("$tree") moved_to+=('') move
 # commit on, because the command may fail, and so does the one on git's record, because not each of them writes there.
 leads_to() {
   look "$aim"
-  ! may_be "${1:-}" 'main|master|dev' || set -- "${protected%%|*}"
+  ! may_hold "${1:-}" 'main|master|dev' || set -- "${protected%%|*}"
   by_place "${1:-}"
   small place
   if [[ ! $place =~ ^($protected)$ ]]; then leaves_branch

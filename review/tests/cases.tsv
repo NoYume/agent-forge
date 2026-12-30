@@ -7604,3 +7604,8 @@ allow	feature	D=(../main ../dev); for i in 0 1; do git -C "${D[$i]}" status; git
 allow	feature	mapfile -t D < list.txt; for d in "${D[@]}"; do git -C "$d" status --short; git -C "$d" pull --ff-only; done
 allow	feature	D=(../main ../dev); for i in 0 1; do git -C "${D[$i]}" push origin fix/a; done
 allow	feature	D=(wt-a wt-b); for i in 0 1; do git worktree add -b "fix/$i" "../${D[$i]}" origin/dev; done; git commit --allow-empty -m x
+# A branch that another command names is none that the array holds.
+allow	feature	b=(fix/a fix/b); i=1; git rebase origin/dev "${b[$i]}" && git commit --allow-empty -m x
+allow	feature	b=(fix/a fix/b); i=1; git stash branch "${b[$i]}" && git commit --allow-empty -m x; git log dev..HEAD
+deny	feature	b=(fix/a dev); i=1; git rebase origin/dev "${b[$i]}" && git commit --allow-empty -m x
+deny	feature	mapfile -t b < list.txt; git rebase origin/dev "${b[$i]}" && git commit --allow-empty -m x
