@@ -736,7 +736,7 @@ reads_signoff() {
         w=${words[*]: -1}
         [[ $w =~ ^([A-Za-z_][A-Za-z0-9_]*)\+?=($'\035'|$) && $1 == *"${w%%=*}=("* ]] && array=${BASH_REMATCH[1]}
         continue ;;
-      text)
+      text | text-ssh)
         reads_signoff "$(tr '\033\036' '$\n' <<<"${fields[2]:-}")"
         case $? in 0) return 0 ;; 1) known=1 ;; 2) return 2 ;; esac
         continue ;;

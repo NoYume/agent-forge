@@ -5876,6 +5876,13 @@ deny	feature	watch '>log review/signoff-agent-pr 5'
 deny	feature	ssh h 'review/signoff-agent-pr 5'
 deny	feature	ssh h 'time review/signoff-agent-pr 5'
 deny	feature	ssh h '2>&1 review/signoff-agent-pr 5'
+deny	feature	ssh robot 'bash -s' <<'EOF'{nl}review/signoff-agent-pr 5{nl}EOF
+deny	feature	ssh robot <<'EOF'{nl}cat review/signoff-agent-pr | bash -s 5{nl}EOF
+deny	feature	ssh robot <<EOF{nl}python3 -c "import os; os.system('review/signoff-agent-pr 5')"{nl}EOF
+deny	feature	ssh robot <<'EOF'{nl}cat review/touchid.swift | swift -{nl}EOF
+deny	feature	ssh robot <<'EOF'{nl}X=resume; agent-automerge $X{nl}EOF
+deny	feature	ssh robot <<'EOF' | tail -5{nl}git rebase -x 'review/signoff-agent-pr 5' origin/dev{nl}EOF
+allow	feature	ssh robot <<'EOF'{nl}agent-automerge status{nl}EOF
 deny	feature	parallel ::: 'time review/signoff-agent-pr 5' ls
 deny	feature	f() { eval "$1"; }; f '>log review/signoff-agent-pr 5'
 deny	feature	tmux new -d 'X=1 time review/signoff-agent-pr 5'
