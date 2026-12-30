@@ -302,7 +302,7 @@ case $cmd in
         | .hooks = (reduce ($le + ($me - $le))[] as $e ({};
             (($mine.hooks[$e] // []) + (($live.hooks[$e] // []) | map(select(foreign)))) as $g
             | if ($g | length) > 0 then .[$e] = $g else . end))
-        | .env = ((.env // {}) | with_entries(select(.key | IN($ours[]) | not))) + ($mine | our_env("$HOME/.claude"; $claude))
+        | .env = ((.env // {}) | with_entries(select(.key | IN($ours[]) or ($ours | index("GIT_CONFIG_COUNT")) and test("^GIT_CONFIG_(KEY|VALUE)_") | not))) + ($mine | our_env("$HOME/.claude"; $claude))
         | if .env == {} then del(.env) else . end' "$live" > "$tmp"
       jq empty "$tmp"
       noted=$(mktemp "$CLAUDE/.settings.XXXXXX")

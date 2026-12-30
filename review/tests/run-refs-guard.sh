@@ -910,6 +910,8 @@ merged; start; merged review/refs-guard $'#!/bin/dash\nif grep -q refs/remotes; 
 check "the live version stops each fetch and no more: push says why it switches it off" grep -q "refs-guard is off, because $installed doesn't work: a fetch fails" "$tmp/out"; check "the live version stops each fetch and no more: git works again" unhooked
 merged settings/claude.json "$(with '.env.GIT_CONFIG_COUNT = "9"')"; settings push; check "a wrong count: git works" unhooked
 merged settings/claude.json "$(with 'del(.env.GIT_CONFIG_COUNT)')"; settings push; check "no count: git works" unhooked
+merged; start; change '.env += {GIT_CONFIG_KEY_3: "hook.agent-forge-other.event", GIT_CONFIG_VALUE_3: "x"}'; start
+check "a fourth pair that agent-forge had: the next start takes it out" test "$(jq -r '.env.GIT_CONFIG_KEY_3 // "gone"' "$live")" = gone; check "a fourth pair that agent-forge had: guards" guards; check "a fourth pair that agent-forge had: doctor.sh is quiet" quiet
 merged; new_home; PATH=$tmp/calls:$PATH FAIL='*"none"*' settings push; check_not "a failed jq is no answer: push fails" test $? = 0; check "a failed jq is no answer: nothing is written" test -z "$(hook_keys)"
 # --- What the try needs beside the file: without it the status is 2, for "couldn't be tried", and never 1.
 merged; start; settings try "$installed"; rc=$?; check "try: a file that works" test "$rc $(cat "$tmp/out")" = '0 '
@@ -1046,6 +1048,8 @@ if [[ ${1-} != installation ]]; then
 fi
 
 # --- link.sh --unlink ends with 0 only while git works, because without the checkout nothing could repair the hook.
+merged; new_home; go scripts/link.sh; printf '#!/bin/sh\necho "jq: 1 compile error" >&2; exit 3\n' >"$forge/scripts/settings.sh"
+go scripts/link.sh --unlink; rc=$?; check "--unlink, settings.sh fails with jq's status 3: it ends with 1 and says so" test "$rc $(grep -c 'compile error' "$tmp/out")" = '1 1'
 front=''
 while IFS='|' read -r want name says does; do
   merged; new_home; go scripts/link.sh; eval "$does"
