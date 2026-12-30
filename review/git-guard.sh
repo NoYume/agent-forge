@@ -2539,8 +2539,8 @@ leaves_branch() { [[ -z $tree ]] || { moved_trees+=("$tree") moved_to+=('') move
 # For the other git commands that leave HEAD on the branch $1. The one it was on still counts beside one that Claude may
 # commit on, because the command may fail, and so does the one on git's record, because not each of them writes there.
 leads_to() {
-  ! may_be "${1:-}" 'main|master|dev' || set -- main
   look "$aim"
+  ! may_be "${1:-}" 'main|master|dev' || set -- "${protected%%|*}"
   by_place "${1:-}"
   small place
   if [[ ! $place =~ ^($protected)$ ]]; then leaves_branch

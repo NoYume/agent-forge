@@ -7567,3 +7567,7 @@ deny	feature	K=(editor hooksPath); for i in 0 1; do git config "core.${K[$i]}" /
 deny	feature	K=(editor hooksPath=/dev/null); i=1; git -c "core.${K[$i]}" commit --allow-empty -m x
 deny	feature	declare -A K=([hooksPath]=/dev/null); for k in "${!K[@]}"; do git config "core.$k" "${K[$k]}"; done
 allow	feature	K=(user.name user.email); V=(a a@example.com); for i in 0 1; do git config "${K[$i]}" "${V[$i]}"; done
+# Where Claude may push main, dev counts.
+deny	override	N=(main dev dev); i=1; git rebase fix/a "${N[$i]}" && git commit --allow-empty -m x
+deny	override	N=(main dev dev); i=1; git symbolic-ref HEAD "refs/heads/${N[$i]}" && git commit --allow-empty -m x
+deny	feature	N=(main dev dev); i=1; git rebase fix/a "${N[$i]}" && git commit --allow-empty -m x
