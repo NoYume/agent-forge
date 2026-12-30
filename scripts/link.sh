@@ -165,7 +165,7 @@ if [[ $action == unlink ]]; then
     told=''
     for about in wrapper hook; do
       rc=0; out=$("$FORGE/scripts/settings.sh" "$about" 2>&1) || rc=$?
-      if (( rc > 1 && rc != 3 )) && [[ $out != "$told" ]]; then problem "$out"; told=$out; fi
+      if (( rc > 1 )) && [[ $out != "$told" && $rc:$out != '3:refs-guard is off'* ]]; then problem "$out"; told=$out; fi
     done
   fi
   (( problems == 0 )) || { echo "link.sh: not done. Keep $FORGE for now, because without it commands of a session could go on failing. Repair what the lines above name, then run $FORGE/scripts/link.sh --unlink again." >&2; exit 1; }
