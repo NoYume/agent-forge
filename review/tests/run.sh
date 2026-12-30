@@ -22,7 +22,7 @@ repo() { # repo <name> <branch> [commit]
   return 0
 }
 export HOME=$tmp   # `~` and $HOME in a case
-mkdir "$tmp/none"
+mkdir "$tmp/none" "$tmp/plain"
 repo empty main
 repo main main commit
 repo dev dev commit
@@ -585,6 +585,7 @@ quick "a loop over 4900 values with a blank" deny "A='x y'; for f in $(times '$A
 quick "a loop over 400 files" allow "for f in $(times 'a ' 400); do git add \$f; done; git commit -m x"
 quick "a loop that sets a variable from a command 200 times" allow "for f in $(times 'a ' 200); do c=\$(wc -l <\"\$f\"); echo \"\$f \$c\"; done; git commit -m x"
 quick "120 looks for folders called hooks" allow "$(times 'find . -name hooks; ' 120) git push origin feature/x"
+quick "a loop that makes 60 repos with two commits in each" allow "for i in $(seq 60 | tr '\n' ' '); do git init -q n\$i; git -C n\$i commit -m x; git -C n\$i commit -m y; done"
 quick "a loop over 4900 files without git" allow "for f in $(times 'a ' 4900); do x=\$f; y=\$x; done"
 quick "three loops of 8 in each other" allow "$(for v in a b c; do printf 'for %s in 1 2 3 4 5 6 7 8; do ' $v; done) git push origin \$a/\$b/\$c; done; done; done"
 quick "250 lines that start with a variable" allow "$(times $'$x a\n' 250) git commit -m x"
