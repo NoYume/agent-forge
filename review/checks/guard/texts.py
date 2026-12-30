@@ -11,7 +11,7 @@ A command is a text that names git, gh, curl or a shell, in one of these places:
                      such as a PR text
   a code block       there too, fenced or indented, also in a quote: each line, and the block as a whole
   a line             of any other file, and of one without an ending too, as it stands. In JSON each string counts, and not
-                     the line
+                     the line. What stands between two tags of HTML in the line or the string counts too
 
 A span or a line is seldom a command from its first letter on, so these parts of it count too:
 
@@ -31,9 +31,10 @@ in <code> or <pre>, because nothing here reads HTML, a command that no shell tak
 container, or that leaves nothing behind to look at.
 
 Not seen: a command without such a name or with the name in pieces; one whose parts stand in several lines of a script,
-such as a heredoc; one between the tags of HTML in any other file; one that works only with a file or a branch that the test
+such as a heredoc; one between the tags of HTML in a commit message; one that works only with a file or a branch that the test
 repo lacks; a usage line with [ ]; and in a line of more than REACH characters, one that reaches further than that. The four
 sets judge what a command does, so a rule that `check` lists as not covered isn't looked at."""
+import html
 import importlib
 import json
 import os
@@ -61,6 +62,10 @@ MARKS = re.compile(r'''\s*(?:(?:%s|\S*>\s|[-*+•]\s|\d+[.)]\s|\#+|//+|/?\*+|<!-
 ONE = re.compile(r'''(?:\\.|'[^']*'|"(?:[^"\\]|\\.)*"|`[^`]*`|\$?\((?:[^()]|\([^()]*\))*\)|\$?\{[^{}]*\}|[<>]&|&>|[^\\'"`;&|(){}\n])+''', re.S)
 # How many words of a commit message, from one of the names on, can be a command with prose behind it.
 WORDS = 12
+# A tag of HTML. Most `<x>` are placeholders, so one counts only with one of the names right behind it or with `</x>` further on.
+TAG = re.compile(r'-->|</[A-Za-z][\w-]*>|<(?:br|li|pre|code)\b[^<>]*>|<([A-Za-z][\w-]*)(?:\s[^<>]*)?>(?=%s|.{0,1000}?</\1>)' % NAMES.pattern, re.I)
+# These can stand inside of a command. At any other one the command ends.
+INSIDE = re.compile(r'</?(?:a|b|em|font|i|mark|s|small|span|strong|u|var)\b', re.I)
 # What HTML marks as code.
 MARKED = re.compile(r'<(pre|code|kbd|samp)\b[^<>]*>(.*?)</\1>', re.I | re.S)
 # How many characters a part of a line can have that starts with one of the names. A line with thousands of names would
@@ -198,15 +203,16 @@ def prose(lines: list[str]) -> Iterator[Found]:
 def code(lines: list[str], number: int) -> Iterator[Found]:
     """The commands in lines of code that start in that line of the file."""
     for first, last, text in joined(lines):
-        yield from pieces(number + first, number + last, filled(text))
+        for part in untagged(text):
+            yield from pieces(number + first, number + last, filled(part))
 
 
 def strings(lines: list[str]) -> Iterator[Found]:
     """The commands in the strings of JSON."""
     for number, line in enumerate(lines, 1):
         for string in QUOTED[1].findall(line):
-            for text in unescaped(string):
-                yield from pieces(number, number, filled(text))
+            for part in (part for text in unescaped(string) for part in untagged(text)):
+                yield from pieces(number, number, filled(part))
 
 
 def joined(lines: list[str]) -> Iterator[tuple[int, int, str]]:
@@ -216,6 +222,12 @@ def joined(lines: list[str]) -> Iterator[tuple[int, int, str]]:
         if not line.endswith('\\') or last == len(lines) - 1:
             yield first, last, '\n'.join(lines[first:last + 1])
             first = last + 1
+
+
+def untagged(text: str) -> list[str]:
+    """The text, and what stands between the tags of HTML in it."""
+    parts = TAG.sub(lambda tag: '' if INSIDE.match(tag[0]) else '\v', text).split('\v') if TAG.search(text) else []
+    return [text, *map(html.unescape, parts)]
 
 
 def pieces(first: int, last: int, text: str) -> Iterator[Found]:
