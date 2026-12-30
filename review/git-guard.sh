@@ -110,9 +110,11 @@ readings=()
 trap 'ended=$?; kill "${readings[@]}" $! 2>/dev/null; for each in "${!readings[@]}"; do read -r -t 1 -d "" -u "$each"; done
   [[ $ended == [02] ]] || broken "bash stopped before its end"' EXIT
 # The guard's tools. Without one it would take a forbidden command for a harmless one, so it refuses. In grep a status of 1
-# means that nothing matches, and the scripts for awk below end with 3 or 4 when they say so.
+# means that nothing matches, and the scripts for awk below end with 3 or 4 when they say so. jq reads ~/.jq by itself, and
+# the grep of a Mac takes flags from GREP_OPTIONS, so neither gets those.
+unset GREP_OPTIONS
 jq() {   # -e, for the input of the hook, ends with 4 or 5 when that holds no command
-  command jq "$@" && return
+  HOME=/dev/null command jq "$@" && return
   case $?$1 in 127*) broken "jq is missing" ;; [45]-e*) broken "the input of the hook holds no command" ;; *) broken "jq ended with an error" ;; esac
 }
 cat() { command cat "$@" || broken "cat is missing or ended with an error"; }
@@ -2621,7 +2623,7 @@ read_fields() {
       }' <<<"$each")
     [[ $each != *[$'\033\035\036']* ]] || each=$(tr '\033\035\036' '$ \n' <<<"$each")
     if [[ $each =~ ^[[:space:]]*[][{] ]]; then
-      text+=$(command jq -r 'def plain: tostring | split("\u001d") | join(" ");
+      text+=$(HOME=/dev/null command jq -r 'def plain: tostring | split("\u001d") | join(" ");
         [paths((type != "object" and type != "array") or length == 0) as $p | "\u001d" + ($p | map(tostring) | join(".") | plain) + "=" + (getpath($p) | plain)] | add // ""' <<<"$each" 2>/dev/null) &&
         continue
       unread=1
