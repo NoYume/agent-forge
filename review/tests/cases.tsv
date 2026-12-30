@@ -7279,6 +7279,55 @@ allow	feature	c=("${c[$i]}" "${c[@]:1}"); git status
 allow	feature	[[ $i -lt 3 && ( ${a[0]} == x || ${a[1]} == y ) ]] && git status
 allow	feature	x=$(( ${a[0]} + ${a[1]} )); git status
 allow	feature	here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P); "$here/x.sh" a; git status
+# An array that a command fills holds words that only a run can tell, however the command names it.
+deny	feature	read -r -d '' -a A < <(echo main); git push origin "${A[@]}"
+deny	feature	read -t 5 -a A <<< main; git push origin "${A[@]}"
+deny	feature	read -u 3 -ra A 3<<< main; git push origin "${A[@]}"
+deny	feature	read -p "names; more" -a A <<< main; git push origin "${A[@]}"
+deny	feature	read -raA <<< main; git push origin "${A[@]}"
+deny	feature	A=(fix/a); read -raA <<< main; git push origin "${A[0]}"
+deny	feature	read -rA < <(echo main); git push origin "${reply[@]}"
+deny	feature	read -A < <(echo main); git push origin $reply
+deny	feature	mapfile -t < <(echo main); git push origin "${MAPFILE[@]}"
+deny	feature	readarray -t < <(echo main); for b in "${MAPFILE[@]}"; do git push origin "$b"; done
+deny	feature	mapfile -d ';' -t A <<< "main;"; git push origin "${A[@]}"
+deny	feature	mapfile -t \{nl}A < <(echo main); git push origin "${A[@]}"
+deny	feature	command mapfile -t A < <(echo main); git push origin "${A[@]}"
+deny	feature	echo main | { mapfile -t A; git push origin "${A[@]}"; }
+deny	feature	f() { mapfile -t A < f; }; f; git push origin "${A[@]}"
+deny	feature	read -r -d '' -a F <<< "--allow-empty --no-verify"; git commit "${F[@]}" -m x
+deny	feature	set +A A main; git push origin "${A[@]}"
+deny	feature	printf -v 'A[0]' %s main; git push origin "${A[@]}"
+deny	feature	read "A[0]" <<< main; git push origin "${A[@]}"
+deny	feature	A=(main x); unset 'A[1]'; git push origin "${A[@]}"
+deny	feature	: ${A[0]:=main}; git push origin "${A[@]}"
+deny	feature	export A[0]=main; git push origin "${A[@]}"
+deny	feature	if [[ -n x ]] {A[1]=main}; git push origin "${A[@]}"
+deny	feature	{ A[0]=main; }; git push origin "${A[@]}"
+deny	feature	declare -a "A=(x main)"; git push origin "${A[1]}"
+deny	feature	declare -a "A=(main x)"; git push origin "${A[0]}"
+deny	feature	declare "A=(main x)"; git push origin "$A"
+deny	feature	for i in 1 2; do A=(x main); break; done; git push origin "${A[1]}"
+deny	feature	for i in 1 2; do A=(x main); break; done; git push origin "${A[@]:1:1}"
+deny	feature	for i in 1 2; do A=(x main); break; done; git push origin "${A[@]}"
+allow	feature	read -r -d '' -a F < <(git diff --name-only -z | tr '\0' ' '); git add "${F[@]}" && git commit -m x
+allow	feature	read -r -p "name? " -a N; echo "${N[0]}"; git push origin feature/x
+allow	feature	while IFS=, read -r -a R; do echo "${R[0]}"; done < f; git push origin feature/x
+allow	feature	mapfile -t < f; echo "${MAPFILE[@]}"; git push origin feature/x
+# So does one that the shell fills by itself, also behind an `A=(...)`.
+deny	feature	match=(); ref=origin/main; [[ $ref =~ '^(.*)/(.*)$' ]] && git push origin "${match[2]}"
+deny	feature	BASH_REMATCH=(x fix/a); [[ origin/main =~ ^(.*)/(.*)$ ]]; git push origin "${BASH_REMATCH[2]}"
+deny	feature	BASH_REMATCH=(x fix/a); [[ main =~ .* ]]; git push origin "${BASH_REMATCH[@]}"
+deny	feature	[[ main =~ .* ]]; git push origin "${BASH_REMATCH[@]}"
+deny	feature	MAPFILE=(x fix/a); mapfile -t < f; git push origin "${MAPFILE[1]}"
+deny	feature	path=(x fix/a); PATH=x:main; git push origin "${path[2]}"
+# A name that stands in the text for something else fills no array, and nor does a look at its length or its keys.
+allow	feature	bs=(fix/a fix/b); echo "${#bs[@]}"; git push origin "${bs[1]}"
+allow	feature	bs=(fix/a fix/b); for i in "${!bs[@]}"; do echo "$i"; done; git push origin "${bs[@]}"
+allow	feature	branch=$(git branch --show-current); git commit -m "fix: use mapfile for each branch name" && git push -u origin "$branch"
+allow	feature	branch=fix/a; git commit -m "read branch[0] from the list"; git push origin "$branch"
+allow	feature	b=fix/a; awk '{b[$1]+=$2}' f; git push origin "$b"
+allow	feature	branch=fix/a; python3 -c 'branch = {}; branch["x"]=2'; git push origin "$branch"
 # A text in double quotes may hold escaped ones. What a shell would run in it stays judged.
 allow	feature	git commit -m "docs: \"gh pr merge --admin\" is refused"
 allow	feature	git commit -m "docs: 'gh pr merge --admin' is refused"
