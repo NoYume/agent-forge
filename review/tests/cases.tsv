@@ -7698,6 +7698,12 @@ deny	feature	b=main; B=(x); B[1]+=$b; for x in "${B[@]}"; do git push origin "$x
 allow	feature	files[0]=$f; git add "${files[@]}" && git commit -m "$m"
 deny	feature	A[1]=$x; declare -n r=A; r=(fix/a); git push origin "${A[@]}"
 deny	feature	read -a A; false && declare -n r=A; r=(fix/a); git push origin "${A[@]}"
+deny	main	git mer''ge feature/x
+deny	main	git bran''ch -M main
+deny	main	unset GIT_CONFIG_"COUNT"; git reset --hard feature/x
+deny	main	"env" -i git reset --hard feature/x
+allow	feature	echo 'git merge is fine'
+allow	feature	git bran''ch --show-current; "env" | sort
 deny	feature	A=(fix/a); printf -v A %s main; git push origin "${A[@]}"
 deny	feature	A=(-m x); printf -vA %s --no-verify; git commit "${A[@]}" -m x
 deny	feature	printf -v b 'ma%s' in; git push origin "HEAD:$b"
