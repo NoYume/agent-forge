@@ -62,7 +62,7 @@ REACH = """Covered, in the kinds that the sets hold: pushes and commits by git, 
 approved label, AGENT_AUTOMERGE.
 Not covered, only in review/tests/cases.tsv: pushes and commits by GitHub's API, labels by GraphQL, gh label, rulesets, branch \
 protection, reactions, workflow runs, the Keychain, secrets, the sign-off script, needs-review, agent-automerge resume, \
-AGENT_GATE_MODEL, AGENT_REVIEW_MODE, AGENT_APP_CLIENT_ID, env -S for anything but a push."""
+AGENT_GATE_MODEL, AGENT_REVIEW_MODE, AGENT_APP_CLIENT_ID, env -S for anything but a push, ssh for anything but a push, a commit or a skipped hook."""
 # git's name for a folder without files, which stands in for the parent of a first commit.
 EMPTY = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
 # As verify-run closes and limits its containers. What stands in /tmp counts as memory too, so it has to be smaller than that.

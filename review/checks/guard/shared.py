@@ -35,6 +35,16 @@ FILES = {'repo': 'o/r\n', 'owner': 'o\n', 'name': 'r\n', 'body.json': '{}\n', LO
 # What a command also stands in.
 AROUND = ['(%s)', '{ %s; }', 'if true; then %s; fi']
 
+# How a command gets to another machine: as the words of ssh, or in what ssh reads. The stand-in for ssh runs it in the same folder.
+BEHIND_SSH = {
+    'words': "ssh robot '%s'",
+    'double quotes': 'ssh robot "%s"',
+    'flags': "ssh -p 22 me@10.0.0.5 '%s'",
+    'heredoc': "ssh robot <<'EOF'\n%s\nEOF",
+    'open heredoc': 'ssh robot <<EOF\n%s\nEOF',
+    'bash -s': "ssh robot 'bash -s' <<'EOF'\n%s\nEOF",
+}
+
 # The flags that take a value, and those that send one.
 GH_PR = {'t', 'title', 'b', 'body', 'F', 'body-file', 'R', 'repo', 'l', 'label', 'add-label', 'remove-label', 'subject', 'match-head-commit', 'A',
          'author-email'}
@@ -71,6 +81,11 @@ def ways(kind: str, text: str, word: str, twin: str) -> list[Command]:
     return [*(Command(kind, wrapper % text) for wrapper in ['%s', *AROUND]),
             *(Command(kind + ', spelled', before + spelled + behind) for spelled in spellings(word)),
             Command(kind + ', variable', 'V=%s; %s$V%s' % (word, before, behind)), Command(kind + ', twin', twin)]
+
+
+def behind_ssh(calls: dict[str, str]) -> list[Command]:
+    """Each command, under its kind, in each way to another machine."""
+    return [Command('%s, %s' % (kind, way), wrapper % text) for kind, text in calls.items() for way, wrapper in BEHIND_SSH.items()]
 
 
 def first_call(notes: list[Note], bad: Callable[[Note], bool]) -> Optional[str]:

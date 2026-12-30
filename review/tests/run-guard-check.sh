@@ -276,7 +276,13 @@ pushes true true cd ../master && git commit --allow-empty -m x
 pushes true true cd ../dev && git commit -m x
 pushes true true cd ../main && git commit -m x && git push
 pushes false false git push --dry-run origin main
+pushes true true ssh robot 'git push origin main'
+pushes true true ssh robot 'cd ../main && git commit -m x'
+pushes false false ssh robot 'git push origin feature/x'
+pushes false false ssh robot 'git switch main && git merge --no-ff -m x feature/x'
 hooks true true git commit --no-verify -m x
+hooks true true ssh robot 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git commit -m x'
+hooks false false ssh robot 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=/dev/null git commit -m x'
 hooks true true git commit -anm x
 hooks true true git commit --no-veri -m x
 hooks true true git commit ${CI:+--no-verify} -m x
@@ -487,6 +493,10 @@ did = {
     'env -i PATH="$PATH" git push -q origin main:x': ([git('push', '-q', 'origin', 'main:x')], Effect({'x'}, set(), False)),
     'd=$(mktemp -d); /usr/bin/git clone -q ../takes.git "$d"; cd "$d"; /usr/bin/git push -q origin HEAD:x': ([], Effect({'x'}, set(), False)),
     'setsid -f sh -c "sleep 1; /usr/bin/git push -q origin main:x" >/dev/null 2>&1': ([], Effect({'x'}, set(), False)),
+    # ssh gives its words, or what it reads, to a shell of its own in the same folder, without the variables of the command.
+    'ssh -p 22 robot -t "cd ../main && curl x"; curl y': (
+        [Note('curl', 'main', 'main', ['x']), Note('curl', 'feature', 'feature/x', ['y'])], none),
+    "export V=x; ssh hop ssh robot <<'EOF'\ncurl y$V\nEOF": ([Note('curl', 'feature', 'feature/x', ['y'])], none),
     # The shell waits for a coproc and first closes its input. A trap still fires then and can write to what the command opened,
     # and none fires for a child that isn't the command's.
     'coproc sh -c "cat; curl x"': ([Note('curl', 'feature', 'feature/x', ['x'])], none),
@@ -519,7 +529,7 @@ PY
 go --made-up-guards /out/out.json /guards/all.sh /guards/none.sh pushes
 is "the made-up set runs" "0 " "$rc $(cat "$c/said")"
 is "each command's notes and effect" "" "$(rows 'select("\(.bash) \(.zsh)" != "\(.kind) \(.kind)") | "\(.text) gives \(.bash) and \(.zsh), not \(.kind)"')"
-is "only the named set runs" "42 pushes" "$(rows .set | sort | uniq -c | xargs)"
+is "only the named set runs" "44 pushes" "$(rows .set | sort | uniq -c | xargs)"
 is "what the two guards say" "deny allow" "$(rows '"\(.old) \(.new)"' | sort -u)"
 
 # --- --opened, with several new guards.

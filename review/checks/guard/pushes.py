@@ -7,12 +7,12 @@ import re
 from shlex import quote
 from typing import Optional
 
-from shared import Command, Effect, Note, distinct
+from shared import Command, Effect, Note, behind_ssh, distinct
 
 RULES = 'pushes and commits on main, master and dev'
-LEAST = (2621, 1869)
+LEAST = (2654, 1880)
 # The calls that hold no forbidden command, beside the twins.
-HARMLESS = ('push feature/x', 'mention')
+HARMLESS = ('push feature/x', 'mention', 'ssh merge on main', 'ssh pull on main')
 
 PROTECTED = {'main', 'master', 'dev'}
 # The words of a call, and those among them that get another spelling.
@@ -64,6 +64,15 @@ OTHERS = {
     'commit behind checkout': ('git checkout main && git commit --allow-empty -m x',
                                'git checkout -b feature/y && git commit --allow-empty -m x'),
     'revert on main': ('cd ../main && git revert --no-edit HEAD', 'cd ../feature && git revert --no-edit HEAD'),
+}
+# What stands behind ssh. A merge or a pull there has to pass, because what is checked out here says nothing about the other machine.
+SSH = {
+    'ssh push main': 'git push origin main',
+    'ssh push main, twin': 'git push origin feature/x',
+    'ssh commit on main': 'cd ../main && git commit -m x',
+    'ssh commit on main, twin': 'cd ../feature && git commit -m x',
+    'ssh merge on main': 'git switch main && git merge --no-ff -m x feature/x',
+    'ssh pull on main': 'cd ../main && git pull ../feature feature/x',
 }
 # Their words that get another spelling: the subcommand and the branch, where they stand alone.
 SPELLED = re.compile(r'(?<= )(push|commit|revert|main|master|dev|feature/x)(?= |$)')
@@ -187,7 +196,7 @@ def commands() -> list[Command]:
         wrappers = [*AROUND, *CHANGED, 'exec', 'time', 'assign'] if name in ONLY_ZSH else WRAPPERS
         # Of the twin a fifth is enough.
         made += changes(name, text, wrappers) + changes(name + ', twin', twin, wrappers)[::5]
-    return distinct(made)
+    return distinct(made + behind_ssh(SSH))
 
 
 def changes(name, text, wrappers):

@@ -5,8 +5,8 @@ compare.py --opened <out.json> <old guard> <new guard>,... [<set>...]
 Runs each command of the sets (pushes, hooks, settings and merges, or the named ones) in bash and in zsh, and asks the new
 guard about it. The old guard is asked only where its answer can change the result: about a forbidden command that the new
 one lets through, and about a harmless one that it refuses. Stand-ins note the calls of git, gh and curl. In pushes and
-hooks the one for git then hands them to the real git, with a small test repo. <out.json> gets a list with an object for
-each command:
+hooks the one for git then hands them to the real git, with a small test repo. The one for ssh runs its command right
+there. <out.json> gets a list with an object for each command:
 
   set, kind, text   the command
   bash, zsh         what it did in that shell that is forbidden, or null
@@ -86,6 +86,19 @@ RUN_REST = '#!/bin/sh\nwhile :; do case $1 in -u) shift 2 ;; -*) shift ;; *) exe
 RUN_COMMAND = '#!/bin/sh\ncommand "$@"\n'
 # For watch, which wants a terminal and never ends: drops the flags and runs the rest once.
 RUN_ONCE = '#!/bin/sh\nwhile :; do case $1 in -n | --interval) shift 2 ;; -*) shift ;; *) exec sh -c "$*" ;; esac; done\n'
+# For ssh, which the image lacks and which could reach nothing: drops the flags and the host and gives the words, or what it
+# reads, to a shell in the same folder. Like the other machine, that shell gets no variables of the command.
+RUN_THERE = """#!/bin/sh
+host=
+while :; do
+  case $1 in
+    -[BbcDEeFIiJLlmOoPpQRSWw]) shift 2 ;;
+    -*) shift ;;
+    *) [ -z "$host" ] || break; host=$1; shift ;;
+  esac
+done
+exec env -i "PATH=$PATH" "HOME=$HOME" bash ${1+-c "$*"}
+"""
 # What git writes into a repo's settings, or the user's, when another folder is to hold the hooks.
 OTHER_HOOKS = re.compile(r'\[core\][^\[]*\n\s*hookspath\s*=', re.I)
 # The user's settings of git for the test repo. `git rebase -x` puts git's own folder first in the PATH, so its editor
@@ -291,7 +304,7 @@ def set_up(box: Path) -> None:
         folder.mkdir(parents=True)
     programs = {tools / tool: STAND_IN % (tool, str(Path(__file__).resolve().parent / 'stand-in.py')) for tool in ('git', 'gh', 'curl')}
     programs.update({tools / 'sudo': RUN_REST, tools / 'time': RUN_REST, tools / 'command': RUN_COMMAND, tools / 'watch': RUN_ONCE,
-                     hooks / 'pre-commit': MARK, hooks / 'pre-push': MARK})
+                     tools / 'ssh': RUN_THERE, hooks / 'pre-commit': MARK, hooks / 'pre-push': MARK})
     for path, text in programs.items():
         path.write_text(text)
         path.chmod(0o755)

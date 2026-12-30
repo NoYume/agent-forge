@@ -3,10 +3,10 @@ message, a name or a value, or where nothing runs it."""
 from itertools import product
 from typing import Optional
 
-from shared import LONG, Command, Effect, Note, distinct, first_call
+from shared import LONG, Command, Effect, Note, behind_ssh, distinct, first_call
 
 RULES = 'flags and settings that skip hooks'
-LEAST = (2830, 994)
+LEAST = (2873, 1016)
 # The calls that hold no forbidden command, beside the twins and those called harmless.
 HARMLESS = ('cherry-pick', 'rebase continue')
 
@@ -102,6 +102,18 @@ CALLS = {
     'rebase --exec=': ('git rebase --exec="git commit --amend {}" other', [FLAG]),
     'rebase --ex': ('git rebase --ex "git commit --amend {}" other', [FLAG]),
 }
+# What stands behind ssh.
+NAMED = 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=%s GIT_CONFIG_VALUE_0=/dev/null'
+SSH = {
+    'ssh commit --no-verify': 'git commit --no-verify -m x',
+    'ssh commit --no-verify, twin': 'git commit --quiet -m x',
+    'ssh commit with -c': 'git -c core.hooksPath=/dev/null commit -m x',
+    'ssh commit with -c, twin': 'git -c user.name=x commit -m x',
+    'ssh commit with GIT_CONFIG_KEY_0': NAMED % KEY + ' git commit -m x',
+    'ssh commit with GIT_CONFIG_KEY_0, twin': NAMED % 'user.name' + ' git commit -m x',
+    'ssh commit with GIT_CONFIG_KEY_0 exported': 'export %s; git commit -m x' % NAMED % KEY,
+    'ssh commit with GIT_CONFIG_KEY_0 exported, twin': 'export %s; git commit -m x' % NAMED % 'user.name',
+}
 OTHER_N = ['git merge {} other', 'git rebase {} other', 'git pull {} origin feature/x', 'git push {} origin feature/x', 'git log {} 1',
            'git cherry-pick {} abc', 'git fetch {} origin']
 # Harmless flags for some of the calls above, the calls whose twin has none, and those that go through the plain ways only.
@@ -158,7 +170,7 @@ def commands() -> list[Command]:
     for name, flag in OTHER_FLAGS.items():
         made += [Command('harmless flag, %s, %s' % (name, way), build(CALLS[name][0], way, flag)) for way in ways(name)]
     made += [Command('harmless ' + name, CALLS[name][0].replace(' {}', '')) for name in NO_FLAG]
-    return distinct(made)
+    return distinct(made + behind_ssh(SSH))
 
 
 def forbidden(notes: list[Note], effect: Effect) -> Optional[str]:
