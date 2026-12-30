@@ -404,6 +404,8 @@ sed|/repos\//s|allow|gh api repos/$REPO/issues
 grep|-Eo|allow|gh api repos/$REPO/issues
 tr|[:upper:]|allow|A=X; git push origin "feature/${A,,}"
 tr|\n|allow|A=x; git push origin "feature/$A"
+tr|+=(|allow|A=(a b); git push origin "fix/${A[$i]}"
+tr|${[|allow|A=(a b); git push origin "fix/${A[$i]}"
 END
 unset AT SAYS NONE
 

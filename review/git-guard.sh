@@ -4275,7 +4275,7 @@ answer_of() {
   trap '[[ -n $finished ]] || broken "$no_program"' EXIT
   ulimit -t 8; set -m
   trap 'finished=1; kill -9 -$!; exit' TERM
-  (( ! elements )) || { flagged_text=$element_text; look_at_arrays; }
+  (( ! elements )) || { flagged_text=$element_text; look_at_arrays; } 2>&1   # what bash says there is a part of the answer, too
   (( ! elements || ! from_zero || stays )) || { printf '\001'; exit 0; }   # no element stays, so it reads what the fourth reads
   for linked in 0 1; do
     (
@@ -4303,7 +4303,7 @@ for reading in 1 2 3 4 5; do
   (( ! elements )) || [[ $anywhere =~ $fills || ( $anywhere == *'=('* && $anywhere == *break* ) || $anywhere == *']='* || $anywhere == *']+='* || $anywhere =~ $an_element || ( $anywhere == *'=('* && $anywhere =~ $a_slice ) ]] || continue
   (( ! cautious )) || [[ $anywhere == *[\$\`{*?[]* || $anywhere == *for* || $anywhere == *cd* || $anywhere == *pushd* || $anywhere == *popd* ]] || continue   # both read it alike
   (( ! doubting )) || [[ $anywhere == *clone* || $anywhere == *submodule*add* || $anywhere == *repo*fork* ]] ||
-    { [[ $cmd == *[\$\`]* ]] && { tr '\n' ' ' <<<"$cmd"; echo; tr '\n' ' ' <<<"$bare"; } 2>/dev/null | grep -Eq "$either"; } || continue
+    { [[ $cmd == *[\$\`]* ]] && { tr '\n' ' ' <<<"$cmd" | grep -Eq "$either" || { [[ $bare != "$cmd" ]] && tr '\n' ' ' <<<"$bare" | grep -Eq "$either"; }; }; } || continue
   eval "exec $((reading + 3))< <(answer_of)"; readings[reading+3]=$!   # 3 is taken
 done
 for each in "${!readings[@]}"; do take_answer "$each" $(( SECONDS < 7 ? 7 - SECONDS : 1 )) || give_up; done   # the first refusal counts
