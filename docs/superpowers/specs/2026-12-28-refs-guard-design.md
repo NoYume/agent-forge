@@ -56,7 +56,7 @@ Many of these commands are variants of one gap, so 240 is no count of separate h
 
 git starts the script before it moves branches (`reference-transaction`) and before a push (`pre-push`). It refuses when `main`, `master` or `dev` would move or go away, or would be pushed to on another machine. A git server on this machine, at `localhost` for example, isn't another machine, and a push to it passes. For a push into a folder it asks the repo in that folder, because there a branch moves. It looks for that repo where git does, so a push to `../x` asks `../x.git` when `../x` is no repo. git starts the hook only once it has found the repo itself. When the hook can't find one, it has read the address in another way than git, and it refuses the push.
 
-A push with `--mirror` also deletes each branch on the other side that is missing here, and git doesn't tell the hook which ones. The hook sees from the words of the git process, or from the remote's `mirror` setting, that the push is one. Then it asks the remote for the three branches and refuses the push when one of them is missing here.
+A push with `--mirror` also deletes each branch on the other side that is missing here, and git doesn't tell the hook which ones. The hook sees from the words of the git process, or from the remote's `mirror` setting, that the push is one. Then it asks the remote for the three branches and refuses the push when one of them is missing here. When `ps` doesn't give it the whole command, any push may be one, so it asks then too.
 
 These are the exceptions. In the trial the rule without them stopped `run-setup.sh` after 3 seconds.
 
@@ -112,13 +112,15 @@ The guard leaves some of this to the hook: a merge where only a run would tell t
 
 ## A fault in the hook
 
-The script ends early when none of the three branches is in the list that git hands it. Up to that point it starts no other program for a branch that moves. For a branch that goes it starts `ps`, because only the command's words tell a rename from a deletion. For a push it starts `ps` and `git config`. It goes on when these give no answer. dash reads a script piece by piece, so an error further down never reaches this usual case.
+The script ends early when none of the three branches is in the list that git hands it. Up to that point it starts no other program for a branch that moves. For a branch that goes it starts `ps`, because only the command's words tell a rename from a deletion. For a push it starts `ps` and `git config`. dash reads a script piece by piece, so an error further down never reaches this usual case.
 
-Further down the hook asks git about the remotes and the branch. A call that fails there has answered nothing, so the hook refuses the step, names the call and says to try once more. It also says what the step has left behind, because git starts a rebase a second time only once the first is gone. Without that, a failed call would look like a throwaway repo or like a branch that doesn't exist. For a branch that is deleted the hook also needs `ps`, because it lets only `git branch` do that. It says so when `ps` fails.
+Further down the hook asks git about the remotes and the branch. A call that fails there has answered nothing, so the hook refuses the step, names the call and says to try once more. It also says what the step has left behind, because git starts a rebase a second time only once the first is gone. Without that, a failed call would look like a throwaway repo or like a branch that doesn't exist. The words of the command decide three steps: whether a push may delete one of the three branches on the remote, whether a branch that goes is deleted or renamed, and whether a reset may take a branch back. When `ps` gives no answer, or not the whole command, the hook refuses these steps, says that `ps` is the reason and asks for a shorter command if this one is very long. Linux's `ps` stops after 131,071 characters. A commit or a push with a longer command still passes when none of the three branches is in play.
 
-`scripts/link.sh` installs the script. It copies the file into a folder beside the installed one, and `scripts/settings.sh try` runs the copy in a throwaway repo with the variables of `settings/claude.json`. A commit on a branch, a fetch and an update of `main` have to pass, and a commit on `main` has to be refused. Each command of the try is stopped after 5 seconds. Only then does the copy take the place of the installed file. When the try fails, the installed file stays and the command says what went wrong.
+`scripts/link.sh` installs the script. It copies the file into a folder beside the installed one, and `scripts/settings.sh try` runs the copy in a throwaway repo with the variables of `settings/claude.json`. A commit on a branch, a fetch and an update of `main` have to pass, and a commit on `main` has to be refused. Each command of the try is stopped after 5 seconds. Only then does the copy take the place of the installed file. When the try fails, the installed file stays and the command says what went wrong. When the try itself can't run, because there is no temporary folder, no throwaway repo can be made or a step takes longer than 5 seconds, it says that instead and calls nothing broken. The next session start tries again.
 
-Then `scripts/settings.sh push` tries the installed file in the same way. When it doesn't work, the live settings are written without the hook's variables. This is another choice than for the home guard, whose variable stays: without the home guard a command runs unprotected, while a broken git hook stops all work and has the guard in front of it. A try that can't run says nothing about the file: another git is in front on the PATH, there is no temporary folder, no throwaway repo can be made, or a step takes longer than 5 seconds. Then a hook that is on stays on, provided that the installed file has just answered for an ordinary branch, and `push` says what is missing. git can't start a hook from a path with a space, so in such a home folder the hook stays out and the command says why.
+Then `scripts/settings.sh push` tries the installed file in the same way. When it doesn't work, the live settings are written without the hook's variables. This is another choice than for the home guard, whose variable stays: without the home guard a command runs unprotected, while a broken git hook stops all work and has the guard in front of it. When this try can't run, a hook that is on stays on, provided that the installed file has just answered for an ordinary branch, and `push` says what is missing.
+
+Some machines can't use the hook at all: the first `git` on the PATH is older than 2.54, or the path of the home folder has a space in it, where git can't start a hook. That is no fault of the file, and running `link.sh` again wouldn't change it. So `link.sh` leaves the file and the variables out there, says once in one line why and what would change it, and ends with 0. The settings count as in sync without the variables. After an update of git the next session start switches the hook on. An old git never takes out a hook that is on and answers, because another session on the same machine can have a newer git in front.
 
 The installed file can still go missing or lose its execute bit by hand. git then refuses every commit and fetch and names the file. This is on purpose. A command in the variables that first asks whether the file is there would let git work, but without protection and without a word, and it would start one more shell for each step. The next session start puts the file back.
 
@@ -130,7 +132,7 @@ Daniel or a tool can set `GIT_CONFIG` variables of their own in the live setting
 
 ## When it is off
 
-At session start `scripts/doctor.sh` prints a line when the first `git` on the PATH is older than 2.54, when the installed file is missing, can't run or differs from the repo's, as an empty one does, or when the live settings don't name the hook. With an old git, an empty file or without the variables git itself says nothing.
+At session start `scripts/doctor.sh` prints a line when the first `git` on the PATH is older than 2.54, when the installed file is missing, can't run or differs from the repo's, as an empty one does, or when the live settings don't name the hook. With an old git, an empty file or without the variables git itself says nothing. The line on an old git is no error, so `sync.sh` ends with 0 when there is nothing else. A home folder with a space in its path isn't named at each start, because nobody can act on it.
 
 ## Limits
 
@@ -140,10 +142,7 @@ The hook stops accidents. These kinds of command get past it:
 - one that changes what an exception looks at;
 - one that writes git's files without git, or uses another git program;
 - a few commands of git itself that start no hook;
-- a push with `--mirror` on its command line while `ps` gives no answer;
 - a push to an address of this machine that leads on to another one, as through a tunnel.
-
-While `ps` gives no answer, a refused rename to one of the three names also takes the branch's old name away. Its commits stay, and `.git/logs/HEAD` names the last one.
 
 git settings that another tool hands over in the same variables, for example from a shell profile, don't reach a session: the `env` block overwrites them without a word. `settings.sh` sees only those in the live settings.
 
@@ -157,6 +156,7 @@ The hook also refuses a few harmless steps, because they look like any other mov
 - a tool that sets its own clone, on `main`, to a tag that isn't part of the remote's `main`, as `pip` can for an editable install;
 - setting the `main` of a shallow clone to another commit that was fetched by its id, because the clone can't tell that the remote's `main` has it. `git switch --detach FETCH_HEAD` works;
 - a pull from an address that is no remote of the repo;
+- while `ps` doesn't give the whole command: deleting or renaming a local branch, and a push from a clone that lacks one of the three branches of the remote;
 - a pull into a `main` or `dev` with commits of its own, because that makes a merge.
 
 The guard refuses harmless steps too, such as a merge or a pull behind `docker exec` or `docker run` while the folder is on one of the three branches. It works from a folder that isn't on one of them.
@@ -178,7 +178,7 @@ Two of the 6 reach the remote, where the rulesets apply. The guard that was on `
 | --- | --- |
 | 92 steps of an agent's days: worktrees, rebases, force-pushes of an own branch, pulls, clones, submodules, a new project, throwaway repos | 0 |
 | `run-setup.sh`, 2299 checks, in which the hook looked at a protected branch 5924 times | 0 |
-| `run.sh`, 6684 cases | 0 |
+| `run.sh`, 6764 cases | 0 |
 | `run-gate-flow.sh` and `run-review-flow.sh`, which hardly use git | 0 |
 
 | On the Mac under load, shortest of several runs | Without | With the hook |
@@ -194,6 +194,6 @@ git starts the hook about 640 times in that rebase. A script that does nothing c
 
 ## Tests
 
-`review/tests/run-refs-guard.sh` makes a home folder of its own and runs real git against local repos that seem to be on GitHub. It covers the rule, each exception with a command that needs it and one that must not fit it, the messages with the way back that they name, and whole working days in which nothing may be refused. Then it installs the hook through `link.sh`, damages the installed file, brings in broken versions and switches the hook off. This part runs only on Linux, because its scripts write to the home folder. CI runs the rest on a Mac too, where the hook is in use. For each command after which the message names a way back the runner follows that way and compares staged changes, other changes and unknown files with those before. It fails on a git older than 2.54, because no hook would start there. I put 280 faults into the scripts and the settings one at a time, such as an exception left out or made wider, and the tests notice each of them.
+`review/tests/run-refs-guard.sh` makes a home folder of its own and runs real git against local repos that seem to be on GitHub. It covers the rule, each exception with a command that needs it and one that must not fit it, the messages with the way back that they name, and whole working days in which nothing may be refused. Then it installs the hook through `link.sh`, damages the installed file, brings in broken versions and switches the hook off. This part runs only on Linux, because its scripts write to the home folder. CI runs the rest on a Mac too, where the hook is in use. For each command after which the message names a way back the runner follows that way and compares staged changes, other changes and unknown files with those before. It fails on a git older than 2.54, because no hook would start there. I put 348 faults into the scripts and the settings one at a time, such as an exception left out or made wider, and the tests notice each of them.
 
 The commands that it wants refused are of three kinds: those that the guard refuses too, plain ones that move a local branch, such as a merge or a reset, and a few of the kinds that the guard's header names as not seen, such as an alias, a script or another program.
