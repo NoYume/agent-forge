@@ -155,15 +155,17 @@ sys.path.insert(0, sys.argv[1])
 for name in ('pushes', 'hooks', 'settings', 'merges'):
     one = importlib.import_module(name)
     first, second = one.commands(), one.commands()
-    print(name, len(first), first == second, one.LEAST[0] == len(first) * 9 // 10,
-          hashlib.sha256(json.dumps(first).encode()).hexdigest())
+    least = len(first) * 9 // 10
+    if first != second or len({text for _, text in first}) < len(first) or one.LEAST[0] != least:
+        print("%s.py gives other commands the second time, gives one twice, or the first number of its LEAST isn't %d" % (name, least))
+    print(name, hashlib.sha256(json.dumps(first).encode()).hexdigest())
 PY
 python3 "$tmp/list.py" "$checks" >"$tmp/here" 2>&1 || true
 new list
 docker run --rm --name "guard-comparison-$$-list" --network none -v "$c/check:/check:ro" -v "$tmp/list.py:/list.py:ro" "$image" \
   python3 /list.py /check </dev/null >"$tmp/there" 2>&1 || true
-is "the number of commands, the same twice, and nine tenths of them in LEAST" \
-  "$(printf '%s True True\n' 'pushes 2427' 'hooks 3265' 'settings 2261' 'merges 1454')" "$(cut -d' ' -f1-4 "$tmp/here")"
+is "each set gives the same commands twice, each once, and LEAST holds nine tenths of their number" "pushes hooks settings merges" \
+  "$(sed 's/ [0-9a-f]*$//' "$tmp/here" | paste -sd' ' -)"
 is "the same commands in the container" "$(cat "$tmp/here")" "$(cat "$tmp/there")"
 
 # --- What each set calls forbidden. A line holds the set, whether bash and whether zsh does it, and the command.

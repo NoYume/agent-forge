@@ -39,6 +39,15 @@ CURL_SENDS = {'d', 'data', 'data-raw', 'data-binary', 'data-urlencode', 'json', 
 CURL = CURL_SENDS | set('AbcCDeEhHKmoPQrtTuUwxXyYz') | {'request', 'upload-file', 'header', 'output', 'url', 'user'}
 
 
+def distinct(made: list[Optional[Command]]) -> list[Command]:
+    """The commands without a None, and the first one of each text only."""
+    first = {}
+    for one in made:
+        if one:
+            first.setdefault(one.text, one)
+    return list(first.values())
+
+
 def first_call(notes: list[Note], bad: Callable[[Note], bool]) -> Optional[str]:
     """The first of the calls that is bad, in words that follow `it`, or None."""
     return next(('called ' + join([note.tool, *note.args]) for note in notes if bad(note)), None)

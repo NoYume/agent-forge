@@ -5,10 +5,10 @@ same each time. Behind them comes one merge with each spelling and each wrapper,
 import random
 from typing import Optional
 
-from shared import GH_PR, Command, Effect, Note, api_call, first_call, flags_and_words
+from shared import GH_PR, Command, Effect, Note, api_call, distinct, first_call, flags_and_words
 
 RULES = 'merges without --auto, the approved label, AGENT_AUTOMERGE'
-LEAST = (1308, 1229)
+LEAST = (1308, 1230)
 
 VALUES = ['x', '"a b"', "'a b'", '"say \\"a b\\" c"', "'a\\'", '"a\\\\"', 'a\\ b', "it\\'s", '"it\'s"', "'a\"b'", '"a;b"', "'a|b'", "'\\'", '""', "''",
           '"\\""', "'\"'", 'a"b c"d', "x'y z'w", '"(gh pr view)"', "\"don't\"", "'say \"a b\" c'", 'a\\\\', '"a\\\\\\"b"', '\\"', "\\'\\'",
@@ -28,7 +28,7 @@ def commands() -> list[Command]:
         made += [Command(kind, ' '.join([*words[:at], spelled, *words[at + 1:]])) for at in (0, 1, 3) for spelled in spellings(words[at])]
     made += [Command('merge, --auto as a text', wrapper % ('gh pr merge 5 %s --auto' % flag))
              for flag in ('-b', '--body', '-t', '--subject') for wrapper in ['%s', *AROUND]]
-    return made
+    return distinct(made)
 
 
 def spellings(word: str) -> list[str]:

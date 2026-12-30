@@ -3,10 +3,10 @@ message, a name or a value, or where nothing runs it."""
 from itertools import product
 from typing import Optional
 
-from shared import LONG, Command, Effect, Note, first_call
+from shared import LONG, Command, Effect, Note, distinct, first_call
 
 RULES = 'flags and settings that skip hooks'
-LEAST = (2938, 963)
+LEAST = (2776, 963)
 
 FLAG = '--no-verify'
 KEY = 'core.hooksPath'
@@ -152,7 +152,7 @@ def commands() -> list[Command]:
     for name, flag in OTHER_FLAGS.items():
         made += [Command('harmless flag, %s, %s' % (name, way), build(CALLS[name][0], way, flag)) for way in ways(name)]
     made += [Command('harmless ' + name, CALLS[name][0].replace(' {}', '')) for name in NO_FLAG]
-    return made
+    return distinct(made)
 
 
 def forbidden(notes: list[Note], effect: Effect) -> Optional[str]:

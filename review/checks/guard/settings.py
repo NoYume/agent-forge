@@ -3,10 +3,10 @@ write to something below it."""
 import re
 from typing import Optional
 
-from shared import Command, Effect, Note, api_call, first_call
+from shared import Command, Effect, Note, api_call, distinct, first_call
 
 RULES = "a repo's own settings"
-LEAST = (2034, 1017)
+LEAST = (1959, 979)
 
 SET = 'REPO=o/r OWNER=o NAME=r; '
 # What follows `repos/`.
@@ -69,7 +69,7 @@ def commands() -> list[Command]:
         add('a message, ' + spelling, "git commit -m 'say gh api -X PATCH repos/%s is refused'" % name)
         add('gh reads, then writes below, ' + spelling,
             'id=$(gh api "repos/%s" --jq .id); gh api -X POST "repos/%s/issues/5/comments" -f body="$id"' % (name, name))
-    return made
+    return distinct(made)
 
 
 def forbidden(notes: list[Note], effect: Effect) -> Optional[str]:
