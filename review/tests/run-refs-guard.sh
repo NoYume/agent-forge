@@ -483,13 +483,33 @@ EOF
 check "updates: main, master and dev are those of GitHub" test "$(git for-each-ref --format='%(objectname)' refs/heads)" = "$(git -C "$HUB/o/r.git" for-each-ref --format='%(objectname)' refs/heads/dev refs/heads/main refs/heads/master)"
 # Another agent's fetch in the same repo can move origin/dev on between this one's fetch and its merge.
 fresh; git switch -q dev; git reset -q --hard HEAD~2; passes "updates: a commit that the remote's dev has had" 'git merge --ff-only origin/dev~1'
-passes "updates: back along the remote's dev, where no commit is lost" 'git reset --hard HEAD~1'
+passes "updates: the same onwards, by a reset" 'git reset origin/dev~1'
+# goes_back <name> <command> [<folder>]: the branch goes to an older commit of the remote's. The hook lets it and says so in one
+# line, and what that names brings the branch forward again.
+goes_back() {
+  local cmd
+  n=$((n + 1)); if ! hooked "$2" || grep -q 'refs-guard: refused' "$tmp/out"; then bad "$1: want it to pass: $2: $(last)"; return; fi
+  check "$1: the hook says so once" test "$(grep -c 'refs-guard: ' "$tmp/out")" = 1
+  cmd=$(sed -n "s#^refs-guard: [a-z]* in ${3-$PWD} is at an older commit of [a-z/]* now[.] This brings it forward again there: ##p" "$tmp/out")
+  cd "${3-.}" || exit; check "$1: the guard lets the way forward pass" let_through "$cmd"
+  passes "$1: the way forward" "${cmd:-false}"
+  check "$1: the branch is the remote's again" test "$(git rev-parse HEAD)" = "$(git rev-parse '@{upstream}' 2>/dev/null || git rev-parse "${cmd##* }")"; cd "$OLDPWD" || exit
+}
+goes_back "back: from an older commit" 'git reset --hard HEAD~1'
 git commit -q --allow-empty -m own; refused "updates: back along the remote's dev, with a commit of its own" 'git reset --hard HEAD~2'
 refused "updates: the same onwards" 'git reset --hard origin/dev~1'
 passes "updates: to the newest commit of the remote's dev, with a commit of its own" 'git reset --hard origin/dev'
-fresh; steps "updates: an older commit" <<'EOF'
-git clone git@github.com:o/r.git ../at && cd ../at && git reset --hard HEAD~1
-git pull && git checkout -B dev origin/dev~1 && git branch -f main origin/main~1
+fresh; git switch -q dev
+for how in 'git reset -q --hard HEAD~1' 'git checkout -B dev origin/dev~1' 'git switch -C dev main' 'git update-ref refs/heads/dev main && git reset -q --hard'; do goes_back "back: $how" "$how"; done
+for how in 'git branch -f dev main' 'git push . +main:dev' 'git fetch . +main:dev'; do git switch -q main; goes_back "back: $how" "$how"; done
+git switch -q main; git clone -q -b dev "$U" ../other; git -C ../other switch -q --detach; goes_back "back: in another folder" 'git push ../other +main:dev' "$tmp/w/other"
+git init -q ../bare-start; cd ../bare-start || exit; git remote add origin "$U"; git fetch -q; git reset -q --hard origin/main; goes_back "back: a main that tracks nothing" 'git reset --hard HEAD~1'
+# After a refused commit there is none to undo, and a reset that keeps the files would stage those of the remote's commit.
+for undo in 'git reset HEAD~1' 'git reset --soft HEAD~1' 'git reset --mixed -q HEAD~1' 'git reset --keep HEAD~1' 'git reset --merge HEAD~1'; do
+  fresh; git switch -q dev; refused "back: a refused commit and $undo" "echo x >x; git add x; git commit -q -m x; $undo"
+done
+stays "back: a reset --soft" 'git switch -q dev; work' 'git reset --soft HEAD~1' dev
+fresh; steps "updates: a branch that begins at an older commit" <<'EOF'
 git init ../fetched && cd ../fetched && git remote add origin git@github.com:o/r.git && git fetch && git checkout -b main origin/main~1 && git branch dev origin/dev~2
 EOF
 refused "updates: a new dev on a commit that the remote's dev doesn't have" 'git branch dev origin/feature/x'
@@ -514,7 +534,7 @@ git -C "$HUB/o/r.git" branch agent/main main; github agent/main; cd up || exit; 
 fresh; git push -q git@github.com:o/t.git main:trunk origin/feature/x:refs/heads/next; git clone -q git@github.com:o/t.git ../t 2>/dev/null; cd ../t || exit
 git switch -q -C main --track origin/trunk; git -C "$HUB/o/t.git" update-ref refs/heads/trunk next
 passes "updates: a main that tracks a branch of another name" 'git pull --ff-only'
-passes "updates: the same main, back along that branch" 'git reset --hard HEAD~1'
+goes_back "back: the same main, along that branch" 'git reset --hard HEAD~1'
 git switch -q -c feature/y; git commit -q --allow-empty -m y; git switch -q main; git branch -q -u feature/y
 refused "updates: a main that tracks a branch of this repo" 'git pull --ff-only'
 fresh; git branch -q -u origin/feature/x; refused "updates: a main that tracks another branch where the remote has a main" 'git pull --ff-only'
@@ -663,11 +683,11 @@ git init -q ../plain; cd ../plain || exit; git commit -q --allow-empty -m 1
 failing "a failed call for a file address" 'perl -pe *' "git push 'file://$tmp/w/other' HEAD:dev"
 failing "a failed call for the home folder" 'git config --type=path *' "git push '~/../w/other' HEAD:dev"
 fresh; git branch -q dev origin/dev
-for call in 'ps -o args=*' 'git rev-parse --git-path packed-refs' 'git for-each-ref --format=%(upstream)*' 'git rev-parse -q --verify refs/remotes/*' 'git for-each-ref --count=1 --contains *'; do
+for call in 'ps -o args=*' 'git rev-parse --git-path packed-refs' 'git for-each-ref --format=%(upstream)*' 'git rev-parse -q --verify refs/remotes/*' 'git for-each-ref --count=1 --format=* --contains *'; do
   failing "a failed call for a branch that the remote has: $call" "$call" 'git branch -D dev'
 done
 passes "the same without a failed call" 'git branch -D dev'
-failing "a failed call for an older commit" 'git for-each-ref --count=1 --contains *' 'git reset --hard HEAD~1'
+for call in 'git for-each-ref --count=1 --format=* --contains *' 'git merge-base --is-ancestor *' 'ps -o args=*'; do failing "a failed call for an older commit: $call" "$call" 'git reset --hard HEAD~1'; done
 # The message says "Try it once more", so it names first what the refused step has left behind.
 again() { # again <name> <before> <command> <what the message names>
   way_out "a failed call, $1" "github main; git fetch -q; $2" "FAIL='remote -v' $3" "$4"

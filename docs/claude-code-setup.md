@@ -700,7 +700,7 @@ The "Mine alone" list in `global/AGENTS.md` covers what only the user does: push
 
 It refuses to move or delete a local `main`, `master` or `dev`, and to push to one on another machine. These pass:
 
-- updating a local copy from the remote, with a pull, a fetch, a fast-forward or a reset to a commit of the remote's same branch;
+- updating a local copy from the remote, with a pull, a fetch, a fast-forward or a reset to a commit of the remote's same branch. When the branch goes back to an older commit, the hook says so and names the command that brings it forward again. A `git reset` without `--hard` that would take it back is refused;
 - everything in a throwaway repo, which is one that has never fetched from or pushed to a remote on another machine. A server on `localhost` counts as this machine. The guard still refuses a local merge and a second commit on `main` there;
 - the first push of a new project;
 - deleting a local copy when the remote has all its commits;
