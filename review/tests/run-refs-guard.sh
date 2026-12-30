@@ -963,6 +963,15 @@ unfit() {
 }
 path=$PATH PATH=$tmp/old:$PATH too_old="it needs git 2.54 or newer, and $tmp/old/git gives git version 2.53.0"
 unfit "a git that is too old" "$too_old. The first session start with a newer git switches it on.$" "agent-forge: refs-guard is off, because $too_old. The first session start with a newer git switches it on."
+# Nothing of the hook is written there, so another tool's variables are in nobody's way.
+merged; new_home; change '.env += {GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "user.name", GIT_CONFIG_VALUE_0: "theirs"}'
+go scripts/link.sh; rc=$?; check "a git that is too old, and another tool's variables: link.sh ends with 0 ($(last))" test "$rc" = 0
+theirs_stay() { jq -e '.env.GIT_CONFIG_COUNT == "1" and .env.GIT_CONFIG_VALUE_0 == "theirs" and .env.CLAUDE_CODE_SHELL_PREFIX and (.hooks | tostring | contains("git-guard.sh"))' "$live"; }
+check "a git that is too old, and another tool's variables: they stay, and the rest is live" theirs_stay
+settings pull; rc=$?; check "a git that is too old, and another tool's variables: a pull copies none" test "$rc $(git -C "$forge" status --porcelain)" = '0 '
+merged settings/claude.json "$(with '.theme = "new"')"; told; rc=$?; check "a git that is too old, and another tool's variables: a start brings a change" test "$rc $(jq -r .theme "$live")" = '0 new'
+check "a git that is too old, and another tool's variables: they stay after a start" theirs_stay; settings status; check "a git that is too old, and another tool's variables: in sync" says in-sync
+PATH=$path; start; check "a new git, and another tool's variables: a start says what is in the way" grep -q 'GIT_CONFIG variables of another tool' "$tmp/out"; merged; new_home
 PATH=$path; merged; start; check "a new git switches it on" guards; check "a new git switches it on: doctor.sh is quiet" quiet
 PATH=$tmp/old:$path
 for text in '' '# newer'; do   # the second is a version that waits for a git that can try it
