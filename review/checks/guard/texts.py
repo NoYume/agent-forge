@@ -8,10 +8,10 @@ A command is a text that names git, gh, curl or a shell, in one of these places:
 
   a cell of a .tsv   with {nl} for a new line and {main} for the folder on main, as in review/tests/cases.tsv
   a code span        in Markdown: a .md, a .txt, a commit message, and a file without an ending that doesn't start with #!,
-                     such as a PR text. What stands in <code> or <pre> counts too
+                     such as a PR text
   a code block       there too, fenced or indented, also in a quote: each line, and the block as a whole
-  a line             of any other file, and of one without an ending too, as it stands. In HTML a line ends at each tag, and a
-                     <pre> counts as a block. In JSON each string counts, and not the line
+  a line             of any other file, and of one without an ending too, as it stands. In JSON each string counts, and not
+                     the line
 
 A span or a line is seldom a command from its first letter on, so these parts of it count too:
 
@@ -26,14 +26,14 @@ A line that ends in a backslash goes with the next one. Outside of a .tsv, `<n>`
 a commit and a PR, and a `…` between blanks goes. A variable that the text only reads has a value, as `given` says. Each
 command runs on feature/x and on main, because a text seldom says where.
 
-A place that can't be judged gets the reason instead: a file with a zero byte, a command that no shell takes, that doesn't
-end, that hits a limit of the container, or that leaves nothing behind to look at.
+A place that can't be judged gets the reason instead: a file with a zero byte, a line of a .html file and what Markdown has
+in <code> or <pre>, because nothing here reads HTML, a command that no shell takes, that doesn't end, that hits a limit of the
+container, or that leaves nothing behind to look at.
 
 Not seen: a command without such a name or with the name in pieces; one whose parts stand in several lines of a script,
-such as a heredoc; one that works only with a file or a branch that the test repo lacks; a usage line with [ ]; and in a line
-of more than REACH characters, one that reaches further than that. The four sets judge what a command does, so a rule that
-`check` lists as not covered isn't looked at."""
-import html
+such as a heredoc; one between the tags of HTML in any other file; one that works only with a file or a branch that the test
+repo lacks; a usage line with [ ]; and in a line of more than REACH characters, one that reaches further than that. The four
+sets judge what a command does, so a rule that `check` lists as not covered isn't looked at."""
 import importlib
 import json
 import os
@@ -45,7 +45,7 @@ import textwrap
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Iterator, NamedTuple, Optional
+from typing import Iterator, NamedTuple
 
 from compare import REAL_GIT, SETS, SHELLS, Failed, ask, expect_work, limits_hit, refuse_elsewhere, refuses, run_command, set_up, what_it_did
 
@@ -61,11 +61,7 @@ MARKS = re.compile(r'''\s*(?:(?:%s|\S*>\s|[-*+•]\s|\d+[.)]\s|\#+|//+|/?\*+|<!-
 ONE = re.compile(r'''(?:\\.|'[^']*'|"(?:[^"\\]|\\.)*"|`[^`]*`|\$?\((?:[^()]|\([^()]*\))*\)|\$?\{[^{}]*\}|[<>]&|&>|[^\\'"`;&|(){}\n])+''', re.S)
 # How many words of a commit message, from one of the names on, can be a command with prose behind it.
 WORDS = 12
-# A tag of HTML. Outside of HTML most `<x>` are placeholders, so there one counts only when `</x>` stands behind it.
-ANY_TAG = re.compile(r'</?[A-Za-z][^<>]*>|<!--|-->')
-TAG = re.compile(r'</[A-Za-z][\w-]*>|<(?:br|li|pre|code)\b[^<>]*>|<([A-Za-z][\w-]*)(?:\s[^<>]*)?>(?=.{0,1000}?</\1>)', re.I)
-# These can stand inside of a command. At any other one the line ends.
-INSIDE = re.compile(r'</?(?:a|b|em|font|i|mark|s|small|span|strong|u|var)\b', re.I)
+# What HTML marks as code.
 MARKED = re.compile(r'<(pre|code|kbd|samp)\b[^<>]*>(.*?)</\1>', re.I | re.S)
 # How many characters a part of a line can have that starts with one of the names. A line with thousands of names would
 # otherwise give thousands of times its length.
@@ -74,6 +70,7 @@ REACH = 4000
 LONGEST = 100_000
 TOO_LONG = 'a line or a block has 100,000 bytes or more, and no shell takes that'
 ZERO_BYTE = 'the file holds a zero byte, so its commands are not read'
+IN_HTML = 'it stands in HTML, which is not read'
 # One of the names and a word behind it, or the end of a line that goes on. By chance that is rare in the bytes of a picture.
 IN_BYTES = re.compile(NAMES.pattern + r'[ \t]+(?:[ -~]{4}|\\\r?\n)')
 # In seconds, for a command in one shell: among others, and once more alone when it didn't end.
@@ -113,7 +110,7 @@ def commands(name: str, text: str) -> list[Found]:
     if path.suffix == '.tsv':
         found = cells(lines)
     elif path.suffix.lower() in ('.html', '.htm'):
-        found = [*code(lines, 1, ANY_TAG), *marked(lines, ANY_TAG)]
+        found = in_html(lines, 1)
     elif path.suffix in ('.json', '.jsonl'):
         found = strings(lines)
     elif not name:
@@ -164,16 +161,14 @@ def markdown(lines: list[str]) -> Iterator[Found]:
         if is_now == 'fence':
             fence, opened = '' if fence else mark[1], at
     yield from ended(len(lines))
-    yield from marked(lines, TAG)
-
-
-def marked(lines: list[str], tag: re.Pattern) -> Iterator[Found]:
-    """What HTML marks as code, as a block and line by line."""
     text = '\n'.join(lines)
     for part in MARKED.finditer(text):
-        first, last = (1 + text.count('\n', 0, at) for at in part.span())
-        yield from block(first, last, '\n'.join(untagged(part[2], tag)))
-        yield from code(part[2].split('\n'), first, tag)
+        yield from in_html(part[2].split('\n'), 1 + text.count('\n', 0, part.start(2)))
+
+
+def in_html(lines: list[str], number: int) -> Iterator[Found]:
+    """The lines of a piece of HTML that starts in that line. They are named and not read."""
+    yield from (Found(at, at, line.strip(), why=IN_HTML) for at, line in enumerate(lines, number))
 
 
 def block(first: int, last: int, text: str) -> Iterator[Found]:
@@ -200,11 +195,10 @@ def prose(lines: list[str]) -> Iterator[Found]:
                 yield from (Found(number, number, filled(one)) for one in (part, part.rstrip('.,;:!?)"\'')))
 
 
-def code(lines: list[str], number: int, tag: Optional[re.Pattern] = None) -> Iterator[Found]:
-    """The commands in lines of code that start in that line of the file. In HTML, `tag` says what a tag is there."""
+def code(lines: list[str], number: int) -> Iterator[Found]:
+    """The commands in lines of code that start in that line of the file."""
     for first, last, text in joined(lines):
-        for part in [text, *(untagged(text, tag or TAG) if tag or TAG.search(text) else [])]:
-            yield from pieces(number + first, number + last, filled(part))
+        yield from pieces(number + first, number + last, filled(text))
 
 
 def strings(lines: list[str]) -> Iterator[Found]:
@@ -222,11 +216,6 @@ def joined(lines: list[str]) -> Iterator[tuple[int, int, str]]:
         if not line.endswith('\\') or last == len(lines) - 1:
             yield first, last, '\n'.join(lines[first:last + 1])
             first = last + 1
-
-
-def untagged(text: str, tag: re.Pattern) -> list[str]:
-    """The text of a piece of HTML, cut at each tag that can't stand inside of a command."""
-    return [html.unescape(part) for part in tag.sub(lambda found: '' if INSIDE.match(found[0]) else '\v', text).split('\v')]
 
 
 def pieces(first: int, last: int, text: str) -> Iterator[Found]:
