@@ -58,7 +58,9 @@
 #     command makes, with git, `scalar`, `gh repo` or `git submodule add`, is on main unless it says otherwise.
 #   - Text in a command (a heredoc, a here-string, the words of an `echo`) is judged like a
 #     command, unless nothing in the command could run it. One that another program changes before a shell
-#     reads it (`echo ... | base64 -d | sh`) is refused, because the guard can't tell what it says.
+#     reads it (`echo ... | base64 -d | sh`) is refused, because the guard can't tell what it says. A function in a heredoc
+#     that the command writes to a file and then sources itself, or in the string in quotes behind an `eval`, counts at each call
+#     behind it.
 #   - A command in a variable or a setting that a program runs (`GIT_EDITOR=...`, `git -c core.pager=...`, an alias of
 #     git) is judged like one that is written out, also in the folder of each `git` behind it. So is one in a flag or a
 #     word of a program that starts it (`tar --to-command`, `rsync -e`, `flock -c`, `parallel`, `git grep -O`).
@@ -4344,6 +4346,62 @@ starts='git- gh curl bash zsh dash ksh fish sh source eval exec env sudo'
 changed_text="This hands a shell a text that another program changes first, such as base64, rev or sed, so the guard can't tell what runs. Write the commands out."
 could_not_read="The guard could not read this command to its end, so it can't tell what it commits, pushes or changes on GitHub. Split a command that holds more than 100 others, where a '\$( )' counts for two, run that part on its own, and put long text in a file with the Write tool."
 env_string="The guard doesn't read the string of 'env -S', which env cuts into words by rules of its own. Write the command out without -S."
+# Prints the command with each text in the place of the `source` or the `eval` that runs it, when the text has a function in it: a
+# heredoc for a file, and a string in quotes. The functions of such a text stay for the commands behind it. A text that lands in a
+# string this way may not be readable any more. Then only the command as written counts.
+with_functions() {
+  LC_ALL=C awk '
+    function base(s) { gsub(/["\047]/, "", s); sub(/^.*\//, "", s); return s }
+    function defines(s) { return s ~ /(^|[ \t\n;&|({])(function[ \t]+[A-Za-z_][^ \t(]*|[A-Za-z_][^ \t\n;&|()$`"\047]*[ \t]*\([ \t]*\))[ \t\n]*[{(]/ }
+    # The rest of a line behind the text of an eval, and the text itself in t.
+    function unquoted(s,   q, i, c) {
+      q = substr(s, 1, 1); t = ""
+      for (i = 2; i <= length(s); i++) {
+        c = substr(s, i, 1)
+        if (c == q) return substr(s, i + 1)
+        if (q == "\"" && c == "\\" && substr(s, i + 1, 1) ~ /["$`\\]/) c = substr(s, ++i, 1)
+        t = t c
+      }
+      t = ""; return s
+    }
+    { all = all $0 "\n" }
+    END {
+      n = split(all, line, "\n"); start = "(^|[;&|({]|(^|[ \t;])(then|do|else)[ \t])[ \t]*((command|builtin)[ \t]+)*"
+      for (i = 1; i < n; i++) {
+        s = line[i]
+        for (read = ""; match(s, start "(source|[.])[ \t]+[^ \t;&|)]+"); s = substr(s, RSTART + RLENGTH)) {
+          front = name = substr(s, RSTART, RLENGTH); sub(/(source|[.])[ \t]+[^ \t]*$/, "", front); sub(/^.*[ \t]/, "", name)
+          read = read (base(name) in text ? substr(s, 1, RSTART - 1) front "\n" text[base(name)] "\n:" : substr(s, 1, RSTART + RLENGTH - 1))
+        }
+        if (read != "") s = read s
+        else if (match(s, start "eval[ \t]+[\"\047]")) {
+          front = substr(s, RSTART, RLENGTH); sub(/eval[ \t]+["\047]$/, "", front); front = substr(s, 1, RSTART - 1) front
+          for (k = i; k < n && k < i + 200; k++) {   # a string over several lines
+            rest = unquoted(substr(s, RSTART + RLENGTH - 1))
+            if (t != "" || k + 1 >= n) break
+            s = s "\n" line[k + 1]
+          }
+          if (defines(t)) { i = k; s = front "\n" t "\n:" rest } else s = line[i]
+        }
+        print s
+        if (match(line[i], /<<-?[ \t]*["\047\\]?[A-Za-z_][A-Za-z0-9_]*/)) {
+          stop = substr(line[i], RSTART, RLENGTH); plain = stop !~ /["\047\\]/; sub(/^<<-?[ \t]*["\047\\]?/, "", stop)
+          for (k = i + 1; k < n && !(stop in none); k++) { bare = line[k]; sub(/^\t+/, "", bare); if (bare == stop) break }
+          if (k >= n || stop in none) { none[stop]; continue }   # `1<<n` and `<<<word` have no such line
+          to = line[i]; behind = substr(to, index(to, "<<")); file = match(to, /(>|tee([ \t]+-a)?)[ \t]*[^ \t;&|<>]+/) ? base(substr(to, RSTART, RLENGTH)) : ""; sub(/^(>|tee([ \t]+-a)?)[ \t]*/, "", file)
+          body = ""
+          for (i++; i < n; i++) { print line[i]; bare = line[i]; sub(/^\t+/, "", bare); if (bare == stop) break; body = body line[i] "\n" }
+          if (plain) { gsub(/\\[$]/, "$", body); gsub(/\\`/, "`", body) }   # the shell fills in the rest of it
+          if (file == "" || !defines(body)) continue
+          text[file] = body
+          for (s = behind; match(s, start "(source|[.])[ \t]+[^ \t;&|)]+"); s = substr(s, RSTART + RLENGTH)) {   # `cat >f <<E && . f && p`
+            name = substr(s, RSTART, RLENGTH); sub(/^.*[ \t]/, "", name)
+            if (base(name) == file) print body ":" substr(s, RSTART + RLENGTH)
+          }
+        }
+      }
+    }'
+}
 # The hook is stopped after 10 s. The settings then block the command and nobody learns why, so the judging gets 7 s, and
 # its readings run at the same time. answer_of prints what one of them says. Each pass is a process group of its own, so
 # that a TERM ends all that it started. The limit of 8 s of processor time is for a guard that is killed and can't send one.
@@ -4356,18 +4414,21 @@ answer_of() {
   trap 'finished=1; kill -9 -$!; exit' TERM
   (( ! elements )) || { flagged_text=$element_text; look_at_arrays; } 2>&1   # what bash says there is a part of the answer, too
   (( ! elements || ! from_zero || stays )) || { printf '\001'; exit 0; }   # no element stays, so it reads what the fourth reads
-  for linked in 0 1; do
+  for text in "$cmd" "$inlined"; do for linked in 0 1; do
     (
       exec 2>&1   # an error of bash is a part of the answer, so that it shows only when somebody takes the answer
       trap '[[ $?$finished != 01 ]] || (printf "\001")' EXIT
-      judge "$cmd" || { [[ $? != 3 ]] || give_up; ! { names_one "$cmd" || writes_github; } || deny "$could_not_read"; }   # 3: too long
+      judge "$text" || { [[ $? != 3 ]] || give_up; [[ $text != "$cmd" ]] || ! { names_one "$cmd" || writes_github; } || deny "$could_not_read"; }   # 3: too long
       (( linked || ! met )) || exit 5
+      [[ $text == "$inlined" ]] || exit 6
       exit 0
     ) &
-    wait $!; [[ $? == 5 ]] || break
-  done
+    wait $!; case $? in 5) ;; 6) break ;; *) break 2 ;; esac
+  done; done
   finished=1
 }
+inlined=$cmd starts_text='(^|[[:space:];&|({])(source|\.|eval)[[:space:]]' has_function='(\(\)|function[[:space:]])'
+[[ ! $cmd =~ $starts_text || ! $cmd =~ $has_function ]] || inlined=$(with_functions <<<"$cmd")
 # What the third reading may read in another way: a `:+`, a default behind an array, a `[1]`, an array that the command
 # fills, an `echo` further on in a substitution, a `#` with a variable in its pattern, an operator with braces in its word,
 # and a word that may be none beside a command that moves HEAD or names a folder.
@@ -4385,7 +4446,11 @@ for reading in 1 2 3 4 5; do
     { [[ $cmd == *[\$\`]* ]] && { tr '\n' ' ' <<<"$cmd" | grep -Eq "$either" || { [[ $bare != "$cmd" ]] && tr '\n' ' ' <<<"$bare" | grep -Eq "$either"; }; }; } || continue
   eval "exec $((reading + 3))< <(answer_of)"; readings[reading+3]=$!   # 3 is taken
 done
-for each in "${!readings[@]}"; do take_answer "$each" $(( SECONDS < 7 ? 7 - SECONDS : 1 )) || give_up; done   # the first refusal counts
+late=''
+for each in "${!readings[@]}"; do   # the first refusal counts, also one behind a reading that is still at work when the time is up
+  take_answer "$each" $(( SECONDS < 7 ? 7 - SECONDS : 1 )) || { late=1; kill "${readings[@]}" 2>/dev/null; }
+done
+[[ -z $late ]] || give_up
 exit 0
 }
 { # When bash 3.2 can't start a process here, it leaves the whole command around it, which is this brace.
