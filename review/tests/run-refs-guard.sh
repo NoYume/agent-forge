@@ -588,7 +588,8 @@ git switch Dev && git switch Main
 git -C "$HUB/o/caps.git" update-ref refs/heads/Dev "$(git -C "$HUB/o/caps.git" commit-tree -p Dev -m more "Dev^{tree}")"
 git fetch origin Dev:Dev
 git switch Dev && git pull origin Dev && git merge --ff-only origin/Dev
-git switch Main && git branch -D Dev && git worktree add ../caps-dev Dev
+git switch Main && git branch -D Dev
+git worktree add ../caps-dev Dev
 EOF
 cd ../caps-dev || exit; refused "a commit on Dev" 'git commit --allow-empty -m x'; check "a commit on Dev: the message names it" grep -q 'refused to move Dev in' "$tmp/said"
 refused "a push to Dev" 'git push origin "$(git commit-tree -p HEAD -m y HEAD^{tree}):refs/heads/Dev"'
