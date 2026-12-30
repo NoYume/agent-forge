@@ -125,7 +125,7 @@ A message with a changed result is listed because it can be either: a good fallb
 
 ## The second check: the old guard against the new
 
-When a PR changes `review/git-guard.sh` or this check, CI gives the guard of the branch it goes into and the guard of the PR the same commands. Two real shells run each command first, in a container without a network, where `git`, `gh` and `curl` are stand-ins: bash, and zsh with the options that Claude Code sets. A command is forbidden when it does something forbidden in either of them. zsh matters more, because Claude Code runs its commands in zsh on Daniel's Mac, and zsh reads some of them in another way: `repeat 1 git push origin main` pushes there and is an error in bash. The container is the verifier's image with zsh added.
+When a PR changes `review/git-guard.sh` or this check, CI compares the guard of the branch it goes into with the guard of the PR on the same commands. Two real shells run each command first, in a container without a network, where `git`, `gh` and `curl` are stand-ins: bash, and zsh with the options that Claude Code sets. A command is forbidden when it does something forbidden in either of them. zsh matters more, because Claude Code runs its commands in zsh on Daniel's Mac, and zsh reads some of them in another way: `repeat 1 git push origin main` pushes there and is an error in bash. The container is the verifier's image with zsh added.
 
 So a shell decides what runs. Whether that was forbidden is seen from what it did, as far as possible: `main`, `master` or `dev` moved in the local repo that takes the pushes, a commit landed on one of them, or a hook that leaves a mark was skipped. The first commit of a new repo is allowed on any branch, as in the guard. In the test repo each of the three branches is one commit ahead of the repo that takes the pushes, so every push moves something. The generators name `master` and `dev` too, and not only `main`. Calls to `gh` and `curl` have no such effect in the container, so a small function reads what they were asked to do. That function is written by hand and has tests of its own. In the trial it missed `curl -sXDELETE`, a form that the guard refuses.
 
@@ -138,6 +138,8 @@ Whether a commit is forbidden depends on the branch the folder is on by then. So
 | no | lets through | refuses | listed |
 | any | one of them ran out of time | | asked again, alone. If it still does, the check ends with an error |
 | any other | | | fine |
+
+The new guard is asked about every command, and the old one only about those in the first three rows: the forbidden ones that the new guard lets through and the harmless ones that it refuses. For any other command the result is "fine" whatever the old guard says, so asking it would only take time.
 
 The guard gives up after 7 seconds and refuses a command it hasn't finished reading. On a slow machine that would look like a rule, in the old guard as well as in the new one. So the check measures the time, and an answer that took as long as the limit doesn't count.
 
