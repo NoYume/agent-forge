@@ -1792,8 +1792,8 @@ set_for_good() {
   [[ $names =~ ^.?$1=\($ && $cmd =~ $plain && ${#BASH_REMATCH} -lt 2000 && ! $lines =~ $other ]]
 }
 # Puts in hides the sed commands for the arrays that the command names. A `${A[2]}` stays where the array is set_for_good, and with it a
-# `${A[@]:1}`, as far as `pick` reads such numbers.
-hides=()
+# `${A[@]:1}`, as far as `pick` reads such numbers. stays is 1 when there is such an array.
+hides=() stays=0
 look_at_arrays() {
   local name n='0|-?[1-9][0-9]{0,3}' any='[A-Za-z_][A-Za-z0-9_]*'
   for name in ${shell_fills//|/ }; do [[ $cmd != *"$name"* ]] || fill_array "$name"; done
@@ -1802,6 +1802,7 @@ look_at_arrays() {
   [[ ! $cmd =~ $name ]] || return 0   # an array with words for keys
   for name in $(grep -Eo "[\$][{]?$any\[" <<<"$cmd" | tr -d '${[' | sort -u); do
     set_for_good "$name" || continue
+    stays=1
     hides+=(-e "s/[\$]$name\[($n)\]/\${$name"$'\016\\1\017}/g' -e "s/([\$][{]$name)\[($n)\][}]/\1"$'\016\\2\017}/g')
     hides+=(-e "s/([\$][{]$name)\[([@*])\](:( ?0| ?[1-9][0-9]{0,3}| -[1-9][0-9]{0,3})(:(0|[1-9][0-9]{0,3}))?[}])/\1"$'\016\\2\017\\3/g')
   done
@@ -4220,7 +4221,7 @@ answer_of() {
   ulimit -t 8; set -m
   trap 'finished=1; kill -9 -$!; exit' TERM
   (( ! elements )) || { flagged_text=$element_text; look_at_arrays; }
-  (( ! elements || ! from_zero || ${#hides[@]} )) || { printf '\001'; exit 0; }   # no element stays, so it reads what the fourth reads
+  (( ! elements || ! from_zero || stays )) || { printf '\001'; exit 0; }   # no element stays, so it reads what the fourth reads
   for linked in 0 1; do
     (
       exec 2>&1   # an error of bash is a part of the answer, so that it shows only when somebody takes the answer
