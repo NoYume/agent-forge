@@ -7562,3 +7562,8 @@ deny	feature	s[1]=main; s[0]=a; git push origin "fix/${s[@]:0:${#s[@]}}"
 deny	feature	F=(--quiet --no-verify --no-verify); i=1; git am -c "${F[$i]}" p.patch
 deny	feature	F=(--quiet --no-verify --no-verify); i=1; git am -m "${F[$i]}" p.patch
 deny	feature	F=(--quiet --no-verify --no-verify); i=1; git am -t "${F[$i]}" p.patch
+# A key in two parts.
+deny	feature	K=(editor hooksPath); for i in 0 1; do git config "core.${K[$i]}" /dev/null; done
+deny	feature	K=(editor hooksPath=/dev/null); i=1; git -c "core.${K[$i]}" commit --allow-empty -m x
+deny	feature	declare -A K=([hooksPath]=/dev/null); for k in "${!K[@]}"; do git config "core.$k" "${K[$k]}"; done
+allow	feature	K=(user.name user.email); V=(a a@example.com); for i in 0 1; do git config "${K[$i]}" "${V[$i]}"; done
