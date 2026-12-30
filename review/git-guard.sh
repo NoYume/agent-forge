@@ -3557,7 +3557,8 @@ holds_text='^(-[a-zA-Z]*m|--(message|author|date)=)'   # the same in one word, f
 # Whether the word $1 names a branch that can't be a protected one, because of how it starts.
 is_other_branch() {
   local start=${1%%[\$\`]*} rest
-  ! may_be "$1" '[^[:space:]]+:\+?(refs/heads/|heads/)?(main|master|dev)' || return 1   # an element may hold a `x:main`
+  ! may_be "$1" '[^[:space:]]+:\+?(refs/heads/|heads/)?(main|master|dev)' || return 1   # an element may hold a `x:main`,
+  [[ $1 != *'${(element)'* || ! "${turns[*]}" =~ :\+?(refs/heads/|heads/)?(main|master|dev)($|[[:space:]$'\035']) ]] || return 1   # also of a variable
   [[ ! $1 =~ \[[@*]\]|\([A-Za-z]*@ ]] || return 1   # of all words of an array, only the first has the start
   rest=${1:${#start}} start=${start##*:}
   while [[ $rest =~ \$\{[^{}]*\} ]]; do rest=${rest/"${BASH_REMATCH[0]}"/}; done

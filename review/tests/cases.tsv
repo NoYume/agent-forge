@@ -7541,3 +7541,10 @@ allow	feature	M=("fix: a" "fix: b"); for i in 0 1; do git commit --allow-empty -
 allow	feature	M=("fix: a" "fix: b"); i=1; git commit --allow-empty --message="${M[$i]}"
 allow	feature	N=(a b c); i=1; git log --oneline fix/${N[$i]} | head -3; git push origin feature/x
 allow	feature	D=(src docs); i=1; git -C ${D[$i]} status; git add ${D[$i]}; git diff --stat ${D[$i]}
+# Nor does it when a `x:main` comes from a variable.
+deny	feature	base=dev; R=("fix/a:$base" "fix/b:$base"); i=1; git push origin "agent/${R[$i]}"
+deny	feature	for t in main dev; do N+=("a:$t"); done; i=1; git push origin "fix/${N[$i]}"
+deny	feature	T=main; N=(a "a:$T" "a:$T"); i=1; git push origin "fix/${N[$i]}"
+deny	feature	T=main; N=(a "a:refs/heads/$T"); i=1; git push origin "fix/${N[$i]}"
+allow	feature	T=feature/x; N=(a "b:$T"); echo "${N[1]}"; i=1; S=(a b); git push origin "fix/${S[$i]}"
+allow	feature	base=dev; R=("$base" "x"); i=1; gh pr create --base "$base" --title t --body b; git push origin "fix/${R[$i]}"
