@@ -92,30 +92,53 @@
 # When Claude may commit (after the user's approval, or on its own when autonomous) is
 # set by "Agent PR workflow" in ~/agent-forge/global/AGENTS.md; a hook can't tell those apart.
 
-# broken <what is wrong>: refuses with an exit status of 2 and the reason on stderr, which takes no other program. The signal
-# ends the guard also when this runs in a subshell of it. In one of the readings below, where in_reading is a \001, this is
-# its answer instead, which the guard takes in turn.
+# broken <what is wrong>: refuses with an exit status of 2 and the reason on stderr, which takes no other program. In a process
+# whose answer another one takes, where in_reading is a \001, this is its answer instead.
 exec 3>&2   # some calls below send stderr away
+unset in_reading unchecked json end at_end readings self finished no_program   # one from the environment would be dropped again below
 in_reading='' unchecked='The guard could not check this command'
 broken() {
   echo 2>/dev/null || exit 2   # a tool also ends with an error when nobody reads what it writes, as after the time is up
   printf '%s, because %s. Run it once more first. If that ends the same way, tell the user to repair the tool in a terminal of their own, where the guard does not run. The hook that starts the guard is in ~/.claude/settings.json.\n%s' "$unchecked" "$1" "$in_reading" >&3
-  [[ -n $in_reading ]] || kill -s USR1 $$
   exit 2
 }
-trap 'exit 2' USR1
-# The processes that judge the command, each by the number of its pipe, and in $! the one that started last. They end with the
-# guard, also when a signal ends it, and it waits for the end of each pipe, so that none of them writes to one that is closed.
+# The processes that this one takes an answer from, each by the number of its pipe, and in $! the one that started last. They end
+# with it, also when a signal ends it, and it waits for the end of each pipe, so that none of them writes to one that is closed.
 # A command passes only with an `exit 0`. Any other end with a status of 0 means that bash went on after an error.
-readings=()
-trap 'ended=$? last=$BASH_COMMAND; kill "${readings[@]}" $! 2>/dev/null; for each in "${!readings[@]}"; do read -r -t 1 -d "" -u "$each"; done
-  [[ $ended == 2 || $ended$last == "0exit 0" ]] || broken "bash stopped before its end"' EXIT
-{ # When bash 3.2 can't start a process, it leaves the whole command around it. With this brace that is the rest of the file.
+readings=() self='' finished=''   # in bash 3.2, $! is at first the number of such a process itself
+exit() { [[ ${1:-} != 0 ]] || finished=1; builtin exit "$@"; }
+at_end='ended=$?; [[ $! == "$self" ]] || kill $! 2>/dev/null; kill "${readings[@]}" 2>/dev/null
+  for each in "${!readings[@]}"; do read -r -t 1 -d "" -u "$each"; done
+  [[ $ended == 2 || $ended$finished == 01 ]] || broken "bash stopped before its end"
+  [[ $ended == 2 || -z $in_reading ]] || (printf %s "$in_reading")'
+trap "$at_end" EXIT
+no_program="bash can't start a program"
+json=$'{\n  "hookSpecificOutput"' end=$'\n}\n'   # how a refusal starts and ends. What stands around it is an error of bash.
+# take_answer <pipe> [seconds]: takes the answer of the process behind that pipe, and ends with it when it is a refusal. Returns 1
+# when it has no \001 at its end. When bash 3.2 can't start a process in a `$( )` or a pipe, it says so and goes on with an empty
+# text, so nothing passes behind such an error.
+take_answer() {
+  local answer errors
+  IFS= read -r ${2:+-t "$2"} -d $'\001' -u "$1" answer || { printf '%s' "$answer" >&2; return 1; }
+  errors=${answer%%"$json"*} errors=${errors%%"$unchecked"*} answer=${answer:${#errors}}
+  [[ $answer != \{* ]] || errors+=${answer#*"$end"} answer=${answer%%"$end"*}$'\n}'
+  errors=${errors%$'\n'}
+  [[ -n $answer || $errors != *': fork: '* ]] || broken "$no_program"
+  [[ -z $errors ]] || printf '%s\n' "$errors" >&2
+  case $answer in
+    '') ;;
+    \{*) command cat <<<"$answer" || broken "cat is missing or ended with an error"; exit 0 ;;
+    *) printf '%s%s' "$answer" "$in_reading" >&3; exit 2 ;;   # from broken
+  esac
+}
+# The guard itself runs in a process of its own, so that no error in it goes unseen.
+guard() {
+exec 3>&1 2>&1; in_reading=$'\001' self=$!
+trap "$at_end" EXIT; trap 'exit 2' TERM   # without this one, bash 3.2 ends here on a TERM and leaves the readings
 # The guard's tools. Without one it would take a forbidden command for a harmless one, so it refuses. In grep a status of 1
 # means that nothing matches, and the scripts for awk below end with 3 or 4 when they say so. jq reads ~/.jq by itself, and
 # the grep of a Mac takes flags from GREP_OPTIONS, so neither gets those.
 unset GREP_OPTIONS
-no_program="bash can't start a program"
 jq() {   # -e, for the input of the hook, ends with 4 or 5 when that holds no command
   HOME=/dev/null command jq "$@" && return
   case $?$1 in 127*) broken "jq is missing" ;; [45]-e*) broken "the input of the hook holds no command" ;; *) broken "jq ended with an error" ;; esac
@@ -133,7 +156,7 @@ export GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none
 # git ends with 1 for a no, and with 128 also when there is no such folder, no repo, no such branch or none before this one. In a
 # folder that is there, a setting or a commit that it can't read is no such answer.
 git() {
-  # A call may send away what git says, but not that bash can't start it: the last lines of this file look for that.
+  # A call may send away what git says, but not that bash can't start it: take_answer looks for that.
   { (exec git --no-pager -c core.fsmonitor= -c core.hooksPath=/dev/null "$@" 2>&9); } 9>&2 2>&3 && return
   local status=$?
   case $status in 1) ;; 128) [[ ( ${3:-} != config && ${!#} != HEAD ) || ! -d ${2:-} ]] ;; *) false ;; esac || broken "git is missing or ended with an error"
@@ -3499,7 +3522,7 @@ judge() {
   local sets_one='\$\{[A-Za-z_][A-Za-z0-9_]*:?='   # `: ${B:=main}`
   commands=$(read_commands "$1" "$cautious" "$reacts"); status=$?
   # 2 is from broken, and any status but these from a bash that couldn't start the awk.
-  [[ $status == [23] || ( $status == [04] && $'\n'$commands == *$'\n'end ) ]] || give_up
+  [[ $status == [23] || ( $status == [04] && $'\n'$commands == *$'\n'end ) ]] || broken "$no_program"
   while IFS= read -r line; do lines+=("$line"); done <<<"$commands"
   for (( at = 0; at < ${#lines[@]}; at++ )); do
     IFS=$'\037' read -ra words <<<"${lines[at]}"$'\037'   # `read` drops an empty last field
@@ -3814,7 +3837,7 @@ judge_text() {
   if (( cautious )); then given=("$1"); else fill_text "$1"; fi
   [[ $may_run == lines || ! ${given[0]} =~ $starts_changed ]] || deny "$changed_text"
   # When the time is up, a `tr` that is still at work would print that nobody reads its text.
-  text=$(tr '\033\036' '$\n' <<<"${given[0]}" 2>/dev/null) || give_up
+  text=$(tr '\033\036' '$\n' <<<"${given[0]}" 2>/dev/null) || broken "$no_program"
   # In a text, `gh pr merge <n>` has a placeholder, which a shell would take for a file to read and one to write.
   [[ ${2:-} != lines || $text != *'merge <'* ]] || text=$(sed -E 's/(merge )<[[:alnum:]_#-]+>/\1N/g' <<<"$text")
   judge "$text"; status=$?
@@ -3860,18 +3883,20 @@ env_string="The guard doesn't read the string of 'env -S', which env cuts into w
 # interrupt a `printf` of the shell that started it and cut its text off, so each answer is printed by a process of its own.
 answer_of() {
   exec 3>&1 2>/dev/null; in_reading=$'\001'   # bash 3.2 may say that a group can't be made, although it is there
+  trap '[[ -n $finished ]] || broken "$no_program"' EXIT
   ulimit -t 8; set -m
-  trap 'kill -9 -$!; exit' TERM
+  trap 'finished=1; kill -9 -$!; exit' TERM
   for linked in 0 1; do
     (
       exec 2>&1   # an error of bash is a part of the answer, so that it shows only when somebody takes the answer
-      trap 'last=$?$BASH_COMMAND; [[ $last != "0exit 0" ]] || (printf "\001")' EXIT
+      trap '[[ $?$finished != 01 ]] || (printf "\001")' EXIT
       judge "$cmd" || { [[ $? != 3 ]] || give_up; ! { names_one "$cmd" || writes_github; } || deny "$could_not_read"; }   # 3: too long
       (( linked || ! met )) || exit 5
       exit 0
     ) &
     wait $!; [[ $? == 5 ]] || break
   done
+  finished=1
 }
 # What the third reading may read in another way: a `:+`, a default behind an array, a `[1]`, an array that the command
 # fills, an `echo` further on in a substitution, a `#` with a variable in its pattern, an operator with braces in its word,
@@ -3885,19 +3910,11 @@ for reading in 1 2 3; do
     { [[ $cmd == *[\$\`]* ]] && tr '\n' ' ' <<<"$cmd" | grep -Eq "$either"; } || continue
   eval "exec $((reading + 3))< <(answer_of)"; readings[reading+3]=$!   # 3 is taken
 done
-json=$'{\n  "hookSpecificOutput"' end=$'\n}\n'   # how a refusal starts and ends. What stands around it is an error of bash.
-for each in "${!readings[@]}"; do   # the first one that says something counts
-  IFS= read -r -t $(( SECONDS < 7 ? 7 - SECONDS : 1 )) -d $'\001' -u "$each" answer || { printf '%s' "$answer" >&2; give_up; }
-  errors=${answer%%"$json"*} errors=${errors%%"$unchecked"*} answer=${answer:${#errors}}
-  [[ $answer != \{* ]] || errors+=${answer#*"$end"} answer=${answer%%"$end"*}$'\n}'
-  errors=${errors%$'\n'}
-  [[ -n $answer || $errors != *': fork: '* ]] || broken "$no_program"   # what a reading then takes for empty may be anything
-  [[ -z $errors ]] || printf '%s\n' "$errors" >&2
-  case $answer in
-    '') ;;
-    \{*) cat <<<"$answer"; break ;;
-    *) printf '%s' "$answer" >&3; exit 2 ;;   # from broken
-  esac
-done
+for each in "${!readings[@]}"; do take_answer "$each" $(( SECONDS < 7 ? 7 - SECONDS : 1 )) || give_up; done   # the first refusal counts
 exit 0
+}
+{ # When bash 3.2 can't start a process here, it leaves the whole command around it, which is this brace.
+  exec 4< <(guard); readings[4]=$!
+  take_answer 4 || broken "bash stopped before its end"
+  exit 0
 }
