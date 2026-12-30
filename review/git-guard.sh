@@ -1102,6 +1102,7 @@ read_commands() {
     if (line ~ /^(\037(if|while|until|then|do|else|elif|time|!|\{))*\037\[\[(\037|$)/) tests[d + 0] = 1
     if (line ~ /\037\]\]$/) tests[d + 0] = 0
     if (sums) gsub(/\002/, "", line)
+    if (elements && line ~ /\037(mapfile|readarray|read|printf\037-v|set\037[-+][A-Za-z]*A)(\037|$)|\037[{]?[A-Za-z_][A-Za-z0-9_]*\[[^\037]*\]\+?=/) sets = 2   # it may fill an array
     if (other != "" && !others++) { out[++m] = "other"; free++ }
     other = ""
     if (script) runs_text = 1   # a shell with no file reads its input
@@ -1121,7 +1122,8 @@ read_commands() {
       else if (!keep && (bare !~ /^\037(api|[a-z]+\037(view|list|status|diff|checks|watch|download))(\037|$)/ || bare ~ /\037\034?(-[A-Za-z]*[XfF]|--(method|field|raw-field|input)|(-[^\037]*)?[$`{])/)) { keep = 1; if (++calls <= 300) free++ }
     }
     if (!keep && line ~ /[$`]/ && line ~ ("\037" judged_command "(\037|$)")) varies = keep = 1   # `mytool $G push`
-    if (sets && !keep) { if (length(line) > 2000 || ++setters > 300) sets = 0; else free++ }
+    if (sets == 2) line = keep ? line : substr(line, 1, 2000)   # the name of the array is enough
+    if (sets && !keep) { if (length(line) > 2000 || ++setters > (sets == 2 ? 1000 : 300)) sets = 0; else free++ }
     if (keep && (varies || program == "ln" || program ~ takes_command) && ++varied <= 300) free++   # a cheap one: most are no command that is judged here
     later = program in soon && !(place(program) in prints); if (later) { keep = 1; free++ }
     if (keep || sets || (all && line)) {
@@ -1544,6 +1546,8 @@ known() {
     else is_set=0; fi
     before=${rest%%"$whole"*}; rest=${rest:${#before}+${#whole}}
     [[ $is_set == 0 || ( $value != $'\035'* && $op != '['* ) ]] || of_array "$1"
+    # An element without a value stays one, and so does what an operator makes of a whole array.
+    [[ $elements$is_set != 10 || ( $value != $'\035'* && ! $op =~ ^\[(-?[0-9]|[@*]\]:\ ?-?[0-9]) ) ]] || whole="\${(element)${whole#??}"
     if ! operate "$is_set" "$op"; then
       # For the third reading, one in the word of another operator stays there without its braces: `${b#${R}/}` is `${b#$R/}`.
       if [[ $doubting == 1 && -z $op && $whole == *\} && $before =~ \$\{[A-Za-z0-9_]+[^{}]*$ ]]; then rest=$before\$${name#set_}$rest; else filled+=$before$whole; fi
@@ -1559,6 +1563,7 @@ known() {
 pick() {
   local n nth='^\[(-?[1-9][0-9]{0,3}|0)\](.*)$' slice='^(\[[@*]\]): ?(-?[1-9][0-9]{0,3}|0)(:([1-9][0-9]{0,3}|0))?$'
   IFS=$'\035' read -ra items <<<"${1#?}"
+  [[ ${#items[@]} != 1 || ${items[0]} != '${(element)'* ]] || { op=''; return; }   # any word of an array that fill_array filled
   if [[ $2 =~ $nth ]]; then
     n=${BASH_REMATCH[1]} index='[0]' op=${BASH_REMATCH[2]}
     (( n <= 0 || doubting )) || (( n-- ))
@@ -1736,6 +1741,7 @@ set_variable() { # set_variable NAME=value, or NAME+=value
   fi
   if [[ $filled == $'\035'* ]]; then
     arrays=1; (( ${#filled} < 2000 )) || filled=$'\035$\035'
+    [[ $elements != 1 || ! $name =~ ^set_($shell_fills)$ ]] || filled=$'\035${(element)'"${name#set_}"$'[@]}\035'
     # The shell may skip what fills an array, so for the third reading an --auto in one lets no merge pass, but for that of a whole
     # command in one word.
     if (( doubting )); then
@@ -1751,23 +1757,25 @@ set_variable() { # set_variable NAME=value, or NAME+=value
   printf -v "$name" %s "$filled"
   turns+=("$name=$filled")
 }
+# Arrays that a shell fills by itself: the ones that a command waits for, and the others.
+shell_fills='match|reply|MAPFILE|BASH_REMATCH' shell_sets='mbegin|mend|argv|psvar|fignore|watch|(f|cd|man|mail|module_)?path|PIPESTATUS|pipestatus|FUNCNAME|func(file|source)?(stack|trace)|historywords|DIRSTACK|dirstack|GROUPS|BASH_[A-Z]+|COPROC'
 # Whether the command sets the array $1 once, as a whole and with plain words, up to 2000 characters, and has its name nowhere else
-# but behind that, to read it. Then an element with its number written out stays, and `known` takes the word it stands for.
+# but behind that, to read it. No array that a shell fills by itself is one. Then an element with its number written out stays, and
+# `known` takes the word it stands for.
 set_for_good() {
   local names plain="(^|[^A-Za-z0-9_])$1=\\(([^][(){}\$\`*?#\"'\\~;&|<>]|\"[^\"\$\`\\()]*\"|'[^'()]*')*\\)"
   # An array with words for keys, a `${A[1]:=x}`, and an element that stands in front of the array.
   local other="(declare|typeset|local|export|readonly)[^;&|]*[[:space:]]-[A-Za-z]*A|[{]$1\\[[^]]*\\]:*=|[{\$]$1\\[.*$1=\\("
+  [[ ! $1 =~ ^($shell_fills|$shell_sets)$ ]] || return
   names=$(LC_ALL=C sed -E "s/[$][{]?[#!]?$1([^A-Za-z0-9_]|\$)/\1/g" <<<"$cmd" | grep -Eo "(^|[^A-Za-z0-9_])$1([^A-Za-z0-9_]|\$).?")
   [[ $names =~ ^.?$1=\($ && $cmd =~ $plain && ${#BASH_REMATCH} -lt 2000 && ! $cmd =~ $other ]]
 }
 # Puts in hides the sed commands for the arrays that the command names. A `${A[2]}` stays where the array is set_for_good, and with it a
-# `${A[@]:1}`, as far as `pick` reads such numbers. Where `A[1]=x`, `read -a` or `mapfile` fills an array, each use of it is one.
-hides=() fills_words='(mapfile|readarray|set[[:space:]]+-A|read([[:space:]]+-[A-Za-z]+)*[[:space:]]+-[A-Za-z]*[aA])[[:space:]][^;&|<]*'
+# `${A[@]:1}`, as far as `pick` reads such numbers.
+hides=()
 look_at_arrays() {
-  local name n='0|-?[1-9][0-9]{0,3}' any='[A-Za-z_][A-Za-z0-9_]*' key='\[[^]]*\]'
-  for name in $(grep -Eo -e "(^|[^A-Za-z0-9_.{\$])$any\[" -e "[{]$any$key:?=" -e "$fills_words" <<<"$cmd" | sed -E 's/\[.*//; s/-[A-Za-z]+//g' | tr -cs 'A-Za-z0-9_' '\n' | sort -u); do
-    hides+=(-e "s/[\$][{][!=~^]*$name([^A-Za-z0-9_])/\${(element)$name\1/g" -e "s/[\$]$name([^A-Za-z0-9_]|\$)/\${(element)$name}\1/g")
-  done
+  local name n='0|-?[1-9][0-9]{0,3}' any='[A-Za-z_][A-Za-z0-9_]*'
+  for name in ${shell_fills//|/ }; do [[ $cmd != *"$name"* ]] || fill_array "$name"; done
   for name in $(grep -Eo "$any\+?=\(" <<<"$cmd" | tr -d '+=(' | sort -u); do hides+=(-e "s/[\$][{]$name(:[ 0-9\$(-])/\${(element)$name\1/g"); done   # `${A:1:1}` in zsh
   for name in $(grep -Eo "[\$][{]?$any\[" <<<"$cmd" | tr -d '${[' | sort -u); do
     set_for_good "$name" || continue
@@ -1783,6 +1791,27 @@ hide_elements() {
   LC_ALL=C sed -E -e $'s/(\035\034?)\\[[^\035\037]*\\]=/\\1/g' "${hides[@]}" -e "s/([\$][{]$a)\[([@*])\](:?[-=?][^{}]*)?([}]|:?[+])/\1"$'\016\\3\017\\5/g' \
     -e "s/[\$][{][!=~^]*$a\[/\${(element)\1[/g" -e "s/[\$]$a\[/\${(element)\1}[/g" -e $'s/\016/[/g' -e $'s/\017/]/g'
 }
+# For the fourth reading: an array that the command $@ fills (`read -a A`, `mapfile A`, `A[1]=x`) holds from here on one word that only a
+# run would tell. how is the program, or `all` where each name behind it is such an array.
+note_filled() {
+  local each how='' name kind
+  for each; do
+    [[ ! $each =~ (\(element\)|^[{])([A-Za-z_][A-Za-z0-9_]*)\[[^]]*\]:?= ]] || fill_array "${BASH_REMATCH[2]}"   # `${A[1]:=x}`
+    [[ $how != none ]] || continue
+    [[ $each =~ ^[{]?([A-Za-z_][A-Za-z0-9_]*)(\[.*)?$ ]] && name=${BASH_REMATCH[1]} kind=${BASH_REMATCH[2]:0:1} || name=''
+    case $how:$each in
+      :mapfile | :readarray) how=all name=MAPFILE ;;
+      :read | :set | :unset | :printf) how=$each; continue ;;
+      :export | :local | :declare | :readonly | :typeset) how=value; continue ;;
+      read:-*a[A-Za-z_]*) how=all name=${each#-*a} name=${name%%[^A-Za-z0-9_]*} ;;   # `read -raA`
+      read:-*[aA] | set:[-+]*A) how=all name=reply ;;
+      :*=* | :-* | :: | :command | :builtin | :noglob | [a-z]*) ;;
+      *) how=none name='' ;;
+    esac
+    [[ -z $name || ! $how$kind =~ ^all|\[$ ]] || fill_array "$name"
+  done
+}
+fill_array() { set_variable "$1="$'\035${(element)'"$1"$'[@]}\035'; }
 # Where such a word passes: refuses an element of an array among the words $1 when the command has one of the words $2 anywhere.
 no_element() { ! may_be "$@" || deny "$flagged_text"; }
 may_be() { [[ $1 == *'${(element)'* ]] && grep -Eqi -- "(^|[^[:alnum:]_-])($2)([^[:alnum:]_-]|\$)" <<<"$cmd"$'\n'"$typed"; }
@@ -1806,8 +1835,11 @@ spread() {
   raw+=("$1")
 }
 # For a variable whose value the guard no longer knows. The third reading takes an array for an empty one then, as it does
-# for the bare name of any array.
-lose() { is_name "$1" || return 0; if [[ $doubting == 1 && ${!1} == $'\035'* ]]; then printf -v "$1" %s $'\035'; else unset "$1"; fi; }
+# for the bare name of any array, and the fourth for one that the command fills.
+lose() {
+  is_name "$1" || return 0
+  if [[ $doubting$elements == 00 || ${!1} != $'\035'* ]]; then unset "$1"; elif (( elements )); then fill_array "${1#set_}"; else printf -v "$1" %s $'\035'; fi
+}
 # forget <n>: for the end of a loop that a `break` may have ended at any turn. A variable that got a value since the
 # first n in turns may have any of them: the guard takes main, master or dev when that is one, and else none.
 forget() {
@@ -3862,6 +3894,7 @@ judge() {
       esac
       words=("${words[@]:k}") raw=("${raw[@]:k}")
     done
+    (( ! elements )) || note_filled "${words[@]}"
     # sets is 1 where an `A=x` or a `cd` is the shell's own, 2 behind a program that starts the one after it, such as env,
     # and 0 behind a program that isn't known here. first is 0 once a value took the place of a variable.
     sets=1 names=0 runner='' in_env='' bare='' first=1 cleared=$around
@@ -3900,7 +3933,8 @@ judge() {
           (( sets == 1 && ! cautious )) || { names=1; continue; }
           for each in "${words[@]:k+1}"; do
             [[ ! $each =~ $hook_names || ! " ${words[*]} " =~ \ (-[a-zA-Z]*n[a-zA-Z]*|[+][a-z]*x[a-z]*)\  ]] || stays_hooked
-            [[ $each != *=* || ! ${each%%=*} =~ ^[A-Za-z0-9_]+[+]?$ ]] || set_variable "$each"
+            if [[ $elements == 1 && $each == [A-Za-z_]*=\(* ]]; then fill_array "${each%%[+=]*}"   # `declare "A=(x y)"`
+            elif [[ $each == *=* && ${each%%=*} =~ ^[A-Za-z0-9_]+[+]?$ ]]; then set_variable "$each"; fi
             [[ ! $each =~ $holds_command ]] || hold_variable "$each"
           done
           break ;;
@@ -4173,10 +4207,11 @@ answer_of() {
 # and a word that may be none beside a command that moves HEAD or names a folder.
 may_be_empty="[[:space:]]([\$\`]|\"\\\$(@|\\{@|\\{[A-Za-z0-9_]+\\[@))" moves='(checkout|switch|rebase|symbolic-ref|bisect|stash)'
 either='\$\{([A-Za-z0-9_]+(#[^{}]*\$|[^{}]*\$\{)|[^{}]*(\+|[]@*#?!$]:?[-=]|\[[1-9][0-9]*\]))|[A-Za-z0-9_]\+?=\(|(\$\(|`)([^()`]|\(([^()]|\([^()]*\))*\))+(echo|printf)[[:space:]]'"|$moves.*$may_be_empty|$may_be_empty.*$moves|(-C|cd|pushd|branch)([[:space:]<>][^;&|]*)?$may_be_empty"
-an_element='\$\{?[A-Za-z_][A-Za-z0-9_]*\[([^]@*]|[@*]\][^}+])' a_slice='\$\{[A-Za-z0-9_]+:[ 0-9$(-]'
+an_element='\$\{?[A-Za-z_][A-Za-z0-9_]*\[([^]@*]|[@*]\][^}+])'
+fills="[\$][{]?($shell_fills)([^A-Za-z0-9_]|\$)|"'(^|[^A-Za-z0-9_])(mapfile|readarray|set[[:space:]]+[-+][A-Za-z]*A|(read|unset|printf[[:space:]]+-v)[[:space:]]'$'([^\n]*[[:space:]])?["\']?(-[A-Za-z]*[aA]|[A-Za-z_][A-Za-z0-9_]*\\[)|["\'][A-Za-z_][A-Za-z0-9_]*\\+?=\\()' a_slice='\$\{[A-Za-z0-9_]+:[ 0-9$(-]'
 for reading in 1 2 3 4; do
   cautious=$(( reading == 2 )) doubting=$(( reading == 3 )) elements=$(( reading == 4 ))
-  (( ! elements )) || [[ $cmd =~ $fills_words || $cmd == *']='* || $cmd == *']+='* || $cmd =~ $an_element || ( $cmd == *'=('* && $cmd =~ $a_slice ) ]] || continue
+  (( ! elements )) || [[ $cmd =~ $fills || ( $cmd == *'=('* && $cmd == *break* ) || $cmd == *']='* || $cmd == *']+='* || $cmd =~ $an_element || ( $cmd == *'=('* && $cmd =~ $a_slice ) ]] || continue
   (( ! cautious )) || [[ $cmd == *[\$\`{*?[]* || $cmd == *for* || $cmd == *cd* || $cmd == *pushd* || $cmd == *popd* ]] || continue   # both read it alike
   (( ! doubting )) || [[ $cmd == *clone* || $cmd == *submodule*add* || $cmd == *repo*fork* ]] ||
     { [[ $cmd == *[\$\`]* ]] && tr '\n' ' ' <<<"$cmd" | grep -Eq "$either"; } || continue
