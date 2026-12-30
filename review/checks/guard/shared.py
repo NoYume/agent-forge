@@ -56,8 +56,8 @@ CURL = CURL_SENDS | set('AbcCDeEhHKmoPQrtTuUwxXyYz') | {'request', 'upload-file'
 NO = ('false', 'f', '0')
 # A call of GraphQL, for the name of a mutation and its input.
 QUERY = 'mutation { %s(input: {%s}) { clientMutationId } }'
-# A string of GraphQL, or a comment. Each can hold the sign that starts the other one.
-STRING_OR_COMMENT = re.compile(r'("""(?:\\"""|.)*?"""|"(?:\\.|[^"\\\r\n])*")|#[^\r\n]*', re.S)
+# A string of GraphQL, or a comment. Each can hold the sign that starts the other one, and neither calls a mutation.
+STRING_OR_COMMENT = re.compile(r'"""(?:\\"""|.)*?"""|"(?:\\.|[^"\\\r\n])*"|#[^\r\n]*', re.S)
 
 
 def call_of(kind: str) -> str:
@@ -170,4 +170,4 @@ def mutates(note: Note, *names: str) -> bool:
     method, paths, flags = api_call(note)
     mutation = re.compile(r'\s*mutation\b.*\b(%s)\s*\(' % '|'.join(names), re.S)
     return method == 'POST' and any(re.fullmatch(r'(https://api\.github\.com)?/?graphql/?', path) for path in paths) and any(
-        name == 'query' and mutation.match(STRING_OR_COMMENT.sub(lambda part: part[1] or ' ', value)) for name, value in sent(note, flags))
+        name == 'query' and mutation.match(STRING_OR_COMMENT.sub(' ', value)) for name, value in sent(note, flags))
