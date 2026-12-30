@@ -1348,6 +1348,10 @@ deny	feature	/opt/$V/bin/bash -c 'git push origin main'
 deny	feature	/opt/$V/bin/ssh host 'git push origin main'
 deny	feature	$V/bin/bash -c 'git push origin main'
 allow	feature	$V/bin/bash -c 'git push origin feature/x'
+# A shell takes no name with brackets for the variable of a loop. The guard looks up no value for one.
+allow	feature	for "x[1]" in a b; do git checkout ${x[1]} docs/readme; done; git push origin feature/x
+deny	feature	for "x[1]" in a b; do git checkout ${x[1]} main; done; git push origin main
+deny	feature	for "x[1]" in a; do git switch ${x[1]} main; done; git commit -m x
 # A loop in a text that a shell runs, after a `cd` that this text waits for.
 allow	main	git fetch && cd ../feature && bash -c 'for f in a b; do git add $f; done; git commit -m x'
 # A default in a default, and one for an argument of the script.
