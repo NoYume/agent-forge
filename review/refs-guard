@@ -255,7 +255,7 @@ left() {
   stashed="git has stashed your changes. After the first command git stash list has them, and the last one brings them back."
   for kind in rebase-merge rebase-apply; do
     # git writes the branch's name for a rebase with --apply only when that stops.
-    [ "$verb" = rebase ] && [ -d "$dir/$kind" ] && [ ! -f "$dir/$kind/applying" ] && [ "$(cat "$dir/$kind/head-name" 2>/dev/null || echo "$ref")" = "$ref" ] || continue
+    [ "$verb" = rebase ] && [ -d "$dir/$kind" ] && [ "$(cat "$dir/$kind/head-name" 2>/dev/null || echo "$ref")" = "$ref" ] || continue
     way="git rebase --quit && git switch $branch"
     if [ -f "$dir/$kind/autostash" ]; then half rebase "$way && $pop" "$stashed"
     elif [ "$kind" = rebase-merge ]; then half rebase "git rebase --abort"
