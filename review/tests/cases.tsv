@@ -7375,6 +7375,32 @@ allow	feature	labels=(bug docs); gh api repos/o/r/issues/5/labels -f "labels[]=$
 deny	feature	fix=(fix/a fix/b); read fix <<< main; git push origin "${fix[0]}"
 deny	feature	fix=(fix/a fix/b); eval "fix=main"; git push origin "${fix[0]}"
 allow	feature	for i in 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 2; do git push origin "fix/${s[$i]}"; done
+# Behind a `--`, a push and a switch read names. A checkout and a commit read files there.
+deny	feature	git switch -- main && git commit -m x
+deny	feature	b=main; git switch -- "$b" && git commit -m x
+deny	feature	git push origin -- main
+deny	feature	B=(fix/a main main); i=1; git push origin -- "${B[$i]}"
+deny	feature	B=(fix/a main main); i=1; git push -- origin "${B[$i]}"
+deny	feature	B=(fix/a main); for i in "${!B[@]}"; do git push -u origin -- "${B[$i]}"; done
+deny	feature	B=(fix/a main main); i=1; git send-pack ../r -- "${B[$i]}"
+deny	feature	git push origin -- "${(L)B}"
+deny	feature	B=(fix/a main main); i=1; git switch -- "${B[$i]}" && git commit -m x
+deny	feature	B=(fix/a main main); i=1; git checkout "${B[$i]}" -- && git commit -m x
+allow	feature	git push origin -- feature/x
+allow	feature	git switch -- feature/y && git commit -m x
+allow	feature	B=(a b); git push origin -- "fix/${B[$i]}"
+allow	feature	files=(a b); git checkout HEAD -- "${files[$i]}" && git commit -m x -- "${files[$i]}"
+allow	feature	shas=(a b); for i in 0 1; do git checkout "${shas[$i]}" -- a.txt b.txt; done; git commit -m x
+# Only the flags of a commit that take a text have one behind them.
+deny	feature	F=(--allow-empty --no-verify --no-verify); i=1; git commit -minit "${F[$i]}"
+deny	feature	B=(fix/a main main); i=1; git push origin -ot "${B[$i]}"
+allow	feature	m=("docs: a" b); git commit -qam "${m[$i]}" && git push origin feature/x
+# What stands in front of an element rules nothing out where the element may hold a `:main` or more than one word.
+deny	feature	names=(a a:main a:main); i=1; git push origin "fix/${names[$i]}"
+deny	feature	names=(a a:refs/heads/dev); i=1; git push origin "fix/${names[$i]}"
+deny	feature	mapfile -t A < <(printf '%s\n' x main); git push origin "fix/${A[@]}"
+deny	feature	A=(x main); git push origin "fix/${(@)A[1,-1]}"
+allow	feature	names=(a b); i=1; git push origin "fix/${names[$i]}"; docker run x:latest
 # A text in double quotes may hold escaped ones. What a shell would run in it stays judged.
 allow	feature	git commit -m "docs: \"gh pr merge --admin\" is refused"
 allow	feature	git commit -m "docs: 'gh pr merge --admin' is refused"
