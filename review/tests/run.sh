@@ -597,6 +597,16 @@ quick "25 pairs of empty braces after a push spelled with one" deny "git pu{s,}h
 quick "300 choices in braces" allow "git add $(times '{a,b,c} ' 100); git commit -m x"
 quick "30000 variables in one word after env" deny "env X=1 $(times '${x}y' 30000); git push origin main"
 quick "30000 variables in one word" deny "git push origin main $(times '${x}y' 30000)"
+# Texts that a pattern can take minutes for in the locale of a Linux.
+quick "a path of 100KB" allow "ls $(times 'a/' 50000)"
+quick "14000 substitutions in each other" deny "echo $(times '$(echo ' 14000)a$(times ')' 14000); git push origin main"
+quick "a text with 10000 words git and env" allow "echo '$(times 'env x git ' 10000)'"
+quick "a text with 50000 dollar signs, and a push" allow "echo '$(times '$' 50000)'; git push origin feature/x"
+quick "a word of 50000 variables, and a push" allow "echo $(times '$a$b' 25000); git push origin feature/x"
+# The guard reads bytes, but cuts a value by letters, as the shell does.
+utf8=$(locale -a | awk 'tolower($0) ~ /^(c|en_us)\.utf-?8$/ { name = $0 } END { print name }')
+LC_ALL=$utf8 quick "main behind a letter of two bytes" deny "B=ümain; git push origin \"\${B:1}\""
+LC_ALL=$utf8 quick "what is behind the first letter of main" allow "B=ümain; git push origin \"\${B:2}\""
 quick "a line of 6000 words in a script whose quote stays open" deny "cat > x.sh <<'EOF'
 echo \"it's
 git push origin main $(times 'x ' 6000)
