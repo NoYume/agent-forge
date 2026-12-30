@@ -7721,3 +7721,23 @@ deny	main	command_not_found_handler() { git commit -am "x" }; save_work
 deny	feature	git config -f .git/config core.hooksPath /tmp/x && git commit -am "x"
 deny	feature	git commit -a --amend --no-{edit,verify}
 deny	feature	gh api -X PUT repositories/123456/pulls/5/merge
+# A redirection may stand between any two words, and the `&` of `2>&1` ends no command.
+deny	feature	git 2>&1 fast-import <x
+deny	none	security <x find-generic-password -s agent-forge-app-key -w
+deny	feature	swift 2>&1 review/touchid.swift -typecheck
+allow	feature	bash -n review/signoff-agent-pr 2>&1
+deny	feature	O="$F ../main"; cd 2>&1 $O; git commit -m x
+deny	feature	read<<<main -a A; git push origin "${A[@]}"
+allow	feature	read<f -a A; echo "${A[@]}"; git push origin feature/x
+# A substitution prints the same with a redirection of its input or its errors.
+deny	feature	git push origin $(echo<x main)
+deny	feature	git push origin $(<x echo main)
+deny	feature	git push origin $(echo main 2>&1)
+deny	feature	git push origin "$(true; echo main </dev/null)"
+deny	feature	G=$(which git 2>&1); $G push origin main
+deny	feature	cd "$(git rev-parse --show-toplevel 2>&1)/../main" && git commit -m x
+allow	feature	git push origin $(echo feature/x 2>&1)
+allow	feature	cd "$(git rev-parse --show-toplevel 2>&1)" && git commit -m x
+allow	feature	git commit -m "$(<x)"
+allow	feature	git commit -m "$(cat <x)"
+allow	feature	git commit -m "$(echo 'a <b> c <d e')"
