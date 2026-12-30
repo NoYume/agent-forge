@@ -545,7 +545,7 @@ refused "a new project: a remote that has a main already" 'git push --force orig
 fresh; git branch -q dev origin/dev
 passes "delete: a local dev that the remote has" 'git branch -D dev && git switch dev && git switch main'
 for option in '-q -D' -qD -Dq -df '--delete --force'; do passes "delete: with git branch $option" "git branch $option dev && git switch dev && git switch main"; done
-passes "delete: together with a branch of its own" 'git branch feature/z && git branch -D feature/z dev && git switch dev && git switch main'
+passes "delete: together with a branch of its own" 'git branch feature/z && git branch --no-column -D feature/z dev && git switch dev && git switch main'
 passes "delete: behind a setting with a space" 'git -c user.name="A B" branch -D dev && git switch dev && git switch main'
 passes "delete: the same from another folder" "cd / && git -C '$tmp/w/r' branch -D dev"
 refused "delete: with a fetch that removes what the remote doesn't have" 'git fetch --deepen=1 --prune origin "refs/heads/none/*:refs/heads/*"'
