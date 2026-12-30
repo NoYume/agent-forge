@@ -6441,6 +6441,7 @@ deny	main	git merge --no-ff origin/main
 deny	main	git merge "$B"
 deny	main	B=other; git merge $B
 deny	main	git merge FETCH_HEAD
+deny	main	git merge --ff-only origin/HEAD
 deny	main	git merge docs/main
 deny	main	git -c merge.ff=only merge other
 deny	feature	git switch main && git merge feature/x
