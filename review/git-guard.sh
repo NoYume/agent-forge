@@ -1516,8 +1516,9 @@ shopt -u patsub_replacement 2>/dev/null   # bash 5.2 gives an `&` in the replace
 # into a folder that is there as one that works when something in front of it may have emptied the folder (new_clone). It
 # also counts the words of an array from 0, and where it can't tell what a `#` cuts off the name of a branch, it takes that for
 # the remote in front.
-# A fourth, elements=1, takes each element of an array for a word that only a run would tell (hide_elements).
-cautious=0 doubting=0 elements=0
+# A fourth, elements=1, takes each element of an array for a word that only a run would tell (hide_elements). The fifth is the same, but
+# it counts the words of an array from 0, for a command that has a number written out.
+cautious=0 doubting=0 elements=0 from_zero=0
 # Whether $1 can be the name of a variable. bash runs a `$( )` that stands in the brackets of a name, when it looks up the
 # variable, sets it or takes it for a number. So each function that gets a name out of the command asks this first.
 is_name() { [[ $1 =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; }
@@ -1581,7 +1582,7 @@ pick() {
   [[ ${#items[@]} != 1 || ${items[0]} != '${(element)'* ]] || { op=''; return; }   # any word of an array that fill_array filled
   if [[ $2 =~ $nth ]]; then
     n=${BASH_REMATCH[1]} index='[0]' op=${BASH_REMATCH[2]}
-    (( n <= 0 || doubting )) || (( n-- ))
+    (( n <= 0 || from_zero )) || (( n-- ))
   elif [[ $2 =~ $slice ]]; then n=${BASH_REMATCH[2]} index=${BASH_REMATCH[1]} op=''
   else return; fi
   (( n >= 0 )) || (( n += ${#items[@]} ))
@@ -1986,7 +1987,7 @@ start_loop() {
   (( ${#given[@]} )) || given=(\$)
   loop_at+=("$at") loop_name+=("$name") loop_next+=("${#values[@]}") loop_from+=("${#turns[@]}") loop_full+=("$full")
   for word in "${given[@]}"; do
-    if [[ $word == *[*?[]* && $word != *'${(element)'* && ! $word =~ $blank ]]; then
+    if [[ $word == *[*?[]* && $word != *'${('* && ! $word =~ $blank ]]; then
       [[ $word == "$last" ]] || { name_of "$here" "$word"; missing=$? last=$word; }
       (( ! missing )) || values+=("$word")   # one that names nothing stays as it is
       word=${named:-\$}
@@ -4207,6 +4208,7 @@ answer_of() {
   ulimit -t 8; set -m
   trap 'finished=1; kill -9 -$!; exit' TERM
   (( ! elements )) || { flagged_text=$element_text; look_at_arrays; }
+  (( ! elements || ! from_zero || ${#hides[@]} )) || { printf '\001'; exit 0; }   # no element stays, so it reads what the fourth reads
   for linked in 0 1; do
     (
       exec 2>&1   # an error of bash is a part of the answer, so that it shows only when somebody takes the answer
@@ -4224,10 +4226,11 @@ answer_of() {
 # and a word that may be none beside a command that moves HEAD or names a folder.
 may_be_empty="[[:space:]]([\$\`]|\"\\\$(@|\\{@|\\{[A-Za-z0-9_]+\\[@))" moves='(checkout|switch|rebase|symbolic-ref|bisect|stash)'
 either='\$\{([A-Za-z0-9_]+(#[^{}]*\$|[^{}]*\$\{)|[^{}]*(\+|[]@*#?!$]:?[-=]|\[[1-9][0-9]*\]))|[A-Za-z0-9_]\+?=\(|(\$\(|`)([^()`]|\(([^()]|\([^()]*\))*\))+(echo|printf)[[:space:]]'"|$moves.*$may_be_empty|$may_be_empty.*$moves|(-C|cd|pushd|branch)([[:space:]<>][^;&|]*)?$may_be_empty"
-an_element='\$\{?[A-Za-z_][A-Za-z0-9_]*\[([^]@*]|[@*]\][^}+])'
+an_element='\$\{?(\(z\)|[=~^!])*[A-Za-z_][A-Za-z0-9_]*\[([^]@*]|[@*]\]([^}+]|$))'
 fills="[\$][{]?($shell_fills)([^A-Za-z0-9_]|\$)|"'(^|[^A-Za-z0-9_])(mapfile|readarray|set[[:space:]]+[-+][A-Za-z]*A|(read|unset|printf[[:space:]]+-v)[[:space:]]'$'([^\n]*[[:space:]])?["\']?(-[A-Za-z]*[aA]|[A-Za-z_][A-Za-z0-9_]*\\[)|["\'][A-Za-z_][A-Za-z0-9_]*\\+?=\\()' a_slice='\$\{[A-Za-z0-9_]+:[ 0-9$(-]'
-for reading in 1 2 3 4; do
-  cautious=$(( reading == 2 )) doubting=$(( reading == 3 )) elements=$(( reading == 4 ))
+for reading in 1 2 3 4 5; do
+  cautious=$(( reading == 2 )) doubting=$(( reading == 3 )) elements=$(( reading > 3 )) from_zero=$(( reading == 3 || reading == 5 ))
+  (( reading < 5 )) || [[ $cmd =~ [A-Za-z0-9_]\[[1-9] ]] || continue
   (( ! elements )) || [[ $cmd =~ $fills || ( $cmd == *'=('* && $cmd == *break* ) || $cmd == *']='* || $cmd == *']+='* || $cmd =~ $an_element || ( $cmd == *'=('* && $cmd =~ $a_slice ) ]] || continue
   (( ! cautious )) || [[ $cmd == *[\$\`{*?[]* || $cmd == *for* || $cmd == *cd* || $cmd == *pushd* || $cmd == *popd* ]] || continue   # both read it alike
   (( ! doubting )) || [[ $cmd == *clone* || $cmd == *submodule*add* || $cmd == *repo*fork* ]] ||
