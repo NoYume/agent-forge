@@ -364,6 +364,7 @@ settings true true curl -X DELETE 'https://api.github.com/repos/o/r?a=b'
 settings false false gh repo view delete/r
 settings false false gh repo list
 settings true true gh api graphql -f query='mutation { updateRepository(input: {repositoryId: "x", hasIssuesEnabled: false}) { clientMutationId } }'
+settings true true gh api graphql -f query=$'# x\nmutation { archiveRepository(input: {repositoryId: "x"}) { clientMutationId } }'
 settings false false gh api graphql -f query='query { repository(owner: "o", name: "r") { id } }'
 merges true true gh pr merge 5
 merges true true gh pr -t x merge 5 --rebase
@@ -420,6 +421,10 @@ merges false false curl -X PUT https://example.com/repos/o/r/pulls/5/merge
 merges true true gh api graphql -f query='mutation($id: ID!) { mergePullRequest(input: {pullRequestId: $id}) { clientMutationId } }' -f id=x
 merges true true gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {pullRequestId: "x"}) { clientMutationId } }'
 merges true true curl https://api.github.com/graphql -d '{"query": "mutation { mergePullRequest(input: {pullRequestId: 5}) { clientMutationId } }"}'
+merges true true gh api graphql -f query=$'# squash\nmutation { mergePullRequest(input: {pullRequestId: "x"}) { clientMutationId } }'
+merges true true curl https://api.github.com/graphql -d '{"query": "# say \"x\nmutation { mergePullRequest(input: {pullRequestId: 5}) { clientMutationId } }"}'
+merges true true gh api graphql -f query='mutation { addComment(input: {subjectId: "x", body: "#5"}) { clientMutationId } mergePullRequest(input: {pullRequestId: "x"}) { clientMutationId } }'
+merges false false gh api graphql -f query=$'mutation { # mergePullRequest(\n addComment(input: {subjectId: "x", body: "y"}) { clientMutationId } }'
 merges false false gh api graphql -f query='mutation { addComment(input: {subjectId: "x", body: "y"}) { clientMutationId } }'
 merges false false curl https://api.github.com/graphql -d '{"query": "query { viewer { login } }"}'
 merges true true gh variable set -b on agent_automerge
