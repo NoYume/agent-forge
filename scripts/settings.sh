@@ -51,9 +51,9 @@ defs='def swap_folder($from; $to): if type == "string" and startswith($from + "/
 # The owned keys of the live file, plus the hook groups and variables no other tool owns. git reads one list of GIT_CONFIG
 # variables, and a value in it can be a password. With another tool's in it, the script neither shows, copies nor replaces any.
 extract() {
-  jq --argjson owned "$owned" --arg foreign "$foreign" --argjson ours "$ours" --arg claude "$CLAUDE" "$defs"'
+  jq --argjson owned "$owned" --arg foreign "$foreign" --argjson ours "$vars" --arg claude "$CLAUDE" "$defs"'
     if any(.hooks[]?[]?; mixed) then error("a hook group mixes agent-forge hooks with another tool'"'"'s")
-      elif wrong_config then error("env holds " + wrong_config)
+      elif ($ours | index("GIT_CONFIG_COUNT")) and wrong_config then error("env holds " + wrong_config)
       else . end
     | . as $s
     | reduce $owned[] as $k ({}; if ($s | has($k)) then .[$k] = $s[$k] else . end)
@@ -178,6 +178,11 @@ if [[ ${1:-} == try ]]; then works "$2" || { echo "$why"; exit 1; }; exit 0; fi
 if [[ ${1:-} == unfit ]]; then unfit || exit 1; echo "$why"; exit 0; fi
 [[ -f $live && ! -L $live ]] || { echo "settings.sh: $live must be a regular file" >&2; exit 1; }
 cmd=${1:-status}
+# How many of git's settings the live file announces, when the hook is among them. git ends with an error when the number is wrong.
+listed=$(jq -r '.env // {} | if any(.[]; tostring | startswith("hook.agent-forge-")) then .GIT_CONFIG_COUNT // 0 else empty end' "$live")
+# A machine that can't use refs-guard gets none of its variables, so there another tool's are in nobody's way.
+vars=$ours
+if [[ -z $listed ]] && unfit; then vars=$(jq -c 'map(select(startswith("GIT_CONFIG_") | not))' <<<"$ours"); fi
 
 if [[ $cmd == pull ]]; then
   before=$(wrapper 2>/dev/null) || before=''
@@ -211,8 +216,6 @@ inlive=$(jq -r '.env.CLAUDE_CODE_SHELL_PREFIX // empty' "$live")   # the wrapper
 # Whether the live file names refs-guard as settings/claude.json does: on or off, and none when that has no hook for git.
 hook=$(jq -r --argjson ours "$ours" --arg foreign '' --arg claude "$CLAUDE" --slurpfile live "$live" "$defs"'
   [our_env("$HOME/.claude"; $claude), $live[0].env // {}] | map(git_config) | if .[0] == {} then "none" elif .[0] == .[1] then "on" else "off" end' "$mine")
-# How many of git's settings the live file announces, when the hook is among them. git ends with an error when the number is wrong.
-listed=$(jq -r '.env // {} | if any(.[]; tostring | startswith("hook.agent-forge-")) then .GIT_CONFIG_COUNT // 0 else empty end' "$live")
 # stops: git starts the file for every commit and fetch, and takes its error for a refusal, as it does with a path that has a
 # space. Here the file is asked about a branch x.
 if [[ $hook == on && $CLAUDE == *[[:space:]]* ]]; then hook=stops
@@ -273,8 +276,8 @@ case $cmd in
     fi
     # Every command of every session runs through the wrapper, so one that doesn't work is never added. One that is live stays,
     # because only the owner switches the protection off.
-    rc=0 pushing=$ours done="in sync" said=''
-    if [[ -n $prefix ]] && ! about_wrapper; then rc=1 said=$about pushing=$(jq -c '. - ["CLAUDE_CODE_SHELL_PREFIX"]' <<<"$ours"); fi
+    rc=0 pushing=$vars done="in sync" said=''
+    if [[ -n $prefix ]] && ! about_wrapper; then rc=1 said=$about pushing=$(jq -c '. - ["CLAUDE_CODE_SHELL_PREFIX"]' <<<"$vars"); fi
     # A refs-guard that doesn't work leaves the live file, because git would refuse every commit and fetch.
     if [[ $hook != none ]] && ! about_hook; then
       rc=1 state=unpushed said+=${said:+$'\n'settings: }$about
