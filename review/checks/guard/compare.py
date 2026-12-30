@@ -55,7 +55,8 @@ SETS = ('pushes', 'hooks', 'settings', 'merges')
 REAL_GIT = ('pushes', 'hooks')
 # The options are the ones that Claude Code sets. The `wait` is for what a command leaves running in the background. A coproc that
 # reads its input to the end stops only when the shell gives up its own end of it, so that comes first. bash numbers these ends
-# from 63 down, and what a command itself opens is mostly below 10. In zsh only another coproc closes them.
+# from 63 down. The line closes what the command itself opened from 10 to 63 too. So a trap that fires after it and writes there
+# fails, and what depends on that write isn't seen. In zsh only another coproc closes these ends.
 SHELLS = {
     'bash': ['bash', '-c', 'eval "$1"\nexec %s\nwait' % ' '.join('%d>&-' % number for number in range(10, 64)), 'bash'],
     'zsh': ['zsh', '-f', '-c', 'setopt noequals nobareglobqual nohashdirs\neval "$1"\ntrue >&p && coproc :\nwait', 'zsh'],
