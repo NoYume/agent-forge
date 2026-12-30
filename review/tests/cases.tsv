@@ -7496,3 +7496,21 @@ deny	feature	git checkout \{nl}  $F \{nl}  main && git commit -m x
 allow	feature	read \{nl}  -r -a B <<< "a b"; echo "${B[1]}"; git push origin feature/x
 allow	feature	read \{nl}  -r B <<< "feature/x"; git push origin feature/x
 allow	feature	mapfile \{nl}  -t B < list.txt; printf '%s\n' "${B[@]}"; git commit -m x
+# Other ways to fill one.
+deny	feature	declare -a B='(main)'; git push origin "${B[@]}"
+deny	feature	declare -a branches='(main)'; git push origin "${branches[@]}"
+deny	feature	declare -a B="(x main)"; git push origin "${B[1]}"
+deny	feature	local -a B+='(main)'; git push origin "${B[@]}"
+deny	feature	typeset -a B='(main)'; for b in "${B[@]}"; do git push origin "$b"; done
+deny	feature	printf -v'B[0]' %s main; git push origin "${B[@]}"
+deny	feature	printf -vB[0] %s main; git push origin "${B[@]}"
+deny	feature	builtin printf -v"B[0]" %s main; git push origin "${B[@]}"
+deny	feature	[[ $ref =~ '[a-z]+$' ]] && git push origin $MATCH
+deny	feature	[[ $ref =~ '[a-z]+$' ]] && git push origin "$MATCH"
+deny	feature	: ${B[1]::=main}; git push origin $B
+deny	feature	B=(x main main); git push origin ${B:	1:1}
+deny	feature	B=(x main main); git push origin ${B:{nl}1:1}
+allow	feature	[[ $ref =~ '[a-z]+$' ]] && echo "$MATCH" && git push origin feature/x
+allow	feature	declare -a B='(a b)'; echo "${B[@]}"; git push origin feature/x
+allow	feature	printf -v B %s feature/x; git push origin "$B"
+allow	feature	note="(first)"; git commit -m "$note"

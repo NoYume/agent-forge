@@ -984,7 +984,7 @@ read_commands() {
         if (value && last ~ /[IJ]$/) swap = word
         else if (!value && word ~ /^(-[^EIJLPRSadnsi-]*[IJi]|--replace=)./) { swap = word; sub(/^(-[^EIJLPRSadnsi-]*[IJi]|--replace=)/, "", swap) }
       }
-      if (match(word, /[$][{][A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?:?=/)) { sets = 1; name = substr(word, RSTART + 2, RLENGTH - 3); sub(/(\[.*)?:?$/, "", name); ours[name] }
+      if (match(word, /[$][{][A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?:*=/)) { sets = 1; name = substr(word, RSTART + 2, RLENGTH - 3); sub(/(\[.*)?:*$/, "", name); ours[name] }
       if (word ~ /^([^=]*\/)?(git(-[a-z-]+)?|cd|pushd|popd|eval|curl|ssh|watch|parallel)$/ || (program ~ takes_command && word ~ /[ \t\036$`]/) || (front && word ~ /^(trap|([^=]*\/)?(rm|mv|mkdir))$|^[^=]*[$`]/) || ((at || last ~ /^[+]/) && word ~ /GIT_/)) keep = 1
       if (idle) script = 0
       else if (script && word !~ /^[-+]/ && script != 2) { runs_file(word); script = 0 }   # the first word after a shell that is no option
@@ -1114,7 +1114,7 @@ read_commands() {
     if (line ~ /^(\037(if|while|until|then|do|else|elif|time|!|\{))*\037\[\[(\037|$)/) tests[d + 0] = 1
     if (line ~ /\037\]\](\037|$)/) tests[d + 0] = 0
     if (sums) gsub(/\002/, "", line)
-    if (elements && line ~ /\037(mapfile|readarray|read|printf\037-v|set\037[-+][A-Za-z]*A)(\037|$)|\037[{]?[A-Za-z_][A-Za-z0-9_]*\[[^\037]*\]\+?=/) sets = 2   # it may fill an array
+    if (elements && line ~ /\037(mapfile|readarray|read|printf\037-v[^\037]*|set\037[-+][A-Za-z]*A)(\037|$)|\037[{]?[A-Za-z_][A-Za-z0-9_]*\[[^\037]*\]\+?=/) sets = 2   # it may fill an array
     if (other != "" && !others++) { out[++m] = "other"; free++ }
     other = ""
     if (script) runs_text = 1   # a shell with no file reads its input
@@ -1782,7 +1782,7 @@ set_variable() { # set_variable NAME=value, or NAME+=value
   turns+=("$name=$filled")
 }
 # Arrays that a shell fills by itself: the ones that a command waits for, and the others.
-shell_fills='match|reply|MAPFILE|BASH_REMATCH' shell_sets='mbegin|mend|argv|psvar|fignore|watch|(f|cd|man|mail|module_)?path|PIPESTATUS|pipestatus|FUNCNAME|func(file|source)?(stack|trace)|historywords|DIRSTACK|dirstack|GROUPS|BASH_[A-Z]+|COPROC'
+shell_fills='match|MATCH|reply|MAPFILE|BASH_REMATCH' shell_sets='mbegin|mend|argv|psvar|fignore|watch|(f|cd|man|mail|module_)?path|PIPESTATUS|pipestatus|FUNCNAME|func(file|source)?(stack|trace)|historywords|DIRSTACK|dirstack|GROUPS|BASH_[A-Z]+|COPROC'
 # Whether the command sets the array $1 once, as a whole and with plain words, up to 2000 characters, and has its name nowhere else
 # but behind that, to read it, or in a path, a flag or a command of git. No array that a shell fills by itself is one. Then an
 # element with its number written out stays, and `known` takes the word it stands for.
@@ -1801,7 +1801,7 @@ hides=() stays=0
 look_at_arrays() {
   local name n='0|-?[1-9][0-9]{0,3}' any='[A-Za-z_][A-Za-z0-9_]*'
   for name in ${shell_fills//|/ }; do [[ $cmd != *"$name"* ]] || fill_array "$name"; done
-  for name in $(grep -Eo "$any\+?=\(" <<<"$cmd" | tr -d '+=(' | sort -u); do hides+=(-e "s/[\$][{]$name(:[ 0-9\$(-])/\${(element)$name\1/g"); done   # `${A:1:1}` in zsh
+  for name in $(grep -Eo "$any\+?=\(" <<<"$cmd" | tr -d '+=(' | sort -u); do hides+=(-e "s/[\$][{]$name(:[[:space:]"$'\036'"0-9\$(-]|:\$)/\${(element)$name\1/g"); done   # `${A:1:1}` in zsh
   name='(declare|typeset|local|export|readonly)[^;&|]*[[:space:]]-[A-Za-z]*A'
   [[ ! $cmd =~ $name ]] || return 0   # an array with words for keys
   for name in $(grep -Eo "[\$][{]?$any\[" <<<"$cmd" | tr -d '${[' | sort -u); do
@@ -1824,13 +1824,15 @@ hide_elements() {
 note_filled() {
   local each how='' name kind
   for each; do
-    [[ ! $each =~ (\(element\)|^[{])([A-Za-z_][A-Za-z0-9_]*)\[[^]]*\]:?= ]] || fill_array "${BASH_REMATCH[2]}"   # `${A[1]:=x}`
+    [[ ! $each =~ (\(element\)|^[{])([A-Za-z_][A-Za-z0-9_]*)\[[^]]*\]:*= ]] || fill_array "${BASH_REMATCH[2]}"   # `${A[1]:=x}`, and zsh's `::=`
     [[ $how != none ]] || continue
+    [[ $how != printf ]] || each=${each#-v}   # the name may stand right behind it
     [[ $each =~ ^[{]?([A-Za-z_][A-Za-z0-9_]*)(\[.*)?$ ]] && name=${BASH_REMATCH[1]} kind=${BASH_REMATCH[2]:0:1} || name=''
     case $how:$each in
       :mapfile | :readarray) how=all name=MAPFILE ;;
       :read | :set | :unset | :printf) how=$each; continue ;;
       :export | :local | :declare | :readonly | :typeset) how=value; continue ;;
+      value:[A-Za-z_]*=\(*) name=${each%%=*} name=${name%+} kind=[ ;;   # `declare -a B='(x)'`
       read:-*a[A-Za-z_]*) how=all name=${each#-*a} name=${name%%[^A-Za-z0-9_]*} ;;   # `read -raA`
       read:-*[aA] | set:[-+]*A) how=all name=reply ;;
       :*=* | :-* | :: | :command | :builtin | :noglob | [a-z]*) ;;
@@ -4244,7 +4246,7 @@ answer_of() {
 may_be_empty="[[:space:]]([\$\`]|\"\\\$(@|\\{@|\\{[A-Za-z0-9_]+\\[@))" moves='(checkout|switch|rebase|symbolic-ref|bisect|stash)'
 either='\$\{([A-Za-z0-9_]+(#[^{}]*\$|[^{}]*\$\{)|[^{}]*(\+|[]@*#?!$]:?[-=]|\[[1-9][0-9]*\]))|[A-Za-z0-9_]\+?=\(|(\$\(|`)([^()`]|\(([^()]|\([^()]*\))*\))+(echo|printf)[[:space:]]'"|$moves.*$may_be_empty|$may_be_empty.*$moves|(-C|cd|pushd|branch)([[:space:]<>][^;&|]*)?$may_be_empty"
 an_element='\$\{?(\(z\)|[=~^!])*[A-Za-z_][A-Za-z0-9_]*\[([^]@*]|[@*]\]([^}+]|$))'
-fills="[\$][{]?($shell_fills)([^A-Za-z0-9_]|\$)|"'(^|[^A-Za-z0-9_])(mapfile|readarray|set[[:space:]]+[-+][A-Za-z]*A|(read|unset|printf[[:space:]]+-v)[[:space:]]'$'([^\n]*[[:space:]])?["\']?(-[A-Za-z]*[aA]|[A-Za-z_][A-Za-z0-9_]*\\[)|["\'][A-Za-z_][A-Za-z0-9_]*\\+?=\\()' a_slice='\$\{[A-Za-z0-9_]+:[ 0-9$(-]'
+fills="[\$][{]?($shell_fills)([^A-Za-z0-9_]|\$)|"'(^|[^A-Za-z0-9_])(mapfile|readarray|set[[:space:]]+[-+][A-Za-z]*A|printf[[:space:]]+-v[[:space:]]*["'\'']?[A-Za-z_][A-Za-z0-9_]*\[|(read|unset)[[:space:]]'$'([^\n]*[[:space:]])?["\']?(-[A-Za-z]*[aA]|[A-Za-z_][A-Za-z0-9_]*\\[)|["\'][A-Za-z_][A-Za-z0-9_]*\\+?=\\()|=["\']\\(' a_slice='\$\{[A-Za-z0-9_]+:[[:space:]0-9$(-]'
 # Each is looked for in the text as typed, and once more as a shell reads it: `re""ad` is a `read`.
 for reading in 1 2 3 4 5; do
   cautious=$(( reading == 2 )) doubting=$(( reading == 3 )) elements=$(( reading > 3 )) from_zero=$(( reading == 3 || reading == 5 ))
