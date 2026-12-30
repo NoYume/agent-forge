@@ -7286,6 +7286,10 @@ deny	feature	read -u 3 -ra A 3<<< main; git push origin "${A[@]}"
 deny	feature	read -p "names; more" -a A <<< main; git push origin "${A[@]}"
 deny	feature	read -raA <<< main; git push origin "${A[@]}"
 deny	feature	A=(fix/a); read -raA <<< main; git push origin "${A[0]}"
+deny	feature	B=(x); read -raB <<< "--no-verify x"; git commit "${B[@]: -1}" -m x
+deny	feature	B=(x); read -d ' ' -r"aB" <<< "--no-verify x"; git commit "${B[0]}" -m x
+deny	feature	B=(x); printf -vB[0] %s --no-verify; git commit "${B[0]}" -m x
+allow	feature	B=(x); read -raC <<< "a b"; git commit "${B[0]}" -m x
 deny	feature	read -rA < <(echo main); git push origin "${reply[@]}"
 deny	feature	read -A < <(echo main); git push origin $reply
 deny	feature	mapfile -t < <(echo main); git push origin "${MAPFILE[@]}"
@@ -7609,3 +7613,16 @@ allow	feature	b=(fix/a fix/b); i=1; git rebase origin/dev "${b[$i]}" && git comm
 allow	feature	b=(fix/a fix/b); i=1; git stash branch "${b[$i]}" && git commit --allow-empty -m x; git log dev..HEAD
 deny	feature	b=(fix/a dev); i=1; git rebase origin/dev "${b[$i]}" && git commit --allow-empty -m x
 deny	feature	mapfile -t b < list.txt; git rebase origin/dev "${b[$i]}" && git commit --allow-empty -m x
+# What an element of a commit may be, when the array has only plain words, or a flag in front says it.
+allow	feature	shas=(a1 b2 c3); git commit --fixup "${shas[$i]}"
+allow	feature	mapfile -t shas < <(git log --format=%h -3); git commit --fixup "${shas[2]}"
+allow	feature	mapfile -t shas < <(git log --format=%h -3); git commit --fixup="${shas[2]}"
+allow	feature	mapfile -t f < list.txt; git commit --file="${f[$i]}"
+allow	feature	mapfile -t s < list.txt; git commit --reuse-message="${s[$i]}"
+allow	feature	patches=(a.patch b.patch); for i in 0 1; do git am "${patches[$i]}"; done
+allow	feature	files=(a.txt b.txt); i=1; git commit "${files[$i]}" -m x
+allow	feature	mapfile -t f < <(git diff --name-only); git commit -m x -- "${f[@]}"
+deny	feature	files=(a.txt --no-verify); i=1; git commit "${files[$i]}" -m x
+deny	feature	patches=(a.patch -n --no-verify); i=2; git am "${patches[$i]}"
+deny	feature	mapfile -t f <<< --no-verify; git commit -m x "${f[@]}"
+deny	feature	f=(a "x --no-verify"); i=1; git commit --file=${f[$i]}

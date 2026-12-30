@@ -1789,8 +1789,8 @@ shell_fills='match|MATCH|reply|MAPFILE|BASH_REMATCH' shell_sets='mbegin|mend|arg
 set_for_good() {
   local names lines plain="(^|[^A-Za-z0-9_])$1=\\(([^][(){}\$\`*?#\"'\\~;&|<>]|\"[^\"\$\`\\()]*\"|'[^'()]*')*\\)"
   # A `${A[1]:=x}`, and an element that stands in front of the array.
-  local other="[{]$1\\[[^]]*\\]:*=|[{\$]$1\\[.*$1=\\("
-  [[ ! $1 =~ ^($shell_fills|$shell_sets)$ ]] || return
+  local other="[{]$1\\[[^]]*\\]:*=|[{\$]$1\\[.*$1=\\(" glued="-[A-Za-z]*[aAv]$1([^A-Za-z0-9_]|\$)"   # `read -raB`, `printf -vB[0]`
+  [[ ! $1 =~ ^($shell_fills|$shell_sets)$ && ! $anywhere =~ $glued ]] || return
   lines=$(LC_ALL=C grep -F -- "$1" <<<"$cmd")
   names=$(LC_ALL=C sed -E -e "s/([$][{]?[#!]?|git[[:space:]]+|[/-])$1([^A-Za-z0-9_]|\$)/\2/g" -e "s/(^|[^A-Za-z0-9_])$1(\/|\[\])/\1/g" <<<"$lines" | LC_ALL=C grep -Eo "(^|[^A-Za-z0-9_])$1([^A-Za-z0-9_]|\$).?")
   [[ $names =~ ^.?$1=\($ && $cmd =~ $plain && ${#BASH_REMATCH} -lt 2000 && ! $lines =~ $other ]]
@@ -3559,8 +3559,8 @@ no_flags() {
     (( $# )) && shift
   done
 }
-takes_text='^(-[aeinopqsvz]*[mFCct]|--(message|file|author|date|template|reuse-message|reedit-message|trailer|cleanup))$'
-holds_text='^(-[a-zA-Z]*m|--(message|author|date)=)'   # the same in one word, for a commit
+takes_text='^(-[aeinopqsvz]*[mFCct]|--(message|file|author|date|template|reuse-message|reedit-message|trailer|cleanup|fixup|squash))$'
+holds_text='^(-[a-zA-Z]*m|--(message|file|author|date|template|reuse-message|reedit-message|trailer|cleanup|fixup|squash)=)'   # the same in one word, for a commit
 # Whether the word $1 names a branch that can't be a protected one, because of how it starts.
 is_other_branch() {
   local start=${1%%[\$\`]*} rest
@@ -3679,10 +3679,12 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
   # The way out of a stopped step: git leaves a branch alone that has moved since.
   [[ $# != 2 || ! "$1 $2" =~ ^(am|cherry-pick|revert)\ --(abort|quit)$ ]] || return 0
   case ${1:-} in push | send-pack | http-push | subtree | checkout | switch | commit | am)
-    last=''
+    last='' each=$flagged_text
+    [[ ! $1 =~ ^(commit|am)$ ]] || each+=" Files and patches pass behind a '--'."
     [[ $1 == checkout && " $* " == *' -- '[!\ \$\`]* ]] || for word in "${@:2}"; do   # one with files moves no branch
       [[ $word != -- ]] || { [[ ! $1 =~ ^(checkout|commit|am)$ ]] || break; continue; }   # files follow, and names for the others
-      [[ ! $word =~ $flagged || ( $1 == commit && ( $last =~ $takes_text || $word =~ $holds_text ) ) ]] || is_other_branch "$word" || deny "$flagged_text"
+      [[ ! $word =~ $flagged || ( $1 == commit && ( $last =~ $takes_text || $word =~ $holds_text ) ) ]] || is_other_branch "$word" ||
+        { [[ $1 =~ ^(commit|am)$ && $word == *'${(element)'* ]] && ! may_hold "$word" '-[^[:space:]]*'; } || deny "$each"
       last=$word
     done
   esac
