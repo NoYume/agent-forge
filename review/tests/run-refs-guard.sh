@@ -963,6 +963,12 @@ unfit() {
 }
 path=$PATH PATH=$tmp/old:$PATH too_old="it needs git 2.54 or newer, and $tmp/old/git gives git version 2.53.0"
 unfit "a git that is too old" "$too_old. The first session start with a newer git switches it on.$" "agent-forge: refs-guard is off, because $too_old. The first session start with a newer git switches it on."
+merged; new_home; go scripts/link.sh
+for text in 'rm "$forge/settings/claude.json"' 'echo "{" >"$forge/settings/claude.json"'; do
+  eval "$text"; settings pull; check_not "a git that is too old, and $text: a pull fails" test $? = 0
+  check "a git that is too old, and $text: it says so ($(last))" says "settings.sh: nothing was pulled, because $forge/settings/claude.json can't be read"
+  check "a git that is too old, and $text: it leaves no file" test -z "$(find "$forge/settings" -name 'claude.json.*')"; git -C "$forge" checkout -q -- settings
+done
 # Nothing of the hook is written there, so another tool's variables are in nobody's way.
 merged; new_home; change '.env += {GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "user.name", GIT_CONFIG_VALUE_0: "theirs"}'
 go scripts/link.sh; rc=$?; check "a git that is too old, and another tool's variables: link.sh ends with 0 ($(last))" test "$rc" = 0
@@ -1030,6 +1036,7 @@ merged settings/claude.json "$(with "$out")"; start; check "a PR alone: the next
 check "a PR alone: the file stays for the sessions that still name it" cmp "$script" "$installed"; check "a PR alone: the other variables stay" jq -e '.env.MINE == "1" and .env.CLAUDE_CODE_SHELL_PREFIX' "$live"
 echo '# newer' >>"$forge/review/refs-guard"; git -C "$forge" commit -qam newer; start; check "a PR alone: a new version after that isn't tried" quiet
 settings pull; check_not "a pull of the same has nothing to say" grep -q refs-guard "$tmp/out"; merged; settings pull; check "a pull without the variables says so" grep -q "doesn't name refs-guard" "$tmp/out"
+merged; start; change '.env.GIT_CONFIG_VALUE_2 = "/none/refs-guard"'; settings pull; check "a pull of another path says so" grep -q "doesn't name refs-guard" "$tmp/out"; merged; settings push --force
 # CI runs this file on that PR too, so its tests of the installation have to pass without the variables in the repo.
 if [[ ${1-} != installation ]]; then
   merged settings/claude.json "$(with "$out")"; mkdir "$forge/review/tests"; cp "$here/run-refs-guard.sh" "$forge/review/tests/"
