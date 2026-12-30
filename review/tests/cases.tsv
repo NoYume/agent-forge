@@ -7468,3 +7468,31 @@ deny	none	curl -X POST https://git.example.com/api/v3/admin/users -d @x
 deny	none	curl -X DELETE https://git.example.com/api/v3/authorizations/5
 deny	none	curl -X POST https://git.example.com/api/v3/app-manifests/abc/conversions
 deny	none	curl -X DELETE https://git.example.com/api/v3/reactions/5
+# What fills an array, where a quote, a backslash or the end of a line stands inside.
+deny	feature	read \{nl}  -r -a B <<< "x main"; git push origin "${B[1]}"
+deny	feature	read \{nl}  -ra B <<< main; git push origin "${B[@]}"
+deny	feature	read \{nl}	-ra B <<< main; git push origin "${B[@]}"
+deny	feature	read -r \{nl}    -a \{nl}    B <<< main; git push origin "${B[@]}"
+deny	feature	mapfile \{nl}  -t B <<< main; git push origin "${B[@]}"
+deny	feature	re""ad -ra B <<< main; git push origin "${B[@]}"
+deny	feature	map""file -t B <<< main; git push origin "${B[@]}"
+deny	feature	r\ead -ra B <<< main; git push origin "${B[@]}"
+deny	feature	read -r"a" B <<< main; git push origin "${B[@]}"
+deny	feature	read -r\a B <<< main; git push origin "${B[@]}"
+deny	feature	read B"[0]" <<< main; git push origin "${B[@]}"
+deny	feature	printf "-v" 'B[0]' %s main; git push origin "${B[@]}"
+deny	feature	printf -v B"[0]" %s main; git push origin "${B[@]}"
+deny	feature	printf -v \{nl}  'B[0]' %s main; git push origin "${B[@]}"
+deny	feature	set "-A" B main; git push origin $B
+deny	feature	se""t -A B main; git push origin $B
+deny	feature	set \{nl}  -A B main; git push origin $B
+deny	feature	B=(x main main); git push origin "${B[\{nl}1]}"
+deny	feature	B=(x main main); git push origin ${B:\{nl}1:1}
+deny	feature	: "${B:=x}"; B[\{nl}0]=main; git push origin "${B[@]}"
+deny	feature	git check""out $F main && git commit -m x
+deny	feature	git swit""ch $F main && git commit -m x
+deny	feature	git check\{nl}out $F main && git commit -m x
+deny	feature	git checkout \{nl}  $F \{nl}  main && git commit -m x
+allow	feature	read \{nl}  -r -a B <<< "a b"; echo "${B[1]}"; git push origin feature/x
+allow	feature	read \{nl}  -r B <<< "feature/x"; git push origin feature/x
+allow	feature	mapfile \{nl}  -t B < list.txt; printf '%s\n' "${B[@]}"; git commit -m x

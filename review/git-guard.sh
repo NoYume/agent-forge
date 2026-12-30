@@ -340,6 +340,10 @@ if [[ $shown == *[\"\'\\\<\>]* ]]; then
   bare=$(set -o pipefail; { printf '%s\n' "$shown"; [[ $shown != *\\$'\n'* ]] || joined "$shown"; } | words | LC_ALL=C sed -E "s/$redirected/ /g") || broken "$no_program"
   typed+=$'\n'$(LC_ALL=C sed -E "$unquote" <<<"$shown")$'\n'$bare || broken "$no_program"
 fi
+# The command as typed, with its lines joined, and as in typed. What asks for a word anywhere in the command looks here.
+anywhere=$cmd
+[[ $cmd != *\\$'\n'* ]] || anywhere+=$'\n'$(joined "$cmd")
+[[ $typed == "$cmd" ]] || anywhere+=$'\n'$typed
 has() { grep -Eq -- "$1" <<<"$typed"; }
 
 w='(^|[^[:alnum:]_-])'                                   # start of a word
@@ -1838,7 +1842,7 @@ note_filled() {
 fill_array() { set_variable "$1="$'\035${(element)'"$1"$'[@]}\035'; }
 # Where such a word passes: refuses an element of an array among the words $1 when the command has one of the words $2 anywhere.
 no_element() { ! may_be "$@" || deny "$flagged_text"; }
-may_be() { [[ $1 == *'${(element)'* ]] && grep -Eqi -- "(^|[^[:alnum:]_-])($2)([^[:alnum:]_-]|\$)" <<<"$cmd"$'\n'"$typed"; }
+may_be() { [[ $1 == *'${(element)'* ]] && grep -Eqi -- "(^|[^[:alnum:]_-])($2)([^[:alnum:]_-]|\$)" <<<"$anywhere"; }
 turns=()   # each value that a variable got
 arrays=0   # 1 once the command fills an array
 # Puts in raw the word $1, or for a `"${A[@]}"` or a `"${A[@]:1}"` in it each word of that array, when the command fills it.
@@ -4241,13 +4245,14 @@ may_be_empty="[[:space:]]([\$\`]|\"\\\$(@|\\{@|\\{[A-Za-z0-9_]+\\[@))" moves='(c
 either='\$\{([A-Za-z0-9_]+(#[^{}]*\$|[^{}]*\$\{)|[^{}]*(\+|[]@*#?!$]:?[-=]|\[[1-9][0-9]*\]))|[A-Za-z0-9_]\+?=\(|(\$\(|`)([^()`]|\(([^()]|\([^()]*\))*\))+(echo|printf)[[:space:]]'"|$moves.*$may_be_empty|$may_be_empty.*$moves|(-C|cd|pushd|branch)([[:space:]<>][^;&|]*)?$may_be_empty"
 an_element='\$\{?(\(z\)|[=~^!])*[A-Za-z_][A-Za-z0-9_]*\[([^]@*]|[@*]\]([^}+]|$))'
 fills="[\$][{]?($shell_fills)([^A-Za-z0-9_]|\$)|"'(^|[^A-Za-z0-9_])(mapfile|readarray|set[[:space:]]+[-+][A-Za-z]*A|(read|unset|printf[[:space:]]+-v)[[:space:]]'$'([^\n]*[[:space:]])?["\']?(-[A-Za-z]*[aA]|[A-Za-z_][A-Za-z0-9_]*\\[)|["\'][A-Za-z_][A-Za-z0-9_]*\\+?=\\()' a_slice='\$\{[A-Za-z0-9_]+:[ 0-9$(-]'
+# Each is looked for in the text as typed, and once more as a shell reads it: `re""ad` is a `read`.
 for reading in 1 2 3 4 5; do
   cautious=$(( reading == 2 )) doubting=$(( reading == 3 )) elements=$(( reading > 3 )) from_zero=$(( reading == 3 || reading == 5 ))
-  (( reading < 5 )) || [[ $cmd =~ [A-Za-z0-9_]\[[1-9] ]] || continue
-  (( ! elements )) || [[ $cmd =~ $fills || ( $cmd == *'=('* && $cmd == *break* ) || $cmd == *']='* || $cmd == *']+='* || $cmd =~ $an_element || ( $cmd == *'=('* && $cmd =~ $a_slice ) ]] || continue
-  (( ! cautious )) || [[ $cmd == *[\$\`{*?[]* || $cmd == *for* || $cmd == *cd* || $cmd == *pushd* || $cmd == *popd* ]] || continue   # both read it alike
-  (( ! doubting )) || [[ $cmd == *clone* || $cmd == *submodule*add* || $cmd == *repo*fork* ]] ||
-    { [[ $cmd == *[\$\`]* ]] && tr '\n' ' ' <<<"$cmd" | grep -Eq "$either"; } || continue
+  (( reading < 5 )) || [[ $anywhere =~ [A-Za-z0-9_]\[[1-9] ]] || continue
+  (( ! elements )) || [[ $anywhere =~ $fills || ( $anywhere == *'=('* && $anywhere == *break* ) || $anywhere == *']='* || $anywhere == *']+='* || $anywhere =~ $an_element || ( $anywhere == *'=('* && $anywhere =~ $a_slice ) ]] || continue
+  (( ! cautious )) || [[ $anywhere == *[\$\`{*?[]* || $anywhere == *for* || $anywhere == *cd* || $anywhere == *pushd* || $anywhere == *popd* ]] || continue   # both read it alike
+  (( ! doubting )) || [[ $anywhere == *clone* || $anywhere == *submodule*add* || $anywhere == *repo*fork* ]] ||
+    { [[ $cmd == *[\$\`]* ]] && { tr '\n' ' ' <<<"$cmd"; echo; tr '\n' ' ' <<<"$bare"; } 2>/dev/null | grep -Eq "$either"; } || continue
   eval "exec $((reading + 3))< <(answer_of)"; readings[reading+3]=$!   # 3 is taken
 done
 for each in "${!readings[@]}"; do take_answer "$each" $(( SECONDS < 7 ? 7 - SECONDS : 1 )) || give_up; done   # the first refusal counts
