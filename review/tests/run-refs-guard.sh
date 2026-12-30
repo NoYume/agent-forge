@@ -146,6 +146,7 @@ fresh; git switch -q dev; github main; refused "main pulled into dev" 'git pull 
 fresh; refused "reset of main to a branch" 'git reset --hard origin/feature/x'
 fresh; git commit -q --allow-empty -m own; refused "rebase of main onto dev" 'git rebase origin/dev'
 fresh; git worktree add -q ../wt dev; refused "commit in a worktree on dev" 'git -C ../wt commit --allow-empty -m x'
+fresh; refused "commit in the folder of env -C" 'cd .. && env -C r git commit --allow-empty -m x'
 fresh; git config alias.ci 'commit --allow-empty'; refused "commit by an alias" 'git ci -m x'
 printf 'git commit --allow-empty -m x\n' >"$tmp/release.sh"; refused "commit in a script" "bash '$tmp/release.sh'"
 refused "commit from another program" "python3 -c 'import subprocess, sys; sys.exit(subprocess.call([\"git\", \"commit\", \"--allow-empty\", \"-m\", \"x\"]))'"
