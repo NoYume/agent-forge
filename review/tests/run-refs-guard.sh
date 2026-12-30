@@ -846,6 +846,8 @@ merged review/refs-guard $'#!/bin/dash\nexit 1'; cp "$forge/review/refs-guard" "
 go scripts/link.sh; check "it stops git, and the settings were changed by hand: link.sh says what is in the way" grep -q 'changed outside agent-forge: theme.*push with --force' "$tmp/out"
 settings push --force; check "it stops git, and the settings were changed by hand: push --force switches it off" unhooked; merged; start; check "it stops git, and the settings were changed by hand: the start after a repair" guards
 merged review/refs-guard $'#!/bin/dash\nexit 0'; cp "$forge/review/refs-guard" "$installed"; settings push; check "the live version refuses nothing: push switches it off" unhooked
+merged; start; merged review/refs-guard $'#!/bin/dash\nif grep -q refs/remotes; then exit 1; fi'; cp "$forge/review/refs-guard" "$installed"; settings push
+check "the live version stops each fetch and no more: push says why it switches it off" grep -q "refs-guard is off, because $installed doesn't work: a fetch fails" "$tmp/out"; check "the live version stops each fetch and no more: git works again" unhooked
 merged settings/claude.json "$(with '.env.GIT_CONFIG_COUNT = "9"')"; settings push; check "a wrong count: git works" unhooked
 merged settings/claude.json "$(with 'del(.env.GIT_CONFIG_COUNT)')"; settings push; check "no count: git works" unhooked
 merged; new_home; PATH=$tmp/calls:$PATH FAIL='*"none"*' settings push; check_not "a failed jq is no answer: push fails" test $? = 0; check "a failed jq is no answer: nothing is written" test -z "$(hook_keys)"
