@@ -121,10 +121,14 @@ sed() { command sed "$@" || broken "sed is missing or ended with an error"; }
 sort() { command sort "$@" || broken "sort is missing or ended with an error"; }
 grep() { command grep "$@" || { [[ $? == 1 ]] || broken "grep is missing or ended with an error"; return 1; }; }
 readlink() { command readlink "$@" || broken "readlink is missing or ended with an error"; }
+# The settings of a repo name programs that git starts by itself: one that fetches a commit which isn't there, one that says
+# which files changed, one for each change of a branch, and a pager. The guard only reads, so its git gets none of those
+# and no protocol to fetch with. The second variable is for an older git, which doesn't know the first.
+export GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none
 # git ends with 1 for a no, and with 128 also when there is no such folder, no repo, no such branch or none before this one. In a
 # folder that is there, a setting or a commit that it can't read is no such answer.
 git() {
-  command git "$@" && return
+  command git --no-pager -c core.fsmonitor= -c core.hooksPath=/dev/null "$@" && return
   local status=$?
   case $status in 1) ;; 128) [[ ( ${3:-} != config && ${!#} != HEAD ) || ! -d ${2:-} ]] ;; *) false ;; esac || broken "git is missing or ended with an error"
   return "$status"
