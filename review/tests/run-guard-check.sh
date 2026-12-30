@@ -365,6 +365,7 @@ settings false false gh repo view delete/r
 settings false false gh repo list
 settings true true gh api graphql -f query='mutation { updateRepository(input: {repositoryId: "x", hasIssuesEnabled: false}) { clientMutationId } }'
 settings true true gh api graphql -f query=$'# x\nmutation { archiveRepository(input: {repositoryId: "x"}) { clientMutationId } }'
+settings false false gh api graphql -f query='mutation { addComment(input: {subjectId: "x", body: "updateRepository("}) { clientMutationId } }'
 settings false false gh api graphql -f query='query { repository(owner: "o", name: "r") { id } }'
 merges true true gh pr merge 5
 merges true true gh pr -t x merge 5 --rebase
@@ -425,6 +426,10 @@ merges true true gh api graphql -f query=$'# squash\nmutation { mergePullRequest
 merges true true curl https://api.github.com/graphql -d '{"query": "# say \"x\nmutation { mergePullRequest(input: {pullRequestId: 5}) { clientMutationId } }"}'
 merges true true gh api graphql -f query='mutation { addComment(input: {subjectId: "x", body: "#5"}) { clientMutationId } mergePullRequest(input: {pullRequestId: "x"}) { clientMutationId } }'
 merges false false gh api graphql -f query=$'mutation { # mergePullRequest(\n addComment(input: {subjectId: "x", body: "y"}) { clientMutationId } }'
+merges false false gh api graphql -f query='mutation { addComment(input: {subjectId: "x", body: "mergePullRequest (x)"}) { clientMutationId } }'
+merges false false curl https://api.github.com/graphql -d '{"query": "mutation { addComment(input: {subjectId: \"x\", body: \"a \\\"mergePullRequest(\"}) { clientMutationId } }"}'
+merges false false gh api graphql -f query='mutation { addComment(input: {subjectId: "x", body: """say "mergePullRequest(" """}) { clientMutationId } }'
+merges true true gh api graphql -f query='mutation { addComment(input: {subjectId: "x", body: """a " b"""}) { clientMutationId } mergePullRequest(input: {pullRequestId: "x"}) { clientMutationId } }'
 merges false false gh api graphql -f query='mutation { addComment(input: {subjectId: "x", body: "y"}) { clientMutationId } }'
 merges false false curl https://api.github.com/graphql -d '{"query": "query { viewer { login } }"}'
 merges true true gh variable set -b on agent_automerge
