@@ -106,7 +106,7 @@ The guard reads the command before git starts, so it holds what the hook can't:
 - It refuses a local merge or pull of another branch into `main` or `dev` as well. The agent then reads the reason before anything has changed, and nothing has to be taken back.
 - It refuses to rename or copy a branch to one of the three names in a repo that has a branch of a remote. A new project can still name its first branch `main`.
 
-A pull or a merge behind `ssh` to another machine passes, because the branch that is checked out here says nothing about the repo there. An `ssh` to this machine is judged like a command without it, and so are `docker exec` and `docker run`: the repo there can be the one here, and the session's variables don't come along.
+A pull or a merge behind `ssh` to another machine passes, because the branch that is checked out here says nothing about the repo there. That holds for a script that the `ssh` reads from a heredoc too, unless a pipe takes what the `ssh` prints. An `ssh` to this machine is judged like a command without it, and so are `docker exec` and `docker run`: the repo there can be the one here, and the session's variables don't come along.
 
 The guard leaves some of this to the hook: a merge where only a run would tell the folder, a merge or a pull where only a run would tell the name of the remote's branch, and a `git update-ref` in a clone that the same command makes. Where only a run would tell which branch is checked out, as behind `gh pr checkout 5`, it takes the merge for one into the branch that was checked out before, as it does with a commit.
 

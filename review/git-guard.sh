@@ -33,7 +33,8 @@
 #     Any other merge into one of them is refused, and so is a pull of another branch, a `git update-ref` to another commit, a
 #     `git symbolic-ref` that ties one of them to another branch, and a `git branch` that renames or copies one to such a name in a
 #     repo that has a branch of a remote. Behind an `ssh` to another machine these pass, and so does a git without the variables,
-#     because what is checked out here says nothing about the repo there. A commit and a push are judged there too.
+#     because what is checked out here says nothing about the repo there. A script that the `ssh` reads from a heredoc counts as
+#     behind it, unless a pipe takes what the `ssh` prints. A commit and a push are judged there too.
 #   - Claude opens no PR into main, and moves none there, in a repo whose origin has a dev: the user opens the one from dev. This
 #     holds for each such repo, also for somebody else's.
 #   - A push that doesn't say where a branch goes (`git push`, `git push origin x`) is judged by the settings that git
@@ -916,7 +917,8 @@ ends_in_n='[[:space:]]["'"'"']?-[aeiopqsvz]*n[aeiopqsvz]*([cCFmStu][^)`;|&}]*)?[
 #                               could run it. It is data when the command runs no text (a shell that reads its input
 #                               or a string, `eval`, `trap`, `ssh`, a variable) and no file that it also names
 #                               somewhere else: `bash scripts/lint.sh` runs none of the text, `bash x.sh` after
-#                               `cat > x.sh` or `cp a x.sh` may
+#                               `cat > x.sh` or `cp a x.sh` may. It is a text-ssh when it is the heredoc of the
+#                               last `ssh` in front of it, and no pipe takes what that prints
 #   ( and )                     a subshell or a substitution, one in an unquoted heredoc too: a `cd` in it ends with it
 #   done <1|0>                  the end of a `for` or a `select`, whose words came as a `run`; 1 when it has a `break`
 #   clones                      printed first: the command clones a repo
@@ -1122,6 +1124,7 @@ read_commands() {
       sure[m] = piped || !fresh || block ? 0 : outer == "" ? 2 : 1
       if (keep && (varies || line ~ ("\037\034?([^\037]*\/)?(git|gh|curl|eval)\037|" shell "\037|\037(cd|pushd)\037.*[$]"))) kept[m]
       if (later) { kept[m]; helper[m] = program }
+      if (program ~ /^([^\037]*\/)?ssh$/) { split("", by_ssh); if (after != "|" && !(place(program) in prints)) for (k = taken + 1; k <= waiting; k++) by_ssh[k] }
       if (swap != "" && swap != "{}") {   # once more with the {} that xargs has without an -I
         bare = substr(line, swap_from + 1)
         if (gsub(literal(swap), "{}", bare)) { k = m; out[++m] = out[k]; rest[m] = substr(line, 1, swap_from) bare; sure[m] = sure[k]; free++; if (k in kept) kept[m] }
@@ -1142,7 +1145,7 @@ read_commands() {
       say(line)
       if (d) { gsub(/\037\037/, "\037\"\"\037", line); gsub(/\037/, " ", line); said[d] = said[d] "; echo " line }
     }
-    copied = 0; line = last = last_word = runner = program = swap = ""; keep = has_env = sets = script = count = fresh = says = varies = 0; leads = at = 1
+    copied = 0; taken = waiting; line = last = last_word = runner = program = swap = ""; keep = has_env = sets = script = count = fresh = says = varies = 0; leads = at = 1
   }
   function end_loop() {
     if (nested <= nests[d]) return
@@ -1174,7 +1177,7 @@ read_commands() {
     # So that a long script is judged in time.
     if (replayed > 100 && given !~ ("[\037\/:](main|master|dev|" substr(judged_command, 2) "(\037|$)") &&
       tolower(given) !~ /approved|needs-review|graphql|\037(-x|--method|--request|(dis|en)able|repo|label|workflow|variable|secret|ruleset|rs|(ssh|gpg)-key)/) return
-    gsub(/\034/, "", args); gsub(/\034/, "", given); out[++m] = "args" args; free += 2; n = split(bodies, ends, " ")
+    split("", by_ssh); gsub(/\034/, "", args); gsub(/\034/, "", given); out[++m] = "args" args; free += 2; n = split(bodies, ends, " ")
     for (j = 1; j < n; j += 2) for (k = ends[j]; k <= ends[j + 1]; k++) {
       if (out[k] ~ /^text/) continue
       x = out[k]; if (k in sure) sub(/^run\037/, "run\037" outer chain ".", x)
@@ -1291,15 +1294,15 @@ read_commands() {
       for (k = i + 1; k <= n + 1; k++) {
         if (k <= n && C[k] != "\n") { if (length(s) < 256) s = s C[k]; continue }
         sub(/^\t+/, "", s)
-        if (s == heredoc[h]) { delete absent[s]; out[++m] = "text\037" outer chain; from[m] = i + 1; to[m] = k - length(s) - 1; strips[m] = expands[h]
+        if (s == heredoc[h]) { delete absent[s]; out[++m] = (h in by_ssh ? "text-ssh\037" : "text\037") outer chain; from[m] = i + 1; to[m] = k - length(s) - 1; strips[m] = expands[h]
           if (expands[h]) { first[++bodies] = from[m]; last_of[bodies] = to[m] - 1; shells[bodies] = to_shell[h] }
           i = k; break
         }
         s = ""
       }
-      if (k > n + 1 && expands[h]) { out[++m] = "text\037" outer chain; from[m] = i + 1; to[m] = n + 1; strips[m] = 1 }   # bash runs it with a warning
+      if (k > n + 1 && expands[h]) { out[++m] = (h in by_ssh ? "text-ssh\037" : "text\037") outer chain; from[m] = i + 1; to[m] = n + 1; strips[m] = 1 }   # bash runs it with a warning
     }
-    waiting = 0; split("", to_shell); end = i; was = joins; depth = d
+    waiting = taken = 0; split("", to_shell); end = i; was = joins; depth = d
     for (h = 1; h <= bodies; h++) {   # a shell runs the substitutions in a body whose last line was named without quotes
       scan(first[h], last_of[h], "<")
       if (d != depth) exit 3
@@ -3667,6 +3670,7 @@ fill_outer() { if [[ $1 == *\$* ]] && (( ! cautious && ${#1} <= 2000 )); then kn
 judge() {
   local commands status line words raw split each whole joined sure sets names runner in_env bare was from_array k within=$chain chain=$chain outer=() first handed
   local around=${cleared:-0} cleared   # 1 where git starts without the variables of the session
+  local far=''   # 1 behind an `ssh` to another machine, for the heredoc that it reads
   local lines=() at given=() values=() loop_at=() loop_name=() loop_next=() loop_end=() loop_from=() loop_full=()
   local sets_one='\$\{[A-Za-z_][A-Za-z0-9_]*:?='   # `: ${B:=main}`
   commands=$(read_commands "$1" "$cautious" "$reacts"); status=$?
@@ -3679,7 +3683,7 @@ judge() {
     case ${words[0]:-} in
       '(') outer+=("$here"$'\036'"$left"$'\036'"$pushed"$'\036'"$cd_in"$'\036'"$cd_from"$'\036'"$cd_gone"$'\036'"$cd_past"$'\036'"$astray"); continue ;;
       ')') IFS=$'\036' read -r here left pushed cd_in cd_from cd_gone cd_past astray <<<"${outer[${#outer[@]}-1]}"; unset "outer[${#outer[@]}-1]"; continue ;;
-      run | text) chain=${within:+$within.}${words[1]} ;;
+      run | text | text-ssh) chain=${within:+$within.}${words[1]} ;;
       done) chain=${within:+$within.}- ;;
       clones) clones=1; continue ;;
       other) others=1; continue ;;
@@ -3716,8 +3720,11 @@ judge() {
       elif [[ ${words[1]} == 1 && -n $each ]]; then forget "$each"; fi
       continue
     fi
-    if [[ ${words[0]} == text ]]; then judge_apart "${words[2]:-}" lines; continue; fi
-    joined=${words[2]} sure=${words[3]} words=("${words[@]:4}")
+    if [[ ${words[0]} == text* ]]; then
+      each=$on_host; [[ ${words[0]} != text-ssh || -z $far ]] || on_host=1
+      judge_apart "${words[2]:-}" lines; on_host=$each; continue
+    fi
+    far='' joined=${words[2]} sure=${words[3]} words=("${words[@]:4}")
     [[ $joined$sure == [01][012] ]] || give_up   # bash runs a `$( )` in what it takes for a number, so no text may get there
     [[ -z $within ]] || (( sure = sure && inside ))   # sure to run if the text around it does
     handed=''
@@ -3900,10 +3907,10 @@ judge() {
             was=$filled given+=("$filled")
           done
           whole=${given[*]}
-          [[ ${words[k]} == *ssh && ! $host =~ $this_machine ]] || there=()
+          was=''; if [[ ${words[k]} == *ssh && ! $host =~ $this_machine ]]; then was=1; else there=(); fi
           judge_words "$here" "${words[k]##*/}" "${given[@]:0:${#given[@]}-${#there[@]}}"
           (( ! ${#there[@]} )) || { on_host=1; judge_words "$here" ssh "${there[@]}"; }
-          judge_apart "$whole"; on_host=$outside; break ;;
+          judge_apart "$whole"; on_host=$outside far=$was; break ;;
         sh | bash | zsh | dash | ksh | fish | */sh | */bash | */zsh | */dash | */ksh | */fish)
           given=()   # the `-c`: the string behind it is the first word that is no option and no value of `-o`
           for (( k++; k < ${#words[@]}; k++ )); do
