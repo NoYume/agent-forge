@@ -247,6 +247,69 @@ input "echo $long; git push origin main" >"$tmp/long"
 got=$(trap '' XFSZ; ulimit -f 0; "$guard" 2>&1 <"$tmp/long") && status=0 || status=$?
 expect "no room for a temporary file" "2 yes" "$status $([[ $got == *"because bash can't write a temporary file"* ]] && echo yes || echo no)"
 
+# bash runs a `$( )` in the brackets of a name when it looks up the variable, and also where it wants a number. Each of these
+# texts leaves a file when the guard lets one of its parts get there. SUB stands for the substitution.
+runs_nothing() { # runs_nothing <name> <command>: the guard starts nothing that leaves the file
+  rm -f "$tmp/ran"
+  input "$2" | "$guard" >/dev/null 2>&1 || true
+  expect "$1" no "$([[ -e $tmp/ran ]] && echo yes || echo no)"
+}
+text="\$(: >$tmp/ran)"
+while IFS= read -r each; do
+  each=${each//SUB/$text}
+  runs_nothing "a text that the guard runs: $each" "${each//\{nl\}/$'\n'}"
+done <<'EOF'
+for "x[SUB]" in a b; do git checkout ${x[SUB]} main; done
+for 'x[SUB]' in a b; do git checkout ${x[SUB]} main; done
+for "x[SUB]" in main; do git checkout $x[SUB]; done
+select "x[SUB]" in a b; do git checkout ${x[SUB]} main; done
+for i in 1 2; do for "x[SUB]" in a b; do git checkout ${x[SUB]} main; done; done
+bash -c 'for "x[SUB]" in a b; do git checkout ${x[SUB]} main; done'
+bash <<'E'{nl}for "x[SUB]" in a b; do git checkout ${x[SUB]} main; done{nl}E
+f() { for "x[SUB]" in "$@"; do git checkout ${x[SUB]} main; done; }; f a b
+for "x[SUB]" in a b; do break; done; git checkout ${x[SUB]} main
+for x in a b; do "y[SUB]=feature/x"; break; done; git push origin ${y[SUB]}
+"x[SUB]=feature/x"; git push origin ${x[SUB]}
+x[SUB]=feature/x; git push origin "${x[SUB]}"
+x[SUB]+=feature/x; git push origin "${x[SUB]}"
+export "x[SUB]=feature/x"; git push origin ${x[SUB]}
+declare "x[SUB]=feature/x"; git push origin ${x[SUB]}
+declare "x[SUB]=(feature/x)"; git push origin ${x[SUB]}
+declare -a "x[SUB]=(feature/x)"; git push origin "${x[@]}"
+typeset "x[SUB]+=(feature/x)"; git push origin ${x[SUB]}
+f() { local "x[SUB]=feature/x"; git push origin ${x[SUB]}; }; f
+readonly "x[SUB]=feature/x"; git push origin ${x[SUB]}
+for i in 1 2; do declare "x[SUB]=(feature/x)"; break; done; git push origin ${x[SUB]}
+unset "x[SUB]"; git push origin ${x[SUB]}
+read "x[SUB]" <<<feature/x; git push origin ${x[SUB]}
+printf -v "x[SUB]" feature/x; git push origin ${x[SUB]}
+x=(a main); git push origin "${x[SUB]}"
+x=(a main); git push origin "${x[@]:SUB:1}"
+x=main; git push origin "${x:SUB}"
+x=main; git push origin "${x:0:SUB}"
+x='y[SUB]'; git push origin "${!x}"
+x='y[SUB]'; git push origin "${!x:-feature/x}"
+x='y[SUB]'; git push origin $((x))
+x='y[SUB]'; for "$x" in a b; do git checkout ${!x} main; done
+git push origin ${x[SUB]:=feature/x}; git push origin ${x[SUB]}
+f() { shift "x[SUB]"; git push origin "$1"; }; f a main
+f() { shift SUB; git push origin "$1"; }; f a main
+f() { git push origin "${@:SUB:1}"; }; f a main
+repeat "x[SUB]" git push origin main
+timeout "x[SUB]" git push origin main
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_SUB=push.default GIT_CONFIG_VALUE_0=x git push
+"GIT_CONFIG_KEY_x[SUB]=push.default" git push
+git -C "x[SUB]" push
+cd "x[SUB]" && git push
+if (( x[SUB] )); then git push origin main; fi
+if [[ -v x[SUB] ]]; then git push origin main; fi
+if [[ 'x[SUB]' -eq 1 ]]; then git push origin main; fi
+git rebase HEAD~'x[SUB]' main
+gh api repos/o/r/pulls/'x[SUB]'/merge -X PUT
+gh pr merge 'x[SUB]' --auto='x[SUB]'
+bash review/signoff-agent-pr 'x[SUB]' | 'x[SUB]'
+EOF
+
 # The guard reads this command three times, and at the same time, so with 3 s for each reading it answers within its 7 s.
 # The readings end with the guard, after a signal and after a refusal by the first one. This awk leaves a file after its 3 s.
 mkdir "$tmp/slow"
