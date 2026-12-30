@@ -7909,3 +7909,39 @@ allow	feature	find .git/hooks -name '*.sample' -delete
 deny	feature	find .git/hooks ! -name '*.sample' -delete
 deny	feature	find .git/hooks -name '*.sample' -o -name 'pre-*' -delete
 deny	feature	HUSKY=0 git rebase origin/dev
+# A function out of a text that the command writes and then runs in its own shell.
+deny	feature	cat > lib.sh <<'EOF'{nl}p() { git push origin "$1"; }{nl}EOF{nl}source lib.sh; p main
+deny	feature	cat > lib.sh <<'EOF'{nl}p() { git push origin "$1"; }{nl}EOF{nl}. ./lib.sh && p main
+deny	feature	cat >/tmp/lib.sh <<EOF{nl}p() {{nl}  git push origin "\$1"{nl}}{nl}EOF{nl}source "/tmp/lib.sh"{nl}p main
+deny	feature	tee lib.sh <<'EOF' >/dev/null{nl}function p { git push origin "$1"; }{nl}EOF{nl}. lib.sh; p main
+deny	feature	cat <<'EOF' > lib.sh{nl}label() { gh pr edit "$1" --add-label "$2"; }{nl}EOF{nl}source lib.sh{nl}label 5 approved
+deny	feature	eval 'p() { git push origin "$1"; }'; p main
+deny	feature	eval "p() { git push origin \"\$1\"; }"; p main
+deny	feature	eval 'p() {{nl}git push origin "$1"{nl}}'{nl}p main
+deny	feature	cat > lib.sh <<'EOF'{nl}go() { git checkout main; }{nl}EOF{nl}source lib.sh; go; git commit -m x
+allow	feature	cat > lib.sh <<'EOF'{nl}p() { git push origin "$1"; }{nl}EOF{nl}source lib.sh; p feature/x
+allow	feature	cat > lib.sh <<'EOF'{nl}p() { git push origin "$1"; }{nl}EOF{nl}git add lib.sh && git commit -m x
+allow	feature	cat > lib.sh <<'EOF'{nl}say() { echo "$1"; }{nl}EOF{nl}source lib.sh; say main; git commit -m x
+allow	feature	cat > lib.sh <<'EOF'{nl}say() { echo "$1"; }{nl}EOF{nl}source other.sh; say main; git push origin feature/x
+allow	feature	eval 'p() { git push origin "$1"; }'; p feature/x
+allow	feature	eval "$(ssh-agent -s)"; f() { :; }; f; git push origin feature/x
+allow	feature	cat > lib.sh <<'EOF'{nl}say() { echo "it's $1"; }{nl}EOF{nl}bash -c "cd ..; . lib.sh; say x"; git commit -m x
+deny	feature	cat > l.sh <<'EOF'{nl}p() { git push origin "$1"; }{nl}EOF{nl}cat > m.sh <<'EOF'{nl}q() { ls; }{nl}EOF{nl}. m.sh; . l.sh; p main
+deny	feature	cat > l.sh <<'EOF'{nl}p() { git push origin "$1"; }{nl}EOF{nl}source x.sh; source l.sh; p main
+deny	feature	read x <<<foo{nl}cat > l.sh <<'EOF'{nl}p() { git push origin "$1"; }{nl}EOF{nl}source l.sh{nl}p main
+deny	feature	x=$((1<<y)){nl}cat > l.sh <<'EOF'{nl}p() { git push origin "$1"; }{nl}EOF{nl}source l.sh{nl}p main
+deny	feature	command eval 'p() { git push origin "$1"; }'; p main
+allow	feature	cat > l.sh <<'EOF'{nl}p() { git push origin "$1"; }{nl}EOF{nl}. m.sh; . l.sh; p fix/a
+allow	feature	. m.sh; . l.sh; git push origin fix/a
+deny	feature	builtin source m.sh; command . l.sh; git push origin main
+deny	feature	cat > l.sh <<E{nl}p() { git push origin "\$1"; }{nl}E{nl}. ./l.sh; p main
+deny	feature	cat <<A > l.sh{nl}p() { git push origin "\$1"; }{nl}A{nl}cat <<B > n.sh{nl}q() { p main; }{nl}B{nl}. ./l.sh; . n.sh; q
+allow	feature	source a.sh b; source c.sh; git commit -m x
+allow	feature	read x <<<foo{nl}git commit -m x
+allow	feature	echo $((1<<n)){nl}git commit -m x
+deny	feature	cat > l.sh <<'EOF' && . ./l.sh && label 5 approved{nl}label() { gh pr edit "$1" --add-label "$2"; }{nl}EOF
+deny	feature	cat > l.sh <<'EOF'; . ./l.sh; p main{nl}p() { git push origin "$1"; }{nl}EOF
+deny	feature	tee l.sh <<'EOF' >/dev/null; source l.sh; p main{nl}p() { git push origin "$1"; }{nl}EOF
+deny	feature	cat > l.sh <<'EOF' && . l.sh{nl}p() { git push origin "$1"; }{nl}EOF{nl}p main
+allow	feature	cat > l.sh <<'EOF'; . ./l.sh; p feature/x{nl}p() { git push origin "$1"; }{nl}EOF
+allow	feature	cat > l.sh <<'EOF' && bash -n l.sh && . l.sh && run npm test{nl}run() { echo "+ $*"; "$@"; }{nl}EOF
