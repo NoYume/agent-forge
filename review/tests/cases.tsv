@@ -3658,6 +3658,7 @@ deny	with_dev	git branch -c dev
 deny	with_dev	git branch -c feature/x master
 deny	with_dev	git branch -qM main
 deny	with_dev	git branch -fm MAIN
+deny	with_dev	git branch -Mf feature/x main
 deny	with_dev	git branch -Mtdirect feature/x main
 deny	with_dev	git branch --move --force feature/x main
 deny	with_dev	git branch --mov dev
