@@ -1003,6 +1003,9 @@ calls|clone *||no throwaway repo|no throwaway repo could be made to try it:
 slow|||a step that takes too long|a fetch fails with it: it takes longer than 5 seconds.$
 EOF
 printf '#!/bin/dash\nexit 1\n' >"$installed"; PATH=$tmp/old:$PATH settings push; check "an old git in front, and the hook stops the others: push says why it goes" grep -q "refs-guard is off, because $installed didn't let a commit through" "$tmp/out"; check "an old git in front, and the hook stops the others: push takes it out" unhooked; start; check "an old git in front, and the hook stops the others: the next start" guards
+printf '#!/bin/dash\nexit 1\n' >"$installed"; PATH=$tmp/old:$PATH told
+check "an old git in front, and the hook stops the others: a start says that the open sessions need a restart" grep -q "refs-guard is off, because $installed didn't let a commit through.*Restart the sessions that are still open" "$tmp/out"
+check "an old git in front, and the hook stops the others: a start takes it out" unhooked; start
 git -C "$forge" switch -q -c other; echo '# other' >>"$forge/review/refs-guard"; git -C "$forge" commit -qam other; start; check "a version on another branch of the checkout isn't copied" cmp "$script" "$installed"; git -C "$forge" switch -q dev
 
 # --- Switching it off. A PR takes the variables out, and the next start does the same with the live settings.
@@ -1041,7 +1044,7 @@ done <<'EOF'
 1|the copy and the checkout's file don't work|git refuses every commit and fetch|merged review/refs-guard $'#!/bin/dash\nexit 1'; cp "$forge/review/refs-guard" "$installed"
 1|the same with another tool's variables|another tool|merged review/refs-guard $'#!/bin/dash\nexit 1'; cp "$forge/review/refs-guard" "$installed"; change '.env += {GIT_CONFIG_KEY_5: "a.b", GIT_CONFIG_VALUE_5: "c"}'
 1|the settings name another folder|git can refuse every commit and fetch|change '.env.GIT_CONFIG_VALUE_2 = "/none/.claude/hooks/refs-guard"'
-1|the same with an old git in front|git refuses every commit and fetch|merged review/refs-guard $'#!/bin/dash\nexit 1'; cp "$forge/review/refs-guard" "$installed"; front=$tmp/old
+1|the same with an old git in front|git 2.54 or newer refuses every commit and fetch|merged review/refs-guard $'#!/bin/dash\nexit 1'; cp "$forge/review/refs-guard" "$installed"; front=$tmp/old
 EOF
 
 # --- Variables of the same kind that another tool set can hold a password. The script stops, and it neither prints nor copies them.

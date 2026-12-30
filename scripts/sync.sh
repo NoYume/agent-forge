@@ -79,9 +79,9 @@ update() {
       return 1
     fi
   fi
-  # All is in place, so of link.sh's words only those on a changed copy and a moved file count, and no warning of a tool.
+  # All is in place, so of link.sh's words only those on a changed copy, a moved file and a restart count, and no warning of a tool.
   moved=$(grep '^moved aside: ' <<<"$why")
-  why=$(grep 'had been changed there' <<<"$why")
+  why=$(grep -e 'had been changed there' -e 'Restart the sessions' <<<"$why")
   if [[ -n $n ]]; then echo "agent-forge updated: $n new commit(s) on dev are live from this session.${why:+ $why}"
   else echo "agent-forge: ${why:-~/.claude was behind the checkout. It is up to date from this session.}"
   fi

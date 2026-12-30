@@ -252,7 +252,7 @@ case $cmd in
     # The file is link.sh's, which tried it. So with a git that knows such hooks and the variables in place, it is on.
     rc=0 about=''
     if [[ $hook == stops ]]; then
-      rc=2 about="git refuses every commit and fetch of a session, because $CLAUDE/hooks/refs-guard doesn't work. In your own terminal, $FORGE/scripts/link.sh repairs that or says what is in the way."
+      rc=2 about="git $(! old_git || echo '2.54 or newer ')refuses every commit and fetch of a session, because $CLAUDE/hooks/refs-guard doesn't work. In your own terminal, $FORGE/scripts/link.sh repairs that or says what is in the way."
     elif [[ ( $hook == off || $hook == unfit ) && ${listed:-0} != 0 ]]; then
       rc=2 about="git can refuse every commit and fetch of a session, because $live names refs-guard in another way than settings/claude.json. In your own terminal, run $FORGE/scripts/settings.sh push --force, and restart the open sessions."
     elif [[ $hook == off ]]; then about_hook || rc=$?
