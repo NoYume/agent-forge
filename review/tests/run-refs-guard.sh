@@ -197,7 +197,7 @@ for main in 'with a local main' 'without a local main'; do
     refused "rename $main: git branch $rename" "git branch $rename"
     check "rename $main: git branch $rename: the branch is there with its commit" test "$(git symbolic-ref HEAD) $(git rev-parse -q --verify feature/y)" = "refs/heads/feature/y $tip"
     check "rename $main: git branch $rename: the message says so" grep -qx 'The branch keeps its name.' "$tmp/said"
-    check "rename $main: git branch $rename: the message says what was refused" grep -qE 'refused to rename a branch to (main|master|dev) in' "$tmp/said"
+    check "rename $main: git branch $rename: the message says what was refused" grep -qiE 'refused to rename a branch to (main|master|dev) in' "$tmp/said"
     passes "rename $main: git branch $rename: work goes on" 'git commit --allow-empty -m z && git branch -m feature/y feature/main && git branch -m main-2 && git branch main-3 && git branch -D main-3'
   done
 done
@@ -569,6 +569,20 @@ passes "updates: a main that tracks the main of a folder, with GitHub beside it"
 git switch -q -c feature/y; git commit -q --allow-empty -m y; git push -q ../b.git HEAD:refs/heads/next; git switch -q main
 refused "updates: another branch of that folder" 'git pull --no-rebase --ff-only origin next'
 fresh; git commit -q --allow-empty -m own; github main; refused "updates: a pull that merges, because main has its own commit" 'git pull --no-rebase --no-edit'
+
+# The remote's own branch can be called Main or Dev.
+fresh; git init -q --bare -b Main "$HUB/o/caps.git"; git push -q git@github.com:o/caps.git origin/main:refs/heads/Main origin/dev:refs/heads/Dev 2>/dev/null
+steps "a repo whose branches are Main and Dev" <<'EOF'
+cd .. && git clone -q git@github.com:o/caps.git caps && cd caps
+git switch Dev && git switch Main
+git -C "$HUB/o/caps.git" update-ref refs/heads/Dev "$(git -C "$HUB/o/caps.git" commit-tree -p Dev -m more "Dev^{tree}")"
+git fetch origin Dev:Dev
+git switch Dev && git pull origin Dev && git merge --ff-only origin/Dev
+git switch Main && git branch -D Dev && git worktree add ../caps-dev Dev
+EOF
+cd ../caps-dev || exit; refused "a commit on Dev" 'git commit --allow-empty -m x'; check "a commit on Dev: the message names it" grep -q 'refused to move Dev in' "$tmp/said"
+refused "a push to Dev" 'git push origin "$(git commit-tree -p HEAD -m y HEAD^{tree}):refs/heads/Dev"'
+git switch -q --detach; git branch -q -D Dev; refused "a push with --mirror from a clone without Dev" 'git push --mirror origin'
 
 # --- Exception 3: a new project, up to its first push.
 git init -q --bare "$HUB/o/new.git"; git init -q --bare "$HUB/o/late.git"; mkdir "$tmp/w/new"; cd "$tmp/w/new" || exit
