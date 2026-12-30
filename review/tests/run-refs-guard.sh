@@ -523,6 +523,11 @@ fresh; git clone -q . ../peer; git -C ../peer commit -q --allow-empty -m own; gi
 for command in 'git merge --ff-only peer/main' 'git pull --no-rebase --ff-only peer main' 'git fetch --update-head-ok peer main:main' 'git branch -u peer/trunk && git pull --no-rebase --ff-only'; do
   refused "updates: a clone in a folder as a remote: $command" "$command"
 done
+fresh; git clone -q --bare . ../b.git; git remote rename origin github; git remote add origin ../b.git; git fetch -q origin; git branch -q -u origin/main
+git push -q ../b.git github/feature/x:main
+passes "updates: a main that tracks the main of a folder, with GitHub beside it" 'git pull --no-rebase --ff-only'
+git switch -q -c feature/y; git commit -q --allow-empty -m y; git push -q ../b.git HEAD:refs/heads/next; git switch -q main
+refused "updates: another branch of that folder" 'git pull --no-rebase --ff-only origin next'
 fresh; git commit -q --allow-empty -m own; github main; refused "updates: a pull that merges, because main has its own commit" 'git pull --no-rebase --no-edit'
 
 # --- Exception 3: a new project, up to its first push.
