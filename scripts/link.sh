@@ -103,6 +103,8 @@ wrapper=$(jq -r '.env.CLAUDE_CODE_SHELL_PREFIX // empty' "$FORGE/settings/claude
 hook=$(jq -r '.env.GIT_CONFIG_COUNT // empty' "$FORGE/settings/claude.json")
 for group in 'home-guard.sb home-guard' git-guard.sh refs-guard; do
   if [[ $group == home-guard* && -z $wrapper || $group == refs-guard && -z $hook ]]; then continue; fi   # sessions that are still open keep the copy they have
+  # On a machine that can't use refs-guard nobody misses the file. settings.sh says so, at the push below.
+  if [[ $group == refs-guard ]] && "$FORGE/scripts/settings.sh" unfit >/dev/null 2>&1; then continue; fi
   behind=''
   for name in $group; do
     src="$FORGE/review/$name"; dest="$CLAUDE/hooks/$name"
@@ -124,7 +126,10 @@ for group in 'home-guard.sb home-guard' git-guard.sh refs-guard; do
   done
   if [[ -z $why && $group != git-guard.sh ]]; then
     name=${group##* }
-    out=$("$FORGE/scripts/settings.sh" try "$new/$name" 2>&1) || why="not copied, because the new $name doesn't work: $out. The files in $CLAUDE/hooks stay as they were."
+    out=$("$FORGE/scripts/settings.sh" try "$new/$name" 2>&1) || case $? in
+      2) why="not copied, because the new $name couldn't be tried: $out. The files in $CLAUDE/hooks stay as they were, and the next session start tries again." ;;
+      *) why="not copied, because the new $name doesn't work: $out. The files in $CLAUDE/hooks stay as they were." ;;
+    esac
   fi
   if [[ -n $why ]]; then hold "$why"; rm -rf "$new"; continue; fi
   for name in $behind; do
@@ -155,11 +160,12 @@ if [[ $action == unlink ]]; then
       if [[ -L $l && $(readlink "$l") == "$FORGE"/* ]]; then problem "still a link: $l"; fi
     done
     # Without the checkout there is no settings.sh to switch off a wrapper that stops every command, or a refs-guard that stops
-    # every commit and fetch. Any status but 0 and 1 counts, because settings.sh couldn't tell then.
+    # every commit and fetch. A git that is too old for that hook (status 3) is stopped by nothing. Any other status but 0 and 1
+    # counts, because settings.sh couldn't tell then.
     told=''
     for about in wrapper hook; do
       rc=0; out=$("$FORGE/scripts/settings.sh" "$about" 2>&1) || rc=$?
-      if (( rc > 1 )) && [[ $out != "$told" ]]; then problem "$out"; told=$out; fi
+      if (( rc > 1 && rc != 3 )) && [[ $out != "$told" ]]; then problem "$out"; told=$out; fi
     done
   fi
   (( problems == 0 )) || { echo "link.sh: not done. Keep $FORGE for now, because without it commands of a session could go on failing. Repair what the lines above name, then run $FORGE/scripts/link.sh --unlink again." >&2; exit 1; }
