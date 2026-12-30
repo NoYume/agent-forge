@@ -3068,7 +3068,8 @@ add_body() {
   [[ $filled != [@\$\`]* ]] || unread=1
   said=("${said[0]:+${said[0]}${2:-}}$filled")
 }
-names_github='[Gg][Ii][Tt][Hh][Uu][Bb]|/api/v3|ghe\.com'
+# An /api/v3 counts too, but not with a literal path behind it that is none of GitHub's.
+names_github='[Gg][Ii][Tt][Hh][Uu][Bb]|ghe\.com|/api/v3([^/]|$|/+([^/A-Za-z]|$|'$first_part'([^A-Za-z0-9_-]|$)))'
 # judge_curl <words>: the calls that write to GitHub; curl reaches other services too. `--next` and `-:` start another call.
 judge_curl() {
   local method='' reads=0 body=0 upload=0 other=0 unread=0 expands=0 target='' addresses=() said=() word letter value count

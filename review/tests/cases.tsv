@@ -7662,3 +7662,7 @@ deny	feature	mapfile -t v <<< autolinks; gh api "repos/o/r/${v[0]}" -f key_prefi
 allow	feature	runs=(1 2); for i in 0 1; do gh run watch "${runs[$i]}" --exit-status; done
 allow	feature	mapfile -t runs < runs.txt; gh run watch "${runs[0]}" --exit-status && git push origin feature/x
 deny	feature	c=("git push origin main" x); i=0; watch "${c[$i]}"
+# An /api/v3 with a literal path that is none of GitHub's is another server.
+allow	feature	m=(603 604); i=1; curl -X POST "${u[$i]}" -d @x http://radarr:7878/api/v3/movie
+deny	feature	u=(https://git.example.com/api/v3/repos/o/r/hooks x); i=0; curl -X POST "${u[$i]}" -d @x
+deny	feature	B=https://git.example.com/api/v3; p=(repos/o/r/hooks x); i=0; u=("$B/${p[$i]}"); curl -X POST "${u[$i]}" -d @x
