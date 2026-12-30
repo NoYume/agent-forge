@@ -3665,6 +3665,7 @@ deny	with_dev	git branch --cop feature/x dev
 deny	with_dev	git branch main -M
 deny	with_dev	B=main; git branch -M $B
 deny	with_dev	git switch -q -c feature/y && git branch -M main
+deny	with_dev	git switch main; git switch -c feature/z; git branch -M @{-1}
 deny	none	git -C ../with_dev branch -M main
 deny	main	git branch -c other main
 deny	main	git clone -q git@github.com:o/r.git ../new && cd ../new && git branch -M feature/x main
@@ -3680,8 +3681,11 @@ allow	with_dev	git branch -a --sort=-committerdate --merged main
 allow	with_dev	git branch -D dev
 allow	with_dev	git init -q ../new && cd ../new && git commit -q --allow-empty -m init && git branch -M main
 allow	with_dev	cd "$(mktemp -d)" && git init -q && git commit -q --allow-empty -m init && git branch -M main
+allow	with_dev	rm -rf .git && git init -q && git add . && git commit -m "chore: start" && git branch -M main
+allow	with_dev	cd "$(./new-repo.sh)" && git branch -M main
 allow	feature	git branch -M main
 allow	feature	git branch -C dev
+allow	feature	git branch -c main && git commit -m x
 allow	empty	git branch -M main
 allow	none	git branch -M main
 deny	feature	git symbolic-ref HEAD refs/heads/$([ -n "$X" ] && echo main) && git commit -m x
