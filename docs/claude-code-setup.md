@@ -87,7 +87,7 @@ What to do about CI:
 
 1. Read the repo's workflow files and run the same commands locally before handing over a commit or pushing. A green local run of those commands is the bar for "done".
 2. Use the locked install the workflow uses (`--locked`, `--frozen-lockfile`) so local results match CI.
-3. Never skip git hooks (`--no-verify`, `commit -n`, `-c core.hooksPath=...`). Some repos enforce branch rules or add required files through hooks.
+3. Never skip git hooks (`--no-verify`, `commit -n`, `-c core.hooksPath=...`, a hook manager's switch such as `HUSKY=0`, or removing the hook's file). Some repos enforce branch rules or add required files through hooks.
 4. If CI fails after a push, treat it as a bug: run `systematic-debugging` and fix the cause.
 
 ### The checks in `review/checks/`

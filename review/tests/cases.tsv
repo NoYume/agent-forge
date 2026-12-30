@@ -7741,3 +7741,171 @@ allow	feature	cd "$(git rev-parse --show-toplevel 2>&1)" && git commit -m x
 allow	feature	git commit -m "$(<x)"
 allow	feature	git commit -m "$(cat <x)"
 allow	feature	git commit -m "$(echo 'a <b> c <d e')"
+# A hook manager skips its hooks when a variable says so, in front of the command or behind an `export`.
+deny	feature	HUSKY=0 git commit -m x
+deny	feature	export HUSKY=0; git commit -m x
+deny	feature	HUSKY_SKIP_HOOKS=1 git commit -m x
+deny	feature	SKIP=eslint git commit -m x
+deny	feature	SKIP=eslint,prettier git commit --amend --no-edit
+deny	feature	SKIP=eslint; export SKIP; git commit -m x
+deny	feature	S=eslint; SKIP=$S git commit -m x
+deny	feature	LEFTHOOK=0 git push origin feature/x
+deny	feature	LEFTHOOK=false git push origin feature/x
+deny	feature	LEFTHOOK_EXCLUDE=lint git commit -m x
+deny	feature	OVERCOMMIT_DISABLE=1 git commit -m x
+deny	feature	env SKIP=eslint git commit -m x
+deny	feature	env HUSKY=0 LANG=C git cherry-pick feature/y
+deny	feature	SKIP=eslint bash -c 'git commit -m x'
+deny	feature	export SKIP=eslint && git add a.txt && git commit -m x
+allow	feature	HUSKY=1 git commit -m x
+allow	feature	SKIP= git commit -m x
+allow	feature	SKIP=eslint make test; git commit -m x
+allow	feature	SKIP=eslint; echo "$SKIP"; git commit -m x
+allow	feature	export HUSKY=0; make build
+allow	feature	SKIP=eslint git status
+allow	feature	git commit -m "docs: say what SKIP=eslint git commit does"
+# The command of a hook manager that takes its hooks out.
+deny	feature	pre-commit uninstall
+deny	feature	uvx pre-commit uninstall -t pre-push
+deny	feature	bunx husky uninstall && git commit -m x
+deny	feature	lefthook uninstall
+deny	feature	overcommit --uninstall
+allow	feature	pre-commit install && pre-commit run --all-files
+allow	feature	lefthook install
+allow	feature	git commit -m "docs: say what pre-commit uninstall does"
+# The file of a hook that is removed, renamed or no longer runs.
+deny	feature	rm .git/hooks/pre-commit
+deny	feature	rm -f .git/hooks/pre-push && git push origin feature/x
+deny	feature	rm -f .git/hooks/*
+deny	feature	rm -f .git/hooks/pre-*
+deny	feature	rm -rf .git/hooks
+deny	feature	rm -rf ./.git/hooks/
+deny	feature	rm .husky/pre-commit
+deny	feature	rm "$(git rev-parse --git-path hooks)/pre-commit"
+deny	feature	rm "$(git rev-parse --git-path hooks/pre-commit)"
+deny	feature	rm "$(git rev-parse --git-common-dir)/hooks/commit-msg"
+deny	feature	rm "$(git rev-parse --show-toplevel)/.git/hooks/pre-commit"
+deny	feature	H=.git/hooks/pre-commit; rm "$H"
+deny	feature	mv .git/hooks/pre-push .git/hooks/pre-push.off
+deny	feature	mv .git/hooks/pre-push /tmp/ && git push origin feature/x
+deny	feature	mv .husky .husky.off
+deny	feature	chmod -x .git/hooks/pre-push
+deny	feature	chmod a-x .githooks/pre-commit
+deny	feature	chmod 644 .husky/pre-commit
+deny	feature	chmod -R 0600 .git/hooks
+deny	feature	unlink .git/hooks/pre-commit
+deny	feature	trash .git/hooks/pre-commit
+deny	feature	truncate -s 0 .git/hooks/pre-commit
+allow	feature	rm .git/hooks/pre-commit.sample
+allow	feature	mkdir -p .husky .git/hooks && git commit -m x
+allow	feature	f() { local SKIP=$1; git commit -m "$SKIP"; }; f x
+allow	feature	rm -f .git/hooks/*.sample
+allow	feature	chmod +x .git/hooks/pre-push
+allow	feature	chmod 755 .husky/pre-commit
+allow	feature	chmod -R u+rwx .git/hooks
+allow	feature	mv hook.sh .git/hooks/pre-push
+allow	feature	cp hook.sh .git/hooks/pre-push && chmod +x .git/hooks/pre-push && git commit -m x
+allow	feature	ls -l .git/hooks; cat .git/hooks/pre-commit
+allow	feature	rm -rf src/hooks
+allow	feature	rm src/hooks/use-size.ts && git commit -am x
+allow	feature	mv hooks/use-size.ts hooks/use-width.ts
+allow	feature	chmod -x scripts/hooks.sh
+allow	feature	cd "$(mktemp -d)" && git init -q && rm -rf .git/hooks && git status
+allow	feature	rm "$w/.git/hooks/pre-commit"
+allow	feature	git commit -m "docs: rm .git/hooks/pre-commit takes the hook away"
+deny	feature	true && HUSKY=0 git merge feature/y
+deny	feature	(export SKIP=eslint; git commit -m x)
+allow	feature	(export HUSKY=0; bun install); git commit -m x
+deny	feature	cd .git/hooks && rm pre-commit
+deny	feature	cd .husky && chmod -x pre-push
+deny	feature	mv .git/hooks/pre-commit{,.bak}
+deny	feature	rm -f .git/hooks/{pre-commit,pre-push}
+deny	feature	for h in pre-commit pre-push; do rm .git/hooks/$h; done
+allow	feature	cd .git/hooks && mv pre-commit.new pre-commit && chmod +x pre-commit
+allow	feature	cd src/hooks && rm use-size.ts && git commit -am x
+allow	feature	git init -q /tmp/r9 && rm -rf /tmp/r9/.git/hooks/pre-commit
+deny	feature	rm -rf .husky/_
+deny	feature	rm .husky/_/pre-commit
+deny	feature	rm .husky/_/h
+deny	feature	git rm .husky/pre-commit
+deny	feature	git mv .husky/pre-commit x
+deny	feature	rm -f .git/hooks/p*
+deny	feature	(cd .git && rm -r hooks)
+deny	feature	find .git/hooks -type f -delete
+deny	feature	mv -t /tmp .git/hooks/pre-commit
+deny	feature	chmod 0 .git/hooks/pre-push
+deny	feature	chmod 00644 .git/hooks/pre-push
+deny	feature	chmod u=rw,go=r .git/hooks/pre-push
+deny	feature	declare -x HUSKY=0; git commit -m x
+deny	feature	Z=0; HUSKY=$Z git commit -m x
+deny	feature	npx husky@8 uninstall
+deny	feature	lefthook -v uninstall
+allow	feature	git init -q tr && cd tr && rm -f .git/hooks/*
+allow	feature	find . -name '*.pyc' -delete
+allow	feature	find src/hooks -name '*.tmp' -delete
+allow	feature	find . -path ./hooks -prune -o -name x -print
+deny	feature	find . -name x -exec git push origin main \;
+deny	feature	find .git/hooks -name x -exec git push origin main \;
+deny	feature	/usr/bin/find .husky -delete
+allow	feature	find .git/hooks -name '*.sample'
+allow	feature	rm src/hooks/*
+allow	feature	rm -f src/hooks/use*
+allow	feature	rm -r hooks
+allow	feature	rm .git/hooks/*.sample
+deny	feature	rm .git/hooks/*
+deny	feature	rm -f .husky/*
+deny	feature	rm .git/hooks/{pre-commit,pre-push}
+deny	feature	cd .git/hooks && rm *
+deny	feature	git -C . rm .husky/pre-commit
+allow	feature	git rm src/hooks/useAuth.ts
+allow	feature	git mv src/hooks/useAuth.ts src/hooks/use-auth.ts
+allow	feature	git rm docs/a.md && git commit -m x
+allow	feature	mv a.sh .git/hooks/pre-commit
+allow	feature	chmod 755 .git/hooks/pre-commit
+allow	feature	chmod 0755 .git/hooks/pre-commit
+allow	feature	chmod u=rwx,go=rx .git/hooks/pre-commit
+allow	feature	chmod +x .git/hooks/pre-commit
+allow	feature	chmod u+x .husky/pre-commit
+deny	feature	chmod 000 .husky/pre-commit
+deny	feature	chmod 4644 .git/hooks/pre-commit
+deny	feature	chmod a=r .git/hooks/pre-commit
+deny	feature	chmod -x .git/hooks/pre-commit
+deny	feature	chmod go=,a-x .git/hooks/pre-commit
+allow	feature	mv -t docs a.md b.md
+allow	feature	cp .husky/pre-commit /tmp/x
+allow	feature	rm -rf node_modules/husky
+allow	feature	npx husky install
+allow	feature	npm uninstall husky
+allow	feature	brew uninstall git-lfs
+allow	feature	pipx uninstall pre-commit
+deny	feature	python3 -m pre_commit uninstall
+deny	feature	npx --yes husky@9.1.7 uninstall
+allow	feature	declare -x HUSKY=1; git commit -m x
+allow	feature	declare HUSKY=0; git commit -m x
+deny	feature	typeset -x SKIP=lint; git commit -m x
+deny	feature	declare -gx HUSKY=0; git commit -m x
+deny	feature	S=lint; SKIP=$S git commit -m x
+allow	feature	S=lint; LINT=$S git commit -m x
+allow	feature	declare -x PATH=/x:$PATH; git commit -m x
+deny	feature	SKIP_SIMPLE_GIT_HOOKS=1 git commit -m x
+deny	feature	export SKIP_SIMPLE_GIT_HOOKS=1; git commit -m x
+allow	feature	SKIP_SIMPLE_GIT_HOOKS=0 git commit -m x
+allow	feature	SKIP_SIMPLE_GIT_HOOKS=1 npm install
+deny	feature	SKIP=$(echo x) git commit -m x
+deny	feature	SKIP=$X git commit -m x
+allow	feature	rm src/hooks/{useAuth,useUser}.ts
+allow	feature	cd src/hooks && mv {useAuth,useUser}.ts ../lib/
+allow	feature	git rm src/hooks/{useOld,useOther}.ts && git commit -m "chore: drop two unused hooks"
+allow	feature	rm charts/app/templates/hooks/{pre-install,post-install}.yaml
+allow	feature	git mv plugins/x/hooks/pre-tool-use plugins/x/hooks/pre-tool-use.sh
+allow	feature	rm -rf src/features/posts/hooks/post-list && git add -A
+allow	feature	rm src/hooks/*.ts && git commit -am x
+deny	feature	rm hooks/{pre-commit,pre-push}
+deny	feature	mv hooks/pre-push{,.off}
+deny	feature	cd .git && rm hooks/*
+deny	feature	rm hooks/reference-transaction
+allow	feature	git clone -q ../x /tmp/c && rm -rf /tmp/c/.git/hooks
+allow	feature	find .git/hooks -name '*.sample' -delete
+deny	feature	find .git/hooks ! -name '*.sample' -delete
+deny	feature	find .git/hooks -name '*.sample' -o -name 'pre-*' -delete
+deny	feature	HUSKY=0 git rebase origin/dev
