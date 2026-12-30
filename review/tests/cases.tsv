@@ -6803,6 +6803,8 @@ allow	main	ssh -p 22 me@10.0.0.5 bash -s <<-'EOF' 2>&1{nl}	cd /srv/app{nl}	git p
 allow	main	cd /tmp && ssh robot 'bash -s' <<'EOF' && echo ok || echo failed{nl}cd /srv/app; git pull origin feature/x{nl}EOF
 allow	main	for h in a b; do ssh "$h" 'bash -s' <<'EOF'{nl}cd /srv/app; git pull origin feature/x{nl}EOF{nl}done
 allow	main	out=$(ssh robot 'bash -s' <<'EOF'{nl}cd /srv/app; git pull origin feature/x{nl}EOF{nl}); echo "$out"
+allow	main	ssh robot 'bash -s' <<'EOF' 2>&1 | tail -20{nl}cd /srv/app; git pull origin feature/x{nl}EOF
+allow	main	cat > notes <<'A'{nl}git pull{nl}A{nl}/usr/bin/ssh robot 'bash -s' <<'EOF'{nl}cd /srv/app; git pull origin feature/x{nl}EOF
 allow	main	ssh hop ssh robot 'bash -s' <<'EOF'{nl}cd /srv/app; git pull origin feature/x{nl}EOF
 allow	feature	ssh robot 'bash -s' <<'EOF'{nl}cd /srv/app; env -i git pull{nl}EOF
 deny	main	ssh robot 'bash -s' <<'EOF'{nl}cd /srv/app; git push origin main{nl}EOF
@@ -6820,8 +6822,10 @@ deny	feature	ssh robot 'env -i git push origin main'
 deny	feature	ssh -o ProxyCommand='env -i git commit -m x' robot uptime
 deny	feature	ssh robot -o ProxyCommand='env -i git commit -m x' uptime
 deny	main	ssh robot cat <<'EOF' | bash{nl}git merge feature/x{nl}EOF
+deny	main	ssh robot cat <<'EOF' | tee f | sudo sh -x{nl}git merge feature/x{nl}EOF
+deny	main	ssh robot cat <<'EOF' | while read -r l; do eval "$l"; done{nl}git merge feature/x{nl}EOF
 deny	main	ssh robot 'bash -s' <<EOF{nl}$(git merge feature/x){nl}EOF
-deny	main	ssh robot 'bash -s' <<'EOF'{nl}uptime{nl}EOF{nl}git merge feature/x
+deny	main	ssh robot 'bash -s' <<'EOF'{nl}uptime{nl}EOF{nl}cat > f <<'EOF'{nl}git merge feature/x{nl}EOF{nl}bash f
 deny	main	ssh robot 'bash -s' <<'EOF'; git merge feature/x{nl}uptime{nl}EOF
 deny	main	ssh robot uptime; bash <<'EOF'{nl}git merge feature/x{nl}EOF
 deny	main	bash <<'EOF'; ssh robot uptime{nl}git merge feature/x{nl}EOF
@@ -6830,7 +6834,7 @@ deny	main	ssh robot bash <<'A'; bash <<'B'{nl}uptime{nl}A{nl}git merge feature/x
 deny	main	ssh localhost bash <<'A'; ssh robot bash <<'B'{nl}git merge feature/x{nl}A{nl}uptime{nl}B
 deny	main	ssh robot bash <<'A'; ssh localhost bash <<'B'{nl}uptime{nl}A{nl}git merge feature/x{nl}B
 deny	main	ssh localhost bash <<'A'; ssh robot uptime{nl}git merge feature/x{nl}A
-deny	main	f() { ssh robot uptime; }; ssh localhost bash <<'A'; f{nl}git merge feature/x{nl}A
+deny	main	f() { ssh robot git status; }; ssh localhost bash <<'A'; f{nl}git merge feature/x{nl}A
 deny	main	ssh() { bash; }; ssh robot <<'EOF'{nl}git merge feature/x{nl}EOF
 # This machine under its own names is no other one.
 deny	main	ssh localhost 'cd ws && git pull origin feature/x'
