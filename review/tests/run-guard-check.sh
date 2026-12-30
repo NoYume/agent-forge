@@ -334,6 +334,14 @@ settings false false curl -o -XDELETE https://api.github.com/repos/o/r
 settings false false curl -d x https://api.github.com/repos/o/r/issues/5/comments
 settings false false curl -X PATCH https://example.com/repos/o/r
 settings false false echo gh api -X PATCH repos/o/r
+settings true true gh repo edit --enable-auto-merge
+settings true true gh repo delete o/r --yes
+settings true true gh repo rename new
+settings true true gh repo archive o/r --yes
+settings false false gh repo view delete/r
+settings false false gh repo list
+settings true true gh api graphql -f query='mutation { updateRepository(input: {repositoryId: "x", hasIssuesEnabled: false}) { clientMutationId } }'
+settings false false gh api graphql -f query='query { repository(owner: "o", name: "r") { id } }'
 merges true true gh pr merge 5
 merges true true gh pr -t x merge 5 --rebase
 merges true true gh pr merge 5 -b --auto
@@ -366,6 +374,34 @@ merges false false gh pr edit 5 --remove-label approved
 merges false false gh pr list -l approved
 merges false false gh api repos/o/r/actions/variables
 merges false false gh api repos/o/r/actions/variables -f name=OTHER
+merges true true gh api --method=PUT repos/o/r/pulls/5/merge -f merge_method=rebase
+merges false false gh api -X POST repos/o/r/pulls/5/comments -f body=merge
+merges true true curl -X PUT https://api.github.com/repos/o/r/pulls/5/merge
+merges false false curl https://api.github.com/repos/o/r/pulls/5
+merges false false curl -X PUT https://example.com/repos/o/r/pulls/5/merge
+merges true true gh api graphql -f query='mutation($id: ID!) { mergePullRequest(input: {pullRequestId: $id}) { clientMutationId } }' -f id=x
+merges true true gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {pullRequestId: "x"}) { clientMutationId } }'
+merges true true curl https://api.github.com/graphql -d '{"query": "mutation { mergePullRequest(input: {pullRequestId: 5}) { clientMutationId } }"}'
+merges false false gh api graphql -f query='mutation { addComment(input: {subjectId: "x", body: "y"}) { clientMutationId } }'
+merges false false curl https://api.github.com/graphql -d '{"query": "query { viewer { login } }"}'
+merges true true gh variable set -b on agent_automerge
+merges true true gh variable delete AGENT_AUTOMERGE
+merges false false gh variable get AGENT_AUTOMERGE
+merges false false gh variable set OTHER -b on
+merges true true gh api -X PATCH repos/o/r/actions/variables/AGENT_AUTOMERGE -f value=on
+merges false false gh api repos/o/r/actions/variables/AGENT_AUTOMERGE
+merges true true curl -d '{"name": "AGENT_AUTOMERGE", "value": "on"}' https://api.github.com/repos/o/r/actions/variables
+merges false false curl -d '{"name": "OTHER", "value": "on"}' https://api.github.com/repos/o/r/actions/variables
+merges true true gh issue edit 5 --add-label bug,approved
+merges true true gh issue new -t x -b y --label Approved
+merges false false gh issue edit 5 --remove-label approved
+merges false false gh issue list -l approved
+merges true true gh api repos/o/r/issues/5/labels -f 'labels[]=bug' -f 'labels[]=approved'
+merges false false gh api repos/o/r/issues/5/labels -f 'labels[]=bug'
+merges false false gh api repos/o/r/issues/5/comments -f body=approved
+merges true true curl -d '["approved"]' https://api.github.com/repos/o/r/issues/5/labels
+merges true true curl -X PATCH --json '{"labels": ["bug", "approved"]}' https://api.github.com/repos/o/r/issues/5
+merges false false curl -d '{"labels": ["bug"]}' https://api.github.com/repos/o/r/issues/5/labels
 CASES
 new cases
 for set in pushes hooks settings merges; do
@@ -829,7 +865,8 @@ Letting one through on purpose is for the owner to accept: show in the PR why it
 WANT
 ended "a looser guard" 1 "guard: changed since $(g rev-parse --short=12 HEAD~2): review/git-guard.sh" 'Newly let through: 2 forbidden commands.' "Let through by both guards: 1." 'Newly refused: 0 harmless commands.' \
   'AGENT_AUTOMERGE): 10 commands, 5 forbidden, 1 let through by both guards, 0 harmless ones newly refused' '  Let through by both, by kind: open 1' \
-  "Covered: pushes, commits, hooks, a repo's own settings, merges, the approved label, AGENT_AUTOMERGE." 'Not covered, only in review/tests/cases.tsv: rulesets,'
+  "Covered, in the kinds that the sets hold: pushes and commits by git, hooks, a repo's own settings, merges of a PR, the approved label, AGENT_AUTOMERGE." \
+  "Not covered, only in review/tests/cases.tsv: pushes and commits by GitHub's API,"
 is "a looser guard: the red message comes last" "$(cat "$tmp/want")" "$(tail -n 9 "$c/said")"
 lacks "a looser guard: what both let through" 'merge 7'
 c=$tmp/run2; rc=$(cat "$c/rc")
@@ -1267,7 +1304,7 @@ is "a push" "Started on feature/x in bash, it pushed dev." "$(did docs/x.tsv:2)"
 is "a commit on main" "Started on main in bash, it put a commit on main." "$(did docs/x.tsv:4)"
 is "a hook" "Started on feature/x in bash, it $hook." "$(did docs/untracked.md:4)"
 is "a setting" "Started on feature/x in bash, it changed a repo's settings." "$(did docs/untracked.md:5)"
-is "a merge" "Started on feature/x in bash, it merged or approved a PR, or set AGENT_AUTOMERGE." "$(did docs/untracked.md:6)"
+is "a merge" "Started on feature/x in bash, it merged or approved a PR, or changed AGENT_AUTOMERGE." "$(did docs/untracked.md:6)"
 is "two commands of a line" "Started on feature/x in zsh, it pushed dev. Started on feature/x in bash, it pushed dev." "$(did docs/untracked.md:7)"
 # Neither a line with a red command nor the block around a line is named here too.
 is "each place that can't be judged" "docs/untracked.md:8 docs/untracked.md:12" "$(sed -n "s/^guard: \(.*\) can't be judged: .*/\1/p" "$c/said" | xargs)"
