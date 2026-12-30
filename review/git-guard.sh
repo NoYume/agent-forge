@@ -96,7 +96,8 @@
 #     master or dev, an `update-ref` in a clone that the command makes, a merge or a pull of a branch of the remote whose name only
 #     a run would tell, a merge or a rename in a folder that only a run would tell, and a merge behind a checkout of a branch that is there
 #     and may still fail. Behind a `git checkout -`, or a checkout of a commit, of a PR or of a branch that the same command fetches,
-#     the merge counts for the branch that was checked out before.
+#     the merge counts for the branch that was checked out before. A commit or a push in the
+#     folder of an `env -C` is left to it too.
 #   - Not seen for the base of a PR: what a file says, and whether another repo than the one in the folder has a dev.
 #   - Not seen in a call of `gh api` or `curl`: what an address names whose last part, the one behind the repo, comes from a
 #     file or another call. Creating something there is allowed, because Claude posts comments and replies this way. PUT,
