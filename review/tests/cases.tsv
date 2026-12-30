@@ -7548,3 +7548,13 @@ deny	feature	T=main; N=(a "a:$T" "a:$T"); i=1; git push origin "fix/${N[$i]}"
 deny	feature	T=main; N=(a "a:refs/heads/$T"); i=1; git push origin "fix/${N[$i]}"
 allow	feature	T=feature/x; N=(a "b:$T"); echo "${N[1]}"; i=1; S=(a b); git push origin "fix/${S[$i]}"
 allow	feature	base=dev; R=("$base" "x"); i=1; gh pr create --base "$base" --title t --body b; git push origin "fix/${R[$i]}"
+# A number that counts the words of an array is not all of its words.
+allow	feature	s=(a b); for i in "${!s[@]}"; do git push origin "fix/${s[$i]}"; done
+allow	feature	s=(a b); for i in "${!s[@]}"; do git switch -q -c "fix/n${s[$i]}"; done
+allow	feature	s=(a b); git push origin "fix/${s[${#s[@]}-1]}"
+allow	feature	s=(a b); for i in ${!s[@]}; do git push -u origin "agent/fix/${s[i]}"; done
+deny	feature	s=(a main); for i in "${!s[@]}"; do git push origin "${s[$i]}"; done
+deny	feature	s=(a:main b); for i in "${!s[@]}"; do git push origin "fix/${s[$i]}"; done
+deny	feature	read -a s <<< "a main"; git push origin "fix/${s[@]}"
+deny	feature	read -a s <<< "a main"; i=0; git push origin "fix/${s[@]:$i}"
+deny	feature	s[1]=main; s[0]=a; git push origin "fix/${s[@]:0:${#s[@]}}"
