@@ -213,6 +213,8 @@ refused "mirror: a setting of the remote" "git remote add up $U; git config remo
 git branch -q dev origin/dev; refused "mirror: master is missing" 'git push --mirror origin'
 git branch -q master origin/master; git switch -q --detach; git branch -q -D main; refused "mirror: main is missing" 'git push --mirror origin'
 git switch -q main; passes "mirror: all three are here" 'git push --mirror origin'
+git -C "$HUB/o/r.git" branch x/refs/heads/dev main; git -C "$HUB/o/r.git" update-ref -d refs/heads/dev; git branch -q -D dev
+passes "mirror: a branch whose name ends as that of dev" 'git push --mirror origin'
 fresh; git clone -q "$U" ../other; git -C ../other branch -q dev origin/dev; refused "mirror: into another folder that has its remote on GitHub" 'git push --mirror ../other'
 check "mirror: dev is still in that folder" git -C ../other rev-parse -q --verify refs/heads/dev
 git clone -q --bare . ../copy.git; git -C ../copy.git branch dev; passes "mirror: into a throwaway repo with a dev" 'git push --mirror ../copy.git'
@@ -543,6 +545,11 @@ git pull
 git fetch && git switch main && git merge --ff-only team/up/main && git branch -D dev
 EOF
 git -C "$HUB/o/r.git" branch agent/main main; github agent/main; cd up || exit; git fetch -q; refused "updates: a branch whose name ends in /main" 'git merge --ff-only team/up/agent/main'
+# git takes the name of a branch for all that lies below it too, such as dev/alice.
+fresh; for how in 'update-ref -d refs/heads/dev' 'update-ref refs/heads/dev/alice feature/x'; do git -C "$HUB/o/r.git" $how; done; git fetch -q --prune
+refused "updates: a new dev from a branch below that name" 'git update-ref refs/heads/dev origin/dev/alice'
+github dev/alice; git fetch -q; refused "updates: an older commit of a branch below that name" 'git branch dev origin/dev/alice~1'
+git branch -q --no-track dev origin/dev/alice; refused "delete: a local dev that only a branch below that name has" 'git branch -D dev'
 fresh; git push -q git@github.com:o/t.git main:trunk origin/feature/x:refs/heads/next; git clone -q git@github.com:o/t.git ../t 2>/dev/null; cd ../t || exit
 git switch -q -C main --track origin/trunk; git -C "$HUB/o/t.git" update-ref refs/heads/trunk next
 passes "updates: a main that tracks a branch of another name" 'git pull --ff-only'
@@ -695,11 +702,11 @@ git init -q ../plain; cd ../plain || exit; git commit -q --allow-empty -m 1
 failing "a failed call for a file address" 'perl -pe *' "git push 'file://$tmp/w/other' HEAD:dev"
 failing "a failed call for the home folder" 'git config --type=path *' "git push '~/../w/other' HEAD:dev"
 fresh; git branch -q dev origin/dev
-for call in 'ps -o args=*' 'git rev-parse --git-path packed-refs' 'git for-each-ref --format=%(upstream)*' 'git rev-parse -q --verify refs/remotes/*' 'git for-each-ref --count=1 --format=* --contains *'; do
+for call in 'ps -o args=*' 'git rev-parse --git-path packed-refs' 'git for-each-ref --format=%(upstream)*' 'git rev-parse -q --verify refs/remotes/*' 'git for-each-ref --format=* --contains *'; do
   failing "a failed call for a branch that the remote has: $call" "$call" 'git branch -D dev'
 done
 passes "the same without a failed call" 'git branch -D dev'
-for call in 'git for-each-ref --count=1 --format=* --contains *' 'git merge-base --is-ancestor *' 'ps -o args=*'; do failing "a failed call for an older commit: $call" "$call" 'git reset --hard HEAD~1'; done
+for call in 'git for-each-ref --format=* --contains *' 'git merge-base --is-ancestor *' 'ps -o args=*'; do failing "a failed call for an older commit: $call" "$call" 'git reset --hard HEAD~1'; done
 # The message says "Try it once more", so it names first what the refused step has left behind.
 again() { # again <name> <before> <command> <what the message names>
   way_out "a failed call, $1" "github main; git fetch -q; $2" "FAIL='remote -v' $3" "$4"
