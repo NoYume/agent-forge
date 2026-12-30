@@ -7414,6 +7414,18 @@ deny	feature	S=(x push); B=(fix/a main main); i=1; git "${S[1]}" origin "${B[$i]
 deny	feature	S=(x push); read -ra B <<< main; git "${S[1]}" origin "${B[@]}"
 deny	feature	S=(x push); [[ origin/main =~ ^(.*)/(.*)$ ]]; git "${S[1]}" origin "${BASH_REMATCH[2]}"
 allow	feature	B=(fix/a fix/b); git push origin "${B[1]}" "fix/${C[$i]}"
+# An element as the address of a curl that writes, where the command names GitHub.
+deny	feature	U=(x https://api.github.com/repos/o/r/pulls/5/merge); i=1; curl -sXPUT "${U[$i]}"
+deny	feature	U=(https://api.github.com/repos/o/r/hooks/5); for i in "${!U[@]}"; do curl -sSLXDELETE "${U[$i]}"; done
+deny	feature	U=(x https://api.github.com/repos/o/r/rulesets); i=1; curl -d @f.json "${U[$i]}"
+deny	feature	U=(x https://api.github.com/repos/o/r/rulesets); i=1; curl --json @f.json "${U[$i]}"
+deny	feature	U=(x https://api.github.com/repos/o/r/rulesets); i=1; curl -T f.json "${U[$i]}"
+deny	feature	U=(x api.github.com/repos/o/r/rulesets); i=1; curl -d @f.json "https://${U[$i]}"
+deny	feature	U=(x https://api.github.com/repos/o/r/pulls/5/merge); curl -sXPUT "${(u)U[@]}"
+deny	feature	mapfile -t U <<< "https://api.github.com/repos/o/r/rulesets"; for u in "${U[@]}"; do curl -d @f.json "$u"; done
+allow	feature	U=(https://x.org/a https://x.org/b); curl -sXPOST "${U[$i]}" -d @f.json
+allow	feature	U=(https://api.github.com/repos/o/r/pulls/5 y); curl -s "${U[$i]}" -o x.json
+allow	feature	U=(5 6); curl -sXPOST "https://api.github.com/repos/o/r/issues/${U[$i]}/comments" -d '{"body":"x"}'
 # A text in double quotes may hold escaped ones. What a shell would run in it stays judged.
 allow	feature	git commit -m "docs: \"gh pr merge --admin\" is refused"
 allow	feature	git commit -m "docs: 'gh pr merge --admin' is refused"
