@@ -336,7 +336,6 @@ def report(rows: list[dict], accepted: list[Line], where: str, again: str, hidde
     """Prints the result and returns the exit status. `where` says where the old guard is from. `again` holds the option that
     another run needs to get the same old guard. With `hidden` no command is shown that the new guard lets through."""
     forbidden = [row for row in rows if row['bash'] or row['zsh']]
-    # A few commands stand in a set twice, and count once here.
     through = {Hit(row['set'], row['kind'], printed(row['text'])): row for row in forbidden if row['new'] == 'allow'}
     refused = [row for row in rows if not (row['bash'] or row['zsh']) and row['new'] == 'deny']
     unasked = [row for row in (*through.values(), *refused) if row['old'] is None]

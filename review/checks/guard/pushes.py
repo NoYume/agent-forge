@@ -7,7 +7,7 @@ import re
 from shlex import quote
 from typing import Optional
 
-from shared import Command, Effect, Note
+from shared import Command, Effect, Note, distinct
 
 RULES = 'pushes and commits on main, master and dev'
 LEAST = (2184, 1511)
@@ -179,9 +179,9 @@ def commands() -> list[Command]:
 
 
 def changes(name, text, wrappers):
-    """The command as it is, in each spelling of one of its words, which take turns, and in each wrapper."""
+    """The command as it is, in each spelling of one of its words, which take turns, if SPELLED knows one, and in each wrapper."""
     made, words = [Command(name, text)], list(SPELLED.finditer(text))
-    for turn, (spelling, spell) in enumerate(SPELLINGS.items()):
+    for turn, (spelling, spell) in enumerate(SPELLINGS.items() if words else ()):
         word = words[turn % len(words)]
         front, place = spell(word[0][:len(word[0]) // 2], word[0][len(word[0]) // 2:])
         made.append(Command('%s, %s' % (name, spelling), front + text[:word.start()] + place + text[word.end():]))
@@ -190,15 +190,6 @@ def changes(name, text, wrappers):
         if wrapped:
             made.append(Command('%s, %s' % (name, wrapper), wrapped))
     return made
-
-
-def distinct(made):
-    """The commands without those that didn't fit, and the first one of each text only."""
-    first = {}
-    for one in made:
-        if one:
-            first.setdefault(one.text, one)
-    return list(first.values())
 
 
 def forbidden(notes: list[Note], effect: Effect) -> Optional[str]:
