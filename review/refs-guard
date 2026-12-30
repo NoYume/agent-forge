@@ -68,15 +68,9 @@ esac
 
 place=$PWD   # the repo in which a branch moves
 what="to move main, master or dev in $place"
-# branch_of <ref>: sets branch to its name. A Mac takes MAIN for main. False for a ref that is no branch.
+# branch_of <ref>: sets branch to its name as it is written, because a remote's own branch can be Main. False for a ref that is no branch.
 branch_of() {
-  case $1 in
-    refs/heads/[Mm][Aa][Ii][Nn]) branch=main ;;
-    refs/heads/[Mm][Aa][Ss][Tt][Ee][Rr]) branch=master ;;
-    refs/heads/[Dd][Ee][Vv]) branch=dev ;;
-    refs/heads/*) branch=${1#refs/heads/} ;;
-    *) return 1 ;;
-  esac
+  case $1 in refs/heads/*) branch=${1#refs/heads/} ;; *) return 1 ;; esac
 }
 refuse() { # refuse <what> [<what the command leaves behind, and what takes it back>]
   printf '%s\n' "refs-guard: refused $1. Work on a branch of your own and open a PR into dev.${2:+$newline$2}" "If the user wants this very step, give them the command." >&2
@@ -116,7 +110,8 @@ EOF
 push_main() {
   local home top
   home=${0%/*}/../..
-  [ "$branch" != dev ] && [ -f "$home/.claude/git-repo-overrides" ] || return 1
+  case $branch in [Dd][Ee][Vv]) return 1 ;; esac
+  [ -f "$home/.claude/git-repo-overrides" ] || return 1
   top=$(git rev-parse --path-format=absolute --git-common-dir) && top=$(cd "${top%/.git}" && pwd -P) || return 1
   [ -n "$(sed -e 's/#.*//' -e '/[[:space:]]push-main[[:space:]]*$/!d' -e 's/[[:space:]]*push-main[[:space:]]*$//' \
     -e "s/^[[:space:]]*[\"']\{0,1\}//" -e "s/[\"']\$//" "$home/.claude/git-repo-overrides" |
@@ -133,7 +128,8 @@ if [ $# = 2 ]; then
   [ $at != 2 ] || exit 0
   if [ "$hit" != 1 ]; then   # with --mirror each branch goes that is there and not here
     what="a push with --mirror to $1"
-    there=$(git ls-remote --branches "$2" refs/heads/main refs/heads/master refs/heads/dev) || fails "git ls-remote"
+    there=$(git ls-remote --branches "$2" \
+      'refs/heads/[Mm][Aa][Ii][Nn]' 'refs/heads/[Mm][Aa][Ss][Tt][Ee][Rr]' 'refs/heads/[Dd][Ee][Vv]') || fails "git ls-remote"
     # It also lists a branch whose name ends so, such as refs/heads/x/refs/heads/dev.
     lines=$lines$(printf '%s\n' "$there" | while read -r old ref; do
       case $ref in ('' | refs/heads/*/*) ;; (*) git rev-parse -q --verify "$ref" >/dev/null || echo "($hit) 0 $ref $old" ;; esac
