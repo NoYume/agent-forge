@@ -6789,6 +6789,7 @@ allow	dev	ssh robot 'cd ws && env -i git merge origin/feature/x'
 allow	feature	ssh robot 'env -i git commit -m x'
 allow	feature	ssh robot 'cd ws && unset GIT_CONFIG_COUNT && git pull'
 allow	feature	ssh robot 'cd ws && GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=pull.rebase GIT_CONFIG_VALUE_0=true git pull'
+allow	main	ssh hop "ssh robot 'cd ws && git pull'; cd ws && git pull origin feature/x"
 allow	with_dev	ssh robot 'cd ws && git branch -M main'
 allow	with_dev	ssh robot 'cd ws && git symbolic-ref refs/heads/x refs/heads/main'
 deny	main	ssh robot 'cd ws && git push origin main'
@@ -6806,7 +6807,10 @@ deny	feature	ssh robot -o ProxyCommand='env -i git commit -m x' uptime
 deny	main	ssh localhost 'cd ws && git pull origin feature/x'
 deny	dev	ssh -p 22 me@127.0.0.1 'cd ws && git merge origin/feature/x'
 deny	main	ssh ::1 git -C ws pull origin feature/x
-deny	main	ssh ssh://me@localhost:22 'git merge origin/feature/x'
+deny	main	ssh ssh://localhost:22 'git merge origin/feature/x'
+deny	main	ssh 'ssh://[::1]' git merge origin/feature/x
+deny	main	watch -n 5 git pull origin feature/x
+deny	main	parallel git merge ::: other
 deny	feature	ssh localhost 'env -i git commit -m x'
 deny	feature	ssh me@localhost 'unset GIT_CONFIG_COUNT; git commit -m x'
 # A git without the variables of the session that only reads.
