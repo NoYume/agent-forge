@@ -101,21 +101,26 @@ old_git() {
   why="it needs git 2.54 or newer, and $(command -v git) gives $version"
   ! [[ $major =~ ^[0-9]+$ && $minor =~ ^[0-9]+$ ]] || (( major < 2 || (major == 2 && minor < 54) ))
 }
+# odd_path <path>: true when a shell takes a character in it for something else. Then why says so.
+odd_path() {
+  why="git starts it through a shell, and $1 has a character in it that a shell takes for something else, such as a space or a quote"
+  [[ $1 == *[[:space:]\'\"\`\$\&\(\)\;\|\<\>*?[\\]* ]]
+}
 # unfit: true when this machine can't use refs-guard, whatever is in the file. Then why says so, and what would change it. A git
 # that fails doesn't count as an old one, because the next call can go well.
 unfit() {
-  if [[ $CLAUDE == *[[:space:]]* ]]; then why="git can't start it from a path with a space, such as $CLAUDE. Only another folder changes that."
+  if odd_path "$CLAUDE"; then why+=". Another folder changes that."
   elif old_git && [[ $why != *' an error at --version' ]]; then why+=". The first session start with a newer git switches it on."
   else return 1; fi
 }
 # try_hook <refs-guard>: runs git with it in a throwaway repo that seems to come from GitHub, with the variables of
 # settings/claude.json. Prints what goes wrong. git takes any error in the hook for a refusal, so a broken one would stop every
-# commit and fetch of every session. The status is 2 when what goes wrong says nothing about the hook: this git, a space in
-# the path, the temporary folder, jq, perl, the throwaway repo, or a step that takes too long.
+# commit and fetch of every session. The status is 2 when what goes wrong says nothing about the hook: this git, the
+# path, the temporary folder, jq, perl, the throwaway repo, or a step that takes too long.
 try_hook() (
   fails() { echo "$1 with it: $(tail -n 1 <<<"$out")"; [[ $out != *$'\nit takes longer than 5 seconds' ]] || exit 2; exit 1; }
   if old_git; then echo "$why"; exit 2; fi
-  if [[ $1 == *[[:space:]]* ]]; then echo "git can't start it from a path with a space, such as $CLAUDE"; exit 2; fi
+  if odd_path "$1"; then echo "$why"; exit 2; fi
   if [[ ! -x $1 ]]; then echo "it is missing or can't be started"; exit 1; fi
   dir=$(mktemp -d 2>/dev/null) || { echo "there is no temporary folder to try it in"; exit 2; }
   trap 'rm -rf "$dir"' EXIT
@@ -216,9 +221,9 @@ inlive=$(jq -r '.env.CLAUDE_CODE_SHELL_PREFIX // empty' "$live")   # the wrapper
 # Whether the live file names refs-guard as settings/claude.json does: on or off, and none when that has no hook for git.
 hook=$(jq -r --argjson ours "$ours" --arg foreign '' --arg claude "$CLAUDE" --slurpfile live "$live" "$defs"'
   [our_env("$HOME/.claude"; $claude), $live[0].env // {}] | map(git_config) | if .[0] == {} then "none" elif .[0] == .[1] then "on" else "off" end' "$mine")
-# stops: git starts the file for every commit and fetch, and takes its error for a refusal, as it does with a path that has a
-# space. Here the file is asked about a branch x.
-if [[ $hook == on && $CLAUDE == *[[:space:]]* ]]; then hook=stops
+# stops: git starts the file for every commit and fetch, and takes its error for a refusal, as it does with an odd path.
+# Here the file is asked about a branch x.
+if [[ $hook == on ]] && odd_path "$CLAUDE"; then hook=stops
 elif [[ $hook == on ]] && ! limited sh -c 'echo "0 0 refs/heads/x" | "$0" prepared' "$CLAUDE/hooks/refs-guard" </dev/null >/dev/null; then hook=stops; fi
 # A hook that is on and answers stays, for a session whose git can use it. On a machine that can't, nothing else is wanted than
 # settings without it, so no start asks for what a push wouldn't do.
@@ -256,7 +261,7 @@ case $cmd in
     elif [[ ( $hook == off || $hook == unfit ) && ${listed:-0} != 0 ]]; then
       rc=2 about="git can refuse every commit and fetch of a session, because $live names refs-guard in another way than settings/claude.json. In your own terminal, run $FORGE/scripts/settings.sh push --force, and restart the open sessions."
     elif [[ $hook == off ]]; then about_hook || rc=$?
-    elif [[ $hook == unfit ]]; then if [[ $CLAUDE != *[[:space:]]* ]]; then about_hook; rc=3; fi
+    elif [[ $hook == unfit ]]; then if ! odd_path "$CLAUDE"; then about_hook; rc=3; fi
     elif [[ $hook == on ]] && old_git; then rc=3 about="refs-guard is off in this session, because $why."; fi
     if [[ -n $about ]]; then echo "$about"; fi
     exit "$rc" ;;

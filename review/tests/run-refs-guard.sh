@@ -982,9 +982,14 @@ done
 change '.theme = "mine"'; notes 'changed outside agent-forge: theme' "refs-guard is off in this session, because $too_old"; check "a git that is too old by now, and something to repair: doctor.sh" test $? = 0; change '.theme = "dark"'
 PATH=$path; start; check "a newer git: the version that waited comes" cmp "$forge/review/refs-guard" "$installed"; check "a newer git: guards" guards; merged; start
 PATH=$tmp/calls:$PATH FAIL=--version go scripts/doctor.sh; rc=$?; check "a git that doesn't tell its version: doctor.sh" test "$rc $(grep -c "^agent-forge: refs-guard is off in this session, because .*an error at --version" "$tmp/out")" = '0 1'
-home=$claude; claude="$tmp/a home/.claude" live="$tmp/a home/.claude/settings.json"; export CLAUDE_DIR=$claude
-unfit "a home folder with a space" "git can't start it from a path with a space, such as $claude. Only another folder changes that.$" ''
-PATH=$tmp/old:$PATH go scripts/link.sh; check "a home folder with a space, and an old git too: link.sh names the space" grep -q "^settings: refs-guard is off, because git can't start it" "$tmp/out"
+home=$claude
+for text in "o'brien" 'a home'; do
+  claude="$tmp/$text/.claude" live="$tmp/$text/.claude/settings.json"; export CLAUDE_DIR=$claude
+  unfit "a home folder called $text" "git starts it through a shell, and $claude has a character in it that a shell takes for something else, such as a space or a quote. Another folder changes that.$" ''
+done
+for text in "a'b" 'a"b' 'a`b' 'a$b' 'a&b' 'a(b' 'a)b' 'a;b' 'a|b' 'a<b' 'a>b' 'a*b' 'a?b' 'a[b' 'a\b' $'a\tb'; do CLAUDE_DIR="/$text/.claude" settings unfit; check "a home folder called $text can't have the hook" test $? = 0; done
+for text in café a#b a~b a.b a-b a_b a@b a+b a,b a=b a%b a:b; do CLAUDE_DIR="/$text/.claude" settings unfit; check "a home folder called $text can have the hook" test $? = 1; done
+PATH=$tmp/old:$PATH go scripts/link.sh; check "a home folder with a space, and an old git too: link.sh names the space" grep -q "^settings: refs-guard is off, because git starts it through a shell" "$tmp/out"
 merged; go scripts/link.sh; jq --arg file "$claude/hooks/refs-guard" --slurpfile m "$ours" '.env += ($m[0].env | with_entries(select(.key | startswith("GIT_CONFIG_"))) | .GIT_CONFIG_VALUE_2 = $file)' "$live" >"$tmp/s"; cp "$tmp/s" "$live"; cp "$script" "$claude/hooks/refs-guard"
 check_not "a home folder with a space, and the hook is on: git is stopped" usable; start; check "a home folder with a space, and the hook is on: the next start takes it out" unhooked
 claude=$home live=$home/settings.json; unset CLAUDE_DIR; new_home; start; check "the usual home folder again" guards
