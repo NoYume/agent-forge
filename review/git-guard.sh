@@ -115,6 +115,7 @@ trap 'ended=$? last=$BASH_COMMAND; kill "${readings[@]}" $! 2>/dev/null; for eac
 # means that nothing matches, and the scripts for awk below end with 3 or 4 when they say so. jq reads ~/.jq by itself, and
 # the grep of a Mac takes flags from GREP_OPTIONS, so neither gets those.
 unset GREP_OPTIONS
+no_program="bash can't start a program"
 jq() {   # -e, for the input of the hook, ends with 4 or 5 when that holds no command
   HOME=/dev/null command jq "$@" && return
   case $?$1 in 127*) broken "jq is missing" ;; [45]-e*) broken "the input of the hook holds no command" ;; *) broken "jq ended with an error" ;; esac
@@ -132,7 +133,8 @@ export GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none
 # git ends with 1 for a no, and with 128 also when there is no such folder, no repo, no such branch or none before this one. In a
 # folder that is there, a setting or a commit that it can't read is no such answer.
 git() {
-  command git --no-pager -c core.fsmonitor= -c core.hooksPath=/dev/null "$@" && return
+  # A call may send away what git says, but not that bash can't start it: the last lines of this file look for that.
+  { (exec git --no-pager -c core.fsmonitor= -c core.hooksPath=/dev/null "$@" 2>&9); } 9>&2 2>&3 && return
   local status=$?
   case $status in 1) ;; 128) [[ ( ${3:-} != config && ${!#} != HEAD ) || ! -d ${2:-} ]] ;; *) false ;; esac || broken "git is missing or ended with an error"
   return "$status"
@@ -147,7 +149,7 @@ input=$(cat)
 # The point in front tells an empty one from none.
 cmd=$(jq -er '.tool_input.command | strings | "." + .' <<<"$input" | LC_ALL=C tr '\001-\010\016-\037' '?')
 cwd=$(jq -r '"." + (.cwd // "")' <<<"$input")
-[[ $cmd == .* && $cwd == .* ]] || broken "bash can't start a program"
+[[ $cmd == .* && $cwd == .* ]] || broken "$no_program"
 cmd=${cmd:1} cwd=${cwd:1}
 overrides_file=${GIT_GUARD_OVERRIDES:-$HOME/.claude/git-repo-overrides}
 
@@ -276,8 +278,8 @@ if [[ $shown == *[\"\'\\\<\>]* ]]; then
   plain='([^[:space:]"'\''\\;&|<>()$`=][^[:space:]"'\''\\;&|<>()$`]*)?'
   unquote="s/\\\\([[:alnum:]\"'])/\\1/g; s/\"$plain\"/\\1/g; s/'$plain'/\\1/g"
   redirected='[0-9]*((&>>?|>[>&|]?)[[:space:]]*|<&|<[[:space:]]*\/dev\/)[^[:space:];&|()<>]+'
-  bare=$({ printf '%s\n' "$shown"; [[ $shown != *\\$'\n'* ]] || joined "$shown"; } | words | LC_ALL=C sed -E "s/$redirected/ /g")
-  typed+=$'\n'$(LC_ALL=C sed -E "$unquote" <<<"$shown")$'\n'$bare
+  bare=$(set -o pipefail; { printf '%s\n' "$shown"; [[ $shown != *\\$'\n'* ]] || joined "$shown"; } | words | LC_ALL=C sed -E "s/$redirected/ /g") || broken "$no_program"
+  typed+=$'\n'$(LC_ALL=C sed -E "$unquote" <<<"$shown")$'\n'$bare || broken "$no_program"
 fi
 has() { grep -Eq -- "$1" <<<"$typed"; }
 
@@ -678,6 +680,7 @@ reads_signoff() {
   [[ $1 != *find* && $1 != *xargs* ]] || copies+='{} '
   records=$(read_commands "$1" 0 0 1) || [[ $? == 4 ]] || return 2   # 4: a shell refuses the text too
   records=$(small_names <<<"$records")
+  [[ $'\n'$records == *$'\n'end ]] || return 2
   while IFS= read -r line; do
     IFS=$'\037' read -ra fields <<<"$line"$'\037'
     case ${fields[0]:-} in
@@ -799,7 +802,7 @@ names_one() {
   local text=$1 option='(^|[^[:alnum:]_]|\$[[:alnum:]_]+)-([[:alnum:]]*[S$`]|-[a-z-]*[$`]|-s(p[a-z-]*)?([^[:alnum:]-]|$))'
   [[ $text != *\\$'\n'* ]] || text+=$'\n'$(joined "$1")   # both, because a backslash in a comment joins nothing
   [[ $text != *\\[nt]* ]] || text+=$'\n'$(sed 's/\\[nt]/ /g' <<<"$text")   # `printf` makes them a newline and a tab
-  text=$(tr -d "\"'\\\\" <<<"$text")
+  text=$(tr -d "\"'\\\\" <<<"$text") || broken "$no_program"
   { [[ $text == *git* ]] && grep -Eq -- '(^|[^[:alnum:]_])(commit|am|citool|quiltimport|cherry-pick|revert|push|send-pack|remote-(https?|ftps?|ext|fd))([^[:alnum:]_-]|$)|--con(t(i(n(ue?)?)?)?)?([^[:alnum:]_-]|$)|git[^;&|]*[[:space:]](replay|fast-import|history|--sk(ip?)?)([^[:alnum:]_-]|$)' <<<"$text"; } ||   # --continue and --skip, also cut short
     { [[ $text == *curl* ]] && grep -Eq -- 'rulesets|/protection|repos/|/actions/(runs|artifacts)/' <<<"$text"; } ||
     { { { [[ $text == *actions/* ]] && grep -Eq -- '/(runs|artifacts)([^[:alnum:]_-]|$)' <<<"$text"; } ||
@@ -1401,7 +1404,8 @@ read_commands() {
       }
     }
     if (d || q != "") exit 4
-  }' 2>/dev/null
+  }
+  END { print "end" }' 2>/dev/null   # says that nothing is missing
 }
 
 if (( names_signoff )); then
@@ -3494,6 +3498,8 @@ judge() {
   local lines=() at given=() values=() loop_at=() loop_name=() loop_next=() loop_end=() loop_from=() loop_full=()
   local sets_one='\$\{[A-Za-z_][A-Za-z0-9_]*:?='   # `: ${B:=main}`
   commands=$(read_commands "$1" "$cautious" "$reacts"); status=$?
+  # 2 is from broken, and any status but these from a bash that couldn't start the awk.
+  [[ $status == [23] || ( $status == [04] && $'\n'$commands == *$'\n'end ) ]] || give_up
   while IFS= read -r line; do lines+=("$line"); done <<<"$commands"
   for (( at = 0; at < ${#lines[@]}; at++ )); do
     IFS=$'\037' read -ra words <<<"${lines[at]}"$'\037'   # `read` drops an empty last field
@@ -3808,7 +3814,7 @@ judge_text() {
   if (( cautious )); then given=("$1"); else fill_text "$1"; fi
   [[ $may_run == lines || ! ${given[0]} =~ $starts_changed ]] || deny "$changed_text"
   # When the time is up, a `tr` that is still at work would print that nobody reads its text.
-  text=$(tr '\033\036' '$\n' <<<"${given[0]}" 2>/dev/null)
+  text=$(tr '\033\036' '$\n' <<<"${given[0]}" 2>/dev/null) || give_up
   # In a text, `gh pr merge <n>` has a placeholder, which a shell would take for a file to read and one to write.
   [[ ${2:-} != lines || $text != *'merge <'* ]] || text=$(sed -E 's/(merge )<[[:alnum:]_#-]+>/\1N/g' <<<"$text")
   judge "$text"; status=$?
@@ -3885,6 +3891,7 @@ for each in "${!readings[@]}"; do   # the first one that says something counts
   errors=${answer%%"$json"*} errors=${errors%%"$unchecked"*} answer=${answer:${#errors}}
   [[ $answer != \{* ]] || errors+=${answer#*"$end"} answer=${answer%%"$end"*}$'\n}'
   errors=${errors%$'\n'}
+  [[ -n $answer || $errors != *': fork: '* ]] || broken "$no_program"   # what a reading then takes for empty may be anything
   [[ -z $errors ]] || printf '%s\n' "$errors" >&2
   case $answer in
     '') ;;
