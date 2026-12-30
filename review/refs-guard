@@ -136,7 +136,7 @@ if [ $# = 2 ]; then
       'refs/heads/[Mm][Aa][Ii][Nn]' 'refs/heads/[Mm][Aa][Ss][Tt][Ee][Rr]' 'refs/heads/[Dd][Ee][Vv]') || fails "git ls-remote"
     # It also lists a branch whose name ends so, such as refs/heads/x/refs/heads/dev.
     lines=$lines$(printf '%s\n' "$there" | while read -r old ref; do
-      case $ref in ('' | refs/heads/*/*) ;; (*) git rev-parse -q --verify "$ref" >/dev/null || echo "($hit) 0 $ref $old" ;; esac
+      case $ref in ('' | refs/heads/*/*) ;; (*) git show-ref --verify --quiet "$ref" || echo "($hit) 0 $ref $old" ;; esac
     done)
   fi
   if [ $at = 0 ]; then
@@ -330,8 +330,9 @@ while read -r old new ref _; do
   case $new in *[!0]*) ;; *) new='' what="to delete $branch in $place" ;; esac
   [ "$new" != renamed ] || what="to rename a branch to $branch in $place"
   counts || exit 0
-  now=$(git rev-parse -q --verify "$ref")
-  case $? in 0 | 1) ;; *) fails "git rev-parse" ;; esac   # 1: there is no such branch
+  # git rev-parse alone takes a branch called refs/heads/dev for dev when there is none.
+  now=$(git show-ref --verify --quiet "$ref" && git rev-parse --verify "$ref")
+  case $? in 0 | 1) ;; *) fails "git show-ref" ;; esac   # 1: there is no such branch
   [ "$new" != "$now" ] || continue
   push_main && continue
   if [ "$new" = renamed ]; then

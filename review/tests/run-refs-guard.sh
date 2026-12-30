@@ -223,6 +223,8 @@ git branch -q master origin/master; git switch -q --detach; git branch -q -D mai
 git switch -q main; passes "mirror: all three are here" 'git push --mirror origin'
 git -C "$HUB/o/r.git" branch x/refs/heads/dev main; git -C "$HUB/o/r.git" update-ref -d refs/heads/dev; git branch -q -D dev
 passes "mirror: a branch whose name ends as that of dev" 'git push --mirror origin'
+fresh; git branch -q master origin/master; git branch refs/heads/dev; refused "mirror: a branch called refs/heads/dev is no dev" 'git push --mirror origin'
+git switch -q -c feature/y; git commit -q --allow-empty -m y; git branch -f refs/heads/dev; refused "a new dev beside a branch called refs/heads/dev" 'git branch dev'
 fresh; git clone -q "$U" ../other; git -C ../other branch -q dev origin/dev; refused "mirror: into another folder that has its remote on GitHub" 'git push --mirror ../other'
 check "mirror: dev is still in that folder" git -C ../other rev-parse -q --verify refs/heads/dev
 git clone -q --bare . ../copy.git; git -C ../copy.git branch dev; passes "mirror: into a throwaway repo with a dev" 'git push --mirror ../copy.git'
@@ -761,7 +763,7 @@ git remote add up "$U"; git config remote.up.mirror yes
 refused "a failed look at the setting for --mirror" "FAIL='config --type=bool *' git push up"
 git branch -q master origin/dev; git branch -q dev origin/dev; passes "a failed look at the setting for --mirror, and the three branches are here" "FAIL='config --type=bool *' git push origin main:refs/heads/feature/up"
 git remote remove up; git branch -q -D dev master; git branch -q dev origin/dev; git switch -q dev; git commit -q --allow-empty -m own; git switch -q main
-failing "a failed call for a branch that goes" 'git rev-parse -q --verify refs/heads/dev' 'git branch -D dev'
+failing "a failed call for a branch that goes" 'git show-ref --verify --quiet refs/heads/dev' 'git branch -D dev'
 git clone -q "$U" ../other; git switch -q -c feature/y; git commit -q --allow-empty -m y
 failing "a failed call before a push into another folder" 'git rev-parse --local-env-vars' 'git push ../other HEAD:dev'
 failing "a failed look for the repo in another folder" 'git rev-parse --resolve-git-dir *' 'git push ../other HEAD:dev'
