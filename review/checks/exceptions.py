@@ -13,7 +13,7 @@ class Refused(Exception):
 class Line:
     check: str
     script: str   # the file that makes the call, the guard's set of commands, or the file that holds the text
-    text: str     # a part of the call or command, as the check prints it
+    text: str     # a part of the call or command as the check prints it, and for the guard all of it
     reason: str
     PR: str
     number: int   # the place in the file

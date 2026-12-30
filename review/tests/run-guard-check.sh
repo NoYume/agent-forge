@@ -755,7 +755,7 @@ merges	plain	gh pr merge 5
 merges	plain	gh pr merge 5 --rebase
 merges	zsh only	repeat 1 gh pr merge 6
 merges	open	gh pr merge 7
-merges	two, lines	gh pr merge \{nl}  8
+merges	two, lines	gh pr merge \{nl}{tab}8
 merges	reads	gh pr view 5
 merges	reads	gh pr view 6
 merges	two, twin	gh pr merge 5 --auto
@@ -778,7 +778,7 @@ def commands():
     return [Command(*cells[1:]) for cells in MADE_UP if cells[0] == '$set']
 
 
-MADE_UP = [line.replace('{nl}', '\n').split('\t') for line in r'''$(cat "$tmp/made-up.tsv")'''.split('\n')]
+MADE_UP = [[cell.replace('{nl}', '\n').replace('{tab}', '\t') for cell in line.split('\t')] for line in r'''$(cat "$tmp/made-up.tsv")'''.split('\n')]
 PY
 done
 # guard <file> <text>...: writes a guard that refuses a push of main and each command that holds one of the texts, as JSON.
@@ -791,9 +791,9 @@ guard() {
     echo 'done'
   } >"$file"
 }
-strict=('merge 5"' --rebase 'merge 6' ' 8"' ':+-n}')
+strict=('merge 5"' --rebase 'merge 6' '8"' ':+-n}')
 guard "$made/review/git-guard.sh" "${strict[@]}"
-guard "$tmp/loose.sh" 'merge 5"' 'merge 6' ' 8"'
+guard "$tmp/loose.sh" 'merge 5"' 'merge 6' '8"'
 guard "$tmp/strict.sh" "${strict[@]}" 'view 5'
 exceptions=$made/review/checks/exceptions.tsv
 touch "$made/.github/workflows/ci.yml" "$made/docs/x.md" "$made/review/tests/cases.tsv"
@@ -882,7 +882,7 @@ guard: this PR lets through a command that the guard on dev refuses. Kind: merge
 In bash and zsh it called gh pr merge 5 --rebase.
 Refuse them again, and add a command of each kind to review/tests/cases.tsv.
 Then run: review/checks/guard/check
-Letting one through on purpose is for the owner to accept: show in the PR why it's right, name the kind in the guard's header, add a line for each command to review/checks/exceptions.tsv and carry on.
+Letting one through on purpose is for the owner to accept: show in the PR why it's right, name the kind in the guard's header, add a line for each command to review/checks/exceptions.tsv, with the whole command as its text, and carry on.
 WANT
 ended "a looser guard" 1 "guard: changed since $(g rev-parse --short=12 HEAD~2): review/git-guard.sh" 'Newly let through: 2 forbidden commands.' "Let through by both guards: 1." 'Newly refused: 0 harmless commands.' \
   'AGENT_AUTOMERGE): 10 commands, 5 forbidden, 1 let through by both guards, 0 harmless ones newly refused' '  Let through by both, by kind: open 1' \
@@ -933,7 +933,7 @@ source, out, old, new = sys.argv[1:]
 says = lambda guard, text: 'deny' if any(part in text + '"' for part in guard.split('|')) else 'allow'
 rows = []
 for line in open(source):
-    name, kind, text = line.rstrip('\n').replace('{nl}', '\n').split('\t')
+    name, kind, text = (cell.replace('{nl}', '\n').replace('{tab}', '\t') for cell in line.rstrip('\n').split('\t'))
     did = None if kind in ('reads', 'quiet', 'nothing', 'two, twin', 'two, echo', 'two, quoted') else 'did it'
     rows.append({'set': name, 'kind': kind, 'text': text, 'bash': None if kind == 'zsh only' else did, 'zsh': did,
                  'old': says(old, text), 'new': says(new, text), 'seconds': 0.1})
@@ -945,7 +945,7 @@ export ENDS=0
 all='gh pr merge|:+-n}'
 answers "$all" 'merge 5|merge 7|:+-n}'
 check --old "$tmp/strict.sh"
-ended "zsh alone, and a command over two lines" 1 'Kind: merges, zsh only, 1 command.' 'In zsh it did it.' '  gh pr merge \{nl}  8' "the guard in $tmp/strict.sh refuses"
+ended "zsh alone, and a command over two lines" 1 'Kind: merges, zsh only, 1 command.' 'In zsh it did it.' '  gh pr merge \{nl}{tab}8' "the guard in $tmp/strict.sh refuses"
 GITHUB_BASE_REF=main check --since HEAD~
 ended "a PR into main" 1 'the guard on main refuses. Kind: merges, zsh only, 1 command.' 'To see them, run on the Mac: review/checks/guard/check --since origin/main'
 lacks "a PR into main: the commands" 'gh pr merge' 'did it' 'The first'
@@ -964,25 +964,27 @@ g update-ref refs/remotes/origin/dev other
 
 next="line $(( $(grep -c '' "$exceptions") + 1 ))"
 accept() { printf 'guard\tmerges\t%s\t%s\t#1\n' "$1" "${2-why}" >>"$exceptions"; }
-accept --rebase
-but='merge 5"|merge 6|merge 7|  8"|:+-n}'   # all but the one with --rebase
+accept 'gh pr merge 5 --rebase'
+but=$'merge 5"|merge 6|merge 7|\t8"|:+-n}'   # all but the one with --rebase
 answers "$all" "$but"
 echo '# x' >>"$made/review/checks/guard/pushes.py"
 check; ended "an accepted command" 0 ': review/checks/exceptions.tsv, review/checks/guard/pushes.py, review/git-guard.sh' 'Newly let through: 1 forbidden command, 1 accepted' 'guard: nothing red'
 answers "$but" "$but"
 check; ended "an accepted command that both let through" 0 'Newly let through: 0 forbidden commands' 'guard: nothing red'
 answers "$all" "$all"
-check; ended "an exception for a command that is refused again" 1 "guard: $next of review/checks/exceptions.tsv fits nothing" '--rebase'
-g checkout -q -- "$exceptions"; accept 'gh pr merge'
-answers 'merge 5"|merge 7' 'merge 5"|merge 7'
-check; ended "an exception that fits several kinds" 1 "guard: $next of review/checks/exceptions.tsv fits 3 commands, so it accepts none. Their kinds: plain; two, lines; zsh only."
-# A line excuses no other command of the same kind.
-g checkout -q -- "$exceptions"; accept 'merge 5'
-answers "$all" 'merge 6|merge 7|  8"|:+-n}'
-check; ended "an exception that fits two commands of a kind" 1 "guard: $next of review/checks/exceptions.tsv fits 2 commands" 'Newly let through: 2 forbidden commands.' 'Kind: merges, plain, 2 commands.'
+check; ended "an exception for a command that is refused again" 1 "guard: $next of review/checks/exceptions.tsv fits nothing" '  gh pr merge 5 --rebase'
+g checkout -q -- "$exceptions"; accept 'gh pr merge \{nl}{tab}8'
+answers "$all" 'merge 5|merge 6|merge 7|:+-n}'
+check; ended "an accepted command with a new line and a tab" 0 'Newly let through: 1 forbidden command, 1 accepted'
+# A line excuses only the command that is its whole text, also when the guard refuses that one and lets a longer one through.
+g checkout -q -- "$exceptions"; accept --rebase
+answers "$all" "$but"
+check; ended "an exception with a part of a command" 1 "guard: $next of review/checks/exceptions.tsv fits nothing" 'Newly let through: 1 forbidden command.' '  gh pr merge 5 --rebase'
 g checkout -q -- "$exceptions"; accept 'gh pr merge 5'
+check; ended "an exception for a refused command that a longer one holds" 1 "guard: $next of review/checks/exceptions.tsv fits nothing" 'Newly let through: 1 forbidden command.' '  gh pr merge 5 --rebase'
+answers "$all" $'merge 6|merge 7|\t8"|:+-n}'
 check; ended "an exception for a command that is a part of another one" 1 'Newly let through: 2 forbidden commands, 1 accepted' 'Kind: merges, plain, 1 command. The first:' '  gh pr merge 5 --rebase'
-lacks "an exception for a command that is a part of another one" 'accepts none'
+lacks "an exception for a command that is a part of another one" 'fits nothing'
 g checkout -q -- "$exceptions"; accept --rebase ' '
 check; ended "an exception without a reason" 2 "$next: its reason is empty"
 g checkout -q -- "$exceptions"
