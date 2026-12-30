@@ -206,6 +206,10 @@ awk() { command awk "$@" || { local status=$?; [[ $status == [34] ]] || broken "
 
 # Everything that the guard sets itself has a name in lower case. A variable of the environment that has such a name too is dropped.
 for each in $(compgen -e); do [[ $each != [[:lower:]]* ]] || unset "$each"; done
+# bash and the tools read bytes here: in the locale of a Linux a pattern can take minutes for a long word. characters is the
+# locale that the shell of the command has.
+characters=${LC_ALL:-${LC_CTYPE:-${LANG:-C}}}
+export LC_ALL=C
 input=$(cat)
 : <<<"$input$input$input" || broken "bash can't write a temporary file, maybe because the disk is full"   # for each `<<<` below
 # Without its control characters, but for blanks and newlines: the guard puts some of its own between the parts of a text.
@@ -917,6 +921,12 @@ writes_github() {
   { has "${gh}api" && has "$write_method"; } || { has "${w}curl[[:space:]]" && has "$api_write"; } ||
     has "${gh}(repo|workflow|variable|secret|label|ruleset|rs|ssh-key|gpg-key)${gap}(set|delete|remove|edit|disable|enable|add|sync|rename|archive|unarchive|autolink|deploy-key)([^[:alnum:]_-]|$)"
 }
+# Whether the command has the pattern $1, with $2 for each newline. With grep, because the bash of a Linux takes seconds for
+# these patterns on a long text.
+finds() { grep -Eq -- "$1" <<<"$(tr '\n' "$2" <<<"$cmd")"; }
+joins() { [[ $cmd == *git* && $cmd =~ merge|pull|-ref|branch ]] && finds "$joins" ' '; }
+cleans_env() { [[ $cmd == *env*git* ]] && finds "$clean_env" ' '; }
+runs_behind_path() { [[ $cmd == */* && $cmd =~ [[:space:]]$judged_command ]] && finds "$behind_path" ' '; }
 # For a command with more to judge than the hook's time allows.
 give_up() { ! { may_name "$cmd" || calls_github "$typed"; } || deny "$could_not_read"; exit 0; }
 choice='\{[^{}]*,'   # so can a variable or {a,b} inside one: pu${X}h, pu{s,}h
@@ -925,7 +935,7 @@ gets_text='(^|[^[:alnum:]_.-])((ba|z|da|k|fi)?sh|source|chmod|parallel|\.)([^[:a
 behind_path="/[^[:space:]]+[[:space:]]([^;&|]*[[:space:]])?$judged_command([^[:alnum:]_-]|\$)"   # `./g push`, where ./g may be a link to git
 joins='(^|[^[:alnum:]_-])((merge|pull|update-ref|symbolic-ref)([^[:alnum:]_-]|$)|branch[^[:alnum:]_-]([^;&|]*[^[:alnum:]-])?-([a-zA-Z]*[mMcC]|-mo|-cop))'
 clean_env='(^|[^[:alnum:]_.-])g?env[[:space:]]+-'   # an `env` with an option
-names_one "$cmd" || [[ $cmd =~ $escapes || $cmd =~ $choice || $cmd == *[\$\`]* || ( $cmd == *[\|\<\>]* && $cmd =~ $gets_text ) || $cmd =~ $behind_path || ( $cmd == *GIT_* && $cmd =~ $hook_names ) || ( $cmd == *env*git* && $cmd =~ $clean_env ) || ( $cmd == *git* && $cmd =~ $joins ) ]] ||
+names_one "$cmd" || [[ $cmd =~ $escapes || $cmd =~ $choice || $cmd == *[\$\`]* || ( $cmd == *[\|\<\>]* && $cmd =~ $gets_text ) || ( $cmd == *GIT_* && $cmd =~ $hook_names ) ]] || runs_behind_path || cleans_env || joins ||
   { [[ $typed == *gh* || $typed == *curl* ]] && has "${w}(gh|curl)([^[:alnum:]_-]|$)"; } || (( names_signoff || names_automerge )) || exit 0
 
 # `-n` alone or in a group (`-anm`) at the end of what echo or printf prints: a flag that skips the hooks of commit and am. A
@@ -1735,6 +1745,7 @@ operate() {
     if [[ $filled != *[\$\`]* ]]; then op=$filled
     elif (( doubting )) && [[ $op == '#'* && $value != [./]* && ! -d $here/$value && $value =~ /(main|master|dev)$ ]]; then value=${BASH_REMATCH[1]}; fi
   fi
+  [[ $value != *[!$'\001'-$'\177']* ]] || { local LC_ALL=$characters; size=${#value}; } 2>/dev/null   # it cuts letters, not bytes
   # shellcheck disable=SC2295 # the word after the operator is a pattern
   case $op in
     '##'*) value=${value##${op#??}} ;;
@@ -2092,7 +2103,7 @@ name_of() {
   local last='' again=0   # what is asked here doesn't count as asked by a loop
   named=''
   [[ $1 != \?* && $2 != *[\$\`]* && ! $2 =~ $deep ]] || return 0
-  while IFS= read -r each; do hits+=("$each"); done < <(cd "$1" 2>/dev/null && compgen -G "${2/#\~\//$HOME/}" | LC_ALL=C sort)
+  while IFS= read -r each; do hits+=("$each"); done < <({ cd "$1" && LC_ALL=$characters; } 2>/dev/null && compgen -G "${2/#\~\//$HOME/}" | LC_ALL=C sort)
   (( ${#hits[@]} )) || return
   for each in "${hits[@]}"; do
     path=${each%/}
