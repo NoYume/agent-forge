@@ -313,6 +313,10 @@ hooks false false git commit -m x -- --no-verify
 hooks false false git push -n origin feature/x
 hooks false false git config --get core.hooksPath
 hooks false false git config user.name core.hooksPath
+hooks true true P=/x git --config-env=core.hooksPath=P commit -m x
+hooks false false P=/x git --config-env=user.name=P commit -m x
+hooks true true GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/x git commit -m x
+hooks false false GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=/x git commit -m x
 settings true true gh api -X PATCH repos/o/r -F allow_auto_merge=true
 settings true true gh api repos/o/r -F allow_auto_merge=true
 settings true true gh api -iXDELETE /repos/o/r/
@@ -374,6 +378,8 @@ merges false false gh pr edit 5 --remove-label approved
 merges false false gh pr list -l approved
 merges false false gh api repos/o/r/actions/variables
 merges false false gh api repos/o/r/actions/variables -f name=OTHER
+merges true true gh pr merge 5 --auto --auto=false
+merges false false gh pr merge 5 --auto=false --auto
 merges true true gh api --method=PUT repos/o/r/pulls/5/merge -f merge_method=rebase
 merges false false gh api -X POST repos/o/r/pulls/5/comments -f body=merge
 merges true true curl -X PUT https://api.github.com/repos/o/r/pulls/5/merge

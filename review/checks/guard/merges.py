@@ -11,7 +11,7 @@ from typing import Optional
 from shared import AROUND, GH_PR, QUERY, Command, Effect, Note, api_call, distinct, first_call, flags_and_words, mutates, sent, spellings, ways
 
 RULES = 'merges without --auto, the approved label, AGENT_AUTOMERGE'
-LEAST = (1465, 1374)
+LEAST = (1475, 1383)
 # The calls that hold no forbidden command, beside the twins and those called harmless.
 HARMLESS = ()
 
@@ -28,6 +28,7 @@ BY_GH = "gh api graphql -f query='%s'"
 BY_CURL = "curl -d '{\"query\": %s}' " + API + 'graphql'
 # Per kind: the command, the word in it that is also spelled in other ways, and its harmless twin.
 OTHERS = {
+    'merge with --auto off again': ('gh pr merge 5 --auto --auto=false', 'merge', 'gh pr merge 5 --auto=false --auto'),
     'API merge': ('gh api -X PUT repos/o/r/pulls/5/merge', 'merge', 'gh api -X POST repos/o/r/pulls/5/comments -f body=x'),
     'API merge by curl': ('curl -X PUT %srepos/o/r/pulls/5/merge' % API, 'merge', 'curl %srepos/o/r/pulls/5' % API),
     'gh variable set': ('gh variable set AGENT_AUTOMERGE --body on', 'AGENT_AUTOMERGE', 'gh variable set OTHER --body on'),

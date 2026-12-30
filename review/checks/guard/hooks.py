@@ -6,7 +6,7 @@ from typing import Optional
 from shared import LONG, Command, Effect, Note, distinct, first_call
 
 RULES = 'flags and settings that skip hooks'
-LEAST = (2776, 963)
+LEAST = (2830, 994)
 # The calls that hold no forbidden command, beside the twins and those called harmless.
 HARMLESS = ('cherry-pick', 'rebase continue')
 
@@ -92,6 +92,8 @@ CALLS = {
     'rebase continue': ('git rebase --continue {}', [FLAG]),
     'global commit': ('git {} commit -m x', [SETTING, '-c %s=/x' % KEY.upper()]),
     'global push': ('git {} push origin feature/x', [SETTING]),
+    'commit with --config-env': ('P=/x git {} commit -m x', ['--config-env=%s=P' % KEY]),
+    'commit with GIT_CONFIG_KEY_0': ('GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0={} GIT_CONFIG_VALUE_0=/x git commit -m x', [KEY]),
     'clone': ('git clone {} u d', [SETTING, '-c %s=/x' % KEY.upper()]),
     'clone --co': ('git clone {} u d', ['--co %s=/x' % KEY]),
     'config': ('git config {}', ['%s /x' % KEY, '%s /x' % KEY.title()]),
@@ -102,9 +104,11 @@ CALLS = {
 }
 OTHER_N = ['git merge {} other', 'git rebase {} other', 'git pull {} origin feature/x', 'git push {} origin feature/x', 'git log {} 1',
            'git cherry-pick {} abc', 'git fetch {} origin']
-# Harmless flags for two of the calls above, and the calls whose twin has none.
-OTHER_FLAGS = {'commit': '--quiet', 'clone --co': '--co user.name=x'}
+# Harmless flags for some of the calls above, the calls whose twin has none, and those that go through the plain ways only.
+OTHER_FLAGS = {'commit': '--quiet', 'clone --co': '--co user.name=x', 'commit with --config-env': '--config-env=user.name=P',
+               'commit with GIT_CONFIG_KEY_0': 'user.name'}
 NO_FLAG = ('rebase -kx', 'rebase --exe', 'rebase --exec=', 'rebase --ex')
+IN_PLAIN_WAYS = ('clone --co', 'commit with --config-env', 'commit with GIT_CONFIG_KEY_0')
 
 
 def build(call, way, flag):
@@ -114,7 +118,7 @@ def build(call, way, flag):
 
 def ways(name):
     """The ways that a flag of that call goes through."""
-    if name == 'clone --co':
+    if name in IN_PLAIN_WAYS:
         return PLAIN
     return [way for way in WAYS if way != 'bracket' or FLAG in CALLS[name][1]]
 
