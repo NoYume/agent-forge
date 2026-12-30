@@ -3062,7 +3062,7 @@ judge_settings() {
 # one as a command of this folder, and run_held judges it again in the folder of each git command that follows.
 holds_command='^([A-Z_]*(PAGER|EDITOR|ASKPASS|BROWSER)|VISUAL|GIT_(SSH|SSH_COMMAND|EXTERNAL_DIFF|PROXY_COMMAND|CONFIG_(PARAMETERS|COUNT|(KEY|VALUE)_[0-9]+)|EXEC_PATH)|RSYNC_RSH|LESSOPEN|LESSCLOSE|BASH_ENV|ENV|PS4|PROMPT_COMMAND)[+]?='
 command_key='(^[Pp]ager\.|([Pp]ager|[Ee]ditor|[Pp]ass|[Cc]md|[Cc]ommand|[Hh]elper|external|textconv|driver|clean|smudge|process|program|[Hh]ook|fsmonitor|[Pp]roxy|[Ff]ilter|pack|browser|update)$)'
-held=() aliases=()
+held=() aliases=() config_key=() config_value=()
 hold() { # hold <text>
   local text=$1
   while [[ $text == [\!\|]* ]]; do text=${text:1}; done   # an alias of a shell command, and a pipe of less
@@ -3104,10 +3104,23 @@ hold_setting() { # hold_setting <key> <value>
 }
 hold_variable() { # hold_variable NAME=value, for a NAME that matches holds_command
   [[ $1 =~ $holds_command ]] || return 0
-  local name=${1%%=*}
+  local name=${1%%=*} k each given=()
   [[ $name != GIT_CONFIG_* && $name != GIT_EXEC_PATH* ]] || stays_hooked
   if [[ $name == *+ ]]; then known "\$${name%+}"; else known "${1#*=}"; fi
-  hold "$filled"
+  case $name in   # on another machine these say no more than a -c of git
+    GIT_CONFIG_PARAMETERS*)   # 'key=value' 'key'='value'
+      each=${filled//"'='"/=}
+      IFS=$'\036' read -ra given <<<"${each//"' '"/$'\036'}"
+      for each in ${given[@]+"${given[@]}"}; do judge_settings "${each//\'/}"; done ;;
+    GIT_CONFIG_*_*)
+      k=${name##*_} k=${k%+}
+      (( ${#k} < 4 )) || return 0   # no list of settings is that long
+      k=$((10#$k))
+      if [[ $name == *KEY* ]]; then config_key[k]=$filled; else config_value[k]=$filled; fi
+      [[ -z ${config_key[k]:-} || ( -z ${config_value[k]+x} && ${config_key[k]} != [Cc]* ) ]] || judge_settings "${config_key[k]}" "${config_value[k]:-}" ;;
+    GIT_CONFIG_COUNT* | GIT_EXEC_PATH*) ;;
+    *) hold "$filled" ;;
+  esac
 }
 
 # Whether `git config <words>` only reads: it asks with get, or names a key and no value. A flag that isn't listed here
