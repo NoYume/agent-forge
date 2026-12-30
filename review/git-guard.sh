@@ -2837,7 +2837,7 @@ judge_writes() {
   local elsewhere=$'(^|\035)[0-9.]*query=[[:space:]]*[@$`]' behind_two='^(repositories/[^/]+|repos/[^/]+/[^/]+)/(.+)$' behind_one='^(repos/)?\*[^/]*/(.+)$' beside='(^| )(head=|[$`])'
   read_fields
   for each in "${addresses[@]}"; do
-    no_element "$each" 'merges?|merge-upstream|hooks|keys|rulesets|protection|reactions|environments|pages|transfer|rename|update-branch'
+    ! may_hold "$each" 'autolinks|merges?|merge-upstream|hooks|keys|rulesets|protection|reactions|environments|pages|transfer|rename|update-branch' || deny "$flagged_text"
     known "$each"; [[ ! $filled =~ ^https?://(localhost|127\.0\.0\.1|\[[0-9a-f:]+\])(:([0-9]+|[\$\`][^/@]*))?(/|$) ]] || continue   # a test's own server
     read_address "$each"
     [[ ! $address =~ $host ]] || address=${BASH_REMATCH[2]}

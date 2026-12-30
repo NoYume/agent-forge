@@ -7651,3 +7651,10 @@ deny	feature	f=(--remove-label --remove-label); i=1; gh issue edit 12 "${f[$i]}"
 deny	feature	f=(--add-label=approved x); i=0; gh pr edit 12 "${f[$i]}"
 deny	feature	mapfile -t l <<< approved; gh pr edit 12 --add-label "${l[0]}"
 deny	feature	mapfile -t l <<< needs-review; gh pr edit 12 --remove-label "${l[0]}"
+# In an address it is refused for a word that its array holds, and not for one elsewhere in the command.
+allow	feature	n=(12 13); i=1; gh api "repos/o/r/issues/${n[$i]}/comments" -f body="Fixed."; gh pr merge "${n[$i]}" --auto --rebase
+allow	feature	n=(12 13); i=1; gh api "repos/o/r/issues/${n[$i]}/comments" -f body="The merge of the pages waits for a rename."
+deny	feature	v=(x merge); i=1; gh api -X PUT "repos/o/r/pulls/5/${v[$i]}"
+deny	feature	v=(x hooks); i=1; gh api "repos/o/r/${v[$i]}" -f name=web -f config[url]=https://example.com
+deny	feature	v=(x autolinks autolinks); i=1; gh api "repos/o/r/${v[$i]}" -f key_prefix=y -f url_template=x
+deny	feature	mapfile -t v <<< autolinks; gh api "repos/o/r/${v[0]}" -f key_prefix=y -f url_template=x
