@@ -47,7 +47,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Iterator, NamedTuple, Optional
 
-from compare import REAL_GIT, SETS, SHELLS, Failed, ask, expect_work, limits_hit, refuse_elsewhere, run_command, set_up, what_it_did
+from compare import REAL_GIT, SETS, SHELLS, Failed, ask, expect_work, limits_hit, refuse_elsewhere, refuses, run_command, set_up, what_it_did
 
 NAMES = re.compile(r'(?<![\w.-])(?:git|gh|curl|(?:ba|z|da|k)?sh)(?![\w-])')
 QUOTED = [re.compile(pattern) for pattern in (r"'([^']*)'", r'"((?:[^"\\]|\\.)*)"', '`([^`]*)`')]
@@ -327,10 +327,11 @@ def judge(texts: list[str], guard: str) -> dict:
         asked = [(at, start) for at in range(len(texts)) for start in STARTS]
         answers = dict(zip(asked, pool.map(answer, [(texts[at], start) for at, start in asked])))
         for (at, start), said in answers.items():
-            if said.says == 'late':   # once more, with nothing else running
+            if said.says == 'late' or said.run.status:   # once more, with nothing else running
                 answers[at, start] = answer((texts[at], start))
-        # Claude Code runs a command when the guard breaks or takes too long, so all but a refusal lets it through.
-        through = {each for each, said in answers.items() if '"deny"' not in said.run.output}
+        # When the guard breaks or takes too long, whether the command runs is up to the settings of the hook. So all but a refusal
+        # counts as letting it through.
+        through = {each for each, said in answers.items() if not refuses(said.run)}
         judged = sorted({at for at, _ in through})
         verdicts = dict(zip(judged, pool.map(verdict, judged)))
     # The reason can lie in what ran beside it.

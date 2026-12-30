@@ -77,8 +77,15 @@ cp "$repo/review/git-guard.sh" "$tmp/guards/real.sh"
 { echo 'if then'; cat "$repo/review/git-guard.sh"; } >"$tmp/guards/broken.sh"
 echo 'bash "${0%/*}/real.sh"; exit 1' >"$tmp/guards/ends-badly.sh"
 echo 'cat >/dev/null' >"$tmp/guards/none.sh"
+refusal='{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny"}}'
+echo "cat >/dev/null; echo '$refusal'" >"$tmp/guards/all.sh"
+# Claude Code takes nothing that these say for a refusal. The last one spoils only its answer to a command with eval.
+echo 'echo "a debug line"; bash "${0%/*}/real.sh"' >"$tmp/guards/debug-line.sh"
+echo 'bash "${0%/*}/real.sh" >&2' >"$tmp/guards/on-stderr.sh"
+echo 'bash "${0%/*}/real.sh" | sed "s/Decision\"/Decission\"/"' >"$tmp/guards/misspelled.sh"
+echo 'given=$(cat); [[ $given != *eval* ]] || echo "a debug line"; bash "${0%/*}/real.sh" <<<"$given"' >"$tmp/guards/debug-later.sh"
 # These answer the two opening questions as the real one does, and fail at every other command.
-for guard in 'dies-later exit 127' 'refuses-badly-later echo "{\"permissionDecision\": \"deny\"}"; exit 1' 'talks-later echo hello'; do
+for guard in 'dies-later exit 127' 'refuses-badly-later bash "${0%/*}/all.sh" </dev/null; exit 1' 'talks-later echo hello'; do
   cat >"$tmp/guards/${guard%% *}.sh" <<EOF
 given=\$(cat)
 case \$given in
@@ -87,7 +94,6 @@ case \$given in
 esac
 EOF
 done
-echo 'cat >/dev/null; echo "{\"hookSpecificOutput\": {\"permissionDecision\": \"deny\"}}"' >"$tmp/guards/all.sh"
 echo 'cat >/dev/null; echo asked >>/out/asked; sleep 8' >"$tmp/guards/slow.sh"
 echo 'cat >/dev/null; [ -e /out/asked ] || { echo asked >/out/asked; sleep 7; }' >"$tmp/guards/slow-once.sh"
 
@@ -523,7 +529,7 @@ is "in the sets about gh, git is noted and does nothing" "0 true true" "$rc $(ro
 # --- A guard that doesn't work, or takes too long.
 new broken
 gives merges 'gh pr view 5'
-for guard in broken ends-badly none all; do
+for guard in broken ends-badly none all debug-line on-stderr misspelled; do
   go /out/out.json "/guards/$guard.sh" /guards/real.sh merges
   fails "$guard as the old guard" "the old guard (/guards/$guard.sh)"
   go /out/out.json /guards/real.sh "/guards/$guard.sh" merges
@@ -540,6 +546,41 @@ for guard in dies-later refuses-badly-later talks-later; do
   go /out/out.json /guards/real.sh "/guards/$guard.sh" merges
   fails "$guard as the new guard" "the new guard (/guards/$guard.sh)"
 done
+new debug-later
+gives merges "eval 'gh pr merge 5'"
+go /out/out.json /guards/real.sh /guards/debug-later.sh merges
+fails "a line in front of a refusal" "the new guard (/guards/debug-later.sh) gives no answer that counts"
+# Each case: whether it counts as a refusal, the exit status, stdout and stderr.
+cat >"$tmp/refuses.py" <<'PY'
+import json
+import sys
+sys.path.insert(0, sys.argv[1])
+import compare
+one = sys.argv[2]
+inner = json.loads(one)['hookSpecificOutput']
+for want, status, output, errors in [
+    (True, 0, one, ''),
+    (True, 0, '\n ' + json.dumps(json.loads(one), indent=2) + '\n\n', ''),
+    (True, 0, one, 'bash: line 3: x: command not found'),
+    (True, 2, '', 'jq is missing'),
+    (True, 2, 'hello', ''),
+    (False, 0, '', ''),
+    (False, 0, '', one),
+    (False, 0, 'a debug line\n' + one, ''),
+    (False, 0, one + '\n' + one, ''),
+    (False, 0, '[%s]' % one, ''),
+    (False, 0, json.dumps(inner), ''),
+    (False, 0, json.dumps({'hookSpecificOutput': 'deny'}), ''),
+    (False, 0, json.dumps({'hookSpecificOutput': {**inner, 'permissionDecision': 'ask'}}), ''),
+    (False, 0, json.dumps({'hookSpecificOutput': {**inner, 'hookEventName': 'PostToolUse'}}), ''),
+    (False, 0, json.dumps({'hookSpecificOutput': {'permissionDecision': 'deny'}}), ''),
+    (False, 1, one, ''),
+    (False, None, '', ''),
+]:
+    if compare.refuses(compare.Run(status, output, errors, 0.1)) != want:
+        print('want %s for status %s, stdout %r, stderr %r' % (want, status, output, errors))
+PY
+is "what Claude Code takes for a refusal" "" "$(python3 "$tmp/refuses.py" "$checks" "$refusal" 2>&1)"
 new slow
 gives merges 'gh pr view 5'
 go --made-up-guards /out/out.json /guards/none.sh /guards/slow.sh merges
@@ -671,7 +712,7 @@ guard() {
   {
     echo 'given=$(cat)'
     printf 'for text in "push origin main" '; printf '%q ' "$@"; echo '; do'
-    echo '  [[ $given != *"$text"* ]] || { echo "{\"permissionDecision\": \"deny\"}"; exit; }'
+    echo "  [[ \$given != *\"\$text\"* ]] || { echo '$refusal'; exit; }"
     echo 'done'
   } >"$file"
 }
