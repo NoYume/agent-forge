@@ -1201,7 +1201,7 @@ read_commands() {
     # So that a long script is judged in time.
     if (replayed > 100 && given !~ ("[\037\/:](main|master|dev|" substr(judged_command, 2) "(\037|$)") &&
       tolower(given) !~ /approved|needs-review|graphql|\037(-x|--method|--request|(dis|en)able|repo|label|workflow|variable|secret|ruleset|rs|(ssh|gpg)-key)/) return
-    split("", by_ssh); gsub(/\034/, "", args); gsub(/\034/, "", given); out[++m] = "args" args; free += 2; n = split(bodies, ends, " ")
+    split("", by_ssh); if (!elements) gsub(/\034/, "", args); gsub(/\034/, "", given); out[++m] = "args" args; free += 2; n = split(bodies, ends, " ")
     for (j = 1; j < n; j += 2) for (k = ends[j]; k <= ends[j + 1]; k++) {
       if (out[k] ~ /^text/) continue
       x = out[k]; if (k in sure) sub(/^run\037/, "run\037" outer chain ".", x)
@@ -1899,6 +1899,9 @@ cut_word() {
   fi
   cut_braces "$word"
 }
+# An element of an array without quotes may be several words, so behind the one that cut_word gives for the filled word $1 stands
+# another that only a run would tell.
+more_words() { [[ $1 != "$loose"*'${(element)'* ]] || given+=("\${${1#*'${'}"); }
 cuts=0   # the characters gone through
 cut_braces() { # the innermost braces first
   local choice choices from to
@@ -1992,7 +1995,7 @@ start_loop() {
     full=1
     for word in "${all[@]}"; do
       [[ $word == "$loose"* || $word != *[\$\`]* ]] || full=0   # in quotes it may be an empty one
-      fill "$word"; cut_word "$filled"
+      fill "$word"; cut_word "$filled"; more_words "$filled"
       [[ $filled == "$loose"* && $filled =~ $blank ]] || continue
       (( ++judged <= 200 )) || give_up
       ! names_one "$filled" || given+=("${filled:1}")   # zsh cuts no variable
@@ -3628,6 +3631,7 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
     fi
     k=${#given[@]}
     cut_word "$filled"
+    { (( k )) && [[ ${given[k-1]} =~ ^(-C|-c|--git-dir)$ ]]; } || more_words "$filled"
     if (( none && ${#given[@]} > k + 1 )); then   # `O="$F main"; git checkout $O`
       split=("${given[@]:k}") given=("${given[@]:0:k}")
       for each in "${split[@]}"; do
@@ -3856,9 +3860,9 @@ judge() {
       args)   # the words of the function around this call wait in callers
         given=()
         for each in "${words[@]:1:${#words[@]}-1}"; do
-          if [[ $each =~ $all_args ]]; then k=${BASH_REMATCH[4]:-:1} k=${k#:}; given+=("${args[@]:k-1}"); elif [[ -n $each ]]; then
+          if [[ ${each#"$loose"} =~ $all_args ]]; then k=${BASH_REMATCH[4]:-:1} k=${k#:}; given+=("${args[@]:k-1}"); elif [[ -n $each ]]; then
             raw=(); if (( arrays && ! cautious )); then spread "$each"; else raw=("$each"); fi
-            for each in "${raw[@]}"; do known "$each"; given+=("$filled"); done
+            for each in "${raw[@]}"; do fill "$each"; given+=("${filled#"$loose"}"); more_words "$filled"; done   # only an element has the \034
           fi
         done
         callers=("${args[@]}" "${callers[@]}") counts=("${#args[@]}" "${counts[@]}")
