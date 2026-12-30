@@ -292,7 +292,10 @@ left() {
       # pull starts a merge.
       [ "$new" = "$(git rev-parse -q --verify HEAD || echo "$new")" ] ||
         echo "The files here are those of another commit already. This takes them back and keeps your own changes, or stops: git read-tree -m -u $new HEAD"
-      case $verb$words in "reset "*"--hard "*) echo "What the reset has overwritten doesn't come back." ;; esac ;;
+      case $verb$words in
+        "reset "*"--hard "*) echo "What the reset has overwritten doesn't come back." ;;
+        "checkout "* | "switch "*) if flag f force || flag f disc; then echo "What the $verb has overwritten doesn't come back."; fi ;;
+      esac ;;
     "reset "*"--soft "*) ;;
     "reset "* | '')   # nothing: ps gives no answer. git reset also ends a merge that is half done here.
       [ -n "$open" ] || echo "git may have changed the index and the files here before it asked. If git status shows staged changes that aren't yours, this unstages everything and leaves each file as it is: git reset" ;;

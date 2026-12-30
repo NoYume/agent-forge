@@ -314,6 +314,11 @@ way_out "after a checkout -B" work 'git checkout -B main origin/feature/x' "$bac
 way_out "after a checkout -B from another branch" "$other; work" 'git checkout -B main origin/feature/x' "$back"
 way_out "after a switch -C" work 'git switch -C main origin/feature/x' "$back"
 way_out "after a switch -C from another branch" "$other; work" 'git switch -C main origin/feature/x' "$back"
+check_not "after a switch -C from another branch: the message names no change that is lost" grep -q 'overwritten' "$tmp/said"
+for how in 'git checkout -f -B main' 'git checkout -fB main' 'git checkout --force -B main' 'git switch --discard-changes -C main' 'git switch -f -C main'; do
+  way_out "after a forced step: $how" "$other" "$how origin/feature/x" "$back" work
+  verb=${how#git }; check "after a forced step: $how: the message says what is lost" grep -qx "What the ${verb%% *} has overwritten doesn't come back." "$tmp/said"
+done
 no_dev='git -C "$HUB/o/r.git" update-ref -d refs/heads/dev; git fetch -q --prune'
 way_out "after a new dev on another commit" "$no_dev; work" 'git checkout -b dev origin/feature/x' "$back"
 way_out "after a cherry-pick" loose 'git cherry-pick origin/feature/x' 'git cherry-pick --abort'
