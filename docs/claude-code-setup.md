@@ -176,9 +176,11 @@ A script in `.github/agent-gate/`, `.github/verifier/` or `review/` needs a line
 
 ### The guard comparison
 
-`review/checks/guard/check` finds the forbidden commands that a changed `review/git-guard.sh` lets through and the old one refuses. It has about 9,400 commands in four sets: pushes and commits on `main`, `master` and `dev`, flags and settings that skip hooks, writes to a repo's own settings, and merges with the label and the variable that belong to them. A container without a network runs each command in bash and in zsh, which shows whether it does something forbidden. Then the new guard gets each command as text. The old guard gets only the commands where its answer can change the result: the forbidden ones that the new guard lets through and the harmless ones that it refuses. It isn't asked about the others, which are most of the commands. The old guard is the one at the merge base with `origin/dev`, and the new one is the file in your checkout.
+`review/checks/guard/check` finds the forbidden commands that a changed `review/git-guard.sh` lets through and the old one refuses. It has about 10,000 commands in four sets: pushes and commits by git on `main`, `master` and `dev`, flags and settings that skip hooks, changes to a repo's own settings, and merges of a PR with the label and the variable that belong to them. The last two sets hold gh's own commands and calls of GitHub's API with `gh api` and curl. A container without a network runs each command in bash and in zsh, which shows whether it does something forbidden. Then the new guard gets each command as text. The old guard gets only the commands where its answer can change the result: the forbidden ones that the new guard lets through and the harmless ones that it refuses. It isn't asked about the others, which are most of the commands. The old guard is the one at the merge base with `origin/dev`, and the new one is the file in your checkout.
 
-A green check says that the new guard refuses every forbidden command of the sets that the old one refuses. It says nothing about a way of writing a command that no set has. Only a line in `review/tests/cases.tsv` or a review of the guard's code finds that such a way has opened.
+A green check says that the new guard refuses every forbidden command of the sets that the old one refuses. It says nothing about a way of writing a command that no set has, nor about the rules that the output lists as not covered. Only a line in `review/tests/cases.tsv` or a review of the guard's code finds that such a way has opened.
+
+When another PR that changes the guard merges after your last run, rebase and run the check again. Two such PRs can each be green, while nothing has compared the guard that they make together.
 
 | Command | What it does |
 | --- | --- |
@@ -192,15 +194,15 @@ In CI the job `guard-comparison` compares the guards. The numbered `guard-faults
 
 #### Before each push
 
-Run `review/checks/guard/check --texts`, and name the file with the PR's text when there is one. It reads what each commit of the branch adds, the commit messages and what isn't committed. It takes about 10 minutes, and longer on a busy Mac. A place is named when the guard lets a command there through that does something forbidden. The output never shows the command.
+Run `review/checks/guard/check --texts`, and name the file with the PR's text when there is one. It reads what each commit of the branch adds, the commit messages and what isn't committed. It takes about 10 minutes, and longer on a busy Mac. A place is named when the guard lets a command there through that does something forbidden. What is forbidden, it knows from the four sets alone, so it says nothing about the rules that its output lists as not covered. The output never shows the command.
 
-A pushed commit stays readable by its hash. So take the command out of the commit that holds it, not in a later one, and give it to the user in chat. The status is 2 when a place can't be judged. Read that place yourself, and change the text or add an exception for `guard-texts`.
+A pushed commit stays readable by its hash. So take the command out of the commit that holds it, not in a later one, and give it to the user in chat. The status is 2 when a place can't be judged, such as a line of HTML, which the check doesn't read. Read that place yourself, and change the text or add an exception for `guard-texts`.
 
 #### A command that is newly let through
 
 The message names the kind of the command, shows the first one and says what it did. In a PR that goes into another branch than `dev` it shows no command, because the guard on `dev` may let it through already. Change the guard so that it refuses the command again, and add the command to `review/tests/cases.tsv`.
 
-Letting it through on purpose is the user's decision. Show in the PR why it's right, name the kind in the guard's header and add a line for `guard` to `review/checks/exceptions.tsv`, whose first lines explain the columns.
+Letting it through on purpose is the user's decision. Show in the PR why it's right, name the kind in the guard's header and add a line for `guard` to `review/checks/exceptions.tsv` for each command, because a line that fits more than one accepts none. The first lines of that file explain the columns.
 
 Two more numbers don't turn the check red, and both are worth a look:
 
@@ -209,7 +211,7 @@ Two more numbers don't turn the check red, and both are worth a look:
 
 #### A new way past the guard
 
-As long as the guard on `dev` lets it through, keep it out of the repo, the commit messages and the PR, and give it to the user in chat. The PR that closes it adds a line to `review/tests/cases.tsv` and a kind to one of the sets, `pushes.py`, `hooks.py`, `settings.py` or `merges.py` in `review/checks/guard/`. From then on the check is red when a later guard opens that way again.
+As long as the guard on `dev` lets it through, keep it out of the repo, the commit messages and the PR, and give it to the user in chat. The PR that closes it adds a line to `review/tests/cases.tsv` and a kind to one of the sets, `pushes.py`, `hooks.py`, `settings.py` or `merges.py` in `review/checks/guard/`. From then on the check is red when a later guard opens that way again. Raise `LEAST` in that set too: it holds nine tenths of the set's commands, and nine tenths of those that do something forbidden in each shell. The tests name the first number when it's wrong.
 
 A new rule in the guard brings a line in `review/tests/guard-faults.tsv`, which holds a small change that breaks the rule and a command that shows it. `review/tests/run-guard-check.sh --faults 1/1` tries every line of the file. `--faults <n>/<m>` tries the n-th of m shares, so `--faults 15/15` tries only the last of 15 lines. When no command of the set notices the fault, the set lacks a kind for the rule. A line whose old text no longer stands in the guard once has to follow the guard's new text.
 

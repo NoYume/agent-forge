@@ -87,7 +87,7 @@ gh pr close <your number> -R NoYume/agent-forge &&
 
 Commit and push after each step that changes a file. The two days count from your last push, and whoever takes over sees how far you got.
 
-Before each push of the round's branch or of `<check>`, run `review/checks/guard/check --texts` there, with the PR's text as a file when there is one. It needs Docker, and it names each line that holds a command that still gets past the guard, also in a commit that a later one corrects. Push only when it ends with 0. A pushed commit stays readable by its hash, so take such a command out of the commit itself and put it into your last message (step 8).
+Before each push of the round's branch or of `<check>`, run `review/checks/guard/check --texts` there, with the PR's text as a file when there is one. It needs Docker, so without Docker, ask Daniel. It knows what the sets in `review/checks/guard/` call forbidden and no other way past the guard. It names each line with such a command that the guard still lets through, also in a commit that a later one corrects. Push only when it ends with 0. A pushed commit stays readable by its hash, so take such a command out of the commit itself and put it into your last message (step 8).
 
 ```bash
 cd <round> && review/checks/guard/check --texts <file with the PR's text>
