@@ -583,6 +583,8 @@ quick "a loop over 4900 files" deny "for f in $(times 'a ' 4900); do git add \$f
 quick "a loop over 50 values with 3000 words in it" deny "for b in $(times 'a ' 50); do git add $(times '\${b%x} ' 3000); done; git commit -m x"
 quick "a loop over 4900 values with a blank" deny "A='x y'; for f in $(times '$A ' 4900); do :; done; git push origin main"
 quick "a loop over 400 files" allow "for f in $(times 'a ' 400); do git add \$f; done; git commit -m x"
+quick "a loop that sets a variable from a command 200 times" allow "for f in $(times 'a ' 200); do c=\$(wc -l <\"\$f\"); echo \"\$f \$c\"; done; git commit -m x"
+quick "120 looks for folders called hooks" allow "$(times 'find . -name hooks; ' 120) git push origin feature/x"
 quick "a loop over 4900 files without git" allow "for f in $(times 'a ' 4900); do x=\$f; y=\$x; done"
 quick "three loops of 8 in each other" allow "$(for v in a b c; do printf 'for %s in 1 2 3 4 5 6 7 8; do ' $v; done) git push origin \$a/\$b/\$c; done; done; done"
 quick "250 lines that start with a variable" allow "$(times $'$x a\n' 250) git commit -m x"
