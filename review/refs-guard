@@ -30,7 +30,7 @@ ask() {
     case $word in am | branch | checkout | cherry-pick | commit | fetch | merge | push | rebase | reset | revert | switch) verb=$word ;; esac
   done
   # A word of a path with a space can look like a command. Only git branch takes a branch away by name.
-  [ -z "$gone" ] || [ "$verb" = branch ] || case $words in *" branch "*) verb=branch words=" ${words#* branch }" ;; esac
+  [ -z "$gone" ] || [ "$verb" = branch ] || case $words in *" branch "*) verb=branch ;; esac
 }
 # flag <letters> <name>: git's subcommand has an option with one of these letters, or one that begins with the name, as -qM or --move.
 flag() {
