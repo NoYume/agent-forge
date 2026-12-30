@@ -36,7 +36,7 @@
 #     because what is checked out here says nothing about the repo there. A script that the `ssh` reads from a heredoc counts as
 #     behind it, unless a shell here gets what the `ssh` prints. A commit and a push are judged there too.
 #   - Claude opens no PR into main, and moves none there, in a repo whose origin has a dev: the user opens the one from dev. This
-#     holds for each such repo, also for somebody else's.
+#     holds for each such repo, also for somebody else's. A repo that only a run would tell (`$REPO`) counts as the folder's.
 #   - A push that doesn't say where a branch goes (`git push`, `git push origin x`) is judged by the settings that git
 #     takes for it: `remote.<name>.push`, `remote.<name>.mirror`, and `push.default` with the branch's upstream. A `-c` of
 #     the push itself counts as in git. What else the command sets, with `git config` for example, can only refuse more.
