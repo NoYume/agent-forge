@@ -191,16 +191,18 @@ if [[ -z $listed ]] && unfit; then vars=$(jq -c 'map(select(startswith("GIT_CONF
 
 if [[ $cmd == pull ]]; then
   before=$(wrapper 2>/dev/null) || before=''
-  count=$(jq -r '.env.GIT_CONFIG_COUNT // empty' "$mine" 2>/dev/null) || count=''
+  named() { jq -S --arg foreign '' "$defs"'.env // {} | git_config' "$mine" 2>/dev/null || :; }
+  hook=$(named)
   extract > "$mine.tmp" || { rm -f "$mine.tmp"; echo "settings.sh: nothing was pulled" >&2; exit 1; }
   # A machine that can't use refs-guard doesn't name it. That is no wish to switch it off on the others.
   if unfit; then
     jq --arg foreign '' --slurpfile mine "$mine" "$defs"'($mine[0].env // {} | git_config) as $hook
-      | if $hook != {} and (.env // {} | git_config) == {} then .env += $hook else . end' "$mine.tmp" > "$mine.new" && mv "$mine.new" "$mine.tmp"
+      | if $hook != {} and (.env // {} | git_config) == {} then .env += $hook else . end' "$mine.tmp" > "$mine.new" 2>/dev/null && mv "$mine.new" "$mine.tmp" ||
+      { rm -f "$mine.tmp" "$mine.new"; echo "settings.sh: nothing was pulled, because $mine can't be read" >&2; exit 1; }
   fi
   mv "$mine.tmp" "$mine"
   if [[ -n $before && -z $(wrapper) ]]; then echo "settings: the live file doesn't name home-guard, so it is out of $mine too" >&2; fi
-  if [[ $(jq -r '.env.GIT_CONFIG_COUNT // empty' "$mine") != "$count" ]]; then echo "settings: the live file doesn't name refs-guard as $mine did, so that is changed too" >&2; fi
+  if [[ $(named) != "$hook" ]]; then echo "settings: the live file doesn't name refs-guard as $mine did, so that is changed too" >&2; fi
   echo "pulled into $mine"
   exit 0
 fi
