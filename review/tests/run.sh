@@ -310,6 +310,34 @@ gh pr merge 'x[SUB]' --auto='x[SUB]'
 bash review/signoff-agent-pr 'x[SUB]' | 'x[SUB]'
 EOF
 
+# The settings of a repo name programs that git starts by itself. This one says that it is a partial clone, so git fetches the
+# commit of its branch gone, which isn't there. Its index says that a program knows which files changed.
+printf '#!/bin/sh\n: >"%s/ran"\nexit 1\n' "$tmp" >"$tmp/program"; chmod +x "$tmp/program"
+repo starts feature/x; : >"$tmp/starts/file"; g -C "$tmp/starts" add file; g -C "$tmp/starts" commit -q -m init; g -C "$tmp/starts" branch main
+g -C "$tmp/starts" config core.fsmonitor "$tmp/program"; g -C "$tmp/starts" update-index --fsmonitor 2>/dev/null
+echo 1234567890123456789012345678901234567890 >"$tmp/starts/.git/refs/heads/gone"
+while read -r name value; do g -C "$tmp/starts" config "$name" "$value"; done <<EOF
+core.repositoryFormatVersion 1
+extensions.partialClone origin
+remote.origin.promisor true
+remote.origin.uploadPack $tmp/program
+core.sshCommand $tmp/program
+core.gitProxy $tmp/program
+core.pager $tmp/program
+core.hooksPath $tmp/hooks
+protocol.allow always
+EOF
+mkdir "$tmp/hooks"; ln -s ../program "$tmp/hooks/reference-transaction"
+g -C "$tmp/dev" bundle create -q "$tmp/bundle" dev
+for each in ssh://host/x git://host/x "file://$tmp/dev" "ext::$tmp/program"; do
+  g -C "$tmp/starts" config remote.origin.url "$each"
+  for command in 'git switch gone && git commit -m x' 'git history reword gone' 'git -C . push origin gone' 'git history reword :file' 'git commit -m x' 'git push'; do
+    runs_nothing "a program that git starts for the guard, with $each, at: $command" "cd ../starts && $command"
+  done
+done
+g -C "$tmp/starts" config fetch.bundleURI "file://$tmp/bundle"
+runs_nothing "a hook that git runs for the guard" 'cd ../starts && git switch gone && git commit -m x'
+
 # The guard reads this command three times, and at the same time, so with 3 s for each reading it answers within its 7 s.
 # The readings end with the guard, after a signal and after a refusal by the first one. This awk leaves a file after its 3 s.
 mkdir "$tmp/slow"
