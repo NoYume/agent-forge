@@ -956,8 +956,10 @@ read_commands() {
     word = word part
     if (d && arrays[d] && word ~ /^[$][{][(]/) word = "$"   # a value of an array, which only zsh can tell
     if (word ~ /^([$][({]|`)\002/ && (arrays[d] || (at && line ~ /\037(export|local|declare|readonly|typeset)(\037|$)/))) sub(/\002/, "", word)   # names and values
-    if (d && word == "case" && leads && !redirect && last !~ /^(for|function)$/) cased[d]++
+    if (word == "case" && leads && !redirect && last !~ /^(for|function)$/) { if (d) cased[d]++; if (!quoted) tests[d + 0] = 2 }
     if (d && word == "esac" && (leads || last ~ /^(fi|done|esac|\})$/) && cased[d]) cased[d]--
+    if (word ~ /^(esac|\})$/) tests[d + 0] = 0
+    idle = elements && (arrays[d] || tests[d + 0])   # no program stands here
     if (redirect ~ /^<>?$/) feed = changed_in(word) ? 2 : written[base(word)] + 0
     else if (redirect ~ /</) feed = changed_in(word) ? 2 : 1
     else if ((redirect || last ~ /^(-o|--?out(put)?)$/ || word ~ /^(--output|of)=/) && word !~ /^\/dev\//) targets = targets "\037" base(word)
@@ -976,16 +978,17 @@ read_commands() {
       }
       if (match(word, /[$][{][A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?:?=/)) { sets = 1; name = substr(word, RSTART + 2, RLENGTH - 3); sub(/(\[.*)?:?$/, "", name); ours[name] }
       if (word ~ /^([^=]*\/)?(git(-[a-z-]+)?|cd|pushd|popd|eval|curl|ssh|watch|parallel)$/ || (program ~ takes_command && word ~ /[ \t\036$`]/) || (front && word ~ /^(trap|([^=]*\/)?(rm|mv|mkdir))$|^[^=]*[$`]/) || ((at || last ~ /^[+]/) && word ~ /GIT_/)) keep = 1
-      if (script && word !~ /^[-+]/ && script != 2) { runs_file(word); script = 0 }   # the first word after a shell that is no option
+      if (idle) script = 0
+      else if (script && word !~ /^[-+]/ && script != 2) { runs_file(word); script = 0 }   # the first word after a shell that is no option
       else if (script == 2) script = 1
       else if (script && word ~ /^-[a-zA-Z]*n/) script = 0     # it only checks
       else if (script && word ~ /^-[a-zA-Z]*[cs]/) { runs_text = 1; script = 0 }
       else if (script && word ~ /[oO]$/) script = 2
-      else if (front && word ~ /[$`\/]/ && word !~ /^([A-Za-z_][A-Za-z0-9_]*\+?=.*|.*\/(ba|z|da|k|fi)?sh)$/) runs_file(word)
+      else if (front && word ~ /[$`\/]/ && word !~ /^([A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?=.*|.*\/(ba|z|da|k|fi)?sh)$/) runs_file(word)
       else if (!front || word ~ /=/) named[base(word)]
-      if (word ~ /^([^=]*\/)?(ba|z|da|k|fi)?sh$/ || (front && base(word) ~ /^(source|[.]|(ba|z|da|k|fi)?sh|[$](BASH|SHELL))$/)) {
+      if (!idle && (word ~ /^([^=]*\/)?(ba|z|da|k|fi)?sh$/ || (front && base(word) ~ /^(source|[.]|(ba|z|da|k|fi)?sh|[$](BASH|SHELL))$/))) {
         if (front || last !~ /^(-s|--shell)$/) keep = script = 1   # not in `shellcheck -s bash x.sh`, but in `sudo -s bash`
-      } else if (word ~ /^([^=]*\/)?(ssh|eval|parallel)$/ || (front && word == "trap")) runs_text = 1
+      } else if (!idle && (word ~ /^([^=]*\/)?(ssh|eval|parallel)$/ || (front && word == "trap"))) runs_text = 1
       ends = front && word == "break" ? 1 : ends && word ~ /^[0-9]+$/ ? word : 0   # `break 2` ends the loop around its own one too
       more = ends; for (k = nested; more > 0 && k > 0; k--) if (loops[k] != "{") { breaks[k] = 1; more-- }
       if (front && word ~ /^(echo|printf)$/) { says = length(line word) + 3; printf_ = word == "printf" }
@@ -1098,9 +1101,10 @@ read_commands() {
   # after is "&", "|" or empty: the `&&` or the pipe that follows.
   function end_command(after,   moves, piped, bare, k) {
     end_word(); redirect = ""
-    inert = elements && (sums || arrays[d] || tests[d + 0]) ? "\037:" : ""   # in front of what runs no program: a sum, the words of an array, and what follows a && in a [[ ]]
+    # In front of what runs no program: the words of an array, a sum, what follows a && in a [[ ]], and a pattern of a case.
+    inert = elements && (arrays[d] || tests[d + 0] == 1 || (tests[d + 0] && line ~ /^\037[^\037]*$/)) ? "\037:" : ""
     if (line ~ /^(\037(if|while|until|then|do|else|elif|time|!|\{))*\037\[\[(\037|$)/) tests[d + 0] = 1
-    if (line ~ /\037\]\]$/) tests[d + 0] = 0
+    if (line ~ /\037\]\](\037|$)/) tests[d + 0] = 0
     if (sums) gsub(/\002/, "", line)
     if (elements && line ~ /\037(mapfile|readarray|read|printf\037-v|set\037[-+][A-Za-z]*A)(\037|$)|\037[{]?[A-Za-z_][A-Za-z0-9_]*\[[^\037]*\]\+?=/) sets = 2   # it may fill an array
     if (other != "" && !others++) { out[++m] = "other"; free++ }
@@ -1213,6 +1217,17 @@ read_commands() {
       }
     }
     out[++m] = "back"
+  }
+  # Whether the `((` whose second bracket is at k is a sum: that ends in a `))`.
+  function is_sum(k,   c, deep, quote) {
+    for (; k <= n; k++) {
+      c = C[k]
+      if (c == "\\" && quote != "\047") k++
+      else if (quote != "") { if (c == quote) quote = "" }
+      else if (c ~ /["\047]/) quote = c
+      else if (c == "(") deep++
+      else if (c == ")" && !--deep) return C[k + 1] == ")"
+    }
   }
   function end_chain() { end_command(); chain = ++chains; fresh = 1; from_pipe = 0 }
   # kind is "(" for a subshell, "$" or "`" for a substitution, which is part of the word around it, and "<" for one that
@@ -1406,13 +1421,13 @@ read_commands() {
         s = may_be() (has ? word part : last); word = part = line = program = other = ""; has = keep = sets = 0; open("("); def = s; continue
       }
       if (c == "(") {   # the words of an array, `A=(x y)`, are read as a command and go behind its `A=` too
-        s = word part ~ /^[A-Za-z_][A-Za-z0-9_]*\+?=$/; k = m; open("("); arrays[d] = s; tests[d] = tests[d - 1]
+        s = word part ~ /^[A-Za-z_][A-Za-z0-9_]*\+?=$/; k = m; open("("); arrays[d] = s; tests[d] = tests[d - 1] > 0 || (C[i - 1] == "(" && is_sum(i)); if (tests[d - 1] == 2) tests[d - 1] = 0
         if (s && m == k + 2) fills[d] = m - 1
         continue
       }
       if (c == ")") {
-        if (d && cased[d] > (word part == "esac")) end_command()   # the `)` of a pattern in a `case`
-        else if (d) close_it(); else end_chain()
+        if (d && cased[d] > (word part == "esac")) { end_command(); tests[d] = 0 }   # the `)` of a pattern in a `case`
+        else if (d) close_it(); else { end_chain(); tests[0] = 0 }
         continue
       }
       if (c == " " || c == "\t") { end_word(); continue }
@@ -1433,7 +1448,7 @@ read_commands() {
         if (c == "&") for (k = first; k <= m; k++) if (k in sure) sure[k] = 0   # it ran in the background
         end_chain()
         if (c == "|") { fresh = 0; joins = 1; out[++m] = "or\037" outer chain; free++ } else first = m + 1   # `&` takes what `||` joins with it
-        if (C[i + 1] == c) i++
+        if (C[i + 1] == c) { i++; if (c == ";") tests[d + 0] = 2 }   # the next pattern of a `case`
         continue
       }
       add(c)
@@ -1522,7 +1537,7 @@ known() {
   if [[ $doubting == 1 && ( $rest == *[-+=]* || $rest == *echo* || $rest == *printf* ) ]] && (( ${#1} <= 2000 )); then
     take_given "$rest"; rest=$filled
   fi
-  while (( ! cautious && count++ < 20 && lookups < 300 )) && [[ $rest == *[\(\`]* ]] && (( ++lookups )) && [[ $rest =~ \$\(\ *$prints\ *\) || $rest =~ \`\ *$prints\ *\` ]]; do
+  while (( ! cautious && count++ < 20 && lookups < 300 )) && [[ $rest == *'$('* || $rest == *\`* ]] && (( ++lookups )) && [[ $rest =~ \$\(\ *$prints\ *\) || $rest =~ \`\ *$prints\ *\` ]]; do
     whole=${BASH_REMATCH[0]} name=${BASH_REMATCH[1]} value=${BASH_REMATCH[2]}
     [[ ${value//[!\"\']/} =~ $closed ]] || break   # a quote is open here, so the bracket is text and the substitution goes on
     value=${value//[\"\']/}
@@ -1760,14 +1775,14 @@ set_variable() { # set_variable NAME=value, or NAME+=value
 # Arrays that a shell fills by itself: the ones that a command waits for, and the others.
 shell_fills='match|reply|MAPFILE|BASH_REMATCH' shell_sets='mbegin|mend|argv|psvar|fignore|watch|(f|cd|man|mail|module_)?path|PIPESTATUS|pipestatus|FUNCNAME|func(file|source)?(stack|trace)|historywords|DIRSTACK|dirstack|GROUPS|BASH_[A-Z]+|COPROC'
 # Whether the command sets the array $1 once, as a whole and with plain words, up to 2000 characters, and has its name nowhere else
-# but behind that, to read it. No array that a shell fills by itself is one. Then an element with its number written out stays, and
-# `known` takes the word it stands for.
+# but behind that, to read it, or in a path, a flag or a command of git. No array that a shell fills by itself is one. Then an
+# element with its number written out stays, and `known` takes the word it stands for.
 set_for_good() {
   local names plain="(^|[^A-Za-z0-9_])$1=\\(([^][(){}\$\`*?#\"'\\~;&|<>]|\"[^\"\$\`\\()]*\"|'[^'()]*')*\\)"
   # An array with words for keys, a `${A[1]:=x}`, and an element that stands in front of the array.
   local other="(declare|typeset|local|export|readonly)[^;&|]*[[:space:]]-[A-Za-z]*A|[{]$1\\[[^]]*\\]:*=|[{\$]$1\\[.*$1=\\("
   [[ ! $1 =~ ^($shell_fills|$shell_sets)$ ]] || return
-  names=$(LC_ALL=C sed -E "s/[$][{]?[#!]?$1([^A-Za-z0-9_]|\$)/\1/g" <<<"$cmd" | grep -Eo "(^|[^A-Za-z0-9_])$1([^A-Za-z0-9_]|\$).?")
+  names=$(LC_ALL=C sed -E -e "s/([$][{]?[#!]?|git[[:space:]]+|[/-])$1([^A-Za-z0-9_]|\$)/\2/g" -e "s/(^|[^A-Za-z0-9_])$1(\/|\[\])/\1/g" <<<"$cmd" | grep -Eo "(^|[^A-Za-z0-9_])$1([^A-Za-z0-9_]|\$).?")
   [[ $names =~ ^.?$1=\($ && $cmd =~ $plain && ${#BASH_REMATCH} -lt 2000 && ! $cmd =~ $other ]]
 }
 # Puts in hides the sed commands for the arrays that the command names. A `${A[2]}` stays where the array is set_for_good, and with it a
@@ -4020,8 +4035,8 @@ judge() {
         trap) (( sets )) && { [[ ${words[k+1]:-} == -- ]] && (( k++ )); fill_outer "${words[k+1]:-}"; judge_inside "$filled"; break; } ;;
         echo | printf | man | grep | rg | which | type) (( sets )) && break ;;   # a `git` after these is text
         watch | ssh | parallel | */watch | */ssh | */parallel)   # a command can be one of their words, or all of them together
-          given=() was='' ; local called=0 host='' there=() outside=$on_host
-          [[ ${words[k]} != *ssh ]] || called=-1   # its first word is the host
+          given=() was='' ; local called=0 from=0 host='' there=() outside=$on_host
+          [[ ${words[k]} != *ssh ]] || called=-1   # its first word is the host, and for an element the command starts behind it
           for each in "${words[@]:k+1}"; do
             known "$each"
             [[ $filled != :::* || $called != 0 ]] || continue   # `parallel ::: <command>`
@@ -4029,13 +4044,13 @@ judge() {
               [[ $called != 0 || ${may_run:-} == lines || $was == -[BbcDEeFIiJLlmOopQRSWw] ]] || deny "$changed_text"
               filled=_
             fi
-            [[ $filled == -* || $was == -[BbcDEeFIiJLlmOopQRSWw] || $filled == [0-9]* ]] || called=$((called + 1))
+            [[ $filled == -* || $was == -[BbcDEeFIiJLlmOopQRSWw] || ( $filled == [0-9]* && $called != -1 ) ]] || (( ++called || ! elements )) || { host=$filled was='' from=${#given[@]}; continue; }
             if (( ! ${#there[@]} )) && [[ $filled == -* || $was == -[BbcDEeFIiJLlmOopQRSWw] ]]; then :   # an option of ssh works here
             elif [[ -z $host ]]; then host=$filled
             else there+=("$filled"); fi
             was=$filled given+=("$filled")
           done
-          whole=${given[*]}
+          whole=${given[*]:from}
           was=''; if [[ ${words[k]} == *ssh && ! $host =~ $this_machine ]]; then was=1; else there=(); fi
           judge_words "$here" "${words[k]##*/}" "${given[@]:0:${#given[@]}-${#there[@]}}"
           (( ! ${#there[@]} )) || { on_host=1; judge_words "$here" ssh "${there[@]}"; }
