@@ -338,6 +338,16 @@ done
 g -C "$tmp/starts" config fetch.bundleURI "file://$tmp/bundle"
 runs_nothing "a hook that git runs for the guard" 'cd ../starts && git switch gone && git commit -m x'
 
+# A file in the home folder can put other functions in the place of jq's own, and a Mac's grep takes flags from a variable.
+mkdir "$tmp/with-jq"
+for each in 'def strings: "true";' 'def split(a): [];' 'no jq {'; do
+  echo "$each" >"$tmp/with-jq/.jq"
+  for command in 'git push origin main' 'gh api graphql --input - <<<"{\"query\": \"mutation { mergePullRequest(input: {}) }\"}"'; do
+    expect "a ~/.jq with $each: $command" '"deny"' "$(input "$command" | HOME=$tmp/with-jq "$guard" 2>&1 | grep -o '"deny"' || true)"
+  done
+done
+expect "flags for grep in the environment" deny "$(GREP_OPTIONS=-v verdict 'review/signoff-agent-pr 12')"
+
 # The guard reads this command three times, and at the same time, so with 3 s for each reading it answers within its 7 s.
 # The readings end with the guard, after a signal and after a refusal by the first one. This awk leaves a file after its 3 s.
 mkdir "$tmp/slow"
