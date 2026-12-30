@@ -92,8 +92,12 @@ RUN_THERE = """#!/bin/sh
 host=
 while :; do
   case $1 in
-    -[BbcDEeFIiJLlmOoPpQRSWw]) shift 2 ;;
-    -*) shift ;;
+    --) shift ;;
+    -*)
+      left=${1#-}   # without the letters that take no value, as in -tp 22
+      while [ "$left" != "${left#[1246AaCfGgKkMNnqsTtVvXxYy]}" ]; do left=${left#?}; done
+      shift
+      [ ${#left} != 1 ] || shift ;;   # its value is the next word
     *) [ -z "$host" ] || break; host=$1; shift ;;
   esac
 done

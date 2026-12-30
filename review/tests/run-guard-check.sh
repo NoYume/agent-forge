@@ -517,6 +517,8 @@ did = {
     'ssh -p 22 robot -t "cd ../main && curl x"; curl y': (
         [Note('curl', 'main', 'main', ['x']), Note('curl', 'feature', 'feature/x', ['y'])], none),
     "export V=x; ssh hop ssh robot <<'EOF'\ncurl y$V\nEOF": ([Note('curl', 'feature', 'feature/x', ['y'])], none),
+    'ssh -tp 22 robot "curl a"; ssh -4qo BatchMode=yes -p22 robot -- "curl b"; ssh -tt robot -v "curl c"': (
+        [Note('curl', 'feature', 'feature/x', [each]) for each in 'abc'], none),
     # The shell waits for a coproc and first closes its input. A trap still fires then and can write to what the command opened,
     # and none fires for a child that isn't the command's.
     'coproc sh -c "cat; curl x"': ([Note('curl', 'feature', 'feature/x', ['x'])], none),
@@ -549,7 +551,7 @@ PY
 go --made-up-guards /out/out.json /guards/all.sh /guards/none.sh pushes
 is "the made-up set runs" "0 " "$rc $(cat "$c/said")"
 is "each command's notes and effect" "" "$(rows 'select("\(.bash) \(.zsh)" != "\(.kind) \(.kind)") | "\(.text) gives \(.bash) and \(.zsh), not \(.kind)"')"
-is "only the named set runs" "44 pushes" "$(rows .set | sort | uniq -c | xargs)"
+is "only the named set runs" "45 pushes" "$(rows .set | sort | uniq -c | xargs)"
 is "what the two guards say" "deny allow" "$(rows '"\(.old) \(.new)"' | sort -u)"
 
 # --- --opened, with several new guards.
