@@ -45,7 +45,7 @@ ROOT = HERE.parents[2]
 sys.dont_write_bytecode = True
 sys.path[:0] = [str(HERE.parent), str(HERE)]
 try:
-    from exceptions import Hit, Line, Refused, fit, kinds_of, load
+    from exceptions import Hit, Line, Refused, fit, fits, kinds_of, load
     from texts import Found, commands
 except Exception:   # Python would end with 1, which means that something is red
     traceback.print_exc()
@@ -346,8 +346,11 @@ def report(rows: list[dict], accepted: list[Line], where: str, again: str, hidde
     newly = [hit for hit, row in through.items() if row['old'] == 'deny']
     both = [hit for hit, row in through.items() if row['old'] == 'allow']
     refused = [row for row in refused if row['old'] == 'allow']
-    left, dead, wide = fit(accepted, list(through))
-    red = [hit for hit in left if through[hit]['old'] == 'deny']
+    # A line excuses one command and no kind, or it would also excuse what a later guard opens of that kind.
+    named = {line: named_by(line, list(through)) for line in accepted}
+    dead = [line for line, hits in named.items() if not hits]
+    wide = [line for line, hits in named.items() if len(hits) > 1]
+    red = [hit for hit in newly if [hit] not in named.values()]
 
     accepts = ', %d accepted in %s' % (len(newly) - len(red), EXCEPTIONS) if len(newly) > len(red) else ''
     print('Newly let through: %s%s.' % (count(newly, 'forbidden command'), accepts))
@@ -369,9 +372,8 @@ def report(rows: list[dict], accepted: list[Line], where: str, again: str, hidde
         print("guard: line %d of %s fits nothing: the guard lets no forbidden command of %s with this text through. Delete the line.\n  %s" % (
             line.number, EXCEPTIONS, line.script, line.text))
     for line in wide:
-        kinds = kinds_of(line, list(through))
-        print('guard: line %d of %s fits %d kinds: %s. Make its text longer, and give each kind a line of its own.\n  %s' % (
-            line.number, EXCEPTIONS, len(kinds), '; '.join(kinds), line.text))
+        print('guard: line %d of %s fits %s, so it accepts none. Their kinds: %s. Give each command a line of its own, with the whole '
+              'command as its text.\n  %s' % (line.number, EXCEPTIONS, count(named[line], 'command'), '; '.join(kinds_of(line, named[line])), line.text))
     kinds = list(dict.fromkeys((hit.script, hit.kind) for hit in red))
     for kind in kinds:
         hits = [hit for hit in red if (hit.script, hit.kind) == kind]
@@ -385,11 +387,17 @@ def report(rows: list[dict], accepted: list[Line], where: str, again: str, hidde
         print("""Refuse %s again, and add %s to review/tests/cases.tsv.
 Then run: %scheck%s
 Letting %s through on purpose is for the owner to accept: show in the PR why it's right, name the kind in the guard's header, \
-add the line to %s and carry on.""" % (them, command, FOLDER, again, one, EXCEPTIONS))
+add a line for each command to %s and carry on.""" % (them, command, FOLDER, again, one, EXCEPTIONS))
     if red or dead or wide:
         return 1
     print('guard: nothing red')
     return 0
+
+
+def named_by(line: Line, hits: list[Hit]) -> list[Hit]:
+    """The commands that the line fits, or only the one that is its whole text, because that can be a part of others."""
+    found = [hit for hit in hits if fits(line, hit)]
+    return [hit for hit in found if hit.text == line.text] or found
 
 
 def guard_nothing(kinds: set[str], forbidden: set[str]) -> None:

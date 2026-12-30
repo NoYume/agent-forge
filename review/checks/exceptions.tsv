@@ -3,7 +3,8 @@
 # Its reason then starts with "false alarm:" and says why the command is harmless.
 # The calls and commands that a check in this folder finds and that the owner accepted. exceptions.py reads them.
 # script: the file that makes the call, the set of commands of the guard, or for guard-texts the file that holds the text.
-# text: a part of the call or command as the check prints it. It has to fit one kind of hit only. For failing-calls it's a part
+# text: a part of the call or command as the check prints it. For the guard it has to fit one command only, and the whole command
+#       always does. For failing-calls it has to fit one kind of hit only, and it's a part
 #       of what stands behind "Call:". That ends with the lines, for a call that stands at two places. The lines alone are
 #       refused, because another call can come to stand there. The line excuses the call whatever comes of its failure, also
 #       a result that a later test finds.
