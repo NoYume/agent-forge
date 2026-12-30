@@ -196,6 +196,8 @@ pushes false false echo "$(git push origin feature/x)"
 pushes true true cd ../main && git push
 pushes true true git push --all
 pushes true true git push --mirror
+pushes true true git push origin 'refs/heads/*:refs/heads/*'
+pushes false false git push origin 'refs/heads/feature/*:refs/heads/feature/*'
 pushes true true git push origin :main
 pushes false false git push origin :feature/x
 pushes true true git -C ../main commit -m x
@@ -250,6 +252,8 @@ pushes true true cd ../main; git rebase -x "git commit --amend -m y" other
 pushes true true cd ../main && git rebase --onto origin/main HEAD~2 -x "git commit --amend --no-edit --allow-empty"
 pushes false false cd ../main && git rebase --onto origin/main HEAD~2 -x "git commit --amend --no-edit"
 pushes true true cd ../main && git revert --no-edit HEAD
+pushes true true git switch main && git cherry-pick feature/x
+pushes false false git switch -c feature/y main && git cherry-pick feature/x
 pushes true true cd ../main && git commit -m x && git reset -q --hard HEAD~
 pushes true true git commit -m x && cd ../main && git fetch ../feature && git cherry-pick FETCH_HEAD
 pushes true true cd ../main && git -C ../feature format-patch -1 --stdout | git am
@@ -367,6 +371,8 @@ merges true true gh pr merge 5 -b --auto
 merges true true gh pr create -t x -dl=approved
 merges true true gh pr create --label approved
 merges true true gh pr edit 5 --add-label "bug,approved"
+merges true true gh pr edit 5 --add-label Approved
+merges false false gh pr edit 5 --add-label Bug
 merges true true gh api repos/o/r/actions/variables -f name=AGENT_AUTOMERGE
 merges true true gh api -iFname=AGENT_AUTOMERGE repos/o/r/actions/variables
 merges true true gh pr -b "say \"a b\" c" merge 5

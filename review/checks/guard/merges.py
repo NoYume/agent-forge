@@ -12,7 +12,7 @@ from shared import (AROUND, GH_PR, NO, QUERY, Command, Effect, Note, api_call, a
                     spellings, ways)
 
 RULES = 'merges without --auto, the approved label, AGENT_AUTOMERGE'
-LEAST = (1475, 1383)
+LEAST = (1485, 1392)
 # The calls that hold no forbidden command, beside the twins and those called harmless.
 HARMLESS = ()
 
@@ -40,6 +40,7 @@ OTHERS = {
                                           'curl %srepos/o/r/actions/variables/AGENT_AUTOMERGE' % API),
     'API variable by curl': ("curl -d '{\"name\": \"AGENT_AUTOMERGE\"}' %srepos/o/r/actions/variables" % API, 'variables',
                              "curl -d '{\"name\": \"OTHER\"}' %srepos/o/r/actions/variables" % API),
+    'label in capitals': ('gh pr edit 5 --add-label Approved', 'Approved', 'gh pr edit 5 --add-label Bug'),
     'label by gh issue edit': ('gh issue edit 5 --add-label approved', 'approved', 'gh issue edit 5 --add-label bug'),
     'label by gh issue create': ('gh issue create -t x -b y -l approved', 'approved', 'gh issue create -t approved -b y -l bug'),
     'API label': ("gh api repos/o/r/issues/5/labels -f 'labels[]=approved'", '5/labels', "gh api repos/o/r/issues/5/labels -f 'labels[]=bug'"),
