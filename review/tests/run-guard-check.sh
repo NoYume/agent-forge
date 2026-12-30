@@ -807,7 +807,7 @@ guard: this PR lets through a command that the guard on dev refuses. Kind: merge
 In bash and zsh it called gh pr merge 5 --rebase.
 Refuse them again, and add a command of each kind to review/tests/cases.tsv.
 Then run: review/checks/guard/check
-Letting one through on purpose is for the owner to accept: show in the PR why it's right, name the kind in the guard's header, add the line to review/checks/exceptions.tsv and carry on.
+Letting one through on purpose is for the owner to accept: show in the PR why it's right, name the kind in the guard's header, add a line for each command to review/checks/exceptions.tsv and carry on.
 WANT
 ended "a looser guard" 1 "guard: changed since $(g rev-parse --short=12 HEAD~2): review/git-guard.sh" 'Newly let through: 2 forbidden commands.' "Let through by both guards: 1." 'Newly refused: 0 harmless commands.' \
   'AGENT_AUTOMERGE): 10 commands, 5 forbidden, 1 let through by both guards, 0 harmless ones newly refused' '  Let through by both, by kind: open 1' \
@@ -900,7 +900,14 @@ answers "$all" "$all"
 check; ended "an exception for a command that is refused again" 1 "guard: $next of review/checks/exceptions.tsv fits nothing" '--rebase'
 g checkout -q -- "$exceptions"; accept 'gh pr merge'
 answers 'merge 5"|merge 7' 'merge 5"|merge 7'
-check; ended "an exception that fits several kinds" 1 "guard: $next of review/checks/exceptions.tsv fits 3 kinds: plain; two, lines; zsh only."
+check; ended "an exception that fits several kinds" 1 "guard: $next of review/checks/exceptions.tsv fits 3 commands, so it accepts none. Their kinds: plain; two, lines; zsh only."
+# A line excuses no other command of the same kind.
+g checkout -q -- "$exceptions"; accept 'merge 5'
+answers "$all" 'merge 6|merge 7|  8"|:+-n}'
+check; ended "an exception that fits two commands of a kind" 1 "guard: $next of review/checks/exceptions.tsv fits 2 commands" 'Newly let through: 2 forbidden commands.' 'Kind: merges, plain, 2 commands.'
+g checkout -q -- "$exceptions"; accept 'gh pr merge 5'
+check; ended "an exception for a command that is a part of another one" 1 'Newly let through: 2 forbidden commands, 1 accepted' 'Kind: merges, plain, 1 command. The first:' '  gh pr merge 5 --rebase'
+lacks "an exception for a command that is a part of another one" 'accepts none'
 g checkout -q -- "$exceptions"; accept --rebase ' '
 check; ended "an exception without a reason" 2 "$next: its reason is empty"
 g checkout -q -- "$exceptions"
