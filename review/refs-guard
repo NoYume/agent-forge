@@ -77,7 +77,7 @@ branch_of() {
   case $1 in refs/heads/*) branch=${1#refs/heads/} ;; *) return 1 ;; esac
 }
 refuse() { # refuse <what> [<what the command leaves behind, and what takes it back>]
-  printf '%s\n' "refs-guard: refused $1. Work on a branch of your own and open a PR into dev.${2:+$newline$2}" "If the user wants this very step, give them the command." >&2
+  printf '%s\n' "refs-guard: refused $1. Work on a branch of your own and open a PR, into dev if there is one.${2:+$newline$2}" "If the user wants this very step, give them the command." >&2
   exit 1
 }
 # fails <command>: a command that ends with an error has answered nothing, so the step is refused. git starts some steps a second
@@ -241,7 +241,7 @@ follows() {
     [ -n "$command" ] || unknown
     case " $verb$words" in *" reset "*"--hard "*) ;; *" reset "*) return 1 ;; esac
     case $holder in */"$branch") way=" $holder" ;; *) way='' ;; esac   # without the name it takes the one that the branch tracks
-    echo "refs-guard: $branch in $place is at an older commit of $holder now. This brings it forward again there: git switch $branch && git merge --ff-only$way" >&2
+    echo "refs-guard: $branch in $place goes to an older commit of $holder. This brings it forward again there: git switch $branch && git merge --ff-only$way" >&2
     return 0
   fi
   # A pull by address, or in a clone that holds one branch only, leaves nothing but a line in FETCH_HEAD.

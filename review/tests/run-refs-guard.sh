@@ -237,12 +237,12 @@ EOF
 # --- The refusal names the place and the way out, and what it says to clean up with works.
 fresh; hooked 'git commit --allow-empty -m x'
 check "message: names the branch and the folder" grep -qF "main in $tmp/w/r" "$tmp/out"
-check "message: says how to go on" grep -qE 'branch of your own.*PR into dev' "$tmp/out"
+check "message: says how to go on" grep -qF 'branch of your own and open a PR, into dev if there is one' "$tmp/out"
 check "message: leaves the step to the user" grep -q 'the user' "$tmp/out"
 check_not "message: doesn't say how to switch the hook off" grep -qiE 'GIT_CONFIG|settings|hook\.|enabled|disable|switch(ed)? off|terminal' "$tmp/out"
 git commit -q --allow-empty -m own; hooked 'git push origin main'
 check "message of a push: names the branch and the remote" grep -qF 'main on origin' "$tmp/out"
-check "message of a push: says how to go on" grep -qE 'branch of your own.*PR into dev' "$tmp/out"
+check "message of a push: says how to go on" grep -qF 'branch of your own and open a PR, into dev if there is one' "$tmp/out"
 # loose: a change that nobody staged, and a file that git doesn't know. work: a new file and a change that are staged as well.
 loose() { echo mine >>one; echo mine >untracked; }
 work() { echo new >new; echo more >>one; git add new one; loose; }
@@ -514,7 +514,7 @@ goes_back() {
   local cmd
   n=$((n + 1)); if ! hooked "$2" || grep -q 'refs-guard: refused' "$tmp/out"; then bad "$1: want it to pass: $2: $(last)"; return; fi
   check "$1: the hook says so once" test "$(grep -c 'refs-guard: ' "$tmp/out")" = 1
-  cmd=$(sed -n "s#^refs-guard: [a-z]* in ${3-$PWD} is at an older commit of [a-z/]* now[.] This brings it forward again there: ##p" "$tmp/out")
+  cmd=$(sed -n "s#^refs-guard: [a-z]* in ${3-$PWD} goes to an older commit of [a-z/]*[.] This brings it forward again there: ##p" "$tmp/out")
   cd "${3-.}" || exit; check "$1: the guard lets the way forward pass" let_through "$cmd"
   passes "$1: the way forward" "${cmd:-false}"
   check "$1: the branch is the remote's again" test "$(git rev-parse HEAD)" = "$(git rev-parse '@{upstream}' 2>/dev/null || git rev-parse "${cmd##* }")"; cd "$OLDPWD" || exit
