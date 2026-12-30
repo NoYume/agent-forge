@@ -116,14 +116,14 @@ no_program="bash can't start a program"
 json=$'{\n  "hookSpecificOutput"' end=$'\n}\n'   # how a refusal starts and ends. What stands around it is an error of bash.
 # take_answer <pipe> [seconds]: takes the answer of the process behind that pipe, and ends with it when it is a refusal. Returns 1
 # when it has no \001 at its end. When bash 3.2 can't start a process in a `$( )` or a pipe, it says so and goes on with an empty
-# text, so nothing passes behind such an error.
+# text, so nothing passes behind such an error. A newer bash also says when it tries once more.
 take_answer() {
   local answer errors
   IFS= read -r ${2:+-t "$2"} -d $'\001' -u "$1" answer || { printf '%s' "$answer" >&2; return 1; }
   errors=${answer%%"$json"*} errors=${errors%%"$unchecked"*} answer=${answer:${#errors}}
   [[ $answer != \{* ]] || errors+=${answer#*"$end"} answer=${answer%%"$end"*}$'\n}'
   errors=${errors%$'\n'}
-  [[ -n $answer || $errors != *': fork: '* ]] || broken "$no_program"
+  [[ -n $answer || ${errors//: fork: retry: /} != *': fork: '* ]] || broken "$no_program"
   [[ -z $errors ]] || printf '%s\n' "$errors" >&2
   case $answer in
     '') ;;
