@@ -7401,6 +7401,19 @@ deny	feature	names=(a a:refs/heads/dev); i=1; git push origin "fix/${names[$i]}"
 deny	feature	mapfile -t A < <(printf '%s\n' x main); git push origin "fix/${A[@]}"
 deny	feature	A=(x main); git push origin "fix/${(@)A[1,-1]}"
 allow	feature	names=(a b); i=1; git push origin "fix/${names[$i]}"; docker run x:latest
+# zsh's other ways to write an element.
+deny	feature	A=(x main main); i=2; git push origin ${=A[$i]}
+deny	feature	A=(x main main); i=2; git push origin ${~A[$i]}
+deny	feature	A=(x "git push origin main" "git push origin main"); i=2; ${=A[$i]}
+deny	feature	A=(x main); git push origin $A[@]
+deny	feature	A=(main main); for b in "${(u)A[@]}"; do git push origin "$b"; done
+deny	feature	A=(main main); for b in "${(@)A[2,-1]}"; do git push origin "$b"; done
+# A number that counts from 0, as in bash, beside an element.
+deny	feature	cmd=(git push); B=(fix/a main main); i=1; "${cmd[0]}" "${cmd[1]}" origin "${B[$i]}"
+deny	feature	S=(x push); B=(fix/a main main); i=1; git "${S[1]}" origin "${B[$i]}"
+deny	feature	S=(x push); read -ra B <<< main; git "${S[1]}" origin "${B[@]}"
+deny	feature	S=(x push); [[ origin/main =~ ^(.*)/(.*)$ ]]; git "${S[1]}" origin "${BASH_REMATCH[2]}"
+allow	feature	B=(fix/a fix/b); git push origin "${B[1]}" "fix/${C[$i]}"
 # A text in double quotes may hold escaped ones. What a shell would run in it stays judged.
 allow	feature	git commit -m "docs: \"gh pr merge --admin\" is refused"
 allow	feature	git commit -m "docs: 'gh pr merge --admin' is refused"
