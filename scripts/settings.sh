@@ -95,7 +95,7 @@ works() {
 # old_git: true when the first git on the PATH starts no hook from its config, as before 2.54. Then why says so.
 old_git() {
   local major minor number version
-  version=$(git --version 2>&1) || version="an error at --version"
+  version=$(git --version 2>/dev/null) || version="an error at --version"
   read -r _ _ number _ <<<"$version"
   IFS=. read -r major minor _ <<<"$number"
   why="it needs git 2.54 or newer, and $(command -v git) gives $version"
@@ -224,7 +224,7 @@ hook=$(jq -r --argjson ours "$ours" --arg foreign '' --arg claude "$CLAUDE" --sl
 # stops: git starts the file for every commit and fetch, and takes its error for a refusal, as it does with an odd path.
 # Here the file is asked about a branch x.
 if [[ $hook == on ]] && odd_path "$CLAUDE"; then hook=stops
-elif [[ $hook == on ]] && ! limited sh -c 'echo "0 0 refs/heads/x" | "$0" prepared' "$CLAUDE/hooks/refs-guard" </dev/null >/dev/null; then hook=stops; fi
+elif [[ $hook == on ]] && command -v perl >/dev/null && ! limited sh -c 'echo "0 0 refs/heads/x" | "$0" prepared' "$CLAUDE/hooks/refs-guard" </dev/null >/dev/null; then hook=stops; fi
 # A hook that is on and answers stays, for a session whose git can use it. On a machine that can't, nothing else is wanted than
 # settings without it, so no start asks for what a push wouldn't do.
 unhook() { jq --arg foreign '' "$defs"'(.env // {} | git_config) as $out | .env |= with_entries(select($out[.key] == null)) | if .env == {} then del(.env) else . end' <<<"$want"; }
