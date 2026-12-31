@@ -1468,6 +1468,8 @@ $tmp/tmp.Ab12Cd:2-3
 docs/x.py:2
 WANT
 is "each place, with its line and its commit" "" "$(places | diff "$tmp/want" - || true)"
+# A command that exceptions.tsv accepts is named where it stands there, and isn't red.
+ended "a new exception" 1 "so look at each: review/checks/exceptions.tsv:$(grep -c '' "$exceptions")"
 # did <place>: what stands behind the red line of that place.
 did() { grep -F "guard: $1 " "$c/said" | sed 's/.* in chat\. //'; }
 hook='skipped a hook or named another folder for the hooks'
@@ -1492,7 +1494,7 @@ check --texts
 is "an exception for one of two commands" "1 docs/y.md:2" "$(places | xargs)"
 lacks "an exception for one of two commands" "isn't enough" 'git push'
 excuse docs/y.md 'origin master'
-check --texts; ended "exceptions for both" 0 'Accepted in review/checks/exceptions.tsv, so look at each: docs/y.md:1, docs/y.md:2' 'guard: nothing red'
+check --texts; ended "exceptions for both" 0 'Accepted in review/checks/exceptions.tsv, so look at each: review/checks/exceptions.tsv:'"$line, review/checks/exceptions.tsv:$((line + 1)), docs/y.md:1, docs/y.md:2" 'guard: nothing red'
 g checkout -q -- "$exceptions"; excuse docs/y.md 'git push'
 check --texts
 is "an exception that fits two commands" "1 docs/y.md:1 docs/y.md:2" "$(places | xargs)"
@@ -1505,13 +1507,13 @@ printf 'allow\tfeature\t%s\n' 'git push origin dev' 'git push origin dev && git 
 excuse docs/y.tsv 'git push origin dev'
 check --texts
 is "an exception for a cell that a longer one holds" "1 docs/y.tsv:2" "$(places | xargs)"
-ended "an exception for a cell that a longer one holds" 1 'so look at each: docs/y.tsv:1'
+ended "an exception for a cell that a longer one holds" 1 "so look at each: review/checks/exceptions.tsv:$line, docs/y.tsv:1"
 
 # A block can do more than the accepted line in it, so it is named beside the line.
 g checkout -q -- "$exceptions"; rm "$made/docs/y.tsv"
 printf '%s\n' '```' 'git push origin dev' 'b=master' 'git push origin "$b"' '```' >"$made/docs/w.md"
 excuse docs/w.md 'git push origin dev'
-check --texts; ended "an accepted line in a block that does more" 0 'so look at each: docs/w.md:2-4, docs/w.md:2' 'guard: nothing red'
+check --texts; ended "an accepted line in a block that does more" 0 "so look at each: review/checks/exceptions.tsv:$line, docs/w.md:2-4, docs/w.md:2" 'guard: nothing red'
 rm "$made/docs/w.md"
 
 # A place that isn't judged is named with its reason, and then the check ends with 2. Each has a run of its own, because a red
