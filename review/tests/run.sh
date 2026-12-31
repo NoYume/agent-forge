@@ -586,6 +586,26 @@ quick "a loop over 4900 files" deny "for f in $(times 'a ' 4900); do git add \$f
 quick "a loop over 50 values with 3000 words in it" deny "for b in $(times 'a ' 50); do git add $(times '\${b%x} ' 3000); done; git commit -m x"
 quick "a loop over 4900 values with a blank" deny "A='x y'; for f in $(times '$A ' 4900); do :; done; git push origin main"
 quick "a loop over 400 files" allow "for f in $(times 'a ' 400); do git add \$f; done; git commit -m x"
+# What only the rules about hooks and new repos read takes nothing from the limits.
+quick "a value behind 301 names of an export" deny "$(times 'export A; ' 301) P=xpush; git \${P#x} origin main"
+quick "a value behind a chmod of 5001 files" deny "chmod +x $(times 'hooks/a ' 5001); P=xpush; git \${P#x} origin main"
+quick "a call behind two of a function with 101 lines about hooks" deny "f() { $(times 'chmod +x hooks/a; ' 101) git push \"\$1\" \"\$2\"; }; B=main; f origin a; f origin b; f origin \$B"
+quick "a value from a word behind 150 files of a chmod" deny "chmod +x $(times '.git/hooks/f150 ' 150) \"\${B:=fix/a}\"; git push origin \"\${B:-main}\""
+quick "a value from the 14th word of an rm" deny "rm -f hooks/a $(times 'a ' 12) \"\${B:=fix/a}$(times x 2100)\"; git push origin \"\${B:-main}\""
+quick "a value that an export behind 301 others hides" deny "B=approved; $(times 'A=x; ' 301) [ \"\$D\" ] && export SKIP B=bug; gh pr edit 5 --add-label \"\$B\""
+# Nor does it take much of the time. This copy of the guard writes a line for each word that it looks up, and the count of them is the
+# same on a slow machine.
+awk '{ print } /^known\(\) \{$/ { print "  echo >>\"$LOOKED_UP\"" }' "$guard" >"$tmp/counting.sh"; chmod +x "$tmp/counting.sh"
+export LOOKED_UP=$tmp/looked_up
+looks_up() { # looks_up <name> <most> <command>
+  local count
+  : >"$LOOKED_UP"; guard=$tmp/counting.sh answer "$3" >/dev/null; count=$(wc -l <"$LOOKED_UP")
+  expect "$1: $((count)) words looked up, at most $2 wanted" yes "$( (( count > 0 && count <= $2 )) && echo yes || echo no)"
+}
+looks_up "an rm of 4900 files without a hook" 100 "rm -f $(times 'a ' 4900); git commit -m x # hooks"
+looks_up "ten times an rm of 1000 files called hooks/a" 4000 "$(times "rm -f $(times 'hooks/a ' 1000); " 10) git commit -m x"
+looks_up "400 times an unlink of three such files" 700 "$(times 'unlink hooks/a hooks/b hooks/c; A=x; ' 400) git commit -m x"
+unset LOOKED_UP
 quick "a loop that sets a variable from a command 200 times" allow "for f in $(times 'a ' 200); do c=\$(wc -l <\"\$f\"); echo \"\$f \$c\"; done; git commit -m x"
 quick "120 looks for folders called hooks" allow "$(times 'find . -name hooks; ' 120) git push origin feature/x"
 quick "a loop that makes 60 repos with two commits in each" allow "for i in $(seq 60 | tr '\n' ' '); do git init -q n\$i; git -C n\$i commit -m x; git -C n\$i commit -m y; done"
