@@ -120,7 +120,9 @@
 #     numbers count from 1 as in zsh or from 0 as in bash, and once taking what may be so: the word of a `${X:+word}` or a
 #     `${A[0]:-word}` as given, a word that may be empty as no word (`git checkout $F main`), a substitution for what an
 #     `echo` in it prints, and a clone into a folder that is there as one that works when something in front of it may have
-#     emptied the folder. A command that takes more than one to see through gets by, such as a `break` that skips a
+#     emptied the folder. The sixth takes what a shell may do besides: a `printf -v` that sets its variable, a `"${=A}"` that zsh
+#     cuts in spite of the quotes, a `${A[@]}` without quotes that is cut at the blanks of its words, and a write through a second
+#     name (`declare -n`). A command that takes more than one to see through gets by, such as a `break` that skips a
 #     checkout, and then `git $(echo commit)`.
 #     A command that goes into a folder behind a link that it makes is also read as if the `ln` worked.
 #   - The guard judges up to 100 commands: calls of git and curl, a `cd`, a `mkdir` and the like, but not an `echo` or a
@@ -1458,6 +1460,7 @@ read_commands() {
       if (c == "$" && C[i + 1] == "{" && C[i + 2] ~ /[ \t\n|]/) { open("${"); i += C[i + 2] == "|" ? 2 : 1; continue }   # ${ command; }
       if (c == "}" && d && kinds[d] == "${" && q == "" && !has && line == "") { close_it(); continue }
       if (q == "<") continue
+      if (i in cut) loose = 1
       if (q == "" && c ~ /[${]/ && (c == "{" || C[i + 1] !~ /["\047]/)) loose = 1
       name = i + 2   # behind the flags of zsh: ${(L)A}
       if (c == "$" && C[i + 1] C[name] == "{(") { while (C[name] ~ /[^)\n]/ && name < i + 40) name++; name = C[name] == ")" ? name + 1 : i + 2 }
@@ -1529,7 +1532,13 @@ read_commands() {
     for (k = split(ENVIRON["other_names"], links, " "); k > 0; k--) copies[links[k]] }   # from the text around this one
   {
     inner_dollar = cautious ? "$" : "\033"; gsub(/\002/, ""); gsub(/[\033-\037]/, "?")
-    gsub(/\$\{([=~^]|\(z\))+/, "${"); gsub(/\$[=~^]+/, "$")   # ${=A}, $=A and ${(z)A} are $A, which zsh then cuts into words
+    # ${=A}, $=A and ${(z)A} are $A, which zsh then cuts into words. It does so in quotes too, unlike bash: cut has the place of each.
+    if (adds) gsub(/[$]([{][~^]*(=|\([@A-Za-z]*[fsz])|[~^]*=)/, "\002&")
+    gsub(/\$\{([=~^]|\(z\))+/, "${"); gsub(/\$[=~^]+/, "$")
+    if (adds) {
+      gsub(/\$\{(\([@A-Za-z]*[fsz][^()]*\)[=~^]*)+/, "${\003"); gsub(/\003"/, "(f)\""); gsub(/\003[$]/, "(f)$"); gsub(/\003/, "")   # not in front of a substitution
+      n = split($0, pieces, "\002"); at = 1; for (k = 1; k < n; k++) cut[at += length(pieces[k])]; gsub(/\002/, "")
+    }
     n = split($0, C, ""); chain = chains = fresh = leads = at = first = 1; free = all * 5000
     # The functions of the text, for a body that calls one which is made below it.
     for (k = split($0, pieces, /[ \t]*\(\)/); k > 1; k--) { name = pieces[k - 1]; sub(/^.*[ \t\n;&|(){}<>"\047$`=]/, "", name); soon[name] }
@@ -4529,7 +4538,7 @@ either='\$\{([A-Za-z0-9_]+(#[^{}]*\$|[^{}]*\$\{)|[^{}]*(\+|[]@*#?!$]:?[-=]|\[[1-
 by_name='(declare|typeset|local)[[:space:]]+([-+][A-Za-z]+[[:space:]]+)*-[A-Za-z]*n[A-Za-z]*[[:space:]]'   # a name for another variable
 an_element='\$\{?(\(z\)|[=~^!])*[A-Za-z_][A-Za-z0-9_]*\[([^]@*]|[@*]\]([^}+]|$))'
 fills="[\$][{]?($shell_fills)([^A-Za-z0-9_]|\$)|"'(^|[^A-Za-z0-9_])(mapfile|readarray|set[[:space:]]+[-+][A-Za-z]*A|printf[[:space:]]+-v[[:space:]]*["'\'']?[A-Za-z_][A-Za-z0-9_]*\[|(read|unset)[[:space:]<>]'$'([^\n]*[[:space:]])?["\']?(-[A-Za-z]*[aA]|[A-Za-z_][A-Za-z0-9_]*\\[)|["\'][A-Za-z_][A-Za-z0-9_]*\\+?=\\()|=["\']\\('"|$by_name" a_slice='\$\{[A-Za-z0-9_]+:[[:space:]0-9$(-]'
-adds_to="$by_name"'|printf[[:space:]]+-v|(^|[^"])[$][{][A-Za-z0-9_]+\[@'
+adds_to="$by_name"'|printf[[:space:]]+-v|[$]([{][~^]*(=|\([@A-Za-z]*[fsz])|[~^]*=)|(^|[^"])[$][{][A-Za-z0-9_]+\[@'
 # Each is looked for in the text as typed, and once more as a shell reads it: `re""ad` is a `read`.
 for reading in 1 2 3 4 5 6; do
   cautious=$(( reading == 2 )) doubting=$(( reading == 3 )) elements=$(( reading == 4 || reading == 5 )) from_zero=$(( reading == 3 || reading == 5 )) adds=$(( reading == 6 ))
