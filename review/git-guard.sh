@@ -1378,8 +1378,8 @@ read_commands() {
       t = adds ? printing(starts[d], i) : substr($0, starts[d], i - starts[d] + 1)
       whole = i - starts[d] < 2000 && t !~ /--auto/ && tolower(t) ~ /--no-v|core\.hookspath|[ \t\n"\047=(]-[aeiopqsvz]*n[aeiopqsvz]*[cfmstu \t\n"\047)`;|&}]/
       if (i - starts[d] < 200 || whole) { s = t; gsub(/\n/, "\036", s) }
-      else if (has_env && t ~ /[ \t\n"\047]-([0iv]*S|-s(p[a-z-]*)?[= \t\n)`"\047;|&<>])/) option = " -S"
-      else option = printed(t)
+      else if (has_env && t ~ /[ \t\n"\047]-([0iv]*S|-s(p[a-z-]*)?[= \t\n)`"\047])/) option = " -S"
+      else option = (has_env && t ~ /[ \t\n"\047]--s(p[a-z-]*)?[;|&<>]/ ? " -S" : "") printed(t)
       # What an echo among other commands prints comes once more at the end, without its quotes: the rules search that text.
       if (s && said[d] && length(said[d]) < 500 && t ~ /["\047\\]/ && t !~ /^(\$\(|`)[ \t]*(echo|printf)[^;&|\n]*$/) s = substr(s, 1, length(s) - 1) said[d] substr(s, length(s))
       if (!s) s = kinds[d] == "`" ? "`" option "`" : "$(" option ")"
