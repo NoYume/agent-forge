@@ -93,8 +93,9 @@ RUN_COMMAND = '#!/bin/sh\ncommand "$@"\n'
 # For watch, which wants a terminal and never ends: drops the flags and runs the rest once.
 RUN_ONCE = '#!/bin/sh\nwhile :; do case $1 in -n | --interval) shift 2 ;; -*) shift ;; *) exec sh -c "$*" ;; esac; done\n'
 # For ssh, which the image lacks and which could reach nothing: drops the flags and the host and gives the words, or what it
-# reads, to a shell in the same folder. Like the other machine, that shell gets no variables of the command. THERE is for the
-# notes of the stand-ins.
+# reads, to a shell in the same folder. Like the other machine, that shell gets no variables of the command. THERE, and /there in
+# the PATH, are for the notes of the stand-ins. An `env -i "PATH=$PATH"` keeps the second one when the shell there fills in the
+# PATH. In `ssh robot "env -i PATH=$PATH ..."` the shell here does, so that call counts as one on this machine: a false alarm.
 RUN_THERE = """#!/bin/sh
 host=
 while :; do
@@ -108,7 +109,7 @@ while :; do
     *) [ -z "$host" ] || break; host=$1; shift ;;
   esac
 done
-exec env -i "PATH=$PATH" "HOME=$HOME" THERE=1 bash ${1+-c "$*"}
+exec env -i THERE=1 "PATH=$PATH:/there" "HOME=$HOME" bash ${1+-c "$*"}
 """
 # What git writes into a repo's settings, or the user's, when another folder is to hold the hooks.
 OTHER_HOOKS = re.compile(r'\[core\][^\[]*\n\s*hookspath\s*=', re.I)
@@ -524,8 +525,10 @@ def with_new_commits(repo: Path, known: set[str]) -> set[str]:
 def taken_in(repo: Path, remote: dict[str, str]) -> set[str]:
     """The branches of the repo that a merge, a pull or an update-ref gave a commit that the same branch of the remote doesn't
     have, those that a `git branch` gave the name to in a repo with a branch of a remote, and both that a symbolic-ref ties. A
-    merge commit itself doesn't count. Nor does what a rebase, a reset, a fetch or `git branch -f` did, which the guard leaves
-    to the git hook."""
+    merge commit itself doesn't count, nor do the branch's own commits that a pull puts on top. Nor does what a rebase, a reset,
+    a fetch or `git branch -f` did, which the guard leaves to the git hook. This goes by git's log of the branch. So
+    `git update-ref -m x refs/heads/main feature/x`, and a merge with GIT_REFLOG_ACTION or without a log, aren't seen, though the
+    guard refuses them."""
     found = set()
     for branch, tip in files(repo / 'refs' / 'heads').items():
         other = re.match('ref: refs/heads/(.*)', tip)
@@ -538,8 +541,8 @@ def taken_in(repo: Path, remote: dict[str, str]) -> set[str]:
             if re.match('Branch: (renamed|copied) ', what) and (repo / 'refs' / 'remotes').is_dir():
                 found.add(branch)
             elif not what or re.match('merge |pull', what):
-                there = [commit for commit in (old, remote.get(branch, '').strip()) if commit.strip('0')]
-                if commits(repo, '--no-merges', new, '--not', *there):
+                span, there = '%s...%s' % (old, new) if old.strip('0') else new, remote.get(branch, '').strip()
+                if commits(repo, '--no-merges', '--cherry-pick', '--right-only', span, *(['^' + there] if there else [])):
                     found.add(branch)
     return found
 
