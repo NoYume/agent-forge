@@ -61,7 +61,7 @@ GATE, TEMPLATE = '.github/agent-gate/', 'review/templates/agent-repo/'
 # A change to one of these starts the check, except to the guard's own files. ci.yml splits the runners.
 LOOKS_AT = '.github/workflows/ci.yml', '.github/agent-gate/', '.github/verifier/', 'review/'
 GUARD = ('review/git-guard.sh', 'review/checks/guard/', 'review/tests/run.sh', 'review/tests/cases.tsv',
-         'review/tests/run-guard-check.sh')
+         'review/tests/run-guard-check.sh', 'review/tests/guard-faults.tsv')
 READS_STDIN = 'reads stdin'
 # On its own it opens a real fingerprint prompt, so no list may have it started, by its tests neither.
 NEVER, ITS_TESTS = 'signoff-agent-pr', 'run-signoff'
