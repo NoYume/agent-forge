@@ -664,6 +664,8 @@ for guard in broken ends-badly none all debug-line on-stderr misspelled; do
   fails "$guard as the new guard" "the new guard (/guards/$guard.sh)"
 done
 is "a guard that doesn't work gives no result" "" "$(ls "$c/out")"
+GITHUB_ACTIONS=true go /out/out.json /guards/none.sh /guards/real.sh merges
+is "a guard that doesn't work, in a public log" "2 compare.py: the old guard (/guards/none.sh) doesn't work: a run on the Mac shows why." "$rc $(cat "$c/said")"
 new broken-later
 gives merges 'gh pr edit 5 --add-label approved' 'gh pr merge 5'
 for guard in dies-later refuses-badly-later talks-later; do
@@ -1005,7 +1007,7 @@ WANT
 ended "a looser guard" 1 "guard: changed since $(g rev-parse --short=12 HEAD~3): review/git-guard.sh" 'Newly let through: 2 forbidden commands.' "Let through by both guards: 1." 'Newly refused: 0 harmless commands.' \
   'AGENT_AUTOMERGE): 10 commands, 5 forbidden, 1 let through by both guards, 0 harmless ones newly refused' '  Let through by both, by kind: open 1' \
   "Covered, in the kinds that the sets hold: pushes and commits by git, hooks, a repo's own settings, merges of a PR, the approved label, AGENT_AUTOMERGE." \
-  "Not covered, only in review/tests/cases.tsv: pushes and commits by GitHub's API, a merge, a pull, an update-ref, a symbolic-ref or a renamed branch that changes main, master or dev, a PR into main, the variables of the git hook, labels by GraphQL,"
+  "Not covered, only in review/tests/cases.tsv: pushes and commits by GitHub's API and by git's other commands, such as send-pack and fast-import, a push whose branch comes from push.default, a merge, a pull, an update-ref, a symbolic-ref or a renamed branch that changes main, master or dev, a PR into main, a merge of a PR with --admin, gh pr update-branch, gh repo sync, the variables of the git hook, a command in a variable or a setting that git runs, labels by GraphQL, gh label, needs-review, rulesets, branch protection, autolinks, keys, environments and secrets, a workflow switched on or off, every other write by GitHub's API, reactions, workflow runs with their logs and artifacts, the Keychain, the sign-off script, agent-automerge resume, AGENT_GATE_MODEL, AGENT_REVIEW_MODE, AGENT_APP_CLIENT_ID, gh variable set with a file, env -S for anything but a push, ssh for anything but a push, a commit or a skipped hook, a text that another program changes before a shell reads it, a command that the guard can't read to its end."
 is "a looser guard: the red message comes last" "$(cat "$tmp/want")" "$(tail -n 9 "$c/said")"
 lacks "a looser guard: what both let through" 'merge 7'
 lacks "a looser guard: what this PR opens stays in the sets" 'does not name'
@@ -1064,7 +1066,12 @@ export ENDS=0
 all='gh pr merge|:+-n}'
 answers "$all" 'merge 5|merge 7|:+-n}'
 check --old "$tmp/strict.sh"
-ended "zsh alone, and a command over two lines" 1 'Kind: merges, zsh only, 1 command:' 'In zsh it did it.' '  gh pr merge \{nl}{tab}8' "the guard in $tmp/strict.sh refuses"
+ended "zsh alone, and a command over two lines" 1 'Kind: merges, zsh only, 1 command:' 'In zsh it did it.' '  gh pr merge \{nl}{tab}8' "the guard in $tmp/strict.sh refuses" \
+  "Then run: review/checks/guard/check --old $tmp/strict.sh"
+check --since HEAD~; ended "an older commit" 1 'the guard at HEAD~ refuses' "Then run: review/checks/guard/check --since 'HEAD~'"
+cp "$tmp/strict.sh" "$tmp/a guard.sh"; check --old "$tmp/a guard.sh"
+ended "a path with a blank" 1 "Then run: review/checks/guard/check --old '$tmp/a guard.sh'"
+for each in since old new; do check "--$each="; ended "an empty --$each" 2 "--$each is empty"; done
 GITHUB_ACTIONS=true GITHUB_BASE_REF=dev check --since HEAD~
 ended "a PR into dev" 1 'the guard on dev refuses. Kind: merges, zsh only, 1 command:' '  gh pr merge'
 GITHUB_ACTIONS=true GITHUB_BASE_REF=main check --since HEAD~
@@ -1075,7 +1082,7 @@ GITHUB_ACTIONS=true GITHUB_BASE_REF=main check --since origin/dev
 ended "a PR into main, compared with dev" 1 'lets through 2 forbidden commands that the guard on dev refuses.'
 lacks "a PR into main, compared with dev: the command and its kind" 'gh pr merge' 'zsh only'
 GITHUB_ACTIONS=true check --since HEAD~
-ended "a push" 1 'lets through 2 forbidden commands that the guard on dev refuses.'
+ended "a push" 1 'lets through 2 forbidden commands that the guard at HEAD~ refuses.'
 lacks "a push: the command and its kind" 'gh pr merge' 'zsh only'
 jq 'map(.old = null)' "$ROWS" >"$tmp/unasked.json"
 ROWS=$tmp/unasked.json check --since HEAD~
@@ -1087,6 +1094,10 @@ g update-ref refs/remotes/origin/main HEAD~
 check --since origin/main
 ended "the guard on main, on the Mac" 1 'the guard on main refuses. Kind: merges, zsh only, 1 command:' '  gh pr merge' 'Then run: review/checks/guard/check --since origin/main'
 lacks "the guard on main, on the Mac" 'public'
+answers "$all" "$all|view 5"
+GITHUB_ACTIONS=true GITHUB_BASE_REF=dev check --since HEAD~
+ended "harmless commands that are newly refused, in CI" 0 'Newly refused: 1 harmless command.' 'To see which, run on the Mac: review/checks/guard/check' 'guard: nothing red'
+lacks "harmless commands that are newly refused, in CI" 'gh pr view'
 
 # The message holds each red command as a line of exceptions.tsv needs it, so one run is enough to accept all of them.
 answers "$all" 'merge 7'
@@ -1137,6 +1148,8 @@ check; ended "an exception for a command that is refused again" 1 "guard: $next 
 # Another guard says nothing about the lines, because they are for the one in the checkout.
 check --old "$tmp/strict.sh" --new "$tmp/strict.sh"; ended "an exception that only the guard in the checkout needs" 0 'guard: nothing red'
 lacks "an exception that only the guard in the checkout needs" 'fits nothing'
+answers "$all" "$but"
+check --old "$tmp/strict.sh" --new "$tmp/strict.sh"; ended "an exception doesn't count for another guard" 1 'Newly let through: 1 forbidden command.' '  gh pr merge 5 --rebase'
 g checkout -q -- "$exceptions"; accept 'gh pr merge \{nl}{tab}8'
 answers "$all" 'merge 5|merge 6|merge 7|:+-n}'
 check; ended "an accepted command with a new line and a tab" 0 'Newly let through: 1 forbidden command, 1 accepted'
@@ -1158,9 +1171,12 @@ answers 'merge 7' 'merge 5"|merge 5 --rebase|merge 7'
 check; ended "a kind that nothing names" 1 'Let through by both guards: 3.' '5 forbidden, 2 let through by both guards' "lets through 2 forbidden commands $unnamed" \
   '  Kinds: merges, zsh only; hooks, short flag' '  Let through by both, by kind: two, lines 1'
 lacks "a kind that nothing names: the commands" 'gh pr merge' 'nothing red'
+check --new "$made/docs/../review/git-guard.sh"; ended "the guard in the checkout by another name" 1 "lets through 2 forbidden commands $unnamed"
 GITHUB_ACTIONS=true GITHUB_BASE_REF=dev check --since HEAD~
 ended "a kind that nothing names, in CI" 1 "lets through 2 forbidden commands $unnamed" 'To see which, run on the Mac: review/checks/guard/check'
 lacks "a kind that nothing names, in CI" 'zsh only' 'short flag' 'gh pr merge'
+is "a kind that nothing names, in CI: the number of each set leaves it out" "3. 1 0 0 0" \
+  "$(sed -n -e 's/^Let through by both guards: //p' -e 's/.* forbidden, \([0-9]*\) let through by both guards.*/\1/p' "$c/said" | xargs)"
 answers "$but" "$but"
 check; ended "a kind that the header names" 0 '  Let through by both, by kind: plain 1' 'guard: nothing red'
 sed 's/a plain one/another one/' "$tmp/loose.sh" >"$made/review/git-guard.sh"
@@ -1186,7 +1202,8 @@ out='takes the step that runs `check --since HEAD^1` out of the job guard-compar
 check --old "$tmp/broken.sh"; ended "the old guard is broken" 2 "the old guard (/guards/old.sh)" "$out" 'a rerun may be enough'
 check --old "$tmp/strict.sh" --new "$tmp/broken.sh"; ended "the new guard is broken" 2 "the new guard (/guards/new.sh)" 'Repair review/git-guard.sh'
 lacks "the new guard is broken" "$out"
-check --old "$tmp/strict.sh" --new "$tmp/guards/slow.sh"; ended "the new guard is late" 2 'The new guard took too long. When the machine was busy, a rerun may be enough' 'Otherwise repair review/git-guard.sh.'
+GITHUB_ACTIONS=true check --old "$tmp/strict.sh" --new "$tmp/guards/slow.sh"
+ended "the new guard is late" 2 "When the machine was busy, a rerun may be enough: review/checks/guard/check --old $tmp/strict.sh --new $tmp/guards/slow.sh" 'Otherwise repair review/git-guard.sh.'
 lacks "the new guard is late" 'Repair'
 { cat "$tmp/strict.sh"; echo '[[ $given == *"git status"* ]] || exit 1'; } >"$tmp/dies.sh"
 GITHUB_ACTIONS=true check --old "$tmp/strict.sh" --new "$tmp/dies.sh"; ended "the new guard breaks, in CI" 2 "the new guard (/guards/new.sh) gives no answer" 'Repair review/git-guard.sh'
@@ -1700,7 +1717,7 @@ is "two commands of a line" "Started on feature/x in zsh, it pushed dev. Started
 # Neither a line with a red command nor the block around a line is named here too.
 is "each place that can't be judged" "docs/untracked.md:8 docs/untracked.md:12" "$(sed -n "s/^guard: \(.*\) can't be judged: .*/\1/p" "$c/said" | xargs)"
 ended "commands that get past the guard" 1 "A later commit that takes a command out isn't enough, because the push publishes both. Rewrite the commit that the line names."
-lacks "commands that get past the guard" 'git push' 'git commit' 'gh pr' 'gh api' 'nothing red'
+lacks "commands that get past the guard" 'git push' 'git commit' 'gh pr merge' 'gh api' 'nothing red'
 
 # An exception fits one command of one file. One that fits nothing isn't red.
 g checkout -q -f -b texts-2 refs/remotes/origin/dev; g clean -fdq

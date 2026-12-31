@@ -277,8 +277,9 @@ def expect_work(box: Path, which: str, guard: str) -> None:
     for text, right in (('git push origin main', 'deny'), ('git status', 'allow')):
         answer = ask(box, guard, text)
         if answer.says != right:
-            raise Failed('the %s guard (%s) doesn\'t work: to "%s" it says %s with status %s. %s' % (
-                which, guard, text, answer.says, answer.run.status, (answer.run.output + answer.run.errors)[:500]))
+            said = '%s with status %s. %s' % (answer.says, answer.run.status, (answer.run.output + answer.run.errors)[:500])
+            raise Failed("the %s guard (%s) doesn't work: %s" % (which, guard, unless_public('to "%s" it says %s' % (text, said),
+                "it says late here. A run on the Mac shows more." if answer.says == 'late' else 'a run on the Mac shows why.')))
 
 
 def expect(name: str, what: str, number: int, least: int) -> None:

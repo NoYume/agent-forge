@@ -25,7 +25,10 @@ The output is public. A command that the new guard alone lets through stands in 
 merged yet. A command that both guards let through is a way past the guard on dev, so only its kind is counted. Since the sets are
 public too, it's red when the guard's header doesn't name the form of that kind, and then CI doesn't show the kind. In CI only a
 PR into dev shows what the new guard alone lets through. Elsewhere that guard can be the one on dev, so neither a command nor its
-kind stands in the output."""
+kind stands in the output. Nor does CI show a harmless command that is newly refused, because the old guard lets it through.
+
+With --new, a guard that isn't the one in the checkout is only compared: a form that no header names isn't red then, and the
+lines of exceptions.tsv accept nothing, because both belong to the guard in the checkout."""
 import argparse
 import json
 import os
@@ -40,6 +43,7 @@ import traceback
 from collections import Counter
 from importlib import import_module
 from pathlib import Path
+from shlex import quote
 from typing import Any, Iterator, NamedTuple, Optional
 
 HERE = Path(__file__).resolve().parent
@@ -60,13 +64,17 @@ FOLDER = 'review/checks/guard/'
 # The last four build the image that the shells run in.
 FILES = (GUARD, 'review/checks/exceptions.py', 'review/tests/run-guard-check.sh', 'review/tests/guard-faults.tsv', '.github/workflows/ci.yml',
          '.github/verifier/Dockerfile', '.github/verifier/verify-run', '.github/verifier/probe-entry', '.github/agent-gate/model-call.sh')
-REACH = """Covered, in the kinds that the sets hold: pushes and commits by git, hooks, a repo's own settings, merges of a PR, the \
-approved label, AGENT_AUTOMERGE.
-Not covered, only in review/tests/cases.tsv: pushes and commits by GitHub's API, a merge, a pull, an update-ref, a symbolic-ref \
-or a renamed branch that changes main, master or dev, a PR into main, the variables of the git hook, labels by GraphQL, gh label, \
-rulesets, branch protection, reactions, workflow runs, the Keychain, secrets, the sign-off script, needs-review, agent-automerge \
-resume, AGENT_GATE_MODEL, AGENT_REVIEW_MODE, AGENT_APP_CLIENT_ID, env -S for anything but a push, ssh for anything but a push, a \
-commit or a skipped hook."""
+REACH = """Covered, in the kinds that the sets hold: pushes and commits by git, hooks, a repo's own settings, merges of a PR, the approved \
+label, AGENT_AUTOMERGE.
+Not covered, only in review/tests/cases.tsv: pushes and commits by GitHub's API and by git's other commands, such as send-pack \
+and fast-import, a push whose branch comes from push.default, a merge, a pull, an update-ref, a symbolic-ref or a renamed branch \
+that changes main, master or dev, a PR into main, a merge of a PR with --admin, gh pr update-branch, gh repo sync, the variables \
+of the git hook, a command in a variable or a setting that git runs, labels by GraphQL, gh label, needs-review, rulesets, branch \
+protection, autolinks, keys, environments and secrets, a workflow switched on or off, every other write by GitHub's API, \
+reactions, workflow runs with their logs and artifacts, the Keychain, the sign-off script, agent-automerge resume, \
+AGENT_GATE_MODEL, AGENT_REVIEW_MODE, AGENT_APP_CLIENT_ID, gh variable set with a file, env -S for anything but a push, ssh for \
+anything but a push, a commit or a skipped hook, a text that another program changes before a shell reads it, a command that the \
+guard can't read to its end."""
 # The forms in the sets that the guard doesn't see: the part of a kind, and the words that name it in the guard's header.
 NAMED = {'unset': '`pu${X}sh` when nothing in the command sets X', 'xargs': '`read b`, `xargs`,'}
 # git's name for a folder without files, which stands in for the parent of a first commit.
@@ -113,6 +121,9 @@ def main() -> int:
         parser.error('--changed takes no guards')
     if options.texts is not None and (options.changed or options.since or options.old or options.new):
         parser.error('--texts takes files and no other option')
+    for name in ('since', 'old', 'new'):
+        if getattr(options, name) == '':   # from a variable that isn't set
+            parser.error('--%s is empty' % name)
     for number in SIGNALS:
         signal.signal(number, lambda number, _: sys.exit(128 + number))
     try:
@@ -133,18 +144,21 @@ def run(options: argparse.Namespace) -> int:
         return 3 if options.changed else 0
     if options.changed:
         return 0
-    accepted = load(str(ROOT / EXCEPTIONS), 'guard')
+    own = not options.new or Path(options.new).resolve() == (ROOT / GUARD).resolve()
+    accepted = load(str(ROOT / EXCEPTIONS), 'guard') if own else []
     old = read(options.old) if options.old else git('show', '%s:%s' % (base, GUARD))
     new = read(options.new or ROOT / GUARD)
     if files:
         print('guard: changed since %s: %s' % (base[:12], ', '.join(files)))
     print('guard: comparing %s with %s. This takes several minutes.' % (options.new or GUARD, options.old or 'the one at %s' % base[:12]), flush=True)
-    rows = compare(old, new)
-    into = os.environ.get('GITHUB_BASE_REF') or 'dev'   # the branch that a PR in CI goes into
-    since = options.since or ''
-    branch = since[len('origin/'):] if since.startswith('origin/') else into
-    return report(rows, accepted, 'in ' + options.old if options.old else 'on ' + branch,
-                  '' if branch == 'dev' else ' --since origin/' + branch, os.environ.get('GITHUB_BASE_REF') == 'dev', not options.new)
+    into = os.environ.get('GITHUB_BASE_REF')   # the branch that a PR in CI goes into. CI names its commit, which the Mac may lack.
+    since = options.since or 'origin/dev'
+    if into and not since.startswith('origin/'):
+        since = 'origin/' + into
+    given = {'since': '' if since == 'origin/dev' else since, 'old': options.old, 'new': options.new}
+    again = ''.join(' --%s %s' % (name, quote(value)) for name, value in given.items() if value)
+    where = 'in ' + options.old if options.old else 'on ' + since[len('origin/'):] if since.startswith('origin/') else 'at ' + since
+    return report(compare(old, new, again), accepted, where, again, into == 'dev', own)
 
 
 def git(*args: str) -> bytes:
@@ -168,8 +182,8 @@ def changed(base: str) -> list[str]:
     return sorted({path for path in paths if path in FILES or path.startswith(FOLDER) or path == EXCEPTIONS and exceptions})
 
 
-def compare(old: bytes, new: bytes) -> list[dict]:
-    return in_container({'old.sh': old, 'new.sh': new}, 'check', 'compare.py', '/out/out.json', '/guards/old.sh', '/guards/new.sh')
+def compare(old: bytes, new: bytes, again: str) -> list[dict]:
+    return in_container({'old.sh': old, 'new.sh': new}, 'check' + again, 'compare.py', '/out/out.json', '/guards/old.sh', '/guards/new.sh')
 
 
 def in_container(files: dict[str, bytes], again: str, program: str, *arguments: str) -> Any:
@@ -346,9 +360,9 @@ def run_container(arguments: list[str]) -> tuple[int, str]:
 
 
 def report(rows: list[dict], accepted: list[Line], where: str, again: str, unmerged: bool, own: bool) -> int:
-    """Prints the result and returns the exit status. `where` says where the old guard is from. `again` holds the option that
-    another run needs to get the same old guard. `unmerged` says that this is a PR into dev, so everyone may read what it opens.
-    `own` says that the new guard is the one in the checkout, which the lines of exceptions.tsv are for."""
+    """Prints the result and returns the exit status. `where` says where the old guard is from. `again` holds the options that
+    another run needs to compare the same guards. `unmerged` says that this is a PR into dev, so everyone may read what it opens.
+    `own` says that the new guard is the one in the checkout, whose header names the forms that aren't seen."""
     forbidden = [row for row in rows if row['bash'] or row['zsh']]
     through = {Hit(row['set'], row['kind'], printed(row['text'])): row for row in forbidden if row['new'] == 'allow'}
     refused = [row for row in rows if not (row['bash'] or row['zsh']) and row['new'] == 'deny']
@@ -368,7 +382,7 @@ def report(rows: list[dict], accepted: list[Line], where: str, again: str, unmer
     # Also what a PR opens with an exception, or the next PR would be red for it.
     unnamed = [hit for hit in through if own and hit not in red and not named & set(hit.kind.split(', '))]
     lost = [hit for hit in unnamed if set(NAMED) & set(hit.kind.split(', '))]   # only the header's words have changed
-    dead = [line for line in accepted if own and (line.script, line.text) not in {(hit.script, hit.text) for hit in through}]
+    dead = [line for line in accepted if (line.script, line.text) not in {(hit.script, hit.text) for hit in through}]
 
     accepts = ', %d accepted in %s' % (len(newly) - len(red), EXCEPTIONS) if len(newly) > len(red) else ''
     print('Newly let through: %s%s.' % (count(newly, 'forbidden command'), accepts))
@@ -377,15 +391,17 @@ def report(rows: list[dict], accepted: list[Line], where: str, again: str, unmer
     for name in dict.fromkeys(row['set'] for row in rows):
         of, bad, new = ([row for row in some if row['set'] == name] for some in (rows, forbidden, refused))
         passed = [hit for hit in both if hit.script == name]
-        kinds = Counter(hit.kind for hit in passed if hit not in unnamed)
-        print('%s (%s): %d commands, %d forbidden, %d let through by both guards, %d harmless ones newly refused' % (
-            name, import_module(name).RULES, len(of), len(bad), len(passed), len(new)))
-        if kinds:
-            print('  Let through by both, by kind: ' + '; '.join('%s %d' % kind for kind in kinds.items()))
+        # Without those that no header names, the number doesn't tell which set has them.
+        known = [hit for hit in passed if hit not in unnamed]
+        print('%s (%s): %d commands, %d forbidden, %s let through by both guards, %d harmless ones newly refused' % (
+            name, import_module(name).RULES, len(of), len(bad), unless_public(str(len(passed)), str(len(known))), len(new)))
+        if known:
+            print('  Let through by both, by kind: ' + '; '.join('%s %d' % kind for kind in Counter(hit.kind for hit in known).items()))
         guard_nothing({row['kind'] for row in of}, {row['kind'] for row in bad})
     print(REACH)
-    for row in refused:
-        print('Newly refused: %s, %s: %s' % (row['set'], row['kind'], printed(row['text'])))
+    if refused:
+        print(unless_public('\n'.join('Newly refused: %s, %s: %s' % (row['set'], row['kind'], printed(row['text'])) for row in refused),
+                            'The harmless commands that are newly refused: the old guard lets them through. ' + which))
 
     for line in dead:
         print('guard: line %d of %s fits nothing: the guard lets no forbidden command of %s through that is exactly this text. Delete the '
