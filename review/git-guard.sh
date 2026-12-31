@@ -232,6 +232,9 @@ cmd=$(jq -er '.tool_input.command | strings | "." + .' <<<"$input" | LC_ALL=C tr
 cwd=$(jq -r '"." + (.cwd // "")' <<<"$input")
 [[ $cmd == .* && $cwd == .* ]] || broken "$no_program"
 cmd=${cmd:1} cwd=${cwd:1}
+# letters <text>: puts in long how many letters it has in the locale of the command's shell. The limits for a word count these.
+wide=''; [[ $cmd$cwd != *[!$'\001'-$'\177']* ]] || wide=1
+letters() { long=${#1}; [[ -z $wide ]] || { local LC_ALL=$characters; long=${#1}; } 2>/dev/null; }
 overrides_file=${GIT_GUARD_OVERRIDES:-$HOME/.claude/git-repo-overrides}
 
 deny() {
@@ -1629,7 +1632,7 @@ known() {
   # shellcheck disable=SC2016
   rest=${1//'$(pwd)'/$here}
   [[ ! $rest =~ ^(.*)\$([A-Za-z_][A-Za-z0-9_]*):([ehlrtu])$ ]] || rest="${BASH_REMATCH[1]}\${${BASH_REMATCH[2]}:${BASH_REMATCH[3]}}"   # zsh's `$A:t`
-  if [[ $doubting == 1 && ( $rest == *[-+=]* || $rest == *echo* || $rest == *printf* ) ]] && (( ${#1} <= 2000 )); then
+  if [[ $doubting == 1 && ( $rest == *[-+=]* || $rest == *echo* || $rest == *printf* ) ]] && letters "$1" && (( long <= 2000 )); then
     take_given "$rest"; rest=$filled
   fi
   while (( ! cautious && count++ < 20 && lookups < 300 )) && [[ $rest == *'$('* || $rest == *\`* ]] && (( ++lookups )) && [[ $rest =~ \$\(\ *$prints\ *\) || $rest =~ \`\ *$prints\ *\` ]]; do
@@ -1646,7 +1649,7 @@ known() {
     rest=${rest//"${BASH_REMATCH[0]}"/${top:-$here}}
   fi
   filled=''
-  while (( count++ < 20 && ${#filled} < 2000 )) && [[ $rest =~ $variable ]]; do
+  while letters "$filled"; (( count++ < 20 && long < 2000 )) && [[ $rest =~ $variable ]]; do
     whole=${BASH_REMATCH[0]} name=set_${BASH_REMATCH[2]}${BASH_REMATCH[4]} op=${BASH_REMATCH[3]} value='' is_set=1
     if [[ -n ${!name+set} ]]; then value=${!name}
     elif [[ $name == set_HOME ]]; then value=$HOME
@@ -1760,7 +1763,7 @@ names_protected() { # whether a word of the text $1 is a protected branch or a f
 may_be_none() {
   local parts='^(\$[A-Za-z0-9_@*]+|\$\{[^{}]*\}|\$\(.*\)|`.*`)+$' array='^\$(\{[A-Za-z_][A-Za-z0-9_]*\[@\][^{}]*\}|\{?@)'
   [[ $1 == *[\$\`]* ]] || return
-  if [[ $1 == "$loose"* ]]; then (( ${#1} <= 2000 )) && [[ ${1:1} =~ $parts ]]; else [[ $1 =~ $array ]]; fi
+  if [[ $1 == "$loose"* ]]; then letters "$1"; (( long <= 2000 )) && [[ ${1:1} =~ $parts ]]; else [[ $1 =~ $array ]]; fi
 }
 # Whether the word $1, as the reader gave it, may be missing although `fill` put words for it in filled: the word of a `:+`,
 # and what an `echo` behind a `&&` prints. Only a protected name is taken as given.
@@ -1781,7 +1784,8 @@ operate() {
       if [[ $1 != 1 || ( -z $value && $op == :* ) ]]; then
         [[ $1$doubting != 01 || -n $word ]] || return 1   # it may have a value from outside the command
         value=$word
-        if [[ ${op#:} == =* && ${#word} -lt 2000 ]]; then printf -v "$name" %s "$word"; turns+=("$name=$word"); fi
+        letters "$word"
+        if [[ ${op#:} == =* && $long -lt 2000 ]]; then printf -v "$name" %s "$word"; turns+=("$name=$word"); fi
       fi
       return 0 ;;
     # A variable that the command never sets may be unset or not. The third reading takes its word as given. In the
@@ -1793,7 +1797,8 @@ operate() {
       elif [[ $1 != 1 ]]; then
         skips=''
         # Not on a long word, which takes Linux seconds: it stays whole, when it holds one.
-        if (( ${#word} <= 2000 )); then
+        letters "$word"
+        if (( long <= 2000 )); then
           [[ ! $word =~ (^|[[:space:]])(-[aeiopqsvz]*n[aeiopqsvz]*)($|[[:space:]]) ]] || skips=${BASH_REMATCH[2]}
           [[ ! $word =~ --no-v[a-z-]* ]] || skips+=" ${BASH_REMATCH[0]}"
           [[ ! $word =~ $hook_setting ]] || skips+=" ${BASH_REMATCH[0]}"
@@ -1869,7 +1874,7 @@ set_variable() { # set_variable NAME=value, or NAME+=value
     filled=$text$filled
   fi
   if [[ $filled == $'\035'* ]]; then
-    arrays=1; (( ${#filled} < 2000 )) || filled=$'\035$\035'
+    arrays=1; letters "$filled"; (( long < 2000 )) || filled=$'\035$\035'
     [[ $elements != 1 || ! $name =~ ^set_($shell_fills)$ ]] || filled=$'\035${(element)'"${name#set_}"$'[@]}\035'
     # The shell may skip what fills an array, so for the third reading an --auto in one lets no merge pass, but for that of a whole
     # command in one word.
@@ -1882,7 +1887,7 @@ set_variable() { # set_variable NAME=value, or NAME+=value
       filled+=$rest
     fi
   fi
-  (( ${#filled} < 2000 )) || filled='$'
+  letters "$filled"; (( long < 2000 )) || filled='$'
   printf -v "$name" %s "$filled"
   turns+=("$name=$filled")
   [[ ! $filled =~ [(]element[)]([A-Za-z0-9_]+) || ${BASH_REMATCH[1]} == "$own" ]] ||   # an element of another array
@@ -1900,7 +1905,7 @@ set_for_good() {
   [[ ! $1 =~ ^($shell_fills|$shell_sets)$ && ! $anywhere =~ $glued ]] || return
   lines=$(LC_ALL=C grep -F -- "$1" <<<"$cmd")
   names=$(LC_ALL=C sed -E -e "s/([$][{]?[#!]?|git[[:space:]]+|[/-])$1([^A-Za-z0-9_]|\$)/\2/g" -e "s/(^|[^A-Za-z0-9_])$1(\/|\[\])/\1/g" <<<"$lines" | LC_ALL=C grep -Eo "(^|[^A-Za-z0-9_])$1([^A-Za-z0-9_]|\$).?")
-  [[ $names =~ ^.?$1=\($ && $cmd =~ $plain && ${#BASH_REMATCH} -lt 2000 && ! $lines =~ $other ]]
+  [[ $names =~ ^.?$1=\($ && ! $lines =~ $other && $cmd =~ $plain ]] && letters "$BASH_REMATCH" && (( long < 2000 ))
 }
 # Puts in hides the sed commands for the arrays that the command names. A `${A[2]}` stays where the array is set_for_good, and with it a
 # `${A[@]:1}`, as far as `pick` reads such numbers. stays is 1 when there is such an array.
@@ -2038,7 +2043,7 @@ cut_word() {
   word=${word:1}
   if [[ $word == *,* && $word == *\}* ]]; then
     if [[ $word == *'${(element)'* ]]; then given+=("\${${word#*'${'}"); return; fi   # `{x,${A[1]}}`, and zsh's `${A[1,2]}`
-    (( ${#word} <= 5000 )) || give_up   # here, because on a long word $choices takes Linux seconds, and a glob for it bash 3.2
+    letters "$word"; (( long <= 5000 )) || give_up   # here, because on a long word $choices takes Linux seconds, and a glob for it bash 3.2
     [[ ! $word =~ $choices ]] || while [[ $word =~ \$\{[^{}]*\} ]]; do word=${word/"${BASH_REMATCH[0]}"/\$}; done   # {main,${B}}
   fi
   cut_braces "$word"
@@ -2051,7 +2056,7 @@ cut_braces() { # the innermost braces first
   local choice choices from to
   (( ${#given[@]} < 5000 )) || give_up
   if [[ $1 == *,* && $1 =~ ^(.*)\{([^{}]*,[^{}]*)\}(.*)$ ]]; then
-    (( (cuts += ${#1} + 50) <= 200000 )) || give_up   # `{,}{,}{,}` doubles the work at each pair and adds no word
+    letters "$1"; (( (cuts += long + 50) <= 200000 )) || give_up   # `{,}{,}{,}` doubles the work at each pair and adds no word
     from=${BASH_REMATCH[1]} to=${BASH_REMATCH[3]}
     IFS=, read -ra choices <<<"${BASH_REMATCH[2]},"
     for choice in "${choices[@]}"; do cut_braces "$from$choice$to"; done
@@ -2075,7 +2080,7 @@ cut_braces() { # the innermost braces first
 # word of its own too, behind the others (`-c core.hooksPath`: cut_braces, above).
 cut_blanks() {
   local each words
-  (( (cuts += ${#1} + 500) <= 200000 )) || give_up
+  letters "$1"; (( (cuts += long + 500) <= 200000 )) || give_up
   # Not `< <( )`: bash 3.2 holds each one open until the function that runs the loop returns, and a Mac has 256.
   words=$(printf '%s' "${1//$'\036'/ }" | LC_ALL=C awk -v ends_in_n="$ends_in_n\$" '
     BEGIN { RS = "\001" }
@@ -2163,7 +2168,7 @@ next_turn() { # the next value for the variable of the innermost loop. Returns 1
   next=${loop_next[top]}
   if (( next == loop_end[top] )); then unset "loop_at[top]" "loop_name[top]" "loop_next[top]" "loop_end[top]" "loop_from[top]" "loop_full[top]"; return 1; fi
   value=${values[next]} loop_next[top]=$((next + 1))
-  (( ${#value} < 2000 )) || value='$'
+  letters "$value"; (( long < 2000 )) || value='$'
   is_name "${loop_name[top]}" || return 0
   name=set_${loop_name[top]}
   if [[ $doubting == 1 && ${!name} == $'\035'* ]]; then lose "$name"; return 0; fi   # an array stays an empty one there
@@ -2760,7 +2765,7 @@ judge_commit() { # judge_commit <subcommand> <words>
         -*)
           [[ $1 =~ ^-[^${valued}[:space:]]*n ]] && deny "$skipped_hooks"
           [[ $1 =~ ^-[^${valued}[:space:]]*[${next}]$ ]] && shift ;;
-        [\$\`]*) [[ ! $1 =~ $prints_flag ]] && { (( ${#1} > 2000 )) || [[ ! $1 =~ $prints_n ]]; } || deny "$skipped_hooks" ;;
+        [\$\`]*) [[ ! $1 =~ $prints_flag ]] && { letters "$1"; (( long > 2000 )) || [[ ! $1 =~ $prints_n ]]; } || deny "$skipped_hooks" ;;
       esac
       (( $# )) && shift
     done
@@ -2881,7 +2886,7 @@ judge_push() { # judge_push <push|send-pack|http-push|subtree|setting> <words>
           name=${name#+}
           if [[ $name =~ ^(HEAD|@)$|.:(refs/heads/)?[\$\`] || ( $name == [\$\`]* && ( $cut == 1 || ! $name =~ :[^\$\`:\(\)\{\}]+$ ) ) ]]; then current=1; fi
           each=$name   # without a colon that stands inside of a `${B:?}`
-          while (( ${#each} <= 2000 )) && [[ $each =~ \$\{[^{}]*\}|\$\([^()]*\) ]]; do each=${each/"${BASH_REMATCH[0]}"/_}; done
+          while letters "$each"; (( long <= 2000 )) && [[ $each =~ \$\{[^{}]*\}|\$\([^()]*\) ]]; do each=${each/"${BASH_REMATCH[0]}"/_}; done
           [[ $each == *:* || $name =~ ^(HEAD|@)$ ]] || untold+=("$name")
           [[ $names != 2 || $first != [\$\`]* ]] || ! is_remote "$name" || names=1 first='' untold=()
         fi ;;
@@ -2893,7 +2898,7 @@ judge_push() { # judge_push <push|send-pack|http-push|subtree|setting> <words>
   # substitution has to be the branch's whole name: `sync-$(... echo main)` and `$(echo dev)-tools` are other branches.
   local end=$'[:space:]\036' printed_to
   printed_to="(^|[$end:+])[\"']*(refs/heads/|heads/)?[\"']*(\\\$\(|\`).*(echo|printf)([$end]+[^$end();|&<>\`]+)*[$end]+[\"']?\+?([^$end]*:)?(refs/heads/|heads/)?($protected)[\"']?([$end;|&]|[)\`]([^A-Za-z0-9_./-]|$)|\\\\n|$)"
-  if (( ${#said} <= 2000 )) && [[ $said =~ $printed_to ]]; then
+  if letters "$said"; (( long <= 2000 )) && [[ $said =~ $printed_to ]]; then
     deny "Claude pushes only its own branches. Changes reach ${BASH_REMATCH[8]} through a PR: gh pr create --base dev."
   fi
   # Without a branch, send-pack and http-push take each one that both sides have.
@@ -2933,7 +2938,7 @@ only_run='`[^`]*`|\$\{[^{}]*\}|\$[A-Za-z0-9_]+|\$[@*#?!$-]|\{\}'
 read_address() {
   local count=0 star='*' rest depth
   known "$1"; address=${filled//\\/}
-  while (( ++count < 40 && ${#address} <= 2000 )) && [[ $address == *'$('* ]]; do   # up to the bracket that closes it
+  while letters "$address"; (( ++count < 40 && long <= 2000 )) && [[ $address == *'$('* ]]; do   # up to the bracket that closes it
     rest=${address#*'$('} depth=1
     while (( depth )) && [[ $rest =~ ^[^()]*[()] ]]; do
       [[ $BASH_REMATCH == *'(' ]] && depth=$((depth + 1)) || depth=$((depth - 1))
@@ -2942,8 +2947,8 @@ read_address() {
     (( ! depth )) || rest=/too/long
     address=${address%%'$('*}$star$rest
   done
-  while (( ++count < 80 && ${#address} <= 2000 )) && [[ $address =~ $only_run ]]; do address=${address/"${BASH_REMATCH[0]}"/$star}; done
-  (( ${#address} <= 2000 )) || address='too/long'   # on no list
+  while letters "$address"; (( ++count < 80 && long <= 2000 )) && [[ $address =~ $only_run ]]; do address=${address/"${BASH_REMATCH[0]}"/$star}; done
+  letters "$address"; (( long <= 2000 )) || address='too/long'   # on no list
   address=${address%%[?#]*}
   [[ ! $address =~ ^([A-Za-z]+:/+)[^/]*@(.*)$ ]] || address=${BASH_REMATCH[1]}${BASH_REMATCH[2]}   # a name and a token in front of the host
   [[ ! $address =~ ^([A-Za-z]+:/+[^/*]+)(\*.*)$ ]] || address=${BASH_REMATCH[1]}/${BASH_REMATCH[2]}   # a path in a variable right behind the host
@@ -3302,7 +3307,7 @@ judge_transfer() {
   for each in ${addresses[@]+"${addresses[@]}"}; do
     # Also with each substitution made one word: a path in it, as in `$(basename "$PWD")`, is no part of this one.
     short=$each
-    while [[ $short == *repos/* ]] && (( ${#short} <= 500 )) && [[ $short =~ \$\([^()]*\)|\`[^\`]*\` ]]; do short=${short/"${BASH_REMATCH[0]}"/\$_}; done
+    while [[ $short == *repos/* ]] && letters "$short" && (( long <= 500 )) && [[ $short =~ \$\([^()]*\)|\`[^\`]*\` ]]; do short=${short/"${BASH_REMATCH[0]}"/\$_}; done
     known "$each"
     # An element that holds the host, where an address on GitHub stands elsewhere in the command.
     (( guessed )) || [[ $filled != *'${('* || ${filled%%'${('*} =~ [^:/]/ || ! $typed =~ $names_github ]] || deny "$flagged_text"
@@ -4013,7 +4018,7 @@ may_be_split() {
   if [[ $bare == *[\$\`]* ]]; then
     known "$bare"; bare=$filled
     near="[-+='\"[:space:]]$split" holds="[\$][{(].*[-+='\"[:space:]]$split|\`.*['\"[:space:]]$split"
-    if [[ $bare =~ $near ]] && { (( ${#bare} > 5000 )) || [[ $bare =~ $holds ]]; }; then return 0; fi   # $holds takes Linux seconds on a long word
+    if [[ $bare =~ $near ]] && { letters "$bare"; (( long > 5000 )) || [[ $bare =~ $holds ]]; }; then return 0; fi   # $holds takes Linux seconds on a long word
     if [[ -n ${2:-} ]]; then
       [[ ! $bare =~ [[:space:]$'\036']$split ]] || return 0
       if [[ -z $bare || $bare == *[\$\`]* ]]; then bare=$2; else bare=''; fi
@@ -4035,7 +4040,7 @@ fill_text() {
   local word each parts
   given=()
   for word; do
-    if [[ $word == *\$* ]] && (( ${#word} <= 2000 )); then
+    if [[ $word == *\$* ]] && letters "$word" && (( long <= 2000 )); then
       IFS=$'\036' read -ra parts <<<"$word"
       word=''
       for each in "${parts[@]}"; do
@@ -4049,7 +4054,7 @@ fill_text() {
 
 # fill_outer <text>: puts in filled the text with the variables that the outer shell fills in, before a shell reads the text.
 # The second reading leaves them for the text itself, which may set them.
-fill_outer() { if [[ $1 == *\$* ]] && (( ! cautious && ${#1} <= 2000 )); then known "$1"; else filled=$1; fi; }
+fill_outer() { if [[ $1 == *\$* ]] && letters "$1" && (( ! cautious && long <= 2000 )); then known "$1"; else filled=$1; fi; }
 
 # Every command in the text $1, or in the lines $2 that read_commands gave for one, and in the text it hands to a shell. The commands
 # of a loop are judged once for each value of its variable. pushed holds the folders that `popd` goes back to, each after a \035.
@@ -4153,7 +4158,7 @@ judge() {
     words=()   # without the \034; `#` takes bash 3.2 seconds on a long word
     for each in "${raw[@]}"; do
       [[ $each != "$loose"* ]] || each=${each:1}
-      if [[ $each == *=* && ${#each} -le 2000 && $each =~ $sets_one ]] && (( ++lookups <= 300 )); then
+      if [[ $each == *=* ]] && letters "$each" && [[ $long -le 2000 && $each =~ $sets_one ]] && (( ++lookups <= 300 )); then
         known "$each"   # it has a value from here on, so a word with it is no `A=x`
         while [[ $each =~ $sets_one ]]; do each=${each/"${BASH_REMATCH[0]}"/${BASH_REMATCH[0]%=}-}; done
       fi
