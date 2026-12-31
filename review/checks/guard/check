@@ -205,9 +205,9 @@ def in_container(files: dict[str, bytes], again: str, program: str, *arguments: 
 
 def look_at_texts(files: list[str]) -> int:
     """Asks the guard about the commands in the texts of the branch and in the named files, and returns the exit status."""
-    accepted = load(str(ROOT / EXCEPTIONS), 'guard-texts')
-    places = [Place(path, commit, found) for path, commit, text, new in [*texts_of_branch(), *map(named, files)]
-              for found in commands(path, without_accepted(path, text)) if is_new(found, new)]
+    texts = [*texts_of_branch(), *map(named, files)]
+    accepted = load(str(ROOT / EXCEPTIONS), 'guard-texts') + [line for text in texts if text.path == EXCEPTIONS for line in own_lines(text.text)]
+    places = [Place(path, commit, found) for path, commit, text, new in texts for found in commands(path, text) if is_new(found, new)]
     if not places:
         print('guard: no command in these texts')
         return 0
@@ -270,10 +270,10 @@ def hit(place: Place, others: list[Place]) -> Hit:
     return Hit(place.path, min(inner, key=len), printed(place.found.text))
 
 
-def without_accepted(path: str, text: str) -> str:
-    """The text without the commands that exceptions.tsv accepts. Each has its kind in the guard's header or is harmless, so
-    it's no news."""
-    return re.sub(r'^([^\t\n]*\t[^\t\n]*\t)[^\t\n]*', r'\1', text, flags=re.M) if path == EXCEPTIONS else text
+def own_lines(text: str) -> list[Line]:
+    """An exception for each command that this version of exceptions.tsv accepts, where it stands in the file itself, so it needs
+    no second line. The output names a new one there when its cell by itself would be red or can't be judged."""
+    return [Line('guard-texts', EXCEPTIONS, cell, '', '', 0) for cell in re.findall(r'^(?!#)[^\t\n]*\t[^\t\n]*\t([^\t\n]+)', text, re.M)]
 
 
 def is_new(found: Found, new: Optional[set[int]]) -> bool:
