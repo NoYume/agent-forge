@@ -32,9 +32,10 @@ in <code> or <pre>, because nothing here reads HTML, a command that no shell tak
 container, or that leaves nothing behind to look at.
 
 Not seen: a command without such a name or with the name in pieces; one whose parts stand in several lines of a script,
-such as a heredoc, or in several blocks; one between the tags of HTML in a commit message; one that works only with a file or a
-branch that the test repo lacks; a usage line with [ ]; and in a line of more than REACH characters, one that reaches further
-than that. The four sets judge what a command does, so a rule that `check` lists as not covered isn't looked at."""
+such as a heredoc, or in several blocks; one between the tags of HTML in a commit message; what a command does when a variable
+in it has no value; one that works only with a file or a branch that the test repo lacks; a usage line with [ ]; and in a line
+of more than REACH characters, one that reaches further than that. The four sets judge what a command does, so a rule that
+`check` lists as not covered isn't looked at."""
 import html
 import importlib
 import json
