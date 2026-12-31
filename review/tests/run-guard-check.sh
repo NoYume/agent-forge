@@ -1218,10 +1218,38 @@ takes "a block with prompts" session.md '2-3 block: b=x{nl}git add "$b"'
 printf '%s\n' 'So:' '> ```sh' '> b=x' '> git add "$b"' '> ```' '> Then `git log`.' '' '> ```' '> git diff' 'Behind the quote git tag is prose.' >"$tmp/take/quote.md"
 takes "a quoted block" quote.md '3-4 block: b=x{nl}git add "$b"' '4-4 git add "$b"' '6-6 git log' '9-9 git diff'
 is "a block ends with its quote" "" "$(grep prose "$tmp/got")"
+# in_list <first line> <what the others start with>: a block that starts behind the mark of a list. The last ones aren't indented.
+in_list() { printf '%s\n' "$1"'```sh' "$2b=x" "$2"'git add "$b"' "$2"'```'; }
+for each in '- |  ' '1. |   ' '12) |    ' '* [ ] |  ' '> - |>   ' '- > |  > ' '> - > |>   > ' '- |' '> - |> '; do
+  in_list "${each%|*}" "${each#*|}" >"$tmp/take/list.md"
+  takes "a block behind '${each%|*}', then '${each#*|}'" list.md '2-3 block: b=x{nl}git add "$b"' '3-3 git add "$b"'
+done
+# Without marks at its end, or with marks that aren't indented, a block ends with its item. The next one starts anew.
+printf '%s\n' '- ```' '  ls' '```' 'b=x' 'git add "$b"' '```' >"$tmp/take/ends.md"
+takes "a block behind one that ends with its item" ends.md '4-5 block: b=x{nl}git add "$b"'
+printf '%s\n' '- ```' '  ls' '' '- ```' '  b=x' '  git add "$b"' '  ```' >"$tmp/take/open.md"
+takes "a block behind one without an end" open.md '5-6 block: b=x{nl}git add "$b"'
+printf '%s\n' '1.  So:' '' '    > ```' '    > b=x' '    > git add "$b"' '    > ```' >"$tmp/take/deep.md"
+takes "a quoted block in a list" deep.md '4-5 block: b=x{nl}git add "$b"'
+printf '%s\n' '```' 'case x in' '  1) > x ;;' 'esac' '  >&2 echo y' 'git log' '```' >"$tmp/take/redirect.md"
+takes "a redirect is no quote" redirect.md '2-6 block: case x in{nl}  1) > x ;;{nl}esac{nl}  >&2 echo y{nl}git log'
+for each in '    > y' $'\t> y' '  > y' '> y' '    >> y'; do
+  printf '%s\n' '```' 'b=x' 'git add "$b" \' "$each" '```' >"$tmp/take/redirect.md"
+  takes "a block with '$each'" redirect.md "2-4 block: b=x{nl}git add \"\$b\" \\{nl}$each"
+  sed 's/^/> /' "$tmp/take/redirect.md" >"$tmp/take/quoted.md"
+  takes "a quoted block with '$each'" quoted.md "2-4 block: b=x{nl}git add \"\$b\" \\{nl}$each"
+done
+printf '%s\n' 'So:' '' '    b=x' '    > y' '    git add "$b"' >"$tmp/take/redirect.md"
+takes "an indented block with a redirect" redirect.md '3-5 block: b=x{nl}> y{nl}git add "$b"'
+printf '%s\n' 'So:' '' '    b=x' '' '    git add "$b"' '' '    git log' 'Prose.' '' '    git tag "$b"' >"$tmp/take/cut.md"
+takes "an indented block with blank lines in it" cut.md '3-7 block: b=x{nl}{nl}git add "$b"{nl}{nl}git log' '5-5 git add "$b"'
+is "an indented block ends with prose" "" "$(grep block "$tmp/got" | grep tag)"
 printf '%s\n' '```' '$ git add \' '> x' '```' >"$tmp/take/continued.md"
 takes "a prompt for the rest of a line" continued.md '2-3 git add \{nl}x'
 printf '%s\n' '{"run": "b=x\ngit add $b", "then": "ls\n- run: b=x; git tag $b"}' >"$tmp/take/x.json"
 takes "a new line in a string" x.json '1-1 b=x{nl}git add $b' '1-1 git add $b' '1-1 b=x; git tag $b'
+printf '%s\n' '{"a": 1,' '"body": "So:\n```sh\nb=x\ngit tag $b\n```"}' >"$tmp/take/body.json"
+takes "a block in a string" body.json '2-2 b=x{nl}git tag $b'
 # As a command, a line of JSON would multiply at each of its braces.
 is "only the strings of JSON count" "" "$(grep -F '{"' "$tmp/got")"
 printf '%s\n' '#!/bin/sh' '' '    git log' '    git tag' >"$tmp/take/tool"
@@ -1245,6 +1273,8 @@ cp "$tmp/take/tool" "$tmp/take/tool.Ab12Cd"; takes "a script from mktemp" tool.A
 is "a script from mktemp is no Markdown" "" "$(grep block "$tmp/got")"
 { printf '\357\273\277'; sed 1d "$tmp/take/text"; } >"$tmp/take/mark.md"
 takes "a file that starts with a byte order mark" mark.md '2-3 block: b=x{nl}git tag "$b"'
+{ printf '%s\n' 'fix: x' ''; in_list '- ' '  '; } >"$tmp/take/message"
+takes "a block in a commit message" message '4-5 block: b=x{nl}git add "$b"'
 printf '%s\n' 'fix: refuse git tag x through a pipe' '' 'Also `git log`' 'or git show HEAD, too.' 'No "git tag y" past git show -s HEAD $(ls) here.' >"$tmp/take/message"
 takes "a commit message" message '1-1 git tag x' '1-1 git tag x through a pipe' '3-3 git log' '4-4 git show HEAD' '5-5 git tag y' '5-5 git show -s HEAD $(ls)'
 printf '%s\n' 'if git log "$(ls; ls)" 2>&1; then' 'f() { git tag "a;b" && ls; }' 'x=$(git show $(ls))' >"$tmp/take/parts.sh"
