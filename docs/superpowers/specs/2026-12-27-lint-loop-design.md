@@ -178,7 +178,7 @@ A result that is right although the call failed is for the owner to accept: show
 
 **Time.** On a PR both checks should finish within the time of CI's longest part, which took 8 to 12 minutes in the last four runs. The failing calls take longer: 14 minutes 25 seconds in the CI run of 2026-12-28. The job that judges the results waits for the slowest part, and then it takes over two minutes for the check's own tests. Splitting the work over more machines is fine, because runs are free for a public repo. GitHub runs 20 jobs at a time for this account. CI has 20, and 12 of them are from the two checks.
 
-**The machines.** The jobs name `ubuntu-26.04` and not `ubuntu-latest`. That label moved to another system two months ago, and another bash or `jq` can change what a check finds in an unchanged script. The checks' own tests run on the same system.
+**The machines.** The jobs name `ubuntu-26.04` and not `ubuntu-latest`. That label moved to another system two months ago, and another bash or `jq` can change what a check finds in an unchanged script. The tests of the failing calls run on the same system. Those of the guard comparison run in `containers` on `ubuntu-latest`, because their commands run in the check's own image.
 
 **Running them on the Mac.** Each check has one command that does what CI does, and `AGENTS.md` names both in its list of what to run before a PR. The guard's needs Docker.
 
