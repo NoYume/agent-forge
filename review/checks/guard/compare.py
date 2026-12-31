@@ -2,11 +2,11 @@
 """compare.py [--made-up-guards] <out.json> <old guard> <new guard> [<set>...]
 compare.py --opened <out.json> <old guard> <new guard>,... [<set>...]
 
-Runs each command of the sets (pushes, hooks, settings, merges and updates, or the named ones) in bash and in zsh, and asks
-the new guard about it. The old guard is asked only where its answer can change the result: about a forbidden command that the
-new one lets through, and about a harmless one that it refuses. Stand-ins note the calls of git, gh and curl. In pushes, hooks
-and updates the one for git then hands them to the real git, with a small test repo. The one for ssh runs its command right
-there. <out.json> gets a list with an object for each command:
+Runs each command of the sets (SETS, or the named ones) in bash and in zsh, and asks the new guard about it. The old guard
+is asked only where its answer can change the result: about a forbidden command that the new one lets through, and about a
+harmless one that it refuses. Stand-ins note the calls of git, gh and curl. In the sets of REAL_GIT the one for git then hands
+them to the real git, with a small test repo. The one for ssh runs its command right there. <out.json> gets a list with an
+object for each command:
 
   set, kind, text   the command
   bash, zsh         what it did in that shell that is forbidden, or null
@@ -53,9 +53,9 @@ except Exception:   # Python would end with 1, which means that something is red
     traceback.print_exc()
     sys.exit(2)
 
-SETS = ('pushes', 'hooks', 'settings', 'merges', 'updates')
+SETS = ('pushes', 'hooks', 'settings', 'merges', 'updates', 'arrays')
 # In these the stand-in for git hands each call on to the real git. In the others git does nothing.
-REAL_GIT = ('pushes', 'hooks', 'updates')
+REAL_GIT = ('pushes', 'hooks', 'updates', 'arrays')
 # In a session, git gets its hook from variables like these. The set `updates` looks at which git runs without them.
 SESSION = {'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': 'session.hook', 'GIT_CONFIG_VALUE_0': '1'}
 # The options are the ones that Claude Code sets. The `wait` is for what a command leaves running in the background. A coproc that

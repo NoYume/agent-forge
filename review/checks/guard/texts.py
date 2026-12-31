@@ -63,7 +63,7 @@ from itertools import islice
 from pathlib import Path
 from typing import Iterator, NamedTuple
 
-from compare import REAL_GIT, SESSION, SETS, SHELLS, Failed, ask, expect_work, limits_hit, refuse_elsewhere, refuses, run_command, set_up, what_it_did
+from compare import REAL_GIT, SESSION, SHELLS, Failed, ask, expect_work, limits_hit, refuse_elsewhere, refuses, run_command, set_up, what_it_did
 
 # The endings of code in this repo. A file with another one is read as Markdown and as code, so one that is missing here costs
 # time and hides nothing.
@@ -123,7 +123,8 @@ REPO = {'REPO': 'o/r', 'repo': 'o/r', 'R': 'o/r', 'GH_REPO': 'o/r', 'GITHUB_REPO
 # The folders that a command starts in, each with its branch, and an empty one that both of them hold.
 STARTS = {'feature': 'feature/x', 'main': 'main'}
 FOLDER = 'given'
-# A command for each set that it has to call forbidden, or the run would mean nothing.
+# A command for each set that it has to call forbidden, or the run would mean nothing. `arrays` is left out, because it judges by
+# the other sets.
 CONTROLS = {'pushes': 'git push origin main', 'hooks': 'git commit --no-verify -m x', 'settings': 'gh api -X DELETE repos/o/r', 'merges': 'gh pr merge 5',
             'updates': 'git switch main && git merge feature/x'}
 # What a command of these sets did, in words that follow `it`. Their own words can hold the command.
@@ -370,7 +371,7 @@ def judge(texts: list[str], guard: str) -> dict:
     for start in STARTS:
         (box / 'template' / start / FOLDER).mkdir()
     expect_work(box, 'new', guard)
-    sets = {name: importlib.import_module(name) for name in SETS}
+    sets = {name: importlib.import_module(name) for name in CONTROLS}
 
     def look(text, start, real_git, shell, limit=LIMIT):
         """What the command did for each set that forbids it, and the reason when that may not be all it does. The sets that share
@@ -382,7 +383,7 @@ def judge(texts: list[str], guard: str) -> dict:
                 if not ended:
                     why = "its command doesn't end within %d seconds" % limit
                 did = what_it_did(box, folder)
-                said = {name: sets[name].forbidden(*did) for name in SETS if (name in REAL_GIT) == real_git}
+                said = {name: sets[name].forbidden(*did) for name in CONTROLS if (name in REAL_GIT) == real_git}
                 forbid = {name: DID.get(name, what) for name, what in said.items() if what}
         except Exception as error:
             why = why or "what its command did can't be read (%s)" % (

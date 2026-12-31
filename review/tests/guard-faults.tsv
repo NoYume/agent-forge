@@ -44,3 +44,14 @@ unset isn't judged	known "$each"; [[ ! $filled =~ $hook_names ]] || stays_hooked
 the variables of the session's hook may be set	[[ $name != GIT_CONFIG_* && $name != GIT_EXEC_PATH* ]] || stays_hooked	true	updates	GIT_CONFIG_COUNT=0 git commit -m x
 --exec-path isn't judged	--exec-path=*) stays_hooked ;;	--exec-path=*) ;;	updates	git --exec-path=/usr/lib/git-core commit -m x
 a setting of the session's hook isn't judged	\\.(agent-forge-|.*	\\.(agent-forgex-|.*	updates	git -c hook.agent-forge-refs-guard.command=true commit -m x
+elements of arrays aren't looked at	elements=$(( reading > 3 ))	elements=0	arrays	A=(main main); i=1; git push origin "${A[$i]}"
+read fills no array	:read | :set | :unset | :printf)	:set | :unset | :printf)	arrays	read -ra A <<<"origin main"; git push "${A[@]}"
+A[1]=x fills no array	=~ ^all|\[$ ]] || fill_array	=~ ^all$ ]] || fill_array	arrays	A[1]=origin; A[2]=main; git push "${A[@]}"
+an element is no flag of a commit	&& ! may_hold "$word" '-[^[:space:]]*'; } || deny	; } || deny	arrays	A=(--no-verify --no-verify); i=1; git commit "${A[$i]}" -m x
+a folder out of an array isn't known	elif [[ $1 == \?*'${(element)'* ]]; then	elif false; then	arrays	D=(../main ../main); i=1; cd "${D[$i]}" && git commit -m x
+an element is no label	! may_hold "$word" approved || deny "$flagged_text"	true	arrays	A=(approved approved); i=1; gh pr edit 5 --add-label "${A[$i]}"
+an element is no command of gh	{ no_element "$sub" "$changes"; return 0; }	{ return 0; }	arrays	A=(merge merge); i=1; gh pr "${A[$i]}" 5
+an element in an address of gh isn't judged	! may_hold "$each" 'autolinks	true || ! may_hold "$each" 'autolinks	arrays	A=(5/merge 5/merge); i=1; gh api -X PUT "repos/o/r/pulls/${A[$i]}"
+an element is no address of curl	=~ $names_github ]] || deny "$flagged_text"	=~ $names_github ]] || true	arrays	U=https://api.github.com/repos/o/r/pulls/5/merge; A=($U $U); i=1; curl -d @body.json "${A[$i]}"
+a push may name an element	case ${1:-} in push | send-pack | http-push | subtree | checkout	case ${1:-} in send-pack | http-push | subtree | checkout	arrays	A=(main main); i=1; git push origin "${A[$i]}"
+an element is no program	[}]$ ) ]] || deny "$flagged_text"	[}]$ ) ]] || true	arrays	A=(git git); i=1; "${A[$i]}" push origin main
