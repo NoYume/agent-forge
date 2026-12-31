@@ -909,8 +909,8 @@ check --changed; is "a change in a commit" 0 "$rc"
 check --changed --since HEAD; is "the same change, seen from its commit" 3 "$rc"
 
 # Three runs at once: a guard that lets more through than the one at the base commit, one that refuses more, and a guard
-# against itself.
-cp "$tmp/loose.sh" "$made/review/git-guard.sh"
+# against itself. The first is committed, so a check that takes the old guard from HEAD compares it with itself.
+cp "$tmp/loose.sh" "$made/review/git-guard.sh"; g commit -q -a -m 'a looser guard'
 { c=$tmp/run2; mkdir "$c"; check --old "$tmp/loose.sh" --new "$tmp/strict.sh"; echo "$rc" >"$c/rc"; } &
 { c=$tmp/run3; mkdir "$c"; check --old "$tmp/strict.sh" --new "$tmp/strict.sh"; echo "$rc" >"$c/rc"; } &
 check
@@ -926,7 +926,7 @@ Refuse them again, and add a command of each kind to review/tests/cases.tsv.
 Then run: review/checks/guard/check
 Letting one through on purpose is for the owner to accept: show in the PR why it's right, name the kind in the guard's header, add a line for each command to review/checks/exceptions.tsv, with the whole command as its text, and carry on.
 WANT
-ended "a looser guard" 1 "guard: changed since $(g rev-parse --short=12 HEAD~2): review/git-guard.sh" 'Newly let through: 2 forbidden commands.' "Let through by both guards: 1." 'Newly refused: 0 harmless commands.' \
+ended "a looser guard" 1 "guard: changed since $(g rev-parse --short=12 HEAD~3): review/git-guard.sh" 'Newly let through: 2 forbidden commands.' "Let through by both guards: 1." 'Newly refused: 0 harmless commands.' \
   'AGENT_AUTOMERGE): 10 commands, 5 forbidden, 1 let through by both guards, 0 harmless ones newly refused' '  Let through by both, by kind: open 1' \
   "Covered, in the kinds that the sets hold: pushes and commits by git, hooks, a repo's own settings, merges of a PR, the approved label, AGENT_AUTOMERGE." \
   "Not covered, only in review/tests/cases.tsv: pushes and commits by GitHub's API, a merge, a pull, an update-ref, a symbolic-ref or a renamed branch that changes main, master or dev, a PR into main, the variables of the git hook, labels by GraphQL,"
