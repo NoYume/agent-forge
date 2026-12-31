@@ -23,8 +23,9 @@ container and ends with 128 and the signal's number.
 
 The output is public. A command that the new guard alone lets through stands in it, because the PR that opens this way isn't
 merged yet. A command that both guards let through is a way past the guard on dev, so only its kind is counted. Since the sets are
-public too, it's red when the guard's header doesn't name the form of that kind, and then CI doesn't show the kind. In CI on a PR
-into another branch than dev no such command stands in it, because its new guard can be the one on dev."""
+public too, it's red when the guard's header doesn't name the form of that kind, and then CI doesn't show the kind. In CI only a
+PR into dev shows what the new guard alone lets through. Elsewhere that guard can be the one on dev, so neither a command nor its
+kind stands in the output."""
 import argparse
 import json
 import os
@@ -47,7 +48,7 @@ sys.dont_write_bytecode = True
 sys.path[:0] = [str(HERE.parent), str(HERE)]
 try:
     from exceptions import Hit, Line, Refused, fit, kinds_of, load
-    from shared import call_of
+    from shared import call_of, unless_public
     from texts import Found, commands
 except Exception:   # Python would end with 1, which means that something is red
     traceback.print_exc()
@@ -143,7 +144,7 @@ def run(options: argparse.Namespace) -> int:
     since = options.since or ''
     branch = since[len('origin/'):] if since.startswith('origin/') else into
     return report(rows, accepted, 'in ' + options.old if options.old else 'on ' + branch,
-                  '' if branch == 'dev' else ' --since origin/' + branch, into != 'dev', not options.new)
+                  '' if branch == 'dev' else ' --since origin/' + branch, os.environ.get('GITHUB_BASE_REF') == 'dev', not options.new)
 
 
 def git(*args: str) -> bytes:
@@ -189,7 +190,7 @@ def in_container(files: dict[str, bytes], again: str, program: str, *arguments: 
         for name, content in files.items():
             (guards / name).write_bytes(content)
         status, said = run_container([
-            *CLOSED, '-v', '%s:/check:ro' % check, '-v', '%s:/guards:ro' % guards, '-v', '%s:/out' % out,
+            *CLOSED, '-e', 'GITHUB_ACTIONS', '-v', '%s:/check:ro' % check, '-v', '%s:/guards:ro' % guards, '-v', '%s:/out' % out,
             built.stdout.strip(), 'python3', '/check/' + program, *arguments])
         if status:
             print(said.rstrip())
@@ -343,10 +344,10 @@ def run_container(arguments: list[str]) -> tuple[int, str]:
     return client.returncode, said.decode(errors='replace')
 
 
-def report(rows: list[dict], accepted: list[Line], where: str, again: str, hidden: bool, own: bool) -> int:
+def report(rows: list[dict], accepted: list[Line], where: str, again: str, unmerged: bool, own: bool) -> int:
     """Prints the result and returns the exit status. `where` says where the old guard is from. `again` holds the option that
-    another run needs to get the same old guard. With `hidden` no command is shown that the new guard lets through. `own` says
-    that the new guard is the one in the checkout, which the lines of exceptions.tsv are for."""
+    another run needs to get the same old guard. `unmerged` says that this is a PR into dev, so everyone may read what it opens.
+    `own` says that the new guard is the one in the checkout, which the lines of exceptions.tsv are for."""
     forbidden = [row for row in rows if row['bash'] or row['zsh']]
     through = {Hit(row['set'], row['kind'], printed(row['text'])): row for row in forbidden if row['new'] == 'allow'}
     refused = [row for row in rows if not (row['bash'] or row['zsh']) and row['new'] == 'deny']
@@ -386,26 +387,26 @@ def report(rows: list[dict], accepted: list[Line], where: str, again: str, hidde
     for line in dead:
         print('guard: line %d of %s fits nothing: the guard lets no forbidden command of %s through that is exactly this text. Delete the '
               'line, or when it holds only a part of a command, write the whole one.\n  %s' % (line.number, EXCEPTIONS, line.script, line.text))
+    which = 'To see which, run on the Mac: %scheck%s' % (FOLDER, again)
     if unnamed:
         print("""guard: the guard lets through %s of a form that the header of %s does not name, so its kind can't stand in the public sets.
 Take it out before you push, and tell the owner in chat. When the owner accepts the form, name it in the header and in NAMED in %scheck.""" % (
             count(unnamed, 'forbidden command'), GUARD, FOLDER))
-        print('To see the kinds, run on the Mac: %scheck%s' % (FOLDER, again) if os.environ.get('GITHUB_BASE_REF') else
-              '  Kinds: ' + '; '.join(dict.fromkeys('%s, %s' % (hit.script, hit.kind) for hit in unnamed)))
-    kinds = list(dict.fromkeys((hit.script, hit.kind) for hit in red))
+        print(unless_public('  Kinds: ' + '; '.join(dict.fromkeys('%s, %s' % (hit.script, hit.kind) for hit in unnamed)), which))
+    kinds, opened = list(dict.fromkeys((hit.script, hit.kind) for hit in red)), []
     for kind in kinds:
         hits = [hit for hit in red if (hit.script, hit.kind) == kind]
-        print('guard: this PR lets through a command that the guard %s refuses. Kind: %s, %s, %s%s' % (
-            where, *kind, count(hits, 'command'), '.' if hidden else ':'))
-        if not hidden:   # behind two blanks each as exceptions.tsv needs it, so one run is enough to accept all of them
-            print('\n'.join('  ' + hit.text for hit in hits[:SHOWN]))
-            if len(hits) > SHOWN:
-                print('Not shown: %d more of this kind.' % (len(hits) - SHOWN))
-            print(did(through[hits[0]], 'it' if len(hits) == 1 else 'the first'))
-    if kinds and hidden:
-        print('The commands are not shown, because this output is public and the guard on dev can let them through already. '
-              'To see them, run on the Mac: %scheck%s' % (FOLDER, again))
+        opened.append('guard: this PR lets through a command that the guard %s refuses. Kind: %s, %s, %s:' % (where, *kind, count(hits, 'command')))
+        # Behind two blanks each as exceptions.tsv needs it, so one run is enough to accept all of them.
+        opened += ['  ' + hit.text for hit in hits[:SHOWN]]
+        if len(hits) > SHOWN:
+            opened.append('Not shown: %d more of this kind.' % (len(hits) - SHOWN))
+        opened.append(did(through[hits[0]], 'it' if len(hits) == 1 else 'the first'))
     if kinds:
+        shown = '\n'.join(opened)
+        print(shown if unmerged else unless_public(shown, """guard: this PR lets through %s that the guard %s refuses.
+Neither a command nor its kind is shown, because this output is public and the guard on dev can let it through already.
+%s""" % (count(red, 'forbidden command'), where, which)))
         them, command, one = ('it', 'the command', 'it') if len(kinds) == 1 else ('them', 'a command of each kind', 'one')
         print("""Refuse %s again, and add %s to review/tests/cases.tsv.
 Then run: %scheck%s
