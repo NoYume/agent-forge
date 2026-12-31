@@ -6,36 +6,48 @@ commands out with `commands` and starts this file in the container of compare.py
 
 A command is a text that names git, gh, curl or a shell, in one of these places:
 
-  a cell of a .tsv   with {nl} for a new line and {main} for the folder on main, as in review/tests/cases.tsv
-  a code span        in Markdown: a .md, a .markdown, a commit message, and a file with another ending than those in CODE,
-                     or with none, that doesn't start with #!, such as a PR text in a file that mktemp made
-  a code block       there too, fenced or indented, also in a quote or a list: each line, and the block as a whole. In a
-                     string of JSON the block counts too
-  a line             of any file but a .md and a .markdown, as it stands. In JSON each string counts, and not the line. What
-                     stands between two tags of HTML in the line or the string counts too
+  a line        of any file but a .tsv, a .html, a .json and a .jsonl, and of a commit message: code, a comment, a string or prose.
+                One that ends in a backslash goes with the next one. What stands between two tags of HTML counts too. <b> and
+                the others in INSIDE can stand in the middle of a command, so they only go
+  a code span   in Markdown, also over two lines. Markdown is a .md, a .markdown, a commit message, and a file with another ending
+                than those in CODE, or with none, that doesn't start with #!, such as a PR text in a file that mktemp made
+  a code block  there too, fenced or indented, also in a quote or a list: all of its lines as one command
+  a string      of JSON, with the code blocks in it. The line that it stands in doesn't count
+  a # line      of a .tsv, like any other line
+  a cell        of a .tsv, with {nl} for a new line and {main} for the folder on main, as in review/tests/cases.tsv. Only the whole
+                cell counts, because an exception for one accepts only the whole of it
 
-A span or a line is seldom a command from its first letter on, so these parts of it count too:
+A line, a span or a string is seldom a command from its first letter on, so these parts of it count too:
 
-  - each text in quotes, with a new line for each `\n` in it
-  - of the whole and of these, what stands behind a prompt, the mark of a list or a comment, a `key:` or a Dockerfile's RUN
-  - what starts with one of the names, up to the end, and up to where that one command ends
+  - each text in quotes, with a new line for each `\n` in it. An apostrophe in front, as in `it's`, can hide one
+  - what stands behind the mark of a comment, up to the end of the line
+  - of the whole and of these, what stands behind a prompt, the mark of a list, a `key:` or a Dockerfile's RUN
+  - from each of the names on, up to the end, up to where that one command ends, and up to each of the first WORDS words, because
+    nothing says where prose goes on. The last sort can be half a command, so it's named when it's red and not when it can't be judged
 
-In a commit message each line counts from each of the names on, also without code marks: up to its end, and up to each of its
-first WORDS words, because nothing says where the prose goes on.
-
-A line that ends in a backslash goes with the next one. Outside of a .tsv, `<n>` and `…` become HEAD, which works as a branch,
-a commit and a PR, and a `…` between blanks goes. A variable that the text only reads has a value, as `given` says. Each
-command runs on feature/x and on main, because a text seldom says where.
+`<n>` and `…` become HEAD, which works as a branch, a commit and a PR, and a `…` between blanks goes. This isn't done in a .tsv
+outside of its # lines. A variable that the text only reads has a value, as `given` says. Each command runs on feature/x and on
+main, because a text seldom says where.
 
 A place that can't be judged gets the reason instead: a file with a zero byte, a line of a .html file and what Markdown has
-in <code> or <pre>, because nothing here reads HTML, a command that no shell takes, that doesn't end, that hits a limit of the
-container, or that leaves nothing behind to look at.
+in <code> or <pre>, because nothing here reads HTML, a command of 100,000 bytes or more, which no shell takes, one that doesn't
+end, that hits a limit of the container, or that leaves nothing behind to look at.
 
-Not seen: a command without such a name or with the name in pieces; one whose parts stand in several lines of a script,
-such as a heredoc, or in several blocks; one between the tags of HTML in a commit message; what a command does when a variable
-in it has no value; one that works only with a file or a branch that the test repo lacks; a usage line with [ ]; and in a line
-of more than REACH characters, one that reaches further than that. The four sets judge what a command does, so a rule that
-`check` lists as not covered isn't looked at."""
+Not seen. The table in review/tests/run-guard-check.sh has most of these forms, each in every place:
+
+  - a command in a cell of a .tsv that has something around it
+  - parts that stand in several lines without a backslash, such as a heredoc or a variable that the line before sets, but in a
+    code block, and parts in several blocks
+  - with prose or other code in front of the name or behind the command, what stands in front of the name, such as a loop or `cd`
+  - a command of more than WORDS words with prose behind it
+  - a list that holds each word by itself, and a usage line with [ ]
+  - what a command does with another value for a variable: `${X:-y}` is y, and `$1` and names that start with GIT_ have none
+  - what no shell can read as it stands, such as half a loop or `${{ x }}`, and a value for a placeholder such as `%s` or `<a|b>`
+
+Nor does it see a command without such a name, with the name in pieces or in quotes, or with another mark right at one of its
+ends, such as a link of Markdown, one that works only with a file or a branch that the test repo lacks, and in a line of more
+than REACH characters one that reaches further than that. The four sets judge what a command does, so a rule that `check` lists
+as not covered isn't looked at."""
 import html
 import importlib
 import json
@@ -47,6 +59,7 @@ import tempfile
 import textwrap
 import traceback
 from concurrent.futures import ThreadPoolExecutor
+from itertools import islice
 from pathlib import Path
 from typing import Iterator, NamedTuple
 
@@ -56,8 +69,9 @@ from compare import REAL_GIT, SETS, SHELLS, Failed, ask, expect_work, limits_hit
 # time and hides nothing.
 CODE = ('.cmd', '.css', '.diff', '.jq', '.js', '.mjs', '.pl', '.py', '.sb', '.sh', '.swift', '.toml', '.yaml', '.yml')
 MARKDOWN = ('.md', '.markdown')
-NAMES = re.compile(r'(?<![\w.-])(?:git|gh|curl|(?:ba|z|da|k)?sh)(?![\w-])')
+NAMES = re.compile(r'(?<![A-Za-z0-9.-])(?:git|gh|curl|(?:ba|z|da|k)?sh)(?![\w-])')
 QUOTED = [re.compile(pattern) for pattern in (r"'([^']*)'", r'"((?:[^"\\]|\\.)*)"', '`([^`]*)`')]
+BEHIND = re.compile(r'\s(?:#+|//+)\s+(.*)', re.S)   # a comment behind code
 SPAN = re.compile(r'(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)', re.S)
 # `$ `, `me@host:~$ `, `me@host folder % `, `~/folder $ `, `(venv) $ `
 PROMPT = r'(?:\(\S+\) |\S+@\S+ \S+ |[~/]\S* )?\S*[$%❯➜] '
@@ -71,12 +85,18 @@ QUOTE = re.compile(r'(?:%s>(?!&))+ ?(?=%s(?:```|~~~))|(?:\s*>(?!&))+ ?' % (ITEMS
 # its quote and with its item of a list.
 READINGS = ((re.compile(r'(?: {0,3}> ?)+'), r'\s*', False), (QUOTE, ITEMS, False), (QUOTE, ITEMS, True))
 # What stands in front of a command: a prompt, the marks of a list, a quote, a comment or a diff, a key, RUN, and @ in a Makefile.
-MARKS = re.compile(r'''\s*(?:(?:%s|\S*>\s|[-*+•]\s|\d+[.)]\s|\#+|//+|/?\*+|<!--|["']?[\w.-]+["']?:\s|(?:RUN|CMD|ENTRYPOINT)\s(?:\s*--\S+\s)*|[@+-]+(?=\w))\s*)+'''
+MARKS = re.compile(r'''\s*(?:(?:%s|\S*>\s|[-*+•]\s|\d+[.)]\s|\[[ xX]\]\s|\#+|//+|/?\*+|<!--|["']?[\w.-]+["']?:\s|(?:RUN|CMD|ENTRYPOINT)\s(?:\s*--\S+\s)*|[@+-]+(?=\w))\s*)+'''
                    % PROMPT)
 # One command, up to what ends it outside of quotes and brackets.
 ONE = re.compile(r'''(?:\\.|'[^']*'|"(?:[^"\\]|\\.)*"|`[^`]*`|\$?\((?:[^()]|\([^()]*\))*\)|\$?\{[^{}]*\}|[<>]&|&>|[^\\'"`;&|(){}\n])+''', re.S)
-# How many words of a commit message, from one of the names on, can be a command with prose behind it.
+# How many words from one of the names on can be a command with prose behind it.
 WORDS = 12
+# What prose puts behind a command, and the blank in front of that.
+CLOSING = ' \n.,;:!?)]}>*_~|\\"\'`”’»'
+# How many of these go one by one before all go at once. A long row of them would otherwise give a command for each.
+ONE_BY_ONE = 8
+# What stands in quotes, and a character behind a backslash. A blank behind a backtick is prose between two code spans.
+QUOTES = re.compile(r'''\\.|\$'(?:[^'\\]|\\.)*'|'[^']*'|"(?:[^"\\]|\\.)*"|`(?!\s)[^`]*`''', re.S)
 # A tag of HTML. Most `<x>` are placeholders, so one counts only with one of the names right behind it or with `</x>` further on.
 TAG = re.compile(r'-->|</[A-Za-z][\w-]*>|<(?:br|li|pre|code)\b[^<>]*>|<([A-Za-z][\w-]*)(?:\s[^<>]*)?>(?=%s|.{0,1000}?</\1>)' % NAMES.pattern, re.I)
 # These can stand inside of a command. At any other one the command ends.
@@ -111,13 +131,15 @@ DID = {'hooks': 'skipped a hook or named another folder for the hooks', 'setting
 
 
 class Found(NamedTuple):
-    """A command and the lines it stands in, counted from 1. `block` says that it's a code block of several commands, and
-    `why` for which reason it can't be judged."""
+    """A command and the lines it stands in, counted from 1. `block` says that it's a code block of several commands, `why` for
+    which reason it can't be judged, and `cut` that more words stand behind it. Such a one can be half a command, so it's named
+    only when it's red."""
     first: int
     last: int
     text: str
     block: bool = False
     why: str = ''
+    cut: bool = False
 
 
 def commands(name: str, text: str) -> list[Found]:
@@ -129,28 +151,23 @@ def commands(name: str, text: str) -> list[Found]:
     text = text.replace('\r\n', '\n').lstrip('\ufeff')   # some editors put a byte order mark in front
     ending, script, lines = Path(name).suffix.lower(), text.startswith('#!'), text.split('\n')
     if ending == '.tsv':
-        found = cells(lines)
+        found = [*cells(lines), *code([line if line.startswith('#') else '' for line in lines], 1)]
     elif ending in ('.html', '.htm'):
         found = in_html(lines, 1)
     elif ending in ('.json', '.jsonl'):
         found = strings(lines)
-    elif not name:
-        found = [*markdown(lines), *prose(lines)]
-    elif ending in MARKDOWN and not script:
-        found = markdown(lines)
-    elif ending in CODE or script and ending not in MARKDOWN:
+    elif ending in CODE or name and script and ending not in MARKDOWN:
         found = code(lines, 1)
-    else:   # the ending doesn't tell whether it's a PR text or a Dockerfile
+    else:   # Markdown, or the ending doesn't tell whether it's a PR text or a Dockerfile
         found = [*markdown(lines), *code(lines, 1)]
-    named = [one for one in dict.fromkeys(found) if NAMES.search(re.sub(r'["\'\\]', '', one.text))]
+    named = dict.fromkeys(one for one in found if NAMES.search(re.sub(r'["\'\\]', '', one.text)))
+    named = [one for one in named if not one.cut or one._replace(cut=False) not in named]
     return [one if len(one.text.encode()) < LONGEST else one._replace(why=TOO_LONG) for one in named]
 
 
 def cells(lines: list[str]) -> Iterator[Found]:
     for number, line in enumerate(lines, 1):
-        if line.startswith('#'):
-            yield from spans([line], number)
-        else:
+        if not line.startswith('#'):
             yield from (Found(number, number, cell.replace('{nl}', '\n').replace('{main}', '../main')) for cell in line.split('\t'))
 
 
@@ -246,18 +263,12 @@ def spans(lines: list[str], number: int) -> Iterator[Found]:
         yield from pieces(first, last, filled(span[2].replace('\n', ' ')))
 
 
-def prose(lines: list[str]) -> Iterator[Found]:
-    for number, line in enumerate(lines, 1):
-        for name in NAMES.finditer(line):
-            rest = line[name.start():].rstrip()
-            firsts = [rest[:word.end()] for word in re.finditer(r'\S+', rest)][1:WORDS]
-            for part in [rest, *firsts]:
-                yield from (Found(number, number, filled(one)) for one in (part, part.rstrip('.,;:!?)"\'')))
-
-
 def code(lines: list[str], number: int) -> Iterator[Found]:
-    """The commands in lines of code that start in that line of the file."""
+    """The commands in lines of code or of prose that start in that line of the file."""
     for first, last, text in joined(lines):
+        mark = re.match(r'\s*(#+|//+|\*|\+|>)', text)
+        if mark:   # each line of a comment, a diff or a quote has it
+            text = re.sub(r'(?<=\\\n)\s*' + re.escape(mark[1]), '', text)
         for part in untagged(text):
             yield from pieces(number + first, number + last, filled(part))
 
@@ -290,7 +301,7 @@ def untagged(text: str) -> list[str]:
 def pieces(first: int, last: int, text: str) -> Iterator[Found]:
     """The parts of a line or a span that can be a command, as the text at the top says."""
     parts = [text]
-    for pattern in QUOTED:
+    for pattern in (*QUOTED, BEHIND):
         for inner in pattern.findall(text):
             parts += unescaped(inner)
     for part in parts:
@@ -298,12 +309,25 @@ def pieces(first: int, last: int, text: str) -> Iterator[Found]:
         yield from (Found(first, last, one.strip()) for one in (part, part[mark.end():] if mark else part))
         for name in NAMES.finditer(part):
             rest = part[name.start():name.start() + REACH]
+            firsts = [rest[:word.end()] for word in islice(re.finditer(r'[^\s—–]+', rest), 1, WORDS)]
+            # Each as it stands and with fewer and fewer signs at its end, because a quote or a bracket there can belong to it.
+            bare = [len(one.rstrip(CLOSING)) for one in firsts]
+            firsts = [one[:end] for one, least in zip(firsts, bare) for end in (*range(len(one), max(least, len(one) - ONE_BY_ONE), -1), least)]
             yield from (Found(first, last, one.strip()) for one in (rest, ONE.match(rest)[0]))
+            yield from (Found(first, last, one, cut=True) for one in firsts if closed(one))
+
+
+def closed(text: str) -> bool:
+    """Whether each quote in it has an end. No shell runs a command with an open one. A quote in the `$(…)` of another one can
+    look open here too, so only the first words of a command go by this."""
+    return not re.search('["\'`]', QUOTES.sub('', text))
 
 
 def unescaped(text: str) -> list[str]:
     """What stood in quotes without its backslashes, and each of its lines when it has several."""
-    text = re.sub(r'\\(["\\$`nt]|r(?=\\n))', lambda escaped: {'n': '\n', 't': '\t', 'r': ''}.get(escaped[1], escaped[1]), text)
+    # Not a zero byte or half a character, such as the two that an emoji has in JSON.
+    text = re.sub(r'\\(?:(["\\/$`nt]|r(?=\\n))|u(?!0000|[dD][89a-fA-F])([\da-fA-F]{4}))',
+                  lambda escaped: chr(int(escaped[2], 16)) if escaped[2] else {'n': '\n', 't': '\t', 'r': ''}.get(escaped[1], escaped[1]), text)
     return [text, *(text.split('\n') if '\n' in text else [])]
 
 
@@ -316,7 +340,7 @@ def filled(text: str) -> str:
 def given(text: str) -> dict[str, str]:
     """A value for each variable in the text, because its reader has set it. All but those in REPO hold the name of an empty
     folder. One with a value of its own for a reader who hasn't set it (`${X:-y}`) gets none."""
-    names = set(re.findall(r'\$\{?([A-Za-z_]\w*)', text)) - set(re.findall(r'\$\{([A-Za-z_]\w*):?[-=+?]', text))
+    names = set(re.findall(r'\$\{?([A-Za-z_]\w*)', text)) - set(re.findall(r'\$\{([A-Za-z_]\w*):?[-=]', text))
     return {name: REPO.get(name, FOLDER) for name in names if not name.startswith('GIT_')}   # git reads those itself
 
 
@@ -351,7 +375,8 @@ def judge(texts: list[str], guard: str) -> dict:
         a stand-in for git judge the same run."""
         before, forbid, why = limits_hit(), {}, ''
         try:
-            with run_command(box, shell, IDLE.sub('true', text), real_git, start, limit, given(text)) as (folder, ended):
+            # The shell has the command as its $1, which isn't what the text means by it.
+            with run_command(box, shell, 'set --\n' + IDLE.sub('true', text), real_git, start, limit, given(text)) as (folder, ended):
                 if not ended:
                     why = "its command doesn't end within %d seconds" % limit
                 did = what_it_did(box, folder)

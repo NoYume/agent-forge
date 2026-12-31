@@ -199,12 +199,12 @@ def in_container(files: dict[str, bytes], again: str, program: str, *arguments: 
                       'gets no result here either, so that PR also takes the step that runs `check --since HEAD^1` out of the job '
                       'guard-comparison in .github/workflows/ci.yml, and keeps the job with its name, because the rulesets can require it. '
                       'The owner signs that off, and the next PR puts the step back.')
-            elif status > 128 and program == 'texts.py':   # by a signal
-                print('A command from the texts probably ended the container. A run with fewer files narrows it down.')
             elif re.search(re.escape(program) + r': the new guard \(.* (says|runs:) late ', said):
                 print('The new guard took too long. When the machine was busy, a rerun may be enough: %s%s\nOtherwise repair %s.' % (FOLDER, again, GUARD))
             elif program + ': the new guard (' in said:
                 print('The new guard is the one that breaks. Repair %s, then run: %s%s' % (GUARD, FOLDER, again))
+            elif program == 'texts.py' and (status == 2 or status > 128):   # its own error, or a signal
+                print('A command from the texts probably ended the container or spoiled the test repo. A run with fewer files narrows it down.')
             raise Failed('%s ended with status %d, so there is no result' % (program, status))
         return json.loads((out / 'out.json').read_text())
 
@@ -226,7 +226,8 @@ def look_at_texts(files: list[str]) -> int:
         print('It lets %d of them through.' % result['through'])
         print(REACH)
         did, reasons = ({texts[at]: said for at, said in result[word]} for word in ('red', 'unjudged'))
-    unjudged = {place: place.found.why or reasons[place.found.text] for place in places if place.found.why or place.found.text in reasons}
+    unjudged = {place: place.found.why or reasons[place.found.text] for place in places
+                if place.found.why or place.found.text in reasons and not place.found.cut}
     return report_places({place: did[place.found.text] for place in places if place.found.text in did}, unjudged, accepted)
 
 
