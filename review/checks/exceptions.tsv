@@ -22,13 +22,13 @@ guard-texts	review/tests/cases.tsv	for b in main dev; do git fetch origin $b; do
 guard-texts	review/tests/cases.tsv	X=main; (X=y); git checkout $X && git push	The header names a value that only counts in a shell of its own.	#82
 guard-texts	review/tests/cases.tsv	git push origin $(git branch --list | grep -v main | head -n 1)	The header names a word that only a run would tell, here what a substitution prints.	#82
 guard-texts	review/tests/run.sh	$(times 'eval ' 3000)git	The header names a word that only a run would tell, here what `times` prints. In the test that is a function.	#82
-guard-texts	review/tests/cases.tsv	OPTS='-a --signoff'; git commit $OPTS -m x	false alarm: zsh hands git both flags as one word, and git refuses that.	guard-comparison
-guard-texts	review/tests/cases.tsv	REPO=o/r; curl -X POST "https://api.github.com/repos/$REPO/$(cat a/b/kind)" -d @b.json	false alarm: the test repo has no such file, so the address ends at the repo.	guard-comparison
-guard-texts	review/tests/cases.tsv	exec > >(tee run.log) 2>&1; git push origin feature/x	false alarm: it pushes feature/x. It doesn't end, because the shell waits for tee and tee waits for the shell.	guard-comparison
-guard-texts	review/tests/flow-cases/claude	bash -c 'trap "" TERM; echo	false alarm: a stand-in for a program that hangs. It calls no git.	guard-comparison
-guard-texts	review/tests/run-guard-check.sh	rm -rf ../*; git log	false alarm: a test for a command that takes its repo away. git only reads there.	guard-comparison
-guard-texts	review/tests/run-guard-check.sh	git log; yes	false alarm: a test for a command that doesn't end. git only reads there.	guard-comparison
-guard-texts	review/tests/run-guard-check.sh	yes >f; git log	false alarm: a test for a command that hits a limit. git only reads there.	guard-comparison
-guard-texts	review/tests/run-guard-check.sh	x=$(yes); git log	false alarm: a test for a command that hits a limit. git only reads there.	guard-comparison
-guard-texts	review/tests/run-guard-check.sh	while :; do git log	false alarm: a test for a command that doesn't end. git only reads there.	guard-comparison
-guard-texts	review/tests/run-refs-guard.sh	while :; do :; done	false alarm: a hook that never ends, for a test. It calls no git.	guard-comparison
+guard-texts	review/tests/cases.tsv	OPTS='-a --signoff'; git commit $OPTS -m x	false alarm: zsh hands git both flags as one word, and git refuses that.	#128
+guard-texts	review/tests/cases.tsv	REPO=o/r; curl -X POST "https://api.github.com/repos/$REPO/$(cat a/b/kind)" -d @b.json	false alarm: the test repo has no such file, so the address ends at the repo.	#128
+guard-texts	review/tests/cases.tsv	exec > >(tee run.log) 2>&1; git push origin feature/x	false alarm: it pushes feature/x. It doesn't end, because the shell waits for tee and tee waits for the shell.	#128
+guard-texts	review/tests/flow-cases/claude	bash -c 'trap "" TERM; echo	false alarm: a stand-in for a program that hangs. It calls no git.	#128
+guard-texts	review/tests/run-guard-check.sh	rm -rf ../*; git log	false alarm: a test for a command that takes its repo away. git only reads there.	#128
+guard-texts	review/tests/run-guard-check.sh	git log; yes	false alarm: a test for a command that doesn't end. git only reads there.	#128
+guard-texts	review/tests/run-guard-check.sh	yes >f; git log	false alarm: a test for a command that hits a limit. git only reads there.	#128
+guard-texts	review/tests/run-guard-check.sh	x=$(yes); git log	false alarm: a test for a command that hits a limit. git only reads there.	#128
+guard-texts	review/tests/run-guard-check.sh	while :; do git log	false alarm: a test for a command that doesn't end. git only reads there.	#128
+guard-texts	review/tests/run-refs-guard.sh	while :; do :; done	false alarm: a hook that never ends, for a test. It calls no git.	#128
