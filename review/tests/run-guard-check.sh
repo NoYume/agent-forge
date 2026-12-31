@@ -1008,6 +1008,7 @@ ended "a looser guard" 1 "guard: changed since $(g rev-parse --short=12 HEAD~3):
   "Not covered, only in review/tests/cases.tsv: pushes and commits by GitHub's API, a merge, a pull, an update-ref, a symbolic-ref or a renamed branch that changes main, master or dev, a PR into main, the variables of the git hook, labels by GraphQL,"
 is "a looser guard: the red message comes last" "$(cat "$tmp/want")" "$(tail -n 9 "$c/said")"
 lacks "a looser guard: what both let through" 'merge 7'
+lacks "a looser guard: what this PR opens stays in the sets" 'does not name'
 c=$tmp/run2; rc=$(cat "$c/rc")
 ended "a stricter guard" 0 'Newly let through: 0 forbidden commands.' 'Newly refused: 1 harmless command.' 'merges, reads: gh pr view 5'
 lacks "a stricter guard" 'lets through a command' 'merge 7' 'merge 5'
