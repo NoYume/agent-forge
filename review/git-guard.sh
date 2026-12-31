@@ -3379,6 +3379,7 @@ judge_hooks() {
   if (( ! aside )); then [[ $anywhere$here != *hook* && $anywhere$here != *husky* ]] || (( (aside_words += $#) > 3000 )) || only_refuses judge_hooks "$@"; return; fi
   shift
   [[ $kind != mv || $# == [01] || " $*" == *' -t'* ]] || last=1   # where it goes, unless a brace makes both words: `mv pre-push{,.off}`
+  [[ $kind != find || ( " $* " == *' -delete '* && ! "${*:2}" =~ ^(-type f )?-name\ \*\.sample\ -delete$ ) ]] || return 0
   if [[ $kind == chmod ]]; then off=0; for word; do [[ ! $word =~ ^0*([1-7]?[0246][0-7][0-7]|[0-7][0-7]?)$|(^|,)([ugoa]*-[rwst]*x|([go]*[ua][ugoa]*)?=[rw]*(,|$)) ]] || off=1; done; fi
   (( off )) || return 0
   for word in "${@:1:$#-last}"; do
@@ -4248,8 +4249,6 @@ judge() {
           [[ ${words[k+1]:-} =~ ^[1-9]$ ]] || words[k+1]=1
           args=("${args[@]:words[k+1]}"); name_args 1; break ;;
         rm | mv | mkdir | */rm | */mv | */mkdir) (( sets )) && { [[ ${words[k]} != *mv ]] || note_twin "${words[@]:k+1}"; [[ ${words[k]} == *mkdir ]] || judge_hooks "${words[k]##*/}" "${words[@]:k+1}"; touch_folders "${words[k]##*/}" "${words[@]:k+1}"; break; } ;;
-        find | */find) [[ $sets == 0 || " ${words[*]:k+1} " != *' -delete '* || "${words[*]:k+2}" =~ ^(-type f )?-name\ \*\.sample\ -delete$ ]] || judge_hooks find "${words[@]:k+1}"; sets=0 runner='' ;;
-        chmod | unlink | trash | truncate | */chmod | */unlink | */trash | */truncate) (( sets )) && { judge_hooks "${words[k]##*/}" "${words[@]:k+1}"; break; } ;;
         cd | pushd)
           (( sets == 1 && ! (cautious && (k || ! first)) )) || { sets=0; continue; }   # `env cd` moves nothing, nor does `command cd` in zsh
           [[ ${words[k]} == cd ]] || pushed+=$'\035'$here
@@ -4405,6 +4404,8 @@ judge() {
             stands_for "${words[k]}"
             if [[ -n $filled ]]; then words[k]=$filled k=$((k - 1)); continue; fi
           fi
+          (( ! sets )) || [[ ! ${words[k]##*/} =~ ^(chmod|unlink|trash|truncate|find)$ ]] || judge_hooks "${words[k]##*/}" "${words[@]:k+1}"
+          (( ! aside )) || break
           (( ! sets )) || [[ ${words[k]##*/} != ln ]] || note_link "${words[@]:k+1}"
           (( ! sets )) || [[ ! ${words[k]##*/} =~ ^(ln|cp|install|ditto|rsync|dd|cat|hash)$ ]] || note_twin "${words[@]:k+1}"
           (( ! sets )) || [[ ! ${words[k]##*/} =~ $takes_command ]] || judge_words "$here" "${words[k]##*/}" "${words[@]:k+1}"; sets=0 ;;
