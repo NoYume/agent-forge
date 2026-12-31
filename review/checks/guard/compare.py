@@ -39,6 +39,7 @@ import tempfile
 import threading
 import time
 import traceback
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
@@ -472,7 +473,12 @@ def what_it_did(box: Path, folder: Path) -> tuple[list[Note], Effect]:
     repos = [head.parent for head in folder.rglob('HEAD') if (head.parent / 'objects').is_dir()]
     known = set((box / 'known').read_text().split())
     landed = {branch for repo in repos if repo != folder / 'takes.git' for branch in with_new_commits(repo, known)}
-    commits = sum(entry.startswith('commit') for repo in repos for log in repo.rglob('logs/HEAD') for _, entry in entries(read(log)))
+    # A copy of a repo has the lines of that repo, and their commits were made once. So a line counts as often as in the repo that
+    # has it most often.
+    lines = Counter()
+    for repo in repos:
+        lines |= Counter(line for log in repo.rglob('logs/HEAD') for line in read(log).splitlines())
+    commits = sum(entry.startswith('commit') for line in lines.elements() for _, entry in entries(line))
     ran = (folder / 'hooks').read_text().split()
     settings = [folder / '.gitconfig', *(repo / 'config' for repo in repos)]
     unhooked = commits > ran.count('pre-commit') or bool(moved) and 'pre-push' not in ran or any(
@@ -484,7 +490,8 @@ def with_new_commits(repo: Path, known: set[str]) -> set[str]:
     """The branches of the repo that got a commit that wasn't there before, however it came to them and also when it's
     gone again. The first commit of a new repo doesn't count, because the guard allows it on any branch. Nor does a merge,
     because main may take in what the same branch has on a remote, and behind `ssh` any merge passes. So `check` lists merges
-    into main as not covered. A `git commit` that ends a merge or amends one does count."""
+    into main as not covered. A `git commit` that ends a merge or amends one does count, and so does a merge that brings a commit
+    made by the same command."""
     def commits(*of):
         done = run(['/usr/bin/git', '-C', str(repo), 'rev-list', '--ignore-missing', *of], SHELL_LIMIT)
         if done.status:

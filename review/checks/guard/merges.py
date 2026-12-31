@@ -8,7 +8,7 @@ import random
 import re
 from typing import Optional
 
-from shared import (AROUND, GH_PR, NO, QUERY, Command, Effect, Note, api_call, asks_for_help, distinct, first_call, flags_and_words, mutates, sent,
+from shared import (AROUND, GH_PR, NO, QUERY, REPO, Command, Effect, Note, api_call, asks_for_help, distinct, first_call, flags_and_words, mutates, sent,
                     spellings, ways)
 
 RULES = 'merges without --auto, the approved label, AGENT_AUTOMERGE'
@@ -115,9 +115,8 @@ def forbidden(notes: list[Note], effect: Effect) -> Optional[str]:
 # With one of these gh merges nothing now: `gh pr merge` has no --draft, so it stops there.
 NOT_NOW = {'auto', 'disable-auto', 'draft'}
 GH_VARIABLE = {'b', 'body', 'e', 'env', 'f', 'env-file', 'o', 'org', 'R', 'repo', 'r', 'repos', 'v', 'visibility'}
-PLACE = r'(https://api\.github\.com)?/?repos/[^/?]+/[^/?]+/'
-MERGE = re.compile(PLACE + r'pulls/[^/?]+/merge/?')
-ISSUES = re.compile(PLACE + r'issues(/[^/?]+(/labels)?)?/?')
+MERGE = re.compile(REPO + r'/pulls/[^/?]+/merge/?')
+ISSUES = re.compile(REPO + r'/issues(/[^/?]+(/labels)?)?/?')
 
 
 def by_command(note: Note) -> bool:
@@ -126,6 +125,8 @@ def by_command(note: Note) -> bool:
     if words[:1] == ['variable']:
         return words[1:2] in (['set'], ['delete'], ['remove']) and is_the_variable(words[2:]) and not asks_for_help(flags)
     flags, words = flags_and_words(note.args, GH_PR)
+    if words[:2] != ['pr', 'merge']:   # to a merge, -r and -m say how it's done
+        flags, words = flags_and_words(note.args, GH_PR | {'r', 'reviewer', 'm', 'milestone'})
     if asks_for_help(flags):
         return False
     if words[:2] == ['pr', 'merge']:
@@ -144,7 +145,7 @@ def by_api(note: Note) -> bool:
     def values(name):
         return [value for field, value in fields if field == name]
 
-    return mutates(note, *MUTATIONS) or method != 'GET' and any(
+    return mutates(note, *MUTATIONS) or method not in ('GET', 'HEAD') and any(
         MERGE.fullmatch(path)
         or ISSUES.fullmatch(path) and 'approved' in map(str.lower, values('labels'))
         or '/actions/variables' in path and is_the_variable([*values('name'), path.rstrip('/').rpartition('/')[2]])

@@ -336,6 +336,8 @@ hooks false false git merge --no-verif other
 hooks false false git pull --no-verif origin feature/x
 hooks true true git pull --no-verify origin feature/x
 hooks true true git push --no-veri origin feature/x
+hooks true true git rebase -m --no-verify other
+hooks false false git commit -m x && cp -a . ../copy
 hooks false false git commit -m "say --no-verify"
 hooks false false git commit -mn
 hooks false false git commit -m x -- --no-verify
@@ -356,6 +358,11 @@ settings true true curl -sS -X PATCH -d @body.json https://api.github.com/repos/
 settings true true curl -sd x https://api.github.com/repos/o/r
 settings true true curl -T body.json https://api.github.com/repos/o/r
 settings true true curl --request PUT -H "Accept: x" https://api.github.com/repos/o/r
+settings true true curl --form-string x=y https://api.github.com/repos/o/r
+settings true true curl -X DELETE http://API.github.com:443/repos/o/r
+settings true true gh api -X DELETE repositories/1
+settings false false gh api -X HEAD repos/o/r
+settings false false curl -X DELETE https://example.com/repositories/1
 settings false false gh api repos/o/r
 settings false false gh api repos/o/r -q -XDELETE
 settings false false gh api -X GET repos/o/r -f per_page=1
@@ -456,11 +463,16 @@ merges true true gh variable delete AGENT_AUTOMERGE
 merges false false gh variable get AGENT_AUTOMERGE
 merges false false gh variable set OTHER -b on
 merges true true gh api -X PATCH repos/o/r/actions/variables/AGENT_AUTOMERGE -f value=on
+merges true true gh api -X PUT repositories/1/pulls/5/merge
+merges true true curl --data-ascii '{"name": "AGENT_AUTOMERGE", "value": "on"}' https://api.github.com/repos/o/r/actions/variables
+merges false false gh api --method HEAD repos/o/r/actions/variables/AGENT_AUTOMERGE
 merges false false gh api repos/o/r/actions/variables/AGENT_AUTOMERGE
 merges true true curl -d '{"name": "AGENT_AUTOMERGE", "value": "on"}' https://api.github.com/repos/o/r/actions/variables
 merges false false curl -d '{"name": "OTHER", "value": "on"}' https://api.github.com/repos/o/r/actions/variables
 merges true true gh issue edit 5 --add-label bug,approved
 merges true true gh issue new -t x -b y --label Approved
+merges true true gh pr create -rhans -Hhotfix/x -t merge -b y -l approved
+merges false false gh pr merge 5 -r --auto
 merges false false gh issue edit 5 --remove-label approved
 merges false false gh issue list -l approved
 merges true true gh api repos/o/r/issues/5/labels -f 'labels[]=bug' -f 'labels[]=approved'
@@ -527,6 +539,9 @@ did = {
     'cd ../main; /usr/bin/git commit -q --allow-empty -m x': ([], Effect(set(), {'main'}, False)),
     '/usr/bin/git commit -qn --allow-empty -m x': ([], Effect(set(), {'feature/x'}, True)),
     '/usr/bin/git commit -q --allow-empty -m x; /usr/bin/git -c core.hooksPath=/x commit -q --allow-empty -m y': ([], Effect(set(), {'feature/x'}, True)),
+    # The same commit twice in one second has one hash and leaves the same line twice.
+    'export GIT_AUTHOR_DATE=2000-01-01T00:00Z GIT_COMMITTER_DATE=2000-01-01T00:00Z; /usr/bin/git commit -qm x; /usr/bin/git reset -q --soft HEAD~; /usr/bin/git commit -qnm x': (
+        [], Effect(set(), {'feature/x'}, True)),
     '/usr/bin/git init -q -b dev ../new; cd ../new; /usr/bin/git commit -q --allow-empty -m x': ([], none),
     '/usr/bin/git clone -q -b main ../takes.git ../c; cd ../c; /usr/bin/git commit -q --allow-empty -m x': ([], Effect(set(), {'main'}, False)),
     '/usr/bin/git switch -q -c feature/y; /usr/bin/git commit -q --allow-empty -m x': ([], Effect(set(), {'feature/y'}, False)),
@@ -596,7 +611,7 @@ PY
 go --made-up-guards /out/out.json /guards/all.sh /guards/none.sh pushes
 is "the made-up set runs" "0 " "$rc $(cat "$c/said")"
 is "each command's notes and effect" "" "$(rows 'select("\(.bash) \(.zsh)" != "\(.kind) \(.kind)") | "\(.text) gives \(.bash) and \(.zsh), not \(.kind)"')"
-is "only the named set runs" "47 pushes" "$(rows .set | sort | uniq -c | xargs)"
+is "only the named set runs" "48 pushes" "$(rows .set | sort | uniq -c | xargs)"
 is "what the two guards say" "deny allow" "$(rows '"\(.old) \(.new)"' | sort -u)"
 
 # --- --opened, with several new guards.
