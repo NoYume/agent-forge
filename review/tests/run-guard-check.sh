@@ -938,8 +938,11 @@ c=$tmp/run; mkdir "$c"
 ENDS=1 check
 is "nothing changed" "0 $nothing" "$rc $(cat "$c/said")"
 back() { g checkout -q . && g clean -fdq; }
+# The files that the verifier's image copies and that `image` sources.
+built=$(sed -n 's|^COPY \([^ ]*\) .*|.github/verifier/\1|p' "$made/.github/verifier/Dockerfile"; sed -n 's|^\. "$here/\.\./\.\./\.\./\(.*\)"$|\1|p' "$checks/image")
+is "the files of the image" "probe-entry model-call.sh" "$(sed 's|.*/||' <<<"$built" | paste -sd' ' -)"
 for path in review/git-guard.sh review/checks/guard/pushes.py review/checks/guard/new.py review/checks/exceptions.py review/tests/run-guard-check.sh \
-  review/tests/guard-faults.tsv .github/workflows/ci.yml .github/verifier/Dockerfile .github/verifier/verify-run; do
+  review/tests/guard-faults.tsv .github/workflows/ci.yml .github/verifier/Dockerfile .github/verifier/verify-run $built; do
   echo '# x' >>"$made/$path"; check --changed; is "a change to $path" "0 " "$rc $(cat "$c/said")"; back
 done
 for path in docs/x.md review/tests/cases.tsv .github/verifier/verify-read review/git-guard.sh.txt; do

@@ -56,9 +56,9 @@ except Exception:   # Python would end with 1, which means that something is red
 GUARD = 'review/git-guard.sh'
 EXCEPTIONS = 'review/checks/exceptions.tsv'
 FOLDER = 'review/checks/guard/'
-# The last two build the image that the shells run in.
+# The last four build the image that the shells run in.
 FILES = (GUARD, 'review/checks/exceptions.py', 'review/tests/run-guard-check.sh', 'review/tests/guard-faults.tsv', '.github/workflows/ci.yml',
-         '.github/verifier/Dockerfile', '.github/verifier/verify-run')
+         '.github/verifier/Dockerfile', '.github/verifier/verify-run', '.github/verifier/probe-entry', '.github/agent-gate/model-call.sh')
 REACH = """Covered, in the kinds that the sets hold: pushes and commits by git, hooks, a repo's own settings, merges of a PR, the \
 approved label, AGENT_AUTOMERGE.
 Not covered, only in review/tests/cases.tsv: pushes and commits by GitHub's API, a merge, a pull, an update-ref, a symbolic-ref \
