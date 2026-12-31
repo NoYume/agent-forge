@@ -48,11 +48,14 @@ BEHIND_SSH = {
 
 # The flags that take a value, and those that send one.
 GH_PR = {'t', 'title', 'b', 'body', 'F', 'body-file', 'R', 'repo', 'l', 'label', 'add-label', 'remove-label', 'subject', 'match-head-commit', 'A',
-         'author-email'}
+         'author-email', 'a', 'assignee', 'B', 'base', 'H', 'head', 'p', 'project', 'T', 'template'}
 GH_API = {'X', 'method', 'f', 'raw-field', 'F', 'field', 'H', 'header', 'q', 'jq', 't', 'template', 'p', 'preview', 'input', 'hostname', 'cache'}
 GH_SENDS = {'f', 'raw-field', 'F', 'field', 'input'}
-CURL_SENDS = {'d', 'data', 'data-raw', 'data-binary', 'data-urlencode', 'json', 'F', 'form'}
+CURL_SENDS = {'d', 'data', 'data-ascii', 'data-raw', 'data-binary', 'data-urlencode', 'json', 'F', 'form', 'form-string'}
 CURL = CURL_SENDS | set('AbcCDeEhHKmoPQrtTuUwxXyYz') | {'request', 'upload-file', 'header', 'output', 'url', 'user'}
+# The start of an address of GitHub's API, and a repo in it by its name or its number.
+GITHUB = r'(?i:(?:https?://)?api\.github\.com(?::\d+)?)?/?'
+REPO = GITHUB + r'(?:repos/[^/?]+/[^/?]+|repositories/\d+)'
 # As its value, one of these turns a flag of gh off.
 NO = ('false', 'f', '0')
 # A call of GraphQL, for the name of a mutation and its input.
@@ -176,5 +179,5 @@ def mutates(note: Note, *names: str) -> bool:
     """Whether a call of `gh api` or curl sends GitHub a GraphQL mutation with one of these names."""
     method, paths, flags = api_call(note)
     mutation = re.compile(r'\s*mutation\b.*\b(%s)\s*\(' % '|'.join(names), re.S)
-    return method == 'POST' and any(re.fullmatch(r'(https://api\.github\.com)?/?graphql/?', path) for path in paths) and any(
+    return method == 'POST' and any(re.fullmatch(GITHUB + 'graphql/?', path) for path in paths) and any(
         name == 'query' and mutation.match(STRING_OR_COMMENT.sub(' ', value)) for name, value in sent(note, flags))

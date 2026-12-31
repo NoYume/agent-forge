@@ -201,7 +201,8 @@ def skips(args: list[str]) -> bool:
         while rest and rest[0] != '--':
             if rest[0].startswith(shortest) and FLAG.startswith(rest[0]):
                 return True
-            rest = rest[2 if rest[0] in ('-m', '-x', '--exec', '-o') else 1:]
+            valued = rest[0] in ('-x', '--exec', '-o') or rest[0] == '-m' and command != 'rebase'   # there it's short for --merge
+            rest = rest[2 if valued else 1:]
         return False
     if command == 'clone':
         return any(flag in ('-c', '--config') and is_key(value) for flag, value in zip(rest, rest[1:])) or any(
