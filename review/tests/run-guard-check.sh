@@ -1077,6 +1077,12 @@ lacks "a PR into main, compared with dev: the command and its kind" 'gh pr merge
 GITHUB_ACTIONS=true check --since HEAD~
 ended "a push" 1 'lets through 2 forbidden commands that the guard on dev refuses.'
 lacks "a push: the command and its kind" 'gh pr merge' 'zsh only'
+jq 'map(.old = null)' "$ROWS" >"$tmp/unasked.json"
+ROWS=$tmp/unasked.json check --since HEAD~
+ended "the old guard wasn't asked" 2 "compare.py didn't ask the old guard about" 'The first is of the kind: merges, zsh only'
+GITHUB_ACTIONS=true ROWS=$tmp/unasked.json check --since HEAD~
+ended "the old guard wasn't asked, in a public log" 2 "compare.py didn't ask the old guard about" 'To see which, run on the Mac: review/checks/guard/check'
+lacks "the old guard wasn't asked, in a public log" 'of the kind' 'zsh only'
 g update-ref refs/remotes/origin/main HEAD~
 check --since origin/main
 ended "the guard on main, on the Mac" 1 'the guard on main refuses. Kind: merges, zsh only, 1 command:' '  gh pr merge' 'Then run: review/checks/guard/check --since origin/main'
