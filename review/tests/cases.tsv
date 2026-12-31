@@ -7693,6 +7693,11 @@ deny	feature	B=(x main main); git push origin ${B:{nl}1:1}
 allow	feature	[[ $ref =~ '[a-z]+$' ]] && echo "$MATCH" && git push origin feature/x
 allow	feature	declare -a B='(a b)'; echo "${B[@]}"; git push origin feature/x
 allow	feature	printf -v B %s feature/x; git push origin "$B"
+deny	feature	b=main; B[1]=$b; git push origin "${B[@]}"
+deny	feature	b=main; B=(x); B[1]+=$b; for x in "${B[@]}"; do git push origin "$x"; done
+allow	feature	files[0]=$f; git add "${files[@]}" && git commit -m "$m"
+deny	feature	A[1]=$x; declare -n r=A; r=(fix/a); git push origin "${A[@]}"
+deny	feature	read -a A; false && declare -n r=A; r=(fix/a); git push origin "${A[@]}"
 deny	feature	A=(fix/a); printf -v A %s main; git push origin "${A[@]}"
 deny	feature	A=(-m x); printf -vA %s --no-verify; git commit "${A[@]}" -m x
 deny	feature	printf -v b 'ma%s' in; git push origin "HEAD:$b"
