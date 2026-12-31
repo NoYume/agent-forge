@@ -1964,7 +1964,7 @@ fill_array() {
 }
 # Where such a word passes: refuses an element of an array among the words $1 when the command has one of the words $2 anywhere.
 no_element() { ! may_be "$@" || deny "$flagged_text"; }
-may_be() { [[ $1 == *'${(element)'* ]] && grep -Eqi -- "(^|[^[:alnum:]_-])($2)([^[:alnum:]_-]|\$)" <<<"$anywhere"; }
+may_be() { [[ $1 == *'${(element)'* ]] && LC_ALL=$characters grep -Eqi -- "(^|[^[:alnum:]_-])($2)([^[:alnum:]_-]|\$)" <<<"$anywhere"; }
 # As may_be, for a place where only the element counts: when the command has its array set_for_good, it looks in the words of that.
 known_arrays=' ' other_arrays=' '
 may_hold() {
@@ -1977,7 +1977,7 @@ may_hold() {
     [[ $known_arrays == *" $name "* ]] || { may_be "$@"; return; }
     for each in "${turns[@]}"; do [[ $each != "set_$name="* ]] || text+=$'\n'${each#*=}; done
   done
-  [[ $1 == *'${(element)'* ]] && grep -Eqi -- "(^|[^[:alnum:]_-])($2)([^[:alnum:]_-]|\$)" <<<"$text"
+  [[ $1 == *'${(element)'* ]] && LC_ALL=$characters grep -Eqi -- "(^|[^[:alnum:]_-])($2)([^[:alnum:]_-]|\$)" <<<"$text"
 }
 turns=()   # each value that a variable got
 arrays=0   # 1 once the command fills an array
