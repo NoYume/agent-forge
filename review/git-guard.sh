@@ -865,8 +865,8 @@ fi
 # The Keychain holds the review token and the app's key. Asking whether an item is there is fine.
 # Asking for its value (-w, -g) is not, wherever in the command the item's name and the flag are, and
 # neither is dumping the Keychain.
-if has "${w}security[[:space:]]([^;&|]*[[:space:]])?dump-keychain" ||
-   { has "${w}security[[:space:]]" && has 'claude-review-oauth|agent-forge-app-key' && has '[[:space:]]-[[:alpha:]]*[wg][[:alpha:]]*([^[:alnum:]_-]|$|claude-review-oauth|agent-forge-app-key)'; }; then
+if has "${w}security[[:space:]<>]([^;&|]*[[:space:]])?dump-keychain" ||
+   { has "${w}security[[:space:]<>]" && has 'claude-review-oauth|agent-forge-app-key' && has '[[:space:]]-[[:alpha:]]*[wg][[:alpha:]]*([^[:alnum:]_-]|$|claude-review-oauth|agent-forge-app-key)'; }; then
   deny "The Keychain holds the review token and the app's key. Only agent-repo-setup reads them."
 fi
 
