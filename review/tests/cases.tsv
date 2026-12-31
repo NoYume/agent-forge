@@ -7642,6 +7642,18 @@ deny	feature	f=(a "x --no-verify"); i=1; git commit --file=${f[$i]}
 # Behind env, an element is a variable when each word of the array is one.
 allow	feature	e=(CI=1 CI=0); i=1; env "${e[$i]}" bun test
 allow	feature	e=(CI=1 "NOTE=a b"); i=1; env -u X "${e[$i]}" bun test && git commit -m x
+allow	feature	e=(CI=1 CI=0); i=1; env ${e[$i]} bun test
+deny	feature	e=("A=1 git push origin main"); i=0; env ${e[$i]}
+deny	feature	e=(CI=1 "A=1 git"); i=1; env ${e[$i]} push origin main
+deny	feature	e=(CI=1 "A=1 GIT_CONFIG_COUNT=0"); i=1; env ${e[$i]} git commit -m x
+deny	feature	e=("A=1 B=2" "A=2 B=3"); i=1; env ${e[$i]} git push origin main
+deny	feature	e=("A=1 B=git"); i=0; env ${e[$i]##*=} push origin main
+deny	feature	e=(A=git); i=0; env "${e[$i]#*=}" push origin main
+deny	feature	e=("A=1 B=2"); f=("x git"); i=0; env ${e[$i]}${f[$i]} push origin main
+allow	feature	e=("A=1  B=2" "A=2  B=3"); i=1; env ${e[$i]} bun test
+allow	feature	e=(A=1 A=2); i=0; env ${e[$i+1]} bun test; env "${e[${i}]}" bun test
+allow	feature	e=("A=1 B=2" "A=2 B=3"); for i in "${!e[@]}"; do env ${e[$i]} bun test; done
+allow	feature	e=("A=1 git push origin main"); i=0; env "${e[$i]}" ls
 deny	feature	e=(CI=1 git); i=1; env "${e[$i]}" push origin main
 deny	feature	e=(CI=1 x); i=0; env "${e[$i]}" git push origin main
 deny	feature	e=(CI=1 GIT_CONFIG_COUNT=0); i=1; env "${e[$i]}" git commit -m x
