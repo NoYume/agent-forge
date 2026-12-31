@@ -35,3 +35,6 @@ update-ref isn't judged	update-ref) no_flags -m	update-refs) no_flags -m	updates
 symbolic-ref isn't judged	if [[ ${given[0]:-} == refs/heads/* && -n ${given[1]:-} ]]; then	if false; then	updates	git symbolic-ref refs/heads/main refs/heads/feature/x
 a renamed branch isn't judged	[[ ! $place =~ ^($protected)$ || $aim	[[ $last == *[mM]* || ! $place =~ ^($protected)$ || $aim	updates	git branch -M main
 a copied branch isn't judged	[[ ! $place =~ ^($protected)$ || $aim	[[ $last != *[mM]* || ! $place =~ ^($protected)$ || $aim	updates	git branch -C dev
+the base of a PR isn't judged	|| judge_base "$base" "$repo" ;;	|| true ;;	updates	gh pr create --base main -t x -b y
+the base behind -B isn't known	--base | -B) base=	--base) base=	updates	gh pr edit 5 -B main
+the base of a PR by the API isn't judged	|| judge_base "${each#*=}" "$repo"	|| true	updates	gh api repos/{owner}/{repo}/pulls -f base=main -f head=feature/x -f title=x
