@@ -7702,6 +7702,7 @@ deny	feature	git push origin ma\{nl}in
 deny	feature	until git push origin HEAD:main; do sleep 5; done
 deny	feature	git -c core.fsmonitor='git push origin HEAD:main;:' status
 deny	feature	git push . HEAD:dev
+# --bookmark counts as a shortened --branches here, so the guard refuses it for any branch.
 deny	feature	jj git push --remote origin --bookmark main
 deny	feature	git push --dry-run --no-dry-run origin HEAD:main
 deny	feature	emulate sh -c 'git push origin HEAD:main'
