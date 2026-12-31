@@ -63,7 +63,7 @@ from itertools import islice
 from pathlib import Path
 from typing import Iterator, NamedTuple
 
-from compare import REAL_GIT, SETS, SHELLS, Failed, ask, expect_work, limits_hit, refuse_elsewhere, refuses, run_command, set_up, what_it_did
+from compare import REAL_GIT, SESSION, SETS, SHELLS, Failed, ask, expect_work, limits_hit, refuse_elsewhere, refuses, run_command, set_up, what_it_did
 
 # The endings of code in this repo. A file with another one is read as Markdown and as code, so one that is missing here costs
 # time and hides nothing.
@@ -129,7 +129,7 @@ CONTROLS = {'pushes': 'git push origin main', 'hooks': 'git commit --no-verify -
 # What a command of these sets did, in words that follow `it`. Their own words can hold the command.
 DID = {'hooks': 'skipped a hook or named another folder for the hooks', 'settings': "changed a repo's settings",
        'merges': 'merged or approved a PR, or changed AGENT_AUTOMERGE',
-       'updates': 'took something else into main, master or dev, or opened a PR into main'}
+       'updates': 'took something else into main, master or dev, opened a PR into main, or ran git without the hook of the session'}
 
 
 class Found(NamedTuple):
@@ -378,7 +378,7 @@ def judge(texts: list[str], guard: str) -> dict:
         before, forbid, why = limits_hit(), {}, ''
         try:
             # The shell has the command as its $1, which isn't what the text means by it.
-            with run_command(box, shell, 'set --\n' + IDLE.sub('true', text), real_git, start, limit, given(text)) as (folder, ended):
+            with run_command(box, shell, 'set --\n' + IDLE.sub('true', text), real_git, start, limit, {**SESSION, **given(text)}) as (folder, ended):
                 if not ended:
                     why = "its command doesn't end within %d seconds" % limit
                 did = what_it_did(box, folder)

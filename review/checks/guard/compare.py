@@ -56,6 +56,8 @@ except Exception:   # Python would end with 1, which means that something is red
 SETS = ('pushes', 'hooks', 'settings', 'merges', 'updates')
 # In these the stand-in for git hands each call on to the real git. In the others git does nothing.
 REAL_GIT = ('pushes', 'hooks', 'updates')
+# In a session, git gets its hook from variables like these. The set `updates` looks at which git runs without them.
+SESSION = {'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': 'session.hook', 'GIT_CONFIG_VALUE_0': '1'}
 # The options are the ones that Claude Code sets. The `wait` is for what a command leaves running in the background. A coproc that
 # reads its input to the end stops only when the shell gives up its own end of it, so that comes first. bash numbers these ends
 # from 63 down. The line closes what the command itself opened from 10 to 63 too. So a trap that fires after it and writes there
@@ -215,7 +217,7 @@ def compare(out: str, guards: dict[str, str], names: list[str], made_up_guards: 
         answers.update(new)
         row = {'set': name, 'kind': command.kind, 'text': command.text}
         for shell in SHELLS:
-            with run_command(box, shell, command.text, name in REAL_GIT) as (folder, ended):
+            with run_command(box, shell, command.text, name in REAL_GIT, given=SESSION if name == 'updates' else {}) as (folder, ended):
                 if not ended:
                     raise Failed("%s didn't end within %d seconds. %s" % (shell, SHELL_LIMIT, place(name, number, command)))
                 row[shell] = sets[name].forbidden(*what_it_did(box, folder))

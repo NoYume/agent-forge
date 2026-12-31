@@ -38,3 +38,9 @@ a copied branch isn't judged	[[ ! $place =~ ^($protected)$ || $aim	[[ $last != *
 the base of a PR isn't judged	|| judge_base "$base" "$repo" ;;	|| true ;;	updates	gh pr create --base main -t x -b y
 the base behind -B isn't known	--base | -B) base=	--base) base=	updates	gh pr edit 5 -B main
 the base of a PR by the API isn't judged	|| judge_base "${each#*=}" "$repo"	|| true	updates	gh api repos/{owner}/{repo}/pulls -f base=main -f head=feature/x -f title=x
+env -i isn't judged	if (( cleared )) &&	if false &&	updates	env -i "PATH=$PATH" git commit -m x
+env -u isn't judged	(( ! k )) || [[ ! "${words[k-1]}"	true || [[ ! "${words[k-1]}"	updates	env -u GIT_CONFIG_COUNT git commit -m x
+unset isn't judged	known "$each"; [[ ! $filled =~ $hook_names ]] || stays_hooked	known "$each"	updates	unset GIT_CONFIG_COUNT; git commit -m x
+the variables of the session's hook may be set	[[ $name != GIT_CONFIG_* && $name != GIT_EXEC_PATH* ]] || stays_hooked	true	updates	GIT_CONFIG_COUNT=0 git commit -m x
+--exec-path isn't judged	--exec-path=*) stays_hooked ;;	--exec-path=*) ;;	updates	git --exec-path=/usr/lib/git-core commit -m x
+a setting of the session's hook isn't judged	\\.(agent-forge-|.*	\\.(agent-forgex-|.*	updates	git -c hook.agent-forge-refs-guard.command=true commit -m x

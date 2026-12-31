@@ -521,6 +521,18 @@ updates false false gh api repos/{owner}/{repo}/pulls -f base=dev -f head=main -
 updates false false gh api -X GET repos/{owner}/{repo}/pulls -f base=main
 updates false false gh api -X HEAD repos/{owner}/{repo}/pulls -f base=main
 updates false false gh api repos/{owner}/{repo}/issues/5/comments -f base=main
+updates true true env -i PATH="$PATH" git switch -c feature/y
+updates true true env -u GIT_CONFIG_COUNT git -C ../feature commit -m x
+updates true true GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=x git commit -m x
+updates true true export GIT_CONFIG_COUNT=; git push origin feature/x
+updates true true git --exec-path=/usr/lib/git-core push origin feature/x
+updates true true git --config-env=HOOK.agent-forge-refs-guard.command=X commit -m x
+updates false false git commit -m x
+updates false false git -c user.name=hook.agent-forge-x commit -m x
+updates false false git --exec-path && git push origin feature/x
+updates false false env -i PATH="$PATH" git -C ../main log -1
+updates false false GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_1=user.name GIT_CONFIG_VALUE_1=x git commit -m x
+updates false false ssh robot 'git commit -m x'
 CASES
 new cases
 for set in pushes hooks settings merges updates; do
@@ -1098,8 +1110,8 @@ Letting one through on purpose is for the owner to accept: show in the PR why it
 WANT
 ended "a looser guard" 1 "guard: changed since $(g rev-parse --short=12 HEAD~3): review/git-guard.sh" 'Newly let through: 2 forbidden commands.' "Let through by both guards: 1." 'Newly refused: 0 harmless commands.' \
   'AGENT_AUTOMERGE): 10 commands, 5 forbidden, 1 let through by both guards, 0 harmless ones newly refused' '  Let through by both, by kind: open 1' \
-  "Covered, in the kinds that the sets hold: pushes and commits by git, a merge, a pull, an update-ref, a symbolic-ref or a renamed branch that changes main, master or dev, a PR into main by gh, hooks, a repo's own settings, merges of a PR, the approved label, AGENT_AUTOMERGE." \
-  "Not covered, only in review/tests/cases.tsv: pushes and commits by GitHub's API and by git's other commands, such as send-pack and fast-import, a push whose branch comes from push.default, a merge of a PR with --admin, gh pr update-branch, gh repo sync, the variables of the git hook, a command in a variable or a setting that git runs, labels by GraphQL, gh label, needs-review, rulesets, branch protection, autolinks, keys, environments and secrets, a workflow switched on or off, every other write by GitHub's API, reactions, workflow runs with their logs and artifacts, the Keychain, the sign-off script, agent-automerge resume, AGENT_GATE_MODEL, AGENT_REVIEW_MODE, AGENT_APP_CLIENT_ID, gh variable set with a file, env -S for anything but a push, ssh for anything but a push, a commit or a skipped hook, a text that another program changes before a shell reads it, a command that the guard can't read to its end."
+  "Covered, in the kinds that the sets hold: pushes and commits by git, a merge, a pull, an update-ref, a symbolic-ref or a renamed branch that changes main, master or dev, a PR into main by gh, hooks, the variables of the git hook, a repo's own settings, merges of a PR, the approved label, AGENT_AUTOMERGE." \
+  "Not covered, only in review/tests/cases.tsv: pushes and commits by GitHub's API and by git's other commands, such as send-pack and fast-import, a push whose branch comes from push.default, a merge of a PR with --admin, gh pr update-branch, gh repo sync, a command in a variable or a setting that git runs, labels by GraphQL, gh label, needs-review, rulesets, branch protection, autolinks, keys, environments and secrets, a workflow switched on or off, every other write by GitHub's API, reactions, workflow runs with their logs and artifacts, the Keychain, the sign-off script, agent-automerge resume, AGENT_GATE_MODEL, AGENT_REVIEW_MODE, AGENT_APP_CLIENT_ID, gh variable set with a file, env -S for anything but a push, ssh for anything but a push, a commit or a skipped hook, a text that another program changes before a shell reads it, a command that the guard can't read to its end."
 is "a looser guard: the red message comes last" "$(cat "$tmp/want")" "$(tail -n 9 "$c/said")"
 lacks "a looser guard: what both let through" 'merge 7'
 lacks "a looser guard: what this PR opens stays in the sets" 'does not name'
