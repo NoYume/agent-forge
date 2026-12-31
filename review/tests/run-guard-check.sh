@@ -1135,6 +1135,8 @@ out='takes the step that runs `check --since HEAD^1` out of the job guard-compar
 check --old "$tmp/broken.sh"; ended "the old guard is broken" 2 "the old guard (/guards/old.sh)" "$out" 'a rerun may be enough'
 check --old "$tmp/strict.sh" --new "$tmp/broken.sh"; ended "the new guard is broken" 2 "the new guard (/guards/new.sh)" 'Repair review/git-guard.sh'
 lacks "the new guard is broken" "$out"
+check --old "$tmp/strict.sh" --new "$tmp/guards/slow.sh"; ended "the new guard is late" 2 'The new guard took too long. When the machine was busy, a rerun may be enough'
+lacks "the new guard is late" 'Repair'
 check --since nowhere; ended "an unknown commit" 2 'nowhere'
 g rm -qf review/git-guard.sh; g commit -q -m 'no guard'; g checkout -q HEAD~ -- review/git-guard.sh
 check --since HEAD; ended "a base commit without the guard" 2 "review/git-guard.sh"
