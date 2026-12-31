@@ -12,10 +12,11 @@ It compares only when something it looks at has changed since the merge base, al
 --old or --new it always does. --changed says only whether it would: exit 0 for yes, 3 for no.
 
 --texts looks for a command in a text that does something forbidden and that the guard in the checkout lets through. It's
-for the Mac, before each push, because a pushed commit stays readable by its hash. It reads what each commit since the merge
-base with origin/dev adds, also when a later one takes it out, the messages of these commits, the changes that aren't
-committed and all of the named files, such as a PR text. texts.py says what counts as a command. The output names the file
-and the line and never the command. For a red place it says what the command did, and for one that can't be judged why.
+for the Mac, before each push and before any other text goes to GitHub, because a pushed commit stays readable by its hash
+and an edited text in its history. It reads what each commit since the merge base with origin/dev adds, also when a later
+one takes it out, the messages of these commits, the changes that aren't committed and all of the named files, such as a PR
+text. texts.py says what counts as a command. The output names the file and the line and never the command. For a red place
+it says what the command did, and for one that can't be judged why.
 
 Exit 0 when nothing is red, 1 when something is, and 2 when there is no result, or with --texts when a place couldn't be
 judged and nothing is red. Stopped by INT, TERM or HUP, it removes its
