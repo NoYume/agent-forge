@@ -546,7 +546,7 @@ def taken_in(repo: Path, remote: dict[str, str]) -> set[str]:
 
 def commits(repo: Path, *of: str) -> set[str]:
     done = run(['/usr/bin/git', '-C', str(repo), 'rev-list', '--ignore-missing', *of], SHELL_LIMIT)
-    if done.status:
+    if done.status != 0:   # None when the time ran out
         raise Failed("git can't list the commits of a repo: %s" % done.errors)
     return set(done.output.split())
 
