@@ -7599,6 +7599,63 @@ deny	feature	B=(x main main); git push origin ${B:{nl}1:1}
 allow	feature	[[ $ref =~ '[a-z]+$' ]] && echo "$MATCH" && git push origin feature/x
 allow	feature	declare -a B='(a b)'; echo "${B[@]}"; git push origin feature/x
 allow	feature	printf -v B %s feature/x; git push origin "$B"
+deny	feature	A=(fix/a); printf -v A %s main; git push origin "${A[@]}"
+deny	feature	A=(-m x); printf -vA %s --no-verify; git commit "${A[@]}" -m x
+deny	feature	printf -v b 'ma%s' in; git push origin "HEAD:$b"
+deny	feature	b=ma; printf -v b %sin "$b"; git push origin "$b"
+deny	feature	printf -v c %s 'git push origin main'; $c
+allow	feature	b=fix/a; printf -v b %s x; git push origin "$b"
+deny	feature	A=(x main); printf -v A %s fix/a; git push origin "${A[@]}"
+deny	feature	b=main; false && printf -v b %s x; git push origin "$b"
+deny	feature	b=main; false && printf -v b %s x; git push origin "${b%y}"
+allow	feature	printf -v b 'fix/%s' "$n"; git push origin "$b"
+allow	feature	for i in 1 2; do printf -v n %02d $i; echo $n; done; printf -v t '%(%F)T' -1; git commit -m "$t"
+allow	feature	printf '%s\n' -v main; git push origin feature
+deny	feature	f="--no-verify"; false && printf -v f %s -q; git commit $f -m x
+deny	feature	f="--no-verify"; (printf -v f %s -q); git commit "$f" -m x
+deny	feature	l=approved; false && printf -v l %s bug; gh pr edit 5 --add-label "$l"
+deny	feature	l=approved; (printf -v l %s bug); gh pr edit 5 --add-label "$l"
+deny	feature	b="origin main"; false && printf -v b %s x; git push $b
+deny	feature	b=xmain; false && printf -v b %s y; git push origin "${b#x}"
+deny	feature	d=../main/; false && printf -v d %s ../feature; git -C "${d%/}" commit -m x
+deny	with_dev	b=xmain; (printf -v b %s dev); gh pr create -B "${b#x}" --title x --body y
+deny	feature	flags=--no-verify; [[ -n $CI ]] && printf -v flags %s -q; git commit $flags -m x
+deny	feature	flags=--no-verify; if [[ -n $CI ]]; then printf -v flags %s -q; fi; git commit $flags -m x
+deny	feature	label=approved; if [[ -n $CI ]]; then printf -v label %s bug; fi; gh pr edit 5 --add-label "$label"
+deny	feature	method=DELETE; if [[ -n $CI ]]; then printf -v method %s GET; fi; gh api -X "$method" repos/o/r/rulesets/5
+deny	feature	q="--no-verify"; x=$(printf -v q %s -q); git commit $q -m x
+deny	feature	q="--no-verify"; printf -v q %s -q | cat; git commit $q -m x
+deny	feature	q="--no-verify"; printf -v q %s -q & git commit $q -m x
+deny	feature	q="--no-verify"; bash -c 'printf -v q %s -q'; git commit $q -m x
+deny	feature	q="--no-verify"; f() { printf -v q %s -q; }; git commit $q -m x
+deny	feature	q="--no-verify"; f() { local q; printf -v q %s -q; }; f; git commit $q -m x
+deny	feature	refs="origin main"; if [[ -n $CI ]]; then printf -v refs %s x; fi; git push $refs
+deny	feature	b=--no-verify; printf -v b '%s' "$(cat f)"; git commit $b -m x
+deny	feature	b=--no-verify; printf -v b '%s' "$x"; git commit $b -m x
+deny	feature	A=(pr merge 5); printf -v A %s pr; gh "${A[@]}"
+deny	feature	A=(../main commit -m x); printf -v A %s ../main; git -C "${A[@]}"
+deny	feature	A=(checkout main); printf -v A %s checkout; git "${A[@]}" && git commit -m x
+deny	feature	args=(checkout main); printf -v args %s switch; git "${args[@]}"; git commit -m x
+deny	feature	printf -v b -- %s main; git push origin "$b"
+deny	feature	printf -v b -- main; git push origin "$b"
+deny	feature	printf -v b %b main; git push origin "$b"
+deny	feature	printf -v b %q main; git push origin "$b"
+deny	feature	printf -v b '%.4s' mainx; git push origin "$b"
+deny	feature	A=(x); printf -v A %s main; git checkout "${A[@]}" && git commit -m x
+deny	feature	printf -v b '%s\n' main; git push origin $b
+deny	feature	printf -v b '%s%s' ma in; git push origin $b
+deny	feature	b=main; printf -v b "%s" fix/a; git push origin $b
+allow	feature	printf -v b "%s" fix/a; git push origin $b
+allow	feature	printf -v ts '%(%s)T' -1; git commit -m "at $ts"
+allow	feature	printf -v ts '%d' 5; git push origin "fix/$ts"
+deny	feature	n=GIT_CONFIG_COUNT; printf -v "$n" 0; git fetch
+deny	feature	A=(fix/a main); i=1; printf -v x %s "${A[$i]}"; git push origin "$x"
+deny	feature	A=(fix/a main); for i in 0 1; do printf -v x 'HEAD:%s' "${A[$i]}"; git push origin "$x"; done
+deny	feature	A=(x main); i=1; printf -v d '../%s' "${A[$i]}"; cd "$d" && git commit -m x
+deny	feature	A=(x approved); i=1; printf -v l %q "${A[$i]}"; gh pr edit 5 --add-label "$l"
+allow	feature	A=(a main); i=1; printf -v x 'fix/%s' "${A[$i]}"; git push origin "$x"
+allow	feature	A=(a b); i=1; printf -v m 'fix: %s' "${A[$i]}"; git commit -m "$m"
+allow	feature	b=fix/a; printf -v b %s fix/b; A=(1 2); echo "${A[$i]}"; git push origin "$b"
 allow	feature	note="(first)"; git commit -m "$note"
 # An element without quotes may be several words, so its start rules nothing out.
 deny	feature	N=(a "a main" "a main"); i=1; git push origin fix/${N[$i]}
