@@ -6517,6 +6517,10 @@ allow	feature	(( flags &= ~1 )); (( flags <<= 2 )); git commit -m x
 deny	feature	(( n <= 5 )) && git push origin main
 deny	feature	(( n &= 5 )); git push origin main
 deny	feature	(( n <<= 2 )); git push origin main
+deny	feature	( "[[" x; git push origin main>=f )
+deny	feature	( \[[ x; git push origin main>>=f )
+deny	feature	([[ -n $x ]]; git push origin main>=f)
+allow	feature	( "[[" x; git push origin feature/x>=f )
 deny	feature	[[ $a <= $b ]] || git push origin main
 allow	feature	[[ -f a ]] &>/dev/null; git commit -m x
 allow	feature	for ((i=0; i<=3; i++)); do git fetch; done
@@ -7336,6 +7340,7 @@ deny	feature	in() { local -n i=$1; i+=("$2"); }; out() { local -n o=$1; in o mai
 allow	feature	trim() { local -n v=$1; v=${v%x}; }; b=fix/ax; trim b; git push origin "$b"
 allow	feature	declare -n a=b; declare -n b=a; git push origin feature/x
 allow	feature	count() { local -n n=$1; n=$((n+1)); }; i=0; count i; git commit -m "try $i"
+deny	feature	B=(x main); i=1; x="${B[$i]}"; s() { local -n o=$1; o="fix/${B[$i]}"; }; [ "$P" ] && s x; git push origin "$x"
 deny	feature	git push origin $A[(r)main]
 deny	feature	A=(x main); git push origin ${A:1:1}
 deny	feature	A=(x main); git push origin ${A[ $i ]}
@@ -7761,6 +7766,12 @@ deny	feature	A=(x approved); i=1; printf -v l %q "${A[$i]}"; gh pr edit 5 --add-
 allow	feature	A=(a main); i=1; printf -v x 'fix/%s' "${A[$i]}"; git push origin "$x"
 allow	feature	A=(a b); i=1; printf -v m 'fix: %s' "${A[$i]}"; git commit -m "$m"
 allow	feature	b=fix/a; printf -v b %s fix/b; A=(1 2); echo "${A[$i]}"; git push origin "$b"
+deny	feature	B=(x main); i=1; x="${B[$i]}"; if [ -n "$P" ]; then printf -v x 'fix/%s' "${B[$i]}"; fi; git push origin "$x"
+deny	feature	B=(x --no-verify); i=1; f="${B[$i]}"; [ "$q" ] && printf -v f -- '-m%s' "${B[$i]}"; git commit "$f" -m x
+deny	feature	C=("git status" "git push origin main"); for i in 0 1; do c=${C[$i]}; [ -n "$DRY" ] && printf -v c 'echo %s' "$c"; eval "$c"; done
+deny	feature	A=(x main); i=1; x="${A[$i]}"; [ "$P" ] && printf -v x fix/a; git push origin "$x"
+deny	feature	A=(x main); i=1; x="${A[$i]}"; [ "$P" ] && printf -v x '%05d' 3; git push origin "$x"
+allow	feature	A=(fix/a fix/b); for i in 0 1; do printf -v x '%s-2' "${A[0]}"; git push origin "${x}"; done
 allow	feature	note="(first)"; git commit -m "$note"
 # An element without quotes may be several words, so its start rules nothing out.
 deny	feature	N=(a "a main" "a main"); i=1; git push origin fix/${N[$i]}

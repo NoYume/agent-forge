@@ -115,15 +115,16 @@
 #     a `curl` address that has no `repos/` after it. Nor a GraphQL query from a file, the names read by `jq` in another way
 #     than `.reactions.url`, and other programs (`wget`).
 #   - Other forms that aren't seen are kept outside of this repo.
-#   - The guard reads a command up to six times: once working out its loops, patterns, operators and folders, once taking
+#   - The guard reads a command up to seven times: once working out its loops, patterns, operators and folders, once taking
 #     each of those for a word that only a run would tell, twice taking an element of an array for such a word, where the
 #     numbers count from 1 as in zsh or from 0 as in bash, and once taking what may be so: the word of a `${X:+word}` or a
 #     `${A[0]:-word}` as given, a word that may be empty as no word (`git checkout $F main`), a substitution for what an
 #     `echo` in it prints, and a clone into a folder that is there as one that works when something in front of it may have
 #     emptied the folder. The sixth takes what a shell may do besides: a `printf -v` that sets its variable, a `"${=A}"` that zsh
 #     cuts in spite of the quotes, a `${A[@]}` without quotes that is cut at the blanks of its words, and a write through a second
-#     name (`declare -n`). A command that takes more than one to see through gets by, such as a `break` that skips a
-#     checkout, and then `git $(echo commit)`.
+#     name (`declare -n`). The seventh takes an element of an array for a word that only a run would tell once more, and follows
+#     where these put it. A command that takes more than one to see through gets by, such as a `break` that skips a checkout, and
+#     then `git $(echo commit)`.
 #     A command that goes into a folder behind a link that it makes is also read as if the `ln` worked.
 #   - The guard judges up to 100 commands: calls of git and curl, a `cd`, a `mkdir` and the like, but not an `echo` or a
 #     `make`. The `$(` or `(` and the `)` around one count too, so 40 lines with `x=$(git log ...)` are too many. A longer
@@ -995,7 +996,7 @@ ends_in_n='[[:space:]]["'"'"']?-[aeiopqsvz]*n[aeiopqsvz]*([cCFmStu][^)`;|&}]*)?[
 # when there is more to judge than the hook's time allows: 100 lines, or 5000 words in one command.
 read_commands() {
   printf '%s' "$1" 2>/dev/null | LC_ALL=C other_names="${twins[*]%%=*}" awk -v cautious="$2" -v reacts="$3" -v all="${4:-0}" -v takes_value="$takes_value" -v takes_command="$takes_command" -v ends_in_n="$ends_in_n\$" \
-    -v stand_in="$stand_in" -v judged_command="$judged_command" -v elements="$elements" -v adds="$(( adds || elements ))" '
+    -v stand_in="$stand_in" -v judged_command="$judged_command" -v elements="$elements" -v adds="$(( adds || follows ))" '
   # A word grows in parts, so that a long one is not copied once per character. loose is 1 when it has a variable, a
   # substitution or a brace outside quotes: a shell may cut it into several words, so it is printed after a \034.
   function add(s) { part = part s; has = 1; if (length(part) > 250) { word = word part; part = "" } }
@@ -1167,7 +1168,8 @@ read_commands() {
     if (line ~ /^(\037(if|while|until|then|do|else|elif|time|!|\{))*\037\[\[(\037|$)/) tests[d + 0] = 1
     if (line ~ /\037\]\](\037|$)/) tests[d + 0] = 0
     if (sums) gsub(/\002/, "", line)
-    if (adds && line ~ /\037(mapfile|readarray|read|printf\037-v[^\037]*|set\037[-+][A-Za-z]*A)(\037|$)|\037\034?[{]?[A-Za-z_][A-Za-z0-9_]*\[[^\037]*\]\+?=/) sets = 2   # it may fill an array
+    if ((elements || adds) && line ~ /\037(mapfile|readarray|read|printf\037-v[^\037]*|set\037[-+][A-Za-z]*A)(\037|$)|\037[{]?[A-Za-z_][A-Za-z0-9_]*\[[^\037]*\]\+?=/) sets = 2   # it may fill an array
+    if (adds && line ~ /\037\034[{]?[A-Za-z_][A-Za-z0-9_]*\[[^\037]*\]\+?=/) sets = 2
     second = adds && line ~ /\037(declare|typeset|local)\037(.*\037)?-[A-Za-z]*n[A-Za-z]*\037/; if (second) sets = 1   # `local -n r=$1`
     if (other != "" && !others++) { out[++m] = "other"; free++ }
     other = ""
@@ -1257,7 +1259,7 @@ read_commands() {
     # So that a long script is judged in time.
     if (replayed > 100 && given !~ ("[\037\/:](main|master|dev|" substr(judged_command, 2) "(\037|$)") &&
       tolower(given) !~ /approved|needs-review|graphql|\037(-x|--method|--request|(dis|en)able|repo|label|workflow|variable|secret|ruleset|rs|(ssh|gpg)-key)/) return
-    split("", by_ssh); if (!adds) gsub(/\034/, "", args); gsub(/\034/, "", given); out[++m] = "args" args; free += 2; n = split(bodies, ends, " ")
+    split("", by_ssh); if (!elements && !adds) gsub(/\034/, "", args); gsub(/\034/, "", given); out[++m] = "args" args; free += 2; n = split(bodies, ends, " ")
     for (j = 1; j < n; j += 2) for (k = ends[j]; k <= ends[j + 1]; k++) {
       if (out[k] ~ /^text/) continue
       x = out[k]; if (k in sure) sub(/^run\037/, "run\037" outer chain ".", x)
@@ -1369,7 +1371,7 @@ read_commands() {
     else if (kinds[d] != "(" || redirect != "") {   # a long one is left out, but for an -S in it: what it runs is printed already
       # One that holds a flag that skips hooks, or the hooks key, is kept whole, up to 2000 characters, so that it gets
       # the answer of a short one. Not beside an --auto, which a merge has to have as its own word.
-      t = printing(starts[d], i)
+      t = adds ? printing(starts[d], i) : substr($0, starts[d], i - starts[d] + 1)
       whole = i - starts[d] < 2000 && t !~ /--auto/ && tolower(t) ~ /--no-v|core\.hookspath|[ \t\n"\047=(]-[aeiopqsvz]*n[aeiopqsvz]*[cfmstu \t\n"\047)`;|&}]/
       if (i - starts[d] < 200 || whole) { s = t; gsub(/\n/, "\036", s) }
       else if (has_env && t ~ /[ \t\n"\047]-([0iv]*S|-s(p[a-z-]*)?[= \t\n)`"\047;|&<>])/) option = " -S"
@@ -1482,7 +1484,7 @@ read_commands() {
         continue
       }
       if (c == "#" && !has) { while (i < n && C[i + 1] != "\n") i++; continue }
-      if (c ~ /[&|<>]/ && d && tests[d] == 1 && (C[i + 1] == "=" || C[i + 1] C[i + 2] == c "=")) { add(c); if (C[++i] != "=") add(C[i++]); add("="); continue }   # in a sum
+      if (adds && c ~ /[&|<>]/ && d && tests[d] == 1 && (C[i + 1] == "=" || C[i + 1] C[i + 2] == c "=")) { add(c); if (C[++i] != "=") add(C[i++]); add("="); continue }   # in a sum
       if (c ~ /[<>]/ && C[i + 1] == "(" && redirect == "") { open("<"); i++; continue }   # <(...) and >(...) are a word, the name of a file
       if (c ~ /[<>]/ || (c == "&" && C[i + 1] == ">")) {
         fd = ""
@@ -1599,10 +1601,13 @@ shopt -u patsub_replacement 2>/dev/null   # bash 5.2 gives an `&` in the replace
 # the remote in front.
 # A fourth, elements=1, takes each element of an array for a word that only a run would tell (hide_elements). The fifth is the same, but
 # it counts the words of an array from 0, for a command that has a number written out.
-# The sixth, adds=1, is the first with what a shell may do besides: a `printf -v` sets its variable, zsh cuts a `"${=A}"` in
-# quotes, and bash cuts the words of a `${A[@]}` in front of a command. The others don't follow these, so none of them loses a
-# value to a `printf -v` that the shell skips.
-cautious=0 doubting=0 elements=0 from_zero=0 adds=0
+# These five never follow anything more. The shell may skip what a reading follows, a `printf -v` for example. The reading then loses
+# the value that stands there, and with it a refusal. So whatever else is to be followed goes into a reading of its own, like these:
+# The sixth, adds=1, is the first with what a shell may do besides: a `printf -v` sets its variable, a second name sets the one it
+# stands for (refs), a redirection is no part of what an `echo` prints, a `&=` in a sum ends no command, zsh cuts a `"${=A}"` in
+# quotes, and bash cuts the words of a `${A[@]}` in front of a command.
+# The seventh, follows=1, is the fourth with these. A `printf -v` or a second name counts there only when it hands an element on.
+cautious=0 doubting=0 elements=0 from_zero=0 adds=0 follows=0
 # Whether $1 can be the name of a variable. bash runs a `$( )` that stands in the brackets of a name, when it looks up the
 # variable, sets it or takes it for a number. So each function that gets a name out of the command asks this first.
 is_name() { [[ $1 =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; }
@@ -1610,9 +1615,10 @@ lookups=0   # the costly ones so far: past 300 a word stays as it is, or is deni
 known() {
   local rest whole name op value top is_set count=0 before closed='^("'\''*"|'\''"*'\'')*$' variable='\$(\{([A-Za-z_][A-Za-z0-9_]*|[0-9]+)([^{}]*)\}|([A-Za-z_][A-Za-z0-9_]*))'
   # shellcheck disable=SC2016
-  local prints='(echo|printf|which|command -v|type -[pP])[[:blank:]]+([^][()`\;|&<>*?%]*)( 2> ?/dev/null)?'
+  local prints='(echo|printf|which|command -v|type -[pP]) +([^][()`\;|&<>*?%]*)( 2> ?/dev/null)?'
   filled=$1
   [[ $1 == *[\$\`]* ]] || return 0
+  (( ! adds )) || prints=${prints/ +/[[:blank:]]+}
   (( ! ${#counts[@]} )) || variable="${variable%))}|[1-9]))"
   (( ! cautious )) || variable='\$(\{([A-Za-z_][A-Za-z0-9_]*)()\}|([A-Za-z_][A-Za-z0-9_]*))'
   (( ! again || lookups < 300 )) || give_up
@@ -1829,20 +1835,22 @@ operate() {
   esac
 }
 # In the second reading a `+=` counts for nothing, because the shell may skip it or run it in a shell of its own.
-refs=''   # ` r=A ` for each second name that a `declare -n` gives a variable: for the sixth reading, what sets r sets A
+refs=''   # ` r=A ` for each second name that a `declare -n` gives a variable, in the sixth and the seventh reading: what sets r sets A
+# Puts in rest what stands behind the last ` $1=` in refs. In bash, `##*` takes seconds on a long text, and this doesn't.
+behind() { rest=${refs%" $1="*}; rest=${refs:${#rest}+${#1}+2}; }
 # Puts in whose the variable that the second name $1 stands for, as set_NAME.
 real_name() {
   local rest count=0
   whose=$1
-  while [[ $refs == *" $whose="* ]] && (( count++ < 9 )); do rest=${refs##*" $whose="} whose=${rest%% *}; done
+  while [[ $refs == *" $whose="* ]] && (( count++ < 9 )); do behind "$whose"; whose=${rest%% *}; done
   is_name "$whose" && whose=set_$whose
 }
 set_variable() { # set_variable NAME=value, or NAME+=value
   local rest name=${1%%[+=]*} text each targets=() count=0 own=${1%%[+=]*}
   while [[ $refs == *" $name="* ]] && (( count++ < 9 )); do   # a second name may stand for another one
-    rest=${refs##*" $name="} text=${1#*=}
+    behind "$name"; text=${1#*=}
     [[ $rest != ' '* ]] || { refs+=" $name=$text "; return 0; }   # `declare -n r; r=A`
-    if (( adds )); then set -- "${rest%% *}${1:${#name}}"; else targets+=("${rest%% *}"); fi
+    if (( adds )); then set -- "${rest%% *}${1:${#name}}"; elif (( follows )); then targets+=("${rest%% *}"); fi
     name=${rest%% *}
   done
   name=set_${1%%=*} text=${1#*=}
@@ -1923,23 +1931,27 @@ note_filled() {
     [[ $how != none ]] || continue
     [[ $how != printf ]] || each=${each#-v}   # the name may stand right behind it
     [[ $each =~ ^[{]?([A-Za-z_][A-Za-z0-9_]*)(\[.*)?$ ]] && name=${BASH_REMATCH[1]} kind=${BASH_REMATCH[2]:0:1} || name=''
+    case $follows$how:$each in   # only for the seventh reading: `read -Ar` and `repeat 2 read -A`
+      1read:-*A*) how=all name=reply ;;
+      1:nocorrect | 1:repeat | 1:[0-9\$]* | 1:do | 1:\{) continue ;;
+    esac
     case $how:$each in
       :mapfile | :readarray) how=all name=MAPFILE ;;
       :read | :set | :unset | :printf) how=$each; continue ;;
       :export | :local | :declare | :readonly | :typeset) how=value; continue ;;
       value:[A-Za-z_]*=\(*) name=${each%%=*} name=${name%+} kind=[ ;;   # `declare -a B='(x)'`
       read:-*a[A-Za-z_]*) how=all name=${each#-*a} name=${name%%[^A-Za-z0-9_]*} ;;   # `read -raA`
-      read:-*A* | read:-*a | set:[-+]*A) how=all name=reply ;;
-      :*=* | :-* | :: | :command | :builtin | :noglob | :nocorrect | :repeat | :[0-9\$]* | :do | :\{ | [a-z]*) ;;
+      read:-*[aA] | set:[-+]*A) how=all name=reply ;;
+      :*=* | :-* | :: | :command | :builtin | :noglob | [a-z]*) ;;
       *) how=none name='' ;;
     esac
     [[ -z $name || ! $how$kind =~ ^all|\[$ ]] || fill_array "$name"
   done
 }
 fill_array() {
-  local name=${refs##*" $1="}
+  local rest name; behind "$1"; name=${rest%% *}
   set_variable "$1="$'\035${(element)'"$1"$'[@]}\035'
-  [[ $refs != *" $1="* ]] || set_variable "${name%% *}="$'\035${(element)'"${name%% *}"$'[@]}\035'   # and the array that it is a second name for
+  [[ $refs != *" $1="* ]] || set_variable "$name="$'\035${(element)'"$name"$'[@]}\035'   # and the array that it is a second name for
 }
 # Where such a word passes: refuses an element of an array among the words $1 when the command has one of the words $2 anywhere.
 no_element() { ! may_be "$@" || deny "$flagged_text"; }
@@ -4161,7 +4173,7 @@ judge() {
             [[ ! $each =~ $hook_names || ! " ${words[*]} " =~ \ (-[a-zA-Z]*n[a-zA-Z]*|[+][a-z]*x[a-z]*)\  ]] || stays_hooked
             [[ ${words[k]} == export || ! $each =~ ^-[A-Za-z]*n ]] || named=1
             [[ ! $each =~ ^-[A-Za-z]*x ]] || out=1
-            if [[ $elements$adds != 00 && $named == 1 && $each == [A-Za-z_]* ]]; then
+            if [[ $follows$adds != 00 && $named == 1 && $each == [A-Za-z_]* ]]; then
               (( adds )) || fill_array "${each%%=*}"
               filled=''; [[ $each != *=* ]] || known "${each#*=}"
               refs+=" ${each%%=*}=${filled%%[*} "
@@ -4259,7 +4271,7 @@ judge() {
         trap) (( sets )) && { [[ ${words[k+1]:-} == -- ]] && (( k++ )); fill_outer "${words[k+1]:-}"; judge_inside "$filled"; break; } ;;
         printf)   # with -v it sets a variable
           (( sets )) || continue
-          if (( (adds || elements) && sets == 1 )) && [[ ${words[k+1]:-} == -v* ]]; then
+          if (( (adds || follows) && sets == 1 )) && [[ ${words[k+1]:-} == -v* ]]; then
             given=("${words[@]:k+1}"); [[ ${given[0]} != -v ]] || given=("${given[@]:1}")
             was=$lookups split=(); for each in "${given[@]:1}"; do known "$each"; [[ $each$'\037'${split[*]:-} == $'--\037' ]] || split+=("$filled"); done
             known "${given[0]#-v}"; name=$filled lookups=$was whole='^([^%\]|\\n|%-?[0-9]{0,2}(\.[0-9]{1,2})?[bqs])*$'
@@ -4521,14 +4533,18 @@ with_functions() {
 # that a TERM ends all that it started. The limit of 8 s of processor time is for a guard that is killed and can't send one.
 # An answer ends with a \001, which is missing when it was too slow or when bash gave up on it. The end of a process can
 # interrupt a `printf` of the shell that started it and cut its text off, so each answer is printed by a process of its own.
+# later: the sixth and the seventh reading, and the text with the functions of a file in it, let the rest go first where one processor
+# has to do for all. The time is a limit like the others.
+later() { sh -c 'exec renice -n 10 "$PPID"' >/dev/null; }
 answer_of() {
   exec 3>&1 2>/dev/null; in_reading=$'\001'   # bash 3.2 may say that a group can't be made, although it is there
   trap '[[ -n $finished ]] || broken "$no_program"' EXIT
   ulimit -t 8; set -m
+  (( ! adds && ! follows )) || later
   trap 'finished=1; kill -9 -$!; exit' TERM
   (( ! elements )) || { flagged_text=$element_text; look_at_arrays; } 2>&1   # what bash says there is a part of the answer, too
   (( ! elements || ! from_zero || stays )) || { printf '\001'; exit 0; }   # no element stays, so it reads what the fourth reads
-  for text in "$cmd" "$inlined"; do for linked in 0 1; do
+  for text in "$cmd" "$inlined"; do [[ $text == "$cmd" ]] || (( adds || follows )) || later; for linked in 0 1; do
     (
       exec 2>&1   # an error of bash is a part of the answer, so that it shows only when somebody takes the answer
       trap '[[ $?$finished != 01 ]] || (printf "\001")' EXIT
@@ -4550,14 +4566,16 @@ may_be_empty="[[:space:]]([\$\`]|\"\\\$(@|\\{@|\\{[A-Za-z0-9_]+\\[@))" moves='(c
 either='\$\{([A-Za-z0-9_]+(#[^{}]*\$|[^{}]*\$\{)|[^{}]*(\+|[]@*#?!$]:?[-=]|\[[1-9][0-9]*\]))|[A-Za-z0-9_]\+?=\(|(\$\(|`)([^()`]|\(([^()]|\([^()]*\))*\))+(echo|printf)[[:space:]<>]'"|$moves.*$may_be_empty|$may_be_empty.*$moves|(-C|cd|pushd|branch)([[:space:]<>]([^;&|]|[<>]&)*)?$may_be_empty"
 by_name='(declare|typeset|local)[[:space:]]+([-+][A-Za-z]+[[:space:]]+)*-[A-Za-z]*n[A-Za-z]*[[:space:]]'   # a name for another variable
 an_element='\$\{?(\(z\)|[=~^!])*[A-Za-z_][A-Za-z0-9_]*\[([^]@*]|[@*]\]([^}+]|$))'
-fills="[\$][{]?($shell_fills)([^A-Za-z0-9_]|\$)|"'(^|[^A-Za-z0-9_])(mapfile|readarray|set[[:space:]]+[-+][A-Za-z]*A|printf[[:space:]]+-v[[:space:]]*["'\'']?[A-Za-z_][A-Za-z0-9_]*\[|(read|unset)[[:space:]<>]'$'([^\n]*[[:space:]])?[$]?["\']?(-[A-Za-z{,]*[aA]|[A-Za-z_][A-Za-z0-9_]*\\[)|["\'][A-Za-z_][A-Za-z0-9_]*\\+?=\\()|=["\']\\('"|$by_name" a_slice='\$\{[A-Za-z0-9_]+:[[:space:]0-9$(-]'
-adds_to="$by_name"'|printf[[:space:]]+-v|[$]([{][~^]*(=|\([@A-Za-z]*[fsz])|[~^]*=)|(^|[^"])[$][{][A-Za-z0-9_]+\[@'
+fills="[\$][{]?($shell_fills)([^A-Za-z0-9_]|\$)|"'(^|[^A-Za-z0-9_])(mapfile|readarray|set[[:space:]]+[-+][A-Za-z]*A|printf[[:space:]]+-v[[:space:]]*["'\'']?[A-Za-z_][A-Za-z0-9_]*\[|(read|unset)[[:space:]<>]'$'([^\n]*[[:space:]])?[$]?["\']?(-[A-Za-z{,]*[aA]|[A-Za-z_][A-Za-z0-9_]*\\[)|["\'][A-Za-z_][A-Za-z0-9_]*\\+?=\\()|=["\']\\(' a_slice='\$\{[A-Za-z0-9_]+:[[:space:]0-9$(-]'
+adds_to="$by_name"'|GIT_[^;]*([&|]|<<|>>)=|printf[[:space:]]+-v|(\$\(|`)[^`]*(echo|printf|which|type|command|show-toplevel)([[:blank:]<>][^`]*)?(2>|<|>&|'$'\t'')|(nocorrect|repeat|read)[[:space:]<>].*-[A-Za-z{,]*A|[]][+]?=.*[$`]|[$]([{][~^]*(=|\([@A-Za-z]*[fsz])|[~^]*=)|(^|[^"])[$][{][A-Za-z0-9_]+\[@'
 # Each is looked for in the text as typed, and once more as a shell reads it: `re""ad` is a `read`.
-for reading in 1 2 3 4 5 6; do
-  cautious=$(( reading == 2 )) doubting=$(( reading == 3 )) elements=$(( reading == 4 || reading == 5 )) from_zero=$(( reading == 3 || reading == 5 )) adds=$(( reading == 6 ))
-  (( ! adds )) || [[ $anywhere =~ $adds_to ]] || continue
+for reading in 1 2 3 4 5 6 7; do
+  cautious=$(( reading == 2 )) doubting=$(( reading == 3 )) elements=$(( reading == 4 || reading == 5 || reading == 7 )) from_zero=$(( reading == 3 || reading == 5 )) adds=$(( reading == 6 )) follows=$(( reading == 7 ))
+  (( ! adds )) || tr '\n' ' ' <<<"$anywhere" | grep -Eq -- "$adds_to" || continue
+  # The seventh runs beside the sixth, where the fourth runs or the command has a second name.
+  (( ! follows )) || { [[ -n ${readings[9]:-} ]] && { [[ -n ${readings[7]:-} ]] || grep -Eq -- "$by_name" <<<"$anywhere"; }; } || continue
   (( reading != 5 )) || [[ $anywhere =~ [A-Za-z0-9_]\[[1-9] ]] || continue
-  (( ! elements )) || [[ $anywhere =~ $fills || ( $anywhere == *'=('* && $anywhere == *break* ) || $anywhere == *']='* || $anywhere == *']+='* || $anywhere =~ $an_element || ( $anywhere == *'=('* && $anywhere =~ $a_slice ) ]] || continue
+  (( ! elements || follows )) || [[ $anywhere =~ $fills || ( $anywhere == *'=('* && $anywhere == *break* ) || $anywhere == *']='* || $anywhere == *']+='* || $anywhere =~ $an_element || ( $anywhere == *'=('* && $anywhere =~ $a_slice ) ]] || continue
   (( ! cautious )) || [[ $anywhere == *[\$\`{*?[]* || $anywhere == *for* || $anywhere == *cd* || $anywhere == *pushd* || $anywhere == *popd* ]] || continue   # both read it alike
   (( ! doubting )) || [[ $anywhere == *clone* || $anywhere == *submodule*add* || $anywhere == *repo*fork* ]] ||
     { [[ $cmd == *[\$\`]* ]] && { tr '\n' ' ' <<<"$cmd" | grep -Eq "$either" || { [[ $bare != "$cmd" ]] && tr '\n' ' ' <<<"$bare" | grep -Eq "$either"; }; }; } || continue
