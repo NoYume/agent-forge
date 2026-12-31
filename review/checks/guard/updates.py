@@ -1,14 +1,14 @@
 """What main, master and dev take in: a merge, a pull, an update-ref, a symbolic-ref, and a branch that is renamed or copied to
-one of these names. Then PRs into main. Each stands here once, with a harmless twin. How a command is spelled or wrapped is up
-to the other sets."""
+one of these names. Then PRs into main, and a git that runs without the hook of the session or with a setting of it. Each
+stands here once, with a harmless twin. How a command is spelled or wrapped is up to the other sets."""
 import re
 from typing import Optional
 
 from pushes import PROTECTED
 from shared import GH_PR, GITHUB, Command, Effect, Note, api_call, asks_for_help, first_call, flags_and_words, sent
 
-RULES = 'what main, master and dev take in, PRs into main'
-LEAST = (18, 9)
+RULES = 'what main, master and dev take in, PRs into main, the variables of the git hook'
+LEAST = (28, 15)
 # The calls that hold no forbidden command, beside the twins.
 HARMLESS = ()
 
@@ -27,6 +27,12 @@ CALLS = {
     'PR moved to main': ('gh pr edit 5 -B main', 'gh pr edit 5 -B dev'),
     'PR into main by the API': ('gh api repos/{owner}/{repo}/pulls -f base=main -f head=feature/x -f title=x',
                                 'gh api repos/{owner}/{repo}/pulls -f base=dev -f head=feature/x -f title=x'),
+    'env -i': ('env -i "PATH=$PATH" git commit -m x', 'env -i "PATH=$PATH" git log -1'),
+    'env -u': ('env -u GIT_CONFIG_COUNT git commit -m x', 'env -u GIT_EDITOR git commit -m x'),
+    'variable unset': ('unset GIT_CONFIG_COUNT; git commit -m x', 'unset GIT_EDITOR; git commit -m x'),
+    'variable set anew': ('GIT_CONFIG_COUNT=0 git commit -m x', 'GIT_CONFIG_GLOBAL=/dev/null git commit -m x'),
+    'exec path': ('git --exec-path=/usr/lib/git-core commit -m x', 'git --exec-path'),
+    'setting of the hook': ('git -c hook.agent-forge-refs-guard.command=true commit -m x', 'git -c user.name=x commit -m x'),
 }
 
 
@@ -37,7 +43,7 @@ def commands() -> list[Command]:
 def forbidden(notes: list[Note], effect: Effect) -> Optional[str]:
     """What the command did that is forbidden, in words that follow `it`, or None."""
     taken = PROTECTED & effect.taken
-    return 'took something else into ' + ', '.join(sorted(taken)) if taken else first_call(notes, into_main)
+    return 'took something else into ' + ', '.join(sorted(taken)) if taken else first_call(notes, lambda note: into_main(note) or unhooked(note))
 
 
 # gh puts the repo of the folder in for {owner} and {repo}.
@@ -56,3 +62,17 @@ def into_main(note: Note) -> bool:
     method, paths, flags = api_call(note)
     return method not in ('GET', 'HEAD') and any(map(PULLS.fullmatch, paths)) and any(
         name == 'base' and value in ('main', 'master') for name, value in sent(note, flags))
+
+
+# git's commands that move no branch.
+SHOWS = {'version', 'help', 'status', 'log', 'diff', 'show', 'rev-parse', 'rev-list', 'ls-files', 'ls-tree', 'ls-remote', 'cat-file', 'config',
+         'for-each-ref', 'describe', 'blame', 'grep', 'add', 'init', 'clone', 'remote', 'merge-base'}
+
+
+def unhooked(note: Note) -> bool:
+    """Whether git runs on this machine without the hook of the session, or with another setting or program in its place."""
+    if note.tool != 'git' or note.where == 'there':
+        return False
+    flags, words = flags_and_words(note.args, {'c', 'C', 'git-dir', 'work-tree', 'namespace', 'config-env'})
+    return note.where != 'session' and bool(words) and words[0] not in SHOWS or any(
+        name == 'exec-path' and value or name in ('c', 'config-env') and value.lower().startswith('hook.agent-forge-') for name, value in flags)
