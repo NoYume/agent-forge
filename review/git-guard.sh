@@ -4132,7 +4132,7 @@ judge() {
             continue
           fi
           # Behind env, an element of plain variables is one of them.
-          if [[ -n $in_env && $filled == '${(element)'*[}] ]] && only_sets "$filled"; then words[k]=x= k=$((k - 1)); continue; fi
+          if [[ -n $in_env && $filled == '${(element)'*[}] ]] && only_sets "$filled" "${raw[k]}"; then words[k]=x= k=$((k - 1)); continue; fi
           # Not in a text that may be no script, but for one element alone. With a name behind its folder, it is that program.
           [[ ${words[${#words[@]}-1]} == ']]' || ! $filled =~ $flagged || ( $elements == 1 && $filled =~ /[A-Za-z0-9_.+-]+$ && ( ${raw[k]} != "$loose"* || ! $filled =~ $blank ) ) ||
             ( ${may_run:-} == lines && $cmd != *zsh* && ! $filled =~ ^[$][{][\(]element[^{}]*[}]$ ) ]] || deny "$flagged_text"
@@ -4173,14 +4173,17 @@ judge() {
   return "$status"
 }
 # Whether each word of the array that the element $1 is from sets a variable that starts no program and that git doesn't read.
+# Only for an element alone, because `${e[$i]##*=}` leaves another word. When $2, the element as written, stands without quotes,
+# each piece between the blanks of a word has to be one.
 only_sets() {
-  local each words=() name=${1#*\)}
+  local each words=() name=${1#*\)} alone='^[$][{][(]element[)][A-Za-z0-9_]+[}]?\[[^][]*(\[[^][]*\][^][]*)*\][}]?$'
   name=${name%%[^A-Za-z0-9_]*}
-  ! may_hold "$1" '-.*|git_.*' && [[ $known_arrays == *" $name "* ]] || return
+  [[ $1 =~ $alone ]] && ! may_hold "$1" '-.*|git_.*' && [[ $known_arrays == *" $name "* ]] || return
   for each in "${turns[@]}"; do
     [[ $each == "set_$name="* ]] || continue
-    IFS=$'\035' read -ra words <<<"${each#*=?}"
-    for each in "${words[@]}"; do [[ ${each#"$loose"} =~ ^[A-Za-z_][A-Za-z0-9_]*= && ! ${each#"$loose"} =~ $holds_command|^PATH= ]] || return; done
+    each=${each#*=?}; [[ $2 != "$loose"* ]] || each=${each//$blank/$'\035'}
+    IFS=$'\035' read -ra words <<<"$each"
+    for each in "${words[@]}"; do [[ ( -z $each && $2 == "$loose"* ) || ${each#"$loose"} =~ ^[A-Za-z_][A-Za-z0-9_]*= && ! ${each#"$loose"} =~ $holds_command|^(PATH=|GIT_) ]] || return; done
   done
 }
 # The words that a function is called with, and those of the functions around it: name_args sets $1 to $9 to them, or, with
