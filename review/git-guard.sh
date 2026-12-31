@@ -2399,6 +2399,16 @@ in_a_clone() {
   clone_root=$1 up=${1%/*}
   while [[ -n $up && $up != "$clone_root" ]] && ! is_there "$up"; do clone_root=$up up=${up%/*}; done
 }
+# Whether the file $1 is in a clone that the command makes. in_a_clone looks at folders only, so a file that is there counts as
+# missing, and as a clone.
+in_new_clone() {
+  local each
+  in_a_clone "$1" || return
+  for each in "${cloned[@]}"; do [[ $each != "$clone_root" ]] || return 0; done
+  # Where only a run would tell the folder of a clone, as in a loop, each repo that isn't there yet can be that clone, but not the
+  # folder that the command is in, because a `cd` to it may have failed.
+  (( unsure )) && [[ $1 == /*/.git/* && ${1%%/.git/*} != "$here" ]] && ! is_there "${1%%/.git/*}"
+}
 new_repo() { # new_repo <init|add> <folder> <the words after it>
   local kind=$1 to=$2 path new=0 on=main
   shift 2
@@ -3353,7 +3363,7 @@ judge_hooks() {
     known "$1"; word=$filled
     if [[ $here/${word%/} =~ $hook_file && $word != \$[A-Za-z_{]* ]]; then
       [[ $word != */*\** ]] || word=${word%/*}   # the files of a pattern may not be there yet
-      folder "$here" "$word"; is_made "$reached" || in_a_clone "$reached" || deny "$skipped_hooks When the user wants the hook gone, give them the command."
+      folder "$here" "$word"; is_made "$reached" || in_new_clone "$reached" || deny "$skipped_hooks When the user wants the hook gone, give them the command."
     fi
     shift
   done

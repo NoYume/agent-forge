@@ -8213,6 +8213,15 @@ deny	feature	mv hooks/pre-push{,.off}
 deny	feature	cd .git && rm hooks/*
 deny	feature	rm hooks/reference-transaction
 allow	feature	git clone -q ../x /tmp/c && rm -rf /tmp/c/.git/hooks
+deny	feature	git clone -q ../x c; rm -f .git/hooks/pre-commit
+deny	feature	git clone -q ../x c && rm -rf {.,c}/.git/hooks
+allow	feature	git clone -q ../x c && rm -f c/.git/hooks/pre-commit
+allow	feature	git clone -q ../x c; rm -f c/.git/hooks/pre-commit
+deny	feature	git clone -q ../x c && cd c; rm -f ../.husky/pre-commit
+allow	feature	for r in a b; do git clone -q u/$r t/$r; done; rm -rf t/a/.git/hooks
+allow	feature	mk() { git clone -q . "$1"; }; mk c; rm -rf c/.git/hooks
+deny	feature	for r in a b; do git clone -q u/$r t/$r; done; rm -f .git/hooks/pre-commit
+deny	feature	mk() { git clone -q . "$1"; }; mk c; cd nope; rm -rf .git/hooks
 allow	feature	find .git/hooks -name '*.sample' -delete
 deny	feature	find .git/hooks ! -name '*.sample' -delete
 deny	feature	find .git/hooks -name '*.sample' -o -name 'pre-*' -delete
