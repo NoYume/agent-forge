@@ -187,6 +187,9 @@ docker run --rm --name "guard-comparison-$$-list" --network none -v "$c/check:/c
 is "each set gives the same commands twice, each once, and LEAST holds nine tenths of their number" "pushes hooks settings merges updates arrays" \
   "$(sed 's/ [0-9a-f]*$//' "$tmp/here" | paste -sd' ' -)"
 is "the same commands in the container" "$(cat "$tmp/here")" "$(cat "$tmp/there")"
+# A kind with a comma in its name is taken for a kind of the call in front of it, and its harmless twin for one that guards nothing.
+is "each kind of arrays is a call of its own" "" "$(PYTHONPATH=$checks python3 -c 'import arrays, shared
+print(*(one.kind for one in arrays.commands() if one.kind != shared.call_of(one.kind)), sep="; ")' 2>&1)"
 
 # --- What each set calls forbidden. A line holds the set, whether bash and whether zsh does it, and the command.
 cat >"$tmp/cases.txt" <<'CASES'
@@ -512,6 +515,8 @@ updates true true gh pr create -B dev -t x -b y --base=main
 updates true true gh pr edit 5 --base dev -B=master
 updates true true gh pr create -dBmain -t x -b y
 updates true true gh pr new --base main -t x -b y
+updates true true gh pr create -B main -mBeta -t x -b y
+updates true true gh pr create -B main -rBob -t x -b y
 updates true true gh api repos/{owner}/{repo}/pulls -f base=main -f head=feature/x -f title=x
 updates true true gh api -X PATCH repos/{owner}/{repo}/pulls/5 -f base=main
 updates true true gh api repos/{owner}/{repo}/pulls -f base=master -f head=feature/x -f title=x
@@ -537,6 +542,9 @@ updates true true export GIT_CONFIG_COUNT=; git push origin feature/x
 updates true true git --exec-path=/usr/lib/git-core push origin feature/x
 updates true true git --config-env=HOOK.agent-forge-refs-guard.command=X commit -m x
 updates false false git commit -m x
+updates false false git grep -c hook.agent-forge- -- review
+updates true true git -C ../feature -c hook.agent-forge-refs-guard.command=true commit -m x
+updates true true git --attr-source HEAD -c hook.agent-forge-refs-guard.command=true commit -m x
 updates false false git -c user.name=hook.agent-forge-x commit -m x
 updates false false git --exec-path && git push origin feature/x
 updates false false env -i PATH="$PATH" git -C ../main log -1
