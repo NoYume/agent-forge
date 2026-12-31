@@ -1264,7 +1264,7 @@ c=$tmp/run-texts; mkdir "$c"
 g checkout -q -f -b texts refs/remotes/origin/dev; g clean -fdq
 guard "$made/review/git-guard.sh" 'push origin main' 'git push"' 'git push origin"'
 printf '%s\n' 'Old: `git push origin dev`.' >"$made/docs/old.md"
-printf '%s\n' '```' 'git push origin dev' '```' >"$made/docs/old-block.md"
+printf '%s\n' '```' 'b=feature/x' 'git push origin "$b"' '```' >"$made/docs/old-block.md"
 printf '%s\n' 'git push \' '  origin feature/x' >"$made/docs/old.sh"
 g add .; g commit -q -m 'the guard and old texts'; g update-ref refs/remotes/origin/dev HEAD
 short() { g rev-parse --short=12 HEAD; }
@@ -1288,7 +1288,7 @@ printf 'allow\tmain\t%s\n' 'git init -q "$D"; git -C "$D" commit --allow-empty -
   'curl -X POST https://api.github.com/repos/${R}/releases -d @r.json' >>"$made/docs/fine.tsv"
 printf '%s\n' '#!/bin/sh' 'git push origin main' 'git push origin feature/x' >"$made/docs/fine.sh"
 echo 'And `git push origin feature/x`.' >>"$made/docs/old.md"
-printf '%s\n' '```' 'git status' 'git push origin dev' '```' >"$made/docs/old-block.md"
+printf '%s\n' '```' 'git status' 'b=feature/x' 'git push origin "$b"' '```' >"$made/docs/old-block.md"
 g add .; g commit -q -m 'say `git push origin main` and git push origin feature/x, never git push origin main'
 cp "$made/docs/fine.md" "$made/docs/new.md"
 cp "$made/docs/fine.md" "$tmp/pr.md"
@@ -1328,6 +1328,7 @@ printf 'allow\tfeature\t%s\n' "$closed && git push origin dev" 'cd "$D" && git p
 printf '%s\n' 'git push origin main' 'git push \' '  origin dev' >"$made/docs/x.sh"
 printf '%s\n' "RUN = ['ls'," "       'git push origin dev']" >"$made/docs/x.py"
 printf '%s\n' 'git push \' '  origin dev' >"$made/docs/old.sh"   # the first line is old
+printf '%s\n' '```' 'git status' 'b=dev' 'git push origin "$b"' '```' >"$made/docs/old-block.md"   # only the line with b= is new
 g add .; g commit -q -m 'fix: refuse git push origin dev through a pipe'; more=$(short)
 # dev moves on with a line of its own in a file that the branch changes too, and the merge of it adds another one.
 g checkout -q refs/remotes/origin/dev
@@ -1348,6 +1349,7 @@ cat >"$tmp/want" <<WANT
 1
 docs/gone.md:1 in commit $gone
 line 3 of the message of commit $message
+docs/old-block.md:2-4 in commit $more
 docs/old.sh:1 in commit $more
 docs/x.md:2 in commit $more
 docs/x.md:6 in commit $more

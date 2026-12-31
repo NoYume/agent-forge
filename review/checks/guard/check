@@ -277,9 +277,8 @@ def without_accepted(path: str, text: str) -> str:
 
 
 def is_new(found: Found, new: Optional[set[int]]) -> bool:
-    """Whether the branch adds the command. A block counts as a whole only when all of it is new."""
-    lines = [new is None or line in new for line in range(found.first, found.last + 1)]
-    return all(lines) if found.block else any(lines)
+    """Whether the branch adds the command or changes a line of it, such as the one in a block that sets a variable for another."""
+    return new is None or any(line in new for line in range(found.first, found.last + 1))
 
 
 def named(file: str) -> Text:
