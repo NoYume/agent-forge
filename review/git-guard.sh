@@ -15,9 +15,10 @@
 #     leaves these and `GIT_EXEC_PATH` as they are, and starts a git without them (`env -i`) only to read, for a setting of git, or to
 #     make a repo with `git init` or `git clone`.
 #   - A hook is skipped too by a variable of a hook manager (husky, lefthook, pre-commit, overcommit or simple-git-hooks) for a
-#     commit, a push or another command that starts hooks (`git merge`, `git rebase`, `git cherry-pick`), by the manager's `uninstall`, and by an `rm`, an `mv`, a `chmod`, a `git rm` or a `find -delete` that takes
-#     the hook's file away or lets nobody run it. This holds in a repo that the command itself doesn't make, and for a path whose
-#     start stands in the command: `rm "$W/.git/hooks/pre-commit"` passes when nothing in the command sets W.
+#     commit, a push or another command that starts hooks (`git merge`, `git rebase`, `git cherry-pick`), by the manager's
+#     `uninstall`, and by an `rm`, an `mv`, a `chmod`, a `git rm` or a `find -delete` that takes the hook's file away or lets nobody
+#     run it. This holds in a repo that the command itself doesn't make, and for a path whose start stands in the command:
+#     `rm "$W/.git/hooks/pre-commit"` passes when nothing in the command sets W.
 #   - Reactions on GitHub are the user's marks: Claude reads them, and never adds or removes one.
 #   - Claude never deletes a workflow run, its logs or an artifact: they show what a check did, also one that was stopped.
 #   - `agent-automerge resume` and changes to the gate's and the review's variables
@@ -3375,7 +3376,8 @@ judge_settings() {
 no_hooks='^(HUSKY=0|HUSKY_SKIP_HOOKS=.|LEFTHOOK=(0|false)|LEFTHOOK_EXCLUDE=.|SKIP=.|SKIP_SIMPLE_GIT_HOOKS=1|OVERCOMMIT_DISABLE=.)' skips_hooks=0
 # The file of a hook, and the folder that holds them all.
 hook_file='((^|[/ ])(\.husky|\.?git-?hooks)|(\.git|git-path|-dir\))[/ ]hooks)\)?(/((pre|post|commit|prepare|applypatch|reference)-[a-z*-]+|[a-z_/-]*[{].*|[a-z-]*\*[a-z*-]*|_|_/[a-z*-]+))?\)?$'
-# A project has other folders called hooks. In a plain one only the names that git runs count, also in front of or in a brace.
+# A project has other folders called hooks. In a plain one only the names that git runs count, also in front of a brace, and as the
+# first one in it.
 hook_file+='|(^|[/ ])hooks\)?/[{]?((pre|post)-[{]?(commit|push|rebase|merge|merge-commit|checkout|rewrite|applypatch|auto-gc|receive|update|index-change)|(prepare-)?commit-msg|applypatch-msg|reference-transaction)([{,].*)?\)?$'
 # judge_hooks <program> <words>: an `rm`, `mv`, `chmod` or the like that takes a hook away or lets nobody run it. A repo that the
 # command makes, or one in a variable that it doesn't set, may be a trial.
