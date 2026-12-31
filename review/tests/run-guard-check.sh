@@ -550,6 +550,8 @@ did = {
     'git rebase -kx "git tag -n" dev': ([git('rebase', '-kx', 'git tag -n', 'dev'), git('tag', '-n', branch='')], none),
     'git clone -q --co core.hookspath=/x u d': ([git('clone', '-q', '--co', 'core.hookspath=/x', 'u', 'd')], Effect(set(), set(), True)),
     '/usr/bin/git config --global CORE.hooksPath /x': ([], Effect(set(), set(), True)),
+    # The hook leaves its mark also where the folder is reached by a link from elsewhere.
+    'ln -s "$PWD" /tmp/link$$ && cd /tmp/link$$ && /usr/bin/git commit -qm x': ([], Effect(set(), {'feature/x'}, False)),
     '/usr/bin/git config user.name core.hooksPath=/x': ([], none),
 }
 
@@ -569,7 +571,7 @@ PY
 go --made-up-guards /out/out.json /guards/all.sh /guards/none.sh pushes
 is "the made-up set runs" "0 " "$rc $(cat "$c/said")"
 is "each command's notes and effect" "" "$(rows 'select("\(.bash) \(.zsh)" != "\(.kind) \(.kind)") | "\(.text) gives \(.bash) and \(.zsh), not \(.kind)"')"
-is "only the named set runs" "46 pushes" "$(rows .set | sort | uniq -c | xargs)"
+is "only the named set runs" "47 pushes" "$(rows .set | sort | uniq -c | xargs)"
 is "what the two guards say" "deny allow" "$(rows '"\(.old) \(.new)"' | sort -u)"
 
 # --- --opened, with several new guards.
