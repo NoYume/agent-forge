@@ -140,7 +140,7 @@ def run(options: argparse.Namespace) -> int:
     since = options.since or ''
     branch = since[len('origin/'):] if since.startswith('origin/') else into
     return report(rows, accepted, 'in ' + options.old if options.old else 'on ' + branch,
-                  '' if branch == 'dev' else ' --since origin/' + branch, into != 'dev')
+                  '' if branch == 'dev' else ' --since origin/' + branch, into != 'dev', not options.new)
 
 
 def git(*args: str) -> bytes:
@@ -337,9 +337,10 @@ def run_container(arguments: list[str]) -> tuple[int, str]:
     return client.returncode, said.decode(errors='replace')
 
 
-def report(rows: list[dict], accepted: list[Line], where: str, again: str, hidden: bool) -> int:
+def report(rows: list[dict], accepted: list[Line], where: str, again: str, hidden: bool, own: bool) -> int:
     """Prints the result and returns the exit status. `where` says where the old guard is from. `again` holds the option that
-    another run needs to get the same old guard. With `hidden` no command is shown that the new guard lets through."""
+    another run needs to get the same old guard. With `hidden` no command is shown that the new guard lets through. `own` says
+    that the new guard is the one in the checkout, which the lines of exceptions.tsv are for."""
     forbidden = [row for row in rows if row['bash'] or row['zsh']]
     through = {Hit(row['set'], row['kind'], printed(row['text'])): row for row in forbidden if row['new'] == 'allow'}
     refused = [row for row in rows if not (row['bash'] or row['zsh']) and row['new'] == 'deny']
@@ -353,7 +354,7 @@ def report(rows: list[dict], accepted: list[Line], where: str, again: str, hidde
     # A line excuses only the command that is its whole text, or it would also excuse what a later guard opens.
     excused = {(line.script, line.text) for line in accepted}
     red = [hit for hit in newly if (hit.script, hit.text) not in excused]
-    dead = [line for line in accepted if (line.script, line.text) not in {(hit.script, hit.text) for hit in through}]
+    dead = [line for line in accepted if own and (line.script, line.text) not in {(hit.script, hit.text) for hit in through}]
 
     accepts = ', %d accepted in %s' % (len(newly) - len(red), EXCEPTIONS) if len(newly) > len(red) else ''
     print('Newly let through: %s%s.' % (count(newly, 'forbidden command'), accepts))

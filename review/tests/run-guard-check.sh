@@ -1078,6 +1078,9 @@ answers "$but" "$but"
 check; ended "an accepted command that both let through" 0 'Newly let through: 0 forbidden commands' 'guard: nothing red'
 answers "$all" "$all"
 check; ended "an exception for a command that is refused again" 1 "guard: $next of review/checks/exceptions.tsv fits nothing" '  gh pr merge 5 --rebase'
+# Another guard says nothing about the lines, because they are for the one in the checkout.
+check --old "$tmp/strict.sh" --new "$tmp/strict.sh"; ended "an exception that only the guard in the checkout needs" 0 'guard: nothing red'
+lacks "an exception that only the guard in the checkout needs" 'fits nothing'
 g checkout -q -- "$exceptions"; accept 'gh pr merge \{nl}{tab}8'
 answers "$all" 'merge 5|merge 6|merge 7|:+-n}'
 check; ended "an accepted command with a new line and a tab" 0 'Newly let through: 1 forbidden command, 1 accepted'
