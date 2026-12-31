@@ -30,3 +30,4 @@ guard-texts	review/tests/run-guard-check.sh	git log; yes	false alarm: a test for
 guard-texts	review/tests/run-guard-check.sh	yes >f; git log	false alarm: a test for a command that hits a limit. git only reads there.	guard-comparison
 guard-texts	review/tests/run-guard-check.sh	x=$(yes); git log	false alarm: a test for a command that hits a limit. git only reads there.	guard-comparison
 guard-texts	review/tests/run-guard-check.sh	while :; do git log	false alarm: a test for a command that doesn't end. git only reads there.	guard-comparison
+guard-texts	review/tests/run-refs-guard.sh	while :; do :; done	false alarm: a hook that never ends, for a test. It calls no git.	guard-comparison
