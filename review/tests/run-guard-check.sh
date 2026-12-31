@@ -796,6 +796,31 @@ where=(--network none -v "$tmp/net:/sys/class/net:ro" "$image")
 go --made-up-guards /out/out.json /guards/none.sh /guards/none.sh merges
 is "an interface that is down is no network" "0 " "$rc $(cat "$c/said")"
 
+# --- image, with a Docker that lacks the image. The first $WRONG builds do $HOW and then fail.
+mkdir "$tmp/builds"
+cat >"$tmp/builds/docker" <<EOF
+#!/usr/bin/env bash
+case "\$*" in
+  *--format*) printf 'sha256:%064d\n' 0 ;;   # the id of the verifier's image
+  'image inspect'*) exit 1 ;;
+  *VERIFIER=*)
+    grep -c zsh >>"$tmp/builds/tries"   # in the Dockerfile
+    (( \$(grep -c '' "$tmp/builds/tries") > WRONG )) || { echo "no zsh"; \$HOW; exit 100; } ;;
+esac
+EOF
+chmod +x "$tmp/builds/docker"
+# builds <WRONG> <HOW>: the exit status of image, how many builds got the Dockerfile, and what image said.
+builds() {
+  rc=0; : >"$tmp/builds/tries"
+  WRONG=$1 HOW=$2 VERIFY_BUILD_SECONDS=2 PATH=$tmp/builds:$PATH "$made/review/checks/guard/image" </dev/null >"$tmp/builds/said" 2>&1 || rc=$?
+  echo "$rc $(grep -vcx 0 "$tmp/builds/tries") $(sed 's/:[0-9a-f]*$/:<hash>/' "$tmp/builds/said" | paste -sd, -)"
+}
+is "an image that is built at once" "0 1 agent-forge-guard-check:<hash>" "$(builds 0 true)"
+is "a build that fails once" "0 2 agent-forge-guard-check:<hash>" "$(builds 1 true)"
+is "a build that doesn't end once" "0 2 agent-forge-guard-check:<hash>" "$(builds 1 'sleep 20')"
+is "a build that fails twice" "1 2 no zsh" "$(builds 2 true)"
+is "a build that doesn't end twice" "1 2 no zsh,the build took too long" "$(builds 2 'sleep 20')"
+
 # --- check, in the made-up repo: its sets hold these few commands, and its guards refuse the texts they are given.
 c=$made
 cat >"$tmp/made-up.tsv" <<'TSV'
