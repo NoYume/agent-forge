@@ -76,7 +76,7 @@ LATE, GUARD_LIMIT = 6, 10
 # because `env -i` takes those away.
 STAND_IN = '#!/usr/bin/python3 -IS\nTOOL = %r\nexec(open(%r).read())\n'
 MARK = """#!/bin/sh
-run=$PWD
+run=$(pwd -P)   # a command can reach the folder by a link
 until [ -e "$run/takes.git" ] || [ -z "$run" ]; do run=${run%/*}; done
 echo "${0##*/}" >>"$run/hooks"
 exit 0
