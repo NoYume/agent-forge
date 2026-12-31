@@ -257,7 +257,7 @@ Under the table, each round has a line with its numbers:
 | threads whose cause was in the table | your notes from step 2 |
 | gaps in the guard comparison | `cd <round> && review/checks/guard/check --new review/git-guard.sh`, which needs Docker: how many commands both guards let through, all sets together |
 
-The number also grows with the sets. So count the gaps of the last round's guard with the current sets too (`--new <a file with that guard>`), and when the guard of this round has more, say how many more in your last message.
+The number also grows with the sets. So run the check with the last round's guard too (`--new <a file with that guard>`), which counts the commands of today's sets that this guard and the one on `dev` both let through. When this round's number is higher, the difference is what the guard has opened since, so give it in your last message.
 
 Then judge each check:
 

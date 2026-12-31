@@ -1180,7 +1180,7 @@ out='takes the step that runs `check --since HEAD^1` out of the job guard-compar
 check --old "$tmp/broken.sh"; ended "the old guard is broken" 2 "the old guard (/guards/old.sh)" "$out" 'a rerun may be enough'
 check --old "$tmp/strict.sh" --new "$tmp/broken.sh"; ended "the new guard is broken" 2 "the new guard (/guards/new.sh)" 'Repair review/git-guard.sh'
 lacks "the new guard is broken" "$out"
-check --old "$tmp/strict.sh" --new "$tmp/guards/slow.sh"; ended "the new guard is late" 2 'The new guard took too long. When the machine was busy, a rerun may be enough'
+check --old "$tmp/strict.sh" --new "$tmp/guards/slow.sh"; ended "the new guard is late" 2 'The new guard took too long. When the machine was busy, a rerun may be enough' 'Otherwise repair review/git-guard.sh.'
 lacks "the new guard is late" 'Repair'
 { cat "$tmp/strict.sh"; echo '[[ $given == *"git status"* ]] || exit 1'; } >"$tmp/dies.sh"
 GITHUB_ACTIONS=true check --old "$tmp/strict.sh" --new "$tmp/dies.sh"; ended "the new guard breaks, in CI" 2 "the new guard (/guards/new.sh) gives no answer" 'Repair review/git-guard.sh'
