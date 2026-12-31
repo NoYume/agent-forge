@@ -1896,7 +1896,7 @@ look_at_arrays() {
   local name n='0|-?[1-9][0-9]{0,3}' any='[A-Za-z_][A-Za-z0-9_]*'
   for name in ${shell_fills//|/ }; do [[ $cmd != *"$name"* ]] || fill_array "$name"; done
   for name in $(grep -Eo "$any\+?=\(" <<<"$cmd" | tr -d '+=(' | sort -u); do hides+=(-e "s/[\$][{]$name(:[[:space:]"$'\036'"0-9\$(-]|:\$)/\${(element)$name\1/g"); done   # `${A:1:1}` in zsh
-  name='(declare|typeset|local|export|readonly)[^;&|]*[[:space:]]-[A-Za-z]*A'
+  name='(declare|typeset|local|export|readonly)([^;&|'$'\n'']|\\'$'\n'')*[[:space:]]-[A-Za-z]*A'
   [[ ! $cmd =~ $name ]] || return 0   # an array with words for keys
   for name in $(grep -Eo "[\$][{]?$any\[" <<<"$cmd" | tr -d '${[' | sort -u); do
     set_for_good "$name" || continue

@@ -7392,6 +7392,8 @@ deny	feature	B=(main feature/x); git push origin "${B[0]}"
 allow	feature	D=(. ..); git -C "${D[0]}" commit -m x
 # An element that is no command, no flag and no branch to push or to commit on, or whose start rules those out.
 allow	feature	declare -A M; M[t]=main; echo "${M[t]}"; git push origin feature/x
+allow	feature	export X=1{nl}git add -A{nl}A=(feature x); git push origin "${A[0]}"
+deny	feature	declare \{nl}  -A M=([1]=main){nl}git push origin "${M[1]}"
 allow	feature	B=(main dev); for b in "${B[@]}"; do git log "$b"; done; git push origin feature/x
 allow	feature	B=(main dev); i=0; git fetch origin "${B[$i]}" && git rebase "origin/${B[$i]}" && git push origin feature/x
 allow	feature	A=(-m "x [t]=main"); git commit "${A[@]}"
