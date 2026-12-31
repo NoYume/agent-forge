@@ -202,7 +202,7 @@ A pushed commit stays readable by its hash. So take the command out of the commi
 
 The message names the kind, shows up to 50 commands of it and says what the first one did. In CI on a PR that goes into another branch than `dev` it gives only the number, because the guard on `dev` may let the commands through already. Run it on the Mac to see them. Change the guard so that it refuses the command again, and add the command to `review/tests/cases.tsv`.
 
-Letting it through on purpose is the user's decision. Show in the PR why it's right, name the kind in the guard's header and in `NAMED` in `check`, and add a line for `guard` to `review/checks/exceptions.tsv` for each command. Its text is the whole command as the message shows it behind two blanks, and it accepts no other one. The first lines of that file explain the columns.
+Letting it through on purpose is the user's decision. Show in the PR why it's right, name its form in the guard's header, put a part of its kind with those words into `NAMED` in `check`, and add a line for `guard` to `review/checks/exceptions.tsv` for each command. Its text is the whole command as the message shows it behind two blanks, and it accepts no other one. The first lines of that file explain the columns.
 
 Two more numbers are worth a look:
 

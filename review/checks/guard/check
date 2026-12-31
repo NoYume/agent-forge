@@ -365,6 +365,7 @@ def report(rows: list[dict], accepted: list[Line], where: str, again: str, unmer
     named = {part for part, words in NAMED.items() if words in header}
     # Also what a PR opens with an exception, or the next PR would be red for it.
     unnamed = [hit for hit in through if own and hit not in red and not named & set(hit.kind.split(', '))]
+    lost = [hit for hit in unnamed if set(NAMED) & set(hit.kind.split(', '))]   # only the header's words have changed
     dead = [line for line in accepted if own and (line.script, line.text) not in {(hit.script, hit.text) for hit in through}]
 
     accepts = ', %d accepted in %s' % (len(newly) - len(red), EXCEPTIONS) if len(newly) > len(red) else ''
@@ -388,11 +389,17 @@ def report(rows: list[dict], accepted: list[Line], where: str, again: str, unmer
         print('guard: line %d of %s fits nothing: the guard lets no forbidden command of %s through that is exactly this text. Delete the '
               'line, or when it holds only a part of a command, write the whole one.\n  %s' % (line.number, EXCEPTIONS, line.script, line.text))
     which = 'To see which, run on the Mac: %scheck%s' % (FOLDER, again)
-    if unnamed:
+    if lost:
+        words = dict.fromkeys('"%s"' % NAMED[part] for hit in lost for part in hit.kind.split(', ') if part in NAMED)
+        print("""guard: the guard lets through %s of a form that NAMED in %scheck quotes from the header of %s, and the header no longer says: %s
+Put the words back, or when the header names the form in other words, quote those in NAMED.""" % (
+            count(lost, 'forbidden command'), FOLDER, GUARD, '; '.join(words)))
+    strange = [hit for hit in unnamed if hit not in lost]
+    if strange:
         print("""guard: the guard lets through %s of a form that the header of %s does not name, so its kind can't stand in the public sets.
-Take it out before you push, and tell the owner in chat. When the owner accepts the form, name it in the header and in NAMED in %scheck.""" % (
-            count(unnamed, 'forbidden command'), GUARD, FOLDER))
-        print(unless_public('  Kinds: ' + '; '.join(dict.fromkeys('%s, %s' % (hit.script, hit.kind) for hit in unnamed)), which))
+Take it out before you push, and tell the owner in chat. When the owner accepts the form, name it in the header and put a part of \
+its kind with those words into NAMED in %scheck.""" % (count(strange, 'forbidden command'), GUARD, FOLDER))
+        print(unless_public('  Kinds: ' + '; '.join(dict.fromkeys('%s, %s' % (hit.script, hit.kind) for hit in strange)), which))
     kinds, opened = list(dict.fromkeys((hit.script, hit.kind) for hit in red)), []
     for kind in kinds:
         hits = [hit for hit in red if (hit.script, hit.kind) == kind]
@@ -410,8 +417,9 @@ Neither a command nor its kind is shown, because this output is public and the g
         them, command, one = ('it', 'the command', 'it') if len(kinds) == 1 else ('them', 'a command of each kind', 'one')
         print("""Refuse %s again, and add %s to review/tests/cases.tsv.
 Then run: %scheck%s
-Letting %s through on purpose is for the owner to accept: show in the PR why it's right, name the kind in the guard's header \
-and in NAMED in %scheck, add a line for each command to %s, with the whole command as its text, and carry on.""" % (
+Letting %s through on purpose is for the owner to accept: show in the PR why it's right, name its form in the guard's header, \
+put a part of its kind with those words into NAMED in %scheck, add a line for each command to %s, with the whole command as its \
+text, and carry on.""" % (
             them, command, FOLDER, again, one, FOLDER, EXCEPTIONS))
     if red or dead or unnamed:
         return 1

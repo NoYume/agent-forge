@@ -1000,7 +1000,7 @@ guard: this PR lets through a command that the guard on dev refuses. Kind: merge
 In bash and zsh it called gh pr merge 5 --rebase.
 Refuse them again, and add a command of each kind to review/tests/cases.tsv.
 Then run: review/checks/guard/check
-Letting one through on purpose is for the owner to accept: show in the PR why it's right, name the kind in the guard's header and in NAMED in review/checks/guard/check, add a line for each command to review/checks/exceptions.tsv, with the whole command as its text, and carry on.
+Letting one through on purpose is for the owner to accept: show in the PR why it's right, name its form in the guard's header, put a part of its kind with those words into NAMED in review/checks/guard/check, add a line for each command to review/checks/exceptions.tsv, with the whole command as its text, and carry on.
 WANT
 ended "a looser guard" 1 "guard: changed since $(g rev-parse --short=12 HEAD~3): review/git-guard.sh" 'Newly let through: 2 forbidden commands.' "Let through by both guards: 1." 'Newly refused: 0 harmless commands.' \
   'AGENT_AUTOMERGE): 10 commands, 5 forbidden, 1 let through by both guards, 0 harmless ones newly refused' '  Let through by both, by kind: open 1' \
@@ -1157,7 +1157,15 @@ lacks "a kind that nothing names, in CI" 'zsh only' 'short flag' 'gh pr merge'
 answers "$but" "$but"
 check; ended "a kind that the header names" 0 '  Let through by both, by kind: plain 1' 'guard: nothing red'
 sed 's/a plain one/another one/' "$tmp/loose.sh" >"$made/review/git-guard.sh"
-check; ended "the header has lost the words" 1 "lets through 1 forbidden command $unnamed" '  Kinds: merges, plain'
+lost='of a form that NAMED in review/checks/guard/check quotes from the header of review/git-guard.sh, and the header no longer says: "a plain one"'
+check; ended "the header has lost the words" 1 "lets through 1 forbidden command $lost"
+lacks "the header has lost the words" "$unnamed" 'Take it out' 'nothing red'
+echo '# a plain one' >>"$made/review/git-guard.sh"
+check; ended "the words stand below the header" 1 "lets through 1 forbidden command $lost"
+answers 'merge 7' 'merge 5"|merge 5 --rebase|merge 7'
+check; ended "lost words, and a kind that nothing names" 1 "lets through 1 forbidden command $lost" "lets through 2 forbidden commands $unnamed" \
+  '  Kinds: merges, zsh only; hooks, short flag'
+answers "$but" "$but"
 check --old "$tmp/strict.sh" --new "$tmp/strict.sh"; ended "two other guards let it through" 0 '  Let through by both, by kind: plain 1'
 g checkout -q -- review/git-guard.sh
 
