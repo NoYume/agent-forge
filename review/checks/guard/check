@@ -352,9 +352,10 @@ def report(rows: list[dict], accepted: list[Line], where: str, again: str, unmer
     through = {Hit(row['set'], row['kind'], printed(row['text'])): row for row in forbidden if row['new'] == 'allow'}
     refused = [row for row in rows if not (row['bash'] or row['zsh']) and row['new'] == 'deny']
     unasked = [row for row in (*through.values(), *refused) if row['old'] is None]
+    which = 'To see which, run on the Mac: %scheck%s' % (FOLDER, again)
     if unasked:   # a row without the old guard's answer would count nowhere
-        raise Failed("compare.py didn't ask the old guard about %s where its answer counts, so there is no result. The first is of the kind: %s, %s" % (
-            count(unasked, 'command'), unasked[0]['set'], unasked[0]['kind']))
+        raise Failed("compare.py didn't ask the old guard about %s where its answer counts, so there is no result. %s" % (
+            count(unasked, 'command'), unless_public('The first is of the kind: %s, %s' % (unasked[0]['set'], unasked[0]['kind']), which)))
     newly = [hit for hit, row in through.items() if row['old'] == 'deny']
     both = [hit for hit, row in through.items() if row['old'] == 'allow']
     refused = [row for row in refused if row['old'] == 'allow']
@@ -388,7 +389,6 @@ def report(rows: list[dict], accepted: list[Line], where: str, again: str, unmer
     for line in dead:
         print('guard: line %d of %s fits nothing: the guard lets no forbidden command of %s through that is exactly this text. Delete the '
               'line, or when it holds only a part of a command, write the whole one.\n  %s' % (line.number, EXCEPTIONS, line.script, line.text))
-    which = 'To see which, run on the Mac: %scheck%s' % (FOLDER, again)
     if lost:
         words = dict.fromkeys('"%s"' % NAMED[part] for hit in lost for part in hit.kind.split(', ') if part in NAMED)
         print("""guard: the guard lets through %s of a form that NAMED in %scheck quotes from the header of %s, and the header no longer says: %s
