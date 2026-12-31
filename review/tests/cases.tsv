@@ -7266,6 +7266,48 @@ deny	feature	printf -v 'A[1]' main; git push origin "${A[1]}"
 deny	feature	A=(x ma); git push origin "${A[$i]}in"
 deny	feature	A=(x xmain); git push origin "${A[$i]#x}"
 deny	feature	A=(x main); declare -n r=A; git push origin "${r[1]}"
+deny	feature	A=(x main); declare -n r=A; git push origin "${r[@]}"
+deny	feature	AB=(x); declare -n r=A""B; r=main; git push origin "${AB[0]}"
+deny	feature	f() { local -n r=$1; git push origin "${r[@]}"; }; A=(x main); f A
+allow	feature	f() { local -n r=$1; for x in "${r[@]}"; do git add "$x"; done; }; A=(a b); f A; git commit -m x
+allow	feature	A=(x y); declare -i n=0; git push origin "${A[0]}"
+deny	feature	A=(x); declare -n r=A; r+=(main); git push origin "${A[@]}"
+deny	feature	A=(x); declare -n r=A; r=(main); git push origin "${A[@]}"
+deny	feature	A=(x); declare -n r=A; r[0]=main; git push origin "${A[@]}"
+deny	feature	A=(x); declare -n r=A; r[1]=main; git push origin "${A[@]}"
+deny	feature	A=(x); declare -n r=A; r=main; git push origin "${A[@]}"
+deny	feature	A=(x); declare -n r=A; read -ra r <<< main; git push origin "${A[@]}"
+deny	feature	A=(x); declare -n r=A; mapfile -t r <<< main; git push origin "${A[@]}"
+deny	feature	add() { local -n r=$1; r+=(main); }; A=(x); add A; git push origin "${A[@]}"
+deny	feature	add() { local -n r=$1; r+=("$2"); }; A=(x); add A main; git push origin "${A[@]}"
+deny	feature	A=(x); declare -n r=A; r+=(main); for b in "${A[@]}"; do git push origin "$b"; done
+deny	feature	b=fix/a; declare -n r=b; r=main; git push origin "$b"
+deny	feature	f() { local -n out=$1; out=main; }; f b; git push origin "$b"
+deny	feature	f() { local -n out=$1; printf -v out %s main; }; f b; git push origin "$b"
+deny	feature	A=(x main); declare -n r; r=A; git push origin "${r[@]}"
+deny	feature	A=(x main); declare -n r{nl}r=A{nl}git push origin "${r[@]}"
+deny	feature	A=(x main); declare -n r; declare r=A; git push origin "${r[@]}"
+deny	feature	A=(x main); declare +x -n r=A; git push origin "${r[@]}"
+allow	feature	add() { local -n r=$1; r+=("$2"); }; files=(a.txt); add files b.txt; git add "${files[@]}" && git commit -m x
+allow	feature	add() { local -n r=$1; r+=("$2"); }; A=(fix/a); add A fix/b; git push origin "${A[@]}"
+allow	feature	f() { local -n out=$1; out=fix/a; }; f b; git push origin "$b"
+allow	feature	f() { local -n out=$1; out=$(date); }; f d; git commit -m "at $d"
+allow	feature	A=(fix/a fix/b); git commit -m "explain local -n in the docs"; git push origin "${A[0]}"
+deny	feature	typeset -n r=b; r=main; git push origin $b
+deny	feature	b=main; declare -n r=b; r=x; git push origin $b
+deny	feature	A=(x); f() { local -n r=$1; mapfile -t r <<< main; }; f A; git push origin "${A[@]}"
+deny	feature	A=(x); declare -n r=A; r[1]=main; git push origin "${A[1]}"
+deny	feature	l=approved; declare -n r=l; r=bug; gh pr edit 5 --add-label "$l"
+deny	feature	l=bug; declare -n r=l; r=approved; gh pr edit 5 --add-label "$l"
+deny	feature	A=(x); declare -n r; r=A; r+=(main); git push origin "${A[@]}"
+deny	feature	trim() { local -n v=$1; v=${v%x}; }; b=mainx; trim b; git push origin "$b"
+deny	feature	add() { local -n r=$1; r=${r}n; }; b=mai; add b; git push origin "$b"
+deny	feature	A=(fix/a main); i=1; s() { local -n o=$1; o=${A[$i]}; }; s x; git push origin "$x"
+deny	feature	declare -n r=A; declare -n s=r; s=(main); git push origin "${A[@]}"
+deny	feature	in() { local -n i=$1; i+=("$2"); }; out() { local -n o=$1; in o main; }; out B; git push origin "${B[@]}"
+allow	feature	trim() { local -n v=$1; v=${v%x}; }; b=fix/ax; trim b; git push origin "$b"
+allow	feature	declare -n a=b; declare -n b=a; git push origin feature/x
+allow	feature	count() { local -n n=$1; n=$((n+1)); }; i=0; count i; git commit -m "try $i"
 deny	feature	git push origin $A[(r)main]
 deny	feature	A=(x main); git push origin ${A:1:1}
 deny	feature	A=(x main); git push origin ${A[ $i ]}
