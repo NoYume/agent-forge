@@ -202,7 +202,7 @@ def in_container(files: dict[str, bytes], again: str, program: str, *arguments: 
             elif status > 128 and program == 'texts.py':   # by a signal
                 print('A command from the texts probably ended the container. A run with fewer files narrows it down.')
             elif re.search(re.escape(program) + r': the new guard \(.* (says|runs:) late ', said):
-                print('The new guard took too long. When the machine was busy, a rerun may be enough: %s%s' % (FOLDER, again))
+                print('The new guard took too long. When the machine was busy, a rerun may be enough: %s%s\nOtherwise repair %s.' % (FOLDER, again, GUARD))
             elif program + ': the new guard (' in said:
                 print('The new guard is the one that breaks. Repair %s, then run: %s%s' % (GUARD, FOLDER, again))
             raise Failed('%s ended with status %d, so there is no result' % (program, status))
