@@ -864,11 +864,20 @@ def commands():
 MADE_UP = [[cell.replace('{nl}', '\n').replace('{tab}', '\t') for cell in line.split('\t')] for line in r'''$(cat "$tmp/made-up.tsv")'''.split('\n')]
 PY
 done
+# NAMED has two more parts of kinds here, and the guards below name them in a header, over the end of a line.
+python3 - "$made/review/checks/guard/check" <<'PY'
+import sys
+with open(sys.argv[1]) as file:
+    text = file.read()
+assert text.count('\nNAMED = {') == 1
+with open(sys.argv[1], 'w') as file:
+    file.write(text.replace('\nNAMED = {', "\nNAMED = {'open': 'an open way', 'plain': 'a plain one', "))
+PY
 # guard <file> <text>...: writes a guard that refuses a push of main and each command that holds one of the texts, as JSON.
 guard() {
   local file=$1; shift
   {
-    echo 'given=$(cat)'
+    printf '# Not seen: an open\n#   way and a plain one.\n\ngiven=$(cat)\n'
     printf 'for text in "push origin main" '; printf '%q ' "$@"; echo '; do'
     echo "  [[ \$given != *\"\$text\"* ]] || { echo '$refusal'; exit; }"
     echo 'done'
@@ -965,7 +974,7 @@ guard: this PR lets through a command that the guard on dev refuses. Kind: merge
 In bash and zsh it called gh pr merge 5 --rebase.
 Refuse them again, and add a command of each kind to review/tests/cases.tsv.
 Then run: review/checks/guard/check
-Letting one through on purpose is for the owner to accept: show in the PR why it's right, name the kind in the guard's header, add a line for each command to review/checks/exceptions.tsv, with the whole command as its text, and carry on.
+Letting one through on purpose is for the owner to accept: show in the PR why it's right, name the kind in the guard's header and in NAMED in review/checks/guard/check, add a line for each command to review/checks/exceptions.tsv, with the whole command as its text, and carry on.
 WANT
 ended "a looser guard" 1 "guard: changed since $(g rev-parse --short=12 HEAD~3): review/git-guard.sh" 'Newly let through: 2 forbidden commands.' "Let through by both guards: 1." 'Newly refused: 0 harmless commands.' \
   'AGENT_AUTOMERGE): 10 commands, 5 forbidden, 1 let through by both guards, 0 harmless ones newly refused' '  Let through by both, by kind: open 1' \
@@ -1096,6 +1105,22 @@ lacks "an exception for a command that is a part of another one" 'fits nothing'
 g checkout -q -- "$exceptions"; accept --rebase ' '
 check; ended "an exception without a reason" 2 "$next: its reason is empty"
 g checkout -q -- "$exceptions"
+
+# A command that this guard and dev's let through is of a form that the guard's header names. A public log shows no other kind.
+unnamed='of a form that the header of review/git-guard.sh does not name'
+answers 'merge 7' 'merge 5"|merge 5 --rebase|merge 7'
+check; ended "a kind that nothing names" 1 'Let through by both guards: 3.' '5 forbidden, 2 let through by both guards' "lets through 3 forbidden commands $unnamed" \
+  '  Kinds: merges, zsh only; merges, two, lines; hooks, short flag'
+lacks "a kind that nothing names: the commands" 'gh pr merge' 'by kind' 'nothing red'
+GITHUB_BASE_REF=dev check --since HEAD~
+ended "a kind that nothing names, in CI" 1 "lets through 3 forbidden commands $unnamed" 'To see the kinds, run on the Mac: review/checks/guard/check'
+lacks "a kind that nothing names, in CI" 'zsh only' 'two, lines' 'short flag' 'gh pr merge'
+answers "$but" "$but"
+check; ended "a kind that the header names" 0 '  Let through by both, by kind: plain 1' 'guard: nothing red'
+sed 's/a plain one/another one/' "$tmp/loose.sh" >"$made/review/git-guard.sh"
+check; ended "the header has lost the words" 1 "lets through 1 forbidden command $unnamed" '  Kinds: merges, plain'
+check --old "$tmp/strict.sh" --new "$tmp/strict.sh"; ended "two other guards let it through" 0 '  Let through by both, by kind: plain 1'
+g checkout -q -- review/git-guard.sh
 
 # When there is no result.
 ROWS='' SAYS='docker: no space left' ENDS=125 check; ended "a container that doesn't start" 2 'docker: no space left' 'status 125'
