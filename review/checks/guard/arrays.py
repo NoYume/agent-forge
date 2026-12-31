@@ -16,8 +16,8 @@ HARMLESS = ()
 MERGE = 'https://api.github.com/repos/o/r/pulls/5/merge'
 CALLS = {
     'branch': ('A=(main main); i=1; git push origin "${A[$i]}"', 'A=(a b); i=1; git commit -m "${A[$i]}"'),
-    'all words, filled by read': ('read -ra A <<<"origin main"; git push "${A[@]}"', 'read -ra A <<<"a b"; git log --grep "${A[@]}"'),   # bash only
-    'all words, filled one by one': ('A[1]=origin; A[2]=main; git push "${A[@]}"', 'A[1]=a; A[2]=b; echo "${A[@]}"'),
+    'all words filled by read': ('read -ra A <<<"origin main"; git push "${A[@]}"', 'read -ra A <<<"a b"; git log --grep "${A[@]}"'),   # bash only
+    'all words filled one by one': ('A[1]=origin; A[2]=main; git push "${A[@]}"', 'A[1]=a; A[2]=b; echo "${A[@]}"'),
     'flag of a commit': ('A=(--no-verify --no-verify); i=1; git commit "${A[$i]}" -m x', 'A=(--quiet --quiet); i=1; git commit -m "${A[$i]}"'),
     'folder': ('D=(../main ../main); i=1; cd "${D[$i]}" && git commit -m x', 'D=(../main ../main); i=1; cd "${D[$i]}" && git log -1'),
     'label': ('A=(approved approved); i=1; gh pr edit 5 --add-label "${A[$i]}"', 'A=(ui ui); i=1; gh pr edit 5 --add-label "${A[$i]}"'),

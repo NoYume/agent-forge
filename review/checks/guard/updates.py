@@ -58,7 +58,7 @@ def into_main(note: Note) -> bool:
     `-B refs/heads/main`. Here both are harmless."""
     if note.tool != 'gh' or note.where == 'elsewhere':
         return False
-    flags, words = flags_and_words(note.args, GH_PR)
+    flags, words = flags_and_words(note.args, GH_PR | {'r', 'reviewer', 'm', 'milestone'})
     if words[:1] == ['pr']:
         base = [value for name, value in flags if name in ('B', 'base')][-1:]   # gh takes the last one
         return words[1:2] in (['create'], ['new'], ['edit']) and not asks_for_help(flags) and not {'R', 'repo'} & {
@@ -82,7 +82,10 @@ def unhooked(note: Note) -> bool:
     GIT_EXEC_PATH."""
     if note.tool != 'git' or note.where == 'there':
         return False
-    flags, words = flags_and_words(note.args, {'c', 'C', 'git-dir', 'work-tree', 'namespace', 'config-env'})
-    moves = words and words[0] not in SHOWS and not ONLY_SHOWS.fullmatch(' '.join(note.args[note.args.index(words[0]):]))
+    valued = {'c', 'C', 'git-dir', 'work-tree', 'namespace', 'config-env', 'attr-source'}
+    # git's own flags stand in front of the subcommand. Behind it, a -c means something else.
+    at = next((at for at in range(len(note.args)) if flags_and_words(note.args[:at + 1], valued)[1]), len(note.args))
+    flags, words = flags_and_words(note.args[:at], valued)[0], note.args[at:]
+    moves = words and words[0] not in SHOWS and not ONLY_SHOWS.fullmatch(' '.join(words))
     return note.where != 'session' and bool(moves) or any(
         name == 'exec-path' and value or name in ('c', 'config-env') and value.lower().startswith('hook.agent-forge-') for name, value in flags)
