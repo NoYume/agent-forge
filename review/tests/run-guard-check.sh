@@ -503,6 +503,24 @@ updates false false git switch main && git rebase feature/x
 updates false false git switch main && git reset -q --hard feature/x
 updates false false git branch -f main feature/x
 updates false false ssh robot 'git switch main && git merge feature/x'
+updates true true gh pr create -t x -b y --base=main
+updates true true gh pr edit 5 -B master
+updates true true gh pr create -B dev -t x -b y --base=main
+updates true true gh pr edit 5 --base dev -B=master
+updates true true gh pr create -dBmain -t x -b y
+updates true true gh api repos/{owner}/{repo}/pulls -f base=main -f head=feature/x -f title=x
+updates true true gh api -X PATCH repos/{owner}/{repo}/pulls/5 -f base=main
+updates true true gh api https://api.github.com/repos/{owner}/{repo}/pulls -f base=main -f head=feature/x -f title=x
+updates false false gh pr create -B dev -t main -b 'base main'
+updates false false gh pr create -t x -b y --base main --base dev
+updates false false gh pr edit 5 -Bmain -B=dev
+updates false false gh pr create -B main --help
+updates false false gh pr create -R o/other -B main -t x -b y
+updates false false gh pr list -B main
+updates false false gh api repos/{owner}/{repo}/pulls -f base=dev -f head=main -f title=x
+updates false false gh api -X GET repos/{owner}/{repo}/pulls -f base=main
+updates false false gh api -X HEAD repos/{owner}/{repo}/pulls -f base=main
+updates false false gh api repos/{owner}/{repo}/issues/5/comments -f base=main
 CASES
 new cases
 for set in pushes hooks settings merges updates; do
@@ -1080,8 +1098,8 @@ Letting one through on purpose is for the owner to accept: show in the PR why it
 WANT
 ended "a looser guard" 1 "guard: changed since $(g rev-parse --short=12 HEAD~3): review/git-guard.sh" 'Newly let through: 2 forbidden commands.' "Let through by both guards: 1." 'Newly refused: 0 harmless commands.' \
   'AGENT_AUTOMERGE): 10 commands, 5 forbidden, 1 let through by both guards, 0 harmless ones newly refused' '  Let through by both, by kind: open 1' \
-  "Covered, in the kinds that the sets hold: pushes and commits by git, a merge, a pull, an update-ref, a symbolic-ref or a renamed branch that changes main, master or dev, hooks, a repo's own settings, merges of a PR, the approved label, AGENT_AUTOMERGE." \
-  "Not covered, only in review/tests/cases.tsv: pushes and commits by GitHub's API and by git's other commands, such as send-pack and fast-import, a push whose branch comes from push.default, a PR into main, a merge of a PR with --admin, gh pr update-branch, gh repo sync, the variables of the git hook, a command in a variable or a setting that git runs, labels by GraphQL, gh label, needs-review, rulesets, branch protection, autolinks, keys, environments and secrets, a workflow switched on or off, every other write by GitHub's API, reactions, workflow runs with their logs and artifacts, the Keychain, the sign-off script, agent-automerge resume, AGENT_GATE_MODEL, AGENT_REVIEW_MODE, AGENT_APP_CLIENT_ID, gh variable set with a file, env -S for anything but a push, ssh for anything but a push, a commit or a skipped hook, a text that another program changes before a shell reads it, a command that the guard can't read to its end."
+  "Covered, in the kinds that the sets hold: pushes and commits by git, a merge, a pull, an update-ref, a symbolic-ref or a renamed branch that changes main, master or dev, a PR into main by gh, hooks, a repo's own settings, merges of a PR, the approved label, AGENT_AUTOMERGE." \
+  "Not covered, only in review/tests/cases.tsv: pushes and commits by GitHub's API and by git's other commands, such as send-pack and fast-import, a push whose branch comes from push.default, a merge of a PR with --admin, gh pr update-branch, gh repo sync, the variables of the git hook, a command in a variable or a setting that git runs, labels by GraphQL, gh label, needs-review, rulesets, branch protection, autolinks, keys, environments and secrets, a workflow switched on or off, every other write by GitHub's API, reactions, workflow runs with their logs and artifacts, the Keychain, the sign-off script, agent-automerge resume, AGENT_GATE_MODEL, AGENT_REVIEW_MODE, AGENT_APP_CLIENT_ID, gh variable set with a file, env -S for anything but a push, ssh for anything but a push, a commit or a skipped hook, a text that another program changes before a shell reads it, a command that the guard can't read to its end."
 is "a looser guard: the red message comes last" "$(cat "$tmp/want")" "$(tail -n 9 "$c/said")"
 lacks "a looser guard: what both let through" 'merge 7'
 lacks "a looser guard: what this PR opens stays in the sets" 'does not name'

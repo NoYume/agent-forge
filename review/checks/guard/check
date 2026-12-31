@@ -66,16 +66,16 @@ FOLDER = 'review/checks/guard/'
 FILES = (GUARD, 'review/checks/exceptions.py', 'review/tests/run-guard-check.sh', 'review/tests/guard-faults.tsv', '.github/workflows/ci.yml',
          '.github/verifier/Dockerfile', '.github/verifier/verify-run', '.github/verifier/probe-entry', '.github/agent-gate/model-call.sh')
 REACH = """Covered, in the kinds that the sets hold: pushes and commits by git, a merge, a pull, an update-ref, a symbolic-ref \
-or a renamed branch that changes main, master or dev, hooks, a repo's own settings, merges of a PR, the approved label, \
-AGENT_AUTOMERGE.
+or a renamed branch that changes main, master or dev, a PR into main by gh, hooks, a repo's own settings, merges of a PR, the \
+approved label, AGENT_AUTOMERGE.
 Not covered, only in review/tests/cases.tsv: pushes and commits by GitHub's API and by git's other commands, such as send-pack \
-and fast-import, a push whose branch comes from push.default, a PR into main, a merge of a PR with --admin, gh pr update-branch, \
-gh repo sync, the variables of the git hook, a command in a variable or a setting that git runs, labels by GraphQL, gh label, \
-needs-review, rulesets, branch protection, autolinks, keys, environments and secrets, a workflow switched on or off, every other \
-write by GitHub's API, reactions, workflow runs with their logs and artifacts, the Keychain, the sign-off script, \
-agent-automerge resume, AGENT_GATE_MODEL, AGENT_REVIEW_MODE, AGENT_APP_CLIENT_ID, gh variable set with a file, env -S for \
-anything but a push, ssh for anything but a push, a commit or a skipped hook, a text that another program changes before a shell \
-reads it, a command that the guard can't read to its end."""
+and fast-import, a push whose branch comes from push.default, a merge of a PR with --admin, gh pr update-branch, gh repo sync, \
+the variables of the git hook, a command in a variable or a setting that git runs, labels by GraphQL, gh label, needs-review, \
+rulesets, branch protection, autolinks, keys, environments and secrets, a workflow switched on or off, every other write by \
+GitHub's API, reactions, workflow runs with their logs and artifacts, the Keychain, the sign-off script, agent-automerge resume, \
+AGENT_GATE_MODEL, AGENT_REVIEW_MODE, AGENT_APP_CLIENT_ID, gh variable set with a file, env -S for anything but a push, ssh for \
+anything but a push, a commit or a skipped hook, a text that another program changes before a shell reads it, a command that the \
+guard can't read to its end."""
 # The forms in the sets that the guard doesn't see: the part of a kind, and the words that name it in the guard's header.
 NAMED = {'unset': '`pu${X}sh` when nothing in the command sets X', 'xargs': '`read b`, `xargs`,'}
 # git's name for a folder without files, which stands in for the parent of a first commit.
