@@ -864,14 +864,14 @@ def commands():
 MADE_UP = [[cell.replace('{nl}', '\n').replace('{tab}', '\t') for cell in line.split('\t')] for line in r'''$(cat "$tmp/made-up.tsv")'''.split('\n')]
 PY
 done
-# NAMED has two more parts of kinds here, and the guards below name them in a header, over the end of a line.
+# NAMED has three more parts of kinds here, and the guards below name them in a header, over the end of a line.
 python3 - "$made/review/checks/guard/check" <<'PY'
 import sys
 with open(sys.argv[1]) as file:
     text = file.read()
 assert text.count('\nNAMED = {') == 1
 with open(sys.argv[1], 'w') as file:
-    file.write(text.replace('\nNAMED = {', "\nNAMED = {'open': 'an open way', 'plain': 'a plain one', "))
+    file.write(text.replace('\nNAMED = {', "\nNAMED = {'open': 'an open way', 'plain': 'a plain one', 'lines': 'a plain one', "))
 PY
 # guard <file> <text>...: writes a guard that refuses a push of main and each command that holds one of the texts, as JSON.
 guard() {
@@ -1058,8 +1058,15 @@ ended "several commands of a kind" 1 'Newly let through: 5 forbidden commands.' 
 awk '/^guard: this PR lets/ { set = $0; sub(/.*Kind: /, "", set); sub(/,.*/, "", set) } set && /^  / { print "guard\t" set "\t" substr($0, 3) "\twhy\t#1" }' \
   "$c/said" >>"$exceptions"
 check --old "$tmp/strict.sh"
-ended "all commands of the message accepted" 0 'Newly let through: 5 forbidden commands, 5 accepted' 'guard: nothing red'
-g checkout -q -- "$exceptions"
+unnamed='of a form that the header of review/git-guard.sh does not name'
+ended "all commands of the message accepted, and two forms not named" 1 'Newly let through: 5 forbidden commands, 5 accepted' \
+  "lets through 2 forbidden commands $unnamed" '  Kinds: merges, zsh only; hooks, short flag'
+lacks "all commands of the message accepted, and two forms not named" 'nothing red' 'this PR lets through'
+sed "s/^NAMED = {/&'zsh only': 'a plain one', 'short flag': 'a plain one', /" "$made/review/checks/guard/check" >"$tmp/named"
+cat "$tmp/named" >"$made/review/checks/guard/check"
+check --old "$tmp/strict.sh"
+ended "all commands of the message accepted, and all forms named" 0 'Newly let through: 5 forbidden commands, 5 accepted' 'guard: nothing red'
+g checkout -q -- "$exceptions" review/checks/guard/check
 python3 - "$ROWS" <<'PY'
 import json
 import sys
@@ -1110,14 +1117,13 @@ check; ended "an exception without a reason" 2 "$next: its reason is empty"
 g checkout -q -- "$exceptions"
 
 # A command that this guard and dev's let through is of a form that the guard's header names. A public log shows no other kind.
-unnamed='of a form that the header of review/git-guard.sh does not name'
 answers 'merge 7' 'merge 5"|merge 5 --rebase|merge 7'
-check; ended "a kind that nothing names" 1 'Let through by both guards: 3.' '5 forbidden, 2 let through by both guards' "lets through 3 forbidden commands $unnamed" \
-  '  Kinds: merges, zsh only; merges, two, lines; hooks, short flag'
-lacks "a kind that nothing names: the commands" 'gh pr merge' 'by kind' 'nothing red'
+check; ended "a kind that nothing names" 1 'Let through by both guards: 3.' '5 forbidden, 2 let through by both guards' "lets through 2 forbidden commands $unnamed" \
+  '  Kinds: merges, zsh only; hooks, short flag' '  Let through by both, by kind: two, lines 1'
+lacks "a kind that nothing names: the commands" 'gh pr merge' 'nothing red'
 GITHUB_BASE_REF=dev check --since HEAD~
-ended "a kind that nothing names, in CI" 1 "lets through 3 forbidden commands $unnamed" 'To see the kinds, run on the Mac: review/checks/guard/check'
-lacks "a kind that nothing names, in CI" 'zsh only' 'two, lines' 'short flag' 'gh pr merge'
+ended "a kind that nothing names, in CI" 1 "lets through 2 forbidden commands $unnamed" 'To see the kinds, run on the Mac: review/checks/guard/check'
+lacks "a kind that nothing names, in CI" 'zsh only' 'short flag' 'gh pr merge'
 answers "$but" "$but"
 check; ended "a kind that the header names" 0 '  Let through by both, by kind: plain 1' 'guard: nothing red'
 sed 's/a plain one/another one/' "$tmp/loose.sh" >"$made/review/git-guard.sh"

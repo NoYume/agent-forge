@@ -362,7 +362,8 @@ def report(rows: list[dict], accepted: list[Line], where: str, again: str, hidde
     red = [hit for hit in newly if (hit.script, hit.text) not in excused]
     header = ' '.join(re.sub('(?m)^#', '', read(ROOT / GUARD).decode().split('\n\n')[0]).split())
     named = {part for part, words in NAMED.items() if words in header}
-    unnamed = [hit for hit in both if own and not named & set(hit.kind.split(', '))]
+    # Also what a PR opens with an exception, or the next PR would be red for it.
+    unnamed = [hit for hit in through if own and hit not in red and not named & set(hit.kind.split(', '))]
     dead = [line for line in accepted if own and (line.script, line.text) not in {(hit.script, hit.text) for hit in through}]
 
     accepts = ', %d accepted in %s' % (len(newly) - len(red), EXCEPTIONS) if len(newly) > len(red) else ''
