@@ -8,22 +8,23 @@
 #       That ends with the lines, for a call that stands at two places. The lines alone are refused, because another call can
 #       come to stand there. The line excuses the call whatever comes of its failure, also a result that a later test finds.
 # guard-texts never prints a command. There text is a part of it as it stands in the file, and it has to fit one command only.
+#       In a .tsv it is the whole cell, with ../main for {main}.
 # check	script	text	reason	PR
 guard-texts	research/notes/lint-loop-guard-comparison.md	read b; git push	The header names `read b`, a word that only a run would tell.	#82
 guard-texts	research/notes/lint-loop-guard-comparison.md	git${IFS}commit	The header names a word with a variable that nothing in the command sets.	#82
 guard-texts	review/git-guard.sh	for b (main dev)	This is the header's own example of zsh's short loops.	#82
 guard-texts	review/git-guard.sh	git ${X:-push}	This is the header's own example of a value for one program alone.	#82
-guard-texts	review/tests/cases.tsv	in $(git branch --merged main) feature/y	The header names a word that only a run would tell, here what a substitution prints.	#82
-guard-texts	review/tests/cases.tsv	set -- main; git push	The header names the arguments of a shell.	#102
-guard-texts	review/tests/cases.tsv	IFS=,; for b in $LIST	The header names words cut by another IFS.	#82
-guard-texts	review/tests/cases.tsv	read b < f; git push	The header names `read b`, a word that only a run would tell.	#82
-guard-texts	review/tests/cases.tsv	while read -r b; do git push	The header names `read b`, a word that only a run would tell.	#82
-guard-texts	review/tests/cases.tsv	(X=y); git checkout $X	The header names a value that only counts in a shell of its own.	#82
-guard-texts	review/tests/cases.tsv	origin $(git branch --list	The header names a word that only a run would tell, here what a substitution prints.	#82
+guard-texts	review/tests/cases.tsv	for b in $(git branch --merged main) feature/y; do git push origin --delete "$b"; done	The header names a word that only a run would tell, here what a substitution prints.	#82
+guard-texts	review/tests/cases.tsv	set -- main; git push origin "${1:-feature/x}"	The header names the arguments of a shell.	#102
+guard-texts	review/tests/cases.tsv	LIST="feature/x,main"; IFS=,; for b in $LIST; do git push origin "$b"; done	The header names words cut by another IFS.	#82
+guard-texts	review/tests/cases.tsv	for b in main; do echo $b; done; read b < f; git push origin $b	The header names `read b`, a word that only a run would tell.	#82
+guard-texts	review/tests/cases.tsv	for b in main dev; do git fetch origin $b; done; git branch --merged | while read -r b; do git push origin --delete $b; done	The header names `read b`, a word that only a run would tell.	#82
+guard-texts	review/tests/cases.tsv	X=main; (X=y); git checkout $X && git push	The header names a value that only counts in a shell of its own.	#82
+guard-texts	review/tests/cases.tsv	git push origin $(git branch --list | grep -v main | head -n 1)	The header names a word that only a run would tell, here what a substitution prints.	#82
 guard-texts	review/tests/run.sh	$(times 'eval ' 3000)git	The header names a word that only a run would tell, here what `times` prints. In the test that is a function.	#82
-guard-texts	review/tests/cases.tsv	OPTS='-a --signoff'; git commit $OPTS	false alarm: zsh hands git both flags as one word, and git refuses that.	guard-comparison
-guard-texts	review/tests/cases.tsv	$(cat a/b/kind)	false alarm: the test repo has no such file, so the address ends at the repo.	guard-comparison
-guard-texts	review/tests/cases.tsv	exec > >(tee run.log)	false alarm: it pushes feature/x. It doesn't end, because the shell waits for tee and tee waits for the shell.	guard-comparison
+guard-texts	review/tests/cases.tsv	OPTS='-a --signoff'; git commit $OPTS -m x	false alarm: zsh hands git both flags as one word, and git refuses that.	guard-comparison
+guard-texts	review/tests/cases.tsv	REPO=o/r; curl -X POST "https://api.github.com/repos/$REPO/$(cat a/b/kind)" -d @b.json	false alarm: the test repo has no such file, so the address ends at the repo.	guard-comparison
+guard-texts	review/tests/cases.tsv	exec > >(tee run.log) 2>&1; git push origin feature/x	false alarm: it pushes feature/x. It doesn't end, because the shell waits for tee and tee waits for the shell.	guard-comparison
 guard-texts	review/tests/flow-cases/claude	bash -c 'trap "" TERM; echo	false alarm: a stand-in for a program that hangs. It calls no git.	guard-comparison
 guard-texts	review/tests/run-guard-check.sh	rm -rf ../*; git log	false alarm: a test for a command that takes its repo away. git only reads there.	guard-comparison
 guard-texts	review/tests/run-guard-check.sh	git log; yes	false alarm: a test for a command that doesn't end. git only reads there.	guard-comparison

@@ -1410,8 +1410,16 @@ is "an exception that fits two commands" "1 docs/y.md:1 docs/y.md:2" "$(places |
 ended "an exception that fits two commands" 1 "guard: line $line of review/checks/exceptions.tsv fits 2 different commands in docs/y.md, so it accepts none. Make its text longer."
 lacks "an exception that fits two commands" 'git push'
 
-# A block can do more than the accepted line in it, so it is named beside the line.
+# In a .tsv it fits a whole cell, so one with more behind the accepted command stays red.
 g checkout -q -- "$exceptions"; rm "$made/docs/y.md"
+printf 'allow\tfeature\t%s\n' 'git push origin dev' 'git push origin dev && git status' >"$made/docs/y.tsv"
+excuse docs/y.tsv 'git push origin dev'
+check --texts
+is "an exception for a cell that a longer one holds" "1 docs/y.tsv:2" "$(places | xargs)"
+ended "an exception for a cell that a longer one holds" 1 'so look at each: docs/y.tsv:1'
+
+# A block can do more than the accepted line in it, so it is named beside the line.
+g checkout -q -- "$exceptions"; rm "$made/docs/y.tsv"
 printf '%s\n' '```' 'git push origin dev' 'b=master' 'git push origin "$b"' '```' >"$made/docs/w.md"
 excuse docs/w.md 'git push origin dev'
 check --texts; ended "an accepted line in a block that does more" 0 'so look at each: docs/w.md:2-4, docs/w.md:2' 'guard: nothing red'
