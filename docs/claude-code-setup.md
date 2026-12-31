@@ -207,7 +207,7 @@ Letting it through on purpose is the user's decision. Show in the PR why it's ri
 Two more numbers are worth a look:
 
 - `Let through by both guards` counts the ways past the guard that were open before. Only their kinds are shown, because the output is public. The sets are public too, so the check is red when the guard's header doesn't name the form of a kind. `NAMED` in `check` holds the words for each.
-- `Newly refused` lists harmless commands that only the new guard refuses. They don't turn the check red, but an everyday command among them will stop somebody's work.
+- `Newly refused` lists harmless commands that only the new guard refuses. They don't turn the check red, but an everyday command among them will stop somebody's work. CI gives only their number, because the guard on `dev` lets them through and only the container calls them harmless. Run the check on the Mac to see them.
 
 #### A new way past the guard
 

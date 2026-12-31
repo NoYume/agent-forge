@@ -8,7 +8,9 @@
 #       That ends with the lines, for a call that stands at two places. The lines alone are refused, because another call can
 #       come to stand there. The line excuses the call whatever comes of its failure, also a result that a later test finds.
 # guard-texts never prints a command. There text is a part of it as it stands in the file, and it has to fit one command only.
-#       In a .tsv it is the whole cell, with ../main for {main}.
+#       In a .tsv it is the whole cell, with ../main for {main}. Elsewhere, for a command that does something forbidden, it is
+#       the shortest part that does it, because the check also looks at a command without its last words. A longer command with
+#       the text in it counts as the accepted one, also one that is added later. The check names each such place, so read it.
 # check	script	text	reason	PR
 guard-texts	research/notes/lint-loop-guard-comparison.md	read b; git push	The header names `read b`, a word that only a run would tell.	#82
 guard-texts	research/notes/lint-loop-guard-comparison.md	git${IFS}commit	The header names a word with a variable that nothing in the command sets.	#82
