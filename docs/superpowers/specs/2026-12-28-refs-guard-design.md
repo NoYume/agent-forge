@@ -62,7 +62,7 @@ These are the exceptions. In the trial the rule without them stopped `run-setup.
 
 | What passes | Why it has to |
 | --- | --- |
-| Everything in a throwaway repo. A repo counts once it has a remote on another machine and has fetched from it or pushed to it | Tests and trials commit on `main` all day. Many of their repos carry a made-up GitHub address, so the address alone doesn't make a repo count |
+| Everything in a throwaway repo. A repo counts once it has a remote on another machine and has fetched from it or pushed to it | Tests and trials commit on `main` all day. Many of their repos carry a made-up GitHub address, so the address alone doesn't make a repo count. In a worktree of a bare repo it does: a `git clone --bare` takes the remote's branches for its own and leaves no other trace of the fetch |
 | An update: the branch goes to the newest commit that the same branch has on a remote on another machine. It may also go to an older one of that branch when no commit is lost, which means that there was no such branch here or that the remote's same branch has its old commit. When the branch goes back that way, the hook says so in one line and names the command that brings it forward again. A `git reset` without `--hard` can't take it back: an agent undoes a commit with it, and after a refused commit it would stage the files of one of the remote's. A commit that was just fetched from the branch by the remote's address counts too, and so does the remote's `HEAD` for the branch that it stands for. Of such an address the hook compares the owner and the repo's name and not the host, because the host can be an alias from the ssh config. A `main` that tracks a branch of another name follows that one, as long as this clone knows no `main` of that remote. A `main` that tracks the `main` of a remote in a folder follows that one too | `git pull`, `git merge --ff-only origin/dev`, `git fetch origin dev:dev`, `git reset --hard origin/main`. A build tool sets a fresh clone to an older commit, and another agent's fetch can move the remote's branch on during a merge |
 | The first push of a new project, while the branch isn't on the remote yet and no remote counts | A new project starts with a commit and a push on `main` |
 | Deleting a local branch when the remote's same branch has all its commits | `git branch -D dev` and then `git switch dev` is how a stale copy is renewed |
@@ -154,10 +154,10 @@ The hook also refuses a few harmless steps, because they look like any other mov
 
 - renaming a local branch to `main` or away from it, as after the default branch got a new name on GitHub. The branch keeps its name, and only its reflog has moved, to `.git/logs/refs/.tmp-renamed-log`;
 - `gh pr checkout` of a PR whose branch is called `main`, `master` or `dev` in the fork, because gh gives the local branch the same name. `gh pr checkout <number> -b <name>` works;
-- updating a mirror clone that has fetched from a second repo too;
 - a tool that sets its own clone, on `main`, to a tag that isn't part of the remote's `main`, as `pip` can for an editable install;
 - setting the `main` of a shallow clone to another commit that was fetched by its id, because the clone can't tell that the remote's `main` has it. `git switch --detach FETCH_HEAD` works;
 - a pull from an address that is no remote of the repo;
+- in a worktree of a bare clone, which has no copy of the remote's branches to compare with: a `git fetch origin main:main` with `--atomic` or `--no-write-fetch-head`, `git branch -D dev`, and `git reset --hard HEAD~1` on `main`. A plain `git fetch origin main:main` passes. The first commit on `main` of a new project that begins with `git init --bare` and a worktree is refused too once the repo has its GitHub address;
 - while `ps` doesn't give the whole command: deleting or renaming a local branch, and a push from a clone that lacks one of the three branches of the remote;
 - a pull into a `main` or `dev` with commits of its own, because that makes a merge.
 

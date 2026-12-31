@@ -237,6 +237,8 @@ git branch feature/z main && git push && git push --mirror origin
 git init -q --bare "$HUB/o/copy.git" && git push --mirror git@github.com:o/copy.git
 EOF
 
+git remote add fork git@github.com:o/fork.git; git fetch -q fork; github main; github dev; passes "a mirror clone that has fetched from a second repo" 'git fetch origin'
+
 # --- The refusal names the place and the way out, and what it says to clean up with works.
 fresh; hooked 'git commit --allow-empty -m x'
 check "message: names the branch and the folder" grep -qF "main in $tmp/w/r" "$tmp/out"
@@ -458,6 +460,25 @@ fresh; git clone -q "$U" localhost; git switch -q -c feature/y; git commit -q --
 refused "a push to a folder called localhost" 'git push localhost HEAD:dev'; refused "a push to a folder below it" 'git push localhost/.git HEAD:dev'
 fresh; git clone -q --bare . ../b.git; git remote rename origin github; git remote add origin ../b.git; git fetch -q origin
 refused "throwaway: a repo with a folder as origin and GitHub beside it counts" 'git commit --allow-empty -m x'
+# A bare clone holds the remote's branches as its own. In a worktree of it they follow the remote like any other.
+for how in --bare --mirror; do
+  fresh; git clone -q $how "$U" ../b.git; git -C ../b.git worktree add -q ../wt main; cd ../wt || exit
+  refused "a worktree of a clone with $how: a commit" 'git commit --allow-empty -m x'
+  refused "a worktree of a clone with $how: another branch into dev" 'git fetch origin +feature/x:dev'
+  refused "a worktree of a clone with $how: a commit with its folder as an option" 'git --work-tree=. commit --allow-empty -m x'
+  refused "a worktree of a clone with $how: a commit with its folder in a variable" 'GIT_WORK_TREE=$PWD git commit --allow-empty -m x'
+  github main; passes "a worktree of a clone with $how: a pull" 'git pull origin main'
+  github dev; passes "a worktree of a clone with $how: a fetch into dev" 'git fetch origin dev:dev'
+  passes "a worktree of a clone with $how: a branch of one's own" 'git switch -c feature/y && git commit --allow-empty -m y'
+done
+github dev; github master; passes "a worktree of a mirror: a fetch of everything" 'git fetch'
+fresh; git clone -q --bare "$U" ../b.git; git -C ../b.git config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'; git -C ../b.git worktree add -q ../wt main; cd ../wt || exit
+refused "a worktree of a bare clone that has a setting for the fetch and no fetch yet" 'git commit --allow-empty -m x'
+fresh; git clone -q --bare . ../b.git; git -C ../b.git worktree add -q -b feature/x ../wt; cd ../wt || exit
+passes "throwaway: a worktree of a bare clone of a folder" 'git switch main && git commit --allow-empty -m x'
+mkdir ../home; passes "throwaway: a bare clone of a folder with a folder for its files" 'git --git-dir=../b.git --work-tree=../home commit --allow-empty -m x'
+fresh; git clone -q --bare "$U" ../b.git; mkdir ../home
+refused "a bare clone with a folder for its files: a commit" 'git --git-dir=../b.git --work-tree=../home commit --allow-empty -m x'
 
 # --- Exception 2: main, master and dev follow the remote. That needs nobody's leave.
 fresh
