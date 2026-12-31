@@ -1253,6 +1253,8 @@ printf '%s\n' '{"run": "b=x\ngit add $b", "then": "ls\n- run: b=x; git tag $b"}'
 takes "a new line in a string" x.json '1-1 b=x{nl}git add $b' '1-1 git add $b' '1-1 b=x; git tag $b'
 printf '%s\n' '{"a": 1,' '"body": "So:\n```sh\nb=x\ngit tag $b\n```"}' >"$tmp/take/body.json"
 takes "a block in a string" body.json '2-2 b=x{nl}git tag $b'
+sed 's/\\n/\\r\\n/g' "$tmp/take/body.json" >"$tmp/take/windows.json"
+takes "a block in a string with \r\n" windows.json '2-2 b=x{nl}git tag $b'
 # As a command, a line of JSON would multiply at each of its braces.
 is "only the strings of JSON count" "" "$(grep -F '{"' "$tmp/got")"
 printf '%s\n' '#!/bin/sh' '' '    git log' '    git tag' >"$tmp/take/tool"
