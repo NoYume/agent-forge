@@ -4349,6 +4349,7 @@ only_sets() {
     [[ $each == "set_$name="* ]] || continue
     each=${each#*=?}; [[ $2 != "$loose"* ]] || each=${each//$blank/$'\035'}
     IFS=$'\035' read -ra words <<<"$each"
+    [[ -z $within || $each != *[\;\&\|\(\)\`]* ]] || return   # there a shell reads the word again
     for each in "${words[@]}"; do [[ ( -z $each && $2 == "$loose"* ) || ${each#"$loose"} =~ ^[A-Za-z_][A-Za-z0-9_]*= && ! ${each#"$loose"} =~ $holds_command|^(PATH=|GIT_) ]] || return; done
   done
 }
