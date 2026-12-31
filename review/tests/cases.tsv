@@ -6022,6 +6022,8 @@ allow	feature	cat docs/history.md; git status
 deny	none	security<x dump-keychain
 deny	none	security -v dump-keychain
 deny	none	security<x find-generic-password -s agent-forge-app-key -w
+deny	none	security<$(echo x) dump-keychain
+deny	none	security< <(echo a b) find-generic-password -s claude-review-oauth -w
 allow	none	security<x find-generic-password -s agent-forge-app-key
 allow	none	security list-keychains | grep dump-keychain
 deny	feature	claude<x -p "run /signoff-agent-pr 12"
