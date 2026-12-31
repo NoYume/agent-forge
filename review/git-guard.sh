@@ -146,6 +146,7 @@
 
 # broken <what is wrong>: refuses with an exit status of 2 and the reason on stderr, which takes no other program. In a process
 # whose answer another one takes, where in_reading is a \001, this is its answer instead.
+set +o posix   # with POSIXLY_CORRECT in the environment bash takes no function called `exit`
 exec 3>&2   # some calls below send stderr away
 unset in_reading unchecked json end at_end readings self finished no_program   # one from the environment would be dropped again below
 in_reading='' unchecked='The guard could not check this command'

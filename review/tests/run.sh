@@ -254,6 +254,9 @@ for each in '' 'git push origin main' '{}' '[]' '{"tool_input": "ls"}' '{"tool_i
 done
 expect "an empty command is allowed" "0|" "$(asks "$(input '')")"
 expect "a command of blanks is allowed" "0|" "$(asks "$(input $' \n')")"
+# With this variable bash starts in a mode of its own.
+expect "a harmless command with POSIXLY_CORRECT is allowed" "0|" "$(export POSIXLY_CORRECT=1; asks "$(input 'git status')")"
+expect "POSIXLY_CORRECT hides no push" '0|"deny"' "$(export POSIXLY_CORRECT=1; asks "$(input 'git push origin main')" | tr -d '\n' | sed -E 's/^([0-9]+\|).*("deny").*/\1\2/')"
 odd=$'{"tool_input": {"command": "echo \xff\xfe \'\xe9\' $x; '
 expect "bytes that are no UTF-8 are allowed" "0|" "$(asks "$odd"'ls"}}')"
 expect "bytes that are no UTF-8 hide no push" '0|"deny"' "$(asks "$odd"'git push origin main"}}' | tr -d '\n' | sed -E 's/^([0-9]+\|).*("deny").*/\1\2/')"
