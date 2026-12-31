@@ -8,7 +8,7 @@ One row for each kind of mistake that the reviews and the fixes in this repo sho
 
 A gap in the guard stands here in general words. The [reviewer's record](../reviewer/agent-forge-tally.md) holds every finding.
 
-Read up to PR #111, merged 2026-12-28T08:49:34Z. Last round: 2026-12-27.
+Read up to PR #111, merged 2026-12-28T08:49:34Z. Last round: 2026-12-30.
 
 | cause | PRs | reached dev | decision | since | caught in CI | exceptions | reported since |
 | --- | --- | --- | --- | --- | --- | --- | --- |
