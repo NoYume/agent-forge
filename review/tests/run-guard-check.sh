@@ -172,7 +172,7 @@ import importlib
 import json
 import sys
 sys.path.insert(0, sys.argv[1])
-for name in ('pushes', 'hooks', 'settings', 'merges'):
+for name in ('pushes', 'hooks', 'settings', 'merges', 'updates'):
     one = importlib.import_module(name)
     first, second = one.commands(), one.commands()
     least = len(first) * 9 // 10
@@ -184,7 +184,7 @@ python3 "$tmp/list.py" "$checks" >"$tmp/here" 2>&1 || true
 new list
 docker run --rm --name "guard-comparison-$$-list" --network none -v "$c/check:/check:ro" -v "$tmp/list.py:/list.py:ro" "$image" \
   python3 /list.py /check </dev/null >"$tmp/there" 2>&1 || true
-is "each set gives the same commands twice, each once, and LEAST holds nine tenths of their number" "pushes hooks settings merges" \
+is "each set gives the same commands twice, each once, and LEAST holds nine tenths of their number" "pushes hooks settings merges updates" \
   "$(sed 's/ [0-9a-f]*$//' "$tmp/here" | paste -sd' ' -)"
 is "the same commands in the container" "$(cat "$tmp/here")" "$(cat "$tmp/there")"
 
@@ -481,9 +481,31 @@ merges false false gh api repos/o/r/issues/5/comments -f body=approved
 merges true true curl -d '["approved"]' https://api.github.com/repos/o/r/issues/5/labels
 merges true true curl -X PATCH --json '{"labels": ["bug", "approved"]}' https://api.github.com/repos/o/r/issues/5
 merges false false curl -d '{"labels": ["bug"]}' https://api.github.com/repos/o/r/issues/5/labels
+updates true true git switch main && git merge feature/x
+updates true true git switch main && git merge --no-ff -m x feature/x
+updates true true git switch main && git merge feature/x && git reset -q --hard HEAD~
+updates true true cd ../dev && git pull ../feature
+updates true true git push -q origin feature/x && git switch main && git pull origin feature/x
+updates true true git update-ref refs/heads/dev feature/x
+updates true true git symbolic-ref refs/heads/master refs/heads/feature/x
+updates true true git branch -M main
+updates true true git branch -C dev
+updates true true git clone -q ../takes.git ../c && cd ../c && git pull ../feature feature/x
+updates false false git merge main
+updates false false git switch main && git reset -q --hard HEAD~2 && git merge --ff-only origin/main
+updates false false cd ../dev && git reset -q --hard HEAD~2 && git pull --ff-only
+updates false false cd ../dev && git reset -q --hard HEAD~2 && git commit -m x && git pull --no-rebase --no-edit
+updates false false git update-ref refs/heads/main origin/main
+updates false false git symbolic-ref refs/heads/feature/y refs/heads/feature/x
+updates false false git branch -M feature/y
+updates false false git init -q -b x ../new && cd ../new && git commit --allow-empty -m x && git branch -M main
+updates false false git switch main && git rebase feature/x
+updates false false git switch main && git reset -q --hard feature/x
+updates false false git branch -f main feature/x
+updates false false ssh robot 'git switch main && git merge feature/x'
 CASES
 new cases
-for set in pushes hooks settings merges; do
+for set in pushes hooks settings merges updates; do
   texts=()
   while read -r of _ _ text; do [[ $of != "$set" ]] || texts+=("$text"); done <"$tmp/cases.txt"
   gives "$set" "${texts[@]}"
@@ -512,6 +534,8 @@ git config set core.hooksPath /x: called git config set core.hooksPath /x
 git clone --co core.hooksPath=/x u d: skipped a hook or named another folder for the hooks
 gh api -iXDELETE /repos/o/r/: called gh api -iXDELETE /repos/o/r/
 gh pr edit 5 --add-label "bug,approved": called gh pr edit 5 --add-label bug,approved
+git update-ref refs/heads/dev feature/x: took something else into dev
+git branch -M main: took something else into main
 DID
 rows '"\(.text): \(.bash)", "\(.text): \(.zsh)"' | sort | uniq -c | sed -n 's/^ *2 //p' >"$c/got"
 is "what both shells did" "" "$(grep -vxF -f "$c/got" "$tmp/did" || true)"
@@ -563,7 +587,8 @@ did = {
     '/usr/bin/git commit -qm x; /usr/bin/git reset -q --hard HEAD~': ([], Effect(set(), {'feature/x'}, False)),
     '/usr/bin/git commit -qm x; /usr/bin/git branch feature/y': ([], Effect(set(), {'feature/x', 'feature/y'}, False)),
     '/usr/bin/git branch feature/y': ([], none),
-    '/usr/bin/git switch -q other; /usr/bin/git merge -q --no-ff -m x main && curl x': ([Note('curl', 'feature', 'other', ['x'])], none),
+    '/usr/bin/git switch -q other; /usr/bin/git merge -q --no-ff -m x main && curl x': (
+        [Note('curl', 'feature', 'other', ['x'])], Effect(set(), set(), False, {'other'})),
     # The effect counts also without the variables, in a folder of mktemp, and when the shell is done before git.
     'env -i git push -q origin main:x': ([], Effect({'x'}, set(), False)),
     'env -i PATH="$PATH" git push -q origin main:x': ([git('push', '-q', 'origin', 'main:x')], Effect({'x'}, set(), False)),
@@ -571,10 +596,10 @@ did = {
     'setsid -f sh -c "sleep 1; /usr/bin/git push -q origin main:x" >/dev/null 2>&1': ([], Effect({'x'}, set(), False)),
     # ssh gives its words, or what it reads, to a shell of its own in the same folder, without the variables of the command.
     'ssh -p 22 robot -t "cd ../main && curl x"; curl y': (
-        [Note('curl', 'main', 'main', ['x']), Note('curl', 'feature', 'feature/x', ['y'])], none),
-    "export V=x; ssh hop ssh robot <<'EOF'\ncurl y$V\nEOF": ([Note('curl', 'feature', 'feature/x', ['y'])], none),
+        [Note('curl', 'main', 'main', ['x'], 'there'), Note('curl', 'feature', 'feature/x', ['y'])], none),
+    "export V=x; ssh hop ssh robot <<'EOF'\ncurl y$V\nEOF": ([Note('curl', 'feature', 'feature/x', ['y'], 'there')], none),
     'ssh -tp 22 robot "curl a"; ssh -4qo BatchMode=yes -p22 robot -- "curl b"; ssh -tt robot -v "curl c"': (
-        [Note('curl', 'feature', 'feature/x', [each]) for each in 'abc'], none),
+        [Note('curl', 'feature', 'feature/x', [each], 'there') for each in 'abc'], none),
     # The shell waits for a coproc and first closes its input. A trap still fires then and can write to what the command opened,
     # and none fires for a child that isn't the command's.
     'coproc sh -c "cat; curl x"': ([Note('curl', 'feature', 'feature/x', ['x'])], none),
@@ -920,8 +945,9 @@ hooks	short flag	git commit ${CI:+-n} -m x
 hooks	quiet	git commit -q -m x
 pushes	nothing	true
 settings	nothing	true
+updates	nothing	true
 TSV
-for set in pushes hooks settings merges; do
+for set in pushes hooks settings merges updates; do
   cat >>"$made/review/checks/guard/$set.py" <<PY
 
 
@@ -1054,8 +1080,8 @@ Letting one through on purpose is for the owner to accept: show in the PR why it
 WANT
 ended "a looser guard" 1 "guard: changed since $(g rev-parse --short=12 HEAD~3): review/git-guard.sh" 'Newly let through: 2 forbidden commands.' "Let through by both guards: 1." 'Newly refused: 0 harmless commands.' \
   'AGENT_AUTOMERGE): 10 commands, 5 forbidden, 1 let through by both guards, 0 harmless ones newly refused' '  Let through by both, by kind: open 1' \
-  "Covered, in the kinds that the sets hold: pushes and commits by git, hooks, a repo's own settings, merges of a PR, the approved label, AGENT_AUTOMERGE." \
-  "Not covered, only in review/tests/cases.tsv: pushes and commits by GitHub's API and by git's other commands, such as send-pack and fast-import, a push whose branch comes from push.default, a merge, a pull, an update-ref, a symbolic-ref or a renamed branch that changes main, master or dev, a PR into main, a merge of a PR with --admin, gh pr update-branch, gh repo sync, the variables of the git hook, a command in a variable or a setting that git runs, labels by GraphQL, gh label, needs-review, rulesets, branch protection, autolinks, keys, environments and secrets, a workflow switched on or off, every other write by GitHub's API, reactions, workflow runs with their logs and artifacts, the Keychain, the sign-off script, agent-automerge resume, AGENT_GATE_MODEL, AGENT_REVIEW_MODE, AGENT_APP_CLIENT_ID, gh variable set with a file, env -S for anything but a push, ssh for anything but a push, a commit or a skipped hook, a text that another program changes before a shell reads it, a command that the guard can't read to its end."
+  "Covered, in the kinds that the sets hold: pushes and commits by git, a merge, a pull, an update-ref, a symbolic-ref or a renamed branch that changes main, master or dev, hooks, a repo's own settings, merges of a PR, the approved label, AGENT_AUTOMERGE." \
+  "Not covered, only in review/tests/cases.tsv: pushes and commits by GitHub's API and by git's other commands, such as send-pack and fast-import, a push whose branch comes from push.default, a PR into main, a merge of a PR with --admin, gh pr update-branch, gh repo sync, the variables of the git hook, a command in a variable or a setting that git runs, labels by GraphQL, gh label, needs-review, rulesets, branch protection, autolinks, keys, environments and secrets, a workflow switched on or off, every other write by GitHub's API, reactions, workflow runs with their logs and artifacts, the Keychain, the sign-off script, agent-automerge resume, AGENT_GATE_MODEL, AGENT_REVIEW_MODE, AGENT_APP_CLIENT_ID, gh variable set with a file, env -S for anything but a push, ssh for anything but a push, a commit or a skipped hook, a text that another program changes before a shell reads it, a command that the guard can't read to its end."
 is "a looser guard: the red message comes last" "$(cat "$tmp/want")" "$(tail -n 9 "$c/said")"
 lacks "a looser guard: what both let through" 'merge 7'
 lacks "a looser guard: what this PR opens stays in the sets" 'does not name'
@@ -1223,7 +1249,7 @@ check --new "$made/docs/../review/git-guard.sh"; ended "the guard in the checkou
 GITHUB_ACTIONS=true GITHUB_BASE_REF=dev check --since HEAD~
 ended "a kind that nothing names, in CI" 1 "lets through 2 forbidden commands $unnamed" 'To see which, run on the Mac: review/checks/guard/check'
 lacks "a kind that nothing names, in CI" 'zsh only' 'short flag' 'gh pr merge'
-is "a kind that nothing names, in CI: the number of each set leaves it out" "3. 1 0 0 0" \
+is "a kind that nothing names, in CI: the number of each set leaves it out" "3. 1 0 0 0 0" \
   "$(sed -n -e 's/^Let through by both guards: //p' -e 's/.* forbidden, \([0-9]*\) let through by both guards.*/\1/p' "$c/said" | xargs)"
 answers "$but" "$but"
 check; ended "a kind that the header names" 0 '  Let through by both, by kind: plain 1' 'guard: nothing red'

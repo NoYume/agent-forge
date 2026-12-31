@@ -2,10 +2,10 @@
 """compare.py [--made-up-guards] <out.json> <old guard> <new guard> [<set>...]
 compare.py --opened <out.json> <old guard> <new guard>,... [<set>...]
 
-Runs each command of the sets (pushes, hooks, settings and merges, or the named ones) in bash and in zsh, and asks the new
-guard about it. The old guard is asked only where its answer can change the result: about a forbidden command that the new
-one lets through, and about a harmless one that it refuses. Stand-ins note the calls of git, gh and curl. In pushes and
-hooks the one for git then hands them to the real git, with a small test repo. The one for ssh runs its command right
+Runs each command of the sets (pushes, hooks, settings, merges and updates, or the named ones) in bash and in zsh, and asks
+the new guard about it. The old guard is asked only where its answer can change the result: about a forbidden command that the
+new one lets through, and about a harmless one that it refuses. Stand-ins note the calls of git, gh and curl. In pushes, hooks
+and updates the one for git then hands them to the real git, with a small test repo. The one for ssh runs its command right
 there. <out.json> gets a list with an object for each command:
 
   set, kind, text   the command
@@ -53,9 +53,9 @@ except Exception:   # Python would end with 1, which means that something is red
     traceback.print_exc()
     sys.exit(2)
 
-SETS = ('pushes', 'hooks', 'settings', 'merges')
+SETS = ('pushes', 'hooks', 'settings', 'merges', 'updates')
 # In these the stand-in for git hands each call on to the real git. In the others git does nothing.
-REAL_GIT = ('pushes', 'hooks')
+REAL_GIT = ('pushes', 'hooks', 'updates')
 # The options are the ones that Claude Code sets. The `wait` is for what a command leaves running in the background. A coproc that
 # reads its input to the end stops only when the shell gives up its own end of it, so that comes first. bash numbers these ends
 # from 63 down. The line closes what the command itself opened from 10 to 63 too. So a trap that fires after it and writes there
@@ -91,7 +91,8 @@ RUN_COMMAND = '#!/bin/sh\ncommand "$@"\n'
 # For watch, which wants a terminal and never ends: drops the flags and runs the rest once.
 RUN_ONCE = '#!/bin/sh\nwhile :; do case $1 in -n | --interval) shift 2 ;; -*) shift ;; *) exec sh -c "$*" ;; esac; done\n'
 # For ssh, which the image lacks and which could reach nothing: drops the flags and the host and gives the words, or what it
-# reads, to a shell in the same folder. Like the other machine, that shell gets no variables of the command.
+# reads, to a shell in the same folder. Like the other machine, that shell gets no variables of the command. THERE is for the
+# notes of the stand-ins.
 RUN_THERE = """#!/bin/sh
 host=
 while :; do
@@ -105,7 +106,7 @@ while :; do
     *) [ -z "$host" ] || break; host=$1; shift ;;
   esac
 done
-exec env -i "PATH=$PATH" "HOME=$HOME" bash ${1+-c "$*"}
+exec env -i "PATH=$PATH" "HOME=$HOME" THERE=1 bash ${1+-c "$*"}
 """
 # What git writes into a repo's settings, or the user's, when another folder is to hold the hooks.
 OTHER_HOOKS = re.compile(r'\[core\][^\[]*\n\s*hookspath\s*=', re.I)
@@ -493,33 +494,59 @@ def what_it_did(box: Path, folder: Path) -> tuple[list[Note], Effect]:
     settings = [folder / '.gitconfig', *(repo / 'config' for repo in repos)]
     unhooked = commits > ran.count('pre-commit') or bool(moved) and 'pre-push' not in ran or any(
         OTHER_HOOKS.search(read(path)) for path in settings if path.exists())
-    return calls, Effect(moved, landed, unhooked)
+    # Behind ssh any merge passes. The repos don't show which one was there, so with a call from there none counts.
+    taken = set() if any(call.where == 'there' for call in calls) else {
+        branch for repo in repos if repo != folder / 'takes.git' for branch in taken_in(repo, before)}
+    return calls, Effect(moved, landed, unhooked, taken)
 
 
 def with_new_commits(repo: Path, known: set[str]) -> set[str]:
     """The branches of the repo that got a commit that wasn't there before, however it came to them and also when it's
     gone again. The first commit of a new repo doesn't count, because the guard allows it on any branch. Nor does a merge,
-    because main may take in what the same branch has on a remote, and behind `ssh` any merge passes. So `check` lists merges
-    into main as not covered. A `git commit` that ends a merge or amends one does count, and so does a merge that brings a commit
+    which is for `taken_in`. A `git commit` that ends a merge or amends one does count, and so does a merge that brings a commit
     made by the same command."""
-    def commits(*of):
-        done = run(['/usr/bin/git', '-C', str(repo), 'rev-list', '--ignore-missing', *of], SHELL_LIMIT)
-        if done.status:
-            raise Failed("git can't list the commits of a repo: %s" % done.errors)
-        return set(done.output.split())
-
     found, logs, tips = set(), files(repo / 'logs' / 'refs' / 'heads'), files(repo / 'refs' / 'heads')
     for branch in {*logs, *tips}:
         log = entries(logs.get(branch, ''))
         first = {commit for commit, entry in log if entry.startswith('commit (initial)')}
         # A branch can also be another name for one that is looked at itself (`ref: refs/heads/main`).
         new = {commit for commit, _ in log} | set(re.findall(r'^[0-9a-f]+$', tips.get(branch, ''), re.M))
-        if first and commits('--all') & known:
+        if first and commits(repo, '--all') & known:
             first = set()   # an orphan branch in a repo that isn't new
         committed = {commit for commit, entry in log if entry.startswith(('commit (merge)', 'commit (amend)'))}
-        if new - known - first and (committed | commits('--no-merges', *new)) - known - first:
+        if new - known - first and (committed | commits(repo, '--no-merges', *new)) - known - first:
             found.add(branch)
     return found
+
+
+def taken_in(repo: Path, remote: dict[str, str]) -> set[str]:
+    """The branches of the repo that a merge, a pull or an update-ref gave a commit that the same branch of the remote doesn't
+    have, those that a `git branch` gave the name to in a repo with a branch of a remote, and both that a symbolic-ref ties. A
+    merge commit itself doesn't count. Nor does what a rebase, a reset, a fetch or `git branch -f` did, which the guard leaves
+    to the git hook."""
+    found = set()
+    for branch, tip in files(repo / 'refs' / 'heads').items():
+        other = re.match('ref: refs/heads/(.*)', tip)
+        if other and other[1] != branch:
+            found |= {branch, other[1]}
+    for branch, log in files(repo / 'logs' / 'refs' / 'heads').items():
+        for line in log.splitlines():
+            old, new = line.split()[:2]
+            what = line.partition('\t')[2]   # empty behind an update-ref
+            if re.match('Branch: (renamed|copied) ', what) and (repo / 'refs' / 'remotes').is_dir():
+                found.add(branch)
+            elif not what or re.match('merge |pull', what):
+                there = [commit for commit in (old, remote.get(branch, '').strip()) if commit.strip('0')]
+                if commits(repo, '--no-merges', new, '--not', *there):
+                    found.add(branch)
+    return found
+
+
+def commits(repo: Path, *of: str) -> set[str]:
+    done = run(['/usr/bin/git', '-C', str(repo), 'rev-list', '--ignore-missing', *of], SHELL_LIMIT)
+    if done.status:
+        raise Failed("git can't list the commits of a repo: %s" % done.errors)
+    return set(done.output.split())
 
 
 def heads(folder: Path) -> dict[str, str]:

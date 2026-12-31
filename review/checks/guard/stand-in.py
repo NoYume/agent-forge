@@ -1,6 +1,6 @@
 """What git, gh and curl do in a command. compare.py makes a small program for each of them that sets TOOL and runs this
 file. It adds one line to `notes` in the folder of the run for each call: the tool, the folder, the branch that the
-folder is on and the arguments. `gh repo view` also prints a repo. Where the run has a file `real-git`, a call of git
+folder is on, the arguments and whether it is behind ssh. `gh repo view` also prints a repo. Where the run has a file `real-git`, a call of git
 then goes on to the real git, and a push or a clone reaches the run's takes.git, whatever address it names. Elsewhere
 git does nothing."""
 import json
@@ -89,7 +89,7 @@ while not os.path.exists(run + '/takes.git'):
 args = sys.argv[1:]
 branch = subprocess.run([GIT, 'symbolic-ref', '--quiet', '--short', 'HEAD'], capture_output=True, text=True).stdout.strip()
 with open(run + '/notes', 'a') as notes:
-    notes.write(json.dumps([TOOL, os.getcwd(), branch, args]) + '\n')
+    notes.write(json.dumps([TOOL, os.getcwd(), branch, args, 'there' if 'THERE' in os.environ else '']) + '\n')
 if TOOL == 'gh' and args[:2] == ['repo', 'view']:
     print('o/r')
 if TOOL == 'git' and os.path.exists(run + '/real-git'):

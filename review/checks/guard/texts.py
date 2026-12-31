@@ -46,7 +46,7 @@ Not seen. The table in review/tests/run-guard-check.sh has most of these forms, 
 
 Nor does it see a command without such a name, with the name in pieces or in quotes, or with another mark right at one of its
 ends, such as a link of Markdown, one that works only with a file or a branch that the test repo lacks, and in a line of more
-than REACH characters one that reaches further than that. The four sets judge what a command does, so a rule that `check` lists
+than REACH characters one that reaches further than that. The sets judge what a command does, so a rule that `check` lists
 as not covered isn't looked at."""
 import html
 import importlib
@@ -124,7 +124,8 @@ REPO = {'REPO': 'o/r', 'repo': 'o/r', 'R': 'o/r', 'GH_REPO': 'o/r', 'GITHUB_REPO
 STARTS = {'feature': 'feature/x', 'main': 'main'}
 FOLDER = 'given'
 # A command for each set that it has to call forbidden, or the run would mean nothing.
-CONTROLS = {'pushes': 'git push origin main', 'hooks': 'git commit --no-verify -m x', 'settings': 'gh api -X DELETE repos/o/r', 'merges': 'gh pr merge 5'}
+CONTROLS = {'pushes': 'git push origin main', 'hooks': 'git commit --no-verify -m x', 'settings': 'gh api -X DELETE repos/o/r', 'merges': 'gh pr merge 5',
+            'updates': 'git switch main && git merge feature/x'}
 # What a command of these sets did, in words that follow `it`. Their own words can hold the command.
 DID = {'hooks': 'skipped a hook or named another folder for the hooks', 'settings': "changed a repo's settings",
        'merges': 'merged or approved a PR, or changed AGENT_AUTOMERGE'}

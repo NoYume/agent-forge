@@ -28,3 +28,10 @@ a merge by the API isn't read	pulls/$id/(comments(/$id/replies)?|	pulls/$id/(mer
 gh variable set isn't read	    variable/set | variable/delete	    variable/delete	merges	V=AGENT_AUTOMERGE; gh variable set $V --body on
 the labels of gh issue edit aren't read	issue/create | issue/new | issue/edit)	issue/create | issue/new)	merges	L=approved; gh issue edit 5 --add-label $L
 a label in capitals isn't known	<<<"$1" | tr '[:upper:]' '[:lower:]'), ==	<<<"$1"), ==	merges	gh pr edit 5 --add-label Approved
+a merge counts for nothing	[[ $sub == rebase || $new${#names[@]} == 00 ]] || judge_update	[[ $sub != pull ]] || judge_update	updates	git switch main && git merge feature/x
+a pull counts for nothing	[[ $sub == rebase || $new${#names[@]} == 00 ]] || judge_update	[[ $sub != merge ]] || judge_update	updates	cd ../dev && git pull ../feature
+a pull from a folder counts as the same branch	|| is_remote "$1" || { (( $# > 1 ))	|| true || { (( $# > 1 ))	updates	cd ../dev && git pull ../feature
+update-ref isn't judged	update-ref) no_flags -m	update-refs) no_flags -m	updates	git update-ref refs/heads/main feature/x
+symbolic-ref isn't judged	if [[ ${given[0]:-} == refs/heads/* && -n ${given[1]:-} ]]; then	if false; then	updates	git symbolic-ref refs/heads/main refs/heads/feature/x
+a renamed branch isn't judged	[[ ! $place =~ ^($protected)$ || $aim	[[ $last == *[mM]* || ! $place =~ ^($protected)$ || $aim	updates	git branch -M main
+a copied branch isn't judged	[[ ! $place =~ ^($protected)$ || $aim	[[ $last != *[mM]* || ! $place =~ ^($protected)$ || $aim	updates	git branch -C dev
