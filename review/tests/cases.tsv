@@ -7946,6 +7946,26 @@ deny	feature	mapfile -t v <<< autolinks; gh api "repos/o/r/${v[0]}" -f key_prefi
 # `gh run watch` starts no other program.
 allow	feature	runs=(1 2); for i in 0 1; do gh run watch "${runs[$i]}" --exit-status; done
 allow	feature	mapfile -t runs < runs.txt; gh run watch "${runs[0]}" --exit-status && git push origin feature/x
+allow	feature	gh -R o/r run watch "${runs[0]}"
+allow	feature	gh run --repo=o/r watch "${runs[0]}" --exit-status
+deny	feature	gh run -R o/r watch 5; watch git push origin main
+deny	feature	Y=1 X="a gh run" watch "git push origin main"
+deny	feature	echo hi | Y=1 X="a gh run" watch "git push origin main"
+deny	feature	env X="a gh run" watch "git push origin main"
+deny	feature	timeout 60 env X="a gh run" watch "git push origin main"
+deny	feature	env A=1 X="use gh -R o/r run" watch "git push origin main"
+deny	feature	env X="/gh run" watch "git push origin main"
+deny	feature	nohup sudo -p "a gh run" watch "git push origin main"
+deny	feature	gh -R "o/r run" watch "git push origin main"
+deny	feature	env X="a gh run" watch "git commit --no-verify -m x"
+deny	feature	gh -R "o/r run" watch "git commit --no-verify -m x"
+deny	feature	env X="a gh run" watch "curl -X DELETE https://api.github.com/repos/o/r/rulesets/5"
+allow	feature	gh -R o/r run watch 5 && git push origin fix/a
+allow	feature	gh --repo=o/r run watch 5
+allow	feature	gh -Ro/r run watch 5 --exit-status && git push origin fix/a
+allow	feature	/opt/homebrew/bin/gh --repo o/r run watch 5
+deny	feature	gh -R run watch "git push origin main"
+allow	feature	gh run -R o/r watch 5
 deny	feature	c=("git push origin main" x); i=0; watch "${c[$i]}"
 # An /api/v3 with a literal path that is none of GitHub's is another server.
 allow	feature	m=(603 604); i=1; curl -X POST "${u[$i]}" -d @x http://radarr:7878/api/v3/movie
