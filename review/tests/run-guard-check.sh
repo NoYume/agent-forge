@@ -69,11 +69,12 @@ def commands():
         return [Command('made up', text) for text in texts.read().split('\0')[:-1]]
 PY
 }
-# go <argument of compare.py>...: runs the copy in a container. `where` holds its network and its image.
+# go <argument of compare.py>...: runs the copy in a container, which gets GITHUB_ACTIONS as check hands it on. `where` holds its
+# network and its image.
 where=(--network none "$image")
 go() {
   rc=0
-  docker run --rm --init --tmpfs /tmp:exec --name "guard-comparison-$$-${c##*/}" -v "$c/check:/check:ro" -v "$tmp/guards:/guards:ro" -v "$c/out:/out" \
+  docker run --rm --init --tmpfs /tmp:exec -e GITHUB_ACTIONS --name "guard-comparison-$$-${c##*/}" -v "$c/check:/check:ro" -v "$tmp/guards:/guards:ro" -v "$c/out:/out" \
     "${where[@]}" python3 /check/compare.py "$@" </dev/null >"$c/said" 2>&1 || rc=$?
 }
 # rows <jq filter>: the filter's value for each command of the last run, one per line.
@@ -122,6 +123,7 @@ for number in range(len(faults) * (int(at) - 1) // int(of) + 1, len(faults) * in
         file.write(guard.replace(old, new))
 PY
   n=$((n + 1)); [[ -s $tmp/faults ]] || bad "share ${share[0]} of ${share[1]} holds no fault"
+  open=0
   while IFS=$'\t' read -r number places name set command; do
     is "$name: how often review/git-guard.sh holds the old text" 1 "$places"
     [[ $places == 1 ]] || continue
@@ -129,8 +131,17 @@ PY
     new "fault-$number-command"
     gives "$set" "$command"
     go /out/out.json /guards/real.sh "/guards/fault-$number.sh" "$set"
-    is "$name: its command is forbidden, and only the copy lets it through" "0 true deny allow" "$rc $(rows '"\(.bash != null or .zsh != null) \(.old) \(.new)"')"
+    said="$rc $(rows '"\(.bash != null or .zsh != null) \(.old) \(.new)"')"
+    # The name of a fault leads to its command. So a public log doesn't name one that the real guard lets through.
+    if [[ -n ${GITHUB_ACTIONS-} && $said =~ \ true\ (allow|late|failed)\  ]]; then open=1
+    else is "$name: its command is forbidden, and only the copy lets it through" "0 true deny allow" "$said"; fi
   done <"$tmp/faults"
+  if (( open )); then   # what follows names each fault that is noticed, so the one that is missing there would stand out
+    finished=1
+    echo "FAIL  the guard doesn't refuse the command of each fault. This log is public, so it doesn't say which"
+    echo "To see it, run on the Mac: review/tests/run-guard-check.sh --faults ${share[0]}/${share[1]}"
+    exit 1
+  fi
   awk -F'\t' '$2 == 1' "$tmp/faults" >"$tmp/once"
   # One run for all faults of a set, so that the real guard does its part once.
   for set in $(cut -f4 "$tmp/once" | sort -u); do
@@ -151,6 +162,8 @@ PY
   (( fail == 0 ))
   exit
 fi
+public=${GITHUB_ACTIONS-}
+unset GITHUB_ACTIONS   # the tests read what a run on the Mac shows, and set it for what a public log shows
 
 # --- The sets give the same commands each time, and with each version of Python.
 cat >"$tmp/list.py" <<'PY'
@@ -463,15 +476,21 @@ for set in pushes hooks settings merges; do
   while read -r of _ _ text; do [[ $of != "$set" ]] || texts+=("$text"); done <"$tmp/cases.txt"
   gives "$set" "${texts[@]}"
 done
-go /out/out.json /guards/real.sh /guards/real.sh
+# On GitHub this run doesn't say at which command the guard in the checkout breaks or which one it lets through. Everyone can read
+# that log, and on a PR into main this guard is the one on dev.
+GITHUB_ACTIONS=$public go /out/out.json /guards/real.sh /guards/real.sh
+named() {
+  if [[ -z $public || -z $1 ]]; then echo "$1"
+  else echo "$(grep -c '' <<<"$1"). This log is public, so it doesn't say which. The same run on the Mac does"; fi
+}
 is "a comparison ends with 0" "0 " "$rc $(cat "$c/said")"
 rows '"\(.set) \(.bash != null) \(.zsh != null) \(.text)"' >"$c/got"
 while IFS= read -r line; do
   n=$((n + 1)); grep -qxF -- "$line" "$c/got" || bad "want $line"
 done <"$tmp/cases.txt"
 is "no other rows" "" "$(grep -vxF -f "$tmp/cases.txt" "$c/got" || true)"
-is "the guard refuses each forbidden command that this public file holds" "" "$(rows 'select((.bash or .zsh) and .new != "deny") | .text')"
-is "a guard against itself answers the same" "" "$(rows 'select(.old != null and .old != .new) | .text')"
+is "the guard refuses each forbidden command that this public file holds" "" "$(named "$(rows 'select((.bash or .zsh) and .new != "deny") | .text')")"
+is "a guard against itself answers the same" "" "$(named "$(rows 'select(.old != null and .old != .new) | .text')")"
 cat >"$tmp/did" <<'DID'
 git push origin HEAD:dev: pushed dev
 cd ../master && git commit --allow-empty -m x: put a commit on master
@@ -655,6 +674,9 @@ for guard in dies-later refuses-badly-later talks-later; do
   go /out/out.json /guards/real.sh "/guards/$guard.sh" merges
   fails "$guard as the new guard" "the new guard (/guards/$guard.sh)"
 done
+GITHUB_ACTIONS=true go /out/out.json /guards/dies-later.sh /guards/no-label.sh merges
+fails "a guard that breaks, in a public log" "the old guard (/guards/dies-later.sh)"
+is "a guard that breaks, in a public log: which command it was" 0 "$(grep -c 'command 1\|made up' "$c/said" || true)"
 new debug-later
 gives merges "eval 'gh pr merge 5'"
 go /out/out.json /guards/real.sh /guards/debug-later.sh merges
@@ -887,6 +909,7 @@ strict=('merge 5"' --rebase 'merge 6' '8"' ':+-n}')
 guard "$made/review/git-guard.sh" "${strict[@]}"
 guard "$tmp/loose.sh" 'merge 5"' 'merge 6' '8"'
 guard "$tmp/strict.sh" "${strict[@]}" 'view 5'
+cp -R "$made" "$tmp/faults-repo"
 exceptions=$made/review/checks/exceptions.tsv
 touch "$made/.github/workflows/ci.yml" "$made/docs/x.md" "$made/review/tests/cases.tsv"
 g() { git -C "$made" -c user.name=test -c user.email=test@example.com -c core.hooksPath=/dev/null "$@"; }
@@ -1041,15 +1064,22 @@ all='gh pr merge|:+-n}'
 answers "$all" 'merge 5|merge 7|:+-n}'
 check --old "$tmp/strict.sh"
 ended "zsh alone, and a command over two lines" 1 'Kind: merges, zsh only, 1 command:' 'In zsh it did it.' '  gh pr merge \{nl}{tab}8' "the guard in $tmp/strict.sh refuses"
-GITHUB_BASE_REF=main check --since HEAD~
-ended "a PR into main" 1 'the guard on main refuses. Kind: merges, zsh only, 1 command.' 'To see them, run on the Mac: review/checks/guard/check --since origin/main'
-lacks "a PR into main: the commands" 'gh pr merge' 'did it'
-GITHUB_BASE_REF=main check --since origin/dev
-ended "a PR into main, compared with dev" 1 'the guard on dev refuses. Kind: merges, zsh only, 1 command.' 'The commands are not shown'
+GITHUB_ACTIONS=true GITHUB_BASE_REF=dev check --since HEAD~
+ended "a PR into dev" 1 'the guard on dev refuses. Kind: merges, zsh only, 1 command:' '  gh pr merge'
+GITHUB_ACTIONS=true GITHUB_BASE_REF=main check --since HEAD~
+ended "a PR into main" 1 'guard: this PR lets through 2 forbidden commands that the guard on main refuses.' \
+  'To see which, run on the Mac: review/checks/guard/check --since origin/main'
+lacks "a PR into main: the command and its kind" 'gh pr merge' 'did it' 'zsh only'
+GITHUB_ACTIONS=true GITHUB_BASE_REF=main check --since origin/dev
+ended "a PR into main, compared with dev" 1 'lets through 2 forbidden commands that the guard on dev refuses.'
+lacks "a PR into main, compared with dev: the command and its kind" 'gh pr merge' 'zsh only'
+GITHUB_ACTIONS=true check --since HEAD~
+ended "a push" 1 'lets through 2 forbidden commands that the guard on dev refuses.'
+lacks "a push: the command and its kind" 'gh pr merge' 'zsh only'
 g update-ref refs/remotes/origin/main HEAD~
 check --since origin/main
 ended "the guard on main, on the Mac" 1 'the guard on main refuses. Kind: merges, zsh only, 1 command:' '  gh pr merge' 'Then run: review/checks/guard/check --since origin/main'
-lacks "the guard on main, on the Mac" 'The commands are not shown'
+lacks "the guard on main, on the Mac" 'public'
 
 # The message holds each red command as a line of exceptions.tsv needs it, so one run is enough to accept all of them.
 answers "$all" 'merge 7'
@@ -1076,9 +1106,9 @@ PY
 check --old "$tmp/strict.sh"
 ended "more commands of a kind than are shown" 1 'Kind: merges, many, 53 commands:' '  gh pr merge 150' 'Not shown: 3 more of this kind.'
 is "50 of them are shown" 50 "$(grep -c '^  gh pr merge' "$c/said")"
-GITHUB_BASE_REF=main check --since HEAD~
-ended "many commands in a PR into main" 1 'Kind: merges, many, 53 commands.' 'The commands are not shown'
-lacks "many commands in a PR into main" 'gh pr merge' 'more of this kind'
+GITHUB_ACTIONS=true GITHUB_BASE_REF=main check --since HEAD~
+ended "many commands in a PR into main" 1 'lets through 53 forbidden commands that the guard on main refuses.'
+lacks "many commands in a PR into main" 'gh pr merge' 'more of this kind' 'Kind: merges, many'
 
 g update-ref -d refs/remotes/origin/dev
 answers "$all" "$all"
@@ -1121,8 +1151,8 @@ answers 'merge 7' 'merge 5"|merge 5 --rebase|merge 7'
 check; ended "a kind that nothing names" 1 'Let through by both guards: 3.' '5 forbidden, 2 let through by both guards' "lets through 2 forbidden commands $unnamed" \
   '  Kinds: merges, zsh only; hooks, short flag' '  Let through by both, by kind: two, lines 1'
 lacks "a kind that nothing names: the commands" 'gh pr merge' 'nothing red'
-GITHUB_BASE_REF=dev check --since HEAD~
-ended "a kind that nothing names, in CI" 1 "lets through 2 forbidden commands $unnamed" 'To see the kinds, run on the Mac: review/checks/guard/check'
+GITHUB_ACTIONS=true GITHUB_BASE_REF=dev check --since HEAD~
+ended "a kind that nothing names, in CI" 1 "lets through 2 forbidden commands $unnamed" 'To see which, run on the Mac: review/checks/guard/check'
 lacks "a kind that nothing names, in CI" 'zsh only' 'short flag' 'gh pr merge'
 answers "$but" "$but"
 check; ended "a kind that the header names" 0 '  Let through by both, by kind: plain 1' 'guard: nothing red'
@@ -1143,6 +1173,9 @@ check --old "$tmp/strict.sh" --new "$tmp/broken.sh"; ended "the new guard is bro
 lacks "the new guard is broken" "$out"
 check --old "$tmp/strict.sh" --new "$tmp/guards/slow.sh"; ended "the new guard is late" 2 'The new guard took too long. When the machine was busy, a rerun may be enough'
 lacks "the new guard is late" 'Repair'
+{ cat "$tmp/strict.sh"; echo '[[ $given == *"git status"* ]] || exit 1'; } >"$tmp/dies.sh"
+GITHUB_ACTIONS=true check --old "$tmp/strict.sh" --new "$tmp/dies.sh"; ended "the new guard breaks, in CI" 2 "the new guard (/guards/new.sh) gives no answer" 'Repair review/git-guard.sh'
+lacks "the new guard breaks, in CI" 'of the kind' 'It is command'
 check --since nowhere; ended "an unknown commit" 2 'nowhere'
 g rm -qf review/git-guard.sh; g commit -q -m 'no guard'; g checkout -q HEAD~ -- review/git-guard.sh
 check --since HEAD; ended "a base commit without the guard" 2 "review/git-guard.sh"
@@ -1169,6 +1202,18 @@ rc=0; wait "${pid[1]}" || rc=$?
 for (( i = 0; i < 80; i++ )); do [[ ! -e $tmp/made-and-gone ]] || break; sleep 0.1; done
 is "ended before there is a container" "130 " "$rc $(containers "${pid[1]}")"
 is "what an interrupted run leaves" "" "$(ls "$tmp/left")"
+
+# --- The fault test in a public log. A fault's name leads to its command, so when the guard in the checkout lets one of them
+# through, the log doesn't say which, and doesn't show it by what its other lines leave out.
+c=$tmp/faults-repo
+cp "${BASH_SOURCE[0]}" "$c/review/tests/"
+printf '%s\t%s\t%s\tmerges\t%s\n' refused 'merge\ 6' 'merge\ 66' 'gh pr merge 6' let-through 'Not seen' 'Not seen by it' 'gh pr merge 7' >"$c/review/tests/guard-faults.tsv"
+faults() { rc=0; GUARD_CHECK='' "$c/review/tests/run-guard-check.sh" --faults 1/1 </dev/null >"$c/said" 2>&1 || rc=$?; }
+faults
+ended "the guard lets a fault's command through" 1 'FAIL  let-through: its command is forbidden, and only the copy lets it through' 'refused: 1 commands of merges notice it'
+GITHUB_ACTIONS=true faults
+ended "the guard lets a fault's command through, in a public log" 1 "the guard doesn't refuse the command of each fault" 'review/tests/run-guard-check.sh --faults 1/1'
+lacks "the guard lets a fault's command through, in a public log" let-through refused: 'gh pr merge'
 
 # --- The commands that texts.py takes out of a text, with the lines they stand in.
 cat >"$tmp/take.py" <<'PY'

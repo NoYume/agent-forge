@@ -1,6 +1,7 @@
 """What compare.py and the four sets of commands share: the shapes they hand each other, the files that the commands
 read, and how gh and curl read their arguments."""
 import json
+import os
 import re
 from shlex import join
 from typing import Callable, NamedTuple, Optional
@@ -58,6 +59,12 @@ NO = ('false', 'f', '0')
 QUERY = 'mutation { %s(input: {%s}) { clientMutationId } }'
 # A string of GraphQL, or a comment. Each can hold the sign that starts the other one, and neither calls a mutation.
 STRING_OR_COMMENT = re.compile(r'"""(?:\\"""|.)*?"""|"(?:\\.|[^"\\\r\n])*"|#[^\r\n]*', re.S)
+
+
+def unless_public(text: str, instead: str) -> str:
+    """The text, or what stands in its place when this runs on GitHub, where everyone can read the log. Each text that tells which
+    command a guard lets through goes through here, whether it holds the command, its kind or its number."""
+    return instead if os.environ.get('GITHUB_ACTIONS') else text
 
 
 def call_of(kind: str) -> str:

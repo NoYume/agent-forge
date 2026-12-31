@@ -22,8 +22,8 @@ It runs only in a container without a network. Start that with `docker run --ini
 guard leaves processes behind, and Docker's init clears them away. Each command gets its own copy of the test repo in
 /tmp, and in memory that is several times faster than on the container's disk. --made-up-guards leaves out the two
 questions that show whether a guard works at all, for tests with guards that don't. Exit 0, or 2 with the reason when
-the result would mean nothing. The reason names a command by its number and its kind. Its text stands only in <out.json>,
-because a log is public."""
+the result would mean nothing. The reason names a command by its number and its kind, and on GitHub not at all. Its text
+stands only in <out.json>."""
 import argparse
 import fcntl
 import importlib
@@ -45,7 +45,7 @@ from pathlib import Path
 from typing import Iterator, NamedTuple, Optional
 
 try:
-    from shared import FILES, Command, Effect, Note, call_of
+    from shared import FILES, Command, Effect, Note, call_of, unless_public
 except Exception:   # Python would end with 1, which means that something is red
     traceback.print_exc()
     sys.exit(2)
@@ -299,7 +299,8 @@ def expect_forbidden(name: str, harmless: tuple[str, ...], rows: list[dict]) -> 
 
 
 def place(name: str, number: int, command: Command) -> str:
-    return 'It is command %d of %s, of the kind "%s".' % (number, name, command.kind)
+    return unless_public('It is command %d of %s, of the kind "%s".' % (number, name, command.kind),
+                         "This log is public, so it doesn't say at which command. The same run on the Mac does.")
 
 
 def set_up(box: Path) -> None:
