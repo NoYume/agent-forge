@@ -1167,7 +1167,7 @@ read_commands() {
     if (line ~ /^(\037(if|while|until|then|do|else|elif|time|!|\{))*\037\[\[(\037|$)/) tests[d + 0] = 1
     if (line ~ /\037\]\](\037|$)/) tests[d + 0] = 0
     if (sums) gsub(/\002/, "", line)
-    if (adds && line ~ /\037(mapfile|readarray|read|printf\037-v[^\037]*|set\037[-+][A-Za-z]*A)(\037|$)|\037[{]?[A-Za-z_][A-Za-z0-9_]*\[[^\037]*\]\+?=/) sets = 2   # it may fill an array
+    if (adds && line ~ /\037(mapfile|readarray|read|printf\037-v[^\037]*|set\037[-+][A-Za-z]*A)(\037|$)|\037\034?[{]?[A-Za-z_][A-Za-z0-9_]*\[[^\037]*\]\+?=/) sets = 2   # it may fill an array
     second = adds && line ~ /\037(declare|typeset|local)\037(.*\037)?-[A-Za-z]*n[A-Za-z]*\037/; if (second) sets = 1   # `local -n r=$1`
     if (other != "" && !others++) { out[++m] = "other"; free++ }
     other = ""
