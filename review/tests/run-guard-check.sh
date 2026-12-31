@@ -153,7 +153,7 @@ PY
       [[ $of == "$set" ]] || continue
       rows "select((.bash or .zsh) and .old == \"deny\" and .[\"fault-$number\"] == \"allow\") | .kind" >"$c/kinds"
       n=$((n + 1))
-      if [[ -s $c/kinds ]]; then echo "$name: $(grep -c '' "$c/kinds") commands of $set notice it, the first of the kind \"$(head -n 1 "$c/kinds")\""
+      if [[ -s $c/kinds ]]; then echo "$name: noticed by $set, with a command of the kind \"$(head -n 1 "$c/kinds")\""
       else bad "$name: no command of $set notices it. Add a kind to review/checks/guard/$set.py that does: $command"; fi
     done <"$tmp/once"
   done
@@ -621,6 +621,18 @@ gives merges 'gh pr merge 5' 'gh pr edit 5 --add-label approved' 'echo approved'
 go --opened /out/out.json /guards/real.sh /guards/real.sh,/guards/no-label.sh merges
 is "only a command that one of the new guards opens is there" "0 gh pr edit 5 --add-label approved: true true deny deny allow" \
   "$rc $(rows '"\(.text): \(.bash != null) \(.zsh != null) \(.old) \(.real) \(.["no-label"])"')"
+# Each of these notes that it was asked. The first lets everything through, and the second refuses everything.
+echo 'cat >/dev/null; echo asked >>/out/first' >"$tmp/guards/first.sh"
+echo 'echo asked >>/out/second; bash "${0%/*}/all.sh"' >"$tmp/guards/second.sh"
+new opened-stop
+texts=(); for (( i = 1; i <= 200; i++ )); do (( i > 150 )) && texts+=("gh pr merge $i") || texts+=("gh pr view $i"); done
+gives merges "${texts[@]}"
+go --opened --made-up-guards /out/out.json /guards/all.sh /guards/first.sh,/guards/second.sh merges
+is "--opened with two guards that note each question" "0 " "$rc $(cat "$c/said")"
+is "it finds a forbidden command that the first one lets through" yes "$(rows 'select(.bash and .old == "deny" and .first == "allow") | "yes"' | sort -u)"
+asked=$(grep -c '' "$c/out/first")
+is "then it doesn't ask that one any more, and it mixes the commands, so that this comes early" yes "$( (( asked < 100 )) && echo yes || echo "$asked of 200")"
+is "it asks the other one about every command" 200 "$(grep -c '' "$c/out/second")"
 new opened-harmless
 gives merges 'gh pr view 5'
 go --opened --made-up-guards /out/out.json /guards/all.sh /guards/none.sh merges
@@ -641,6 +653,27 @@ fails "two new guards have the same name" "/guards/none.sh and /guards/again/non
 new opened-old
 go --opened --made-up-guards /out/out.json /guards/all.sh /guards/none.sh,/guards/old.sh merges
 fails "a new guard has the name of the old one's column" "/guards/old.sh can't be a new guard"
+
+# --- --faults, with a small guard, two faults and a set that notices one of them.
+faulty=$tmp/faulty
+cp -R "$made" "$faulty"
+mkdir -p "$faulty/review/tests"
+cp "$here/run-guard-check.sh" "$faulty/review/tests/"
+cat >"$faulty/review/git-guard.sh" <<EOF
+case \$(cat) in
+  *'git push origin main'*) echo '$refusal' ;;
+  *'pr merge'*) echo '$refusal' ;;
+  *'approved'*) echo '$refusal' ;;
+esac
+EOF
+printf '%s\t%s\t%s\tmerges\t%s\n' "a merge isn't read" "*'pr merge'*" "*'pr merged'*" 'gh pr merge 5' \
+  "the label isn't read" "*'approved'*" "*'approve d'*" 'gh pr edit 5 --add-label approved' >"$faulty/review/tests/guard-faults.tsv"
+new faulty
+gives merges 'gh pr view 5' 'gh pr merge 6'
+rc=0; GUARD_CHECK=$c/check "$faulty/review/tests/run-guard-check.sh" --faults 1/1 </dev/null >"$c/said" 2>&1 || rc=$?
+is "a fault that is noticed and one that isn't" "1 a merge isn't read: noticed by merges, with a command of the kind \"made up\"
+FAIL  the label isn't read: no command of merges notices it. Add a kind to review/checks/guard/merges.py that does: gh pr edit 5 --add-label approved
+1 of 8 failed" "$rc $(cat "$c/said")"
 
 # --- The old guard is asked only where its answer can change the result.
 cat >"$tmp/guards/other.sh" <<'EOF'
@@ -1257,7 +1290,7 @@ cp "${BASH_SOURCE[0]}" "$c/review/tests/"
 printf '%s\t%s\t%s\tmerges\t%s\n' refused 'merge\ 6' 'merge\ 66' 'gh pr merge 6' let-through 'Not seen' 'Not seen by it' 'gh pr merge 7' >"$c/review/tests/guard-faults.tsv"
 faults() { rc=0; GUARD_CHECK='' "$c/review/tests/run-guard-check.sh" --faults 1/1 </dev/null >"$c/said" 2>&1 || rc=$?; }
 faults
-ended "the guard lets a fault's command through" 1 'FAIL  let-through: its command is forbidden, and only the copy lets it through' 'refused: 1 commands of merges notice it'
+ended "the guard lets a fault's command through" 1 'FAIL  let-through: its command is forbidden, and only the copy lets it through' 'refused: noticed by merges'
 GITHUB_ACTIONS=true faults
 ended "the guard lets a fault's command through, in a public log" 1 "the guard doesn't refuse the command of each fault" 'review/tests/run-guard-check.sh --faults 1/1'
 lacks "the guard lets a fault's command through, in a public log" let-through refused: 'gh pr merge'
