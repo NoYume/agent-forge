@@ -4268,7 +4268,7 @@ judge() {
           break ;;
         echo | man | grep | rg | which | type) (( sets )) && break ;;   # a `git` after these is text
         watch | ssh | parallel | */watch | */ssh | */parallel)   # a command can be one of their words, or all of them together
-          (( k < 2 )) || [[ ! "${words[k-2]##*/} ${words[k-1]} ${words[k]}" == 'gh run watch' ]] || continue
+          (( k < 2 )) || ! only_watches "${words[@]:0:k+1}" || continue
           given=() was='' ; local called=0 from=0 host='' there=() outside=$on_host takes='^-[BbcDEeFIiJLlmOopQRSWw]$'
           # For ssh the first word is the host, and for an element the command starts behind it. `-vp 22` is `-v -p 22`.
           [[ ${words[k]} != *ssh ]] || called=-1 takes='^-[1246AaCfGgKkMNnqsTtVvXxYyZ]*[BbcDEeFIiJLlmOoPpQRSWw]$'
@@ -4365,6 +4365,11 @@ only_sets() {
 # The words that a function is called with, and those of the functions around it: name_args sets $1 to $9 to them, or, with
 # a 0, to nothing that is known.
 args=() callers=() counts=()
+# Whether the words $@ end in a `gh run watch`, which only reads.
+only_watches() {
+  local IFS=$'\037' repo=$'(\037(-R\037?|--repo[\037=])[^\037]+)*'
+  [[ $'\037'"$*" =~ $'\037'([^$'\037']*/)?gh$repo$'\037'run$repo$'\037'watch$ ]]
+}
 all_args='^([A-Za-z_][A-Za-z0-9_]*=)?\$\{?([@*]|argv(\[[@*]\])?)(:[1-9])?\}?$'
 name_args() {
   local n
