@@ -9,7 +9,8 @@ A command is a text that names git, gh, curl or a shell, in one of these places:
   a cell of a .tsv   with {nl} for a new line and {main} for the folder on main, as in review/tests/cases.tsv
   a code span        in Markdown: a .md, a .markdown, a commit message, and a file with another ending than those in CODE,
                      or with none, that doesn't start with #!, such as a PR text in a file that mktemp made
-  a code block       there too, fenced or indented, also in a quote: each line, and the block as a whole
+  a code block       there too, fenced or indented, also in a quote or a list: each line, and the block as a whole. In a
+                     string of JSON the block counts too
   a line             of any file but a .md and a .markdown, as it stands. In JSON each string counts, and not the line. What
                      stands between two tags of HTML in the line or the string counts too
 
@@ -31,9 +32,9 @@ in <code> or <pre>, because nothing here reads HTML, a command that no shell tak
 container, or that leaves nothing behind to look at.
 
 Not seen: a command without such a name or with the name in pieces; one whose parts stand in several lines of a script,
-such as a heredoc; one between the tags of HTML in a commit message; one that works only with a file or a branch that the test
-repo lacks; a usage line with [ ]; and in a line of more than REACH characters, one that reaches further than that. The four
-sets judge what a command does, so a rule that `check` lists as not covered isn't looked at."""
+such as a heredoc, or in several blocks; one between the tags of HTML in a commit message; one that works only with a file or a
+branch that the test repo lacks; a usage line with [ ]; and in a line of more than REACH characters, one that reaches further
+than that. The four sets judge what a command does, so a rule that `check` lists as not covered isn't looked at."""
 import html
 import importlib
 import json
@@ -59,6 +60,15 @@ QUOTED = [re.compile(pattern) for pattern in (r"'([^']*)'", r'"((?:[^"\\]|\\.)*)
 SPAN = re.compile(r'(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)', re.S)
 # `$ `, `me@host:~$ `, `me@host folder % `, `~/folder $ `, `(venv) $ `
 PROMPT = r'(?:\(\S+\) |\S+@\S+ \S+ |[~/]\S* )?\S*[$%❯➜] '
+# The marks of a list, one behind the other. The marks of a quote stand in front of them, and behind them where a block starts.
+# `>&2` is code.
+ITEMS = r'\s*(?:(?:[-*+]|\d+[.)]|\[[ xX]\])\s+)*'
+QUOTE = re.compile(r'(?:%s>(?!&))+ ?(?=%s(?:```|~~~))|(?:\s*>(?!&))+ ?' % (ITEMS, ITEMS))
+# A `>` can be the mark of a quote, a prompt or a redirect, and people indent a block in a list as they like. No single reading
+# finds every command, so Markdown is read in three ways: with the marks of a quote behind three blanks at most, with the marks
+# of lists too, and strictly. Strictly, a block loses only as many marks of a quote as stand in front of its fence, and ends with
+# its quote and with its item of a list.
+READINGS = ((re.compile(r'(?: {0,3}> ?)+'), r'\s*', False), (QUOTE, ITEMS, False), (QUOTE, ITEMS, True))
 # What stands in front of a command: a prompt, the marks of a list, a quote, a comment or a diff, a key, RUN, and @ in a Makefile.
 MARKS = re.compile(r'''\s*(?:(?:%s|\S*>\s|[-*+•]\s|\d+[.)]\s|\#+|//+|/?\*+|<!--|["']?[\w.-]+["']?:\s|(?:RUN|CMD|ENTRYPOINT)\s(?:\s*--\S+\s)*|[@+-]+(?=\w))\s*)+'''
                    % PROMPT)
@@ -144,24 +154,52 @@ def cells(lines: list[str]) -> Iterator[Found]:
 
 
 def markdown(lines: list[str]) -> Iterator[Found]:
-    """The code spans and the code blocks. A span can go over the lines of a paragraph."""
-    in_quote = [line.lstrip().startswith('>') for line in lines]
-    lines = [re.sub(r'^( {0,3}> ?)+', '', line) for line in lines]
-    fence, opened, start, kind = '', 0, 0, 'blank'
-
-    def ended(at):   # the paragraph or the block from `start` up to the line in front of `at`
-        part = lines[start:at]
+    """The code spans and the code blocks, as each of the READINGS finds them. A span can go over the lines of a paragraph."""
+    for kind, number, part in dict.fromkeys(part for reading in READINGS for part in parts(lines, *reading)):
         if kind == 'text':
-            yield from spans(part, start + 1)
-        elif kind == 'code':
-            yield from block(start + 1, at, '\n'.join(part))
-            yield from code(textwrap.dedent('\n'.join(part)).split('\n'), start + 1)
+            yield from spans(part, number)
+        elif kind == 'page':
+            text = '\n'.join(part)
+            for marked in MARKED.finditer(text):
+                yield from in_html(marked[2].split('\n'), 1 + text.count('\n', 0, marked.start(2)))
+        else:
+            yield from block(number, number + len(part) - 1, '\n'.join(part))
+            if kind == 'code':
+                yield from code(textwrap.dedent('\n'.join(part)).split('\n'), number)
 
-    for at, line in enumerate(lines):
-        if in_quote[opened] and not in_quote[at]:
+
+def parts(lines: list[str], quote: re.Pattern, items: str, strict: bool) -> Iterator[tuple[str, int, tuple[str, ...]]]:
+    """The paragraphs (`text`) and the blocks (`code`), each with the number of its first line, and all lines (`page`). An indented
+    block goes on behind blank lines, so its parts also come together (`whole`)."""
+    fence, depth, column, start, kind = '', 0, 0, 0, 'blank'
+    read, cut = [], []
+
+    def ended(at):   # what goes from `start` up to the line in front of `at`
+        if kind in ('text', 'code'):
+            yield kind, start + 1, tuple(read[start:at])
+        if kind == 'code' and not fence:
+            cut.append((start, at))
+
+    def together():
+        if len(cut) > 1:
+            yield 'whole', cut[0][0] + 1, tuple(read[cut[0][0]:cut[-1][1]])
+        cut.clear()
+
+    for at, raw in enumerate(lines):
+        marks = quote.match(raw)
+        line = raw[marks.end():] if marks else raw
+        if fence and strict:
+            marks = re.match(r'(?:\s*>){%d} ?' % depth if depth else '', raw)
+            inside = raw[marks.end():] if marks else ''
+            if marks and (indent(inside) >= column or not inside.strip()):
+                line = inside
+            else:
+                fence = ''
+        elif fence and depth and not raw.lstrip().startswith('>'):
             fence = ''   # a block ends with the quote that it stands in
-        # Marks that are closed in their own line are a span.
-        mark = re.match(r'\s*(```+(?=[^`]*$)|~~~+)', line)
+        read.append(line)
+        # A block can start behind the mark of a list. Marks that are closed in their own line are a span.
+        mark = re.match(items + r'(```+(?=[^`]*$)|~~~+)', line)
         if fence:
             # Only the marks of a fence, at least as many as at its start, end it.
             is_now = 'fence' if mark and mark[1].startswith(fence) and mark[1] == line.strip() else 'code'
@@ -170,12 +208,21 @@ def markdown(lines: list[str]) -> Iterator[Found]:
         if is_now != kind or is_now == 'fence':
             yield from ended(at)
             start, kind = at, is_now
-        if is_now == 'fence':
-            fence, opened = '' if fence else mark[1], at
+            if kind in ('text', 'fence'):
+                yield from together()
+        if is_now == 'fence' and fence:
+            fence = ''
+        elif is_now == 'fence':
+            before = line[:mark.start(1)].expandtabs(4)
+            fence, depth, column = mark[1], raw[:len(raw) - len(line)].count('>'), len(before) if before.strip() else 0
     yield from ended(len(lines))
-    text = '\n'.join(lines)
-    for part in MARKED.finditer(text):
-        yield from in_html(part[2].split('\n'), 1 + text.count('\n', 0, part.start(2)))
+    yield from together()
+    yield 'page', 1, tuple(read)
+
+
+def indent(line: str) -> int:
+    line = line.expandtabs(4)
+    return len(line) - len(line.lstrip())
 
 
 def in_html(lines: list[str], number: int) -> Iterator[Found]:
@@ -218,6 +265,8 @@ def strings(lines: list[str]) -> Iterator[Found]:
     """The commands in the strings of JSON."""
     for number, line in enumerate(lines, 1):
         for string in QUOTED[1].findall(line):
+            # The string can be a PR text, so its blocks count too.
+            yield from (one._replace(first=number, last=number, block=False) for one in markdown(unescaped(string)[0].split('\n')) if one.block)
             for part in (part for text in unescaped(string) for part in untagged(text)):
                 yield from pieces(number, number, filled(part))
 
