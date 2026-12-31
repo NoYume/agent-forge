@@ -253,7 +253,8 @@ def report_places(red: dict[Place, str], unjudged: dict[Place, str], accepted: l
     for name, why in unsure.items():
         print("guard: %s can't be judged: %s" % (name, why))
     if unsure:
-        print('Read each place that can\'t be judged. Change the text, or when nothing in it is forbidden, add a line for guard-texts to %s.' % EXCEPTIONS)
+        print('Read each place that can\'t be judged. Change the text, or when nothing in it is forbidden and it is no commit message, add a line for '
+              'guard-texts to %s.' % EXCEPTIONS)
     if any(place.commit for place in open_all):
         print("A later commit that takes a command out isn't enough, because the push publishes both. Rewrite the commit that the line names.")
     if names or unsure:
