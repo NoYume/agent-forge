@@ -634,6 +634,8 @@ quick "a word of 50000 variables, and a push" allow "echo $(times '$a$b' 25000);
 utf8=$(locale -a | awk 'tolower($0) ~ /^(c|en_us)\.utf-?8$/ { name = $0 } END { print name }')
 LC_ALL=$utf8 quick "main behind a letter of two bytes" deny "B=ümain; git push origin \"\${B:1}\""
 LC_ALL=$utf8 quick "what is behind the first letter of main" allow "B=ümain; git push origin \"\${B:2}\""
+# On Linux, grep takes this letter for an s.
+LC_ALL=$utf8 quick "a label with a letter like an s in an array" "$(LC_ALL=$utf8 grep -qi s <<<ſ && echo deny || echo allow)" "A=(x needſ-review); gh pr edit 5 --remove-label \"\${A[\$i]}\""
 LC_ALL=$utf8 quick "a word of an array behind 1500 letters of two bytes" allow "A=(fix/a $(times ü 1500)); git push origin \"\${A[0]}\""
 LC_ALL=$utf8 quick "two files with 3000 letters of two bytes" allow "git commit -m x -- {a,b}$(times ü 3000)"
 quick "a line of 6000 words in a script whose quote stays open" deny "cat > x.sh <<'EOF'
